@@ -56,7 +56,10 @@ Bu bölüm Desen ifadelerinin anlamını tanımlar: değerler, tip sistemi ve at
 
 ### 2.3 Zero value'lar
 
-Bir tipin zero value'su iki yerde kullanılır: başarısız olan bir `state.local` default'unun yerine ([07-runtime](07-runtime.md)) ve bir parameter'a başka değer bulunamadığında ([03-things](03-things.md) §6, [08-document-editor](08-document-editor.md)).
+Bir tipin zero value'su, başka değer bulunamadığında kullanılan değerdir:
+- başarısız olan bir `state.local` default'unun yerine ([07-runtime](07-runtime.md));
+- bir parameter'a başka değer bulunamadığında: standalone rendering ve canvas ([03-things](03-things.md) §6, [08-document-editor](08-document-editor.md) §9.1), argument'ı eksik bir instance ([08-document-editor](08-document-editor.md) §11.1);
+- editor'ün kendi yazdığı değerlerde: `set(structure.instance, T)` required her argument'ı T'nin `structure.example`'ında değer yoksa zero value'yla yazar; yeni bir collection'ın ilk entry'si de zero value alır ([08-document-editor](08-document-editor.md) §8.3).
 
 | Tip | Zero value |
 |---|---|
@@ -356,7 +359,7 @@ Bir ifade, konumu bir **beklenen tip** verdiğinde ona karşı kontrol edilir; v
 - bir property satırı: leaf'in tipi, group'un shorthand tipi ya da mode group'un union'ı ([schema/00-model](schema/00-model.md));
 - bir argument satırı: parameter'ın tipi ([03-things](03-things.md) §4.2);
 - tipli bir state ya da parameter default'u, tipli bir `state.derived` entry'si;
-- `structure.each` source'u ve `key`'i ([03-things](03-things.md) §8);
+- `structure.each`'in `key`'i ([03-things](03-things.md) §8.3);
 - key argument'ları: event filter'ı için bildirilmiş filter tipi, `logic.when` koşulu için test konumu (§8.4), handle key'i için handle tipi ([06-behavior](06-behavior.md));
 - `set`, `add` ve `toggle … in` değeri: hedefin tipi; `emit` payload'ı: bildirilmiş payload; `invoke` ve contract çağrısı argument'ları: contract parameter tipleri ([06-behavior](06-behavior.md));
 - tipli bir literal'in içi: record alanı için alanın tipi, list item'ı için eleman tipi, map değeri için değer tipi;
@@ -366,6 +369,8 @@ Bir ifade, konumu bir **beklenen tip** verdiğinde ona karşı kontrol edilir; v
 - `==`, `!=` ve `in`'in diğer tarafı (§7.2, §7.4);
 - `??`'nin sağ tarafı: sol tarafın `?`'siz tipi;
 - sample alanları, variables değerleri ve `structure.example` alanları ([04-state-data-contract](04-state-data-contract.md), [02-package](02-package.md), [03-things](03-things.md)).
+
+**`each` source'u.** `structure.each`'in ve action `each`'in source'u bir beklenen tip almaz: tipi sentezlenir, sonra `list<…>` ya da `map<…>` ya da bunların optional'ı olduğu kontrol edilir (D2406, [03-things](03-things.md) §8.2). Bu yüzden symbol'lerden oluşan bir list literal'i source'un tipi, member'larının union'ının list'idir (§5.5): `structure.each: [sm, md, lg]`'de `$item` `sm | md | lg` tiplidir ve onun üzerindeki üç kollu bir `match` kapsayıcıdır; `_` gerekmez (§10).
 
 ### 5.2 Literal'lerin tipi
 
@@ -410,7 +415,7 @@ Değer konumundaki bare bir ad `w`'yi checker beklenen tip E'ye göre çözer. K
 1. **Symbol.** Bir symbol literal'inin sentezlenen tipi tek elemanlı symbol union'ıdır.
 2. **List literal'i.**
    - Beklenen tip `list<E>` ise her item E'ye karşı kontrol edilir.
-   - Beklenen tip yoksa tip `list<J>`'dir; J item tiplerinin join'idir (§5.6).
+   - Beklenen tip yoksa tip `list<J>`'dir; J item tiplerinin join'idir (§5.6). Symbol item'larının join'i member'larının union'ıdır: `[sm, md, lg]` `list<sm | md | lg>`'dir.
    - `[]`'in tipi `list<never>`'dır.
 3. **Record ve map literal'i.**
    - **Beklenen tip `map<E>` ise** (`desen::PathMap` dahil) literal bir map'tir. NAME, PATH ve text key'leri text key olur; değerler E'ye karşı kontrol edilir.
@@ -463,9 +468,11 @@ J(A, B), beklenen tip olmadan `? :`'nin dallarını, `match`'in kollarını, lis
    - bir literal: number, length (katlanmış karışık length dahil), `fr`, duration, angle, color, interpolation içermeyen text, `true`, `false`, `none`, ve negatif literal'ler;
    - bare bir ad (§5.3'e göre bir symbol, asset, template ya da screen) ya da qualified bir ad `alias::name`;
    - bir `var()` referansı;
-   - item'ları ve alanları sabit olan bir list ya da record literal'i.
-2. Bir **literal sabit**, `var()` içermeyen ve list ya da record olmayan bir sabittir: [01-syntax](01-syntax.md) §6.10'daki `constant` production'ı.
-3. Hangi konumun sabit ya da literal sabit istediği o konumun kuralıdır: parameter default'ları ve `structure.example` ([03-things](03-things.md)), static leaf'ler ([schema/00-model](schema/00-model.md)), event filter'ları ([06-behavior](06-behavior.md)), variables değerleri ([02-package](02-package.md) §8.5).
+   - item'ları ve alanları sabit olan bir list ya da record literal'i;
+   - bir **sabit çağrı**: argument'larının hepsi `var()` içermeyen sabitler olan ve *env* olarak değerlendirilmeyen (§14.5) bir function çağrısı. `now` ve `uid` hiçbir zaman sabit çağrı değildir; bir lambda sabit değildir. Örnekler: `time("2026-01-01T00:00:00Z")`, `rgb(13, 153, 255)`, `alpha(#0D99FF, 0.5)`.
+2. **Sabit çağrının değeri.** Checker sabit bir çağrıyı check sırasında bir kez değerlendirir; belge çağrıyı yazıldığı gibi saklar. Başarısız olan bir sabit çağrı D2605'tir (§14.8). Sonuç tipi `T?` olan bir sabit çağrının tipi, değeri `none` değilse T, `none` ise `none`'dır. Bu yüzden `time("2026-01-01T00:00:00Z")` `time` tiplidir ve `time` bekleyen bir `structure.example` alanına yazılabilir; `none` veren `time("yarın")` orada D2301'dir.
+3. Bir **literal sabit**, `var()` ve çağrı içermeyen, list ya da record olmayan bir sabittir: [01-syntax](01-syntax.md) §6.10'daki `constant` production'ı.
+4. Hangi konumun sabit ya da literal sabit istediği o konumun kuralıdır: parameter default'ları ve `structure.example` ([03-things](03-things.md)), static leaf'ler ([schema/00-model](schema/00-model.md)), event filter'ları ([06-behavior](06-behavior.md)), variables değerleri ([02-package](02-package.md) §8.5). Sabit isteyen her konum sabit bir çağrıyı da kabul eder: parameter default'u, `structure.example` alanı, variables değeri. Literal sabit isteyen bir konum, örneğin bir event filter'ı, kabul etmez. Static leaf'lerin kabul ettiği biçimler [schema/00-model](schema/00-model.md) §12'dedir.
 
 ### 5.10 Hole'lar
 
@@ -483,9 +490,12 @@ Bir hole (`?`) bulunduğu konumun beklenen tipini alır; beklenen tip yoksa tipi
 2. **Dosya sınırı.** Bir template dosyasının satırları o dosyanın dışındaki hiçbir adı görmez. Bir template'in declaration'ları bir instance'ın site'ında görünmez. Bir instance'ın host tarafındaki declaration'ları template'in içinde görünmez ([03-things](03-things.md) §2.3, §3.4).
 3. **Bulunamayan ad.** Hiçbir yere çözülmeyen bir `$x` D1006'dır.
 4. **Gölgeleme yok.** Yazıldığı yerde görünen bir adı yeniden kullanan bir declaration, `let`, action `each` alias'ı, `structure.each` alias'ı ya da lambda parametresi D1001'dir. Kardeş listeler ve kardeş lambda'lar aynı adı kullanabilir.
-5. **`$item` ve `$index`** sadece `as` yazılmamış bir `structure.each`'in thing'inde ve descendant'larında vardır. `as $x` ikisini de gizler; `as $x, $i` ikisini de adlandırır. Onları declare etmek D1005'tir ([03-things](03-things.md) §8.2).
+5. **`$item` ve `$index`**, `as` yazılmamış bir `structure.each`'in örtük alias'larıdır; thing'de ve descendant'larında görünürler. `as $item` ve `as $item, $index` geçerlidir ve `as`'sız yazıma eşdeğerdir. Başka her `as` sadece yazdığı adları tanımlar: `as $x` index'e ad vermez, `as $x, $i` ikisini de adlandırır; o zaman `$item` ve `$index` yoktur. Onları başka bir rolde ya da başka bir yerde (declaration, `let`, action `each`, lambda parametresi) declare etmek D1005'tir ([01-syntax](01-syntax.md) §4.3, [03-things](03-things.md) §8.2).
 6. **Key argument'ları.** `logic.when` koşulundaki ve bir handle key'indeki adlar key'in satırının site'ından çözülür. Orada `let`'ler, action `each` alias'ları ve `event` görünmez.
 7. **Runtime.** `$x` statik olarak tek bir declaration'a çözülür. Runtime'da, geçerli copy yolunda declare eden thing'e karşılık gelen runtime thing'in cell'ini okur. Bir `bind` parameter'ı host lvalue'sunu okur ([03-things](03-things.md) §4.3).
+8. **Her property değeri aynı kapsamı görür.** 1. maddedeki arama her property değeri için aynıdır, `existence.mounted` dahil: site thing'in ve ancestor'larının `structure.each` alias'ları ile ancestor'ların declaration'ları her zaman görünür. İki sınır vardır:
+   - Bir `structure.each` satırının source'u o satırın kendi alias'larını görmez.
+   - `existence.mounted` thing var olmadan değerlendirilir. Bu yüzden thing'in kendi `state.local`, `state.derived` ve `data.binding` declaration'larını, `self`'i ve thing'e ya da bir descendant'ına çözülen bir `@name`'i okuyamaz (D3004). Bir template root'ta kendi parameter'larını okur ([schema/01-geometry-layout](schema/01-geometry-layout.md) E3).
 
 ### 6.2 `self`, `parent` ve `.parent`
 
@@ -936,7 +946,7 @@ VM step'leri tam ve deterministik sayılır. Görev başına bütçe [07-runtime
    - İkinci parametre list function'larında elemanın 0'dan başlayan index'i, tree function'larında derinliktir (kökün çocukları 1).
    - Başka bir arity ya da function olmayan bir parametre için lambda D2604'tür.
    - Yerleşimi ve biçimi [01-syntax](01-syntax.md) §7.9'dadır (D0109).
-2. Lambda parametreleri D1001'e uyar. Gövde, yazıldığı yerde görünen her adı okur: `let`'ler, alias'lar, state'ler, parameter'lar, `event`, `self` ve `parent`. Kapsamındaki narrowing olgularını görür (§8.5).
+2. Lambda parametreleri D1001'e uyar; `$item` ve `$index` olamaz (D1005). Editor'ün lambda parametrelerine verdiği adlar [08-document-editor](08-document-editor.md) §8.6'dadır. Gövde, yazıldığı yerde görünen her adı okur: `let`'ler, alias'lar, state'ler, parameter'lar, `event`, `self` ve `parent`. Kapsamındaki narrowing olgularını görür (§8.5).
 3. Bir lambda saftır ve hiçbir şey yazamaz; gövdesi bir `expr`'dir.
 4. Bir lambda her eleman için tam olarak bir kez, list sırasıyla, tree function'larında pre-order'la değerlendirilir. `sort`, `unique`, `group-by` ve `to-map` key'leri karşılaştırmadan önce her eleman için key'i bir kez hesaplar.
 
@@ -1193,10 +1203,10 @@ Bu function'lar package belgelerini ve tek değerleri işler. Editor, playground
 - `check(document: desen::Package, bindings: text? = none) → { diagnostics: list<desen::Diagnostic>, engine: text }`: publish'in bütün kontrolleri ve hesaplanan required engine ([09-engine-publish-security](09-engine-publish-security.md)). `bindings` bir `bindings.json`'ın metnidir; verilirse deploy check'in diagnostic'leri de eklenir ([04-state-data-contract](04-state-data-contract.md)), `none` ise D45 kontrolleri atlanır.
 - `expand(document: desen::Package, root: text, scope: desen::Scope) → desen::CanvasNode`: bir screen'i ya da template'i hiç handler çalıştırmadan açar. Anlamı [08-document-editor](08-document-editor.md)'dedir.
 - `parse-expr(source: text) → { value: any, diagnostics: list<desen::Diagnostic> }`: tek bir `expr`'yi ([01-syntax](01-syntax.md) §6.10) belge biçimine çevirir. Parse edilemeyen text'te `value` `none`'dır.
-- `format-expr(value: any) → text`: bir plain değeri ya da bir ifade node'unu canonical tek satırlık metne çevirir. Text biçimi olmayan bir değer (thing, handle, source, file, time, image verisi) ya da ifade dışı bir node R7005'tir.
+- `format-expr(value: any) → text`: bir plain değeri ya da bir ifade node'unu canonical tek satırlık metne çevirir; satır kırma uygulanmaz ([08-document-editor](08-document-editor.md) §4.5). Text biçimi olmayan bir değer (thing, handle, source, file, time, image verisi) ya da ifade dışı bir node R7005'tir.
 - `expr(op: text, fields: map<any>) → expr`: tek bir node kurar. Bilinmeyen bir `op` ya da op'un satırına uymayan alanlar R7005'tir. Op tablosu [08-document-editor](08-document-editor.md)'dedir.
 - `parse-value(key: text, source: text) → { value: any, diagnostics: list<desen::Diagnostic> }`: bir üye değerini o key'li bir satırın değeri gibi okur ([01-syntax](01-syntax.md) §7.4, §7.5, §7.17). Tek segmentli bir key bir argument değeri okur.
-- `format-value(key: text, value: any, inline: boolean) → text`: bir üye değerini o key'in değeri olarak canonical biçimde yazar. `inline: true` satır kırmayı kapatır ve tek satırlık metni verir: panel input'ları bunu gösterir ve kabul eder ([08-document-editor](08-document-editor.md)).
+- `format-value(key: text, value: any, inline: boolean) → text`: bir üye değerini o key'in değeri olarak canonical biçimde yazar. `inline: false` iken değer, satır genişliğine bakılmadan yapısına göre kırılır ([08-document-editor](08-document-editor.md) §4.5). `inline: true` satır kırmayı kapatır ve tek satırlık metni verir: panel input'ları bunu gösterir ve kabul eder ([08-document-editor](08-document-editor.md)).
 - `parse-key(source: text) → { key: text, diagnostics: list<desen::Diagnostic> }`: bir key'i okur ve canonical key metnini döndürür ([01-syntax](01-syntax.md) §7.13). Key'i `data.schema`'ya karşı kontrol etmez.
 - `check-value(key: text, source: text) → { value: any, diagnostics: list<desen::Diagnostic> }`: `parse-value` gibi okur, sonra değeri tek başına, bir package olmadan kontrol eder. Playground'un paneli bir değeri bununla property'nin tipine göre kontrol eder ([../mvp.md](../mvp.md)).
   - Key'in biçimini ve class'ını `check` gibi kontrol eder: D2102, D2104, D2101, D2701.

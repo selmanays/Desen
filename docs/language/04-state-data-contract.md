@@ -17,14 +17,14 @@ Bu bölüm bir thing'in bildirdiği değerleri ve package'ın backend ile sözle
 6. Bir entry'de `= none` D0120'dir. Default'u olmayan bir entry'nin anlamı key'ine göredir (§1.2).
 7. Bir key'in izin vermediği bir parçayı yazmak, ya da gerekli bir parçayı yazmamak D3110'dur; §1.2'deki tablo başka bir kod vermiyorsa.
 8. `bind` sadece bir `structure.parameters` entry'sinin type'ının başında yazılır; başka her yerde D0118'dir.
-9. Bir değer her zaman tek satırda yazılır. Belgede bir `declarations` node'u (`events.custom` için `event-declarations`) olarak durur; adlar `$` olmadan saklanır ([08](08-document-editor.md)).
+9. **Yazım.** Değerin satır kırması şekline göredir, satır genişliğine hiç bakılmaz: küçük bir değer tek satırdır; büyük bir değerin her entry'si kendi satırında, arkasından `,` ile yazılır. Kural ve eşikler [08](08-document-editor.md) §4.5'tedir. Değer belgede bir `declarations` node'u (`events.custom` için `event-declarations`) olarak durur; adlar `$` olmadan saklanır ([08](08-document-editor.md)).
 10. **Katmanlar.** Bir template root'u ile onun bir instance'ı bir runtime thing'inin iki katmanıdır. Her katmanın declaration key'leri kendine aittir. Bir instance'taki declaration'lar host tarafında ad tanımlar; template'in declaration'larıyla birleşmez, onları override etmez ve gölgelemez ([03](03-things.md)). Bu bölümde "aynı thing" her zaman aynı katmandır.
 
 ### 1.2 Entry biçimleri
 
 | Key | Entry | `: T` | `= e` | `key "…"` | Diğer kurallar |
 |---|---|---|---|---|---|
-| `structure.parameters` | `$n: T [= c]` | gerekli (D3010); `bind` sadece burada | isteğe bağlı; bir sabit; optional bir type ile yazılmaz (D3010) | yok | instance'ta yok (D3008); anlamı [03](03-things.md) |
+| `structure.parameters` | `$n: T [= c]` | gerekli (D3010); `bind` sadece burada | isteğe bağlı; bir sabit ([05](05-expressions-types-functions.md) §5.9); optional bir type ile yazılmaz (D3010) | yok | instance'ta yok (D3008); anlamı [03](03-things.md) |
 | `state.local` | `$n [: T] [= e]` | default skaler bir literal değilse gerekli (D2411) | isteğe bağlı; yoksa type optional'dır (D3104) | yok | §2.1 |
 | `state.derived` | `$n [: T] = e` | isteğe bağlı | gerekli (D3105) | yok | §2.2 |
 | `state.persistence` | `$n key "k"` | yok | yok | gerekli (D3103) | aynı thing'in bir `state.local` entry'sini adlandırır (D3102); sadece screen dosyalarında (D3007); §3 |
@@ -65,6 +65,7 @@ thing inbox
    - `uid()` bir default'ta yazılabilir; default reactive bir konum değildir ([05](05-expressions-types-functions.md)).
 5. **Default'un okuyabildikleri.**
    - thing'in parameter'ları ve source'ları;
+   - thing'in kendi `structure.each` alias'ları ([05](05-expressions-types-functions.md) §6.1);
    - aynı değerde kendisinden önce yazılmış entry'ler;
    - bağımlılıkları sadece bunlar olan derived state'ler;
    - thing'in parent'ından görünen her ad.
@@ -326,7 +327,7 @@ Token, Desen'de bir design variable'dır. Collection'lar, entry'ler, değerleri,
 1. `var(c.e)`, bu package'ın `c` collection'ındaki `e` entry'sini gösterir. Bilinmeyen bir collection ya da entry D1104'tür.
 2. Language 1'de bir package sadece kendi collection'larını okur; `var()` package öneki almaz (D0102, [01](01-syntax.md) §6.10, [02](02-package.md) §8.9). Bir library'nin template'leri library'nin kendi collection'larını okur ve bu referanslar library'nin vendor edilmiş kopyasında çözülür.
 3. `var(c.e)`'nin type'ı collection'ın T'sidir. Beklenen type'a atanamayan bir token D2406'dır: color bekleyen bir property'ye bir `length` token'ı verilemez.
-4. `var()` bir ifadedir ve type'ının kabul edildiği her ifade konumunda yazılır. Sabit gereken konumlarda (parameter default'u, variable değeri) sabit sayılır. Static leaf'lerde, `structure.example`'ın alan değerleri hariç ([03](03-things.md) §6, [schema/00](schema/00-model.md) §12), yazılamaz (D2110); sample'larda da yazılamaz (D4102).
+4. `var()` bir ifadedir ve type'ının kabul edildiği her ifade konumunda yazılır. Sabit gereken konumlarda (parameter default'u, `structure.example` alanı, variable değeri; [05](05-expressions-types-functions.md) §5.9) sabit sayılır. Static leaf'lerde, `structure.example`'ın alan değerleri hariç ([03](03-things.md) §6, [schema/00](schema/00-model.md) §12), yazılamaz (D2110); sample'larda da yazılamaz (D4102).
 5. **Saklama.** Belge referansı saklar, çözülmüş değeri hiçbir zaman saklamaz ([08](08-document-editor.md) `variable` node'u). Editor bir referansı değeriyle değiştirmez. Token'ın değeri değişince onu kullanan her yer kendiliğinden güncellenir.
 6. **Seçenekler.** Bir değer konumunun token seçenekleri, T'si o konumun beklenen type'ına atanabilen bütün entry'lerdir. Tasarımcı arayüzü ve agent aynı listeyi görür ([08](08-document-editor.md), [schema/00](schema/00-model.md) §15). Engine'in ayrılmış bir scale adı kataloğu yoktur. Package'ta uygun token yokken sunulan default değerler açık bir sorudur ([schema/00](schema/00-model.md) §15).
 
@@ -523,7 +524,10 @@ action upload(content: file): Attachment
 
 ```
 sample threads
-  value: match $arguments.folder { "inbox": [{ id: "t1", subject: "Welcome", unread: true, updatedAt: now() }], _: [] }
+  value: match $arguments.folder {
+    "inbox": [{ id: "t1", subject: "Welcome", unread: true, updatedAt: now() }],
+    _: [],
+  }
   delay: 300ms
 ```
 

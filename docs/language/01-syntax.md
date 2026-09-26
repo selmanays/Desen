@@ -21,7 +21,7 @@ Bu chapter bir `.dsn` dosyasının nasıl okunduğunu tanımlar: kaynak metnin k
 
 ## 2. Satırlar, girinti ve parantezler
 
-1. **Logical satır.** Bracket derinliği 0'da bir fiziksel satırın ilk token'ından başlar ve yine derinlik 0'da ulaşılan ilk satır sonunda biter. `(`, `[`, `{` ve `@{` içinde satır sonları ve girinti yok sayılır. Başka devam yolu yoktur. Bir text literal ve interpolation'ları hiçbir zaman satır aşmaz.
+1. **Logical satır.** Bracket derinliği 0'da bir fiziksel satırın ilk token'ından başlar ve yine derinlik 0'da ulaşılan ilk satır sonunda biter. `(`, `[`, `{` ve `@{` içinde satır sonları ve girinti yok sayılır. Başka devam yolu yoktur. Bir text literal ve interpolation'ları hiçbir zaman satır aşmaz. Bu yüzden bir değerin tek satırda ya da her elemanı ayrı satırda yazılması parser için aynıdır; canonical satır kırma şekle göredir ve [08-document-editor.md](08-document-editor.md) §4.5'tedir.
 2. **Yok sayılan satırlar.** Boş bir satır (sadece boşluk) ve sadece yorum taşıyan bir satır NL, INDENT ya da DEDENT üretmez. Yorum satırları note olarak bağlanır (§3.2). Boş satırlar parser için anlamsızdır; canonical boş satırlar [08-document-editor.md](08-document-editor.md)'dedir.
 3. **Girinti stack'i.** Lexer bir sütun stack'i tutar ve `[0]` ile başlar. Her logical satırın ilk token'ının sütunu c için:
    - c stack'in tepesine eşitse token üretilmez;
@@ -43,7 +43,7 @@ Bu chapter bir `.dsn` dosyasının nasıl okunduğunu tanımlar: kaynak metnin k
 1. Bir text literal'in dışında `//` bir yorum başlatır. Yorum fiziksel satırın sonuna kadar sürer. `#` sadece renk başlatır.
 2. Saklanan metin `//`'dan sonraki her şeydir: varsa baştaki tek boşluk ve sondaki boşluklar atılır, sonra metin NFC'ye normalize edilir. `//x` ve `// x` `x` saklar, `//  x` ` x` saklar, `//` boş text saklar.
 3. Bir yorum ya **tek başınadır** (`//`'dan önce sadece boşluk vardır) ya da **satır sonudur** (derinlik 0'da koddan sonra gelir).
-4. Parantez içindeki her yorum D0002'dir; interpolation içi de buna dahildir. Fix-it yorumu logical satırın node'unun `before` note'una taşır. Bu yüzden list item'ları, record alanları, declaration entry'leri, match kolları, çağrı argument'ları ve action'lar note taşımaz. Kırılmış bir action listesinin satırları arasına yorum yazılamaz; yorum property satırının üstüne yazılır.
+4. Parantez içindeki her yorum D0002'dir; interpolation içi de buna dahildir. Fix-it yorumu logical satırın node'unun `before` note'una taşır. Bu yüzden list item'ları, record alanları, declaration entry'leri, match kolları, çağrı argument'ları ve action'lar note taşımaz. Kırılmış bir değerin (list, record, declaration record ya da `match`) satırları arasına yorum yazılamaz; yorum property satırının üstüne yazılır.
 5. `desen N` header'ının üstünde ya da üzerindeki yorum D0114'tür (§7.14).
 
 ### 3.2 Note'lara bağlanma
@@ -54,7 +54,7 @@ Parser her yorumu tam olarak bir node'a bağlar. Note türleri (`LineNote`, `Not
    - Argument ve property satırının note'u `before` ve `after`'dır.
    - Gövde sahibi olabilen bir construct'ın (§7.2) note'unda ayrıca `end` vardır.
    - Her dosyanın bir file note'u vardır: `head` ve `tail`.
-2. **Satır sonu yorumu**, bir construct'ın *baş satırını* bitirir ve o construct'ın `after`'ıdır. Gövde sahibi olabilen bir construct'ın baş satırı gövdeyi açan satırdır. Diğer her construct'ın baş satırı, logical satırının son fiziksel satırıdır; kırılmış bir listenin satır sonu yorumu bu yüzden kapanan `]`'nin arkasında durur.
+2. **Satır sonu yorumu**, bir construct'ın *baş satırını* bitirir ve o construct'ın `after`'ıdır. Gövde sahibi olabilen bir construct'ın baş satırı gövdeyi açan satırdır. Diğer her construct'ın baş satırı, logical satırının son fiziksel satırıdır; kırılmış bir değerin satır sonu yorumu bu yüzden kapanan `]` ya da `}`'nin arkasında durur.
 3. **Tek başına yorum satırları.** L, sütunu C olan tek başına bir yorum satırı olsun.
    - Şu üçü birlikte doğruysa bir construct L'de *açıktır*: baş satırı L'nin üstündedir, gövde sahibi olabilir, ve baş satırıyla L arasında sütunu kendi sütununa eşit ya da ondan küçük bir kod satırı yoktur.
    - Açık bir construct'ın *gövde sütunu* kendi sütunu + 2'dir. Dosyanın kendisi her zaman açıktır ve gövde sütunu 0'dır.
@@ -117,7 +117,7 @@ Bir kelime sadece kendi konumunda keyword'dür. Thing adları, argument adları,
 
    Başka küçük harfli type adı yoktur. Engine'in tanımladığı her başka type, `desen::` namespace'inde büyük harfle başlayan bir addır: `desen::Point`, `desen::Error` ([05-expressions-types-functions.md](05-expressions-types-functions.md)).
 2. **Symbol member'ları.** Bir type'ta ya da symbol değer olarak yazılan bir member küçük bir ASCII harfle başlar. İfadede ayrılmış bir kelime, bir built-in type adı, `bind` ya da `_` olamaz (D1005). Kural kullanıcı type'larına ve `data.schema` enumeration'larına aynı biçimde uygulanır, bu yüzden her schema değeri bir kullanıcı type'ında yazılabilir. "Değer yok" isteyen bir union `T?` yazılır ve `none` kullanır.
-3. `$item` ve `$index` declare edilemez (D1005).
+3. `$item` ve `$index` declare edilemez (D1005). Tek istisna bir `structure.each`'in `as`'ıdır: `$item` eleman alias'ı, `$index` index alias'ı olarak yazılabilir ve implicit alias'ın aynısıdır (§6.8). Başka rolde yazılmaları (`as $index`, `as $x, $item`) D1005'tir.
 4. **Çakışan adlar** (D1005):
    - `back`, `url` ya da `else` adlı bir screen veya template;
    - `else` adlı bir custom event.
@@ -455,6 +455,7 @@ repeat      = expr [ "as" VAR [ "," VAR ] ] [ "key" expr ] ;
 2. Parser her declaration entry'sini tek `entry` production'ıyla okur; `data.binding` ve `events.custom` kendi production'larını kullanır. Her declaration key'inin kendi entry biçimini checker uygular ([04-state-data-contract.md](04-state-data-contract.md)).
 3. Bir entry'nin type'ı `=`, `key`, `,` ya da `}`'de biter. Bir type bir `tatom`'dan sonra sadece `|` ile devam eder; bu yüzden `key` bir union'ın içinde member olarak yazılabilir.
 4. Entry sırası, event listesi sırası ve binding sırası yazıldığı gibi saklanır.
+5. `repeat`'te `as` alias'ları adlandırır. `as $item` implicit eleman alias'ının, index konumundaki `$index` implicit index alias'ının aynısıdır; `as`'tan sonra başka bir VAR farklı bir alias adlandırır. Alias'ların anlamı ve görünürlüğü [03-things.md](03-things.md) §8.2'dedir.
 
 ```
 state.local: { $zoom = 1, $tool: select | add = select }
@@ -750,7 +751,7 @@ Parser `toggle`'dan sonra bir `sum` okur. Arkasından `in` gelirse bir lvalue ok
 
 ### 7.13 Key metni ve tekrar eden key'ler
 
-1. **Canonical key metni.** Parser her property key'ini canonical key metni olarak saklar: path; key'in argument'ları varsa `(`, her argument'ın tek satırlık canonical metni `, ` ile birleşmiş olarak, ve `)`. `logic.when($x>5)` `logic.when($x > 5)` olarak saklanır ve yazılır. Bir ifadenin canonical metni [08-document-editor.md](08-document-editor.md)'dedir.
+1. **Canonical key metni.** Parser her property key'ini canonical key metni olarak saklar: path; key'in argument'ları varsa `(`, her argument'ın, şekli ne olursa olsun tek satırlık canonical metni `, ` ile birleşmiş olarak, ve `)`. `logic.when($x>5)` `logic.when($x > 5)` olarak saklanır ve yazılır. Bir ifadenin canonical metni [08-document-editor.md](08-document-editor.md)'dedir.
 2. **Kimlik.** Bir thing içinde bir key canonical metnidir. Farklı argument'lar farklı key'ler yapar: `interaction.keyboard.key("Enter")` ve `interaction.keyboard.key("Space", release)` iki key'dir.
 3. **Key'de hole yok.** Bir key argument'ında herhangi bir yerde `?` D0102'dir. Boş bir argument listesi `()` de D0102'dir.
 4. **Tekrar eden key'ler.** Belge bir map'te aynı key'i iki kez tutamaz, bu yüzden şunlar D0106'dır:

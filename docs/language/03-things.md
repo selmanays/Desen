@@ -122,7 +122,7 @@ thing button
 3. Referans `structure.template: true` taşıyan bir thing'i adlandırır; screen'i ya da başka bir şeyi adlandıran referans D3014'tür. Direct dependency olmayan alias D1106'dır.
 4. Bir screen ya da template dosyasının root'u instance olamaz (D3014).
 5. Aynı template'in instance'ları birbirinden bağımsızdır. Her biri kendi parameter değerlerini, kendi state cell'lerini ve iç thing'lerinin kendi kopyalarını taşır.
-6. Editor'de `structure.instance`'ın seçenekleri bu package'ın ve direct dependency'lerin template'leridir; argument satırlarının seçenekleri template'in parameter'larıdır ([08](08-document-editor.md)).
+6. Editor'de `structure.instance`'ın seçenekleri bu package'ın ve direct dependency'lerin template'leridir; argument satırlarının seçenekleri template'in parameter'larıdır ([08](08-document-editor.md) §8.5). Required parameter'lı bir template de seçenektir: `set(structure.instance, T)` required argument'ları birlikte yazar (§4.2).
 
 ### 3.2 Runtime'daki biçim
 
@@ -208,6 +208,7 @@ thing save
 6. Değer instance'ın site'ında, host scope'unda değerlendirilir. Instance `structure.each` taşıyorsa her copy için ayrı değerlendirilir. Değer reaktiftir: okuduğu değerler değişince parameter'ın değeri de değişir ([07](07-runtime.md)).
 7. Değer `none` olursa parameter atanmamış sayılır: default'lu parameter default'unu, optional parameter `none`'ı alır. `none`'ı satırın bütün değeri olarak yazmak D2112'dir.
 8. Runtime'da başarısız olan argument'ın sonucu [07](07-runtime.md)'dedir. Error-tolerant editing'de eksik bir required argument [08](08-document-editor.md)'dedir.
+9. **Editor.** `set(structure.instance, T)` komutu T'nin her required parameter'ı için bir argument satırı da yazar. Değer T'nin `structure.example`'ındaki alandır (§6); alan yoksa parameter type'ının zero value'sudur ([05](05-expressions-types-functions.md) §2.3). Komutun geçerliliği bu satırlarla birlikte bütün sonucuna göre değerlendirilir; sonuç yeni bir hata taşıyorsa, örneğin bir değer bulunamadığında (D3001) ya da `bind` bir parameter'a sabit yazıldığında (D3002), komut seçenek değildir ([08](08-document-editor.md) §8.3, §8.4).
 
 ### 4.3 `bind`
 
@@ -296,8 +297,8 @@ Bir tıklamada önce template'in `interaction.pointer.click: emit press` satır�
 1. Bir template ya da screen root'u `structure.example` taşıyabilir. Değeri, root'un parameter'ları için sabit argument değerlerinden oluşan bir record'dur: `structure.example: { label: "Save", variant: primary }`.
 2. `structure.example` sadece bir template ya da screen dosyasının root'unda olur (D3801).
 3. Record'un alanları parameter adlarıdır, `$` olmadan. Beklenen type, her parameter için bir alanı olan ve her alanı yazılmayabilen record type'ıdır; bir alanın type'ı parameter'ın `bind`'sız type'ıdır. Parameter olmayan alan D2401, uymayan değer D2406'dır.
-4. Alan değerleri sabittir ([05](05-expressions-types-functions.md) §5.9). `structure.example` static bir leaf'tir: sabitlerden oluşmayan bir değer ya da `structure.spread` girişi D2110'dur.
-5. Anlamı sadece editor'deki tek başına çizimdir ([08](08-document-editor.md)). Runtime'da ve instance'larda hiçbir etkisi yoktur. Argument satırları sadece instance'larda yazılır.
+4. Alan değerleri sabittir ([05](05-expressions-types-functions.md) §5.9). Sabit argument'lı saf bir function çağrısı da sabittir; literal'i olmayan bir değer böyle yazılır: `time("2026-01-01T00:00:00Z")`. `structure.example` static bir leaf'tir: sabitlerden oluşmayan bir değer ya da `structure.spread` girişi D2110'dur.
+5. Anlamı sadece editor'dedir: tek başına çizim ([08](08-document-editor.md)) ve yeni bir instance'ın required argument'larına başlangıç değeri (§4.2 madde 9). Runtime'da ve instance'larda hiçbir etkisi yoktur; yazılmış bir argument satırı `structure.example` sonra değişse de değişmez. Argument satırları sadece instance'larda yazılır.
 6. Tek başına çizimde her parameter değerini bu sırayla alır:
    1. `structure.example`'daki alanı;
    2. default'u;
@@ -403,11 +404,18 @@ thing prefs
 ### 8.2 Source ve alias'lar
 
 1. Source `list<T>` ya da `map<T>` type'ındadır (D2406).
-2. `as $x` elemanı, `$i` index'i adlandırır. `as` yazılmazsa adlar `$item` ve `$index`'tir.
-   - List'te `$i`, 0'dan başlayan sıradır (`number`).
-   - Map'te `$x` değer, `$i` key'dir (`text`).
-3. Alias'lar thing'in bütün satırlarında görünür: argument'lar, `key` ifadesi, property'ler, handler değerleri ve key argument'ları. Descendant'larda da görünürler.
-4. `$item` ve `$index` başka bir yerde declare edilemez (D1005). Görünen bir adı yeniden kullanan alias D1001'dir; `as`'sız iç içe bir `structure.each`, dıştaki `$item`'ı gölgeleyeceği için D1001'dir.
+   - Source'un type'ı sentezlenir ([05](05-expressions-types-functions.md) §5.1, §5.5). Bir list literal'inin type'ı `list<J>`'dir; J item type'larının join'idir.
+   - Bu yüzden symbol'lerden oluşan bir list literal'inin eleman type'ı member'larının union'ıdır: `[select, add]` bir `list<select | add>`'dir ve alias'ın type'ı `select | add`'dir.
+   - Alias üzerinde bu member'ların hepsini kapsayan bir `match` kapsayıcıdır; `_` gerekmez ([05](05-expressions-types-functions.md) §10).
+2. Alias'lar elemanı ve index'i adlandırır:
+   - `as` yazılmazsa eleman `$item`, index `$index`'tir.
+   - `as $item` ve `as $item, $index` geçerlidir ve `as`'sız yazıma eşdeğerdir: aynı iki adı tanımlar.
+   - Başka her `as` sadece yazdığı adları tanımlar: `as $x` elemanı `$x` adlandırır ve index'e ad vermez; `as $x, $i` elemanı `$x`, index'i `$i` adlandırır. Bu `structure.each` o zaman `$item` ve `$index` tanımlamaz.
+   - List'te index 0'dan başlayan sıradır (`number`). Map'te eleman değerdir, index key'dir (`text`).
+   - `as $item` ile `as`'sız yazım iki ayrı belgedir; `desen fmt` ve editor birini ötekine çevirmez ([08](08-document-editor.md) §5.1).
+3. Alias'lar thing'in bütün satırlarında görünür: argument'lar, `key` ifadesi, `existence.mounted` dahil her property değeri, declaration değerleri, handler değerleri ve key argument'ları. Descendant'larda da görünürler. Arama sırası [05](05-expressions-types-functions.md) §6.1'dedir.
+4. `$item` sadece bir `structure.each`'in eleman alias'ı, `$index` sadece index alias'ı olarak yazılır. Onları başka bir yerde, örneğin bir declaration'da, bir `let`'te, bir action `each`'inde ya da bir lambda parametresinde declare etmek D1005'tir.
+5. Görünen bir adı yeniden kullanan alias D1001'dir. Dıştaki bir `structure.each` `$item`'ı tanımlıyorsa, `as`'sız ya da `as $item` ile yazılmış iç içe bir `structure.each` onu gölgeleyeceği için D1001'dir; içteki başka bir ad seçer.
 
 ### 8.3 Key'ler
 
@@ -429,7 +437,7 @@ thing prefs
 
 ### 8.5 Copy başına değerlendirme
 
-1. Thing'in bütün satırları, argument'ları ve fill thing'leri dahil, her copy için ayrı değerlendirilir.
+1. Thing'in bütün satırları, argument'ları, `existence.mounted`'ı ve fill thing'leri dahil, her copy için ayrı değerlendirilir. Bir copy'nin `existence.mounted`'ı o copy'nin alias'larını okur.
 2. Tekrarlanan bir thing'e onun dışından yapılan referans copy key ister (D1003, [05](05-expressions-types-functions.md)).
 3. Copy'lerin runtime identity'si [08](08-document-editor.md)'dedir.
 
@@ -448,6 +456,15 @@ thing drafts
     events.on.press: navigate draft { id: $draft.id }
     structure.instance: button
     structure.each: $drafts.value as $draft
+```
+
+Symbol'lerden oluşan bir source'ta `$tool`'un type'ı `select | add`'dir; `match` `_` olmadan kapsayıcıdır (§8.2):
+
+```
+thing tool
+  label: match $tool { select: "Select", add: "Add" }
+  structure.instance: button
+  structure.each: [select, add] as $tool
 ```
 
 ## 9. `structure.spread`

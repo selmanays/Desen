@@ -240,7 +240,7 @@ Domain segment'leri sabittir:
 
 1. Her leaf ve readout için: type optional'dır (`T?`) **ancak ve ancak** default `none` ise.
 2. Default'undan farklı bir "X yok" anlamı gereken leaf bunun için bir symbol üyesi kullanır: `content.text.wrapping: off`, `content.image.fit: natural`, `navigation.transition: instant`, `scroll.pan.bounds: unbounded`, `interaction.focus.focus-scope.restore: skip`.
-3. `none` hiçbir zaman bir property ya da argument satırının bütün değeri değildir (D2112). Bir değeri temizlemek satırı siler.
+3. `none` hiçbir zaman bir property ya da argument satırının bütün değeri değildir (D2112). Bir değeri temizlemek satırı siler. Bir değerin içinde, örneğin bir koşulun dalında, `none` yazılır ve bir seçenektir (§15.3).
 4. **Düşme.** Bir property değeri `none`'a değerlendiğinde, kapsadığı leaf'ler o değerlendirme için atanmamış kalır ve her biri bir sonraki aday kaynağa düşer. Bu optional olsun olmasın her leaf, group shorthand'i, alias, composite ve mode group için geçerlidir. Adayların sırası [03-things](../03-things.md)'tedir.
 5. **Başarısızlık `none` değildir.** Kazanan kaynağın ifadesi runtime'da başarısız olursa leaf schema default'unu alır; daha zayıf bir kaynağa düşülmez.
 6. `none`'a değerlenen bir argument parameter'ını atanmamış bırakır; parameter default'u geçerli olur ([03-things](../03-things.md)).
@@ -256,6 +256,7 @@ Domain segment'leri sabittir:
 3. Bir readout'un default'u, engine'in raporlayacak bir şeyi olmadığında raporladığı değerdir (§10).
 4. `group`, `alias`, `alternative`, `handler`, `declaration`, `construct`, `value`, `function` ve `request` entry'lerinin default'u `none`'dır. Satırı olmayan bir handler ya da declaration hiçbir şey yapmaz.
 5. Editor'ün default'a eşit satırları nasıl ele aldığı [08-document-editor](../08-document-editor.md) §8.10'dadır. Editor tasarımcının açıkça yazdığı bir satırı, özellikle bir instance override'ını, default'a ya da template'in değerine eşit olsa bile hiçbir zaman kendiliğinden silmez.
+6. **Açık sabitleme.** Değeri, yerini aldığı default'a (schema default'u, alt layer'ın değeri ya da parameter default'u) eşit bir sabit olan satır ya da argument hiçbir zaman D2105 değildir: açık sabitleme kasıtlıdır ([10-diagnostics](../10-diagnostics.md)). Bu, bu dosyadaki (§8, §9.1) ve domain dosyalarındaki her D2105 durumu için geçerlidir; etkisiz bir group'un configuration satırı da, değeri default'una eşit bir sabitse D2105 almaz.
 
 ---
 
@@ -311,7 +312,7 @@ Editor'ün bir group'u yazarken seçtiği minimal cover [08-document-editor](../
 ## 8. Behavior group'ları ve activator'lar
 
 1. Configuration'ı sadece bir özellik açıkken etkili olan bir group `activators` bildirir: bir ya da daha fazla leaf path'i. Özellik bir thing'de, activator'lardan en az birinin resolved değeri schema default'undan farklıyken **aktif**tir. Başka bir leaf'i atayan satır, default'undan farklı olsa bile group'u aktif etmez.
-2. Aktif olmayan bir group'un configuration leaf'lerinin etkisi yoktur. Checker group'un bir thing'de aktif olmadığını kanıtlayabildiğinde (her activator her kaynakta atanmamış ya da default'una eşit bir literal), group'un her configuration satırı D2105'tir.
+2. Aktif olmayan bir group'un configuration leaf'lerinin etkisi yoktur. Checker group'un bir thing'de aktif olmadığını kanıtlayabildiğinde (her activator her kaynakta atanmamış ya da default'una eşit bir literal), group'un her configuration satırı D2105'tir; değeri default'una eşit bir sabit olan satır hariç (§6.2 madde 6).
 3. Kendi activator'larını bildiren bir alt group onlarla yönetilir: `motion.transition.enter`, `motion.transition` içinde kendi `from`'uyla aktif olur.
 4. "Altındaki herhangi bir leaf default'undan farklıysa aktif" kuralı hiçbir yerde kullanılmaz. Her domain'in behavior group'ları satırlarında `activators:` etiketiyle yazılır.
 5. Literal bir mode'un seçmediği bir alternative'in configuration satırı D2105'tir. Mode bir ifadeyse uyarı yoktur; configuration o alternative seçiliyken etkilidir.
@@ -397,11 +398,11 @@ Seçimin diğer mode'unun leaf'inin etkisi yoktur; mode literal ise D2105'tir.
    - `structure.template`: `true` ya da `false`;
    - `structure.instance`: bir template referansı, `NAME` ya da `NAME::NAME`;
    - `structure.slot`, `structure.slot.placeholder`, `structure.slot.fill`: bir symbol literal'i;
-   - `structure.example`: alanları parameter default'ları gibi sabit olan bir record literal'i; bu sabitler `var()` referansı içerebilir ([03-things](../03-things.md));
+   - `structure.example`: alanları sabit olan bir record literal'i ([05-expressions-types-functions](../05-expressions-types-functions.md) §5.9): literal'ler, bare adlar, `var()` referansları, sabitlerden oluşan list ve record literal'leri ve sabit argument'lı saf function çağrıları (sabit çağrılar), örneğin `time("2026-01-01T00:00:00Z")` ([03-things](../03-things.md) §6);
    - `navigation.route`: interpolation içermeyen bir text literal'i.
-3. Başka her değer (bir koşul, bir `$`, `@`, `self` ya da `event` okuması, bir çağrı, `structure.example` dışında bir `var()`) D2110'dur; `navigation.route` için D3404'tür. Static bir leaf için bir spread girişi D2110'dur; runtime'da oluşan bir map'te atlanır (R7015).
+3. Başka her değer (bir koşul, bir `$`, `@`, `self` ya da `event` okuması, `structure.example` dışında bir `var()` ya da çağrı, `structure.example`'da sabit çağrı olmayan bir çağrı, örneğin `now()`) D2110'dur; `navigation.route` için D3404'tür. Static bir leaf için bir spread girişi D2110'dur; runtime'da oluşan bir map'te atlanır (R7015).
 4. Bu yüzden template'lik, instance'lık, slot işaretleri, standalone örnekler ve route'lar hiçbir zaman koşullu değildir.
-5. Static leaf'ler animatable, bind ya da token alan leaf'ler değildir ve ifade türleri sunmaz (§15.5). `structure.example`'ın alanları parameter type'larının sabit seçeneklerini, token'lar dahil, alır.
+5. Static leaf'ler animatable, bind ya da token alan leaf'ler değildir ve ifade türleri sunmaz (§15.5). `structure.example`'ın alanları parameter type'larının sabit seçeneklerini, token'lar ve sabit çağrılar dahil, alır (§15.5).
 6. `structure.example`'ın satır type'ı `map<any>`'dir; checker değeri root'un parameter'larından türetilen record type'ına karşı kontrol eder ([03-things](../03-things.md) §6.3). §4.3'ün 6. kuralının tek istisnası budur.
 
 ---
@@ -460,7 +461,7 @@ Leaf aralıkları satırlarındadır.
 
 1. Her entry bir `options` facet'i taşır: değerlerinin editor'e ve agent'a nasıl listeleneceği. Ontology'ye eklenen her capability böylece kendiliğinden bir seçenek olur ([agent.md](../../agent.md)).
 2. Engine her seçenek kümesini o anki belgeden, satırın site'ından ve `data.schema`'dan hesaplar. İnsan arayüzü ve agent aynı kümeleri kullanır; editor komutları ve seçenek sorgusu [08-document-editor](../08-document-editor.md)'dadır.
-3. **Geçerlilik.** Sunulan her seçenek o site'ta geçerlidir: değeri beklenen type'a atanabilir, aralığın içindedir ve yazıldığında bir check hatası doğurmaz. Uyarı doğuran seçenekler dışarıda bırakılmaz. Checker her komuttan sonra çalışır.
+3. **Geçerlilik.** Sunulan her seçenek o site'ta geçerlidir: değeri beklenen type'a atanabilir, aralığın içindedir ve yazıldığında bir check hatası doğurmaz. Uyarı doğuran seçenekler dışarıda bırakılmaz. Checker her komuttan sonra çalışır. Geçerlilik komutun bütün sonucuna göre değerlendirilir: `set(structure.instance, T)` T'nin her required parameter'ı için bir argument satırı da yazar, değerini T'nin `structure.example`'ındaki alandan, alan yoksa parameter type'ının zero value'sundan alarak. Required parameter'lı bir template de, sonuç bu satırlarla birlikte yeni bir hata taşımıyorsa, seçenektir ([03-things](../03-things.md) §4.2 madde 9, [08-document-editor](../08-document-editor.md) §8.3).
 4. Kümeler sonludur. Bir kaynak hiyerarşikse (token'lar collection → entry, path'ler domain → group → entry) seçim kademe kademe yapılır.
 
 ### 15.2 Notasyon
@@ -475,8 +476,8 @@ Leaf aralıkları satırlarındadır.
 | `token T` | Bu package'ın, referansı T'ye atanabilen her design variable'ı, `var(c.e)` olarak: önce collection (ada göre), sonra entry (yazıldığı sırayla). Bir ölçeğin adımları böylece kendi sırasıyla sunulur (§15.4). `token` tek başına entry'nin kendi type'ı demektir: group ve alias için shorthand type'ı, composite group için composite type. |
 | `token ±T` | `token T`'nin seçenekleri, ardından her birinin negatifi, `-var(c.e)` olarak. T `number` ya da `length`'tir; biçim negatif olabilen offset'ler içindir. |
 | `text` | "Text model ile üret"; package'ta zaten geçen text'ler (önce bu path'inkiler, sonra diğerleri, belge sırasıyla, tekrarsız); type'ı `text` olan design variable'lar `var(c.e)` olarak. |
-| `symbols p` | Package'ta p path'inin değeri olarak zaten kullanılan symbol'ler, ve text model'den, symbol member kuralına uyan (D1005) yeni bir symbol. |
-| `name` | Engine'in yeni bir ad önerisi ya da text model'den bir ad ([08-document-editor](../08-document-editor.md)). |
+| `symbols p` | Package'ta p path'inin değeri olarak zaten kullanılan symbol'ler, ve yeni bir symbol: engine onu model çağrısı olmadan üretir; agent anlamlı bir ad için text model'i çağırabilir ([08-document-editor](../08-document-editor.md) §8.7). İkisi de symbol member kuralına uyar (D1005). |
+| `name` | Engine'in ürettiği yeni bir ad, `thing-3` gibi; model çağrısı yoktur ([08-document-editor](../08-document-editor.md) §8.7). Agent anlamlı bir ad için text model'i çağırabilir; ad yine ad kurallarına uyar. Text model'in asıl işi görünen metindir (`text`). |
 | `things` | `self`, `parent` ve satırın site'ının `@name` ile adlandırabildiği thing'ler, ağaç sırasıyla ([05-expressions-types-functions](../05-expressions-types-functions.md)). |
 | `ids` | Belgede selection scope'un item'larına yazılmış `identity.id` değerleri, text olarak. |
 | `refs K` | Site'ın ulaşabildiği K türündeki var olan adlar. K şunlardan biridir: `states`, `sources`, `handles`, `screens`, `templates`, `slots`, `contract-data`, `contract-actions`, `requests`, `custom-events`, `axes`. `templates` bu package'ın template'leri, sonra her direct dependency'ninkiler `alias::name` olarak; `slots` instance'ın template'indeki placeholder adları, `default` hariç (işaretsiz fill onu doldurur). |
@@ -495,10 +496,10 @@ Leaf aralıkları satırlarındadır.
 | `key X` | Keyed bir handler'ın key kısmı: her filter argument'ı için, argument sırasıyla, X'in biçimleri; prefix ve trigger key'lerinde §15.6'nın kümeleri. |
 | `actions` | Action kurucusu (§15.5). |
 | `operands …` | Bir action ya da ifade biçimi olan construct için her operand'ın seçenekleri. |
-| `entries` | Declaration kurucusu: `add entry` / `finish`; her entry'nin adı `name`'den, type'ı type seçiminden, default'u o type'ın seçeneklerinden, `key`'i (persistence) `name`'den; key'in `syntax`'taki entry biçimine göre ([04-state-data-contract](../04-state-data-contract.md)). `data.binding` entry'lerinin sağ tarafı contract'ın data üyeleri ve named argument'larıdır. |
-| `repeat` | Repeat clause kurucusu: source (scope'taki list değerleri), alias'lar (`name`), isteğe bağlı key (item type'ının scalar alanları) ([03-things](../03-things.md)). |
+| `entries` | Declaration kurucusu: `add entry` / `finish`; her entry'nin adı `name`'den, type'ı type kurucusundan ([08-document-editor](../08-document-editor.md) §8.5; bir contract üyesinin ya da system request'in sonucunun handle'ı tek bir seçenektir), default'u o type'ın seçeneklerinden, `key`'i (persistence) `name`'den; key'in `syntax`'taki entry biçimine göre ([04-state-data-contract](../04-state-data-contract.md)). `data.binding` entry'lerinin sağ tarafı contract'ın data üyeleri ve named argument'larıdır. |
+| `repeat` | Repeat clause kurucusu: source (scope'taki list değerleri), alias'lar (`as`'sız, yani `$item` ve `$index`, ya da `name`'den; `as $item[, $index]` `as`'sız yazıma eşdeğerdir), isteğe bağlı key (item type'ının scalar alanları) ([03-things](../03-things.md) §8.2). |
 | `read` | Yok: bir readout. İfade kurulurken type'ı uyan bir runtime değeri olarak sunulur; parametreleri kendi type'larının seçeneklerini alır. |
-| `call` | Yok: bir function. Function çağrısı ifade kurulurken sunulur: önce group, sonra function. Argument'ları parametre type'larının seçeneklerini alır; lambda parametreleri lambda kurucusuyla kurulur. Request'ler `params` ile yazılır. |
+| `call` | Yok: bir function. Function çağrısı ifade kurulurken sunulur: önce group, sonra function. Argument'ları parametre type'larının seçeneklerini alır; lambda parametreleri lambda kurucusuyla kurulur ve adlarını editor, `$item`, `$index` ve görünen adlarla hiç çakışmayan bir şemayla verir (D1001, D1005; [08-document-editor](../08-document-editor.md) §8.6). Request'ler `params` ile yazılır. |
 | `—` | Yok: satır değer tutmaz. |
 
 ### 15.3 Type'a göre facet
@@ -522,7 +523,7 @@ Satırlar facet'lerini bu tabloya göre yazar; bir satır ancak daha dar ya da d
 | record ya da engine record type'ı | `record` |
 | `list<T>` | `list of X`, X T'nin facet'i |
 | `map<T>` | `map` |
-| `T?` | T'nin facet'i. `none` seçenek değildir; değeri temizlemek satırı siler. |
+| `T?` | T'nin facet'i, ardından `none` (aşağıdaki kural). |
 | birden çok kind'ın union'ı | her kind'ın facet'i, union sırasıyla; token biçimleri sabit seçeneklerden sonra gelir: `length \| fill \| fit` → `enum fill, fit; token length` |
 | bind leaf | type'ın facet'i ve `lvalue T` |
 | handler | `key …; actions` ya da `actions` |
@@ -530,6 +531,12 @@ Satırlar facet'lerini bu tabloya göre yazar; bir satır ancak daha dar ya da d
 | `any`, `file`, `time`, `expr`, `datapath`, `source<…>`, `handle<…>` | `—`: sabit seçenek yok; sadece ifade türleri (§15.5) |
 
 Bir instance'ın argument satırlarının facet'i parameter type'larından bu tabloyla türetilir; `bind T` bir parameter'ın facet'i `lvalue T`'dir ([03-things](../03-things.md)).
+
+**`none` seçeneği.** `none` "atanmamış" demektir (§6.1). Bir değer konumunda, konumun sabit ve token seçeneklerinden sonra şu durumlarda sunulur:
+1. Konumun beklenen type'ı optional'dır: bir record alanı ya da list elemanı, bir function, request ya da contract argument'ı, `set`'in değeri gibi bir action operand'ı (`set $picking = none`, `focus none`), bir `structure.example` alanı, default'lu ya da optional bir parameter'ın argument'ı ve bunlara `? :` dalları ya da `match` kolları üzerinden ulaşılan konumlar.
+2. Konum, bir property satırının değerinden `? :` dalları ve `match` kolları üzerinden ulaşılan bir daldır; leaf'in type'ı optional olmasa da. Orada `none` kapsanan leaf'leri o değerlendirme için atanmamış bırakır ve her leaf bir sonraki kaynağına düşer (§6.1 madde 4, [05-expressions-types-functions](../05-expressions-types-functions.md) §8.3): `geometry.size.min.height: self.responsive.pointer == coarse ? 44 : none`.
+
+`none` bir satırın bütün değeri olarak hiçbir zaman sunulmaz (D2112): değeri temizlemek `remove` komutudur ([08-document-editor](../08-document-editor.md) §8.3). Bir action slot'unda da sunulmaz (D2707).
 
 ### 15.4 Ölçekler ve token'sız değerler
 
@@ -544,7 +551,7 @@ Bir instance'ın argument satırlarının facet'i parameter type'larından bu ta
 
 1. Static olmayan her değer konumunda, facet'in sabit ve token seçeneklerinden sonra ifade türleri sunulur: state ya da parameter (scope'taki `$x`'ler; handler değerlerinde `event` alanları), capability'nin runtime değeri (type'ı uyan leaf ve readout okumaları), thing referansı (`things`, `@{…}`), operatör, function çağrısı (`logic.functions`, sonucu uyanlar), koşul (`? :`), `match` (konulu ya da konusuz), metin şablonu (text için), list ya da record kurma, ve sadece action slot'larında action ([agent.md](../../agent.md)).
 2. Bir tür, sadece engine onu atanabilir parçalarla tamamlayabildiğinde sunulur. Parçaları (operand'lar, argument'lar, dallar, kollar, elemanlar) aynı kurallarla, kendi beklenen type'larına göre sunulur.
-3. Static bir leaf'te sadece facet'in sabit seçenekleri sunulur.
+3. Static bir leaf'te sadece facet'in sabit seçenekleri sunulur. `structure.example`'ın alanlarında bunlara sabit çağrılar eklenir ([05-expressions-types-functions](../05-expressions-types-functions.md) §5.9): sonucu alanın type'ına uyan bir function'ın, argument'ları `var()` içermeyen sabit seçeneklerden kurulan çağrısı, `time("2026-01-01T00:00:00Z")` gibi. *env* olarak değerlendirilen çağrılar, `now` ve `uid` sunulmaz.
 4. **Action kurucusu.** Önce action kelimesi (§18'in 25 action kelimesi ve `prevent`, `stop`, `close`), sonra operand'ları, her biri kendi construct satırının `operands` seçenekleriyle ([04-state-logic-data](04-state-logic-data.md)): yazma hedefleri için `lvalue T`, `show`, `hide`, `focus`, `scroll` için `things`, `navigate` ve `open` için `refs screens`, `invoke` için `refs contract-actions` ve `refs requests`, `emit` için `refs custom-events`, `reload` için `refs sources`, `undo` ve `redo` için `state.history`'deki state'ler, zaman operand'ları için `duration` facet'i (§15.3). İki ya da daha çok action bir list olarak item item kurulur. Bir action'ın izinli olmadığı yer (slot kuralları, `stop` ve `prevent`'in yerleri) seçenek üretmez ([06-behavior](../06-behavior.md)).
 
 ### 15.6 Key seçenekleri

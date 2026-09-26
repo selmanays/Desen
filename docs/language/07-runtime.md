@@ -402,7 +402,7 @@ Son pass'ten sonra kalan kirli layout işi, bekleyen `focus` ve `scroll` effect'
 Bir X thing'i için, maintenance onu mount etmeden önce sırasıyla:
 1. X `structure.each` taşıyorsa source'u değerlendirilir ve her item için bir copy düşünülür (§9). Aşağıdaki adımlar her copy için ayrı çalışır.
 2. X bir instance ise argument'ları instance'ın site'ında değerlendirilir ve parameter'lara bağlanır ([03](03-things.md) §4.2).
-3. X'in `existence.mounted` leaf'i precedence ile çözülür ([03](03-things.md) §11). Template root'un satırı template scope'unda, argument'lar bağlandıktan sonra değerlendirilir. Değer X'in parameter'larını, X'in kendi `each` alias'larını ve X'in parent'ından görünen her adı okuyabilir; kısıtları D3004'tür ([schema/01](schema/01-geometry-layout.md)).
+3. X'in `existence.mounted` leaf'i precedence ile çözülür ([03](03-things.md) §11). Template root'un satırı template scope'unda, argument'lar bağlandıktan sonra değerlendirilir. Scope'u her property değerininki gibidir ([05](05-expressions-types-functions.md) §6.1): X'in kendi `structure.each` alias'ları, atalarının `structure.each` alias'ları ve declaration'ları, template root'un satırında da template'in parameter'ları görünür. Sadece X'in kendi declaration'ları, `self` ve X'e ya da bir descendant'ına çözülen bir `@name` okunamaz, çünkü değerlendirme sırasında henüz yoktur (D3004, [schema/01](schema/01-geometry-layout.md) E3).
 4. X sadece değer `true` ise ve recursion sınırını aşmıyorsa (§8.6) mount edilir.
 5. `existence.mounted` değerlendirilemezse yapı olduğu gibi kalır: mount'lu X mount'lu, mount'suz X mount'suz kalır ve neden bildirilir. Bir `structure.each` source'u değerlendirilemezse mevcut copy'ler kalır; ilk değerlendirmede hiç copy oluşmaz.
 
@@ -793,5 +793,24 @@ Bu sınırlar engine sabitleridir (§17); language major 1 içinde değişmez. H
 **DEFAULT_ENVIRONMENT.** Canvas, headless koşular ve eksik environment alanları bu değeri kullanır. `responsive.*` readout'larının default'ları da buradan gelir ([schema/05](schema/05-motion-responsive-system-structure.md)). Type'ı `desen::Environment`'tır ([05](05-expressions-types-functions.md)).
 
 ```
-{ viewport: { width: 1280, height: 800, safe-area: { top: 0, right: 0, bottom: 0, left: 0 } }, density: 1, pointer: fine, input: { touch: false, hover: true, keyboard: true, modality: pointer }, platform: { os: linux, shell: web }, preference: { color-scheme: light, locale: en, direction: ltr, time-zone: "UTC", reduced-motion: false, reduced-transparency: false, contrast: standard, text-scale: 1 }, window: { focused: true, fullscreen: false } }
+{
+  viewport: { width: 1280, height: 800, safe-area: { top: 0, right: 0, bottom: 0, left: 0 } },
+  density: 1,
+  pointer: fine,
+  input: { touch: false, hover: true, keyboard: true, modality: pointer },
+  platform: { os: linux, shell: web },
+  preference: {
+    color-scheme: light,
+    locale: en,
+    direction: ltr,
+    time-zone: "UTC",
+    reduced-motion: false,
+    reduced-transparency: false,
+    contrast: standard,
+    text-scale: 1,
+  },
+  window: { focused: true, fullscreen: false },
+}
 ```
+
+Değer canonical biçimde, yapıya göre kırılarak yazılmıştır ([08](08-document-editor.md) §4.5).

@@ -273,7 +273,7 @@ Parser bir key'i path ve isteğe bağlı bir argument list'i olarak okur. Checke
 ### 3.2 Filtre argument'ları
 
 1. Bir event'in filtre imzası row'unun `arguments` kolonundadır ([schema/00](schema/00-model.md)). Örnekler: `interaction.keyboard.key(name: text? = none, phase: press | release = press)`, `interaction.pointer.press(button: desen::PointerButton? = primary)`.
-2. Filtre argument'ları bildirilen type'ın literal sabitleridir: text, symbol, number ya da `none`. Başka bir ifade, bildirilenden fazla argument ve argument almayan bir key'e verilen argument D2701'dir. Biçimi bozuk bir literal (bir key adı, bir chord) D2108'dir.
+2. Filtre argument'ları bildirilen type'ın literal sabitleridir: text, symbol, number ya da `none`, yani [01](01-syntax.md) §6.10'daki `constant` biçimi. Sabit argument'lı saf bir function çağrısı sabit bir ifade olsa da ([05](05-expressions-types-functions.md) §5.9) filtre argument'ı değildir, çünkü key'in kimliği canonical metnidir (§3.3). Başka bir ifade, bildirilenden fazla argument ve argument almayan bir key'e verilen argument D2701'dir. Biçimi bozuk bir literal (bir key adı, bir chord) D2108'dir.
 3. Yazılmayan argument default'unu alır. Bir phase argument'ının default'u listelenen ilk phase'dir.
 4. Bir key bir event'le, default'lar doldurulduktan sonra her filtresi event'in karşılık gelen değerine eşitse eşleşir. İsteğe bağlı bir filtrede `none` her değerle eşleşir.
 5. `logic.when` herhangi bir koşul ifadesi ve isteğe bağlı olarak ikinci argument olarak çıplak `changes` alır; başka bir ikinci argument D2701'dir. `network.*` tam olarak bir VAR alır (D3602, D3704).
@@ -373,9 +373,10 @@ Her ontology event'in bubble edip etmediği, `prevent`'in iptal ettiği built-in
    - `screen`: device px;
    - bir thing değeri `T`: `T`'nin local space'i, handler thing'iyle ilişkisi ne olursa olsun. `event.position(@track)` ve `event.delta(@{$id}.parent ?? @world)` geçerlidir.
 3. `none`, unmount olmuş ya da hiç layout edilmemiş (ve cull edilmiş bir virtual item olmayan) bir thing argument'ı runtime hatasıdır (R7011).
-4. `delta(S)`, `convert(p1, viewport, S) − convert(p0, viewport, S)`'dir; iki nokta da dispatch anındaki transform zinciriyle çevrilir. Delta'lar vektör olarak, transform zincirinin sadece doğrusal kısmıyla çevrilir. Böylece gesture sırasında hareket eden bir thing kendi hareketini delta'ya geri beslemez.
-5. Hit-testing ve payload konumları son üretilen frame'in boyanmış geometrisini kullanır; motion dahil. Readout'lar oturmuş geometriyi okur ([schema/01](schema/01-geometry-layout.md)).
-6. Deferred body'ler `event`'i değerle yakalar (§2.8).
+4. **Konum her zaman vardır.** Payload alanı olarak okunan `position(space)` ve `delta(space)` `desen::Point` döndürür, optional değildir: bu alanları taşıyan her event'in bir konumu vardır, keyboard'dan ve assistive action'lardan sentezlenenler dahil (§5.9, [schema/03](schema/03-interaction-input.md) P1). Bu yüzden okunmaları `??` ya da presence test istemez; çözülemeyen bir space madde 3'teki gibi runtime hatasıdır. `interaction.pointer.position` readout'u ise `desen::Point?` kalır ve pointer yokken `none` okur (§4.13).
+5. `delta(S)`, `convert(p1, viewport, S) − convert(p0, viewport, S)`'dir; iki nokta da dispatch anındaki transform zinciriyle çevrilir. Delta'lar vektör olarak, transform zincirinin sadece doğrusal kısmıyla çevrilir. Böylece gesture sırasında hareket eden bir thing kendi hareketini delta'ya geri beslemez.
+6. Hit-testing ve payload konumları son üretilen frame'in boyanmış geometrisini kullanır; motion dahil. Readout'lar oturmuş geometriyi okur ([schema/01](schema/01-geometry-layout.md)).
+7. Deferred body'ler `event`'i değerle yakalar (§2.8).
 
 ### 4.3 Event path
 

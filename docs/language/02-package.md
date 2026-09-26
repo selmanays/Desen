@@ -392,8 +392,8 @@ variables color: color
 
 ### 8.5 Değerler
 
-1. Her değer bir sabittir ([05](05-expressions-types-functions.md) §5.9).
-2. Başka her şey D2209'dur: `$`, `@`, `self`, `parent` ya da `event` okuması, bir function çağrısı, bir operatör, `? :`, `match`, interpolation ve action.
+1. Her değer bir sabittir ([05](05-expressions-types-functions.md) §5.9). Sabit argument'lı saf bir function çağrısı da sabittir: `alpha(#0D99FF, 0.5)`.
+2. Başka her şey D2209'dur: `$`, `@`, `self`, `parent` ya da `event` okuması; argument'larından biri sabit olmayan ya da saf olmayan (*env* işaretli, `now`, `uid`; [05](05-expressions-types-functions.md) §14.5) bir function çağrısı; bir operatör, `? :`, `match`, interpolation ve action.
 3. Değer T'ye atanabilir olmalıdır (D2406, [05](05-expressions-types-functions.md)).
 4. Bir `var()` referansı sadece bu package'ın var olan bir collection'ını ve entry'sini adlandırır (D1104). `collection.entry`'den uzun bir path D0102'dir ([01](01-syntax.md)).
 5. `var()` referansları bir döngü oluşturamaz (D2201). Bir referans aynı collection'daki bir entry'yi de adlandırabilir: `focus: var(color.primary)`.

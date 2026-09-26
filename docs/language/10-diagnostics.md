@@ -276,7 +276,7 @@ Registry'nin "Aşama" sütunu her D kodunu hangi aşamanın verdiğini gösterir
 
 ### 6.2 Derleme zamanı kodları
 
-"Anlam" sütunu `data.schema.diagnostics`'in `message` metnidir.
+"Anlam" sütunu `data.schema.diagnostics`'in `message` metnidir. Anlam metinlerindeki "constant" [05](05-expressions-types-functions.md) §5.9'daki sabittir; sabit argument'lı saf bir function çağrısı, örneğin `time("2026-01-01T00:00:00Z")`, de sabittir. Checker sabitleri değerlendirir: her çalışmada başarısız olan bir sabit çağrı D2605'tir.
 
 | Kod | Seviye | Aşama | Anlam |
 |---|---|---|---|
@@ -319,7 +319,7 @@ Registry'nin "Aşama" sütunu her D kodunu hangi aşamanın verdiğini gösterir
 | D1002 | E | check | An `@name` that resolves to two things at the same distance. |
 | D1003 | E | check | A reference into a repeated thing from outside it without copy keys, including an `events.listen` key. |
 | D1004 | E | check | A bare name with more than one candidate: a symbol member, assets of different kinds, a template or a screen. |
-| D1005 | E | check | A reserved or conflicting name: `_` as a name, symbol member, record field or value outside patterns and the last guard arm; a reserved word, a built-in type name, `bind` or an uppercase-initial word as a symbol member, mode name, screen, template, asset or font family name; a declared `$item` or `$index`; a screen or template named `back`, `url` or `else`; a custom event named `else`. |
+| D1005 | E | check | A reserved or conflicting name: `_` as a name, symbol member, record field or value outside patterns and the last guard arm; a reserved word, a built-in type name, `bind` or an uppercase-initial word as a symbol member, mode name, screen, template, asset or font family name; a declared `$item` or `$index`, except `$item` as the element alias and `$index` as the index alias in the `as` of a `structure.each`; a screen or template named `back`, `url` or `else`; a custom event named `else`. |
 | D1006 | E | check | A `$x` that resolves to no declaration. |
 | D1007 | E | check | An `@name` that resolves to no thing. |
 | D1008 | E | check | Two sibling things with the same name. |
@@ -338,7 +338,7 @@ Registry'nin "Aşama" sütunu her D kodunu hangi aşamanın verdiğini gösterir
 | D2102 | E | check | An unknown path, including `<leaf>.<field>` forms, removed paths, physical sides, symbol entries used as paths and unknown request paths. |
 | D2103 | E | check | Two lines of one layer, or two keys of one literal map, with equal coverage that set the same leaf. |
 | D2104 | E | check | A path used where its class does not allow it. |
-| D2105 | W | check | A line or action that provably has no effect, including a `let` whose name is never read. |
+| D2105 | W | check | A line or action that provably has no effect, including a `let` whose name is never read; a line or argument whose value is a constant equal to the default it replaces (the schema default, a lower layer's value or the parameter's default) is never one, because explicit pinning is intentional. |
 | D2106 | E | check | A key of a literal path map or `structure.spread` map, a keyframe key or a `motion.transition.properties` entry that is not allowed, or a literal value in such a map that does not fit its key. |
 | D2107 | E | check | A bind leaf given an lvalue whose type is not exactly the leaf's type. |
 | D2108 | E | check | A constant that breaks a schema format or range: a key name, chord, input mask, SVG path data or non-`https` URL; a stop or keyframe `at`; unsorted literal keyframes; an easing `x1` or `x2`; a `%` part on a `px only` row; any literal, or `var()` in some mode, outside a row's range. |
@@ -397,7 +397,7 @@ Registry'nin "Aşama" sütunu her D kodunu hangi aşamanın verdiğini gösterir
 | D3001 | E | check | A required parameter without a value: an instance argument, a field of a `navigate` or `open` record, or an argument of a system request. |
 | D3002 | E | check | A `bind` argument that is not an lvalue of the exact type, covariant `bind symbol` and `bind any` excepted. |
 | D3003 | E | check | `structure.slot.fill` on a thing not written directly in an instance body, a fill that names no placeholder of the template, or an unmarked fill when the template has no `default` placeholder. |
-| D3004 | E | check | `existence.mounted` reads the thing's own declarations, `self`, or an `@name` that resolves to the thing or a descendant. |
+| D3004 | E | check | `existence.mounted` reads a declaration of the thing itself other than its `structure.each` aliases, `self`, or an `@name` that resolves to the thing or a descendant. |
 | D3006 | E | check | A screen or contract member referenced outside a screen file. |
 | D3007 | E | check | `state.persistence` outside a screen file. |
 | D3008 | E | check | `structure.parameters` or `events.custom` on an instance. |
@@ -470,7 +470,7 @@ Registry'nin "Aşama" sütunu her D kodunu hangi aşamanın verdiğini gösterir
 | D4511 | E | deploy | `bindings.json`: invalid `credentials`, `store` or `clear`. |
 | D4512 | E | deploy | `bindings.json`: a URL that is not `https`, where `http` is allowed only for localhost. |
 | D4513 | E | deploy | `bindings.json`: an invalid JSON Pointer. |
-| D5001 | E | check | An `accessibility.relations` target that can be resolved statically does not exist. |
+| D5001 | E | check | A thing reference in an `accessibility.relations` value that can be resolved statically, an `@name` or an `@{}` fixed for every instance, resolves to no thing. |
 | D5002 | W | check | A focusable or interactive thing without an accessible name. |
 | D5003 | W | check | A thing with the role `tab` without `accessibility.relations.controls`. |
 | D5004 | W | check | A focusable thing inside `accessibility.semantics.hidden`. |
@@ -531,7 +531,7 @@ Bütün R kodlarının aşaması `runtime`'dır.
 | R7015 | W | A runtime path-map, spread or `expand` entry was skipped: an unknown or disallowed key, a value that does not fit, or an `expr` or function value. |
 | R7016 | W | Two runtime map keys of equal coverage set the same leaf; the later key won. |
 | R7017 | W | An anchor cycle; the things in it were placed unanchored. |
-| R7018 | W | A relation target is missing; the relation is left out of the semantics tree. |
+| R7018 | W | A relation target other than `none` is missing at runtime; the relation is left out of the semantics tree. |
 | R7101 | W | A deep link matched no route. |
 | R7102 | W | A gesture-gated effect ran outside a gesture chain, an `open url` scheme is not allowed, an embedded package's system request was denied, or `system.file.save` was given a URL outside the `media` origins. |
 | R7103 | W | A `scroll` target does not scroll. |

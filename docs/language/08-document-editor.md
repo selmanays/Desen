@@ -202,7 +202,7 @@ type Note = { before: list<text>, after: text?, end: list<text> }
 
 1. Parser'ın katladığı biçimler (negatif literal, karışık length) [01](01-syntax.md) §5.5'tedir.
 2. `alias::name` hiçbir zaman plain değer değildir; bir `qualified` node'udur, çünkü runtime symbol'leri package taşımaz.
-3. Literal biçimi olmayan runtime türlerinin (time, thing, handle, source, file, lambda, function) plain değeri yazdırılamaz (§5.2). Editor böyle bir değeri onu üreten bir ifade olarak saklar.
+3. Literal biçimi olmayan runtime türlerinin (time, thing, handle, source, file, lambda, function) plain değeri yazdırılamaz (§5.2). Editor böyle bir değeri onu üreten bir ifade olarak saklar. Sabit bir time, sabit bir çağrıdır ([05](05-expressions-types-functions.md) §5.9): `time("2026-01-01T00:00:00Z")`.
 
 ### 2.3 İfade node'ları
 
@@ -361,7 +361,7 @@ Bilinmeyen option'lar bilinenlerden sonra ada göre gelir. Option'ların anlamı
 
 1. **Tek boşluk:** binary operatörlerin, `=`'in, koşulun `?` ve `:`'ının, `??`'ın, `->`'ın ve type'lardaki ve pattern'lerdeki `|`'ın iki yanında; her `,`'den sonra; bir key'i değerinden ayıran her `:`'dan sonra (satırlar, record alanları, adlı argument'lar, match kolları, entry type'ları, type alanları, parametreler).
 2. **Boşluk yok:** `:`, `,` ve optional type'ın `?`'ından önce; `( )`, `[ ]`, `< >`, `@{ }`, `var( )` ve interpolation `{ }`'nin içinde; `::` ve `.`'nın yanında. Unary `-` operand'ına bitişiktir. `not`'tan sonra tek boşluk gelir.
-3. Boş olmayan record, record type, declaration ve binding süslü parantezlerinin içinde tek boşluk vardır: `{ a: 1 }`, `{ a: text }`, `{ $a = 1 }`. Boşlar `[]`, `{}` ve `()` yazılır.
+3. Tek satırda yazılan boş olmayan record, record type, declaration ve binding süslü parantezlerinin içinde tek boşluk vardır: `{ a: 1 }`, `{ a: text }`, `{ $a = 1 }`. Boşlar `[]`, `{}` ve `()` yazılır. Kırılmış düzen §4.5'tedir.
 4. Kelimeler tek boşlukla ayrılır:
 
    | Construct | Canonical metin |
@@ -404,18 +404,60 @@ Bilinmeyen option'lar bilinenlerden sonra ada göre gelir. Option'ların anlamı
 
 ### 4.5 Satır kırma
 
-1. **Tek kural.** İki ya da daha fazla **action item**'ı olan bir list, üyenin değerinin bir item konumunda duruyorsa her item'ı ayrı satıra yazılır. Item konumları, değerin kendisi ve bu yoldan ulaşılan list item'ları, match kolu değerleri, `then`, `else` ve `do` operand'ları ve `set`/`let` sağ taraflarıdır ([01](01-syntax.md) §6.9).
-2. Printer schema'ya bakmaz. Action item'ı şunlardan biridir: bir action node'u; `prevent`, `stop` ya da `close` symbol'ü; kol değerlerinden biri action item'ı olan bir `match`.
-3. İç içe list'ler kendi başlarına karar verir.
-4. **Başka hiçbir şey kırılmaz.** Record'lar, diğer list'ler, çağrılar, `invoke` argument'ları, `match`, `and`/`or` zincirleri, declaration değerleri, event listeleri, repeat değerleri ve key argument'ları tek satırdır. Key argument'larının, record alanlarının, call argument'larının, `? :` operand'larının ve declaration değerlerinin içindeki bir list ne tutarsa tutsun tek satırdır: `logic.when($mode in [stop, close])`.
-5. **Kırılmış list düzeni.** `[` fiziksel satırını bitirir. Her item kendi satırındadır, `[`'i tutan satırdan 2 fazla girintilidir ve arkasından `,` gelir. `]`, o satırın girintisinde yeni bir satır başlatır; construct'ın geri kalanı onun arkasından devam eder: `] else emit c`.
-6. **Parametre listeleri.** Beş ya da daha fazla parametreli bir `data` ya da `action` parametre listesi aynı düzenle kırılır; result `)`'ın arkasından gelir: `): stream<Chunk>`.
-7. **Tek satırlık yazım.** `format-value(key, value, true)` kırmayı kapatır ([05](05-expressions-types-functions.md) §15.9). Parser iki biçimi de kabul eder, çünkü parantez içindeki satır sonlarını yok sayar. Kuralı sadece dosya yazdırma uygular.
+1. **Biçim karar verir, genişlik değil.** Bir değerin kırılıp kırılmadığını sadece biçimi belirler: eleman sayısı, iç içelik ve bir elemanın kırılıp kırılmadığı. Satır genişliği hiçbir zaman sayılmaz. Aynı değer bu yüzden her zaman aynı satırlara bölünür ve bir değişikliğin diff'i değişen elemanların satırlarında kalır. Printer schema'ya bakmaz.
+2. **Container'lar.** Sadece şu construct'lar kırılır:
+
+   | Container | Elemanları |
+   |---|---|
+   | list: `list` node'u ya da plain list; action listeleri ve `event-declarations` dahil | item'lar; entry'ler |
+   | record: `record` node'u ya da plain record; map literal'leri dahil | alanlar |
+   | `declarations` | entry'ler |
+   | `match` | kollar |
+
+   Başka hiçbir construct kendisi kırılmaz: function çağrılarının, `invoke`'un ve `member-call`'ın argument listeleri, tuple'lar, `repeat` değerleri, operatör zincirleri, lambda'lar ve type'lar (record type'ları ve union'lar dahil). İçlerindeki container'lar kendi biçimlerine göre kırılır.
+3. **Tek satırlık bağlamlar.** Key argument'larının ve interpolation'ların içindeki her şey biçimi ne olursa olsun tek satırdır: `logic.when($step in [cart, address, shipping, payment, review])`. Key metni identity'nin parçasıdır (§6.1).
+4. **Derinlik.** Container olmayan bir değerin derinliği 0'dır. Bir container'ın derinliği 1 artı alt ağacındaki container'ların en büyük derinliğidir (container yoksa 0); alt ağaç çağrıların, operatörlerin ve `match` subject'inin içini de kapsar: `[1, 2]` 1, `[[1], 2]` 2, `{ a: [{ b: 1 }] }` 3.
+5. **Kural.** Container'lar içten dışa karara bağlanır:
+   1. İki ya da daha fazla **action item**'ı olan bir list her zaman kırılır. Action item'ı şunlardan biridir: bir action node'u; `prevent`, `stop` ya da `close` symbol'ü; kol değerlerinden biri action item'ı olan bir `match`.
+   2. Başka her container sadece şu üç koşulun hepsi tuttuğunda tek satırdır: en çok 4 elemanı vardır, kırılan hiçbir elemanı yoktur ve derinliği en çok 2'dir. Aksi halde kırılır.
+   3. Bir eleman, içinde tek satırlık bir bağlamın dışında kırılan bir container varsa kırılır. Bu yüzden değeri kırılan bir kol `match`'ini, değeri kırılan bir entry declaration değerini, kırılan bir item dıştaki list'i kırar.
+   4. Boş bir container (`[]`, `{}`) hiç kırılmaz.
+6. **Kırılmış düzen.** Açılış (`[`, `{`, ya da `match … {`) fiziksel satırını bitirir. Her eleman kendi satırındadır, açılışı tutan satırdan 2 fazla girintilidir ve arkasından `,` gelir. Kapanış (`]` ya da `}`), açılışı tutan satırın girintisinde yeni bir satır başlatır; construct'ın geri kalanı onun arkasından devam eder: `] else emit c`, `] as $tool`, `})`. Kırılmış düzende süslü parantezin içinde boşluk yoktur; tek satırlık bir container'da sondaki virgül yoktur.
+7. **Parametre listeleri.** Bir `data` ya da `action` üyesinin parametre listesi aynı eşiği izler: en çok 4 parametre tek satırdır, 5 ya da daha fazlası aynı düzenle kırılır. Result `)`'ın arkasından gelir: `): stream<Chunk>`.
+8. **Tek satırlık yazım.** `format-value(key, value, true)` kırmayı kapatır ([05](05-expressions-types-functions.md) §15.9). Parser iki biçimi de kabul eder, çünkü parantez içindeki satır sonlarını yok sayar ([01](01-syntax.md) §2). Kuralı dosya yazdırma ve `format-value(key, value, false)` uygular.
+9. **Örnek.**
+
+   ```
+   thing size-menu
+     geometry.size.height: match $size {
+       xs: 20,
+       sm: 28,
+       md: 36,
+       lg: 44,
+       xl: 52,
+     }
+     appearance.fill.color: $open ? #F5F5F5 : #FFFFFF
+     interaction.keyboard.key("Escape"): if $open then [
+       set $open = false,
+       set $size = md,
+     ] else emit dismiss
+     state.local: { $open = false, $size: xs | sm | md | lg | xl = md }
+     events.custom: [dismiss]
+     structure.template: true
+     structure.parameters: { $owner: { name: text, tags: list<text> } }
+     structure.example: {
+       owner: { name: "Ada", tags: ["admin"] },
+     }
+   ```
+
+   - `match` beş kolu olduğu için kırılır. `state.local` iki entry'li ve derinliği 1 olduğu için tek satırdır; union'ın beş üyesi sayılmaz, çünkü type'lar container değildir.
+   - Action listesi iki action'lı olduğu için kırılır; `else` `]`'nin arkasından devam eder.
+   - `structure.example`'ın derinliği 3'tür, bu yüzden kırılır. Tek elemanının derinliği 2'dir; o tek satırdır.
 
 ### 4.6 Yorumlar
 
 1. `before` satırları node'un hemen üstünde, node'un girintisinde yazılır: `// ` ve metin; boş metin `//`.
-2. `after` node'un baş satırının sonuna yazılır: bir boşluk, `//`, bir boşluk ve metin; boş metin sadece `//`. Gövde sahibi bir construct'ın baş satırı gövdeyi açan satırdır; diğerlerinde logical satırın son fiziksel satırıdır. Kırılmış bir listede `after` `]`'nin arkasında durur.
+2. `after` node'un baş satırının sonuna yazılır: bir boşluk, `//`, bir boşluk ve metin; boş metin sadece `//`. Gövde sahibi bir construct'ın baş satırı gövdeyi açan satırdır; diğerlerinde logical satırın son fiziksel satırıdır. Kırılmış bir değerde bu, son kapanışı tutan satırdır: `] // …`, `] else emit c // …`.
 3. `end` satırları node'un gövdesinin son satırından sonra, son child'ın kendi note'larından da sonra, gövdenin girintisinde yazılır.
 4. File `head` dosyanın başında, `tail` sonunda, sütun 0'da yazılır. Aralarındaki boş satırlar §4.1'dedir.
 5. Hiçbir şey sütunlara hizalanmaz. Yorumun türü korunur: satır sonu yorumu satır sonunda, üstteki yorum üstte kalır.
@@ -512,7 +554,7 @@ N(d) şunları değiştirmez:
 2. **Round-trip.** Yazdırılabilir her belge d için `parse-package(format-package(d)).document = N(d)`. Check hataları ve hole'ları olan belgeler buna dahildir.
 3. **`fmt`.** Parse edilen her metin için `fmt(t) = format(parse(t))` ve `fmt(fmt(t)) = fmt(t)`. Parse edilmeyen bir metnin `fmt`'si yoktur.
 4. **Canonical metin.** `fmt(t) = t` olan metin canonical'dır.
-5. **Yerellik.** Bir dosyanın metni sadece belgenin o dosyaya düşen parçasına, dosyanın türüne ve engine'in ontology sırasına bağlıdır. Formatter type'lara, contract'a, template'lere, başka dosyalara ya da satır genişliğine bakmaz. Ontology sırası sadece eklenerek büyüdüğünden var olan canonical metinler yeni bir minor'da canonical kalır.
+5. **Yerellik.** Bir dosyanın metni sadece belgenin o dosyaya düşen parçasına, dosyanın türüne ve engine'in ontology sırasına bağlıdır. Formatter type'lara, contract'a, template'lere, başka dosyalara ya da satır genişliğine bakmaz; satır kırma sadece değerin biçimine bağlıdır (§4.5). Ontology sırası sadece eklenerek büyüdüğünden var olan canonical metinler yeni bir minor'da canonical kalır.
 6. **Kayıpsızlık.** Formatter belgenin tuttuğu hiçbir şeyi düşürmez, eklemez, §3'ün dışında yeniden sıralamaz ve yuvarlamaz: default'a eşit bir argument, default'a eşit bir `key`, isteğe bağlı bir entry type'ı, boş bir note ya da boş bir gövde dahil.
 
 ### 5.4 Araçlar
@@ -559,7 +601,7 @@ Mount edilmiş bir thing'in runtime identity'si belge identity'sini genişletir.
 
 ### 6.3 Line map
 
-`format-package`'ın döndürdüğü `lines`, her belge identity'sini `path:line`'a eşler. Line, node'un baş satırının 1'den başlayan numarasıdır; `before` yorumları hariçtir. Bir declaration entry'si üyesinin satırını alır. Diagnostic'ler ve PR notları bu eşlemeyi kullanır ([10](10-diagnostics.md)).
+`format-package`'ın döndürdüğü `lines`, her belge identity'sini `path:line`'a eşler. Line, node'un ilk satırının 1'den başlayan numarasıdır; `before` yorumları hariçtir. Bir declaration entry'si, değer kırılmışsa (§4.5) kendi satırını, değilse üyesinin satırını alır. Diagnostic'ler ve PR notları bu eşlemeyi kullanır ([10](10-diagnostics.md)).
 
 ---
 
@@ -608,7 +650,7 @@ Mount edilmiş bir thing'in runtime identity'si belge identity'sini genişletir.
 
 ### 8.3 Komutlar
 
-Her editor işlemi aşağıdaki komutlardan biridir. Komutlar hedeflerini identity'leriyle adlandırır (§6). Panel ve agent düzenlenen node S'ye göre kısa yazımı kullanır: `set(p, v)`, `set(S@p, v)`'dir; `remove(p)`, `remove(S@p)`'dir.
+Her editor işlemi aşağıdaki komutlardan biridir. Komutlar hedeflerini identity'leriyle adlandırır (§6). Panel ve agent düzenlenen node S'ye (§8.2 madde 4) göre kısa yazımı kullanır: `set(p, v)`, `set(S@p, v)`'dir; `remove(p)`, `remove(S@p)`'dir. Düzenlenen node yokken, yani seçim `none` iken, hiçbir `set` ya da `remove` hiçbir option set'inde yoktur.
 
 | Komut | Parametreler | Etki |
 |---|---|---|
@@ -620,23 +662,25 @@ Her editor işlemi aşağıdaki komutlardan biridir. Komutlar hedeflerini identi
 | `duplicate(target)` | root olmayan bir thing | alt ağacının kopyasını onun hemen arkasına kardeş olarak ekler |
 | `move(target, placement)` | root olmayan bir thing, ya da sıralı bir eleman | taşır |
 | `delete(target)` | root olmayan bir thing, bir page, bir type, bir contract üyesi, bir collection ya da bir asset | siler |
-| `create(kind, name, type)` | `screen`, `template`, `type`, `contract-type`, `data-member`, `action-member` ya da `collection`; bir ad; `data-member`, `action-member` ve `collection` için bir type, diğerlerinde `none` | bir declaration ve dosyasını oluşturur |
+| `create(kind, name, type)` | `screen`, `template`, `type`, `contract-type`, `data-member`, `action-member` ya da `collection`; bir ad; `data-member`, `action-member` ve `collection` için bir type, diğerlerinde `none` | bir declaration ve dosyasını oluşturur; `screen` ve `template` için yeni page'i de `open` gibi açar |
 | `add-asset(folder, name, variant, file)` | `images`, `vectors` ya da `fonts`; bir ad; bir variant ya da `none`; bir dosya | bir asset ekler |
 | `rename(target, name)` | adı olan bir node; yeni ad | yeniden adlandırır ve referansları yeniden yazar (§8.10) |
 | `fix(diagnostic, index)` | bir diagnostic; fix-it'lerinden birinin sırası | fix-it'in edit'lerini uygular ([10](10-diagnostics.md)) |
 | `undo()`, `redo()` | — | §8.8 |
 
-**Değer tutan node'lar**, yani `set` ve `remove`'un hedefleri:
+**Değer tutan node'lar**, yani `set` ve `remove`'un hedefleri. Hedef, node'un §6.1'deki identity'sidir; S düzenlenen thing'dir:
 
-| Node | Değeri |
-|---|---|
-| bir thing'in argument'ı ya da property'si | bir belge değeri (§2) |
-| bir declaration entry'si | tek entry'lik bir declaration değeri: `{ $draft: Draft? }`, `[press]`; `set` sadece o entry'yi yazar |
-| bir type'ın alanı, `key`'i, `alias`'ı | bir type node'u; bir alan adı; bir type node'u |
-| bir contract üyesinin parametresi, result'ı, option'ı | bir type node'u; bir type node'u; bir belge değeri |
-| bir collection'ın type'ı, axis'i, entry'si, bir entry'nin mode değeri | bir type node'u; `{ name: symbol, modes: list<symbol> }`; bir belge değeri; bir belge değeri |
-| bir sample option'ı | bir belge değeri |
-| manifest'in `entry` option'ı, bir `uses` entry'si | bir screen adı; bir pin metni |
+| Node | Hedef | Değeri |
+|---|---|---|
+| bir thing'in argument'ı ya da property'si | `S@label`, `S@appearance.fill.color`, `S@interaction.keyboard.key("Enter")` | bir belge değeri (§2) |
+| bir declaration entry'si | üyenin hedefi, `:` ve entry'nin adı: `S@state.local:$x`, `S@state.derived:$empty`, `S@state.persistence:$filter`, `S@state.history:$selection`, `S@structure.parameters:$label`, `S@data.binding:$drafts`, `S@events.custom:press` | tek entry'lik bir declaration değeri: `{ $x = 0 }`, `{ $draft: Draft? }`, `[press]`; `set` sadece o entry'yi yazar |
+| bir type'ın alanı, `key`'i, `alias`'ı | `contract.dsn#type:Draft/field:title`, `#type:Draft/key`, `types.dsn#type:Size/alias` | bir type node'u; bir alan adı; bir type node'u |
+| bir contract üyesinin parametresi, result'ı, option'ı | `contract.dsn#action:saveDraft/param:id`, `…/result`, `…/option:errors` | bir type node'u; bir type node'u; bir belge değeri |
+| bir collection'ın type'ı, axis'i, entry'si, bir entry'nin mode değeri | `variables/color.dsn#color/type`, `#color/axis`, `#color/entry:primary`, `#color/entry:primary/mode:dark` | bir type node'u; `{ name: symbol, modes: list<symbol> }`; bir belge değeri; bir belge değeri |
+| bir sample option'ı | `samples/drafts.dsn#drafts/option:value` | bir belge değeri |
+| manifest'in `entry` option'ı, bir `uses` entry'si | `package.dsn#manifest/option:entry`, `#manifest/uses:ui` | bir screen adı; bir pin metni |
+
+Kısa yazımda bir declaration entry'si de S'siz adlandırılır: `set(state.local:$x, { $x = 0 })`, `remove(events.custom:press)`.
 
 1. **Yer.** `set` yeni bir node'u canonical yerine koyar: canonical sıralı map'lerde sırasına (§3), yazıldığı sırayı koruyan listelerde sona. Yeni bir mode değeri axis sırasındaki yerine girer.
 2. **Biçim değişimleri.** Bir collection entry'sine tek değer yazmak onu tek değer biçimine çevirir. Bir mode değeri yazmak onu mode başına biçime çevirir; diğer mode'lar önceki tek değeri alır. Bir type'a `alias` yazmak alanlarını, bir alan yazmak `alias`'ını siler.
@@ -655,7 +699,12 @@ Her editor işlemi aşağıdaki komutlardan biridir. Komutlar hedeflerini identi
    Geliştiricinin önce başladığı akışta editor bir üyeyi result'u `any` olan bir taslak olarak ekler ([04](04-state-data-contract.md) §11.4). Böyle bir üye yayınlanabilir: D4008 bir uyarıdır ve tasarım result'un alanlarını dinamik okur. Result'a `any` olmayan bir type yazmak (`set`) onu sıradan bir üye yapar. Type'ların geliştiricinin tarafından gelmesi sonraki bir özelliktir.
 6. **Silme.** `delete` bir page'in dosyasını, bir contract üyesinin sample'ını da siler. Son declaration'ı silinen `contract.dsn` ya da `types.dsn` file note'uyla birlikte kalkar.
 7. **Kopya ve taşıma adları.** `duplicate`'in kopyası, ve yeni kardeşleri arasında adı çakışan taşınmış bir thing, adına en küçük boş `-<n>` ekini alır (n ≥ 2); referansları §8.10'daki gibi yeniden yazılır. Kopyanın alt ağacı adlarını korur.
-8. Agent'ın `done` seçimi bir editor komutu değildir; agent protokolüne aittir ([agent.md](../agent.md)).
+8. **Instance kurmak.** Required parameter'ları olan bir T template'i için de `set(S@structure.instance, T)` sunulur. Komut, S'de argument'ı olmayan her required parameter için bir argument da yazar:
+   1. değeri T'nin `structure.example`'ındaki alanıdır; alan yoksa parameter type'ının zero value'sudur ([05](05-expressions-types-functions.md) §2.3). Literal biçimi olmayan bir zero value onu üreten sabit çağrıyla yazılır (§2.2 madde 3): `time("1970-01-01T00:00:00Z")`;
+   2. bir `bind` parameter'ının argument'ı bir sabit değil, bir lvalue'dur ([03](03-things.md) §4.3). Bu argument'lar ve ne alanı ne zero value'su olan parameter'larınki, komutun değeriyle birlikte değer kurmayla (§8.6) kurulur; seçenek bu argument'lar tamamlanabildiğinde sunulur (§8.6 madde 4).
+
+   Komut S'nin var olan argument'larına dokunmaz ve hiçbirini silmez (§8.1 madde 7). Geçerliliği satırın ve argument'ların birlikte oluşturduğu sonuca göre değerlendirilir (§8.4 madde 6); argument'lar da aynı history adımındadır.
+9. Agent'ın `done` seçimi bir editor komutu değildir; agent protokolüne aittir ([agent.md](../agent.md)).
 
 ### 8.4 Geçerlilik
 
@@ -668,6 +717,7 @@ Her editor işlemi aşağıdaki komutlardan biridir. Komutlar hedeflerini identi
 3. **Global geçerlilik.** Option set'lerdeki her seçenek global geçerlidir: uygulandığında belgeye hiçbir yeni hata eklemez ([schema/00](schema/00-model.md) §15.1). Agent sadece seçeneklerden seçtiği için geçersiz bir package üretemez ve olmayan bir property uyduramaz.
 4. Yeni hata, komuttan önce olmayan bir (kod, hedef identity'si) çiftidir. Uyarılar geçerliliği etkilemez.
 5. Tek istisna hole'dur: bir değer kurucusu hole bırakabilir (D6203) ve komut yine yerel geçerlidir. Agent hole'lu bir değer yazmaz (§8.6).
+6. **Bütün komut.** Birden çok node yazan bir komut tek bir birimdir: iskeletler (§8.3 madde 5), `set(structure.instance, T)`'nin argument'ları (§8.3 madde 8), bir rename'in yeniden yazdığı referanslar (§8.10 madde 5). Yerel ve global geçerlilik ara durumlara değil komutun bütün sonucuna bakar; kabul edilmeyen bir komutun hiçbir parçası yazılmaz. Örneğin argument'sız bir `structure.instance` satırı tek başına D3001 doğururdu; komut argument'larıyla birlikte değerlendirildiği için geçerlidir.
 
 ### 8.5 Option set'ler
 
@@ -678,14 +728,14 @@ Her komut parametresinin değeri, engine'in o anki belgeden ve `data.schema`'dan
 | `open.page` | bütün screen'ler ve template'ler, ada göre |
 | `select.target` | açık page'in canvas node'ları, pre-order; type'lar, contract üyeleri, collection'lar, sample'lar ve manifest; `none` |
 | `add.placement` | `area(açık page)`; düzenlenen dosyadaki her thing için `inside`; root olmayan her thing için `before` ve `after` |
-| `set.target` | düzenlenen node'un var olan ve eklenebilecek değer tutan node'ları; bir thing için property seçimi ([schema/00](schema/00-model.md) §15.7), argument'lar ve keyed path'lerin key kısmı ([schema/00](schema/00-model.md) §15.6) |
+| `set.target` | düzenlenen node'un var olan ve eklenebilecek değer tutan node'ları; bir thing için property seçimi ([schema/00](schema/00-model.md) §15.7), argument'lar ve keyed path'lerin key kısmı ([schema/00](schema/00-model.md) §15.6). Düzenlenen node yokken boştur. |
 | `set.value` | §8.6 |
-| `remove.target` | düzenlenen node'un var olan değer tutan node'ları |
+| `remove.target` | düzenlenen node'un var olan değer tutan node'ları. Düzenlenen node yokken boştur. |
 | `duplicate`, `move`, `delete` hedefi | düzenlenen dosyanın root olmayan thing'leri; `delete` için ayrıca page'ler, type'lar, contract üyeleri, collection'lar ve asset'ler |
 | `move.placement` | `add.placement` gibi, hedefin kendi alt ağacı hariç |
 | `create.kind` | yedi kind; bir library'de `screen`, `contract-type`, `data-member` ve `action-member` hariç (D6112) |
-| `create.type`, type değerleri | type kurucusu: built-in type'lar, package ve dependency type'ları, symbol union'ları, record'lar, `list`, `map` ve optional; bir contract konumunda sadece data type'ları |
-| `create.name`, `rename.name` | engine'in adı (§8.7) ya da text model'in ürettiği, ad kurallarına uyan bir ad |
+| `create.type`, type değerleri | type kurucusu: built-in type'lar, package ve dependency type'ları, symbol union'ları, record'lar, `list`, `map` ve optional. Handle ve source type'ları parça parça kurulmaz; her biri tek bir seçenektir: "M contract action'ının result'unun handle'ı" (`handle<R>`, R M'nin yazıldığı gibi result type'ı, örneğin `stream<Chunk>`), "S system request'inin result'unun handle'ı", timer'lar için `handle<none>`, ve "M data üyesinin source'u" (`source<R>`). Böylece type `handle<S> ≤ handle<T>`'nin istediği eşdeğerliği kendiliğinden taşır ([05](05-expressions-types-functions.md) §3.5). Bir contract konumunda sadece data type'ları sunulur. |
+| `create.name`, `rename.name` | engine'in adı (§8.7), hiçbir model çağrısı olmadan; agent anlamlı bir ad isterse text model'in ürettiği, ad kurallarına uyan bir ad |
 | `add-asset.file` | kullanıcının editor'e verdiği dosyalar |
 | `fix` | var olan diagnostic'lerin fix-it'leri |
 
@@ -694,16 +744,21 @@ Her komut parametresinin değeri, engine'in o anki belgeden ve `data.schema`'dan
 ### 8.6 Değer kurma
 
 1. Bir `set`'in değeri tek bir seçim olabileceği gibi kademe kademe kurulan bir ifade de olabilir. Kurulan değer belgede değil, editor'ün seçim durumunda durur; açık her parça bir hole'dur.
-2. Her hole'un beklenen bir type'ı ve bir kapsamı vardır. Seçenekleri önce facet'in sabit ve token seçenekleri, sonra ifade türleridir ([schema/00](schema/00-model.md) §15): state ya da parameter, capability'nin runtime değeri, thing referansı, operatör, function çağrısı, koşul, `match`, metin şablonu, list ya da record kurma, ve action slot'larında action. Bir tür seçilince parçaları aynı kurallarla, kendi beklenen type'larıyla sorulur.
+2. Her hole'un beklenen bir type'ı ve bir kapsamı vardır. Kapsam, hole'un site'ında görünen adlardır ([05](05-expressions-types-functions.md) §6.1): `existence.mounted` dahil her property değerinde thing'in ve ancestor'larının `structure.each` alias'ları ve ancestor'ların declaration'ları da görünür. Seçenekleri önce facet'in sabit ve token seçenekleri, sonra ifade türleridir ([schema/00](schema/00-model.md) §15): state ya da parameter, capability'nin runtime değeri, thing referansı, operatör, function çağrısı, koşul, `match`, metin şablonu, list ya da record kurma, ve action slot'larında action. Bir tür seçilince parçaları aynı kurallarla, kendi beklenen type'larıyla sorulur.
+
+   Sabit isteyen bir konumda (parameter default'ları, `structure.example`, variables değerleri) sadece sabit kuran türler sunulur: literal'ler, token'lar, list ve record kurma, ve sabit çağrılar, yani argument'ları sabit olan saf function çağrıları, örneğin `time("2026-01-01T00:00:00Z")` ([05](05-expressions-types-functions.md) §5.9).
 3. **Değişken uzunluk.** List elemanları, record alanları, declaration entry'leri, `match` kolları ve action listesi item'ları "bir tane daha ekle" ya da "bitir" seçimiyle kurulur.
-4. **Tamamlanabilirlik.** Engine bir seçeneği, "bitir" dahil, sadece değer onunla hatasız tamamlanabiliyorsa sunar. Örneğin bir guard `match` için "bitir", son kol `_` olmadan sunulmaz. Bu yüzden tamamlanan değer global geçerlidir.
+4. **Tamamlanabilirlik.** Engine bir seçeneği, "bitir" dahil, sadece değer onunla hatasız tamamlanabiliyorsa sunar. Örneğin bir guard `match` için "bitir", son kol `_` olmadan sunulmaz. Konulu bir `match`'te "bitir", kollar subject'in type'ını kapsadığında `_` olmadan da sunulur: `structure.each: [sm, md, lg]`'nin alias'ı `sm | md | lg` type'lıdır ([05](05-expressions-types-functions.md) §5.5), bu yüzden üç kolu olan bir `match $item { … }` `_` istemez. Bu yüzden tamamlanan değer global geçerlidir.
 5. Agent değeri bütün hole'ları dolunca `set` ile yazar.
 6. **Token'lar ve ölçekler.** Engine'in ayrılmış ölçek adları kataloğu yoktur. Type'ı hole'a uyan her token bir seçenektir ([schema/00](schema/00-model.md) §15); bir number ya da length collection'ının entry'leri onun adımlarıdır. Satırların adlandırılmış ölçeklere bağlanması token sistemiyle birlikte sonra kararlaştırılır. Package'ta hiç token yokken sunulacak değerler açık bir sorudur ([schema/00](schema/00-model.md) §15).
 7. MVP'nin geçici insan arayüzü değeri text olarak girer (§8.9). Desen Editor'de aynı option model insan arayüzünün seçicilerini besler ([agent.md](../agent.md) madde 10).
+8. **`none`.** Beklenen type'ı optional olan ya da bir leaf'in atanmamış kalabildiği her hole'da `none` bir seçenektir ve "atanmamış" demektir ([schema/00](schema/00-model.md) §15.3): koşulun dalları, `match` kolları, optional record alanları ve function argument'ları. Örneğin `self.responsive.pointer == coarse ? 44 : none`'ın `else` dalı. `none`'ın hata olduğu yerde sunulmaz: bir satırın ya da argument'ın bütün değeri (D2112), bir entry'nin default'u ve yazılmış bir action operand'ı (D0120). Oralarda atanmamışlık yazmamaktır; bir satırın değerini temizlemek `remove`'dur (§8.10 madde 1).
+9. **Yeni adlar.** Değerin içinde yeni bir ad isteyen her parça (declaration entry'si, custom event, `let`, action `each` alias'ı, `structure.each` alias'ı) adını §8.7'den alır: engine'in ürettiği ad, model çağrısı olmadan. Agent anlamlı bir ad isterse text model'i çağırabilir. Text model'in asıl işi görünen metinlerdir: text değerleri için "text model ile üret" seçeneği ([schema/00](schema/00-model.md) §15.2).
+10. **Lambda parametreleri.** Editor lambda parametrelerini kendisi adlandırır; ad bir seçenek değildir. Tek parametreli bir lambda `$x<n> -> …`, iki parametreli bir lambda `($x<n>, $i<n>) -> …` yazılır. n, bu adların hiçbirinin lambda'nın yazıldığı yerde görünmediği ([05](05-expressions-types-functions.md) §6.1) en küçük tamsayıdır (n ≥ 1): `sum($items, $x1 -> $x1.price)`, iç içe bir lambda'da `$x2`. Adlar her zaman bir sayı eki taşıdığından örtük `$item` ve `$index` alias'larıyla hiçbir zaman aynı olmaz ve görünen hiçbir adı yeniden kullanmaz (D1001). §8.7'nin ürettiği adların önekleri farklı olduğu için sonradan eklenen bir declaration da onlarla çakışmaz.
 
 ### 8.7 Adlar
 
-1. Editor yeni bir node'a kendiliğinden ad verir:
+1. Editor yeni bir node'a ya da yeni bir ada kendiliğinden, hiçbir model çağrısı olmadan ad verir:
 
    | Node | Ad |
    |---|---|
@@ -715,10 +770,15 @@ Her komut parametresinin değeri, engine'in o anki belgeden ve `data.schema`'dan
    | collection, collection entry'si | `collection-<n>`, `entry-<n>` |
    | type alanı, üye parametresi | `field-<n>`, `param-<n>` |
    | `state.local`, `state.derived`, `data.binding` ve `structure.parameters` entry'si | `$state<n>`, `$derived<n>`, `$source<n>`, `$param<n>` |
+   | `let` | `$let<n>` |
+   | `structure.each` alias'ları | thing'in ancestor'larında ve descendant'larında hiçbir `structure.each` `$item` ya da `$index` tanımlamıyorsa `as` yazılmaz ve örtük `$item`, `$index` kullanılır; aksi halde `as $item<n>`, index istenirse `as $item<n>, $index<n>` |
+   | action `each` alias'ları | `$item<n>`; index istenirse `$index<n>` |
+   | lambda parametresi | §8.6 madde 10 |
    | custom event | `event-<n>` |
+   | `uses` alias'ı | pin'in package adı: `"acme/ui@2.1.0"` için `ui`; çakışırsa ya da `desen` ise `<ad>-<n>` (n ≥ 2) |
 
-   n, adın tek olması gereken kapsamda tek kalan en küçük tamsayıdır (n ≥ 1). Kapsam thing'ler ve declaration entry'leri için dosya, diğerleri için adın grubudur ([02](02-package.md) §4).
-2. Agent anlamlı bir ad isterse text model'i çağırabilir. Ad yine ad kurallarına uyar ([01](01-syntax.md) §4, [02](02-package.md) §2).
+   n, adın tek olması gereken kapsamda tek kalan en küçük tamsayıdır (n ≥ 1). Kapsam thing'ler ve VAR adları (declaration entry'leri, `let`'ler, alias'lar) için dosya, diğerleri için adın grubudur ([02](02-package.md) §4). Yeni bir VAR adı dosyadaki hiçbir VAR adıyla aynı olmadığından görünen bir adı yeniden kullanmaz ve göründüğü yerde başka bir adla çakışmaz (D1001); sayı eki onu `$item` ve `$index`'ten de ayırır.
+2. Engine'in adı hemen yazılır ve bir seçenektir; agent'ın bir ad için modeli çağırması gerekmez. Agent anlamlı bir ad isterse text model'i çağırabilir ([agent.md](../agent.md) madde 5). Ad yine ad kurallarına uyar ([01](01-syntax.md) §4, [02](02-package.md) §2) ve global geçerlidir (§8.4). Text model'in asıl işi görünen metinlerdir (§8.6 madde 9).
 3. **Etiketler.** İnsanın okuduğu etiket `identity.metadata`'nın `label` anahtarındadır. Tasarımcı bir thing'e ad kurallarına uymayan bir ad verdiğinde editor metni etiket olarak yazar ve ad olarak slug'ını kullanır:
    1. metin NFD'ye çevrilir ve birleşen işaretler atılır; `ı` `i`, `ß` `ss`, `æ` `ae`, `œ` `oe`, `ø` `o`, `ł` `l`, `đ` `d`, `þ` `th` olur;
    2. küçük harfe çevrilir; `[a-z0-9]` dışındaki her dizi tek bir `-` olur; baştaki ve sondaki `-` atılır;
@@ -732,7 +792,7 @@ Her komut parametresinin değeri, engine'in o anki belgeden ve `data.schema`'dan
 ### 8.8 History
 
 1. Belgeyi değiştiren her komut bir history adımıdır. `open` ve `select` belgeyi değiştirmez ve adım değildir.
-2. Bir adım, komutun editor'e yazdırdığı her şeyi içerir: normal form fix-it'leri, bir rename'in yeniden yazdığı referanslar ve rename satırı, iskeletler.
+2. Bir adım, komutun editor'e yazdırdığı her şeyi içerir: normal form fix-it'leri, bir rename'in yeniden yazdığı referanslar ve rename satırı, iskeletler, `set(structure.instance, T)`'nin argument'ları.
 3. `undo()` son adımı geri alır: belgeyi, seçimi ve açık page'i adımdan önceki hâline getirir. `redo()` geri alınan son adımı yeniden uygular. Yeni bir adım redo'ları siler.
 4. History editing oturumu boyunca bellekte yaşar ve package'a yazılmaz.
 5. MVP'de undo ve redo yoktur ([mvp.md](../mvp.md)).
@@ -757,12 +817,13 @@ Her komut parametresinin değeri, engine'in o anki belgeden ve `data.schema`'dan
 
 ### 8.10 Editor'ün yazdıkları
 
-1. **`none` yok.** Editor bütün değeri `none` olan bir satır yazmaz; değeri temizlemek üyeyi siler. Default'a eşit trailing key argument'ı yazmaz (D3706).
+1. **Bütün değer olarak `none` yok.** Editor bütün değeri `none` olan bir satır ya da argument yazmaz (D2112); değeri temizlemek üyeyi siler. Bir ifadenin içindeki `none` ise sıradan bir seçenektir (§8.6 madde 8). Default'a eşit trailing key argument'ı yazmaz (D3706).
 2. **Bare action.** Tek bir action'ı tek item'lı bir list olarak değil, bare yazar. Tek istisna dangling `else` sarmasıdır (§5.1).
-3. **Açık satırlar kalır.** Editor bir `set`'in değerini, satır olmadan leaf'in alacağı değere (bir sonraki kaynağın değeri ya da schema default'u) ya da parameter'ın default'una eşit olsa da yazar. Böyle bir satır bir override'dır: sonraki kaynağın değeri, örneğin template'inki, sonra değişirse satır kendi değerini korur ([03](03-things.md) §11). Editor bir satırı, argument'ı ya da entry'yi sadece tasarımcının komutuyla siler: `remove`, `delete` ya da değeri temizlemek (madde 1). Minimal cover (madde 4), rename'ler ve normal form hiçbir atanmış leaf'i ya da argument'ı düşürmez.
+3. **Açık satırlar kalır.** Editor bir `set`'in değerini, satır olmadan leaf'in alacağı değere (bir sonraki kaynağın değeri ya da schema default'u) ya da parameter'ın default'una eşit olsa da yazar. Böyle bir satır bir override'dır: sonraki kaynağın değeri, örneğin template'inki, sonra değişirse satır kendi değerini korur ([03](03-things.md) §11). Açık sabitleme bilinçlidir: default'a eşit açık bir sabit uyarı da almaz, D2105 onu etkisiz saymaz ([10](10-diagnostics.md)). Editor bir satırı, argument'ı ya da entry'yi sadece tasarımcının komutuyla siler: `remove`, `delete` ya da değeri temizlemek (madde 1). Minimal cover (madde 4), rename'ler ve normal form hiçbir atanmış leaf'i ya da argument'ı düşürmez.
 
    Editor kurduğu bir değerin içine sadece şu etkisiz parçaları yazmaz:
    - default key'e eşit bir `structure.each` key'i (D3304);
+   - örtük alias'ın aynısı olan bir `as $item` ya da `as $item, $index`;
    - default'unun literal type'ına eşit bir `state.local` entry type'ı.
 
    `desen fmt` hiçbir parçayı silmez (§5.4).
