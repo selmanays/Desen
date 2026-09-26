@@ -1,0 +1,96 @@
+# Engineering
+
+Son güncelleme: 2026-09-26
+
+Desen'in Rust kodunun nasıl yazılacağı. Bundan sonra yazılan her kod bu kurallara uyar.
+
+## Toolchain
+
+- Rust stable, 2024 edition. Sürüm workspace kurulurken `rust-toolchain.toml` ile sabitlenir ve bilinçli olarak yükseltilir.
+- `rustfmt` varsayılan ayarlarla çalışır.
+- `clippy` uyarıları hata sayılır.
+- Kod, identifier'lar ve yorumlar İngilizcedir. Yorumlar az olur ve "neden"i anlatır.
+
+## Dependency kuralı
+
+- Ürün crate'leri sıfır dependency'dir: sadece `core`, `alloc` ve `std` kullanılır.
+- Test ve geliştirme tarafında da önce kendimiz yazarız. Bir araç gerçekten gerekirse onay alınarak eklenir; hiçbiri ürün crate'lerine girmez.
+- Platformla konuşmak için gereken bağlantıları kendimiz yazarız: web için WebAssembly import'ları ve küçük bir JavaScript katmanı, macOS için Objective-C runtime çağrıları.
+
+## Workspace
+
+```
+crates/
+  desen-frame        boundary types: draw parts, Frame, input messages, requests
+  desen-core         lexer, parser, formatter, checker, data.schema, compiler, runtime, layout, text
+  desen-render-cpu   turns a Frame into pixels
+  desen-shell-web    web shell: WebAssembly + a small JavaScript glue
+  desen-shell-macos  macOS shell
+  desen-cli          desen fmt, desen check, desen test
+```
+
+Bağımlılık yönü:
+
+```
+desen-shell-*  ──▶ desen-core ──▶ desen-frame
+      │                               ▲
+      └──────▶ desen-render-cpu ──────┘
+desen-cli ──▶ desen-core
+```
+
+- `desen-render-cpu` sadece `desen-frame`'e bağlıdır, `desen-core`'u hiç görmez. "Renderer dili bilmez" kuralını böylece derleyici garanti eder.
+- `desen-frame` hiçbir crate'e bağlı değildir. İçinde sadece veri tipleri vardır.
+
+## `unsafe`
+
+- `desen-frame`, `desen-core`, `desen-render-cpu` ve `desen-cli` crate'lerinde `#![forbid(unsafe_code)]` vardır.
+- `unsafe` sadece shell crate'lerinde, `platform` modülünde bulunabilir. Her `unsafe` bloğun üstünde, neden güvenli olduğunu anlatan bir `// SAFETY:` yorumu olur.
+
+## Veri tasarımı
+
+- Thing ağacı, belge ve reaktif grafik, düz dizilerde `u32` index'lerle tutulur. `Rc<RefCell<…>>` kullanılmaz.
+- Global state yoktur. Her engine örneği kendi struct'ıdır; testlerde yan yana çalışabilir.
+- Her frame'de çalışan yollarda gereksiz allocation yapılmaz.
+
+## Determinizm
+
+- Aynı girdi her platformda aynı state'i ve aynı pikselleri üretir.
+- Sırası belirsiz yapıların sırasına güvenilmez: `HashMap` üzerinde iterate edilmez; sıralı yapı ya da `Vec` kullanılır.
+- Sayı yazdırma ve matematik fonksiyonları kendimizindir.
+- Saat ve `uid()` başlangıç değeri dışarıdan verilir; testlerde sabitlenir.
+- Core tek thread'de çalışır.
+
+## Hatalar
+
+- Core, gelen hiçbir girdi yüzünden panic olmaz. Hatalar `Result` ya da diagnostic olarak döner.
+- Bir panic her zaman bir bug'dır ve bir testle yakalanır.
+- Test dışı kodda `unwrap` ve `expect` kullanılmaz (clippy ile zorunlu).
+
+## Testler
+
+- **Unit test:** her modülün kendi testleri.
+- **Round-trip:** her `.dsn` dosyası okunup geri yazıldığında birebir aynı çıkar. Sample'lar ve playground bu testin içindedir.
+- **Rastgele girdi:** kendi yazdığımız küçük bir üreteç rastgele belgeler oluşturur, round-trip ve parser'ın panic olmadığı kontrol edilir.
+- **Headless senaryo:** `desen test` ile ekran olmadan tıklama ve girdi verilir, sonuç kontrol edilir.
+- **Piksel:** renderer çıktısı referans görüntüyle karşılaştırılır.
+- **Ortak komut:** hepsi `cargo test` ile çalışır. macOS eklendikten sonra testler tüm ortamlarda paralel çalışır.
+
+## Performans
+
+- Değişen şey kadar iş yapılır: sadece etkilenen property'ler yeniden hesaplanır, sadece değişen bölge yeniden çizilir.
+- Web'de playground için hedef, kare başına 16 ms'nin altında kalmaktır.
+- Ölçümü kendi yazdığımız küçük bir benchmark aracı yapar. Performans kararları tahminle değil, ölçerek verilir.
+
+## Çalışma şekli
+
+- Her adım aynı sırayla ilerler: önce spec'teki ilgili kural, sonra test, sonra kod, sonra spec'e karşı kontrol, sonra commit.
+- Her commit derlenir ve bütün testlerden geçer. Commit mesajları İngilizcedir.
+- Adımlar [mvp.md](mvp.md)'deki sırayı izler:
+  1. parser ve formatter
+  2. data.schema ve checker
+  3. headless runtime
+  4. layout ve text
+  5. CPU renderer
+  6. web shell
+
+  Her adımın sonunda neyin çalıştığı testleriyle gösterilir.
