@@ -4,6 +4,14 @@ MVP'nin inşası sırasında yapılanların kısa kaydı. En yeni kayıt en üst
 
 ## 2026-09-27
 
+**02:52 — Etkileşim ajanı başladı.** Pointer jest makinesi, tuş adları ve chord'lar, focus ve Tab sırası, wheel/scroll/zoom ve metin düzenleme modeli (C17), saf ve test edilebilir bileşenler olarak yazılıyor.
+
+**02:50 — Reaktif graf tamam.** Runtime'ın temeli: versiyonlu cell'ler, lazy derived node'lar, dinamik bağımlılık, eşit sonuçta okuyucuları kirletmeme, döngü tespiti (R7010), savepoint'le geri alma (07 §4–§5). 9 test.
+
+**02:47 — Tip modeli tamam.** Normal form, atanabilirlik ve eşdeğerlik (05 §3.7–§3.8), zero value'lar (§2.3), `desen::` engine tipleri (§4).
+
+**02:45 — Layout ve paint ajanları başladı.** Layout: box model, flow'lar, scroll ve zoom. Paint: Frame üretimi, kararlı id'ler, damage, pixel snapping.
+
 **02:40 — 1. dalga başladı.** Yedi ajan ayrı git worktree'lerinde paralel çalışıyor:
 - `syntax`: lexer, parser, belge modeli, note'lar, canonical printer, NFC.
 - `schema`: `data.schema`'nın bütün entry'leri ve lint.
