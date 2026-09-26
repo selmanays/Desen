@@ -22,4 +22,5 @@
 
 #![forbid(unsafe_code)]
 
+pub mod diag;
 pub mod schema;
