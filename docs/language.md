@@ -160,6 +160,8 @@ thing save
 - `structure.template: true` olan thing tanımlandığı yerde çizilmez; sadece instance'ları aracılığıyla var olur.
 - Nokta içermeyen satırlar (`label`, `variant`) template'in parameter'larına giden argument'lardır.
 - Template dışarıdaki `$` değerlerini göremez. Dışarıdan değerler parameter ile, thing'ler `structure.slot` ile gelir.
+- Instance, template'in davranışına ekleme yapar ama onu değiştiremez. İkisi aynı event'e tepki veriyorsa önce template'inki, sonra instance'ınki çalışır.
+- Editor bir template'i tek başına gösterirken `structure.example` property'sindeki örnek argument'ları kullanır: `structure.example: { label: "Save", variant: primary }`.
 - Listeden çoğaltmak için `structure.each` kullanılır:
 
   ```
