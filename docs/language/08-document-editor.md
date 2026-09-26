@@ -1,0 +1,962 @@
+# Document model, canonical form and editor
+
+Bu bölüm bir package'ın belgesini ve belge üzerinde çalışan araçları tanımlar: `desen::Package` belge modeli (thing = ad, argument'lar, property'ler, child'lar ve note), değerlerin belgede saklanması ve op tablosu, note'lar, canonical sıra ve satır kırma, normal form ve yasalar, node identity'si ve `desen merge`; editor tarafında typed komutlar ve option set'leri, history, properties panel, canvas (`expand`) ve preview (`structure.package`) modeli, ve hatalı belgelerle çalışma. Metnin nasıl okunduğu [01](01-syntax.md)'de, dosya düzeni [02](02-package.md)'de, burada adı geçen function'ların imzaları [05](05-expressions-types-functions.md)'te, `data.schema`'nın options facet'i ve panel satırları [schema/00](schema/00-model.md)'dadır. Kodların metni [10](10-diagnostics.md)'dadır.
+
+---
+
+## 1. Belge
+
+### 1.1 Genel
+
+1. Bir package'ın belgesi bir `desen::Package` değeridir. `parse-package` dosyaları belgeye, `format-package` belgeyi dosyalara çevirir ([05](05-expressions-types-functions.md) §15.9).
+2. Belge sıradan Desen verisidir. Node'lar record'dur. Değerler plain değer ya da `expr` node'udur (§2). `expr` değerleri saklanabilir ve derinlemesine karşılaştırılabilir; bu yüzden Desen'le yazılmış editor belgeyi state'te tutar, geri alır ve saklar.
+3. Belge dosya path'i, boş satır, girinti, parantez ve boşluk tutmaz. Bunları `format-package` yeniden üretir (§4). Yorumlar note olarak tutulur (§1.5).
+4. Editor sadece belgeyi değiştirir; metni hiç düzenlemez. Diske giden metin her zaman `format-package`'ın yazdığıdır.
+5. Bu bölümdeki type'lar `desen::` namespace'indedir. Kaynakta `desen::Thing` diye yazılır; bloklarda önek atılmıştır. Alanların sırası, `expr` değerlerinin saklanan kodlamasında da kullanılan sıradır ([04](04-state-data-contract.md) §3.5).
+
+### 1.2 Package
+
+```
+type Package
+  language: number // the N of `desen N`
+  manifest: Manifest
+  contract: Contract? // contract.dsn; none when the file is absent
+  types: TypeFile? // types.dsn; none when the file is absent
+  variables: map<Collection> // by collection name
+  screens: map<Thing> // by root name
+  templates: map<Thing> // by root name
+  samples: map<Sample> // by member name
+  images: list<Asset>
+  vectors: list<Asset>
+  fonts: list<Asset>
+  dependencies: map<Vendored> // by uses alias; read-only
+  embedded: map<Vendored> // by "owner/name@x.y.z"; read-only
+```
+
+```
+type Asset
+  name: text // image or vector stem, or font family
+  variant: text? // "2x" or "3x" for images; "400" or "700-italic" for fonts
+  format: png | jpeg | svg | ttf
+  data: file
+
+type Contract
+  types: list<TypeDecl>
+  data: list<MemberDecl>
+  actions: list<MemberDecl>
+  file: FileNote?
+
+type TypeFile
+  types: list<TypeDecl>
+  file: FileNote?
+
+type Vendored
+  document: Package
+  files: map<text | file> // the exact vendored bytes, by path inside the folder
+```
+
+1. `variables`, `screens`, `templates` ve `samples` map'lerinin key'i node'un adıdır.
+2. `contract` ve `types` dosya yokken `none`'dır. Var olan bir `Contract` ya da `TypeFile` en az bir declaration tutar, çünkü boş bir dosya D6006'dır.
+3. Bir asset'in path'i alanlarından kurulur ([02](02-package.md) §1): `assets/images/<name>[@<variant>].png` ya da `.jpg` (`jpeg` için), `assets/vectors/<name>.svg`, `assets/fonts/<name>/<variant>.ttf`.
+4. `dependencies` ve `embedded` salt okunurdur. `Vendored.files` yayınlanmış byte'ları tutar; `document` onların parse edilmiş hâlidir. `format-package` `files`'ı byte byte yazar, `document`'ı hiç yazdırmaz ([02](02-package.md) §6.2).
+
+### 1.3 Manifest ve declaration'lar
+
+```
+type Manifest
+  owner: text
+  name: text
+  options: map<Member> // version, engine, entry
+  uses: { entries: list<Use>, note: Note? }?
+  renames: { entries: list<Rename>, note: Note? }?
+  note: Note? // before: the comments between `desen N` and `package`
+  file: FileNote? // head is always empty
+
+type Rename = { kind: text, from: text, to: text, note: LineNote? }
+
+type Use = { alias: text, pin: text, note: LineNote? }
+```
+
+```
+type Field = { name: text, type: any, note: LineNote? }
+
+type MemberDecl
+  name: text
+  params: list<Param>
+  result: any // a type node
+  options: map<Member>
+  note: Note?
+
+type Param = { name: text, type: any }
+
+type TypeDecl
+  name: text
+  key: text? // `type X key f`
+  fields: list<Field>
+  alias: any? // the type node of `type X = T`; fields is then empty
+  note: Note?
+```
+
+```
+type Axis = { name: text, modes: list<text>, note: LineNote? }
+
+type Collection
+  name: text
+  type: any // a type node
+  axis: Axis?
+  entries: list<VarEntry>
+  note: Note?
+  file: FileNote?
+
+type ModeValue = { mode: text, value: any, note: LineNote? }
+
+type Sample
+  name: text
+  options: map<Member>
+  note: Note?
+  file: FileNote?
+
+type VarEntry
+  name: text // a NAME or an INT, as written
+  value: any // the single value; none in the per-mode form
+  modes: list<ModeValue>? // none in the single-value form
+  note: Note?
+```
+
+1. `Use.pin` `"owner/name@x.y.z"` metnidir. `Rename.kind`, `from` ve `to` yazıldığı gibidir: `parameter`, `button.$label`.
+2. `Param`'lar parantez içindedir ve note taşımaz.
+3. `VarEntry`: `modes` `none` iken entry tek değer biçimindedir ve değeri `value`'dadır; bu değer T optional ise `none` olabilir. `modes` bir list iken entry mode başına biçimdedir ve `value` `none`'dır; list boş olabilir.
+4. Manifest option'larının değerleri: `version` ve `engine` text, `entry` symbol'dür.
+
+### 1.4 Thing ve member'lar
+
+```
+type Member = { value: any, note: LineNote? }
+
+type Thing
+  name: text
+  arguments: map<Member> // one-segment names, by name
+  properties: map<Member> // canonical key text → member, in key order (§3.2)
+  children: list<Thing> // source order; fill things included
+  note: Note?
+  file: FileNote? // only on the root thing of a file
+```
+
+1. Thing'in ayrı bir türü yoktur. Template, instance, placeholder, fill thing ve `structure.each` birer property'dir ([03](03-things.md)).
+2. `properties`'in key'i canonical key metnidir: path, key'in argument'ları varsa parantez içinde canonical metinleri ([01](01-syntax.md) §7.13). Handler, trigger, handle ve declaration satırları `properties`'in sıradan üyeleridir.
+3. `arguments`'ın key'i `$`'sız, tek segmentli addır.
+4. Kardeş adları tektir ([03](03-things.md) §1.2). Identity buna dayanır (§6).
+
+### 1.5 Note'lar
+
+```
+type FileNote = { head: list<text>, tail: list<text> }
+
+type LineNote = { before: list<text>, after: text? }
+
+type Note = { before: list<text>, after: text?, end: list<text> }
+```
+
+1. Bir yorumun hangi node'a bağlandığını [01](01-syntax.md) §3.2 belirler. Note türü node'a göredir:
+
+   | Note | Node'lar |
+   |---|---|
+   | `Note` | gövde sahibi olabilen construct'lar: `Thing`, `Manifest`, manifest bölümleri, `TypeDecl`, `MemberDecl`, `Collection`, `VarEntry`, `Sample` |
+   | `LineNote` | gövde açamayan satırlar: `Member` (argument, property ve option), `Use`, `Rename`, `Field`, `Axis`, `ModeValue` |
+   | `FileNote` | her dosyanın tek declaration'ı (bir `Thing` root'u, `Manifest`, `Collection`, `Sample`), `Contract` ve `TypeFile` |
+
+2. Yorum metni `//`'sız, baştaki tek boşluğu ve sondaki boşlukları atılmış, NFC olarak saklanır ([01](01-syntax.md) §3.1). Sadece `//` olan bir yorum `after: ""` saklar ve korunur.
+3. **Boş note.** Bir `LineNote`, `before = []` ve `after = none` iken; bir `Note` ayrıca `end = []` iken; bir `FileNote`, `head = []` ve `tail = []` iken `none`'dır.
+4. `end` sadece gövde açabilen bir node'da dolu olabilir. `alias`'lı bir `TypeDecl`'ın ve tek değer biçimindeki bir `VarEntry`'nin `end`'i boştur (§5.2).
+5. `Manifest.file.head` her zaman boştur: `package.dsn`'in head'i yoktur.
+6. Parantez içinde yorum yoktur (D0002). Bu yüzden list item'ları, record alanları, declaration entry'leri, match kolları, parametreler ve action'lar note taşımaz.
+
+---
+
+## 2. Değerler
+
+### 2.1 İki biçim
+
+1. Bir argument, property, option ya da variable değeri ya bir **plain değer** ya da bir **`expr` node'u**dur. `expr` değerleri `{ op, … }` biçimindeki runtime türüdür ve hiçbir record ile karışmaz ([05](05-expressions-types-functions.md) §3.6).
+2. Sadece literal'lerden oluşan bir alt ağaç plain değer olarak saklanır. Diğer her şey bir `expr` node'udur.
+3. Saklanan adlar `$` içermez. Metin ve identity'ler `$`'ı ekler.
+4. Parantezler saklanmaz (§4.3).
+5. Aşağıdaki op kümesi major 1 için kapalıdır. Bir minor `since` ile op ekleyebilir; var olan bir op'un alanlarını değiştirmez.
+
+### 2.2 Plain değerler
+
+| Tür | Saklanışı | Metni |
+|---|---|---|
+| number | sonlu bir binary64; `-0` `0` olarak | `12`, `-0.5` |
+| length | `{ px, pct }`, `pct ≠ 0`; `pct = 0` olan bir length `px` sayısıdır | `50%`, `100% - 16` |
+| fraction | `desen::Flex` | `1fr` |
+| duration | ms | `200ms`, `2s` |
+| angle | derece | `180deg` |
+| color | dört 8-bit kanal (RGBA) | `#0D99FF`, `#0000001A` |
+| text | NFC text | `"Hello"` |
+| boolean, none | | `true`, `false`, `none` |
+| symbol | ad; package taşımaz | `vertical` |
+| path | en az iki segment | `geometry.size.width` |
+| list | sıralı | `[a, b]` |
+| record | text key'li map, yazıldığı sırayla; noktalı bir key tek bir text key'dir | `{ x: 1, "a b": 2 }` |
+
+1. Parser'ın katladığı biçimler (negatif literal, karışık length) [01](01-syntax.md) §5.5'tedir.
+2. `alias::name` hiçbir zaman plain değer değildir; bir `qualified` node'udur, çünkü runtime symbol'leri package taşımaz.
+3. Literal biçimi olmayan runtime türlerinin (time, thing, handle, source, file, lambda, function) plain değeri yazdırılamaz (§5.2). Editor böyle bir değeri onu üreten bir ifade olarak saklar.
+
+### 2.3 İfade node'ları
+
+| op | Alanlar | Metin |
+|---|---|---|
+| `var` | `name` | `$x` |
+| `thing` | `name`, `keys: list<any>` | `@x`, `@x[k]` |
+| `thing-id` | `id` | `@{e}` |
+| `self`, `parent`, `event` | — | keyword |
+| `variable` | `collection`, `entry` | `var(c.e)` |
+| `qualified` | `package`, `name` | `ui::check` |
+| `call` | `fn` (yazıldığı gibi kısa ad), `args: list<any>` | `f(a, b)` |
+| `member-call` | `member`, `args: map<any>` (yazıldığı sırayla) | `messages(sessionId: $s)`, sadece `data.binding` entry'lerinde |
+| `member` | `target`, `name` | `x.name` |
+| `state-of` | `target`, `name` | `x.$name` |
+| `apply` | `target`, `args: list<any>` | `x.bounds(viewport)` |
+| `index` | `target`, `index` | `x[i]` |
+| `select` | `target`, `field`, `value`, `tree: boolean` | `x[f: v]`, `x[tree f: v]` |
+| `unary` | `operator` (`-`, `not`), `operand` | `-e`, `not e` |
+| `binary` | `operator` (`+ - * / == != < <= > >= in` `not in` `and or ??`), `left`, `right` | `a + b` |
+| `cond` | `test`, `then`, `else` | `a ? b : c` |
+| `match` | `form` (`subject`, `tuple`, `guard`), `subject`, `arms: list<{ pattern, value }>` | `match s { … }` |
+| `list` | `items` | literal olmayan bir list |
+| `record` | `entries: list<{ key: text, value }>` | literal olmayan bir record |
+| `text` | `parts: list<any>` | interpolation'lı bir text |
+| `lambda` | `params: list<text>`, `body` | `$x -> e` |
+| `wild`, `alt`, `tuple`, `type-test` | —; `options`; `items`; `type` | pattern'ler: `_`, `a \| b`, `(a, b)`, `number` |
+| `hole` | — | `?` |
+
+1. **`match`.** `subject` formunda `subject` tek bir ifadedir; `tuple` formunda subject ifadelerinin listesidir; `guard` formunda `none`'dır. Bir guard kolunun `pattern`'i bir ifade ya da `wild`'dır.
+2. **Pattern'ler.** Literal'ler plain değer, bare adlar symbol, `alias::x` `qualified`'dır.
+3. **`text.parts`.** Literal parçalar text'tir; interpolation'lar ifadelerinin değeridir. Bir interpolation text literal içeremediği için ([01](01-syntax.md) §5.3) ikisi hiç karışmaz.
+4. **`call`** adı yazıldığı gibi saklar. Checker onu `logic.functions.<group>.<name>`'e çözer ([05](05-expressions-types-functions.md)). `parse-package` function tablosuna bakmaz; çıktısı engine version'ına bağlı değildir.
+
+### 2.4 Action node'ları
+
+| op | Alanlar | Metin |
+|---|---|---|
+| `set` | `target`, `value` | `set lv = v` |
+| `let` | `name`, `value` | `let $x = v` |
+| `toggle` | `target`, `item: any?` | `toggle lv`, `toggle v in lv` |
+| `increment` | `target`, `by: any?` | `increment lv by e` |
+| `add` | `value`, `target`, `at: any?` | `add e to lv at i` |
+| `remove` | `value`, `target` | `remove e from lv` |
+| `show`, `hide` | `thing` | `show @x` |
+| `focus` | `thing` (`focus none` için plain `none`) | `focus @x` |
+| `scroll` | `thing`, `to`, `animated: boolean` | `scroll @x to end animated` |
+| `navigate` | `screen: any?`, `arguments: any?`, `replace: boolean`, `back: boolean` | `navigate s { … } replace`, `navigate back` |
+| `open` | `url: boolean`, `target`, `arguments: any?` | `open s { … }`, `open url e` |
+| `copy` | `value` | `copy e` |
+| `invoke` | `target` (üye adı ya da `system.*` path'i, text olarak), `arguments: map<any>` (yazıldığı sırayla) | `invoke m(a: e)` |
+| `cancel` | `handle` | `cancel $h` |
+| `reload` | `source` | `reload $s` |
+| `emit` | `event`, `payload: any?` | `emit n { … }` |
+| `undo`, `redo` | `state` | `undo $s` |
+| `if` | `test`, `then`, `else: any?` | `if c then a else b` |
+| `each` | `source`, `item`, `index: text?`, `body` | `each s as $x, $i do a` |
+| `after`, `every`, `debounce`, `throttle` | `delay`, `body` | `after d do a` |
+
+1. **Adlar.** `let.name`, `each.item`, `each.index`, `reload.source`, `undo.state`, `redo.state`, `navigate.screen`, `emit.event` ve bir screen'i hedefleyen `open.target` adı `$`'sız text olarak tutar. `?` yazılmışsa `{ op: hole }` tutar. `navigate back`'te `screen` `none`'dır.
+2. **İsteğe bağlı alanlar.** `?` ile işaretli bir alan, operand'ı yazılmadığında `none`'dır. Parse edilmiş değeri plain `none` olan yazılmış bir operand D0120'dir ([01](01-syntax.md) §7.16). Bu yüzden belge yazılmış bir `none` ile yazılmamış bir operand'ı ayırt etmek zorunda kalmaz.
+3. **Operand'sız action'lar** plain symbol'lerdir: `prevent`, `stop`, `close`.
+4. **Action listeleri** `list` node'udur. Bütün item'ları plain olan bir liste plain list olarak saklanır; bu yüzden bir action slot'undaki `[prevent, stop]` plain bir list'tir. Boş action listesi plain `[]`'dir.
+5. **Action match'leri** `match` node'udur.
+6. **Lvalue'lar** `var`, `member`, `index` ve `select` zincirleridir. **Thingref'ler** `thing`, `thing-id`, `self`, `parent` ya da `hole`'dur.
+7. Action'ların nerede durabildiği ve anlamları [06](06-behavior.md)'dadır.
+
+### 2.5 Declaration, event list ve repeat node'ları
+
+| op | Alanlar | Metin | Durduğu key |
+|---|---|---|---|
+| `declarations` | `entries: list<{ name: text, type: any?, value: any?, key: text? }>` | `{ $a: T = e key "k", $b }` | `structure.parameters`, `state.local`, `state.derived`, `state.persistence`, `state.history`, `data.binding` |
+| `event-declarations` | `entries: list<{ name: text, payload: any? }>` | `[a, b: T]` | `events.custom` |
+| `repeat` | `source`, `item: text?`, `index: text?`, `key: any?` | `s as $x, $i key k` | `structure.each` |
+
+1. `declarations` ve `event-declarations` en az bir entry tutar. Boş bir declaration değeri plain `{}`, boş bir event listesi plain `[]` olarak saklanır ([01](01-syntax.md) §7.4).
+2. Bir `data.binding` entry'sinin `value`'su bir `member-call` ya da `hole`'dur; `type` ve `key`'i `none`'dır.
+3. Entry'ler yazıldıkları sırayı korur. Entry biçimleri [04](04-state-data-contract.md) §1.2'dedir.
+4. Bu üç node sadece kendi key'lerinin bütün değeri olarak durur (§5.2).
+
+### 2.6 Type node'ları
+
+1. Type'lar şu op'larla saklanır: `t-builtin { name, args }`, `t-named { package: text?, name }`, `t-symbol { name }`, `t-record { fields: list<{ name, type }> }`, `t-union { members }`, `t-optional { type }`, `t-bind { type }` ve `hole`. Engine type'larında `t-named.package` `"desen"`'dir.
+2. Bir `t-union` en az iki üyelidir; üyeleri union, optional ya da `none` değildir. Bir `t-optional` bir optional'ı ya da `none`'ı sarmaz. Tek başına `none` `t-builtin { name: "none" }`'dır.
+3. `t-bind` sadece bir parameter entry'sinin type'ının en dışında durur.
+4. Parser `T | none`, `none | T` ve `A? | B`'yi `t-optional`'a çevirir; iç içe union'ları düzleştirir; `T??` `T?`'dir. Bu yüzden `vector | none` ile `vector?` tek belgedir ve `vector?` yazılır.
+
+### 2.7 Hole'lar
+
+1. `?`, yazılabildiği her konumda ([01](01-syntax.md) §7.15) `{ op: hole }` olarak saklanır.
+2. Hole'lu bir belge parse edilir, yazdırılır ve round-trip eder. Checker her hole'u D6203 olarak bildirir. Hole'ların derlenmesi §11.1'dedir.
+3. Key'ler hole tutmaz ([01](01-syntax.md) §7.13).
+
+### 2.8 `data.schema.language`
+
+`data.schema.language` bu bölümün bütün node type'larını ve op'larını, alanlarıyla ve `since`'leriyle yayınlar ([schema/00](schema/00-model.md) §18). Editor'ün panelleri ve agent'ın seçenekleri buradan üretilir.
+
+---
+
+## 3. Canonical sıra
+
+### 3.1 Thing gövdesi
+
+1. Argument'lar, ada göre.
+2. Property'ler, key sırasıyla (§3.2).
+3. Child thing'ler, yazıldıkları sırayla.
+
+Adlar byte sırasıyla karşılaştırılır. Adlar ASCII olduğu için bu code point sırasıdır: büyük harfler küçüklerden, `-` rakamlardan ve harflerden önce gelir.
+
+### 3.2 Key sırası
+
+1. **Sort key.** Bir path'in sort key'i, `data.schema`'daki `order`'lardan oluşan tuple'dır ([schema/00](schema/00-model.md) §5). Bir node alt ağacından hemen önce gelir ve domain'ler 01–23 sırasındadır. Bir minor'da eklenen entry, var olan path'lerin birbirine göre sırasını değiştirmez.
+2. İki key şu adımlarla karşılaştırılır:
+   1. key'in schema path'inin sort key'i. Bir prefix key'de (`events.on.N`, `events.capture.E`, `events.listen.T.E`) bu, prefix'in entry'sidir: `events.on`, `events.capture`, `events.listen`;
+   2. bir prefix key'de, prefix'ten sonraki ve argument listesinden önceki metin, byte sırasıyla;
+   3. argument listesi. Argument'sız key önce gelir. Listeler argument argument, her biri canonical metninin byte sırasıyla karşılaştırılır; diğerinin ön eki olan liste önce gelir.
+3. Engine'in bilmediği key'ler bilinen bütün key'lerden sonra, tam key metninin byte sırasıyla gelir.
+4. **Sonuçlar.**
+   - Declaration, handler, trigger ve `structure.*` satırları diğer satırlarla domain sırasında karışır: `interaction.*` (07), `state.*` (11), `logic.when` (12), `events.on.*`, `events.listen.*`, `events.capture.*`, `events.custom` (13, bu sırayla), `data.binding` (15), `network.*` (16), `lifecycle.*` (22), `structure.*` (23).
+   - Bir path içinde: `key("ArrowLeft")` < `key("Enter")` < `key("Space")` < `key("Space", release)`; `logic.when($x)` < `logic.when($x, changes)` < `logic.when($x + 1)`.
+
+### 3.3 Declaration dosyaları ve bölümler
+
+| Yer | Sıra |
+|---|---|
+| `contract.dsn` | type'lar, sonra `data` üyeleri, sonra `action` üyeleri; her grup ada göre |
+| `types.dsn` | ada göre |
+| manifest | `version`, `engine`, `entry`, `uses`, `renames` |
+| `uses` entry'leri | alias'a göre |
+| `renames` satırları | yazıldığı sırayla ([02](02-package.md) §5.5) |
+| üye option'ları | `paginated`, `errors`, `progress` |
+| sample option'ları | `value`, `pages`, `result`, `chunks`, `interval`, `delay`, `error` |
+| variables | axis satırı, sonra entry'ler yazıldığı sırayla. Mode satırları yazıldığı sırayla kalır; formatter onları hiç sıralamaz ([02](02-package.md) §8.4). |
+| `images`, `vectors`, `fonts` | ada göre, sonra variant'a göre; variant'sız olan önce |
+| package map'leri | key'e göre |
+| diğer her şey | yazıldığı sırayla: type alanları, parametreler, record alanları, adlı argument'lar, union üyeleri, match kolları, list item'ları, declaration entry'leri, event list entry'leri, child thing'ler |
+
+Bilinmeyen option'lar bilinenlerden sonra ada göre gelir. Option'ların anlamı [04](04-state-data-contract.md) §8.3 ve §9'dadır.
+
+---
+
+## 4. Canonical metin
+
+### 4.1 Dosya ve boş satırlar
+
+1. Girinti seviye başına 2 boşluktur. Satır sonu LF'dir. Satır sonunda boşluk yoktur. Dosya tek bir LF ile biter ve boş satırla başlamaz.
+2. Boş satırlar sadece şuralarda vardır, tam birer tane:
+   - bir thing gövdesinde, gövdenin ilk satırı olmayan her child thing'in önünde;
+   - `contract.dsn` ve `types.dsn`'de ardışık iki declaration arasında;
+   - `desen N` satırı ile manifest arasında;
+   - boş olmayan bir file `head`'inin arkasında ve boş olmayan bir file `tail`'inin önünde.
+3. Boş satır bir node'un `before` yorumlarının üstüne gelir; hiçbir zaman yorumlarla node arasına girmez.
+4. Başka boş satır yoktur. Bir `end` yorumunun önünde boş satır yoktur.
+
+### 4.2 Aralıklar
+
+1. **Tek boşluk:** binary operatörlerin, `=`'in, koşulun `?` ve `:`'ının, `??`'ın, `->`'ın ve type'lardaki ve pattern'lerdeki `|`'ın iki yanında; her `,`'den sonra; bir key'i değerinden ayıran her `:`'dan sonra (satırlar, record alanları, adlı argument'lar, match kolları, entry type'ları, type alanları, parametreler).
+2. **Boşluk yok:** `:`, `,` ve optional type'ın `?`'ından önce; `( )`, `[ ]`, `< >`, `@{ }`, `var( )` ve interpolation `{ }`'nin içinde; `::` ve `.`'nın yanında. Unary `-` operand'ına bitişiktir. `not`'tan sonra tek boşluk gelir.
+3. Boş olmayan record, record type, declaration ve binding süslü parantezlerinin içinde tek boşluk vardır: `{ a: 1 }`, `{ a: text }`, `{ $a = 1 }`. Boşlar `[]`, `{}` ve `()` yazılır.
+4. Kelimeler tek boşlukla ayrılır:
+
+   | Construct | Canonical metin |
+   |---|---|
+   | action'lar | `set $x = 1`, `toggle event.id in $selection`, `increment $count by 2`, `add $tag to $tags at 0`, `scroll @thread to end animated`, `navigate chat { sessionId: $id } replace`, `open url "https://example.com"`, `emit choose { id: $item.id }` |
+   | kontrol | `if $a then emit x else emit y`, `each event.files as $file, $i do emit pick { file: $file }`, `after 1500ms do set $saving = false` |
+   | `match` | `match $size { sm: 28, md: 36, lg: 44 }`, `match { $a: 1, _: 2 }` |
+   | key argument'ları | `interaction.keyboard.key("Space", release)`, `logic.when($count > 9)` |
+   | declaration değerleri | `{ $model: text? key "model", $count = 0 }`, `[submit, pick: { file: file }]`, `$items as $item, $i key $item.id` |
+   | type'lar | `list<text>`, `handle<stream<Chunk>>`, `{ a: text, b: number }`, `(a \| b)?`, `bind text?`, `desen::Rect` |
+   | declaration satırları | `package acme/chat`, `ui: "acme/ui@2.1.0"`, `template chip -> tag`, `type Draft key id`, `type Size = sm \| md \| lg`, `data drafts(): list<Draft>`, `variables color: color`, `mode scheme: light \| dark`, `sample drafts` |
+
+5. Record key'leri bir NAME ya da noktalı bir ad olarak okunabiliyorsa bare, değilse plain text olarak yazılır: `{ label: "Save", "a b": 1 }`.
+
+### 4.3 Parantezler
+
+1. Printer bir operand'ı sadece [01](01-syntax.md) §6.10'daki konumu onu parantezsiz tutamadığında parantez içine alır. `? :` ve `??` sağa, diğer binary operatörler sola bağlıdır.
+2. Buna ek olarak:
+   - bir karşılaştırmanın ya da `in`/`not in`'in operand'ı olan bir `??` ifadesi parantez alır: `($clipboard.result ?? "") != ""`;
+   - karışık bir length, parantez gereksinimi bakımından bir `sum` sayılır: `2 * (100% - 16)`;
+   - bir record literal match subject'i parantez alır ([01](01-syntax.md) §7.12).
+3. `toggle`'ın item'ı bir `sum`'dır; daha zayıf bağlanan bir ifade parantez alır: `toggle ($a ?? $b) in $list`.
+4. Parantezler saklanmaz: `(a)` ile `a` tek belgedir.
+
+### 4.4 Literal'ler
+
+| Tür | Canonical metin |
+|---|---|
+| number | Aynı binary64'e geri okunan en kısa ondalık basamak dizisi. Üs yok, baştaki sıfırlar yok, kesirde sondaki sıfırlar yok, tamsayıda `.` yok; negatifte `-`; sıfır `0`. `1e21` `1000000000000000000000`, `1e-7` `0.0000001` yazılır. |
+| length | `P%`; karışık bir length `P% + N` ya da `P% - N` (N > 0); P ve N number gibi yazılır |
+| fraction | `Nfr` |
+| duration | Sıfır `0ms`. Aksi halde sayısı tam olan en büyük birim `h`, `min`, `s`; hiçbiri değilse `ms`: `2h`, `90s`, `2min`, `1500ms`, `0.5ms`, `-1h` |
+| angle | `Ndeg` |
+| color | `#` ve büyük harf hex; alfa FF ise 6, değilse 8 hane. `#fff` `#FFFFFF` yazılır. |
+| text | `"…"`. Escape'ler sadece `\\`, `\"`, `\{`, `\}`, LF için `\n`, tab için `\t` ve escape kümesi E'nin ([01](01-syntax.md) §5.4) her karakteri için `\u{H}`'dir (büyük harf hex, baştaki sıfırlar yok). Diğer her karakter olduğu gibi yazılır: `\u{41}` `A` yazılır. |
+| symbol, path | segment'leri; `qualified` `alias::name` |
+| boolean, none | `true`, `false`, `none` |
+| interpolation | `{`, ifadenin tek satırlık canonical metni, `}` |
+| VAR | `$` ve saklanan ad |
+
+### 4.5 Satır kırma
+
+1. **Tek kural.** İki ya da daha fazla **action item**'ı olan bir list, üyenin değerinin bir item konumunda duruyorsa her item'ı ayrı satıra yazılır. Item konumları, değerin kendisi ve bu yoldan ulaşılan list item'ları, match kolu değerleri, `then`, `else` ve `do` operand'ları ve `set`/`let` sağ taraflarıdır ([01](01-syntax.md) §6.9).
+2. Printer schema'ya bakmaz. Action item'ı şunlardan biridir: bir action node'u; `prevent`, `stop` ya da `close` symbol'ü; kol değerlerinden biri action item'ı olan bir `match`.
+3. İç içe list'ler kendi başlarına karar verir.
+4. **Başka hiçbir şey kırılmaz.** Record'lar, diğer list'ler, çağrılar, `invoke` argument'ları, `match`, `and`/`or` zincirleri, declaration değerleri, event listeleri, repeat değerleri ve key argument'ları tek satırdır. Key argument'larının, record alanlarının, call argument'larının, `? :` operand'larının ve declaration değerlerinin içindeki bir list ne tutarsa tutsun tek satırdır: `logic.when($mode in [stop, close])`.
+5. **Kırılmış list düzeni.** `[` fiziksel satırını bitirir. Her item kendi satırındadır, `[`'i tutan satırdan 2 fazla girintilidir ve arkasından `,` gelir. `]`, o satırın girintisinde yeni bir satır başlatır; construct'ın geri kalanı onun arkasından devam eder: `] else emit c`.
+6. **Parametre listeleri.** Beş ya da daha fazla parametreli bir `data` ya da `action` parametre listesi aynı düzenle kırılır; result `)`'ın arkasından gelir: `): stream<Chunk>`.
+7. **Tek satırlık yazım.** `format-value(key, value, true)` kırmayı kapatır ([05](05-expressions-types-functions.md) §15.9). Parser iki biçimi de kabul eder, çünkü parantez içindeki satır sonlarını yok sayar. Kuralı sadece dosya yazdırma uygular.
+
+### 4.6 Yorumlar
+
+1. `before` satırları node'un hemen üstünde, node'un girintisinde yazılır: `// ` ve metin; boş metin `//`.
+2. `after` node'un baş satırının sonuna yazılır: bir boşluk, `//`, bir boşluk ve metin; boş metin sadece `//`. Gövde sahibi bir construct'ın baş satırı gövdeyi açan satırdır; diğerlerinde logical satırın son fiziksel satırıdır. Kırılmış bir listede `after` `]`'nin arkasında durur.
+3. `end` satırları node'un gövdesinin son satırından sonra, son child'ın kendi note'larından da sonra, gövdenin girintisinde yazılır.
+4. File `head` dosyanın başında, `tail` sonunda, sütun 0'da yazılır. Aralarındaki boş satırlar §4.1'dedir.
+5. Hiçbir şey sütunlara hizalanmaz. Yorumun türü korunur: satır sonu yorumu satır sonunda, üstteki yorum üstte kalır.
+
+### 4.7 Örnek
+
+`screens/drafts.dsn`, canonical biçimde:
+
+```
+// The drafts screen.
+// Autosaves while typing.
+
+thing drafts
+  layout.flow: vertical
+  layout.distribution.gap: 8
+  interaction.keyboard.shortcut("mod+s"): invoke saveDraft(id: $id, title: $title)
+  state.local: { $id = "d1", $title = "" } // the open draft
+  // autosave half a second after the last keystroke
+  logic.when($title, changes): debounce 500ms do invoke saveDraft(id: $id, title: $title)
+
+  thing title
+    input.value: $title
+    input.type: line
+    input.placeholder: "Title"
+    accessibility.label: "Title"
+
+  // saves and returns to the title
+  thing save
+    label: "Save"
+    events.on.press: [
+      invoke saveDraft(id: $id, title: $title),
+      focus @title,
+    ] // one step for pointer and keyboard
+    structure.instance: button
+    // more actions come here
+```
+
+Belgede (`{ op: … }` bir `expr` değerinin alanlarını gösterir):
+
+| Node | Değeri |
+|---|---|
+| `drafts.file` | `{ head: ["The drafts screen.", "Autosaves while typing."], tail: [] }` |
+| `drafts.properties["state.local"]` | `{ value: { op: declarations, entries: [{ name: "id", type: none, value: "d1", key: none }, { name: "title", type: none, value: "", key: none }] }, note: { before: [], after: "the open draft" } }` |
+| `save.arguments` | `{ label: { value: "Save", note: none } }` |
+| `save.properties["events.on.press"].value` | `{ op: list, items: [{ op: invoke, target: "saveDraft", arguments: { id: { op: var, name: "id" }, title: { op: var, name: "title" } } }, { op: focus, thing: { op: thing, name: "title", keys: [] } }] }` |
+| `save.properties["structure.instance"].value` | symbol `button` |
+| `save.note` | `{ before: ["saves and returns to the title"], after: none, end: ["more actions come here"] }` |
+
+---
+
+## 5. Normal form ve yasalar
+
+### 5.1 Normal form N(d)
+
+N(d) bir belgenin canonical hâlidir. Şunları uygular:
+
+1. **Literal katlama.** Bütün node'ları literal olan bir alt ağaç plain değerdir: plain item'lı `list` ve `record` node'ları, sadece literal parçaları olan bir `text` node'u, bir numeric literal'e uygulanmış unary `-`, ve sol operand'ı (negatif olabilen) bir yüzde, sağ operand'ı işaretsiz bir sayı olan `+`/`-`.
+2. **Text parçaları.** Bir `text` node'unda yan yana literal parçalar birleşir; boş literal parçalar düşer.
+3. **Sıfır.** Her numeric türde `-0` `0`'dır. `pct = 0` olan bir length `px` sayısıdır.
+4. **Unicode.** Değerlerdeki, key'lerdeki ve note'lardaki her text NFC'dir.
+5. **Type'lar** §2.6'nın biçimindedir.
+6. **Sıra** §3'ün sırasıdır.
+7. **Key'ler** canonical key metinleridir.
+8. **Note'lar.** Bütün alanları boş olan bir note `none`'dır.
+9. **Dangling `else`.** `else`'i olan bir `if`'in `then` item'ı open-tailed ise ([06](06-behavior.md) §2.2) tek item'lı bir listeye sarılır:
+
+   ```
+   thing menu-row
+     interaction.keyboard.key("Escape"): if $open then [if $nested then emit collapse] else emit dismiss
+   ```
+
+N(d) şunları değiştirmez:
+- bütün değeri `none` olan bir üye; onu D2112 bildirir;
+- shorthand ile leaf'ler arasındaki seçim: `layout.distribution.padding.horizontal: 12` ile `start` ve `end` satırları iki ayrı belgedir ve ikisi de canonical'dır;
+- `[a]` ile `a`; ikisi de canonical'dır;
+- default'a eşit satırlar, argument'lar, `key`'ler, entry type'ları ve trailing key argument'ları;
+- yazıldığı sırayı koruyan her liste, mode satırları dahil.
+
+### 5.2 Yazdırılamayan node'lar
+
+`format-package` bir belgeyi sadece her node'u yazdırılabilirken yazar. Yazdırılamayan bir node taşıyan belge için boş `files` ve `lines` döndürür; `check` o node'u D6204 olarak bildirir ([10](10-diagnostics.md) §4). Yazdırılamayan node'lar:
+
+1. literal biçimi olmayan bir türün plain değeri (§2.2), ya da sonlu olmayan bir sayı;
+2. adı kendi token'ına uymayan bir node: NAME olmayan bir thing, alan, parametre, option, entry, mode ya da symbol adı; TYPENAME olmayan bir type adı; VAR gövdesine uymayan saklanan bir değer adı; `key` olarak parse edilmeyen bir property key metni;
+3. key'i adına eşit olmayan bir map üyesi (§1.2), ya da canonical key metinleri aynı olan iki property;
+4. satır sonu, CR, tab ya da E'nin bir karakterini içeren bir yorum metni; gövde açamayan bir node'da boş olmayan bir `end` (§1.5); root olmayan bir thing'de `file`; boş olmayan bir `Manifest.file.head`;
+5. gramerin o konumda kabul etmediği bir node: item konumu dışında bir action; kendi key'inin bütün değeri olmayan bir `declarations`, `event-declarations` ya da `repeat`; `data.binding` entry'si dışında bir `member-call`; lvalue biçiminde olmayan bir yazma hedefi;
+6. declaration'ı olmayan bir `Contract` ya da `TypeFile`;
+7. [01](01-syntax.md) §2'nin iç içelik sınırını aşan bir node.
+
+### 5.3 Yasalar
+
+1. **Parse normal form üretir.** Parse edilen her metin t için `N(parse(t)) = parse(t)`.
+2. **Round-trip.** Yazdırılabilir her belge d için `parse-package(format-package(d)).document = N(d)`. Check hataları ve hole'ları olan belgeler buna dahildir.
+3. **`fmt`.** Parse edilen her metin için `fmt(t) = format(parse(t))` ve `fmt(fmt(t)) = fmt(t)`. Parse edilmeyen bir metnin `fmt`'si yoktur.
+4. **Canonical metin.** `fmt(t) = t` olan metin canonical'dır.
+5. **Yerellik.** Bir dosyanın metni sadece belgenin o dosyaya düşen parçasına, dosyanın türüne ve engine'in ontology sırasına bağlıdır. Formatter type'lara, contract'a, template'lere, başka dosyalara ya da satır genişliğine bakmaz. Ontology sırası sadece eklenerek büyüdüğünden var olan canonical metinler yeni bir minor'da canonical kalır.
+6. **Kayıpsızlık.** Formatter belgenin tuttuğu hiçbir şeyi düşürmez, eklemez, §3'ün dışında yeniden sıralamaz ve yuvarlamaz: default'a eşit bir argument, default'a eşit bir `key`, isteğe bağlı bir entry type'ı, boş bir note ya da boş bir gövde dahil.
+
+### 5.4 Araçlar
+
+1. `format-package` N(d)'yi yazar ve `lines`'ı döndürür (§6.3).
+2. `check`, d ≠ N(d) olan her node için D6202 bildirir; fix-it node'u normal formuyla değiştirir. Editor her komutun sonucunu normal forma getirir, bu yüzden tuttuğu belge hep normal formdadır ve kayıtta kendiliğinden uygulanacak bir D6202 fix'i kalmaz ([10](10-diagnostics.md) §3.4). Parse edilen bir belge D6202 almaz (§5.3, madde 1).
+3. `desen fmt` vendor edilmemiş her `.dsn` dosyasını `fmt(t)` ile yazar ([09](09-engine-publish-security.md) §11). Default'a eşit hiçbir satırı silmez ve hiçbir cover'ı değiştirmez.
+4. Publish, byte'ları `fmt(t)`'ye eşit olmayan her dosyayı D6201 ile reddeder ([09](09-engine-publish-security.md) §10.1).
+
+---
+
+## 6. Identity
+
+### 6.1 Belge identity'leri
+
+Package içindeki her node'un tek bir identity'si vardır: dosyası, `#` ve dosya içindeki yolu. Metin hiçbir üretilmiş id taşımaz.
+
+| Node | Identity |
+|---|---|
+| thing | `screens/drafts.dsn#drafts/save`, `templates/button.dsn#button/label` |
+| argument, property | `screens/drafts.dsn#drafts/save@label`, `…#drafts/save@events.on.press`, `…#drafts@interaction.keyboard.shortcut("mod+s")`, `…#drafts@logic.when($title, changes)` |
+| declaration entry | `…#drafts@state.local:$title`, `…@data.binding:$drafts`, `…@events.custom:press`, `templates/button.dsn#button@structure.parameters:$label` |
+| manifest | `package.dsn#manifest`, `#manifest/option:version`, `#manifest/uses`, `#manifest/uses:ui`, `#manifest/renames:template:chip` |
+| contract ve types | `contract.dsn#type:Draft`, `#type:Draft/field:title`, `#type:Draft/key`, `types.dsn#type:Size/alias`, `contract.dsn#data:drafts`, `#action:saveDraft/param:id`, `#action:saveDraft/result`, `#action:saveDraft/option:errors`, `contract.dsn#file`, `types.dsn#file` |
+| variables | `variables/color.dsn#color`, `#color/type`, `#color/axis`, `#color/entry:primary`, `#color/entry:primary/mode:dark` |
+| sample | `samples/drafts.dsn#drafts`, `#drafts/option:value` |
+| asset | dosyanın path'i: `assets/images/logo@2x.png` |
+| vendor edilmiş dosya | dosyanın path'i: `packages/ui/templates/button.dsn` |
+
+1. Bir thing'in yolu root'un adıyla başlar ve her child için `/` ve adını ekler. Fill thing'ler sıradan child'lardır.
+2. Bir argument ya da property, thing'in identity'si, `@` ve canonical key metnidir. Bir declaration entry'si, üyesinin identity'si, `:` ve entry'nin adıdır; VAR adları `$` ile yazılır.
+3. **Kaçış.** Key metinlerinde, entry adlarında, rename yollarında ve copy key'lerinde `%`, `/`, `#`, `@`, `:`, `[` ve `]` sırasıyla `%25`, `%2F`, `%23`, `%40`, `%3A`, `%5B`, `%5D` yazılır. `renames:<kind>:<from>` biçimindeki iki `:` ayırıcıdır.
+4. Bir rename node'un identity'sini değiştirir. Bir thing'in rename'i bütün alt ağacının identity'lerini değiştirir.
+
+### 6.2 Runtime identity'leri
+
+Mount edilmiş bir thing'in runtime identity'si belge identity'sini genişletir. `CanvasNode.id` (§9) ve semantics node id'leri ([09](09-engine-publish-security.md) §5.9) bu identity'dir.
+
+1. **Copy'ler.** `structure.each` taşıyan bir thing'in adımına `[`, copy key'inin tek satırlık canonical metni (§4.4, §6.1'in kaçışıyla) ve `]` eklenir: `screens/drafts.dsn#drafts/row["d1"]/title`.
+2. **Template içi.** Bir instance aracılığıyla mount edilen template içi bir thing, instance'ın runtime identity'sine `/.` ve template dosyasındaki adını ekler: `screens/drafts.dsn#drafts/save/.label`. İç içe instance'lar ve recursion aynı kuralla devam eder: `…/panel/.frame/.header`, `…/menu/.entry["a"]/.row/.submenu/.entry["b"]`.
+3. **Fill thing'ler** host dosyada yazıldıkları için, placeholder'ın altında mount edilseler de belge identity'lerini korur: `screens/prefs.dsn#prefs/panel/save`.
+4. **Embedded package'lar.** Bir sub-engine'deki runtime identity'lerinin önünde host thing'in runtime identity'si ve `/+` bulunur: `screens/editor.dsn#editor/preview/+screens/home.dsn#home/list`.
+5. `.` ve `+` bir NAME başlatamadığından ve `/` kaçışlı parçalarda hiç çıplak bulunmadığından bu biçimler çakışmaz. Kardeş adları tek (§1.4) ve mount edilmiş copy key'leri tek olduğundan ([03](03-things.md) §8.3) runtime identity'leri tektir.
+
+### 6.3 Line map
+
+`format-package`'ın döndürdüğü `lines`, her belge identity'sini `path:line`'a eşler. Line, node'un baş satırının 1'den başlayan numarasıdır; `before` yorumları hariçtir. Bir declaration entry'si üyesinin satırını alır. Diagnostic'ler ve PR notları bu eşlemeyi kullanır ([10](10-diagnostics.md)).
+
+---
+
+## 7. Merge
+
+1. `desen merge`, identity'ye göre üç yönlü bir merge'dür: base, ours ve theirs. `.dsn` dosyaları için git'in merge driver'ıdır; komut satırı ve exit kodları [09](09-engine-publish-security.md) §11'dedir. Editor diskte değişen bir dosyayı da aynı kurallarla birleştirir (§11.3).
+2. **Node içeriği.** Bir node'un içeriği, kendi identity'si olan alt node'lar hariç bütün alanlarıdır; note'u dahildir. Bir üyenin değeri tek bir içeriktir: bir action değerinin içindeki eşzamanlı her değişiklik o üyede tek bir çakışmadır. Declaration değerleri istisnadır: entry'leri kendi identity'leriyle birleşir.
+3. **Node'lar.** Her identity için:
+   - bir tarafta değişen, diğerinde değişmeyen node o tarafınkini alır;
+   - iki tarafta aynı biçimde değişen node o değeri alır;
+   - iki tarafta farklı değişen node bir çakışmadır;
+   - bir tarafta silinip diğerinde değişmeyen node silinir; bir tarafta silinip diğerinde değişen node bir çakışmadır;
+   - sadece bir tarafta eklenen node eklenir; iki tarafta aynı identity ile farklı içerikle eklenen node bir çakışmadır.
+4. **Sıralı listeler.** Yazıldığı sırayı koruyan listelerde (child'lar, type alanları, parametreler, collection entry'leri, declaration entry'leri, event list entry'leri, rename satırları):
+   - base'den kalan elemanların sırası, yalnız bir taraf değiştirdiyse o tarafınkidir; iki taraf aynı biçimde değiştirdiyse o sıradır; farklı değiştirdiyse listenin sahibi olan node'da bir çakışmadır;
+   - ours'un yeni elemanları ours'taki yerlerinde durur. Theirs'in yeni bir elemanı, theirs'te ondan önce gelen ve sonuçta bulunan en yakın elemanın hemen arkasına, böyle bir eleman yoksa başa girer.
+
+   Canonical olarak sıralanan map'lerde (property'ler, argument'lar, option'lar, `uses`) sıra çakışması yoktur.
+5. **Rename'ler.** Bir rename node'un identity'sini değiştirir. `desen merge` belgeleri karşılaştırır ve rename görmez: bir tarafta rename, diğer tarafta aynı node'da bir değişiklik "silinmiş ve değişmiş" çakışmasıdır.
+6. **Çakışma çıktısı.** Driver çakışan her node'u, iki taraftaki hâliyle ve alt ağacıyla, sütun 0'daki üç işaret satırı arasına yazar: `<<<<<<< ours`, `=======` ve `>>>>>>> theirs`. Her taraf node'unu canonical biçimde, kendi girintisinde yazar; silinmiş taraf boştur. İç içe çakışmalarda dıştaki kazanır. Dosyanın geri kalanı birleşmiş belgenin canonical metnidir. Böyle bir dosya parse edilmez, bu yüzden yanlışlıkla publish edilemez. Driver bir çakışma yazdığında 1 ile çıkar.
+7. **Parse edilmeyen taraflar.** Üç version'dan biri parse edilmezse bütün dosya tek bir çakışmadır: işaretler ours'un ve theirs'in bütün metnini sarar.
+8. **Bütün dosyalar.** Asset'ler ve `packages/` ile `embedded/` altındaki dosyalar node node birleşmez: bir tarafta değişen dosya o tarafınkini alır; iki tarafta farklı değişen dosya bir çakışmadır. Bir `.dsn` dosyasında driver bu çakışmayı madde 7'deki gibi yazar; diğer dosyaları git'in kendisi ele alır.
+
+---
+
+## 8. Editor
+
+### 8.1 İlkeler
+
+1. Editor Desen'le yazılmış bir app'tir ([decisions.md](../decisions.md) #9). Bir package'ın belgesini state'te tutar, onu sadece komutlarla (§8.3) değiştirir ve diske `format-package` ile yazar.
+2. İnsan tasarımcının arayüzü ve AI agent aynı komutları ve aynı option set'lerini kullanır. Agent'ın arayüzü "typed soru, typed cevap"tır ve modelden bağımsızdır; sağlayıcılar değişse de komutlar ve option set'ler değişmez ([agent.md](../agent.md)).
+3. Her komuttan sonra checker çalışır. Checker dosya başına, bir interface graph'ının arkasında önbellekler; bir tuş vuruşu hiçbir zaman yeniden parse'a yol açmaz.
+4. Editor vendor edilmiş içeriği salt okunur gösterir ve hiç değiştirmez.
+5. MVP playground kendi `Document` verisini düzenler, `desen::Package`'ı değil. Yaşam kuralı, doğum noktası ve işareti, salt okunur satırlar gibi kuralları sadece playground'a aittir ve dil kuralı değildir ([mvp.md](../mvp.md)). Bu bölüm Desen Editor'ün modelidir.
+
+### 8.2 Page'ler ve seçim
+
+1. **Page.** Her screen ve her template kendi page'idir. Bir page'in canvas'ı root'unun açılmış ağacını çizer (§9). Bir template page'i template'i tek başına, `structure.example` ile çizer ([03](03-things.md) §6).
+
+   > Açık soru: 08'in Desen Editor UX'ini ne kadar sabitleyeceği karara bağlanmadı; bu madde, §8.7 madde 3, §8.10 madde 3 ve §9.4 buna bağlıdır.
+2. Açılışta entry screen açılır; entry yoksa ada göre ilk page; page yoksa hiçbiri.
+3. **Seçim** en çok bir node'dur: açık page'in bir canvas node'u (runtime identity'siyle, §6.2), bir declaration node'u (bir type, bir contract üyesi, bir collection, bir sample ya da manifest) veya `none`.
+4. **Düzenlenen node ve dosya.** Seçili bir canvas node'unun düzenlenen node'u `source`'udur: onu tanımlayan belge thing'i. Düzenlenen dosya, düzenlenen node'un dosyasıdır; seçim yokken açık page'in dosyasıdır. Template içi bir node'u düzenlemek template dosyasını değiştirir ve değişiklik o template'in bütün instance'larına yansır.
+
+### 8.3 Komutlar
+
+Her editor işlemi aşağıdaki komutlardan biridir. Komutlar hedeflerini identity'leriyle adlandırır (§6). Panel ve agent düzenlenen node S'ye göre kısa yazımı kullanır: `set(p, v)`, `set(S@p, v)`'dir; `remove(p)`, `remove(S@p)`'dir.
+
+| Komut | Parametreler | Etki |
+|---|---|---|
+| `open(page)` | bir screen ya da template | page'i açar ve seçimi kaldırır |
+| `select(target)` | bir canvas node'u, bir declaration node'u ya da `none` | seçimi değiştirir |
+| `add(placement)` | bir placement | satırsız bir `thing <ad>` doğurur ve onu seçer |
+| `set(target, value)` | değer tutan bir node; bir değer | değeri yazar; node yoksa oluşturur |
+| `remove(target)` | değer tutan, var olan bir node | node'u siler |
+| `duplicate(target)` | root olmayan bir thing | alt ağacının kopyasını onun hemen arkasına kardeş olarak ekler |
+| `move(target, placement)` | root olmayan bir thing, ya da sıralı bir eleman | taşır |
+| `delete(target)` | root olmayan bir thing, bir page, bir type, bir contract üyesi, bir collection ya da bir asset | siler |
+| `create(kind, name, type)` | `screen`, `template`, `type`, `contract-type`, `data-member`, `action-member` ya da `collection`; bir ad; `data-member`, `action-member` ve `collection` için bir type, diğerlerinde `none` | bir declaration ve dosyasını oluşturur |
+| `add-asset(folder, name, variant, file)` | `images`, `vectors` ya da `fonts`; bir ad; bir variant ya da `none`; bir dosya | bir asset ekler |
+| `rename(target, name)` | adı olan bir node; yeni ad | yeniden adlandırır ve referansları yeniden yazar (§8.10) |
+| `fix(diagnostic, index)` | bir diagnostic; fix-it'lerinden birinin sırası | fix-it'in edit'lerini uygular ([10](10-diagnostics.md)) |
+| `undo()`, `redo()` | — | §8.8 |
+
+**Değer tutan node'lar**, yani `set` ve `remove`'un hedefleri:
+
+| Node | Değeri |
+|---|---|
+| bir thing'in argument'ı ya da property'si | bir belge değeri (§2) |
+| bir declaration entry'si | tek entry'lik bir declaration değeri: `{ $draft: Draft? }`, `[press]`; `set` sadece o entry'yi yazar |
+| bir type'ın alanı, `key`'i, `alias`'ı | bir type node'u; bir alan adı; bir type node'u |
+| bir contract üyesinin parametresi, result'ı, option'ı | bir type node'u; bir type node'u; bir belge değeri |
+| bir collection'ın type'ı, axis'i, entry'si, bir entry'nin mode değeri | bir type node'u; `{ name: symbol, modes: list<symbol> }`; bir belge değeri; bir belge değeri |
+| bir sample option'ı | bir belge değeri |
+| manifest'in `entry` option'ı, bir `uses` entry'si | bir screen adı; bir pin metni |
+
+1. **Yer.** `set` yeni bir node'u canonical yerine koyar: canonical sıralı map'lerde sırasına (§3), yazıldığı sırayı koruyan listelerde sona. Yeni bir mode değeri axis sırasındaki yerine girer.
+2. **Biçim değişimleri.** Bir collection entry'sine tek değer yazmak onu tek değer biçimine çevirir. Bir mode değeri yazmak onu mode başına biçime çevirir; diğer mode'lar önceki tek değeri alır. Bir type'a `alias` yazmak alanlarını, bir alan yazmak `alias`'ını siler.
+3. **Salt okunur hedefler.** `version`, `engine`, `renames` ve vendor edilmiş her node'u sadece araçlar yazar ([02](02-package.md) §5.3, §5.5, §6.2). Bunlardan birini ya da var olmayan bir hedefi adlandıran bir komut hiçbir option set'inde yoktur; verilirse reddedilir ve belge değişmez.
+4. **Placement'lar.** `inside(T)`: T'nin son child'ı. `before(S)`, `after(S)`: S'nin hemen önü ya da arkası. `area(page)`: page root'unun son child'ı. Sıralı elemanlar (type alanları, parametreler, collection entry'leri) sadece kendi container'larının içinde `before` ve `after` ile taşınır.
+5. **İskeletler.** `create` şunları yazar:
+
+   | kind | Yazılan |
+   |---|---|
+   | `screen` | `screens/<name>.dsn`: `thing <name>` |
+   | `template` | `templates/<name>.dsn`: `thing <name>` ve `structure.template: true` |
+   | `type`, `contract-type` | `types.dsn`'e ya da `contract.dsn`'e `type <Name>`, alansız bir record |
+   | `data-member`, `action-member` | `contract.dsn`'e `data <name>(): <type>` ya da `action <name>(): <type>`, ve `samples/<name>.dsn`: `sample <name>` |
+   | `collection` | `variables/<name>.dsn`: `variables <name>: <type>` ve tek entry'si `entry-1`, değeri type'ın zero value'su ([05](05-expressions-types-functions.md) §2.3) |
+
+   Geliştiricinin önce başladığı akışta editor bir üyeyi result'u `any` olan bir taslak olarak ekler; tasarımcı onu yayından önce type'lar (D4008, [04](04-state-data-contract.md) §11.4).
+
+   > Açık soru: Geliştiricinin önce yarattığı bir üyeye type'ı kimin verdiği (tasarımcı, geliştirici ya da agent) karara bağlanmadı.
+6. **Silme.** `delete` bir page'in dosyasını, bir contract üyesinin sample'ını da siler. Son declaration'ı silinen `contract.dsn` ya da `types.dsn` file note'uyla birlikte kalkar.
+7. **Kopya ve taşıma adları.** `duplicate`'in kopyası, ve yeni kardeşleri arasında adı çakışan taşınmış bir thing, adına en küçük boş `-<n>` ekini alır (n ≥ 2); referansları §8.10'daki gibi yeniden yazılır. Kopyanın alt ağacı adlarını korur.
+8. Agent'ın `done` seçimi bir editor komutu değildir; agent protokolüne aittir ([agent.md](../agent.md)).
+
+### 8.4 Geçerlilik
+
+1. **Yerel geçerlilik.** Bir komut şu iki koşulda kabul edilir:
+   - değeri, key'i ve adı hatasız parse edilir (`parse-value`, `parse-key`);
+   - komuttan sonra checker, komutun yazdığı node'lar ve onların içi için D6203 dışında yeni bir hata bildirmez.
+
+   Kabul edilmeyen bir komut belgeyi değiştirmez; nedeni diagnostic'leriyle gösterilir.
+2. Komutun başka node'larda doğurduğu hatalar komutu engellemez. Örneğin bir state'i silmek onu okuyan satırlarda hata doğurur; belge hatalarıyla çalışmaya devam eder (§11) ve publish her hatayı engeller.
+3. **Global geçerlilik.** Option set'lerdeki her seçenek global geçerlidir: uygulandığında belgeye hiçbir yeni hata eklemez ([schema/00](schema/00-model.md) §15.1). Agent sadece seçeneklerden seçtiği için geçersiz bir package üretemez ve olmayan bir property uyduramaz.
+4. Yeni hata, komuttan önce olmayan bir (kod, hedef identity'si) çiftidir. Uyarılar geçerliliği etkilemez.
+5. Tek istisna hole'dur: bir değer kurucusu hole bırakabilir (D6203) ve komut yine yerel geçerlidir. Agent hole'lu bir değer yazmaz (§8.6).
+
+### 8.5 Option set'ler
+
+Her komut parametresinin değeri, engine'in o anki belgeden ve `data.schema`'dan ürettiği sonlu bir kümeden gelir. Bir seçenek sadece global geçerliyse kümeye girer.
+
+| Parametre | Seçenekler |
+|---|---|
+| `open.page` | bütün screen'ler ve template'ler, ada göre |
+| `select.target` | açık page'in canvas node'ları, pre-order; type'lar, contract üyeleri, collection'lar, sample'lar ve manifest; `none` |
+| `add.placement` | `area(açık page)`; düzenlenen dosyadaki her thing için `inside`; root olmayan her thing için `before` ve `after` |
+| `set.target` | düzenlenen node'un var olan ve eklenebilecek değer tutan node'ları; bir thing için property seçimi ([schema/00](schema/00-model.md) §15.7), argument'lar ve keyed path'lerin key kısmı ([schema/00](schema/00-model.md) §15.6) |
+| `set.value` | §8.6 |
+| `remove.target` | düzenlenen node'un var olan değer tutan node'ları |
+| `duplicate`, `move`, `delete` hedefi | düzenlenen dosyanın root olmayan thing'leri; `delete` için ayrıca page'ler, type'lar, contract üyeleri, collection'lar ve asset'ler |
+| `move.placement` | `add.placement` gibi, hedefin kendi alt ağacı hariç |
+| `create.kind` | yedi kind; bir library'de `screen`, `contract-type`, `data-member` ve `action-member` hariç (D6112) |
+| `create.type`, type değerleri | type kurucusu: built-in type'lar, package ve dependency type'ları, symbol union'ları, record'lar, `list`, `map` ve optional; bir contract konumunda sadece data type'ları |
+| `create.name`, `rename.name` | engine'in adı (§8.7) ya da text model'in ürettiği, ad kurallarına uyan bir ad |
+| `add-asset.file` | kullanıcının editor'e verdiği dosyalar |
+| `fix` | var olan diagnostic'lerin fix-it'leri |
+
+`set` bir keyed path'in key'ini path ve seçilen key kısmıyla adlandırır: `set(interaction.keyboard.key("Enter"), …)`.
+
+### 8.6 Değer kurma
+
+1. Bir `set`'in değeri tek bir seçim olabileceği gibi kademe kademe kurulan bir ifade de olabilir. Kurulan değer belgede değil, editor'ün seçim durumunda durur; açık her parça bir hole'dur.
+2. Her hole'un beklenen bir type'ı ve bir kapsamı vardır. Seçenekleri önce facet'in sabit ve token seçenekleri, sonra ifade türleridir ([schema/00](schema/00-model.md) §15.2–§15.5): state ya da parameter, capability'nin runtime değeri, thing referansı, operatör, function çağrısı, koşul, `match`, metin şablonu, list ya da record kurma, ve action slot'larında action. Bir tür seçilince parçaları aynı kurallarla, kendi beklenen type'larıyla sorulur.
+3. **Değişken uzunluk.** List elemanları, record alanları, declaration entry'leri, `match` kolları ve action listesi item'ları "bir tane daha ekle" ya da "bitir" seçimiyle kurulur.
+4. **Tamamlanabilirlik.** Engine bir seçeneği, "bitir" dahil, sadece değer onunla hatasız tamamlanabiliyorsa sunar. Örneğin bir guard `match` için "bitir", son kol `_` olmadan sunulmaz. Bu yüzden tamamlanan değer global geçerlidir.
+5. Agent değeri bütün hole'ları dolunca `set` ile yazar.
+6. **Ölçekler.** Bir `scale s` seçeneği, package'ta adı s olan uygun bir collection varsa onun token'larını sunar ([schema/00](schema/00-model.md) §15.4). Böyle bir collection yokken sunulacak default adımlar açık bir sorudur ([agent.md](../agent.md) Açık noktalar).
+
+   > Açık soru: Ölçeklerin package token'larına nasıl bağlandığı (adı s olan collection kuralı dahil) karara bağlanmadı ([schema/00](schema/00-model.md) §15.3–§15.4).
+7. MVP'nin geçici insan arayüzü değeri text olarak girer (§8.9). Desen Editor'de aynı option model insan arayüzünün seçicilerini besler ([agent.md](../agent.md) madde 10).
+
+### 8.7 Adlar
+
+1. Editor yeni bir node'a kendiliğinden ad verir:
+
+   | Node | Ad |
+   |---|---|
+   | thing | `thing-<n>` |
+   | T template'inin instance'ı | `<T>-<n>`; T alias'sız |
+   | screen, template | `screen-<n>`, `template-<n>` |
+   | type | `Type-<n>` |
+   | data ve action üyesi | `data-<n>`, `action-<n>` |
+   | collection, collection entry'si | `collection-<n>`, `entry-<n>` |
+   | type alanı, üye parametresi | `field-<n>`, `param-<n>` |
+   | `state.local`, `state.derived`, `data.binding` ve `structure.parameters` entry'si | `$state<n>`, `$derived<n>`, `$source<n>`, `$param<n>` |
+   | custom event | `event-<n>` |
+
+   n, adın tek olması gereken kapsamda tek kalan en küçük tamsayıdır (n ≥ 1). Kapsam thing'ler ve declaration entry'leri için dosya, diğerleri için adın grubudur ([02](02-package.md) §4).
+2. Agent anlamlı bir ad isterse text model'i çağırabilir. Ad yine ad kurallarına uyar ([01](01-syntax.md) §4, [02](02-package.md) §2).
+3. **Etiketler.** İnsanın okuduğu etiket `identity.metadata`'nın `label` anahtarındadır. Tasarımcı bir thing'e ad kurallarına uymayan bir ad verdiğinde editor metni etiket olarak yazar ve ad olarak slug'ını kullanır:
+   1. metin NFD'ye çevrilir ve birleşen işaretler atılır; `ı` `i`, `ß` `ss`, `æ` `ae`, `œ` `oe`, `ø` `o`, `ł` `l`, `đ` `d`, `þ` `th` olur;
+   2. küçük harfe çevrilir; `[a-z0-9]` dışındaki her dizi tek bir `-` olur; baştaki ve sondaki `-` atılır;
+   3. sonuç boşsa ya da harfle başlamıyorsa başına `thing-` eklenir; 64 karakterde kesilir;
+   4. kardeşlerle çakışırsa `-2`, `-3` … eklenir.
+
+   `Gönder butonu` `gonder-butonu` olur.
+
+   > Açık soru: §8.2 madde 1'deki UX sorusu bu madde için de geçerlidir.
+
+### 8.8 History
+
+1. Belgeyi değiştiren her komut bir history adımıdır. `open` ve `select` belgeyi değiştirmez ve adım değildir.
+2. Bir adım, komutun editor'e yazdırdığı her şeyi içerir: normal form fix-it'leri, bir rename'in yeniden yazdığı referanslar ve rename satırı, iskeletler.
+3. `undo()` son adımı geri alır: belgeyi, seçimi ve açık page'i adımdan önceki hâline getirir. `redo()` geri alınan son adımı yeniden uygular. Yeni bir adım redo'ları siler.
+4. History editing oturumu boyunca bellekte yaşar ve package'a yazılmaz.
+5. MVP'de undo ve redo yoktur ([mvp.md](../mvp.md)).
+
+### 8.9 Properties panel
+
+1. Panel düzenlenen node'un satırlarını gösterir. Satırlar, key satırları ve bekleyen satırlar [schema/00](schema/00-model.md) §17'dedir. Declaration node'larının panelleri aynı biçimdedir: değer tutan her node için bir satır.
+2. **Seçiciler.** Tasarımcı Desen dilini görmez. Desen Editor'de bir satırın değeri §8.5–§8.6'nın option set'lerinden kurulan seçicilerle girilir ([agent.md](../agent.md) madde 10).
+3. **Geçici text input.** Canonical Desen metni gösteren text input'lar sadece geçici MVP yüzeyidir ([mvp.md](../mvp.md)). Orada satırın input'u değerin tek satırlık canonical metnini gösterir: `format-value(key, value, true)`. Atanmamış bir satırın input'u boştur. Satır, input'un `input.commit` event'iyle değer atar ([06](06-behavior.md) §9.3):
+   - boş metin ya da `none`: `remove`;
+   - aksi halde metin `parse-value(key, text)` ile okunur ve `set` edilir;
+   - reddedilen bir komutun diagnostic'leri satırın altında görünür ve hiçbir şey yazılmaz.
+
+   | Satır | Input |
+   |---|---|
+   | `appearance.fill.color` | `#0D99FF` |
+   | `interaction.pointer.click` | `[increment $count, if $count > 9 then set $count = 0]` |
+   | `state.local` | `{ $open = false, $count = 0 }` |
+   | `interaction.keyboard.key` key satırı | `("Enter")` |
+4. **Template katmanı.** Bir instance'ın satırının key'ini template root da yazıyorsa ya da aynı leaf'leri kapsıyorsa, satır template katmanının satırını input'un altında salt okunur gösterir. Handler key'lerinde not, template'in handler'ının önce çalıştığını söyler ([03](03-things.md) §5); leaf'lerde instance'ın değeri template'inkini override eder ([03](03-things.md) §11).
+5. §8.3'ün salt okunur hedeflerinin satırları salt okunurdur.
+
+### 8.10 Editor'ün yazdıkları
+
+1. **`none` yok.** Editor bütün değeri `none` olan bir satır yazmaz; değeri temizlemek üyeyi siler. Default'a eşit trailing key argument'ı yazmaz (D3706).
+2. **Bare action.** Tek bir action'ı tek item'lı bir list olarak değil, bare yazar. Tek istisna dangling `else` sarmasıdır (§5.1).
+3. **Etkisiz parçalar.** Tek etkisi, onsuz da geçerli olan değer olan bir satır, argument ya da entry parçası yazmaz:
+   - değeri sabit olan ve satır olmadan leaf'in alacağı değere eşit bir property satırı: bir sonraki kaynağın sabit değeri ya da schema default'u ([03](03-things.md) §11). Böyle bir `set` satırı yazmaz, satır varsa siler;
+   - parameter'ın default'una eşit bir argument;
+   - default key'e eşit bir `structure.each` key'i (D3304);
+   - default'unun literal type'ına eşit bir `state.local` entry type'ı.
+
+   `desen fmt` bu parçaları hiç silmez (§5.4).
+
+   > Açık soru: §8.2 madde 1'deki UX sorusu bu madde için de geçerlidir.
+4. **Minimal cover.** Bir shorthand group'unun kapsadığı bir leaf değiştiğinde editor, düzenlenen thing'in o group'a ait property satırlarını minimal cover olarak yeniden yazar:
+   1. satırların her leaf'e verdiği değer hesaplanır; satırı olmayan leaf'ler atanmamış kalır;
+   2. group'un bütün leaf'leri atanmış ve değerleri eşitse tek bir group satırı yazılır;
+   3. aksi halde alias'lar `data.schema` sırasıyla alınır: leaf'lerinin hepsi atanmış, eşit ve önceki bir alias satırınca yazılmamış her alias için bir alias satırı yazılır;
+   4. kalan her atanmış leaf için bir leaf satırı yazılır.
+
+   Kural sadece bu satırların hepsi sabitken uygulanır. Biri sabit değilse editor sadece değişen leaf'in satırını yazar; coverage onun kazanmasını sağlar ([schema/00](schema/00-model.md) §7.4). Composite satırlar ([schema/00](schema/00-model.md) §7.3) minimal cover'a girmez; editor bir composite satırını hiçbir zaman leaf satırlarına açmaz ve token referansı korunur.
+5. **Rename'ler referansları yeniden yazar:**
+
+   | Yeniden adlandırılan | Yeniden yazılanlar |
+   |---|---|
+   | thing | değerlerde ve key argument'larında `@name`; `events.listen.T.…` key'lerinin T segment'i |
+   | custom event | `events.on.N`, `events.capture.N` ve `events.listen.T.N` key'leri; `emit N` |
+   | state, derived state, binding, `each` alias'ı, `let` | değerlerde ve key argument'larında `$x` |
+   | parameter | template'teki `$x`; her instance'taki argument'ın adı; `structure.example`'ın alanı |
+   | template | `structure.instance` değerleri |
+   | screen | `navigate` ve `open` hedefleri; manifest'in `entry`'si |
+   | type, type alanı | type referansları; static type'ı o type olan alan erişimleri ve record literal key'leri |
+   | contract üyesi | `data.binding` ve `invoke` çağrıları; sample dosyası |
+   | collection, entry | `var(c.e)` referansları |
+   | asset | bare adlar |
+   | page | dosya adı (D6004) |
+
+   Son yayınlanan version'da var olan bir item'ı yeniden adlandırmak ayrıca bir rename satırı yazar ([02](02-package.md) §5.5).
+6. **Canonical key'ler.** Yeni key'ler canonical key metniyle yazılır.
+7. **Sayılar.** Pointer ile doğrudan manipülasyondan gelen değerler yuvarlanır: length'ler 0.01 px'e, açılar 0.01deg'e, süreler 1ms'ye, oranlar 0.001'e. Yazılarak girilen değerler parse edildiği gibi saklanır. Formatter hiç yuvarlamaz.
+8. **Kayıt.** Her kayıtta editor `engine`'i yeniden hesaplar ([02](02-package.md) §5.3) ve sadece değişen dosyaları yazar. Kayıt bir history adımı değildir.
+9. **Dependency'ler.** Bir `uses` pin'i eklenince ya da değişince editor dependency'yi, bir `structure.package.source` metni eklenince ya da değişince embedded package'ı vendor eder ([02](02-package.md) §6). Bunun dışında `packages/` ve `embedded/`'a dokunmaz.
+10. **Sample'lar.** Bir contract üyesini silmek ya da yeniden adlandırmak sample'ını da siler ya da yeniden adlandırır.
+
+---
+
+## 9. Canvas
+
+### 9.1 `expand`
+
+`expand(document, root, scope)` ([05](05-expressions-types-functions.md) §15.9) bir page'in canvas'ta çizilecek ağacını `desen::CanvasNode` olarak hesaplar. Saftır; derlediği ifadeleri içeriğe göre önbellekler.
+
+1. **Root** bir screen ya da template'tir. Root'un her parameter'ı değerini önce `scope.arguments`'tan, sonra [03](03-things.md) §6'nın sırasıyla alır: `structure.example`, default, `none`, zero value. Değer bulunamayan required bir parameter root'u child'sız bırakır (D3804).
+2. **Ağaç.**
+   - Leaf'ler [03](03-things.md) §11'e göre çözülür; koşullu değerler değerlendirilir.
+   - Instance'lar template belgelerinden açılır: bu package'tan ya da `dependencies`'ten. Argument'lar host scope'unda değerlendirilir.
+   - Slot'lar doldurulur; fill yoksa fallback çizilir ([03](03-things.md) §7).
+   - `structure.each`, değerlendirilen source'un her elemanı için bir node üretir.
+   - `existence.mounted`'ı false olan bir node'un `mounted`'ı false'tur ve child'ları açılmaz.
+3. **Değerlendirme.**
+   - `state.local`: `scope.states`'teki değeri, yoksa default'u, entry sırasıyla. `state.derived` değerlendirilir.
+   - `data.binding` bir source'tur. `value`'su `scope.data[member]`, yoksa sample'ın `value`'su ya da ilk page'i, yoksa boş değerdir. `status`'ü `scope.statuses[member]`, yoksa değere göre `ready` ya da `empty`'dir. `error`'u, status `error` iken sample'ın `error`'udur. `more`, `reloading` ve `paging` false'tur. Sample ifadeleri `$arguments` ile binding'in değerlendirilen argument'larını okur ([04](04-state-data-contract.md) §9); gecikmeler yok sayılır.
+   - Handle state'leri, `scope.states`'te değilse `none`'dır.
+   - `self` ya da `@x` üzerinden bir readout `scope.forced[id][path]`, yoksa `scope.forced["*"][path]`, yoksa schema default'udur. Layout readout'ları (bounds, extent'ler, text metrikleri) hep bu yoldan gelir, çünkü `expand` layout'tan önce çalışır.
+   - Uncontrolled bir bind leaf default'unu, controlled bir bind leaf ifadesinin değerini alır ([schema/00](schema/00-model.md) §9.4).
+   - `@name` ve `@{e}` açılan ağacın node'larına çözülür; `.$x` bir node'un state'ini aynı kurallarla okur.
+   - `var()` root'ta `scope.modes` ile, ağaç boyunca değerlendirilen `state.mode` satırlarıyla çözülür ([04](04-state-data-contract.md) §7).
+   - `responsive.*` ve `system.window.*` readout'ları `scope.environment`'ı `DEFAULT_ENVIRONMENT` üzerine birleştirip okur ([07](07-runtime.md) §17).
+   - `now()` `scope.now`'dur. `uid()`, `scope.seed`'den, açılış sırasıyla ilerleyen deterministik bir dizidir.
+   - Handler'lar, trigger'lar, handle teslimleri, timer'lar, lifecycle event'leri ve motion hiç çalışmaz.
+4. **Başarısızlık.** Runtime'da başarısız olan bir ifadenin leaf'i schema default'unu alır. `expr`, handle, source ya da function olan bir değer `properties`'e girmez (R7015).
+5. **Diagnostic'ler.** Bir node'un `diagnostics`'i kaynak node'unun check diagnostic'lerini (D6203 ve D3804 dahil) ve o node değerlendirilirken oluşan runtime diagnostic'lerini tutar ([10](10-diagnostics.md) §4).
+6. **Hatalı belgeler** §11.1'deki gibi derlenir.
+
+### 9.2 `Scope` ve `CanvasNode`
+
+```
+type CanvasNode key id
+  id: text // the runtime identity (§6.2)
+  source: text // the document identity of the thing that defines it
+  name: text
+  template: text? // "button" or "ui::button" on an instance root
+  mounted: boolean
+  properties: map<any> // resolved leaf and mode-group values, by path
+  children: list<CanvasNode>
+  diagnostics: list<desen::Diagnostic>
+
+type Scope
+  environment: desen::Environment // partial; missing fields take DEFAULT_ENVIRONMENT
+  modes: map<symbol>
+  arguments: map<any> // root parameters by name, without $
+  states: map<any> // "<runtime identity>@state.local:$x" → value
+  data: map<any> // by data member
+  statuses: map<symbol> // by contract member
+  forced: map<map<any>> // runtime identity or "*" → readout path → value
+  now: time
+  seed: number
+```
+
+1. `properties` bir leaf'i ya da mode group'u, bir kaynak onu yazdığında tutar. Key'ler tam leaf ve mode-group path'leridir; group ve alias satırları kapsadıkları leaf'lere açılır. Değerler çözülmüş değerlerdir: token'lar aktif mode'a göre çözülür, thing type'lı değerler hedef node'un `id`'sidir.
+2. **Canvas'ta etkisiz path'ler.** Etkisi thing'in kendi çiziminin dışına taşan path'ler `properties`'e hiç girmez: `system.*`, `navigation.*`, `motion.*`, `interaction.focus.*`, `accessibility.live-region.*`, `content.video.playing`, `content.audio.playing` ve `content.embedded` ile altındakiler. Handler, declaration ve `structure.*` path'leri değer değildir ve zaten girmez.
+
+### 9.3 Canvas'ın çizimi
+
+Canvas her `CanvasNode`'u aşağıdaki recursive template ile çizer. Template'in satırları bu bölümün kuralıdır:
+
+```
+thing node-view
+  identity.id: $node.id
+  existence.enabled: false
+  existence.mounted: $node.mounted
+  geometry.position: $node.properties["geometry.position"] == fixed ? absolute : none
+  interaction.pointer.passthrough: true
+  structure.template: true
+  structure.parameters: { $node: desen::CanvasNode }
+  structure.spread: $node.properties
+
+  thing child
+    node: $child
+    structure.instance: node-view
+    structure.each: $node.children as $child
+```
+
+1. `structure.spread` tasarımın değerlerini uygular; açık satırlar spread'i yener ([03](03-things.md) §9).
+2. `identity.id` canvas node'unun runtime identity'sidir ve tasarımın kendi `identity.id`'sini yener.
+3. `existence.enabled: false` node'ları focus alamaz, düzenlenemez, seçilemez ve sürüklenemez yapar ([06](06-behavior.md) §4.11). Tasarımın input'ları, scroller'ları ve convention'ları canvas'ta çalışmaz.
+4. `interaction.pointer.passthrough: true` pointer girdisini, hover'ı ve cursor'ı node'ların altındaki canvas yüzeyine bırakır ([schema/03](schema/03-interaction-input.md)).
+5. `fixed` bir node canvas'ta `absolute` çizilir; editor'ün panellerini örtmez.
+6. Canvas böylece düzenleme modundadır: thing'ler property'lerine göre görünür ama hiçbir davranışları çalışmaz, ve tasarımın property'leri editor'ün kendi arayüzünü etkilemez.
+
+### 9.4 Canvas'ta seçim
+
+> Açık soru: §8.2 madde 1'deki UX sorusu bu bölüm için de geçerlidir.
+
+1. **İsabet.** Pointer girdisi canvas yüzeyine gelir. Editor isabet eden node H'yi kendisi bulur: mount edilmiş ve görünür node'ları ters paint sırasıyla gezer ([06](06-behavior.md)) ve boyanmış kutusu (`geometry.space.bounds`) noktayı içeren ilk node'u alır.
+2. **Seviye ve kapsam.** Bir runtime identity'nin seviyesi içindeki `/.` sayısıdır; kapsamı, son `/.` adımından önceki kısmıdır. Seviye 0'daki node'lar page dosyasında yazılmış thing'lerdir ve kapsamları yoktur. Ancestor'lar runtime ağacındaki ancestor'lardır.
+3. **Seçim.** S seçili node olsun; S yoksa L = 0, varsa L S'nin seviyesidir.
+   1. D, H'nin seviyesi L olan ve kapsamı S'ninkiyle aynı olan en derin ancestor-or-self'idir. Böyle bir node yoksa L = 0 olur ve D, H'nin seviyesi 0 olan en derin ancestor-or-self'idir.
+   2. D S'nin kendisiyse ve S bir instance root'uysa tıklama instance'ın içine girer: H'nin, id'si S'nin id'si ve `/.` ile başlayan ve seviyesi L + 1 olan en derin ancestor-or-self'i seçilir. Böyle bir node yoksa S seçili kalır.
+   3. Aksi halde D seçilir.
+
+   Bu yüzden seçim yokken bir instance'ın içine tıklamak instance root'unu seçer; seçili instance'a tekrar tıklamak onun içine girer; fill thing'ler page dosyasında yazıldıkları için doğrudan seçilir; girilen kapsamın dışına tıklamak seviye 0'a döner.
+4. Layers panel page dosyasının belge ağacını gösterir. Canvas'ta görünmeyen thing'ler de oradan seçilir.
+
+---
+
+## 10. Preview ve embedded package'lar
+
+1. Preview package'ı canlı çalıştırır: editor `structure.package.source`'u o anki belge, `.entry`'si açık page olan bir thing kullanır. Satırlar [schema/05](schema/05-motion-responsive-system-structure.md)'te, sub-engine'in zamanlaması, `uid` seed'i ve derinlik sınırı [07](07-runtime.md) §13'te, store'u [04](04-state-data-contract.md) §3.6'da, güvenlik sonuçları [09](09-engine-publish-security.md) §12.5'tedir. Bu bölümün kuralları bir tasarımın kendi `structure.package` thing'leri için de geçerlidir.
+
+**Kaynak, entry ve derleme**
+
+2. Bir metin kaynağı `embedded/`'a vendor edilir ([02](02-package.md) §6.5) ve runtime'da hiç fetch edilmez.
+3. Template entry'sinin her parameter'ı değerini önce `.parameters`'tan, sonra [03](03-things.md) §6'nın sırasıyla alır. Screen entry'sinin parameter'ları `.parameters`'tan gelir.
+4. Bir belge kaynağı check hataları olsa da çalışır: §11.1'deki gibi derlenir ve diagnostic'leri `.diagnostics`'tedir.
+5. **Hot reload.** `.source` değişince embedded package yeniden derlenir. Identity'si ve declared type'ı değişmeyen her state cell'i değerini korur; navigation stack, screen'leri var olduğu sürece korunur. Diğer her şey baştan başlar.
+
+**Yalıtım**
+
+6. **Contract.** Üyelere sadece sample'lar, `.data` ve `.statuses` cevap verir ([04](04-state-data-contract.md) §9). `structure.package.invoked` sample cevap verdikten sonra host thing'de çalışır. Embedded package network'e hiç çıkmaz.
+7. **System request'leri ve effect'ler** (system request'leri, `copy`, `open url` ve clipboard okumaları) `.system`'a göre çalışır; iki durumda da host thing'de `structure.package.requested` çalışır. Embedded stack'in dibindeki bir `navigate back` sadece `structure.package.requested { request: navigation.back }` üretir.
+8. **Environment ve mode'lar.** Embedded package host'un environment'ını görür; `viewport` host thing'in content box'ıdır ve `.environment` alanları tek tek override eder. Mode'lar sadece `.modes`'tan gelir.
+9. **Okuma.** Host embedded package'ı sadece `.diagnostics` ve event'leri üzerinden okur. Embedded package host'un hiçbir değerini okumaz.
+
+**Girdi, focus ve semantics**
+
+10. **Tek focus.** Pencerede tek bir focus vardır ve embedded package'ın içinde olabilir. O zaman host thing `interaction.focus.focus-within`'i true okur. Tab sırası embedded package'ın durak'larını host thing'in yerine koyar.
+11. **Dispatch.** Host thing P'ye isabet eden bir pointer girdisi, ya da focus P'nin içindeyken bir tuş için:
+    1. host'un capture phase'i host layer root'undan P'ye kadar çalışır; burada bir `stop` dispatch'i bitirir;
+    2. girdi P'nin viewport'una çevrilerek sub-engine'e iletilir ve orada bir task olarak çalışır: kendi hit-test'i, dispatch'i, built-in'leri ve emit'leriyle ([07](07-runtime.md) §13);
+    3. sub-engine'deki bubbling `stop`'suz root'una ulaşırsa host'un bubble phase'i P'den devam eder; `event.target` P'dir ve pozisyonlar host space'lerindedir.
+
+    Host'un built-in'leri sadece sub-engine hiçbir built-in çalıştırmadıysa ve kimse `prevent` çalıştırmadıysa çalışır. Host girdisi bir activation input'uysa sub-engine task'ı da öyledir ([06](06-behavior.md) §4.9).
+12. Embedded package'ın semantics node'ları host thing'in node'unun child'larıdır; id'leri §6.2'nin `/+` önekini taşır.
+
+---
+
+## 11. Hatalı belgelerle çalışma
+
+### 11.1 Hatalı belgeyi derlemek
+
+Canvas, preview ve editor'ün çalıştırdığı her belge check hataları olsa da derlenir. Yüklenen bir package ise hiç hata taşımaz ([09](09-engine-publish-security.md) §7.3).
+
+1. Check hatası olan ya da hole içeren bir property ya da argument satırı yok sayılır; leaf bir sonraki kaynağa düşer ([03](03-things.md) §11).
+2. Key'inde ya da değerinde hata veya hole olan bir handler, trigger ya da handle satırı bağlanmaz.
+3. Type'ı ya da default'u hatalı ya da hole olan bir state entry'si, type'ı `any` ve değeri `none` olan bir cell'dir.
+4. Hole olan ya da çağrısı hole içeren bir `data.binding` entry'si, status'ü `empty` olan ve hiç yüklenmeyen bir source'tur.
+5. Template'i çözülmeyen bir instance boş bir thing'dir: satırları ve child'ları yoktur.
+6. Bilinmeyen bir slot'a giden fill thing düşer.
+7. Argument'ı eksik required bir parameter type'ının zero value'sunu alır ([05](05-expressions-types-functions.md) §2.3); zero value yoksa instance boş bir thing'dir.
+8. Parse edilmeyen bir dosya son iyi version'ıyla katkı yapar (§11.2), yoksa hiçbir şey katmaz.
+
+### 11.2 Parse edilmeyen dosyalar
+
+1. Editor metin düzenlemez. Parse edilmeyen bir dosya, editor'ün bu oturumda o dosyadan son parse ettiği ya da kaydettiği version'la salt okunur açılır; parse diagnostic'leri gösterilir. Böyle bir version yoksa dosya belgeye hiçbir şey katmaz.
+2. Dosya dışarıda düzeltilir ya da tasarımcı son iyi version'ı geri yazmayı seçer. Editor o dosyayı, tasarımcı seçmedikçe hiç yazmaz.
+3. **Çakışma işaretleri.** Sütun 0'da `<<<<<<<` ile başlayan, `=======` olan ve `>>>>>>>` ile başlayan satırlar taşıyan bir `.dsn` dosyasında editor iki tarafı ayrı ayrı parse eder; `|||||||` ile başlayan base bölümleri yok sayılır. Her çakışma için "benimkini koru" ya da "onlarınkini al" seçeneği sunulur. Seçimler bitince dosya canonical biçimde yazılır.
+
+### 11.3 Diskte değişen dosyalar
+
+1. Açık bir package'ın bir dosyası diskte değişirse editor onu §7'nin kurallarıyla birleştirir: base editor'ün o dosyayı en son yüklediği ya da kaydettiği version, ours editor'ün belgesi, theirs diskteki version'dır.
+2. Çakışmasız sonuç editor'ün belgesi olur ve bir history adımıdır. Çakışan her node için tasarımcı "benimkini koru" ya da "onlarınkini al" seçer; dosyaya işaret yazılmaz.
+3. Diskteki version parse edilmezse editor o dosya için kendi belgesini salt okunur gösterir. Tasarımcı "benimkini koru" seçene kadar, ya da disk dosyası parse edilene kadar, o dosyayı yazmaz.
+4. Asset'ler bütün dosya olarak aynı seçimle çözülür.

@@ -1,0 +1,687 @@
+# data.schema: the model
+
+`data.schema`, thing ontology'sinin engine'deki karşılığıdır: her ontology path'i için tek bir entry. Checker path'leri, type'ları ve default'ları buradan doğrular; editor'ün property panelleri ile AI agent'ın seçenek kümeleri buradan üretilir; bir tasarım da aynı veriyi `self.data.schema.entries` ile okur. Bu dosya entry kaydını, class'ları ve bütün domain'lerde geçerli kuralları tanımlar. Satırlar domain dosyalarındadır ve bu kuralları tekrar etmez; dilin kuralları language chapter'larındadır ([01-syntax](../01-syntax.md) … [10-diagnostics](../10-diagnostics.md)).
+
+---
+
+## 1. Dosyalar ve satır biçimi
+
+| Dosya | Domain'ler |
+|---|---|
+| [01-geometry-layout.md](01-geometry-layout.md) | 01 IDENTITY, 02 EXISTENCE, 03 GEOMETRY, 04 LAYOUT |
+| [02-appearance-content.md](02-appearance-content.md) | 05 APPEARANCE, 06 CONTENT |
+| [03-interaction-input.md](03-interaction-input.md) | 07 INTERACTION, 08 MANIPULATION, 09 SCROLL & VIEWPORT, 10 INPUT; evrensel convention'ların kataloğu (§16) |
+| [04-state-logic-data.md](04-state-logic-data.md) | 11 STATE, 12 LOGIC, 13 EVENTS, 14 ACTIONS, 15 DATA, 16 NETWORK / EXTERNAL, 17 NAVIGATION; `logic.functions` index'i |
+| [05-motion-responsive-system-structure.md](05-motion-responsive-system-structure.md) | 18 TIME & MOTION, 19 RESPONSIVENESS, 20 ACCESSIBILITY, 21 SYSTEM, 22 LIFECYCLE, 23 STRUCTURE |
+
+Her domain dosyası her ontology kategorisi için bir tablo verir: `path | class | type | default | options | notes`.
+
+1. Satırlar ontology sırasıyla yazılır. Bir satırın kardeşleri arasındaki konumu onun `order`'ıdır (§5).
+2. `type` sütunu [05-expressions-types-functions](../05-expressions-types-functions.md)'ın type grammar'ıyla yazılır. Engine type'ları tablolarda çıplak yazılır (`Point`); kaynakta `desen::Point`'tir.
+3. `default` sütununda `—`, class'ın değer tutmadığı demektir.
+4. `options` sütunu §15.2'nin notasyonuyla yazılır ve hiçbir zaman boş bırakılmaz.
+5. `notes` sütunu aşağıdaki etiketleri taşır; gerisi entry'nin `meaning`'idir. Etiket adından sonraki `:` isteğe bağlıdır. Etiketi yazılmayan sütun boş değerini alır.
+
+| Etiket | Sütun | Boş değer |
+|---|---|---|
+| `bind held`, `bind edge` (ardından normalizasyon) | `bind` | `no` |
+| `static` | `static` | `false` |
+| `no-anim` | `animatable: false` | leaf'lerde `true` |
+| `frame` | `frame` | `false` |
+| `eff` | `runtime: effective` | leaf, mode-group ve readout'ta `resolved`; diğerlerinde `no` |
+| `no-read` | `runtime: no` | `eff` gibi |
+| `read: T` | construct'ın `type`'ı T, `runtime: resolved` | `runtime: no` |
+| `global` | sütunu yok; sadece `meaning`'in parçasıdır (§10.9) | — |
+| `layout` | `layout` | `false` |
+| `range …`, `px only` | `range` (§13) | `none` |
+| `shorthand T → a, b` | `shorthand`, `covers` | `none`, `[]` |
+| `composite: a, b` | `composite`, `covers` | `[]` |
+| `activators: a, b` | `activators` | `[]` |
+| `alternatives: a, b` | `alternatives` | `[]` |
+| `key …`, `key —` | `key` | `none` |
+| `arguments (…)` | `arguments` | `none` |
+| `payload …`, `payload none` | `payload` | `none` |
+| `bubbles yes`, `bubbles no` | `bubbles` | `false` |
+| `builtins …`, `builtins —` | `builtins` | `[]` |
+| `activation …` | `activation` | `no` |
+| `conventions C1, C2` | `conventions` | `[]` |
+| `syntax: …`, `op …`, `realized by: …` | `syntax` | `none` |
+| `gesture` | `gesture` | `false` |
+| `permission p` | `permission` | `none` |
+| `env` | `env` | `false` |
+| `since x.y` | `since` | `"1.0"` |
+
+Domain dosyaları etiketleri bu tablodaki yazımla kullanır: filter argument'ları `arguments (…)`, construct yazımı `syntax: …` ile. `realized by: …`, kendi yazımı olmayan bir construct'ı gerçekleyen path'leri listeler. `tokens` sütunu satırlara yazılmaz; `options`'tan hesaplanır (§14).
+
+---
+
+## 2. Entry kaydı
+
+```
+type SchemaEntry
+  path: path
+  class: leaf | group | alias | mode-group | alternative | readout | handler
+       | declaration | construct | value | function | request
+  type: text?
+  default: any
+  static: boolean
+  bind: no | held | edge
+  shorthand: text?
+  covers: list<path>
+  composite: list<text>
+  activators: list<path>
+  alternatives: list<symbol>
+  runtime: no | resolved | effective
+  animatable: boolean
+  frame: boolean
+  layout: boolean
+  range: text?
+  key: text?
+  arguments: text?
+  payload: text?
+  bubbles: boolean
+  builtins: list<text>
+  activation: yes | no | matching-press | inherit
+  conventions: list<text>
+  gesture: boolean
+  permission: symbol?
+  env: boolean
+  syntax: text?
+  options: text
+  tokens: boolean
+  since: text
+  order: number
+  meaning: text
+```
+
+Engine type adı `desen::SchemaEntry`'dir ve alanları tam olarak bunlardır. `self.data.schema.entries` bu kayıtların listesini ontology sırasıyla verir ([04-state-logic-data](04-state-logic-data.md)).
+
+| Sütun | Class'lar | Anlamı |
+|---|---|---|
+| `path` | hepsi | Tam ontology path'i (§4). `data.schema`'da tektir. |
+| `class` | hepsi | §3. |
+| `type` | §3.2'ye göre | Değer type'ı, imza ya da okunan type. |
+| `default` | leaf, mode-group, readout | Type'ın bir sabiti (§6.2). Diğer class'larda `none`. |
+| `static` | leaf, group | Değeri sadece sabit olabilir (§12). |
+| `bind` | leaf | `held` ya da `edge` bir bind leaf'tir (§9). |
+| `shorthand` | group, alias | Shorthand type'ı; `none` shorthand yok demektir (§7.1). |
+| `covers` | group, alias | Shorthand'in ya da composite'in atadığı leaf'ler, `data.schema` sırasıyla. |
+| `composite` | group | Composite token'ın alanları, yani group'un çocuk segment'leri (§7.3). `[]` composite değil demektir. |
+| `activators` | group | Behavior group'un activator'ları (§8). `[]` behavior group değil demektir. |
+| `alternatives` | mode-group | Alternative'leri, sırasıyla. |
+| `runtime` | hepsi | Readout facet'i: `self.<path>` ne okur. `resolved`, `effective` ya da `no` (okunamaz, D2104) (§10). |
+| `animatable` | leaf; group ve alias için hesaplanır | PathMap key'i ve transition hedefi olabilir mi (§11). |
+| `frame` | leaf | Motion bu leaf'te layout'u değil boyanan çerçeveyi canlandırır ([05-motion-responsive-system-structure](05-motion-responsive-system-structure.md)). |
+| `layout` | readout | Layout step'inde üretilir (§10). |
+| `range` | leaf, readout | Değer aralığı (§13). |
+| `key` | handler | Path'ten sonra gelen key biçimi (§15.6). |
+| `arguments` | handler | Bir event'in filter argument imzası, default'larıyla: `(button: PointerButton? = primary)`. |
+| `payload` | handler | `event`'in alanları. |
+| `bubbles` | handler | Event, event path'inde bubble eder mi. |
+| `builtins` | handler | `prevent`'in iptal ettiği built-in davranışlar, convention'lar dahil (§16). `interaction.keyboard.key` için yayımlanan key map budur. |
+| `activation` | handler | Event'in task'ı bir gesture chain başlatır mı: `yes`, `no`, `matching-press` (press'i başlattıysa), `inherit` (task'ın chain'ini alır) ([06-behavior](../06-behavior.md)). |
+| `conventions` | leaf, group | Capability'nin getirdiği evrensel convention'ların katalog kimlikleri: `C1`, `C17` (§16). |
+| `gesture` | request | Gesture chain gerektirir mi ([09-engine-publish-security](../09-engine-publish-security.md)). |
+| `permission` | request | Gerektirdiği izin. |
+| `env` | function | Environment'ı okur mu ([05-expressions-types-functions](../05-expressions-types-functions.md)). |
+| `syntax` | construct, declaration | Construct'ı gerçekleyen sözdizimi ve belge alanları; bir declaration key'inin entry biçimi. |
+| `options` | hepsi | Options facet'i (§15). |
+| `tokens` | hepsi | Token uygunluğu (§14). |
+| `since` | hepsi | `"major.minor"`. Language 1'in bütün satırları `"1.0"`'dır. Bir package'ın kullandığı entry'lerin en yüksek `since`'i required engine'e girer ([09-engine-publish-security](../09-engine-publish-security.md)). |
+| `order` | hepsi | Kardeşler arasındaki sıra (§5). |
+| `meaning` | hepsi | Satırın normatif açıklaması. `meaning` ve satır notları engine verisidir ve diagnostic mesajları gibi İngilizcedir ([10-diagnostics](../10-diagnostics.md) §1.8). |
+
+Bir class'a uygulanmayan sütun boş değerini taşır: `none`, `false`, `[]` ya da `no`.
+
+---
+
+## 3. Class'lar
+
+### 3.1 Davranış
+
+On iki class vardır.
+
+| Class | Değer tutar | Property satırında | `self.` / `@x.` ile okuma | PathMap key'i | Spread key'i | Çocukları |
+|---|---|---|---|---|---|---|
+| `leaf` | bir typed değer | evet | `runtime`'a göre resolved ya da effective değer | `animatable` ise | evet; `existence.mounted` ve `structure.*` hariç ([03-things](../03-things.md)) | hiç |
+| `group` | hayır | shorthand'i varsa (değer `covers`'taki her leaf'e gider) ya da composite ise (§7.3); aksi halde D2101 | D2104 | shorthand'i var ve `covers`'ın hepsi animatable ise; `covers`'a açılır | shorthand'i varsa | var |
+| `alias` | hayır | her zaman; alias'ın her zaman shorthand'i vardır | D2104 | `group` gibi | evet | hiç |
+| `mode-group` | `alternatives`'ten bir symbol | evet: bir symbol ya da o union'ın bir ifadesi | seçili symbol | hiç (D2106) | evet | alternative'leri ve sıradan çocukları |
+| `alternative` | hayır | D2104 | D2104 | hiç | hiç | sadece seçiliyken etkili olan configuration'ı |
+| `readout` | engine hesaplar | D2104 | evet; parametreliyse çağrılır: `self.geometry.space.bounds(viewport)` | hiç | hiç | hiç |
+| `handler` | hayır | evet, `key` sütunundaki biçimde bir key olarak; değer `action \| list<action>` | D2104 | hiç | hiç | hiç |
+| `declaration` | hayır | evet; değer bir declaration value, entry biçimi `syntax`'ta | D2104; bildirilen adlar `$x` ile okunur | hiç | hiç | construct ve readout olabilir: `state.history` → `undo`, `redo`, `can-undo`, `can-redo` |
+| `construct` | hayır | sadece `structure.each`; değeri repeat clause'dur | sadece `read:` etiketli construct'lar | hiç | hiç | olabilir |
+| `value` | kendisi bir değerdir | D2102; fix-it onu type'ında taşıyan leaf'e | hayır; değer olarak çıplak yazılır | hiç | hiç | hiç |
+| `function` | hayır | D2104 | hayır; kısa adıyla çağrılır | hiç | hiç | hiç |
+| `request` | hayır | D2104 | hayır; sadece bir `invoke` hedefidir | hiç | hiç | hiç |
+
+- Bir path class'ının izin vermediği bir yerde kullanılırsa D2104'tür. İstisnalar: `value` class'ı D2102, shorthand'i ve composite'i olmayan bir group'a değer D2101.
+- PathMap ya da spread key'i olamayan bir path, literal bir map'te D2106'dır (static leaf D2110); runtime'da oluşan bir map'te giriş atlanır ve R7015 verilir.
+- **handler:** ontology'nin her event'i ve prefix ile trigger entry'leri `events.on`, `events.capture`, `events.listen`, `logic.when`. `network.stream` ve `network.response` sadece handle key'i olarak yazılır ([06-behavior](../06-behavior.md)).
+- **declaration:** tam olarak yedi key: `structure.parameters`, `state.local`, `state.derived`, `state.persistence`, `state.history`, `data.binding`, `events.custom`. Entry biçimleri [04-state-data-contract](../04-state-data-contract.md)'tedir.
+- **construct:** kendi sözdizimiyle ya da hiç sözdizimi olmadan gerçeklenen kavramlar: action biçimleri, `logic.*` ifade biçimleri, `responsive.conditional`, `existence.conditional`, `structure.each`, `structure.recursion`, `identity.name`, `structure.children`, `state.default`, `state.binding`, `state.synchronization` ve satırlarında `syntax:` taşıyan diğerleri. Construct → path tablosu [01-syntax](../01-syntax.md)'tedir.
+- **value:** ontology'de gerçekte bir değer olan entry'ler (§4.3, kural 4).
+
+### 3.2 Class'a göre `type`, `default` ve `options`
+
+| Class | `type` | `default` | `options` |
+|---|---|---|---|
+| `leaf` | değer type'ı | type'ın bir sabiti | değer seçenekleri (§15.3) |
+| `group` | `none` | `none` | shorthand type'ının seçenekleri; composite ise `scale` ve `token` seçenekleri; ikisi de yoksa `—` |
+| `alias` | `none` | `none` | shorthand type'ının seçenekleri |
+| `mode-group` | alternative'lerinin union'ı | alternative'lerinden biri | `enum` (alternative'leri) |
+| `alternative` | `none` | `none` | `—` |
+| `readout` | `R` ya da `(p: T, …) → R` | `R`'nin bir sabiti (§10) | `read` |
+| `handler` | `action \| list<action>` | `none` | `key …; actions`; key almayan bir event'te `actions` |
+| `declaration` | `declarations`; `events.custom` için `event-declarations` | `none` | `entries` |
+| `construct` | `none`; `structure.each` için `repeat`; `read:` etiketlilerde okunan type | `none` | `structure.each` için `repeat`; `identity.name` için `name`; action ve ifade biçimleri için `operands …` (ifade ve action türleri olarak kurulurlar, §15.5); diğerleri `—` |
+| `value` | ait olduğu type | `none` | `—`; ait olduğu leaf'in `enum`'unda sunulur |
+| `function` | overload imzaları, deneme sırasıyla | `none` | `call` |
+| `request` | `(named parameters) → R` | `none` | `params …` |
+
+`type` sütunundaki `action | list<action>`, `declarations`, `event-declarations` ve `repeat` schema notasyonudur; kaynakta type olarak yazılamazlar ([05-expressions-types-functions](../05-expressions-types-functions.md)).
+
+---
+
+## 4. Path ağacı
+
+### 4.1 Domain'ler
+
+Domain segment'leri sabittir:
+
+| No | Ontology başlığı | Segment | No | Ontology başlığı | Segment |
+|---|---|---|---|---|---|
+| 01 | IDENTITY | `identity` | 13 | EVENTS | `events` |
+| 02 | EXISTENCE | `existence` | 14 | ACTIONS | `actions` |
+| 03 | GEOMETRY | `geometry` | 15 | DATA | `data` |
+| 04 | LAYOUT | `layout` | 16 | NETWORK / EXTERNAL | `network` |
+| 05 | APPEARANCE | `appearance` | 17 | NAVIGATION | `navigation` |
+| 06 | CONTENT | `content` | 18 | TIME & MOTION | `motion` |
+| 07 | INTERACTION | `interaction` | 19 | RESPONSIVENESS | `responsive` |
+| 08 | MANIPULATION | `manipulation` | 20 | ACCESSIBILITY | `accessibility` |
+| 09 | SCROLL & VIEWPORT | `scroll` | 21 | SYSTEM | `system` |
+| 10 | INPUT | `input` | 22 | LIFECYCLE | `lifecycle` |
+| 11 | STATE | `state` | 23 | STRUCTURE | `structure` |
+| 12 | LOGIC | `logic` | | | |
+
+### 4.2 Segment'ler
+
+1. Ontology tree'sindeki büyük harfli bir başlık, ilk kelimesinin küçük harfli haliyle bir segment olur: `geometry.position`, `layout.child` (Child constraints), `content.canvas` (Canvas / custom drawing), `content.embedded`, `logic.functions`, `accessibility.relations`.
+2. Bir entry'nin segment'i ilk kelimesinin küçük harfli halidir: `state.local` (local state), `responsive.pointer` (pointer capability), `events.custom` (custom events), `data.async` (async source), `network.external` (external action), `responsive.conditional` (conditional properties). Tireli kelime tek segment'tir: `double-click`, `focus-visible`, `aspect-ratio`.
+3. `/` ile birleşen küçük harfli kelimeler soldan sağa ayrı kardeşlerdir: `x / y / z`, `width / height`, `add / remove`, `show / hide`, `open / close`, `and / or / not`. `composition / IME` tek entry'dir: `interaction.keyboard.composition`. Parantez içi açıklamadır: `geometry.space.convert`.
+4. Tree'nin göstermediği path'ler (group'ların leaf'leri, alternative'lerin configuration'ı, readout'lar, event'ler) domain dosyalarında tanımlanır. Path'lerin normatif listesi satırlardır; [thing-ontology.md](../../thing-ontology.md) onların özet ağacıdır.
+
+### 4.3 Ağaç kuralları
+
+1. **Leaf'lerin çocuğu olmaz.** Hiçbir path bir leaf path'ini uzatmaz. `appearance.fill.gradient.offset` gibi her `<leaf>.<field>` bilinmeyen bir path'tir (D2102). Record değerli bir leaf'in alanına sadece ifadelerle (`get`, `put`, `merge`) ulaşılır.
+2. **Primary-value pattern.** Tek bir asıl değeri, ayrıca configuration'ı ya da event'leri olan bir kavram bir `group`'tur ve shorthand'i tam olarak asıl leaf'ini kapsar: `content.vector: arrow-up`, `content.vector.source`'u atar. Shorthand ile leaf iki ayrı belgedir ve ikisi de canonical'dır ([08-document-editor](../08-document-editor.md)).
+3. **Mode group'lar** sadece bir symbol alternatifler arasında seçim yaptığında ve en az bir alternative configuration taşıdığında ya da seçim kardeş leaf'lerin anlamını değiştirdiğinde kullanılır: `geometry.position`, `layout.flow`, `motion.timeline`. Her alternative'in bir entry'si vardır ve alternative'ler tam olarak mode group type'ının üyeleridir.
+4. **Değerler path değildir.** Ontology'de gerçekte bir değer olan entry `value` class'ındadır ve ait olduğu type'ı söyler: `geometry.size.fill`, `geometry.size.fit`, `geometry.space.screen`, `.viewport`, `.world`, `.local`.
+5. **Bir ya da çok.** Bir thing'in bir tane sahip olduğu şey bir path'tir: `geometry.position.anchor.placement`. Çok sahip olduğu şey list değerli bir leaf'in içindeki record'dur: shadow'lar, `content.text.runs`, keyframe'ler. Bir değer alanı bir çocuk entry ile aynı adı taşımaz.
+6. **Her path'in tek bir static type'ı vardır.** Hiçbir type başka bir leaf'in değerine bağlı değildir; checker bir leaf'in type'ını kardeşinden daraltmaz.
+7. **Keyed path'ler** (`events.on`, `events.capture`, `events.listen`, `logic.when`, `network.stream`, `network.response` ve filter argument'lı event'ler) tek entry'dir. Key'in path'ten sonraki kısmı (`.press`, `($count > 9)`) bir path değildir; `key` ya da `arguments` sütununun biçimine uyar ([01-syntax](../01-syntax.md), [06-behavior](../06-behavior.md)).
+
+---
+
+## 5. Ontology sırası
+
+1. Her entry'nin `order`'ı kardeşleri arasındaki konumudur ve 1'den başlar. Bir domain'in `order`'ı numarasıdır (1–23).
+2. Bir path'in **sıralama anahtarı**, önekleri boyunca `order`'ların tuple'ıdır ve eleman eleman karşılaştırılır. Bu yüzden bir entry kendi alt ağacından hemen önce gelir (pre-order). Bir mode group'un alternative'leri sıradan çocuklarıyla `order`'a göre karışır.
+3. Ontology tree'sinin listelediği entry'ler onun sırasını alır; `/` ile birleşenler soldan sağa kardeştir. Listelemediklerini domain dosyası sıralar.
+4. Sıra bir major içinde append-only'dir: bir minor yeni bir entry'yi kardeşlerinin sonuna ekler ve var olan path'lerin göreli sırasını hiçbir zaman değiştirmez.
+5. `data.schema.entries` ve domain dosyalarındaki satırlar bu sıradadır. Canonical property sırası bu anahtarı kullanır. Prefix key'lerin, key argument'larının ve bilinmeyen path'lerin sırası [08-document-editor](../08-document-editor.md)'dadır: engine'in bilmediği bir path bilinen bütün path'lerden sonra, byte sırasıyla gelir.
+
+---
+
+## 6. `none` ve default'lar
+
+### 6.1 `none` "atanmamış" demektir
+
+1. Her leaf ve readout için: type optional'dır (`T?`) **ancak ve ancak** default `none` ise.
+2. Default'undan farklı bir "X yok" anlamı gereken leaf bunun için bir symbol üyesi kullanır: `content.text.wrapping: off`, `content.image.fit: natural`, `navigation.transition: instant`, `scroll.pan.bounds: unbounded`, `interaction.focus.focus-scope.restore: skip`.
+3. `none` hiçbir zaman bir property ya da argument satırının bütün değeri değildir (D2112). Bir değeri temizlemek satırı siler.
+4. **Düşme.** Bir property değeri `none`'a değerlendiğinde, kapsadığı leaf'ler o değerlendirme için atanmamış kalır ve her biri bir sonraki aday kaynağa düşer. Bu optional olsun olmasın her leaf, group shorthand'i, alias, composite ve mode group için geçerlidir. Adayların sırası [03-things](../03-things.md)'tedir.
+5. **Başarısızlık `none` değildir.** Kazanan kaynağın ifadesi runtime'da başarısız olursa leaf schema default'unu alır; daha zayıf bir kaynağa düşülmez.
+6. `none`'a değerlenen bir argument parameter'ını atanmamış bırakır; parameter default'u geçerli olur ([03-things](../03-things.md)).
+7. `none` hiçbir zaman spread, path map ya da JSON eşlemesinde kaybolabilecek bir anlam taşımaz. Atanmamış bir leaf'in türetilmiş bir anlamı varsa (`structure.slot.fill`'in `default` slot'unu doldurması, domain 20'de "diğer capability'lerden türetilir"), bu `meaning`'in parçasıdır, ikinci bir default değildir.
+
+### 6.2 Default'lar
+
+1. Bir `leaf`'in ve `mode-group`'un default'u type'ının bir sabitidir, `range`'inin içindedir ve bir plain value olarak saklanır. Bir mode group'unki alternative'lerinden biridir.
+2. Default şu durumlarda kullanılır:
+   - hiçbir kaynak leaf'i atamadığında;
+   - kazanan kaynak runtime'da başarısız olduğunda;
+   - `expand`'e verilen scope'ta olmayan path'ler için ([08-document-editor](../08-document-editor.md)).
+3. Bir readout'un default'u, engine'in raporlayacak bir şeyi olmadığında raporladığı değerdir (§10).
+4. `group`, `alias`, `alternative`, `handler`, `declaration`, `construct`, `value`, `function` ve `request` entry'lerinin default'u `none`'dır. Satırı olmayan bir handler ya da declaration hiçbir şey yapmaz.
+5. Editor'ün default'a eşit bir satır yazmaması [08-document-editor](../08-document-editor.md)'dadır.
+
+---
+
+## 7. Shorthand'ler, alias'lar, composite'ler ve coverage
+
+### 7.1 Shorthand
+
+1. `shorthand: T` olan bir group ya da alias, `path: expr` satırını kabul eder; `expr`'in type'ı T'dir. O tek değer `covers`'taki **her** leaf'e atanır ve her covered leaf'in type'ı T'yi kabul eder.
+2. Shorthand type'ı hiçbir zaman bir record type değildir; destructuring shorthand yoktur. `geometry: $draft` dört leaf satırı olarak yazılır.
+3. Shorthand'i olan bir group ya da alias'a bir record literal, ya da shorthand'i ve composite'i olmayan bir group'a herhangi bir değer D2101'dir; fix-it record literal'i alan başına bir satıra böler.
+
+### 7.2 Alias
+
+Alias, çocuğu olmayan ve shorthand'i parent group'unun bildirilen kardeş leaf'lerini kapsayan bir path'tir. Sadece birkaç kardeş leaf'i tek satırda yazmak için vardır: `layout.distribution.padding.horizontal: 12`.
+
+### 7.3 Composite
+
+1. `composite` sütunu boş olmayan bir group bir **composite token** alır ([02-package](../02-package.md)). Composite, group'un record alan shorthand'idir ve §7.1'in scalar shorthand'inden ayrı olarak `composite` sütununda tutulur. `composite`'in her elemanı group'un bir çocuk segment'idir; o çocuk bir leaf, shorthand'i olan bir group ya da bir alias'tır.
+2. **Composite type**, her `f` elemanı için bir `f: T?` alanı olan record type'tır. T, o çocuğun leaf type'ı ya da shorthand type'ıdır.
+3. Satır `path: expr` biçimindedir. `expr`'in type'ı composite type'a atanabilir olmalıdır (D2406). Değer her alanı kendi çocuğuna atar. Yazılmamış ya da `none` olan bir alan o çocuğun leaf'lerini atanmamış bırakır (§6.1).
+4. Bir composite group'a record literal D2101'dir ve fix-it onu satırlara böler. Composite değer bu yüzden bir token ya da record type'ında bir ifadedir: `appearance.border: var(border.default)`.
+5. Language 1'in composite group'ları tam olarak şunlardır:
+
+   | Group | `composite` | Composite type |
+   |---|---|---|
+   | `appearance.border` | `width, color, style` | `{ width: length?, color: Paint?, style: (solid \| dashed \| dotted)? }` |
+   | `content.text` | `font, weight, size, line-height` | `{ font: font?, weight: number?, size: number?, line-height: number? }` |
+
+   Composite type, çocukların satırlarındaki type'lardan türetilir (§14.5, [02-appearance-content](02-appearance-content.md) PA0); tablo ile satırlar ayrışırsa satırlar geçerlidir.
+6. Composite bir group PathMap key'i, transition hedefi ya da spread key'i değildir (D2106); bu yerlerde çocukları ayrı key'lerle yazılır.
+7. Shadow bir composite group değildir: `appearance.effect.shadow` bir `list<Shadow>` leaf'idir ve token'ı doğrudan o type'tadır (§14).
+
+### 7.4 Coverage
+
+1. Bir satırın **coverage**'ı atadığı leaf sayısıdır: bir leaf ya da mode-group satırı için 1, bir group ya da alias satırı için `count(covers)`, bir composite satırı için alanlarının kapsadığı bütün leaf'lerin sayısı.
+2. Aynı rank'teki ([03-things](../03-things.md)) kaynaklardan aynı leaf'i atayanlar arasında coverage'ı küçük olan önce gelir. Satır sırası hiçbir zaman önemli değildir.
+3. Aynı rank içinde eşit coverage'lı iki kaynağın ortak bir leaf'i ataması D2103'tür. Aynı leaf'in iki kez yazılması da, ortak leaf'i olan iki alias da buna girer: `appearance.border.radius.top` ile `appearance.border.radius.start` ikisi de `top-start`'ı atar. Bu kontrol property satırlarına ve tek bir literal spread map'ine uygulanır.
+
+### 7.5 Map'lerde shorthand
+
+PathMap'lerde (§11), `motion.transition.properties`'te ve `structure.spread` map'lerinde bir group ya da alias key'i kapsadığı leaf'lere açılır ve §7.4'ün kuralı geçerlidir. Literal bir map'te ortak bir leaf'i atayan eşit coverage'lı iki key D2103'tür. Runtime'da oluşan bir map'te map sırasında sonra gelen key kazanır ve R7016 verilir.
+
+### 7.6 Mantıksal kenarlar ve köşeler
+
+1. Box kenarları saat yönünde `top`, `end`, `bottom`, `start`; köşeler `top-start`, `top-end`, `bottom-end`, `bottom-start` sırasındadır.
+2. `start`, thing'in effective `layout.direction`'ı `ltr` iken sol, `rtl` iken sağ kenardır ([01-geometry-layout](01-geometry-layout.md)).
+3. Padding, border width ve radius için fiziksel kenar ya da köşe leaf'i yoktur (`padding.left`, `radius.top-left`: D2102, fix-it mantıksal ada). Fiziksel yerleşim `geometry.position.x` / `.y`, `Align` ve `Placement` symbol'leriyle yapılır.
+
+Editor'ün bir group'u yazarken seçtiği minimal cover [08-document-editor](../08-document-editor.md)'dadır; `desen fmt` yazarın seçtiği cover'ı hiçbir zaman değiştirmez.
+
+---
+
+## 8. Behavior group'ları ve activator'lar
+
+1. Configuration'ı sadece bir özellik açıkken etkili olan bir group `activators` bildirir: bir ya da daha fazla leaf path'i. Özellik bir thing'de, activator'lardan en az birinin resolved değeri schema default'undan farklıyken **aktif**tir. Başka bir leaf'i atayan satır, default'undan farklı olsa bile group'u aktif etmez.
+2. Aktif olmayan bir group'un configuration leaf'lerinin etkisi yoktur. Checker group'un bir thing'de aktif olmadığını kanıtlayabildiğinde (her activator her kaynakta atanmamış ya da default'una eşit bir literal), group'un her configuration satırı D2105'tir.
+3. Kendi activator'larını bildiren bir alt group onlarla yönetilir: `motion.transition.enter`, `motion.transition` içinde kendi `from`'uyla aktif olur.
+4. "Altındaki herhangi bir leaf default'undan farklıysa aktif" kuralı hiçbir yerde kullanılmaz. Her domain'in behavior group'ları satırlarında `activators:` etiketiyle yazılır.
+5. Literal bir mode'un seçmediği bir alternative'in configuration satırı D2105'tir. Mode bir ifadeyse uyarı yoktur; configuration o alternative seçiliyken etkilidir.
+6. Bir capability'nin convention'ları, capability aktifken çalışır (§16).
+
+---
+
+## 9. Bind leaf'ler
+
+### 9.1 Liste
+
+Language 1'in bütün bind leaf'leri bunlardır:
+
+| Leaf | Type | Tür | Normalizasyon (effective value) | Ayrıntılar |
+|---|---|---|---|---|
+| `interaction.focus.focused` | `boolean` | edge | focus alamayan bir thing'de `true`, `false` olur | [03-interaction-input](03-interaction-input.md) |
+| `input.value` | `text` | held | yok | [03-interaction-input](03-interaction-input.md) |
+| `input.selection` | `TextRange` | edge | değerin grapheme sayısına clamp edilir; `start <= end` | [03-interaction-input](03-interaction-input.md) |
+| `manipulation.selection.value` | `text?` | held | yok; single mode | [03-interaction-input](03-interaction-input.md) |
+| `manipulation.selection.values` | `list<text>` | held | tekrarlar atılır, ilk geçiş kalır; multiple mode | [03-interaction-input](03-interaction-input.md) |
+| `scroll.offset` | `Point` | held | her eksende `0..scroll.extent`'e clamp edilir; `scroll.pan.bounds: unbounded` iken edilmez | [03-interaction-input](03-interaction-input.md) |
+| `scroll.zoom.value` | `number` | held | `scroll.zoom.min..scroll.zoom.max`'a clamp edilir | [03-interaction-input](03-interaction-input.md) |
+| `content.video.time` | `duration` | edge | süre bilinince `0ms..duration`'a clamp edilir | [02-appearance-content](02-appearance-content.md) |
+| `content.audio.time` | `duration` | edge | aynı | [02-appearance-content](02-appearance-content.md) |
+
+Seçimin diğer mode'unun leaf'inin etkisi yoktur; mode literal ise D2105'tir.
+
+### 9.2 Üç yazım
+
+1. **Atanmamış: uncontrolled.** Engine değeri kendisi tutar. Mount'ta schema default'uyla başlar, built-in davranışlar onu değiştirir, unmount'ta kaybolur.
+2. **Bir lvalue: two-way.** Lvalue'nun static type'ı leaf'in type'ına **tam olarak** eşit olmalıdır (D2107). Her built-in değişiklik, onu doğuran task'ta, o dispatch'in handler'larından sonra lvalue'ya yazılır.
+3. **Başka bir ifade: one-way.**
+   - `held`: leaf'in değeri her an ifadenin değeridir; built-in değişiklikler atılır.
+   - `edge`: ifadenin değeri mount'ta ve değeri her değiştiğinde uygulanır. Arada built-in davranışlar leaf'i serbestçe değiştirir ve hiçbir yere bir şey yazılmaz. Focus, caret ve medya konumu kullanıcının hareket ettirebilmesi gereken cursor'lar olduğu için `edge`'dir.
+
+### 9.3 Effective value ve geri yazma
+
+1. Bir bind leaf'in effective value'su normalize edilmiş değeridir, artı domain'inin tanımladığı bağlı düzeltme. Language 1'deki tek bağlı düzeltme: `scroll.zoom.value`'nun değişmesi `scroll.offset`'i düzeltir ([03-interaction-input](03-interaction-input.md)).
+2. `self.<bind leaf>` effective value'yu okur.
+3. Engine'in uyguladığı bir değer two-way bir lvalue'nun değerinden farklıysa, sync step onu lvalue'ya yazar ([07-runtime](../07-runtime.md)).
+4. One-way `held` bir leaf hiçbir zaman geri yazılmaz; effective value'su bu yüzden ifadenin değerinden farklı olabilir.
+5. **Kaynak değişince.** Uncontrolled'dan controlled'a geçen leaf controlled değeri alır. Controlled'dan uncontrolled'a geçen leaf'te engine son effective value'yu kendi başlangıç değeri olarak tutar.
+
+### 9.4 Diğer bağlamlar
+
+- Spread'den gelen bir bind leaf one-way'dir; türüne göre `held` ya da `edge`.
+- `expand` uncontrolled bir bind leaf'e default'unu, controlled bir bind leaf'e scope'taki ifadesinin değerini verir ([08-document-editor](../08-document-editor.md)).
+- Bind leaf'ler animatable, static ya da PathMap key'i değildir (D2106).
+- Parameter'lardaki `bind T` [03-things](../03-things.md)'tedir.
+
+---
+
+## 10. Readout'lar ve capability okumaları
+
+1. **Okuma.** Bir readout engine tarafından hesaplanır ve bir thing üzerinden okunur: `self.<path>`, `parent.<path>`, `@name.<path>`, `@{expr}.<path>`. Hiçbir zaman atanmaz (D2104). Çıplak bir path bir okuma değil, bir path değeridir.
+2. **Leaf'ler de okunur.** `runtime`'ı `resolved` olan bir leaf resolved değerini, `effective` olan effective değerini okur. Effective okuma, bir değerin ancestor'lardan miras alınmasının tek yoludur: `existence.visible`, `existence.enabled`, `layout.direction`, `state.mode`, `interaction.cursor` gibi. Motion hiçbir zaman resolved değeri değiştirmez ([05-motion-responsive-system-structure](05-motion-responsive-system-structure.md)).
+3. **Parametreler.** Parametreli bir readout'un `type`'ı `(p1: T1, …) → R`'dir ve positional argument'larla çağrılır. Bir space alan her parametrenin type'ı `SpaceRef`'tir; bir thing, o thing'in local space'i demektir ([05-expressions-types-functions](../05-expressions-types-functions.md)). Bir readout'ta `local`, readout'un üzerinden okunduğu thing'in local space'idir.
+4. **Layout readout'ları.** `layout: true` olan bir readout layout step'inde güncellenir. Onu okuyan her türetilmiş değer dirty olur ve layout feedback döngüsü uygulanır ([07-runtime](../07-runtime.md)).
+5. **Default'lar.** Her readout'un sabit bir default'u vardır. Engine'in raporlayacak bir şeyi olmadığında (thing mounted değil, layout görmemiş, oynamıyor, etkileşimde değil) raporlanır; `expand` scope'unda zorlanmış değer yoksa onu kullanır. Satırda aksi yazılmadıkça: boolean için `false`, number için `0`, `Point`, `Size`, `Rect` ve `TextMetrics` için sıfır record'lar, optional'lar için `none`, list'ler için `[]`, `LoadStatus` ve `MediaStatus` için `empty`. İstisnalar: `input.validation.valid` `true`, `system.window.focused` `true`, her `responsive.*` readout'u default environment'taki değeridir ([07-runtime](../07-runtime.md)).
+6. **Settled geometry.** Geometry readout'ları (`bounds`, `convert`, `intrinsic`, `overflow`, `metrics`, `sticky.stuck`) settled geometry'yi, yani layout'un çerçevelerini ve resolved transform'ları bildirir; havadaki motion'ı hiçbir zaman bildirmez. Hit-testing ve event payload'larındaki konumlar boyanan geometry'yi kullanır ([06-behavior](../06-behavior.md)).
+7. **Layout görmemiş thing'ler.** Mounted olup layout görmeyen bir thing'in (kendisi ya da bir ancestor'ı effectively görünmez, ya da ilk layout'u henüz olmamış) geometry readout'ları son layout'unun settled geometry'sini bildirir. Hiç layout görmemişse `bounds`, parent'ının content box origin'inde sıfır boyutlu bir rect'tir (fixed bir thing için viewport origin'inde); diğer geometry readout'ları default'larını bildirir.
+8. **Eksik thing'ler.** Kopmuş ya da olmayan bir thing üzerinden okuma, ya da kopmuş, olmayan veya hiç layout görmemiş bir thing'i adlandıran space argument'ı R7011'dir; satır başarısız olur (§6.1).
+9. **Global readout'lar.** Bazı readout'ların bütün pencere ya da package için tek değeri vardır: `system.window.*`, `system.permissions.*`, `system.clipboard.formats`, `navigation.history`, `data.schema.*`. Yine bir thing üzerinden okunurlar ve her thing aynı değeri verir.
+10. Group, alias, alternative, handler, declaration, value, function ve request okunamaz (D2104). Bir construct sadece `read:` etiketiyle okunur: `self.identity.name`.
+
+---
+
+## 11. Path map'ler
+
+1. **Type.** `PathMap = map<any>`'dir. Key'leri tam path'lerdir ve record literal'lerinde noktalı yazılır: `{ existence.opacity: 0, geometry.transform.translate.y: 8 }`. Property adlandıran değerler de tam path'tir: `motion.transition.properties: [geometry.position.x, geometry.size.width]`.
+2. **İzin verilen key'ler.** Animatable bir leaf; ya da shorthand'i olan ve bütün covered leaf'leri animatable olan bir group veya alias. Group ve alias key'leri kapsadıkları leaf'lere açılır (§7.5).
+3. **İzin verilmeyen key'ler (D2106):** readout'lar, handler'lar, declaration'lar, construct'lar, value'lar, function'lar, request'ler, alternative'ler, mode group'lar, shorthand'i olmayan group'lar (composite'ler dahil), bind leaf'ler, static leaf'ler ve `no-anim` işaretli leaf'ler.
+4. `<leaf>.<field>` biçiminde bir key D2102'dir (§4.3).
+5. **Değerler.** Her değer key'in type'ında olmalıdır; group key'i için shorthand type'ında. Literal bir map'te uymayan değer D2106'dır. Runtime'da hesaplanan bir map'te izin verilmeyen bir key ya da uymayan bir değer atlanır ve R7015 verilir.
+6. Aynı kurallar `motion.transition.properties`'in elemanlarına (path değerleri olarak) ve `Keyframe.values`'a uygulanır.
+
+---
+
+## 12. Static leaf'ler
+
+1. Language 1'in static leaf'leri tam olarak şunlardır: `structure.template`, `structure.instance`, `structure.slot.placeholder` (ve onu kapsayan `structure.slot` shorthand'i), `structure.slot.fill`, `structure.example` ve `navigation.route`.
+2. Static bir leaf'in değeri şudur:
+   - `structure.template`: `true` ya da `false`;
+   - `structure.instance`: bir template referansı, `NAME` ya da `NAME::NAME`;
+   - `structure.slot`, `structure.slot.placeholder`, `structure.slot.fill`: bir symbol literal'i;
+   - `structure.example`: alanları parameter default'ları gibi sabit olan bir record literal'i; bu sabitler `var()` referansı içerebilir ([03-things](../03-things.md));
+   - `navigation.route`: interpolation içermeyen bir text literal'i.
+3. Başka her değer (bir koşul, bir `$`, `@`, `self` ya da `event` okuması, bir çağrı, `structure.example` dışında bir `var()`) D2110'dur; `navigation.route` için D3404'tür. Static bir leaf için bir spread girişi D2110'dur; runtime'da oluşan bir map'te atlanır (R7015).
+4. Bu yüzden template'lik, instance'lık, slot işaretleri, standalone örnekler ve route'lar hiçbir zaman koşullu değildir.
+5. Static leaf'ler animatable, bind ya da token alan leaf'ler değildir ve ifade türleri sunmaz (§15.5). `structure.example`'ın alanları parameter type'larının sabit seçeneklerini, token'lar dahil, alır.
+6. `structure.example`'ın satır type'ı `map<any>`'dir; checker değeri root'un parameter'larından türetilen record type'ına karşı kontrol eder ([03-things](../03-things.md) §6.3). §4.3'ün 6. kuralının tek istisnası budur.
+
+---
+
+## 13. Değer aralıkları
+
+### 13.1 Notasyon
+
+`range` sütunu ve satırlardaki `range …` etiketi şu biçimlerdedir:
+
+| Biçim | Anlamı | Runtime'da aralık dışındaki değer |
+|---|---|---|
+| `a..b` | a ile b arası, ikisi dahil | clamp edilir |
+| `≥ a`, `≤ b` | bir sınır, dahil | clamp edilir |
+| `> a` | a'dan büyük | leaf schema default'unu alır |
+| `integer ≥ a`, `integer a..b` | tam sayı | önce aşağı yuvarlanır, sonra clamp edilir |
+| `px` (satırlarda `px only`) | `%` kısmı 0 olan bir `length` | satır başarısız olur (R7004) ve leaf default'unu alır |
+
+Biçimler virgülle birleşir: `px, ≥ 0`. Bir `number | infinite` gibi union'larda aralık sayısal üyeye uygulanır. Satırın `meaning`'i başka bir davranış yazıyorsa o geçerlidir.
+
+### 13.2 Kurallar
+
+1. Aralık dışındaki resolved bir değer runtime'da tablodaki gibi, sessizce ele alınır.
+2. Aralık dışındaki bir sabit D2108'dir: bir literal, ya da bir mode'daki değeri aralık dışında kalan bir `var()` referansı. Satırların tanımladığı biçim hataları (key adları, chord'lar, input mask'leri) da D2108'dir.
+3. Aralığı yazılmamış duration ve delay'ler `≥ 0ms`'dir. Aralığı yazılmamış offset'ler, konumlar, `z`, `order` ve `tracking` serbesttir.
+4. Engine type alanlarının aralıkları:
+
+| Alan | Aralık | Dışındaki değer |
+|---|---|---|
+| `Stop.at`, `Keyframe.at` | `0..1` | clamp edilir; literal bir keyframe listesinin `at`'leri ayrıca azalmayan sıradadır (D2108) ve hesaplanan bir liste `at`'e göre stabil sıralanır |
+| `Shadow.blur`, `Shape.stroke-width`, `Shape.radius` | `≥ 0` | 0 |
+| `Shape.opacity` | `0..1` | clamp edilir |
+| `Filter.amount` | `brightness`, `contrast`, `saturate` için `≥ 0`; `grayscale`, `sepia`, `invert` için `0..1`; `hue-rotate` için serbest | clamp edilir |
+| `Easing` record'unun `x1`, `x2`'si | `0..1` | clamp edilir |
+| `Shadow.x`, `Shadow.y`, `Shadow.spread`, `Gradient.offset` | serbest | — |
+
+Leaf aralıkları satırlarındadır.
+
+---
+
+## 14. Token uygunluğu
+
+1. **Literal ya da token.** Token alan bir property literal bir değer de bir token referansı `var(<collection>.<name>)` da alır. Belge referansı saklar, çözülmüş değeri değil; çözümleme core'da, değerlendirme anında ve thing'in mode'una göre yapılır ([04-state-data-contract](../04-state-data-contract.md)). Renderer ve shell sadece çözülmüş değeri görür.
+2. **Checker.** `var(c.e)`, type'ı c'nin type'ı olan bir ifadedir. Beklenen type'a atanabilirliği her ifade gibi kontrol edilir (D2406, [05-expressions-types-functions](../05-expressions-types-functions.md)). Static bir leaf token almaz (D2110); `structure.example`'ın alan değerleri bunun dışındadır (§12).
+3. **`tokens` sütunu** bir entry'nin options facet'i token seçenekleri sunduğunda `true`'dur: facet bir `token` ya da `scale` biçimi içerir (§15.2).
+4. **Zorunlu token'lar.** Static olmayan ve bir satırla atanabilen her leaf, alias ve shorthand'li group, değer type'ı (ya da shorthand type'ı) üst düzeyde, optional olarak ya da bir union üyesi olarak `color`, `Paint`, `length`, `number`, `duration`, `angle` ya da `font` içeriyorsa `tokens: true` olmalıdır. Composite group'lar ve `appearance.effect.shadow` da token alır. Diğer entry'ler facet'lerine `token` yazarak token alabilir: `Gradient` gibi.
+5. **Px uzunlukları.** Token'ı `length` olan bir px mesafesi (padding, gap, border width, stroke width, offset'ler) satırında `length` type'ıyla ve `px only` aralığıyla yazılır; `number` yazılmaz. Böylece `layout.distribution.padding: var(space.4)` ve `appearance.border.width: var(border-width.thin)` type'ça geçerlidir; `%` içeren bir değer §13'e göre ele alınır.
+6. **Composite'ler.** Border ve typography token'ları composite group'lara verilir (§7.3). Shadow token'ı `list<Shadow>` type'ındadır ve `appearance.effect.shadow`'a doğrudan verilir.
+7. Token yönetim arayüzü, tema iş akışları ve library'ler arası token paylaşımı language 1'in dışındadır.
+
+---
+
+## 15. Options facet
+
+### 15.1 İlke
+
+1. Her entry bir `options` facet'i taşır: değerlerinin editor'e ve agent'a nasıl listeleneceği. Ontology'ye eklenen her capability böylece kendiliğinden bir seçenek olur ([agent.md](../../agent.md)).
+2. Engine her seçenek kümesini o anki belgeden, satırın site'ından ve `data.schema`'dan hesaplar. İnsan arayüzü ve agent aynı kümeleri kullanır; editor komutları ve seçenek sorgusu [08-document-editor](../08-document-editor.md)'dadır.
+3. **Geçerlilik.** Sunulan her seçenek o site'ta geçerlidir: değeri beklenen type'a atanabilir, aralığın içindedir ve yazıldığında bir check hatası doğurmaz. Uyarı doğuran seçenekler dışarıda bırakılmaz. Checker her komuttan sonra çalışır.
+4. Kümeler sonludur. Bir kaynak hiyerarşikse (token'lar collection → entry, path'ler domain → group → entry) seçim kademe kademe yapılır.
+
+### 15.2 Notasyon
+
+`options` sütunu `;` ile ayrılmış biçimlerden oluşur. Yazılış sırası sunuluş sırasıdır. Bu tablo options notasyonunun tek tanımıdır; domain dosyaları onu tekrarlamaz, buraya bağlanır.
+
+| Biçim | Sunduğu seçenekler |
+|---|---|
+| `enum a, b, …`, `enum of T` | Listelenen symbol üyeleri, ya da T union type'ının bütün üyeleri; type sırasıyla. Mode group'ta alternative'leri. |
+| `bool` | `true`, `false`. |
+| `scale s` | s ölçeğinin adımları (§15.4). |
+| `scale ±s` | s'nin adımları ve 0 dışındaki her adımın negatifi: `-16`, adımlar token ise `-var(space.md)`. |
+| `steps a, b, …` | Sabit literal adımlar. Package bunları değiştiremez. Biçim normatiftir; satırlarda listelenen değerler geçicidir ve §15.4'ün açık sorusuna girer. |
+| `token T` | Bu package'ın, referansı T'ye atanabilen her design variable'ı, `var(c.e)` olarak: önce collection (ada göre), sonra entry (yazıldığı sırayla). Aynı facet'teki bir `scale`'in sunduğu token'lar tekrar sunulmaz. `token` tek başına entry'nin kendi type'ı demektir: group ve alias için shorthand type'ı, composite group için composite type. |
+| `text` | "Text model ile üret"; package'ta zaten geçen text'ler (önce bu path'inkiler, sonra diğerleri, belge sırasıyla, tekrarsız); type'ı `text` olan design variable'lar `var(c.e)` olarak. |
+| `symbols p` | Package'ta p path'inin değeri olarak zaten kullanılan symbol'ler, ve text model'den, symbol member kuralına uyan (D1005) yeni bir symbol. |
+| `name` | Engine'in yeni bir ad önerisi ya da text model'den bir ad ([08-document-editor](../08-document-editor.md)). |
+| `things` | `self`, `parent` ve satırın site'ının `@name` ile adlandırabildiği thing'ler, ağaç sırasıyla ([05-expressions-types-functions](../05-expressions-types-functions.md)). |
+| `ids` | Belgede selection scope'un item'larına yazılmış `identity.id` değerleri, text olarak. |
+| `refs K` | Site'ın ulaşabildiği K türündeki var olan adlar. K şunlardan biridir: `states`, `sources`, `handles`, `screens`, `templates`, `slots`, `contract-data`, `contract-actions`, `requests`, `custom-events`, `axes`. `templates` bu package'ın template'leri, sonra her direct dependency'ninkiler `alias::name` olarak; `slots` instance'ın template'indeki placeholder adları, `default` hariç (işaretsiz fill onu doldurur). |
+| `templates`, `screens`, `slots` | `refs templates`, `refs screens`, `refs slots`'ın kısa yazımı. |
+| `assets K` | Package'ın ve direct dependency'lerin K türündeki asset'leri (`image`, `vector`, `font`) ([02-package](../02-package.md)). `vectors`, `assets vector`'ün kısa yazımıdır. |
+| `paths`, `paths animatable` | Ontology path'leri, kademe kademe; `animatable` PathMap key'i olabilenlerle sınırlar (§11). |
+| `list of X` | Item item kurulan bir list (`add …` / `finish`); her item X'ten. |
+| `map`, `map; known key k (T)` | Entry entry kurulan bir map: önce key (bilinen key'ler ya da yeni bir ad), sonra değeri. |
+| `path map` | Key'leri `paths animatable`'dan gelen bir `map`; her değer key'inin type'ının seçenekleriyle (§11). |
+| `record`, `record f: X; …` | Alan alan kurulan bir record; her alan kendi type'ının seçenekleriyle, ya da `f` alanı X'in seçenekleriyle; optional alanlar atlanabilir. |
+| `chord` | Chord kurucusu: modifier'lar, sonra bir key adı ([06-behavior](../06-behavior.md) §6.2). |
+| `locales` | Engine'in sabit CLDR verisindeki locale tag'leri, tag sırasıyla ([07-runtime](../07-runtime.md) §14.10). |
+| `params p: X; …`, `params —` | Bir request: action kurucusunda `invoke` hedefi olarak sunulur; named parameter `p` X'in seçeneklerini alır. `params —` parametresiz request'tir. |
+| `modes` | Mode map'leri için: bildirilmiş axis'ler, sonra seçilen axis'in mode'ları ([04-state-data-contract](../04-state-data-contract.md)). |
+| `lvalue T` | Scope'taki yazılabilir değerler (state'ler, `bind` parameter'lar, data source `.value`'ları ve alanları), type'ı tam olarak T olanlar. T yazılmazsa entry'nin type'ıdır. Seçilmesi bir bind leaf'i two-way yapar. |
+| `key X` | Keyed bir handler'ın key kısmı: her filter argument'ı için, argument sırasıyla, X'in biçimleri; prefix ve trigger key'lerinde §15.6'nın kümeleri. |
+| `actions` | Action kurucusu (§15.5). |
+| `operands …` | Bir action ya da ifade biçimi olan construct için her operand'ın seçenekleri. |
+| `entries` | Declaration kurucusu: `add entry` / `finish`; her entry'nin adı `name`'den, type'ı type seçiminden, default'u o type'ın seçeneklerinden, `key`'i (persistence) `name`'den; key'in `syntax`'taki entry biçimine göre ([04-state-data-contract](../04-state-data-contract.md)). `data.binding` entry'lerinin sağ tarafı contract'ın data üyeleri ve named argument'larıdır. |
+| `repeat` | Repeat clause kurucusu: source (scope'taki list değerleri), alias'lar (`name`), isteğe bağlı key (item type'ının scalar alanları) ([03-things](../03-things.md)). |
+| `read` | Yok: bir readout. İfade kurulurken type'ı uyan bir runtime değeri olarak sunulur; parametreleri kendi type'larının seçeneklerini alır. |
+| `call` | Yok: bir function. Function çağrısı ifade kurulurken sunulur: önce group, sonra function. Argument'ları parametre type'larının seçeneklerini alır; lambda parametreleri lambda kurucusuyla kurulur. Request'ler `params` ile yazılır. |
+| `—` | Yok: satır değer tutmaz. |
+
+### 15.3 Type'a göre facet
+
+Satırlar facet'lerini bu tabloya göre yazar; bir satır ancak daha dar ya da daha özel bir biçim yazarak ayrılır.
+
+| Değer type'ı | Facet |
+|---|---|
+| `boolean` | `bool` |
+| symbol union, mode group | `enum …` |
+| `number`, `length`, `angle` | bir `scale s` ya da `steps …`, ve `token T` |
+| `duration` | `scale duration; token duration` ya da `steps …; token duration` |
+| `color` | `scale color; token color` |
+| `Paint` | `scale color; token Paint; record` (bir `Gradient` için) |
+| `font` | `scale font; token font; assets font` |
+| `text` | `text` |
+| açık `symbol` | `symbols p` |
+| `image`, `vector` | `assets image`, `assets vector` |
+| `thing` | `things` |
+| `path` | `paths` |
+| record ya da engine record type'ı | `record` |
+| `list<T>` | `list of X`, X T'nin facet'i |
+| `map<T>` | `map` |
+| `T?` | T'nin facet'i. `none` seçenek değildir; değeri temizlemek satırı siler. |
+| birden çok kind'ın union'ı | her kind'ın facet'i, union sırasıyla: `length \| fill \| fit` → `scale size; enum fill, fit; token length` |
+| bind leaf | type'ın facet'i ve `lvalue T` |
+| handler | `key …; actions` ya da `actions` |
+| declaration | `entries` |
+| `any`, `file`, `time`, `expr`, `datapath`, `source<…>`, `handle<…>` | `—`: sabit seçenek yok; sadece ifade türleri (§15.5) |
+
+Bir instance'ın argument satırlarının facet'i parameter type'larından bu tabloyla türetilir; `bind T` bir parameter'ın facet'i `lvalue T`'dir ([03-things](../03-things.md)).
+
+### 15.4 Ölçekler
+
+1. Bir **ölçek** adlandırılmış, sıralı bir adım kümesidir. Package'ta adı ölçeğin adı olan bir variables collection'ı varsa (`variables space: length`), ölçeğin adımları o collection'ın entry'leridir: entry sırasıyla, `var(s.<entry>)` token'ları olarak ([02-package](../02-package.md)). Referansı beklenen type'a atanamayan ya da bir mode'daki değeri aralık dışında kalan entry sunulmaz.
+2. Package'ta öyle bir collection yokken sunulacak default adımlar açık bir sorudur ([agent.md](../../agent.md) Açık noktalar); language 1 onları normatif olarak sabitlemez.
+3. Ölçekler kapalı bir katalogdur. Bir satır sadece bu adları yazar; başka sabit kümeler `steps …` ile yazılır.
+
+| Ölçek | Kind |
+|---|---|
+| `space` | `length`, px |
+| `size` | `length` |
+| `radius` | `length` |
+| `border-width` | `length`, px |
+| `blur` | `number` |
+| `opacity` | `number` |
+| `font-size` | `number` |
+| `font-weight` | `number` |
+| `line-height` | `number` |
+| `duration` | `duration` |
+| `color` | `color` |
+| `font` | `font` |
+| `shadow` | `list<Shadow>` |
+| `border` | `appearance.border`'ın composite type'ı |
+| `type` | `content.text`'in composite type'ı |
+
+Ölçek adları [tokens.md](../../tokens.md)'nin collection adlarıdır: `var(space.4)`, `var(radius.md)`, `var(border-width.thin)`, `var(color.primary)`, `var(font.body)`, `var(border.default)`, `var(type.body)`. Katalog `data.schema.language` ile yayımlanır (§18).
+
+> Açık soru: Ölçeklerin package token'larına nasıl bağlandığı (madde 1'in "adı ölçeğin adı olan collection" kuralı) kullanıcının kararını bekliyor. Adlandırılmış ölçek kataloğunun, §15.3'ün `scale` biçimlerinin ve §19'un 9. kuralının `scale` kontrolünün kalıp kalmayacağı bu karara bağlıdır.
+
+### 15.5 İfade türleri
+
+1. Static olmayan her değer konumunda, facet'in sabit ve token seçeneklerinden sonra ifade türleri sunulur: state ya da parameter (scope'taki `$x`'ler; handler değerlerinde `event` alanları), capability'nin runtime değeri (type'ı uyan leaf ve readout okumaları), thing referansı (`things`, `@{…}`), operatör, function çağrısı (`logic.functions`, sonucu uyanlar), koşul (`? :`), `match` (konulu ya da konusuz), metin şablonu (text için), list ya da record kurma, ve sadece action slot'larında action ([agent.md](../../agent.md)).
+2. Bir tür, sadece engine onu atanabilir parçalarla tamamlayabildiğinde sunulur. Parçaları (operand'lar, argument'lar, dallar, kollar, elemanlar) aynı kurallarla, kendi beklenen type'larına göre sunulur.
+3. Static bir leaf'te sadece facet'in sabit seçenekleri sunulur.
+4. **Action kurucusu.** Önce action kelimesi (§18'in 25 action kelimesi ve `prevent`, `stop`, `close`), sonra operand'ları, her biri kendi construct satırının `operands` seçenekleriyle ([04-state-logic-data](04-state-logic-data.md)): yazma hedefleri için `lvalue T`, `show`, `hide`, `focus`, `scroll` için `things`, `navigate` ve `open` için `refs screens`, `invoke` için `refs contract-actions` ve `refs requests`, `emit` için `refs custom-events`, `reload` için `refs sources`, `undo` ve `redo` için `state.history`'deki state'ler, zaman operand'ları için `scale duration`. İki ya da daha çok action bir list olarak item item kurulur. Bir action'ın izinli olmadığı yer (slot kuralları, `stop` ve `prevent`'in yerleri) seçenek üretmez ([06-behavior](../06-behavior.md)).
+
+### 15.6 Key seçenekleri
+
+Handler entry'lerinin `key` sütunu path'ten sonraki biçimi verir; `key X` facet biçimi onun seçeneklerini sunar:
+
+| Entry | `key` | Key seçenekleri |
+|---|---|---|
+| ontology event | `none` (filter'lar `arguments`'ta) | her filter argument'ının satırda listelenen değerleri, argument sırasıyla: key adları, chord'lar, phase symbol'leri ve benzerleri |
+| `events.on` | `.<custom-event>` | scope'taki custom event'ler |
+| `events.capture` | `.<event>` | scope'taki custom event'ler ve bubble eden ontology event'leri |
+| `events.listen` | `.<thing>.<event>` | site'ın `@T` ile adlandırabildiği thing'ler, sonra o thing'in event'leri |
+| `logic.when` | `(<condition>[, changes])` | scope'taki boolean state'ler, derived state'ler, parameter'lar ve readout'lar ile değillenmişleri; her biri tek başına ya da `changes` ile |
+| `network.stream`, `network.response` | `(<handle>)` | scope'taki handle VAR'ları; `network.stream` için sadece stream handle'ları |
+
+`set(path, value)` komutunun path'i tam key metnidir: path ve seçilen key kısmı. Agent böylece bir key'i de her değer gibi sonlu bir kümeden seçer.
+
+### 15.7 Property seçimi
+
+1. Seçili bir thing için property seçimi ontology ağacında kademe kademe yapılır: önce domain, sonra group'lar, sonra entry.
+2. Sunulan entry'ler bir satırda durabilen class'lardır: leaf, shorthand'li ya da composite group, alias, mode group, handler, declaration ve `structure.each`. Bir instance'ta template'inin henüz verilmemiş parameter'ları argument olarak sunulur.
+3. Thing'de zaten bulunan bir key sunulmaz; keyed bir path her zaman sunulur, çünkü yeni bir key ekler.
+4. Satırının o thing'de bir check hatası doğuracağı entry'ler sunulmaz: yerleşim kuralları satırların notlarındaki kodlarla verilir (`navigation.route` sadece screen root'ta, `structure.parameters` instance'ta değil gibi).
+5. Literal bir mode'un seçmediği bir alternative'in configuration'ı sunulmaz.
+
+---
+
+## 16. Evrensel convention'lar
+
+1. **Tanım.** Convention, bilgisayar kullanmanın evrensel bir yoludur ve engine onu bir capability'nin built-in davranışı olarak uygular: line input'ta Enter ile commit, Tab ile focus değiştirme, metin seçimi, text input'larda kopyala, yapıştır ve tümünü seç, caret hareketi, IME, scroll ve zoom hareketleri, focusable kontrollerde activation tuşları.
+2. **Katalog.** Her convention tek bir kez, bir katalog kimliğiyle (`C1`, `C2` …) tanımlanır: onu getiren satır, built-in davranışları ve kuralının yeri. Tek katalog [03-interaction-input](03-interaction-input.md)'tedir: `C1`–`C22`, [04-state-logic-data](04-state-logic-data.md)'nın convention'ları (`C19`–`C22`) dahil. Sıraları ve dispatch'teki yerleri [06-behavior](../06-behavior.md)'dedir.
+3. **Kaynak.** `conventions` sütunu, convention'ı getiren entry'de kimliğini listeler: bir leaf (`input.type`, `interaction.focus.focusable`, `scroll.scrollable`) ya da bir behavior group. Convention, capability aktifken çalışır: leaf default'undan farklıyken ya da group activator'larıyla aktifken (§8). Her package'ın satırsız sahip olduğu bir convention (clipboard komutları) hiçbir entry'de listelenmez.
+4. **Tasarımcı seçmez.** Hiçbir property bir convention'ı açmaz, kapatmaz ya da ayarlamaz. Convention'lar capability ile kendiliğinden gelir ve default'ları her zaman platformun evrensel convention'ıdır.
+
+   > Açık soru: [03-interaction-input](03-interaction-input.md)'in 09 SCROLL & VIEWPORT ve 10 INPUT satırlarından bazıları bir convention'ın davranışını değiştirir; bu maddeyle nasıl uzlaşacakları kullanıcının kararını bekliyor.
+5. **Uygulama tepki verir.** Bir uygulama bir convention'a sıradan handler satırlarıyla tepki verir. Onu, `builtins` sütunu o davranışı listeleyen event'in handler değerinde `prevent` ile o event için iptal eder. Katalog, iptal edilemeyen bir davranışı (IME composition gibi) açıkça söyler.
+6. Effectively disabled ya da effectively görünmez bir thing'de hiçbir convention çalışmaz ([01-geometry-layout](01-geometry-layout.md)).
+
+---
+
+## 17. Panel satırları
+
+Bu bölümün satırları MVP'nin geçici metin yüzeyidir: değerler ve key'ler (`("Enter")` gibi) text input'lara yazılır. Tasarımcı arayüzü değildir; tasarımcı dili görmez ve ileride bu input'ların yerini §15'in option set'lerini sunan seçiciler alır ([agent.md](../../agent.md), madde 10).
+
+1. `data.schema`'dan kurulan bir panel, seçili thing'in her key'i için bir satır gösterir. Her satır bir etiket ve tek bir değer girdisidir.
+2. **Sabit satırlar.** Leaf'lerin, mode group'ların, alias'ların, shorthand'li ve composite group'ların, declaration key'lerinin ve argümansız durabilen her handler'ın (`interaction.pointer.click`, `interaction.keyboard.key`, `lifecycle.mount`) birer sabit satırı vardır. Bir instance, template'inin her parameter'ı için bir argument satırı gösterir.
+3. **Key satırları.** Keyed her path'in ayrıca bir sabit key satırı vardır. Etiketi path ve key biçimidir; girdisi sadece key kısmını alır: `("Enter")`, `.press`, `.list.interaction.pointer.press`, `($count > 9)`, `($generation)`.
+   1. Key satırının commit'i path ile girdiye `parse-key` uygular ([01-syntax](../01-syntax.md)). Bir parse hatası, ya da thing'in bir üyesinde veya bekleyen satırında zaten bulunan bir key (D0106) key satırının altında gösterilir ve hiçbir şey yaratılmaz.
+   2. Aksi halde editor bir **bekleyen satır** yaratır. Belgeye yazılmaz; canonical key metniyle etiketlidir ve boş bir değer girdisi vardır. Key satırının girdisi temizlenir.
+   3. Üye ancak bekleyen satırın değeri boş ya da `none` olmayan bir değer commit ettiğinde yazılır. Seçim thing'den ayrılınca bekleyen satır düşer.
+   4. Keyed bir path'in var olan bir üyesi canonical key'iyle etiketli sıradan bir satırdır. Key'i düzenlenemez: argument'larını değiştirmek o satırı temizleyip yeni key'i key satırından eklemektir.
+4. **Değerler ve template katmanı.** Bir değerin commit'i ve instance satırında template katmanının gösterilmesi [08-document-editor](../08-document-editor.md) §8.9.3–§8.9.4'tedir.
+5. **Playground.** Playground'da hangi satırların salt okunur olduğu [mvp.md](../../mvp.md)'nin kararıdır.
+
+---
+
+## 18. `data.schema.language`
+
+`self.data.schema.language` dilin kendisini data olarak verir. Type'ı `list<LanguageNode>`'dır ([04-state-logic-data](04-state-logic-data.md)); her kayıt `kind`'ına göre bir şeyi anlatır.
+
+```
+LanguageNode = { name: text, kind: node | op | type | construct | word | scale,
+                 fields: map<text>, text: text?, path: path?, values: list<any>, since: text }
+```
+
+| `kind` | `name` | Diğer alanlar |
+|---|---|---|
+| `node` | belge modelinin bir node type'ı ([08-document-editor](../08-document-editor.md)) | `fields`: alan adı → type metni |
+| `op` | belgenin bir op'u: ifade, pattern, type, action ya da declaration op'u | `fields`; `text`: metin biçimi; `path`: gerçekleştirdiği ontology path'i |
+| `type` | bir built-in type adı ya da bir `desen::` engine type'ı ([05-expressions-types-functions](../05-expressions-types-functions.md)) | `fields`: record alanları; `text`: record olmayan bir type'ın tanımı |
+| `construct` | construct → path tablosunun bir yazımı ([01-syntax](../01-syntax.md)) | `text`: belgedeki yeri; `path` |
+| `word` | `actions`, `action-symbols`, `key-directed`, `reserved` ya da `connectors` | `values`: kelimeler |
+| `scale` | §15.4'ün bir ölçeği | `text`: kind'ı; `values`: `[]`; default adımlar açık bir soru olduğu sürece boştur (§15.4) |
+
+- `actions`: parser'ın 25 action kelimesi, `set let toggle increment add remove show hide focus scroll navigate open copy invoke cancel reload emit undo redo if each after every debounce throttle`.
+- `action-symbols`: `prevent`, `stop`, `close`.
+- `key-directed`: değer biçimi key'e göre okunan üç key, `data.binding`, `events.custom`, `structure.each`.
+- `reserved` ve `connectors`: [01-syntax](../01-syntax.md)'in listeleri.
+- Uygulanmayan alan boştur: `{}`, `none` ya da `[]`. Her kaydın `since`'i vardır.
+- [01-syntax](../01-syntax.md)'in construct tablosundaki `data.schema.language.*` path'leri bu değerin içindeki kayıtları adlandırır; `data.schema` entry'si değildirler.
+
+Bu kayıtlar ve `SchemaEntry` birlikte editor'ün panellerinin ve agent'ın seçeneklerinin tek kaynağıdır. `data.schema.diagnostics` diagnostic registry'sini yayımlar ([10-diagnostics](../10-diagnostics.md)).
+
+---
+
+## 19. Schema lint
+
+Engine kurulurken `data.schema` üzerinde bir lint çalışır. Bir ihlal engine'in kurulmasını durdurur; package diagnostic'i değildir.
+
+1. **Adlar.** Her path segment'i bir NAME'dir. Her symbol üyesi (her type'ta, `alternatives`'te, `value` entry'lerinde, `SchemaEntry`'nin ve `data.schema.language`'ın kendi enumeration'larında) küçük bir ASCII harfle başlar ve ifadede ayrılmış bir kelime, bir built-in type adı, `bind` ya da `_` değildir ([01-syntax](../01-syntax.md)). Hiçbir enumeration `none` içermez. Engine type'ları büyük harfle başlayan `desen::` adlarıdır.
+2. **Ağaç.** Path'ler tektir; leaf'lerin çocuğu yoktur; her alternative'in bir entry'si vardır ve alternative'ler mode group type'ının üyeleridir; `order` kardeşler arasında tektir.
+3. **Major içinde değişmezlik.** Bir önceki engine minor'ının schema'sına göre hiçbir entry silinmez; sırası, class'ı, type'ı, default'u, `static`'i, `bind`'ı ve `range`'i değişmez. Yeni entry'ler kardeşlerinin sonuna eklenir ve `since`'leri yeni minor'dır.
+4. **Sütunlar class'a uyar** (§2, §3.2); uygulanmayan sütun boş değerindedir.
+5. **`none` kuralı** (§6.1): optional type ⇔ default `none`. Default type'ın bir sabitidir ve `range`'in içindedir.
+6. **Shorthand ve composite.** Shorthand type'ı record değildir; her covered leaf onu kabul eder; bir alias'ın `covers`'ı parent'ının kardeş leaf'leridir. `composite`'in elemanları çocuk segment'lerdir ve her biri leaf, shorthand'li group ya da alias'tır.
+7. **Listeler.** `activators` leaf path'leridir. Bind leaf'ler tam olarak §9.1'in listesi, static leaf'ler tam olarak §12'nin listesidir; ikisi de `animatable: false`'tur.
+8. **Handler'lar ve convention'lar.** `key` §15.6'nın biçimlerinden biridir; `arguments`'ın default'ları sabittir; `bubbles` ve `activation` her event'te yazılıdır; `conventions`'daki her kimlik §16'nın kataloğundadır.
+9. **Options.** Facet §15.2'ye göre parse edilir; her biçim entry'nin type'ına uyar; her `scale s` §15.4'ün kataloğundadır ve s'nin kind'ı type'a atanabilir; bir satırla atanabilen her entry'nin facet'i en az bir sabit ya da token seçeneği ya da `lvalue` üretebilir; static bir entry'nin facet'inde `lvalue` yoktur ve `token` sadece `structure.example`'ın alanlarında bulunur; §14'ün 4. maddesindeki her entry `tokens: true`'dur; `number`, `length` ve `angle` type'lı her atanabilir entry'nin facet'inde bir `scale` ya da `steps` vardır. Lint sadece biçimin varlığını ister; bir ölçeğin literal default adımlarını istemez (§15.4).
+10. **Sürüm.** `since` engine'in sürümünü geçmez. Language 1'in satırları `"1.0"`'dır.
+
+Reserved-word kuralına uyan yazımlar; satırlar sadece sağ sütundakileri kullanır:
+
+| Olmayan yazım | Yazım | Yer |
+|---|---|---|
+| `none` | `off` | `content.text.wrapping` |
+| `none` | `natural` | `content.image.fit` |
+| `none` | `instant` | `navigation.transition` |
+| `none` | `unbounded` | `scroll.pan.bounds` |
+| `none` | `skip` | `interaction.focus.focus-scope.restore` |
+| `none` | `hidden` | `Cursor` |
+| `text`, `vertical-text` | `i-beam`, `vertical-i-beam` | `Cursor` |
+| `list` | `item-list` | `accessibility.role` |
+| `text`, `number` | `default`, `numeric` | `input.keyboard-type` |
+| `text` | `plain-text` | droppable ve clipboard formatları |
+| `time` | `clock` | `motion.timeline` |
+| `color` | `hue-saturation` | `Blend` |
+| `path`, `text`, `image` | `curve`, `label`, `picture` | `Shape.kind` |
+| `none` üyesi | `(line \| multiline)?` | `input.type` |
+| `symbol` | `value` | `SchemaEntry.class` |
+| `none` üyesi | `no` | `SchemaEntry.runtime` |
