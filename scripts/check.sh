@@ -1,0 +1,10 @@
+#!/bin/sh
+# The whole local gate: formatting, lints, tests and the web build.
+set -eu
+cd "$(dirname "$0")/.."
+python3 tools/gen_schema_order.py --check
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace --quiet
+cargo build -p desen-shell-web --target wasm32-unknown-unknown --release --quiet
+echo "check: ok"

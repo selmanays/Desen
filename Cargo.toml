@@ -1,0 +1,44 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/desen-frame",
+    "crates/desen-core",
+    "crates/desen-render-cpu",
+    "crates/desen-shell-web",
+    "crates/desen-cli",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.90"
+publish = false
+
+[workspace.dependencies]
+desen-frame = { path = "crates/desen-frame" }
+desen-core = { path = "crates/desen-core" }
+desen-render-cpu = { path = "crates/desen-render-cpu" }
+
+[workspace.lints.rust]
+unused_must_use = "deny"
+rust_2018_idioms = { level = "warn", priority = -1 }
+
+[workspace.lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+todo = "deny"
+unimplemented = "deny"
+dbg_macro = "deny"
+print_stdout = "warn"
+print_stderr = "warn"
+
+# Tests and the CPU renderer are slow without optimization; keep debug info.
+[profile.dev]
+opt-level = 1
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
