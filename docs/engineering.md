@@ -9,7 +9,7 @@ Desen'in Rust kodunun nasıl yazılacağı. Bundan sonra yazılan her kod bu kur
 - Rust stable, 2024 edition. Sürüm workspace kurulurken `rust-toolchain.toml` ile sabitlenir ve bilinçli olarak yükseltilir.
 - `rustfmt` varsayılan ayarlarla çalışır.
 - `clippy` uyarıları hata sayılır.
-- Kod, identifier'lar ve yorumlar İngilizcedir. Yorumlar az olur ve "neden"i anlatır.
+- Türkçe sadece `docs/` klasöründe kullanılır. Kod, identifier'lar, yorum satırları, test adları, hata mesajları, commit mesajları ve `docs/` dışındaki her dosya İngilizcedir. Yorumlar az olur ve "neden"i anlatır.
 
 ## Dependency kuralı
 
