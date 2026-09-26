@@ -29,7 +29,7 @@ UX'e odaklanılmaz; önce çalıştığı görülür, UX sonra iyileştirilir.
 
 **Genel**
 - Her şey Desen diliyle yazılır. Toolbar, paneller ve input'lar dahil tüm arayüz thing'lerden oluşur.
-- Uygulamanın tanımladığı hiçbir keyboard shortcut yoktur; her işlem pointer ile yapılır. Input'lardaki yerleşik davranışlar shortcut sayılmaz: metin yazmak, IME, Tab ile focus değiştirmek ve platformun scroll ve zoom gesture'ları.
+- Uygulamanın tanımladığı hiçbir keyboard shortcut yoktur; her işlem pointer ile yapılır. Input'lardaki yerleşik davranışlar shortcut sayılmaz: metin yazmak, IME, Enter ile onaylamak, Tab ile focus değiştirmek ve platformun scroll ve zoom gesture'ları.
 - Modal, dialog, ayrı pencere, toggle ve dropdown yoktur. Değerler sadece text input'la girilir.
 - Tasarımcının Desen dilini görmemesi ilkesi geçerlidir. MVP'de değerlerin Desen yazımıyla girilmesi geçicidir; tasarımcı dostu arayüz sonra gelecek.
 - Backend yoktur, contract boştur. Tasarım cihazda saklanır (`state.persistence`).
@@ -81,7 +81,8 @@ UX'e odaklanılmaz; önce çalıştığı görülür, UX sonra iyileştirilir.
   state.local                      [{ $count: number = 0 }]
   ```
 - Metin değerleri tırnak içinde yazılır (`"Hello"`). Tırnaksız `Hello` bir symbol olarak okunur.
-- Girilen metin Desen diliyle parse edilir ve property'nin type'ına göre kontrol edilir:
+- Değer, Enter'a basınca ya da input'tan çıkınca atanır. Bu, tek satırlık input'un engine'deki evrensel davranışıdır; playground bir kısayol eklemez. Bir tıklama input'tan çıkmaya da sebep oluyorsa önce değer atanır, sonra tıklama işlenir. Böylece değer kaybolmaz ve doğru thing'e gider.
+- Atanan metin Desen diliyle parse edilir ve property'nin type'ına göre kontrol edilir:
   - geçerliyse property atanır ve canvas hemen güncellenir,
   - boşsa ya da `none` ise property silinir,
   - geçersizse satırın altında hata metni görünür, değer atanmaz.
@@ -134,14 +135,6 @@ playground.desen/
 ## Ortam
 
 İlk shell web'dir. Web'de çalıştığı onaylanınca macOS shell'ine geçilir; ondan sonra testler tüm ortamlarda paralel çalışır.
-
-## Karar bekleyenler
-
-1. **Değer ne zaman atanır.** Input'tan çıkınca atanırsa iki sorun çıkar:
-   - Enter tek satırlık input'ta hiçbir şey yapmaz, çünkü shortcut yok. Yazılan değer ancak başka bir yere tıklayınca atanır.
-   - Seçim değişirken yaşam kuralıyla sıralama sorunu çıkar; yazılan değer kaybolabilir ya da yanlış thing'e gidebilir.
-
-   Öneri: değer yazıldıkça atansın. Her değişiklikte metin parse edilir. Geçerliyse hemen uygulanır ve canvas yazarken güncellenir. Geçersizse hata görünür ve son geçerli değer kalır.
 
 ## Engine önkoşulları
 
