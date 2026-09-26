@@ -43,6 +43,6 @@ Her soru atomiktir, yani tek ve net bir şey sorar. Aynı adımın soruları par
 ## Açık noktalar
 
 - **Büyük isteklerin planlanması.** "Login sayfası" gibi bir isteğin adımlara bölünmesi Jev'in ardışık seçimleriyle mi yapılacak, yoksa önce bir text model mi plan çıkaracak? Sample'lardaki anlatım şimdilik ilkini varsayar: her adımda bir sonraki işlemi Jev seçer.
-- **Token'ı olmayan değerler.** Package'ta token tanımlıysa boşluk, renk, radius, kenarlık ve font gibi değerler agent'a doğrudan token seçenekleri olarak sunulur ([tokens.md](tokens.md)); token sistemi geliştikçe bu açık nokta kendiliğinden küçülür. Token tanımlı değilse bir number değerinin nasıl seçileceği (varsayılan bir ölçekle mi, Score ile mi) hâlâ açıktır.
+- **Token'ı olmayan değerler.** Package'ta token tanımlıysa boşluk, renk, radius, kenarlık ve font gibi değerler agent'a doğrudan token seçenekleri olarak sunulur ([tokens.md](tokens.md)); token sistemi geliştikçe bu açık nokta kendiliğinden küçülür. Hiç token tanımlı değilse bu tür değerler varsayılan seçeneklerle üretilebilir; ama bu varsayılanlar henüz kurgulanmadı, açık soru olarak kalıyor.
 - **Seçenek sayısı.** Jev'in tek bir soruda kaç seçeneği iyi değerlendirdiği ölçülmeli. Ontology ağacının kademe kademe seçilmesi bu yüzden önemli.
 - **Zamanlama.** Agent MVP'de yok. Ama `data.schema`'nın seçenek modeli ve editor komutları şimdiden bu hedefe göre tasarlanır.
