@@ -29,7 +29,7 @@ UX'e odaklanılmaz; önce çalıştığı görülür, UX sonra iyileştirilir.
 
 **Genel**
 - Her şey Desen diliyle yazılır. Toolbar, paneller ve input'lar dahil tüm arayüz thing'lerden oluşur.
-- Uygulamanın tanımladığı hiçbir keyboard shortcut yoktur; her işlem pointer ile yapılır. Input'lardaki yerleşik davranışlar shortcut sayılmaz: metin yazmak, IME, Enter ile onaylamak, Tab ile focus değiştirmek ve platformun scroll ve zoom gesture'ları.
+- Uygulamanın tanımladığı hiçbir keyboard shortcut yoktur; her işlem pointer ile yapılır. Engine'in evrensel davranışları shortcut sayılmaz: metin yazmak, IME, Enter ile onaylamak, Tab ile focus değiştirmek, input içinde kopyala, yapıştır ve tümünü seç, platformun scroll ve zoom gesture'ları ([decisions.md](decisions.md) #15).
 - Modal, dialog, ayrı pencere, toggle ve dropdown yoktur. Değerler sadece text input'la girilir.
 - Tasarımcının Desen dilini görmemesi ilkesi geçerlidir. MVP'de değerlerin Desen yazımıyla girilmesi geçicidir; tasarımcı dostu arayüz sonra gelecek.
 - Backend yoktur, contract boştur. Tasarım cihazda saklanır (`state.persistence`).
