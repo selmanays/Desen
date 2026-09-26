@@ -29,15 +29,20 @@ Her soru atomiktir, yani tek ve net bir şey sorar. Aynı adımın soruları par
      - number ve length değerleri için package'ta tanımlı ölçek adımları;
      - action'lar için mevcut state'ler ve thing'ler;
      - text için "text model ile üret" seçeneği ya da package'taki mevcut metinler.
-3. **`data.schema` seçenekleri de tanımlar.** Her property'nin kaydı, değerlerinin nasıl listeleneceğini de söyler. Ontology'ye eklenen her yeni capability, agent'a da kendiliğinden yeni bir seçenek olarak açılır.
-4. **Geçerlilik kurgu gereğidir.** Seçeneklerin hepsi geçerli değerlerden oluşur ve her komuttan sonra checker çalışır. Agent geçersiz bir package üretemez, olmayan bir property uyduramaz.
-5. **Agent'a verilen bağlam:** kullanıcının isteği, o anki belge ve adımın bağlamı. Belge, `data.schema` ile birlikte agent'ın anlayacağı yapıda verilir.
-6. **Model bağımsızlığı.** Agent'ın arayüzü "typed soru, typed cevap" biçimindedir ve Jev'e özel değildir. Jev ilk sağlayıcıdır, text model ayrı bir sağlayıcıdır. Sağlayıcılar değişse de editor ve engine değişmez.
-7. **Aynı seçenek modeli tasarımcı arayüzünü de besler.** MVP'deki text input'ların yerini ileride tam da bu seçenekleri gösteren seçiciler alacak. Tasarımcı dostu arayüz ile agent aynı modeli kullanır.
+3. **İfadeler de seçimle kurulur.** Bir değer sabit değilse agent onu da kademe kademe seçer:
+   - önce ifadenin türü: sabit, design variable, state ya da parameter, capability'nin runtime değeri, koşul (`? :`), `match`, action;
+   - sonra parçaları: koşulun kendisi, iki dalın değerleri, `match`'in konusu ve kolları.
+
+   Her parçanın seçenekleri yine engine'den gelir. Böylece agent `self.interaction.pointer.hovered ? #F5F5F5 : #FFFFFF` gibi bir değeri tek harf yazmadan kurar.
+4. **`data.schema` seçenekleri de tanımlar.** Her property'nin kaydı, değerlerinin nasıl listeleneceğini de söyler. Ontology'ye eklenen her yeni capability, agent'a da kendiliğinden yeni bir seçenek olarak açılır.
+5. **Geçerlilik kurgu gereğidir.** Seçeneklerin hepsi geçerli değerlerden oluşur ve her komuttan sonra checker çalışır. Agent geçersiz bir package üretemez, olmayan bir property uyduramaz.
+6. **Agent'a verilen bağlam:** kullanıcının isteği, o anki belge ve adımın bağlamı. Belge, `data.schema` ile birlikte agent'ın anlayacağı yapıda verilir.
+7. **Model bağımsızlığı.** Agent'ın arayüzü "typed soru, typed cevap" biçimindedir ve Jev'e özel değildir. Jev ilk sağlayıcıdır, text model ayrı bir sağlayıcıdır. Sağlayıcılar değişse de editor ve engine değişmez.
+8. **Aynı seçenek modeli tasarımcı arayüzünü de besler.** MVP'deki text input'ların yerini ileride tam da bu seçenekleri gösteren seçiciler alacak. Tasarımcı dostu arayüz ile agent aynı modeli kullanır.
 
 ## Açık noktalar
 
-- **Büyük isteklerin planlanması.** "Login sayfası" gibi bir isteğin adımlara bölünmesi Jev'in ardışık seçimleriyle mi yapılacak, yoksa önce bir text model mi plan çıkaracak?
+- **Büyük isteklerin planlanması.** "Login sayfası" gibi bir isteğin adımlara bölünmesi Jev'in ardışık seçimleriyle mi yapılacak, yoksa önce bir text model mi plan çıkaracak? Sample'lardaki anlatım şimdilik ilkini varsayar: her adımda bir sonraki işlemi Jev seçer.
 - **Ölçeği olmayan sayılar.** Package'ta ölçek tanımlı değilse bir number değeri nasıl seçilecek: varsayılan bir ölçekle mi, Score ile mi?
 - **Seçenek sayısı.** Jev'in tek bir soruda kaç seçeneği iyi değerlendirdiği ölçülmeli. Ontology ağacının kademe kademe seçilmesi bu yüzden önemli.
 - **Zamanlama.** Agent MVP'de yok. Ama `data.schema`'nın seçenek modeli ve editor komutları şimdiden bu hedefe göre tasarlanır.
