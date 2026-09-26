@@ -1,6 +1,6 @@
 # MVP: Playground
 
-Son güncelleme: 2026-09-26
+Son güncelleme: 2026-09-27
 
 İlk MVP, tamamen Desen diliyle yazılmış bir playground'dur: bir infinite canvas, iki tool, bir properties panel'i ve bir pages panel'i. Amaç gerçek bir ürün tasarlamak değil, mimarinin uçtan uca çalıştığını görmek:
 - thing'lerin sadece property'lerle her şeye dönüşebildiğini,
@@ -99,24 +99,6 @@ UX'e odaklanılmaz; önce çalıştığı görülür, UX sonra iyileştirilir.
 - Bir satıra tıklamak o thing'i seçer. Canvas'ta görünmeyen thing'ler de (boyutu olmayan, gizlenmiş, canvas'ın dışında kalan ya da başka bir thing'in altında kalan) buradan seçilebilir. Böylece hiçbir thing ulaşılamaz hale gelmez; property'leri silinip yok edilebilir.
 - Satırda thing'in `identity.name`'i görünür; atanmamışsa "thing-1", "thing-2" gibi sırası görünür.
 
-## Desen diliyle yapısı
-
-```
-playground.desen/
-  package.dsn
-  types.dsn                     Document, Node
-  screens/playground.dsn        canvas, toolbar, left panel, right panel
-  templates/node-view.dsn       draws one thing of the design from data (spread + recursion)
-  templates/tool-button.dsn     Add and Select in the toolbar
-  templates/page-item.dsn       one row of the Pages list
-  templates/property-row.dsn    one row of the right panel: path + text input
-```
-
-- Kullanıcının tasarımı `$document` state'inde bir data ağacı olarak durur: page'ler ve onların thing'leri. Property'lerin anahtarları tam ontology path'leridir, yani package biçimiyle aynıdır.
-- Canvas bu ağacı `node-view` template'iyle çizer ([canvas sample](samples/canvas.md)'daki gibi).
-- Sağ panel `data.schema`'yı `structure.each` ile gezip her property için bir `property-row` üretir.
-- Contract ve `bindings.json` yoktur.
-
 ## Neyi kanıtlar
 
 - Dil, checker, headless runtime, layout, text input, CPU renderer ve bir shell'in birlikte çalıştığını.
@@ -144,3 +126,16 @@ playground.desen/
 - Cihazda saklama 1 MB'ı aşarsa kayıt sessizce başarısız olmamalı.
 - Sağ panelde yüzlerce satır var. Seçim her değiştiğinde bunların hepsinin yeniden kurulması performans açısından ölçülmeli.
 - Sıfır dependency ile text input (caret, selection, IME) yazmak MVP'nin en büyük mühendislik parçası.
+
+## Desen diliyle yazılmış hali
+
+Playground, [playground.desen/](../playground.desen/) klasöründe language 1 ile yazılmış gerçek bir package'tır ve engine'in ilk kabul testidir. Contract, `bindings.json`, variables ve asset yoktur; değerler literal'dir.
+
+- [package.dsn](../playground.desen/package.dsn): manifest; app'in `entry`'si `playground` screen'idir.
+- [types.dsn](../playground.desen/types.dsn): tasarımın data ağacı `Document` ve `Node`, yeni doğmuş thing'in doğum noktası `Birth`.
+- [screens/playground.dsn](../playground.desen/screens/playground.dsn): editor'ün state'i, yaşam kuralı ve açılış temizliği; Pages ve Layers panelleri, canvas, overlay, toolbar ve Properties panel'i.
+- [templates/node-view.dsn](../playground.desen/templates/node-view.dsn): tasarımın bir thing'ini data'dan, düzenleme modunda ve canvas yalıtımıyla çizer (`structure.spread` ve recursion).
+- [templates/tool-button.dsn](../playground.desen/templates/tool-button.dsn): toolbar'daki Add ve Select.
+- [templates/page-item.dsn](../playground.desen/templates/page-item.dsn): Pages listesinin bir satırı ve "+ Page".
+- [templates/layer-row.dsn](../playground.desen/templates/layer-row.dsn): Layers ağacının bir satırı.
+- [templates/property-row.dsn](../playground.desen/templates/property-row.dsn): Properties panel'inin bir satırı: path, tek satırlık input ve hata metni.

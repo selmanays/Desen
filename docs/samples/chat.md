@@ -253,17 +253,57 @@ variables gradient: desen::Gradient
   mode scheme: light | dark
   // a shimmer moves offset from -1 to 1
   skeleton
-    light: { kind: linear, angle: 90deg, offset: -1, stops: [{ at: 0, color: #F0F0F0 }, { at: 0.5, color: #E3E3E3 }, { at: 1, color: #F0F0F0 }] }
-    dark: { kind: linear, angle: 90deg, offset: -1, stops: [{ at: 0, color: #2A2A2A }, { at: 0.5, color: #363636 }, { at: 1, color: #2A2A2A }] }
+    light: {
+      kind: linear,
+      angle: 90deg,
+      offset: -1,
+      stops: [{ at: 0, color: #F0F0F0 }, { at: 0.5, color: #E3E3E3 }, { at: 1, color: #F0F0F0 }],
+    }
+    dark: {
+      kind: linear,
+      angle: 90deg,
+      offset: -1,
+      stops: [{ at: 0, color: #2A2A2A }, { at: 0.5, color: #363636 }, { at: 1, color: #2A2A2A }],
+    }
   skeleton-end
-    light: { kind: linear, angle: 90deg, offset: 1, stops: [{ at: 0, color: #F0F0F0 }, { at: 0.5, color: #E3E3E3 }, { at: 1, color: #F0F0F0 }] }
-    dark: { kind: linear, angle: 90deg, offset: 1, stops: [{ at: 0, color: #2A2A2A }, { at: 0.5, color: #363636 }, { at: 1, color: #2A2A2A }] }
+    light: {
+      kind: linear,
+      angle: 90deg,
+      offset: 1,
+      stops: [{ at: 0, color: #F0F0F0 }, { at: 0.5, color: #E3E3E3 }, { at: 1, color: #F0F0F0 }],
+    }
+    dark: {
+      kind: linear,
+      angle: 90deg,
+      offset: 1,
+      stops: [{ at: 0, color: #2A2A2A }, { at: 0.5, color: #363636 }, { at: 1, color: #2A2A2A }],
+    }
   shimmer
-    light: { kind: linear, angle: 90deg, offset: -1, stops: [{ at: 0, color: #6B6B6B }, { at: 0.5, color: #D9D9D9 }, { at: 1, color: #6B6B6B }] }
-    dark: { kind: linear, angle: 90deg, offset: -1, stops: [{ at: 0, color: #A3A3A3 }, { at: 0.5, color: #4A4A4A }, { at: 1, color: #A3A3A3 }] }
+    light: {
+      kind: linear,
+      angle: 90deg,
+      offset: -1,
+      stops: [{ at: 0, color: #6B6B6B }, { at: 0.5, color: #D9D9D9 }, { at: 1, color: #6B6B6B }],
+    }
+    dark: {
+      kind: linear,
+      angle: 90deg,
+      offset: -1,
+      stops: [{ at: 0, color: #A3A3A3 }, { at: 0.5, color: #4A4A4A }, { at: 1, color: #A3A3A3 }],
+    }
   shimmer-end
-    light: { kind: linear, angle: 90deg, offset: 1, stops: [{ at: 0, color: #6B6B6B }, { at: 0.5, color: #D9D9D9 }, { at: 1, color: #6B6B6B }] }
-    dark: { kind: linear, angle: 90deg, offset: 1, stops: [{ at: 0, color: #A3A3A3 }, { at: 0.5, color: #4A4A4A }, { at: 1, color: #A3A3A3 }] }
+    light: {
+      kind: linear,
+      angle: 90deg,
+      offset: 1,
+      stops: [{ at: 0, color: #6B6B6B }, { at: 0.5, color: #D9D9D9 }, { at: 1, color: #6B6B6B }],
+    }
+    dark: {
+      kind: linear,
+      angle: 90deg,
+      offset: 1,
+      stops: [{ at: 0, color: #A3A3A3 }, { at: 0.5, color: #4A4A4A }, { at: 1, color: #A3A3A3 }],
+    }
 ```
 
 Shimmer bir thing'in gradient'ini `motion.animation.to` ile `-end` token'ına götürür. İki token'ın `kind`'ı ve stop sayısı aynı olduğu için gradient alan alan ara değerlenir; hareket eden sadece `offset`'tir.
@@ -282,8 +322,20 @@ thing chat-app
     set $draft = { text: "", attachments: [] },
     focus @text-input,
   ]
-  state.local: { $sessionId: text?, $draft: Draft = { text: "", attachments: [] }, $model: text?, $effort: low | medium | high = medium, $generation: handle<stream<Chunk>>?, $replyId: text?, $sidebarOpen = true, $menu: SessionMenu?, $openPath: list<text> = [], $renamingId: text?, $renameText = "" }
-  state.derived: { $generating = $generation.status in [pending, streaming], $uploaded = compact(map($draft.attachments, $f -> $f.upload.result)), $canSend = (trim($draft.text) != "" or count($draft.attachments) > 0) and all($draft.attachments, $f -> $f.upload.status == success) }
+  state.local: {
+    $sessionId: text?,
+    $draft: Draft = { text: "", attachments: [] },
+    $model: text?,
+    $effort: low | medium | high = medium,
+    $generation: handle<stream<Chunk>>?,
+    $replyId: text?,
+    $sidebarOpen = true,
+    $menu: SessionMenu?,
+    $openPath: list<text> = [],
+    $renamingId: text?,
+    $renameText = "",
+  }
+  state.derived: { $generating = $generation.status in [pending, streaming], $uploaded = compact(map($draft.attachments, $x1 -> $x1.upload.result)), $canSend = (trim($draft.text) != "" or count($draft.attachments) > 0) and all($draft.attachments, $x1 -> $x1.upload.status == success) }
   state.persistence: { $model key "model", $effort key "effort", $sidebarOpen key "sidebar-open" }
   state.mode: { scheme: self.responsive.preference.color-scheme }
   // the first model is the default until the user picks one
@@ -292,15 +344,33 @@ thing chat-app
   // every file starts uploading as soon as it is added
   events.on.add-file: [
     let $upload = invoke uploadFile(file: event.file),
-    add { localId: uid(), name: event.file.name, type: event.file.type, previewUrl: event.file.image, upload: $upload } to $draft.attachments,
+    add {
+      localId: uid(),
+      name: event.file.name,
+      type: event.file.type,
+      previewUrl: event.file.image,
+      upload: $upload,
+    } to $draft.attachments,
   ]
   // optimistic: both messages appear before the backend answers
   events.on.submit: if $canSend and not $generating then [
     let $reply = uid(),
-    add { id: uid(), role: user, text: $draft.text, attachments: $uploaded, status: done } to $messages.value,
-    add { id: $reply, role: assistant, text: "", attachments: [], status: pending } to $messages.value,
+    add {
+      id: uid(),
+      role: user,
+      text: $draft.text,
+      attachments: $uploaded,
+      status: done,
+    } to $messages.value,
+    add {
+      id: $reply,
+      role: assistant,
+      text: "",
+      attachments: [],
+      status: pending,
+    } to $messages.value,
     set $replyId = $reply,
-    set $generation = invoke sendMessage(sessionId: $sessionId, text: $draft.text, attachmentIds: map($uploaded, $a -> $a.id), model: $model, effort: $effort),
+    set $generation = invoke sendMessage(sessionId: $sessionId, text: $draft.text, attachmentIds: map($uploaded, $x1 -> $x1.id), model: $model, effort: $effort),
     set $draft = { text: "", attachments: [] },
     scroll @thread to end,
   ]
@@ -368,12 +438,19 @@ thing chat-app
         motion.animation.to: { appearance.fill.gradient: var(gradient.skeleton-end) }
         motion.animation.duration: 1200ms
         motion.animation.repeat: infinite
-        structure.each: [1, 2, 3, 4, 5, 6]
+        structure.each: [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+        ]
 
       thing group // "Today", "Yesterday", …
         layout.flow: vertical
         layout.distribution.gap: 2
-        structure.each: group-by($sessions.value, $x -> relative-day($x.updatedAt, now(1min))) as $group key $group.key
+        structure.each: group-by($sessions.value, $x1 -> relative-day($x1.updatedAt, now(1min))) as $group key $group.key
 
         thing group-title
           layout.distribution.padding.horizontal: 10
@@ -420,7 +497,7 @@ thing chat-app
         structure.instance: button
 
       thing title
-        content.text.value: find($sessions.value, $x -> $x.id == $sessionId).title ?? "New chat"
+        content.text.value: find($sessions.value, $x1 -> $x1.id == $sessionId).title ?? "New chat"
         content.text.weight: 600
         content.text.size: 14
         content.text.wrapping: off
@@ -472,7 +549,14 @@ thing chat-app
           motion.animation.to: { appearance.fill.gradient: var(gradient.skeleton-end) }
           motion.animation.duration: 1200ms
           motion.animation.repeat: infinite
-          structure.each: [1, 2, 3, 4, 5, 6]
+          structure.each: [
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+          ]
 
       thing messages-error
         existence.mounted: $messages.status == error
@@ -721,7 +805,15 @@ thing message
   events.custom: [regenerate, edit]
   structure.template: true
   structure.parameters: { $message: Message }
-  structure.example: { message: { id: "m2", role: assistant, text: "Save this as **main.rs** and run `rustc main.rs`.", attachments: [], status: done } }
+  structure.example: {
+    message: {
+      id: "m2",
+      role: assistant,
+      text: "Save this as **main.rs** and run `rustc main.rs`.",
+      attachments: [],
+      status: done,
+    },
+  }
 
   thing attachments
     existence.mounted: count($message.attachments) > 0
@@ -841,7 +933,9 @@ thing block
   state.local: { $copied = false }
   structure.template: true
   structure.parameters: { $block: desen::Block }
-  structure.example: { block: { type: code, text: "fn main() \{\}", runs: [], language: "rust" } }
+  structure.example: {
+    block: { type: code, text: "fn main() \{\}", runs: [], language: "rust" },
+  }
 
   thing paragraph
     existence.mounted: $block.type == paragraph
@@ -999,11 +1093,11 @@ thing slider
   layout.distribution.gap: 4
   interaction.keyboard.key("ArrowLeft"): [
     prevent,
-    set $value = $steps[max($index - 1, 0)] ?? $value,
+    set $value = $steps[max($step - 1, 0)] ?? $value,
   ]
   interaction.keyboard.key("ArrowRight"): [
     prevent,
-    set $value = $steps[min($index + 1, $last)] ?? $value,
+    set $value = $steps[min($step + 1, $last)] ?? $value,
   ]
   interaction.keyboard.key("End"): [
     prevent,
@@ -1014,10 +1108,10 @@ thing slider
     set $value = first($steps) ?? $value,
   ]
   interaction.focus.focusable: true
-  state.derived: { $index = index-of($steps, $value) ?? 0, $last = count($steps) - 1, $ratio = $index / $last }
+  state.derived: { $step = index-of($steps, $value) ?? 0, $last = count($steps) - 1, $ratio = $step / $last }
   accessibility.role: slider
   accessibility.label: $label
-  accessibility.value.now: $index
+  accessibility.value.now: $step
   accessibility.value.min: 0
   accessibility.value.max: $last
   accessibility.value.text: "{$value}"
@@ -1078,7 +1172,47 @@ sample sessions
 
 ````
 sample messages
-  value: match $arguments.sessionId { "s3": [{ id: "m1", role: user, text: "Can you show me a Rust hello world?", attachments: [], status: done }, { id: "m2", role: assistant, text: "Save this as **main.rs**:\n\n```rust\nfn main() \{\n    println!(\"Hello, world!\");\n\}\n```\n\nThen run `rustc main.rs`.", attachments: [], status: done }, { id: "m3", role: user, text: "What does this diagram show?", attachments: [{ id: "a1", name: "diagram.png", size: 48213, type: "image/png", previewUrl: "https://files.example.com/a1.png" }], status: done }, { id: "m4", role: assistant, text: "It shows a request", attachments: [], status: stopped }], _: [] }
+  value: match $arguments.sessionId {
+    "s3": [
+      {
+        id: "m1",
+        role: user,
+        text: "Can you show me a Rust hello world?",
+        attachments: [],
+        status: done,
+      },
+      {
+        id: "m2",
+        role: assistant,
+        text: "Save this as **main.rs**:\n\n```rust\nfn main() \{\n    println!(\"Hello, world!\");\n\}\n```\n\nThen run `rustc main.rs`.",
+        attachments: [],
+        status: done,
+      },
+      {
+        id: "m3",
+        role: user,
+        text: "What does this diagram show?",
+        attachments: [
+          {
+            id: "a1",
+            name: "diagram.png",
+            size: 48213,
+            type: "image/png",
+            previewUrl: "https://files.example.com/a1.png",
+          },
+        ],
+        status: done,
+      },
+      {
+        id: "m4",
+        role: assistant,
+        text: "It shows a request",
+        attachments: [],
+        status: stopped,
+      },
+    ],
+    _: [],
+  }
   delay: 300ms
 ````
 
@@ -1204,20 +1338,37 @@ Seçenekleri engine üretir: `data.schema` + o anki belge. Jev her Choice için 
 
 **Tablonun okunuşu** (altı sample'da ortak):
 
-- Bir satır bir ya da birkaç atomik sorudur: `→` sırayla, `∥` aynı istekte paralel sorulur; `×n` soru sayısıdır. Choice seçimi, olasılıkları ve confidence'ı döner; tabloda sadece seçim yazılır.
-- Tek seçenekli soru Jev'e gitmez; engine seçeneği doğrudan uygular.
-- **İşlem:** [08](../language/08-document-editor.md) §8.3'ün komutları (`open`, `select`, `add`, `set`, `remove`, `create`, `rename` …) ve agent protokolünün `done`'ı. Yeni bir template ya da screen `create` ile kendi dosyası ve page'iyle doğar; bir page `open` ile açılır.
-- **Yerleştirme:** `area(page)` (page root'unun son child'ı), `inside(x)`, `before(x)`, `after(x)`. `add` yeni thing'i `thing-<n>` adıyla doğurur ve seçili yapar; anlamlı adı `rename` verir. `set` seçili thing'e uygulanır. Aynı adı taşıyan thing'ler seçeneklerde parent'larıyla ayrılır: `world/node-view`.
-- **Property:** alan → grup → leaf; grubu olmayan alanda alan → leaf. Komutun path'i bir satırda durabilen bir entry'dir: leaf, shorthand'li group, alias, mode group, handler ya da declaration ([schema/00](../language/schema/00-model.md) §15.7). language.md'deki `geometry.size.min.height` gibi, `min` ve `max`'ın alanları da path olarak seçilir. Type'ı record olan bir leaf'in değeri tek bir record olarak kurulur. Instance'ta alan listesinde `arguments` da vardır; seçilince template'in parameter'ları sunulur.
-- **Değer:** önce türü, sonra parçaları seçilir. [08](../language/08-document-editor.md) §8.6'nın türleri: `constant`, `design variable`, `state or parameter`, `runtime value`, `thing reference`, `operator`, `function`, `condition`, `match`, `text template`, `new list`, `new record`, action slot'larında `action`.
-- **Değişken uzunluk:** declaration entry'leri, list item'ları, record alanları ve operand'lar tek tek eklenir; her öğeden önce `add …` / `finish` Choice'u sorulur. `match`'in konusu bir union ise engine her üye için bir kol açar. Declaration record'u (`state.local`, `state.derived`, `structure.parameters`) `finish`'te tek bir `set` ile yazılır; önceki entry'ler sonrakilerin ifadelerinde seçenek olur.
-- **Metin:** text bir değerin seçenekleri `generate with text model` ve belgedeki mevcut metinlerdir. Metin belgede varsa (bir ad ya da label) Choice ile seçilir, text model çağrılmaz.
-- **Komut sütunu:** değerler okunsun diye [language.md](../language.md) yazımıyla gösterilir. Agent bunları yazmaz; engine seçimlerden kurar. Renkler `var(…)` ile design variable, sayılar Bağlam'daki adımlardan seçilen literal'lerdir. Her komuttan sonra checker çalışır.
+- **Sorular.** Bir satır bir ya da birkaç atomik sorudur: `→` sırayla, `∥` aynı istekte paralel sorulur; `×n` soru sayısıdır. Üç soru türü vardır ([agent.md](../agent.md)):
+  - **Choice:** engine'in sunduğu sonlu kümeden bir seçenek. Seçimi, olasılıkları ve confidence'ı döner; tabloda sadece seçim yazılır.
+  - **Noul:** tek bir önermenin doğru olma olasılığı, 0..1; tabloda `≈ 1` gibi yazılır.
+  - **Score:** bir rubric'e göre puan.
+
+  "Package hazır mı?" gibi evet/hayır soruları Noul'dur. Bitti kontrolünde Noul önermeleri ve Score rubric'i aynı istekte paralel sorulur (`Noul ×n ∥ Score`); checker temizse ve hepsi eşiğin üstündeyse agent `done` seçer. Tek seçenekli bir soru Jev'e gitmez; engine o seçeneği doğrudan uygular. Text model çağrısı bir Jev sorusu değildir, ayrı bir sağlayıcıdır; tabloda "(text model)" diye yazılır.
+- **İşlem.** Her komuttan önce "Hangi işlem?" Choice'u sorulur. Seçenekleri [08](../language/08-document-editor.md) §8.3'ün komutları (`open`, `select`, `add`, `set`, `remove`, `duplicate`, `move`, `delete`, `create`, `add-asset`, `rename`, `fix`, `undo`, `redo`) ve agent protokolünün `done` seçimidir; `done` bir editor komutu değildir. Sadece o an en az bir global geçerli seçeneği olan komutlar sunulur; tabloda `…` geri kalanları gösterir. Tablolar bu soruyu çoğu satırda yazmaz; nerede kısaltıldığını "Bu tabloya özel" söyler.
+- **Seçim ve page'ler.** `set` ve `remove` düzenlenen node S'ye uygulanır: seçili canvas node'unu tanımlayan belge thing'i ([08](../language/08-document-editor.md) §8.2 madde 4). Template içi bir node'u düzenlemek template dosyasını değiştirir. Seçim yokken hiçbir `set` ya da `remove` sunulmaz. `select`'in seçenekleri açık page'in canvas node'ları, declaration node'ları ve `none`'dır. `open(page)` bir screen ya da template page'ini açar ve seçimi kaldırır. `create(screen, …)` ve `create(template, …)` dosyayı iskeletiyle yazar (template'te `structure.template: true`) ve yeni page'i `open` gibi açar; root'a satır yazmadan önce `select` gelir.
+- **Yerleştirme.** `add` ve `move`'un placement seçenekleri: `area(page)` (açık page root'unun son child'ı), düzenlenen dosyadaki her thing x için `inside(x)` (x'in son child'ı), root olmayan her thing için `before(x)` ve `after(x)`. `add` satırsız bir thing doğurur ve onu seçer. Tablolar thing'leri kısa adıyla, ad tek değilse parent'larıyla yazar (`world/node-view`); komutlar hedeflerini identity'leriyle adlandırır ([08](../language/08-document-editor.md) §6.1).
+- **Property.** `set`'in hedefi ontology ağacında kademe kademe seçilir: alan → grup(lar) → entry; grubu olmayan alanda alan → entry ([schema/00](../language/schema/00-model.md) §15.7). Sunulan entry'ler bir satırda durabilenlerdir: leaf, shorthand'li ya da composite group, alias, mode group, handler, declaration ve `structure.each`. Shorthand'i olmayan bir group'a record yazılmaz (D2101); leaf'leri ayrı ayrı `set` edilir. Thing'de zaten olan bir key ve satırı hata doğuracak bir entry sunulmaz. Keyed bir path her zaman sunulur ve key kısmı ayrıca seçilir: `set(interaction.keyboard.key("Enter"), …)` ([schema/00](../language/schema/00-model.md) §15.6). Instance'ta alan listesinde `arguments` da vardır; seçilince template'in henüz verilmemiş parameter'ları sunulur. Bir declaration entry'si de hedeftir: `S@state.local:$x`, kısa yazımıyla `set(state.local:$x, { $x = 0 })`; `state.derived`, `state.persistence`, `state.history`, `structure.parameters`, `data.binding` ve `events.custom` (`S@events.custom:press`) aynı biçimdedir.
+- **Instance.** `set(structure.instance, T)` required parameter'ları olan bir T için de sunulur. Komut S'de argument'ı olmayan her required parameter'ın argument'ını da yazar: değeri T'nin `structure.example`'ındaki alanı, alan yoksa type'ının zero value'sudur ([05](../language/05-expressions-types-functions.md) §2.3). Geçerlilik bu argument'larla birlikte komutun bütün sonucuna göre değerlendirilir. Agent argument'ları sonra `set(label, …)` gibi komutlarla değiştirir.
+- **Değer.** Önce tür, sonra parçaları seçilir ([agent.md](../agent.md) madde 3, [08](../language/08-document-editor.md) §8.6). Türler, sunuluş sırasıyla: `constant` (facet'in sabitleri: symbol üyeleri, boolean'lar, adımlar, asset'ler, mevcut metinler), `design variable` (type'ı uyan token, `var(c.e)`), `state or parameter`, `runtime value` (capability okumaları), `thing reference`, `operator`, `function`, `condition` (`? :`), `match` (konulu ya da konusuz), `text template` (`"{$count} items"`), `new list`, `new record`, sadece action slot'larında `action`, ve `none`. Engine bir türü sadece onu hatasız tamamlayabiliyorsa sunar. Parçalar aynı kurallarla, kendi beklenen type'larıyla sorulur: operatörün iki tarafı, function'ın argument'ları, koşul ve iki dalı, `match`'in konusu ve kolları, list ve record'un elemanları.
+  - **Kapsam.** Bir hole'un seçenekleri site'ında görünen adlardır: thing'in ve ancestor'larının `structure.each` alias'ları ve declaration'ları (`existence.mounted` de alias'ları ve ancestor'ların declaration'larını görür, thing'in kendi state'lerini görmez), içinde bulunulan `let`'ler, alias'lar ve lambda parametreleri, handler'larda `event`'in alanları ([05](../language/05-expressions-types-functions.md) §6.1).
+  - **`none`** "atanmamış" demektir. Beklenen type optional olduğunda ya da leaf atanmamış kalabildiğinde sunulur: koşulun dalları, `match` kolları, optional alanlar ve argument'lar, örneğin `self.responsive.pointer == coarse ? 44 : none`. Bir satırın bütün değeri olarak sunulmaz; satırı temizlemek `remove`'dur.
+  - **Sabit konumlar.** Parameter default'ları, `structure.example` ve variables değerleri sadece sabit kuran türleri alır: literal'ler, token'lar, list ve record kurma, argument'ları sabit olan saf function çağrıları (`time("2026-01-01T00:00:00Z")`).
+  - **Type'lar.** Entry type'ları ve `create`'in type'ı type kurucusundan seçilir: built-in'ler, package ve dependency type'ları, symbol union'ları, record, `list`, `map`, optional. Handle ve source type'ları tek seçenektir: "M contract action'ının result'unun handle'ı", "S system request'inin result'unun handle'ı", timer için `handle<none>`, "M data üyesinin source'u" ([08](../language/08-document-editor.md) §8.5).
+  - **Lambda parametreleri** seçenek değildir: editor onları `$x<n>` ve `($x<n>, $i<n>)` diye, `$item`, `$index` ve görünen adlarla çakışmadan adlandırır ([08](../language/08-document-editor.md) §8.6 madde 10).
+  - **Sayılar ve renkler.** Type'ı uyan her token bir seçenektir; bir number ya da length collection'ının entry'leri o ölçeğin adımlarıdır. Engine'in ayrılmış ölçek kataloğu yoktur. Package'ta token yokken sunulacak değerler açık sorudur; her sample kullandığı değerleri Bağlam'da verir.
+- **Değişken uzunluk.** List item'ları, record alanları, declaration entry'leri, `match` kolları ve action listesi item'ları tek tek kurulur; her öğeden önce `add …` / `finish` Choice'u sorulur (`add item`, `add field`, `add entry`, `add arm`). Tablolar aynı döngüyü bir `and`/`or` zincirinin operand'ları ve bir tuple `match`'in konuları için de gösterir. `finish` sadece değer hatasız tamamlanabiliyorsa sunulur: required alanlar dolu, guard `match`'in son kolu `_`, konulu `match`'in kolları konunun type'ını kapsıyor. Bir kolun deseni bir ya da birkaç üyedir (`nw | w | sw`). Symbol'lerden oluşan bir list literal'inin alias'ı üyelerin union'ıdır: `structure.each: [sm, md, lg]` için üç kollu bir `match $item` `_` istemez. Bir declaration bütün olarak (`set(state.local, { … })`, entry'ler döngüyle) ya da entry entry (`set(state.local:$x, …)`) yazılır; yazılan entry'ler sonraki komutların seçeneklerinde görünür.
+- **Adlar ve text model.** Yeni bir thing, state, parameter, custom event, `let`, alias, collection entry'si ya da symbol adını engine'den hemen alır, model çağrısı olmadan: `thing-<n>`, `$state<n>`, `$param<n>`, `event-<n>`, `entry-<n>` ([08](../language/08-document-editor.md) §8.7). n, adın kapsamında (thing'ler ve `$` adları için dosyada) boş olan en küçük sayıdır; önceki `thing-1` yeniden adlandırıldıysa sonraki `add` yine `thing-1` doğurur. Agent anlamlı bir ad isterse text model'i çağırmaya karar verebilir ([agent.md](../agent.md) madde 5): bir ad sorusunun seçenekleri engine'in adı ve `generate with text model`'dir, başka değil. Bir thing'in anlamlı adını `rename(thing-1, …)` verir; bir değerin içindeki yeni adlar değer kurulurken seçilir. Text model'in asıl işi görünen metinlerdir: text bir değerin seçenekleri `generate with text model`, package'ta zaten geçen text'ler ve text token'larıdır. Metin belgede varsa Choice ile seçilir ve text model çağrılmaz. `text template`'in sabit parçaları text'tir; `{…}` yuvaları ifade olarak kurulur.
+- **Komut sütunu.** Değerler okunsun diye [language.md](../language.md) yazımıyla, tek satır olarak gösterilir; agent metin yazmaz, engine değeri seçimlerden kurar. Kısa yazım S'ye göredir: `set(p, v)`, `set(S@p, v)`'dir. Dosyalarda aynı değer biçimine göre kırılır: en çok 4 elemanlı, kırılan elemanı olmayan ve derinliği en çok 2 olan list, record, declaration ve `match` tek satırdır; 2 ya da daha çok action'lı bir list her zaman kırılır ([08](../language/08-document-editor.md) §4.5).
+- **Geçerlilik.** Her komuttan sonra checker çalışır. Sunulan her seçenek global geçerlidir: uygulandığında belgeye yeni bir hata eklemez; uyarılar engellemez ([08](../language/08-document-editor.md) §8.4). Birden çok node yazan bir komut (iskeletler, `set(structure.instance, T)`'nin argument'ları, bir rename'in referansları) bütün sonucuyla değerlendirilir. Agent hole'lu bir değer yazmaz; değeri bütün parçaları dolunca tek bir `set` ile yazar. Bu yüzden geçersiz bir package üretemez ve olmayan bir property uyduramaz.
 
 Bu tabloya özel:
 - Bölümler: #1–38 `chat-app` (tam detay), #39–67 template'ler, #68–83 screen, #84–101 handler'lar, #102–103 bitiş.
-- Her komuttan önce `Hangi işlem?` Choice'u sorulur; #8'den sonra tabloda yazılmadı, seçim `set`'tir ya da hücrede yazılıdır (`create`, `open`, `select`, `add`, `rename`, `duplicate`, `move`).
-- **add + ad:** `add(…)` satırsız bir `thing-1` doğurur, `rename(thing-1, …)` ona anlamlı adı verir. Ad belgede varsa Choice ile seçilir (#46), yoksa text model üretir (#5). Gruplu satırlarda `add` ve `rename` komutları her zaman yazılmadı; yerleştirme Seçilen sütunundadır. Bir template'in satırlarından önce `open(<template>)` ve `select(<template>)` gelir.
+- "Hangi işlem?" Choice'u #8'den sonra, #84 dışında, tabloda yazılmadı; seçim `set`'tir ya da hücrede yazılıdır (`create`, `open`, `select`, `add`, `rename`, `duplicate`, `move`, `remove`).
+- **Adlar:** Bir ad sorusunun seçenekleri engine'in adı (`screen-1`, `template-1`, `thing-1`, `$state1`, `$derived1`, `$source1`, `$param1`, `$let1`, `event-1`; `structure.each` için `as`'sız yazım ya da `$item<n>`, action `each` için `$item<n>`) ve `generate with text model`'dir. Bu sample her ada anlamlı bir ad verdiği için seçim hep `generate with text model`'dir. Tabloda bu Choice #4, #21, #39 ve #46'da yazılı; başka yerlerde sadece text model'in ürettiği ad yazıldı. Bir adın belgede başka bir şeyin adı olarak geçmesi onu seçenek yapmaz: `remove` thing'inin adı #41'deki custom event'ten değil text model'den gelir (#46).
+- **add + ad:** `add(…)` satırsız bir `thing-1` doğurur ve onu seçer; `rename(thing-1, …)` ona anlamlı adı verir. Önceki `thing-1` yeniden adlandırıldığı için her `add` yine `thing-1` doğurur. Gruplu satırlarda `add` ve `rename` komutları her zaman yazılmadı; yerleştirme Seçilen sütunundadır.
+- **Page'ler:** `create(screen, …)` ve `create(template, …)` yeni page'i açar (#5, #39); root'a satır yazmadan önce `select` gelir (#7). Açık olmayan bir template'in satırlarından önce `open(<template>)` ve `select(<template>)` gelir.
+- **Instance'lar:** `set(structure.instance, T)` T'nin argument'ı olmayan required parameter'larının argument'larını da yazar ([08](../language/08-document-editor.md) §8.3 madde 8). Değerleri template'in `structure.example`'ındandır: `button`'a `label: "Button"`, `dropdown`'a `options` ve `placeholder`, `menu`'ye `items`, `attachment-chip`'e `file`, `block`'a `block`, `message`'a `message`, `session-item`'a `session`, `slider`'a `steps` ve `label`. Required `bind` parameter'larının argument'ları, session-item'ın `renameText`'i ve slider'ın `value`'su, lvalue'dur; komutla birlikte değer kurmayla seçilirler (#72, #82). Komut sütunu bu argument'ları sadece #47, #72 ve #82'de yazar; sonraki `set(label, …)` gibi komutlar onları değiştirir. Değeri zaten istenen değer olan bir argument için komut yoktur: effort'un `steps` ve `label`'ı (#82).
+- **Alias'lar:** Bir `structure.each` alias'ını okuyan argument, alias tanımlanmadan seçenek olmaz; bu yüzden `structure.each` satırı o argument'lardan önce yazılır (#55, #58, #60, #72, #75, #77, #80). Lambda parametrelerini editor adlandırır; ad bir seçenek değildir ve text model çağrılmaz: `$x1 -> …` (#38, #72, #73, #96).
 - Gruplu satırlarda property ve değer soruları "zincir" diye kısaltıldı; her zincir #9–13 gibidir.
 - Button instance'ları [button](button.md) template'inin emit ettiği `press` event'ini `events.on.press` satırıyla işler (#86–89).
 
@@ -1226,10 +1377,10 @@ Bu tabloya özel:
 | 1 | Package hazır mı? (Noul) | `The package defines every type, contract action, design variable, asset and template this request needs.` | ≈ 1 | – |
 | 2 | Hangi işlem? (Choice) | 08'in komutları ve `done` | `create` | – |
 | 3 | Hangi kind? (Choice) | `screen`, `template`, `type`, `contract-type`, `data-member`, `action-member`, `collection` | `screen` | – |
-| 4 | Ad? (Choice) | `generate with text model`, existing texts | `generate with text model` | – |
-| 5 | Ad (text model) | – | `chat-app` | `create(screen, "chat-app", none)` |
-| 6 | Hangi işlem? → hangi page? (Choice ×2; page tek seçenek, Jev'e gitmez) | 08'in komutları ve `done`; `chat-app` | `open` → `chat-app` | `open(chat-app)` |
-| 7 | Hangi işlem? → hangi thing? (Choice ×2; thing tek seçenek, Jev'e gitmez) | 08'in komutları ve `done`; `chat-app` | `select` → `chat-app` | `select(chat-app)` |
+| 4 | Ad nereden? (Choice) | `screen-1` (engine), `generate with text model` | `generate with text model` | – |
+| 5 | Ad (text model) | – | `chat-app` | `create(screen, chat-app, none)` |
+| 6 | – (`create` yeni page'i açar; `open` gerekmez) | – | – | – |
+| 7 | Hangi işlem? → hangi node? (Choice ×2) | 08'in komutları ve `done`; `chat-app` (canvas), contract'ın ve `types.dsn`'in type'ları, contract üyeleri, collection'lar, sample'lar, manifest, `none` | `select` → `chat-app` | `select(chat-app)` |
 | 8 | Hangi işlem? (Choice) | 08'in komutları ve `done` | `set` | – |
 | 9 | Hangi alan? (Choice) | 23 domains | `geometry` | – |
 | 10 | Hangi grup? (Choice) | `position`, `size`, `transform`, `space` | `size` | – |
@@ -1241,16 +1392,16 @@ Bu tabloya özel:
 | 16 | Alan → grup → property → tür → değer (Choice ×5) | values: color variables `color.background`, `color.surface`, `color.sidebar`, … | `appearance` → `fill` → `color` → `design variable` → `color.background` | `set(appearance.fill.color, var(color.background))` |
 | 17 | Alan → property → axis → tür → capability (Choice ×7; thing `self` tek seçenek) | axes: `scheme`; kinds: see #12; capabilities: ontology tree | `state` → `mode` → `scheme` → `runtime value` → `responsive` → `preference` → `color-scheme` | `set(state.mode, { scheme: self.responsive.preference.color-scheme })` |
 | 18 | Alan → property (Choice ×2) | `data` entries: `binding`, `pagination` | `data` → `binding` | – |
-| 19 | Hangi contract data'ları? (Choice ×3, paralel; ad contract'tan; `messages()`'ın `sessionId`'si için henüz state yok) | `include`, `exclude` for `sessions()`, `messages()`, `models()` | `sessions()`, `models()` | `set(data.binding, { $sessions = sessions(), $models = models() })` |
+| 19 | Hangi contract data'ları? (Choice ×3, paralel; entry adları text model; `messages()`'ın `sessionId`'si için henüz state yok) | `include`, `exclude` for `sessions()`, `messages()`, `models()` | `sessions()`, `models()` | `set(data.binding, { $sessions = sessions(), $models = models() })` |
 | 20 | Alan → property (Choice ×2) | `state` entries: `local`, `derived`, `persistence`, `history`, `mode` | `state` → `local` | – |
-| 21 | Sonraki entry? → entry adı? (Choice ×2) | `add entry`, `finish`; `generate with text model`, existing texts (`sessionId`, `model`, `effort`, `title`, …) | `add entry` → `sessionId` | – |
+| 21 | Sonraki entry? → ad nereden? (Choice ×2) → ad (text model) | `add entry`, `finish`; `$state1` (engine), `generate with text model` | `add entry` → `generate with text model` → `sessionId` | – |
 | 22 | Type? → optional mı? (Choice ×2) | `text`, `number`, `boolean`, `list`, `record`, types from `types.dsn` and the contract; `optional`, `required` | `text` → `optional` | – |
 | 23 | Default? (Choice) | `no default` (optional type), see #12 | `no default` | – |
 | 24 | – (default'suz optional bir entry `none` ile başlar; `= none` yazılmaz, D0120) | – | – | – |
 | 25 | #21–24 ×10, sonra Sonraki entry? → `finish` (Choice; yeni adlar text model; `$copied` burada değil, #41) | same lists; `$effort`: `low`, `medium`, `high` | `draft`, `model`, `effort`, `generation`, `replyId`, `sidebarOpen`, `menu`, `openPath`, `renamingId`, `renameText` | `set(state.local, { $sessionId: text?, $draft: Draft = { text: "", attachments: [] }, $model: text?, $effort: low \| medium \| high = medium, $generation: handle<stream<Chunk>>?, $replyId: text?, $sidebarOpen = true, $menu: SessionMenu?, $openPath: list<text> = [], $renamingId: text?, $renameText = "" })` |
 | 26 | Alan → property → data → parameter → değer (Choice ×5) | contract data and its parameters; states | `data` → `binding` → `messages()` → `sessionId` → `$sessionId` | `set(data.binding, { $sessions = sessions(), $models = models(), $messages = messages(sessionId: $sessionId) })` |
 | 27 | Alan → property (Choice ×2) | `state` leaves | `state` → `persistence` | – |
-| 28 | Hangi state'ler kalıcı? (Choice ×11, paralel; key'ler `name` seçeneğinden, text model) | `include`, `exclude` for each state | `$model`, `$effort`, `$sidebarOpen` | `set(state.persistence, { $model key "model", $effort key "effort", $sidebarOpen key "sidebar-open" })` |
+| 28 | Hangi state'ler kalıcı? (Choice ×11, paralel; key metinleri text model) | `include`, `exclude` for each state | `$model`, `$effort`, `$sidebarOpen` | `set(state.persistence, { $model key "model", $effort key "effort", $sidebarOpen key "sidebar-open" })` |
 | 29 | Alan → property (Choice ×2) | `state` leaves | `state` → `derived` | – |
 | 30 | Sonraki entry? (Choice) → entry adı (text model) | `add entry`, `finish` | `add entry` → `generating` | – |
 | 31 | Değerin türü? (Choice) | see #12 | `operator` | – |
@@ -1260,65 +1411,65 @@ Bu tabloya özel:
 | 35 | Hangi alan? (Choice) | action handle fields: `id`, `status`, `progress`, `last`, `error` | `status` | – |
 | 36 | Sağ tarafın türü? (Choice) | see #12 | `constant` | – |
 | 37 | Hangi üyeler? (Choice ×5, paralel) | `include`, `exclude` for `pending`, `streaming`, `success`, `error`, `cancelled` | `pending`, `streaming` | – |
-| 38 | #30–37 zinciri ×2 (text model + Choice ×~25), sonra Sonraki entry? → `finish` | same lists; `function` from `logic.functions`; lambda kurucusu | `uploaded` → `compact` → `map` · `canSend` → `and` → `or` (`trim`, `!=`, `count`, `>`) → `all`; `finish` | `set(state.derived, { $generating = …, $uploaded = compact(map($draft.attachments, $f -> $f.upload.result)), $canSend = (trim($draft.text) != "" or count($draft.attachments) > 0) and all($draft.attachments, $f -> $f.upload.status == success) })` |
-| 39 | Template aç ×5: işlem, kind (Choice), ad (text model) | `create`; `template` | `attachment-chip`, `block`, `message`, `session-item`, `slider` | her biri için `create(template, "…", none)`; iskelet `structure.template: true` satırını da yazar |
+| 38 | #30–37 zinciri ×2 (text model + Choice ×~25), sonra Sonraki entry? → `finish` | same lists; `function` from `logic.functions`; lambda kurucusu (parametresini editor adlandırır) | `uploaded` → `compact` → `map` · `canSend` → `and` → `or` (`trim`, `!=`, `count`, `>`) → `all`; `finish` | `set(state.derived, { $generating = …, $uploaded = compact(map($draft.attachments, $x1 -> $x1.upload.result)), $canSend = (trim($draft.text) != "" or count($draft.attachments) > 0) and all($draft.attachments, $x1 -> $x1.upload.status == success) })` |
+| 39 | Template aç ×5: işlem, kind, ad nereden (Choice), ad (text model) | `create`; `template`; `template-1` (engine), `generate with text model` | `attachment-chip`, `block`, `message`, `session-item`, `slider` | her biri için `create(template, …, none)`; iskelet `structure.template: true` satırını da yazar ve page'i açar |
 | 40 | Parameter'lar ve örnekler: her template'te `open(…)`, `select(…)`, sonra her entry'de Sonraki entry?, ad, type, default (Choice; yeni adlar ve örnek metinler text model) | built-in type'lar, package, contract ve `desen::` type'ları, record, `list`, `map`, optional, `bind`, unions | `file`, `removable`, `block`, `message`, `session`, `renaming`, `renameText`, `value`, `steps`, `label` | attachment-chip: `set(structure.parameters, { $file: ChipFile, $removable: boolean = false })`, `set(structure.example, { file: { name: "diagram.png", type: "image/png" } })` · block: `set(structure.parameters, { $block: desen::Block })`, `set(structure.example, { block: { type: code, text: "fn main() \{\}", runs: [], language: "rust" } })` · message: `set(structure.parameters, { $message: Message })`, `set(structure.example, { message: { id: "m2", role: assistant, text: "…", attachments: [], status: done } })` · session-item: `set(structure.parameters, { $session: { id: text, title: text }, $renaming: boolean = false, $renameText: bind text })`, `set(structure.example, { session: { id: "s1", title: "Quarterly report outline" } })` · slider: `set(structure.parameters, { $value: bind symbol, $steps: list<symbol>, $label: text })`, `set(structure.example, { label: "Effort", steps: [low, medium, high], value: medium })` |
-| 41 | Local state ve custom event'ler (Choice; yeni adlar text model) | existing texts, `generate with text model`; payload için record type kurucusu | `copied`, `remove`, `regenerate`, `edit`, `menu`, `rename`, `rename-cancel` | message, block: `set(state.local, { $copied = false })` · attachment-chip: `set(events.custom, [remove])` · message: `set(events.custom, [regenerate, edit])` · session-item: `set(events.custom, [menu: { at: desen::Point? }, rename, rename-cancel])` |
+| 41 | Local state ve custom event'ler (Choice; yeni adlar text model) | `$state1`, `event-1` (engine), `generate with text model`; payload için record type kurucusu | `copied`, `remove`, `regenerate`, `edit`, `menu`, `rename`, `rename-cancel` | message, block: `set(state.local, { $copied = false })` · attachment-chip: `set(events.custom, [remove])` · message: `set(events.custom, [regenerate, edit])` · session-item: `set(events.custom, [menu: { at: desen::Point? }, rename, rename-cancel])` |
 | 42 | Hangi değer? (Choice; `open(attachment-chip)`, `select(attachment-chip)` ve `layout` → `distribution` → `gap` → `constant` zincirinden sonra) | spacing steps: `0`, `2`, `4`, `6`, `8`, `10`, `12`, `16`, `20`, `24`, `120` | `8` | `set(layout.distribution.gap, 8)` |
 | 43 | attachment-chip: kalan 9 zincir (Choice) | steps, `color.*` variables | – | `set(layout.flow, horizontal)`, `set(layout.distribution.padding, 6)`, `set(layout.distribution.alignment, center)`, `set(geometry.size.height, 44)`, `set(geometry.size.max.width, 220)`, `set(appearance.fill.color, var(color.surface))`, `set(appearance.border.width, 1)`, `set(appearance.border.color, var(color.border))`, `set(appearance.border.radius, 10)` |
 | 44 | Child ×5: yer, zincirler (Choice; `"image/"` text model) | `inside(attachment-chip)`, `inside(info)`, `after(…)`; `function`; vector assets | `thumbnail`, `file-icon`, `info`, `name`, `progress` | thumbnail: `set(existence.mounted, starts-with($file.type, "image/"))`, `set(content.image.source, $file.previewUrl)`, `set(content.image.fit, cover)`, `set(geometry.size.width, 32)`, `set(geometry.size.height, 32)`, `set(appearance.border.radius, 6)`, `set(appearance.clipping, true)` · file-icon: `set(existence.mounted, not starts-with($file.type, "image/"))`, `set(content.vector, document)`, `set(geometry.size.width, 20)`, `set(geometry.size.height, 20)` · info: `set(layout.child.grow, 1)`, `set(layout.flow, vertical)` · name: `set(content.text.value, $file.name)`, `set(content.text.size, 13)`, `set(content.text.wrapping, off)`, `set(content.text.overflow, ellipsis)` · progress: `set(existence.visible, $file.upload.status == pending)`, `set(geometry.size.width, ($file.upload.progress ?? 0) * 100%)`, `set(geometry.size.height, 2)`, `set(appearance.fill.color, var(color.primary))` |
 | 45 | Nereye? (Choice) | `inside(attachment-chip)`, `inside(info)`, `before(thumbnail)`, `after(info)`, … | `after(info)` | `add(after(info))` |
-| 46 | Ad? (Choice; ad #41'de var, text model çağrılmaz) | `generate with text model`, existing texts | `remove` | `rename(thing-1, "remove")` |
-| 47 | Alan → property → değer (Choice ×3) | templates: `button`, `dropdown`, `menu`, `attachment-chip`, `block`, `message`, `session-item`, `slider` | `structure` → `instance` → `button` | `set(structure.instance, button)` |
+| 46 | Ad nereden? (Choice) → ad (text model; #41'deki `remove` event'i bir seçenek değildir) | `thing-1` (engine), `generate with text model` | `generate with text model` → `remove` | `rename(thing-1, remove)` |
+| 47 | Alan → property → değer (Choice ×3) | templates: `button`, `dropdown`, `menu`, `attachment-chip`, `block`, `message`, `session-item`, `slider` | `structure` → `instance` → `button` | `set(structure.instance, button)`; komut `label: "Button"` argument'ını da yazar |
 | 48 | Hangi alan? (Choice) | `arguments`, 23 domains | `arguments` | – |
-| 49 | Hangi argument? (Choice) | `label`, `icon`, `size`, `variant`, `content`, `loading`, `enabled` | `variant` | – |
+| 49 | Hangi argument? (Choice) | `label` (var olan), `icon`, `size`, `variant`, `content`, `loading`, `enabled` | `variant` | – |
 | 50 | Hangi değer? (Choice) | `primary`, `secondary`, `ghost`, `danger` | `ghost` | `set(variant, ghost)` |
 | 51 | #48–50 ×4 (Choice; label text model) | `sm`, `md`, `lg` · `label`, `icon-label`, `label-icon`, `icon` · vector assets | `sm`, `icon`, `close`, `"Remove"` | `set(size, sm)`, `set(content, icon)`, `set(icon, close)`, `set(label, "Remove")` |
 | 52 | Zincir (Choice ×4) | parameters: `$file`, `$removable` | `existence` → `mounted` → `state or parameter` → `$removable` | `set(existence.mounted, $removable)` |
 | 53 | block: `open(block)`, child ×4; `mounted` koşulu `==` ile (Choice) | block types from `parse`: `paragraph`, `heading`, `item-list`, `code`, `quote`, `rule`, `table` | `paragraph`, `heading`, `list`, `code` | each: `add(inside(block))`, `set(existence.mounted, $block.type == …)` · paragraph: `set(content.text.value, $block.text)`, `set(content.text.size, 15)`, `set(content.text.line-height, 1.6)`, `set(content.text.selection, true)`, `set(content.text.runs, $block.runs)`, `set(content.text.run-styles, { code: { background: var(color.code-background) }, link: { fill: var(color.primary) } })` · heading: `set(content.text.value, $block.text)`, `set(content.text.weight, 600)`, `set(content.text.runs, $block.runs)` · list: `set(layout.flow, vertical)`, `set(layout.distribution.gap, 4)`, `set(layout.distribution.padding.start, 20)` · code: `set(layout.flow, vertical)`, `set(appearance.fill.color, var(color.code-background))`, `set(appearance.border.radius, 8)`, `set(appearance.clipping, true)` |
 | 54 | heading size: tür → konu → kollar (Choice ×~11) | `match`; subjects: `$block.level`, …; keys: number steps, `_`; values: font size scale | `match` → `$block.level` → `1`: `22`, `2`: `19`, `_`: `16` | `set(content.text.size, match $block.level { 1: 22, 2: 19, _: 16 })` |
-| 55 | list-item → marker, block (Choice; alias'lar ve marker'ın iki text'i text model) | `condition`, `text template`; templates; key için index alias'ı | `list-item`, `marker`, `block` | list-item: `add(inside(list))`, `set(structure.each, $block.items as $li, $n key $n)`, `set(layout.flow, horizontal)`, `set(layout.distribution.gap, 8)` · marker: `set(content.text.value, $block.ordered == true ? "{($block.start ?? 1) + $n}." : "•")` · block: `set(structure.instance, block)`, `set(block, $child)`, `set(structure.each, $li.blocks as $child, $k key $k)` |
+| 55 | list-item → marker, block (Choice; alias'lar ve marker'ın iki text'i text model) | `condition`, `text template`; templates; key için index alias'ı | `list-item`, `marker`, `block` | list-item: `add(inside(list))`, `set(structure.each, $block.items as $li, $n key $n)`, `set(layout.flow, horizontal)`, `set(layout.distribution.gap, 8)` · marker: `set(content.text.value, $block.ordered == true ? "{($block.start ?? 1) + $n}." : "•")` · block: `set(structure.each, $li.blocks as $child, $k key $k)`, `set(structure.instance, block)`, `set(block, $child)` |
 | 56 | code-header → language, copy-code; code-body (Choice; `"Copied"`, `"Copy"` text model) | button arguments; font assets; highlight kind'ları | `code-header`, `language`, `copy-code`, `code-body` | code-header: `add(inside(code))`, `set(layout.flow, horizontal)`, `set(layout.distribution.padding.horizontal, 12)`, `set(layout.distribution.padding.vertical, 6)`, `set(layout.distribution.alignment, center)` · language: `set(layout.child.grow, 1)`, `set(content.text.value, $block.language ?? "")`, `set(content.text.size, 12)`, `set(content.text.fill, var(color.text-muted))` · copy-code: `set(structure.instance, button)`, `set(variant, ghost)`, `set(size, sm)`, `set(content, icon-label)`, `set(icon, $copied ? check : copy)`, `set(label, $copied ? "Copied" : "Copy")` · code-body: `add(after(code-header))`, `set(scroll.scrollable, true)`, `set(scroll.axis, horizontal)`, `set(layout.distribution.padding, 12)`, `set(content.text.value, $block.text)`, `set(content.text.font, mono)`, `set(content.text.size, 13)`, `set(content.text.wrapping, off)`, `set(content.text.selection, true)`, `set(content.text.runs, highlight($block.text, $block.language ?? ""))`, `set(content.text.run-styles, { keyword: { fill: var(color.code-keyword) }, string: { fill: var(color.code-string) }, comment: { fill: var(color.text-muted), italic: true } })` |
 | 57 | message root (Choice) | `role` values: `user`, `assistant`; alignments | – | `open(message)`, `select(message)`, `set(identity.id, $message.id)`, `set(layout.flow, vertical)`, `set(layout.distribution.gap, 8)`, `set(layout.distribution.alignment, $message.role == user ? end : start)` |
-| 58 | attachments → attachment-chip (Choice; alias text model) | templates | `attachments`, `attachment-chip` | attachments: `add(inside(message))`, `set(existence.mounted, count($message.attachments) > 0)`, `set(layout.flow, wrap)`, `set(layout.distribution.gap, 8)` · attachment-chip: `set(structure.instance, attachment-chip)`, `set(file, $f)`, `set(structure.each, $message.attachments as $f)` |
+| 58 | attachments → attachment-chip (Choice; alias text model) | templates | `attachments`, `attachment-chip` | attachments: `add(inside(message))`, `set(existence.mounted, count($message.attachments) > 0)`, `set(layout.flow, wrap)`, `set(layout.distribution.gap, 8)` · attachment-chip: `set(structure.each, $message.attachments as $f)`, `set(structure.instance, attachment-chip)`, `set(file, $f)` |
 | 59 | bubble; dört koşul aynı `role` koşulunu kurar (Choice) | spacing, size, color variables; `none` | `bubble` | `add(after(attachments))`, `set(layout.flow, vertical)`, `set(layout.distribution.gap, 12)`, `set(layout.distribution.padding.horizontal, $message.role == user ? 16 : none)`, `set(layout.distribution.padding.vertical, $message.role == user ? 10 : none)`, `set(geometry.size.max.width, $message.role == user ? 80% : none)`, `set(appearance.fill.color, $message.role == user ? var(color.user-bubble) : none)`, `set(appearance.border.radius, 18)` |
-| 60 | bubble child ×4 (Choice; `"Thinking…"`, `"Stopped"`, alias text model) | message status: `pending`, `streaming`, `done`, `stopped`, `error`; `parse` formats; `gradient.*` variables; path map key'leri | `thinking`, `block`, `caret`, `stopped-note` | thinking: `set(existence.mounted, $message.status == pending)`, `set(content.text.value, "Thinking…")`, `set(content.text.size, 15)`, `set(content.text.fill, var(gradient.shimmer))`, `set(motion.animation.to, { content.text.fill: var(gradient.shimmer-end) })`, `set(motion.animation.duration, 1500ms)`, `set(motion.animation.repeat, infinite)` · block: `set(structure.instance, block)`, `set(block, $b)`, `set(structure.each, parse($message.text, markdown) as $b, $i key $i)` · caret: `set(existence.visible, $message.status == streaming)`, `set(geometry.size.width, 8)`, `set(geometry.size.height, 16)`, `set(appearance.fill.color, var(color.text))`, `set(motion.animation.to, { existence.opacity: 0 })`, `set(motion.animation.duration, 500ms)`, `set(motion.animation.repeat, infinite)`, `set(motion.animation.alternate, true)` · stopped-note: `set(existence.mounted, $message.status == stopped)`, `set(content.text.value, "Stopped")`, `set(content.text.size, 13)`, `set(content.text.fill, var(color.text-muted))` |
+| 60 | bubble child ×4 (Choice; `"Thinking…"`, `"Stopped"`, alias text model) | message status: `pending`, `streaming`, `done`, `stopped`, `error`; `parse` formats; `gradient.*` variables; path map key'leri | `thinking`, `block`, `caret`, `stopped-note` | thinking: `set(existence.mounted, $message.status == pending)`, `set(content.text.value, "Thinking…")`, `set(content.text.size, 15)`, `set(content.text.fill, var(gradient.shimmer))`, `set(motion.animation.to, { content.text.fill: var(gradient.shimmer-end) })`, `set(motion.animation.duration, 1500ms)`, `set(motion.animation.repeat, infinite)` · block: `set(structure.each, parse($message.text, markdown) as $b, $i key $i)`, `set(structure.instance, block)`, `set(block, $b)` · caret: `set(existence.visible, $message.status == streaming)`, `set(geometry.size.width, 8)`, `set(geometry.size.height, 16)`, `set(appearance.fill.color, var(color.text))`, `set(motion.animation.to, { existence.opacity: 0 })`, `set(motion.animation.duration, 500ms)`, `set(motion.animation.repeat, infinite)`, `set(motion.animation.alternate, true)` · stopped-note: `set(existence.mounted, $message.status == stopped)`, `set(content.text.value, "Stopped")`, `set(content.text.size, 13)`, `set(content.text.fill, var(color.text-muted))` |
 | 61 | error → error-text, retry (Choice; `"Retry"` text model) | – | `error`, `error-text`, `retry` | error: `set(existence.mounted, $message.status == error)`, `set(layout.flow, horizontal)`, `set(layout.distribution.gap, 8)`, `set(layout.distribution.alignment, center)` · error-text: `set(content.text.value, $message.error ?? "")`, `set(content.text.size, 14)`, `set(content.text.fill, var(color.danger))` · retry: `set(structure.instance, button)`, `set(variant, secondary)`, `set(size, sm)`, `set(content, icon-label)`, `set(icon, refresh)`, `set(label, "Retry")` |
 | 62 | message-actions → copy, regenerate, edit (Choice; `"Copy"` mevcut, `"Regenerate"`, `"Edit"` text model) | capabilities of `self`, `@message`; status values | `message-actions`, `copy`, `regenerate`, `edit` | message-actions: `add(after(bubble))`, `set(existence.visible, (@message.interaction.pointer.hovered or @message.interaction.focus.focus-within) and $message.status in [done, stopped])`, `set(layout.flow, horizontal)`, `set(layout.distribution.gap, 2)` · all three: `set(structure.instance, button)`, `set(variant, ghost)`, `set(size, sm)`, `set(content, icon)` · copy: `set(icon, $copied ? check : copy)`, `set(label, "Copy")` · regenerate: `set(icon, refresh)`, `set(label, "Regenerate")`, `set(existence.mounted, $message.role == assistant)` · edit: `set(icon, pencil)`, `set(label, "Edit")`, `set(existence.mounted, $message.role == user)` |
 | 63 | session-item root: 10 zincir (Choice) | – | – | `open(session-item)`, `select(session-item)`, `set(identity.id, $session.id)`, `set(manipulation.selectable, true)`, `set(interaction.focus.focusable, true)`, `set(layout.flow, horizontal)`, `set(layout.distribution.gap, 4)`, `set(layout.distribution.padding.horizontal, 10)`, `set(layout.distribution.padding.vertical, 8)`, `set(layout.distribution.alignment, center)`, `set(appearance.border.radius, 8)`, `set(accessibility.role, option)` |
 | 64 | fill color: iç içe koşul (Choice ×~15) | capabilities for conditions; color variables and `none` for branches | `condition` → `self.manipulation.selected` → `color.item-selected` → `condition` → `self.interaction.pointer.hovered` → `color.item-hover` → `none` | `set(appearance.fill.color, self.manipulation.selected ? var(color.item-selected) : self.interaction.pointer.hovered ? var(color.item-hover) : none)` |
 | 65 | title, title-input, more (Choice; `"More"` text model) | parameters; capabilities of `@session-item` | `title`, `title-input`, `more` | title: `set(existence.mounted, not $renaming)`, `set(layout.child.grow, 1)`, `set(content.text.value, $session.title)`, `set(content.text.size, 14)`, `set(content.text.wrapping, off)`, `set(content.text.overflow, ellipsis)`, `set(content.text.fill, var(color.text))` · title-input: `set(existence.mounted, $renaming)`, `set(layout.child.grow, 1)`, `set(input.type, line)`, `set(input.value, $renameText)`, `set(interaction.focus.autofocus, true)` · more: `set(structure.instance, button)`, `set(variant, ghost)`, `set(size, sm)`, `set(content, icon)`, `set(icon, more)`, `set(label, "More")`, `set(existence.visible, @session-item.interaction.pointer.hovered or @session-item.interaction.focus.focus-within)` |
-| 66 | slider root (Choice; derived adları text model) | `function`: `index-of`, `count`; `operator` | – | `open(slider)`, `select(slider)`, `set(state.derived, { $index = index-of($steps, $value) ?? 0, $last = count($steps) - 1, $ratio = $index / $last })`, `set(layout.flow, vertical)`, `set(layout.distribution.gap, 4)`, `set(geometry.size.width, 120)`, `set(interaction.focus.focusable, true)`, `set(accessibility.role, slider)`, `set(accessibility.label, $label)`, `set(accessibility.value.now, $index)`, `set(accessibility.value.min, 0)`, `set(accessibility.value.max, $last)`, `set(accessibility.value.text, "{$value}")` |
+| 66 | slider root (Choice; derived adları text model) | `function`: `index-of`, `count`; `operator` | – | `open(slider)`, `select(slider)`, `set(state.derived, { $step = index-of($steps, $value) ?? 0, $last = count($steps) - 1, $ratio = $step / $last })`, `set(layout.flow, vertical)`, `set(layout.distribution.gap, 4)`, `set(geometry.size.width, 120)`, `set(interaction.focus.focusable, true)`, `set(accessibility.role, slider)`, `set(accessibility.label, $label)`, `set(accessibility.value.now, $step)`, `set(accessibility.value.min, 0)`, `set(accessibility.value.max, $last)`, `set(accessibility.value.text, "{$value}")` |
 | 67 | track → filled, thumb; value-label (Choice; `text template`'in metni text model) | things: `@track`, `@slider`; capabilities; `color.thumb` | `track`, `filled`, `thumb`, `value-label` | track: `set(geometry.size.width, fill)`, `set(geometry.size.height, 4)`, `set(appearance.fill.color, var(color.track))`, `set(appearance.border.radius, 2)` · filled: `set(geometry.size.width, $ratio * 100%)`, `set(geometry.size.height, fill)`, `set(appearance.fill.color, var(color.primary))`, `set(appearance.border.radius, 2)` · thumb: `set(geometry.position, absolute)`, `set(geometry.position.y, -6)`, `set(geometry.position.x, $ratio * @track.geometry.space.bounds(local).width - 8)`, `set(geometry.size.width, 16)`, `set(geometry.size.height, 16)`, `set(appearance.fill.color, var(color.thumb))`, `set(appearance.border.width, 1)`, `set(appearance.border.color, var(color.border))`, `set(appearance.border.radius, 8)`, `set(appearance.effect.shadow, @slider.interaction.focus.focus-visible ? [{ spread: 3, color: var(color.focus) }] : [{ y: 1, blur: 2, color: var(color.shadow) }])`, `set(manipulation.movable, horizontal)`, `set(manipulation.movable.bounds, @track)`, `set(motion.transition.properties, [geometry.position.x])`, `set(motion.transition.duration, 120ms)` · value-label: `add(after(track))`, `set(content.text.value, "{$label}: {$value}")`, `set(content.text.size, 11)`, `set(content.text.fill, var(color.text-muted))` |
 | 68 | sidebar: 9 zincir (Choice; dar ekran koşulları `self.responsive.viewport.width` ile) | placements; size and spacing steps; `color.*` | `inside(chat-app)` | `add(inside(chat-app))`, `set(geometry.size.width, 260)`, `set(geometry.size.height, fill)`, `set(layout.flow, vertical)`, `set(layout.distribution.gap, 8)`, `set(layout.distribution.padding, 12)`, `set(appearance.fill.color, var(color.sidebar))`, `set(accessibility.role, navigation)`, `set(geometry.position, self.responsive.viewport.width < 768 ? fixed : relative)`, `set(existence.visible, self.responsive.viewport.width >= 768 or $sidebarOpen)` |
 | 69 | new-chat instance (Choice; `"New chat"` text model) | templates; `button` arguments | `inside(sidebar)` | `add(inside(sidebar))`, `set(structure.instance, button)`, `set(variant, secondary)`, `set(content, icon-label)`, `set(icon, plus)`, `set(label, "New chat")`, `set(geometry.size.width, fill)` |
 | 70 | session-list: 11 zincir (Choice) | – | `after(new-chat)` | `add(after(new-chat))`, `set(layout.child.grow, 1)`, `set(layout.flow, vertical)`, `set(layout.distribution.gap, 16)`, `set(scroll.scrollable, true)`, `set(scroll.axis, vertical)`, `set(scroll.virtualization, true)`, `set(data.pagination.source, $sessions)`, `set(manipulation.selection.mode, single)`, `set(manipulation.selection.value, $sessionId)`, `set(interaction.focus.focus-scope.navigation, vertical-arrows)`, `set(accessibility.role, listbox)` |
 | 71 | skeleton: 9 zincir (Choice) | data status: `loading`, `empty`, `error`, `ready`; `gradient.*` variables; path map key'leri | `inside(session-list)` | `add(inside(session-list))`, `set(existence.mounted, $sessions.status == loading)`, `set(structure.each, [1, 2, 3, 4, 5, 6])`, `set(geometry.size.width, fill)`, `set(geometry.size.height, 32)`, `set(appearance.fill.gradient, var(gradient.skeleton))`, `set(appearance.border.radius, 8)`, `set(motion.animation.to, { appearance.fill.gradient: var(gradient.skeleton-end) })`, `set(motion.animation.duration, 1200ms)`, `set(motion.animation.repeat, infinite)` |
-| 72 | group → group-title, session-item instance (Choice; alias'lar text model) | `function`: `group-by`, `relative-day`, `now`; `session-item` parameters | `after(skeleton)` | group: `add(after(skeleton))`, `set(structure.each, group-by($sessions.value, $x -> relative-day($x.updatedAt, now(1min))) as $group key $group.key)`, `set(layout.flow, vertical)`, `set(layout.distribution.gap, 2)` · group-title: `set(content.text.value, $group.key)`, `set(content.text.size, 12)`, `set(content.text.weight, 600)`, `set(content.text.fill, var(color.text-muted))`, `set(layout.distribution.padding.horizontal, 10)` · session-item: `set(structure.instance, session-item)`, `set(session, $s)`, `set(renaming, $renamingId == $s.id)`, `set(renameText, $renameText)`, `set(structure.each, $group.items as $s)` |
-| 73 | main, header → sidebar-toggle, title (Choice; `"Toggle sidebar"` text model, `"New chat"` mevcut) | `function`: `find`; `operator`; lambda kurucusu | `after(sidebar)` | main: `add(after(sidebar))`, `set(layout.child.grow, 1)`, `set(layout.flow, vertical)`, `set(layout.distribution.alignment, center)` · header: `set(geometry.size.width, fill)`, `set(layout.flow, horizontal)`, `set(layout.distribution.gap, 8)`, `set(layout.distribution.padding, 12)`, `set(layout.distribution.alignment, center)` · sidebar-toggle: `set(structure.instance, button)`, `set(variant, ghost)`, `set(content, icon)`, `set(icon, sidebar)`, `set(label, "Toggle sidebar")`, `set(existence.visible, self.responsive.viewport.width < 768)` · title: `set(content.text.value, find($sessions.value, $x -> $x.id == $sessionId).title ?? "New chat")`, `set(content.text.size, 14)`, `set(content.text.weight, 600)`, `set(content.text.wrapping, off)`, `set(content.text.overflow, ellipsis)` |
+| 72 | group → group-title, session-item instance (Choice; alias'lar text model) | `function`: `group-by`, `relative-day`, `now`; lambda kurucusu; `session-item` parameters; `bind` için text lvalue'lar | `after(skeleton)` | group: `add(after(skeleton))`, `set(structure.each, group-by($sessions.value, $x1 -> relative-day($x1.updatedAt, now(1min))) as $group key $group.key)`, `set(layout.flow, vertical)`, `set(layout.distribution.gap, 2)` · group-title: `set(content.text.value, $group.key)`, `set(content.text.size, 12)`, `set(content.text.weight, 600)`, `set(content.text.fill, var(color.text-muted))`, `set(layout.distribution.padding.horizontal, 10)` · session-item: `set(structure.each, $group.items as $s)`, `set(structure.instance, session-item)` (`renameText: $renameText` komutla birlikte kurulur), `set(session, $s)`, `set(renaming, $renamingId == $s.id)` |
+| 73 | main, header → sidebar-toggle, title (Choice; `"Toggle sidebar"` text model, `"New chat"` mevcut) | `function`: `find`; `operator`; lambda kurucusu | `after(sidebar)` | main: `add(after(sidebar))`, `set(layout.child.grow, 1)`, `set(layout.flow, vertical)`, `set(layout.distribution.alignment, center)` · header: `set(geometry.size.width, fill)`, `set(layout.flow, horizontal)`, `set(layout.distribution.gap, 8)`, `set(layout.distribution.padding, 12)`, `set(layout.distribution.alignment, center)` · sidebar-toggle: `set(structure.instance, button)`, `set(variant, ghost)`, `set(content, icon)`, `set(icon, sidebar)`, `set(label, "Toggle sidebar")`, `set(existence.visible, self.responsive.viewport.width < 768)` · title: `set(content.text.value, find($sessions.value, $x1 -> $x1.id == $sessionId).title ?? "New chat")`, `set(content.text.size, 14)`, `set(content.text.weight, 600)`, `set(content.text.wrapping, off)`, `set(content.text.overflow, ellipsis)` |
 | 74 | thread: 8 zincir (Choice; `atBottom` text model) | capabilities of `self`; `accessibility.live-region` values | `after(header)` | `add(after(header))`, `set(layout.child.grow, 1)`, `set(geometry.size.width, fill)`, `set(scroll.scrollable, true)`, `set(scroll.axis, vertical)`, `set(scroll.virtualization, true)`, `set(state.derived, { $atBottom = self.scroll.offset.y >= self.scroll.extent.y - 24 })`, `set(accessibility.role, log)`, `set(accessibility.live-region, polite)` |
-| 75 | empty-state → greeting, suggestion (Choice; 4 metin text model) | status values; `button` arguments | `inside(thread)` | empty-state: `add(inside(thread))`, `set(existence.mounted, $messages.status == empty)`, `set(layout.flow, vertical)`, `set(layout.distribution.gap, 16)`, `set(layout.distribution.alignment, center)`, `set(layout.distribution.padding.top, 120)` · greeting: `set(content.text.value, "How can I help?")`, `set(content.text.size, 28)`, `set(content.text.weight, 600)` · suggestion: `set(structure.instance, button)`, `set(variant, secondary)`, `set(content, label)`, `set(label, $item)`, `set(structure.each, ["Summarize a document", "Write an email", "Explain some code"])` |
-| 76 | messages-loading, messages-error (Choice; skeleton #71'den kopyalanır; hata metni text model) | status values | `after(empty-state)` | messages-loading: `add(after(empty-state))`, `set(existence.mounted, $messages.status == loading)`, `duplicate(session-list/skeleton)`, `move(skeleton-2, inside(messages-loading))`, `rename(skeleton-2, "skeleton")`, `select(messages-loading/skeleton)`, `remove(existence.mounted)` · messages-error: `set(existence.mounted, $messages.status == error)`, `set(content.text.value, "Messages could not be loaded.")` |
-| 77 | column → message instance (Choice; alias text model) | templates | `after(messages-error)` | column: `set(geometry.size.width, fill)`, `set(geometry.size.max.width, 768)`, `set(geometry.position.alignment, center)`, `set(layout.flow, vertical)`, `set(layout.distribution.gap, 24)`, `set(layout.distribution.padding.vertical, 24)`, `set(layout.distribution.padding.horizontal, 16)` · message: `add(inside(column))`, `set(structure.instance, message)`, `set(message, $m)`, `set(structure.each, $messages.value as $m)` |
+| 75 | empty-state → greeting, suggestion (Choice; 4 metin text model) | status values; `button` arguments | `inside(thread)` | empty-state: `add(inside(thread))`, `set(existence.mounted, $messages.status == empty)`, `set(layout.flow, vertical)`, `set(layout.distribution.gap, 16)`, `set(layout.distribution.alignment, center)`, `set(layout.distribution.padding.top, 120)` · greeting: `set(content.text.value, "How can I help?")`, `set(content.text.size, 28)`, `set(content.text.weight, 600)` · suggestion: `set(structure.each, ["Summarize a document", "Write an email", "Explain some code"])`, `set(structure.instance, button)`, `set(variant, secondary)`, `set(content, label)`, `set(label, $item)` |
+| 76 | messages-loading, messages-error (Choice; skeleton #71'den kopyalanır; hata metni text model) | status values | `after(empty-state)` | messages-loading: `add(after(empty-state))`, `set(existence.mounted, $messages.status == loading)`, `duplicate(session-list/skeleton)`, `move(skeleton-2, inside(messages-loading))`, `rename(skeleton-2, skeleton)`, `select(messages-loading/skeleton)`, `remove(existence.mounted)` · messages-error: `set(existence.mounted, $messages.status == error)`, `set(content.text.value, "Messages could not be loaded.")` |
+| 77 | column → message instance (Choice; alias text model) | templates | `after(messages-error)` | column: `set(geometry.size.width, fill)`, `set(geometry.size.max.width, 768)`, `set(geometry.position.alignment, center)`, `set(layout.flow, vertical)`, `set(layout.distribution.gap, 24)`, `set(layout.distribution.padding.vertical, 24)`, `set(layout.distribution.padding.horizontal, 16)` · message: `add(inside(column))`, `set(structure.each, $messages.value as $m)`, `set(structure.instance, message)`, `set(message, $m)` |
 | 78 | jump-to-bottom instance (Choice; `"Scroll to bottom"` text model) | `button` arguments; `Align` values | `after(column)` | `add(after(column))`, `set(structure.instance, button)`, `set(variant, secondary)`, `set(content, icon)`, `set(icon, arrow-down)`, `set(label, "Scroll to bottom")`, `set(existence.visible, not $atBottom)`, `set(geometry.position, absolute)`, `set(geometry.position.alignment, bottom)`, `set(geometry.position.y, -16)` |
 | 79 | composer: 12 zincir (Choice) | capabilities of `self`; `dashed`, `solid` | `after(thread)` | `add(after(thread))`, `set(geometry.size.width, fill)`, `set(geometry.size.max.width, 768)`, `set(layout.flow, vertical)`, `set(layout.distribution.gap, 8)`, `set(layout.distribution.padding, 12)`, `set(appearance.fill.color, var(color.surface))`, `set(appearance.border.width, 1)`, `set(appearance.border.radius, 20)`, `set(appearance.border.color, self.interaction.focus.focus-within ? var(color.focus) : var(color.border))`, `set(appearance.border.style, self.manipulation.drag-over ? dashed : solid)`, `set(appearance.effect.shadow, [{ y: 2, blur: 8, color: var(color.shadow) }])`, `set(manipulation.droppable, [files])` |
-| 80 | draft-attachments → attachment-chip instance (Choice) | templates | `inside(composer)` | draft-attachments: `add(inside(composer))`, `set(existence.mounted, count($draft.attachments) > 0)`, `set(layout.flow, wrap)`, `set(layout.distribution.gap, 8)` · attachment-chip: `set(structure.instance, attachment-chip)`, `set(file, $f)`, `set(removable, true)`, `set(structure.each, $draft.attachments as $f)` |
+| 80 | draft-attachments → attachment-chip instance (Choice) | templates | `inside(composer)` | draft-attachments: `add(inside(composer))`, `set(existence.mounted, count($draft.attachments) > 0)`, `set(layout.flow, wrap)`, `set(layout.distribution.gap, 8)` · attachment-chip: `set(structure.each, $draft.attachments as $f)`, `set(structure.instance, attachment-chip)`, `set(file, $f)`, `set(removable, true)` |
 | 81 | text-input: 10 zincir (Choice; `"Message"` placeholder'da text model, label'da mevcut) | `input.type` values | `after(draft-attachments)` | `add(after(draft-attachments))`, `set(input.type, multiline)`, `set(input.value, $draft.text)`, `set(input.placeholder, "Message")`, `set(interaction.focus.autofocus, true)`, `set(geometry.size.width, fill)`, `set(geometry.size.height, fit)`, `set(geometry.size.max.height, 200)`, `set(content.text.size, 15)`, `set(content.text.line-height, 1.5)`, `set(accessibility.label, "Message")` |
-| 82 | controls → attach, model, effort, spacer, send (Choice; 5 metin text model) | templates: `button`, `dropdown`, `slider`; their arguments | `after(text-input)` | controls: `set(layout.flow, horizontal)`, `set(layout.distribution.gap, 8)`, `set(layout.distribution.alignment, center)` · attach: `set(structure.instance, button)`, `set(variant, ghost)`, `set(content, icon)`, `set(icon, paperclip)`, `set(label, "Attach files")` · model: `set(structure.instance, dropdown)`, `set(options, $models.value)`, `set(value, $model)`, `set(placeholder, "Model")` · effort: `set(structure.instance, slider)`, `set(value, $effort)`, `set(steps, [low, medium, high])`, `set(label, "Effort")` · spacer: `set(layout.child.grow, 1)` · send: `set(structure.instance, button)`, `set(variant, primary)`, `set(content, icon)`, `set(icon, $generating ? stop : arrow-up)`, `set(label, $generating ? "Stop" : "Send")`, `set(enabled, $generating or $canSend)` |
+| 82 | controls → attach, model, effort, spacer, send (Choice; 5 metin text model) | templates: `button`, `dropdown`, `slider`; their arguments | `after(text-input)` | controls: `set(layout.flow, horizontal)`, `set(layout.distribution.gap, 8)`, `set(layout.distribution.alignment, center)` · attach: `set(structure.instance, button)`, `set(variant, ghost)`, `set(content, icon)`, `set(icon, paperclip)`, `set(label, "Attach files")` · model: `set(structure.instance, dropdown)`, `set(options, $models.value)`, `set(value, $model)`, `set(placeholder, "Model")` · effort: `set(structure.instance, slider)` (`value: $effort` komutla birlikte kurulur; `steps: [low, medium, high]` ve `label: "Effort"` example'dan gelir) · spacer: `set(layout.child.grow, 1)` · send: `set(structure.instance, button)`, `set(variant, primary)`, `set(content, icon)`, `set(icon, $generating ? stop : arrow-up)`, `set(label, $generating ? "Stop" : "Send")`, `set(enabled, $generating or $canSend)` |
 | 83 | backdrop, menu instance (Choice; menu item id'leri ve label'ları text model) | `menu` arguments; `MenuItem` fields; anchor placements | `after(main)` | backdrop: `add(after(main))`, `set(existence.mounted, $menu != none)`, `set(geometry.position, fixed)`, `set(geometry.size, fill)` · menu: `add(after(backdrop))`, `set(structure.instance, menu)`, `set(items, [{ id: "rename", label: "Rename" }, { id: "delete", label: "Delete" }])`, `set(openPath, $openPath)`, `set(existence.mounted, $menu != none)`, `set(geometry.position, fixed)`, `set(geometry.position.anchor.to, $menu.at)`, `set(geometry.position.anchor.placement, end-top)`, `set(geometry.position.anchor.flip, true)`, `set(geometry.position.anchor.shift, true)` |
 | 84 | Hangi işlem? (Choice) | 08'in komutları ve `done` | `select` | – |
-| 85 | Hangi thing? (Choice) | things in the document | `sidebar-toggle` | `select(sidebar-toggle)` |
+| 85 | Hangi node? (Choice) | açık page'in (`chat-app`) canvas node'ları, declaration node'ları, `none` | `sidebar-toggle` | `select(sidebar-toggle)` |
 | 86 | Hangi alan? → hangi property? → hangi event? (Choice ×3) | `arguments`, 23 domains; `events` entries: `on`, `listen`, `capture`, `custom`; scope'taki custom event'ler: `press` | `events` → `on` → `press` | – |
 | 87 | Değerin türü? (Choice) | `action`, `action list` | `action` | – |
 | 88 | Hangi action? (Choice) | state: `set`, `let`, `toggle`, `increment`, `add`, `remove`, `undo`, `redo` · screen: `show`, `hide`, `focus`, `scroll`, `navigate`, `open`, `close`, `copy` · backend: `invoke`, `cancel`, `reload` · event: `emit`, `prevent`, `stop` · control: `if`, `match`, `each`, `after`, `every`, `debounce`, `throttle` | `toggle` | – |
 | 89 | Hangi state? (Choice; tek boolean state, Jev'e gitmez) | `$sidebarOpen` | `$sidebarOpen` | `set(events.on.press, toggle $sidebarOpen)` |
 | 90 | Template içi handler'lar ×10 (#85–89 zinciri) | `button`'ın `press` event'i (`events.on.press`); pointer, keyboard ve `input.commit` event'leri; parameters; local states | `remove`, `retry`, `regenerate`, `edit`, `more`, `session-item`, `title-input` ×2, `copy`, `copy-code` | remove: `set(events.on.press, emit remove)` · retry, regenerate: `set(events.on.press, emit regenerate)` · edit: `set(events.on.press, emit edit)` · more: `set(events.on.press, [let $b = self.geometry.space.bounds(viewport), emit menu { at: point($b.x, $b.y + $b.height) }])` · session-item: `set(interaction.pointer.context, if not $renaming then emit menu { at: event.position(viewport) })` · title-input: `set(interaction.keyboard.key("Escape"), [stop, emit rename-cancel])`, `set(input.commit, emit rename)` · copy: `set(events.on.press, [copy $message.text, set $copied = true, after 2s do set $copied = false])` · copy-code: `set(events.on.press, [copy $block.text, set $copied = true, after 2s do set $copied = false])` |
-| 91 | slider handler'ları ×6 (zincir; tuşlar engine'in tuş listesinden) | keys; `function`: `round`, `clamp`, `max`, `min`, `first`, `last` | `track`, `thumb`, `slider` | track: `set(interaction.pointer.press, set $value = $steps[clamp(round((self.interaction.pointer.position(local).x ?? 0) / self.geometry.space.bounds(local).width * $last), 0, $last)] ?? $value)` · thumb: `set(manipulation.movable.move, set $value = $steps[clamp(round((@track.interaction.pointer.position(local).x ?? 0) / @track.geometry.space.bounds(local).width * $last), 0, $last)] ?? $value)` · slider: `set(interaction.keyboard.key("ArrowLeft"), [prevent, set $value = $steps[max($index - 1, 0)] ?? $value])`, `set(interaction.keyboard.key("ArrowRight"), [prevent, set $value = $steps[min($index + 1, $last)] ?? $value])`, `set(interaction.keyboard.key("Home"), [prevent, set $value = first($steps) ?? $value])`, `set(interaction.keyboard.key("End"), [prevent, set $value = last($steps) ?? $value])` |
+| 91 | slider handler'ları ×6 (zincir; tuşlar engine'in tuş listesinden) | keys; `function`: `round`, `clamp`, `max`, `min`, `first`, `last` | `track`, `thumb`, `slider` | track: `set(interaction.pointer.press, set $value = $steps[clamp(round((self.interaction.pointer.position(local).x ?? 0) / self.geometry.space.bounds(local).width * $last), 0, $last)] ?? $value)` · thumb: `set(manipulation.movable.move, set $value = $steps[clamp(round((@track.interaction.pointer.position(local).x ?? 0) / @track.geometry.space.bounds(local).width * $last), 0, $last)] ?? $value)` · slider: `set(interaction.keyboard.key("ArrowLeft"), [prevent, set $value = $steps[max($step - 1, 0)] ?? $value])`, `set(interaction.keyboard.key("ArrowRight"), [prevent, set $value = $steps[min($step + 1, $last)] ?? $value])`, `set(interaction.keyboard.key("Home"), [prevent, set $value = first($steps) ?? $value])`, `set(interaction.keyboard.key("End"), [prevent, set $value = last($steps) ?? $value])` |
 | 92 | Yeni chat ×2 (zincir; chord kurucusu: modifier'lar, sonra tuş) | keys; modifiers `mod`, `cmd`, `ctrl`, `alt`, `shift` | `o` + `mod`, `shift` | new-chat: `set(events.on.press, [set $sessionId = none, set $draft = { text: "", attachments: [] }, focus @text-input])` · chat-app: `set(interaction.keyboard.shortcut("mod+shift+o"), [set $sessionId = none, set $draft = { text: "", attachments: [] }, focus @text-input])` |
 | 93 | session-item instance ×3 (zincir) | `session-item`'ın custom event'leri; `SessionMenu` alanları; contract actions | `group/session-item` | `select(group/session-item)` · `set(events.on.menu, [set $openPath = [], set $menu = { at: event.at, session: $s }])` · `set(events.on.rename, [if trim($renameText) != "" then invoke renameSession(id: $s.id, title: trim($renameText)), set $renamingId = none])` · `set(events.on.rename-cancel, set $renamingId = none)` |
 | 94 | Menu ×5 (zincir; id'ler #83'teki item'lardan) | `menu`'nün custom event'leri `choose`, `dismiss`; `logic.when` koşulları; contract actions | `backdrop`, `chat-app`, `menu` | backdrop: `set(interaction.pointer.press, set $menu = none)`, `set(logic.when(not self.system.window.focused), set $menu = none)` · chat-app: `set(interaction.keyboard.key("Escape"), if $menu != none then set $menu = none else if $generating then cancel $generation)` · menu: `set(events.on.choose, [if $menu != none and event.id == "rename" then [set $renamingId = $menu.session.id, set $renameText = $menu.session.title], if $menu != none and event.id == "delete" then [invoke deleteSession(id: $menu.session.id), if $menu.session.id == $sessionId then set $sessionId = none], set $menu = none])`, `set(events.on.dismiss, set $menu = none)` |
 | 95 | Dosyalar ×8 (zincir; `add-file` text model) | contract actions; `system.file.open` request; handle key'leri; `DraftFile` alanları | `chat-app`, `attach`, `composer`, `text-input`, `draft-attachments/attachment-chip` | chat-app: `set(events.custom, [submit, add-file: { file: file }])`, `set(events.on.add-file, [let $upload = invoke uploadFile(file: event.file), add { localId: uid(), name: event.file.name, type: event.file.type, previewUrl: event.file.image, upload: $upload } to $draft.attachments])` · attach: `set(state.local, { $picking: handle<list<file>>? })`, `set(events.on.press, set $picking = invoke system.file.open(multiple: true))`, `set(network.response($picking), [each event.result as $file do emit add-file { file: $file }, set $picking = none])` · composer: `set(manipulation.droppable.drop, each event.files as $file do emit add-file { file: $file })` · text-input: `set(manipulation.clipboard.paste, each event.files as $file do emit add-file { file: $file })` · draft-attachments/attachment-chip: `set(events.on.remove, [cancel $f.upload, remove $f from $draft.attachments])` |
-| 96 | Gönderme ×3 (zincir; `submit`, `reply` text model) | contract action `sendMessage` and its parameters | `text-input`, `send`, `chat-app` | text-input: `set(interaction.keyboard.key("Enter"), if not event.modifiers.shift then [prevent, emit submit])` · send: `set(events.on.press, if $generating then cancel $generation else emit submit)` · chat-app: `set(events.on.submit, if $canSend and not $generating then [let $reply = uid(), add { id: uid(), role: user, text: $draft.text, attachments: $uploaded, status: done } to $messages.value, add { id: $reply, role: assistant, text: "", attachments: [], status: pending } to $messages.value, set $replyId = $reply, set $generation = invoke sendMessage(sessionId: $sessionId, text: $draft.text, attachmentIds: map($uploaded, $a -> $a.id), model: $model, effort: $effort), set $draft = { text: "", attachments: [] }, scroll @thread to end])` |
+| 96 | Gönderme ×3 (zincir; `submit`, `reply` text model) | contract action `sendMessage` and its parameters | `text-input`, `send`, `chat-app` | text-input: `set(interaction.keyboard.key("Enter"), if not event.modifiers.shift then [prevent, emit submit])` · send: `set(events.on.press, if $generating then cancel $generation else emit submit)` · chat-app: `set(events.on.submit, if $canSend and not $generating then [let $reply = uid(), add { id: uid(), role: user, text: $draft.text, attachments: $uploaded, status: done } to $messages.value, add { id: $reply, role: assistant, text: "", attachments: [], status: pending } to $messages.value, set $replyId = $reply, set $generation = invoke sendMessage(sessionId: $sessionId, text: $draft.text, attachmentIds: map($uploaded, $x1 -> $x1.id), model: $model, effort: $effort), set $draft = { text: "", attachments: [] }, scroll @thread to end])` |
 | 97 | Stream ×3 (zincir) | handle key'leri (`$generation`); `logic.when` key'leri; handle statuses | `chat-app`, `thread` | chat-app: `set(network.stream($generation), [if $sessionId == none then set $sessionId = event.sessionId, if event.messageId != $replyId then [set $messages.value[id: $replyId].id = event.messageId, set $replyId = event.messageId], add event.text to $messages.value[id: $replyId].text, set $messages.value[id: $replyId].status = streaming])` · `set(network.response($generation), [set $messages.value[id: $replyId].status = match event.status { success: done, error: error, cancelled: stopped }, set $messages.value[id: $replyId].error = event.error.message, set $generation = none])` · thread: `set(logic.when($messages.value, changes), if $atBottom then scroll self to end)` |
 | 98 | message instance ×2 (zincir) | contract action `regenerate` | `column/message` | `select(column/message)` · `set(events.on.regenerate, if $sessionId != none and not $generating then [set $replyId = $m.id, set $messages.value[id: $m.id].text = "", set $messages.value[id: $m.id].status = pending, set $messages.value[id: $m.id].error = none, set $generation = invoke regenerate(sessionId: $sessionId, messageId: $m.id)])` · `set(events.on.edit, [set $draft.text = $m.text, focus @text-input])` |
 | 99 | suggestion, jump-to-bottom (zincir) | – | `suggestion`, `jump-to-bottom` | suggestion: `set(events.on.press, [set $draft.text = $item, focus @text-input])` · jump-to-bottom: `set(events.on.press, scroll @thread to end animated)` |
@@ -1329,7 +1480,7 @@ Bu tabloya özel:
 
 ### Text model çağrıları
 
-Text model sadece text değerleri için çağrılır, çünkü sonlu bir seçenek kümesi olmayan tek type text'tir. Symbol'ler, union'lar, variable'lar, ölçekler, icon'lar, state'ler ve thing'ler hep Choice ile seçilir. Aynı metin belgede zaten varsa (contract'taki bir ad, önceki bir ad ya da label) agent onu Choice ile seçer ve text model'i çağırmaz.
+Text model görünen metinler ve anlamlı adlar için çağrılır, çünkü sonlu bir seçenek kümesi olmayan tek type text'tir. Symbol'ler, union'lar, variable'lar, ölçekler, icon'lar, state'ler ve thing'ler hep Choice ile seçilir. Bir text değeri package'ta zaten geçiyorsa (bir label ya da başka bir text değeri) agent onu Choice ile seçer ve text model'i çağırmaz. Adlarda böyle bir seçenek yoktur: bir ad sorusunun seçenekleri engine'in adı ve `generate with text model`'dir. Bu sample her ada anlamlı bir ad verdiği için her ad bir text model çağrısıdır. Lambda parametrelerini editor adlandırır; onlar için çağrı yoktur.
 
 | Değer | Adet | Neden |
 |---|---|---|
@@ -1337,11 +1488,11 @@ Text model sadece text değerleri için çağrılır, çünkü sonlu bir seçene
 | Interpolasyon metinleri: `"{($block.start ?? 1) + $n}."`, `"{$label}: {$value}"`, `"{$value}"` | 3 | Sabit kısım text model'den gelir, `{…}` yuvaları Choice ile kurulur. |
 | Diğer text sabitleri: `"image/"`, menu item id'leri `"rename"`, `"delete"`, persistence key'leri `"model"`, `"effort"`, `"sidebar-open"` | 6 | Contract'ta ya da bir union'da karşılıkları yok. |
 | `structure.example` metinleri: `"diagram.png"`, `"image/png"`, `"fn main() \{\}"`, `"rust"`, `"m2"`, bir message metni, `"s1"`, `"Quarterly report outline"` | 8 | Template'lerin tek başına çizimi için örnek argument'lar. |
-| Thing adları: `chat-app`, `sidebar`, `session-list`, … | ~59 | 77 thing'in 18'i belgede zaten olan bir adı alır: `session-item`, `title`, `block`, `remove` gibi. |
-| Diğer adlar: state (`draft`, `generation`, `replyId`, `picking`, …), derived state (`uploaded`, `last`, …), parameter (`file`, `renaming`, …), custom event (`add-file`, `submit`, …), `let` (`reply`, `upload`, `b`), alias (`$s`, `$m`, `$x`, `$f`, …) | ~40 | Tanımlanan her yeni ad bir text'tir. Record alanlarının adları `types.dsn`'deki type'lardan Choice ile gelir. |
-| **Toplam** | **~142** | |
+| Thing adları: `chat-app`, `sidebar`, `session-list`, … | 77 | Her thing'in anlamlı adı text model'den gelir; belgede zaten geçen `session-item`, `title`, `block`, `remove` gibi adlar da (#46). Kopyalanan skeleton'ın adı da `rename` ile gelir (#76). |
+| Diğer adlar: state (`draft`, `generation`, `replyId`, `picking`, iki `copied`, …), derived state (`uploaded`, `last`, …), binding (`sessions`, `models`, `messages`), parameter (`file`, `renaming`, `renameText`, …), custom event (`add-file`, `submit`, …) ve payload alanları (`at`, `file`), `let` (`reply`, `upload`, `b`), alias (`$group`, `$s`, `$m`, iki `$f`, üç `$file`, …) | 61 | Tanımlanan her yeni ad bir text'tir; bir state'le aynı adı taşıyan `renameText` parameter'ı da. Var olan type'ların alan adları Choice ile gelir. |
+| **Toplam** | **~181** | |
 
-Belgede zaten olduğu için text model'e gitmeyen metinler: title'daki `"New chat"`, text-input'un `accessibility.label`'ı `"Message"`, message'daki copy button'ının `"Copy"`'si, slider örneğindeki `"Effort"` ve boş text `""`. Çağrıların çoğu adlardan gelir; adların sayısı Jev'in hangi mevcut adı seçtiğine göre biraz değişir.
+Package'ta zaten olduğu için text model'e gitmeyen metinler: title'daki `"New chat"`, text-input'un `accessibility.label`'ı `"Message"`, message'daki copy button'ının `"Copy"`'si ve boş text `""`. `set(structure.instance, T)`'nin `structure.example`'dan yazdığı metinler de çağrı değildir: her button instance'ının ilk `"Button"`'ı ve effort'un `"Effort"`'u. Çağrıların çoğu adlardan gelir; engine'in adlarını kabul eden bir agent onlar için hiç çağrı yapmaz.
 
 ### Bitti kontrolü
 
@@ -1375,14 +1526,14 @@ Karar: Noul'ların hepsi yüksekse (örneğin ≥ 0.9) ve Score eşiğin üstün
 
 1. **Template kapsamı.** language.md'ye göre template dışarıdaki `$` değerlerini göremez; engine de bunları template içinde seçenek olarak sunmaz. Template'ler bu yüzden host'a parameter (`renaming`, `bind` `renameText`), custom event (`menu`, `rename`, `rename-cancel`, `regenerate`, `edit`, `remove`) ve local `$copied` ile bağlanır (#40, #41, #90). `menu` template'i `$openPath`'i `bind` parameter'ıyla alır (#83).
 2. **Doğrudan event'i olmayan tetikler.** Hepsinin artık bir satırı var: `$sessionId`'nin ve `$messages`'ın değişmesi `logic.when(…, changes)` (#97, #101), chunk ve bitiş `network.stream($generation)` ve `network.response($generation)` (#97), drop `manipulation.droppable.drop`, paste `manipulation.clipboard.paste` (#95). Focus kaybı rename'i iptal etmez; line input'un evrensel commit'idir (`input.commit`, #90). Custom event'in payload'ı `events.custom`'da tanımlıdır: `add-file: { file: file }` (#95).
-3. **İfade türleri.** [08](../language/08-document-editor.md) §8.6'nın türleri bu sample'a yeter. `all`, `find`, `group-by` ve `map`'in item başına ifadesi lambda'dır (`$x -> …`) ve function'ın argument'ı olarak kurulur (#38, #72, #73). Text `+` ile birleşmez; metinler interpolasyonla kurulur (language.md kural 7).
-4. **Ham değerler.** Sayılar Bağlam'daki varsayılan adımlardan gelir; token'sız değerler açık bir sorudur ([agent.md](../agent.md) "Token'ı olmayan değerler"). Renk seçenekleri variable'lardan geldiği için thumb'ın beyazı `color.thumb`'dır. Koşullu değerlerin `none` dalının (#59, #64) bir seçenek olarak sunulduğu varsayıldı; [schema/00](../language/schema/00-model.md) §15.3'e göre `none` bir satırın bütün değeri olarak seçenek değildir.
+3. **İfade türleri.** [08](../language/08-document-editor.md) §8.6'nın türleri bu sample'a yeter. `all`, `find`, `group-by` ve `map`'in item başına ifadesi lambda'dır ve function'ın argument'ı olarak kurulur (#38, #72, #73, #96). Parametresini editor adlandırır: `$x1 -> …` ([08](../language/08-document-editor.md) §8.6 madde 10). Text `+` ile birleşmez; metinler interpolasyonla kurulur (language.md kural 7).
+4. **Ham değerler.** Sayılar Bağlam'daki varsayılan adımlardan gelir; token'sız değerler açık bir sorudur ([agent.md](../agent.md) "Token'ı olmayan değerler"). Renk seçenekleri variable'lardan geldiği için thumb'ın beyazı `color.thumb`'dır. Koşullu değerlerin `none` dalı (#59, #64) bir seçenektir ([08](../language/08-document-editor.md) §8.6 madde 8); `none` bir satırın bütün değeri olarak sunulmaz.
 5. **Ontology.** Kullanılan her path ontology'dedir: `self.scroll.extent` bir readout'tur (#74), shimmer bütün `Gradient`'i path map'le canlandırır (#60, #71), dosya seçici `invoke system.file.open(…)` request'idir (#95).
 6. **Contract type'ları.** `role` (`user | assistant`), message `status` ve `effort` (`low | medium | high`) contract'ta symbol union'dır; agent onları Choice ile seçer.
 7. **Type'lar ve package dosyaları.** Contract, sample'lar, `types.dsn`, variable'lar, icon'lar ve `button`, `dropdown`, `menu` template'leri hazır varsayıldı (#1). Onlar da 08'in `create` komutuyla ve declaration node'larına `set` ile kurulabilir; bu tablo onları göstermez.
-8. **Adlar.** Yeni adlar (thing, state, parameter, custom event, alias) sonlu bir kümeden gelmez; text model'den gelir ve `rename` ya da declaration entry'siyle yazılır. agent.md text model'i sadece text değerleri için anıyor; burada çağrıların çoğu ad.
+8. **Adlar.** Yeni bir ad (thing, state, parameter, custom event, `let`, alias) engine'den hemen gelir: `thing-1`, `$state1`, `event-1` ([08](../language/08-document-editor.md) §8.7). Bu sample okunsun diye her ada anlamlı bir ad verir; agent bunun için text model'i çağırır ([agent.md](../agent.md) madde 5) ve adı `rename` ya da declaration entry'siyle yazar. Bu yüzden çağrıların çoğu ad; engine'in adlarıyla kurulan aynı package hiç ad çağrısı yapmaz.
 9. **Kopyalama.** messages-loading'in skeleton'ı `duplicate` ve `move` ile #71'den kopyalanır; kopyanın `existence.mounted`'ı silinir (#76).
 10. **Sıra.** Template'ler instance'lardan, state'ler handler'lardan önce kurulmalı; engine henüz olmayan şeyi seçenek olarak sunmaz. Jev her adımda sadece bir sonraki işlemi seçerken bu sıranın bulunması, agent.md'deki "Büyük isteklerin planlanması" açık noktasına bağlıdır.
 11. **Group'lar.** Shorthand'i olmayan bir group'a record yazılmaz (D2101). Anchor, selection, focus-scope, padding kenarları, `accessibility.value`, `manipulation.movable` ve `motion.*` bu yüzden leaf, alias ya da shorthand satırlarıdır (#56, #59, #63, #66, #67, #70, #78, #83). Shadow bir list'tir: `[{ … }]`.
-12. **`bind`.** Slider'ın değeri `$value: bind symbol` parameter'ıdır; argument `$effort` gibi bir lvalue'dur ve slider'ın yazımları doğrudan host'un cell'ine gider (#40, #82). Ayrı bir binding satırı yoktur.
+12. **`bind`.** Slider'ın değeri `$value: bind symbol` parameter'ıdır; argument `$effort` gibi bir lvalue'dur ve slider'ın yazımları doğrudan host'un cell'ine gider (#40, #82). Required bir `bind` olduğu için argument'ı `set(structure.instance, slider)` komutuyla birlikte kurulur; session-item'ın `renameText`'i de öyle (#72). Ayrı bir binding satırı yoktur.
 13. **Data'daki action ve kayıt güncelleme.** Menu item'ları action taşımaz, çünkü `action` type'ı yazılamaz. `menu` template'i `choose { id }` emit eder ve screen id'ye göre static bir `invoke` çalıştırır (#94). Assistant message'ı `$messages.value[id: $replyId]` lvalue'suyla yerinde güncellenir; bu yazmalar source'un optimistic overlay'ine gider (#96–98). Derived bir değere ya da bir `each` item'ına yazılmaz.

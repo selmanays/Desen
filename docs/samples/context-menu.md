@@ -49,7 +49,18 @@ thing menu
   accessibility.role: menu
   structure.template: true
   structure.parameters: { $items: list<MenuItem>, $level: number = 0, $openPath: bind list<text> = [] }
-  structure.example: { items: [{ id: "cut", label: "Cut", shortcut: "mod+x" }, { id: "paste", label: "Paste", shortcut: "mod+v", enabled: false }, { id: "sep-1", type: separator }, { id: "arrange", label: "Arrange", children: [{ id: "bring-to-front", label: "Bring to front" }] }] }
+  structure.example: {
+    items: [
+      { id: "cut", label: "Cut", shortcut: "mod+x" },
+      { id: "paste", label: "Paste", shortcut: "mod+v", enabled: false },
+      { id: "sep-1", type: separator },
+      {
+        id: "arrange",
+        label: "Arrange",
+        children: [{ id: "bring-to-front", label: "Bring to front" }],
+      },
+    ],
+  }
 
   thing entry
     structure.each: $items
@@ -154,7 +165,30 @@ thing target-area
     set $openPath = [],
   ]
   state.local: { $menu: desen::Point?, $openPath: list<text> = [], $pasting: handle<{ text: text?, files: list<file> }>? }
-  state.derived: { $canPaste = plain-text in (self.system.clipboard.formats ?? [plain-text]), $menuItems: list<MenuItem> = [{ id: "cut", label: "Cut", shortcut: "mod+x" }, { id: "copy", label: "Copy", shortcut: "mod+c" }, { id: "paste", label: "Paste", shortcut: "mod+v", enabled: $canPaste }, { id: "sep-1", type: separator }, { id: "arrange", label: "Arrange", children: [{ id: "bring-to-front", label: "Bring to front", shortcut: "mod+]" }, { id: "send-to-back", label: "Send to back", shortcut: "mod+[" }, { id: "align", label: "Align", children: [{ id: "align-left", label: "Left" }, { id: "align-center", label: "Center" }, { id: "align-right", label: "Right" }] }] }, { id: "sep-2", type: separator }, { id: "delete", label: "Delete", shortcut: "Backspace" }] }
+  state.derived: {
+    $canPaste = plain-text in (self.system.clipboard.formats ?? [plain-text]),
+    $menuItems: list<MenuItem> = [
+      { id: "cut", label: "Cut", shortcut: "mod+x" },
+      { id: "copy", label: "Copy", shortcut: "mod+c" },
+      { id: "paste", label: "Paste", shortcut: "mod+v", enabled: $canPaste },
+      { id: "sep-1", type: separator },
+      {
+        id: "arrange",
+        label: "Arrange",
+        children: [
+          { id: "bring-to-front", label: "Bring to front", shortcut: "mod+]" },
+          { id: "send-to-back", label: "Send to back", shortcut: "mod+[" },
+          {
+            id: "align",
+            label: "Align",
+            children: [{ id: "align-left", label: "Left" }, { id: "align-center", label: "Center" }, { id: "align-right", label: "Right" }],
+          },
+        ],
+      },
+      { id: "sep-2", type: separator },
+      { id: "delete", label: "Delete", shortcut: "Backspace" },
+    ],
+  }
   network.response($pasting): [
     if event.result.text != none then invoke paste(text: event.result.text),
     set $pasting = none,
@@ -179,14 +213,24 @@ thing target-area
     geometry.position.anchor.shift: true
     // the template knows no commands: it reports the chosen id, and the screen runs it
     events.on.choose: [
-      match event.id { "cut": invoke cut(), "copy": invoke copy(), "paste": set $pasting = invoke system.clipboard.read(), "bring-to-front": invoke bringToFront(), "send-to-back": invoke sendToBack(), "align-left": invoke alignLeft(), "align-center": invoke alignCenter(), "align-right": invoke alignRight(), "delete": invoke delete() },
+      match event.id {
+        "cut": invoke cut(),
+        "copy": invoke copy(),
+        "paste": set $pasting = invoke system.clipboard.read(),
+        "bring-to-front": invoke bringToFront(),
+        "send-to-back": invoke sendToBack(),
+        "align-left": invoke alignLeft(),
+        "align-center": invoke alignCenter(),
+        "align-right": invoke alignRight(),
+        "delete": invoke delete(),
+      },
       set $menu = none,
     ]
     events.on.dismiss: set $menu = none
     structure.instance: menu
 ```
 
-Formatter declaration değerlerini ve `match`'i hiç kırmaz ([08](../language/08-document-editor.md) §4.5); `state.derived` ve `events.on.choose`'un `match`'i bu yüzden tek satırdır. Menu data'sı, üç seviye:
+Formatter bir değeri genişliğine değil biçimine göre kırar ([08](../language/08-document-editor.md) §4.5). `state.derived` iç içe menu data'sı yüzünden, `events.on.choose`'un `match`'i dokuz kolu olduğu için eleman başına bir satırdır. `state.local` ise tek satırdır: üç entry'si var, derinliği 2'dir ve `$pasting`'in record type'ı bir container sayılmaz. Align'ın `children` list'i de üç elemanlı ve derinliği 2 olduğu için tek satırdır. Menu data'sı, üç seviye:
 
 | Seviye 1 | Seviye 2 | Seviye 3 | Shortcut |
 |---|---|---|---|
@@ -314,33 +358,47 @@ Jev her adımda şu state'e karşı değerlendirir:
 
 **Tablonun okunuşu** (altı sample'da ortak):
 
-- Bir satır bir ya da birkaç atomik sorudur: `→` sırayla, `∥` aynı istekte paralel sorulur; `×n` soru sayısıdır. Choice seçimi, olasılıkları ve confidence'ı döner; tabloda sadece seçim yazılır.
-- Tek seçenekli soru Jev'e gitmez; engine seçeneği doğrudan uygular.
-- **İşlem:** [08](../language/08-document-editor.md) §8.3'ün komutları (`open`, `select`, `add`, `set`, `remove`, `create`, `rename` …) ve agent protokolünün `done`'ı. Yeni bir template ya da screen `create` ile kendi dosyası ve page'iyle doğar; bir page `open` ile açılır.
-- **Yerleştirme:** `area(page)` (page root'unun son child'ı), `inside(x)`, `before(x)`, `after(x)`. `add` yeni thing'i `thing-<n>` adıyla doğurur ve seçili yapar; anlamlı adı `rename` verir. `set` seçili thing'e uygulanır. Aynı adı taşıyan thing'ler seçeneklerde parent'larıyla ayrılır: `world/node-view`.
-- **Property:** alan → grup → leaf; grubu olmayan alanda alan → leaf. Komutun path'i bir satırda durabilen bir entry'dir: leaf, shorthand'li group, alias, mode group, handler ya da declaration ([schema/00](../language/schema/00-model.md) §15.7). language.md'deki `geometry.size.min.height` gibi, `min` ve `max`'ın alanları da path olarak seçilir. Type'ı record olan bir leaf'in değeri tek bir record olarak kurulur. Instance'ta alan listesinde `arguments` da vardır; seçilince template'in parameter'ları sunulur.
-- **Değer:** önce türü, sonra parçaları seçilir. [08](../language/08-document-editor.md) §8.6'nın türleri: `constant`, `design variable`, `state or parameter`, `runtime value`, `thing reference`, `operator`, `function`, `condition`, `match`, `text template`, `new list`, `new record`, action slot'larında `action`.
-- **Değişken uzunluk:** declaration entry'leri, list item'ları, record alanları ve operand'lar tek tek eklenir; her öğeden önce `add …` / `finish` Choice'u sorulur. `match`'in konusu bir union ise engine her üye için bir kol açar. Declaration record'u (`state.local`, `state.derived`, `structure.parameters`) `finish`'te tek bir `set` ile yazılır; önceki entry'ler sonrakilerin ifadelerinde seçenek olur.
-- **Metin:** text bir değerin seçenekleri `generate with text model` ve belgedeki mevcut metinlerdir. Metin belgede varsa (bir ad ya da label) Choice ile seçilir, text model çağrılmaz.
-- **Komut sütunu:** değerler okunsun diye [language.md](../language.md) yazımıyla gösterilir. Agent bunları yazmaz; engine seçimlerden kurar. Renkler `var(…)` ile design variable, sayılar Bağlam'daki adımlardan seçilen literal'lerdir. Her komuttan sonra checker çalışır.
+- **Sorular.** Bir satır bir ya da birkaç atomik sorudur: `→` sırayla, `∥` aynı istekte paralel sorulur; `×n` soru sayısıdır. Üç soru türü vardır ([agent.md](../agent.md)):
+  - **Choice:** engine'in sunduğu sonlu kümeden bir seçenek. Seçimi, olasılıkları ve confidence'ı döner; tabloda sadece seçim yazılır.
+  - **Noul:** tek bir önermenin doğru olma olasılığı, 0..1; tabloda `≈ 1` gibi yazılır.
+  - **Score:** bir rubric'e göre puan.
+
+  "Package hazır mı?" gibi evet/hayır soruları Noul'dur. Bitti kontrolünde Noul önermeleri ve Score rubric'i aynı istekte paralel sorulur (`Noul ×n ∥ Score`); checker temizse ve hepsi eşiğin üstündeyse agent `done` seçer. Tek seçenekli bir soru Jev'e gitmez; engine o seçeneği doğrudan uygular. Text model çağrısı bir Jev sorusu değildir, ayrı bir sağlayıcıdır; tabloda "(text model)" diye yazılır.
+- **İşlem.** Her komuttan önce "Hangi işlem?" Choice'u sorulur. Seçenekleri [08](../language/08-document-editor.md) §8.3'ün komutları (`open`, `select`, `add`, `set`, `remove`, `duplicate`, `move`, `delete`, `create`, `add-asset`, `rename`, `fix`, `undo`, `redo`) ve agent protokolünün `done` seçimidir; `done` bir editor komutu değildir. Sadece o an en az bir global geçerli seçeneği olan komutlar sunulur; tabloda `…` geri kalanları gösterir. Tablolar bu soruyu çoğu satırda yazmaz; nerede kısaltıldığını "Bu tabloya özel" söyler.
+- **Seçim ve page'ler.** `set` ve `remove` düzenlenen node S'ye uygulanır: seçili canvas node'unu tanımlayan belge thing'i ([08](../language/08-document-editor.md) §8.2 madde 4). Template içi bir node'u düzenlemek template dosyasını değiştirir. Seçim yokken hiçbir `set` ya da `remove` sunulmaz. `select`'in seçenekleri açık page'in canvas node'ları, declaration node'ları ve `none`'dır. `open(page)` bir screen ya da template page'ini açar ve seçimi kaldırır. `create(screen, …)` ve `create(template, …)` dosyayı iskeletiyle yazar (template'te `structure.template: true`) ve yeni page'i `open` gibi açar; root'a satır yazmadan önce `select` gelir.
+- **Yerleştirme.** `add` ve `move`'un placement seçenekleri: `area(page)` (açık page root'unun son child'ı), düzenlenen dosyadaki her thing x için `inside(x)` (x'in son child'ı), root olmayan her thing için `before(x)` ve `after(x)`. `add` satırsız bir thing doğurur ve onu seçer. Tablolar thing'leri kısa adıyla, ad tek değilse parent'larıyla yazar (`world/node-view`); komutlar hedeflerini identity'leriyle adlandırır ([08](../language/08-document-editor.md) §6.1).
+- **Property.** `set`'in hedefi ontology ağacında kademe kademe seçilir: alan → grup(lar) → entry; grubu olmayan alanda alan → entry ([schema/00](../language/schema/00-model.md) §15.7). Sunulan entry'ler bir satırda durabilenlerdir: leaf, shorthand'li ya da composite group, alias, mode group, handler, declaration ve `structure.each`. Shorthand'i olmayan bir group'a record yazılmaz (D2101); leaf'leri ayrı ayrı `set` edilir. Thing'de zaten olan bir key ve satırı hata doğuracak bir entry sunulmaz. Keyed bir path her zaman sunulur ve key kısmı ayrıca seçilir: `set(interaction.keyboard.key("Enter"), …)` ([schema/00](../language/schema/00-model.md) §15.6). Instance'ta alan listesinde `arguments` da vardır; seçilince template'in henüz verilmemiş parameter'ları sunulur. Bir declaration entry'si de hedeftir: `S@state.local:$x`, kısa yazımıyla `set(state.local:$x, { $x = 0 })`; `state.derived`, `state.persistence`, `state.history`, `structure.parameters`, `data.binding` ve `events.custom` (`S@events.custom:press`) aynı biçimdedir.
+- **Instance.** `set(structure.instance, T)` required parameter'ları olan bir T için de sunulur. Komut S'de argument'ı olmayan her required parameter'ın argument'ını da yazar: değeri T'nin `structure.example`'ındaki alanı, alan yoksa type'ının zero value'sudur ([05](../language/05-expressions-types-functions.md) §2.3). Geçerlilik bu argument'larla birlikte komutun bütün sonucuna göre değerlendirilir. Agent argument'ları sonra `set(label, …)` gibi komutlarla değiştirir.
+- **Değer.** Önce tür, sonra parçaları seçilir ([agent.md](../agent.md) madde 3, [08](../language/08-document-editor.md) §8.6). Türler, sunuluş sırasıyla: `constant` (facet'in sabitleri: symbol üyeleri, boolean'lar, adımlar, asset'ler, mevcut metinler), `design variable` (type'ı uyan token, `var(c.e)`), `state or parameter`, `runtime value` (capability okumaları), `thing reference`, `operator`, `function`, `condition` (`? :`), `match` (konulu ya da konusuz), `text template` (`"{$count} items"`), `new list`, `new record`, sadece action slot'larında `action`, ve `none`. Engine bir türü sadece onu hatasız tamamlayabiliyorsa sunar. Parçalar aynı kurallarla, kendi beklenen type'larıyla sorulur: operatörün iki tarafı, function'ın argument'ları, koşul ve iki dalı, `match`'in konusu ve kolları, list ve record'un elemanları.
+  - **Kapsam.** Bir hole'un seçenekleri site'ında görünen adlardır: thing'in ve ancestor'larının `structure.each` alias'ları ve declaration'ları (`existence.mounted` de alias'ları ve ancestor'ların declaration'larını görür, thing'in kendi state'lerini görmez), içinde bulunulan `let`'ler, alias'lar ve lambda parametreleri, handler'larda `event`'in alanları ([05](../language/05-expressions-types-functions.md) §6.1).
+  - **`none`** "atanmamış" demektir. Beklenen type optional olduğunda ya da leaf atanmamış kalabildiğinde sunulur: koşulun dalları, `match` kolları, optional alanlar ve argument'lar, örneğin `self.responsive.pointer == coarse ? 44 : none`. Bir satırın bütün değeri olarak sunulmaz; satırı temizlemek `remove`'dur.
+  - **Sabit konumlar.** Parameter default'ları, `structure.example` ve variables değerleri sadece sabit kuran türleri alır: literal'ler, token'lar, list ve record kurma, argument'ları sabit olan saf function çağrıları (`time("2026-01-01T00:00:00Z")`).
+  - **Type'lar.** Entry type'ları ve `create`'in type'ı type kurucusundan seçilir: built-in'ler, package ve dependency type'ları, symbol union'ları, record, `list`, `map`, optional. Handle ve source type'ları tek seçenektir: "M contract action'ının result'unun handle'ı", "S system request'inin result'unun handle'ı", timer için `handle<none>`, "M data üyesinin source'u" ([08](../language/08-document-editor.md) §8.5).
+  - **Lambda parametreleri** seçenek değildir: editor onları `$x<n>` ve `($x<n>, $i<n>)` diye, `$item`, `$index` ve görünen adlarla çakışmadan adlandırır ([08](../language/08-document-editor.md) §8.6 madde 10).
+  - **Sayılar ve renkler.** Type'ı uyan her token bir seçenektir; bir number ya da length collection'ının entry'leri o ölçeğin adımlarıdır. Engine'in ayrılmış ölçek kataloğu yoktur. Package'ta token yokken sunulacak değerler açık sorudur; her sample kullandığı değerleri Bağlam'da verir.
+- **Değişken uzunluk.** List item'ları, record alanları, declaration entry'leri, `match` kolları ve action listesi item'ları tek tek kurulur; her öğeden önce `add …` / `finish` Choice'u sorulur (`add item`, `add field`, `add entry`, `add arm`). Tablolar aynı döngüyü bir `and`/`or` zincirinin operand'ları ve bir tuple `match`'in konuları için de gösterir. `finish` sadece değer hatasız tamamlanabiliyorsa sunulur: required alanlar dolu, guard `match`'in son kolu `_`, konulu `match`'in kolları konunun type'ını kapsıyor. Bir kolun deseni bir ya da birkaç üyedir (`nw | w | sw`). Symbol'lerden oluşan bir list literal'inin alias'ı üyelerin union'ıdır: `structure.each: [sm, md, lg]` için üç kollu bir `match $item` `_` istemez. Bir declaration bütün olarak (`set(state.local, { … })`, entry'ler döngüyle) ya da entry entry (`set(state.local:$x, …)`) yazılır; yazılan entry'ler sonraki komutların seçeneklerinde görünür.
+- **Adlar ve text model.** Yeni bir thing, state, parameter, custom event, `let`, alias, collection entry'si ya da symbol adını engine'den hemen alır, model çağrısı olmadan: `thing-<n>`, `$state<n>`, `$param<n>`, `event-<n>`, `entry-<n>` ([08](../language/08-document-editor.md) §8.7). n, adın kapsamında (thing'ler ve `$` adları için dosyada) boş olan en küçük sayıdır; önceki `thing-1` yeniden adlandırıldıysa sonraki `add` yine `thing-1` doğurur. Agent anlamlı bir ad isterse text model'i çağırmaya karar verebilir ([agent.md](../agent.md) madde 5): bir ad sorusunun seçenekleri engine'in adı ve `generate with text model`'dir, başka değil. Bir thing'in anlamlı adını `rename(thing-1, …)` verir; bir değerin içindeki yeni adlar değer kurulurken seçilir. Text model'in asıl işi görünen metinlerdir: text bir değerin seçenekleri `generate with text model`, package'ta zaten geçen text'ler ve text token'larıdır. Metin belgede varsa Choice ile seçilir ve text model çağrılmaz. `text template`'in sabit parçaları text'tir; `{…}` yuvaları ifade olarak kurulur.
+- **Komut sütunu.** Değerler okunsun diye [language.md](../language.md) yazımıyla, tek satır olarak gösterilir; agent metin yazmaz, engine değeri seçimlerden kurar. Kısa yazım S'ye göredir: `set(p, v)`, `set(S@p, v)`'dir. Dosyalarda aynı değer biçimine göre kırılır: en çok 4 elemanlı, kırılan elemanı olmayan ve derinliği en çok 2 olan list, record, declaration ve `match` tek satırdır; 2 ya da daha çok action'lı bir list her zaman kırılır ([08](../language/08-document-editor.md) §4.5).
+- **Geçerlilik.** Her komuttan sonra checker çalışır. Sunulan her seçenek global geçerlidir: uygulandığında belgeye yeni bir hata eklemez; uyarılar engellemez ([08](../language/08-document-editor.md) §8.4). Birden çok node yazan bir komut (iskeletler, `set(structure.instance, T)`'nin argument'ları, bir rename'in referansları) bütün sonucuyla değerlendirilir. Agent hole'lu bir değer yazmaz; değeri bütün parçaları dolunca tek bir `set` ile yazar. Bu yüzden geçersiz bir package üretemez ve olmayan bir property uyduramaz.
 
 Bu tabloya özel:
-- Her komuttan önce "Hangi işlem?" Choice'u sorulur. Tabloda satır 2'de görünür; diğer satırlarda seçim `set`'tir ya da hücrede yazılıdır (`create`, `open`, `select`, `add`, `rename`).
-- Her text model çağrısından önce "Ad nereden?" ya da "Değer nereden?" Choice'u sorulur; tabloda yazılmaz.
-- 1–60 arası satırlar, 29 ve 41–47 dışında, tek bir Jev isteği ya da text model çağrısıdır; harfli satırlar aynı istekte paralel sorulur. 29, 41–47 ve 61–104 arası satırlar birden çok soruyu gruplar.
-- **add + ad:** `add(…)` satırsız bir `thing-1` doğurur, `rename(thing-1, …)` ona text model'den gelen adı verir. Önceki `thing-1` yeniden adlandırıldığı için her `add` yine `thing-1` doğurur.
+- "Hangi işlem?" tabloda satır 2 ve 104'te görünür; diğer satırlarda seçim `set`'tir ya da hücrede yazılıdır (`create`, `open`, `select`, `add`, `rename`).
+- Her text model çağrısından önce bir Choice sorulur ve tabloda yazılmaz: bir ad için "Ad nereden?" (engine'in adı, örneğin `thing-1`, `$state1`, `event-1`, ya da `generate with text model`), görünen bir metin için "Değer nereden?" (`generate with text model` ya da package'taki metinler). Bu sample'da agent her yeni adı text model'den alır; tek istisna 73'teki `structure.each` alias'ıdır, orada engine'in adı, yani `as`'sız örtük `$item` seçilir.
+- 1–60 arası satırlar, 29 ve 41–47 dışında, tek bir Jev isteği ya da text model çağrısıdır; harfli satırlar aynı istekte paralel sorulur. 29, 41–47 ve 61–103 arası satırlar birden çok soruyu gruplar.
+- 51, 56 ve 60'ta action listesinin `add item` / `finish` Choice'u ile eklenecek action'ın seçimi tek satırda yazıldı: `finish` dışındaki seçenekler `add item`'dan sonra sorulan sorunundur.
+- **add + ad** = `add(…)`, "Ad nereden?" → text model, `rename(thing-1, …)`.
 
 | # | Soru (tür) | Seçenekler | Seçilen | Komut |
 |---|---|---|---|---|
 | | **target-area** (tam ayrıntı) | | | |
 | 1 | Package hazır mı? (Noul) | `The package defines every type, contract action, color variable and vector asset this request needs.` | ≈ 1 | — |
-| 2 | Hangi işlem? (Choice) | `open`, `select`, `add`, `set`, `remove`, `create`, `rename`, …, `done` | `select` | — |
-| 3 | Hangi node? (Choice) | `target-area` (canvas), `MenuItem`, contract members, `color`, manifest, `none` | `target-area` | `select(target-area)` |
-| 4 | Hangi alan? (Choice) | `identity`, `existence`, `geometry`, `layout`, … (23 domains) | `geometry` | — |
-| 5 | Hangi grup? (Choice) | `position`, `size`, `transform`, `space` | `size` | — |
+| 2 | Hangi işlem? (Choice; seçim yok, `set` ve `remove` sunulmaz) | `open`, `select`, `add`, `delete`, `create`, `add-asset`, `rename`, …, `done` | `select` | — |
+| 3 | Hangi node? (Choice) | `target-area` (canvas), `MenuItem`, contract members, samples, `color`, manifest, `none` | `target-area` | `select(target-area)` |
+| 4 | Hangi alan? (Choice) | `identity`, `existence`, `geometry`, `layout`, …: the domains with an offerable entry; `actions` and `responsive` have none | `geometry` | — |
+| 5 | Hangi grup? (Choice; `space`'in yazılabilir entry'si yok) | `position`, `size`, `transform` | `size` | — |
 | 6 | Hangi property? (Choice) | `size` (shorthand: `width`, `height`), `width`, `height`, `min`, `max`, `aspect-ratio` | `size` | — |
 | 7 | Hangi değer? (Choice) | `fill`, `fit`, size steps | `fill` | `set(geometry.size, fill)` |
-| 8 | Hangi alan? (Choice) | 23 domains | `state` | — |
+| 8 | Hangi alan? (Choice) | domains, as in 4 | `state` | — |
 | 9 | Hangi property? (Choice) | `local`, `derived`, `persistence`, `history`, `mode` | `local` | — |
 | 10 | Sonraki entry? (Choice) | `add entry`, `finish` | `add entry` | — |
 | 11 | State'in adı (text model) | — | `menu` | — |
@@ -355,11 +413,11 @@ Bu tabloya özel:
 | 20 | Default'un türü? (Choice) | `constant`, `state or parameter`, `runtime value`, `operator`, `function`, `new list` | `constant` | — |
 | 21 | Hangi sabit? (tek seçenek, Jev'e gitmez) | `[]` | `[]` | — |
 | 22 | Sonraki entry? (Choice) | same as 10 | `finish` | `set(state.local, { $menu: desen::Point?, $openPath: list<text> = [] })` |
-| 23 | Hangi alan? (Choice) | 23 domains | `state` | — |
+| 23 | Hangi alan? (Choice) | domains, as in 4 | `state` | — |
 | 24 | Hangi property? (Choice) | `derived`, `persistence`, `history`, `mode` (`local` artık var, sunulmaz) | `derived` | — |
 | 25 | Sonraki entry? (Choice) | same as 10 | `add entry` | — |
 | 26 | Derived state'in adı (text model) | — | `canPaste` | — |
-| 27 | Değerin türü? (Choice) | `constant`, `design variable`, `state or parameter`, `runtime value`, `thing reference`, `operator`, `function`, `condition`, `match`, `new list`, `new record` | `operator` | — |
+| 27 | Değerin türü? (Choice) | `constant`, `design variable`, `state or parameter`, `runtime value`, `thing reference`, `operator`, `function`, `condition`, `match`, `text template`, `new list`, `new record` | `operator` | — |
 | 28 | Hangi operatör? (Choice) | `==`, `!=`, `<`, `>`, `in`, `not in`, `and`, `or`, `not`, `??`, … | `in` | — |
 | 29 | Operand'lar (Choice ×10) | kinds as 27; readouts whose type is a list: `system.clipboard.formats`, `interaction.keyboard.held`, …; symbols `plain-text`, `files`, `payload` | sağ: `operator` → `??` → `runtime value` → `self` → `system` → `clipboard` → `formats`, sonra `new list` → `plain-text`; sol: `constant` → `plain-text` | — |
 | 30 | Sonraki entry? (Choice) | same as 10 | `add entry` | — |
@@ -383,17 +441,17 @@ Bu tabloya özel:
 | 45 | `Bring to front`, `Send to back`: 35–40 gibi | — | `"bring-to-front"`, `"mod+]"`; `"send-to-back"`, `"mod+["` | — |
 | 46 | `Left`, `Center`, `Right`: 35–39 gibi; 38a düşük, shortcut yok | — | `"align-left"`, `"align-center"`, `"align-right"` | — |
 | 47 | Sonraki item? (Choice; her seviyenin sonunda, ×3), sonra Sonraki entry? (Choice) | `add item`, `finish`; `add entry`, `finish` | `finish`; `finish` | `set(state.derived, { $canPaste = plain-text in (self.system.clipboard.formats ?? [plain-text]), $menuItems: list<MenuItem> = [ … ] })` |
-| 48 | Hangi alan? (Choice) | 23 domains | `interaction` | — |
+| 48 | Hangi alan? (Choice) | domains, as in 4 | `interaction` | — |
 | 49 | Hangi grup? (Choice) | `pointer`, `gesture`, `keyboard`, `focus`, `cursor` | `pointer` | — |
 | 50 | Hangi property? (Choice) | `click`, `double-click`, `hover`, `press`, `release`, `move`, `wheel`, `context`, `passthrough` | `context` | — |
 | 51 | Listeye hangi action eklenir? (Choice) | `set`, `toggle`, `increment`, `focus`, `invoke`, `emit`, `if`, `after`, …, `finish` | `set` | — |
 | 52 | Hangi state? (Choice) | `$menu`, `$openPath` | `$menu` | — |
-| 53 | Değerin türü? (Choice) | `constant`, `state or parameter`, `runtime value`, `condition`, `operator`, `function` | `state or parameter` | — |
+| 53 | Değerin türü? (Choice; type `desen::Point?`) | `constant`, `state or parameter`, `runtime value`, `operator`, `function`, `condition`, `match`, `none` | `state or parameter` | — |
 | 54 | Hangi değer? (Choice; type'ı `desen::Point` olanlar, event alanları dahil) | `$menu`, `event.position`, `event.delta` | `event.position` | — |
 | 55 | Hangi space? (Choice, argument) | `screen`, `viewport`, `world`, `local`, things | `viewport` | — |
 | 56 | Listeye hangi action eklenir? (Choice) | same as 51 | `set` | — |
 | 57 | Hangi state? (Choice) | same as 52 | `$openPath` | — |
-| 58 | Değerin türü? (Choice) | same as 53 | `constant` | — |
+| 58 | Değerin türü? (Choice; type `list<text>`, optional değil, `none` sunulmaz) | `constant`, `state or parameter`, `operator`, `function`, `condition`, `match`, `new list` | `constant` | — |
 | 59 | Hangi sabit? (tek seçenek, Jev'e gitmez) | `[]` | `[]` | — |
 | 60 | Listeye hangi action eklenir? (Choice) | same as 51 | `finish` | `set(interaction.pointer.context, [set $menu = event.position(viewport), set $openPath = []])` |
 | | **backdrop** | | | |
@@ -402,16 +460,16 @@ Bu tabloya özel:
 | 63 | `geometry` → `position` (mode group); `geometry` → `size` | `relative`, `absolute`, `fixed`, `sticky`; `fill`, `fit`, size steps | `fixed`; `fill` | `set(geometry.position, fixed)`, `set(geometry.size, fill)` |
 | 64 | Handler'lar: `interaction` → `pointer` → `press`; `logic` → `when`, koşul `operator` → `not` → `runtime value` → `self` → `system` → `window` → `focused`. Action: `set` → `$menu` → `none` | — | `set $menu = none` | `set(interaction.pointer.press, set $menu = none)`, `set(logic.when(not self.system.window.focused), set $menu = none)` |
 | | **menu** (template) | | | |
-| 65 | `create` → kind → ad (text model); `open`; `select` | `screen`, `template`, `type`, …; pages `menu`, `target-area`; canvas nodes of `menu` | `template`, `menu`; `menu`; `menu` | `create(template, menu, none)`, `open(menu)`, `select(menu)` |
+| 65 | `create` → kind → ad (text model); `select`. `create` iskeleti yazar (`structure.template: true`) ve yeni page'i açar | `screen`, `template`, `type`, …; canvas nodes of `menu` | `template`, `menu`; `menu` | `create(template, menu, none)`, `select(menu)` |
 | 66 | `structure` → `parameters`: ×3 Sonraki entry? → ad (text model) → type → default, sonra `finish` | `add entry`, `finish`; `number`, `text`, `list<MenuItem>`, `bind …`, …; `no default`, constants | `$items: list<MenuItem>`; `$level: number = 0`; `$openPath: bind list<text> = []` | `set(structure.parameters, { $items: list<MenuItem>, $level: number = 0, $openPath: bind list<text> = [] })` |
 | 67 | `structure` → `example`: `items` alanı → `new list` → 4 item, 35–46'daki gibi; metinler belgede var | fields: `items`, `level`, `openPath`; existing texts | Cut; Paste, `enabled: false`; `sep-1`; Arrange ve bir child | `set(structure.example, { items: [{ id: "cut", label: "Cut", shortcut: "mod+x" }, …] })` |
-| 68 | `events` → `custom`: ×2 Sonraki entry? → ad (text model) → payload (`none` ya da `new record type`: alan adı text model'den, type Choice), sonra `finish` | `add entry`, `finish`; `text`, `number`, … | `choose: { id: text }`; `dismiss` | `set(events.custom, [choose: { id: text }, dismiss])` |
+| 68 | `events` → `custom`: ×2 Sonraki entry? → ad (text model) → payload (`no payload` ya da type kurucusundan bir record: `add field` → alan adı (text model) → alan type'ı (Choice), `finish`), sonra `finish` | `add entry`, `finish`; `no payload`, `record`; `text`, `number`, … | `choose: { id: text }`; `dismiss` | `set(events.custom, [choose: { id: text }, dismiss])` |
 | 69 | `layout` → `distribution` → `padding`; `geometry` → `size` → `min` → `width`. `layout.flow`'un default'u `vertical`'dır; satırı yazılmaz | space steps; size steps | `4`; `200` | `set(layout.distribution.padding, 4)`, `set(geometry.size.min.width, 200)` |
 | 70 | `appearance`: `fill` → `color`; `border` → `width`, `color`, `radius`; `effect` → `shadow` (`new list` → record: `y`, `blur`, `color`) | color variables; border width `1`; radius `4`, `8`; shadow `8`, `24` | `color.surface`; `1`, `color.border`, `8`; `[{ y: 8, blur: 24, color: var(color.shadow) }]` | `set(appearance.fill.color, var(color.surface))`, `set(appearance.border.width, 1)`, `set(appearance.border.color, var(color.border))`, `set(appearance.border.radius, 8)`, `set(appearance.effect.shadow, [{ y: 8, blur: 24, color: var(color.shadow) }])` |
 | 71 | `interaction` → `focus` → `autofocus` (`operator` → `==` → `$level` → `0`); `focus-scope` → `trap`, `navigation`, `typeahead`; `accessibility` → `role` | `true`, `false`; `horizontal-arrows`, `vertical-arrows`, `arrows`, `grid`; roles | `$level == 0`; `true`, `vertical-arrows`, `true`; `menu` | `set(interaction.focus.autofocus, $level == 0)`, `set(interaction.focus.focus-scope.trap, true)`, `set(interaction.focus.focus-scope.navigation, vertical-arrows)`, `set(interaction.focus.focus-scope.typeahead, true)`, `set(accessibility.role, menu)` |
 | 72 | `motion` → `transition` → `enter` → `from` (path map: `existence.opacity` → `0`), `duration` | animatable paths; opacity `0`, `1`; duration steps | `{ existence.opacity: 0 }`; `100ms` | `set(motion.transition.enter.from, { existence.opacity: 0 })`, `set(motion.transition.enter.duration, 100ms)` |
 | | **entry** | | | |
-| 73 | add + ad; `structure` → `each`: source, `as`'sız (alias `$item`) | `inside(menu)`; `$items`; `as` yok, `as` ve bir ad | `inside(menu)`, `entry`; `$items` | `add(inside(menu))`, `rename(thing-1, entry)`, `set(structure.each, $items)` |
+| 73 | add + ad; `structure` → `each`: source → alias adı ("Ad nereden?"). Hiçbir ancestor ya da descendant `$item` tanımlamadığı için engine'in adı `as`'sız örtük `$item`'dır | `inside(menu)`; `$items`; engine'in adı (`as`'sız), `generate with text model` | `inside(menu)`, `entry`; `$items`; engine'in adı | `add(inside(menu))`, `rename(thing-1, entry)`, `set(structure.each, $items)` |
 | | **separator**, **line** | | | |
 | 74 | add + ad; `existence.mounted`: `operator` → `==` → `$item` → `type` → üye | `inside(entry)`; `separator` | `inside(entry)`, `separator`; `$item.type == separator` | `add(inside(entry))`, `rename(thing-1, separator)`, `set(existence.mounted, $item.type == separator)` |
 | 75 | `geometry.size.height`; `layout.distribution.justification` | size steps; `start`, `center`, `end` | `9`; `center` | `set(geometry.size.height, 9)`, `set(layout.distribution.justification, center)` |
@@ -428,7 +486,7 @@ Bu tabloya özel:
 | 84 | shortcut: add + ad; `content.text.value`: `condition` → test `$item.shortcut` → `function` → `format-shortcut` → `$item.shortcut`, else `none`; `content.text.fill`: `condition` | `after(label)`; functions whose result is `text`: `format-shortcut`, `lower`, `trim`, … | `shortcut`; `$item.shortcut ? format-shortcut($item.shortcut) : none`; `$highlighted ? var(color.on-primary) : var(color.text-muted)` | `add(after(label))`, `rename(thing-1, shortcut)`, `set(content.text.value, …)`, `set(content.text.fill, …)` |
 | 85 | arrow: add + ad; `existence.visible`: `operator` `!=`; `content.vector` (asset); `content.vector.fill` | `after(shortcut)`; `chevron-right`, `$item.icon` | `arrow`; `$item.children != none`; `chevron-right`; `$highlighted ? var(color.on-primary) : var(color.text-muted)` | `add(after(shortcut))`, `rename(thing-1, arrow)`, `set(existence.visible, $item.children != none)`, `set(content.vector, chevron-right)`, `set(content.vector.fill, …)` |
 | | **submenu** (recursive instance) | | | |
-| 86 | add + ad; `structure` → `instance` (template kendini de sunar: `structure.recursion`); argument'lar: `items` (`operator` `??`), `level` (`operator` `+`), `openPath` (lvalue) | `after(arrow)`; templates: `menu`; lvalues: `$openPath` | `submenu`; `menu`; `$item.children ?? []`; `$level + 1`; `$openPath` | `add(after(arrow))`, `rename(thing-1, submenu)`, `set(structure.instance, menu)`, `set(items, $item.children ?? [])`, `set(level, $level + 1)`, `set(openPath, $openPath)` |
+| 86 | add + ad; `structure` → `instance` (template kendini de sunar: `structure.recursion`). Komut required `items`'ı da yazar: değeri `structure.example`'ın `items`'ıdır. Sonra `items` (`operator` `??`); `arguments` → `level` (`operator` `+`), `openPath` (lvalue) | `after(arrow)`; templates: `menu`; lvalues: `$openPath` | `submenu`; `menu`; `$item.children ?? []`; `$level + 1`; `$openPath` | `add(after(arrow))`, `rename(thing-1, submenu)`, `set(structure.instance, menu)` (+ `items: [ … ]`), `set(items, $item.children ?? [])`, `set(level, $level + 1)`, `set(openPath, $openPath)` |
 | 87 | `existence.mounted`: `operator` `==` | — | `$openPath[$level] == $item.id` | `set(existence.mounted, $openPath[$level] == $item.id)` |
 | 88 | `geometry.position` (mode group); `geometry.position.anchor` → `to` (thing), `placement`, `cross-offset`, `flip`, `shift` | `relative`, `absolute`, `fixed`, `sticky`; `@row`, `@entry`, `@menu`, …; `Placement` members; ±space steps; `true`, `false` | `fixed`; `@row`, `end-top`, `-4`, `true`, `true` | `set(geometry.position, fixed)`, `set(geometry.position.anchor.to, @row)`, `set(geometry.position.anchor.placement, end-top)`, `set(geometry.position.anchor.cross-offset, -4)`, `set(geometry.position.anchor.flip, true)`, `set(geometry.position.anchor.shift, true)` |
 | | **menu** root'unun state'i ve handler'ları | | | |
@@ -442,27 +500,27 @@ Bu tabloya özel:
 | 95 | 94 gibi; focus hedefi `thing reference` `@{…}` | — | `"ArrowStart"`: `if $level > 0 then [focus @{$openPath[$level - 1]}, set $openPath = slice($openPath, 0, $level - 1)]` | `set(interaction.keyboard.key("ArrowStart"), …)` |
 | 96 | `interaction.pointer.click`: 94'ün `if`'i, `else` → `emit` → `choose` → payload `id` → `$item.id` | custom events in scope: `choose`, `dismiss` | `if $item.children != none then [ … ] else emit choose { id: $item.id }` | `set(interaction.pointer.click, …)` |
 | | **menu** (root instance) | | | |
-| 97 | `open`; add + ad; `structure.instance`; argument'lar | pages; `after(backdrop)`, `area(target-area)`, …; templates: `menu`; `$menuItems`, …; lvalues: `$openPath` | `target-area`; `after(backdrop)`, `menu`; `menu`; `$menuItems`; `$openPath` | `open(target-area)`, `add(after(backdrop))`, `rename(thing-1, menu)`, `set(structure.instance, menu)`, `set(items, $menuItems)`, `set(openPath, $openPath)` |
+| 97 | `open`; add + ad; `structure.instance` (86 gibi `items`'ı example'dan yazar); `items`; `arguments` → `openPath` | pages; `after(backdrop)`, `area(target-area)`, …; templates: `menu`; `$menuItems`, …; lvalues: `$openPath` | `target-area`; `after(backdrop)`, `menu`; `menu`; `$menuItems`; `$openPath` | `open(target-area)`, `add(after(backdrop))`, `rename(thing-1, menu)`, `set(structure.instance, menu)` (+ `items: [ … ]`), `set(items, $menuItems)`, `set(openPath, $openPath)` |
 | 98 | `existence.mounted` (62 gibi); `geometry.position`; `geometry.position.anchor` → `to`, `placement`, `flip`, `shift` | `$menu`, `@backdrop`, …; `Placement` members; `true`, `false` | `$menu != none`; `fixed`; `$menu`, `end-top`, `true`, `true` | `set(existence.mounted, $menu != none)`, `set(geometry.position, fixed)`, `set(geometry.position.anchor.to, $menu)`, `set(geometry.position.anchor.placement, end-top)`, `set(geometry.position.anchor.flip, true)`, `set(geometry.position.anchor.shift, true)` |
 | 99 | `events` → `on` → event; action `set` → `$menu` → `none` | the template's events: `choose`, `dismiss` | `dismiss`; `set $menu = none` | `set(events.on.dismiss, set $menu = none)` |
-| 100 | `select`; `state.local`'e bir entry: ad (text model) → type (Choice ×5: `handle` → `new record type` → `text?`, `list<file>`) → `or none` → `no default` | canvas nodes; types | `target-area`; `$pasting: handle<{ text: text?, files: list<file> }>?` | `select(target-area)`, `set(state.local:$pasting, { $pasting: handle<{ text: text?, files: list<file> }>? })` |
+| 100 | `select`; `state.local`'e bir entry: ad (text model) → type (Choice; handle type'ı tek seçenektir) → `or none` → `no default` | canvas nodes; type kurucusu: …, her contract action'ının ve system request'inin result'unun handle'ı, `handle<none>` | `target-area`; "`system.clipboard.read` system request'inin result'unun handle'ı": `$pasting: handle<{ text: text?, files: list<file> }>?` | `select(target-area)`, `set(state.local:$pasting, { $pasting: handle<{ text: text?, files: list<file> }>? })` |
 | 101 | `network` → `response`: key → list: `if` → `event.result.text != none` → `invoke` → `paste` → `text: event.result.text`; `set $pasting = none` | handles in scope: `$pasting`; contract actions | `[if event.result.text != none then invoke paste(text: event.result.text), set $pasting = none]` | `set(network.response($pasting), …)` |
 | 102 | `select`; `events.on.choose`: list → `match` → konu `event.id` → ×9 kol: desen (mevcut metinler) → `invoke` → contract action; `paste` kolunda `set` → `$pasting` → `invoke` → `system.clipboard.read`; sonra `set $menu = none` | patterns: item ids, `_`; `alignCenter`, `alignLeft`, `alignRight`, `bringToFront`, `copy`, `cut`, `delete`, `paste`, `sendToBack`; requests: `system.clipboard.read`, … | `menu`; `[match event.id { "cut": invoke cut(), …, "delete": invoke delete() }, set $menu = none]` | `select(menu)`, `set(events.on.choose, …)` |
 | | **bitti** | | | |
 | 103 | Bitti mi? (Noul ×8 ∥ Score; aşağıda) | | | |
-| 104 | Hangi işlem? (Choice) | same as 2 | `done` | |
+| 104 | Hangi işlem? (Choice) | `open`, `select`, `add`, `set`, `remove`, `duplicate`, `move`, `delete`, `create`, `rename`, …, `done` | `done` | |
 
 - Sample'daki "focus root menu'nün ilk enabled row'una gider" kısmı context handler'da değil, template root'undaki `interaction.focus.autofocus: $level == 0` ile kurulur (71). Root focusable değildir ama bir focus scope'tur; autofocus onun entry'sine, yani ilk enabled row'a gider ([06](../language/06-behavior.md) §7.3). Bu yüzden agent 51'de `focus` seçmez.
-- Root instance'ın `level` argument'ı yazılmaz, çünkü default'u `0`'dır ve editor default'a eşit argument yazmaz ([08](../language/08-document-editor.md) §8.10). Backdrop'un fill'i de yoktur: hit-testing boyamaya bakmaz ([06](../language/06-behavior.md) §4.12).
+- Root instance'ın `level` argument'ı yazılmaz: `set(structure.instance, menu)` sadece required parameter'ların argument'larını yazar ([08](../language/08-document-editor.md) §8.3 madde 8), `level`'ın default'u `0`'dır ve agent onu `set` etmez. `openPath`'in de default'u vardır; argument'ını agent kendisi kurar (86, 97). Backdrop'un fill'i de yoktur: hit-testing boyamaya bakmaz ([06](../language/06-behavior.md) §4.12).
 - Core ve renderer ilkeleri (tek context event'i, flip ve shift hesabı, layer stack, `approaching`'in üçgeni, derinlik sınırı, çizim) engine'in işidir; agent bunlar için komut vermez.
 
 ### Text model çağrıları
 
-Text model sadece değerin type'ı text olduğunda ya da yeni bir ad gerektiğinde, belgedeki mevcut metinlerden hiçbiri uymadığında çağrılır. Sayılar, renkler, symbol'ler, boolean'lar, state'ler, thing'ler, action'lar ve asset'ler hep Choice ile seçilir.
+Text model sadece agent engine'in adı yerine anlamlı bir ad istediğinde ya da text bir değer için belgedeki metinlerden hiçbiri uymadığında çağrılır. Sayılar, renkler, symbol'ler, boolean'lar, state'ler, thing'ler, action'lar ve asset'ler hep Choice ile seçilir.
 
 | Değer | Adet | Neden |
 |---|---|---|
-| Template ve thing adları: `menu` (template), `backdrop`, `entry`, `separator`, `line`, `row`, `icon`, `label`, `shortcut`, `arrow`, `submenu`, `menu` (instance) | 12 | Serbest metin; bir adın seçenekleri engine'in önerisi ve text model'dir ([08](../language/08-document-editor.md) §8.5). Belgede geçen bir symbol ya da template adı (`separator`, `menu`) ad seçeneği olmaz. |
+| Template ve thing adları: `menu` (template), `backdrop`, `entry`, `separator`, `line`, `row`, `icon`, `label`, `shortcut`, `arrow`, `submenu`, `menu` (instance) | 12 | Serbest metin; bir ad sorusunun seçenekleri engine'in adı ve `generate with text model`'dir ([08](../language/08-document-editor.md) §8.5, §8.7). Belgede geçen bir symbol ya da template adı (`separator`, `menu`) ad seçeneği olmaz. |
 | State, derived state ve parameter adları: `menu`, `openPath`, `canPaste`, `menuItems`, `items`, `level`, `openPath`, `hoverTimer`, `aiming`, `highlighted`, `pasting` | 11 | Aynı neden. Template'in `openPath` parameter'ı screen'deki state'le aynı adı taşısa da başka bir dosyada yeni bir addır. |
 | Custom event adları ve payload alanı: `choose`, `dismiss`, `id` | 3 | Aynı neden. |
 | Item id'leri | 13 | Serbest metin; `identity.id`, `$openPath` ve `choose`'un kolları bunlarla çalışır. |
@@ -499,9 +557,9 @@ Checker hata vermiyorsa, Noul değerlerinin hepsi yüksekse (örneğin ≥ 0.9) 
 ### Zorlanılan yerler
 
 1. **Template kapsamı ve komutlar.** Template dışarıdaki `$` değerlerini göremez ve contract action'ı çağıramaz (D3006, [03](../language/03-things.md) §2.3). `menu` açık yolu bu yüzden `$openPath: bind list<text>` parameter'ıyla alır; seçimi `choose { id }`, Escape ile kapanmayı `dismiss` ile bildirir. Komutları screen'deki `events.on.choose` çalıştırır (102). Eski sample'daki item'ların `action` alanı yoktur: bir action değeri data'da saklanamaz (D2410) ve `invoke`'un hedefi statiktir. Id'lerle contract action'ları arasındaki eşlemeyi agent `match` kollarında Choice ile kurar; engine'in bu bağı bilebileceği bir yer yoktur.
-2. **Handle type'ı.** `$pasting`'in type'ı `system.clipboard.read`'in sonucunun handle'ıdır: `handle<{ text: text?, files: list<file> }>?` (100). Type kurucusunda "şu request'in handle'ı" gibi bir seçenek yok; agent record'u alan alan kurar ve bunun için request satırının type'ını bilmesi gerekir.
-3. **Eksik required argument.** `set(structure.instance, menu)` (86, 97) `items` verilene kadar D3001 bırakır. [03](../language/03-things.md) §4.2 madde 8 bu durumu [08](../language/08-document-editor.md)'e gönderir, ama [08]'de bir kural yok; global geçerlilik (§8.4 madde 3) harfiyen uygulanırsa `menu` seçeneği hiç sunulmaz. Tablo instance'ın argument'larıyla birlikte kurulduğunu varsayar.
-4. **Type'lar ve package dosyaları.** `MenuItem`, dokuz contract action'ı, sekiz renk ve `chevron-right` vector'ü hazır varsayıldı (1). [08](../language/08-document-editor.md) bunlar için `create` ve `add-asset` komutlarını verir; ama alan type'ları, hex değerleri ve vector dosyası sonlu birer seçenek değildir.
+2. **Handle type'ı.** `$pasting`'in type'ı `system.clipboard.read`'in sonucunun handle'ıdır: `handle<{ text: text?, files: list<file> }>?` (100). Agent record'u alan alan kurmaz: type kurucusu her system request'inin handle'ını tek bir seçenek olarak sunar ([08](../language/08-document-editor.md) §8.5). Agent'ın bilmesi gereken, handle'ın hangi request'e ait olduğudur; bunu da daha sonra kuracağı `paste` kolundan (102) önce seçmek zorundadır.
+3. **Required argument.** `$items` required'dır. `set(structure.instance, menu)` (86, 97) bu yüzden `items`'ı da yazar; değeri template'in `structure.example`'ındaki dört item'dır ([08](../language/08-document-editor.md) §8.3 madde 8, [03](../language/03-things.md) §4.2 madde 9). Komut argument'ıyla birlikte değerlendirildiği için D3001 bırakmaz ve seçenek olarak sunulur ([08](../language/08-document-editor.md) §8.4 madde 6). Agent `items`'ı hemen `set(items, …)` ile değiştirir; o ana kadar instance example'ın item'larını gösterir. `submenu`'de bu ara durumda her row'un submenu'sü mount olur ve aynı dört item'ı gösterir; `existence.mounted` (87) gelene kadar recursion'ı engine'in derinlik sınırı keser (R7204). 87'yi `set(structure.instance, menu)`'dan önce kurmak bu ara durumu önlerdi.
+4. **Type'lar ve package dosyaları.** `MenuItem`, dokuz contract action'ı, sekiz renk ve `chevron-right` vector'ü hazır varsayıldı (1). [08](../language/08-document-editor.md) bunlar için `create` ve `add-asset` komutlarını verir ve alan type'ları type kurucusundan seçilir. Ama token'sız bir package'ta renklerin hex değerleri açık bir sorudur ([schema/00](../language/schema/00-model.md) §15.4) ve vector dosyası ancak kullanıcı onu editor'e verirse bir seçenektir (`add-asset.file`, [08](../language/08-document-editor.md) §8.5).
 5. **Ham değerler.** Sayılar literal'dir; Bağlam'daki adımlar varsayımdır (9, 200, negatif `-4` ve `150ms` dahil). `level`'ın default'u `0`, `$level + 1`, `slice`'taki `0` ve `count(…) - 1`'deki `1` ise mantık sayılarıdır; bir tasarım ölçeğinden gelmezler ve nereden seçilecekleri agent.md'de tanımlı değil.
 6. **Kurgu seçimleri.** Düz yazı logic şu satırlara çevrildi:
    - "clipboard boş değil" → `plain-text in (self.system.clipboard.formats ?? [plain-text])` (29). Platform formatları söyleyemezse (`none`) Paste enabled kalır; okunan metin yoksa `paste` çağrılmaz (101).
@@ -509,4 +567,4 @@ Checker hata vermiyorsa, Noul değerlerinin hepsi yüksekse (örneğin ≥ 0.9) 
    - Klavyeyle açılan submenu'nün ilk row'una focus → `focus @submenu` (94, 96): aynı task'ta mount olan bir thing focus alabilir ve focusable olmayan bir focus scope'a verilen focus entry'sine gider ([06](../language/06-behavior.md) §2.5, §7.3).
    - "Escape en üstteki seviyeyi kapatır" → template root'ta, sadece `$level == 0` iken (91); event her seviyeden root seviyeye bubble eder.
    - Row'ların event'leri üst seviyenin row'una ve screen'e de bubble ettiği için her seviye click, context ve iki ok tuşunu `stop` eder (90).
-7. **Adlar.** Yeni adlar sonlu bir kümeden gelmez; engine'in önerisi (`thing-1`, `$state1`) ya da text model'dir ([08](../language/08-document-editor.md) §8.5, §8.7). Sample'da adı olmayan nested instance'a agent `submenu` adını verir; `accessibility.relations.controls: @submenu` bu adla yazılır (92).
+7. **Adlar.** Engine her yeni ada hemen bir ad verir (`thing-1`, `$state1`, `event-1`); anlamlı bir ad ise text model'den gelir ve sonlu bir kümeden seçilmez ([08](../language/08-document-editor.md) §8.5, §8.7). Sample'da adı olmayan nested instance'a agent `submenu` adını verir; `accessibility.relations.controls: @submenu` bu adla yazılır (92).

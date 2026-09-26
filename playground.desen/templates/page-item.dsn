@@ -1,0 +1,19 @@
+thing page-item
+  layout.distribution.padding.horizontal: 8
+  layout.distribution.padding.vertical: 4
+  appearance.fill.color: $selected ? #DCEEFF : none
+  appearance.border.radius: 4
+  content.text.value: $label
+  content.text.weight: $current ? 600 : 400
+  content.text.size: 12
+  content.text.fill: #1E1E1E
+  interaction.pointer.click: emit press
+  interaction.focus.focusable: true
+  interaction.cursor: pointer
+  events.custom: [press]
+  accessibility.role: button
+  accessibility.state.selected: $selected
+  accessibility.state.current: $current
+  structure.template: true
+  structure.parameters: { $current: boolean = false, $label: text, $selected: boolean = false }
+  structure.example: { label: "Page 1" }

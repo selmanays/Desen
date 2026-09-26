@@ -1,0 +1,58 @@
+// One row of the Properties panel: the full path, and the value as canonical one-line Desen text.
+// The row parses and type-checks what the designer commits and tells the host what to write.
+
+thing property-row
+  layout.distribution.gap: 2
+  layout.distribution.padding.vertical: 4
+  state.local: { $error: text?, $text: text = $shown }
+  // the text follows the stored value, for example when the host writes a newborn's position
+  logic.when($shown, changes): set $text = $shown
+  events.custom: [assign: { value: any }, clear]
+  structure.template: true
+  structure.parameters: { $path: path, $readonly: boolean = false, $shown: text = "" }
+  structure.example: { path: appearance.fill.color, shown: "#0D99FF" }
+
+  thing name
+    content.text.value: "{$path}"
+    content.text.size: 11
+    content.text.fill: #6B6B6B
+
+  thing field
+    layout.distribution.padding.horizontal: 6
+    layout.distribution.padding.vertical: 4
+    appearance.fill.color: $readonly ? #F0F0F0 : #FFFFFF
+    appearance.border.width: 1
+    appearance.border.color: $error == none ? #D0D0D0 : #F24822
+    appearance.border.radius: 4
+    content.text.font: mono
+    content.text.size: 12
+    content.text.fill: #1E1E1E
+    input.value: $text
+    input.type: line
+    input.readonly: $readonly
+    // Enter and leaving the input both commit; this is the engine's line input, not a shortcut
+    input.commit: if not $readonly then [
+      let $source = trim(event.value),
+      let $checked = check-value("{$path}", $source),
+      let $errors = filter($checked.diagnostics, $d -> $d.severity == error),
+      set $error = none,
+      match {
+        $source == $shown: [],
+        $source in ["", "none"]: [
+          set $text = "",
+          emit clear,
+        ],
+        count($errors) > 0: set $error = first($errors).message,
+        _: [
+          set $text = format-value("{$path}", $checked.value, true),
+          emit assign { value: $checked.value },
+        ],
+      },
+    ]
+    accessibility.label: "{$path}"
+
+  thing error
+    existence.mounted: $error != none
+    content.text.value: $error ?? ""
+    content.text.size: 11
+    content.text.fill: #F24822
