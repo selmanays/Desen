@@ -4,5 +4,6 @@
 //! version pins these algorithms (spec 07 §14.7), so no module calls the
 //! platform's libm or C library.
 
+pub mod archive;
 pub mod rng;
 pub mod sha256;
