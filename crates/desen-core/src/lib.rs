@@ -23,5 +23,6 @@
 #![forbid(unsafe_code)]
 
 pub mod diag;
+pub mod reactive;
 pub mod schema;
 pub mod types;
