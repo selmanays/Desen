@@ -1,0 +1,43 @@
+# AI Agent
+
+Son güncelleme: 2026-09-26
+
+Ürünün nihai halinde Desen Editor'ün içinde bir AI agent olacak. Agent Desen dilinde kod yazmaz. Tıpkı bir insan tasarımcı gibi editor'ün araçlarını kullanır: Select ve Add tool'ları ile properties panel'i. Kararlarını olabildiğince bir typed choice model ile verir; ilk hedef TypeSafe'in [Jev](https://docs.typesafe.ai/introduction) modelidir. Metin üretmesi gereken yerlerde, örneğin bir button'ın label'ı için, bir text model çağırmaya kendisi karar verir.
+
+## Örnek: "Bana bir login sayfası yap"
+
+Agent tasarımı adım adım, her adımda bir seçim yaparak kurar:
+
+1. **Hangi işlem?** Seçenekler: `add`, `select`, `set`, `remove`, `done`.
+2. **Nereye?** Add seçildiyse engine yerleştirme seçeneklerini sunar: mevcut bir thing'in içi, page'in boş alanı, bir thing'in öncesi ya da sonrası.
+3. **Hangi property?** Ontology ağacı adım adım seçilir: önce alan (`appearance`), sonra grup (`fill`), sonra property (`color`).
+4. **Hangi değer?** Engine property'nin type'ına uygun seçenekleri sunar. Örneğin `layout.flow` için `horizontal`, `vertical` ve diğerleri; bir renk için package'ın design variable'ları.
+5. **Metin gerekiyor mu?** Değer bir text ise (örneğin "Sign in"), agent text model çağırmaya karar verir ve dönen metin değer olur.
+6. **Bitti mi?** Agent tasarımın isteği karşılayıp karşılamadığını Score ya da Noul sorularıyla değerlendirir. Örneğin: "bu page'de bir password input'u var".
+
+Her soru atomiktir, yani tek ve net bir şey sorar. Aynı adımın soruları paralel sorulur.
+
+## Mimariye getirdikleri
+
+1. **Editor işlemleri typed komutlardır.** Page'le ilgili komutlar dahil, editor'deki her işlem tipleri belli bir komuttur: `select(thing)`, `add(placement)`, `set(path, value)`, `remove(path)`. İnsan tasarımcının arayüzü ve agent aynı komutları kullanır. Undo ve history de bu komutlar üzerinden çalışır.
+2. **Her komutun parametresi sonlu bir seçenek kümesinden gelir.** Engine bu kümeyi o anki belgeden ve `data.schema`'dan üretir:
+   - **Yerleştirme:** mevcut thing'ler ve boş alanlar.
+   - **Property:** ontology ağacı, kademe kademe.
+   - **Değer:** type'a göre değişir:
+     - symbol union'ların üyeleri ve boolean'lar;
+     - aynı type'taki design variable'lar: renkler, spacing, radius, font size;
+     - number ve length değerleri için package'ta tanımlı ölçek adımları;
+     - action'lar için mevcut state'ler ve thing'ler;
+     - text için "text model ile üret" seçeneği ya da package'taki mevcut metinler.
+3. **`data.schema` seçenekleri de tanımlar.** Her property'nin kaydı, değerlerinin nasıl listeleneceğini de söyler. Ontology'ye eklenen her yeni capability, agent'a da kendiliğinden yeni bir seçenek olarak açılır.
+4. **Geçerlilik kurgu gereğidir.** Seçeneklerin hepsi geçerli değerlerden oluşur ve her komuttan sonra checker çalışır. Agent geçersiz bir package üretemez, olmayan bir property uyduramaz.
+5. **Agent'a verilen bağlam:** kullanıcının isteği, o anki belge ve adımın bağlamı. Belge, `data.schema` ile birlikte agent'ın anlayacağı yapıda verilir.
+6. **Model bağımsızlığı.** Agent'ın arayüzü "typed soru, typed cevap" biçimindedir ve Jev'e özel değildir. Jev ilk sağlayıcıdır, text model ayrı bir sağlayıcıdır. Sağlayıcılar değişse de editor ve engine değişmez.
+7. **Aynı seçenek modeli tasarımcı arayüzünü de besler.** MVP'deki text input'ların yerini ileride tam da bu seçenekleri gösteren seçiciler alacak. Tasarımcı dostu arayüz ile agent aynı modeli kullanır.
+
+## Açık noktalar
+
+- **Büyük isteklerin planlanması.** "Login sayfası" gibi bir isteğin adımlara bölünmesi Jev'in ardışık seçimleriyle mi yapılacak, yoksa önce bir text model mi plan çıkaracak?
+- **Ölçeği olmayan sayılar.** Package'ta ölçek tanımlı değilse bir number değeri nasıl seçilecek: varsayılan bir ölçekle mi, Score ile mi?
+- **Seçenek sayısı.** Jev'in tek bir soruda kaç seçeneği iyi değerlendirdiği ölçülmeli. Ontology ağacının kademe kademe seçilmesi bu yüzden önemli.
+- **Zamanlama.** Agent MVP'de yok. Ama `data.schema`'nın seçenek modeli ve editor komutları şimdiden bu hedefe göre tasarlanır.
