@@ -49,7 +49,7 @@ UX'e odaklanılmaz; önce çalıştığı görülür, UX sonra iyileştirilir.
 - Boş alana tıklanırsa yeni thing page'in child'ı olur. Bir thing'in üstüne tıklanırsa onun child'ı olur. Things (children'ı olan thing'ler) böyle oluşur.
 - Yeni thing hemen seçilir ve tool Select'e döner.
 - Doğum noktasını editor tutar. Thing ilk property'sini aldığında doğum noktası `geometry.position.x` ve `.y` olarak yazılır. Böylece görünür olduğunda doğduğu yerde durur.
-- Page'ler serbest yerleşimli birer tahtadır, yani page'in child'ları tıklanan yerde durur. Bir thing'in içine eklenen child ise o thing'in layout'una uyar; `geometry.position` sadece parent'ın layout'u serbestse yazılır.
+- Page'ler, kendilerine `layout.flow` verilmedikçe serbest yerleşimli birer tahtadır, yani page'in child'ları tıklanan yerde durur. Bir thing'in içine eklenen child ise o thing'in layout'una uyar; `geometry.position` sadece parent'ın layout'u serbestse yazılır.
 
 **Seçim işareti**
 - Seçili thing'in etrafında editor bir seçim çerçevesi çizer. Bu çerçeve thing'in kendisi değil, editor'ün overlay'indeki başka bir thing'dir.
@@ -60,7 +60,7 @@ UX'e odaklanılmaz; önce çalıştığı görülür, UX sonra iyileştirilir.
 - Seçim ondan ayrıldığında hiç property'si ve child'ı yoksa yok olur. Böylece canvas'ta görünmeyen boş thing'ler birikmez.
 - Kural her thing için geçerlidir. Bir thing'in bütün property'leri silinip seçim bırakılırsa o thing de yok olur; MVP'de silmenin tek yolu budur.
 - Bir input'u boşaltmak ya da içine `none` yazmak o property'yi siler.
-- Page'ler de thing'dir ve aynı kurala uyar: boş bir page seçimden çıkınca yok olur. Son kalan page silinmez. Açık olan page yok olursa listede bir önceki page açılır.
+- Page'ler de thing'dir ve aynı kurala uyar: boş bir page seçimden çıkınca yok olur. Son kalan page silinmez. Açık olan page yok olursa listede bir önceki page, o ilk page ise bir sonraki açılır.
 - İlk açılışta bir boş page vardır. Uygulama, yeni doğmuş bir thing seçiliyken kapanırsa bir sonraki açılışta o boş thing temizlenir.
 
 **Select**
@@ -87,17 +87,18 @@ UX'e odaklanılmaz; önce çalıştığı görülür, UX sonra iyileştirilir.
   - boşsa ya da `none` ise property silinir,
   - geçersizse satırın altında hata metni görünür, değer atanmaz.
 - `structure.template`, `structure.instance`, `structure.each` ve `structure.spread` satırları salt okunurdur. Template dosyaları ve package kuralları gerektirirler; playground'daki bir page'de anlam taşımazlar.
+- Satırlar sadece path'le durabilen key'lerdir ([language/schema/00](language/schema/00-model.md) §17 madde 2). Key'i ya da zorunlu bir filter argument'ı olan handler'ların (`events.on.*`, `logic.when(…)`, `interaction.keyboard.shortcut` gibi) satırı yoktur; MVP'de yazılamazlar.
 - Panel `data.schema`'dan üretildiği için ontology'ye eklenen her yeni capability panelde kendiliğinden görünür.
 
 **Pages panel (sol)**
 - Sol üstte "Pages" başlığı altında page'ler listelenir, altında bir "+ Page" satırı vardır.
 - "+ Page" yeni ve boş bir page doğurur ve onu açar.
-- Bir page'e tıklamak onu canvas'ta açar ve seçer. Seçili page'in property'leri sağ panelde düzenlenir. Listede page'in `identity.name`'i görünür; atanmamışsa "Page 1", "Page 2" gibi sırası görünür.
+- Bir page'e tıklamak onu canvas'ta açar ve seçer. Seçili page'in property'leri sağ panelde düzenlenir. Listede page'in etiketi, yani `identity.metadata`'nın `label` key'i görünür (`identity.metadata: { label: "Home" }`); etiket yoksa "Page 1", "Page 2" gibi listedeki sırası görünür. Ad (`identity.name`) bir property satırı değildir ve panelde yoktur ([language/08](language/08-document-editor.md) §8.7 madde 3).
 
 **Layers panel (sol, Pages'in altında)**
 - Açık page'in thing'lerini katmanlı bir ağaç olarak gösterir: her thing bir satırdır, child'ları bir kademe içeride durur.
 - Bir satıra tıklamak o thing'i seçer. Canvas'ta görünmeyen thing'ler de (boyutu olmayan, gizlenmiş, canvas'ın dışında kalan ya da başka bir thing'in altında kalan) buradan seçilebilir. Böylece hiçbir thing ulaşılamaz hale gelmez; property'leri silinip yok edilebilir.
-- Satırda thing'in `identity.name`'i görünür; atanmamışsa "thing-1", "thing-2" gibi sırası görünür.
+- Satırda thing'in etiketi (`identity.metadata`'nın `label` key'i) görünür; etiket yoksa "thing-1", "thing-2" gibi açık page'in ağacındaki sırası (pre-order) görünür.
 
 ## Neyi kanıtlar
 
@@ -129,7 +130,7 @@ UX'e odaklanılmaz; önce çalıştığı görülür, UX sonra iyileştirilir.
 
 ## Desen diliyle yazılmış hali
 
-Playground, [playground.desen/](../playground.desen/) klasöründe language 1 ile yazılmış gerçek bir package'tır ve engine'in ilk kabul testidir. Contract, `bindings.json`, variables ve asset yoktur; değerler literal'dir.
+Playground, [playground.desen/](../playground.desen/) klasöründe language 1 ile yazılmış gerçek bir package'tır ve engine'in ilk kabul testidir. Contract, `bindings.json`, variables ve asset yoktur; değerler literal'dir. İlk engine'in bu package için gerçeklemesi gereken language 1 alt kümesi [mvp-subset.md](mvp-subset.md)'dedir.
 
 - [package.dsn](../playground.desen/package.dsn): manifest; app'in `entry`'si `playground` screen'idir.
 - [types.dsn](../playground.desen/types.dsn): tasarımın data ağacı `Document` ve `Node`, yeni doğmuş thing'in doğum noktası `Birth`.

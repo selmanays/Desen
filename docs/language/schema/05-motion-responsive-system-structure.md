@@ -332,9 +332,12 @@ Typeahead aynı adı kullanır ([06-behavior](../06-behavior.md)).
 - Bölgenin kendisi mount olurken bir şey duyurulmaz; kaldırmalar hiçbir zaman duyurulmaz.
 - Bölgenin `state.busy`'si true iken değişimler birikir ve `busy` false olunca duyurulur.
 
-**A6. Relation'lar.** Bir relation'ın değeri bir thing ya da `none` veren bir ifadedir: bir `@name`, bir `@{…}`, ya da bunlar arasında seçen bir koşul veya `match`, örneğin `accessibility.relations.controls: $open ? @list : none`. `owns`'un elemanları thing veren ifadelerdir. Hedefler relation'ı yazan thing'den çözülür ([01-geometry-layout](01-geometry-layout.md) I1). `none` relation'ı atanmamış bırakır ([00-model](00-model.md) §6.1): leaf bir sonraki kaynağına, o da yoksa `none` default'una düşer ve relation tree'ye yazılmaz. İfadedeki statik olarak çözülebilen bir hedef (bir `@name`, ya da her instance için sabit bir `@{}`) yoksa D5001'dir. Runtime'da bulunamayan hedef relation'ı tree'den çıkarır (R7018); aynı mesafedeki iki aday R7001'dir.
+**A6. Relation'lar.** Bir relation'ın değeri bir thing ya da `none` veren bir ifadedir: bir `@name`, bir `@{…}`, ya da bunlar arasında seçen bir koşul veya `match`, örneğin `accessibility.relations.controls: $open ? @list : none`. `owns`'un elemanları thing veren ifadelerdir. Hedefler relation'ı yazan thing'den çözülür ([01-geometry-layout](01-geometry-layout.md) I1). `none` relation'ı atanmamış bırakır ([00-model](00-model.md) §6.1): leaf bir sonraki kaynağına, o da yoksa `none` default'una düşer ve relation tree'ye yazılmaz. Runtime'da bulunamayan bir hedef zaten `none` verir: `@name`, `@name[k…]` ve `@{}` mount'lu olmayan bir thing için `none`'dır ([05-expressions-types-functions](../05-expressions-types-functions.md) §6.3 madde 6, §6.5 madde 5, §6.10 madde 2). Relation o an atanmamıştır ve hiçbir şey bildirilmez; aynı mesafedeki iki aday R7001'dir.
+- **D5001.** Bir `@{e}`'nin `e`'si A7'deki değerlendirmede sabit bir text'e iniyorsa checker onu thing'lerin `identity.id`'leriyle karşılaştırır: package'ın screen'lerindeki ve kontrol edilen template'teki thing'ler, instance'lar açılmış ve argument'ları constant-fold edilmiş olarak. Hiçbir thing o id'yi taşıyamıyorsa D5001 uyarısı verilir. `identity.id`'si sabit olmayan bir thing varsa sonuç bilinmezdir ve raporlanmaz.
+- D5001 bir uyarı olduğu için editor'ün seçeneklerini engellemez ([08-document-editor](../08-document-editor.md) §8.4 madde 4). Böylece iki yönlü bir relation (tab'ın `controls`'u, panel'in `labelled-by`'ı) karşı tarafı henüz yokken ya da bir argument zero value'sundayken (`id: ""`) adım adım kurulur; bitmiş tasarımda uyarı kalmaz.
+- Çözülmeyen bir `@name` her yerdeki gibi D1007'dir ([05-expressions-types-functions](../05-expressions-types-functions.md) §6.3).
 
-**A7. Kontroller.** D5001 error, D5002–D5006 warning'dir.
+**A7. Kontroller.** D5001–D5006 warning'dir.
 - **Interactive role'ler:** `button link checkbox radio switch slider spinbutton textbox searchbox combobox listbox option menuitem menuitemcheckbox menuitemradio tab treeitem gridcell`.
 - **D5002:** focusable ya da interactive role'lü bir thing'in `accessibility.label`'ı `none` ya da sadece boşluktur, `relations.labelled-by`'ı yoktur ve, içerikle adlandırılan bir role'de, effectively görünür hiçbir descendant-or-self'in boş olmayan bir `content.text.value`'su yoktur. Tipik durum sadece ikonlu bir button'dır.
 - **D5003:** `tab` role'lü bir thing'in `relations.controls`'u yoktur.
@@ -494,7 +497,7 @@ Kodların tanımı [10-diagnostics](../10-diagnostics.md)'tedir. Bu alanlarda ş
 | D3702 | Bir lifecycle key'inin, `accessibility.actions.invoke`'un, `structure.package.invoked`'un ya da `structure.package.requested`'ın değerinde `prevent`. |
 | D3703 | Bir lifecycle ya da assistive action event'iyle `events.capture.`. |
 | D3706 | `lifecycle.suspend(start)` (uyarı). |
-| D5001 | Statik olarak çözülebilen bir relation hedefi yok (A6). |
+| D5001 | Sabit bir relation `@{}`'sinin id'sini package'ta hiçbir thing taşımıyor (A6, uyarı). |
 | D5002 | Accessible name'i olmayan focusable ya da interactive bir thing (A7). |
 | D5003 | `accessibility.relations.controls`'u olmayan bir `tab`. |
 | D5004 | `accessibility.semantics.hidden` içinde focusable bir thing. |
@@ -504,7 +507,6 @@ Kodların tanımı [10-diagnostics](../10-diagnostics.md)'tedir. Bu alanlarda ş
 | R7005 | `content` ve `url`'den tam olarak biri olmadan `system.file.save`; `text`, `url` ya da `files` olmadan `system.share.open`. |
 | R7015 | Runtime'daki bir `structure.spread` girdisi atlandı. |
 | R7016 | Eşit kapsamlı iki runtime `structure.spread` key'i bir leaf'i set etti; sonraki kazandı. |
-| R7018 | Bir relation hedefi runtime'da yok; relation dışarıda bırakıldı. |
 | R7102 | `gesture` işaretli bir request gesture chain dışında çalıştı, ya da gömülü bir package'ın request'i reddedildi. |
 | R7204 | Template recursion derinliği aşıldı; instance mount edilmedi. |
 | R7208 | Uçuşta çok fazla request var; handle başarısız oldu. |

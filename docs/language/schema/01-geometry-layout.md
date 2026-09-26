@@ -258,10 +258,10 @@ Placement = top | top-start | top-end | top-left | top-right
 | `geometry.space.bounds` | readout | `(space: SpaceRef) → Rect` | `{ x: 0, y: 0, width: 0, height: 0 }` | read; `space`: enum screen, viewport, world, local, and things | `layout`. The settled border box in that space, or its bounding box when transformed. It excludes shadows, outside borders and overflowing children. |
 
 **G13. Space'ler.**
-- Bir `SpaceRef` parametresi bir `Space` üyesini ya da bir thing'i kabul eder; thing, o thing'in `local` space'i demektir. Bir readout'ta `local`, readout'un okunduğu thing'in local space'idir. Örnek: `@{$nodeId}.geometry.space.bounds(@overlay)`.
+- Bir `SpaceRef` parametresi bir `Space` üyesini ya da bir thing'i kabul eder; thing, o thing'in `local` space'i demektir. Bir readout'ta `local` ve `world` readout'un okunduğu thing'e göredir: `local` onun local space'i, `world` onun ancestor-or-self'i olan en yakın scroller'ın content space'idir (event payload'larında handler'ı çalışan thing'e göredir, [06-behavior](../06-behavior.md) §4.2). Örnek: `@{$nodeId}.geometry.space.bounds(@overlay)`.
 - `world` ve scroller'ın content space'i [03-interaction-input](03-interaction-input.md)'tadır. Input event payload'larındaki `position(space)` ve `delta(space)` da `SpaceRef` alır ve boyanan geometry'yi kullanır ([03-interaction-input](03-interaction-input.md)).
 - Geometry readout'ları settled geometry'yi bildirir; layout görmemiş thing'lerde ne bildirdikleri [00-model](00-model.md)'dedir.
-- `SpaceRef` olarak verilen thing detached, eksikse ya da hiç layout görmemişse ifade başarısız olur (R7011).
+- Bir space parametresi `@{id}` gibi `thing?` bir değeri doğrudan kabul eder ([05-expressions-types-functions](../05-expressions-types-functions.md) §8.3 madde 5). `SpaceRef` olarak verilen thing `none`, detached ya da hiç layout görmemişse ifade başarısız olur (R7011).
 
 ---
 

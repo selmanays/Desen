@@ -203,7 +203,7 @@ Her input bir task'tır. Hangi input'ların gesture chain başlattığı ve disp
 | `pointer` | `kind: down \| move \| up \| cancel \| leave`, `pointer: u64` (platform pointer id'si), `type: mouse \| pen \| touch`, `button: PointerButton?`, `buttons: list<PointerButton>`, `position` (mantıksal pencere px), `pressure` (platformun bildirdiği 0..1), `modifiers` |
 | `wheel` | `position`, `delta: { x, y }`, `unit: px \| line \| page`, `modifiers`, `source: mouse \| trackpad`, `phase: (begin \| change \| end)?`, `momentum: boolean` |
 | `gesture` | `kind: pinch \| rotate`, `phase: begin \| change \| end`, `scale`, `angle`, `position` |
-| `key` | `kind: down \| up`, `key` (key adı), `physical` (US-QWERTY adı), `text: text?`, `repeat: boolean`, `modifiers` |
+| `key` | `kind: down \| up`, `key` (key adı), `physical` (US-QWERTY adı), `text: text?`, `repeat: boolean`, `modifiers`, `clipboard: { text: text?, files: list<File> }?` |
 | text olayları | `insert`, `delete`, `compose`, `compose-end`, `compose-cancel`, `replace`, `select` (§6.2) |
 | `clipboard` | `command: copy \| cut \| paste`; paste için `text: text?` ve `files: list<File>` |
 | `select-all` | alan yok |
@@ -218,6 +218,9 @@ Her input bir task'tır. Hangi input'ların gesture chain başlattığı ve disp
 4. **`gesture`** native shell'lerin trackpad jest'leridir. Web shell pinch'i tarayıcının bildirdiği gibi ctrl basılı bir `wheel` input'u olarak gönderir.
 5. **`key`.** Key adları ve chord'lar [06](06-behavior.md)'dadır. İşletim sisteminin ayırdığı tuşlar (uygulama değiştirme, çıkış, pencere kapatma, ekran görüntüsü) core'a hiç ulaşmaz. Key adı listesinde olmayan tuşları (CapsLock, NumLock, medya tuşları gibi) shell göndermez. `physical` her key input'unda bulunur. `text`, basışın ekleyeceği metindir ya da `none`'dır (§6.3).
 6. **`clipboard`**, platformun Edit menüsünden, text'in edit menüsünden (§5.10) ya da bir shell komutundan gelen clipboard komutudur. mod+c, mod+x ve mod+v `key` input'u olarak gelir; onları core'un yerleşik tuş zinciri clipboard komutuna çevirir ([06](06-behavior.md)).
+   - **Yapıştırılan içerik.** Core clipboard'u hiçbir zaman kendisi okumaz; yapıştırılacak içerik paste'i başlatan input'la gelir: bir `clipboard` paste input'unda `text` ve `files` alanlarıyla, mod+v'nin her `down` input'unda `clipboard` alanıyla. `clipboard` alanı shell'in o basış için okuduğu düz metin ve dosyalardır; başka her `key` input'unda `none`'dır. `manipulation.clipboard.paste`'in `text` ve `files` alanları buradan gelir ([schema/03](schema/03-interaction-input.md) M4).
+   - **Web.** Web shell mod+v'nin keydown'ında input göndermez ve varsayılanını engellemez. Tarayıcının hemen ardından verdiği `paste` olayında `key` input'unu olayın taşıdığı metin ve dosyalarla gönderir ve `paste` olayının varsayılanını engeller. Native shell'ler clipboard'u basış anında platform API'siyle okur.
+   - Shell yapıştırılan metni hiçbir zaman text olayı (`insert`, `replace`) olarak göndermez (§6.2).
 7. **`select-all`**, platformun Edit menüsünden ya da text'in edit menüsünden (§5.10) gelen tümünü seç komutudur. Core onu açık edit menüsünün hedefinde çalıştırır: bir text input'un bütün değerini, seçilebilir metinde thing'in selection scope'unu, scope yoksa thing'in metnini seçer. Menü yoksa mod+a gibi odaktaki text input'ta, yoksa pencerenin text seçiminde çalışır ([schema/03](schema/03-interaction-input.md) I3, [schema/02](schema/02-appearance-content.md) TX13). mod+a `key` input'u olarak gelir.
 8. **`drop`**, başka bir uygulamadan sürükleme ve bırakmadır.
 9. **`assist`**, assistive technology'nin bir semantics node'u üzerindeki action'ıdır. Önce eşleşen `accessibility.actions.*` event'i dispatch edilir, `prevent` edilmezse varsayılanı çalışır ([06](06-behavior.md)).
@@ -438,7 +441,7 @@ SemanticsNode = { id: text, parent: text?, index: u32, role: symbol, name: text,
 2. Tüketilmeyen bir input için shell sadece şu platform varsayılanlarını uygulayabilir:
    - **web shell'de page zoom:** ctrl ya da cmd ile wheel, ve ctrl ya da cmd ile `=`, `-`, `plus` ya da `0`. Web shell zoom'u kendisi uygular: zoom çarpanını bildirdiği `density`'ye katar ve `viewport`'u buna göre değiştirir;
    - **her shell'de geri isteğinin platform karşılığı:** tüketilmeyen bir `back`, sayfadan ya da uygulamadan çıkar ([schema/04](schema/04-state-logic-data.md)).
-3. Web shell ilettiği her input'un diğer bütün tarayıcı varsayılanlarını engeller.
+3. Web shell ilettiği her input'un diğer bütün tarayıcı varsayılanlarını engeller. Tek istisna mod+v'nin keydown'ıdır: onun varsayılanı, paste içeriğini getiren tarayıcı `paste` olayıdır (§4.4 madde 6).
 4. **Edit menüsü.** Text input'larda ve seçilebilir metinde `interaction.pointer.context`'in yerleşik davranışı platformun native edit menüsüdür: secondary press'te ve context tuşunda bir context menüsü, touch long-press'te bir selection callout. Tasarımın `prevent`'i onu o event için iptal eder ([schema/03](schema/03-interaction-input.md) P7, [06](06-behavior.md)).
    - Built-in çalışınca core bir `edit-menu` request'i gönderir. `kind` event bir long-press'ten geldiyse `callout`, aksi halde `menu`'dür. `position` event'in konumu, `anchor` hedefin seçiminin ya da caret'inin kutusudur; ikisi de mantıksal pencere px'idir.
    - `commands` hedefin o anda çalıştırabildiği komutlardır: seçim boşken `cut` ve `copy`, readonly bir input'ta ve seçilebilir metinde `cut` ve `paste`, `secure-entry`'de `copy` ve `cut` yoktur (§12.6).

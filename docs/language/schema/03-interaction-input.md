@@ -361,6 +361,7 @@ Readout reaktif bir kaynaktır: her pointer move'da ve `t + APPROACH_REST` anın
    - `event.payload`: `copy` action'ının tuttuğu özel clipboard girdisi ([06-behavior](../06-behavior.md)) varsa, aynı package adına aitse ve metni sistem clipboard'unun şu anki düz metnine eşitse o girdinin değeri; aksi halde `none`.
    - `event.text`: clipboard'un düz metni ya da `none`.
    - `event.files`: `list<file>`, boş olabilir.
+   - Metni ve dosyaları paste'i başlatan input taşır: bir `clipboard` input'u ya da mod+v'nin `key` input'u; core clipboard'u kendisi okumaz ([09-engine-publish-security](../09-engine-publish-security.md) §4.4 madde 6).
    - `event.position(space)`: pointer'ın son bilinen konumu; hiç pointer konumu yoksa event'in dispatch edildiği thing'in settled `bounds(viewport)` dikdörtgeninin merkezi, istenen space'e çevrilmiş (P1'deki gibi). Optional değildir (Okuma).
 6. `system.clipboard.read` ham istek olarak kalır: gesture'a bağlıdır, `{ text, files }` okur ve özel girdiyi hiçbir zaman döndürmez ([05-motion-responsive-system-structure](05-motion-responsive-system-structure.md)).
 

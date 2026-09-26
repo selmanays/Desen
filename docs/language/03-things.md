@@ -188,9 +188,9 @@ thing save
    |---|---|---|
    | required | optional olmayan type, default yok | D3001 |
    | default'lu | optional olmayan type, `= c` | default |
-   | optional | `T?`, default yok | `none` |
+   | optional | `T?` ya da `any`, default yok | `none` |
 
-   Optional bir parameter default alamaz (D3010).
+   `any` `none`'ı tuttuğu için optional bir type'tır ([05](05-expressions-types-functions.md) §12 madde 1). Optional bir parameter default alamaz (D3010).
 6. Template içinde parameter `$name` ile okunur. `bind` olmayan parameter salt okunurdur; ona yazmak D2706'dır.
 7. Parameter her type'ı alabilir; sadece `action` type'ı hiçbir source'ta yazılamaz (D2410). `source<T>` ve `handle<T>` parameter'ları salt okunurdur; bir template bir status'ü böyle gösterir.
 
@@ -206,9 +206,9 @@ thing save
 
    Uymayan değer D2406'dır.
 6. Değer instance'ın site'ında, host scope'unda değerlendirilir. Instance `structure.each` taşıyorsa her copy için ayrı değerlendirilir. Değer reaktiftir: okuduğu değerler değişince parameter'ın değeri de değişir ([07](07-runtime.md)).
-7. Değer `none` olursa parameter atanmamış sayılır: default'lu parameter default'unu, optional parameter `none`'ı alır. `none`'ı satırın bütün değeri olarak yazmak D2112'dir.
+7. Değer `none` olursa parameter atanmamış sayılır: default'lu parameter default'unu, optional parameter `none`'ı alır. Required bir parameter `none` almaz: optional bir değer D2301'dir (madde 5), `any` bir değerden runtime'da gelen `none` cast'te başarısız olur (R7006, [05](05-expressions-types-functions.md) §12 madde 2) ve argument başarısız sayılır ([07](07-runtime.md)). `none`'ı satırın bütün değeri olarak yazmak D2112'dir.
 8. Runtime'da başarısız olan argument'ın sonucu [07](07-runtime.md)'dedir. Error-tolerant editing'de eksik bir required argument [08](08-document-editor.md)'dedir.
-9. **Editor.** `set(structure.instance, T)` komutu T'nin her required parameter'ı için bir argument satırı da yazar. Değer T'nin `structure.example`'ındaki alandır (§6); alan yoksa parameter type'ının zero value'sudur ([05](05-expressions-types-functions.md) §2.3). Komutun geçerliliği bu satırlarla birlikte bütün sonucuna göre değerlendirilir; sonuç yeni bir hata taşıyorsa, örneğin bir değer bulunamadığında (D3001) ya da `bind` bir parameter'a sabit yazıldığında (D3002), komut seçenek değildir ([08](08-document-editor.md) §8.3, §8.4).
+9. **Editor.** `set(structure.instance, T)` komutu T'nin her required parameter'ı için bir argument satırı da yazar. Değer T'nin `structure.example`'ındaki alandır (§6); alan yoksa, ya da instance recursive'se (§10), parameter type'ının zero value'sudur ([05](05-expressions-types-functions.md) §2.3). Komutun geçerliliği bu satırlarla birlikte bütün sonucuna göre değerlendirilir; sonuç yeni bir hata taşıyorsa, örneğin bir değer bulunamadığında (D3001) ya da `bind` bir parameter'a sabit yazıldığında (D3002), komut seçenek değildir ([08](08-document-editor.md) §8.3, §8.4).
 
 ### 4.3 `bind`
 

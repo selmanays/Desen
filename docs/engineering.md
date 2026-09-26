@@ -1,6 +1,6 @@
 # Engineering
 
-Son güncelleme: 2026-09-26
+Son güncelleme: 2026-09-27
 
 Desen'in Rust kodunun nasıl yazılacağı. Bundan sonra yazılan her kod bu kurallara uyar.
 
@@ -26,7 +26,7 @@ crates/
   desen-render-cpu   turns a Frame into pixels
   desen-shell-web    web shell: WebAssembly + a small JavaScript glue
   desen-shell-macos  macOS shell
-  desen-cli          desen fmt, desen check, desen test
+  desen-cli          desen check, desen fmt and the other commands of the CLI
 ```
 
 Bağımlılık yönü:
@@ -71,7 +71,7 @@ desen-cli ──▶ desen-core
 - **Unit test:** her modülün kendi testleri.
 - **Round-trip:** her `.dsn` dosyası okunup geri yazıldığında birebir aynı çıkar. Sample'lar ve playground bu testin içindedir.
 - **Rastgele girdi:** kendi yazdığımız küçük bir üreteç rastgele belgeler oluşturur, round-trip ve parser'ın panic olmadığı kontrol edilir.
-- **Headless senaryo:** `desen test` ile ekran olmadan tıklama ve girdi verilir, sonuç kontrol edilir.
+- **Headless senaryo:** ekran olmadan tıklama ve girdi verilir, sonuç kontrol edilir. Senaryo kaydedilmiş bir shell → core mesaj stream'idir; Rust testi onu yeniden oynatır ([09](language/09-engine-publish-security.md) §4.1). CLI'ın test komutu yoktur; package test dosyaları language 1'in dışındadır ([09](language/09-engine-publish-security.md) §11 madde 7).
 - **Piksel:** renderer çıktısı referans görüntüyle karşılaştırılır.
 - **Ortak komut:** hepsi `cargo test` ile çalışır. macOS eklendikten sonra testler tüm ortamlarda paralel çalışır.
 

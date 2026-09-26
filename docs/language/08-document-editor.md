@@ -645,8 +645,14 @@ Mount edilmiş bir thing'in runtime identity'si belge identity'sini genişletir.
 2. Açılışta entry screen açılır; entry yoksa ada göre ilk page; page yoksa hiçbiri.
 
    > Geçici: Madde 1 ve 2, Desen Editor tasarlanana kadar geçici UX davranışlarıdır (§8.1 madde 6).
-3. **Seçim** en çok bir node'dur: açık page'in bir canvas node'u (runtime identity'siyle, §6.2), bir declaration node'u (bir type, bir contract üyesi, bir collection, bir sample ya da manifest) veya `none`.
-4. **Düzenlenen node ve dosya.** Seçili bir canvas node'unun düzenlenen node'u `source`'udur: onu tanımlayan belge thing'i. Düzenlenen dosya, düzenlenen node'un dosyasıdır; seçim yokken açık page'in dosyasıdır. Template içi bir node'u düzenlemek template dosyasını değiştirir ve değişiklik o template'in bütün instance'larına yansır.
+3. **Seçim** en çok bir node'dur: açık page'in bir canvas node'u (runtime identity'siyle, §6.2), bir belge thing'i (belge identity'siyle, §6.1), bir declaration node'u (bir type, bir contract üyesi, bir collection, bir sample ya da manifest) veya `none`. Belge thing'i seçimi canvas node'u olmayan thing'ler içindir: kaynağı editor'de boş olan bir `structure.each`'in, mount edilmemiş bir ancestor'ın ya da çözülmeyen bir instance'ın altındakiler (§9.1).
+4. **Düzenlenen node ve dosya.** Seçili bir canvas node'unun düzenlenen node'u `source`'udur: onu tanımlayan belge thing'i. Seçili bir belge thing'inin düzenlenen node'u kendisidir. Düzenlenen dosya, düzenlenen node'un dosyasıdır; seçim yokken açık page'in dosyasıdır. Template içi bir node'u düzenlemek template dosyasını değiştirir ve değişiklik o template'in bütün instance'larına yansır.
+5. **Seçimin korunması.** Bir thing'i seçmek, onun açık page'deki ilk canvas node'unu (pre-order), yoksa belge thing'ini seçmektir. Seçim her komuttan sonra şöyle güncellenir:
+   - `add` yeni thing'i seçer; canvas node'u olmayan bir parent'ın içine eklenen thing bu yüzden belge thing'i olarak seçilir;
+   - komut seçili node'un ya da bir ancestor'ının identity'sini değiştirirse (`rename`, `move`) seçim aynı node'u yeni identity'siyle izler;
+   - seçili canvas node'u artık yoksa, örneğin `structure.each` source'u editor'de boşaldığı, thing copy'lere ayrıldığı ya da bir ancestor'ın `existence.mounted`'ı false olduğu için, `source`'u olan thing seçilir;
+   - seçili bir belge thing'inin canvas node'u olursa seçim onun ilk canvas node'una geçer;
+   - seçili node silindiyse seçim `none` olur.
 
 ### 8.3 Komutlar
 
@@ -655,8 +661,8 @@ Her editor işlemi aşağıdaki komutlardan biridir. Komutlar hedeflerini identi
 | Komut | Parametreler | Etki |
 |---|---|---|
 | `open(page)` | bir screen ya da template | page'i açar ve seçimi kaldırır |
-| `select(target)` | bir canvas node'u, bir declaration node'u ya da `none` | seçimi değiştirir |
-| `add(placement)` | bir placement | satırsız bir `thing <ad>` doğurur ve onu seçer |
+| `select(target)` | bir canvas node'u, bir belge thing'i, bir declaration node'u ya da `none` | seçimi değiştirir |
+| `add(placement)` | bir placement | satırsız bir `thing <ad>` doğurur ve onu seçer (§8.2 madde 5) |
 | `set(target, value)` | değer tutan bir node; bir değer | değeri yazar; node yoksa oluşturur |
 | `remove(target)` | değer tutan, var olan bir node | node'u siler |
 | `duplicate(target)` | root olmayan bir thing | alt ağacının kopyasını onun hemen arkasına kardeş olarak ekler |
@@ -700,8 +706,9 @@ Kısa yazımda bir declaration entry'si de S'siz adlandırılır: `set(state.loc
 6. **Silme.** `delete` bir page'in dosyasını, bir contract üyesinin sample'ını da siler. Son declaration'ı silinen `contract.dsn` ya da `types.dsn` file note'uyla birlikte kalkar.
 7. **Kopya ve taşıma adları.** `duplicate`'in kopyası, ve yeni kardeşleri arasında adı çakışan taşınmış bir thing, adına en küçük boş `-<n>` ekini alır (n ≥ 2); referansları §8.10'daki gibi yeniden yazılır. Kopyanın alt ağacı adlarını korur.
 8. **Instance kurmak.** Required parameter'ları olan bir T template'i için de `set(S@structure.instance, T)` sunulur. Komut, S'de argument'ı olmayan her required parameter için bir argument da yazar:
-   1. değeri T'nin `structure.example`'ındaki alanıdır; alan yoksa parameter type'ının zero value'sudur ([05](05-expressions-types-functions.md) §2.3). Literal biçimi olmayan bir zero value onu üreten sabit çağrıyla yazılır (§2.2 madde 3): `time("1970-01-01T00:00:00Z")`;
-   2. bir `bind` parameter'ının argument'ı bir sabit değil, bir lvalue'dur ([03](03-things.md) §4.3). Bu argument'lar ve ne alanı ne zero value'su olan parameter'larınki, komutun değeriyle birlikte değer kurmayla (§8.6) kurulur; seçenek bu argument'lar tamamlanabildiğinde sunulur (§8.6 madde 4).
+   1. değeri T'nin `structure.example`'ındaki alanıdır; alan yoksa, ya da instance recursive'se (alt madde 3), parameter type'ının zero value'sudur ([05](05-expressions-types-functions.md) §2.3). Literal biçimi olmayan bir zero value onu üreten sabit çağrıyla yazılır (§2.2 madde 3): `time("1970-01-01T00:00:00Z")`;
+   2. bir `bind` parameter'ının argument'ı bir sabit değil, bir lvalue'dur ([03](03-things.md) §4.3). Bu argument'lar ve ne alanı ne zero value'su olan parameter'larınki, komutun değeriyle birlikte değer kurmayla (§8.6) kurulur; seçenek bu argument'lar tamamlanabildiğinde sunulur (§8.6 madde 4);
+   3. **Recursive instance.** Komut bir recursion kuruyorsa, yani S'nin bulunduğu template T'nin kendisi ya da T'nin gövdesinden instance'larla ulaşılan bir template'se ([03](03-things.md) §10), `structure.example` kullanılmaz ve değer zero value'dur. Example template'in tek başına çizimi içindir; her seviyede tekrarlansaydı template page'i data'dan bağımsız olarak derinlik sınırına (R7204) kadar iç içe çizilebilirdi. `[]` gibi bir zero value recursion'ı ilk seviyede bitirir.
 
    Komut S'nin var olan argument'larına dokunmaz ve hiçbirini silmez (§8.1 madde 7). Geçerliliği satırın ve argument'ların birlikte oluşturduğu sonuca göre değerlendirilir (§8.4 madde 6); argument'lar da aynı history adımındadır.
 9. Agent'ın `done` seçimi bir editor komutu değildir; agent protokolüne aittir ([agent.md](../agent.md)).
@@ -721,21 +728,23 @@ Kısa yazımda bir declaration entry'si de S'siz adlandırılır: `set(state.loc
 
 ### 8.5 Option set'ler
 
-Her komut parametresinin değeri, engine'in o anki belgeden ve `data.schema`'dan ürettiği sonlu bir kümeden gelir. Bir seçenek sadece global geçerliyse kümeye girer.
+Her komut parametresinin değeri, engine'in o anki belgeden ve `data.schema`'dan ürettiği sonlu bir kümeden gelir. Bir seçenek sadece global geçerliyse ve belgeyi değiştiriyorsa kümeye girer: bir node'a şimdiki değerini yazan `set` ya da şimdiki adını veren `rename` sunulmaz.
 
 | Parametre | Seçenekler |
 |---|---|
 | `open.page` | bütün screen'ler ve template'ler, ada göre |
-| `select.target` | açık page'in canvas node'ları, pre-order; type'lar, contract üyeleri, collection'lar, sample'lar ve manifest; `none` |
+| `select.target` | açık page'in canvas node'ları, pre-order; açık page dosyasının canvas node'u olmayan thing'leri, belge identity'leriyle, belge sırasıyla (§8.2 madde 3); type'lar, contract üyeleri, collection'lar, sample'lar ve manifest; `none` |
 | `add.placement` | `area(açık page)`; düzenlenen dosyadaki her thing için `inside`; root olmayan her thing için `before` ve `after` |
-| `set.target` | düzenlenen node'un var olan ve eklenebilecek değer tutan node'ları; bir thing için property seçimi ([schema/00](schema/00-model.md) §15.7), argument'lar ve keyed path'lerin key kısmı ([schema/00](schema/00-model.md) §15.6). Düzenlenen node yokken boştur. |
+| `set.target` | iki grup ([schema/00](schema/00-model.md) §15.7). **Var olan satırlar:** düzenlenen node'un var olan değer tutan node'ları (argument'lar, property'ler, declaration entry'leri), canonical sırayla; bir node, şimdiki değerinden farklı ve global geçerli bir değer alabiliyorsa. **Yeni satırlar:** bir thing için property seçimi, instance'ta henüz verilmemiş parameter'lar (`arguments`) ve keyed path'lerin key kısmı ([schema/00](schema/00-model.md) §15.6); declaration node'ları için eklenebilecek alan, parametre, entry ve mode değerleri. Düzenlenen node yokken boştur. |
 | `set.value` | §8.6 |
-| `remove.target` | düzenlenen node'un var olan değer tutan node'ları. Düzenlenen node yokken boştur. |
+| `remove.target` | var olan satırlar grubu. Düzenlenen node yokken boştur. |
 | `duplicate`, `move`, `delete` hedefi | düzenlenen dosyanın root olmayan thing'leri; `delete` için ayrıca page'ler, type'lar, contract üyeleri, collection'lar ve asset'ler |
 | `move.placement` | `add.placement` gibi, hedefin kendi alt ağacı hariç |
 | `create.kind` | yedi kind; bir library'de `screen`, `contract-type`, `data-member` ve `action-member` hariç (D6112) |
 | `create.type`, type değerleri | type kurucusu: built-in type'lar, package ve dependency type'ları, symbol union'ları, record'lar, `list`, `map` ve optional. Handle ve source type'ları parça parça kurulmaz; her biri tek bir seçenektir: "M contract action'ının result'unun handle'ı" (`handle<R>`, R M'nin yazıldığı gibi result type'ı, örneğin `stream<Chunk>`), "S system request'inin result'unun handle'ı", timer'lar için `handle<none>`, ve "M data üyesinin source'u" (`source<R>`). Böylece type `handle<S> ≤ handle<T>`'nin istediği eşdeğerliği kendiliğinden taşır ([05](05-expressions-types-functions.md) §3.5). Bir contract konumunda sadece data type'ları sunulur. |
-| `create.name`, `rename.name` | engine'in adı (§8.7), hiçbir model çağrısı olmadan; agent anlamlı bir ad isterse text model'in ürettiği, ad kurallarına uyan bir ad |
+| `events.custom` entry'sinin payload'ı | "payload yok"; package'ın ve dependency'lerin record type'ları; yeni bir record type, alan alan: alan adı §8.7'den, alan type'ı type kurucusundan. Payload bir record'dur (D3601, [05](05-expressions-types-functions.md) §3.4). |
+| `rename.target` | adı olan node'lar: düzenlenen dosyanın thing'leri, declaration entry'leri ve `structure.each` alias'ları (§8.10 madde 5); page'ler, type'lar ve alanları, contract üyeleri, collection'lar ve entry'leri, asset'ler |
+| `create.name`, `rename.name` | engine'in adı (§8.7), hiçbir model çağrısı olmadan; agent anlamlı bir ad isterse text model'in ürettiği, ad kurallarına uyan bir ad. `rename`'de engine'in adı, node'un kendi adı yok sayılarak hesaplanır ve şimdiki addan farklıysa sunulur (§8.7 madde 2) |
 | `add-asset.file` | kullanıcının editor'e verdiği dosyalar |
 | `fix` | var olan diagnostic'lerin fix-it'leri |
 
@@ -748,13 +757,19 @@ Her komut parametresinin değeri, engine'in o anki belgeden ve `data.schema`'dan
 
    Sabit isteyen bir konumda (parameter default'ları, `structure.example`, variables değerleri) sadece sabit kuran türler sunulur: literal'ler, token'lar, list ve record kurma, ve sabit çağrılar, yani argument'ları sabit olan saf function çağrıları, örneğin `time("2026-01-01T00:00:00Z")` ([05](05-expressions-types-functions.md) §5.9).
 3. **Değişken uzunluk.** List elemanları, record alanları, declaration entry'leri, `match` kolları ve action listesi item'ları "bir tane daha ekle" ya da "bitir" seçimiyle kurulur.
-4. **Tamamlanabilirlik.** Engine bir seçeneği, "bitir" dahil, sadece değer onunla hatasız tamamlanabiliyorsa sunar. Örneğin bir guard `match` için "bitir", son kol `_` olmadan sunulmaz. Konulu bir `match`'te "bitir", kollar subject'in type'ını kapsadığında `_` olmadan da sunulur: `structure.each: [sm, md, lg]`'nin alias'ı `sm | md | lg` type'lıdır ([05](05-expressions-types-functions.md) §5.5), bu yüzden üç kolu olan bir `match $item { … }` `_` istemez. Bu yüzden tamamlanan değer global geçerlidir.
+4. **Tamamlanabilirlik.** Engine bir seçeneği, "bitir" dahil, sadece değer onunla hatasız ve satırın şimdiki değerinden farklı olarak tamamlanabiliyorsa sunar (§8.5). Örneğin bir guard `match` için "bitir", son kol `_` olmadan sunulmaz. Konulu bir `match`'te "bitir", kollar subject'in type'ını kapsadığında `_` olmadan da sunulur: `structure.each: [sm, md, lg]`'nin alias'ı `sm | md | lg` type'lıdır ([05](05-expressions-types-functions.md) §5.5), bu yüzden üç kolu olan bir `match $item { … }` `_` istemez. Bu yüzden tamamlanan değer global geçerlidir.
 5. Agent değeri bütün hole'ları dolunca `set` ile yazar.
 6. **Token'lar ve ölçekler.** Engine'in ayrılmış ölçek adları kataloğu yoktur. Type'ı hole'a uyan her token bir seçenektir ([schema/00](schema/00-model.md) §15); bir number ya da length collection'ının entry'leri onun adımlarıdır. Satırların adlandırılmış ölçeklere bağlanması token sistemiyle birlikte sonra kararlaştırılır. Package'ta hiç token yokken sunulacak değerler açık bir sorudur ([schema/00](schema/00-model.md) §15).
 7. MVP'nin geçici insan arayüzü değeri text olarak girer (§8.9). Desen Editor'de aynı option model insan arayüzünün seçicilerini besler ([agent.md](../agent.md) madde 10).
 8. **`none`.** Beklenen type'ı optional olan ya da bir leaf'in atanmamış kalabildiği her hole'da `none` bir seçenektir ve "atanmamış" demektir ([schema/00](schema/00-model.md) §15.3): koşulun dalları, `match` kolları, optional record alanları ve function argument'ları. Örneğin `self.responsive.pointer == coarse ? 44 : none`'ın `else` dalı. `none`'ın hata olduğu yerde sunulmaz: bir satırın ya da argument'ın bütün değeri (D2112), bir entry'nin default'u ve yazılmış bir action operand'ı (D0120). Oralarda atanmamışlık yazmamaktır; bir satırın değerini temizlemek `remove`'dur (§8.10 madde 1).
-9. **Yeni adlar.** Değerin içinde yeni bir ad isteyen her parça (declaration entry'si, custom event, `let`, action `each` alias'ı, `structure.each` alias'ı) adını §8.7'den alır: engine'in ürettiği ad, model çağrısı olmadan. Agent anlamlı bir ad isterse text model'i çağırabilir. Text model'in asıl işi görünen metinlerdir: text değerleri için "text model ile üret" seçeneği ([schema/00](schema/00-model.md) §15.2).
+9. **Yeni adlar.** Değerin içinde yeni bir ad isteyen her parça (declaration entry'si, custom event ve payload alanı, `let`, action `each` alias'ı, `structure.each` alias'ı, yeni bir symbol, beklenen type'ı olmayan bir record literal'inin alanı) adını §8.7'den alır: engine'in ürettiği ad, model çağrısı olmadan. Agent anlamlı bir ad isterse text model'i çağırabilir. Text model'in asıl işi görünen metinlerdir: text değerleri için "text model ile üret" seçeneği ([schema/00](schema/00-model.md) §15.2).
 10. **Lambda parametreleri.** Editor lambda parametrelerini kendisi adlandırır; ad bir seçenek değildir. Tek parametreli bir lambda `$x<n> -> …`, iki parametreli bir lambda `($x<n>, $i<n>) -> …` yazılır. n, bu adların hiçbirinin lambda'nın yazıldığı yerde görünmediği ([05](05-expressions-types-functions.md) §6.1) en küçük tamsayıdır (n ≥ 1): `sum($items, $x1 -> $x1.price)`, iç içe bir lambda'da `$x2`. Adlar her zaman bir sayı eki taşıdığından örtük `$item` ve `$index` alias'larıyla hiçbir zaman aynı olmaz ve görünen hiçbir adı yeniden kullanmaz (D1001). §8.7'nin ürettiği adların önekleri farklı olduğu için sonradan eklenen bir declaration da onlarla çakışmaz.
+
+    **Gövde.** Lambda'nın gövdesi sıradan bir hole'dur. Beklenen type'ı, function imzasındaki lambda type'ının result'udur; type değişkenleri önce lambda olmayan argument'lardan bağlanır ([05](05-expressions-types-functions.md) §14.3). Sadece lambda'nın result'unda geçen bir değişken bağlı değildir: gövdenin beklenen type'ı serbesttir (`any`) ve kurulan gövdenin type'ı değişkeni bağlar (`map`'in U'su gibi). Kapsamı, lambda'nın yazıldığı site'ın kapsamı ve lambda'nın parametreleridir ([05](05-expressions-types-functions.md) §14.4).
+11. **Record alanları.** Beklenen type'ı bir record type olan bir record literal'inin alanları o type'ın alanlarından seçilir (`add field` → alan); yeni bir ad sunulmaz. Beklenen type'ı olmayan bir record literal'inde ([05](05-expressions-types-functions.md) §5.5) alan adı yeni bir addır ve seçenekleri şunlardır:
+    - aynı değerde önce kurulan ve bu record'la join'lenecek record'ların (önceki `match` kolları, koşulun öbür dalı, önceki list item'ları) bu record'da henüz olmayan alan adları, yazıldıkları sırayla;
+    - engine'in adı `field-<n>` (§8.7);
+    - text model'in ürettiği bir ad.
 
 ### 8.7 Adlar
 
@@ -769,7 +784,10 @@ Her komut parametresinin değeri, engine'in o anki belgeden ve `data.schema`'dan
    | data ve action üyesi | `data-<n>`, `action-<n>` |
    | collection, collection entry'si | `collection-<n>`, `entry-<n>` |
    | type alanı, üye parametresi | `field-<n>`, `param-<n>` |
+   | beklenen type'ı olmayan bir record literal'inin alanı (§8.6 madde 11) | `field-<n>` |
+   | yeni bir symbol: kurulan bir symbol union'ının üyesi, `symbols p`'nin yeni symbol'ü ([schema/00](schema/00-model.md) §15.2) | `symbol-<n>` |
    | `state.local`, `state.derived`, `data.binding` ve `structure.parameters` entry'si | `$state<n>`, `$derived<n>`, `$source<n>`, `$param<n>` |
+   | `state.persistence` key'i | state'in `$`'sız adı, text olarak: `$filter` için `"filter"`; package bu key'i zaten kullanıyorsa en küçük boş `-2`, `-3` … eki ([schema/04](schema/04-state-logic-data.md), [04](04-state-data-contract.md) §3.1) |
    | `let` | `$let<n>` |
    | `structure.each` alias'ları | thing'in ancestor'larında ve descendant'larında hiçbir `structure.each` `$item` ya da `$index` tanımlamıyorsa `as` yazılmaz ve örtük `$item`, `$index` kullanılır; aksi halde `as $item<n>`, index istenirse `as $item<n>, $index<n>` |
    | action `each` alias'ları | `$item<n>`; index istenirse `$index<n>` |
@@ -777,8 +795,10 @@ Her komut parametresinin değeri, engine'in o anki belgeden ve `data.schema`'dan
    | custom event | `event-<n>` |
    | `uses` alias'ı | pin'in package adı: `"acme/ui@2.1.0"` için `ui`; çakışırsa ya da `desen` ise `<ad>-<n>` (n ≥ 2) |
 
-   n, adın tek olması gereken kapsamda tek kalan en küçük tamsayıdır (n ≥ 1). Kapsam thing'ler ve VAR adları (declaration entry'leri, `let`'ler, alias'lar) için dosya, diğerleri için adın grubudur ([02](02-package.md) §4). Yeni bir VAR adı dosyadaki hiçbir VAR adıyla aynı olmadığından görünen bir adı yeniden kullanmaz ve göründüğü yerde başka bir adla çakışmaz (D1001); sayı eki onu `$item` ve `$index`'ten de ayırır.
+   n, adın tek olması gereken kapsamda tek kalan en küçük tamsayıdır (n ≥ 1). Kapsam thing'ler ve VAR adları (declaration entry'leri, `let`'ler, alias'lar) için dosya, diğerleri için adın grubudur ([02](02-package.md) §4): bir record alanı için record'un alanları, bir symbol için kurulan union'ın üyeleri ya da `symbols p`'de p'nin package'taki değerleri. Yeni bir VAR adı dosyadaki hiçbir VAR adıyla aynı olmadığından görünen bir adı yeniden kullanmaz ve göründüğü yerde başka bir adla çakışmaz (D1001); sayı eki onu `$item` ve `$index`'ten de ayırır.
 2. Engine'in adı hemen yazılır ve bir seçenektir; agent'ın bir ad için modeli çağırması gerekmez. Agent anlamlı bir ad isterse text model'i çağırabilir ([agent.md](../agent.md) madde 5). Ad yine ad kurallarına uyar ([01](01-syntax.md) §4, [02](02-package.md) §2) ve global geçerlidir (§8.4). Text model'in asıl işi görünen metinlerdir (§8.6 madde 9).
+
+   **Yeniden adlandırma.** `rename`'de engine'in adı, node'un türü için madde 1'in ürettiği addır; n hesaplanırken node'un kendi adı yok sayılır. Ad şimdiki addan farklıysa sunulur (§8.5): `thing-1`'e `thing-1` sunulmaz ve ad sorusunun tek seçeneği text model'dir; `button` instance'ı olan bir `thing-1`'e `button-1` sunulur. Örtük `$item` ve `$index`'in engine adı kendileridir ve sunulmaz.
 3. **Etiketler.** İnsanın okuduğu etiket `identity.metadata`'nın `label` anahtarındadır. Tasarımcı bir thing'e ad kurallarına uymayan bir ad verdiğinde editor metni etiket olarak yazar ve ad olarak slug'ını kullanır:
    1. metin NFD'ye çevrilir ve birleşen işaretler atılır; `ı` `i`, `ß` `ss`, `æ` `ae`, `œ` `oe`, `ø` `o`, `ł` `l`, `đ` `d`, `þ` `th` olur;
    2. küçük harfe çevrilir; `[a-z0-9]` dışındaki her dizi tek bir `-` olur; baştaki ve sondaki `-` atılır;
@@ -851,6 +871,8 @@ Her komut parametresinin değeri, engine'in o anki belgeden ve `data.schema`'dan
    | page | dosya adı (D6004) |
 
    Son yayınlanan version'da var olan bir item'ı yeniden adlandırmak ayrıca bir rename satırı yazar ([02](02-package.md) §5.5).
+
+   **`structure.each` alias'ları.** Bir alias `rename`'in hedefi olarak satırının hedefi, `:` ve adıyla adlandırılır: `S@structure.each:$item`. `as`'sız yazımın örtük `$item` ve `$index`'i de böyle adlandırılır ve yeniden adlandırılabilir; önce `as` yazmak gerekmez. Örtük bir alias'ı yeniden adlandırmak `as`'ı yazar ve öteki alias'ın adını korur: `$item` → `$x` `as $x, $index`, `$index` → `$i` `as $item, $i` yazar. `$index` thing'de ve descendant'larında hiç okunmuyorsa `$item`'ın rename'i onu yazmaz: `as $x`. Sonuç örtük yazıma eşitse `as` yazılmaz (madde 3).
 6. **Canonical key'ler.** Yeni key'ler canonical key metniyle yazılır.
 7. **Sayılar.** Pointer ile doğrudan manipülasyondan gelen değerler yuvarlanır: length'ler 0.01 px'e, açılar 0.01deg'e, süreler 1ms'ye, oranlar 0.001'e. Yazılarak girilen değerler parse edildiği gibi saklanır. Formatter hiç yuvarlamaz.
 8. **Kayıt.** Her kayıtta editor `engine`'i yeniden hesaplar ([02](02-package.md) §5.3) ve sadece değişen dosyaları yazar. Kayıt bir history adımı değildir.
@@ -913,7 +935,7 @@ type Scope
 ```
 
 1. `properties` bir leaf'i ya da mode group'u, bir kaynak onu yazdığında tutar. Key'ler tam leaf ve mode-group path'leridir; group ve alias satırları kapsadıkları leaf'lere açılır. Değerler çözülmüş değerlerdir: token'lar aktif mode'a göre çözülür, thing type'lı değerler hedef node'un `id`'sidir.
-2. **Canvas'ta etkisiz path'ler.** Etkisi thing'in kendi çiziminin dışına taşan path'ler `properties`'e hiç girmez: `system.*`, `navigation.*`, `motion.*`, `interaction.focus.*`, `accessibility.live-region.*`, `content.video.playing`, `content.audio.playing` ve `content.embedded` ile altındakiler. Handler, declaration ve `structure.*` path'leri değer değildir ve zaten girmez.
+2. **Canvas'ta etkisiz path'ler.** Etkisi thing'in kendi çiziminin dışına taşan path'ler `properties`'e hiç girmez: `system.*`, `navigation.*`, `motion.*`, `interaction.focus.*`, `accessibility.live-region.*`, `accessibility.semantics.modal` (editor'ün arayüzünü assistive teknolojiden gizlerdi), `content.video.playing`, `content.audio.playing` ve `content.embedded` ile altındakiler. Handler, declaration ve `structure.*` path'leri değer değildir ve zaten girmez.
 
 ### 9.3 Canvas'ın çizimi
 
@@ -924,7 +946,7 @@ thing node-view
   identity.id: $node.id
   existence.enabled: false
   existence.mounted: $node.mounted
-  geometry.position: $node.properties["geometry.position"] == fixed ? absolute : none
+  geometry.position: match $node.properties["geometry.position"] { fixed: absolute, sticky: relative, _: none }
   interaction.pointer.passthrough: true
   structure.template: true
   structure.parameters: { $node: desen::CanvasNode }
@@ -940,22 +962,22 @@ thing node-view
 2. `identity.id` canvas node'unun runtime identity'sidir ve tasarımın kendi `identity.id`'sini yener.
 3. `existence.enabled: false` node'ları focus alamaz, düzenlenemez, seçilemez ve sürüklenemez yapar ([06](06-behavior.md) §4.11). Tasarımın input'ları, scroller'ları ve convention'ları canvas'ta çalışmaz.
 4. `interaction.pointer.passthrough: true` pointer girdisini, hover'ı ve cursor'ı node'ların altındaki canvas yüzeyine bırakır ([schema/03](schema/03-interaction-input.md)).
-5. `fixed` bir node canvas'ta `absolute` çizilir; editor'ün panellerini örtmez.
+5. `fixed` bir node canvas'ta `absolute` çizilir; editor'ün panellerini örtmez. `sticky` bir node `relative` çizilir; en yakın scroller'ı editor'ün canvas'ı olabileceği için ona yapışmaz ([schema/01](schema/01-geometry-layout.md) G9).
 6. Canvas böylece düzenleme modundadır: thing'ler property'lerine göre görünür ama hiçbir davranışları çalışmaz, ve tasarımın property'leri editor'ün kendi arayüzünü etkilemez.
 
 ### 9.4 Canvas'ta seçim
 
 > Geçici: Bu bölüm, ikinci tıklamayla instance'ın içine girme ve layers panel dahil, Desen Editor tasarlanana kadar geçicidir (§8.1 madde 6).
 
-1. **İsabet.** Pointer girdisi canvas yüzeyine gelir. Editor isabet eden node H'yi kendisi bulur: mount edilmiş ve görünür node'ları ters paint sırasıyla gezer ([06](06-behavior.md)) ve boyanmış kutusu (`geometry.space.bounds`) noktayı içeren ilk node'u alır.
+1. **İsabet.** Pointer girdisi canvas yüzeyine gelir; çizilen node'lar passthrough'tur (§9.3). Editor isabet eden node H'yi kendisi bulur. Dilde nokta isabeti readout'u yoktur; geometry readout'ları paint sırasını ve boyanmış geometriyi değil, settled kutuyu bildirir ([schema/00](schema/00-model.md) §10.6). Bu yüzden H, MVP playground'unda da, yaklaşıktır: editor mount edilmiş ve effectively görünür node'ları belge ağacının ters pre-order'ında gezer ve `geometry.space.bounds(viewport)`'u noktayı içeren ilk node'u alır. `geometry.position.z`, clip eden ancestor'lar, rotate ve skew (sadece bounding box) ve yuvarlatılmış köşeler hesaba girmez ([mvp-subset.md](../mvp-subset.md)).
 2. **Seviye ve kapsam.** Bir runtime identity'nin seviyesi içindeki `/.` sayısıdır; kapsamı, son `/.` adımından önceki kısmıdır. Seviye 0'daki node'lar page dosyasında yazılmış thing'lerdir ve kapsamları yoktur. Ancestor'lar runtime ağacındaki ancestor'lardır.
-3. **Seçim.** S seçili node olsun; S yoksa L = 0, varsa L S'nin seviyesidir.
+3. **Seçim.** S seçili node olsun; S yoksa ya da bir belge thing'iyse (§8.2 madde 3) L = 0, aksi halde L S'nin seviyesidir.
    1. D, H'nin seviyesi L olan ve kapsamı S'ninkiyle aynı olan en derin ancestor-or-self'idir. Böyle bir node yoksa L = 0 olur ve D, H'nin seviyesi 0 olan en derin ancestor-or-self'idir.
    2. D S'nin kendisiyse ve S bir instance root'uysa tıklama instance'ın içine girer: H'nin, id'si S'nin id'si ve `/.` ile başlayan ve seviyesi L + 1 olan en derin ancestor-or-self'i seçilir. Böyle bir node yoksa S seçili kalır.
    3. Aksi halde D seçilir.
 
    Bu yüzden seçim yokken bir instance'ın içine tıklamak instance root'unu seçer; seçili instance'a tekrar tıklamak onun içine girer; fill thing'ler page dosyasında yazıldıkları için doğrudan seçilir; girilen kapsamın dışına tıklamak seviye 0'a döner.
-4. Layers panel page dosyasının belge ağacını gösterir. Canvas'ta görünmeyen thing'ler de oradan seçilir.
+4. Layers panel page dosyasının belge ağacını gösterir. Canvas node'u olmayan bir thing oradan belge thing'i olarak seçilir (§8.2 madde 3).
 
 ---
 

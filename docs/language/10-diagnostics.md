@@ -470,7 +470,7 @@ Registry'nin "Aşama" sütunu her D kodunu hangi aşamanın verdiğini gösterir
 | D4511 | E | deploy | `bindings.json`: invalid `credentials`, `store` or `clear`. |
 | D4512 | E | deploy | `bindings.json`: a URL that is not `https`, where `http` is allowed only for localhost. |
 | D4513 | E | deploy | `bindings.json`: an invalid JSON Pointer. |
-| D5001 | E | check | A thing reference in an `accessibility.relations` value that can be resolved statically, an `@name` or an `@{}` fixed for every instance, resolves to no thing. |
+| D5001 | W | check | An `@{e}` in an `accessibility.relations` value whose `e` folds to a constant text for the checked screen thing, instance or standalone template names an `identity.id` that no thing of the package can have. |
 | D5002 | W | check | A focusable or interactive thing without an accessible name. |
 | D5003 | W | check | A thing with the role `tab` without `accessibility.relations.controls`. |
 | D5004 | W | check | A focusable thing inside `accessibility.semantics.hidden`. |
@@ -531,7 +531,6 @@ Bütün R kodlarının aşaması `runtime`'dır.
 | R7015 | W | A runtime path-map, spread or `expand` entry was skipped: an unknown or disallowed key, a value that does not fit, or an `expr` or function value. |
 | R7016 | W | Two runtime map keys of equal coverage set the same leaf; the later key won. |
 | R7017 | W | An anchor cycle; the things in it were placed unanchored. |
-| R7018 | W | A relation target other than `none` is missing at runtime; the relation is left out of the semantics tree. |
 | R7101 | W | A deep link matched no route. |
 | R7102 | W | A gesture-gated effect ran outside a gesture chain, an `open url` scheme is not allowed, an embedded package's system request was denied, or `system.file.save` was given a URL outside the `media` origins. |
 | R7103 | W | A `scroll` target does not scroll. |
@@ -561,6 +560,6 @@ Bütün R kodlarının aşaması `runtime`'dır.
 
 ### 6.4 Atanmayan numaralar
 
-1. Şu numaralar language 1'de hiçbir anlam taşımaz ve major 1'de hiçbir zaman atanmaz: D0113, D0115, D0117, D0201, D0202, D0203, D1604, D1606, D2150, D2151, D2152, D2206, D2413, D2414, D2702, D2703, D3005, D3106, D3107, D3108, D3109, D3111, D3305, D3802, D3803, D3901, D3902, D3903, D4007, D6401.
+1. Şu numaralar language 1'de hiçbir anlam taşımaz ve major 1'de hiçbir zaman atanmaz: D0113, D0115, D0117, D0201, D0202, D0203, D1604, D1606, D2150, D2151, D2152, D2206, D2413, D2414, D2702, D2703, D3005, D3106, D3107, D3108, D3109, D3111, D3305, D3802, D3803, D3901, D3902, D3903, D4007, D6401, R7018.
 2. D6109 manifest'in `overrides` item'ına ayrılmıştır. Language 1'de `overrides` yoktur ([02](02-package.md)); language 1.0 D6109'u hiçbir zaman bildirmez.
 3. §6.2 ve §6.3'te olmayan başka her numara boştur. Bir minor onu §1 madde 7'ye göre atayabilir.

@@ -1,6 +1,6 @@
 # AI Agent
 
-Son güncelleme: 2026-09-26
+Son güncelleme: 2026-09-27
 
 Ürünün nihai halinde Desen Editor'ün içinde bir AI agent olacak. Agent Desen dilinde kod yazmaz. Tıpkı bir insan tasarımcı gibi editor'ün araçlarını kullanır: Select ve Add tool'ları ile properties panel'i. Kararlarını olabildiğince bir typed choice model ile verir; ilk hedef TypeSafe'in [Jev](https://docs.typesafe.ai/introduction) modelidir. Metin üretmesi gereken yerlerde, örneğin bir button'ın label'ı için, bir text model çağırmaya kendisi karar verir.
 
@@ -10,7 +10,7 @@ Agent tasarımı adım adım, her adımda bir seçim yaparak kurar:
 
 1. **Hangi işlem?** Seçenekler editor'ün komutlarıdır (`open`, `select`, `add`, `set`, `remove`, `duplicate`, `move`, `delete`, `create`, `add-asset`, `rename`, `fix`, `undo`, `redo`; [08](language/08-document-editor.md) §8.3) ve agent'ın kendi `done` seçimi.
 2. **Nereye?** Add seçildiyse engine yerleştirme seçeneklerini sunar: mevcut bir thing'in içi, page'in boş alanı, bir thing'in öncesi ya da sonrası.
-3. **Hangi property?** Ontology ağacı adım adım seçilir: önce alan (`appearance`), sonra grup (`fill`), sonra property (`color`).
+3. **Hangi property?** Ontology ağacı adım adım seçilir: önce alan (`appearance`), sonra grup (`fill`), sonra property (`color`). Var olan bir satırı değiştirmek ya da silmek için ilk adımda thing'in var olan satırları da sunulur.
 4. **Hangi değer?** Engine property'nin type'ına uygun seçenekleri sunar. Örneğin `layout.flow` için `horizontal`, `vertical` ve diğerleri; bir renk için package'ın design variable'ları.
 5. **Metin gerekiyor mu?** Değer bir text ise (örneğin "Sign in"), agent text model çağırmaya karar verir ve dönen metin değer olur.
 6. **Bitti mi?** Agent tasarımın isteği karşılayıp karşılamadığını Score ya da Noul sorularıyla değerlendirir. Örneğin: "bu page'de bir password input'u var".
@@ -22,7 +22,7 @@ Her soru atomiktir, yani tek ve net bir şey sorar. Aynı adımın soruları par
 1. **Editor işlemleri typed komutlardır.** Editor'deki her işlem tipleri belli bir komuttur; tam liste [08](language/08-document-editor.md) §8.3'tedir: `select`, `add`, `set`, `remove`, `duplicate`, `move`, `delete`, `rename`, page açmak için `open`, package seviyesindeki tanımlar (screen, template, type, contract üyesi, token collection) için `create` ve asset için `add-asset`. İnsan tasarımcının arayüzü ve agent aynı komutları kullanır. Undo ve history de bu komutlar üzerinden çalışır.
 2. **Her komutun parametresi sonlu bir seçenek kümesinden gelir.** Engine bu kümeyi o anki belgeden ve `data.schema`'dan üretir:
    - **Yerleştirme:** mevcut thing'ler ve boş alanlar.
-   - **Property:** ontology ağacı, kademe kademe.
+   - **Property:** thing'in var olan satırları ya da ontology ağacı, kademe kademe ([schema/00](language/schema/00-model.md) §15.7).
    - **Değer:** type'a göre değişir:
      - symbol union'ların üyeleri ve boolean'lar;
      - aynı type'taki token'lar (design variable'lar): renkler, spacing, radius, kenarlık, font ([tokens.md](tokens.md));
@@ -35,7 +35,7 @@ Her soru atomiktir, yani tek ve net bir şey sorar. Aynı adımın soruları par
 
    Her parçanın seçenekleri yine engine'den gelir. Böylece agent `self.interaction.pointer.hovered ? #F5F5F5 : #FFFFFF` gibi bir değeri tek harf yazmadan kurar.
 4. **Uzunluğu değişken şeyler döngüyle kurulur.** List elemanları, record alanları, state tanımları ya da `match` kolları gibi sayısı belli olmayan şeylerde agent her adımda "bir tane daha ekle" ya da "bitir" arasında seçim yapar.
-5. **Adlar engine'den gelir.** Yeni bir thing, state ya da parameter'a engine kendiliğinden bir ad verir (`thing-3` gibi). Agent anlamlı bir ad isterse text model'i çağırmaya karar verebilir. Text model'in asıl işi görünen metinlerdir.
+5. **Adlar engine'den gelir.** Yeni bir thing, state, parameter, symbol ya da record alanına engine kendiliğinden bir ad verir (`thing-3`, `symbol-1` gibi; [08](language/08-document-editor.md) §8.7). Agent anlamlı bir ad isterse text model'i çağırmaya karar verebilir. Text model'in asıl işi görünen metinlerdir.
 6. **`data.schema` seçenekleri de tanımlar.** Her property'nin kaydı, değerlerinin nasıl listeleneceğini de söyler. Ontology'ye eklenen her yeni capability, agent'a da kendiliğinden yeni bir seçenek olarak açılır.
 7. **Geçerlilik kurgu gereğidir.** Seçeneklerin hepsi geçerli değerlerden oluşur ve her komuttan sonra checker çalışır. Agent geçersiz bir package üretemez, olmayan bir property uyduramaz.
 8. **Agent'a verilen bağlam:** kullanıcının isteği, o anki belge ve adımın bağlamı. Belge, `data.schema` ile birlikte agent'ın anlayacağı yapıda verilir.

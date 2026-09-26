@@ -16,12 +16,12 @@ thing playground
     $selection: text?,
     $tool: add | select = select,
   }
-  // the assignable rows; an event stands alone only when each of its filter arguments has a default
+  // the assignable rows; an event stands alone only when none of its filter arguments is required
   state.derived: {
     $entries = filter(self.data.schema.entries, $e -> match $e.class {
       leaf | alias | mode-group | declaration: true,
       group: $e.shorthand != none or count($e.composite) > 0,
-      handler: $e.key == none and all(split($e.arguments ?? "", ","), $a -> $a == "" or contains($a, "=")),
+      handler: $e.key == none and not some($e.arguments, $a -> $a.required),
       construct: $e.path == structure.each,
       alternative | readout | value | function | request: false,
     }),

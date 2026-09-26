@@ -372,7 +372,7 @@ Her ontology event'in bubble edip etmediği, `prevent`'in iptal ettiği built-in
    - `viewport`: logical window px;
    - `screen`: device px;
    - bir thing değeri `T`: `T`'nin local space'i, handler thing'iyle ilişkisi ne olursa olsun. `event.position(@track)` ve `event.delta(@{$id}.parent ?? @world)` geçerlidir.
-3. `none`, unmount olmuş ya da hiç layout edilmemiş (ve cull edilmiş bir virtual item olmayan) bir thing argument'ı runtime hatasıdır (R7011).
+3. Thing argument'ı `thing?` olabilir: `event.position(@{$id})` geçerlidir ([05](05-expressions-types-functions.md) §8.3 madde 5). `none`, unmount olmuş ya da hiç layout edilmemiş (ve cull edilmiş bir virtual item olmayan) bir thing argument'ı runtime hatasıdır (R7011).
 4. **Konum her zaman vardır.** Payload alanı olarak okunan `position(space)` ve `delta(space)` `desen::Point` döndürür, optional değildir: bu alanları taşıyan her event'in bir konumu vardır, keyboard'dan ve assistive action'lardan sentezlenenler dahil (§5.9, [schema/03](schema/03-interaction-input.md) P1). Bu yüzden okunmaları `??` ya da presence test istemez; çözülemeyen bir space madde 3'teki gibi runtime hatasıdır. `interaction.pointer.position` readout'u ise `desen::Point?` kalır ve pointer yokken `none` okur (§4.13).
 5. `delta(S)`, `convert(p1, viewport, S) − convert(p0, viewport, S)`'dir; iki nokta da dispatch anındaki transform zinciriyle çevrilir. Delta'lar vektör olarak, transform zincirinin sadece doğrusal kısmıyla çevrilir. Böylece gesture sırasında hareket eden bir thing kendi hareketini delta'ya geri beslemez.
 6. Hit-testing ve payload konumları son üretilen frame'in boyanmış geometrisini kullanır; motion dahil. Readout'lar oturmuş geometriyi okur ([schema/01](schema/01-geometry-layout.md)).

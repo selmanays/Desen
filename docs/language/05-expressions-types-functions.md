@@ -59,7 +59,7 @@ Bu bölüm Desen ifadelerinin anlamını tanımlar: değerler, tip sistemi ve at
 Bir tipin zero value'su, başka değer bulunamadığında kullanılan değerdir:
 - başarısız olan bir `state.local` default'unun yerine ([07-runtime](07-runtime.md));
 - bir parameter'a başka değer bulunamadığında: standalone rendering ve canvas ([03-things](03-things.md) §6, [08-document-editor](08-document-editor.md) §9.1), argument'ı eksik bir instance ([08-document-editor](08-document-editor.md) §11.1);
-- editor'ün kendi yazdığı değerlerde: `set(structure.instance, T)` required her argument'ı T'nin `structure.example`'ında değer yoksa zero value'yla yazar; yeni bir collection'ın ilk entry'si de zero value alır ([08-document-editor](08-document-editor.md) §8.3).
+- editor'ün kendi yazdığı değerlerde: `set(structure.instance, T)` required her argument'ı T'nin `structure.example`'ında değer yoksa ya da instance recursive'se zero value'yla yazar; yeni bir collection'ın ilk entry'si de zero value alır ([08-document-editor](08-document-editor.md) §8.3).
 
 | Tip | Zero value |
 |---|---|
@@ -130,7 +130,7 @@ Tip üretimleri [01-syntax](01-syntax.md) §6.11'dedir. Bu bölüm tiplerin anla
 
 ### 3.3 Record'lar, symbol member'ları ve adlandırılmış tipler
 
-1. **Record tipi.** `{ f: T, … }` alan adları NAME'dir. Tipi optional olmayan bir alan **required**, tipi `T?` olan bir alan **optional**'dır. Aynı alan iki kez D0106'dır.
+1. **Record tipi.** `{ f: T, … }` alan adları NAME'dir. Tipi optional olmayan bir alan **required**, tipi `T?` ya da `any` olan bir alan **optional**'dır (§12). Aynı alan iki kez D0106'dır.
 2. **Symbol member.** Bir tipteki küçük harfli ad bir symbol member'dır ve [01-syntax](01-syntax.md) §4.3'teki member kuralına uyar (D1005). Bir union'ın member'ları ilk göründükleri sırayı korur.
 3. **TYPENAME'ler:**
    - `Name`: bu package'ın `types.dsn` ya da `contract.dsn` tipi;
@@ -191,7 +191,7 @@ Alanların durum tablosu, gated argument'lar ve optimistic yazımlar [04-state-d
 | `error` | `desen::Error?` | `desen::Error?` |
 
 - `after` ve `every` `handle<none>` döndürür. Handle id'leri ve durum geçişleri [06-behavior](06-behavior.md)'dadır.
-- `handle<S> ≤ handle<T>` sadece S ≡ T olduğunda geçerlidir. Aynısı `source` için de geçerlidir.
+- `handle<S> ≤ handle<T>` sadece S ≡ T olduğunda geçerlidir. Aynısı `source` için de geçerlidir; `source<list<any>>` istisnası §3.7 madde 9'dadır.
 
 **`stream<T>`** bir contract action'ının chunk chunk gelen sonucudur. T bir data tipidir.
 
@@ -240,7 +240,7 @@ Alanların durum tablosu, gated argument'lar ve optimistic yazımlar [04-state-d
    - İstisna, T'ye karşı kontrol edilen bir record *literal*'idir: fazla bir alan D2401'dir (§5.5).
    - Adlandırılmış tipler tanımları üzerinden karşılaştırılır.
 8. **`any`.** Her S için S ≤ `any`. Her T için `any` ≤ T, runtime cast'iyle (§12).
-9. **Referanslar.** `handle<S>` ≤ `handle<T>` ve `source<S>` ≤ `source<T>` sadece S ≡ T olduğunda.
+9. **Referanslar.** `handle<S>` ≤ `handle<T>` ve `source<S>` ≤ `source<T>` sadece S ≡ T olduğunda. Tek istisna: her S için `source<list<S>>` ≤ `source<list<any>>`. Böyle bir source'un `value`'su `list<any>` okunur; `source` tipli bir parameter ya da derived state üzerinden yazılamadığı için ([06-behavior](06-behavior.md) §2.4) bu güvenlidir. `data.pagination.source` her sayfalı source'u böyle alır ([schema/04-state-logic-data](schema/04-state-logic-data.md)).
 10. **Skalerler.** `thing`, `file`, `image`, `vector`, `font`, `expr`, `path`, `time`, `color`, `text`, `boolean`, `duration` ve `desen::Flex` sadece kendilerine, optional'larına, onları içeren union'lara ve `any`'ye atanabilir.
 
 Değer beklenen tipe atanabilir değilse D2406'dır. Optional bir değer optional olmayan bir yere geldiğinde D2301 verilir (§8.2).
@@ -289,7 +289,7 @@ Değer beklenen tipe atanabilir değilse D2406'dır. Optional bir değer optiona
 | `desen::Size` | `{ width: number, height: number }` | px |
 | `desen::Rect` | `{ x: number, y: number, width: number, height: number }` | px. Engine'in ve `rect()`'in ürettiği bir Rect'in genişliği ve yüksekliği negatif değildir; bir literal negatif olabilir. |
 | `desen::Space` | `screen \| viewport \| world \| local` | |
-| `desen::SpaceRef` | `desen::Space \| thing` | Bir thing o thing'in local space'idir. Her space parametresinin tipidir: `bounds(space)`, `convert(…)`, `position(space)`, `delta(space)`. |
+| `desen::SpaceRef` | `desen::Space \| thing` | Bir thing o thing'in local space'idir. Her space parametresinin tipidir: `bounds(space)`, `convert(…)`, `position(space)`, `delta(space)`. `thing?` bir argument da kabul edilir (§8.3). `local` ve `world`'ün hangi thing'e göre olduğu [schema/01-geometry-layout](schema/01-geometry-layout.md) G13'tedir. |
 | `desen::Flex` | — | `fr` literal'lerinin skaler tipi. Kendi kind class'ıdır; record değildir. |
 | `desen::Track` | `length \| fit \| desen::Flex` | Bir grid track'i. |
 
@@ -348,7 +348,7 @@ Değer beklenen tipe atanabilir değilse D2406'dır. Optional bir değer optiona
 | `desen::Package` ve alanlarında geçen bütün belge node tipleri | [08-document-editor](08-document-editor.md) |
 | `desen::Scope`, `desen::CanvasNode` | [08-document-editor](08-document-editor.md) |
 | `desen::Diagnostic`, `desen::Edit` | [10-diagnostics](10-diagnostics.md) |
-| `desen::SchemaEntry`, `desen::LanguageNode` | [schema/00-model](schema/00-model.md) |
+| `desen::SchemaEntry`, `desen::SchemaArgument`, `desen::LanguageNode` | [schema/00-model](schema/00-model.md) |
 
 ## 5. İfadelerin tiplenmesi
 
@@ -508,7 +508,7 @@ Bir hole (`?`) bulunduğu konumun beklenen tipini alır; beklenen tip yoksa tipi
 1. **Statik çözüm.** `@name` satırın site'ından bir thing declaration'ına çözülür. Arama site thing'den dosyanın root'una doğru yürür. Her ancestor A'da önce A'nın kendisi, sonra A'nın subtree'si breadth-first denenir. En yakın eşleşme kazanır: önce ancestor uzaklığı, sonra derinlik.
 2. **Sonuçlar:**
    - aynı uzaklıkta iki eşleşme D1002'dir; fix-it `@{id}`'dir;
-   - eşleşme yoksa D1007'dir. Bir `accessibility.relations.*` değerindeki çözülmeyen `@name` ise D5001'dir.
+   - eşleşme yoksa D1007'dir; bir `accessibility.relations.*` değerinde de.
 3. **Sınırlar.** Arama başka bir template'in içine hiçbir zaman girmez; aynı dosyada yazılmış fill thing'lere girer. Bir template'in içinde template'in kendi adı root'unu gösterir: `button` template'inde `@button`.
 4. **Copy'ler.** Bir `each` copy'sinin içinden, aynı tekrarlanan subtree'deki bir thing'e yapılan `@name` aynı copy'yi bulur. Tekrarlanan bir thing'e onun dışından yapılan referans copy key'leri ister (§6.4); key'siz D1003'tür. Bir `events.listen` key'i için de aynısı geçerlidir.
 5. **Tip.** Checker, referans veren thing mount'luyken hedefin de her zaman mount'lu olduğunu ispatlayabildiğinde `@name`'in tipi `thing`'dir, aksi halde `thing?`'dir. İspat şudur: referans veren ile hedefin en alçak ortak ancestor'ının kesin olarak altında, hedef dahil ona kadar hiçbir thing'in `existence.mounted`'i, template katmanı dahil hiçbir kaynakta, literal `true` dışında bir değerle yazılmamıştır.
@@ -704,6 +704,7 @@ Sadece şu konumlar T tipinde bir yere `T?` kabul eder:
 2. **Default'u olan ya da optional bir parameter'ın argument'ı:** `none` parameter'ı atanmamış bırakır ([03-things](03-things.md) §4.2).
 3. **Optional olmayan bir contract parametresi için bir `data.binding` argument'ı:** argument `none` iken source `empty` kalır ve istek göndermez ([04-state-data-contract](04-state-data-contract.md)).
 4. **`list<T>?` ya da `map<T>?` tipli bir `structure.each` ya da action `each` source'u:** `none` hiçbir şey döndürmez.
+5. **Bir space parametresine (`desen::SpaceRef`) verilen `thing?`:** `@{id}` gibi optional bir thing doğrudan verilebilir, örneğin `event.position(@{$id})`. `none` hiçbir space'i adlandırmaz; detached ya da hiç layout görmemiş bir thing gibi R7011'dir ([06-behavior](06-behavior.md) §4.2 madde 3).
 
 ### 8.4 Test konumları
 
@@ -814,7 +815,7 @@ thing profile
    - `symbol`, text, sayılar, list'ler, record'lar ve `any` **sonsuzdur**. Onları sadece `_` ya da bütün tipi kapsayan bir type test kapsar.
    - Bir **ifade `match`'i** kapsayıcıdır ya da son kolu `_`'dır (D2302). Bir **guard match'in** son kolu her zaman `_`'dır (D2302).
    - Hiçbir değerin ulaşamadığı bir kol D2306 uyarısıdır.
-   - Action slot'undaki bir `match`'in kuralları (kolları action slot'udur, kapsayıcı olmaması D2305 uyarısıdır) [06-behavior](06-behavior.md)'dadır.
+   - Action slot'undaki bir `match`'in kuralları (kolları action slot'udur; sonlu bir subject üzerinde `_`'sız ve kapsayıcı olmaması D2305 uyarısıdır) [06-behavior](06-behavior.md)'dadır.
 6. **Tipleme.**
    - Kol değerleri §7.7'deki gibi beklenen tipe karşı kontrol edilir ya da join'lenir.
    - Bir kolda narrow edilebilen bir subject daraltılır: bir type test onu test edilen tipe daraltır ve bir `any` subject'i ona cast eder; `none`'ı dışlayan bir pattern onu optional olmayan tipe daraltır (§8.5).
@@ -856,7 +857,10 @@ thing pill
 
 ## 12. `any`
 
-1. **Değerler.** `any` `none` dahil her değeri tutar. `any?` `any`'dir.
+1. **Değerler.** `any` `none` dahil her değeri tutar. `any?` `any`'dir. Bu yüzden `any` optional bir tiptir; optional'lığa bakan her kural onu `T?` gibi sayar:
+   - default'u olmayan bir `$v: any` parameter'ı optional'dır: argument'sız ya da `none` argument'la `none` alır ve default alamaz (D3010, [03-things](03-things.md) §4.1);
+   - default'u olmayan bir `any` `state.local` entry'si geçerlidir ve `none` ile başlar (D3104 değildir);
+   - `any` tipli bir record alanı optional'dır (§3.3).
 2. **Cast'ler.** Statik tipi `any` olan bir değer, beklenen bir T tipiyle karşılaştığı her yerde runtime'da cast edilir: atama sınırlarında (§3.8), function parametrelerinde, tipi öbür operand'ın belirlediği operatör operand'larında, koşullarda (boolean olarak) ve interpolation'da (§11).
 
    | Değer | Hedef | Sonuç |

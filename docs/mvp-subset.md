@@ -41,7 +41,7 @@ Runtime, layout, text, renderer ve shell ise alt kümedir: playground'un kendi `
 - İfadeler: `$x`, `self`, `event`, `@name`, `@{e}`; member erişimi, capability okuması ve parametreli readout çağrısı ([05](language/05-expressions-types-functions.md) §6); `m[k]`, `xs[i]`, `x[tree f: v]` (§9); bir ve iki parametreli lambda'lar (§14.4); `+ - *`, `== != >`, `in`, `not in`, `and or not`, `??`, `? :` (§7); subject ve guard `match`, pattern olarak symbol, `a | b`, type test (`expr`) ve `_` (§10); narrowing (§8.5); `any` cast'leri (§12).
 - Runtime'a gerekmeyenler: `/`, `< <= >=`, tuple `match`, `var()`, `parent`, `.parent`, `.$x`, copy key'leri, `alias::`, hole, duration, angle, `%` length, `fr`.
 
-**Type'lar** ([05](language/05-expressions-types-functions.md) §3–§5): `text`, `number`, `boolean`, `length`, `path`, `any`, `list<T>`, `map<T>`, `T?`, symbol union (`add | select`), inline record type; package record'ları, keyed type (`Node key id`) ve `list` üzerinden recursive type (D2408); engine type'ları `desen::Point`, `desen::Rect`, `desen::SchemaEntry`, `desen::Diagnostic` (§4).
+**Type'lar** ([05](language/05-expressions-types-functions.md) §3–§5): `text`, `number`, `boolean`, `length`, `path`, `any`, `list<T>`, `map<T>`, `T?`, symbol union (`add | select`), inline record type; package record'ları, keyed type (`Node key id`) ve `list` üzerinden recursive type (D2408); engine type'ları `desen::Point`, `desen::Rect`, `desen::SchemaEntry`, `desen::SchemaArgument`, `desen::Diagnostic` (§4).
 
 **Action kelimeleri** ([06](language/06-behavior.md) §2):
 - Kullanılanlar: `set` (lvalue adımları `.f`, `[k]`, `[tree f: v]`; olmayan map key'ini yaratır), `let`, `add … to` (list), `remove … from` (map key'i), `emit N` ve `emit N { … }`, `if … then … else …`, action slot'unda guard `match`, action listeleri (boş `[]` kol değeri dahil).
@@ -84,13 +84,13 @@ Playground'un yazdığı ve okuduğu path'ler, domain'e göre:
 
 ### `data.schema`'nın tamamı okunabilir olmalı
 
-- `self.data.schema.entries` her entry'yi ontology sırasıyla ve bütün alanlarıyla verir ([schema/00](language/schema/00-model.md) §2, §5, §10.9). Panel satırlarını `class`, `shorthand`, `composite`, `key` ve `path`'ten kurar; eksik bir entry panelde satırsız kalır.
+- `self.data.schema.entries` her entry'yi ontology sırasıyla ve bütün alanlarıyla verir ([schema/00](language/schema/00-model.md) §2, §5, §10.9). Panel satırlarını `class`, `shorthand`, `composite`, `key`, `arguments` (`required`) ve `path`'ten kurar; eksik bir entry panelde satırsız kalır.
 - `check-value` ve `format-value` her key'in `type`, `range`, `static` ve `syntax` alanlarını kullanır.
 - Canvas her spread edilebilir leaf'i `structure.spread` ile tasarımın thing'ine uygular; runtime cast'i ve coverage satırın type'ına göredir ([03](language/03-things.md) §9, [schema/00](language/schema/00-model.md) §7).
 
 ### Canvas'ta çizilen tasarım satırları
 
-- İlk kabul testinde bir tasarım thing'inde görünür etkisi olması gerekenler editor'ün kendi görsel satırlarıdır (yukarıdaki GEOMETRY, LAYOUT, APPEARANCE ve CONTENT satırları) ile canvas'ın `geometry.position` eşlemesidir (`fixed` → `absolute`, `sticky` → `relative`).
+- İlk kabul testinde bir tasarım thing'inde görünür etkisi olması gerekenler editor'ün kendi görsel satırlarıdır (yukarıdaki GEOMETRY, LAYOUT, APPEARANCE ve CONTENT satırları) ile canvas'ın `geometry.position` eşlemesidir (`fixed` → `absolute`, `sticky` → `relative`; [08](language/08-document-editor.md) §9.3 madde 5).
 - Diğer her spread edilebilir leaf kabul edilir, kontrol edilir, saklanır ve önceliğe girer; görsel etkisi MVP dışıdır.
 - Canvas'ta etkisiz path'lerin listesi ([08](language/08-document-editor.md) §9.2 madde 2) `node-view`'da elle yazılıdır; engine'in onu `data.schema`'dan vermesi gerekmez.
 
@@ -99,7 +99,7 @@ Playground'un yazdığı ve okuduğu path'ler, domain'e göre:
 | Grup ([05](language/05-expressions-types-functions.md) §15) | Function'lar | Kullanıldığı yer |
 |---|---|---|
 | collection (§15.4) | `count`, `filter`, `find`, `find-index`, `first`, `reverse`, `slice`, `some`, `entries`, `to-map` | panel filtresi, listeler, yaşam kuralı, `$texts` |
-| text (§15.3) | `starts-with`, `trim` | salt okunur satırlar, canvas yalıtımı, commit |
+| text (§15.3) | `starts-with`, `trim` | canvas yalıtımı, commit |
 | geometry (§15.2) | `inside`, `rect` | canvas isabeti, seçim işareti |
 | identity (§15.7) | `uid` | yeni thing ve page'ler |
 | data (§15.8) | `get`, `tree-filter`, `tree-flatten`, `tree-entries` | etiketler, açılış temizliği, isabet, Layers |
@@ -145,7 +145,7 @@ Playground'un yazdığı ve okuduğu path'ler, domain'e göre:
 **Text input ve IME:**
 - C17, `secure-entry` hariç: yazma, platform ailesine göre caret ve seçim tuşları, pointer ile caret, çift ve üç tık seçimi, metin sürükleyerek seçme, input'un kendi undo'su ve kaydırması, readonly ([schema/03](language/schema/03-interaction-input.md) I1–I7, I9, I10).
 - Text-input protokolü: session ve text olayları ([09](language/09-engine-publish-security.md) §6).
-- Clipboard ve tümünü seç: mod+c, mod+x, mod+v ve tarayıcının Edit menüsü ([schema/03](language/schema/03-interaction-input.md) M4, C13; [09](language/09-engine-publish-security.md) §4.4).
+- Clipboard ve tümünü seç: mod+c, mod+x, mod+v ve tarayıcının Edit menüsü ([schema/03](language/schema/03-interaction-input.md) M4, C13; [09](language/09-engine-publish-security.md) §4.4). Yapıştırılan metin mod+v'nin `key` input'unun `clipboard` alanıyla gelir; web shell onu tarayıcının `paste` olayından alır ([09](language/09-engine-publish-security.md) §4.4 madde 6).
 - Unicode 16.0.0 verisiyle NFC, grapheme ve kelime sınırları, sıfır dependency ([07](language/07-runtime.md) §14.9–§14.10).
 - Caret platform ayarıyla, yoksa CARET_BLINK ile yanıp söner ([07](language/07-runtime.md) §17).
 
@@ -156,7 +156,7 @@ Playground'un yazdığı ve okuduğu path'ler, domain'e göre:
 **Canvas'ta isabet ve seçim:**
 - Playground isabeti kendisi bulur ([08](language/08-document-editor.md) §9.4): `tree-flatten` sırasının tersi, `geometry.space.bounds(viewport)` ve effective `existence.visible`. Engine scroll offset'i ve zoom'dan geçen settled geometry'yi ([schema/00](language/schema/00-model.md) §10.6–§10.7) ve `@{}` id index'ini ([05](language/05-expressions-types-functions.md) §6.5) sağlar.
 - Bilinen yaklaşıklık: `geometry.position.z`, clip eden atalar, transform ve yuvarlatılmış köşeler isabete girmez; dilde nokta isabeti readout'u yoktur.
-- Bir readout'taki `world` space'in hangi thing'e göre olduğu açık değildir ([schema/01](language/schema/01-geometry-layout.md) G13); playground okunduğu thing'i varsayar.
+- Bir readout'ta `world`, readout'un okunduğu thing'in en yakın ancestor-or-self scroller'ının content space'idir ([schema/01](language/schema/01-geometry-layout.md) G13); seçim işareti doğum noktasını `@workspace` üzerinden çevirir.
 
 **Layout** ([schema/01](language/schema/01-geometry-layout.md), [07](language/07-runtime.md) §7):
 - Box model, direction, boyut (px, `fill`, `fit`), `horizontal`, `vertical`, `overlay` ve `free` flow'lar, self-alignment, `relative` ve `absolute` (L1–L5, L9–L11, L13–L15; G1, G3, G5).
@@ -211,7 +211,7 @@ Kodların anlamı ve seviyesi [10](language/10-diagnostics.md) §6'dadır.
 - Panel sadece error'ları gösterir. Adlar çözülmez: `$x`, `@name`, `@{}`, `event` ve `var()` `any`'dir, bu yüzden D10xx, D11xx ve D16xx oluşmaz.
 - Oluşabilenler: tek değerdeki D0 kodları; key biçimi ve class'ı (D2101, D2102, D2104, D2701); değerin türü ve type'ı (D2106, D2108, D2110–D2112, D2301–D2308, D24xx, D2503 dışındaki D25xx, D26xx, D2704, D2707); declaration entry'leri (D2411, D3104, D3105, D3110); D3601, D3701, D3702, D6203.
 - Panel atanabilen her entry'yi listelediği için D2108 bütün biçimler için gerekir: chord'lar, input mask'ları, SVG path data, URL'ler, keyframe'ler, aralıklar.
-- Bilinen sınırlar: yerleşim kuralları package olmadan bilinemez (örneğin `navigation.route` ve `system.window.title` için D3401); bu değerler saklanır ve etkisiz kalır. `interaction.keyboard.shortcut` satırı her commit'te D2701 alır, çünkü zorunlu chord argument'ı sabit satırda yazılamaz ([schema/00](language/schema/00-model.md) §17.3'ün key satırları MVP'de yoktur).
+- Bilinen sınırlar: yerleşim kuralları package olmadan bilinemez (örneğin `navigation.route` ve `system.window.title` için D3401); bu değerler saklanır ve etkisiz kalır. Zorunlu filter argument'ı olan event'lerin (`interaction.keyboard.shortcut`) ve keyed path'lerin satırı yoktur; [schema/00](language/schema/00-model.md) §17.3'ün key satırları MVP'de yoktur (§17.5).
 
 **Runtime:** R7001–R7011, R7013–R7016, R7201–R7207, R7211, R7401. Teslimi tick'in `diagnostics` çıktısıyladır ([10](language/10-diagnostics.md) §5).
 
@@ -233,7 +233,7 @@ Kodların anlamı ve seviyesi [10](language/10-diagnostics.md) §6'dadır.
 **Shell → core** ([09](language/09-engine-publish-security.md) §4):
 - `load`: `DSNPKG1` archive'ı (§7.1); `hash` ve `bindings` yok.
 - `launch`: tarayıcının kriptografik rastgelelik kaynağından `seed`, tam environment, storage snapshot'ı, `deep-link: none`, `cursors`.
-- `input`: mouse `pointer`'ı (`down`, `move`, `up`, `cancel`, `leave`), `wheel` (`phase` `none`), `key`, text olayları (§6.2), `clipboard`, `select-all`.
+- `input`: mouse `pointer`'ı (`down`, `move`, `up`, `cancel`, `leave`), `wheel` (`phase` `none`), `key` (mod+v'de `clipboard` alanıyla), text olayları (§6.2), `clipboard`, `select-all`.
 - `environment`: `desen::Environment` alanları (`platform.shell: web`), platform ayarları (tarayıcının açmadıkları `none`'dır ve fallback sabitleri kullanılır; [07](language/07-runtime.md) §17), `suspended`.
 - `tick`: vsync'te ([07](language/07-runtime.md) §2.3).
 - Gerekmeyenler: `gesture`, `drop`, `assist`, `back`, `deep-link`, `response`, `data`.
@@ -241,11 +241,9 @@ Kodların anlamı ve seviyesi [10](language/10-diagnostics.md) §6'dadır.
 **Core → shell** ([09](language/09-engine-publish-security.md) §5):
 - `frame`, `inputs` (consumed), `schedule`, `diagnostics`, `load-result`.
 - Request'ler: `storage-write`, `storage-delete`, `clipboard-write`, `cursor`, `text-input`, `edit-menu` ve `edit-menu-close`. Tarayıcı native edit menüsünü istek üzerine açamaz; web shell `edit-menu`'yü yok sayar (§5.10).
-- Web shell ilettiği input'ların tarayıcı default'larını engeller. Canvas ctrl+wheel'i tükettiği için sayfa zoom'u olmaz (§5.10).
+- Web shell ilettiği input'ların tarayıcı default'larını engeller; mod+v'nin keydown'ı hariç, çünkü paste içeriğini tarayıcının `paste` olayı getirir. Canvas ctrl+wheel'i tükettiği için sayfa zoom'u olmaz (§5.10).
 - `semantics`: core üretir; web shell'in onu tarayıcının accessibility ağacına bağlaması MVP dışıdır.
 - Gerekmeyen request'ler: `http`, `http-cancel`, `image-fetch`, `credential-*`, `clipboard-read`, `file-*`, `open-url`, `media-*`, `embed-*`, `window`, system request'leri, `request-cancel`.
-
-> Açık nokta: mod+v bir `key` input'u olarak gelir ([09](language/09-engine-publish-security.md) §4.4 madde 6), ama `paste` default'u clipboard metnine ihtiyaç duyar ([schema/03](language/schema/03-interaction-input.md) M4) ve core'un o metni nereden aldığı tanımlı değildir. Web'de metin tarayıcının `paste` olayıyla gelir; web shell'in mod+v'yi `clipboard { command: paste, text }` olarak gönderip göndermeyeceği spec'te karara bağlanmalı.
 
 ## MVP dışı
 
