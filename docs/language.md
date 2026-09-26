@@ -52,7 +52,7 @@ Girinti 2 boşluktur. Canonical sıra şöyledir:
 2. property'ler, ontology sırasıyla
 3. child thing'ler
 
-Bir değer, 2 ya da daha fazla action içeren bir liste olduğunda her action kendi satırına yazılır. Diğer değerler tek satırdır.
+Küçük değerler tek satırdır. Büyük değerler yapılarına göre bölünür: 2 ya da daha fazla action içeren bir liste, çok elemanlı ya da iç içe bir record, declaration, list ya da `match`, her elemanı kendi satırında olacak şekilde yazılır. Bölünüp bölünmeyeceğini satır uzunluğu değil yapı belirler; aynı değer her zaman aynı biçimde yazılır ([08](language/08-document-editor.md)).
 
 ## Değerler
 

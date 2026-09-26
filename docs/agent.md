@@ -8,7 +8,7 @@ Son güncelleme: 2026-09-26
 
 Agent tasarımı adım adım, her adımda bir seçim yaparak kurar:
 
-1. **Hangi işlem?** Seçenekler: `add`, `select`, `set`, `remove`, `done`.
+1. **Hangi işlem?** Seçenekler editor'ün komutlarıdır (`open`, `select`, `add`, `set`, `remove`, `duplicate`, `move`, `delete`, `create`, `add-asset`, `rename`, `fix`, `undo`, `redo`; [08](language/08-document-editor.md) §8.3) ve agent'ın kendi `done` seçimi.
 2. **Nereye?** Add seçildiyse engine yerleştirme seçeneklerini sunar: mevcut bir thing'in içi, page'in boş alanı, bir thing'in öncesi ya da sonrası.
 3. **Hangi property?** Ontology ağacı adım adım seçilir: önce alan (`appearance`), sonra grup (`fill`), sonra property (`color`).
 4. **Hangi değer?** Engine property'nin type'ına uygun seçenekleri sunar. Örneğin `layout.flow` için `horizontal`, `vertical` ve diğerleri; bir renk için package'ın design variable'ları.
@@ -19,7 +19,7 @@ Her soru atomiktir, yani tek ve net bir şey sorar. Aynı adımın soruları par
 
 ## Mimariye getirdikleri
 
-1. **Editor işlemleri typed komutlardır.** Editor'deki her işlem tipleri belli bir komuttur: `select(thing)`, `add(placement)`, `set(path, value)`, `remove(path)`, `duplicate(thing)`, ayrıca page komutları. Package seviyesindeki tanımlar da komutla yapılır: type, contract üyesi, token ve asset. İnsan tasarımcının arayüzü ve agent aynı komutları kullanır. Undo ve history de bu komutlar üzerinden çalışır.
+1. **Editor işlemleri typed komutlardır.** Editor'deki her işlem tipleri belli bir komuttur; tam liste [08](language/08-document-editor.md) §8.3'tedir: `select`, `add`, `set`, `remove`, `duplicate`, `move`, `delete`, `rename`, page açmak için `open`, package seviyesindeki tanımlar (screen, template, type, contract üyesi, token collection) için `create` ve asset için `add-asset`. İnsan tasarımcının arayüzü ve agent aynı komutları kullanır. Undo ve history de bu komutlar üzerinden çalışır.
 2. **Her komutun parametresi sonlu bir seçenek kümesinden gelir.** Engine bu kümeyi o anki belgeden ve `data.schema`'dan üretir:
    - **Yerleştirme:** mevcut thing'ler ve boş alanlar.
    - **Property:** ontology ağacı, kademe kademe.
