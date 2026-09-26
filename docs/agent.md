@@ -25,7 +25,7 @@ Her soru atomiktir, yani tek ve net bir şey sorar. Aynı adımın soruları par
    - **Property:** ontology ağacı, kademe kademe.
    - **Değer:** type'a göre değişir:
      - symbol union'ların üyeleri ve boolean'lar;
-     - aynı type'taki design variable'lar: renkler, spacing, radius, font size;
+     - aynı type'taki token'lar (design variable'lar): renkler, spacing, radius, kenarlık, font ([tokens.md](tokens.md));
      - number ve length değerleri için package'ta tanımlı ölçek adımları;
      - action'lar için mevcut state'ler ve thing'ler;
      - text için "text model ile üret" seçeneği ya da package'taki mevcut metinler.
@@ -43,6 +43,6 @@ Her soru atomiktir, yani tek ve net bir şey sorar. Aynı adımın soruları par
 ## Açık noktalar
 
 - **Büyük isteklerin planlanması.** "Login sayfası" gibi bir isteğin adımlara bölünmesi Jev'in ardışık seçimleriyle mi yapılacak, yoksa önce bir text model mi plan çıkaracak? Sample'lardaki anlatım şimdilik ilkini varsayar: her adımda bir sonraki işlemi Jev seçer.
-- **Ölçeği olmayan sayılar.** Package'ta ölçek tanımlı değilse bir number değeri nasıl seçilecek: varsayılan bir ölçekle mi, Score ile mi?
+- **Token'ı olmayan değerler.** Package'ta token tanımlıysa boşluk, renk, radius, kenarlık ve font gibi değerler agent'a doğrudan token seçenekleri olarak sunulur ([tokens.md](tokens.md)); token sistemi geliştikçe bu açık nokta kendiliğinden küçülür. Token tanımlı değilse bir number değerinin nasıl seçileceği (varsayılan bir ölçekle mi, Score ile mi) hâlâ açıktır.
 - **Seçenek sayısı.** Jev'in tek bir soruda kaç seçeneği iyi değerlendirdiği ölçülmeli. Ontology ağacının kademe kademe seçilmesi bu yüzden önemli.
 - **Zamanlama.** Agent MVP'de yok. Ama `data.schema`'nın seçenek modeli ve editor komutları şimdiden bu hedefe göre tasarlanır.
