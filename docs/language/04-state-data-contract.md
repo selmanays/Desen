@@ -319,7 +319,7 @@ thing inbox
 
 ## 7. Token referansları ve mode'lar
 
-Token, Desen'de bir design variable'dır. Collection'lar, entry'ler, değerleri, composite token'lar, scale'ler ve sonraya kalanlar (token yönetimi, temalar, package'lar arası token paylaşımı) [02](02-package.md)'nin variables bölümündedir. `var()`'ın grameri [01](01-syntax.md)'de, type'ı ve atanabilirliği [05](05-expressions-types-functions.md)'tedir. Bu bölüm referansın saklanmasını, çözümlenmesini ve mode'ları tanımlar.
+Token, Desen'de bir design variable'dır. Collection'lar, entry'ler, değerleri, composite token'lar ve sonraya kalanlar (token yönetimi, temalar, package'lar arası token paylaşımı) [02](02-package.md)'nin variables bölümündedir. Token seçenekleri ve scale adımları [schema/00](schema/00-model.md) §15'tedir. `var()`'ın grameri [01](01-syntax.md)'de, type'ı ve atanabilirliği [05](05-expressions-types-functions.md)'tedir. Bu bölüm referansın saklanmasını, çözümlenmesini ve mode'ları tanımlar.
 
 ### 7.1 Referans
 
@@ -328,16 +328,15 @@ Token, Desen'de bir design variable'dır. Collection'lar, entry'ler, değerleri,
 3. `var(c.e)`'nin type'ı collection'ın T'sidir. Beklenen type'a atanamayan bir token D2406'dır: color bekleyen bir property'ye bir `length` token'ı verilemez.
 4. `var()` bir ifadedir ve type'ının kabul edildiği her ifade konumunda yazılır. Sabit gereken konumlarda (parameter default'u, variable değeri) sabit sayılır. Static leaf'lerde, `structure.example`'ın alan değerleri hariç ([03](03-things.md) §6, [schema/00](schema/00-model.md) §12), yazılamaz (D2110); sample'larda da yazılamaz (D4102).
 5. **Saklama.** Belge referansı saklar, çözülmüş değeri hiçbir zaman saklamaz ([08](08-document-editor.md) `variable` node'u). Editor bir referansı değeriyle değiştirmez. Token'ın değeri değişince onu kullanan her yer kendiliğinden güncellenir.
-6. **Seçenekler.** Bir değer konumunun token seçenekleri, T'si o konumun beklenen type'ına atanabilen entry'lerdir. Tasarımcı arayüzü ve agent aynı listeyi görür ([08](08-document-editor.md), [schema/00](schema/00-model.md)).
+6. **Seçenekler.** Bir değer konumunun token seçenekleri, T'si o konumun beklenen type'ına atanabilen bütün entry'lerdir. Tasarımcı arayüzü ve agent aynı listeyi görür ([08](08-document-editor.md), [schema/00](schema/00-model.md) §15). Engine'in ayrılmış bir scale adı kataloğu yoktur. Package'ta uygun token yokken sunulan default değerler açık bir sorudur ([schema/00](schema/00-model.md) §15).
 
 ### 7.2 Çözümleme
 
 1. Core `var(c.e)`'yi, onu içeren ifadeyi hesaplarken çözer. Renderer ve shell token görmez; sadece çözülmüş değerleri alır ([09](09-engine-publish-security.md)).
 2. **Sahip.** Bir ifadenin sahibi, ifadenin yazıldığı satırın (property, argument, handler ya da declaration satırı) ait olduğu thing'dir. `var()` sahibin mode'larında çözülür. Okuyanlar hesaplanmış değeri alır; örneğin bir derived state'i başka bir thing okursa değer bildiren thing'in mode'larında çözülmüş olur.
 3. **Mode seçimi.** c'nin axis'i A olsun ve m, sahibin A için etkin mode'u olsun (§7.3).
-   - m c'nin mode'larından biriyse o kullanılır.
-   - Değilse m'nin sonundaki `-segment`'ler, eşleşen bir mode bulunana kadar tek tek atılır: `en-GB` `en` olur.
-   - Yine eşleşmezse c'nin ilk mode'u kullanılır.
+   - m c'nin mode'larından biriyse o kullanılır. Eşleşme tamdır; önek geri düşüşü yoktur: `en-GB` bir `en` mode'unu seçmez.
+   - Değilse c'nin ilk mode'u kullanılır.
    - Axis'i olmayan bir collection'da entry'nin tek değeri kullanılır.
 4. Değer, e'nin m satırıdır ya da tek değeridir. Değerin içindeki her `var()` aynı sahipte, kendi collection'ının axis'ine göre çözülür. Böylece mode'lu bir entry'ye alias olan bir entry her mode'da doğru çözülür.
 5. **Composite token'lar.** Değeri bir record olan token'ın alanlarındaki `var()`'lar aynı sahipte çözülür. Record'u hangi group'un kabul ettiği ve leaf'lere nasıl dağıtıldığı o group'un `composite` sütunudur ([schema/00](schema/00-model.md) §7.3).
@@ -347,7 +346,7 @@ Token, Desen'de bir design variable'dır. Collection'lar, entry'ler, değerleri,
 ### 7.3 Mode'lar
 
 1. `state.mode`, `map<symbol>` type'ında bir leaf'tir ([schema/04](schema/04-state-logic-data.md)): `state.mode: { scheme: dark }`. Değeri bir map'tir; ancestor'lardan key key miras alınır (madde 4).
-2. **Key'ler.** Bir key, bu package'ın ya da vendor edilmiş bir package'ın bir collection'ının bildirdiği bir axis'tir; değilse uyarı D2207'dir. Axis adları package'lar arasında ortaktır: bir library'nin collection'ları host'un seçtiği mode'ları izler.
+2. **Key'ler.** Bir key, bu package'ın ya da vendor edilmiş bir package'ın bir collection'ının bildirdiği bir axis'tir; değilse uyarı D2207'dir. Axis adları package'lar arasında ortaktır: bir library'nin collection'ları host'un seçtiği mode'ları izler. Mode'lar geneldir: hiçbir axis adı ayrılmış değildir. `locale` adlı bir axis de sıradandır ve formatlamayı etkilemez; formatlama locale'i her zaman ortamdan gelir ([05](05-expressions-types-functions.md) §14.6).
 3. **Değerler.** Axis için hiçbir collection'ın bildirmediği literal bir değer uyarı D2208'dir. Runtime'da tanınmayan bir değer §7.2 madde 3'e göre geri düşer.
 4. **Etkin mode.** Thing X'te axis A için ilk eşleşen kullanılır:
    1. değerlendirilmiş `state.mode`'u A'yı içeren en yakın ancestor-or-self;
@@ -366,18 +365,18 @@ Collection'lar [02](02-package.md)'nin `color` ve `strings` örnekleridir. `scre
 
 ```
 thing chat
-  state.mode: { locale: self.responsive.preference.locale, scheme: self.responsive.preference.color-scheme }
+  state.local: { $language: en | tr = en }
+  state.mode: { locale: $language, scheme: self.responsive.preference.color-scheme }
 
   thing send
     content.text.value: var(strings.send)
     content.text.fill: var(color.primary)
 ```
 
-- Locale `tr-TR` ise `locale` axis'inde `tr` seçilir ve metin "Gönder" olur.
+- `$language` `tr` iken `locale` axis'inde `tr` seçilir ve metin "Gönder" olur. Axis'in mode'unu tasarım seçer; ortamın locale'i bir mode seçmez.
 - Karanlık şemada `color.primary` `#0C8CE9`'dur. Belge her iki durumda da sadece referansları tutar.
+- Sayı ve tarih biçimleri `$language`'e göre değil, ortamın locale'ine göredir ([05](05-expressions-types-functions.md) §14.6). Bir localization stratejisi sonra kararlaştırılır.
 - Değişkenli metinler `fill()` ile kurulur ([05](05-expressions-types-functions.md)), çoğul biçimler sayı üzerinde bir `match` ile seçilir.
-
-> Açık soru: Localization'ın özel bir `locale` mode axis'i üzerinden yapılıp yapılmayacağı karara bağlanmadı (§7.3 madde 3, §7.2 madde 3'teki `-segment` geri düşüşü, bu örnek). Karar verilene kadar metin olduğu gibi kalır.
 
 ## 8. Contract
 
@@ -434,10 +433,8 @@ action upload(content: file): Attachment
 3. **İzinli type'lar.** Parameter ve result type'ları JSON'a eşlenebilen data type'larıdır ([05](05-expressions-types-functions.md)), ayrıca `file`. `file` parameter'larda ve result'larda her derinlikte yazılabilir. Şunları içeren bir type D4004'tür: `bind`, `thing`, handle'lar, source'lar, `expr` ve asset türleri (`image`, `vector`, `font`).
 4. `stream<T>` sadece bir action'ın bütün result'u olabilir ve T bir data type'tır (D4004). `none` sadece bir action'ın result'u olabilir.
 5. **Contract union'ları.** Bir union symbol üyelerine ek olarak en çok bir üye taşır. Symbol üyeleri varken bu üye `text`, `time` ya da `color` olamaz, çünkü bunlar da JSON string'idir (D4004).
-6. `any` contract type'larının içinde yazılabilir. Bir üyenin bütün result type'ı `any` ise D4008'dir.
+6. `any` contract type'larının içinde yazılabilir. Bir üyenin bütün result type'ı `any` ise uyarı D4008'dir. Böyle bir üye yayınlanabilir; tasarım result'un alanlarını dinamik okur ([05](05-expressions-types-functions.md) §12). Geliştiricinin önce başladığı akış §11.4'tedir.
 7. `key` alanı ve type'ların diğer kuralları [05](05-expressions-types-functions.md)'tedir (D2409).
-
-> Açık soru: Madde 6'daki taslak üyeye type'ı kimin verdiği karara bağlanmadı (§11.4).
 
 ### 8.3 Üyeler ve option'lar
 
@@ -651,9 +648,11 @@ sample summarize
 
 ### 11.4 Contract'ta olmayan entry'ler
 
-Geliştirici önce başladığında dosyada contract'ta olmayan bir üye adı bulunabilir. Adapter ve deploy check bu entry'leri yok sayar. Editor onları tasarımcıya hazır binding olarak sunar ve üyeyi result'u `any` olan bir taslak olarak ekler. Tasarımcı üyeyi yayından önce type'lar (D4008, [08](08-document-editor.md)).
+Geliştirici önce başladığında dosyada contract'ta olmayan bir üye adı bulunabilir. Adapter ve deploy check bu entry'leri yok sayar. Editor onları tasarımcıya hazır binding olarak sunar ve üyeyi result'u `any` olan bir taslak olarak ekler ([08](08-document-editor.md)).
 
-> Açık soru: Geliştiricinin önce yarattığı bir üyeye type'ı kimin verdiği (tasarımcı, geliştirici ya da agent) karara bağlanmadı; bu, §8.2 madde 6'daki D4008 kuralını da ilgilendirir.
+1. Böyle bir üye result'u `any` iken yayınlanabilir: D4008 bir uyarıdır (§8.2 madde 6). Tasarım result'un alanlarını dinamik okur; olmayan bir alan `none`'dır ([05](05-expressions-types-functions.md) §12).
+2. Result'u `any` olmayan bir type'la yazılan üye sıradan bir üyedir ve D4008 kalkar.
+3. Type'ların geliştiricinin tarafından gelmesi sonraki bir özelliktir; language 1 onu tanımlamaz.
 
 ## 12. Binding adapter
 

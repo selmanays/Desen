@@ -609,11 +609,12 @@ thing confirm-clear
 3. Pencerenin focus'u kaybetmesinin input'a etkileri (capture'ın iptali, basılı tuşların temizlenmesi) [06](06-behavior.md)'dadır.
 4. Uygulama suspend'deyken shell tick göndermeyebilir. Döndükten sonraki ilk tick'te gecikmiş her timer bir kez çalışır; bir `every` timer'ı §3.5'teki gibi tek bir run yapar.
 5. Viewport boyutunu, density'yi ya da direction'ı değiştiren bir frame'de frame leaf'lerinin motion'ı oynamaz ([schema/05](schema/05-motion-responsive-system-structure.md)).
+6. **Platform ayarları.** Environment message'ı işletim sisteminin kullanıcı ayarlarını da taşır. Task onları diğer değerler gibi, handler çalıştırmadan yazar; değişen bir ayar bir sonraki kullanımında geçerli olur. Alanları ve fallback sabitleri §17'dedir.
 
 ## 13. Embedded package'lar
 
 1. `structure.package` taşıyan bir thing, kendi running package'ı olan bir sub-engine çalıştırır. Sub-engine'in kendi thing ağacı, layer stack'i, timer'ları, handle sayacı ve §16'daki sınırları vardır.
-2. Sub-engine host'un tick'lerini ve clock'unu kullanır. `uid` seed'i, sub-engine oluşturulduğu anda host üretecinin bir sonraki çıktısıdır.
+2. Sub-engine host'un tick'lerini, clock'unu ve platform ayarlarını (§17) kullanır. `uid` seed'i, sub-engine oluşturulduğu anda host üretecinin bir sonraki çıktısıdır.
 3. Sub-engine'in frame'i (timer'ları, response'ları, motion'ı, layout'u ve paint'i) host frame'inde, host'un layout phase'inden sonra ve host'un paint'inden önce çalışır (§2.2). Viewport'u host thing'inin laid-out box'ıdır.
 4. Host'un sub-engine'e ilettiği input'lar, host'un input task'ı içinde birer sub-engine task'ı olarak çalışır ([08](08-document-editor.md)).
 5. Sub-engine'den host'a giden bildirimler (`structure.package.invoked` ve `structure.package.requested` event'leri ve `.diagnostics` güncellemeleri) host'un bir sonraki frame'inin başında birer task olarak çalışır (§2.2).
@@ -624,7 +625,7 @@ thing confirm-clear
 
 1. **Girdiler.** Message akışı tek girdidir. Aynı package hash'i, engine version'ı, `bindings.json` ve message akışı için şunlar her platformda bit bit aynıdır: state, Frame'ler, semantics diff'leri, shell request'leri ve diagnostic'ler.
 2. **Thread.** Core tek thread'de çalışır. Her running package kendi struct'ıdır ve global state yoktur.
-3. **Saat.** `now()` §5.6'daki gibidir. Motion inject edilen saati okur ([schema/05](schema/05-motion-responsive-system-structure.md)). Tuş auto-repeat zamanlaması akıştan gelir ve birebir replay edilir.
+3. **Saat.** `now()` §5.6'daki gibidir. Motion inject edilen saati okur ([schema/05](schema/05-motion-responsive-system-structure.md)). Tuş auto-repeat'leri ve platform ayarları (§17) akıştan gelir ve birebir replay edilir.
 4. **Birleştirme** core'da, kayıtlı akışın sabit bir noktasında yapılır (§2.2). Replay'ler bu yüzden birebirdir.
 5. **`uid()`.** Algoritma SplitMix64'tür; ilk state launch seed'idir. Her çağrı sonraki çıktıyı 16 küçük harfli, sıfırla doldurulmuş hex rakamı olarak döndürür. Bütün aritmetik mod 2^64'tür:
 
@@ -648,9 +649,10 @@ thing confirm-clear
 8. **Koleksiyonlar.** Map'ler insertion sırasını korur ve sort'lar stable'dır. Hiçbir şey hash sırasıyla dolaşılmaz.
 9. **Text.** Text girdiği her yerde NFC'ye normalize edilir: literal'ler ([01](01-syntax.md)), input, response'lar, clipboard ve dosya adları. Text'ler code point ile karşılaştırılır. Grapheme segmentasyonu, satır kırma ve bidi, engine'in sabitlediği Unicode version'ını kullanır (§14.10).
 10. **Engine version verisi.** Bu madde engine version verisinin tek sahibidir. Unicode, CLDR alt kümesi, IANA time-zone veritabanı (tzdb), CommonMark ve GFM version'ları engine version'ına sabittir. **Engine 1.0:** Unicode 16.0.0, CLDR 46 (Unicode 16.0 üzerine kurulu), tzdb 2025b, CommonMark 0.31.2, GFM 0.29. Bir engine minor'ü onları `since` ile günceller; bunlar major'ün sabitleri değildir ([09](09-engine-publish-security.md) §8.2).
-11. **Locale ve zone.** Environment bir BCP 47 locale'i ve bir IANA zone adı verir. Bilinmeyen bir locale eşleşene kadar sondaki subtag'lerini düşürür ve sonunda `en` olur. Bilinmeyen bir zone UTC'dir ([05](05-expressions-types-functions.md)).
-
-    > Açık soru: Yerelleştirmenin özel bir `locale` mode ekseniyle yapılıp yapılmayacağı kullanıcının cevabını bekliyor ([02](02-package.md) §8.7, [04](04-state-data-contract.md) §7.3.3, §7.4, [05](05-expressions-types-functions.md) §14.6). Cevap bu maddenin locale'i nereden okuduğunu etkileyebilir.
+11. **Locale ve zone.** Environment bir BCP 47 locale'i ve bir IANA zone adı verir.
+    - Formatlama locale'i her zaman environment'ın locale'idir. Mode'lar generic'tir: ayrılmış bir `locale` ekseni yoktur ve hiçbir mode formatlamayı değiştirmez ([04](04-state-data-contract.md) §7.3).
+    - Engine'in CLDR verisinde bulunmayan bir locale, veri bulunana kadar sondaki subtag'lerini düşürür ve sonunda `en` olur. Bu sadece formatlama verisinin aranmasıdır; mode eşleşmesinde BCP 47 prefix fallback'i yoktur ([05](05-expressions-types-functions.md) §14.6).
+    - Bilinmeyen bir zone UTC'dir ([05](05-expressions-types-functions.md)).
 12. **Font'lar.** Core text'i sadece package font'ları, dependency font'ları ve BUNDLED_FONTS ile şekillendirir. Platform font'ları hiç kullanılmaz ([02](02-package.md), [schema/02](schema/02-appearance-content.md)).
 
 ## 15. Runtime hataları
@@ -713,23 +715,40 @@ Bu sınırlar engine sabitleridir (§17); language major 1 içinde değişmez. H
 
 ## 17. Engine sabitleri
 
-1. Bu tablo language major 1'in tek sabit tablosudur; §16'daki sınırlar da ona dahildir. Diğer bölümler sabitleri adıyla anar.
-2. Sabitler major içinde değişmez. Hiçbir shell ya da platform ayarı onların yerini almaz: işletim sisteminin double-click gecikmesi MULTI_CLICK'i değiştirmez. Key repeat, shell'in zaman damgalarını izler.
+1. Aşağıdaki `Sabit | Değer` tablosu language major 1'in tek sabit tablosudur; §16'daki sınırlar da ona dahildir. Diğer bölümler sabitleri adıyla anar.
+2. Sabitler major içinde değişmez. Madde 3'teki fallback'ler dışında hiçbir sabitin yerini bir shell ya da platform ayarı almaz.
+3. **Fallback'ler.** MULTI_CLICK'in süresi, CARET_BLINK ve WHEEL_LINE, işletim sisteminin kullanıcı ayarlarının sadece fallback'idir. Environment bir ayarı taşıyorsa engine onu, taşımıyorsa sabiti kullanır. Diğer bölümlerde bu sabitlerin adı, ayar geldiyse ayarın değeri demektir.
+4. **Platform ayarları.** Environment message'ı `desen::Environment`'ın alanlarına ek olarak şu alanları taşır ([09](09-engine-publish-security.md) §4.5). Web shell tarayıcının, native shell'ler işletim sisteminin açtığı değerleri gönderir; shell'in okuyamadığı bir ayar `none`'dır.
 
-   > Açık soru: "Platformun convention'ı"nın ne kadar harfiyen uygulanacağı kullanıcının cevabını bekliyor ([06](06-behavior.md) §6.7, [schema/03](schema/03-interaction-input.md) C1). Cevap, işletim sistemi ayarlarının (double-click gecikmesi, long-press süresi …) bu sabitlerin yerini alıp almayacağını belirler.
+   ```text
+   { multi-click: f64?, key-repeat: { delay: f64, interval: f64 }?,
+     caret-blink: f64?, scroll-line: f64? }
+   ```
+
+   | Alan | Anlamı | Fallback |
+   |---|---|---|
+   | `multi-click` | çift tıklama aralığı, ms: bir press'in öncekinin click sayımına girebileceği en uzun ara | MULTI_CLICK'in 500 ms'si |
+   | `key-repeat` | tuş tekrarının ilk gecikmesi ve aralığı, ms | yok |
+   | `caret-blink` | caret'in bir açık ya da bir kapalı evresi, ms | CARET_BLINK |
+   | `scroll-line` | bir wheel satırının uzunluğu, mantıksal px | WHEEL_LINE |
+
+   - `caret-blink` d iken caret d açık, d kapalı yanar ve her düzenlemeden ya da caret hareketinden sonra d açık kalır. `0` iken caret yanıp sönmez, sürekli yanar.
+   - `key-repeat`'in fallback'i yoktur: auto-repeat'ler platformun ürettiği `key` input'larıdır ve bu ayara zaten uyar ([06](06-behavior.md) §6.5). Language 1'in built-in'leri kendileri tekrar üretmez; alan core'un kendi üreteceği tekrarlar içindir.
+   - Ayarlar tasarıma açık değildir: `desen::Environment`'ın parçası değildir ve readout'ları yoktur. Sadece built-in'ler onları kullanır.
+   - Ayarlar mesaj akışıyla geldiği için replay'ler birebirdir (§14). Environment task'ı onları yazar (§12).
 
 | Sabit | Değer |
 |---|---|
 | SLOP | mouse ve pen için 3 screen px; touch için 10 screen px |
-| MULTI_CLICK | sonraki press, öncekinden en çok 500 ms sonra ve onun konumunun SLOP'u içinde gelir |
+| MULTI_CLICK | sonraki press, öncekinden en çok 500 ms sonra ve onun konumunun SLOP'u içinde gelir; 500 ms `multi-click`'in fallback'idir (madde 4) |
 | LONG_PRESS | SLOP'u geçmeden 500 ms |
 | ROTATE_START | 5°: iki temaslı bir rotation'ı başlatan açı değişimi |
 | SWIPE | baskın eksende en az 30 screen px; baskın eksen diğerinin en az 2 katı; release'te en az 300 screen px/s |
 | APPROACH_WINDOW | 100 ms |
 | APPROACH_REST | 200 ms |
 | TYPEAHEAD_RESET | 500 ms |
-| CARET_BLINK | 500 ms açık, 500 ms kapalı; caret her düzenlemeden ya da caret hareketinden sonra 500 ms açık kalır |
-| WHEEL_LINE | satır başına 40 px |
+| CARET_BLINK | 500 ms açık, 500 ms kapalı; caret her düzenlemeden ya da caret hareketinden sonra 500 ms açık kalır; `caret-blink`'in fallback'i (madde 4) |
+| WHEEL_LINE | satır başına 40 px; `scroll-line`'ın fallback'i (madde 4) |
 | WHEEL_PAGE | seçilen scroller'ın o eksendeki viewport uzunluğu |
 | WHEEL_SEQUENCE_GAP | 150 ms |
 | WHEEL_ZOOM | her wheel input'unda zoom × 2^(−wheel.y ÷ 100) |

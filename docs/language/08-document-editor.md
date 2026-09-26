@@ -594,13 +594,15 @@ Mount edilmiş bir thing'in runtime identity'si belge identity'sini genişletir.
 3. Her komuttan sonra checker çalışır. Checker dosya başına, bir interface graph'ının arkasında önbellekler; bir tuş vuruşu hiçbir zaman yeniden parse'a yol açmaz.
 4. Editor vendor edilmiş içeriği salt okunur gösterir ve hiç değiştirmez.
 5. MVP playground kendi `Document` verisini düzenler, `desen::Package`'ı değil. Yaşam kuralı, doğum noktası ve işareti, salt okunur satırlar gibi kuralları sadece playground'a aittir ve dil kuralı değildir ([mvp.md](../mvp.md)). Bu bölüm Desen Editor'ün modelidir.
+6. **Normatif ve geçici kurallar.** Komut seti (§8.3), option set'leri (§8.5, §8.6), geçerlilik (§8.4), history (§8.8) ve canvas yalıtımı (§9.1–§9.3) normatiftir. Desen Editor'ün UX davranışları Desen Editor tasarlanana kadar geçicidir (provisional): screen ve template başına bir page ve açılış page'i (§8.2), etiket slug'ları (§8.7 madde 3), canvas'ta isabet ve ikinci tıklamayla instance'ın içine girme (§9.4) ve benzerleri. Geçici kurallar `> Geçici` notuyla işaretlidir.
+7. **Açık satırlar.** Editor tasarımcının açıkça yazdığı bir satırı hiçbir zaman kendiliğinden silmez; özellikle bir instance override'ını ([03](03-things.md) §11). Bu kural normatiftir; ayrıntısı §8.10 madde 3'tedir.
 
 ### 8.2 Page'ler ve seçim
 
 1. **Page.** Her screen ve her template kendi page'idir. Bir page'in canvas'ı root'unun açılmış ağacını çizer (§9). Bir template page'i template'i tek başına, `structure.example` ile çizer ([03](03-things.md) §6).
-
-   > Açık soru: 08'in Desen Editor UX'ini ne kadar sabitleyeceği karara bağlanmadı; bu madde, §8.7 madde 3, §8.10 madde 3 ve §9.4 buna bağlıdır.
 2. Açılışta entry screen açılır; entry yoksa ada göre ilk page; page yoksa hiçbiri.
+
+   > Geçici: Madde 1 ve 2, Desen Editor tasarlanana kadar geçici UX davranışlarıdır (§8.1 madde 6).
 3. **Seçim** en çok bir node'dur: açık page'in bir canvas node'u (runtime identity'siyle, §6.2), bir declaration node'u (bir type, bir contract üyesi, bir collection, bir sample ya da manifest) veya `none`.
 4. **Düzenlenen node ve dosya.** Seçili bir canvas node'unun düzenlenen node'u `source`'udur: onu tanımlayan belge thing'i. Düzenlenen dosya, düzenlenen node'un dosyasıdır; seçim yokken açık page'in dosyasıdır. Template içi bir node'u düzenlemek template dosyasını değiştirir ve değişiklik o template'in bütün instance'larına yansır.
 
@@ -650,9 +652,7 @@ Her editor işlemi aşağıdaki komutlardan biridir. Komutlar hedeflerini identi
    | `data-member`, `action-member` | `contract.dsn`'e `data <name>(): <type>` ya da `action <name>(): <type>`, ve `samples/<name>.dsn`: `sample <name>` |
    | `collection` | `variables/<name>.dsn`: `variables <name>: <type>` ve tek entry'si `entry-1`, değeri type'ın zero value'su ([05](05-expressions-types-functions.md) §2.3) |
 
-   Geliştiricinin önce başladığı akışta editor bir üyeyi result'u `any` olan bir taslak olarak ekler; tasarımcı onu yayından önce type'lar (D4008, [04](04-state-data-contract.md) §11.4).
-
-   > Açık soru: Geliştiricinin önce yarattığı bir üyeye type'ı kimin verdiği (tasarımcı, geliştirici ya da agent) karara bağlanmadı.
+   Geliştiricinin önce başladığı akışta editor bir üyeyi result'u `any` olan bir taslak olarak ekler ([04](04-state-data-contract.md) §11.4). Böyle bir üye yayınlanabilir: D4008 bir uyarıdır ve tasarım result'un alanlarını dinamik okur. Result'a `any` olmayan bir type yazmak (`set`) onu sıradan bir üye yapar. Type'ların geliştiricinin tarafından gelmesi sonraki bir özelliktir.
 6. **Silme.** `delete` bir page'in dosyasını, bir contract üyesinin sample'ını da siler. Son declaration'ı silinen `contract.dsn` ya da `types.dsn` file note'uyla birlikte kalkar.
 7. **Kopya ve taşıma adları.** `duplicate`'in kopyası, ve yeni kardeşleri arasında adı çakışan taşınmış bir thing, adına en küçük boş `-<n>` ekini alır (n ≥ 2); referansları §8.10'daki gibi yeniden yazılır. Kopyanın alt ağacı adlarını korur.
 8. Agent'ın `done` seçimi bir editor komutu değildir; agent protokolüne aittir ([agent.md](../agent.md)).
@@ -694,13 +694,11 @@ Her komut parametresinin değeri, engine'in o anki belgeden ve `data.schema`'dan
 ### 8.6 Değer kurma
 
 1. Bir `set`'in değeri tek bir seçim olabileceği gibi kademe kademe kurulan bir ifade de olabilir. Kurulan değer belgede değil, editor'ün seçim durumunda durur; açık her parça bir hole'dur.
-2. Her hole'un beklenen bir type'ı ve bir kapsamı vardır. Seçenekleri önce facet'in sabit ve token seçenekleri, sonra ifade türleridir ([schema/00](schema/00-model.md) §15.2–§15.5): state ya da parameter, capability'nin runtime değeri, thing referansı, operatör, function çağrısı, koşul, `match`, metin şablonu, list ya da record kurma, ve action slot'larında action. Bir tür seçilince parçaları aynı kurallarla, kendi beklenen type'larıyla sorulur.
+2. Her hole'un beklenen bir type'ı ve bir kapsamı vardır. Seçenekleri önce facet'in sabit ve token seçenekleri, sonra ifade türleridir ([schema/00](schema/00-model.md) §15): state ya da parameter, capability'nin runtime değeri, thing referansı, operatör, function çağrısı, koşul, `match`, metin şablonu, list ya da record kurma, ve action slot'larında action. Bir tür seçilince parçaları aynı kurallarla, kendi beklenen type'larıyla sorulur.
 3. **Değişken uzunluk.** List elemanları, record alanları, declaration entry'leri, `match` kolları ve action listesi item'ları "bir tane daha ekle" ya da "bitir" seçimiyle kurulur.
 4. **Tamamlanabilirlik.** Engine bir seçeneği, "bitir" dahil, sadece değer onunla hatasız tamamlanabiliyorsa sunar. Örneğin bir guard `match` için "bitir", son kol `_` olmadan sunulmaz. Bu yüzden tamamlanan değer global geçerlidir.
 5. Agent değeri bütün hole'ları dolunca `set` ile yazar.
-6. **Ölçekler.** Bir `scale s` seçeneği, package'ta adı s olan uygun bir collection varsa onun token'larını sunar ([schema/00](schema/00-model.md) §15.4). Böyle bir collection yokken sunulacak default adımlar açık bir sorudur ([agent.md](../agent.md) Açık noktalar).
-
-   > Açık soru: Ölçeklerin package token'larına nasıl bağlandığı (adı s olan collection kuralı dahil) karara bağlanmadı ([schema/00](schema/00-model.md) §15.3–§15.4).
+6. **Token'lar ve ölçekler.** Engine'in ayrılmış ölçek adları kataloğu yoktur. Type'ı hole'a uyan her token bir seçenektir ([schema/00](schema/00-model.md) §15); bir number ya da length collection'ının entry'leri onun adımlarıdır. Satırların adlandırılmış ölçeklere bağlanması token sistemiyle birlikte sonra kararlaştırılır. Package'ta hiç token yokken sunulacak değerler açık bir sorudur ([schema/00](schema/00-model.md) §15).
 7. MVP'nin geçici insan arayüzü değeri text olarak girer (§8.9). Desen Editor'de aynı option model insan arayüzünün seçicilerini besler ([agent.md](../agent.md) madde 10).
 
 ### 8.7 Adlar
@@ -729,7 +727,7 @@ Her komut parametresinin değeri, engine'in o anki belgeden ve `data.schema`'dan
 
    `Gönder butonu` `gonder-butonu` olur.
 
-   > Açık soru: §8.2 madde 1'deki UX sorusu bu madde için de geçerlidir.
+   > Geçici: Etiket ve slug davranışı Desen Editor tasarlanana kadar geçicidir (§8.1 madde 6).
 
 ### 8.8 History
 
@@ -761,15 +759,13 @@ Her komut parametresinin değeri, engine'in o anki belgeden ve `data.schema`'dan
 
 1. **`none` yok.** Editor bütün değeri `none` olan bir satır yazmaz; değeri temizlemek üyeyi siler. Default'a eşit trailing key argument'ı yazmaz (D3706).
 2. **Bare action.** Tek bir action'ı tek item'lı bir list olarak değil, bare yazar. Tek istisna dangling `else` sarmasıdır (§5.1).
-3. **Etkisiz parçalar.** Tek etkisi, onsuz da geçerli olan değer olan bir satır, argument ya da entry parçası yazmaz:
-   - değeri sabit olan ve satır olmadan leaf'in alacağı değere eşit bir property satırı: bir sonraki kaynağın sabit değeri ya da schema default'u ([03](03-things.md) §11). Böyle bir `set` satırı yazmaz, satır varsa siler;
-   - parameter'ın default'una eşit bir argument;
+3. **Açık satırlar kalır.** Editor bir `set`'in değerini, satır olmadan leaf'in alacağı değere (bir sonraki kaynağın değeri ya da schema default'u) ya da parameter'ın default'una eşit olsa da yazar. Böyle bir satır bir override'dır: sonraki kaynağın değeri, örneğin template'inki, sonra değişirse satır kendi değerini korur ([03](03-things.md) §11). Editor bir satırı, argument'ı ya da entry'yi sadece tasarımcının komutuyla siler: `remove`, `delete` ya da değeri temizlemek (madde 1). Minimal cover (madde 4), rename'ler ve normal form hiçbir atanmış leaf'i ya da argument'ı düşürmez.
+
+   Editor kurduğu bir değerin içine sadece şu etkisiz parçaları yazmaz:
    - default key'e eşit bir `structure.each` key'i (D3304);
    - default'unun literal type'ına eşit bir `state.local` entry type'ı.
 
-   `desen fmt` bu parçaları hiç silmez (§5.4).
-
-   > Açık soru: §8.2 madde 1'deki UX sorusu bu madde için de geçerlidir.
+   `desen fmt` hiçbir parçayı silmez (§5.4).
 4. **Minimal cover.** Bir shorthand group'unun kapsadığı bir leaf değiştiğinde editor, düzenlenen thing'in o group'a ait property satırlarını minimal cover olarak yeniden yazar:
    1. satırların her leaf'e verdiği değer hesaplanır; satırı olmayan leaf'ler atanmamış kalır;
    2. group'un bütün leaf'leri atanmış ve değerleri eşitse tek bir group satırı yazılır;
@@ -888,7 +884,7 @@ thing node-view
 
 ### 9.4 Canvas'ta seçim
 
-> Açık soru: §8.2 madde 1'deki UX sorusu bu bölüm için de geçerlidir.
+> Geçici: Bu bölüm, ikinci tıklamayla instance'ın içine girme ve layers panel dahil, Desen Editor tasarlanana kadar geçicidir (§8.1 madde 6).
 
 1. **İsabet.** Pointer girdisi canvas yüzeyine gelir. Editor isabet eden node H'yi kendisi bulur: mount edilmiş ve görünür node'ları ters paint sırasıyla gezer ([06](06-behavior.md)) ve boyanmış kutusu (`geometry.space.bounds`) noktayı içeren ilk node'u alır.
 2. **Seviye ve kapsam.** Bir runtime identity'nin seviyesi içindeki `/.` sayısıdır; kapsamı, son `/.` adımından önceki kısmıdır. Seviye 0'daki node'lar page dosyasında yazılmış thing'lerdir ve kapsamları yoktur. Ancestor'lar runtime ağacındaki ancestor'lardır.

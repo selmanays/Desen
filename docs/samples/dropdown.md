@@ -1,125 +1,194 @@
 # Sample: Dropdown
 
-Bir trigger ve altında açılan option listesi. Option'lar data'dan gelir, biri disabled. Klavyeyle tamamen kullanılabilir; dışarı tıklanınca ya da Escape ile kapanır. Gösterim: [README](README.md).
+Bir trigger ve altında açılan option listesi. Option'lar bir parameter'dan gelir, biri disabled. Klavyeyle tamamen kullanılabilir; dışarı tıklanınca ya da Escape ile kapanır.
 
-## Tree
+Kod Desen language 1'dir ([language.md](../language.md), ayrıntılar [language/](../language/01-syntax.md)). Her başlık package'ın bir dosyasıdır; altındaki blok o dosyanın canonical metnidir. Package bir library'dir: bir template, bir type ve bir color collection'ı. `assets/vectors/chevron-down.svg` ve `assets/vectors/check.svg` gösterilmedi. Bir host template'i `structure.instance: dropdown` ile yerleştirir ve seçimi `value: $language` gibi bir `bind` argument'ıyla alır; kullanımı [chat](chat.md)'tedir.
 
-```
-template dropdown
-│  structure.parameters: { options: collection, value: binding, placeholder: text }
-│  state.local: $open = false
-│  state.binding: $value ↔ value
-│  # example options: English, Turkish, German, French (disabled)
-│
-├─ trigger
-│  │  layout.flow: horizontal
-│  │  layout.distribution: { gap: 8, padding: { horizontal: 12 }, alignment: center }
-│  │  geometry.size: { width: 240, height: 36 }
-│  │  appearance.fill.color: #FFFFFF
-│  │  appearance.border: { width: 1, color: $open ? #0D99FF : #D9D9D9, radius: 6 }
-│  │  interaction.focus.focusable: true
-│  │  interaction.cursor: pointer
-│  │  accessibility.role: combobox
-│  │  accessibility.state: { expanded: $open }
-│  │  accessibility.relations.controls: @list
-│  │  accessibility.relations.popup: listbox
-│  │
-│  ├─ label
-│  │     content.text: { value: find(options, item.value == $value).label ?? placeholder,
-│  │                     overflow: ellipsis }
-│  │     content.text.fill: $value ? #111111 : #999999
-│  │     layout.child.grow: 1
-│  │
-│  └─ chevron
-│        content.vector: chevron-down
-│        geometry.transform.rotate: $open ? 180 : 0
-│        motion.transition: { duration: 150ms }
-│
-├─ backdrop                                         # catches presses outside while open
-│     existence.mounted: $open
-│     geometry.position: { fixed, fill }
-│     appearance.fill.color: transparent
-│
-└─ list                                             # floating layer
-   │  existence.mounted: $open
-   │  geometry.position: { fixed, anchor: { to: @trigger, placement: bottom-start,
-   │                       offset: 4, flip: true, match-width: true } }
-   │  geometry.size.max.height: 280
-   │  layout.flow: vertical
-   │  layout.distribution.padding: 4
-   │  appearance.fill.color: #FFFFFF
-   │  appearance.border: { width: 1, color: #E5E5E5, radius: 8 }
-   │  appearance.effect.shadow: { y: 8, blur: 24, color: #00000026 }
-   │  scroll.scrollable: { axis: vertical }
-   │  interaction.focus.focus-scope: { trap: true, navigation: vertical-arrows,
-   │                                   typeahead: true, restore: @trigger }
-   │  manipulation.selection: { mode: single, value: $value }
-   │  accessibility.role: listbox
-   │  motion.transition: { enter: opacity 0 → 1 and y -4 → 0 in 120ms, exit: reverse }
-   │
-   └─ option
-      │  structure.each: options                    # key: item.value
-      │  identity.id: item.value
-      │  geometry.size.height: 32
-      │  layout.flow: horizontal
-      │  layout.distribution: { padding: { horizontal: 8 }, alignment: center }
-      │  existence.enabled: item.enabled
-      │  manipulation.selectable: true
-      │  interaction.focus.focusable: true
-      │  appearance.border.radius: 4
-      │  appearance.fill.color: self.interaction.focus.focused ? #F0F7FF : transparent
-      │  accessibility.role: option
-      │  accessibility.state: { selected: self.manipulation.selected }
-      │
-      ├─ label
-      │     content.text.value: item.label
-      │     content.text.fill: item.enabled ? #111111 : #B3B3B3
-      │     layout.child.grow: 1
-      │
-      └─ check
-            content.vector: check
-            existence.visible: item.value == $value
-```
-
-## Logic
+## templates/dropdown.dsn
 
 ```
-when trigger: interaction.pointer.press | Enter | Space | ArrowDown
-  → $open = true
-    focus moves to the selected option, or to the first enabled one
-    actions.scroll brings the selected option into view
+thing dropdown
+  state.local: { $open = false }
+  state.derived: { $selected = find($options, $o -> $o.value == $value) }
+  structure.template: true
+  structure.parameters: { $options: list<Option>, $value: bind text?, $placeholder: text }
+  structure.example: { options: [{ value: "en", label: "English" }, { value: "tr", label: "Turkish" }, { value: "de", label: "German" }, { value: "fr", label: "French", enabled: false }], placeholder: "Select a language" }
 
-when option: interaction.pointer.press | Enter
-  → $value = item.value                             # through manipulation.selection
-    $open = false
+  thing trigger
+    geometry.size.width: 240
+    geometry.size.height: 36
+    layout.flow: horizontal
+    layout.distribution.gap: 8
+    layout.distribution.padding.horizontal: 12
+    layout.distribution.alignment: center
+    appearance.fill.color: var(color.surface)
+    appearance.border.width: 1
+    appearance.border.color: $open ? var(color.accent) : var(color.border)
+    appearance.border.radius: 6
+    // Enter and Space reach this line as a keyboard click
+    interaction.pointer.click: set $open = true
+    interaction.keyboard.key("ArrowDown"): [
+      prevent,
+      set $open = true,
+    ]
+    interaction.focus.focusable: true
+    interaction.cursor: pointer
+    accessibility.role: combobox
+    accessibility.label: $placeholder
+    accessibility.state.expanded: $open
+    accessibility.state.has-popup: listbox
+    accessibility.relations.controls: $open ? @list : none
 
-when Escape | Tab | backdrop: interaction.pointer.press
-  → $open = false                                   # focus returns to the trigger
+    thing label
+      layout.child.grow: 1
+      content.text.value: $selected.label ?? $placeholder
+      content.text.fill: $selected ? var(color.text) : var(color.text-muted)
+      content.text.max-lines: 1
+      content.text.overflow: ellipsis
+
+    thing chevron
+      geometry.transform.rotate: $open ? 180deg : 0deg
+      content.vector: chevron-down
+      motion.transition.duration: 150ms
+
+  // catches presses outside the list while it is open
+  thing backdrop
+    existence.mounted: $open
+    geometry.position: fixed
+    geometry.size: fill
+    interaction.pointer.press: set $open = false
+
+  // a floating layer above the main tree
+  thing list
+    existence.mounted: $open
+    geometry.position: fixed
+    geometry.position.anchor.to: @trigger
+    geometry.position.anchor.offset: 4
+    geometry.position.anchor.flip: true
+    geometry.position.anchor.shift: true
+    geometry.position.anchor.match-width: true
+    geometry.size.max.height: 280
+    layout.distribution.padding: 4
+    appearance.fill.color: var(color.surface)
+    appearance.border.width: 1
+    appearance.border.color: var(color.border-subtle)
+    appearance.border.radius: 8
+    appearance.effect.shadow: [{ y: 8, blur: 24, color: var(color.shadow) }]
+    // closes only the list: no overlay close, no host handlers
+    interaction.keyboard.key("Escape"): [
+      prevent,
+      stop,
+      set $open = false,
+    ]
+    interaction.keyboard.key("Tab"): [
+      prevent,
+      set $open = false,
+    ]
+    // focus enters on the selected option, or on the first enabled one
+    interaction.focus.autofocus: true
+    interaction.focus.focus-scope.trap: true
+    interaction.focus.focus-scope.navigation: vertical-arrows
+    interaction.focus.focus-scope.typeahead: true
+    interaction.focus.focus-scope.entry: selected
+    interaction.focus.focus-scope.restore: @trigger
+    manipulation.selection.mode: single
+    manipulation.selection.value: $value
+    scroll.scrollable: true
+    motion.transition.enter.from: self.responsive.preference.reduced-motion ? { existence.opacity: 0 } : { existence.opacity: 0, geometry.transform.translate.y: -4 }
+    motion.transition.enter.duration: 120ms
+    motion.transition.exit.to: reverse
+    accessibility.role: listbox
+    accessibility.relations.labelled-by: @trigger
+
+    thing option
+      identity.id: $item.value
+      existence.enabled: $item.enabled ?? true
+      geometry.size.height: 32
+      layout.flow: horizontal
+      layout.distribution.padding.horizontal: 8
+      layout.distribution.alignment: center
+      appearance.fill.color: self.interaction.focus.focused ? var(color.highlight) : none
+      appearance.border.radius: 4
+      // the selection scope writes $value; this line only closes the list
+      interaction.pointer.click: set $open = false
+      interaction.focus.focusable: true
+      manipulation.selectable: true
+      accessibility.role: option
+      structure.each: $options
+
+      thing label
+        layout.child.grow: 1
+        content.text.value: $item.label
+        content.text.fill: self.existence.enabled ? var(color.text) : var(color.text-disabled)
+
+      thing check
+        existence.visible: $item.value == $value
+        content.vector: check
+```
+
+## types.dsn
+
+```
+type Option key value
+  value: text
+  label: text
+  enabled: boolean?
+```
+
+`enabled` optional'dır: `{ value, label }` biçimindeki her list, örneğin chat'in `Model` list'i, `list<Option>`'a atanabilir. `key value`, `structure.each`'in default key'idir.
+
+## variables/color.dsn
+
+```
+variables color: color
+  surface: #FFFFFF
+  accent: #0D99FF
+  border: #D9D9D9
+  border-subtle: #E5E5E5
+  text: #111111
+  text-muted: #999999
+  text-disabled: #B3B3B3
+  highlight: #F0F7FF
+  shadow: #00000026
+```
+
+## package.dsn
+
+```
+desen 1
+
+package acme/dropdown
+  version: "0.0.0"
+  engine: "1.0"
 ```
 
 ## Core ilkeleri
 
-1. **Overlay:** `fixed` position'lı bir thing ancestor'larının clipping'inden çıkar. Ana tree'nin üstünde, açılış sırasına göre çizilir.
-2. **Anchor placement:** Tercih edilen yere sığmıyorsa karşı tarafa flip edilir, yine sığmıyorsa viewport'un içine shift edilir. `match-width` trigger'ın width'ini alır. Viewport boyutu ya da scroll değişince yeniden hesaplanır.
-3. **Focus trap ve restore:** Açılınca focus list'e girer ve Tab ile dışarı çıkamaz. Kapanınca focus `restore` hedefine döner.
-4. **Focus ile selection ayrı:** Ok tuşları focus'u taşır; selection ancak Enter ya da click ile değişir.
-5. **Typeahead:** Kısa aralıkla yazılan harfler birleştirilir ve eşleşen ilk enabled option'a focus olunur. Yazma durunca arama `logic.debounce` ile sıfırlanır.
-6. **Exit animation:** `existence.mounted: false` olunca thing, exit transition'ı bitene kadar çizilmeye devam eder ama event almaz.
-7. **Hit-test paint'ten bağımsız:** Tamamen transparent `backdrop` da click'i yakalar.
+1. **Overlay:** `fixed` bir thing layer'ının overlay stack'ine taşınır ve ancestor'larının clipping'inden çıkar. Ana tree'nin üstünde, mount sırasına göre çizilir; bu yüzden `list` `backdrop`'un üstündedir.
+2. **Anchor placement:** Tercih edilen yere (default `bottom-start`) sığmıyorsa karşı tarafa flip edilir, yine sığmıyorsa viewport'un içine shift edilir. `match-width` trigger'ın width'ini alır. Viewport boyutu ya da scroll değişince yeniden hesaplanır.
+3. **Açılışta focus:** `list` focusable değildir. `autofocus`'u focus'u scope'un `entry` üyesine verir: seçili option'a, yoksa ilk enabled option'a. Engine yeni odaklanan option'ı scroll ederek gösterir; tasarım `focus` ya da `scroll` yazmaz.
+4. **Focus trap ve restore:** Focus list'teyken Tab dışarı çıkamaz; tasarım Tab'da listeyi kapatır. Kapanınca focus `restore` hedefine, `trigger`'a döner.
+5. **Focus ile selection ayrı:** Ok tuşları focus'u taşır; selection ancak click, Enter ya da Space ile değişir. Built-in seçim `$value`'yu, handler'lardan sonra aynı task'ta yazar; option'ın handler'ı sadece listeyi kapatır.
+6. **Activation tuşları:** Enter ve Space odaklı bir thing'e `interaction.pointer.click` gönderir. `trigger`'ın ve option'ın tek click satırı pointer'a ve klavyeye birlikte hizmet eder; ayrı bir satır sadece ArrowDown içindir.
+7. **Typeahead:** Kısa aralıkla yazılan harfler birleştirilir ve accessible name'i onlarla başlayan ilk enabled option'a focus olunur. Yazma durunca tampon `TYPEAHEAD_RESET` sonra kendiliğinden boşalır; tasarım `debounce` yazmaz.
+8. **Escape sadece listeyi kapatır:** `prevent` açık bir overlay'in kendi Escape kapanmasını, `stop` host'un Escape handler'larını durdurur.
+9. **Enter ve exit animation:** `existence.mounted: false` olunca list, exit transition'ı bitene kadar bir ghost olarak çizilmeye devam eder ama event almaz. Reduced motion istenmişse enter sadece opacity'yi canlandırır.
+10. **Hit-test paint'ten bağımsız:** Fill'i olmayan `backdrop` da press'i yakalar.
+11. **Semantics:** `trigger` bir combobox'tır; `has-popup` popup'ın türünü, `controls` açıkken popup'ın kendisini gösterir. Option'ların `selected` ve `disabled` durumları `manipulation.selected`'dan ve `existence.enabled`'dan türetilir.
 
 ## Renderer ilkeleri
 
-1. **Ayrı layer:** Overlay, ana tree'den sonra ayrı bir layer olarak çizilir; shadow'u alttaki içeriğin üstüne düşer.
-2. **Rounded clipping:** Scroll edilen içerik, köşeleri yuvarlatılmış bir clipping layer'ının içinde çizilir.
+1. **Ayrı layer:** Overlay stack ana tree'den sonra ayrı bir layer olarak çizilir; list'in shadow'u alttaki içeriğin üstüne düşer.
+2. **Rounded clipping:** Her scroller'ın `appearance.clipping`'i etkin olarak true'dur. Scroll edilen içerik, köşeleri yuvarlatılmış bir clipping layer'ının içinde çizilir.
 3. **Layer opacity:** Enter ve exit'te opacity list'in tamamına tek seferde uygulanır; sadece list'in alanı yeniden çizilir.
 
 ## Ontology'ye katkısı
 
-`structure` (template, parameters, each), `manipulation.selection`, `manipulation.selected`, `interaction.focus.focused`, `content.text.fill`, `accessibility.relations`, `logic.debounce`, `logic.functions`.
+`structure` (template, parameters, example, each), `geometry.position.anchor`, `interaction.focus` (`autofocus`, `focus-scope`, `focused`), `manipulation.selection`, `manipulation.selectable`, `manipulation.selected`, `content.text.fill`, `accessibility.state.has-popup`, `accessibility.relations`, `logic.functions` (`find`).
 
 ## Agent ile kurulum
 
-Agent bu sample'ı Desen kodu yazmadan, [agent.md](../agent.md)'deki döngüyle kurar: engine her adımda sonlu seçenekler sunar, Jev birini seçer, seçim bir editor komutuna dönüşür. Metin gereken yerde text model çağrılır.
+Agent bu sample'ı Desen kodu yazmadan, [agent.md](../agent.md)'deki döngüyle kurar: engine her adımda sonlu seçenekler sunar, Jev birini seçer, seçim bir editor komutuna dönüşür ([08](../language/08-document-editor.md) §8.3). Metin gereken yerde text model çağrılır.
 
 ### İstek
 
@@ -128,17 +197,17 @@ Agent bu sample'ı Desen kodu yazmadan, [agent.md](../agent.md)'deki döngüyle 
 ### Bağlam
 
 - **İstek:** kullanıcının metni. Her adımda Jev'in state'inde aynen durur.
-- **Belge:** o anki package, `data.schema` ile birlikte agent'ın anlayacağı yapıda: page, eklenen thing'ler, atanmış property'ler, design variable'lar, ölçekler, `assets/`. Başlangıçta page boştur.
+- **Belge:** o anki package, `data.schema` ile birlikte agent'ın anlayacağı yapıda: page'ler (screen'ler ve template'ler), thing'ler, atanmış property'ler, type'lar, token'lar, `assets/`. Başlangıçta package'ta manifest, `types.dsn`'deki `Option`, `variables/color.dsn` ve iki vector asset vardır; page yoktur.
 - **Adım bağlamı:** seçili thing (ör. `trigger`), son komut (ör. `set(layout.flow, horizontal)`), yarım kurulmuş değer (ör. `$open ? ? : ?`) ve o an sorulan kademe (alan, grup, property, ifade parçası).
 - **Plan yok:** her adımda bir sonraki işlemi Jev seçer ([agent.md](../agent.md), açık noktalar).
-- **Seçenekler engine'den gelir:** her soru için `data.schema` ve o anki belgeden üretilir. Belgede olmayan şey seçenek olmaz: `@list` ancak `list` eklendikten, `item.*` ancak `structure.each` atandıktan sonra listelenir.
+- **Seçenekler engine'den gelir:** her soru için `data.schema` ve o anki belgeden üretilir. Belgede olmayan şey seçenek olmaz: `@list` ancak `list` eklendikten, `$item.*` ancak `structure.each` atandıktan sonra listelenir.
 - **Paralel sorular:** aynı adımın soruları tek istekte, aynı state'e karşı değerlendirilir (tabloda `a`/`b`). Choice seçimi, Score puanı probabilities ve confidence ile birlikte döner; Noul 0..1 arası bir değer döner.
 
 ### Adımlar
 
-Varsayım: sample'daki her ham sayı package'ta tanımlı bir ölçek adımı, her hex renk bir color variable'dır. Agent değeri bu listelerden seçer; sonuç belgede renkler `var(…)` olarak yazılır.
+Varsayım: renkler `variables/color.dsn`'in token'larıdır; agent onları seçer ve belgede `var(…)` olarak yazılır. Package'ta sayı ya da length token'ı yoktur; sayılar, token yokken sunulacak varsayılan adımlardan seçilir. Bu adımlar açık bir sorudur ([agent.md](../agent.md), açık noktalar); aşağıdaki listeler bir varsayımdır.
 
-| Ölçek / variable | Adımlar |
+| Adım / token | Değerler |
 |---|---|
 | spacing | `0`, `2`, `4`, `8`, `12`, `16`, `24`, `32` |
 | size | `24`, `32`, `36`, `44`, `240`, `280`, `320` |
@@ -149,133 +218,126 @@ Varsayım: sample'daki her ham sayı package'ta tanımlı bir ölçek adımı, h
 | translate | `-8`, `-4`, `0`, `4`, `8` |
 | duration | `100ms`, `120ms`, `150ms`, `200ms` |
 | grow | `0`, `1` |
-| color | `color.surface` #FFFFFF, `color.accent` #0D99FF, `color.border` #D9D9D9, `color.border-subtle` #E5E5E5, `color.text` #111111, `color.text-muted` #999999, `color.text-disabled` #B3B3B3, `color.highlight` #F0F7FF, `color.shadow` #00000026, `color.transparent` #00000000 |
+| satır sayısı | `1`, `2`, `3` |
+| color token'ları | `color.surface` #FFFFFF, `color.accent` #0D99FF, `color.border` #D9D9D9, `color.border-subtle` #E5E5E5, `color.text` #111111, `color.text-muted` #999999, `color.text-disabled` #B3B3B3, `color.highlight` #F0F7FF, `color.shadow` #00000026 |
 | vector asset | `chevron-down`, `check` |
 
 **Tablonun okunuşu** (altı sample'da ortak):
 
 - Bir satır bir ya da birkaç atomik sorudur: `→` sırayla, `∥` aynı istekte paralel sorulur; `×n` soru sayısıdır. Choice seçimi, olasılıkları ve confidence'ı döner; tabloda sadece seçim yazılır.
 - Tek seçenekli soru Jev'e gitmez; engine seçeneği doğrudan uygular.
-- **İşlem:** agent.md'deki beş seçenek: `add`, `select`, `set`, `remove`, `done`. Belge en az bir page ile açılır; page açan bir komut kullanılmaz.
-- **Yerleştirme:** `page` (page'in boş alanı), `inside(x)`, `before(x)`, `after(x)`. `add` yeni thing'i seçili yapar; `set` seçili thing'e uygulanır. Aynı adı taşıyan thing'ler seçeneklerde parent'larıyla ayrılır: `world/node-view`.
-- **Property:** alan → grup → leaf; grubu olmayan alanda alan → leaf. Komutun path'i her zaman bir leaf'tir. language.md'deki `geometry.size.min.height` gibi, `min` ve `max`'ın alanları da path olarak seçilir. Type'ı record olan bir leaf'in değeri tek bir record olarak kurulur. Instance'ta alan listesinde `arguments` da vardır; seçilince template'in parameter'ları sunulur.
-- **Değer:** önce türü, sonra parçaları seçilir. agent.md madde 3'teki türler: `constant`, `design variable`, `state or parameter`, `runtime value`, `condition`, `match`, `action`. `*` işaretli türler o listede yoktur (bkz. Zorlanılan yerler): `operator`\*, `function`\*, `computed thing`\* (`@{…}`), `text template`\* (`"…{$x}…"`), `new list`\*, `new record`\*.
+- **İşlem:** [08](../language/08-document-editor.md) §8.3'ün komutları (`open`, `select`, `add`, `set`, `remove`, `duplicate`, `move`, `delete`, `create`, `add-asset`, `rename`, `fix`, `undo`, `redo`) ve agent protokolünün `done`'u. Seçeneklerde sadece o an global geçerli olanlar bulunur; tabloda `…` geri kalanları gösterir. Page'ler screen'ler ve template'lerdir; bir page'i ve dosyasını `create` açar.
+- **Yerleştirme:** `area(page)` (page root'unun son child'ı), `inside(x)`, `before(x)`, `after(x)`. `add` satırsız bir `thing-<n>` doğurur ve onu seçer; `rename` ona ad verir; `set` seçili thing'e uygulanır. Aynı adı taşıyan thing'ler seçeneklerde parent'larıyla ayrılır: `world/node-view`.
+- **Property:** alan → grup → leaf; grubu olmayan alanda alan → leaf. Komutun path'i bir leaf, bir alias ya da shorthand'i olan bir group'tur: `layout.distribution.padding.horizontal`, `geometry.size`. Shorthand'i olmayan bir group'un (`geometry.position.anchor`, `interaction.focus.focus-scope`, `accessibility.state`) alanları ayrı leaf'lerdir; ona record yazılmaz (D2101). language.md'deki `geometry.size.min.height` gibi, `min` ve `max`'ın alanları da path olarak seçilir. Type'ı record ya da list olan bir leaf'in değeri tek bir değer olarak kurulur. Instance'ta alan listesinde `arguments` da vardır; seçilince template'in parameter'ları sunulur.
+- **Değer:** önce türü, sonra parçaları seçilir. agent.md madde 3'teki türler ([08](../language/08-document-editor.md) §8.6): `constant`, `token`, `state or parameter`, `runtime value`, `thing`, `operator`, `function`, `condition`, `match`, `text template`, `new list`, `new record`, `action`.
 - **Değişken uzunluk:** declaration entry'leri, list item'ları, record alanları ve operand'lar tek tek eklenir; her öğeden önce `add …` / `finish` Choice'u sorulur. `match`'in konusu bir union ise engine her üye için bir kol açar. Declaration record'u (`state.local`, `state.derived`, `structure.parameters`) `finish`'te tek bir `set` ile yazılır; önceki entry'ler sonrakilerin ifadelerinde seçenek olur.
 - **Metin:** text bir değerin seçenekleri `generate with text model` ve belgedeki mevcut metinlerdir. Metin belgede varsa (bir ad ya da label) Choice ile seçilir, text model çağrılmaz.
-- **Komut sütunu:** değerler okunsun diye [language.md](../language.md) yazımıyla gösterilir. Agent bunları yazmaz; engine seçimlerden kurar. Renkler `var(…)` ile design variable, sayılar package'ın ölçek adımlarıdır. Her komuttan sonra checker çalışır.
+- **Komut sütunu:** değerler okunsun diye [language.md](../language.md) yazımıyla gösterilir. Agent bunları yazmaz; engine seçimlerden kurar. Renkler `var(…)` ile token, sayılar varsayılan adımlardır. Her komuttan sonra checker çalışır.
 
 Bu tabloya özel:
-- Her satır bir soru ya da bir text model çağrısıdır. Tam ayrıntı: 1–40 `dropdown` template'inin bütün soruları, 42–50 `trigger`'ın ilk sabit olmayan değerinin bütün soruları.
-- **set dizisi** = Hangi işlem → alan → (grup) → property → (değerin türü) → değer, hepsi Choice. Sabit olmayan değerler 46–50'deki gibi önce tür, sonra parçalar sırasıyla kurulur.
-- **ekle ve adlandır** = Hangi işlem (`add`) → Nereye → set dizisi (`identity.name`) → değer (`generate with text model` ya da mevcut metin) → ad için text model.
-- Ad sorularında text model'den önce `generate with text model` / mevcut metinler Choice'u sorulur; tabloda sadece text model satırı yazıldı (belgede henüz metin yoksa bu soru tek seçeneklidir).
+- Her satır bir soru ya da bir text model çağrısıdır. Tam ayrıntı: 1–30 template'in, parameter'larının ve `state.local`'ın bütün soruları, 38–46 `trigger`'ın ilk sabit olmayan değerinin bütün soruları.
+- **set dizisi** = Hangi işlem → alan → (grup) → property → (değerin türü) → değer, hepsi Choice. Sabit olmayan değerler 42–46'daki gibi önce tür, sonra parçalar sırasıyla kurulur.
+- **ekle ve adlandır** = Hangi işlem (`add`) → Nereye → Hangi işlem (`rename`) → Hangi node → ad (engine'in adı, `generate with text model` ya da mevcut metin) → ad için text model.
+- Ad sorularında text model'den önce engine'in adı (`thing-1` gibi), `generate with text model` ve mevcut metinler arasında bir Choice sorulur; tabloda sadece text model satırı yazıldı.
 
 | # | Soru (tür) | Seçenekler | Seçilen | Komut |
 |---|---|---|---|---|
-| 1 | Hangi işlem? (Choice) | `add`, `select`, `set`, `remove`, `done` | `add` | — |
-| 2 | Nereye? (tek seçenek, Jev'e gitmez) | `page` | `page` | `add(page)` |
-| 3 | Hangi işlem? (Choice) | `add`, `select`, `set`, `remove`, `done` | `set` | — |
-| 4 | Hangi alan? (Choice) | `identity`, `existence`, `geometry`, … `structure` (23) | `identity` | — |
-| 5 | Hangi property? (Choice) | `id`, `name`, `role`, `tags`, `metadata` | `name` | — |
-| 6 | Ad (text model) | — | `"dropdown"` | `set(identity.name, "dropdown")` |
-| 7 | Hangi işlem? (Choice) | `add`, `select`, `set`, `remove`, `done` | `set` | — |
-| 8 | Hangi alan? (Choice) | `identity` … `structure` (23) | `structure` | — |
-| 9 | Hangi property? (Choice) | `children`, `slot`, `template`, `parameters`, `instance`, `each`, `spread`, `recursion`, `package` | `template` | — |
-| 10 | Hangi değer? (Choice) | `true`, `false` | `true` | `set(structure.template, true)` |
-| 11 | Hangi işlem? (Choice) | `add`, `select`, `set`, `remove`, `done` | `set` | — |
-| 12 | Hangi alan? (Choice) | `identity` … `structure` (23) | `structure` | — |
-| 13 | Hangi property? (Choice) | `children`, `slot`, `template`, `parameters`, … | `parameters` | — |
-| 14 | Sonraki entry? (Choice) | `add entry`, `finish` | `add entry` | — |
-| 15 | Entry adı (text model) | — | `"options"` | — |
-| 16 | Type? (Choice) → item type? (Choice) | `text`, `number`, `boolean`, `color`, `symbol`, `list`, `binding`, …; `text`, `number`, `Option`, … | `list` → `Option` | — |
-| 17 | Default? (Choice) | `none`, `empty list` | `none` | — |
+| 1 | Hangi işlem? (Choice) | `create`, `add-asset`, `done` | `create` | — |
+| 2 | Hangi tür? (Choice; library'de screen ve contract türleri yok, D6112) | `template`, `type`, `collection` | `template` | — |
+| 3 | Ad (text model) | — | `"dropdown"` | `create(template, dropdown, none)` |
+| 4 | Hangi işlem? (Choice) | `create`, `open`, `select`, … `done` | `open` | — |
+| 5 | Hangi page? (tek seçenek, Jev'e gitmez) | `dropdown` | `dropdown` | `open(dropdown)` |
+| 6 | Hangi işlem? (Choice) | `create`, `open`, `select`, `add`, … `done` | `select` | — |
+| 7 | Hangi node? (Choice) | `dropdown`, `Option`, `color`, manifest, `none` | `dropdown` | `select(dropdown)` |
+| 8 | Hangi işlem? (Choice) | `create`, `open`, `select`, `add`, `set`, `remove`, `rename`, … `done` | `set` | — |
+| 9 | Hangi alan? (Choice) | `identity`, `existence`, `geometry`, … `structure` (23) | `structure` | — |
+| 10 | Hangi property? (Choice) | `slot`, `parameters`, `example`, `spread`, `package` | `parameters` | — |
+| 11 | Sonraki entry? (Choice) | `add entry`, `finish` | `add entry` | — |
+| 12 | Entry adı (text model) | — | `"options"` | — |
+| 13 | Type? (Choice) → item type? (Choice) | `text`, `number`, `boolean`, `color`, `symbol`, `list`, `Option`, …; `text`, `number`, `Option`, … | `list` → `Option` | — |
+| 14 | Default? (Choice) | `default yok`, `[]` | `default yok` | — |
+| 15 | Sonraki entry? (Choice) | `add entry`, `finish` | `add entry` | — |
+| 16 | Entry adı (text model) | — | `"value"` | — |
+| 17 | Type? → optional? → `bind`? (Choice ×3; optional bir parameter'ın default'u sorulmaz, D3010) | `text`, `number`, `boolean`, `list`, `Option`, …; `text`, `text?`; `bind text?`, `text?` | `text` → `text?` → `bind text?` | — |
 | 18 | Sonraki entry? (Choice) | `add entry`, `finish` | `add entry` | — |
-| 19 | Entry adı (text model) | — | `"value"` | — |
-| 20 | Type? (Choice; `binding`'in default'u sorulmaz) | `text`, `number`, `boolean`, `color`, `symbol`, `list`, `binding`, … | `binding` | — |
-| 21 | Sonraki entry? (Choice) | `add entry`, `finish` | `add entry` | — |
-| 22 | Entry adı (text model) | — | `"placeholder"` | — |
-| 23 | Type? (Choice) | `text`, `number`, `boolean`, `color`, `symbol`, `list`, `binding`, … | `text` | — |
-| 24 | Default? (Choice) | `none`, `generate with text model` | `none` | — |
-| 25 | Sonraki entry? (Choice) | `add entry`, `finish` | `finish` | `set(structure.parameters, { $options: list<Option>, $value: binding, $placeholder: text })` |
-| 26 | Hangi işlem? (Choice) | `add`, `select`, `set`, `remove`, `done` | `set` | — |
-| 27 | Hangi alan? (Choice) | `identity` … `structure` (23) | `state` | — |
-| 28 | Hangi property? (Choice) | `local`, `derived`, `external`, `binding`, `default`, `persistence`, `synchronization`, `history`, `variables`, `mode` | `local` | — |
-| 29 | Sonraki entry? (Choice) | `add entry`, `finish` | `add entry` | — |
-| 30 | Entry adı (text model) | — | `"open"` | — |
-| 31 | Type? (Choice) | `text`, `number`, `boolean`, `color`, `symbol`, `list`, … | `boolean` | — |
-| 32 | Default? (Choice) | `true`, `false` | `false` | — |
-| 33 | Sonraki entry? (Choice) | `add entry`, `finish` | `finish` | `set(state.local, { $open: boolean = false })` |
-| 34 | Hangi işlem? (Choice) | `add`, `select`, `set`, `remove`, `done` | `set` | — |
-| 35 | Hangi alan? (Choice) | `identity` … `structure` (23) | `state` | — |
-| 36 | Hangi property? (Choice) | `local`, `derived`, `external`, `binding`, … | `binding` | — |
-| 37 | Sonraki entry? (Choice) | `add entry`, `finish` | `add entry` | — |
-| 38 | Entry adı (Choice; ad belgede var, text model çağrılmaz) | `generate with text model`, existing texts: `"dropdown"`, `"options"`, `"value"`, `"placeholder"`, `"open"` | `"value"` | — |
-| 39 | Bağlanan parameter (tek seçenek, Jev'e gitmez) | `value` (the only `binding` parameter) | `value` | — |
-| 40 | Sonraki entry? (Choice) | `add entry`, `finish` | `finish` | `set(state.binding, { $value ↔ value })` |
-| 41 | `trigger`: ekle ve adlandır (Choice ×5, text model) | `inside(dropdown)`, `before(dropdown)`, `after(dropdown)`, `page` | `inside(dropdown)`, `"trigger"` | `add(inside(dropdown))`<br>`set(identity.name, "trigger")` |
-| 42 | Hangi işlem? (Choice) | `add`, `select`, `set`, `remove`, `done` | `set` | — |
-| 43 | Hangi alan? (Choice) | `identity` … `structure` (23) | `appearance` | — |
-| 44 | Hangi grup? (Choice) | `fill`, `border`, `effect`, `clipping`, `overflow` | `border` | — |
-| 45 | Hangi property? (Choice) | `width`, `color`, `style`, `radius` | `color` | — |
-| 46 | Değerin türü? (Choice) | `design variable`, `state or parameter`, `runtime value`, `condition`, `match` | `condition` | — |
-| 47 | Koşul: değerin türü? (Choice) | `state or parameter`, `runtime value`, `operator`\* | `state or parameter` | — |
-| 48 | Koşul: hangisi? (Choice) | `$open`, `$value`, `$placeholder` | `$open` | — |
-| 49a | true dalı: değerin türü? (Choice) | `design variable`, `state or parameter`, `runtime value`, `condition`, `match` | `design variable` | — |
-| 49b | false dalı: değerin türü? (Choice) | aynı | `design variable` | — |
-| 50a | true dalı: variable? (Choice) | `color.surface`, `color.accent`, `color.border`, … (color) | `color.accent` | — |
-| 50b | false dalı: variable? (Choice) | aynı | `color.border` | `set(appearance.border.color, $open ? var(color.accent) : var(color.border))` |
-| 51 | `trigger`: set dizisi ×6 (Choice) | flow: `horizontal`, `vertical`, `wrap`, `grid`, `overlay`, `free`; spacing; padding field: `all`, `horizontal`, `vertical`, `top`, …; alignment: `start`, `center`, `end`, `stretch`; size | `horizontal`, `8`, `{ horizontal: 12 }`, `center`, `240`, `36` | `set(layout.flow, horizontal)`<br>`set(layout.distribution.gap, 8)`<br>`set(layout.distribution.padding, { horizontal: 12 })`<br>`set(layout.distribution.alignment, center)`<br>`set(geometry.size.width, 240)`<br>`set(geometry.size.height, 36)` |
-| 52 | `trigger`: set dizisi ×3 (Choice) | color; border width; radius | `color.surface`, `1`, `6` | `set(appearance.fill.color, var(color.surface))`<br>`set(appearance.border.width, 1)`<br>`set(appearance.border.radius, 6)` |
-| 53 | `trigger`: set dizisi ×2 (Choice) | `true`, `false`; cursor: `default`, `pointer`, `text`, `grab`, … | `true`, `pointer` | `set(interaction.focus.focusable, true)`<br>`set(interaction.cursor, pointer)` |
-| 54 | `trigger`: set dizisi ×3; state alanı ve değeri (Choice) | role: `button`, `combobox`, `listbox`, `option`, `menu`, …; state field: `expanded`, `selected`, `checked`, …; popup: `menu`, `listbox`, `dialog`, … | `combobox`, `{ expanded: $open }`, `listbox` | `set(accessibility.role, combobox)`<br>`set(accessibility.state, { expanded: $open })`<br>`set(accessibility.relations.popup, listbox)` |
-| 55 | `trigger`: event property ×4: Hangi işlem, alan, grup, property, tuş (Choice) | group: `pointer`, `gesture`, `keyboard`, `focus`, `cursor`; pointer: `click`, `press`, `hover`, …; keyboard: `key`, `shortcut`, …; key: `Enter`, `Space`, `ArrowDown`, `Escape`, `Tab`, … | `pointer.press`, `keyboard.key("Enter")`, `keyboard.key("Space")`, `keyboard.key("ArrowDown")` | — |
-| 56 | `trigger`: action listesi, 3 action; her biri için tür ve hedef (Choice) | action: `set`, `toggle`, `focus`, `scroll`, `show`, `hide`, …; state: `$open`, `$value`; thing: things in the document, `computed thing`\* | `set $open = true`, `focus @{…}`, `scroll @{$value}` | — |
-| 57 | `focus` hedefi: tür ve parçalar (Choice); aynı liste 4 event'e ayrı ayrı atanır | `computed thing`\*; `operator`\* (`??`); `state or parameter`; `function`\*: `find`, `filter`, `count`, …; `Option` fields: `value`, `label`, `enabled` | `@{$value ?? find($options, item.enabled).value}` | `set(interaction.pointer.press, [set $open = true, focus @{$value ?? find($options, item.enabled).value}, scroll @{$value}])`<br>`set(interaction.keyboard.key("Enter"), […])`<br>`set(interaction.keyboard.key("Space"), […])`<br>`set(interaction.keyboard.key("ArrowDown"), […])` |
-| 58 | `label`: ekle ve adlandır (Choice ×5, text model) | `inside(trigger)`, `after(trigger)`, `before(trigger)`, … | `inside(trigger)`, `"label"` | `add(inside(trigger))`<br>`set(identity.name, "label")` |
-| 59 | `label`: set dizisi; `operator`\* `??` → sol: `function`\* `find` → `$options` → koşul `operator`\* `==` (`item.value == $value`) → field `label`; sağ: parameter (Choice) | `operator`\*: `??`, `==`, …; `function`\*: `find`, `filter`, …; `Option` fields; parameters: `$options`, `$value`, `$placeholder` | `find($options, item.value == $value).label ?? $placeholder` | `set(content.text.value, find($options, item.value == $value).label ?? $placeholder)` |
-| 60 | `label`: set dizisi ×3; fill için koşul (Choice) | overflow: `clip`, `ellipsis`, `fade`; color; grow | `ellipsis`, `$value ? color.text : color.text-muted`, `1` | `set(content.text.overflow, ellipsis)`<br>`set(content.text.fill, $value ? var(color.text) : var(color.text-muted))`<br>`set(layout.child.grow, 1)` |
-| 61 | `chevron`: ekle ve adlandır (Choice ×5, text model) | `inside(trigger)`, `after(label)`, `before(label)`, … | `after(label)`, `"chevron"` | `add(after(label))`<br>`set(identity.name, "chevron")` |
-| 62 | `chevron`: set dizisi ×3; rotate için koşul (Choice) | vector asset; angle; duration | `chevron-down`, `$open ? 180deg : 0deg`, `{ duration: 150ms }` | `set(content.vector, chevron-down)`<br>`set(geometry.transform.rotate, $open ? 180deg : 0deg)`<br>`set(motion.transition, { duration: 150ms })` |
-| 63 | `backdrop`: ekle ve adlandır (Choice ×5, text model) | `inside(dropdown)`, `after(trigger)`, `before(trigger)`, … | `after(trigger)`, `"backdrop"` | `add(after(trigger))`<br>`set(identity.name, "backdrop")` |
-| 64 | `backdrop`: set dizisi ×4 (Choice) | `state or parameter`: `$open`, `$value`, …; `true`, `false`; color | `$open`, `true`, `true`, `color.transparent` | `set(existence.mounted, $open)`<br>`set(geometry.position.fixed, true)`<br>`set(geometry.size.fill, true)`<br>`set(appearance.fill.color, var(color.transparent))` |
-| 65 | `backdrop`: event property ve action (Choice) | 55–56'daki gibi | `pointer.press`, `set $open = false` | `set(interaction.pointer.press, set $open = false)` |
-| 66 | `list`: ekle ve adlandır (Choice ×5, text model) | `inside(dropdown)`, `after(backdrop)`, `before(backdrop)`, … | `after(backdrop)`, `"list"` | `add(after(backdrop))`<br>`set(identity.name, "list")` |
-| 67 | `list`: set dizisi ×4; `anchor` record alanları (Choice) | thing: `@dropdown`, `@trigger`, `@label`, `@chevron`, `@backdrop`; placement: `bottom-start`, `bottom-end`, `top-start`, …; spacing; `true`, `false`; size | `$open`, `true`, `{ to: @trigger, … }`, `280` | `set(existence.mounted, $open)`<br>`set(geometry.position.fixed, true)`<br>`set(geometry.position.anchor, { to: @trigger, placement: bottom-start, offset: 4, flip: true, match-width: true })`<br>`set(geometry.size.max.height, 280)` |
-| 68 | `list`: set dizisi ×7; `shadow` alanları (Choice) | flow; spacing; color; border width; radius; shadow field: `x`, `y`, `blur`, `spread`, `color` | `vertical`, `4`, `color.surface`, `1`, `color.border-subtle`, `8`, `{ y: 8, blur: 24, color: color.shadow }` | `set(layout.flow, vertical)`<br>`set(layout.distribution.padding, 4)`<br>`set(appearance.fill.color, var(color.surface))`<br>`set(appearance.border.width, 1)`<br>`set(appearance.border.color, var(color.border-subtle))`<br>`set(appearance.border.radius, 8)`<br>`set(appearance.effect.shadow, { y: 8, blur: 24, color: var(color.shadow) })` |
-| 69 | `list`: set dizisi ×6; record alanları (Choice) | axis: `vertical`, `horizontal`, `both`; focus-scope field: `trap`, `navigation`, `typeahead`, `restore`; navigation: `vertical-arrows`, `horizontal-arrows`, …; selection mode: `single`, `multiple`; role; transition field: `enter`, `exit`, `duration`; opacity; translate; duration; exit: `reverse`, … | `true`, `vertical`, `{ trap: true, … }`, `{ mode: single, value: $value }`, `listbox`, `{ enter: …, exit: reverse }` | `set(scroll.scrollable, true)`<br>`set(scroll.axis, vertical)`<br>`set(interaction.focus.focus-scope, { trap: true, navigation: vertical-arrows, typeahead: true, restore: @trigger })`<br>`set(manipulation.selection, { mode: single, value: $value })`<br>`set(accessibility.role, listbox)`<br>`set(motion.transition, { enter: { opacity: { from: 0, to: 1 }, y: { from: -4, to: 0 }, duration: 120ms }, exit: reverse })` |
-| 70 | `list`: event property ×2 ve action (Choice); focus'un `trigger`'a dönüşü `restore`'dan gelir | key: `Escape`, `Tab`, `Enter`, …; action | `key("Escape")`, `key("Tab")`, `set $open = false` | `set(interaction.keyboard.key("Escape"), set $open = false)`<br>`set(interaction.keyboard.key("Tab"), set $open = false)` |
-| 71 | Hangi işlem, thing, set dizisi (Choice); `@list` artık seçenek | thing: `dropdown`, `trigger`, `label`, `chevron`, `backdrop`, `list`; thing ref: `@list`, `@backdrop`, … | `select`, `trigger`, `@list` | `select(trigger)`<br>`set(accessibility.relations.controls, @list)` |
-| 72 | `option`: ekle ve adlandır (Choice ×5, text model) | `inside(list)`, `after(list)`, … | `inside(list)`, `"option"` | `add(inside(list))`<br>`set(identity.name, "option")` |
-| 73 | `option`: set dizisi ×2 (Choice); `each` önce, `item` sonra seçenek olur; `id` aynı zamanda key | collection: `$options`; `item` field: `value`, `label`, `enabled` | `$options`, `item.value` | `set(structure.each, $options)`<br>`set(identity.id, item.value)` |
-| 74 | `option`: set dizisi ×5 (Choice) | size; flow; padding field; spacing; alignment; radius | `32`, `horizontal`, `{ horizontal: 8 }`, `center`, `4` | `set(geometry.size.height, 32)`<br>`set(layout.flow, horizontal)`<br>`set(layout.distribution.padding, { horizontal: 8 })`<br>`set(layout.distribution.alignment, center)`<br>`set(appearance.border.radius, 4)` |
-| 75 | `option`: set dizisi ×6; koşul ve runtime değer (Choice) | `item` field; `true`, `false`; runtime: `self.interaction.focus.focused`, `self.interaction.pointer.hovered`, `self.manipulation.selected`, …; color; role; state field | `item.enabled`, `true`, `true`, `focused ? color.highlight : color.transparent`, `option`, `{ selected: self.manipulation.selected }` | `set(existence.enabled, item.enabled)`<br>`set(manipulation.selectable, true)`<br>`set(interaction.focus.focusable, true)`<br>`set(appearance.fill.color, self.interaction.focus.focused ? var(color.highlight) : var(color.transparent))`<br>`set(accessibility.role, option)`<br>`set(accessibility.state, { selected: self.manipulation.selected })` |
-| 76 | `option`: event property ×2 ve action (Choice); `$value = item.value` işini `manipulation.selection` yapar | 55–56'daki gibi | `pointer.press`, `key("Enter")`, `set $open = false` | `set(interaction.pointer.press, set $open = false)`<br>`set(interaction.keyboard.key("Enter"), set $open = false)` |
-| 77 | `option` › `label`: ekle ve adlandır (Choice ×6; ad belgede var, text model çağrılmaz) | `inside(option)`, `after(option)`, …; existing texts: `"label"`, … | `inside(option)`, `"label"` | `add(inside(option))`<br>`set(identity.name, "label")` |
-| 78 | `option` › `label`: set dizisi ×3; field ve koşul (Choice) | `item` field; color; grow | `item.label`, `item.enabled ? color.text : color.text-disabled`, `1` | `set(content.text.value, item.label)`<br>`set(content.text.fill, item.enabled ? var(color.text) : var(color.text-disabled))`<br>`set(layout.child.grow, 1)` |
-| 79 | `check`: ekle ve adlandır (Choice ×5, text model) | `inside(option)`, `after(option/label)`, `before(option/label)`, … | `after(option/label)`, `"check"` | `add(after(option/label))`<br>`set(identity.name, "check")` |
-| 80 | `check`: set dizisi ×2; `operator`\* `==` (Choice) | vector asset; `==`; `item` field; state | `check`, `item.value == $value` | `set(content.vector, check)`<br>`set(existence.visible, item.value == $value)` |
-| 81 | `preview`: ekle ve adlandır (Choice ×5, text model) | `page`, `inside(dropdown)`, `after(dropdown)`, … | `page`, `"preview"` | `add(page)`<br>`set(identity.name, "preview")` |
-| 82 | `preview`: set dizisi, Sonraki entry?, entry adı (text model), Type, Default, Sonraki entry? (Choice) | `add entry`, `finish`; type; default: `none`, … | `"language"`, `text`, `none` | `set(state.local, { $language: text })` |
-| 83 | Hangi işlem, Nereye (Choice ×2) | `inside(preview)`, `after(preview)`, `page`, … | `add`, `inside(preview)` | `add(inside(preview))` |
-| 84 | set dizisi (Choice): `structure` → `instance` → template (tek template, Jev'e gitmez) | template: `dropdown` | `dropdown` | `set(structure.instance, dropdown)` |
-| 85 | Alan `arguments` → `options`: `new list`\*; `add item` ×4, her item'da `enabled` (Choice); `value` ve `label` (text model ×8); `finish` | argument: `options`, `value`, `placeholder`; `add item`, `finish`; `true`, `false` | 4 item, French'te `enabled: false` | `set(options, [{ value: "en", label: "English", enabled: true }, { value: "tr", label: "Turkish", enabled: true }, { value: "de", label: "German", enabled: true }, { value: "fr", label: "French", enabled: false }])` |
-| 86 | Argument `value`: değerin türü ve state (Choice) | `state or parameter`: `$language` | `$language` | `set(value, $language)` |
-| 87 | Argument `placeholder`: değer (Choice) → text model | `generate with text model`, existing texts | `"Select a language"` | `set(placeholder, "Select a language")` |
-| 88 | Bitti mi? (Noul ×8 ∥ Score) → Hangi işlem? (Choice) | `add`, `select`, `set`, `remove`, `done` | `done` | — |
+| 19 | Entry adı (text model) | — | `"placeholder"` | — |
+| 20 | Type? (Choice) | `text`, `number`, `boolean`, `color`, `symbol`, `list`, … | `text` | — |
+| 21 | Default? (Choice) | `default yok`, `generate with text model` | `default yok` | — |
+| 22 | Sonraki entry? (Choice) | `add entry`, `finish` | `finish` | `set(structure.parameters, { $options: list<Option>, $value: bind text?, $placeholder: text })` |
+| 23 | Hangi işlem? (Choice) | `create`, `open`, `select`, `add`, `set`, `remove`, `rename`, … `done` | `set` | — |
+| 24 | Hangi alan? (Choice) | `identity` … `structure` (23) | `state` | — |
+| 25 | Hangi property? (Choice) | `local`, `derived`, `history`, `mode` | `local` | — |
+| 26 | Sonraki entry? (Choice) | `add entry`, `finish` | `add entry` | — |
+| 27 | Entry adı (text model) | — | `"open"` | — |
+| 28 | Type? (Choice) | `text`, `number`, `boolean`, `color`, `symbol`, `list`, … | `boolean` | — |
+| 29 | Default? (Choice) | `true`, `false` | `false` | — |
+| 30 | Sonraki entry? (Choice; type default'un literal type'ı olduğu için yazılmaz, [08](../language/08-document-editor.md) §8.10) | `add entry`, `finish` | `finish` | `set(state.local, { $open = false })` |
+| 31 | Hangi işlem, alan, property (Choice ×3) | …; `identity` … `structure`; `local`, `derived`, `history`, `mode` | `set`, `state`, `derived` | — |
+| 32 | Sonraki entry? (Choice) → entry adı (text model) | `add entry`, `finish` | `add entry` → `"selected"` | — |
+| 33 | Değerin türü? (Choice) | `constant`, `state or parameter`, `operator`, `function`, `condition`, `match`, … | `function` | — |
+| 34 | Function? → list argument'ı → lambda'nın değerinin türü (Choice ×3) | `find`, `filter`, `count`, `first`, …; `$options`; `operator`, `state or parameter`, … | `find` → `$options` → `operator` | — |
+| 35 | Lambda: operator ve iki yanı (Choice ×3) | `==`, `!=`, `and`, …; `$o.value`, `$o.label`, `$o.enabled`; `$value`, `$placeholder` | `==`, `$o.value`, `$value` | — |
+| 36 | Sonraki entry? (Choice) | `add entry`, `finish` | `finish` | `set(state.derived, { $selected = find($options, $o -> $o.value == $value) })` |
+| 37 | `trigger`: ekle ve adlandır (Choice ×5, text model) | `area(dropdown)`, `inside(dropdown)` | `inside(dropdown)`, `"trigger"` | `add(inside(dropdown))`<br>`rename(thing-1, trigger)` |
+| 38 | Hangi işlem? (Choice) | `create`, `open`, `select`, `add`, `set`, `remove`, `rename`, … `done` | `set` | — |
+| 39 | Hangi alan? (Choice) | `identity` … `structure` (23) | `appearance` | — |
+| 40 | Hangi grup? (Choice) | `fill`, `border`, `effect`, `clipping` | `border` | — |
+| 41 | Hangi property? (Choice) | `width`, `color`, `style`, `alignment`, `radius` | `color` | — |
+| 42 | Değerin türü? (Choice) | `token`, `state or parameter`, `runtime value`, `condition`, `match` | `condition` | — |
+| 43 | Koşul: değerin türü? (Choice) | `state or parameter`, `runtime value`, `operator` | `state or parameter` | — |
+| 44 | Koşul: hangisi? (Choice) | `$open`, `$value`, `$selected` | `$open` | — |
+| 45a | true dalı: değerin türü? (Choice) | `token`, `state or parameter`, `runtime value`, `condition`, `match` | `token` | — |
+| 45b | false dalı: değerin türü? (Choice) | aynı | `token` | — |
+| 46a | true dalı: token? (Choice) | `color.surface`, `color.accent`, `color.border`, … (color) | `color.accent` | — |
+| 46b | false dalı: token? (Choice) | aynı | `color.border` | `set(appearance.border.color, $open ? var(color.accent) : var(color.border))` |
+| 47 | `trigger`: set dizisi ×6 (Choice) | flow: `horizontal`, `vertical`, `wrap`, `grid`, `overlay`, `free`; spacing; padding: `padding`, `horizontal`, `vertical`, `top`, `end`, `bottom`, `start`; alignment: `start`, `center`, `end`, `stretch`, `baseline`; size | `horizontal`, `8`, `horizontal` → `12`, `center`, `240`, `36` | `set(layout.flow, horizontal)`<br>`set(layout.distribution.gap, 8)`<br>`set(layout.distribution.padding.horizontal, 12)`<br>`set(layout.distribution.alignment, center)`<br>`set(geometry.size.width, 240)`<br>`set(geometry.size.height, 36)` |
+| 48 | `trigger`: set dizisi ×3 (Choice) | token; border width; radius | `color.surface`, `1`, `6` | `set(appearance.fill.color, var(color.surface))`<br>`set(appearance.border.width, 1)`<br>`set(appearance.border.radius, 6)` |
+| 49 | `trigger`: set dizisi ×2 (Choice) | `auto`, `true`, `false`; cursor: `auto`, `default`, `pointer`, `i-beam`, `grab`, … | `true`, `pointer` | `set(interaction.focus.focusable, true)`<br>`set(interaction.cursor, pointer)` |
+| 50 | `trigger`: set dizisi ×4 (Choice) | role: `button`, `combobox`, `listbox`, `option`, `menu`, …; label ve expanded: `state or parameter`; has-popup: `menu`, `listbox`, `tree`, `grid`, `dialog` | `combobox`, `$placeholder`, `$open`, `listbox` | `set(accessibility.role, combobox)`<br>`set(accessibility.label, $placeholder)`<br>`set(accessibility.state.expanded, $open)`<br>`set(accessibility.state.has-popup, listbox)` |
+| 51 | `trigger`: event property ×2: Hangi işlem, alan, grup, property, tuş (Choice) | group: `pointer`, `gesture`, `keyboard`, `focus`, `cursor`; pointer: `click`, `double-click`, `press`, …; keyboard: `key`, `shortcut`, …; key: `Enter`, `Space`, `ArrowDown`, `Escape`, `Tab`, … | `pointer.click`, `keyboard.key("ArrowDown")` | — |
+| 52 | `trigger`: action'lar (Choice); Enter ve Space click'i activation tuşu olarak üretir ([06](../language/06-behavior.md) §6.7) | action: `set`, `toggle`, `focus`, `scroll`, `prevent`, `stop`, …; state: `$open`, `$value`; `true`, `false` | `set $open = true`; `prevent`, `set $open = true` | `set(interaction.pointer.click, set $open = true)`<br>`set(interaction.keyboard.key("ArrowDown"), [prevent, set $open = true])` |
+| 53 | `label`: ekle ve adlandır (Choice ×5, text model) | `inside(trigger)`, `after(trigger)`, `before(trigger)`, … | `inside(trigger)`, `"label"` | `add(inside(trigger))`<br>`rename(thing-1, label)` |
+| 54 | `label`: set dizisi; `operator` `??` → sol: state → alan; sağ: parameter (Choice) | `operator`: `??`, `==`, …; state: `$selected`, …; `Option` alanları: `value`, `label`, `enabled`; parameters: `$options`, `$value`, `$placeholder` | `$selected.label ?? $placeholder` | `set(content.text.value, $selected.label ?? $placeholder)` |
+| 55 | `label`: set dizisi ×4; fill için koşul (Choice) | color token; satır sayısı; overflow: `visible`, `clip`, `ellipsis`, `middle-ellipsis`; grow | `$selected ? color.text : color.text-muted`, `1`, `ellipsis`, `1` | `set(content.text.fill, $selected ? var(color.text) : var(color.text-muted))`<br>`set(content.text.max-lines, 1)`<br>`set(content.text.overflow, ellipsis)`<br>`set(layout.child.grow, 1)` |
+| 56 | `chevron`: ekle ve adlandır (Choice ×5, text model) | `inside(trigger)`, `after(label)`, `before(label)`, … | `after(label)`, `"chevron"` | `add(after(label))`<br>`rename(thing-1, chevron)` |
+| 57 | `chevron`: set dizisi ×3; rotate için koşul (Choice) | vector asset; angle; duration | `chevron-down`, `$open ? 180deg : 0deg`, `150ms` | `set(content.vector, chevron-down)`<br>`set(geometry.transform.rotate, $open ? 180deg : 0deg)`<br>`set(motion.transition.duration, 150ms)` |
+| 58 | `backdrop`: ekle ve adlandır (Choice ×5, text model) | `inside(dropdown)`, `after(trigger)`, `before(trigger)`, … | `after(trigger)`, `"backdrop"` | `add(after(trigger))`<br>`rename(thing-1, backdrop)` |
+| 59 | `backdrop`: set dizisi ×3 (Choice) | `state or parameter`: `$open`, …; position: `relative`, `absolute`, `fixed`, `sticky`; size: `fill`, `fit`, … | `$open`, `fixed`, `fill` | `set(existence.mounted, $open)`<br>`set(geometry.position, fixed)`<br>`set(geometry.size, fill)` |
+| 60 | `backdrop`: event property ve action (Choice) | 51–52'deki gibi | `pointer.press`, `set $open = false` | `set(interaction.pointer.press, set $open = false)` |
+| 61 | `list`: ekle ve adlandır (Choice ×5, text model) | `inside(dropdown)`, `after(backdrop)`, `before(backdrop)`, … | `after(backdrop)`, `"list"` | `add(after(backdrop))`<br>`rename(thing-1, list)` |
+| 62 | `list`: set dizisi ×8; anchor alanları (Choice) | `state or parameter`; position; thing: `@dropdown`, `@trigger`, `@label`, `@chevron`, `@backdrop`; spacing; `true`, `false`; size | `$open`, `fixed`, `@trigger`, `4`, `true`, `true`, `true`, `280` | `set(existence.mounted, $open)`<br>`set(geometry.position, fixed)`<br>`set(geometry.position.anchor.to, @trigger)`<br>`set(geometry.position.anchor.offset, 4)`<br>`set(geometry.position.anchor.flip, true)`<br>`set(geometry.position.anchor.shift, true)`<br>`set(geometry.position.anchor.match-width, true)`<br>`set(geometry.size.max.height, 280)` |
+| 63 | `list`: set dizisi ×6; `shadow` için `new list` → `new record` ve alanları (Choice) | spacing; color token; border width; radius; shadow alanları: `x`, `y`, `blur`, `spread`, `color`, `inset` | `4`, `color.surface`, `1`, `color.border-subtle`, `8`, `[{ y: 8, blur: 24, color: color.shadow }]` | `set(layout.distribution.padding, 4)`<br>`set(appearance.fill.color, var(color.surface))`<br>`set(appearance.border.width, 1)`<br>`set(appearance.border.color, var(color.border-subtle))`<br>`set(appearance.border.radius, 8)`<br>`set(appearance.effect.shadow, [{ y: 8, blur: 24, color: var(color.shadow) }])` |
+| 64 | `list`: set dizisi ×11; focus, seçim, scroll ve semantics (Choice) | `true`, `false`; navigation: `horizontal-arrows`, `vertical-arrows`, `arrows`, `grid`; entry: `first`, `last`, `selected`, `last-focused`; restore: `previous`, `skip`, things; selection mode: `single`, `multiple`; value: `$value`; role; things | `true`, `true`, `vertical-arrows`, `true`, `selected`, `@trigger`, `single`, `$value`, `true`, `listbox`, `@trigger` | `set(interaction.focus.autofocus, true)`<br>`set(interaction.focus.focus-scope.trap, true)`<br>`set(interaction.focus.focus-scope.navigation, vertical-arrows)`<br>`set(interaction.focus.focus-scope.typeahead, true)`<br>`set(interaction.focus.focus-scope.entry, selected)`<br>`set(interaction.focus.focus-scope.restore, @trigger)`<br>`set(manipulation.selection.mode, single)`<br>`set(manipulation.selection.value, $value)`<br>`set(scroll.scrollable, true)`<br>`set(accessibility.role, listbox)`<br>`set(accessibility.relations.labelled-by, @trigger)` |
+| 65 | `list`: set dizisi ×3; enter için `condition`: runtime değer, iki dalda `new record` (path map) (Choice) | runtime: `self.responsive.preference.reduced-motion`, …; path: `existence.opacity`, `geometry.transform.translate.y`, …; opacity; translate; duration; exit: `reverse`, `new record` | `reduced-motion ? { opacity: 0 } : { opacity: 0, translate.y: -4 }`, `120ms`, `reverse` | `set(motion.transition.enter.from, self.responsive.preference.reduced-motion ? { existence.opacity: 0 } : { existence.opacity: 0, geometry.transform.translate.y: -4 })`<br>`set(motion.transition.enter.duration, 120ms)`<br>`set(motion.transition.exit.to, reverse)` |
+| 66 | `list`: event property ×2 ve action'lar (Choice); focus'un `trigger`'a dönüşü `restore`'dan gelir | key: `Escape`, `Tab`, `Enter`, …; action: `prevent`, `stop`, `set`, … | `key("Escape")`: `prevent`, `stop`, `set $open = false`; `key("Tab")`: `prevent`, `set $open = false` | `set(interaction.keyboard.key("Escape"), [prevent, stop, set $open = false])`<br>`set(interaction.keyboard.key("Tab"), [prevent, set $open = false])` |
+| 67 | Hangi işlem, node, set dizisi; koşul (Choice); `@list` artık seçenek | node: `dropdown`, `trigger`, `label`, `chevron`, `backdrop`, `list`; `condition`: `$open`; thing: `@list`, `@backdrop`, …; `none` | `select`, `trigger`, `$open ? @list : none` | `select(trigger)`<br>`set(accessibility.relations.controls, $open ? @list : none)` |
+| 68 | `option`: ekle ve adlandır (Choice ×5, text model) | `inside(list)`, `after(list)`, … | `inside(list)`, `"option"` | `add(inside(list))`<br>`rename(thing-1, option)` |
+| 69 | `option`: set dizisi ×2 (Choice); `each` önce, `$item` sonra seçenek olur; key `Option`'ın `key value`'sundan gelir | source: `$options`; `$item` alanları: `value`, `label`, `enabled` | `$options`, `$item.value` | `set(structure.each, $options)`<br>`set(identity.id, $item.value)` |
+| 70 | `option`: set dizisi ×5 (Choice) | size; flow; padding; spacing; alignment; radius | `32`, `horizontal`, `horizontal` → `8`, `center`, `4` | `set(geometry.size.height, 32)`<br>`set(layout.flow, horizontal)`<br>`set(layout.distribution.padding.horizontal, 8)`<br>`set(layout.distribution.alignment, center)`<br>`set(appearance.border.radius, 4)` |
+| 71 | `option`: set dizisi ×5; `??`, koşul ve runtime değer (Choice); `accessibility.state.selected` `manipulation.selected`'dan türetilir, set edilmez | `$item` alanları; `operator`: `??`, …; `true`, `false`; runtime: `self.interaction.focus.focused`, `self.interaction.pointer.hovered`, `self.manipulation.selected`, …; color token, `none`; role | `$item.enabled ?? true`, `true`, `true`, `focused ? color.highlight : none`, `option` | `set(existence.enabled, $item.enabled ?? true)`<br>`set(interaction.focus.focusable, true)`<br>`set(manipulation.selectable, true)`<br>`set(appearance.fill.color, self.interaction.focus.focused ? var(color.highlight) : none)`<br>`set(accessibility.role, option)` |
+| 72 | `option`: event property ve action (Choice); `$value`'yu `manipulation.selection` yazar, Enter ve Space click üretir | 51–52'deki gibi | `pointer.click`, `set $open = false` | `set(interaction.pointer.click, set $open = false)` |
+| 73 | `option` › `label`: ekle ve adlandır (Choice ×5; ad belgede var, text model çağrılmaz) | `inside(option)`, `after(option)`, …; `thing-1`, `generate with text model`, existing texts: `"label"`, … | `inside(option)`, `"label"` | `add(inside(option))`<br>`rename(thing-1, label)` |
+| 74 | `option` › `label`: set dizisi ×3; alan ve koşul (Choice) | `$item` alanları; runtime: `self.existence.enabled`, …; color token; grow | `$item.label`, `self.existence.enabled ? color.text : color.text-disabled`, `1` | `set(content.text.value, $item.label)`<br>`set(content.text.fill, self.existence.enabled ? var(color.text) : var(color.text-disabled))`<br>`set(layout.child.grow, 1)` |
+| 75 | `check`: ekle ve adlandır (Choice ×5, text model) | `inside(option)`, `after(option/label)`, `before(option/label)`, … | `after(option/label)`, `"check"` | `add(after(option/label))`<br>`rename(thing-1, check)` |
+| 76 | `check`: set dizisi ×2; `operator` `==` (Choice) | vector asset; `==`; `$item` alanları; parameter | `check`, `$item.value == $value` | `set(content.vector, check)`<br>`set(existence.visible, $item.value == $value)` |
+| 77 | Hangi işlem, node, alan, property (Choice ×4) | …; `dropdown`, …; `structure`; `slot`, `parameters`, `example`, `spread`, `package` | `select`, `dropdown`, `structure`, `example` | `select(dropdown)` |
+| 78 | Alan `options`: `new list`; `add item` ×4, her item `new record`: `value` ve `label` (text model ×8), French'te ayrıca `enabled` → `false`; `finish` | alanlar: `options`, `value`, `placeholder`; `add item`, `finish`; `add field`, `finish`; `true`, `false` | 4 item, French'te `enabled: false` | — |
+| 79 | Alan `placeholder`: değer (Choice) → text model; `finish` | `generate with text model`, existing texts | `"Select a language"` | `set(structure.example, { options: [{ value: "en", label: "English" }, { value: "tr", label: "Turkish" }, { value: "de", label: "German" }, { value: "fr", label: "French", enabled: false }], placeholder: "Select a language" })` |
+| 80 | Bitti mi? (Noul ×8 ∥ Score) → Hangi işlem? (Choice) | `create`, `open`, `select`, `add`, `set`, `remove`, `rename`, … `done` | `done` | — |
 
 ### Text model çağrıları
 
-Toplam 23 çağrı. Template'in içinde görünen metinler ifadedir (`item.label`, `$placeholder`), bu yüzden orada text model gerekmez. Jev sadece sonlu seçenekten seçer; adlar ve içerik metni sonlu bir listeden gelmez.
+Toplam 22 çağrı. Template'in içinde görünen metinler ifadedir (`$item.label`, `$placeholder`), bu yüzden orada text model gerekmez. Jev sadece sonlu seçenekten seçer; adlar ve içerik metni sonlu bir listeden gelmez.
 
 | Değer | Adet | Neden |
 |---|---|---|
-| Thing adları: `dropdown`, `trigger`, `label`, `chevron`, `backdrop`, `list`, `option`, `check`, `preview` | 9 | `@trigger` ve `@list` referansları bu adlarla kurulur; diğerleri layers'ta okunurluk içindir. İkinci `label` mevcut metinden seçilir (77). |
+| Thing adları: `dropdown`, `trigger`, `label`, `chevron`, `backdrop`, `list`, `option`, `check` | 8 | `@trigger` ve `@list` referansları bu adlarla kurulur; diğerleri layers'ta okunurluk içindir. İkinci `label` mevcut metinden seçilir (73). |
 | Parameter adları: `options`, `value`, `placeholder` | 3 | Template'in dışa açtığı arayüz. |
-| State adları: `open`, `language` | 2 | Ad bir text değeridir. `$value` state'inin adı parameter adı olarak belgede var; Choice ile seçilir (38). |
-| Önizleme option'ları: 4 `label`, 4 `value` | 8 | İstekteki dil adlarından türetilir. |
-| `placeholder` argument'ı: `"Select a language"` | 1 | Kullanıcıya görünen metin. |
+| State adları: `open`, `selected` | 2 | Ad bir text değeridir. |
+| Örnek option'lar: 4 `label`, 4 `value` | 8 | İstekteki dil adlarından türetilir. |
+| Örnek `placeholder`: `"Select a language"` | 1 | Kullanıcıya görünen metin. |
 
-Çağrıların 14'ü ad. Adlar için tek bir toplu çağrı daha ucuz olabilir, ama agent.md bunu tanımlamıyor.
+Çağrıların 13'ü ad. Adlar için tek bir toplu çağrı daha ucuz olabilir, ama agent.md bunu tanımlamıyor.
 
 ### Bitti kontrolü
 
@@ -286,7 +348,7 @@ Noul:
 ```
 The dropdown template has an options parameter.
 The list is mounted only while $open is true.
-Pressing the trigger opens the list.
+Clicking the trigger opens the list.
 ArrowDown on the focused trigger opens the list.
 Escape closes the open list.
 A press outside the list closes it.
@@ -299,20 +361,21 @@ Score rubric:
 ```
 Request coverage: every behavior in the request exists.
 Keyboard: open keys, arrow navigation, typeahead, Enter, Escape and Tab work.
-Accessibility: roles, expanded and selected states, controls and popup relations are set.
-Consistency: every number and color comes from a scale or a design variable.
-Preview: the example options are shown and French is disabled.
+Accessibility: roles, names, the expanded and has-popup states and the controls relation are set.
+Consistency: every color is a token and every number is one of the offered steps.
+Example: structure.example shows the four options and French is disabled.
 ```
 
 ### Zorlanılan yerler
 
-1. **Eksik ifade türleri.** agent.md madde 3'teki türler bu sample'a yetmez. `find(…)` function çağrısı (`function`\*), `==` ve `??` (`operator`\*) ve hesaplanan thing referansı (`@{…}`, `computed thing`\*) varsayıldı (57, 59, 80). Seçenekleri `logic.functions`'tan ve item type'ından gelebilir. `find` item başına bir ifade alıyor (`item.enabled`); language.md bunu tanımlamıyor.
-2. **Type'lar ve package dosyaları.** `list` type'ı `item.value`, `item.label`, `item.enabled` field'larını ancak item type'ı varsa bilir. `types.dsn`'de `Option { value: text, label: text, enabled: boolean }` olduğu ve parameter'ın `list<Option>` olduğu varsayıldı (16). agent.md'nin komutları thing'ler içindir; `types.dsn`'i, `variables/`'ı ve `assets/`'i düzenleyen komut yok. `structure.template: true` olan thing'in engine tarafından `templates/dropdown.dsn`'e yazıldığı varsayıldı; komutlarda template dosyası açmak yok.
-3. **`binding` type'ı ve `state.binding`.** `value: binding` ve `$value ↔ value` language.md'de tanımlı değil. Bir state'i `binding` type'lı parameter'a bağlayan bir entry olarak kuruldu (37–40).
-4. **Leaf olmayan değerler ve record alanları.** Sample bazı değerleri alan adı olmadan yazıyor. Komutun path'i her zaman bir leaf olduğu için agent bunları leaf'lere böldü: `geometry.position: { fixed, fill }` → `geometry.position.fixed` + `geometry.size.fill`; `scroll.scrollable: { axis: vertical }` → `scroll.scrollable` + `scroll.axis`. İkisi de yorumdur. `anchor`, `padding`, `shadow`, `focus-scope`, `selection`, `accessibility.state` ve `motion.transition`'ın alanlarının `data.schema`'da tanımlı olduğu varsayıldı. `motion.transition`'ın `enter … in 120ms, exit: reverse` yazımı tanımlı bir biçime karşılık gelmiyor; `enter`/`exit` record'u olarak kuruldu.
-5. **Düz yazı logic.** "focus moves to the selected option, or to the first enabled one" bir `focus` action'ı olarak kuruldu. `$value = item.value` `manipulation.selection`'a bırakıldı. Escape ve Tab handler'larının `list`'te durduğu varsayıldı.
-6. **Ham değerler.** Sample sayıları ve renkleri ham yazıyor. Her sayının package'ta bir ölçek adımı, her rengin bir color variable'ı olduğu varsayıldı (Adımlar'daki tablo). Bu, agent.md'deki "Token'ı olmayan değerler" açık noktasına bağlıdır. `chevron-down` ve `check` `assets/`'te yoksa agent bir vector path'ini sonlu seçimle çizemez.
-7. **Adlar.** language.md'de thing'in adı `thing <ad>` satırındadır; burada `identity.name` ile verildiği varsayıldı. Yeni adlar (thing, parameter, state) sonlu bir kümeden gelmez; text model'den geldiği varsayıldı. agent.md text model'i sadece text değerleri için anıyor.
-8. **Tuş adları.** `interaction.keyboard.key(…)`'in argümanının `data.schema`'da sonlu bir tuş listesi olduğu varsayıldı.
-9. **Örnek option'lar.** Sample'da sadece bir yorum olarak geçiyor. Agent bunları page'deki `preview` thing'inin içinde bir instance'ın argument'ı olarak kurdu; `value` argument'ı için `preview`'a bir state (`$language`) eklemek gerekti (81–87).
-10. **Kopyalama.** Bir değeri ya da subtree'yi kopyalayan komut yok. Aynı action listesi `trigger`'ın 4 event'ine ayrı ayrı kurulur.
+1. **Lambda.** `find` bir lambda alır: `$o -> $o.value == $value` (34–35). [08](../language/08-document-editor.md) §8.6 function çağrısını bir ifade türü olarak sunar ama lambda'nın nasıl kurulduğunu ve parametresinin adını tanımlamaz; §8.7'nin ad tablosunda lambda parametresi yoktur. Engine'in `$o` gibi bir ad verdiği varsayıldı.
+2. **Type'lar.** `Option`'ın `types.dsn`'de hazır olduğu varsayıldı (13). Agent onu `create(type, Option, none)` ve alan başına `set` ile de kurabilirdi ([08](../language/08-document-editor.md) §8.3). `key value` sayesinde `structure.each` açık bir key istemez (69).
+3. **`bind` ve seçimin type'ı.** `$value` `bind text?` olmalıdır (17). `bind` olmadan `manipulation.selection.value: $value` tek yönlü olur ve kullanıcının seçimi atılır; `bind text` ile lvalue'nun type'ı leaf'inkine tam eşit olmaz (D2107). Agent bu type'ı, parameter'ın ileride hangi satıra bağlanacağını bilmeden seçer.
+4. **Group'lar.** Shorthand'i olmayan group'lar (`geometry.position.anchor`, `interaction.focus.focus-scope`, `manipulation.selection`, `accessibility.state`, `motion.transition`) record almaz (D2101). Agent her alanı ayrı bir `set` ile yazar (62–66); birkaç leaf'i tek seçimde yazan bir komut yok.
+5. **Built-in davranışlar.** Açılışta focus'u ve kaydırmayı `interaction.focus.autofocus` ile `focus-scope.entry: selected` yapar ([06](../language/06-behavior.md) §7.3, §7.8); `$value`'yu seçim yazar; Enter ve Space activation tuşları olduğu için tek bir click satırı yeter ([06](../language/06-behavior.md) §6.7). Agent bunları seçeneklerden değil, row'ların `meaning`'inden ve `conventions`'ından öğrenmelidir; isteğin "klavyeyle tamamen kullanılabilsin" kısmı bu bilgiye dayanır.
+6. **Ham değerler.** Sayılar literal'dir: package'ta sayı token'ı yoktur ve token yokken sunulacak varsayılan adımlar açık bir sorudur ([agent.md](../agent.md), "Token'ı olmayan değerler"). `chevron-down` ve `check` `assets/`'te yoksa agent bir vector path'ini sonlu seçimle çizemez.
+7. **Adlar.** Her thing önce `thing-1` adıyla doğar ve `rename` ile adlandırılır; anlamlı bir ad iki komut ve bir text model çağrısı ister. Yeni adlar (thing, parameter, state) sonlu bir kümeden gelmez.
+8. **Tuş adları.** `interaction.keyboard.key(…)`'in seçenekleri row'un options facet'indedir: [06](../language/06-behavior.md) §6.2'nin adları ve karakter tuşları, sonra phase (51, 66). Liste uzundur; agent.md'nin "Seçenek sayısı" açık noktasına girer.
+9. **Örnek.** Örnek option'lar template root'un `structure.example`'ıdır ([03](../language/03-things.md) §6); agent bir preview screen'i kurmaz (77–79). French'in `enabled` alanı optional olduğu için sadece o item'da eklenir.
+10. **Kopyalama.** Bir değeri kopyalayan komut yok; `duplicate` sadece thing'leri kopyalar. `set $open = true` iki handler'a ayrı ayrı kurulur (52).
+11. **Relation.** `accessibility.relations.controls` `$open ? @list : none` olarak kurulur (67): `list` kapalıyken mount'lu değildir ve düz `@list` her seferinde R7018 uyarısı verirdi.

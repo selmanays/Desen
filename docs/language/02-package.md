@@ -416,10 +416,9 @@ variables border: { width: length, color: color, style: solid | dashed | dotted 
 
 ### 8.7 Scale'ler ve diğer örnekler
 
-1. Type'ı `number` ya da `length` olan bir collection bir **scale**'dir. Entry'leri, yazıldıkları sırayla, onun adımlarıdır.
-2. Editor'ün option set'leri ([08](08-document-editor.md) §8.5, [agent.md](../agent.md)) bir property için type'ı uyan token'ları ve scale adımlarını sunar; ölçek mekanizması [schema/00](schema/00-model.md) §15.4'tedir. Package'ta ilgili collection yokken sunulacak varsayılan değerler açık bir sorudur ([agent.md](../agent.md) Açık noktalar); language 1 onları sabitlemez.
-
-> Açık soru: Bir collection'ın bir scale'e neyle bağlandığı (madde 1'deki type mı, [schema/00](schema/00-model.md) §15.4'teki collection adı mı) kullanıcının kararını bekliyor.
+1. Type'ı `number` ya da `length` olan bir collection bir **scale**'dir. Entry'leri, yazıldıkları sırayla, onun adımlarıdır. Bir collection'ı scale yapan sadece type'ıdır, adı değildir: engine'in ayrılmış scale adları kataloğu yoktur. Aşağıdaki `space` ve `radius` adları örnektir.
+2. Editor'ün ve agent'ın option set'leri ([08](08-document-editor.md) §8.5, [agent.md](../agent.md)) bir property için referansı o property'nin type'ına atanabilen her token'ı sunar; bir scale'in adımları da bu token'lardır ([schema/00](schema/00-model.md) §15). Satırların adlandırılmış scale'lere bağlanması token sistemiyle birlikte sonra kararlaştırılır (§8.9).
+3. Package'ta type'ı uyan token yokken sunulacak varsayılan değerler açık bir sorudur ([schema/00](schema/00-model.md) §15). Language 1 varsayılan adım, palet ya da ayrılmış scale adı tanımlamaz.
 
 ```
 variables space: length
@@ -447,9 +446,7 @@ variables font: font
   code: mono
 ```
 
-Bir örnek olarak, çeviri metinleri `locale` axis'li bir `text` collection'ında tutulabilir. Mode'un `state.mode` ile seçilmesi [04](04-state-data-contract.md)'tedir.
-
-> Açık soru: Localization'ın özel bir `locale` mode axis'iyle yapılıp yapılmayacağı kullanıcının kararını bekliyor ([04](04-state-data-contract.md) §7.3.3, §7.4). Bu örnek bir kural değildir.
+Bir `text` collection'ı, örneğin çeviri metinlerini, mode başına tutabilir. Mode'lar generic'tir: aşağıdaki `locale` sıradan bir axis adıdır. Engine'in ayrılmış bir `locale` axis'i ve BCP-47 prefix fallback'i yoktur; mode'u `state.mode` seçer ([04](04-state-data-contract.md) §7). Formatlama locale'i her zaman environment'tan gelir ([07](07-runtime.md) §12). Localization stratejisi sonra kararlaştırılır (§8.9).
 
 ```
 variables strings: text
@@ -484,6 +481,8 @@ thing settings
 Şunlar sonra gelecek. Language 1'de yoktur ve burada ayrıntılandırılmaz:
 - token tanımlama ve yönetme arayüzü;
 - mode yönetimi ve temalar;
+- satırların adlandırılmış scale'lere bağlanması (§8.7);
+- localization stratejisi (§8.7);
 - library'ler arası token paylaşımı:
   - bir host'un bir dependency'nin collection'larını okuması. Language 1'de bir package sadece kendi collection'larını okur: `var()` package öneki almaz; `var(alias::…)` D0102'dir ([01](01-syntax.md) §6.10);
   - bir dependency'nin variable'larını host'tan override etmek. Language 1'de manifest'in `overrides` item'ı yoktur; bilinmeyen item D6102'dir;

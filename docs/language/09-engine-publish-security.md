@@ -48,7 +48,7 @@ package archive ─verify hash→ files ─parse→ desen::Package ◀── the
    - file referansları (§5.6).
 5. Hiçbir shell ya da renderer arayüzü parsing, belge, syntax ağacı, ad, path ya da ifade açmaz. Hiçbir request bir Desen adı, path'i ya da ifadesi taşımaz.
 6. **Çözülmüş değerler.** Token referansları (`var(…)`) ve mode'lar ([04](04-state-data-contract.md)), ifadeler, `%` uzunlukları ve `start`/`end` yönleri core'da çözülür. Renderer ve shell sadece çözülmüş değer görür.
-7. **Tek giriş yolu.** Core hiçbir saati, rastgelelik kaynağını, locale'i, font'u, dosyayı ya da ağı §4'teki mesaj stream'i dışından okumaz. Platform font'ları hiçbir zaman kullanılmaz ([02](02-package.md)). Bu kural determinizmin temelidir ([07](07-runtime.md)).
+7. **Tek giriş yolu.** Core hiçbir saati, rastgelelik kaynağını, locale'i, platform ayarını, font'u, dosyayı ya da ağı §4'teki mesaj stream'i dışından okumaz. Platform font'ları hiçbir zaman kullanılmaz ([02](02-package.md)). Bu kural determinizmin temelidir ([07](07-runtime.md)).
 
 ## 3. Frame: core → renderer
 
@@ -206,6 +206,7 @@ Her input bir task'tır. Hangi input'ların gesture chain başlattığı ve disp
 | `key` | `kind: down \| up`, `key` (key adı), `physical` (US-QWERTY adı), `text: text?`, `repeat: boolean`, `modifiers` |
 | text olayları | `insert`, `delete`, `compose`, `compose-end`, `compose-cancel`, `replace`, `select` (§6.2) |
 | `clipboard` | `command: copy \| cut \| paste`; paste için `text: text?` ve `files: list<File>` |
+| `select-all` | alan yok |
 | `drop` | `phase: enter \| over \| leave \| drop`, `position`, `files: list<File>`, `text: text?` |
 | `assist` | `node` (semantics node id'si), `action: activate \| focus \| increment \| decrement \| dismiss \| scroll-forward \| scroll-backward \| scroll-into-view \| invoke(name)` |
 | `back` | alan yok |
@@ -213,20 +214,22 @@ Her input bir task'tır. Hangi input'ların gesture chain başlattığı ve disp
 
 1. **Konumlar** mantıksal pencere px'idir: device px ÷ `density`, origin sol üst.
 2. **`modifiers`** `{ shift, alt, ctrl, cmd: boolean }`'dur. AltGr ne `ctrl` ne `alt` olarak bildirilir. `mod`'u core platforma göre hesaplar ([06](06-behavior.md)).
-3. **`wheel`.** Shell delta'yı platformun verdiği birimde gönderir; core onu WHEEL_LINE ve WHEEL_PAGE ile px'e çevirir ([07](07-runtime.md)). `phase` trackpad jest'inin evresidir ve mouse wheel'inde `none`'dır. `momentum` trackpad'in atalet input'larını işaretler. Wheel sequence'ı ve scroller seçimi [schema/03](schema/03-interaction-input.md)'tedir.
+3. **`wheel`.** Shell delta'yı platformun verdiği birimde gönderir; core onu environment'taki scroll satır boyuyla (§4.5; yoksa WHEEL_LINE) ve WHEEL_PAGE ile px'e çevirir ([07](07-runtime.md)). `phase` trackpad jest'inin evresidir ve mouse wheel'inde `none`'dır. `momentum` trackpad'in atalet input'larını işaretler. Wheel sequence'ı ve scroller seçimi [schema/03](schema/03-interaction-input.md)'tedir.
 4. **`gesture`** native shell'lerin trackpad jest'leridir. Web shell pinch'i tarayıcının bildirdiği gibi ctrl basılı bir `wheel` input'u olarak gönderir.
 5. **`key`.** Key adları ve chord'lar [06](06-behavior.md)'dadır. İşletim sisteminin ayırdığı tuşlar (uygulama değiştirme, çıkış, pencere kapatma, ekran görüntüsü) core'a hiç ulaşmaz. Key adı listesinde olmayan tuşları (CapsLock, NumLock, medya tuşları gibi) shell göndermez. `physical` her key input'unda bulunur. `text`, basışın ekleyeceği metindir ya da `none`'dır (§6.3).
-6. **`clipboard`**, platformun Edit menüsünden ya da bir shell komutundan gelen clipboard komutudur. mod+c, mod+x ve mod+v `key` input'u olarak gelir; onları core'un yerleşik tuş zinciri clipboard komutuna çevirir ([06](06-behavior.md)).
-7. **`drop`**, başka bir uygulamadan sürükleme ve bırakmadır.
-8. **`assist`**, assistive technology'nin bir semantics node'u üzerindeki action'ıdır. Önce eşleşen `accessibility.actions.*` event'i dispatch edilir, `prevent` edilmezse varsayılanı çalışır ([06](06-behavior.md)).
-9. **`back`**, platformun geri isteğidir: Android'in geri tuşu ve geri hareketi, native iOS shell'inde leading kenardan kaydırma, tarayıcının geri tuşu ([schema/04](schema/04-state-logic-data.md)).
-10. **`deep-link`**, app çalışırken gelen bir link'tir, tarayıcının ileri tuşu dahil.
-11. **`File`** §5.6'dadır.
+6. **`clipboard`**, platformun Edit menüsünden, text'in edit menüsünden (§5.10) ya da bir shell komutundan gelen clipboard komutudur. mod+c, mod+x ve mod+v `key` input'u olarak gelir; onları core'un yerleşik tuş zinciri clipboard komutuna çevirir ([06](06-behavior.md)).
+7. **`select-all`**, platformun Edit menüsünden ya da text'in edit menüsünden (§5.10) gelen tümünü seç komutudur. Core onu açık edit menüsünün hedefinde çalıştırır: bir text input'un bütün değerini, seçilebilir metinde thing'in selection scope'unu, scope yoksa thing'in metnini seçer. Menü yoksa mod+a gibi odaktaki text input'ta, yoksa pencerenin text seçiminde çalışır ([schema/03](schema/03-interaction-input.md) I3, [schema/02](schema/02-appearance-content.md) TX13). mod+a `key` input'u olarak gelir.
+8. **`drop`**, başka bir uygulamadan sürükleme ve bırakmadır.
+9. **`assist`**, assistive technology'nin bir semantics node'u üzerindeki action'ıdır. Önce eşleşen `accessibility.actions.*` event'i dispatch edilir, `prevent` edilmezse varsayılanı çalışır ([06](06-behavior.md)).
+10. **`back`**, platformun geri isteğidir: Android'in geri tuşu ve geri hareketi, native iOS shell'inde leading kenardan kaydırma, tarayıcının geri tuşu ([schema/04](schema/04-state-logic-data.md)).
+11. **`deep-link`**, app çalışırken gelen bir link'tir, tarayıcının ileri tuşu dahil.
+12. **`File`** §5.6'dadır.
 
 ### 4.5 `environment`
 
 ```text
 EnvironmentValues = the fields of desen::Environment
+                    + the platform settings of 07 §17 (item 4)
                     + { suspended: boolean,
                         clipboard-formats: list<plain-text | files | payload>?,
                         permissions: { camera: Permission, microphone: Permission,
@@ -235,9 +238,10 @@ EnvironmentValues = the fields of desen::Environment
 
 1. `launch` bu değerlerin tamamını taşır. Sonraki `environment` mesajları sadece değişen alanları taşır.
 2. `desen::Environment`'ın alanları [05](05-expressions-types-functions.md)'te, onları okuyan readout'lar [schema/05](schema/05-motion-responsive-system-structure.md)'te, varsayılan değerleri DEFAULT_ENVIRONMENT olarak [07](07-runtime.md)'dedir.
-3. `preference.locale`'i shell bir BCP 47 metni olarak gönderir. Core onu canonical bir tag'e çevirir; parse edilemeyen bir değer `en` olur.
-4. `suspended` app'in arka plana alınmasıdır. `clipboard-formats` clipboard'daki içeriğin türlerini, içeriğini açmadan bildirir; platform izin sormadan söyleyemiyorsa `none`'dır. `permissions` her iznin durumudur.
-5. Her `environment` mesajı bir task'tır ve gesture chain değildir ([07](07-runtime.md)).
+3. `preference.locale`'i shell bir BCP 47 metni olarak gönderir. Core onu canonical bir tag'e çevirir; parse edilemeyen bir değer `en` olur. Formatlama locale'i her zaman bu değerdir; ayrılmış bir `locale` mode axis'i yoktur ve mode'lar onu değiştirmez ([04](04-state-data-contract.md) §7).
+4. **Platform ayarları.** Environment işletim sisteminin kullanıcı ayarlarını da taşır: double-click aralığı, key repeat, caret blink ve scroll satır boyu gibi. Web shell tarayıcının, native shell'ler işletim sisteminin açtığı değerleri gönderir. Shell'in okuyamadığı bir ayarın değeri yoktur; core onun yerine engine sabitini kullanır. Alanlar ve fallback sabitleri [07](07-runtime.md) §17'dedir. Ayarlar mesaj akışında taşındığı için replay'ler deterministik kalır ([07](07-runtime.md) §14).
+5. `suspended` app'in arka plana alınmasıdır. `clipboard-formats` clipboard'daki içeriğin türlerini, içeriğini açmadan bildirir; platform izin sormadan söyleyemiyorsa `none`'dır. `permissions` her iznin durumudur.
+6. Her `environment` mesajı bir task'tır ve gesture chain değildir ([07](07-runtime.md)).
 
 ### 4.6 `response`
 
@@ -321,6 +325,8 @@ Her request type'lı veridir. `id` taşıyan request'lerin cevabı o id ile geli
 | `media-open`, `media-update`, `media-close` | `id`, `kind: video \| audio`, `source: text \| File`, `playing`, `time: f64?`, `loop`, `muted`, `volume`, `rate` | `update { status, time, duration, natural-size }` |
 | `embed-show`, `embed-hide` | `id`, `url`, `rect` (device px), `radii` | `update { status }` |
 | `cursor` | §5.8 | — |
+| `edit-menu` | `kind: menu \| callout`, `position`, `anchor: Rect`, `commands: list<cut \| copy \| paste \| select-all>` (§5.10) | — |
+| `edit-menu-close` | alan yok | — |
 | `text-input` | §6.1 | — |
 | `window` | `id`, `title: text?`, `fullscreen: boolean?` | `end none` |
 | `haptics`, `share`, `notification-show`, `permission`, `camera`, `microphone-start`, `microphone-stop` | eşleşen `system.*` request satırının parametreleri ve `id` ([schema/05](schema/05-motion-responsive-system-structure.md)); `microphone-stop`'ta kaydın `id`'si | satırın sonuç type'ı: `end`, `update` ya da hata |
@@ -433,9 +439,15 @@ SemanticsNode = { id: text, parent: text?, index: u32, role: symbol, name: text,
    - **web shell'de page zoom:** ctrl ya da cmd ile wheel, ve ctrl ya da cmd ile `=`, `-`, `plus` ya da `0`. Web shell zoom'u kendisi uygular: zoom çarpanını bildirdiği `density`'ye katar ve `viewport`'u buna göre değiştirir;
    - **her shell'de geri isteğinin platform karşılığı:** tüketilmeyen bir `back`, sayfadan ya da uygulamadan çıkar ([schema/04](schema/04-state-logic-data.md)).
 3. Web shell ilettiği her input'un diğer bütün tarayıcı varsayılanlarını engeller.
-4. **Edit menüsü.** Text input'ların ve seçilebilir metnin edit menüsü (copy, cut, paste, select all) yerleşik bir convention'dır; tasarım onu `prevent` ile iptal eder ([schema/03](schema/03-interaction-input.md)). Bunun dışında hiçbir shell platformun context menüsünü göstermez; diğer menüler tasarlanır ([06](06-behavior.md)).
+4. **Edit menüsü.** Text input'larda ve seçilebilir metinde `interaction.pointer.context`'in yerleşik davranışı platformun native edit menüsüdür: secondary press'te ve context tuşunda bir context menüsü, touch long-press'te bir selection callout. Tasarımın `prevent`'i onu o event için iptal eder ([schema/03](schema/03-interaction-input.md) P7, [06](06-behavior.md)).
+   - Built-in çalışınca core bir `edit-menu` request'i gönderir. `kind` event bir long-press'ten geldiyse `callout`, aksi halde `menu`'dür. `position` event'in konumu, `anchor` hedefin seçiminin ya da caret'inin kutusudur; ikisi de mantıksal pencere px'idir.
+   - `commands` hedefin o anda çalıştırabildiği komutlardır: seçim boşken `cut` ve `copy`, readonly bir input'ta ve seçilebilir metinde `cut` ve `paste`, `secure-entry`'de `copy` ve `cut` yoktur (§12.6).
+   - Shell menüyü sadece platform API'leriyle gösterir; zero-dependency kuralı buna izin verir ([decisions.md](../decisions.md) #6). Engine menü çizmez. Menü `commands`'ı gösterir; platformun menüye kendiliğinden eklediği öğeler shell'in işidir ve core'a input göndermez.
+   - Seçilen komut bir input olarak gelir: `cut`, `copy` ve `paste` bir `clipboard` input'u, `select-all` bir `select-all` input'u (§4.4).
+   - Hedef unmount olduğunda ya da hedef bir text input iken focus'u kaybettiğinde core `edit-menu-close` gönderir. Menü açıkken gelen yeni bir `edit-menu` öncekinin yerini alır.
+   - Platform menüyü istek üzerine açamıyorsa shell request'i yok sayar; komutlar tuş chord'larıyla ve platformun Edit menüsüyle çalışmaya devam eder.
 
-   > Açık soru: Edit menüsünün mekanizması (platformun menüsü mü, engine'in çizdiği bir menü mü; hangi request ve event ile) kullanıcının cevabına bağlıdır.
+   Bunun dışında hiçbir shell platformun context menüsünü göstermez; diğer menüler tasarlanır ([06](06-behavior.md)).
 
 ### 5.11 Schedule
 
@@ -694,9 +706,7 @@ Release, [decisions.md](../decisions.md)'deki temel kuralın app başına uygula
 5. Kullanıcının seçmediği, bırakmadığı ya da yapıştırmadığı bir dosyayı okumak.
 6. Gesture chain dışında bir gesture-gated effect çalıştırmak (§12.3).
 7. Clipboard'u gesture chain dışında okumak. Private clipboard payload'unu başka bir package'tan okumak ([schema/03](schema/03-interaction-input.md)).
-8. Bir platform menüsü açmak. Text input'ların ve seçilebilir metnin edit menüsü package'ın değil engine'in yerleşik convention'ıdır (§5.10).
-
-   > Açık soru: §5.10 madde 4'teki edit menüsü sorusu bu madde için de geçerlidir.
+8. Bir platform menüsü açmak. Platformun edit menüsünü sadece engine, text input'ların ve seçilebilir metnin yerleşik davranışı olarak ister; package onu sadece `prevent` ile iptal edebilir (§5.10 madde 4).
 
 ### 12.3 Gesture-gated effect'ler
 

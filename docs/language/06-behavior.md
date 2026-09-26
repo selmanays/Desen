@@ -277,7 +277,7 @@ Parser bir key'i path ve isteğe bağlı bir argument list'i olarak okur. Checke
 3. Yazılmayan argument default'unu alır. Bir phase argument'ının default'u listelenen ilk phase'dir.
 4. Bir key bir event'le, default'lar doldurulduktan sonra her filtresi event'in karşılık gelen değerine eşitse eşleşir. İsteğe bağlı bir filtrede `none` her değerle eşleşir.
 5. `logic.when` herhangi bir koşul ifadesi ve isteğe bağlı olarak ikinci argument olarak çıplak `changes` alır; başka bir ikinci argument D2701'dir. `network.*` tam olarak bir VAR alır (D3602, D3704).
-6. Key'ler hole içermez ([01](01-syntax.md) §7.13). Editor key'i satırı yaratmadan önce sorar ([08](08-document-editor.md)).
+6. Key'ler hole içermez ([01](01-syntax.md) §7.13). Editor'ün `set` komutu satırı key'i argument'larıyla tam seçilmiş olarak yaratır ([08](08-document-editor.md)).
 7. Default'una eşit olan sondaki bir argument D3706'dır (uyarı); fix-it onu siler. Sadece sondaki argument'lar silinir: `interaction.keyboard.key(none, release)` olduğu gibi kalır.
 
 ### 3.3 Key kimliği ve tekrarlar
@@ -333,10 +333,10 @@ Her ontology event'in bubble edip etmediği, `prevent`'in iptal ettiği built-in
 | `interaction.pointer.double-click` | evet | — | evet |
 | `interaction.pointer.move` | evet | — | hayır |
 | `interaction.pointer.wheel` | evet | scroll, zoom | hayır |
-| `interaction.pointer.context` | evet | text input'ta ve seçilebilir text'te platformun edit menüsü (aşağıdaki açık soru) | evet |
+| `interaction.pointer.context` | evet | text input'ta ve seçilebilir text'te platformun native edit menüsü ya da selection callout'u (§5.9) | evet |
 | `interaction.pointer.hover` | hayır | — | hayır |
 | `interaction.gesture.tap` | evet | focus, item seçimi, caret yerleştirme | evet |
-| `interaction.gesture.long-press` | evet | `context` follow-up'ı | evet |
+| `interaction.gesture.long-press` | evet | `context` follow-up'ı; text input'ta ve seçilebilir text'te onunla gelen edit menüsü (§5.9) | evet |
 | `interaction.gesture.swipe` | evet | — | hayır |
 | `interaction.gesture.pinch` | evet | zoom | hayır |
 | `interaction.gesture.rotate` | evet | `manipulation.rotatable`'ı sürmek | hayır |
@@ -362,9 +362,6 @@ Her ontology event'in bubble edip etmediği, `prevent`'in iptal ettiği built-in
 
 - "Task'ınkini devralır": event, dispatch edildiği task'ın gesture chain'ine aittir.
 - Built-in'i olmayan bir event'te `prevent` D3702'dir.
-- U5'e göre text input'lar ve seçilebilir text platformun edit menüsünü (kopyala, kes, yapıştır, tümünü seç) built-in olarak getirir; `prevent` onu iptal eder.
-
-> Açık soru: Edit menüsünün mekanizması (hangi event'in built-in'i olduğu, hangi input'un onu açtığı, shell'in onu nasıl gösterdiği) kullanıcının cevabını bekliyor. [schema/03](schema/03-interaction-input.md) P7, C13, C17, C18 ve [09](09-engine-publish-security.md) §5.10.4, §12.2.8 ile birlikte o cevaba göre yazılır.
 
 ### 4.2 `event` payload'ı ve space'ler
 
@@ -679,11 +676,16 @@ Layer stack, top layer, örtülmüş (covered) destination'lar, layer'ların pai
    - Üçüncü bir temas yok sayılır.
    - Trackpad pinch ve rotate'i shell'in bildirdiği phase'leri kullanır. Web shell'i tarayıcının ctrl+wheel'ini `pinch` olarak değil, ctrl basılı bir `wheel` olarak bildirir.
 
-### 5.9 Context
+### 5.9 Context ve edit menüsü
 
 1. `interaction.pointer.context`'in kaynakları: bir secondary press (§5.1); `prevent` edilmemiş bir long-press (§5.8); Menu tuşu ya da shift+F10 (§6.6, adım 11).
 2. **Keyboard'dan context:** target odaklı thing, yoksa top layer'ın root'udur. Konum, target'ın alt-başlangıç köşesidir ve RTL'de aynalanır; target root ise root'un üst-başlangıç köşesidir. `event.type` `keyboard`'dır.
-3. `context`'in tek built-in'i text input'ta ve seçilebilir text'te platformun edit menüsüdür (§4.1, açık soru). Başka her menü tasarlanır.
+3. **Edit menüsü.** `context`'in target'ı bir text input (C17) ya da seçilebilir text'i olan bir thing (C18) ise, `context`'in tek built-in'i platformun native edit menüsünü göstermektir ([decisions.md](../decisions.md) #15, [schema/03](schema/03-interaction-input.md) P7):
+   - Touch'ta menüyü long-press açar: long-press'in built-in'i olan `context` follow-up'ı onu platformun selection callout'u olarak gösterir (§5.8). Secondary press ve context tuşu onu bir context menüsü olarak gösterir.
+   - `context`'te ya da touch `long-press`'te `prevent` menüyü o event için iptal eder.
+   - Menüyü shell sadece platform API'leriyle gösterir; engine menü çizmez. Sıfır dependency kuralı buna izin verir ([decisions.md](../decisions.md) #6). Request, komutların listesi ve shell tarafı [09](09-engine-publish-security.md) §5.10'dadır.
+   - Menüden seçilen kes, kopyala ve yapıştır birer clipboard komutu olarak gelir ve `manipulation.clipboard.*` event'lerini dispatch eder; tümünü seç text seçimini yapar ([schema/03](schema/03-interaction-input.md) M4, P7).
+4. **Başka menü yoktur.** Engine ve shell başka hiçbir context menüsü göstermez. Başka her menü tasarlanır: tasarım onu bir `interaction.pointer.context` satırıyla açar; text'in üstünde kendi menüsünü açan bir tasarım aynı değerde `prevent` de yazar.
 
 ### 5.10 Diğer pointer input'u
 
@@ -798,9 +800,9 @@ Bir key press'inin built-in'leri handler'lardan sonra, hiçbir handler `prevent`
 5. **`prevent`.** Enter press'inde `prevent` seçimi ve click'i, Space press'inde seçimi ve kurulumu, Space release'inde click'i iptal eder.
 6. Böylece bir button'ın tek `interaction.pointer.click` satırı pointer'a ve keyboard'a birlikte hizmet eder.
 
-7. **Platforma göre.** Madde 2–3'ün kuralı şimdilik her `responsive.platform.os` değerinde, her shell'de ve touch platformlarındaki donanım klavyelerinde aynıdır. Bu tek kural, her platformun kendi convention'ı olarak sunulmaz.
-
-> Açık soru: "Platformun convention'ı"nın ne kadar harfiyen uygulanacağı (platform başına activation tuşları ve zamanlamaları; [07](07-runtime.md) §17'deki OS ayarları; [schema/03](schema/03-interaction-input.md) C1) kullanıcının cevabını bekliyor. Platform başına gerçek liste o cevaba göre buraya yazılır.
+7. **Platforma göre.** Activation tuşları platformu ve shell'i izler: web shell tarayıcıyı, native shell'ler işletim sistemini (§9.1).
+   - `responsive.platform.shell` `web` iken madde 2–3 uygulanır. Bu, tarayıcıların kuralıdır ve her `responsive.platform.os` değerinde, donanım klavyeli touch platformları dahil, aynıdır.
+   - `native` iken işletim sisteminin kuralı uygulanır. Language 1'in native shell'i macOS shell'idir ([09](09-engine-publish-security.md) §1.2). macOS'ta Space madde 3'teki gibi aktive eder. Enter bir activation tuşu değildir: macOS'ta Return odaklı control'ü değil pencerenin default button'ını aktive eder ve Desen'de default button yoktur. Enter'a tepki veren bir tasarım bunu bir `interaction.keyboard.key("Enter")` satırıyla yazar.
 
 ### 6.8 Composition
 
@@ -980,6 +982,8 @@ Watcher transaction'ları ve kuyruktaki emit'ler task'larının modality'sini de
 1. Bilgisayar kullanmanın evrensel yolları capability'lerin built-in davranışıdır. Tasarımcı onları tasarlamaz, ayarlamaz, açmaz. Bir thing ilgili capability'yi aldığında kendiliğinden gelirler.
 2. Tasarım onlara sıradan handler satırlarıyla tepki verebilir ve birini `prevent` ile iptal edebilir. Default her zaman platformun evrensel kuralıdır.
 3. Language 1'in built-in'leri §9.2'deki katalog ile row'ların `builtins` kolonundakilerdir (§4.1). Bunların dışındaki bir davranış built-in değildir; tasarımın işidir.
+4. **Platform.** Kurallar platformu ve shell'i izler: web shell tarayıcıyı, native shell'ler işletim sistemini ([schema/00](schema/00-model.md) §16.4). İşletim sisteminin kullanıcı ayarları (çift tıklama aralığı, tuş tekrarı, caret'in yanıp sönmesi, scroll satır boyu) environment ile gelir; engine sabitleri sadece fallback'tir ([07](07-runtime.md) §17). Platform başına activation tuşları §6.7'de, edit menüsü §5.9'dadır.
+5. **Platform hissi ayar değildir.** Caret'in yanıp sönmesi, scroll momentum'u ve kenarda bounce ya da clamp engine davranışıdır; onları açan, kapatan ya da ayarlayan satır yoktur ([schema/03](schema/03-interaction-input.md)).
 
 ### 9.2 Capability başına kurallar
 
@@ -1049,7 +1053,7 @@ thing drafts
     structure.instance: button
 ```
 
-- Button focusable'dır; bu yüzden Enter ve Space onu `type: keyboard` bir `interaction.pointer.click` olarak bulur (§6.7). Tek click satırı pointer'a ve keyboard'a hizmet eder.
+- Button focusable'dır; bu yüzden activation tuşları (web shell'de Enter ve Space, §6.7) onu `type: keyboard` bir `interaction.pointer.click` olarak bulur. Tek click satırı pointer'a ve keyboard'a hizmet eder.
 - `emit press`, click'in dispatch'i bitince instance'ın `events.on.press` satırını çalıştırır (§4.8).
 
 ### 10.2 Action list'i

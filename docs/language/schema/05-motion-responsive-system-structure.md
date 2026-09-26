@@ -13,9 +13,7 @@ Bu dosya ontology'nin 18 TIME & MOTION, 19 RESPONSIVENESS, 20 ACCESSIBILITY, 21 
 - Handler satırlarının değer type'ı `action | list<action>`'dır ([06-behavior](../06-behavior.md)). Declaration satırlarınınki `declarations`'dır. Bir request'in type'ı `(named parameters) → R`'dir: `invoke` onu çağırır ve bir `handle<R>` verir. Type'ı optional olan bir request parameter'ı yazılmayabilir, o zaman `none`'dır.
 - **Evrensel convention'lar** ([06-behavior](../06-behavior.md) §9). Bu alanlarda handler satırlarının `builtins` etiketinde ve `system.drag-and-drop` satırında yazılıdır. Motion, responsive tercihleri, lifecycle ve structure kendi convention'larını getirmez; reduced motion ve diğer tercihler kendiliğinden uygulanmaz (R1).
 - Bu alanlarda composite (record) token kabul eden group yoktur ([00-model](00-model.md) §14): `Easing` bir token type'ı değildir, ve bir group'a verilen record literal ya da record type'lı değer D2101'dir.
-- Options'taki `steps …` literal'leri geçicidir ([00-model](00-model.md) §15.2).
-
-> Açık soru: Token'sız bir package'a `scale duration` için ve bu satırlarda sunulacak default değerler karara bağlanmadı ([agent.md](../../agent.md) Açık noktalar, [00-model](00-model.md) §15.4).
+- Satırlar ölçek adı yazmaz; süre ve sayı seçenekleri `token T` ile package'ın type'ı uyan token'larıdır ([00-model](00-model.md) §15.2, §15.4). Options'taki `steps …` literal'leri geçici yer tutuculardır, normatif default değildir. Token'sız bir package'a sunulacak default değerler tek açık sorudur ve [00-model](00-model.md) §15.4'tedir.
 
 ---
 
@@ -31,24 +29,24 @@ Motion çözülmüş değerleri zaman içinde hareket ettirir; neyin, ne zaman v
 | `motion.easing` | construct | — | — | — | realized by: `motion.transition.easing`, `motion.transition.enter.easing`, `motion.transition.exit.easing`, `motion.animation.easing` ve her keyframe'in `easing`'i; hepsi `Easing` type'ında (M6). |
 | `motion.transition` | group | — | — | — | Thing'in çözülmüş değerlerinin değişimlerini canlandırır (M3). Shorthand'i yok. Behavior group değildir: `duration`, `delay` ve `easing`'i `enter` ve `exit`'in de fallback'leridir. |
 | `motion.transition.properties` | leaf | `list<path> \| all` | `all` | enum all; list of paths animatable | Geçiş yapan leaf'ler (M3). `all` frame leaf'lerini hiç kapsamaz. Girdiler path-map key kurallarına uyar (D2106). |
-| `motion.transition.duration` | leaf | `duration` | `0ms` | scale duration; token duration | `range ≥ 0ms`. Değişim geçişleri sadece bu 0'dan büyükken çalışır. |
-| `motion.transition.delay` | leaf | `duration` | `0ms` | scale duration; token duration | `range ≥ 0ms`. Her değişimin hareket etmeye başlamadan önceki beklemesi. |
+| `motion.transition.duration` | leaf | `duration` | `0ms` | token duration | `range ≥ 0ms`. Değişim geçişleri sadece bu 0'dan büyükken çalışır. |
+| `motion.transition.delay` | leaf | `duration` | `0ms` | token duration | `range ≥ 0ms`. Her değişimin hareket etmeye başlamadan önceki beklemesi. |
 | `motion.transition.easing` | leaf | `Easing` | `ease` | enum linear, ease, ease-in, ease-out, ease-in-out, step-start, step-end, spring; record x1: steps 0, 0.25, 0.5, 0.75, 1; y1, x2, y2: aynı | Değişim geçişlerinin easing'i (M6). |
 | `motion.transition.enter` | group | — | — | — | `activators: from`. Thing göründüğünde oynayan hareket (M4). Shorthand'i yok. |
 | `motion.transition.enter.from` | leaf | `PathMap` | `{}` | path map | Başlangıç değerleri; her key buradan çözülmüş değerine gider. `{}`: enter hareketi yok. |
-| `motion.transition.enter.duration` | leaf | `duration?` | `none` | scale duration; token duration | `range ≥ 0ms`. `none`: `motion.transition.duration`. |
-| `motion.transition.enter.delay` | leaf | `duration?` | `none` | scale duration; token duration | `range ≥ 0ms`. `none`: `motion.transition.delay`. `$index * 30ms` bir `each`'in kopyalarını kademeli başlatır. |
+| `motion.transition.enter.duration` | leaf | `duration?` | `none` | token duration | `range ≥ 0ms`. `none`: `motion.transition.duration`. |
+| `motion.transition.enter.delay` | leaf | `duration?` | `none` | token duration | `range ≥ 0ms`. `none`: `motion.transition.delay`. `$index * 30ms` bir `each`'in kopyalarını kademeli başlatır. |
 | `motion.transition.enter.easing` | leaf | `Easing?` | `none` | `motion.transition.easing`'deki gibi | `none`: `motion.transition.easing`. |
 | `motion.transition.exit` | group | — | — | — | `activators: to`. Thing kaybolduğunda oynayan hareket (M4). Shorthand'i yok. |
 | `motion.transition.exit.to` | leaf | `PathMap \| reverse` | `{}` | enum reverse; path map | Son değerler, ya da `reverse`: enter'ın geriye oynatılması. `{}`: exit hareketi yok. |
-| `motion.transition.exit.duration` | leaf | `duration?` | `none` | scale duration; token duration | `range ≥ 0ms`. `none`: `reverse` ile enter'ın çözülmüş süresi; değilse `motion.transition.duration`. |
-| `motion.transition.exit.delay` | leaf | `duration?` | `none` | scale duration; token duration | `range ≥ 0ms`. `none`: `exit.duration`'daki gibi, gecikmelerle. |
+| `motion.transition.exit.duration` | leaf | `duration?` | `none` | token duration | `range ≥ 0ms`. `none`: `reverse` ile enter'ın çözülmüş süresi; değilse `motion.transition.duration`. |
+| `motion.transition.exit.delay` | leaf | `duration?` | `none` | token duration | `range ≥ 0ms`. `none`: `exit.duration`'daki gibi, gecikmelerle. |
 | `motion.transition.exit.easing` | leaf | `Easing?` | `none` | `motion.transition.easing`'deki gibi | `none`: `reverse` ile enter'ın easing'i geriye oynatılır, e′(u) = 1 − e(1 − u); değilse `motion.transition.easing`. |
 | `motion.animation` | group | — | — | — | `activators: from, to, motion.keyframes`. Thing'in tek animation'ı (M5); bağımsız döngüler iç içe thing'lerle yapılır. Shorthand'i yok. |
 | `motion.animation.from` | leaf | `PathMap` | `{}` | path map | 0 konumundaki değerler. |
 | `motion.animation.to` | leaf | `PathMap` | `{}` | path map | 1 konumundaki değerler. |
-| `motion.animation.duration` | leaf | `duration` | `0ms` | scale duration; token duration | `range ≥ 0ms`. Bir iterasyonun uzunluğu. `0ms`'de bir clock animation'ı hiç çalışmaz. |
-| `motion.animation.delay` | leaf | `duration` | `0ms` | scale duration; token duration | `range ≥ 0ms`. İlk iterasyondan önceki bekleme. |
+| `motion.animation.duration` | leaf | `duration` | `0ms` | token duration | `range ≥ 0ms`. Bir iterasyonun uzunluğu. `0ms`'de bir clock animation'ı hiç çalışmaz. |
+| `motion.animation.delay` | leaf | `duration` | `0ms` | token duration | `range ≥ 0ms`. İlk iterasyondan önceki bekleme. |
 | `motion.animation.easing` | leaf | `Easing` | `ease` | `motion.transition.easing`'deki gibi | İki stop arasındaki her segmentin easing'i; segmentin başlangıç keyframe'i kendininkini set etmedikçe. |
 | `motion.animation.repeat` | leaf | `number \| infinite` | `1` | enum infinite; steps 1, 2, 3, 5, 10; token number | `range ≥ 0`. İterasyon sayısı. Kesirli bir değer son iterasyonun bir kısmında durur; 0 hiçbir şey oynatmaz. |
 | `motion.animation.alternate` | leaf | `boolean` | `false` | bool | Her ikinci iterasyon geriye çalışır. |
@@ -196,7 +194,8 @@ Bu alan shell'in verdiği ortamın readout'larıdır ve herhangi bir thing üzer
 **R1. Ortam.**
 - Readout'ların kaynağı shell'in gönderdiği `Environment`'tır; `system.window.*` readout'ları da oradan gelir ([09-engine-publish-security](../09-engine-publish-security.md)). Her ortam değişimi tek bir task'tır, gesture chain değildir; değerler reaktif kaynaklardır ve kayıtlı message akışının parçasıdır ([07-runtime](../07-runtime.md) §14).
 - `responsive.pointer` ile `responsive.input.touch`, `.hover` ve `.keyboard` sadece shell bir ortam değişimi bildirince değişir; input başına değişmez.
-- Engine tercihlerden sadece şunları kendiliğinden uygular: `locale`'i ve `time-zone`'u formatlama function'larında ([05-expressions-types-functions](../05-expressions-types-functions.md)), `direction`'ı effective `layout.direction` üzerinden `start`/`end` aynalamasında ([01-geometry-layout](01-geometry-layout.md)).
+- Ortam mesajı `Environment`'ın dışında işletim sisteminin kullanıcı ayarlarını da taşır (çift tıklama aralığı, tuş tekrarı, caret yanıp sönmesi, scroll satır boyu gibi; [09-engine-publish-security](../09-engine-publish-security.md) §4.5). Engine onları convention'larda kullanır ve engine sabitleri sadece fallback'tir ([03-interaction-input](03-interaction-input.md) Platform hissi, [07-runtime](../07-runtime.md) §17). Bu ayarların readout'u yoktur.
+- Engine tercihlerden sadece şunları kendiliğinden uygular: `locale`'i ve `time-zone`'u formatlama function'larında ([05-expressions-types-functions](../05-expressions-types-functions.md)), `direction`'ı effective `layout.direction` üzerinden `start`/`end` aynalamasında ([01-geometry-layout](01-geometry-layout.md)). Formatlama locale'i her zaman ortamdandır; `state.mode` onu seçmez ([04-state-data-contract](../04-state-data-contract.md) §7).
 - `reduced-motion`, `reduced-transparency`, `contrast` ve `text-scale` hiçbir zaman kendiliğinden uygulanmaz; bunlar tasarımın kararıdır. Platform zoom'u, örneğin tarayıcı zoom'u, tasarıma sadece `density` ve `viewport` değişimi olarak ulaşır.
 
 **R2. Koşullu property'ler.** `responsive.conditional` kendi sözdizimi olmayan bir construct'tır: bir koşul altında geçerli olan değer, o property'nin kendi satırında bir ifadedir ve geçerli olmadığı durumda `none` verir. `none` "atanmamış" demektir; leaf bir sonraki kaynağına düşer ([00-model](00-model.md), [03-things](../03-things.md) §11).
@@ -360,7 +359,7 @@ Typeahead aynı adı kullanır ([06-behavior](../06-behavior.md)).
 | `system.camera` | group | — | — | — | Cihaz kamerası. |
 | `system.camera.capture` | request | `(kind: photo \| video = photo) → file` | — | params kind: enum photo, video | `gesture`; `permission camera`. Platformun kamera ekranını açar ve çekilen fotoğrafı ya da videoyu döndürür. |
 | `system.microphone` | group | — | — | — | Mikrofon. |
-| `system.microphone.record` | request | `(max: duration = 300s) → file` | — | params max: scale duration | `gesture`; `permission microphone`. Ses kaydeder. Kayıt sürerken handle `streaming`'dir ve `progress`'i geçen süre ÷ `max`'tır. Kayıt `max`'ta ya da `system.microphone.stop`'ta biter ve handle o zaman dosyayla başarılı olur; `cancel` onu atar. |
+| `system.microphone.record` | request | `(max: duration = 300s) → file` | — | params max: token duration | `gesture`; `permission microphone`. Ses kaydeder. Kayıt sürerken handle `streaming`'dir ve `progress`'i geçen süre ÷ `max`'tır. Kayıt `max`'ta ya da `system.microphone.stop`'ta biter ve handle o zaman dosyayla başarılı olur; `cancel` onu atar. |
 | `system.microphone.stop` | request | `(recording: handle<file>) → none` | — | params recording: kapsamdaki `handle<file>` değerleri | Bir kaydı bitirir, böylece handle'ı dosyayla başarılı olur. Kayıt yapmayan bir handle olduğu gibi bırakılır. |
 | `system.notifications` | group | — | — | — | Yerel bildirimler. Uzak push bildirimleri language 1'in parçası değildir. |
 | `system.notifications.show` | request | `(title: text, body: text?, at: time?) → none` | — | params title: text; body: text | `permission notifications`. Şimdi ya da `at`'te bir bildirim gösterir. İzin `prompt` iken istem sadece bir gesture chain içinde gösterilir; dışında handle `denied` ile başarısız olur. Handle, kullanıcı bildirimi aktive edene kadar `pending` kalır; aktivasyon app'i öne getirir ve başarılı olur; `cancel` bildirimi kaldırır. |

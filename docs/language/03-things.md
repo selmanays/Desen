@@ -50,7 +50,7 @@ Roller birbirini dışlamaz. Bir fill thing aynı zamanda instance olabilir; bir
 1. Template, `structure.template: true` taşıyan thing'dir. `structure.template` bir `boolean` leaf'tir, default'u `false`'tur.
 2. `structure.template: true` sadece bir `templates/` dosyasının root thing'inde olur; her `templates/` root'u da onu taşır. İki yöndeki ihlal de D3013'tür.
 3. `structure.template` static bir leaf'tir: değeri `true` ya da `false` literal'idir. Başka bir değer ve `structure.spread` girişi D2110'dur ([schema/00](schema/00-model.md)).
-4. Template tanımlandığı yerde mount edilmez ve çizilmez; sadece instance'ları aracılığıyla var olur. Editor onu kendi page'inde tek başına gösterir (§6).
+4. Template tanımlandığı yerde mount edilmez ve çizilmez; sadece instance'ları aracılığıyla var olur. Editor onu tek başına, `structure.example` ile çizer (§6). Bu çizimin kendi page'inde gösterilmesi Desen Editor tasarlanana kadar geçici bir UX davranışıdır ([08](08-document-editor.md) §8.2).
 5. Template root `structure.instance` taşımaz (D3014): template'ler template'ten türemez. Template'in gövdesindeki thing'ler instance olabilir.
 6. Template root `structure.each` taşımaz (D3302). Çoğaltma instance'ın satırıdır (§8.4).
 7. Template root `existence.mounted` taşıyabilir. Bu satır her instance için, o instance'ın argument'ları bağlandıktan sonra, template scope'unda değerlendirilir ([07](07-runtime.md)).
@@ -523,7 +523,7 @@ Rank 2 ve 3 sadece bir instance root'ta vardır. Instance olmayan bir thing'in k
 ### 11.3 Sonuçlar
 
 1. Rank coverage'dan önce gelir. Instance'ın bir group satırı template root'un bir leaf satırını yener.
-2. Instance template root'un leaf'lerini override eder; template'in iç thing'lerini override edemez (§3.5).
+2. Instance template root'un leaf'lerini override eder; template'in iç thing'lerini override edemez (§3.5). Template'in değerine eşit bir instance satırı da bir override'dır: template'in değeri sonra değişirse instance kendi değerini korur. Editor tasarımcının açıkça yazdığı bir satırı, özellikle bir instance override'ını, hiçbir zaman kendiliğinden silmez ([08](08-document-editor.md) §8.10).
 3. Handler, trigger ve handle key'leri önceliğe girmez; birleşirler (§5). Declaration key'leri hiçbir şeyi override etmez (§3.4).
 4. Static leaf'ler koşullu olamaz ve spread'den gelemez (D2110). Template'lik, instance'lık, slot işaretleri, `structure.example` ve route'lar hiçbir zaman koşullu değildir.
 5. `existence.enabled`, `existence.visible` ve `state.mode` gibi effective leaf'lerin ancestor'lardan miras alınması bu çözümden sonra gelir ([schema/00](schema/00-model.md)).

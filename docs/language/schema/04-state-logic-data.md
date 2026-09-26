@@ -8,12 +8,10 @@ Bu dosya ontology'nin 11 STATE, 12 LOGIC, 13 EVENTS, 14 ACTIONS, 15 DATA, 16 NET
 - Bu alanlarda bind leaf, animatable leaf ve layout readout'u yoktur: her leaf'in `bind`'ı `no`, `animatable`'ı `false`'tur. Tek static leaf `navigation.route`'tur; `runtime`'ı `effective` olan tek leaf `state.mode`'dur; activator'ı olan tek group `data.pagination`'dır.
 - `—`, sütunun o class'a uygulanmadığını gösterir; kayıtta o alan `none`'dır. Handler ve declaration kayıtlarının `default`'u `none`'dır: satır yoksa hiçbir şey yoktur.
 - Her handler'ın değer type'ı `action | list<action>`'dır. Her declaration'ın değer type'ı `declarations`'dır, `events.custom`'ınki `event-declarations`'dır.
-- Notes etiketleri [00-model][S00] §1'de, options notasyonu §15.2'de tanımlıdır; `scale s` §15.4'tür.
+- Notes etiketleri [00-model][S00] §1'de, options notasyonu §15.2'de tanımlıdır.
 - Tablolardaki büyük harfli type adları `desen::` namespace'indedir (`Error`, `Easing`, `Point`, `SchemaEntry`, `LanguageNode`); tanımları [05-expressions-types-functions][L05] ve [00-model][S00]'dadır.
 - `→ [L06]` gibi bağlantılar dil bölümlerine (`L` + bölüm numarası), `[S03]` gibileri diğer schema dosyalarına gider. Kodlar numarayla anılır; anlamları [10-diagnostics][L10]'dadır.
-- Options'taki `steps …` literal'leri (`logic.after` ve onu izleyen timer'lar, `navigation.transition.duration`) geçici yer tutuculardır ([00-model][S00] §15.2).
-
-> Açık soru: Token'sız bir package'a sunulacak default değerler, `data.pagination.threshold`'un `scale size` adımları dahil, karara bağlanmadı ([agent.md][agent] Açık noktalar, [00-model][S00] §15.4).
+- Satırlar ölçek adı yazmaz; uzunluk ve süre seçenekleri `token T` ile package'ın type'ı uyan token'larıdır ([00-model][S00] §15.2, §15.4). Options'taki `steps …` literal'leri (`logic.after` ve onu izleyen timer'lar, `navigation.transition.duration`) geçici yer tutuculardır, normatif default değildir. Token'sız bir package'a sunulacak default değerler tek açık sorudur ve [00-model][S00] §15.4'tedir.
 
 ---
 
@@ -235,7 +233,7 @@ Action'lar handler, trigger ve handle satırlarının değeridir; action slot'la
 | `data.aggregate` | construct | — | — | — | syntax: `count`, `sum`, `min`, `max`, `all`, `some`, `group-by` function'ları. |
 | `data.pagination` | group | — | — | — | `activators: source`. Kullanıcı kaydırdıkça sayfalı bir source'un sonraki sayfalarını yükler. Kurallar D1–D5. Shorthand'i yok. |
 | `data.pagination.source` | leaf | `source<list<any>>?` | `none` | `refs sources` (bu dosyanın, üyesi `paginated` olan `data.binding` entry'leri ve type'ı `source<list<T>>` olan `structure.parameters` entry'leri) | Statik bir referans: böyle bir entry'nin `$name`'i. Başka her şey: D3501; bir parameter için kontrol, argument'ı bir `data.binding` entry'si olan her instance'ta çalışır. |
-| `data.pagination.threshold` | leaf | `length` | `400` | `scale size`; `token length` | `range ≥ 0`. Bir sayfanın, yükleme kenarına ne kadar yakınken istendiği (Kural D2). `%`, scroller'ın sayfalama eksenindeki görünen boyunun yüzdesidir. Token'sız package'ta `scale size`'ın adımları açık sorudur. |
+| `data.pagination.threshold` | leaf | `length` | `400` | `token length` | `range ≥ 0`. Bir sayfanın, yükleme kenarına ne kadar yakınken istendiği (Kural D2). `%`, scroller'ın sayfalama eksenindeki görünen boyunun yüzdesidir. |
 | `data.pagination.edge` | leaf | `start \| end` | `end` | `enum end, start` | Daha fazlasını yükleyen kenar: `end` sona ekler, `start` başa ekler. Başa eklenen içerik scroll anchoring ile yerini korur ([S03]). |
 | `data.async` | construct | — | — | — | syntax: bir `data.binding` entry'sinin `source<T>`'su; alanları `value`, `status` (`loading`, `empty`, `error`, `ready`), `error`, `more`, `reloading`, `paging`. Durumlar ve geçişler → [L04]; type → [L05]. |
 | `data.async.reload` | construct | — | — | `operands`: `refs sources` | syntax: `reload $s` action'ı; `op reload` → [L04], [L06]. |
@@ -325,7 +323,6 @@ Bu alanların capability'leri aşağıdaki evrensel davranışları getirir; kat
 **B4 (C22). `navigation.route`: adres ve link'ler.** Web shell'in adres çubuğu ve gelen link'ler, tarayıcının ileri tuşu dahil, route'lar üzerinden çalışır (N1–N3). İptal edilmez.
 
 [ontology]: ../../thing-ontology.md
-[agent]: ../../agent.md
 [tokens]: ../../tokens.md
 [L01]: ../01-syntax.md
 [L02]: ../02-package.md

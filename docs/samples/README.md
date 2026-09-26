@@ -1,6 +1,6 @@
 # Samples
 
-Bu sample'lar, ontology'nin gerçek arayüzleri yeni bir tür icat etmeden kurup kuramadığını test eder. Ortaya çıkan eksikler ontology'ye evrensel capability'lerle eklendi: [thing-ontology.md](../thing-ontology.md).
+Bu sample'lar, ontology'nin ve Desen dilinin gerçek arayüzleri yeni bir tür ya da bir component'e özel capability icat etmeden kurup kuramadığını test eder. Ortaya çıkan eksikler ontology'ye evrensel capability olarak eklendi: [thing-ontology.md](../thing-ontology.md).
 
 1. [Canvas](canvas.md)
 2. [Tabs](tabs.md)
@@ -11,27 +11,21 @@ Bu sample'lar, ontology'nin gerçek arayüzleri yeni bir tür icat etmeden kurup
 
 ## Gösterim
 
-Terminoloji her yerde İngilizcedir. Tree'ler ve logic blokları tamamen İngilizce, açıklamalar Türkçedir.
+Kod blokları Desen language 1 package dosyalarıdır (`.dsn`) ve canonical formatter'ın yazdığı biçimdedir. Dilin onaylanmış çekirdeği [language.md](../language.md), ayrıntılı spec'i [language/](../language/README.md)'dir.
 
-- `├─ name` bir thing'dir; altındaki `│` satırları onun property'leridir.
-- `├─ name: template { … }` ya da `├─ template { … }` bir template instance'ıdır (`structure.instance`).
-- Property'ler ontology'deki tam path ile yazılır: `appearance.fill.color`. Path, başlıkların küçük harfli ilk kelimesidir: `layout.child.grow`, `scroll.zoom` (Scroll & Viewport), `motion.transition` (Time & Motion), `responsive.pointer` (Responsiveness).
-- `$name` bir state, `var(name)` bir design variable, `@name` o adı taşıyan en yakın thing, `@{expr}` id'si hesaplanan thing, `self` thing'in kendisidir.
-- `item` ve `index`, `structure.each` ile üretilen thing'in ve subtree'sinin içinde geçerlidir. `structure.each: list as name` item'a bir ad verir ve iç içe `each`'lerde karışmayı önler.
-- Değerler: `cond ? a : b` ve `match(x) { a: 1, _: 2 }`.
-- Logic: `when <event> [if <condition>] → <action>`.
-- `#` ile başlayan kısım yorumdur.
-- ⚠ ontology'de olmayan bir capability'yi gösterir.
+Her sample aynı sırayla ilerler: package'ın dosya tablosu, dosyaların kodu, o sample'a özel Core ve Renderer ilkeleri, ontology'ye katkısı ve son olarak **Agent ile kurulum**. Bu son bölüm aynı tasarımı agent'ın Desen kodu yazmadan, editor komutları ve engine'in sunduğu sonlu seçeneklerle nasıl kurduğunu adım adım gösterir ([agent.md](../agent.md)).
 
 ## Tüm sample'lar için ilkeler
 
 Core:
-- Bir property'nin değeri sabit, state ya da expression olabilir. State değişince sadece ona bağlı property'ler yeniden hesaplanır.
-- State, tanımlandığı thing'in subtree'sinde görünür. `existence.enabled: false` subtree'ye de geçer.
-- Döngü hep aynıdır: event → logic → action → state → yeniden hesap. Side effect'ler (HTTP, clipboard, cursor) shell'e request olarak gider.
-- Her sample headless bir senaryo testine dönüşebilir.
+- Bir property'nin değeri bir literal, bir token referansı (`var(color.primary)`) ya da state okuyan bir expression olabilir. Belge token referansını saklar; core onu aktif mode'a göre çözer.
+- Bir değer değişince sadece ona bağlı property'ler yeniden hesaplanır.
+- Bir thing'in declaration'ları (`state.local`, `state.derived`, `structure.parameters`, `data.binding`) o thing'de ve descendant'larında görünür. `existence.enabled: false` descendant'lara da geçer.
+- Döngü hep aynıdır: event → handler → action → state → yeniden hesap. Side effect'ler (contract `invoke`, HTTP, clipboard, cursor) task sonunda shell'e request olarak gider.
+- Evrensel etkileşimler (Enter ile commit, Tab ile focus, text selection, copy ve paste, IME, scroll ve zoom gesture'ları, activation tuşları) capability'lerin built-in davranışıdır. Sample'lar onları yazmaz; gerekirse bir handler ile tepki verir ya da `prevent` ile iptal eder.
+- Her sample'ın message stream'i kaydedilip engine'in Rust test suite'inde headless bir senaryo olarak yeniden oynatılabilir.
 
 Renderer:
-- Sadece beş draw part çizer: rect, text, image, path, layer.
-- Sadece değişen bölgeyi yeniden çizer; değişiklik yoksa frame üretmez.
-- Opacity, clipping ve blur layer düzeyinde uygulanır.
+- Dili ve token'ları görmez. Core'dan sadece Frame alır ve sadece beş draw part çizer: rect, text, image, path, layer.
+- Core sadece bir şey değiştiğinde Frame üretir; renderer sadece Frame'in `damage` bölgesini yeniden boyayabilir.
+- Opacity, clip, mask, blur, filter'lar, backdrop blur ve blend layer düzeyinde uygulanır.

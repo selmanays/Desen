@@ -6,11 +6,11 @@ Bu dosya ontology'nin 05 APPEARANCE ve 06 CONTENT alanlarının bütün `data.sc
 
 - Her ontology kategorisi bir tablodur. Satırlar ontology sırasıyla yazılır; bu sıra satırların `order`'ı ve canonical property sırasıdır ([00-model](00-model.md)). Bütün satırların `since` değeri `"1.0"`'dır. Tabloda olmayan bir path bilinmeyen path'tir (D2102).
 - Notes etiketleri (`no-anim`, `eff`, `layout`, `px only`, `range …`, `shorthand`, `composite`, `activators`, `bind edge`, `key`, `payload`, `bubbles`, `builtins`, `activation`, `conventions`) [00-model](00-model.md) §1'dedir. `default` sütunundaki `—`, entry'nin değer tutmadığını söyler; default'u `none`'dır.
-- Options sütunu [00-model](00-model.md) §15.2'nin biçimleriyle ve §15.4'ün ölçek kataloğuyla yazılır. Her ayarlanabilir satırda ifade türleri de ayrıca sunulur. Record alanlarının seçenekleri bu dosyanın alan tablolarındadır.
-- Token'ı olmayan bir package'a sunulacak default'lar açık bir sorudur ([00-model](00-model.md) §15.4). Sabit `steps …` listeleri bu yüzden geçici yer tutuculardır, normatif değer değildir: `tracking`, `max-lines`, `volume`, `rate`, `content.image.crop`, `content.vector.stroke.dash` satırlarınınkiler ve `Gradient`, `Stop`, `Shadow`, `Filter` ile `Shape` alanlarınınkiler.
+- Options sütunu [00-model](00-model.md) §15.2'nin biçimleriyle yazılır. Satırlar adlandırılmış bir ölçeğe bağlı değildir: `token T` type'ı uyan her token'ı sunar ([00-model](00-model.md) §15.4). Her ayarlanabilir satırda ifade türleri de ayrıca sunulur. Record alanlarının seçenekleri bu dosyanın alan tablolarındadır.
+- Token'ı olmayan bir package'a sunulacak default değerler açık bir sorudur ([00-model](00-model.md) §15.4). Sabit `steps …` listeleri bu yüzden geçici yer tutuculardır, normatif değer değildir: `tracking`, `max-lines`, `volume`, `rate`, `content.image.crop`, `content.vector.stroke.dash` satırlarınınkiler ve `Gradient`, `Stop`, `Shadow`, `Filter` ile `Shape` alanlarınınkiler.
 - Bu alanlarda static leaf ve declaration yoktur. Bind leaf'ler `content.video.time` ve `content.audio.time`'dır; tek handler `content.text.link`'tir.
 - Tablolardaki büyük harfli type adları `desen::` namespace'indedir ve [05-expressions-types-functions](../05-expressions-types-functions.md)'da tanımlıdır: `Paint`, `Gradient`, `Stop`, `Shadow`, `Filter`, `Blend`, `Run`, `RunStyle`, `TextRange`, `TextMetrics`, `Shape`, `Size`, `Rect`, `LoadStatus`, `MediaStatus`. `Align` [01-geometry-layout](01-geometry-layout.md)'tadır. Alanların anlamı bu dosyadadır.
-- Büyük harfli sabit adları (SLOP, AUTOSCROLL, TOUCH_SELECTION_HANDLE, BUNDLED_FONTS, MATERIAL_BLUR, BLUR_SIGMA) [07-runtime](../07-runtime.md)'ın engine sabitleri tablosundadır. Kodlar [10-diagnostics](../10-diagnostics.md)'te tanımlıdır.
+- Büyük harfli sabit adları (SLOP, AUTOSCROLL, TOUCH_SELECTION_HANDLE, BUNDLED_FONTS, MATERIAL_BLUR, BLUR_SIGMA) [07-runtime](../07-runtime.md)'ın engine sabitleri tablosundadır. Bir sabit bir platform kullanıcı ayarına karşılık geliyorsa environment mesajındaki değer geçerlidir ve sabit sadece fallback'tir ([07-runtime](../07-runtime.md)). Kodlar [10-diagnostics](../10-diagnostics.md)'te tanımlıdır.
 
 ---
 
@@ -22,7 +22,7 @@ Bu dosya ontology'nin 05 APPEARANCE ve 06 CONTENT alanlarının bütün `data.sc
 |---|---|---|---|---|---|
 | `appearance` | group | — | — | — | Domain: how the thing's box is painted. No shorthand. |
 | `appearance.fill` | group | — | — | — | The paint layers of the box (PA3). No shorthand. |
-| `appearance.fill.color` | leaf | `color?` | `none` | scale color; token color | A solid layer. `none` paints nothing. |
+| `appearance.fill.color` | leaf | `color?` | `none` | token color | A solid layer. `none` paints nothing. |
 | `appearance.fill.gradient` | leaf | `Gradient?` | `none` | token Gradient; record | A gradient layer above the color (PA11). |
 | `appearance.fill.image` | group | — | — | assets image; text | shorthand `(image \| file \| text)?` → `source`. activators: `source`. A background image layer above the gradient. It never affects size. |
 | `appearance.fill.image.source` | leaf | `(image \| file \| text)?` | `none` | assets image; text | A package or dependency image, a `file`, or an `https` URL, loaded as `content.image.source` (IM1). The layer paints nothing until the image is ready. |
@@ -34,26 +34,26 @@ Bu dosya ontology'nin 05 APPEARANCE ve 06 CONTENT alanlarının bütün `data.sc
 
 | path | class | type | default | options | notes |
 |---|---|---|---|---|---|
-| `appearance.border` | group | — | — | scale border; token | composite: `width`, `color`, `style` (PA0). A stroke along the box edge (PA4). |
-| `appearance.border.width` | group | — | — | scale border-width; token length | `px only`. shorthand `length` → `top`, `end`, `bottom`, `start`. The stroke width per side. |
-| `appearance.border.width.horizontal` | alias | — | — | scale border-width; token length | `px only`. shorthand `length` → `start`, `end`. |
-| `appearance.border.width.vertical` | alias | — | — | scale border-width; token length | `px only`. shorthand `length` → `top`, `bottom`. |
-| `appearance.border.width.top` | leaf | `length` | `0` | scale border-width; token length | `px only`, `range ≥ 0`. |
-| `appearance.border.width.end` | leaf | `length` | `0` | scale border-width; token length | `px only`, `range ≥ 0`. The right side in `ltr`. |
-| `appearance.border.width.bottom` | leaf | `length` | `0` | scale border-width; token length | `px only`, `range ≥ 0`. |
-| `appearance.border.width.start` | leaf | `length` | `0` | scale border-width; token length | `px only`, `range ≥ 0`. The left side in `ltr`. |
-| `appearance.border.color` | leaf | `Paint` | `#000000` | scale color; token Paint; record | One paint for every side. A gradient spans the bounds (PA2). |
+| `appearance.border` | group | — | — | token | composite: `width`, `color`, `style` (PA0). A stroke along the box edge (PA4). |
+| `appearance.border.width` | group | — | — | token length | `px only`. shorthand `length` → `top`, `end`, `bottom`, `start`. The stroke width per side. |
+| `appearance.border.width.horizontal` | alias | — | — | token length | `px only`. shorthand `length` → `start`, `end`. |
+| `appearance.border.width.vertical` | alias | — | — | token length | `px only`. shorthand `length` → `top`, `bottom`. |
+| `appearance.border.width.top` | leaf | `length` | `0` | token length | `px only`, `range ≥ 0`. |
+| `appearance.border.width.end` | leaf | `length` | `0` | token length | `px only`, `range ≥ 0`. The right side in `ltr`. |
+| `appearance.border.width.bottom` | leaf | `length` | `0` | token length | `px only`, `range ≥ 0`. |
+| `appearance.border.width.start` | leaf | `length` | `0` | token length | `px only`, `range ≥ 0`. The left side in `ltr`. |
+| `appearance.border.color` | leaf | `Paint` | `#000000` | token Paint; record | One paint for every side. A gradient spans the bounds (PA2). |
 | `appearance.border.style` | leaf | `solid \| dashed \| dotted` | `solid` | enum solid, dashed, dotted | PA4. |
 | `appearance.border.alignment` | leaf | `inside \| center \| outside` | `inside` | enum inside, center, outside | Where the stroke band lies relative to the box edge (PA4). |
-| `appearance.border.radius` | group | — | — | scale radius; token length | shorthand `length` → `top-start`, `top-end`, `bottom-end`, `bottom-start`. Corner radii (PA1). |
-| `appearance.border.radius.top` | alias | — | — | scale radius; token length | shorthand `length` → `top-start`, `top-end`. |
-| `appearance.border.radius.end` | alias | — | — | scale radius; token length | shorthand `length` → `top-end`, `bottom-end`. |
-| `appearance.border.radius.bottom` | alias | — | — | scale radius; token length | shorthand `length` → `bottom-end`, `bottom-start`. |
-| `appearance.border.radius.start` | alias | — | — | scale radius; token length | shorthand `length` → `top-start`, `bottom-start`. |
-| `appearance.border.radius.top-start` | leaf | `length` | `0` | scale radius; token length | `range ≥ 0`. px, or `%` of the shorter side of the bounds. |
-| `appearance.border.radius.top-end` | leaf | `length` | `0` | scale radius; token length | `range ≥ 0`. As `top-start`. |
-| `appearance.border.radius.bottom-end` | leaf | `length` | `0` | scale radius; token length | `range ≥ 0`. As `top-start`. |
-| `appearance.border.radius.bottom-start` | leaf | `length` | `0` | scale radius; token length | `range ≥ 0`. As `top-start`. |
+| `appearance.border.radius` | group | — | — | token length | shorthand `length` → `top-start`, `top-end`, `bottom-end`, `bottom-start`. Corner radii (PA1). |
+| `appearance.border.radius.top` | alias | — | — | token length | shorthand `length` → `top-start`, `top-end`. |
+| `appearance.border.radius.end` | alias | — | — | token length | shorthand `length` → `top-end`, `bottom-end`. |
+| `appearance.border.radius.bottom` | alias | — | — | token length | shorthand `length` → `bottom-end`, `bottom-start`. |
+| `appearance.border.radius.start` | alias | — | — | token length | shorthand `length` → `top-start`, `bottom-start`. |
+| `appearance.border.radius.top-start` | leaf | `length` | `0` | token length | `range ≥ 0`. px, or `%` of the shorter side of the bounds. |
+| `appearance.border.radius.top-end` | leaf | `length` | `0` | token length | `range ≥ 0`. As `top-start`. |
+| `appearance.border.radius.bottom-end` | leaf | `length` | `0` | token length | `range ≥ 0`. As `top-start`. |
+| `appearance.border.radius.bottom-start` | leaf | `length` | `0` | token length | `range ≥ 0`. As `top-start`. |
 
 Kenarlar ve köşeler mantıksaldır ([00-model](00-model.md) §7.6): `start` ve `end` effective direction'a göre aynalanır; `appearance.border.width.left` ve `appearance.border.radius.top-left` gibi fiziksel path'ler D2102'dir.
 
@@ -62,9 +62,9 @@ Kenarlar ve köşeler mantıksaldır ([00-model](00-model.md) §7.6): `start` ve
 | path | class | type | default | options | notes |
 |---|---|---|---|---|---|
 | `appearance.effect` | group | — | — | — | Effects of the thing. No shorthand. |
-| `appearance.effect.shadow` | leaf | `list<Shadow>` | `[]` | scale shadow; token; list of (token Shadow; record) | Outer and inset shadows; the first paints on top (PA5). A single `Shadow` value is D2406, with the fix-it `[ … ]`. |
-| `appearance.effect.blur` | leaf | `number` | `0` | scale blur; token number | `range ≥ 0`. Gaussian blur radius in px of the thing's layer (PA7). |
-| `appearance.effect.backdrop-blur` | leaf | `number` | `0` | scale blur; token number | `range ≥ 0`. Blur radius in px of what is painted behind the thing, inside its shape (PA7). No effect while `appearance.fill.material` is set (D2105). |
+| `appearance.effect.shadow` | leaf | `list<Shadow>` | `[]` | token; list of (token Shadow; record) | Outer and inset shadows; the first paints on top (PA5). A single `Shadow` value is D2406, with the fix-it `[ … ]`. |
+| `appearance.effect.blur` | leaf | `number` | `0` | token number | `range ≥ 0`. Gaussian blur radius in px of the thing's layer (PA7). |
+| `appearance.effect.backdrop-blur` | leaf | `number` | `0` | token number | `range ≥ 0`. Blur radius in px of what is painted behind the thing, inside its shape (PA7). No effect while `appearance.fill.material` is set (D2105). |
 | `appearance.effect.blend` | leaf | `Blend` | `normal` | enum Blend | How the thing's layer composites onto what is behind it (PA12). |
 | `appearance.effect.filter` | leaf | `list<Filter>` | `[]` | list of record | Color filters on the layer, in list order (PA12). |
 | `appearance.effect.mask` | leaf | `(vector \| image \| Gradient)?` | `none` | assets vector; assets image; token Gradient; record | An alpha mask stretched to the bounds (PA8). |
@@ -101,16 +101,16 @@ Type'lar [05-expressions-types-functions](../05-expressions-types-functions.md)'
 | Alan | Yazılmazsa | Options | Anlamı |
 |---|---|---|---|
 | `at` | required | steps 0, 0.25, 0.5, 0.75, 1 | Gradient boyunca konum, 0'dan 1'e. |
-| `color` | required | scale color; token color | |
+| `color` | required | token color | |
 
 **Shadow**
 
 | Alan | Yazılmazsa | Options | Anlamı |
 |---|---|---|---|
-| `color` | required | scale color; token color | Onsuz bir record D2407'dir. |
+| `color` | required | token color | Onsuz bir record D2407'dir. |
 | `x` | `0` | steps -8, -4, -2, -1, 0, 1, 2, 4, 8, 12, 16, 24; token number | px cinsinden yatay offset. Fizikseldir, hiç aynalanmaz. |
 | `y` | `0` | steps -8, -4, -2, -1, 0, 1, 2, 4, 8, 12, 16, 24; token number | px cinsinden dikey offset, aşağı doğru. |
-| `blur` | `0` | scale blur; token number | px cinsinden blur yarıçapı. |
+| `blur` | `0` | token number | px cinsinden blur yarıçapı. |
 | `spread` | `0` | steps -8, -4, -2, -1, 0, 1, 2, 4, 8; token number | Şeklin px cinsinden büyümesi; negatif değer küçültür. |
 | `inset` | `false` | bool | Şeklin dışı yerine içi. |
 
@@ -130,7 +130,7 @@ Type'lar [05-expressions-types-functions](../05-expressions-types-functions.md)'
 | `appearance.border` | `width, color, style` | `{ width: length?, color: Paint?, style: (solid \| dashed \| dotted)? }` | 6: dört `width.*` leaf'i, `color`, `style` |
 | `content.text` | `font, weight, size, line-height` | `{ font: font?, weight: number?, size: number?, line-height: number? }` | 4 |
 
-`width` alanı `appearance.border.width`'in shorthand'i gibi `px only`'dir. Aynı thing'de `appearance.border.width: 2` (coverage 4) ya da `appearance.border.color: #FF0000` (1), `appearance.border: var(border.default)` satırını kendi leaf'leri için geçer. Composite token'lar `border` ve `type` ölçekleridir ([02-package](../02-package.md)); shadow token'ı `appearance.effect.shadow`'a doğrudan verilir.
+`width` alanı `appearance.border.width`'in shorthand'i gibi `px only`'dir. Aynı thing'de `appearance.border.width: 2` (coverage 4) ya da `appearance.border.color: #FF0000` (1), `appearance.border: var(border.default)` satırını kendi leaf'leri için geçer. Composite token, type'ı group'un composite type'ına atanabilen bir token'dır; collection'ının adı önemli değildir ([02-package](../02-package.md), [00-model](00-model.md) §15.4). Shadow token'ı `appearance.effect.shadow`'a doğrudan verilir.
 
 **PA1. Kutu şekli.** Şekil, bounds'un dört köşe radius'uyla yuvarlanmış halidir. Bir kenardaki iki komşu radius'un toplamı o kenardan uzunsa dört radius da, dört kenar üzerinden hesaplanan en küçük `kenar ÷ (o kenarın iki radius'unun toplamı)` çarpanıyla küçültülür. Şekli fill katmanları, border, gölgeler, clipping ve mask kullanır; hit-test de bu şekille yapılır ([06-behavior](../06-behavior.md)). `%` radius bounds'un kısa kenarına göredir.
 
@@ -203,34 +203,34 @@ Embedded content her core katmanının üstünde shell tarafından birleştirili
 - Bir thing birden fazla içerik türü taşıyabilir. Sırası alttan üste image, video, vector, canvas, text'tir; embedded content hepsinin üstündedir.
 - Her içerik türünün fit boyutu [01-geometry-layout](01-geometry-layout.md)'tadır; birden fazla tür varsa içerik fit boyutu her eksende en büyükleridir.
 - Konumu olan içerik (canvas shape'leri, `content.vector.path`) content box'ın sol üst köşesinden ölçülen px'tir. Koordinatlar fizikseldir, aynalanmaz.
-- Text property'leri miras alınmaz: her thing kendi text'ini biçimler. Package genelindeki tipografi `content.text` composite'ine verilen `type` token'larıyla yapılır (PA0).
+- Text property'leri miras alınmaz: her thing kendi text'ini biçimler. Package genelindeki tipografi `content.text` composite'ine verilen composite token'larla yapılır (PA0).
 
 ### Text
 
 | path | class | type | default | options | notes |
 |---|---|---|---|---|---|
 | `content` | group | — | — | — | Domain: what the thing shows. No shorthand. |
-| `content.text` | group | — | — | scale type; token | composite: `font`, `weight`, `size`, `line-height` (PA0). Text shaped by the core. |
+| `content.text` | group | — | — | token | composite: `font`, `weight`, `size`, `line-height` (PA0). Text shaped by the core. |
 | `content.text.value` | leaf | `text` | `""` | text | The displayed text. `""` is no text, with a fit size of 0. On a text input the input's value is displayed instead (D2105, TX14). |
 | `content.text.runs` | leaf | `list<Run>` | `[]` | list of record | conventions C18. Styled ranges of the displayed text (TX6); a run with `link` is a link run (TX12). Usually the `runs` of a `parse(…)` block, or `highlight(…)` ([05-expressions-types-functions](../05-expressions-types-functions.md)). |
 | `content.text.run-styles` | leaf | `map<RunStyle>` | `{}` | map; known keys `bold`, `italic`, `code`, `link`, `strikethrough`, the kinds `highlight` produces and the kinds used in `runs` (record) | The style of each run `kind` (TX6). |
-| `content.text.font` | leaf | `font` | `sans` | scale font; token font; assets font | The font family (TX1). |
-| `content.text.weight` | leaf | `number` | `400` | scale font-weight; token number | `range 1..1000`. TX2. |
+| `content.text.font` | leaf | `font` | `sans` | token font; assets font | The font family (TX1). |
+| `content.text.weight` | leaf | `number` | `400` | token number | `range 1..1000`. TX2. |
 | `content.text.italic` | leaf | `boolean` | `false` | bool | TX3. |
-| `content.text.size` | leaf | `number` | `14` | scale font-size; token number | `range ≥ 0`. The font size in px; at 0 no glyphs are drawn. |
-| `content.text.line-height` | leaf | `number?` | `none` | scale line-height; token number | `range ≥ 0`. A multiple of `size`; `none` is the face's natural line height (TX5). |
+| `content.text.size` | leaf | `number` | `14` | token number | `range ≥ 0`. The font size in px; at 0 no glyphs are drawn. |
+| `content.text.line-height` | leaf | `number?` | `none` | token number | `range ≥ 0`. A multiple of `size`; `none` is the face's natural line height (TX5). |
 | `content.text.tracking` | leaf | `length` | `0` | steps -2%, -1%, 0, 1%, 2%, 5%, 10%; token length | Space added after each grapheme except the last of each line; px, or `%` of the grapheme's `size` (TX5). |
 | `content.text.alignment` | leaf | `start \| center \| end \| left \| right \| justify` | `start` | enum start, center, end, left, right, justify | Horizontal alignment of the lines in the content box (TX8). |
 | `content.text.vertical-alignment` | leaf | `top \| center \| bottom` | `top` | enum top, center, bottom | Where the block of visible lines sits when the content box is taller (TX11). |
-| `content.text.fill` | leaf | `Paint` | `#000000` | scale color; token Paint; record | The glyph paint. A gradient spans the text box (PA2). |
+| `content.text.fill` | leaf | `Paint` | `#000000` | token Paint; record | The glyph paint. A gradient spans the text box (PA2). |
 | `content.text.stroke` | group | — | — | — | activators: `width`. An outline of the glyphs. No shorthand. |
-| `content.text.stroke.width` | leaf | `length` | `0` | scale border-width; token length | `px only`, `range ≥ 0`. The outline width, centered on the glyph outlines (TX7). |
-| `content.text.stroke.color` | leaf | `Paint` | `#000000` | scale color; token Paint; record | The outline paint. |
+| `content.text.stroke.width` | leaf | `length` | `0` | token length | `px only`, `range ≥ 0`. The outline width, centered on the glyph outlines (TX7). |
+| `content.text.stroke.color` | leaf | `Paint` | `#000000` | token Paint; record | The outline paint. |
 | `content.text.decoration` | group | — | — | enum underline, strikethrough, overline | shorthand `(underline \| strikethrough \| overline)?` → `line`. activators: `line`. A line drawn with the text (TX7). |
 | `content.text.decoration.line` | leaf | `(underline \| strikethrough \| overline)?` | `none` | enum underline, strikethrough, overline | Which line. |
-| `content.text.decoration.color` | leaf | `color?` | `none` | scale color; token color | `none` uses the text fill, or its first stop for a gradient. |
+| `content.text.decoration.color` | leaf | `color?` | `none` | token color | `none` uses the text fill, or its first stop for a gradient. |
 | `content.text.decoration.style` | leaf | `solid \| dashed \| dotted \| wavy` | `solid` | enum solid, dashed, dotted, wavy | TX7. |
-| `content.text.decoration.thickness` | leaf | `length?` | `none` | scale border-width; token length | `px only`, `range ≥ 0`. `none` uses the face's metric (TX7). |
+| `content.text.decoration.thickness` | leaf | `length?` | `none` | token length | `px only`, `range ≥ 0`. `none` uses the face's metric (TX7). |
 | `content.text.wrapping` | leaf | `words \| characters \| off` | `words` | enum words, characters, off | TX9. |
 | `content.text.max-lines` | leaf | `number?` | `none` | steps 1, 2, 3, 4, 5, 6, 8, 10; token number | `range integer ≥ 1`. At most this many lines are visible (TX10). |
 | `content.text.overflow` | leaf | `visible \| clip \| ellipsis \| middle-ellipsis` | `visible` | enum visible, clip, ellipsis, middle-ellipsis | TX10. |
@@ -238,7 +238,7 @@ Embedded content her core katmanının üstünde shell tarafından birleştirili
 | `content.text.metrics` | readout | `TextMetrics` | `{ lines: 0, width: 0, height: 0, baseline: 0 }` | read | `layout`. The visible lines (TX11). |
 | `content.text.selection` | group | — | — | bool | shorthand `boolean` → `enabled`. End-user selection of displayed text (TX13). Not a behavior group: `scope` acts on containers and `color` on text inputs, whatever `enabled` is. |
 | `content.text.selection.enabled` | leaf | `boolean` | `false` | bool | `no-anim`. conventions C18. The thing's displayed text can be selected and copied. |
-| `content.text.selection.color` | leaf | `color` | `#0D99FF40` | scale color; token color | The highlight behind the thing's selected graphemes: its part of the window selection, and its own selection when it is a text input (TX13, TX14). |
+| `content.text.selection.color` | leaf | `color` | `#0D99FF40` | token color | The highlight behind the thing's selected graphemes: its part of the window selection, and its own selection when it is a text input (TX13, TX14). |
 | `content.text.selection.scope` | leaf | `boolean` | `false` | bool | `no-anim`. Set on a container: a selection that starts inside it may extend over every selectable text inside it (TX13). |
 | `content.text.selection.range` | readout | `TextRange?` | `none` | read | The thing's own part of the window selection, or `none`. |
 | `content.text.editing` | readout | `boolean` | `false` | read | True while the thing is a text input that is focused, has `input.editable` true and `input.readonly` false, and is effectively `manipulation.editable`. It then displays the live edit buffer, IME preedit included ([03-interaction-input](03-interaction-input.md)). |
@@ -321,6 +321,7 @@ Bold hiçbir zaman sentezlenmez.
 7. **Kopyalama.** Kopyalanan text, her thing'in seçili text'inin sırayla `"\n"` ile birleşimidir. Clipboard event'leri ve default'ları [03-interaction-input](03-interaction-input.md)'tadır.
 8. **Boyama.** Her thing seçili grapheme'lerini kendi `selection.color`'ıyla boyar.
 9. **Değişiklikler.** Bir uç thing'in görüntülenen text'i değişirse o uç yeni grapheme sayısına kıskaçlanır. Bir uç thing unmount olursa, effectively görünmez olursa ya da `selection.enabled`'ı false olursa seçim temizlenir.
+10. **Edit menü.** Seçilebilir text'te shell platformun native edit menüsünü, touch'ta selection callout'unu gösterir. Menü `interaction.pointer.context`'in ve touch long-press'in built-in'idir ve `prevent` onu iptal eder. Kuralları [06-behavior](../06-behavior.md), shell tarafı [09-engine-publish-security](../09-engine-publish-security.md)'dedir.
 
 **TX14. Text input'larda text.** `input.type`'ı `line` ya da `multiline` olan bir thing bir text input'tur ([03-interaction-input](03-interaction-input.md)).
 - Text stil leaf'leri input'un görüntülenen değerine uygulanır. `runs` ve `run-styles` o değeri biçimler; `link` alanı orada etkisizdir ve link durağı yoktur.
@@ -366,10 +367,10 @@ Bold hiçbir zaman sentezlenmez.
 | `content.vector` | group | — | — | assets vector | shorthand `vector?` → `source`. activators: `source`, `path`. A vector drawing. |
 | `content.vector.source` | leaf | `vector?` | `none` | assets vector | An SVG-subset asset ([02-package](../02-package.md)), scaled into the content box keeping its aspect ratio, centered (VE1). |
 | `content.vector.path` | leaf | `text?` | `none` | text | SVG path data in px from the content box's top-left, not scaled (VE2). No effect while `source` is set (D2105). |
-| `content.vector.fill` | leaf | `Paint?` | `none` | scale color; token Paint; record | For `source`: the value of `currentColor`, `none` giving `#000000`; the asset's other colors stay. For `path` and `boolean`: the fill, `none` giving no fill. |
+| `content.vector.fill` | leaf | `Paint?` | `none` | token Paint; record | For `source`: the value of `currentColor`, `none` giving `#000000`; the asset's other colors stay. For `path` and `boolean`: the fill, `none` giving no fill. |
 | `content.vector.stroke` | group | — | — | — | The stroke of `path` and of the `boolean` result. No shorthand. |
-| `content.vector.stroke.color` | leaf | `Paint?` | `none` | scale color; token Paint; record | `none` is no stroke. A `source` keeps its own strokes. |
-| `content.vector.stroke.width` | leaf | `length?` | `none` | scale border-width; token length | `px only`, `range ≥ 0`. For `path` and `boolean`, `none` gives 1 when a color is set. For `source`, a set value replaces every stroke width in the asset. |
+| `content.vector.stroke.color` | leaf | `Paint?` | `none` | token Paint; record | `none` is no stroke. A `source` keeps its own strokes. |
+| `content.vector.stroke.width` | leaf | `length?` | `none` | token length | `px only`, `range ≥ 0`. For `path` and `boolean`, `none` gives 1 when a color is set. For `source`, a set value replaces every stroke width in the asset. |
 | `content.vector.stroke.cap` | leaf | `butt \| round \| square` | `butt` | enum butt, round, square | |
 | `content.vector.stroke.join` | leaf | `miter \| round \| bevel` | `miter` | enum miter, round, bevel | The miter limit is 4. |
 | `content.vector.stroke.dash` | leaf | `list<number>` | `[]` | list of steps 1, 2, 3, 4, 6, 8 | `range`: every item ≥ 0. Alternating dash and gap lengths in px; `[]`, or a list of zeros, is solid. |
@@ -394,7 +395,7 @@ Bold hiçbir zaman sentezlenmez.
 | `content.video` | group | — | — | text | shorthand `(file \| text)?` → `source`. activators: `source`. Video decoded and played by the shell (ME1). |
 | `content.video.source` | leaf | `(file \| text)?` | `none` | text | An `https` URL, or a picked or dropped `file` (ME2). Packages have no video assets. |
 | `content.video.playing` | leaf | `boolean` | `false` | bool | `no-anim`. Playback runs while true and the status is not `ended` (ME3). |
-| `content.video.time` | leaf | `duration` | `0ms` | scale duration; token duration; lvalue duration | `bind edge`, clamped to `0ms..duration` once the duration is known. `no-anim`. The playback position (ME5). |
+| `content.video.time` | leaf | `duration` | `0ms` | token duration; lvalue duration | `bind edge`, clamped to `0ms..duration` once the duration is known. `no-anim`. The playback position (ME5). |
 | `content.video.loop` | leaf | `boolean` | `false` | bool | `no-anim`. Restart at `0ms` instead of ending. |
 | `content.video.muted` | leaf | `boolean` | `false` | bool | `no-anim`. |
 | `content.video.volume` | leaf | `number` | `1` | steps 0, 0.25, 0.5, 0.75, 1; token number | `range 0..1`. |
@@ -412,7 +413,7 @@ Bold hiçbir zaman sentezlenmez.
 | `content.audio` | group | — | — | text | shorthand `(file \| text)?` → `source`. activators: `source`. Sound decoded and played by the shell. It draws nothing and has a fit size of 0 (ME1). |
 | `content.audio.source` | leaf | `(file \| text)?` | `none` | text | As `content.video.source`. |
 | `content.audio.playing` | leaf | `boolean` | `false` | bool | `no-anim`. As `content.video.playing`. |
-| `content.audio.time` | leaf | `duration` | `0ms` | scale duration; token duration; lvalue duration | `bind edge`, clamped to `0ms..duration` once the duration is known. `no-anim`. As `content.video.time`. |
+| `content.audio.time` | leaf | `duration` | `0ms` | token duration; lvalue duration | `bind edge`, clamped to `0ms..duration` once the duration is known. `no-anim`. As `content.video.time`. |
 | `content.audio.loop` | leaf | `boolean` | `false` | bool | `no-anim`. As `content.video.loop`. |
 | `content.audio.muted` | leaf | `boolean` | `false` | bool | `no-anim`. |
 | `content.audio.volume` | leaf | `number` | `1` | steps 0, 0.25, 0.5, 0.75, 1; token number | `range 0..1`. |
@@ -492,13 +493,13 @@ Type'lar [05-expressions-types-functions](../05-expressions-types-functions.md)'
 | `end` | required | as `start` | Bitiş indeksi, dahil değil. |
 | `kind` | `none` | enum bold, italic, code, link, strikethrough; the kinds `highlight` produces; the keys of `run-styles` | `run-styles[kind]`'i ve yerleşik stili seçer (TX6). |
 | `link` | `none` | text | Bir hedef; run'ı bir link run yapar (TX12). |
-| `font` | `none` | scale font; token font; assets font | |
-| `weight` | `none` | scale font-weight; token number | |
+| `font` | `none` | token font; assets font | |
+| `weight` | `none` | token number | |
 | `italic` | `none` | bool | |
-| `size` | `none` | scale font-size; token number | |
+| `size` | `none` | token number | |
 | `tracking` | `none` | steps -2%, -1%, 0, 1%, 2%, 5%, 10%; token length | |
-| `fill` | `none` | scale color; token Paint; record | Gradient text kutusuna yayılır (PA2). |
-| `background` | `none` | scale color; token color | Her satırda run'ın glyph'lerinin arkasına boyanır. |
+| `fill` | `none` | token Paint; record | Gradient text kutusuna yayılır (PA2). |
+| `background` | `none` | token color | Her satırda run'ın glyph'lerinin arkasına boyanır. |
 | `decoration` | `none` | enum underline, strikethrough, overline | Thing'in decoration rengi, stili ve kalınlığıyla çizilir (TX6). |
 
 `none` olan bir stil alanı TX6'daki bir sonraki kaynağa düşer.
@@ -511,17 +512,17 @@ Type'lar [05-expressions-types-functions](../05-expressions-types-functions.md)'
 | `x`, `y` | `0` | steps -8, 0, 4, 8, 16, 24, 32, 48, 64, 96, 128; token number | Sol üst köşe ya da bir `line`'ın başlangıcı; content box'ın sol üst köşesinden px. |
 | `width`, `height` | `0` | steps 0, 4, 8, 16, 24, 32, 48, 64, 96, 128; token number | `rect`, `ellipse` ve `picture`'ın kutusu. |
 | `x2`, `y2` | `0` | as `x`, `y` | Bir `line`'ın sonu. |
-| `radius` | `0` | scale radius; token number | Bir `rect`'in köşe yarıçapı. |
+| `radius` | `0` | token number | Bir `rect`'in köşe yarıçapı. |
 | `data` | `none` | text | Bir `curve`'ün SVG path data'sı (VE2). |
 | `label` | `none` | text | Bir `label`'ın text'i. |
-| `font` | `sans` | scale font; token font; assets font | |
-| `size` | `14` | scale font-size; token number | |
-| `weight` | `400` | scale font-weight; token number | |
+| `font` | `sans` | token font; assets font | |
+| `size` | `14` | token number | |
+| `weight` | `400` | token number | |
 | `picture` | `none` | assets image | Bir `picture`'ın image'ı. |
-| `fill` | fill yok; `label` için `#000000` | scale color; token Paint; record | |
-| `stroke` | stroke yok | scale color; token Paint; record | |
+| `fill` | fill yok; `label` için `#000000` | token Paint; record | |
+| `stroke` | stroke yok | token Paint; record | |
 | `stroke-width` | `1` | steps 0.5, 1, 1.5, 2, 3, 4; token number | |
-| `opacity` | `1` | scale opacity; token number | |
+| `opacity` | `1` | token number | |
 
 ---
 

@@ -8,7 +8,7 @@ Bu dosya ontology'nin 01 IDENTITY, 02 EXISTENCE, 03 GEOMETRY ve 04 LAYOUT alanla
 - Bu alanlarda bind leaf, static leaf, handler ve declaration yoktur: her satırın `bind`'ı `no`, `static`'i `false`'tur.
 - Tablolardaki büyük harfli type adları `desen::` namespace'indedir; kaynakta `desen::Align` diye yazılır. `Point`, `Size`, `Rect`, `Space`, `SpaceRef`, `Track` ve `desen::Flex` [05-expressions-types-functions](../05-expressions-types-functions.md)'da tanımlıdır. `Edge`, `Align` ve `Placement` bu dosyada tanımlıdır (Position type'ları).
 - Bu alanların hiçbir capability'si evrensel bir etkileşim convention'ı getirmez ([06-behavior](../06-behavior.md) §9). Effectively disabled ya da effectively görünmez bir thing'de diğer capability'lerin convention'ları çalışmaz (Kural E1, E2); convention listeleri [03-interaction-input](03-interaction-input.md)'tadır.
-- Notes etiketleri [00-model](00-model.md) §1'de, options biçimleri ve ölçekler [00-model](00-model.md) §15'tedir. Token'ı olmayan bir package'a sunulacak default adımlar açık bir sorudur ([00-model](00-model.md) §15.4); satırlardaki literal `steps …` listeleri (`geometry.position.z`, `layout.child.order` gibi) bu yüzden geçici yer tutuculardır, normatif değer değildir.
+- Notes etiketleri [00-model](00-model.md) §1'de, options biçimleri [00-model](00-model.md) §15'tedir. Satırlar adlandırılmış bir ölçeğe bağlı değildir: `token length` ve `token ±length` type'ı uyan her token'ı sunar ([00-model](00-model.md) §15.4). Token'ı olmayan bir package'a sunulacak default değerler açık bir sorudur ([00-model](00-model.md) §15.4); satırlardaki literal `steps …` listeleri (`geometry.position.z`, `layout.child.order` gibi) bu yüzden geçici yer tutuculardır, normatif değer değildir.
 - Bu alanlarda composite group yoktur: bir group'a ya da alias'a verilen record literal D2101'dir.
 
 ---
@@ -41,6 +41,7 @@ Bu dosya ontology'nin 01 IDENTITY, 02 EXISTENCE, 03 GEOMETRY ve 04 LAYOUT alanla
 - `identity.role` serbest bir tasarım rolüdür. Editor onu layer ikonları ve gruplama için kullanır. Semantics tree, focus, cursor, hiçbir built-in davranış ve hiçbir kontrol onu okumaz; assistive technology'nin gördüğü sadece `accessibility.role`'dür.
 - `identity.tags` editor filtreleri içindir ve `hero in self.identity.tags` ile okunabilir. Başka etkisi yoktur.
 - `identity.metadata` araçlar için serbest data'dır. `label` anahtarı, değeri `text` olan editor katman etiketidir.
+- Editor'ün bu alanları nasıl gösterdiği (layer ikonları, gruplama, filtreler, katman etiketi) Desen Editor tasarlanana kadar geçici UX'tir ([08-document-editor](../08-document-editor.md)); runtime anlamları bu kurallardaki gibidir.
 
 ---
 
@@ -52,7 +53,7 @@ Bu dosya ontology'nin 01 IDENTITY, 02 EXISTENCE, 03 GEOMETRY ve 04 LAYOUT alanla
 | `existence.visible` | leaf | `boolean` | `true` | bool | `eff`, `no-anim`. Effective value: false when this thing or any ancestor resolves to false. Rule E1. |
 | `existence.enabled` | leaf | `boolean` | `true` | bool | `eff`, `no-anim`. Effective value: the AND over this thing and all its ancestors. Rule E2. |
 | `existence.mounted` | leaf | `boolean` | `true` | bool | `no-anim`. Evaluated before the thing exists, in a restricted scope. Rule E3. |
-| `existence.opacity` | leaf | `number` | `1` | scale opacity; token number | `range 0..1`, clamped. Rule E4. |
+| `existence.opacity` | leaf | `number` | `1` | token number | `range 0..1`, clamped. Rule E4. |
 | `existence.conditional` | construct | — | — | — | syntax: an expression-valued `existence.mounted` or `existence.visible`. Rule E5. |
 
 ### Kurallar
@@ -93,21 +94,21 @@ Görünmez olurken aktif bir exit motion'ı varsa hemen inert olur ama layout ye
 |---|---|---|---|---|---|
 | `geometry` | group | — | — | — | Domain: where the thing is, how big, how transformed. No shorthand. |
 | `geometry.position` | mode-group | `relative \| absolute \| fixed \| sticky` | `relative` | enum relative, absolute, fixed, sticky | `no-anim`. alternatives: `relative`, `absolute`, `fixed`, `sticky`; ordinary children: `x`, `y`, `z`, `anchor`, `alignment`. Reads the chosen symbol. Rule G1. |
-| `geometry.position.x` | leaf | `length` | `0` | scale ±size; token length | `frame`. Physical, from the left; never mirrors. `%` of the containing box width. Reads the resolved value; the laid-out position is `geometry.space.bounds`. Rule G3. |
-| `geometry.position.y` | leaf | `length` | `0` | scale ±size; token length | `frame`. Measured downward from the top. `%` of the containing box height. Rule G3. |
+| `geometry.position.x` | leaf | `length` | `0` | token ±length | `frame`. Physical, from the left; never mirrors. `%` of the containing box width. Reads the resolved value; the laid-out position is `geometry.space.bounds`. Rule G3. |
+| `geometry.position.y` | leaf | `length` | `0` | token ±length | `frame`. Measured downward from the top. `%` of the containing box height. Rule G3. |
 | `geometry.position.z` | leaf | `number` | `0` | steps -1, 0, 1, 2, 10, 100; token number | Stacking among siblings. Rule G4. |
 | `geometry.position.relative` | alternative | — | — | — | In the parent's flow. No configuration. |
 | `geometry.position.absolute` | alternative | — | — | — | Out of flow, in the parent's bounds. No configuration. |
 | `geometry.position.fixed` | alternative | — | — | — | Out of flow, in the viewport, in the overlay stack. No configuration. Rule G2. |
 | `geometry.position.sticky` | alternative | — | — | — | In flow, held inside the nearest scroller. Rule G9. |
 | `geometry.position.sticky.edges` | leaf | `list<Edge>` | `[top]` | list of enum Edge | The edges of the scroller's visible area it sticks to. |
-| `geometry.position.sticky.offset` | leaf | `length` | `0` | scale space; token length | `px only`. The distance from those edges. |
+| `geometry.position.sticky.offset` | leaf | `length` | `0` | token length | `px only`. The distance from those edges. |
 | `geometry.position.sticky.stuck` | readout | `boolean` | `false` | read | `layout`. True while sticking displaces the thing from its flow position. |
 | `geometry.position.anchor` | group | — | — | — | activators: `to`. No shorthand. Rule G6. |
-| `geometry.position.anchor.to` | leaf | `(thing \| Point)?` | `none` | things; a `Point` record whose `x` and `y` come from the px steps of scale ±size | `no-anim`. A thing (its settled border box), or a `Point` in the containing box's space for `absolute` and in viewport space for `fixed`. |
+| `geometry.position.anchor.to` | leaf | `(thing \| Point)?` | `none` | things; record (a `Point`) | `no-anim`. A thing (its settled border box), or a `Point` in the containing box's space for `absolute` and in viewport space for `fixed`. |
 | `geometry.position.anchor.placement` | leaf | `Placement` | `bottom-start` | enum Placement | Side of the anchor and aligned edge. Rule G7. |
-| `geometry.position.anchor.offset` | leaf | `length` | `0` | scale ±space; token length | `px only`. Main-axis gap away from the anchor; a negative value overlaps. |
-| `geometry.position.anchor.cross-offset` | leaf | `length` | `0` | scale ±space; token length | `px only`. Cross-axis shift after alignment. Rule G7. |
+| `geometry.position.anchor.offset` | leaf | `length` | `0` | token ±length | `px only`. Main-axis gap away from the anchor; a negative value overlaps. |
+| `geometry.position.anchor.cross-offset` | leaf | `length` | `0` | token ±length | `px only`. Cross-axis shift after alignment. Rule G7. |
 | `geometry.position.anchor.flip` | leaf | `boolean` | `false` | bool | Rule G8. |
 | `geometry.position.anchor.shift` | leaf | `boolean` | `false` | bool | Rule G8. |
 | `geometry.position.anchor.match-width` | leaf | `boolean` | `false` | bool | The width becomes the anchor's width, overriding `geometry.size.width`; min and max then apply. No effect with a `Point` anchor. |
@@ -193,15 +194,15 @@ Placement = top | top-start | top-end | top-left | top-right
 
 | path | class | type | default | options | notes |
 |---|---|---|---|---|---|
-| `geometry.size` | group | — | — | enum fill, fit; scale size; token length | shorthand `length \| fill \| fit` → `width`, `height`. The size of the border box. |
-| `geometry.size.width` | leaf | `length \| fill \| fit` | `fit` | enum fill, fit; scale size; token length | `frame`. px, `%` of the containing box width (L15), `fill` (L3) or `fit` (L4). Reads the resolved value; the laid-out width is `bounds(local).width`. |
-| `geometry.size.height` | leaf | `length \| fill \| fit` | `fit` | enum fill, fit; scale size; token length | `frame`. As `width`, vertically. |
-| `geometry.size.min` | group | — | — | scale size; token length | shorthand `length?` → `min.width`, `min.height`. Lower bounds. |
-| `geometry.size.min.width` | leaf | `length?` | `none` | scale size; token length | `none`: no lower bound; the automatic minimum applies while shrinking (L6). Rule G10. |
-| `geometry.size.min.height` | leaf | `length?` | `none` | scale size; token length | Rule G10. |
-| `geometry.size.max` | group | — | — | scale size; token length | shorthand `length?` → `max.width`, `max.height`. Upper bounds. |
-| `geometry.size.max.width` | leaf | `length?` | `none` | scale size; token length | `none`: no limit. Rule G10. |
-| `geometry.size.max.height` | leaf | `length?` | `none` | scale size; token length | `none`: no limit. Rule G10. |
+| `geometry.size` | group | — | — | enum fill, fit; token length | shorthand `length \| fill \| fit` → `width`, `height`. The size of the border box. |
+| `geometry.size.width` | leaf | `length \| fill \| fit` | `fit` | enum fill, fit; token length | `frame`. px, `%` of the containing box width (L15), `fill` (L3) or `fit` (L4). Reads the resolved value; the laid-out width is `bounds(local).width`. |
+| `geometry.size.height` | leaf | `length \| fill \| fit` | `fit` | enum fill, fit; token length | `frame`. As `width`, vertically. |
+| `geometry.size.min` | group | — | — | token length | shorthand `length?` → `min.width`, `min.height`. Lower bounds. |
+| `geometry.size.min.width` | leaf | `length?` | `none` | token length | `none`: no lower bound; the automatic minimum applies while shrinking (L6). Rule G10. |
+| `geometry.size.min.height` | leaf | `length?` | `none` | token length | Rule G10. |
+| `geometry.size.max` | group | — | — | token length | shorthand `length?` → `max.width`, `max.height`. Upper bounds. |
+| `geometry.size.max.width` | leaf | `length?` | `none` | token length | `none`: no limit. Rule G10. |
+| `geometry.size.max.height` | leaf | `length?` | `none` | token length | `none`: no limit. Rule G10. |
 | `geometry.size.intrinsic` | readout | `Size` | `{ width: 0, height: 0 }` | read | `layout`. The natural size with no constraint: single-line text, an image's natural size, a vector's viewBox, the children's unconstrained flow, plus padding. |
 | `geometry.size.fill` | value | `length \| fill \| fit` | — | — | A value, never a path (D2102). Take the available space (L3). |
 | `geometry.size.fit` | value | `length \| fill \| fit` | — | — | A value, never a path (D2102). Hug the content and children (L4). |
@@ -223,8 +224,8 @@ Placement = top | top-start | top-end | top-left | top-right
 |---|---|---|---|---|---|
 | `geometry.transform` | group | — | — | — | No shorthand. A visual transform of the thing and its subtree. Rule G12. |
 | `geometry.transform.translate` | group | — | — | — | No shorthand. A visual offset. |
-| `geometry.transform.translate.x` | leaf | `length` | `0` | steps -100%, -50%, 50%, 100%; scale ±space; token length | px, or `%` of the thing's own laid-out width. |
-| `geometry.transform.translate.y` | leaf | `length` | `0` | steps -100%, -50%, 50%, 100%; scale ±space; token length | px, or `%` of its own laid-out height. |
+| `geometry.transform.translate.x` | leaf | `length` | `0` | steps -100%, -50%, 50%, 100%; token ±length | px, or `%` of the thing's own laid-out width. |
+| `geometry.transform.translate.y` | leaf | `length` | `0` | steps -100%, -50%, 50%, 100%; token ±length | px, or `%` of its own laid-out height. |
 | `geometry.transform.rotate` | group | — | — | steps -180deg, -90deg, -45deg, 0deg, 45deg, 90deg, 180deg; token angle | shorthand `angle` → `rotate.z` (primary value). |
 | `geometry.transform.rotate.x` | leaf | `angle` | `0deg` | steps -90deg, -45deg, 0deg, 45deg, 90deg; token angle | Tilt around the horizontal axis. |
 | `geometry.transform.rotate.y` | leaf | `angle` | `0deg` | steps -90deg, -45deg, 0deg, 45deg, 90deg; token angle | Tilt around the vertical axis. |
@@ -235,9 +236,9 @@ Placement = top | top-start | top-end | top-left | top-right
 | `geometry.transform.skew` | group | — | — | — | No shorthand. |
 | `geometry.transform.skew.x` | leaf | `angle` | `0deg` | steps -15deg, -10deg, -5deg, 0deg, 5deg, 10deg, 15deg; token angle | Horizontal skew. |
 | `geometry.transform.skew.y` | leaf | `angle` | `0deg` | steps -15deg, -10deg, -5deg, 0deg, 5deg, 10deg, 15deg; token angle | Vertical skew. |
-| `geometry.transform.origin` | group | — | — | steps 0%, 50%, 100%; scale size; token length | shorthand `length` → `origin.x`, `origin.y`. The pivot. |
-| `geometry.transform.origin.x` | leaf | `length` | `50%` | steps 0%, 50%, 100%; scale size; token length | From the left edge; `%` of the own width. |
-| `geometry.transform.origin.y` | leaf | `length` | `50%` | steps 0%, 50%, 100%; scale size; token length | From the top edge; `%` of the own height. |
+| `geometry.transform.origin` | group | — | — | steps 0%, 50%, 100%; token length | shorthand `length` → `origin.x`, `origin.y`. The pivot. |
+| `geometry.transform.origin.x` | leaf | `length` | `50%` | steps 0%, 50%, 100%; token length | From the left edge; `%` of the own width. |
+| `geometry.transform.origin.y` | leaf | `length` | `50%` | steps 0%, 50%, 100%; token length | From the top edge; `%` of the own height. |
 | `geometry.transform.perspective` | leaf | `number?` | `none` | steps 400, 800, 1200, 2000; token number | Viewer distance in px for this thing's own 3D rotations; `none` is orthographic. |
 
 **G12. Transform'lar.** Transform görseldir: layout'u hiçbir zaman değiştirmez ve sibling'leri kaydırmaz. Thing'e ve subtree'sine `origin` etrafında şu sırayla uygulanır: translate, perspective, rotate x, rotate y, rotate z, skew, scale.
@@ -277,12 +278,12 @@ Main axis `horizontal`, `wrap` ve `grid` için yatay, `vertical` ve `overlay` i�
 | `layout.flow.horizontal` | alternative | — | — | — | One row, from the start edge to the end edge (L5). |
 | `layout.flow.vertical` | alternative | — | — | — | One column, top to bottom (L5). |
 | `layout.flow.wrap` | alternative | — | — | — | Rows that break into lines (L7). |
-| `layout.flow.wrap.line-gap` | leaf | `length?` | `none` | scale space; token length | `px only`. The gap between lines; `none` uses `layout.distribution.gap`. |
+| `layout.flow.wrap.line-gap` | leaf | `length?` | `none` | token length | `px only`. The gap between lines; `none` uses `layout.distribution.gap`. |
 | `layout.flow.wrap.line-alignment` | leaf | `start \| center \| end` | `start` | enum start, center, end | Where the block of lines sits on the cross axis when there is spare space. |
 | `layout.flow.grid` | alternative | — | — | — | Cells in columns and rows (L8). |
-| `layout.flow.grid.columns` | leaf | `number \| list<Track>` | `1` | steps 1, 2, 3, 4, 6, 12; token number; list of Track: scale size, `fit`, steps `1fr`, `2fr`, `3fr` | A number n means n tracks of `1fr`. `range` as a number: integer ≥ 1, floored, then at least 1. |
-| `layout.flow.grid.rows` | leaf | `number \| list<Track>` | `[]` | steps 1, 2, 3, 4; token number; list of Track: scale size, `fit`, steps `1fr`, `2fr`, `3fr` | The declared rows; a number n means n tracks of `1fr`. Rows beyond them are added as `fit` tracks. `range` as for `columns`. |
-| `layout.flow.grid.row-gap` | leaf | `length?` | `none` | scale space; token length | `px only`. The gap between rows; `none` uses `layout.distribution.gap`. |
+| `layout.flow.grid.columns` | leaf | `number \| list<Track>` | `1` | steps 1, 2, 3, 4, 6, 12; token number; list of Track: token length, `fit`, steps `1fr`, `2fr`, `3fr` | A number n means n tracks of `1fr`. `range` as a number: integer ≥ 1, floored, then at least 1. |
+| `layout.flow.grid.rows` | leaf | `number \| list<Track>` | `[]` | steps 1, 2, 3, 4; token number; list of Track: token length, `fit`, steps `1fr`, `2fr`, `3fr` | The declared rows; a number n means n tracks of `1fr`. Rows beyond them are added as `fit` tracks. `range` as for `columns`. |
+| `layout.flow.grid.row-gap` | leaf | `length?` | `none` | token length | `px only`. The gap between rows; `none` uses `layout.distribution.gap`. |
 | `layout.flow.overlay` | alternative | — | — | — | Every child at the same place (L9). |
 | `layout.flow.free` | alternative | — | — | — | No arrangement; each child is placed by its own `x`, `y` (L10). |
 
@@ -297,14 +298,14 @@ Main axis `horizontal`, `wrap` ve `grid` için yatay, `vertical` ve `overlay` i�
 | path | class | type | default | options | notes |
 |---|---|---|---|---|---|
 | `layout.distribution` | group | — | — | — | No shorthand. Spacing and alignment of the in-flow children. |
-| `layout.distribution.gap` | leaf | `length` | `0` | scale ±space; token length | `px only`. Space between adjacent in-flow children on the main axis; the column gap in a grid. A negative gap overlaps. |
-| `layout.distribution.padding` | group | — | — | scale space; token length | `px only`. shorthand `length` → `top`, `end`, `bottom`, `start`. The inset of the content box from the bounds. Borders never add to it. |
-| `layout.distribution.padding.horizontal` | alias | — | — | scale space; token length | `px only`. shorthand `length` → `start`, `end`. |
-| `layout.distribution.padding.vertical` | alias | — | — | scale space; token length | `px only`. shorthand `length` → `top`, `bottom`. |
-| `layout.distribution.padding.top` | leaf | `length` | `0` | scale space; token length | `px only`, `range ≥ 0`. |
-| `layout.distribution.padding.end` | leaf | `length` | `0` | scale space; token length | `px only`, `range ≥ 0`. The right side in `ltr`. |
-| `layout.distribution.padding.bottom` | leaf | `length` | `0` | scale space; token length | `px only`, `range ≥ 0`. |
-| `layout.distribution.padding.start` | leaf | `length` | `0` | scale space; token length | `px only`, `range ≥ 0`. The left side in `ltr`. |
+| `layout.distribution.gap` | leaf | `length` | `0` | token ±length | `px only`. Space between adjacent in-flow children on the main axis; the column gap in a grid. A negative gap overlaps. |
+| `layout.distribution.padding` | group | — | — | token length | `px only`. shorthand `length` → `top`, `end`, `bottom`, `start`. The inset of the content box from the bounds. Borders never add to it. |
+| `layout.distribution.padding.horizontal` | alias | — | — | token length | `px only`. shorthand `length` → `start`, `end`. |
+| `layout.distribution.padding.vertical` | alias | — | — | token length | `px only`. shorthand `length` → `top`, `bottom`. |
+| `layout.distribution.padding.top` | leaf | `length` | `0` | token length | `px only`, `range ≥ 0`. |
+| `layout.distribution.padding.end` | leaf | `length` | `0` | token length | `px only`, `range ≥ 0`. The right side in `ltr`. |
+| `layout.distribution.padding.bottom` | leaf | `length` | `0` | token length | `px only`, `range ≥ 0`. |
+| `layout.distribution.padding.start` | leaf | `length` | `0` | token length | `px only`, `range ≥ 0`. The left side in `ltr`. |
 | `layout.distribution.alignment` | leaf | `start \| center \| end \| stretch \| baseline` | `stretch` | enum start, center, end, stretch, baseline | Cross-axis placement of the in-flow children (L5 step 6). |
 | `layout.distribution.justification` | leaf | `start \| center \| end` | `start` | enum start, center, end | Main-axis placement of the packed children (L5 step 5). |
 | `layout.distribution.distribution` | leaf | `packed \| space-between \| space-around \| space-evenly` | `packed` | enum packed, space-between, space-around, space-evenly | How free main-axis space is shared (L5 step 5). |
@@ -318,7 +319,7 @@ Kenarlar mantıksaldır: `top`, `end`, `bottom`, `start`, bu saat yönü sıras�
 | `layout.child` | group | — | — | — | No shorthand. How this thing behaves in its parent's flow; set on the child. |
 | `layout.child.grow` | leaf | `number` | `0` | steps 0, 1, 2, 3; token number | `range ≥ 0`. Share of positive free space (L5 step 3). |
 | `layout.child.shrink` | leaf | `number` | `1` | steps 0, 1, 2; token number | `range ≥ 0`. Share of negative free space (L5 step 3). |
-| `layout.child.basis` | leaf | `length?` | `none` | scale size; token length | Main-axis size before growing and shrinking; `%` of the parent's content box main size. `none` uses the main size. |
+| `layout.child.basis` | leaf | `length?` | `none` | token length | Main-axis size before growing and shrinking; `%` of the parent's content box main size. `none` uses the main size. |
 | `layout.child.span` | group | — | — | — | No shorthand. Grid cells taken; an effect only in a grid. |
 | `layout.child.span.columns` | leaf | `number` | `1` | steps 1, 2, 3, 4, 6, 12; token number | `range` integer ≥ 1, floored, then at least 1; clamped to the column count. |
 | `layout.child.span.rows` | leaf | `number` | `1` | steps 1, 2, 3, 4; token number | `range` integer ≥ 1, floored, then at least 1. |

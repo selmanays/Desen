@@ -450,7 +450,7 @@ Registry'nin "Aşama" sütunu her D kodunu hangi aşamanın verdiğini gösterir
 | D4004 | E | check | A contract type that is not allowed: not JSON-mappable, containing `bind`, `thing`, handles, sources, `expr` or assets, a misplaced `stream` or `none`, or a forbidden contract union. |
 | D4005 | E | check | An invalid member option: `false`, an unknown option, or an option on a member that does not take it, including a declared error kind that is a built-in kind. |
 | D4006 | E | check | A contract type that references a dependency type. |
-| D4008 | E | check | A contract member whose whole result type is `any`. |
+| D4008 | W | check | A contract member whose whole result type is `any`; the design reads its fields dynamically. |
 | D4009 | E | check | A `data.binding` entry that names no `data` member, or an `invoke` that names no `action` member. |
 | D4010 | E | check | Named arguments of a contract call that do not match the member: an unknown name, or a missing parameter whose type is not optional. |
 | D4101 | E | check | An invalid sample option: an unknown option, one that does not fit the member, `value` together with `pages`, or an `error.kind` that is neither declared nor built-in. |
@@ -507,8 +507,6 @@ Registry'nin "Aşama" sütunu her D kodunu hangi aşamanın verdiğini gösterir
 | D6305 | E | parse | An unsupported font format. |
 | D6306 | E | parse | An invalid font file name or family. |
 | D6307 | W | check | An unused asset. |
-
-> Açık soru: Geliştiricinin önce yarattığı bir contract üyesine type'ı kimin verdiği karara bağlanmadı; D4008 buna bağlıdır ([04](04-state-data-contract.md) §11.4).
 
 ### 6.3 Runtime kodları
 
