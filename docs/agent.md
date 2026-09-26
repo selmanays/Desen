@@ -19,7 +19,7 @@ Her soru atomiktir, yani tek ve net bir şey sorar. Aynı adımın soruları par
 
 ## Mimariye getirdikleri
 
-1. **Editor işlemleri typed komutlardır.** Page'le ilgili komutlar dahil, editor'deki her işlem tipleri belli bir komuttur: `select(thing)`, `add(placement)`, `set(path, value)`, `remove(path)`. İnsan tasarımcının arayüzü ve agent aynı komutları kullanır. Undo ve history de bu komutlar üzerinden çalışır.
+1. **Editor işlemleri typed komutlardır.** Editor'deki her işlem tipleri belli bir komuttur: `select(thing)`, `add(placement)`, `set(path, value)`, `remove(path)`, `duplicate(thing)`, ayrıca page komutları. Package seviyesindeki tanımlar da komutla yapılır: type, contract üyesi, token ve asset. İnsan tasarımcının arayüzü ve agent aynı komutları kullanır. Undo ve history de bu komutlar üzerinden çalışır.
 2. **Her komutun parametresi sonlu bir seçenek kümesinden gelir.** Engine bu kümeyi o anki belgeden ve `data.schema`'dan üretir:
    - **Yerleştirme:** mevcut thing'ler ve boş alanlar.
    - **Property:** ontology ağacı, kademe kademe.
@@ -30,15 +30,17 @@ Her soru atomiktir, yani tek ve net bir şey sorar. Aynı adımın soruları par
      - action'lar için mevcut state'ler ve thing'ler;
      - text için "text model ile üret" seçeneği ya da package'taki mevcut metinler.
 3. **İfadeler de seçimle kurulur.** Bir değer sabit değilse agent onu da kademe kademe seçer:
-   - önce ifadenin türü: sabit, design variable, state ya da parameter, capability'nin runtime değeri, koşul (`? :`), `match`, action;
-   - sonra parçaları: koşulun kendisi, iki dalın değerleri, `match`'in konusu ve kolları.
+   - önce ifadenin türü: sabit, token, state ya da parameter, capability'nin runtime değeri, bir thing'e referans, operatör (`==`, `and`, `not`, `+`…), function çağrısı, koşul (`? :`), `match` (konulu ya da konusuz), metin şablonu (`"{$count} items"`), list ya da record kurma, action;
+   - sonra parçaları: operatörün iki tarafı, function'ın argument'ları, koşulun kendisi ve iki dalı, `match`'in konusu ve kolları, list ve record'un elemanları.
 
    Her parçanın seçenekleri yine engine'den gelir. Böylece agent `self.interaction.pointer.hovered ? #F5F5F5 : #FFFFFF` gibi bir değeri tek harf yazmadan kurar.
-4. **`data.schema` seçenekleri de tanımlar.** Her property'nin kaydı, değerlerinin nasıl listeleneceğini de söyler. Ontology'ye eklenen her yeni capability, agent'a da kendiliğinden yeni bir seçenek olarak açılır.
-5. **Geçerlilik kurgu gereğidir.** Seçeneklerin hepsi geçerli değerlerden oluşur ve her komuttan sonra checker çalışır. Agent geçersiz bir package üretemez, olmayan bir property uyduramaz.
-6. **Agent'a verilen bağlam:** kullanıcının isteği, o anki belge ve adımın bağlamı. Belge, `data.schema` ile birlikte agent'ın anlayacağı yapıda verilir.
-7. **Model bağımsızlığı.** Agent'ın arayüzü "typed soru, typed cevap" biçimindedir ve Jev'e özel değildir. Jev ilk sağlayıcıdır, text model ayrı bir sağlayıcıdır. Sağlayıcılar değişse de editor ve engine değişmez.
-8. **Aynı seçenek modeli tasarımcı arayüzünü de besler.** MVP'deki text input'ların yerini ileride tam da bu seçenekleri gösteren seçiciler alacak. Tasarımcı dostu arayüz ile agent aynı modeli kullanır.
+4. **Uzunluğu değişken şeyler döngüyle kurulur.** List elemanları, record alanları, state tanımları ya da `match` kolları gibi sayısı belli olmayan şeylerde agent her adımda "bir tane daha ekle" ya da "bitir" arasında seçim yapar.
+5. **Adlar engine'den gelir.** Yeni bir thing, state ya da parameter'a engine kendiliğinden bir ad verir (`thing-3` gibi). Agent anlamlı bir ad isterse text model'i çağırmaya karar verebilir. Text model'in asıl işi görünen metinlerdir.
+6. **`data.schema` seçenekleri de tanımlar.** Her property'nin kaydı, değerlerinin nasıl listeleneceğini de söyler. Ontology'ye eklenen her yeni capability, agent'a da kendiliğinden yeni bir seçenek olarak açılır.
+7. **Geçerlilik kurgu gereğidir.** Seçeneklerin hepsi geçerli değerlerden oluşur ve her komuttan sonra checker çalışır. Agent geçersiz bir package üretemez, olmayan bir property uyduramaz.
+8. **Agent'a verilen bağlam:** kullanıcının isteği, o anki belge ve adımın bağlamı. Belge, `data.schema` ile birlikte agent'ın anlayacağı yapıda verilir.
+9. **Model bağımsızlığı.** Agent'ın arayüzü "typed soru, typed cevap" biçimindedir ve Jev'e özel değildir. Jev ilk sağlayıcıdır, text model ayrı bir sağlayıcıdır. Sağlayıcılar değişse de editor ve engine değişmez.
+10. **Aynı seçenek modeli tasarımcı arayüzünü de besler.** MVP'deki text input'ların yerini ileride tam da bu seçenekleri gösteren seçiciler alacak. Tasarımcı dostu arayüz ile agent aynı modeli kullanır.
 
 ## Açık noktalar
 
