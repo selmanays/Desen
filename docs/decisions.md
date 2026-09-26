@@ -1,0 +1,36 @@
+# Desen Decisions
+
+Son güncelleme: 2026-09-26
+
+## Amaç
+
+Desen geleneksel frontend'i ortadan kaldırır. Tasarımcı Desen Editor'de tasarlar ve tasarladığı şey, hiç backend yokken bile çalışan bir arayüzdür. Geliştirici arayüzü kodlamaz, sadece binding yapar. Tasarım koda, kod da tasarıma dönüştürülmez; tasarımın sahibi her zaman tasarımcıdır.
+
+## Nasıl çalışır
+
+1. Tasarımcı editor'de tasarlar ve yayınlar. Çıktı bir **design package**'tır: arayüzü mantıksal olarak tanımlar ve hiçbir programlama diline bağlı değildir.
+2. Geliştirici npm'deki `desen` package'ıyla tasarımı reposuna çeker. Reponun hangi dilde olduğu fark etmez.
+3. Desen repoya bir **binding file** (`bindings.json`) koyar. Geliştirici bağlantıları sadece bu dosyayı düzenleyerek yapar; design package'a dokunmaz.
+4. Arayüzü her ortamda Desen'in engine'i çalıştırır.
+5. Repoya bağlandıktan sonra da tasarımın sahibi tasarımcıdır. Tasarımcı yeni bir sürüm yayınladığında:
+   - tasarımın istediği her data ve action binding file'da karşılanıyorsa ve uygulamadaki engine yeterliyse güncelleme otomatik olarak production'a gider;
+   - değilse GitHub'da PR açılır ve güncelleme geliştiriciyi bekler.
+
+Adım adım akışlar: [flows.md](flows.md).
+
+## Kararlar
+
+1. **Tek yapı taşı thing.** Görünümü, davranışı ve state'i taşıdığı property'lerle belirlenir. Children'ı olan thing'e things denir; bu ayrı bir tür değil, sadece bir ad. Bir senaryo kurulamıyorsa yeni tür ya da bir component'e özel capability eklenmez; ontology evrensel bir capability ile genişletilir. Ölçüt: bu ontology ile yapılan Desen Editor, tasarımcının yaratıcılığıyla kendisinden daha gelişmiş bir editor üretebilmeli.
+2. **Aynı kelime, farklı niyet.** [Ontology](thing-ontology.md)'de birden fazla alanda geçen kelimeler tekrar değil. Bir kavramın gerçek adı ontology'deki tam path'idir: `navigation.transition` ile `motion.transition` ayrı kavramlardır.
+3. **Tasarımcı geliştirici işi yapmaz.** Deneyimi tasarlar. Geliştirici binding'leri işin başında ya da ortasında sağlar, tasarımcı bunları editor'de tasarımına bağlar.
+4. **Editor çok basit kalır.** Tasarımcı ile geliştirici arasındaki sınırı temiz tutmak zor olsa da editor'ün basitliğinden ödün verilmez.
+5. **Her ortamda çalışır.** Yayınlanan tasarım web, desktop ve mobile native'de çalışır; tek bir platforma odaklanmıyoruz.
+6. **Kendi core'umuz, sıfır dependency.** Makepad dahil hiçbir framework'e ya da dış library'ye bağımlı değiliz. Dokunduğumuz tek dış şey, çizim ve input için kaçınılmaz olan platform API'leri (browser, işletim sistemi, GPU).
+7. **Core headless çalışır.** Tasarımı çalıştırır ve hesaplar ama çizmez. Renderer'lar core'a takılan ayrı parçalardır; core hiçbirini bilmez.
+8. **Rust, Desen'in backend'i içindir.** Arayüzü çalıştıran engine Rust ile yazılır. Editor'ün çıktısı ise Rust değil, dilden bağımsız bir design package'tır.
+9. **Editor Desen'le yapılır.** İlk engine'den sonra editor thing'lerle Desen'in içinde inşa edilir; kendi package'ını açar, düzenler, yayınlar. Çalışan kopyasını değiştirmez; bozuk bir sürümden öncekine dönülür.
+10. **Design package Desen diliyle yazılır.** `store.desen/` klasöründe `.dsn` dosyaları bulunur: `package.dsn`, `contract.dsn`, `types.dsn`, `variables/`, `screens/`, `templates/`, `samples/`, ayrıca `assets/`. Kurallar [language.md](language.md)'dedir.
+11. **Binding, data ve action'lardan oluşur; ilk bağlantı türü HTTP.** Contract "ne lazım" der, `bindings.json` "nereden gelir". Sol tarafı Desen yazar, sağ tarafı geliştirici doldurur. Tasarımcı status'leri tasarlar; engine status'ü HTTP cevabından çıkarır.
+12. **Uygulama kendine uyan en son tasarımı alır.** Her açılışta kendi binding'leri ve engine'iyle çalışan en son sürümü Desen'den ister; repodaki kopya ilk açılış ve offline durum içindir.
+13. **İlk renderer CPU'da çizer.** Core her thing'i beş draw part'a indirir: rect, text, image, path, layer. Saf Rust bir CPU renderer bunları çizer; her platformda ince bir shell onu ekrana bağlar. İlk shell web'dir; web'de çalıştığı onaylanınca macOS gelir ve testler tüm ortamlarda paralel çalışır. GPU renderer gerektiğinde aynı part'larla eklenir.
+14. **Desen dilinde her şey bir property'dir.** Tek node keyword'ü `thing`'dir. Bir thing'in görünümü, davranışı, state'i ve template ya da instance oluşu birer property satırıdır; ayrı bloklar yoktur. Property adları ontology path'leridir. Dili sadece core okur.

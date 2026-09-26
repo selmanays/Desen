@@ -1,0 +1,190 @@
+# Desen Flows
+
+Son güncelleme: 2026-09-26
+
+Desen'in uçtan uca nasıl çalıştığı. Örnek olarak "Store" adlı bir uygulama kullanılıyor. Kararlar: [decisions.md](decisions.md).
+
+## Kimler var
+
+- **Tasarımcı:** Desen Editor'de tasarlar ve yayınlar.
+- **Desen:** Package'ları saklar, uyumluluğu kontrol eder, PR açar, app'lere tasarım verir.
+- **Geliştirici:** Reposunda sadece `bindings.json`'u düzenler.
+- **App:** Son kullanıcının cihazında çalışır. İçinde Desen engine'i (core ve renderer) ile platform shell'i vardır.
+
+## Temel kural
+
+Bir tasarım sürümü bir app'te ancak iki koşulla çalışır:
+
+1. Tasarımın istediği her data ve action, app'in `bindings.json`'unda karşılanmalı.
+2. App'teki engine, tasarımın istediği engine sürümünü karşılamalı.
+
+Desen yayın anında bu kurala bakarak PR gerekip gerekmediğine karar verir. App de her açılışta bu kurala uyan en son sürümü alır.
+
+## Genel bakış
+
+```
+Tasarımcı ──yayınlar──▶ Desen ──kendine uyan en son tasarım──▶ App
+                          │
+                          └──▶ GitHub PR ──▶ Geliştirici
+                               (sadece temel kural sağlanmıyorsa)
+```
+
+## 1. Tasarım ve ilk yayın
+
+```
+Tasarımcı    editor'de thing'lerle Store'u tasarlar
+    │
+Tasarımcı    dışarıdan gelecek şeyleri örnek içerikle kullanır:
+    │          ürün listesi → products (data)
+    │          "Log in" button'ı → login (action)
+    │
+Editor       bunları contract'a ekler
+    │
+Tasarımcı    status'leri tasarlar ve preview'da dener:
+    │          products: loading, empty, error, ready
+    │          login: pending, success, error
+    │
+Tasarımcı    yayınlar
+    │
+Desen        sürüm 1'i paketleyip saklar; henüz bir repoya bağlı değil
+```
+
+## 2. Repoya bağlama
+
+```
+Geliştirici  desen package'ıyla Store'u reposuna çeker
+    │
+Desen        repoya iki şey koyar:
+    │          desen/store.desen/    design package'ın kopyası, dokunulmaz
+    │          desen/bindings.json   sol tarafı dolu, sağ tarafı boş
+    │
+Geliştirici  repoyu GitHub'da Desen'e bağlar (PR açılabilsin diye)
+    │
+Geliştirici  bindings.json'un sağ tarafını doldurur:
+    │          API adresi, her data ve action'ın endpoint'i, field eşlemeleri, auth
+    │
+Geliştirici  bağlantıları desen package'ıyla kontrol eder
+    │          eksik ya da hatalı binding varsa görür
+    │
+Geliştirici  app'i kendi süreciyle yayına alır
+```
+
+App'in içinde Desen engine'i, platform shell'i, design package'ın kopyası ve `bindings.json` bulunur.
+
+## 3. App çalışırken
+
+Açılış:
+
+```
+App          açılır; kendi engine sürümünü ve bindings.json'unu bilir
+    │
+App          Desen'den kendine uyan en son sürümü ister
+    │
+Desen        o sürümü verir
+    │          internet yoksa son indirilen sürüm, o da yoksa repodaki kopya
+    │
+Core         tasarımı hesaplar ve draw part'lara indirir
+    │
+Renderer     part'ları piksele çevirir
+    │
+Shell        pikselleri ekrana koyar
+```
+
+Etkileşim:
+
+```
+Kullanıcı    "Log in"e dokunur
+    │
+Shell        dokunmayı core'a iletir
+    │
+Core         logic'i çalıştırır, request üretir: login(email, password)
+    │          button pending status'üne geçer
+    │
+Shell        request'i bindings.json'daki endpoint'e gönderir:
+    │          POST https://api.store.com/login
+    │
+Shell        cevabı core'a iletir
+    │
+Core         status'ü günceller (success ya da error), ekran yeniden çizilir
+```
+
+Stream döndüren action'larda status pending → streaming → success, error ya da cancelled olur; bkz. [chat sample](samples/chat.md).
+
+## 4. Güncelleme
+
+```
+Tasarımcı    değişiklik yapar ve yayınlar (sürüm 2)
+    │
+Desen        temel kurala bakar
+    │
+    ├─ kural sağlanıyor
+    │    Desen        sürüm 2'yi yayına alır
+    │    App          bir sonraki açılışta sürüm 2'yi çalıştırır
+    │    Geliştirici  hiçbir şey yapmaz
+    │
+    └─ kural sağlanmıyor
+         Desen        sürüm 2'yi bekletir, app'ler sürüm 1'de kalır
+         Desen        GitHub'da PR açar:
+                        design package'ın yeni kopyası
+                        bindings.json'a yeni satırlar, sağ tarafı boş
+                        gerekiyorsa desen package'ının yeni sürümü
+         Tasarımcı    editor'de "geliştirici bekleniyor" görür
+         Geliştirici  sağ tarafı doldurur, PR'ı birleştirir, yayına alır
+         App          yeni bindings.json'la yayına alınanlar sürüm 2'yi çalıştırır
+                      eskiler sürüm 1'de kalır ve bozulmaz
+```
+
+Örnekler:
+
+| Değişiklik | Sonuç |
+|---|---|
+| Button'ın rengi değişti | Otomatik yayın |
+| Bir screen yeniden düzenlendi | Otomatik yayın |
+| `products` artık kullanılmıyor | Otomatik yayın (fazladan binding zarar vermez) |
+| Favorites listesi eklendi, `favorites` bindings.json'da yok | PR |
+| Engine'in yeni bir capability'si kullanıldı | PR (`desen` package'ı güncellenmeli) |
+
+## 5. Rollback
+
+```
+Tasarımcı    yayındaki sürümde bir hata fark eder
+    │
+Tasarımcı    editor'de önceki sürümü seçip yeniden yayınlar
+    │
+Desen        temel kurala bakar; önceki sürüm uyumluysa doğrudan yayına alır
+    │
+App          bir sonraki açılışta önceki sürümü çalıştırır
+```
+
+## 6. Geliştirici önce başlarsa
+
+```
+Geliştirici  bindings.json'a kendi data'sını ekler, iki tarafı da doldurur:
+    │          "orders": { "get": "/orders" }
+    │
+Desen        repodaki bindings.json'u okur
+    │
+Tasarımcı    editor'de orders'ı hazır binding olarak görür ve kullanır
+    │
+Tasarımcı    yayınlar
+    │
+Desen        orders zaten karşılanıyor; PR gerekmez, sürüm yayına girer
+```
+
+## 7. Editor'ün kendini güncellemesi
+
+Editor de sıradan bir Desen app'idir: kendi design package'ı ve `bindings.json`'u vardır, binding'leri Desen'in Rust backend'ine bağlanır. Burada tasarımcı da geliştirici de biziz; editor'ün PR'ları Desen'in kendi reposunda açılır.
+
+```
+Biz          editor'de editor'ün kendi package'ını açarız
+    │
+Biz          değiştirir, preview'da deneriz; çalışan editor etkilenmez
+    │
+Biz          yayınlarız
+    │
+Desen        temel kurala bakar: sağlanıyorsa yayında, değilse PR
+    │
+Editor       bir sonraki açılışta yeni sürümle açılır
+    │
+Editor       yeni sürüm açılamazsa öncekiyle açılır, hata oradan geri alınır
+```
