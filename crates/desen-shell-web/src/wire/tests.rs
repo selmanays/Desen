@@ -178,6 +178,48 @@ fn codes_match_declaration_order() {
     ]);
     check_codes(&[EditCommand::Cut, EditCommand::Copy, EditCommand::Paste, EditCommand::SelectAll]);
     check_codes(&[Severity::Error, Severity::Warning, Severity::Info]);
+    check_codes(&[HttpMethod::Get, HttpMethod::Post, HttpMethod::Put, HttpMethod::Patch, HttpMethod::Delete]);
+    check_codes(&[HttpStream::Sse, HttpStream::Ndjson, HttpStream::WebSocket]);
+}
+
+/// The http request's tag is the one after every earlier request's, so the
+/// tags of the requests before it stay what they were.
+#[test]
+fn the_http_request_takes_the_next_request_tag() {
+    let tick = |request: ShellRequest| {
+        let report = TickReport { requests: vec![request], ..TickReport::default() };
+        encode_output(&Output::Tick(report))
+    };
+    // Version, tick tag, no frame, one request, then the request's tag.
+    let tag = |bytes: &[u8]| bytes[4];
+    assert_eq!(tag(&tick(ShellRequest::ImageFetch { id: 1, url: String::new() })), 14);
+    for request in super::samples::http_requests() {
+        assert_eq!(tag(&tick(request)), 15);
+    }
+}
+
+#[test]
+fn unknown_http_body_and_part_tags_are_rejected() {
+    let report = |request| Output::Tick(TickReport { requests: vec![request], ..TickReport::default() });
+    let requests = super::samples::http_requests();
+    // The minimal GET: the body's option byte follows its one header.
+    let plain = encode_output(&report(requests[0].clone()));
+    let url = "http://127.0.0.1:8787/api/tasks";
+    let body_at = 5 + 1 + 1 + 1 + url.len() + 1 + 1 + "Accept".len() + 1 + "application/json".len();
+    assert_eq!(plain[body_at], 0, "no body");
+    let mut bad = plain[..body_at].to_vec();
+    bad.extend([1, 2, 0]);
+    bad.extend(&plain[body_at + 1..]);
+    assert_eq!(decode_output(&bad), Err(WireError::Tag { what: "http body", tag: 2 }));
+
+    // The multipart PUT: the first part's content tag follows its type.
+    let multipart = encode_output(&report(requests[2].clone()));
+    let at = multipart.windows(b"application/json".len()).position(|w| w == b"application/json").unwrap()
+        + b"application/json".len();
+    assert_eq!(multipart[at], 0, "a bytes part");
+    let mut bad = multipart.clone();
+    bad[at] = 2;
+    assert_eq!(decode_output(&bad), Err(WireError::Tag { what: "body part", tag: 2 }));
 }
 
 fn hex(bytes: &[u8]) -> String {

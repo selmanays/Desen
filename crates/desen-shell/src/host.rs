@@ -9,8 +9,8 @@
 #![forbid(unsafe_code)]
 
 use desen_frame::{
-    CursorImage, EditCommand, EditMenuKind, Frame, InputResult, LoadResult, Message, Point, Rect, Request,
-    RuntimeDiagnostic, Schedule, Size, TextInputSession,
+    CursorImage, EditCommand, EditMenuKind, Frame, HttpRequest, InputResult, LoadResult, Message, Point,
+    Rect, Request, RuntimeDiagnostic, Schedule, Size, TextInputSession,
 };
 
 use crate::pixels::{PixelRect, buffer_len, pixel_rect};
@@ -63,7 +63,7 @@ pub struct CursorBitmap {
 }
 
 /// A request as a platform receives it: `desen_frame::Request` with the
-/// cursor image rasterized.
+/// cursor image rasterized. The variants keep `Request`'s order.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ShellRequest {
     StorageWrite { key: [u8; 32], value: Vec<u8> },
@@ -81,6 +81,7 @@ pub enum ShellRequest {
     FileSave { id: u64, name: String, content: Option<Vec<u8>>, url: Option<String> },
     HttpCancel { id: u64 },
     ImageFetch { id: u64, url: String },
+    Http(HttpRequest),
 }
 
 impl ShellRequest {
@@ -110,6 +111,7 @@ impl ShellRequest {
             Request::FileSave { id, name, content, url } => ShellRequest::FileSave { id, name, content, url },
             Request::HttpCancel { id } => ShellRequest::HttpCancel { id },
             Request::ImageFetch { id, url } => ShellRequest::ImageFetch { id, url },
+            Request::Http(http) => ShellRequest::Http(http),
         }
     }
 }
@@ -468,6 +470,39 @@ mod tests {
                     }),
                 },
                 ShellRequest::Cursor { kind: Cursor::Rotate, image: None },
+                ShellRequest::ClipboardWrite { text: "x".into() },
+            ]
+        );
+    }
+
+    #[test]
+    fn http_requests_pass_through_in_order() {
+        let http = HttpRequest {
+            id: 7,
+            method: HttpMethod::Post,
+            url: "http://127.0.0.1:8787/api/tasks".into(),
+            headers: vec![Header { name: "Content-Type".into(), value: "application/json".into() }],
+            body: Some(HttpBody::Bytes(b"{\"title\":\"a\"}".to_vec())),
+            credentials: vec![CredentialHeader {
+                slot: "token".into(),
+                header: "Authorization".into(),
+                format: "Bearer {value}".into(),
+            }],
+            cookies: false,
+            stream: None,
+            timeout: 30_000,
+        };
+        let requests = vec![
+            Request::HttpCancel { id: 6 },
+            Request::Http(http.clone()),
+            Request::ClipboardWrite { text: "x".into() },
+        ];
+        let mut h = harness(vec![tick_with(None, requests)]);
+        assert_eq!(
+            tick(&mut h.host, 1.0).requests,
+            [
+                ShellRequest::HttpCancel { id: 6 },
+                ShellRequest::Http(http),
                 ShellRequest::ClipboardWrite { text: "x".into() },
             ]
         );

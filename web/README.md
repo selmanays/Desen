@@ -4,10 +4,13 @@ Plain ES modules, no build step and no external scripts:
 
 - `index.html`: the full-window canvas, the diagnostics panel and the start call.
 - `desen.js`: browser events → shell messages, the tick loop, requests, text input.
+- `http.js`: the `http` request (spec 09 §5.4) over fetch or a WebSocket, answered with
+  `response` parts.
 - `keys.js`: key names (spec 06 §6.2) and US-QWERTY physical names.
 - `wire.js`: the wire format, mirroring `crates/desen-shell-web/src/wire`.
 - `tests/`: `node web/tests/wire.test.mjs`, `node web/tests/keys.test.mjs`,
-  `node web/tests/fallback.test.mjs` and `node web/tests/storage.test.mjs`.
+  `node web/tests/fallback.test.mjs`, `node web/tests/storage.test.mjs` and
+  `node web/tests/http.test.mjs`.
 
 ## Running
 
@@ -18,14 +21,31 @@ cp path/to/app.dsnpkg web/            # a DSNPKG1 archive (spec 09 §7.1)
 cargo run -p desen-cli -- serve web   # http://127.0.0.1:8000/
 ```
 
-`index.html` takes `?wasm=<url>` (default `desen_shell_web.wasm`) and `?package=<url>`
-(default `app.dsnpkg`). The module imports nothing and is instantiated with
-`WebAssembly.instantiateStreaming`.
+`index.html` takes `?wasm=<url>` (default `desen_shell_web.wasm`), `?package=<url>`
+(default `app.dsnpkg`) and `?bindings=<url>`, the app's `bindings.json` (none by default).
+The module imports nothing and is instantiated with `WebAssembly.instantiateStreaming`.
+
+Without `?bindings=` the archive goes in through `desen_load`, which sends `load` with no
+bindings. With it, the shell reads the file and sends the wire's `load` message, archive
+and bindings, through `desen_send`; the last-good archive below loads with the same
+bindings. Bindings the page names but the shell cannot read stop the start, with a note
+in the panel.
 
 When the archive cannot be fetched or does not load, the page runs the archive that last
 loaded on this origin (spec 09 §7.3). Development pages add `?fallback=0`: a failed load
 then shows its diagnostics and nothing runs, so an older archive can never pass for the
 new one.
+
+An `http` request goes out with `fetch`: without the browser's credentials unless the
+request has `cookies`, past the HTTP cache, with no retry. Only an `https` URL, or `http`
+to `localhost`, `127.0.0.1` or `[::1]`, is sent (spec 09 §5.4 item 7); any other address
+is answered with a `network` error. Its `timeout` runs until the
+response head; `http-cancel` aborts it and nothing more answers for it. A credential slot
+adds its header only when the shell's store has a value for it. A multipart body is built
+with its own boundary, which sets the Content-Type; a file part streams the file the user
+gave. A `websocket` stream opens a WebSocket (`https` → `wss`, `http` → `ws`): the
+handshake is a head with status 101, the body is the one message sent, each message
+received is a chunk, and a close with code 1000 is the end.
 
 Stored values (spec 09 §5.5) live in the origin's `localStorage`, each under `desen:` and
 its 32-byte address in lowercase hex, its bytes in standard base64; launch sends every
@@ -133,4 +153,11 @@ option<string> autocomplete, flags byte: secure 1, readonly 2, editable 4, reset
 9 window (varint id, option<string> title, option<bool> fullscreen), 10 request-cancel
 (varint), 11 file-open (varint id, bool multiple, list<string>), 12 file-save (varint id,
 string name, option<bytes>, option<string> url), 13 http-cancel (varint),
-14 image-fetch (varint id, string url).
+14 image-fetch (varint id, string url), 15 http (below).
+
+An http request (spec 09 §5.4): varint id, HttpMethod (get, post, put, patch, delete),
+string url, list<(string name, string value)> headers, option<body>, list<(string slot,
+string header, string format)> credentials, bool cookies, option<HttpStream> stream (sse,
+ndjson, websocket), varint timeout (ms until the head). A body is 0 + bytes, or 1 +
+list<Part> for multipart; a Part is string name, option<string> filename, string type,
+then 0 + bytes or 1 + File.

@@ -18,4 +18,5 @@ node web/tests/wire.test.mjs
 node web/tests/keys.test.mjs
 node web/tests/fallback.test.mjs
 node web/tests/storage.test.mjs
+node web/tests/http.test.mjs
 echo "check: ok"

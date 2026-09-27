@@ -228,7 +228,7 @@ fn read_buttons(r: &mut Reader<'_>) -> WireResult<Vec<PointerButton>> {
     Ok(buttons)
 }
 
-fn write_file(w: &mut Writer, file: &File) {
+pub(crate) fn write_file(w: &mut Writer, file: &File) {
     w.varint(file.reference);
     w.str(&file.name);
     w.str(&file.mime_type);
@@ -236,7 +236,7 @@ fn write_file(w: &mut Writer, file: &File) {
     w.option(file.bytes.as_deref(), |w, b| w.bytes(b));
 }
 
-fn read_file(r: &mut Reader<'_>) -> WireResult<File> {
+pub(crate) fn read_file(r: &mut Reader<'_>) -> WireResult<File> {
     Ok(File {
         reference: r.varint()?,
         name: r.string()?,
@@ -244,6 +244,15 @@ fn read_file(r: &mut Reader<'_>) -> WireResult<File> {
         size: r.varint()?,
         bytes: r.option(Reader::bytes)?,
     })
+}
+
+pub(crate) fn write_header(w: &mut Writer, header: &Header) {
+    w.str(&header.name);
+    w.str(&header.value);
+}
+
+pub(crate) fn read_header(r: &mut Reader<'_>) -> WireResult<Header> {
+    Ok(Header { name: r.string()?, value: r.string()? })
 }
 
 pub(crate) fn write_range(w: &mut Writer, range: TextRange) {
@@ -794,10 +803,7 @@ fn write_response_part(w: &mut Writer, part: &ResponsePart) {
         ResponsePart::Head { status, headers } => {
             w.u8(0);
             w.u16(*status);
-            w.list(headers, |w, h| {
-                w.str(&h.name);
-                w.str(&h.value);
-            });
+            w.list(headers, write_header);
         }
         ResponsePart::Chunk { bytes } => {
             w.u8(1);
@@ -817,10 +823,7 @@ fn write_response_part(w: &mut Writer, part: &ResponsePart) {
 
 fn read_response_part(r: &mut Reader<'_>) -> WireResult<ResponsePart> {
     Ok(match r.u8()? {
-        0 => ResponsePart::Head {
-            status: r.u16()?,
-            headers: r.list(|r| Ok(Header { name: r.string()?, value: r.string()? }))?,
-        },
+        0 => ResponsePart::Head { status: r.u16()?, headers: r.list(read_header)? },
         1 => ResponsePart::Chunk { bytes: r.bytes()? },
         2 => ResponsePart::Progress { value: r.f64()? },
         3 => ResponsePart::End,

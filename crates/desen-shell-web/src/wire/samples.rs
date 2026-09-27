@@ -508,6 +508,88 @@ pub fn outputs() -> Vec<(&'static str, Output)> {
                 diagnostics: vec![diagnostic],
             }),
         ),
+        ("tick-http", Output::Tick(TickReport { requests: http_requests(), ..TickReport::default() })),
         ("rejected", Output::Rejected("unknown message tag 9".into())),
+    ]
+}
+
+fn header(name: &str, value: &str) -> Header {
+    Header { name: name.into(), value: value.into() }
+}
+
+/// Every method, stream and body kind of an `http` request (09 §5.4).
+pub fn http_requests() -> Vec<ShellRequest> {
+    let plain = HttpRequest {
+        id: 9,
+        method: HttpMethod::Get,
+        url: "http://127.0.0.1:8787/api/tasks".into(),
+        headers: vec![header("Accept", "application/json")],
+        body: None,
+        credentials: Vec::new(),
+        cookies: false,
+        stream: None,
+        timeout: 30_000,
+    };
+    vec![
+        ShellRequest::Http(plain.clone()),
+        ShellRequest::Http(HttpRequest {
+            id: 10,
+            method: HttpMethod::Post,
+            url: "https://api.acme.com/v1/threads/a%2Fb/summary".into(),
+            headers: vec![header("Content-Type", "application/json"), header("X-Client", "désen")],
+            body: Some(HttpBody::Bytes(b"{\"lang\":\"tr\"}".to_vec())),
+            credentials: vec![CredentialHeader {
+                slot: "token".into(),
+                header: "Authorization".into(),
+                format: "Bearer {value}".into(),
+            }],
+            cookies: true,
+            stream: Some(HttpStream::Sse),
+            timeout: 5000,
+        }),
+        ShellRequest::Http(HttpRequest {
+            id: 300,
+            method: HttpMethod::Put,
+            url: "https://api.acme.com/v1/files".into(),
+            headers: Vec::new(),
+            body: Some(HttpBody::Multipart(vec![
+                BodyPart {
+                    name: "meta".into(),
+                    filename: None,
+                    mime_type: "application/json".into(),
+                    content: PartContent::Bytes(b"{\"n\":1}".to_vec()),
+                },
+                BodyPart {
+                    name: "file".into(),
+                    filename: Some("a.png".into()),
+                    mime_type: "image/png".into(),
+                    content: PartContent::File(File { bytes: None, ..file() }),
+                },
+            ])),
+            timeout: u32::MAX,
+            ..plain.clone()
+        }),
+        ShellRequest::Http(HttpRequest {
+            id: 11,
+            method: HttpMethod::Patch,
+            body: Some(HttpBody::Bytes(Vec::new())),
+            stream: Some(HttpStream::Ndjson),
+            ..plain.clone()
+        }),
+        ShellRequest::Http(HttpRequest {
+            id: 12,
+            url: "https://api.acme.com/v1/live".into(),
+            headers: Vec::new(),
+            body: Some(HttpBody::Bytes(b"{\"room\":\"a\"}".to_vec())),
+            stream: Some(HttpStream::WebSocket),
+            timeout: 0,
+            ..plain.clone()
+        }),
+        ShellRequest::Http(HttpRequest {
+            id: u64::MAX,
+            method: HttpMethod::Delete,
+            headers: Vec::new(),
+            ..plain
+        }),
     ]
 }
