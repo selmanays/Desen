@@ -474,6 +474,52 @@ fn an_any_test_is_cast_to_boolean() {
     assert_eq!(failed(&mut h), ["s/looped", "s"], "an `if` test in an `each` body");
 }
 
+/// schema/00 §13.1–§13.2: a bound carries its unit and an `every` range
+/// holds for each item or field, so duration, angle, list and record leaves
+/// out of their ranges are clamped, or take their default for `> a`.
+#[test]
+fn ranges_with_units_and_every_apply_at_runtime() {
+    for entry in crate::schema::entries() {
+        if let Some(range) = entry.range {
+            assert!(props::Range::parse(range).is_some(), "{}: {range}", entry.path);
+        }
+    }
+    let package = package(
+        "s",
+        &[(
+            "screens/s.dsn",
+            "thing s\n  state.local: {\n    $d: duration = -5ms,\n    $zero: angle = 0deg,\n    \
+             $step: angle = 15deg,\n    $dash: list<number> = [-1, 2],\n    \
+             $crop = { x: -0.5, y: 0.5, width: 2, height: 1 },\n  }\n\n  \
+             thing a\n    motion.transition.duration: $d\n    manipulation.rotatable.step: $zero\n    \
+             content.vector.stroke.dash: $dash\n    content.image.crop: $crop\n\n  \
+             thing b\n    manipulation.rotatable.step: $step\n",
+        )],
+    );
+    let mut h = Harness::launch(&package);
+    let a = h.find("screens/s.dsn#s/a");
+    let b = h.find("screens/s.dsn#s/b");
+    assert_eq!(h.leaf(a, "motion.transition.duration"), Value::Duration(0.0), "`≥ 0ms` clamps");
+    assert_eq!(h.leaf(a, "manipulation.rotatable.step"), Value::None, "`> 0deg` gives the default");
+    assert_eq!(h.leaf(b, "manipulation.rotatable.step"), Value::Angle(15.0));
+    assert_eq!(
+        h.leaf(a, "content.vector.stroke.dash"),
+        Value::list(vec![Value::Number(0.0), Value::Number(2.0)]),
+        "`every item ≥ 0`"
+    );
+    assert_eq!(
+        h.leaf(a, "content.image.crop"),
+        record(&[
+            ("x", Value::Number(0.0)),
+            ("y", Value::Number(0.5)),
+            ("width", Value::Number(1.0)),
+            ("height", Value::Number(1.0)),
+        ]),
+        "`every field 0..1`"
+    );
+    assert!(h.diagnostics().is_empty());
+}
+
 /// 06 §2.4: `increment` moves a time by its duration `by`, floored to whole
 /// ms; a result outside the time range is R7004 and rolls the value back.
 #[test]
