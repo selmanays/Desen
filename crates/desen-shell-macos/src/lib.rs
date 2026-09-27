@@ -11,7 +11,8 @@
 //! - [`keys`]: AppKit's key fields as the core's `key` inputs.
 //! - [`text_input`]: the text-input session as AppKit's input system sees
 //!   it, and what its calls send.
-//! - [`frame_bytes`]: a frame as the image the window's layer shows.
+//! - [`frame_bytes`]: a frame as an image's bytes.
+//! - [`present`]: which buffer shows a frame and what it copies.
 //! - [`files`]: files given to the app, with the references the shell keeps.
 //! - `platform` (macOS only): the AppKit bridge, the window and the app.
 //!
@@ -26,6 +27,7 @@ pub mod events;
 pub mod files;
 pub mod frame_bytes;
 pub mod keys;
+pub mod present;
 pub mod runtime;
 pub mod text_input;
 

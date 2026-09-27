@@ -47,7 +47,6 @@ use super::view::{Callback, DesenView, Trace};
 use crate::args::SmokeEnd;
 use crate::cursors::{Native, Shown};
 use crate::events::{EVENT_FLAGS_CHANGED, EVENT_KEY_DOWN, EVENT_KEY_UP, FLAG_COMMAND};
-use crate::frame_bytes::{BITMAP_INFO, BITS_PER_COMPONENT, BITS_PER_PIXEL};
 use crate::keys::key_name;
 use crate::runtime::clock::Clock;
 use crate::runtime::report;
@@ -380,9 +379,10 @@ fn presented(smoke: &Smoke) -> Result<Progress, String> {
     if (shown.width, shown.height) != size {
         return Err(format!("the image is {}x{}, the view {size:?} px", shown.width, shown.height));
     }
-    let format = (shown.bits_per_component, shown.bits_per_pixel, shown.bytes_per_row, shown.bitmap_info);
-    if format != (BITS_PER_COMPONENT, BITS_PER_PIXEL, shown.width * 4, BITMAP_INFO) || !shown.srgb {
-        return Err(format!("the image format is {format:?}, sRGB {}", shown.srgb));
+    // The frame is on screen in a reused IOSurface: BGRA, tagged sRGB.
+    let bgra = quartz::Format::Surface { pixel_format: super::surface::PIXEL_FORMAT_BGRA };
+    if shown.format != bgra || !shown.srgb {
+        return Err(format!("the layer shows {:?}, sRGB {}", shown.format, shown.srgb));
     }
     if shown.contents_scale != scale {
         return Err(format!("contentsScale {} but backingScaleFactor {scale}", shown.contents_scale));
@@ -1276,12 +1276,20 @@ fn median_max(mut times: Vec<f64>) -> (f64, f64) {
     (times[times.len() / 2], times[times.len() - 1])
 }
 
-/// What presenting a frame costs the main thread, the Core Animation
+/// The frames so far added up to the last one in the layer's buffer, and
+/// what presenting a frame costs the main thread, the Core Animation
 /// commit included: the last frame presented again with full damage and
 /// with a 64 × 64 px damage, each [`PRESENTS`] times. The layer then still
 /// shows the frame exactly.
 fn present(smoke: &Smoke) -> Result<Progress, String> {
     let image = smoke.view.with_state(|s| s.frame_image()).flatten().ok_or("no frame")?;
+    // After frames that each copied only their damage into one buffer or
+    // another, the layer still shows the last frame exactly.
+    // SAFETY: the view's layer is live and its contents are our frame.
+    let shown = unsafe { quartz::shown(smoke.view.layer()) }.ok_or("the layer shows no image")?;
+    if shown.bytes[..] != image.bytes[..] {
+        return Err("the buffers' damage did not add up to the frame".into());
+    }
     let (width, height) = (image.width as u32, image.height as u32);
     let full = desen_shell::pixels::PixelRect { x: 0, y: 0, width, height };
     let small = desen_shell::pixels::PixelRect { x: width / 2, y: height / 2, width: 64, height: 64 };

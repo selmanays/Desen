@@ -29,6 +29,7 @@ use super::objc::{
     bool_of, ivar_offset, method, nil, object_type, sel, send, send_super, to_bool,
 };
 use super::pasteboard::Pasteboard;
+use super::surface::{self, Presenter};
 use super::{cursor, edit, keyboard, quartz, settings, text};
 use crate::cursors::{self, Native, Shown};
 use crate::events::{
@@ -148,6 +149,8 @@ pub struct ViewState {
     /// The hosted layer, retained here as well as by the view; set once,
     /// before the state goes into the view.
     layer: Option<Id<Object>>,
+    /// The buffers the layer shows the frames in.
+    presenter: RefCell<Presenter>,
     link: RefCell<Option<Id<Object>>>,
     timer: RefCell<Option<Id<NSTimer>>>,
     tracking: RefCell<Option<Id<Object>>>,
@@ -176,6 +179,7 @@ impl ViewState {
             follows_pointer: true,
             view: nil(),
             layer: None,
+            presenter: RefCell::new(Presenter::new()),
             link: RefCell::new(None),
             timer: RefCell::new(None),
             tracking: RefCell::new(None),
@@ -517,13 +521,12 @@ impl DesenView {
     /// Animation had also committed it. The layer keeps showing the same
     /// frame.
     pub fn present_again(&self, damage: &[PixelRect]) -> Option<(f64, f64)> {
-        let _ = damage;
         self.with_state(|s| {
-            let layer = s.layer.as_ref()?.as_ptr();
             let started = std::time::Instant::now();
-            let image = s.frame_image()?;
-            // SAFETY: the layer is the view's own, retained by the state.
-            unsafe { quartz::present(layer, image) }.ok()?;
+            let prepared = s.with_session(|session| {
+                s.presenter.borrow_mut().prepare(session.pixels(), session.frame_size(), damage)
+            })?;
+            show_buffer(s, prepared.ok()?, s.with_session(|session| session.frame_density())?);
             let presented = started.elapsed().as_secs_f64() * 1000.0;
             quartz::flush();
             Some((presented, started.elapsed().as_secs_f64() * 1000.0))
@@ -587,13 +590,15 @@ pub(super) fn after_messages(state: &ViewState) {
 fn tick_now(state: &ViewState) {
     state.drain();
     let now = state.now();
-    let Some((ticked, image, problems)) = state.with_session(|session| {
+    let Some((ticked, buffer, problems)) = state.with_session(|session| {
         let ticked = session.tick(now);
-        let damaged = ticked.frame.as_ref().is_some_and(|f| !f.damage.is_empty());
-        let image = damaged
-            .then(|| FrameImage::new(session.pixels(), session.frame_size(), ticked.density))
-            .flatten();
-        (ticked, image, session.take_problems())
+        // The damage goes into a buffer now, while the pixels are at hand;
+        // Quartz sees it once the session is free.
+        let buffer =
+            ticked.frame.as_ref().filter(|f| !f.damage.is_empty()).map(|f| {
+                state.presenter.borrow_mut().prepare(session.pixels(), session.frame_size(), &f.damage)
+            });
+        (ticked, buffer, session.take_problems())
     }) else {
         return;
     };
@@ -616,13 +621,24 @@ fn tick_now(state: &ViewState) {
             });
         }
     }
-    if let (Some(image), Some(layer)) = (image, &state.layer) {
-        // SAFETY: the layer is the view's own, retained by the state.
-        if let Err(e) = unsafe { quartz::present(layer.as_ptr(), image) } {
-            report(&format!("cannot show the frame: {e}"));
-        }
+    match buffer {
+        Some(Ok(index)) => show_buffer(state, index, ticked.density),
+        Some(Err(e)) => report(&format!("cannot show the frame: {e}")),
+        None => {}
     }
     apply_requests(state, ticked.requests);
+}
+
+/// Shows a prepared buffer in the layer. No borrow is held across Quartz.
+fn show_buffer(state: &ViewState, index: usize, density: f64) {
+    let (Some(layer), Some(surface)) = (&state.layer, state.presenter.borrow_mut().take_shown(index)) else {
+        return;
+    };
+    // SAFETY: the layer is the view's own, retained by the state; the
+    // surface is retained for the call.
+    if let Err(e) = unsafe { surface::show(layer.as_ptr(), &surface, density) } {
+        report(&format!("cannot show the frame: {e}"));
+    }
 }
 
 /// Carries out the tick's requests, in order (09 §5.2); stored values are

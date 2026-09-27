@@ -128,6 +128,7 @@ fn main() {
     // Cursors need the application's connection to the window server.
     let _app = desen_shell_macos::platform::app::application(mt).unwrap();
     autoreleasepool(cursors);
+    autoreleasepool(surfaces);
     println!("appkit: ok");
 }
 
@@ -160,6 +161,36 @@ fn clipboard(mt: desen_shell_macos::platform::objc::MainThread) {
     assert_eq!(mime_type(std::path::Path::new("notes.txt")).as_deref(), Some("text/plain"));
     assert_eq!(mime_type(std::path::Path::new("no-extension")), None);
     let _ = std::fs::remove_dir_all(&folder);
+}
+
+/// An IOSurface takes a frame's damage as BGRA and gives back exactly the
+/// frame; the presenter writes only what changed, never into the buffer
+/// on screen.
+#[cfg(target_os = "macos")]
+fn surfaces() {
+    use desen_frame::Size;
+    use desen_shell::pixels::PixelRect;
+    use desen_shell_macos::platform::surface::{Presenter, Surface};
+    use desen_shell_macos::present::Copy;
+
+    let (w, h) = (5usize, 3usize);
+    let frame: Vec<u8> = (0..w * h * 4).map(|i| (i * 7 % 251) as u8).collect();
+    let surface = Surface::new(w, h).unwrap();
+    assert!(surface.copy(&frame, &Copy::Full));
+    assert_eq!(surface.read().unwrap(), frame);
+    let mut changed = frame.clone();
+    changed[(w + 2) * 4..(w + 3) * 4].copy_from_slice(&[1, 2, 3, 255]);
+    assert!(surface.copy(&changed, &Copy::Rects(vec![PixelRect { x: 2, y: 1, width: 1, height: 1 }])));
+    assert_eq!(surface.read().unwrap(), changed);
+
+    let mut presenter = Presenter::new();
+    let size = Size { width: w as u32, height: h as u32 };
+    let full = PixelRect { x: 0, y: 0, width: size.width, height: size.height };
+    let first = presenter.prepare(&frame, size, &[full]).unwrap();
+    presenter.take_shown(first).unwrap();
+    let second = presenter.prepare(&changed, size, &[PixelRect { x: 2, y: 1, width: 1, height: 1 }]).unwrap();
+    assert_ne!(first, second, "never the buffer on screen");
+    assert_eq!(presenter.buffers(), 2);
 }
 
 /// Every cursor `launch` lists is one AppKit has; an image the core drew

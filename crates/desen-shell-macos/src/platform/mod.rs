@@ -5,7 +5,8 @@
 //! - [`objc`]: typed message sends, owned references, run-time classes.
 //! - [`foundation`]: strings, arrays, bundles, run loops and timers.
 //! - [`appkit`]: the application, menus, the window, events, settings.
-//! - [`quartz`]: the hosted layer, frame images, read-backs.
+//! - [`quartz`]: the hosted layer, images, read-backs.
+//! - [`surface`]: frames on screen through reused IOSurfaces.
 //! - [`view`]: `DesenView`, which owns the session and shows its frames.
 //! - [`keyboard`]: the view's key presses, releases and modifier keys.
 //! - [`text`]: the view as a text input client of the input methods.
@@ -30,6 +31,7 @@ pub mod pasteboard;
 pub mod quartz;
 pub mod settings;
 pub mod smoke;
+pub mod surface;
 pub mod text;
 pub mod view;
 
