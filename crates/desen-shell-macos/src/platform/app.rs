@@ -34,9 +34,6 @@ object_type!(DesenAppDelegate);
 /// The smallest content size, in points.
 const MIN_SIZE: NSSize = NSSize { width: 320.0, height: 240.0 };
 
-/// The window's saved frame, in the user defaults.
-const AUTOSAVE_NAME: &str = "DesenWindow";
-
 static DELEGATE: OnceLock<Result<ClassRef, Error>> = OnceLock::new();
 
 /// Registers the class once per process.
@@ -146,6 +143,7 @@ fn start(mt: MainThread, options: &Options) -> Result<(ExitCode, Option<Weak<Tra
     };
     let archives = Archives { given, bundled: bundle.resource("app", "dsnpkg").map(PathBuf::from) };
     let mut clock = Clock::new();
+    let frame_name = data.frame_name();
     let mut session = Session::open(clock.now(), archives, data);
     for problem in session.take_problems() {
         report(&problem.0);
@@ -181,7 +179,7 @@ fn start(mt: MainThread, options: &Options) -> Result<(ExitCode, Option<Weak<Tra
         None => {
             window.center();
             if options.size.is_none() {
-                window.set_frame_autosave_name(AUTOSAVE_NAME)?;
+                window.set_frame_autosave_name(&frame_name)?;
             }
         }
     }

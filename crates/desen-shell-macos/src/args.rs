@@ -19,7 +19,7 @@ usage: desen-shell-macos [--package <dir> | --archive <file>] [--data <dir>]
   --archive <file>   run a package archive (.dsnpkg)
   --data <dir>       the data folder (default: ~/Library/Application Support/<app>)
   --size WxH         the window's content size in points (default 1280x800,
-                     or the size the window had last time)
+                     or the size the package's window had last time)
   --smoke [quit]     check the window of the package given with --package
                      (the checks expect the repository's playground.desen)
                      and end by itself, without taking focus; `quit` ends

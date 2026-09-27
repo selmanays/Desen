@@ -64,6 +64,14 @@ impl DataDir {
     pub fn last_good(&self) -> PathBuf {
         self.root.join("last-good.dsnpkg")
     }
+
+    /// The name the window's frame is saved under in the user defaults:
+    /// one per data folder, so in development, where every package runs
+    /// as the same executable with the same defaults, each package's
+    /// window keeps its own place and size.
+    pub fn frame_name(&self) -> String {
+        format!("DesenWindow {}", self.root.display())
+    }
 }
 
 /// `text` when it is usable as one path component: letters, digits and
@@ -304,6 +312,10 @@ pub(crate) mod tests {
         assert_eq!(dev_a, again, "the canonical path decides");
         let none = DataDir::resolve(None, Some(&home), None, None).unwrap();
         assert_eq!(none.root(), support.join("desen-dev/default"));
+        // Each package's window keeps its own frame.
+        assert_ne!(dev_a.frame_name(), dev_b.frame_name());
+        assert_eq!(dev_a.frame_name(), again.frame_name());
+        assert!(bundled.frame_name().ends_with("/com.example.notes"), "{}", bundled.frame_name());
         assert!(DataDir::resolve(None, None, None, None).is_err());
         assert!(DataDir::resolve(None, Some(&home), None, Some(&temp.0.join("missing"))).is_err());
     }
