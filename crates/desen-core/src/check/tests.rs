@@ -256,6 +256,13 @@ fn static_leaves() {
 fn written_types() {
     expect_home("D2402", "  state.local: { $l: list<text, number>? }\n");
     expect_home("D2402", "  state.local: { $n: number<text>? }\n");
+    // `none` alone, at any depth, only as a contract action result or in
+    // `handle<none>` (05 §3.1 item 4).
+    expect_home("D2402", "  state.local: { $l: list<none> = [] }\n");
+    expect_home("D2402", "  state.local: { $r: { a: none }? }\n");
+    expect_home("D2402", "  state.local: { $m: map<list<none>>? }\n");
+    expect("D2402", &[("screens/home.dsn", "thing home\n"), ("types.dsn", "type A\n  a: list<none>\n")]);
+    clean_home("  state.local: { $h: handle<none>?, $t: text | none, $s: handle<stream<text>>? }\n");
     expect_home("D2404", "  state.local: { $u: number | length = 1 }\n");
     expect_home("D2405", "  state.local: { $u: Missing? }\n");
     expect_home("D2405", "  state.local: { $u: desen::Missing? }\n");
@@ -765,6 +772,7 @@ fn check_value_accepts_panel_values() {
         ("interaction.pointer.click", "[set $a = 1, emit press]"),
         ("state.local", "{ $count: number = 0 }"),
         ("state.local", "{ $open = false }"),
+        ("state.local", "{ $h: handle<none>?, $t: text | none }"),
         ("state.derived", "{ $double = $count * 2 }"),
         ("events.custom", "[press, choose: { id: text }]"),
         ("structure.parameters", "{ $label: text, $size: sm | md = sm }"),
@@ -855,6 +863,8 @@ fn check_value_reports_panel_errors() {
         ("label", "none", "D2112"),
         ("content.text.value", "\"a\" + \"b\"", "D2501"),
         ("state.local", "{ $p: desen::Point = { x: 1 } }", "D2407"),
+        ("state.local", "{ $a: list<none> = [] }", "D2402"),
+        ("state.local", "{ $a: { b: none }? }", "D2402"),
     ];
     for (key, source, code) in cases {
         let codes = value_codes(key, source);
