@@ -11,6 +11,7 @@
 
 use std::rc::Rc;
 
+use crate::syntax::node::Node;
 use crate::types::TypeEnv;
 use crate::value::Value;
 
@@ -128,6 +129,15 @@ pub trait Env {
 
     /// Named types for casts and type tests.
     fn types(&self) -> &dyn TypeEnv;
+
+    /// Whether a test position's static type is `any` (05 §8.4 item 2): its
+    /// value is then cast to boolean (05 §12 item 2), where another test
+    /// position tests presence. The running package knows it from the
+    /// checker's types; a value no checker typed has none.
+    fn test_is_any(&self, test: &Node) -> bool {
+        let _ = test;
+        false
+    }
 
     /// The task's time in epoch ms (07 §5.6).
     fn now(&mut self) -> EvalResult<f64>;

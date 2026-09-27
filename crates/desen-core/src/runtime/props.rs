@@ -693,19 +693,26 @@ fn source(cx: &mut Cx<'_>, g: &mut G, slot: SlotId) -> EvalResult<Value> {
     Ok(Value::list(out))
 }
 
+/// A watcher's value: for `logic.when(e, changes)` the value of `e`; for
+/// `logic.when(c)` whether `c` holds, as the test position it is (05 §8.4).
 fn test(cx: &mut Cx<'_>, g: &mut G, watcher: WatcherId) -> EvalResult<Value> {
     let program = cx.w.program.clone();
     let w = cx.w.watcher(watcher).ok_or_else(missing)?;
     let site = Site::Thing(w.thing, w.layer);
     let line = w.line;
-    let value = layer_def(&program, cx, site)
+    let (value, changes) = layer_def(&program, cx, site)
         .and_then(|l| l.handlers.get(line))
         .and_then(|h| match &h.kind {
-            crate::compile::HandlerKind::When { test, .. } => Some(test.clone()),
+            crate::compile::HandlerKind::When { test, changes } => Some((test.clone(), *changes)),
             _ => None,
         })
         .ok_or_else(missing)?;
-    eval_at(cx, g, site, &value)
+    if changes {
+        return eval_at(cx, g, site, &value);
+    }
+    let mut locals = Locals::new();
+    let mut scope = Scope { cx, g, site, event: None };
+    evaluate::test(&value, &mut locals, &mut scope).map(Value::Boolean)
 }
 
 /// Whether a thing may carry an `identity.id`: a line covers it or a

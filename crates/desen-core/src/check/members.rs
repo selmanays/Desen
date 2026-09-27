@@ -191,7 +191,13 @@ impl Checker<'_> {
                         (Rc::from("previous"), ty),
                     ]))
                 } else {
-                    self.test(condition, &key_cx);
+                    // The condition is parsed from the key, so the runtime
+                    // finds it again by the key, not by its node.
+                    if self.test_type(condition, &key_cx) == Type::Any
+                        && let Some(site) = site
+                    {
+                        self.record_any_when(site, key);
+                    }
                     EventTy::Missing
                 };
                 let event = if self.loose && *changes { EventTy::Any } else { event };

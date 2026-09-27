@@ -48,11 +48,9 @@ pub fn evaluate(value: &Value, locals: &mut Locals, env: &mut dyn Env) -> EvalRe
 }
 
 /// Evaluates a test position (05 §8.4): `true` for the boolean `true` or
-/// for an optional that holds a value, `false` for `false` and `none`.
-///
-/// An `any` value that is not a boolean counts as present: the evaluator
-/// sees values, not static types, so it cannot tell a presence test from a
-/// failed boolean cast.
+/// for an optional that holds a value, `false` for `false` and `none`. A
+/// test whose static type is `any` (`Env::test_is_any`) casts its value to
+/// boolean instead, and a failed cast is R7006 (05 §12 item 2).
 pub fn truthy_test(value: &Value, locals: &mut Locals, env: &mut dyn Env) -> EvalResult<bool> {
     Eval::new(locals, env).test(value)
 }

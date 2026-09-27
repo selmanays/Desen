@@ -8,14 +8,10 @@ use super::scope::Cx;
 use super::world::{G, LayerKind, NodeKind, Payload, Site, Watcher, WatcherId};
 use crate::value::{Record, ThingRef, Value};
 
-/// A test value holds: `true`, or an optional that carries a value
-/// (07 §6.1 item 1).
+/// Whether a `logic.when(c)` test holds (07 §6.1 item 1): its value is the
+/// result of `c` as a test position (`props::test`).
 fn holds(value: &Value) -> bool {
-    match value {
-        Value::Boolean(b) => *b,
-        Value::None => false,
-        _ => true,
-    }
+    matches!(value, Value::Boolean(true))
 }
 
 pub(crate) fn add(cx: &mut Cx<'_>, g: &mut G, thing: ThingRef, layer: LayerKind, line: usize, changes: bool) {

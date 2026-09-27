@@ -126,6 +126,22 @@ fn coalesce_and_conditional_evaluate_one_side() {
     assert!(truthy_test(&parse("1 < 2"), &mut Locals::new(), &mut env).unwrap());
 }
 
+/// 05 §8.4 item 2, §12 item 2: a test of static type `any` casts to boolean.
+#[test]
+fn an_any_test_casts_to_boolean() {
+    let run_any = |source: &str, value: Value| {
+        let mut env = FakeEnv::new().var("a", value);
+        env.any_tests = true;
+        run_in(&mut env, source)
+    };
+    assert_eq!(run_any("$a ? 1 : 2", Value::Boolean(false)), Ok(num(2.0)));
+    assert_eq!(run_any("match { $a: 1, _: 2 }", Value::Boolean(true)), Ok(num(1.0)));
+    for value in [num(5.0), text("x"), Value::None] {
+        assert_eq!(run_any("$a ? 1 : 2", value.clone()).unwrap_err().code, "R7006");
+        assert_eq!(run_any("match { $a: 1, _: 2 }", value).unwrap_err().code, "R7006");
+    }
+}
+
 #[test]
 fn optional_access_propagates_none() {
     let mut env =

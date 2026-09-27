@@ -16,6 +16,7 @@ use crate::compile::{DefId, Layer};
 use crate::eval::{Env, EvalError, EvalResult};
 use crate::reactive::{NodeId, ReadError};
 use crate::schema::{self, Class, Runtime as Facet};
+use crate::syntax::node::Node;
 use crate::types::TypeEnv;
 use crate::value::{Record, ThingRef, Value};
 
@@ -467,6 +468,10 @@ impl Env for Scope<'_, '_> {
 
     fn types(&self) -> &dyn TypeEnv {
         &self.cx.w.program.types
+    }
+
+    fn test_is_any(&self, test: &Node) -> bool {
+        self.cx.w.program.test_is_any(test)
     }
 
     fn now(&mut self) -> EvalResult<f64> {

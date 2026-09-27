@@ -412,6 +412,68 @@ fn default_keys_follow_the_element_type() {
     assert!(h.diagnostics().iter().any(|d| d.starts_with("D3302 screens/s.dsn#s/bare")));
 }
 
+/// 05 §8.4 item 2, §12 item 2: a test position whose static type is `any`
+/// casts its value to boolean, and a failed cast is R7006; only an optional
+/// of another type is a presence test.
+#[test]
+fn an_any_test_is_cast_to_boolean() {
+    let package = package(
+        "s",
+        &[(
+            "screens/s.dsn",
+            "thing s\n  interaction.pointer.click: if $five then set $ran = true\n  \
+             logic.when($five): set $fired = true\n  logic.when($yes): set $also = true\n  \
+             state.local: {\n    $five: any = 5,\n    $yes: any = true,\n    $empty: any,\n    \
+             $name: text? = \"x\",\n    $ran = false,\n    $fired = false,\n    $also = false,\n  }\n\n  \
+             thing cond\n    content.text.value: $five ? \"y\" : \"n\"\n\n  \
+             thing guard\n    content.text.value: match { $five: \"y\", _: \"n\" }\n\n  \
+             thing none\n    content.text.value: $empty ? \"y\" : \"n\"\n\n  \
+             thing boolean\n    content.text.value: $yes ? \"y\" : \"n\"\n\n  \
+             thing presence\n    content.text.value: $name ? \"y\" : \"n\"\n\n  \
+             thing derived\n    content.text.value: $d\n    state.derived: { $d = $five ? \"y\" : \"n\" }\n\n  \
+             thing lambda\n    content.text.value: first(map([1], $x -> $five ? \"y\" : \"n\"))\n\n  \
+             thing looped\n    interaction.pointer.click: each [1] as $x do if $five then set $ran = true\n",
+        )],
+    );
+    let errors: Vec<_> = crate::check::check_package(&package).into_iter().filter(|d| d.is_error()).collect();
+    assert!(errors.is_empty(), "{errors:#?}");
+    let mut h = Harness::launch(&package);
+    let s = h.find("screens/s.dsn#s");
+    let text = |h: &mut Harness, name: &str| {
+        let thing = h.find(&format!("screens/s.dsn#s/{name}"));
+        h.leaf(thing, "content.text.value")
+    };
+    assert_eq!(text(&mut h, "cond"), Value::text(""), "the leaf falls back to its default");
+    assert_eq!(text(&mut h, "guard"), Value::text(""));
+    assert_eq!(text(&mut h, "none"), Value::text(""));
+    assert_eq!(text(&mut h, "boolean"), Value::text("y"));
+    assert_eq!(text(&mut h, "presence"), Value::text("y"));
+    assert_eq!(text(&mut h, "derived"), Value::text(""));
+    assert_eq!(text(&mut h, "lambda"), Value::text(""));
+    assert_eq!(h.state(s, "fired"), Value::Boolean(false));
+    assert_eq!(h.state(s, "also"), Value::Boolean(true));
+    let failed = |h: &mut Harness| -> Vec<String> {
+        h.diagnostics()
+            .into_iter()
+            .filter_map(|d| {
+                d.strip_prefix("R7006 screens/s.dsn#").map(|d| d.split(':').next().unwrap_or("").to_string())
+            })
+            .collect()
+    };
+    assert_eq!(
+        failed(&mut h),
+        ["s", "s/cond", "s/guard", "s/none", "s/derived", "s/lambda"],
+        "the watcher's test and the leaves"
+    );
+    h.click(s);
+    assert_eq!(h.state(s, "ran"), Value::Boolean(false));
+    assert_eq!(failed(&mut h), ["s"], "the `if` test");
+    let looped = h.find("screens/s.dsn#s/looped");
+    h.click(looped);
+    assert_eq!(h.state(s, "ran"), Value::Boolean(false));
+    assert_eq!(failed(&mut h), ["s/looped", "s"], "an `if` test in an `each` body");
+}
+
 #[test]
 fn unsupported_actions_roll_back_and_are_reported() {
     let package = package(
