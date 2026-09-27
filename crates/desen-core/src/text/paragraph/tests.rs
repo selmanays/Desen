@@ -291,6 +291,16 @@ fn each_grapheme_falls_back_to_the_first_covering_face() {
     let mut glyphs = Vec::new();
     p.write_glyphs(Point64::default(), &mut glyphs, &mut Vec::new());
     assert_eq!((glyphs[0].face, glyphs[0].glyph), (mono, 0));
+    // One .notdef per uncovered cluster, however many code points it has.
+    let flag = "\u{1F1F9}\u{1F1F7}";
+    assert!(fonts().faces().iter().all(|f| !f.face.covers(flag)));
+    let p = para(&format!("a{flag}b"), &s);
+    let mut glyphs = Vec::new();
+    p.write_glyphs(Point64::default(), &mut glyphs, &mut Vec::new());
+    assert_eq!(glyphs.iter().map(|g| g.glyph == 0).collect::<Vec<_>>(), [false, true, false]);
+    let mono_face = fonts().face(FaceId(mono)).unwrap();
+    let notdef = mono_face.advance(crate::text::GlyphId::NOTDEF) * 16.0 / mono_face.units_per_em();
+    assert_close(p.caret(9, Affinity::Downstream).x - p.caret(1, Affinity::Downstream).x, notdef);
     // Mono text with a bold request uses mono 400 (TX2) and italic the
     // synthetic oblique (TX3).
     let s = TextStyle { family: BundledFamily::Mono, weight: 700.0, italic: true, ..style(16.0) };
@@ -335,6 +345,9 @@ fn carets_follow_lines_and_affinity() {
     assert_eq!(p.line_of(10, Affinity::Upstream), 0);
     // Inside a grapheme the caret snaps to its start.
     let p = para("ae\u{301}b", &s);
+    assert_eq!(p.grapheme_count(), 3);
+    assert_eq!((p.grapheme_offset(2), p.grapheme_offset(9)), (4, 5));
+    assert_eq!((p.grapheme_index(2), p.grapheme_index(4), p.grapheme_index(99)), (1, 2, 3));
     assert_eq!(p.caret(2, Affinity::Downstream).x, p.caret(1, Affinity::Downstream).x);
     assert_close(p.caret(4, Affinity::Downstream).x, sans_advance("ae\u{301}", 20.0));
     // The end of the text, and past it.
