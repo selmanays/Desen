@@ -311,6 +311,12 @@ impl NSWindow {
         unsafe { send::<_, ()>(self.as_object(), sel!(c"orderFrontRegardless"), ()) }
     }
 
+    /// Takes the window off the screen without closing it.
+    pub fn order_out(&self) {
+        // SAFETY: `-orderOut:` takes an id sender.
+        unsafe { send::<_, ()>(self.as_object(), sel!(c"orderOut:"), (nil(),)) }
+    }
+
     pub fn set_frame_origin(&self, origin: NSPoint) {
         // SAFETY: `-setFrameOrigin:` takes NSPoint (screen coordinates).
         unsafe { send::<_, ()>(self.as_object(), sel!(c"setFrameOrigin:"), (origin,)) }
@@ -343,7 +349,8 @@ impl NSWindow {
         bool_of(unsafe { send::<_, BOOL>(self.as_object(), sel!(c"isKeyWindow"), ()) })
     }
 
-    /// On screen and not fully covered: a display link can fire for it.
+    /// On screen and not fully covered: a display link can fire for it and
+    /// the user can see it.
     pub fn shows_frames(&self) -> bool {
         // SAFETY: `-isVisible` returns BOOL; `-occlusionState` returns
         // NSWindowOcclusionState (NSUInteger).

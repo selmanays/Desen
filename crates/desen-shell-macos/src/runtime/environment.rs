@@ -28,6 +28,10 @@ pub struct Readings {
     /// The window is the key window.
     pub window_focused: bool,
     pub fullscreen: bool,
+    /// The window cannot be seen: minimized, ordered out, on another Space
+    /// or covered, or the app is hidden. Like a hidden page in the web
+    /// shell, that suspends the app (09 §4.5 item 5).
+    pub suspended: bool,
 }
 
 impl Readings {
@@ -61,7 +65,7 @@ impl Readings {
             key_repeat: None,
             caret_blink: None,
             scroll_line: None,
-            suspended: false,
+            suspended: self.suspended,
             clipboard_formats: None,
             permissions: Permissions {
                 camera: Permission::Unsupported,
@@ -133,6 +137,7 @@ mod tests {
             contrast: Contrast::More,
             window_focused: false,
             fullscreen: false,
+            suspended: false,
         }
     }
 
@@ -181,6 +186,12 @@ mod tests {
                 density: Some(1.0),
                 ..EnvironmentUpdate::default()
             }
+        );
+        let mut r = readings();
+        r.suspended = true;
+        assert_eq!(
+            diff(&old, &r.values()),
+            Some(EnvironmentUpdate { suspended: Some(true), ..EnvironmentUpdate::default() })
         );
         let mut r = readings();
         r.fullscreen = true;

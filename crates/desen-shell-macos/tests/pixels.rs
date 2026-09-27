@@ -49,6 +49,7 @@ fn readings(density: f64) -> Readings {
         contrast: Contrast::Standard,
         window_focused: true,
         fullscreen: false,
+        suspended: false,
     }
 }
 

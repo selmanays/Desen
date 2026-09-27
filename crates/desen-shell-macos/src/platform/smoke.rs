@@ -13,7 +13,8 @@
 //! In order: the first frame is shown without activating the app; launch
 //! carried the window's environment; the layer shows the frame exactly
 //! and upright; the display link and the timer follow the tick planner;
-//! the pointer clicks, drops a thing and captures; scroll events made the
+//! a window that cannot be seen suspends the app; the pointer clicks,
+//! drops a thing and captures; scroll events made the
 //! system's way pan the canvas; a resize shows the new size at once; the
 //! window closes (or the app quits).
 
@@ -270,6 +271,7 @@ fn steps() -> Vec<(&'static str, Step)> {
         ("idle", idle),
         ("wake", wake),
         ("fade", fade),
+        ("suspend", suspend),
         ("click", click),
         ("drop", drop_thing),
         ("capture", capture),
@@ -425,13 +427,18 @@ fn pointer_move(at: Point) -> InputKind {
     })
 }
 
-/// The planner knows the window shows frames (the occlusion notification
-/// came), and with nothing owed the display link is paused.
+/// The app launched as the shown window has it, not suspended, and with
+/// nothing owed the display link is paused.
 fn idle(smoke: &Smoke) -> Result<Progress, String> {
-    if smoke.view.with_state(|s| s.with_session(|s| s.vsync_available())).flatten() != Some(true) {
-        return Ok(Progress::Wait);
+    if suspended(smoke) != Some(false) {
+        return Err("the shown window launched suspended".into());
     }
     Ok(if smoke.view.link_paused() == Some(true) { Progress::Done } else { Progress::Wait })
+}
+
+/// Whether the core has the app suspended.
+fn suspended(smoke: &Smoke) -> Option<bool> {
+    smoke.view.with_state(|s| s.environment()).flatten().map(|e| e.suspended)
 }
 
 /// A message restarts the display link at once, and a tick follows at its
@@ -449,6 +456,19 @@ fn wake(smoke: &Smoke) -> Result<Progress, String> {
     Ok(if smoke.trace.ticks.borrow().len() > smoke.mark.get() { Progress::Done } else { Progress::Wait })
 }
 
+/// A mouse wheel's scroll over the canvas.
+fn wheel_down() -> InputKind {
+    InputKind::Wheel(WheelInput {
+        position: CANVAS,
+        delta: Point { x: 0.0, y: 40.0 },
+        unit: WheelUnit::Px,
+        modifiers: Modifiers::default(),
+        source: WheelSource::Mouse,
+        phase: None,
+        momentum: false,
+    })
+}
+
 /// A scroll shows the canvas's scrollbar, which fades later: the core
 /// reports that as a due time, and the shell ticks at it or after it
 /// (07 §2.3 items 1 and 3), with the link paused in between.
@@ -456,15 +476,7 @@ fn fade(smoke: &Smoke) -> Result<Progress, String> {
     match smoke.stage.get() {
         0 => {
             smoke.mark.set(smoke.trace.ticks.borrow().len());
-            smoke.view.send_input(InputKind::Wheel(WheelInput {
-                position: CANVAS,
-                delta: Point { x: 0.0, y: 40.0 },
-                unit: WheelUnit::Px,
-                modifiers: Modifiers::default(),
-                source: WheelSource::Mouse,
-                phase: None,
-                momentum: false,
-            }));
+            smoke.view.send_input(wheel_down());
             smoke.stage.set(1);
             Ok(Progress::Wait)
         }
@@ -499,6 +511,70 @@ fn fade(smoke: &Smoke) -> Result<Progress, String> {
                 return Err("the display link never fired".into());
             }
             Ok(Progress::Done)
+        }
+    }
+}
+
+/// How long past the fade's due time the suspended app is watched.
+const PAST_DUE_MS: f64 = 150.0;
+
+/// A window that cannot be seen suspends the app (09 §4.5 item 5), as a
+/// hidden page does in the web shell. Ordered out, the core hears
+/// `suspended`; a scroll still ticks at once, by the timer, but the fade
+/// it schedules waits past its due time with the display link paused.
+/// Ordered in again, the core hears the return and the next tick runs the
+/// late fade (07 §12 item 4).
+fn suspend(smoke: &Smoke) -> Result<Progress, String> {
+    match smoke.stage.get() {
+        0 => {
+            smoke.window.order_out();
+            smoke.stage.set(1);
+            Ok(Progress::Wait)
+        }
+        1 => {
+            if suspended(smoke) != Some(true) {
+                return Ok(Progress::Wait);
+            }
+            if smoke.view.link_paused() != Some(true) {
+                return Err("the display link runs while the app is suspended".into());
+            }
+            smoke.mark.set(smoke.trace.ticks.borrow().len());
+            smoke.view.send_input(wheel_down());
+            smoke.stage.set(2);
+            Ok(Progress::Wait)
+        }
+        2 => {
+            let ticks = smoke.trace.ticks.borrow();
+            let Some(&(_, due)) = ticks.get(smoke.mark.get()..).and_then(<[_]>::first) else {
+                return Ok(Progress::Wait);
+            };
+            smoke.value.set(due.ok_or("the suspended scroll's tick left no due time")?);
+            smoke.mark.set(ticks.len());
+            smoke.stage.set(3);
+            Ok(Progress::Wait)
+        }
+        3 => {
+            if smoke.trace.ticks.borrow().len() != smoke.mark.get() {
+                return Err("the suspended app ticked with no message".into());
+            }
+            if smoke.view.link_paused() != Some(true) {
+                return Err("the display link runs while the app is suspended".into());
+            }
+            if smoke.now() < smoke.value.get() + PAST_DUE_MS {
+                return Ok(Progress::Wait);
+            }
+            smoke.window.order_front_regardless();
+            smoke.stage.set(4);
+            Ok(Progress::Wait)
+        }
+        _ => {
+            if suspended(smoke) != Some(false) {
+                return Ok(Progress::Wait);
+            }
+            let due = smoke.value.get();
+            let ticks = smoke.trace.ticks.borrow();
+            let late = ticks.get(smoke.mark.get()..).into_iter().flatten().any(|&(t, _)| t >= due);
+            Ok(if late { Progress::Done } else { Progress::Wait })
         }
     }
 }

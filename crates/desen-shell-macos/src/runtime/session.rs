@@ -105,8 +105,10 @@ impl Session {
 
     /// Takes the platform's readings. Before launch they are what `launch`
     /// will send; after it, the fields that changed go to the core as an
-    /// `environment` message (09 §4.5 item 1).
+    /// `environment` message (09 §4.5 item 1). Whether the app is
+    /// suspended goes to the tick planner too.
     pub fn set_readings(&mut self, t: f64, readings: Readings) {
+        self.planner.set_suspended(readings.suspended);
         if let Some(sent) = &self.sent {
             let mut values = readings.values();
             values.modality = sent.modality;
@@ -160,7 +162,7 @@ impl Session {
             HostOutput::Tick(report) => report,
             HostOutput::None | HostOutput::Load(_) => Default::default(),
         };
-        self.planner.ticked(t, report.schedule);
+        self.planner.ticked(report.schedule);
         if report.frame.is_some() {
             self.frame_density = density;
         }
@@ -188,9 +190,10 @@ impl Session {
         }
     }
 
-    /// Whether a tick is owed at `now` (07 §2.3).
-    pub fn tick_owed(&self, now: f64) -> bool {
-        self.planner.owed(now)
+    /// Whether a display-link callback (`vsync`) or a timer callback at
+    /// `now` ticks (07 §2.3; see [`super::ticks`]).
+    pub fn ticks(&self, now: f64, vsync: bool) -> bool {
+        self.planner.ticks(now, vsync)
     }
 
     /// What the platform arms next.
@@ -198,13 +201,9 @@ impl Session {
         self.planner.wake(now)
     }
 
-    /// Whether vsyncs arrive: false while the window cannot show frames.
-    pub fn set_vsync_available(&mut self, available: bool) {
-        self.planner.set_vsync_available(available);
-    }
-
-    pub fn vsync_available(&self) -> bool {
-        self.planner.vsync_available()
+    /// Whether the app is suspended, as the last readings said.
+    pub fn suspended(&self) -> bool {
+        self.planner.suspended()
     }
 
     /// The last frame: premultiplied RGBA8, `frame_size()` large.
@@ -324,6 +323,7 @@ mod tests {
             contrast: Contrast::Standard,
             window_focused: true,
             fullscreen: false,
+            suspended: false,
         }
     }
 
@@ -402,24 +402,62 @@ mod tests {
         let (mut s, _) = session(&temp);
         s.set_readings(2.0, readings(300.0, 1.0));
         s.launch(3.0, 7);
-        assert!(s.tick_owed(3.0));
+        assert!(s.ticks(3.0, true));
         assert_eq!(s.wake(3.0), Wake::Vsync);
         let ticked = s.tick(4.0);
         assert_eq!(ticked.frame.as_ref().map(|f| (f.width, f.height)), Some((300, 100)));
         assert_eq!((ticked.density, s.frame_density()), (1.0, 1.0));
-        assert!(!s.tick_owed(5.0));
+        assert!(!s.ticks(5.0, true));
         assert_eq!(s.wake(5.0), Wake::At(1004.0));
         // A density change: the next frame is twice as large, and the
         // frame shown until then keeps its density.
         s.set_readings(6.0, readings(300.0, 2.0));
         assert_eq!(s.frame_density(), 1.0);
-        assert!(s.tick_owed(6.0));
+        assert!(s.ticks(6.0, true));
         let ticked = s.tick(7.0);
         assert_eq!(ticked.frame.as_ref().map(|f| (f.width, f.height)), Some((600, 200)));
         assert_eq!((ticked.density, s.frame_density()), (2.0, 2.0));
         assert_eq!(s.frame_size(), Size { width: 600, height: 200 });
-        s.set_vsync_available(false);
-        assert_eq!(s.wake(8.0), Wake::At(1007.0));
+    }
+
+    #[test]
+    fn a_hidden_window_suspends_the_app() {
+        let temp = TempDir::new("session-suspend");
+        let (mut s, core) = session(&temp);
+        s.set_readings(2.0, readings(300.0, 1.0));
+        s.launch(3.0, 7);
+        s.tick(4.0);
+        assert_eq!(s.wake(5.0), Wake::At(1004.0));
+        // Hidden: the core hears it at once, by the timer, and the due
+        // time then waits.
+        let mut hidden = readings(300.0, 1.0);
+        hidden.suspended = true;
+        s.set_readings(6.0, hidden.clone());
+        assert!(s.suspended());
+        assert_eq!(s.environment().map(|e| e.suspended), Some(true));
+        assert_eq!(s.wake(6.0), Wake::At(6.0));
+        assert!(s.ticks(6.0, false));
+        s.tick(7.0);
+        assert_eq!(s.wake(2000.0), Wake::Idle, "the due time waits");
+        assert!(!s.ticks(2000.0, false) && !s.ticks(2000.0, true));
+        // An input still ticks.
+        s.input(2001.0, InputKind::Back);
+        assert!(s.ticks(2001.0, false));
+        s.tick(2002.0);
+        // Shown again: the next vsync ticks and runs the late timer.
+        s.set_readings(3000.0, readings(300.0, 1.0));
+        assert!(!s.suspended());
+        assert_eq!(s.wake(3000.0), Wake::Vsync);
+        assert!(s.ticks(3001.0, true));
+        let seen = core.seen.borrow();
+        let suspensions: Vec<Option<bool>> = seen
+            .iter()
+            .filter_map(|m| match &m.body {
+                MessageBody::Environment(update) => Some(update.suspended),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(suspensions, [Some(true), Some(false)]);
     }
 
     #[test]
@@ -458,6 +496,6 @@ mod tests {
         s.set_readings(2.0, readings(300.0, 1.0));
         assert!(!s.launch(3.0, 7));
         assert_eq!(s.take_problems().len(), 1, "nothing could be loaded");
-        assert!(!s.tick_owed(4.0));
+        assert!(!s.ticks(4.0, true));
     }
 }

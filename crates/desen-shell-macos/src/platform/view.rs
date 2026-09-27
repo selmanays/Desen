@@ -329,8 +329,9 @@ impl DesenView {
     }
 
     /// Reads the environment, launches with `seed` and runs the first tick
-    /// at once, so the window never shows an empty layer. Returns whether
-    /// the session launched (an empty window does not).
+    /// at once, so the window never shows an empty layer, then arms the
+    /// next one. Returns whether the session launched (an empty window
+    /// does not).
     pub fn launch(&self, window: &NSWindow, seed: u64) -> bool {
         let this = self.as_object();
         let Some(readings) = read_environment(this, window) else { return false };
@@ -345,7 +346,10 @@ impl DesenView {
             .flatten()
             .unwrap_or(false);
         if launched {
-            self.with_state(tick_now);
+            self.with_state(|s| {
+                tick_now(s);
+                schedule(s);
+            });
         }
         launched
     }
@@ -355,15 +359,6 @@ impl DesenView {
         self.with_state(|s| {
             s.deliver(Pending::Input(kind));
             after_messages(s);
-        });
-    }
-
-    /// Re-reads whether the window can show frames and plans the next tick.
-    pub fn update_visibility(&self, window: &NSWindow) {
-        let shows = window.shows_frames();
-        self.with_state(|s| {
-            s.with_session(|session| session.set_vsync_available(shows));
-            schedule(s);
         });
     }
 
@@ -384,7 +379,10 @@ impl DesenView {
     }
 }
 
-/// The environment of the view's window (09 §4.5).
+/// The environment of the view's window (09 §4.5) as it will be once
+/// shown: launch comes just before the window is shown, so the app is not
+/// suspended (the window's occlusion state is only known some time after
+/// it is shown; its notification then tells).
 fn read_environment(this: Id_, window: &NSWindow) -> Option<Readings> {
     let mt = MainThread::get().ok()?;
     let app = NSApplication::shared(mt).ok()?;
@@ -401,6 +399,7 @@ fn read_environment(this: Id_, window: &NSWindow) -> Option<Readings> {
         contrast,
         window_focused: window.is_key(),
         fullscreen: window.is_full_screen(),
+        suspended: false,
     })
 }
 
@@ -487,12 +486,12 @@ fn schedule(state: &ViewState) {
     }
 }
 
-/// Ticks when one is owed: at a vsync, or from the timer while no vsync
-/// can come (with vsyncs the timer only restarts the display link).
+/// Ticks when the planner says so: at a vsync that a tick is owed at, or
+/// from the timer for a message while the app is suspended (otherwise the
+/// timer only restarts the display link).
 fn tick_if_owed(state: &ViewState, vsync: bool) {
     let now = state.now();
-    let owed = state.with_session(|s| s.tick_owed(now) && (vsync || !s.vsync_available()));
-    if owed == Some(true) {
+    if state.with_session(|s| s.ticks(now, vsync)) == Some(true) {
         tick_now(state);
     }
     schedule(state);
@@ -766,14 +765,17 @@ extern "C" fn window_full_screen_changed(this: Id_, _cmd: Sel, _notification: Id
     })
 }
 
+/// The window was minimized, ordered out, covered or moved to another
+/// Space, or came back: a window that cannot be seen suspends the app
+/// (09 §4.5 item 5), as a hidden page does in the web shell.
 extern "C" fn window_occlusion_changed(this: Id_, _cmd: Sel, _notification: Id_) {
     autoreleasepool(|| {
         let Some(state) = state_of(this) else { return };
         // SAFETY: `this` is a live view; main thread.
         let Some(window) = (unsafe { appkit::view_window(this) }) else { return };
-        let shows = window.shows_frames();
-        state.with_session(|s| s.set_vsync_available(shows));
-        schedule(state);
+        let suspended = !window.shows_frames();
+        state.update_readings(|r| r.suspended = suspended);
+        after_messages(state);
     })
 }
 

@@ -1,23 +1,27 @@
 //! When the shell ticks (07 §2.3, 09 §4.8): at the first vsync after any
 //! other message, at every due time the core reports or the first vsync
-//! after it, and at every vsync while the core asks for one. A window that
-//! cannot show frames gets no vsync; then timers stand in, TEST_FRAME apart
-//! for continuous work (07 §2.3 item 4).
+//! after it, and at every vsync while the core asks for one.
+//!
+//! While the app is suspended (its window cannot be seen, 09 §4.5 item 5)
+//! the shell sends no tick for continuous work or due times (07 §2.3 item
+//! 5, §12 item 4): no vsync comes for a hidden window, and rendering it
+//! would only spend the battery. A message still ticks, at once, so its
+//! task runs, `lifecycle.suspend` among them. This is what the web shell
+//! does for a hidden page. After the return the first tick runs the late
+//! timers.
 
 #![forbid(unsafe_code)]
 
 use desen_frame::Schedule;
-
-/// TEST_FRAME (07 §17): the tick interval of a host without vsync.
-pub const TEST_FRAME_MS: f64 = 16.0;
 
 /// What the shell arms next.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Wake {
     /// Run the display link: a tick is owed at the next vsync.
     Vsync,
-    /// A timer at this time (epoch ms). With vsync available it only
-    /// restarts the display link, whose next vsync then ticks.
+    /// A timer at this time (epoch ms). While the window shows it only
+    /// restarts the display link, whose next vsync then ticks; while the
+    /// app is suspended it ticks.
     At(f64),
     /// Nothing is owed until another message.
     Idle,
@@ -30,9 +34,8 @@ pub struct TickPlanner {
     /// The core asked for a tick at the next vsync.
     vsync: bool,
     due: Option<f64>,
-    last_tick: Option<f64>,
-    /// Whether vsyncs arrive: false while the window cannot show frames.
-    vsync_available: bool,
+    /// The app is suspended: its window cannot be seen.
+    suspended: bool,
 }
 
 impl Default for TickPlanner {
@@ -43,7 +46,7 @@ impl Default for TickPlanner {
 
 impl TickPlanner {
     pub fn new() -> Self {
-        TickPlanner { dirty: false, vsync: false, due: None, last_tick: None, vsync_available: true }
+        TickPlanner { dirty: false, vsync: false, due: None, suspended: false }
     }
 
     /// A message other than a tick went to the core.
@@ -51,32 +54,33 @@ impl TickPlanner {
         self.dirty = true;
     }
 
-    /// A tick at `t` answered with `schedule`.
-    pub fn ticked(&mut self, t: f64, schedule: Schedule) {
+    /// A tick answered with `schedule`.
+    pub fn ticked(&mut self, schedule: Schedule) {
         self.dirty = false;
         self.vsync = schedule.vsync;
         self.due = schedule.due.filter(|d| d.is_finite());
-        self.last_tick = Some(t);
     }
 
-    /// Whether vsyncs arrive. Without them [`TickPlanner::wake`] plans
-    /// timers only.
-    pub fn set_vsync_available(&mut self, available: bool) {
-        self.vsync_available = available;
+    pub fn set_suspended(&mut self, suspended: bool) {
+        self.suspended = suspended;
     }
 
-    pub fn vsync_available(&self) -> bool {
-        self.vsync_available
+    pub fn suspended(&self) -> bool {
+        self.suspended
     }
 
-    /// Whether a tick is owed at `now`.
+    /// Whether a tick is owed at `now` by the rules of 07 §2.3 item 1,
+    /// suspended or not.
     pub fn owed(&self, now: f64) -> bool {
         self.dirty || self.vsync || self.due.is_some_and(|d| d <= now)
     }
 
-    /// Whether the display link should run at `now`.
-    pub fn wants_vsync(&self, now: f64) -> bool {
-        self.vsync_available && self.owed(now)
+    /// Whether a callback at `now` ticks: a display-link callback
+    /// (`vsync`) or the timer's. While the window shows, a vsync ticks
+    /// when a tick is owed and the timer only restarts the display link.
+    /// While suspended either ticks for a message and nothing else does.
+    pub fn ticks(&self, now: f64, vsync: bool) -> bool {
+        if self.suspended { self.dirty } else { vsync && self.owed(now) }
     }
 
     /// The core's earliest pending timer.
@@ -86,16 +90,10 @@ impl TickPlanner {
 
     /// What to arm at `now`.
     pub fn wake(&self, now: f64) -> Wake {
-        if self.vsync_available {
-            return if self.owed(now) { Wake::Vsync } else { self.due.map_or(Wake::Idle, Wake::At) };
+        if self.suspended {
+            return if self.dirty { Wake::At(now) } else { Wake::Idle };
         }
-        if self.dirty || self.due.is_some_and(|d| d <= now) {
-            Wake::At(now)
-        } else if self.vsync {
-            Wake::At(self.last_tick.map_or(now, |t| t + TEST_FRAME_MS).max(now))
-        } else {
-            self.due.map_or(Wake::Idle, Wake::At)
-        }
+        if self.owed(now) { Wake::Vsync } else { self.due.map_or(Wake::Idle, Wake::At) }
     }
 }
 
@@ -107,25 +105,25 @@ mod tests {
         Schedule { due, vsync }
     }
 
-    /// A planner after one tick at t = 100 with `due` and `vsync`, then
-    /// `message` or not.
-    fn planner(due: Option<f64>, vsync: bool, message: bool, available: bool) -> TickPlanner {
+    /// A planner after one tick with `due` and `vsync`, then `message` or
+    /// not, `suspended` or not.
+    fn planner(due: Option<f64>, vsync: bool, message: bool, suspended: bool) -> TickPlanner {
         let mut p = TickPlanner::new();
-        p.ticked(100.0, schedule(due, vsync));
+        p.ticked(schedule(due, vsync));
         if message {
             p.message();
         }
-        p.set_vsync_available(available);
+        p.set_suspended(suspended);
         p
     }
 
     #[test]
     fn a_new_planner_waits_for_a_message() {
         let mut p = TickPlanner::new();
-        assert!(!p.owed(0.0));
+        assert!(!p.owed(0.0) && !p.suspended());
         assert_eq!(p.wake(0.0), Wake::Idle);
         p.message();
-        assert!(p.owed(0.0) && p.wants_vsync(0.0));
+        assert!(p.owed(0.0) && p.ticks(0.0, true) && !p.ticks(0.0, false));
         assert_eq!(p.wake(0.0), Wake::Vsync);
     }
 
@@ -143,40 +141,56 @@ mod tests {
             (Some(f64::NAN), false, false, Wake::Idle, false),
         ];
         for (due, vsync, message, wake, owed) in cases {
-            let p = planner(due, vsync, message, true);
+            let p = planner(due, vsync, message, false);
             assert_eq!((p.wake(150.0), p.owed(150.0)), (wake, owed), "{due:?} {vsync} {message}");
-            assert_eq!(p.wants_vsync(150.0), owed);
+            assert_eq!(p.ticks(150.0, true), owed, "a vsync ticks when one is owed");
+            assert!(!p.ticks(150.0, false), "the timer only restarts the display link");
         }
     }
 
     #[test]
-    fn wakes_by_timer_without_vsync() {
-        // No vsync can fire: a message or a due time that has come ticks at
-        // once, continuous work every TEST_FRAME.
+    fn a_suspended_app_ticks_only_for_messages() {
+        // No vsync comes for a hidden window: a message ticks at once by
+        // the timer; continuous work and due times wait for the return.
         let cases = [
-            (None, false, false, Wake::Idle),
-            (None, false, true, Wake::At(150.0)),
-            (None, true, false, Wake::At(150.0)),
-            (Some(200.0), false, false, Wake::At(200.0)),
-            (Some(120.0), false, false, Wake::At(150.0)),
-            (Some(200.0), true, false, Wake::At(150.0)),
+            (None, false, false, Wake::Idle, false),
+            (None, false, true, Wake::At(150.0), true),
+            (None, true, false, Wake::Idle, false),
+            (Some(200.0), false, false, Wake::Idle, false),
+            (Some(120.0), false, false, Wake::Idle, false),
+            (Some(120.0), true, true, Wake::At(150.0), true),
         ];
-        for (due, vsync, message, wake) in cases {
-            let p = planner(due, vsync, message, false);
+        for (due, vsync, message, wake, ticks) in cases {
+            let p = planner(due, vsync, message, true);
             assert_eq!(p.wake(150.0), wake, "{due:?} {vsync} {message}");
-            assert!(!p.wants_vsync(150.0));
+            assert_eq!((p.ticks(150.0, false), p.ticks(150.0, true)), (ticks, ticks), "{due:?} {vsync}");
         }
-        let p = planner(None, true, false, false);
-        assert_eq!(p.wake(105.0), Wake::At(116.0), "TEST_FRAME after the last tick");
+    }
+
+    #[test]
+    fn the_return_ticks_what_waited() {
+        // Suspended with continuous work and a due time that passed: the
+        // return owes a tick at the next vsync, which runs the late timer.
+        let mut p = planner(Some(120.0), true, false, true);
+        assert_eq!(p.wake(500.0), Wake::Idle);
+        p.set_suspended(false);
+        p.message();
+        assert_eq!(p.wake(500.0), Wake::Vsync);
+        assert!(p.ticks(500.0, true));
+        p.ticked(schedule(Some(900.0), false));
+        assert_eq!(p.wake(500.0), Wake::At(900.0));
     }
 
     #[test]
     fn a_tick_clears_what_it_answered() {
-        let mut p = planner(None, false, true, true);
-        p.ticked(160.0, schedule(Some(900.0), false));
+        let mut p = planner(None, false, true, false);
+        p.ticked(schedule(Some(900.0), false));
         assert!(!p.owed(160.0));
         assert_eq!(p.due(), Some(900.0));
         assert_eq!(p.wake(160.0), Wake::At(900.0));
         assert!(p.owed(900.0));
+        let mut p = planner(None, false, true, true);
+        p.ticked(schedule(Some(900.0), true));
+        assert!(!p.ticks(160.0, false), "suspended, the tick answered the message");
     }
 }

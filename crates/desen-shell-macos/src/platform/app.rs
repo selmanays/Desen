@@ -204,7 +204,6 @@ fn start(mt: MainThread, options: &Options) -> Result<(ExitCode, Option<Weak<Tra
             Some(smoke::start(mt, &app, &window, &view, trace, end)?)
         }
     };
-    view.update_visibility(&window);
     app.run();
 
     // The window closed. AppKit keeps a closed window alive for a while,

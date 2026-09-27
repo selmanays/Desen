@@ -79,6 +79,7 @@ fn main() {
         contrast: Contrast::Standard,
         window_focused: false,
         fullscreen: false,
+        suspended: false,
     };
 
     let mt = MainThread::get().unwrap();
