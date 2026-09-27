@@ -64,6 +64,25 @@ pub trait Scene: AsScene {
     fn unchanged(&self, _thing: ThingId) -> bool {
         false
     }
+
+    /// A mark of the scene's present for [`Scene::unchanged_since`];
+    /// `None` when the scene cannot tell.
+    fn mark(&self) -> Option<u64> {
+        None
+    }
+
+    /// Whether every leaf of `thing` reads now what it read at `mark`, even
+    /// when others read it in between. `false` when the scene cannot tell.
+    fn unchanged_since(&self, _thing: ThingId, _mark: u64) -> bool {
+        false
+    }
+
+    /// The leaves whose path starts with `prefix` that some line of
+    /// `thing` may set; each other such leaf that is not a bind leaf reads
+    /// its schema default. `None` when the scene cannot tell.
+    fn assigned(&self, _thing: ThingId, _prefix: &str) -> Option<Vec<&'static str>> {
+        None
+    }
 }
 
 /// A view of any scene, sized or not, as `dyn Scene`.

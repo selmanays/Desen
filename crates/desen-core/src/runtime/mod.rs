@@ -25,7 +25,10 @@
 //!   pre-order with their parent, identity and definition; `leaf` and
 //!   `effective` read any leaf of a thing (resolved or effective,
 //!   schema/00 §10.2). Reads are reactive and cached; they may report
-//!   runtime diagnostics.
+//!   runtime diagnostics. `leaves_unchanged_since` says whether a thing's
+//!   leaves still read what they read at a `mark`, `assigned` which leaves
+//!   its lines can set and `handles` whether it has a handler for an
+//!   event.
 //! - **Readouts.** Per-thing readouts that the engine maintains (hovered,
 //!   pressed, focused, text-editing, scroll offset…) are written with
 //!   `set_readout`; unset readouts read their schema default. Parameterized
@@ -361,6 +364,11 @@ impl Runtime {
         self.w.pre_order().into_iter().filter_map(|r| self.info(r)).collect()
     }
 
+    /// The runtime identity of a thing (08 §6.2).
+    pub fn identity(&self, thing: ThingRef) -> Option<Rc<str>> {
+        self.w.thing(thing).map(|t| t.identity.clone())
+    }
+
     pub fn info(&self, thing: ThingRef) -> Option<ThingInfo> {
         let t = self.w.thing(thing)?;
         let def = self.w.program.def(t.def)?;
@@ -543,6 +551,20 @@ impl Runtime {
         self.g.changes()
     }
 
+    /// A mark for `leaves_unchanged_since`: the reactive graph's clock.
+    pub fn mark(&self) -> u64 {
+        self.g.clock()
+    }
+
+    /// Whether every leaf of `thing` read so far has kept the value it had
+    /// at `mark`, whoever read it since: none is stale and none changed
+    /// after the mark. A thing none of whose leaves was read yet has not.
+    pub fn leaves_unchanged_since(&self, thing: ThingRef, mark: u64) -> bool {
+        self.w.thing(thing).is_some_and(|t| {
+            !t.leaves.is_empty() && t.leaves.values().all(|&id| self.g.unchanged_since(id, mark))
+        })
+    }
+
     /// Runtime diagnostics since the last call, in the order they occurred.
     pub fn take_diagnostics(&mut self) -> Vec<Diagnostic> {
         std::mem::take(&mut self.w.diagnostics)
@@ -566,6 +588,42 @@ impl Runtime {
     /// The definition a thing instantiates.
     pub fn def(&self, thing: ThingRef) -> Option<DefId> {
         self.w.thing(thing).map(|t| t.def)
+    }
+
+    /// The leaves whose path starts with `prefix` that a property line of
+    /// a thing can assign, in its template or its own layer; each other such
+    /// leaf that is not a bind leaf reads its schema default. `None` when a
+    /// spread can assign any of them, or the thing is not mounted.
+    pub fn assigned(&self, thing: ThingRef, prefix: &str) -> Option<Vec<&'static str>> {
+        let t = self.w.thing(thing)?;
+        let program = &self.w.program;
+        let mut out = Vec::new();
+        for d in [t.template, Some(t.def)].into_iter().flatten().filter_map(|d| program.def(d)) {
+            if d.layer.spread.is_some() {
+                return None;
+            }
+            for line in &d.layer.props {
+                let composite = line.composite.iter().map(|target| target.leaf);
+                for leaf in line.whole.iter().copied().chain(composite) {
+                    if leaf.starts_with(prefix) && !out.contains(&leaf) {
+                        out.push(leaf);
+                    }
+                }
+            }
+        }
+        Some(out)
+    }
+
+    /// Whether a thing has a handler line for the ontology event `path`,
+    /// with any filter arguments, in its template or its own layer.
+    pub fn handles(&self, thing: ThingRef, path: &str) -> bool {
+        let Some(t) = self.w.thing(thing) else { return false };
+        let program = &self.w.program;
+        [t.template, Some(t.def)].into_iter().flatten().filter_map(|d| program.def(d)).any(|d| {
+            d.layer.handlers.iter().any(
+                |line| matches!(&line.kind, crate::compile::HandlerKind::Event { path: p, .. } if *p == path),
+            )
+        })
     }
 }
 

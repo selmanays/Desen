@@ -173,10 +173,17 @@ pub trait Program: Scene {
     /// Runtime diagnostics since the last call, in order.
     fn take_diagnostics(&mut self) -> Vec<Diagnostic>;
 
-    /// The runtime identity of a thing (08 §6.2), for tools and tests; a
-    /// program without identities answers `None`.
+    /// The runtime identity of a thing (08 §6.2), which also names its
+    /// semantics node (09 §5.9); a program without identities answers
+    /// `None`.
     fn identity(&self, _thing: ThingId) -> Option<Rc<str>> {
         None
+    }
+
+    /// Whether a thing has a handler for the ontology event `path`, with
+    /// any filter arguments; a program without handlers answers `false`.
+    fn handles(&self, _thing: ThingId, _path: &str) -> bool {
+        false
     }
 }
 
@@ -208,6 +215,18 @@ impl<S: Scene> Scene for Inert<S> {
 
     fn unchanged(&self, thing: ThingId) -> bool {
         self.0.unchanged(thing)
+    }
+
+    fn mark(&self) -> Option<u64> {
+        self.0.mark()
+    }
+
+    fn unchanged_since(&self, thing: ThingId, mark: u64) -> bool {
+        self.0.unchanged_since(thing, mark)
+    }
+
+    fn assigned(&self, thing: ThingId, prefix: &str) -> Option<Vec<&'static str>> {
+        self.0.assigned(thing, prefix)
     }
 }
 
