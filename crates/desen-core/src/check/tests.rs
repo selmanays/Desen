@@ -391,7 +391,7 @@ fn functions() {
         "  state.local: { $f = \"numeric\", $s = \"1\" }\n  content.text.value: \"{parse($s, $f)}\"\n",
     );
     expect_home("D2604", "  content.text.value: trim($x -> $x)\n");
-    expect_home("D2605", "  content.text.value: format-number(1, 30)\n");
+    expect_home("D2605", "  geometry.size.width: round(1.5, 0)\n");
     expect_home("D2605", "  content.text.value: format-shortcut(\"mod+cmd+s\")\n");
     expect_home("D2605", "  geometry.size.width: sqrt(-1)\n");
     expect_home("D2605", "  content.text.value: \"{now(1ms)}\"\n");
@@ -900,6 +900,24 @@ fn check_value_reports_panel_errors() {
         let codes = value_codes(key, source);
         assert!(codes.contains(&code), "{key}: {source}: expected {code}, got {codes:?}");
     }
+}
+
+/// A constant that uses what this engine build does not carry is not
+/// evaluated, so it gives no D2605 (docs/mvp-subset.md, Diagnostics).
+#[test]
+fn constants_this_build_cannot_evaluate_are_unknown() {
+    for (key, source) in [
+        ("content.text.value", "upper(\"a\")"),
+        ("content.text.value", "format-number(1, 30)"),
+        ("content.text.value", "trim(lower(\"A\"))"),
+        ("geometry.size.width", "count(ui::star)"),
+    ] {
+        let codes = value_codes(key, source);
+        assert!(codes.is_empty(), "{key}: {source}: {codes:?}");
+    }
+    clean_home("  content.text.value: upper(\"a\")\n");
+    // A function the build carries is still evaluated.
+    assert_eq!(value_codes("geometry.size.width", "round(1.5, 0)"), ["D2605"]);
 }
 
 #[test]
