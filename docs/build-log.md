@@ -4,6 +4,11 @@ MVP'nin inşası sırasında yapılanların kısa kaydı. En yeni kayıt en üst
 
 ## 2026-09-27
 
+**07:00 — 3. dalga başladı.** Yedi ajan ayrı worktree'lerde çalışıyor:
+- İncelemenin kalan 26 küçük bulgusu: runtime, load, eval ve types, check, syntax, renderer ve CLI.
+- MVP kapsamında olup eksik kalan iki engine parçası: semantics diff ve scroll anchoring (S13).
+- Engine'in gerçeklemediği bir yapıyı kullanan package artık runtime'da R7005'le değil, load'da R7401'le reddedilecek. R7005'in anlamı "domain dışı argüman"dır.
+
 **06:50 — mvp.md'nin kuralları tarayıcıda tek tek denendi.** Hepsi yazıldığı gibi çalışıyor:
 - **Açılış temizliği:** Yeni doğmuş thing seçiliyken sayfa kapanınca bir sonraki açılışta o boş thing yok oluyor.
 - **Pages:** "+ Page" boş bir Page 2 doğurup açıyor. Page 1'e dönülünce boş Page 2 yok oluyor.
