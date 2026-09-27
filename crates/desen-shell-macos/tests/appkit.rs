@@ -122,7 +122,190 @@ fn main() {
     });
     assert_eq!(drops.get(), 1, "dealloc freed the view's state and its engine");
     let _ = std::fs::remove_dir_all(&data);
+
+    autoreleasepool(|| clipboard(mt));
+    autoreleasepool(|| edit_menu(mt));
+    // Cursors need the application's connection to the window server.
+    let _app = desen_shell_macos::platform::app::application(mt).unwrap();
+    autoreleasepool(cursors);
+    autoreleasepool(surfaces);
     println!("appkit: ok");
+}
+
+/// A pasteboard of the test's own (never the user's clipboard): plain text
+/// goes in and comes back; a file on it crosses with a reference, its
+/// bytes and its type (09 §5.6).
+#[cfg(target_os = "macos")]
+fn clipboard(mt: desen_shell_macos::platform::objc::MainThread) {
+    use desen_shell_macos::files::Files;
+    use desen_shell_macos::platform::pasteboard::{Pasteboard, mime_type};
+
+    let pasteboard = Pasteboard::private(mt).unwrap();
+    assert_eq!(pasteboard.text(), None);
+    assert!(pasteboard.write_text("héllo 😀\u{FEFF}"));
+    assert_eq!(pasteboard.text().as_deref(), Some("héllo 😀\u{FEFF}"));
+    assert!(pasteboard.file_paths().is_empty());
+
+    let folder = std::env::temp_dir().join(format!("desen-macos-appkit-files-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let png = folder.join("pasted.png");
+    std::fs::write(&png, b"\x89PNG").unwrap();
+    assert!(pasteboard.write_files(&[png.as_path()]));
+    let files = std::cell::RefCell::new(Files::new());
+    let content = pasteboard.content(&files);
+    let files = files.into_inner();
+    assert_eq!(content.files.len(), 1, "{content:?}");
+    let file = &content.files[0];
+    assert_eq!((file.name.as_str(), file.mime_type.as_str(), file.size), ("pasted.png", "image/png", 4));
+    assert_eq!(file.bytes.as_deref(), Some(&b"\x89PNG"[..]));
+    assert_eq!(files.path(file.reference).and_then(|p| p.file_name()), png.file_name());
+    assert_eq!(mime_type(std::path::Path::new("notes.txt")).as_deref(), Some("text/plain"));
+    assert_eq!(mime_type(std::path::Path::new("no-extension")), None);
+    let _ = std::fs::remove_dir_all(&folder);
+}
+
+/// An IOSurface takes a frame's damage as BGRA and gives back exactly the
+/// frame; the presenter writes only what changed, never into the buffer
+/// on screen.
+#[cfg(target_os = "macos")]
+fn surfaces() {
+    use desen_frame::Size;
+    use desen_shell::pixels::PixelRect;
+    use desen_shell_macos::platform::surface::{Presenter, Surface};
+    use desen_shell_macos::present::Copy;
+
+    let (w, h) = (5usize, 3usize);
+    let frame: Vec<u8> = (0..w * h * 4).map(|i| (i * 7 % 251) as u8).collect();
+    let surface = Surface::new(w, h).unwrap();
+    assert!(surface.copy(&frame, &Copy::Full));
+    assert_eq!(surface.read().unwrap(), frame);
+    let mut changed = frame.clone();
+    changed[(w + 2) * 4..(w + 3) * 4].copy_from_slice(&[1, 2, 3, 255]);
+    assert!(surface.copy(&changed, &Copy::Rects(vec![PixelRect { x: 2, y: 1, width: 1, height: 1 }])));
+    assert_eq!(surface.read().unwrap(), changed);
+
+    let mut presenter = Presenter::new();
+    let size = Size { width: w as u32, height: h as u32 };
+    let full = PixelRect { x: 0, y: 0, width: size.width, height: size.height };
+    let first = presenter.prepare(&frame, size, &[full]).unwrap();
+    presenter.take_shown(first).unwrap();
+    let second = presenter.prepare(&changed, size, &[PixelRect { x: 2, y: 1, width: 1, height: 1 }]).unwrap();
+    assert_ne!(first, second, "never the buffer on screen");
+    assert_eq!(presenter.buffers(), 2);
+}
+
+/// Every cursor `launch` lists is one AppKit has; an image the core drew
+/// becomes a cursor of its size in points (09 §5.8).
+#[cfg(target_os = "macos")]
+fn cursors() {
+    use desen_frame::Point;
+    use desen_shell::host::{Bitmap, CursorBitmap};
+    use desen_shell_macos::cursors::{Native, launch_cursors, native};
+    use desen_shell_macos::platform::cursor::{has_macos15_cursors, image_cursor, native_cursor};
+    use desen_shell_macos::platform::objc::{NSSize, Sel, send};
+
+    let macos15 = has_macos15_cursors();
+    for kind in launch_cursors(macos15) {
+        let native = native(kind, macos15).unwrap();
+        native_cursor(native).unwrap_or_else(|e| panic!("{kind:?} as {native:?}: {e}"));
+    }
+    // The shared cursors are AppKit's own objects.
+    assert_eq!(
+        native_cursor(Native::IBeam).unwrap().as_ptr(),
+        native_cursor(Native::IBeam).unwrap().as_ptr()
+    );
+    let image = CursorBitmap {
+        bitmap: Bitmap { width: 8, height: 4, pixels: vec![0x80; 8 * 4 * 4] },
+        hotspot: Point { x: 2.0, y: 2.0 },
+    };
+    let cursor = image_cursor(&image, 2.0).unwrap();
+    // SAFETY: `-image` returns the cursor's +0 NSImage; `-size` NSSize;
+    // `-hotSpot` NSPoint.
+    let (size, hotspot): (NSSize, desen_shell_macos::platform::objc::NSPoint) = unsafe {
+        let ns_image: *mut desen_shell_macos::platform::ffi::Object =
+            send(cursor.as_ptr(), Sel::register(c"image"), ());
+        (send(ns_image, Sel::register(c"size"), ()), send(cursor.as_ptr(), Sel::register(c"hotSpot"), ()))
+    };
+    assert_eq!((size.width, size.height, hotspot.x, hotspot.y), (4.0, 2.0, 1.0, 1.0));
+    let hidden = native_cursor(Native::Hidden).unwrap();
+    assert_ne!(hidden.as_ptr(), native_cursor(Native::Arrow).unwrap().as_ptr());
+}
+
+/// The menu bar: its menus' items send the standard actions, and the
+/// chords of every item but the Edit ones are chords the system keeps
+/// (09 §4.4 item 5); the edit menu of a text input has the core's
+/// commands, sent to the view (09 §5.10 item 4).
+#[cfg(target_os = "macos")]
+fn edit_menu(mt: desen_shell_macos::platform::objc::MainThread) {
+    use desen_frame::EditCommand;
+    use desen_shell_macos::keys::{KeyFields, is_reserved};
+    use desen_shell_macos::platform::appkit::{NSMenu, NSMenuItem};
+    use desen_shell_macos::platform::menu::{edit_menu_for, main_menu};
+    use desen_shell_macos::platform::objc::Message;
+
+    let app = desen_shell_macos::platform::app::application(mt).unwrap();
+    let bar = main_menu(mt, &app, "Desen").unwrap();
+    // SAFETY: the bar's items and their submenus live as long as the bar.
+    let item = |ptr| unsafe { NSMenuItem::from_ptr(ptr) }.unwrap();
+    // SAFETY: as above; a submenu is an NSMenu.
+    let menu_of = |i: &NSMenuItem| unsafe { i.submenu().cast::<NSMenu>().as_ref() }.expect("a submenu");
+    type Row = (String, String, String, u64);
+    let rows = |menu: &NSMenu| -> Vec<Row> {
+        menu.items()
+            .into_iter()
+            .map(item)
+            .map(|i| (i.title(), i.action().name(), i.key_equivalent(), i.modifiers()))
+            .collect()
+    };
+    let menus: Vec<(String, Vec<Row>)> =
+        bar.items().into_iter().map(item).map(|i| (i.title(), rows(menu_of(i)))).collect();
+    let titles: Vec<&str> =
+        menus.iter().map(|(_, items)| items.first().map_or("", |r| r.0.as_str())).collect();
+    assert_eq!(titles, ["About Desen", "Close", "Cut", "Minimize"]);
+    let cmd = 1u64 << 20;
+    let (_, edit) = &menus[2];
+    let edit: Vec<(&str, &str, &str)> =
+        edit.iter().map(|r| (r.0.as_str(), r.1.as_str(), r.2.as_str())).collect();
+    assert_eq!(
+        edit,
+        [
+            ("Cut", "cut:", "x"),
+            ("Copy", "copy:", "c"),
+            ("Paste", "paste:", "v"),
+            ("Select All", "selectAll:", "a")
+        ]
+    );
+    // Every other chord is one the system keeps: the core never sees it.
+    for (menu, items) in [&menus[0], &menus[1], &menus[3]] {
+        for (title, action, key, modifiers) in items.iter().filter(|r| !r.2.is_empty()) {
+            let fields = KeyFields {
+                key_code: 0,
+                characters: key.clone(),
+                unmodified: key.clone(),
+                ignoring: key.clone(),
+                modifier_flags: *modifiers,
+                repeat: false,
+            };
+            assert!(is_reserved(&fields), "{menu} › {title} ({action}) {key} {modifiers:#x}");
+            assert!(modifiers & cmd != 0);
+        }
+    }
+    // The edit menu of a text input.
+    let target = bar.as_object();
+    let context = edit_menu_for(mt, &[EditCommand::Copy, EditCommand::SelectAll], target).unwrap();
+    let context: Vec<(String, String, String)> = context
+        .items()
+        .into_iter()
+        .map(item)
+        .map(|i| (i.title(), i.action().name(), i.key_equivalent()))
+        .collect();
+    assert_eq!(
+        context,
+        [
+            ("Copy".to_string(), "copy:".to_string(), String::new()),
+            ("Select All".to_string(), "selectAll:".to_string(), String::new())
+        ]
+    );
 }
 
 #[cfg(not(target_os = "macos"))]

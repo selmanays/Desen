@@ -3,13 +3,14 @@
 //! fresh data folder: `--smoke`, which closes its window, then
 //! `--smoke quit`, which quits through `terminate:`. Each run checks
 //! itself (see `platform::smoke`), must end by itself with exit code 0,
-//! and leaves its data folder behind for the checks here. The run bounds
+//! and leaves its data folder behind for the checks here; the quit run
+//! must have written its queued stored values before it ended. The run bounds
 //! each of its steps; the time it took is printed, not judged, so a
 //! loaded machine does not fail a run that works.
 //! Without `DESEN_WINDOW=1` it prints "skipped": a test run never opens
 //! windows unasked.
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::print_stdout)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::print_stdout, clippy::print_stderr)]
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus};
@@ -19,12 +20,26 @@ use std::time::{Duration, Instant};
 /// fire.
 const LIMIT: Duration = Duration::from_secs(120);
 
-fn run(args: &[&str]) -> (ExitStatus, Duration) {
+/// Runs the app; returns how it ended, how long it took and what it
+/// reported, which is printed too.
+fn run(args: &[&str]) -> (ExitStatus, Duration, String) {
     let started = Instant::now();
-    let mut child = Command::new(env!("CARGO_BIN_EXE_desen-shell-macos")).args(args).spawn().unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_desen-shell-macos"))
+        .args(args)
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stderr = child.stderr.take().unwrap();
+    let reader = std::thread::spawn(move || {
+        let mut text = String::new();
+        let _ = std::io::Read::read_to_string(&mut stderr, &mut text);
+        text
+    });
     loop {
         if let Some(status) = child.try_wait().unwrap() {
-            return (status, started.elapsed());
+            let reported = reader.join().unwrap();
+            eprint!("{reported}");
+            return (status, started.elapsed(), reported);
         }
         if started.elapsed() > LIMIT {
             let _ = child.kill();
@@ -56,15 +71,22 @@ fn main() {
     let package = package.to_str().unwrap();
     let data_arg = data.to_str().unwrap();
 
-    let (status, took) = run(&["--package", package, "--data", data_arg, "--smoke", "--seed", "7"]);
+    let (status, took, _) = run(&["--package", package, "--data", data_arg, "--smoke", "--seed", "7"]);
     println!("smoke close: {status} in {took:?}");
     assert!(status.success(), "the close run failed: {status}");
     let archive = desen_core::base::archive::archive_folder(Path::new(package)).unwrap().to_bytes();
     assert_eq!(std::fs::read(data.join("last-good.dsnpkg")).unwrap(), archive, "last-good is the package");
 
-    let (status, took) = run(&["--package", package, "--data", data_arg, "--smoke", "quit", "--seed", "8"]);
+    let (status, took, reported) =
+        run(&["--package", package, "--data", data_arg, "--smoke", "quit", "--seed", "8"]);
     println!("smoke quit: {status} in {took:?}");
     assert!(status.success(), "the quit run failed: {status}");
+    // Quitting ends with `exit`: the stored values queued for the writer
+    // thread were written before it.
+    assert!(
+        reported.contains("smoke: quit: the stored values are on disk"),
+        "no writer thread was flushed before quitting"
+    );
     assert_eq!(std::fs::read(data.join("last-good.dsnpkg")).unwrap(), archive);
     assert!(data.join("storage").is_dir(), "the storage folder is there");
     let files = stored(&data);

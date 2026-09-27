@@ -11,16 +11,16 @@ use std::fs;
 
 use desen_core::engine::Engine;
 use desen_frame::{
-    EnvironmentValues, Input, InputKind, InputResult, Launch, Message, MessageBody, RuntimeDiagnostic,
-    Schedule, Size,
+    Cursor, EnvironmentValues, Input, InputKind, InputResult, Launch, Message, MessageBody,
+    RuntimeDiagnostic, Schedule, Size,
 };
 use desen_render_cpu::Renderer;
 use desen_shell::host::{FrameReport, Host, HostOutput, ShellRequest};
 
 use super::Problem;
-use super::environment::{Readings, diff};
+use super::environment::{PlatformSettings, Readings, diff};
 use super::load::{Archives, Source, load};
-use super::storage::{DataDir, DiskStorage};
+use super::storage::{DataDir, DiskStorage, StorageWriter, StoreOp};
 use super::ticks::{TickPlanner, Wake};
 
 /// What one tick brought that the platform acts on. Stored values are
@@ -42,13 +42,20 @@ pub struct Session {
     planner: TickPlanner,
     data: DataDir,
     storage: DiskStorage,
+    /// The thread stored values are written on, once the platform asked
+    /// for it; until then they are written as they come.
+    writer: Option<StorageWriter>,
     source: Option<Source>,
     /// The platform's latest readings.
     readings: Option<Readings>,
+    /// The user's settings the platform read (07 §17 item 4).
+    settings: PlatformSettings,
     /// The environment the core has: what `launch` sent, with every
     /// `environment` message since. `None` before launch.
     sent: Option<EnvironmentValues>,
     next_input: u64,
+    /// The cursors the platform shows by itself (09 §4.3 item 5).
+    cursors: Vec<Cursor>,
     /// The density of the last rendered frame.
     frame_density: f64,
     problems: Vec<Problem>,
@@ -71,10 +78,13 @@ impl Session {
             planner: TickPlanner::new(),
             data,
             storage,
+            writer: None,
             source,
             readings: None,
+            settings: PlatformSettings::default(),
             sent: None,
             next_input: 1,
+            cursors: Vec::new(),
             frame_density: 1.0,
             problems,
         }
@@ -109,34 +119,83 @@ impl Session {
     /// suspended goes to the tick planner too.
     pub fn set_readings(&mut self, t: f64, readings: Readings) {
         self.planner.set_suspended(readings.suspended);
-        if let Some(sent) = &self.sent {
-            let mut values = readings.values();
-            values.modality = sent.modality;
-            if let Some(update) = diff(sent, &values) {
-                self.sent = Some(values);
-                self.send(t, MessageBody::Environment(update));
-            }
-        }
         self.readings = Some(readings);
+        self.send_changes(t);
+    }
+
+    /// Takes the user's settings (07 §17 item 4); after launch those that
+    /// changed go to the core, as the readings do.
+    pub fn set_settings(&mut self, t: f64, settings: PlatformSettings) {
+        self.settings = settings;
+        self.send_changes(t);
+    }
+
+    /// The whole environment of the readings and the settings.
+    fn values(&self) -> Option<EnvironmentValues> {
+        let mut values = self.readings.as_ref()?.values();
+        self.settings.apply(&mut values);
+        Some(values)
+    }
+
+    /// After launch, the fields that changed since the core last heard of
+    /// them, as one `environment` message; the core keeps its modality.
+    fn send_changes(&mut self, t: f64) {
+        let (Some(sent), Some(mut values)) = (&self.sent, self.values()) else { return };
+        values.modality = sent.modality;
+        if let Some(update) = diff(sent, &values) {
+            self.sent = Some(values);
+            self.send(t, MessageBody::Environment(update));
+        }
+    }
+
+    /// The cursors `launch` lists: those the platform shows by itself.
+    pub fn set_cursors(&mut self, cursors: Vec<Cursor>) {
+        self.cursors = cursors;
+    }
+
+    /// Writes stored values on a thread of their own from now on, so a
+    /// tick never waits for the disk. Returns whether it does: without a
+    /// thread they keep being written as they come.
+    pub fn write_in_background(&mut self) -> bool {
+        if self.writer.is_none() {
+            self.writer = StorageWriter::start(self.storage.clone());
+        }
+        self.writer.is_some()
+    }
+
+    /// Waits until every stored value sent so far is on disk: before the
+    /// app ends, which runs no destructor. Returns whether a writer
+    /// thread had them to write; without one they were written as they
+    /// came.
+    pub fn flush_storage(&mut self) -> bool {
+        let Some(writer) = &self.writer else { return false };
+        writer.flush();
+        let problems = writer.take_problems();
+        self.problems.extend(problems);
+        true
     }
 
     /// Sends `launch` (09 §4.3): `seed`, the whole environment from the
-    /// readings, every stored value, no deep link, and no cursor this shell
-    /// shows by itself yet. Returns whether it launched: it needs a loaded
-    /// archive and readings, and happens once.
+    /// readings, every stored value, no deep link, and the platform's own
+    /// cursors. Returns whether it launched: it needs a loaded archive and
+    /// readings, and happens once.
     pub fn launch(&mut self, t: f64, seed: u64) -> bool {
         if self.source.is_none() || self.sent.is_some() {
             return false;
         }
-        let Some(readings) = &self.readings else { return false };
-        let environment = readings.values();
+        let Some(environment) = self.values() else { return false };
         let (storage, problems) = self.storage.snapshot();
         self.problems.extend(problems);
         if let Err(e) = fs::create_dir_all(self.storage.dir()) {
             self.problems.push(Problem(format!("cannot create {}: {e}", self.storage.dir().display())));
         }
-        let launch =
-            Launch { seed, environment: environment.clone(), storage, deep_link: None, cursors: Vec::new() };
+        let launch = Launch {
+            seed,
+            environment: environment.clone(),
+            storage,
+            deep_link: None,
+            cursors: self.cursors.clone(),
+        };
         self.sent = Some(environment);
         self.send(t, MessageBody::Launch(launch));
         true
@@ -168,13 +227,21 @@ impl Session {
         }
         let mut requests = Vec::new();
         for request in report.requests {
-            let written = match request {
-                ShellRequest::StorageWrite { key, value } => self.storage.write(&key, &value),
-                ShellRequest::StorageDelete { key } => self.storage.delete(&key),
+            let op = match request {
+                ShellRequest::StorageWrite { key, value } => StoreOp::Write { key, value },
+                ShellRequest::StorageDelete { key } => StoreOp::Delete { key },
                 other => {
                     requests.push(other);
+                    continue;
+                }
+            };
+            let written = match (&self.writer, op) {
+                (Some(writer), op) => {
+                    writer.push(op);
                     Ok(())
                 }
+                (None, StoreOp::Write { key, value }) => self.storage.write(&key, &value),
+                (None, StoreOp::Delete { key }) => self.storage.delete(&key),
             };
             if let Err(problem) = written {
                 self.problems.push(problem);
@@ -220,8 +287,12 @@ impl Session {
         self.frame_density
     }
 
-    /// What went wrong since the last call, for the platform to report.
+    /// What went wrong since the last call, for the platform to report:
+    /// the background writer's failures too.
     pub fn take_problems(&mut self) -> Vec<Problem> {
+        if let Some(writer) = &self.writer {
+            self.problems.extend(writer.take_problems());
+        }
         std::mem::take(&mut self.problems)
     }
 
@@ -360,6 +431,7 @@ mod tests {
         assert!(!s.launch(2.0, 7), "no readings yet");
         s.set_readings(2.0, readings(300.0, 1.0));
         s.set_readings(2.5, readings(320.0, 1.0));
+        s.set_cursors(vec![desen_frame::Cursor::Default, desen_frame::Cursor::IBeam]);
         assert!(s.launch(3.0, 7));
         assert!(!s.launch(3.0, 7), "once");
         assert!(temp.0.join("storage").is_dir(), "the storage folder exists from launch on");
@@ -367,6 +439,7 @@ mod tests {
             let seen = core.seen.borrow();
             let MessageBody::Launch(launch) = &seen[1].body else { panic!("launch second") };
             assert_eq!((launch.seed, launch.environment.viewport.width), (7, 320.0));
+            assert_eq!(launch.cursors, [desen_frame::Cursor::Default, desen_frame::Cursor::IBeam]);
             assert_eq!(launch.environment, readings(320.0, 1.0).values());
         }
         s.set_readings(4.0, readings(320.0, 1.0));
@@ -379,6 +452,34 @@ mod tests {
         );
         assert_eq!(s.environment().map(|e| e.density), Some(2.0));
         assert!(s.take_problems().is_empty());
+    }
+
+    #[test]
+    fn settings_go_with_launch_and_their_changes_after_it() {
+        let temp = TempDir::new("session-settings");
+        let (mut s, core) = session(&temp);
+        let settings = PlatformSettings::from_macos(0.4, 0.3, 0.05, Some(600.0), Some(400.0));
+        s.set_settings(1.5, settings);
+        s.set_readings(2.0, readings(300.0, 1.0));
+        s.launch(3.0, 7);
+        s.set_settings(4.0, settings);
+        s.set_settings(5.0, PlatformSettings { caret_blink: Some(0.0), ..settings });
+        let seen = core.seen.borrow();
+        let MessageBody::Launch(launch) = &seen[1].body else { panic!("launch second") };
+        assert_eq!(
+            (launch.environment.multi_click, launch.environment.caret_blink),
+            (Some(400.0), Some(500.0))
+        );
+        assert_eq!(launch.environment.key_repeat.map(|k| k.delay), Some(300.0));
+        // The same settings again change nothing; a new blink is sent.
+        assert_eq!(seen.len(), 3);
+        let MessageBody::Environment(update) = &seen[2].body else { panic!("an environment message") };
+        assert_eq!(update.caret_blink, Some(Some(0.0)));
+        assert_eq!((update.multi_click, update.viewport), (None, None));
+        // Readings keep the settings.
+        drop(seen);
+        s.set_readings(6.0, readings(310.0, 1.0));
+        assert_eq!(s.environment().map(|e| e.caret_blink), Some(Some(0.0)));
     }
 
     #[test]
@@ -475,6 +576,7 @@ mod tests {
         ]);
         let ticked = s.tick(4.0);
         assert_eq!(ticked.requests, [ShellRequest::ClipboardWrite { text: "x".into() }]);
+        assert!(!s.flush_storage(), "no writer thread: written in the tick");
         let (values, problems) = DiskStorage::new(temp.0.join("storage")).snapshot();
         assert!(problems.is_empty());
         assert_eq!(values, [([2; 32], b"two again".to_vec())]);
@@ -485,6 +587,38 @@ mod tests {
         let seen = core.seen.borrow();
         let MessageBody::Launch(launch) = &seen[1].body else { panic!("launch second") };
         assert_eq!(launch.storage, [([2; 32], b"two again".to_vec())]);
+    }
+
+    #[test]
+    fn stored_values_can_be_written_in_the_background() {
+        let temp = TempDir::new("session-background");
+        let (mut s, core) = session(&temp);
+        assert!(s.write_in_background());
+        s.set_readings(2.0, readings(300.0, 1.0));
+        s.launch(3.0, 7);
+        core.requests.borrow_mut().extend([
+            Request::StorageWrite { key: [3; 32], value: b"three".to_vec() },
+            Request::ClipboardWrite { text: "x".into() },
+            Request::StorageWrite { key: [3; 32], value: b"three again".to_vec() },
+        ]);
+        let ticked = s.tick(4.0);
+        assert_eq!(ticked.requests, [ShellRequest::ClipboardWrite { text: "x".into() }]);
+        assert!(s.flush_storage(), "the writer thread had them");
+        let (values, problems) = DiskStorage::new(temp.0.join("storage")).snapshot();
+        assert!(problems.is_empty());
+        assert_eq!(values, [([3; 32], b"three again".to_vec())]);
+        // A failure comes back as a problem: a folder where the value goes.
+        fs::create_dir_all(temp.0.join("storage").join(desen_core::base::sha256::to_hex(&[4; 32]))).unwrap();
+        core.requests.borrow_mut().push(Request::StorageWrite { key: [4; 32], value: b"four".to_vec() });
+        s.tick(5.0);
+        s.flush_storage();
+        assert_eq!(s.take_problems().len(), 1);
+        // Dropping the session writes what is queued.
+        core.requests.borrow_mut().push(Request::StorageWrite { key: [5; 32], value: b"five".to_vec() });
+        s.tick(6.0);
+        drop(s);
+        let (values, _) = DiskStorage::new(temp.0.join("storage")).snapshot();
+        assert!(values.contains(&([5; 32], b"five".to_vec())));
     }
 
     #[test]

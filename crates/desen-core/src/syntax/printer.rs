@@ -1501,9 +1501,8 @@ impl Printer {
         self.push(word);
         self.push(" ");
         self.push(&decl.name);
-        let mut names: Vec<&str> = decl.params.iter().map(|p| p.name.as_str()).collect();
-        names.sort_unstable();
-        check(names.windows(2).all(|w| w.first() != w.get(1)))?;
+        // A parameter written twice prints as written; the checker reports
+        // it (D4003).
         let broken = decl.params.len() > 4;
         self.elements("(", ")", &decl.params, broken, false, |p, param| {
             check(is_name(&param.name))?;

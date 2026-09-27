@@ -225,6 +225,7 @@ encode! {
     NSPoint => "{CGPoint=dd}",
     NSSize => "{CGSize=dd}",
     NSRange => "{_NSRange=QQ}",
+    *mut NSRange => "^{_NSRange=QQ}",
 }
 
 // SAFETY: four f64s, 32 bytes: x86_64 returns it in memory.
@@ -279,6 +280,7 @@ args!(A, B, C, D, E, F);
 args!(A, B, C, D, E, F, G);
 args!(A, B, C, D, E, F, G, H);
 args!(A, B, C, D, E, F, G, H, I);
+args!(A, B, C, D, E, F, G, H, I, J);
 
 // `R` picks the trampoline only on x86_64.
 #[cfg_attr(not(target_arch = "x86_64"), allow(clippy::extra_unused_type_parameters))]

@@ -16,6 +16,8 @@
 //! - `value`: runtime values (spec 05 §2).
 //! - `schema`: `data.schema` (spec schema/00–05).
 //! - `types`, `check`: the type model and the checker.
+//! - `binding`: the binding adapter: `bindings.json`, the deploy check,
+//!   HTTP requests and typed JSON (spec 04 §10–§13).
 //! - `compile`, `runtime`: the program and the engine instance (spec 06, 07).
 //! - `text`, `layout`, `paint`: fonts and shaping, layout, and the Frame.
 //! - `engine`: the message-stream API a shell drives (spec 09 §4–§6).
@@ -23,9 +25,11 @@
 #![forbid(unsafe_code)]
 
 pub mod base;
+pub mod binding;
 pub mod check;
 pub mod compile;
 pub mod diag;
+pub mod editor;
 pub mod engine;
 pub mod eval;
 pub mod interaction;

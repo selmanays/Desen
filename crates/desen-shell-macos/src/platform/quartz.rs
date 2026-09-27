@@ -1,5 +1,6 @@
-//! Quartz: the layer a `DesenView` hosts and the frame images it shows,
-//! plus what the smoke run reads back and the scroll events it makes.
+//! Quartz: the layer a `DesenView` hosts, CGImages (for cursors), plus
+//! what the smoke run reads back and the scroll events it makes. Frames
+//! go to the layer through [`super::surface`].
 
 use std::ffi::c_void;
 
@@ -124,27 +125,31 @@ fn cg_image(image: FrameImage) -> Result<Cf, Error> {
     unsafe { Cf::from_owned(cg) }.ok_or(Error::Nil("CGImageCreate"))
 }
 
-/// Shows `image` as `layer`'s contents at the density it was rendered at,
-/// without an implicit animation. Inside a live resize this joins the
-/// resize's Core Animation transaction.
-///
-/// # Safety
-/// `layer` is a live CALayer; main thread.
-pub unsafe fn present(layer: *mut Object, image: FrameImage) -> Result<(), Error> {
-    let scale = image.scale;
-    let cg = cg_image(image)?;
-    let transaction = ClassRef::get(c"CATransaction")?;
-    // SAFETY: `+begin`, `+commit` take nothing; `+setDisableActions:`
-    // takes BOOL; `-setContents:` takes an id (a CGImageRef is a CF object
-    // the layer retains); `-setContentsScale:` takes CGFloat.
-    unsafe {
-        send::<_, ()>(transaction.as_object(), sel!(c"begin"), ());
-        send::<_, ()>(transaction.as_object(), sel!(c"setDisableActions:"), (to_bool(true),));
-        send::<_, ()>(layer, sel!(c"setContents:"), (cg.as_ptr().cast_mut().cast::<Object>(),));
-        send::<_, ()>(layer, sel!(c"setContentsScale:"), (scale,));
-        send::<_, ()>(transaction.as_object(), sel!(c"commit"), ());
-    }
-    Ok(())
+/// A `CGImage` of `width` × `height` premultiplied RGBA8 pixels in sRGB.
+pub fn cg_image_of(pixels: &[u8], width: usize, height: usize) -> Result<Cf, Error> {
+    let size = desen_frame::Size {
+        width: u32::try_from(width).map_err(|_| Error::Nil("an image size"))?,
+        height: u32::try_from(height).map_err(|_| Error::Nil("an image size"))?,
+    };
+    let image = FrameImage::new(pixels, size, 1.0).ok_or(Error::Nil("an image of that size"))?;
+    cg_image(image)
+}
+
+/// Commits the current Core Animation transaction now, as the end of the
+/// run loop's pass would: for measuring what presenting costs.
+pub fn flush() {
+    let Ok(transaction) = ClassRef::get(c"CATransaction") else { return };
+    // SAFETY: `+flush` takes nothing; main thread.
+    unsafe { send::<_, ()>(transaction.as_object(), sel!(c"flush"), ()) }
+}
+
+/// How the layer's contents hold their pixels.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Format {
+    /// A CGImage.
+    Image { bits_per_component: usize, bits_per_pixel: usize, bytes_per_row: usize, bitmap_info: u32 },
+    /// An IOSurface of this pixel format.
+    Surface { pixel_format: u32 },
 }
 
 /// What the layer shows, as Quartz sees it.
@@ -152,30 +157,42 @@ pub unsafe fn present(layer: *mut Object, image: FrameImage) -> Result<(), Error
 pub struct Shown {
     pub width: usize,
     pub height: usize,
-    pub bits_per_component: usize,
-    pub bits_per_pixel: usize,
-    pub bytes_per_row: usize,
-    pub bitmap_info: u32,
+    pub format: Format,
     pub srgb: bool,
     pub contents_scale: f64,
+    /// Premultiplied RGBA8 rows, top row first.
     pub bytes: Vec<u8>,
 }
 
-/// Reads back `layer`'s contents image; `None` without one.
+/// Reads back `layer`'s contents, a CGImage or an IOSurface; `None`
+/// without either.
 ///
 /// # Safety
-/// `layer` is a live CALayer whose contents, if any, are a CGImage; main
-/// thread.
+/// `layer` is a live CALayer whose contents, if any, are a CGImage or an
+/// IOSurface; main thread.
 pub unsafe fn shown(layer: *mut Object) -> Option<Shown> {
-    // SAFETY: `-contents` returns a +0 id (our CGImage) or nil;
-    // `-contentsScale` returns CGFloat. The getters take the image; Copy
-    // calls return +1 references that `Cf` releases.
+    // SAFETY: `-contents` returns a +0 id or nil; `-contentsScale` returns
+    // CGFloat. The getters take the image; Copy calls return +1 references
+    // that `Cf` releases.
     unsafe {
-        let image: *mut Object = send(layer, sel!(c"contents"), ());
-        if image.is_null() {
+        let contents: *mut Object = send(layer, sel!(c"contents"), ());
+        if contents.is_null() {
             return None;
         }
-        let image: CFTypeRef = image.cast_const().cast();
+        let contents_scale: f64 = send(layer, sel!(c"contentsScale"), ());
+        let contents: CFTypeRef = contents.cast_const().cast();
+        if super::surface::is_surface(contents) {
+            let (width, height, pixel_format, srgb, bytes) = super::surface::read_contents(contents)?;
+            return Some(Shown {
+                width,
+                height,
+                format: Format::Surface { pixel_format },
+                srgb,
+                contents_scale,
+                bytes,
+            });
+        }
+        let image = contents;
         let name = Cf::from_owned(ffi::CGColorSpaceCopyName(ffi::CGImageGetColorSpace(image)));
         let srgb = name.is_some_and(|n| ffi::CFEqual(n.as_ptr(), ffi::kCGColorSpaceSRGB) != 0);
         let data = Cf::from_owned(ffi::CGDataProviderCopyData(ffi::CGImageGetDataProvider(image)))?;
@@ -184,12 +201,14 @@ pub unsafe fn shown(layer: *mut Object) -> Option<Shown> {
         Some(Shown {
             width: ffi::CGImageGetWidth(image),
             height: ffi::CGImageGetHeight(image),
-            bits_per_component: ffi::CGImageGetBitsPerComponent(image),
-            bits_per_pixel: ffi::CGImageGetBitsPerPixel(image),
-            bytes_per_row: ffi::CGImageGetBytesPerRow(image),
-            bitmap_info: ffi::CGImageGetBitmapInfo(image),
+            format: Format::Image {
+                bits_per_component: ffi::CGImageGetBitsPerComponent(image),
+                bits_per_pixel: ffi::CGImageGetBitsPerPixel(image),
+                bytes_per_row: ffi::CGImageGetBytesPerRow(image),
+                bitmap_info: ffi::CGImageGetBitmapInfo(image),
+            },
             srgb,
-            contents_scale: send(layer, sel!(c"contentsScale"), ()),
+            contents_scale,
             bytes,
         })
     }

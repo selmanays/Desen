@@ -212,7 +212,7 @@ fn from_json_text(t: &str) -> EvalResult<Value> {
     let Ok(parsed) = json::parse_with_depth(t, VALUE_NESTING) else {
         return Ok(Value::None);
     };
-    if has_huge_integer(t) {
+    if json::has_unsafe_integer(t) {
         return Ok(Value::None);
     }
     Ok(from_json(&parsed)?.unwrap_or(Value::None))
@@ -252,49 +252,6 @@ fn from_json(value: &Json) -> EvalResult<Option<Value>> {
             Value::record(out)
         }
     }))
-}
-
-/// Whether valid JSON text holds an integer token (no fraction, no
-/// exponent) whose magnitude is beyond 2^53.
-fn has_huge_integer(text: &str) -> bool {
-    const LIMIT: &str = "9007199254740992";
-    let bytes = text.as_bytes();
-    let mut i = 0;
-    while let Some(&b) = bytes.get(i) {
-        match b {
-            b'"' => {
-                i += 1;
-                while let Some(&c) = bytes.get(i) {
-                    i += if c == b'\\' { 2 } else { 1 };
-                    if c == b'"' {
-                        break;
-                    }
-                }
-            }
-            b'-' | b'0'..=b'9' => {
-                let start = if b == b'-' { i + 1 } else { i };
-                let mut end = start;
-                while bytes.get(end).is_some_and(u8::is_ascii_digit) {
-                    end += 1;
-                }
-                let integer = !matches!(bytes.get(end), Some(b'.' | b'e' | b'E'));
-                let digits = text.get(start..end).unwrap_or_default();
-                if integer && (digits.len() > LIMIT.len() || (digits.len() == LIMIT.len() && digits > LIMIT))
-                {
-                    return true;
-                }
-                i = end.max(i + 1);
-                while bytes
-                    .get(i)
-                    .is_some_and(|c| c.is_ascii_digit() || matches!(c, b'.' | b'e' | b'E' | b'+' | b'-'))
-                {
-                    i += 1;
-                }
-            }
-            _ => i += 1,
-        }
-    }
-    false
 }
 
 /// `#` and 3, 4, 6 or 8 hex digits in either case (05 §15.3).

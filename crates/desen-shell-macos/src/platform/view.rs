@@ -14,35 +14,48 @@ use std::ffi::{CStr, c_void};
 use std::rc::Rc;
 use std::sync::OnceLock;
 
-use desen_frame::{EnvironmentValues, InputKind, InputResult, Insets, Point, Viewport};
+use desen_frame::{
+    Cursor, EnvironmentValues, InputKind, InputResult, Insets, PastedContent, Point, Viewport,
+};
+use desen_shell::host::{CursorBitmap, ShellRequest};
 use desen_shell::pixels::PixelRect;
 
 use super::appkit::{self, NSApplication, NSEvent, NSWindow};
+use super::edit::{EditMenu, MenuEvent};
 use super::ffi::{BOOL, Object, YES};
 use super::foundation::{NSDate, NSRunLoop, NSTimer, current_locale, time_zone_name};
 use super::objc::{
     ClassBuilder, ClassRef, Error, Id, MainThread, Message, Method, NSRect, NSSize, Sel, autoreleasepool,
     bool_of, ivar_offset, method, nil, object_type, sel, send, send_super, to_bool,
 };
-use super::quartz;
+use super::pasteboard::Pasteboard;
+use super::surface::{self, Presenter};
+use super::{cursor, edit, keyboard, quartz, settings, text};
+use crate::cursors::{self, Native, Shown};
 use crate::events::{
-    MagnifyFields, MagnifyTracker, MouseFields, MouseKind, PointerTracker, ScrollFields, WheelTracker,
+    ButtonHandler, MagnifyFields, MagnifyTracker, MouseFields, MouseKind, PointerTracker, ScrollFields,
+    WheelTracker,
 };
+use crate::files::Files;
 use crate::frame_bytes::FrameImage;
+use crate::keys::KeysDown;
 use crate::runtime::clock::Clock;
-use crate::runtime::environment::Readings;
+use crate::runtime::environment::{PlatformSettings, Readings};
 use crate::runtime::session::Session;
 use crate::runtime::ticks::Wake;
 use crate::runtime::{report, report_diagnostics};
+use crate::text_input::{SecureInput, TextInputClient};
 
 object_type!(DesenView);
 
 const STATE_IVAR: &CStr = c"desenState";
 
 /// `NSTrackingMouseEnteredAndExited | NSTrackingMouseMoved |
-/// NSTrackingActiveAlways | NSTrackingInVisibleRect`: hover follows the
-/// pointer whether or not the app is active, as a browser's does.
-const TRACKING_OPTIONS: usize = 0x01 | 0x02 | 0x80 | 0x200;
+/// NSTrackingCursorUpdate | NSTrackingActiveAlways |
+/// NSTrackingInVisibleRect`: hover follows the pointer whether or not the
+/// app is active, as a browser's does, and the view sets the cursor when
+/// the pointer comes in.
+const TRACKING_OPTIONS: usize = 0x01 | 0x02 | 0x04 | 0x80 | 0x200;
 
 /// A repeating timer whose fire date the view sets; the interval only
 /// matters if nothing resets it.
@@ -50,9 +63,10 @@ const TIMER_INTERVAL_S: f64 = 3600.0;
 
 /// What arrives while the session is borrowed further up the stack.
 #[derive(Debug, Clone, PartialEq)]
-enum Pending {
+pub(super) enum Pending {
     Input(InputKind),
     Readings(Readings),
+    Settings(PlatformSettings),
 }
 
 /// Which callback ran.
@@ -81,9 +95,26 @@ pub struct Trace {
     pub frames: RefCell<Vec<FrameRecord>>,
     /// Every tick's time and the due time it reported.
     pub ticks: RefCell<Vec<(f64, Option<f64>)>>,
+    /// At each tick, how many inputs and readings had gone to the core.
+    pub messages_at_tick: RefCell<Vec<usize>>,
     /// Every display-link and timer callback, and whether it ran on the
     /// main thread.
     pub callbacks: RefCell<Vec<(Callback, bool)>>,
+    /// Every request the core sent, in order.
+    pub requests: RefCell<Vec<ShellRequest>>,
+    /// Every change of the platform's readings after launch, with its time.
+    pub readings: RefCell<Vec<(f64, Readings)>>,
+    /// Every cursor request and what the view shows for it.
+    pub cursors: RefCell<Vec<(Cursor, Shown)>>,
+    /// What the text's edit menu did.
+    pub menus: RefCell<Vec<MenuEvent>>,
+}
+
+/// The cursor the view shows and whether the pointer is over it.
+#[derive(Default)]
+struct PointerCursor {
+    current: Option<Id<Object>>,
+    inside: bool,
 }
 
 /// The Rust side of one view.
@@ -95,9 +126,31 @@ pub struct ViewState {
     pointer: RefCell<PointerTracker>,
     wheel: RefCell<WheelTracker>,
     magnify: RefCell<MagnifyTracker>,
+    /// The key presses that went to the core.
+    pub(super) keys: RefCell<KeysDown>,
+    /// The focused text input's document for the input methods.
+    pub(super) text: RefCell<TextInputClient>,
+    pub(super) secure: RefCell<SecureInput>,
+    /// The clipboard: the system's, or a smoke run's own.
+    pasteboard: Option<Pasteboard>,
+    /// The files pasted so far, by reference.
+    files: RefCell<Files>,
+    cursor: RefCell<PointerCursor>,
+    /// The text's edit menu.
+    pub(super) edit_menu: RefCell<EditMenu>,
+    /// Whether this macOS has macOS 15's cursors.
+    macos15: bool,
+    /// The view follows the user's pointer with a tracking area.
+    follows_pointer: bool,
+    /// The view this state belongs to: it frees the state in `dealloc`,
+    /// so the pointer is live whenever the state is. Set once, before the
+    /// state goes into the view.
+    pub(super) view: Id_,
     /// The hosted layer, retained here as well as by the view; set once,
     /// before the state goes into the view.
     layer: Option<Id<Object>>,
+    /// The buffers the layer shows the frames in.
+    presenter: RefCell<Presenter>,
     link: RefCell<Option<Id<Object>>>,
     timer: RefCell<Option<Id<NSTimer>>>,
     tracking: RefCell<Option<Id<Object>>>,
@@ -115,7 +168,18 @@ impl ViewState {
             pointer: RefCell::new(PointerTracker::new()),
             wheel: RefCell::new(WheelTracker::new()),
             magnify: RefCell::new(MagnifyTracker::new()),
+            keys: RefCell::new(KeysDown::new()),
+            text: RefCell::new(TextInputClient::new()),
+            secure: RefCell::new(SecureInput::default()),
+            pasteboard: None,
+            files: RefCell::new(Files::new()),
+            cursor: RefCell::new(PointerCursor::default()),
+            edit_menu: RefCell::new(EditMenu::default()),
+            macos15: cursor::has_macos15_cursors(),
+            follows_pointer: true,
+            view: nil(),
             layer: None,
+            presenter: RefCell::new(Presenter::new()),
             link: RefCell::new(None),
             timer: RefCell::new(None),
             tracking: RefCell::new(None),
@@ -123,8 +187,49 @@ impl ViewState {
         }
     }
 
+    /// The state with its clipboard.
+    pub fn with_pasteboard(self, pasteboard: Pasteboard) -> ViewState {
+        ViewState { pasteboard: Some(pasteboard), ..self }
+    }
+
+    /// The state of a view with no tracking area: the user's pointer never
+    /// moves over it or leaves it. A smoke run drives the pointer itself,
+    /// and a real one over its window would mix in.
+    pub fn without_pointer_tracking(self) -> ViewState {
+        ViewState { follows_pointer: false, ..self }
+    }
+
     fn now(&self) -> f64 {
         self.clock.borrow_mut().now()
+    }
+
+    /// What a paste carries, read from the clipboard now (09 §4.4 item 6).
+    pub(super) fn paste_content(&self) -> PastedContent {
+        match &self.pasteboard {
+            Some(pasteboard) => pasteboard.content(&self.files),
+            None => PastedContent { text: None, files: Vec::new() },
+        }
+    }
+
+    /// The clipboard's plain text.
+    pub fn clipboard_text(&self) -> Option<String> {
+        self.pasteboard.as_ref().and_then(Pasteboard::text)
+    }
+
+    /// Whether the text's edit menu shows.
+    pub fn edit_menu_open(&self) -> bool {
+        self.edit_menu.borrow().is_open()
+    }
+
+    pub(super) fn trace_menu(&self, event: MenuEvent) {
+        if let Some(trace) = &self.trace {
+            trace.menus.borrow_mut().push(event);
+        }
+    }
+
+    /// The `NSCursor` the view shows over itself, if the core chose one.
+    pub fn cursor(&self) -> Option<Id<Object>> {
+        self.cursor.borrow().current.clone()
     }
 
     /// The hosted layer, nil before the view has one.
@@ -139,6 +244,17 @@ impl ViewState {
         slot.as_mut().map(f)
     }
 
+    /// The text-input session the shell has from the core.
+    pub fn text_session(&self) -> Option<desen_frame::TextInputSession> {
+        self.text.borrow().session().cloned()
+    }
+
+    /// Whether the input method takes part: the view offers its input
+    /// context.
+    pub fn uses_input_method(&self) -> bool {
+        self.text.borrow().uses_input_method()
+    }
+
     /// The environment the core has.
     pub fn environment(&self) -> Option<EnvironmentValues> {
         self.with_session(|s| s.environment().cloned()).flatten()
@@ -151,7 +267,7 @@ impl ViewState {
 
     /// Hands a message to the session behind any queued before it; while
     /// the session is borrowed it waits in the queue.
-    fn deliver(&self, pending: Pending) {
+    pub(super) fn deliver(&self, pending: Pending) {
         self.pending.borrow_mut().push_back(pending);
         self.drain();
     }
@@ -176,7 +292,13 @@ impl ViewState {
                     trace.sent.borrow_mut().push((id, kind.clone()));
                 }
             }
-            Pending::Readings(readings) => session.set_readings(now, readings.clone()),
+            Pending::Readings(readings) => {
+                if let Some(trace) = &self.trace {
+                    trace.readings.borrow_mut().push((now, readings.clone()));
+                }
+                session.set_readings(now, readings.clone());
+            }
+            Pending::Settings(settings) => session.set_settings(now, *settings),
         }
     }
 
@@ -202,6 +324,7 @@ fn register() -> Result<(ClassRef, isize), Error> {
     let mut builder = ClassBuilder::new(c"DesenView", ClassRef::get(c"NSView")?)?;
     builder.add_ivar::<*mut c_void>(STATE_IVAR)?;
     builder.add_protocol(c"NSWindowDelegate")?;
+    builder.add_protocol(c"NSTextInputClient")?;
     for m in methods() {
         // SAFETY: each IMP's Rust signature is the C signature AppKit's
         // headers declare for that selector (checked against the runtime's
@@ -218,7 +341,7 @@ type Id_ = *mut Object;
 pub fn methods() -> Vec<Method> {
     type Event = extern "C" fn(Id_, Sel, Id_);
     type Plain = extern "C" fn(Id_, Sel);
-    vec![
+    let mut methods = vec![
         method(c"isFlipped", yes as extern "C" fn(Id_, Sel) -> BOOL),
         method(c"acceptsFirstResponder", yes as extern "C" fn(Id_, Sel) -> BOOL),
         method(c"mouseDown:", mouse_down as Event),
@@ -235,11 +358,15 @@ pub fn methods() -> Vec<Method> {
         method(c"mouseExited:", mouse_exited as Event),
         method(c"scrollWheel:", scroll_wheel as Event),
         method(c"magnifyWithEvent:", magnify_with_event as Event),
+        method(c"cursorUpdate:", cursor_update as Event),
         method(c"updateTrackingAreas", update_tracking_areas as Plain),
         method(c"setFrameSize:", set_frame_size as extern "C" fn(Id_, Sel, NSSize)),
         method(c"viewDidChangeBackingProperties", backing_changed as Plain),
         method(c"desenFrame:", desen_frame as Event),
         method(c"desenTimer:", desen_timer as Event),
+        method(c"desenSettingsChanged:", settings_changed as Event),
+        method(c"desenWillTerminate:", will_terminate as Event),
+        method(c"viewDidChangeEffectiveAppearance", appearance_changed as Plain),
         method(c"dealloc", dealloc as Plain),
         // NSWindowDelegate.
         method(c"windowWillClose:", window_will_close as Event),
@@ -248,14 +375,18 @@ pub fn methods() -> Vec<Method> {
         method(c"windowDidEnterFullScreen:", window_full_screen_changed as Event),
         method(c"windowDidExitFullScreen:", window_full_screen_changed as Event),
         method(c"windowDidChangeOcclusionState:", window_occlusion_changed as Event),
-    ]
+    ];
+    methods.extend(keyboard::methods());
+    methods.extend(edit::methods());
+    methods.extend(text::methods());
+    methods
 }
 
 /// The state behind an instance. The runtime dispatches our IMPs only to
 /// live instances of our class, and only `dealloc` frees the state, so the
 /// reference is valid for the whole callback; all access is on the main
 /// thread. Mutable parts sit in cells and are borrowed briefly.
-fn state_of<'a>(this: Id_) -> Option<&'a ViewState> {
+pub(super) fn state_of<'a>(this: Id_) -> Option<&'a ViewState> {
     let Some(Ok((_, offset))) = CLASS.get() else { return None };
     // SAFETY: `this` is a live instance of our class (or a KVO subclass,
     // which keeps the ivar layout); `offset` is our pointer-sized ivar.
@@ -280,7 +411,8 @@ impl DesenView {
         // SAFETY: the view is live; main thread. Until the state is written
         // below, a callback finds no state and does nothing.
         let layer = unsafe { quartz::host_layer(view.as_object())? };
-        let boxed = Box::into_raw(Box::new(ViewState { layer: Some(layer), ..state }));
+        let boxed =
+            Box::into_raw(Box::new(ViewState { layer: Some(layer), view: view.as_object(), ..state }));
         // SAFETY: `offset` is the pointer-sized `desenState` ivar of our
         // class; the instance is live and nothing else has written it.
         unsafe { view.as_object().cast::<u8>().offset(offset).cast::<*mut ViewState>().write(boxed) };
@@ -329,6 +461,13 @@ impl DesenView {
         let timer = unsafe { NSTimer::repeating(TIMER_INTERVAL_S, this, sel!(c"desenTimer:"))? };
         timer.set_fire_date(&*NSDate::distant_future()?);
         NSRunLoop::main()?.add_common(&timer);
+        // SAFETY: the view's `desenSettingsChanged:` and
+        // `desenWillTerminate:` take one object; the view stops observing
+        // when its window closes and in `dealloc`.
+        unsafe {
+            settings::observe(this);
+            settings::observe_termination(this);
+        }
         self.with_state(|s| {
             *s.link.borrow_mut() = Some(link);
             *s.timer.borrow_mut() = Some(timer);
@@ -348,7 +487,9 @@ impl DesenView {
             .with_state(|s| {
                 let now = s.now();
                 s.with_session(|session| {
+                    session.set_settings(now, settings::platform_settings());
                     session.set_readings(now, readings);
+                    session.set_cursors(cursors::launch_cursors(s.macos15));
                     session.launch(now, seed)
                 })
             })
@@ -380,6 +521,24 @@ impl DesenView {
         .unwrap_or((false, false, false))
     }
 
+    /// Presents the last frame again as a frame with `damage`, for
+    /// measuring: how long until the present returned, and until Core
+    /// Animation had also committed it. The layer keeps showing the same
+    /// frame.
+    pub fn present_again(&self, damage: &[PixelRect]) -> Option<(f64, f64)> {
+        self.with_state(|s| {
+            let started = std::time::Instant::now();
+            let prepared = s.with_session(|session| {
+                s.presenter.borrow_mut().prepare(session.pixels(), session.frame_size(), damage)
+            })?;
+            show_buffer(s, prepared.ok()?, s.with_session(|session| session.frame_density())?);
+            let presented = started.elapsed().as_secs_f64() * 1000.0;
+            quartz::flush();
+            Some((presented, started.elapsed().as_secs_f64() * 1000.0))
+        })
+        .flatten()
+    }
+
     /// Whether the display link is paused; `None` without one.
     pub fn link_paused(&self) -> Option<bool> {
         let link = self.with_state(|s| s.link.borrow().clone()).flatten()?;
@@ -400,7 +559,8 @@ fn read_environment(this: Id_, window: &NSWindow, focused: bool) -> Option<Readi
     Some(Readings {
         viewport: viewport_of(this),
         density: window.backing_scale(),
-        color_scheme: app.color_scheme(),
+        // SAFETY: `this` is a live view; main thread.
+        color_scheme: unsafe { appkit::color_scheme_of(this) },
         locale: current_locale().and_then(|codes| codes.tag()).unwrap_or_else(|| "en".into()),
         direction: app.layout_direction(),
         time_zone: time_zone_name().unwrap_or_else(|| "UTC".into()),
@@ -425,7 +585,7 @@ fn viewport_of(this: Id_) -> Viewport {
 }
 
 /// Delivers what was queued and plans the next tick.
-fn after_messages(state: &ViewState) {
+pub(super) fn after_messages(state: &ViewState) {
     state.drain();
     schedule(state);
 }
@@ -435,13 +595,15 @@ fn after_messages(state: &ViewState) {
 fn tick_now(state: &ViewState) {
     state.drain();
     let now = state.now();
-    let Some((ticked, image, problems)) = state.with_session(|session| {
+    let Some((ticked, buffer, problems)) = state.with_session(|session| {
         let ticked = session.tick(now);
-        let damaged = ticked.frame.as_ref().is_some_and(|f| !f.damage.is_empty());
-        let image = damaged
-            .then(|| FrameImage::new(session.pixels(), session.frame_size(), ticked.density))
-            .flatten();
-        (ticked, image, session.take_problems())
+        // The damage goes into a buffer now, while the pixels are at hand;
+        // Quartz sees it once the session is free.
+        let buffer =
+            ticked.frame.as_ref().filter(|f| !f.damage.is_empty()).map(|f| {
+                state.presenter.borrow_mut().prepare(session.pixels(), session.frame_size(), &f.damage)
+            });
+        (ticked, buffer, session.take_problems())
     }) else {
         return;
     };
@@ -452,6 +614,8 @@ fn tick_now(state: &ViewState) {
     if let Some(trace) = &state.trace {
         trace.results.borrow_mut().extend(ticked.inputs.iter().copied());
         trace.ticks.borrow_mut().push((now, ticked.schedule.due));
+        let messages = trace.sent.borrow().len() + trace.readings.borrow().len();
+        trace.messages_at_tick.borrow_mut().push(messages);
         if let Some(f) = &ticked.frame {
             trace.frames.borrow_mut().push(FrameRecord {
                 t: now,
@@ -462,12 +626,97 @@ fn tick_now(state: &ViewState) {
             });
         }
     }
-    if let (Some(image), Some(layer)) = (image, &state.layer) {
-        // SAFETY: the layer is the view's own, retained by the state.
-        if let Err(e) = unsafe { quartz::present(layer.as_ptr(), image) } {
-            report(&format!("cannot show the frame: {e}"));
+    match buffer {
+        Some(Ok(index)) => show_buffer(state, index, ticked.density),
+        Some(Err(e)) => report(&format!("cannot show the frame: {e}")),
+        None => {}
+    }
+    apply_requests(state, ticked.requests);
+}
+
+/// Shows a prepared buffer in the layer. No borrow is held across Quartz.
+fn show_buffer(state: &ViewState, index: usize, density: f64) {
+    let (Some(layer), Some(surface)) = (&state.layer, state.presenter.borrow_mut().take_shown(index)) else {
+        return;
+    };
+    // SAFETY: the layer is the view's own, retained by the state; the
+    // surface is retained for the call.
+    if let Err(e) = unsafe { surface::show(layer.as_ptr(), &surface, density) } {
+        report(&format!("cannot show the frame: {e}"));
+    }
+}
+
+/// Carries out the tick's requests, in order (09 §5.2); stored values are
+/// already written.
+fn apply_requests(state: &ViewState, requests: Vec<ShellRequest>) {
+    for request in requests {
+        if let Some(trace) = &state.trace {
+            trace.requests.borrow_mut().push(request.clone());
+        }
+        match request {
+            ShellRequest::TextInput(session) => {
+                let applied = state.text.borrow_mut().apply(&session);
+                text::applied(state, applied);
+                secure_input_follows(state);
+            }
+            ShellRequest::ClipboardWrite { text } => {
+                if !state.pasteboard.as_ref().is_some_and(|p| p.write_text(&text)) {
+                    report("cannot write to the clipboard");
+                }
+            }
+            ShellRequest::Cursor { kind, image } => show_cursor(state, kind, image.as_ref()),
+            // A touch callout (`kind`) is a menu on the Mac; the anchor
+            // is for callouts.
+            ShellRequest::EditMenu { position, commands, .. } => edit::request(state, position, commands),
+            ShellRequest::EditMenuClose => edit::close(state),
+            _ => {}
         }
     }
+}
+
+/// Shows the cursor the core asks for (09 §5.8): AppKit's own, the core's
+/// image, or the arrow. It is set at once while the pointer is over the
+/// view of the key window; otherwise `cursorUpdate:` sets it when the
+/// pointer comes in.
+fn show_cursor(state: &ViewState, kind: Cursor, image: Option<&CursorBitmap>) {
+    let shown = cursors::shown(kind, image.is_some(), state.macos15);
+    let made = match (shown, image) {
+        (Shown::Image, Some(image)) => {
+            let density = state.with_session(|s| s.environment().map(|e| e.density)).flatten().unwrap_or(1.0);
+            cursor::image_cursor(image, density)
+        }
+        (Shown::Native(native), _) => cursor::native_cursor(native),
+        (Shown::Image | Shown::Arrow, _) => cursor::native_cursor(Native::Arrow),
+    };
+    let made = match made {
+        Ok(made) => made,
+        Err(e) => {
+            report(&format!("cannot make the {kind:?} cursor: {e}"));
+            return;
+        }
+    };
+    if let Some(trace) = &state.trace {
+        trace.cursors.borrow_mut().push((kind, shown));
+    }
+    let inside = {
+        let mut pointer = state.cursor.borrow_mut();
+        pointer.current = Some(made.clone());
+        pointer.inside
+    };
+    // SAFETY: the state's view is live; main thread.
+    let key = unsafe { appkit::view_window(state.view) }.is_some_and(|w| w.is_key());
+    if inside && key {
+        cursor::set(&made);
+    }
+}
+
+/// Secure event input is on while a secure input has focus in the key
+/// window.
+fn secure_input_follows(state: &ViewState) {
+    // SAFETY: the state's view is live; main thread.
+    let key = unsafe { appkit::view_window(state.view) }.is_some_and(|w| w.is_key());
+    let secure = state.text.borrow().secure();
+    text::secure_input(state, secure && key);
 }
 
 /// Arms the display link or the timer for the next owed tick (07 §2.3).
@@ -518,7 +767,7 @@ extern "C" fn yes(_this: Id_, _cmd: Sel) -> BOOL {
 }
 
 /// A mouse event handler: the event's fields, the tracker, the inputs.
-fn mouse(this: Id_, event: Id_, kind: MouseKind) {
+fn mouse(this: Id_, event: Id_, kind: MouseKind, cmd: Sel) {
     autoreleasepool(|| {
         let Some(state) = state_of(this) else { return };
         // SAFETY: AppKit passes a live NSEvent for the handler's duration.
@@ -535,7 +784,7 @@ fn mouse(this: Id_, event: Id_, kind: MouseKind) {
         let tracking = matches!(kind, MouseKind::Entered | MouseKind::Exited);
         let fields = MouseFields {
             kind,
-            button: if button_event { event.button_number() } else { 0 },
+            button: if button_event { handler(cmd).button(event.button_number()) } else { 0 },
             position: Point { x: position.x as f32, y: position.y as f32 },
             inside,
             modifier_flags: event.modifier_flags(),
@@ -543,6 +792,11 @@ fn mouse(this: Id_, event: Id_, kind: MouseKind) {
             pen: !tracking && event.is_tablet_point(),
         };
         let inputs = state.pointer.borrow_mut().mouse(&fields);
+        state.cursor.borrow_mut().inside = match kind {
+            MouseKind::Entered => true,
+            MouseKind::Exited => false,
+            _ => inside,
+        };
         for input in inputs {
             state.deliver(Pending::Input(InputKind::Pointer(input)));
         }
@@ -550,28 +804,39 @@ fn mouse(this: Id_, event: Id_, kind: MouseKind) {
     })
 }
 
+/// The handler family a mouse handler's selector belongs to.
+fn handler(cmd: Sel) -> ButtonHandler {
+    if cmd == sel!(c"mouseDown:") || cmd == sel!(c"mouseUp:") {
+        ButtonHandler::Left
+    } else if cmd == sel!(c"rightMouseDown:") || cmd == sel!(c"rightMouseUp:") {
+        ButtonHandler::Right
+    } else {
+        ButtonHandler::Other
+    }
+}
+
 extern "C" fn mouse_down(this: Id_, _cmd: Sel, event: Id_) {
-    mouse(this, event, MouseKind::Down);
+    mouse(this, event, MouseKind::Down, _cmd);
 }
 
 extern "C" fn mouse_up(this: Id_, _cmd: Sel, event: Id_) {
-    mouse(this, event, MouseKind::Up);
+    mouse(this, event, MouseKind::Up, _cmd);
 }
 
 extern "C" fn mouse_dragged(this: Id_, _cmd: Sel, event: Id_) {
-    mouse(this, event, MouseKind::Dragged);
+    mouse(this, event, MouseKind::Dragged, _cmd);
 }
 
 extern "C" fn mouse_moved(this: Id_, _cmd: Sel, event: Id_) {
-    mouse(this, event, MouseKind::Moved);
+    mouse(this, event, MouseKind::Moved, _cmd);
 }
 
 extern "C" fn mouse_entered(this: Id_, _cmd: Sel, event: Id_) {
-    mouse(this, event, MouseKind::Entered);
+    mouse(this, event, MouseKind::Entered, _cmd);
 }
 
 extern "C" fn mouse_exited(this: Id_, _cmd: Sel, event: Id_) {
-    mouse(this, event, MouseKind::Exited);
+    mouse(this, event, MouseKind::Exited, _cmd);
 }
 
 extern "C" fn scroll_wheel(this: Id_, _cmd: Sel, event: Id_) {
@@ -621,12 +886,29 @@ extern "C" fn magnify_with_event(this: Id_, _cmd: Sel, event: Id_) {
     })
 }
 
+/// The pointer came over the view: it shows the core's cursor.
+extern "C" fn cursor_update(this: Id_, _cmd: Sel, event: Id_) {
+    autoreleasepool(|| {
+        let current = state_of(this).and_then(ViewState::cursor);
+        match current {
+            Some(current) => cursor::set(&current),
+            None => {
+                if let Ok(superclass) = ClassRef::get(c"NSView") {
+                    // SAFETY: `-[NSView cursorUpdate:]` takes an NSEvent;
+                    // NSView is our direct superclass.
+                    unsafe { send_super::<_, ()>(this, superclass, sel!(c"cursorUpdate:"), (event,)) }
+                }
+            }
+        }
+    })
+}
+
 /// Installs the view's one tracking area; with InVisibleRect it follows
 /// the view's visible rect by itself.
 extern "C" fn update_tracking_areas(this: Id_, _cmd: Sel) {
     autoreleasepool(|| {
         let state = state_of(this);
-        let missing = state.is_some_and(|s| s.tracking.borrow().is_none());
+        let missing = state.is_some_and(|s| s.follows_pointer && s.tracking.borrow().is_none());
         if let Some(state) = state
             && missing
             && let Ok(cls) = ClassRef::get(c"NSTrackingArea")
@@ -728,6 +1010,10 @@ extern "C" fn window_will_close(this: Id_, _cmd: Sel, _notification: Id_) {
         if let Some(timer) = timer {
             timer.invalidate();
         }
+        text::secure_input(state, false);
+        edit::close(state);
+        // SAFETY: `this` is live.
+        unsafe { settings::stop_observing(this) };
         let session = state.session.try_borrow_mut().ok().and_then(|mut slot| slot.take());
         drop(session);
         state.pending.borrow_mut().clear();
@@ -741,9 +1027,75 @@ extern "C" fn window_will_close(this: Id_, _cmd: Sel, _notification: Id_) {
     })
 }
 
+/// A setting or the locale, the time zone, the accessibility options
+/// changed, or the app became active (and the user may have changed a
+/// setting macOS tells nothing of): everything the view reads outside its
+/// window is read again, and what changed goes to the core (09 §4.5).
+extern "C" fn settings_changed(this: Id_, _cmd: Sel, _notification: Id_) {
+    autoreleasepool(|| {
+        let Some(state) = state_of(this) else { return };
+        settings::reset_time_zone();
+        let Ok(mt) = MainThread::get() else { return };
+        let Ok(app) = NSApplication::shared(mt) else { return };
+        let (reduced_motion, reduced_transparency, contrast) = appkit::accessibility();
+        let locale = current_locale().and_then(|codes| codes.tag());
+        let time_zone = time_zone_name();
+        let direction = app.layout_direction();
+        state.update_readings(|r| {
+            if let Some(locale) = locale {
+                r.locale = locale;
+            }
+            if let Some(time_zone) = time_zone {
+                r.time_zone = time_zone;
+            }
+            r.direction = direction;
+            r.reduced_motion = reduced_motion;
+            r.reduced_transparency = reduced_transparency;
+            r.contrast = contrast;
+        });
+        state.deliver(Pending::Settings(settings::platform_settings()));
+        after_messages(state);
+    })
+}
+
+/// The app is about to end, with `exit`: every stored value still queued
+/// goes to disk now (04 §3.4), since no destructor runs.
+extern "C" fn will_terminate(this: Id_, _cmd: Sel, _notification: Id_) {
+    autoreleasepool(|| {
+        let Some(state) = state_of(this) else { return };
+        let Some((flushed, problems)) = state.with_session(|s| (s.flush_storage(), s.take_problems())) else {
+            return;
+        };
+        for problem in problems {
+            report(&problem.0);
+        }
+        // A smoke run checks that its writer thread was flushed.
+        if flushed && state.trace.is_some() {
+            report("smoke: quit: the stored values are on disk");
+        }
+    })
+}
+
+/// Light or dark changed for the view.
+extern "C" fn appearance_changed(this: Id_, _cmd: Sel) {
+    if let Ok(superclass) = ClassRef::get(c"NSView") {
+        // SAFETY: `-[NSView viewDidChangeEffectiveAppearance]` takes
+        // nothing; NSView is our direct superclass.
+        unsafe { send_super::<_, ()>(this, superclass, sel!(c"viewDidChangeEffectiveAppearance"), ()) }
+    }
+    autoreleasepool(|| {
+        let Some(state) = state_of(this) else { return };
+        // SAFETY: `this` is a live view; main thread.
+        let scheme = unsafe { appkit::color_scheme_of(this) };
+        state.update_readings(|r| r.color_scheme = scheme);
+        after_messages(state);
+    })
+}
+
 extern "C" fn window_did_become_key(this: Id_, _cmd: Sel, _notification: Id_) {
     autoreleasepool(|| {
         let Some(state) = state_of(this) else { return };
+        secure_input_follows(state);
         state.update_readings(|r| r.window_focused = true);
         after_messages(state);
     })
@@ -754,6 +1106,10 @@ extern "C" fn window_did_become_key(this: Id_, _cmd: Sel, _notification: Id_) {
 extern "C" fn window_did_resign_key(this: Id_, _cmd: Sel, _notification: Id_) {
     autoreleasepool(|| {
         let Some(state) = state_of(this) else { return };
+        // The core lets go of every held key (06 §5.11 item 2); their
+        // releases, if they come, belong to no sent press.
+        state.keys.borrow_mut().clear();
+        text::secure_input(state, false);
         let cancel = state.pointer.borrow_mut().resign_key();
         if let Some(cancel) = cancel {
             state.deliver(Pending::Input(InputKind::Pointer(cancel)));
@@ -801,6 +1157,10 @@ extern "C" fn dealloc(this: Id_, _cmd: Sel) {
             let state = slot.read();
             slot.write(std::ptr::null_mut());
             if !state.is_null() {
+                // Secure event input never outlives the view, and no
+                // notification comes to it once it is gone.
+                text::secure_input(&*state, false);
+                settings::stop_observing(this);
                 drop(Box::from_raw(state));
             }
         }

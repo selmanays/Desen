@@ -115,20 +115,60 @@ unsafe extern "C" {
 #[link(name = "Foundation", kind = "framework")]
 unsafe extern "C" {
     pub static NSRunLoopCommonModes: *mut Object;
+    pub static NSCurrentLocaleDidChangeNotification: *mut Object;
+    pub static NSSystemTimeZoneDidChangeNotification: *mut Object;
 }
 
 #[link(name = "AppKit", kind = "framework")]
 unsafe extern "C" {
     pub static NSAppearanceNameAqua: *mut Object;
     pub static NSAppearanceNameDarkAqua: *mut Object;
+    pub static NSPasteboardTypeString: *mut Object;
+    pub static NSApplicationDidBecomeActiveNotification: *mut Object;
+    pub static NSApplicationWillTerminateNotification: *mut Object;
+    pub static NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification: *mut Object;
+    pub static NSPasteboardURLReadingFileURLsOnlyKey: *mut Object;
+}
+
+// `UTType` (macOS 11), for the MIME types of pasted files.
+#[link(name = "UniformTypeIdentifiers", kind = "framework")]
+unsafe extern "C" {}
+
+#[link(name = "Carbon", kind = "framework")]
+unsafe extern "C" {
+    /// Secure event input (HIToolbox): no other process sees the keys
+    /// typed while it is on. Every enable needs one disable.
+    pub fn EnableSecureEventInput() -> i32;
+    pub fn DisableSecureEventInput() -> i32;
 }
 
 /// `CFTypeRef` and friends: every Core Foundation and Core Graphics object.
 pub type CFTypeRef = *const c_void;
 
+/// `CFDictionaryKeyCallBacks` and `…ValueCallBacks`: only their address
+/// is used.
+#[repr(C)]
+pub struct CFDictionaryCallBacks {
+    _data: [u8; 0],
+    _marker: PhantomData<(*mut u8, PhantomPinned)>,
+}
+
 #[link(name = "CoreFoundation", kind = "framework")]
 unsafe extern "C" {
+    pub static kCFTypeDictionaryKeyCallBacks: CFDictionaryCallBacks;
+    pub static kCFTypeDictionaryValueCallBacks: CFDictionaryCallBacks;
+    pub fn CFRetain(cf: CFTypeRef) -> CFTypeRef;
     pub fn CFRelease(cf: CFTypeRef);
+    pub fn CFGetTypeID(cf: CFTypeRef) -> usize;
+    pub fn CFDictionaryCreate(
+        allocator: CFTypeRef,
+        keys: *const CFTypeRef,
+        values: *const CFTypeRef,
+        count: isize,
+        key_callbacks: *const CFDictionaryCallBacks,
+        value_callbacks: *const CFDictionaryCallBacks,
+    ) -> CFTypeRef;
+    pub fn CFNumberCreate(allocator: CFTypeRef, the_type: isize, value: *const c_void) -> CFTypeRef;
     pub fn CFEqual(a: CFTypeRef, b: CFTypeRef) -> u8;
     pub fn CFDataGetLength(data: CFTypeRef) -> isize;
     pub fn CFDataGetBytePtr(data: CFTypeRef) -> *const u8;
@@ -149,6 +189,7 @@ unsafe extern "C" {
     pub static kCGColorSpaceSRGB: CFTypeRef;
     pub fn CGColorSpaceCreateWithName(name: CFTypeRef) -> CFTypeRef;
     pub fn CGColorSpaceCopyName(space: CFTypeRef) -> CFTypeRef;
+    pub fn CGColorSpaceCopyPropertyList(space: CFTypeRef) -> CFTypeRef;
     pub fn CGDataProviderCreateWithData(
         info: *mut c_void,
         data: *const c_void,
@@ -197,6 +238,29 @@ unsafe extern "C" {
     ) -> CFTypeRef;
     pub fn CGEventSetIntegerValueField(event: CFTypeRef, field: u32, value: i64);
     pub fn CGEventSetLocation(event: CFTypeRef, location: CGPoint);
+}
+
+#[link(name = "IOSurface", kind = "framework")]
+unsafe extern "C" {
+    pub static kIOSurfaceWidth: CFTypeRef;
+    pub static kIOSurfaceHeight: CFTypeRef;
+    pub static kIOSurfaceBytesPerElement: CFTypeRef;
+    pub static kIOSurfacePixelFormat: CFTypeRef;
+    pub static kIOSurfaceColorSpace: CFTypeRef;
+    pub fn IOSurfaceCreate(properties: CFTypeRef) -> CFTypeRef;
+    pub fn IOSurfaceGetTypeID() -> usize;
+    /// Returns a `kern_return_t`, 0 on success.
+    pub fn IOSurfaceLock(buffer: CFTypeRef, options: u32, seed: *mut u32) -> i32;
+    pub fn IOSurfaceUnlock(buffer: CFTypeRef, options: u32, seed: *mut u32) -> i32;
+    pub fn IOSurfaceGetBaseAddress(buffer: CFTypeRef) -> *mut c_void;
+    pub fn IOSurfaceGetBytesPerRow(buffer: CFTypeRef) -> usize;
+    pub fn IOSurfaceGetWidth(buffer: CFTypeRef) -> usize;
+    pub fn IOSurfaceGetHeight(buffer: CFTypeRef) -> usize;
+    pub fn IOSurfaceGetPixelFormat(buffer: CFTypeRef) -> u32;
+    /// Returns a `Boolean`.
+    pub fn IOSurfaceIsInUse(buffer: CFTypeRef) -> u8;
+    pub fn IOSurfaceSetValue(buffer: CFTypeRef, key: CFTypeRef, value: CFTypeRef);
+    pub fn IOSurfaceCopyValue(buffer: CFTypeRef, key: CFTypeRef) -> CFTypeRef;
 }
 
 #[link(name = "QuartzCore", kind = "framework")]

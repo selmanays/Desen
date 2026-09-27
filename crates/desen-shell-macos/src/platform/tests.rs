@@ -190,17 +190,26 @@ fn view_methods_match_appkit() {
     let (cls, offset) = super::view::view_class().unwrap();
     assert!(offset > 0);
     assert!(cls.conforms_to(c"NSWindowDelegate"));
+    assert!(cls.conforms_to(c"NSTextInputClient"));
     let nsview = ClassRef::get(c"NSView").unwrap();
     let mut own = Vec::new();
     for m in super::view::methods() {
         let inherited = inherited_method_types(nsview, m.sel);
         let delegate = protocol_method_types(c"NSWindowDelegate", m.sel, false);
-        match inherited.or(delegate) {
+        let client = protocol_method_types(c"NSTextInputClient", m.sel, true);
+        let validation = protocol_method_types(c"NSMenuItemValidation", m.sel, true);
+        // The Edit actions are NSText's.
+        let edit = inherited_method_types(ClassRef::get(c"NSText").unwrap(), m.sel);
+        match inherited.or(delegate).or(client).or(validation).or(edit) {
             Some(expected) => assert_eq!(m.types, strip_offsets(&expected), "{:?}", m.sel),
             None => own.push(m.sel.to_str().unwrap()),
         }
     }
-    assert_eq!(own, ["desenFrame:", "desenTimer:"], "every other method is AppKit's");
+    assert_eq!(
+        own,
+        ["desenFrame:", "desenTimer:", "desenSettingsChanged:", "desenWillTerminate:", "desenShowEditMenu:"],
+        "every other method is AppKit's"
+    );
 }
 
 #[test]
@@ -214,4 +223,49 @@ fn delegate_methods_match_appkit() {
             .unwrap_or_else(|| panic!("{:?} is not an NSApplicationDelegate method", m.sel));
         assert_eq!(m.types, strip_offsets(&expected), "{:?}", m.sel);
     }
+}
+
+#[test]
+fn application_methods_match_appkit() {
+    let cls = super::app::application_class().unwrap();
+    let nsapplication = ClassRef::get(c"NSApplication").unwrap();
+    for m in super::app::application_methods() {
+        let expected = inherited_method_types(nsapplication, m.sel).unwrap();
+        assert_eq!(m.types, strip_offsets(&expected), "{:?}", m.sel);
+        assert_eq!(inherited_method_types(cls, m.sel).map(|t| strip_offsets(&t)), Some(m.types.clone()));
+    }
+}
+
+#[test]
+fn the_view_answers_every_required_text_input_client_method() {
+    let names: Vec<&str> = super::text::methods().iter().map(|m| m.sel.to_str().unwrap()).collect();
+    for required in [
+        "insertText:replacementRange:",
+        "doCommandBySelector:",
+        "setMarkedText:selectedRange:replacementRange:",
+        "unmarkText",
+        "selectedRange",
+        "markedRange",
+        "hasMarkedText",
+        "attributedSubstringForProposedRange:actualRange:",
+        "validAttributesForMarkedText",
+        "firstRectForCharacterRange:actualRange:",
+        "characterIndexForPoint:",
+    ] {
+        assert!(names.contains(&required), "{required}");
+        let sel = std::ffi::CString::new(required).unwrap();
+        let sel: &'static std::ffi::CStr = Box::leak(sel.into_boxed_c_str());
+        assert!(protocol_method_types(c"NSTextInputClient", sel, true).is_some(), "{required} is required");
+    }
+}
+
+#[test]
+fn ranges_cross_as_ns_ranges() {
+    use super::text::{NOT_FOUND, ns_range, range_of};
+    use crate::text_input::Range16;
+    assert_eq!(range_of(NSRange { location: 2, length: 3 }), Some(Range16::new(2, 5)));
+    assert_eq!(range_of(NSRange { location: NOT_FOUND, length: 0 }), None);
+    assert_eq!(ns_range(Some(Range16::new(4, 6))), NSRange { location: 4, length: 2 });
+    assert_eq!(ns_range(None), NSRange { location: NOT_FOUND, length: 0 });
+    assert_eq!(NOT_FOUND, 0x7FFF_FFFF_FFFF_FFFF, "NSNotFound is NSIntegerMax");
 }

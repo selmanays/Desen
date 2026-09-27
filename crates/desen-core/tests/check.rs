@@ -297,3 +297,21 @@ fn named_union_members_are_classified_by_their_definitions() {
     assert_eq!(package_codes("", &space_or_point), Vec::<&str>::new());
     assert_eq!(package_codes("", &join("desen::Track = 0", "angle = 0deg")), vec!["D2403"]);
 }
+
+/// The chat sample's `bindings.json` (the `json` block of its page) passes
+/// the deploy check against the sample's package (04 §13): the spec's
+/// larger example of the file, with pagination, streams and uploads.
+#[test]
+fn the_chat_sample_bindings_pass_the_deploy_check() {
+    let mut samples = sample_packages(&repo().join("docs/samples"));
+    complete(&mut samples);
+    let (_, files) = samples.into_iter().find(|(page, _)| page == "chat.md").unwrap();
+    let (package, diagnostics) = desen_core::syntax::parse_package(&files);
+    assert!(diagnostics.is_empty(), "{}", show(&diagnostics));
+    let page = std::fs::read_to_string(repo().join("docs/samples/chat.md")).unwrap();
+    let start = page.find("```json\n").unwrap() + "```json\n".len();
+    let length = page[start..].find("```").unwrap();
+    let bindings = &page[start..start + length];
+    let diagnostics = desen_core::binding::deploy_check(bindings.as_bytes(), &package.unwrap());
+    assert!(diagnostics.is_empty(), "{}", show(&diagnostics));
+}

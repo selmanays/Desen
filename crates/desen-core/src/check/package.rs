@@ -77,6 +77,7 @@ pub(crate) fn check_with(package: &Package, unparsed: &[String]) -> Vec<Diagnost
     let types = build_types(&docs, &mut out);
     let mut model = Model::new(&docs);
     model.types_unparsed = unparsed.iter().any(|f| f == "types.dsn" || f == "contract.dsn");
+    model.contract_unparsed = unparsed.iter().any(|f| f == "contract.dsn");
     model.unparsed_roots = unparsed
         .iter()
         .filter_map(|f| {
@@ -87,6 +88,7 @@ pub(crate) fn check_with(package: &Package, unparsed: &[String]) -> Vec<Diagnost
     let empty = TextMap::empty();
     let mut checker = Checker::new(Some(&model), &types, &empty);
     checker.types_file(&docs);
+    checker.contract_file();
     checker.manifest(order);
     for index in 0..model.trees.len() {
         checker.tree(index);
@@ -161,7 +163,7 @@ fn manifest_order(package: &Package) -> Vec<String> {
 
 // ---- Types (05 §3.3) ------------------------------------------------------------
 
-fn type_decls(docs: &[FileDoc]) -> Vec<(usize, &TypeDecl)> {
+pub(super) fn type_decls(docs: &[FileDoc]) -> Vec<(usize, &TypeDecl)> {
     let mut out = Vec::new();
     for (index, doc) in docs.iter().enumerate() {
         match &doc.file {
@@ -196,19 +198,20 @@ fn build_types(docs: &[FileDoc], out: &mut Vec<Diagnostic>) -> PackageTypes {
             checker.text = &doc.text;
             let identity = type_identity(&doc.path, &decl.name);
             checker.identity = Some(identity.clone());
+            let place = match doc.file {
+                File::Contract(_) => Place::Contract,
+                _ => Place::TypeFile,
+            };
             let def = match &decl.alias {
                 Some(alias) => {
                     checker.identity = Some(format!("{identity}/alias"));
-                    checker.written_type(alias, Place::TypeFile)
+                    checker.written_type(alias, place)
                 }
                 None => {
                     let mut fields = Vec::with_capacity(decl.fields.len());
                     for field in &decl.fields {
                         checker.identity = Some(format!("{identity}/field:{}", field.name));
-                        fields.push((
-                            Rc::from(field.name.as_str()),
-                            checker.written_type(&field.ty, Place::TypeFile),
-                        ));
+                        fields.push((Rc::from(field.name.as_str()), checker.written_type(&field.ty, place)));
                     }
                     Type::record(fields)
                 }
@@ -225,7 +228,7 @@ fn build_types(docs: &[FileDoc], out: &mut Vec<Diagnostic>) -> PackageTypes {
 }
 
 impl<'a> Checker<'a> {
-    fn set_file(&mut self, index: usize) {
+    pub(super) fn set_file(&mut self, index: usize) {
         if let Some(doc) = self.model.and_then(|m| m.file(index)) {
             self.file = doc.path.clone();
             self.text = &doc.text;

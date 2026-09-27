@@ -1,0 +1,423 @@
+//! The option sets (08 §8.5): each question's candidates, kept only when
+//! they are globally valid and change the editor's state. A cascading
+//! question (the property tree, schema/00 §15.7) offers a level only when
+//! an option is under it, and a command only when it can be completed.
+
+use super::facet::{self, Candidate, InputKind};
+use super::names;
+use super::tree::{self, parameters};
+use super::{
+    Choice, Command, CommandKind, CreateKind, Editor, Input, Level, LineRef, PageKind, Pick, Placement,
+    Query, Target, ThingRef,
+};
+use crate::schema::{self, Class, SchemaEntry};
+use crate::syntax::document::Thing;
+use crate::value::Value;
+
+pub(crate) fn options(editor: &Editor, query: &Query) -> Vec<Choice> {
+    let all = Want::All;
+    match query {
+        Query::Command => CommandKind::ALL
+            .iter()
+            .copied()
+            .filter(|&kind| has_option(editor, kind))
+            .map(|kind| Choice { label: kind.label().to_string(), pick: Pick::Command(kind) })
+            .collect(),
+        Query::OpenPage => open(editor, all),
+        Query::SelectTarget => select(editor, all),
+        Query::AddPlacement => placements(editor, None, all),
+        Query::SetTarget(level) => set_target(editor, level.as_ref(), all),
+        Query::SetValue(line) => set_value(editor, line, all),
+        Query::RemoveTarget => remove_target(editor, all),
+        Query::MoveTarget => move_target(editor, all),
+        Query::MovePlacement(thing) => placements(editor, Some(thing), all),
+        Query::DeleteTarget => delete_target(editor, all),
+        Query::RenameTarget => rename_target(editor, all),
+        Query::RenameName(target) => rename_name(editor, target, all),
+        Query::CreateKind => create_kind(editor, all),
+        Query::CreateName(kind) => create_name(editor, *kind, all),
+    }
+}
+
+/// Whether a question wants every option or only needs to know one exists.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Want {
+    All,
+    Any,
+}
+
+/// Keeps the candidates `valid` accepts; with `Want::Any`, stops at the
+/// first.
+fn keep<T>(
+    candidates: impl IntoIterator<Item = T>,
+    want: Want,
+    mut valid: impl FnMut(&T) -> Option<Choice>,
+) -> Vec<Choice> {
+    let mut out = Vec::new();
+    for candidate in candidates {
+        if let Some(choice) = valid(&candidate) {
+            out.push(choice);
+            if want == Want::Any {
+                break;
+            }
+        }
+    }
+    out
+}
+
+fn has_option(editor: &Editor, kind: CommandKind) -> bool {
+    let any = Want::Any;
+    !match kind {
+        CommandKind::Open => open(editor, any),
+        CommandKind::Select => select(editor, any),
+        CommandKind::Add => placements(editor, None, any),
+        CommandKind::Set => set_target(editor, None, any),
+        CommandKind::Remove => remove_target(editor, any),
+        CommandKind::Move => move_target(editor, any),
+        CommandKind::Delete => delete_target(editor, any),
+        CommandKind::Create => create_kind(editor, any),
+        CommandKind::Rename => rename_target(editor, any),
+    }
+    .is_empty()
+}
+
+fn choice(label: impl Into<String>, pick: Pick) -> Choice {
+    Choice { label: label.into(), pick }
+}
+
+fn open(editor: &Editor, want: Want) -> Vec<Choice> {
+    keep(tree::pages(editor.document()), want, |page| {
+        editor.offered(&Command::Open(page.clone())).then(|| choice(page.file(), Pick::Page(page.clone())))
+    })
+}
+
+/// The open page's things in document order, then `none` (08 §8.5). Canvas
+/// nodes come with `expand`; until then every thing is a document thing.
+fn select(editor: &Editor, want: Want) -> Vec<Choice> {
+    let mut targets: Vec<Option<ThingRef>> = match editor.page() {
+        Some(page) => tree::things_of(editor.document(), page).into_iter().map(Some).collect(),
+        None => Vec::new(),
+    };
+    targets.push(None);
+    keep(targets, want, |target| {
+        let label = target.as_ref().map_or_else(|| "none".to_string(), ThingRef::identity);
+        editor
+            .offered(&Command::Select(target.clone()))
+            .then(|| choice(label, Pick::Selection(target.clone())))
+    })
+}
+
+/// `area` of the open page, then for each thing of the edited file in
+/// document order `inside`, and for a non-root one `before` and `after`
+/// (08 §8.5 `add.placement`). A move leaves out its own subtree.
+fn placement_candidates(editor: &Editor, moving: Option<&ThingRef>) -> Vec<Placement> {
+    let mut out = Vec::new();
+    if let Some(page) = editor.page() {
+        out.push(Placement::Area(page.clone()));
+    }
+    if let Some(page) = editor.edited_page() {
+        for thing in tree::things_of(editor.document(), page) {
+            if moving.is_some_and(|m| thing.is_within(m)) {
+                continue;
+            }
+            out.push(Placement::Inside(thing.clone()));
+            if !thing.is_root() {
+                out.push(Placement::Before(thing.clone()));
+                out.push(Placement::After(thing));
+            }
+        }
+    }
+    out
+}
+
+fn placements(editor: &Editor, moving: Option<&ThingRef>, want: Want) -> Vec<Choice> {
+    keep(placement_candidates(editor, moving), want, |placement| {
+        let command = match moving {
+            Some(thing) => Command::Move(thing.clone(), placement.clone()),
+            None => Command::Add(placement.clone()),
+        };
+        editor.offered(&command).then(|| choice(placement.label(), Pick::Placement(placement.clone())))
+    })
+}
+
+/// Whether a line can take a value from `candidates`: a different value
+/// that is globally valid (08 §8.5, §8.6 item 4). A free input counts when
+/// one of its sample values does.
+fn value_ok(editor: &Editor, line: &LineRef, current: Option<&Value>, candidate: &Candidate) -> bool {
+    let offered =
+        |value: &Value| Some(value) != current && editor.offered(&Command::Set(line.clone(), value.clone()));
+    match candidate {
+        Candidate::Value(value) => offered(value),
+        Candidate::Input(input) => facet::samples(input).iter().any(offered),
+    }
+}
+
+fn current<'d>(thing: &'d Thing, key: &str) -> Option<&'d Value> {
+    match thing.arguments.get(key) {
+        Some(member) if !key.contains('.') => Some(&member.value),
+        _ => thing.property(key).map(|m| &m.value),
+    }
+}
+
+fn has_value(editor: &Editor, thing: &Thing, line: &LineRef) -> bool {
+    let current = current(thing, &line.key);
+    facet::candidates(editor, line).iter().any(|c| value_ok(editor, line, current, c))
+}
+
+fn value_label(line: &LineRef, value: &Value) -> String {
+    crate::syntax::format_value(&line.key, value, true).unwrap_or_else(|| format!("{value:?}"))
+}
+
+fn set_value(editor: &Editor, line: &LineRef, want: Want) -> Vec<Choice> {
+    let Some(thing) = tree::thing(editor.document(), &line.thing) else { return Vec::new() };
+    let current = current(thing, &line.key);
+    keep(facet::candidates(editor, line), want, |candidate| {
+        if !value_ok(editor, line, current, candidate) {
+            return None;
+        }
+        Some(match candidate {
+            Candidate::Value(value) => choice(value_label(line, value), Pick::Value(value.clone())),
+            Candidate::Input(input) => choice(input.kind.label(), Pick::Input(input.clone())),
+        })
+    })
+}
+
+/// A class that can stand on a line (schema/00 §15.7 item 2).
+fn lineable(entry: &SchemaEntry) -> bool {
+    match entry.class {
+        Class::Leaf | Class::ModeGroup | Class::Alias | Class::Handler | Class::Declaration => true,
+        Class::Group => entry.shorthand.is_some() || !entry.composite.is_empty(),
+        Class::Construct => entry.path == "structure.each",
+        _ => false,
+    }
+}
+
+/// A new line for `entry`: not yet on the thing, and able to take a value.
+fn new_line(editor: &Editor, thing_ref: &ThingRef, thing: &Thing, entry: &SchemaEntry) -> bool {
+    lineable(entry)
+        && thing.property(entry.path).is_none()
+        && has_value(editor, thing, &LineRef::new(thing_ref, entry.path))
+}
+
+/// Whether a child entry shows at a level: an alternative's configuration
+/// only when a literal mode of the thing selects it (schema/00 §15.7 item
+/// 5); values, readouts and functions never do.
+fn visible(thing: &Thing, entry: &SchemaEntry) -> bool {
+    match entry.class {
+        Class::Alternative => entry.parent().is_some_and(|mode| {
+            matches!(thing.property(mode).map(|m| &m.value), Some(Value::Symbol(s)) if **s == *entry.name())
+        }),
+        Class::Value | Class::Readout | Class::Function | Class::Request => false,
+        _ => true,
+    }
+}
+
+/// Whether some new line is under `path` (its own entry excluded).
+fn below(editor: &Editor, thing_ref: &ThingRef, thing: &Thing, path: &str) -> bool {
+    schema::children(path).any(|child| visible(thing, child) && under(editor, thing_ref, thing, child))
+}
+
+/// Whether `entry` or an entry under it can be a new line.
+fn under(editor: &Editor, thing_ref: &ThingRef, thing: &Thing, entry: &SchemaEntry) -> bool {
+    new_line(editor, thing_ref, thing, entry) || below(editor, thing_ref, thing, entry.path)
+}
+
+/// The instance's parameters that have no argument yet, in declaration
+/// order.
+fn missing_parameters(editor: &Editor, thing: &Thing) -> Vec<String> {
+    let Some(Value::Symbol(template)) = thing.property("structure.instance").map(|m| &m.value) else {
+        return Vec::new();
+    };
+    let Some(root) = editor.document().templates.get(&**template).and_then(|t| t.root()) else {
+        return Vec::new();
+    };
+    parameters(root)
+        .into_iter()
+        .map(|p| p.name.to_string())
+        .filter(|name| !thing.arguments.contains_key(name))
+        .collect()
+}
+
+/// `set.target` (08 §8.5, schema/00 §15.7). The first level holds the
+/// edited thing's lines, in canonical order, that can take another value;
+/// then the domains; then `arguments`. A deeper level holds its own entry
+/// when that can be a new line, then its children.
+fn set_target(editor: &Editor, level: Option<&Level>, want: Want) -> Vec<Choice> {
+    let Some(thing_ref) = editor.edited() else { return Vec::new() };
+    let Some(thing) = tree::thing(editor.document(), thing_ref) else { return Vec::new() };
+    enum Item<'a> {
+        Line(String),
+        Path(&'a SchemaEntry, bool),
+        Arguments,
+    }
+    let items: Vec<Item<'_>> = match level {
+        None => {
+            let mut items: Vec<Item<'_>> = thing
+                .arguments
+                .keys()
+                .chain(thing.properties.iter().map(|(k, _)| k))
+                .map(|k| Item::Line(k.clone()))
+                .collect();
+            items.extend(schema::domains().map(|d| Item::Path(d, true)));
+            items.push(Item::Arguments);
+            items
+        }
+        Some(Level::Path(path)) => {
+            let Some(entry) = schema::entry(path) else { return Vec::new() };
+            let mut items = vec![Item::Path(entry, false)];
+            items.extend(schema::children(path).filter(|c| visible(thing, c)).map(|c| Item::Path(c, true)));
+            items
+        }
+        Some(Level::Arguments) => missing_parameters(editor, thing).into_iter().map(Item::Line).collect(),
+    };
+    keep(items, want, |item| match item {
+        Item::Line(key) => {
+            let line = LineRef::new(thing_ref, key);
+            has_value(editor, thing, &line).then(|| choice(key.clone(), Pick::Line(line)))
+        }
+        // An entry with lines under it is a level of its own; one without
+        // is picked directly.
+        Item::Path(entry, descend) => {
+            if *descend && below(editor, thing_ref, thing, entry.path) {
+                Some(choice(format!("{}.*", entry.path), Pick::Level(Level::Path(entry.path.to_string()))))
+            } else if new_line(editor, thing_ref, thing, entry) {
+                Some(choice(entry.path, Pick::Line(LineRef::new(thing_ref, entry.path))))
+            } else {
+                None
+            }
+        }
+        Item::Arguments => missing_parameters(editor, thing)
+            .iter()
+            .any(|name| has_value(editor, thing, &LineRef::new(thing_ref, name)))
+            .then(|| choice("arguments.*", Pick::Level(Level::Arguments))),
+    })
+}
+
+/// `remove.target`: the edited thing's lines whose removal adds no error.
+fn remove_target(editor: &Editor, want: Want) -> Vec<Choice> {
+    let Some(thing_ref) = editor.edited() else { return Vec::new() };
+    let Some(thing) = tree::thing(editor.document(), thing_ref) else { return Vec::new() };
+    let keys = thing.arguments.keys().chain(thing.properties.iter().map(|(k, _)| k));
+    keep(keys, want, |key| {
+        let line = LineRef::new(thing_ref, key);
+        editor.offered(&Command::Remove(line.clone())).then(|| choice(key.as_str(), Pick::Line(line)))
+    })
+}
+
+/// The edited file's non-root things, in document order.
+fn non_root_things(editor: &Editor) -> Vec<ThingRef> {
+    editor
+        .edited_page()
+        .map(|page| tree::things_of(editor.document(), page).into_iter().filter(|t| !t.is_root()).collect())
+        .unwrap_or_default()
+}
+
+fn move_target(editor: &Editor, want: Want) -> Vec<Choice> {
+    keep(non_root_things(editor), want, |thing| {
+        (!placements(editor, Some(thing), Want::Any).is_empty())
+            .then(|| choice(thing.identity(), Pick::Target(Target::Thing(thing.clone()))))
+    })
+}
+
+/// The edited file's non-root things, then every page.
+fn targets(editor: &Editor) -> Vec<Target> {
+    let mut out: Vec<Target> = non_root_things(editor).into_iter().map(Target::Thing).collect();
+    out.extend(tree::pages(editor.document()).into_iter().map(Target::Page));
+    out
+}
+
+fn delete_target(editor: &Editor, want: Want) -> Vec<Choice> {
+    keep(targets(editor), want, |target| {
+        editor
+            .offered(&Command::Delete(target.clone()))
+            .then(|| choice(target.identity(), Pick::Target(target.clone())))
+    })
+}
+
+fn rename_target(editor: &Editor, want: Want) -> Vec<Choice> {
+    keep(targets(editor), want, |target| {
+        (!rename_name(editor, target, Want::Any).is_empty())
+            .then(|| choice(target.identity(), Pick::Target(target.clone())))
+    })
+}
+
+/// The engine's name for a node (08 §8.7), its own name ignored: `<T>-<n>`
+/// for an instance of T, `thing-<n>` for another thing, `screen-<n>` and
+/// `template-<n>` for a page.
+fn engine_name(editor: &Editor, target: &Target) -> Option<String> {
+    let document = editor.document();
+    match target {
+        Target::Thing(thing_ref) => {
+            let tree = tree::tree(document, &thing_ref.page)?;
+            let id = tree::find(tree, &thing_ref.path)?;
+            let prefix = match tree.get(id).and_then(|t| t.property("structure.instance")).map(|m| &m.value) {
+                Some(Value::Symbol(template)) => template.to_string(),
+                Some(value) => match value.as_node() {
+                    Some(crate::syntax::node::Node::Qualified { name, .. }) => name.to_string(),
+                    _ => "thing".to_string(),
+                },
+                None => "thing".to_string(),
+            };
+            Some(names::thing_name(tree, Some(id), &prefix))
+        }
+        Target::Page(page) => Some(names::page_name(document, page.kind, Some(&page.name))),
+    }
+}
+
+fn current_name(target: &Target) -> &str {
+    match target {
+        Target::Thing(thing) => thing.name(),
+        Target::Page(page) => &page.name,
+    }
+}
+
+/// `rename.name` (08 §8.5, §8.7 item 2): the engine's name when it differs
+/// from the current one, then a free name, offered when some name
+/// completes the rename.
+fn rename_name(editor: &Editor, target: &Target, want: Want) -> Vec<Choice> {
+    let current = current_name(target).to_string();
+    let engine = engine_name(editor, target);
+    let valid =
+        |name: &str| name != current && editor.offered(&Command::Rename(target.clone(), name.to_string()));
+    let mut candidates: Vec<Pick> = Vec::new();
+    if let Some(name) = &engine {
+        candidates.push(Pick::Name(name.clone()));
+    }
+    candidates.push(Pick::Input(Input { kind: InputKind::Name, key: String::new(), range: None }));
+    keep(candidates, want, |pick| match pick {
+        Pick::Name(name) => valid(name).then(|| choice(name.clone(), pick.clone())),
+        _ => {
+            let samples = [engine.clone(), Some(format!("{current}-2"))];
+            samples
+                .iter()
+                .flatten()
+                .any(|name| valid(name))
+                .then(|| choice(InputKind::Name.label(), pick.clone()))
+        }
+    })
+}
+
+fn create_kind(editor: &Editor, want: Want) -> Vec<Choice> {
+    keep([CreateKind::Screen, CreateKind::Template], want, |&kind| {
+        (!create_name(editor, kind, Want::Any).is_empty()).then(|| choice(kind.label(), Pick::Kind(kind)))
+    })
+}
+
+/// `create.name`: the engine's name, then a free name.
+fn create_name(editor: &Editor, kind: CreateKind, want: Want) -> Vec<Choice> {
+    let page_kind = match kind {
+        CreateKind::Screen => PageKind::Screen,
+        CreateKind::Template => PageKind::Template,
+    };
+    let engine = names::page_name(editor.document(), page_kind, None);
+    let valid = editor.offered(&Command::Create(kind, engine.clone()));
+    if !valid {
+        return Vec::new();
+    }
+    let input = Pick::Input(Input { kind: InputKind::Name, key: String::new(), range: None });
+    let all = [choice(engine.clone(), Pick::Name(engine)), choice(InputKind::Name.label(), input)];
+    match want {
+        Want::All => all.to_vec(),
+        Want::Any => all.into_iter().take(1).collect(),
+    }
+}
