@@ -260,7 +260,14 @@ impl<'a> Eval<'a> {
         // The outer member node is already charged; the inner ones are not
         // evaluated through `node`.
         self.env.step(names.len() as u64 - 1)?;
-        let mut current = self.value(base)?;
+        let base = self.value(base)?;
+        self.read_path(base, &names)
+    }
+
+    /// Reads `names` below `current`: on a thing the longest schema path is
+    /// a capability read and `.parent` is the parent relation; elsewhere
+    /// each name is a field; `none` stays `none` (05 §6.9, §8.1).
+    pub(crate) fn read_path(&mut self, mut current: Value, names: &[Rc<str>]) -> EvalResult<Value> {
         let mut i = 0;
         while let Some(name) = names.get(i) {
             match &current {

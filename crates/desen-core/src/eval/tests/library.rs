@@ -433,6 +433,30 @@ fn documents_single_values() {
 }
 
 #[test]
+fn shortcuts_follow_the_platform_and_direction() {
+    let format = |os: &str, direction: &str, source: &str| {
+        let mut env = FakeEnv::new();
+        env.things[0].capabilities.insert("responsive.platform.os".into(), sym(os));
+        env.things[0].capabilities.insert("layout.direction".into(), sym(direction));
+        run_in(&mut env, source).map_err(|e| e.code)
+    };
+    assert_eq!(format("macos", "ltr", "format-shortcut(\"mod+shift+z\")"), Ok(text("⇧⌘Z")));
+    assert_eq!(format("ios", "ltr", "format-shortcut(\"ctrl+alt+Enter\")"), Ok(text("⌃⌥↩")));
+    assert_eq!(format("windows", "ltr", "format-shortcut(\"mod+shift+z\")"), Ok(text("Ctrl+Shift+Z")));
+    assert_eq!(format("windows", "ltr", "format-shortcut(\"cmd+Delete\")"), Ok(text("Win+Del")));
+    assert_eq!(format("linux", "ltr", "format-shortcut(\"cmd+plus\")"), Ok(text("Super++")));
+    assert_eq!(format("linux", "rtl", "format-shortcut(\"alt+ArrowStart\")"), Ok(text("Alt+Right")));
+    assert_eq!(format("macos", "ltr", "format-shortcut(\"ArrowStart\")"), Ok(text("←")));
+    assert_eq!(format("macos", "ltr", "format-shortcut(\"Space\")"), Ok(text("Space")));
+    assert_eq!(format("android", "ltr", "format-shortcut(\"F5\")"), Ok(text("F5")));
+    assert_eq!(format("android", "ltr", "format-shortcut(\"Insert\")"), Ok(text("Ins")));
+    assert_eq!(format("macos", "ltr", "format-shortcut(\"shift+ß\")"), Ok(text("⇧ß")));
+    assert_eq!(format("macos", "ltr", "format-shortcut(\"shift+é\")"), Ok(text("⇧É")));
+    assert_eq!(format("macos", "ltr", "format-shortcut(\"Ctrl+z\")"), Err("R7005"));
+    assert_eq!(format("macos", "ltr", "format-shortcut(\"mod+cmd+z\")"), Err("R7005"));
+}
+
+#[test]
 fn every_schema_function_is_known() {
     let names: Vec<&str> = crate::schema::functions().map(|entry| entry.name()).collect();
     assert!(names.len() > 90);
