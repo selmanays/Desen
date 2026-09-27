@@ -381,6 +381,141 @@ fn a_duplicate_key_mounts_only_the_first_item() {
     assert_eq!(codes(&mut h), ["R7003"]);
 }
 
+fn child_identities(h: &Harness, parent: ThingRef) -> Vec<String> {
+    h.rt.children(parent).iter().filter_map(|r| h.rt.info(*r)).map(|i| i.identity.to_string()).collect()
+}
+
+/// 07 §9 items 1–2: keys compare deeply, so records with the same entries
+/// in another order are one key, and every later item with a key already
+/// seen stays unmounted; R7003 names the first repeat as it is written.
+#[test]
+fn keys_that_are_deeply_equal_mount_the_first_item_only() {
+    let package = package(
+        "s",
+        &[(
+            "screens/s.dsn",
+            "thing s\n  interaction.pointer.click: set $items = [1, 3, 2, 3, 4]\n  \
+             state.local: {\n    $items: list<number> = [3, 1, 3, 2, 1],\n    \
+             $loose: any = [{ x: 1, y: 2 }, { x: 2 }, { y: 2, x: 1 }],\n  }\n\n  \
+             thing row\n    structure.each: $items\n\n  thing bare\n    structure.each: $loose\n",
+        )],
+    );
+    let mut h = Harness::launch(&package);
+    let s = h.find("screens/s.dsn#s");
+    let rows = |h: &Harness| child_identities(h, s);
+    assert_eq!(
+        rows(&h),
+        [
+            "screens/s.dsn#s/row[3]",
+            "screens/s.dsn#s/row[1]",
+            "screens/s.dsn#s/row[2]",
+            "screens/s.dsn#s/bare[{ x%3A 1, y%3A 2 }]",
+            "screens/s.dsn#s/bare[{ x%3A 2 }]",
+        ]
+    );
+    let diagnostics = h.diagnostics();
+    let repeated: Vec<&String> = diagnostics.iter().filter(|d| d.starts_with("R7003")).collect();
+    assert_eq!(
+        repeated,
+        [
+            "R7003 screens/s.dsn#s/row: The `each` key 3 appears twice; later items are not mounted.",
+            "R7003 screens/s.dsn#s/bare: The `each` key { y: 2, x: 1 } appears twice; later items are \
+             not mounted.",
+        ]
+    );
+    let three = h.find("screens/s.dsn#s/row[3]");
+    h.click(s);
+    assert_eq!(
+        &rows(&h)[..4],
+        ["row[1]", "row[3]", "row[2]", "row[4]"].map(|r| format!("screens/s.dsn#s/{r}"))
+    );
+    assert!(h.rt.is_mounted(three), "the kept copy moved");
+    assert_eq!(codes(&mut h), ["R7003"]);
+}
+
+/// 07 §9 item 3, §8.1 item 2.2: after a change of the source, kept copies
+/// keep their things and state in the new order, departing copies unmount
+/// in their old order and new ones mount in the new order.
+#[test]
+fn copies_follow_their_keys_through_moves_removals_and_additions() {
+    let package = package(
+        "s",
+        &[(
+            "screens/s.dsn",
+            "thing s\n  interaction.pointer.click: set $items = [\"e\", \"d\", \"f\", \"b\"]\n  \
+             state.local: { $items: list<text> = [\"a\", \"b\", \"c\", \"d\"], $log: list<text> = [] }\n\n  \
+             thing row\n    interaction.pointer.click: increment $n\n    \
+             lifecycle.destroy: add \"destroy {$item}\" to $log\n    \
+             lifecycle.mount: add \"mount {$item}\" to $log\n    state.local: { $n = 0 }\n    \
+             structure.each: $items\n",
+        )],
+    );
+    let mut h = Harness::launch(&package);
+    let s = h.find("screens/s.dsn#s");
+    let row = |h: &Harness, key: &str| h.find(&format!("screens/s.dsn#s/row[\"{key}\"]"));
+    let (b, d) = (row(&h, "b"), row(&h, "d"));
+    h.click(b);
+    h.click(d);
+    h.click(d);
+    h.click(s);
+    let keys = ["e", "d", "f", "b"];
+    assert_eq!(child_identities(&h, s), keys.map(|k| format!("screens/s.dsn#s/row[\"{k}\"]")));
+    assert_eq!((row(&h, "b"), row(&h, "d")), (b, d), "kept copies keep their things");
+    assert_eq!((h.state(b, "n"), h.state(d, "n")), (Value::Number(1.0), Value::Number(2.0)));
+    let e = row(&h, "e");
+    assert_eq!(h.state(e, "n"), Value::Number(0.0));
+    let Value::List(log) = h.state(s, "log") else { panic!() };
+    let changes = ["destroy a", "destroy c", "mount e", "mount f"].map(Value::text);
+    assert_eq!(&log[4..], &changes[..]);
+    assert!(h.diagnostics().is_empty());
+}
+
+/// 07 §9 items 3–5 on a longer list: a reversal moves every copy, a
+/// filter and an append in one task remove and add copies, and a key
+/// rename in the same task as a move keeps the renamed copy.
+#[test]
+fn a_long_list_reorders_by_key() {
+    let package = package(
+        "s",
+        &[
+            ("types.dsn", "type Item key id\n  id: number\n"),
+            (
+                "screens/s.dsn",
+                "thing s\n  interaction.pointer.click: set $items = reverse($items)\n  \
+                 interaction.pointer.double-click: set $items = concat(filter($items, $x -> $x.id < 150), \
+                 [{ id: 1000 }, { id: 1001 }])\n  \
+                 interaction.pointer.context: [\n    set $items[id: 7].id = 2000,\n    \
+                 set $items = reverse($items),\n  ]\n  \
+                 state.local: { $items: list<Item> = map(range(300), $i -> { id: $i }) }\n\n  \
+                 thing row\n    state.local: { $first = $item.id }\n    structure.each: $items as $item\n",
+            ),
+        ],
+    );
+    let mut h = Harness::launch(&package);
+    let s = h.find("screens/s.dsn#s");
+    let identity = |id: i64| format!("screens/s.dsn#s/row[{id}]");
+    let things: Vec<ThingRef> = h.rt.children(s);
+    assert_eq!(child_identities(&h, s), (0..300).map(identity).collect::<Vec<_>>());
+    h.click(s);
+    assert_eq!(child_identities(&h, s), (0..300).rev().map(identity).collect::<Vec<_>>());
+    assert_eq!(h.rt.children(s), things.iter().rev().copied().collect::<Vec<_>>(), "moved, not remounted");
+    h.fire(s, "interaction.pointer.double-click", Payload::none());
+    let expected: Vec<String> = (0..150).rev().chain([1000, 1001]).map(identity).collect();
+    assert_eq!(child_identities(&h, s), expected);
+    assert_eq!(&h.rt.children(s)[..150], &things[..150].iter().rev().copied().collect::<Vec<_>>()[..]);
+    h.fire(s, "interaction.pointer.context", Payload::none());
+    let expected: Vec<String> = [1001, 1000]
+        .into_iter()
+        .chain((0..150).map(|id| if id == 7 { 2000 } else { id }))
+        .map(identity)
+        .collect();
+    assert_eq!(child_identities(&h, s), expected);
+    let renamed = h.find(&identity(2000));
+    assert_eq!(renamed, things[7], "the renamed copy keeps its thing");
+    assert_eq!(h.state(renamed, "first"), Value::Number(7.0), "and its state");
+    assert!(h.diagnostics().is_empty());
+}
+
 #[test]
 fn a_failing_default_without_a_zero_value_does_not_mount() {
     let package = package(

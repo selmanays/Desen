@@ -7,7 +7,9 @@
 //! must work on every value matches them with a final `_` arm.
 
 use std::cell::Cell;
-use std::collections::BTreeMap;
+use std::collections::hash_map::Entry;
+use std::collections::{BTreeMap, HashMap};
+use std::hash::{BuildHasherDefault, DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
 
 use crate::syntax::node::Node;
@@ -327,6 +329,149 @@ impl Value {
             _ => None,
         }
     }
+
+    /// Feeds `state` a hash that agrees with `==` (05 §7.2): equal values
+    /// hash equally. A number hashes as the length it equals, a record's
+    /// entries in any order, and an `expr` node only as one, so `==` tells
+    /// nodes apart.
+    pub fn hash_deep<H: Hasher>(&self, state: &mut H) {
+        match self {
+            Value::None => state.write_u8(0),
+            Value::Boolean(b) => {
+                state.write_u8(1);
+                b.hash(state);
+            }
+            Value::Number(x) => {
+                state.write_u8(2);
+                hash_number(*x, state);
+                hash_number(0.0, state);
+            }
+            Value::Length { px, pct } => {
+                state.write_u8(2);
+                hash_number(*px, state);
+                hash_number(*pct, state);
+            }
+            Value::Flex(x) => {
+                state.write_u8(3);
+                hash_number(*x, state);
+            }
+            Value::Duration(x) => {
+                state.write_u8(4);
+                hash_number(*x, state);
+            }
+            Value::Angle(x) => {
+                state.write_u8(5);
+                hash_number(*x, state);
+            }
+            Value::Color(c) => {
+                state.write_u8(6);
+                c.hash(state);
+            }
+            Value::Text(text) => {
+                state.write_u8(7);
+                text.hash(state);
+            }
+            Value::Symbol(name) => {
+                state.write_u8(8);
+                name.hash(state);
+            }
+            Value::Path(path) => {
+                state.write_u8(9);
+                path.hash(state);
+            }
+            Value::List(items) => {
+                state.write_u8(10);
+                state.write_usize(items.len());
+                for item in items.iter() {
+                    item.hash_deep(state);
+                }
+            }
+            Value::Record(record) => {
+                state.write_u8(11);
+                state.write_usize(record.len());
+                // A sum does not depend on the order of its terms.
+                let mut sum: u64 = 0;
+                for (key, value) in record.iter() {
+                    let mut entry = DefaultHasher::new();
+                    key.hash(&mut entry);
+                    value.hash_deep(&mut entry);
+                    sum = sum.wrapping_add(entry.finish());
+                }
+                state.write_u64(sum);
+            }
+            Value::Expr(_) => state.write_u8(12),
+            Value::Thing(r) => {
+                state.write_u8(13);
+                r.hash(state);
+            }
+            Value::Time(ms) => {
+                state.write_u8(14);
+                hash_number(*ms, state);
+            }
+        }
+    }
+}
+
+/// `0` and `-0` are equal, so they hash the same.
+fn hash_number<H: Hasher>(x: f64, state: &mut H) {
+    state.write_u64(if x == 0.0 { 0 } else { x.to_bits() });
+}
+
+/// A value as a map key, hashed and compared by deep equality (05 §7.2).
+/// Values never hold a NaN, so every key equals itself. The cached depth
+/// of a record is its only inner mutability, and neither `==` nor the hash
+/// reads it.
+#[derive(Debug, Clone)]
+struct DeepKey(Value);
+
+impl PartialEq for DeepKey {
+    fn eq(&self, other: &Self) -> bool {
+        self.0 == other.0
+    }
+}
+
+impl Eq for DeepKey {}
+
+impl Hash for DeepKey {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.0.hash_deep(state);
+    }
+}
+
+/// Values to `T` by deep equality (05 §7.2), found in expected O(1) time.
+/// It has no iteration, as a hash map's order is not fixed
+/// (docs/engineering.md); its hasher's keys are fixed, so it needs no
+/// randomness from the platform.
+#[derive(Debug)]
+pub struct DeepMap<T>(HashMap<DeepKey, T, BuildHasherDefault<DefaultHasher>>);
+
+impl<T> DeepMap<T> {
+    pub fn with_capacity(capacity: usize) -> Self {
+        DeepMap(HashMap::with_capacity_and_hasher(capacity, BuildHasherDefault::default()))
+    }
+
+    /// What a value deeply equal to `key` maps to.
+    pub fn get(&self, key: &Value) -> Option<&T> {
+        self.0.get(&DeepKey(key.clone()))
+    }
+
+    /// Maps `key` to `value` unless a deeply equal key is mapped already;
+    /// whether it was not.
+    pub fn insert_first(&mut self, key: Value, value: T) -> bool {
+        match self.0.entry(DeepKey(key)) {
+            Entry::Occupied(_) => false,
+            Entry::Vacant(entry) => {
+                entry.insert(value);
+                true
+            }
+        }
+    }
+}
+
+impl<T> Default for DeepMap<T> {
+    fn default() -> Self {
+        DeepMap::with_capacity(0)
+    }
 }
 
 /// Deep structural equality (05 §7.2): numbers by IEEE equality, lengths by
@@ -428,8 +573,80 @@ mod tests {
         assert_eq!(reversed, record, "records compare as maps");
     }
 
+    fn deep_hash(value: &Value) -> u64 {
+        let mut state = DefaultHasher::new();
+        value.hash_deep(&mut state);
+        state.finish()
+    }
+
     fn record_of(entries: &[(&str, Value)]) -> Value {
         Value::record(entries.iter().map(|(k, v)| (Rc::from(*k), v.clone())).collect())
+    }
+
+    /// Pairs that `==` finds equal, though they are built apart or differ in
+    /// representation.
+    fn equal_pairs() -> Vec<(Value, Value)> {
+        let wide: Vec<(String, Value)> =
+            (0..40).map(|i| (format!("k{i}"), Value::Number(f64::from(i)))).collect();
+        let forward: Record = wide.iter().map(|(k, v)| (Rc::from(k.as_str()), v.clone())).collect();
+        let backward: Record = wide.iter().rev().map(|(k, v)| (Rc::from(k.as_str()), v.clone())).collect();
+        let node = |name: &str| Value::expr(Node::Var { name: Rc::from(name) });
+        vec![
+            (Value::Number(0.0), Value::Number(-0.0)),
+            (Value::Number(3.0), Value::Length { px: 3.0, pct: 0.0 }),
+            (Value::Length { px: 0.0, pct: 50.0 }, Value::Length { px: -0.0, pct: 50.0 }),
+            (Value::Duration(-0.0), Value::Duration(0.0)),
+            (Value::text("e\u{301}"), Value::Text(Rc::from("\u{E9}"))),
+            (
+                record_of(&[("id", Value::text("a")), ("n", Value::Number(1.0))]),
+                record_of(&[("n", Value::Number(1.0)), ("id", Value::text("a"))]),
+            ),
+            (Value::record(forward), Value::record(backward)),
+            (
+                Value::list(vec![record_of(&[("x", Value::list(vec![Value::symbol("s")]))]), Value::None]),
+                Value::list(vec![record_of(&[("x", Value::list(vec![Value::symbol("s")]))]), Value::None]),
+            ),
+            (node("a"), node("a")),
+            (
+                Value::Thing(ThingRef { index: 2, generation: 1 }),
+                Value::Thing(ThingRef { index: 2, generation: 1 }),
+            ),
+        ]
+    }
+
+    #[test]
+    fn equal_values_hash_equally() {
+        for (a, b) in equal_pairs() {
+            assert_eq!(a, b);
+            assert_eq!(deep_hash(&a), deep_hash(&b), "{a:?} and {b:?}");
+        }
+    }
+
+    #[test]
+    fn values_of_other_kinds_or_contents_hash_apart() {
+        let distinct = [
+            Value::None,
+            Value::Boolean(false),
+            Value::Number(1.0),
+            Value::Length { px: 1.0, pct: 1.0 },
+            Value::Flex(1.0),
+            Value::Duration(1.0),
+            Value::Angle(1.0),
+            Value::Time(1.0),
+            Value::text("a"),
+            Value::symbol("a"),
+            Value::path("a.b"),
+            Value::list(vec![Value::text("a"), Value::text("b")]),
+            Value::list(vec![Value::text("b"), Value::text("a")]),
+            record_of(&[("a", Value::text("b"))]),
+            record_of(&[("b", Value::text("a"))]),
+        ];
+        for (i, a) in distinct.iter().enumerate() {
+            for b in &distinct[i + 1..] {
+                assert_ne!(a, b);
+                assert_ne!(deep_hash(a), deep_hash(b), "{a:?} and {b:?}");
+            }
+        }
     }
 
     #[test]
@@ -449,5 +666,19 @@ mod tests {
             assert_eq!(shared, shared.clone());
             assert_ne!(shared, copy);
         }
+    }
+
+    #[test]
+    fn deep_maps_find_values_by_deep_equality() {
+        let mut map = DeepMap::default();
+        for (i, (a, _)) in equal_pairs().into_iter().enumerate() {
+            assert!(map.insert_first(a, i));
+        }
+        for (i, (_, b)) in equal_pairs().into_iter().enumerate() {
+            assert_eq!(map.get(&b), Some(&i));
+            assert!(!map.insert_first(b, usize::MAX), "the first value stays");
+            assert_eq!(map.get(&equal_pairs()[i].0), Some(&i));
+        }
+        assert_eq!(map.get(&Value::text("absent")), None);
     }
 }
