@@ -9,7 +9,7 @@ use std::rc::Rc;
 use desen_frame::{EnvironmentUpdate, Launch, Modality};
 
 use super::pipeline::{point_value, record};
-use super::program::{Effects, Event, Field, Outcome, Payload, PayloadCall, Program, TaskKind};
+use super::program::{Effects, Event, Field, Outcome, Payload, PayloadCall, Program, QueuedEvent, TaskKind};
 use super::scene::{Geometry, GeometryError, Scene, SceneThing, Space, ThingId};
 use crate::compile::{CompileError, DefId};
 use crate::diag::Diagnostic;
@@ -253,6 +253,42 @@ impl Running {
             .collect();
         runtime::Payload { fields, calls }
     }
+
+    /// A payload the runtime holds, as the engine gave it: thing fields
+    /// name their things again.
+    fn engine_payload(&self, payload: &runtime::Payload) -> Payload {
+        let fields = match &payload.fields {
+            Value::Record(fields) => Some(
+                fields
+                    .iter()
+                    .map(|(name, value)| {
+                        let field = match value {
+                            Value::Thing(r) => Field::Thing(self.id_of(*r)),
+                            other => Field::Value(other.clone()),
+                        };
+                        (name.clone(), field)
+                    })
+                    .collect(),
+            ),
+            _ => None,
+        };
+        let calls = payload
+            .calls
+            .iter()
+            .map(|(name, call)| {
+                let call = match *call {
+                    runtime::PayloadCall::Point { x, y } => PayloadCall::Point { x, y },
+                    runtime::PayloadCall::Delta { from, to } => PayloadCall::Delta { from, to },
+                };
+                (name.clone(), call)
+            })
+            .collect();
+        Payload { fields, calls }
+    }
+}
+
+fn outcome(outcome: runtime::DispatchOutcome) -> Outcome {
+    Outcome { prevented: outcome.prevented, stopped: outcome.stopped, consumed: outcome.consumed }
 }
 
 impl Scene for Running {
@@ -373,27 +409,44 @@ impl Program for Running {
         let Some(r) = self.ref_of(target) else { return Outcome::default() };
         let payload = self.payload(payload);
         let mut host = Readouts { geometry, names: &self.names };
-        let outcome = self.runtime.dispatch(&mut host, r, &Running::event(event), &payload);
-        Outcome { prevented: outcome.prevented, stopped: outcome.stopped, consumed: outcome.consumed }
+        outcome(self.runtime.dispatch(&mut host, r, &Running::event(event), &payload))
     }
 
-    fn dispatch_ended_session(
+    fn enqueue(
         &mut self,
-        geometry: &Geometry<'_>,
+        _geometry: &Geometry<'_>,
         target: ThingId,
         event: &Event,
         payload: &Payload,
-    ) -> Outcome {
-        let Some(r) = self.ref_of(target) else { return Outcome::default() };
-        let payload = self.payload(payload);
-        let mut host = Readouts { geometry, names: &self.names };
-        let outcome = self.runtime.dispatch_to_disabled(&mut host, r, &Running::event(event), &payload);
-        Outcome { prevented: outcome.prevented, stopped: outcome.stopped, consumed: outcome.consumed }
+        ended: bool,
+    ) {
+        let Some(r) = self.ref_of(target) else { return };
+        let (event, payload) = (Running::event(event), self.payload(payload));
+        if ended {
+            self.runtime.enqueue_to_disabled(r, &event, &payload);
+        } else {
+            self.runtime.enqueue(r, &event, &payload);
+        }
     }
 
-    fn drain_emits(&mut self, geometry: &Geometry<'_>) {
-        let mut host = Readouts { geometry, names: &self.names };
-        self.runtime.drain_emits(&mut host);
+    /// The runtime hands back only the ontology events built-ins queued, at
+    /// things the engine named when it queued them; one it can no longer
+    /// name has no built-ins to run here.
+    fn drain_emits(&mut self, geometry: &Geometry<'_>) -> Option<QueuedEvent> {
+        loop {
+            let queued = {
+                let mut host = Readouts { geometry, names: &self.names };
+                self.runtime.drain_emits(&mut host)?
+            };
+            let runtime::Event::Ontology { path, filters } = queued.event else { continue };
+            let Some(target) = self.id_of(queued.target) else { continue };
+            return Some(QueuedEvent {
+                target,
+                event: Event { path, filters },
+                payload: self.engine_payload(&queued.payload),
+                outcome: outcome(queued.outcome),
+            });
+        }
     }
 
     fn end_task(&mut self, geometry: &Geometry<'_>) -> Effects {

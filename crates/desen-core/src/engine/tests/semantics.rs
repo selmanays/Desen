@@ -102,17 +102,11 @@ impl Program for Named {
         program::Outcome::default()
     }
 
-    fn dispatch_ended_session(
-        &mut self,
-        _: &Geometry<'_>,
-        _: ThingId,
-        _: &program::Event,
-        _: &program::Payload,
-    ) -> program::Outcome {
-        program::Outcome::default()
-    }
+    fn enqueue(&mut self, _: &Geometry<'_>, _: ThingId, _: &program::Event, _: &program::Payload, _: bool) {}
 
-    fn drain_emits(&mut self, _: &Geometry<'_>) {}
+    fn drain_emits(&mut self, _: &Geometry<'_>) -> Option<program::QueuedEvent> {
+        None
+    }
 
     fn end_task(&mut self, _: &Geometry<'_>) -> program::Effects {
         program::Effects::default()

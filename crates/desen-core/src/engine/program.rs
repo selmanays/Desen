@@ -4,9 +4,11 @@
 //!
 //! The runtime implements [`Program`]. An input task is `begin_task`, then
 //! `dispatch` for each event the engine routes, with the engine's
-//! built-ins in between (writing bind leaves with `write_bind` and
-//! readouts with `Scene::set_readout`), `drain_emits` after each input
-//! dispatch and its built-ins, and `end_task`, which settles the task and
+//! built-ins in between (writing bind leaves with `write_bind`, readouts
+//! with `Scene::set_readout`, and queueing the ontology events they raise
+//! with `enqueue`), `drain_emits` after each input dispatch and its
+//! built-ins until the emit queue is empty, running the built-ins of each
+//! queued event it hands back, and `end_task`, which settles the task and
 //! returns its effects (06 §4.4–§4.8, 07 §3.2).
 
 use std::rc::Rc;
@@ -106,6 +108,17 @@ pub struct Outcome {
     pub consumed: bool,
 }
 
+/// An ontology event a built-in queued, once the emit queue dispatched it
+/// (06 §4.8 item 2): the engine runs its built-ins unless it was
+/// prevented.
+#[derive(Debug, Clone, PartialEq)]
+pub struct QueuedEvent {
+    pub target: ThingId,
+    pub event: Event,
+    pub payload: Payload,
+    pub outcome: Outcome,
+}
+
 /// The kind of a task (07 §3.1) and whether it is a gesture chain (§3.6).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TaskKind {
@@ -144,19 +157,27 @@ pub trait Program: Scene {
         payload: &Payload,
     ) -> Outcome;
 
-    /// Dispatches an `input.commit` whose session ended because the input
-    /// became disabled or invisible: its keys still run (06 §4.11 item 7,
-    /// §9.3 item 5).
-    fn dispatch_ended_session(
+    /// Queues an ontology event a built-in raises at a thing: `input.commit`
+    /// (06 §9.3 items 2–3) or a clipboard command (§6.6 step 10). It joins
+    /// the emit queue behind the events already in it, one level deeper
+    /// than the dispatch whose built-ins queue it, or at 1 outside a
+    /// dispatch (§4.8 item 2). `ended`: the commit of a session that ended
+    /// because the input became disabled or invisible, whose keys still
+    /// run (§4.11 item 7, §9.3 item 5).
+    fn enqueue(
         &mut self,
         geometry: &Geometry<'_>,
         target: ThingId,
         event: &Event,
         payload: &Payload,
-    ) -> Outcome;
+        ended: bool,
+    );
 
-    /// Dispatches the queued emitted events, first in first out (06 §4.8).
-    fn drain_emits(&mut self, geometry: &Geometry<'_>);
+    /// Dispatches the emit queue, first in first out (06 §4.8), until it is
+    /// empty (`None`) or it dispatched an ontology event a built-in queued,
+    /// which it returns: the engine runs that event's built-ins unless it
+    /// was prevented, then calls `drain_emits` again.
+    fn drain_emits(&mut self, geometry: &Geometry<'_>) -> Option<QueuedEvent>;
 
     /// Settles the open task (maintenance, watchers) and returns its
     /// effects (07 §3.2).
@@ -256,17 +277,19 @@ impl<S: Scene> Program for Inert<S> {
         Outcome::default()
     }
 
-    fn dispatch_ended_session(
+    fn enqueue(
         &mut self,
         _geometry: &Geometry<'_>,
         _target: ThingId,
         _event: &Event,
         _payload: &Payload,
-    ) -> Outcome {
-        Outcome::default()
+        _ended: bool,
+    ) {
     }
 
-    fn drain_emits(&mut self, _geometry: &Geometry<'_>) {}
+    fn drain_emits(&mut self, _geometry: &Geometry<'_>) -> Option<QueuedEvent> {
+        None
+    }
 
     fn end_task(&mut self, _geometry: &Geometry<'_>) -> Effects {
         Effects::default()
