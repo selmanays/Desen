@@ -813,6 +813,54 @@ fn a_rename_applies_once_per_task() {
     assert!(h.diagnostics().is_empty());
 }
 
+/// 07 §9 item 5: a rename onto the key of an item removed in the same task
+/// gives that key, with its state, to the renamed copy; the removed item's
+/// copy unmounts. Through a chain of renames, only the copy the renames
+/// moved follows them.
+#[test]
+fn a_rename_onto_a_removed_key_takes_the_key() {
+    let package = package(
+        "s",
+        &[
+            ("types.dsn", "type Todo key id\n  id: text\n"),
+            (
+                "screens/s.dsn",
+                "thing s\n  interaction.pointer.click: [\n    remove $items[1] from $items,\n    \
+                 set $items[id: \"a\"].id = \"b\",\n  ]\n  \
+                 interaction.pointer.double-click: [\n    remove $items[2] from $items,\n    \
+                 set $items[id: \"c\"].id = \"d\",\n    set $items[id: \"d\"].id = \"e\",\n  ]\n  \
+                 state.local: {\n    \
+                 $items: list<Todo> = [{ id: \"a\" }, { id: \"b\" }, { id: \"c\" }, { id: \"d\" }],\n    \
+                 $log: list<text> = [],\n  }\n\n  \
+                 thing row\n    interaction.pointer.context: increment $n\n    \
+                 lifecycle.destroy: add \"destroy {$todo.id} {$n}\" to $log\n    \
+                 state.local: { $n = 0 }\n    structure.each: $items as $todo\n",
+            ),
+        ],
+    );
+    let mut h = Harness::launch(&package);
+    let s = h.find("screens/s.dsn#s");
+    let row = |h: &Harness, key: &str| h.find(&format!("screens/s.dsn#s/row[\"{key}\"]"));
+    let [a, b, c, d] = ["a", "b", "c", "d"].map(|key| row(&h, key));
+    for (thing, count) in [(a, 1), (b, 2), (c, 3), (d, 4)] {
+        for _ in 0..count {
+            h.fire(thing, "interaction.pointer.context", Payload::none());
+        }
+    }
+    h.click(s);
+    assert_eq!(h.rt.children(s), vec![a, c, d]);
+    assert!(!h.rt.is_mounted(b), "the removed item's copy unmounts");
+    assert_eq!(h.state(a, "n"), Value::Number(1.0), "the renamed copy keeps its state");
+    assert_eq!(&*h.rt.info(a).unwrap().identity, "screens/s.dsn#s/row[\"b\"]");
+    h.fire(s, "interaction.pointer.double-click", Payload::none());
+    assert_eq!(h.rt.children(s), vec![a, c]);
+    assert!(!h.rt.is_mounted(d));
+    assert_eq!(h.state(c, "n"), Value::Number(3.0));
+    assert_eq!(&*h.rt.info(c).unwrap().identity, "screens/s.dsn#s/row[\"e\"]");
+    assert_eq!(h.state(s, "log"), texts(&["destroy b 2", "destroy d 4"]));
+    assert!(h.diagnostics().is_empty());
+}
+
 /// 03 §8.3 item 1, 07 §9 item 3: a keyed named element type keys its copies
 /// by its key field whatever expression gives the source, so editing
 /// another field keeps each copy and its state. With an `any` source, a

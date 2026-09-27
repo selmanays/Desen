@@ -882,6 +882,26 @@ pub(crate) fn maintain(cx: &mut Cx<'_>, g: &mut G) {
     }
 }
 
+/// The key each of a slot's copies has once the key renames the slot has
+/// not taken yet apply, in the order they were written (07 §9 item 5):
+/// the copy holding a rename's old key takes the new one, with its state.
+/// A copy holding the new key lost its item before the rename, since a
+/// rename to a key the list holds is R7002 (06 §2.4 item 5): it has no key
+/// left and unmounts (`None`).
+fn renamed_keys(cx: &mut Cx<'_>, g: &mut G, slot: SlotId, copies: &[CopyId]) -> Vec<Option<Value>> {
+    let mut keys: Vec<Option<Value>> = copies.iter().map(|c| cx.w.copy(*c).map(|c| c.key.clone())).collect();
+    for (from, to) in super::task::renames_for(cx, g, slot) {
+        let moved = keys.iter().position(|key| key.as_ref() == Some(&from));
+        if let Some(held) = keys.iter_mut().find(|key| key.as_ref() == Some(&to)) {
+            *held = None;
+        }
+        if let Some(key) = moved.and_then(|at| keys.get_mut(at)) {
+            *key = Some(to);
+        }
+    }
+    keys
+}
+
 /// Reconciles the child slots of one parent (07 §8.1 item 2.2, §9): first
 /// the departing copies unmount in child order (their key left the source,
 /// or their `existence.mounted` turned false), then kept copies take their
@@ -906,29 +926,21 @@ fn reconcile_children(cx: &mut Cx<'_>, g: &mut G, parent: ThingRef) {
             continue;
         }
         let entries = source_entries(cx, g, *slot, true);
-        let renamed = super::task::renames_for(cx, g, *slot);
+        let old = cx.w.slot(*slot).map(|s| s.copies.clone()).unwrap_or_default();
+        let keys = renamed_keys(cx, g, *slot, &old);
         // A later maintenance of the same task does not take them again.
         let seq = cx.w.rename_seq;
         if let Some(s) = cx.w.slot_mut(*slot) {
             s.renames_seen = seq;
         }
-        let old = cx.w.slot(*slot).map(|s| s.copies.clone()).unwrap_or_default();
-        for copy in old {
-            let old_key = cx.w.copy(copy).map(|c| c.key.clone()).unwrap_or(Value::None);
-            // A renamed key keeps its copy (07 §9 item 5), through every
-            // rename of the task in order.
-            let mut key = old_key.clone();
-            for (from, to) in &renamed {
-                if *from == key {
-                    key = to.clone();
-                }
-            }
-            let Some((_, item, index)) = entries.find(&key) else {
+        for (copy, key) in old.into_iter().zip(keys) {
+            let Some((key, (_, item, index))) = key.and_then(|key| Some((key.clone(), entries.find(&key)?)))
+            else {
                 gone.insert(copy);
                 continue;
             };
             let Some(c) = cx.w.copy_mut(copy) else { continue };
-            c.key = key.clone();
+            let old_key = std::mem::replace(&mut c.key, key.clone());
             let (thing, item_cell, index_cell, mounted) = (c.thing, c.item, c.index, c.mounted);
             if key != old_key
                 && let Some(thing) = thing
