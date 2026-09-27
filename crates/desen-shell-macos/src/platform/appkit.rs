@@ -58,6 +58,18 @@ impl NSApplication {
         unsafe { send::<_, ()>(self.as_object(), sel!(c"setDelegate:"), (delegate,)) }
     }
 
+    /// The menu AppKit fills with the system's services.
+    pub fn set_services_menu(&self, menu: &NSMenu) {
+        // SAFETY: `-setServicesMenu:` takes an NSMenu.
+        unsafe { send::<_, ()>(self.as_object(), sel!(c"setServicesMenu:"), (menu.as_object(),)) }
+    }
+
+    /// The menu AppKit lists the app's windows in.
+    pub fn set_windows_menu(&self, menu: &NSMenu) {
+        // SAFETY: `-setWindowsMenu:` takes an NSMenu.
+        unsafe { send::<_, ()>(self.as_object(), sel!(c"setWindowsMenu:"), (menu.as_object(),)) }
+    }
+
     pub fn set_main_menu(&self, menu: &NSMenu) {
         // SAFETY: `-setMainMenu:` takes an NSMenu.
         unsafe { send::<_, ()>(self.as_object(), sel!(c"setMainMenu:"), (menu.as_object(),)) }
@@ -188,6 +200,38 @@ impl NSMenu {
         Ok(())
     }
 
+    /// Whether AppKit enables and disables the items by asking their
+    /// targets (`validateMenuItem:`).
+    pub fn set_autoenables_items(&self, on: bool) {
+        // SAFETY: `-setAutoenablesItems:` takes BOOL.
+        unsafe { send::<_, ()>(self.as_object(), sel!(c"setAutoenablesItems:"), (to_bool(on),)) }
+    }
+
+    /// Shows the menu with its top left at `at` in `view`'s coordinates and
+    /// returns once it closed, whether an item was chosen: AppKit tracks
+    /// the menu in a loop of its own meanwhile.
+    ///
+    /// # Safety
+    /// `view` is a live NSView in a window; main thread.
+    pub unsafe fn pop_up(&self, at: NSPoint, view: *mut Object) -> bool {
+        // SAFETY: `-popUpMenuPositioningItem:atLocation:inView:` takes
+        // (NSMenuItem * nullable, NSPoint, NSView * nullable) and returns
+        // BOOL; the caller vouches for the view.
+        bool_of(unsafe {
+            send::<_, BOOL>(
+                self.as_object(),
+                sel!(c"popUpMenuPositioningItem:atLocation:inView:"),
+                (nil(), at, view),
+            )
+        })
+    }
+
+    /// Closes the menu if it shows; its `pop_up` then returns.
+    pub fn cancel_tracking(&self) {
+        // SAFETY: `-cancelTracking` takes nothing.
+        unsafe { send::<_, ()>(self.as_object(), sel!(c"cancelTracking"), ()) }
+    }
+
     pub fn items(&self) -> Vec<*mut Object> {
         // SAFETY: `-numberOfItems` returns NSInteger; `-itemAtIndex:` takes
         // NSInteger and returns a +0 NSMenuItem.
@@ -222,6 +266,35 @@ impl NSMenuItem {
         // SAFETY: nil or +1.
         unsafe { Id::from_owned(ptr.cast()) }
             .ok_or(Error::Nil("-[NSMenuItem initWithTitle:action:keyEquivalent:]"))
+    }
+
+    /// A separator line.
+    pub fn separator(_mt: MainThread) -> Result<Id<NSMenuItem>, Error> {
+        let cls = ClassRef::get(c"NSMenuItem")?;
+        // SAFETY: `+separatorItem` returns a +0 NSMenuItem.
+        let ptr: *mut Object = unsafe { send(cls.as_object(), sel!(c"separatorItem"), ()) };
+        // SAFETY: nil or live.
+        unsafe { Id::retain(ptr.cast()) }.ok_or(Error::Nil("+[NSMenuItem separatorItem]"))
+    }
+
+    /// The modifiers of the key equivalent (`NSEventModifierFlags`).
+    pub fn set_modifiers(&self, flags: u64) {
+        // SAFETY: `-setKeyEquivalentModifierMask:` takes
+        // NSEventModifierFlags (NSUInteger).
+        unsafe { send::<_, ()>(self.as_object(), sel!(c"setKeyEquivalentModifierMask:"), (flags as usize,)) }
+    }
+
+    pub fn modifiers(&self) -> u64 {
+        // SAFETY: `-keyEquivalentModifierMask` returns NSEventModifierFlags.
+        let flags: usize = unsafe { send(self.as_object(), sel!(c"keyEquivalentModifierMask"), ()) };
+        flags as u64
+    }
+
+    /// The object the item sends its action to; nil is the responder
+    /// chain. The item does not retain it.
+    pub fn set_target(&self, target: *mut Object) {
+        // SAFETY: `-setTarget:` takes an id (weak).
+        unsafe { send::<_, ()>(self.as_object(), sel!(c"setTarget:"), (target,)) }
     }
 
     pub fn set_submenu(&self, menu: &NSMenu) {
@@ -262,47 +335,6 @@ impl NSMenuItem {
         // SAFETY: `-submenu` returns a +0 NSMenu or nil.
         unsafe { send(self.as_object(), sel!(c"submenu"), ()) }
     }
-}
-
-/// The app menu with Quit (⌘Q), a File menu with Close (⌘W) and the Edit
-/// menu with Cut, Copy, Paste and Select All (⌘X, ⌘C, ⌘V, ⌘A). Every
-/// item goes along the responder chain: `terminate:` to the application,
-/// `performClose:` to the key window, the Edit commands to the view. The
-/// Edit items show their chords, but the view takes Command chords
-/// first, as keys (09 §4.4 item 6); the items answer clicks.
-pub fn main_menu(mt: MainThread, app_name: &str) -> Result<Id<NSMenu>, Error> {
-    let bar = NSMenu::new(mt)?;
-    let app_item = NSMenuItem::new(mt, "", None, "")?;
-    let app_menu = NSMenu::new(mt)?;
-    app_menu.add(&*NSMenuItem::new(mt, &format!("Quit {app_name}"), Some(sel!(c"terminate:")), "q")?);
-    app_item.set_submenu(&app_menu);
-    bar.add(&app_item);
-    let file_item = NSMenuItem::new(mt, "File", None, "")?;
-    let file_menu = NSMenu::new(mt)?;
-    file_menu.add(&*NSMenuItem::new(mt, "Close", Some(sel!(c"performClose:")), "w")?);
-    file_item.set_submenu(&file_menu);
-    bar.add(&file_item);
-    bar.add(&*edit_menu(mt)?);
-    Ok(bar)
-}
-
-/// The Edit menu's item. AppKit adds its own items to a menu titled Edit
-/// (Emoji & Symbols, Dictation), which reach the view through the input
-/// method.
-fn edit_menu(mt: MainThread) -> Result<Id<NSMenuItem>, Error> {
-    let item = NSMenuItem::new(mt, "Edit", None, "")?;
-    let menu = NSMenu::new(mt)?;
-    menu.set_title("Edit")?;
-    for (title, action, key) in [
-        ("Cut", sel!(c"cut:"), "x"),
-        ("Copy", sel!(c"copy:"), "c"),
-        ("Paste", sel!(c"paste:"), "v"),
-        ("Select All", sel!(c"selectAll:"), "a"),
-    ] {
-        menu.add(&*NSMenuItem::new(mt, title, Some(action), key)?);
-    }
-    item.set_submenu(&menu);
-    Ok(item)
 }
 
 impl NSWindow {

@@ -12,7 +12,6 @@ use std::sync::OnceLock;
 
 use super::appkit::{
     ACTIVATION_POLICY_PROHIBITED, ACTIVATION_POLICY_REGULAR, NSApplication, NSEvent, NSWindow, TERMINATE_NOW,
-    main_menu,
 };
 use super::ffi::{self, BOOL, NO, Object};
 use super::foundation::NSBundle;
@@ -21,8 +20,8 @@ use super::objc::{
     nil, object_type, sel, send, send_super,
 };
 use super::pasteboard::Pasteboard;
-use super::smoke;
 use super::view::{DesenView, Trace, ViewState};
+use super::{menu, smoke};
 use crate::args::{self, Command, DEFAULT_SIZE, Options, USAGE};
 use crate::events::is_command_key_up;
 use crate::runtime::clock::Clock;
@@ -228,7 +227,7 @@ fn start(mt: MainThread, options: &Options) -> Result<(ExitCode, Option<Weak<Tra
     let delegate = delegate.ok_or(Error::Nil("+[DesenAppDelegate new]"))?;
     app.set_delegate(delegate.as_object());
     let name = title(options);
-    app.set_main_menu(&*main_menu(mt, "Desen")?);
+    app.set_main_menu(&*menu::main_menu(mt, &app, "Desen")?);
 
     let (width, height) = options.size.unwrap_or(DEFAULT_SIZE);
     let size = NSSize { width, height };

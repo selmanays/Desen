@@ -199,32 +199,81 @@ fn cursors() {
     assert_ne!(hidden.as_ptr(), native_cursor(Native::Arrow).unwrap().as_ptr());
 }
 
-/// The main menu's Edit menu sends the standard actions with their chords.
+/// The menu bar: its menus' items send the standard actions, and the
+/// chords of every item but the Edit ones are chords the system keeps
+/// (09 §4.4 item 5); the edit menu of a text input has the core's
+/// commands, sent to the view (09 §5.10 item 4).
 #[cfg(target_os = "macos")]
 fn edit_menu(mt: desen_shell_macos::platform::objc::MainThread) {
-    use desen_shell_macos::platform::appkit::{NSMenu, NSMenuItem, main_menu};
+    use desen_frame::EditCommand;
+    use desen_shell_macos::keys::{KeyFields, is_reserved};
+    use desen_shell_macos::platform::appkit::{NSMenu, NSMenuItem};
+    use desen_shell_macos::platform::menu::{edit_menu_for, main_menu};
+    use desen_shell_macos::platform::objc::Message;
 
-    let bar = main_menu(mt, "Desen").unwrap();
+    let app = desen_shell_macos::platform::app::application(mt).unwrap();
+    let bar = main_menu(mt, &app, "Desen").unwrap();
     // SAFETY: the bar's items and their submenus live as long as the bar.
     let item = |ptr| unsafe { NSMenuItem::from_ptr(ptr) }.unwrap();
-    let edit = bar.items().into_iter().map(item).find(|i| i.title() == "Edit").expect("an Edit menu");
     // SAFETY: as above; a submenu is an NSMenu.
-    let menu = unsafe { edit.submenu().cast::<NSMenu>().as_ref() }.expect("its submenu");
-    let items: Vec<(String, String, String)> = menu
+    let menu_of = |i: &NSMenuItem| unsafe { i.submenu().cast::<NSMenu>().as_ref() }.expect("a submenu");
+    type Row = (String, String, String, u64);
+    let rows = |menu: &NSMenu| -> Vec<Row> {
+        menu.items()
+            .into_iter()
+            .map(item)
+            .map(|i| (i.title(), i.action().name(), i.key_equivalent(), i.modifiers()))
+            .collect()
+    };
+    let menus: Vec<(String, Vec<Row>)> =
+        bar.items().into_iter().map(item).map(|i| (i.title(), rows(menu_of(i)))).collect();
+    let titles: Vec<&str> =
+        menus.iter().map(|(_, items)| items.first().map_or("", |r| r.0.as_str())).collect();
+    assert_eq!(titles, ["About Desen", "Close", "Cut", "Minimize"]);
+    let cmd = 1u64 << 20;
+    let (_, edit) = &menus[2];
+    let edit: Vec<(&str, &str, &str)> =
+        edit.iter().map(|r| (r.0.as_str(), r.1.as_str(), r.2.as_str())).collect();
+    assert_eq!(
+        edit,
+        [
+            ("Cut", "cut:", "x"),
+            ("Copy", "copy:", "c"),
+            ("Paste", "paste:", "v"),
+            ("Select All", "selectAll:", "a")
+        ]
+    );
+    // Every other chord is one the system keeps: the core never sees it.
+    for (menu, items) in [&menus[0], &menus[1], &menus[3]] {
+        for (title, action, key, modifiers) in items.iter().filter(|r| !r.2.is_empty()) {
+            let fields = KeyFields {
+                key_code: 0,
+                characters: key.clone(),
+                unmodified: key.clone(),
+                ignoring: key.clone(),
+                modifier_flags: *modifiers,
+                repeat: false,
+            };
+            assert!(is_reserved(&fields), "{menu} › {title} ({action}) {key} {modifiers:#x}");
+            assert!(modifiers & cmd != 0);
+        }
+    }
+    // The edit menu of a text input.
+    let target = bar.as_object();
+    let context = edit_menu_for(mt, &[EditCommand::Copy, EditCommand::SelectAll], target).unwrap();
+    let context: Vec<(String, String, String)> = context
         .items()
         .into_iter()
         .map(item)
         .map(|i| (i.title(), i.action().name(), i.key_equivalent()))
         .collect();
-    let expected = [
-        ("Cut", "cut:", "x"),
-        ("Copy", "copy:", "c"),
-        ("Paste", "paste:", "v"),
-        ("Select All", "selectAll:", "a"),
-    ];
-    let expected: Vec<(String, String, String)> =
-        expected.iter().map(|(t, a, k)| (t.to_string(), a.to_string(), k.to_string())).collect();
-    assert_eq!(items, expected);
+    assert_eq!(
+        context,
+        [
+            ("Copy".to_string(), "copy:".to_string(), String::new()),
+            ("Select All".to_string(), "selectAll:".to_string(), String::new())
+        ]
+    );
 }
 
 #[cfg(not(target_os = "macos"))]

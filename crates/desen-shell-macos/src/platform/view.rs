@@ -21,6 +21,7 @@ use desen_shell::host::{CursorBitmap, ShellRequest};
 use desen_shell::pixels::PixelRect;
 
 use super::appkit::{self, NSApplication, NSEvent, NSWindow};
+use super::edit::{EditMenu, MenuEvent};
 use super::ffi::{BOOL, Object, YES};
 use super::foundation::{NSDate, NSRunLoop, NSTimer, current_locale, time_zone_name};
 use super::objc::{
@@ -103,6 +104,8 @@ pub struct Trace {
     pub readings: RefCell<Vec<(f64, Readings)>>,
     /// Every cursor request and what the view shows for it.
     pub cursors: RefCell<Vec<(Cursor, Shown)>>,
+    /// What the text's edit menu did.
+    pub menus: RefCell<Vec<MenuEvent>>,
 }
 
 /// The cursor the view shows and whether the pointer is over it.
@@ -131,6 +134,8 @@ pub struct ViewState {
     /// The files pasted so far, by reference.
     files: RefCell<Files>,
     cursor: RefCell<PointerCursor>,
+    /// The text's edit menu.
+    pub(super) edit_menu: RefCell<EditMenu>,
     /// Whether this macOS has macOS 15's cursors.
     macos15: bool,
     /// The view follows the user's pointer with a tracking area.
@@ -165,6 +170,7 @@ impl ViewState {
             pasteboard: None,
             files: RefCell::new(Files::new()),
             cursor: RefCell::new(PointerCursor::default()),
+            edit_menu: RefCell::new(EditMenu::default()),
             macos15: cursor::has_macos15_cursors(),
             follows_pointer: true,
             view: nil(),
@@ -203,6 +209,17 @@ impl ViewState {
     /// The clipboard's plain text.
     pub fn clipboard_text(&self) -> Option<String> {
         self.pasteboard.as_ref().and_then(Pasteboard::text)
+    }
+
+    /// Whether the text's edit menu shows.
+    pub fn edit_menu_open(&self) -> bool {
+        self.edit_menu.borrow().is_open()
+    }
+
+    pub(super) fn trace_menu(&self, event: MenuEvent) {
+        if let Some(trace) = &self.trace {
+            trace.menus.borrow_mut().push(event);
+        }
     }
 
     /// The `NSCursor` the view shows over itself, if the core chose one.
@@ -599,6 +616,10 @@ fn apply_requests(state: &ViewState, requests: Vec<ShellRequest>) {
                 }
             }
             ShellRequest::Cursor { kind, image } => show_cursor(state, kind, image.as_ref()),
+            // A touch callout (`kind`) is a menu on the Mac; the anchor
+            // is for callouts.
+            ShellRequest::EditMenu { position, commands, .. } => edit::request(state, position, commands),
+            ShellRequest::EditMenuClose => edit::close(state),
             _ => {}
         }
     }
@@ -941,6 +962,7 @@ extern "C" fn window_will_close(this: Id_, _cmd: Sel, _notification: Id_) {
             timer.invalidate();
         }
         text::secure_input(state, false);
+        edit::close(state);
         let session = state.session.try_borrow_mut().ok().and_then(|mut slot| slot.take());
         drop(session);
         state.pending.borrow_mut().clear();

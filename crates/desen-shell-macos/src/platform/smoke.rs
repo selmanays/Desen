@@ -15,7 +15,8 @@
 //! a window that cannot be seen suspends the app; the pointer clicks,
 //! drops a thing; text is typed into a field, marked text composed and
 //! committed, and the field's text copied and pasted; the cursor follows
-//! the pointer; the pointer captures; keys go down and up, ⌘ included;
+//! the pointer; a secondary click shows the field's edit menu, and focus
+//! leaving the field closes it; the pointer captures; keys go down and up, ⌘ included;
 //! scroll events made the system's way pan
 //! the canvas; a resize shows the new size at once; the window closes (or
 //! the app quits).
@@ -26,11 +27,13 @@ use std::rc::Rc;
 use std::sync::OnceLock;
 
 use desen_frame::{
-    ClipboardCommand, GesturePhase, InputKind, KeyPhase, Modifiers, Os, Point, PointerInput, PointerPhase,
-    PointerType, ShellKind, TextEvent, TextInputSession, TextRange, WheelInput, WheelSource, WheelUnit,
+    ClipboardCommand, EditCommand, GesturePhase, InputKind, KeyPhase, Modifiers, Os, Point, PointerInput,
+    PointerPhase, PointerType, ShellKind, TextEvent, TextInputSession, TextRange, WheelInput, WheelSource,
+    WheelUnit,
 };
 
 use super::appkit::{self, NSApplication, NSEvent, NSWindow};
+use super::edit::MenuEvent;
 use super::ffi::BOOL;
 use super::foundation::{NSDate, NSRunLoop, NSString, NSTimer};
 use super::objc::{
@@ -47,6 +50,7 @@ use crate::frame_bytes::{BITMAP_INFO, BITS_PER_COMPONENT, BITS_PER_PIXEL};
 use crate::keys::key_name;
 use crate::runtime::clock::Clock;
 use crate::runtime::report;
+use desen_shell::host::ShellRequest;
 
 object_type!(DesenSmoke);
 
@@ -243,8 +247,8 @@ extern "C" fn smoke_step(this: Id_, _cmd: Sel, _timer: Id_) {
 }
 
 extern "C" fn smoke_deadline(this: Id_, _cmd: Sel, _timer: Id_) {
-    let name = state_of(this).map_or("start", Smoke::step_name);
-    report(&format!("smoke: {name}: still waiting after {DEADLINE_S} s"));
+    let (name, stage) = state_of(this).map_or(("start", 0), |s| (s.step_name(), s.stage.get()));
+    report(&format!("smoke: {name}: still waiting after {DEADLINE_S} s, at stage {stage}"));
     std::process::exit(1);
 }
 
@@ -284,6 +288,7 @@ fn steps() -> Vec<(&'static str, Step)> {
         ("compose", compose),
         ("clipboard", clipboard),
         ("cursor", cursor),
+        ("menu", menu),
         ("capture", capture),
         ("keys", keys),
         ("scroll", scroll),
@@ -1182,6 +1187,69 @@ fn cursor(smoke: &Smoke) -> Result<Progress, String> {
             let ibeam = super::cursor::native_cursor(Native::IBeam).map_err(|e| e.to_string())?;
             if shown.as_ptr() != ibeam.as_ptr() {
                 return Err("the view does not show AppKit's I-beam".into());
+            }
+            Ok(Progress::Done)
+        }
+    }
+}
+
+/// The Properties panel's heading: a press there takes the focus from
+/// the field and leaves the panel as it is.
+const PANEL: Point = Point { x: 1120.0, y: 16.0 };
+
+/// `NSEventType`s of the secondary button.
+const RIGHT_MOUSE_DOWN: usize = 3;
+const RIGHT_MOUSE_UP: usize = 4;
+
+/// The edit menu (09 §5.10 item 4, schema/03 P7): a secondary click in the
+/// focused field asks for it with the commands the field can run now (its
+/// selection is empty: no Cut or Copy), and the view shows AppKit's menu
+/// there without taking focus. A click elsewhere takes the focus from the
+/// field; the core sends `edit-menu-close` and the menu closes.
+fn menu(smoke: &Smoke) -> Result<Progress, String> {
+    let menus = || smoke.trace.menus.borrow().get(smoke.mark.get()..).map(<[_]>::to_vec).unwrap_or_default();
+    match smoke.stage.get() {
+        0 => {
+            smoke.mark.set(smoke.trace.menus.borrow().len());
+            smoke.value.set(smoke.trace.requests.borrow().len() as f64);
+            let at = FIELD;
+            // The secondary button: `buttonNumber` 1.
+            mouse(smoke, c"rightMouseDown:", RIGHT_MOUSE_DOWN, at)?;
+            mouse(smoke, c"rightMouseUp:", RIGHT_MOUSE_UP, at)?;
+            smoke.stage.set(1);
+            Ok(Progress::Wait)
+        }
+        1 => {
+            let seen = menus();
+            if seen.is_empty() {
+                return Ok(Progress::Wait);
+            }
+            let open = smoke.view.with_state(|s| s.edit_menu_open()).unwrap_or(false);
+            if seen != [MenuEvent::Shown(vec![EditCommand::Paste, EditCommand::SelectAll])] || !open {
+                return Err(format!("the edit menu went {seen:?}, open {open}"));
+            }
+            if smoke.app.is_active() {
+                return Err("showing the edit menu activated the app".into());
+            }
+            mouse(smoke, c"mouseDown:", LEFT_MOUSE_DOWN, PANEL)?;
+            mouse(smoke, c"mouseUp:", LEFT_MOUSE_UP, PANEL)?;
+            smoke.stage.set(2);
+            Ok(Progress::Wait)
+        }
+        _ => {
+            let seen = menus();
+            if seen.len() < 2 {
+                return Ok(Progress::Wait);
+            }
+            if seen[1] != MenuEvent::Closed(false)
+                || smoke.view.with_state(|s| s.edit_menu_open()) != Some(false)
+            {
+                return Err(format!("the edit menu went {seen:?}"));
+            }
+            let requests = smoke.trace.requests.borrow();
+            let since = requests.get(smoke.value.get() as usize..).unwrap_or_default();
+            if !since.iter().any(|r| matches!(r, ShellRequest::EditMenuClose)) {
+                return Err("the menu closed without edit-menu-close".into());
             }
             Ok(Progress::Done)
         }

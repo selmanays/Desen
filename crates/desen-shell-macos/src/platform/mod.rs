@@ -12,6 +12,7 @@
 //! - [`pasteboard`]: the clipboard.
 //! - [`edit`]: the Edit menu's commands.
 //! - [`cursor`]: `cursor` requests as `NSCursor`s.
+//! - [`menu`]: the menu bar and the text's edit menu.
 //! - [`app`]: the application delegate, the window and the run.
 //! - [`smoke`]: `--smoke`, the window checking itself.
 
@@ -22,6 +23,7 @@ pub mod edit;
 pub mod ffi;
 pub mod foundation;
 pub mod keyboard;
+pub mod menu;
 pub mod objc;
 pub mod pasteboard;
 pub mod quartz;

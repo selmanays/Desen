@@ -205,7 +205,7 @@ fn view_methods_match_appkit() {
             None => own.push(m.sel.to_str().unwrap()),
         }
     }
-    assert_eq!(own, ["desenFrame:", "desenTimer:"], "every other method is AppKit's");
+    assert_eq!(own, ["desenFrame:", "desenTimer:", "desenShowEditMenu:"], "every other method is AppKit's");
 }
 
 #[test]
