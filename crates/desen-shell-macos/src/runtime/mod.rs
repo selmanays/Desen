@@ -5,7 +5,7 @@
 //! - [`environment`]: the platform's readings as the core's environment,
 //!   and the changes between two of them (09 §4.5).
 //! - [`storage`]: the data folder, stored values on disk (09 §5.5).
-//! - [`load`]: which archive to load (09 §7.3).
+//! - [`load`]: which archive to load (09 §7.3, §7.4).
 //! - [`session`]: one engine instance with all of the above.
 
 #![forbid(unsafe_code)]
