@@ -139,6 +139,8 @@ impl Checker<'_> {
         loop {
             match value.as_node() {
                 Some(Node::TBuiltin { name, args }) => return &**name == "any" && args.is_empty(),
+                // `any?` is `any` (05 §12 item 1).
+                Some(Node::TOptional { ty }) => value = ty,
                 Some(Node::TNamed { package: None, name }) if !seen.contains(&&**name) => {
                     seen.push(name);
                     let alias =

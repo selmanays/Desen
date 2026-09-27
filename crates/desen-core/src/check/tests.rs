@@ -1216,7 +1216,13 @@ fn contract_types() {
     let codes = contract_codes(&with("type Bad\n  s: stream<text>\n\ndata bad(): Bad\n"), "");
     assert_eq!(codes, ["D4004"]);
     expect_contract("D4004", &with("type Picture\n  i: image\n\ndata pictures(): list<Picture>\n"), "");
-    for raw in ["data raw(): any\n", "type Raw = any\n\ndata raw(): Raw\n"] {
+    // `any?` is `any` (05 §12 item 1).
+    for raw in [
+        "data raw(): any\n",
+        "type Raw = any\n\ndata raw(): Raw\n",
+        "data raw(): any?\n",
+        "type Raw = any?\n\ndata raw(): Raw\n",
+    ] {
         let warning = run(&as_files(&with_contract(&with(raw), "")));
         assert_eq!(
             warning.iter().map(|d| (d.code, d.severity)).collect::<Vec<_>>(),
