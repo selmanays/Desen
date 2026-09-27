@@ -245,6 +245,8 @@ pub struct Program {
     pub screens: BTreeMap<Rc<str>, DefId>,
     pub templates: BTreeMap<Rc<str>, DefId>,
     pub variables: BTreeMap<Rc<str>, VariableCollection>,
+    /// Some line is an `events.listen.*` key.
+    pub listens: bool,
     names: names::NameCache,
 }
 
@@ -284,6 +286,9 @@ impl Program {
                 _ => None,
             })
             .ok_or(CompileError::NoEntry)?;
+        let listens = defs
+            .iter()
+            .any(|d| d.layer.handlers.iter().any(|h| matches!(h.kind, HandlerKind::Listen { .. })));
         let mut program = Program {
             owner: Rc::from(package.manifest.owner.as_str()),
             name: Rc::from(package.manifest.name.as_str()),
@@ -295,6 +300,7 @@ impl Program {
             screens,
             templates,
             variables: variables(package),
+            listens,
             names: names::NameCache::default(),
         };
         program.names = names::NameCache::build(&program);

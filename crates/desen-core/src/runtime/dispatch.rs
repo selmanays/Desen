@@ -262,6 +262,9 @@ pub(crate) fn dispatch(
 /// pre-order of the listening things, template layer first.
 fn listeners(cx: &mut Cx<'_>, g: &mut G, thing: ThingRef, event: &Event, payload: &Payload) {
     let program = cx.w.program.clone();
+    if !program.listens {
+        return;
+    }
     let mut found: Vec<(ThingRef, LayerKind, Value)> = Vec::new();
     for listener in cx.w.pre_order() {
         let Some(t) = cx.w.thing(listener) else { continue };

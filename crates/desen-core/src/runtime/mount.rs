@@ -13,9 +13,9 @@ use super::dispatch;
 use super::evaluate;
 use super::persist;
 use super::props::{self, eval_at};
-use super::scope::Cx;
+use super::scope::{Cx, EVALUATION_STEPS};
 use super::world::{
-    Copy, CopyId, DeclNodes, G, LayerKind, NodeKind, Persisted, Site, Slot, SlotId, ThingRec,
+    Budget, Copy, CopyId, DeclNodes, G, LayerKind, NodeKind, Persisted, Site, Slot, SlotId, ThingRec,
 };
 use crate::compile::{DefId, HandlerKind};
 use crate::value::{ThingRef, Value};
@@ -242,6 +242,25 @@ fn identity_of(cx: &Cx<'_>, slot: &Slot, key: &Value, def: DefId) -> Rc<str> {
     Rc::from(text.as_str())
 }
 
+/// Recomputes the runtime identities of a thing and its subtree after its
+/// copy key was renamed.
+fn refresh_identity(cx: &mut Cx<'_>, r: ThingRef) {
+    let mut stack = vec![r];
+    while let Some(at) = stack.pop() {
+        let Some(t) = cx.w.thing(at) else { continue };
+        let (copy, def) = (t.copy, t.def);
+        let Some(c) = cx.w.copy(copy) else { continue };
+        let Some(slot) = cx.w.slot(c.slot) else { continue };
+        let identity = identity_of(cx, slot, &c.key, def);
+        if let Some(t) = cx.w.thing_mut(at) {
+            t.identity = identity;
+        }
+        // Descendants come after their ancestors, so every lexical parent
+        // (fill things included) is renamed before its children.
+        stack.extend(cx.w.child_things(at));
+    }
+}
+
 /// Mounts a copy's thing (07 §8.3). `None` when it cannot mount.
 pub(crate) fn mount(cx: &mut Cx<'_>, g: &mut G, copy: CopyId) -> Option<ThingRef> {
     let program = cx.w.program.clone();
@@ -383,8 +402,9 @@ fn init_locals(cx: &mut Cx<'_>, g: &mut G, r: ThingRef, layer: LayerKind, layer_
             let at = persist::address(&program.owner, &program.name, key, &chain);
             address = Some(at);
             if let Some(blob) = cx.w.store.get(&at) {
-                match persist::decode(blob) {
-                    Some(v) if evaluate::fits(&v, &local.ty, &program.types) => value = Some(v),
+                let decoded = persist::decode(blob).filter(|v| evaluate::fits(v, &local.ty, &program.types));
+                match decoded.map(|v| evaluate::convert(v, &local.ty, &program.types)) {
+                    Some(Ok(v)) => value = Some(v),
                     _ => cx.w.report(
                         "R7009",
                         format!("The stored `${}` did not fit its type; its default was used.", local.name),
@@ -398,8 +418,11 @@ fn init_locals(cx: &mut Cx<'_>, g: &mut G, r: ThingRef, layer: LayerKind, layer_
             None => match &local.default {
                 None => Value::None,
                 Some(default) => {
+                    // A default has its own evaluation budget (07 §4.4).
+                    cx.w.budgets.push(Budget::Evaluation(EVALUATION_STEPS));
                     let result = eval_at(cx, g, site, default)
                         .and_then(|v| evaluate::convert(v, &local.ty, &program.types));
+                    cx.w.budgets.pop();
                     match result {
                         Ok(v) => v,
                         Err(error) => {
@@ -660,11 +683,23 @@ fn reconcile_children(cx: &mut Cx<'_>, g: &mut G, parent: ThingRef) {
         let old = cx.w.slot(*slot).map(|s| s.copies.clone()).unwrap_or_default();
         let mut kept = Vec::with_capacity(old.len());
         for copy in old {
-            let key = cx.w.copy(copy).map(|c| c.key.clone()).unwrap_or(Value::None);
-            let key = renamed.iter().find(|(from, _)| *from == key).map(|(_, to)| to.clone()).unwrap_or(key);
+            let old_key = cx.w.copy(copy).map(|c| c.key.clone()).unwrap_or(Value::None);
+            // A renamed key keeps its copy (07 §9 item 5), through every
+            // rename of the task in order.
+            let mut key = old_key.clone();
+            for (from, to) in &renamed {
+                if *from == key {
+                    key = to.clone();
+                }
+            }
             if entries.iter().any(|(k, _, _)| *k == key) {
                 if let Some(c) = cx.w.copy_mut(copy) {
-                    c.key = key;
+                    c.key = key.clone();
+                }
+                if key != old_key
+                    && let Some(thing) = cx.w.copy(copy).and_then(|c| c.thing)
+                {
+                    refresh_identity(cx, thing);
                 }
                 kept.push(copy);
             } else {
@@ -686,6 +721,11 @@ fn reconcile_children(cx: &mut Cx<'_>, g: &mut G, parent: ThingRef) {
                 if let (Some(cell), Some(index)) = (c.index, index) {
                     g.write(cell, index.clone());
                 }
+            }
+            if g.is_stale(c.mounted)
+                && let Some(c) = cx.w.copy_mut(copy)
+            {
+                c.dirty = true;
             }
         }
         plans.push((*slot, entries));

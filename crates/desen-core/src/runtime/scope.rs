@@ -224,9 +224,11 @@ impl Scope<'_, '_> {
         None
     }
 
+    /// A thing a read goes through: mounted, or being unmounted (its
+    /// `lifecycle.destroy` still reads it).
     fn thing_ref(&self, value: &Value) -> EvalResult<ThingRef> {
         match value {
-            Value::Thing(r) if self.cx.w.is_mounted(*r) => Ok(*r),
+            Value::Thing(r) if self.cx.w.thing(*r).is_some() => Ok(*r),
             Value::Thing(_) => Err(detached()),
             _ => Err(EvalError::new("R7011", "A capability read needs a thing.")),
         }
