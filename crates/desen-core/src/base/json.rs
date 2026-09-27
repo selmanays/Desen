@@ -108,14 +108,66 @@ pub fn parse(text: &str) -> Result<Json, JsonError> {
 /// Parses with a custom nesting limit: `max_depth` arrays and objects may
 /// enclose each other.
 pub fn parse_with_depth(text: &str, max_depth: usize) -> Result<Json, JsonError> {
-    let mut parser = Parser { bytes: text.as_bytes(), text, position: 0, max_depth };
-    parser.skip_whitespace();
-    let value = parser.value(0)?;
-    parser.skip_whitespace();
-    if parser.position < parser.bytes.len() {
-        return Err(parser.error(JsonErrorKind::TrailingCharacters));
+    let mut parser = Parser { bytes: text.as_bytes(), text, position: 0, max_depth, spans: None };
+    parser.document()
+}
+
+/// A byte range of the parsed text: start, and end exclusive.
+pub type Span = (usize, usize);
+
+/// `parse_with_depth` that also says where each part of the value is: the
+/// byte range of every value and of every object member's name, in
+/// document order. A value comes before its items and members, and a
+/// member's name right before its value, so a pre-order walk of the value
+/// meets them in the order of the list.
+pub fn parse_with_spans(text: &str, max_depth: usize) -> Result<(Json, Vec<Span>), JsonError> {
+    let mut parser = Parser { bytes: text.as_bytes(), text, position: 0, max_depth, spans: Some(Vec::new()) };
+    let value = parser.document()?;
+    Ok((value, parser.spans.unwrap_or_default()))
+}
+
+/// Whether valid JSON text holds an integer token (no fraction, no
+/// exponent) whose magnitude is beyond 2^53: such a token has no exact
+/// number (spec 04 §10, and `parse(t, json)` of 05 §15.3).
+pub fn has_unsafe_integer(text: &str) -> bool {
+    const LIMIT: &str = "9007199254740992";
+    let bytes = text.as_bytes();
+    let mut i = 0;
+    while let Some(&b) = bytes.get(i) {
+        match b {
+            b'"' => {
+                i += 1;
+                while let Some(&c) = bytes.get(i) {
+                    i += if c == b'\\' { 2 } else { 1 };
+                    if c == b'"' {
+                        break;
+                    }
+                }
+            }
+            b'-' | b'0'..=b'9' => {
+                let start = if b == b'-' { i + 1 } else { i };
+                let mut end = start;
+                while bytes.get(end).is_some_and(u8::is_ascii_digit) {
+                    end += 1;
+                }
+                let integer = !matches!(bytes.get(end), Some(b'.' | b'e' | b'E'));
+                let digits = text.get(start..end).unwrap_or_default();
+                if integer && (digits.len() > LIMIT.len() || (digits.len() == LIMIT.len() && digits > LIMIT))
+                {
+                    return true;
+                }
+                i = end.max(i + 1);
+                while bytes
+                    .get(i)
+                    .is_some_and(|c| c.is_ascii_digit() || matches!(c, b'.' | b'e' | b'E' | b'+' | b'-'))
+                {
+                    i += 1;
+                }
+            }
+            _ => i += 1,
+        }
     }
-    Ok(value)
+    false
 }
 
 struct Parser<'a> {
@@ -123,9 +175,41 @@ struct Parser<'a> {
     text: &'a str,
     position: usize,
     max_depth: usize,
+    /// For `parse_with_spans`: the ranges found so far, in document order.
+    spans: Option<Vec<Span>>,
 }
 
 impl Parser<'_> {
+    /// One value surrounded by optional whitespace, and nothing after it.
+    fn document(&mut self) -> Result<Json, JsonError> {
+        self.skip_whitespace();
+        let value = self.value(0)?;
+        self.skip_whitespace();
+        if self.position < self.bytes.len() {
+            return Err(self.error(JsonErrorKind::TrailingCharacters));
+        }
+        Ok(value)
+    }
+
+    /// Reserves the span of a value that starts here; `close_span` ends it.
+    fn open_span(&mut self) -> usize {
+        let position = self.position;
+        match &mut self.spans {
+            Some(spans) => {
+                spans.push((position, position));
+                spans.len() - 1
+            }
+            None => 0,
+        }
+    }
+
+    fn close_span(&mut self, slot: usize) {
+        let position = self.position;
+        if let Some(span) = self.spans.as_mut().and_then(|spans| spans.get_mut(slot)) {
+            span.1 = position;
+        }
+    }
+
     fn error(&self, kind: JsonErrorKind) -> JsonError {
         JsonError { kind, offset: self.position }
     }
@@ -153,6 +237,13 @@ impl Parser<'_> {
 
     /// `depth` is the number of arrays and objects around this value.
     fn value(&mut self, depth: usize) -> Result<Json, JsonError> {
+        let slot = self.open_span();
+        let value = self.bare_value(depth)?;
+        self.close_span(slot);
+        Ok(value)
+    }
+
+    fn bare_value(&mut self, depth: usize) -> Result<Json, JsonError> {
         match self.peek() {
             None => Err(self.error(JsonErrorKind::UnexpectedEnd)),
             Some(b'n') => self.expect_literal("null", Json::Null),
@@ -215,7 +306,12 @@ impl Parser<'_> {
                 None => return Err(self.error(JsonErrorKind::UnexpectedEnd)),
                 Some(_) => return Err(self.error(JsonErrorKind::UnexpectedCharacter)),
             }
+            let name_start = self.position;
             let name = self.string()?;
+            let name_end = self.position;
+            if let Some(spans) = &mut self.spans {
+                spans.push((name_start, name_end));
+            }
             self.skip_whitespace();
             match self.peek() {
                 Some(b':') => self.position += 1,
@@ -635,6 +731,49 @@ mod tests {
             if let Ok(value) = parse(&text) {
                 assert_eq!(parse(&value.to_text()).unwrap(), value, "{text:?}");
             }
+        }
+    }
+
+    #[test]
+    fn spans_follow_document_order() {
+        let text = " {\"a\": [1, \"x\"], \"b\": {\"c\": null}} ";
+        let (value, spans) = parse_with_spans(text, MAX_DEPTH).unwrap();
+        assert_eq!(value, parse(text).unwrap());
+        let parts: Vec<&str> = spans.iter().map(|&(start, end)| &text[start..end]).collect();
+        assert_eq!(
+            parts,
+            [
+                "{\"a\": [1, \"x\"], \"b\": {\"c\": null}}",
+                "\"a\"",
+                "[1, \"x\"]",
+                "1",
+                "\"x\"",
+                "\"b\"",
+                "{\"c\": null}",
+                "\"c\"",
+                "null",
+            ]
+        );
+        assert_eq!(parse_with_spans("[1,]", MAX_DEPTH).unwrap_err().offset, 3);
+        assert_eq!(parse_with_spans("[[1]]", 1).unwrap_err().kind, JsonErrorKind::TooDeep);
+    }
+
+    #[test]
+    fn finds_integers_beyond_two_to_the_53() {
+        for text in ["9007199254740993", "[-9007199254740993]", "{\"a\": 12345678901234567890}"] {
+            assert!(has_unsafe_integer(text), "{text}");
+        }
+        for text in [
+            "9007199254740992",
+            "-9007199254740992",
+            "9007199254740993.0",
+            "9007199254740993e0",
+            "1e300",
+            "\"9007199254740993\"",
+            "\"\\\"9007199254740993\"",
+            "[1, 2.5, -3]",
+        ] {
+            assert!(!has_unsafe_integer(text), "{text}");
         }
     }
 

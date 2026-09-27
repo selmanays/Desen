@@ -27,6 +27,7 @@
 mod actions;
 mod calls;
 mod constant;
+mod contract;
 mod env;
 mod expr;
 mod formats;

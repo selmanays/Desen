@@ -14,6 +14,10 @@ use crate::value::Value;
 pub(crate) enum Place {
     /// A `types.dsn` field or alias.
     TypeFile,
+    /// A type of `contract.dsn`: a field or alias of its types, or a
+    /// member's parameter or result below its top (04 §8.2). Only data
+    /// types and `file` stand here (D4004).
+    Contract,
     Parameter,
     Local,
     Derived,
@@ -56,6 +60,17 @@ impl Checker<'_> {
                         );
                         return Type::Any;
                     };
+                    // In the contract only data and `file` stand (04 §8.2
+                    // items 3–4); the whole result of an action is lowered
+                    // before it gets here.
+                    if place == Place::Contract && matches!(&**name, "source" | "handle" | "stream") {
+                        let message = match &**name {
+                            "stream" => "`stream<T>` is only the whole result of an action.".to_string(),
+                            _ => format!("`{name}` is not data, so the contract cannot hold one."),
+                        };
+                        self.report("D4004", message, At::Value(value));
+                        return Type::Any;
+                    }
                     // `handle<stream<T>>` and `handle<none>` are allowed (05 §3.1 item 4).
                     if &**name == "handle"
                         && let Some(Node::TBuiltin { name: inner_name, args: inner_args }) = arg.as_node()
@@ -88,6 +103,19 @@ impl Checker<'_> {
                 if !args.is_empty() {
                     self.report("D2402", format!("`{name}` takes no type arguments."), At::Value(value));
                     return Type::Any;
+                }
+                if place == Place::Contract {
+                    let problem = match &**name {
+                        "thing" | "expr" | "image" | "vector" | "font" => {
+                            Some(format!("`{name}` is not data, so the contract cannot hold one."))
+                        }
+                        "none" => Some("`none` alone is only the whole result of an action.".to_string()),
+                        _ => None,
+                    };
+                    if let Some(problem) = problem {
+                        self.report("D4004", problem, At::Value(value));
+                        return Type::Any;
+                    }
                 }
                 match &**name {
                     "action" => {
@@ -131,7 +159,19 @@ impl Checker<'_> {
                     _ => Type::Any,
                 }
             }
-            Node::TNamed { package, name } => self.named_type(value, package.as_deref(), name),
+            Node::TNamed { package, name } => {
+                let ty = self.named_type(value, package.as_deref(), name);
+                if place == Place::Contract && package.as_deref() == Some("desen") && !self.is_data_type(&ty)
+                {
+                    self.report(
+                        "D4004",
+                        format!("`desen::{name}` is not data, so the contract cannot hold one."),
+                        At::Value(value),
+                    );
+                    return Type::Any;
+                }
+                ty
+            }
             Node::TSymbol { name } => {
                 if self.bad_member_name(name) {
                     self.report("D1005", format!("`{name}` cannot be a symbol member."), At::Value(value));

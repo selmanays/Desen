@@ -1004,12 +1004,10 @@ impl Checker<'_> {
             }
             "data.binding" => {
                 if let Some(v) = &decl.value
-                    && let Some(Node::MemberCall { args, .. }) = v.as_node()
+                    && let Some(Node::MemberCall { member, args }) = v.as_node()
                 {
                     let cx = Cx::new(site, EventTy::Missing).reactive(true);
-                    for (_, a) in args {
-                        self.expr(a, None, &cx);
-                    }
+                    self.contract_call(v, member, args, true, &cx);
                 }
             }
             _ => {}
