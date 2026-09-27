@@ -66,12 +66,21 @@ pub fn check_value(key: &str, source: &str) -> CheckedValue {
         checker.expr(&member.value, None, &cx);
     }
     let mut diagnostics = checker.out;
+    // Names and scopes are `check`'s job (05 §15.9); the walk still counts
+    // such an error, so none of its consequences is reported either.
+    diagnostics.retain(|d| !is_name_code(d.code));
     for d in &mut diagnostics {
         d.file = String::new();
         d.identity = None;
     }
     sort_and_dedup(&mut diagnostics);
     CheckedValue { value: Some(value), diagnostics }
+}
+
+/// Whether `code` is one `check-value` never reports: D10xx, D11xx, D16xx
+/// or D40xx (05 §15.9).
+fn is_name_code(code: &str) -> bool {
+    matches!(code.get(..3), Some("D10" | "D11" | "D16" | "D40"))
 }
 
 /// A `list<desen::Diagnostic>`; one diagnostic is `eval::diagnostic_value`.

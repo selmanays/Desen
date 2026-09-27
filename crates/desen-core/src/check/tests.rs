@@ -879,6 +879,27 @@ fn check_value_names_are_any() {
     }
 }
 
+/// Names and scopes are `check`'s job: `check-value` reports no D10xx,
+/// D11xx, D16xx or D40xx (05 §15.9).
+#[test]
+fn check_value_reports_no_name_codes() {
+    for (key, source) in [
+        ("state.local", "{ $item = 1 }"),
+        ("interaction.pointer.click", "[let $x = 1, let $x = 2, emit go { x: $x }]"),
+        ("a", "[a, b, list]"),
+        ("events.custom", "[else]"),
+        ("content.text.value", "_"),
+        ("state.local", "{ $a: ui::Item? }"),
+        ("state.local", "{ $a: { _: text }? }"),
+    ] {
+        let codes = value_codes(key, source);
+        assert!(
+            !codes.iter().any(|c| ["D10", "D11", "D16", "D40"].iter().any(|f| c.starts_with(f))),
+            "{key}: {source}: {codes:?}"
+        );
+    }
+}
+
 /// Names `check-value` does not resolve cause no D2507 and no
 /// exhaustiveness error (05 §15.9); an `any` of its own still does.
 #[test]
