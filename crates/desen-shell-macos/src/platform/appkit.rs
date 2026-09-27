@@ -4,6 +4,8 @@
 
 use desen_frame::{ColorScheme, Contrast, Direction};
 
+use crate::keys::KeyFields;
+
 use super::ffi::{self, BOOL, Object};
 use super::foundation::{NSArray, NSString, new_object};
 use super::objc::{
@@ -98,6 +100,12 @@ impl NSApplication {
                 send::<_, ()>(self.as_object(), sel!(c"postEvent:atStart:"), (event, to_bool(true)));
             }
         }
+    }
+
+    /// Dispatches an event as the event loop does.
+    pub fn send_event(&self, event: &NSEvent) {
+        // SAFETY: `-sendEvent:` takes an NSEvent; main thread.
+        unsafe { send::<_, ()>(self.as_object(), sel!(c"sendEvent:"), (event.as_object(),)) }
     }
 
     /// Quits through the delegate's `applicationShouldTerminate:`.
@@ -587,6 +595,50 @@ impl NSEvent {
         phase as u64
     }
 
+    /// `-type`: `NSEventType`.
+    pub fn event_type(&self) -> usize {
+        // SAFETY: `-type` returns NSEventType (NSUInteger); valid for every
+        // event.
+        unsafe { send(self.as_object(), sel!(c"type"), ()) }
+    }
+
+    /// The window the event belongs to, +0, or nil.
+    pub fn window_ptr(&self) -> *mut Object {
+        // SAFETY: `-window` returns a +0 NSWindow or nil.
+        unsafe { send(self.as_object(), sel!(c"window"), ()) }
+    }
+
+    /// Key events only: the fields [`keys`](crate::keys) names a press
+    /// from.
+    pub fn key_fields(&self) -> KeyFields {
+        let text = |ptr: *mut Object| {
+            // SAFETY: the getters below return a +0 NSString or nil.
+            unsafe { NSString::retained(ptr) }.map(|s| s.to_string_lossy()).unwrap_or_default()
+        };
+        // SAFETY: valid for key-down and key-up events: `-keyCode` returns
+        // unsigned short; `-characters` and `-charactersIgnoringModifiers`
+        // return a +0 NSString; `-charactersByApplyingModifiers:` (macOS
+        // 10.15) takes NSEventModifierFlags and returns a +0 NSString or
+        // nil; `-isARepeat` returns BOOL.
+        unsafe {
+            KeyFields {
+                key_code: send(self.as_object(), sel!(c"keyCode"), ()),
+                characters: text(send(self.as_object(), sel!(c"characters"), ())),
+                unmodified: text(send(self.as_object(), sel!(c"charactersByApplyingModifiers:"), (0usize,))),
+                ignoring: text(send(self.as_object(), sel!(c"charactersIgnoringModifiers"), ())),
+                modifier_flags: self.modifier_flags(),
+                repeat: bool_of(send::<_, BOOL>(self.as_object(), sel!(c"isARepeat"), ())),
+            }
+        }
+    }
+
+    /// Key, key-up and flags-changed events: `-keyCode`.
+    pub fn key_code(&self) -> u16 {
+        // SAFETY: `-keyCode` returns unsigned short; valid for key and
+        // flags-changed events.
+        unsafe { send(self.as_object(), sel!(c"keyCode"), ()) }
+    }
+
     /// Magnify events only.
     pub fn magnification(&self) -> f64 {
         // SAFETY: `-magnification` returns CGFloat; valid for magnify events.
@@ -634,6 +686,48 @@ impl NSEvent {
         };
         // SAFETY: nil or live.
         unsafe { Id::retain(ptr.cast()) }.ok_or(Error::Nil("+[NSEvent enterExitEventWithType:…]"))
+    }
+
+    /// A key event for `window`, as the keyboard makes one: `kind` is
+    /// key-down, key-up or flags-changed.
+    #[allow(clippy::too_many_arguments)]
+    pub fn key(
+        kind: usize,
+        modifier_flags: usize,
+        window: &NSWindow,
+        characters: &str,
+        ignoring: &str,
+        repeat: bool,
+        key_code: u16,
+    ) -> Result<Id<NSEvent>, Error> {
+        let cls = ClassRef::get(c"NSEvent")?;
+        let characters = NSString::new(characters)?;
+        let ignoring = NSString::new(ignoring)?;
+        // SAFETY: `+keyEventWithType:location:modifierFlags:timestamp:
+        // windowNumber:context:characters:charactersIgnoringModifiers:
+        // isARepeat:keyCode:` takes (NSEventType, NSPoint,
+        // NSEventModifierFlags, NSTimeInterval, NSInteger, id, NSString *,
+        // NSString *, BOOL, unsigned short) and returns +0.
+        let ptr: *mut Object = unsafe {
+            send(
+                cls.as_object(),
+                sel!(c"keyEventWithType:location:modifierFlags:timestamp:windowNumber:context:characters:charactersIgnoringModifiers:isARepeat:keyCode:"),
+                (
+                    kind,
+                    NSPoint::default(),
+                    modifier_flags,
+                    0.0f64,
+                    window.number(),
+                    nil(),
+                    characters.as_object(),
+                    ignoring.as_object(),
+                    to_bool(repeat),
+                    key_code,
+                ),
+            )
+        };
+        // SAFETY: nil or live.
+        unsafe { Id::retain(ptr.cast()) }.ok_or(Error::Nil("+[NSEvent keyEventWithType:…]"))
     }
 
     /// The `NSEvent` of a Quartz event.

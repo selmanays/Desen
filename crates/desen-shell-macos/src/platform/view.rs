@@ -24,11 +24,12 @@ use super::objc::{
     ClassBuilder, ClassRef, Error, Id, MainThread, Message, Method, NSRect, NSSize, Sel, autoreleasepool,
     bool_of, ivar_offset, method, nil, object_type, sel, send, send_super, to_bool,
 };
-use super::quartz;
+use super::{keyboard, quartz};
 use crate::events::{
     MagnifyFields, MagnifyTracker, MouseFields, MouseKind, PointerTracker, ScrollFields, WheelTracker,
 };
 use crate::frame_bytes::FrameImage;
+use crate::keys::KeysDown;
 use crate::runtime::clock::Clock;
 use crate::runtime::environment::Readings;
 use crate::runtime::session::Session;
@@ -50,7 +51,7 @@ const TIMER_INTERVAL_S: f64 = 3600.0;
 
 /// What arrives while the session is borrowed further up the stack.
 #[derive(Debug, Clone, PartialEq)]
-enum Pending {
+pub(super) enum Pending {
     Input(InputKind),
     Readings(Readings),
 }
@@ -95,6 +96,8 @@ pub struct ViewState {
     pointer: RefCell<PointerTracker>,
     wheel: RefCell<WheelTracker>,
     magnify: RefCell<MagnifyTracker>,
+    /// The key presses that went to the core.
+    pub(super) keys: RefCell<KeysDown>,
     /// The hosted layer, retained here as well as by the view; set once,
     /// before the state goes into the view.
     layer: Option<Id<Object>>,
@@ -115,6 +118,7 @@ impl ViewState {
             pointer: RefCell::new(PointerTracker::new()),
             wheel: RefCell::new(WheelTracker::new()),
             magnify: RefCell::new(MagnifyTracker::new()),
+            keys: RefCell::new(KeysDown::new()),
             layer: None,
             link: RefCell::new(None),
             timer: RefCell::new(None),
@@ -151,7 +155,7 @@ impl ViewState {
 
     /// Hands a message to the session behind any queued before it; while
     /// the session is borrowed it waits in the queue.
-    fn deliver(&self, pending: Pending) {
+    pub(super) fn deliver(&self, pending: Pending) {
         self.pending.borrow_mut().push_back(pending);
         self.drain();
     }
@@ -218,7 +222,7 @@ type Id_ = *mut Object;
 pub fn methods() -> Vec<Method> {
     type Event = extern "C" fn(Id_, Sel, Id_);
     type Plain = extern "C" fn(Id_, Sel);
-    vec![
+    let mut methods = vec![
         method(c"isFlipped", yes as extern "C" fn(Id_, Sel) -> BOOL),
         method(c"acceptsFirstResponder", yes as extern "C" fn(Id_, Sel) -> BOOL),
         method(c"mouseDown:", mouse_down as Event),
@@ -248,14 +252,16 @@ pub fn methods() -> Vec<Method> {
         method(c"windowDidEnterFullScreen:", window_full_screen_changed as Event),
         method(c"windowDidExitFullScreen:", window_full_screen_changed as Event),
         method(c"windowDidChangeOcclusionState:", window_occlusion_changed as Event),
-    ]
+    ];
+    methods.extend(keyboard::methods());
+    methods
 }
 
 /// The state behind an instance. The runtime dispatches our IMPs only to
 /// live instances of our class, and only `dealloc` frees the state, so the
 /// reference is valid for the whole callback; all access is on the main
 /// thread. Mutable parts sit in cells and are borrowed briefly.
-fn state_of<'a>(this: Id_) -> Option<&'a ViewState> {
+pub(super) fn state_of<'a>(this: Id_) -> Option<&'a ViewState> {
     let Some(Ok((_, offset))) = CLASS.get() else { return None };
     // SAFETY: `this` is a live instance of our class (or a KVO subclass,
     // which keeps the ivar layout); `offset` is our pointer-sized ivar.
@@ -425,7 +431,7 @@ fn viewport_of(this: Id_) -> Viewport {
 }
 
 /// Delivers what was queued and plans the next tick.
-fn after_messages(state: &ViewState) {
+pub(super) fn after_messages(state: &ViewState) {
     state.drain();
     schedule(state);
 }
@@ -754,6 +760,9 @@ extern "C" fn window_did_become_key(this: Id_, _cmd: Sel, _notification: Id_) {
 extern "C" fn window_did_resign_key(this: Id_, _cmd: Sel, _notification: Id_) {
     autoreleasepool(|| {
         let Some(state) = state_of(this) else { return };
+        // The core lets go of every held key (06 §5.11 item 2); their
+        // releases, if they come, belong to no sent press.
+        state.keys.borrow_mut().clear();
         let cancel = state.pointer.borrow_mut().resign_key();
         if let Some(cancel) = cancel {
             state.deliver(Pending::Input(InputKind::Pointer(cancel)));

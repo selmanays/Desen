@@ -13,7 +13,8 @@
 //! carried the window's environment; the layer shows the frame exactly
 //! and upright; the display link and the timer follow the tick planner;
 //! a window that cannot be seen suspends the app; the pointer clicks,
-//! drops a thing and captures; scroll events made the system's way pan
+//! drops a thing and captures; keys go down and up, ⌘ included; scroll
+//! events made the system's way pan
 //! the canvas; a resize shows the new size at once; the window closes (or
 //! the app quits).
 
@@ -23,8 +24,8 @@ use std::rc::Rc;
 use std::sync::OnceLock;
 
 use desen_frame::{
-    GesturePhase, InputKind, Modifiers, Os, Point, PointerInput, PointerPhase, PointerType, ShellKind,
-    WheelInput, WheelSource, WheelUnit,
+    GesturePhase, InputKind, KeyPhase, Modifiers, Os, Point, PointerInput, PointerPhase, PointerType,
+    ShellKind, WheelInput, WheelSource, WheelUnit,
 };
 
 use super::appkit::{self, NSApplication, NSEvent, NSWindow};
@@ -37,6 +38,7 @@ use super::objc::{
 use super::quartz;
 use super::view::{Callback, DesenView, Trace};
 use crate::args::SmokeEnd;
+use crate::events::{EVENT_FLAGS_CHANGED, EVENT_KEY_DOWN, EVENT_KEY_UP, FLAG_COMMAND};
 use crate::frame_bytes::{BITMAP_INFO, BITS_PER_COMPONENT, BITS_PER_PIXEL};
 use crate::runtime::clock::Clock;
 use crate::runtime::report;
@@ -274,6 +276,7 @@ fn steps() -> Vec<(&'static str, Step)> {
         ("click", click),
         ("drop", drop_thing),
         ("capture", capture),
+        ("keys", keys),
         ("scroll", scroll),
         ("resize", resize),
         ("end", end),
@@ -771,6 +774,75 @@ fn capture(smoke: &Smoke) -> Result<Progress, String> {
     let order: Vec<PointerPhase> = answers.iter().map(|a| a.0).collect();
     if order != [Down, Move, Move, Up, Leave] {
         return Err(format!("the capture came back as {answers:?}"));
+    }
+    Ok(Progress::Done)
+}
+
+/// Sends a key event of `kind` to the view's `handler`, as AppKit does.
+fn key(
+    smoke: &Smoke,
+    handler: &'static CStr,
+    kind: usize,
+    flags: u64,
+    characters: &str,
+    key_code: u16,
+) -> Result<(), String> {
+    let event = NSEvent::key(kind, flags as usize, &smoke.window, characters, characters, false, key_code)
+        .map_err(|e| e.to_string())?;
+    // SAFETY: the view's key handlers take one NSEvent.
+    unsafe {
+        send::<_, ()>(smoke.view.as_object(), super::objc::Sel::register(handler), (event.as_object(),))
+    };
+    Ok(())
+}
+
+/// The key inputs sent since `mark`, once all came back: kind, key,
+/// physical, text and whether Command was held.
+type KeySummary = (KeyPhase, String, String, Option<String>, bool);
+
+fn key_answers(smoke: &Smoke) -> Option<Vec<KeySummary>> {
+    let inputs = answered(smoke, smoke.mark.get())?;
+    Some(
+        inputs
+            .into_iter()
+            .filter_map(|(_, kind, _)| match kind {
+                InputKind::Key(k) => Some((k.kind, k.key, k.physical, k.text, k.modifiers.cmd)),
+                _ => None,
+            })
+            .collect(),
+    )
+}
+
+/// Key presses reach the core as the spec names them (06 §6.2), Command
+/// and its release included. The release of ⌘K goes through the
+/// application's `sendEvent:`, as a real one does: AppKit's own drops a
+/// release while Command is held, and the shell's delivers it.
+fn keys(smoke: &Smoke) -> Result<Progress, String> {
+    const K: u16 = 0x28;
+    const COMMAND: u16 = 0x37;
+    // `NSEventModifierFlagCommand` with the left Command key's device bit.
+    let cmd = FLAG_COMMAND | 0x108;
+    if smoke.stage.get() == 0 {
+        smoke.mark.set(smoke.trace.sent.borrow().len());
+        key(smoke, c"flagsChanged:", EVENT_FLAGS_CHANGED, cmd, "", COMMAND)?;
+        key(smoke, c"keyDown:", EVENT_KEY_DOWN, cmd, "k", K)?;
+        let up = NSEvent::key(EVENT_KEY_UP, cmd as usize, &smoke.window, "k", "k", false, K)
+            .map_err(|e| e.to_string())?;
+        smoke.app.send_event(&up);
+        key(smoke, c"flagsChanged:", EVENT_FLAGS_CHANGED, 0x100, "", COMMAND)?;
+        smoke.stage.set(1);
+        return Ok(Progress::Wait);
+    }
+    let Some(answers) = key_answers(smoke) else { return Ok(Progress::Wait) };
+    let s = |kind, key: &str, cmd| (kind, key.to_string(), key.to_string(), None, cmd);
+    let expected = [
+        s(KeyPhase::Down, "Cmd", true),
+        s(KeyPhase::Down, "k", true),
+        s(KeyPhase::Up, "k", true),
+        s(KeyPhase::Up, "Cmd", false),
+    ];
+    if answers != expected {
+        return Err(format!("the keys came back as {answers:?}"));
     }
     Ok(Progress::Done)
 }

@@ -11,18 +11,19 @@ use std::rc::{Rc, Weak};
 use std::sync::OnceLock;
 
 use super::appkit::{
-    ACTIVATION_POLICY_PROHIBITED, ACTIVATION_POLICY_REGULAR, NSApplication, NSWindow, TERMINATE_NOW,
+    ACTIVATION_POLICY_PROHIBITED, ACTIVATION_POLICY_REGULAR, NSApplication, NSEvent, NSWindow, TERMINATE_NOW,
     main_menu,
 };
 use super::ffi::{self, BOOL, NO, Object};
 use super::foundation::NSBundle;
 use super::objc::{
     ClassBuilder, ClassRef, Error, Id, MainThread, Message, NSRect, NSSize, Sel, autoreleasepool, method,
-    nil, object_type, sel, send,
+    nil, object_type, sel, send, send_super,
 };
 use super::smoke;
 use super::view::{DesenView, Trace, ViewState};
 use crate::args::{self, Command, DEFAULT_SIZE, Options, USAGE};
+use crate::events::is_command_key_up;
 use crate::runtime::clock::Clock;
 use crate::runtime::load::Archives;
 use crate::runtime::report;
@@ -66,6 +67,68 @@ fn register_delegate() -> Result<ClassRef, Error> {
         unsafe { builder.add_method(&m)? };
     }
     Ok(builder.register())
+}
+
+static APPLICATION: OnceLock<Result<ClassRef, Error>> = OnceLock::new();
+
+/// Registers `DesenApplication` once per process: `NSApplication` with its
+/// own `sendEvent:`.
+pub fn application_class() -> Result<ClassRef, Error> {
+    APPLICATION.get_or_init(register_application).clone()
+}
+
+/// The methods `DesenApplication` overrides.
+pub fn application_methods() -> Vec<super::objc::Method> {
+    vec![method(c"sendEvent:", send_event as extern "C" fn(Id_, Sel, Id_))]
+}
+
+fn register_application() -> Result<ClassRef, Error> {
+    let mut builder = ClassBuilder::new(c"DesenApplication", ClassRef::get(c"NSApplication")?)?;
+    for m in application_methods() {
+        // SAFETY: `sendEvent:` is NSApplication's `(NSEvent *) -> void`;
+        // `application_methods_match_appkit` checks the encoding.
+        unsafe { builder.add_method(&m)? };
+    }
+    Ok(builder.register())
+}
+
+/// The shared application. The first call makes it a `DesenApplication`;
+/// it must come before anything else asks for `NSApp`.
+pub fn application(_mt: MainThread) -> Result<Id<NSApplication>, Error> {
+    let cls = application_class()?;
+    // SAFETY: `+sharedApplication` sent to a subclass of NSApplication
+    // creates NSApp as an instance of it when there is none yet, and
+    // returns it +0; main thread.
+    let ptr: Id_ = unsafe { send(cls.as_object(), sel!(c"sharedApplication"), ()) };
+    // SAFETY: nil or live.
+    unsafe { Id::retain(ptr.cast()) }.ok_or(Error::Nil("+[DesenApplication sharedApplication]"))
+}
+
+/// AppKit's `sendEvent:` drops a key release while Command is held, so
+/// the core would see ⌘A go down and never up. Those go to their window
+/// (the key window when the event names none), which hands them to the
+/// first responder's `keyUp:`; every other event is AppKit's.
+extern "C" fn send_event(this: Id_, _cmd: Sel, event: Id_) {
+    // SAFETY: AppKit passes a live NSEvent for the call's duration.
+    if let Some(e) = unsafe { NSEvent::from_ptr(event) }
+        && is_command_key_up(e.event_type(), e.modifier_flags())
+    {
+        let mut window = e.window_ptr();
+        if window.is_null() {
+            // SAFETY: `-keyWindow` returns a +0 NSWindow or nil.
+            window = unsafe { send(this, sel!(c"keyWindow"), ()) };
+        }
+        if !window.is_null() {
+            // SAFETY: `-[NSWindow sendEvent:]` takes an NSEvent.
+            unsafe { send::<_, ()>(window, sel!(c"sendEvent:"), (event,)) };
+            return;
+        }
+    }
+    if let Ok(superclass) = ClassRef::get(c"NSApplication") {
+        // SAFETY: `-[NSApplication sendEvent:]` takes an NSEvent;
+        // NSApplication is our direct superclass.
+        unsafe { send_super::<_, ()>(this, superclass, sel!(c"sendEvent:"), (event,)) }
+    }
 }
 
 /// The window's close ends the run itself (the view stops the app), so
@@ -149,7 +212,8 @@ fn start(mt: MainThread, options: &Options) -> Result<(ExitCode, Option<Weak<Tra
         report(&problem.0);
     }
 
-    let app = NSApplication::shared(mt)?;
+    // Before anything else asks for NSApp, so NSApp is ours.
+    let app = application(mt)?;
     let smoke = options.smoke;
     // A smoke run must never take focus from the user. `finishLaunching`
     // activates even an accessory app started from a terminal (macOS 26),

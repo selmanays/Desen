@@ -215,3 +215,14 @@ fn delegate_methods_match_appkit() {
         assert_eq!(m.types, strip_offsets(&expected), "{:?}", m.sel);
     }
 }
+
+#[test]
+fn application_methods_match_appkit() {
+    let cls = super::app::application_class().unwrap();
+    let nsapplication = ClassRef::get(c"NSApplication").unwrap();
+    for m in super::app::application_methods() {
+        let expected = inherited_method_types(nsapplication, m.sel).unwrap();
+        assert_eq!(m.types, strip_offsets(&expected), "{:?}", m.sel);
+        assert_eq!(inherited_method_types(cls, m.sel).map(|t| strip_offsets(&t)), Some(m.types.clone()));
+    }
+}

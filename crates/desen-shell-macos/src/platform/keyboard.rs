@@ -1,0 +1,129 @@
+//! The view's keyboard (09 §4.4 item 5, 06 §6): presses, releases and
+//! modifier keys as `key` inputs.
+//!
+//! - A Command chord comes through `performKeyEquivalent:`, before the
+//!   menus: the core's key chain turns ⌘C, ⌘X and ⌘V into clipboard
+//!   commands (06 §6.6 step 10), so they reach it as keys. The chords the
+//!   system keeps ([`keys::is_reserved`]) go on to the menus.
+//! - Every other press comes through `keyDown:`; a reserved chord no menu
+//!   took goes on along the responder chain.
+//! - Releases come through `keyUp:`; `DesenApplication` delivers those
+//!   AppKit drops while Command is held.
+//! - Shift, Control, Option and Command come through `flagsChanged:`.
+
+use desen_frame::{InputKind, KeyPhase};
+
+use super::appkit::{self, NSEvent};
+use super::ffi::{BOOL, NO, Object, YES};
+use super::objc::{ClassRef, Message, Method, Sel, autoreleasepool, method, sel, send, send_super};
+use super::view::{Pending, ViewState, after_messages, state_of};
+use crate::events::modifiers;
+use crate::keys::{self, KeyFields};
+
+type Id_ = *mut Object;
+
+/// The keyboard methods `DesenView` overrides.
+pub fn methods() -> Vec<Method> {
+    type Event = extern "C" fn(Id_, Sel, Id_);
+    vec![
+        method(c"keyDown:", key_down as Event),
+        method(c"keyUp:", key_up as Event),
+        method(c"flagsChanged:", flags_changed as Event),
+        method(c"performKeyEquivalent:", perform_key_equivalent as extern "C" fn(Id_, Sel, Id_) -> BOOL),
+    ]
+}
+
+/// Sends a press to the core, unless the shell never sends it: a key
+/// without a name or a dead key (09 §6.3 item 2).
+fn press(state: &ViewState, fields: &KeyFields) {
+    if keys::is_dead(fields) {
+        return;
+    }
+    let Some(input) = keys::key_input(fields, KeyPhase::Down) else { return };
+    state.keys.borrow_mut().pressed(fields.key_code, &input);
+    state.deliver(Pending::Input(InputKind::Key(input)));
+    after_messages(state);
+}
+
+extern "C" fn key_down(this: Id_, _cmd: Sel, event: Id_) {
+    autoreleasepool(|| {
+        let Some(state) = state_of(this) else { return };
+        // SAFETY: AppKit passes a live NSEvent for the handler's duration.
+        let Some(e) = (unsafe { NSEvent::from_ptr(event) }) else { return };
+        let fields = e.key_fields();
+        if keys::is_reserved(&fields) {
+            // No menu took it: the responder chain has it, as in any view.
+            if let Ok(superclass) = ClassRef::get(c"NSView") {
+                // SAFETY: `-[NSResponder keyDown:]` takes an NSEvent;
+                // NSView is our direct superclass.
+                unsafe { send_super::<_, ()>(this, superclass, sel!(c"keyDown:"), (event,)) }
+            }
+            return;
+        }
+        press(state, &fields);
+    })
+}
+
+extern "C" fn key_up(this: Id_, _cmd: Sel, event: Id_) {
+    autoreleasepool(|| {
+        let Some(state) = state_of(this) else { return };
+        // SAFETY: AppKit passes a live NSEvent for the handler's duration.
+        let Some(e) = (unsafe { NSEvent::from_ptr(event) }) else { return };
+        let released = state.keys.borrow_mut().released(e.key_code(), modifiers(e.modifier_flags()));
+        if let Some(up) = released {
+            state.deliver(Pending::Input(InputKind::Key(up)));
+            after_messages(state);
+        }
+    })
+}
+
+extern "C" fn flags_changed(this: Id_, _cmd: Sel, event: Id_) {
+    autoreleasepool(|| {
+        let Some(state) = state_of(this) else { return };
+        // SAFETY: AppKit passes a live NSEvent for the handler's duration.
+        let Some(e) = (unsafe { NSEvent::from_ptr(event) }) else { return };
+        let code = e.key_code();
+        let Some(input) = keys::modifier_input(code, e.modifier_flags()) else { return };
+        let send = {
+            let mut down = state.keys.borrow_mut();
+            match input.kind {
+                KeyPhase::Down if !down.is_down(code) => {
+                    down.pressed(code, &input);
+                    Some(input)
+                }
+                KeyPhase::Down => None,
+                KeyPhase::Up => down.released(code, input.modifiers),
+            }
+        };
+        if let Some(input) = send {
+            state.deliver(Pending::Input(InputKind::Key(input)));
+            after_messages(state);
+        }
+    })
+}
+
+/// Command chords, before the menus see them: the key window's first
+/// responder takes every one the system does not keep.
+extern "C" fn perform_key_equivalent(this: Id_, _cmd: Sel, event: Id_) -> BOOL {
+    autoreleasepool(|| {
+        let Some(state) = state_of(this) else { return NO };
+        // SAFETY: AppKit passes a live NSEvent for the call's duration.
+        let Some(e) = (unsafe { NSEvent::from_ptr(event) }) else { return NO };
+        if !modifiers(e.modifier_flags()).cmd {
+            return NO;
+        }
+        // SAFETY: `this` is a live view; main thread.
+        let Some(window) = (unsafe { appkit::view_window(this) }) else { return NO };
+        // SAFETY: `-firstResponder` returns a +0 NSResponder or nil.
+        let first: Id_ = unsafe { send(window.as_object(), sel!(c"firstResponder"), ()) };
+        if !window.is_key() || first != this {
+            return NO;
+        }
+        let fields = e.key_fields();
+        if keys::is_reserved(&fields) {
+            return NO;
+        }
+        press(state, &fields);
+        YES
+    })
+}
