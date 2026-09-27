@@ -1390,6 +1390,57 @@ fn a_far_canvas_takes_every_wheel_pixel_and_exact_zoom_steps() {
     assert!((zoom - std::f64::consts::SQRT_2).abs() < 1e-12, "{zoom}");
 }
 
+fn pinch(t: f64, id: u64, phase: desen_frame::GesturePhase, scale: f32, at: Point) -> Message {
+    let gesture = desen_frame::GestureInput {
+        kind: desen_frame::GestureKind::Pinch,
+        phase,
+        scale,
+        angle: 0.0,
+        position: at,
+    };
+    Message { t, body: MessageBody::Input(Input { id, kind: InputKind::Gesture(gesture) }) }
+}
+
+#[test]
+fn a_pinch_zooms_the_playground_canvas_about_its_centre() {
+    use crate::interaction::scroll::ScrollTree;
+    use desen_frame::GesturePhase::{Begin, Change, End};
+
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../playground.desen");
+    let archive = crate::base::archive::archive_folder(&dir).unwrap().to_bytes();
+    let mut engine = Engine::new();
+    let load = Load { archive, hash: None, bindings: None };
+    let Reply::Load(result) = engine.send(Message { t: 1.0, body: MessageBody::Load(load) }) else {
+        panic!("a load result")
+    };
+    assert!(result.ok, "{:#?}", result.diagnostics);
+    engine.send(launch(2.0, 1280.0, 800.0));
+    tick(&mut engine, 3.0);
+    let workspace = engine.find("screens/playground.dsn#playground/stage/workspace").expect("the canvas");
+    let canvas = |engine: &Engine| super::tree::Tree::new(engine.pipeline()).scroller(workspace).unwrap();
+    let before = canvas(&engine);
+    let v = before.viewport;
+    let centre = Point { x: (v.x + v.width / 2.0) as f32, y: (v.y + v.height / 2.0) as f32 };
+    for (id, (phase, scale)) in
+        [(Begin, 1.0), (Change, 1.5), (Change, 2.0), (End, 2.0)].into_iter().enumerate()
+    {
+        engine.send(pinch(10.0 + id as f64, id as u64 + 1, phase, scale, centre));
+    }
+    let out = tick(&mut engine, 20.0);
+    let consumed: Vec<bool> = out.inputs.iter().map(|r| r.consumed).collect();
+    assert_eq!(consumed, [true; 4]);
+    let after = canvas(&engine);
+    assert_eq!(after.zoom, before.effective_zoom() * 2.0);
+    // The world point under the centre stays where it was (S6).
+    let p = (f64::from(centre.x) - v.x, f64::from(centre.y) - v.y);
+    let world = |s: &crate::interaction::scroll::Scroller| {
+        (s.offset.x + p.0 / s.effective_zoom(), s.offset.y + p.1 / s.effective_zoom())
+    };
+    let (a, b) = (world(&before), world(&after));
+    assert!((a.0 - b.0).abs() < 1e-9 && (a.1 - b.1).abs() < 1e-9, "{a:?} {b:?}");
+    assert_ne!(after.offset, before.offset);
+}
+
 // --- S13 anchoring --------------------------------------------------------------------------
 
 /// A 200 × 100 scroller (2) in a fill root (1) over `rows` rows of 50 px,

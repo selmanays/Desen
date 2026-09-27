@@ -529,11 +529,11 @@ impl Engine {
                         InputKind::Text(event) => self.input.text_input(&mut cx, event),
                         InputKind::Clipboard(clipboard) => self.input.clipboard_input(&mut cx, clipboard),
                         InputKind::SelectAll => self.input.select_all_input(&mut cx),
-                        // Touch gestures, drops, assistive actions, back and
-                        // deep links are outside the first engine
-                        // (docs/mvp-subset.md): they are reported unconsumed.
-                        InputKind::Gesture(_)
-                        | InputKind::Drop(_)
+                        InputKind::Gesture(gesture) => self.input.gesture_input(&mut cx, gesture),
+                        // Drops, assistive actions, back and deep links are
+                        // outside the first engine (docs/mvp-subset.md):
+                        // they are reported unconsumed.
+                        InputKind::Drop(_)
                         | InputKind::Assist(_)
                         | InputKind::Back
                         | InputKind::DeepLink { .. } => {}

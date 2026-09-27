@@ -12,9 +12,10 @@ use std::collections::{BTreeMap, VecDeque};
 use std::rc::Rc;
 
 use desen_frame::{
-    ClipboardCommand, ClipboardInput, EditCommand, EditMenuKind, EnvironmentValues, KeyInput, KeyPhase,
-    Modality, Modifiers, Os, Point, PointerButton, PointerInput, PointerPhase, PointerType, Request,
-    TextEvent, TextInputPhase, TextInputSession, TextRange, WheelInput,
+    ClipboardCommand, ClipboardInput, EditCommand, EditMenuKind, EnvironmentValues, GestureInput,
+    GestureKind, GesturePhase, KeyInput, KeyPhase, Modality, Modifiers, Os, Point, PointerButton,
+    PointerInput, PointerPhase, PointerType, Request, TextEvent, TextInputPhase, TextInputSession, TextRange,
+    WheelInput,
 };
 
 use crate::diag::Diagnostic;
@@ -28,8 +29,8 @@ use crate::interaction::pointer::{
     PointerStep, PointerTree, PressHit,
 };
 use crate::interaction::scroll::{
-    ScrollTree, WheelOutcome, WheelRouter, reveal, scroll_key, scroll_key_target, scrollbars,
-    thumb_drag_offset, track_press_offset, wheel_delta_px,
+    PinchOutcome, PinchRouter, ScrollTree, WheelOutcome, WheelRouter, reveal, scroll_key, scroll_key_target,
+    scrollbars, thumb_drag_offset, track_press_offset, wheel_delta_px,
 };
 use crate::interaction::text_edit::{
     Commit, CommitCause, EditOutcome, InputConfig, SessionFields, TextInput, TextLayoutQuery,
@@ -115,6 +116,7 @@ pub(super) struct InputState {
     keys: KeyTracker<ThingId>,
     pub focus: Focus<ThingId>,
     wheel: WheelRouter<ThingId>,
+    pinch: PinchRouter<ThingId>,
     /// The editing models of text inputs that have had focus, while they
     /// stay mounted (the last selection returns with focus, I3).
     texts: BTreeMap<ThingId, TextInput>,
@@ -159,6 +161,7 @@ impl InputState {
             keys: KeyTracker::new(),
             focus: Focus::new(),
             wheel: WheelRouter::new(),
+            pinch: PinchRouter::new(),
             texts: BTreeMap::new(),
             text_scroll: Point64::default(),
             space_armed: None,
@@ -560,6 +563,51 @@ impl InputState {
                 self.scroll_to(cx, scroller, offset, Some(zoom), false)
             }
             WheelOutcome::Nothing => {}
+        }
+        self.update_hover(cx, hit);
+        self.drain(cx);
+        cx.end();
+        self.follow_ups(cx);
+    }
+
+    /// A trackpad pinch (06 §5.10 item 2, schema/03 C15, S6): each input is
+    /// dispatched to the deepest thing hit when the pinch began (its nearest
+    /// enabled ancestor, 06 §4.11 item 5) and bubbles; then the zoom
+    /// built-in runs unless it was prevented. A rotate has no built-in here:
+    /// nothing in the first engine is rotatable, so it is not consumed.
+    pub fn gesture_input(&mut self, cx: &mut Cx<'_>, input: &GestureInput) {
+        if input.kind != GestureKind::Pinch {
+            return;
+        }
+        self.position = Some(input.position);
+        self.last_position = self.position;
+        let hit = hit_at(cx.pipeline, input.position);
+        cx.modality(Modality::Pointer);
+        cx.begin(TaskKind::Input { activation: false });
+        if input.phase == GesturePhase::Begin {
+            let target = hit.and_then(|h| cx.tree().chain(h).find(|&t| cx.tree().active(t)));
+            let tree = cx.tree();
+            self.pinch.begin(target, &tree);
+        }
+        let scale = f64::from(input.scale);
+        let mut prevented = false;
+        if let Some(target) = self.pinch.target().filter(|&t| cx.tree().active(t)) {
+            let phase = match input.phase {
+                GesturePhase::Begin => "start",
+                GesturePhase::Change => "change",
+                GesturePhase::End => "end",
+            };
+            let event = Event::new("interaction.gesture.pinch").with("phase", sym(phase));
+            let payload =
+                Payload::default().call("position", point_call(input.position)).field("scale", number(scale));
+            prevented = cx.dispatch(target, &event, &payload).prevented;
+        }
+        let outcome = {
+            let tree = cx.tree();
+            self.pinch.pinch(input.phase, scale, input.position, &tree, prevented)
+        };
+        if let PinchOutcome::Zoom { scroller, zoom, offset } = outcome {
+            self.scroll_to(cx, scroller, offset, Some(zoom), false);
         }
         self.update_hover(cx, hit);
         self.drain(cx);
@@ -1311,6 +1359,7 @@ impl InputState {
         self.bar_drag = None;
         self.keys.window_blur();
         self.wheel.end();
+        self.pinch.end();
         self.space_armed = None;
         self.update_capture(cx, self.hit);
         self.drain(cx);

@@ -307,14 +307,7 @@ impl<I: Copy + PartialEq> WheelRouter<I> {
                 let page = Point { x: scroller.viewport.width, y: scroller.viewport.height };
                 let delta = wheel_delta_px(input, scroll_line, page);
                 let factor = exp2(-delta.y / WHEEL_ZOOM_DIVISOR);
-                let p = if scroller.zoom_origin_center {
-                    Point { x: scroller.viewport.width / 2.0, y: scroller.viewport.height / 2.0 }
-                } else {
-                    Point {
-                        x: f64::from(input.position.x) - scroller.viewport.x,
-                        y: f64::from(input.position.y) - scroller.viewport.y,
-                    }
-                };
+                let p = zoom_origin(&scroller, input.position);
                 let (zoom, offset) = scroller.zoom_about(scroller.effective_zoom() * factor, p);
                 WheelOutcome::Zoom { scroller: id, zoom, offset }
             }
@@ -328,22 +321,121 @@ fn shifted(input: &WheelInput, delta: Point) -> Point {
 }
 
 fn select<T: ScrollTree>(input: &WheelInput, raw: Point, hit: Option<T::Id>, tree: &T) -> Latch<T::Id> {
-    let zoom = input.modifiers.ctrl || input.modifiers.cmd;
+    if input.modifiers.ctrl || input.modifiers.cmd {
+        return zoom_target(hit, tree).map_or(Latch::Nothing, Latch::Zoom);
+    }
     let direction = shifted(input, raw);
     let mut at = hit;
     while let Some(id) = at {
-        if let Some(scroller) = tree.scroller(id) {
-            if zoom {
-                if scroller.zoomable() && !scroller.zoom_one_way {
-                    return Latch::Zoom(id);
-                }
-            } else if scroller.can_move(direction) || !scroller.chain {
-                return Latch::Scroll(id);
-            }
+        if let Some(scroller) = tree.scroller(id)
+            && (scroller.can_move(direction) || !scroller.chain)
+        {
+            return Latch::Scroll(id);
         }
         at = tree.parent(id);
     }
     Latch::Nothing
+}
+
+/// The innermost ancestor-or-self of `hit` whose zoom the user may change
+/// (C15): pinch and ctrl or cmd with the wheel zoom it.
+fn zoom_target<T: ScrollTree>(hit: Option<T::Id>, tree: &T) -> Option<T::Id> {
+    let mut at = hit;
+    while let Some(id) = at {
+        if tree.scroller(id).is_some_and(|s| s.zoomable() && !s.zoom_one_way) {
+            return Some(id);
+        }
+        at = tree.parent(id);
+    }
+    None
+}
+
+/// The viewport point a gesture zoom keeps fixed (S6): the pointer or pinch
+/// centre, or the viewport's centre with `scroll.zoom.origin: center`.
+fn zoom_origin(scroller: &Scroller, position: desen_frame::Point) -> Point {
+    if scroller.zoom_origin_center {
+        Point { x: scroller.viewport.width / 2.0, y: scroller.viewport.height / 2.0 }
+    } else {
+        Point {
+            x: f64::from(position.x) - scroller.viewport.x,
+            y: f64::from(position.y) - scroller.viewport.y,
+        }
+    }
+}
+
+/// The built-in effect of one pinch input.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum PinchOutcome<I> {
+    /// Set the scroller's zoom and offset.
+    Zoom { scroller: I, zoom: f64, offset: Point },
+    /// No built-in work: no pinch began, nothing under it zooms, or the
+    /// input was prevented.
+    Nothing,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct PinchLatch<I> {
+    /// The thing the pinch's events go to (06 §5.10 item 2).
+    target: Option<I>,
+    /// The scroller it zooms and that scroller's zoom at the begin.
+    scroller: Option<(I, f64)>,
+}
+
+/// A trackpad pinch (06 §5.10 item 2, C15, S6). Its begin latches the
+/// thing under its centre as the events' target and that thing's innermost
+/// zoomable ancestor-or-self; `scale` accumulates since the begin, where it
+/// is 1, so every input zooms to the begin's zoom times `scale`. The end
+/// releases the latch.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct PinchRouter<I> {
+    latch: Option<PinchLatch<I>>,
+}
+
+impl<I: Copy + PartialEq> PinchRouter<I> {
+    pub fn new() -> Self {
+        PinchRouter { latch: None }
+    }
+
+    /// A pinch begins at `target`, the thing under its centre.
+    pub fn begin<T: ScrollTree<Id = I>>(&mut self, target: Option<I>, tree: &T) {
+        let scroller =
+            zoom_target(target, tree).and_then(|id| tree.scroller(id).map(|s| (id, s.effective_zoom())));
+        self.latch = Some(PinchLatch { target, scroller });
+    }
+
+    /// The running pinch's target.
+    pub fn target(&self) -> Option<I> {
+        self.latch.and_then(|latch| latch.target)
+    }
+
+    /// Ends the running pinch: the window lost system focus.
+    pub fn end(&mut self) {
+        self.latch = None;
+    }
+
+    /// Runs the zoom built-in for one input of the running pinch after its
+    /// dispatch; `prevented` whether a handler ran `prevent`. An `end`
+    /// input releases the latch.
+    pub fn pinch<T: ScrollTree<Id = I>>(
+        &mut self,
+        phase: GesturePhase,
+        scale: f64,
+        position: desen_frame::Point,
+        tree: &T,
+        prevented: bool,
+    ) -> PinchOutcome<I> {
+        let Some(latch) = self.latch else { return PinchOutcome::Nothing };
+        if phase == GesturePhase::End {
+            self.latch = None;
+        }
+        if prevented || !(scale.is_finite() && scale > 0.0) {
+            return PinchOutcome::Nothing;
+        }
+        let Some((id, start)) = latch.scroller else { return PinchOutcome::Nothing };
+        let Some(scroller) = tree.scroller(id) else { return PinchOutcome::Nothing };
+        let (zoom, offset) = scroller.zoom_about(start * scale, zoom_origin(&scroller, position));
+        PinchOutcome::Zoom { scroller: id, zoom, offset }
+    }
 }
 
 /// A scroll key of S9.
@@ -923,6 +1015,93 @@ mod tests {
         let plain = Tree { scrollers: vec![Some(vertical(1000.0, 200.0))] };
         let mut router = WheelRouter::new();
         assert_eq!(router.wheel(&input, 0.0, Some(0), &plain, None, false), WheelOutcome::Nothing);
+    }
+
+    /// A 200 × 200 canvas at (100, 50) zoomable 0.25..8, scrolled to
+    /// (100, 100), as scroller 0 of a tree whose thing 2 is inside it.
+    fn canvas_tree() -> Tree {
+        let mut canvas = vertical(1000.0, 200.0);
+        canvas.axis = ScrollAxis::Both;
+        canvas.content = p(1000.0, 1000.0);
+        canvas.viewport = Rect::new(100.0, 50.0, 200.0, 200.0);
+        canvas.zoom_min = 0.25;
+        canvas.zoom_max = 8.0;
+        canvas.offset = p(100.0, 100.0);
+        Tree { scrollers: vec![Some(canvas), None, None] }
+    }
+
+    fn at(x: f32, y: f32) -> desen_frame::Point {
+        desen_frame::Point { x, y }
+    }
+
+    #[test]
+    fn a_pinch_zooms_from_its_start_about_its_centre() {
+        let tree = canvas_tree();
+        let mut router = PinchRouter::new();
+        router.begin(Some(2), &tree);
+        assert_eq!(router.target(), Some(2));
+        let centre = at(150.0, 100.0);
+        // The begin (scale 1) keeps the zoom; the world point under the
+        // centre (150, 150) stays put at every scale.
+        let out = router.pinch(GesturePhase::Begin, 1.0, centre, &tree, false);
+        assert_eq!(out, PinchOutcome::Zoom { scroller: 0, zoom: 1.0, offset: p(100.0, 100.0) });
+        let out = router.pinch(GesturePhase::Change, 2.0, centre, &tree, false);
+        assert_eq!(out, PinchOutcome::Zoom { scroller: 0, zoom: 2.0, offset: p(125.0, 125.0) });
+        // `scale` is since the begin, not since the last input: the tree
+        // still reports zoom 1, and 4 is 4 × the start.
+        let out = router.pinch(GesturePhase::Change, 4.0, centre, &tree, false);
+        assert_eq!(out, PinchOutcome::Zoom { scroller: 0, zoom: 4.0, offset: p(137.5, 137.5) });
+        let out = router.pinch(GesturePhase::Change, 100.0, centre, &tree, false);
+        assert!(matches!(out, PinchOutcome::Zoom { zoom: 8.0, .. }), "clamped to max: {out:?}");
+        let out = router.pinch(GesturePhase::End, 0.5, centre, &tree, false);
+        assert!(matches!(out, PinchOutcome::Zoom { zoom: 0.5, .. }), "the end applies its scale: {out:?}");
+        assert_eq!(router.target(), None, "and releases the latch");
+        assert_eq!(router.pinch(GesturePhase::Change, 2.0, centre, &tree, false), PinchOutcome::Nothing);
+    }
+
+    #[test]
+    fn a_pinch_needs_a_begin_a_zoomable_scroller_and_no_prevent() {
+        let tree = canvas_tree();
+        let mut router = PinchRouter::new();
+        let centre = at(150.0, 100.0);
+        assert_eq!(router.pinch(GesturePhase::Change, 2.0, centre, &tree, false), PinchOutcome::Nothing);
+        router.begin(Some(2), &tree);
+        assert_eq!(router.pinch(GesturePhase::Change, 2.0, centre, &tree, true), PinchOutcome::Nothing);
+        assert_eq!(router.pinch(GesturePhase::Change, 0.0, centre, &tree, false), PinchOutcome::Nothing);
+        assert_eq!(router.pinch(GesturePhase::Change, f64::NAN, centre, &tree, false), PinchOutcome::Nothing);
+        // A prevented input leaves the latch: the next one zooms.
+        assert!(matches!(
+            router.pinch(GesturePhase::Change, 2.0, centre, &tree, false),
+            PinchOutcome::Zoom { scroller: 0, .. }
+        ));
+        router.end();
+        assert_eq!(router.target(), None);
+        // A scroller whose zoom range is empty, or whose zoom follows a
+        // one-way expression, is not a pinch target; the target stays.
+        let mut plain = canvas_tree();
+        plain.scrollers[0] = Some(vertical(1000.0, 200.0));
+        router.begin(Some(2), &plain);
+        assert_eq!(router.target(), Some(2));
+        assert_eq!(router.pinch(GesturePhase::Change, 2.0, centre, &plain, false), PinchOutcome::Nothing);
+        let mut one_way = canvas_tree();
+        if let Some(s) = one_way.scrollers[0].as_mut() {
+            s.zoom_one_way = true;
+        }
+        router.begin(Some(2), &one_way);
+        assert_eq!(router.pinch(GesturePhase::Change, 2.0, centre, &one_way, false), PinchOutcome::Nothing);
+    }
+
+    #[test]
+    fn a_pinch_with_a_centre_origin_zooms_about_the_viewport_centre() {
+        let mut tree = canvas_tree();
+        if let Some(s) = tree.scrollers[0].as_mut() {
+            s.zoom_origin_center = true;
+        }
+        let mut router = PinchRouter::new();
+        router.begin(Some(2), &tree);
+        let out = router.pinch(GesturePhase::Change, 2.0, at(110.0, 60.0), &tree, false);
+        // The viewport centre (100, 100) shows world (200, 200) before and after.
+        assert_eq!(out, PinchOutcome::Zoom { scroller: 0, zoom: 2.0, offset: p(150.0, 150.0) });
     }
 
     #[test]
