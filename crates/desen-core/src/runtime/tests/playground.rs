@@ -208,6 +208,22 @@ fn a_property_row_commit_writes_the_document_and_persists_it() {
     again.find(&format!("{ROOT}/stage/workspace/board/.child[\"{id}\"]"));
 }
 
+/// docs/mvp.md, "Yaşam kuralı": a newborn left selected when the app closed
+/// is cleaned up at the next launch, and the cleaned document is stored.
+#[test]
+fn a_relaunch_cleans_up_an_empty_newborn() {
+    let mut h = launch();
+    let id = add_thing(&mut h, 340.0, 50.0);
+    let snapshot = h.rt.storage_snapshot();
+    let mut again = relaunch(snapshot);
+    let pages = document_pages(&mut again);
+    assert_eq!(pages.len(), 1);
+    assert_eq!(field(&pages[0], "children"), Value::list(Vec::new()));
+    assert!(again.rt.find(&format!("{ROOT}/stage/workspace/board/.child[\"{id}\"]")).is_none());
+    assert_eq!(again.launched.effects.len(), 1, "the launch task stores the cleaned document");
+    assert!(again.diagnostics().is_empty());
+}
+
 /// docs/mvp.md, "Engine önkoşulları": the rows of the properties panel
 /// remount on every selection change. `cargo test --release -- --ignored`
 /// prints the cost.

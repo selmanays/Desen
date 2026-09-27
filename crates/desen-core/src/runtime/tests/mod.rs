@@ -21,6 +21,8 @@ pub(crate) struct Harness {
     pub rt: Runtime,
     pub host: Box<dyn Host>,
     pub time: f64,
+    /// What the launch task produced.
+    pub launched: TaskResult,
 }
 
 impl Harness {
@@ -33,8 +35,8 @@ impl Harness {
         let mut host: Box<dyn Host> = Box::new(NoHost);
         let mut options = LaunchOptions::headless(7, 1_000.0);
         options.storage = storage;
-        rt.launch(&mut *host, options);
-        Harness { rt, host, time: 1_000.0 }
+        let launched = rt.launch(&mut *host, options);
+        Harness { rt, host, time: 1_000.0, launched }
     }
 
     pub fn find(&self, identity: &str) -> ThingRef {

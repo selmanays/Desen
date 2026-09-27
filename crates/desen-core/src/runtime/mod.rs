@@ -439,8 +439,9 @@ impl Runtime {
         }
     }
 
-    /// The value of a declaration (`$name`) of a thing: its own layer's,
-    /// then its template layer's.
+    /// The value `$name` has as seen from a thing's own lines (its aliases and
+    /// declarations, then its lexical ancestors', 05 §6.1), else from its
+    /// template layer.
     pub fn state(&mut self, host: &mut dyn Host, thing: ThingRef, name: &str) -> Option<Value> {
         let mut cx = Self::cx(&mut self.w, host);
         for layer in [LayerKind::Own, LayerKind::Template] {
