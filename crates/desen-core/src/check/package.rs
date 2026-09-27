@@ -468,12 +468,37 @@ impl<'a> Checker<'a> {
         self.roles(site, info, kind, is_root);
         self.arguments(site, info);
         let mut events: Vec<(String, Vec<Value>, &Member)> = Vec::new();
+        // Leaves set by the lines, with the line's coverage (schema/00 §7.4).
+        let mut covered: Vec<(&'static str, usize, &str)> = Vec::new();
         for (key, member) in &thing.properties {
             self.identity = Some(member_identity(&info.identity, key));
             self.line = self.text.find(crate::syntax::SpanKind::Key, member);
-            if let Some(super::keys::KeyForm::Event { entry, args }) = self.property(key, member, Some(site))
-            {
-                events.push((entry.path.to_string(), filled(entry, &args), member));
+            match self.property(key, member, Some(site)) {
+                Some(super::keys::KeyForm::Event { entry, args }) => {
+                    events.push((entry.path.to_string(), filled(entry, &args), member));
+                }
+                Some(super::keys::KeyForm::Plain(entry)) => {
+                    let leaves: Vec<&'static str> = match entry.class {
+                        crate::schema::Class::Leaf | crate::schema::Class::ModeGroup => vec![entry.path],
+                        crate::schema::Class::Group | crate::schema::Class::Alias => entry.covers.to_vec(),
+                        _ => Vec::new(),
+                    };
+                    let coverage = leaves.len();
+                    for leaf in leaves {
+                        if let Some((_, _, other)) =
+                            covered.iter().find(|(l, c, _)| *l == leaf && *c == coverage)
+                        {
+                            self.report(
+                                "D2103",
+                                format!("`{key}` and `{other}` both set `{leaf}` with the same coverage."),
+                                At::Key(member),
+                            );
+                            break;
+                        }
+                        covered.push((leaf, coverage, key));
+                    }
+                }
+                _ => {}
             }
         }
         // D3707: two keys of one layer that select the same event.

@@ -157,6 +157,8 @@ fn line_values() {
         "D2103",
         "  structure.spread: { appearance.border.radius.top: 1, appearance.border.radius.start: 2 }\n",
     );
+    expect_home("D2103", "  appearance.border.radius.top: 1\n  appearance.border.radius.start: 2\n");
+    clean_home("  layout.distribution.padding: 8\n  layout.distribution.padding.top: 4\n");
     expect_home("D2108", "  existence.opacity: 2\n");
     expect_home("D2108", "  layout.distribution.padding: 50%\n");
     expect_home("D2108", "  content.vector.path: \"L 0 0\"\n");
