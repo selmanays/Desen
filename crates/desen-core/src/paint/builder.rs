@@ -379,7 +379,7 @@ impl Walk<'_> {
         let effect = needs_own_layer(node);
         if effect {
             let ids = self.layer_ids(node.key, LayerSlot::Effect);
-            let transform = node.transform.filter(|m| *m != IDENTITY);
+            let transform = node.transform.filter(|m| has_transform(m, node.transform_in_motion));
             let matrix = match &transform {
                 Some(m) => multiply(&translation(origin), m),
                 None => IDENTITY,
@@ -914,7 +914,13 @@ fn needs_own_layer(node: &NodeData) -> bool {
         || node.backdrop.is_some()
         || node.blend != frame::Blend::Normal
         || !node.filters.is_empty()
-        || node.transform.is_some_and(|m| m != IDENTITY)
+        || node.transform.is_some_and(|m| has_transform(&m, node.transform_in_motion))
+}
+
+/// A transform in motion keeps its layer even while it passes through the
+/// identity, so the layer does not come and go during the animation.
+fn has_transform(m: &Matrix, in_motion: bool) -> bool {
+    *m != IDENTITY || in_motion
 }
 
 fn outer_shadow_reach(rect: Rect64, s: &Shadow) -> Aabb {

@@ -675,3 +675,201 @@ fn damage_behind_a_backdrop_reaches_it() {
     damage.sort_by(|a, b| a.x.total_cmp(&b.x));
     assert_eq!(damage, vec![frect(30.0, 45.0, 5.0, 5.0), frect(40.0, 40.0, 20.0, 20.0)]);
 }
+
+#[test]
+fn a_gradient_takes_the_inset_shadows_and_the_border() {
+    let shadows = [
+        Shadow { x: 0.0, y: 1.0, blur: 2.0, spread: 0.0, color: RED, inset: false },
+        Shadow { x: 0.0, y: 0.0, blur: 0.0, spread: 1.0, color: BLUE, inset: true },
+    ];
+    let gradient = Gradient {
+        kind: GradientKind::Linear { from: Point64::new(0.0, 0.0), to: Point64::new(0.0, 10.0) },
+        stops: vec![GradientStop { at: 0.0, color: RED }, GradientStop { at: 1.0, color: BLUE }],
+    };
+    let mut tree = PaintTree::new();
+    tree.push(
+        None,
+        Node {
+            shadows: &shadows,
+            fill_gradient: Some(gradient),
+            border: Some(border(1.0, BorderPlacement::Inside)),
+            ..filled(1, r(20.0, 30.0, 10.0, 10.0), GREEN)
+        },
+    )
+    .unwrap();
+    let frame = build(&mut FrameBuilder::new(), &tree, window(100, 100, 1.0)).unwrap();
+    assert_eq!(kinds(&frame.root), ["rect", "rect"]);
+    let (color, gradient) = (rect_part(&frame.root.parts[0]), rect_part(&frame.root.parts[1]));
+    assert_eq!(color.shadows.iter().map(|s| s.inset).collect::<Vec<_>>(), [false]);
+    assert_eq!(color.borders, desen_frame::Borders::none());
+    assert_eq!(gradient.shadows.iter().map(|s| s.inset).collect::<Vec<_>>(), [true]);
+    assert_eq!(gradient.borders.top.width, 1.0);
+    let Some(desen_frame::Paint::Gradient(g)) = &gradient.fill else { panic!() };
+    // Gradient geometry moves from node-local px into the layer.
+    let desen_frame::GradientKind::Linear { from, to } = g.kind else { panic!() };
+    assert_eq!((from, to), (Point { x: 20.0, y: 30.0 }, Point { x: 20.0, y: 40.0 }));
+}
+
+#[test]
+fn decorations_move_with_their_snapped_baseline_and_strokes_ride_on_text() {
+    let glyphs = [Glyph { face: 0, glyph: 1, x: 0.0, dy: 0.0 }];
+    let decorations = [Decoration { x: 0.0, width: 10.0, offset: 1.5, thickness: 1.0, color: RED }];
+    let runs = [TextRun {
+        size: 10.0,
+        baseline: 10.4,
+        paint: Paint::Solid(RED),
+        stroke: Some(TextStroke { paint: Paint::Solid(BLUE), width: 0.5 }),
+        glyphs: &glyphs,
+        decorations: &decorations,
+    }];
+    let mut tree = PaintTree::new();
+    tree.push(
+        None,
+        Node { text: Some(Text { runs: &runs, ..Text::default() }), ..Node::new(1, r(0.0, 0.0, 50.0, 20.0)) },
+    )
+    .unwrap();
+    let frame = build(&mut FrameBuilder::new(), &tree, window(100, 100, 1.0)).unwrap();
+    let PartKind::Text(run) = &frame.root.parts[0].kind else { panic!() };
+    assert_eq!(run.glyphs[0].y, 10.0);
+    assert_eq!(
+        run.stroke,
+        Some(desen_frame::TextStroke { paint: desen_frame::Paint::Solid(BLUE), width: 0.5 })
+    );
+    let PartKind::Path(line) = &frame.root.parts[1].kind else { panic!() };
+    assert_eq!(line.commands[0], Command::Move(Point { x: 0.0, y: 11.5 }));
+}
+
+#[test]
+fn a_transform_in_motion_keeps_its_layer_at_the_identity() {
+    let mut tree = PaintTree::new();
+    tree.push(
+        None,
+        Node {
+            transform: Some(IDENTITY),
+            transform_in_motion: true,
+            ..filled(1, r(0.3, 0.0, 5.0, 5.0), RED)
+        },
+    )
+    .unwrap();
+    let frame = build(&mut FrameBuilder::new(), &tree, window(20, 20, 1.0)).unwrap();
+    let layer = layer_part(&frame.root.parts[0]);
+    assert_eq!(layer.transform, [1.0, 0.0, 0.3, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]);
+    assert_eq!(rect_part(&layer.parts[0]).bounds, frect(0.0, 0.0, 5.0, 5.0));
+}
+
+/// SplitMix64, for reproducible random trees.
+struct Random(u64);
+
+impl Random {
+    fn next(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^ (z >> 31)
+    }
+
+    fn below(&mut self, n: u64) -> u64 {
+        self.next() % n
+    }
+
+    fn number(&mut self) -> f64 {
+        match self.below(12) {
+            0 => f64::NAN,
+            1 => f64::INFINITY,
+            2 => -1e30,
+            3 => -3.5,
+            _ => (self.below(20_000) as f64 - 5_000.0) / 37.0,
+        }
+    }
+}
+
+fn random_tree(random: &mut Random, tree: &mut PaintTree) {
+    tree.clear();
+    let shadows = [Shadow { x: 1.0, y: 2.0, blur: 3.0, spread: -1.0, color: RED, inset: false }];
+    let glyphs = [Glyph { face: 0, glyph: 1, x: 0.0, dy: 0.0 }, Glyph { face: 1, glyph: 2, x: 5.0, dy: 1.0 }];
+    let runs = [TextRun {
+        size: 12.0,
+        baseline: 9.0,
+        paint: Paint::Solid(RED),
+        stroke: None,
+        glyphs: &glyphs,
+        decorations: &[],
+    }];
+    let mut ids: Vec<NodeId> = Vec::new();
+    for key in 0..40 {
+        let parent = if ids.is_empty() || random.below(5) == 0 {
+            None
+        } else {
+            Some(ids[random.below(ids.len() as u64) as usize])
+        };
+        let mut node = filled(
+            key % 37,
+            r(random.number(), random.number(), random.number(), random.number()),
+            Rgba8::new(key as u8, 0, 0, 255),
+        );
+        node.unscrolled = random.below(3) == 0;
+        node.clipping = random.below(4) == 0;
+        node.radii = [random.number(); 4];
+        node.opacity = if random.below(4) == 0 { random.number() } else { 1.0 };
+        if random.below(4) == 0 {
+            node.shadows = &shadows;
+        }
+        if random.below(4) == 0 {
+            node.border = Some(border(random.number(), BorderPlacement::Center));
+        }
+        if random.below(5) == 0 {
+            let s = random.number();
+            node.transform = Some([s, 0.0, random.number(), random.number(), s, 0.0, 0.0, 0.0, 1.0]);
+        }
+        if random.below(5) == 0 {
+            node.scroll = Some(Scroll {
+                offset: Point64::new(random.number(), random.number()),
+                zoom: random.number(),
+            });
+            node.scrollbars = Some(Scrollbars {
+                vertical: Some(ScrollbarAxis {
+                    content: random.number(),
+                    visible: random.number(),
+                    offset: random.number(),
+                    opacity: random.number(),
+                }),
+                horizontal: None,
+                thickness: random.number(),
+                color: RED,
+                vertical_on_left: random.below(2) == 0,
+            });
+        }
+        if random.below(4) == 0 {
+            node.text = Some(Text { runs: &runs, clip: Some(r(0.0, 0.0, 5.0, 5.0)), ..Text::default() });
+        }
+        ids.push(tree.push(parent, node).unwrap());
+    }
+}
+
+#[test]
+fn random_trees_never_panic_and_repeat_to_no_frame() {
+    let mut random = Random(7);
+    let mut tree = PaintTree::new();
+    let mut builder = FrameBuilder::new();
+    let mut twin = FrameBuilder::new();
+    for round in 0..50 {
+        random_tree(&mut random, &mut tree);
+        let density = [1.0, 2.0, 1.5, f64::NAN][round % 4];
+        let frame = build(&mut builder, &tree, window(640, 480, density));
+        // The same inputs give bit-identical frames on another instance.
+        assert_eq!(frame, build(&mut twin, &tree, window(640, 480, density)));
+        assert!(build(&mut builder, &tree, window(640, 480, density)).is_none());
+        assert!(build(&mut twin, &tree, window(640, 480, density)).is_none());
+        if let Some(frame) = frame {
+            for rect in &frame.damage {
+                assert!(
+                    rect.x >= 0.0
+                        && rect.y >= 0.0
+                        && rect.x + rect.width <= 640.0
+                        && rect.y + rect.height <= 480.0
+                );
+            }
+        }
+    }
+}
