@@ -713,6 +713,7 @@ impl<'a> EntryCheck<'a> {
         let (method, url) = self.url();
         let placements = method.and_then(|m| self.placements(m, url.as_deref()));
         self.body(method, placements.as_deref());
+        self.handshake(placements.as_deref());
         let result = self.result();
         self.stream(method);
         self.page();
@@ -967,6 +968,16 @@ impl<'a> EntryCheck<'a> {
         }
         if placements.is_some_and(|p| p.contains(&Placement::Root)) {
             self.report("D4508", "A `multipart` body has no `root` parameter.".to_string(), span);
+        }
+    }
+
+    /// D4505: a WebSocket handshake carries no custom header (04 §12.3
+    /// item 3).
+    fn handshake(&mut self, placements: Option<&[Placement]>) {
+        let websocket = self.get("stream").and_then(JsonNode::as_str) == Some("websocket");
+        if websocket && placements.is_some_and(|p| p.iter().any(|p| matches!(p, Placement::Header(_)))) {
+            let span = self.get("params").map_or(self.entry.name_span, |p| p.span);
+            self.report("D4505", "A `websocket` handshake carries no `header:` parameter.".to_string(), span);
         }
     }
 

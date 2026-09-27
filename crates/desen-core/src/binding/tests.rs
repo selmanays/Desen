@@ -245,6 +245,19 @@ fn a_broken_slot_is_reported_once() {
     );
 }
 
+/// A WebSocket handshake carries no custom header (04 §12.3 item 3).
+#[test]
+fn a_websocket_handshake_has_no_headers() {
+    let from = "\"post\": \"/threads/{threadId}/summary\", \"stream\": \"sse\"";
+    let to =
+        "\"get\": \"/summary\", \"stream\": \"websocket\", \"params\": { \"threadId\": \"header:X-Thread\" }";
+    let diagnostics = deploy_check(MAIL_BINDINGS.replacen(from, to, 1).as_bytes(), &mail());
+    let found: Vec<(&str, &str)> = diagnostics.iter().map(|d| (d.code, d.message.as_str())).collect();
+    assert_eq!(found, [("D4505", "A `websocket` handshake carries no `header:` parameter.")]);
+    let query = to.replace("header:X-Thread", "query");
+    assert!(deploy_check(MAIL_BINDINGS.replacen(from, &query, 1).as_bytes(), &mail()).is_empty());
+}
+
 /// 04 §13 item 4: unused entries and names outside the contract are not
 /// checked, but the file's format is.
 #[test]
