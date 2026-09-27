@@ -91,11 +91,13 @@ pub struct MouseFields {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct PointerTracker {
     held: Vec<PointerButton>,
+    /// Where the last mouse event was.
+    last: Point,
 }
 
 impl PointerTracker {
     pub fn new() -> Self {
-        PointerTracker { held: Vec::new() }
+        PointerTracker { held: Vec::new(), last: Point { x: 0.0, y: 0.0 } }
     }
 
     /// The buttons held, in press order.
@@ -115,6 +117,7 @@ impl PointerTracker {
             pressure: e.pressure,
             modifiers: modifiers(e.modifier_flags),
         };
+        self.last = e.position;
         match e.kind {
             MouseKind::Down => {
                 let Some(b) = button(e.button).filter(|b| !self.held.contains(b)) else { return Vec::new() };
@@ -140,8 +143,9 @@ impl PointerTracker {
         }
     }
 
-    /// The window stopped being key: a held press is cancelled.
-    pub fn resign_key(&mut self, position: Point) -> Option<PointerInput> {
+    /// The window stopped being key: a held press is cancelled where the
+    /// pointer was last seen.
+    pub fn resign_key(&mut self) -> Option<PointerInput> {
         if self.held.is_empty() {
             return None;
         }
@@ -152,7 +156,7 @@ impl PointerTracker {
             pointer_type: PointerType::Mouse,
             button: None,
             buttons: Vec::new(),
-            position,
+            position: self.last,
             pressure: 0.0,
             modifiers: Modifiers::default(),
         })
@@ -360,11 +364,12 @@ mod tests {
     #[test]
     fn losing_key_status_cancels_held_buttons() {
         let mut t = PointerTracker::new();
-        assert_eq!(t.resign_key(AT), None);
+        assert_eq!(t.resign_key(), None);
         t.mouse(&mouse(Down, 0, true));
         t.mouse(&mouse(Down, 1, true));
-        let cancel = t.resign_key(AT).unwrap();
+        let cancel = t.resign_key().unwrap();
         assert_eq!((cancel.kind, cancel.button, cancel.buttons.clone()), (P::Cancel, None, vec![]));
+        assert_eq!(cancel.position, AT, "where the pointer was last seen");
         assert!(t.held().is_empty());
         assert!(t.mouse(&mouse(Up, 0, true)).is_empty(), "its release has no press any more");
     }

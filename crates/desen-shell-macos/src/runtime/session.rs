@@ -98,6 +98,11 @@ impl Session {
         self.sent.as_ref()
     }
 
+    /// The platform's latest readings; a change starts from them.
+    pub fn readings(&self) -> Option<&Readings> {
+        self.readings.as_ref()
+    }
+
     /// Takes the platform's readings. Before launch they are what `launch`
     /// will send; after it, the fields that changed go to the core as an
     /// `environment` message (09 §4.5 item 1).
@@ -196,6 +201,10 @@ impl Session {
     /// Whether vsyncs arrive: false while the window cannot show frames.
     pub fn set_vsync_available(&mut self, available: bool) {
         self.planner.set_vsync_available(available);
+    }
+
+    pub fn vsync_available(&self) -> bool {
+        self.planner.vsync_available()
     }
 
     /// The last frame: premultiplied RGBA8, `frame_size()` large.

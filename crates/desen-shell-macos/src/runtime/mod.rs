@@ -19,13 +19,32 @@ pub mod ticks;
 
 use std::fmt;
 
-/// Something the shell could not do. The app carries on; the platform
-/// reports it on stderr.
+use desen_frame::RuntimeDiagnostic;
+
+/// Something the shell could not do. The app carries on; [`report`] tells.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Problem(pub String);
 
 impl fmt::Display for Problem {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.0)
+    }
+}
+
+/// The shell's one way to tell the developer: a line on stderr. Load
+/// failures, shell problems and the core's runtime diagnostics all come
+/// through here.
+#[allow(clippy::print_stderr)]
+pub fn report(line: &str) {
+    eprintln!("desen-shell-macos: {line}");
+}
+
+/// Reports a tick's runtime diagnostics (10 §5).
+pub fn report_diagnostics(diagnostics: &[RuntimeDiagnostic]) {
+    for d in diagnostics {
+        match &d.subject {
+            Some(subject) => report(&format!("{} {:?}: {} [{subject}]", d.code, d.severity, d.message)),
+            None => report(&format!("{} {:?}: {}", d.code, d.severity, d.message)),
+        }
     }
 }

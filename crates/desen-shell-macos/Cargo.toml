@@ -15,5 +15,10 @@ desen-shell.workspace = true
 # Only for the pixel test: the macOS path must show what the web shell shows.
 desen-shell-web.workspace = true
 
+# AppKit needs the process's main thread: these tests bring their own main.
+[[test]]
+name = "appkit"
+harness = false
+
 [lints]
 workspace = true

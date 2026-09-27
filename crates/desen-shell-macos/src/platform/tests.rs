@@ -178,3 +178,21 @@ fn pools_nest() {
     });
     assert_eq!(outer, 0);
 }
+
+#[test]
+fn view_methods_match_appkit() {
+    let (cls, offset) = super::view::view_class().unwrap();
+    assert!(offset > 0);
+    assert!(cls.conforms_to(c"NSWindowDelegate"));
+    let nsview = ClassRef::get(c"NSView").unwrap();
+    let mut own = Vec::new();
+    for m in super::view::methods() {
+        let inherited = inherited_method_types(nsview, m.sel);
+        let delegate = protocol_method_types(c"NSWindowDelegate", m.sel, false);
+        match inherited.or(delegate) {
+            Some(expected) => assert_eq!(m.types, strip_offsets(&expected), "{:?}", m.sel),
+            None => own.push(m.sel.to_str().unwrap()),
+        }
+    }
+    assert_eq!(own, ["desenFrame:", "desenTimer:"], "every other method is AppKit's");
+}
