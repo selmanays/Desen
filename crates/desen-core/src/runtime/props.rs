@@ -452,7 +452,19 @@ fn compute_effective(cx: &mut Cx<'_>, g: &mut G, thing: ThingRef, leaf: &'static
         }
     };
     Ok(match leaf {
-        "existence.visible" | "existence.enabled" | "manipulation.editable" => {
+        "existence.visible" => {
+            // An assigned visibility override replaces the effective value
+            // (06 §2.5, `show` and `hide`).
+            let cell = visibility_cell(cx, g, thing).ok_or_else(missing)?;
+            match cx.read(g, cell)? {
+                Value::Boolean(b) => Value::Boolean(b),
+                _ => {
+                    let up = inherited(cx, g)?.is_none_or(|v| truthy(&v));
+                    Value::Boolean(truthy(&own) && up)
+                }
+            }
+        }
+        "existence.enabled" | "manipulation.editable" => {
             let up = inherited(cx, g)?.is_none_or(|v| truthy(&v));
             Value::Boolean(truthy(&own) && up)
         }
@@ -707,6 +719,17 @@ pub(crate) fn readout_cell(
         .map_or(Value::None, |e| crate::syntax::parse_expr(e.default).unwrap_or(Value::None));
     let id = g.cell(default);
     cx.w.thing_mut(thing)?.readouts.insert(path, id);
+    Some(id)
+}
+
+/// A thing's visibility override cell (06 §2.5): `none` until `show` or
+/// `hide` assigns it; every mount starts unassigned.
+pub(crate) fn visibility_cell(cx: &mut Cx<'_>, g: &mut G, thing: ThingRef) -> Option<NodeId> {
+    if let Some(id) = cx.w.thing(thing)?.visibility {
+        return Some(id);
+    }
+    let id = g.cell(Value::None);
+    cx.w.thing_mut(thing)?.visibility = Some(id);
     Some(id)
 }
 

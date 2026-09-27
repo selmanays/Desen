@@ -79,6 +79,8 @@ pub(crate) struct ThingRec {
     pub readouts: BTreeMap<&'static str, NodeId>,
     /// Engine-held values of uncontrolled bind leaves (schema/00 §9.2).
     pub binds: BTreeMap<&'static str, NodeId>,
+    /// The visibility override cell of `show` and `hide` (06 §2.5).
+    pub visibility: Option<NodeId>,
     pub watchers: Vec<WatcherId>,
     pub mount_seq: u64,
     pub identity: Rc<str>,

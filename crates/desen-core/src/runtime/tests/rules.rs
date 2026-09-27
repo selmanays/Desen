@@ -368,6 +368,28 @@ fn environment_tasks_update_environment_readouts() {
 }
 
 #[test]
+fn show_and_hide_override_visibility_until_remount() {
+    let package = package(
+        "s",
+        &[(
+            "screens/s.dsn",
+            "thing s\n  interaction.pointer.click: hide @panel\n  interaction.pointer.double-click: show @panel\n  \
+             interaction.pointer.context: hide @live\n  state.local: { $on = true }\n\n  thing panel\n    \
+             existence.visible: true\n\n    thing inside\n\n  thing live\n    existence.visible: $on\n",
+        )],
+    );
+    let mut h = Harness::launch(&package);
+    let s = h.find("screens/s.dsn#s");
+    let inside = h.find("screens/s.dsn#s/panel/inside");
+    h.click(s);
+    assert_eq!(h.rt.effective(&mut *h.host, inside, "existence.visible"), Value::Boolean(false));
+    h.fire(s, "interaction.pointer.double-click", Payload::none());
+    assert_eq!(h.rt.effective(&mut *h.host, inside, "existence.visible"), Value::Boolean(true));
+    h.fire(s, "interaction.pointer.context", Payload::none());
+    assert_eq!(codes(&mut h), ["R7106"]);
+}
+
+#[test]
 fn suspension_runs_lifecycle_suspend_with_its_phase() {
     let package = package(
         "s",

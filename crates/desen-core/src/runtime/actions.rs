@@ -216,7 +216,40 @@ impl Run<'_> {
                 };
                 dispatch::emit(cx, g, self.site, name, payload)
             }
+            Node::Show { thing } | Node::Hide { thing } => {
+                let show = matches!(node, Node::Show { .. });
+                let target = self.eval(cx, g, locals, thing)?;
+                self.visibility(cx, g, &target, show);
+                Ok(())
+            }
             other => Err(unsupported(other)),
+        }
+    }
+
+    /// `show t` and `hide t` (06 §2.5): write the target's visibility
+    /// override. A missing target (R7104) or one whose visibility is an
+    /// expression (R7106) is left alone.
+    fn visibility(&self, cx: &mut Cx<'_>, g: &mut G, target: &Value, show: bool) {
+        let origin = cx.w.site_origin(self.site);
+        let r = match target {
+            Value::Thing(r) if cx.w.is_mounted(*r) => *r,
+            _ => {
+                let word = if show { "show" } else { "hide" };
+                cx.w.report("R7104", format!("`{word}` has no mounted target."), Some(origin));
+                return;
+            }
+        };
+        if let Some((_, Value::Expr(_))) = super::props::winning_line(cx, g, r, "existence.visible") {
+            cx.w.report(
+                "R7106",
+                "The target's `existence.visible` is an expression, so `show` and `hide` do nothing."
+                    .to_string(),
+                Some(origin),
+            );
+            return;
+        }
+        if let Some(cell) = super::props::visibility_cell(cx, g, r) {
+            g.write(cell, Value::Boolean(show));
         }
     }
 

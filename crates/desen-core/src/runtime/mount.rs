@@ -309,6 +309,7 @@ pub(crate) fn mount(cx: &mut Cx<'_>, g: &mut G, copy: CopyId) -> Option<ThingRef
         spreads: Default::default(),
         readouts: Default::default(),
         binds: Default::default(),
+        visibility: None,
         watchers: Vec::new(),
         mount_seq: cx.w.mount_seq,
         identity,
@@ -527,6 +528,7 @@ fn remove_nodes(cx: &mut Cx<'_>, g: &mut G, r: ThingRef) {
     nodes.extend(t.spreads.values().copied());
     nodes.extend(t.readouts.values().copied());
     nodes.extend(t.binds.values().copied());
+    nodes.extend(t.visibility);
     let watchers = t.watchers.clone();
     for id in nodes {
         cx.remove_node(g, id);
