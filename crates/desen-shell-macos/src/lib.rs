@@ -5,7 +5,8 @@
 //!   environment and its changes, the data folder, the load policy and the
 //!   [`runtime::session::Session`] that ties them to the shared host.
 //! - [`args`]: the command line.
-//! - [`events`]: AppKit's event fields as the core's inputs.
+//! - [`events`]: AppKit's pointer and scroll fields as the core's inputs.
+//! - [`keys`]: AppKit's key fields as the core's `key` inputs.
 //! - [`frame_bytes`]: a frame as the image the window's layer shows.
 //! - `platform` (macOS only): the AppKit bridge, the window and the app.
 //!
@@ -17,6 +18,7 @@
 pub mod args;
 pub mod events;
 pub mod frame_bytes;
+pub mod keys;
 pub mod runtime;
 
 #[cfg(target_os = "macos")]
