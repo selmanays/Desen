@@ -631,6 +631,49 @@ fn nesting_limit() {
     assert!(parse_file(SCREEN, format!("thing a\n  x.y: {fine}\n").as_bytes()).0.is_some());
 }
 
+#[test]
+fn deep_nesting_stays_on_a_small_stack() {
+    let cases: Vec<String> = vec![
+        format!("{}1{}", "(".repeat(400), ")".repeat(400)),
+        format!("{}a", "not ".repeat(400)),
+        format!("{}1", "-".repeat(400)),
+        "a ? b : ".repeat(400) + "c",
+        "a ?? ".repeat(400) + "b",
+        "if a then ".repeat(400) + "stop",
+        "set $a = ".repeat(400) + "1",
+        format!("{}1{}", "f(".repeat(400), ")".repeat(400)),
+        format!("{}1{}", "match a { b: ".repeat(400), " }".repeat(400)),
+        format!("{}1{}", "@{".repeat(400), "}".repeat(400)),
+        format!("$a{}", "[0]".repeat(400)),
+        vec!["a"; 400].join(" or "),
+    ];
+    let types = format!("thing a\n  state.local: {{ $a: {}text{} }}\n", "list<".repeat(400), ">".repeat(400));
+    let handle = std::thread::Builder::new()
+        .stack_size(1 << 20)
+        .spawn(move || {
+            for case in &cases {
+                let src = format!("thing a\n  x.y: {case}\n");
+                let (file, diagnostics) = parse_file(SCREEN, src.as_bytes());
+                assert!(file.is_none(), "{case}");
+                assert_eq!(diagnostics[0].code, "D0009", "{case}");
+            }
+            assert_eq!(parse_file(SCREEN, types.as_bytes()).1[0].code, "D0009");
+            // Just under the limits, values parse and print.
+            for case in [
+                format!("{}1{}", "(".repeat(120), ")".repeat(120)),
+                "a ? b : ".repeat(60) + "c",
+                format!("{}1{}", "[".repeat(120), "]".repeat(120)),
+            ] {
+                let src = format!("thing a\n  x.y: {case}\n");
+                let file = parse(SCREEN, &src);
+                let text = format_file(&file).unwrap();
+                assert_eq!(parse(SCREEN, &text), file);
+            }
+        })
+        .unwrap();
+    handle.join().unwrap();
+}
+
 // ---- Keys and canonical order (01 §7.13, 08 §3) ----------------------------------------
 
 #[test]

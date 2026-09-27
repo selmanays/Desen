@@ -483,11 +483,18 @@ impl Printer {
 
     /// A postfix target: bare names and literals that cannot take a postfix
     /// directly get parentheses.
-    fn target(&mut self, target: &Value, dot: bool, ctx: Ctx) -> Out {
+    /// `next` is the postfix that follows: `.`, `(` or `[`.
+    fn target(&mut self, target: &Value, next: char, ctx: Ctx) -> Out {
         let wrap = match target {
             Value::Symbol(_) | Value::Path(_) => true,
-            Value::Number(_) => dot,
-            Value::Expr(node) => matches!(**node, Node::Qualified { .. }),
+            // `1.x` would read as a number with a trailing dot.
+            Value::Number(_) => next == '.',
+            Value::Expr(node) => match **node {
+                Node::Qualified { .. } => true,
+                // Brackets right after `@name` are copy keys (01 §7.11).
+                Node::Thing { .. } => next == '[',
+                _ => false,
+            },
             _ => false,
         };
         if wrap {
@@ -586,29 +593,29 @@ impl Printer {
             }
             Node::Member { target, name } => {
                 check(is_name(name))?;
-                self.target(target, true, ctx)?;
+                self.target(target, '.', ctx)?;
                 self.push(".");
                 self.push(name);
             }
             Node::StateOf { target, name } => {
-                self.target(target, true, ctx)?;
+                self.target(target, '.', ctx)?;
                 self.push(".");
                 self.push(&var_text(name)?);
             }
             Node::Apply { target, args } => {
                 check(!args.iter().any(|a| matches!(a.as_node(), Some(Node::Lambda { .. }))))?;
-                self.target(target, false, ctx)?;
+                self.target(target, '(', ctx)?;
                 self.args(args, ctx)?;
             }
             Node::Index { target, index } => {
-                self.target(target, false, ctx)?;
+                self.target(target, '[', ctx)?;
                 self.push("[");
                 self.value(index, P_COND, e)?;
                 self.push("]");
             }
             Node::Select { target, field, value: v, tree } => {
                 check(is_name(field))?;
-                self.target(target, false, ctx)?;
+                self.target(target, '[', ctx)?;
                 self.push(if *tree { "[tree " } else { "[" });
                 self.push(field);
                 self.push(": ");
@@ -1623,9 +1630,10 @@ fn is_rename_ref(text: &str) -> bool {
 }
 
 /// A comment text must not hold a line break, a tab or an escaped character
-/// (08 §5.2 item 4).
+/// (08 §5.2 item 4). Trailing spaces are dropped when a comment is read
+/// (01 §3.1 item 2), so a text that ends with one cannot be written either.
 fn comment_ok(text: &str) -> bool {
-    !text.chars().any(|c| c == '\n' || c == '\r' || c == '\t' || is_escaped(c))
+    !text.ends_with(' ') && !text.chars().any(|c| c == '\n' || c == '\r' || c == '\t' || is_escaped(c))
 }
 
 /// True when `text`, at an item position, would be read as an action (R3).
