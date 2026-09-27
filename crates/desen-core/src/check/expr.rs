@@ -1002,12 +1002,12 @@ impl Checker<'_> {
         }
     }
 
-    /// A test position (05 §8.4) of a document value; one of type `any` is
-    /// recorded for the runtime, which casts it to boolean (§12 item 2).
+    /// A test position (05 §8.4) of a document value; whether it has type
+    /// `any` is recorded for the runtime, which then casts it to boolean
+    /// (§12 item 2).
     pub fn test(&mut self, value: &Value, cx: &Cx) {
-        if self.test_type(value, cx) == Type::Any {
-            self.record_any_test(value);
-        }
+        let any = self.test_type(value, cx) == Type::Any;
+        self.record_test(value, any);
     }
 
     /// Types a test position and checks what it accepts (05 §8.4 items
@@ -1145,7 +1145,7 @@ impl Checker<'_> {
                 self.logic_operand(right, &inner);
                 (Type::Boolean, false)
             }
-            BinaryOp::Coalesce => self.coalesce(left, right, expected, cx),
+            BinaryOp::Coalesce => self.coalesce(at, left, right, expected, cx),
             BinaryOp::Eq | BinaryOp::Ne => {
                 self.equality(op, left, right, cx);
                 (Type::Boolean, false)
@@ -1397,10 +1397,21 @@ impl Checker<'_> {
         }
     }
 
-    fn coalesce(&mut self, left: &Value, right: &Value, expected: Option<&Type>, cx: &Cx) -> (Type, bool) {
+    fn coalesce(
+        &mut self,
+        at: &Value,
+        left: &Value,
+        right: &Value,
+        expected: Option<&Type>,
+        cx: &Cx,
+    ) -> (Type, bool) {
         let a = self.expr(left, None, cx);
         if a == Type::Any {
             let b = self.expr(right, expected, cx);
+            // 05 §12 item 3: the result has `b`'s type, so a present `a` is
+            // cast to it.
+            let cast = (b != Type::Any).then(|| b.clone());
+            self.record_coalesce(at, cast);
             return (if b == Type::Any { expected.cloned().unwrap_or(Type::Any) } else { b }, true);
         }
         if !a.is_optional() {
@@ -1902,11 +1913,24 @@ fn alternatives(pattern: &Value) -> Vec<&Value> {
     }
 }
 
-fn list_items(value: &Value) -> Option<&[Value]> {
+/// The items of a list literal.
+pub(crate) fn list_items(value: &Value) -> Option<&[Value]> {
     match value {
         Value::List(items) => Some(items),
         Value::Expr(node) => match &**node {
             Node::List { items } => Some(items),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// The entries of a record or map literal.
+pub(crate) fn record_entries(value: &Value) -> Option<&[(Rc<str>, Value)]> {
+    match value {
+        Value::Record(record) => Some(record.entries()),
+        Value::Expr(node) => match &**node {
+            Node::Record { entries } => Some(entries),
             _ => None,
         },
         _ => None,

@@ -13,7 +13,7 @@ use std::rc::Rc;
 use super::Host;
 use super::world::{Budget, CopyId, G, LayerKind, NodeKind, Payload, PayloadCall, Site, World};
 use crate::compile::{DefId, Layer};
-use crate::eval::{Env, EvalError, EvalResult};
+use crate::eval::{Env, EvalError, EvalResult, NodeStatics};
 use crate::reactive::{NodeId, ReadError};
 use crate::schema::{self, Class, Runtime as Facet};
 use crate::syntax::node::Node;
@@ -448,8 +448,8 @@ impl Env for Scope<'_, '_> {
         &self.cx.w.program.types
     }
 
-    fn test_is_any(&self, test: &Node) -> bool {
-        self.cx.w.program.test_is_any(test)
+    fn statics(&self, node: &Node) -> Option<&NodeStatics> {
+        self.cx.w.program.statics(node)
     }
 
     fn now(&mut self) -> EvalResult<f64> {

@@ -13,7 +13,7 @@ use crate::value::{Color, Record, Value};
 
 /// Named types may alias each other; a chain longer than this is a loop
 /// that the checker reports (D2408), so the conversion gives up.
-const ALIAS_DEPTH: usize = 64;
+pub(super) const ALIAS_DEPTH: usize = 64;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Mode {

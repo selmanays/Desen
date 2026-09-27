@@ -391,10 +391,19 @@ fn functions() {
         "  state.local: { $f = \"numeric\", $s = \"1\" }\n  content.text.value: \"{parse($s, $f)}\"\n",
     );
     expect_home("D2604", "  content.text.value: trim($x -> $x)\n");
-    expect_home("D2605", "  content.text.value: format-number(1, 30)\n");
+    expect_home("D2605", "  geometry.size.width: round(1.5, 0)\n");
     expect_home("D2605", "  content.text.value: format-shortcut(\"mod+cmd+s\")\n");
     expect_home("D2605", "  geometry.size.width: sqrt(-1)\n");
     expect_home("D2605", "  content.text.value: \"{now(1ms)}\"\n");
+    // A constant call runs as it would at runtime: the forms the checker
+    // chose (05 §14.2 item 3), and `put` and `merge` on the record type of
+    // their value (§15.8).
+    expect_home("D2605", "  geometry.size.width: count(get({ a: \"ab\" }, [\"a\"]))\n");
+    expect_home("D2605", "  content.text.value: format-json(put({ a: 1 }, [\"b\"], 2))\n");
+    expect_home("D2605", "  content.text.value: format-json(put({ a: 1 }, [\"a\"], \"x\"))\n");
+    expect_home("D2605", "  content.text.value: format-json(merge({ a: 1 }, [], { b: 2 }))\n");
+    clean_home("  content.text.value: format-json(put({ a: 1 }, [\"a\"], 2))\n");
+    clean_home("  geometry.size.width: count(get({ a: [1] }, [\"a\"]))\n");
     // A constant call whose `T?` result is present is a `T` (05 §5.9 item 2).
     clean_home("  state.local: { $t: time = time(\"2026-01-01T00:00:00Z\"), $w: number = max([12, 14]) }\n");
     expect_home("D2301", "  state.local: { $t: time = time(\"tomorrow\") }\n");
@@ -403,6 +412,27 @@ fn functions() {
         "  state.local: { $l: list<text> = [], $p = \"a\" }\n  geometry.size.width: count(filter($l, $t -> starts-with($t, $p)))\n",
     );
     clean_home("  state.local: { $l: list<number> = [] }\n  geometry.size.width: first(reverse($l)) ?? 0\n");
+}
+
+/// 05 §14.2 item 3: an overload checks its arguments as its own call
+/// would, so a record literal with a field its parameter lacks does not
+/// pass that form, and one given for a map is a map (§5.5 item 3).
+#[test]
+fn an_overload_takes_record_literals_as_its_call_would() {
+    clean_home(
+        "  state.local: { $m: map<number> = { a: 1 }, $name: text = \"x\" }\n  \
+         state.derived: { $n = merge($m, [], { b: 2 }) }\n  content.text.value: fill(\"[name]\", { name: $name })\n",
+    );
+    expect_home(
+        "D2601",
+        "  state.local: { $m: map<number> = { a: 1 } }\n  state.derived: { $n = merge($m, [], 1) }\n",
+    );
+    clean_home("  existence.visible: inside({ x: 1, y: 2 }, rect(0, 0, 10, 10))\n");
+    clean_home("  existence.visible: inside({ x: 1, y: 2, width: 3, height: 4 }, rect(0, 0, 10, 10))\n");
+    expect_home("D2601", "  existence.visible: inside({ x: 1, y: 2, z: 3 }, rect(0, 0, 10, 10))\n");
+    expect_home("D2601", "  existence.visible: inside({ x: 1, y: 2, width: 3 }, rect(0, 0, 10, 10))\n");
+    expect_home("D2601", "  geometry.size.width: union([{ x: 0, y: 0, width: 1, height: 1, z: 0 }]).width\n");
+    clean_home("  geometry.size.width: union([{ x: 0, y: 0, width: 1, height: 1 }]).width\n");
 }
 
 // ---- Actions -------------------------------------------------------------------------
@@ -870,6 +900,24 @@ fn check_value_reports_panel_errors() {
         let codes = value_codes(key, source);
         assert!(codes.contains(&code), "{key}: {source}: expected {code}, got {codes:?}");
     }
+}
+
+/// A constant that uses what this engine build does not carry is not
+/// evaluated, so it gives no D2605 (docs/mvp-subset.md, Diagnostics).
+#[test]
+fn constants_this_build_cannot_evaluate_are_unknown() {
+    for (key, source) in [
+        ("content.text.value", "upper(\"a\")"),
+        ("content.text.value", "format-number(1, 30)"),
+        ("content.text.value", "trim(lower(\"A\"))"),
+        ("geometry.size.width", "count(ui::star)"),
+    ] {
+        let codes = value_codes(key, source);
+        assert!(codes.is_empty(), "{key}: {source}: {codes:?}");
+    }
+    clean_home("  content.text.value: upper(\"a\")\n");
+    // A function the build carries is still evaluated.
+    assert_eq!(value_codes("geometry.size.width", "round(1.5, 0)"), ["D2605"]);
 }
 
 #[test]

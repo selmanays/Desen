@@ -92,7 +92,7 @@ impl<'a> Eval<'a> {
     /// A test of static type `any` casts its value to boolean instead, and
     /// a failed cast is R7006 (05 §12 item 2).
     pub(crate) fn test(&mut self, value: &Value) -> EvalResult<bool> {
-        let cast = value.as_node().is_some_and(|node| self.env.test_is_any(node));
+        let cast = value.as_node().and_then(|node| self.env.statics(node)).is_some_and(|s| s.any_test);
         match self.value(value)? {
             Value::Boolean(b) => Ok(b),
             // Only a boolean passes the cast, so this is R7006.
@@ -127,7 +127,7 @@ impl<'a> Eval<'a> {
             Node::Qualified { package, name } => {
                 Err(EvalError::not_implemented(&format!("The dependency name `{package}::{name}`")))
             }
-            Node::Call { function, args } => self.call(function, args),
+            Node::Call { function, args } => self.call(node, function, args),
             Node::Member { .. } => self.member(node),
             Node::StateOf { target, name } => match self.value(target)? {
                 Value::None => Ok(Value::None),
@@ -163,7 +163,7 @@ impl<'a> Eval<'a> {
                     },
                 }
             }
-            Node::Binary { operator, left, right } => self.binary(*operator, left, right),
+            Node::Binary { operator, left, right } => self.binary(node, *operator, left, right),
             Node::Cond { test, then, otherwise } => {
                 if self.test(test)? {
                     self.value(then)
@@ -211,7 +211,7 @@ impl<'a> Eval<'a> {
         }
     }
 
-    fn binary(&mut self, operator: BinaryOp, left: &Value, right: &Value) -> EvalResult<Value> {
+    fn binary(&mut self, node: &Node, operator: BinaryOp, left: &Value, right: &Value) -> EvalResult<Value> {
         match operator {
             BinaryOp::And | BinaryOp::Or => {
                 let word = operator.text();
@@ -231,7 +231,12 @@ impl<'a> Eval<'a> {
             }
             BinaryOp::Coalesce => match self.value(left)? {
                 Value::None => self.value(right),
-                present => Ok(present),
+                // 05 §12 item 3: an `any` left side takes the right side's
+                // type.
+                present => match self.env.statics(node).and_then(|s| s.coalesce.as_ref()) {
+                    Some(ty) => cast::convert(present, ty, self.env.types()),
+                    None => Ok(present),
+                },
             },
             _ => {
                 let left = self.value(left)?;
@@ -340,7 +345,7 @@ impl<'a> Eval<'a> {
         }
     }
 
-    fn call(&mut self, function: &str, args: &[Value]) -> EvalResult<Value> {
+    fn call(&mut self, node: &Node, function: &str, args: &[Value]) -> EvalResult<Value> {
         let mut evaluated = Vec::with_capacity(args.len());
         for arg in args {
             evaluated.push(match arg.as_node() {
@@ -348,7 +353,7 @@ impl<'a> Eval<'a> {
                 _ => Arg::Value(self.value(arg)?),
             });
         }
-        library::call(self, function, &evaluated)
+        library::call(self, node, function, &evaluated)
     }
 
     /// Runs a lambda body with its parameters bound (05 §14.4).

@@ -140,15 +140,19 @@ fn to_step(a: &Args<'_, '_>, f: fn(f64, f64) -> f64) -> EvalResult<Value> {
 
 /// `min` and `max`: the first extreme value wins ties (05 §15.1).
 fn extreme(a: &Args<'_, '_>, want: Ordering) -> EvalResult<Value> {
-    let items: Vec<&Value> = if a.len() == 1 {
-        let list = a.list(0)?;
-        if list.is_empty() {
-            return Ok(Value::None);
+    let items: Vec<&Value> = match a.form(|| usize::from(a.len() == 1)) {
+        1 => {
+            a.arity(1, 1)?;
+            let list = a.list(0)?;
+            if list.is_empty() {
+                return Ok(Value::None);
+            }
+            list.iter().collect()
         }
-        list.iter().collect()
-    } else {
-        a.arity(2, usize::MAX)?;
-        (0..a.len()).map(|i| a.value(i)).collect::<EvalResult<_>>()?
+        _ => {
+            a.arity(2, usize::MAX)?;
+            (0..a.len()).map(|i| a.value(i)).collect::<EvalResult<_>>()?
+        }
     };
     let mut best: Option<&Value> = None;
     for item in &items {

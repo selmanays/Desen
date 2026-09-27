@@ -187,6 +187,11 @@ impl Checker<'_> {
                 self.action_value(value, slot, &Cx::new(site, event_ty));
             }
             KeyForm::When { condition, changes } => {
+                // The condition is parsed from the key; the program runs
+                // this parse of it, so its nodes' facts are found.
+                if let Some(site) = site {
+                    self.record_condition(site, key, condition);
+                }
                 let key_cx = Cx::new(site, EventTy::Missing).reactive(true);
                 let event = if *changes {
                     let ty = self.expr(condition, None, &key_cx);
@@ -195,13 +200,7 @@ impl Checker<'_> {
                         (Rc::from("previous"), ty),
                     ]))
                 } else {
-                    // The condition is parsed from the key, so the runtime
-                    // finds it again by the key, not by its node.
-                    if self.test_type(condition, &key_cx) == Type::Any
-                        && let Some(site) = site
-                    {
-                        self.record_any_when(site, key);
-                    }
+                    self.test(condition, &key_cx);
                     EventTy::Missing
                 };
                 let event = if self.loose && *changes { EventTy::Any } else { event };

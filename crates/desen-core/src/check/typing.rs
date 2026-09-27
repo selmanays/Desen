@@ -3,23 +3,29 @@
 //! - the default key of every `structure.each` line that writes no `key`
 //!   (03 §8.3 item 1, 05 §3.3 item 4: it comes from the static element
 //!   type);
-//! - the test positions whose static type is `any`, which cast their value
-//!   to boolean where another test position tests presence (05 §8.4 item 2,
-//!   §12 item 2).
+//! - the facts the evaluator needs about expression nodes
+//!   (`eval::statics`), such as a test position of type `any` (05 §8.4
+//!   item 2, §12 item 2), the type `a ?? b` casts an `any` left side to
+//!   (§12 item 3) or the overload a call takes and its result type
+//!   (§14.2 item 3);
+//! - the condition of every `logic.when` key as the checker parsed it from
+//!   the key, so the program runs the nodes the facts are about.
 //!
-//! `type_package` walks a package the way `check` does, on the package as
-//! given (no normal form). Lines are recorded by file path and the index of
-//! the thing in its file's tree. A test inside a document value is recorded
-//! by the address of its node: the package's nodes are shared through `Rc`
-//! by every clone of it, so a program lowered from the same package finds
-//! the node again, and `Typing` holds the value so the address stays that
-//! node's.
+//! Every walk of the checker records the facts, since its own constant
+//! calls read them; `type_package` walks a package the way `check` does, on
+//! the package as given (no normal form), and keeps them with the rest.
+//! Lines are recorded by file path and the index of the thing in its file's
+//! tree. Nodes are recorded by address: the package's nodes are shared
+//! through `Rc` by every clone of it, so a program lowered from the same
+//! package finds a node again, and the table holds each node's value so
+//! the address stays that node's.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use super::{Checker, Site};
-use crate::syntax::span_addr;
+use crate::eval::{CallStatics, Statics};
+use crate::types::Type;
 use crate::value::Value;
 
 /// The default key of a `structure.each` line that writes no `key`.
@@ -38,11 +44,10 @@ pub enum EachKey {
 #[derive(Debug, Default)]
 pub struct Typing {
     each: BTreeMap<(String, u32), EachKey>,
-    /// Test nodes of type `any` by address, with their values.
-    any_tests: BTreeMap<usize, Value>,
-    /// `logic.when(c)` keys whose condition has type `any`: file path,
-    /// thing index and the key.
-    any_whens: BTreeSet<(String, u32, String)>,
+    /// The conditions of `logic.when` keys: file path, thing index and the
+    /// key.
+    conditions: BTreeMap<(String, u32, String), Value>,
+    statics: Statics,
 }
 
 impl Typing {
@@ -52,16 +57,15 @@ impl Typing {
         self.each.get(&(file.to_string(), thing))
     }
 
-    /// The test positions of type `any` in the package's values: `? :`,
-    /// `if` and guard tests, as the values whose nodes they are.
-    pub fn any_tests(&self) -> impl Iterator<Item = &Value> {
-        self.any_tests.values()
+    /// The condition of the `logic.when` key `key` of a thing, as the
+    /// checker parsed and typed it.
+    pub fn condition(&self, file: &str, thing: u32, key: &str) -> Option<&Value> {
+        self.conditions.get(&(file.to_string(), thing, key.to_string()))
     }
 
-    /// Whether the condition of the `logic.when(c)` key `key` of a thing has
-    /// type `any`.
-    pub fn is_any_when(&self, file: &str, thing: u32, key: &str) -> bool {
-        self.any_whens.contains(&(file.to_string(), thing, key.to_string()))
+    /// The facts about the package's expression nodes.
+    pub fn into_statics(self) -> Statics {
+        self.statics
     }
 }
 
@@ -84,25 +88,68 @@ impl Checker<'_> {
         }
     }
 
-    /// Records a test of type `any`. Types computed quietly (probes, lazy
-    /// declaration types) are not the walk's own and are left out.
-    pub(crate) fn record_any_test(&mut self, test: &Value) {
-        if self.quiet > 0 {
-            return;
+    /// Records whether a test position has the type `any`. A node typed
+    /// again, quietly or not, is typed in the same context, so the last
+    /// record stands.
+    pub(crate) fn record_test(&mut self, test: &Value, any: bool) {
+        if any {
+            if let Some(statics) = self.statics.entry(test) {
+                statics.any_test = true;
+            }
+        } else if let Some(statics) = self.statics.recorded(test) {
+            statics.any_test = false;
         }
-        let (Some(typing), Some(node)) = (&mut self.typing, test.as_node()) else { return };
-        typing.any_tests.insert(span_addr(node), test.clone());
     }
 
-    /// Records a `logic.when(c)` key of `site` whose condition has type
-    /// `any`.
-    pub(crate) fn record_any_when(&mut self, site: Site, key: &str) {
-        if self.typing.is_none() || self.quiet > 0 {
+    /// Records the type a present left side of `a ?? b` is cast to, when
+    /// `a` has type `any` (05 §12 item 3): `b`'s, unless it is `any` too.
+    pub(crate) fn record_coalesce(&mut self, at: &Value, cast: Option<Type>) {
+        match cast {
+            Some(ty) => {
+                if let Some(statics) = self.statics.entry(at) {
+                    statics.coalesce = Some(ty);
+                }
+            }
+            None => {
+                if let Some(statics) = self.statics.recorded(at) {
+                    statics.coalesce = None;
+                }
+            }
+        }
+    }
+
+    /// Records the form a function call takes and its result type, or that
+    /// no form takes it.
+    pub(crate) fn record_call(&mut self, at: &Value, call: Option<CallStatics>) {
+        match call {
+            Some(call) => {
+                if let Some(statics) = self.statics.entry(at) {
+                    statics.call = Some(call);
+                }
+            }
+            None => {
+                if let Some(statics) = self.statics.recorded(at) {
+                    statics.call = None;
+                }
+            }
+        }
+    }
+
+    /// Records the condition of the `logic.when` key `key` of `site`.
+    pub(crate) fn record_condition(&mut self, site: Site, key: &str, condition: &Value) {
+        if self.typing.is_none() {
             return;
         }
         let Some((file, thing)) = self.site_path(site) else { return };
         if let Some(typing) = &mut self.typing {
-            typing.any_whens.insert((file, thing, key.to_string()));
+            typing.conditions.insert((file, thing, key.to_string()), condition.clone());
         }
+    }
+
+    /// The typing of a finished walk, with the facts it recorded.
+    pub(crate) fn take_typing(&mut self) -> Typing {
+        let mut typing = self.typing.take().unwrap_or_default();
+        typing.statics = std::mem::take(&mut self.statics);
+        typing
     }
 }

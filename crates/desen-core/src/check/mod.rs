@@ -54,6 +54,7 @@ pub use typing::{EachKey, Typing};
 pub use value::{CheckedValue, check_value, diagnostic_json, diagnostics_value};
 
 use crate::diag::{Diagnostic, Location, Severity, code_info};
+use crate::eval::Statics;
 use crate::syntax::SpanKind;
 use crate::syntax::document::{Field, Member, Package, Thing, TypeDecl};
 use crate::syntax::node::{DeclEntry, EventDecl};
@@ -258,6 +259,10 @@ pub(crate) struct Checker<'a> {
     pub unresolved: u64,
     /// What `typing` records for the runtime, when it is the walk.
     pub typing: Option<Typing>,
+    /// The facts the evaluator takes from the walk's types
+    /// (`eval::statics`), for the runtime and the checker's own constant
+    /// calls.
+    pub statics: Statics,
 }
 
 /// Values nest at most 128 deep (01 §2); this leaves room for the walk.
@@ -283,6 +288,7 @@ impl<'a> Checker<'a> {
             depth: 0,
             unresolved: 0,
             typing: None,
+            statics: Statics::default(),
         }
     }
 

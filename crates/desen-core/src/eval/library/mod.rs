@@ -2,8 +2,14 @@
 //!
 //! A call names a function by its short name (05 §14.1 item 3). The
 //! arguments arrive evaluated, except lambdas, which the function runs per
-//! element. Overloads are picked from the argument count and the runtime
-//! kinds, which the checker's static choice always agrees with.
+//! element.
+//!
+//! The choice of an overload is static (05 §14.2 item 3): an overloaded
+//! function runs the form the checker chose (`Args::form`), and its
+//! arguments must fit that form, as an `any` argument's cast would (R7006).
+//! `parse` runs the form its literal symbol names, which is what the
+//! checker chooses by (§14.2 item 4). A call no checker typed takes the
+//! first form, in the signature's order, that its runtime arguments fit.
 //!
 //! Cost: the call node's step is charged by the evaluator; the size cost of
 //! 05 §14.8 is charged here after the function returns, and lambda bodies
@@ -32,6 +38,8 @@ use super::env::{EvalError, EvalResult};
 use super::expr::Eval;
 use super::ops::kind_name;
 use super::select;
+use crate::syntax::node::Node;
+use crate::types::Type;
 use crate::value::{Record, Value};
 
 /// One call argument: a value, or a lambda the function runs.
@@ -44,6 +52,10 @@ pub(crate) enum Arg<'n> {
 pub(crate) struct Args<'c, 'n> {
     pub(crate) name: &'c str,
     pub(crate) args: &'c [Arg<'n>],
+    /// The call node, whose static facts the call reads.
+    call: &'c Node,
+    /// The form the checker chose, when it typed the call.
+    form: Option<usize>,
 }
 
 /// A lambda argument ready to run.
@@ -87,6 +99,20 @@ pub(crate) fn domain(message: impl Into<String>) -> EvalError {
 impl<'c, 'n> Args<'c, 'n> {
     pub(crate) fn len(&self) -> usize {
         self.args.len()
+    }
+
+    /// The form of an overloaded function to run, as its index in the
+    /// function's signature: the one the checker chose (05 §14.2 item 3),
+    /// or for a call no checker typed `fitting`, the first form the
+    /// runtime arguments fit.
+    pub(crate) fn form(&self, fitting: impl FnOnce() -> usize) -> usize {
+        self.form.unwrap_or_else(fitting)
+    }
+
+    /// The call's result type as the checker typed it, with the chosen
+    /// form's type variables bound.
+    pub(crate) fn result_type<'e>(&self, ev: &'e Eval<'_>) -> Option<&'e Type> {
+        ev.env.statics(self.call)?.call.as_ref().map(|call| &call.result)
     }
 
     /// D2601 unless the count is within `min..=max`.
@@ -232,8 +258,9 @@ pub fn unimplemented_call(name: &str, args: &[Value]) -> Option<String> {
 }
 
 /// Calls the library function `name` (05 §15) and charges its size cost.
-pub(crate) fn call(ev: &mut Eval<'_>, name: &str, args: &[Arg<'_>]) -> EvalResult<Value> {
-    let a = Args { name, args };
+pub(crate) fn call(ev: &mut Eval<'_>, node: &Node, name: &str, args: &[Arg<'_>]) -> EvalResult<Value> {
+    let form = ev.env.statics(node).and_then(|s| s.call.as_ref()).map(|call| call.form);
+    let a = Args { name, args, call: node, form };
     let result = match name {
         "abs" | "floor" | "ceil" | "round" | "min" | "max" | "clamp" | "mod" | "sqrt" | "pow" | "sin"
         | "cos" | "atan2" => math::call(&a),

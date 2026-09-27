@@ -187,15 +187,17 @@ pub(super) fn call(ev: &mut Eval<'_>, a: &Args<'_, '_>) -> EvalResult<Value> {
         "now" => {
             a.arity(0, 1)?;
             let clock = ev.env.now()?;
-            match a.optional(0)? {
-                None => time_value(clock),
-                Some(Value::Duration(step)) => {
-                    if *step < 16.0 {
-                        return Err(domain("The step of `now` is at least 16ms."));
+            match a.form(|| a.len()) {
+                0 => time_value(clock),
+                _ => match a.value(0)? {
+                    Value::Duration(step) => {
+                        if *step < 16.0 {
+                            return Err(domain("The step of `now` is at least 16ms."));
+                        }
+                        time_value((clock / step).floor() * step)
                     }
-                    time_value((clock / step).floor() * step)
-                }
-                Some(other) => Err(kind_error(a.name, "a duration", other)),
+                    other => Err(kind_error(a.name, "a duration", other)),
+                },
             }
         }
         "time" => {

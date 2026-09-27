@@ -697,6 +697,185 @@ fn an_any_test_is_cast_to_boolean() {
     assert_eq!(failed(&mut h), ["s/looped", "s"], "an `if` test in an `each` body");
 }
 
+/// A `logic.when` key runs the checker's parse of its condition, so the
+/// static facts about the nodes inside it hold: here a test of type `any`
+/// (05 §8.4 item 2) that is not the whole condition.
+#[test]
+fn a_when_condition_keeps_its_static_facts() {
+    let package = package(
+        "s",
+        &[(
+            "screens/s.dsn",
+            "thing s\n  logic.when(($five ? 1 : 2) == 1): set $fired = true\n  \
+             logic.when(($yes ? 1 : 2) == 1): set $also = true\n  \
+             state.local: { $five: any = 5, $yes: any = true, $fired = false, $also = false }\n",
+        )],
+    );
+    let errors: Vec<_> = crate::check::check_package(&package).into_iter().filter(|d| d.is_error()).collect();
+    assert!(errors.is_empty(), "{errors:#?}");
+    let mut h = Harness::launch(&package);
+    let s = h.find("screens/s.dsn#s");
+    assert_eq!(h.state(s, "fired"), Value::Boolean(false), "5 is not a boolean");
+    assert_eq!(h.state(s, "also"), Value::Boolean(true));
+    assert!(h.diagnostics().iter().any(|d| d.starts_with("R7006 screens/s.dsn#s:")));
+}
+
+/// 05 §12 item 3: `a ?? b` with `a: any` and `b` of another type has the
+/// type of `b`, so a present `a` is cast to it, and a failed cast is R7006.
+#[test]
+fn an_any_coalesce_casts_to_the_right_side() {
+    let package = package(
+        "s",
+        &[(
+            "screens/s.dsn",
+            "thing s\n  state.local: { $text: any = \"x\", $five: any = 5, $point: any = { x: 1, y: 2, z: 3 } }\n\n  \
+             thing number\n    content.text.value: \"{$five ?? 0}\"\n\n  \
+             thing failed\n    content.text.value: \"{$text ?? 0}\"\n\n  \
+             thing projected\n    content.text.value: format-json($point ?? { x: 0, y: 0 })\n\n  \
+             thing kept\n    content.text.value: \"{$text ?? $five}\"\n",
+        )],
+    );
+    let errors: Vec<_> = crate::check::check_package(&package).into_iter().filter(|d| d.is_error()).collect();
+    assert!(errors.is_empty(), "{errors:#?}");
+    let mut h = Harness::launch(&package);
+    let text = |h: &mut Harness, name: &str| {
+        let thing = h.find(&format!("screens/s.dsn#s/{name}"));
+        h.leaf(thing, "content.text.value")
+    };
+    assert_eq!(text(&mut h, "number"), Value::text("5"));
+    assert_eq!(text(&mut h, "failed"), Value::text(""), "the leaf falls back to its default");
+    assert_eq!(text(&mut h, "projected"), Value::text("{\"x\":1,\"y\":2}"), "the record is projected");
+    assert_eq!(text(&mut h, "kept"), Value::text("x"), "an `any` right side casts nothing");
+    let failed: Vec<String> = h.diagnostics().into_iter().filter(|d| d.starts_with("R7006")).collect();
+    assert_eq!(failed.len(), 1, "{failed:#?}");
+    assert!(failed.iter().all(|d| d.starts_with("R7006 screens/s.dsn#s/failed")), "{failed:#?}");
+}
+
+/// 05 §14.2 item 3: the choice of an overload is static, so a call runs
+/// the form the checker chose. An `any` argument must fit that form
+/// (R7006), and `inside`'s Rect form, listed first, tests a rectangle whole
+/// (§15.2).
+#[test]
+fn a_call_runs_the_overload_the_checker_chose() {
+    let package = package(
+        "s",
+        &[(
+            "screens/s.dsn",
+            "thing s\n  state.local: {\n    $map: any = { a: 1, b: 2 },\n    $text: any = \"abc\",\n    \
+             $point: any = { x: 1, y: 1 },\n    $counts: map<number> = { a: 1 },\n    $b: text = \"b\",\n  }\n\n  \
+             thing rect\n    content.text.value: inside(rect(1, 1, 20, 20), rect(0, 0, 10, 10)) ? \"y\" : \"n\"\n\n  \
+             thing point\n    content.text.value: inside(point(1, 1), rect(0, 0, 10, 10)) ? \"y\" : \"n\"\n\n  \
+             thing literal\n    content.text.value: inside({ x: 1, y: 1 }, rect(0, 0, 10, 10)) ? \"y\" : \"n\"\n\n  \
+             thing typed\n    content.text.value: \"{count($counts)}\"\n\n  \
+             thing counted\n    content.text.value: \"{count($map)}\"\n\n  \
+             thing indexed\n    content.text.value: \"{index-of($text, $b) ?? -1}\"\n\n  \
+             thing sliced\n    content.text.value: \"{count(slice($text, 1))}\"\n\n  \
+             thing cornered\n    content.text.value: inside($point, rect(0, 0, 10, 10)) ? \"y\" : \"n\"\n",
+        )],
+    );
+    let errors: Vec<_> = crate::check::check_package(&package).into_iter().filter(|d| d.is_error()).collect();
+    assert!(errors.is_empty(), "{errors:#?}");
+    let mut h = Harness::launch(&package);
+    let text = |h: &mut Harness, name: &str| {
+        let thing = h.find(&format!("screens/s.dsn#s/{name}"));
+        h.leaf(thing, "content.text.value")
+    };
+    assert_eq!(text(&mut h, "rect"), Value::text("n"), "the whole rectangle is not inside");
+    assert_eq!(text(&mut h, "point"), Value::text("y"));
+    assert_eq!(text(&mut h, "literal"), Value::text("y"));
+    assert_eq!(text(&mut h, "typed"), Value::text("1"));
+    for name in ["counted", "indexed", "sliced", "cornered"] {
+        assert_eq!(text(&mut h, name), Value::text(""), "{name}: the leaf falls back to its default");
+    }
+    let mut failed: Vec<String> = h
+        .diagnostics()
+        .into_iter()
+        .filter_map(|d| {
+            d.strip_prefix("R7006 screens/s.dsn#s/").map(|d| d.split(':').next().unwrap_or("").to_string())
+        })
+        .collect();
+    failed.sort();
+    assert_eq!(failed, ["cornered", "counted", "indexed", "sliced"]);
+}
+
+/// 05 §15.4: `sum` of an empty list is the zero value of the call's `N`,
+/// and 0 for `list<never>`.
+#[test]
+fn an_empty_sum_is_the_zero_of_its_kind() {
+    let package = package(
+        "s",
+        &[(
+            "screens/s.dsn",
+            "thing s\n  state.local: {\n    $spans: list<duration> = [],\n    $turns: list<angle> = [],\n    \
+             $items: list<{ d: duration }> = [],\n    $numbers: list<number> = [],\n    \
+             $durations: any = sum($spans),\n    $angles: any = sum($turns),\n    \
+             $mapped: any = sum($items, $i -> $i.d),\n    $plain: any = sum($numbers),\n    \
+             $never: any = sum([]),\n  }\n",
+        )],
+    );
+    let errors: Vec<_> = crate::check::check_package(&package).into_iter().filter(|d| d.is_error()).collect();
+    assert!(errors.is_empty(), "{errors:#?}");
+    let mut h = Harness::launch(&package);
+    let s = h.find("screens/s.dsn#s");
+    assert_eq!(h.state(s, "durations"), Value::Duration(0.0));
+    assert_eq!(h.state(s, "angles"), Value::Angle(0.0));
+    assert_eq!(h.state(s, "mapped"), Value::Duration(0.0));
+    assert_eq!(h.state(s, "plain"), Value::Number(0.0));
+    assert_eq!(h.state(s, "never"), Value::Number(0.0));
+}
+
+/// 05 §15.8: `put`, `merge` and `delete-at` walk the static type of their
+/// value. A record's steps name its fields and its fields stay, a map's
+/// steps create keys, and the result is cast back to the value's type.
+#[test]
+fn data_paths_follow_the_value_type() {
+    let lines = [
+        ("added", "put($record, [\"c\"], 2)"),
+        ("retyped", "put($record, [\"a\"], \"y\")"),
+        ("set", "put($record, [\"a\"], 2)"),
+        ("keyed", "put($map, [\"c\"], 2)"),
+        ("loose", "put($loose, [\"c\"], 2)"),
+        ("merged", "merge($record, [], $extra)"),
+        ("mapped", "merge($map, [], $extra)"),
+        ("cleared", "delete-at($record, [\"b\"])"),
+        ("kept", "delete-at($record, [\"a\"])"),
+    ];
+    let mut screen = String::from(
+        "thing s\n  state.local: {\n    $record: { a: number, b: text? } = { a: 1, b: \"x\" },\n    \
+         $map: map<number> = { a: 1 },\n    $loose: any = { a: 1 },\n    $extra: map<number> = { c: 1 },\n  }\n",
+    );
+    for (name, call) in lines {
+        screen.push_str(&format!("\n  thing {name}\n    content.text.value: format-json({call})\n"));
+    }
+    let package = package("s", &[("screens/s.dsn", &screen)]);
+    let errors: Vec<_> = crate::check::check_package(&package).into_iter().filter(|d| d.is_error()).collect();
+    assert!(errors.is_empty(), "{errors:#?}");
+    let mut h = Harness::launch(&package);
+    let mut text = |name: &str| {
+        let thing = h.find(&format!("screens/s.dsn#s/{name}"));
+        h.leaf(thing, "content.text.value")
+    };
+    assert_eq!(text("added"), Value::text(""), "a record names no field `c`");
+    assert_eq!(text("retyped"), Value::text(""), "`a` is a number");
+    assert_eq!(text("set"), Value::text("{\"a\":2,\"b\":\"x\"}"));
+    assert_eq!(text("keyed"), Value::text("{\"a\":1,\"c\":2}"));
+    assert_eq!(text("loose"), Value::text("{\"a\":1,\"c\":2}"));
+    assert_eq!(text("merged"), Value::text(""), "a record has no field `c` to merge");
+    assert_eq!(text("mapped"), Value::text("{\"a\":1,\"c\":1}"));
+    assert_eq!(text("cleared"), Value::text("{\"a\":1,\"b\":null}"));
+    assert_eq!(text("kept"), Value::text(""), "`a` is required");
+    let mut failed: Vec<String> = h
+        .diagnostics()
+        .into_iter()
+        .filter_map(|d| {
+            let (code, rest) = d.split_once(" screens/s.dsn#s/")?;
+            Some(format!("{code} {}", rest.split(':').next().unwrap_or("")))
+        })
+        .collect();
+    failed.sort();
+    assert_eq!(failed, ["R7002 added", "R7006 kept", "R7006 merged", "R7006 retyped"]);
+}
+
 /// schema/00 §13.1–§13.2: a bound carries its unit and an `every` range
 /// holds for each item or field, so duration, angle, list and record leaves
 /// out of their ranges are clamped, or take their default for `> a`.

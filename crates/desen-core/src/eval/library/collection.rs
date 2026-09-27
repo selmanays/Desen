@@ -8,11 +8,13 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use super::{Args, Lambda, domain, kind_error};
+use crate::eval::cast;
 use crate::eval::env::{EvalError, EvalResult};
 use crate::eval::expr::Eval;
 use crate::eval::limits::{self, COLLECTION_ENTRIES};
 use crate::eval::ops::{self, Num, equal, equality_key, kind_name, mixed_lengths, widen};
 use crate::eval::text::Aligned;
+use crate::types::{Type, TypeEnv, zero_value};
 use crate::unicode::grapheme_count;
 use crate::value::{Record, Value};
 
@@ -20,16 +22,19 @@ pub(super) fn call(ev: &mut Eval<'_>, a: &Args<'_, '_>) -> EvalResult<Value> {
     match a.name {
         "count" => {
             a.arity(1, 2)?;
-            if a.len() == 2 {
-                let tests = run_tests(ev, a.list(0)?, a.lambda(1)?)?;
-                return Ok(Value::Number(tests.iter().filter(|t| **t).count() as f64));
-            }
-            Ok(Value::Number(match a.value(0)? {
-                Value::List(items) => items.len(),
-                Value::Record(map) => map.len(),
-                Value::Text(text) => grapheme_count(text),
-                other => return Err(kind_error(a.name, "a list, a map or a text", other)),
-            } as f64))
+            let form = a.form(|| match (a.len(), a.value(0)) {
+                (2, _) => 3,
+                (_, Ok(Value::Record(_))) => 1,
+                (_, Ok(Value::Text(_))) => 2,
+                _ => 0,
+            });
+            let count = match form {
+                1 => a.map(0)?.len(),
+                2 => grapheme_count(a.text(0)?),
+                3 => run_tests(ev, a.list(0)?, a.lambda(1)?)?.iter().filter(|t| **t).count(),
+                _ => a.list(0)?.len(),
+            };
+            Ok(Value::Number(count as f64))
         }
         "first" | "last" => {
             a.arity(1, 1)?;
@@ -50,9 +55,9 @@ pub(super) fn call(ev: &mut Eval<'_>, a: &Args<'_, '_>) -> EvalResult<Value> {
         }
         "index-of" => {
             a.arity(2, 2)?;
-            match a.value(0)? {
-                Value::Text(t) => {
-                    let part = a.text(1)?;
+            match a.form(|| usize::from(matches!(a.value(0), Ok(Value::Text(_))))) {
+                1 => {
+                    let (t, part) = (a.text(0)?, a.text(1)?);
                     if part.is_empty() {
                         return Ok(Value::Number(0.0));
                     }
@@ -61,14 +66,13 @@ pub(super) fn call(ev: &mut Eval<'_>, a: &Args<'_, '_>) -> EvalResult<Value> {
                         .find(part, 0)
                         .map_or(Value::None, |at| Value::Number(aligned.index_of_offset(at) as f64)))
                 }
-                Value::List(items) => {
-                    let v = a.value(1)?;
+                _ => {
+                    let (items, v) = (a.list(0)?, a.value(1)?);
                     Ok(items
                         .iter()
                         .position(|item| equal(item, v))
                         .map_or(Value::None, |i| Value::Number(i as f64)))
                 }
-                other => Err(kind_error(a.name, "a list or a text", other)),
             }
         }
         "filter" => {
@@ -110,17 +114,18 @@ pub(super) fn call(ev: &mut Eval<'_>, a: &Args<'_, '_>) -> EvalResult<Value> {
                 Some(other) => return Err(kind_error(a.name, "a number", other)),
                 None => None,
             };
-            match a.value(0)? {
-                Value::List(items) => {
-                    let (from, to) = slice_range(items.len(), start, end);
-                    Ok(limits::sublist(items.get(from..to).unwrap_or_default().to_vec()))
-                }
-                Value::Text(text) => {
+            match a.form(|| usize::from(matches!(a.value(0), Ok(Value::Text(_))))) {
+                1 => {
+                    let text = a.text(0)?;
                     let aligned = Aligned::new(text);
                     let (from, to) = slice_range(aligned.count(), start, end);
                     Ok(Value::text(text.get(aligned.offset(from)..aligned.offset(to)).unwrap_or_default()))
                 }
-                other => Err(kind_error(a.name, "a list or a text", other)),
+                _ => {
+                    let items = a.list(0)?;
+                    let (from, to) = slice_range(items.len(), start, end);
+                    Ok(limits::sublist(items.get(from..to).unwrap_or_default().to_vec()))
+                }
             }
         }
         "concat" => {
@@ -154,7 +159,8 @@ pub(super) fn call(ev: &mut Eval<'_>, a: &Args<'_, '_>) -> EvalResult<Value> {
         "unique" => {
             a.arity(1, 2)?;
             let items = a.list(0)?;
-            let keys = if a.len() == 2 { run_keys(ev, items, a.lambda(1)?)? } else { items.to_vec() };
+            let by_key = a.form(|| usize::from(a.len() == 2)) == 1;
+            let keys = if by_key { run_keys(ev, items, a.lambda(1)?)? } else { items.to_vec() };
             let mut seen = Seen::default();
             let mut out = Vec::new();
             for (item, key) in items.iter().zip(&keys) {
@@ -194,13 +200,17 @@ pub(super) fn call(ev: &mut Eval<'_>, a: &Args<'_, '_>) -> EvalResult<Value> {
         "sum" => {
             a.arity(1, 2)?;
             let items = a.list(0)?;
-            let terms = if a.len() == 2 { run_keys(ev, items, a.lambda(1)?)? } else { items.to_vec() };
+            let mapped = a.form(|| usize::from(a.len() == 2)) == 1;
+            let terms = if mapped { run_keys(ev, items, a.lambda(1)?)? } else { items.to_vec() };
+            if terms.is_empty() {
+                return Ok(empty_sum(a.result_type(ev), ev.env.types()));
+            }
             let mut total = Value::Number(0.0);
             for (i, term) in terms.iter().enumerate() {
                 if Num::of(term).is_none() {
                     return Err(kind_error(a.name, "numbers, lengths, durations or angles", term));
                 }
-                // The first term sets the kind, so an empty sum is 0.
+                // The first term sets the kind.
                 total = if i == 0 {
                     term.clone()
                 } else {
@@ -229,7 +239,8 @@ pub(super) fn call(ev: &mut Eval<'_>, a: &Args<'_, '_>) -> EvalResult<Value> {
             a.arity(2, 3)?;
             let items = a.list(0)?;
             let keys = run_keys(ev, items, a.lambda(1)?)?;
-            let values = if a.len() == 3 { run_keys(ev, items, a.lambda(2)?)? } else { items.to_vec() };
+            let mapped = a.form(|| usize::from(a.len() == 3)) == 1;
+            let values = if mapped { run_keys(ev, items, a.lambda(2)?)? } else { items.to_vec() };
             let mut out = Record::new();
             for (key, value) in keys.into_iter().zip(values) {
                 match key {
@@ -244,7 +255,10 @@ pub(super) fn call(ev: &mut Eval<'_>, a: &Args<'_, '_>) -> EvalResult<Value> {
         }
         "range" => {
             a.arity(1, 3)?;
-            let (start, end) = if a.len() == 1 { (0.0, a.number(0)?) } else { (a.number(0)?, a.number(1)?) };
+            let (start, end) = match a.form(|| usize::from(a.len() > 1)) {
+                0 => (0.0, a.number(0)?),
+                _ => (a.number(0)?, a.number(1)?),
+            };
             let step = if a.len() == 3 { a.number(2)? } else { 1.0 };
             if step == 0.0 {
                 return Err(domain("The step of `range` cannot be 0."));
@@ -267,6 +281,14 @@ pub(super) fn call(ev: &mut Eval<'_>, a: &Args<'_, '_>) -> EvalResult<Value> {
         }
         _ => Err(EvalError::new("D2602", format!("There is no function `{}`.", a.name))),
     }
+}
+
+/// The sum of an empty list: the zero value of the call's `N` (05 §15.4,
+/// §2.3). An `N` no argument bound, as for `list<never>`, is a number.
+fn empty_sum(n: Option<&Type>, types: &dyn TypeEnv) -> Value {
+    n.filter(|n| matches!(n, Type::Number | Type::Length | Type::Duration | Type::Angle))
+        .and_then(|n| zero_value(n, types))
+        .map_or(Value::Number(0.0), |zero| cast::zero(&zero))
 }
 
 /// Runs a test lambda once per element, in order.
@@ -405,7 +427,7 @@ fn compare_keys(a: &Key<'_>, b: &Key<'_>, descending: bool) -> Ordering {
 fn sort(ev: &mut Eval<'_>, a: &Args<'_, '_>) -> EvalResult<Value> {
     a.arity(1, 3)?;
     let items = a.list(0)?;
-    let by_lambda = a.is_lambda(1);
+    let by_lambda = a.form(|| usize::from(a.is_lambda(1))) == 1;
     let order_at = if by_lambda { 2 } else { 1 };
     let descending = match a.optional(order_at)? {
         None => false,

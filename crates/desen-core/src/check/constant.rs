@@ -1,11 +1,20 @@
 //! Constant calls (spec 05 §5.9 item 2): the checker evaluates a call whose
-//! arguments are all constants once, with the engine's own evaluator. A
-//! call that fails is D2605; a `T?` result that is present has type `T`.
+//! arguments are all constants once, with the engine's own evaluator and
+//! the facts its walk recorded about the call's nodes (`eval::statics`), so
+//! the call runs as it would at runtime. A call that fails is D2605; a `T?`
+//! result that is present has type `T`.
+//!
+//! A constant that uses what this engine build does not carry, a function
+//! `eval::unimplemented_call` names or a dependency's name, is not
+//! evaluated: the build could not tell whether it fails, so it gives no
+//! D2605 and its result is unknown (docs/mvp-subset.md, Diagnostics).
 
 use std::rc::Rc;
 
 use super::env::PackageTypes;
-use crate::eval::{Env, EvalError, EvalResult, Locals, evaluate};
+use crate::eval::{Env, EvalError, EvalResult, Locals, NodeStatics, Statics, evaluate, unimplemented_call};
+use crate::syntax::node::Node;
+use crate::syntax::normal::for_each_child;
 use crate::types::TypeEnv;
 use crate::value::Value;
 
@@ -17,7 +26,8 @@ pub(crate) enum Outcome {
     Value(Value),
     /// The call fails at every run: the evaluator's message.
     Fails(String),
-    /// Not known at check time (a name, the clock, the budget).
+    /// Not known at check time (a name, the clock, the budget, what this
+    /// engine build does not carry).
     Unknown,
 }
 
@@ -25,6 +35,7 @@ pub(crate) enum Outcome {
 /// clock, so each of those is an error that makes the call unknown.
 struct ConstEnv<'t> {
     types: &'t PackageTypes,
+    statics: &'t Statics,
     steps: u64,
 }
 
@@ -85,6 +96,10 @@ impl Env for ConstEnv<'_> {
         self.types
     }
 
+    fn statics(&self, node: &Node) -> Option<&NodeStatics> {
+        self.statics.get(node)
+    }
+
     fn now(&mut self) -> EvalResult<f64> {
         Err(not_constant())
     }
@@ -106,9 +121,31 @@ impl Env for ConstEnv<'_> {
     }
 }
 
-/// Evaluates a constant call.
-pub(crate) fn evaluate_constant(call: &Value, types: &PackageTypes) -> Outcome {
-    let mut env = ConstEnv { types, steps: 0 };
+/// Whether a constant uses a function this engine build does not carry
+/// or a dependency's name.
+fn unimplemented(value: &Value) -> bool {
+    match value {
+        Value::List(items) => items.iter().any(unimplemented),
+        Value::Record(record) => record.iter().any(|(_, item)| unimplemented(item)),
+        Value::Expr(node) => match &**node {
+            Node::Call { function, args } if unimplemented_call(function, args).is_some() => true,
+            Node::Qualified { .. } => true,
+            node => {
+                let mut found = false;
+                for_each_child(node, &mut |child| found = found || unimplemented(child));
+                found
+            }
+        },
+        _ => false,
+    }
+}
+
+/// Evaluates a constant call with the facts recorded about its nodes.
+pub(crate) fn evaluate_constant(call: &Value, types: &PackageTypes, statics: &Statics) -> Outcome {
+    if unimplemented(call) {
+        return Outcome::Unknown;
+    }
+    let mut env = ConstEnv { types, statics, steps: 0 };
     let mut locals = Locals::new();
     match evaluate(call, &mut locals, &mut env) {
         Ok(value) => Outcome::Value(value),

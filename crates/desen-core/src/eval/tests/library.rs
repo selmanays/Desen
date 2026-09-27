@@ -1,6 +1,7 @@
 //! The function library (spec 05 §15).
 
 use super::*;
+use crate::eval::CallStatics;
 use crate::value::Color;
 
 fn b(x: bool) -> Value {
@@ -57,6 +58,39 @@ fn math() {
     assert_eq!(ok("atan2(0, -1)"), Value::Angle(180.0));
 }
 
+/// Evaluates `source` with the checker's choice of `form` and its result
+/// type recorded for its outermost call.
+fn run_typed(source: &str, form: usize, result: Type) -> EvalResult<Value> {
+    let value = parse(source);
+    let mut env = FakeEnv::new();
+    if let Some(statics) = env.statics.entry(&value) {
+        statics.call = Some(CallStatics { form, result });
+    }
+    evaluate(&value, &mut Locals::new(), &mut env)
+}
+
+fn run_form(source: &str, form: usize) -> EvalResult<Value> {
+    run_typed(source, form, Type::Any)
+}
+
+/// 05 §14.2 item 3: a call runs the form the checker chose, whatever its
+/// runtime arguments would fit, and an argument that does not fit the
+/// chosen form fails as its `any` cast would (R7006).
+#[test]
+fn a_call_runs_the_recorded_form() {
+    let inside = "inside(rect(1, 1, 3, 2), rect(0, 0, 3, 3))";
+    assert_eq!(run_form(inside, 0), Ok(b(false)));
+    assert_eq!(run_form(inside, 1), Ok(b(true)), "the Point form tests the corner");
+    assert_eq!(run_form("inside(point(1, 1), rect(0, 0, 3, 3))", 0).unwrap_err().code, "R7006");
+    assert_eq!(run_form("count({ a: 1 })", 1), Ok(num(1.0)));
+    assert_eq!(run_form("count({ a: 1 })", 0).unwrap_err().code, "R7006");
+    assert_eq!(run_form("count(\"abc\")", 0).unwrap_err().code, "R7006");
+    assert_eq!(run_form("index-of(\"abc\", \"b\")", 1), Ok(num(1.0)));
+    assert_eq!(run_form("index-of(\"abc\", \"b\")", 0).unwrap_err().code, "R7006");
+    assert_eq!(run_form("slice(\"abc\", 1)", 0).unwrap_err().code, "R7006");
+    assert_eq!(run_form("slice([1, 2], 1)", 1).unwrap_err().code, "R7006");
+}
+
 #[test]
 fn geometry() {
     assert_eq!(ok("point(1, 2)"), point(1.0, 2.0));
@@ -68,11 +102,11 @@ fn geometry() {
     assert_eq!(ok("inside(point(11, 0), rect(0, 0, 10, 10))"), b(false));
     assert_eq!(ok("inside(point(5, 5), none)"), b(false));
     assert_eq!(ok("inside(none, rect(0, 0, 1, 1))"), b(false));
-    // The Point form comes first and a Rect is a Point (05 §3.7 item 7), so
-    // a Rect `p` takes it, as in the checker: only its corner counts.
+    // The Rect form comes first (05 §15.2): a Rect `p` lies wholly inside.
     assert_eq!(ok("inside(rect(1, 1, 2, 2), rect(0, 0, 3, 3))"), b(true));
-    assert_eq!(ok("inside(rect(1, 1, 3, 2), rect(0, 0, 3, 3))"), b(true));
+    assert_eq!(ok("inside(rect(1, 1, 3, 2), rect(0, 0, 3, 3))"), b(false));
     assert_eq!(ok("inside(rect(4, 4, 1, 1), rect(0, 0, 3, 3))"), b(false));
+    assert_eq!(ok("inside({ x: 3, y: 3, width: -3, height: -3 }, rect(0, 0, 3, 3))"), b(true));
     let mut env = FakeEnv::new().var("p", text("corner"));
     assert_eq!(run_in(&mut env, "inside($p, rect(0, 0, 3, 3))").unwrap_err().code, "R7006");
     assert_eq!(ok("intersection(rect(0, 0, 10, 10), rect(5, 5, 10, 10))"), rect(5.0, 5.0, 5.0, 5.0));
@@ -181,6 +215,11 @@ fn collections() {
     );
     assert_eq!(ok("sum([1, 2, 3])"), num(6.0));
     assert_eq!(ok("sum([])"), num(0.0));
+    // An empty list gives the zero value of the call's N (05 §15.4).
+    assert_eq!(run_typed("sum([])", 0, Type::Duration), Ok(Value::Duration(0.0)));
+    assert_eq!(run_typed("sum([], $i -> $i.a)", 1, Type::Angle), Ok(Value::Angle(0.0)));
+    assert_eq!(run_typed("sum([])", 0, Type::Length), Ok(num(0.0)));
+    assert_eq!(run_typed("sum([])", 0, Type::Any), Ok(num(0.0)), "no argument bound N");
     assert_eq!(ok("sum([1s, 2s])"), Value::Duration(3000.0));
     assert_eq!(ok("sum([{ p: 2 }, { p: 3 }], $i -> $i.p)"), num(5.0));
     assert_eq!(ok("keys({ b: 1, a: 2 })"), texts(&["b", "a"]));
@@ -388,6 +427,38 @@ fn data_paths() {
     );
     assert_eq!(run_in(&mut env, "keys(delete-at($v, [\"x.y\"]))").unwrap(), texts(&["a"]));
     assert_eq!(run_in(&mut env, "delete-at($v, [\"nope\", 1]) == $v").unwrap(), b(true));
+}
+
+/// 05 §15.8: `put`, `merge` and `delete-at` walk the static type `T` of
+/// their value: a record's steps name its fields and its fields stay, a
+/// map's steps create keys, and the result is cast back to `T`.
+#[test]
+fn data_paths_follow_the_static_type() {
+    let t = Type::record([
+        (Rc::from("a"), Type::Number),
+        (Rc::from("b"), Type::optional(Type::Text)),
+        (Rc::from("m"), Type::map(Type::Number)),
+    ]);
+    let v = "{ a: 1, b: \"x\", m: { k: 1 } }";
+    let run = |call: &str| run_typed(&call.replace("V", v), 0, t.clone());
+    let with = |a: Value, b: Value, m: Value| record(&[("a", a), ("b", b), ("m", m)]);
+    assert_eq!(run("put(V, [\"c\"], 2)").unwrap_err().code, "R7002");
+    assert_eq!(run("put(V, [\"a\"], \"y\")").unwrap_err().code, "R7006");
+    assert_eq!(run("put(V, [\"a\"], 2)"), Ok(with(num(2.0), text("x"), record(&[("k", num(1.0))]))));
+    assert_eq!(
+        run("put(V, [\"m\", \"c\"], 2)"),
+        Ok(with(num(1.0), text("x"), record(&[("k", num(1.0)), ("c", num(2.0))])))
+    );
+    assert_eq!(run("merge(V, [], { c: 1 })").unwrap_err().code, "R7006");
+    assert_eq!(run("merge(V, [], { a: 2 })"), Ok(with(num(2.0), text("x"), record(&[("k", num(1.0))]))));
+    assert_eq!(
+        run("merge(V, [\"m\"], { c: 2 })"),
+        Ok(with(num(1.0), text("x"), record(&[("k", num(1.0)), ("c", num(2.0))])))
+    );
+    assert_eq!(run("delete-at(V, [\"b\"])"), Ok(with(num(1.0), Value::None, record(&[("k", num(1.0))]))));
+    assert_eq!(run("delete-at(V, [\"a\"])").unwrap_err().code, "R7006");
+    assert_eq!(run("delete-at(V, [\"c\"])"), Ok(with(num(1.0), text("x"), record(&[("k", num(1.0))]))));
+    assert_eq!(run("delete-at(V, [\"m\", \"k\"])"), Ok(with(num(1.0), text("x"), record(&[]))));
 }
 
 #[test]
