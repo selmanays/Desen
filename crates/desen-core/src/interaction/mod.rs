@@ -28,6 +28,7 @@
 pub mod constants;
 pub mod keys;
 pub mod pointer;
+pub mod scroll;
 
 use desen_frame::Os;
 
