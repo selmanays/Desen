@@ -12,7 +12,7 @@ use std::rc::Rc;
 
 use super::evaluate;
 use super::scope::{Cx, EVALUATION_STEPS, Scope};
-use super::world::{Budget, CopyId, G, LayerKind, LeafInfo, NodeKind, Site, SlotId, WatcherId};
+use super::world::{Budget, CopyId, G, LayerKind, LeafInfo, NodeKind, Origin, Site, SlotId, WatcherId};
 use crate::compile::{DefaultKey, Layer, PropLine, VariableValue};
 use crate::eval::{EvalError, EvalResult, Locals};
 use crate::reactive::{Compute, NodeId, ReadError};
@@ -144,7 +144,7 @@ fn spread(cx: &mut Cx<'_>, g: &mut G, thing: ThingRef, layer: LayerKind) -> Eval
             }
         }
     };
-    let identity = cx.w.site_identity(site);
+    let identity = cx.w.site_origin(site);
     let mut out: Vec<(&'static str, u32, Value)> = Vec::new();
     for (key, value) in map.iter() {
         let Some(targets) = spread_targets(key) else {
@@ -295,7 +295,8 @@ fn spread_node(cx: &mut Cx<'_>, g: &mut G, thing: ThingRef, layer: LayerKind) ->
 fn resolve_leaf(cx: &mut Cx<'_>, g: &mut G, thing: ThingRef, leaf: &'static str) -> Value {
     let program = cx.w.program.clone();
     let info = leaf_info(cx, leaf);
-    let Some((def, template, identity)) = cx.w.thing(thing).map(|t| (t.def, t.template, t.identity.clone()))
+    let Some((def, template, identity)) =
+        cx.w.thing(thing).map(|t| (t.def, t.template, cx.w.thing_origin(thing)))
     else {
         return info.default;
     };
@@ -323,7 +324,7 @@ fn resolve_leaf(cx: &mut Cx<'_>, g: &mut G, thing: ThingRef, leaf: &'static str)
             Ok(Value::None) => continue,
             Ok(value) => return finish(cx, leaf, &info, value, &identity),
             Err(error) => {
-                cx.w.report(error.code, format!("`{leaf}`: {}", error.message), Some(identity));
+                cx.w.report(error.code, format!("`{leaf}`: {}", error.message), identity);
                 return info.default;
             }
         }
@@ -373,7 +374,13 @@ pub(crate) fn winning_line(
     None
 }
 
-fn finish(cx: &mut Cx<'_>, leaf: &'static str, info: &LeafInfo, value: Value, identity: &Rc<str>) -> Value {
+fn finish(
+    cx: &mut Cx<'_>,
+    leaf: &'static str,
+    info: &LeafInfo,
+    value: Value,
+    identity: &Option<Origin>,
+) -> Value {
     let program = cx.w.program.clone();
     let converted = match &info.ty {
         Some(ty) => evaluate::convert(value, ty, &program.types),
@@ -386,7 +393,7 @@ fn finish(cx: &mut Cx<'_>, leaf: &'static str, info: &LeafInfo, value: Value, id
     match converted {
         Ok(value) => value,
         Err(error) => {
-            cx.w.report(error.code, format!("`{leaf}`: {}", error.message), Some(identity.clone()));
+            cx.w.report(error.code, format!("`{leaf}`: {}", error.message), identity.clone());
             info.default.clone()
         }
     }

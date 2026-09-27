@@ -15,7 +15,7 @@ use super::persist;
 use super::props::{self, eval_at};
 use super::scope::{Cx, EVALUATION_STEPS};
 use super::world::{
-    Budget, Copy, CopyId, DeclNodes, G, LayerKind, NodeKind, Persisted, Site, Slot, SlotId, ThingRec,
+    Budget, Copy, CopyId, DeclNodes, G, LayerKind, NodeKind, Origin, Persisted, Site, Slot, SlotId, ThingRec,
 };
 use crate::compile::{DefId, HandlerKind};
 use crate::value::{ThingRef, Value};
@@ -104,7 +104,7 @@ fn source_entries(
     report: bool,
 ) -> Vec<(Value, Option<Value>, Option<Value>)> {
     let Some(source) = cx.w.slot(slot).and_then(|s| s.source) else { return Vec::new() };
-    let identity = slot_identity(cx, slot);
+    let identity = slot_origin(cx, slot);
     let triples = match cx.read(g, source) {
         Ok(Value::List(items)) => items,
         Ok(_) => return Vec::new(),
@@ -132,8 +132,16 @@ fn source_entries(
     out
 }
 
-fn slot_identity(cx: &Cx<'_>, slot: SlotId) -> Rc<str> {
-    cx.w.slot(slot).map_or_else(|| Rc::from(""), |s| Rc::from(cx.w.program.identity(s.def).as_str()))
+/// Where diagnostics about a slot point: its parent's identity continued by
+/// the slot's definition.
+fn slot_origin(cx: &Cx<'_>, slot: SlotId) -> Origin {
+    match cx.w.slot(slot) {
+        Some(s) => Origin {
+            identity: Rc::from(slot_step(cx, s, s.def).as_str()),
+            file: cx.w.program.file_path(s.def),
+        },
+        None => Origin { identity: Rc::from(""), file: Rc::from("") },
+    }
 }
 
 fn add_copy(
@@ -205,7 +213,7 @@ fn copy_mounted(cx: &mut Cx<'_>, g: &mut G, copy: CopyId) -> Option<bool> {
         Ok(Value::Boolean(b)) => Some(b),
         Ok(_) => Some(true),
         Err(error) => {
-            let identity = cx.w.copy(copy).map(|c| c.slot).map(|s| slot_identity(cx, s));
+            let identity = cx.w.copy(copy).map(|c| c.slot).map(|s| slot_origin(cx, s));
             cx.w.report(error.code, format!("`existence.mounted`: {}", error.message), identity);
             None
         }
@@ -226,15 +234,21 @@ fn recursion_depth(cx: &Cx<'_>, parent: Option<ThingRef>, template: DefId) -> us
     count
 }
 
-fn identity_of(cx: &Cx<'_>, slot: &Slot, key: &Value, def: DefId) -> Rc<str> {
+/// A slot's runtime identity without a copy key (08 §6.2): the lexical
+/// parent's identity, `/.` into a template or `/` otherwise, and the name.
+fn slot_step(cx: &Cx<'_>, slot: &Slot, def: DefId) -> String {
     let program = &cx.w.program;
-    let Some(d) = program.def(def) else { return Rc::from("") };
-    let mut text = match slot.lexical.and_then(|(p, l)| cx.w.thing(p).map(|t| (t.identity.clone(), l))) {
+    let Some(d) = program.def(def) else { return String::new() };
+    match slot.lexical.and_then(|(p, l)| cx.w.thing(p).map(|t| (t.identity.clone(), l))) {
         Some((parent, LayerKind::Template)) => format!("{parent}/.{}", d.name),
         Some((parent, LayerKind::Own)) => format!("{parent}/{}", d.name),
         None => program.identity(def),
-    };
-    if d.repeat.is_some() {
+    }
+}
+
+fn identity_of(cx: &Cx<'_>, slot: &Slot, key: &Value, def: DefId) -> Rc<str> {
+    let mut text = slot_step(cx, slot, def);
+    if cx.w.program.def(def).is_some_and(|d| d.repeat.is_some()) {
         text.push('[');
         text.push_str(&escape(&key_text(key)));
         text.push(']');
@@ -275,7 +289,7 @@ pub(crate) fn mount(cx: &mut Cx<'_>, g: &mut G, copy: CopyId) -> Option<ThingRef
         cx.w.report(
             "R7204",
             format!("`{}` would nest more than {RECURSION_DEPTH} instances of its template.", def.name),
-            Some(identity),
+            Some(Origin { identity, file: program.file_path(slot.def) }),
         );
         return None;
     }
@@ -393,7 +407,7 @@ fn init_locals(cx: &mut Cx<'_>, g: &mut G, r: ThingRef, layer: LayerKind, layer_
     let program = cx.w.program.clone();
     let Some(d) = program.def(layer_def) else { return true };
     let site = Site::Thing(r, layer);
-    let identity = cx.w.site_identity(site);
+    let identity = cx.w.site_origin(site);
     for local in &d.layer.locals {
         let mut value = None;
         let mut address = None;
@@ -674,7 +688,7 @@ fn reconcile_children(cx: &mut Cx<'_>, g: &mut G, parent: ThingRef) {
         let Some(source) = cx.w.slot(*slot).and_then(|s| s.source) else { continue };
         if let Err(error) = cx.read(g, source) {
             // A failed source keeps its copies (07 §9 item 6).
-            let identity = slot_identity(cx, *slot);
+            let identity = slot_origin(cx, *slot);
             cx.w.report(error.code, format!("`structure.each`: {}", error.message), Some(identity));
             continue;
         }

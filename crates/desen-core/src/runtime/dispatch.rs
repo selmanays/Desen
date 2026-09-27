@@ -128,7 +128,7 @@ pub(crate) fn run_value(cx: &mut Cx<'_>, g: &mut G, site: Site, value: &Value, e
         Ok(()) => cx.commit(g),
         Err(error) => {
             cx.rollback(g);
-            let identity = cx.w.site_identity(site);
+            let identity = cx.w.site_origin(site);
             cx.w.report(error.code, error.message, Some(identity));
         }
     }
@@ -306,7 +306,7 @@ pub(crate) fn emit(cx: &mut Cx<'_>, g: &mut G, site: Site, name: &str, payload: 
     let emitter = cx.w.site_thing(site).ok_or_else(super::scope::detached)?;
     let depth = cx.w.dispatch_depth + 1;
     if depth > EMIT_DEPTH {
-        let identity = cx.w.site_identity(site);
+        let identity = cx.w.site_origin(site);
         cx.w.report(
             "R7203",
             format!("`emit {name}` would nest deeper than {EMIT_DEPTH}; it was dropped."),

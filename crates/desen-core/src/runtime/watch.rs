@@ -51,7 +51,7 @@ pub(crate) fn remove(cx: &mut Cx<'_>, g: &mut G, id: WatcherId) {
 
 fn report(cx: &mut Cx<'_>, id: WatcherId, error: crate::eval::EvalError) {
     let Some(thing) = cx.w.watcher(id).map(|w| w.thing) else { return };
-    let identity = cx.w.thing(thing).map(|t| t.identity.clone());
+    let identity = cx.w.thing_origin(thing);
     cx.w.report(error.code, format!("`logic.when`: {}", error.message), identity);
 }
 

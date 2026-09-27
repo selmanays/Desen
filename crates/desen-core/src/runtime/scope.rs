@@ -348,7 +348,7 @@ impl Env for Scope<'_, '_> {
         let reference = self.reference_thing();
         let (found, tie) = super::names::thing_by_id(self.cx.w, &index, id, reference);
         if tie {
-            let identity = self.cx.w.site_identity(self.site);
+            let identity = self.cx.w.site_origin(self.site);
             self.cx.w.report(
                 "R7001",
                 format!(

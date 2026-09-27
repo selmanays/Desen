@@ -366,3 +366,30 @@ fn environment_tasks_update_environment_readouts() {
     h.rt.environment_task(&mut *h.host, 2_000.0, &update);
     assert_eq!(h.leaf(s, "geometry.size.width"), Value::Number(500.0));
 }
+
+/// 10 §5.1: a diagnostic names the runtime identity and the file its
+/// definition is written in, the template file for a template's inside.
+#[test]
+fn diagnostics_carry_runtime_identities_and_source_files() {
+    let package = package(
+        "s",
+        &[
+            (
+                "templates/t.dsn",
+                "thing t\n  structure.template: true\n  structure.parameters: { $zero: number = 0 }\n\n  \
+                 thing inner\n    content.text.size: 1 / $zero\n",
+            ),
+            ("screens/s.dsn", "thing s\n  thing x\n    structure.instance: t\n    structure.each: [1, 2]\n"),
+        ],
+    );
+    let mut h = Harness::launch(&package);
+    let inner = h.find("screens/s.dsn#s/x[2]/.inner");
+    let _ = h.leaf(inner, "content.text.size");
+    let diagnostics = h.rt.take_diagnostics();
+    assert_eq!(diagnostics.len(), 1, "{diagnostics:#?}");
+    let d = &diagnostics[0];
+    assert_eq!(d.code, "R7004");
+    assert_eq!(d.file, "templates/t.dsn");
+    assert_eq!(d.identity.as_deref(), Some("screens/s.dsn#s/x[2]/.inner"));
+    assert_eq!(d.task, None, "a read outside a task");
+}

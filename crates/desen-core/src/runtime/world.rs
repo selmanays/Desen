@@ -453,16 +453,23 @@ impl World {
         }
     }
 
-    /// The runtime identity of a site's thing, for diagnostics.
-    pub fn site_identity(&self, site: Site) -> Rc<str> {
-        match site {
-            Site::Thing(r, _) => self.thing(r).map(|t| t.identity.clone()).unwrap_or_else(|| Rc::from("")),
-            Site::Copy(c, _) => self
-                .copy(c)
-                .and_then(|copy| self.slot(copy.slot))
-                .map(|slot| Rc::from(self.program.identity(slot.def).as_str()))
-                .unwrap_or_else(|| Rc::from("")),
-        }
+    /// Where a thing's diagnostics point (10 §5.1 items 3–4).
+    pub fn thing_origin(&self, r: ThingRef) -> Option<Origin> {
+        let t = self.thing(r)?;
+        Some(Origin { identity: t.identity.clone(), file: self.program.file_path(t.def) })
+    }
+
+    /// Where a site's diagnostics point: its thing, or for a copy that is
+    /// not mounted, its definition.
+    pub fn site_origin(&self, site: Site) -> Origin {
+        let origin = match site {
+            Site::Thing(r, _) => self.thing_origin(r),
+            Site::Copy(c, _) => self.copy(c).and_then(|copy| self.slot(copy.slot)).map(|slot| Origin {
+                identity: Rc::from(self.program.identity(slot.def).as_str()),
+                file: self.program.file_path(slot.def),
+            }),
+        };
+        origin.unwrap_or_else(|| Origin { identity: Rc::from(""), file: Rc::from("") })
     }
 
     /// The things of the tree in pre-order (07 §1).
@@ -520,16 +527,16 @@ impl World {
     }
 
     /// Reports a runtime diagnostic (10 §5): once per code and identity in
-    /// a task; the file is the identity's document file.
-    pub fn report(&mut self, code: &'static str, message: String, identity: Option<Rc<str>>) {
-        let key = (code, identity.clone().unwrap_or_else(|| Rc::from("")));
+    /// a task.
+    pub fn report(&mut self, code: &'static str, message: String, origin: Option<Origin>) {
+        let key = (code, origin.as_ref().map_or_else(|| Rc::from(""), |o| o.identity.clone()));
         if !self.reported.insert(key) {
             return;
         }
         let mut diagnostic = Diagnostic::new(code, message);
-        if let Some(identity) = identity.filter(|i| !i.is_empty()) {
-            let file = identity.split('#').next().unwrap_or("").to_string();
-            diagnostic = diagnostic.in_file(file).with_identity(identity.to_string());
+        if let Some(origin) = origin.filter(|o| !o.identity.is_empty()) {
+            diagnostic =
+                diagnostic.in_file(origin.file.to_string()).with_identity(origin.identity.to_string());
         }
         if let Some(task) = &self.task {
             diagnostic.task = Some(task.seq);
@@ -537,6 +544,14 @@ impl World {
         }
         self.diagnostics.push(diagnostic);
     }
+}
+
+/// The runtime identity of the thing a diagnostic is about and the file
+/// its definition is written in (10 §5.1).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Origin {
+    pub identity: Rc<str>,
+    pub file: Rc<str>,
 }
 
 /// What the runtime needs of a leaf's schema row, parsed once.

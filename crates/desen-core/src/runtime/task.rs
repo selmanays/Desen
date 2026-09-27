@@ -133,7 +133,7 @@ fn commit_persistence(cx: &mut Cx<'_>, g: &mut G) {
         if let Some(entry) = cx.w.persisted.get_mut(i) {
             entry.stored = value.clone();
         }
-        let identity = cx.w.thing(p.thing).map(|t| t.identity.clone());
+        let identity = cx.w.thing_origin(p.thing);
         let blob = match persist::encode(&value) {
             Ok(blob) => blob.into_bytes(),
             Err(unstorable) => {

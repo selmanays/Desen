@@ -208,6 +208,34 @@ fn a_property_row_commit_writes_the_document_and_persists_it() {
     again.find(&format!("{ROOT}/stage/workspace/board/.child[\"{id}\"]"));
 }
 
+/// docs/mvp.md, "Engine önkoşulları": the rows of the properties panel
+/// remount on every selection change. `cargo test --release -- --ignored`
+/// prints the cost.
+#[test]
+#[ignore = "measurement"]
+fn measure_a_selection_change() {
+    let mut h = launch();
+    let first = add_thing(&mut h, 340.0, 50.0);
+    let field_thing = row_field(&h, &first, "appearance.fill.color");
+    commit(&mut h, field_thing, "#FF0000");
+    let second = add_thing(&mut h, 440.0, 150.0);
+    let field_thing = row_field(&h, &second, "appearance.fill.color");
+    commit(&mut h, field_thing, "#00FF00");
+    let layer_row =
+        h.rt.things()
+            .into_iter()
+            .find(|t| t.identity.ends_with(&format!("layer[\"{first}\"]")))
+            .map(|t| t.thing)
+            .unwrap();
+    let things = h.rt.things().len();
+    let start = std::time::Instant::now();
+    h.click(layer_row);
+    let elapsed = start.elapsed();
+    let root = h.find(ROOT);
+    assert_eq!(h.state(root, "selection"), Value::Text(first));
+    println!("selection change with {things} things mounted: {elapsed:?}");
+}
+
 #[test]
 fn the_pages_panel_follows_the_document() {
     let mut h = launch();
