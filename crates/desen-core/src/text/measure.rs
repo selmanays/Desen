@@ -2,38 +2,72 @@
 //! paragraphs, behind [`crate::layout::Measure`].
 //!
 //! The runtime sets each text node's displayed text, style and kind before
-//! layout; a paragraph is shaped again only when one of them changed, and
-//! the heights asked at a width are remembered until then. After layout the
-//! runtime places each paragraph in its content box with
+//! layout. The paragraph is shaped when it is first measured, placed or
+//! asked for, so text that layout never reaches (a culled virtual item's,
+//! S7) is not shaped; it is shaped again only after one of them changed,
+//! and the heights asked at a width are remembered until then. After layout
+//! the runtime places each paragraph in its content box with
 //! [`TextMeasurer::place`] and paints and queries it from there.
+//!
+//! Shaping goes through a shape cache, so a text shown again in the same
+//! shaping style (a remounted row's label, a repeated button title) reuses
+//! the shaping of its earlier paragraph.
 
+use std::cell::OnceCell;
 use std::collections::BTreeMap;
+use std::rc::Rc;
 
 use crate::layout::{Measure, NodeId};
 
-use super::paragraph::{Overflow, Paragraph, ParagraphKind, TextBox, TextStyle};
+use super::paragraph::{Overflow, Paragraph, ParagraphKind, ShapeCache, TextBox, TextStyle};
 use super::registry::FontRegistry;
 
 /// How many widths each node remembers heights for: layout measures a node
 /// at a few widths per frame (fit width, final width, minimum).
 const REMEMBERED_WIDTHS: usize = 4;
 
+/// The bytes of shaped text the shape cache keeps for reuse: about two
+/// thousand short labels.
+const SHAPE_CACHE_BYTES: usize = 4 << 20;
+
+/// (width bits, fit height, first baseline) of a measurement.
+type Height = (u64, f64, Option<f64>);
+
 #[derive(Debug, Clone)]
 struct Entry {
-    paragraph: Paragraph,
-    /// (width bits, fit height, first baseline) of recent measurements.
-    heights: Vec<(u64, f64, Option<f64>)>,
+    /// What [`TextMeasurer::set`] gave, which the paragraph is built from.
+    text: Rc<str>,
+    style: TextStyle,
+    kind: ParagraphKind,
+    /// Shaped on first use.
+    paragraph: OnceCell<Paragraph>,
+    /// Recent measurements.
+    heights: Vec<Height>,
+}
+
+impl Entry {
+    /// Whether `text`, `style` and `kind` build the same paragraph.
+    fn matches(&self, text: &str, style: &TextStyle, kind: ParagraphKind) -> bool {
+        self.kind == kind && self.style.effective(kind) == style.effective(kind) && *self.text == *text
+    }
+
+    /// The paragraph, shaped without the shape cache: for
+    /// [`TextMeasurer::paragraph`], which cannot update the cache.
+    fn build(&self, fonts: &FontRegistry) -> Paragraph {
+        Paragraph::new(fonts, &self.text, &self.style, self.kind)
+    }
 }
 
 #[derive(Debug, Clone)]
 pub struct TextMeasurer {
     fonts: FontRegistry,
     nodes: BTreeMap<NodeId, Entry>,
+    cache: ShapeCache,
 }
 
 impl TextMeasurer {
     pub fn new(fonts: FontRegistry) -> TextMeasurer {
-        TextMeasurer { fonts, nodes: BTreeMap::new() }
+        TextMeasurer { fonts, nodes: BTreeMap::new(), cache: ShapeCache::new(SHAPE_CACHE_BYTES) }
     }
 
     /// The faces paragraphs shape with; `&FontRegistry` is the paint
@@ -44,13 +78,20 @@ impl TextMeasurer {
 
     /// Sets what node `node` displays: `content.text.value`, or a text
     /// input's display text (its value with any preedit, or its placeholder
-    /// when empty). Returns whether the paragraph was built again.
-    pub fn set(&mut self, node: NodeId, text: &str, style: &TextStyle, kind: ParagraphKind) -> bool {
-        if self.nodes.get(&node).is_some_and(|e| e.paragraph.matches(text, style, kind)) {
+    /// when empty). Returns whether that changes its paragraph, which is
+    /// then shaped on its next use.
+    pub fn set(&mut self, node: NodeId, text: &Rc<str>, style: &TextStyle, kind: ParagraphKind) -> bool {
+        if self.nodes.get(&node).is_some_and(|e| e.matches(text, style, kind)) {
             return false;
         }
-        let paragraph = Paragraph::new(&self.fonts, text, style, kind);
-        self.nodes.insert(node, Entry { paragraph, heights: Vec::new() });
+        let entry = Entry {
+            text: Rc::clone(text),
+            style: *style,
+            kind,
+            paragraph: OnceCell::new(),
+            heights: Vec::new(),
+        };
+        self.nodes.insert(node, entry);
         true
     }
 
@@ -64,39 +105,58 @@ impl TextMeasurer {
         self.nodes.retain(|&node, _| keep(node));
     }
 
+    /// Whether a node's paragraph has been shaped since its text was set.
+    pub fn is_shaped(&self, node: NodeId) -> bool {
+        self.nodes.get(&node).is_some_and(|e| e.paragraph.get().is_some())
+    }
+
+    /// A node's paragraph, shaped now when it was not yet. It is laid out
+    /// in the box it was last measured or placed in, or in an unbounded
+    /// box.
     pub fn paragraph(&self, node: NodeId) -> Option<&Paragraph> {
-        self.nodes.get(&node).map(|e| &e.paragraph)
+        let entry = self.nodes.get(&node)?;
+        Some(entry.paragraph.get_or_init(|| entry.build(&self.fonts)))
+    }
+
+    /// A node's paragraph, shaped, and its measurements.
+    fn shaped(&mut self, node: NodeId) -> Option<(&mut Paragraph, &mut Vec<Height>)> {
+        let entry = self.nodes.get_mut(&node)?;
+        if entry.paragraph.get().is_none() {
+            let paragraph = self.cache.paragraph(&self.fonts, &entry.text, &entry.style, entry.kind);
+            entry.paragraph = OnceCell::from(paragraph);
+        }
+        Some((entry.paragraph.get_mut()?, &mut entry.heights))
     }
 
     /// Lays a node's paragraph out in its final content box (for a text
     /// input, the box it scrolls in) and returns it for paint and queries.
     pub fn place(&mut self, node: NodeId, frame: TextBox) -> Option<&Paragraph> {
-        let entry = self.nodes.get_mut(&node)?;
-        entry.paragraph.layout(frame);
-        Some(&entry.paragraph)
+        let (paragraph, _) = self.shaped(node)?;
+        paragraph.layout(frame);
+        Some(paragraph)
     }
 
     /// The fit height and first baseline at `width`.
     fn measure(&mut self, node: NodeId, width: f64) -> (f64, Option<f64>) {
-        let Some(entry) = self.nodes.get_mut(&node) else { return (0.0, None) };
+        let Some((paragraph, heights)) = self.shaped(node) else { return (0.0, None) };
         let key = width.to_bits();
-        if let Some(&(_, height, baseline)) = entry.heights.iter().find(|(k, _, _)| *k == key) {
+        if let Some(&(_, height, baseline)) = heights.iter().find(|(k, _, _)| *k == key) {
             return (height, baseline);
         }
-        entry.paragraph.layout(TextBox::new(Some(width), None));
-        let height = entry.paragraph.visible_height();
-        let baseline = entry.paragraph.first_baseline();
-        if entry.heights.len() >= REMEMBERED_WIDTHS {
-            entry.heights.remove(0);
+        paragraph.layout(TextBox::new(Some(width), None));
+        let height = paragraph.visible_height();
+        let baseline = paragraph.first_baseline();
+        if heights.len() >= REMEMBERED_WIDTHS {
+            heights.remove(0);
         }
-        entry.heights.push((key, height, baseline));
+        heights.push((key, height, baseline));
         (height, baseline)
     }
 }
 
 impl Measure for TextMeasurer {
     fn max_content_width(&mut self, node: NodeId) -> f64 {
-        self.paragraph(node).map_or(0.0, Paragraph::max_content_width)
+        self.shaped(node).map_or(0.0, |(p, _)| p.max_content_width())
     }
 
     fn height_for_width(&mut self, node: NodeId, width: f64) -> f64 {
@@ -106,8 +166,8 @@ impl Measure for TextMeasurer {
     /// A `line` input scrolls its text horizontally, so its content minimum
     /// on that axis is 0 (L6, I9).
     fn min_content_width(&mut self, node: NodeId) -> f64 {
-        match self.paragraph(node) {
-            Some(p) if p.kind() != ParagraphKind::LineInput => p.min_content_width(),
+        match self.shaped(node) {
+            Some((p, _)) if p.kind() != ParagraphKind::LineInput => p.min_content_width(),
             _ => 0.0,
         }
     }
@@ -115,7 +175,7 @@ impl Measure for TextMeasurer {
     /// 0 for a `multiline` input, which scrolls vertically (L6, I9), and
     /// when `overflow` is not `visible`.
     fn min_content_height(&mut self, node: NodeId, width: f64) -> f64 {
-        match self.paragraph(node) {
+        match self.shaped(node).map(|(p, _)| &*p) {
             Some(p)
                 if p.kind() == ParagraphKind::MultilineInput || p.style().overflow != Overflow::Visible =>
             {
@@ -147,14 +207,15 @@ mod tests {
     fn paragraphs_are_rebuilt_only_when_their_input_changes() {
         let mut m = measurer();
         let style = TextStyle { size: 12.0, ..TextStyle::default() };
-        assert!(m.set(1, "Hello", &style, ParagraphKind::Text));
-        assert!(!m.set(1, "Hello", &style, ParagraphKind::Text));
-        assert!(m.set(1, "Hello!", &style, ParagraphKind::Text));
-        assert!(m.set(1, "Hello!", &TextStyle { size: 13.0, ..style }, ParagraphKind::Text));
-        assert!(m.set(1, "Hello!", &TextStyle { size: 13.0, ..style }, ParagraphKind::LineInput));
+        assert!(m.set(1, &"Hello".into(), &style, ParagraphKind::Text));
+        assert!(!m.set(1, &"Hello".into(), &style, ParagraphKind::Text));
+        assert!(m.set(1, &"Hello!".into(), &style, ParagraphKind::Text));
+        assert!(m.set(1, &"Hello!".into(), &TextStyle { size: 13.0, ..style }, ParagraphKind::Text));
+        assert!(m.set(1, &"Hello!".into(), &TextStyle { size: 13.0, ..style }, ParagraphKind::LineInput));
         // A change TX14 makes ineffective does not rebuild an input.
         let input = TextStyle { size: 13.0, ..style };
-        assert!(!m.set(1, "Hello!", &TextStyle { max_lines: Some(2), ..input }, ParagraphKind::LineInput));
+        let two_lines = TextStyle { max_lines: Some(2), ..input };
+        assert!(!m.set(1, &"Hello!".into(), &two_lines, ParagraphKind::LineInput));
         assert!(m.remove(1) && !m.remove(1));
         assert_eq!(m.max_content_width(1), 0.0);
         assert_eq!(m.first_baseline(1, 100.0), None);
@@ -164,7 +225,7 @@ mod tests {
     fn measurements_are_consistent() {
         let mut m = measurer();
         let style = TextStyle { size: 14.0, ..TextStyle::default() };
-        m.set(7, "The quick brown fox jumps over the lazy dog", &style, ParagraphKind::Text);
+        m.set(7, &"The quick brown fox jumps over the lazy dog".into(), &style, ParagraphKind::Text);
         let max = m.max_content_width(7);
         let one_line = m.height_for_width(7, max);
         assert!((one_line - 14.0 * 1.252).abs() < 1e-9);
@@ -175,16 +236,16 @@ mod tests {
         assert_eq!(m.min_content_height(7, max), one_line);
         assert!((m.first_baseline(7, max).unwrap() - 14.0 * 0.966).abs() < 1e-9);
         // Inputs scroll: no content minimum on their scrolling axis.
-        m.set(8, "a long value in a line input", &style, ParagraphKind::LineInput);
+        m.set(8, &"a long value in a line input".into(), &style, ParagraphKind::LineInput);
         assert_eq!(m.min_content_width(8), 0.0);
         assert!(m.min_content_height(8, 10.0) > 0.0);
         assert_eq!(m.height_for_width(8, 10.0), m.min_content_height(8, 10.0), "one line, never wrapped");
-        m.set(9, "a long value\nin a multiline input", &style, ParagraphKind::MultilineInput);
+        m.set(9, &"a long value\nin a multiline input".into(), &style, ParagraphKind::MultilineInput);
         assert_eq!(m.min_content_height(9, 10.0), 0.0);
         // An empty input keeps its line; an empty text has none.
-        m.set(10, "", &style, ParagraphKind::LineInput);
+        m.set(10, &"".into(), &style, ParagraphKind::LineInput);
         assert!(m.height_for_width(10, 50.0) > 0.0);
-        m.set(11, "", &style, ParagraphKind::Text);
+        m.set(11, &"".into(), &style, ParagraphKind::Text);
         assert_eq!((m.max_content_width(11), m.height_for_width(11, 50.0)), (0.0, 0.0));
     }
 
@@ -193,7 +254,7 @@ mod tests {
         let mut m = measurer();
         let style = TextStyle { size: 16.0, wrapping: Wrapping::Words, ..TextStyle::default() };
         let text = "Pages Layers Properties";
-        m.set(2, text, &style, ParagraphKind::Text);
+        m.set(2, &text.into(), &style, ParagraphKind::Text);
         let mut tree = LayoutTree::new();
         let root = Style { width: SizeValue::px(100.0), height: SizeValue::Fit, ..Style::default() };
         tree.insert_root(1, root).unwrap();
@@ -208,5 +269,112 @@ mod tests {
         assert_eq!(p.visible_line_count(), p.line_count());
         assert!((content.height - p.visible_height()).abs() < 1e-9);
         assert!(p.lines().all(|l| l.width <= content.width + 1e-9));
+    }
+
+    #[test]
+    fn text_is_shaped_on_its_first_use() {
+        let mut m = measurer();
+        let style = TextStyle { size: 12.0, ..TextStyle::default() };
+        let hello: Rc<str> = "Hello".into();
+        for node in 1..=7 {
+            m.set(node, &hello, &style, ParagraphKind::Text);
+        }
+        assert!((1..=7).all(|node| !m.is_shaped(node)), "set shapes nothing");
+        m.max_content_width(1);
+        m.min_content_width(2);
+        m.height_for_width(3, 50.0);
+        m.min_content_height(4, 50.0);
+        m.first_baseline(5, 50.0);
+        m.place(6, TextBox::new(Some(50.0), Some(20.0)));
+        assert!((1..=6).all(|node| m.is_shaped(node)));
+        assert!(!m.is_shaped(7));
+        assert!(m.paragraph(7).is_some_and(|p| p.text() == "Hello"));
+        assert!(m.is_shaped(7), "a paragraph asked for is shaped then");
+        // The same input keeps the shaped paragraph; another one waits for
+        // its next use.
+        assert!(!m.set(1, &"Hello".into(), &style, ParagraphKind::Text));
+        assert!(m.is_shaped(1));
+        assert!(m.set(1, &"Hello!".into(), &style, ParagraphKind::Text));
+        assert!(!m.is_shaped(1));
+        assert!(!m.is_shaped(99) && m.paragraph(99).is_none());
+    }
+
+    #[test]
+    fn a_text_shown_again_reuses_its_shaping() {
+        let mut m = measurer();
+        let style = TextStyle { size: 12.0, ..TextStyle::default() };
+        let first: Rc<str> = "Properties".into();
+        m.set(1, &first, &style, ParagraphKind::Text);
+        let width = m.max_content_width(1);
+        m.remove(1);
+        // A remounted row: another node, the same text in another value.
+        let again: Rc<str> = "Properties".into();
+        m.set(2, &again, &style, ParagraphKind::Text);
+        assert_eq!(m.max_content_width(2), width);
+        assert_eq!(m.paragraph(2).unwrap().text().as_ptr(), first.as_ptr(), "the kept shaping");
+        // Another size shapes the text again.
+        m.set(3, &again, &TextStyle { size: 13.0, ..style }, ParagraphKind::Text);
+        m.place(3, TextBox::default());
+        assert_eq!(m.paragraph(3).unwrap().text().as_ptr(), again.as_ptr());
+    }
+
+    /// Texts, styles and kinds that take the paragraph's different paths.
+    fn inputs() -> Vec<(&'static str, TextStyle, ParagraphKind)> {
+        use crate::layout::Length;
+        use crate::text::bundled::BundledFamily;
+        use crate::text::paragraph::TextAlign;
+        let texts = [
+            "",
+            "Hello",
+            "The quick brown fox jumps over the lazy dog  ",
+            "one\ntwo\n",
+            "Merhaba dünya — 你好世界 👋🏽 مرحبا",
+            "tab\tand\u{A0}no-break",
+        ];
+        let base = TextStyle { size: 13.0, ..TextStyle::default() };
+        let styles = [
+            base,
+            TextStyle { family: BundledFamily::Mono, italic: true, weight: 700.0, ..base },
+            TextStyle { line_height: Some(1.5), tracking: Length { px: -0.5, percent: 2.0 }, ..base },
+            TextStyle { alignment: TextAlign::Justify, wrapping: Wrapping::Characters, ..base },
+            TextStyle { overflow: Overflow::Ellipsis, max_lines: Some(1), ..base },
+            TextStyle { overflow: Overflow::MiddleEllipsis, wrapping: Wrapping::Off, ..base },
+            TextStyle { direction: crate::layout::Direction::Rtl, alignment: TextAlign::End, ..base },
+        ];
+        let kinds = [ParagraphKind::Text, ParagraphKind::LineInput, ParagraphKind::MultilineInput];
+        let mut out = Vec::new();
+        for text in texts {
+            for style in styles {
+                for kind in kinds {
+                    out.push((text, style, kind));
+                }
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn a_paragraph_shaped_on_use_is_the_one_built_up_front() {
+        let fonts = FontRegistry::bundled().unwrap();
+        let mut m = measurer();
+        let frames = [TextBox::new(Some(60.0), Some(30.0)), TextBox::new(Some(400.0), None)];
+        for (index, (text, style, kind)) in inputs().into_iter().enumerate() {
+            let node = index as NodeId;
+            m.set(node, &text.into(), &style, kind);
+            let mut expected = Paragraph::new(&fonts, text, &style, kind);
+            // Measured at one width, then placed in its box.
+            let height = m.height_for_width(node, 60.0);
+            expected.layout(TextBox::new(Some(60.0), None));
+            assert_eq!(height, expected.visible_height());
+            for frame in frames {
+                expected.layout(frame);
+                let placed = m.place(node, frame).unwrap();
+                assert_eq!(format!("{placed:?}"), format!("{expected:?}"), "{text:?} {style:?} {kind:?}");
+            }
+            // Asked for before any use: laid out in an unbounded box.
+            m.set(node, &format!("{text}.").into(), &style, kind);
+            let fresh = Paragraph::new(&fonts, &format!("{text}."), &style, kind);
+            assert_eq!(format!("{:?}", m.paragraph(node).unwrap()), format!("{fresh:?}"));
+        }
     }
 }

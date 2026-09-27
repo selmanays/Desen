@@ -1472,6 +1472,50 @@ fn anchoring_a_virtual_list_holds_through_the_passes_that_measure_it() {
 }
 
 #[test]
+fn culled_virtual_items_shape_their_text_when_they_enter_the_window() {
+    // 100 labelled 50 px copies of one `each` in a 100 px virtualizing
+    // scroller: only the rows in the window are laid out (S7 step 4).
+    let fake = rows_scene(100);
+    {
+        let mut f = fake.borrow_mut();
+        f.set(2, "scroll.virtualization", Value::Boolean(true));
+        for id in 3..103 {
+            f.each(id, 1);
+            f.set(id, "content.text.value", text(&format!("Row {id}")));
+        }
+    }
+    let mut engine = running(&fake);
+    let rows = |engine: &Engine, test: &dyn Fn(crate::layout::NodeId) -> bool| -> Vec<ThingId> {
+        (3..103).filter(|&id| engine.pipeline.node_of(id).is_some_and(test)).collect()
+    };
+    let shaped = |engine: &Engine| {
+        let measurer = engine.pipeline.measurer.as_ref().expect("the bundled fonts");
+        rows(engine, &|node| measurer.is_shaped(node))
+    };
+    let laid_out = |engine: &Engine| {
+        rows(engine, &|node| engine.pipeline.layout().node(node).is_some_and(|n| n.seen && !n.culled))
+    };
+    let first = laid_out(&engine);
+    assert!(!first.is_empty() && first.len() < 10, "{first:?}");
+    assert_eq!(shaped(&engine), first, "only the rows in the window are shaped");
+    engine.send(wheel_at(3.0, 1, (50.0, 50.0), (0.0, 2500.0), Modifiers::default()));
+    let out = tick(&mut engine, 3.5);
+    let now = laid_out(&engine);
+    assert!(now.iter().all(|id| !first.contains(id)), "{now:?}");
+    let mut expected = [first, now].concat();
+    expected.sort_unstable();
+    assert_eq!(shaped(&engine), expected, "the rows scrolled to are shaped, the others kept");
+    let glyphs: usize = frame_parts(&out)
+        .iter()
+        .map(|p| match p {
+            PartKind::Text(t) => t.glyphs.len(),
+            _ => 0,
+        })
+        .sum();
+    assert!(glyphs >= 6, "the rows scrolled to draw their text: {glyphs}");
+}
+
+#[test]
 fn the_layout_that_applies_a_reveal_takes_its_offset_as_given() {
     let view = View {
         viewport: crate::layout::Size::new(400.0, 300.0),

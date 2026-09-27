@@ -5,7 +5,9 @@
 //! [`Paragraph::new`] does the width-independent work once: grapheme
 //! clusters (UAX #29), font fallback per grapheme (TX4), script runs
 //! (UAX #24) and shaping, line break opportunities (UAX #14) and the
-//! intrinsic widths. [`Paragraph::layout`] breaks lines for a content box
+//! intrinsic widths. All of it but the intrinsic widths depends only on the
+//! text and the leaves shaping reads, so a `ShapeCache` lets paragraphs
+//! of one text share it. [`Paragraph::layout`] breaks lines for a content box
 //! (TX9), applies `max-lines` and `overflow` (TX10), aligns the lines (TX8)
 //! and places the block of visible lines (TX11). Every query then answers
 //! in content-box px: x from the content box's left edge, y from its top.
@@ -17,6 +19,7 @@
 //! (UAX #9) is not implemented, so the direction only decides what `start`
 //! and `end` mean.
 
+mod cache;
 mod lines;
 #[cfg(test)]
 mod render_tests;
@@ -26,16 +29,17 @@ mod style;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use cache::ShapeCache;
 pub use style::{Overflow, ParagraphKind, TextAlign, TextStyle, VerticalAlign, Wrapping};
 
 use std::ops::Range;
+use std::rc::Rc;
 
 use crate::paint::{Glyph, Point64, Rect64};
-use crate::unicode::{BreakKind, line_break_opportunities};
 
 use super::registry::FontRegistry;
 use lines::{LineBox, LineState};
-use shaping::{GAP, HANG, Shaped, TERMINATOR};
+use shaping::{GAP, HANG, ShapeStyle, Shaped, TERMINATOR};
 
 /// How far a width may exceed the available width and still fit: layout
 /// adds and removes padding, which can move a width by a few ulps.
@@ -155,19 +159,12 @@ pub struct DecorationSpan {
 
 #[derive(Debug, Clone)]
 pub struct Paragraph {
-    text: String,
     style: TextStyle,
     kind: ParagraphKind,
     tracking: f64,
-    shaped: Shaped,
-    /// `pen[i]`: the summed advances of the graphemes before `i`.
-    pen: Vec<f64>,
-    /// `fit_end[b]`: the boundary after the last grapheme before `b` that
-    /// neither hangs nor terminates a line, or the paragraph start.
-    fit_end: Vec<usize>,
-    /// `next_word_break[b]`: the first boundary at or after `b` where
-    /// UAX #14 allows a break, or `usize::MAX`.
-    next_word_break: Vec<usize>,
+    /// The text shaped in the style; a `ShapeCache` shares it between the
+    /// paragraphs of one text and shaping style.
+    shaped: Rc<Shaped>,
     max_content: f64,
     min_content: f64,
     state: LineState,
@@ -178,53 +175,18 @@ impl Paragraph {
     /// paragraph starts laid out in an unbounded box.
     pub fn new(fonts: &FontRegistry, text: &str, style: &TextStyle, kind: ParagraphKind) -> Paragraph {
         let style = style.effective(kind);
-        let shaped = shaping::shape_text(fonts, text, &style);
-        let n = shaped.graphemes.len();
-        let mut pen = Vec::with_capacity(n + 1);
-        let mut fit_end = Vec::with_capacity(n + 1);
-        let mut sum = 0.0;
-        pen.push(0.0);
-        fit_end.push(0);
-        let mut last = 0;
-        for (i, g) in shaped.graphemes.iter().enumerate() {
-            sum += g.advance;
-            pen.push(sum);
-            // A terminator does not hang: the paragraph after it starts fresh.
-            if !g.has(HANG) {
-                last = i + 1;
-            }
-            fit_end.push(last);
-        }
-        let mut next_word_break = vec![usize::MAX; n + 1];
-        let mut index = 0;
-        for opportunity in line_break_opportunities(text) {
-            if opportunity.kind != BreakKind::Allowed {
-                continue;
-            }
-            while shaped.graphemes.get(index).is_some_and(|g| g.start < opportunity.offset) {
-                index += 1;
-            }
-            if shaped.graphemes.get(index).is_some_and(|g| g.start == opportunity.offset)
-                && let Some(slot) = next_word_break.get_mut(index)
-            {
-                *slot = index;
-            }
-        }
-        for b in (0..n).rev() {
-            let after = next_word_break.get(b + 1).copied().unwrap_or(usize::MAX);
-            if let Some(slot) = next_word_break.get_mut(b) {
-                *slot = (*slot).min(after);
-            }
-        }
+        let shaped = shaping::shape_text(fonts, Rc::from(text), &ShapeStyle::of(&style));
+        Paragraph::with_shaped(Rc::new(shaped), style, kind)
+    }
+
+    /// The paragraph of a text shaped in `ShapeStyle::of(&style)`, where
+    /// `style` is already effective for `kind`.
+    fn with_shaped(shaped: Rc<Shaped>, style: TextStyle, kind: ParagraphKind) -> Paragraph {
         let mut paragraph = Paragraph {
-            text: text.to_owned(),
             tracking: style.tracking_px(),
             style,
             kind,
             shaped,
-            pen,
-            fit_end,
-            next_word_break,
             max_content: 0.0,
             min_content: 0.0,
             state: LineState::default(),
@@ -237,7 +199,7 @@ impl Paragraph {
     }
 
     pub fn text(&self) -> &str {
-        &self.text
+        &self.shaped.text
     }
 
     /// The effective style (TX14 applied, numbers sanitized).
@@ -256,22 +218,22 @@ impl Paragraph {
 
     /// Whether `text`, `style` and `kind` would build this same paragraph.
     pub fn matches(&self, text: &str, style: &TextStyle, kind: ParagraphKind) -> bool {
-        self.kind == kind && self.style == style.effective(kind) && self.text == text
+        self.kind == kind && self.style == style.effective(kind) && *self.shaped.text == *text
     }
 
     // --- widths -------------------------------------------------------------
 
     fn pen_at(&self, b: usize) -> f64 {
-        self.pen.get(b).copied().unwrap_or(0.0)
+        self.shaped.pen.get(b).copied().unwrap_or(0.0)
     }
 
     fn fit_end_at(&self, b: usize) -> usize {
-        self.fit_end.get(b).copied().unwrap_or(b)
+        self.shaped.fit_end.get(b).copied().unwrap_or(b)
     }
 
     /// The first boundary at or after `b` where UAX #14 allows a break.
     fn next_word_break_at(&self, b: usize) -> usize {
-        self.next_word_break.get(b).copied().unwrap_or(usize::MAX)
+        self.shaped.next_word_break.get(b).copied().unwrap_or(usize::MAX)
     }
 
     fn has_flag(&self, g: usize, flag: u8) -> bool {
@@ -464,7 +426,7 @@ impl Paragraph {
     // --- offsets and lines --------------------------------------------------
 
     fn byte_offset(&self, g: usize) -> usize {
-        self.shaped.graphemes.get(g).map_or(self.text.len(), |gr| gr.start)
+        self.shaped.graphemes.get(g).map_or(self.shaped.text.len(), |gr| gr.start)
     }
 
     /// The grapheme boundary at or before `offset`, as a grapheme index.
