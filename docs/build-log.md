@@ -9,6 +9,7 @@ MVP'nin inşası sırasında yapılanların kısa kaydı. En yeni kayıt en üst
 - **Sabit çağrılar.** Engine'in taşımadığı bir function'ın sabit çağrısı artık panelde yanlış bir D2605 vermiyor (örneğin `upper("a")`).
 - **Emit kuyruğu.** Enter ve ayrılma commit'leri ve clipboard komutları built-in event olarak kuyruğa giriyor; engine kuyruğu boşalana kadar işliyor (06 §4.8, §9.3).
 - **R7403.** Load kapısı gerçeklenmeyen yapıları R7403 ile bildiriyor. `desen check` de aynı kapıyı çalıştırıyor, bu yüzden `docs/samples` örnekleri artık R7403 hatalarıyla çıkıyor.
+- **Tarayıcıda bulunan bir playground hatası.** `any ?? text` cast'i spec'teki gibi çalışınca, `identity.metadata: { label: 5 }` Layers satırını R7006 ile boş bırakıyordu. Spec'e göre etiket sadece text'tir (schema/01 I3); playground artık text olmayan bir değerde sıradaki adı gösteriyor. Testi eklendi.
 - **THING_DEPTH.** Runtime 256'dan derin thing'leri mount etmiyor (R7214); engine her scene'de aynı sınırı uyguluyor ve layout'taki sessiz kesme kalktı. Tam derinlikte bir ağacın layout, boya ve isabet testi 1 MiB stack'te (wasm'ın stack'i) test ediliyor.
 
 **08:30 — 3. dalga birleşti.** 920 test geçiyor, `scripts/check.sh` yeşil. Playground tarayıcıda yeniden denendi: açılış, seçim, panel kaydırma ve Tab'la odağın gösterilmesi çalışıyor.
