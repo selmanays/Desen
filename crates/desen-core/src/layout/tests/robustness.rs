@@ -203,6 +203,26 @@ fn a_tree_deeper_than_the_limit_is_cut_and_reported_without_overflowing_a_small_
 }
 
 #[test]
+fn a_grid_stops_placing_at_its_cell_limit() {
+    let mut tree = LayoutTree::new();
+    let columns = vec![Track::Fr(1.0); 5000];
+    tree.insert_root(
+        0,
+        Style { flow: Flow::Grid { columns, rows: vec![], row_gap: None }, ..Style::DEFAULT },
+    )
+    .unwrap();
+    for id in 1..=6 {
+        let style = Style { span_columns: u32::MAX, span_rows: u32::MAX, ..sized(px(1.0), px(1.0)) };
+        tree.insert_child(0, id, style).unwrap();
+    }
+    let mut layout = Layout::new();
+    layout.compute(&tree, &Environment::default(), &mut NoText);
+    // Spans clamp to 1000 × 1000 cells, so four children fit in 4 × 2^20.
+    assert!(layout.node(4).unwrap().seen);
+    assert!(!layout.node(5).unwrap().seen);
+}
+
+#[test]
 fn sparse_ids_are_fine() {
     let mut tree = LayoutTree::new();
     tree.insert_root(5000, Style::DEFAULT).unwrap();

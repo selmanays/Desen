@@ -5,9 +5,13 @@ use super::geom::{Axis, Rect, Size};
 use super::style::{Alignment, Direction, Distribution, Flow, Justification, SizeValue, Track, finite};
 use super::tree::NodeId;
 
-/// The most tracks a grid axis may have and the largest span; the spec sets
-/// no bound, and one is needed to keep the occupancy grid finite.
+/// The most declared tracks a grid axis may have and the largest span; the
+/// spec sets no bound, and one is needed to keep the occupancy grid finite.
 pub const GRID_TRACK_LIMIT: usize = 1000;
+
+/// The most cells (rows × columns) a grid places children in. Children that
+/// would need a cell beyond it are not placed and so not laid out.
+pub const GRID_CELL_LIMIT: usize = 1 << 22;
 
 #[derive(Debug, Clone, Copy)]
 struct Cell {
@@ -46,21 +50,24 @@ impl Solver<'_> {
         let mut cells = Vec::with_capacity(len);
         let mut occupied: Vec<bool> = Vec::new();
         let mut cursor = 0usize;
-        for i in 0..len {
+        'children: for i in 0..len {
             let child = self.flow_child(info.flow_start as usize + i);
             let cs = self.style(child);
             let cols = (cs.span_columns.max(1) as usize).min(ncols);
             let span_rows = (cs.span_rows.max(1) as usize).min(GRID_TRACK_LIMIT);
             let mut pos = cursor;
-            loop {
+            let needed = loop {
                 let (row, col) = (pos / ncols, pos % ncols);
+                let needed = (row + span_rows).saturating_mul(ncols);
+                if needed > GRID_CELL_LIMIT {
+                    break 'children;
+                }
                 if col + cols <= ncols && area_free(&occupied, ncols, row, col, span_rows, cols) {
-                    break;
+                    break needed;
                 }
                 pos += 1;
-            }
+            };
             let (row, col) = (pos / ncols, pos % ncols);
-            let needed = (row + span_rows) * ncols;
             if occupied.len() < needed {
                 occupied.resize(needed, false);
             }
