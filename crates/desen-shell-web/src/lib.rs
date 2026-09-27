@@ -12,6 +12,7 @@
 #![deny(unsafe_code)]
 
 pub mod pixels;
+pub mod raster;
 pub mod shell;
 pub mod wire;
 

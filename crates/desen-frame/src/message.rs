@@ -174,6 +174,16 @@ pub struct KeyInput {
     pub text: Option<String>,
     pub repeat: bool,
     pub modifiers: Modifiers,
+    /// On every `down` of mod+v: the plain text and files the shell read
+    /// for that press; `None` on every other key input (09 §4.4 item 6).
+    pub clipboard: Option<PastedContent>,
+}
+
+/// Clipboard content delivered with the input that starts a paste.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PastedContent {
+    pub text: Option<String>,
+    pub files: Vec<File>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

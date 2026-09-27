@@ -49,7 +49,7 @@ UX'e odaklanılmaz; önce çalıştığı görülür, UX sonra iyileştirilir.
 - Boş alana tıklanırsa yeni thing page'in child'ı olur. Bir thing'in üstüne tıklanırsa onun child'ı olur. Things (children'ı olan thing'ler) böyle oluşur.
 - Yeni thing hemen seçilir ve tool Select'e döner.
 - Doğum noktasını editor tutar. Thing ilk property'sini aldığında doğum noktası `geometry.position.x` ve `.y` olarak yazılır. Böylece görünür olduğunda doğduğu yerde durur.
-- Page'ler, kendilerine `layout.flow` verilmedikçe serbest yerleşimli birer tahtadır, yani page'in child'ları tıklanan yerde durur. Bir thing'in içine eklenen child ise o thing'in layout'una uyar; `geometry.position` sadece parent'ın layout'u serbestse yazılır.
+- Page'ler, kendilerine `layout.flow` verilmedikçe serbest yerleşimli birer tahtadır, yani page'in child'ları tıklanan yerde durur. Bir thing'in içine eklenen child ise o thing'in layout'una uyar; `geometry.position` sadece parent'ın layout'u serbestse yazılır. Serbest olmayan bir layout'ta `x` ve `y` sadece görsel bir kaydırma olurdu ([language/schema/01](language/schema/01-geometry-layout.md) G3).
 
 **Seçim işareti**
 - Seçili thing'in etrafında editor bir seçim çerçevesi çizer. Bu çerçeve thing'in kendisi değil, editor'ün overlay'indeki başka bir thing'dir.
@@ -74,16 +74,16 @@ UX'e odaklanılmaz; önce çalıştığı görülür, UX sonra iyileştirilir.
 - Görünüm, davranış ve state aynı satır biçimini kullanır, çünkü dilde bir thing'in her şeyi bir property satırıdır:
 
   ```
-  manipulation.draggable           [true]
+  manipulation.draggable           [move]
   appearance.fill.color            [#0D99FF]
   content.text.value               ["Hello"]
   interaction.pointer.click        [toggle $open]
   state.local                      [{ $count: number = 0 }]
   ```
-- Metin değerleri tırnak içinde yazılır (`"Hello"`). Tırnaksız `Hello` bir symbol olarak okunur.
+- Metin değerleri tırnak içinde yazılır (`"Hello"`). Tırnaksız `hello` bir symbol olarak okunur; büyük harfle başlayan tırnaksız `Hello` bir hatadır.
 - Değer, Enter'a basınca ya da input'tan çıkınca atanır. Bu, tek satırlık input'un engine'deki evrensel davranışıdır; playground bir kısayol eklemez. Bir tıklama input'tan çıkmaya da sebep oluyorsa önce değer atanır, sonra tıklama işlenir. Böylece değer kaybolmaz ve doğru thing'e gider.
 - Atanan metin Desen diliyle parse edilir ve property'nin type'ına göre kontrol edilir:
-  - geçerliyse property atanır ve canvas hemen güncellenir,
+  - geçerliyse property atanır; değer sadece literal'lerden oluşuyorsa canvas hemen güncellenir (ifadeler için MVP dışı),
   - boşsa ya da `none` ise property silinir,
   - geçersizse satırın altında hata metni görünür, değer atanmaz.
 - `structure.template`, `structure.instance`, `structure.each` ve `structure.spread` satırları salt okunurdur. Template dosyaları ve package kuralları gerektirirler; playground'daki bir page'de anlam taşımazlar.
@@ -93,7 +93,7 @@ UX'e odaklanılmaz; önce çalıştığı görülür, UX sonra iyileştirilir.
 **Pages panel (sol)**
 - Sol üstte "Pages" başlığı altında page'ler listelenir, altında bir "+ Page" satırı vardır.
 - "+ Page" yeni ve boş bir page doğurur ve onu açar.
-- Bir page'e tıklamak onu canvas'ta açar ve seçer. Seçili page'in property'leri sağ panelde düzenlenir. Listede page'in etiketi, yani `identity.metadata`'nın `label` key'i görünür (`identity.metadata: { label: "Home" }`); etiket yoksa "Page 1", "Page 2" gibi listedeki sırası görünür. Ad (`identity.name`) bir property satırı değildir ve panelde yoktur ([language/08](language/08-document-editor.md) §8.7 madde 3).
+- Bir page'e tıklamak onu canvas'ta açar ve seçer. Seçili page'in property'leri sağ panelde düzenlenir. Listede page'in etiketi, yani `identity.metadata`'nın `label` key'i görünür (`identity.metadata: { label: "Home" }`); etiket yoksa "Page 1", "Page 2" gibi listedeki sırası görünür. Ad (`identity.name`) bir property satırı değildir ve panelde yoktur ([language/schema/01](language/schema/01-geometry-layout.md) I2); etiketin davranışı [language/08](language/08-document-editor.md) §8.7 madde 3'tedir.
 
 **Layers panel (sol, Pages'in altında)**
 - Açık page'in thing'lerini katmanlı bir ağaç olarak gösterir: her thing bir satırdır, child'ları bir kademe içeride durur.
@@ -113,7 +113,8 @@ UX'e odaklanılmaz; önce çalıştığı görülür, UX sonra iyileştirilir.
 - Sürükleyerek taşıma ve boyutlandırma, marquee, çoklu seçim.
 - Undo ve redo.
 - Template, instance, publish ve backend.
-- Tasarımı canlı çalıştırma (preview). Bir sonraki MVP'nin konusu; bu MVP'nin önceliği statik tasarımı kanıtlamak. Davranış satırları yazılıp saklanır ama çalışmaz; duruma bağlı değerler (`self.interaction.pointer.hovered ? … : …` gibi) canvas'ta hesaplanmaz.
+- Canvas'ta editor'ün kullanmadığı görsel satırların çizimi: bu satırlar saklanır ama görsel etkisi yoktur ([mvp-subset.md](mvp-subset.md)).
+- Tasarımı canlı çalıştırma (preview). Bir sonraki MVP'nin konusu; bu MVP'nin önceliği statik tasarımı kanıtlamak. Davranış satırları yazılıp saklanır ama çalışmaz. Canvas hiçbir ifade değerini hesaplamaz: duruma bağlı olanlar (`self.interaction.pointer.hovered ? … : …` gibi) da sabit olanlar (`rgb(255, 0, 0)`, `8 * 2` gibi) da saklanır ama çizilmez; sadece literal'lerden oluşan plain değerler çizilir ([language/08](language/08-document-editor.md) §2).
 
 ## Ortam
 

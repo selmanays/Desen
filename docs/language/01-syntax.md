@@ -232,7 +232,7 @@ U+200C ve U+200D E'de değildir, çünkü yazı sistemleri ve emoji onlara ihtiy
    - sol operand'ı (negatif olabilen) bir yüzde literal'i, sağ operand'ı işaretsiz bir sayı literal'i olan `+` ya da `-`: karışık bir length (`100% - 16`).
 
    Başka hiçbir şey katlanmaz; `1 + 1` bir ifade olarak kalır.
-2. **Bare adlar.** Değer konumunda bir bare NAME symbol, noktalı bir bare ad path olarak saklanır. `alias::name` bir `qualified` node'udur. Tek segmentli path yoktur: path bekleyen bir yere yazılan bare NAME bir symbol'dür ve checker onu kabul eder.
+2. **Bare adlar.** Değer konumunda bir bare NAME symbol, noktalı bir bare ad path olarak saklanır. `alias::name` bir `qualified` node'udur. Belgede tek segmentli path yoktur: path bekleyen bir yere yazılan bare NAME symbol olarak saklanır ve checker onu orada tek segmentli bir path'e çevirir ([05-expressions-types-functions.md](05-expressions-types-functions.md) §5.4).
 3. Parser bir bare adın neyi gösterdiğine hiç karar vermez. Checker onu beklenen type'a göre bir symbol member'ı, bir asset, bir template ya da bir screen olarak çözer ([05-expressions-types-functions.md](05-expressions-types-functions.md)).
 4. Plain değer ile `expr` node'u arasındaki sınır, op tablosu ve normal form [08-document-editor.md](08-document-editor.md)'dedir.
 
@@ -625,8 +625,8 @@ trigger-key = "logic.when" "(" expr [ "," "changes" ] ")" ;
 handle-key  = ( "network.stream" | "network.response" ) "(" VAR ")" ;
 ```
 
-1. `EVENT-PATH`, `key` sütunu boş olan `handler` class'ından bir path'tir. `LEAF-OR-GROUP-PATH` bir leaf, mode group ya da alias path'i, veya shorthand'i olan bir group path'idir. `DECLARATION-PATH` yedi declaration key'inden biridir: `structure.parameters`, `state.local`, `state.derived`, `state.persistence`, `state.history`, `data.binding`, `events.custom`.
-2. Hiçbir biçime uymayan bir key D2102'dir. Class'ı key olarak kullanılamayan bir path D2104'tür; shorthand'i olmayan bir group D2101'dir.
+1. `EVENT-PATH`, `key` sütunu boş olan `handler` class'ından bir path'tir. `LEAF-OR-GROUP-PATH` bir leaf, mode group ya da alias path'i, veya shorthand'i ya da composite type'ı olan bir group path'idir ([schema/00-model.md](schema/00-model.md) §3.1, §7.3). `DECLARATION-PATH` yedi declaration key'inden biridir: `structure.parameters`, `state.local`, `state.derived`, `state.persistence`, `state.history`, `data.binding`, `events.custom`.
+2. Hiçbir biçime uymayan bir key D2102'dir. Class'ı key olarak kullanılamayan bir path D2104'tür; shorthand'i ve composite'i olmayan bir group D2101'dir.
 3. Bir prefix'ten sonra tek bir NAME bir custom event'tir; bir path bir ontology event'idir. İkisi hiçbir zaman çakışmaz.
 4. `events.listen.`'den sonraki ilk segment her zaman dinlenen thing'in adıdır.
 5. Her biçimin neyi seçtiği, filtre argument'larının kuralları ve anlamsal tekrarlar [06-behavior.md](06-behavior.md)'dedir; class'lar ve `key` sütunu [schema/00-model.md](schema/00-model.md)'dedir.

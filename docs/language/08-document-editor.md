@@ -935,7 +935,7 @@ type Scope
 ```
 
 1. `properties` bir leaf'i ya da mode group'u, bir kaynak onu yazdığında tutar. Key'ler tam leaf ve mode-group path'leridir; group ve alias satırları kapsadıkları leaf'lere açılır. Değerler çözülmüş değerlerdir: token'lar aktif mode'a göre çözülür, thing type'lı değerler hedef node'un `id`'sidir.
-2. **Canvas'ta etkisiz path'ler.** Etkisi thing'in kendi çiziminin dışına taşan path'ler `properties`'e hiç girmez: `system.*`, `navigation.*`, `motion.*`, `interaction.focus.*`, `accessibility.live-region.*`, `accessibility.semantics.modal` (editor'ün arayüzünü assistive teknolojiden gizlerdi), `content.video.playing`, `content.audio.playing` ve `content.embedded` ile altındakiler. Handler, declaration ve `structure.*` path'leri değer değildir ve zaten girmez.
+2. **Canvas'ta etkisiz path'ler.** Etkisi thing'in kendi çiziminin dışına taşan path'ler `properties`'e hiç girmez: `system.*`, `navigation.*`, `motion.*`, `interaction.focus.*`, `accessibility.live-region.*`, `accessibility.semantics.modal` (editor'ün arayüzünü assistive teknolojiden gizlerdi), `content.video.playing`, `content.audio.playing` ve `content.embedded` ile altındakiler. `existence.mounted` da girmez; onu `mounted` taşır (§9.1 madde 2) ve spread onu kabul etmez ([03](03-things.md) §9). Handler, declaration ve `structure.*` path'leri değer değildir ve zaten girmez.
 
 ### 9.3 Canvas'ın çizimi
 

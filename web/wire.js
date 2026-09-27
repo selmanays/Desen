@@ -5,7 +5,7 @@
 // u32 fields are Numbers, byte strings are Uint8Array, enums are the spec's
 // kebab-case names, optional values are null.
 
-export const WIRE_VERSION = 1;
+export const WIRE_VERSION = 2;
 export const MAX_NESTING = 256;
 
 export const POINTER_PHASE = ['down', 'move', 'up', 'cancel', 'leave'];
@@ -584,6 +584,10 @@ function writeInput(w, input) {
       w.option(input.text, (s) => w.str(s));
       w.bool(input.repeat);
       writeModifiers(w, input.modifiers);
+      w.option(input.clipboard ?? null, (c) => {
+        w.option(c.text, (s) => w.str(s));
+        w.list(c.files, (f) => writeFile(w, f));
+      });
       break;
     case 'clipboard':
       w.code(CLIPBOARD_COMMAND, input.command);
@@ -658,6 +662,7 @@ function readInput(r) {
         text: r.option(r.str),
         repeat: r.bool(),
         modifiers: readModifiers(r),
+        clipboard: r.option(() => ({ text: r.option(r.str), files: r.list(() => readFile(r)) })),
       };
     case 'text':
       return readTextEvent(r);

@@ -65,11 +65,11 @@ Playground'un yazdığı ve okuduğu path'ler, domain'e göre:
 | IDENTITY | `identity.id` | `@{…}` araması | [schema/01](language/schema/01-geometry-layout.md) I1 |
 | EXISTENCE | `existence.mounted` (ifade), `.visible` (ifade), `.enabled` | effective `existence.visible` | E1–E3 |
 | GEOMETRY | `geometry.size` (shorthand), `.width`, `.height` (px, `fill`); `geometry.position` (`relative`, `absolute`), `.x`, `.y`, `.alignment` | `geometry.space.bounds(space)`, `geometry.space.convert(p, from, to)` | G1, G3, G5, G13 |
-| LAYOUT | `layout.flow` (`horizontal`, `vertical`, `overlay`, `free`), `layout.distribution.gap`, `.padding` (group, `horizontal` ve `vertical` alias'ları, `start`, `end`) | `layout.flow`, effective `layout.direction`, `layout.distribution.padding.start`, `.end`, `.top` | L1–L5, L9–L11, L13–L15 |
+| LAYOUT | `layout.flow` (`horizontal`, `vertical`, `overlay`, `free`), `layout.distribution.gap`, `.padding` (group, `horizontal` ve `vertical` alias'ları, `start`, `end`) | `layout.flow`, effective `layout.direction`, `layout.distribution.padding.start`, `.end`, `.top` | L1–L6, L9–L11, L13–L15 |
 | APPEARANCE | `appearance.fill.color`, `appearance.border.width` (group, `top`, `start`, `end`), `.border.color`, `.border.radius`, `appearance.clipping` | — | [schema/02](language/schema/02-appearance-content.md) PA1, PA3, PA4, PA6, PA9, PA10 |
 | CONTENT | `content.text.value`, `.size`, `.weight` (400, 600), `.fill`, `.font` (`mono`), `.vertical-alignment` | — | TX1–TX5, TX8, TX9, TX11, TX14 |
-| INTERACTION | `interaction.pointer.click`, `.pointer.passthrough`, `interaction.cursor` (`default`, `pointer`, `crosshair`), `interaction.focus.focusable` | `event.position(space)` | [schema/03](language/schema/03-interaction-input.md) P3–P5 |
-| SCROLL | `scroll.scrollable`, `scroll.axis`, `scroll.zoom.min`, `.max`, `scroll.pan.bounds`, `scroll.virtualization` | — | S1–S8, S12 |
+| INTERACTION | `interaction.pointer.click`, `.pointer.passthrough`, `interaction.cursor` (`default`, `pointer`, `crosshair`), `interaction.focus.focusable` | `event.position(space)` | [schema/03](language/schema/03-interaction-input.md) P1, P3–P5, P7 |
+| SCROLL | `scroll.scrollable`, `scroll.axis`, `scroll.zoom.min`, `.max`, `scroll.pan.bounds`, `scroll.virtualization` | — | S1–S9, S12, S13 |
 | INPUT | `input.value`, `input.type: line`, `input.readonly`, `input.commit` | `event.value` | I1–I7, I9, I10 |
 | STATE | `state.local`, `state.derived`, `state.persistence` | `$x` | [04](language/04-state-data-contract.md) §1–§3 |
 | LOGIC | `logic.when(e, changes)` | `event.value`, `event.previous` | [07](language/07-runtime.md) §6 |
@@ -90,7 +90,7 @@ Playground'un yazdığı ve okuduğu path'ler, domain'e göre:
 
 ### Canvas'ta çizilen tasarım satırları
 
-- İlk kabul testinde bir tasarım thing'inde görünür etkisi olması gerekenler editor'ün kendi görsel satırlarıdır (yukarıdaki GEOMETRY, LAYOUT, APPEARANCE ve CONTENT satırları) ile canvas'ın `geometry.position` eşlemesidir (`fixed` → `absolute`, `sticky` → `relative`; [08](language/08-document-editor.md) §9.3 madde 5).
+- İlk kabul testinde bir tasarım thing'inde görünür etkisi olması gerekenler editor'ün kendi görsel satırlarıdır (yukarıdaki GEOMETRY, LAYOUT, APPEARANCE ve CONTENT satırları ve INPUT'un `input.value`, `input.type: line`, `input.readonly` satırları; böylece [mvp.md](mvp.md)'deki gibi `input.*` verilmiş bir thing input gibi görünür) ile canvas'ın `geometry.position` eşlemesidir (`fixed` → `absolute`, `sticky` → `relative`; [08](language/08-document-editor.md) §9.3 madde 5).
 - Diğer her spread edilebilir leaf kabul edilir, kontrol edilir, saklanır ve önceliğe girer; görsel etkisi MVP dışıdır.
 - Canvas'ta etkisiz path'lerin listesi ([08](language/08-document-editor.md) §9.2 madde 2) `node-view`'da elle yazılıdır; engine'in onu `data.schema`'dan vermesi gerekmez.
 
@@ -106,7 +106,7 @@ Playground'un yazdığı ve okuduğu path'ler, domain'e göre:
 | document (§15.9) | `check-value`, `format-value` | panel satırı |
 
 - Function gibi çağrılan readout ve payload alanları: `geometry.space.bounds`, `geometry.space.convert` ([schema/01](language/schema/01-geometry-layout.md) G13) ve `event.position` ([06](language/06-behavior.md) §4.2).
-- Runtime sadece bu function'ları çalıştırır. Tasarımın ifadeleri canvas'ta hiç değerlendirilmez; diğer function'ların sadece imzaları gerekir (checker için).
+- Runtime sadece bu function'ları çalıştırır. Tasarımın ifadeleri canvas'ta hiç değerlendirilmez; diğer function'lar checker'da imzalarıyla bilinir ve sabit çağrıları değerlendirilmez (Diagnostics › Bilinen sınırlar).
 - `check-value` `parse-value`'yu içerir. `format-value(key, value, true)` tek satırdır; dosya yazdırma aynı printer'ı kırarak kullanır ([08](language/08-document-editor.md) §4.5).
 - *env* function'ları ve CLDR ile tzdb verisi gerekmez ([05](language/05-expressions-types-functions.md) §14.6); number interpolation'ı locale'den bağımsızdır (§11).
 
@@ -114,7 +114,7 @@ Playground'un yazdığı ve okuduğu path'ler, domain'e göre:
 
 **Message, frame ve task** ([07](language/07-runtime.md) §2–§4):
 - `load`, `launch`, `input`, `environment`, `tick`; frame adımları (§2.2). Motion adımında tasarım motion'ı yoktur, sadece engine animasyonları çalışır.
-- Task'lar: launch, input, environment, layout ve follow-up (release'ten sonra click). Engine'in kendi zamanlamaları: caret'in yanıp sönmesi (§2.3) ve metin sürükleyerek seçmede autoscroll ([06](language/06-behavior.md) §5.6). Timer action'ları yoktur.
+- Task'lar: launch, input, environment, layout, follow-up (release'ten sonra click) ve core gesture timer task'ı (autoscroll'un sentetik `move`'u; §3.5, §2.2 adım 2.3). Engine'in kendi zamanlamaları: caret'in yanıp sönmesi (§2.3) ve metin sürükleyerek seçmede autoscroll ([06](language/06-behavior.md) §5.6). Tasarımın timer action'ları (`after`, `every`, `debounce`, `throttle`) yoktur.
 - Transaction, savepoint, rollback (§4) ve follow-up bütçesi (§3.4).
 
 **Reaktivite** ([07](language/07-runtime.md) §5–§9):
@@ -149,9 +149,9 @@ Playground'un yazdığı ve okuduğu path'ler, domain'e göre:
 - Unicode 16.0.0 verisiyle NFC, grapheme ve kelime sınırları, sıfır dependency ([07](language/07-runtime.md) §14.9–§14.10).
 - Caret platform ayarıyla, yoksa CARET_BLINK ile yanıp söner ([07](language/07-runtime.md) §17).
 
-**Scroll ve zoom** ([schema/03](language/schema/03-interaction-input.md) S1–S8, S12):
-- Scroller, offset, clip, wheel yönlendirme, shift+wheel, scrollbar; `unbounded` pan ve bir nokta etrafında zoom (S6); virtualization (S7).
-- Canvas'ta wheel ve iki parmak pan, ctrl+wheel zoom; web'de pinch ctrl+wheel olarak gelir ([09](language/09-engine-publish-security.md) §4.4). Trackpad momentum'u tarayıcının wheel input'larıyla gelir; `macos`'ta kenarda bounce vardır (C14, Platform hissi).
+**Scroll ve zoom** ([schema/03](language/schema/03-interaction-input.md) S1–S9, S12, S13):
+- Scroller, offset, clip, wheel yönlendirme, shift+wheel, scrollbar; `unbounded` pan ve bir nokta etrafında zoom (S6); virtualization (S7); scroll tuşları (S9); anchoring (S13).
+- Canvas'ta wheel ve iki parmak pan, ctrl+wheel zoom; web'de pinch ctrl+wheel olarak gelir ([09](language/09-engine-publish-security.md) §4.4). Trackpad momentum'u tarayıcının sıradan wheel input'ları olarak gelir ve wheel scroll'u kenarda durur ([09](language/09-engine-publish-security.md) §4.4 madde 3; C14, Platform hissi).
 
 **Canvas'ta isabet ve seçim:**
 - Playground isabeti kendisi bulur ([08](language/08-document-editor.md) §9.4): `tree-flatten` sırasının tersi, `geometry.space.bounds(viewport)` ve effective `existence.visible`. Engine scroll offset'i ve zoom'dan geçen settled geometry'yi ([schema/00](language/schema/00-model.md) §10.6–§10.7) ve `@{}` id index'ini ([05](language/05-expressions-types-functions.md) §6.5) sağlar.
@@ -159,7 +159,7 @@ Playground'un yazdığı ve okuduğu path'ler, domain'e göre:
 - Bir readout'ta `world`, readout'un okunduğu thing'in en yakın ancestor-or-self scroller'ının content space'idir ([schema/01](language/schema/01-geometry-layout.md) G13); seçim işareti doğum noktasını `@workspace` üzerinden çevirir.
 
 **Layout** ([schema/01](language/schema/01-geometry-layout.md), [07](language/07-runtime.md) §7):
-- Box model, direction, boyut (px, `fill`, `fit`), `horizontal`, `vertical`, `overlay` ve `free` flow'lar, self-alignment, `relative` ve `absolute` (L1–L5, L9–L11, L13–L15; G1, G3, G5).
+- Box model, direction, boyut (px, `fill`, `fit`), `horizontal`, `vertical`, `overlay` ve `free` flow'lar, self-alignment, `relative` ve `absolute` (L1–L6, L9–L11, L13–L15; G1, G3, G5).
 - Layout phase, readout'lar, layout task ve sync step (§7): seçim işareti bounds okuduğu için layout feedback'ine girer; LAYOUT_PASSES ve R7205.
 
 **Text** ([schema/02](language/schema/02-appearance-content.md)):
@@ -172,7 +172,7 @@ Playground'un yazdığı ve okuduğu path'ler, domain'e göre:
 - Rol, ad ve state'ler semantics tree'ye girer ([schema/05](language/schema/05-motion-responsive-system-structure.md) A1–A4).
 
 **Persistence** ([04](language/04-state-data-contract.md) §3):
-- `$document` screen root'unda saklanır: SHA-256 adres, JSON blob (`expr` node'ları dahil), launch snapshot'ından okuma, her commit'te `storage-write` ([09](language/09-engine-publish-security.md) §5.5). SHA-256 ve JSON kodlaması kendimizindir.
+- `$document` screen root'unda saklanır: SHA-256 adres, JSON blob (`expr` node'ları dahil), core'un store'undan okuma (store launch snapshot'ıyla başlar; [04](language/04-state-data-contract.md) §3.3), her commit'te `storage-write` ([09](language/09-engine-publish-security.md) §5.5). SHA-256 ve JSON kodlaması kendimizindir.
 - PERSISTENCE_QUOTA 1 MB; R7207, R7014, R7009.
 - "Sessizce başarısız olmamalı" ([mvp.md](mvp.md) Engine önkoşulları): tasarımın okuyabildiği bir kayıt hatası yoktur, tek yol runtime diagnostic kanalıdır ([10](language/10-diagnostics.md) §5.2). Web shell bu yüzden development'ta `diagnostics` çıktısını gösterir.
 
@@ -208,10 +208,10 @@ Kodların anlamı ve seviyesi [10](language/10-diagnostics.md) §6'dadır.
 | belge | D6202, D6203 |
 
 **Check, tek değer için (`check-value`)** ([05](language/05-expressions-types-functions.md) §15.9):
-- Panel sadece error'ları gösterir. Adlar çözülmez: `$x`, `@name`, `@{}`, `event` ve `var()` `any`'dir, bu yüzden D10xx, D11xx ve D16xx oluşmaz.
-- Oluşabilenler: tek değerdeki D0 kodları; key biçimi ve class'ı (D2101, D2102, D2104, D2701); değerin türü ve type'ı (D2106, D2108, D2110–D2112, D2301–D2308, D24xx, D2503 dışındaki D25xx, D26xx, D2704, D2707); declaration entry'leri (D2411, D3104, D3105, D3110); D3601, D3701, D3702, D6203.
+- Panel sadece error'ları gösterir. Adlar ve package'tan gelen adaylar çözülmez ([05](language/05-expressions-types-functions.md) §15.9: okumalar, custom event'ler, asset, screen ve template adları, `alias::`, TYPENAME'ler, contract üyeleri), bu yüzden D10xx, D11xx, D16xx ve D40xx oluşmaz.
+- Oluşabilenler: tek değerdeki D0 kodları; key biçimi ve class'ı (D2101, D2102, D2104, D2701); değerin türü ve type'ı (D2106, D2108, D2110–D2112, D2301–D2308, D24xx, D2503 dışındaki D25xx, D26xx, D2704, D2707); declaration entry'leri (D2411, D3010, D3103 sadece eksik ya da bozuk key için, D3104, D3105, D3110; key'in package'ta iki kez kullanılması `check`'in işidir); D3601, D3701, D3702, D6203.
 - Panel atanabilen her entry'yi listelediği için D2108 bütün biçimler için gerekir: chord'lar, input mask'ları, SVG path data, URL'ler, keyframe'ler, aralıklar.
-- Bilinen sınırlar: yerleşim kuralları package olmadan bilinemez (örneğin `navigation.route` ve `system.window.title` için D3401); bu değerler saklanır ve etkisiz kalır. Zorunlu filter argument'ı olan event'lerin (`interaction.keyboard.shortcut`) ve keyed path'lerin satırı yoktur; [schema/00](language/schema/00-model.md) §17.3'ün key satırları MVP'de yoktur (§17.5).
+- Bilinen sınırlar: tablodaki function'lar dışındaki bir function'ın sabit çağrısı check sırasında değerlendirilmez ([05](language/05-expressions-types-functions.md) §5.9 madde 2). Onun için D2605 oluşmaz ve `T?` sonuçlu bir sabit çağrının tipi `T?` kalır; bu yüzden `content.text.size: max([12, 14])` panelde D2301 alır. Yerleşim kuralları package olmadan bilinemez (örneğin `navigation.route` ve `system.window.title` için D3401); bu değerler saklanır ve etkisiz kalır. Zorunlu filter argument'ı olan event'lerin (`interaction.keyboard.shortcut`) ve keyed path'lerin satırı yoktur; [schema/00](language/schema/00-model.md) §17.3'ün key satırları MVP'de yoktur (§17.5).
 
 **Runtime:** R7001–R7011, R7013–R7016, R7201–R7207, R7211, R7401. Teslimi tick'in `diagnostics` çıktısıyladır ([10](language/10-diagnostics.md) §5).
 
@@ -240,10 +240,10 @@ Kodların anlamı ve seviyesi [10](language/10-diagnostics.md) §6'dadır.
 
 **Core → shell** ([09](language/09-engine-publish-security.md) §5):
 - `frame`, `inputs` (consumed), `schedule`, `diagnostics`, `load-result`.
-- Request'ler: `storage-write`, `storage-delete`, `clipboard-write`, `cursor`, `text-input`, `edit-menu` ve `edit-menu-close`. Tarayıcı native edit menüsünü istek üzerine açamaz; web shell `edit-menu`'yü yok sayar (§5.10).
+- Request'ler: `storage-write`, `clipboard-write`, `cursor`, `text-input`, `edit-menu` ve `edit-menu-close`. Tarayıcı native edit menüsünü istek üzerine açamaz; web shell `edit-menu`'yü yok sayar (§5.10).
 - Web shell ilettiği input'ların tarayıcı default'larını engeller; mod+v'nin keydown'ı hariç, çünkü paste içeriğini tarayıcının `paste` olayı getirir. Canvas ctrl+wheel'i tükettiği için sayfa zoom'u olmaz (§5.10).
 - `semantics`: core üretir; web shell'in onu tarayıcının accessibility ağacına bağlaması MVP dışıdır.
-- Gerekmeyen request'ler: `http`, `http-cancel`, `image-fetch`, `credential-*`, `clipboard-read`, `file-*`, `open-url`, `media-*`, `embed-*`, `window`, system request'leri, `request-cancel`.
+- Gerekmeyen request'ler: `http`, `http-cancel`, `image-fetch`, `credential-*`, `clipboard-read`, `file-*`, `open-url`, `media-*`, `embed-*`, `window`, system request'leri, `request-cancel`, `storage-delete` (core language 1'de göndermez).
 
 ## MVP dışı
 

@@ -59,7 +59,7 @@ Core sadece bir `tick` geldiğinde iş yapar. T zamanlı bir tick, sırasıyla �
 7. **Paint.** Bir layer, draw part ya da semantics node değiştiyse bir Frame ve bir semantics diff üretilir; hiçbiri değişmediyse hiçbir şey üretilmez ([09](09-engine-publish-security.md)).
    - Frame leaf'lerinin painted frame'i burada, laid-out frame'e göre hesaplanır ([schema/05](schema/05-motion-responsive-system-structure.md)).
    - Layout phase'te commit edilen bir değişikliğin motion'ı T'de başlar; bu frame onu başlangıç değeriyle boyar.
-8. **Çıktı ve zamanlama.** Frame'in shell effect'leri, Frame'i ve semantics diff'i shell'e gider (§4.2). Core shell'e en erken bekleyen due time'ı ve bir sonraki vsync'te tick isteyip istemediğini bildirir (§2.3).
+8. **Çıktı ve zamanlama.** Frame renderer'a; frame'in shell effect'leri (§4.2), semantics diff'i ve zamanlama shell'e gider ([09](09-engine-publish-security.md) §5.1). Core shell'e en erken bekleyen due time'ı ve bir sonraki vsync'te tick isteyip istemediğini bildirir (§2.3).
 
 ### 2.3 Tick'ler
 
@@ -268,7 +268,7 @@ Kendi değerine ihtiyaç duyan bir değerlendirme, doğrudan ya da derived node'
 ### 6.1 Biçimler
 
 1. Mount'lu bir thing'deki her `logic.when` key'i bir **watcher**'dır:
-   - `logic.when(c)` bir rising-edge watcher'dır. c bir `boolean` ya da optional (`T?`) değerdir. c **tutar**: `boolean` ise `true` olduğunda, optional ise bir değer taşıdığında.
+   - `logic.when(c)` bir rising-edge watcher'dır. c bir `boolean`, optional (`T?`) ya da `any` değerdir ([05](05-expressions-types-functions.md) §8.4). c **tutar**: `boolean` ise `true` olduğunda, optional ise bir değer taşıdığında, `any` ise boolean'a cast edilip `true` verdiğinde. Başarısız bir cast (R7006) değerlendirilemeyen bir test'tir (§6.3 madde 3).
    - `logic.when(e, changes)`, e'nin her commit edilmiş değişikliğinde çalışır.
 2. Koşul thing'in site'ında değerlendirilir ve `event` okuyamaz (D2309). Key'in sözdizimi [01](01-syntax.md)'de, satırın biçimi [06](06-behavior.md)'dadır.
 3. Değer bir action ya da action listesidir. İçinde `stop` D3701, `prevent` D3702'dir.
@@ -401,7 +401,7 @@ Son pass'ten sonra kalan kirli layout işi, bekleyen `focus` ve `scroll` effect'
 
 Bir X thing'i için, maintenance onu mount etmeden önce sırasıyla:
 1. X `structure.each` taşıyorsa source'u değerlendirilir ve her item için bir copy düşünülür (§9). Aşağıdaki adımlar her copy için ayrı çalışır.
-2. X bir instance ise argument'ları instance'ın site'ında değerlendirilir ve parameter'lara bağlanır ([03](03-things.md) §4.2).
+2. X bir instance ise argument'ları instance'ın site'ında değerlendirilir ve parameter'lara bağlanır ([03](03-things.md) §4.2). X'in kendi declaration'ları henüz yoktur; argument'lar onları okuyamaz (D3004).
 3. X'in `existence.mounted` leaf'i precedence ile çözülür ([03](03-things.md) §11). Template root'un satırı template scope'unda, argument'lar bağlandıktan sonra değerlendirilir. Scope'u her property değerininki gibidir ([05](05-expressions-types-functions.md) §6.1): X'in kendi `structure.each` alias'ları, atalarının `structure.each` alias'ları ve declaration'ları, template root'un satırında da template'in parameter'ları görünür. Sadece X'in kendi declaration'ları, `self` ve X'e ya da bir descendant'ına çözülen bir `@name` okunamaz, çünkü değerlendirme sırasında henüz yoktur (D3004, [schema/01](schema/01-geometry-layout.md) E3).
 4. X sadece değer `true` ise ve recursion sınırını aşmıyorsa (§8.6) mount edilir.
 5. `existence.mounted` değerlendirilemezse yapı olduğu gibi kalır: mount'lu X mount'lu, mount'suz X mount'suz kalır ve neden bildirilir. Bir `structure.each` source'u değerlendirilemezse mevcut copy'ler kalır; ilk değerlendirmede hiç copy oluşmaz.
@@ -414,7 +414,7 @@ X'i mount etmek, running package'ın bir sonraki mount sıra numarasını alır 
 1. **Parameter'lar** bağlanır. Bir screen'in parameter'ları `navigate` ya da `open` record'undan veya route'tan gelir ([03](03-things.md) §12).
 2. **Source'lar.** `data.binding` entry'leri entry sırasıyla source cell'i olur. İlk durumları [04](04-state-data-contract.md)'tedir.
 3. **State'ler.** `state.local` entry'leri entry sırasıyla başlar:
-   1. persistence'ı olan bir state, launch snapshot'ındaki değeri decode olur ve type'ına uyarsa onu alır ([04](04-state-data-contract.md)). Uymazsa default kullanılır ve R7009 verilir.
+   1. persistence'ı olan bir state, core'un persistence store'undaki değeri decode olur ve type'ına uyarsa onu alır ([04](04-state-data-contract.md) §3.3; store launch snapshot'ıyla başlar ve core'un yazımlarıyla güncellenir). Uymazsa default kullanılır ve R7009 verilir.
    2. Diğerlerinde default şimdi değerlendirilir. Parameter'ları, source'ları ve önceki state'leri okuyabilir.
    3. Default değerlendirilemezse state type'ının zero value'sunu alır ([05](05-expressions-types-functions.md)). Zero value yoksa X mount edilmez, oluşturduğu cell'ler atılır ve R7013 verilir.
 
@@ -599,7 +599,7 @@ thing confirm-clear
       - link bir route'la eşleşirse: entry screen ve üstünde eşleşen screen, route'tan gelen argument'larla; eşleşen screen entry'nin kendisiyse sadece o;
       - link eşleşmezse: entry screen, ve R7101.
 3. Launch'ta kurulan stack navigation geçişi oynamaz ve root'larının enter'ı oynamaz ([schema/04](schema/04-state-logic-data.md) N5, [schema/05](schema/05-motion-responsive-system-structure.md)).
-4. Persistence değerleri sadece launch snapshot'ından okunur, bu yüzden mount senkron çalışır. Yazımlar commit'te storage request'leri olarak gider ([04](04-state-data-contract.md)).
+4. Persistence değerleri sadece core'un store'undan okunur; store launch snapshot'ıyla başlar, bu yüzden mount senkron çalışır. Yazımlar commit'te storage request'leri olarak gider ([04](04-state-data-contract.md)).
 5. Launch task'ı gesture chain değildir. Autofocus ilk layout task'ında uygulanır ([06](06-behavior.md)).
 
 ## 12. Environment task'ları

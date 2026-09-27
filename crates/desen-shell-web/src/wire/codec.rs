@@ -11,7 +11,7 @@
 use std::fmt;
 
 /// The version byte every encoded buffer starts with.
-pub const WIRE_VERSION: u8 = 1;
+pub const WIRE_VERSION: u8 = 2;
 
 /// The deepest `ReplyValue` nesting the decoder accepts (spec 07 §16
 /// VALUE_NESTING).
@@ -323,34 +323,34 @@ mod tests {
 
     #[test]
     fn varints_are_shortest_leb128() {
-        assert_eq!(roundtrip_varint(0), [1, 0]);
-        assert_eq!(roundtrip_varint(127), [1, 0x7f]);
-        assert_eq!(roundtrip_varint(128), [1, 0x80, 0x01]);
-        assert_eq!(roundtrip_varint(300), [1, 0xac, 0x02]);
+        assert_eq!(roundtrip_varint(0), [WIRE_VERSION, 0]);
+        assert_eq!(roundtrip_varint(127), [WIRE_VERSION, 0x7f]);
+        assert_eq!(roundtrip_varint(128), [WIRE_VERSION, 0x80, 0x01]);
+        assert_eq!(roundtrip_varint(300), [WIRE_VERSION, 0xac, 0x02]);
         assert_eq!(roundtrip_varint(u64::MAX).len(), 11);
     }
 
     #[test]
     fn rejects_overlong_and_oversized_varints() {
-        let mut r = Reader::new(&[1, 0x80, 0x00]).unwrap();
+        let mut r = Reader::new(&[WIRE_VERSION, 0x80, 0x00]).unwrap();
         assert_eq!(r.varint(), Err(WireError::Varint));
-        let mut too_big = vec![1];
+        let mut too_big = vec![WIRE_VERSION];
         too_big.extend([0xff; 9]);
         too_big.push(0x02);
         let mut r = Reader::new(&too_big).unwrap();
         assert_eq!(r.varint(), Err(WireError::Varint));
-        let mut r = Reader::new(&[1, 0x80]).unwrap();
+        let mut r = Reader::new(&[WIRE_VERSION, 0x80]).unwrap();
         assert_eq!(r.varint(), Err(WireError::UnexpectedEnd));
     }
 
     #[test]
     fn rejects_bad_versions_bools_lengths_and_utf8() {
-        assert_eq!(Reader::new(&[2]).unwrap_err(), WireError::Version(2));
+        assert_eq!(Reader::new(&[WIRE_VERSION + 1]).unwrap_err(), WireError::Version(WIRE_VERSION + 1));
         assert_eq!(Reader::new(&[]).unwrap_err(), WireError::UnexpectedEnd);
-        assert_eq!(Reader::new(&[1, 2]).unwrap().bool(), Err(WireError::Bool(2)));
-        assert_eq!(Reader::new(&[1, 5, b'a']).unwrap().string(), Err(WireError::Length));
-        assert_eq!(Reader::new(&[1, 1, 0xff]).unwrap().string(), Err(WireError::Utf8));
-        assert_eq!(Reader::new(&[1, 0]).unwrap().finish(), Err(WireError::Trailing));
+        assert_eq!(Reader::new(&[WIRE_VERSION, 2]).unwrap().bool(), Err(WireError::Bool(2)));
+        assert_eq!(Reader::new(&[WIRE_VERSION, 5, b'a']).unwrap().string(), Err(WireError::Length));
+        assert_eq!(Reader::new(&[WIRE_VERSION, 1, 0xff]).unwrap().string(), Err(WireError::Utf8));
+        assert_eq!(Reader::new(&[WIRE_VERSION, 0]).unwrap().finish(), Err(WireError::Trailing));
     }
 
     #[test]

@@ -1,7 +1,9 @@
-//! `desen serve [--port N] [dir]`: a static file server for running the web
-//! shell locally. It listens on the loopback interface only, answers GET and
-//! HEAD over HTTP/1.1, never lists directories and never serves a path
-//! outside `dir`.
+//! `desen serve [--port N] [--package DIR] [dir]`: a static file server for
+//! running the web shell locally. It listens on the loopback interface only,
+//! answers GET and HEAD over HTTP/1.1, never lists directories and never
+//! serves a path outside `dir`. With `--package`, `/app.dsnpkg` is the
+//! package archive of DIR (09 §7.1), built afresh for every request so an
+//! edited package loads on the next page reload.
 
 use std::fs::File;
 use std::io::{self, BufWriter, Read, Write};
@@ -12,6 +14,8 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
+use desen_core::base::archive::archive_folder;
+
 pub const DEFAULT_PORT: u16 = 8000;
 const WORKERS: usize = 4;
 const MAX_HEAD: usize = 16 * 1024;
@@ -21,14 +25,19 @@ const TIMEOUT: Duration = Duration::from_secs(10);
 pub struct Options {
     pub port: u16,
     pub root: PathBuf,
+    pub package: Option<PathBuf>,
 }
 
-pub const USAGE: &str = "desen serve [--port N] [dir]";
+pub const USAGE: &str = "desen serve [--port N] [--package DIR] [dir]";
+
+/// Where the page loads the package from by default (web/desen.js).
+pub const PACKAGE_TARGET: &str = "/app.dsnpkg";
 
 /// Parses the arguments after `serve`.
 pub fn parse_args(args: &[String]) -> Result<Options, String> {
     let mut port = DEFAULT_PORT;
     let mut root = None;
+    let mut package = None;
     let mut rest = args.iter();
     while let Some(arg) = rest.next() {
         let value = if arg == "--port" {
@@ -36,29 +45,45 @@ pub fn parse_args(args: &[String]) -> Result<Options, String> {
         } else {
             arg.strip_prefix("--port=")
         };
+        let package_value = if arg == "--package" {
+            Some(rest.next().ok_or("--package needs a directory")?.as_str())
+        } else {
+            arg.strip_prefix("--package=")
+        };
         if let Some(value) = value {
             port = value.parse().map_err(|_| format!("invalid port `{value}`"))?;
+        } else if let Some(dir) = package_value {
+            if package.replace(PathBuf::from(dir)).is_some() {
+                return Err("more than one package".into());
+            }
         } else if arg.starts_with('-') {
             return Err(format!("unknown option `{arg}`"));
         } else if root.replace(PathBuf::from(arg)).is_some() {
             return Err("more than one directory".into());
         }
     }
-    Ok(Options { port, root: root.unwrap_or_else(|| PathBuf::from(".")) })
+    Ok(Options { port, root: root.unwrap_or_else(|| PathBuf::from(".")), package })
 }
 
 pub fn run(options: &Options) -> Result<(), String> {
     let address = SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::LOCALHOST, options.port));
-    let server = Server::bind(address, &options.root)
+    let mut server = Server::bind(address, &options.root)
         .map_err(|e| format!("cannot serve {} on {address}: {e}", options.root.display()))?;
+    if let Some(package) = &options.package {
+        server = server.with_package(package).map_err(|e| format!("package {}: {e}", package.display()))?;
+    }
     let local = server.local_addr().map_err(|e| e.to_string())?;
     println!("serving {} at http://{local}/", server.root.display());
+    if let Some(package) = &server.package {
+        println!("serving the package {} at http://{local}{PACKAGE_TARGET}", package.display());
+    }
     server.serve(WORKERS).map_err(|e| e.to_string())
 }
 
 pub struct Server {
     listener: TcpListener,
     root: PathBuf,
+    package: Option<PathBuf>,
 }
 
 impl Server {
@@ -67,7 +92,17 @@ impl Server {
         if !root.is_dir() {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, "not a directory"));
         }
-        Ok(Server { listener: TcpListener::bind(address)?, root })
+        Ok(Server { listener: TcpListener::bind(address)?, root, package: None })
+    }
+
+    /// Serves the archive of the package folder `dir` at `PACKAGE_TARGET`.
+    pub fn with_package(mut self, dir: &Path) -> io::Result<Server> {
+        let dir = dir.canonicalize()?;
+        if !dir.join("package.dsn").is_file() {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "no package.dsn"));
+        }
+        self.package = Some(dir);
+        Ok(self)
     }
 
     pub fn local_addr(&self) -> io::Result<SocketAddr> {
@@ -79,9 +114,11 @@ impl Server {
         let (sender, receiver) = mpsc::channel::<TcpStream>();
         let receiver = Arc::new(Mutex::new(receiver));
         let root = Arc::new(self.root);
+        let package = Arc::new(self.package);
         for _ in 0..workers.max(1) {
             let receiver = Arc::clone(&receiver);
             let root = Arc::clone(&root);
+            let package = Arc::clone(&package);
             thread::spawn(move || {
                 loop {
                     let next = match receiver.lock() {
@@ -91,7 +128,7 @@ impl Server {
                     match next {
                         Ok(stream) => {
                             // A failed connection only affects its client.
-                            let _ = handle_connection(stream, &root);
+                            let _ = handle_connection(stream, &root, package.as_deref());
                         }
                         Err(_) => return,
                     }
@@ -114,11 +151,11 @@ impl Server {
 }
 
 /// Answers one request and closes the connection.
-pub fn handle_connection(mut stream: TcpStream, root: &Path) -> io::Result<()> {
+pub fn handle_connection(mut stream: TcpStream, root: &Path, package: Option<&Path>) -> io::Result<()> {
     stream.set_read_timeout(Some(TIMEOUT))?;
     stream.set_write_timeout(Some(TIMEOUT))?;
     let response = match read_head(&mut stream) {
-        Ok(head) => respond(&head, root),
+        Ok(head) => respond(&head, root, package),
         Err(status) => Response::error(status),
     };
     let mut writer = BufWriter::new(&mut stream);
@@ -166,6 +203,7 @@ pub struct Response {
 pub enum Body {
     Text(&'static str),
     File { file: File, len: u64 },
+    Bytes(Vec<u8>),
 }
 
 impl Response {
@@ -182,6 +220,7 @@ impl Response {
         match &self.body {
             Body::Text(text) => text.len() as u64 + 1,
             Body::File { len, .. } => *len,
+            Body::Bytes(bytes) => bytes.len() as u64,
         }
     }
 
@@ -205,6 +244,7 @@ impl Response {
         match self.body {
             Body::Text(text) => writeln!(out, "{text}"),
             Body::File { mut file, .. } => io::copy(&mut file, out).map(|_| ()),
+            Body::Bytes(bytes) => out.write_all(&bytes),
         }
     }
 }
@@ -222,7 +262,7 @@ fn reason(status: u16) -> &'static str {
 }
 
 /// The response to a request head (request line and headers).
-pub fn respond(head: &str, root: &Path) -> Response {
+pub fn respond(head: &str, root: &Path, package: Option<&Path>) -> Response {
     let line = head.split("\r\n").next().unwrap_or_default();
     let mut parts = line.split(' ');
     let (Some(method), Some(target), Some(version), None) =
@@ -238,6 +278,22 @@ pub fn respond(head: &str, root: &Path) -> Response {
         "HEAD" => true,
         _ => return Response::error(405),
     };
+    let path = target.split(['?', '#']).next().unwrap_or_default();
+    if let Some(dir) = package
+        && path == PACKAGE_TARGET
+    {
+        let mut response = match archive_folder(dir) {
+            Ok(archive) => Response {
+                status: 200,
+                content_type: "application/octet-stream",
+                body: Body::Bytes(archive.to_bytes()),
+                head_only,
+            },
+            Err(_) => Response::error(500),
+        };
+        response.head_only = head_only;
+        return response;
+    }
     let mut response = match resolve(target, root) {
         Ok(path) => match open(&path) {
             Some((file, len)) => Response {
@@ -354,19 +410,47 @@ mod tests {
     }
 
     fn get(target: &str, root: &Path) -> Response {
-        respond(&format!("GET {target} HTTP/1.1\r\nHost: x\r\n\r\n"), root)
+        respond(&format!("GET {target} HTTP/1.1\r\nHost: x\r\n\r\n"), root, None)
+    }
+
+    #[test]
+    fn serves_a_fresh_package_archive() {
+        let root = site();
+        let package = root.parent().unwrap().join("pkg");
+        std::fs::create_dir_all(package.join("screens")).unwrap();
+        std::fs::write(package.join("package.dsn"), "desen 1\n").unwrap();
+        std::fs::write(package.join("screens/home.dsn"), "thing home\n").unwrap();
+        let response = respond("GET /app.dsnpkg HTTP/1.1\r\n\r\n", &root, Some(&package));
+        assert_eq!(response.status, 200);
+        let Body::Bytes(first) = response.body else { panic!("expected bytes") };
+        assert!(first.starts_with(b"DSNPKG1\n"));
+        std::fs::write(package.join("screens/home.dsn"), "thing home\n  layout.flow: vertical\n").unwrap();
+        let Body::Bytes(second) = respond("GET /app.dsnpkg HTTP/1.1\r\n\r\n", &root, Some(&package)).body
+        else {
+            panic!("expected bytes")
+        };
+        assert_ne!(first, second, "every request archives the folder again");
+        assert_eq!(get("/app.dsnpkg", &root).status, 404, "without a package the path is an ordinary file");
     }
 
     #[test]
     fn parses_arguments() {
         let args = |a: &[&str]| parse_args(&a.iter().map(|s| s.to_string()).collect::<Vec<_>>());
-        assert_eq!(args(&[]), Ok(Options { port: DEFAULT_PORT, root: ".".into() }));
-        assert_eq!(args(&["--port", "9000", "web"]), Ok(Options { port: 9000, root: "web".into() }));
-        assert_eq!(args(&["web", "--port=0"]), Ok(Options { port: 0, root: "web".into() }));
+        assert_eq!(args(&[]), Ok(Options { port: DEFAULT_PORT, root: ".".into(), package: None }));
+        assert_eq!(
+            args(&["--port", "9000", "web"]),
+            Ok(Options { port: 9000, root: "web".into(), package: None })
+        );
+        assert_eq!(args(&["web", "--port=0"]), Ok(Options { port: 0, root: "web".into(), package: None }));
         assert!(args(&["--port"]).is_err());
         assert!(args(&["--port", "70000"]).is_err());
         assert!(args(&["--verbose"]).is_err());
         assert!(args(&["a", "b"]).is_err());
+        assert_eq!(
+            args(&["--package", "playground.desen", "web"]),
+            Ok(Options { port: DEFAULT_PORT, root: "web".into(), package: Some("playground.desen".into()) })
+        );
+        assert!(args(&["--package"]).is_err());
     }
 
     #[test]
@@ -416,10 +500,10 @@ mod tests {
     #[test]
     fn rejects_other_methods_and_versions() {
         let root = site();
-        assert_eq!(respond("POST / HTTP/1.1\r\n\r\n", &root).status, 405);
-        assert_eq!(respond("GET / HTTP/2\r\n\r\n", &root).status, 505);
-        assert_eq!(respond("GET /\r\n\r\n", &root).status, 400);
-        assert_eq!(respond("", &root).status, 400);
+        assert_eq!(respond("POST / HTTP/1.1\r\n\r\n", &root, None).status, 405);
+        assert_eq!(respond("GET / HTTP/2\r\n\r\n", &root, None).status, 505);
+        assert_eq!(respond("GET /\r\n\r\n", &root, None).status, 400);
+        assert_eq!(respond("", &root, None).status, 400);
     }
 
     /// Sends `request` to a server on a loopback port; returns the status
@@ -431,7 +515,7 @@ mod tests {
         let root = server.root;
         let handle = thread::spawn(move || {
             let (stream, _) = listener.accept().unwrap();
-            handle_connection(stream, &root).unwrap();
+            handle_connection(stream, &root, None).unwrap();
         });
         let mut client = TcpStream::connect(address).unwrap();
         client.write_all(request).unwrap();

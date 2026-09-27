@@ -151,7 +151,7 @@ thing button
 
 ### 3.4 Instance üzerindeki declaration'lar
 
-1. Bir instance'ın `state.local`, `state.derived` ve `state.history` satırları (screen dosyasında `data.binding` ve `state.persistence` de) host tarafında ad tanımlar. Bu adları instance'ın kendi satırları ve fill thing'leri görür ([05](05-expressions-types-functions.md)); template'in içi görmez.
+1. Bir instance'ın `state.local`, `state.derived` ve `state.history` satırları (screen dosyasında `data.binding` ve `state.persistence` de) host tarafında ad tanımlar. Bu adları instance'ın kendi satırları ve fill thing'leri görür ([05](05-expressions-types-functions.md)); template'in içi görmez. Argument satırları onları okuyamaz, çünkü argument'lar instance var olmadan değerlendirilir (D3004, §4.2).
 2. Bu declaration'lar template root'un declaration'larıyla birleşmez, onları override etmez ve gölgelemez: iki scope hiç karşılaşmaz. Aynı adın iki layer'da da declare edilmesi D1001 değildir.
 3. Instance'ta `structure.parameters` ve `events.custom` D3008'dir.
 
@@ -205,10 +205,10 @@ thing save
    - default'lu ya da optional parameter için T?.
 
    Uymayan değer D2406'dır.
-6. Değer instance'ın site'ında, host scope'unda değerlendirilir. Instance `structure.each` taşıyorsa her copy için ayrı değerlendirilir. Değer reaktiftir: okuduğu değerler değişince parameter'ın değeri de değişir ([07](07-runtime.md)).
+6. Değer instance'ın site'ında, host scope'unda değerlendirilir. Instance'tan önce değerlendirildiği için ([07](07-runtime.md) §8.2) instance'ın kendi `state.local`, `state.derived` ve `data.binding` declaration'larını okuyamaz (D3004). Instance `structure.each` taşıyorsa her copy için ayrı değerlendirilir. Değer reaktiftir: okuduğu değerler değişince parameter'ın değeri de değişir ([07](07-runtime.md)).
 7. Değer `none` olursa parameter atanmamış sayılır: default'lu parameter default'unu, optional parameter `none`'ı alır. Required bir parameter `none` almaz: optional bir değer D2301'dir (madde 5), `any` bir değerden runtime'da gelen `none` cast'te başarısız olur (R7006, [05](05-expressions-types-functions.md) §12 madde 2) ve argument başarısız sayılır ([07](07-runtime.md)). `none`'ı satırın bütün değeri olarak yazmak D2112'dir.
 8. Runtime'da başarısız olan argument'ın sonucu [07](07-runtime.md)'dedir. Error-tolerant editing'de eksik bir required argument [08](08-document-editor.md)'dedir.
-9. **Editor.** `set(structure.instance, T)` komutu T'nin her required parameter'ı için bir argument satırı da yazar. Değer T'nin `structure.example`'ındaki alandır (§6); alan yoksa, ya da instance recursive'se (§10), parameter type'ının zero value'sudur ([05](05-expressions-types-functions.md) §2.3). Komutun geçerliliği bu satırlarla birlikte bütün sonucuna göre değerlendirilir; sonuç yeni bir hata taşıyorsa, örneğin bir değer bulunamadığında (D3001) ya da `bind` bir parameter'a sabit yazıldığında (D3002), komut seçenek değildir ([08](08-document-editor.md) §8.3, §8.4).
+9. **Editor.** `set(structure.instance, T)` komutu T'nin her required parameter'ı için bir argument satırı da yazar. Değer T'nin `structure.example`'ındaki alandır (§6); alan yoksa, ya da instance recursive'se (§10), parameter type'ının zero value'sudur ([05](05-expressions-types-functions.md) §2.3). `bind` parameter'larının argument'ları (bir lvalue, §4.3) ve ne alanı ne zero value'su olan parameter'larınki komutun değeriyle birlikte değer kurmayla kurulur; seçenek bu argument'lar tamamlanabildiğinde sunulur ([08](08-document-editor.md) §8.3 madde 8, §8.6). Komutun geçerliliği bu satırlarla birlikte bütün sonucuna göre değerlendirilir ([08](08-document-editor.md) §8.4).
 
 ### 4.3 `bind`
 
@@ -403,7 +403,7 @@ thing prefs
 
 ### 8.2 Source ve alias'lar
 
-1. Source `list<T>` ya da `map<T>` type'ındadır (D2406).
+1. Source `list<T>`, `map<T>` ya da bunların optional'ı type'ındadır (D2406). `none` hiç copy üretmez.
    - Source'un type'ı sentezlenir ([05](05-expressions-types-functions.md) §5.1, §5.5). Bir list literal'inin type'ı `list<J>`'dir; J item type'larının join'idir.
    - Bu yüzden symbol'lerden oluşan bir list literal'inin eleman type'ı member'larının union'ıdır: `[select, add]` bir `list<select | add>`'dir ve alias'ın type'ı `select | add`'dir.
    - Alias üzerinde bu member'ların hepsini kapsayan bir `match` kapsayıcıdır; `_` gerekmez ([05](05-expressions-types-functions.md) §10).
@@ -531,7 +531,7 @@ Rank 2 ve 3 sadece bir instance root'ta vardır. Instance olmayan bir thing'in k
 ### 11.2 Bir leaf'in çözümü
 
 1. Aday kaynaklar rank'e göre güçlüden zayıfa sıralanır. Aynı rank içinde coverage'ı küçük olan önce gelir ([schema/00](schema/00-model.md)).
-2. Değeri `none` olmayan ilk aday L'yi belirler.
+2. Değeri `none` olmayan ilk aday L'yi belirler. [language.md](../language.md)'nin "atanmamış" property'si katmanlarla böyle çalışır: `none` veren ya da hiç yazılmamış bir satır L'yi atamaz, L bir sonraki kaynağı (template root'un satırı, `structure.spread`) alır; `data.schema` default'u sadece hiçbir kaynak kalmadığında geçerlidir (madde 4).
 3. İfadesi runtime'da başarısız olan aday L'yi schema default'una ayarlar. Daha zayıf bir kaynağa düşülmez.
 4. Hiçbir aday L'yi belirlemezse L schema default'unu alır.
 5. Bir mode group bir leaf gibi çözülür. Bir alternative'in configuration leaf'leri de leaf gibi çözülür ve sadece o alternative seçiliyken etkilidir.
