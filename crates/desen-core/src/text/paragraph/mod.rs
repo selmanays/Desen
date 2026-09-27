@@ -18,6 +18,8 @@
 //! and `end` mean.
 
 mod lines;
+#[cfg(test)]
+mod render_tests;
 mod script;
 mod shaping;
 mod style;

@@ -109,3 +109,51 @@ impl GlyphSource for &FontRegistry {
         FontRegistry::outline(self, face, glyph)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ids_follow_bundled_fonts_then_the_synthetic_obliques() {
+        let fonts = FontRegistry::bundled().unwrap();
+        let described: Vec<(BundledFamily, u16, Style)> =
+            fonts.faces().iter().map(|e| (e.family, e.weight, e.style)).collect();
+        let mut expected: Vec<(BundledFamily, u16, Style)> = BUNDLED_FONTS
+            .iter()
+            .map(|b| (b.family, b.weight, if b.italic { Style::Italic } else { Style::Upright }))
+            .collect();
+        expected.push((BundledFamily::Mono, 400, Style::SyntheticOblique));
+        assert_eq!(described, expected);
+        assert_eq!(fonts.select(BundledFamily::Sans, 400.0, false), Some(FaceId(0)));
+        assert_eq!(fonts.select(BundledFamily::Sans, 600.0, true), Some(FaceId(6)));
+        assert_eq!(
+            fonts.select(BundledFamily::Mono, 700.0, false),
+            Some(FaceId(8)),
+            "TX2: mono has only 400"
+        );
+        assert_eq!(fonts.select(BundledFamily::Mono, 400.0, true), Some(FaceId(9)), "TX3: synthetic oblique");
+        assert_eq!(fonts.select(BundledFamily::Sans, f64::NAN, false), Some(FaceId(0)));
+        assert!(fonts.face(FaceId(9)).unwrap().is_synthetic_oblique());
+        assert!(fonts.face(FaceId(10)).is_none());
+    }
+
+    #[test]
+    fn outlines_come_from_the_face_and_are_empty_when_unknown() {
+        let fonts = FontRegistry::bundled().unwrap();
+        let face = fonts.face(FaceId(0)).unwrap();
+        let a = face.glyph_index('a').unwrap();
+        let mut source: &FontRegistry = &fonts;
+        let outline = GlyphSource::outline(&mut source, 0, u32::from(a.0));
+        assert_eq!(outline.commands, face.outline(a).unwrap());
+        assert!(!outline.commands.is_empty() && outline.color_layers.is_none());
+        // The oblique shears the upright outline.
+        let oblique = fonts.outline(9, u32::from(fonts.face(FaceId(8)).unwrap().glyph_index('l').unwrap().0));
+        let upright = fonts.outline(8, u32::from(fonts.face(FaceId(8)).unwrap().glyph_index('l').unwrap().0));
+        assert_eq!(oblique.commands.len(), upright.commands.len());
+        assert_ne!(oblique.commands, upright.commands);
+        assert_eq!(fonts.outline(99, 1), GlyphOutline::default());
+        assert_eq!(fonts.outline(0, 70_000), GlyphOutline::default());
+        assert_eq!(fonts.outline(0, 60_000), GlyphOutline::default());
+    }
+}
