@@ -11,6 +11,17 @@ use crate::value::{ThingRef, Value};
 /// path's definitions, choosing a copy by the next key at every repeated
 /// thing it passes. `None` for a thing that is not mounted.
 pub(crate) fn thing_named(w: &World, site: Site, name: &str, keys: &[Value]) -> Option<ThingRef> {
+    named(w, site, name, keys).filter(|r| w.is_mounted(*r))
+}
+
+/// The thing `@name[keys…]` names from a site, also while it is being
+/// unmounted: the `T` of an `events.listen.T.…` key, which hears its
+/// `lifecycle.destroy` (06 §4.7 item 6).
+pub(crate) fn listened(w: &World, site: Site, name: &str) -> Option<ThingRef> {
+    named(w, site, name, &[])
+}
+
+fn named(w: &World, site: Site, name: &str, keys: &[Value]) -> Option<ThingRef> {
     let site_def = w.site_def(site)?;
     let path = w.program.resolve_name(site_def, name)?;
     // The frame the walk starts from: the site's thing, or for a copy the
@@ -48,7 +59,7 @@ pub(crate) fn thing_named(w: &World, site: Site, name: &str, keys: &[Value]) -> 
         };
         at = w.copy(copy)?.thing?;
     }
-    w.is_mounted(at).then_some(at)
+    Some(at)
 }
 
 /// The ancestors of a thing, itself first.

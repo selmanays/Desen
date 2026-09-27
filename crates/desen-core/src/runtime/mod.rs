@@ -15,12 +15,20 @@
 //!   `dispatch(host, target, &event, &payload)` runs the capture and bubble
 //!   phases and returns a `DispatchOutcome`; unless it was `prevented`, the
 //!   engine runs the event's built-ins (writing bind leaves with
-//!   `builtin_write` and readouts with `set_readout`); then `drain_emits`
-//!   dispatches the emitted custom events (06 §4.4–§4.8) and `end_task`
-//!   settles the task (maintenance, watcher rounds) and returns its
-//!   effects. Follow-up tasks (a click after a release, 07 §3.3) are the
-//!   same sequence with `TaskKind::FollowUp`. `dispatch_event` does the
-//!   whole sequence for an event without built-ins.
+//!   `builtin_write` and readouts with `set_readout`, and queueing the
+//!   ontology events they raise, `input.commit` and the clipboard
+//!   commands, with `enqueue`); then `drain_emits` dispatches the queue
+//!   (06 §4.4–§4.8) and `end_task` settles the task (maintenance, watcher
+//!   rounds) and returns its effects. Follow-up tasks (a click after a
+//!   release, 07 §3.3) are the same sequence with `TaskKind::FollowUp`.
+//!   `dispatch_event` does the whole sequence for an event without
+//!   built-ins.
+//! - **The queue.** Custom events and queued ontology events share one
+//!   queue, first in first out, and EMIT_DEPTH (06 §4.8). `drain_emits`
+//!   stops after each queued ontology event it dispatched and returns it
+//!   as a `QueuedEvent`: the engine runs that event's built-ins unless it
+//!   was prevented (an `enqueue` in them is one level deeper) and calls
+//!   `drain_emits` again until it returns `None`.
 //! - **Reading the tree.** `things()` lists mounted things in tree
 //!   pre-order with their parent, identity and definition; `leaf` and
 //!   `effective` read any leaf of a thing (resolved or effective,
@@ -35,8 +43,10 @@
 //!   that read geometry recomputes (07 §7.2 item 4).
 //! - **Pointer order.** For a press that takes focus from an input, the
 //!   engine dispatches `input.commit` and drains its emits in the same task
-//!   before the press (06 §9.3 item 4); `dispatch_to_disabled` delivers the
-//!   commit of an input whose session ended because it became disabled.
+//!   before the press (06 §9.3 item 4); every other commit is queued
+//!   (items 2–3). `dispatch_to_disabled` and `enqueue_to_disabled` deliver
+//!   the commit of an input whose session ended because it became
+//!   disabled.
 //! - **Layout tasks.** `mark_layout_changed` and `has_pending_work` say
 //!   whether a layout task should run (07 §7.3); it is `begin_task(Layout)`,
 //!   the engine's sync step and effects, then `end_task`.
@@ -48,8 +58,7 @@
 //! `open`, `close`, `copy`, `invoke`, `cancel`, `reload`, `undo`, `redo`
 //! and the timers (running one is R7005 and rolls its savepoint back);
 //! handles and `network.*` keys; data sources (reading one is R7005);
-//! history; overlay layers, navigation and deep links; the live state
-//! limit (R7206).
+//! history; overlay layers, navigation and deep links.
 
 pub mod globals;
 pub mod persist;
@@ -62,6 +71,7 @@ mod names;
 mod props;
 mod scope;
 mod task;
+mod transaction;
 mod watch;
 mod world;
 
@@ -77,7 +87,7 @@ use crate::eval::{EvalError, EvalResult};
 use crate::syntax::document::Package;
 use crate::value::{ThingRef, Value};
 
-pub use dispatch::{DispatchOutcome, Event};
+pub use dispatch::{DispatchOutcome, Event, QueuedEvent};
 pub use task::TaskResult;
 pub use world::{CheckValue, Effect, LayerKind, Payload, PayloadCall, TaskKind};
 
@@ -199,7 +209,10 @@ impl Runtime {
             flags: Flags::default(),
             emits: VecDeque::new(),
             dispatch_depth: 0,
+            builtin_depth: 0,
             renames: Vec::new(),
+            txn: None,
+            live: world::Tally::default(),
             diagnostics: Vec::new(),
             reported: BTreeSet::new(),
             budgets: Vec::new(),
@@ -228,7 +241,7 @@ impl Runtime {
         self.w.launched = true;
         let mut cx = Self::cx(&mut self.w, host);
         let g = &mut self.g;
-        task::begin(&mut cx, TaskKind::Launch, options.time);
+        task::begin(&mut cx, g, TaskKind::Launch, options.time);
         write_environment(&mut cx, g, &options.environment);
         cx.w.rng = SplitMix64::new(options.seed);
         for (address, blob) in options.storage {
@@ -253,7 +266,7 @@ impl Runtime {
             self.end_task(host);
         }
         let mut cx = Self::cx(&mut self.w, host);
-        task::begin(&mut cx, kind, time);
+        task::begin(&mut cx, &mut self.g, kind, time);
     }
 
     /// Dispatches an event at a mounted thing in the open task (06 §4.4):
@@ -294,13 +307,43 @@ impl Runtime {
         }
         let mut cx = Self::cx(&mut self.w, host);
         let route = dispatch::Route { depth: 0, path: None, allow_disabled_target: allow_disabled };
-        dispatch::dispatch(&mut cx, &mut self.g, target, event, payload, route)
+        let outcome = dispatch::dispatch(&mut cx, &mut self.g, target, event, payload, route);
+        // Its built-ins come next; what they queue is at depth 1.
+        self.w.builtin_depth = 0;
+        outcome
     }
 
-    /// Dispatches the queued custom events, first in first out (06 §4.8).
-    pub fn drain_emits(&mut self, host: &mut dyn Host) {
+    /// Queues an ontology event that a built-in raises at a mounted thing:
+    /// `input.commit` (06 §9.3 items 2–3) or a clipboard command (§6.6 step
+    /// 10). It joins the emit queue behind the events already in it, one
+    /// level deeper than the dispatch whose built-ins queue it, or at 1
+    /// outside a dispatch; past EMIT_DEPTH it is dropped (R7203, §4.8
+    /// item 2).
+    pub fn enqueue(&mut self, target: ThingRef, event: &Event, payload: &Payload) {
+        self.enqueue_with(target, event, payload, false);
+    }
+
+    /// `enqueue` for the `input.commit` of an input whose session ended
+    /// because it became disabled: its keys still run (06 §4.11 item 7).
+    pub fn enqueue_to_disabled(&mut self, target: ThingRef, event: &Event, payload: &Payload) {
+        self.enqueue_with(target, event, payload, true);
+    }
+
+    fn enqueue_with(&mut self, target: ThingRef, event: &Event, payload: &Payload, allow_disabled: bool) {
+        if self.w.is_mounted(target) {
+            dispatch::enqueue(&mut self.w, target, event, payload, allow_disabled);
+        }
+    }
+
+    /// Dispatches the emit queue, first in first out (06 §4.8), until it is
+    /// empty (`None`) or it dispatched an ontology event that a built-in
+    /// queued, which it returns: the engine runs that event's built-ins
+    /// unless it was prevented, then calls `drain_emits` again.
+    pub fn drain_emits(&mut self, host: &mut dyn Host) -> Option<QueuedEvent> {
+        // The built-ins of the event returned last are done.
+        self.w.builtin_depth = 0;
         let mut cx = Self::cx(&mut self.w, host);
-        dispatch::drain(&mut cx, &mut self.g);
+        dispatch::drain_next(&mut cx, &mut self.g)
     }
 
     /// The open task's sequence number, kind and time.
@@ -327,7 +370,7 @@ impl Runtime {
     ) -> (DispatchOutcome, TaskResult) {
         self.begin_task(host, kind, time);
         let outcome = self.dispatch(host, target, event, payload);
-        self.drain_emits(host);
+        while self.drain_emits(host).is_some() {}
         (outcome, self.end_task(host))
     }
 
@@ -460,7 +503,7 @@ impl Runtime {
         let Some(path) = crate::schema::readout(path).map(|e| e.path) else { return false };
         let mut cx = Self::cx(&mut self.w, host);
         match props::readout_cell(&mut cx, &mut self.g, thing, path) {
-            Some(cell) => self.g.write(cell, value),
+            Some(cell) => transaction::write_kept(cx.w, &mut self.g, cell, value),
             None => false,
         }
     }
@@ -475,7 +518,7 @@ impl Runtime {
             Ok(Value::Number(n)) => n + 1.0,
             _ => 1.0,
         };
-        self.g.write(epoch, Value::Number(next));
+        transaction::write_kept(&mut self.w, &mut self.g, epoch, Value::Number(next));
         self.has_pending_work(host)
     }
 
@@ -519,7 +562,7 @@ impl Runtime {
         let mut cx = Self::cx(&mut self.w, host);
         match props::winning_line(&mut cx, &mut self.g, thing, leaf) {
             None => match props::bind_cell(&mut cx, &mut self.g, thing, leaf) {
-                Some(cell) => Ok(self.g.write(cell, value)),
+                Some(cell) => Ok(transaction::write_kept(cx.w, &mut self.g, cell, value)),
                 None => Ok(false),
             },
             Some((layer, line)) => {
@@ -594,7 +637,7 @@ fn write_environment(cx: &mut Cx<'_>, g: &mut G, env: &EnvironmentValues) {
     for (path, value) in globals::environment_readouts(env) {
         match cx.w.globals.get(path).copied() {
             Some(cell) => {
-                g.write(cell, value);
+                transaction::write_kept(cx.w, g, cell, value);
             }
             None => {
                 let cell = g.cell(value);
@@ -603,7 +646,7 @@ fn write_environment(cx: &mut Cx<'_>, g: &mut G, env: &EnvironmentValues) {
         }
     }
     let environment = cx.w.environment;
-    g.write(environment, globals::environment_record(env));
+    transaction::write_kept(cx.w, g, environment, globals::environment_record(env));
     cx.w.environment_values = Some(env.clone());
 }
 

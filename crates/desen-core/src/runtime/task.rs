@@ -5,6 +5,7 @@
 use super::mount;
 use super::persist;
 use super::scope::{Cx, Scope};
+use super::transaction;
 use super::watch;
 use super::world::{Effect, G, NodeKind, SlotId, Task, TaskKind};
 use crate::value::Value;
@@ -23,10 +24,12 @@ pub struct TaskResult {
     pub follow_ups: u32,
 }
 
-pub(crate) fn begin(cx: &mut Cx<'_>, kind: TaskKind, time: f64) {
+/// Opens a task and its initial transaction (07 §3.2 item 1).
+pub(crate) fn begin(cx: &mut Cx<'_>, g: &mut G, kind: TaskKind, time: f64) {
     cx.w.task_seq += 1;
     let time = if time < cx.w.last_time { cx.w.last_time } else { time };
     cx.w.last_time = time;
+    cx.w.builtin_depth = 0;
     cx.w.reported.clear();
     cx.w.task = Some(Task {
         seq: cx.w.task_seq,
@@ -37,6 +40,7 @@ pub(crate) fn begin(cx: &mut Cx<'_>, kind: TaskKind, time: f64) {
         effects: Vec::new(),
         steps: 0,
     });
+    transaction::open(cx, g);
 }
 
 /// Counts a follow-up transaction; false when the budget is spent (R7202
@@ -111,13 +115,16 @@ pub(crate) fn settle(cx: &mut Cx<'_>, g: &mut G) {
 /// (04 §3.4); only its own writes to them are discarded (07 §8.4 item 4).
 pub(crate) fn maintenance(cx: &mut Cx<'_>, g: &mut G) {
     commit_persistence(cx, g);
+    transaction::open(cx, g);
     mount::maintain(cx, g);
     super::dispatch::drain(cx, g);
+    transaction::close(cx, g);
 }
 
-/// Ends the open task: settles it, then commits persistence (04 §3.4) and
-/// hands over its effects.
+/// Ends the open task: commits its initial transaction, settles it, then
+/// commits persistence (04 §3.4) and hands over its effects.
 pub(crate) fn end(cx: &mut Cx<'_>, g: &mut G) -> TaskResult {
+    transaction::close(cx, g);
     settle(cx, g);
     commit_persistence(cx, g);
     cx.w.renames.clear();

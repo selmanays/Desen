@@ -36,15 +36,6 @@ pub(crate) fn add(cx: &mut Cx<'_>, g: &mut G, thing: ThingRef, layer: LayerKind,
     }
 }
 
-pub(crate) fn remove(cx: &mut Cx<'_>, g: &mut G, id: WatcherId) {
-    let Some(w) = cx.w.watcher(id).cloned() else { return };
-    cx.remove_node(g, w.test);
-    if let Some(entry) = cx.w.watchers.get_mut(id.0 as usize) {
-        *entry = None;
-        cx.w.free_watchers.push(id.0);
-    }
-}
-
 fn report(cx: &mut Cx<'_>, id: WatcherId, error: crate::eval::EvalError) {
     let Some(thing) = cx.w.watcher(id).map(|w| w.thing) else { return };
     let identity = cx.w.thing_origin(thing);
@@ -156,8 +147,11 @@ pub(crate) fn round(cx: &mut Cx<'_>, g: &mut G) -> bool {
                 .and_then(|d| d.layer.handlers.get(w.line))
                 .map(|h| h.value.clone());
         if let Some(value) = value {
+            // Each run is a transaction of its own (07 §6.4).
+            super::transaction::open(cx, g);
             dispatch::run_value(cx, g, site, &value, event.as_ref());
             dispatch::drain(cx, g);
+            super::transaction::close(cx, g);
         }
     }
     true

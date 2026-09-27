@@ -6,7 +6,7 @@ use std::rc::Rc;
 use super::actions::Run;
 use super::props;
 use super::scope::Cx;
-use super::world::{Budget, Emitted, Flags, G, LayerKind, Mark, Payload, Site};
+use super::world::{Budget, Emitted, Flags, G, LayerKind, Mark, Payload, Site, World};
 use crate::compile::{CaptureTarget, EventId, HandlerKind};
 use crate::eval::{EvalError, EvalResult, Locals};
 use crate::schema;
@@ -153,31 +153,41 @@ fn handlers(cx: &Cx<'_>, thing: ThingRef, pick: &dyn Fn(&HandlerKind) -> bool) -
     out
 }
 
-/// Runs a lifecycle event's keys on one thing (06 §4.10); lifecycle
-/// events do not bubble.
-pub(crate) fn lifecycle(cx: &mut Cx<'_>, g: &mut G, thing: ThingRef, path: &str) {
+/// Runs a lifecycle event's keys on one thing (06 §4.10), then the
+/// listeners of the event on it (§4.7 item 6); lifecycle events do not
+/// bubble.
+pub(crate) fn lifecycle(cx: &mut Cx<'_>, g: &mut G, thing: ThingRef, path: &'static str) {
+    let current = |cx: &Cx<'_>| cx.w.thing(thing).is_some_and(|t| !t.leaving || path == "lifecycle.destroy");
     let values =
         handlers(cx, thing, &|kind| matches!(kind, HandlerKind::Event { path: p, .. } if *p == path));
     for (layer, value) in values {
-        if !cx.w.thing(thing).is_some_and(|t| !t.leaving || path == "lifecycle.destroy") {
+        if !current(cx) {
             return;
         }
         run_value(cx, g, Site::Thing(thing, layer), &value, None);
     }
+    if current(cx) {
+        listeners(cx, g, thing, &Event::Ontology { path, filters: Vec::new() }, &Payload::none());
+    }
 }
 
 /// `lifecycle.suspend(phase)` on every mounted thing in tree pre-order
-/// (07 §12 item 2), then the emitted events.
+/// (07 §12 item 2), each thing's listeners after its own keys, then the
+/// emitted events.
 pub(crate) fn suspend(cx: &mut Cx<'_>, g: &mut G, start: bool) {
     let event = Event::Ontology {
         path: "lifecycle.suspend",
         filters: vec![(Rc::from("phase"), Value::symbol(if start { "start" } else { "end" }))],
     };
+    let payload = Payload::none();
     for thing in cx.w.pre_order() {
         for (layer, value) in handlers(cx, thing, &|kind| matches(kind, &event)) {
             if cx.w.is_mounted(thing) {
                 run_value(cx, g, Site::Thing(thing, layer), &value, None);
             }
+        }
+        if cx.w.is_mounted(thing) {
+            listeners(cx, g, thing, &event, &payload);
         }
     }
     drain(cx, g);
@@ -278,7 +288,10 @@ pub(crate) fn dispatch(
 }
 
 /// `events.listen.T.E` keys whose `T` is `thing` (06 §4.7): in tree
-/// pre-order of the listening things, template layer first.
+/// pre-order of the listening things, template layer first. A thing being
+/// unmounted listens until its own unmount detaches its keys (07 §8.4
+/// item 3), so an ancestor in the removed subtree hears the
+/// `lifecycle.destroy` of its descendants.
 fn listeners(cx: &mut Cx<'_>, g: &mut G, thing: ThingRef, event: &Event, payload: &Payload) {
     let program = cx.w.program.clone();
     if !program.listens {
@@ -286,7 +299,7 @@ fn listeners(cx: &mut Cx<'_>, g: &mut G, thing: ThingRef, event: &Event, payload
     }
     let mut found: Vec<(ThingRef, LayerKind, Value)> = Vec::new();
     for listener in cx.w.pre_order() {
-        let Some(t) = cx.w.thing(listener) else { continue };
+        let Some(t) = cx.w.thing(listener).filter(|t| !t.listeners_detached) else { continue };
         for (layer, def) in [(LayerKind::Template, t.template), (LayerKind::Own, Some(t.def))] {
             let Some(d) = def.and_then(|d| program.def(d)) else { continue };
             for line in &d.layer.handlers {
@@ -295,7 +308,7 @@ fn listeners(cx: &mut Cx<'_>, g: &mut G, thing: ThingRef, event: &Event, payload
                     continue;
                 }
                 let site = Site::Thing(listener, layer);
-                if super::names::thing_named(cx.w, site, name, &[]) == Some(thing) {
+                if super::names::listened(cx.w, site, name) == Some(thing) {
                     found.push((listener, layer, line.value.clone()));
                 }
             }
@@ -340,19 +353,87 @@ pub(crate) fn emit(cx: &mut Cx<'_>, g: &mut G, site: Site, name: &str, payload: 
         path.push(parent);
         at = parent;
     }
-    cx.w.emits.push_back(Emitted { event, payload, emitter, depth, path });
+    cx.w.emits.push_back(Emitted {
+        event: Event::Custom(event),
+        payload: Payload::record(payload),
+        target: emitter,
+        depth,
+        path,
+        allow_disabled_target: false,
+    });
     Ok(())
 }
 
-/// Drains the emit queue first-in first-out (06 §4.8 item 3): each event
-/// bubbles from its emitter; events emitted meanwhile join the queue.
-pub(crate) fn drain(cx: &mut Cx<'_>, g: &mut G) {
-    while let Some(emitted) = cx.w.emits.pop_front() {
-        // An unmounted emitter's event bubbles through the ancestors that
-        // are still mounted (06 §4.8 item 6).
-        let path = if cx.w.is_mounted(emitted.emitter) { None } else { Some(emitted.path) };
-        let payload = Payload::record(emitted.payload);
-        let route = Route { depth: emitted.depth, path, allow_disabled_target: false };
-        dispatch(cx, g, emitted.emitter, &Event::Custom(emitted.event), &payload, route);
+/// Queues an ontology event a built-in raises at `target` (06 §4.8 item
+/// 2): one level deeper than the dispatch whose built-ins queue it, 1
+/// outside a dispatch. Past EMIT_DEPTH it is dropped (R7203).
+pub(crate) fn enqueue(
+    w: &mut World,
+    target: ThingRef,
+    event: &Event,
+    payload: &Payload,
+    allow_disabled: bool,
+) {
+    let depth = w.builtin_depth + 1;
+    if depth > EMIT_DEPTH {
+        let identity = w.thing_origin(target);
+        let name: Rc<str> = match event {
+            Event::Ontology { path, .. } => Rc::from(*path),
+            Event::Custom(id) => w.program.event(*id).map_or_else(|| Rc::from(""), |e| e.name.clone()),
+        };
+        w.report("R7203", format!("`{name}` would nest deeper than {EMIT_DEPTH}; it was dropped."), identity);
+        return;
     }
+    w.emits.push_back(Emitted {
+        event: event.clone(),
+        payload: payload.clone(),
+        target,
+        depth,
+        path: Vec::new(),
+        allow_disabled_target: allow_disabled,
+    });
+}
+
+/// An ontology event a built-in queued, once the emit queue dispatched it
+/// (06 §4.8 item 2): the engine runs its built-ins unless it was
+/// prevented.
+#[derive(Debug, Clone, PartialEq)]
+pub struct QueuedEvent {
+    pub target: ThingRef,
+    pub event: Event,
+    pub payload: Payload,
+    pub outcome: DispatchOutcome,
+}
+
+/// Dispatches the emit queue first in first out (06 §4.8 items 3–4) until
+/// it is empty, or until it dispatched an ontology event a built-in
+/// queued, which it returns so its built-ins run before the rest of the
+/// queue. Events queued meanwhile join the queue.
+pub(crate) fn drain_next(cx: &mut Cx<'_>, g: &mut G) -> Option<QueuedEvent> {
+    while let Some(emitted) = cx.w.emits.pop_front() {
+        let Emitted { event, payload, target, depth, path, allow_disabled_target } = emitted;
+        let path = match (&event, cx.w.is_mounted(target)) {
+            (_, true) => None,
+            // An unmounted emitter's event bubbles through the ancestors
+            // that are still mounted (06 §4.8 item 6).
+            (Event::Custom(_), false) => Some(path),
+            // A built-in's target that unmounted gets nothing (§9.3 item 5).
+            (Event::Ontology { .. }, false) => continue,
+        };
+        let route = Route { depth, path, allow_disabled_target };
+        let outcome = dispatch(cx, g, target, &event, &payload, route);
+        if matches!(event, Event::Ontology { .. }) {
+            cx.w.builtin_depth = depth;
+            return Some(QueuedEvent { target, event, payload, outcome });
+        }
+    }
+    None
+}
+
+/// Drains the emit queue at the runtime's own points: after lifecycle and
+/// watcher values (06 §4.8 item 3). Built-ins are the engine's, so the
+/// engine drains the events its built-ins queue itself, with
+/// `Runtime::drain_emits`, before the task reaches a check point.
+pub(crate) fn drain(cx: &mut Cx<'_>, g: &mut G) {
+    while drain_next(cx, g).is_some() {}
 }

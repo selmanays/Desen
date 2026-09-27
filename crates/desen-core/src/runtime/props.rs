@@ -869,66 +869,151 @@ pub(crate) fn zero_of(cx: &Cx<'_>, ty: &crate::types::Type) -> Option<Value> {
 /// A value range (schema/00 §13.1).
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Range {
-    pub min: Option<f64>,
-    pub max: Option<f64>,
+    pub min: Option<Bound>,
+    pub max: Option<Bound>,
     /// `> a`: out-of-range values take the default.
-    pub above: Option<f64>,
+    pub above: Option<Bound>,
     pub integer: bool,
     pub px_only: bool,
+    /// `every item …` and `every field …`: the bounds hold for each item
+    /// of a list or each field of a record.
+    pub every: bool,
+}
+
+/// A range bound with the kind of value it bounds: `0`, `0ms`, `0deg`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Bound {
+    pub amount: f64,
+    pub unit: Unit,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Unit {
+    Number,
+    /// Milliseconds.
+    Duration,
+    /// Degrees.
+    Angle,
+}
+
+impl Bound {
+    /// A bound literal: a number, duration or angle, `-` or `−` signed.
+    fn parse(text: &str) -> Option<Bound> {
+        let text = text.trim();
+        let (sign, text) = match text.strip_prefix('-').or_else(|| text.strip_prefix('−')) {
+            Some(rest) => (-1.0, rest.trim_start()),
+            None => (1.0, text),
+        };
+        let (amount, unit) = match crate::syntax::parse_expr(text).ok()? {
+            Value::Number(x) => (x, Unit::Number),
+            Value::Duration(ms) => (ms, Unit::Duration),
+            Value::Angle(deg) => (deg, Unit::Angle),
+            _ => return None,
+        };
+        Some(Bound { amount: sign * amount, unit })
+    }
 }
 
 impl Range {
+    /// Parses a `range` column; `None` for a form it does not know.
     pub fn parse(text: &str) -> Option<Range> {
-        let mut range = Range { min: None, max: None, above: None, integer: false, px_only: false };
+        let mut range =
+            Range { min: None, max: None, above: None, integer: false, px_only: false, every: false };
         for part in text.split(',').map(str::trim) {
             let mut part = part;
             if part == "px" || part == "px only" {
                 range.px_only = true;
                 continue;
             }
+            if let Some(rest) = part.strip_prefix("every item").or_else(|| part.strip_prefix("every field")) {
+                range.every = true;
+                part = rest.trim();
+            }
             if let Some(rest) = part.strip_prefix("integer") {
                 range.integer = true;
                 part = rest.trim();
             }
-            let number = |s: &str| s.trim().replace('−', "-").parse::<f64>().ok();
             if let Some(rest) = part.strip_prefix('≥') {
-                range.min = number(rest);
+                range.min = Some(Bound::parse(rest)?);
             } else if let Some(rest) = part.strip_prefix('≤') {
-                range.max = number(rest);
+                range.max = Some(Bound::parse(rest)?);
             } else if let Some(rest) = part.strip_prefix('>') {
-                range.above = number(rest);
+                range.above = Some(Bound::parse(rest)?);
             } else if let Some((a, b)) = part.split_once("..") {
-                range.min = number(a);
-                range.max = number(b);
+                range.min = Some(Bound::parse(a)?);
+                range.max = Some(Bound::parse(b)?);
+            } else {
+                return None;
             }
         }
         Some(range)
     }
 
-    /// Applies the range to a resolved value (schema/00 §13.2).
+    /// Applies the range to a resolved value (schema/00 §13.2): to each
+    /// item or field for an `every` range. A value out of a `> a` range
+    /// gives the leaf its default.
     pub fn apply(&self, value: Value, default: &Value) -> EvalResult<Value> {
-        match value {
+        let out = match value {
+            Value::List(items) if self.every => {
+                let mut out = Vec::with_capacity(items.len());
+                for item in items.iter() {
+                    match self.one(item.clone())? {
+                        Some(item) => out.push(item),
+                        None => return Ok(default.clone()),
+                    }
+                }
+                Some(Value::list(out))
+            }
+            Value::Record(fields) if self.every => {
+                let mut out = Record::new();
+                for (name, field) in fields.iter() {
+                    match self.one(field.clone())? {
+                        Some(field) => {
+                            out.insert(name.clone(), field);
+                        }
+                        None => return Ok(default.clone()),
+                    }
+                }
+                Some(Value::record(out))
+            }
+            value => self.one(value)?,
+        };
+        Ok(out.unwrap_or_else(|| default.clone()))
+    }
+
+    /// Applies the bounds to one number, duration or angle; a bound of
+    /// another kind does not apply. `None` when the value is out of a
+    /// `> a` range.
+    fn one(&self, value: Value) -> EvalResult<Option<Value>> {
+        let (mut x, unit) = match value {
             Value::Length { .. } if self.px_only => {
-                Err(EvalError::new("R7004", "Only a px length is allowed here, not a `%` part."))
+                return Err(EvalError::new("R7004", "Only a px length is allowed here, not a `%` part."));
             }
-            Value::Number(mut x) => {
-                if let Some(above) = self.above
-                    && x <= above
-                {
-                    return Ok(default.clone());
-                }
-                if self.integer {
-                    x = x.floor();
-                }
-                if let Some(min) = self.min {
-                    x = x.max(min);
-                }
-                if let Some(max) = self.max {
-                    x = x.min(max);
-                }
-                Ok(Value::Number(if x == 0.0 { 0.0 } else { x }))
-            }
-            other => Ok(other),
+            Value::Number(x) => (x, Unit::Number),
+            Value::Duration(ms) => (ms, Unit::Duration),
+            Value::Angle(deg) => (deg, Unit::Angle),
+            other => return Ok(Some(other)),
+        };
+        let bound = |b: Option<Bound>| b.filter(|b| b.unit == unit).map(|b| b.amount);
+        if let Some(above) = bound(self.above)
+            && x <= above
+        {
+            return Ok(None);
         }
+        if self.integer {
+            x = x.floor();
+        }
+        if let Some(min) = bound(self.min) {
+            x = x.max(min);
+        }
+        if let Some(max) = bound(self.max) {
+            x = x.min(max);
+        }
+        let x = if x == 0.0 { 0.0 } else { x };
+        Ok(Some(match unit {
+            Unit::Number => Value::Number(x),
+            Unit::Duration => Value::Duration(x),
+            Unit::Angle => Value::Angle(x),
+        }))
     }
 }

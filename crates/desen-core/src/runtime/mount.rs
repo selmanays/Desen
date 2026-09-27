@@ -7,6 +7,7 @@
 //! thing exists (07 §8.2). Mounting a copy creates a new thing with a new
 //! identity; unmounting drops it and its state.
 
+use std::collections::BTreeSet;
 use std::rc::Rc;
 
 use super::dispatch;
@@ -15,9 +16,10 @@ use super::persist;
 use super::props::{self, eval_at};
 use super::scope::{Cx, EVALUATION_STEPS};
 use super::world::{
-    Budget, Copy, CopyId, DeclNodes, G, LayerKind, NodeKind, Origin, Persisted, Site, Slot, SlotId, ThingRec,
+    Budget, Buried, Copy, CopyId, DeclNodes, G, LayerKind, NodeKind, Origin, Persisted, Site, Slot, SlotId,
+    ThingRec, Watcher, WatcherId,
 };
-use crate::compile::{DefId, HandlerKind};
+use crate::compile::{DefId, HandlerKind, ParamDecl, Program};
 use crate::value::{ThingRef, Value};
 
 /// RECURSION_DEPTH (07 §16).
@@ -175,18 +177,10 @@ fn add_copy(
     cx.w.nodes.insert(mounted, NodeKind::Mounted { copy });
     g.set_eager(mounted, true);
     let is_root = cx.w.slot(slot).is_some_and(|s| s.parent.is_none());
-    let declared = match d {
-        Some(d) => match d.instance_of.and_then(|t| program.def(t)) {
-            Some(t) => t.layer.params.as_slice(),
-            None if is_root => d.layer.params.as_slice(),
-            None => &[],
-        },
-        None => &[],
-    };
+    let declared = def.map_or(&[][..], |d| declared_params(&program, d, is_root));
     let mut params = Vec::with_capacity(declared.len());
     for (index, param) in declared.iter().enumerate() {
-        let argued = d.is_some_and(|d| d.arguments.iter().any(|(name, _)| *name == param.name));
-        let node = if param.bind && !argued {
+        let node = if def.is_some_and(|d| own_bind_cell(&program, d, param)) {
             // A `bind` parameter without an argument is the instance's own
             // cell, starting at its default (03 §4.3 item 7).
             let start = match &param.default {
@@ -203,6 +197,26 @@ fn add_copy(
         c.params = params;
     }
     copy
+}
+
+/// The parameters a copy of `def` binds: its template's, or a screen
+/// root's own.
+pub(crate) fn declared_params(program: &Program, def: DefId, is_root: bool) -> &[ParamDecl] {
+    params_def(program, def, is_root).and_then(|d| program.def(d)).map_or(&[], |d| &d.layer.params)
+}
+
+/// The definition declaring the parameters a copy of `def` binds.
+pub(crate) fn params_def(program: &Program, def: DefId, is_root: bool) -> Option<DefId> {
+    match program.def(def)?.instance_of {
+        Some(template) => Some(template),
+        None => is_root.then_some(def),
+    }
+}
+
+/// Whether a copy of `def` holds its own cell for `param`: a `bind`
+/// parameter without an argument (03 §4.3 item 7).
+pub(crate) fn own_bind_cell(program: &Program, def: DefId, param: &ParamDecl) -> bool {
+    param.bind && !program.def(def).is_some_and(|d| d.arguments.iter().any(|(name, _)| *name == param.name))
 }
 
 /// The copy's `existence.mounted`; `None` when it cannot be evaluated (the
@@ -266,6 +280,11 @@ fn refresh_identity(cx: &mut Cx<'_>, r: ThingRef) {
         let Some(c) = cx.w.copy(copy) else { continue };
         let Some(slot) = cx.w.slot(c.slot) else { continue };
         let identity = identity_of(cx, slot, &c.key, def);
+        if let Some(old) = cx.w.thing(at).map(|t| t.identity.clone())
+            && let Some(txn) = cx.w.txn.as_mut()
+        {
+            txn.identities.push((at, old));
+        }
         if let Some(t) = cx.w.thing_mut(at) {
             t.identity = identity;
         }
@@ -314,6 +333,7 @@ pub(crate) fn mount(cx: &mut Cx<'_>, g: &mut G, copy: CopyId) -> Option<ThingRef
         mount_seq: cx.w.mount_seq,
         identity,
         leaving: false,
+        listeners_detached: false,
     };
     let r = cx.w.add_thing(rec);
     if slot.parent.is_none() {
@@ -499,7 +519,6 @@ fn key_chain(cx: &Cx<'_>, r: ThingRef) -> Vec<String> {
 
 /// Drops a thing that could not finish mounting.
 fn discard(cx: &mut Cx<'_>, g: &mut G, r: ThingRef) {
-    remove_nodes(cx, g, r);
     if let Some(copy) = cx.w.thing(r).map(|t| t.copy)
         && let Some(c) = cx.w.copy_mut(copy)
     {
@@ -509,34 +528,8 @@ fn discard(cx: &mut Cx<'_>, g: &mut G, r: ThingRef) {
     if cx.w.root == Some(r) {
         cx.w.root = None;
     }
-    cx.w.remove_thing(r);
+    drop_thing(cx, g, r);
     bump_structure(cx, g);
-}
-
-/// Removes every node a thing owns (not its copy's).
-fn remove_nodes(cx: &mut Cx<'_>, g: &mut G, r: ThingRef) {
-    let Some(t) = cx.w.thing(r) else { return };
-    let mut nodes: Vec<_> = Vec::new();
-    nodes.extend(t.own.locals.iter().copied());
-    nodes.extend(t.own.derived.iter().copied());
-    nodes.extend(t.template_decls.locals.iter().copied());
-    nodes.extend(t.template_decls.derived.iter().copied());
-    // A screen root's own parameters belong to its copy.
-    nodes.extend(t.leaves.values().copied());
-    nodes.extend(t.effective.values().copied());
-    nodes.extend(t.lines.values().copied());
-    nodes.extend(t.spreads.values().copied());
-    nodes.extend(t.readouts.values().copied());
-    nodes.extend(t.binds.values().copied());
-    nodes.extend(t.visibility);
-    let watchers = t.watchers.clone();
-    for id in nodes {
-        cx.remove_node(g, id);
-    }
-    for watcher in watchers {
-        super::watch::remove(cx, g, watcher);
-    }
-    cx.w.persisted.retain(|p| p.thing != r);
 }
 
 /// Unmounts a thing and its subtree in post-order (07 §8.4).
@@ -553,19 +546,18 @@ pub(crate) fn unmount(cx: &mut Cx<'_>, g: &mut G, r: ThingRef) {
             }
         }
     }
-    // Watchers detach before `lifecycle.destroy` runs.
+    // Watchers and listeners detach before `lifecycle.destroy` runs.
     let watchers = cx.w.thing(r).map(|t| t.watchers.clone()).unwrap_or_default();
     for watcher in watchers {
-        super::watch::remove(cx, g, watcher);
+        bury_watcher(cx, g, watcher);
     }
     if let Some(t) = cx.w.thing_mut(r) {
-        t.watchers.clear();
+        t.listeners_detached = true;
     }
     dispatch::lifecycle(cx, g, r, "lifecycle.destroy");
     for slot in children {
-        remove_slot(cx, g, slot);
+        bury_slot(cx, g, slot);
     }
-    remove_nodes(cx, g, r);
     if let Some(copy) = cx.w.thing(r).map(|t| t.copy)
         && let Some(c) = cx.w.copy_mut(copy)
     {
@@ -575,45 +567,206 @@ pub(crate) fn unmount(cx: &mut Cx<'_>, g: &mut G, r: ThingRef) {
     if cx.w.root == Some(r) {
         cx.w.root = None;
     }
-    cx.w.remove_thing(r);
+    bury_thing(cx, g, r);
     bump_structure(cx, g);
 }
 
-/// Removes a slot whose things are already unmounted.
-fn remove_slot(cx: &mut Cx<'_>, g: &mut G, slot: SlotId) {
-    let Some(s) = cx.w.slot(slot).cloned() else { return };
-    for copy in &s.copies {
-        remove_copy(cx, g, *copy);
-    }
-    if let Some(source) = s.source {
-        cx.remove_node(g, source);
-    }
-    if let Some((l, _)) = s.lexical
-        && let Some(t) = cx.w.thing_mut(l)
-    {
-        t.lexical.retain(|x| *x != slot);
-    }
-    if let Some(entry) = cx.w.slots.get_mut(slot.0 as usize) {
-        *entry = None;
-        cx.w.free_slots.push(slot.0);
+/// Takes an unmounted thing out of its arena and removes its derived
+/// nodes. An open transaction keeps the record, and with it the cells that
+/// hold state, until it commits (`finish_thing`) or rolls back
+/// (`revive_thing`), so a rollback can put it back (07 §4.2 item 2);
+/// without one the record goes at once. Slots, copies and watchers go the
+/// same way.
+fn bury_thing(cx: &mut Cx<'_>, g: &mut G, r: ThingRef) {
+    let Some(mut rec) = cx.w.take_thing(r) else { return };
+    strip_thing(cx, g, &mut rec);
+    match cx.w.txn.as_mut() {
+        Some(txn) => txn.buried.push(Buried::Thing(r, Box::new(rec))),
+        None => finish_thing(cx, g, r, rec),
     }
 }
 
+/// Takes out a slot whose things are already unmounted, with its copies.
+fn bury_slot(cx: &mut Cx<'_>, g: &mut G, id: SlotId) {
+    let Some(slot) = cx.w.take_slot(id) else { return };
+    for copy in &slot.copies {
+        bury_copy(cx, g, *copy);
+    }
+    strip_slot(cx, g, &slot);
+    match cx.w.txn.as_mut() {
+        Some(txn) => txn.buried.push(Buried::Slot(id, slot)),
+        None => finish_slot(cx, id, slot),
+    }
+}
+
+/// Removes a copy whose key left its source, its thing first.
 fn remove_copy(cx: &mut Cx<'_>, g: &mut G, copy: CopyId) {
-    let Some(c) = cx.w.copy(copy).cloned() else { return };
-    if let Some(thing) = c.thing {
+    if let Some(thing) = cx.w.copy(copy).and_then(|c| c.thing) {
         unmount(cx, g, thing);
     }
-    for id in c.params.iter().copied().chain([c.mounted]) {
-        cx.remove_node(g, id);
+    bury_copy(cx, g, copy);
+}
+
+fn bury_copy(cx: &mut Cx<'_>, g: &mut G, id: CopyId) {
+    let Some(copy) = cx.w.take_copy(id) else { return };
+    strip_copy(cx, g, &copy);
+    match cx.w.txn.as_mut() {
+        Some(txn) => txn.buried.push(Buried::Copy(id, copy)),
+        None => finish_copy(cx, g, id, copy),
     }
-    for id in c.item.into_iter().chain(c.index) {
-        g.remove(id);
+}
+
+fn bury_watcher(cx: &mut Cx<'_>, g: &mut G, id: WatcherId) {
+    let Some(watcher) = cx.w.take_watcher(id) else { return };
+    cx.remove_node(g, watcher.test);
+    match cx.w.txn.as_mut() {
+        Some(txn) => txn.buried.push(Buried::Watcher(id, watcher)),
+        None => cx.w.release_watcher(id),
     }
-    if let Some(entry) = cx.w.copies.get_mut(copy.0 as usize) {
-        *entry = None;
-        cx.w.free_copies.push(copy.0);
+}
+
+/// Removes a taken thing's derived nodes; leaves, lines and spreads are
+/// made again when read.
+fn strip_thing(cx: &mut Cx<'_>, g: &mut G, t: &mut ThingRec) {
+    let caches =
+        t.leaves.values().chain(t.effective.values()).chain(t.lines.values()).chain(t.spreads.values());
+    for id in t.own.derived.iter().chain(&t.template_decls.derived).chain(caches) {
+        cx.remove_node(g, *id);
     }
+    t.leaves.clear();
+    t.effective.clear();
+    t.lines.clear();
+    t.spreads.clear();
+}
+
+fn strip_slot(cx: &mut Cx<'_>, g: &mut G, slot: &Slot) {
+    if let Some(source) = slot.source {
+        cx.remove_node(g, source);
+    }
+}
+
+/// Removes a taken copy's derived nodes: its parameters but its own `bind`
+/// cells, and its `existence.mounted`.
+fn strip_copy(cx: &mut Cx<'_>, g: &mut G, copy: &Copy) {
+    for node in copy.params.iter().chain([&copy.mounted]) {
+        if cx.w.nodes.remove(node).is_some() {
+            g.remove(*node);
+        }
+    }
+}
+
+/// Frees a taken and stripped thing: its cells (a screen root's own
+/// parameters belong to its copy), its persisted entries and its place.
+pub(crate) fn finish_thing(cx: &mut Cx<'_>, g: &mut G, r: ThingRef, t: ThingRec) {
+    let locals = t.own.locals.iter().chain(&t.template_decls.locals);
+    for id in locals.chain(t.readouts.values()).chain(t.binds.values()).chain(&t.visibility) {
+        g.remove(*id);
+    }
+    cx.w.persisted.retain(|p| p.thing != r);
+    cx.w.release_thing(r);
+}
+
+/// Frees a taken and stripped slot: its place in its lexical parent's list
+/// and its own place.
+pub(crate) fn finish_slot(cx: &mut Cx<'_>, id: SlotId, slot: Slot) {
+    if let Some((l, _)) = slot.lexical
+        && let Some(t) = cx.w.thing_mut(l)
+    {
+        t.lexical.retain(|x| *x != id);
+    }
+    cx.w.release_slot(id);
+}
+
+/// Frees a taken and stripped copy: its cells (its own `bind` cells, item
+/// and index) and its place. Removing a removed node does nothing.
+pub(crate) fn finish_copy(cx: &mut Cx<'_>, g: &mut G, id: CopyId, copy: Copy) {
+    for node in copy.params.iter().chain(&copy.item).chain(&copy.index) {
+        g.remove(*node);
+    }
+    cx.w.release_copy(id);
+}
+
+/// Removes a thing and what only it owns at once: its watchers, nodes and
+/// persisted entries. Its slots and copy go on their own.
+pub(crate) fn drop_thing(cx: &mut Cx<'_>, g: &mut G, r: ThingRef) {
+    let Some(mut rec) = cx.w.take_thing(r) else { return };
+    for id in &rec.watchers {
+        if let Some(watcher) = cx.w.take_watcher(*id) {
+            cx.remove_node(g, watcher.test);
+            cx.w.release_watcher(*id);
+        }
+    }
+    strip_thing(cx, g, &mut rec);
+    finish_thing(cx, g, r, rec);
+}
+
+/// Removes a slot and a copy a rolled back transaction created.
+pub(crate) fn drop_slot(cx: &mut Cx<'_>, g: &mut G, id: SlotId) {
+    if let Some(slot) = cx.w.take_slot(id) {
+        strip_slot(cx, g, &slot);
+        finish_slot(cx, id, slot);
+    }
+}
+
+pub(crate) fn drop_copy(cx: &mut Cx<'_>, g: &mut G, id: CopyId) {
+    if let Some(copy) = cx.w.take_copy(id) {
+        strip_copy(cx, g, &copy);
+        finish_copy(cx, g, id, copy);
+    }
+}
+
+/// Puts back a thing a rolled back transaction unmounted, with new derived
+/// nodes; its parameters are its copy's, which is back already.
+pub(crate) fn revive_thing(cx: &mut Cx<'_>, g: &mut G, r: ThingRef, mut rec: ThingRec) {
+    rec.leaving = false;
+    rec.listeners_detached = false;
+    let params = cx.w.copy(rec.copy).map(|c| c.params.clone()).unwrap_or_default();
+    for (layer, nodes) in [(LayerKind::Own, &mut rec.own), (LayerKind::Template, &mut rec.template_decls)] {
+        for (index, node) in nodes.derived.iter_mut().enumerate() {
+            *node = cx.derived(g, NodeKind::Derived { thing: r, layer, index });
+        }
+        if !nodes.params.is_empty() {
+            nodes.params = params.clone();
+        }
+    }
+    cx.w.put_thing(r, rec);
+}
+
+/// Puts back a slot a rolled back transaction took out, with a new source
+/// node; the next check point looks at it.
+pub(crate) fn revive_slot(cx: &mut Cx<'_>, g: &mut G, id: SlotId, mut slot: Slot) {
+    if slot.source.is_some() {
+        let source = cx.derived(g, NodeKind::Source { slot: id });
+        g.set_eager(source, true);
+        slot.source = Some(source);
+    }
+    cx.w.put_slot(id, slot);
+}
+
+/// Puts back a copy a rolled back transaction took out, with new
+/// parameter and `existence.mounted` nodes; its slot is back already.
+pub(crate) fn revive_copy(cx: &mut Cx<'_>, g: &mut G, id: CopyId, mut copy: Copy) {
+    let program = cx.w.program.clone();
+    if let Some(slot) = cx.w.slot(copy.slot).cloned() {
+        let declared = declared_params(&program, slot.def, slot.parent.is_none());
+        for ((index, node), param) in copy.params.iter_mut().enumerate().zip(declared) {
+            if !own_bind_cell(&program, slot.def, param) {
+                *node = cx.derived(g, NodeKind::Param { copy: id, index });
+            }
+        }
+    }
+    copy.mounted = cx.derived(g, NodeKind::Mounted { copy: id });
+    g.set_eager(copy.mounted, true);
+    cx.w.put_copy(id, copy);
+}
+
+/// Puts back a watcher a rolled back transaction took out, with a new test
+/// node the next check point evaluates.
+pub(crate) fn revive_watcher(cx: &mut Cx<'_>, g: &mut G, id: WatcherId, mut watcher: Watcher) {
+    watcher.test = cx.derived(g, NodeKind::Test { watcher: id });
+    g.set_eager(watcher.test, true);
+    watcher.dirty = true;
+    cx.w.put_watcher(id, watcher);
 }
 
 /// Whether a stale maintenance input changed what the structure shows.
@@ -625,8 +778,8 @@ pub(crate) fn input_changed(cx: &mut Cx<'_>, g: &mut G, kind: NodeKind) -> bool 
                 (Some(value), Some(applied)) => value != applied,
                 _ => false,
             };
-            if changed && let Some(c) = cx.w.copy_mut(copy) {
-                c.dirty = true;
+            if changed {
+                cx.w.set_copy_dirty(copy);
             }
             changed
         }
@@ -648,8 +801,8 @@ pub(crate) fn input_changed(cx: &mut Cx<'_>, g: &mut G, kind: NodeKind) -> bool 
                     || current_item != *item
                     || (current_index.is_some() && current_index != *index);
             }
-            if changed && let Some(s) = cx.w.slot_mut(slot) {
-                s.dirty = true;
+            if changed {
+                cx.w.set_slot_dirty(slot);
             }
             changed
         }
@@ -674,12 +827,14 @@ pub(crate) fn maintain(cx: &mut Cx<'_>, g: &mut G) {
 type Entry = (Value, Option<Value>, Option<Value>);
 
 /// Reconciles the child slots of one parent (07 §8.1 item 2.2, §9): first
-/// every departing copy unmounts (its key left the source, or its
-/// `existence.mounted` turned false), then kept copies take their new
-/// items and order, then new copies mount in child order.
+/// the departing copies unmount in child order (their key left the source,
+/// or their `existence.mounted` turned false), then kept copies take their
+/// new order, then new copies mount in child order.
 fn reconcile_children(cx: &mut Cx<'_>, g: &mut G, parent: ThingRef) {
     let Some(slots) = cx.w.thing(parent).map(|t| t.children.clone()) else { return };
     let mut plans: Vec<(SlotId, Vec<Entry>)> = Vec::new();
+    // Copies whose key left their source.
+    let mut gone: BTreeSet<CopyId> = BTreeSet::new();
     for slot in &slots {
         if !cx.w.slot(*slot).is_some_and(|s| s.dirty) {
             continue;
@@ -697,7 +852,6 @@ fn reconcile_children(cx: &mut Cx<'_>, g: &mut G, parent: ThingRef) {
         let entries = source_entries(cx, g, *slot, true);
         let renamed = super::task::renames_for(cx, g, *slot);
         let old = cx.w.slot(*slot).map(|s| s.copies.clone()).unwrap_or_default();
-        let mut kept = Vec::with_capacity(old.len());
         for copy in old {
             let old_key = cx.w.copy(copy).map(|c| c.key.clone()).unwrap_or(Value::None);
             // A renamed key keeps its copy (07 §9 item 5), through every
@@ -708,37 +862,27 @@ fn reconcile_children(cx: &mut Cx<'_>, g: &mut G, parent: ThingRef) {
                     key = to.clone();
                 }
             }
-            if entries.iter().any(|(k, _, _)| *k == key) {
-                if let Some(c) = cx.w.copy_mut(copy) {
-                    c.key = key.clone();
-                }
-                if key != old_key
-                    && let Some(thing) = cx.w.copy(copy).and_then(|c| c.thing)
-                {
-                    refresh_identity(cx, thing);
-                }
-                kept.push(copy);
-            } else {
-                remove_copy(cx, g, copy);
+            let Some((_, item, index)) = entries.iter().find(|(k, _, _)| *k == key) else {
+                gone.insert(copy);
+                continue;
+            };
+            let Some(c) = cx.w.copy_mut(copy) else { continue };
+            c.key = key.clone();
+            let (thing, item_cell, index_cell, mounted) = (c.thing, c.item, c.index, c.mounted);
+            if key != old_key
+                && let Some(thing) = thing
+            {
+                refresh_identity(cx, thing);
             }
-        }
-        if let Some(s) = cx.w.slot_mut(*slot) {
-            s.copies = kept;
-        }
-        // Kept copies see their new items before their `existence.mounted`
-        // is looked at.
-        let kept = cx.w.slot(*slot).map(|s| s.copies.clone()).unwrap_or_default();
-        for copy in kept {
-            let Some(c) = cx.w.copy(copy).cloned() else { continue };
-            if let Some((_, item, index)) = entries.iter().find(|(k, _, _)| *k == c.key) {
-                if let (Some(cell), Some(item)) = (c.item, item) {
-                    g.write(cell, item.clone());
-                }
-                if let (Some(cell), Some(index)) = (c.index, index) {
-                    g.write(cell, index.clone());
-                }
+            // A kept copy sees its new item before its `existence.mounted`
+            // is looked at.
+            if let (Some(cell), Some(item)) = (item_cell, item) {
+                g.write(cell, item.clone());
             }
-            if g.is_stale(c.mounted)
+            if let (Some(cell), Some(index)) = (index_cell, index) {
+                g.write(cell, index.clone());
+            }
+            if g.is_stale(mounted)
                 && let Some(c) = cx.w.copy_mut(copy)
             {
                 c.dirty = true;
@@ -746,11 +890,16 @@ fn reconcile_children(cx: &mut Cx<'_>, g: &mut G, parent: ThingRef) {
         }
         plans.push((*slot, entries));
     }
-    // Copies whose `existence.mounted` turned false unmount.
+    // Departing copies unmount in child order, whichever way they depart:
+    // slot by slot and, inside a slot, copy by copy (07 §8.4).
     let mut to_mount: Vec<CopyId> = Vec::new();
     for slot in &slots {
         let copies = cx.w.slot(*slot).map(|s| s.copies.clone()).unwrap_or_default();
         for copy in copies {
+            if gone.contains(&copy) {
+                remove_copy(cx, g, copy);
+                continue;
+            }
             let Some(c) = cx.w.copy(copy) else { continue };
             if !c.dirty {
                 continue;
@@ -764,6 +913,9 @@ fn reconcile_children(cx: &mut Cx<'_>, g: &mut G, parent: ThingRef) {
                 (Some(true), None) => to_mount.push(copy),
                 _ => {}
             }
+        }
+        if let Some(s) = cx.w.slot_mut(*slot) {
+            s.copies.retain(|c| !gone.contains(c));
         }
     }
     // Kept copies take the source order; new keys get new copies.
