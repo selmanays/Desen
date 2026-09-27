@@ -44,18 +44,18 @@ HANDLER_TYPE = "action | list<action>"
 # column keeps its empty value (schema/00 §1 item 5) and the clause stays in
 # `meaning`. Keyed by path, then by tag.
 UNMAPPABLE = {
-    # "payload: bildirilen record, ya da none": depends on the custom event.
+    # "payload: the declared record, or none": depends on the custom event.
     "events.on": {"payload"},
-    # "payload, bubbles, builtins, activation: event'inkiler": the keyed event's.
+    # "payload, bubbles, builtins, activation: the event's": the keyed event's.
     "events.listen": {"payload", "bubbles", "builtins", "activation"},
     "events.capture": {"payload", "builtins", "activation"},
-    # "payload: `changes` ile `{ value: T, previous: T }`, yoksa none".
+    # "payload: `{ value: T, previous: T }` with `changes`, otherwise none".
     "logic.when": {"payload"},
-    # "payload: bir `handle<stream<T>>`'nin chunk'ı, `T`".
+    # "payload: the chunk of a `handle<stream<T>>`, `T`".
     "network.stream": {"payload"},
-    # Activation differs by phase: "press için yes, …; release için matching-press".
+    # Activation differs by phase: "yes for press, …; matching-press for release".
     "interaction.keyboard.key": {"activation"},
-    # "activation: bir `key` press'i gibi".
+    # "activation: like a `key` press".
     "interaction.keyboard.shortcut": {"activation"},
 }
 
@@ -468,7 +468,7 @@ def parse_handler_tag(tags, start, rest):
     text, top = tags.text, tags.top
     shared = re.match(r"payload((?:, (?:bubbles|builtins|activation))+): ", rest)
     if shared:
-        # "payload, bubbles, …: event'inkiler": one clause for several columns.
+        # "payload, bubbles, …: the event's": one clause for several columns.
         tags.unmappable("payload")
         for name in shared.group(1).split(", ")[1:]:
             tags.unmappable(name)
@@ -484,14 +484,7 @@ def parse_handler_tag(tags, start, rest):
         if c and c.group(1) == "none":
             tags.take("payload", None, start, start + c.end())
         elif c:
-            after = rest[c.end():]
-            ref = re.match(r"'[dt][ae]ki gibi", after)
-            if ref:
-                tags.values["payload-ref"] = c.group(1)[1:-1]
-                tags.written.add("payload")
-                tags.cuts.append((start, start + c.end() + ref.end()))
-            else:
-                tags.take("payload", c.group(1)[1:-1], start, start + c.end())
+            tags.take("payload", c.group(1)[1:-1], start, start + c.end())
         else:
             tags.unmappable("payload")
     elif rest.startswith("bubbles"):
@@ -770,7 +763,7 @@ def link(entries, by_path, domains):
                 fail(where, f"activator {name!r} is not a path")
             else:
                 e["activators"].append(target)
-    # References to a sibling's value ("as for `columns`", "`click`'teki gibi").
+    # References to a sibling's range ("as for `columns`").
     for e in entries:
         tags = e["tags"]
         if "range-ref" in tags.values:
@@ -779,12 +772,6 @@ def link(entries, by_path, domains):
                 fail(e["row"].where, "range refers to a sibling without a range")
             else:
                 e["range"] = sibling["range"]
-        if "payload-ref" in tags.values:
-            sibling = by_path.get(f"{parent_of(e['path'])}.{tags.values['payload-ref']}")
-            if sibling is None or sibling["class"] != "handler":
-                fail(e["row"].where, "payload refers to a sibling that is not a handler")
-            else:
-                e["payload"] = sibling["payload"]
     # Group and alias animatability (schema/00 §2, §11 item 2).
     for e in entries:
         if e["class"] in ("group", "alias"):
