@@ -115,6 +115,29 @@ fn nested_rows_and_columns_with_baseline_alignment_lay_out_in_time() {
     assert_row_texts_line_up(&scene, &texts);
 }
 
+#[test]
+fn nested_levels_of_every_flow_and_alignment_lay_out_in_time() {
+    let flows = [
+        Flow::Horizontal,
+        Flow::Vertical,
+        Flow::Wrap { line_gap: None, line_alignment: LineAlignment::Center },
+        Flow::Grid { columns: vec![Track::Fit, Track::Fr(1.0)], rows: vec![], row_gap: None },
+        Flow::Overlay,
+        Flow::Free,
+    ];
+    let alignments =
+        [Alignment::Start, Alignment::Center, Alignment::End, Alignment::Stretch, Alignment::Baseline];
+    for flow in &flows {
+        for align_children in alignments {
+            let level = Style { flow: flow.clone(), align_children, ..Style::DEFAULT };
+            let (scene, texts) = nested(|_| level.clone(), &Style::DEFAULT);
+            let scene = lay_out_in_time(scene);
+            let deepest = texts[texts.len() - 1].id;
+            assert!(scene.layout.node(deepest).is_some_and(|n| n.seen), "{flow:?}, {align_children:?}");
+        }
+    }
+}
+
 /// L5 steps 2–3: a level whose main size is 50 % grows beside a growing text
 /// and a 40 px thing. Its basis, half the level above, is known without
 /// measuring, and it is laid out at the size it grows to, three quarters of
