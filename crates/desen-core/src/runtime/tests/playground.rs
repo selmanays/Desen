@@ -10,25 +10,9 @@ fn launch() -> Harness {
 }
 
 /// Every thing laid out as a size-less box at (240, 0) in the viewport, as
-/// newborns without a size are, and a `check-value`
-/// that only parses (the checker provides the real one).
+/// newborns without a size are.
 fn prepare(mut h: Harness) -> Harness {
     h.host = Box::new(BoxHost { x: 240.0, y: 0.0, width: 0.0, height: 0.0 });
-    h.rt.set_check_value(Box::new(|key, source| {
-        let (value, diagnostics) = match crate::syntax::parse_value(key, source) {
-            Ok(value) => (value, Vec::new()),
-            Err(errors) => (
-                Value::None,
-                errors
-                    .iter()
-                    .map(|d| {
-                        record(&[("severity", Value::symbol("error")), ("message", Value::text(&d.message))])
-                    })
-                    .collect(),
-            ),
-        };
-        Ok(record(&[("value", value), ("diagnostics", Value::list(diagnostics))]))
-    }));
     h
 }
 

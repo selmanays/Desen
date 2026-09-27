@@ -2,7 +2,7 @@
 //! proleptic Gregorian calendar, without leap seconds.
 //!
 //! The `local` zone and the CLDR formatting functions need tzdb and locale
-//! data the engine does not carry yet; they fail with R7005.
+//! data this engine build does not carry (`super::unimplemented_call`).
 
 use std::rc::Rc;
 
@@ -146,15 +146,20 @@ fn time_arg(a: &Args<'_, '_>, i: usize) -> EvalResult<f64> {
     }
 }
 
-/// The zone argument; `local` is not available without tzdb.
+/// The functions whose second argument is a zone, `local | utc = local`.
+pub(super) const ZONED: [&str; 2] = ["time-parts", "make-time"];
+
+pub(super) fn in_zone(name: &str, zone: &str) -> String {
+    format!("`{name}` in the `{zone}` zone")
+}
+
+/// The zone argument; `local` needs tzdb, which this engine build does not
+/// carry.
 fn utc_zone(a: &Args<'_, '_>, i: usize) -> EvalResult<()> {
     let zone = if a.len() > i { a.symbol(i)? } else { "local" };
     match zone {
         "utc" => Ok(()),
-        "local" => Err(domain(format!(
-            "`{}` in the `local` zone is not available: the engine carries no time zone data yet.",
-            a.name
-        ))),
+        "local" => Err(EvalError::not_implemented(&in_zone(a.name, zone))),
         other => Err(domain(format!("`{}` has no zone `{other}`.", a.name))),
     }
 }

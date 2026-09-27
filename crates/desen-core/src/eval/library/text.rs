@@ -13,6 +13,14 @@ use crate::syntax::lexer::is_name;
 use crate::syntax::parser::expr::is_builtin_type;
 use crate::value::{Color, Record, Value};
 
+/// The `parse` formats whose rules or data this engine build does not
+/// carry: markdown, the locale's digits and WHATWG URL parsing.
+pub(super) const UNIMPLEMENTED_FORMATS: [&str; 3] = ["markdown", "numeric", "url"];
+
+pub(super) fn in_format(format: &str) -> String {
+    format!("`parse` in the `{format}` format")
+}
+
 /// The words an expression reserves (01 §4.3 item 2).
 const RESERVED: [&str; 12] =
     ["true", "false", "none", "self", "parent", "event", "and", "or", "not", "in", "match", "var"];
@@ -122,9 +130,9 @@ pub(super) fn call(a: &Args<'_, '_>) -> EvalResult<Value> {
                     let address = t.trim_matches(is_white_space);
                     Ok(if is_email(address) { Value::text(address) } else { Value::None })
                 }
-                format @ ("markdown" | "numeric" | "url") => Err(domain(format!(
-                    "`parse(t, {format})` is not available: the engine does not carry its rules or data yet."
-                ))),
+                format if UNIMPLEMENTED_FORMATS.contains(&format) => {
+                    Err(EvalError::not_implemented(&in_format(format)))
+                }
                 other => Err(domain(format!("`parse` has no format `{other}`."))),
             }
         }

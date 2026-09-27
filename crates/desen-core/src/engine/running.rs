@@ -11,7 +11,6 @@ use desen_frame::{EnvironmentUpdate, Launch, Modality};
 use super::pipeline::{point_value, record};
 use super::program::{Effects, Event, Field, Outcome, Payload, PayloadCall, Program, TaskKind};
 use super::scene::{Geometry, GeometryError, Scene, SceneThing, Space, ThingId};
-use crate::check;
 use crate::compile::{CompileError, DefId};
 use crate::diag::Diagnostic;
 use crate::eval::{EvalError, EvalResult};
@@ -39,11 +38,9 @@ pub struct Running {
 }
 
 impl Running {
-    /// Lowers a checked package and installs the checker's `check-value`
-    /// (05 §15.9).
+    /// Lowers a checked package.
     pub fn new(package: &Package) -> Result<Running, CompileError> {
-        let mut runtime = Runtime::new(package)?;
-        runtime.set_check_value(Box::new(|key, source| Ok(check::check_value(key, source).to_value())));
+        let runtime = Runtime::new(package)?;
         Ok(Running {
             runtime,
             names: Names::default(),

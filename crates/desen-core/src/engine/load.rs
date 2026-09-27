@@ -28,7 +28,10 @@ pub struct LoadedDocument {
     pub diagnostics: Vec<Diagnostic>,
 }
 
-/// Why a load failed, with the diagnostics that explain it.
+/// Why a load failed (09 §7.3): the reason and the diagnostics that
+/// explain it. The first diagnostic is the R7401 that every failed load
+/// reports, with no file or place (10 §2.2); the diagnostics of the step
+/// that failed follow it, located where they have a place.
 #[derive(Debug)]
 pub struct LoadError {
     pub hash: Digest,
@@ -36,31 +39,39 @@ pub struct LoadError {
     pub diagnostics: Vec<Diagnostic>,
 }
 
+impl LoadError {
+    /// A failed load: R7401 saying `what` failed, then `causes`.
+    pub fn new(hash: Digest, reason: LoadFailure, what: &str, causes: Vec<Diagnostic>) -> LoadError {
+        let mut diagnostics = Vec::with_capacity(causes.len() + 1);
+        diagnostics.push(Diagnostic::new("R7401", format!("The package failed to load: {what}.")));
+        diagnostics.extend(causes);
+        LoadError { hash, reason, diagnostics }
+    }
+}
+
 /// Runs the load steps of 09 §7.3 items 1–5 (parse) on a `load` message.
 ///
 /// A loaded package is never compiled error-tolerantly (09 §1.1 item 3):
 /// when parsing reports any error diagnostic, the load fails with
-/// `LoadFailure::Check` and those diagnostics followed by R7401.
+/// `LoadFailure::Check`, R7401 and the parse diagnostics.
 pub fn load_document(load: &Load) -> Result<LoadedDocument, LoadError> {
     let hash = sha256(&load.archive);
-    let fail = |reason, diagnostics| Err(LoadError { hash, reason, diagnostics });
+    let fail = |reason, what: &str, causes| Err(LoadError::new(hash, reason, what, causes));
     if let Some(expected) = load.hash
         && expected != hash
     {
-        return fail(LoadFailure::Hash, Vec::new());
+        return fail(LoadFailure::Hash, "the archive does not match its hash", Vec::new());
     }
     let archive = match Archive::read(&load.archive) {
         Ok(archive) => archive,
         Err(error) => {
-            return fail(
-                LoadFailure::Archive,
-                vec![Diagnostic::new("R7401", format!("The archive is malformed: {error:?}."))],
-            );
+            return fail(LoadFailure::Archive, &format!("its archive is malformed ({error})"), Vec::new());
         }
     };
     let Some(manifest_bytes) = archive.get("package.dsn") else {
         return fail(
             LoadFailure::Archive,
+            "its archive has no `package.dsn`",
             vec![Diagnostic::new("D6007", "The package has no `package.dsn`.").in_file("package.dsn")],
         );
     };
@@ -69,6 +80,7 @@ pub fn load_document(load: &Load) -> Result<LoadedDocument, LoadError> {
         Some(major) => {
             return fail(
                 LoadFailure::Engine,
+                &format!("this engine does not run language {major}"),
                 vec![
                     Diagnostic::new("D6009", format!("This engine runs language 1, not language {major}."))
                         .in_file("package.dsn")
@@ -79,6 +91,7 @@ pub fn load_document(load: &Load) -> Result<LoadedDocument, LoadError> {
         None => {
             return fail(
                 LoadFailure::Header,
+                "`package.dsn` does not start with its `desen 1` header",
                 vec![
                     Diagnostic::new("D0114", "The first line of `package.dsn` must be `desen 1`.")
                         .in_file("package.dsn")
@@ -89,10 +102,9 @@ pub fn load_document(load: &Load) -> Result<LoadedDocument, LoadError> {
     }
     let files: Vec<(String, Vec<u8>)> =
         archive.entries().iter().map(|entry| (entry.path.clone(), entry.bytes.clone())).collect();
-    let (package, mut diagnostics) = parse_package(&files);
+    let (package, diagnostics) = parse_package(&files);
     let Some(package) = package else {
-        diagnostics.push(does_not_parse());
-        return fail(LoadFailure::Check, diagnostics);
+        return fail(LoadFailure::Check, DOES_NOT_PARSE, diagnostics);
     };
     if let Some(required) = required_engine(&package)
         && !satisfies(ENGINE_VERSION, required)
@@ -100,25 +112,20 @@ pub fn load_document(load: &Load) -> Result<LoadedDocument, LoadError> {
         let (major, minor) = required;
         return fail(
             LoadFailure::Engine,
-            vec![Diagnostic::new(
-                "R7401",
-                format!(
-                    "The package needs engine {major}.{minor}; this engine is {}.{}.",
-                    ENGINE_VERSION.0, ENGINE_VERSION.1
-                ),
-            )],
+            &format!(
+                "it needs engine {major}.{minor}, and this engine is {}.{}",
+                ENGINE_VERSION.0, ENGINE_VERSION.1
+            ),
+            Vec::new(),
         );
     }
     if diagnostics.iter().any(Diagnostic::is_error) {
-        diagnostics.push(does_not_parse());
-        return fail(LoadFailure::Check, diagnostics);
+        return fail(LoadFailure::Check, DOES_NOT_PARSE, diagnostics);
     }
     Ok(LoadedDocument { hash, package, diagnostics })
 }
 
-fn does_not_parse() -> Diagnostic {
-    Diagnostic::new("R7401", "The package has parse errors.")
-}
+const DOES_NOT_PARSE: &str = "some of its files do not parse";
 
 /// The mini-reader of 01 §7.14: `desen`, one space, a major without leading
 /// zeros and a line feed, as the file's first bytes.
@@ -207,9 +214,7 @@ mod tests {
         ]);
         let error = load_document(&load(bytes)).unwrap_err();
         assert_eq!(error.reason, LoadFailure::Check);
-        let codes: Vec<&str> = error.diagnostics.iter().map(|d| d.code).collect();
-        assert!(codes.contains(&"D0007"), "{codes:?}");
-        assert_eq!(codes.last(), Some(&"R7401"));
+        assert!(causes(&error).contains(&("D0007", "templates/broken.dsn", true)), "{:?}", error.diagnostics);
     }
 
     #[test]
@@ -217,7 +222,39 @@ mod tests {
         let bytes = archive(&[("package.dsn", "desen 1\n\npackage acme/app\n  version: (((\n")]);
         let error = load_document(&load(bytes)).unwrap_err();
         assert_eq!(error.reason, LoadFailure::Check);
-        assert_eq!(error.diagnostics.last().map(|d| d.code), Some("R7401"));
+        assert!(causes(&error).iter().any(|(_, file, located)| *file == "package.dsn" && *located));
+    }
+
+    /// The step's own diagnostics of a failed load as (code, file, located),
+    /// after checking that R7401 comes first, once, with no file or place.
+    fn causes(error: &LoadError) -> Vec<(&str, &str, bool)> {
+        let all = &error.diagnostics;
+        let first = all.first().map(|d| (d.code, d.file.as_str(), d.location));
+        assert_eq!(first, Some(("R7401", "", None)), "{all:?}");
+        assert_eq!(all.iter().filter(|d| d.code == "R7401").count(), 1, "{all:?}");
+        all.iter().skip(1).map(|d| (d.code, d.file.as_str(), d.location.is_some())).collect()
+    }
+
+    #[test]
+    fn every_failed_load_reports_r7401_with_its_causes() {
+        let mut hashed = load(archive(&[("package.dsn", MANIFEST)]));
+        hashed.hash = Some([0; 32]);
+        assert!(causes(&load_document(&hashed).unwrap_err()).is_empty());
+        assert!(causes(&load_document(&load(b"not an archive".to_vec())).unwrap_err()).is_empty());
+        let no_manifest = archive(&[("screens/home.dsn", "thing home\n")]);
+        let error = load_document(&load(no_manifest)).unwrap_err();
+        assert_eq!(causes(&error), [("D6007", "package.dsn", false)]);
+        let no_header = archive(&[("package.dsn", "package acme/app\n")]);
+        let error = load_document(&load(no_header)).unwrap_err();
+        assert_eq!(causes(&error), [("D0114", "package.dsn", true)]);
+        let major_two = archive(&[("package.dsn", "desen 2\n\npackage acme/app\n")]);
+        let error = load_document(&load(major_two)).unwrap_err();
+        assert_eq!(causes(&error), [("D6009", "package.dsn", true)]);
+        let newer = MANIFEST.replace("\"1.0\"", "\"1.4\"");
+        let newer = archive(&[("package.dsn", &newer), ("screens/home.dsn", "thing home\n")]);
+        let error = load_document(&load(newer)).unwrap_err();
+        assert!(causes(&error).is_empty());
+        assert!(error.diagnostics.iter().any(|d| d.message.contains("engine 1.4")));
     }
 
     #[test]

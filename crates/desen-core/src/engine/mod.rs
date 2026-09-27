@@ -33,6 +33,7 @@ use desen_frame::{
     MessageBody, Request, RuntimeDiagnostic, Schedule, Severity, TickOutput,
 };
 
+use crate::compile::CompileError;
 use crate::diag::{self, Diagnostic};
 use crate::interaction::pointer::ClaimKind;
 use crate::layout::{self, Point};
@@ -40,7 +41,7 @@ use crate::layout::{self, Point};
 use self::draw::{Editing, device_size};
 use self::hit::hit_test;
 use self::input::{Cx, InputState, TaskOut};
-use self::load::{LoadedDocument, load_document};
+use self::load::{LoadError, LoadedDocument, load_document};
 use self::pipeline::{PhaseReport, Pipeline, View};
 use self::program::{Inert, Program};
 use self::scene::{Geometry, Scene, SceneThing, ThingId};
@@ -240,30 +241,35 @@ impl Engine {
     }
 
     /// The load steps (09 §7.3): archive, header, manifest, parse, check
-    /// (a check error rejects the package) and compile.
+    /// (a check error rejects the package) and compile. A failed step
+    /// reports R7401 and its own diagnostics (`LoadError`).
     fn load(&mut self, load: &desen_frame::Load) -> LoadResult {
-        let failed = |hash, reason, found: &[Diagnostic]| {
-            let mut diagnostics = vec![load_diagnostic(&Diagnostic::new(
-                "R7401",
-                format!("The package failed to load: {}.", failure_name(reason)),
-            ))];
-            diagnostics.extend(found.iter().map(load_diagnostic));
-            LoadResult { hash, ok: false, reason: Some(reason), diagnostics }
+        let failed = |error: LoadError| LoadResult {
+            hash: error.hash,
+            ok: false,
+            reason: Some(error.reason),
+            diagnostics: error.diagnostics.iter().map(load_diagnostic).collect(),
         };
         let document = match load_document(load) {
             Ok(document) => document,
-            Err(error) => return failed(error.hash, error.reason, &error.diagnostics),
+            Err(error) => return failed(error),
         };
         let mut found = document.diagnostics.clone();
         found.extend(crate::check::check_package(&document.package));
         if found.iter().any(Diagnostic::is_error) {
-            return failed(document.hash, LoadFailure::Check, &found);
+            return failed(LoadError::new(document.hash, LoadFailure::Check, "it has check errors", found));
         }
         let running = match running::Running::new(&document.package) {
             Ok(running) => running,
-            Err(error) => {
-                found.push(Diagnostic::new("R7401", format!("The package does not compile: {error:?}.")));
-                return failed(document.hash, LoadFailure::Check, &found);
+            // D6106 of the check rules this out.
+            Err(CompileError::NoEntry) => {
+                let what = "its `entry` names no screen";
+                return failed(LoadError::new(document.hash, LoadFailure::Check, what, found));
+            }
+            Err(CompileError::Unimplemented(uses)) => {
+                let what = "it uses constructs this engine build does not implement";
+                found.extend(uses);
+                return failed(LoadError::new(document.hash, LoadFailure::Engine, what, found));
             }
         };
         let result = LoadResult {
@@ -677,16 +683,6 @@ fn load_diagnostic(d: &Diagnostic) -> RuntimeDiagnostic {
         severity: severity(d.severity),
         message: format!("{place}{}", d.message),
         subject: d.identity.clone(),
-    }
-}
-
-fn failure_name(reason: LoadFailure) -> &'static str {
-    match reason {
-        LoadFailure::Hash => "the archive does not match its hash",
-        LoadFailure::Archive => "the archive is malformed",
-        LoadFailure::Header => "the manifest has no `desen 1` header",
-        LoadFailure::Engine => "this engine cannot run it",
-        LoadFailure::Check => "it has errors",
     }
 }
 

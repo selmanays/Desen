@@ -31,7 +31,7 @@ mod env;
 mod expr;
 mod formats;
 mod keys;
-mod locate;
+pub(crate) mod locate;
 mod members;
 mod model;
 mod names;

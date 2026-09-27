@@ -177,19 +177,58 @@ impl<'c, 'n> Args<'c, 'n> {
     }
 }
 
-/// Short names with no implementation in this engine, and why.
-fn unsupported(name: &str) -> Option<&'static str> {
-    Some(match name {
-        "lower" | "upper" => "the engine carries no Unicode case mapping data yet",
-        "format-number" | "format-time" | "relative-day" | "format-relative" => {
-            "the engine carries no CLDR locale data yet"
-        }
-        "highlight" => "the engine carries no syntax highlighting rules yet",
-        "parse-package" | "format-package" | "check" | "expand" => {
-            "package documents are not runtime values yet"
-        }
-        _ => return None,
-    })
+/// The functions of 05 §15 that this engine build does not carry: `lower`
+/// and `upper` need Unicode's full case mapping data, the formatting
+/// functions CLDR and tzdb, `highlight` its grammars, and the package
+/// functions package documents as runtime values.
+const UNIMPLEMENTED: [&str; 11] = [
+    "lower",
+    "upper",
+    "format-number",
+    "format-time",
+    "relative-day",
+    "format-relative",
+    "highlight",
+    "parse-package",
+    "format-package",
+    "check",
+    "expand",
+];
+
+fn function(name: &str) -> String {
+    format!("The function `{name}`")
+}
+
+/// What a call of `name` with the written arguments `args` uses that this
+/// engine build does not implement, if anything: a function it does not
+/// carry, `parse` in a format whose rules or data it does not carry, or a
+/// zoned time function outside `utc` (`local` needs tzdb; a zone that is
+/// not written as `utc` may be `local`). Loading rejects a package with
+/// such a call (`compile::support`); the call fails with the same R7401
+/// (`EvalError::not_implemented`).
+pub fn unimplemented_call(name: &str, args: &[Value]) -> Option<String> {
+    if UNIMPLEMENTED.contains(&name) {
+        return Some(function(name));
+    }
+    let second = args.get(1);
+    if name == "parse" {
+        // The format is a literal symbol (D2603).
+        return match second {
+            Some(Value::Symbol(format)) if text::UNIMPLEMENTED_FORMATS.contains(&&**format) => {
+                Some(text::in_format(format))
+            }
+            _ => None,
+        };
+    }
+    if time::ZONED.contains(&name) {
+        return match second {
+            Some(Value::Symbol(zone)) if &**zone == "utc" => None,
+            Some(Value::Symbol(zone)) => Some(time::in_zone(name, zone)),
+            None => Some(time::in_zone(name, "local")),
+            Some(_) => Some(format!("`{name}` in a zone not written as `utc`")),
+        };
+    }
+    None
 }
 
 /// Calls the library function `name` (05 §15) and charges its size cost.
@@ -215,12 +254,8 @@ pub(crate) fn call(ev: &mut Eval<'_>, name: &str, args: &[Arg<'_>]) -> EvalResul
         | "tree-entries" | "tree-map" | "tree-filter" | "tree-insert" => data::call(ev, &a),
         "parse-expr" | "format-expr" | "expr" | "parse-value" | "format-value" | "parse-key"
         | "check-value" => document::call(ev, &a),
-        _ => {
-            return Err(match unsupported(name) {
-                Some(why) => EvalError::new("R7005", format!("`{name}` is not available: {why}.")),
-                None => EvalError::new("D2602", format!("There is no function `{name}`.")),
-            });
-        }
+        _ if UNIMPLEMENTED.contains(&name) => return Err(EvalError::not_implemented(&function(name))),
+        _ => return Err(EvalError::new("D2602", format!("There is no function `{name}`."))),
     }?;
     let cost = size_cost(name, args, &result);
     ev.env.step(cost)?;

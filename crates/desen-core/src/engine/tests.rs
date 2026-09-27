@@ -469,6 +469,66 @@ fn loads_answer_with_a_load_result() {
     assert_eq!(engine.send(Message { t: 3.0, body: MessageBody::Load(good) }), Reply::None);
 }
 
+/// Loads a package of `files` into a new engine.
+fn load_files(files: &[(&str, &str)]) -> desen_frame::LoadResult {
+    use crate::base::archive::{Archive, Entry};
+    let entries =
+        files.iter().map(|(path, text)| Entry { path: path.to_string(), bytes: text.as_bytes().to_vec() });
+    let archive = Archive::from_entries(entries.collect()).unwrap().to_bytes();
+    let load = Load { archive, hash: None, bindings: None };
+    match Engine::new().send(Message { t: 1.0, body: MessageBody::Load(load) }) {
+        Reply::Load(result) => result,
+        other => panic!("not a load result: {other:?}"),
+    }
+}
+
+const MANIFEST: &str =
+    "desen 1\n\npackage acme/app\n  version: \"1.0.0\"\n  engine: \"1.0\"\n  entry: home\n";
+
+#[test]
+fn a_failed_load_reports_r7401_once_then_its_causes() {
+    let parse = load_files(&[("package.dsn", MANIFEST), ("screens/home.dsn", "thing home\n  a: (((\n")]);
+    let check = load_files(&[("package.dsn", MANIFEST), ("screens/home.dsn", "thing home\n  a: 1\n")]);
+    for result in [parse, check] {
+        assert_eq!(result.reason, Some(LoadFailure::Check));
+        let codes: Vec<&str> = result.diagnostics.iter().map(|d| d.code.as_str()).collect();
+        assert_eq!(codes.first(), Some(&"R7401"), "{codes:?}");
+        assert_eq!(codes.iter().filter(|c| **c == "R7401").count(), 1, "{codes:?}");
+        // The cause is located in its file.
+        assert!(
+            result.diagnostics.iter().any(|d| d.message.starts_with("screens/home.dsn:2:")),
+            "{result:?}"
+        );
+    }
+}
+
+#[test]
+fn a_package_that_uses_what_this_build_lacks_does_not_load() {
+    let home = "thing home\n  content.text.value: upper($a)\n  interaction.pointer.click: navigate home\n  \
+                state.local: { $a = \"a\" }\n";
+    let result = load_files(&[("package.dsn", MANIFEST), ("screens/home.dsn", home)]);
+    assert!(!result.ok);
+    assert_eq!(result.reason, Some(LoadFailure::Engine));
+    // Check warnings (D5006 here) come along; the R7401s are the load's.
+    let found: Vec<(&str, &str)> = result
+        .diagnostics
+        .iter()
+        .filter(|d| d.code.starts_with('R'))
+        .map(|d| (d.code.as_str(), d.message.as_str()))
+        .collect();
+    assert_eq!(
+        found,
+        [
+            ("R7401", "The package failed to load: it uses constructs this engine build does not implement."),
+            ("R7401", "screens/home.dsn:2:23: The function `upper` is not implemented by this engine build."),
+            (
+                "R7401",
+                "screens/home.dsn:3:30: The action `navigate` is not implemented by this engine build."
+            ),
+        ]
+    );
+}
+
 #[test]
 fn the_cursor_follows_the_pointer() {
     let fake = small_scene();

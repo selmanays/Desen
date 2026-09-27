@@ -123,36 +123,14 @@ impl Scope<'_, '_> {
         self.cx.w.program.def(def).map(|d| &d.layer)
     }
 
-    /// `$name` along the lexical chain (05 §6.1 items 3–4).
+    /// `$name` along the lexical chain (05 §6.1 items 3–4). A data source
+    /// (`data.binding`) is not a name here: loading rejects a package that
+    /// declares one (`compile::support`).
     pub fn lookup(&mut self, name: &str) -> EvalResult<Value> {
         match self.find_var(name) {
             Some(id) => self.read(id),
-            None if self.declares_source(name) => Err(EvalError::new(
-                "R7005",
-                format!("`${name}` is a data source, which this runtime does not load."),
-            )),
             None => Err(EvalError::new("D1006", format!("`${name}` is not declared here."))),
         }
-    }
-
-    /// Whether a `data.binding` on the site's lexical chain declares `name`.
-    fn declares_source(&self, name: &str) -> bool {
-        let w = &*self.cx.w;
-        let mut frame = Some(frame_of(w, self.site));
-        while let Some(f) = frame {
-            let def = match f.layer {
-                LayerKind::Template => f.thing.and_then(|r| w.thing(r)).and_then(|t| t.template),
-                LayerKind::Own => f.thing.and_then(|r| w.thing(r)).map(|t| t.def),
-            };
-            if def.and_then(|d| self.layer_of(d)).is_some_and(|l| l.bindings.iter().any(|b| &**b == name)) {
-                return true;
-            }
-            if f.layer == LayerKind::Template {
-                return false;
-            }
-            frame = lexical_parent(w, &f);
-        }
-        false
     }
 
     /// The node holding `$name` as seen from the site.
@@ -483,10 +461,7 @@ impl Env for Scope<'_, '_> {
     }
 
     fn check_value(&mut self, key: &str, source: &str) -> EvalResult<Value> {
-        match self.cx.w.check_value.as_mut() {
-            Some(hook) => hook(key, source),
-            None => Err(EvalError::new("R7005", "`check-value` is not available in this engine.")),
-        }
+        Ok(crate::check::check_value(key, source).to_value())
     }
 
     fn step(&mut self, cost: u64) -> EvalResult<()> {

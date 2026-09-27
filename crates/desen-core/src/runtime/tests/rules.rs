@@ -768,7 +768,7 @@ fn increment_moves_a_time_by_a_duration() {
 }
 
 #[test]
-fn unsupported_actions_roll_back_and_are_reported() {
+fn a_package_with_an_action_this_build_does_not_run_does_not_start() {
     let package = package(
         "s",
         &[(
@@ -777,11 +777,37 @@ fn unsupported_actions_roll_back_and_are_reported() {
              state.local: { $n = 0 }\n",
         )],
     );
+    let Err(CompileError::Unimplemented(uses)) = Runtime::new(&package) else {
+        panic!("the runtime started a package that uses `focus`")
+    };
+    let found: Vec<(&str, &str)> = uses.iter().map(|d| (d.code, d.message.as_str())).collect();
+    assert_eq!(found, [("R7401", "The action `focus` is not implemented by this engine build.")]);
+}
+
+#[test]
+fn check_value_is_the_checkers_own() {
+    let package = package(
+        "s",
+        &[(
+            "screens/s.dsn",
+            "thing s\n  state.derived: { $checked = check-value(\"geometry.size.width\", \"wide\") }\n",
+        )],
+    );
     let mut h = Harness::launch(&package);
     let s = h.find("screens/s.dsn#s");
-    h.click(s);
-    assert_eq!(h.state(s, "n"), Value::Number(0.0));
-    assert_eq!(codes(&mut h), ["R7005"]);
+    let checked = h.state(s, "checked");
+    assert!(h.diagnostics().is_empty());
+    // The checker's `desen::Diagnostic` records, with their codes.
+    let Value::Record(checked) = checked else { panic!("{checked:?}") };
+    let Some(Value::List(diagnostics)) = checked.get("diagnostics") else { panic!("{checked:?}") };
+    let codes: Vec<&Value> = diagnostics
+        .iter()
+        .filter_map(|d| match d {
+            Value::Record(d) => d.get("code"),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(codes, [&Value::text("D2406")], "{checked:?}");
 }
 
 #[test]
