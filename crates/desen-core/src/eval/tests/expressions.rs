@@ -314,3 +314,22 @@ fn deep_values_hit_the_nesting_limit_without_crashing() {
 fn colors_are_plain_values() {
     assert_eq!(ok("#FF000080"), Value::Color(Color { r: 255, g: 0, b: 0, a: 128 }));
 }
+
+#[test]
+fn constant_calls_evaluate_without_a_package() {
+    use crate::eval::evaluate_constant;
+    let types = Types::new();
+    let constant = |source: &str| evaluate_constant(&parse(source), &types);
+    assert_eq!(constant("time(\"2026-01-01T00:00:00Z\")").unwrap(), Value::Time(1_767_225_600_000.0));
+    assert_eq!(constant("rgb(13, 153, 255)").unwrap(), Value::Color(Color { r: 13, g: 153, b: 255, a: 255 }));
+    assert_eq!(
+        constant("alpha(#0D99FF, 0.5)").unwrap(),
+        Value::Color(Color { r: 13, g: 153, b: 255, a: 128 })
+    );
+    assert_eq!(constant("max([12, 14])").unwrap(), num(14.0));
+    assert_eq!(constant("map([1, 2], $x -> $x * 2)").unwrap(), list(vec![num(2.0), num(4.0)]));
+    assert_eq!(constant("$x + 1").unwrap_err().code, "D2605");
+    assert_eq!(constant("uid()").unwrap_err().code, "D2605");
+    assert_eq!(constant("now(1s)").unwrap_err().code, "D2605");
+    assert_eq!(constant("floor(1, 0)").unwrap_err().code, "R7005");
+}

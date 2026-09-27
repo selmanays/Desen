@@ -5,7 +5,10 @@
 //! [`select_match_arm`], supplying an [`Env`] for one evaluation site and
 //! the [`Locals`] its enclosing lambdas, `let`s and action `each` aliases
 //! bind. Boundary conversion is [`convert`]; lvalue writes resolve their
-//! steps with [`select`] so reads and writes agree.
+//! target with [`select::lvalue`] and apply it with [`select::update`], so
+//! reads and writes agree. The checker evaluates constant calls with
+//! [`evaluate_constant`]. [`ops`] holds the operators the runtime's
+//! `increment`, `toggle` and `remove` reuse.
 //!
 //! Errors carry registry codes. Runtime failures are R codes (R7002, R7004–
 //! R7008, R7201 from `Env::step`). A statically invalid construct that still
@@ -14,6 +17,7 @@
 //! so the runtime never has to invent a meaning for it.
 
 mod cast;
+mod constant;
 pub mod env;
 mod expr;
 mod library;
@@ -27,6 +31,7 @@ mod text;
 mod tests;
 
 pub use cast::{convert, fits, type_test, zero};
+pub use constant::{EVALUATION_STEPS, evaluate_constant};
 pub use env::{Env, EvalError, EvalResult, Locals};
 pub use library::diagnostic_value;
 pub use text::{positional, text_of};

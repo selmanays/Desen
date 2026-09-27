@@ -478,3 +478,82 @@ fn the_node_view_spreads_only_drawable_plain_values() {
     let mounted = property(root, "existence.mounted");
     assert_eq!(eval(&mut env, &mut locals, mounted), Value::Boolean(true));
 }
+
+const TYPES: &str = include_str!("../../../../../playground.desen/types.dsn");
+
+/// The playground's `types.dsn` as named types.
+fn package_types() -> Types {
+    let (Some(File::Types(file)), _) = crate::syntax::parse_file("types.dsn", TYPES.as_bytes()) else {
+        panic!("types.dsn does not parse")
+    };
+    let mut types = Types::new();
+    for decl in &file.types {
+        let definition = match &decl.alias {
+            Some(alias) => {
+                crate::types::lower::lower(alias, crate::types::lower::NameContext::Package).unwrap()
+            }
+            None => Type::record(decl.fields.iter().map(|f| {
+                (
+                    Rc::from(f.name.as_str()),
+                    crate::types::lower::lower(&f.ty, crate::types::lower::NameContext::Package).unwrap(),
+                )
+            })),
+        };
+        types = types.with(&decl.name, definition);
+    }
+    types
+}
+
+#[test]
+fn state_values_convert_to_the_package_types() {
+    use crate::eval::{convert, fits, zero};
+    use crate::types::{TypeName, zero_value};
+    let types = package_types();
+    let document_type = Type::Named(TypeName::local("Document"));
+    let birth_type = Type::Named(TypeName::local("Birth"));
+
+    // The `$document` default: one empty page with a fresh id.
+    let screen = tree("screens/playground.dsn", SCREEN);
+    let local = property(thing(&screen, "playground"), "state.local");
+    let default = match local.as_node() {
+        Some(Node::Declarations { entries }) => {
+            entries.iter().find(|e| &*e.name == "document").and_then(|e| e.value.clone())
+        }
+        _ => None,
+    }
+    .expect("a `$document` default");
+    let mut env = FakeEnv::new();
+    let value = eval(&mut env, &mut Locals::new(), &default);
+    let converted = convert(value, &document_type, &types).unwrap();
+    assert!(fits(&converted, &document_type, &types));
+    assert_eq!(select::descendants(&converted).len(), 1);
+
+    // A stored document with a field the type no longer has still fits and
+    // projects onto the type.
+    let stored = record(&[(
+        "children",
+        list(vec![record(&[
+            ("id", text("p")),
+            ("properties", empty()),
+            ("children", list(vec![])),
+            ("old", num(1.0)),
+        ])]),
+    )]);
+    assert!(fits(&stored, &document_type, &types));
+    assert_eq!(
+        convert(stored, &document_type, &types).unwrap(),
+        record(&[("children", list(vec![node("p", empty(), vec![])]))])
+    );
+    let broken = record(&[("children", list(vec![record(&[("id", num(1.0))])]))]);
+    assert!(!fits(&broken, &document_type, &types));
+
+    // `$birth`: a position of numbers becomes px lengths; none stays none.
+    let birth = record(&[("id", text("a")), ("position", Value::None), ("mark", super::point(1.0, 2.0))]);
+    assert_eq!(convert(birth.clone(), &birth_type, &types).unwrap(), birth);
+    let placed =
+        record(&[("id", text("a")), ("position", super::point(3.0, 4.0)), ("mark", super::point(1.0, 2.0))]);
+    assert!(fits(&placed, &birth_type, &types));
+
+    let zero_document = zero(&zero_value(&document_type, &types).unwrap());
+    assert_eq!(zero_document, record(&[("children", list(vec![]))]));
+}

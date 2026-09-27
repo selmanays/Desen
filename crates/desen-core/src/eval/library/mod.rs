@@ -20,6 +20,7 @@ mod data;
 mod document;
 mod geometry;
 mod math;
+mod shortcut;
 mod text;
 mod time;
 
@@ -183,7 +184,6 @@ fn unsupported(name: &str) -> Option<&'static str> {
         "format-number" | "format-time" | "relative-day" | "format-relative" => {
             "the engine carries no CLDR locale data yet"
         }
-        "format-shortcut" => "it needs Unicode case mapping data the engine does not carry yet",
         "highlight" => "the engine carries no syntax highlighting rules yet",
         "parse-package" | "format-package" | "check" | "expand" => {
             "package documents are not runtime values yet"
@@ -201,6 +201,7 @@ pub(crate) fn call(ev: &mut Eval<'_>, name: &str, args: &[Arg<'_>]) -> EvalResul
         "point" | "rect" | "intersects" | "inside" | "intersection" | "union" => geometry::call(&a),
         "trim" | "starts-with" | "ends-with" | "contains" | "split" | "join" | "replace" | "fill"
         | "format-json" | "parse" => text::call(&a),
+        "format-shortcut" => shortcut::call(ev, &a),
         "count" | "first" | "last" | "find" | "find-index" | "index-of" | "filter" | "map" | "all"
         | "some" | "sort" | "reverse" | "slice" | "concat" | "flatten" | "compact" | "unique"
         | "group-by" | "sum" | "keys" | "values" | "entries" | "to-map" | "range" => collection::call(ev, &a),
