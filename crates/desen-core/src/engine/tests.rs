@@ -1492,6 +1492,92 @@ fn a_zoom_corrects_a_one_way_offset_from_the_offset_it_shows() {
     assert_eq!(offset_leaf(&fake), Some(pipeline::point_value(2000.0, 2000.0)));
 }
 
+/// A package whose 200 × 200 canvas zooms 0.25..8 over 1000 × 1000 px of
+/// content, its offset and zoom two-way on `$offset` and `$zoom`, at
+/// (100, 100) and 1. F2 sets the zoom, then the offset; F3 the other way
+/// round; F4 only the zoom.
+fn canvas_app() -> (Engine, ThingId) {
+    let engine = running_app(
+        "thing app\n  geometry.size: fill\n  \
+         state.local: { $offset: desen::Point = { x: 100, y: 100 }, $zoom = 1 }\n  \
+         interaction.keyboard.key(\"F2\"): [\n    set $zoom = 2,\n    set $offset = { x: 300, y: 300 },\n  ]\n  \
+         interaction.keyboard.key(\"F3\"): [\n    set $offset = { x: 100, y: 100 },\n    set $zoom = 1,\n  ]\n  \
+         interaction.keyboard.key(\"F4\"): set $zoom = 2\n\n  \
+         thing canvas\n    geometry.size.width: 200\n    geometry.size.height: 200\n    \
+         scroll.scrollable: true\n    scroll.axis: both\n    scroll.zoom.min: 0.25\n    scroll.zoom.max: 8\n    \
+         scroll.offset: $offset\n    scroll.zoom.value: $zoom\n\n    \
+         thing content\n      geometry.size.width: 1000\n      geometry.size.height: 1000\n",
+    );
+    let canvas = engine.find("screens/app.dsn#app/canvas").unwrap();
+    (engine, canvas)
+}
+
+/// The effective zoom and offset of `scroller` in the last layout, and
+/// the offset its `scroll.offset` reads.
+fn view_of_scroller(engine: &mut Engine, scroller: ThingId) -> (f64, crate::layout::Point, Value) {
+    let p = engine.pipeline();
+    let state = p.layout().node(p.node_of(scroller).unwrap()).unwrap().scroll.unwrap();
+    let geometry = engine.pipeline.geometry();
+    let leaf = engine.program.leaf(&geometry, scroller, crate::leaf!("scroll.offset"));
+    (state.zoom, state.offset, leaf)
+}
+
+#[test]
+fn a_design_that_writes_the_offset_and_the_zoom_sets_the_view_as_written() {
+    let (mut engine, canvas) = canvas_app();
+    let at = |x: f64| crate::layout::Point::new(x, x);
+    let point = |x: f64| pipeline::point_value(x, x);
+    assert_eq!(view_of_scroller(&mut engine, canvas), (1.0, at(100.0), point(100.0)));
+    // One handler writes both: the offset applies as written, with no
+    // correction about the centre (S6), whichever it writes first.
+    engine.send(key(3.0, 1, "F2", false));
+    tick(&mut engine, 3.5);
+    assert_eq!(view_of_scroller(&mut engine, canvas), (2.0, at(300.0), point(300.0)));
+    engine.send(key(4.0, 2, "F3", false));
+    tick(&mut engine, 4.5);
+    assert_eq!(view_of_scroller(&mut engine, canvas), (1.0, at(100.0), point(100.0)));
+    // The zoom alone keeps the centre's world point (200, 200) in place.
+    engine.send(key(5.0, 3, "F4", false));
+    tick(&mut engine, 5.5);
+    assert_eq!(view_of_scroller(&mut engine, canvas), (2.0, at(150.0), point(150.0)));
+}
+
+#[test]
+fn a_zoom_written_after_a_wheel_scroll_is_corrected_from_it() {
+    let (mut engine, canvas) = canvas_app();
+    // A wheel scroll by 60 px writes the offset (100, 160); a handler in
+    // the next task of the same frame writes only the zoom. The wheel's
+    // write is the engine's own: the zoom keeps the centre's world point
+    // (200, 260) in place (S6).
+    engine.send(wheel_at(3.0, 1, (50.0, 50.0), (0.0, 60.0), Modifiers::default()));
+    engine.send(key(3.1, 2, "F4", false));
+    tick(&mut engine, 3.5);
+    let (zoom, offset, leaf) = view_of_scroller(&mut engine, canvas);
+    assert_eq!((zoom, offset), (2.0, crate::layout::Point::new(150.0, 210.0)));
+    assert_eq!(leaf, pipeline::point_value(150.0, 210.0));
+}
+
+#[test]
+fn a_hidden_canvas_shows_the_view_the_design_wrote_while_it_was_hidden() {
+    // The canvas at (100, 100) is hidden, so no layout gives its effective
+    // view; the design writes both its offset and its zoom meanwhile.
+    let fake = zoom_canvas(100.0);
+    let mut engine = running(&fake);
+    fake.borrow_mut().set(2, "existence.visible", Value::Boolean(false));
+    nudge(&mut engine, 3.0, 1);
+    {
+        let mut f = fake.borrow_mut();
+        f.set(2, "scroll.zoom.value", n(2.0));
+        f.set(2, "scroll.offset", pipeline::point_value(300.0, 300.0));
+    }
+    nudge(&mut engine, 4.0, 2);
+    // Shown again, it shows that view as written: the written zoom is
+    // not taken for a change the offset has yet to follow (S6).
+    fake.borrow_mut().set(2, "existence.visible", Value::Boolean(true));
+    nudge(&mut engine, 5.0, 3);
+    assert_eq!(canvas_view(&engine), (2.0, crate::layout::Point::new(300.0, 300.0)));
+}
+
 fn pinch(t: f64, id: u64, phase: desen_frame::GesturePhase, scale: f32, at: Point) -> Message {
     let gesture = desen_frame::GestureInput {
         kind: desen_frame::GestureKind::Pinch,

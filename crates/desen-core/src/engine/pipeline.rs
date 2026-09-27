@@ -184,17 +184,21 @@ pub(super) struct ScrollHold {
     seen_zoom: Option<Value>,
     /// The effective offset and the effective zoom it goes with, whatever
     /// the offset's source: the last layout's, after its clamps and
-    /// anchoring, or a built-in scroll's since. S6's correction starts
-    /// from them, as the view shows them before the zoom changes.
+    /// anchoring, or what a built-in scroll, a design's write or a zoom's
+    /// correction made of them since. S6's correction starts from them,
+    /// as the view shows them before the zoom changes.
     effective: Option<(layout::Point, f64)>,
 }
 
 impl ScrollHold {
-    /// Applies the leaves as read; returns whether the offset leaf read a
-    /// new value.
+    /// Applies the leaves as read; returns whether the design wrote the
+    /// offset: its leaf reads a new value, and not the effective offset,
+    /// which is what the engine's own writes (a built-in scroll, the sync
+    /// step) give it.
     fn sync(&mut self, offset: Value, zoom: Value, sources: ScrollSources) -> bool {
-        let offset_read = self.seen_offset.as_ref() != Some(&offset);
-        if offset_read {
+        let read = self.seen_offset.as_ref() != Some(&offset);
+        let written = read && point_of(&offset) != self.effective.map(|(offset, _)| offset);
+        if read {
             // Before any change the engine keeps no offset for an
             // uncontrolled scroller, so an `rtl` one starts at its end (S4);
             // a written offset, or a controlled one, applies.
@@ -210,7 +214,7 @@ impl ScrollHold {
             }
             self.seen_zoom = Some(zoom);
         }
-        offset_read
+        written
     }
 
     /// S6: a change of the effective zoom that no gesture made (the design
@@ -218,22 +222,24 @@ impl ScrollHold {
     /// `min` or `max` clamp it anew) keeps the world point under the
     /// centre of the viewport, a box of `size`, in place. The offset is
     /// corrected from the effective one, for a one-way offset too, whose
-    /// expression may lie outside its range; an offset this read gave a
-    /// new value (`offset_read`) is corrected as it reads. A gesture's
-    /// zoom comes with its offset already corrected about its own point
-    /// (`Pipeline::scrolled`).
-    fn follow_zoom(&mut self, scroll: &mut layout::Scroll, size: Size, offset_read: bool) {
+    /// expression may lie outside its range. An offset the design wrote
+    /// (`offset_written`) applies as written, with the zoom it wrote
+    /// alongside it, if any, so a design sets an exact view in one handler.
+    /// A gesture's zoom comes with its offset already corrected about its
+    /// own point (`Pipeline::scrolled`). Either way the result is the view
+    /// the next change starts from, until a layout gives its effective one.
+    fn follow_zoom(&mut self, scroll: &mut layout::Scroll, size: Size, offset_written: bool) {
         let zoom = layout::clamp_zoom(scroll);
         let Some((effective, from)) = self.effective else { return };
-        if from == zoom {
-            return;
+        if offset_written {
+            self.effective = Some((self.offset.unwrap_or(effective), zoom));
+        } else if from != zoom {
+            let centre = layout::Point::new(size.width / 2.0, size.height / 2.0);
+            let corrected = layout::zoom_about(effective, from, zoom, centre);
+            self.offset = Some(corrected);
+            scroll.offset = Some(corrected);
+            self.effective = Some((corrected, zoom));
         }
-        let offset = if offset_read { self.offset.unwrap_or(effective) } else { effective };
-        let centre = layout::Point::new(size.width / 2.0, size.height / 2.0);
-        let corrected = layout::zoom_about(offset, from, zoom, centre);
-        self.offset = Some(corrected);
-        scroll.offset = Some(corrected);
-        self.effective = Some((corrected, zoom));
     }
 }
 
@@ -608,13 +614,13 @@ impl Pipeline {
                 offset: leaves.bind_source(leaf!("scroll.offset")),
                 zoom: leaves.bind_source(leaf!("scroll.zoom.value")),
             });
-            let (scroll_state, offset_read) = match sources {
+            let (scroll_state, offset_written) = match sources {
                 Some(sources) => {
                     let offset = leaves.leaf(leaf!("scroll.offset"));
                     let zoom = leaves.leaf(leaf!("scroll.zoom.value"));
                     let hold = self.scroll.entry(thing.id).or_default();
-                    let offset_read = hold.sync(offset, zoom, sources);
-                    (ScrollState { offset: hold.offset, zoom: hold.zoom }, offset_read)
+                    let offset_written = hold.sync(offset, zoom, sources);
+                    (ScrollState { offset: hold.offset, zoom: hold.zoom }, offset_written)
                 }
                 None => (ScrollState::default(), false),
             };
@@ -641,7 +647,7 @@ impl Pipeline {
                 && let Some(hold) = self.scroll.get_mut(&thing.id)
             {
                 let size = self.layout.node(node).map_or(Size::ZERO, |n| n.frame.size());
-                hold.follow_zoom(scroll, size, offset_read);
+                hold.follow_zoom(scroll, size, offset_written);
             }
             let direction = style.direction.unwrap_or(inherited);
             let z = match leaves.leaf(leaf!("geometry.position.z")) {
