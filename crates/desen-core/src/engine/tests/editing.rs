@@ -138,11 +138,12 @@ fn a_key_that_ends_a_composition_writes_the_value_before_the_chain_goes_on() {
 }
 
 /// 06 §9.3 items 3 and 7, I4: the composition's handler makes the input
-/// readonly, and the task after the layout that applied the row ends the
-/// session while focus stays. The preedit enters the value and is written
-/// before the leave commit.
+/// readonly, which ends the session while focus stays. The leave commit
+/// comes in that task, the one that ended the session, not after the
+/// layout that applies the row; the preedit enters the value and is
+/// written before it. No later task commits again.
 #[test]
-fn a_session_that_stops_editing_writes_the_finished_preedit_before_the_commit() {
+fn a_session_that_stops_editing_commits_in_the_task_that_ended_it() {
     let (fake, live, mut engine) = focused_input();
     live.on(
         5,
@@ -153,14 +154,40 @@ fn a_session_that_stops_editing_writes_the_finished_preedit_before_the_commit() 
         }),
     );
     let seen = commits(&live);
+    live.take();
     engine.send(compose(4.0, 1, "xy"));
     tick(&mut engine, 4.5);
-    engine.send(pointer(5.0, 2, PointerPhase::Move, 390.0, 290.0));
-    tick(&mut engine, 5.5);
+    let events: Vec<String> = live.take().into_iter().map(|(t, e)| format!("{t} {e}")).collect();
+    assert_eq!(events, ["5 interaction.keyboard.composition", "5 input.commit"]);
     assert_eq!(engine.focused(), Some(5), "a readonly input keeps focus");
+    assert_eq!(fake.borrow().readout(5, "content.text.editing"), Some(Value::Boolean(false)));
     assert_eq!(fake.borrow().leaf(5, "input.value"), Some(text("abcxy")));
     let committed = Some(program::Field::Value(text("abcxy")));
-    assert_eq!(*seen.borrow(), [(committed, Some(text("abcxy")))]);
+    assert_eq!(*seen.borrow(), [(committed.clone(), Some(text("abcxy")))]);
+    engine.send(pointer(5.0, 2, PointerPhase::Move, 390.0, 290.0));
+    tick(&mut engine, 5.5);
+    assert_eq!(*seen.borrow(), [(committed, Some(text("abcxy")))], "once");
+}
+
+/// I2, I4: a subtree lock on an ancestor (`manipulation.editable` false on
+/// the root) ends the session in the task whose handler wrote it.
+#[test]
+fn an_ancestors_lock_ends_the_session_in_the_task_that_wrote_it() {
+    let (fake, live, mut engine) = focused_input();
+    live.on(
+        5,
+        "interaction.keyboard.key",
+        Box::new(|fake, _| {
+            fake.set(1, "manipulation.editable", Value::Boolean(false));
+            false
+        }),
+    );
+    let seen = commits(&live);
+    engine.send(key(4.0, 1, "F2", false));
+    tick(&mut engine, 4.5);
+    assert_eq!(*seen.borrow(), [(Some(program::Field::Value(text("abc"))), Some(text("abc")))]);
+    assert_eq!(fake.borrow().readout(5, "content.text.editing"), Some(Value::Boolean(false)));
+    assert_eq!(engine.focused(), Some(5));
 }
 
 /// I6: a value written while the input was unfocused reaches its model

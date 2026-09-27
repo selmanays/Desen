@@ -123,27 +123,19 @@ fn symbol(value: &Value) -> Option<&str> {
     }
 }
 
-/// Reads a thing's facts; `kind` is what it shows (I1) and `scroller` the
-/// sources of its scroll bind leaves when `scroll.scrollable` is true. The
-/// effective values start as the resolved ones; `derive` folds in the
-/// ancestors.
-pub fn read(
-    leaves: &mut dyn Leaves,
-    kind: ParagraphKind,
-    scroller: Option<ScrollSources>,
-    visible: bool,
-) -> Facts {
-    let enabled = boolean(&leaves.leaf(leaf!("existence.enabled")), true);
-    let focusable = match leaves.leaf(leaf!("interaction.focus.focusable")) {
-        Value::Boolean(b) => Some(b),
-        _ => None,
-    };
-    let manipulation_editable = boolean(&leaves.leaf(leaf!("manipulation.editable")), true);
-    let input = kind.is_input().then(|| InputFacts {
+/// The resolved `manipulation.editable` (M1).
+pub fn manipulation_editable(leaves: &mut dyn Leaves) -> bool {
+    boolean(&leaves.leaf(leaf!("manipulation.editable")), true)
+}
+
+/// A text input's rows (I1–I9) when `kind` is an input; `manipulation` is
+/// its resolved `manipulation.editable`.
+pub fn input(leaves: &mut dyn Leaves, kind: ParagraphKind, manipulation: bool) -> Option<InputFacts> {
+    kind.is_input().then(|| InputFacts {
         kind: if kind == ParagraphKind::MultilineInput { InputKind::Multiline } else { InputKind::Line },
         editable: boolean(&leaves.leaf(leaf!("input.editable")), true),
         readonly: boolean(&leaves.leaf(leaf!("input.readonly")), false),
-        manipulation_editable,
+        manipulation_editable: manipulation,
         secure: boolean(&leaves.leaf(leaf!("input.secure-entry")), false),
         case: match symbol(&leaves.leaf(leaf!("input.formatting.case"))) {
             Some("upper") => Some(Case::Upper),
@@ -161,7 +153,26 @@ pub fn read(
             _ => None,
         },
         caret_width: number(&leaves.leaf(leaf!("input.caret.width"))).unwrap_or(2.0).max(0.0),
-    });
+    })
+}
+
+/// Reads a thing's facts; `kind` is what it shows (I1) and `scroller` the
+/// sources of its scroll bind leaves when `scroll.scrollable` is true. The
+/// effective values start as the resolved ones; `derive` folds in the
+/// ancestors.
+pub fn read(
+    leaves: &mut dyn Leaves,
+    kind: ParagraphKind,
+    scroller: Option<ScrollSources>,
+    visible: bool,
+) -> Facts {
+    let enabled = boolean(&leaves.leaf(leaf!("existence.enabled")), true);
+    let focusable = match leaves.leaf(leaf!("interaction.focus.focusable")) {
+        Value::Boolean(b) => Some(b),
+        _ => None,
+    };
+    let manipulation_editable = manipulation_editable(leaves);
+    let input = input(leaves, kind, manipulation_editable);
     let scroll = scroller.map(|sources| {
         let pan = match leaves.leaf(leaf!("scroll.pan.drag")) {
             Value::List(items) => PanDrag {
@@ -217,10 +228,5 @@ impl Facts {
     pub fn can_focus(&self) -> bool {
         let wanted = self.focusable.unwrap_or_else(|| self.input.as_ref().is_some_and(|i| i.editable));
         wanted && self.shown && self.active
-    }
-
-    /// `content.text.editing` given focus (02 row, I2).
-    pub fn edits(&self) -> bool {
-        self.input.as_ref().is_some_and(|i| i.editable && !i.readonly) && self.editable_subtree
     }
 }

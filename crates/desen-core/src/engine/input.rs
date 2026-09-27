@@ -45,10 +45,12 @@ use crate::text::segment::EngineUnicode;
 use crate::value::Value;
 
 use super::draw::Editing;
+use super::facts;
 use super::hit::hit_test;
 use super::pipeline::{Pipeline, Scrolled, number, point_value, record};
 use super::program::{Event, Field, Outcome, Payload, PayloadCall, Program, QueuedEvent, TaskKind};
 use super::scene::ThingId;
+use super::text::paragraph_kind;
 use super::tree::Tree;
 
 const UNICODE: EngineUnicode = EngineUnicode;
@@ -1030,11 +1032,12 @@ impl InputState {
         cx.pipeline.entry_of(thing).is_some_and(|e| e.facts.input.is_some())
     }
 
-    /// The focused input while it edits (`content.text.editing`).
+    /// The focused input while it edits (`content.text.editing`): its model
+    /// holds the rows as the last catch-up read them, which is as the task
+    /// that wrote them left them, not as the last layout did.
     fn editing_thing(&self, cx: &Cx<'_>) -> Option<ThingId> {
-        let focused = self.focused(cx)?;
-        let edits = cx.pipeline.entry_of(focused).is_some_and(|e| e.facts.edits());
-        (edits && self.texts.get(&focused).is_some_and(TextInput::editing)).then_some(focused)
+        let focused = self.focused(cx).filter(|&f| self.is_text_input(cx, f))?;
+        self.texts.get(&focused).is_some_and(TextInput::editing).then_some(focused)
     }
 
     /// Focus leaves the input, in whatever task moved it (I4, 06 §9.3 item
@@ -1096,25 +1099,30 @@ impl InputState {
             if let Some(next) = next
                 && self.is_text_input(cx, next)
             {
-                self.text_scroll = Point64::default();
-                let value = value_leaf(cx, next);
-                let config = config_of(cx, next);
-                let model = self.texts.entry(next).or_insert_with(|| TextInput::new(&value, config));
-                // The value and rows it got while unfocused reach the model
-                // before its session starts; the selection they moved is
-                // written with the one focus sets.
-                let mut outcome = catch_up(model, &value, config, cx.t);
-                let gained = model.focus_gained(cx.t, by_pointer);
-                outcome.selection_changed |= gained.selection_changed;
-                // A focus move that shows the input shows its caret too (I9,
-                // 06 §7.8); a press puts the caret at the pointer instead.
-                if !by_pointer {
-                    self.reveal_caret(cx, next);
-                }
-                self.apply(cx, next, outcome);
+                self.open_model(cx, next, by_pointer);
             }
         }
         self.write_focus(cx);
+    }
+
+    /// A text input took focus and opens its editing model. The value and
+    /// rows it got while unfocused reach the model before its session
+    /// starts; the selection they moved is written with the one focus sets.
+    fn open_model(&mut self, cx: &mut Cx<'_>, input: ThingId, by_pointer: bool) {
+        self.text_scroll = Point64::default();
+        let value = value_leaf(cx, input);
+        // Its `input.type` went in this task: it is no text input (I1).
+        let Some(config) = config_of(cx, input) else { return };
+        let model = self.texts.entry(input).or_insert_with(|| TextInput::new(&value, config));
+        let mut outcome = catch_up(model, &value, config, cx.t);
+        let gained = model.focus_gained(cx.t, by_pointer);
+        outcome.selection_changed |= gained.selection_changed;
+        // A focus move that shows the input shows its caret too (I9, 06
+        // §7.8); a press puts the caret at the pointer instead.
+        if !by_pointer {
+            self.reveal_caret(cx, input);
+        }
+        self.apply(cx, input, outcome);
     }
 
     /// `focused`, `focus-within`, `focus-visible` and `content.text.editing`.
@@ -1229,8 +1237,9 @@ impl InputState {
         }
     }
 
-    /// After a task: an input value that changed outside the input's own
-    /// edits reaches the model (I6); new rows reach its configuration.
+    /// At the end of a task: an input value that changed outside the
+    /// input's own edits reaches the model (I6), and so do its rows as they
+    /// read now. A session they end commits in this task (06 §9.3 item 3).
     fn sync_editing(&mut self, cx: &mut Cx<'_>) {
         if let Some(focused) = self.focus.focused_thing()
             && cx.pipeline.entry_of(focused).is_none()
@@ -1245,7 +1254,11 @@ impl InputState {
             return;
         };
         let value = value_leaf(cx, thing);
-        let config = config_of(cx, thing);
+        // Its `input.type` went in this task: it is no text input (I1).
+        let Some(config) = config_of(cx, thing) else {
+            self.write_focus(cx);
+            return;
+        };
         let Some(model) = self.texts.get_mut(&thing) else { return };
         let mut outcome = catch_up(model, &value, config, cx.t);
         let commit = outcome.commit.take();
@@ -1714,20 +1727,30 @@ fn catch_up(model: &mut TextInput, value: &str, config: InputConfig, t: f64) -> 
     outcome
 }
 
-/// The model configuration from the input's rows (schema/03 I1–I9).
-fn config_of(cx: &Cx<'_>, thing: ThingId) -> InputConfig {
-    let entry = cx.pipeline.entry_of(thing);
-    let facts = entry.and_then(|e| e.facts.input.as_ref());
-    let editable_subtree = entry.is_some_and(|e| e.facts.editable_subtree);
-    InputConfig {
-        kind: facts.map_or(crate::interaction::text_edit::InputKind::Line, |f| f.kind),
-        editable: facts.is_some_and(|f| f.editable),
-        readonly: facts.is_some_and(|f| f.readonly) || !editable_subtree,
-        secure: facts.is_some_and(|f| f.secure),
-        case: facts.and_then(|f| f.case),
-        max_length: facts.and_then(|f| f.max_length),
+/// The model configuration from the input's rows (schema/03 I1–I9) as
+/// they read now, not as the last layout read them: a row a handler wrote
+/// counts in its own task, so a session it ends commits in the transaction
+/// that ended it (06 §9.3 item 3). The effective `manipulation.editable`
+/// folds in the ancestors of the last layout. `None` when `input.type` no
+/// longer makes the thing a text input (I1). The paragraph direction is the
+/// laid-out one.
+fn config_of(cx: &mut Cx<'_>, thing: ThingId) -> Option<InputConfig> {
+    let ancestors: Vec<ThingId> = cx.tree().chain(thing).skip(1).collect();
+    let mut leaves = |leaf: Leaf| cx.leaf(thing, leaf);
+    let kind = paragraph_kind(&mut leaves);
+    let own = facts::manipulation_editable(&mut leaves);
+    let rows = facts::input(&mut leaves, kind, own)?;
+    let editable_subtree =
+        own && ancestors.into_iter().all(|a| facts::manipulation_editable(&mut |leaf| cx.leaf(a, leaf)));
+    Some(InputConfig {
+        kind: rows.kind,
+        editable: rows.editable,
+        readonly: rows.readonly || !editable_subtree,
+        secure: rows.secure,
+        case: rows.case,
+        max_length: rows.max_length,
         own_undo: true,
-        rtl: entry.is_some_and(|e| e.direction == layout::Direction::Rtl),
+        rtl: cx.pipeline.entry_of(thing).is_some_and(|e| e.direction == layout::Direction::Rtl),
         os: cx.env.os,
-    }
+    })
 }
