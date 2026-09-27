@@ -706,6 +706,7 @@ mod tests {
             text: None,
             repeat: false,
             modifiers,
+            clipboard: None,
         }
     }
 

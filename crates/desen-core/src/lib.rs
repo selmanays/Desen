@@ -24,6 +24,7 @@
 
 pub mod base;
 pub mod diag;
+pub mod engine;
 pub mod eval;
 pub mod interaction;
 pub mod layout;

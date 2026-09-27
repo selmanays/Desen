@@ -1,0 +1,214 @@
+//! Loading a package archive (spec 09 §7.1–§7.3) up to its document.
+//!
+//! The steps run in the spec's order and stop at the first failure: hash,
+//! archive, header, engine requirement, parse. Checking and compiling the
+//! document come after this module.
+
+use desen_frame::{Load, LoadFailure};
+
+use crate::base::archive::Archive;
+use crate::base::sha256::{Digest, sha256};
+use crate::diag::{Diagnostic, Location};
+use crate::syntax::document::Package;
+use crate::syntax::parse_package;
+use crate::value::Value;
+
+/// The engine version (09 §8.3).
+pub const ENGINE_VERSION: (u32, u32, u32) = (1, 0, 0);
+
+/// The language majors this engine runs.
+pub const LANGUAGE_MAJOR: u32 = 1;
+
+/// A package that passed the load steps before checking.
+#[derive(Debug)]
+pub struct LoadedDocument {
+    pub hash: Digest,
+    pub package: Package,
+    /// Parse warnings, if any.
+    pub diagnostics: Vec<Diagnostic>,
+}
+
+/// Why a load failed, with the diagnostics that explain it.
+#[derive(Debug)]
+pub struct LoadError {
+    pub hash: Digest,
+    pub reason: LoadFailure,
+    pub diagnostics: Vec<Diagnostic>,
+}
+
+/// Runs the load steps of 09 §7.3 items 1–5 (parse) on a `load` message.
+pub fn load_document(load: &Load) -> Result<LoadedDocument, LoadError> {
+    let hash = sha256(&load.archive);
+    let fail = |reason, diagnostics| Err(LoadError { hash, reason, diagnostics });
+    if let Some(expected) = load.hash
+        && expected != hash
+    {
+        return fail(LoadFailure::Hash, Vec::new());
+    }
+    let archive = match Archive::read(&load.archive) {
+        Ok(archive) => archive,
+        Err(error) => {
+            return fail(
+                LoadFailure::Archive,
+                vec![Diagnostic::new("R7401", format!("The archive is malformed: {error:?}."))],
+            );
+        }
+    };
+    let Some(manifest_bytes) = archive.get("package.dsn") else {
+        return fail(
+            LoadFailure::Archive,
+            vec![Diagnostic::new("D6007", "The package has no `package.dsn`.").in_file("package.dsn")],
+        );
+    };
+    match read_header(manifest_bytes) {
+        Some(LANGUAGE_MAJOR) => {}
+        Some(major) => {
+            return fail(
+                LoadFailure::Engine,
+                vec![
+                    Diagnostic::new("D6009", format!("This engine runs language 1, not language {major}."))
+                        .in_file("package.dsn")
+                        .at(Location { line: 1, column: 1, end_line: 1, end_column: 1 }),
+                ],
+            );
+        }
+        None => {
+            return fail(
+                LoadFailure::Header,
+                vec![
+                    Diagnostic::new("D0114", "The first line of `package.dsn` must be `desen 1`.")
+                        .in_file("package.dsn")
+                        .at(Location::point(1, 1)),
+                ],
+            );
+        }
+    }
+    let files: Vec<(String, Vec<u8>)> =
+        archive.entries().iter().map(|entry| (entry.path.clone(), entry.bytes.clone())).collect();
+    let (package, diagnostics) = parse_package(&files);
+    let Some(package) = package else {
+        return fail(LoadFailure::Check, diagnostics);
+    };
+    if let Some(required) = required_engine(&package)
+        && !satisfies(ENGINE_VERSION, required)
+    {
+        let (major, minor) = required;
+        return fail(
+            LoadFailure::Engine,
+            vec![Diagnostic::new(
+                "R7401",
+                format!(
+                    "The package needs engine {major}.{minor}; this engine is {}.{}.",
+                    ENGINE_VERSION.0, ENGINE_VERSION.1
+                ),
+            )],
+        );
+    }
+    Ok(LoadedDocument { hash, package, diagnostics })
+}
+
+/// The mini-reader of 01 §7.14: `desen`, one space, a major without leading
+/// zeros and a line feed, as the file's first bytes.
+pub fn read_header(bytes: &[u8]) -> Option<u32> {
+    let rest = bytes.strip_prefix(b"desen ")?;
+    let end = rest.iter().position(|b| *b == b'\n')?;
+    let digits = rest.get(..end)?;
+    if digits.is_empty() || digits.first() == Some(&b'0') || !digits.iter().all(u8::is_ascii_digit) {
+        return None;
+    }
+    std::str::from_utf8(digits).ok()?.parse().ok()
+}
+
+/// The manifest's `engine` requirement as (major, minor).
+fn required_engine(package: &Package) -> Option<(u32, u32)> {
+    let member =
+        package.manifest.options.iter().find(|(name, _)| name == "engine").map(|(_, member)| member)?;
+    let Value::Text(text) = &member.value else { return None };
+    let (major, minor) = text.split_once('.')?;
+    Some((major.parse().ok()?, minor.parse().ok()?))
+}
+
+/// Whether engine `version` satisfies a `"MAJOR.MINOR"` requirement
+/// (09 §8.3 item 3).
+pub fn satisfies(version: (u32, u32, u32), (major, minor): (u32, u32)) -> bool {
+    (version.0 == major && version.1 >= minor) || version.0 == major.saturating_add(1)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::base::archive::Entry;
+
+    fn archive(files: &[(&str, &str)]) -> Vec<u8> {
+        let entries = files
+            .iter()
+            .map(|(path, text)| Entry { path: path.to_string(), bytes: text.as_bytes().to_vec() })
+            .collect();
+        Archive::from_entries(entries).unwrap().to_bytes()
+    }
+
+    fn load(bytes: Vec<u8>) -> Load {
+        Load { archive: bytes, hash: None, bindings: None }
+    }
+
+    const MANIFEST: &str =
+        "desen 1\n\npackage acme/app\n  version: \"1.0.0\"\n  engine: \"1.0\"\n  entry: home\n";
+
+    #[test]
+    fn loads_a_small_package() {
+        let bytes = archive(&[("package.dsn", MANIFEST), ("screens/home.dsn", "thing home\n")]);
+        let loaded = load_document(&load(bytes.clone())).unwrap();
+        assert_eq!(loaded.hash, sha256(&bytes));
+        assert!(loaded.package.screens.contains_key("home"));
+    }
+
+    #[test]
+    fn checks_the_hash_first() {
+        let bytes = archive(&[("package.dsn", MANIFEST)]);
+        let mut message = load(bytes);
+        message.hash = Some([0; 32]);
+        assert_eq!(load_document(&message).unwrap_err().reason, LoadFailure::Hash);
+    }
+
+    #[test]
+    fn rejects_bad_archives_headers_and_engines() {
+        assert_eq!(
+            load_document(&load(b"not an archive".to_vec())).unwrap_err().reason,
+            LoadFailure::Archive
+        );
+        let no_header = archive(&[("package.dsn", "package acme/app\n")]);
+        assert_eq!(load_document(&load(no_header)).unwrap_err().reason, LoadFailure::Header);
+        let major_two = archive(&[("package.dsn", "desen 2\n\npackage acme/app\n")]);
+        assert_eq!(load_document(&load(major_two)).unwrap_err().reason, LoadFailure::Engine);
+        let newer = MANIFEST.replace("\"1.0\"", "\"1.4\"");
+        let newer = archive(&[("package.dsn", &newer), ("screens/home.dsn", "thing home\n")]);
+        assert_eq!(load_document(&load(newer)).unwrap_err().reason, LoadFailure::Engine);
+    }
+
+    #[test]
+    fn header_reader_is_exact() {
+        assert_eq!(read_header(b"desen 1\n"), Some(1));
+        assert_eq!(read_header(b"desen 12\npackage"), Some(12));
+        assert_eq!(read_header(b"desen 01\n"), None);
+        assert_eq!(read_header(b"desen  1\n"), None);
+        assert_eq!(read_header(b"// c\ndesen 1\n"), None);
+        assert_eq!(read_header(b"desen 1"), None);
+    }
+
+    #[test]
+    fn engine_requirement_rules() {
+        assert!(satisfies((1, 0, 0), (1, 0)));
+        assert!(!satisfies((1, 0, 0), (1, 1)));
+        assert!(satisfies((2, 0, 0), (1, 9)));
+        assert!(!satisfies((3, 0, 0), (1, 0)));
+    }
+
+    #[test]
+    fn loads_the_playground() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../playground.desen");
+        let archive = crate::base::archive::archive_folder(&dir).unwrap();
+        let loaded = load_document(&load(archive.to_bytes())).unwrap();
+        assert!(loaded.package.screens.contains_key("playground"));
+        assert_eq!(loaded.package.templates.len(), 5);
+    }
+}

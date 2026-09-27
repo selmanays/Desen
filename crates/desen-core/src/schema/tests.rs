@@ -73,7 +73,6 @@ fn alias_row_covers_in_schema_order() {
             // The tag writes `start`, `end`; covers follow data.schema order.
             covers: &["layout.distribution.padding.end", "layout.distribution.padding.start"],
             animatable: true,
-            range: Some("px"),
             options: "token length",
             tokens: true,
             ..empty("layout.distribution.padding.horizontal", Class::Alias, 1)
@@ -92,7 +91,7 @@ fn parameterized_readout_row() {
             default: "{ x: 0, y: 0, width: 0, height: 0 }",
             runtime: Runtime::Resolved,
             layout: true,
-            options: "read; space: enum screen, viewport, world, local, and things",
+            options: "read; space: enum screen, viewport, world, local or things",
             meaning: "The settled border box in that space, or its bounding box when transformed. It excludes \
                       shadows, outside borders and overflowing children.",
             ..empty("geometry.space.bounds", Class::Readout, 6)
@@ -214,10 +213,16 @@ fn event_with_filter_arguments() {
         e.arguments,
         [SchemaArgument { name: "button", ty: "PointerButton?", default: "primary", required: false }]
     );
-    assert_eq!(e.payload, Some("position(space) button type pressure modifiers target over count"));
+    assert_eq!(
+        e.payload,
+        Some(
+            "{ position: (space: SpaceRef) → Point, button: PointerButton, type: PointerType, pressure: number, \
+             modifiers: Modifiers, target: thing, over: thing?, count: number }"
+        )
+    );
     assert_eq!((e.bubbles, e.activation, e.key), (true, Activation::Yes, None));
     assert_eq!(e.builtins.len(), 3);
-    assert_eq!(e.options, "key enum primary, secondary, middle, back, forward ve none; actions");
+    assert_eq!(e.options, "key enum primary, secondary, middle, back, forward or none; actions");
     let key = get("interaction.keyboard.key");
     assert_eq!(
         key.arguments,
@@ -228,13 +233,13 @@ fn event_with_filter_arguments() {
     );
     // The activation clause differs by phase; it stays in the meaning.
     assert_eq!(key.activation, Activation::No);
-    assert!(key.meaning.contains("activation: press için yes"));
+    assert!(key.meaning.contains("activation: yes for press"));
     let shortcut = get("interaction.keyboard.shortcut");
     assert_eq!(
         shortcut.arguments,
         [SchemaArgument { name: "chord", ty: "text", default: "none", required: true }]
     );
-    // "payload `click`'teki gibi".
+    // "payload …, as in `click`".
     assert_eq!(get("interaction.pointer.double-click").payload, get("interaction.pointer.click").payload);
     assert_eq!(get("interaction.pointer.release").activation, Activation::MatchingPress);
 }
@@ -253,9 +258,9 @@ fn held_bind_leaf_and_behavior_group_rows() {
             activators: &["manipulation.draggable.effect"],
             conventions: &["C10"],
             options: "enum move, copy, link",
-            meaning: "Bu thing'den, `manipulation.payload`'ı taşıyan sürükle-bırak (M2). Thing'i hiç taşımaz. \
-                      `manipulation.draggable.axis` ve `.bounds` D2102'dir; fix-it `manipulation.movable.axis` ve \
-                      `.bounds`'a gider.",
+            meaning: "Drag and drop from this thing, carrying `manipulation.payload` (M2). Never moves \
+                      the thing. `manipulation.draggable.axis` and `.bounds` are D2102; the fix-it goes to \
+                      `manipulation.movable.axis` and `.bounds`.",
             ..empty("manipulation.draggable", Class::Group, 1)
         }
     );
@@ -283,7 +288,7 @@ fn function_rows_take_signatures_from_spec_05() {
         SchemaEntry {
             ty: Some("(a: N, b: N, …) → N; (xs: list<N>) → N?"),
             options: "call",
-            meaning: "Argument'larının ya da bir list'in en küçüğü.",
+            meaning: "The smallest of its arguments or of a list.",
             ..empty("logic.functions.math.min", Class::Function, 5)
         }
     );
@@ -297,7 +302,7 @@ fn function_rows_take_signatures_from_spec_05() {
 fn keyed_handler_rows() {
     let on = get("events.on");
     assert_eq!((on.key, on.bubbles, on.activation), (Some(".<custom-event>"), true, Activation::Inherit));
-    // "payload: bildirilen record, ya da none" depends on the declaration.
+    // "payload: the declared record, or none" depends on the declaration.
     assert_eq!(on.payload, None);
     let response = get("network.response");
     assert_eq!(response.key, Some("(<handle>)"));
@@ -311,7 +316,7 @@ fn static_leaf_and_construct_rows() {
     assert!(route.is_static && !route.animatable);
     assert_eq!(route.conventions, ["C22"]);
     let compare = get("logic.compare");
-    assert_eq!((compare.syntax, compare.meaning), (Some("op binary"), "Karşılaştırma ve üyelik → [L05]."));
+    assert_eq!((compare.syntax, compare.meaning), (Some("op binary"), "Comparison and membership → [L05]."));
     assert_eq!(get("state.history.undo").syntax, Some("`undo $n` action'ı; `op undo`"));
     assert_eq!(get("data.pagination").activators, ["data.pagination.source"]);
     assert_eq!(get("state.mode").runtime, Runtime::Effective);
@@ -331,7 +336,7 @@ fn request_row() {
             gesture: true,
             permission: Some("camera"),
             options: "params kind: enum photo, video",
-            meaning: "Platformun kamera ekranını açar ve çekilen fotoğrafı ya da videoyu döndürür.",
+            meaning: "Opens the platform's camera screen and returns the captured photo or video.",
             ..empty("system.camera.capture", Class::Request, 1)
         }
     );

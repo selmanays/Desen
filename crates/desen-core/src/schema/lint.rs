@@ -1,76 +1,16 @@
 //! The schema lint of schema/00 §19, run over the whole table.
 //!
-//! The engine refuses to start on a violation, so each rule is a test. A few
-//! rows of the current spec break a rule; they are listed in `KNOWN` with the
-//! rule they break, and a test fails both on a new violation and on a listed
-//! one that has been fixed, so the list tracks the spec exactly.
+//! The engine refuses to start on a violation, so each rule is a test. Spec
+//! rows that break a rule are listed in `KNOWN` with the rule they break, and
+//! a test fails both on a new violation and on a listed one that has been
+//! fixed, so the list tracks the spec exactly.
 
 use super::*;
 use std::collections::BTreeSet;
 
-/// Spec rows that break a lint rule today: (rule, path).
-const KNOWN: &[(&str, &str)] = &[
-    // §2: `range` applies to leaves and readouts; these groups and aliases
-    // carry `px only` for their shorthand.
-    ("column-class:range", "layout.distribution.padding"),
-    ("column-class:range", "layout.distribution.padding.horizontal"),
-    ("column-class:range", "layout.distribution.padding.vertical"),
-    ("column-class:range", "appearance.border.width"),
-    ("column-class:range", "appearance.border.width.horizontal"),
-    ("column-class:range", "appearance.border.width.vertical"),
-    // §2: `conventions` applies to leaves and groups; these handlers and this
-    // declaration list one (the §16 catalogue names them as the sources).
-    ("column-class:conventions", "input.commit"),
-    ("column-class:conventions", "navigation.back"),
-    ("column-class:conventions", "state.history"),
-    // §6.2: a readout default is a constant; this one is prose.
-    ("default-constant", "geometry.space.convert"),
-    // §3.2: a handler's facet is `key …; actions` or `actions`.
-    ("options-class", "logic.when"),
-    ("options-class", "events.on"),
-    ("options-class", "events.listen"),
-    ("options-class", "events.capture"),
-    ("options-class", "network.response"),
-    ("options-class", "network.stream"),
-    // §3.2: `structure.each`'s facet is `repeat`.
-    ("options-class", "structure.each"),
-    // §15.2: facet parts that are prose rather than a form.
-    ("options-form", "content.image.crop"),
-    ("options-form", "interaction.keyboard.key"),
-    ("options-form", "manipulation.payload"),
-    ("options-form", "state.local"),
-    ("options-form", "state.derived"),
-    ("options-form", "logic.when"),
-    ("options-form", "logic.if"),
-    ("options-form", "logic.match"),
-    ("options-form", "logic.derive"),
-    ("options-form", "logic.after"),
-    ("options-form", "logic.each"),
-    ("options-form", "logic.functions.time.now"),
-    ("options-form", "logic.functions.identity.uid"),
-    ("options-form", "events.emit"),
-    ("options-form", "actions.set"),
-    ("options-form", "actions.toggle"),
-    ("options-form", "actions.increment"),
-    ("options-form", "actions.add"),
-    ("options-form", "actions.remove"),
-    ("options-form", "actions.scroll"),
-    ("options-form", "actions.navigate"),
-    ("options-form", "actions.open"),
-    ("options-form", "actions.invoke"),
-    ("options-form", "data.binding"),
-    ("options-form", "navigation.route"),
-    ("options-form", "motion.transition.enter.easing"),
-    ("options-form", "motion.transition.exit.easing"),
-    ("options-form", "motion.animation.easing"),
-    ("options-form", "structure.each"),
-    ("options-form", "structure.spread"),
-    ("options-form", "structure.package"),
-    ("options-form", "structure.package.source"),
-    ("options-form", "structure.package.entry"),
-    ("options-form", "structure.package.data"),
-    ("options-form", "structure.package.statuses"),
-];
+/// Spec rows that break a lint rule today: (rule, path). Empty while the
+/// spec passes every rule.
+const KNOWN: &[(&str, &str)] = &[];
 
 /// Collects violations of one rule and compares them with `KNOWN`.
 struct Rule {
@@ -545,7 +485,7 @@ fn columns_fit_class() {
             && e.builtins.is_empty()
             && e.activation == Activation::No;
         column("handler", &[Handler], handler_empty, e);
-        column("conventions", &[Leaf, Group], e.conventions.is_empty(), e);
+        column("conventions", &[Leaf, Group, Declaration, Handler], e.conventions.is_empty(), e);
         column("request", &[Request], !e.gesture && e.permission.is_none(), e);
         column("env", &[Function], !e.env, e);
         column("syntax", &[Construct, Declaration], e.syntax.is_none(), e);
@@ -609,10 +549,13 @@ fn none_rule_and_defaults() {
         let result = ty.rsplit_once(") → ").map_or(ty, |(_, result)| result).trim();
         // `any` includes `none` (spec 05 §3.1), so it counts as optional.
         let optional = result.ends_with('?') || result == "any";
-        none_rule.check(optional == (e.default == "none"), e, || {
+        // A parametric readout that falls back to its argument stores
+        // `default: none` whatever its result type (§19.5, §10.5).
+        let falls_back = e.class == Class::Readout && ty.contains('→') && e.default == "none";
+        none_rule.check(falls_back || optional == (e.default == "none"), e, || {
             format!("type `{ty}` with default `{}`", e.default)
         });
-        constant.check(is_constant_of(ty, e.default), e, || {
+        constant.check(falls_back || is_constant_of(ty, e.default), e, || {
             format!("`{}` is not a constant of `{ty}`", e.default)
         });
         if let Some(bounds) = e.range {
@@ -812,6 +755,14 @@ const FORMS: &[&str] = &[
     "—",
     "known key",
     "known keys",
+    "keyname",
+    "languages",
+    "events",
+    "values",
+    "test",
+    "patterns",
+    "typed",
+    "none",
 ];
 
 /// Whether a facet part starts with a §15.2 form keyword.

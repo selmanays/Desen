@@ -78,10 +78,11 @@ Açılış:
 ```
 App          açılır; kendi engine sürümünü ve bindings.json'unu bilir
     │
-App          Desen'den kendine uyan en son sürümü ister
+App          güncel kopyasıyla açılır (ilk açılışta ve cevap yoksa repodaki kopya)
+    │          ve Desen'e kendine uyan en son sürümü sorar
     │
-Desen        o sürümü verir
-    │          internet yoksa son indirilen sürüm, o da yoksa repodaki kopya
+Desen        o sürümü söyler
+    │          farklıysa app onu indirir ve bir sonraki açılışta çalıştırır
     │
 Core         tasarımı hesaplar ve draw part'lara indirir
     │
@@ -97,11 +98,12 @@ Kullanıcı    "Log in"e dokunur
     │
 Shell        dokunmayı core'a iletir
     │
-Core         logic'i çalıştırır, request üretir: login(email, password)
+Core         logic'i çalıştırır: login(email, password)
+    │          binding adapter bindings.json'a göre HTTP request'ini kurar:
+    │          POST https://api.store.com/login
     │          button pending status'üne geçer
     │
-Shell        request'i bindings.json'daki endpoint'e gönderir:
-    │          POST https://api.store.com/login
+Shell        request'i gönderir
     │
 Shell        cevabı core'a iletir
     │
@@ -119,7 +121,8 @@ Desen        temel kurala bakar
     │
     ├─ kural sağlanıyor
     │    Desen        sürüm 2'yi yayına alır
-    │    App          bir sonraki açılışta sürüm 2'yi çalıştırır
+    │    App          sürüm 2'yi bir sonraki açılışında indirir
+    │                 ve ondan sonraki açılışta çalıştırır
     │    Geliştirici  hiçbir şey yapmaz
     │
     └─ kural sağlanmıyor
@@ -153,7 +156,8 @@ Tasarımcı    editor'de önceki sürümü seçip yeniden yayınlar
     │
 Desen        temel kurala bakar; önceki sürüm uyumluysa doğrudan yayına alır
     │
-App          bir sonraki açılışta önceki sürümü çalıştırır
+App          yeniden yayınlanan sürümü bir sonraki açılışında indirir
+             ve ondan sonraki açılışta çalıştırır
 ```
 
 ## 6. Geliştirici önce başlarsa
@@ -184,7 +188,8 @@ Biz          yayınlarız
     │
 Desen        temel kurala bakar: sağlanıyorsa yayında, değilse PR
     │
-Editor       bir sonraki açılışta yeni sürümle açılır
+Editor       yeni sürümü bir sonraki açılışında indirir
+    │          ve ondan sonraki açılışta onunla açılır
     │
 Editor       yeni sürüm açılamazsa öncekiyle açılır, hata oradan geri alınır
 ```

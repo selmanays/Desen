@@ -218,6 +218,8 @@ class WebShell {
     this.schedule = { due: null, vsync: false };
     this.zoomCandidates = new Map();
     this.keysDown = new Map();
+    // A mod+v keydown waiting for the browser's paste event.
+    this.pendingPaste = null;
     this.keyboardSeen = false;
     this.layoutMap = null;
     this.permissions = { camera: 'unsupported', microphone: 'unsupported', notifications: 'unsupported' };
@@ -795,8 +797,12 @@ class WebShell {
     const physical = physicalName(event.code) ?? name;
     const modifiers = modifiersOf(event);
     // mod+v: the browser's paste event that follows carries the content
-    // (spec 09 §4.4 item 6), so the keydown is neither sent nor prevented.
-    if (this.isMod(modifiers) && !modifiers.alt && (name === 'v' || physical === 'v')) return;
+    // (spec 09 §4.4 item 6), so the keydown is neither sent nor prevented;
+    // the paste event sends it as a key input with the pasted content.
+    if (this.isMod(modifiers) && !modifiers.alt && (name === 'v' || physical === 'v')) {
+      this.pendingPaste = { key: name, physical, repeat: event.repeat, modifiers, code: event.code || event.key };
+      return;
+    }
     event.preventDefault();
     if (!this.keyboardSeen) {
       this.keyboardSeen = true;
@@ -823,7 +829,22 @@ class WebShell {
     const data = event.clipboardData;
     const text = data && Array.from(data.types).includes('text/plain') ? data.getData('text/plain') : null;
     const files = Array.from(data?.files ?? []);
-    const paste = (records) => ({ type: 'clipboard', command: 'paste', text, files: records });
+    // A paste started by mod+v is that key's down input; any other paste
+    // (the browser's Edit menu) is a clipboard command.
+    const pending = this.pendingPaste;
+    this.pendingPaste = null;
+    const paste = (records) => {
+      if (!pending) return { type: 'clipboard', command: 'paste', text, files: records };
+      const key = { type: 'key', key: pending.key, physical: pending.physical, text: null };
+      this.keysDown.set(pending.code, key);
+      return {
+        ...key,
+        phase: 'down',
+        repeat: pending.repeat,
+        modifiers: pending.modifiers,
+        clipboard: { text, files: records },
+      };
+    };
     if (files.length === 0) {
       this.input(paste([]));
       return;
