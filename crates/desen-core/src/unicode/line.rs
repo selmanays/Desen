@@ -505,6 +505,11 @@ mod tests {
         // Hebrew + hyphen + non-Hebrew stays together; + Hebrew may break.
         assert_eq!(marked("\u{5D0}-a"), "\u{5D0}-a!");
         assert_eq!(marked("\u{5D0}-\u{5D1}"), "\u{5D0}-÷\u{5D1}!");
+        // LB21a in 16.0 covers BA too, so a soft hyphen after Hebrew as well.
+        assert_eq!(marked("\u{5D0}\u{AD}a"), "\u{5D0}\u{AD}a!");
+        assert_eq!(marked("\u{5D0}\u{AD}\u{5D1}"), "\u{5D0}\u{AD}÷\u{5D1}!");
+        // But not an East Asian BA.
+        assert_eq!(marked("\u{5D0}\u{3000}a"), "\u{5D0}\u{3000}÷a!");
         assert_eq!(marked("/\u{5D0}"), "/\u{5D0}!");
     }
 

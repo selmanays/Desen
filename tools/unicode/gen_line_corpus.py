@@ -16,10 +16,10 @@ behavior:
   French treats U+00AB and U+00BB so. Strings with the English quotes are
   broken with the French rules and strings with the French quotes with the
   English rules; strings with both are left out.
-- LB20a (a word-initial hyphen before a Hebrew letter) and LB21a (a Hebrew
-  letter before a Break_After character such as U+00AD) changed in 17.0 with
-  the class HH; strings with a hyphen before a Hebrew letter, or a Hebrew
-  letter before a BA character, are left out. Hand-written tests cover them.
+- LB21a (a Hebrew letter, then a hyphen) names HY and HH in 17.0 where 16.0
+  names HY and BA, so ICU breaks after U+00AD (BA) there and 16.0 does not;
+  strings with a Hebrew letter before U+00AD are left out. Hand-written tests
+  cover them.
 The characters' classes are ICU's, like the tables' (tools/unicode/data), so
 this checks the rules, not the Line_Break data.
 
@@ -54,10 +54,9 @@ TRIPLES = [
 ]
 ENGLISH_QUOTES = {0x201C, 0x201D, 0x2018, 0x2019}
 FRENCH_QUOTES = {0x00AB, 0x00BB}
-HYPHENS = {0x002D, 0x2010}
 MARKS = {0x0301, 0x0E31, 0x200D}
 HEBREW = {0x05D0}
-BREAK_AFTER = {0x00AD, 0x2010}
+SOFT_HYPHEN = 0x00AD
 
 
 class Icu:
@@ -123,10 +122,7 @@ def locale_for(cps):
     if english and french:
         return None
     for i, cp in enumerate(cps):
-        following = next_base(cps, i)
-        if cp in HYPHENS and following in HEBREW:
-            return None
-        if cp in HEBREW and following in BREAK_AFTER:
+        if cp in HEBREW and next_base(cps, i) == SOFT_HYPHEN:
             return None
     return b"fr" if english else b"en"
 

@@ -110,8 +110,8 @@ it is available and regenerate.
   strings. It leaves out the strings where ICU is known to differ from the
   16.0 default rules: CLDR's per-language quotation mark tailoring (English
   treats U+201C/U+201D/U+2018/U+2019 as opening and closing punctuation,
-  French U+00AB/U+00BB), and the 17.0 changes that came with the class HH
-  (a hyphen before a Hebrew letter, LB20a; a Hebrew letter before a BA
-  character such as U+00AD, LB21a). Before those exclusions, these were the
-  only differences over about 340,000 strings. The cross-check validates the
-  rules only: the classes on both sides are ICU's.
+  French U+00AB/U+00BB), and LB21a, which names HY and HH in 17.0 where
+  16.0 names HY and BA (a Hebrew letter before U+00AD). Over about 340,000
+  strings these were the only differences, apart from LB20a before a Hebrew
+  letter, where the implementation now follows ICU (see `line.rs`). The
+  cross-check validates the rules only: the classes on both sides are ICU's.
