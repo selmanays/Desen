@@ -14,7 +14,10 @@ use std::ffi::{CStr, c_void};
 use std::rc::Rc;
 use std::sync::OnceLock;
 
-use desen_frame::{Os, ShellKind};
+use desen_frame::{
+    InputKind, Modifiers, Os, Point, PointerInput, PointerPhase, PointerType, ShellKind, WheelInput,
+    WheelSource, WheelUnit,
+};
 
 use super::appkit::{self, NSApplication, NSWindow};
 use super::foundation::{NSDate, NSRunLoop, NSTimer};
@@ -24,7 +27,7 @@ use super::objc::{
     method, object_type, sel, send, send_super,
 };
 use super::quartz;
-use super::view::{DesenView, Trace};
+use super::view::{Callback, DesenView, Trace};
 use crate::args::SmokeEnd;
 use crate::frame_bytes::{BITMAP_INFO, BITS_PER_COMPONENT, BITS_PER_PIXEL};
 use crate::runtime::clock::Clock;
@@ -57,6 +60,11 @@ pub struct Smoke {
     clock: RefCell<Clock>,
     /// When the current step started, epoch ms.
     since: Cell<f64>,
+    /// A step's own progress, reset between steps.
+    stage: Cell<u32>,
+    mark: Cell<usize>,
+    value: Cell<f64>,
+    flag: Cell<bool>,
     timers: RefCell<Vec<Id<NSTimer>>>,
 }
 
@@ -149,6 +157,10 @@ pub fn start(
         index: Cell::new(0),
         clock: RefCell::new(clock),
         since: Cell::new(since),
+        stage: Cell::new(0),
+        mark: Cell::new(0),
+        value: Cell::new(0.0),
+        flag: Cell::new(false),
         timers: RefCell::new(Vec::new()),
     };
     let boxed = Box::into_raw(Box::new(smoke));
@@ -183,6 +195,10 @@ extern "C" fn smoke_step(this: Id_, _cmd: Sel, _timer: Id_) {
                 report(&format!("smoke: {name}: ok ({:.0} ms)", now - smoke.since.get()));
                 smoke.index.set(index + 1);
                 smoke.since.set(now);
+                smoke.stage.set(0);
+                smoke.mark.set(0);
+                smoke.value.set(0.0);
+                smoke.flag.set(false);
             }
             Err(message) => {
                 report(&format!("smoke: {name}: {message}"));
@@ -220,7 +236,109 @@ extern "C" fn dealloc(this: Id_, _cmd: Sel) {
 
 /// The checks, in order.
 fn steps() -> Vec<(&'static str, Step)> {
-    vec![("shown", shown), ("launched", launched), ("presented", presented), ("end", end)]
+    vec![
+        ("shown", shown),
+        ("launched", launched),
+        ("presented", presented),
+        ("idle", idle),
+        ("wake", wake),
+        ("fade", fade),
+        ("end", end),
+    ]
+}
+
+/// Over the canvas, clear of the toolbar and the panels.
+const CANVAS: Point = Point { x: 600.0, y: 400.0 };
+
+fn pointer_move(at: Point) -> InputKind {
+    InputKind::Pointer(PointerInput {
+        kind: PointerPhase::Move,
+        pointer: 1,
+        pointer_type: PointerType::Mouse,
+        button: None,
+        buttons: Vec::new(),
+        position: at,
+        pressure: 0.0,
+        modifiers: Modifiers::default(),
+    })
+}
+
+/// The planner knows the window shows frames (the occlusion notification
+/// came), and with nothing owed the display link is paused.
+fn idle(smoke: &Smoke) -> Result<Progress, String> {
+    if smoke.view.with_state(|s| s.with_session(|s| s.vsync_available())).flatten() != Some(true) {
+        return Ok(Progress::Wait);
+    }
+    Ok(if smoke.view.link_paused() == Some(true) { Progress::Done } else { Progress::Wait })
+}
+
+/// A message restarts the display link at once, and a tick follows at its
+/// next vsync (07 §2.3 item 1).
+fn wake(smoke: &Smoke) -> Result<Progress, String> {
+    if smoke.stage.get() == 0 {
+        smoke.mark.set(smoke.trace.ticks.borrow().len());
+        smoke.view.send_input(pointer_move(CANVAS));
+        if smoke.view.link_paused() != Some(false) {
+            return Err("a message left the display link paused".into());
+        }
+        smoke.stage.set(1);
+        return Ok(Progress::Wait);
+    }
+    Ok(if smoke.trace.ticks.borrow().len() > smoke.mark.get() { Progress::Done } else { Progress::Wait })
+}
+
+/// A scroll shows the canvas's scrollbar, which fades later: the core
+/// reports that as a due time, and the shell ticks at it or after it
+/// (07 §2.3 items 1 and 3), with the link paused in between.
+fn fade(smoke: &Smoke) -> Result<Progress, String> {
+    match smoke.stage.get() {
+        0 => {
+            smoke.mark.set(smoke.trace.ticks.borrow().len());
+            smoke.view.send_input(InputKind::Wheel(WheelInput {
+                position: CANVAS,
+                delta: Point { x: 0.0, y: 40.0 },
+                unit: WheelUnit::Px,
+                modifiers: Modifiers::default(),
+                source: WheelSource::Mouse,
+                phase: None,
+                momentum: false,
+            }));
+            smoke.stage.set(1);
+            Ok(Progress::Wait)
+        }
+        1 => {
+            let ticks = smoke.trace.ticks.borrow();
+            let Some(due) = ticks.get(smoke.mark.get()..).into_iter().flatten().find_map(|&(_, due)| due)
+            else {
+                return Ok(Progress::Wait);
+            };
+            smoke.value.set(due);
+            smoke.mark.set(ticks.len());
+            smoke.stage.set(2);
+            Ok(Progress::Wait)
+        }
+        _ => {
+            let due = smoke.value.get();
+            if smoke.now() < due && smoke.view.link_paused() == Some(true) {
+                smoke.flag.set(true);
+            }
+            let ticks = smoke.trace.ticks.borrow();
+            if !ticks.get(smoke.mark.get()..).into_iter().flatten().any(|&(t, _)| t >= due) {
+                return Ok(Progress::Wait);
+            }
+            if !smoke.flag.get() {
+                return Err("the display link never paused while only a due time was owed".into());
+            }
+            let callbacks = smoke.trace.callbacks.borrow();
+            if callbacks.iter().any(|&(_, main)| !main) {
+                return Err("a display-link or timer callback ran off the main thread".into());
+            }
+            if !callbacks.iter().any(|&(c, _)| c == Callback::DisplayLink) {
+                return Err("the display link never fired".into());
+            }
+            Ok(Progress::Done)
+        }
+    }
 }
 
 /// The layer shows the last frame exactly, at the window's scale, and the
