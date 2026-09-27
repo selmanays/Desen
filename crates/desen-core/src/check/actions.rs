@@ -134,10 +134,12 @@ impl Checker<'_> {
             }
             Node::Let { name, value } => {
                 self.declare_local(name, at, cx);
+                let before = self.unresolved;
                 let ty = self.write_value(value, &Type::Any, cx);
+                let unresolved = self.unresolved != before;
                 let ty = if matches!(ty, Type::Never) { Type::Any } else { ty };
                 if in_list {
-                    self.push_local(name.clone(), ty, LocalKind::Let);
+                    self.push_local(name.clone(), ty, LocalKind::Let, unresolved);
                     let location = self.locate(At::Value(at));
                     if let Some(local) = self.locals.last_mut() {
                         local.at = location;
@@ -354,6 +356,7 @@ impl Checker<'_> {
                 cx.facts = after;
             }
             Node::Each { source, item, index, body } => {
+                let before = self.unresolved;
                 let ty = self.expr(source, None, cx);
                 let (item_ty, index_ty) = match self.expand(&ty.non_optional()) {
                     Type::List(e) => (*e, Type::Number),
@@ -368,12 +371,13 @@ impl Checker<'_> {
                         (Type::Any, Type::Any)
                     }
                 };
+                let unresolved = self.unresolved != before;
                 let mark = self.locals.len();
                 self.declare_local(item, at, cx);
-                self.push_local(item.clone(), item_ty, LocalKind::Each);
+                self.push_local(item.clone(), item_ty, LocalKind::Each, unresolved);
                 if let Some(index) = index {
                     self.declare_local(index, at, cx);
-                    self.push_local(index.clone(), index_ty, LocalKind::Each);
+                    self.push_local(index.clone(), index_ty, LocalKind::Each, unresolved);
                 }
                 // Facts about paths the body writes do not hold in it.
                 let mut body_cx = cx.clone();

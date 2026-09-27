@@ -336,6 +336,45 @@ fn operators() {
     );
 }
 
+/// A node that does not resolve or type is `any` only for the checks that
+/// contain it: no D2507 or D2302 has it as its only cause (10 §2.5 item 4).
+#[test]
+fn unresolved_operands_cause_nothing_more() {
+    let codes = |body: &str| -> Vec<&'static str> {
+        run(&[("screens/home.dsn", &home(body))]).iter().map(|d| d.code).collect()
+    };
+    for (body, want) in [
+        ("  existence.visible: $nope > $nada\n", vec!["D1006", "D1006"]),
+        ("  geometry.size.height: match $nope { sm: 28, md: 36, lg: 44 }\n", vec!["D1006"]),
+        (
+            "  state.local: { $a: any }\n  state.derived: { $d = $nope, $e = $d + $a }\n  geometry.size.width: $e ?? 0\n",
+            vec!["D1006"],
+        ),
+        (
+            "  state.local: { $a: any, $u: Unknown? }\n  state.derived: { $e = $u + $a }\n  geometry.size.width: $e ?? 0\n",
+            vec!["D2405"],
+        ),
+        ("  geometry.size.width: count(filter($nope, $i -> $i.a > $i.b))\n", vec!["D1006"]),
+        (
+            "  state.local: { $n = 0, $a: any }\n  interaction.pointer.click: [\n    let $x = $nope,\n    if $x < $a then set $n = 1,\n  ]\n",
+            vec!["D1006"],
+        ),
+        (
+            "  thing row\n    state.derived: { $s = $item.a + $item.b }\n    structure.each: $nope as $item\n",
+            vec!["D1006"],
+        ),
+        // A D2507 is not repeated where its result is read.
+        (
+            "  state.local: { $a: any, $b: any }\n  state.derived: { $c = $a + $b, $d = $c + $a }\n  geometry.size.width: $d ?? 0\n",
+            vec!["D2507"],
+        ),
+    ] {
+        let mut got = codes(body);
+        got.sort_unstable();
+        assert_eq!(got, want, "{body}");
+    }
+}
+
 #[test]
 fn functions() {
     expect_home("D2601", "  content.text.value: trim(1)\n");
@@ -833,6 +872,28 @@ fn check_value_names_are_any() {
         let codes = value_codes(key, source);
         assert!(codes.is_empty(), "{key}: {source}: {codes:?}");
     }
+}
+
+/// Names `check-value` does not resolve cause no D2507 and no
+/// exhaustiveness error (05 §15.9); an `any` of its own still does.
+#[test]
+fn check_value_unresolved_names_are_not_any_operands() {
+    for (key, source) in [
+        ("existence.visible", "$count > $limit"),
+        ("existence.visible", "var(c.e) > var(c.f)"),
+        ("x", "$a + $b"),
+        ("x", "$a.w * $b.w"),
+        ("interaction.pointer.click", "if $a < $b then emit go"),
+        ("interaction.pointer.click", "[let $x = $a, let $y = $b, if $x < $y then emit go]"),
+        ("geometry.size.width", "count(filter($items, $i -> $i.a > $i.b))"),
+        ("geometry.size.height", "match $size { sm: 28, md: 36, lg: 44 }"),
+        ("geometry.size.height", "match ($size, $dense) { (sm, true): 24, (sm, false): 28 }"),
+    ] {
+        let codes = value_codes(key, source);
+        assert!(codes.is_empty(), "{key}: {source}: {codes:?}");
+    }
+    let codes = value_codes("x", "parse(\"1\", json) + parse(\"2\", json)");
+    assert_eq!(codes, ["D2507"]);
 }
 
 #[test]

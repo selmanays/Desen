@@ -168,10 +168,17 @@ impl Checker<'_> {
                         At::Value(value),
                     );
                 }
+                // A dependency's names are not part of this document.
+                self.note_unresolved();
                 (Type::Any, false)
             }
             Node::Call { function, args } => (self.call(value, function, args, expected, cx), false),
-            Node::MemberCall { .. } => (Type::Any, false),
+            Node::MemberCall { .. } => {
+                // A contract member's result is typed only by `invoke` and
+                // `data.binding` (05 §15.9).
+                self.note_unresolved();
+                (Type::Any, false)
+            }
             Node::Member { .. } => match self.read(value, cx) {
                 Read::Value(ty) => (ty, false),
                 Read::Call { what, .. } => {
@@ -726,6 +733,7 @@ impl Checker<'_> {
     /// `event` itself (05 §6.7).
     pub fn event_value(&mut self, at: &Value, cx: &Cx) -> Type {
         if self.loose {
+            self.note_unresolved();
             return Type::Any;
         }
         match &cx.event {
@@ -1132,12 +1140,12 @@ impl Checker<'_> {
                 (Type::Boolean, false)
             }
             BinaryOp::Lt | BinaryOp::Le | BinaryOp::Gt | BinaryOp::Ge => {
-                let a = self.expr(left, None, cx);
-                let b = self.expr(right, None, cx);
+                let (a, a_unresolved) = self.operand(left, cx);
+                let (b, b_unresolved) = self.operand(right, cx);
                 let a = self.not_optional_operand(&a, left);
                 let b = self.not_optional_operand(&b, right);
                 if a == Type::Any || b == Type::Any {
-                    if a == Type::Any && b == Type::Any {
+                    if a == Type::Any && b == Type::Any && !a_unresolved && !b_unresolved {
                         self.report(
                             "D2507",
                             "Both operands are `any`; give one a default with `?? value`.",
@@ -1177,12 +1185,12 @@ impl Checker<'_> {
         expected: Option<&Type>,
         cx: &Cx,
     ) -> Type {
-        let a = self.expr(left, None, cx);
-        let b = self.expr(right, None, cx);
+        let (a, a_unresolved) = self.operand(left, cx);
+        let (b, b_unresolved) = self.operand(right, cx);
         let a = self.not_optional_operand(&a, left);
         let b = self.not_optional_operand(&b, right);
         if a == Type::Any && b == Type::Any {
-            if expected.is_none() {
+            if expected.is_none() && !a_unresolved && !b_unresolved {
                 self.report(
                     "D2507",
                     "Both operands are `any`; give one a default with `?? value`.",
@@ -1548,7 +1556,7 @@ impl Checker<'_> {
                 out
             }
             MatchSubject::Subject(s) => {
-                let ty = self.expr(s, None, cx);
+                let (ty, unresolved) = self.operand(s, cx);
                 let path = self.narrowable(s, cx);
                 let space = self.pattern_space(&ty);
                 let mut covered: Vec<Type> = Vec::new();
@@ -1604,7 +1612,7 @@ impl Checker<'_> {
                     wild |= arm_wild;
                 }
                 let exhaustive = wild || (!space.is_empty() && space.iter().all(|m| covered.contains(m)));
-                if !exhaustive {
+                if !exhaustive && !unresolved {
                     if action {
                         if !space.is_empty() {
                             self.report(
@@ -1626,7 +1634,8 @@ impl Checker<'_> {
                 out
             }
             MatchSubject::Tuple(items) => {
-                let types: Vec<Type> = items.iter().map(|i| self.expr(i, None, cx)).collect();
+                let (types, unresolved): (Vec<Type>, Vec<bool>) =
+                    items.iter().map(|i| self.operand(i, cx)).unzip();
                 let mut wild = false;
                 for arm in arms {
                     for alt in alternatives(&arm.pattern) {
@@ -1661,7 +1670,7 @@ impl Checker<'_> {
                         }
                     }
                 }
-                if !wild && !self.tuple_exhaustive(&types, arms) {
+                if !wild && !unresolved.contains(&true) && !self.tuple_exhaustive(&types, arms) {
                     if action {
                         self.report(
                             "D2305",

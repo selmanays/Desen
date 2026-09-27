@@ -221,15 +221,18 @@ impl Checker<'_> {
                         At::Value(at),
                     );
                 }
+                self.note_unresolved();
                 Type::Any
             }
             None => {
                 if self.loose {
+                    self.note_unresolved();
                     return Type::Any;
                 }
                 let type_name = TypeName::local(name);
                 if self.types.named(&type_name).is_none() {
                     if self.types_unknown() {
+                        self.note_unresolved();
                         return Type::Any;
                     }
                     self.report("D2405", format!("`{name}` is not a type of this package."), At::Value(at));
