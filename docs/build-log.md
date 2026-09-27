@@ -209,6 +209,16 @@ Bu dalganın ortak arayüzleri önce yazıldı:
 
 **02:20 — Doküman düzeltmeleri başladı.** Sample ve playground incelemesinin bulduğu çelişkiler üç kümede düzeltiliyor (editor komutları, dil anlamı, MVP ve engine sınırı), ardından bütün dokümanlarda çelişki taraması yapılıyor.
 
+## Sıradaki işler
+
+Bir sonraki oturumda ilk bakılacaklar. Yapılanlar buradan silinir.
+- **`web/` klasörünü taşı.** Web shell'in JS katmanı ve testleri `crates/desen-shell-web/web/` altına geçer, çünkü her platformun shell'i kendi crate'inde durmalı. `scripts/playground.sh`, `scripts/trial.sh`, `scripts/check.sh`'taki node test yolları, `desen serve` kullanımı ve dokümanlardaki yollar güncellenir.
+- **React karşılaştırması.** Aynı playground React'le yazılır ve aynı ölçümlerle karşılaştırılır ([founder-questions.md](founder-questions.md), 2026-09-28).
+- **iOS planı.** Önce core'a dokunmatik girdi, sonra iOS shell'i. Rust'ın iOS target'larını indirmek onay ister.
+- **`?bindings=` sadece aynı origin'den.** Credential store'dan önce yapılmalı; yoksa hazırlanmış bir link, kullanıcının token'ını başka bir host'a gönderen bir `bindings.json` yükletebilir.
+- **"Devam" denince:** MVP 2'de A4 ve sonrası ([mvp-2.md](mvp-2.md)), performans yol haritasının 0. ve 2–6. adımları ([performance.md](performance.md)).
+- **İndirme onayları:** font'lar ve Unicode `LineBreak.txt` (aşağıda, Açık kararlar).
+
 ## Bilinen eksikler
 
 Spec'e göre engine'in henüz yapmadığı ya da geç yaptığı şeyler. Her biri düzeltilecek; kapananlar buradan silinir.
