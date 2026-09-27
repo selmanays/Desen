@@ -4,6 +4,14 @@ MVP'nin inşası sırasında yapılanların kısa kaydı. En yeni kayıt en üst
 
 ## 2026-09-27
 
+**10:40 — Performans araştırması.** Playground'da seçim karesi yaklaşık 60 ms sürüyordu. Ölçüm, profil ve 100–10.000 öğelik liste testleriyle incelendi:
+- Karenin %73'ü engine'in her thing'in yaklaşık 50 property'sini okumasıydı. Bu okumaların %88'i atanmamış property'lerdi ve her biri kalıcı bir reaktif node yaratıyordu. Layout %1, çizim %2 sürüyordu.
+- Üç yerel düzeltmenin prototipi kareyi, piksel aynı kalarak 70 ms'den 32 ms'ye indirdi. Panel satırlarını path'e göre anahtarlamak seçim değişimini 80 ms'den 5 ms'ye indirdi.
+- Büyük listelerde engine ölçeklenmiyor. 1.000 öğede kaydırma karesi 16 ms, 10.000'de 371 ms; tek bir öğeyi düzenlemek karesel büyüyor. Üç sebebi var: sanallaştırma öğeleri kurmayı atlamıyor; engine her karede bütün thing'leri yokluyor; anahtar eşleştirmede karesel kod var.
+- Temel sağlam: reaktif çekirdek, anahtarlı kimlik, frame modeli ve core ile renderer arasındaki ayrım.
+
+Kararlar (decisions.md #13, #18–#20): performans mimarinin garantisidir ve tasarımcı hiçbir performans ayarı yapmaz; GPU renderer ticari mobil yayından önce şarttır ve web'de core bir Worker'da çalışır; görselleri core arayüzü bekletmeden çözer; web'de semantics tree DOM'a yansıtılır. Ölçülen düzeltmeler uygulanıyor ve genel tembel maddeleşmenin tasarımı hazırlanıyor.
+
 **09:35 — 4. dalga birleşti.** 941 test geçiyor, `scripts/check.sh` yeşil.
 - **Statik bilgi kanalı.** Checker her ifade node'u için statik bilgileri (tip testleri, `??`'nin hedef tipi, çağrının seçilen overload'u ve sonuç tipi) node adresiyle kaydediyor. `compile::Program` bunları taşıyor, evaluator `Env::statics` ile okuyor. Bununla şunlar spec'teki gibi çalışıyor: `any ?? b` cast'i, record ve map ayrımıyla `put`, `merge` ve `delete-at`, boş `sum`'ın zero value'su ve checker'ın seçtiği overload'un runtime'da çalışması.
 - **Sabit çağrılar.** Engine'in taşımadığı bir function'ın sabit çağrısı artık panelde yanlış bir D2605 vermiyor (örneğin `upper("a")`).
