@@ -47,6 +47,8 @@ export const EDIT_MENU_KIND = ['menu', 'callout'];
 export const EDIT_COMMAND = ['cut', 'copy', 'paste', 'select-all'];
 export const TEXT_INPUT_PHASE = ['open', 'update', 'close'];
 export const TEXT_INPUT_TYPE = ['line', 'multiline'];
+export const HTTP_METHOD = ['get', 'post', 'put', 'patch', 'delete'];
+export const HTTP_STREAM = ['sse', 'ndjson', 'websocket'];
 
 const MESSAGE = ['load', 'launch', 'input', 'environment', 'response', 'data', 'tick'];
 const INPUT = [
@@ -60,8 +62,10 @@ const OUTPUT = ['none', 'load', 'tick', 'rejected'];
 const REQUEST = [
   'storage-write', 'storage-delete', 'clipboard-write', 'clipboard-read', 'open-url', 'cursor',
   'edit-menu', 'edit-menu-close', 'text-input', 'window', 'request-cancel', 'file-open', 'file-save',
-  'http-cancel', 'image-fetch',
+  'http-cancel', 'image-fetch', 'http',
 ];
+const HTTP_BODY = ['bytes', 'multipart'];
+const PART_CONTENT = ['bytes', 'file'];
 
 // The environment fields in wire order: [name, write, read].
 const ENVIRONMENT_FIELDS = [
@@ -432,6 +436,15 @@ function writePermissions(w, p) {
   w.code(PERMISSION, p.notifications);
 }
 
+function writeHeader(w, h) {
+  w.str(h.name);
+  w.str(h.value);
+}
+
+function readHeader(r) {
+  return { name: r.str(), value: r.str() };
+}
+
 function readPermissions(r) {
   return { camera: r.code(PERMISSION), microphone: r.code(PERMISSION), notifications: r.code(PERMISSION) };
 }
@@ -746,10 +759,7 @@ function writeResponsePart(w, part) {
   switch (part.type) {
     case 'head':
       w.u16(part.status);
-      w.list(part.headers, (h) => {
-        w.str(h.name);
-        w.str(h.value);
-      });
+      w.list(part.headers, (h) => writeHeader(w, h));
       break;
     case 'chunk':
       w.bytes(part.bytes);
@@ -769,7 +779,7 @@ function readResponsePart(r) {
   const type = r.code(RESPONSE_PART);
   switch (type) {
     case 'head':
-      return { type, status: r.u16(), headers: r.list(() => ({ name: r.str(), value: r.str() })) };
+      return { type, status: r.u16(), headers: r.list(() => readHeader(r)) };
     case 'chunk':
       return { type, bytes: r.bytesField() };
     case 'progress':
@@ -1034,8 +1044,74 @@ function readRequest(r) {
       return { type, id: r.varint(), name: r.str(), content: r.option(r.bytesField), url: r.option(r.str) };
     case 'image-fetch':
       return { type, id: r.varint(), url: r.str() };
+    case 'http':
+      return { type, ...readHttp(r) };
     default:
       return { type };
+  }
+}
+
+// An http request (spec 09 §5.4): `body` is null, { type: 'bytes', bytes }
+// or { type: 'multipart', parts }; a part's `content` is { type: 'bytes',
+// bytes } or { type: 'file', file }; `stream` is null or an HTTP_STREAM name.
+function readHttp(r) {
+  return {
+    id: r.varint(),
+    method: r.code(HTTP_METHOD),
+    url: r.str(),
+    headers: r.list(() => readHeader(r)),
+    body: r.option(() => {
+      const type = r.code(HTTP_BODY);
+      return type === 'bytes' ? { type, bytes: r.bytesField() } : { type, parts: r.list(() => readPart(r)) };
+    }),
+    credentials: r.list(() => ({ slot: r.str(), header: r.str(), format: r.str() })),
+    cookies: r.bool(),
+    stream: r.option(() => r.code(HTTP_STREAM)),
+    timeout: r.u32(),
+  };
+}
+
+function writeHttp(w, q) {
+  w.varint(q.id);
+  w.code(HTTP_METHOD, q.method);
+  w.str(q.url);
+  w.list(q.headers, (h) => writeHeader(w, h));
+  w.option(q.body, (body) => {
+    w.code(HTTP_BODY, body.type);
+    if (body.type === 'bytes') {
+      w.bytes(body.bytes);
+    } else {
+      w.list(body.parts, (part) => writePart(w, part));
+    }
+  });
+  w.list(q.credentials, (c) => {
+    w.str(c.slot);
+    w.str(c.header);
+    w.str(c.format);
+  });
+  w.bool(q.cookies);
+  w.option(q.stream, (s) => w.code(HTTP_STREAM, s));
+  w.varint(q.timeout);
+}
+
+function readPart(r) {
+  const name = r.str();
+  const filename = r.option(r.str);
+  const mimeType = r.str();
+  const type = r.code(PART_CONTENT);
+  const content = type === 'bytes' ? { type, bytes: r.bytesField() } : { type, file: readFile(r) };
+  return { name, filename, mimeType, content };
+}
+
+function writePart(w, part) {
+  w.str(part.name);
+  w.option(part.filename, (s) => w.str(s));
+  w.str(part.mimeType);
+  w.code(PART_CONTENT, part.content.type);
+  if (part.content.type === 'bytes') {
+    w.bytes(part.content.bytes);
+  } else {
+    writeFile(w, part.content.file);
   }
 }
 
@@ -1097,6 +1173,9 @@ function writeRequest(w, q) {
     case 'image-fetch':
       w.varint(q.id);
       w.str(q.url);
+      break;
+    case 'http':
+      writeHttp(w, q);
       break;
     case 'edit-menu-close':
       break;
