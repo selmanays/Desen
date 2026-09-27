@@ -1,0 +1,87 @@
+//! The engine constants of spec 07 §17 that the interaction components use.
+//!
+//! Times are milliseconds, lengths logical px unless a name says otherwise.
+//! MULTI_CLICK's time, CARET_BLINK and WHEEL_LINE are fallbacks for the
+//! platform settings of 07 §17 item 4; `effective_*` picks the setting.
+
+/// SLOP for mouse and pen, in screen (device) px.
+pub const SLOP_MOUSE_SCREEN_PX: f32 = 3.0;
+/// SLOP for touch, in screen (device) px.
+pub const SLOP_TOUCH_SCREEN_PX: f32 = 10.0;
+/// MULTI_CLICK: the longest gap between a press and the previous one that
+/// still counts toward the click count; fallback of `multi-click`.
+pub const MULTI_CLICK_MS: f64 = 500.0;
+/// LONG_PRESS: how long a touch contact is held within SLOP.
+pub const LONG_PRESS_MS: f64 = 500.0;
+/// TYPEAHEAD_RESET: the search buffer empties this long after the last key.
+pub const TYPEAHEAD_RESET_MS: f64 = 500.0;
+/// CARET_BLINK: one on or off phase; fallback of `caret-blink`.
+pub const CARET_BLINK_MS: f64 = 500.0;
+/// WHEEL_LINE: px per wheel line; fallback of `scroll-line`.
+pub const WHEEL_LINE_PX: f32 = 40.0;
+/// WHEEL_SEQUENCE_GAP: a longer gap between wheel inputs starts a new sequence.
+pub const WHEEL_SEQUENCE_GAP_MS: f64 = 150.0;
+/// WHEEL_ZOOM: each wheel input multiplies the zoom by 2^(−wheel.y ÷ this).
+pub const WHEEL_ZOOM_DIVISOR: f64 = 100.0;
+/// SCROLL_KEY_STEP: px per arrow key.
+pub const SCROLL_KEY_STEP_PX: f32 = 40.0;
+/// SCROLL_PAGE: the fraction of the viewport length a page key scrolls.
+pub const SCROLL_PAGE_FRACTION: f32 = 0.9;
+/// SCROLLBAR: inset from the scroller's edges.
+pub const SCROLLBAR_INSET_PX: f32 = 2.0;
+/// SCROLLBAR: the hit strip is the thickness plus this.
+pub const SCROLLBAR_HIT_EXTRA_PX: f32 = 4.0;
+/// SCROLLBAR: the smallest thumb length.
+pub const SCROLLBAR_MIN_THUMB_PX: f32 = 20.0;
+/// SCROLLBAR: how long an `auto` scrollbar stays visible after activity.
+pub const SCROLLBAR_VISIBLE_MS: f64 = 1000.0;
+/// SCROLLBAR: how long the fade-out takes.
+pub const SCROLLBAR_FADE_MS: f64 = 200.0;
+/// TYPING_MERGE: consecutive typing within this gap is one undo step.
+pub const TYPING_MERGE_MS: f64 = 1000.0;
+/// HISTORY_STEPS (07 §16): the most steps an undo stack keeps.
+pub const HISTORY_STEPS: usize = 100;
+
+/// The multi-click interval: the platform's `multi-click` setting, else
+/// MULTI_CLICK. A non-finite or negative setting counts as absent.
+pub fn effective_multi_click(setting: Option<f64>) -> f64 {
+    match setting {
+        Some(ms) if ms.is_finite() && ms >= 0.0 => ms,
+        _ => MULTI_CLICK_MS,
+    }
+}
+
+/// The caret blink phase: the platform's `caret-blink` setting, else
+/// CARET_BLINK. `0` means a steady caret.
+pub fn effective_caret_blink(setting: Option<f64>) -> f64 {
+    match setting {
+        Some(ms) if ms.is_finite() && ms >= 0.0 => ms,
+        _ => CARET_BLINK_MS,
+    }
+}
+
+/// The wheel line length: the platform's `scroll-line` setting, else
+/// WHEEL_LINE.
+pub fn effective_wheel_line(setting: Option<f64>) -> f32 {
+    match setting {
+        Some(px) if px.is_finite() && px > 0.0 => px as f32,
+        _ => WHEEL_LINE_PX,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn settings_override_fallbacks() {
+        assert_eq!(effective_multi_click(Some(300.0)), 300.0);
+        assert_eq!(effective_multi_click(None), MULTI_CLICK_MS);
+        assert_eq!(effective_multi_click(Some(f64::NAN)), MULTI_CLICK_MS);
+        assert_eq!(effective_caret_blink(Some(0.0)), 0.0);
+        assert_eq!(effective_caret_blink(Some(-1.0)), CARET_BLINK_MS);
+        assert_eq!(effective_wheel_line(Some(20.0)), 20.0);
+        assert_eq!(effective_wheel_line(Some(0.0)), WHEEL_LINE_PX);
+        assert_eq!(effective_wheel_line(None), WHEEL_LINE_PX);
+    }
+}
