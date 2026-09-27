@@ -129,6 +129,13 @@ impl<V: Clone + PartialEq, E: Clone + PartialEq> Graph<V, E> {
         self.changes
     }
 
+    /// The clock. A node's version is the clock at its result's last
+    /// change, so a node whose version is at most a clock read earlier has
+    /// kept its result since.
+    pub fn clock(&self) -> u64 {
+        self.clock
+    }
+
     fn alloc(&mut self, kind: Kind, result: Option<Result<V, E>>, state: State) -> NodeId {
         self.clock += 1;
         self.changes += 1;
@@ -207,6 +214,12 @@ impl<V: Clone + PartialEq, E: Clone + PartialEq> Graph<V, E> {
 
     pub fn is_stale(&self, id: NodeId) -> bool {
         self.slot(id).is_some_and(|slot| slot.state != State::Clean)
+    }
+
+    /// Whether a live node is current and has kept its result since the
+    /// clock read `mark`.
+    pub fn unchanged_since(&self, id: NodeId, mark: u64) -> bool {
+        self.slot(id).is_some_and(|slot| slot.state == State::Clean && slot.version <= mark)
     }
 
     /// The version of the node's current result (changes only when the

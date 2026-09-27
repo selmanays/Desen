@@ -11,7 +11,8 @@
 //! routing ([`input`]) runs tasks and dispatches events through it, and
 //! the frame pipeline ([`pipeline`], [`draw`]) reads the top layer's things
 //! and their leaves through its [`scene::Scene`] side and writes the layout
-//! readouts back.
+//! readouts back. [`semantics`] keeps the semantics tree the shell has and
+//! makes each frame's diff of it.
 
 pub mod cursor;
 pub mod draw;
@@ -23,6 +24,7 @@ pub mod pipeline;
 pub mod program;
 pub mod running;
 pub mod scene;
+pub mod semantics;
 pub mod stream;
 pub mod style;
 pub mod text;
@@ -45,6 +47,7 @@ use self::load::{LoadError, LoadedDocument, load_document};
 use self::pipeline::{PhaseReport, Pipeline, View};
 use self::program::{Inert, Program};
 use self::scene::{Geometry, Scene, SceneThing, ThingId};
+use self::semantics::Semantics;
 use self::stream::{Queued, Stream};
 
 /// DEFAULT_ENVIRONMENT (07 §17): what an engine lays out with until
@@ -114,6 +117,7 @@ pub struct Engine {
     cursors: Vec<Cursor>,
     pipeline: Pipeline,
     input: InputState,
+    semantics: Semantics,
     /// Something a frame shows may have changed since the last paint.
     dirty: bool,
     /// The cursor last requested (09 §5.8 item 1).
@@ -146,6 +150,7 @@ impl Engine {
             environment,
             cursors: Vec::new(),
             pipeline: Pipeline::new(),
+            semantics: Semantics::new(),
             dirty: false,
             cursor: None,
             drawn: None,
@@ -367,9 +372,22 @@ impl Engine {
         let editing = self.input.editing(&self.pipeline, t, blink);
         let version = self.program.version();
         let same = version.is_some() && self.drawn == Some((version, editing.clone()));
-        if report.passes > 0 || animating || self.repaint || (self.dirty || caret_due.is_some()) && !same {
+        let paint =
+            report.passes > 0 || animating || self.repaint || (self.dirty || caret_due.is_some()) && !same;
+        if paint {
             self.repaint = false;
             out.frame = self.pipeline.draw(&mut *self.program, &view, t, editing.as_ref());
+        }
+        // The semantics diff of the same layout (09 §5.9). It reads leaves,
+        // so the paint is remembered with the scene version after it.
+        out.semantics = self.semantics.update(
+            &mut *self.program,
+            &self.pipeline,
+            view.density,
+            self.input.focus.focused_thing(),
+            report.passes > 0,
+        );
+        if paint {
             self.drawn = Some((self.program.version(), editing));
         }
         self.dirty = false;

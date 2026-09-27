@@ -17,6 +17,8 @@ use desen_frame::{TextEvent, TextInputPhase, TextRange};
 
 use crate::value::{Color, Value};
 
+mod semantics;
+
 type Rule = Box<dyn Fn(&Geometry<'_>) -> Value>;
 
 struct FakeThing {

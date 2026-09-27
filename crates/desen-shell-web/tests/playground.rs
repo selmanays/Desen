@@ -11,7 +11,8 @@ mod support;
 use desen_core::engine::Engine;
 use desen_frame::{
     EnvironmentValues, Input, InputKind, KeyInput, KeyPhase, Launch, Message, MessageBody, Modifiers, Point,
-    PointerButton, PointerInput, PointerPhase, PointerType, TextEvent, Viewport,
+    PointerButton, PointerInput, PointerPhase, PointerType, SemanticsDiff, SemanticsNode, TextEvent,
+    Viewport,
 };
 use desen_render_cpu::Renderer;
 use desen_shell_web::shell::Shell;
@@ -136,6 +137,61 @@ fn ink(pixels: &[u8], x0: u32, y0: u32, x1: u32, y1: u32, threshold: u8) -> usiz
     count
 }
 
+/// The semantics tree as a shell keeps it from the diffs (09 §5.9): adds,
+/// then updates, then removals, each taking the nodes under it along.
+#[derive(Default)]
+struct Tree {
+    nodes: std::collections::BTreeMap<String, SemanticsNode>,
+    focus: Option<String>,
+}
+
+impl Tree {
+    fn apply(&mut self, diff: &SemanticsDiff) {
+        for node in &diff.add {
+            assert!(self.nodes.insert(node.id.clone(), node.clone()).is_none(), "{} is new", node.id);
+        }
+        for node in &diff.update {
+            assert!(self.nodes.insert(node.id.clone(), node.clone()).is_some(), "{} was there", node.id);
+        }
+        let mut gone = diff.remove.clone();
+        while let Some(id) = gone.pop() {
+            assert!(self.nodes.remove(&id).is_some(), "{id} is removed once");
+            gone.extend(
+                self.nodes.values().filter(|n| n.parent.as_deref() == Some(&id)).map(|n| n.id.clone()),
+            );
+        }
+        self.focus = diff.focus.clone();
+        // Every parent is a node, and siblings are numbered from 0.
+        let mut indices: std::collections::BTreeMap<Option<&str>, Vec<u32>> = Default::default();
+        for node in self.nodes.values() {
+            if let Some(parent) = &node.parent {
+                assert!(self.nodes.contains_key(parent), "{} hangs under {parent}", node.id);
+            }
+            indices.entry(node.parent.as_deref()).or_default().push(node.index);
+        }
+        for (parent, mut list) in indices {
+            list.sort_unstable();
+            assert!(list.iter().copied().eq(0..list.len() as u32), "children of {parent:?}: {list:?}");
+        }
+    }
+
+    fn node(&self, id: &str) -> &SemanticsNode {
+        self.nodes.get(id).unwrap_or_else(|| panic!("no semantics node {id}"))
+    }
+
+    /// A node's children in order.
+    fn children(&self, id: &str) -> Vec<&SemanticsNode> {
+        let mut list: Vec<&SemanticsNode> =
+            self.nodes.values().filter(|n| n.parent.as_deref() == Some(id)).collect();
+        list.sort_by_key(|n| n.index);
+        list
+    }
+}
+
+fn state<'n>(node: &'n SemanticsNode, name: &str) -> Option<&'n str> {
+    node.states.iter().find(|(k, _)| k == name).map(|(_, v)| v.as_str())
+}
+
 /// The playground driven on the engine directly, to find things by their
 /// runtime identity; frames go through the same CPU renderer.
 struct Direct {
@@ -146,6 +202,9 @@ struct Direct {
     next_id: u64,
     /// What the engine asked the shell to store, as a shell keeps it.
     stored: std::collections::BTreeMap<[u8; 32], Vec<u8>>,
+    /// The semantics tree the diffs built; `None` where a test leaves the
+    /// shell's side out.
+    tree: Option<Tree>,
 }
 
 const ROOT: &str = "screens/playground.dsn#playground";
@@ -176,6 +235,7 @@ impl Direct {
             t: 3.0,
             next_id: 1,
             stored: std::collections::BTreeMap::new(),
+            tree: Some(Tree::default()),
         };
         direct.tick();
         direct
@@ -195,6 +255,9 @@ impl Direct {
             if let desen_frame::Request::StorageWrite { key, value } = request {
                 self.stored.insert(*key, value.clone());
             }
+        }
+        if let (Some(tree), Some(diff)) = (&mut self.tree, &out.semantics) {
+            tree.apply(diff);
         }
         *out
     }
@@ -268,6 +331,10 @@ impl Direct {
 
     fn save(&self, name: &str) {
         support::png::write(name, W, H, &self.pixels);
+    }
+
+    fn tree(&self) -> &Tree {
+        self.tree.as_ref().expect("the semantics tree is kept")
     }
 }
 
@@ -344,6 +411,89 @@ fn add_a_thing_and_give_it_text_from_the_properties_panel() {
     assert!(again.engine.find(&format!("{ROOT}/properties-panel")).is_none(), "nothing is selected");
 }
 
+/// The semantics tree of the playground (09 §5.9; schema/05 A1–A4): the
+/// toolbar and its tool buttons from the first frame, and the Properties
+/// panel's heading and fields once a thing is selected.
+#[test]
+fn the_semantics_tree_names_the_toolbar_and_the_properties_panel() {
+    let mut p = Direct::start();
+    let toolbar_id = format!("{ROOT}/stage/toolbar");
+    let toolbar = p.tree().node(&toolbar_id);
+    assert_eq!(
+        (toolbar.role.as_str(), toolbar.name.as_str(), toolbar.parent.as_deref()),
+        ("toolbar", "", None)
+    );
+    let tools: Vec<(&str, &str, &str, Option<&str>)> = p
+        .tree()
+        .children(&toolbar_id)
+        .into_iter()
+        .map(|n| (n.id.as_str(), n.role.as_str(), n.name.as_str(), state(n, "pressed")))
+        .collect();
+    let add_id = format!("{toolbar_id}/tool[add]");
+    let select_id = format!("{toolbar_id}/tool[select]");
+    assert_eq!(
+        tools,
+        [
+            (add_id.as_str(), "button", "Add", Some("false")),
+            (select_id.as_str(), "button", "Select", Some("true")),
+        ]
+    );
+    let add = p.tree().node(&add_id);
+    assert_eq!(add.actions, ["activate"]);
+    let thing = p.engine.find(&add_id).expect("the Add tool");
+    let b = p.engine.bounds(thing).unwrap();
+    assert_eq!(add.bounds, desen_frame::Rect::new(b.x as f32, b.y as f32, b.width as f32, b.height as f32));
+    let pages = p.tree().node(&format!("{ROOT}/sidebar/pages-panel/title"));
+    assert_eq!((pages.role.as_str(), pages.name.as_str()), ("heading", "Pages"));
+    // A frame without changes sends no diff.
+    assert_eq!(p.tick().semantics, None);
+    // The Add tool: one diff presses it and releases Select.
+    let (x, y) = p.center(thing);
+    let out = p.click(x, y);
+    let diff = out.semantics.expect("the tools changed");
+    let updated: Vec<&str> = diff.update.iter().map(|n| n.id.as_str()).collect();
+    assert!(updated.contains(&add_id.as_str()) && updated.contains(&select_id.as_str()), "{updated:?}");
+    assert_eq!(state(p.tree().node(&add_id), "pressed"), Some("true"));
+    assert_eq!(state(p.tree().node(&select_id), "pressed"), Some("false"));
+    // A newborn on the canvas opens the Properties panel.
+    p.click(500.0, 300.0);
+    p.tick();
+    let heading = p.tree().node(&format!("{ROOT}/properties-panel/title"));
+    assert_eq!(
+        (heading.role.as_str(), heading.name.as_str(), heading.parent.as_deref()),
+        ("heading", "Properties", None)
+    );
+    let fields: Vec<&SemanticsNode> =
+        p.tree().nodes.values().filter(|n| n.id.ends_with("content.text.value\"]/.field")).collect();
+    assert_eq!(fields.len(), 1, "one content.text.value field");
+    let field = fields[0];
+    assert_eq!(
+        (field.role.as_str(), field.name.as_str(), field.value.as_deref()),
+        ("textbox", "content.text.value", Some(""))
+    );
+    assert_eq!(state(field, "readonly"), Some("false"));
+    let names =
+        p.tree().nodes.values().filter(|n| n.role == "static-text" && n.name == "content.text.value").count();
+    assert_eq!(names, 1, "the row's path is a static text");
+    // Adding went back to the Select tool.
+    assert_eq!(state(p.tree().node(&select_id), "pressed"), Some("true"));
+    // Typing into a field shown in the window changes its node's value, and
+    // the focus is on it. At density 1 its bounds are in logical px.
+    let field = p
+        .tree()
+        .nodes
+        .values()
+        .find(|n| n.role == "textbox" && n.bounds.y > 100.0 && n.bounds.y + n.bounds.height < 700.0)
+        .expect("a field in the window")
+        .clone();
+    let (fx, fy) = (field.bounds.x + field.bounds.width / 2.0, field.bounds.y + field.bounds.height / 2.0);
+    p.click(fx, fy);
+    assert_eq!(p.tree().focus.as_deref(), Some(field.id.as_str()));
+    p.input(InputKind::Text(TextEvent::Insert { text: "12".into() }));
+    p.tick();
+    assert_eq!(p.tree().node(&field.id).value.as_deref(), Some("12"), "{}", field.id);
+}
+
 /// Frame times of the real playground with a thing selected (every
 /// assignable row mounted under the virtualizing panel). Run in release
 /// mode with `--release -p desen-shell-web --test playground
@@ -354,6 +504,8 @@ fn playground_times() {
     let started = std::time::Instant::now();
     let mut p = Direct::start();
     println!("load, launch and first frame {:8.2} ms", started.elapsed().as_secs_f64() * 1000.0);
+    // The core's frames only: keeping the semantics tree is the shell's.
+    p.tree = None;
     let time = |p: &mut Direct, label: &str| {
         let start = std::time::Instant::now();
         let out = p.tick();

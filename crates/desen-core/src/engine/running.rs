@@ -317,6 +317,18 @@ impl Scene for Running {
     fn unchanged(&self, thing: ThingId) -> bool {
         self.ref_of(thing).is_some_and(|r| self.runtime.leaves_current(r))
     }
+
+    fn mark(&self) -> Option<u64> {
+        Some(self.runtime.mark())
+    }
+
+    fn unchanged_since(&self, thing: ThingId, mark: u64) -> bool {
+        self.ref_of(thing).is_some_and(|r| self.runtime.leaves_unchanged_since(r, mark))
+    }
+
+    fn assigned(&self, thing: ThingId, prefix: &str) -> Option<Vec<&'static str>> {
+        self.runtime.assigned(self.ref_of(thing)?, prefix)
+    }
 }
 
 impl Program for Running {
@@ -406,6 +418,10 @@ impl Program for Running {
     }
 
     fn identity(&self, thing: ThingId) -> Option<Rc<str>> {
-        self.runtime.info(self.ref_of(thing)?).map(|info| info.identity)
+        self.runtime.identity(self.ref_of(thing)?)
+    }
+
+    fn handles(&self, thing: ThingId, path: &str) -> bool {
+        self.ref_of(thing).is_some_and(|r| self.runtime.handles(r, path))
     }
 }
