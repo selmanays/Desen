@@ -12,7 +12,7 @@ Sources:
 - macOS ICU (/usr/lib/libicucore.dylib, Unicode 17.0) through ctypes:
   Grapheme_Cluster_Break, Word_Break, Line_Break and Indic_Conjunct_Break,
   taken only where the 16.0 value is known to be the same (see value_16
-  below).
+  below); and the simple case mappings (see write_case_mappings).
 - Node (ICU 77.1, Unicode 16.0) regular expressions through node_props.mjs:
   Extended_Pictographic, Ideographic and the Script values used here.
 
@@ -85,6 +85,10 @@ LB_17_TO_16 = {"HH": "BA"}
 # The scripts whose consonants and viramas have Indic_Conjunct_Break Consonant
 # and Linker in Unicode 16.0 (UAX #44). 17.0 added more scripts.
 INCB_SCRIPTS = ["Bengali", "Devanagari", "Gujarati", "Malayalam", "Oriya", "Telugu"]
+
+# The scripts paragraph shaping itemizes runs by (text/paragraph/script.rs):
+# the ones with a language system in BUNDLED_FONTS, and Common and Inherited.
+TEXT_SCRIPTS = ["Latin", "Greek", "Cyrillic", "Common", "Inherited"]
 
 # Code points assigned in 16.0 whose break property value changed in 17.0,
 # with their 16.0 value. The differential corpus from Intl.Segmenter
@@ -229,6 +233,47 @@ def write_binary(path, name, source, icu_version, entries):
     write(path, lines)
 
 
+def write_case_mappings(path, icu, gc16):
+    """UnicodeData.txt with only the code point and the simple uppercase and
+    lowercase mapping fields (12 and 13) filled, for code points that have one.
+
+    ICU's u_toupper and u_tolower are the simple mappings. They are taken for
+    code points assigned in 16.0 only, and only to code points assigned in
+    16.0 (17.0 gave U+A7D3 its new capital U+A7D2). They must agree with
+    Python's (UCD 16.0) full mappings wherever those are a single character:
+    the full mappings differ from the simple ones only in SpecialCasing.txt,
+    whose unconditional entries all map to several characters.
+    """
+    lib = ctypes.CDLL("/usr/lib/libicucore.dylib")
+    upper, lower = lib.u_toupper, lib.u_tolower
+    for f in (upper, lower):
+        f.restype = ctypes.c_int32
+        f.argtypes = [ctypes.c_int32]
+    lines = header(
+        "UnicodeData.txt (simple uppercase and lowercase mappings only)",
+        f"macOS ICU (Unicode {icu.version}) u_toupper and u_tolower, restricted to Unicode 16.0.0 "
+        "code points and checked against Python's str.upper and str.lower",
+        icu.version,
+        ["# Fields other than 0, 12 and 13 are left empty."],
+    )
+    for cp in range(MAX + 1):
+        if gc16[cp] in ("Cn", "Cs", "Co"):
+            continue
+        up, low = upper(cp), lower(cp)
+        up = up if gc16[up] != "Cn" else cp
+        low = low if gc16[low] != "Cn" else cp
+        for name, mapped, full in (("upper", up, chr(cp).upper()), ("lower", low, chr(cp).lower())):
+            if len(full) == 1 and ord(full) != mapped:
+                sys.exit(f"U+{cp:04X}: ICU simple {name} U+{mapped:04X}, Python U+{ord(full):04X}")
+        if up == cp and low == cp:
+            continue
+        fields = [f"{cp:04X}"] + [""] * 14
+        fields[12] = f"{up:04X}" if up != cp else ""
+        fields[13] = f"{low:04X}" if low != cp else ""
+        lines.append(";".join(fields))
+    write(path, lines)
+
+
 def main():
     if unicodedata.unidata_version != "16.0.0":
         sys.exit(f"Python's unicodedata is {unicodedata.unidata_version}, expected 16.0.0")
@@ -295,9 +340,11 @@ def main():
         os.path.join(DATA, "PropList.txt"), "PropList.txt (Ideographic only)",
         node_src, icu.version, [("Ideographic", node["Ideographic"])])
     write_binary(
-        os.path.join(DATA, "Scripts.txt"), "Scripts.txt (Hiragana and the InCB scripts only)",
+        os.path.join(DATA, "Scripts.txt"),
+        "Scripts.txt (Hiragana, the InCB scripts and the text itemization scripts only)",
         node_src, icu.version,
-        [(name, node[f"Script={name}"]) for name in ["Hiragana"] + INCB_SCRIPTS])
+        [(name, node[f"Script={name}"]) for name in ["Hiragana"] + INCB_SCRIPTS + TEXT_SCRIPTS])
+    write_case_mappings(os.path.join(DATA, "UnicodeData.txt"), icu, gc16)
 
 
 if __name__ == "__main__":
