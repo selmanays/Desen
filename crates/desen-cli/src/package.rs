@@ -2,13 +2,14 @@
 //! files, the text and JSON diagnostic formats and the exit codes.
 
 use std::fs;
-use std::io;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
-use desen_core::check::{check_files, diagnostic_json};
+use desen_core::base::archive::{FolderError, read_folder};
+use desen_core::check::{check_folder, diagnostic_json};
 use desen_core::diag::{Diagnostic, Severity};
 use desen_core::syntax::document::FileKind;
-use desen_core::syntax::{format_file, parse_file};
+use desen_core::syntax::{format_file, not_regular_entry, parse_file};
 
 pub const CHECK_USAGE: &str = "desen check [--package <dir>] [--format text|json] [dir]";
 pub const FMT_USAGE: &str = "desen fmt [--package <dir>] [dir]";
@@ -92,26 +93,28 @@ pub fn package_folder(given: Option<&Path>, cwd: &Path) -> Result<PathBuf, Strin
     }
 }
 
-/// Every file of the package, with `/`-separated relative paths, sorted.
-pub fn read_files(root: &Path) -> io::Result<Vec<(String, Vec<u8>)>> {
-    let mut files = Vec::new();
-    let mut stack = vec![root.to_path_buf()];
-    while let Some(dir) = stack.pop() {
-        for entry in fs::read_dir(&dir)? {
-            let path = entry?.path();
-            let Ok(relative) = path.strip_prefix(root) else { continue };
-            let relative: Vec<String> =
-                relative.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect();
-            let relative = relative.join("/");
-            if path.is_dir() {
-                stack.push(path);
-            } else {
-                files.push((relative, fs::read(&path)?));
-            }
-        }
+/// A package's files as the core reads them: `/`-separated relative path
+/// and bytes.
+pub type Files = Vec<(String, Vec<u8>)>;
+
+/// The package's regular files, with `/`-separated relative paths, sorted,
+/// and its entries that are not regular files (`read_folder`: hidden
+/// entries are skipped and symbolic links are never followed).
+pub fn read_files(root: &Path) -> Result<(Files, Vec<String>), FolderError> {
+    let folder = read_folder(root)?;
+    let files = folder.files.into_iter().map(|entry| (entry.path, entry.bytes)).collect();
+    Ok((files, folder.not_regular))
+}
+
+/// Overwrites `path` only while it is still a regular file, so a symbolic
+/// link put in its place after the package was read is never written
+/// through.
+fn write_regular(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    if !fs::symlink_metadata(path)?.file_type().is_file() {
+        return Err(io::Error::other("not a regular file"));
     }
-    files.sort_by(|a, b| a.0.cmp(&b.0));
-    Ok(files)
+    let mut file = fs::OpenOptions::new().write(true).truncate(true).open(path)?;
+    file.write_all(bytes)
 }
 
 /// One diagnostic in the text format: `<path>:<line>:<col>: <E|W> <code> <message>`.
@@ -145,11 +148,11 @@ pub fn check(options: &Options, cwd: &Path) -> (String, Exit) {
         Ok(folder) => folder,
         Err(message) => return (format!("desen check: {message}\n"), Exit::Usage),
     };
-    let files = match read_files(&folder) {
-        Ok(files) => files,
+    let (files, not_regular) = match read_files(&folder) {
+        Ok(read) => read,
         Err(e) => return (format!("desen check: cannot read {}: {e}\n", folder.display()), Exit::Usage),
     };
-    let (_, diagnostics) = check_files(&files);
+    let (_, diagnostics) = check_folder(&files, &not_regular);
     let exit = if diagnostics.iter().any(Diagnostic::is_error) { Exit::Failed } else { Exit::Ok };
     let output = match options.format {
         Format::Text => {
@@ -180,13 +183,18 @@ pub fn fmt(options: &Options, cwd: &Path) -> (String, Exit) {
         Ok(folder) => folder,
         Err(message) => return (format!("desen fmt: {message}\n"), Exit::Usage),
     };
-    let files = match read_files(&folder) {
-        Ok(files) => files,
+    let (files, not_regular) = match read_files(&folder) {
+        Ok(read) => read,
         Err(e) => return (format!("desen fmt: cannot read {}: {e}\n", folder.display()), Exit::Usage),
     };
     let prefix = display_prefix(&folder, cwd);
     let mut output = String::new();
     let mut exit = Exit::Ok;
+    for path in &not_regular {
+        output.push_str(&text_line(&not_regular_entry(path), &prefix));
+        output.push('\n');
+        exit = Exit::Failed;
+    }
     for (path, bytes) in files.iter().filter(|(p, _)| formattable(p)) {
         let (file, diagnostics) = parse_file(path, bytes);
         let Some(file) = file else {
@@ -205,7 +213,7 @@ pub fn fmt(options: &Options, cwd: &Path) -> (String, Exit) {
             continue;
         };
         if text.as_bytes() != bytes.as_slice() {
-            if let Err(e) = fs::write(folder.join(path), text.as_bytes()) {
+            if let Err(e) = write_regular(&folder.join(path), text.as_bytes()) {
                 output.push_str(&format!("desen fmt: cannot write {prefix}{path}: {e}\n"));
                 exit = Exit::Failed;
                 continue;
@@ -299,5 +307,56 @@ mod tests {
         let (out, exit) = fmt(&options, &dir);
         assert_eq!((out.as_str(), exit), ("", Exit::Ok));
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn ignores_hidden_entries() {
+        let dir = scratch("hidden");
+        fs::write(dir.join("package.dsn"), MANIFEST).unwrap();
+        fs::write(dir.join("screens/home.dsn"), "thing home\n").unwrap();
+        fs::create_dir_all(dir.join(".git")).unwrap();
+        fs::write(dir.join(".git/HEAD"), "not a package file").unwrap();
+        fs::write(dir.join("screens/.draft.dsn"), "thing   draft\n").unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink("/nonexistent/desen", dir.join(".dangling")).unwrap();
+        let options = Options { package: Some(dir.clone()), format: Format::Text };
+        assert_eq!(check(&options, &dir), (String::new(), Exit::Ok));
+        assert_eq!(fmt(&options, &dir), (String::new(), Exit::Ok));
+        assert_eq!(fs::read_to_string(dir.join("screens/.draft.dsn")).unwrap(), "thing   draft\n");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn reports_symbolic_links_and_never_writes_through_them() {
+        let dir = scratch("symlink");
+        let outside = dir.with_file_name(format!("desen-cli-symlink-outside-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&outside);
+        fs::create_dir_all(&outside).unwrap();
+        fs::write(outside.join("home.dsn"), "thing home\n  geometry.size.width:    12\n").unwrap();
+        fs::write(dir.join("package.dsn"), MANIFEST).unwrap();
+        std::os::unix::fs::symlink(outside.join("home.dsn"), dir.join("screens/home.dsn")).unwrap();
+        let options = Options { package: Some(dir.clone()), format: Format::Text };
+        // The link is D6001, and the entry `home` it would declare is not
+        // also reported missing (10 §2.5 item 4).
+        let (out, exit) = check(&options, &dir);
+        assert_eq!(exit, Exit::Failed);
+        assert_eq!(out, "screens/home.dsn: E D6001 `screens/home.dsn` is not a regular file.\n");
+        let (out, exit) = fmt(&options, &dir);
+        assert_eq!(exit, Exit::Failed);
+        assert_eq!(out, "screens/home.dsn: E D6001 `screens/home.dsn` is not a regular file.\n");
+        let outside_text = fs::read_to_string(outside.join("home.dsn")).unwrap();
+        assert_eq!(outside_text, "thing home\n  geometry.size.width:    12\n");
+        // A linked folder is not followed either.
+        fs::remove_file(dir.join("screens/home.dsn")).unwrap();
+        fs::remove_dir(dir.join("screens")).unwrap();
+        std::os::unix::fs::symlink(&outside, dir.join("screens")).unwrap();
+        let (out, exit) = fmt(&options, &dir);
+        assert_eq!(exit, Exit::Failed);
+        assert_eq!(out, "screens: E D6001 `screens` is not a regular file.\n");
+        let outside_text = fs::read_to_string(outside.join("home.dsn")).unwrap();
+        assert_eq!(outside_text, "thing home\n  geometry.size.width:    12\n");
+        let _ = fs::remove_dir_all(&dir);
+        let _ = fs::remove_dir_all(&outside);
     }
 }

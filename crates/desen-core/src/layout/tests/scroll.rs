@@ -351,6 +351,164 @@ fn virtualization_ends_at_absolute_things_and_inner_scrollers() {
     assert!(scene.layout.node(far).unwrap().culled);
 }
 
+// --- S13 anchoring ------------------------------------------------------------------------
+
+/// What the engine does after a layout (S4): the effective offset becomes
+/// the scroller's offset, held for an uncontrolled scroller or written back
+/// to a two-way lvalue by the sync step.
+fn adopt(scene: &mut Scene, scroller: NodeId) {
+    let offset = state(scene, scroller).offset;
+    if let Some(scroll) = scene.style(scroller).scroll.as_mut() {
+        scroll.offset = Some(offset);
+    }
+}
+
+fn at(offset: f64) -> Scroll {
+    Scroll { offset: Some(Point::new(0.0, offset)), ..scroll(ScrollAxis::Vertical) }
+}
+
+#[test]
+fn content_inserted_above_the_viewport_keeps_the_visible_content_in_place() {
+    let mut scene = Scene::new(800.0, 600.0);
+    let (scroller, kids) = list(&mut scene, at(100.0), 10);
+    scene.run();
+    assert_close(scene.viewport(kids[2]).y, 0.0);
+    let new = scene.add(scroller, sized(px(100.0), px(50.0)));
+    let order: Vec<NodeId> = std::iter::once(new).chain(kids.iter().copied()).collect();
+    scene.tree.reorder_children(scroller, &order).unwrap();
+    scene.run();
+    assert_close(state(&scene, scroller).offset.y, 150.0);
+    assert_close(scene.viewport(kids[2]).y, 0.0);
+
+    adopt(&mut scene, scroller);
+    scene.tree.remove(new).unwrap();
+    scene.run();
+    assert_close(state(&scene, scroller).offset.y, 100.0);
+    assert_close(scene.viewport(kids[2]).y, 0.0);
+}
+
+#[test]
+fn the_anchor_is_the_deepest_visible_thing() {
+    let mut scene = Scene::new(800.0, 600.0);
+    let root = scene.root(Style::DEFAULT);
+    let scroller = scene.add(root, Style { scroll: Some(at(120.0)), ..sized(px(300.0), px(200.0)) });
+    let section = scene.add(scroller, Style::DEFAULT);
+    let top = scene.add(section, sized(px(100.0), px(50.0)));
+    let rows: Vec<NodeId> = (0..10).map(|_| scene.add(section, sized(px(100.0), px(50.0)))).collect();
+    scene.run();
+    assert_close(scene.viewport(rows[1]).y, -20.0);
+    // The section spans the viewport; the row inside it is the anchor.
+    scene.style(top).height = px(80.0);
+    scene.run();
+    assert_close(state(&scene, scroller).offset.y, 150.0);
+    assert_close(scene.viewport(rows[1]).y, -20.0);
+}
+
+#[test]
+fn a_skipped_layout_applies_the_offset_as_given_and_records_a_new_anchor() {
+    let mut scene = Scene::new(800.0, 600.0);
+    let (scroller, kids) = list(&mut scene, at(100.0), 10);
+    scene.run();
+    // A one-way offset, or a layout applying a scroll action or a reveal.
+    scene.style(kids[0]).height = px(80.0);
+    scene.layout.skip_anchoring(scroller);
+    scene.run();
+    assert_close(state(&scene, scroller).offset.y, 100.0);
+    // The mark lasts one layout; the anchor it recorded (kids[1] at 80)
+    // corrects the next one.
+    scene.style(kids[0]).height = px(50.0);
+    scene.run();
+    assert_close(state(&scene, scroller).offset.y, 70.0);
+}
+
+#[test]
+fn the_shifted_offset_is_clamped_and_a_removed_anchor_shifts_nothing() {
+    let mut scene = Scene::new(800.0, 600.0);
+    let (scroller, kids) = list(&mut scene, at(300.0), 10);
+    scene.run();
+    assert_close(state(&scene, scroller).extent.y, 300.0);
+    // The anchor (kids[6]) moves from 300 to 400, but the extent is now
+    // 350: the shift comes before the clamp.
+    scene.style(kids[0]).height = px(150.0);
+    scene.tree.remove(kids[9]).unwrap();
+    scene.run();
+    assert_close(state(&scene, scroller).extent.y, 350.0);
+    assert_close(state(&scene, scroller).offset.y, 350.0);
+
+    adopt(&mut scene, scroller);
+    let (scroller, kids) = list(&mut scene, at(100.0), 10);
+    scene.run();
+    scene.tree.remove(kids[2]).unwrap();
+    scene.style(kids[0]).height = px(80.0);
+    scene.run();
+    assert_close(state(&scene, scroller).offset.y, 100.0);
+}
+
+#[test]
+fn a_user_scroll_under_a_stuck_sticky_header_is_not_corrected() {
+    let mut scene = Scene::new(800.0, 600.0);
+    let root = scene.root(Style::DEFAULT);
+    let scroller = scene.add(root, Style { scroll: Some(at(10.0)), ..sized(px(300.0), px(200.0)) });
+    let header =
+        scene.add(scroller, Style { position: PositionMode::Sticky, ..sized(SizeValue::Fit, px(30.0)) });
+    for _ in 0..10 {
+        scene.add(scroller, sized(px(100.0), px(50.0)));
+    }
+    scene.run();
+    assert!(scene.layout.node(header).unwrap().sticky_stuck);
+    scene.style(scroller).scroll = Some(at(20.0));
+    scene.run();
+    assert_close(state(&scene, scroller).offset.y, 20.0);
+}
+
+#[test]
+fn an_inner_scrollers_content_is_not_the_outer_anchor() {
+    let mut scene = Scene::new(800.0, 600.0);
+    let root = scene.root(Style::DEFAULT);
+    let outer = scene.add(root, Style { scroll: Some(at(50.0)), ..sized(px(300.0), px(200.0)) });
+    let inner = scene.add(outer, Style { scroll: Some(at(0.0)), ..sized(px(300.0), px(150.0)) });
+    let inner_rows: Vec<NodeId> = (0..10).map(|_| scene.add(inner, sized(px(100.0), px(50.0)))).collect();
+    for _ in 0..10 {
+        scene.add(outer, sized(px(100.0), px(50.0)));
+    }
+    scene.run();
+    scene.style(inner_rows[0]).height = px(80.0);
+    scene.run();
+    assert_close(state(&scene, outer).offset.y, 50.0);
+    assert_close(state(&scene, inner).offset.y, 0.0);
+}
+
+#[test]
+fn measurements_replacing_estimates_do_not_move_the_visible_rows() {
+    let mut scene = Scene::new(800.0, 600.0);
+    let (scroller, rows, inners) = virtual_list(&mut scene, 100, 1000.0);
+    for inner in &inners[1..] {
+        scene.style(*inner).height = px(80.0);
+    }
+    let report = scene.run();
+    assert!(report.unsettled);
+    // Row 19, placed with the estimate at 950 and measured 80 tall, is the
+    // first row in the viewport: its inner block is the anchor.
+    assert_close(scene.viewport(rows[19]).y, -50.0);
+    // The next pass places every row above it with the new average, moving
+    // it by far more than the window's margin; it keeps its place anyway.
+    let mut settled = false;
+    for _ in 0..6 {
+        adopt(&mut scene, scroller);
+        let report = scene.run();
+        assert!(scene.layout.laid_out_last(&scene.tree, rows[19]));
+        assert_close(scene.viewport(rows[19]).y, -50.0);
+        if !report.unsettled {
+            settled = true;
+            break;
+        }
+    }
+    assert!(settled);
+    assert!(state(&scene, scroller).offset.y > 1500.0);
+    // Settled: every row in the viewport is laid out.
+    assert!(scene.layout.laid_out_last(&scene.tree, rows[21]));
+}
+
 // --- geometry.size.intrinsic -------------------------------------------------------------
 
 #[test]

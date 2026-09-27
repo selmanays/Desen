@@ -6,7 +6,7 @@ use desen_core::diag::Diagnostic;
 use desen_core::syntax::document::{File, LineNote, Note, Thing};
 use desen_core::syntax::node::{BinaryOp, MatchSubject, NameOrHole, Node, UnaryOp};
 use desen_core::syntax::{
-    format_file, format_value, parse_expr, parse_file, parse_key, parse_package, parse_value,
+    format_file, format_value, parse_expr, parse_file, parse_folder, parse_key, parse_package, parse_value,
 };
 use desen_core::value::{Color, Value};
 
@@ -1084,4 +1084,20 @@ fn packages() {
     assert!(package.is_none());
     assert_eq!(diagnostics[0].code, "D6007");
     assert!(diagnostics[0].location.is_none());
+}
+
+#[test]
+fn parse_folder_reports_entries_that_are_not_regular_files() {
+    let manifest = b"desen 1\n\npackage a/b\n  version: \"0.0.0\"\n  engine: \"1.0\"\n".to_vec();
+    let files = vec![("package.dsn".to_string(), manifest)];
+    let links = ["assets/images/logo.png".to_string(), "screens/home.dsn".to_string()];
+    let (package, diagnostics) = parse_folder(&files, &links);
+    assert!(package.is_some());
+    let codes: Vec<(&str, &str)> = diagnostics.iter().map(|d| (d.file.as_str(), d.code)).collect();
+    assert_eq!(codes, [("assets/images/logo.png", "D6001"), ("screens/home.dsn", "D6001")]);
+    // A linked manifest is not also missing.
+    let (package, diagnostics) = parse_folder(&[], &["package.dsn".to_string()]);
+    assert!(package.is_none());
+    let codes: Vec<(&str, &str)> = diagnostics.iter().map(|d| (d.file.as_str(), d.code)).collect();
+    assert_eq!(codes, [("package.dsn", "D6001")]);
 }

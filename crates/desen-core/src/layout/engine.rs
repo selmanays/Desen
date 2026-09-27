@@ -1,6 +1,6 @@
 //! The layout engine: persistent per-node results, the per-layout solver
-//! state, and the top-down arrangement (L11) with scrollers (S2–S7) and
-//! sticky offsets (G9).
+//! state, and the top-down arrangement (L11) with scrollers (S2–S7, S13)
+//! and sticky offsets (G9).
 
 use super::geom::{Axis, Matrix, Point, Rect, Size};
 use super::measure::Measure;
@@ -53,8 +53,24 @@ pub struct ScrollState {
     /// smaller than the scroller's box on a scrolled axis.
     pub content_size: Size,
     pub extent: Point,
+    /// The effective offset: the requested one shifted by anchoring (S13)
+    /// and clamped. It is the scroller's offset from now on: the engine
+    /// holds it for an uncontrolled scroller and the sync step writes it
+    /// back to a two-way lvalue when it differs (S4, 07 §7.4), so the next
+    /// layout requests it.
     pub offset: Point,
     pub zoom: f64,
+}
+
+/// A scroller's anchor (S13 item 1): a thing of its content and the
+/// top-left of its box in the scroller's world space. Positions are layout
+/// positions: transforms are visual (G12) and sticky shifts follow the
+/// offset, so neither moves an anchor.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Anchor {
+    id: NodeId,
+    generation: u32,
+    world: Point,
 }
 
 /// The settled layout of one node: the data behind its layout readouts.
@@ -80,6 +96,8 @@ pub struct NodeLayout {
     pub measured: Option<Size>,
     /// `geometry.position.sticky.stuck`.
     pub sticky_stuck: bool,
+    /// A scroller's anchor from the latest layout of its content (S13).
+    anchor: Option<Anchor>,
     generation: u32,
     pass: u64,
 }
@@ -99,6 +117,7 @@ impl NodeLayout {
             culled: false,
             measured: None,
             sticky_stuck: false,
+            anchor: None,
             generation,
             pass: 0,
         }
@@ -109,7 +128,9 @@ impl NodeLayout {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct LayoutReport {
     /// A virtual item's measurement differed from the size it was placed
-    /// with, so another pass is needed within LAYOUT_PASSES (S7 step 4).
+    /// with (S7 step 4), or anchoring moved a virtualizing scroller's offset
+    /// away from the one its window was built with (S13), so another pass
+    /// is needed within LAYOUT_PASSES.
     pub unsettled: bool,
     /// Nodes deeper than [`MAX_DEPTH`]; they and their subtrees were not
     /// laid out.
@@ -126,6 +147,8 @@ pub struct Layout {
     pass: u64,
     stamp: u32,
     scratch: Scratch,
+    /// Scrollers whose offset the next layout applies without anchoring.
+    skip_anchoring: Vec<NodeId>,
 }
 
 /// How a parent resolved one axis of a child before asking its size.
@@ -238,6 +261,9 @@ pub(super) struct Info {
     pub live: bool,
     pub counted: bool,
     pub auto_min: [Option<(Option<f64>, f64)>; 2],
+    /// On the path from a virtualizing scroller's anchor up to it: the
+    /// node's world origin in the previous layout (S13, `mark_anchor_path`).
+    pub anchor_was: Option<Point>,
 }
 
 /// One in-flow child while its parent's flow runs.
@@ -296,6 +322,8 @@ pub(super) struct Scratch {
     sticky: Vec<NodeId>,
     order: Vec<(f64, u32, NodeId)>,
     stack: Vec<(NodeId, u32)>,
+    /// The anchor search: a thing and its parent's origin in world space.
+    anchor_stack: Vec<(NodeId, Point)>,
 }
 
 pub(super) static FALLBACK_STYLE: Style = Style::DEFAULT;
@@ -311,6 +339,8 @@ pub(super) struct Solver<'a> {
     pub stamp: u32,
     pub virtualize: bool,
     pub unsettled: bool,
+    /// Sorted scrollers whose offset is not corrected by anchoring.
+    pub skip_anchoring: &'a [NodeId],
 }
 
 impl Layout {
@@ -320,7 +350,7 @@ impl Layout {
 
     /// Lays out every root of `tree` in the viewport (one pass of spec 07
     /// §7.1 step 1): the in-flow tree, then absolute and fixed things, then
-    /// scroll offsets and sticky shifts (L11). Anchors are not implemented.
+    /// scroll offsets with anchoring (S13) and sticky shifts (L11).
     pub fn compute(
         &mut self,
         tree: &LayoutTree,
@@ -331,6 +361,8 @@ impl Layout {
         self.pass = self.pass.wrapping_add(1);
         let stamp = self.next_stamp();
         self.sync_generations(tree);
+        self.skip_anchoring.sort_unstable();
+        self.skip_anchoring.dedup();
         let mut report = LayoutReport::default();
         let mut solver = Solver {
             tree,
@@ -342,6 +374,7 @@ impl Layout {
             stamp,
             virtualize: true,
             unsettled: false,
+            skip_anchoring: &self.skip_anchoring,
         };
         solver.prepare(&mut report.too_deep);
         for &root in tree.roots() {
@@ -351,7 +384,17 @@ impl Layout {
         }
         solver.apply_sticky();
         report.unsettled = solver.unsettled;
+        self.skip_anchoring.clear();
         report
+    }
+
+    /// Makes the next [`Layout::compute`] apply scroller `id`'s requested
+    /// offset without shifting it by its anchor's displacement (S13 item
+    /// 3): the scroller's `scroll.offset` is one-way, which needs this
+    /// before every layout, or that layout applies a `scroll` action or a
+    /// reveal to it. The layout still records the scroller's anchor.
+    pub fn skip_anchoring(&mut self, id: NodeId) {
+        self.skip_anchoring.push(id);
     }
 
     /// The `geometry.size.intrinsic` readout: the natural size with no
@@ -373,6 +416,7 @@ impl Layout {
             stamp,
             virtualize: false,
             unsettled: false,
+            skip_anchoring: &[],
         };
         solver.prepare(&mut too_deep);
         if !solver.info(id).participates {
@@ -823,9 +867,15 @@ impl<'a> Solver<'a> {
             self.s.sticky.push(id);
         }
         let inner = [Some(cb.width), Some(cb.height)];
-        let (fb, child_vctx) = match style.scroll {
-            Some(scroll) => self.arrange_scroller(id, size, cb, pads, scroll),
-            None => (FlowBox::plain(inner).at(cb.origin()), vctx),
+        let (fb, child_vctx, requested) = match style.scroll {
+            Some(scroll) => {
+                let (fb, child_vctx, requested) = self.arrange_scroller(id, size, cb, pads, scroll);
+                if scroll.virtualization {
+                    self.mark_anchor_path(id);
+                }
+                (fb, child_vctx, Some(requested))
+            }
+            None => (FlowBox::plain(inner).at(cb.origin()), vctx, None),
         };
         let info = self.info(id);
         if info.flow_len > 0 {
@@ -846,6 +896,14 @@ impl<'a> Solver<'a> {
             }
             self.arrange(child, frame.size(), None);
         }
+        match (style.scroll, requested) {
+            (Some(scroll), Some(requested)) => self.anchor_scroller(id, size, &scroll, requested),
+            _ => {
+                if let Some(node) = self.node_mut(id) {
+                    node.anchor = None;
+                }
+            }
+        }
     }
 
     fn arrange_in_flow(&mut self, placed: Placed, vctx: Option<VirtCtx>) {
@@ -854,7 +912,13 @@ impl<'a> Solver<'a> {
         let virtual_item = vctx.is_some() && self.is_virtual_item(child);
         if let Some(ctx) = vctx.filter(|_| virtual_item) {
             let world = Rect::new(rect.x + ctx.origin.x, rect.y + ctx.origin.y, rect.width, rect.height);
-            if !world.intersects(&ctx.window) {
+            // The anchor's item stays when anchoring brings it back into the
+            // window: when it would intersect it at its previous place.
+            let keep = self
+                .info(child)
+                .anchor_was
+                .is_some_and(|was| Rect::new(was.x, was.y, rect.width, rect.height).intersects(&ctx.window));
+            if !world.intersects(&ctx.window) && !keep {
                 if let Some(node) = self.node_mut(child) {
                     node.seen = true;
                     node.culled = true;
@@ -898,7 +962,8 @@ impl<'a> Solver<'a> {
 
     /// S3, S4, S6: measures the content on the scrolled axes with unbounded
     /// space, clamps zoom and offset, and returns the box the content is
-    /// arranged in plus the virtualization window (S7).
+    /// arranged in, the virtualization window (S7) and the requested offset
+    /// before the clamp.
     fn arrange_scroller(
         &mut self,
         id: NodeId,
@@ -906,7 +971,7 @@ impl<'a> Solver<'a> {
         cb: Rect,
         pads: Pads,
         scroll: Scroll,
-    ) -> (FlowBox, Option<VirtCtx>) {
+    ) -> (FlowBox, Option<VirtCtx>, Point) {
         let scrolled = [scroll.axis.scrolls(Axis::X), scroll.axis.scrolls(Axis::Y)];
         let inner = [Some(cb.width), Some(cb.height)];
         let open = |axis: usize| if scrolled[axis] { None } else { inner[axis] };
@@ -956,16 +1021,7 @@ impl<'a> Solver<'a> {
         };
         let requested =
             scroll.offset.map_or(Point::new(start_x, 0.0), |o| Point::new(finite(o.x), finite(o.y)));
-        let clamp_axis = |value: f64, max: f64, axis: usize| {
-            if !scrolled[axis] {
-                0.0
-            } else if scroll.pan_bounds == PanBounds::Unbounded {
-                value
-            } else {
-                value.clamp(0.0, max)
-            }
-        };
-        let offset = Point::new(clamp_axis(requested.x, extent.x, 0), clamp_axis(requested.y, extent.y, 1));
+        let offset = clamp_offset(&scroll, extent, requested);
         if let Some(node) = self.node_mut(id) {
             node.scroll = Some(ScrollState { content_size, extent, offset, zoom });
         }
@@ -984,7 +1040,195 @@ impl<'a> Solver<'a> {
                 origin: Point::ZERO,
             }
         });
-        (fb, vctx)
+        (fb, vctx, requested)
+    }
+
+    // --- Anchoring (S13) ---------------------------------------------------
+
+    /// After the scroller's content is laid out: shifts the requested offset
+    /// by the displacement of the previous anchor and clamps it again (item
+    /// 2, unless skipped per item 3), then records the new anchor under the
+    /// effective offset (item 1). It runs before sticky shifts, which follow
+    /// the offset.
+    fn anchor_scroller(&mut self, id: NodeId, size: Size, scroll: &Scroll, requested: Point) {
+        let Some(node) = self.nodes.get(id as usize) else { return };
+        let Some(state) = node.scroll else { return };
+        let previous = node.anchor;
+        let mut offset = state.offset;
+        if self.skip_anchoring.binary_search(&id).is_err()
+            && let Some(previous) = previous
+            && self.tree.generation(previous.id) == Some(previous.generation)
+            && self.laid_out(previous.id)
+            && let Some(world) = self.content_origin(id, previous.id)
+        {
+            let shifted = Point::new(
+                requested.x + world.x - previous.world.x,
+                requested.y + world.y - previous.world.y,
+            );
+            // Frames are finite but their sums may overflow; such a shift
+            // is not applied.
+            if shifted.x.is_finite() && shifted.y.is_finite() {
+                offset = clamp_offset(scroll, state.extent, shifted);
+            }
+        }
+        let moved = (offset.x - state.offset.x).abs() > MEASURE_EPSILON
+            || (offset.y - state.offset.y).abs() > MEASURE_EPSILON;
+        if moved && scroll.virtualization {
+            // The window was built with the offset before the shift.
+            self.unsettled = true;
+        }
+        let view = Rect::new(offset.x, offset.y, size.width / state.zoom, size.height / state.zoom);
+        let anchor = self.find_anchor(id, view);
+        if let Some(node) = self.node_mut(id) {
+            if let Some(scroll) = node.scroll.as_mut() {
+                scroll.offset = offset;
+            }
+            node.anchor = anchor;
+        }
+    }
+
+    /// Marks the path from a virtualizing scroller's anchor up to it with
+    /// each node's world origin in the previous layout, before the content
+    /// is laid out again. The window is built with the offset before
+    /// anchoring shifts it (S7 step 3), so a correction larger than the
+    /// margin would cull the anchor's item and lose the place S7 step 7 says
+    /// anchoring keeps. The item moves with the anchor, so the window of the
+    /// effective offset holds it when the current window holds its previous
+    /// place; `arrange_in_flow` then lays it out.
+    fn mark_anchor_path(&mut self, scroller: NodeId) {
+        if self.skip_anchoring.binary_search(&scroller).is_ok() {
+            return;
+        }
+        let Some(anchor) = self.nodes.get(scroller as usize).and_then(|n| n.anchor) else { return };
+        if self.tree.generation(anchor.id) != Some(anchor.generation) {
+            return;
+        }
+        // The content is not laid out yet: frames are the previous layout's.
+        let mut path = std::mem::take(&mut self.s.anchor_stack);
+        path.clear();
+        let mut cur = anchor.id;
+        let complete = loop {
+            let Some(parent) = self.tree.parent(cur) else { break false };
+            if !self.content_child(scroller, parent, cur) {
+                break false;
+            }
+            let frame = self.nodes.get(cur as usize).map_or(Rect::ZERO, |n| n.frame);
+            path.push((cur, frame.origin()));
+            if parent == scroller {
+                break true;
+            }
+            cur = parent;
+        };
+        if complete {
+            let mut origin = Point::ZERO;
+            for &(id, at) in path.iter().rev() {
+                origin = Point::new(origin.x + at.x, origin.y + at.y);
+                if let Some(info) = self.info_mut(id) {
+                    info.anchor_was = Some(origin);
+                }
+            }
+        }
+        path.clear();
+        self.s.anchor_stack = path;
+    }
+
+    /// Whether `id` was laid out (not culled) by this layout.
+    fn laid_out(&self, id: NodeId) -> bool {
+        self.nodes.get(id as usize).is_some_and(|n| n.seen && !n.culled && n.pass == self.pass)
+    }
+
+    /// Whether `child` is a thing of `scroller`'s content, given that its
+    /// `parent` is `scroller` or one of those things (S2). The content
+    /// children of `scroller` are its in-flow children; a nested scroller's
+    /// in-flow children live in its own world space, its `absolute` ones in
+    /// its box; `fixed` things live in the viewport.
+    fn content_child(&self, scroller: NodeId, parent: NodeId, child: NodeId) -> bool {
+        let position = self.style(child).position;
+        if !self.info(child).participates || position == PositionMode::Fixed {
+            return false;
+        }
+        if parent == scroller {
+            position.in_flow()
+        } else {
+            self.style(parent).scroll.is_none() || !position.in_flow()
+        }
+    }
+
+    /// The top-left of `id`'s box in `scroller`'s world space, when `id` is
+    /// a thing of its content.
+    fn content_origin(&self, scroller: NodeId, id: NodeId) -> Option<Point> {
+        let mut origin = Point::ZERO;
+        let mut cur = id;
+        loop {
+            let frame = self.nodes.get(cur as usize)?.frame;
+            origin = Point::new(origin.x + frame.x, origin.y + frame.y);
+            let parent = self.tree.parent(cur)?;
+            if !self.content_child(scroller, parent, cur) {
+                return None;
+            }
+            if parent == scroller {
+                return Some(origin);
+            }
+            cur = parent;
+        }
+    }
+
+    /// S13 item 1: the first thing of `scroller`'s content in tree pre-order
+    /// that was laid out, whose box intersects `view` (the viewport in world
+    /// space) and none of whose laid-out content children intersects it.
+    fn find_anchor(&mut self, scroller: NodeId, view: Rect) -> Option<Anchor> {
+        let mut stack = std::mem::take(&mut self.s.anchor_stack);
+        stack.clear();
+        self.push_content_children(&mut stack, scroller, scroller, Point::ZERO);
+        let mut found = None;
+        while let Some((id, origin)) = stack.pop() {
+            if !self.laid_out(id) {
+                continue;
+            }
+            let Some(frame) = self.nodes.get(id as usize).map(|n| n.frame) else { continue };
+            let world = Rect::new(origin.x + frame.x, origin.y + frame.y, frame.width, frame.height);
+            if world.intersects(&view) && !self.child_intersects(scroller, id, world.origin(), view) {
+                found = self.tree.generation(id).map(|generation| Anchor {
+                    id,
+                    generation,
+                    world: world.origin(),
+                });
+                break;
+            }
+            self.push_content_children(&mut stack, scroller, id, world.origin());
+        }
+        stack.clear();
+        self.s.anchor_stack = stack;
+        found
+    }
+
+    /// Pushes the content children of `parent`, whose box starts at `origin`
+    /// in world space, so that they pop in tree order.
+    fn push_content_children(
+        &self,
+        stack: &mut Vec<(NodeId, Point)>,
+        scroller: NodeId,
+        parent: NodeId,
+        origin: Point,
+    ) {
+        for &child in self.tree.children(parent).iter().rev() {
+            if self.content_child(scroller, parent, child) {
+                stack.push((child, origin));
+            }
+        }
+    }
+
+    /// Whether a laid-out content child of `id`, whose box starts at
+    /// `origin` in world space, intersects `view`.
+    fn child_intersects(&self, scroller: NodeId, id: NodeId, origin: Point, view: Rect) -> bool {
+        self.tree.children(id).iter().any(|&child| {
+            self.content_child(scroller, id, child)
+                && self.laid_out(child)
+                && self.nodes.get(child as usize).is_some_and(|n| {
+                    Rect::new(origin.x + n.frame.x, origin.y + n.frame.y, n.frame.width, n.frame.height)
+                        .intersects(&view)
+                })
+        })
     }
 
     // --- Sticky (G9) -----------------------------------------------------
@@ -1090,6 +1334,21 @@ impl<'a> Solver<'a> {
         let rect = Rect::new(origin.x + frame.x, origin.y + frame.y, frame.width, frame.height);
         (Some(rect), Some(origin), Some(cur))
     }
+}
+
+/// Clamps a requested offset (S4): into `0..extent` on each scrolled axis,
+/// unless `pan.bounds` is `unbounded`; 0 on an axis that is not scrolled.
+fn clamp_offset(scroll: &Scroll, extent: Point, requested: Point) -> Point {
+    let clamp_axis = |value: f64, max: f64, axis: Axis| {
+        if !scroll.axis.scrolls(axis) {
+            0.0
+        } else if scroll.pan_bounds == PanBounds::Unbounded {
+            value
+        } else {
+            value.clamp(0.0, max)
+        }
+    };
+    Point::new(clamp_axis(requested.x, extent.x, Axis::X), clamp_axis(requested.y, extent.y, Axis::Y))
 }
 
 /// The sticky shift along one axis: the near edge wins over the far edge.

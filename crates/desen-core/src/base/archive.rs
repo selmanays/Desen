@@ -203,41 +203,66 @@ impl fmt::Display for FolderError {
     }
 }
 
-/// Archives a package folder: every regular file whose path has no hidden
-/// component, `packages/` and `embedded/` included (spec 09 §7.1). Hidden
-/// entries are skipped without being inspected (spec 02 §2.1); folders only
-/// contribute their files. Symbolic links are never followed.
-pub fn archive_folder(root: &Path) -> Result<Archive, FolderError> {
+/// A package folder as its readers see it (spec 02 §2.1, §2.2).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Folder {
+    /// Every regular file whose path has no hidden component, sorted by
+    /// path.
+    pub files: Vec<Entry>,
+    /// Every entry that is neither a regular file nor a folder, such as a
+    /// symbolic link or a device (D6001), sorted. It is never followed or
+    /// read.
+    pub not_regular: Vec<String>,
+}
+
+/// Reads a package folder. Hidden entries are skipped without being
+/// inspected (spec 02 §2.1); folders only contribute their entries.
+/// Symbolic links are never followed.
+pub fn read_folder(root: &Path) -> Result<Folder, FolderError> {
     let io_error = |path: &Path, error: std::io::Error| FolderError::Io {
         path: path.to_path_buf(),
         message: error.to_string(),
     };
-    let mut entries = Vec::new();
+    let mut folder = Folder::default();
     // An explicit stack keeps deep trees from exhausting the call stack.
     let mut pending: Vec<(PathBuf, String)> = vec![(root.to_path_buf(), String::new())];
-    while let Some((folder, prefix)) = pending.pop() {
-        let listing = std::fs::read_dir(&folder).map_err(|error| io_error(&folder, error))?;
+    while let Some((path, prefix)) = pending.pop() {
+        let listing = std::fs::read_dir(&path).map_err(|error| io_error(&path, error))?;
         for item in listing {
-            let item = item.map_err(|error| io_error(&folder, error))?;
-            let full = item.path();
+            let item = item.map_err(|error| io_error(&path, error))?;
             let name = item.file_name();
-            let name = name.to_str().ok_or_else(|| FolderError::NameNotUtf8 { path: full.clone() })?;
-            if name.starts_with('.') {
+            if name.as_encoded_bytes().first() == Some(&b'.') {
                 continue;
             }
+            let full = item.path();
+            let name = name.to_str().ok_or_else(|| FolderError::NameNotUtf8 { path: full.clone() })?;
             let relative = if prefix.is_empty() { name.to_string() } else { format!("{prefix}/{name}") };
             let kind = item.file_type().map_err(|error| io_error(&full, error))?;
             if kind.is_dir() {
                 pending.push((full, relative));
             } else if kind.is_file() {
                 let bytes = std::fs::read(&full).map_err(|error| io_error(&full, error))?;
-                entries.push(Entry { path: relative, bytes });
+                folder.files.push(Entry { path: relative, bytes });
             } else {
-                return Err(FolderError::NotRegular { path: relative });
+                folder.not_regular.push(relative);
             }
         }
     }
-    Archive::from_entries(entries).map_err(FolderError::Archive)
+    // UTF-8 byte order is code point order.
+    folder.files.sort_by(|a, b| a.path.cmp(&b.path));
+    folder.not_regular.sort();
+    Ok(folder)
+}
+
+/// Archives a package folder: every regular file whose path has no hidden
+/// component, `packages/` and `embedded/` included (spec 09 §7.1). An entry
+/// that is not a regular file fails the archive (the first in path order).
+pub fn archive_folder(root: &Path) -> Result<Archive, FolderError> {
+    let folder = read_folder(root)?;
+    if let Some(path) = folder.not_regular.into_iter().next() {
+        return Err(FolderError::NotRegular { path });
+    }
+    Archive::from_entries(folder.files).map_err(FolderError::Archive)
 }
 
 #[cfg(test)]
@@ -417,6 +442,42 @@ mod tests {
         std::fs::remove_file(folder.0.join("link.dsn")).unwrap();
         std::os::unix::fs::symlink(folder.0.join("package.dsn"), folder.0.join(".link")).unwrap();
         assert_eq!(archive_folder(&folder.0).unwrap().entries().len(), 1);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn reads_every_entry_that_is_not_a_regular_file() {
+        let folder = TempFolder::new("not-regular");
+        folder.write("package.dsn", b"desen 1\n");
+        folder.write("outside/home.dsn", b"thing home\n");
+        std::fs::create_dir_all(folder.0.join("screens")).unwrap();
+        std::os::unix::fs::symlink(folder.0.join("outside/home.dsn"), folder.0.join("screens/home.dsn"))
+            .unwrap();
+        std::os::unix::fs::symlink(folder.0.join("outside"), folder.0.join("templates")).unwrap();
+        std::os::unix::fs::symlink("/nonexistent/desen", folder.0.join(".dangling")).unwrap();
+        let read = read_folder(&folder.0).unwrap();
+        let paths: Vec<&str> = read.files.iter().map(|e| e.path.as_str()).collect();
+        assert_eq!(paths, ["outside/home.dsn", "package.dsn"]);
+        assert_eq!(read.not_regular, ["screens/home.dsn", "templates"]);
+        // The archive fails on the first of them in path order.
+        assert_eq!(
+            archive_folder(&folder.0).unwrap_err(),
+            FolderError::NotRegular { path: "screens/home.dsn".to_string() }
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn skips_a_hidden_name_before_reading_it_as_utf8() {
+        use std::os::unix::ffi::OsStrExt;
+        let folder = TempFolder::new("hidden-bytes");
+        folder.write("package.dsn", b"desen 1\n");
+        let name = std::ffi::OsStr::from_bytes(b".\xff");
+        // Some file systems (APFS) refuse names that are not UTF-8.
+        if std::fs::write(folder.0.join(name), b"junk").is_err() {
+            return;
+        }
+        assert_eq!(read_folder(&folder.0).unwrap().files.len(), 1);
     }
 
     #[test]
