@@ -5,6 +5,8 @@
 //!   environment and its changes, the data folder, the load policy and the
 //!   [`runtime::session::Session`] that ties them to the shared host.
 //! - [`args`]: the command line.
+//! - [`cursors`]: the cursors AppKit shows and what the shell shows for a
+//!   `cursor` request.
 //! - [`events`]: AppKit's pointer and scroll fields as the core's inputs.
 //! - [`keys`]: AppKit's key fields as the core's `key` inputs.
 //! - [`text_input`]: the text-input session as AppKit's input system sees
@@ -19,6 +21,7 @@
 #![deny(unsafe_code, unsafe_op_in_unsafe_fn, clippy::undocumented_unsafe_blocks)]
 
 pub mod args;
+pub mod cursors;
 pub mod events;
 pub mod files;
 pub mod frame_bytes;

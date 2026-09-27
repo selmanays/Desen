@@ -14,8 +14,10 @@ use std::ffi::{CStr, c_void};
 use std::rc::Rc;
 use std::sync::OnceLock;
 
-use desen_frame::{EnvironmentValues, InputKind, InputResult, Insets, PastedContent, Point, Viewport};
-use desen_shell::host::ShellRequest;
+use desen_frame::{
+    Cursor, EnvironmentValues, InputKind, InputResult, Insets, PastedContent, Point, Viewport,
+};
+use desen_shell::host::{CursorBitmap, ShellRequest};
 use desen_shell::pixels::PixelRect;
 
 use super::appkit::{self, NSApplication, NSEvent, NSWindow};
@@ -26,7 +28,8 @@ use super::objc::{
     bool_of, ivar_offset, method, nil, object_type, sel, send, send_super, to_bool,
 };
 use super::pasteboard::Pasteboard;
-use super::{edit, keyboard, quartz, text};
+use super::{cursor, edit, keyboard, quartz, text};
+use crate::cursors::{self, Native, Shown};
 use crate::events::{
     MagnifyFields, MagnifyTracker, MouseFields, MouseKind, PointerTracker, ScrollFields, WheelTracker,
 };
@@ -45,9 +48,11 @@ object_type!(DesenView);
 const STATE_IVAR: &CStr = c"desenState";
 
 /// `NSTrackingMouseEnteredAndExited | NSTrackingMouseMoved |
-/// NSTrackingActiveAlways | NSTrackingInVisibleRect`: hover follows the
-/// pointer whether or not the app is active, as a browser's does.
-const TRACKING_OPTIONS: usize = 0x01 | 0x02 | 0x80 | 0x200;
+/// NSTrackingCursorUpdate | NSTrackingActiveAlways |
+/// NSTrackingInVisibleRect`: hover follows the pointer whether or not the
+/// app is active, as a browser's does, and the view sets the cursor when
+/// the pointer comes in.
+const TRACKING_OPTIONS: usize = 0x01 | 0x02 | 0x04 | 0x80 | 0x200;
 
 /// A repeating timer whose fire date the view sets; the interval only
 /// matters if nothing resets it.
@@ -95,6 +100,15 @@ pub struct Trace {
     pub requests: RefCell<Vec<ShellRequest>>,
     /// Every change of the platform's readings after launch, with its time.
     pub readings: RefCell<Vec<(f64, Readings)>>,
+    /// Every cursor request and what the view shows for it.
+    pub cursors: RefCell<Vec<(Cursor, Shown)>>,
+}
+
+/// The cursor the view shows and whether the pointer is over it.
+#[derive(Default)]
+struct PointerCursor {
+    current: Option<Id<Object>>,
+    inside: bool,
 }
 
 /// The Rust side of one view.
@@ -115,6 +129,9 @@ pub struct ViewState {
     pasteboard: Option<Pasteboard>,
     /// The files pasted so far, by reference.
     files: RefCell<Files>,
+    cursor: RefCell<PointerCursor>,
+    /// Whether this macOS has macOS 15's cursors.
+    macos15: bool,
     /// The view follows the user's pointer with a tracking area.
     follows_pointer: bool,
     /// The view this state belongs to: it frees the state in `dealloc`,
@@ -146,6 +163,8 @@ impl ViewState {
             secure: RefCell::new(SecureInput::default()),
             pasteboard: None,
             files: RefCell::new(Files::new()),
+            cursor: RefCell::new(PointerCursor::default()),
+            macos15: cursor::has_macos15_cursors(),
             follows_pointer: true,
             view: nil(),
             layer: None,
@@ -183,6 +202,11 @@ impl ViewState {
     /// The clipboard's plain text.
     pub fn clipboard_text(&self) -> Option<String> {
         self.pasteboard.as_ref().and_then(Pasteboard::text)
+    }
+
+    /// The `NSCursor` the view shows over itself, if the core chose one.
+    pub fn cursor(&self) -> Option<Id<Object>> {
+        self.cursor.borrow().current.clone()
     }
 
     /// The hosted layer, nil before the view has one.
@@ -310,6 +334,7 @@ pub fn methods() -> Vec<Method> {
         method(c"mouseExited:", mouse_exited as Event),
         method(c"scrollWheel:", scroll_wheel as Event),
         method(c"magnifyWithEvent:", magnify_with_event as Event),
+        method(c"cursorUpdate:", cursor_update as Event),
         method(c"updateTrackingAreas", update_tracking_areas as Plain),
         method(c"setFrameSize:", set_frame_size as extern "C" fn(Id_, Sel, NSSize)),
         method(c"viewDidChangeBackingProperties", backing_changed as Plain),
@@ -429,6 +454,7 @@ impl DesenView {
                 let now = s.now();
                 s.with_session(|session| {
                     session.set_readings(now, readings);
+                    session.set_cursors(cursors::launch_cursors(s.macos15));
                     session.launch(now, seed)
                 })
             })
@@ -571,8 +597,45 @@ fn apply_requests(state: &ViewState, requests: Vec<ShellRequest>) {
                     report("cannot write to the clipboard");
                 }
             }
+            ShellRequest::Cursor { kind, image } => show_cursor(state, kind, image.as_ref()),
             _ => {}
         }
+    }
+}
+
+/// Shows the cursor the core asks for (09 §5.8): AppKit's own, the core's
+/// image, or the arrow. It is set at once while the pointer is over the
+/// view of the key window; otherwise `cursorUpdate:` sets it when the
+/// pointer comes in.
+fn show_cursor(state: &ViewState, kind: Cursor, image: Option<&CursorBitmap>) {
+    let shown = cursors::shown(kind, image.is_some(), state.macos15);
+    let made = match (shown, image) {
+        (Shown::Image, Some(image)) => {
+            let density = state.with_session(|s| s.environment().map(|e| e.density)).flatten().unwrap_or(1.0);
+            cursor::image_cursor(image, density)
+        }
+        (Shown::Native(native), _) => cursor::native_cursor(native),
+        (Shown::Image | Shown::Arrow, _) => cursor::native_cursor(Native::Arrow),
+    };
+    let made = match made {
+        Ok(made) => made,
+        Err(e) => {
+            report(&format!("cannot make the {kind:?} cursor: {e}"));
+            return;
+        }
+    };
+    if let Some(trace) = &state.trace {
+        trace.cursors.borrow_mut().push((kind, shown));
+    }
+    let inside = {
+        let mut pointer = state.cursor.borrow_mut();
+        pointer.current = Some(made.clone());
+        pointer.inside
+    };
+    // SAFETY: the state's view is live; main thread.
+    let key = unsafe { appkit::view_window(state.view) }.is_some_and(|w| w.is_key());
+    if inside && key {
+        cursor::set(&made);
     }
 }
 
@@ -658,6 +721,11 @@ fn mouse(this: Id_, event: Id_, kind: MouseKind) {
             pen: !tracking && event.is_tablet_point(),
         };
         let inputs = state.pointer.borrow_mut().mouse(&fields);
+        state.cursor.borrow_mut().inside = match kind {
+            MouseKind::Entered => true,
+            MouseKind::Exited => false,
+            _ => inside,
+        };
         for input in inputs {
             state.deliver(Pending::Input(InputKind::Pointer(input)));
         }
@@ -733,6 +801,23 @@ extern "C" fn magnify_with_event(this: Id_, _cmd: Sel, event: Id_) {
             state.deliver(Pending::Input(InputKind::Gesture(gesture)));
         }
         after_messages(state);
+    })
+}
+
+/// The pointer came over the view: it shows the core's cursor.
+extern "C" fn cursor_update(this: Id_, _cmd: Sel, event: Id_) {
+    autoreleasepool(|| {
+        let current = state_of(this).and_then(ViewState::cursor);
+        match current {
+            Some(current) => cursor::set(&current),
+            None => {
+                if let Ok(superclass) = ClassRef::get(c"NSView") {
+                    // SAFETY: `-[NSView cursorUpdate:]` takes an NSEvent;
+                    // NSView is our direct superclass.
+                    unsafe { send_super::<_, ()>(this, superclass, sel!(c"cursorUpdate:"), (event,)) }
+                }
+            }
+        }
     })
 }
 

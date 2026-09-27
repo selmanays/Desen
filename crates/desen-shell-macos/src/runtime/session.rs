@@ -11,8 +11,8 @@ use std::fs;
 
 use desen_core::engine::Engine;
 use desen_frame::{
-    EnvironmentValues, Input, InputKind, InputResult, Launch, Message, MessageBody, RuntimeDiagnostic,
-    Schedule, Size,
+    Cursor, EnvironmentValues, Input, InputKind, InputResult, Launch, Message, MessageBody,
+    RuntimeDiagnostic, Schedule, Size,
 };
 use desen_render_cpu::Renderer;
 use desen_shell::host::{FrameReport, Host, HostOutput, ShellRequest};
@@ -49,6 +49,8 @@ pub struct Session {
     /// `environment` message since. `None` before launch.
     sent: Option<EnvironmentValues>,
     next_input: u64,
+    /// The cursors the platform shows by itself (09 §4.3 item 5).
+    cursors: Vec<Cursor>,
     /// The density of the last rendered frame.
     frame_density: f64,
     problems: Vec<Problem>,
@@ -75,6 +77,7 @@ impl Session {
             readings: None,
             sent: None,
             next_input: 1,
+            cursors: Vec::new(),
             frame_density: 1.0,
             problems,
         }
@@ -120,10 +123,15 @@ impl Session {
         self.readings = Some(readings);
     }
 
+    /// The cursors `launch` lists: those the platform shows by itself.
+    pub fn set_cursors(&mut self, cursors: Vec<Cursor>) {
+        self.cursors = cursors;
+    }
+
     /// Sends `launch` (09 §4.3): `seed`, the whole environment from the
-    /// readings, every stored value, no deep link, and no cursor this shell
-    /// shows by itself yet. Returns whether it launched: it needs a loaded
-    /// archive and readings, and happens once.
+    /// readings, every stored value, no deep link, and the platform's own
+    /// cursors. Returns whether it launched: it needs a loaded archive and
+    /// readings, and happens once.
     pub fn launch(&mut self, t: f64, seed: u64) -> bool {
         if self.source.is_none() || self.sent.is_some() {
             return false;
@@ -135,8 +143,13 @@ impl Session {
         if let Err(e) = fs::create_dir_all(self.storage.dir()) {
             self.problems.push(Problem(format!("cannot create {}: {e}", self.storage.dir().display())));
         }
-        let launch =
-            Launch { seed, environment: environment.clone(), storage, deep_link: None, cursors: Vec::new() };
+        let launch = Launch {
+            seed,
+            environment: environment.clone(),
+            storage,
+            deep_link: None,
+            cursors: self.cursors.clone(),
+        };
         self.sent = Some(environment);
         self.send(t, MessageBody::Launch(launch));
         true
@@ -360,6 +373,7 @@ mod tests {
         assert!(!s.launch(2.0, 7), "no readings yet");
         s.set_readings(2.0, readings(300.0, 1.0));
         s.set_readings(2.5, readings(320.0, 1.0));
+        s.set_cursors(vec![desen_frame::Cursor::Default, desen_frame::Cursor::IBeam]);
         assert!(s.launch(3.0, 7));
         assert!(!s.launch(3.0, 7), "once");
         assert!(temp.0.join("storage").is_dir(), "the storage folder exists from launch on");
@@ -367,6 +381,7 @@ mod tests {
             let seen = core.seen.borrow();
             let MessageBody::Launch(launch) = &seen[1].body else { panic!("launch second") };
             assert_eq!((launch.seed, launch.environment.viewport.width), (7, 320.0));
+            assert_eq!(launch.cursors, [desen_frame::Cursor::Default, desen_frame::Cursor::IBeam]);
             assert_eq!(launch.environment, readings(320.0, 1.0).values());
         }
         s.set_readings(4.0, readings(320.0, 1.0));

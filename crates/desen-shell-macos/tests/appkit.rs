@@ -125,6 +125,9 @@ fn main() {
 
     autoreleasepool(|| clipboard(mt));
     autoreleasepool(|| edit_menu(mt));
+    // Cursors need the application's connection to the window server.
+    let _app = desen_shell_macos::platform::app::application(mt).unwrap();
+    autoreleasepool(cursors);
     println!("appkit: ok");
 }
 
@@ -157,6 +160,43 @@ fn clipboard(mt: desen_shell_macos::platform::objc::MainThread) {
     assert_eq!(mime_type(std::path::Path::new("notes.txt")).as_deref(), Some("text/plain"));
     assert_eq!(mime_type(std::path::Path::new("no-extension")), None);
     let _ = std::fs::remove_dir_all(&folder);
+}
+
+/// Every cursor `launch` lists is one AppKit has; an image the core drew
+/// becomes a cursor of its size in points (09 §5.8).
+#[cfg(target_os = "macos")]
+fn cursors() {
+    use desen_frame::Point;
+    use desen_shell::host::{Bitmap, CursorBitmap};
+    use desen_shell_macos::cursors::{Native, launch_cursors, native};
+    use desen_shell_macos::platform::cursor::{has_macos15_cursors, image_cursor, native_cursor};
+    use desen_shell_macos::platform::objc::{NSSize, Sel, send};
+
+    let macos15 = has_macos15_cursors();
+    for kind in launch_cursors(macos15) {
+        let native = native(kind, macos15).unwrap();
+        native_cursor(native).unwrap_or_else(|e| panic!("{kind:?} as {native:?}: {e}"));
+    }
+    // The shared cursors are AppKit's own objects.
+    assert_eq!(
+        native_cursor(Native::IBeam).unwrap().as_ptr(),
+        native_cursor(Native::IBeam).unwrap().as_ptr()
+    );
+    let image = CursorBitmap {
+        bitmap: Bitmap { width: 8, height: 4, pixels: vec![0x80; 8 * 4 * 4] },
+        hotspot: Point { x: 2.0, y: 2.0 },
+    };
+    let cursor = image_cursor(&image, 2.0).unwrap();
+    // SAFETY: `-image` returns the cursor's +0 NSImage; `-size` NSSize;
+    // `-hotSpot` NSPoint.
+    let (size, hotspot): (NSSize, desen_shell_macos::platform::objc::NSPoint) = unsafe {
+        let ns_image: *mut desen_shell_macos::platform::ffi::Object =
+            send(cursor.as_ptr(), Sel::register(c"image"), ());
+        (send(ns_image, Sel::register(c"size"), ()), send(cursor.as_ptr(), Sel::register(c"hotSpot"), ()))
+    };
+    assert_eq!((size.width, size.height, hotspot.x, hotspot.y), (4.0, 2.0, 1.0, 1.0));
+    let hidden = native_cursor(Native::Hidden).unwrap();
+    assert_ne!(hidden.as_ptr(), native_cursor(Native::Arrow).unwrap().as_ptr());
 }
 
 /// The main menu's Edit menu sends the standard actions with their chords.

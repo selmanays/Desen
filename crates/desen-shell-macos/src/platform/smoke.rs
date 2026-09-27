@@ -14,7 +14,8 @@
 //! and upright; the display link and the timer follow the tick planner;
 //! a window that cannot be seen suspends the app; the pointer clicks,
 //! drops a thing; text is typed into a field, marked text composed and
-//! committed, and the field's text copied and pasted; the pointer captures; keys go down and up, ⌘ included;
+//! committed, and the field's text copied and pasted; the cursor follows
+//! the pointer; the pointer captures; keys go down and up, ⌘ included;
 //! scroll events made the system's way pan
 //! the canvas; a resize shows the new size at once; the window closes (or
 //! the app quits).
@@ -40,6 +41,7 @@ use super::objc::{NSRange, NSRect, bool_of};
 use super::quartz;
 use super::view::{Callback, DesenView, Trace};
 use crate::args::SmokeEnd;
+use crate::cursors::{Native, Shown};
 use crate::events::{EVENT_FLAGS_CHANGED, EVENT_KEY_DOWN, EVENT_KEY_UP, FLAG_COMMAND};
 use crate::frame_bytes::{BITMAP_INFO, BITS_PER_COMPONENT, BITS_PER_PIXEL};
 use crate::keys::key_name;
@@ -281,6 +283,7 @@ fn steps() -> Vec<(&'static str, Step)> {
         ("type", type_text),
         ("compose", compose),
         ("clipboard", clipboard),
+        ("cursor", cursor),
         ("capture", capture),
         ("keys", keys),
         ("scroll", scroll),
@@ -1130,6 +1133,57 @@ fn clipboard(smoke: &Smoke) -> Result<Progress, String> {
                 }
                 other => Err(format!("the Edit menu's Paste sent {other:?}")),
             }
+        }
+    }
+}
+
+/// The cursor requests since `mark`: each kind and what the view shows.
+fn cursors_since(smoke: &Smoke) -> Vec<(desen_frame::Cursor, Shown)> {
+    smoke.trace.cursors.borrow().get(smoke.mark.get()..).map(<[_]>::to_vec).unwrap_or_default()
+}
+
+/// The Pages panel's page, at 1280 × 800 points.
+const PAGE: Point = Point { x: 120.0, y: 43.0 };
+
+/// The cursor follows the pointer (09 §5.8, schema/03 P3–P5): over the
+/// page item the core asks for `pointer` and over the text field for
+/// `i-beam`, and the view shows AppKit's own pointing hand and I-beam for
+/// them.
+fn cursor(smoke: &Smoke) -> Result<Progress, String> {
+    use desen_frame::Cursor;
+    match smoke.stage.get() {
+        0 => {
+            smoke.mark.set(smoke.trace.cursors.borrow().len());
+            mouse(smoke, c"mouseMoved:", MOUSE_MOVED, PAGE)?;
+            smoke.stage.set(1);
+            Ok(Progress::Wait)
+        }
+        1 => {
+            let seen = cursors_since(smoke);
+            if seen.is_empty() {
+                return Ok(Progress::Wait);
+            }
+            if seen != [(Cursor::Pointer, Shown::Native(Native::PointingHand))] {
+                return Err(format!("over the page the cursors were {seen:?}"));
+            }
+            mouse(smoke, c"mouseMoved:", MOUSE_MOVED, FIELD)?;
+            smoke.stage.set(2);
+            Ok(Progress::Wait)
+        }
+        _ => {
+            let seen = cursors_since(smoke);
+            if seen.len() < 2 {
+                return Ok(Progress::Wait);
+            }
+            if seen[1..] != [(Cursor::IBeam, Shown::Native(Native::IBeam))] {
+                return Err(format!("over the field the cursors were {seen:?}"));
+            }
+            let shown = smoke.view.with_state(|s| s.cursor()).flatten().ok_or("the view shows no cursor")?;
+            let ibeam = super::cursor::native_cursor(Native::IBeam).map_err(|e| e.to_string())?;
+            if shown.as_ptr() != ibeam.as_ptr() {
+                return Err("the view does not show AppKit's I-beam".into());
+            }
+            Ok(Progress::Done)
         }
     }
 }

@@ -124,6 +124,16 @@ fn cg_image(image: FrameImage) -> Result<Cf, Error> {
     unsafe { Cf::from_owned(cg) }.ok_or(Error::Nil("CGImageCreate"))
 }
 
+/// A `CGImage` of `width` × `height` premultiplied RGBA8 pixels in sRGB.
+pub fn cg_image_of(pixels: &[u8], width: usize, height: usize) -> Result<Cf, Error> {
+    let size = desen_frame::Size {
+        width: u32::try_from(width).map_err(|_| Error::Nil("an image size"))?,
+        height: u32::try_from(height).map_err(|_| Error::Nil("an image size"))?,
+    };
+    let image = FrameImage::new(pixels, size, 1.0).ok_or(Error::Nil("an image of that size"))?;
+    cg_image(image)
+}
+
 /// Shows `image` as `layer`'s contents at the density it was rendered at,
 /// without an implicit animation. Inside a live resize this joins the
 /// resize's Core Animation transaction.

@@ -11,11 +11,13 @@
 //! - [`text`]: the view as a text input client of the input methods.
 //! - [`pasteboard`]: the clipboard.
 //! - [`edit`]: the Edit menu's commands.
+//! - [`cursor`]: `cursor` requests as `NSCursor`s.
 //! - [`app`]: the application delegate, the window and the run.
 //! - [`smoke`]: `--smoke`, the window checking itself.
 
 pub mod app;
 pub mod appkit;
+pub mod cursor;
 pub mod edit;
 pub mod ffi;
 pub mod foundation;
