@@ -9,7 +9,6 @@ import { altGraphOf, keyName, keyText, modifiersOf, physicalName } from './keys.
 const RESPONSE_SIZE = 16 * 1024 * 1024;
 const ZOOM_LEVELS = [0.25, 0.33, 0.5, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3, 4, 5];
 const STORAGE_PREFIX = 'desen:';
-const WHEEL_SEQUENCE_GAP = 150;
 const LAST_GOOD_CACHE = 'desen-archives';
 const MAX_PANEL_ROWS = 200;
 
@@ -227,7 +226,6 @@ class WebShell {
     this.fetches = new Map();
     this.pendingAsync = 0;
     this.outbox = Promise.resolve();
-    this.wheel = { last: -Infinity, source: 'mouse' };
     this.gestureScale = 1;
     this.text = null;
     this.environment = null;
@@ -724,43 +722,26 @@ class WebShell {
     }
   }
 
-  // Mouse or trackpad (spec 09 §4.4 item 3): browsers do not say. A wheel
-  // sequence is classified by its first event and keeps that source: line
-  // or page deltas and whole-notch deltas (legacy wheelDelta a multiple of
-  // 120, or an integral |delta| of at least 50 on one axis) are a mouse;
-  // fractional, two-axis or small deltas are a trackpad.
-  wheelSource(event) {
-    const t = event.timeStamp;
-    if (t - this.wheel.last > WHEEL_SEQUENCE_GAP) {
-      let source = 'trackpad';
-      if (event.deltaMode !== 0) {
-        source = 'mouse';
-      } else if (event.deltaX === 0 && Number.isInteger(event.deltaY)) {
-        const legacy = event.wheelDeltaY;
-        if ((legacy && legacy % 120 === 0) || Math.abs(event.deltaY) >= 50) source = 'mouse';
-      }
-      this.wheel.source = source;
-    }
-    this.wheel.last = t;
-    return this.wheel.source;
-  }
-
+  // Browsers expose neither the device nor inertia, so every wheel input is
+  // `source: mouse`, `phase: none`, `momentum: false` (spec 09 §4.4 item 3).
   onWheel(event) {
     event.preventDefault();
     const unit = event.deltaMode === 1 ? 'line' : event.deltaMode === 2 ? 'page' : 'px';
     const scale = unit === 'px' ? this.zoom : 1;
-    const source = this.wheelSource(event);
-    this.sendWheel(event, { x: event.deltaX / scale, y: event.deltaY / scale }, unit, source, modifiersOf(event));
+    const delta = { x: event.deltaX / scale, y: event.deltaY / scale };
+    // A whole notch (line or page units, or an integral |delta| of at least
+    // 50 px) steps the shell's page zoom one level; anything finer, such as
+    // a pinch, zooms continuously.
+    const notch = unit !== 'px' || (Number.isInteger(event.deltaY) && Math.abs(event.deltaY) >= 50);
+    this.sendWheel(event, delta, unit, modifiersOf(event), notch);
   }
 
-  sendWheel(event, delta, unit, source, modifiers) {
+  sendWheel(event, delta, unit, modifiers, notch) {
     const id = this.input({
-      type: 'wheel', position: this.position(event), delta, unit, modifiers, source, phase: null, momentum: false,
+      type: 'wheel', position: this.position(event), delta, unit, modifiers, source: 'mouse', phase: null, momentum: false,
     });
-    if (modifiers.ctrl || modifiers.cmd) {
-      const zoom = source === 'mouse' ? { step: delta.y < 0 ? 1 : delta.y > 0 ? -1 : null }
-        : { factor: 2 ** (-delta.y / 100) };
-      if (zoom.step !== null) this.zoomCandidates.set(id, zoom);
+    if ((modifiers.ctrl || modifiers.cmd) && delta.y !== 0) {
+      this.zoomCandidates.set(id, notch ? { step: delta.y < 0 ? 1 : -1 } : { factor: 2 ** (-delta.y / 100) });
     }
   }
 
@@ -777,7 +758,7 @@ class WebShell {
     const ratio = event.scale / this.gestureScale;
     this.gestureScale = event.scale;
     const modifiers = { ...modifiersOf(event), ctrl: true };
-    this.sendWheel(event, { x: 0, y: -100 * Math.log2(ratio) }, 'px', 'trackpad', modifiers);
+    this.sendWheel(event, { x: 0, y: -100 * Math.log2(ratio) }, 'px', modifiers, false);
   }
 
   isMod(modifiers) {
