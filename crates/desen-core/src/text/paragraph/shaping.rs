@@ -3,7 +3,7 @@
 //! of each face used (TX5).
 
 use crate::text::bundled::BundledFamily;
-use crate::text::font::Tag;
+use crate::text::font::{GlyphId, Tag};
 use crate::text::registry::{FaceId, FontRegistry};
 use crate::text::shape::{ShapeOptions, shape};
 use crate::unicode::{GeneralCategory, general_category, graphemes};
@@ -19,6 +19,9 @@ pub(super) const GAP: u8 = 2;
 /// The grapheme is a line terminator (UAX #14 BK, CR, LF, NL): a hard break
 /// that is never drawn.
 pub(super) const TERMINATOR: u8 = 4;
+/// No face of the chain covers the grapheme: it is drawn as one `.notdef`
+/// of the requested family (TX4).
+pub(super) const NOTDEF: u8 = 8;
 
 /// A face a paragraph uses, with its metrics at the paragraph's size.
 #[derive(Debug, Clone, PartialEq)]
@@ -172,25 +175,17 @@ impl Faces<'_> {
     }
 
     /// TX4: the first face of the chain whose `cmap` maps every code point
-    /// of `cluster`; the requested family's face (drawing `.notdef`) when
-    /// none does.
-    fn for_cluster(&mut self, cluster: &str) -> usize {
-        let id = self
-            .chain
-            .iter()
-            .copied()
-            .find(|&id| self.fonts.face(id).is_some_and(|face| face.covers(cluster)))
-            .or_else(|| self.chain.first().copied());
-        match id {
-            Some(id) => self.index_of(id),
-            None => 0,
-        }
+    /// of `cluster`, or `None` when none does.
+    fn covering(&mut self, cluster: &str) -> Option<usize> {
+        let id =
+            self.chain.iter().copied().find(|&id| self.fonts.face(id).is_some_and(|f| f.covers(cluster)))?;
+        Some(self.index_of(id))
     }
 }
 
 /// Shapes `text` alone as one run, for the ellipsis and the space.
 fn shape_piece(faces: &mut Faces<'_>, text: &str) -> Piece {
-    let face_index = faces.for_cluster(text);
+    let face_index = faces.covering(text).unwrap_or(0);
     let mut piece = Piece { face: face_index, glyphs: Vec::new(), advance: 0.0 };
     let Some(face) = faces.used.get(face_index).and_then(|f| faces.fonts.face(f.id)) else {
         return piece;
@@ -225,8 +220,15 @@ pub(super) fn shape_text(fonts: &FontRegistry, text: &str, style: &TextStyle) ->
 
     let mut clusters: Vec<Grapheme> = Vec::new();
     for (start, cluster) in graphemes(text) {
-        let flags = classify(cluster);
-        let face = if flags & TERMINATOR != 0 { 0 } else { faces.for_cluster(cluster) };
+        let mut flags = classify(cluster);
+        let face = if flags & TERMINATOR != 0 {
+            0
+        } else {
+            faces.covering(cluster).unwrap_or_else(|| {
+                flags |= NOTDEF;
+                0
+            })
+        };
         clusters.push(Grapheme {
             start,
             end: start + cluster.len(),
@@ -245,9 +247,14 @@ pub(super) fn shape_text(fonts: &FontRegistry, text: &str, style: &TextStyle) ->
     while first < clusters.len() {
         let Some(head) = clusters.get(first).copied() else { break };
         let tag = tags.get(first).copied().unwrap_or(Tag(*b"latn"));
-        if head.has(TERMINATOR) {
+        if head.has(TERMINATOR | NOTDEF) {
+            let notdef = head.has(NOTDEF).then(|| notdef_advance(fonts, faces.used.first(), style.size));
             if let Some(g) = clusters.get_mut(first) {
                 g.glyph_start = glyphs.len();
+                if let Some(advance) = notdef {
+                    glyphs.push(GlyphPiece { glyph: 0, dx: 0.0, dy: 0.0 });
+                    g.advance = advance;
+                }
                 g.glyph_end = glyphs.len();
             }
             first += 1;
@@ -256,7 +263,7 @@ pub(super) fn shape_text(fonts: &FontRegistry, text: &str, style: &TextStyle) ->
         let mut last = first + 1;
         while let Some(next) = clusters.get(last) {
             let same_tag = tags.get(last).is_some_and(|t| *t == tag);
-            if next.has(TERMINATOR) || next.face != head.face || !same_tag {
+            if next.has(TERMINATOR | NOTDEF) || next.face != head.face || !same_tag {
                 break;
             }
             last += 1;
@@ -277,6 +284,14 @@ pub(super) fn shape_text(fonts: &FontRegistry, text: &str, style: &TextStyle) ->
     let ellipsis = shape_piece(&mut faces, "\u{2026}");
     let space = shape_piece(&mut faces, " ").advance;
     Shaped { faces: faces.used, graphemes: clusters, glyphs, ellipsis, space }
+}
+
+/// The advance of the `.notdef` glyph of `face` at `size`.
+fn notdef_advance(fonts: &FontRegistry, face: Option<&UsedFace>, size: f64) -> f64 {
+    match face.and_then(|f| fonts.face(f.id)) {
+        Some(face) if face.units_per_em() > 0.0 => face.advance(GlyphId::NOTDEF) * size / face.units_per_em(),
+        _ => 0.0,
+    }
 }
 
 /// Hands a shaped run's glyphs to the graphemes they belong to. Glyphs come

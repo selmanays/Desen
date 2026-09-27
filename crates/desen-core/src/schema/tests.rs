@@ -317,7 +317,7 @@ fn static_leaf_and_construct_rows() {
     assert_eq!(route.conventions, ["C22"]);
     let compare = get("logic.compare");
     assert_eq!((compare.syntax, compare.meaning), (Some("op binary"), "Comparison and membership → [L05]."));
-    assert_eq!(get("state.history.undo").syntax, Some("`undo $n` action'ı; `op undo`"));
+    assert_eq!(get("state.history.undo").syntax, Some("the `undo $n` action; `op undo`"));
     assert_eq!(get("data.pagination").activators, ["data.pagination.source"]);
     assert_eq!(get("state.mode").runtime, Runtime::Effective);
     // schema/04 "Okuma": no leaf of domains 11–17 is animatable.
