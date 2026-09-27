@@ -405,6 +405,19 @@ fn functions() {
     clean_home("  state.local: { $l: list<number> = [] }\n  geometry.size.width: first(reverse($l)) ?? 0\n");
 }
 
+/// 05 §14.2 item 3: an overload checks its arguments as its own call
+/// would, so a record literal with a field its parameter lacks does not
+/// pass that form (§5.5 item 3).
+#[test]
+fn an_overload_takes_record_literals_as_its_call_would() {
+    clean_home("  existence.visible: inside({ x: 1, y: 2 }, rect(0, 0, 10, 10))\n");
+    clean_home("  existence.visible: inside({ x: 1, y: 2, width: 3, height: 4 }, rect(0, 0, 10, 10))\n");
+    expect_home("D2601", "  existence.visible: inside({ x: 1, y: 2, z: 3 }, rect(0, 0, 10, 10))\n");
+    expect_home("D2601", "  existence.visible: inside({ x: 1, y: 2, width: 3 }, rect(0, 0, 10, 10))\n");
+    expect_home("D2601", "  geometry.size.width: union([{ x: 0, y: 0, width: 1, height: 1, z: 0 }]).width\n");
+    clean_home("  geometry.size.width: union([{ x: 0, y: 0, width: 1, height: 1 }]).width\n");
+}
+
 // ---- Actions -------------------------------------------------------------------------
 
 #[test]

@@ -38,7 +38,7 @@ mod tests;
 pub use cast::{convert, fits, type_test, zero};
 pub use env::{Env, EvalError, EvalResult, Locals};
 pub use library::{diagnostic_value, unimplemented_call};
-pub use statics::{NodeStatics, Statics};
+pub use statics::{CallStatics, NodeStatics, Statics};
 pub use text::{positional, text_of};
 
 use crate::syntax::node::Node;

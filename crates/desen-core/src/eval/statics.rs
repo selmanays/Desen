@@ -2,13 +2,15 @@
 //!
 //! A runtime value does not carry its static type, and a few meanings
 //! depend on it: a test of type `any` casts its value to boolean (05 §8.4
-//! item 2, §12 item 2), and `a ?? b` with `a: any` casts a present `a` to
-//! the type of `b` (§12 item 3). The checker records such facts by the
-//! address of the node they belong to (`Statics`), the compiled program
-//! carries its package's table and the runtime hands it to the evaluator
-//! through `Env::statics`. The checker's own constant calls read the table
-//! it is filling. A value no checker typed has no facts: its tests test
-//! presence and its `??` keeps a present left side as it is.
+//! item 2, §12 item 2), `a ?? b` with `a: any` casts a present `a` to the
+//! type of `b` (§12 item 3) and a call runs the overload the checker chose
+//! (§14.2 item 3). The checker records such facts by the address of the
+//! node they belong to (`Statics`), the compiled program carries its
+//! package's table and the runtime hands it to the evaluator through
+//! `Env::statics`. The checker's own constant calls read the table it is
+//! filling. A value no checker typed has no facts: its tests test presence,
+//! its `??` keeps a present left side as it is and each overloaded function
+//! takes the first form its runtime arguments fit.
 
 use std::collections::BTreeMap;
 
@@ -25,6 +27,19 @@ pub struct NodeStatics {
     /// For `a ?? b` with `a: any` and `b` of another type: the type of
     /// `b`, which a present `a` is cast to (05 §12 item 3).
     pub coalesce: Option<Type>,
+    /// For a function call: the form the checker chose and its result.
+    pub call: Option<CallStatics>,
+}
+
+/// What the checker chose for a function call.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CallStatics {
+    /// The index of the chosen overload in the function's signature
+    /// (05 §14.2 item 3).
+    pub form: usize,
+    /// The call's result type with the form's type variables bound; `any`
+    /// for one no argument bound.
+    pub result: Type,
 }
 
 /// Static facts by the address of their node. Each entry holds its node's

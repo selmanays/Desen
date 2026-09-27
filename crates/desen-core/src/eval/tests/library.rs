@@ -1,6 +1,7 @@
 //! The function library (spec 05 §15).
 
 use super::*;
+use crate::eval::CallStatics;
 use crate::value::Color;
 
 fn b(x: bool) -> Value {
@@ -57,6 +58,35 @@ fn math() {
     assert_eq!(ok("atan2(0, -1)"), Value::Angle(180.0));
 }
 
+/// Evaluates `source` with the checker's choice of `form` recorded for its
+/// outermost call.
+fn run_form(source: &str, form: usize) -> EvalResult<Value> {
+    let value = parse(source);
+    let mut env = FakeEnv::new();
+    if let Some(statics) = env.statics.entry(&value) {
+        statics.call = Some(CallStatics { form, result: Type::Any });
+    }
+    evaluate(&value, &mut Locals::new(), &mut env)
+}
+
+/// 05 §14.2 item 3: a call runs the form the checker chose, whatever its
+/// runtime arguments would fit, and an argument that does not fit the
+/// chosen form fails as its `any` cast would (R7006).
+#[test]
+fn a_call_runs_the_recorded_form() {
+    let inside = "inside(rect(1, 1, 3, 2), rect(0, 0, 3, 3))";
+    assert_eq!(run_form(inside, 0), Ok(b(false)));
+    assert_eq!(run_form(inside, 1), Ok(b(true)), "the Point form tests the corner");
+    assert_eq!(run_form("inside(point(1, 1), rect(0, 0, 3, 3))", 0).unwrap_err().code, "R7006");
+    assert_eq!(run_form("count({ a: 1 })", 1), Ok(num(1.0)));
+    assert_eq!(run_form("count({ a: 1 })", 0).unwrap_err().code, "R7006");
+    assert_eq!(run_form("count(\"abc\")", 0).unwrap_err().code, "R7006");
+    assert_eq!(run_form("index-of(\"abc\", \"b\")", 1), Ok(num(1.0)));
+    assert_eq!(run_form("index-of(\"abc\", \"b\")", 0).unwrap_err().code, "R7006");
+    assert_eq!(run_form("slice(\"abc\", 1)", 0).unwrap_err().code, "R7006");
+    assert_eq!(run_form("slice([1, 2], 1)", 1).unwrap_err().code, "R7006");
+}
+
 #[test]
 fn geometry() {
     assert_eq!(ok("point(1, 2)"), point(1.0, 2.0));
@@ -68,11 +98,11 @@ fn geometry() {
     assert_eq!(ok("inside(point(11, 0), rect(0, 0, 10, 10))"), b(false));
     assert_eq!(ok("inside(point(5, 5), none)"), b(false));
     assert_eq!(ok("inside(none, rect(0, 0, 1, 1))"), b(false));
-    // The Point form comes first and a Rect is a Point (05 §3.7 item 7), so
-    // a Rect `p` takes it, as in the checker: only its corner counts.
+    // The Rect form comes first (05 §15.2): a Rect `p` lies wholly inside.
     assert_eq!(ok("inside(rect(1, 1, 2, 2), rect(0, 0, 3, 3))"), b(true));
-    assert_eq!(ok("inside(rect(1, 1, 3, 2), rect(0, 0, 3, 3))"), b(true));
+    assert_eq!(ok("inside(rect(1, 1, 3, 2), rect(0, 0, 3, 3))"), b(false));
     assert_eq!(ok("inside(rect(4, 4, 1, 1), rect(0, 0, 3, 3))"), b(false));
+    assert_eq!(ok("inside({ x: 3, y: 3, width: -3, height: -3 }, rect(0, 0, 3, 3))"), b(true));
     let mut env = FakeEnv::new().var("p", text("corner"));
     assert_eq!(run_in(&mut env, "inside($p, rect(0, 0, 3, 3))").unwrap_err().code, "R7006");
     assert_eq!(ok("intersection(rect(0, 0, 10, 10), rect(5, 5, 10, 10))"), rect(5.0, 5.0, 5.0, 5.0));

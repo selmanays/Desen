@@ -1913,11 +1913,24 @@ fn alternatives(pattern: &Value) -> Vec<&Value> {
     }
 }
 
-fn list_items(value: &Value) -> Option<&[Value]> {
+/// The items of a list literal.
+pub(crate) fn list_items(value: &Value) -> Option<&[Value]> {
     match value {
         Value::List(items) => Some(items),
         Value::Expr(node) => match &**node {
             Node::List { items } => Some(items),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// The entries of a record or map literal.
+pub(crate) fn record_entries(value: &Value) -> Option<&[(Rc<str>, Value)]> {
+    match value {
+        Value::Record(record) => Some(record.entries()),
+        Value::Expr(node) => match &**node {
+            Node::Record { entries } => Some(entries),
             _ => None,
         },
         _ => None,

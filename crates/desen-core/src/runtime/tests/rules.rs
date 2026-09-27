@@ -751,6 +751,53 @@ fn an_any_coalesce_casts_to_the_right_side() {
     assert!(failed.iter().all(|d| d.starts_with("R7006 screens/s.dsn#s/failed")), "{failed:#?}");
 }
 
+/// 05 §14.2 item 3: the choice of an overload is static, so a call runs
+/// the form the checker chose. An `any` argument must fit that form
+/// (R7006), and `inside`'s Rect form, listed first, tests a rectangle whole
+/// (§15.2).
+#[test]
+fn a_call_runs_the_overload_the_checker_chose() {
+    let package = package(
+        "s",
+        &[(
+            "screens/s.dsn",
+            "thing s\n  state.local: {\n    $map: any = { a: 1, b: 2 },\n    $text: any = \"abc\",\n    \
+             $point: any = { x: 1, y: 1 },\n    $counts: map<number> = { a: 1 },\n    $b: text = \"b\",\n  }\n\n  \
+             thing rect\n    content.text.value: inside(rect(1, 1, 20, 20), rect(0, 0, 10, 10)) ? \"y\" : \"n\"\n\n  \
+             thing point\n    content.text.value: inside(point(1, 1), rect(0, 0, 10, 10)) ? \"y\" : \"n\"\n\n  \
+             thing literal\n    content.text.value: inside({ x: 1, y: 1 }, rect(0, 0, 10, 10)) ? \"y\" : \"n\"\n\n  \
+             thing typed\n    content.text.value: \"{count($counts)}\"\n\n  \
+             thing counted\n    content.text.value: \"{count($map)}\"\n\n  \
+             thing indexed\n    content.text.value: \"{index-of($text, $b) ?? -1}\"\n\n  \
+             thing sliced\n    content.text.value: \"{count(slice($text, 1))}\"\n\n  \
+             thing cornered\n    content.text.value: inside($point, rect(0, 0, 10, 10)) ? \"y\" : \"n\"\n",
+        )],
+    );
+    let errors: Vec<_> = crate::check::check_package(&package).into_iter().filter(|d| d.is_error()).collect();
+    assert!(errors.is_empty(), "{errors:#?}");
+    let mut h = Harness::launch(&package);
+    let text = |h: &mut Harness, name: &str| {
+        let thing = h.find(&format!("screens/s.dsn#s/{name}"));
+        h.leaf(thing, "content.text.value")
+    };
+    assert_eq!(text(&mut h, "rect"), Value::text("n"), "the whole rectangle is not inside");
+    assert_eq!(text(&mut h, "point"), Value::text("y"));
+    assert_eq!(text(&mut h, "literal"), Value::text("y"));
+    assert_eq!(text(&mut h, "typed"), Value::text("1"));
+    for name in ["counted", "indexed", "sliced", "cornered"] {
+        assert_eq!(text(&mut h, name), Value::text(""), "{name}: the leaf falls back to its default");
+    }
+    let mut failed: Vec<String> = h
+        .diagnostics()
+        .into_iter()
+        .filter_map(|d| {
+            d.strip_prefix("R7006 screens/s.dsn#s/").map(|d| d.split(':').next().unwrap_or("").to_string())
+        })
+        .collect();
+    failed.sort();
+    assert_eq!(failed, ["cornered", "counted", "indexed", "sliced"]);
+}
+
 /// schema/00 §13.1–§13.2: a bound carries its unit and an `every` range
 /// holds for each item or field, so duration, angle, list and record leaves
 /// out of their ranges are clamped, or take their default for `> a`.

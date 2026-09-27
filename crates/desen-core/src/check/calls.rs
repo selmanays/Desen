@@ -1,12 +1,16 @@
 //! Calls (spec 05 §14): overload selection, type variables, lambdas and
-//! the calls whose constant arguments fail at every run (D2605).
+//! the calls whose constant arguments fail at every run (D2605). The
+//! choice of an overload is static: the form a call takes and its result
+//! type are recorded for the evaluator (`eval::statics`).
 
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
+use super::expr::{list_items, record_entries};
 use super::sig::{Overload, SigType, type_var};
 use super::types::is_numeric;
 use super::{At, Checker, Cx, LocalKind};
+use crate::eval::CallStatics;
 use crate::schema;
 use crate::syntax::node::Node;
 use crate::types::{Field, Type};
@@ -57,7 +61,8 @@ impl<'a> Checker<'a> {
         let Some(overloads) = entry.ty.and_then(super::sig::signatures) else { return Type::Any };
         let tree = entry.path.starts_with("logic.functions.data.tree-");
         let errors = self.out.iter().filter(|d| d.is_error()).count();
-        let ty = self.overloads_with(at, function, &overloads, args, expected, cx, tree);
+        let (ty, form) = self.overloads_with(at, function, &overloads, args, expected, cx, tree);
+        self.record_call(at, form.map(|form| CallStatics { form, result: ty.clone() }));
         // Only a well-typed call is evaluated.
         if self.quiet == 0 && self.out.iter().filter(|d| d.is_error()).count() > errors {
             return ty;
@@ -75,9 +80,11 @@ impl<'a> Checker<'a> {
         expected: Option<&Type>,
         cx: &Cx,
     ) -> Type {
-        self.overloads_with(at, what, overloads, args, expected, cx, false)
+        self.overloads_with(at, what, overloads, args, expected, cx, false).0
     }
 
+    /// Chooses the overload of a call (05 §14.2 item 3) and types the
+    /// call; returns its type and the chosen form's index.
     #[allow(clippy::too_many_arguments)]
     fn overloads_with(
         &mut self,
@@ -88,7 +95,7 @@ impl<'a> Checker<'a> {
         _expected: Option<&Type>,
         cx: &Cx,
         tree: bool,
-    ) -> Type {
+    ) -> (Type, Option<usize>) {
         // A lambda where no form takes a function is D2604 (05 §14.4).
         for (i, arg) in args.iter().enumerate() {
             let fits = overloads.iter().any(|o| {
@@ -106,7 +113,7 @@ impl<'a> Checker<'a> {
                         self.expr(arg, None, cx);
                     }
                 }
-                return Type::Any;
+                return (Type::Any, None);
             }
         }
         // Plain arguments are typed once; lambdas after an overload is chosen.
@@ -125,12 +132,13 @@ impl<'a> Checker<'a> {
         // node may stand for it.
         let args_unresolved = self.unresolved != before;
         let mut lit_error = false;
-        for overload in overloads {
+        for (form, overload) in overloads.iter().enumerate() {
             if !overload.accepts_count(args.len()) {
                 continue;
             }
             if let Some(vars) = self.try_overload(overload, args, &arg_types, tree, &mut lit_error) {
-                return self.finish_call(at, overload, args, &arg_types, vars, args_unresolved, cx);
+                let ty = self.finish_call(at, overload, args, &arg_types, vars, args_unresolved, cx);
+                return (ty, Some(form));
             }
         }
         if lit_error {
@@ -171,7 +179,7 @@ impl<'a> Checker<'a> {
                 self.lambda(arg, params, body, &[Type::Any, Type::Number], None, true, cx);
             }
         }
-        Type::Any
+        (Type::Any, None)
     }
 
     /// Whether `overload` accepts the arguments; binds type variables.
@@ -233,10 +241,54 @@ impl<'a> Checker<'a> {
                     if !self.assignable(&ty, &want) && !self.assignable(&ty.non_optional(), &want) {
                         return None;
                     }
+                    if !self.literal_fields_fit(arg, &want, 0) {
+                        return None;
+                    }
                 }
             }
         }
         Some(vars)
+    }
+
+    /// Whether the record literals of an argument, the argument itself and
+    /// those inside its list and record literals, name only fields of the
+    /// record types they meet in `want`. An overload checks its arguments
+    /// as its own call would, where another field is D2401 (05 §14.2 item
+    /// 3, §5.5 item 3); the arguments themselves were typed without it.
+    fn literal_fields_fit(&self, arg: &Value, want: &Type, depth: u32) -> bool {
+        if depth > 64 {
+            return true;
+        }
+        if let Some(entries) = record_entries(arg) {
+            let target = self
+                .members(want)
+                .into_iter()
+                .map(|member| self.expand(&member))
+                .find(|member| matches!(member, Type::Record(_) | Type::Map(_) | Type::Any));
+            return match target {
+                Some(Type::Record(fields)) => entries.iter().all(|(key, value)| {
+                    fields
+                        .iter()
+                        .find(|field| field.name == *key)
+                        .is_some_and(|field| self.literal_fields_fit(value, &field.ty, depth + 1))
+                }),
+                Some(Type::Map(element)) => {
+                    entries.iter().all(|(_, value)| self.literal_fields_fit(value, &element, depth + 1))
+                }
+                _ => true,
+            };
+        }
+        if let Some(items) = list_items(arg) {
+            let element = self.members(want).into_iter().find_map(|member| match self.expand(&member) {
+                Type::List(element) => Some(*element),
+                _ => None,
+            });
+            return match element {
+                Some(element) => items.iter().all(|item| self.literal_fields_fit(item, &element, depth + 1)),
+                None => true,
+            };
+        }
+        true
     }
 
     /// Checks the chosen overload's arguments for real and types the result.

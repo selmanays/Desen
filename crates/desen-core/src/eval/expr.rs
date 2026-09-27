@@ -127,7 +127,7 @@ impl<'a> Eval<'a> {
             Node::Qualified { package, name } => {
                 Err(EvalError::not_implemented(&format!("The dependency name `{package}::{name}`")))
             }
-            Node::Call { function, args } => self.call(function, args),
+            Node::Call { function, args } => self.call(node, function, args),
             Node::Member { .. } => self.member(node),
             Node::StateOf { target, name } => match self.value(target)? {
                 Value::None => Ok(Value::None),
@@ -345,7 +345,7 @@ impl<'a> Eval<'a> {
         }
     }
 
-    fn call(&mut self, function: &str, args: &[Value]) -> EvalResult<Value> {
+    fn call(&mut self, node: &Node, function: &str, args: &[Value]) -> EvalResult<Value> {
         let mut evaluated = Vec::with_capacity(args.len());
         for arg in args {
             evaluated.push(match arg.as_node() {
@@ -353,7 +353,7 @@ impl<'a> Eval<'a> {
                 _ => Arg::Value(self.value(arg)?),
             });
         }
-        library::call(self, function, &evaluated)
+        library::call(self, node, function, &evaluated)
     }
 
     /// Runs a lambda body with its parameters bound (05 §14.4).

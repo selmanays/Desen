@@ -83,6 +83,11 @@ fn optional_rect(a: &Args<'_, '_>, i: usize) -> EvalResult<Option<Rect>> {
     }
 }
 
+fn point_arg(a: &Args<'_, '_>, i: usize) -> EvalResult<(f64, f64)> {
+    let value = a.value(i)?;
+    point_of(value).ok_or_else(|| kind_error(a.name, "a desen::Point", value))
+}
+
 fn rect_arg(a: &Args<'_, '_>, i: usize) -> EvalResult<Rect> {
     let value = a.value(i)?;
     rect_of(value).map(Rect::normalized).ok_or_else(|| kind_error(a.name, "a desen::Rect", value))
@@ -100,21 +105,20 @@ pub(super) fn call(a: &Args<'_, '_>) -> EvalResult<Value> {
             a.arity(2, 2)?;
             record(&[("x", a.number(0)?), ("y", a.number(1)?)])
         }
-        "rect" if a.len() == 2 => {
-            let corner = |i: usize| {
-                let value = a.value(i)?;
-                point_of(value).ok_or_else(|| kind_error(a.name, "a desen::Point", value))
-            };
-            let ((ax, ay), (bx, by)) = (corner(0)?, corner(1)?);
-            let (x, y) = (ax.min(bx), ay.min(by));
-            Rect { x, y, width: ax.max(bx) - x, height: ay.max(by) - y }.value()
-        }
-        "rect" => {
-            a.arity(4, 4)?;
-            Rect { x: a.number(0)?, y: a.number(1)?, width: a.number(2)?, height: a.number(3)? }
-                .normalized()
-                .value()
-        }
+        "rect" => match a.form(|| usize::from(a.len() == 2)) {
+            1 => {
+                a.arity(2, 2)?;
+                let ((ax, ay), (bx, by)) = (point_arg(a, 0)?, point_arg(a, 1)?);
+                let (x, y) = (ax.min(bx), ay.min(by));
+                Rect { x, y, width: ax.max(bx) - x, height: ay.max(by) - y }.value()
+            }
+            _ => {
+                a.arity(4, 4)?;
+                Rect { x: a.number(0)?, y: a.number(1)?, width: a.number(2)?, height: a.number(3)? }
+                    .normalized()
+                    .value()
+            }
+        },
         "intersects" => {
             a.arity(2, 2)?;
             Ok(Value::Boolean(match (optional_rect(a, 0)?, optional_rect(a, 1)?) {
@@ -126,20 +130,27 @@ pub(super) fn call(a: &Args<'_, '_>) -> EvalResult<Value> {
         }
         "inside" => {
             a.arity(2, 2)?;
-            // Overloads are tried in table order against the arguments'
-            // checked types (05 §14.2 item 3), and every desen::Rect is a
-            // desen::Point (05 §3.7 item 7), so the first form,
-            // `inside(p: desen::Point?, …)`, takes every `p` that checks, as
-            // in the checker; the Rect form after it is never chosen. `p` is
-            // projected onto its `x` and `y` (05 §3.8).
-            let p = match a.value(0)? {
-                Value::None => None,
-                value => Some(point_of(value).ok_or_else(|| kind_error(a.name, "a desen::Point", value))?),
+            // The Rect form comes first, so a `p` that is a desen::Rect
+            // is tested whole (05 §15.2); a desen::Point takes the second.
+            let inside = match a.form(|| usize::from(a.value(0).ok().and_then(rect_of).is_none())) {
+                0 => match (optional_rect(a, 0)?, optional_rect(a, 1)?) {
+                    (Some(p), Some(r)) => {
+                        p.x >= r.x && p.right() <= r.right() && p.y >= r.y && p.bottom() <= r.bottom()
+                    }
+                    _ => false,
+                },
+                _ => {
+                    let p = match a.value(0)? {
+                        Value::None => None,
+                        _ => Some(point_arg(a, 0)?),
+                    };
+                    match (p, optional_rect(a, 1)?) {
+                        (Some((x, y)), Some(r)) => x >= r.x && x <= r.right() && y >= r.y && y <= r.bottom(),
+                        _ => false,
+                    }
+                }
             };
-            Ok(Value::Boolean(match (p, optional_rect(a, 1)?) {
-                (Some((x, y)), Some(r)) => x >= r.x && x <= r.right() && y >= r.y && y <= r.bottom(),
-                _ => false,
-            }))
+            Ok(Value::Boolean(inside))
         }
         "intersection" => {
             a.arity(2, 2)?;
@@ -155,24 +166,27 @@ pub(super) fn call(a: &Args<'_, '_>) -> EvalResult<Value> {
             }
             Rect { x, y, width: right - x, height: bottom - y }.value()
         }
-        "union" if a.len() == 1 => {
-            let mut rects = Vec::new();
-            for item in a.list(0)? {
-                rects.push(
-                    rect_of(item)
-                        .map(Rect::normalized)
-                        .ok_or_else(|| kind_error(a.name, "desen::Rect items", item))?,
-                );
+        "union" => match a.form(|| usize::from(a.len() == 1)) {
+            1 => {
+                a.arity(1, 1)?;
+                let mut rects = Vec::new();
+                for item in a.list(0)? {
+                    rects.push(
+                        rect_of(item)
+                            .map(Rect::normalized)
+                            .ok_or_else(|| kind_error(a.name, "desen::Rect items", item))?,
+                    );
+                }
+                match rects.split_first() {
+                    None => Ok(Value::None),
+                    Some((first, rest)) => rest.iter().fold(*first, |acc, r| union_of(acc, *r)).value(),
+                }
             }
-            match rects.split_first() {
-                None => Ok(Value::None),
-                Some((first, rest)) => rest.iter().fold(*first, |acc, r| union_of(acc, *r)).value(),
+            _ => {
+                a.arity(2, 2)?;
+                union_of(rect_arg(a, 0)?, rect_arg(a, 1)?).value()
             }
-        }
-        "union" => {
-            a.arity(2, 2)?;
-            union_of(rect_arg(a, 0)?, rect_arg(a, 1)?).value()
-        }
+        },
         _ => Err(EvalError::new("D2602", format!("There is no function `{}`.", a.name))),
     }
 }
