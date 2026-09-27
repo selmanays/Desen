@@ -223,6 +223,41 @@ fn a_two_way_input_value_takes_built_in_writes() {
     assert_eq!(h.rt.effective(&mut *h.host, free, "interaction.cursor"), Value::symbol("i-beam"));
 }
 
+/// schema/00 §9.2 item 2: a line whose value is an lvalue is two-way
+/// whatever its value, so an optional lvalue that is `none` still takes
+/// built-in writes, also after one cleared it.
+#[test]
+fn a_two_way_bind_to_an_optional_that_is_none_takes_built_in_writes() {
+    let package = package(
+        "s",
+        &[(
+            "screens/s.dsn",
+            "thing s\n  state.local: { $sel: text?, $picked: text? = \"b\" }\n\n  \
+             thing list\n    manipulation.selection.mode: single\n    manipulation.selection.value: $sel\n\n  \
+             thing other\n    manipulation.selection.mode: single\n    manipulation.selection.value: $picked\n",
+        )],
+    );
+    let mut h = Harness::launch(&package);
+    let s = h.find("screens/s.dsn#s");
+    let [list, other] = ["list", "other"].map(|n| h.find(&format!("screens/s.dsn#s/{n}")));
+    let host = &mut *h.host;
+    let leaf = "manipulation.selection.value";
+    assert_eq!(h.rt.bind_source(host, list, leaf), BindSource::TwoWay);
+    assert_eq!(h.rt.builtin_write(host, list, leaf, Value::text("a")), Ok(true));
+    assert_eq!(h.state(s, "sel"), Value::text("a"));
+    assert_eq!(h.leaf(list, leaf), Value::text("a"));
+
+    let host = &mut *h.host;
+    assert_eq!(h.rt.builtin_write(host, other, leaf, Value::None), Ok(true));
+    assert_eq!(h.state(s, "picked"), Value::None);
+    let host = &mut *h.host;
+    assert_eq!(h.rt.bind_source(host, other, leaf), BindSource::TwoWay);
+    assert_eq!(h.rt.builtin_write(host, other, leaf, Value::text("c")), Ok(true));
+    assert_eq!(h.state(s, "picked"), Value::text("c"));
+    assert_eq!(h.leaf(other, leaf), Value::text("c"));
+    assert!(h.diagnostics().is_empty());
+}
+
 #[test]
 fn effective_leaves_inherit() {
     let package = package(

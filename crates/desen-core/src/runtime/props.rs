@@ -343,7 +343,9 @@ fn resolve_leaf(cx: &mut Cx<'_>, g: &mut G, thing: ThingRef, leaf: &'static str)
 
 /// The source that currently assigns a leaf: a property line (its layer and
 /// written value) or, for a spread entry, the layer with `none`. `None`
-/// when no source assigns it.
+/// when no source assigns it. A bind leaf's line whose value is an lvalue
+/// is two-way whatever its value (schema/00 §9.2), so it assigns the leaf
+/// even while the lvalue is `none`.
 pub(crate) fn winning_line(
     cx: &mut Cx<'_>,
     g: &mut G,
@@ -352,6 +354,7 @@ pub(crate) fn winning_line(
 ) -> Option<(LayerKind, Value)> {
     let program = cx.w.program.clone();
     let (def, template) = cx.w.thing(thing).map(|t| (t.def, t.template))?;
+    let bind = schema::entry(leaf).is_some_and(|e| e.bind != schema::Bind::No);
     for candidate in candidates(&program, def, template, leaf) {
         match candidate {
             Candidate::Line(layer, index) => {
@@ -359,8 +362,13 @@ pub(crate) fn winning_line(
                     .def(if layer == LayerKind::Own { def } else { template.unwrap_or(def) })
                     .and_then(|d| d.layer.props.get(index))?;
                 let node = line_node(cx, g, thing, layer, index)?;
+                let two_way = bind && {
+                    let scope =
+                        Scope { cx: &mut *cx, g: &mut *g, site: Site::Thing(thing, layer), event: None };
+                    super::actions::is_lvalue(&scope, &line.value)
+                };
                 match cx.read(g, node).map(|v| extract(line, &v, leaf)) {
-                    Ok(Value::None) => continue,
+                    Ok(Value::None) if !two_way => continue,
                     _ => return Some((layer, line.value.clone())),
                 }
             }
