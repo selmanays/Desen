@@ -3,9 +3,10 @@
 //! entry's path to `api`, and percent-encoding.
 //!
 //! An absolute URL here is `scheme://host[:port][/path][?query]`: no user
-//! information, which a request could not carry, and no fragment, which a
-//! server never sees. `api` is such a URL without a query, and an entry's
-//! method value is one, or a path under `api` starting with `/`.
+//! information, which a request could not carry, no fragment, which a
+//! server never sees, and no whitespace or control character. `api` is
+//! such a URL without a query, and an entry's method value is one, or a
+//! path under `api` starting with `/` that is just as plain.
 
 use crate::syntax::lexer::is_name;
 
@@ -18,18 +19,24 @@ pub(crate) struct Absolute<'t> {
     pub authority_end: usize,
 }
 
+/// Whether a URL's text holds no fragment, which a server never sees, and
+/// no whitespace or control character, which a URL never holds.
+pub(crate) fn plain(text: &str) -> bool {
+    !text.chars().any(|c| c == '#' || c.is_whitespace() || c.is_control())
+}
+
 /// Splits `text` as an absolute URL; `None` when it is not one.
 pub(crate) fn absolute(text: &str) -> Option<Absolute<'_>> {
     let (scheme, after) = text.split_once("://")?;
     let mut scheme_chars = scheme.chars();
     let scheme_ok = scheme_chars.next().is_some_and(|c| c.is_ascii_alphabetic())
         && scheme_chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'));
-    if !scheme_ok || text.contains('#') {
+    if !scheme_ok || !plain(text) {
         return None;
     }
     let length = after.find(['/', '?']).unwrap_or(after.len());
     let authority = after.get(..length)?;
-    if authority.is_empty() || authority.contains(['@', '\\']) || authority.chars().any(char::is_whitespace) {
+    if authority.is_empty() || authority.contains(['@', '\\']) {
         return None;
     }
     let (host, port) = if authority.starts_with('[') {
@@ -141,6 +148,8 @@ mod tests {
             "https://user@acme.com",
             "https://acme.com:port",
             "https://acme.com/x#top",
+            "https://acme.com/a b",
+            "https://acme.com/a\tb",
             "1http://acme.com",
             "https://ac me.com",
         ] {

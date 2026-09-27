@@ -12,8 +12,9 @@
 //! the adapter would read differently from its author never passes: a
 //! name written twice in one object, an `api` with a query, user
 //! information or a fragment, an entry path that neither starts with `/`
-//! nor is a URL, a `fields` key of one segment and a `timeout` that is not
-//! a positive whole number are D4501.
+//! nor is a URL, a URL or path with a `#`, a space or a control character,
+//! a `fields` key of one segment and a `timeout` that is not a positive
+//! whole number are D4501.
 
 use std::collections::BTreeSet;
 use std::rc::Rc;
@@ -584,6 +585,16 @@ fn entry_format(section: &str, entry: &JsonMember, has_api: bool, out: &mut Vec<
                     continue;
                 }
                 if text.starts_with('/') {
+                    if !url::plain(text) {
+                        out.push(finding(
+                            "D4501",
+                            format!(
+                                "`{text}` is not a URL path: it holds a `#`, a space or a control character."
+                            ),
+                            value.span,
+                        ));
+                        continue;
+                    }
                     if !has_api {
                         out.push(finding(
                             "D4501",
