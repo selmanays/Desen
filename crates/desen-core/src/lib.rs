@@ -30,6 +30,7 @@ pub mod paint;
 pub mod reactive;
 pub mod schema;
 pub mod syntax;
+pub mod text;
 pub mod types;
 pub mod unicode;
 pub mod value;
