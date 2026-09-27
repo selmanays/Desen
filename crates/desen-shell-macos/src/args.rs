@@ -20,9 +20,10 @@ usage: desen-shell-macos [--package <dir> | --archive <file>] [--data <dir>]
   --data <dir>       the data folder (default: ~/Library/Application Support/<app>)
   --size WxH         the window's content size in points (default 1280x800,
                      or the size the window had last time)
-  --smoke [quit]     open the playground package's window, check it and end
-                     by itself; `quit` ends through the app's Quit instead of
-                     closing the window
+  --smoke [quit]     check the window of the package given with --package
+                     (the checks expect the repository's playground.desen)
+                     and end by itself, without taking focus; `quit` ends
+                     through the app's Quit instead of closing the window
   --seed <u64>       the launch seed of a smoke run (a normal run draws one)";
 
 /// The largest content side accepted, in points.
