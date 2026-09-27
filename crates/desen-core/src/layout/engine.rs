@@ -241,6 +241,9 @@ pub(super) struct Info {
     /// A virtual item measured for real in this layout (no size override).
     pub live: bool,
     pub counted: bool,
+    /// The node is a virtual item or has one among its in-flow descendants,
+    /// so measuring it can set a group's estimate (S7 step 2).
+    pub holds_virtual: bool,
     pub auto_min: [Option<(Option<f64>, f64)>; 2],
     /// On the path from a virtualizing scroller's anchor up to it: the
     /// node's world origin in the previous layout (S13, `mark_anchor_path`).
@@ -251,9 +254,14 @@ pub(super) struct Info {
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Item {
     pub id: NodeId,
+    /// The inputs L5 step 1 measures the child at.
+    pub main_in: AxisIn,
     pub cross_in: AxisIn,
     pub basis: f64,
     pub main: f64,
+    /// The cross size at `main_in` and `cross_in`, once it is measured.
+    pub basis_cross: Option<f64>,
+    /// The final cross size (L5 step 4), once the line is resolved.
     pub cross: f64,
     pub grow: f64,
     pub shrink: f64,
@@ -299,6 +307,8 @@ pub(super) struct Scratch {
     /// content at a size of its own, so the deeper it is, the more inputs it
     /// sees.
     pub sizes: Memo<CacheKey, Size>,
+    /// Fit widths by node and axis inputs, for `width_at`.
+    pub fit_widths: Memo<CacheKey, f64>,
     /// First baselines by node and border-box size (L12), for `baseline_of`.
     pub baselines: Memo<[u64; 2], Option<f64>>,
     pub flow_list: Vec<NodeId>,
@@ -548,12 +558,13 @@ impl<'a> Solver<'a> {
 
     /// Derives participation, effective direction, layout-ordered in-flow
     /// children, out-of-flow children and virtualization domains, top-down
-    /// without recursion.
+    /// without recursion, then which nodes hold virtual items.
     fn prepare(&mut self) {
         let capacity = self.tree.capacity();
         self.s.info.clear();
         self.s.info.resize(capacity, Info::default());
         self.s.sizes.reset(capacity);
+        self.s.fit_widths.reset(capacity);
         self.s.baselines.reset(capacity);
         self.s.flow_list.clear();
         self.s.out_list.clear();
@@ -633,6 +644,22 @@ impl<'a> Solver<'a> {
         }
         self.s.order = order;
         self.s.stack = stack;
+        if self.virtualize {
+            // `flow_list` lists a node's in-flow children after the node, so
+            // walking it backwards reaches every child before its parent.
+            for index in (0..self.s.flow_list.len()).rev() {
+                let child = self.flow_child(index);
+                if !self.is_virtual_item(child) && !self.info(child).holds_virtual {
+                    continue;
+                }
+                let parent = self.tree.parent(child);
+                for id in std::iter::once(child).chain(parent) {
+                    if let Some(info) = self.info_mut(id) {
+                        info.holds_virtual = true;
+                    }
+                }
+            }
+        }
     }
 
     // --- Virtualization (S7) ---------------------------------------------

@@ -112,6 +112,28 @@ impl Solver<'_> {
         size
     }
 
+    /// The border-box width `size_node` gives `id` at these inputs. A `fit`
+    /// width never reads the height (L4), so it is solved alone, and a flow
+    /// that reads only the width does not lay the node out at a height it
+    /// never uses. A node that holds a virtual item is measured in full, as
+    /// measuring it can set a group's estimate (S7 step 2).
+    pub fn width_at(&mut self, id: NodeId, w: AxisIn, h: AxisIn, ctx: ChildCtx) -> f64 {
+        match (w, h) {
+            (AxisIn::Fit(cap), AxisIn::Fit(_)) if !self.info(id).holds_virtual => {
+                // Keyed with an open height, which the width never reads.
+                let key = CacheKey::new(w, AxisIn::Fit(None), &ctx, self.style(id));
+                if let Some(width) = self.s.fit_widths.get(id, key) {
+                    return width;
+                }
+                let raw = self.fit(id, Axis::X, None, ctx);
+                let width = self.clamp(id, Axis::X, cap_to(raw, cap), ctx.reference);
+                self.s.fit_widths.put(id, key, width);
+                width
+            }
+            _ => self.size_node(id, w, h, ctx).width,
+        }
+    }
+
     /// The unclamped `fit` size on `axis` (L4): the larger of the content's
     /// fit size and the children's flow extent, plus padding. `other` is the
     /// border-box size on the other axis when known.
@@ -240,7 +262,9 @@ impl Solver<'_> {
         Size::from_axes(main, nonneg(line.sum_main + line.gaps), line.cross)
     }
 
-    /// L5 steps 1–2: the cross size each child is measured at, and its basis.
+    /// L5 steps 1–2: the inputs each child is measured at, and its basis:
+    /// the written basis, 0 for a flexible `fill` (L3), the exact main size,
+    /// or else the fit main size.
     fn prepare_items(
         &mut self,
         id: NodeId,
@@ -300,27 +324,50 @@ impl Solver<'_> {
                 }
                 SizeValue::Fill | SizeValue::Fit => AxisIn::Fit(None),
             };
-            let measured = match (flex_fill, cross_in) {
-                (true, AxisIn::Exact(c)) => Size::from_axes(main, 0.0, c),
-                _ => {
-                    let (w_in, h_in) = axes(main, main_in, cross_in);
-                    self.size_node(child, w_in, h_in, ctx)
+            let known_basis = match cs.basis.and_then(|b| b.resolve(fb.reference[mi])) {
+                Some(b) => Some(nonneg(b)),
+                None if flex_fill => Some(0.0),
+                None => match main_in {
+                    AxisIn::Exact(v) => Some(v),
+                    AxisIn::Fit(_) => None,
+                },
+            };
+            let (w_in, h_in) = axes(main, main_in, cross_in);
+            let (basis, measured) = match known_basis {
+                // Step 2: the fit main size, measured at the cross input. A
+                // row reads only the width.
+                None if main == Axis::X => (self.width_at(child, w_in, h_in, ctx), None),
+                None => {
+                    let size = self.size_node(child, w_in, h_in, ctx);
+                    (size.get(main), Some(size))
+                }
+                // Measuring would give only the cross size at the basis,
+                // which only a shrinking column reads (L6), so it waits until
+                // read. Measuring a child that holds a virtual item can set
+                // its group's estimate, which must not depend on what the
+                // flow reads, so such a child is measured now unless it is a
+                // `fill` with an exact cross size, whose size is known.
+                Some(basis) => {
+                    let now = self.info(child).holds_virtual
+                        && !(flex_fill && matches!(cross_in, AxisIn::Exact(_)));
+                    (basis, now.then(|| self.size_node(child, w_in, h_in, ctx)))
                 }
             };
-            let basis = match cs.basis.and_then(|b| b.resolve(fb.reference[mi])) {
-                Some(b) => nonneg(b),
-                None if flex_fill => 0.0,
-                None => measured.get(main),
+            let basis_cross = match cross_in {
+                AxisIn::Exact(c) => Some(c),
+                AxisIn::Fit(_) => measured.map(|m| m.get(cross)),
             };
             let grow = nonneg(finite(cs.grow));
             let shrink = nonneg(finite(cs.shrink));
             let flexible_main = matches!(cs.size(main), SizeValue::Fit | SizeValue::Fill);
             self.s.work.push(Item {
                 id: child,
+                main_in,
                 cross_in,
                 basis,
                 main: basis,
-                cross: measured.get(cross),
+                basis_cross,
+                cross: 0.0,
                 grow: if grow > 0.0 { grow } else { 1.0 },
                 shrink,
                 grower: (grow > 0.0 && cm.is_some()) || flex_fill,
@@ -354,7 +401,7 @@ impl Solver<'_> {
             if free > 0.0 {
                 grew = self.grow_items(base, len, cm - gaps, main, fb.reference);
             } else if free < 0.0 {
-                self.shrink_items(base, len, cm - gaps, main, fb.reference);
+                self.shrink_items(base, len, cm - gaps, main, fb);
             }
         }
         let ctx = fb.ctx();
@@ -445,7 +492,8 @@ impl Solver<'_> {
 
     /// Takes the negative free space from the shrinkers in proportion to
     /// `shrink × basis`, freezing each at its minimum (L5 step 3, L6).
-    fn shrink_items(&mut self, base: usize, len: usize, space: f64, main: Axis, reference: [Option<f64>; 2]) {
+    fn shrink_items(&mut self, base: usize, len: usize, space: f64, main: Axis, fb: &FlowBox) {
+        let reference = fb.reference;
         for _ in 0..=len {
             let (mut fixed, mut sum_basis, mut scaled) = (0.0, 0.0, 0.0);
             for it in (0..len).filter_map(|i| self.item(base + i)) {
@@ -470,7 +518,14 @@ impl Solver<'_> {
                 let floor = match self.style(it.id).min(main).and_then(|l| l.resolve(reference[main.index()]))
                 {
                     Some(m) => nonneg(m),
-                    None => self.auto_min(it.id, main, Some(it.cross)),
+                    None => {
+                        // Only a text's block minimum reads the other size.
+                        let width = match main {
+                            Axis::X => None,
+                            Axis::Y => Some(self.cross_at_basis(&mut it, main, fb)),
+                        };
+                        self.auto_min(it.id, main, width)
+                    }
                 };
                 if target < floor {
                     it.main = floor.min(it.basis);
@@ -485,6 +540,18 @@ impl Solver<'_> {
                 break;
             }
         }
+    }
+
+    /// The cross size of an item at the inputs L5 step 1 measures it at,
+    /// measured when first read.
+    fn cross_at_basis(&mut self, it: &mut Item, main: Axis, fb: &FlowBox) -> f64 {
+        if let Some(cross) = it.basis_cross {
+            return cross;
+        }
+        let (w_in, h_in) = axes(main, it.main_in, it.cross_in);
+        let cross = self.size_node(it.id, w_in, h_in, fb.ctx()).get(main.other());
+        it.basis_cross = Some(cross);
+        cross
     }
 
     /// L5 steps 5–7: main and cross positions and the `x`/`y` offsets of the
@@ -754,6 +821,7 @@ impl Solver<'_> {
 
     /// The automatic minimum of `id` on `axis`; `other` is its border-box
     /// size on the other axis, the width a text's block minimum breaks at.
+    /// The minimum on the x axis never reads it.
     fn auto_min(&mut self, id: NodeId, axis: Axis, other: Option<f64>) -> f64 {
         let style = self.style(id);
         if style.clipping || style.scrolls(axis) {

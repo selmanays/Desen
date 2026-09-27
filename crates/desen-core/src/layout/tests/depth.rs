@@ -114,3 +114,81 @@ fn nested_rows_and_columns_with_baseline_alignment_lay_out_in_time() {
     let scene = lay_out_in_time(scene);
     assert_row_texts_line_up(&scene, &texts);
 }
+
+/// L5 steps 2–3: a level whose main size is 50 % grows beside a growing text
+/// and a 40 px thing. Its basis, half the level above, is known without
+/// measuring, and it is laid out at the size it grows to, three quarters of
+/// the level above less half the text and the 40 px. Were it measured at its
+/// basis as well, every level would be laid out at twice as many sizes as the
+/// level above.
+#[test]
+fn nested_growing_percent_rows_and_columns_lay_out_in_time() {
+    for main in [Axis::X, Axis::Y] {
+        let along = |main_size, cross_size| match main {
+            Axis::X => sized(main_size, cross_size),
+            Axis::Y => sized(cross_size, main_size),
+        };
+        let flow = if main == Axis::X { Flow::Horizontal } else { Flow::Vertical };
+        let level = Style { flow, grow: 1.0, ..along(pct(50.0), SizeValue::Fit) };
+        let mut scene = Scene::new(1e7, 1e7);
+        let mut levels = vec![scene.root(level.clone())];
+        loop {
+            let parent = levels[levels.len() - 1];
+            scene.text(parent, Style { grow: 1.0, ..Style::DEFAULT }, "x yz");
+            if levels.len() == MAX_DEPTH as usize {
+                break;
+            }
+            scene.add(parent, along(px(40.0), px(10.0)));
+            levels.push(scene.add(parent, level.clone()));
+        }
+        let scene = lay_out_in_time(scene);
+        // The text is 4 characters wide and one line tall.
+        let fixed = 40.0 + if main == Axis::X { 4.0 * CHAR } else { LINE };
+        let mut size = 0.5e7;
+        for &level in &levels {
+            assert_close(scene.frame(level).size().get(main), size);
+            // Once nothing is left to grow, the next level keeps its basis.
+            let free = size / 2.0 - fixed;
+            size = if free > 0.0 { size / 2.0 + free / 2.0 } else { size / 2.0 };
+        }
+    }
+}
+
+/// L5 steps 1–3, L7: a clipping wrap's fit width is the width its row
+/// offers, so the row measures the wrap there for its basis, then shrinks it
+/// to four fifths of that beside a 20 % sibling, and the next row fills the
+/// wrap's content box. The row reads only the width at the basis: were the
+/// wrap's height solved there too, every row would be laid out at twice as
+/// many widths as the row above.
+#[test]
+fn nested_shrinking_wraps_lay_out_in_time() {
+    let row = Style { flow: Flow::Horizontal, ..Style::DEFAULT };
+    let wrap = Style {
+        flow: Flow::Wrap { line_gap: None, line_alignment: LineAlignment::Start },
+        clipping: true,
+        padding: Padding::all(1.0),
+        ..Style::DEFAULT
+    };
+    let mut scene = Scene::new(1e7, 800.0);
+    let mut rows = vec![scene.root(Style { width: SizeValue::Fill, ..row.clone() })];
+    let mut wraps = Vec::new();
+    while rows.len() < MAX_DEPTH as usize / 2 {
+        let parent = rows[rows.len() - 1];
+        let wrap = scene.add(parent, wrap.clone());
+        scene.add(parent, sized(pct(20.0), px(10.0)));
+        wraps.push(wrap);
+        rows.push(scene.add(wrap, row.clone()));
+    }
+    // Wider than the viewport, so every wrap's single line is too.
+    let leaf = Style { content: Content::Fixed { width: 2e7, height: 10.0 }, ..Style::DEFAULT };
+    scene.add(rows[rows.len() - 1], leaf);
+    let scene = lay_out_in_time(scene);
+    let mut width = 1e7;
+    for (index, &row) in rows.iter().enumerate() {
+        assert_close(scene.frame(row).width, width);
+        if let Some(&wrap) = wraps.get(index) {
+            assert_close(scene.frame(wrap).width, 0.8 * width);
+        }
+        width = (0.8 * width - 2.0).max(0.0);
+    }
+}
