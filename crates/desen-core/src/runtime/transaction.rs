@@ -13,7 +13,7 @@ use super::world::{Buried, Copy, CopyId, Declared, G, ThingRec, Txn, World};
 use crate::compile::{Program, ProgramTypes};
 use crate::reactive::NodeId;
 use crate::types::Type;
-use crate::value::Value;
+use crate::value::{Expr, List, Value};
 
 /// LIVE_CELLS (07 §16).
 pub(crate) const LIVE_CELLS: u64 = 100_000_000;
@@ -158,7 +158,8 @@ pub(crate) fn write_kept(w: &mut World, g: &mut G, cell: NodeId, value: Value) -
 /// The live state a transaction would commit (07 §16): the tally without
 /// the state of the things it unmounted, with the state of the things it
 /// mounted, and with the state cells written since the last commit
-/// counted again.
+/// counted again. A written cell's count changes by what its value does
+/// not share with the value last counted.
 struct Change {
     total: u64,
     gone: Vec<NodeId>,
@@ -196,25 +197,33 @@ fn live_change(cx: &mut Cx<'_>, g: &mut G, txn: &Txn) -> Change {
             state_cells(&program, cx.w, t, &mut fresh);
         }
     }
+    let mut rewritten: Vec<(NodeId, u64, Declared, Value)> = Vec::new();
     if !live.written.is_empty() {
         let gone: BTreeSet<&NodeId> = gone.iter().collect();
-        for cell in &live.written {
+        for (cell, before) in &live.written {
             if let Some((count, declared)) = live.cells.get(cell)
                 && !gone.contains(cell)
             {
                 total = total.saturating_sub(*count);
-                fresh.push((*cell, *declared));
+                rewritten.push((*cell, *count, *declared, before.clone()));
             }
         }
     }
-    let mut counter = Counter { types: &program.types, texts: BTreeMap::new() };
+    let mut counter = Counter { types: &program.types, texts: BTreeMap::new(), added: 0, removed: 0 };
     let any = Type::Any;
-    let mut counted = Vec::with_capacity(fresh.len());
+    let mut counted = Vec::with_capacity(fresh.len() + rewritten.len());
     for (cell, declared) in fresh {
         let ty = declared.ty(&program).unwrap_or(&any);
         let count = cx.read(g, cell).map_or(1, |value| counter.count(&value, ty));
         total = total.saturating_add(count);
         counted.push((cell, (count, declared)));
+    }
+    // The old values stay alive while counting, as the text cache needs.
+    for (cell, count, declared, before) in &rewritten {
+        let ty = declared.ty(&program).unwrap_or(&any);
+        let count = cx.read(g, *cell).map_or(1, |value| counter.recount(*count, before, &value, ty));
+        total = total.saturating_add(count);
+        counted.push((*cell, (count, *declared)));
     }
     Change { total, gone, counted }
 }
@@ -251,6 +260,10 @@ struct Counter<'a> {
     /// Code point counts of the long texts counted so far, by address: the
     /// values are alive and immutable while one count runs.
     texts: BTreeMap<usize, u64>,
+    /// The cells of the new parts and of the gone parts of the value being
+    /// recounted.
+    added: u64,
+    removed: u64,
 }
 
 impl Counter<'_> {
@@ -275,13 +288,8 @@ impl Counter<'_> {
             Value::Record(record) => {
                 let shape = self.shape(ty, value);
                 for (key, field) in record.iter() {
-                    let (key_cells, field_ty) = match &shape {
-                        Type::Record(fields) => {
-                            (0, fields.iter().find(|f| f.name == *key).map_or(&any, |f| &f.ty))
-                        }
-                        Type::Map(element) => (self.text(key), &**element),
-                        _ => (self.text(key), &any),
-                    };
+                    let key_cells = self.key_cells(&shape, key);
+                    let field_ty = field_type(&shape, key);
                     cells = cells.saturating_add(key_cells).saturating_add(self.count(field, field_ty));
                     if cells > LIVE_CELLS {
                         break;
@@ -304,6 +312,91 @@ impl Counter<'_> {
         cells
     }
 
+    /// The count of `new`, whose cell held `old` of `count` cells when it
+    /// was last counted: `count` less the gone parts plus the new ones.
+    /// Parts `new` shares with `old` hold the same cells, so a write to one
+    /// item of a long list counts that item. The new parts stop being
+    /// counted past LIVE_CELLS, and then so is the result.
+    fn recount(&mut self, count: u64, old: &Value, new: &Value, ty: &Type) -> u64 {
+        self.added = 0;
+        self.removed = 0;
+        self.change(old, new, ty);
+        count.saturating_sub(self.removed).saturating_add(self.added)
+    }
+
+    /// Adds up the cells that differ between an old and a new value of one
+    /// type: whole parts where they differ in kind, else a list's items by
+    /// position and a record's fields by key, skipping shared parts.
+    fn change(&mut self, old: &Value, new: &Value, ty: &Type) {
+        if self.added > LIVE_CELLS {
+            return;
+        }
+        let any = Type::Any;
+        match (old, new) {
+            (Value::List(a), Value::List(b)) if List::ptr_eq(a, b) => {}
+            (Value::Record(a), Value::Record(b)) if Rc::ptr_eq(a, b) => {}
+            (Value::Text(a), Value::Text(b)) if Rc::ptr_eq(a, b) => {}
+            (Value::Expr(a), Value::Expr(b)) if Expr::ptr_eq(a, b) => {}
+            (Value::List(a), Value::List(b)) => {
+                let shape = self.shape(ty, new);
+                let element = match &shape {
+                    Type::List(element) => element,
+                    _ => &any,
+                };
+                let common = a.len().min(b.len());
+                for (item, was) in b.iter().zip(a.iter()) {
+                    self.change(was, item, element);
+                }
+                for was in &a[common..] {
+                    let cells = self.count(was, element);
+                    self.removed = self.removed.saturating_add(cells);
+                }
+                for item in &b[common..] {
+                    self.add(item, element);
+                }
+            }
+            (Value::Record(a), Value::Record(b)) => {
+                let shape = self.shape(ty, new);
+                for (key, field) in b.iter() {
+                    let field_ty = field_type(&shape, key);
+                    match a.get(key) {
+                        Some(was) => self.change(was, field, field_ty),
+                        None => {
+                            let key_cells = self.key_cells(&shape, key);
+                            self.added = self.added.saturating_add(key_cells);
+                            self.add(field, field_ty);
+                        }
+                    }
+                }
+                for (key, was) in a.iter().filter(|(key, _)| b.get(key).is_none()) {
+                    let cells =
+                        self.key_cells(&shape, key).saturating_add(self.count(was, field_type(&shape, key)));
+                    self.removed = self.removed.saturating_add(cells);
+                }
+            }
+            _ => {
+                let cells = self.count(old, ty);
+                self.removed = self.removed.saturating_add(cells);
+                self.add(new, ty);
+            }
+        }
+    }
+
+    fn add(&mut self, value: &Value, ty: &Type) {
+        if self.added <= LIVE_CELLS {
+            let cells = self.count(value, ty);
+            self.added = self.added.saturating_add(cells);
+        }
+    }
+
+    /// The cells of a field's key: none in a record, a text's in a map.
+    fn key_cells(&mut self, shape: &Type, key: &Rc<str>) -> u64 {
+        match shape {
+            Type::Record(_) => 0,
+            _ => self.text(key),
+        }
+    }
+
     fn text(&mut self, text: &Rc<str>) -> u64 {
         if text.len() < SHARED_TEXT {
             return 1 + text.chars().count() as u64;
@@ -313,7 +406,8 @@ impl Counter<'_> {
     }
 
     /// The container type `ty` gives `value`: named types unfolded, and of
-    /// a union the first member of the value's kind.
+    /// a union the first member of the value's kind. Values of one kind
+    /// take the same shape.
     fn shape(&self, ty: &Type, value: &Value) -> Type {
         let fits = |member: &Type| match value {
             Value::List(_) => matches!(member, Type::List(_)),
@@ -326,5 +420,147 @@ impl Counter<'_> {
             }
             other => other,
         }
+    }
+}
+
+/// The type of a field under a record's shape: its declared type in a
+/// record, the element type in a map, else `any`.
+fn field_type<'t>(shape: &'t Type, key: &str) -> &'t Type {
+    const ANY: &Type = &Type::Any;
+    match shape {
+        Type::Record(fields) => fields.iter().find(|f| &*f.name == key).map_or(ANY, |f| &f.ty),
+        Type::Map(element) => element,
+        _ => ANY,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::runtime::NoCompute;
+    use crate::runtime::tests::{Harness, package};
+    use crate::runtime::world::Payload;
+
+    /// The tally holds exactly the state cells of the mounted things, each
+    /// with the count a count from scratch gives its value.
+    fn assert_tally_is_exact(h: &mut Harness) {
+        let program = h.rt.w.program.clone();
+        let mut cells = Vec::new();
+        for r in h.rt.w.pre_order() {
+            if let Some(t) = h.rt.w.thing(r) {
+                state_cells(&program, &h.rt.w, t, &mut cells);
+            }
+        }
+        let tallied: Vec<NodeId> = h.rt.w.live.cells.keys().copied().collect();
+        let mut mounted: Vec<NodeId> = cells.iter().map(|(cell, _)| *cell).collect();
+        mounted.sort();
+        assert_eq!(tallied, mounted, "the tally counts the mounted state cells");
+        let mut counter = Counter { types: &program.types, texts: BTreeMap::new(), added: 0, removed: 0 };
+        let mut total = 0;
+        for (cell, (count, declared)) in h.rt.w.live.cells.clone() {
+            let value = h.rt.g.read(cell, &mut NoCompute).unwrap_or(Value::None);
+            let ty = declared.ty(&program).cloned().unwrap_or(Type::Any);
+            assert_eq!(count, counter.count(&value, &ty), "the count of {cell}");
+            total += count;
+        }
+        assert_eq!(h.rt.w.live.total, total);
+        assert!(h.rt.w.live.written.is_empty());
+    }
+
+    /// 07 §16: counting only what a write changed gives the tally a count
+    /// from scratch gives, whatever the write shares with the old value.
+    #[test]
+    fn a_written_cell_is_counted_by_what_changed() {
+        let package = package(
+            "s",
+            &[
+                (
+                    "types.dsn",
+                    "type Item key id\n  id: text\n  title: text\n  tags: map<number>\n  extra: any\n",
+                ),
+                (
+                    "screens/s.dsn",
+                    "thing s\n  state.local: {\n    $n = 0,\n    \
+                     $items: list<Item> = map(range(40), $i -> { id: \"i{$i}\", title: \"Item {$i}\", \
+                     tags: { a: $i, b: 2 }, extra: [$i, \"x\"] }),\n    \
+                     $loose: any = { k: [1, 2, { deep: \"t\" }], m: { z: \"zz\" } },\n    \
+                     $words: map<text> = { one: \"1\" },\n    $text = \"hello\",\n  }\n\n  \
+                     thing edit\n    interaction.pointer.click: [\n      \
+                     set $items[3].title = \"edited {$n} ü\",\n      increment $n,\n    ]\n\n  \
+                     thing insert\n    interaction.pointer.click: [\n      \
+                     add { id: \"n{$n}\", title: \"new\", tags: {}, extra: none } to $items at 2,\n      \
+                     increment $n,\n    ]\n\n  \
+                     thing drop\n    interaction.pointer.click: remove $items[5] from $items\n\n  \
+                     thing tag\n    interaction.pointer.click: set $items[7].tags = { a: 1, c: 30, dd: 4 }\n\n  \
+                     thing extra\n    interaction.pointer.click: set $items[8].extra = { list: [1, \"two\"] }\n\n  \
+                     thing loose\n    interaction.pointer.click: set $loose = { k: [1, 2, 3, \"four\"], n: $n }\n\n  \
+                     thing wrap\n    interaction.pointer.click: set $loose = [$loose, \"wrapped\"]\n\n  \
+                     thing words\n    interaction.pointer.click: [\n      \
+                     set $words = { one: \"uno\", two: \"dos\" },\n      set $text = \"{$text}!\",\n    ]\n\n  \
+                     thing turn\n    interaction.pointer.click: set $items = reverse($items)\n\n  \
+                     thing cut\n    interaction.pointer.click: set $items = slice($items, 0, 10)\n\n  \
+                     thing row\n    state.local: { $seen = $item.title }\n    \
+                     structure.each: $items as $item\n",
+                ),
+            ],
+        );
+        let mut h = Harness::launch(&package);
+        assert_tally_is_exact(&mut h);
+        let steps =
+            ["edit", "insert", "drop", "tag", "extra", "loose", "wrap", "words", "turn", "edit", "cut"];
+        for step in steps.into_iter().chain(steps) {
+            let thing = h.find(&format!("screens/s.dsn#s/{step}"));
+            h.click(thing);
+            assert!(h.diagnostics().is_empty(), "{step}");
+            assert_tally_is_exact(&mut h);
+        }
+        let s = h.find("screens/s.dsn#s");
+        assert_eq!(h.state(s, "n"), Value::Number(6.0));
+        assert!(matches!(h.state(s, "items"), Value::List(items) if items.len() == 10));
+        assert_eq!(h.rt.children(s).len(), 10 + 10, "ten controls and ten rows");
+    }
+
+    /// 07 §4.2 item 2, §16: a write that shares all but one item with the
+    /// old list is still held to LIVE_CELLS exactly: one item more than the
+    /// limit allows rolls back, and fits once another item shrinks.
+    #[test]
+    fn the_limit_holds_exactly_for_a_change_to_one_item() {
+        let grow = vec!["set $t = \"{$t}{$t}\""; 20].join(",\n    ");
+        let many = format!("[{}]", vec!["$t"; 94].join(", "));
+        let package = package(
+            "s",
+            &[(
+                "screens/s.dsn",
+                &format!(
+                    "thing s\n  interaction.pointer.click: [\n    {grow},\n    set $m = {many},\n  ]\n  \
+                     interaction.pointer.double-click: add $t to $m\n  \
+                     interaction.pointer.context: set $m[0] = \"x\"\n  \
+                     state.local: {{ $t = \"x\", $m: list<text> = [] }}\n"
+                ),
+            )],
+        );
+        let mut h = Harness::launch(&package);
+        let s = h.find("screens/s.dsn#s");
+        let items = |h: &mut Harness| match h.state(s, "m") {
+            Value::List(items) => items.len(),
+            other => panic!("{other:?}"),
+        };
+        // $t is 2^20 + 1 cells, and $m 1 + 94 (2^20 + 1): 99,614,816.
+        h.click(s);
+        assert!(h.diagnostics().is_empty());
+        assert_eq!(h.rt.w.live.total, 99_614_816);
+        // One more item is 100,663,393 cells.
+        h.fire(s, "interaction.pointer.double-click", Payload::none());
+        let codes: Vec<String> = h.diagnostics().iter().map(|d| d[..5].to_string()).collect();
+        assert_eq!(codes, ["R7206"]);
+        assert_eq!(items(&mut h), 94);
+        assert_eq!(h.rt.w.live.total, 99_614_816);
+        h.fire(s, "interaction.pointer.context", Payload::none());
+        assert_eq!(h.rt.w.live.total, 99_614_816 - 1_048_577 + 2);
+        h.fire(s, "interaction.pointer.double-click", Payload::none());
+        assert!(h.diagnostics().is_empty());
+        assert_eq!(items(&mut h), 95);
+        assert_eq!(h.rt.w.live.total, 99_614_816 + 2);
+        assert_tally_is_exact(&mut h);
     }
 }

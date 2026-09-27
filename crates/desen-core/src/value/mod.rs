@@ -168,17 +168,31 @@ impl std::ops::Deref for Expr {
     }
 }
 
+impl List {
+    /// Whether both are the same shared list.
+    pub fn ptr_eq(a: &List, b: &List) -> bool {
+        Rc::ptr_eq(&a.0, &b.0)
+    }
+}
+
+impl Expr {
+    /// Whether both are the same shared node.
+    pub fn ptr_eq(a: &Expr, b: &Expr) -> bool {
+        Rc::ptr_eq(&a.0, &b.0)
+    }
+}
+
 /// A shared list equals itself without a look at its items: values never
 /// hold a NaN, so every value equals itself.
 impl PartialEq for List {
     fn eq(&self, other: &Self) -> bool {
-        Rc::ptr_eq(&self.0, &other.0) || self.0.value == other.0.value
+        List::ptr_eq(self, other) || self.0.value == other.0.value
     }
 }
 
 impl PartialEq for Expr {
     fn eq(&self, other: &Self) -> bool {
-        Rc::ptr_eq(&self.0, &other.0) || self.0.value == other.0.value
+        Expr::ptr_eq(self, other) || self.0.value == other.0.value
     }
 }
 

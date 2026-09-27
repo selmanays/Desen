@@ -301,8 +301,9 @@ pub(crate) struct Tally {
     /// Counted state cells: their cells and where their types are declared.
     pub cells: BTreeMap<NodeId, (u64, Declared)>,
     pub total: u64,
-    /// State cells written since they were last counted.
-    pub written: BTreeSet<NodeId>,
+    /// State cells written since they were last counted, with the value
+    /// each held when it was counted.
+    pub written: BTreeMap<NodeId, Value>,
 }
 
 /// Where a state cell's type is declared: a layer's `state.local` entry,
