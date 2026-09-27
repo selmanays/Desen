@@ -685,8 +685,29 @@ impl Checker<'_> {
                 fields.push((decl.name.clone(), Type::optional(ty)));
             }
         }
-        let ty = Type::record(fields);
-        self.expr(value, Some(&ty), &cx);
+        let entries: Vec<(Rc<str>, Value)> = match value {
+            Value::Record(record) => record.entries().to_vec(),
+            Value::Expr(node) => match &**node {
+                Node::Record { entries } => entries.clone(),
+                _ => Vec::new(),
+            },
+            _ => Vec::new(),
+        };
+        if entries.is_empty() && !is_empty(value) {
+            self.report("D2406", "`structure.example` is a record of parameter values.", At::Value(value));
+            return;
+        }
+        for (name, v) in &entries {
+            match fields.iter().find(|(n, _)| n == name) {
+                Some((_, ty)) => {
+                    self.expr(v, Some(ty), &cx);
+                }
+                None => {
+                    self.report("D2401", format!("`${name}` is not a parameter of this root."), At::Value(v));
+                    self.expr(v, None, &cx);
+                }
+            }
+        }
     }
 
     // ---- Declarations ------------------------------------------------------
