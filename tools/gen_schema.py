@@ -280,19 +280,31 @@ class Row:
         return f"schema/{self.file}:{self.line_no} `{self.path}`"
 
 
+HEADER = ["path", "class", "type", "default", "options", "notes"]
+
+
 def rows(docs):
+    """Every row of every `path | class | type | default | options | notes` table."""
     out = []
     for name in DOMAIN_FILES:
         text = read(os.path.join(docs, "language/schema", name))
+        in_table = False
         for number, line in enumerate(text.splitlines(), 1):
-            if not line.startswith("| `"):
+            if not line.startswith("|"):
+                in_table = False
                 continue
             cells = split_cells(line)
-            if len(cells) < 2 or cells[1] not in CLASSES:
+            if cells == HEADER:
+                in_table = True
+                continue
+            if not in_table or set(line) <= set("|-: "):
                 continue
             where = f"schema/{name}:{number}"
             if len(cells) != 6:
                 fail(where, f"expected 6 cells, found {len(cells)}")
+                continue
+            if cells[1] not in CLASSES:
+                fail(where, f"unknown class {cells[1]!r}")
                 continue
             m = re.fullmatch(r"`([a-z][a-z0-9.\-]*)`", cells[0])
             if not m:
