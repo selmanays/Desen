@@ -224,6 +224,60 @@ fn a_relaunch_cleans_up_an_empty_newborn() {
     assert!(again.diagnostics().is_empty());
 }
 
+/// Random clicks, commits and layout changes on the playground never panic
+/// and never leave the tree inconsistent.
+#[test]
+fn random_input_never_breaks_the_playground() {
+    let mut h = launch();
+    let mut rng = crate::base::rng::SplitMix64::new(0x5eed);
+    let texts = ["#FF0000", "12", "fill", "none", "\"Hi\"", "[", "set $x = 1", "{ $a = 1 }", "", "vertical"];
+    for step in 0..300u64 {
+        let things = h.rt.things();
+        let pick = (rng.next_u64() % things.len() as u64) as usize;
+        let thing = things[pick].thing;
+        let fields: Vec<ThingRef> =
+            things.iter().filter(|t| t.identity.ends_with("/.field")).map(|t| t.thing).collect();
+        match rng.next_u64() % 5 {
+            0 => {
+                let x = (rng.next_u64() % 1200) as f64;
+                let y = (rng.next_u64() % 800) as f64;
+                if rng.next_u64().is_multiple_of(3) {
+                    choose_tool(&mut h, "add");
+                }
+                click_canvas(&mut h, x, y);
+            }
+            1 => {
+                h.click(thing);
+            }
+            2 | 3 if !fields.is_empty() => {
+                let field = fields[(rng.next_u64() % fields.len() as u64) as usize];
+                let text = texts[(rng.next_u64() % texts.len() as u64) as usize];
+                commit(&mut h, field, text);
+            }
+            2 | 3 => {}
+            _ => {
+                let size = (rng.next_u64() % 50) as f64;
+                h.host = Box::new(BoxHost { x: 240.0, y: 0.0, width: size, height: size });
+                if h.rt.mark_layout_changed(&mut *h.host) {
+                    let host = &mut *h.host;
+                    h.rt.begin_task(host, TaskKind::Layout, 10_000.0 + step as f64);
+                    h.rt.end_task(host);
+                }
+            }
+        }
+        let _ = h.rt.take_diagnostics();
+        // Every listed thing is mounted and its parent is listed before it.
+        let listed = h.rt.things();
+        for (i, info) in listed.iter().enumerate() {
+            assert!(h.rt.is_mounted(info.thing));
+            if let Some(parent) = info.parent {
+                assert!(listed[..i].iter().any(|p| p.thing == parent), "{}", info.identity);
+            }
+        }
+    }
+    assert!(!document_pages(&mut h).is_empty(), "the last page always stays");
+}
+
 /// docs/mvp.md, "Engine önkoşulları": the rows of the properties panel
 /// remount on every selection change. `cargo test --release -- --ignored`
 /// prints the cost.
