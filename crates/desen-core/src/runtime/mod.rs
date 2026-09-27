@@ -7,10 +7,10 @@
 //! # Guide for the engine stage
 //!
 //! - **Create and launch.** `Runtime::new(&package)` lowers a checked
-//!   package; `set_check_value` installs the checker's `check-value`;
-//!   `launch(host, LaunchOptions { seed, time, environment, storage })` runs
-//!   the launch task (07 §11): environment readouts, the `uid()` seed, the
-//!   storage snapshot, and one maintenance that mounts the entry screen.
+//!   package; `launch(host, LaunchOptions { seed, time, environment,
+//!   storage })` runs the launch task (07 §11): environment readouts, the
+//!   `uid()` seed, the storage snapshot, and one maintenance that mounts
+//!   the entry screen.
 //! - **Input tasks.** `begin_task(TaskKind::Input { activation }, t)`, then
 //!   `dispatch(host, target, &event, &payload)` runs the capture and bubble
 //!   phases and returns a `DispatchOutcome`; unless it was `prevented`, the
@@ -81,7 +81,7 @@ use crate::value::{ThingRef, Value};
 
 pub use dispatch::{DispatchOutcome, Event};
 pub use task::TaskResult;
-pub use world::{CheckValue, Effect, LayerKind, Payload, PayloadCall, TaskKind};
+pub use world::{Effect, LayerKind, Payload, PayloadCall, TaskKind};
 
 use scope::Cx;
 use world::{Flags, G, Site, World};
@@ -206,16 +206,10 @@ impl Runtime {
             reported: BTreeSet::new(),
             budgets: Vec::new(),
             leaf_info: BTreeMap::new(),
-            check_value: None,
             launched: false,
             environment_values: None,
         };
         Ok(Runtime { g, w })
-    }
-
-    /// Installs `check-value` (05 §15.9), which the checker implements.
-    pub fn set_check_value(&mut self, hook: CheckValue) {
-        self.w.check_value = Some(hook);
     }
 
     fn cx<'a>(w: &'a mut World, host: &'a mut dyn Host) -> Cx<'a> {

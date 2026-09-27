@@ -492,6 +492,32 @@ fn a_package_with_an_action_this_build_does_not_run_does_not_start() {
 }
 
 #[test]
+fn check_value_is_the_checkers_own() {
+    let package = package(
+        "s",
+        &[(
+            "screens/s.dsn",
+            "thing s\n  state.derived: { $checked = check-value(\"geometry.size.width\", \"wide\") }\n",
+        )],
+    );
+    let mut h = Harness::launch(&package);
+    let s = h.find("screens/s.dsn#s");
+    let checked = h.state(s, "checked");
+    assert!(h.diagnostics().is_empty());
+    // The checker's `desen::Diagnostic` records, with their codes.
+    let Value::Record(checked) = checked else { panic!("{checked:?}") };
+    let Some(Value::List(diagnostics)) = checked.get("diagnostics") else { panic!("{checked:?}") };
+    let codes: Vec<&Value> = diagnostics
+        .iter()
+        .filter_map(|d| match d {
+            Value::Record(d) => d.get("code"),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(codes, [&Value::text("D2406")], "{checked:?}");
+}
+
+#[test]
 fn environment_tasks_update_environment_readouts() {
     let package = package(
         "s",

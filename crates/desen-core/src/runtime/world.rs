@@ -271,9 +271,6 @@ pub(crate) struct Task {
     pub steps: u64,
 }
 
-/// `check-value(key, source)` (05 §15.9), which the checker implements.
-pub type CheckValue = Box<dyn FnMut(&str, &str) -> Result<Value, EvalError>>;
-
 pub(crate) struct World {
     pub program: Rc<Program>,
     pub things: Vec<ThingEntry>,
@@ -316,7 +313,6 @@ pub(crate) struct World {
     pub budgets: Vec<Budget>,
     /// Parsed schema defaults and leaf types, by path.
     pub leaf_info: BTreeMap<&'static str, LeafInfo>,
-    pub check_value: Option<CheckValue>,
     pub launched: bool,
     /// The environment as the shell last described it.
     pub environment_values: Option<desen_frame::message::EnvironmentValues>,

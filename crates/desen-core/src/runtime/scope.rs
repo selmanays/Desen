@@ -461,10 +461,7 @@ impl Env for Scope<'_, '_> {
     }
 
     fn check_value(&mut self, key: &str, source: &str) -> EvalResult<Value> {
-        match self.cx.w.check_value.as_mut() {
-            Some(hook) => hook(key, source),
-            None => Err(EvalError::new("R7005", "`check-value` is not available in this engine.")),
-        }
+        Ok(crate::check::check_value(key, source).to_value())
     }
 
     fn step(&mut self, cost: u64) -> EvalResult<()> {
