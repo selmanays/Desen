@@ -198,6 +198,7 @@ mod tests {
             text: None,
             repeat: false,
             modifiers: Modifiers::default(),
+            clipboard: None,
         }
     }
 

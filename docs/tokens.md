@@ -33,7 +33,7 @@ Aynı property literal bir değeri de bir token'ı da kabul eder; hangisinin kul
 ## Mimarinin hazır olduğu noktalar
 
 1. **Type güvenliği.** Token'ın type'ı property'nin type'ına uymalıdır. Color bekleyen bir property'ye length token'ı verilemez; bunu checker yakalar.
-2. **Bileşik token'lar.** Border, typography, shadow gibi birden fazla parçası olan token'lar bir record'dur. İlgili grup property'sine verilince parçalarını birlikte atar.
+2. **Bileşik token'lar.** Border ve typography gibi birden fazla parçası olan token'lar bir record'dur. İlgili grup property'sine verilince parçalarını birlikte atar. Shadow da bileşiktir ama bir gruba değil bir leaf'e gider: token'ı `list<Shadow>` type'ındadır ve doğrudan `appearance.effect.shadow`'a verilir; tek bir `Shadow` token'ı o listenin elemanı olur ([language/schema/00](language/schema/00-model.md) §7.3, §14).
 3. **Referans saklanır.** Belge çözülmüş değeri değil `var(...)` referansını tutar. Token'ın değeri değişince onu kullanan her yer kendiliğinden güncellenir.
 4. **Çözümleme core'dadır.** Renderer ve shell token görmez; sadece çözülmüş değeri alır.
 5. **Mode'lara hazır.** Bir token'ın değeri mode'a göre değişebilir: light, dark, brand. Referans değişmez; mode `state.mode` ile seçilir.

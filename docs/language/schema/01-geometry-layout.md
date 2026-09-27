@@ -254,8 +254,8 @@ Placement = top | top-start | top-end | top-left | top-right
 | `geometry.space.viewport` | value | `Space` | — | — | Logical px of the window (G1), origin top-left. |
 | `geometry.space.world` | value | `Space` | — | — | The content space of the nearest ancestor-or-self scroller; the viewport when there is none. |
 | `geometry.space.local` | value | `Space` | — | — | The thing's own border box, inside its own transform, origin top-left. |
-| `geometry.space.convert` | readout | `(value: Point, from: SpaceRef, to: SpaceRef) → Point`; `(value: Rect, from: SpaceRef, to: SpaceRef) → Rect` | the input value unchanged | read; `from`, `to`: enum screen, viewport, world, local, and things | `layout`. Converts through the settled transform chain. The overload is chosen by the static type of `value`; a `Rect` becomes the bounding box of its converted corners. |
-| `geometry.space.bounds` | readout | `(space: SpaceRef) → Rect` | `{ x: 0, y: 0, width: 0, height: 0 }` | read; `space`: enum screen, viewport, world, local, and things | `layout`. The settled border box in that space, or its bounding box when transformed. It excludes shadows, outside borders and overflowing children. |
+| `geometry.space.convert` | readout | `(value: Point, from: SpaceRef, to: SpaceRef) → Point`; `(value: Rect, from: SpaceRef, to: SpaceRef) → Rect` | `none` | read; from, to: enum screen, viewport, world, local or things | `layout`. Converts through the settled transform chain. The overload is chosen by the static type of `value`; a `Rect` becomes the bounding box of its converted corners. With nothing to report, it returns `value` unchanged ([00-model](00-model.md) §10.5). |
+| `geometry.space.bounds` | readout | `(space: SpaceRef) → Rect` | `{ x: 0, y: 0, width: 0, height: 0 }` | read; space: enum screen, viewport, world, local or things | `layout`. The settled border box in that space, or its bounding box when transformed. It excludes shadows, outside borders and overflowing children. |
 
 **G13. Space'ler.**
 - Bir `SpaceRef` parametresi bir `Space` üyesini ya da bir thing'i kabul eder; thing, o thing'in `local` space'i demektir. Bir readout'ta `local` ve `world` readout'un okunduğu thing'e göredir: `local` onun local space'i, `world` onun ancestor-or-self'i olan en yakın scroller'ın content space'idir (event payload'larında handler'ı çalışan thing'e göredir, [06-behavior](../06-behavior.md) §4.2). Örnek: `@{$nodeId}.geometry.space.bounds(@overlay)`.
@@ -299,9 +299,9 @@ Main axis `horizontal`, `wrap` ve `grid` için yatay, `vertical` ve `overlay` i�
 |---|---|---|---|---|---|
 | `layout.distribution` | group | — | — | — | No shorthand. Spacing and alignment of the in-flow children. |
 | `layout.distribution.gap` | leaf | `length` | `0` | token ±length | `px only`. Space between adjacent in-flow children on the main axis; the column gap in a grid. A negative gap overlaps. |
-| `layout.distribution.padding` | group | — | — | token length | `px only`. shorthand `length` → `top`, `end`, `bottom`, `start`. The inset of the content box from the bounds. Borders never add to it. |
-| `layout.distribution.padding.horizontal` | alias | — | — | token length | `px only`. shorthand `length` → `start`, `end`. |
-| `layout.distribution.padding.vertical` | alias | — | — | token length | `px only`. shorthand `length` → `top`, `bottom`. |
+| `layout.distribution.padding` | group | — | — | token length | shorthand `length` → `top`, `end`, `bottom`, `start`. The inset of the content box from the bounds. Borders never add to it. |
+| `layout.distribution.padding.horizontal` | alias | — | — | token length | shorthand `length` → `start`, `end`. |
+| `layout.distribution.padding.vertical` | alias | — | — | token length | shorthand `length` → `top`, `bottom`. |
 | `layout.distribution.padding.top` | leaf | `length` | `0` | token length | `px only`, `range ≥ 0`. |
 | `layout.distribution.padding.end` | leaf | `length` | `0` | token length | `px only`, `range ≥ 0`. The right side in `ltr`. |
 | `layout.distribution.padding.bottom` | leaf | `length` | `0` | token length | `px only`, `range ≥ 0`. |

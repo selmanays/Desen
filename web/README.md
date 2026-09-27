@@ -49,9 +49,9 @@ All integers are wasm `i32` (pointers, lengths, handles) or `f64` (times).
 
 Pointers move when memory grows; the page re-reads them after every call.
 
-## Wire format, version 1
+## Wire format, version 2
 
-Every buffer starts with the version byte `0x01`. Little-endian throughout.
+Every buffer starts with the version byte `0x02`. Little-endian throughout.
 
 - `u8`, `bool` (0 or 1), `u16`; `f32`, `f64` (IEEE 754).
 - `varint`: unsigned LEB128, shortest form, at most 64 bits. `u32` and `u64` fields,
@@ -92,7 +92,8 @@ Input tags: 0 pointer (PointerPhase, varint pointer, PointerType, option<Pointer
 buttons, Point, f32 pressure, Modifiers); 1 wheel (Point position, Point delta,
 WheelUnit, Modifiers, WheelSource, option<GesturePhase>, bool momentum); 2 gesture
 (GestureKind, GesturePhase, f32 scale, f32 angle, Point); 3 key (KeyPhase, string key,
-string physical, option<string> text, bool repeat, Modifiers); 4 text event (0 insert
+string physical, option<string> text, bool repeat, Modifiers, option<(option<string> text,
+list<File> files)> clipboard — the pasted content on a mod+v down, 09 §4.4 item 6); 4 text event (0 insert
 string, 1 delete DeleteDirection DeleteUnit, 2 compose string varint cursor,
 3 compose-end string, 4 compose-cancel, 5 replace TextRange string, 6 select TextRange);
 5 clipboard (ClipboardCommand, option<string>, list<File>); 6 select-all; 7 drop
