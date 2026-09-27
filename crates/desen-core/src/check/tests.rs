@@ -178,6 +178,52 @@ fn line_values() {
     );
 }
 
+/// The ranges of engine record fields (schema/00 §13.2 item 4).
+#[test]
+fn engine_field_ranges() {
+    expect_home(
+        "D2108",
+        "  appearance.fill.gradient: { kind: linear, stops: [{ at: 2, color: #000000 }] }\n",
+    );
+    // The diagnostic points at the field's value.
+    let shadow = check_value("appearance.effect.shadow", "[{ blur: -4, color: #000000 }]");
+    let [d] = shadow.diagnostics.as_slice() else { panic!("{}", show(&shadow.diagnostics)) };
+    assert_eq!(d.location.map(|l| (l.line, l.column, l.end_column)), Some((1, 10, 12)));
+    for (key, source) in [
+        ("appearance.fill.gradient", "{ kind: linear, stops: [{ at: 2, color: #000000 }] }"),
+        ("appearance.border.color", "{ kind: radial, stops: [{ at: -0.5, color: #000000 }] }"),
+        ("appearance.effect.mask", "{ kind: linear, stops: [{ at: 1.5, color: #000000 }] }"),
+        ("motion.animation.easing", "{ x1: 2, y1: 0, x2: 0.5, y2: 1 }"),
+        ("motion.transition.easing", "{ x1: 0.5, y1: 0, x2: -1, y2: 1 }"),
+        ("motion.keyframes", "[{ at: 0, values: {}, easing: { x1: 3, y1: 0, x2: 0, y2: 1 } }]"),
+        ("motion.keyframes", "[{ at: 2, values: {} }]"),
+        ("appearance.effect.shadow", "[{ y: 2, blur: -4, color: #000000 }]"),
+        ("appearance.effect.filter", "[{ kind: grayscale, amount: 2 }]"),
+        ("appearance.effect.filter", "[{ kind: brightness, amount: -1 }]"),
+        ("content.canvas", "[{ kind: rect, opacity: 2 }]"),
+        ("content.canvas", "[{ kind: rect, stroke-width: -1 }]"),
+        ("content.canvas", "[{ kind: rect, radius: -2 }]"),
+        ("content.canvas", "[{ kind: rect, fill: { kind: linear, stops: [{ at: 3, color: #000000 }] } }]"),
+        ("appearance.effect.shadow", "[{ blur: -4, color: $c }]"),
+    ] {
+        let codes = value_codes(key, source);
+        assert_eq!(codes, ["D2108"], "{key}: {source}");
+    }
+    for (key, source) in [
+        (
+            "appearance.fill.gradient",
+            "{ kind: linear, stops: [{ at: 0, color: #000000 }, { at: 1, color: #FFFFFF }] }",
+        ),
+        ("motion.animation.easing", "{ x1: 0.2, y1: -1, x2: 0.8, y2: 2 }"),
+        ("appearance.effect.shadow", "[{ x: -2, y: -2, blur: 0, spread: -1, color: #000000 }]"),
+        ("appearance.effect.filter", "[{ kind: brightness, amount: 2 }, { kind: hue-rotate, amount: -400 }]"),
+        ("content.canvas", "[{ kind: rect, opacity: 1, radius: 0, stroke-width: 2 }]"),
+    ] {
+        let codes = value_codes(key, source);
+        assert!(codes.is_empty(), "{key}: {source}: {codes:?}");
+    }
+}
+
 #[test]
 fn static_leaves() {
     expect(
