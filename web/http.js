@@ -11,6 +11,20 @@ const MAX_DELAY = 2 ** 31 - 1;
 
 const utf8 = new TextEncoder();
 
+// Plain http only reaches the loopback hosts (09 §5.4 item 7).
+const LOOPBACK = new Set(['localhost', '127.0.0.1', '[::1]']);
+
+// Whether the shell may send to `url`: https, or http on a loopback host.
+// A request to any other address is never sent (09 §12.2 item 1).
+export function sendable(url) {
+  try {
+    const { protocol, hostname } = new URL(url);
+    return protocol === 'https:' || (protocol === 'http:' && LOOPBACK.has(hostname));
+  } catch {
+    return false;
+  }
+}
+
 // A name or filename in a multipart Content-Disposition, escaped as the
 // HTML standard escapes form data: CR, LF and '"'.
 function escapeField(text) {
@@ -62,7 +76,9 @@ export class HttpTransport {
       entry.stop();
       this.respond(q.id, value);
     };
-    if (q.stream === 'websocket') {
+    if (!sendable(q.url)) {
+      last({ type: 'error', reason: 'network' });
+    } else if (q.stream === 'websocket') {
       this.openSocket(q, entry, live, part, last);
     } else {
       this.fetchRequest(q, entry, live, part, last);

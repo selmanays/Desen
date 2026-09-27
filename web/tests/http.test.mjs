@@ -6,7 +6,7 @@
 import { deepStrictEqual, ok, strictEqual } from 'node:assert/strict';
 
 import { decodeMessage, decodeOutput, encodeMessage, encodeOutput } from '../wire.js';
-import { HttpTransport } from '../http.js';
+import { HttpTransport, sendable } from '../http.js';
 
 // desen.js reads the page's globals.
 globalThis.window = globalThis;
@@ -352,6 +352,41 @@ await test('a part the shell cannot send is a network error and nothing goes out
   strictEqual(net.calls.length, 0);
   deepStrictEqual(parts, [[7n, { type: 'error', reason: 'network' }], [8n, { type: 'error', reason: 'network' }]]);
   strictEqual(clock.timers.size, 0);
+});
+
+await test('only https, or http to a loopback host, is sent (09 §5.4 item 7)', async () => {
+  for (const url of [
+    'https://api.acme.com/v1/tasks',
+    'HTTPS://API.ACME.COM/x',
+    'http://localhost:8787/api',
+    'http://127.0.0.1/api',
+    'http://[::1]:8787/api',
+  ]) {
+    strictEqual(sendable(url), true, url);
+  }
+  for (const url of [
+    'http://api.acme.com/v1',
+    'http://127.0.0.2/api',
+    'http://localhost.acme.com/api',
+    'http://app.localhost/api',
+    'ftp://127.0.0.1/a',
+    'data:application/json,{}',
+    'blob:http://127.0.0.1:8001/1',
+    'file:///etc/passwd',
+    'ws://127.0.0.1:9/ws',
+    '/api/tasks',
+    '',
+  ]) {
+    strictEqual(sendable(url), false, url);
+  }
+  FakeSocket.all = [];
+  const { http, clock, net, parts } = transport();
+  http.send({ ...GET, url: 'data:application/json,{}' });
+  http.send({ ...GET, id: 8n, url: 'http://api.acme.com/live', stream: 'websocket' });
+  strictEqual(net.calls.length, 0);
+  strictEqual(FakeSocket.all.length, 0);
+  strictEqual(clock.timers.size, 0);
+  deepStrictEqual(parts, [[7n, { type: 'error', reason: 'network' }], [8n, { type: 'error', reason: 'network' }]]);
 });
 
 await test('a WebSocket: handshake head, the body as the first message, chunks and a normal close', async () => {

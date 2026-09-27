@@ -37,7 +37,9 @@ then shows its diagnostics and nothing runs, so an older archive can never pass 
 new one.
 
 An `http` request goes out with `fetch`: without the browser's credentials unless the
-request has `cookies`, past the HTTP cache, with no retry. Its `timeout` runs until the
+request has `cookies`, past the HTTP cache, with no retry. Only an `https` URL, or `http`
+to `localhost`, `127.0.0.1` or `[::1]`, is sent (spec 09 §5.4 item 7); any other address
+is answered with a `network` error. Its `timeout` runs until the
 response head; `http-cancel` aborts it and nothing more answers for it. A credential slot
 adds its header only when the shell's store has a value for it. A multipart body is built
 with its own boundary, which sets the Content-Type; a file part streams the file the user
