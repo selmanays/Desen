@@ -475,3 +475,59 @@ fn a_layout_task_catches_the_input_up_with_what_it_wrote() {
     assert_eq!(fake.borrow().readout(2, "interaction.pointer.hovered"), Some(Value::Boolean(false)));
     assert_caught_up(&fake, &out);
 }
+
+// --- the core ends a composition: the shell resets its IME (09 §6.1) ----------
+
+/// The last text-input session request in `out`.
+fn last_session(out: &TickOutput) -> Option<desen_frame::TextInputSession> {
+    out.requests.iter().rev().find_map(|r| match r {
+        Request::TextInput(session) => Some(session.clone()),
+        _ => None,
+    })
+}
+
+/// 09 §6.1 item 5, I3: a composition the shell ends needs no reset, but a
+/// key the IME let through reaches text editing while one runs, and the
+/// core ends it itself: the session stays open and its update tells the
+/// shell to drop its composition.
+#[test]
+fn a_key_that_ends_a_composition_resets_the_shells_ime() {
+    let (_fake, _live, mut engine) = focused_input();
+    engine.send(compose(4.0, 1, "xy"));
+    engine.send(text_event(4.1, 2, TextEvent::ComposeEnd { text: "xy".into() }));
+    let ended = last_session(&tick(&mut engine, 4.5)).expect("the session follows the composition");
+    assert_eq!((ended.value.as_str(), ended.reset), ("abcxy", false), "the shell ended it");
+    engine.send(compose(5.0, 3, "z"));
+    let composing = last_session(&tick(&mut engine, 5.5)).expect("the session shows the preedit");
+    assert!(composing.preedit.is_some() && !composing.reset, "{composing:?}");
+    engine.send(key(6.0, 4, "ArrowLeft", false));
+    let out = last_session(&tick(&mut engine, 6.5)).expect("the session follows the key");
+    assert_eq!(
+        (out.phase, out.value.as_str(), out.preedit, out.reset),
+        (TextInputPhase::Update, "abcxyz", None, true)
+    );
+}
+
+/// 09 §6.1 item 5, 06 §9.3 item 7: a pointer move's handler makes the input
+/// readonly while a composition runs. The core ends the composition, the
+/// session stays open, and its update tells the shell to drop it.
+#[test]
+fn a_row_that_ends_a_composition_resets_the_shells_ime() {
+    let (_fake, live, mut engine) = focused_input();
+    engine.send(compose(4.0, 1, "xy"));
+    tick(&mut engine, 4.5);
+    live.on(
+        1,
+        "interaction.pointer.move",
+        Box::new(|fake, _| {
+            fake.set(5, "input.readonly", Value::Boolean(true));
+            false
+        }),
+    );
+    engine.send(pointer(5.0, 2, PointerPhase::Move, 390.0, 290.0));
+    let out = last_session(&tick(&mut engine, 5.5)).expect("the session follows the row");
+    assert_eq!(
+        (out.phase, out.value.as_str(), out.readonly, out.preedit, out.reset),
+        (TextInputPhase::Update, "abcxy", true, None, true)
+    );
+}

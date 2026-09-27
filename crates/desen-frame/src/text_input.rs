@@ -37,7 +37,8 @@ pub struct TextInputSession {
     pub secure: bool,
     pub readonly: bool,
     pub editable: bool,
-    /// The value changed outside the input's own edit; drop any composition.
+    /// The value changed outside the input's own edit, or the core ended a
+    /// running composition itself; drop any composition.
     pub reset: bool,
 }
 

@@ -216,6 +216,8 @@ pub struct TextInput {
     focused_before: bool,
     /// The value when the editing session began.
     session_value: String,
+    /// The next session message tells the shell to reset its IME: the
+    /// value was written from outside, or the core ended a composition.
     reset_pending: bool,
     blink_start: f64,
     drag: Option<(usize, usize, Unit)>,
@@ -961,9 +963,11 @@ impl TextInput {
     }
 
     /// Ends a running composition by committing its preedit through the
-    /// pipeline.
+    /// pipeline. The core ends it, not the shell's IME, so the shell is
+    /// told to drop its composition (09 §6.1 item 5).
     fn finish_composition(&mut self, t: f64, u: &(impl Segmenter + CharData)) -> EditOutcome {
         let Some(c) = self.composition.take() else { return EditOutcome::default() };
+        self.reset_pending = true;
         let mut outcome = self.replace(c.start, c.end, &c.text, true, t, u);
         outcome.selection_changed = true;
         outcome
@@ -1135,7 +1139,8 @@ impl TextInput {
     /// The text-input session message (09 §6.1). `caret` is the caret box
     /// in logical window px. Offsets are code points into the session's
     /// value, which holds the preedit in place. Reading it clears the
-    /// pending `reset` of an external write.
+    /// pending `reset` of an external write or of a composition the core
+    /// ended.
     pub fn session(
         &mut self,
         phase: TextInputPhase,
