@@ -537,9 +537,12 @@ fn fields(value: &JsonNode, out: &mut Vec<Finding>) -> Vec<(String, String)> {
     found
 }
 
+/// `media`: a list of origins, `scheme://host[:port]` (09 §12.4 item 3).
 fn media(value: &JsonNode, out: &mut Vec<Finding>) {
     for (origin, span) in text_list("media", value, out) {
-        match url::absolute(origin) {
+        let absolute =
+            url::absolute(origin).filter(|a| matches!(origin.get(a.authority_end..), Some("" | "/")));
+        match absolute {
             None => out.push(finding(
                 "D4501",
                 format!("`{origin}` is not an origin: write `https://host`."),

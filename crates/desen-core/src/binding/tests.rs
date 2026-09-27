@@ -125,6 +125,11 @@ fn show(diagnostics: &[Diagnostic]) -> String {
 fn the_spec_example_passes_the_deploy_check() {
     let diagnostics = deploy_check(MAIL_BINDINGS.as_bytes(), &mail());
     assert!(diagnostics.is_empty(), "{}", show(&diagnostics));
+    let media =
+        "\"media\": [\"https://cdn.acme.com\", \"https://img.acme.com:8443/\", \"http://localhost:3000\"],";
+    let with_media = MAIL_BINDINGS.replacen("\"desen\": 1,", &format!("\"desen\": 1, {media}"), 1);
+    let diagnostics = deploy_check(with_media.as_bytes(), &mail());
+    assert!(diagnostics.is_empty(), "{}", show(&diagnostics));
 }
 
 /// Each change to the example breaks one rule, and the check names it.
@@ -138,6 +143,7 @@ fn every_deploy_code_is_caught() {
         ("\"desen\": 1", "\"desen\": 1, \"cookies\": \"yes\"", "D4501"),
         ("\"desen\": 1", "\"desen\": 1, \"timeout\": 0", "D4501"),
         ("\"desen\": 1", "\"desen\": 1, \"media\": [\"cdn.acme.com\"]", "D4501"),
+        ("\"desen\": 1", "\"desen\": 1, \"media\": [\"https://cdn.acme.com/images\"]", "D4501"),
         ("\"desen\": 1", "\"desen\": 1, \"headers\": { \"X Bad\": \"1\" }", "D4501"),
         ("https://api.acme.com/v1\"", "https://api.acme.com/v1?key=1\"", "D4501"),
         ("https://api.acme.com/v1\"", "https://user@api.acme.com/v1\"", "D4501"),
