@@ -699,7 +699,7 @@ impl InputState {
         let mut payload = Payload::default().field("payload", Value::None);
         if command == ClipboardCommand::Paste {
             payload = payload
-                .field("files", Value::List(Rc::from(Vec::new())))
+                .field("files", Value::list(Vec::new()))
                 .field("text", pasted.map_or(Value::None, text))
                 .call("position", self.center_of(cx, target));
         }
