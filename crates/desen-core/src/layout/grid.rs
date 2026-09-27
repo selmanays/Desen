@@ -92,7 +92,7 @@ impl Solver<'_> {
                 for cell in cells.iter().filter(|c| c.col == k && c.cols == 1) {
                     let w_in = self.cell_axis_in(cell.id, Axis::X, fb, None, false);
                     let h_in = self.cell_axis_in(cell.id, Axis::Y, fb, None, false);
-                    best = best.max(self.size_node(cell.id, w_in, h_in, ctx).width);
+                    best = best.max(self.width_at(cell.id, w_in, h_in, ctx));
                 }
                 sizing.1 = best;
             }

@@ -443,7 +443,7 @@ fn a_skipped_layout_applies_the_offset_as_given_and_records_a_new_anchor() {
     scene.run();
     // A one-way offset, or a layout applying a scroll action or a reveal.
     scene.style(kids[0]).height = px(80.0);
-    scene.layout.skip_anchoring(scroller);
+    scene.skip_anchoring(scroller);
     scene.run();
     assert_close(state(&scene, scroller).offset.y, 100.0);
     // The mark lasts one layout; the anchor it recorded (kids[1] at 80)

@@ -4,6 +4,7 @@
 
 use super::geom::{Axis, Matrix, Point, Rect, Size};
 use super::measure::Measure;
+use super::memo::Memo;
 use super::style::{Direction, PanBounds, PositionMode, Scroll, Style, Transform, finite};
 use super::tree::{LayoutTree, NodeId};
 
@@ -137,7 +138,6 @@ pub struct Layout {
     pub(super) nodes: Vec<NodeLayout>,
     pub(super) env: Environment,
     pass: u64,
-    stamp: u32,
     scratch: Scratch,
     /// Scrollers whose offset the next layout applies without anchoring.
     skip_anchoring: Vec<NodeId>,
@@ -196,7 +196,7 @@ impl FlowBox {
 /// context the node itself reads (its content's available width, and the
 /// reference of a `%` min or max). Children never see the context, so
 /// dropping the rest keeps the number of distinct keys per node small.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub(super) struct CacheKey([u64; 6]);
 
 impl CacheKey {
@@ -227,17 +227,6 @@ impl CacheKey {
     }
 }
 
-const CACHE_SLOTS: usize = 6;
-
-#[derive(Debug, Clone, Copy, Default)]
-pub(super) struct Cache {
-    stamp: u32,
-    next: u8,
-    len: u8,
-    keys: [CacheKey; CACHE_SLOTS],
-    sizes: [Size; CACHE_SLOTS],
-}
-
 /// Per-node facts derived once per layout.
 #[derive(Debug, Clone, Copy, Default)]
 pub(super) struct Info {
@@ -252,6 +241,9 @@ pub(super) struct Info {
     /// A virtual item measured for real in this layout (no size override).
     pub live: bool,
     pub counted: bool,
+    /// The node is a virtual item or has one among its in-flow descendants,
+    /// so measuring it can set a group's estimate (S7 step 2).
+    pub holds_virtual: bool,
     pub auto_min: [Option<(Option<f64>, f64)>; 2],
     /// On the path from a virtualizing scroller's anchor up to it: the
     /// node's world origin in the previous layout (S13, `mark_anchor_path`).
@@ -262,9 +254,14 @@ pub(super) struct Info {
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Item {
     pub id: NodeId,
+    /// The inputs L5 step 1 measures the child at.
+    pub main_in: AxisIn,
     pub cross_in: AxisIn,
     pub basis: f64,
     pub main: f64,
+    /// The cross size at `main_in` and `cross_in`, once it is measured.
+    pub basis_cross: Option<f64>,
+    /// The final cross size (L5 step 4), once the line is resolved.
     pub cross: f64,
     pub grow: f64,
     pub shrink: f64,
@@ -305,7 +302,15 @@ pub(super) struct VirtCtx {
 #[derive(Debug, Default)]
 pub(super) struct Scratch {
     pub info: Vec<Info>,
-    pub cache: Vec<Cache>,
+    /// Border-box sizes by node and axis inputs, for `size_node`. A node is
+    /// measured under one more input for each ancestor that measures its
+    /// content at a size of its own, so the deeper it is, the more inputs it
+    /// sees.
+    pub sizes: Memo<CacheKey, Size>,
+    /// Fit widths by node and axis inputs, for `width_at`.
+    pub fit_widths: Memo<CacheKey, f64>,
+    /// First baselines by node and border-box size (L12), for `baseline_of`.
+    pub baselines: Memo<[u64; 2], Option<f64>>,
     pub flow_list: Vec<NodeId>,
     pub out_list: Vec<NodeId>,
     pub work: Vec<Item>,
@@ -316,6 +321,22 @@ pub(super) struct Scratch {
     stack: Vec<NodeId>,
     /// The anchor search: a thing and its parent's origin in world space.
     anchor_stack: Vec<(NodeId, Point)>,
+    /// The reference this layout solves as, in tests that compare the
+    /// solver with one.
+    #[cfg(test)]
+    pub reference: Option<Reference>,
+}
+
+/// A straightforward way of solving that the tests compare the solver with:
+/// it gives the same layout, only with more work.
+#[cfg(test)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Reference {
+    /// Every in-flow child is measured whole at its inputs as soon as its
+    /// flow starts (L5 step 1), whatever the flow reads of it.
+    Eager,
+    /// Eager, and every input is solved again whenever it is asked for.
+    Plain,
 }
 
 pub(super) static FALLBACK_STYLE: Style = Style::DEFAULT;
@@ -330,7 +351,6 @@ pub(super) struct Solver<'a> {
     pub s: &'a mut Scratch,
     pub env: Environment,
     pub pass: u64,
-    pub stamp: u32,
     pub virtualize: bool,
     pub unsettled: bool,
     /// Sorted scrollers whose offset is not corrected by anchoring.
@@ -340,6 +360,19 @@ pub(super) struct Solver<'a> {
 impl Layout {
     pub fn new() -> Self {
         Layout::default()
+    }
+
+    /// A layout that solves as `reference` does.
+    #[cfg(test)]
+    pub(super) fn reference(reference: Reference) -> Self {
+        let mut layout = Layout::default();
+        let scratch = &mut layout.scratch;
+        scratch.reference = Some(reference);
+        let plain = reference == Reference::Plain;
+        scratch.sizes.bypass = plain;
+        scratch.fit_widths.bypass = plain;
+        scratch.baselines.bypass = plain;
+        layout
     }
 
     /// Lays out every root of `tree` in the viewport (one pass of spec 07
@@ -353,7 +386,6 @@ impl Layout {
     ) -> LayoutReport {
         self.env = env.sanitized();
         self.pass = self.pass.wrapping_add(1);
-        let stamp = self.next_stamp();
         self.sync_generations(tree);
         self.skip_anchoring.sort_unstable();
         self.skip_anchoring.dedup();
@@ -365,7 +397,6 @@ impl Layout {
             s: &mut self.scratch,
             env: self.env,
             pass: self.pass,
-            stamp,
             virtualize: true,
             unsettled: false,
             skip_anchoring: &self.skip_anchoring,
@@ -397,7 +428,6 @@ impl Layout {
         if !tree.contains(id) {
             return Size::ZERO;
         }
-        let stamp = self.next_stamp();
         self.sync_generations(tree);
         let mut solver = Solver {
             tree,
@@ -406,7 +436,6 @@ impl Layout {
             s: &mut self.scratch,
             env: self.env,
             pass: self.pass,
-            stamp,
             virtualize: false,
             unsettled: false,
             skip_anchoring: &[],
@@ -431,12 +460,6 @@ impl Layout {
 
     pub(super) fn last_pass(&self) -> u64 {
         self.pass
-    }
-
-    /// A new cache stamp; 0 is never used, so a default cache is empty.
-    fn next_stamp(&mut self) -> u32 {
-        self.stamp = self.stamp.wrapping_add(1).max(1);
-        self.stamp
     }
 
     /// Resets the state of ids whose slot now holds a different thing.
@@ -564,14 +587,14 @@ impl<'a> Solver<'a> {
 
     /// Derives participation, effective direction, layout-ordered in-flow
     /// children, out-of-flow children and virtualization domains, top-down
-    /// without recursion.
+    /// without recursion, then which nodes hold virtual items.
     fn prepare(&mut self) {
         let capacity = self.tree.capacity();
         self.s.info.clear();
         self.s.info.resize(capacity, Info::default());
-        if self.s.cache.len() < capacity {
-            self.s.cache.resize(capacity, Cache::default());
-        }
+        self.s.sizes.reset(capacity);
+        self.s.fit_widths.reset(capacity);
+        self.s.baselines.reset(capacity);
         self.s.flow_list.clear();
         self.s.out_list.clear();
         self.s.groups.clear();
@@ -650,36 +673,21 @@ impl<'a> Solver<'a> {
         }
         self.s.order = order;
         self.s.stack = stack;
-    }
-
-    pub fn cache_get(&self, id: NodeId, key: &CacheKey) -> Option<Size> {
-        let cache = self.s.cache.get(id as usize)?;
-        if cache.stamp != self.stamp {
-            return None;
-        }
-        let len = cache.len as usize;
-        let index = cache.keys.iter().take(len).position(|k| k == key)?;
-        cache.sizes.get(index).copied()
-    }
-
-    pub fn cache_put(&mut self, id: NodeId, key: CacheKey, size: Size) {
-        let stamp = self.stamp;
-        let Some(cache) = self.s.cache.get_mut(id as usize) else { return };
-        if cache.stamp != stamp {
-            *cache = Cache { stamp, ..Cache::default() };
-        }
-        let slot = cache.next as usize % CACHE_SLOTS;
-        if let (Some(k), Some(s)) = (cache.keys.get_mut(slot), cache.sizes.get_mut(slot)) {
-            *k = key;
-            *s = size;
-        }
-        cache.next = ((slot + 1) % CACHE_SLOTS) as u8;
-        cache.len = (cache.len + 1).min(CACHE_SLOTS as u8);
-    }
-
-    fn clear_cache(&mut self, id: NodeId) {
-        if let Some(cache) = self.s.cache.get_mut(id as usize) {
-            *cache = Cache::default();
+        if self.virtualize {
+            // `flow_list` lists a node's in-flow children after the node, so
+            // walking it backwards reaches every child before its parent.
+            for index in (0..self.s.flow_list.len()).rev() {
+                let child = self.flow_child(index);
+                if !self.is_virtual_item(child) && !self.info(child).holds_virtual {
+                    continue;
+                }
+                let parent = self.tree.parent(child);
+                for id in std::iter::once(child).chain(parent) {
+                    if let Some(info) = self.info_mut(id) {
+                        info.holds_virtual = true;
+                    }
+                }
+            }
         }
     }
 
@@ -687,6 +695,18 @@ impl<'a> Solver<'a> {
 
     pub fn is_virtual_item(&self, id: NodeId) -> bool {
         self.virtualize && self.info(id).virt.is_some() && self.style(id).each_group.is_some()
+    }
+
+    /// Whether a flow measures `id` whole as soon as it starts (L5 step 1),
+    /// whatever it reads of it: measuring a node that holds a virtual item
+    /// can set a group's estimate (S7 step 2), which must not depend on what
+    /// the flow reads. A reference measures every node so.
+    pub fn measures_eagerly(&self, id: NodeId) -> bool {
+        #[cfg(test)]
+        if self.s.reference.is_some() {
+            return true;
+        }
+        self.info(id).holds_virtual
     }
 
     /// The size a virtual item is placed with instead of being measured:
@@ -921,7 +941,7 @@ impl<'a> Solver<'a> {
                 if let Some(info) = self.info_mut(child) {
                     info.live = true;
                 }
-                self.clear_cache(child);
+                self.s.sizes.forget(child);
                 let actual = self.size_node(child, placed.w_in, placed.h_in, placed.ctx);
                 if (actual.width - rect.width).abs() > MEASURE_EPSILON
                     || (actual.height - rect.height).abs() > MEASURE_EPSILON
