@@ -22,6 +22,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod base;
 pub mod diag;
 pub mod interaction;
 pub mod layout;
