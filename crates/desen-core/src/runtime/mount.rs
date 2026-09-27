@@ -7,6 +7,7 @@
 //! thing exists (07 §8.2). Mounting a copy creates a new thing with a new
 //! identity; unmounting drops it and its state.
 
+use std::collections::BTreeSet;
 use std::rc::Rc;
 
 use super::dispatch;
@@ -674,12 +675,14 @@ pub(crate) fn maintain(cx: &mut Cx<'_>, g: &mut G) {
 type Entry = (Value, Option<Value>, Option<Value>);
 
 /// Reconciles the child slots of one parent (07 §8.1 item 2.2, §9): first
-/// every departing copy unmounts (its key left the source, or its
-/// `existence.mounted` turned false), then kept copies take their new
-/// items and order, then new copies mount in child order.
+/// the departing copies unmount in child order (their key left the source,
+/// or their `existence.mounted` turned false), then kept copies take their
+/// new order, then new copies mount in child order.
 fn reconcile_children(cx: &mut Cx<'_>, g: &mut G, parent: ThingRef) {
     let Some(slots) = cx.w.thing(parent).map(|t| t.children.clone()) else { return };
     let mut plans: Vec<(SlotId, Vec<Entry>)> = Vec::new();
+    // Copies whose key left their source.
+    let mut gone: BTreeSet<CopyId> = BTreeSet::new();
     for slot in &slots {
         if !cx.w.slot(*slot).is_some_and(|s| s.dirty) {
             continue;
@@ -697,7 +700,6 @@ fn reconcile_children(cx: &mut Cx<'_>, g: &mut G, parent: ThingRef) {
         let entries = source_entries(cx, g, *slot, true);
         let renamed = super::task::renames_for(cx, g, *slot);
         let old = cx.w.slot(*slot).map(|s| s.copies.clone()).unwrap_or_default();
-        let mut kept = Vec::with_capacity(old.len());
         for copy in old {
             let old_key = cx.w.copy(copy).map(|c| c.key.clone()).unwrap_or(Value::None);
             // A renamed key keeps its copy (07 §9 item 5), through every
@@ -708,37 +710,27 @@ fn reconcile_children(cx: &mut Cx<'_>, g: &mut G, parent: ThingRef) {
                     key = to.clone();
                 }
             }
-            if entries.iter().any(|(k, _, _)| *k == key) {
-                if let Some(c) = cx.w.copy_mut(copy) {
-                    c.key = key.clone();
-                }
-                if key != old_key
-                    && let Some(thing) = cx.w.copy(copy).and_then(|c| c.thing)
-                {
-                    refresh_identity(cx, thing);
-                }
-                kept.push(copy);
-            } else {
-                remove_copy(cx, g, copy);
+            let Some((_, item, index)) = entries.iter().find(|(k, _, _)| *k == key) else {
+                gone.insert(copy);
+                continue;
+            };
+            let Some(c) = cx.w.copy_mut(copy) else { continue };
+            c.key = key.clone();
+            let (thing, item_cell, index_cell, mounted) = (c.thing, c.item, c.index, c.mounted);
+            if key != old_key
+                && let Some(thing) = thing
+            {
+                refresh_identity(cx, thing);
             }
-        }
-        if let Some(s) = cx.w.slot_mut(*slot) {
-            s.copies = kept;
-        }
-        // Kept copies see their new items before their `existence.mounted`
-        // is looked at.
-        let kept = cx.w.slot(*slot).map(|s| s.copies.clone()).unwrap_or_default();
-        for copy in kept {
-            let Some(c) = cx.w.copy(copy).cloned() else { continue };
-            if let Some((_, item, index)) = entries.iter().find(|(k, _, _)| *k == c.key) {
-                if let (Some(cell), Some(item)) = (c.item, item) {
-                    g.write(cell, item.clone());
-                }
-                if let (Some(cell), Some(index)) = (c.index, index) {
-                    g.write(cell, index.clone());
-                }
+            // A kept copy sees its new item before its `existence.mounted`
+            // is looked at.
+            if let (Some(cell), Some(item)) = (item_cell, item) {
+                g.write(cell, item.clone());
             }
-            if g.is_stale(c.mounted)
+            if let (Some(cell), Some(index)) = (index_cell, index) {
+                g.write(cell, index.clone());
+            }
+            if g.is_stale(mounted)
                 && let Some(c) = cx.w.copy_mut(copy)
             {
                 c.dirty = true;
@@ -746,11 +738,16 @@ fn reconcile_children(cx: &mut Cx<'_>, g: &mut G, parent: ThingRef) {
         }
         plans.push((*slot, entries));
     }
-    // Copies whose `existence.mounted` turned false unmount.
+    // Departing copies unmount in child order, whichever way they depart:
+    // slot by slot and, inside a slot, copy by copy (07 §8.4).
     let mut to_mount: Vec<CopyId> = Vec::new();
     for slot in &slots {
         let copies = cx.w.slot(*slot).map(|s| s.copies.clone()).unwrap_or_default();
         for copy in copies {
+            if gone.contains(&copy) {
+                remove_copy(cx, g, copy);
+                continue;
+            }
             let Some(c) = cx.w.copy(copy) else { continue };
             if !c.dirty {
                 continue;
@@ -764,6 +761,9 @@ fn reconcile_children(cx: &mut Cx<'_>, g: &mut G, parent: ThingRef) {
                 (Some(true), None) => to_mount.push(copy),
                 _ => {}
             }
+        }
+        if let Some(s) = cx.w.slot_mut(*slot) {
+            s.copies.retain(|c| !gone.contains(c));
         }
     }
     // Kept copies take the source order; new keys get new copies.

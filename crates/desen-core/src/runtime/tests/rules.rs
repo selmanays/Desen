@@ -34,6 +34,34 @@ fn lifecycle_order_is_create_down_mount_up_destroy_up() {
     assert!(h.diagnostics().is_empty());
 }
 
+/// 07 §8.1 item 2.2, §8.4: the children that go unmount in child order,
+/// whether their key left the source or their `existence.mounted` turned
+/// false.
+#[test]
+fn departing_siblings_unmount_in_child_order() {
+    let package = package(
+        "s",
+        &[(
+            "screens/s.dsn",
+            "thing s\n  interaction.pointer.click: [\n    set $open = false,\n    set $hidden = \"w\",\n    \
+             set $items = [\"w\", \"x\"],\n  ]\n  \
+             state.local: {\n    $log: list<text> = [],\n    $open = true,\n    $hidden = \"\",\n    \
+             $items: list<text> = [\"w\", \"x\", \"y\"],\n  }\n\n  \
+             thing a\n    existence.mounted: $open\n    lifecycle.destroy: add \"a\" to $log\n\n  \
+             thing row\n    existence.mounted: $item != $hidden\n    \
+             lifecycle.destroy: add $item to $log\n    structure.each: $items\n",
+        )],
+    );
+    let mut h = Harness::launch(&package);
+    let s = h.find("screens/s.dsn#s");
+    h.click(s);
+    assert_eq!(h.state(s, "log"), texts(&["a", "w", "y"]));
+    let rows: Vec<Rc<str>> =
+        h.rt.children(s).iter().filter_map(|r| h.rt.info(*r)).map(|i| i.identity).collect();
+    assert_eq!(rows, [Rc::from("screens/s.dsn#s/row[\"x\"]")]);
+    assert!(h.diagnostics().is_empty());
+}
+
 #[test]
 fn names_find_copies_by_key_and_ids_by_distance() {
     let package = package(
