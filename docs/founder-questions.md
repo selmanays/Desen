@@ -4,6 +4,22 @@ Kurucunun sorgulamasıyla ortaya çıkan önemli konular. Her soru neyi açığa
 
 Durumlar: **açık** (karar bekliyor), **karara bağlandı** (uygulanmadı), **uygulanıyor**, **kapandı**.
 
+## 2026-09-28 — Repodaki tasarım silinir ya da bozulursa ne olur?
+
+**Soru.** Biri repodaki Desen dosyalarını silerse ya da bozarsa ne olur; güncel paketi yeniden çekecek bir CLI mekanizması gerekir mi?
+
+**Açığa çıkardığı.** Yayındaki uygulamalar etkilenmez: tasarımı Desen'den alırlar ve cihaz son başarılı arşivi tutar ([09](language/09-engine-publish-security.md) §7.3–§7.4). Kırılan, bir sonraki build'dir. Spec'te bozuk kopyayı onaran bir komut yok. Bir boşluk daha çıktı: yeni kurulumda gömülü kopya yüklenemezse shell boş pencere gösteriyor, indirdiği sürümü de ancak sonraki açılışta çalıştırıyor.
+
+**Öneri (#21'in tasarım dokümanına girer).**
+- `desen check` her build'de ağsız doğrular: arşiv yerinde, hash'i kilittekine eşit, kilidin imzası geçerli, kilitteki package `bindings.json`'dakiyle aynı. Hata nedeni ve çözümü söyler.
+- `desen restore` kilitteki sürümü hash'iyle indirir ve doğrular; sonuç öncekiyle byte byte aynıdır. Kilit de yoksa `bindings.json`'daki package için yayınlanmış en yeni sürümü çeker. CLI arşivleri makinede hash'le önbellekler.
+- Build kendini onarmaz; aynı commit her zaman aynı uygulamayı üretir.
+- `desen pull` arşivi `.gitattributes`'ta ikili dosya olarak işaretler: git satır sonlarını çevirmez ve onu birleştirmeye çalışmaz.
+- `bindings.json` geliştiricinindir; Desen onu hiçbir zaman üzerine yazmaz.
+- Hiçbir kopya yüklenemiyorsa shell Desen'in cevabını bekler ve indirdiği sürümü hemen açar.
+
+**Durum.** Açık.
+
 ## 2026-09-28 — Geliştiricinin reposuna tasarımın hangi hâli girer?
 
 **Soru.** Tasarımcı yayınladıktan sonra geliştirici reposuna `.desen` klasörünü mü, `.dsnpkg` arşivini mi çeker? Geliştiricinin tasarıma dokunmasını istemiyoruz.
