@@ -1,12 +1,16 @@
 //! Width-independent work: grapheme clusters, per-grapheme font fallback
-//! (TX4), shaping per run of one face and script, and the vertical metrics
-//! of each face used (TX5).
+//! (TX4), shaping per run of one face and script, the vertical metrics of
+//! each face used (TX5), and the pen positions and line break opportunities
+//! line breaking starts from.
+
+use std::mem::size_of;
+use std::rc::Rc;
 
 use crate::text::bundled::BundledFamily;
 use crate::text::font::{GlyphId, Tag};
 use crate::text::registry::{FaceId, FontRegistry};
 use crate::text::shape::{ShapeOptions, shape};
-use crate::unicode::{GeneralCategory, general_category, graphemes};
+use crate::unicode::{BreakKind, GeneralCategory, general_category, graphemes, line_break_opportunities};
 
 use super::script::script_tags;
 use super::style::TextStyle;
@@ -76,8 +80,52 @@ pub(super) struct Piece {
     pub advance: f64,
 }
 
+/// What shaping reads of a style: the family, weight and italic flag that
+/// choose the faces (TX1–TX4), the size, and the line height that sets each
+/// face's line box (TX5). A text shapes the same in two styles whose
+/// `ShapeStyle`s are equal, whatever their other leaves; numbers compare by
+/// their bits, so equal `ShapeStyle`s are the same input. [`shape_text`]
+/// sees the style only through it, so anything shaping comes to read (a
+/// direction, font features) joins it and with it the shape cache's key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(super) struct ShapeStyle {
+    family: BundledFamily,
+    italic: bool,
+    weight: u64,
+    size: u64,
+    line_height: Option<u64>,
+}
+
+impl ShapeStyle {
+    pub fn of(style: &TextStyle) -> ShapeStyle {
+        ShapeStyle {
+            family: style.family,
+            italic: style.italic,
+            weight: style.weight.to_bits(),
+            size: style.size.to_bits(),
+            line_height: style.line_height.map(f64::to_bits),
+        }
+    }
+
+    fn weight(&self) -> f64 {
+        f64::from_bits(self.weight)
+    }
+
+    fn size(&self) -> f64 {
+        f64::from_bits(self.size)
+    }
+
+    fn line_height(&self) -> Option<f64> {
+        self.line_height.map(f64::from_bits)
+    }
+}
+
+/// A text shaped in one [`ShapeStyle`]: everything of a paragraph that
+/// depends neither on its box nor on the style leaves shaping does not
+/// read. Paragraphs of the same text and shaping style can share one.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct Shaped {
+    pub text: Rc<str>,
     /// `faces[0]` is the requested family's face: it draws `.notdef`, sets
     /// the metrics of lines without drawn graphemes and gives decorations
     /// their metrics.
@@ -88,6 +136,28 @@ pub(super) struct Shaped {
     pub ellipsis: Piece,
     /// The advance of a space: the width a selected line terminator shows.
     pub space: f64,
+    /// `pen[i]`: the summed advances of the graphemes before `i`.
+    pub pen: Vec<f64>,
+    /// `fit_end[b]`: the boundary after the last grapheme before `b` that
+    /// neither hangs nor terminates a line, or the paragraph start.
+    pub fit_end: Vec<usize>,
+    /// `next_word_break[b]`: the first boundary at or after `b` where
+    /// UAX #14 allows a break, or `usize::MAX`.
+    pub next_word_break: Vec<usize>,
+}
+
+impl Shaped {
+    /// The bytes it takes: its own size, its text and its buffers'
+    /// capacities.
+    pub fn bytes(&self) -> usize {
+        size_of::<Shaped>()
+            + self.text.len()
+            + self.faces.capacity() * size_of::<UsedFace>()
+            + self.graphemes.capacity() * size_of::<Grapheme>()
+            + (self.glyphs.capacity() + self.ellipsis.glyphs.capacity()) * size_of::<GlyphPiece>()
+            + self.pen.capacity() * size_of::<f64>()
+            + (self.fit_end.capacity() + self.next_word_break.capacity()) * size_of::<usize>()
+    }
 }
 
 /// UAX #14 classes BK, CR, LF and NL.
@@ -123,7 +193,7 @@ fn classify(cluster: &str) -> u8 {
     flags
 }
 
-fn used_face(fonts: &FontRegistry, id: FaceId, style: &TextStyle) -> UsedFace {
+fn used_face(fonts: &FontRegistry, id: FaceId, style: &ShapeStyle) -> UsedFace {
     let Some(face) = fonts.face(id) else {
         return UsedFace {
             id,
@@ -135,10 +205,10 @@ fn used_face(fonts: &FontRegistry, id: FaceId, style: &TextStyle) -> UsedFace {
             strikeout: (0.0, 0.0),
         };
     };
-    let size = style.size;
+    let size = style.size();
     let line = face.line_metrics(size);
     let glyph_height = line.ascent + line.descent;
-    let height = match style.line_height {
+    let height = match style.line_height() {
         Some(multiple) => multiple * size,
         None => line.height(),
     };
@@ -158,7 +228,7 @@ fn used_face(fonts: &FontRegistry, id: FaceId, style: &TextStyle) -> UsedFace {
 
 struct Faces<'a> {
     fonts: &'a FontRegistry,
-    style: &'a TextStyle,
+    style: &'a ShapeStyle,
     /// TX4's chain: the requested family's face, then `sans` (the `emoji`
     /// family is not bundled yet).
     chain: Vec<FaceId>,
@@ -190,7 +260,7 @@ fn shape_piece(faces: &mut Faces<'_>, text: &str) -> Piece {
     let Some(face) = faces.used.get(face_index).and_then(|f| faces.fonts.face(f.id)) else {
         return piece;
     };
-    let run = shape(face, faces.style.size, text, &ShapeOptions::default());
+    let run = shape(face, faces.style.size(), text, &ShapeOptions::default());
     let mut pen = 0.0;
     for g in &run.glyphs {
         piece.glyphs.push(GlyphPiece { glyph: g.glyph.0, dx: pen + g.x_offset, dy: g.y_offset });
@@ -200,12 +270,13 @@ fn shape_piece(faces: &mut Faces<'_>, text: &str) -> Piece {
     piece
 }
 
-/// Shapes `text` in `style` (sanitized) with the registry's faces.
-pub(super) fn shape_text(fonts: &FontRegistry, text: &str, style: &TextStyle) -> Shaped {
+/// Shapes `text` in `style`, taken from a sanitized style, with the
+/// registry's faces.
+pub(super) fn shape_text(fonts: &FontRegistry, text: Rc<str>, style: &ShapeStyle) -> Shaped {
     let mut chain = Vec::with_capacity(2);
     for id in [
-        fonts.select(style.family, style.weight, style.italic),
-        fonts.select(BundledFamily::Sans, style.weight, style.italic),
+        fonts.select(style.family, style.weight(), style.italic),
+        fonts.select(BundledFamily::Sans, style.weight(), style.italic),
     ]
     .into_iter()
     .flatten()
@@ -219,7 +290,7 @@ pub(super) fn shape_text(fonts: &FontRegistry, text: &str, style: &TextStyle) ->
     faces.index_of(primary);
 
     let mut clusters: Vec<Grapheme> = Vec::new();
-    for (start, cluster) in graphemes(text) {
+    for (start, cluster) in graphemes(&text) {
         let mut flags = classify(cluster);
         let face = if flags & TERMINATOR != 0 {
             0
@@ -240,7 +311,7 @@ pub(super) fn shape_text(fonts: &FontRegistry, text: &str, style: &TextStyle) ->
         });
     }
 
-    let tags = script_tags(text, &clusters);
+    let tags = script_tags(&text, &clusters);
     let mut glyphs: Vec<GlyphPiece> = Vec::with_capacity(text.len());
     let mut starts: Vec<usize> = Vec::new();
     let mut first = 0;
@@ -248,7 +319,7 @@ pub(super) fn shape_text(fonts: &FontRegistry, text: &str, style: &TextStyle) ->
         let Some(head) = clusters.get(first).copied() else { break };
         let tag = tags.get(first).copied().unwrap_or(Tag(*b"latn"));
         if head.has(TERMINATOR | NOTDEF) {
-            let notdef = head.has(NOTDEF).then(|| notdef_advance(fonts, faces.used.first(), style.size));
+            let notdef = head.has(NOTDEF).then(|| notdef_advance(fonts, faces.used.first(), style.size()));
             if let Some(g) = clusters.get_mut(first) {
                 g.glyph_start = glyphs.len();
                 if let Some(advance) = notdef {
@@ -275,7 +346,7 @@ pub(super) fn shape_text(fonts: &FontRegistry, text: &str, style: &TextStyle) ->
         let face = faces.used.get(head.face).and_then(|f| fonts.face(f.id));
         let run_text = text.get(run_start..run_end).unwrap_or_default();
         if let Some(face) = face {
-            let run = shape(face, style.size, run_text, &ShapeOptions { script: tag, clusters: &starts });
+            let run = shape(face, style.size(), run_text, &ShapeOptions { script: tag, clusters: &starts });
             assign_glyphs(&run, run_start, clusters.get_mut(first..last).unwrap_or_default(), &mut glyphs);
         }
         first = last;
@@ -283,7 +354,68 @@ pub(super) fn shape_text(fonts: &FontRegistry, text: &str, style: &TextStyle) ->
 
     let ellipsis = shape_piece(&mut faces, "\u{2026}");
     let space = shape_piece(&mut faces, " ").advance;
-    Shaped { faces: faces.used, graphemes: clusters, glyphs, ellipsis, space }
+    let (pen, fit_end) = pens(&clusters);
+    let next_word_break = word_breaks(&text, &clusters);
+    Shaped {
+        text,
+        faces: faces.used,
+        graphemes: clusters,
+        glyphs,
+        ellipsis,
+        space,
+        pen,
+        fit_end,
+        next_word_break,
+    }
+}
+
+/// The pen at each grapheme boundary, and each boundary's fit end (see
+/// [`Shaped`]).
+fn pens(graphemes: &[Grapheme]) -> (Vec<f64>, Vec<usize>) {
+    let n = graphemes.len();
+    let mut pen = Vec::with_capacity(n + 1);
+    let mut fit_end = Vec::with_capacity(n + 1);
+    let mut sum = 0.0;
+    pen.push(0.0);
+    fit_end.push(0);
+    let mut last = 0;
+    for (i, g) in graphemes.iter().enumerate() {
+        sum += g.advance;
+        pen.push(sum);
+        // A terminator does not hang: the paragraph after it starts fresh.
+        if !g.has(HANG) {
+            last = i + 1;
+        }
+        fit_end.push(last);
+    }
+    (pen, fit_end)
+}
+
+/// The next word break at or after each grapheme boundary (see [`Shaped`]).
+fn word_breaks(text: &str, graphemes: &[Grapheme]) -> Vec<usize> {
+    let n = graphemes.len();
+    let mut next_word_break = vec![usize::MAX; n + 1];
+    let mut index = 0;
+    for opportunity in line_break_opportunities(text) {
+        if opportunity.kind != BreakKind::Allowed {
+            continue;
+        }
+        while graphemes.get(index).is_some_and(|g| g.start < opportunity.offset) {
+            index += 1;
+        }
+        if graphemes.get(index).is_some_and(|g| g.start == opportunity.offset)
+            && let Some(slot) = next_word_break.get_mut(index)
+        {
+            *slot = index;
+        }
+    }
+    for b in (0..n).rev() {
+        let after = next_word_break.get(b + 1).copied().unwrap_or(usize::MAX);
+        if let Some(slot) = next_word_break.get_mut(b) {
+            *slot = (*slot).min(after);
+        }
+    }
+    next_word_break
 }
 
 /// The advance of the `.notdef` glyph of `face` at `size`.

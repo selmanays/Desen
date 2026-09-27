@@ -8,6 +8,10 @@
 //! and the heights asked at a width are remembered until then. After layout
 //! the runtime places each paragraph in its content box with
 //! [`TextMeasurer::place`] and paints and queries it from there.
+//!
+//! Shaping goes through a shape cache, so a text shown again in the same
+//! shaping style (a remounted row's label, a repeated button title) reuses
+//! the shaping of its earlier paragraph.
 
 use std::cell::OnceCell;
 use std::collections::BTreeMap;
@@ -15,12 +19,16 @@ use std::rc::Rc;
 
 use crate::layout::{Measure, NodeId};
 
-use super::paragraph::{Overflow, Paragraph, ParagraphKind, TextBox, TextStyle};
+use super::paragraph::{Overflow, Paragraph, ParagraphKind, ShapeCache, TextBox, TextStyle};
 use super::registry::FontRegistry;
 
 /// How many widths each node remembers heights for: layout measures a node
 /// at a few widths per frame (fit width, final width, minimum).
 const REMEMBERED_WIDTHS: usize = 4;
+
+/// The bytes of shaped text the shape cache keeps for reuse: about two
+/// thousand short labels.
+const SHAPE_CACHE_BYTES: usize = 4 << 20;
 
 /// (width bits, fit height, first baseline) of a measurement.
 type Height = (u64, f64, Option<f64>);
@@ -43,6 +51,8 @@ impl Entry {
         self.kind == kind && self.style.effective(kind) == style.effective(kind) && *self.text == *text
     }
 
+    /// The paragraph, shaped without the shape cache: for
+    /// [`TextMeasurer::paragraph`], which cannot update the cache.
     fn build(&self, fonts: &FontRegistry) -> Paragraph {
         Paragraph::new(fonts, &self.text, &self.style, self.kind)
     }
@@ -52,11 +62,12 @@ impl Entry {
 pub struct TextMeasurer {
     fonts: FontRegistry,
     nodes: BTreeMap<NodeId, Entry>,
+    cache: ShapeCache,
 }
 
 impl TextMeasurer {
     pub fn new(fonts: FontRegistry) -> TextMeasurer {
-        TextMeasurer { fonts, nodes: BTreeMap::new() }
+        TextMeasurer { fonts, nodes: BTreeMap::new(), cache: ShapeCache::new(SHAPE_CACHE_BYTES) }
     }
 
     /// The faces paragraphs shape with; `&FontRegistry` is the paint
@@ -111,7 +122,7 @@ impl TextMeasurer {
     fn shaped(&mut self, node: NodeId) -> Option<(&mut Paragraph, &mut Vec<Height>)> {
         let entry = self.nodes.get_mut(&node)?;
         if entry.paragraph.get().is_none() {
-            let paragraph = entry.build(&self.fonts);
+            let paragraph = self.cache.paragraph(&self.fonts, &entry.text, &entry.style, entry.kind);
             entry.paragraph = OnceCell::from(paragraph);
         }
         Some((entry.paragraph.get_mut()?, &mut entry.heights))
@@ -286,6 +297,25 @@ mod tests {
         assert!(m.set(1, &"Hello!".into(), &style, ParagraphKind::Text));
         assert!(!m.is_shaped(1));
         assert!(!m.is_shaped(99) && m.paragraph(99).is_none());
+    }
+
+    #[test]
+    fn a_text_shown_again_reuses_its_shaping() {
+        let mut m = measurer();
+        let style = TextStyle { size: 12.0, ..TextStyle::default() };
+        let first: Rc<str> = "Properties".into();
+        m.set(1, &first, &style, ParagraphKind::Text);
+        let width = m.max_content_width(1);
+        m.remove(1);
+        // A remounted row: another node, the same text in another value.
+        let again: Rc<str> = "Properties".into();
+        m.set(2, &again, &style, ParagraphKind::Text);
+        assert_eq!(m.max_content_width(2), width);
+        assert_eq!(m.paragraph(2).unwrap().text().as_ptr(), first.as_ptr(), "the kept shaping");
+        // Another size shapes the text again.
+        m.set(3, &again, &TextStyle { size: 13.0, ..style }, ParagraphKind::Text);
+        m.place(3, TextBox::default());
+        assert_eq!(m.paragraph(3).unwrap().text().as_ptr(), again.as_ptr());
     }
 
     /// Texts, styles and kinds that take the paragraph's different paths.
