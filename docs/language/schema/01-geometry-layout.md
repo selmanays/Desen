@@ -379,7 +379,7 @@ Ardından min ve max clamp eder (G10) ve aspect ratio uygulanır (G11). Negatif 
 **L6. Automatic minimum.** Sadece küçülürken kullanılır (L5 adım 3, L7). Bir eksende, o eksendeki `min`'i `none` olan bir child için:
 - child clip ediyorsa (`appearance.clipping` true) ya da o eksende scroll ediyorsa 0'dır;
 - aksi halde içerik minimum'u ile child minimum'unun büyüğü, artı padding'dir:
-  - **içerik minimum'u:** text için inline eksende `wrapping: words` ile en geniş kırılmaz parça, `characters` ile en geniş grapheme, `off` ile tam satır genişliği, `overflow` `visible` değilse 0; blok eksende mevcut genişlikteki yüksekliği (`overflow` `visible` değilse 0); image, video, vector, canvas ve embedded content için 0 ([02-appearance-content](02-appearance-content.md));
+  - **içerik minimum'u:** text için inline eksende `wrapping: words` ile en geniş kırılmaz parça, `characters` ile en geniş grapheme, `off` ile tam satır genişliği, `overflow` `visible` değilse 0; blok eksende L5 madde 1'in ölçüm için çözdüğü genişlikteki yüksekliği (`overflow` `visible` değilse 0); image, video, vector, canvas ve embedded content için 0 ([02-appearance-content](02-appearance-content.md));
   - **child minimum'u:** her in-flow child o eksende kendi minimum'unu (automatic minimum'unu, `min`'ini, ya da küçülemiyorsa px veya `%` boyutunu) alsaydı thing'in sahip olacağı flow extent'i.
 
 **L7. `wrap` flow'lar.** Main axis yataydır ve flow satırlara kırılır.

@@ -4,6 +4,10 @@ MVP'nin inşası sırasında yapılanların kısa kaydı. En yeni kayıt en üst
 
 ## 2026-09-27
 
+**13:05 — 5. dalga birleşti.** 961 test geçiyor, `scripts/check.sh` yeşil.
+- **Layout artık derinlikte üstel değil.** Baseline'lar layout başına bir kez çözülüyor. Ölçülen boyutlar layout sonuna kadar saklanıyor. Bir flow çocuklarını sadece okuduğu kadar ölçüyor. Eskiden 64 seviye iç içe baseline satırı 60 saniyede bitmiyordu; şimdi 256 seviye yaklaşık 0,5 ms sürüyor. Her flow ve hizalama türü 256 derinlikte zaman sınırıyla test ediliyor. Sonuçların değişmediği, bütün layout sahnelerinin ve 1.500 rastgele ağacın çıktısının birebir karşılaştırılmasıyla ve basit bir referans çözücüye karşı rastgele testlerle doğrulandı.
+- **Metin girişi.** Focus bir layout task'ında kaybolunca IME'nin bitmiş metni artık kaybolmuyor. Aynı türden dört hata daha düzeldi: bir outcome'un yarısı hesaplanıp atılıyordu. Yapıştırmanın `position`'ı son pointer konumunu veriyor.
+
 **12:10 — Tembel maddeleşmenin tasarımı kabul edildi** ([performance.md](performance.md)). Üç yaklaşım yazıldı ve üç mercekten (anlam, ölçek, vizyon) değerlendirildi. Kazanan tasarımda "mount" dilin kavramı olarak kalıyor ve anlamı değişmiyor. Engine'in bir thing için kurduğu her şey, gözlenemeyen bir önbellek oluyor. `scroll.virtualization` kalkıyor ve her scroller otomatik olarak ayıklıyor. Maliyet sınırları spec'e karmaşıklık garantisi olarak giriyor. Reddedilen tasarım, ekran dışındaki öğeleri uyutuyordu; aramaların `none` dönmesi ve lifecycle'ın kaydırmaya bağlı olması tasarımın anlamını değiştiriyordu. Spec değişiklikleri engine'le birlikte, yol haritasının adımlarında girecek.
 
 **10:40 — Performans araştırması.** Playground'da seçim karesi yaklaşık 60 ms sürüyordu. Ölçüm, profil ve 100–10.000 öğelik liste testleriyle incelendi:
@@ -138,6 +142,13 @@ Bu dalganın ortak arayüzleri önce yazıldı:
 **02:35 — M0 tamam.** Cargo workspace (Rust 1.90.0, 2024 edition), crate iskeleti, `desen-frame` sınır tipleri (09 §3–§6), spec'ten üretilen `data.schema` sırası ve diagnostic registry'si (10 §6). `scripts/check.sh` yerel kapıdır: generator kontrolleri, fmt, clippy, testler ve wasm build'i.
 
 **02:20 — Doküman düzeltmeleri başladı.** Sample ve playground incelemesinin bulduğu çelişkiler üç kümede düzeltiliyor (editor komutları, dil anlamı, MVP ve engine sınırı), ardından bütün dokümanlarda çelişki taraması yapılıyor.
+
+## Bilinen eksikler
+
+Spec'e göre engine'in henüz yapmadığı ya da geç yaptığı şeyler. Her biri düzeltilecek; kapananlar buradan silinir.
+- **Metin girişi.** Tekerlek, çift tık sonrası, pencere focus kaybı, autoscroll ve layout task'ları, bir handler'ın odaktaki input'a yazdığını modelle hemen eşitlemiyor. Bir satır değişikliğiyle (readonly, düzenlenemez) biten bir session commit'ini bir task geç yapıyor (06 §9.3 madde 3). Core bir composition'ı kendisi bitirince shell'e `reset` göndermiyor (09 §6.1 madde 5).
+- **Scroll.** Ayıklanmış bir öğeye focus ya da `scroll` hedefi gidince öğe, hedef hesaplanmadan önce yerleşmiyor (S7 madde 7). Bir reveal ile anchor'ın üstüne ekleme aynı layout'a düşerse gösterilen thing görünüm dışında kalabiliyor (S13). İkisi de performans yol haritasının 4. adımında ele alınıyor ([performance.md](performance.md)).
+- **Bind leaf'ler.** Controlled'dan uncontrolled'a geçen bir leaf son effective değerini tutmuyor (schema/00 §9.3 madde 5). Tasarımın yazdığı zoom değişikliklerinde görünümün merkezine göre offset düzeltmesi yok (S6). İkisi de playground'da oluşmuyor.
 
 ## Açık kararlar (sabah onayın gereken)
 

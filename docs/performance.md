@@ -31,7 +31,7 @@ Yol haritasının 3. adımında girer.
 | | Değişiklik | Yer |
 |---|---|---|
 | 1 | Her scroller ayıklar; `scroll.virtualization` silinir, kalan satırı D2102'dir. | schema/03 S7 |
-| 2 | Boyut ve aralıklar 1/64 px'e yuvarlanır. Ölçülmemiş öğe, kendi satırlarının sabitlediği boyutu grup ortalamasından önce kullanır. | S7 |
+| 2 | Boyut ve aralıklar 1/64 px'e yuvarlanır. Bir öğenin ölçülmüş boyutu yerleştiği boyuttur, ölçüm sırasına bağlı değildir. Ölçülmemiş öğe, kendi satırlarının sabitlediği boyutu grup ortalamasından önce kullanır. | S7 |
 | 3 | Tutulan öğeler pencere dışında da yerleşir. | S7 |
 | 4 | Pencere kenarı MARGIN_ITEMS bütçesiyle dolar; kalan iş R7205 değildir. | S7, 07 §7.5 |
 | 5 | Ayıklanan öğe `lifecycle.update` almaz; property'leri okunduğunda değerlendirilir. | S7, 07 §5.4 |
