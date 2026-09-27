@@ -4,6 +4,16 @@ MVP'nin inşası sırasında yapılanların kısa kaydı. En yeni kayıt en üst
 
 ## 2026-09-27
 
+**08:30 — 3. dalga birleşti.** 920 test geçiyor, `scripts/check.sh` yeşil. Playground tarayıcıda yeniden denendi: açılış, seçim, panel kaydırma ve Tab'la odağın gösterilmesi çalışıyor.
+- **Runtime:** Kardeşler child sırasıyla unmount oluyor. Live state sınırı (R7206) her commit'te denetleniyor ve aşan transaction bütünüyle geri alınıyor. Aralıklar süre, açı ve `every item` biçimlerini okuyor. `increment` time üzerinde çalışıyor. Lifecycle listener'ları çalışıyor. Built-in event'ler için emit kuyruğu hazır.
+- **Load:** Başarısız her load tek bir R7401 ve sebebinin konumlu diagnostic'lerini veriyor. Engine'in gerçeklemediği bir yapıyı kullanan package artık runtime'da R7005'le değil, load'da reddediliyor.
+- **Checker ve evaluator:** Adlı type'lı union'lar, `symbol | symbol`, `check-value`'nun konumları ve kodları, iç içe `none` type'ı düzeldi. İkinci, kullanılmayan sabit evaluator'ı silindi.
+- **Syntax, renderer, CLI:** `0% + N` katlanıyor. Renderer glyph'leri spec'teki gibi tam konumlarında çiziyor ve derin katmanları iteratif geziyor.
+- **Semantics:** Core artık semantics diff'ini üretiyor (09 §5.9): rol, ad, state'ler, bounds, `activate` action'ı; ekleme, güncelleme ve silme.
+- **Scroll:** Anchoring (S13) çalışıyor. Scroll modeli f64'e geçti; büyük offset'lerde wheel delta'ları kaybolmuyor.
+
+Spec'e dört karar eklendi (Açık kararlar'da): THING_DEPTH ve R7214, R7403, overload seçiminin statik olması ve `inside`'ın Rect formunun önce gelmesi.
+
 **07:00 — 3. dalga başladı.** Yedi ajan ayrı worktree'lerde çalışıyor:
 - İncelemenin kalan 26 küçük bulgusu: runtime, load, eval ve types, check, syntax, renderer ve CLI.
 - MVP kapsamında olup eksik kalan iki engine parçası: semantics diff ve scroll anchoring (S13).
@@ -112,6 +122,12 @@ Bu dalganın ortak arayüzleri önce yazıldı:
 **02:20 — Doküman düzeltmeleri başladı.** Sample ve playground incelemesinin bulduğu çelişkiler üç kümede düzeltiliyor (editor komutları, dil anlamı, MVP ve engine sınırı), ardından bütün dokümanlarda çelişki taraması yapılıyor.
 
 ## Açık kararlar (sabah onayın gereken)
+
+- **THING_DEPTH (07 §8.7).** Layout 256'dan derin thing'leri spec'te karşılığı olmadan sessizce atlıyordu. Yerine bir sınır kondu: 256'dan derine düşecek bir thing mount edilmez ve R7214 verilir. RECURSION_DEPTH ve EMBED_DEPTH ile aynı kalıptır.
+- **R7403 (09 §7.3).** Language 1'in bir kısmını gerçekleyen bir engine build'i, gerçeklemediği bir yapıyı kullanan package'ı load'da reddeder ve her kullanımı konumuyla bildirir; `desen check` de aynı kullanımları gösterir. Liste mvp-subset.md'dedir. Bu yüzden `docs/samples` örnekleri ilk engine'de açılmaz.
+- **Overload seçimi (05 §14.2).** Seçim statiktir ve runtime checker'ın seçtiği overload'u çalıştırır. Bir overload argument'larını kendi çağrısıymış gibi kontrol eder. `inside`'ın Rect formu artık önce gelir; önceki sırada hiç seçilemiyordu, çünkü her Rect aynı zamanda bir Point'tir.
+- **Doğum noktası.** Yeni thing'in konumu tam piksele yuvarlanır (mvp.md).
+- **Referans biçimi.** `§` sadece başlık numarasıdır; bir madde `§8.7 madde 3`, İngilizce metinde `§8.7 item 3` diye anılır (language/README.md). Mevcut 33 referans bu biçime getirildi.
 
 - **Web'de native edit menüsü (U9.4).** Tarayıcı kendi context menüsünü istek üzerine açamıyor. 09 §5.10'a göre web shell `edit-menu` isteğini yok sayıyor; kopyala, kes ve yapıştır tuş chord'larıyla ve tarayıcının Edit menüsüyle çalışıyor. İki yol var:
   - Tarayıcının menüsünü odaktaki metin alanında kendiliğinden açmasına izin vermek. Bu durumda tasarımın `prevent`'i web'de menüyü iptal edemez.
