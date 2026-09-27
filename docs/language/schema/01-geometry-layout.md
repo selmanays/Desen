@@ -101,19 +101,19 @@ Görünmez olurken aktif bir exit motion'ı varsa hemen inert olur ama layout ye
 | `geometry.position.absolute` | alternative | — | — | — | Out of flow, in the parent's bounds. No configuration. |
 | `geometry.position.fixed` | alternative | — | — | — | Out of flow, in the viewport, in the overlay stack. No configuration. Rule G2. |
 | `geometry.position.sticky` | alternative | — | — | — | In flow, held inside the nearest scroller. Rule G9. |
-| `geometry.position.sticky.edges` | leaf | `list<Edge>` | `[top]` | list of enum Edge | The edges of the scroller's visible area it sticks to. |
+| `geometry.position.sticky.edges` | leaf | `list<Edge>` | `[top]` | list of enum of Edge | The edges of the scroller's visible area it sticks to. |
 | `geometry.position.sticky.offset` | leaf | `length` | `0` | token length | `px only`. The distance from those edges. |
 | `geometry.position.sticky.stuck` | readout | `boolean` | `false` | read | `layout`. True while sticking displaces the thing from its flow position. |
 | `geometry.position.anchor` | group | — | — | — | activators: `to`. No shorthand. Rule G6. |
 | `geometry.position.anchor.to` | leaf | `(thing \| Point)?` | `none` | things; record (a `Point`) | `no-anim`. A thing (its settled border box), or a `Point` in the containing box's space for `absolute` and in viewport space for `fixed`. |
-| `geometry.position.anchor.placement` | leaf | `Placement` | `bottom-start` | enum Placement | Side of the anchor and aligned edge. Rule G7. |
+| `geometry.position.anchor.placement` | leaf | `Placement` | `bottom-start` | enum of Placement | Side of the anchor and aligned edge. Rule G7. |
 | `geometry.position.anchor.offset` | leaf | `length` | `0` | token ±length | `px only`. Main-axis gap away from the anchor; a negative value overlaps. |
 | `geometry.position.anchor.cross-offset` | leaf | `length` | `0` | token ±length | `px only`. Cross-axis shift after alignment. Rule G7. |
 | `geometry.position.anchor.flip` | leaf | `boolean` | `false` | bool | Rule G8. |
 | `geometry.position.anchor.shift` | leaf | `boolean` | `false` | bool | Rule G8. |
 | `geometry.position.anchor.match-width` | leaf | `boolean` | `false` | bool | The width becomes the anchor's width, overriding `geometry.size.width`; min and max then apply. No effect with a `Point` anchor. |
 | `geometry.position.anchor.match-height` | leaf | `boolean` | `false` | bool | As `match-width`, for the height. |
-| `geometry.position.alignment` | leaf | `Align?` | `none` | enum Align | Self-alignment. Rule G5. |
+| `geometry.position.alignment` | leaf | `Align?` | `none` | enum of Align | Self-alignment. Rule G5. |
 
 ### Position type'ları
 

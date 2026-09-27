@@ -4,6 +4,12 @@ MVP'nin inşası sırasında yapılanların kısa kaydı. En yeni kayıt en üst
 
 ## 2026-09-27
 
+**22:39 — Gecenin dört dalı birleşti.**
+- **21:21, macOS shell (2. parti).** Klavye, IME, pano, imleç, menüler, platform ayarları ve değişikliklerinin izlenmesi eklendi. Bir karenin ekrana aktarılması release'te 2560×1600 px'te 16–28 ms'den yaklaşık 1 ms'ye indi; kayıtlar artık ana thread'i bekletmiyor.
+- **21:32, MVP 2 A2 ve A3.** Core'da saf bir binding adapter var: `bindings.json`'ı okuyor, D4501–D4513'ü dosyadaki yerleriyle bildiriyor, request kuruyor, cevabı tipli JSON'la çözüyor ve hataları eşliyor. Checker D4001–D4010'u bildiriyor; cevap anahtarı hâlâ tam üç R7403 veriyor.
+- **21:58, MVP 2 B1a.** Core'un `editor` modülü yapısal komutları ve seçenek setlerini taşıyor. Tasks ekranının yapısı seçerek kuruluyor (50 satır; 21 satır B1b'ye kaldı) ve 2.000 seçimlik rastgele yürüyüş hiç hata eklemiyor.
+- **22:39, scroll'un eksikleri kapandı.** Gösterme, focus'u uygulayan layout'ta anchoring'den sonra hesaplanıyor; focus'un gittiği ayıklanmış bir öğe önce yerleşiyor (S7 madde 7, S13 madde 3, 06 §7.8). Tasarımın yazdığı zoom da görünümün merkezini koruyor; aynı anda yazılan offset olduğu gibi uygulanıyor (S6).
+
 **20:23 — Metin girişinin üç eksiği kapandı.**
 - Her task'ın sonunda odaktaki input, task'ın değere ve satırlara yazdıklarıyla eşitleniyor; environment task'ı da dahil.
 - Satırlar son layout'tan değil, o anki değerlerinden okunuyor. Bir satırla biten session commit'ini onu bitiren task'ta yapıyor (06 §9.3 madde 3).
@@ -200,9 +206,10 @@ Bu dalganın ortak arayüzleri önce yazıldı:
 
 Spec'e göre engine'in henüz yapmadığı ya da geç yaptığı şeyler. Her biri düzeltilecek; kapananlar buradan silinir.
 - **Metin girişi.** Bir task'ın watcher'larının odaktaki input'a yazdıkları ancak sonraki task'ta modele ulaşıyor; eşitleme settle'dan önce çalışıyor. Bir handler'ın yazdığı satırlar, aynı task'ın built-in düzenlemesine henüz yansımıyor. Pencere focus kaybının etkileri environment task'ında değil, hemen ardındaki task'ta çalışıyor (06 §5.11 madde 2).
-- **Scroll.** Ayıklanmış bir öğeye focus ya da `scroll` hedefi gidince öğe, hedef hesaplanmadan önce yerleşmiyor (S7 madde 7). Bir reveal ile anchor'ın üstüne ekleme aynı layout'a düşerse gösterilen thing görünüm dışında kalabiliyor (S13). İkisi de performans yol haritasının 4. adımında ele alınıyor ([performance.md](performance.md)).
 - **Anahtarlı liste.** Aynı task'ta bir kopya silinip başka bir kopya onun anahtarına yeniden adlandırılırsa iki kopya da aynı anahtarda kalıyor. Spec bu durumu da açıkça söylemiyor (07 §9 madde 5); beklenen kural, yeniden adlandırılanın anahtarı alması ve diğerinin unmount olmasıdır.
-- **Bind leaf'ler.** Controlled'dan uncontrolled'a geçen bir leaf son effective değerini tutmuyor (schema/00 §9.3 madde 5). Tasarımın yazdığı zoom değişikliklerinde görünümün merkezine göre offset düzeltmesi yok (S6). İkisi de playground'da oluşmuyor.
+- **Bind leaf'ler.** Controlled'dan uncontrolled'a geçen bir leaf son effective değerini tutmuyor (schema/00 §9.3 madde 5). Engine tasarımın offset yazımını değerin değişmesinden anlıyor: offset'i ve zoom'u ayrı task'larda ama aynı layout'tan önce yazmak "aynı task'ta" sayılıyor, offset'i aynı değere yazmak ise görülmüyor (S6). Hiçbiri playground'da oluşmuyor.
+- **Gösterme.** Bir layout task'ının içinde yapılan bir focus hareketi bir frame geç gösterilir (06 §7.8). Bugün bunu yapan bir kod yolu yok.
+- **Optional'ı adlandıran type'lar.** `type Maybe = text?` ile yazılan bir alan ya da parameter contract'ta ve binding adapter'da optional. Record literal'lerinin checker'ı, runtime cast'i ve template parameter'ları onu henüz required sayıyor (05 §3.3 madde 1).
 
 ## Açık kararlar (sabah onayın gereken)
 

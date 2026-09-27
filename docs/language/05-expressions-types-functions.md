@@ -101,7 +101,7 @@ Tip üretimleri [01-syntax](01-syntax.md) §6.11'dedir. Bu bölüm tiplerin anla
 1. **Donmuş küme.** Built-in tip adları major 1 boyunca donmuştur ([01-syntax](01-syntax.md) §4.3). Bir minor küçük harfli yeni bir tip adı eklemez. Yeni engine tipleri sadece `desen::Name` olarak gelir (§4).
 2. **Adlar.** Bir tip konumunda listedeki küçük harfli bir ad built-in'dir. Listede olmayan küçük harfli bir ad bir symbol member'dır. Büyük harfle başlayan bir ad bir TYPENAME'dir (§3.3). Bare büyük harfli bir ad hiçbir zaman bir engine tipini göstermez.
 3. **Type argument'ları.** `list`, `map`, `source`, `handle` ve `stream` tam olarak bir type argument'ı alır; diğer built-in'ler hiç almaz (D2402).
-4. **`stream<T>`** sadece bir contract action'ının sonucu olarak ya da `handle<stream<T>>` içinde yazılır. **Tek başına `none`** sadece bir contract action'ının sonucu olarak ya da `handle<none>` içinde yazılır. Başka yerde ikisi de D2402'dir; `none` bir union'da `?`'ye katlanır (§3.2).
+4. **`stream<T>`** sadece bir contract action'ının sonucu olarak ya da `handle<stream<T>>` içinde yazılır. **Tek başına `none`** sadece bir contract action'ının sonucu olarak ya da `handle<none>` içinde yazılır. Başka yerde ikisi de D2402'dir; `contract.dsn`'de ise D4004'tür ([04-state-data-contract](04-state-data-contract.md) §8.2 madde 4). `none` bir union'da `?`'ye katlanır (§3.2).
 
 ### 3.2 Union'lar ve optional'lar
 
@@ -131,7 +131,7 @@ Tip üretimleri [01-syntax](01-syntax.md) §6.11'dedir. Bu bölüm tiplerin anla
 
 ### 3.3 Record'lar, symbol member'ları ve adlandırılmış tipler
 
-1. **Record tipi.** `{ f: T, … }` alan adları NAME'dir. Tipi optional olmayan bir alan **required**, tipi `T?` ya da `any` olan bir alan **optional**'dır (§12). Aynı alan iki kez D0106'dır.
+1. **Record tipi.** `{ f: T, … }` alan adları NAME'dir. Tipi optional olmayan bir alan **required**, tipi `T?` ya da `any` olan bir alan **optional**'dır (§12). Tipi optional bir tipi adlandıran bir alan da optional'dır (madde 4). Aynı alan iki kez D0106'dır.
 2. **Symbol member.** Bir tipteki küçük harfli ad bir symbol member'dır ve [01-syntax](01-syntax.md) §4.3'teki member kuralına uyar (D1005). Bir union'ın member'ları ilk göründükleri sırayı korur.
 3. **TYPENAME'ler:**
    - `Name`: bu package'ın `types.dsn` ya da `contract.dsn` tipi;

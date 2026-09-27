@@ -66,7 +66,7 @@ MediaStatus = empty | loading | ready | playing | ended | blocked | error
 | `appearance.fill.image` | group | — | — | assets image; text | shorthand `(image \| file \| text)?` → `source`. activators: `source`. A background image layer above the gradient. It never affects size. |
 | `appearance.fill.image.source` | leaf | `(image \| file \| text)?` | `none` | assets image; text | A package or dependency image, a `file`, or an `https` URL, loaded as `content.image.source` (IM1). The layer paints nothing until the image is ready. |
 | `appearance.fill.image.fit` | leaf | `cover \| contain \| stretch \| tile` | `cover` | enum cover, contain, stretch, tile | `tile` repeats the image at its natural size, with one tile at the `alignment` point. |
-| `appearance.fill.image.alignment` | leaf | `Align` | `center` | enum Align | Where the image sits for `contain` and `tile`, and which part `cover` keeps. No effect with a literal `stretch` (D2105). |
+| `appearance.fill.image.alignment` | leaf | `Align` | `center` | enum of Align | Where the image sits for `contain` and `tile`, and which part `cover` keeps. No effect with a literal `stretch` (D2105). |
 | `appearance.fill.material` | leaf | `(thin \| regular \| thick)?` | `none` | enum thin, regular, thick | A backdrop material beneath the color layer (PA7). |
 
 ### Border
@@ -104,7 +104,7 @@ Kenarlar ve köşeler mantıksaldır ([00-model](00-model.md) §7.6): `start` ve
 | `appearance.effect.shadow` | leaf | `list<Shadow>` | `[]` | token; list of (token Shadow; record) | Outer and inset shadows; the first paints on top (PA5). A single `Shadow` value is D2406, with the fix-it `[ … ]`. |
 | `appearance.effect.blur` | leaf | `number` | `0` | token number | `range ≥ 0`. Gaussian blur radius in px of the thing's layer (PA7). |
 | `appearance.effect.backdrop-blur` | leaf | `number` | `0` | token number | `range ≥ 0`. Blur radius in px of what is painted behind the thing, inside its shape (PA7). No effect while `appearance.fill.material` is set (D2105). |
-| `appearance.effect.blend` | leaf | `Blend` | `normal` | enum Blend | How the thing's layer composites onto what is behind it (PA12). |
+| `appearance.effect.blend` | leaf | `Blend` | `normal` | enum of Blend | How the thing's layer composites onto what is behind it (PA12). |
 | `appearance.effect.filter` | leaf | `list<Filter>` | `[]` | list of record | Color filters on the layer, in list order (PA12). |
 | `appearance.effect.mask` | leaf | `(vector \| image \| Gradient)?` | `none` | assets vector; assets image; token Gradient; record | An alpha mask stretched to the bounds (PA8). |
 
@@ -374,7 +374,7 @@ Bold hiçbir zaman sentezlenmez.
 | `content.image` | group | — | — | assets image; text | shorthand `(image \| file \| text)?` → `source`. activators: `source`. An image in the content box. |
 | `content.image.source` | leaf | `(image \| file \| text)?` | `none` | assets image; text | A package or dependency image, a picked, dropped or pasted `file`, or an `https` URL (IM1). |
 | `content.image.fit` | leaf | `cover \| contain \| stretch \| natural` | `cover` | enum cover, contain, stretch, natural | `cover` fills and crops, `contain` fits inside, `stretch` distorts, `natural` draws at the natural size (IM3). |
-| `content.image.alignment` | leaf | `Align` | `center` | enum Align | Where the image sits for `contain` and `natural`, and which part `cover` keeps. No effect with a literal `stretch` (D2105). |
+| `content.image.alignment` | leaf | `Align` | `center` | enum of Align | Where the image sits for `contain` and `natural`, and which part `cover` keeps. No effect with a literal `stretch` (D2105). |
 | `content.image.crop` | leaf | `Rect?` | `none` | record x, y, width, height: steps 0, 0.25, 0.5, 0.75, 1 | `range`: every field 0..1. The source region used before fitting, in fractions of the natural size (IM3). |
 | `content.image.sampling` | leaf | `smooth \| pixelated` | `smooth` | enum smooth, pixelated | Bilinear, area-averaging when shrinking; or nearest-neighbor. |
 | `content.image.status` | readout | `LoadStatus` | `empty` | read | IM1. |
@@ -440,7 +440,7 @@ Bold hiçbir zaman sentezlenmez.
 | `content.video.volume` | leaf | `number` | `1` | steps 0, 0.25, 0.5, 0.75, 1; token number | `range 0..1`. |
 | `content.video.rate` | leaf | `number` | `1` | steps 0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 4; token number | `no-anim`, `range 0.25..4`. |
 | `content.video.fit` | leaf | `cover \| contain \| stretch \| natural` | `contain` | enum cover, contain, stretch, natural | As `content.image.fit` (ME6). |
-| `content.video.alignment` | leaf | `Align` | `center` | enum Align | As `content.image.alignment`. No effect with a literal `stretch` (D2105). |
+| `content.video.alignment` | leaf | `Align` | `center` | enum of Align | As `content.image.alignment`. No effect with a literal `stretch` (D2105). |
 | `content.video.status` | readout | `MediaStatus` | `empty` | read | ME3. |
 | `content.video.duration` | readout | `duration?` | `none` | read | The length once known, otherwise `none`. |
 | `content.video.natural-size` | readout | `Size?` | `none` | read | The frame size in px once known, otherwise `none`. It is also the natural size for fitting. |

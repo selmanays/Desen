@@ -481,8 +481,8 @@ Leaf aralıkları satırlarındadır.
 | `steps a, b, …` | Literal değerler, yazıldığı sırayla. Package onları değiştiremez. Biçim normatiftir; satırlarda listelenen değerler normatif değildir, §15.4'ün açık sorusunu bekleyen geçici yer tutuculardır. |
 | `token T` | Bu package'ın, referansı T'ye atanabilen her design variable'ı, `var(c.e)` olarak: önce collection (ada göre), sonra entry (yazıldığı sırayla). Bir ölçeğin adımları böylece kendi sırasıyla sunulur (§15.4). `token` tek başına entry'nin kendi type'ı demektir: group ve alias için shorthand type'ı, composite group için composite type. |
 | `token ±T` | `token T`'nin seçenekleri, ardından her birinin negatifi, `-var(c.e)` olarak. T `number` ya da `length`'tir; biçim negatif olabilen offset'ler içindir. |
-| `text` | "Text model ile üret"; package'ta zaten geçen text'ler (önce bu path'inkiler, sonra diğerleri, belge sırasıyla, tekrarsız); type'ı `text` olan design variable'lar `var(c.e)` olarak. |
-| `symbols p` | Package'ta p path'inin değeri olarak zaten kullanılan symbol'ler, ve yeni bir symbol: engine onu model çağrısı olmadan üretir (`symbol-<n>`); agent anlamlı bir ad için text model'i çağırabilir ([08-document-editor](../08-document-editor.md) §8.7). İkisi de symbol member kuralına uyar (D1005). |
+| `text` | "Text model ile üret"; package'ta zaten geçen text'ler, yani screen ve template satırlarındaki text literal'leri, interpolation parçaları hariç (önce bu path'inkiler, sonra diğerleri, belge sırasıyla, tekrarsız); type'ı `text` olan design variable'lar `var(c.e)` olarak. |
+| `symbols p` | Package'ta p path'inin değeri olarak zaten kullanılan symbol'ler (p'nin kendi satırıyla ya da p'yi kapsayan bir shorthand group ya da alias satırıyla yazılmış), ve yeni bir symbol: engine onu model çağrısı olmadan üretir (`symbol-<n>`); agent anlamlı bir ad için text model'i çağırabilir ([08-document-editor](../08-document-editor.md) §8.7). İkisi de symbol member kuralına uyar (D1005). |
 | `name` | Engine'in ürettiği yeni bir ad, `thing-3` gibi; model çağrısı yoktur ([08-document-editor](../08-document-editor.md) §8.7). Agent anlamlı bir ad için text model'i çağırabilir; ad yine ad kurallarına uyar. Text model'in asıl işi görünen metindir (`text`). |
 | `things`, `things focusable`, `things scrollable` | `self`, `parent` ve satırın site'ının `@name` ile adlandırabildiği thing'ler, ağaç sırasıyla ([05-expressions-types-functions](../05-expressions-types-functions.md)). `focusable` ve `scrollable`, `interaction.focus.focusable`'ı ya da `scroll.scrollable`'ı o thing'de true olabilenlerle sınırlar. |
 | `ids` | Belgede selection scope'un item'larına yazılmış `identity.id` değerleri, text olarak. |
@@ -517,6 +517,7 @@ Leaf aralıkları satırlarındadır.
 | `—` | Yok: satır değer tutmaz. |
 | `f: X`, `f, g: X` | Bir biçimi izleyen parça: biçimin kurduğu şeyin f adlı parçası (record alanı, map key'i, request parameter'ı, readout ya da function argument'ı, construct operand'ı, declaration entry alanı, key parçası) X'in seçeneklerini alır. Parçalar `;` ile ayrılır. Yazılmayan parça `typed`'dır. |
 | `X or Y` | Tek bir konumun birden çok biçimi, yazıldığı sırayla: `enum start, end or things`. `or` ayrılmış bir kelime olduğu için bir listenin üyesi olamaz; önündeki listeyi bitirir. |
+| `X (offered only on a templates/ root)` | X'in seçenekleri sadece bir `templates/` root'unda sunulur. |
 
 ### 15.3 Type'a göre facet
 
@@ -563,6 +564,8 @@ Bir instance'ın argument satırlarının facet'i parameter type'larından bu ta
 
 > Açık soru: Package'ta type'ı uyan token yokken sunulan default değerler karara bağlanmadı ([agent.md](../../agent.md) Açık noktalar).
 
+> Geçici: Soru kararlaşana kadar editor sabit ve token seçeneklerinden sonra literal türleri için serbest girişler sunar ([08-document-editor](../08-document-editor.md) §8.6 madde 6).
+
 ### 15.5 İfade türleri
 
 1. Static olmayan her değer konumunda, facet'in sabit ve token seçeneklerinden sonra ifade türleri sunulur: state ya da parameter (scope'taki `$x`'ler; handler değerlerinde `event` alanları), capability'nin runtime değeri (type'ı uyan leaf ve readout okumaları), thing referansı (`things`, `@{…}`), operatör, function çağrısı (`logic.functions`, sonucu uyanlar), koşul (`? :`), `match` (konulu ya da konusuz), metin şablonu (text için), list ya da record kurma, ve sadece action slot'larında action ([agent.md](../../agent.md)).
@@ -593,7 +596,7 @@ Handler entry'lerinin `key` sütunu path'ten sonraki biçimi verir; `key X` face
 2. Sunulan entry'ler bir satırda durabilen class'lardır: leaf, shorthand'li ya da composite group, alias, mode group, handler, declaration ve `structure.each`.
 3. Thing'de zaten bulunan bir key yeni satırlarda sunulmaz; onun yeri var olan satırlardır. İki istisna yeni bir satır ekler ve key'i zaten varken de sunulur: keyed bir path yeni bir key ekler (§15.6), var olan bir declaration yeni bir entry ekler (`state.local` varken seçilmesi `S@state.local:$x`'i kurar, [08-document-editor](../08-document-editor.md) §8.3).
 4. Satırının o thing'de bir check hatası doğuracağı entry'ler sunulmaz: yerleşim kuralları satırların notlarındaki kodlarla verilir (`navigation.route` sadece screen root'ta, `structure.parameters` instance'ta değil gibi).
-5. Literal bir mode'un seçmediği bir alternative'in configuration'ı sunulmaz.
+5. Literal bir mode'un seçmediği bir alternative'in configuration'ı sunulmaz. Mode satırı yazılmamışsa, alternative mode'un default'u olsa bile configuration'ı sunulmaz: önce mode satırı yazılır.
 6. **Boş kademeler.** Altında sunulabilecek hiçbir entry kalmayan bir domain ya da group kademede hiç sunulmaz: satırda durabilen entry'si olmayan `actions` ve `responsive`, sadece value ve readout taşıyan `geometry.space`, bütün key'leri thing'de zaten yazılmış bir group. Boş bir var olan satırlar grubu ve verilecek parameter'ı kalmamış `arguments` da sunulmaz.
 
 ---
@@ -667,7 +670,7 @@ Engine kurulurken `data.schema` üzerinde bir lint çalışır. Bir ihlal engine
 6. **Shorthand ve composite.** Shorthand type'ı record değildir; her covered leaf onu kabul eder; bir alias'ın `covers`'ı parent'ının kardeş leaf'leridir. `composite`'in elemanları çocuk segment'lerdir ve her biri leaf, shorthand'li group ya da alias'tır.
 7. **Listeler.** `activators` leaf path'leridir. Bind leaf'ler tam olarak §9.1'in listesi, static leaf'ler tam olarak §12'nin listesidir; ikisi de `animatable: false`'tur.
 8. **Handler'lar ve convention'lar.** `key` §15.6'nın biçimlerinden biridir; `arguments`'ta required olmayan her argument'ın `default`'u type'ının bir sabitidir, required olanınki `none`'dır; `bubbles` ve `activation` her event'te yazılıdır; `conventions`'daki her kimlik §16'nın kataloğundadır.
-9. **Options.** Facet §15.2'ye göre parse edilir; her biçim entry'nin type'ına uyar; `token ±T`'nin T'si `number` ya da `length`'tir; bir satırla atanabilen her entry'nin facet'i en az bir sabit ya da token seçeneği ya da `lvalue` üretebilir; static bir entry'nin facet'inde `lvalue` yoktur ve `token` sadece `structure.example`'ın alanlarında bulunur; §14 madde 4'teki her entry `tokens: true`'dur. Lint hiçbir satırdan literal default değer istemez (§15.4).
+9. **Options.** Facet §15.2'ye göre parse edilir; her biçim entry'nin type'ına uyar; `token ±T`'nin T'si `number` ya da `length`'tir; bir satırla atanabilen her entry'nin facet'i en az bir sabit ya da token seçeneği ya da `lvalue` üretebilir; static bir entry'nin facet'inde `lvalue` yoktur ve `token` sadece `structure.example`'ın alanlarında bulunur; §14 madde 4'teki her entry `tokens: true`'dur. Lint hiçbir satırdan literal default değer istemez (§15.4). `enum a, b` biçiminin üyeleri symbol üyeleridir (madde 1); bir type `enum of T` ile yazılır.
 10. **Sürüm.** `since` engine'in sürümünü geçmez. Language 1'in satırları `"1.0"`'dır.
 
 Reserved-word kuralına uyan yazımlar; satırlar sadece sağ sütundakileri kullanır:

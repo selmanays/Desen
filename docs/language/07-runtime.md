@@ -740,7 +740,7 @@ Bu sınırlar engine sabitleridir (§17); language major 1 içinde değişmez. H
    | `caret-blink` | caret'in bir açık ya da bir kapalı evresi, ms | CARET_BLINK |
    | `scroll-line` | bir wheel satırının uzunluğu, mantıksal px | WHEEL_LINE |
 
-   - `caret-blink` d iken caret d açık, d kapalı yanar ve her düzenlemeden ya da caret hareketinden sonra d açık kalır. `0` iken caret yanıp sönmez, sürekli yanar.
+   - `caret-blink` d iken caret d açık, d kapalı yanar ve her düzenlemeden ya da caret hareketinden sonra d açık kalır. `0` iken caret yanıp sönmez, sürekli yanar. Platformun açık ve kapalı evreleri ayrıysa shell ikisinin ortalamasını gönderir; yanıp sönmenin periyodu korunur.
    - `key-repeat`'in fallback'i yoktur: auto-repeat'ler platformun ürettiği `key` input'larıdır ve bu ayara zaten uyar ([06](06-behavior.md) §6.5). Language 1'in built-in'leri kendileri tekrar üretmez; alan core'un kendi üreteceği tekrarlar içindir.
    - Ayarlar tasarıma açık değildir: `desen::Environment`'ın parçası değildir ve readout'ları yoktur. Sadece built-in'ler onları kullanır.
    - Ayarlar mesaj akışıyla geldiği için replay'ler birebirdir (§14). Environment task'ı onları yazar (§12).

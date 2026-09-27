@@ -906,9 +906,9 @@ Watcher transaction'ları ve kuyruktaki emit'ler task'larının modality'sini de
 ### 7.8 Odaklananı gösterme
 
 1. Her focus hareketi yeni odaklanan thing'i gösterir: keyboard hareketleri, `focus` action'ları, autofocus, `focused` değişiklikleri, entry, restore, kayıp fallback'i ve assistive focus. Tek istisna pointer press'in (tap'in) built-in focus'udur; basılan thing zaten pointer'ın altındadır.
-2. Gösterme, focus'u uygulayan layout'tan sonra çalışır. En içteki kaydıran atadan dışa doğru gider. Her scroller, target'ın bounds'unu viewport'unda tamamen gösteren en küçük miktarda kayar. Target bir eksende viewport'tan büyükse scroller o eksende target'ın başlangıç kenarını hizalar: üst kenar, ya da RTL'de aynalanan mantıksal başlangıç.
+2. Gösterme, focus'u uygulayan layout'ta hesaplanır: o layout içeriği yerleştirip anchoring'i uyguladıktan sonra, en içteki kaydıran atadan dışa doğru her scroller'ın offset'ini aynı layout'un konumlarından hesaplar ([schema/03](schema/03-interaction-input.md) S13). Kaydıran ata, offset'i target'ı hareket ettiren scroller'dır; aradaki bir `fixed` thing ya da scroller'ın `absolute` child'ı onu kaydırmaz. Offset'i tek yönlü bir scroller kaymaz; dışındakiler yine gösterir. Her scroller, target'ın bounds'unu viewport'unda tamamen gösteren en küçük miktarda kayar. Target bir eksende viewport'tan büyükse scroller o eksende target'ın başlangıç kenarını hizalar: üst kenar, ya da RTL'de aynalanan mantıksal başlangıç.
 3. Offset'ler sıkıştırılır. Gösterme hiç canlandırılmaz ve hiç snap yapmaz. Viewport'u örten `sticky` ve `absolute` thing'ler yok sayılır.
-4. Target odaklı thing'in bounds'udur; odaklı bir link run'ı için run'ın bounds'udur. Bir text input için sonra caret de input'un içinde gösterilir ([schema/03](schema/03-interaction-input.md)).
+4. Target odaklı thing'in bounds'udur; odaklı bir link run'ı için run'ın bounds'udur. Bir text input için sonra caret de input'un içinde gösterilir ([schema/03](schema/03-interaction-input.md)). Sticky bir target'ın bounds'u gösterme öncesindeki kaymasıyladır; takılı bir target zaten görünür.
 
 ### 7.9 Tab sırası ve duraklar
 

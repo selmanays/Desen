@@ -218,9 +218,11 @@ Her input bir task'tır. Hangi input'ların gesture chain başlattığı ve disp
 3. **`wheel`.** Shell delta'yı platformun verdiği birimde gönderir; core onu environment'taki scroll satır boyuyla (§4.5; yoksa WHEEL_LINE) ve WHEEL_PAGE ile px'e çevirir ([07](07-runtime.md)). `phase` trackpad jest'inin evresidir ve mouse wheel'inde `none`'dır. `momentum` trackpad'in atalet input'larını işaretler. Tarayıcı cihazı ve ataleti açmadığı için web shell her wheel input'unu `source: mouse`, `phase: none`, `momentum: false` olarak gönderir; tarayıcının atalet olayları sıradan wheel input'larıdır. Wheel sequence'ı ve scroller seçimi [schema/03](schema/03-interaction-input.md)'tedir.
 4. **`gesture`** native shell'lerin trackpad jest'leridir. Web shell pinch'i tarayıcının bildirdiği gibi ctrl basılı bir `wheel` input'u olarak gönderir.
 5. **`key`.** Key adları ve chord'lar [06](06-behavior.md)'dadır. İşletim sisteminin ayırdığı tuşlar (uygulama değiştirme, çıkış, pencere kapatma, ekran görüntüsü) core'a hiç ulaşmaz. Key adı listesinde olmayan tuşları (CapsLock, NumLock, medya tuşları gibi) shell göndermez. `physical` her key input'unda bulunur. `text`, basışın ekleyeceği metindir ya da `none`'dır (§6.3).
+   - **macOS.** Menülerin ve sistemin tuşları core'a ulaşmaz: ⌘Q, ⌘W, ⌘H, ⌥⌘H, ⌘M, ⌃⌘F, ⌘\` ve ⇧⌘\`. ⌘Tab, Spotlight ve ekran görüntüsü tuşları uygulamaya hiç gelmez. Diğer her ⌘ chord'u menülerden önce `key` input'u olarak gider; Edit menüsünün ⌘X, ⌘C, ⌘V ve ⌘A'sı dahil.
 6. **`clipboard`**, platformun Edit menüsünden, text'in edit menüsünden (§5.10) ya da bir shell komutundan gelen clipboard komutudur. mod+c, mod+x ve mod+v `key` input'u olarak gelir; onları core'un yerleşik tuş zinciri clipboard komutuna çevirir ([06](06-behavior.md)).
    - **Yapıştırılan içerik.** Core clipboard'u hiçbir zaman kendisi okumaz; yapıştırılacak içerik paste'i başlatan input'la gelir: bir `clipboard` paste input'unda `text` ve `files` alanlarıyla, mod+v'nin her `down` input'unda `clipboard` alanıyla. `clipboard` alanı shell'in o basış için okuduğu düz metin ve dosyalardır; başka her `key` input'unda `none`'dır. `manipulation.clipboard.paste`'in `text` ve `files` alanları buradan gelir ([schema/03](schema/03-interaction-input.md) M4).
    - **Web.** Web shell mod+v'nin keydown'ında input göndermez ve varsayılanını engellemez. Tarayıcının hemen ardından verdiği `paste` olayında `key` input'unu olayın taşıdığı metin ve dosyalarla gönderir ve `paste` olayının varsayılanını engeller. Native shell'ler clipboard'u basış anında platform API'siyle okur.
+   - **macOS.** Shell ⌘V'nin her `down` input'unda düz metni ve dosyaları `NSPasteboard`'dan o an okur; dosyalar §5.6'ya göre `File` olur.
    - Shell yapıştırılan metni hiçbir zaman text olayı (`insert`, `replace`) olarak göndermez (§6.2).
 7. **`select-all`**, platformun Edit menüsünden ya da text'in edit menüsünden (§5.10) gelen tümünü seç komutudur. Core onu açık edit menüsünün hedefinde çalıştırır: bir text input'un bütün değerini, seçilebilir metinde thing'in selection scope'unu, scope yoksa thing'in metnini seçer. Menü yoksa mod+a gibi odaktaki text input'ta, yoksa pencerenin text seçiminde çalışır ([schema/03](schema/03-interaction-input.md) I3, [schema/02](schema/02-appearance-content.md) TX13). mod+a `key` input'u olarak gelir.
 8. **`drop`**, başka bir uygulamadan sürükleme ve bırakmadır.
@@ -244,6 +246,8 @@ EnvironmentValues = the fields of desen::Environment
 2. `desen::Environment`'ın alanları [05](05-expressions-types-functions.md)'te, onları okuyan readout'lar [schema/05](schema/05-motion-responsive-system-structure.md)'te, varsayılan değerleri DEFAULT_ENVIRONMENT olarak [07](07-runtime.md)'dedir.
 3. `preference.locale`'i shell bir BCP 47 metni olarak gönderir. Core onu canonical bir tag'e çevirir; parse edilemeyen bir değer `en` olur. Formatlama locale'i her zaman bu değerdir; ayrılmış bir `locale` mode axis'i yoktur ve mode'lar onu değiştirmez ([04](04-state-data-contract.md) §7).
 4. **Platform ayarları.** Environment işletim sisteminin kullanıcı ayarlarını da taşır: double-click aralığı, key repeat, caret blink ve scroll satır boyu gibi. Web shell tarayıcının, native shell'ler işletim sisteminin açtığı değerleri gönderir. Shell'in okuyamadığı bir ayarın değeri yoktur; core onun yerine engine sabitini kullanır. Alanlar ve fallback sabitleri [07](07-runtime.md) §17'dedir. Ayarlar mesaj akışında taşındığı için replay'ler deterministik kalır ([07](07-runtime.md) §14).
+   - **macOS.** `multi-click` `NSEvent.doubleClickInterval`'dan, `key-repeat` `keyRepeatDelay` ve `keyRepeatInterval`'dan gelir (ms). `caret-blink` kullanıcının ayarladığı `NSTextInsertionPointBlinkPeriodOn` ve `…Off`'tan gelir: biri varsa o, ikisi varsa ortalamaları; `Off` 0 ise 0'dır, hiçbiri yoksa `none`. `scroll-line` `none`'dır.
+   - macOS bu ayarların değiştiğini bildirmediği için shell onları uygulama her aktif olduğunda yeniden okur. Locale, saat dilimi, erişilebilirlik ve görünüm değişikliklerini bildirimlerle izler.
 5. `suspended` app'in arka plana alınmasıdır. `clipboard-formats` clipboard'daki içeriğin türlerini, içeriğini açmadan bildirir; platform izin sormadan söyleyemiyorsa `none`'dır. `permissions` her iznin durumudur.
 6. Her `environment` mesajı bir task'tır ve gesture chain değildir ([07](07-runtime.md)).
 
@@ -415,7 +419,7 @@ cursor = { kind: Cursor, image: { frame: Frame, hotspot: { x: f32, y: f32 } }? }
 ```
 
 1. Core bir `cursor` request'ini sadece etkin cursor değiştiğinde ve frame başına en çok bir kez gönderir. Etkin cursor'un kuralları [schema/03](schema/03-interaction-input.md)'tedir.
-2. `kind` `custom` olduğunda, ya da shell'in `launch.cursors`'ta listelemediği bir symbol olduğunda, `image` bulunur. `frame`, cursor'u mevcut density'de çizen küçük bir Frame'dir: `custom.image` vector'ünden ya da engine'in o symbol için taşıdığı vector'den. Shell onu renderer'a rasterize ettirir ve `hotspot`'u screen px olarak kullanır.
+2. `kind` `custom` olduğunda, ya da shell'in `launch.cursors`'ta listelemediği bir symbol olduğunda, `image` bulunur. `frame`, cursor'u mevcut density'de çizen küçük bir Frame'dir: `custom.image` vector'ünden ya da engine'in o symbol için taşıdığı vector'den. Shell onu renderer'a rasterize ettirir ve `hotspot`'u screen px olarak kullanır. Listede olmayan bir symbol image'sız gelirse shell `default`'u gösterir. macOS shell'i AppKit'in karşılığı olan her symbol'ü ve `hidden`'ı listeler; `move`, `wait`, `progress`, `help` ve `rotate`'in karşılığı yoktur.
 3. Bir `custom` image önce kendi doğal boyutuna, sonra oranı korunarak 64 × 64 px'e sığacak şekilde küçültülür.
 4. Touch pointer'da shell cursor göstermez.
 
@@ -453,6 +457,7 @@ SemanticsNode = { id: text, parent: text?, index: u32, role: symbol, name: text,
    - Seçilen komut bir input olarak gelir: `cut`, `copy` ve `paste` bir `clipboard` input'u, `select-all` bir `select-all` input'u (§4.4).
    - Hedef unmount olduğunda ya da hedef bir text input iken focus'u kaybettiğinde core `edit-menu-close` gönderir. Menü açıkken gelen yeni bir `edit-menu` öncekinin yerini alır.
    - Platform menüyü istek üzerine açamıyorsa shell request'i yok sayar; komutlar tuş chord'larıyla ve platformun Edit menüsüyle çalışmaya devam eder.
+   - **macOS.** Shell menüyü `NSMenu` ile `position`'da, run loop'un bir sonraki turunda açar. Öğeler `commands` sırasıyladır ve her zaman açıktır. Platformun Edit menüsünde Undo ve Redo yoktur, çünkü onlar için bir input tanımlı değildir.
 
    Bunun dışında hiçbir shell platformun context menüsünü göstermez; diğer menüler tasarlanır ([06](06-behavior.md)).
 
@@ -477,7 +482,7 @@ text-input = { phase: open | update | close, caret: Rect, value: text,
 2. `caret` mantıksal pencere px'indedir. Shell onu IME penceresinin ve yazılım klavyesinin konumu için kullanır.
 3. **Aralıklar.** `selection`, `preedit`, `replace` ve `select` offset'leri `value` içindeki Unicode scalar value (code point) offset'leridir. Shell onları platformun birimine çevirir.
 4. `keyboard-type` ve `autocomplete` input'un satırlarından gelir ([schema/03](schema/03-interaction-input.md)).
-5. `reset: true`, değerin input'un kendi edit'i dışında değiştiğini ya da core'un sürmekte olan composition'ı kendisinin bitirdiğini söyler (örneğin input readonly ya da düzenlenemez olunca). Shell sürmekte olan composition'ı ve kendi IME durumunu atar. Shell'in `compose-end` ya da `compose-cancel` ile bitirdiği composition reset istemez.
+5. `reset: true`, değerin input'un kendi edit'i dışında değiştiğini ya da core'un sürmekte olan composition'ı kendisinin bitirdiğini söyler (örneğin input readonly ya da düzenlenemez olunca). Shell sürmekte olan composition'ı ve kendi IME durumunu atar; IME'nin bu sırada yaptığı eklemeleri ve komutları core'a göndermez. Shell'in `compose-end` ya da `compose-cancel` ile bitirdiği composition reset istemez.
 6. `secure: true` olan bir session'da shell platformun güvenli metin girişini kullanır: autocorrect, öneriler ve dikte kapalıdır, metin hiçbir yere kaydedilmez.
 
 ### 6.2 Text olayları: shell → core
@@ -495,11 +500,12 @@ text-input = { phase: open | update | close, caret: Rect, value: text,
 1. Her olay bir task'tır ve task modality'si `keyboard`'dur.
 2. `insert`, `delete`, `compose-end`, `replace` ve `select` activation input'udur ve gesture chain başlatır. `compose` ve `compose-cancel` başlatmaz ([06](06-behavior.md) §4.9).
 3. Her edit input pipeline'ından geçer; pipeline, formatlama ve dış yazmalar [schema/03](schema/03-interaction-input.md)'tedir.
+4. `compose` bir aralık taşımaz. Input method başka bir aralığın üstünde composition başlatırsa (yeniden dönüştürme), shell önce o aralık için `select`, sonra `compose` gönderir.
 
 ### 6.3 Tuş basışları ve olaylar
 
-1. Fiziksel bir tuş basışı `text`'i dolu bir `key` input'u olarak gelir; metni text editing yerleşik davranışı ekler ([06](06-behavior.md)). Shell bir tuş basışı için hem `text`'li bir `key` hem bir `insert` göndermez.
-2. Composition'ın tükettiği tuş basışları hiç gönderilmez. Dead key'ler composition'dır.
+1. Fiziksel bir tuş basışı `text`'i dolu bir `key` input'u olarak gelir; metni text editing yerleşik davranışı ekler ([06](06-behavior.md)). Shell bir tuş basışı için hem `text`'li bir `key` hem bir `insert` göndermez. Input method bir basışta birden çok kez metin eklerse shell bu metinleri basışın `key` input'unun `text`'inde birleştirir.
+2. Composition'ın tükettiği tuş basışları hiç gönderilmez. Dead key'ler composition'dır. Input method bir basışla composition'ı bitirip basışı iletirse (Korece IME'lerde ok tuşları, Tab ve Space), shell `compose-end`'den sonra basışı bir `key` input'u olarak gönderir: komut olarak iletildiyse `text`'siz, metin eklediyse o metinle. Enter madde 3'e göre composition'a aittir; shell onun için sadece `compose-end` gönderir.
 3. **Enter.** Enter her zaman bir `key` input'udur; yazılım klavyesinin Return ve Done tuşları da. Line input'ta Enter'ın ve focus kaybının değeri commit etmesi, multiline input'ta Enter'ın satır sonu eklemesi [06](06-behavior.md)'dadır. Composition sırasındaki Enter composition'a aittir: shell sadece `compose-end` gönderir, commit olmaz.
 
 ## 7. Archive, hash ve yükleme

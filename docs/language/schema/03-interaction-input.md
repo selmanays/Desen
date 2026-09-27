@@ -428,6 +428,9 @@ Readout reaktif bir kaynaktır: her pointer move'da ve `t + APPROACH_REST` anın
 - `scroll.zoom.*` ve `scroll.pan.*` bir scroller ister. Zoom, `scroll.axis` ne derse desin iki ekseni birden ölçekler; kaydırılmayan eksende viewport'u aşan zoom'lanmış içerik clip edilir ve ona ulaşılamaz.
 - Kullanıcı sadece `max > min` iken zoom yapar (C15). Zoom `min..max`'a clamp edilir.
 - **Bir nokta etrafında zoom.** Viewport noktası p'nin altındaki world noktası w yerinde kalır, yani yeni offset `w − p ÷ newZoom`'dur. Pinch'te ve ctrl ya da cmd ile wheel'de p, `origin`'in seçtiği noktadır. Diğer her değişiklikte, tasarımın yazdığı bir `scroll.zoom.value` dahil, p viewport'un merkezidir. Bu offset düzeltmesi zoom'a bağlı bir düzeltmedir ve iki yönlü bir offset'e zoom'la birlikte geri yazılır.
+  - w, değişiklikten önce gösterilen görünümden, yani effective (clamp edilmiş) offset'ten ve eski effective zoom'dan hesaplanır; offset tek yönlüyse de böyledir.
+  - Düzeltme zoom'un her değişikliğinde yapılır: tasarımın ya da tek yönlü ifadenin verdiği yeni bir değerde ve `min` ya da `max` değişip zoom'u yeniden clamp ettiğinde.
+  - **İstisna:** tasarım aynı task'ta offset'i de yazarsa ya da tek yönlü offset ifadesi yeni bir değer verirse, offset olduğu gibi uygulanır ve düzeltilmez. Böylece bir handler kesin bir görünümü tek seferde kurar.
 
 **S7. Virtualization.**
 1. **Virtual item'lar.** `scroll.virtualization: true` olan bir scroller S'nin virtual item'ı, `structure.each`'in ürettiği ve şu iki koşulu sağlayan her kopyadır: S'den ona sadece position'ı `relative` ya da `sticky` olan thing'ler üzerinden ulaşılır; yolda `absolute` ya da `fixed` bir thing, başka bir scroller ya da bir text input yoktur. Torunlar da sayılır.
@@ -478,7 +481,9 @@ Tüketilmemiş input'ların shell'e bildirilmesi [09-engine-publish-security](..
 **S13. Anchoring.**
 1. **Anchor'ın kaydı.** Bir scroller'ın içeriğinin her layout'undan sonra engine bir anchor kaydeder: tree pre-order'ında, dizilmiş olan, kutusu viewport'la kesişen ve dizilmiş içerik children'ından hiçbiri viewport'la kesişmeyen ilk thing. Engine onun world konumunu kaydeder.
 2. **Düzeltme.** Bir sonraki layout'ta anchor hâlâ o scroller'ın dizilmiş bir içerik thing'iyse, offset kaydırılan her eksende, clamp'ten önce, anchor'ın yer değiştirmesi kadar kayar.
-3. **Atlandığı durumlar:** offset tek yönlüdür; o layout bu scroller'a bir `scroll` action'ı ya da bir reveal uygular; anchor kaldırılmıştır.
+3. **Atlandığı durumlar:** offset tek yönlüdür; o layout bu scroller'a bir `scroll` action'ı uygular; anchor kaldırılmıştır.
+   - Bir reveal'ı uygulayan layout anchoring'i atlamaz: önce anchoring'i uygular, sonra reveal'ı kendi konumlarından hesaplar ([06-behavior](../06-behavior.md) §7.8). Reveal'ın verdiği offset o layout'ta bir daha düzeltilmez.
+   - Böylece reveal ile aynı task'ta üste içerik eklenirse görünüm yerinde kalır; odaklanan thing görünür kaldıysa reveal kaydırmaz.
 4. **Niteliği.** Düzeltme bir kullanıcı scroll'u değildir: hiçbir animasyonu kesmez ve iki yönlü bir offset'e geri yazılır (S4).
 5. Tahminler ölçüme dönüştüğünde (S7) ve `data.pagination`'ın `start` kenarına eski item'lar eklendiğinde içerik böylece yerinde kalır ([04-state-logic-data](04-state-logic-data.md)).
 
