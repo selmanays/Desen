@@ -11,4 +11,6 @@ cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace --quiet
 cargo build -p desen-shell-web --target wasm32-unknown-unknown --release --quiet
+node web/tests/wire.test.mjs
+node web/tests/keys.test.mjs
 echo "check: ok"
