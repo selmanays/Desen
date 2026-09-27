@@ -29,7 +29,7 @@ use super::objc::{
     bool_of, ivar_offset, method, nil, object_type, sel, send, send_super, to_bool,
 };
 use super::pasteboard::Pasteboard;
-use super::{cursor, edit, keyboard, quartz, text};
+use super::{cursor, edit, keyboard, quartz, settings, text};
 use crate::cursors::{self, Native, Shown};
 use crate::events::{
     ButtonHandler, MagnifyFields, MagnifyTracker, MouseFields, MouseKind, PointerTracker, ScrollFields,
@@ -39,7 +39,7 @@ use crate::files::Files;
 use crate::frame_bytes::FrameImage;
 use crate::keys::KeysDown;
 use crate::runtime::clock::Clock;
-use crate::runtime::environment::Readings;
+use crate::runtime::environment::{PlatformSettings, Readings};
 use crate::runtime::session::Session;
 use crate::runtime::ticks::Wake;
 use crate::runtime::{report, report_diagnostics};
@@ -65,6 +65,7 @@ const TIMER_INTERVAL_S: f64 = 3600.0;
 pub(super) enum Pending {
     Input(InputKind),
     Readings(Readings),
+    Settings(PlatformSettings),
 }
 
 /// Which callback ran.
@@ -293,6 +294,7 @@ impl ViewState {
                 }
                 session.set_readings(now, readings.clone());
             }
+            Pending::Settings(settings) => session.set_settings(now, *settings),
         }
     }
 
@@ -358,6 +360,8 @@ pub fn methods() -> Vec<Method> {
         method(c"viewDidChangeBackingProperties", backing_changed as Plain),
         method(c"desenFrame:", desen_frame as Event),
         method(c"desenTimer:", desen_timer as Event),
+        method(c"desenSettingsChanged:", settings_changed as Event),
+        method(c"viewDidChangeEffectiveAppearance", appearance_changed as Plain),
         method(c"dealloc", dealloc as Plain),
         // NSWindowDelegate.
         method(c"windowWillClose:", window_will_close as Event),
@@ -452,6 +456,9 @@ impl DesenView {
         let timer = unsafe { NSTimer::repeating(TIMER_INTERVAL_S, this, sel!(c"desenTimer:"))? };
         timer.set_fire_date(&*NSDate::distant_future()?);
         NSRunLoop::main()?.add_common(&timer);
+        // SAFETY: the view's `desenSettingsChanged:` takes one object; the
+        // view stops observing when its window closes and in `dealloc`.
+        unsafe { settings::observe(this) };
         self.with_state(|s| {
             *s.link.borrow_mut() = Some(link);
             *s.timer.borrow_mut() = Some(timer);
@@ -471,6 +478,7 @@ impl DesenView {
             .with_state(|s| {
                 let now = s.now();
                 s.with_session(|session| {
+                    session.set_settings(now, settings::platform_settings());
                     session.set_readings(now, readings);
                     session.set_cursors(cursors::launch_cursors(s.macos15));
                     session.launch(now, seed)
@@ -524,7 +532,8 @@ fn read_environment(this: Id_, window: &NSWindow, focused: bool) -> Option<Readi
     Some(Readings {
         viewport: viewport_of(this),
         density: window.backing_scale(),
-        color_scheme: app.color_scheme(),
+        // SAFETY: `this` is a live view; main thread.
+        color_scheme: unsafe { appkit::color_scheme_of(this) },
         locale: current_locale().and_then(|codes| codes.tag()).unwrap_or_else(|| "en".into()),
         direction: app.layout_direction(),
         time_zone: time_zone_name().unwrap_or_else(|| "UTC".into()),
@@ -963,6 +972,8 @@ extern "C" fn window_will_close(this: Id_, _cmd: Sel, _notification: Id_) {
         }
         text::secure_input(state, false);
         edit::close(state);
+        // SAFETY: `this` is live.
+        unsafe { settings::stop_observing(this) };
         let session = state.session.try_borrow_mut().ok().and_then(|mut slot| slot.take());
         drop(session);
         state.pending.borrow_mut().clear();
@@ -973,6 +984,53 @@ extern "C" fn window_will_close(this: Id_, _cmd: Sel, _notification: Id_) {
         {
             app.stop_and_wake();
         }
+    })
+}
+
+/// A setting or the locale, the time zone, the accessibility options
+/// changed, or the app became active (and the user may have changed a
+/// setting macOS tells nothing of): everything the view reads outside its
+/// window is read again, and what changed goes to the core (09 §4.5).
+extern "C" fn settings_changed(this: Id_, _cmd: Sel, _notification: Id_) {
+    autoreleasepool(|| {
+        let Some(state) = state_of(this) else { return };
+        settings::reset_time_zone();
+        let Ok(mt) = MainThread::get() else { return };
+        let Ok(app) = NSApplication::shared(mt) else { return };
+        let (reduced_motion, reduced_transparency, contrast) = appkit::accessibility();
+        let locale = current_locale().and_then(|codes| codes.tag());
+        let time_zone = time_zone_name();
+        let direction = app.layout_direction();
+        state.update_readings(|r| {
+            if let Some(locale) = locale {
+                r.locale = locale;
+            }
+            if let Some(time_zone) = time_zone {
+                r.time_zone = time_zone;
+            }
+            r.direction = direction;
+            r.reduced_motion = reduced_motion;
+            r.reduced_transparency = reduced_transparency;
+            r.contrast = contrast;
+        });
+        state.deliver(Pending::Settings(settings::platform_settings()));
+        after_messages(state);
+    })
+}
+
+/// Light or dark changed for the view.
+extern "C" fn appearance_changed(this: Id_, _cmd: Sel) {
+    if let Ok(superclass) = ClassRef::get(c"NSView") {
+        // SAFETY: `-[NSView viewDidChangeEffectiveAppearance]` takes
+        // nothing; NSView is our direct superclass.
+        unsafe { send_super::<_, ()>(this, superclass, sel!(c"viewDidChangeEffectiveAppearance"), ()) }
+    }
+    autoreleasepool(|| {
+        let Some(state) = state_of(this) else { return };
+        // SAFETY: `this` is a live view; main thread.
+        let scheme = unsafe { appkit::color_scheme_of(this) };
+        state.update_readings(|r| r.color_scheme = scheme);
+        after_messages(state);
     })
 }
 
@@ -1041,8 +1099,10 @@ extern "C" fn dealloc(this: Id_, _cmd: Sel) {
             let state = slot.read();
             slot.write(std::ptr::null_mut());
             if !state.is_null() {
-                // Secure event input never outlives the view.
+                // Secure event input never outlives the view, and no
+                // notification comes to it once it is gone.
                 text::secure_input(&*state, false);
+                settings::stop_observing(this);
                 drop(Box::from_raw(state));
             }
         }

@@ -13,6 +13,7 @@
 //! - [`edit`]: the Edit menu's commands.
 //! - [`cursor`]: `cursor` requests as `NSCursor`s.
 //! - [`menu`]: the menu bar and the text's edit menu.
+//! - [`settings`]: the user's settings and the environment's changes.
 //! - [`app`]: the application delegate, the window and the run.
 //! - [`smoke`]: `--smoke`, the window checking itself.
 
@@ -27,6 +28,7 @@ pub mod menu;
 pub mod objc;
 pub mod pasteboard;
 pub mod quartz;
+pub mod settings;
 pub mod smoke;
 pub mod text;
 pub mod view;

@@ -18,7 +18,7 @@ use desen_render_cpu::Renderer;
 use desen_shell::host::{FrameReport, Host, HostOutput, ShellRequest};
 
 use super::Problem;
-use super::environment::{Readings, diff};
+use super::environment::{PlatformSettings, Readings, diff};
 use super::load::{Archives, Source, load};
 use super::storage::{DataDir, DiskStorage};
 use super::ticks::{TickPlanner, Wake};
@@ -45,6 +45,8 @@ pub struct Session {
     source: Option<Source>,
     /// The platform's latest readings.
     readings: Option<Readings>,
+    /// The user's settings the platform read (07 §17 item 4).
+    settings: PlatformSettings,
     /// The environment the core has: what `launch` sent, with every
     /// `environment` message since. `None` before launch.
     sent: Option<EnvironmentValues>,
@@ -75,6 +77,7 @@ impl Session {
             storage,
             source,
             readings: None,
+            settings: PlatformSettings::default(),
             sent: None,
             next_input: 1,
             cursors: Vec::new(),
@@ -112,15 +115,33 @@ impl Session {
     /// suspended goes to the tick planner too.
     pub fn set_readings(&mut self, t: f64, readings: Readings) {
         self.planner.set_suspended(readings.suspended);
-        if let Some(sent) = &self.sent {
-            let mut values = readings.values();
-            values.modality = sent.modality;
-            if let Some(update) = diff(sent, &values) {
-                self.sent = Some(values);
-                self.send(t, MessageBody::Environment(update));
-            }
-        }
         self.readings = Some(readings);
+        self.send_changes(t);
+    }
+
+    /// Takes the user's settings (07 §17 item 4); after launch those that
+    /// changed go to the core, as the readings do.
+    pub fn set_settings(&mut self, t: f64, settings: PlatformSettings) {
+        self.settings = settings;
+        self.send_changes(t);
+    }
+
+    /// The whole environment of the readings and the settings.
+    fn values(&self) -> Option<EnvironmentValues> {
+        let mut values = self.readings.as_ref()?.values();
+        self.settings.apply(&mut values);
+        Some(values)
+    }
+
+    /// After launch, the fields that changed since the core last heard of
+    /// them, as one `environment` message; the core keeps its modality.
+    fn send_changes(&mut self, t: f64) {
+        let (Some(sent), Some(mut values)) = (&self.sent, self.values()) else { return };
+        values.modality = sent.modality;
+        if let Some(update) = diff(sent, &values) {
+            self.sent = Some(values);
+            self.send(t, MessageBody::Environment(update));
+        }
     }
 
     /// The cursors `launch` lists: those the platform shows by itself.
@@ -136,8 +157,7 @@ impl Session {
         if self.source.is_none() || self.sent.is_some() {
             return false;
         }
-        let Some(readings) = &self.readings else { return false };
-        let environment = readings.values();
+        let Some(environment) = self.values() else { return false };
         let (storage, problems) = self.storage.snapshot();
         self.problems.extend(problems);
         if let Err(e) = fs::create_dir_all(self.storage.dir()) {
@@ -394,6 +414,34 @@ mod tests {
         );
         assert_eq!(s.environment().map(|e| e.density), Some(2.0));
         assert!(s.take_problems().is_empty());
+    }
+
+    #[test]
+    fn settings_go_with_launch_and_their_changes_after_it() {
+        let temp = TempDir::new("session-settings");
+        let (mut s, core) = session(&temp);
+        let settings = PlatformSettings::from_macos(0.4, 0.3, 0.05, Some(600.0), Some(400.0));
+        s.set_settings(1.5, settings);
+        s.set_readings(2.0, readings(300.0, 1.0));
+        s.launch(3.0, 7);
+        s.set_settings(4.0, settings);
+        s.set_settings(5.0, PlatformSettings { caret_blink: Some(0.0), ..settings });
+        let seen = core.seen.borrow();
+        let MessageBody::Launch(launch) = &seen[1].body else { panic!("launch second") };
+        assert_eq!(
+            (launch.environment.multi_click, launch.environment.caret_blink),
+            (Some(400.0), Some(500.0))
+        );
+        assert_eq!(launch.environment.key_repeat.map(|k| k.delay), Some(300.0));
+        // The same settings again change nothing; a new blink is sent.
+        assert_eq!(seen.len(), 3);
+        let MessageBody::Environment(update) = &seen[2].body else { panic!("an environment message") };
+        assert_eq!(update.caret_blink, Some(Some(0.0)));
+        assert_eq!((update.multi_click, update.viewport), (None, None));
+        // Readings keep the settings.
+        drop(seen);
+        s.set_readings(6.0, readings(310.0, 1.0));
+        assert_eq!(s.environment().map(|e| e.caret_blink), Some(Some(0.0)));
     }
 
     #[test]

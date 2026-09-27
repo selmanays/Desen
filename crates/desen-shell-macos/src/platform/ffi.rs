@@ -115,6 +115,8 @@ unsafe extern "C" {
 #[link(name = "Foundation", kind = "framework")]
 unsafe extern "C" {
     pub static NSRunLoopCommonModes: *mut Object;
+    pub static NSCurrentLocaleDidChangeNotification: *mut Object;
+    pub static NSSystemTimeZoneDidChangeNotification: *mut Object;
 }
 
 #[link(name = "AppKit", kind = "framework")]
@@ -122,6 +124,8 @@ unsafe extern "C" {
     pub static NSAppearanceNameAqua: *mut Object;
     pub static NSAppearanceNameDarkAqua: *mut Object;
     pub static NSPasteboardTypeString: *mut Object;
+    pub static NSApplicationDidBecomeActiveNotification: *mut Object;
+    pub static NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification: *mut Object;
     pub static NSPasteboardURLReadingFileURLsOnlyKey: *mut Object;
 }
 

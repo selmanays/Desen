@@ -10,13 +10,14 @@
 //! repository's playground package.
 //!
 //! In order: the first frame is shown without activating the app; launch
-//! carried the window's environment; the layer shows the frame exactly
+//! carried the window's environment and the user's settings; the layer shows the frame exactly
 //! and upright; the display link and the timer follow the tick planner;
 //! a window that cannot be seen suspends the app; the pointer clicks,
 //! drops a thing; text is typed into a field, marked text composed and
 //! committed, and the field's text copied and pasted; the cursor follows
 //! the pointer; a secondary click shows the field's edit menu, and focus
-//! leaving the field closes it; the pointer captures; keys go down and up, ⌘ included;
+//! leaving the field closes it; the environment follows the settings and
+//! the appearance; the pointer captures; keys go down and up, ⌘ included;
 //! scroll events made the system's way pan
 //! the canvas; a resize shows the new size at once; the window closes (or
 //! the app quits).
@@ -289,6 +290,7 @@ fn steps() -> Vec<(&'static str, Step)> {
         ("clipboard", clipboard),
         ("cursor", cursor),
         ("menu", menu),
+        ("settings", settings),
         ("capture", capture),
         ("keys", keys),
         ("scroll", scroll),
@@ -342,6 +344,14 @@ fn launched(smoke: &Smoke) -> Result<Progress, String> {
             environment.window_focused,
             smoke.window.is_key()
         ));
+    }
+    // The user's settings as macOS has them (07 §17 item 4).
+    let settings = super::settings::platform_settings();
+    let launched = (environment.multi_click, environment.key_repeat, environment.caret_blink);
+    if launched != (settings.multi_click, settings.key_repeat, settings.caret_blink)
+        || settings.multi_click.is_none()
+    {
+        return Err(format!("the launch had the settings {launched:?}, macOS {settings:?}"));
     }
     let data =
         smoke.view.with_state(|s| s.with_session(|s| s.data().clone())).flatten().ok_or("no session")?;
@@ -1252,6 +1262,42 @@ fn menu(smoke: &Smoke) -> Result<Progress, String> {
                 return Err("the menu closed without edit-menu-close".into());
             }
             Ok(Progress::Done)
+        }
+    }
+}
+
+/// The environment follows the platform (09 §4.5): a change the view
+/// hears of has it read everything again (a locale change, posted here as
+/// the system posts it), and a new appearance of the window goes to the
+/// core as the color scheme, then back.
+fn settings(smoke: &Smoke) -> Result<Progress, String> {
+    use desen_frame::ColorScheme;
+    let scheme = || smoke.view.with_state(|s| s.environment()).flatten().map(|e| e.color_scheme);
+    match smoke.stage.get() {
+        0 => {
+            let read = smoke.trace.readings.borrow().len();
+            super::settings::post_locale_change();
+            if smoke.trace.readings.borrow().len() == read {
+                return Err("a locale change was not read".into());
+            }
+            let before = scheme().ok_or("no launch")?;
+            smoke.flag.set(before == ColorScheme::Dark);
+            smoke.window.set_appearance(Some(before != ColorScheme::Dark));
+            smoke.stage.set(1);
+            Ok(Progress::Wait)
+        }
+        1 => {
+            let flipped = if smoke.flag.get() { ColorScheme::Light } else { ColorScheme::Dark };
+            if scheme() != Some(flipped) {
+                return Ok(Progress::Wait);
+            }
+            smoke.window.set_appearance(None);
+            smoke.stage.set(2);
+            Ok(Progress::Wait)
+        }
+        _ => {
+            let back = if smoke.flag.get() { ColorScheme::Dark } else { ColorScheme::Light };
+            Ok(if scheme() == Some(back) { Progress::Done } else { Progress::Wait })
         }
     }
 }

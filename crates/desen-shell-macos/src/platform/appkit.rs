@@ -128,24 +128,8 @@ impl NSApplication {
 
     /// The app's effective appearance, as light or dark.
     pub fn color_scheme(&self) -> ColorScheme {
-        // SAFETY: `-effectiveAppearance` returns a +0 NSAppearance;
-        // `-bestMatchFromAppearancesWithNames:` takes an NSArray of
-        // appearance names and returns a +0 name or nil; the two names are
-        // immutable global strings.
-        let dark = unsafe {
-            let appearance: *mut Object = send(self.as_object(), sel!(c"effectiveAppearance"), ());
-            if appearance.is_null() {
-                return ColorScheme::Light;
-            }
-            let Ok(names) = NSArray::of(&[ffi::NSAppearanceNameAqua, ffi::NSAppearanceNameDarkAqua]) else {
-                return ColorScheme::Light;
-            };
-            let best: *mut Object =
-                send(appearance, sel!(c"bestMatchFromAppearancesWithNames:"), (names.as_object(),));
-            !best.is_null()
-                && bool_of(send::<_, BOOL>(best, sel!(c"isEqualToString:"), (ffi::NSAppearanceNameDarkAqua,)))
-        };
-        if dark { ColorScheme::Dark } else { ColorScheme::Light }
+        // SAFETY: NSApplication answers `-effectiveAppearance`.
+        unsafe { color_scheme_of(self.as_object()) }
     }
 
     /// The direction of the user's language.
@@ -157,17 +141,47 @@ impl NSApplication {
     }
 }
 
+/// The effective appearance of an app, a window or a view, as light or
+/// dark.
+///
+/// # Safety
+/// `object` is a live NSApplication, NSWindow or NSView (each answers
+/// `-effectiveAppearance`); main thread.
+pub unsafe fn color_scheme_of(object: *mut Object) -> ColorScheme {
+    // SAFETY: `-effectiveAppearance` returns a +0 NSAppearance;
+    // `-bestMatchFromAppearancesWithNames:` takes an NSArray of appearance
+    // names and returns a +0 name or nil; the two names are immutable
+    // global strings.
+    let dark = unsafe {
+        let appearance: *mut Object = send(object, sel!(c"effectiveAppearance"), ());
+        if appearance.is_null() {
+            return ColorScheme::Light;
+        }
+        let Ok(names) = NSArray::of(&[ffi::NSAppearanceNameAqua, ffi::NSAppearanceNameDarkAqua]) else {
+            return ColorScheme::Light;
+        };
+        let best: *mut Object =
+            send(appearance, sel!(c"bestMatchFromAppearancesWithNames:"), (names.as_object(),));
+        !best.is_null()
+            && bool_of(send::<_, BOOL>(best, sel!(c"isEqualToString:"), (ffi::NSAppearanceNameDarkAqua,)))
+    };
+    if dark { ColorScheme::Dark } else { ColorScheme::Light }
+}
+
+/// The shared `NSWorkspace`, +0.
+pub fn shared_workspace() -> Option<*mut Object> {
+    let cls = ClassRef::get(c"NSWorkspace").ok()?;
+    // SAFETY: `+sharedWorkspace` returns the +0 singleton.
+    let workspace: *mut Object = unsafe { send(cls.as_object(), sel!(c"sharedWorkspace"), ()) };
+    (!workspace.is_null()).then_some(workspace)
+}
+
 /// The accessibility display settings: reduce motion, reduce
 /// transparency, increase contrast.
 pub fn accessibility() -> (bool, bool, Contrast) {
-    let Ok(cls) = ClassRef::get(c"NSWorkspace") else { return (false, false, Contrast::Standard) };
-    // SAFETY: `+sharedWorkspace` returns the +0 singleton; the three
-    // getters take nothing and return BOOL.
+    let Some(workspace) = shared_workspace() else { return (false, false, Contrast::Standard) };
+    // SAFETY: the three getters take nothing and return BOOL.
     unsafe {
-        let workspace: *mut Object = send(cls.as_object(), sel!(c"sharedWorkspace"), ());
-        if workspace.is_null() {
-            return (false, false, Contrast::Standard);
-        }
         let get = |sel: Sel| bool_of(send::<_, BOOL>(workspace, sel, ()));
         let contrast = if get(sel!(c"accessibilityDisplayShouldIncreaseContrast")) {
             Contrast::More
@@ -417,6 +431,23 @@ impl NSWindow {
     pub fn make_key_and_order_front(&self) {
         // SAFETY: `-makeKeyAndOrderFront:` takes an id sender.
         unsafe { send::<_, ()>(self.as_object(), sel!(c"makeKeyAndOrderFront:"), (nil(),)) }
+    }
+
+    /// The window's own appearance: dark, light, or with `None` the
+    /// app's again.
+    pub fn set_appearance(&self, dark: Option<bool>) {
+        let appearance = dark.and_then(|dark| {
+            let cls = ClassRef::get(c"NSAppearance").ok()?;
+            // SAFETY: the two names are immutable global strings AppKit
+            // sets before our code runs; `+appearanceNamed:` takes one and
+            // returns a +0 NSAppearance or nil.
+            Some(unsafe {
+                let name = if dark { ffi::NSAppearanceNameDarkAqua } else { ffi::NSAppearanceNameAqua };
+                send::<_, *mut Object>(cls.as_object(), sel!(c"appearanceNamed:"), (name,))
+            })
+        });
+        // SAFETY: `-setAppearance:` takes an NSAppearance or nil.
+        unsafe { send::<_, ()>(self.as_object(), sel!(c"setAppearance:"), (appearance.unwrap_or_else(nil),)) }
     }
 
     /// Shows the window without activating the app.
