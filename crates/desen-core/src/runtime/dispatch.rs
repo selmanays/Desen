@@ -6,7 +6,7 @@ use std::rc::Rc;
 use super::actions::Run;
 use super::props;
 use super::scope::Cx;
-use super::world::{Budget, Emitted, Flags, LayerKind, Mark, Payload, Site, G};
+use super::world::{Budget, Emitted, Flags, G, LayerKind, Mark, Payload, Site};
 use crate::compile::{CaptureTarget, EventId, HandlerKind};
 use crate::eval::{EvalError, EvalResult, Locals};
 use crate::schema;
@@ -29,7 +29,9 @@ pub enum Event {
 impl Event {
     /// An ontology event without filter values.
     pub fn ontology(path: &str) -> Option<Event> {
-        schema::handler(path).filter(|e| e.is_event()).map(|e| Event::Ontology { path: e.path, filters: Vec::new() })
+        schema::handler(path)
+            .filter(|e| e.is_event())
+            .map(|e| Event::Ontology { path: e.path, filters: Vec::new() })
     }
 
     fn bubbles(&self) -> bool {
@@ -152,7 +154,8 @@ fn handlers(cx: &Cx<'_>, thing: ThingRef, pick: &dyn Fn(&HandlerKind) -> bool) -
 /// Runs a lifecycle event's keys on one thing (06 §4.10); lifecycle
 /// events do not bubble.
 pub(crate) fn lifecycle(cx: &mut Cx<'_>, g: &mut G, thing: ThingRef, path: &str) {
-    let values = handlers(cx, thing, &|kind| matches!(kind, HandlerKind::Event { path: p, .. } if *p == path));
+    let values =
+        handlers(cx, thing, &|kind| matches!(kind, HandlerKind::Event { path: p, .. } if *p == path));
     for (layer, value) in values {
         if !cx.w.thing(thing).is_some_and(|t| !t.leaving || path == "lifecycle.destroy") {
             return;
@@ -177,20 +180,29 @@ pub struct DispatchOutcome {
     pub consumed: bool,
 }
 
+/// How a dispatch runs besides its event.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Route {
+    /// The emit depth of the event (06 §4.8 item 5).
+    pub depth: u32,
+    /// The event path, for an emitter that unmounted (06 §4.8 item 6).
+    pub path: Option<Vec<ThingRef>>,
+    /// The target's keys run even when it is disabled (06 §4.11 item 7).
+    pub allow_disabled_target: bool,
+}
+
 /// Dispatches an event at `target` (06 §4.4): the capture phase from the
 /// path's root to the target, then the bubble phase from the target up
-/// (only the target for an event that does not bubble). `path` overrides
-/// the event path, for an emitter that unmounted (06 §4.8 item 6).
+/// (only the target for an event that does not bubble).
 pub(crate) fn dispatch(
     cx: &mut Cx<'_>,
     g: &mut G,
     target: ThingRef,
     event: &Event,
     payload: &Payload,
-    depth: u32,
-    path: Option<Vec<ThingRef>>,
-    allow_disabled_target: bool,
+    route: Route,
 ) -> DispatchOutcome {
+    let Route { depth, path, allow_disabled_target } = route;
     let saved_flags = cx.w.flags;
     let saved_depth = cx.w.dispatch_depth;
     cx.w.flags = Flags::default();
@@ -215,7 +227,8 @@ pub(crate) fn dispatch(
             if !active(cx, g, r) {
                 continue;
             }
-            let values = handlers(cx, r, &|kind| matches!(kind, HandlerKind::Capture(t) if selects(t, event)));
+            let values =
+                handlers(cx, r, &|kind| matches!(kind, HandlerKind::Capture(t) if selects(t, event)));
             for (layer, value) in values {
                 run_value(cx, g, Site::Thing(r, layer), &value, Some(payload));
             }
@@ -291,7 +304,11 @@ pub(crate) fn emit(cx: &mut Cx<'_>, g: &mut G, site: Site, name: &str, payload: 
     let depth = cx.w.dispatch_depth + 1;
     if depth > EMIT_DEPTH {
         let identity = cx.w.site_identity(site);
-        cx.w.report("R7203", format!("`emit {name}` would nest deeper than {EMIT_DEPTH}; it was dropped."), Some(identity));
+        cx.w.report(
+            "R7203",
+            format!("`emit {name}` would nest deeper than {EMIT_DEPTH}; it was dropped."),
+            Some(identity),
+        );
         return Ok(());
     }
     let _ = g;
@@ -313,6 +330,7 @@ pub(crate) fn drain(cx: &mut Cx<'_>, g: &mut G) {
         // are still mounted (06 §4.8 item 6).
         let path = if cx.w.is_mounted(emitted.emitter) { None } else { Some(emitted.path) };
         let payload = Payload::record(emitted.payload);
-        dispatch(cx, g, emitted.emitter, &Event::Custom(emitted.event), &payload, emitted.depth, path, false);
+        let route = Route { depth: emitted.depth, path, allow_disabled_target: false };
+        dispatch(cx, g, emitted.emitter, &Event::Custom(emitted.event), &payload, route);
     }
 }

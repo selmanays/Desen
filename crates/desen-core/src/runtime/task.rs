@@ -6,7 +6,7 @@ use super::mount;
 use super::persist;
 use super::scope::{Cx, Scope};
 use super::watch;
-use super::world::{Effect, NodeKind, SlotId, Task, TaskKind, G};
+use super::world::{Effect, G, NodeKind, SlotId, Task, TaskKind};
 use crate::value::Value;
 
 /// FOLLOW_UP_TRANSACTIONS (07 §16).
@@ -48,7 +48,9 @@ pub(crate) fn start_follow_up(cx: &mut Cx<'_>) -> bool {
             task.budget_reported = true;
             cx.w.report(
                 "R7202",
-                format!("The task ran {FOLLOW_UP_TRANSACTIONS} follow-up transactions; the rest were dropped."),
+                format!(
+                    "The task ran {FOLLOW_UP_TRANSACTIONS} follow-up transactions; the rest were dropped."
+                ),
                 None,
             );
         }
@@ -148,7 +150,10 @@ fn commit_persistence(cx: &mut Cx<'_>, g: &mut G) {
         if total > persist::QUOTA {
             cx.w.report(
                 "R7207",
-                format!("Storing {} bytes would pass the persistence quota; the stored value was kept.", blob.len()),
+                format!(
+                    "Storing {} bytes would pass the persistence quota; the stored value was kept.",
+                    blob.len()
+                ),
                 identity,
             );
             continue;
@@ -169,15 +174,15 @@ pub(crate) fn renames_for(cx: &mut Cx<'_>, g: &mut G, slot: SlotId) -> Vec<(Valu
     }
     let program = cx.w.program.clone();
     let Some(s) = cx.w.slot(slot).cloned() else { return Vec::new() };
-    let Some(path) = program.def(s.def).and_then(|d| d.repeat.as_ref()).and_then(|r| r.source_path.clone()) else {
+    let Some(path) = program.def(s.def).and_then(|d| d.repeat.as_ref()).and_then(|r| r.source_path.clone())
+    else {
         return Vec::new();
     };
     let Some((parent, layer)) = s.lexical else { return Vec::new() };
     let Some(base) = path.first() else { return Vec::new() };
     let cell = Scope { cx, g, site: super::world::Site::Thing(parent, layer), event: None }.find_var(base);
     let Some(cell) = cell else { return Vec::new() };
-    cx.w
-        .renames
+    cx.w.renames
         .iter()
         .filter(|r| r.cell == cell && r.path.get(1..) == path.get(1..))
         .map(|r| (r.from.clone(), r.to.clone()))

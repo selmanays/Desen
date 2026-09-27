@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 use super::dispatch;
 use super::scope::Cx;
-use super::world::{LayerKind, NodeKind, Payload, Site, Watcher, WatcherId, G};
+use super::world::{G, LayerKind, NodeKind, Payload, Site, Watcher, WatcherId};
 use crate::value::{Record, ThingRef, Value};
 
 /// A test value holds: `true`, or an optional that carries a value
@@ -141,8 +141,9 @@ pub(crate) fn round(cx: &mut Cx<'_>, g: &mut G) -> bool {
             if current == w.previous {
                 continue;
             }
-            let fields: Record =
-                [(Rc::from("value"), current), (Rc::from("previous"), w.previous.clone())].into_iter().collect();
+            let fields: Record = [(Rc::from("value"), current), (Rc::from("previous"), w.previous.clone())]
+                .into_iter()
+                .collect();
             Some(Payload::record(Value::record(fields)))
         } else {
             None
@@ -153,12 +154,11 @@ pub(crate) fn round(cx: &mut Cx<'_>, g: &mut G) -> bool {
         }
         let program = cx.w.program.clone();
         let site = Site::Thing(w.thing, w.layer);
-        let value = cx
-            .w
-            .site_def(site)
-            .and_then(|d| program.def(d))
-            .and_then(|d| d.layer.handlers.get(w.line))
-            .map(|h| h.value.clone());
+        let value =
+            cx.w.site_def(site)
+                .and_then(|d| program.def(d))
+                .and_then(|d| d.layer.handlers.get(w.line))
+                .map(|h| h.value.clone());
         if let Some(value) = value {
             dispatch::run_value(cx, g, site, &value, event.as_ref());
             dispatch::drain(cx, g);

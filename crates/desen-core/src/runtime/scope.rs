@@ -11,7 +11,7 @@
 use std::rc::Rc;
 
 use super::Host;
-use super::world::{Budget, CopyId, LayerKind, NodeKind, Payload, PayloadCall, Site, World, G};
+use super::world::{Budget, CopyId, G, LayerKind, NodeKind, Payload, PayloadCall, Site, World};
 use crate::compile::{DefId, Layer};
 use crate::eval::{Env, EvalError, EvalResult};
 use crate::reactive::{NodeId, ReadError};
@@ -33,7 +33,9 @@ pub(crate) fn read_error(error: ReadError<EvalError>) -> EvalError {
     match error {
         ReadError::Failed(error) => error,
         ReadError::Cycle => EvalError::new("R7010", "The value depends on itself."),
-        ReadError::Removed => EvalError::new("R7011", "The value belongs to a thing that is no longer mounted."),
+        ReadError::Removed => {
+            EvalError::new("R7011", "The value belongs to a thing that is no longer mounted.")
+        }
     }
 }
 
@@ -56,11 +58,6 @@ impl Cx<'_> {
     pub fn remove_node(&mut self, g: &mut G, id: NodeId) {
         self.w.nodes.remove(&id);
         g.remove(id);
-    }
-
-    /// The layer of a def a site's lines come from.
-    pub fn layer_def(&self, site: Site) -> Option<DefId> {
-        self.w.site_def(site)
     }
 }
 
@@ -92,10 +89,20 @@ pub(crate) enum VarRef {
     Alias(NodeId),
     Param(NodeId),
     /// A `bind` parameter without an argument: the instance's own cell.
-    BindCell { node: NodeId, ty: crate::types::Type },
+    BindCell {
+        node: NodeId,
+        ty: crate::types::Type,
+    },
     /// A `bind` parameter: reads and writes go to the argument's lvalue.
-    BindArgument { node: NodeId, copy: CopyId, argument: Value },
-    Local { node: NodeId, ty: crate::types::Type },
+    BindArgument {
+        node: NodeId,
+        copy: CopyId,
+        argument: Value,
+    },
+    Local {
+        node: NodeId,
+        ty: crate::types::Type,
+    },
     Derived(NodeId),
 }
 
@@ -127,7 +134,9 @@ impl Scope<'_, '_> {
     pub fn find_var(&self, name: &str) -> Option<NodeId> {
         self.find_decl(name).map(|found| match found {
             VarRef::Alias(node) | VarRef::Param(node) | VarRef::Derived(node) => node,
-            VarRef::BindCell { node, .. } | VarRef::BindArgument { node, .. } | VarRef::Local { node, .. } => node,
+            VarRef::BindCell { node, .. }
+            | VarRef::BindArgument { node, .. }
+            | VarRef::Local { node, .. } => node,
         })
     }
 
@@ -141,7 +150,8 @@ impl Scope<'_, '_> {
                 break;
             }
             if let Some(copy) = f.copy.and_then(|c| w.copy(c))
-                && let Some(repeat) = w.slot(copy.slot).and_then(|s| w.program.def(s.def)).and_then(|d| d.repeat.as_ref())
+                && let Some(repeat) =
+                    w.slot(copy.slot).and_then(|s| w.program.def(s.def)).and_then(|d| d.repeat.as_ref())
             {
                 if *repeat.item == *name {
                     return copy.item.map(VarRef::Alias);
@@ -159,9 +169,10 @@ impl Scope<'_, '_> {
                 LayerKind::Template => {
                     let def = match (f.thing, f.copy) {
                         (Some(r), _) => w.thing(r).and_then(|t| t.template),
-                        (None, Some(c)) => {
-                            w.copy(c).and_then(|c| w.slot(c.slot)).and_then(|s| w.program.def(s.def)?.instance_of)
-                        }
+                        (None, Some(c)) => w
+                            .copy(c)
+                            .and_then(|c| w.slot(c.slot))
+                            .and_then(|s| w.program.def(s.def)?.instance_of),
                         _ => None,
                     }?;
                     (def, f.thing.and_then(|r| w.thing(r)).map(|t| &t.template_decls), true)
@@ -187,14 +198,19 @@ impl Scope<'_, '_> {
                 let instance = w.slot(copy.slot).and_then(|s| w.program.def(s.def));
                 let argument = instance.and_then(|d| d.arguments.iter().find(|(n, _)| *n == param.name));
                 return Some(match argument {
-                    Some((_, argument)) => VarRef::BindArgument { node, copy: f.copy?, argument: argument.clone() },
+                    Some((_, argument)) => {
+                        VarRef::BindArgument { node, copy: f.copy?, argument: argument.clone() }
+                    }
                     None => VarRef::BindCell { node, ty: param.ty.clone() },
                 });
             }
             if let Some(nodes) = nodes {
                 if let Some(i) = layer.locals.iter().position(|l| &*l.name == name) {
                     let local = layer.locals.get(i)?;
-                    return nodes.locals.get(i).map(|node| VarRef::Local { node: *node, ty: local.ty.clone() });
+                    return nodes
+                        .locals
+                        .get(i)
+                        .map(|node| VarRef::Local { node: *node, ty: local.ty.clone() });
                 }
                 if let Some(i) = layer.derived.iter().position(|d| &*d.name == name) {
                     return nodes.derived.get(i).copied().map(VarRef::Derived);
@@ -278,28 +294,28 @@ impl Env for Scope<'_, '_> {
         let thing = self.cx.w.site_thing(self.site).ok_or_else(detached)?;
         let point = |x: f64, y: f64| -> Value {
             Value::record(
-                [(Rc::from("x"), Value::Number(x)), (Rc::from("y"), Value::Number(y))].into_iter().collect::<Record>(),
+                [(Rc::from("x"), Value::Number(x)), (Rc::from("y"), Value::Number(y))]
+                    .into_iter()
+                    .collect::<Record>(),
             )
         };
         match call {
-            PayloadCall::Point { x, y } => {
-                self.readout_call(&Value::Thing(thing), "geometry.space.convert", &[
-                    point(x, y),
-                    Value::symbol("viewport"),
-                    space,
-                ])
-            }
+            PayloadCall::Point { x, y } => self.readout_call(
+                &Value::Thing(thing),
+                "geometry.space.convert",
+                &[point(x, y), Value::symbol("viewport"), space],
+            ),
             PayloadCall::Delta { from, to } => {
-                let a = self.readout_call(&Value::Thing(thing), "geometry.space.convert", &[
-                    point(from.0, from.1),
-                    Value::symbol("viewport"),
-                    space.clone(),
-                ])?;
-                let b = self.readout_call(&Value::Thing(thing), "geometry.space.convert", &[
-                    point(to.0, to.1),
-                    Value::symbol("viewport"),
-                    space,
-                ])?;
+                let a = self.readout_call(
+                    &Value::Thing(thing),
+                    "geometry.space.convert",
+                    &[point(from.0, from.1), Value::symbol("viewport"), space.clone()],
+                )?;
+                let b = self.readout_call(
+                    &Value::Thing(thing),
+                    "geometry.space.convert",
+                    &[point(to.0, to.1), Value::symbol("viewport"), space],
+                )?;
                 let coord = |v: &Value, k: &str| match v {
                     Value::Record(r) => match r.get(k) {
                         Some(Value::Number(n)) => *n,
@@ -333,7 +349,9 @@ impl Env for Scope<'_, '_> {
             let identity = self.cx.w.site_identity(self.site);
             self.cx.w.report(
                 "R7001",
-                format!("`@{{\"{id}\"}}` found two things at the same distance; the first in tree order was used."),
+                format!(
+                    "`@{{\"{id}\"}}` found two things at the same distance; the first in tree order was used."
+                ),
                 Some(identity),
             );
         }

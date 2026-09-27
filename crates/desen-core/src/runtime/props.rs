@@ -12,7 +12,7 @@ use std::rc::Rc;
 
 use super::evaluate;
 use super::scope::{Cx, EVALUATION_STEPS, Scope};
-use super::world::{Budget, CopyId, LayerKind, LeafInfo, NodeKind, Site, SlotId, WatcherId, G};
+use super::world::{Budget, CopyId, G, LayerKind, LeafInfo, NodeKind, Site, SlotId, WatcherId};
 use crate::compile::{DefaultKey, Layer, PropLine, VariableValue};
 use crate::eval::{EvalError, EvalResult, Locals};
 use crate::reactive::{Compute, NodeId, ReadError};
@@ -94,7 +94,10 @@ fn param(cx: &mut Cx<'_>, g: &mut G, copy: CopyId, index: usize) -> EvalResult<V
         (value, _) => value,
     };
     if value.is_none() && !decl.ty.is_optional() {
-        return Err(EvalError::new("R7006", format!("The required parameter `${}` has no value.", decl.name)));
+        return Err(EvalError::new(
+            "R7006",
+            format!("The required parameter `${}` has no value.", decl.name),
+        ));
     }
     evaluate::convert(value, &decl.ty, &program.types)
 }
@@ -133,7 +136,8 @@ fn spread(cx: &mut Cx<'_>, g: &mut G, thing: ThingRef, layer: LayerKind) -> Eval
         Value::Record(map) => map,
         Value::None => return Ok(Value::record(Record::new())),
         other => {
-            let value = evaluate::convert(other, &crate::types::Type::map(crate::types::Type::Any), &program.types)?;
+            let value =
+                evaluate::convert(other, &crate::types::Type::map(crate::types::Type::Any), &program.types)?;
             match value {
                 Value::Record(map) => map,
                 _ => return Ok(Value::record(Record::new())),
@@ -144,11 +148,19 @@ fn spread(cx: &mut Cx<'_>, g: &mut G, thing: ThingRef, layer: LayerKind) -> Eval
     let mut out: Vec<(&'static str, u32, Value)> = Vec::new();
     for (key, value) in map.iter() {
         let Some(targets) = spread_targets(key) else {
-            cx.w.report("R7015", format!("The spread key `{key}` does not apply to a leaf."), Some(identity.clone()));
+            cx.w.report(
+                "R7015",
+                format!("The spread key `{key}` does not apply to a leaf."),
+                Some(identity.clone()),
+            );
             continue;
         };
         if matches!(value, Value::Expr(_)) {
-            cx.w.report("R7015", format!("The spread value of `{key}` is an expression."), Some(identity.clone()));
+            cx.w.report(
+                "R7015",
+                format!("The spread value of `{key}` is an expression."),
+                Some(identity.clone()),
+            );
             continue;
         }
         if value.is_none() {
@@ -162,7 +174,11 @@ fn spread(cx: &mut Cx<'_>, g: &mut G, thing: ThingRef, layer: LayerKind) -> Eval
                 None => Ok(value.clone()),
             };
             let Ok(converted) = converted else {
-                cx.w.report("R7015", format!("The spread value of `{key}` does not fit `{leaf}`."), Some(identity.clone()));
+                cx.w.report(
+                    "R7015",
+                    format!("The spread value of `{key}` does not fit `{leaf}`."),
+                    Some(identity.clone()),
+                );
                 continue;
             };
             match out.iter_mut().find(|(l, _, _)| *l == leaf) {
@@ -221,7 +237,12 @@ enum Candidate {
 }
 
 /// The candidates for a leaf, strongest first (03 §11.1–§11.2).
-fn candidates(program: &crate::compile::Program, def: crate::compile::DefId, template: Option<crate::compile::DefId>, leaf: &str) -> Vec<Candidate> {
+fn candidates(
+    program: &crate::compile::Program,
+    def: crate::compile::DefId,
+    template: Option<crate::compile::DefId>,
+    leaf: &str,
+) -> Vec<Candidate> {
     let mut out = Vec::new();
     let mut layer = |layer: LayerKind, def: crate::compile::DefId| {
         let Some(d) = program.def(def) else { return };
@@ -246,7 +267,13 @@ fn candidates(program: &crate::compile::Program, def: crate::compile::DefId, tem
     out
 }
 
-pub(crate) fn line_node(cx: &mut Cx<'_>, g: &mut G, thing: ThingRef, layer: LayerKind, index: usize) -> Option<NodeId> {
+pub(crate) fn line_node(
+    cx: &mut Cx<'_>,
+    g: &mut G,
+    thing: ThingRef,
+    layer: LayerKind,
+    index: usize,
+) -> Option<NodeId> {
     if let Some(id) = cx.w.thing(thing)?.lines.get(&(layer, index)) {
         return Some(*id);
     }
@@ -268,7 +295,8 @@ fn spread_node(cx: &mut Cx<'_>, g: &mut G, thing: ThingRef, layer: LayerKind) ->
 fn resolve_leaf(cx: &mut Cx<'_>, g: &mut G, thing: ThingRef, leaf: &'static str) -> Value {
     let program = cx.w.program.clone();
     let info = leaf_info(cx, leaf);
-    let Some((def, template, identity)) = cx.w.thing(thing).map(|t| (t.def, t.template, t.identity.clone())) else {
+    let Some((def, template, identity)) = cx.w.thing(thing).map(|t| (t.def, t.template, t.identity.clone()))
+    else {
         return info.default;
     };
     for candidate in candidates(&program, def, template, leaf) {
@@ -312,7 +340,12 @@ fn resolve_leaf(cx: &mut Cx<'_>, g: &mut G, thing: ThingRef, leaf: &'static str)
 /// The source that currently assigns a leaf: a property line (its layer and
 /// written value) or, for a spread entry, the layer with `none`. `None`
 /// when no source assigns it.
-pub(crate) fn winning_line(cx: &mut Cx<'_>, g: &mut G, thing: ThingRef, leaf: &'static str) -> Option<(LayerKind, Value)> {
+pub(crate) fn winning_line(
+    cx: &mut Cx<'_>,
+    g: &mut G,
+    thing: ThingRef,
+    leaf: &'static str,
+) -> Option<(LayerKind, Value)> {
     let program = cx.w.program.clone();
     let (def, template) = cx.w.thing(thing).map(|t| (t.def, t.template))?;
     for candidate in candidates(&program, def, template, leaf) {
@@ -375,7 +408,12 @@ pub(crate) fn leaf(cx: &mut Cx<'_>, g: &mut G, thing: ThingRef, leaf: &'static s
 }
 
 /// The effective value of a leaf (schema/00 §10.2).
-pub(crate) fn effective(cx: &mut Cx<'_>, g: &mut G, thing: ThingRef, leaf: &'static str) -> EvalResult<Value> {
+pub(crate) fn effective(
+    cx: &mut Cx<'_>,
+    g: &mut G,
+    thing: ThingRef,
+    leaf: &'static str,
+) -> EvalResult<Value> {
     let runtime = schema::entry(leaf).map(|e| e.runtime);
     if runtime != Some(schema::Runtime::Effective) {
         return self::leaf(cx, g, thing, leaf);
@@ -459,7 +497,11 @@ fn compute_effective(cx: &mut Cx<'_>, g: &mut G, thing: ThingRef, leaf: &'static
         }
         "state.mode" => {
             let axes: Vec<Rc<str>> =
-                cx.w.program.variables.values().filter_map(|c| c.axis.as_ref().map(|(a, _)| a.clone())).collect();
+                cx.w.program
+                    .variables
+                    .values()
+                    .filter_map(|c| c.axis.as_ref().map(|(a, _)| a.clone()))
+                    .collect();
             let mut merged = match inherited(cx, g)? {
                 Some(Value::Record(r)) => (*r).clone(),
                 _ => Record::new(),
@@ -496,7 +538,10 @@ fn mounted(cx: &mut Cx<'_>, g: &mut G, copy: CopyId) -> EvalResult<Value> {
     let slot = cx.w.copy(copy).map(|c| c.slot).ok_or_else(missing)?;
     let def = program.def(cx.w.slot(slot).ok_or_else(missing)?.def).ok_or_else(missing)?;
     let template = def.instance_of.and_then(|t| program.def(t));
-    let lines = [(LayerKind::Own, def.layer.mounted.as_ref()), (LayerKind::Template, template.and_then(|t| t.layer.mounted.as_ref()))];
+    let lines = [
+        (LayerKind::Own, def.layer.mounted.as_ref()),
+        (LayerKind::Template, template.and_then(|t| t.layer.mounted.as_ref())),
+    ];
     for (layer, line) in lines {
         let Some(line) = line else { continue };
         match eval_at(cx, g, Site::Copy(copy, layer), line)? {
@@ -530,7 +575,10 @@ fn source(cx: &mut Cx<'_>, g: &mut G, slot: SlotId) -> EvalResult<Value> {
         }
         Value::Record(map) => map.iter().map(|(k, v)| (v.clone(), Value::Text(k.clone()))).collect(),
         other => {
-            return Err(EvalError::new("R7006", format!("A `structure.each` source is not a list or map: {other:?}.")));
+            return Err(EvalError::new(
+                "R7006",
+                format!("A `structure.each` source is not a list or map: {other:?}."),
+            ));
         }
     };
     let is_map = items.first().is_some_and(|(_, index)| matches!(index, Value::Text(_)));
@@ -549,7 +597,9 @@ fn source(cx: &mut Cx<'_>, g: &mut G, slot: SlotId) -> EvalResult<Value> {
             }
             None if is_map => index.clone(),
             None => match (&repeat.default_key, &item) {
-                (DefaultKey::Field(field), Value::Record(record)) => record.get(field).cloned().unwrap_or(Value::None),
+                (DefaultKey::Field(field), Value::Record(record)) => {
+                    record.get(field).cloned().unwrap_or(Value::None)
+                }
                 _ => item.clone(),
             },
         };
@@ -575,10 +625,16 @@ fn test(cx: &mut Cx<'_>, g: &mut G, watcher: WatcherId) -> EvalResult<Value> {
 
 /// Whether a thing may carry an `identity.id`: a line covers it or a
 /// spread may set it.
-fn may_have_id(program: &crate::compile::Program, def: crate::compile::DefId, template: Option<crate::compile::DefId>) -> bool {
-    [Some(def), template].into_iter().flatten().filter_map(|d| program.def(d)).any(|d| {
-        d.layer.spread.is_some() || d.layer.props.iter().any(|l| l.covers("identity.id"))
-    })
+fn may_have_id(
+    program: &crate::compile::Program,
+    def: crate::compile::DefId,
+    template: Option<crate::compile::DefId>,
+) -> bool {
+    [Some(def), template]
+        .into_iter()
+        .flatten()
+        .filter_map(|d| program.def(d))
+        .any(|d| d.layer.spread.is_some() || d.layer.props.iter().any(|l| l.covers("identity.id")))
 }
 
 /// The id index (05 §6.5): id text → the mounted things carrying it, in
@@ -631,11 +687,17 @@ pub(crate) fn readout(cx: &mut Cx<'_>, g: &mut G, thing: ThingRef, path: &'stati
     cx.read(g, cell)
 }
 
-pub(crate) fn readout_cell(cx: &mut Cx<'_>, g: &mut G, thing: ThingRef, path: &'static str) -> Option<NodeId> {
+pub(crate) fn readout_cell(
+    cx: &mut Cx<'_>,
+    g: &mut G,
+    thing: ThingRef,
+    path: &'static str,
+) -> Option<NodeId> {
     if let Some(id) = cx.w.thing(thing)?.readouts.get(path) {
         return Some(*id);
     }
-    let default = schema::readout(path).map_or(Value::None, |e| crate::syntax::parse_expr(e.default).unwrap_or(Value::None));
+    let default = schema::readout(path)
+        .map_or(Value::None, |e| crate::syntax::parse_expr(e.default).unwrap_or(Value::None));
     let id = g.cell(default);
     cx.w.thing_mut(thing)?.readouts.insert(path, id);
     Some(id)

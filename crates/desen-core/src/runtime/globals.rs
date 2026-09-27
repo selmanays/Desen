@@ -5,7 +5,8 @@
 use std::rc::Rc;
 
 use desen_frame::message::{
-    ColorScheme, Contrast, Direction, EnvironmentValues, Insets, Modality, Os, PointerKind, ShellKind, Viewport,
+    ColorScheme, Contrast, Direction, EnvironmentValues, Insets, Modality, Os, PointerKind, ShellKind,
+    Viewport,
 };
 
 use crate::diag::{self, Severity};
@@ -258,7 +259,8 @@ pub fn environment_readouts(env: &EnvironmentValues) -> Vec<(&'static str, Value
 /// A `desen::Environment` record (05 §4) of the environment values.
 pub fn environment_record(env: &EnvironmentValues) -> Value {
     let readouts = environment_readouts(env);
-    let get = |path: &str| readouts.iter().find(|(p, _)| *p == path).map(|(_, v)| v.clone()).unwrap_or(Value::None);
+    let get =
+        |path: &str| readouts.iter().find(|(p, _)| *p == path).map(|(_, v)| v.clone()).unwrap_or(Value::None);
     record(vec![
         (
             "viewport",
@@ -298,7 +300,10 @@ pub fn environment_record(env: &EnvironmentValues) -> Value {
         ),
         (
             "window",
-            record(vec![("focused", get("system.window.focused")), ("fullscreen", get("system.window.fullscreen"))]),
+            record(vec![
+                ("focused", get("system.window.focused")),
+                ("fullscreen", get("system.window.fullscreen")),
+            ]),
         ),
     ])
 }
@@ -324,7 +329,12 @@ mod tests {
         // Every written default reads back as a value.
         for entry in schema::entries() {
             if entry.default != "none" {
-                assert!(crate::syntax::parse_expr(entry.default).is_ok(), "{}: {}", entry.path, entry.default);
+                assert!(
+                    crate::syntax::parse_expr(entry.default).is_ok(),
+                    "{}: {}",
+                    entry.path,
+                    entry.default
+                );
             }
         }
     }

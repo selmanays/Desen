@@ -7,7 +7,7 @@ use std::rc::Rc;
 use super::dispatch;
 use super::evaluate::{self, Step};
 use super::scope::{Cx, Scope, VarRef};
-use super::world::{Payload, Rename, Site, G};
+use super::world::{G, Payload, Rename, Site};
 use crate::compile::Program;
 use crate::eval::{EvalError, EvalResult, Locals};
 use crate::reactive::NodeId;
@@ -41,7 +41,14 @@ impl Run<'_> {
     }
 
     /// Runs an action slot's value.
-    pub fn run(&self, cx: &mut Cx<'_>, g: &mut G, locals: &mut Locals, value: &Value, depth: u32) -> EvalResult<()> {
+    pub fn run(
+        &self,
+        cx: &mut Cx<'_>,
+        g: &mut G,
+        locals: &mut Locals,
+        value: &Value,
+        depth: u32,
+    ) -> EvalResult<()> {
         if depth > MAX_DEPTH {
             return Err(EvalError::new("R7008", "Actions nest too deeply."));
         }
@@ -52,7 +59,12 @@ impl Run<'_> {
                     "stop" => cx.w.flags.stop = true,
                     "prevent" => cx.w.flags.prevent = true,
                     // `close` needs overlay layers, which this runtime has not.
-                    _ => return Err(EvalError::new("R7005", format!("`{word}` is not supported by this runtime."))),
+                    _ => {
+                        return Err(EvalError::new(
+                            "R7005",
+                            format!("`{word}` is not supported by this runtime."),
+                        ));
+                    }
                 }
                 cx.w.flags.acted = true;
                 cx.w.step(1)
@@ -63,7 +75,14 @@ impl Run<'_> {
         }
     }
 
-    fn list(&self, cx: &mut Cx<'_>, g: &mut G, locals: &mut Locals, items: &[Value], depth: u32) -> EvalResult<()> {
+    fn list(
+        &self,
+        cx: &mut Cx<'_>,
+        g: &mut G,
+        locals: &mut Locals,
+        items: &[Value],
+        depth: u32,
+    ) -> EvalResult<()> {
         let mark = locals.depth();
         locals.push_frame();
         let result = items.iter().try_for_each(|item| self.run(cx, g, locals, item, depth + 1));
@@ -71,7 +90,14 @@ impl Run<'_> {
         result
     }
 
-    fn node(&self, cx: &mut Cx<'_>, g: &mut G, locals: &mut Locals, node: &Node, depth: u32) -> EvalResult<()> {
+    fn node(
+        &self,
+        cx: &mut Cx<'_>,
+        g: &mut G,
+        locals: &mut Locals,
+        node: &Node,
+        depth: u32,
+    ) -> EvalResult<()> {
         match node {
             Node::List { items } => return self.list(cx, g, locals, items, depth),
             Node::If { test, then, otherwise } => {
@@ -86,11 +112,10 @@ impl Run<'_> {
                     (false, None) => Ok(()),
                 };
             }
-            Node::Match { subject, arms } => {
-                cx.w.step(1)?;
+            Node::Match { arms, .. } => {
                 let arm = {
                     let mut scope = self.scope(cx, g);
-                    evaluate::match_arm(subject, arms, locals, &mut scope)?
+                    evaluate::match_arm(node, locals, &mut scope)?
                 };
                 return match arm.and_then(|i| arms.get(i)) {
                     Some(arm) => self.run(cx, g, locals, &arm.value, depth + 1),
@@ -104,9 +129,14 @@ impl Run<'_> {
                     Value::List(items) => {
                         items.iter().enumerate().map(|(i, v)| (v.clone(), Value::Number(i as f64))).collect()
                     }
-                    Value::Record(map) => map.iter().map(|(k, v)| (v.clone(), Value::Text(k.clone()))).collect(),
+                    Value::Record(map) => {
+                        map.iter().map(|(k, v)| (v.clone(), Value::Text(k.clone()))).collect()
+                    }
                     other => {
-                        return Err(EvalError::new("R7006", format!("`each` needs a list or map, not {other:?}.")));
+                        return Err(EvalError::new(
+                            "R7006",
+                            format!("`each` needs a list or map, not {other:?}."),
+                        ));
                     }
                 };
                 for (value, key) in items {
@@ -241,7 +271,13 @@ impl Run<'_> {
 
     /// The cell a written `$name` names, and the steps before the written
     /// ones for a `bind` parameter (03 §4.3).
-    fn base(&self, cx: &mut Cx<'_>, g: &mut G, name: &str, depth: u32) -> EvalResult<(NodeId, Option<Type>, Vec<Step>)> {
+    fn base(
+        &self,
+        cx: &mut Cx<'_>,
+        g: &mut G,
+        name: &str,
+        depth: u32,
+    ) -> EvalResult<(NodeId, Option<Type>, Vec<Step>)> {
         if depth > MAX_DEPTH {
             return Err(EvalError::new("R7008", "`bind` parameters nest too deeply."));
         }
@@ -261,13 +297,7 @@ impl Run<'_> {
 
     /// Writes through a target: `f` gets the current value at the target
     /// (`None` for a map key being created) and its declared type.
-    fn write(
-        &self,
-        cx: &mut Cx<'_>,
-        g: &mut G,
-        target: Target,
-        f: &mut dyn FnMut(Option<&Value>, Option<&Type>) -> EvalResult<Value>,
-    ) -> EvalResult<()> {
+    fn write(&self, cx: &mut Cx<'_>, g: &mut G, target: Target, f: &mut Rewrite<'_>) -> EvalResult<()> {
         let program = cx.w.program.clone();
         let root = cx.read(g, target.cell)?;
         let leaf_type = target.ty.as_ref().and_then(|ty| type_along(&program, ty, &target.steps));
@@ -277,7 +307,10 @@ impl Run<'_> {
             let to = evaluate::read_path(&new, &target.steps);
             if to != from {
                 // A rename to a key the list already holds is R7002.
-                if list.iter().any(|item| matches!(item, Value::Record(r) if r.get(target.key_field()) == Some(&to))) {
+                if list
+                    .iter()
+                    .any(|item| matches!(item, Value::Record(r) if r.get(target.key_field()) == Some(&to)))
+                {
                     return Err(EvalError::new("R7002", "The key rename names a key the list already has."));
                 }
                 cx.w.renames.push(Rename { cell: target.cell, path: target.list_path(), from, to });
@@ -300,7 +333,9 @@ pub(crate) fn is_lvalue(scope: &Scope<'_, '_>, value: &Value) -> bool {
                     Some(VarRef::Local { .. } | VarRef::BindCell { .. } | VarRef::BindArgument { .. })
                 );
             }
-            Some(Node::Member { target, .. } | Node::Index { target, .. } | Node::Select { target, .. }) => at = target,
+            Some(Node::Member { target, .. } | Node::Index { target, .. } | Node::Select { target, .. }) => {
+                at = target
+            }
             _ => return false,
         }
     }
@@ -308,7 +343,13 @@ pub(crate) fn is_lvalue(scope: &Scope<'_, '_>, value: &Value) -> bool {
 
 /// A built-in write through a line's lvalue (06 §4.5): outside any
 /// savepoint, converted to the target's declared type.
-pub(crate) fn write_lvalue(cx: &mut Cx<'_>, g: &mut G, site: Site, lvalue: &Value, value: Value) -> EvalResult<bool> {
+pub(crate) fn write_lvalue(
+    cx: &mut Cx<'_>,
+    g: &mut G,
+    site: Site,
+    lvalue: &Value,
+    value: Value,
+) -> EvalResult<bool> {
     let run = Run { site, event: None };
     let mut locals = Locals::new();
     let target = run.lvalue(cx, g, &mut locals, lvalue)?;
@@ -321,6 +362,10 @@ pub(crate) fn write_lvalue(cx: &mut Cx<'_>, g: &mut G, site: Site, lvalue: &Valu
     let after = cx.read(g, target.cell)?;
     Ok(before != after)
 }
+
+/// Computes the value a write stores from the current value at the target
+/// (`None` for a map key being created) and the target's declared type.
+type Rewrite<'f> = dyn FnMut(Option<&Value>, Option<&Type>) -> EvalResult<Value> + 'f;
 
 /// A resolved lvalue.
 #[derive(Debug, Clone)]
@@ -401,7 +446,9 @@ fn add(current: Option<&Value>, value: Value, at: Option<&Value>) -> EvalResult<
             let mut items = items.to_vec();
             let index = match at {
                 None => items.len(),
-                Some(Value::Number(i)) if i.fract() == 0.0 && *i >= 0.0 && *i <= items.len() as f64 => *i as usize,
+                Some(Value::Number(i)) if i.fract() == 0.0 && *i >= 0.0 && *i <= items.len() as f64 => {
+                    *i as usize
+                }
                 Some(_) => return Err(EvalError::new("R7002", "`add … at` is out of range.")),
             };
             items.insert(index, value);
@@ -431,12 +478,15 @@ fn add(current: Option<&Value>, value: Value, at: Option<&Value>) -> EvalResult<
 
 fn remove(current: Option<&Value>, value: &Value) -> EvalResult<Value> {
     match current {
-        Some(Value::List(items)) => Ok(Value::list(items.iter().filter(|item| *item != value).cloned().collect())),
+        Some(Value::List(items)) => {
+            Ok(Value::list(items.iter().filter(|item| *item != value).cloned().collect()))
+        }
         Some(Value::Record(map)) => {
             let Value::Text(key) = value else {
                 return Err(EvalError::new("R7006", "A map key to remove is a text."));
             };
-            let kept: Record = map.iter().filter(|(k, _)| **k != *key).map(|(k, v)| (k.clone(), v.clone())).collect();
+            let kept: Record =
+                map.iter().filter(|(k, _)| **k != *key).map(|(k, v)| (k.clone(), v.clone())).collect();
             Ok(Value::record(kept))
         }
         _ => Err(EvalError::new("R7002", "`remove` needs a list or a map to remove from.")),
@@ -464,14 +514,20 @@ fn increment(current: Option<&Value>, by: Option<&Value>) -> EvalResult<Value> {
     match (current, by) {
         (Some(Value::Number(x)), None) => Value::number(x + 1.0).ok_or_else(non_finite),
         (Some(Value::Number(x)), Some(Value::Number(d))) => Value::number(x + d).ok_or_else(non_finite),
-        (Some(Value::Number(x)), Some(Value::Length { px, pct })) => Value::length(x + px, *pct).ok_or_else(non_finite),
+        (Some(Value::Number(x)), Some(Value::Length { px, pct })) => {
+            Value::length(x + px, *pct).ok_or_else(non_finite)
+        }
         (Some(Value::Length { px, pct }), None) => Value::length(px + 1.0, *pct).ok_or_else(non_finite),
-        (Some(Value::Length { px, pct }), Some(Value::Number(d))) => Value::length(px + d, *pct).ok_or_else(non_finite),
+        (Some(Value::Length { px, pct }), Some(Value::Number(d))) => {
+            Value::length(px + d, *pct).ok_or_else(non_finite)
+        }
         (Some(Value::Length { px, pct }), Some(Value::Length { px: dp, pct: dq })) => {
             Value::length(px + dp, pct + dq).ok_or_else(non_finite)
         }
         (Some(Value::Angle(a)), None) => Value::angle(a + 1.0).ok_or_else(non_finite),
-        (Some(Value::Angle(a)), Some(Value::Angle(d) | Value::Number(d))) => Value::angle(a + d).ok_or_else(non_finite),
+        (Some(Value::Angle(a)), Some(Value::Angle(d) | Value::Number(d))) => {
+            Value::angle(a + d).ok_or_else(non_finite)
+        }
         (Some(Value::Duration(t)), Some(Value::Duration(d))) => Value::duration(t + d).ok_or_else(non_finite),
         _ => Err(EvalError::new("R7005", "`increment` does not apply to this value.")),
     }

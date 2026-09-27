@@ -4,14 +4,14 @@
 //! The blob is space-free UTF-8 JSON `{"desen":1,"v":E(v)}` (§3.5). Arrays
 //! are always lists and objects are always tagged, so decoding needs no
 //! type; the runtime checks the decoded value against the declared type
-//! afterwards (§3.3).
-
-pub mod nodes;
+//! afterwards (§3.3). An `expr` node is its field map
+//! (`eval::node_map`).
 
 use std::rc::Rc;
 
 use crate::base::json::{self, Json};
 use crate::base::sha256::sha256;
+use crate::eval::node_map::{node_fields, node_from_fields};
 use crate::value::{Color, Record, Value};
 
 /// PERSISTENCE_QUOTA (07 §16): bytes per package per device.
@@ -82,9 +82,83 @@ fn encode_value(value: &Value, depth: usize) -> Result<Json, Unstorable> {
         Value::Flex(n) => tagged("fr", Json::Number(*n)),
         Value::Duration(ms) => tagged("d", Json::Number(*ms)),
         Value::Angle(deg) => tagged("a", Json::Number(*deg)),
-        Value::Expr(node) => tagged("e", tagged("m", encode_entries(&nodes::to_record(node), depth)?)),
+        Value::Time(ms) => tagged("t", Json::String(time_text(*ms))),
+        Value::Expr(node) => tagged("e", tagged("m", encode_entries(&node_fields(node), depth)?)),
         Value::Thing(_) => return Err(Unstorable { kind: "thing" }),
     })
+}
+
+const DAY_MS: i128 = 86_400_000;
+
+/// Days since 1970-01-01 as a proleptic Gregorian date (H. Hinnant's
+/// `civil_from_days`).
+fn civil_from_days(days: i128) -> (i128, i128, i128) {
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i128::from(month <= 2);
+    (year, month, day)
+}
+
+fn days_from_civil(year: i128, month: i128, day: i128) -> i128 {
+    let year = if month <= 2 { year - 1 } else { year };
+    let era = year.div_euclid(400);
+    let yoe = year.rem_euclid(400);
+    let mp = if month > 2 { month - 3 } else { month + 9 };
+    let doy = (153 * mp + 2) / 5 + day - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}
+
+/// `YYYY-MM-DDTHH:MM:SS.sssZ` in UTC (04 §3.5); years outside 0–9999 in
+/// the ECMAScript expanded form `±YYYYYY`.
+fn time_text(ms: f64) -> String {
+    let ms = ms as i128;
+    let (year, month, day) = civil_from_days(ms.div_euclid(DAY_MS));
+    let in_day = ms.rem_euclid(DAY_MS);
+    let year = match year {
+        0..=9999 => format!("{year:04}"),
+        y if y < 0 => format!("-{:06}", -y),
+        y => format!("+{y:06}"),
+    };
+    format!(
+        "{year}-{month:02}-{day:02}T{:02}:{:02}:{:02}.{:03}Z",
+        in_day / 3_600_000,
+        in_day / 60_000 % 60,
+        in_day / 1000 % 60,
+        in_day % 1000
+    )
+}
+
+/// Reads the text `time_text` writes.
+fn parse_time(text: &str) -> Option<f64> {
+    let (sign, rest) = match text.as_bytes().first()? {
+        b'+' => (1, text.get(1..)?),
+        b'-' => (-1, text.get(1..)?),
+        _ => (1, text),
+    };
+    let (date, clock) = rest.strip_suffix('Z')?.split_once('T')?;
+    let mut date_parts = date.rsplitn(3, '-');
+    let day: i128 = date_parts.next()?.parse().ok()?;
+    let month: i128 = date_parts.next()?.parse().ok()?;
+    let year: i128 = sign * date_parts.next()?.parse::<i128>().ok()?;
+    let (hms, milli) = clock.split_once('.')?;
+    let mut hms = hms.split(':');
+    let hour: i128 = hms.next()?.parse().ok()?;
+    let minute: i128 = hms.next()?.parse().ok()?;
+    let second: i128 = hms.next()?.parse().ok()?;
+    let milli: i128 = milli.parse().ok()?;
+    if !(1..=12).contains(&month) || !(1..=31).contains(&day) || hour > 23 || minute > 59 || second > 59 {
+        return None;
+    }
+    let ms = days_from_civil(year, month, day) * DAY_MS + ((hour * 60 + minute) * 60 + second) * 1000 + milli;
+    let text_again = time_text(ms as f64);
+    (text_again == text).then_some(ms as f64)
 }
 
 fn encode_entries(record: &Record, depth: usize) -> Result<Json, Unstorable> {
@@ -154,13 +228,19 @@ fn decode_tagged(tag: &str, inner: &Json, depth: usize) -> Option<Value> {
         "fr" => Value::flex(number(inner)?)?,
         "d" => Value::duration(number(inner)?)?,
         "a" => Value::angle(number(inner)?)?,
+        "t" => Value::Time(parse_time(string(inner)?)?),
         "e" => {
             let Json::Object(members) = inner else { return None };
             let [(m, entries)] = members.as_slice() else { return None };
             if m != "m" {
                 return None;
             }
-            Value::expr(nodes::from_record(&decode_entries(entries, depth)?)?)
+            let fields = decode_entries(entries, depth)?;
+            let op = match fields.get("op") {
+                Some(Value::Text(op)) => op.clone(),
+                _ => return None,
+            };
+            Value::expr(node_from_fields(&op, &fields).ok()?)
         }
         _ => return None,
     })

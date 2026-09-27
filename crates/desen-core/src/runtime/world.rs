@@ -269,6 +269,9 @@ pub(crate) struct Task {
     pub steps: u64,
 }
 
+/// `check-value(key, source)` (05 §15.9), which the checker implements.
+pub type CheckValue = Box<dyn FnMut(&str, &str) -> Result<Value, EvalError>>;
+
 pub(crate) struct World {
     pub program: Rc<Program>,
     pub things: Vec<ThingEntry>,
@@ -311,7 +314,7 @@ pub(crate) struct World {
     pub budgets: Vec<Budget>,
     /// Parsed schema defaults and leaf types, by path.
     pub leaf_info: BTreeMap<&'static str, LeafInfo>,
-    pub check_value: Option<Box<dyn FnMut(&str, &str) -> Result<Value, EvalError>>>,
+    pub check_value: Option<CheckValue>,
     pub launched: bool,
     /// The environment as the shell last described it.
     pub environment_values: Option<desen_frame::message::EnvironmentValues>,
@@ -319,7 +322,10 @@ pub(crate) struct World {
 
 impl World {
     pub fn thing(&self, r: ThingRef) -> Option<&ThingRec> {
-        self.things.get(r.index as usize).filter(|e| e.generation == r.generation).and_then(|e| e.rec.as_ref())
+        self.things
+            .get(r.index as usize)
+            .filter(|e| e.generation == r.generation)
+            .and_then(|e| e.rec.as_ref())
     }
 
     pub fn thing_mut(&mut self, r: ThingRef) -> Option<&mut ThingRec> {
@@ -435,14 +441,6 @@ impl World {
         match site {
             Site::Thing(r, _) => Some(r),
             Site::Copy(..) => None,
-        }
-    }
-
-    /// The copy a site belongs to.
-    pub fn site_copy(&self, site: Site) -> Option<CopyId> {
-        match site {
-            Site::Thing(r, _) => self.thing(r).map(|t| t.copy),
-            Site::Copy(c, _) => Some(c),
         }
     }
 

@@ -14,7 +14,9 @@ use super::evaluate;
 use super::persist;
 use super::props::{self, eval_at};
 use super::scope::Cx;
-use super::world::{Copy, CopyId, DeclNodes, LayerKind, NodeKind, Persisted, Site, Slot, SlotId, ThingRec, G};
+use super::world::{
+    Copy, CopyId, DeclNodes, G, LayerKind, NodeKind, Persisted, Site, Slot, SlotId, ThingRec,
+};
 use crate::compile::{DefId, HandlerKind};
 use crate::value::{ThingRef, Value};
 
@@ -95,7 +97,12 @@ pub(crate) fn add_slot(
 
 /// The `[key, item, index]` entries of a slot's source, first key wins
 /// (R7003). A failed source gives no entries on first evaluation (07 §8.2).
-fn source_entries(cx: &mut Cx<'_>, g: &mut G, slot: SlotId, report: bool) -> Vec<(Value, Option<Value>, Option<Value>)> {
+fn source_entries(
+    cx: &mut Cx<'_>,
+    g: &mut G,
+    slot: SlotId,
+    report: bool,
+) -> Vec<(Value, Option<Value>, Option<Value>)> {
     let Some(source) = cx.w.slot(slot).and_then(|s| s.source) else { return Vec::new() };
     let identity = slot_identity(cx, slot);
     let triples = match cx.read(g, source) {
@@ -129,7 +136,14 @@ fn slot_identity(cx: &Cx<'_>, slot: SlotId) -> Rc<str> {
     cx.w.slot(slot).map_or_else(|| Rc::from(""), |s| Rc::from(cx.w.program.identity(s.def).as_str()))
 }
 
-fn add_copy(cx: &mut Cx<'_>, g: &mut G, slot: SlotId, key: Value, item: Option<Value>, index: Option<Value>) -> CopyId {
+fn add_copy(
+    cx: &mut Cx<'_>,
+    g: &mut G,
+    slot: SlotId,
+    key: Value,
+    item: Option<Value>,
+    index: Option<Value>,
+) -> CopyId {
     let program = cx.w.program.clone();
     let def = cx.w.slot(slot).map(|s| s.def);
     let d = def.and_then(|d| program.def(d));
@@ -287,8 +301,9 @@ pub(crate) fn mount(cx: &mut Cx<'_>, g: &mut G, copy: CopyId) -> Option<ThingRef
             LayerKind::Own => Vec::new(),
         };
         let derived_count = program.def(*layer_def).map_or(0, |d| d.layer.derived.len());
-        let derived: Vec<_> =
-            (0..derived_count).map(|index| cx.derived(g, NodeKind::Derived { thing: r, layer: *layer, index })).collect();
+        let derived: Vec<_> = (0..derived_count)
+            .map(|index| cx.derived(g, NodeKind::Derived { thing: r, layer: *layer, index }))
+            .collect();
         if let Some(t) = cx.w.thing_mut(r) {
             let nodes = match layer {
                 LayerKind::Template => &mut t.template_decls,
@@ -398,7 +413,10 @@ fn init_locals(cx: &mut Cx<'_>, g: &mut G, r: ThingRef, layer: LayerKind, layer_
                                 None => {
                                     cx.w.report(
                                         "R7013",
-                                        format!("`${}` has no zero value; the thing was not mounted.", local.name),
+                                        format!(
+                                            "`${}` has no zero value; the thing was not mounted.",
+                                            local.name
+                                        ),
                                         Some(identity.clone()),
                                     );
                                     return false;

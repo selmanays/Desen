@@ -65,7 +65,7 @@ use crate::value::{ThingRef, Value};
 
 pub use dispatch::{DispatchOutcome, Event};
 pub use task::TaskResult;
-pub use world::{Effect, LayerKind, Payload, PayloadCall, TaskKind};
+pub use world::{CheckValue, Effect, LayerKind, Payload, PayloadCall, TaskKind};
 
 use scope::Cx;
 use world::{Flags, G, Site, World};
@@ -198,7 +198,7 @@ impl Runtime {
     }
 
     /// Installs `check-value` (05 §15.9), which the checker implements.
-    pub fn set_check_value(&mut self, hook: Box<dyn FnMut(&str, &str) -> EvalResult<Value>>) {
+    pub fn set_check_value(&mut self, hook: CheckValue) {
         self.w.check_value = Some(hook);
     }
 
@@ -242,7 +242,13 @@ impl Runtime {
     /// Dispatches an event at a mounted thing in the open task (06 §4.4):
     /// the capture and bubble phases only. Built-ins and the emit queue come
     /// after, from the engine stage.
-    pub fn dispatch(&mut self, host: &mut dyn Host, target: ThingRef, event: &Event, payload: &Payload) -> DispatchOutcome {
+    pub fn dispatch(
+        &mut self,
+        host: &mut dyn Host,
+        target: ThingRef,
+        event: &Event,
+        payload: &Payload,
+    ) -> DispatchOutcome {
         self.dispatch_with(host, target, event, payload, false)
     }
 
@@ -270,13 +276,19 @@ impl Runtime {
             return DispatchOutcome::default();
         }
         let mut cx = Self::cx(&mut self.w, host);
-        dispatch::dispatch(&mut cx, &mut self.g, target, event, payload, 0, None, allow_disabled)
+        let route = dispatch::Route { depth: 0, path: None, allow_disabled_target: allow_disabled };
+        dispatch::dispatch(&mut cx, &mut self.g, target, event, payload, route)
     }
 
     /// Dispatches the queued custom events, first in first out (06 §4.8).
     pub fn drain_emits(&mut self, host: &mut dyn Host) {
         let mut cx = Self::cx(&mut self.w, host);
         dispatch::drain(&mut cx, &mut self.g);
+    }
+
+    /// The open task's sequence number, kind and time.
+    pub fn current_task(&self) -> Option<(u64, TaskKind, f64)> {
+        self.w.task.as_ref().map(|t| (t.seq, t.kind, t.time))
     }
 
     /// Ends the open task: settles it and returns its effects.
@@ -303,7 +315,12 @@ impl Runtime {
     }
 
     /// An environment task (07 §12): writes the changed values.
-    pub fn environment_task(&mut self, host: &mut dyn Host, time: f64, update: &EnvironmentUpdate) -> TaskResult {
+    pub fn environment_task(
+        &mut self,
+        host: &mut dyn Host,
+        time: f64,
+        update: &EnvironmentUpdate,
+    ) -> TaskResult {
         self.begin_task(host, TaskKind::Environment, time);
         let mut cx = Self::cx(&mut self.w, host);
         let g = &mut self.g;
@@ -374,7 +391,8 @@ impl Runtime {
     pub fn state(&mut self, host: &mut dyn Host, thing: ThingRef, name: &str) -> Option<Value> {
         let mut cx = Self::cx(&mut self.w, host);
         for layer in [LayerKind::Own, LayerKind::Template] {
-            let scope = scope::Scope { cx: &mut cx, g: &mut self.g, site: Site::Thing(thing, layer), event: None };
+            let scope =
+                scope::Scope { cx: &mut cx, g: &mut self.g, site: Site::Thing(thing, layer), event: None };
             if let Some(node) = scope.find_var(name) {
                 return cx.read(&mut self.g, node).ok();
             }
@@ -411,7 +429,12 @@ impl Runtime {
         match props::winning_line(&mut cx, &mut self.g, thing, leaf) {
             None => BindSource::Uncontrolled,
             Some((layer, value)) => {
-                let scope = scope::Scope { cx: &mut cx, g: &mut self.g, site: Site::Thing(thing, layer), event: None };
+                let scope = scope::Scope {
+                    cx: &mut cx,
+                    g: &mut self.g,
+                    site: Site::Thing(thing, layer),
+                    event: None,
+                };
                 if actions::is_lvalue(&scope, &value) { BindSource::TwoWay } else { BindSource::OneWay }
             }
         }
@@ -420,7 +443,13 @@ impl Runtime {
     /// A built-in's write to a bind leaf (schema/00 §9.2): to the line's
     /// lvalue when two-way, to the engine's cell when uncontrolled, nowhere
     /// when one-way. Built-in writes belong to no savepoint (06 §4.5).
-    pub fn builtin_write(&mut self, host: &mut dyn Host, thing: ThingRef, leaf: &str, value: Value) -> EvalResult<bool> {
+    pub fn builtin_write(
+        &mut self,
+        host: &mut dyn Host,
+        thing: ThingRef,
+        leaf: &str,
+        value: Value,
+    ) -> EvalResult<bool> {
         let leaf = leaf_path(leaf).ok_or_else(|| EvalError::new("D2102", "Unknown leaf."))?;
         let mut cx = Self::cx(&mut self.w, host);
         match props::winning_line(&mut cx, &mut self.g, thing, leaf) {
@@ -428,7 +457,9 @@ impl Runtime {
                 Some(cell) => Ok(self.g.write(cell, value)),
                 None => Ok(false),
             },
-            Some((layer, line)) => actions::write_lvalue(&mut cx, &mut self.g, Site::Thing(thing, layer), &line, value),
+            Some((layer, line)) => {
+                actions::write_lvalue(&mut cx, &mut self.g, Site::Thing(thing, layer), &line, value)
+            }
         }
     }
 
