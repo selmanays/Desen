@@ -282,6 +282,8 @@ fn operators() {
     expect_home("D2509", "  content.text.value: Foo\n");
     expect_home("D2503", "  state.derived: { $a = $b + 1, $b = $a + 1 }\n");
     expect_home("D2503", "  geometry.size.width: self.geometry.size.width\n");
+    // `.parent` is the parent relation: its leaf is not this line's (05 §6.11).
+    clean_home("  thing child\n    geometry.size.width: self.parent.geometry.size.width\n");
     expect_home(
         "D2704",
         "  state.local: { $l: list<text> = [] }\n  content.text.value: $l[tree id: \"x\"] ?? \"\"\n",

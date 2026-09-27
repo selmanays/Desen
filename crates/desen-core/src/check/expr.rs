@@ -550,6 +550,9 @@ impl Checker<'_> {
             p.push_str(first);
             ty = self.narrowed(p, ty, cx);
         }
+        // Whether the receiver is still `self` itself, not a thing reached
+        // from it: only a read of that one is a cycle (05 §6.11).
+        let mut on_self = matches!(base.as_node(), Some(Node::SelfRef));
         while i < names.len() {
             if matches!(ty, Type::Any) {
                 return Read::Value(Type::Any);
@@ -561,6 +564,7 @@ impl Checker<'_> {
                 if rest.first() == Some(&"parent") {
                     ty = Type::optional(Type::Thing);
                     path = None;
+                    on_self = false;
                     i += 1;
                     continue;
                 }
@@ -579,16 +583,14 @@ impl Checker<'_> {
                 };
                 i += k;
                 path = None;
-                if cx.limits.own_leaf == Some(entry.path)
-                    && matches!(base.as_node(), Some(Node::SelfRef))
-                    && k == rest.len()
-                {
+                if cx.limits.own_leaf == Some(entry.path) && on_self && k == rest.len() {
                     self.report(
                         "D2503",
                         format!("This line's value reads `self.{}`, its own leaf.", entry.path),
                         At::Value(value),
                     );
                 }
+                on_self = false;
                 let read = self.capability(entry, value);
                 match read {
                     Read::Call { overloads, what, .. } => {
