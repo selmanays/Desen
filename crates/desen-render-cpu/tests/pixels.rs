@@ -376,7 +376,23 @@ fn gradients_fill_in_layer_space() {
         rounded_part(3, Rect::new(0.0, 0.0, 32.0, 16.0), NO_RADII, Some(gradient), Borders::none()),
         rounded_part(4, Rect::new(8.0, 16.0, 16.0, 16.0), [p(8.0, 8.0); 4], Some(radial), Borders::none()),
     ];
-    let f = frame(64, 32, vec![rect_part(1, Rect::new(0.0, 0.0, 64.0, 32.0), BLACK), layer_part(5, layer)]);
+    let angular = Paint::Gradient(Gradient {
+        stops: vec![
+            GradientStop { at: 0.0, color: RED },
+            GradientStop { at: 0.5, color: GREEN },
+            GradientStop { at: 1.0, color: BLUE },
+        ],
+        kind: GradientKind::Angular { center: p(8.0, 24.0), start: 90.0 },
+    });
+    let f = frame(
+        64,
+        32,
+        vec![
+            rect_part(1, Rect::new(0.0, 0.0, 64.0, 32.0), BLACK),
+            layer_part(5, layer),
+            rounded_part(6, Rect::new(0.0, 16.0, 16.0, 16.0), NO_RADII, Some(angular), Borders::none()),
+        ],
+    );
     let (pixels, _) = render(&f);
     check_reference("gradients", 64, 32, &pixels);
     // Device x 16 is layer x 0: pixel centre 16.5 → t = 0.5 / 32.
@@ -384,6 +400,12 @@ fn gradients_fill_in_layer_space() {
     assert_eq!(px(&pixels, 64, 47, 4), [4, 0, 251, 255]);
     let centre = px(&pixels, 64, 32, 24);
     assert!(centre[0] > 230 && centre[0] == centre[2], "{centre:?}");
+    // The angular gradient starts at 90°: red to the right of its centre,
+    // green (t = 0.5) to the left.
+    let right = px(&pixels, 64, 15, 24);
+    assert!(right[0] > 245 && right[1] < 10, "{right:?}");
+    let left = px(&pixels, 64, 0, 23);
+    assert!(left[1] > 245 && left[0] < 10, "{left:?}");
 }
 
 #[test]

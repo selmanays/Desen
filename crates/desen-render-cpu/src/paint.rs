@@ -2,6 +2,7 @@
 
 use crate::geom::Mat3;
 use desen_frame::{Gradient, GradientKind, GradientStop, Paint, Rgba8};
+use std::f64::consts::{FRAC_PI_2, FRAC_PI_4, PI};
 
 /// A premultiplied RGBA8 pixel.
 pub(crate) type Px = [u8; 4];
@@ -49,22 +50,20 @@ enum Geometry {
         center: [f64; 2],
         inv_radius: f64,
     },
-}
-
-/// Why a paint cannot be evaluated.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Unpaintable {
-    /// Nothing is visible: no stops, or a singular matrix.
-    Invisible,
-    /// Angular gradients are not supported by this renderer.
-    Angular,
+    /// `t` is the angle clockwise from the top in turns, minus `start`,
+    /// wrapped to `[0, 1)`.
+    Angular {
+        center: [f64; 2],
+        start: f64,
+    },
 }
 
 impl<'a> Shader<'a> {
-    /// Prepares `paint`, whose geometry is in the space `m` maps to device px.
-    pub(crate) fn new(paint: &'a Paint, m: &Mat3) -> Result<Shader<'a>, Unpaintable> {
+    /// Prepares `paint`, whose geometry is in the space `m` maps to device
+    /// px; `None` when nothing is visible (no stops, or a singular matrix).
+    pub(crate) fn new(paint: &'a Paint, m: &Mat3) -> Option<Shader<'a>> {
         match paint {
-            Paint::Solid(c) => Ok(Shader::Solid(premultiply(*c))),
+            Paint::Solid(c) => Some(Shader::Solid(premultiply(*c))),
             Paint::Gradient(g) => gradient(g, m),
         }
     }
@@ -94,12 +93,10 @@ impl<'a> Shader<'a> {
     }
 }
 
-fn gradient<'a>(g: &'a Gradient, m: &Mat3) -> Result<Shader<'a>, Unpaintable> {
-    let (Some(first), Some(last)) = (g.stops.first(), g.stops.last()) else {
-        return Err(Unpaintable::Invisible);
-    };
+fn gradient<'a>(g: &'a Gradient, m: &Mat3) -> Option<Shader<'a>> {
+    let (first, last) = (g.stops.first()?, g.stops.last()?);
     if g.stops.len() == 1 {
-        return Ok(Shader::Solid(premultiply(first.color)));
+        return Some(Shader::Solid(premultiply(first.color)));
     }
     let geometry = match g.kind {
         GradientKind::Linear { from, to } => {
@@ -108,21 +105,59 @@ fn gradient<'a>(g: &'a Gradient, m: &Mat3) -> Result<Shader<'a>, Unpaintable> {
             let len2 = d[0] * d[0] + d[1] * d[1];
             // SVG: a zero-length gradient paints its last stop.
             if len2 == 0.0 || !len2.is_finite() {
-                return Ok(Shader::Solid(premultiply(last.color)));
+                return Some(Shader::Solid(premultiply(last.color)));
             }
             Geometry::Linear { from, dir: [d[0] / len2, d[1] / len2] }
         }
         GradientKind::Radial { center, radius } => {
             let radius = f64::from(radius);
             if radius <= 0.0 || !radius.is_finite() {
-                return Ok(Shader::Solid(premultiply(last.color)));
+                return Some(Shader::Solid(premultiply(last.color)));
             }
             Geometry::Radial { center: [f64::from(center.x), f64::from(center.y)], inv_radius: 1.0 / radius }
         }
-        GradientKind::Angular { .. } => return Err(Unpaintable::Angular),
+        GradientKind::Angular { center, start } => {
+            let start = f64::from(start) / 360.0;
+            Geometry::Angular {
+                center: [f64::from(center.x), f64::from(center.y)],
+                start: if start.is_finite() { start - start.floor() } else { 0.0 },
+            }
+        }
     };
-    let inverse = m.inverse().ok_or(Unpaintable::Invisible)?;
-    Ok(Shader::Gradient(GradientShader { stops: &g.stops, inverse, geometry }))
+    let inverse = m.inverse()?;
+    Some(Shader::Gradient(GradientShader { stops: &g.stops, inverse, geometry }))
+}
+
+/// `atan z` for `0 ≤ z ≤ 1` from `+ − × ÷` alone, so every platform gets
+/// the same bits: above tan(π/8), `atan z = π/4 + atan((z − 1)/(z + 1))`;
+/// then a Taylor series on `|z| ≤ tan(π/8)`, accurate to about 1e-13.
+fn atan_unit(z: f64) -> f64 {
+    const TAN_PI_8: f64 = 0.414_213_562_373_095_1;
+    let (base, z) = if z > TAN_PI_8 { (FRAC_PI_4, (z - 1.0) / (z + 1.0)) } else { (0.0, z) };
+    let z2 = z * z;
+    let mut power = z;
+    let mut sum = z;
+    for k in 1..=15 {
+        power *= -z2;
+        sum += power / f64::from(2 * k + 1);
+    }
+    base + sum
+}
+
+/// The angle of `(dx, dy)` (y down) clockwise from the top, in turns in
+/// `[0, 1)`.
+pub(crate) fn turns_from_top(dx: f64, dy: f64) -> f64 {
+    // Clockwise from the top on a y-down screen is atan2(dx, −dy).
+    let (y, x) = (dx, -dy);
+    let (ax, ay) = (x.abs(), y.abs());
+    if !(ax > 0.0 || ay > 0.0) {
+        return 0.0;
+    }
+    let a = if ay <= ax { atan_unit(ay / ax) } else { FRAC_PI_2 - atan_unit(ax / ay) };
+    let a = if x < 0.0 { PI - a } else { a };
+    let a = if y < 0.0 { 2.0 * PI - a } else { a };
+    let t = a / (2.0 * PI);
+    if t >= 1.0 { 0.0 } else { t }
 }
 
 impl GradientShader<'_> {
@@ -135,6 +170,10 @@ impl GradientShader<'_> {
                 let dx = lx - center[0];
                 let dy = ly - center[1];
                 (dx * dx + dy * dy).sqrt() * inv_radius
+            }
+            Geometry::Angular { center, start } => {
+                let t = turns_from_top(lx - center[0], ly - center[1]) - start;
+                if t < 0.0 { t + 1.0 } else { t }
             }
         };
         self.color(t as f32)
@@ -227,6 +266,43 @@ mod tests {
         assert_eq!(shader.at(0, 0), [255, 0, 0, 255]);
         assert_eq!(shader.at(5, 0), [128, 0, 128, 255]);
         assert_eq!(shader.at(0, 12), [0, 0, 255, 255]);
+    }
+
+    #[test]
+    fn turns_run_clockwise_from_the_top() {
+        assert_eq!(turns_from_top(0.0, -1.0), 0.0);
+        assert_eq!(turns_from_top(1.0, 0.0), 0.25);
+        assert_eq!(turns_from_top(0.0, 1.0), 0.5);
+        assert_eq!(turns_from_top(-1.0, 0.0), 0.75);
+        assert_eq!(turns_from_top(0.0, 0.0), 0.0);
+        for i in 0..720 {
+            let a = f64::from(i) * 0.5 + 0.25;
+            let (dx, dy) = ((a.to_radians()).sin() * 3.0, -(a.to_radians()).cos() * 3.0);
+            let t = turns_from_top(dx, dy);
+            assert!((t - a / 360.0).abs() < 1e-12, "{a}: {t}");
+        }
+    }
+
+    #[test]
+    fn angular_gradient_starts_at_its_start_angle() {
+        let paint = |start| {
+            Paint::Gradient(Gradient {
+                stops: stops(),
+                kind: GradientKind::Angular { center: Point { x: 10.0, y: 10.0 }, start },
+            })
+        };
+        let (from_top, from_right) = (paint(0.0), paint(450.0));
+        let top = Shader::new(&from_top, &Mat3::IDENTITY).unwrap();
+        // Just right of the top is near t = 0, just left of it near t = 1.
+        assert!(top.at(10, 0)[0] > 250);
+        assert!(top.at(9, 0)[2] > 250);
+        // The two pixels either side of straight down sit symmetrically
+        // around halfway.
+        let (a, b) = (top.at(9, 19), top.at(10, 19));
+        assert!(a[0] < b[0] && (i32::from(a[0]) + i32::from(b[0]) - 255).abs() <= 1, "{a:?} {b:?}");
+        let right = Shader::new(&from_right, &Mat3::IDENTITY).unwrap();
+        assert!(right.at(19, 10)[0] > 250);
+        assert!(right.at(19, 9)[2] > 250);
     }
 
     #[test]

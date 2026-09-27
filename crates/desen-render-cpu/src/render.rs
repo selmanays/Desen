@@ -4,7 +4,7 @@ use crate::blur::{self, BlurScratch};
 use crate::composite::{Surface, apply_alpha_mask, composite_layer, fill_box, fill_mask, over};
 use crate::geom::{Mat3, PixelRect};
 use crate::glyph::{self, Entry, Glyph, GlyphCache, GlyphKey, Outline, Shape};
-use crate::paint::{Px, Shader, Unpaintable, premultiply};
+use crate::paint::{Px, Shader, premultiply};
 use crate::path::{self, Flattener, Radii};
 use crate::raster::{Mask, Rasterizer, unit_to_u8};
 use crate::region::{RegionScratch, damage_region};
@@ -246,15 +246,9 @@ impl Renderer {
         LayerClip::Smooth(mask)
     }
 
+    /// The shader of a paint that shows something.
     fn shader<'p>(&mut self, paint: &'p Paint, m: &Mat3) -> Option<Shader<'p>> {
-        match Shader::new(paint, m) {
-            Ok(s) if !s.is_transparent() => Some(s),
-            Ok(_) | Err(Unpaintable::Invisible) => None,
-            Err(Unpaintable::Angular) => {
-                self.skipped.insert(Skipped::ANGULAR_GRADIENT);
-                None
-            }
-        }
+        Shader::new(paint, m).filter(|s| !s.is_transparent())
     }
 
     /// Rasterizes the edges now in the flattener and paints them.
@@ -551,7 +545,8 @@ impl Renderer {
         if size <= 0.0 {
             return;
         }
-        let Some(paint) = self.shader_any(&t.paint, m) else { return };
+        // Transparent paints stay: colour glyph layers have their own colours.
+        let Some(paint) = Shader::new(&t.paint, m) else { return };
         let glyphs = std::mem::take(&mut self.glyphs);
         for g in &t.glyphs {
             let Some(glyph) = glyphs.get(&g.glyph) else {
@@ -601,19 +596,6 @@ impl Renderer {
             }
         }
         self.glyphs = glyphs;
-    }
-
-    /// Like `shader`, but keeps transparent solid paints (colour glyph
-    /// layers have their own colours).
-    fn shader_any<'p>(&mut self, paint: &'p Paint, m: &Mat3) -> Option<Shader<'p>> {
-        match Shader::new(paint, m) {
-            Ok(s) => Some(s),
-            Err(Unpaintable::Invisible) => None,
-            Err(Unpaintable::Angular) => {
-                self.skipped.insert(Skipped::ANGULAR_GRADIENT);
-                None
-            }
-        }
     }
 
     /// Draws one glyph outline (em units, y down) scaled by its size with its

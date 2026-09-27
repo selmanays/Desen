@@ -40,8 +40,6 @@ impl Skipped {
     pub const BORDER_STYLE: Skipped = Skipped(1 << 2);
     /// Path and text strokes.
     pub const STROKE: Skipped = Skipped(1 << 3);
-    /// Angular gradients.
-    pub const ANGULAR_GRADIENT: Skipped = Skipped(1 << 4);
     /// Layer blur.
     pub const LAYER_BLUR: Skipped = Skipped(1 << 5);
     /// Layer filters.
