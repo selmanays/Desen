@@ -15,6 +15,7 @@ use super::ops::{self, kind_name};
 use super::select::{self, Step};
 use super::text::text_of;
 use crate::syntax::node::{BinaryOp, MatchArm, MatchSubject, Node, UnaryOp};
+use crate::types::Type;
 use crate::value::{Record, Value};
 
 pub(crate) struct Eval<'a> {
@@ -88,12 +89,19 @@ impl<'a> Eval<'a> {
     }
 
     /// A test position (05 §8.4): `true`, or an optional that holds a value.
+    /// A test of static type `any` casts its value to boolean instead, and
+    /// a failed cast is R7006 (05 §12 item 2).
     pub(crate) fn test(&mut self, value: &Value) -> EvalResult<bool> {
-        Ok(match self.value(value)? {
-            Value::Boolean(b) => b,
-            Value::None => false,
-            _ => true,
-        })
+        let cast = value.as_node().is_some_and(|node| self.env.test_is_any(node));
+        match self.value(value)? {
+            Value::Boolean(b) => Ok(b),
+            // Only a boolean passes the cast, so this is R7006.
+            other if cast => {
+                cast::convert(other, &Type::Boolean, self.env.types()).map(|v| v == Value::Boolean(true))
+            }
+            Value::None => Ok(false),
+            _ => Ok(true),
+        }
     }
 
     fn node(&mut self, node: &Node) -> EvalResult<Value> {

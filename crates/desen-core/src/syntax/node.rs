@@ -473,7 +473,7 @@ impl Node {
 
 /// Wraps a node as a value.
 pub fn expr(node: Node) -> Value {
-    Value::Expr(Rc::new(node))
+    Value::expr(node)
 }
 
 /// The hole value `{ op: hole }`.

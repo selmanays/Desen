@@ -126,6 +126,22 @@ fn coalesce_and_conditional_evaluate_one_side() {
     assert!(truthy_test(&parse("1 < 2"), &mut Locals::new(), &mut env).unwrap());
 }
 
+/// 05 §8.4 item 2, §12 item 2: a test of static type `any` casts to boolean.
+#[test]
+fn an_any_test_casts_to_boolean() {
+    let run_any = |source: &str, value: Value| {
+        let mut env = FakeEnv::new().var("a", value);
+        env.any_tests = true;
+        run_in(&mut env, source)
+    };
+    assert_eq!(run_any("$a ? 1 : 2", Value::Boolean(false)), Ok(num(2.0)));
+    assert_eq!(run_any("match { $a: 1, _: 2 }", Value::Boolean(true)), Ok(num(1.0)));
+    for value in [num(5.0), text("x"), Value::None] {
+        assert_eq!(run_any("$a ? 1 : 2", value.clone()).unwrap_err().code, "R7006");
+        assert_eq!(run_any("match { $a: 1, _: 2 }", value).unwrap_err().code, "R7006");
+    }
+}
+
 #[test]
 fn optional_access_propagates_none() {
     let mut env =
@@ -308,6 +324,32 @@ fn deep_values_hit_the_nesting_limit_without_crashing() {
     }
     let mut env = FakeEnv::new().var("d", nested);
     assert_eq!(run_in(&mut env, "[$d]").unwrap_err().code, "R7008");
+}
+
+/// A list or record literal is one step (05 §13.4), so checking its nesting
+/// must not walk the values it holds: containers know their depth.
+#[test]
+fn wrapping_a_large_value_costs_the_same_as_a_small_one() {
+    let big = Value::list((0..200_000).map(|i| num(f64::from(i))).collect());
+    let started = std::time::Instant::now();
+    let mut env = FakeEnv::new().var("big", big);
+    for source in [
+        "count(map(range(5000), $i -> [$big]))",
+        "count(map(range(5000), $i -> { a: $big }))",
+        "count(map(range(5000), $i -> $big))",
+        "count(to-map(range(5000), $i -> \"{$i}\", $i -> $big))",
+    ] {
+        assert_eq!(run_in(&mut env, source), Ok(num(5000.0)), "{source}");
+    }
+    let seconds = started.elapsed().as_secs_f64();
+    assert!(seconds < 2.0, "took {seconds} s");
+    let steps = env.steps;
+    let mut small = FakeEnv::new().var("big", Value::list(Vec::new()));
+    run_in(&mut small, "count(map(range(5000), $i -> [$big]))").unwrap();
+    run_in(&mut small, "count(map(range(5000), $i -> { a: $big }))").unwrap();
+    run_in(&mut small, "count(map(range(5000), $i -> $big))").unwrap();
+    run_in(&mut small, "count(to-map(range(5000), $i -> \"{$i}\", $i -> $big))").unwrap();
+    assert_eq!(small.steps, steps, "the steps do not depend on what the lists hold");
 }
 
 #[test]

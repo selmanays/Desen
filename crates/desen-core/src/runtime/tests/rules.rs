@@ -223,6 +223,41 @@ fn a_two_way_input_value_takes_built_in_writes() {
     assert_eq!(h.rt.effective(&mut *h.host, free, "interaction.cursor"), Value::symbol("i-beam"));
 }
 
+/// schema/00 §9.2 item 2: a line whose value is an lvalue is two-way
+/// whatever its value, so an optional lvalue that is `none` still takes
+/// built-in writes, also after one cleared it.
+#[test]
+fn a_two_way_bind_to_an_optional_that_is_none_takes_built_in_writes() {
+    let package = package(
+        "s",
+        &[(
+            "screens/s.dsn",
+            "thing s\n  state.local: { $sel: text?, $picked: text? = \"b\" }\n\n  \
+             thing list\n    manipulation.selection.mode: single\n    manipulation.selection.value: $sel\n\n  \
+             thing other\n    manipulation.selection.mode: single\n    manipulation.selection.value: $picked\n",
+        )],
+    );
+    let mut h = Harness::launch(&package);
+    let s = h.find("screens/s.dsn#s");
+    let [list, other] = ["list", "other"].map(|n| h.find(&format!("screens/s.dsn#s/{n}")));
+    let host = &mut *h.host;
+    let leaf = "manipulation.selection.value";
+    assert_eq!(h.rt.bind_source(host, list, leaf), BindSource::TwoWay);
+    assert_eq!(h.rt.builtin_write(host, list, leaf, Value::text("a")), Ok(true));
+    assert_eq!(h.state(s, "sel"), Value::text("a"));
+    assert_eq!(h.leaf(list, leaf), Value::text("a"));
+
+    let host = &mut *h.host;
+    assert_eq!(h.rt.builtin_write(host, other, leaf, Value::None), Ok(true));
+    assert_eq!(h.state(s, "picked"), Value::None);
+    let host = &mut *h.host;
+    assert_eq!(h.rt.bind_source(host, other, leaf), BindSource::TwoWay);
+    assert_eq!(h.rt.builtin_write(host, other, leaf, Value::text("c")), Ok(true));
+    assert_eq!(h.state(s, "picked"), Value::text("c"));
+    assert_eq!(h.leaf(other, leaf), Value::text("c"));
+    assert!(h.diagnostics().is_empty());
+}
+
 #[test]
 fn effective_leaves_inherit() {
     let package = package(
@@ -333,6 +368,110 @@ fn a_key_rename_keeps_the_copy_and_its_state() {
     assert_eq!(h.state(a, "n"), Value::Number(1.0));
     assert_eq!(&*h.rt.info(a).unwrap().identity, "screens/s.dsn#s/row[\"z\"]");
     assert!(h.diagnostics().is_empty());
+}
+
+/// 03 §8.3 item 1, 07 §9 item 3: a keyed named element type keys its copies
+/// by its key field whatever expression gives the source, so editing
+/// another field keeps each copy and its state. With an `any` source, a
+/// record of a keyed type is keyed by that type's field; a record of none
+/// is reported rather than keyed silently by the whole record.
+#[test]
+fn default_keys_follow_the_element_type() {
+    let row = "    interaction.pointer.click: increment $n\n    state.local: { $n = 0 }\n";
+    let package = package(
+        "s",
+        &[
+            ("types.dsn", "type Todo key id\n  id: text\n  title: text\n"),
+            (
+                "screens/s.dsn",
+                &format!(
+                    "thing s\n  interaction.pointer.click: [\n    set $items[id: \"a\"].title = \"Z\",\n    \
+                     set $loose = [{{ id: \"a\", title: \"Z\" }}],\n  ]\n  \
+                     state.local: {{\n    $items: list<Todo> = [{{ id: \"a\", title: \"A\" }}],\n    \
+                     $loose: any = [{{ id: \"a\", title: \"A\" }}],\n    $bare: any = [{{ x: 1 }}],\n  }}\n\n  \
+                     thing joined\n{row}    structure.each: concat($items, [])\n\n  \
+                     thing chosen\n{row}    structure.each: $items ?? []\n\n  \
+                     thing loose\n{row}    structure.each: $loose\n\n  \
+                     thing bare\n    structure.each: $bare\n"
+                ),
+            ),
+        ],
+    );
+    let errors: Vec<_> = crate::check::check_package(&package).into_iter().filter(|d| d.is_error()).collect();
+    assert!(errors.is_empty(), "{errors:#?}");
+    let mut h = Harness::launch(&package);
+    let copies = ["joined", "chosen", "loose"].map(|n| h.find(&format!("screens/s.dsn#s/{n}[\"a\"]")));
+    for copy in copies {
+        h.click(copy);
+    }
+    for copy in copies {
+        assert!(h.rt.is_mounted(copy), "editing the title keeps the copy");
+        assert_eq!(h.state(copy, "n"), Value::Number(1.0));
+    }
+    h.find("screens/s.dsn#s/bare[{ x%3A 1 }]");
+    assert!(h.diagnostics().iter().any(|d| d.starts_with("D3302 screens/s.dsn#s/bare")));
+}
+
+/// 05 §8.4 item 2, §12 item 2: a test position whose static type is `any`
+/// casts its value to boolean, and a failed cast is R7006; only an optional
+/// of another type is a presence test.
+#[test]
+fn an_any_test_is_cast_to_boolean() {
+    let package = package(
+        "s",
+        &[(
+            "screens/s.dsn",
+            "thing s\n  interaction.pointer.click: if $five then set $ran = true\n  \
+             logic.when($five): set $fired = true\n  logic.when($yes): set $also = true\n  \
+             state.local: {\n    $five: any = 5,\n    $yes: any = true,\n    $empty: any,\n    \
+             $name: text? = \"x\",\n    $ran = false,\n    $fired = false,\n    $also = false,\n  }\n\n  \
+             thing cond\n    content.text.value: $five ? \"y\" : \"n\"\n\n  \
+             thing guard\n    content.text.value: match { $five: \"y\", _: \"n\" }\n\n  \
+             thing none\n    content.text.value: $empty ? \"y\" : \"n\"\n\n  \
+             thing boolean\n    content.text.value: $yes ? \"y\" : \"n\"\n\n  \
+             thing presence\n    content.text.value: $name ? \"y\" : \"n\"\n\n  \
+             thing derived\n    content.text.value: $d\n    state.derived: { $d = $five ? \"y\" : \"n\" }\n\n  \
+             thing lambda\n    content.text.value: first(map([1], $x -> $five ? \"y\" : \"n\"))\n\n  \
+             thing looped\n    interaction.pointer.click: each [1] as $x do if $five then set $ran = true\n",
+        )],
+    );
+    let errors: Vec<_> = crate::check::check_package(&package).into_iter().filter(|d| d.is_error()).collect();
+    assert!(errors.is_empty(), "{errors:#?}");
+    let mut h = Harness::launch(&package);
+    let s = h.find("screens/s.dsn#s");
+    let text = |h: &mut Harness, name: &str| {
+        let thing = h.find(&format!("screens/s.dsn#s/{name}"));
+        h.leaf(thing, "content.text.value")
+    };
+    assert_eq!(text(&mut h, "cond"), Value::text(""), "the leaf falls back to its default");
+    assert_eq!(text(&mut h, "guard"), Value::text(""));
+    assert_eq!(text(&mut h, "none"), Value::text(""));
+    assert_eq!(text(&mut h, "boolean"), Value::text("y"));
+    assert_eq!(text(&mut h, "presence"), Value::text("y"));
+    assert_eq!(text(&mut h, "derived"), Value::text(""));
+    assert_eq!(text(&mut h, "lambda"), Value::text(""));
+    assert_eq!(h.state(s, "fired"), Value::Boolean(false));
+    assert_eq!(h.state(s, "also"), Value::Boolean(true));
+    let failed = |h: &mut Harness| -> Vec<String> {
+        h.diagnostics()
+            .into_iter()
+            .filter_map(|d| {
+                d.strip_prefix("R7006 screens/s.dsn#").map(|d| d.split(':').next().unwrap_or("").to_string())
+            })
+            .collect()
+    };
+    assert_eq!(
+        failed(&mut h),
+        ["s", "s/cond", "s/guard", "s/none", "s/derived", "s/lambda"],
+        "the watcher's test and the leaves"
+    );
+    h.click(s);
+    assert_eq!(h.state(s, "ran"), Value::Boolean(false));
+    assert_eq!(failed(&mut h), ["s"], "the `if` test");
+    let looped = h.find("screens/s.dsn#s/looped");
+    h.click(looped);
+    assert_eq!(h.state(s, "ran"), Value::Boolean(false));
+    assert_eq!(failed(&mut h), ["s/looped", "s"], "an `if` test in an `each` body");
 }
 
 #[test]

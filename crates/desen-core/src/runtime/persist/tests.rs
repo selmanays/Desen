@@ -115,3 +115,22 @@ fn rejects_what_it_cannot_decode_or_store() {
     }
     assert_eq!(decode(b"{\"desen\":1,\"v\":\"e\\u0301\"}"), Some(Value::text("\u{e9}")), "text is NFC");
 }
+
+#[test]
+fn times_decode_only_within_the_time_range() {
+    let time = |text: &str| decode(format!("{{\"desen\":1,\"v\":{{\"t\":\"{text}\"}}}}").as_bytes());
+    // The ends of the range (05 §2.1: ±8.64e15 ms).
+    assert_eq!(time("+275760-09-13T00:00:00.000Z"), Some(Value::Time(8.64e15)));
+    assert_eq!(time("-271821-04-20T00:00:00.000Z"), Some(Value::Time(-8.64e15)));
+    for bad in [
+        "+275760-09-13T00:00:00.001Z",
+        "-271821-04-19T23:59:59.999Z",
+        "+999999-01-01T00:00:00.000Z",
+        "+99999999999999999999999999999999999-01-01T00:00:00.000Z",
+        "-99999999999999999999999999999999999-01-01T00:00:00.000Z",
+        "1970-01-01T00:00:01.170141183460469231731687303715884105727Z",
+        "1970-01-01T00:00:00.1000Z",
+    ] {
+        assert_eq!(time(bad), None, "{bad}");
+    }
+}

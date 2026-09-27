@@ -63,6 +63,8 @@ pub(super) struct FakeEnv {
     pub clock: f64,
     pub rng: SplitMix64,
     pub types: Types,
+    /// Every test position has the static type `any`.
+    pub any_tests: bool,
 }
 
 impl FakeEnv {
@@ -78,6 +80,7 @@ impl FakeEnv {
             clock: 0.0,
             rng: SplitMix64::new(7),
             types: Types::new(),
+            any_tests: false,
         }
     }
 
@@ -193,6 +196,10 @@ impl Env for FakeEnv {
 
     fn types(&self) -> &dyn TypeEnv {
         &self.types
+    }
+
+    fn test_is_any(&self, _test: &crate::syntax::node::Node) -> bool {
+        self.any_tests
     }
 
     fn now(&mut self) -> EvalResult<f64> {

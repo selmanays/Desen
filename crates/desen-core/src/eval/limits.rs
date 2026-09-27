@@ -1,7 +1,6 @@
 //! The value size limits of spec 07 §16 that evaluation enforces.
 
 use super::env::{EvalError, EvalResult};
-use crate::syntax::normal::for_each_child;
 use crate::value::Value;
 
 /// COLLECTION_ENTRIES: the entries of one list or map.
@@ -41,30 +40,14 @@ pub(crate) fn check_text(text: &str) -> EvalResult<()> {
 }
 
 /// How deep `value` nests: 0 for a scalar, 1 for a flat list, record or
-/// `expr` node. Stops counting once the limit is passed.
+/// `expr` node. Containers know their depth, so this is cheap.
 pub fn nesting(value: &Value) -> usize {
-    // Parts are shared through `Rc`, so the owned stack is cheap.
-    let mut deepest = 0;
-    let mut stack: Vec<(Value, usize)> = vec![(value.clone(), 0)];
-    while let Some((value, depth)) = stack.pop() {
-        let container = matches!(value, Value::List(_) | Value::Record(_) | Value::Expr(_));
-        deepest = deepest.max(depth + usize::from(container));
-        if deepest > VALUE_NESTING {
-            break;
-        }
-        match &value {
-            Value::List(items) => stack.extend(items.iter().map(|item| (item.clone(), depth + 1))),
-            Value::Record(record) => stack.extend(record.iter().map(|(_, v)| (v.clone(), depth + 1))),
-            Value::Expr(node) => for_each_child(node, &mut |child| stack.push((child.clone(), depth + 1))),
-            _ => {}
-        }
-    }
-    deepest
+    value.nesting()
 }
 
 /// Fails with R7008 when `value` nests deeper than the limit.
 pub(crate) fn check_nesting(value: &Value) -> EvalResult<()> {
-    if nesting(value) > VALUE_NESTING { Err(too_deep()) } else { Ok(()) }
+    if value.nesting() > VALUE_NESTING { Err(too_deep()) } else { Ok(()) }
 }
 
 /// A list value, checked against the entry and nesting limits.

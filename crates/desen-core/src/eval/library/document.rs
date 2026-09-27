@@ -171,7 +171,7 @@ pub(super) fn call(ev: &mut Eval<'_>, a: &Args<'_, '_>) -> EvalResult<Value> {
             if fields.get("op").is_some() {
                 return Err(kind_error(a.name, "fields without `op`", a.value(1)?));
             }
-            let node = node_from_fields(op, fields).map(|node| Value::Expr(Rc::new(node))).map_err(domain)?;
+            let node = node_from_fields(op, fields).map(Value::expr).map_err(domain)?;
             limits::check_nesting(&node)?;
             Ok(node)
         }

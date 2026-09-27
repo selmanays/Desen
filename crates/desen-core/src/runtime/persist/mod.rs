@@ -12,6 +12,7 @@ use std::rc::Rc;
 use crate::base::json::{self, Json};
 use crate::base::sha256::sha256;
 use crate::eval::node_map::{node_fields, node_from_fields};
+use crate::eval::ops::TIME_LIMIT;
 use crate::value::{Color, Record, Value};
 
 /// PERSISTENCE_QUOTA (07 §16): bytes per package per device.
@@ -90,6 +91,11 @@ fn encode_value(value: &Value, depth: usize) -> Result<Json, Unstorable> {
 
 const DAY_MS: i128 = 86_400_000;
 
+/// The years of the ECMAScript time range, ±8.64e15 ms around 1970
+/// (05 §2.1): -271821-04-20 to +275760-09-13.
+const MIN_YEAR: i128 = -271_821;
+const MAX_YEAR: i128 = 275_760;
+
 /// Days since 1970-01-01 as a proleptic Gregorian date (H. Hinnant's
 /// `civil_from_days`).
 fn civil_from_days(days: i128) -> (i128, i128, i128) {
@@ -153,10 +159,21 @@ fn parse_time(text: &str) -> Option<f64> {
     let minute: i128 = hms.next()?.parse().ok()?;
     let second: i128 = hms.next()?.parse().ok()?;
     let milli: i128 = milli.parse().ok()?;
-    if !(1..=12).contains(&month) || !(1..=31).contains(&day) || hour > 23 || minute > 59 || second > 59 {
+    // Every field is bounded before any arithmetic: a blob is untrusted.
+    if !(MIN_YEAR..=MAX_YEAR).contains(&year)
+        || !(1..=12).contains(&month)
+        || !(1..=31).contains(&day)
+        || !(0..=23).contains(&hour)
+        || !(0..=59).contains(&minute)
+        || !(0..=59).contains(&second)
+        || !(0..=999).contains(&milli)
+    {
         return None;
     }
     let ms = days_from_civil(year, month, day) * DAY_MS + ((hour * 60 + minute) * 60 + second) * 1000 + milli;
+    if ms.abs() > TIME_LIMIT as i128 {
+        return None;
+    }
     let text_again = time_text(ms as f64);
     (text_again == text).then_some(ms as f64)
 }

@@ -106,8 +106,11 @@ pub(crate) fn settle(cx: &mut Cx<'_>, g: &mut G) {
     }
 }
 
-/// A maintenance transaction (07 §8.1).
+/// A maintenance transaction (07 §8.1). The transactions before it have
+/// committed, so the persisted states it may unmount are written first
+/// (04 §3.4); only its own writes to them are discarded (07 §8.4 item 4).
 pub(crate) fn maintenance(cx: &mut Cx<'_>, g: &mut G) {
+    commit_persistence(cx, g);
     mount::maintain(cx, g);
     super::dispatch::drain(cx, g);
 }
@@ -125,7 +128,8 @@ pub(crate) fn end(cx: &mut Cx<'_>, g: &mut G) -> TaskResult {
 }
 
 /// Writes every persisted state whose value changed (deep comparison)
-/// since it was last stored or read (04 §3.4).
+/// since it was last stored or read (04 §3.4), in commit order: before a
+/// maintenance transaction and at the task's end.
 fn commit_persistence(cx: &mut Cx<'_>, g: &mut G) {
     for i in 0..cx.w.persisted.len() {
         let Some(p) = cx.w.persisted.get(i).cloned() else { continue };

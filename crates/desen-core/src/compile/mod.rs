@@ -7,7 +7,10 @@
 //! with the leaves they cover (schema/00 §7), handler lines with their keys
 //! parsed (06 §3), declarations (04 §1.2) and the `structure.*` lines. Static
 //! name resolution that the runtime needs (custom event declarations,
-//! 06 §4.8; `@name`, 05 §6.3) is computed here once and cached.
+//! 06 §4.8; `@name`, 05 §6.3) is computed here once and cached. What
+//! depends on static types (the default `structure.each` keys, 03 §8.3, and
+//! the test positions of type `any`, 05 §8.4) comes from the checker's
+//! typing of the package (`check::type_package`).
 //!
 //! The program trusts a package that `check` accepted: where a rule is a
 //! check error, lowering keeps going with the most neutral reading instead of
@@ -19,9 +22,11 @@ mod types;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
+use crate::check::{EachKey, Typing};
 use crate::schema::{self, Class};
 use crate::syntax::document::{Package, ThingId, ThingTree};
 use crate::syntax::node::{DeclEntry, Node};
+use crate::syntax::span_addr;
 use crate::types::lower::{NameContext, lower, lower_param};
 use crate::types::{Type, TypeEnv};
 use crate::value::Value;
@@ -168,13 +173,17 @@ impl Layer {
     }
 }
 
-/// How `structure.each` keys items when no `key` is written (03 §8.3).
+/// How `structure.each` keys items when no `key` is written (03 §8.3),
+/// from the static element type the checker gives the source.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DefaultKey {
     /// The `key f` field of a named element type.
     Field(Rc<str>),
     /// The item itself (scalars and symbols), or the map key for a map.
     Item,
+    /// The static element type gives no default key (an `any` source, or
+    /// a check error): each item is keyed by what it holds at runtime.
+    Dynamic,
 }
 
 /// A `structure.each` line (03 §8).
@@ -251,6 +260,10 @@ pub struct Program {
     /// Some line is an `events.listen.*` key.
     pub listens: bool,
     names: names::NameCache,
+    /// The test positions whose static type is `any` (05 §8.4 item 2), by
+    /// the address of their node; the values keep the nodes alive, so an
+    /// address stays its node's.
+    any_tests: BTreeMap<usize, Value>,
 }
 
 /// Why a package cannot run at all.
@@ -264,7 +277,8 @@ impl Program {
     /// Lowers a package document. Only a missing entry screen stops it.
     pub fn new(package: &Package) -> Result<Program, CompileError> {
         let types = ProgramTypes::new(package);
-        let mut builder = Builder { files: Vec::new(), defs: Vec::new(), events: Vec::new() };
+        let mut builder =
+            Builder { files: Vec::new(), defs: Vec::new(), things: Vec::new(), events: Vec::new() };
         let mut screens = BTreeMap::new();
         let mut templates = BTreeMap::new();
         for (name, tree) in &package.screens {
@@ -275,7 +289,7 @@ impl Program {
             let root = builder.file(&format!("templates/{name}.dsn"), FileKind::Template, tree);
             templates.insert(Rc::from(name.as_str()), root);
         }
-        let Builder { files, mut defs, events } = builder;
+        let Builder { files, mut defs, things, events } = builder;
         for def in &mut defs {
             def.instance_of = def.instance.as_ref().and_then(|name| templates.get(name).copied());
         }
@@ -305,10 +319,13 @@ impl Program {
             variables: variables(package),
             listens,
             names: names::NameCache::default(),
+            any_tests: BTreeMap::new(),
         };
         program.names = names::NameCache::build(&program);
         program.resolve_events();
-        program.resolve_default_keys();
+        let typing = crate::check::type_package(package);
+        program.resolve_default_keys(&typing, &things);
+        program.resolve_any_tests(&typing, &things);
         Ok(program)
     }
 
@@ -346,6 +363,13 @@ impl Program {
     /// Resolves `@name` from a line whose site is `site` (05 §6.3).
     pub fn resolve_name(&self, site: DefId, name: &str) -> Option<NamePath> {
         self.names.resolve(self, site, name)
+    }
+
+    /// Whether a test position (05 §8.4) has the static type `any`: its
+    /// value is then cast to boolean (05 §12 item 2), where another test
+    /// position tests presence.
+    pub fn test_is_any(&self, test: &Node) -> bool {
+        self.any_tests.contains_key(&span_addr(test))
     }
 
     pub fn type_env(&self) -> &dyn TypeEnv {
@@ -430,17 +454,36 @@ impl Program {
         found
     }
 
-    fn resolve_default_keys(&mut self) {
+    /// The checker's test positions of type `any`, and the conditions of the
+    /// `logic.when(c)` keys, which the program parses from the keys itself.
+    fn resolve_any_tests(&mut self, typing: &Typing, things: &[u32]) {
+        let mut tests: BTreeMap<usize, Value> =
+            typing.any_tests().filter_map(|v| Some((span_addr(v.as_node()?), v.clone()))).collect();
+        for (def, thing) in self.defs.iter().zip(things) {
+            let file = self.file_path(def.id);
+            for line in &def.layer.handlers {
+                if let HandlerKind::When { test, changes: false } = &line.kind
+                    && let Some(node) = test.as_node()
+                    && typing.is_any_when(&file, *thing, &line.key)
+                {
+                    tests.insert(span_addr(node), test.clone());
+                }
+            }
+        }
+        self.any_tests = tests;
+    }
+
+    /// The default key of every `structure.each` from the checker's element
+    /// type of its source (03 §8.3 item 1, 05 §3.3 item 4). `things` holds
+    /// each def's index in its file's tree.
+    fn resolve_default_keys(&mut self, typing: &Typing, things: &[u32]) {
         let mut keys = Vec::new();
-        for def in &self.defs {
-            if let Some(repeat) = &def.repeat {
-                let element = types::element_type(self, def.id, &repeat.source);
-                let key = match element.as_ref().map(|t| self.types.resolve(t)) {
-                    Some(Some(named)) => match &named.key {
-                        Some(field) => DefaultKey::Field(field.clone()),
-                        None => DefaultKey::Item,
-                    },
-                    _ => DefaultKey::Item,
+        for (def, thing) in self.defs.iter().zip(things) {
+            if def.repeat.is_some() {
+                let key = match typing.each_key(&self.file_path(def.id), *thing) {
+                    Some(EachKey::Field(field)) => DefaultKey::Field(field.clone()),
+                    Some(EachKey::Item) => DefaultKey::Item,
+                    Some(EachKey::None) | None => DefaultKey::Dynamic,
                 };
                 keys.push((def.id, key));
             }
@@ -456,6 +499,8 @@ impl Program {
 struct Builder {
     files: Vec<FileDef>,
     defs: Vec<Def>,
+    /// Each def's index in its file's tree.
+    things: Vec<u32>,
     events: Vec<EventDecl>,
 }
 
@@ -507,6 +552,7 @@ impl Builder {
                 parent.children.push(def_id);
             }
             self.defs.push(def);
+            self.things.push(id.0);
             for child in thing.children.iter().rev() {
                 stack.push((*child, Some(def_id), path.clone()));
             }

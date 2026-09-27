@@ -191,7 +191,13 @@ impl Checker<'_> {
                         (Rc::from("previous"), ty),
                     ]))
                 } else {
-                    self.test(condition, &key_cx);
+                    // The condition is parsed from the key, so the runtime
+                    // finds it again by the key, not by its node.
+                    if self.test_type(condition, &key_cx) == Type::Any
+                        && let Some(site) = site
+                    {
+                        self.record_any_when(site, key);
+                    }
                     EventTy::Missing
                 };
                 let event = if self.loose && *changes { EventTy::Any } else { event };
@@ -1123,6 +1129,16 @@ impl Checker<'_> {
             );
         }
         let default_key = self.default_key(&element, is_map);
+        if key.is_none()
+            && let Some(site) = site
+        {
+            let each_key = match default_key.as_deref() {
+                Some("") => super::EachKey::Item,
+                Some(field) => super::EachKey::Field(Rc::from(field)),
+                None => super::EachKey::None,
+            };
+            self.record_each_key(site, each_key);
+        }
         match key {
             Some(k) => {
                 let mut key_cx = Cx::new(site, EventTy::Missing).reactive(true);

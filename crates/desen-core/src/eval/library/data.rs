@@ -52,9 +52,7 @@ fn rebuilt_expr(fields: &Record) -> EvalResult<Value> {
         Some(Value::Text(op)) => op.clone(),
         _ => return Err(EvalError::new("R7006", "An `expr` needs a text `op`.")),
     };
-    node_from_fields(&op, fields)
-        .map(|node| Value::Expr(Rc::new(node)))
-        .map_err(|message| EvalError::new("R7006", message))
+    node_from_fields(&op, fields).map(Value::expr).map_err(|message| EvalError::new("R7006", message))
 }
 
 /// Replaces the value at `path` below `value` with `f(current)`. The last

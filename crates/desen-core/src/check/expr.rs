@@ -1002,12 +1002,21 @@ impl Checker<'_> {
         }
     }
 
-    /// A test position (05 §8.4).
+    /// A test position (05 §8.4) of a document value; one of type `any` is
+    /// recorded for the runtime, which casts it to boolean (§12 item 2).
     pub fn test(&mut self, value: &Value, cx: &Cx) {
+        if self.test_type(value, cx) == Type::Any {
+            self.record_any_test(value);
+        }
+    }
+
+    /// Types a test position and checks what it accepts (05 §8.4 items
+    /// 2–3); returns its type.
+    pub fn test_type(&mut self, value: &Value, cx: &Cx) -> Type {
         let ty = self.expr(value, None, cx);
-        match ty {
+        match &ty {
             Type::Boolean | Type::Any | Type::Never => {}
-            Type::Optional(ref inner) if **inner == Type::Boolean => {
+            Type::Optional(inner) if **inner == Type::Boolean => {
                 self.report(
                     "D2303",
                     "`boolean?` is not a test; write `?? false` or `== true`.",
@@ -1026,6 +1035,7 @@ impl Checker<'_> {
                 );
             }
         }
+        ty
     }
 
     /// The facts of a condition (05 §8.5 table).

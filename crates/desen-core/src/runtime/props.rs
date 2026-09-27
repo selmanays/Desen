@@ -343,7 +343,9 @@ fn resolve_leaf(cx: &mut Cx<'_>, g: &mut G, thing: ThingRef, leaf: &'static str)
 
 /// The source that currently assigns a leaf: a property line (its layer and
 /// written value) or, for a spread entry, the layer with `none`. `None`
-/// when no source assigns it.
+/// when no source assigns it. A bind leaf's line whose value is an lvalue
+/// is two-way whatever its value (schema/00 §9.2), so it assigns the leaf
+/// even while the lvalue is `none`.
 pub(crate) fn winning_line(
     cx: &mut Cx<'_>,
     g: &mut G,
@@ -352,6 +354,7 @@ pub(crate) fn winning_line(
 ) -> Option<(LayerKind, Value)> {
     let program = cx.w.program.clone();
     let (def, template) = cx.w.thing(thing).map(|t| (t.def, t.template))?;
+    let bind = schema::entry(leaf).is_some_and(|e| e.bind != schema::Bind::No);
     for candidate in candidates(&program, def, template, leaf) {
         match candidate {
             Candidate::Line(layer, index) => {
@@ -359,8 +362,13 @@ pub(crate) fn winning_line(
                     .def(if layer == LayerKind::Own { def } else { template.unwrap_or(def) })
                     .and_then(|d| d.layer.props.get(index))?;
                 let node = line_node(cx, g, thing, layer, index)?;
+                let two_way = bind && {
+                    let scope =
+                        Scope { cx: &mut *cx, g: &mut *g, site: Site::Thing(thing, layer), event: None };
+                    super::actions::is_lvalue(&scope, &line.value)
+                };
                 match cx.read(g, node).map(|v| extract(line, &v, leaf)) {
-                    Ok(Value::None) => continue,
+                    Ok(Value::None) if !two_way => continue,
                     _ => return Some((layer, line.value.clone())),
                 }
             }
@@ -580,6 +588,40 @@ fn mounted(cx: &mut Cx<'_>, g: &mut G, copy: CopyId) -> EvalResult<Value> {
     Ok(Value::Boolean(true))
 }
 
+/// The default key of an item whose element type the checker could not
+/// give (03 §8.3 item 1): a scalar or a symbol keys itself; a record is
+/// keyed by the `key` field of the package's keyed named types it is a
+/// value of, with no fields beyond theirs (a runtime value has its type's
+/// exact shape, 05 §3.8 item 4). `None` when no keyed type fits, or two
+/// fitting types have different key fields.
+fn dynamic_key(program: &crate::compile::Program, item: &Value) -> Option<Value> {
+    match item {
+        Value::Text(_) | Value::Number(_) | Value::Boolean(_) | Value::Color(_) | Value::Symbol(_) => {
+            Some(item.clone())
+        }
+        Value::Record(record) => {
+            let mut found: Option<&Rc<str>> = None;
+            for named in program.types.keyed() {
+                let crate::types::Type::Record(fields) = program.types.unfold(&named.definition) else {
+                    continue;
+                };
+                let own_fields = record.iter().all(|(k, _)| fields.iter().any(|f| f.name == *k));
+                let ty = crate::types::Type::Named(named.name.clone());
+                if !own_fields || !evaluate::fits(item, &ty, &program.types) {
+                    continue;
+                }
+                match (found, &named.key) {
+                    (Some(field), Some(key)) if field != key => return None,
+                    (_, Some(key)) => found = Some(key),
+                    (_, None) => {}
+                }
+            }
+            found.and_then(|field| record.get(field).cloned())
+        }
+        _ => None,
+    }
+}
+
 /// A `structure.each` source as `[key, item, index]` triples (03 §8,
 /// 07 §9): evaluated in the scope of the thing's lexical parent, keys with
 /// the item aliases bound.
@@ -622,6 +664,27 @@ fn source(cx: &mut Cx<'_>, g: &mut G, slot: SlotId) -> EvalResult<Value> {
                 (DefaultKey::Field(field), Value::Record(record)) => {
                     record.get(field).cloned().unwrap_or(Value::None)
                 }
+                (DefaultKey::Dynamic, _) => match dynamic_key(&program, &item) {
+                    Some(key) => key,
+                    None => {
+                        // D3302's case reached at runtime: the copy is still
+                        // keyed, by its whole item, but not silently.
+                        let origin = Origin {
+                            identity: Rc::from(program.identity(def.id).as_str()),
+                            file: program.file_path(def.id),
+                        };
+                        cx.w.report(
+                            "D3302",
+                            format!(
+                                "A `structure.each` item {} has no default key; add `key` with a text, \
+                                 number or symbol.",
+                                crate::eval::ops::kind_name(&item)
+                            ),
+                            Some(origin),
+                        );
+                        item.clone()
+                    }
+                },
                 _ => item.clone(),
             },
         };
@@ -630,19 +693,26 @@ fn source(cx: &mut Cx<'_>, g: &mut G, slot: SlotId) -> EvalResult<Value> {
     Ok(Value::list(out))
 }
 
+/// A watcher's value: for `logic.when(e, changes)` the value of `e`; for
+/// `logic.when(c)` whether `c` holds, as the test position it is (05 §8.4).
 fn test(cx: &mut Cx<'_>, g: &mut G, watcher: WatcherId) -> EvalResult<Value> {
     let program = cx.w.program.clone();
     let w = cx.w.watcher(watcher).ok_or_else(missing)?;
     let site = Site::Thing(w.thing, w.layer);
     let line = w.line;
-    let value = layer_def(&program, cx, site)
+    let (value, changes) = layer_def(&program, cx, site)
         .and_then(|l| l.handlers.get(line))
         .and_then(|h| match &h.kind {
-            crate::compile::HandlerKind::When { test, .. } => Some(test.clone()),
+            crate::compile::HandlerKind::When { test, changes } => Some((test.clone(), *changes)),
             _ => None,
         })
         .ok_or_else(missing)?;
-    eval_at(cx, g, site, &value)
+    if changes {
+        return eval_at(cx, g, site, &value);
+    }
+    let mut locals = Locals::new();
+    let mut scope = Scope { cx, g, site, event: None };
+    evaluate::test(&value, &mut locals, &mut scope).map(Value::Boolean)
 }
 
 /// Whether a thing may carry an `identity.id`: a line covers it or a
