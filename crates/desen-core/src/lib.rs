@@ -24,4 +24,6 @@
 
 pub mod diag;
 pub mod schema;
+pub mod syntax;
 pub mod unicode;
+pub mod value;
