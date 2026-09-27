@@ -302,6 +302,18 @@ fn a_note_limits_structure_template_to_a_template_root() {
     assert!(!structure.contains(&"structure.template".to_string()), "{structure:?}");
 }
 
+#[test]
+fn a_value_without_canonical_text_is_refused() {
+    // D6204 has no identity; it counts against a command that wrote into
+    // its file (08 §8.4 item 1).
+    let e = editor(&[("screens/home.dsn", "thing home\n")]);
+    let line = LineRef::new(&home(), "geometry.position.z");
+    let refused = e.apply(&Command::Set(line, Value::Number(f64::INFINITY))).unwrap_err();
+    let codes: Vec<(&str, Option<&str>)> =
+        refused.diagnostics.iter().map(|d| (d.code, d.identity.as_deref())).collect();
+    assert_eq!(codes, [("D6204", None)]);
+}
+
 // ---- set: instances, arguments and slots (08 §8.3 item 8) ------------------------
 
 const CHIP: &str = "thing chip\n  structure.template: true\n  structure.parameters: { $label: text, $size: sm | md = md, $on: boolean }\n  structure.example: { label: \"Chip\" }\n";
@@ -568,7 +580,8 @@ fn rename_offers_the_engines_name_and_a_free_name() {
     assert_eq!(labels(&e, &Query::RenameName(Target::Thing(at("home/thing-1")))), ["<name>"]);
     assert_eq!(labels(&e, &Query::RenameName(Target::Page(Page::screen("home")))), ["screen-1", "<name>"]);
     assert!(e.apply(&Command::Rename(Target::Thing(at("home/a")), "thing-1".into())).is_err());
-    assert!(e.apply(&Command::Rename(Target::Thing(at("home/a")), "Not a name".into())).is_err());
+    let refused = e.apply(&Command::Rename(Target::Thing(at("home/a")), "Not a name".into())).unwrap_err();
+    assert_eq!(refused.message, "`Not a name` is not a name.");
 }
 
 #[test]

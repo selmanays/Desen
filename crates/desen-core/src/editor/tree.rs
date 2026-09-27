@@ -452,6 +452,10 @@ impl Edit {
 
     fn rename_thing(&mut self, target: &ThingRef, name: &str) -> Result<(), Rejection> {
         let parent = target.parent().ok_or_else(|| Rejection::new("A root is renamed with its page."))?;
+        // The name parses (08 §8.4 item 1): a thing's name is a NAME (01 §4.1).
+        if !crate::syntax::lexer::is_name(name) {
+            return Err(Rejection::new(format!("`{name}` is not a name.")));
+        }
         let page = target.page.clone();
         let template = page.kind == PageKind::Template;
         let tree = tree_mut(&mut self.document, &page).ok_or_else(|| missing("such page"))?;
