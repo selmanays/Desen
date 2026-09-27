@@ -294,7 +294,7 @@ fn functions() {
     expect_home("D2602", "  content.text.value: nothing(1)\n");
     expect_home(
         "D2603",
-        "  state.local: { $f = \"numeric\" }\n  content.text.value: \"{parse(\"1\", $f)}\"\n",
+        "  state.local: { $f = \"numeric\", $s = \"1\" }\n  content.text.value: \"{parse($s, $f)}\"\n",
     );
     expect_home("D2604", "  content.text.value: trim($x -> $x)\n");
     expect_home("D2605", "  content.text.value: format-number(1, 30)\n");
