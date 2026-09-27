@@ -4,6 +4,19 @@ Kurucunun sorgulamasıyla ortaya çıkan önemli konular. Her soru neyi açığa
 
 Durumlar: **açık** (karar bekliyor), **karara bağlandı** (uygulanmadı), **uygulanıyor**, **kapandı**.
 
+## 2026-09-28 — Hissedilen hız ve tutarlılık gerçek mi, yanılsama mı?
+
+**Soru.** Web'de ve macOS'ta arayüz, React ile yazılmış arayüzlerden daha hızlı, sağlam ve tutarlı hissettiriyor; bu normal mi, yanılsama mı?
+
+**Açığa çıkardığı.**
+- **Gerçek olan:** girdi, hesaplama, yerleşim, metin ve piksel tek bir motorda, tek bir akışta; sadece değişen hesaplanıyor (seçim 2,5 ms, yazma 2,4 ms). Belirlenimlilik yüzünden yerleşim kayması ya da yarım kare yok; iki platformda pikseller baytı baytına aynı.
+- **Yanılsama olabilecek:** arayüz henüz küçük; 10.000 öğede kaydırma bugün 133 ms ve iyi sanallaştırılmış bir React listesinin gerisinde olabilir; ölçümler güçlü bir Mac'te; ilk yükleme ve tarayıcı özellikleri (erişilebilirlik, sayfada arama) henüz eksik.
+- "React'ten hızlı" iddiası ölçülmedi.
+
+**Öneri.** Aynı playground'u React'le yazıp aynı ölçümlerle (girdi gecikmesi, kare süresi, bellek, 10.000 öğe) karşılaştırmak.
+
+**Durum.** Açık.
+
 ## 2026-09-27 — Geliştiricinin projesine ne kadar büyük bir şey gelecek?
 
 **Soru.** Proje klasörü GB'lara çıktı; bir geliştirici Desen arayüzünü projesine bağladığında da bu kadar büyük dosyalar mı oluşacak, engine ve renderer aşırı büyük mü olacak?
