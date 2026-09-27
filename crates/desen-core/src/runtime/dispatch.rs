@@ -166,6 +166,23 @@ pub(crate) fn lifecycle(cx: &mut Cx<'_>, g: &mut G, thing: ThingRef, path: &str)
     }
 }
 
+/// `lifecycle.suspend(phase)` on every mounted thing in tree pre-order
+/// (07 §12 item 2), then the emitted events.
+pub(crate) fn suspend(cx: &mut Cx<'_>, g: &mut G, start: bool) {
+    let event = Event::Ontology {
+        path: "lifecycle.suspend",
+        filters: vec![(Rc::from("phase"), Value::symbol(if start { "start" } else { "end" }))],
+    };
+    for thing in cx.w.pre_order() {
+        for (layer, value) in handlers(cx, thing, &|kind| matches(kind, &event)) {
+            if cx.w.is_mounted(thing) {
+                run_value(cx, g, Site::Thing(thing, layer), &value, None);
+            }
+        }
+    }
+    drain(cx, g);
+}
+
 fn enabled(cx: &mut Cx<'_>, g: &mut G, thing: ThingRef) -> bool {
     !matches!(props::effective(cx, g, thing, "existence.enabled"), Ok(Value::Boolean(false)))
 }

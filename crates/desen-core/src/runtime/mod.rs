@@ -325,8 +325,12 @@ impl Runtime {
         let mut cx = Self::cx(&mut self.w, host);
         let g = &mut self.g;
         let mut env = current_environment(&mut cx, g);
+        let was_suspended = env.suspended;
         apply_update(&mut env, update);
         write_environment(&mut cx, g, &env);
+        if env.suspended != was_suspended {
+            dispatch::suspend(&mut cx, g, env.suspended);
+        }
         task::end(&mut cx, g)
     }
 
@@ -384,6 +388,38 @@ impl Runtime {
         let Some(path) = leaf_path(path) else { return Value::None };
         let mut cx = Self::cx(&mut self.w, host);
         props::effective(&mut cx, &mut self.g, thing, path).unwrap_or(Value::None)
+    }
+
+    /// A leaf's resolved value when it is a number (a px length included).
+    pub fn leaf_number(&mut self, host: &mut dyn Host, thing: ThingRef, path: &str) -> Option<f64> {
+        match self.leaf(host, thing, path) {
+            Value::Number(x) => Some(x),
+            _ => None,
+        }
+    }
+
+    /// A leaf's resolved value when it is a boolean.
+    pub fn leaf_bool(&mut self, host: &mut dyn Host, thing: ThingRef, path: &str) -> Option<bool> {
+        match self.leaf(host, thing, path) {
+            Value::Boolean(b) => Some(b),
+            _ => None,
+        }
+    }
+
+    /// A leaf's resolved value when it is a text.
+    pub fn leaf_text(&mut self, host: &mut dyn Host, thing: ThingRef, path: &str) -> Option<Rc<str>> {
+        match self.leaf(host, thing, path) {
+            Value::Text(t) => Some(t),
+            _ => None,
+        }
+    }
+
+    /// A leaf's resolved value when it is a symbol (a mode group's choice).
+    pub fn leaf_symbol(&mut self, host: &mut dyn Host, thing: ThingRef, path: &str) -> Option<Rc<str>> {
+        match self.leaf(host, thing, path) {
+            Value::Symbol(s) => Some(s),
+            _ => None,
+        }
     }
 
     /// The value of a declaration (`$name`) of a thing: its own layer's,

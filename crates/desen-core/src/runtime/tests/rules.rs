@@ -368,6 +368,26 @@ fn environment_tasks_update_environment_readouts() {
 }
 
 #[test]
+fn suspension_runs_lifecycle_suspend_with_its_phase() {
+    let package = package(
+        "s",
+        &[(
+            "screens/s.dsn",
+            "thing s\n  lifecycle.suspend: add \"start\" to $log\n  lifecycle.suspend(end): add \"end\" to $log\n  \
+             state.local: { $log: list<text> = [] }\n",
+        )],
+    );
+    let mut h = Harness::launch(&package);
+    let s = h.find("screens/s.dsn#s");
+    let update = EnvironmentUpdate { suspended: Some(true), ..Default::default() };
+    h.rt.environment_task(&mut *h.host, 2_000.0, &update);
+    let update = EnvironmentUpdate { suspended: Some(false), ..Default::default() };
+    h.rt.environment_task(&mut *h.host, 3_000.0, &update);
+    assert_eq!(h.state(s, "log"), texts(&["start", "end"]));
+    assert!(h.diagnostics().is_empty());
+}
+
+#[test]
 fn listeners_run_after_the_listened_things_own_keys() {
     let package = package(
         "s",
