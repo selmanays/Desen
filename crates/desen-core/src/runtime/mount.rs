@@ -384,6 +384,7 @@ pub(crate) fn mount(cx: &mut Cx<'_>, g: &mut G, copy: CopyId) -> Option<ThingRef
         spreads: Default::default(),
         readouts: Default::default(),
         binds: Default::default(),
+        holds: Default::default(),
         visibility: None,
         watchers: Vec::new(),
         mount_seq: cx.w.mount_seq,
@@ -681,18 +682,20 @@ fn bury_watcher(cx: &mut Cx<'_>, g: &mut G, id: WatcherId) {
     }
 }
 
-/// Removes a taken thing's derived nodes; leaves, lines and spreads are
-/// made again when read.
+/// Removes a taken thing's derived nodes; leaves, lines, spreads and holds
+/// are made again when read.
 fn strip_thing(cx: &mut Cx<'_>, g: &mut G, t: &mut ThingRec) {
     let caches =
         t.leaves.values().chain(t.effective.values()).chain(t.lines.values()).chain(t.spreads.values());
-    for id in t.own.derived.iter().chain(&t.template_decls.derived).chain(caches) {
+    let holds = t.holds.values().map(|(id, _)| id);
+    for id in t.own.derived.iter().chain(&t.template_decls.derived).chain(caches).chain(holds) {
         cx.remove_node(g, *id);
     }
     t.leaves.clear();
     t.effective.clear();
     t.lines.clear();
     t.spreads.clear();
+    t.holds.clear();
 }
 
 fn strip_slot(cx: &mut Cx<'_>, g: &mut G, slot: &Slot) {

@@ -1842,3 +1842,28 @@ fn a_clipboard_chord_is_queued_and_its_default_follows_its_dispatch() {
     assert_eq!(engine.focused(), engine.find("screens/app.dsn#app/locked"));
     assert_eq!(shown(&mut engine, "values"), text("abczz abc"));
 }
+
+/// schema/00 §9.3 item 5: an input whose value line stops assigning it
+/// keeps the value it had as the engine's own, and edits go on from it.
+#[test]
+fn an_input_released_by_its_line_keeps_its_last_value() {
+    let mut engine = running_app(
+        "thing app\n  geometry.size: fill\n  state.local: { $held = true }\n\n  thing field\n    \
+         geometry.size.width: 200\n    input.type: line\n    input.value: $held ? \"abc\" : none\n\n  \
+         thing release\n    geometry.size.width: 100\n    geometry.size.height: 40\n    \
+         interaction.pointer.click: set $held = false\n\n  thing shown\n    \
+         content.text.value: @field.input.value\n",
+    );
+    assert_eq!(shown(&mut engine, "shown"), text("abc"));
+    let release = bounds(&engine, engine.find("screens/app.dsn#app/release").unwrap());
+    click(&mut engine, 3.0, 1, (release.x + 5.0) as f32, (release.y + 5.0) as f32);
+    tick(&mut engine, 3.5);
+    assert_eq!(shown(&mut engine, "shown"), text("abc"), "released, the input keeps its value");
+    let field = bounds(&engine, engine.find("screens/app.dsn#app/field").unwrap());
+    let (x, y) = ((field.x + field.width - 4.0) as f32, (field.y + field.height / 2.0) as f32);
+    click(&mut engine, 4.0, 3, x, y);
+    tick(&mut engine, 4.5);
+    engine.send(text_event(5.0, 5, TextEvent::Insert { text: "x".into() }));
+    tick(&mut engine, 5.5);
+    assert_eq!(shown(&mut engine, "shown"), text("abcx"), "and edits go on from it");
+}

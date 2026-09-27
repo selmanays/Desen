@@ -78,6 +78,7 @@ fn collect(cx: &mut Cx<'_>, g: &mut G) -> bool {
                     w.dirty = true;
                 }
             }
+            NodeKind::Held { thing, leaf } => super::props::release(cx, g, thing, leaf),
             _ => {}
         }
     }

@@ -32,6 +32,9 @@ impl Compute<Value, EvalError> for Cx<'_> {
             NodeKind::Line { thing, layer, index } => line(self, g, thing, layer, index),
             NodeKind::Spread { thing, layer } => spread(self, g, thing, layer),
             NodeKind::Leaf { thing, leaf } => Ok(resolve_leaf(self, g, thing, leaf)),
+            NodeKind::Held { thing, leaf } => {
+                Ok(assigned(self, g, thing, leaf, false).unwrap_or(Value::None))
+            }
             NodeKind::Effective { thing, leaf } => compute_effective(self, g, thing, leaf),
             NodeKind::Mounted { copy } => mounted(self, g, copy),
             NodeKind::Source { slot } => source(self, g, slot),
@@ -266,13 +269,26 @@ fn spread_node(cx: &mut Cx<'_>, g: &mut G, thing: ThingRef, layer: LayerKind) ->
 
 /// The resolved value of a leaf: precedence, conversion and range.
 fn resolve_leaf(cx: &mut Cx<'_>, g: &mut G, thing: ThingRef, leaf: Leaf) -> Value {
+    if let Some(value) = assigned(cx, g, thing, leaf, true) {
+        return value;
+    }
+    let info = leaf_info(cx, leaf);
+    // An unassigned bind leaf is uncontrolled: the engine holds its value.
+    if leaf.is_bind()
+        && let Some(cell) = bind_cell(cx, g, thing, leaf)
+    {
+        return cx.read(g, cell).unwrap_or_else(|_| info.default.clone());
+    }
+    info.default.clone()
+}
+
+/// The value the first source that assigns a leaf gives it (03 §11), after
+/// conversion and range; `None` when no source assigns it. A failing
+/// source gives the schema default, reported when `report` says so.
+fn assigned(cx: &mut Cx<'_>, g: &mut G, thing: ThingRef, leaf: Leaf, report: bool) -> Option<Value> {
     let program = cx.w.program.clone();
     let info = leaf_info(cx, leaf);
-    let Some((def, template, identity)) =
-        cx.w.thing(thing).map(|t| (t.def, t.template, cx.w.thing_origin(thing)))
-    else {
-        return info.default.clone();
-    };
+    let (def, template) = cx.w.thing(thing).map(|t| (t.def, t.template))?;
     for &source in sources(&program, def, leaf) {
         let found = match source {
             Source::Line(layer, index) => {
@@ -293,22 +309,20 @@ fn resolve_leaf(cx: &mut Cx<'_>, g: &mut G, thing: ThingRef, leaf: Leaf) -> Valu
                 })
             }
         };
-        match found {
+        let value = match found {
             Ok(Value::None) => continue,
-            Ok(value) => return finish(cx, leaf, &info, value, &identity),
-            Err(error) => {
+            Ok(value) => finish(cx, &info, value),
+            Err(error) => Err(error),
+        };
+        return Some(value.unwrap_or_else(|error| {
+            if report {
+                let identity = cx.w.thing_origin(thing);
                 cx.w.report(error.code, format!("`{}`: {}", leaf.path(), error.message), identity);
-                return info.default.clone();
             }
-        }
+            info.default.clone()
+        }));
     }
-    // An unassigned bind leaf is uncontrolled: the engine holds its value.
-    if leaf.is_bind()
-        && let Some(cell) = bind_cell(cx, g, thing, leaf)
-    {
-        return cx.read(g, cell).unwrap_or_else(|_| info.default.clone());
-    }
-    info.default.clone()
+    None
 }
 
 /// The source that currently assigns a leaf: a property line (its layer and
@@ -355,23 +369,16 @@ pub(crate) fn winning_line(
     None
 }
 
-fn finish(cx: &mut Cx<'_>, leaf: Leaf, info: &LeafInfo, value: Value, identity: &Option<Origin>) -> Value {
-    let program = cx.w.program.clone();
+/// A source's value converted to the leaf's type and put in its range.
+fn finish(cx: &Cx<'_>, info: &LeafInfo, value: Value) -> EvalResult<Value> {
     let converted = match &info.ty {
-        Some(ty) => evaluate::convert(value, ty, &program.types),
+        Some(ty) => evaluate::convert(value, ty, &cx.w.program.types),
         None => Ok(value),
     };
-    let converted = converted.and_then(|v| match &info.range {
+    converted.and_then(|v| match &info.range {
         Some(range) => range.apply(v, &info.default),
         None => Ok(v),
-    });
-    match converted {
-        Ok(value) => value,
-        Err(error) => {
-            cx.w.report(error.code, format!("`{}`: {}", leaf.path(), error.message), identity.clone());
-            info.default.clone()
-        }
-    }
+    })
 }
 
 /// The resolved value of a leaf of a mounted thing.
@@ -407,10 +414,56 @@ pub(crate) fn leaf(cx: &mut Cx<'_>, g: &mut G, thing: ThingRef, leaf: Leaf) -> E
             if let Some(t) = cx.w.thing_mut(thing) {
                 t.leaves.insert(slot, slots, id);
             }
+            if leaf.is_bind() {
+                hold(cx, g, thing, leaf);
+            }
             id
         }
     };
     cx.read(g, node)
+}
+
+/// Starts following what a bind leaf's sources assign when each of them
+/// can stop assigning it: none is a two-way line, which assigns it whatever
+/// its value (schema/00 §9.2). Each check point keeps the value they
+/// assign, for the engine to start from when they stop (§9.3 item 5).
+fn hold(cx: &mut Cx<'_>, g: &mut G, thing: ThingRef, leaf: Leaf) {
+    let program = cx.w.program.clone();
+    let Some((def, template)) = cx.w.thing(thing).map(|t| (t.def, t.template)) else { return };
+    let sources = sources(&program, def, leaf);
+    let two_way = |cx: &mut Cx<'_>, g: &mut G, source: &Source| {
+        let Source::Line(layer, index) = *source else { return false };
+        let line_def = if layer == LayerKind::Own { def } else { template.unwrap_or(def) };
+        let Some(line) = program.def(line_def).and_then(|d| d.layer.props.get(index)) else { return false };
+        let scope = Scope { cx, g, site: Site::Thing(thing, layer), event: None };
+        super::actions::is_lvalue(&scope, &line.value)
+    };
+    if sources.is_empty() || sources.iter().any(|source| two_way(cx, g, source)) {
+        return;
+    }
+    let id = cx.derived(g, NodeKind::Held { thing, leaf });
+    let value = cx.read(g, id).unwrap_or(Value::None);
+    g.set_eager(id, true);
+    if let Some(t) = cx.w.thing_mut(thing) {
+        t.holds.insert(leaf, (id, value));
+    }
+}
+
+/// A check point's look at a held bind leaf whose sources changed: when
+/// they stopped assigning it, the value the engine holds for it starts as
+/// the last one they assigned (schema/00 §9.3 item 5).
+pub(crate) fn release(cx: &mut Cx<'_>, g: &mut G, thing: ThingRef, leaf: Leaf) {
+    let Some((id, last)) = cx.w.thing(thing).and_then(|t| t.holds.get(&leaf).cloned()) else { return };
+    let now = cx.read(g, id).unwrap_or(Value::None);
+    if now.is_none()
+        && !last.is_none()
+        && let Some(cell) = bind_cell(cx, g, thing, leaf)
+    {
+        super::transaction::write_kept(cx.w, g, cell, last);
+    }
+    if let Some(held) = cx.w.thing_mut(thing).and_then(|t| t.holds.get_mut(&leaf)) {
+        held.1 = now;
+    }
 }
 
 /// The effective value of a leaf (schema/00 §10.2).

@@ -652,6 +652,50 @@ fn a_two_way_bind_to_an_optional_that_is_none_takes_built_in_writes() {
     assert!(h.diagnostics().is_empty());
 }
 
+/// schema/00 §9.3 item 5: a bind leaf whose one-way line or spread stops
+/// assigning it starts, as the engine's own value, from the last value
+/// they gave it by the end of a transaction; built-in writes go on from
+/// there, and a line that assigns it again takes over.
+#[test]
+fn a_released_bind_leaf_starts_from_its_last_value() {
+    let package = package(
+        "s",
+        &[(
+            "screens/s.dsn",
+            "thing s\n  interaction.pointer.click: set $text = \"xyz\"\n  \
+             interaction.pointer.double-click: set $held = false\n  \
+             interaction.pointer.context: [\n    set $late = \"two\",\n    set $both = false,\n  ]\n  \
+             interaction.pointer.press: set $held = true\n  \
+             state.local: {\n    $held = true,\n    $text = \"abc\",\n    $both = true,\n    \
+             $late = \"one\",\n    $spread: any = { input.value: \"s\" },\n  }\n\n  \
+             thing field\n    input.value: $held ? $text : none\n\n  \
+             thing same\n    input.value: $both ? $late : none\n\n  \
+             thing spread\n    interaction.pointer.click: set $spread = {}\n    structure.spread: $spread\n",
+        )],
+    );
+    let mut h = Harness::launch(&package);
+    let s = h.find("screens/s.dsn#s");
+    let [field, same, spread] = ["field", "same", "spread"].map(|n| h.find(&format!("screens/s.dsn#s/{n}")));
+    for thing in [field, same, spread] {
+        h.leaf(thing, "input.value");
+    }
+    h.click(s);
+    h.fire(s, "interaction.pointer.double-click", Payload::none());
+    assert_eq!(h.leaf(field, "input.value"), Value::text("xyz"), "released, it keeps the last value");
+    let host = &mut *h.host;
+    assert_eq!(h.rt.bind_source(host, field, leaf!("input.value")), BindSource::Uncontrolled);
+    assert_eq!(h.rt.builtin_write(host, field, leaf!("input.value"), Value::text("xyzw")), Ok(true));
+    assert_eq!(h.leaf(field, "input.value"), Value::text("xyzw"), "built-in writes go on from it");
+    h.fire(s, "interaction.pointer.press", Payload::none());
+    assert_eq!(h.leaf(field, "input.value"), Value::text("xyz"), "controlled again, the line decides");
+
+    h.fire(s, "interaction.pointer.context", Payload::none());
+    assert_eq!(h.leaf(same, "input.value"), Value::text("one"), "a value only its last transaction saw");
+    h.click(spread);
+    assert_eq!(h.leaf(spread, "input.value"), Value::text("s"), "a spread that drops the key");
+    assert!(h.diagnostics().is_empty());
+}
+
 #[test]
 fn effective_leaves_inherit() {
     let package = package(

@@ -74,6 +74,11 @@ pub(crate) struct ThingRec {
     pub readouts: BTreeMap<&'static str, NodeId>,
     /// Engine-held values of uncontrolled bind leaves (schema/00 §9.2).
     pub binds: BTreeMap<Leaf, NodeId>,
+    /// Bind leaves read so far whose sources can stop assigning them
+    /// (schema/00 §9.3 item 5): the node giving what the sources assign,
+    /// `none` while none does, and that value as the last check point saw
+    /// it.
+    pub holds: BTreeMap<Leaf, (NodeId, Value)>,
     /// The visibility override cell of `show` and `hide` (06 §2.5).
     pub visibility: Option<NodeId>,
     pub watchers: Vec<WatcherId>,
@@ -219,15 +224,46 @@ impl NodeKinds {
 /// What a derived node computes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum NodeKind {
-    Derived { thing: ThingRef, layer: LayerKind, index: usize },
-    Param { copy: CopyId, index: usize },
-    Line { thing: ThingRef, layer: LayerKind, index: usize },
-    Spread { thing: ThingRef, layer: LayerKind },
-    Leaf { thing: ThingRef, leaf: Leaf },
-    Effective { thing: ThingRef, leaf: Leaf },
-    Mounted { copy: CopyId },
-    Source { slot: SlotId },
-    Test { watcher: WatcherId },
+    Derived {
+        thing: ThingRef,
+        layer: LayerKind,
+        index: usize,
+    },
+    Param {
+        copy: CopyId,
+        index: usize,
+    },
+    Line {
+        thing: ThingRef,
+        layer: LayerKind,
+        index: usize,
+    },
+    Spread {
+        thing: ThingRef,
+        layer: LayerKind,
+    },
+    Leaf {
+        thing: ThingRef,
+        leaf: Leaf,
+    },
+    /// What a bind leaf's sources assign, `none` when none does.
+    Held {
+        thing: ThingRef,
+        leaf: Leaf,
+    },
+    Effective {
+        thing: ThingRef,
+        leaf: Leaf,
+    },
+    Mounted {
+        copy: CopyId,
+    },
+    Source {
+        slot: SlotId,
+    },
+    Test {
+        watcher: WatcherId,
+    },
     IdIndex,
 }
 
