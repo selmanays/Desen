@@ -431,3 +431,14 @@ fn documents_single_values() {
     assert_eq!(ok("check-value(\"x\", \"[1, 2]\").value"), nums(&[1.0, 2.0]));
     assert_eq!(code("lower(\"A\")"), "R7005");
 }
+
+#[test]
+fn every_schema_function_is_known() {
+    let names: Vec<&str> = crate::schema::functions().map(|entry| entry.name()).collect();
+    assert!(names.len() > 90);
+    for name in names {
+        if let Err(error) = run(&format!("{name}()")) {
+            assert_ne!(error.code, "D2602", "`{name}` is not dispatched");
+        }
+    }
+}
