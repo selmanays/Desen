@@ -454,7 +454,7 @@ impl<'a> Checker<'a> {
         {
             return ty;
         }
-        match super::constant::evaluate_constant(at, self.types) {
+        match super::constant::evaluate_constant(at, self.types, &self.statics) {
             super::constant::Outcome::Fails(message) => {
                 let text = crate::syntax::format_value("a", at, true).unwrap_or_else(|| function.to_string());
                 self.report("D2605", format!("`{text}` fails at every run: {message}"), At::Value(at));

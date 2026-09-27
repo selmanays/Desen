@@ -395,6 +395,15 @@ fn functions() {
     expect_home("D2605", "  content.text.value: format-shortcut(\"mod+cmd+s\")\n");
     expect_home("D2605", "  geometry.size.width: sqrt(-1)\n");
     expect_home("D2605", "  content.text.value: \"{now(1ms)}\"\n");
+    // A constant call runs as it would at runtime: the forms the checker
+    // chose (05 §14.2 item 3), and `put` and `merge` on the record type of
+    // their value (§15.8).
+    expect_home("D2605", "  geometry.size.width: count(get({ a: \"ab\" }, [\"a\"]))\n");
+    expect_home("D2605", "  content.text.value: format-json(put({ a: 1 }, [\"b\"], 2))\n");
+    expect_home("D2605", "  content.text.value: format-json(put({ a: 1 }, [\"a\"], \"x\"))\n");
+    expect_home("D2605", "  content.text.value: format-json(merge({ a: 1 }, [], { b: 2 }))\n");
+    clean_home("  content.text.value: format-json(put({ a: 1 }, [\"a\"], 2))\n");
+    clean_home("  geometry.size.width: count(get({ a: [1] }, [\"a\"]))\n");
     // A constant call whose `T?` result is present is a `T` (05 §5.9 item 2).
     clean_home("  state.local: { $t: time = time(\"2026-01-01T00:00:00Z\"), $w: number = max([12, 14]) }\n");
     expect_home("D2301", "  state.local: { $t: time = time(\"tomorrow\") }\n");

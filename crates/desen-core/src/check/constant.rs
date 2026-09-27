@@ -1,11 +1,14 @@
 //! Constant calls (spec 05 §5.9 item 2): the checker evaluates a call whose
-//! arguments are all constants once, with the engine's own evaluator. A
-//! call that fails is D2605; a `T?` result that is present has type `T`.
+//! arguments are all constants once, with the engine's own evaluator and
+//! the facts its walk recorded about the call's nodes (`eval::statics`), so
+//! the call runs as it would at runtime. A call that fails is D2605; a `T?`
+//! result that is present has type `T`.
 
 use std::rc::Rc;
 
 use super::env::PackageTypes;
-use crate::eval::{Env, EvalError, EvalResult, Locals, evaluate};
+use crate::eval::{Env, EvalError, EvalResult, Locals, NodeStatics, Statics, evaluate};
+use crate::syntax::node::Node;
 use crate::types::TypeEnv;
 use crate::value::Value;
 
@@ -25,6 +28,7 @@ pub(crate) enum Outcome {
 /// clock, so each of those is an error that makes the call unknown.
 struct ConstEnv<'t> {
     types: &'t PackageTypes,
+    statics: &'t Statics,
     steps: u64,
 }
 
@@ -85,6 +89,10 @@ impl Env for ConstEnv<'_> {
         self.types
     }
 
+    fn statics(&self, node: &Node) -> Option<&NodeStatics> {
+        self.statics.get(node)
+    }
+
     fn now(&mut self) -> EvalResult<f64> {
         Err(not_constant())
     }
@@ -106,9 +114,9 @@ impl Env for ConstEnv<'_> {
     }
 }
 
-/// Evaluates a constant call.
-pub(crate) fn evaluate_constant(call: &Value, types: &PackageTypes) -> Outcome {
-    let mut env = ConstEnv { types, steps: 0 };
+/// Evaluates a constant call with the facts recorded about its nodes.
+pub(crate) fn evaluate_constant(call: &Value, types: &PackageTypes, statics: &Statics) -> Outcome {
+    let mut env = ConstEnv { types, statics, steps: 0 };
     let mut locals = Locals::new();
     match evaluate(call, &mut locals, &mut env) {
         Ok(value) => Outcome::Value(value),
