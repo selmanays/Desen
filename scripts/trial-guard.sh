@@ -19,14 +19,16 @@
 #    readout entries, and the playground builds the same Properties rows
 #    (path, class, type, order): the panel is built from them.
 #
-# For 3 and 4 the merge base is checked out as a temporary worktree under
-# .work/ and HEAD's copy of the digest test and its scenario module is
-# built in both trees, so both sides run the same script. The temporary
-# worktree and its build are removed on exit, also on failure or Ctrl-C.
-# Commit first: the guard compares commits and refuses a tree with
-# uncommitted changes to tracked files. It needs git, cargo, node and a
-# POSIX shell; it uses no network. With TRIAL_GUARD_KEEP=<dir>, both sides'
-# digest.txt and schema.txt are copied to <dir>/base and <dir>/head.
+# HEAD and the merge base are each checked out as a temporary worktree
+# under .work/ and built there, so what runs is the commits, never the
+# working folder's untracked files or its build. For 3 and 4 HEAD's copy of
+# the digest test and its scenario module is built in both trees, so both
+# sides run the same script. The temporary worktrees and their builds are
+# removed on exit, also on failure or Ctrl-C. Commit first: the guard
+# compares commits and refuses a tree with uncommitted changes to tracked
+# files. It needs git, cargo, node and a POSIX shell; it uses no network.
+# With TRIAL_GUARD_KEEP=<dir>, both sides' digest.txt and schema.txt are
+# copied to <dir>/base and <dir>/head.
 set -eu
 export LC_ALL=C
 export CARGO_INCREMENTAL=0
@@ -98,9 +100,11 @@ cleanup() {
       fi
     done
   fi
-  if [ -d "$work/base" ]; then
-    git -C "$root" worktree remove --force "$work/base" >/dev/null 2>&1 || true
-  fi
+  for side in base head; do
+    if [ -d "$work/$side" ]; then
+      git -C "$root" worktree remove --force "$work/$side" >/dev/null 2>&1 || true
+    fi
+  done
   rm -rf "$work"
   git -C "$root" worktree prune >/dev/null 2>&1 || true
   if [ "$made_work" = true ]; then
@@ -111,6 +115,13 @@ trap cleanup EXIT
 trap 'exit 130' INT TERM
 
 echo "trial-guard: HEAD $(git rev-parse --short HEAD) against the merge base $(git rev-parse --short "$base") with $against"
+git worktree add --quiet --detach "$work/head" "$head"
+# shellcheck disable=SC2086 # the lists are space-separated paths without spaces
+untracked=$(git ls-files --others --exclude-standard -- $PROTECTED_DIRS $PROTECTED_TESTS)
+if [ -n "$untracked" ]; then
+  echo "note: untracked files in the working folder are in no commit and were not checked:"
+  echo "$untracked" | sed 's/^/  /'
+fi
 
 # 1. Protected files.
 # shellcheck disable=SC2086 # the lists are space-separated paths without spaces
@@ -140,7 +151,7 @@ if [ -n "$web_changed" ]; then
   echo "$web_changed" | sed 's/^/  /'
   git diff "$base" "$head" -- web ':(exclude)web/tests' | sed 's/^/  | /'
 fi
-if ! node web/tests/storage.test.mjs >"$work/storage.log" 2>&1; then
+if ! node "$work/head/web/tests/storage.test.mjs" >"$work/storage.log" 2>&1; then
   sed 's/^/  /' "$work/storage.log" | head -n 20
   fail "web/tests/storage.test.mjs failed: the web shell no longer stores or reads values as the stored design needs"
 fi
@@ -194,16 +205,13 @@ summarize_digests() {
 
 # 3 and 4. The scenario's outputs and the schema rows, in both trees.
 # Runs the driver's ignored tests in the tree $1, writing into $2, building
-# into the target folder $3 (the tree's own when empty).
+# into the target folder $3.
 run_driver() {
   mkdir -p "$2"
   (
     cd "$1"
-    if [ -n "$3" ]; then
-      CARGO_TARGET_DIR="$3"
-      export CARGO_TARGET_DIR
-    fi
-    DESEN_GUARD_OUT="$2" cargo test --quiet -p desen-shell-web --test playground_digest -- --ignored --test-threads 2
+    CARGO_TARGET_DIR="$3" DESEN_GUARD_OUT="$2" \
+      cargo test --quiet -p desen-shell-web --test playground_digest -- --ignored --test-threads 2
   ) >"$2/log" 2>&1
 }
 
@@ -217,13 +225,13 @@ else
   done
   ran=true
   echo "trial-guard: running the playground scenario at the merge base"
-  if ! run_driver "$work/base" "$work/out-base" "$work/target"; then
+  if ! run_driver "$work/base" "$work/out-base" "$work/target-base"; then
     tail -n 30 "$work/out-base/log"
     fail "the playground scenario did not run at the merge base (HEAD's driver may use an API the base lacks)"
     ran=false
   fi
   echo "trial-guard: running the playground scenario at HEAD"
-  if ! run_driver "$root" "$work/out-head" ""; then
+  if ! run_driver "$work/head" "$work/out-head" "$work/target-head"; then
     tail -n 30 "$work/out-head/log"
     fail "the playground scenario did not run at HEAD"
     ran=false
