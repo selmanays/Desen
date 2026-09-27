@@ -10,9 +10,10 @@ pub type NodeId = u32;
 pub const MAX_NODE_ID: NodeId = (1 << 24) - 1;
 
 /// The deepest a node can be: a root is at depth 0 and a child one deeper
-/// than its parent. The solver recurses once per level, so a tree this deep
-/// lays out on a 1 MiB WebAssembly stack. It is THING_DEPTH (spec 07 §8.7,
-/// §16), so every thing tree fits.
+/// than its parent. The solver recurses once per level, with up to about
+/// 2.5 KiB of stack each in a debug build, so a tree this deep lays out on
+/// a 1 MiB WebAssembly stack. It is THING_DEPTH (spec 07 §8.7, §16), so
+/// every thing tree fits.
 pub const MAX_DEPTH: u32 = 256;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
