@@ -102,6 +102,16 @@ fn names_and_scopes() {
 #[test]
 fn let_scopes_and_unread_lets() {
     expect_home("D2105", "  interaction.pointer.click: [\n    let $a = 1,\n    focus self,\n  ]\n");
+    expect_home("D2105", "  interaction.pointer.click: let $a = 1\n");
+    let unread = run(&[(
+        "screens/home.dsn",
+        "thing home\n  interaction.pointer.click: [\n    let $a = 1,\n    focus self,\n  ]\n",
+    )]);
+    let d = unread.iter().find(|d| d.code == "D2105").unwrap();
+    assert_eq!(d.location.map(|l| (l.line, l.column)), Some((3, 5)));
+    let events = run(&[("screens/home.dsn", "thing home\n  events.custom: [else]\n")]);
+    let d = events.iter().find(|d| d.code == "D1005").unwrap();
+    assert_eq!(d.identity.as_deref(), Some("screens/home.dsn#home@events.custom:else"));
     clean_home(
         "  state.local: { $n = 0 }\n  interaction.pointer.click: [\n    let $a = 1,\n    set $n = $a,\n  ]\n",
     );

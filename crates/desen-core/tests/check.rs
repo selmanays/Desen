@@ -55,6 +55,56 @@ fn the_playground_checks_without_errors() {
     assert!(diagnostics.is_empty(), "{}", show(&diagnostics));
 }
 
+/// Odd values in every line of the playground never make the checker
+/// panic, and check-value takes every one of them for every key.
+#[test]
+fn odd_values_never_panic() {
+    let files = package_files(&repo().join("playground.desen"));
+    let odd = [
+        "none",
+        "?",
+        "$x",
+        "1",
+        "\"a\"",
+        "[a]",
+        "{}",
+        "@x",
+        "event",
+        "self",
+        "{ $a = 1 }",
+        "[set $a = 1]",
+        "match $x { _: 1 }",
+        "$x.y.z(1)",
+        "emit x",
+        "-1%",
+        "#FFFFFF",
+        "a.b.c",
+        "count()",
+    ];
+    let mut checked = 0;
+    for (index, (path, bytes)) in files.iter().enumerate() {
+        let text = String::from_utf8(bytes.clone()).unwrap();
+        let lines: Vec<&str> = text.lines().collect();
+        for (at, line) in lines.iter().enumerate() {
+            let Some((head, _)) = line.split_once(": ") else { continue };
+            if !head.starts_with("  ") || head.trim_start().starts_with("//") {
+                continue;
+            }
+            // A rotating few values per line keep the test fast.
+            for value in (0..4).map(|j| odd[(at + j * 5) % odd.len()]) {
+                let mut changed: Vec<String> = lines.iter().map(|l| l.to_string()).collect();
+                changed[at] = format!("{head}: {value}");
+                let mut all = files.clone();
+                all[index] = (path.clone(), (changed.join("\n") + "\n").into_bytes());
+                let _ = check_files(&all);
+                let _ = desen_core::check::check_value(head.trim(), value);
+                checked += 1;
+            }
+        }
+    }
+    assert!(checked > 800, "{checked}");
+}
+
 /// The `.dsn` blocks of each sample page with the files they name (the
 /// block conventions of tests/roundtrip.rs); a later block of a path wins.
 fn sample_packages(dir: &Path) -> Vec<Sample> {

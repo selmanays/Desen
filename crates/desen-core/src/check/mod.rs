@@ -68,6 +68,8 @@ pub(crate) enum At<'x> {
     Field(&'x Field),
     /// The current line.
     Line,
+    /// A location found earlier.
+    Here(Location),
 }
 
 /// The type `event` has at a position (05 §6.7).
@@ -191,6 +193,8 @@ pub(crate) struct Local {
     pub ty: Type,
     pub kind: LocalKind,
     pub read: bool,
+    /// Where a `let` is written, for D2105.
+    pub at: Option<Location>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -270,6 +274,7 @@ impl<'a> Checker<'a> {
             At::TypeDecl(d) => self.text.find(SpanKind::TypeDecl, d),
             At::Field(f) => self.text.find(SpanKind::Field, f),
             At::Line => None,
+            At::Here(location) => Some(location),
         };
         found.or(self.line)
     }
@@ -297,6 +302,6 @@ impl<'a> Checker<'a> {
     }
 
     pub fn push_local(&mut self, name: Rc<str>, ty: Type, kind: LocalKind) {
-        self.locals.push(Local { name, ty, kind, read: false });
+        self.locals.push(Local { name, ty, kind, read: false, at: None });
     }
 }

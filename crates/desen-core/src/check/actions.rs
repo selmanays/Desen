@@ -74,7 +74,7 @@ impl Checker<'_> {
                         self.action(&arm.value, slot, &mut arm_cx, false);
                     }
                 }
-                n if n.is_action() => self.action_node(value, n, slot, cx),
+                n if n.is_action() => self.action_node(value, n, slot, cx, in_list),
                 _ => {
                     let what = if value.is_none() { "`none`" } else { "A value" };
                     self.report(
@@ -116,15 +116,16 @@ impl Checker<'_> {
 
     /// Reports `let`s never read (D2105) and drops them.
     fn close_lets(&mut self, mark: usize, _at: &Value) {
-        let closed: Vec<super::Local> = self.locals.drain(mark..).collect();
+        let closed: Vec<super::Local> = self.locals.drain(mark.min(self.locals.len())..).collect();
         for local in closed {
             if local.kind == LocalKind::Let && !local.read {
-                self.report("D2105", format!("`${}` is never read.", local.name), At::Line);
+                let at = local.at.map_or(At::Line, At::Here);
+                self.report("D2105", format!("`${}` is never read.", local.name), at);
             }
         }
     }
 
-    fn action_node(&mut self, at: &Value, node: &Node, slot: Slot, cx: &mut Cx) {
+    fn action_node(&mut self, at: &Value, node: &Node, slot: Slot, cx: &mut Cx, in_list: bool) {
         match node {
             Node::Set { target, value } => {
                 let ty = self.lvalue(target, cx);
@@ -135,7 +136,20 @@ impl Checker<'_> {
                 self.declare_local(name, at, cx);
                 let ty = self.write_value(value, &Type::Any, cx);
                 let ty = if matches!(ty, Type::Never) { Type::Any } else { ty };
-                self.push_local(name.clone(), ty, LocalKind::Let);
+                if in_list {
+                    self.push_local(name.clone(), ty, LocalKind::Let);
+                    let location = self.locate(At::Value(at));
+                    if let Some(local) = self.locals.last_mut() {
+                        local.at = location;
+                    }
+                } else {
+                    // A `let` that is no list item is visible nowhere (06 §2.2 item 3).
+                    self.report(
+                        "D2105",
+                        format!("`${name}` is never read: a `let` outside a list is visible nowhere."),
+                        At::Value(at),
+                    );
+                }
             }
             Node::Toggle { target, item } => {
                 let ty = self.lvalue(target, cx);

@@ -697,7 +697,11 @@ impl Checker<'_> {
         if key == "events.custom" {
             match value.as_node() {
                 Some(Node::EventDeclarations { entries }) => {
+                    let member_identity = self.identity.clone();
                     for event in entries {
+                        self.identity = member_identity
+                            .as_ref()
+                            .map(|id| super::locate::entry_identity(id, &event.name, false));
                         if &*event.name == "else" {
                             self.report("D1005", "A custom event cannot be named `else`.", At::Event(event));
                         }
@@ -712,6 +716,7 @@ impl Checker<'_> {
                             }
                         }
                     }
+                    self.identity = member_identity;
                 }
                 _ if is_empty(value) => {
                     self.report("D3306", "An empty `events.custom` declares nothing.", At::Value(value))
