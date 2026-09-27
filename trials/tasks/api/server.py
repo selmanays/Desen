@@ -23,7 +23,15 @@ Flags:
 
 CORS allows exactly http://127.0.0.1:8001 (the app) and
 http://127.0.0.1:8003 (the designer's app), never with credentials;
-OPTIONS answers 204.
+OPTIONS answers 204. No other page may use the API, so a live run's list
+holds only what the trial added:
+    421  a Host other than the API's own 127.0.0.1:8787 (a DNS-rebound name)
+    403  an Origin other than those two; a request without one (curl, the
+         self-test) is answered
+    415  a POST whose Content-Type is not application/json, as a form or a
+         plain-text request would send it without a preflight
+Refusals close the connection, since an unread body would be taken for
+the next request.
 
 Run: python3 trials/tasks/api/server.py [--delay-ms N] [--fail-list] [--shape alt]
 Test: python3 -B -m unittest discover -s trials/tasks/api
@@ -95,6 +103,13 @@ class Store:
             return dict(task)
 
 
+def is_json(content_type):
+    """Whether a Content-Type header names application/json, with any parameters."""
+    if content_type is None:
+        return False
+    return content_type.split(";", 1)[0].strip().lower() == "application/json"
+
+
 def title_of(body):
     """The trimmed title of a POST body, or an error message."""
     try:
@@ -154,12 +169,26 @@ class Handler(BaseHTTPRequestHandler):
         if self.options.delay_ms > 0:
             time.sleep(self.options.delay_ms / 1000)
 
+    def refuse(self, status, message, extra_headers=()):
+        """Answers an error and closes the connection: an unread body would
+        be taken for the next request."""
+        self.send_error_json(status, message, [("Connection", "close"), *extra_headers])
+
     def routed(self):
-        """Whether the request is for the tasks resource; answers 404 if not."""
-        if urlsplit(self.path).path == PATH:
-            return True
-        self.send_error_json(404, "Not found.")
-        return False
+        """Whether the request may be answered and is for the tasks
+        resource; refuses it if not."""
+        host = f"{HOST}:{self.server.server_address[1]}"
+        if self.headers.get_all("Host") != [host]:
+            self.refuse(421, f"This API answers only as {host}.")
+            return False
+        origin = self.headers.get_all("Origin")
+        if origin is not None and (len(origin) != 1 or origin[0] not in ALLOWED_ORIGINS):
+            self.refuse(403, "This origin may not use the API.")
+            return False
+        if urlsplit(self.path).path != PATH:
+            self.refuse(404, "Not found.")
+            return False
+        return True
 
     def read_body(self):
         """The request body, or None after answering a bad length."""
@@ -167,13 +196,11 @@ class Handler(BaseHTTPRequestHandler):
             length = int(self.headers.get("Content-Length", "0"))
         except ValueError:
             length = -1
-        if length < 0 or length > MAX_BODY:
-            # The unread body would be taken for the next request.
-            self.close_connection = True
-            if length < 0:
-                self.send_error_json(400, "The Content-Length is not a number.")
-            else:
-                self.send_error_json(413, "The body is too large.")
+        if length < 0:
+            self.refuse(400, "The Content-Length is not a number.")
+            return None
+        if length > MAX_BODY:
+            self.refuse(413, "The body is too large.")
             return None
         return self.rfile.read(length)
 
@@ -201,6 +228,9 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if not self.routed():
             return
+        if not is_json(self.headers.get("Content-Type")):
+            self.refuse(415, "The body must be application/json.")
+            return
         body = self.read_body()
         if body is None:
             return
@@ -219,7 +249,7 @@ class Handler(BaseHTTPRequestHandler):
     def refuse_method(self):
         if not self.routed():
             return
-        self.send_error_json(405, "Only GET and POST.", [("Allow", "GET, POST, OPTIONS")])
+        self.refuse(405, "Only GET and POST.", [("Allow", "GET, POST, OPTIONS")])
 
     do_PUT = refuse_method
     do_PATCH = refuse_method

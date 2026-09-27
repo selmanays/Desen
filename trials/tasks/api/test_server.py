@@ -19,6 +19,14 @@ import server  # noqa: E402
 
 APP = "http://127.0.0.1:8001"
 DESIGNED = "http://127.0.0.1:8003"
+OTHER_ORIGINS = [
+    "http://127.0.0.1:8000",
+    "http://127.0.0.1:8002",
+    "http://localhost:8001",
+    "https://127.0.0.1:8001",
+    "http://example.com",
+    "null",
+]
 
 
 class Running:
@@ -34,22 +42,35 @@ class Running:
         self.server.server_close()
         self.thread.join()
 
-    def request(self, method, path=server.PATH, body=None, headers=None):
-        """(status, headers, parsed JSON body or None)."""
+    def request(self, method, path=server.PATH, body=None, headers=None, content_type="application/json"):
+        """(status, headers, parsed JSON body or None). A body is sent as
+        `content_type` unless that is None; the headers are sent as given,
+        a list of pairs repeating a header, and name the Host unless they
+        give one or give it as None."""
         host, port = self.server.server_address[:2]
         connection = http.client.HTTPConnection(host, port, timeout=10)
         try:
             data = None if body is None else (body if isinstance(body, bytes) else json.dumps(body).encode())
-            sent = dict(headers or {})
+            pairs = list(headers.items() if isinstance(headers, dict) else headers or [])
+            names = {name.lower() for name, _ in pairs}
+            connection.putrequest(method, path, skip_host="host" in names, skip_accept_encoding=True)
+            for name, value in pairs:
+                if value is not None:
+                    connection.putheader(name, value)
             if data is not None:
-                sent.setdefault("Content-Type", "application/json")
-            connection.request(method, path, body=data, headers=sent)
+                if content_type is not None and "content-type" not in names:
+                    connection.putheader("Content-Type", content_type)
+                connection.putheader("Content-Length", str(len(data)))
+            connection.endheaders(data)
             response = connection.getresponse()
             raw = response.read()
             parsed = json.loads(raw) if raw else None
             return response.status, response.headers, parsed
         finally:
             connection.close()
+
+    def titles(self):
+        return [task["title"] for task in self.request("GET")[2]["data"]]
 
 
 class ServerTest(unittest.TestCase):
@@ -149,11 +170,54 @@ class ServerTest(unittest.TestCase):
                 self.assertEqual(headers["Access-Control-Allow-Origin"], origin)
                 self.assertEqual(headers["Vary"], "Origin")
                 self.assertIsNone(headers["Access-Control-Allow-Credentials"])
-        for origin in ["http://127.0.0.1:8000", "http://127.0.0.1:8002", "http://localhost:8001", "null"]:
-            _, headers, _ = api.request("GET", headers={"Origin": origin})
-            self.assertIsNone(headers["Access-Control-Allow-Origin"], origin)
         _, headers, _ = api.request("GET")
         self.assertIsNone(headers["Access-Control-Allow-Origin"])
+
+    def test_any_other_origin_gets_403_and_adds_nothing(self):
+        api = self.start()
+        for origin in OTHER_ORIGINS:
+            for method, body in [("GET", None), ("POST", {"title": origin}), ("OPTIONS", None)]:
+                status, headers, answer = api.request(method, body=body, headers={"Origin": origin})
+                self.assertEqual(status, 403, (origin, method))
+                self.assertIsNone(headers["Access-Control-Allow-Origin"], origin)
+                self.assertEqual(headers["Connection"], "close")
+                self.assertEqual(answer, {"message": "This origin may not use the API."})
+            # A form or a plain-text POST skips the preflight; it is refused too.
+            for content_type in ["text/plain", "application/x-www-form-urlencoded"]:
+                status, _, _ = api.request("POST", body=b"title=x", headers={"Origin": origin}, content_type=content_type)
+                self.assertEqual(status, 403, (origin, content_type))
+        status, _, _ = api.request("GET", headers=[("Origin", APP), ("Origin", "http://example.com")])
+        self.assertEqual(status, 403, "two origins")
+        self.assertEqual(api.titles(), [])
+
+    def test_a_post_that_is_not_json_gets_415(self):
+        api = self.start()
+        refused = ["text/plain", "text/plain; charset=utf-8", "application/x-www-form-urlencoded",
+                   "multipart/form-data; boundary=x", "application/jsonx", "text/json", None]
+        for content_type in refused:
+            for headers in [{}, {"Origin": APP}]:
+                status, _, answer = api.request("POST", body={"title": "Buy milk"}, headers=headers, content_type=content_type)
+                self.assertEqual(status, 415, content_type)
+                self.assertEqual(answer, {"message": "The body must be application/json."})
+        self.assertEqual(api.titles(), [])
+        for title, content_type in [("a", "application/json; charset=utf-8"), ("b", "Application/JSON"), ("c", " application/json ;")]:
+            self.assertEqual(api.request("POST", body={"title": title}, content_type=content_type)[0], 201, content_type)
+        self.assertEqual(api.titles(), ["a", "b", "c"])
+
+    def test_a_host_other_than_the_apis_own_gets_421(self):
+        api = self.start()
+        port = api.server.server_address[1]
+        other_port = 8787 if port != 8787 else 8788
+        hosts = [f"localhost:{port}", f"127.0.0.1:{other_port}", "127.0.0.1", f"[::1]:{port}", f"attacker.example:{port}", "", None]
+        for host in hosts:
+            for method, body in [("GET", None), ("POST", {"title": str(host)}), ("OPTIONS", None)]:
+                status, headers, _ = api.request(method, body=body, headers={"Host": host, "Origin": APP})
+                self.assertEqual(status, 421, (host, method))
+                self.assertEqual(headers["Connection"], "close")
+        status, _, _ = api.request("GET", headers=[("Host", f"127.0.0.1:{port}"), ("Host", f"127.0.0.1:{port}")])
+        self.assertEqual(status, 421, "two hosts")
+        self.assertEqual(api.request("GET", headers={"Host": f"127.0.0.1:{port}"})[0], 200)
+        self.assertEqual(api.titles(), [])
 
     def test_a_preflight_answers_204(self):
         api = self.start()
@@ -165,7 +229,7 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(headers["Access-Control-Allow-Headers"], "Content-Type")
         self.assertIsNone(headers["Access-Control-Allow-Credentials"])
         status, headers, _ = api.request("OPTIONS", headers={"Origin": "http://127.0.0.1:8000"})
-        self.assertEqual(status, 204)
+        self.assertEqual(status, 403)
         self.assertIsNone(headers["Access-Control-Allow-Origin"])
         self.assertEqual(api.request("OPTIONS", "/api/other", headers={"Origin": APP})[0], 404)
 
