@@ -6,3 +6,4 @@ pub mod hit;
 pub mod load;
 pub mod stream;
 pub mod style;
+pub mod text;
