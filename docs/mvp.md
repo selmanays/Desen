@@ -141,3 +141,19 @@ Playground, [playground.desen/](../playground.desen/) klasöründe language 1 il
 - [templates/page-item.dsn](../playground.desen/templates/page-item.dsn): Pages listesinin bir satırı ve "+ Page".
 - [templates/layer-row.dsn](../playground.desen/templates/layer-row.dsn): Layers ağacının bir satırı.
 - [templates/property-row.dsn](../playground.desen/templates/property-row.dsn): Properties panel'inin bir satırı: path, tek satırlık input ve hata metni.
+
+## Nasıl çalıştırılır
+
+Gereken tek şey Rust toolchain'idir; sürümü `rust-toolchain.toml` sabitler ve `wasm32-unknown-unknown` hedefini de kurar. Başka hiçbir dependency yoktur.
+
+```
+scripts/playground.sh
+```
+
+Script web shell'i WebAssembly olarak build eder, `web/`'e kopyalar ve `desen serve` ile [http://127.0.0.1:8000/](http://127.0.0.1:8000/) adresinde sunar. Tarayıcı package'ı `/app.dsnpkg`'den alır; bu archive `playground.desen/` klasöründen her istekte yeniden kurulur. Bir `.dsn` dosyası değişince sayfayı yenilemek yeter. Tasarım tarayıcının `localStorage`'ında saklanır.
+
+Diğer komutlar:
+- `cargo run -p desen-cli -- check playground.desen` package'ı kontrol eder.
+- `cargo run -p desen-cli -- fmt playground.desen` dosyaları canonical metne yazar.
+- `scripts/check.sh` yerel kapıdır: generator kontrolleri, fmt, clippy, bütün testler ve wasm build'i.
+- Playground'un ekransız senaryosu `cargo test -p desen-shell-web --test playground` ile çalışır. Açılış, Add, property yazma, commit ve yeniden açılış burada test edilir.
