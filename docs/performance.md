@@ -46,7 +46,7 @@ Yol haritasının 3. adımında girer.
 | Adım | İş |
 |---|---|
 | 0 | 10.000 ve 100.000 öğelik liste ölçümleri, native ve WebAssembly'de. Bugünün rakamları kaydedilir. |
-| 1 | Ölçülen düzeltmeler: atanmamış property'ler için node yok, property kimlikleri, metni ancak gerekince şekillendirmek, karesel algoritmaların giderilmesi. (Sürüyor.) |
+| 1 | Ölçülen düzeltmeler: atanmamış property'ler için node yok, property kimlikleri, metni ancak gerekince şekillendirmek, karesel algoritmaların giderilmesi. (Tamam: seçim değişimi 80 ms'den 2,5 ms'ye, 10.000 öğede bir düzenleme 1,8 sn'den 88 ms'ye indi.) |
 | 2 | Oracle: üç modda aynı akışı çalıştıran test düzeneği. |
 | 3 | Spec değişiklikleri ve `scroll.virtualization`'ın kaldırılması. |
 | 4 | Her scroller'da ayıklama, boyut ağacı, tutulan öğeler, kenar bütçesi. |

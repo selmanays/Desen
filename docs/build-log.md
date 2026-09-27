@@ -4,6 +4,24 @@ MVP'nin inşası sırasında yapılanların kısa kaydı. En yeni kayıt en üst
 
 ## 2026-09-27
 
+**15:30 — Performans yol haritasının 1. adımı tamam.** Dört dal birleşti; 1.000 test geçiyor. Ölçümler release build'de, native:
+
+| | Önce | Sonra |
+|---|---|---|
+| Playground: panel açılışı (1.196 thing kurulur) | 60 ms | 31 ms |
+| Playground: seçim değişimi | 70–80 ms | 2,5 ms |
+| Playground: Enter ile commit | 7,6 ms | 5,6 ms |
+| 10.000 öğe: açılış | 3,8 sn | 0,37 sn |
+| 10.000 öğe: bir öğeyi düzenlemek | 0,85–1,8 sn | 88 ms |
+| 10.000 öğe: kaydırma karesi | 371 ms | 133 ms |
+
+- **Property modeli:** Atanamayan property'ler artık reaktif node yaratmıyor; thing başına node sayısı 58'den 14,5'e düştü. Property'ler string yerine derlemede doğrulanan sayısal kimliklerle taşınıyor.
+- **Metin:** Sadece gereken an şekilleniyor; şekillenmiş metin paylaşılan, sınırlı bir önbellekte tutuluyor. Panel açılışında şekillenen paragraf 792'den 72'ye indi.
+- **Algoritmalar:** Anahtar eşleştirme, reaktif graf ve state hücresi sayımı karesel olmaktan çıktı; 10.000 öğede ölçümler artık doğrusal büyüyor.
+- **Playground:** Satırlar path'le anahtarlanıyor ve seçim değişince yerinde kalıyor.
+- **Doğrulama:** Her dalda çıktıların birebir aynı kaldığı, kare, piksel ve semantics özetleriyle doğrulandı.
+- **Kalan:** 10.000 öğede kaydırma hâlâ O(N). Engine her karede bütün thing'leri yokluyor. Bunu yol haritasının 4–6. adımları çözer.
+
 **14:45 — MVP 2 onaylandı, S0 başladı** ([mvp-2.md](mvp-2.md)). Kurucu küçük uygulama denemesini onayladı. Uygulama içi tarayıcıdaki playground kaydı `.work/backup/`'a yedeklendi. S0; iskeleti, yerel API'yi, deneme scriptini ve playground'u koruyan kapıları kuruyor. Ardından ikinci bir ajan, playground'u bilerek bozarak kapıların bunu yakaladığını kanıtlayacak. A1, macOS shell'in temeli birleşince; A4, performans dalgasının son ajanı birleşince başlayacak.
 
 **14:00 — macOS shell başladı.** Kurucu onayladı. İkinci bir shell, core'un web'e özgü varsayım taşımadığını sürekli kanıtlayacak. AppKit'e hiçbir kütüphane olmadan, doğrudan Objective-C runtime'ı üzerinden bağlanılıyor (decisions.md #6). İlk parti temeli kuruyor: pencere, piksellerin ekrana basılması, ekranın yenilenme hızında tick, package yükleme ve launch, mouse ve trackpad (web'in veremediği kaydırma fazları ve momentum dahil), boyut ve Retina ölçeği, diskte kalıcılık. İkinci parti klavyeyi, IME ile metin girişini, panoyu, imleci, menüleri ve platform ayarlarını ekleyecek.
@@ -154,6 +172,7 @@ Bu dalganın ortak arayüzleri önce yazıldı:
 Spec'e göre engine'in henüz yapmadığı ya da geç yaptığı şeyler. Her biri düzeltilecek; kapananlar buradan silinir.
 - **Metin girişi.** Tekerlek, çift tık sonrası, pencere focus kaybı, autoscroll ve layout task'ları, bir handler'ın odaktaki input'a yazdığını modelle hemen eşitlemiyor. Bir satır değişikliğiyle (readonly, düzenlenemez) biten bir session commit'ini bir task geç yapıyor (06 §9.3 madde 3). Core bir composition'ı kendisi bitirince shell'e `reset` göndermiyor (09 §6.1 madde 5).
 - **Scroll.** Ayıklanmış bir öğeye focus ya da `scroll` hedefi gidince öğe, hedef hesaplanmadan önce yerleşmiyor (S7 madde 7). Bir reveal ile anchor'ın üstüne ekleme aynı layout'a düşerse gösterilen thing görünüm dışında kalabiliyor (S13). İkisi de performans yol haritasının 4. adımında ele alınıyor ([performance.md](performance.md)).
+- **Anahtarlı liste.** Aynı task'ta bir kopya silinip başka bir kopya onun anahtarına yeniden adlandırılırsa iki kopya da aynı anahtarda kalıyor. Spec bu durumu da açıkça söylemiyor (07 §9 madde 5); beklenen kural, yeniden adlandırılanın anahtarı alması ve diğerinin unmount olmasıdır.
 - **Bind leaf'ler.** Controlled'dan uncontrolled'a geçen bir leaf son effective değerini tutmuyor (schema/00 §9.3 madde 5). Tasarımın yazdığı zoom değişikliklerinde görünümün merkezine göre offset düzeltmesi yok (S6). İkisi de playground'da oluşmuyor.
 
 ## Açık kararlar (sabah onayın gereken)

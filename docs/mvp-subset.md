@@ -119,9 +119,9 @@ Playground'un yazdığı ve okuduğu path'ler, domain'e göre:
 
 **Reaktivite** ([07](language/07-runtime.md) §5–§9):
 - Versiyonlu cell'ler, dinamik bağımlılık, lazy pull, derin eşitlik (§5).
-- `changes` watcher'ları: baseline, pending, round sırası (§6). Yaşam kuralı ve `property-row`'un `$shown` izleyicisi bunlardır.
+- `changes` watcher'ları: baseline, pending, round sırası (§6). Yaşam kuralı, `property-row`'un `$shown` izleyicisi ve başka bir seçimin hatasını ya da saklanmamış metnini tutan satırı sıfırlayan izleyicisi bunlardır.
 - Maintenance: `existence.mounted`, keyed `structure.each` reconciliation, mount ve unmount sırası, `lifecycle.mount`, recursion sınırı (§8–§9).
-- Performans: satır key'leri seçimi içerir, bu yüzden seçim değişince yüzlerce satır yeniden mount olur; `scroll.virtualization` sadece layout ve paint'i keser ([schema/03](language/schema/03-interaction-input.md) S7). Ölçüm ve 16 ms hedefi [engineering.md](engineering.md) Performans'tadır.
+- Performans: satırlar path'le key'lenir ve seçim değişince mount'lu kalır; sadece gösterdikleri değer değişir. `scroll.virtualization` sadece layout ve paint'i keser ([schema/03](language/schema/03-interaction-input.md) S7). Ölçüm ve 16 ms hedefi [engineering.md](engineering.md) Performans'tadır.
 
 **Dispatch** ([06](language/06-behavior.md) §4):
 - Bubble sırası, built-in'ler, emit kuyruğu (§4.4, §4.5, §4.8); template layer önce ([03](language/03-things.md) §5).
