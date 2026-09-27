@@ -27,6 +27,7 @@
 
 pub mod constants;
 pub mod keys;
+pub mod pointer;
 
 use desen_frame::Os;
 
