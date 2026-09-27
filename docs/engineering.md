@@ -85,7 +85,7 @@ desen-cli ──▶ desen-core
 
 - Her adım aynı sırayla ilerler: önce spec'teki ilgili kural, sonra test, sonra kod, sonra spec'e karşı kontrol, sonra commit.
 - Her commit derlenir ve bütün testlerden geçer. Commit mesajları İngilizcedir.
-- Adımlar [mvp.md](mvp.md)'deki sırayı izler:
+- Adımlar şu sırayı izler:
   1. parser ve formatter
   2. data.schema ve checker
   3. headless runtime

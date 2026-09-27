@@ -52,7 +52,7 @@ Girinti 2 boşluktur. Canonical sıra şöyledir:
 2. property'ler, ontology sırasıyla
 3. child thing'ler
 
-Küçük değerler tek satırdır. Büyük değerler yapılarına göre bölünür: 2 ya da daha fazla action içeren bir liste, çok elemanlı ya da iç içe bir record, declaration, list ya da `match`, her elemanı kendi satırında olacak şekilde yazılır. Bölünüp bölünmeyeceğini satır uzunluğu değil yapı belirler; aynı değer her zaman aynı biçimde yazılır ([08](language/08-document-editor.md)).
+Küçük değerler tek satırdır. Büyük değerler yapılarına göre bölünür: 2 ya da daha fazla action içeren bir liste, ya da 4'ten fazla elemanı olan, 2 seviyeden derin iç içe olan veya bölünen bir eleman taşıyan bir record, declaration, list ya da `match`, her elemanı kendi satırında olacak şekilde yazılır. Bölünüp bölünmeyeceğini satır uzunluğu değil yapı belirler; aynı değer her zaman aynı biçimde yazılır ([08](language/08-document-editor.md)).
 
 ## Değerler
 
@@ -70,7 +70,7 @@ Küçük değerler tek satırdır. Büyük değerler yapılarına göre bölün�
 | record | `{ x: 1, y: 2 }` |
 | none | `none` |
 
-`none`, property'nin atanmadığı anlamına gelir ve sadece bir ifadenin içinde yazılır: `… ? 44 : none`. Atanmamış bir property'nin satırı hiç yazılmaz; o zaman `data.schema`'daki default geçerlidir.
+`none`, property'nin atanmadığı anlamına gelir ve sadece bir ifadenin içinde yazılır: `… ? 44 : none`. Atanmamış bir property'nin satırı hiç yazılmaz; o zaman daha zayıf bir kaynak (template root'un satırı ya da `structure.spread`), o da yoksa `data.schema`'daki default geçerlidir.
 
 ## İfadeler
 

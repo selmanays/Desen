@@ -12,7 +12,8 @@ thing node-view
   layout.flow: $board and "layout.flow" not in $props ? free : none
   // presses, hover and cursor fall through to the canvas, which hit-tests the drawn things itself
   interaction.pointer.passthrough: true
-  // paths whose effect leaves the thing's own drawing, and values the canvas does not compute
+  // paths whose effect leaves the thing's own drawing, keys that spread does not take (handlers, declarations,
+  // structure.* and existence.mounted), and values the canvas does not compute
   state.derived: {
     $blocked = [
       "system.",
@@ -25,7 +26,8 @@ thing node-view
       "content.audio.playing",
       "content.embedded",
     ],
-    $props = to-map(filter(entries($node.properties), $e -> not some($blocked, $p -> starts-with($e.key, $p)) and match $e.value { expr: false, _: true }), $e -> $e.key, $e -> $e.value),
+    $spreadable = to-map(filter(self.data.schema.entries, $s -> match $s.class { leaf: $s.path != existence.mounted and not starts-with("{$s.path}", "structure."), group: $s.shorthand != none, alias | mode-group: true, _: false }), $s -> "{$s.path}", $s -> true),
+    $props = to-map(filter(entries($node.properties), $e -> $spreadable[$e.key] != none and not some($blocked, $p -> starts-with($e.key, $p)) and match $e.value { expr: false, _: true }), $e -> $e.key, $e -> $e.value),
   }
   structure.template: true
   structure.parameters: { $board: boolean = false, $node: Node }

@@ -73,7 +73,6 @@ fn alias_row_covers_in_schema_order() {
             // The tag writes `start`, `end`; covers follow data.schema order.
             covers: &["layout.distribution.padding.end", "layout.distribution.padding.start"],
             animatable: true,
-            range: Some("px"),
             options: "token length",
             tokens: true,
             ..empty("layout.distribution.padding.horizontal", Class::Alias, 1)
@@ -214,7 +213,13 @@ fn event_with_filter_arguments() {
         e.arguments,
         [SchemaArgument { name: "button", ty: "PointerButton?", default: "primary", required: false }]
     );
-    assert_eq!(e.payload, Some("position(space) button type pressure modifiers target over count"));
+    assert_eq!(
+        e.payload,
+        Some(
+            "{ position: (space: SpaceRef) → Point, button: PointerButton, type: PointerType, pressure: number, \
+             modifiers: Modifiers, target: thing, over: thing?, count: number }"
+        )
+    );
     assert_eq!((e.bubbles, e.activation, e.key), (true, Activation::Yes, None));
     assert_eq!(e.builtins.len(), 3);
     assert_eq!(e.options, "key enum primary, secondary, middle, back, forward ve none; actions");

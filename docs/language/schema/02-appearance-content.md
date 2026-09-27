@@ -9,8 +9,47 @@ Bu dosya ontology'nin 05 APPEARANCE ve 06 CONTENT alanlarının bütün `data.sc
 - Options sütunu [00-model](00-model.md) §15.2'nin biçimleriyle yazılır. Satırlar adlandırılmış bir ölçeğe bağlı değildir: `token T` type'ı uyan her token'ı sunar ([00-model](00-model.md) §15.4). Her ayarlanabilir satırda ifade türleri de ayrıca sunulur. Record alanlarının seçenekleri bu dosyanın alan tablolarındadır.
 - Token'ı olmayan bir package'a sunulacak default değerler açık bir sorudur ([00-model](00-model.md) §15.4). Sabit `steps …` listeleri bu yüzden geçici yer tutuculardır, normatif değer değildir: `tracking`, `max-lines`, `volume`, `rate`, `content.image.crop`, `content.vector.stroke.dash` satırlarınınkiler ve `Gradient`, `Stop`, `Shadow`, `Filter` ile `Shape` alanlarınınkiler.
 - Bu alanlarda static leaf ve declaration yoktur. Bind leaf'ler `content.video.time` ve `content.audio.time`'dır; tek handler `content.text.link`'tir.
-- Tablolardaki büyük harfli type adları `desen::` namespace'indedir ve [05-expressions-types-functions](../05-expressions-types-functions.md)'da tanımlıdır: `Paint`, `Gradient`, `Stop`, `Shadow`, `Filter`, `Blend`, `Run`, `RunStyle`, `TextRange`, `TextMetrics`, `Shape`, `Size`, `Rect`, `LoadStatus`, `MediaStatus`. `Align` [01-geometry-layout](01-geometry-layout.md)'tadır. Alanların anlamı bu dosyadadır.
+- Tablolardaki büyük harfli type adları `desen::` namespace'indedir; kaynakta `desen::Paint` diye yazılır. `Paint`, `Gradient`, `Stop`, `Shadow`, `Filter`, `Blend`, `Border`, `Typography`, `Run`, `RunStyle`, `TextRange`, `TextMetrics`, `Shape` ve `MediaStatus` bu dosyada tanımlıdır (Type'lar). `Size`, `Rect` ve `LoadStatus` [05-expressions-types-functions](../05-expressions-types-functions.md)'da, `Align` [01-geometry-layout](01-geometry-layout.md)'tadır. Alanların anlamı bu dosyadadır.
 - Büyük harfli sabit adları (SLOP, AUTOSCROLL, TOUCH_SELECTION_HANDLE, BUNDLED_FONTS, MATERIAL_BLUR, BLUR_SIGMA) [07-runtime](../07-runtime.md)'ın engine sabitleri tablosundadır. Bir sabit bir platform kullanıcı ayarına karşılık geliyorsa environment mesajındaki değer geçerlidir ve sabit sadece fallback'tir ([07-runtime](../07-runtime.md)). Kodlar [10-diagnostics](../10-diagnostics.md)'te tanımlıdır.
+
+
+## Type'lar
+
+```
+Paint       = color | Gradient
+Gradient    = { kind: linear | radial | angular, stops: list<Stop>, angle: angle?,
+                center: { x: length, y: length }?, radius: length?, offset: number? }
+Stop        = { at: number, color: color }
+Shadow      = { color: color, x: number?, y: number?, blur: number?, spread: number?,
+                inset: boolean? }
+Filter      = { kind: brightness | contrast | saturate | grayscale | sepia | invert | hue-rotate,
+                amount: number }
+Blend       = normal | multiply | screen | overlay | darken | lighten
+            | color-dodge | color-burn | hard-light | soft-light | difference
+            | exclusion | hue | saturation | hue-saturation | luminosity
+Border      = { width: length?, color: Paint?, style: (solid | dashed | dotted)? }
+Typography  = { font: font?, weight: number?, size: number?, line-height: number? }
+RunStyle    = { font: font?, weight: number?, italic: boolean?, size: number?,
+                tracking: length?, fill: Paint?, background: color?,
+                decoration: (underline | strikethrough | overline)? }
+Run         = { start: number, end: number, kind: symbol?, link: text?,
+                font: font?, weight: number?, italic: boolean?, size: number?,
+                tracking: length?, fill: Paint?, background: color?,
+                decoration: (underline | strikethrough | overline)? }
+TextRange   = { start: number, end: number }
+TextMetrics = { lines: number, width: number, height: number, baseline: number }
+Shape       = { kind: rect | ellipse | line | curve | label | picture,
+                x: number?, y: number?, width: number?, height: number?,
+                x2: number?, y2: number?, radius: number?, data: text?,
+                label: text?, font: font?, size: number?, weight: number?,
+                picture: image?, fill: Paint?, stroke: Paint?,
+                stroke-width: number?, opacity: number? }
+MediaStatus = empty | loading | ready | playing | ended | blocked | error
+```
+
+- Union üyelerinin sırası options sırasıdır. `Blend` W3C Compositing and Blending Level 1'in sırasıdır; `hue-saturation`, W3C'nin `color` blend mode'udur ([00-model](00-model.md) §19).
+- Optional bir alanın yazılmadığındaki değeri, alanların anlamı ve seçenekleri Appearance alanları ve Content alanları tablolarındadır; `Border` ve `Typography`'nin alanları PA0'dadır.
+- `Border` ve `Typography`, `appearance.border` ve `content.text` group'larının composite type'larıdır (PA0); bir collection onları `variables border: desen::Border` diye bildirebilir ([02-package](../02-package.md) §8.2).
 
 ---
 
@@ -35,9 +74,9 @@ Bu dosya ontology'nin 05 APPEARANCE ve 06 CONTENT alanlarının bütün `data.sc
 | path | class | type | default | options | notes |
 |---|---|---|---|---|---|
 | `appearance.border` | group | — | — | token | composite: `width`, `color`, `style` (PA0). A stroke along the box edge (PA4). |
-| `appearance.border.width` | group | — | — | token length | `px only`. shorthand `length` → `top`, `end`, `bottom`, `start`. The stroke width per side. |
-| `appearance.border.width.horizontal` | alias | — | — | token length | `px only`. shorthand `length` → `start`, `end`. |
-| `appearance.border.width.vertical` | alias | — | — | token length | `px only`. shorthand `length` → `top`, `bottom`. |
+| `appearance.border.width` | group | — | — | token length | shorthand `length` → `top`, `end`, `bottom`, `start`. The stroke width per side. |
+| `appearance.border.width.horizontal` | alias | — | — | token length | shorthand `length` → `start`, `end`. |
+| `appearance.border.width.vertical` | alias | — | — | token length | shorthand `length` → `top`, `bottom`. |
 | `appearance.border.width.top` | leaf | `length` | `0` | token length | `px only`, `range ≥ 0`. |
 | `appearance.border.width.end` | leaf | `length` | `0` | token length | `px only`, `range ≥ 0`. The right side in `ltr`. |
 | `appearance.border.width.bottom` | leaf | `length` | `0` | token length | `px only`, `range ≥ 0`. |
@@ -83,7 +122,7 @@ Kenarlar ve köşeler mantıksaldır ([00-model](00-model.md) §7.6): `start` ve
 
 ### Appearance alanları
 
-Type'lar [05-expressions-types-functions](../05-expressions-types-functions.md)'dadır; alanların aralıkları [00-model](00-model.md) §13'tedir. "Yazılmazsa", alan yazılmadığında geçerli değerdir; `required` alan yazılmak zorundadır. `Blend`'in üyeleri options sırasıdır; `hue-saturation`, W3C'nin `color` blend mode'udur.
+Type'lar yukarıdadır (Type'lar); alanların aralıkları [00-model](00-model.md) §13'tedir. "Yazılmazsa", alan yazılmadığında geçerli değerdir; `required` alan yazılmak zorundadır. `Blend`'in üyeleri options sırasıdır; `hue-saturation`, W3C'nin `color` blend mode'udur.
 
 **Gradient**
 
@@ -123,7 +162,7 @@ Type'lar [05-expressions-types-functions](../05-expressions-types-functions.md)'
 
 ### Boya modeli
 
-**PA0. Composite group'lar.** Bu dosyanın iki group'u [00-model](00-model.md) §7.3'teki composite token'ı alır. Composite type'ları çocuklarının satırlarından türer:
+**PA0. Composite group'lar.** Bu dosyanın iki group'u [00-model](00-model.md) §7.3'teki composite token'ı alır. Composite type'ları çocuklarının satırlarından türer ve `desen::Border` ile `desen::Typography` adlarını taşır (Type'lar):
 
 | Group | `composite` | Composite type | Coverage |
 |---|---|---|---|
@@ -483,7 +522,7 @@ Bold hiçbir zaman sentezlenmez.
 
 ### Content alanları
 
-Type'lar [05-expressions-types-functions](../05-expressions-types-functions.md)'dadır; alanların aralıkları [00-model](00-model.md) §13'tedir. `TextRange`'in indeksleri grapheme indeksidir ve `end` dahil değildir. `TextMetrics`'in `width`, `height` ve `baseline`'ı px'tir.
+Type'lar yukarıdadır (Type'lar); alanların aralıkları [00-model](00-model.md) §13'tedir. `TextRange`'in indeksleri grapheme indeksidir ve `end` dahil değildir. `TextMetrics`'in `width`, `height` ve `baseline`'ı px'tir.
 
 **Run.** `RunStyle`'ın alanları `Run`'ın stil alanlarıdır (`font`'tan `decoration`'a), aynı seçenek ve anlamlarla.
 
