@@ -450,6 +450,16 @@ pub unsafe fn view_point_from_window(view: *mut Object, point: NSPoint) -> NSPoi
     unsafe { send(view, sel!(c"convertPoint:fromView:"), (point, nil())) }
 }
 
+/// A point in the view's coordinates in the window's base coordinates.
+///
+/// # Safety
+/// As for [`view_bounds`].
+pub unsafe fn view_point_to_window(view: *mut Object, point: NSPoint) -> NSPoint {
+    // SAFETY: `-convertPoint:toView:` takes (NSPoint, NSView nullable) and
+    // returns NSPoint; nil means the window's base coordinates.
+    unsafe { send(view, sel!(c"convertPoint:toView:"), (point, nil())) }
+}
+
 /// A rect in the view's coordinates in the window's base coordinates.
 ///
 /// # Safety
@@ -577,6 +587,24 @@ impl NSEvent {
         };
         // SAFETY: nil or live.
         unsafe { Id::retain(ptr.cast()) }.ok_or(Error::Nil("+[NSEvent mouseEventWithType:…]"))
+    }
+
+    /// A tracking-area enter or exit event for `window` at `location`.
+    pub fn enter_exit(kind: usize, location: NSPoint, window: &NSWindow) -> Result<Id<NSEvent>, Error> {
+        let cls = ClassRef::get(c"NSEvent")?;
+        // SAFETY: `+enterExitEventWithType:location:modifierFlags:timestamp:
+        // windowNumber:context:eventNumber:trackingNumber:userData:` takes
+        // (NSEventType, NSPoint, NSEventModifierFlags, NSTimeInterval,
+        // NSInteger, id, NSInteger, NSInteger, void *) and returns +0.
+        let ptr: *mut Object = unsafe {
+            send(
+                cls.as_object(),
+                sel!(c"enterExitEventWithType:location:modifierFlags:timestamp:windowNumber:context:eventNumber:trackingNumber:userData:"),
+                (kind, location, 0usize, 0.0f64, window.number(), nil(), 0isize, 0isize, std::ptr::null_mut::<std::ffi::c_void>()),
+            )
+        };
+        // SAFETY: nil or live.
+        unsafe { Id::retain(ptr.cast()) }.ok_or(Error::Nil("+[NSEvent enterExitEventWithType:…]"))
     }
 
     /// The `NSEvent` of a Quartz event.

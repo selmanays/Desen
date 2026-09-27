@@ -19,7 +19,7 @@ use desen_frame::{
     WheelSource, WheelUnit,
 };
 
-use super::appkit::{self, NSApplication, NSWindow};
+use super::appkit::{self, NSApplication, NSEvent, NSWindow};
 use super::foundation::{NSDate, NSRunLoop, NSTimer};
 use super::objc::NSRect;
 use super::objc::{
@@ -243,6 +243,9 @@ fn steps() -> Vec<(&'static str, Step)> {
         ("idle", idle),
         ("wake", wake),
         ("fade", fade),
+        ("click", click),
+        ("drop", drop_thing),
+        ("capture", capture),
         ("end", end),
     ]
 }
@@ -467,6 +470,194 @@ fn shown(smoke: &Smoke) -> Result<Progress, String> {
     }
     if smoke.app.is_active() {
         return Err("the smoke run activated the app".into());
+    }
+    Ok(Progress::Done)
+}
+
+/// `NSEventType`s.
+const LEFT_MOUSE_DOWN: usize = 1;
+const LEFT_MOUSE_UP: usize = 2;
+const MOUSE_MOVED: usize = 5;
+const LEFT_MOUSE_DRAGGED: usize = 6;
+const MOUSE_EXITED: usize = 9;
+
+/// The Add tool's centre and box in the playground at 1280 × 800 points
+/// (its toolbar sits at the bottom of the canvas).
+const ADD_TOOL: Point = Point { x: 728.0, y: 764.0 };
+const ADD_TOOL_BOX: (f64, f64, f64, f64) = (703.7, 748.0, 48.3, 32.0);
+
+/// Sends a mouse event of `kind` at `at` (view points) to the view's
+/// `handler`, as AppKit or the tracking area calls it. A press cannot go
+/// through `-[NSWindow sendEvent:]`: AppKit does not pass a press to a
+/// window of an app that is not active when the view does not take the
+/// first mouse (the native behaviour, which the view keeps), and a smoke
+/// run is never active. Moves, enters and exits come from the tracking
+/// area, which synthesized events cannot drive.
+fn mouse(smoke: &Smoke, handler: &'static CStr, kind: usize, at: Point) -> Result<(), String> {
+    let view = smoke.view.as_object();
+    let point = NSPoint { x: f64::from(at.x), y: f64::from(at.y) };
+    // SAFETY: the view is live and in the window; main thread.
+    let location = unsafe { appkit::view_point_to_window(view, point) };
+    let event = if kind == MOUSE_EXITED {
+        NSEvent::enter_exit(kind, location, &smoke.window)
+    } else {
+        let pressure = if matches!(kind, LEFT_MOUSE_DOWN | LEFT_MOUSE_DRAGGED) { 1.0 } else { 0.0 };
+        NSEvent::mouse(kind, location, 0, &smoke.window, 1, pressure)
+    }
+    .map_err(|e| e.to_string())?;
+    // SAFETY: the view's mouse handlers take one NSEvent.
+    unsafe { send::<_, ()>(view, super::objc::Sel::register(handler), (event.as_object(),)) };
+    Ok(())
+}
+
+/// The ids sent since `mark` and whether each came back consumed; `None`
+/// until every one came back.
+fn answered(smoke: &Smoke, mark: usize) -> Option<Vec<(u64, InputKind, bool)>> {
+    let sent = smoke.trace.sent.borrow();
+    let results = smoke.trace.results.borrow();
+    sent.get(mark..)?
+        .iter()
+        .map(|(id, kind)| results.iter().find(|r| r.id == *id).map(|r| (*id, kind.clone(), r.consumed)))
+        .collect()
+}
+
+fn phases(inputs: &[(u64, InputKind, bool)]) -> Vec<(PointerPhase, bool)> {
+    inputs
+        .iter()
+        .filter_map(|(_, kind, consumed)| match kind {
+            InputKind::Pointer(p) => Some((p.kind, *consumed)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The pointer inputs sent since `mark`, once all came back.
+fn pointer_answers(smoke: &Smoke) -> Option<Vec<(PointerPhase, bool)>> {
+    answered(smoke, smoke.mark.get()).map(|inputs| phases(&inputs))
+}
+
+/// Waits for a frame after `smoke.value` frames whose damage covers the
+/// box (x, y, width, height in points).
+fn repainted(smoke: &Smoke, (x, y, w, h): (f64, f64, f64, f64)) -> bool {
+    let frames = smoke.trace.frames.borrow();
+    frames.get(smoke.value.get() as usize..).into_iter().flatten().any(|f| {
+        let s = f.density;
+        let (x0, y0, x1, y1) = (x * s, y * s, (x + w) * s, (y + h) * s);
+        f.damage.iter().any(|d| {
+            let (dx0, dy0) = (f64::from(d.x), f64::from(d.y));
+            let (dx1, dy1) = (dx0 + f64::from(d.width), dy0 + f64::from(d.height));
+            dx0 < x1 && x0 < dx1 && dy0 < y1 && y0 < dy1
+        })
+    })
+}
+
+/// The frame's pixel at a point, premultiplied RGBA.
+fn pixel(smoke: &Smoke, at: Point) -> Option<[u8; 4]> {
+    let image = smoke.view.with_state(|s| s.frame_image()).flatten()?;
+    let x = (f64::from(at.x) * image.scale) as usize;
+    let y = (f64::from(at.y) * image.scale) as usize;
+    let p = image.bytes.get((y * image.width + x) * 4..)?.get(..4)?;
+    Some([p[0], p[1], p[2], p[3]])
+}
+
+/// Starts a pointer step: marks what is there and sends `events`.
+fn send_mice(smoke: &Smoke, events: &[(&'static CStr, usize, Point)]) -> Result<Progress, String> {
+    smoke.mark.set(smoke.trace.sent.borrow().len());
+    smoke.value.set(smoke.trace.frames.borrow().len() as f64);
+    for &(handler, kind, at) in events {
+        mouse(smoke, handler, kind, at)?;
+    }
+    smoke.stage.set(1);
+    Ok(Progress::Wait)
+}
+
+/// A click on the Add tool: the release comes back consumed (the tool's
+/// click handler) and the next frame repaints the tool, now active.
+fn click(smoke: &Smoke) -> Result<Progress, String> {
+    if smoke.stage.get() == 0 {
+        return send_mice(
+            smoke,
+            &[
+                (c"mouseMoved:", MOUSE_MOVED, ADD_TOOL),
+                (c"mouseDown:", LEFT_MOUSE_DOWN, ADD_TOOL),
+                (c"mouseUp:", LEFT_MOUSE_UP, ADD_TOOL),
+            ],
+        );
+    }
+    let Some(answers) = pointer_answers(smoke) else { return Ok(Progress::Wait) };
+    use PointerPhase::{Down, Move, Up};
+    if answers.iter().map(|a| a.0).collect::<Vec<_>>() != [Move, Down, Up]
+        || answers.get(2) != Some(&(Up, true))
+    {
+        return Err(format!("the click came back as {answers:?}"));
+    }
+    if !repainted(smoke, ADD_TOOL_BOX) {
+        return Ok(Progress::Wait);
+    }
+    // Inside the tool, left of its label.
+    let fill = pixel(smoke, Point { x: 712.0, y: 752.0 }).ok_or("no frame")?;
+    if fill != [0x0D, 0x99, 0xFF, 0xFF] {
+        return Err(format!("the Add tool shows {fill:?}, not the active blue"));
+    }
+    Ok(Progress::Done)
+}
+
+/// Where a click drops a new thing: on the canvas, clear of the panels.
+const DROP: Point = Point { x: 500.0, y: 300.0 };
+const DROP_BOX: (f64, f64, f64, f64) = (490.0, 290.0, 20.0, 20.0);
+
+/// A click on the canvas with the Add tool drops a new thing there: the
+/// release comes back consumed, the next frame marks the thing, and the
+/// document is stored.
+fn drop_thing(smoke: &Smoke) -> Result<Progress, String> {
+    if smoke.stage.get() == 0 {
+        return send_mice(
+            smoke,
+            &[
+                (c"mouseMoved:", MOUSE_MOVED, DROP),
+                (c"mouseDown:", LEFT_MOUSE_DOWN, DROP),
+                (c"mouseUp:", LEFT_MOUSE_UP, DROP),
+            ],
+        );
+    }
+    let Some(answers) = pointer_answers(smoke) else { return Ok(Progress::Wait) };
+    if answers.last() != Some(&(PointerPhase::Up, true)) {
+        return Err(format!("the canvas click came back as {answers:?}"));
+    }
+    if !repainted(smoke, DROP_BOX) {
+        return Ok(Progress::Wait);
+    }
+    let data =
+        smoke.view.with_state(|s| s.with_session(|s| s.data().clone())).flatten().ok_or("no session")?;
+    let stored = std::fs::read_dir(data.storage()).map(|d| d.count()).unwrap_or(0);
+    if stored == 0 {
+        return Err("the new thing's document was not stored".into());
+    }
+    Ok(Progress::Done)
+}
+
+/// A press captures the pointer: dragged out of the view and released
+/// there, it sends moves and the release but no `leave` until after the
+/// release (09 §4.4; 06 §5.11 item 1).
+fn capture(smoke: &Smoke) -> Result<Progress, String> {
+    let outside = Point { x: -20.0, y: 300.0 };
+    if smoke.stage.get() == 0 {
+        return send_mice(
+            smoke,
+            &[
+                (c"mouseDown:", LEFT_MOUSE_DOWN, CANVAS),
+                (c"mouseDragged:", LEFT_MOUSE_DRAGGED, Point { x: 300.0, y: 300.0 }),
+                (c"mouseExited:", MOUSE_EXITED, outside),
+                (c"mouseDragged:", LEFT_MOUSE_DRAGGED, outside),
+                (c"mouseUp:", LEFT_MOUSE_UP, outside),
+            ],
+        );
+    }
+    let Some(answers) = pointer_answers(smoke) else { return Ok(Progress::Wait) };
+    use PointerPhase::{Down, Leave, Move, Up};
+    let order: Vec<PointerPhase> = answers.iter().map(|a| a.0).collect();
+    if order != [Down, Move, Move, Up, Leave] {
+        return Err(format!("the capture came back as {answers:?}"));
     }
     Ok(Progress::Done)
 }

@@ -21,8 +21,8 @@ use super::appkit::{self, NSApplication, NSEvent, NSWindow};
 use super::ffi::{BOOL, Object, YES};
 use super::foundation::{NSDate, NSRunLoop, NSTimer, preferred_language, time_zone_name};
 use super::objc::{
-    ClassBuilder, ClassRef, Error, Id, MainThread, Message, Method, NSPoint, NSRect, NSSize, Sel,
-    autoreleasepool, bool_of, ivar_offset, method, nil, object_type, sel, send, send_super, to_bool,
+    ClassBuilder, ClassRef, Error, Id, MainThread, Message, Method, NSRect, NSSize, Sel, autoreleasepool,
+    bool_of, ivar_offset, method, nil, object_type, sel, send, send_super, to_bool,
 };
 use super::quartz;
 use crate::events::{
@@ -780,13 +780,4 @@ extern "C" fn dealloc(this: Id_, _cmd: Sel) {
         // superclass.
         unsafe { send_super::<_, ()>(this, superclass, sel!(c"dealloc"), ()) }
     }
-}
-
-/// A window-relative point of `view`, for synthesized events.
-///
-/// # Safety
-/// `view` is a live view in a window; main thread.
-pub unsafe fn window_point(view: Id_, point: NSPoint) -> NSPoint {
-    // SAFETY: `-convertPoint:toView:` takes (NSPoint, NSView nullable).
-    unsafe { send(view, sel!(c"convertPoint:toView:"), (point, nil())) }
 }
