@@ -3,61 +3,8 @@
 //! path data, `https` URLs, keyframes and easing records.
 
 use crate::interaction::keys::{ChordError, KeyNameError, parse_chord, parse_key_name};
-use crate::interaction::{CharData, Segmenter};
-use crate::unicode;
+use crate::text::segment::EngineUnicode;
 use crate::value::Value;
-
-/// The engine's Unicode data for the key name and chord parsers.
-pub(crate) struct UnicodeData;
-
-impl Segmenter for UnicodeData {
-    fn next_grapheme(&self, text: &str, offset: usize) -> usize {
-        unicode::next_grapheme_boundary(text, offset).unwrap_or(text.len())
-    }
-
-    fn prev_grapheme(&self, text: &str, offset: usize) -> usize {
-        unicode::prev_grapheme_boundary(text, offset).unwrap_or(0)
-    }
-
-    fn next_word_boundary(&self, text: &str, offset: usize) -> usize {
-        unicode::next_word_boundary(text, offset).unwrap_or(text.len())
-    }
-
-    fn prev_word_boundary(&self, text: &str, offset: usize) -> usize {
-        unicode::prev_word_boundary(text, offset).unwrap_or(0)
-    }
-
-    fn is_word_like(&self, segment: &str) -> bool {
-        segment.chars().any(|c| {
-            let category = unicode::general_category(c);
-            category.is_letter() || category.is_number()
-        })
-    }
-}
-
-impl CharData for UnicodeData {
-    fn nfc(&self, text: &str) -> String {
-        unicode::nfc(text)
-    }
-
-    // The core has no case tables of its own yet; std's mapping is the
-    // Unicode default mapping (a full mapping of one character is simple).
-    fn simple_lowercase(&self, c: char) -> char {
-        let mut lower = c.to_lowercase();
-        match (lower.next(), lower.next()) {
-            (Some(l), None) => l,
-            _ => c,
-        }
-    }
-
-    fn simple_uppercase(&self, c: char) -> char {
-        let mut upper = c.to_uppercase();
-        match (upper.next(), upper.next()) {
-            (Some(u), None) => u,
-            _ => c,
-        }
-    }
-}
 
 fn key_name_message(error: &KeyNameError) -> String {
     match error {
@@ -73,12 +20,12 @@ fn key_name_message(error: &KeyNameError) -> String {
 
 /// Why `text` is not a key name, or `None`.
 pub(crate) fn key_name_error(text: &str) -> Option<String> {
-    parse_key_name(text, &UnicodeData, &UnicodeData).err().map(|e| key_name_message(&e))
+    parse_key_name(text, &EngineUnicode, &EngineUnicode).err().map(|e| key_name_message(&e))
 }
 
 /// Why `text` is not a chord, or `None`.
 pub(crate) fn chord_error(text: &str) -> Option<String> {
-    let error = parse_chord(text, &UnicodeData, &UnicodeData).err()?;
+    let error = parse_chord(text, &EngineUnicode, &EngineUnicode).err()?;
     Some(match error {
         ChordError::Empty => "a chord is never empty".to_string(),
         ChordError::EmptyPart { .. } => "a chord has no empty part around `+`".to_string(),
