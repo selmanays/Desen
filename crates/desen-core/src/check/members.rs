@@ -115,12 +115,7 @@ impl Checker<'_> {
             }
         };
         let value = &member.value;
-        if value.is_none() {
-            self.report(
-                "D2112",
-                "`none` is never the whole value of a line; delete the line to leave it unset.",
-                At::Value(value),
-            );
+        if self.whole_none(value, "line") {
             return Some(form);
         }
         match &form {
@@ -209,6 +204,20 @@ impl Checker<'_> {
             }
         }
         Some(form)
+    }
+
+    /// D2112: `none` is never the whole value of a property or argument
+    /// line (schema/00 §6.1 item 3). `line` names what to delete.
+    pub fn whole_none(&mut self, value: &Value, line: &str) -> bool {
+        if !value.is_none() {
+            return false;
+        }
+        self.report(
+            "D2112",
+            format!("`none` is never the whole value of a line; delete the {line} to leave it unset."),
+            At::Value(value),
+        );
+        true
     }
 
     /// The payload of a custom event a handler key selects.

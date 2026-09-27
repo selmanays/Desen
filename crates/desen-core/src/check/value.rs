@@ -61,7 +61,7 @@ pub fn check_value(key: &str, source: &str) -> CheckedValue {
             }
             Err(mut diagnostics) => checker.out.append(&mut diagnostics),
         }
-    } else {
+    } else if !checker.whole_none(&member.value, "argument") {
         let cx = Cx::new(None, EventTy::Any).reactive(true);
         checker.expr(&member.value, None, &cx);
     }

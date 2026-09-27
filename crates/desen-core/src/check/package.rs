@@ -724,12 +724,7 @@ impl<'a> Checker<'a> {
                 self.expr(&member.value, None, &cx_for(site));
                 continue;
             };
-            if member.value.is_none() {
-                self.report(
-                    "D2112",
-                    "`none` is never the whole value of a line; delete the argument to leave it unset.",
-                    At::Value(&member.value),
-                );
+            if self.whole_none(&member.value, "argument") {
                 continue;
             }
             let ty = self.decl_type(root, *index);

@@ -851,6 +851,7 @@ fn check_value_reports_panel_errors() {
         ("content.text.value", "trim(1)", "D2601"),
         ("content.text.value", "uid()", "D2508"),
         ("geometry.size.width", "none", "D2112"),
+        ("label", "none", "D2112"),
         ("content.text.value", "\"a\" + \"b\"", "D2501"),
         ("state.local", "{ $p: desen::Point = { x: 1 } }", "D2407"),
     ];
