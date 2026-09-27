@@ -24,6 +24,7 @@
 
 pub mod diag;
 pub mod layout;
+pub mod paint;
 pub mod reactive;
 pub mod schema;
 pub mod types;
