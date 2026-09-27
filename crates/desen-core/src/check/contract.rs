@@ -33,11 +33,10 @@ fn member_root(decl: &MemberDecl, data: bool) -> String {
 }
 
 /// Calls `f` on every node of a written type, outside in.
-fn type_nodes(value: &Value, f: &mut dyn FnMut(&Value, &Node) -> bool) {
+fn type_nodes(value: &Value, f: &mut dyn FnMut(&Value, &Node)) {
     let Some(node) = value.as_node() else { return };
-    if f(value, node) {
-        for_each_child(node, &mut |child| type_nodes(child, f));
-    }
+    f(value, node);
+    for_each_child(node, &mut |child| type_nodes(child, f));
 }
 
 impl Checker<'_> {
@@ -275,7 +274,8 @@ impl Checker<'_> {
 
     /// The nodes of written types that `pick` keeps, with their places:
     /// the location of each node on the canonical text and what `pick`
-    /// took from it.
+    /// took from it. Every node is looked at, also inside a kept one: a
+    /// union may hold another in a member (`low | list<a | b>`).
     fn picked<T>(
         &self,
         values: &[(&Value, String)],
@@ -283,16 +283,14 @@ impl Checker<'_> {
     ) -> Vec<Picked<T>> {
         let mut out = Vec::new();
         for (value, identity) in values {
-            type_nodes(value, &mut |at, node| match pick(at, node) {
-                Some(taken) => {
+            type_nodes(value, &mut |at, node| {
+                if let Some(taken) = pick(at, node) {
                     out.push(Picked {
                         location: self.locate(At::Value(at)),
                         identity: identity.clone(),
                         taken,
                     });
-                    false
                 }
-                None => true,
             });
         }
         out
@@ -378,8 +376,9 @@ impl Checker<'_> {
     }
 
     /// D4004 for a union the contract cannot map to JSON (04 §8.2 item 5),
-    /// with the package's types resolved. An inner union that breaks the
-    /// rule is reported and not looked into again.
+    /// with the package's types resolved: each written union on its own,
+    /// also one inside another's member. The document keeps unions flat
+    /// (08 §2.6 item 2), so no union is a direct member of another.
     fn contract_unions(&mut self, contract: &Contract) {
         let nodes = all_nodes(contract);
         let unions = |at: &Value, node: &Node| matches!(node, Node::TUnion { .. }).then(|| at.clone());

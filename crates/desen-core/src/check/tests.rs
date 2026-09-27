@@ -1206,6 +1206,11 @@ fn contract_types() {
     ] {
         expect_contract("D4004", &with(&format!("{member}\n")), "");
     }
+    // A union inside another union's member is checked on its own.
+    clean_contract(&with("data nested(): low | list<high | { n: number }>\n"), "");
+    for member in ["action a(x: low | list<text | number>): none", "data d(): low | { v: high | text }"] {
+        assert_eq!(contract_codes(&with(&format!("{member}\n")), ""), ["D4004"], "{member}");
+    }
     // A misplaced `stream` or `none` in the contract is D4004, not D2402.
     let codes = contract_codes(&with("type Bad\n  s: stream<text>\n\ndata bad(): Bad\n"), "");
     assert_eq!(codes, ["D4004"]);
