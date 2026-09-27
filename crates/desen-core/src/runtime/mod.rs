@@ -33,9 +33,23 @@
 //!   b)`) and payload positions go to `Host::readout_call`; after a layout
 //!   pass that changed geometry call `mark_layout_changed`, so every value
 //!   that read geometry recomputes (07 §7.2 item 4).
+//! - **Pointer order.** For a press that takes focus from an input, the
+//!   engine dispatches `input.commit` and drains its emits in the same task
+//!   before the press (06 §9.3 item 4); `dispatch_to_disabled` delivers the
+//!   commit of an input whose session ended because it became disabled.
+//! - **Layout tasks.** `mark_layout_changed` and `has_pending_work` say
+//!   whether a layout task should run (07 §7.3); it is `begin_task(Layout)`,
+//!   the engine's sync step and effects, then `end_task`.
 //! - **Output.** `take_diagnostics` drains runtime diagnostics (R codes
 //!   with runtime identities, 10 §5); task results carry effects such as
 //!   `storage-write` (09 §5.5); `store()` is the persistence store.
+//!
+//! Not in this runtime yet: the actions `focus`, `scroll`, `navigate`,
+//! `open`, `close`, `copy`, `invoke`, `cancel`, `reload`, `undo`, `redo`
+//! and the timers (running one is R7005 and rolls its savepoint back);
+//! handles and `network.*` keys; data sources (reading one is R7005);
+//! history; overlay layers, navigation and deep links; the live state
+//! limit (R7206).
 
 pub mod globals;
 pub mod persist;
