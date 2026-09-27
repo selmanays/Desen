@@ -1418,10 +1418,9 @@ fn a_far_canvas_takes_every_wheel_pixel_and_exact_zoom_steps() {
     assert!((zoom - std::f64::consts::SQRT_2).abs() < 1e-12, "{zoom}");
 }
 
-#[test]
-fn a_zoom_no_gesture_made_keeps_the_viewport_centre_in_place() {
-    // A 200 × 200 canvas zoomable 0.25..8 over 1000 × 1000 px of content,
-    // scrolled to (100, 100): its centre shows world (200, 200).
+/// A 200 × 200 canvas (2) zoomable 0.25..8 over 1000 × 1000 px of
+/// content, at `offset` on both axes.
+fn zoom_canvas(offset: f64) -> Rc<RefCell<Fake>> {
     let mut fake = Fake::default();
     fake.add(1, None, &[("geometry.size.width", sym("fill")), ("geometry.size.height", sym("fill"))]);
     fake.add(
@@ -1434,37 +1433,63 @@ fn a_zoom_no_gesture_made_keeps_the_viewport_centre_in_place() {
             ("scroll.axis", sym("both")),
             ("scroll.zoom.min", n(0.25)),
             ("scroll.zoom.max", n(8.0)),
-            ("scroll.offset", pipeline::point_value(100.0, 100.0)),
+            ("scroll.offset", pipeline::point_value(offset, offset)),
         ],
     );
     fake.add(3, Some(2), &[("geometry.size.width", n(1000.0)), ("geometry.size.height", n(1000.0))]);
-    let fake = Rc::new(RefCell::new(fake));
+    Rc::new(RefCell::new(fake))
+}
+
+/// The effective zoom and offset of the canvas (2) in the last layout.
+fn canvas_view(engine: &Engine) -> (f64, crate::layout::Point) {
+    let p = engine.pipeline();
+    let state = p.layout().node(p.node_of(2).unwrap()).unwrap().scroll.unwrap();
+    (state.zoom, state.offset)
+}
+
+#[test]
+fn a_zoom_no_gesture_made_keeps_the_viewport_centre_in_place() {
+    // Scrolled to (100, 100), the canvas's centre shows world (200, 200).
+    let fake = zoom_canvas(100.0);
     let mut engine = running(&fake);
-    let state = |engine: &Engine| {
-        let p = engine.pipeline();
-        p.layout().node(p.node_of(2).unwrap()).unwrap().scroll.unwrap()
-    };
+    let at = |x: f64| crate::layout::Point::new(x, x);
     let point = |x: f64| pipeline::point_value(x, x);
     // S6: the design writes the zoom; the world point under the viewport
     // centre stays, and the corrected offset is written back with it.
     fake.borrow_mut().set(2, "scroll.zoom.value", n(2.0));
     nudge(&mut engine, 3.0, 1);
-    assert_eq!((state(&engine).zoom, state(&engine).offset), (2.0, crate::layout::Point::new(150.0, 150.0)));
+    assert_eq!(canvas_view(&engine), (2.0, at(150.0)));
     assert_eq!(offset_leaf(&fake), Some(point(150.0)));
     // A lower max clamps the zoom to 1.6 about the centre too.
     fake.borrow_mut().set(2, "scroll.zoom.max", n(1.6));
     nudge(&mut engine, 4.0, 2);
-    assert_eq!(state(&engine).zoom, 1.6);
-    assert_eq!(state(&engine).offset, crate::layout::Point::new(137.5, 137.5));
+    assert_eq!(canvas_view(&engine), (1.6, at(137.5)));
     assert_eq!(fake.borrow().leaf(2, "scroll.zoom.value"), Some(n(1.6)));
     assert_eq!(offset_leaf(&fake), Some(point(137.5)));
     // So does a new value of a one-way zoom expression.
     fake.borrow_mut().one_way.push((2, "scroll.zoom.value"));
     fake.borrow_mut().set(2, "scroll.zoom.value", n(1.0));
     nudge(&mut engine, 5.0, 3);
-    assert_eq!(state(&engine).zoom, 1.0);
-    assert_eq!(state(&engine).offset, crate::layout::Point::new(100.0, 100.0));
+    assert_eq!(canvas_view(&engine), (1.0, at(100.0)));
     assert_eq!(offset_leaf(&fake), Some(point(100.0)));
+}
+
+#[test]
+fn a_zoom_corrects_a_one_way_offset_from_the_offset_it_shows() {
+    // The one-way offset (2000, 2000) is clamped to (800, 800): the
+    // canvas's centre shows world (900, 900).
+    let fake = zoom_canvas(2000.0);
+    fake.borrow_mut().one_way.push((2, "scroll.offset"));
+    let mut engine = running(&fake);
+    let at = |x: f64| crate::layout::Point::new(x, x);
+    assert_eq!(canvas_view(&engine), (1.0, at(800.0)));
+    // S6: a zoom to 2 keeps world (900, 900) under the centre, which the
+    // offset shown before the change gives, not the expression's value.
+    fake.borrow_mut().set(2, "scroll.zoom.value", n(2.0));
+    nudge(&mut engine, 3.0, 1);
+    assert_eq!(canvas_view(&engine), (2.0, at(850.0)));
+    // The one-way leaf keeps its expression's value (schema/00 §9.3 item 4).
+    assert_eq!(offset_leaf(&fake), Some(pipeline::point_value(2000.0, 2000.0)));
 }
 
 fn pinch(t: f64, id: u64, phase: desen_frame::GesturePhase, scale: f32, at: Point) -> Message {
