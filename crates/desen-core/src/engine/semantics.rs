@@ -26,6 +26,8 @@ use std::rc::Rc;
 use desen_frame::{Rect, SemanticsDiff, SemanticsNode};
 
 use crate::layout;
+use crate::leaf;
+use crate::schema::Leaf;
 use crate::value::Value;
 
 use super::facts::Facts;
@@ -130,16 +132,16 @@ fn optional_text(value: Value) -> Option<Rc<str>> {
     }
 }
 
-fn flag(leaves: &mut dyn Leaves, path: &str) -> Option<bool> {
-    match leaves.leaf(path) {
+fn flag(leaves: &mut dyn Leaves, leaf: Leaf) -> Option<bool> {
+    match leaves.leaf(leaf) {
         Value::Boolean(b) => Some(b),
         _ => None,
     }
 }
 
 /// A `(boolean | mixed)?` state as its text.
-fn tristate(leaves: &mut dyn Leaves, path: &str) -> Option<&'static str> {
-    match leaves.leaf(path) {
+fn tristate(leaves: &mut dyn Leaves, leaf: Leaf) -> Option<&'static str> {
+    match leaves.leaf(leaf) {
         Value::Boolean(b) => Some(truth(b)),
         Value::Symbol(name) if &*name == "mixed" => Some("mixed"),
         _ => None,
@@ -207,7 +209,7 @@ struct Lines {
     /// It has an `interaction.pointer.click` handler.
     click: bool,
     /// The `accessibility` leaves a line of it can set; `None` when any.
-    accessibility: Option<Vec<&'static str>>,
+    accessibility: Option<Vec<Leaf>>,
     /// A line of it can set `input.required`.
     required: bool,
 }
@@ -225,18 +227,18 @@ fn lines(program: &dyn Program, thing: ThingId) -> Lines {
 /// which is what an unset value stands for here.
 struct Own<'s, 'g, 'l> {
     leaves: SceneLeaves<'s, 'g>,
-    assigned: Option<&'l [&'static str]>,
+    assigned: Option<&'l [Leaf]>,
 }
 
 impl Leaves for Own<'_, '_, '_> {
-    fn leaf(&mut self, path: &str) -> Value {
+    fn leaf(&mut self, leaf: Leaf) -> Value {
         if let Some(assigned) = self.assigned
-            && path.starts_with("accessibility.")
-            && !assigned.contains(&path)
+            && leaf.path().starts_with("accessibility.")
+            && !assigned.contains(&leaf)
         {
             return Value::None;
         }
-        self.leaves.leaf(path)
+        self.leaves.leaf(leaf)
     }
 }
 
@@ -253,15 +255,15 @@ fn own<'s, 'g, 'l>(
 fn read(program: &mut dyn Program, geometry: &Geometry<'_>, thing: ThingId, lines: &Lines) -> Read {
     let leaves = &mut own(program, geometry, thing, lines);
     Read {
-        role: match leaves.leaf("accessibility.role") {
+        role: match leaves.leaf(leaf!("accessibility.role")) {
             Value::Symbol(role) => Some(role),
             _ => None,
         },
-        label: optional_text(leaves.leaf("accessibility.label")),
-        text: text_of(leaves.leaf("content.text.value")),
-        hidden: flag(leaves, "accessibility.semantics.hidden") == Some(true),
-        modal: flag(leaves, "accessibility.semantics.modal") == Some(true),
-        order: match leaves.leaf("accessibility.reading-order") {
+        label: optional_text(leaves.leaf(leaf!("accessibility.label"))),
+        text: text_of(leaves.leaf(leaf!("content.text.value"))),
+        hidden: flag(leaves, leaf!("accessibility.semantics.hidden")) == Some(true),
+        modal: flag(leaves, leaf!("accessibility.semantics.modal")) == Some(true),
+        order: match leaves.leaf(leaf!("accessibility.reading-order")) {
             Value::Number(x) if x.is_finite() => x,
             _ => 0.0,
         },
@@ -278,29 +280,32 @@ fn detail(
 ) -> Detail {
     let leaves = &mut own(program, geometry, thing, lines);
     let (input_value, placeholder) = if input {
-        (Some(text_of(leaves.leaf("input.value"))), Some(text_of(leaves.leaf("input.placeholder"))))
+        (
+            Some(text_of(leaves.leaf(leaf!("input.value")))),
+            Some(text_of(leaves.leaf(leaf!("input.placeholder")))),
+        )
     } else {
         (None, None)
     };
     Detail {
-        description: optional_text(leaves.leaf("accessibility.description")),
-        value: optional_text(leaves.leaf("accessibility.value.text")),
+        description: optional_text(leaves.leaf(leaf!("accessibility.description"))),
+        value: optional_text(leaves.leaf(leaf!("accessibility.value.text"))),
         input_value,
         placeholder,
         // A3's derivation of `required` reads it on every node; where no
         // line can set it, it is its default, false.
-        required: lines.required && flag(leaves, "input.required") == Some(true),
-        selected: flag(leaves, "accessibility.state.selected"),
-        checked: tristate(leaves, "accessibility.state.checked"),
-        pressed: tristate(leaves, "accessibility.state.pressed"),
-        expanded: flag(leaves, "accessibility.state.expanded"),
-        disabled: flag(leaves, "accessibility.state.disabled"),
-        busy: flag(leaves, "accessibility.state.busy") == Some(true),
-        readonly: flag(leaves, "accessibility.state.readonly"),
-        required_state: flag(leaves, "accessibility.state.required"),
-        invalid: flag(leaves, "accessibility.state.invalid"),
-        current: flag(leaves, "accessibility.state.current") == Some(true),
-        has_popup: match leaves.leaf("accessibility.state.has-popup") {
+        required: lines.required && flag(leaves, leaf!("input.required")) == Some(true),
+        selected: flag(leaves, leaf!("accessibility.state.selected")),
+        checked: tristate(leaves, leaf!("accessibility.state.checked")),
+        pressed: tristate(leaves, leaf!("accessibility.state.pressed")),
+        expanded: flag(leaves, leaf!("accessibility.state.expanded")),
+        disabled: flag(leaves, leaf!("accessibility.state.disabled")),
+        busy: flag(leaves, leaf!("accessibility.state.busy")) == Some(true),
+        readonly: flag(leaves, leaf!("accessibility.state.readonly")),
+        required_state: flag(leaves, leaf!("accessibility.state.required")),
+        invalid: flag(leaves, leaf!("accessibility.state.invalid")),
+        current: flag(leaves, leaf!("accessibility.state.current")) == Some(true),
+        has_popup: match leaves.leaf(leaf!("accessibility.state.has-popup")) {
             Value::Symbol(kind) => POPUPS.iter().copied().find(|p| **p == *kind),
             _ => None,
         },

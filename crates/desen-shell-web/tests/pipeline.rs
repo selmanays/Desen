@@ -10,6 +10,7 @@ use std::rc::Rc;
 use desen_core::engine::style::{ScrollState, layout_style, visuals};
 use desen_core::layout::{self, Layout, LayoutTree, NoText};
 use desen_core::paint::{FrameBuilder, GlyphOutline, GlyphSource, Node, PaintTree, Rect64, Window};
+use desen_core::schema::Leaf;
 use desen_core::value::{Color, Value};
 use desen_frame::Size;
 use desen_render_cpu::Renderer;
@@ -28,11 +29,11 @@ struct Thing {
     leaves: Vec<(&'static str, Value)>,
 }
 
-fn leaves_of(values: &[(&'static str, Value)]) -> impl FnMut(&str) -> Value + use<> {
+fn leaves_of(values: &[(&'static str, Value)]) -> impl FnMut(Leaf) -> Value + use<> {
     let map: BTreeMap<String, Value> = values.iter().map(|(k, v)| (k.to_string(), v.clone())).collect();
-    move |path: &str| {
-        map.get(path).cloned().unwrap_or_else(|| {
-            let default = desen_core::schema::entry(path).map_or("none", |e| e.default);
+    move |leaf: Leaf| {
+        map.get(leaf.path()).cloned().unwrap_or_else(|| {
+            let default = leaf.entry().map_or("none", |e| e.default);
             desen_core::syntax::parse_expr(default).unwrap_or(Value::None)
         })
     }

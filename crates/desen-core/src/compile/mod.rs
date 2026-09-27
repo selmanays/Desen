@@ -30,7 +30,7 @@ use std::rc::Rc;
 use crate::check::{EachKey, Typing};
 use crate::diag::Diagnostic;
 use crate::eval::{NodeStatics, Statics};
-use crate::schema::{self, Class};
+use crate::schema::{self, Class, Leaf};
 use crate::syntax::document::{Package, ThingId, ThingTree};
 use crate::syntax::node::{DeclEntry, Node};
 use crate::types::lower::{NameContext, lower, lower_param};
@@ -68,8 +68,8 @@ pub struct FileDef {
 /// Where one covered leaf takes its value from a line's value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Target {
-    /// A leaf or mode-group path.
-    pub leaf: &'static str,
+    /// A leaf or mode group.
+    pub leaf: Leaf,
     /// For a composite line, the record field that carries the leaf's value.
     pub field: Option<&'static str>,
 }
@@ -81,7 +81,7 @@ pub struct PropLine {
     pub key: Rc<str>,
     pub value: Value,
     /// The leaves the line assigns through its shorthand (or itself).
-    pub whole: Vec<&'static str>,
+    pub whole: Vec<Leaf>,
     /// For a composite group, the leaves each record field assigns.
     pub composite: Vec<Target>,
     /// schema/00 §7.4: the number of leaves the line assigns.
@@ -90,7 +90,7 @@ pub struct PropLine {
 
 impl PropLine {
     /// Whether the line can assign `leaf`.
-    pub fn covers(&self, leaf: &str) -> bool {
+    pub fn covers(&self, leaf: Leaf) -> bool {
         self.whole.contains(&leaf) || self.composite.iter().any(|t| t.leaf == leaf)
     }
 }
@@ -820,22 +820,24 @@ fn prop_line(key: &str, value: &Value) -> Option<PropLine> {
     let entry = schema::entry(key)?;
     let mut whole = Vec::new();
     let mut composite = Vec::new();
+    // A shorthand's or alias's `covers` lists leaves only (schema/00 §3.1).
+    let covered = |covers: &'static [&'static str]| covers.iter().filter_map(|path| Leaf::of(path));
     match entry.class {
-        Class::Leaf | Class::ModeGroup => whole.push(entry.path),
-        Class::Alias => whole.extend(entry.covers.iter().copied()),
+        Class::Leaf | Class::ModeGroup => whole.extend(Leaf::of(entry.path)),
+        Class::Alias => whole.extend(covered(entry.covers)),
         Class::Group => {
             if entry.shorthand.is_some() {
-                whole.extend(entry.covers.iter().copied());
+                whole.extend(covered(entry.covers));
             }
             for field in entry.composite {
-                let Some(child) = schema::entry(&format!("{}.{field}", entry.path)) else { continue };
+                let path = format!("{}.{field}", entry.path);
+                let Some(child) = schema::entry(&path) else { continue };
                 match child.class {
                     Class::Leaf | Class::ModeGroup => {
-                        composite.push(Target { leaf: child.path, field: Some(field) })
+                        composite.extend(Leaf::of(&path).map(|leaf| Target { leaf, field: Some(field) }))
                     }
-                    Class::Group | Class::Alias => {
-                        composite.extend(child.covers.iter().map(|leaf| Target { leaf, field: Some(field) }))
-                    }
+                    Class::Group | Class::Alias => composite
+                        .extend(covered(child.covers).map(|leaf| Target { leaf, field: Some(field) })),
                     _ => {}
                 }
             }

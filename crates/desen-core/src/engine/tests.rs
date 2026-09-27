@@ -16,6 +16,7 @@ use super::*;
 use desen_frame::{TextEvent, TextInputPhase, TextRange};
 
 use crate::runtime::BindSource;
+use crate::schema::Leaf;
 use crate::value::{Color, Value};
 
 mod depth;
@@ -119,7 +120,8 @@ impl Scene for Shared {
         }));
     }
 
-    fn leaf(&mut self, geometry: &Geometry<'_>, thing: ThingId, path: &str) -> Value {
+    fn leaf(&mut self, geometry: &Geometry<'_>, thing: ThingId, leaf: Leaf) -> Value {
+        let path = leaf.path();
         let fake = self.0.borrow();
         let Some(t) = fake.things.iter().find(|t| t.id == thing) else { return default_of(path) };
         if let Some(rule) = t.rules.get(path) {
@@ -139,8 +141,8 @@ impl Scene for Shared {
         false
     }
 
-    fn bind_source(&mut self, _geometry: &Geometry<'_>, thing: ThingId, leaf: &str) -> BindSource {
-        if self.0.borrow().one_way.iter().any(|&(t, l)| t == thing && l == leaf) {
+    fn bind_source(&mut self, _geometry: &Geometry<'_>, thing: ThingId, leaf: Leaf) -> BindSource {
+        if self.0.borrow().one_way.iter().any(|&(t, l)| t == thing && l == leaf.path()) {
             BindSource::OneWay
         } else {
             BindSource::Uncontrolled
@@ -189,8 +191,8 @@ impl Scene for Live {
         self.scene.things(out);
     }
 
-    fn leaf(&mut self, geometry: &Geometry<'_>, thing: ThingId, path: &str) -> Value {
-        self.scene.leaf(geometry, thing, path)
+    fn leaf(&mut self, geometry: &Geometry<'_>, thing: ThingId, leaf: Leaf) -> Value {
+        self.scene.leaf(geometry, thing, leaf)
     }
 
     fn set_readout(&mut self, geometry: &Geometry<'_>, thing: ThingId, path: &str, value: Value) -> bool {
@@ -201,7 +203,7 @@ impl Scene for Live {
         self.scene.layout_changed(geometry)
     }
 
-    fn bind_source(&mut self, geometry: &Geometry<'_>, thing: ThingId, leaf: &str) -> BindSource {
+    fn bind_source(&mut self, geometry: &Geometry<'_>, thing: ThingId, leaf: Leaf) -> BindSource {
         self.scene.bind_source(geometry, thing, leaf)
     }
 }
@@ -269,12 +271,11 @@ impl Program for Live {
         program::Effects::default()
     }
 
-    fn write_bind(&mut self, geometry: &Geometry<'_>, thing: ThingId, leaf: &str, value: Value) -> bool {
-        let Some(path) = crate::schema::entry(leaf).map(|e| e.path) else { return false };
-        if self.scene.bind_source(geometry, thing, path) == BindSource::OneWay {
+    fn write_bind(&mut self, geometry: &Geometry<'_>, thing: ThingId, leaf: Leaf, value: Value) -> bool {
+        if self.scene.bind_source(geometry, thing, leaf) == BindSource::OneWay {
             return false;
         }
-        self.scene.0.borrow_mut().set(thing, path, value);
+        self.scene.0.borrow_mut().set(thing, leaf.path(), value);
         true
     }
 
@@ -1525,7 +1526,7 @@ fn a_running_package_reads_the_anchored_offset() {
     assert_eq!(bounds(&engine, a).y, -20.0);
     // `self.scroll.offset` reads the effective, anchored offset.
     let geometry = engine.pipeline.geometry();
-    let offset = engine.program.leaf(&geometry, list, "scroll.offset");
+    let offset = engine.program.leaf(&geometry, list, crate::leaf!("scroll.offset"));
     assert_eq!(offset, pipeline::point_value(0.0, 100.0));
 }
 
@@ -1547,7 +1548,7 @@ fn running_app(app: &str) -> Engine {
 fn shown(engine: &mut Engine, path: &str) -> Value {
     let thing = engine.find(&format!("screens/app.dsn#app/{path}")).unwrap();
     let geometry = engine.pipeline.geometry();
-    engine.program.leaf(&geometry, thing, "content.text.value")
+    engine.program.leaf(&geometry, thing, crate::leaf!("content.text.value"))
 }
 
 /// A key press with modifiers and, for a paste chord, the clipboard text.

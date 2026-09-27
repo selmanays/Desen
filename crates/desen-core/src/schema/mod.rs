@@ -203,6 +203,118 @@ pub fn entries() -> &'static [SchemaEntry] {
     ENTRIES
 }
 
+/// A leaf or a mode group (schema/00 §3.1), named by its entry's position
+/// in ontology order. The runtime and the engine read and store leaves by
+/// it; the path text is for identities, diagnostics and `data.schema`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Leaf(u16);
+
+impl Leaf {
+    /// The leaf or mode group at `path`; `None` for an unknown path and
+    /// for an entry of another class.
+    pub fn of(path: &str) -> Option<Leaf> {
+        let index = index_of(path)?;
+        ENTRIES.get(index).filter(|e| is_leaf(e.class))?;
+        u16::try_from(index).ok().map(Leaf)
+    }
+
+    /// The leaf or mode group at `path`, found in a constant: what
+    /// [`leaf!`](crate::leaf) expands to. There an unknown path stops the
+    /// build.
+    #[doc(hidden)]
+    pub const fn known(path: &str) -> Leaf {
+        let found = Leaf::find(path);
+        assert!(found.is_some(), "not a leaf or mode group of data.schema");
+        match found {
+            Some(leaf) => leaf,
+            None => Leaf(0),
+        }
+    }
+
+    /// `of` as a `const fn`: a binary search of the paths sorted by bytes.
+    const fn find(path: &str) -> Option<Leaf> {
+        let (mut low, mut high) = (0, BY_NAME.len());
+        while low < high {
+            let middle = low + (high - low) / 2;
+            let (name, index) = BY_NAME[middle];
+            match compare_bytes(name.as_bytes(), path.as_bytes()) {
+                std::cmp::Ordering::Less => low = middle + 1,
+                std::cmp::Ordering::Greater => high = middle,
+                std::cmp::Ordering::Equal => {
+                    let found = index as usize;
+                    return if found < ENTRIES.len() && is_leaf(ENTRIES[found].class) {
+                        Some(Leaf(index))
+                    } else {
+                        None
+                    };
+                }
+            }
+        }
+        None
+    }
+
+    /// Every leaf and mode group in ontology order.
+    pub fn all() -> impl Iterator<Item = Leaf> {
+        ENTRIES
+            .iter()
+            .enumerate()
+            .filter(|(_, e)| is_leaf(e.class))
+            .filter_map(|(index, _)| u16::try_from(index).ok().map(Leaf))
+    }
+
+    /// The position of its entry in ontology order: its index in
+    /// [`entries`].
+    pub fn index(self) -> usize {
+        usize::from(self.0)
+    }
+
+    /// Its entry.
+    pub fn entry(self) -> Option<&'static SchemaEntry> {
+        ENTRIES.get(self.index())
+    }
+
+    /// Its path.
+    pub fn path(self) -> &'static str {
+        self.entry().map_or("", |e| e.path)
+    }
+
+    /// A bind leaf (schema/00 §9).
+    pub fn is_bind(self) -> bool {
+        self.entry().is_some_and(|e| e.bind != Bind::No)
+    }
+}
+
+const fn is_leaf(class: Class) -> bool {
+    matches!(class, Class::Leaf | Class::ModeGroup)
+}
+
+/// Byte order, as `<[u8]>::cmp` gives it, in a `const fn`.
+const fn compare_bytes(a: &[u8], b: &[u8]) -> std::cmp::Ordering {
+    let mut i = 0;
+    while i < a.len() && i < b.len() {
+        if a[i] != b[i] {
+            return if a[i] < b[i] { std::cmp::Ordering::Less } else { std::cmp::Ordering::Greater };
+        }
+        i += 1;
+    }
+    if a.len() < b.len() {
+        std::cmp::Ordering::Less
+    } else if a.len() > b.len() {
+        std::cmp::Ordering::Greater
+    } else {
+        std::cmp::Ordering::Equal
+    }
+}
+
+/// The [`Leaf`](crate::schema::Leaf) of a leaf or mode-group path written
+/// in the source, found when compiling: an unknown path does not build.
+#[macro_export]
+macro_rules! leaf {
+    ($path:literal) => {
+        const { $crate::schema::Leaf::known($path) }
+    };
+}
+
 fn index_of(path: &str) -> Option<usize> {
     BY_NAME
         .binary_search_by(|(name, _)| name.as_bytes().cmp(path.as_bytes()))

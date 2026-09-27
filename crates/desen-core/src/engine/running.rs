@@ -16,6 +16,7 @@ use crate::diag::Diagnostic;
 use crate::eval::{EvalError, EvalResult};
 use crate::layout;
 use crate::runtime::{self, BindSource, Effect, Host, LaunchOptions, Runtime, TaskResult};
+use crate::schema::Leaf;
 use crate::syntax::document::Package;
 use crate::value::{ThingRef, Value};
 
@@ -326,13 +327,13 @@ impl Scene for Running {
         self.groups = used;
     }
 
-    fn leaf(&mut self, geometry: &Geometry<'_>, thing: ThingId, path: &str) -> Value {
+    fn leaf(&mut self, geometry: &Geometry<'_>, thing: ThingId, leaf: Leaf) -> Value {
         let Some(r) = self.ref_of(thing) else {
-            let default = crate::schema::entry(path).map_or("none", |e| e.default);
+            let default = leaf.entry().map_or("none", |e| e.default);
             return crate::syntax::parse_expr(default).unwrap_or(Value::None);
         };
         let mut host = Readouts { geometry, names: &self.names };
-        self.runtime.leaf(&mut host, r, path)
+        self.runtime.leaf(&mut host, r, leaf)
     }
 
     fn set_readout(&mut self, geometry: &Geometry<'_>, thing: ThingId, path: &str, value: Value) -> bool {
@@ -362,11 +363,11 @@ impl Scene for Running {
         self.ref_of(thing).is_some_and(|r| self.runtime.leaves_unchanged_since(r, mark))
     }
 
-    fn assigned(&self, thing: ThingId, prefix: &str) -> Option<Vec<&'static str>> {
+    fn assigned(&self, thing: ThingId, prefix: &str) -> Option<Vec<Leaf>> {
         self.runtime.assigned(self.ref_of(thing)?, prefix)
     }
 
-    fn bind_source(&mut self, geometry: &Geometry<'_>, thing: ThingId, leaf: &str) -> BindSource {
+    fn bind_source(&mut self, geometry: &Geometry<'_>, thing: ThingId, leaf: Leaf) -> BindSource {
         let Some(r) = self.ref_of(thing) else { return BindSource::Uncontrolled };
         let mut host = Readouts { geometry, names: &self.names };
         self.runtime.bind_source(&mut host, r, leaf)
@@ -466,7 +467,7 @@ impl Program for Running {
         effects(self.runtime.environment_task(&mut host, t, &update))
     }
 
-    fn write_bind(&mut self, geometry: &Geometry<'_>, thing: ThingId, leaf: &str, value: Value) -> bool {
+    fn write_bind(&mut self, geometry: &Geometry<'_>, thing: ThingId, leaf: Leaf, value: Value) -> bool {
         let Some(r) = self.ref_of(thing) else { return false };
         let mut host = Readouts { geometry, names: &self.names };
         self.runtime.builtin_write(&mut host, r, leaf, value).unwrap_or(false)

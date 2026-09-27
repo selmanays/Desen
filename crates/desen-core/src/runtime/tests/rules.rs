@@ -1,6 +1,7 @@
 //! Rules of spec 03, 06 and 07 on small packages.
 
 use super::*;
+use crate::leaf;
 use crate::value::Record;
 
 fn codes(h: &mut Harness) -> Vec<String> {
@@ -464,18 +465,21 @@ fn a_two_way_input_value_takes_built_in_writes() {
     let s = h.find("screens/s.dsn#s");
     let [two, one, free] = ["two", "one", "free"].map(|n| h.find(&format!("screens/s.dsn#s/{n}")));
     let host = &mut *h.host;
-    assert_eq!(h.rt.bind_source(host, two, "input.value"), BindSource::TwoWay);
-    assert_eq!(h.rt.bind_source(host, one, "input.value"), BindSource::OneWay);
-    assert_eq!(h.rt.bind_source(host, free, "input.value"), BindSource::Uncontrolled);
-    assert_eq!(h.rt.builtin_write(host, two, "input.value", Value::text("ab")), Ok(true));
-    assert_eq!(h.rt.builtin_write(host, free, "input.value", Value::text("typed")), Ok(true));
+    assert_eq!(h.rt.bind_source(host, two, leaf!("input.value")), BindSource::TwoWay);
+    assert_eq!(h.rt.bind_source(host, one, leaf!("input.value")), BindSource::OneWay);
+    assert_eq!(h.rt.bind_source(host, free, leaf!("input.value")), BindSource::Uncontrolled);
+    assert_eq!(h.rt.builtin_write(host, two, leaf!("input.value"), Value::text("ab")), Ok(true));
+    assert_eq!(h.rt.builtin_write(host, free, leaf!("input.value"), Value::text("typed")), Ok(true));
     assert_eq!(h.state(s, "text"), Value::text("ab"));
     assert_eq!(h.leaf(two, "input.value"), Value::text("ab"));
     assert_eq!(h.leaf(free, "input.value"), Value::text("typed"));
     assert_eq!(h.leaf(one, "input.value"), Value::text("fixed"));
     assert_eq!(h.leaf(free, "interaction.focus.focusable"), Value::symbol("auto"));
-    assert_eq!(h.rt.effective(&mut *h.host, free, "interaction.focus.focusable"), Value::Boolean(true));
-    assert_eq!(h.rt.effective(&mut *h.host, free, "interaction.cursor"), Value::symbol("i-beam"));
+    assert_eq!(
+        h.rt.effective(&mut *h.host, free, leaf!("interaction.focus.focusable")),
+        Value::Boolean(true)
+    );
+    assert_eq!(h.rt.effective(&mut *h.host, free, leaf!("interaction.cursor")), Value::symbol("i-beam"));
 }
 
 /// schema/00 §9.2 item 2: a line whose value is an lvalue is two-way
@@ -496,11 +500,11 @@ fn a_two_way_bind_to_an_optional_that_is_none_takes_built_in_writes() {
     let s = h.find("screens/s.dsn#s");
     let [list, other] = ["list", "other"].map(|n| h.find(&format!("screens/s.dsn#s/{n}")));
     let host = &mut *h.host;
-    let leaf = "manipulation.selection.value";
+    let leaf = leaf!("manipulation.selection.value");
     assert_eq!(h.rt.bind_source(host, list, leaf), BindSource::TwoWay);
     assert_eq!(h.rt.builtin_write(host, list, leaf, Value::text("a")), Ok(true));
     assert_eq!(h.state(s, "sel"), Value::text("a"));
-    assert_eq!(h.leaf(list, leaf), Value::text("a"));
+    assert_eq!(h.leaf(list, leaf.path()), Value::text("a"));
 
     let host = &mut *h.host;
     assert_eq!(h.rt.builtin_write(host, other, leaf, Value::None), Ok(true));
@@ -509,7 +513,7 @@ fn a_two_way_bind_to_an_optional_that_is_none_takes_built_in_writes() {
     assert_eq!(h.rt.bind_source(host, other, leaf), BindSource::TwoWay);
     assert_eq!(h.rt.builtin_write(host, other, leaf, Value::text("c")), Ok(true));
     assert_eq!(h.state(s, "picked"), Value::text("c"));
-    assert_eq!(h.leaf(other, leaf), Value::text("c"));
+    assert_eq!(h.leaf(other, leaf.path()), Value::text("c"));
     assert!(h.diagnostics().is_empty());
 }
 
@@ -527,12 +531,16 @@ fn effective_leaves_inherit() {
     let s = h.find("screens/s.dsn#s");
     let b = h.find("screens/s.dsn#s/a/b");
     let host = &mut *h.host;
-    assert_eq!(h.rt.effective(host, b, "existence.visible"), Value::Boolean(false));
-    assert_eq!(h.rt.leaf(host, b, "existence.visible"), Value::Boolean(true));
-    assert_eq!(h.rt.effective(host, b, "layout.direction"), Value::symbol("rtl"));
-    assert_eq!(h.rt.effective(host, s, "layout.direction"), Value::symbol("ltr"), "from the environment");
-    assert_eq!(h.rt.effective(host, b, "interaction.cursor"), Value::symbol("pointer"));
-    assert_eq!(h.rt.effective(host, b, "existence.enabled"), Value::Boolean(true));
+    assert_eq!(h.rt.effective(host, b, leaf!("existence.visible")), Value::Boolean(false));
+    assert_eq!(h.rt.leaf(host, b, leaf!("existence.visible")), Value::Boolean(true));
+    assert_eq!(h.rt.effective(host, b, leaf!("layout.direction")), Value::symbol("rtl"));
+    assert_eq!(
+        h.rt.effective(host, s, leaf!("layout.direction")),
+        Value::symbol("ltr"),
+        "from the environment"
+    );
+    assert_eq!(h.rt.effective(host, b, leaf!("interaction.cursor")), Value::symbol("pointer"));
+    assert_eq!(h.rt.effective(host, b, leaf!("existence.enabled")), Value::Boolean(true));
 }
 
 #[test]
@@ -1052,9 +1060,9 @@ fn show_and_hide_override_visibility_until_remount() {
     let s = h.find("screens/s.dsn#s");
     let inside = h.find("screens/s.dsn#s/panel/inside");
     h.click(s);
-    assert_eq!(h.rt.effective(&mut *h.host, inside, "existence.visible"), Value::Boolean(false));
+    assert_eq!(h.rt.effective(&mut *h.host, inside, leaf!("existence.visible")), Value::Boolean(false));
     h.fire(s, "interaction.pointer.double-click", Payload::none());
-    assert_eq!(h.rt.effective(&mut *h.host, inside, "existence.visible"), Value::Boolean(true));
+    assert_eq!(h.rt.effective(&mut *h.host, inside, leaf!("existence.visible")), Value::Boolean(true));
     h.fire(s, "interaction.pointer.context", Payload::none());
     assert_eq!(codes(&mut h), ["R7106"]);
 }

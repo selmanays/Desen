@@ -14,8 +14,10 @@ use crate::interaction::scroll::ScrollbarFade;
 use crate::layout::{
     self, Direction, Layout, LayoutTree, MAX_NODE_ID, Matrix, NoText, NodeId, PositionMode, Rect, Size, Style,
 };
+use crate::leaf;
 use crate::paint::{FrameBuilder, PaintTree};
 use crate::runtime::{BindSource, THING_DEPTH};
+use crate::schema::Leaf;
 use crate::text::paragraph::{ParagraphKind, TextBox, TextMetrics};
 use crate::text::{FontRegistry, TextMeasurer};
 use crate::value::{Record, Value};
@@ -211,15 +213,15 @@ pub(super) struct SceneLeaves<'s, 'g> {
 }
 
 impl Leaves for SceneLeaves<'_, '_> {
-    fn leaf(&mut self, path: &str) -> Value {
-        self.scene.leaf(self.geometry, self.thing, path)
+    fn leaf(&mut self, leaf: Leaf) -> Value {
+        self.scene.leaf(self.geometry, self.thing, leaf)
     }
 }
 
 impl SceneLeaves<'_, '_> {
     /// Where one of the thing's bind leaves takes its value from.
-    fn bind_source(&mut self, path: &str) -> BindSource {
-        self.scene.bind_source(self.geometry, self.thing, path)
+    fn bind_source(&mut self, leaf: Leaf) -> BindSource {
+        self.scene.bind_source(self.geometry, self.thing, leaf)
     }
 }
 
@@ -272,7 +274,7 @@ pub struct Pipeline {
     /// The things left out for the first time, not reported yet.
     refused: Vec<ThingId>,
     /// The sync step's writes after the last layout pass (07 §7.4).
-    sync: Vec<(ThingId, &'static str, Value)>,
+    sync: Vec<(ThingId, Leaf, Value)>,
     seen: Vec<Option<Seen>>,
     /// Applied layout input that no layout has computed yet.
     pending: bool,
@@ -405,7 +407,7 @@ impl Pipeline {
     /// The sync step's writes after the last layout pass (07 §7.4): the
     /// effective `scroll.offset` and `scroll.zoom.value` of each scroller
     /// whose leaf reads another value. The layout task makes them first.
-    pub(super) fn sync_writes(&self) -> &[(ThingId, &'static str, Value)] {
+    pub(super) fn sync_writes(&self) -> &[(ThingId, Leaf, Value)] {
         &self.sync
     }
 
@@ -435,7 +437,7 @@ impl Pipeline {
                 }
                 let value = point_value(state.offset.x, state.offset.y);
                 if hold.seen_offset.as_ref() != Some(&value) {
-                    self.sync.push((entry.thing, "scroll.offset", value));
+                    self.sync.push((entry.thing, leaf!("scroll.offset"), value));
                 }
             }
             if !sources.zoom_one_way() {
@@ -445,7 +447,7 @@ impl Pipeline {
                 }
                 let value = number(state.zoom);
                 if hold.seen_zoom.as_ref() != Some(&value) {
-                    self.sync.push((entry.thing, "scroll.zoom.value", value));
+                    self.sync.push((entry.thing, leaf!("scroll.zoom.value"), value));
                 }
             }
         }
@@ -558,15 +560,15 @@ impl Pipeline {
             }
             let geometry = Geometry::new(&self.tree, &self.layout, &self.nodes, &self.parents, self.live);
             let mut leaves = SceneLeaves { scene: &mut *scene, geometry: &geometry, thing: thing.id };
-            let scroller = matches!(leaves.leaf("scroll.scrollable"), Value::Boolean(true));
+            let scroller = matches!(leaves.leaf(leaf!("scroll.scrollable")), Value::Boolean(true));
             let sources = scroller.then(|| ScrollSources {
-                offset: leaves.bind_source("scroll.offset"),
-                zoom: leaves.bind_source("scroll.zoom.value"),
+                offset: leaves.bind_source(leaf!("scroll.offset")),
+                zoom: leaves.bind_source(leaf!("scroll.zoom.value")),
             });
             let scroll_state = match sources {
                 Some(sources) => {
-                    let offset = leaves.leaf("scroll.offset");
-                    let zoom = leaves.leaf("scroll.zoom.value");
+                    let offset = leaves.leaf(leaf!("scroll.offset"));
+                    let zoom = leaves.leaf(leaf!("scroll.zoom.value"));
                     let hold = self.scroll.entry(thing.id).or_default();
                     hold.sync(offset, zoom, sources);
                     ScrollState { offset: hold.offset, zoom: hold.zoom }
@@ -579,21 +581,21 @@ impl Pipeline {
                 // preedit (I3).
                 let value = match editing.filter(|e| e.thing == thing.id) {
                     Some(e) => Rc::from(e.display.as_str()),
-                    None => text_of(leaves.leaf("input.value")),
+                    None => text_of(leaves.leaf(leaf!("input.value"))),
                 };
                 if value.is_empty() {
-                    (text_of(leaves.leaf("input.placeholder")), true)
+                    (text_of(leaves.leaf(leaf!("input.placeholder"))), true)
                 } else {
                     (value, false)
                 }
             } else {
-                (text_of(leaves.leaf("content.text.value")), false)
+                (text_of(leaves.leaf(leaf!("content.text.value"))), false)
             };
             let shows_text = kind.is_input() || !text.is_empty();
             let mut style = layout_style(&mut leaves, scroll_state, shows_text);
             style.each_group = thing.each;
             let direction = style.direction.unwrap_or(inherited);
-            let z = match leaves.leaf("geometry.position.z") {
+            let z = match leaves.leaf(leaf!("geometry.position.z")) {
                 Value::Number(z) if z.is_finite() => z,
                 _ => 0.0,
             };

@@ -194,7 +194,7 @@ pub(crate) fn suspend(cx: &mut Cx<'_>, g: &mut G, start: bool) {
 }
 
 fn enabled(cx: &mut Cx<'_>, g: &mut G, thing: ThingRef) -> bool {
-    !matches!(props::effective(cx, g, thing, "existence.enabled"), Ok(Value::Boolean(false)))
+    !matches!(props::effective(cx, g, thing, crate::leaf!("existence.enabled")), Ok(Value::Boolean(false)))
 }
 
 /// What a dispatch did (06 §4.6, §9.5).

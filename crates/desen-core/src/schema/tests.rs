@@ -454,3 +454,51 @@ fn readouts_functions_and_requests() {
     assert!(request("system.window.focused").is_none());
     assert_eq!(handler("input.commit").map(|e| e.activation), Some(Activation::Inherit));
 }
+
+// -------------------------------------------------------------------- leaves
+
+#[test]
+fn every_leaf_and_mode_group_has_a_leaf_id() {
+    let leaves: Vec<Leaf> = Leaf::all().collect();
+    let expected = entries().iter().filter(|e| matches!(e.class, Class::Leaf | Class::ModeGroup)).count();
+    assert_eq!(leaves.len(), expected);
+    assert!(leaves.windows(2).all(|w| w[0] < w[1]), "in ontology order");
+    for leaf in leaves {
+        assert_eq!(Leaf::of(leaf.path()), Some(leaf), "{}", leaf.path());
+        assert_eq!(leaf.entry().map(|e| e.path), Some(leaf.path()));
+        assert_eq!(order_key(leaf.path()).map(|k| k as usize), Some(leaf.index()));
+        assert_eq!(leaf.is_bind(), leaf.entry().is_some_and(|e| e.bind != Bind::No));
+    }
+}
+
+#[test]
+fn only_leaves_and_mode_groups_have_a_leaf_id() {
+    assert!(Leaf::of("layout.flow").is_some(), "a mode group");
+    assert!(Leaf::of("layout.distribution.padding").is_none(), "a group");
+    assert!(Leaf::of("layout.distribution.padding.horizontal").is_none(), "an alias");
+    assert!(Leaf::of("scroll.extent").is_none(), "a readout");
+    assert!(Leaf::of("interaction.pointer.click").is_none(), "a handler");
+    assert!(Leaf::of("layout.distribution.padding.left").is_none(), "unknown");
+    assert!(Leaf::of("").is_none());
+}
+
+#[test]
+fn the_leaf_macro_finds_its_leaf_when_compiling() {
+    const FLOW: Leaf = crate::leaf!("layout.flow");
+    assert_eq!(Some(FLOW), Leaf::of("layout.flow"));
+    assert_eq!(crate::leaf!("identity.id").path(), "identity.id");
+    assert_eq!(crate::leaf!("accessibility.semantics.language").path(), "accessibility.semantics.language");
+    assert!(crate::leaf!("scroll.offset").is_bind());
+    assert!(!crate::leaf!("scroll.scrollable").is_bind());
+}
+
+/// What a shorthand or an alias covers is leaves only: property lines and
+/// spread keys carry them as `Leaf`s.
+#[test]
+fn covers_name_leaves_only() {
+    for e in entries() {
+        for path in e.covers {
+            assert!(Leaf::of(path).is_some(), "{} covers {path}", e.path);
+        }
+    }
+}

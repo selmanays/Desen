@@ -18,6 +18,7 @@ use desen_frame::{EnvironmentUpdate, Launch, Modality};
 use super::scene::{Geometry, Scene, SceneThing, ThingId};
 use crate::diag::Diagnostic;
 use crate::runtime::BindSource;
+use crate::schema::Leaf;
 use crate::value::Value;
 
 /// An ontology event with its values for the filter arguments of the
@@ -190,7 +191,7 @@ pub trait Program: Scene {
     /// A built-in's write to a bind leaf (schema/00 §9.2): to the line's
     /// lvalue when two-way, to the engine-held value when unset, nowhere
     /// when one-way. Returns whether a value changed.
-    fn write_bind(&mut self, geometry: &Geometry<'_>, thing: ThingId, leaf: &str, value: Value) -> bool;
+    fn write_bind(&mut self, geometry: &Geometry<'_>, thing: ThingId, leaf: Leaf, value: Value) -> bool;
 
     /// Runtime diagnostics since the last call, in order.
     fn take_diagnostics(&mut self) -> Vec<Diagnostic>;
@@ -219,8 +220,8 @@ impl<S: Scene> Scene for Inert<S> {
         self.0.things(out);
     }
 
-    fn leaf(&mut self, geometry: &Geometry<'_>, thing: ThingId, path: &str) -> Value {
-        self.0.leaf(geometry, thing, path)
+    fn leaf(&mut self, geometry: &Geometry<'_>, thing: ThingId, leaf: Leaf) -> Value {
+        self.0.leaf(geometry, thing, leaf)
     }
 
     fn set_readout(&mut self, geometry: &Geometry<'_>, thing: ThingId, path: &str, value: Value) -> bool {
@@ -247,11 +248,11 @@ impl<S: Scene> Scene for Inert<S> {
         self.0.unchanged_since(thing, mark)
     }
 
-    fn assigned(&self, thing: ThingId, prefix: &str) -> Option<Vec<&'static str>> {
+    fn assigned(&self, thing: ThingId, prefix: &str) -> Option<Vec<Leaf>> {
         self.0.assigned(thing, prefix)
     }
 
-    fn bind_source(&mut self, geometry: &Geometry<'_>, thing: ThingId, leaf: &str) -> BindSource {
+    fn bind_source(&mut self, geometry: &Geometry<'_>, thing: ThingId, leaf: Leaf) -> BindSource {
         self.0.bind_source(geometry, thing, leaf)
     }
 }
@@ -299,7 +300,7 @@ impl<S: Scene> Program for Inert<S> {
         Effects::default()
     }
 
-    fn write_bind(&mut self, _geometry: &Geometry<'_>, _thing: ThingId, _leaf: &str, _value: Value) -> bool {
+    fn write_bind(&mut self, _geometry: &Geometry<'_>, _thing: ThingId, _leaf: Leaf, _value: Value) -> bool {
         false
     }
 

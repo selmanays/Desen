@@ -13,6 +13,7 @@ use crate::compile::{DefId, Program};
 use crate::diag::Diagnostic;
 use crate::eval::EvalError;
 use crate::reactive::{Graph, NodeId};
+use crate::schema::Leaf;
 use crate::types::Type;
 use crate::value::{ThingRef, Value};
 
@@ -70,9 +71,9 @@ pub(crate) struct ThingRec {
     pub own: DeclNodes,
     pub template_decls: DeclNodes,
     /// Resolved leaves (03 §11), created on first read.
-    pub leaves: BTreeMap<&'static str, NodeId>,
+    pub leaves: BTreeMap<Leaf, NodeId>,
     /// Effective leaves (schema/00 §10.2).
-    pub effective: BTreeMap<&'static str, NodeId>,
+    pub effective: BTreeMap<Leaf, NodeId>,
     /// Evaluated property lines, by layer and line index.
     pub lines: BTreeMap<(LayerKind, usize), NodeId>,
     /// Evaluated `structure.spread` maps, by layer.
@@ -80,7 +81,7 @@ pub(crate) struct ThingRec {
     /// Engine-maintained readout cells (07 §5.1).
     pub readouts: BTreeMap<&'static str, NodeId>,
     /// Engine-held values of uncontrolled bind leaves (schema/00 §9.2).
-    pub binds: BTreeMap<&'static str, NodeId>,
+    pub binds: BTreeMap<Leaf, NodeId>,
     /// The visibility override cell of `show` and `hide` (06 §2.5).
     pub visibility: Option<NodeId>,
     pub watchers: Vec<WatcherId>,
@@ -136,8 +137,8 @@ pub(crate) enum NodeKind {
     Param { copy: CopyId, index: usize },
     Line { thing: ThingRef, layer: LayerKind, index: usize },
     Spread { thing: ThingRef, layer: LayerKind },
-    Leaf { thing: ThingRef, leaf: &'static str },
-    Effective { thing: ThingRef, leaf: &'static str },
+    Leaf { thing: ThingRef, leaf: Leaf },
+    Effective { thing: ThingRef, leaf: Leaf },
     Mounted { copy: CopyId },
     Source { slot: SlotId },
     Test { watcher: WatcherId },
@@ -414,8 +415,9 @@ pub(crate) struct World {
     pub reported: BTreeSet<(&'static str, Rc<str>)>,
     /// The step budgets of the evaluations in progress, innermost last.
     pub budgets: Vec<Budget>,
-    /// Parsed schema defaults and leaf types, by path.
-    pub leaf_info: BTreeMap<&'static str, LeafInfo>,
+    /// Parsed schema defaults, types and ranges, by `Leaf::index`, each
+    /// parsed on first use.
+    pub leaf_info: Vec<Option<Rc<LeafInfo>>>,
     pub launched: bool,
     /// The environment as the shell last described it.
     pub environment_values: Option<desen_frame::message::EnvironmentValues>,

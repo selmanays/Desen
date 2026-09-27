@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use desen_core::engine::scene::{Geometry, Scene, SceneThing, ThingId};
+use desen_core::schema::Leaf;
 use desen_core::value::{Color, Value};
 
 pub fn sym(name: &str) -> Value {
@@ -95,8 +96,9 @@ impl Scene for Fixed {
         }));
     }
 
-    fn leaf(&mut self, _geometry: &Geometry<'_>, thing: ThingId, path: &str) -> Value {
+    fn leaf(&mut self, _geometry: &Geometry<'_>, thing: ThingId, leaf: Leaf) -> Value {
         self.reads += 1;
+        let path = leaf.path();
         let found = self.things.get(thing as usize - 1).and_then(|t| t.leaves.get(path)).cloned();
         found.unwrap_or_else(|| self.default_of(path))
     }
@@ -119,8 +121,8 @@ impl Scene for Shared {
         self.0.borrow_mut().things(out);
     }
 
-    fn leaf(&mut self, geometry: &Geometry<'_>, thing: ThingId, path: &str) -> Value {
-        self.0.borrow_mut().leaf(geometry, thing, path)
+    fn leaf(&mut self, geometry: &Geometry<'_>, thing: ThingId, leaf: Leaf) -> Value {
+        self.0.borrow_mut().leaf(geometry, thing, leaf)
     }
 
     fn set_readout(&mut self, geometry: &Geometry<'_>, thing: ThingId, path: &str, value: Value) -> bool {

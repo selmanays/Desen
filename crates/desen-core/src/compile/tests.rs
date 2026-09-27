@@ -1,6 +1,7 @@
 use std::path::Path;
 
 use super::*;
+use crate::leaf;
 use crate::syntax::parse_package;
 
 pub(crate) fn playground_package() -> Package {
@@ -76,7 +77,7 @@ fn covers_leaves_through_groups_aliases_and_composites() {
     let program = Program::new(&playground_package()).unwrap();
     let playground = program.def(program.entry.unwrap()).unwrap();
     let size = playground.layer.props.iter().find(|l| &*l.key == "geometry.size").unwrap();
-    assert_eq!(size.whole, ["geometry.size.width", "geometry.size.height"]);
+    assert_eq!(size.whole, [leaf!("geometry.size.width"), leaf!("geometry.size.height")]);
     assert_eq!(size.coverage, 2);
     let title = find(&program, "screens/playground.dsn#playground/sidebar/pages-panel/title");
     let padding = program
@@ -87,14 +88,19 @@ fn covers_leaves_through_groups_aliases_and_composites() {
         .iter()
         .find(|l| &*l.key == "layout.distribution.padding.horizontal")
         .unwrap();
-    assert!(padding.covers("layout.distribution.padding.start"));
-    assert!(padding.covers("layout.distribution.padding.end"));
-    assert!(!padding.covers("layout.distribution.padding.top"));
+    assert!(padding.covers(leaf!("layout.distribution.padding.start")));
+    assert!(padding.covers(leaf!("layout.distribution.padding.end")));
+    assert!(!padding.covers(leaf!("layout.distribution.padding.top")));
 
     let border = prop_line("appearance.border", &Value::None).unwrap();
     assert!(border.whole.is_empty());
-    assert!(border.composite.iter().any(|t| t.leaf == "appearance.border.color" && t.field == Some("color")));
-    assert!(border.covers("appearance.border.width.top"));
+    assert!(
+        border
+            .composite
+            .iter()
+            .any(|t| t.leaf == leaf!("appearance.border.color") && t.field == Some("color"))
+    );
+    assert!(border.covers(leaf!("appearance.border.width.top")));
 }
 
 #[test]
