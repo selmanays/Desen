@@ -23,13 +23,20 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         Some(command @ ("check" | "fmt")) => package_command(command, &args[1..]),
-        Some("serve") => match serve::parse_args(&args[1..]).and_then(|options| serve::run(&options)) {
-            Ok(()) => ExitCode::SUCCESS,
+        Some("serve") => match serve::parse_args(&args[1..]) {
+            // A usage error exits with 2, a failure to serve with 1 (09 §11 item 5).
             Err(message) => {
                 eprintln!("desen serve: {message}");
                 eprintln!("usage: {}", serve::USAGE);
-                ExitCode::FAILURE
+                ExitCode::from(2)
             }
+            Ok(options) => match serve::run(&options) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(message) => {
+                    eprintln!("desen serve: {message}");
+                    ExitCode::FAILURE
+                }
+            },
         },
         Some(other) => {
             eprintln!("desen: unknown command `{other}`");
