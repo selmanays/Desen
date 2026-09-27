@@ -1,16 +1,17 @@
 //! Frame traversal: layers, parts and damage.
 
+use crate::blur::{self, BlurScratch};
 use crate::composite::{Surface, apply_alpha_mask, composite_layer, fill_box, fill_mask, over};
 use crate::geom::{Mat3, PixelRect};
 use crate::glyph::{self, Entry, Glyph, GlyphCache, GlyphKey, Outline, Shape};
-use crate::paint::{Px, Shader, Unpaintable};
+use crate::paint::{Px, Shader, Unpaintable, premultiply};
 use crate::path::{self, Flattener, Radii};
 use crate::raster::{Mask, Rasterizer, unit_to_u8};
 use crate::region::{RegionScratch, damage_region};
 use crate::{MAX_SIDE, RenderError, RenderReport, Skipped};
 use desen_frame::{
     Blend, BorderStyle, Clip, Command, FillRule, Frame, Layer, LayerColor, Paint, Part, PartKind, PathPart,
-    RectPart, Resource, Size, TextPart,
+    RectPart, Resource, Shadow, Size, TextPart,
 };
 use std::collections::BTreeMap;
 
@@ -39,6 +40,7 @@ pub struct Renderer {
     columns: Vec<f64>,
     coverage: Vec<u8>,
     region: RegionScratch,
+    blur: BlurScratch,
     skipped: Skipped,
 }
 
@@ -277,23 +279,153 @@ impl Renderer {
         self.fill_edges(p.fill_rule, &shader, dst, clip);
     }
 
+    /// Outer shadows, fill, inset shadows, borders (schema/02 PA3–PA5).
     fn paint_rect(&mut self, r: &RectPart, m: &Mat3, dst: &mut Surface<'_>, clip: PixelRect) {
-        if !r.shadows.is_empty() {
-            self.skipped.insert(Skipped::SHADOW);
-        }
         let Some(rect) = finite_rect(&r.bounds) else {
             self.skipped.insert(Skipped::NON_FINITE);
             return;
         };
         let (w, h) = (rect[2] - rect[0], rect[3] - rect[1]);
-        if w <= 0.0 || h <= 0.0 || outside(m, Some(rect), clip) {
+        if w <= 0.0 || h <= 0.0 {
             return;
         }
         let radii = path::normalize_radii(w, h, radii(&r.radii));
+        // The first shadow paints on top.
+        for shadow in r.shadows.iter().rev().filter(|s| !s.inset) {
+            self.paint_shadow(shadow, rect, &radii, m, dst, clip);
+        }
+        if outside(m, Some(rect), clip) {
+            return;
+        }
+        self.paint_fill(r, rect, &radii, m, dst, clip);
+        for shadow in r.shadows.iter().rev().filter(|s| s.inset) {
+            self.paint_shadow(shadow, rect, &radii, m, dst, clip);
+        }
+        self.paint_borders(r, rect, &radii, m, dst, clip);
+    }
+
+    /// One shadow of the box shape `rect` with `radii` (schema/02 PA5): the
+    /// shape offset, grown by `spread` (shrunk for inset shadows) and
+    /// blurred with σ = blur ÷ 2; an outer shadow paints only outside the
+    /// box shape, an inset one only inside it.
+    fn paint_shadow(
+        &mut self,
+        s: &Shadow,
+        rect: [f64; 4],
+        radii: &Radii,
+        m: &Mat3,
+        dst: &mut Surface<'_>,
+        clip: PixelRect,
+    ) {
+        let color = premultiply(s.color);
+        if color[3] == 0 {
+            return;
+        }
+        let [dx, dy, blur, spread] = [s.x, s.y, s.blur, s.spread].map(f64::from);
+        if ![dx, dy, blur, spread].iter().all(|v| v.is_finite()) {
+            self.skipped.insert(Skipped::NON_FINITE);
+            return;
+        }
+        let sigma = if blur > 0.0 {
+            // Blurs are isotropic in device space: exact under similarity
+            // transforms.
+            if !m.is_affine() {
+                self.skipped.insert(Skipped::SHADOW);
+                return;
+            }
+            let t = &m.0;
+            0.5 * blur * (t[0] * t[4] - t[1] * t[3]).abs().sqrt()
+        } else {
+            0.0
+        };
+        if sigma > blur::MAX_SIGMA || sigma.is_nan() {
+            self.skipped.insert(Skipped::SHADOW);
+            return;
+        }
+        let reach = if sigma > 0.0 { blur::radius(sigma) } else { 0 };
+        let grow = if s.inset { -spread } else { spread };
+        let shape = [rect[0] + dx - grow, rect[1] + dy - grow, rect[2] + dx + grow, rect[3] + dy + grow];
+        let has_shape = shape[0] < shape[2] && shape[1] < shape[3];
+        let area = if s.inset {
+            m.box_bounds(rect).map_or(clip, |b| b.intersect(&clip))
+        } else {
+            if !has_shape {
+                return;
+            }
+            m.box_bounds(shape).map_or(clip, |b| b.outset(reach).intersect(&clip))
+        };
+        if area.is_empty() {
+            return;
+        }
+        // Coverage outside the frame matters within the blur's reach; the
+        // bounds do not depend on the damage, so neither do the values.
+        let bounds = self.frame_rect.outset(reach);
+        let mut shape_mask = self.take_mask();
+        if has_shape {
+            let square = |c: [f64; 2]| c[0] == 0.0 || c[1] == 0.0;
+            let grown =
+                radii.map(|c| if square(c) { c } else { [(c[0] + grow).max(0.0), (c[1] + grow).max(0.0)] });
+            let grown = path::normalize_radii(shape[2] - shape[0], shape[3] - shape[1], grown);
+            self.flattener.begin(m, bounds);
+            path::rounded_rect(&mut self.flattener, shape, &grown, false);
+            let extent = self.flattener.extent();
+            self.raster.fill(
+                &self.flattener.edges,
+                extent,
+                FillRule::NonZero,
+                area.outset(reach),
+                &mut shape_mask,
+            );
+        } else {
+            shape_mask.reset(PixelRect::EMPTY);
+        }
+        let mut box_mask = self.take_mask();
+        self.flattener.begin(m, self.frame_rect);
+        path::rounded_rect(&mut self.flattener, rect, radii, false);
+        self.raster.fill(
+            &self.flattener.edges,
+            self.flattener.extent(),
+            FillRule::NonZero,
+            area,
+            &mut box_mask,
+        );
+
+        if sigma > 0.0 {
+            blur::blur(&shape_mask, sigma, area, &mut self.blur);
+        } else {
+            let out = &mut self.blur.out;
+            out.clear();
+            for y in area.y0..area.y1 {
+                out.extend((area.x0..area.x1).map(|x| f32::from(shape_mask.at(x, y)) / 255.0));
+            }
+        }
+        let width = area.width() as usize;
+        for (y, row) in (area.y0..area.y1).zip(self.blur.out.chunks_exact(width)) {
+            for (x, v) in (area.x0..area.x1).zip(row) {
+                let inside = f32::from(box_mask.at(x, y)) / 255.0;
+                let cov = if s.inset { inside * (1.0 - v) } else { v * (1.0 - inside) };
+                if let Some(px) = dst.pixel_mut(x, y) {
+                    over(px, color, unit_to_u8(cov));
+                }
+            }
+        }
+        self.masks.push(shape_mask);
+        self.masks.push(box_mask);
+    }
+
+    fn paint_fill(
+        &mut self,
+        r: &RectPart,
+        rect: [f64; 4],
+        radii: &Radii,
+        m: &Mat3,
+        dst: &mut Surface<'_>,
+        clip: PixelRect,
+    ) {
         if let Some(fill) = &r.fill
             && let Some(shader) = self.shader(fill, m)
         {
-            if path::radii_are_zero(&radii) && m.is_axis_aligned() {
+            if path::radii_are_zero(radii) && m.is_axis_aligned() {
                 let [ax, ay] = m.map(rect[0], rect[1]);
                 let [bx, by] = m.map(rect[2], rect[3]);
                 fill_box(
@@ -307,11 +439,10 @@ impl Renderer {
                 );
             } else {
                 self.flattener.begin(m, self.frame_rect);
-                path::rounded_rect(&mut self.flattener, rect, &radii, false);
+                path::rounded_rect(&mut self.flattener, rect, radii, false);
                 self.fill_edges(FillRule::NonZero, &shader, dst, clip);
             }
         }
-        self.paint_borders(r, rect, &radii, m, dst, clip);
     }
 
     /// Inside borders (schema/02 PA4): the band between the box shape and

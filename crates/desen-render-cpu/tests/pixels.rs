@@ -419,6 +419,68 @@ fn unsupported_content_is_reported() {
     assert_eq!(px(&pixels, 8, 4, 0), [0, 0, 0, 0]);
 }
 
+fn shadowed(bounds: Rect, radius: f32, fill: Rgba8, shadow: Shadow) -> Part {
+    Part {
+        id: 2,
+        kind: PartKind::Rect(RectPart {
+            bounds,
+            radii: [p(radius, radius); 4],
+            fill: Some(Paint::Solid(fill)),
+            borders: Borders::none(),
+            shadows: vec![shadow],
+        }),
+    }
+}
+
+#[test]
+fn shadows_blur_outside_or_inside_the_box() {
+    let outer =
+        Shadow { x: 2.0, y: 4.0, blur: 8.0, spread: 0.0, color: Rgba8::new(0, 0, 0, 128), inset: false };
+    let inset =
+        Shadow { x: 0.0, y: 0.0, blur: 6.0, spread: 2.0, color: Rgba8::new(0, 0, 255, 200), inset: true };
+    let ring =
+        Shadow { x: 0.0, y: 0.0, blur: 0.0, spread: 3.0, color: Rgba8::new(0, 120, 255, 255), inset: false };
+    let mut b = shadowed(Rect::new(56.0, 8.0, 32.0, 24.0), 0.0, Rgba8::new(240, 240, 255, 255), inset);
+    b.id = 3;
+    let mut c = shadowed(Rect::new(8.0, 44.0, 32.0, 12.0), 4.0, WHITE, ring);
+    c.id = 4;
+    let f = frame(
+        96,
+        64,
+        vec![background(96.0, 64.0), shadowed(Rect::new(8.0, 8.0, 32.0, 24.0), 6.0, WHITE, outer), b, c],
+    );
+    let (pixels, report) = render(&f);
+    check_reference("shadows", 96, 64, &pixels);
+    assert!(report.skipped.is_empty());
+    // The outer shadow never paints inside the box, is symmetric about the
+    // offset centre x = 26 and fades with distance.
+    assert_eq!(px(&pixels, 96, 20, 20), [255, 255, 255, 255]);
+    let below = px(&pixels, 96, 20, 34);
+    assert!(below[0] < 230 && below[0] == below[2], "{below:?}");
+    assert_eq!(below, px(&pixels, 96, 31, 34));
+    assert!(px(&pixels, 96, 20, 38)[0] > below[0]);
+    // The inset shadow darkens the inside edge and leaves the centre.
+    let edge = px(&pixels, 96, 56, 20);
+    assert!(edge[0] < 150 && edge[2] == 255, "{edge:?}");
+    assert_eq!(px(&pixels, 96, 72, 20), [240, 240, 255, 255]);
+    assert_eq!(px(&pixels, 96, 55, 20), [255, 255, 255, 255]);
+    // The focus ring: a spread shadow without blur, 3 px around the box.
+    assert_eq!(px(&pixels, 96, 6, 50), [0, 120, 255, 255]);
+    assert_eq!(px(&pixels, 96, 4, 50), [255, 255, 255, 255]);
+    assert_eq!(px(&pixels, 96, 20, 50), [255, 255, 255, 255]);
+}
+
+#[test]
+fn projective_blurred_shadows_are_reported() {
+    let shadow = Shadow { x: 0.0, y: 0.0, blur: 4.0, spread: 0.0, color: BLACK, inset: false };
+    let mut layer = Layer::plain(5);
+    layer.transform = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.01, 0.0, 1.0];
+    layer.parts = vec![shadowed(Rect::new(4.0, 4.0, 8.0, 8.0), 0.0, RED, shadow)];
+    let (pixels, report) = render(&frame(16, 16, vec![layer_part(6, layer)]));
+    assert!(report.skipped.contains(Skipped::SHADOW));
+    assert_eq!(px(&pixels, 16, 6, 6)[3], 255);
+}
+
 #[test]
 fn buffer_size_is_checked() {
     let f = frame(8, 8, vec![]);

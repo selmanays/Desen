@@ -11,6 +11,7 @@
 #![forbid(unsafe_code)]
 
 mod blend;
+mod blur;
 mod composite;
 mod geom;
 mod glyph;
@@ -32,7 +33,8 @@ impl Skipped {
     pub const NONE: Skipped = Skipped(0);
     /// Image parts (image and media resources are not kept).
     pub const IMAGE: Skipped = Skipped(1 << 0);
-    /// Rect shadows.
+    /// Blurred shadows under a projective transform or with a device σ
+    /// above 64 px.
     pub const SHADOW: Skipped = Skipped(1 << 1);
     /// Dashed and dotted border sides.
     pub const BORDER_STYLE: Skipped = Skipped(1 << 2);

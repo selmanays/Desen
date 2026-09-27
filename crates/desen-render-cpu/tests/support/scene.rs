@@ -90,6 +90,20 @@ pub fn scene(step: u32) -> Frame {
             },
         ),
     ];
+    // The outer shadow reaches into the glyph damage of step 2.
+    if let Some(Part { kind: PartKind::Rect(card), .. }) = parts.get_mut(1) {
+        card.shadows = vec![
+            Shadow {
+                x: 0.0,
+                y: 0.0,
+                blur: 4.0,
+                spread: 1.0,
+                color: Rgba8::new(255, 255, 255, 120),
+                inset: true,
+            },
+            Shadow { x: 1.0, y: 3.0, blur: 7.0, spread: 1.0, color: Rgba8::new(0, 0, 0, 110), inset: false },
+        ];
+    }
     let glyph_ids: [u64; 8] = if second {
         [100, 101, 102, 100, 101, 102, 100, 101]
     } else {
