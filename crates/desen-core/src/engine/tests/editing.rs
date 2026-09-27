@@ -1,0 +1,293 @@
+//! The focused text input against the fake scene: how its edits, its
+//! composition, its selection and its commit reach the design, how it
+//! scrolls to its caret, and where a paste is placed (06 §9.3, schema/03
+//! I3–I9, M4).
+
+use super::*;
+
+/// The input scene with a focusable panel 2, launched and laid out, and
+/// input 5 focused by Tab: the panel is the first stop, the input the
+/// second.
+fn focused_input() -> (Rc<RefCell<Fake>>, Live, Engine) {
+    let (fake, live) = input_scene();
+    fake.borrow_mut().set(2, "interaction.focus.focusable", Value::Boolean(true));
+    let mut engine = Engine::with_program(Box::new(live.clone()));
+    engine.send(launch(1.0, 400.0, 300.0));
+    tick(&mut engine, 2.0);
+    engine.send(key(3.0, 100, "Tab", false));
+    engine.send(key(3.1, 101, "Tab", false));
+    tick(&mut engine, 3.5);
+    assert_eq!(engine.focused(), Some(5));
+    (fake, live, engine)
+}
+
+/// An `input.commit`'s `value` and what the input's `input.value` leaf held
+/// when it was dispatched.
+type Committed = (Option<program::Field>, Option<Value>);
+
+/// Records each `input.commit` at input 5.
+fn commits(live: &Live) -> Rc<RefCell<Vec<Committed>>> {
+    let seen = Rc::new(RefCell::new(Vec::new()));
+    let record = seen.clone();
+    live.on(
+        5,
+        "input.commit",
+        Box::new(move |fake, payload| {
+            record.borrow_mut().push((payload.get("value").cloned(), fake.leaf(5, "input.value")));
+            false
+        }),
+    );
+    seen
+}
+
+/// An IME preedit with its cursor at its end.
+fn compose(t: f64, id: u64, preedit: &str) -> Message {
+    let cursor = u32::try_from(preedit.chars().count()).unwrap_or(u32::MAX);
+    text_event(t, id, TextEvent::Compose { text: preedit.into(), cursor })
+}
+
+/// 06 §9.3 items 3 and 7, §7.5: the composition's own handler hides the
+/// input, so the layout task after it takes focus away. The preedit enters
+/// the value and `input.value` is written before the leave commit.
+#[test]
+fn focus_lost_in_a_layout_task_writes_the_finished_preedit_before_the_commit() {
+    let (fake, live, mut engine) = focused_input();
+    live.on(
+        5,
+        "interaction.keyboard.composition",
+        Box::new(|fake, _| {
+            fake.set(5, "existence.visible", Value::Boolean(false));
+            false
+        }),
+    );
+    let seen = commits(&live);
+    engine.send(compose(4.0, 1, "xy"));
+    tick(&mut engine, 4.5);
+    assert_eq!(engine.focused(), None);
+    assert_eq!(fake.borrow().leaf(5, "input.value"), Some(text("abcxy")));
+    let committed = Some(program::Field::Value(text("abcxy")));
+    assert_eq!(*seen.borrow(), [(committed, Some(text("abcxy")))], "the value is written before the commit");
+}
+
+/// The `position` call of each `manipulation.clipboard.paste` that reaches
+/// `thing`.
+fn paste_positions(live: &Live, thing: ThingId) -> Rc<RefCell<Vec<Option<program::PayloadCall>>>> {
+    let seen = Rc::new(RefCell::new(Vec::new()));
+    let record = seen.clone();
+    live.on(
+        thing,
+        "manipulation.clipboard.paste",
+        Box::new(move |_, payload| {
+            let position = payload.calls.iter().find(|(name, _)| &**name == "position").map(|(_, c)| *c);
+            record.borrow_mut().push(position);
+            false
+        }),
+    );
+    seen
+}
+
+/// schema/03 M4 item 5: a paste's position is the pointer's last known
+/// position, which stays when the pointer leaves the window; before any
+/// pointer position, the centre of the thing the paste went to. The chord
+/// and the Edit menu's command place it alike.
+#[test]
+fn a_paste_goes_to_the_last_pointer_position_or_the_targets_centre() {
+    let (_fake, live, mut engine) = focused_input();
+    let seen = paste_positions(&live, 5);
+    let ctrl = Modifiers { ctrl: true, ..Modifiers::default() };
+    engine.send(chord(4.0, 1, "v", ctrl, Some("z")));
+    tick(&mut engine, 4.5);
+    engine.send(pointer(5.0, 2, PointerPhase::Move, 50.0, 60.0));
+    engine.send(chord(5.1, 3, "v", ctrl, Some("z")));
+    tick(&mut engine, 5.5);
+    engine.send(pointer(6.0, 4, PointerPhase::Leave, 399.0, 0.0));
+    engine.send(chord(6.1, 5, "v", ctrl, Some("z")));
+    let menu = desen_frame::ClipboardInput {
+        command: desen_frame::ClipboardCommand::Paste,
+        text: Some("z".into()),
+        files: Vec::new(),
+    };
+    engine.send(Message {
+        t: 6.2,
+        body: MessageBody::Input(Input { id: 6, kind: InputKind::Clipboard(menu) }),
+    });
+    tick(&mut engine, 6.5);
+    let b = bounds(&engine, 5);
+    let (x, y, width, height) = (b.x as f32, b.y as f32, b.width as f32, b.height as f32);
+    let centre =
+        program::PayloadCall::Point { x: f64::from(x + width / 2.0), y: f64::from(y + height / 2.0) };
+    let last = program::PayloadCall::Point { x: 50.0, y: 60.0 };
+    assert_eq!(*seen.borrow(), [Some(centre), Some(last), Some(last), Some(last)]);
+}
+
+/// I3, 06 §6.6 step 1: a key text editing does not consume, here Tab, still
+/// ends a running composition first. Its value is written before the chain
+/// goes on to Tab, whose focus move then commits it.
+#[test]
+fn a_key_that_ends_a_composition_writes_the_value_before_the_chain_goes_on() {
+    let (fake, live, mut engine) = focused_input();
+    let seen = commits(&live);
+    engine.send(compose(4.0, 1, "xy"));
+    tick(&mut engine, 4.5);
+    engine.send(key(5.0, 2, "Tab", false));
+    tick(&mut engine, 5.5);
+    assert_eq!(engine.focused(), Some(2), "Tab moved focus on");
+    assert_eq!(fake.borrow().leaf(5, "input.value"), Some(text("abcxy")));
+    let committed = Some(program::Field::Value(text("abcxy")));
+    assert_eq!(*seen.borrow(), [(committed, Some(text("abcxy")))]);
+}
+
+/// 06 §9.3 items 3 and 7, I4: the composition's handler makes the input
+/// readonly, and the task after the layout that applied the row ends the
+/// session while focus stays. The preedit enters the value and is written
+/// before the leave commit.
+#[test]
+fn a_session_that_stops_editing_writes_the_finished_preedit_before_the_commit() {
+    let (fake, live, mut engine) = focused_input();
+    live.on(
+        5,
+        "interaction.keyboard.composition",
+        Box::new(|fake, _| {
+            fake.set(5, "input.readonly", Value::Boolean(true));
+            false
+        }),
+    );
+    let seen = commits(&live);
+    engine.send(compose(4.0, 1, "xy"));
+    tick(&mut engine, 4.5);
+    engine.send(pointer(5.0, 2, PointerPhase::Move, 390.0, 290.0));
+    tick(&mut engine, 5.5);
+    assert_eq!(engine.focused(), Some(5), "a readonly input keeps focus");
+    assert_eq!(fake.borrow().leaf(5, "input.value"), Some(text("abcxy")));
+    let committed = Some(program::Field::Value(text("abcxy")));
+    assert_eq!(*seen.borrow(), [(committed, Some(text("abcxy")))]);
+}
+
+/// I6: a value written while the input was unfocused reaches its model
+/// when focus returns. The selection moves to the new value's end, and
+/// `input.selection` and `input.caret.position` follow it.
+#[test]
+fn a_value_written_while_unfocused_moves_the_selection_on_refocus() {
+    let (fake, _live, mut engine) = focused_input();
+    engine.send(key(4.0, 1, "ArrowLeft", false));
+    engine.send(key(4.1, 2, "ArrowLeft", false));
+    engine.send(key(4.2, 3, "Tab", false));
+    tick(&mut engine, 4.5);
+    assert_eq!(engine.focused(), Some(2));
+    assert_eq!(fake.borrow().readout(5, "input.caret.position"), Some(n(1.0)));
+    fake.borrow_mut().set(5, "input.value", text("hello"));
+    engine.send(key(5.0, 4, "Tab", false));
+    tick(&mut engine, 5.5);
+    assert_eq!(engine.focused(), Some(5));
+    let end = pipeline::record(&[("start", n(5.0)), ("end", n(5.0))]);
+    assert_eq!(fake.borrow().leaf(5, "input.selection"), Some(end));
+    assert_eq!(fake.borrow().readout(5, "input.caret.position"), Some(n(5.0)));
+}
+
+/// I4: an input made readonly while unfocused has no editing session when
+/// focus returns, so neither its rows reaching it nor focus leaving it
+/// again commits.
+#[test]
+fn an_input_made_readonly_while_unfocused_commits_nothing_on_refocus() {
+    let (fake, live, mut engine) = focused_input();
+    engine.send(key(4.0, 1, "Tab", false));
+    tick(&mut engine, 4.5);
+    assert_eq!(engine.focused(), Some(2));
+    let seen = commits(&live);
+    fake.borrow_mut().set(5, "input.readonly", Value::Boolean(true));
+    // Any task lets the next layout apply the row.
+    engine.send(pointer(5.0, 2, PointerPhase::Move, 390.0, 290.0));
+    tick(&mut engine, 5.5);
+    engine.send(key(6.0, 3, "Tab", false));
+    tick(&mut engine, 6.5);
+    assert_eq!(engine.focused(), Some(5));
+    engine.send(key(7.0, 4, "Tab", false));
+    tick(&mut engine, 7.5);
+    assert_eq!(engine.focused(), Some(2));
+    assert!(seen.borrow().is_empty(), "{:?}", seen.borrow());
+}
+
+/// A value far wider than input 5's 200 px.
+const LONG: &str = "abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghij";
+
+/// The caret box of the last text-input session request in `out`.
+fn session_caret(out: &TickOutput) -> Option<desen_frame::Rect> {
+    out.requests.iter().rev().find_map(|r| match r {
+        Request::TextInput(session) => Some(session.caret),
+        _ => None,
+    })
+}
+
+/// Whether input 5 shows the caret box `caret` in its bounds (I9).
+fn shows_caret(engine: &Engine, caret: desen_frame::Rect) -> bool {
+    let b = bounds(engine, 5);
+    let (start, end) = (f64::from(caret.x), f64::from(caret.x + caret.width));
+    start >= b.x - 0.5 && end <= b.x + b.width + 0.5
+}
+
+/// The input scene with input 5 holding LONG, launched, and the tick of
+/// the Tab that focuses it (the first stop).
+fn long_input() -> (Engine, TickOutput) {
+    let (fake, live) = input_scene();
+    fake.borrow_mut().set(5, "input.value", text(LONG));
+    let mut engine = Engine::with_program(Box::new(live));
+    engine.send(launch(1.0, 400.0, 300.0));
+    tick(&mut engine, 2.0);
+    engine.send(key(3.0, 100, "Tab", false));
+    let out = tick(&mut engine, 3.5);
+    assert_eq!(engine.focused(), Some(5));
+    (engine, out)
+}
+
+/// I9, 06 §7.8: a focus move that is not a press shows the input, and the
+/// input scrolls its text to show the caret the focus put at the end.
+#[test]
+fn a_focus_move_scrolls_the_input_to_its_caret() {
+    let (engine, out) = long_input();
+    let caret = session_caret(&out).expect("the session opens");
+    assert!(shows_caret(&engine, caret), "{caret:?} in {:?}", bounds(&engine, 5));
+}
+
+/// I9: a paste edits the value and moves the caret, so the input scrolls
+/// its text to show the caret, as after a typed edit.
+#[test]
+fn a_paste_scrolls_the_input_to_its_caret() {
+    let (_fake, _live, mut engine) = focused_input();
+    let ctrl = Modifiers { ctrl: true, ..Modifiers::default() };
+    engine.send(chord(4.0, 1, "v", ctrl, Some(LONG)));
+    let out = tick(&mut engine, 4.5);
+    let caret = session_caret(&out).expect("the session follows the paste");
+    assert!(shows_caret(&engine, caret), "{caret:?} in {:?}", bounds(&engine, 5));
+}
+
+/// I9: the Edit menu's select-all moves the caret to the value's end, so
+/// the input scrolls its text to show it.
+#[test]
+fn select_all_scrolls_the_input_to_its_caret() {
+    let (mut engine, _) = long_input();
+    engine.send(key(4.0, 1, "Home", false));
+    tick(&mut engine, 4.5);
+    engine.send(Message { t: 5.0, body: MessageBody::Input(Input { id: 2, kind: InputKind::SelectAll }) });
+    let out = tick(&mut engine, 5.5);
+    let caret = session_caret(&out).expect("the session follows the selection");
+    assert!(shows_caret(&engine, caret), "{caret:?} in {:?}", bounds(&engine, 5));
+}
+
+/// I6, I9: a value written outside the input's edits while it is focused
+/// moves the caret to its end, and the input scrolls its text to show it.
+#[test]
+fn an_external_value_scrolls_the_focused_input_to_its_caret() {
+    let (_fake, live, mut engine) = focused_input();
+    live.on(
+        5,
+        "interaction.keyboard.key",
+        Box::new(|fake, _| {
+            fake.set(5, "input.value", text(LONG));
+            false
+        }),
+    );
+    engine.send(key(4.0, 1, "F2", false));
+    let out = tick(&mut engine, 4.5);
+    let caret = session_caret(&out).expect("the session follows the value");
+    assert!(shows_caret(&engine, caret), "{caret:?} in {:?}", bounds(&engine, 5));
+}

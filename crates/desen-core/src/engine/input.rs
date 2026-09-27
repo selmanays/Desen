@@ -120,6 +120,9 @@ pub(super) struct InputState {
     space_armed: Option<ThingId>,
     /// The pointer's position in viewport px while it is in the window.
     pub position: Option<Point>,
+    /// Its last known position, which stays when it leaves the window;
+    /// `None` until it first has one (a paste's position, M4).
+    last_position: Option<Point>,
     /// Its movement at the last pointer input.
     delta: Point,
     /// The deepest thing hit at the pointer after the last hover update.
@@ -156,6 +159,7 @@ impl InputState {
             text_scroll: Point64::default(),
             space_armed: None,
             position: None,
+            last_position: None,
             delta: Point { x: 0.0, y: 0.0 },
             hit: None,
             queue: VecDeque::new(),
@@ -335,6 +339,7 @@ impl InputState {
             PointerPhase::Leave => None,
             _ => Some(input.position),
         };
+        self.last_position = self.position.or(self.last_position);
         self.delta = match (previous, self.position) {
             (Some(a), Some(b)) => Point { x: b.x - a.x, y: b.y - a.y },
             _ => Point { x: 0.0, y: 0.0 },
@@ -521,6 +526,7 @@ impl InputState {
     /// scroll or zoom built-in unless prevented.
     pub fn wheel_input(&mut self, cx: &mut Cx<'_>, input: &WheelInput) {
         self.position = Some(input.position);
+        self.last_position = self.position;
         let hit = hit_at(cx.pipeline, input.position);
         cx.modality(Modality::Pointer);
         cx.begin(TaskKind::Input { activation: false });
@@ -633,14 +639,16 @@ impl InputState {
     /// The built-in key chain (06 §6.6) steps of the first engine: 1 text
     /// editing, 4 Tab, 8 activation, 10 clipboard chords, 12 scroll keys.
     fn key_chain(&mut self, cx: &mut Cx<'_>, input: &KeyInput, focused: Option<ThingId>, root: ThingId) {
-        // 1. Text editing in the focused input, Enter's commit included.
-        if let Some(thing) = focused.filter(|&f| self.is_text_input(cx, f)) {
-            let outcome =
-                self.with_layout(cx, thing, |model, layout, t| model.key(input, t, &UNICODE, layout));
-            if let Some(outcome) = outcome
-                && outcome.consumed
-            {
-                self.apply(cx, thing, outcome);
+        // 1. Text editing in the focused input, Enter's commit included. A
+        // key it does not consume still ended a running composition, whose
+        // value is written before the chain goes on (I3).
+        if let Some(thing) = focused.filter(|&f| self.is_text_input(cx, f))
+            && let Some(outcome) =
+                self.with_layout(cx, thing, |model, layout, t| model.key(input, t, &UNICODE, layout))
+        {
+            let consumed = outcome.consumed;
+            self.apply(cx, thing, outcome);
+            if consumed {
                 return;
             }
         }
@@ -695,7 +703,9 @@ impl InputState {
     }
 
     /// A clipboard command's `manipulation.clipboard.*` event at the focused
-    /// thing or the root, with the pasted text (M4).
+    /// thing or the root, with the pasted text (M4). A paste's position is
+    /// the pointer's last known one; with none yet, the target's centre
+    /// (M4 item 5).
     fn clipboard_event(
         &self,
         cx: &Cx<'_>,
@@ -705,10 +715,11 @@ impl InputState {
     ) -> (Event, Payload) {
         let mut payload = Payload::default().field("payload", Value::None);
         if command == ClipboardCommand::Paste {
+            let position = self.last_position.map_or_else(|| self.center_of(cx, target), point_call);
             payload = payload
                 .field("files", Value::list(Vec::new()))
                 .field("text", pasted.map_or(Value::None, text))
-                .call("position", self.center_of(cx, target));
+                .call("position", position);
         }
         (Event::new(clipboard_path(command)), payload)
     }
@@ -727,6 +738,9 @@ impl InputState {
         }
         let Some(model) = self.texts.get_mut(&target) else { return };
         let outcome = model.clipboard(command, pasted, cx.t, &UNICODE);
+        if outcome.selection_changed {
+            self.reveal_caret(cx, target);
+        }
         self.apply(cx, target, outcome);
     }
 
@@ -757,6 +771,9 @@ impl InputState {
             && let Some(model) = self.texts.get_mut(&thing)
         {
             let outcome = model.select_all(cx.t);
+            if outcome.selection_changed {
+                self.reveal_caret(cx, thing);
+            }
             self.apply(cx, thing, outcome);
         }
         self.drain(cx);
@@ -965,16 +982,28 @@ impl InputState {
         (edits && self.texts.get(&focused).is_some_and(TextInput::editing)).then_some(focused)
     }
 
+    /// Focus leaves the input, in whatever task moved it (I4, 06 §9.3 item
+    /// 7): a running composition enters the value through the input
+    /// pipeline, and the value and selection are written. The leave commit
+    /// comes back for the caller to deliver after that, where its task
+    /// puts it.
+    fn leave_session(&mut self, cx: &mut Cx<'_>, input: ThingId) -> Option<Commit> {
+        let model = self.texts.get_mut(&input)?;
+        let mut outcome = model.focus_lost(cx.t, &UNICODE);
+        let commit = outcome.commit.take();
+        self.apply(cx, input, outcome);
+        commit
+    }
+
     /// The leave commit of a press that takes focus from the input (I4,
     /// 06 §9.3 item 4): its session ends, and `input.commit` is dispatched
     /// and its emits drained before the press. The focus stays until the
     /// press's own built-ins move it.
     fn commit_leave(&mut self, cx: &mut Cx<'_>, input: ThingId) {
-        let Some(model) = self.texts.get_mut(&input) else { return };
-        let mut outcome = model.focus_lost(cx.t, &UNICODE);
-        let commit = outcome.commit.take();
-        model.focus_gained(cx.t, true);
-        self.apply(cx, input, outcome);
+        let commit = self.leave_session(cx, input);
+        if let Some(model) = self.texts.get_mut(&input) {
+            model.focus_gained(cx.t, true);
+        }
         if let Some(commit) = commit {
             let (event, payload) = commit_event(&commit);
             cx.dispatch(input, &event, &payload);
@@ -1003,31 +1032,30 @@ impl InputState {
         }
         if old != next {
             if let Some(old) = old
-                && let Some(model) = self.texts.get_mut(&old)
+                && let Some(commit) = self.leave_session(cx, old)
+                && self.committed != Some(old)
+                && cx.pipeline.entry_of(old).is_some()
             {
-                let mut outcome = model.focus_lost(cx.t, &UNICODE);
-                let commit = outcome.commit.take().filter(|_| self.committed != Some(old));
-                self.apply(cx, old, outcome);
-                if let Some(commit) = commit
-                    && cx.pipeline.entry_of(old).is_some()
-                {
-                    queue_commit(cx, old, &commit, false);
-                }
+                queue_commit(cx, old, &commit, false);
             }
             if let Some(next) = next
                 && self.is_text_input(cx, next)
             {
                 self.text_scroll = Point64::default();
-                let value = match cx.leaf(next, "input.value") {
-                    Value::Text(v) => v,
-                    _ => Rc::from(""),
-                };
+                let value = value_leaf(cx, next);
                 let config = config_of(cx, next);
                 let model = self.texts.entry(next).or_insert_with(|| TextInput::new(&value, config));
-                if model.value() != &*value {
-                    model.set_value_external(&value, false, cx.t, &UNICODE);
+                // The value and rows it got while unfocused reach the model
+                // before its session starts; the selection they moved is
+                // written with the one focus sets.
+                let mut outcome = catch_up(model, &value, config, cx.t);
+                let gained = model.focus_gained(cx.t, by_pointer);
+                outcome.selection_changed |= gained.selection_changed;
+                // A focus move that shows the input shows its caret too (I9,
+                // 06 §7.8); a press puts the caret at the pointer instead.
+                if !by_pointer {
+                    self.reveal_caret(cx, next);
                 }
-                let outcome = model.focus_gained(cx.t, by_pointer);
                 self.apply(cx, next, outcome);
             }
         }
@@ -1111,6 +1139,12 @@ impl InputState {
         Some(result)
     }
 
+    /// Scrolls the focused input's text the least that shows its caret
+    /// (I9) after a change that did not run under [`Self::with_layout`].
+    fn reveal_caret(&mut self, cx: &mut Cx<'_>, input: ThingId) {
+        self.with_layout(cx, input, |_, _, _| {});
+    }
+
     /// Applies an edit's outcome: the value and selection writes (bind
     /// leaves, I3), the readouts, a commit and a clipboard write.
     fn apply(&mut self, cx: &mut Cx<'_>, input: ThingId, outcome: EditOutcome) {
@@ -1153,19 +1187,14 @@ impl InputState {
             self.write_focus(cx);
             return;
         };
-        let value = match cx.leaf(thing, "input.value") {
-            Value::Text(v) => v,
-            _ => Rc::from(""),
-        };
+        let value = value_leaf(cx, thing);
         let config = config_of(cx, thing);
         let Some(model) = self.texts.get_mut(&thing) else { return };
-        let mut outcome = model.set_config(config, cx.t, &UNICODE);
+        let mut outcome = catch_up(model, &value, config, cx.t);
         let commit = outcome.commit.take();
-        if model.value() != &*value {
-            let external = model.set_value_external(&value, false, cx.t, &UNICODE);
-            outcome.selection_changed |= external.selection_changed;
+        if outcome.selection_changed {
+            self.reveal_caret(cx, thing);
         }
-        outcome.value_changed = false;
         self.apply(cx, thing, outcome);
         if let Some(commit) = commit {
             // The session stopped editing in this task: its commit runs
@@ -1205,8 +1234,9 @@ impl InputState {
         cx.begin(TaskKind::Layout);
         if let Some(lost) = lost {
             // 06 §7.5 item 3: the nearest focusable ancestor, or nothing. A
-            // mounted input that stopped editing commits (I4); its keys run
-            // even when it became disabled or invisible.
+            // mounted input that stopped editing takes its composition into
+            // the value, writes it and commits (I4, 06 §9.3 item 7); the
+            // commit's keys run even when it became disabled or invisible.
             let mounted = cx.pipeline.entry_of(lost).is_some();
             let next = if mounted {
                 let tree = cx.tree();
@@ -1214,11 +1244,8 @@ impl InputState {
             } else {
                 None
             };
-            if mounted && let Some(model) = self.texts.get_mut(&lost) {
-                let mut outcome = model.focus_lost(cx.t, &UNICODE);
-                if let Some(commit) = outcome.commit.take() {
-                    queue_commit(cx, lost, &commit, true);
-                }
+            if mounted && let Some(commit) = self.leave_session(cx, lost) {
+                queue_commit(cx, lost, &commit, true);
             }
             if !mounted {
                 self.focus.forget(lost);
@@ -1587,6 +1614,27 @@ fn scroll_thickness(cx: &Cx<'_>, scroller: ThingId) -> f64 {
 /// The deepest painted thing hit at `point` (06 §4.12).
 fn hit_at(pipeline: &Pipeline, point: Point) -> Option<ThingId> {
     hit_test(&pipeline.hits, layout::Point::new(f64::from(point.x), f64::from(point.y)))
+}
+
+/// The input's `input.value` leaf.
+fn value_leaf(cx: &mut Cx<'_>, thing: ThingId) -> Rc<str> {
+    match cx.leaf(thing, "input.value") {
+        Value::Text(v) => v,
+        _ => Rc::from(""),
+    }
+}
+
+/// Brings an input's model up to `value`, its `input.value` leaf, and
+/// `config`, its rows. A value written outside the input's own edits comes
+/// first (I6): a running composition drops and the selection moves. Then
+/// the rows: a session they end takes its composition into the value and
+/// commits (06 §9.3 item 7). The outcome writes what the model changed;
+/// the leaf's own value is not written back.
+fn catch_up(model: &mut TextInput, value: &str, config: InputConfig, t: f64) -> EditOutcome {
+    let external = model.set_value_external(value, false, t, &UNICODE);
+    let mut outcome = model.set_config(config, t, &UNICODE);
+    outcome.selection_changed |= external.selection_changed;
+    outcome
 }
 
 /// The model configuration from the input's rows (schema/03 I1–I9).
