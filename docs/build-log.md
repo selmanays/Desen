@@ -4,6 +4,20 @@ MVP'nin inşası sırasında yapılanların kısa kaydı. En yeni kayıt en üst
 
 ## 2026-09-27
 
+**05:15 — 2. dalga birleşti: dil ve runtime tamam.**
+- `eval`: ifadeler, operatörler, `match`, cast'ler, function kütüphanesi. Playground'un kendi ifadeleri gerçek dosyalardan okunup doğru sonuç veriyor.
+  - CLDR, tzdb, tam büyük-küçük harf dönüşümü, markdown ve URL gerektiren function'lar R7005 ile başarısız oluyor. Bunlar raporlandı.
+- `check`: checker, `check-value`, `desen check` ve `desen fmt`. `desen check playground.desen` hatasız, `desen fmt` hiçbir dosyayı değiştirmiyor. Örnek sample'larda sadece iki doğru uyarı çıkıyor (etiketsiz listbox ve input).
+- `runtime`: şunların hepsi çalışıyor:
+  - thing ağacı, template'ler ve instance'lar, `each` reconciliation, spread ve öncelik
+  - action'lar, event dispatch ve custom event'ler, watcher'lar, transaction ve savepoint'ler
+  - persistence (SHA-256 adres, JSON blob), launch
+  - Ekransız playground testleri: açılış, Add, yaşam kuralı, property yazma ve yeniden açılışta geri gelme, Pages paneli.
+  - Seçim değişince yaklaşık 1.200 thing'lik panel 8,6 ms'de yeniden kuruluyor.
+- `paragraph`: paragraf düzeni, font registry, layout ölçümü, input ve etkileşim adaptörleri.
+- Lexer'da bir hata bulundu ve düzeltildi: interpolation içindeki bir parantezde metin yazılabiliyordu (D0017).
+- **Disk.** Ajanların build dizinleri diski doldurdu. Birleşen worktree'ler kaldırıldı ve dev build'lerde debug bilgisi azaltıldı; şu an 13 GB boş.
+
 **04:35 — Engine ajanı başladı (3. dalga).**
 - Önce runtime'dan bağımsız kısmı kuruyor: mesaj ve frame döngüsü, paragraflı layout, paint, hit-testing ve çıktılar.
 - Runtime main'e gelince onu bu yapıya bağlayacak; ardından input yönlendirmesini ve readout'ları ekleyecek.
