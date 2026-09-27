@@ -724,6 +724,68 @@ fn a_rolled_back_line_value_does_not_reach_an_uncontrolled_leaf() {
     assert_eq!(h.leaf(field, "input.value"), Value::text("typed"), "the rolled back value is gone");
 }
 
+/// schema/00 §9.3 item 5: a bind leaf released in the task its thing
+/// mounts in, before anything read it, starts from the value its line gave
+/// it when the mount committed.
+#[test]
+fn a_leaf_released_in_the_task_it_mounts_keeps_its_last_value() {
+    let package = package(
+        "s",
+        &[(
+            "screens/s.dsn",
+            "thing s\n  interaction.pointer.click: set $show = true\n  \
+             logic.when($show, changes): set $held = false\n  \
+             state.local: { $show = false, $held = true }\n\n  \
+             thing field\n    existence.mounted: $show\n    input.value: $held ? \"abc\" : none\n",
+        )],
+    );
+    let mut h = Harness::launch(&package);
+    let s = h.find("screens/s.dsn#s");
+    h.click(s);
+    assert_eq!(h.state(s, "held"), Value::Boolean(false), "the watcher released it");
+    let field = h.find("screens/s.dsn#s/field");
+    let host = &mut *h.host;
+    assert_eq!(h.rt.bind_source(host, field, leaf!("input.value")), BindSource::Uncontrolled);
+    assert_eq!(h.leaf(field, "input.value"), Value::text("abc"));
+    assert!(h.diagnostics().is_empty());
+}
+
+/// 07 §4.2 item 2, schema/00 §9.3 item 5: a thing whose unmount rolls
+/// back with its transaction (R7206) comes back still following its bind
+/// leaves, so a later release keeps the last value.
+#[test]
+fn a_thing_whose_unmount_rolled_back_still_holds_its_leaves() {
+    let grow = vec!["set $t = \"{$t}{$t}\""; 20].join(",\n    ");
+    let package = package(
+        "s",
+        &[(
+            "screens/s.dsn",
+            &format!(
+                "thing s\n  interaction.pointer.click: [\n    {grow},\n  ]\n  \
+                 interaction.pointer.double-click: set $show = false\n  \
+                 interaction.pointer.context: set $held = false\n  \
+                 state.local: {{ $t = \"x\", $show = true, $held = true }}\n\n  \
+                 thing field\n    existence.mounted: $show\n    input.value: $held ? \"abc\" : none\n\n  \
+                 thing hog\n    existence.mounted: not $show\n    \
+                 state.local: {{ $m: list<text> = map(range(95), $i -> $t) }}\n"
+            ),
+        )],
+    );
+    let mut h = Harness::launch(&package);
+    let s = h.find("screens/s.dsn#s");
+    let field = h.find("screens/s.dsn#s/field");
+    h.click(s);
+    assert!(h.diagnostics().is_empty());
+    // Mounting the hog would pass LIVE_CELLS: the maintenance that unmounts
+    // the field rolls back, every time it runs.
+    h.fire(s, "interaction.pointer.double-click", Payload::none());
+    let codes: Vec<String> = h.diagnostics().iter().map(|d| d[..5].to_string()).collect();
+    assert!(codes.contains(&"R7206".to_string()), "{codes:?}");
+    assert_eq!(h.find("screens/s.dsn#s/field"), field, "the field is back");
+    h.fire(s, "interaction.pointer.context", Payload::none());
+    assert_eq!(h.leaf(field, "input.value"), Value::text("abc"));
+}
+
 #[test]
 fn effective_leaves_inherit() {
     let package = package(

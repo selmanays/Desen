@@ -74,7 +74,7 @@ pub(crate) struct ThingRec {
     pub readouts: BTreeMap<&'static str, NodeId>,
     /// Engine-held values of uncontrolled bind leaves (schema/00 §9.2).
     pub binds: BTreeMap<Leaf, NodeId>,
-    /// Bind leaves read so far whose sources can stop assigning them
+    /// Bind leaves with sources that can all stop assigning them
     /// (schema/00 §9.3 item 5): the node giving what the sources assign,
     /// `none` while none does, and that value as the last check point saw
     /// it.

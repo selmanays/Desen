@@ -414,13 +414,21 @@ pub(crate) fn leaf(cx: &mut Cx<'_>, g: &mut G, thing: ThingRef, leaf: Leaf) -> E
             if let Some(t) = cx.w.thing_mut(thing) {
                 t.leaves.insert(slot, slots, id);
             }
-            if leaf.is_bind() {
-                hold(cx, g, thing, leaf);
-            }
             id
         }
     };
     cx.read(g, node)
+}
+
+/// Starts following, from its mount, what each bind leaf of a thing a
+/// source can assign is assigned (schema/00 §9.3 item 5), so a leaf released
+/// before anything read it still starts from its last value.
+pub(crate) fn hold_binds(cx: &mut Cx<'_>, g: &mut G, thing: ThingRef) {
+    let program = cx.w.program.clone();
+    let Some(def) = cx.w.thing(thing).and_then(|t| program.def(t.def)) else { return };
+    for &leaf in def.leaves.assigned_binds() {
+        hold(cx, g, thing, leaf);
+    }
 }
 
 /// Starts following what a bind leaf's sources assign when each of them
@@ -441,13 +449,12 @@ fn hold(cx: &mut Cx<'_>, g: &mut G, thing: ThingRef, leaf: Leaf) {
     if sources.is_empty() || sources.iter().any(|source| two_way(cx, g, source)) {
         return;
     }
+    // The next check point takes the first value, from what has committed
+    // by then (07 §4.3).
     let id = cx.derived(g, NodeKind::Held { thing, leaf });
-    // What the sources assign inside an open transaction may never commit
-    // (07 §4.3): the next check point takes the value then.
-    let value = if cx.w.txn.is_some() { Value::None } else { cx.read(g, id).unwrap_or(Value::None) };
     g.set_eager(id, true);
     if let Some(t) = cx.w.thing_mut(thing) {
-        t.holds.insert(leaf, (id, value));
+        t.holds.insert(leaf, (id, Value::None));
     }
 }
 

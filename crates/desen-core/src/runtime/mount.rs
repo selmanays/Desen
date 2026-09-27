@@ -428,6 +428,7 @@ pub(crate) fn mount(cx: &mut Cx<'_>, g: &mut G, copy: CopyId) -> Option<ThingRef
             return None;
         }
     }
+    super::props::hold_binds(cx, g, r);
     for (layer, layer_def) in &layers {
         let Some(d) = program.def(*layer_def) else { continue };
         for (line, handler) in d.layer.handlers.iter().enumerate() {
@@ -682,8 +683,8 @@ fn bury_watcher(cx: &mut Cx<'_>, g: &mut G, id: WatcherId) {
     }
 }
 
-/// Removes a taken thing's derived nodes; leaves, lines, spreads and holds
-/// are made again when read.
+/// Removes a taken thing's derived nodes; leaves, lines and spreads are
+/// made again when read, holds when the thing comes back.
 fn strip_thing(cx: &mut Cx<'_>, g: &mut G, t: &mut ThingRec) {
     let caches =
         t.leaves.values().chain(t.effective.values()).chain(t.lines.values()).chain(t.spreads.values());
@@ -789,6 +790,7 @@ pub(crate) fn revive_thing(cx: &mut Cx<'_>, g: &mut G, r: ThingRef, mut rec: Thi
         }
     }
     cx.w.put_thing(r, rec);
+    super::props::hold_binds(cx, g, r);
 }
 
 /// Puts back a slot a rolled back transaction took out, with a new source

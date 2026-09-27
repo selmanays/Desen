@@ -33,6 +33,8 @@ pub struct LeafSources {
     /// previous leaf's end.
     ends: Vec<u32>,
     sources: Vec<Source>,
+    /// The bind leaves among them that some source can assign.
+    assigned_binds: Vec<Leaf>,
 }
 
 impl LeafSources {
@@ -68,6 +70,9 @@ impl LeafSources {
         }
         let mut out = LeafSources::default();
         for (leaf, sources) in by_leaf {
+            if leaf.is_bind() && !sources.is_empty() {
+                out.assigned_binds.push(leaf);
+            }
             out.leaves.push(leaf);
             out.sources.extend(sources);
             out.ends.push(out.sources.len() as u32);
@@ -106,6 +111,11 @@ impl LeafSources {
     /// The leaves, in ontology order.
     pub fn leaves(&self) -> &[Leaf] {
         &self.leaves
+    }
+
+    /// The bind leaves some source can assign, in ontology order.
+    pub fn assigned_binds(&self) -> &[Leaf] {
+        &self.assigned_binds
     }
 }
 
