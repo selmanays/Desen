@@ -973,3 +973,81 @@ fn losing_window_focus_cancels_the_press() {
     assert_eq!(events, ["2 interaction.pointer.release"], "a cancelled release, no click");
     assert_eq!(fake.borrow().readout(2, "interaction.pointer.captured"), Some(Value::Boolean(false)));
 }
+
+#[test]
+fn tab_reveals_the_focused_thing_in_its_scroller() {
+    let mut fake = Fake::default();
+    fake.add(1, None, &[("geometry.size.width", sym("fill")), ("geometry.size.height", sym("fill"))]);
+    fake.add(
+        2,
+        Some(1),
+        &[
+            ("geometry.size.width", n(200.0)),
+            ("geometry.size.height", n(100.0)),
+            ("scroll.scrollable", Value::Boolean(true)),
+        ],
+    );
+    for id in 3..8 {
+        fake.add(
+            id,
+            Some(2),
+            &[("geometry.size.height", n(50.0)), ("interaction.focus.focusable", Value::Boolean(true))],
+        );
+    }
+    let fake = Rc::new(RefCell::new(fake));
+    let mut engine = Engine::with_program(Box::new(Live::new(&fake)));
+    engine.send(launch(1.0, 400.0, 300.0));
+    tick(&mut engine, 2.0);
+    let mut t = 3.0;
+    for expected in 3..8 {
+        engine.send(key(t, expected, "Tab", false));
+        tick(&mut engine, t + 0.5);
+        t += 1.0;
+        assert_eq!(engine.focused(), Some(expected));
+        let b = bounds(&engine, expected);
+        assert!(b.y >= 0.0 && b.y + b.height <= 100.0, "thing {expected} shows: {b:?}");
+    }
+    // The last of five 50 px things shows at the bottom: offset 150.
+    assert_eq!(bounds(&engine, 7).y, 50.0);
+}
+
+#[test]
+fn a_secondary_press_on_an_input_asks_for_the_edit_menu() {
+    let (_fake, live) = input_scene();
+    let mut engine = Engine::with_program(Box::new(live));
+    engine.send(launch(1.0, 400.0, 300.0));
+    tick(&mut engine, 2.0);
+    let b = bounds(&engine, 5);
+    let (x, y) = ((b.x + 5.0) as f32, (b.y + 5.0) as f32);
+    click(&mut engine, 3.0, 1, x, y);
+    // ctrl+a (Linux) selects the whole value.
+    let mut select_all = key(4.0, 3, "a", false);
+    if let MessageBody::Input(Input { kind: InputKind::Key(k), .. }) = &mut select_all.body {
+        k.modifiers.ctrl = true;
+    }
+    engine.send(select_all);
+    tick(&mut engine, 4.5);
+    let mut secondary = press(5.0, 4, PointerPhase::Down, x, y);
+    if let MessageBody::Input(Input { kind: InputKind::Pointer(p), .. }) = &mut secondary.body {
+        p.button = Some(desen_frame::PointerButton::Secondary);
+        p.buttons = vec![desen_frame::PointerButton::Secondary];
+    }
+    engine.send(secondary);
+    let mut up = press(5.1, 5, PointerPhase::Up, x, y);
+    if let MessageBody::Input(Input { kind: InputKind::Pointer(p), .. }) = &mut up.body {
+        p.button = Some(desen_frame::PointerButton::Secondary);
+    }
+    engine.send(up);
+    let out = tick(&mut engine, 5.5);
+    let menu = out.requests.iter().find_map(|r| match r {
+        Request::EditMenu { commands, .. } => Some(commands.clone()),
+        _ => None,
+    });
+    use desen_frame::EditCommand::{Copy, Cut, Paste, SelectAll};
+    assert_eq!(menu, Some(vec![Cut, Copy, Paste, SelectAll]), "{:?}", out.requests);
+    assert_eq!(engine.focused(), Some(5), "a secondary press keeps focus");
+    // Focus leaves the input: the menu closes.
+    click(&mut engine, 6.0, 6, 20.0, 20.0);
+    let out = tick(&mut engine, 6.5);
+    assert!(out.requests.contains(&Request::EditMenuClose), "{:?}", out.requests);
+}

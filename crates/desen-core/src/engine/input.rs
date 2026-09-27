@@ -12,9 +12,9 @@ use std::collections::{BTreeMap, VecDeque};
 use std::rc::Rc;
 
 use desen_frame::{
-    ClipboardCommand, ClipboardInput, EnvironmentValues, KeyInput, KeyPhase, Modality, Modifiers, Os, Point,
-    PointerButton, PointerInput, PointerPhase, PointerType, Request, TextEvent, TextInputPhase,
-    TextInputSession, TextRange, WheelInput,
+    ClipboardCommand, ClipboardInput, EditCommand, EditMenuKind, EnvironmentValues, KeyInput, KeyPhase,
+    Modality, Modifiers, Os, Point, PointerButton, PointerInput, PointerPhase, PointerType, Request,
+    TextEvent, TextInputPhase, TextInputSession, TextRange, WheelInput,
 };
 
 use crate::diag::Diagnostic;
@@ -26,8 +26,8 @@ use crate::interaction::pointer::{
     PointerStep, PointerTree, PressHit,
 };
 use crate::interaction::scroll::{
-    ScrollTree, WheelOutcome, WheelRouter, scroll_key, scroll_key_target, scrollbars, thumb_drag_offset,
-    track_press_offset, wheel_delta_px,
+    ScrollTree, WheelOutcome, WheelRouter, reveal, scroll_key, scroll_key_target, scrollbars,
+    thumb_drag_offset, track_press_offset, wheel_delta_px,
 };
 use crate::interaction::text_edit::{
     CommitCause, EditOutcome, InputConfig, SessionFields, TextInput, TextLayoutQuery,
@@ -129,6 +129,12 @@ pub(super) struct InputState {
     /// (06 §9.3 item 4): its focus move commits nothing again.
     committed: Option<ThingId>,
     bar_drag: Option<BarDrag>,
+    /// A focus move to show after the next layout (06 §7.8).
+    reveal: Option<ThingId>,
+    /// The input whose edit menu the shell shows (09 §5.10).
+    menu: Option<ThingId>,
+    /// The menu's input held focus when the menu was last checked.
+    focused_at_menu: Option<ThingId>,
     written: Written,
     /// The text-input session last sent to the shell (09 §6.1).
     session: Option<(ThingId, TextInputSession)>,
@@ -151,6 +157,9 @@ impl InputState {
             queue: VecDeque::new(),
             committed: None,
             bar_drag: None,
+            reveal: None,
+            menu: None,
+            focused_at_menu: None,
             written: Written::default(),
             session: None,
         }
@@ -771,7 +780,10 @@ impl InputState {
                         .field("modifiers", modifiers_value(modifiers, cx.os()))
                         .thing("target", Some(target))
                         .thing("over", Some(target));
-                    cx.dispatch(target, &Event::new("interaction.pointer.context"), &payload);
+                    let outcome = cx.dispatch(target, &Event::new("interaction.pointer.context"), &payload);
+                    if !outcome.prevented {
+                        self.edit_menu(cx, target, position);
+                    }
                     cx.drain();
                     cx.end();
                 }
@@ -892,6 +904,10 @@ impl InputState {
         {
             let tree = cx.tree();
             self.focus.set(&tree, next.map(FocusTarget::Thing), modality);
+        }
+        // Every focus move but a press's own shows the thing (06 §7.8).
+        if !by_pointer && next.is_some() {
+            self.reveal = next;
         }
         if old != next {
             if let Some(old) = old
@@ -1152,6 +1168,80 @@ impl InputState {
     /// The pointer's position and its last movement, in viewport px.
     pub fn pointer_state(&self) -> (Option<Point>, Point) {
         (self.position, self.delta)
+    }
+
+    /// The built-in of `context` on a text input: the platform's edit menu
+    /// with the commands the input can run now (schema/03 P7, 09 §5.10).
+    fn edit_menu(&mut self, cx: &mut Cx<'_>, target: ThingId, position: Point) {
+        let Some(facts) = cx.pipeline.entry_of(target).and_then(|e| e.facts.input.clone()) else { return };
+        if !facts.editable {
+            return;
+        }
+        let model = self.texts.get(&target);
+        let selected = model.is_some_and(|m| {
+            let (start, end) = m.selection_range();
+            start != end && m.config().editable
+        });
+        let focused = self.focus.focused_thing() == Some(target);
+        let mut commands = Vec::new();
+        if selected && focused && !facts.secure && !facts.readonly {
+            commands.push(EditCommand::Cut);
+        }
+        if selected && focused && !facts.secure {
+            commands.push(EditCommand::Copy);
+        }
+        if !facts.readonly {
+            commands.push(EditCommand::Paste);
+        }
+        commands.push(EditCommand::SelectAll);
+        let anchor = if focused { self.caret_rect(cx.pipeline, target) } else { None };
+        let anchor = anchor.or_else(|| cx.tree().bounds_of(target)).unwrap_or_default();
+        cx.out.requests.push(Request::EditMenu { kind: EditMenuKind::Menu, position, anchor, commands });
+        self.menu = Some(target);
+    }
+
+    /// The edit menu closes when its input unmounts or loses focus (09
+    /// §5.10).
+    pub fn close_menu(&mut self, pipeline: &Pipeline, out: &mut Vec<Request>) {
+        let Some(target) = self.menu else { return };
+        let gone = pipeline.entry_of(target).is_none();
+        let unfocused = self.focus.focused_thing() != Some(target) && self.focused_at_menu == Some(target);
+        if gone || unfocused {
+            out.push(Request::EditMenuClose);
+            self.menu = None;
+        }
+        self.focused_at_menu = self.focus.focused_thing().filter(|&f| Some(f) == self.menu);
+    }
+
+    /// Shows the thing a focus move went to (06 §7.8), after the layout
+    /// that applied it: each scroller around it, innermost first, scrolls
+    /// the least that shows it. The scroll is a layout task's built-in.
+    /// Returns whether a scroller moved.
+    pub fn reveal_focused(&mut self, cx: &mut Cx<'_>) -> bool {
+        let Some(thing) = self.reveal.take() else { return false };
+        let tree = cx.tree();
+        let Some(target) = tree.bounds_of(thing) else { return false };
+        let chain: Vec<ThingId> = tree.chain(thing).skip(1).filter(|&t| tree.scroller(t).is_some()).collect();
+        let scrollers: Vec<_> = chain.iter().filter_map(|&t| tree.scroller(t)).collect();
+        let mut offsets = Vec::new();
+        reveal(target, &scrollers, &mut offsets);
+        let moved: Vec<(ThingId, Point)> = chain
+            .iter()
+            .zip(&scrollers)
+            .zip(offsets)
+            .filter(|((_, s), offset)| s.offset != *offset)
+            .map(|((&t, _), offset)| (t, offset))
+            .collect();
+        if moved.is_empty() {
+            return false;
+        }
+        cx.begin(TaskKind::Layout);
+        for (scroller, offset) in moved {
+            self.scroll_to(cx, scroller, offset, None);
+        }
+        cx.drain();
+        cx.end();
+        true
     }
 
     /// The capture target of the pointer (schema/03 `captured`).

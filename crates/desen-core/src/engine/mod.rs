@@ -300,24 +300,30 @@ impl Engine {
         let editing = self.input.editing(&self.pipeline, t, blink);
         // The scene changes only in tasks: a frame without one has no
         // layout work unless layout left some for it.
-        let mut task = TaskOut::default();
-        let report = if self.dirty || self.pipeline.needs_layout() {
-            // A layout task settles watchers and maintenance that read the
-            // geometry of a pass (07 §7.3).
-            let mut layout_task = |program: &mut (dyn Program + 'static), pipeline: &Pipeline| {
-                let geometry = pipeline.geometry();
-                program.begin_task(&geometry, program::TaskKind::Layout, t);
-                let effects = program.end_task(&geometry);
-                task.requests.extend(
-                    effects.storage.into_iter().map(|(key, value)| Request::StorageWrite { key, value }),
-                );
-                task.diagnostics.extend(program.take_diagnostics());
-            };
-            self.pipeline.layout_phase(&mut *self.program, &view, editing.as_ref(), &mut layout_task)
+        let mut report = if self.dirty || self.pipeline.needs_layout() {
+            self.layout_phase(&view, editing.as_ref(), t, out)
         } else {
             PhaseReport::default()
         };
+        // A focus move shows its thing after the layout that applied it; the
+        // scroll lays out again in this frame (06 §7.8).
+        let mut task = TaskOut::default();
+        let revealed = {
+            let mut cx = Cx {
+                program: &mut *self.program,
+                pipeline: &self.pipeline,
+                env: &self.environment,
+                t,
+                out: &mut task,
+            };
+            self.input.reveal_focused(&mut cx)
+        };
         self.finish_task(task, t, out);
+        if revealed {
+            let second = self.layout_phase(&view, editing.as_ref(), t, out);
+            report.passes += second.passes;
+            report.overflowed |= second.overflowed;
+        }
         if report.overflowed {
             self.diagnostics.push(Diagnostic::new(
                 "R7205",
@@ -363,11 +369,38 @@ impl Engine {
             out.schedule.vsync = true;
         }
         self.input.session_requests(&self.pipeline, &mut out.requests);
+        self.input.close_menu(&self.pipeline, &mut out.requests);
         // Reads during layout and paint report their failures too (07 §15).
         self.diagnostics.extend(self.program.take_diagnostics());
         if let Some(request) = self.cursor_request() {
             out.requests.push(request);
         }
+    }
+
+    /// The layout phase (07 §7) with its layout tasks: one settles the
+    /// watchers and maintenance that read the geometry of a pass (07 §7.3).
+    fn layout_phase(
+        &mut self,
+        view: &View,
+        editing: Option<&Editing>,
+        t: f64,
+        out: &mut TickOutput,
+    ) -> PhaseReport {
+        let mut task = TaskOut::default();
+        let report = {
+            let mut layout_task = |program: &mut (dyn Program + 'static), pipeline: &Pipeline| {
+                let geometry = pipeline.geometry();
+                program.begin_task(&geometry, program::TaskKind::Layout, t);
+                let effects = program.end_task(&geometry);
+                task.requests.extend(
+                    effects.storage.into_iter().map(|(key, value)| Request::StorageWrite { key, value }),
+                );
+                task.diagnostics.extend(program.take_diagnostics());
+            };
+            self.pipeline.layout_phase(&mut *self.program, view, editing, &mut layout_task)
+        };
+        self.finish_task(task, t, out);
+        report
     }
 
     /// One task (07 §3) for a queued message.
