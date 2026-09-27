@@ -218,6 +218,7 @@ impl Runtime {
             dispatch_depth: 0,
             builtin_depth: 0,
             renames: Vec::new(),
+            rename_seq: 0,
             txn: None,
             live: world::Tally::default(),
             diagnostics: Vec::new(),

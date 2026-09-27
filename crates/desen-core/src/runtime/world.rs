@@ -159,6 +159,9 @@ pub(crate) struct Slot {
     pub copies: Vec<CopyId>,
     /// The source changed since the last maintenance.
     pub dirty: bool,
+    /// The `seq` of the last key rename the copies' keys reflect: a
+    /// maintenance applies only the renames after it (07 §9 item 5).
+    pub renames_seen: u64,
 }
 
 #[derive(Debug, Clone)]
@@ -350,12 +353,13 @@ pub(crate) struct Txn {
     pub identities: Vec<(ThingRef, Rc<str>)>,
 }
 
-/// What a transaction changes of a slot: its copies and their order, and
-/// its flag (07 §8.1, §9).
+/// What a transaction changes of a slot: its copies and their order, its
+/// flag and the renames it took (07 §8.1, §9).
 #[derive(Debug)]
 pub(crate) struct SlotState {
     pub copies: Vec<CopyId>,
     pub dirty: bool,
+    pub renames_seen: u64,
 }
 
 /// What a transaction changes of a copy: its key (a rename), its thing and
@@ -410,6 +414,9 @@ impl Declared {
 /// A key rename recorded by a write (06 §2.4 item 5, 07 §9 item 5).
 #[derive(Debug, Clone)]
 pub(crate) struct Rename {
+    /// Numbers renames over the runtime's life, so a slot takes each one
+    /// once (`Slot::renames_seen`).
+    pub seq: u64,
     pub cell: NodeId,
     pub path: Vec<Rc<str>>,
     pub from: Value,
@@ -491,7 +498,10 @@ pub(crate) struct World {
     /// The depth of the dispatch whose built-ins the engine runs now: an
     /// event they queue is one deeper (06 §4.8 item 2). 0 outside one.
     pub builtin_depth: u32,
+    /// The key renames of the running task, in the order they were written.
     pub renames: Vec<Rename>,
+    /// How many key renames were ever recorded: the last one's `seq`.
+    pub rename_seq: u64,
     /// The open transaction.
     pub txn: Option<Txn>,
     pub live: Tally,
@@ -536,9 +546,11 @@ impl World {
         if let Some(txn) = self.txn.as_mut()
             && !txn.born_slots.contains(&id)
         {
-            txn.slots
-                .entry(id)
-                .or_insert_with(|| SlotState { copies: slot.copies.clone(), dirty: slot.dirty });
+            txn.slots.entry(id).or_insert_with(|| SlotState {
+                copies: slot.copies.clone(),
+                dirty: slot.dirty,
+                renames_seen: slot.renames_seen,
+            });
         }
         Some(slot)
     }

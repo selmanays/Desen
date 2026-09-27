@@ -768,6 +768,51 @@ fn a_key_rename_keeps_the_copy_and_its_state() {
     assert!(h.diagnostics().is_empty());
 }
 
+/// 07 §9 item 5: a rename moves a copy once. When a watcher's write makes
+/// the same task reconcile the list again, the copy that took the renamed
+/// key keeps it and the copy mounted for the old key keeps that one.
+#[test]
+fn a_rename_applies_once_per_task() {
+    let package = package(
+        "s",
+        &[
+            ("types.dsn", "type Todo key id\n  id: text\n  title: text\n"),
+            (
+                "screens/s.dsn",
+                "thing s\n  interaction.pointer.click: [\n    set $items[id: \"a\"].id = \"z\",\n    \
+                 add { id: \"a\", title: \"\" } to $items,\n  ]\n  \
+                 logic.when(count($items), changes): set $items[id: \"b\"].title = \"seen\"\n  \
+                 state.local: {\n    \
+                 $items: list<Todo> = [{ id: \"a\", title: \"\" }, { id: \"b\", title: \"\" }],\n    \
+                 $log: list<text> = [],\n  }\n\n  \
+                 thing row\n    interaction.pointer.context: increment $n\n    \
+                 lifecycle.mount: add \"mount {$todo.id}\" to $log\n    \
+                 lifecycle.destroy: add \"destroy {$todo.id}\" to $log\n    \
+                 state.local: { $n = 0 }\n    structure.each: $items as $todo\n",
+            ),
+        ],
+    );
+    let mut h = Harness::launch(&package);
+    let s = h.find("screens/s.dsn#s");
+    let a = h.find("screens/s.dsn#s/row[\"a\"]");
+    h.fire(a, "interaction.pointer.context", Payload::none());
+    h.click(s);
+    let Value::List(items) = h.state(s, "items") else { panic!() };
+    assert_eq!(
+        items[1],
+        record(&[("id", Value::text("b")), ("title", Value::text("seen"))]),
+        "the watcher ran"
+    );
+    let rows = h.rt.children(s);
+    assert_eq!(rows.len(), 3);
+    assert_eq!(rows[0], a);
+    assert_eq!(&*h.rt.info(a).unwrap().identity, "screens/s.dsn#s/row[\"z\"]");
+    assert_eq!(h.state(a, "n"), Value::Number(1.0));
+    assert_eq!(&*h.rt.info(rows[2]).unwrap().identity, "screens/s.dsn#s/row[\"a\"]");
+    assert_eq!(h.state(s, "log"), texts(&["mount a", "mount b", "mount a"]));
+    assert!(h.diagnostics().is_empty());
+}
+
 /// 03 §8.3 item 1, 07 §9 item 3: a keyed named element type keys its copies
 /// by its key field whatever expression gives the source, so editing
 /// another field keeps each copy and its state. With an `any` source, a

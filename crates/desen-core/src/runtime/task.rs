@@ -184,7 +184,7 @@ fn commit_persistence(cx: &mut Cx<'_>, g: &mut G) {
 }
 
 /// Key renames recorded this task for the path a slot's source reads
-/// (07 §9 item 5): `(from, to)` pairs.
+/// (07 §9 item 5) that its copies do not reflect yet: `(from, to)` pairs.
 pub(crate) fn renames_for(cx: &mut Cx<'_>, g: &mut G, slot: SlotId) -> Vec<(Value, Value)> {
     if cx.w.renames.is_empty() {
         return Vec::new();
@@ -201,7 +201,7 @@ pub(crate) fn renames_for(cx: &mut Cx<'_>, g: &mut G, slot: SlotId) -> Vec<(Valu
     let Some(cell) = cell else { return Vec::new() };
     cx.w.renames
         .iter()
-        .filter(|r| r.cell == cell && r.path.get(1..) == path.get(1..))
+        .filter(|r| r.seq > s.renames_seen && r.cell == cell && r.path.get(1..) == path.get(1..))
         .map(|r| (r.from.clone(), r.to.clone()))
         .collect()
 }

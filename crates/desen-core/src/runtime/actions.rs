@@ -365,7 +365,9 @@ impl Run<'_> {
                 {
                     return Err(EvalError::new("R7002", "The key rename names a key the list already has."));
                 }
-                cx.w.renames.push(Rename { cell: target.cell, path: target.list_path(), from, to });
+                cx.w.rename_seq += 1;
+                let seq = cx.w.rename_seq;
+                cx.w.renames.push(Rename { seq, cell: target.cell, path: target.list_path(), from, to });
             }
         }
         // The next commit counts the state cell again by what changed since

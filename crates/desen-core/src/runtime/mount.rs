@@ -71,7 +71,17 @@ pub(crate) fn add_slot(
     lexical: Option<(ThingRef, LayerKind)>,
     def: DefId,
 ) -> SlotId {
-    let slot = cx.w.add_slot(Slot { def, parent, lexical, source: None, copies: Vec::new(), dirty: false });
+    // Its copies are made from the source as it is, renames included.
+    let renames_seen = cx.w.rename_seq;
+    let slot = cx.w.add_slot(Slot {
+        def,
+        parent,
+        lexical,
+        source: None,
+        copies: Vec::new(),
+        dirty: false,
+        renames_seen,
+    });
     let repeat = cx.w.program.def(def).is_some_and(|d| d.repeat.is_some());
     if repeat {
         let source = cx.derived(g, NodeKind::Source { slot });
@@ -897,6 +907,11 @@ fn reconcile_children(cx: &mut Cx<'_>, g: &mut G, parent: ThingRef) {
         }
         let entries = source_entries(cx, g, *slot, true);
         let renamed = super::task::renames_for(cx, g, *slot);
+        // A later maintenance of the same task does not take them again.
+        let seq = cx.w.rename_seq;
+        if let Some(s) = cx.w.slot_mut(*slot) {
+            s.renames_seen = seq;
+        }
         let old = cx.w.slot(*slot).map(|s| s.copies.clone()).unwrap_or_default();
         for copy in old {
             let old_key = cx.w.copy(copy).map(|c| c.key.clone()).unwrap_or(Value::None);
