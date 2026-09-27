@@ -6,6 +6,7 @@ use super::ffi::{self, BOOL, Object};
 use super::objc::{
     ClassRef, Error, Id, Message, NSRange, NSRect, Sel, bool_of, nil, object_type, sel, send, to_bool,
 };
+use crate::runtime::environment::LocaleCodes;
 
 object_type!(NSString, NSArray, NSValue, NSBundle, NSTimer, NSDate, NSRunLoop);
 
@@ -163,15 +164,27 @@ impl NSBundle {
     }
 }
 
-/// `NSLocale.preferredLanguages[0]`: the user's first language as BCP 47.
-pub fn preferred_language() -> Option<String> {
+/// The codes of `NSLocale.currentLocale`, the formatting locale: the
+/// user's language with the Region setting. `countryCode` follows a
+/// region override (`@rg=`) too.
+pub fn current_locale() -> Option<LocaleCodes> {
     let cls = ClassRef::get(c"NSLocale").ok()?;
-    // SAFETY: `+preferredLanguages` returns a +0 NSArray of NSStrings.
-    let languages: *mut Object = unsafe { send(cls.as_object(), sel!(c"preferredLanguages"), ()) };
-    // SAFETY: nil or a live NSArray.
-    let languages: Id<NSArray> = unsafe { Id::retain(languages.cast()) }?;
-    // SAFETY: an element of that array is a live NSString or nil.
-    unsafe { NSString::retained(languages.first()) }.map(|s| s.to_string_lossy())
+    // SAFETY: `+currentLocale` returns a +0 NSLocale that lives through
+    // this call; `-languageCode`, `-scriptCode` and `-countryCode` (macOS
+    // 10.12) take nothing and return a +0 NSString or nil, which
+    // `NSString::retained` takes.
+    unsafe {
+        let locale: *mut Object = send(cls.as_object(), sel!(c"currentLocale"), ());
+        if locale.is_null() {
+            return None;
+        }
+        let code = |sel: Sel| NSString::retained(send(locale, sel, ())).map(|s| s.to_string_lossy());
+        Some(LocaleCodes {
+            language: code(sel!(c"languageCode"))?,
+            script: code(sel!(c"scriptCode")),
+            region: code(sel!(c"countryCode")),
+        })
+    }
 }
 
 /// `NSTimeZone.localTimeZone.name`: an IANA name.

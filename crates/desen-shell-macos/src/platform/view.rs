@@ -19,7 +19,7 @@ use desen_shell::pixels::PixelRect;
 
 use super::appkit::{self, NSApplication, NSEvent, NSWindow};
 use super::ffi::{BOOL, Object, YES};
-use super::foundation::{NSDate, NSRunLoop, NSTimer, preferred_language, time_zone_name};
+use super::foundation::{NSDate, NSRunLoop, NSTimer, current_locale, time_zone_name};
 use super::objc::{
     ClassBuilder, ClassRef, Error, Id, MainThread, Message, Method, NSRect, NSSize, Sel, autoreleasepool,
     bool_of, ivar_offset, method, nil, object_type, sel, send, send_super, to_bool,
@@ -395,7 +395,7 @@ fn read_environment(this: Id_, window: &NSWindow, focused: bool) -> Option<Readi
         viewport: viewport_of(this),
         density: window.backing_scale(),
         color_scheme: app.color_scheme(),
-        locale: preferred_language().unwrap_or_else(|| "en".into()),
+        locale: current_locale().and_then(|codes| codes.tag()).unwrap_or_else(|| "en".into()),
         direction: app.layout_direction(),
         time_zone: time_zone_name().unwrap_or_else(|| "UTC".into()),
         reduced_motion,

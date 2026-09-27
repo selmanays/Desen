@@ -2,7 +2,7 @@
 //! threads, so nothing here touches AppKit instances.
 
 use super::ffi::{BOOL, Object};
-use super::foundation::{NSArray, NSBundle, NSString, NSValue, preferred_language, time_zone_name};
+use super::foundation::{NSArray, NSBundle, NSString, NSValue, current_locale, time_zone_name};
 use super::objc::*;
 
 #[test]
@@ -66,7 +66,8 @@ fn reads_the_process_and_the_user() {
     let bundle = NSBundle::main().unwrap();
     assert_eq!(bundle.identifier(), None);
     assert_eq!(bundle.resource("app", "dsnpkg"), None);
-    assert!(preferred_language().is_some_and(|l| !l.is_empty()));
+    let locale = current_locale().unwrap();
+    assert!(locale.tag().is_some(), "{locale:?} makes a tag");
     assert!(time_zone_name().is_some_and(|z| !z.is_empty()));
 }
 

@@ -17,7 +17,8 @@ pub struct Readings {
     /// The window's `backingScaleFactor`: device px per point.
     pub density: f64,
     pub color_scheme: ColorScheme,
-    /// `NSLocale.preferredLanguages[0]`, a BCP 47 tag.
+    /// The formatting locale as a BCP 47 tag (09 §4.5 item 3): on macOS
+    /// the Region setting's, `NSLocale.currentLocale`.
     pub locale: String,
     pub direction: Direction,
     /// An IANA name (`NSTimeZone.localTimeZone.name`).
@@ -73,6 +74,47 @@ impl Readings {
                 notifications: Permission::Unsupported,
             },
         }
+    }
+}
+
+/// A locale's codes as `NSLocale` gives them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LocaleCodes {
+    /// `languageCode`: `tr`, `en`.
+    pub language: String,
+    /// `scriptCode`: `Latn`; none where the language's default applies.
+    pub script: Option<String>,
+    /// `countryCode`: `TR`, or a UN M.49 area such as `419`.
+    pub region: Option<String>,
+}
+
+impl LocaleCodes {
+    /// The BCP 47 tag `language[-Script][-REGION]`. A script or region of
+    /// the wrong shape is left out; without a language (none, `und` or
+    /// one of the wrong shape) there is no tag.
+    pub fn tag(&self) -> Option<String> {
+        let letters = |s: &str, lengths: &[usize]| {
+            lengths.contains(&s.len()) && s.bytes().all(|b| b.is_ascii_alphabetic())
+        };
+        let language = self.language.to_ascii_lowercase();
+        if !letters(&language, &[2, 3, 5, 6, 7, 8]) || language == "und" {
+            return None;
+        }
+        let mut tag = language;
+        if let Some(script) = self.script.as_deref().filter(|s| letters(s, &[4])) {
+            tag.push('-');
+            tag.push_str(&script[..1].to_ascii_uppercase());
+            tag.push_str(&script[1..].to_ascii_lowercase());
+        }
+        let region = self
+            .region
+            .as_deref()
+            .filter(|r| letters(r, &[2]) || (r.len() == 3 && r.bytes().all(|b| b.is_ascii_digit())));
+        if let Some(region) = region {
+            tag.push('-');
+            tag.push_str(&region.to_ascii_uppercase());
+        }
+        Some(tag)
     }
 }
 
@@ -161,6 +203,34 @@ mod tests {
         );
         assert!(!values.suspended && values.clipboard_formats.is_none());
         assert_eq!(values.permissions.camera, Permission::Unsupported);
+    }
+
+    #[test]
+    fn locale_codes_make_a_bcp47_tag() {
+        let codes = |language: &str, script: Option<&str>, region: Option<&str>| LocaleCodes {
+            language: language.into(),
+            script: script.map(Into::into),
+            region: region.map(Into::into),
+        };
+        let cases = [
+            (codes("tr", None, Some("TR")), Some("tr-TR")),
+            // English with the Region set to Turkey formats as Turkey does.
+            (codes("en", None, Some("TR")), Some("en-TR")),
+            (codes("sr", Some("Latn"), Some("RS")), Some("sr-Latn-RS")),
+            (codes("ZH", Some("hant"), Some("tw")), Some("zh-Hant-TW")),
+            (codes("es", None, Some("419")), Some("es-419")),
+            (codes("en", None, None), Some("en")),
+            (codes("fil", None, Some("PH")), Some("fil-PH")),
+            (codes("en", Some("Lat"), Some("U1")), Some("en")),
+            (codes("en", None, Some("4190")), Some("en")),
+            (codes("und", None, Some("US")), None),
+            (codes("", None, Some("US")), None),
+            (codes("e1", None, None), None),
+            (codes("en_US", None, None), None),
+        ];
+        for (codes, tag) in cases {
+            assert_eq!(codes.tag().as_deref(), tag, "{codes:?}");
+        }
     }
 
     #[test]
