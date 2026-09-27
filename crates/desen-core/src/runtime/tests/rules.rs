@@ -905,6 +905,42 @@ fn a_rename_onto_a_removed_key_takes_the_key() {
     assert!(h.diagnostics().is_empty());
 }
 
+/// 07 §9 item 5: an item added in the same task has no copy to rename, so
+/// renamed onto the key of a removed item it gets a new copy, and the
+/// removed item's copy still unmounts with its state.
+#[test]
+fn a_new_item_renamed_onto_a_removed_key_gets_a_new_copy() {
+    let package = package(
+        "s",
+        &[
+            ("types.dsn", "type Todo key id\n  id: text\n"),
+            (
+                "screens/s.dsn",
+                "thing s\n  interaction.pointer.click: [\n    remove $items[0] from $items,\n    \
+                 add { id: \"n\" } to $items,\n    set $items[id: \"n\"].id = \"a\",\n  ]\n  \
+                 state.local: { $items: list<Todo> = [{ id: \"a\" }, { id: \"b\" }], $log: list<text> = [] }\n\n  \
+                 thing row\n    interaction.pointer.context: increment $n\n    \
+                 lifecycle.mount: add \"mount {$todo.id}\" to $log\n    \
+                 lifecycle.destroy: add \"destroy {$todo.id} {$n}\" to $log\n    \
+                 state.local: { $n = 0 }\n    structure.each: $items as $todo\n",
+            ),
+        ],
+    );
+    let mut h = Harness::launch(&package);
+    let s = h.find("screens/s.dsn#s");
+    let [a, b] = ["a", "b"].map(|key| h.find(&format!("screens/s.dsn#s/row[\"{key}\"]")));
+    h.fire(a, "interaction.pointer.context", Payload::none());
+    h.click(s);
+    assert!(!h.rt.is_mounted(a), "the removed item's copy unmounts");
+    let rows = h.rt.children(s);
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0], b);
+    assert_eq!(&*h.rt.info(rows[1]).unwrap().identity, "screens/s.dsn#s/row[\"a\"]");
+    assert_eq!(h.state(rows[1], "n"), Value::Number(0.0), "a new copy");
+    assert_eq!(h.state(s, "log"), texts(&["mount a", "mount b", "destroy a 1", "mount a"]));
+    assert!(h.diagnostics().is_empty());
+}
+
 /// 03 §8.3 item 1, 07 §9 item 3: a keyed named element type keys its copies
 /// by its key field whatever expression gives the source, so editing
 /// another field keeps each copy and its state. With an `any` source, a
