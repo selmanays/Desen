@@ -21,9 +21,12 @@ fn focused_input() -> (Rc<RefCell<Fake>>, Live, Engine) {
     (fake, live, engine)
 }
 
-/// Records each `input.commit` at input 5: its `value` and what the input's
-/// `input.value` leaf held when it was dispatched.
-fn commits(live: &Live) -> Rc<RefCell<Vec<(Option<program::Field>, Option<Value>)>>> {
+/// An `input.commit`'s `value` and what the input's `input.value` leaf held
+/// when it was dispatched.
+type Committed = (Option<program::Field>, Option<Value>);
+
+/// Records each `input.commit` at input 5.
+fn commits(live: &Live) -> Rc<RefCell<Vec<Committed>>> {
     let seen = Rc::new(RefCell::new(Vec::new()));
     let record = seen.clone();
     live.on(
