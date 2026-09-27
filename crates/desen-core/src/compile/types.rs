@@ -155,10 +155,18 @@ fn register_schema_types(engine: &mut EngineTypes) {
 
 const MAX_DEPTH: u32 = 32;
 
-/// The element type of a `structure.each` source written at `def`, when it
-/// can be read from declared types; `None` otherwise.
+/// The element type of the `structure.each` source of `def`, when it can be
+/// read from declared types; `None` otherwise.
 pub(super) fn element_type(program: &Program, def: DefId, source: &Value) -> Option<Type> {
-    let ty = type_of(program, def, source, 0)?;
+    source_element(program, def, source, 0)
+}
+
+/// The source is typed from the thing's lexical parent: it does not see its
+/// own line's aliases (05 §6.1 item 8) and runs in the parent's scope.
+/// `depth` goes on through aliases, so a source that reaches itself ends.
+fn source_element(program: &Program, def: DefId, source: &Value, depth: u32) -> Option<Type> {
+    let parent = program.def(def)?.parent?;
+    let ty = type_of(program, parent, source, depth + 1)?;
     match program.types.unfold(&ty.non_optional()) {
         Type::List(element) | Type::Map(element) => Some(*element),
         _ => None,
@@ -259,7 +267,7 @@ fn var_type(program: &Program, def: DefId, name: &str, depth: u32) -> Option<Typ
         let d = program.def(id)?;
         if let Some(repeat) = &d.repeat {
             if *repeat.item == *name {
-                return element_type(program, id, &repeat.source);
+                return source_element(program, id, &repeat.source, depth);
             }
             if repeat.index.as_deref() == Some(name) {
                 return Some(Type::Number);
