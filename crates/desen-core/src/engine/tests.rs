@@ -18,6 +18,7 @@ use desen_frame::{TextEvent, TextInputPhase, TextRange};
 use crate::runtime::BindSource;
 use crate::value::{Color, Value};
 
+mod depth;
 mod semantics;
 
 type Rule = Box<dyn Fn(&Geometry<'_>) -> Value>;

@@ -7,7 +7,7 @@
 //! sizes, caches) survives, and each pass only changes the styles, texts
 //! and structure that differ.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use crate::interaction::scroll::ScrollbarFade;
@@ -15,7 +15,7 @@ use crate::layout::{
     self, Direction, Layout, LayoutTree, MAX_NODE_ID, Matrix, NoText, NodeId, PositionMode, Rect, Size, Style,
 };
 use crate::paint::{FrameBuilder, PaintTree};
-use crate::runtime::BindSource;
+use crate::runtime::{BindSource, THING_DEPTH};
 use crate::text::paragraph::{ParagraphKind, TextBox, TextMetrics};
 use crate::text::{FontRegistry, TextMeasurer};
 use crate::value::{Record, Value};
@@ -29,6 +29,10 @@ use super::text::{paragraph_kind, text_style};
 
 /// LAYOUT_PASSES (07 §17): layout passes per frame.
 pub const LAYOUT_PASSES: usize = 3;
+
+// The pipeline lists no thing deeper than THING_DEPTH (07 §8.7), so every
+// listed thing has a place in the layout tree.
+const _: () = assert!(THING_DEPTH == layout::MAX_DEPTH as usize);
 
 /// What the pipeline needs from the environment.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -55,6 +59,8 @@ pub(super) struct Entry {
     pub thing: ThingId,
     /// The parent's index in the entries.
     pub parent: Option<usize>,
+    /// The depth in the thing tree: 0 for the layer root (07 §8.7).
+    depth: usize,
     pub node: NodeId,
     /// The resolved `existence.visible`.
     pub visible: bool,
@@ -260,6 +266,11 @@ pub struct Pipeline {
     kids: Vec<usize>,
     kid_range: Vec<(u32, u32)>,
     pub(super) scroll: BTreeMap<ThingId, ScrollHold>,
+    /// The things the last pass left out for being deeper than THING_DEPTH
+    /// (07 §8.7), with their subtrees.
+    too_deep: BTreeSet<ThingId>,
+    /// The things left out for the first time, not reported yet.
+    refused: Vec<ThingId>,
     /// The sync step's writes after the last layout pass (07 §7.4).
     sync: Vec<(ThingId, &'static str, Value)>,
     seen: Vec<Option<Seen>>,
@@ -302,6 +313,8 @@ impl Pipeline {
             kids: Vec::new(),
             kid_range: Vec::new(),
             scroll: BTreeMap::new(),
+            too_deep: BTreeSet::new(),
+            refused: Vec::new(),
             sync: Vec::new(),
             seen: Vec::new(),
             pending: false,
@@ -341,6 +354,14 @@ impl Pipeline {
     /// density or direction changed, or engine-held state moved.
     pub fn invalidate(&mut self) {
         self.pending = true;
+    }
+
+    /// The things a scene listed deeper than THING_DEPTH since the last
+    /// call (07 §8.7): each is left out of layout, paint, hit-testing and
+    /// semantics with its subtree while the scene lists it, and is named
+    /// here once.
+    pub(super) fn take_refused(&mut self) -> Vec<ThingId> {
+        std::mem::take(&mut self.refused)
     }
 
     /// The listed thing's entry in the current pass.
@@ -470,6 +491,7 @@ impl Pipeline {
         self.entries.clear();
         let mut changed = false;
         let list = std::mem::take(&mut self.list);
+        let refused_before = std::mem::take(&mut self.too_deep);
         for thing in &list {
             let parent = match thing.parent {
                 None => None,
@@ -480,6 +502,16 @@ impl Pipeline {
                 },
             };
             if self.position_of(thing.id).is_some() {
+                continue;
+            }
+            // A thing deeper than THING_DEPTH is left out; its children then
+            // find their parent unlisted (07 §8.7).
+            let depth = parent.and_then(|p| self.entries.get(p)).map_or(0, |p| p.depth + 1);
+            if depth > THING_DEPTH {
+                if !refused_before.contains(&thing.id) {
+                    self.refused.push(thing.id);
+                }
+                self.too_deep.insert(thing.id);
                 continue;
             }
             let Some(node) = self.node_for(thing.id) else { continue };
@@ -511,6 +543,7 @@ impl Pipeline {
                 self.entries.push(Entry {
                     thing: thing.id,
                     parent,
+                    depth,
                     node,
                     visible: read.visible,
                     position: read.position,
@@ -597,6 +630,7 @@ impl Pipeline {
             self.entries.push(Entry {
                 thing: thing.id,
                 parent,
+                depth,
                 node,
                 visible: style.visible,
                 position: style.position,
