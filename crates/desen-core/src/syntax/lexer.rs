@@ -363,8 +363,15 @@ impl<'a> Lexer<'a> {
         self.indents.len() - 1 + self.brackets.len()
     }
 
+    /// The innermost open bracket is an interpolation: its `}` returns to text.
     fn in_interpolation(&self) -> bool {
         matches!(self.brackets.last(), Some((Bracket::Interpolation, _)))
+    }
+
+    /// Some open bracket is an interpolation, however deeply nested: no text,
+    /// comment or line break may appear (01 §5.3 item 5).
+    fn inside_interpolation(&self) -> bool {
+        self.brackets.iter().any(|(bracket, _)| *bracket == Bracket::Interpolation)
     }
 
     fn run(&mut self) -> LexResult<()> {
@@ -402,7 +409,7 @@ impl<'a> Lexer<'a> {
                 }
                 '\t' => return Err(self.tab_error(None)),
                 '/' if self.peek_at(1) == Some('/') => {
-                    if self.in_interpolation() {
+                    if self.inside_interpolation() {
                         let start = self.pos();
                         let end = Pos { line: start.line, col: start.col + 2 };
                         return Err(self.error(
@@ -531,7 +538,7 @@ impl<'a> Lexer<'a> {
     }
 
     fn newline(&mut self) -> LexResult<()> {
-        if self.in_interpolation() {
+        if self.inside_interpolation() {
             return Err(self.error("D0014", "An interpolation must close on its line.", self.here()));
         }
         if self.brackets.is_empty() {
@@ -690,7 +697,7 @@ impl<'a> Lexer<'a> {
             }
             '#' => self.color(start)?,
             '"' => {
-                if self.in_interpolation() {
+                if self.inside_interpolation() {
                     return Err(self.error("D0017", "An interpolation cannot hold a text.", self.here()));
                 }
                 if self.peek_at(1) == Some('"') && self.peek_at(2) == Some('"') {
@@ -1237,6 +1244,15 @@ mod tests {
 
     fn error(src: &str) -> Diagnostic {
         *lex_str(src).error.unwrap_or_else(|| panic!("no error for {src:?}"))
+    }
+
+    #[test]
+    fn nothing_textual_inside_an_interpolation_even_in_brackets() {
+        assert_eq!(error("a.b: \"{trim(\"a\")}\"\n").code, "D0017");
+        assert_eq!(error("a.b: \"{[\"a\"]}\"\n").code, "D0017");
+        assert_eq!(error("a.b: \"{f(1 // no\n").code, "D0017");
+        assert_eq!(error("a.b: \"{f(1,\n2)}\"\n").code, "D0014");
+        assert!(lex_str("a.b: \"{f({ x: 1 }.x)}\"\n").error.is_none());
     }
 
     #[test]
