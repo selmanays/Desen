@@ -3,6 +3,7 @@
 #![allow(dead_code)]
 
 pub mod png;
+pub mod scene;
 
 use desen_frame::*;
 use desen_render_cpu::{RenderReport, Renderer};
