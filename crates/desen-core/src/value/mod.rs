@@ -6,10 +6,12 @@
 //! handles, sources, files, time, functions) as further variants; code that
 //! must work on every value matches them with a final `_` arm.
 
+use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use crate::syntax::node::Node;
+use crate::syntax::normal::for_each_child;
 use crate::unicode::normalize::nfc;
 
 /// An sRGB color with four 8-bit channels, not premultiplied.
@@ -38,6 +40,8 @@ pub struct Record {
     /// Key → position in `entries`, kept once the record is larger than
     /// `INDEXED`, so a map of n entries builds in n log n (05 §14.8).
     index: Option<BTreeMap<Rc<str>, usize>>,
+    /// How deep the record nests, once known; see `Value::nesting`.
+    depth: Cell<Option<usize>>,
 }
 
 /// Up to this many entries a scan is cheaper than an index.
@@ -45,7 +49,7 @@ const INDEXED: usize = 16;
 
 impl Record {
     pub fn new() -> Self {
-        Record { entries: Vec::new(), index: None }
+        Record { entries: Vec::new(), index: None, depth: Cell::new(Some(1)) }
     }
 
     fn position(&self, key: &str) -> Option<usize> {
@@ -59,7 +63,12 @@ impl Record {
     pub fn insert(&mut self, key: Rc<str>, value: Value) {
         if let Some(entry) = self.position(&key).and_then(|i| self.entries.get_mut(i)) {
             entry.1 = value;
+            // The replaced value may have been the deepest.
+            self.depth.set(None);
             return;
+        }
+        if let Some(depth) = self.depth.get() {
+            self.depth.set(Some(depth.max(value.nesting().saturating_add(1))));
         }
         if let Some(index) = &mut self.index {
             index.insert(key.clone(), self.entries.len());
@@ -68,6 +77,16 @@ impl Record {
         if self.index.is_none() && self.entries.len() > INDEXED {
             self.index = Some(self.entries.iter().enumerate().map(|(i, (k, _))| (k.clone(), i)).collect());
         }
+    }
+
+    /// 1 plus the nesting of the deepest value.
+    fn nesting(&self) -> usize {
+        if let Some(depth) = self.depth.get() {
+            return depth;
+        }
+        let depth = self.entries.iter().map(|(_, v)| v.nesting()).max().unwrap_or(0).saturating_add(1);
+        self.depth.set(Some(depth));
+        depth
     }
 
     pub fn get(&self, key: &str) -> Option<&Value> {
@@ -116,6 +135,61 @@ impl PartialEq for Record {
     }
 }
 
+/// A list's items, shared through `Rc`, and how deep the list nests,
+/// counted once when it is built from its items' own depths.
+#[derive(Clone)]
+pub struct List(Rc<Nested<Vec<Value>>>);
+
+/// An `expr` node, shared through `Rc`, and how deep it nests, counted once
+/// when it is built from its children's own depths.
+#[derive(Clone)]
+pub struct Expr(Rc<Nested<Node>>);
+
+struct Nested<T> {
+    value: T,
+    depth: usize,
+}
+
+impl std::ops::Deref for List {
+    type Target = [Value];
+
+    fn deref(&self) -> &[Value] {
+        &self.0.value
+    }
+}
+
+impl std::ops::Deref for Expr {
+    type Target = Node;
+
+    fn deref(&self) -> &Node {
+        &self.0.value
+    }
+}
+
+impl PartialEq for List {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.value == other.0.value
+    }
+}
+
+impl PartialEq for Expr {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.value == other.0.value
+    }
+}
+
+impl std::fmt::Debug for List {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_list().entries(self.0.value.iter()).finish()
+    }
+}
+
+impl std::fmt::Debug for Expr {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.value.fmt(f)
+    }
+}
+
 #[derive(Debug, Clone)]
 pub enum Value {
     None,
@@ -139,10 +213,10 @@ pub enum Value {
     Symbol(Rc<str>),
     /// Two or more dot-joined segments.
     Path(Rc<str>),
-    List(Rc<[Value]>),
+    List(List),
     Record(Rc<Record>),
     /// A document node (08 §2.3–§2.6).
-    Expr(Rc<Node>),
+    Expr(Expr),
     /// A runtime thing. Never a document value: it has no literal form.
     Thing(ThingRef),
     /// `time`: whole milliseconds since 1970-01-01T00:00:00Z, within
@@ -197,7 +271,8 @@ impl Value {
     }
 
     pub fn list(items: Vec<Value>) -> Value {
-        Value::List(Rc::from(items))
+        let depth = items.iter().map(Value::nesting).max().unwrap_or(0).saturating_add(1);
+        Value::List(List(Rc::new(Nested { value: items, depth })))
     }
 
     pub fn record(record: Record) -> Value {
@@ -205,7 +280,21 @@ impl Value {
     }
 
     pub fn expr(node: Node) -> Value {
-        Value::Expr(Rc::new(node))
+        let mut deepest = 0;
+        for_each_child(&node, &mut |child| deepest = deepest.max(child.nesting()));
+        Value::Expr(Expr(Rc::new(Nested { value: node, depth: deepest.saturating_add(1) })))
+    }
+
+    /// How deep the value nests (07 §16 VALUE_NESTING): 0 for a scalar, 1 for
+    /// a flat list, record or `expr` node. Containers know their depth, so
+    /// this does not walk the value.
+    pub fn nesting(&self) -> usize {
+        match self {
+            Value::List(list) => list.0.depth,
+            Value::Record(record) => record.nesting(),
+            Value::Expr(expr) => expr.0.depth,
+            _ => 0,
+        }
     }
 
     pub fn is_none(&self) -> bool {

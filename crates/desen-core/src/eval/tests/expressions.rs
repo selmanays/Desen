@@ -310,6 +310,32 @@ fn deep_values_hit_the_nesting_limit_without_crashing() {
     assert_eq!(run_in(&mut env, "[$d]").unwrap_err().code, "R7008");
 }
 
+/// A list or record literal is one step (05 §13.4), so checking its nesting
+/// must not walk the values it holds: containers know their depth.
+#[test]
+fn wrapping_a_large_value_costs_the_same_as_a_small_one() {
+    let big = Value::list((0..200_000).map(|i| num(f64::from(i))).collect());
+    let started = std::time::Instant::now();
+    let mut env = FakeEnv::new().var("big", big);
+    for source in [
+        "count(map(range(5000), $i -> [$big]))",
+        "count(map(range(5000), $i -> { a: $big }))",
+        "count(map(range(5000), $i -> $big))",
+        "count(to-map(range(5000), $i -> \"{$i}\", $i -> $big))",
+    ] {
+        assert_eq!(run_in(&mut env, source), Ok(num(5000.0)), "{source}");
+    }
+    let seconds = started.elapsed().as_secs_f64();
+    assert!(seconds < 2.0, "took {seconds} s");
+    let steps = env.steps;
+    let mut small = FakeEnv::new().var("big", Value::list(Vec::new()));
+    run_in(&mut small, "count(map(range(5000), $i -> [$big]))").unwrap();
+    run_in(&mut small, "count(map(range(5000), $i -> { a: $big }))").unwrap();
+    run_in(&mut small, "count(map(range(5000), $i -> $big))").unwrap();
+    run_in(&mut small, "count(to-map(range(5000), $i -> \"{$i}\", $i -> $big))").unwrap();
+    assert_eq!(small.steps, steps, "the steps do not depend on what the lists hold");
+}
+
 #[test]
 fn colors_are_plain_values() {
     assert_eq!(ok("#FF000080"), Value::Color(Color { r: 255, g: 0, b: 0, a: 128 }));
