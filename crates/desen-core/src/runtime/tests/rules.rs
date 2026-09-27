@@ -106,6 +106,201 @@ fn a_watcher_loop_stops_at_the_follow_up_budget() {
     assert_eq!(result.follow_ups, 100);
 }
 
+/// Actions that double `$t` twenty times: a text of 2^20 code points,
+/// 2^20 + 1 cells (07 §16).
+fn grow_text() -> String {
+    vec!["set $t = \"{$t}{$t}\""; 20].join(",\n    ")
+}
+
+/// A list holding `$t` `count` times; a value held twice counts twice.
+fn texts_of_t(count: usize) -> String {
+    format!("[{}]", vec!["$t"; count].join(", "))
+}
+
+/// 07 §4.2 item 2, §16: every commit checks LIVE_CELLS; a transaction that
+/// passes it rolls back whole (R7206) and the task goes on.
+#[test]
+fn a_transaction_past_the_live_state_limit_rolls_back() {
+    let package = package(
+        "s",
+        &[(
+            "screens/s.dsn",
+            &format!(
+                "thing s\n  interaction.pointer.click: [\n    set $n = 1,\n    {},\n    set $m = {},\n  ]\n  \
+                 interaction.pointer.double-click: [\n    set $n = 2,\n    set $m = {},\n  ]\n  \
+                 state.local: {{ $n = 0, $t = \"x\", $m: list<text> = [] }}\n",
+                grow_text(),
+                texts_of_t(94),
+                texts_of_t(95),
+            ),
+        )],
+    );
+    let mut h = Harness::launch(&package);
+    let s = h.find("screens/s.dsn#s");
+    // 1 + (2^20 + 1) + (1 + 94 (2^20 + 1)) = 99,614,817 cells: at most
+    // LIVE_CELLS.
+    h.click(s);
+    assert_eq!(h.state(s, "n"), Value::Number(1.0));
+    let Value::List(m) = h.state(s, "m") else { panic!() };
+    assert_eq!(m.len(), 94);
+    assert!(h.diagnostics().is_empty());
+    // One more item is 100,663,394 cells.
+    h.fire(s, "interaction.pointer.double-click", Payload::none());
+    assert_eq!(h.state(s, "n"), Value::Number(1.0), "the whole transaction rolled back");
+    let Value::List(m) = h.state(s, "m") else { panic!() };
+    assert_eq!(m.len(), 94);
+    assert_eq!(codes(&mut h), ["R7206"]);
+}
+
+/// 07 §4.2 item 2, §8: a maintenance past LIVE_CELLS rolls back whole: what
+/// it mounted goes, what it unmounted comes back with its state, and its
+/// lifecycle values' writes are undone. Its inputs stay dirty, so the next
+/// check points try again until the follow-up budget runs out (§3.4).
+#[test]
+fn a_maintenance_past_the_live_state_limit_rolls_back() {
+    let package = package(
+        "s",
+        &[(
+            "screens/s.dsn",
+            &format!(
+                "thing s\n  interaction.pointer.click: [\n    {},\n  ]\n  \
+                 interaction.pointer.double-click: set $big = true\n  \
+                 state.local: {{ $big = false, $log: list<text> = [], $t = \"x\" }}\n\n  \
+                 thing small\n    existence.mounted: not $big\n    interaction.pointer.click: [\n      \
+                 increment $k,\n      stop,\n    ]\n    \
+                 lifecycle.destroy: add \"destroy small\" to $log\n    state.local: {{ $k = 0 }}\n\n    \
+                 thing inner\n      lifecycle.destroy: add \"destroy inner\" to $log\n\n  \
+                 thing large\n    existence.mounted: $big\n    lifecycle.mount: add \"mount large\" to $log\n    \
+                 state.local: {{ $m: list<text> = {} }}\n",
+                grow_text(),
+                texts_of_t(100),
+            ),
+        )],
+    );
+    let mut h = Harness::launch(&package);
+    let s = h.find("screens/s.dsn#s");
+    let small = h.find("screens/s.dsn#s/small");
+    h.click(small);
+    h.click(s);
+    assert!(h.diagnostics().is_empty());
+    let before = h.rt.things();
+    let (_, result) = h.fire(s, "interaction.pointer.double-click", Payload::none());
+    assert_eq!(h.state(s, "big"), Value::Boolean(true), "the initial transaction committed");
+    assert_eq!(h.rt.things(), before, "the same things, with the same identities and mount order");
+    assert!(h.rt.is_mounted(small));
+    assert_eq!(h.state(small, "k"), Value::Number(1.0));
+    assert_eq!(h.state(s, "log"), texts(&[]));
+    assert_eq!(result.follow_ups, 100);
+    assert_eq!(codes(&mut h), ["R7206", "R7202"]);
+    // The kept thing still works.
+    h.click(small);
+    assert_eq!(h.state(small, "k"), Value::Number(2.0));
+}
+
+/// 07 §4.2 item 2: an instance a rolled back maintenance unmounted comes
+/// back whole: its arguments, its own `bind` cell, its watchers and its
+/// `each` copies keep working once the structure can settle again. Until
+/// then every check point runs the maintenance first (§3.2 item 2).
+#[test]
+fn an_instance_comes_back_whole_from_a_rolled_back_maintenance() {
+    let package = package(
+        "s",
+        &[
+            (
+                "templates/card.dsn",
+                "thing card\n  interaction.pointer.click: [\n    increment $count,\n    stop,\n  ]\n  \
+                 logic.when($count, changes): increment $seen\n  state.local: { $seen = 0 }\n  \
+                 structure.parameters: { $count: bind number = 0, $label: text }\n  \
+                 structure.template: true\n\n  thing row\n    content.text.value: $label\n    \
+                 structure.each: [$label, \"q\"]\n",
+            ),
+            (
+                "screens/s.dsn",
+                &format!(
+                    "thing s\n  interaction.pointer.click: [\n    {},\n  ]\n  \
+                     interaction.pointer.double-click: set $big = true\n  \
+                     interaction.pointer.context: [\n    set $big = false,\n    set $name = \"b\",\n  ]\n  \
+                     state.local: {{ $big = false, $name = \"a\", $t = \"x\" }}\n\n  \
+                     thing card\n    existence.mounted: not $big\n    label: $name\n    \
+                     structure.instance: card\n\n  \
+                     thing large\n    existence.mounted: $big\n    state.local: {{ $m: list<text> = {} }}\n",
+                    grow_text(),
+                    texts_of_t(100),
+                ),
+            ),
+        ],
+    );
+    let mut h = Harness::launch(&package);
+    let s = h.find("screens/s.dsn#s");
+    let card = h.find("screens/s.dsn#s/card");
+    h.click(card);
+    h.click(s);
+    assert_eq!(h.state(card, "count"), Value::Number(1.0));
+    assert_eq!(h.state(card, "seen"), Value::Number(1.0));
+    assert!(h.diagnostics().is_empty());
+    h.fire(s, "interaction.pointer.double-click", Payload::none());
+    assert_eq!(codes(&mut h), ["R7206", "R7202"]);
+    assert!(h.rt.is_mounted(card));
+    assert_eq!(h.state(card, "count"), Value::Number(1.0), "its own `bind` cell");
+    h.fire(s, "interaction.pointer.context", Payload::none());
+    assert!(h.diagnostics().is_empty());
+    let row = h.find("screens/s.dsn#s/card/.row[\"b\"]");
+    assert_eq!(h.leaf(row, "content.text.value"), Value::text("b"), "its argument and its copies");
+    assert!(h.rt.find("screens/s.dsn#s/card/.row[\"a\"]").is_none());
+    h.click(card);
+    assert_eq!(h.state(card, "count"), Value::Number(2.0));
+    assert_eq!(h.state(card, "seen"), Value::Number(2.0), "its watcher");
+    assert!(h.diagnostics().is_empty());
+}
+
+/// 07 §4.2 item 2, §11, §15 item 2: a launch whose entry screen would
+/// start past LIVE_CELLS rolls back and leaves nothing mounted.
+#[test]
+fn a_launch_past_the_live_state_limit_mounts_nothing() {
+    let doubled: Vec<String> =
+        (1..=20).map(|i| format!("$t{i} = \"{{$t{}}}{{$t{}}}\"", i - 1, i - 1)).collect();
+    let package = package(
+        "s",
+        &[(
+            "screens/s.dsn",
+            &format!(
+                "thing s\n  state.local: {{\n    $t0 = \"x\",\n    {},\n    $m: list<text> = {},\n  }}\n",
+                doubled.join(",\n    "),
+                texts_of_t(100).replace("$t", "$t20"),
+            ),
+        )],
+    );
+    let mut h = Harness::launch(&package);
+    assert_eq!(h.rt.root(), None);
+    assert!(h.rt.things().is_empty());
+    assert_eq!(codes(&mut h), ["R7206"]);
+}
+
+/// 07 §4.2 item 2, §6.4: a watcher run is a transaction of its own.
+#[test]
+fn a_watcher_run_past_the_live_state_limit_rolls_back() {
+    let package = package(
+        "s",
+        &[(
+            "screens/s.dsn",
+            &format!(
+                "thing s\n  interaction.pointer.click: [\n    {},\n    set $go = true,\n  ]\n  \
+                 logic.when($go, changes): [\n    set $ran = true,\n    set $m = {},\n  ]\n  \
+                 state.local: {{ $go = false, $ran = false, $t = \"x\", $m: list<text> = [] }}\n",
+                grow_text(),
+                texts_of_t(100),
+            ),
+        )],
+    );
+    let mut h = Harness::launch(&package);
+    let s = h.find("screens/s.dsn#s");
+    h.click(s);
+    assert_eq!(h.state(s, "go"), Value::Boolean(true));
+    assert_eq!(h.state(s, "ran"), Value::Boolean(false));
+    assert_eq!(h.state(s, "m"), Value::list(Vec::new()));
+    assert_eq!(codes(&mut h), ["R7206"]);
+}
+
 #[test]
 fn emits_deeper_than_the_limit_are_dropped() {
     let package = package(

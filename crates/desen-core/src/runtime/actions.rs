@@ -365,6 +365,8 @@ impl Run<'_> {
                 cx.w.renames.push(Rename { cell: target.cell, path: target.list_path(), from, to });
             }
         }
+        // The next commit counts the state cell again (07 §16).
+        cx.w.live.written.insert(target.cell);
         g.write(target.cell, new);
         Ok(())
     }

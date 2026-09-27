@@ -58,8 +58,7 @@
 //! `open`, `close`, `copy`, `invoke`, `cancel`, `reload`, `undo`, `redo`
 //! and the timers (running one is R7005 and rolls its savepoint back);
 //! handles and `network.*` keys; data sources (reading one is R7005);
-//! history; overlay layers, navigation and deep links; the live state
-//! limit (R7206).
+//! history; overlay layers, navigation and deep links.
 
 pub mod globals;
 pub mod persist;
@@ -72,6 +71,7 @@ mod names;
 mod props;
 mod scope;
 mod task;
+mod transaction;
 mod watch;
 mod world;
 
@@ -211,6 +211,8 @@ impl Runtime {
             dispatch_depth: 0,
             builtin_depth: 0,
             renames: Vec::new(),
+            txn: None,
+            live: world::Tally::default(),
             diagnostics: Vec::new(),
             reported: BTreeSet::new(),
             budgets: Vec::new(),
@@ -239,7 +241,7 @@ impl Runtime {
         self.w.launched = true;
         let mut cx = Self::cx(&mut self.w, host);
         let g = &mut self.g;
-        task::begin(&mut cx, TaskKind::Launch, options.time);
+        task::begin(&mut cx, g, TaskKind::Launch, options.time);
         write_environment(&mut cx, g, &options.environment);
         cx.w.rng = SplitMix64::new(options.seed);
         for (address, blob) in options.storage {
@@ -264,7 +266,7 @@ impl Runtime {
             self.end_task(host);
         }
         let mut cx = Self::cx(&mut self.w, host);
-        task::begin(&mut cx, kind, time);
+        task::begin(&mut cx, &mut self.g, kind, time);
     }
 
     /// Dispatches an event at a mounted thing in the open task (06 §4.4):
@@ -501,7 +503,7 @@ impl Runtime {
         let Some(path) = crate::schema::readout(path).map(|e| e.path) else { return false };
         let mut cx = Self::cx(&mut self.w, host);
         match props::readout_cell(&mut cx, &mut self.g, thing, path) {
-            Some(cell) => self.g.write(cell, value),
+            Some(cell) => transaction::write_kept(cx.w, &mut self.g, cell, value),
             None => false,
         }
     }
@@ -516,7 +518,7 @@ impl Runtime {
             Ok(Value::Number(n)) => n + 1.0,
             _ => 1.0,
         };
-        self.g.write(epoch, Value::Number(next));
+        transaction::write_kept(&mut self.w, &mut self.g, epoch, Value::Number(next));
         self.has_pending_work(host)
     }
 
@@ -560,7 +562,7 @@ impl Runtime {
         let mut cx = Self::cx(&mut self.w, host);
         match props::winning_line(&mut cx, &mut self.g, thing, leaf) {
             None => match props::bind_cell(&mut cx, &mut self.g, thing, leaf) {
-                Some(cell) => Ok(self.g.write(cell, value)),
+                Some(cell) => Ok(transaction::write_kept(cx.w, &mut self.g, cell, value)),
                 None => Ok(false),
             },
             Some((layer, line)) => {
@@ -635,7 +637,7 @@ fn write_environment(cx: &mut Cx<'_>, g: &mut G, env: &EnvironmentValues) {
     for (path, value) in globals::environment_readouts(env) {
         match cx.w.globals.get(path).copied() {
             Some(cell) => {
-                g.write(cell, value);
+                transaction::write_kept(cx.w, g, cell, value);
             }
             None => {
                 let cell = g.cell(value);
@@ -644,7 +646,7 @@ fn write_environment(cx: &mut Cx<'_>, g: &mut G, env: &EnvironmentValues) {
         }
     }
     let environment = cx.w.environment;
-    g.write(environment, globals::environment_record(env));
+    transaction::write_kept(cx.w, g, environment, globals::environment_record(env));
     cx.w.environment_values = Some(env.clone());
 }
 

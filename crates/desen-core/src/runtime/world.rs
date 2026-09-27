@@ -13,6 +13,7 @@ use crate::compile::{DefId, Program};
 use crate::diag::Diagnostic;
 use crate::eval::EvalError;
 use crate::reactive::{Graph, NodeId};
+use crate::types::Type;
 use crate::value::{ThingRef, Value};
 
 pub(crate) type G = Graph<Value, EvalError>;
@@ -235,6 +236,92 @@ pub(crate) struct Mark {
     pub renames: usize,
 }
 
+/// An open transaction (07 §4): what rolling it back as a whole restores
+/// besides the cell writes its graph savepoint holds.
+#[derive(Debug, Default)]
+pub(crate) struct Txn {
+    pub effects: usize,
+    pub emits: usize,
+    pub renames: usize,
+    pub mount_seq: u64,
+    pub root: Option<ThingRef>,
+    pub root_slot: Option<SlotId>,
+    /// Values the engine stage and the shell write (readouts, engine-held
+    /// bind values, the layout epoch, the environment): they report facts,
+    /// so a rollback writes them again.
+    pub kept: Vec<(NodeId, Value)>,
+    /// Records the transaction created.
+    pub born_things: Vec<ThingRef>,
+    pub born_slots: BTreeSet<SlotId>,
+    pub born_copies: BTreeSet<CopyId>,
+    /// Records the transaction unmounted, in unmount order: out of their
+    /// arenas, so they read as removed, until the commit frees them in the
+    /// same order or a rollback puts them back.
+    pub buried: Vec<Buried>,
+    /// What the transaction changes of slots and copies, from before it
+    /// first changed them.
+    pub slots: BTreeMap<SlotId, SlotState>,
+    pub copies: BTreeMap<CopyId, CopyState>,
+    /// Identities from before a key rename changed them, oldest first.
+    pub identities: Vec<(ThingRef, Rc<str>)>,
+}
+
+/// What a transaction changes of a slot: its copies and their order, and
+/// its flag (07 §8.1, §9).
+#[derive(Debug)]
+pub(crate) struct SlotState {
+    pub copies: Vec<CopyId>,
+    pub dirty: bool,
+}
+
+/// What a transaction changes of a copy: its key (a rename), its thing and
+/// its flags.
+#[derive(Debug)]
+pub(crate) struct CopyState {
+    pub key: Value,
+    pub thing: Option<ThingRef>,
+    pub applied: bool,
+    pub dirty: bool,
+}
+
+/// A record an open transaction unmounted.
+#[derive(Debug)]
+pub(crate) enum Buried {
+    Thing(ThingRef, Box<ThingRec>),
+    Slot(SlotId, Slot),
+    Copy(CopyId, Copy),
+    Watcher(WatcherId, Watcher),
+}
+
+/// The live state as the last commit left it (07 §16): the cells of the
+/// value in every state cell of the mounted things, kept up to date
+/// incrementally.
+#[derive(Debug, Default)]
+pub(crate) struct Tally {
+    /// Counted state cells: their cells and where their types are declared.
+    pub cells: BTreeMap<NodeId, (u64, Declared)>,
+    pub total: u64,
+    /// State cells written since they were last counted.
+    pub written: BTreeSet<NodeId>,
+}
+
+/// Where a state cell's type is declared: a layer's `state.local` entry,
+/// or a `bind` parameter the copy holds its own cell for.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Declared {
+    Local(DefId, usize),
+    Param(DefId, usize),
+}
+
+impl Declared {
+    pub fn ty(self, program: &Program) -> Option<&Type> {
+        match self {
+            Declared::Local(def, i) => program.def(def)?.layer.locals.get(i).map(|l| &l.ty),
+            Declared::Param(def, i) => program.def(def)?.layer.params.get(i).map(|p| &p.ty),
+        }
+    }
+}
+
 /// A key rename recorded by a write (06 §2.4 item 5, 07 §9 item 5).
 #[derive(Debug, Clone)]
 pub(crate) struct Rename {
@@ -323,6 +410,9 @@ pub(crate) struct World {
     /// event they queue is one deeper (06 §4.8 item 2). 0 outside one.
     pub builtin_depth: u32,
     pub renames: Vec<Rename>,
+    /// The open transaction.
+    pub txn: Option<Txn>,
+    pub live: Tally,
     pub diagnostics: Vec<Diagnostic>,
     pub reported: BTreeSet<(&'static str, Rc<str>)>,
     /// The step budgets of the evaluations in progress, innermost last.
@@ -358,16 +448,52 @@ impl World {
         self.slots.get(id.0 as usize).and_then(Option::as_ref)
     }
 
+    /// A slot to change; the open transaction keeps it as it was first.
     pub fn slot_mut(&mut self, id: SlotId) -> Option<&mut Slot> {
-        self.slots.get_mut(id.0 as usize).and_then(Option::as_mut)
+        let slot = self.slots.get_mut(id.0 as usize).and_then(Option::as_mut)?;
+        if let Some(txn) = self.txn.as_mut()
+            && !txn.born_slots.contains(&id)
+        {
+            txn.slots
+                .entry(id)
+                .or_insert_with(|| SlotState { copies: slot.copies.clone(), dirty: slot.dirty });
+        }
+        Some(slot)
     }
 
     pub fn copy(&self, id: CopyId) -> Option<&Copy> {
         self.copies.get(id.0 as usize).and_then(Option::as_ref)
     }
 
+    /// A copy to change; the open transaction keeps it as it was first.
     pub fn copy_mut(&mut self, id: CopyId) -> Option<&mut Copy> {
-        self.copies.get_mut(id.0 as usize).and_then(Option::as_mut)
+        let copy = self.copies.get_mut(id.0 as usize).and_then(Option::as_mut)?;
+        if let Some(txn) = self.txn.as_mut()
+            && !txn.born_copies.contains(&id)
+        {
+            txn.copies.entry(id).or_insert_with(|| CopyState {
+                key: copy.key.clone(),
+                thing: copy.thing,
+                applied: copy.applied,
+                dirty: copy.dirty,
+            });
+        }
+        Some(copy)
+    }
+
+    /// Marks a slot's source changed: a maintenance input, which no
+    /// transaction owns (07 §8.1).
+    pub fn set_slot_dirty(&mut self, id: SlotId) {
+        if let Some(slot) = self.slots.get_mut(id.0 as usize).and_then(Option::as_mut) {
+            slot.dirty = true;
+        }
+    }
+
+    /// Marks a copy's `existence.mounted` changed, like `set_slot_dirty`.
+    pub fn set_copy_dirty(&mut self, id: CopyId) {
+        if let Some(copy) = self.copies.get_mut(id.0 as usize).and_then(Option::as_mut) {
+            copy.dirty = true;
+        }
     }
 
     pub fn watcher(&self, id: WatcherId) -> Option<&Watcher> {
@@ -378,48 +504,118 @@ impl World {
         self.watchers.get_mut(id.0 as usize).and_then(Option::as_mut)
     }
 
+    /// Adds a thing; the open transaction records it as created.
     pub fn add_thing(&mut self, rec: ThingRec) -> ThingRef {
-        if let Some(index) = self.free_things.pop()
+        let r = if let Some(index) = self.free_things.pop()
             && let Some(entry) = self.things.get_mut(index as usize)
         {
             entry.rec = Some(rec);
-            return ThingRef { index, generation: entry.generation };
+            ThingRef { index, generation: entry.generation }
+        } else {
+            let index = self.things.len() as u32;
+            self.things.push(ThingEntry { generation: 0, rec: Some(rec) });
+            ThingRef { index, generation: 0 }
+        };
+        if let Some(txn) = self.txn.as_mut() {
+            txn.born_things.push(r);
         }
-        let index = self.things.len() as u32;
-        self.things.push(ThingEntry { generation: 0, rec: Some(rec) });
-        ThingRef { index, generation: 0 }
+        r
     }
 
-    /// Frees a thing's slot; its generation moves on, so old references are
-    /// detached (07 §8.5).
-    pub fn remove_thing(&mut self, r: ThingRef) -> Option<ThingRec> {
-        let entry = self.things.get_mut(r.index as usize).filter(|e| e.generation == r.generation)?;
-        let rec = entry.rec.take()?;
-        entry.generation = entry.generation.wrapping_add(1);
-        self.free_things.push(r.index);
-        Some(rec)
+    /// Takes a thing's record out without freeing its place: the thing
+    /// reads as removed until `put_thing` or `release_thing`.
+    pub fn take_thing(&mut self, r: ThingRef) -> Option<ThingRec> {
+        self.things.get_mut(r.index as usize).filter(|e| e.generation == r.generation)?.rec.take()
     }
 
+    /// Puts a taken record back.
+    pub fn put_thing(&mut self, r: ThingRef, rec: ThingRec) {
+        if let Some(entry) =
+            self.things.get_mut(r.index as usize).filter(|e| e.generation == r.generation && e.rec.is_none())
+        {
+            entry.rec = Some(rec);
+        }
+    }
+
+    /// Frees a taken thing's place; its generation moves on, so old
+    /// references are detached (07 §8.5).
+    pub fn release_thing(&mut self, r: ThingRef) {
+        if let Some(entry) =
+            self.things.get_mut(r.index as usize).filter(|e| e.generation == r.generation && e.rec.is_none())
+        {
+            entry.generation = entry.generation.wrapping_add(1);
+            self.free_things.push(r.index);
+        }
+    }
+
+    /// Adds a slot; the open transaction records it as created.
     pub fn add_slot(&mut self, slot: Slot) -> SlotId {
-        if let Some(index) = self.free_slots.pop()
+        let id = if let Some(index) = self.free_slots.pop()
             && let Some(entry) = self.slots.get_mut(index as usize)
         {
             *entry = Some(slot);
-            return SlotId(index);
+            SlotId(index)
+        } else {
+            self.slots.push(Some(slot));
+            SlotId(self.slots.len() as u32 - 1)
+        };
+        if let Some(txn) = self.txn.as_mut() {
+            txn.born_slots.insert(id);
         }
-        self.slots.push(Some(slot));
-        SlotId(self.slots.len() as u32 - 1)
+        id
     }
 
+    /// Takes a slot out without freeing its place, like `take_thing`.
+    pub fn take_slot(&mut self, id: SlotId) -> Option<Slot> {
+        self.slots.get_mut(id.0 as usize)?.take()
+    }
+
+    pub fn put_slot(&mut self, id: SlotId, slot: Slot) {
+        if let Some(entry) = self.slots.get_mut(id.0 as usize).filter(|e| e.is_none()) {
+            *entry = Some(slot);
+        }
+    }
+
+    /// Frees a taken slot's place.
+    pub fn release_slot(&mut self, id: SlotId) {
+        if self.slots.get(id.0 as usize).is_some_and(Option::is_none) {
+            self.free_slots.push(id.0);
+        }
+    }
+
+    /// Adds a copy; the open transaction records it as created.
     pub fn add_copy(&mut self, copy: Copy) -> CopyId {
-        if let Some(index) = self.free_copies.pop()
+        let id = if let Some(index) = self.free_copies.pop()
             && let Some(entry) = self.copies.get_mut(index as usize)
         {
             *entry = Some(copy);
-            return CopyId(index);
+            CopyId(index)
+        } else {
+            self.copies.push(Some(copy));
+            CopyId(self.copies.len() as u32 - 1)
+        };
+        if let Some(txn) = self.txn.as_mut() {
+            txn.born_copies.insert(id);
         }
-        self.copies.push(Some(copy));
-        CopyId(self.copies.len() as u32 - 1)
+        id
+    }
+
+    /// Takes a copy out without freeing its place, like `take_thing`.
+    pub fn take_copy(&mut self, id: CopyId) -> Option<Copy> {
+        self.copies.get_mut(id.0 as usize)?.take()
+    }
+
+    pub fn put_copy(&mut self, id: CopyId, copy: Copy) {
+        if let Some(entry) = self.copies.get_mut(id.0 as usize).filter(|e| e.is_none()) {
+            *entry = Some(copy);
+        }
+    }
+
+    /// Frees a taken copy's place.
+    pub fn release_copy(&mut self, id: CopyId) {
+        if self.copies.get(id.0 as usize).is_some_and(Option::is_none) {
+            self.free_copies.push(id.0);
+        }
     }
 
     pub fn add_watcher(&mut self, watcher: Watcher) -> WatcherId {
@@ -431,6 +627,24 @@ impl World {
         }
         self.watchers.push(Some(watcher));
         WatcherId(self.watchers.len() as u32 - 1)
+    }
+
+    /// Takes a watcher out without freeing its place, like `take_thing`.
+    pub fn take_watcher(&mut self, id: WatcherId) -> Option<Watcher> {
+        self.watchers.get_mut(id.0 as usize)?.take()
+    }
+
+    pub fn put_watcher(&mut self, id: WatcherId, watcher: Watcher) {
+        if let Some(entry) = self.watchers.get_mut(id.0 as usize).filter(|e| e.is_none()) {
+            *entry = Some(watcher);
+        }
+    }
+
+    /// Frees a taken watcher's place.
+    pub fn release_watcher(&mut self, id: WatcherId) {
+        if self.watchers.get(id.0 as usize).is_some_and(Option::is_none) {
+            self.free_watchers.push(id.0);
+        }
     }
 
     /// The def and layer a site's lines are written in.
