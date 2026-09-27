@@ -86,9 +86,7 @@ impl Program for Named {
         program::Effects::default()
     }
 
-    fn environment(&mut self, _: &Geometry<'_>, _: &EnvironmentUpdate, _: f64) -> program::Effects {
-        program::Effects::default()
-    }
+    fn environment(&mut self, _: &Geometry<'_>, _: &EnvironmentUpdate) {}
 
     fn begin_task(&mut self, _: &Geometry<'_>, _: program::TaskKind, _: f64) {}
 

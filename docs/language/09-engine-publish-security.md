@@ -477,7 +477,7 @@ text-input = { phase: open | update | close, caret: Rect, value: text,
 2. `caret` mantıksal pencere px'indedir. Shell onu IME penceresinin ve yazılım klavyesinin konumu için kullanır.
 3. **Aralıklar.** `selection`, `preedit`, `replace` ve `select` offset'leri `value` içindeki Unicode scalar value (code point) offset'leridir. Shell onları platformun birimine çevirir.
 4. `keyboard-type` ve `autocomplete` input'un satırlarından gelir ([schema/03](schema/03-interaction-input.md)).
-5. `reset: true`, değerin input'un kendi edit'i dışında değiştiğini ya da core'un sürmekte olan composition'ı kendisinin bitirdiğini söyler (örneğin input readonly ya da düzenlenemez olunca). Shell sürmekte olan composition'ı ve kendi IME durumunu atar.
+5. `reset: true`, değerin input'un kendi edit'i dışında değiştiğini ya da core'un sürmekte olan composition'ı kendisinin bitirdiğini söyler (örneğin input readonly ya da düzenlenemez olunca). Shell sürmekte olan composition'ı ve kendi IME durumunu atar. Shell'in `compose-end` ya da `compose-cancel` ile bitirdiği composition reset istemez.
 6. `secure: true` olan bir session'da shell platformun güvenli metin girişini kullanır: autocorrect, öneriler ve dikte kapalıdır, metin hiçbir yere kaydedilmez.
 
 ### 6.2 Text olayları: shell → core

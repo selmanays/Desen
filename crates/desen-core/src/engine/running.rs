@@ -215,6 +215,7 @@ fn task_kind(kind: TaskKind) -> runtime::TaskKind {
         TaskKind::Input { activation } => runtime::TaskKind::Input { activation },
         TaskKind::FollowUp { activation } => runtime::TaskKind::FollowUp { activation },
         TaskKind::Layout => runtime::TaskKind::Layout,
+        TaskKind::Environment => runtime::TaskKind::Environment,
     }
 }
 
@@ -387,12 +388,12 @@ impl Program for Running {
         effects(self.runtime.launch(&mut host, options))
     }
 
-    fn environment(&mut self, geometry: &Geometry<'_>, update: &EnvironmentUpdate, t: f64) -> Effects {
+    fn environment(&mut self, geometry: &Geometry<'_>, update: &EnvironmentUpdate) {
         if let Some(modality) = update.modality {
             self.modality = Some(modality);
         }
         let mut host = Readouts { geometry, names: &self.names };
-        effects(self.runtime.environment_task(&mut host, t, update))
+        self.runtime.environment_writes(&mut host, update);
     }
 
     fn begin_task(&mut self, geometry: &Geometry<'_>, kind: TaskKind, t: f64) {

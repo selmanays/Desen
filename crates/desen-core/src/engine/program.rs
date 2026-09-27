@@ -126,6 +126,7 @@ pub enum TaskKind {
     Input { activation: bool },
     FollowUp { activation: bool },
     Layout,
+    Environment,
 }
 
 /// The shell effects of a task, in commit order (07 §4.2).
@@ -141,9 +142,11 @@ pub trait Program: Scene {
     /// the entry screen's mount.
     fn launch(&mut self, geometry: &Geometry<'_>, launch: &Launch, t: f64) -> Effects;
 
-    /// An environment task (07 §12) for the fields an `environment`
-    /// message changed.
-    fn environment(&mut self, geometry: &Geometry<'_>, update: &EnvironmentUpdate, t: f64) -> Effects;
+    /// The initial transaction of an environment task (07 §12 item 2) in
+    /// the open `Environment` task: writes the fields an `environment`
+    /// message changed and runs `lifecycle.suspend` when suspension
+    /// changed. The engine ends the task with `end_task`.
+    fn environment(&mut self, geometry: &Geometry<'_>, update: &EnvironmentUpdate);
 
     /// Opens a task.
     fn begin_task(&mut self, geometry: &Geometry<'_>, kind: TaskKind, t: f64);
@@ -262,9 +265,7 @@ impl<S: Scene> Program for Inert<S> {
         Effects::default()
     }
 
-    fn environment(&mut self, _geometry: &Geometry<'_>, _update: &EnvironmentUpdate, _t: f64) -> Effects {
-        Effects::default()
-    }
+    fn environment(&mut self, _geometry: &Geometry<'_>, _update: &EnvironmentUpdate) {}
 
     fn begin_task(&mut self, _geometry: &Geometry<'_>, _kind: TaskKind, _t: f64) {}
 
