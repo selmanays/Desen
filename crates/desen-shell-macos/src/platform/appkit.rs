@@ -15,6 +15,7 @@ object_type!(NSApplication, NSWindow, NSMenu, NSMenuItem, NSEvent);
 
 pub const ACTIVATION_POLICY_REGULAR: isize = 0;
 pub const ACTIVATION_POLICY_ACCESSORY: isize = 1;
+pub const ACTIVATION_POLICY_PROHIBITED: isize = 2;
 /// Titled, closable, miniaturizable, resizable.
 pub const WINDOW_STYLE: usize = 1 | 2 | 4 | 8;
 const STYLE_FULL_SCREEN: usize = 1 << 14;
@@ -63,6 +64,11 @@ impl NSApplication {
     pub fn activate(&self) {
         // SAFETY: `-activate` takes nothing.
         unsafe { send::<_, ()>(self.as_object(), sel!(c"activate"), ()) }
+    }
+
+    pub fn is_active(&self) -> bool {
+        // SAFETY: `-isActive` returns BOOL.
+        bool_of(unsafe { send::<_, BOOL>(self.as_object(), sel!(c"isActive"), ()) })
     }
 
     /// Runs the event loop until `stop:` and one more event.
@@ -269,6 +275,16 @@ impl NSWindow {
         unsafe {
             send::<_, ()>(self.as_object(), sel!(c"setContentView:"), (view,));
             send::<_, BOOL>(self.as_object(), sel!(c"makeFirstResponder:"), (view,));
+        }
+    }
+
+    /// Lets go of the content view and the delegate: the window releases
+    /// the view.
+    pub fn remove_content_view(&self) {
+        // SAFETY: `-setDelegate:` and `-setContentView:` take nil.
+        unsafe {
+            send::<_, ()>(self.as_object(), sel!(c"setDelegate:"), (nil(),));
+            send::<_, ()>(self.as_object(), sel!(c"setContentView:"), (nil(),));
         }
     }
 

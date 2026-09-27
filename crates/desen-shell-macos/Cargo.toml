@@ -20,5 +20,9 @@ desen-shell-web.workspace = true
 name = "appkit"
 harness = false
 
+[[test]]
+name = "smoke"
+harness = false
+
 [lints]
 workspace = true

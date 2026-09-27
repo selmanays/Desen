@@ -18,13 +18,18 @@ usage: desen-shell-macos [--package <dir> | --archive <file>] [--data <dir>]
   --package <dir>    run a package folder (archived on start)
   --archive <file>   run a package archive (.dsnpkg)
   --data <dir>       the data folder (default: ~/Library/Application Support/<app>)
-  --size WxH         the window's content size in points (default 1280x800)
-  --smoke [quit]     open, check the window and end by itself; `quit` ends
-                     through the app's Quit instead of closing the window
+  --size WxH         the window's content size in points (default 1280x800,
+                     or the size the window had last time)
+  --smoke [quit]     open the playground package's window, check it and end
+                     by itself; `quit` ends through the app's Quit instead of
+                     closing the window
   --seed <u64>       the launch seed of a smoke run (a normal run draws one)";
 
 /// The largest content side accepted, in points.
 const MAX_SIDE: f64 = 16384.0;
+
+/// The content size without `--size`, in points.
+pub const DEFAULT_SIZE: (f64, f64) = (1280.0, 800.0);
 
 /// What the app runs.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -62,21 +67,15 @@ pub enum SmokeEnd {
     Quit,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct Options {
     pub source: Option<SourceArg>,
     pub data: Option<PathBuf>,
-    /// The content size in points.
-    pub size: (f64, f64),
+    /// The content size in points, when given.
+    pub size: Option<(f64, f64)>,
     pub smoke: Option<SmokeEnd>,
     /// Only with `--smoke`: runs are reproducible only there (09 §4.3).
     pub seed: Option<u64>,
-}
-
-impl Default for Options {
-    fn default() -> Self {
-        Options { source: None, data: None, size: (1280.0, 800.0), smoke: None, seed: None }
-    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -97,7 +96,6 @@ impl fmt::Display for ArgError {
 /// Parses the arguments after the program name.
 pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, ArgError> {
     let mut options = Options::default();
-    let mut size = None;
     let mut args = args.into_iter().peekable();
     while let Some(arg) = args.next() {
         let flag = arg.to_str().ok_or_else(|| ArgError(format!("unknown argument {arg:?}")))?;
@@ -120,8 +118,8 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, ArgErr
                 options.data = Some(PathBuf::from(value(flag)?));
             }
             "--size" => {
-                once(&size, flag)?;
-                size = Some(parse_size(&value(flag)?)?);
+                once(&options.size, flag)?;
+                options.size = Some(parse_size(&value(flag)?)?);
             }
             "--seed" => {
                 once(&options.seed, flag)?;
@@ -143,9 +141,6 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, ArgErr
     }
     if options.seed.is_some() && options.smoke.is_none() {
         return Err(ArgError("--seed is only for --smoke; a normal launch draws a fresh seed".into()));
-    }
-    if let Some(size) = size {
-        options.size = size;
     }
     Ok(Command::Run(options))
 }
@@ -176,7 +171,8 @@ mod tests {
     #[test]
     fn defaults() {
         assert_eq!(run(&[]).unwrap(), Options::default());
-        assert_eq!(Options::default().size, (1280.0, 800.0));
+        assert_eq!(Options::default().size, None);
+        assert_eq!(DEFAULT_SIZE, (1280.0, 800.0));
         assert_eq!(parse([OsString::from("--help")]).unwrap(), Command::Help);
     }
 
@@ -186,7 +182,7 @@ mod tests {
             run(&["--package", "playground.desen", "--data", "/tmp/d", "--size", "900x560.5"]).unwrap();
         assert_eq!(options.source, Some(SourceArg::Package("playground.desen".into())));
         assert_eq!(options.data, Some(PathBuf::from("/tmp/d")));
-        assert_eq!(options.size, (900.0, 560.5));
+        assert_eq!(options.size, Some((900.0, 560.5)));
         assert_eq!(options.smoke, None);
         let options = run(&["--archive", "a.dsnpkg", "--smoke", "--seed", "42"]).unwrap();
         assert_eq!(options.source, Some(SourceArg::Archive("a.dsnpkg".into())));

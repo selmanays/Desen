@@ -7,12 +7,16 @@
 //! - [`appkit`]: the application, menus, the window, events, settings.
 //! - [`quartz`]: the hosted layer, frame images, read-backs.
 //! - [`view`]: `DesenView`, which owns the session and shows its frames.
+//! - [`app`]: the application delegate, the window and the run.
+//! - [`smoke`]: `--smoke`, the window checking itself.
 
+pub mod app;
 pub mod appkit;
 pub mod ffi;
 pub mod foundation;
 pub mod objc;
 pub mod quartz;
+pub mod smoke;
 pub mod view;
 
 #[cfg(test)]
