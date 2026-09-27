@@ -1,14 +1,16 @@
-//! UAX #29 conformance: the official Unicode 16.0.0 tests
-//! (tools/unicode/import_conformance.py) and the differential corpus from
-//! `Intl.Segmenter` (tools/unicode/gen_corpus.mjs).
+//! Segmentation conformance: the official Unicode 16.0.0 UAX #29 tests
+//! (tools/unicode/import_conformance.py), the differential corpus from
+//! `Intl.Segmenter` (tools/unicode/gen_corpus.mjs), and the UAX #14
+//! cross-check against macOS ICU (tools/unicode/gen_line_corpus.py).
 
 use super::props::{
     grapheme_break, indic_conjunct_break, is_complex_context, is_extended_pictographic,
     is_ideographic_or_hiragana, word_break,
 };
 use super::{
-    grapheme_boundaries, graphemes, is_grapheme_boundary, is_word_boundary, next_grapheme_boundary,
-    next_word_boundary, prev_grapheme_boundary, prev_word_boundary, words,
+    BreakKind, grapheme_boundaries, graphemes, is_grapheme_boundary, is_word_boundary,
+    line_break_opportunities, next_grapheme_boundary, next_word_boundary, prev_grapheme_boundary,
+    prev_word_boundary, words,
 };
 
 /// A test line `÷ 0020 × 0308 ÷ 0020 ÷`: the text and its boundaries as
@@ -207,4 +209,45 @@ fn intl_segmenter_corpus() {
     assert!(failures.is_empty(), "{} failures:\n{shown:#?}", failures.len());
     assert_eq!(swept, 0x110000 - 0x800);
     assert!(explicit > 10_000, "{explicit}");
+}
+
+/// Line breaks between every two adjacent code points against ICU, which
+/// left out the strings where its rules are not Unicode 16.0's.
+#[test]
+fn icu_line_corpus() {
+    let mut count = 0;
+    let mut failures = Vec::new();
+    for line in include_str!("testdata/IcuLineCorpus.txt").lines() {
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let mut text = String::new();
+        let mut expected = Vec::new();
+        for token in line.split_whitespace() {
+            match token {
+                "×" | "÷" | "!" => expected.push((text.len(), token)),
+                hex => text.push(char::from_u32(u32::from_str_radix(hex, 16).unwrap()).unwrap()),
+            }
+        }
+        let opportunities = line_break_opportunities(&text);
+        let actual: Vec<(usize, &str)> = expected
+            .iter()
+            .map(|&(offset, _)| {
+                let found = opportunities.iter().find(|o| o.offset == offset);
+                let mark = match found.map(|o| o.kind) {
+                    Some(BreakKind::Mandatory) => "!",
+                    Some(BreakKind::Allowed) => "÷",
+                    None => "×",
+                };
+                (offset, mark)
+            })
+            .collect();
+        if actual != expected {
+            failures.push(format!("{line}: got {actual:?}"));
+        }
+        count += 1;
+    }
+    let shown: Vec<&String> = failures.iter().take(100).collect();
+    assert!(failures.is_empty(), "{} failures:\n{shown:#?}", failures.len());
+    assert!(count > 25_000, "{count}");
 }

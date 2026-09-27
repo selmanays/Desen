@@ -15,10 +15,15 @@ The data is under the Unicode License v3; see `NOTICE`.
 ## Commands
 
 ```
-python3 tools/unicode/extract_ucd.py      # macOS only: rewrite data/ from local sources
-python3 tools/unicode/gen_tables.py       # rewrite tables.rs from data/
-python3 tools/unicode/gen_tables.py --check   # fail if tables.rs is stale (scripts/check.sh)
+python3 tools/unicode/extract_ucd.py         # macOS only: rewrite data/ from local sources
+python3 tools/unicode/gen_tables.py          # rewrite tables.rs from data/
+python3 tools/unicode/gen_tables.py --check  # fail if tables.rs is stale (scripts/check.sh)
+python3 tools/unicode/import_conformance.py  # rebuild the official UAX #29 test lines
+node tools/unicode/gen_corpus.mjs            # rebuild the Intl.Segmenter corpus (Node 24)
+python3 tools/unicode/gen_line_corpus.py     # macOS only: rebuild the ICU line break corpus
 ```
+
+The test data lives in `crates/desen-core/src/unicode/testdata/`.
 
 ## Provenance per property
 
@@ -96,5 +101,17 @@ it is available and regenerate.
   contexts, explicit word lines that put one next to a letter or digit are
   left out, and the Han characters whose Word_Break is not Other (U+3005,
   U+303B, U+16FE3, U+16FF0, U+16FF1) have no word comparison.
-- There is no local Unicode 16.0 line break oracle; line breaking is tested
-  with hand-written cases from the rules of UAX #14 16.0.
+- There is no local Unicode 16.0 line break oracle. Line breaking is tested
+  with hand-written cases from the rules of UAX #14 16.0 (in `line.rs`), and
+  cross-checked against macOS ICU, whose rules are Unicode 17.0's:
+  `gen_line_corpus.py` writes `IcuLineCorpus.txt` with ICU's breaks for all
+  pairs of Line_Break class representatives (adjacent, and with a space or a
+  combining mark between) and triples of a smaller set, about 28,000
+  strings. It leaves out the strings where ICU is known to differ from the
+  16.0 default rules: CLDR's per-language quotation mark tailoring (English
+  treats U+201C/U+201D/U+2018/U+2019 as opening and closing punctuation,
+  French U+00AB/U+00BB), and the 17.0 changes that came with the class HH
+  (a hyphen before a Hebrew letter, LB20a; a Hebrew letter before a BA
+  character such as U+00AD, LB21a). Before those exclusions, these were the
+  only differences over about 340,000 strings. The cross-check validates the
+  rules only: the classes on both sides are ICU's.

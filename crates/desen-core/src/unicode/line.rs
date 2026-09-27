@@ -269,9 +269,9 @@ fn decide(units: &[Unit], summary: &Summary, i: usize) -> Option<BreakKind> {
     if ac == L::Cb || bc == L::Cb {
         return Some(Allowed);
     }
-    // LB20a: (sot | BK | CR | LF | NL | SP | ZW | CB | GL) (HY | U+2010) × AL
+    // LB20a: (sot | BK | CR | LF | NL | SP | ZW | CB | GL) (HY | U+2010) × (AL | HL)
     if (ac == L::Hy || a.base == '\u{2010}')
-        && bc == L::Al
+        && matches!(bc, L::Al | L::Hl)
         && before
             .is_none_or(|u| matches!(u.class, L::Bk | L::Cr | L::Lf | L::Nl | L::Sp | L::Zw | L::Cb | L::Gl))
     {
@@ -497,6 +497,9 @@ mod tests {
         assert_eq!(marked("a -b"), "a ÷-b!");
         assert_eq!(marked("-b"), "-b!");
         assert_eq!(marked("‐b ‐c"), "‐b ÷‐c!");
+        assert_eq!(marked("a -\u{5D0}"), "a ÷-\u{5D0}!");
+        assert_eq!(marked("a -1"), "a ÷-1!");
+        assert_eq!(marked("a -("), "a ÷-÷(!");
         assert_eq!(marked("a\u{AD}b"), "a\u{AD}÷b!");
         assert_eq!(marked("´a"), "´a!");
         // Hebrew + hyphen + non-Hebrew stays together; + Hebrew may break.
