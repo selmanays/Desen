@@ -23,6 +23,7 @@
 #![forbid(unsafe_code)]
 
 pub mod base;
+pub mod check;
 pub mod diag;
 pub mod eval;
 pub mod interaction;

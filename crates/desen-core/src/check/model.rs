@@ -1,0 +1,324 @@
+//! The checked package: its normalized files, their canonical texts, and
+//! the static facts of every thing that name lookups need (spec 03, 05 §6).
+
+use std::collections::BTreeMap;
+use std::rc::Rc;
+
+use super::locate::{TextMap, member_identity, thing_identity};
+use crate::syntax::document::{File, FileKind, Package, Thing, ThingTree};
+use crate::syntax::format_file_spans;
+use crate::syntax::node::{DeclEntry, EventDecl, Node};
+use crate::value::Value;
+
+/// One checked file.
+pub(crate) struct FileDoc {
+    pub path: String,
+    pub file: File,
+    pub text: TextMap,
+}
+
+/// What a declaration entry declares (04 §1.2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum DeclKind {
+    Parameter,
+    Local,
+    Derived,
+    Source,
+}
+
+/// A name a thing declares.
+pub(crate) struct Decl<'d> {
+    pub name: Rc<str>,
+    pub kind: DeclKind,
+    pub entry: &'d DeclEntry,
+}
+
+/// A `structure.each` line of a thing.
+pub(crate) struct Each<'d> {
+    pub source: &'d Value,
+    /// The element alias; `item` when `as` is not written.
+    pub item: Option<Rc<str>>,
+    /// The index alias; `index` when `as` is not written.
+    pub index: Option<Rc<str>>,
+}
+
+/// The static facts of one thing.
+pub(crate) struct ThingInfo<'d> {
+    pub thing: &'d Thing,
+    pub parent: Option<u32>,
+    /// `file#a/b`.
+    pub identity: String,
+    pub decls: Vec<Decl<'d>>,
+    pub each: Option<Each<'d>>,
+    pub events: Vec<&'d EventDecl>,
+    /// The template `structure.instance` names, as written.
+    pub instance: Option<Rc<str>>,
+    /// `structure.instance` names a dependency's template (`alias::name`).
+    pub qualified_instance: bool,
+}
+
+/// A screen or template file.
+pub(crate) struct TreeDoc<'d> {
+    pub file: usize,
+    pub kind: FileKind,
+    pub name: String,
+    pub tree: &'d ThingTree,
+    pub things: Vec<ThingInfo<'d>>,
+}
+
+impl<'d> TreeDoc<'d> {
+    pub fn info(&self, id: u32) -> Option<&ThingInfo<'d>> {
+        self.things.get(id as usize)
+    }
+
+    pub fn root(&self) -> u32 {
+        self.tree.root.0
+    }
+
+    /// `id` and its lexical ancestors, innermost first.
+    pub fn chain(&self, id: u32) -> Vec<u32> {
+        let mut out = Vec::new();
+        let mut at = Some(id);
+        while let Some(i) = at {
+            if out.contains(&i) || out.len() > self.things.len() {
+                break;
+            }
+            out.push(i);
+            at = self.info(i).and_then(|t| t.parent);
+        }
+        out
+    }
+
+    pub fn is_ancestor_or_self(&self, ancestor: u32, of: u32) -> bool {
+        self.chain(of).contains(&ancestor)
+    }
+}
+
+/// The whole checked package.
+pub(crate) struct Model<'d> {
+    pub files: &'d [FileDoc],
+    pub trees: Vec<TreeDoc<'d>>,
+    pub screens: BTreeMap<String, usize>,
+    pub templates: BTreeMap<String, usize>,
+    pub manifest: Option<(usize, &'d crate::syntax::document::Manifest)>,
+    pub contract: Option<&'d crate::syntax::document::Contract>,
+    pub types_file: Option<usize>,
+    /// `types.dsn` or `contract.dsn` did not parse: every type name is
+    /// assumed to exist (10 §2.5 item 4).
+    pub types_unparsed: bool,
+    /// Screen and template files that did not parse, by name: references
+    /// to them are assumed to resolve.
+    pub unparsed_roots: Vec<String>,
+}
+
+/// Splits a normalized package into files and prints each one.
+pub(crate) fn file_docs(package: Package) -> Vec<FileDoc> {
+    let mut files = Vec::new();
+    let Package { language, manifest, contract, types, variables, screens, templates, samples } = package;
+    files.push(("package.dsn".to_string(), File::Package { language, manifest }));
+    if let Some(contract) = contract {
+        files.push(("contract.dsn".to_string(), File::Contract(contract)));
+    }
+    if let Some(types) = types {
+        files.push(("types.dsn".to_string(), File::Types(types)));
+    }
+    for (name, collection) in variables {
+        files.push((format!("variables/{name}.dsn"), File::Variables(collection)));
+    }
+    for (name, tree) in screens {
+        files.push((format!("screens/{name}.dsn"), File::Thing(tree)));
+    }
+    for (name, tree) in templates {
+        files.push((format!("templates/{name}.dsn"), File::Thing(tree)));
+    }
+    for (name, sample) in samples {
+        files.push((format!("samples/{name}.dsn"), File::Sample(sample)));
+    }
+    files.sort_by(|a, b| a.0.cmp(&b.0));
+    files
+        .into_iter()
+        .map(|(path, file)| {
+            // Printing after the move keeps the spans' addresses valid: the
+            // nodes live in heap buffers that moving a `File` does not touch.
+            let text = match format_file_spans(&file) {
+                Some((text, spans)) => TextMap::new(text, spans),
+                None => TextMap::empty(),
+            };
+            FileDoc { path, file, text }
+        })
+        .collect()
+}
+
+fn declarations(thing: &Thing) -> Vec<Decl<'_>> {
+    let mut out = Vec::new();
+    for (key, kind) in [
+        ("structure.parameters", DeclKind::Parameter),
+        ("state.local", DeclKind::Local),
+        ("state.derived", DeclKind::Derived),
+        ("data.binding", DeclKind::Source),
+    ] {
+        if let Some(Node::Declarations { entries }) = thing.property(key).and_then(|m| m.value.as_node()) {
+            for entry in entries {
+                out.push(Decl { name: entry.name.clone(), kind, entry });
+            }
+        }
+    }
+    out
+}
+
+fn each(thing: &Thing) -> Option<Each<'_>> {
+    let member = thing.property("structure.each")?;
+    match member.value.as_node() {
+        Some(Node::Repeat { source, item, index, .. }) => {
+            let (item, index) = match (item, index) {
+                (None, _) => (Some(Rc::from("item")), Some(Rc::from("index"))),
+                (Some(item), index) => (Some(item.clone()), index.clone()),
+            };
+            Some(Each { source, item, index })
+        }
+        _ => None,
+    }
+}
+
+fn instance(thing: &Thing) -> (Option<Rc<str>>, bool) {
+    match thing.property("structure.instance").map(|m| &m.value) {
+        Some(Value::Symbol(name)) => (Some(name.clone()), false),
+        Some(Value::Expr(node)) => match &**node {
+            Node::Qualified { package, name } => (Some(Rc::from(format!("{package}::{name}"))), true),
+            _ => (None, false),
+        },
+        _ => (None, false),
+    }
+}
+
+fn tree_doc<'d>(file: usize, file_path: &str, kind: FileKind, tree: &'d ThingTree) -> TreeDoc<'d> {
+    let count = tree.things.len();
+    let mut parent: Vec<Option<u32>> = vec![None; count];
+    for (i, thing) in tree.things.iter().enumerate() {
+        for child in &thing.children {
+            if let Some(slot) = parent.get_mut(child.0 as usize) {
+                *slot = u32::try_from(i).ok();
+            }
+        }
+    }
+    let mut names: Vec<Vec<String>> = vec![Vec::new(); count];
+    let mut depth = vec![0u32; count];
+    // Walk from the root so paths and depths follow the tree, not the arena.
+    let mut stack = vec![(tree.root, vec![], 0u32)];
+    let mut seen = vec![false; count];
+    while let Some((id, mut path, d)) = stack.pop() {
+        let Some(thing) = tree.get(id) else { continue };
+        if seen.get(id.0 as usize).copied().unwrap_or(true) {
+            continue;
+        }
+        if let Some(s) = seen.get_mut(id.0 as usize) {
+            *s = true;
+        }
+        path.push(thing.name.clone());
+        if let Some(slot) = names.get_mut(id.0 as usize) {
+            *slot = path.clone();
+        }
+        if let Some(slot) = depth.get_mut(id.0 as usize) {
+            *slot = d;
+        }
+        for child in thing.children.iter().rev() {
+            stack.push((*child, path.clone(), d + 1));
+        }
+    }
+    let things = tree
+        .things
+        .iter()
+        .enumerate()
+        .map(|(i, thing)| {
+            let path: Vec<&str> =
+                names.get(i).map(|p| p.iter().map(String::as_str).collect()).unwrap_or_default();
+            let events = match thing.property("events.custom").and_then(|m| m.value.as_node()) {
+                Some(Node::EventDeclarations { entries }) => entries.iter().collect(),
+                _ => Vec::new(),
+            };
+            let (instance, qualified_instance) = instance(thing);
+            ThingInfo {
+                thing,
+                parent: parent.get(i).copied().flatten(),
+                identity: thing_identity(file_path, &path),
+                decls: declarations(thing),
+                each: each(thing),
+                events,
+                instance,
+                qualified_instance,
+            }
+        })
+        .collect();
+    let name = tree.root().map(|t| t.name.clone()).unwrap_or_default();
+    TreeDoc { file, kind, name, tree, things }
+}
+
+impl<'d> Model<'d> {
+    pub fn new(files: &'d [FileDoc]) -> Self {
+        let mut model = Model {
+            files,
+            trees: Vec::new(),
+            screens: BTreeMap::new(),
+            templates: BTreeMap::new(),
+            manifest: None,
+            contract: None,
+            types_file: None,
+            types_unparsed: false,
+            unparsed_roots: Vec::new(),
+        };
+        for (index, doc) in files.iter().enumerate() {
+            match &doc.file {
+                File::Thing(tree) => {
+                    let kind = FileKind::of_path(&doc.path).map_or(FileKind::Template, |(k, _)| k);
+                    let tree_doc = tree_doc(index, &doc.path, kind, tree);
+                    let at = model.trees.len();
+                    match kind {
+                        FileKind::Screen => model.screens.insert(tree_doc.name.clone(), at),
+                        _ => model.templates.insert(tree_doc.name.clone(), at),
+                    };
+                    model.trees.push(tree_doc);
+                }
+                File::Package { manifest, .. } => model.manifest = Some((index, manifest)),
+                File::Types(_) => model.types_file = Some(index),
+                File::Contract(contract) => model.contract = Some(contract),
+                _ => {}
+            }
+        }
+        model
+    }
+
+    pub fn file(&self, index: usize) -> Option<&'d FileDoc> {
+        self.files.get(index)
+    }
+
+    /// A variables collection by name.
+    pub fn collection(&self, name: &str) -> Option<&'d crate::syntax::document::Collection> {
+        self.files.iter().find_map(|doc| match &doc.file {
+            File::Variables(c) if c.name == name => Some(c),
+            _ => None,
+        })
+    }
+
+    pub fn tree(&self, index: usize) -> Option<&TreeDoc<'d>> {
+        self.trees.get(index)
+    }
+
+    pub fn thing(&self, tree: usize, id: u32) -> Option<&ThingInfo<'d>> {
+        self.tree(tree).and_then(|t| t.info(id))
+    }
+
+    pub fn template(&self, name: &str) -> Option<(usize, &TreeDoc<'d>)> {
+        let index = *self.templates.get(name)?;
+        self.tree(index).map(|t| (index, t))
+    }
+
+    pub fn screen(&self, name: &str) -> Option<(usize, &TreeDoc<'d>)> {
+        let index = *self.screens.get(name)?;
+        self.tree(index).map(|t| (index, t))
+    }
+}
+
+/// The identity of a member of a thing.
+pub(crate) fn member_id(thing: &ThingInfo<'_>, key: &str) -> String {
+    member_identity(&thing.identity, key)
+}

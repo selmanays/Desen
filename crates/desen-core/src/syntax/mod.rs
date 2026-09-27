@@ -15,7 +15,9 @@ use std::collections::BTreeMap;
 use crate::diag::{Diagnostic, Edit, Fix, Location, Related, sort_and_dedup};
 use crate::value::Value;
 use document::{File, FileKind, Package, ThingTree};
-pub use printer::{format_file, format_value};
+pub use printer::{
+    Span, SpanKind, format_file, format_file_spans, format_value, format_value_spans, span_addr,
+};
 
 /// Builder methods for a boxed diagnostic; the front end boxes its errors
 /// because a parse error is rare and `Diagnostic` is large.

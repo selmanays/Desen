@@ -22,7 +22,7 @@ struct KeySort<'k> {
 
 /// Splits `inner` at the commas that separate key arguments, skipping
 /// commas inside brackets and texts.
-fn split_arguments(inner: &str) -> Vec<&str> {
+pub(crate) fn split_arguments(inner: &str) -> Vec<&str> {
     let mut parts = Vec::new();
     let mut depth = 0i32;
     let mut in_text = false;

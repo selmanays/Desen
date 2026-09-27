@@ -1,0 +1,1174 @@
+//! The package walk (spec 02, 03, 04, 08 §5, 10): manifest, types, every
+//! thing and line of every screen and template, and the package-wide rules
+//! (recursion, persistence keys, accessibility, entry).
+
+use std::collections::BTreeMap;
+use std::rc::Rc;
+
+use super::env::PackageTypes;
+use super::locate::{TextMap, entry_identity, member_identity};
+use super::model::{DeclKind, FileDoc, Model, ThingInfo, file_docs, member_id};
+use super::types::Place;
+use super::{At, Checker, Cx, EventTy, Site};
+use crate::diag::{Diagnostic, Edit, EditOp, Fix, sort_and_dedup};
+use crate::syntax::document::{File, FileKind, Member, Package, ThingTree, TypeDecl};
+use crate::syntax::node::Node;
+use crate::syntax::normal::normalize_package;
+use crate::types::{Type, TypeEnv, TypeName};
+use crate::value::Value;
+
+/// Parses and checks a package's files: `parse-package` then `check`.
+pub fn check_files(files: &[(String, Vec<u8>)]) -> (Option<Package>, Vec<Diagnostic>) {
+    let (package, mut diagnostics) = crate::syntax::parse_package(files);
+    if let Some(package) = &package {
+        let unparsed: Vec<String> =
+            diagnostics.iter().filter(|d| !d.file.is_empty()).map(|d| d.file.clone()).collect();
+        diagnostics.extend(check_with(package, &unparsed));
+    }
+    sort_and_dedup(&mut diagnostics);
+    (package, diagnostics)
+}
+
+pub(crate) fn check(package: &Package) -> Vec<Diagnostic> {
+    check_with(package, &[])
+}
+
+/// Checks a package whose files `unparsed` did not parse (10 §2.5 item 4).
+pub(crate) fn check_with(package: &Package, unparsed: &[String]) -> Vec<Diagnostic> {
+    let normal = normalize_package(package);
+    let marks = normal_form_marks(package, &normal);
+    let order = manifest_order(package);
+    let docs = file_docs(normal);
+    let mut out = Vec::new();
+    let types = build_types(&docs, &mut out);
+    let mut model = Model::new(&docs);
+    model.types_unparsed = unparsed.iter().any(|f| f == "types.dsn" || f == "contract.dsn");
+    model.unparsed_roots = unparsed
+        .iter()
+        .filter_map(|f| {
+            FileKind::of_path(f).filter(|(k, _)| matches!(k, FileKind::Screen | FileKind::Template))
+        })
+        .map(|(_, stem)| stem.to_string())
+        .collect();
+    let empty = TextMap::empty();
+    let mut checker = Checker::new(Some(&model), &types, &empty);
+    checker.types_file(&docs);
+    checker.manifest(order);
+    for index in 0..model.trees.len() {
+        checker.tree(index);
+    }
+    checker.recursion();
+    checker.persistence_keys();
+    checker.normal_form(&marks);
+    checker.unprintable(&docs);
+    out.append(&mut checker.out);
+    sort_and_dedup(&mut out);
+    out
+}
+
+// ---- Normal form (08 §5) ------------------------------------------------------
+
+/// A member whose value or key is not in normal form.
+struct Mark {
+    file: String,
+    thing: u32,
+    /// The canonical key of a property, or the name of an argument.
+    key: String,
+    argument: bool,
+}
+
+fn normal_form_marks(original: &Package, normal: &Package) -> Vec<Mark> {
+    let mut marks = Vec::new();
+    let pairs = [
+        ("screens", &original.screens, &normal.screens),
+        ("templates", &original.templates, &normal.templates),
+    ];
+    for (folder, before, after) in pairs {
+        for (name, tree) in before {
+            let Some(norm) = after.get(name) else { continue };
+            tree_marks(&format!("{folder}/{name}.dsn"), tree, norm, &mut marks);
+        }
+    }
+    marks
+}
+
+fn tree_marks(file: &str, tree: &ThingTree, norm: &ThingTree, marks: &mut Vec<Mark>) {
+    for (i, (thing, n)) in tree.things.iter().zip(norm.things.iter()).enumerate() {
+        let thing_index = u32::try_from(i).unwrap_or(u32::MAX);
+        for (key, member) in &thing.properties {
+            let canonical = crate::syntax::parse_key(key).unwrap_or_else(|_| key.clone());
+            let same = n.property(&canonical).is_some_and(|m| m.value == member.value);
+            if canonical != *key || !same {
+                marks.push(Mark {
+                    file: file.to_string(),
+                    thing: thing_index,
+                    key: canonical,
+                    argument: false,
+                });
+            }
+        }
+        for (name, member) in &thing.arguments {
+            if n.arguments.get(name).is_none_or(|m| m.value != member.value) {
+                marks.push(Mark {
+                    file: file.to_string(),
+                    thing: thing_index,
+                    key: name.clone(),
+                    argument: true,
+                });
+            }
+        }
+    }
+}
+
+/// The manifest's options as written, for D6102's order rule.
+fn manifest_order(package: &Package) -> Vec<String> {
+    package.manifest.options.iter().map(|(k, _)| k.clone()).collect()
+}
+
+// ---- Types (05 §3.3) ------------------------------------------------------------
+
+fn type_decls(docs: &[FileDoc]) -> Vec<(usize, &TypeDecl)> {
+    let mut out = Vec::new();
+    for (index, doc) in docs.iter().enumerate() {
+        match &doc.file {
+            File::Types(types) => out.extend(types.types.iter().map(|d| (index, d))),
+            File::Contract(contract) => out.extend(contract.types.iter().map(|d| (index, d))),
+            _ => {}
+        }
+    }
+    out
+}
+
+fn type_identity(file: &str, name: &str) -> String {
+    format!("{file}#type:{name}")
+}
+
+/// Lowers `types.dsn` and `contract.dsn` types into the package's type
+/// environment, reporting what is wrong with the written types.
+fn build_types(docs: &[FileDoc], out: &mut Vec<Diagnostic>) -> PackageTypes {
+    let decls = type_decls(docs);
+    let mut placeholders = PackageTypes::new();
+    for (_, decl) in &decls {
+        placeholders.insert_local(&decl.name, decl.key.as_deref().map(Rc::from), Type::Any);
+    }
+    let empty = TextMap::empty();
+    let mut defs = Vec::new();
+    {
+        let mut checker = Checker::new(None, &placeholders, &empty);
+        checker.loose = false;
+        for (index, decl) in &decls {
+            let Some(doc) = docs.get(*index) else { continue };
+            checker.file = doc.path.clone();
+            checker.text = &doc.text;
+            let identity = type_identity(&doc.path, &decl.name);
+            checker.identity = Some(identity.clone());
+            let def = match &decl.alias {
+                Some(alias) => {
+                    checker.identity = Some(format!("{identity}/alias"));
+                    checker.written_type(alias, Place::TypeFile)
+                }
+                None => {
+                    let mut fields = Vec::with_capacity(decl.fields.len());
+                    for field in &decl.fields {
+                        checker.identity = Some(format!("{identity}/field:{}", field.name));
+                        fields.push((
+                            Rc::from(field.name.as_str()),
+                            checker.written_type(&field.ty, Place::TypeFile),
+                        ));
+                    }
+                    Type::record(fields)
+                }
+            };
+            defs.push((decl.name.clone(), decl.key.clone(), def));
+        }
+        out.append(&mut checker.out);
+    }
+    let mut types = PackageTypes::new();
+    for (name, key, def) in defs {
+        types.insert_local(&name, key.as_deref().map(Rc::from), def);
+    }
+    types
+}
+
+impl<'a> Checker<'a> {
+    fn set_file(&mut self, index: usize) {
+        if let Some(doc) = self.model.and_then(|m| m.file(index)) {
+            self.file = doc.path.clone();
+            self.text = &doc.text;
+        }
+        self.line = None;
+        self.identity = None;
+    }
+
+    /// D2408 and D2409 on the package's types.
+    fn types_file(&mut self, docs: &'a [FileDoc]) {
+        for (index, decl) in type_decls(docs) {
+            self.set_file(index);
+            let Some(doc) = docs.get(index) else { continue };
+            let identity = type_identity(&doc.path, &decl.name);
+            self.identity = Some(identity.clone());
+            if self.type_cycle(&decl.name) {
+                self.report(
+                    "D2408",
+                    format!("`{}` contains itself without a `list`, `map` or `?` on the way.", decl.name),
+                    At::TypeDecl(decl),
+                );
+            }
+            if let Some(key) = &decl.key {
+                self.identity = Some(format!("{identity}/key"));
+                match decl.fields.iter().find(|f| &f.name == key) {
+                    None => self.report(
+                        "D2409",
+                        format!("`{}` has no field `{key}` to key by.", decl.name),
+                        At::TypeDecl(decl),
+                    ),
+                    Some(field) => {
+                        let ty = self.local_def(&decl.name).and_then(|d| {
+                            self.record_fields(&d)?.iter().find(|f| &*f.name == key).map(|f| f.ty.clone())
+                        });
+                        let ok = match &ty {
+                            Some(t) => {
+                                !t.is_optional()
+                                    && (matches!(t, Type::Text | Type::Number | Type::Symbols(_))
+                                        || matches!(self.expand(t), Type::Symbols(_)))
+                            }
+                            None => true,
+                        };
+                        if !ok {
+                            self.report(
+                                "D2409",
+                                format!("The key field `{key}` is text, a number or a symbol union, and never optional."),
+                                At::Field(field),
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fn local_def(&self, name: &str) -> Option<Type> {
+        self.types.named(&TypeName::local(name)).map(|d| d.definition.clone())
+    }
+
+    /// Whether a named type reaches itself through fields, unions and
+    /// aliases only (05 §3.3 item 5).
+    fn type_cycle(&self, name: &str) -> bool {
+        let mut stack: Vec<Type> = self.local_def(name).into_iter().collect();
+        let mut seen: Vec<Rc<str>> = Vec::new();
+        let mut steps = 0;
+        while let Some(ty) = stack.pop() {
+            steps += 1;
+            if steps > 10_000 {
+                return false;
+            }
+            match ty {
+                Type::Named(n) if n.package.is_none() => {
+                    if &*n.name == name {
+                        return true;
+                    }
+                    if !seen.contains(&n.name) {
+                        seen.push(n.name.clone());
+                        stack.extend(self.local_def(&n.name));
+                    }
+                }
+                Type::Record(fields) => stack.extend(fields.iter().map(|f| f.ty.clone())),
+                Type::Union(members) => stack.extend(members.iter().cloned()),
+                _ => {}
+            }
+        }
+        false
+    }
+
+    // ---- Manifest (02 §5) ------------------------------------------------------
+
+    fn manifest(&mut self, written_order: Vec<String>) {
+        let Some(model) = self.model else { return };
+        let Some((index, manifest)) = model.manifest else { return };
+        self.set_file(index);
+        let root = "package.dsn#manifest".to_string();
+        self.identity = Some(root.clone());
+        let language = model.file(index).and_then(|d| match &d.file {
+            File::Package { language, .. } => Some(*language),
+            _ => None,
+        });
+        for required in ["version", "engine"] {
+            if !manifest.options.iter().any(|(k, _)| k == required) {
+                self.report("D6102", format!("The manifest needs `{required}`."), At::Line);
+            }
+        }
+        let known = ["version", "engine", "entry"];
+        let positions: Vec<usize> =
+            written_order.iter().filter_map(|k| known.iter().position(|n| n == k)).collect();
+        if positions.windows(2).any(|w| w.first() > w.get(1)) {
+            self.report(
+                "D6102",
+                "Manifest items are written in the order `version`, `engine`, `entry`.",
+                At::Line,
+            );
+        }
+        for (key, member) in &manifest.options {
+            self.identity = Some(format!("{root}/option:{key}"));
+            self.line = self.text.find(crate::syntax::SpanKind::Key, member);
+            match (key.as_str(), &member.value) {
+                ("version", Value::Text(v)) => {
+                    if !version_ok(v, 3) {
+                        self.report(
+                            "D6104",
+                            format!("`{v}` is not a version: write `MAJOR.MINOR.PATCH`, like `1.4.0`."),
+                            At::Value(&member.value),
+                        );
+                    }
+                }
+                ("engine", Value::Text(v)) => {
+                    let major = v.split('.').next().and_then(|m| m.parse::<u32>().ok());
+                    if !version_ok(v, 2) {
+                        self.report(
+                            "D6101",
+                            format!("`{v}` is not an engine requirement `MAJOR.MINOR`."),
+                            At::Value(&member.value),
+                        );
+                    } else if major != language {
+                        self.report(
+                            "D6105",
+                            format!(
+                                "The engine major of `{v}` differs from `desen {}`.",
+                                language.unwrap_or(0)
+                            ),
+                            At::Value(&member.value),
+                        );
+                    } else {
+                        let required = format!("{}.0", language.unwrap_or(0));
+                        if **v != *required {
+                            let fix = Fix {
+                                label: format!("Write `engine: \"{required}\"`"),
+                                edits: vec![Edit {
+                                    op: EditOp::Replace,
+                                    target: format!("{root}/option:engine"),
+                                    value: Some(format!("\"{required}\"")),
+                                    field: None,
+                                    index: None,
+                                    name: None,
+                                    location: None,
+                                }],
+                            };
+                            let mut d = Diagnostic::new(
+                                "D6101",
+                                format!("The package requires engine `{required}`, not `{v}`."),
+                            )
+                            .in_file(self.file.clone())
+                            .with_identity(format!("{root}/option:engine"))
+                            .with_fix(fix);
+                            if let Some(location) = self.locate(At::Value(&member.value)) {
+                                d = d.at(location);
+                            }
+                            self.out.push(d);
+                        }
+                    }
+                }
+                ("entry", Value::Symbol(name)) => self.entry_screen(name, &member.value),
+                ("entry", Value::Expr(n)) if matches!(**n, Node::Qualified { .. }) => {
+                    self.report("D6106", "`entry` names a screen of this package.", At::Value(&member.value));
+                }
+                (_, value) => {
+                    self.report("D2406", format!("`{key}` takes a text."), At::Value(value));
+                }
+            }
+        }
+        if let Some(uses) = &manifest.uses {
+            for u in &uses.entries {
+                self.identity = Some(format!("{root}/uses:{}", u.alias));
+                if u.alias == "desen" {
+                    self.report("D6107", "`desen` cannot be a `uses` alias.", At::Line);
+                } else if !pin_ok(&u.pin) {
+                    self.report("D6107", format!("`{}` is not a pin `owner/name@x.y.z`.", u.pin), At::Line);
+                }
+            }
+        }
+    }
+
+    fn entry_screen(&mut self, name: &str, at: &Value) {
+        let Some(model) = self.model else { return };
+        let Some((index, tree)) = model.screen(name) else {
+            if !model.unparsed_roots.iter().any(|r| r == name) {
+                self.report("D6106", format!("`{name}` is not a screen of this package."), At::Value(at));
+            }
+            return;
+        };
+        let root = Site { tree: index, thing: tree.root() };
+        let Some(info) = tree.info(root.thing) else { return };
+        let required: Vec<String> = info
+            .decls
+            .iter()
+            .enumerate()
+            .filter(|(_, d)| d.kind == DeclKind::Parameter && d.entry.value.is_none())
+            .filter(|(i, _)| !self.decl_type(root, *i).is_optional())
+            .map(|(_, d)| format!("`${}`", d.name))
+            .collect();
+        if !required.is_empty() {
+            self.report(
+                "D6106",
+                format!(
+                    "The entry screen `{name}` opens with no arguments, but it requires {}.",
+                    required.join(", ")
+                ),
+                At::Value(at),
+            );
+        }
+    }
+
+    // ---- Things (03) -------------------------------------------------------------
+
+    fn tree(&mut self, index: usize) {
+        let Some(model) = self.model else { return };
+        let Some(tree) = model.tree(index) else { return };
+        self.set_file(tree.file);
+        let root = tree.root();
+        // Screen and template names (01 §4.3).
+        if let Some(info) = tree.info(root) {
+            self.identity = Some(info.identity.clone());
+            let name = tree.name.as_str();
+            if matches!(name, "back" | "url" | "else") || self.bad_member_name(name) {
+                self.report(
+                    "D1005",
+                    format!("A screen or template cannot be named `{name}`."),
+                    At::Thing(info.thing),
+                );
+            }
+        }
+        for id in 0..tree.things.len() {
+            let id = u32::try_from(id).unwrap_or(u32::MAX);
+            let Some(info) = tree.info(id) else { continue };
+            // Things outside the tree (unreachable arena entries) are skipped.
+            if id != root && info.parent.is_none() {
+                continue;
+            }
+            self.thing(Site { tree: index, thing: id }, tree.kind, id == root);
+        }
+    }
+
+    fn thing(&mut self, site: Site, kind: FileKind, is_root: bool) {
+        let Some(model) = self.model else { return };
+        let Some(info) = model.thing(site.tree, site.thing) else { return };
+        let thing = info.thing;
+        self.identity = Some(info.identity.clone());
+        self.line = self.text.find(crate::syntax::SpanKind::Thing, thing);
+        self.siblings(site, info);
+        self.roles(site, info, kind, is_root);
+        self.arguments(site, info);
+        let mut events: Vec<(String, Vec<Value>, &Member)> = Vec::new();
+        for (key, member) in &thing.properties {
+            self.identity = Some(member_identity(&info.identity, key));
+            self.line = self.text.find(crate::syntax::SpanKind::Key, member);
+            if let Some(super::keys::KeyForm::Event { entry, args }) = self.property(key, member, Some(site))
+            {
+                events.push((entry.path.to_string(), filled(entry, &args), member));
+            }
+        }
+        // D3707: two keys of one layer that select the same event.
+        for (i, (path, args, member)) in events.iter().enumerate() {
+            if events.iter().take(i).any(|(p, a, _)| p == path && a == args) {
+                self.identity = Some(member_identity(&info.identity, path));
+                self.report(
+                    "D3707",
+                    format!("Another `{path}` key of this thing selects the same event."),
+                    At::Key(member),
+                );
+            }
+        }
+        self.identity = Some(info.identity.clone());
+        self.line = self.text.find(crate::syntax::SpanKind::Thing, thing);
+        if is_root {
+            self.example_coverage(site, info);
+        }
+        self.accessibility(site, info);
+    }
+
+    fn siblings(&mut self, site: Site, info: &ThingInfo<'_>) {
+        let Some(tree) = self.model.and_then(|m| m.tree(site.tree)) else { return };
+        let mut seen: Vec<&str> = Vec::new();
+        for child in &info.thing.children {
+            let Some(c) = tree.info(child.0) else { continue };
+            if seen.contains(&c.thing.name.as_str()) {
+                self.report_id(
+                    "D1008",
+                    format!("`{}` has another child named `{}`.", info.thing.name, c.thing.name),
+                    At::Thing(c.thing),
+                    &c.identity,
+                );
+            }
+            seen.push(&c.thing.name);
+        }
+    }
+
+    fn roles(&mut self, site: Site, info: &ThingInfo<'_>, kind: FileKind, is_root: bool) {
+        let thing = info.thing;
+        let has = |key: &str| thing.property(key);
+        let key_at = |key: &str| has(key).map(At::Key).unwrap_or(At::Thing(thing));
+        let template_flag = matches!(has("structure.template").map(|m| &m.value), Some(Value::Boolean(true)));
+        let instance = has("structure.instance").is_some();
+        let is_template_root = is_root && kind == FileKind::Template;
+        if is_template_root && !template_flag {
+            self.report(
+                "D3013",
+                "The root of a `templates/` file carries `structure.template: true`.",
+                At::Thing(thing),
+            );
+        }
+        if !is_template_root && template_flag {
+            self.report(
+                "D3013",
+                "Only the root of a `templates/` file is a template.",
+                key_at("structure.template"),
+            );
+        }
+        if is_root && instance {
+            self.report(
+                "D3014",
+                "The root of a screen or template file cannot be an instance.",
+                key_at("structure.instance"),
+            );
+        }
+        if is_root && has("structure.each").is_some() {
+            self.report(
+                "D3302",
+                "The root of a screen or template file is never repeated.",
+                key_at("structure.each"),
+            );
+        }
+        if is_root && kind == FileKind::Screen && has("existence.mounted").is_some() {
+            self.report(
+                "D3012",
+                "A screen root is mounted by navigation, not by `existence.mounted`.",
+                key_at("existence.mounted"),
+            );
+        }
+        if has("structure.parameters").is_some() {
+            if instance {
+                self.report(
+                    "D3008",
+                    "An instance takes arguments; it does not declare parameters.",
+                    key_at("structure.parameters"),
+                );
+            } else if !is_root {
+                self.report(
+                    "D3015",
+                    "Only the root of a template or screen declares parameters.",
+                    key_at("structure.parameters"),
+                );
+            }
+        }
+        if instance && has("events.custom").is_some() {
+            self.report(
+                "D3008",
+                "An instance cannot declare custom events; its template declares them.",
+                key_at("events.custom"),
+            );
+        }
+        if !is_root && has("structure.example").is_some() {
+            self.report(
+                "D3801",
+                "Only the root of a template or screen has a `structure.example`.",
+                key_at("structure.example"),
+            );
+        }
+        if kind != FileKind::Screen {
+            if has("state.persistence").is_some() {
+                self.report(
+                    "D3007",
+                    "Only screens persist state; a template takes it through a `bind` parameter.",
+                    key_at("state.persistence"),
+                );
+            }
+            if has("data.binding").is_some() {
+                self.report("D3006", "Only screens bind data sources.", key_at("data.binding"));
+            }
+        }
+        for key in ["navigation.route", "navigation.transition", "system.window.title"] {
+            if has(key).is_some() && !(is_root && kind == FileKind::Screen) {
+                self.report("D3401", format!("`{key}` is written only on a screen root."), key_at(key));
+            }
+        }
+        let placeholder = has("structure.slot").or(has("structure.slot.placeholder"));
+        if let Some(member) = placeholder {
+            if kind != FileKind::Template {
+                self.report("D3301", "A slot placeholder stands only in a template file.", At::Key(member));
+            } else if instance {
+                self.report("D3307", "An instance root cannot be a slot placeholder.", At::Key(member));
+            }
+        }
+        let _ = site;
+    }
+
+    // ---- Instances and arguments (03 §4.2) ----------------------------------------------
+
+    fn arguments(&mut self, site: Site, info: &ThingInfo<'_>) {
+        let thing = info.thing;
+        let cx_for = |site: Site| {
+            let mut cx = Cx::new(Some(site), EventTy::Missing).reactive(true);
+            cx.limits.own = Some((site, "An instance argument"));
+            cx
+        };
+        let template = info
+            .instance
+            .as_ref()
+            .and_then(|name| self.model.and_then(|m| m.template(name)).map(|(i, t)| (i, t.root())));
+        let Some((t_index, t_root)) = template else {
+            for (name, member) in &thing.arguments {
+                self.identity = Some(member_identity(&info.identity, name));
+                if info.instance.is_none() {
+                    self.report(
+                        "D3009",
+                        format!("`{name}:` is an argument, but `{}` is not an instance.", thing.name),
+                        At::Key(member),
+                    );
+                }
+                let cx = cx_for(site);
+                if !member.value.is_none() {
+                    self.expr(&member.value, None, &cx);
+                }
+            }
+            return;
+        };
+        let root = Site { tree: t_index, thing: t_root };
+        let params: Vec<(usize, Rc<str>, bool, bool)> = self
+            .model
+            .and_then(|m| m.thing(t_index, t_root))
+            .map(|r| {
+                r.decls
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, d)| d.kind == DeclKind::Parameter)
+                    .map(|(i, d)| {
+                        let bind =
+                            matches!(d.entry.ty.as_ref().and_then(Value::as_node), Some(Node::TBind { .. }));
+                        (i, d.name.clone(), bind, d.entry.value.is_some())
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        for (name, member) in &thing.arguments {
+            self.identity = Some(member_identity(&info.identity, name));
+            self.line = self.text.find(crate::syntax::SpanKind::Key, member);
+            let Some((index, _, bind, has_default)) =
+                params.iter().find(|(_, n, _, _)| &**n == name.as_str())
+            else {
+                let template = info.instance.as_deref().unwrap_or("");
+                self.report(
+                    "D3009",
+                    format!("The template `{template}` has no parameter `${name}`."),
+                    At::Key(member),
+                );
+                self.expr(&member.value, None, &cx_for(site));
+                continue;
+            };
+            if member.value.is_none() {
+                self.report(
+                    "D2112",
+                    "`none` is never the whole value of a line; delete the argument to leave it unset.",
+                    At::Value(&member.value),
+                );
+                continue;
+            }
+            let ty = self.decl_type(root, *index);
+            let cx = cx_for(site);
+            if *bind {
+                self.bind_argument(name, &member.value, &ty, &cx);
+                continue;
+            }
+            let required = !has_default && !ty.is_optional();
+            let expected = if required { ty } else { Type::optional(ty) };
+            if matches!(member.value.as_node(), Some(n) if n.is_action()) {
+                self.report("D2707", "An argument is a value, not an action.", At::Value(&member.value));
+                continue;
+            }
+            self.expr(&member.value, Some(&expected), &cx);
+        }
+        self.identity = Some(info.identity.clone());
+        self.line = self.text.find(crate::syntax::SpanKind::Thing, thing);
+        for (index, name, _, has_default) in &params {
+            if *has_default || thing.arguments.contains_key(&**name) {
+                continue;
+            }
+            let ty = self.decl_type(root, *index);
+            if !ty.is_optional() {
+                self.report(
+                    "D3001",
+                    format!(
+                        "The instance needs the argument `{name}` of `{}`.",
+                        info.instance.as_deref().unwrap_or("")
+                    ),
+                    At::Thing(thing),
+                );
+            }
+        }
+    }
+
+    /// A `bind` argument: an lvalue of the parameter's exact type (03 §4.3).
+    fn bind_argument(&mut self, name: &str, value: &Value, ty: &Type, cx: &Cx) {
+        let lvalue = {
+            let mut at = value;
+            loop {
+                match at.as_node() {
+                    Some(Node::Var { .. }) => break true,
+                    Some(
+                        Node::Member { target, .. }
+                        | Node::Index { target, .. }
+                        | Node::Select { target, .. },
+                    ) => at = target,
+                    _ => break false,
+                }
+            }
+        };
+        let got = self.expr(value, None, cx);
+        if !lvalue {
+            self.report(
+                "D3002",
+                format!("`{name}` is a `bind` parameter; its argument is a `$` lvalue, not a value."),
+                At::Value(value),
+            );
+            return;
+        }
+        let covariant = matches!(ty.non_optional(), Type::Symbol | Type::Any);
+        let ok = got == Type::Any
+            || if covariant {
+                self.assignable(&got, ty)
+            } else {
+                crate::types::equivalent(&got, ty, self.types)
+            };
+        if !ok {
+            self.report(
+                "D3002",
+                format!("`{name}` binds a `{ty}`; this lvalue is a `{got}`."),
+                At::Value(value),
+            );
+        }
+    }
+
+    /// The record of `navigate` and `open`: a screen's arguments (03 §12).
+    pub fn arguments_record(&mut self, at: &Value, screen: usize, record: Option<&Value>, cx: &Cx) {
+        let Some(tree) = self.model.and_then(|m| m.tree(screen)) else { return };
+        let root = Site { tree: screen, thing: tree.root() };
+        let Some(info) = tree.info(root.thing) else { return };
+        let params: Vec<(usize, Rc<str>, bool)> = info
+            .decls
+            .iter()
+            .enumerate()
+            .filter(|(_, d)| d.kind == DeclKind::Parameter)
+            .map(|(i, d)| (i, d.name.clone(), d.entry.value.is_some()))
+            .collect();
+        let entries: Vec<(Rc<str>, Value)> = match record {
+            None => Vec::new(),
+            Some(Value::Record(r)) => r.entries().to_vec(),
+            Some(v) => match v.as_node() {
+                Some(Node::Record { entries }) => entries.clone(),
+                _ => {
+                    self.expr(v, None, cx);
+                    return;
+                }
+            },
+        };
+        for (name, value) in &entries {
+            match params.iter().find(|(_, n, _)| n == name) {
+                Some((index, _, _)) => {
+                    let ty = self.decl_type(root, *index);
+                    self.expr(value, Some(&Type::optional(ty)), cx);
+                }
+                None => {
+                    self.report("D3009", format!("The screen has no parameter `${name}`."), At::Value(value));
+                    self.expr(value, None, cx);
+                }
+            }
+        }
+        for (index, name, has_default) in &params {
+            if *has_default || entries.iter().any(|(n, _)| n == name) {
+                continue;
+            }
+            if !self.decl_type(root, *index).is_optional() {
+                self.report("D3001", format!("The screen needs the argument `{name}`."), At::Value(at));
+            }
+        }
+    }
+
+    /// D3804: a required parameter with no example value and no zero value.
+    fn example_coverage(&mut self, site: Site, info: &ThingInfo<'_>) {
+        let example: Vec<Rc<str>> = match info.thing.property("structure.example").map(|m| &m.value) {
+            Some(Value::Record(r)) => r.iter().map(|(k, _)| k.clone()).collect(),
+            Some(Value::Expr(n)) => match &**n {
+                Node::Record { entries } => entries.iter().map(|(k, _)| k.clone()).collect(),
+                _ => Vec::new(),
+            },
+            _ => Vec::new(),
+        };
+        for (index, decl) in info.decls.iter().enumerate() {
+            if decl.kind != DeclKind::Parameter || decl.entry.value.is_some() || example.contains(&decl.name)
+            {
+                continue;
+            }
+            let ty = self.decl_type(site, index);
+            if ty.is_optional() || crate::types::zero_value(&ty, self.types).is_some() {
+                continue;
+            }
+            self.report(
+                "D3804",
+                format!("`${}` has no example value and no zero value, so the standalone drawing shows no children.", decl.name),
+                At::Entry(decl.entry),
+            );
+        }
+    }
+
+    // ---- Recursion (03 §10) ---------------------------------------------------------
+
+    fn recursion(&mut self) {
+        let Some(model) = self.model else { return };
+        // Unguarded edges template → template.
+        let mut edges: BTreeMap<usize, Vec<(usize, u32)>> = BTreeMap::new();
+        for (index, tree) in model.trees.iter().enumerate() {
+            if tree.kind != FileKind::Template {
+                continue;
+            }
+            for (id, info) in tree.things.iter().enumerate() {
+                let id = u32::try_from(id).unwrap_or(u32::MAX);
+                let Some(target) = info.instance.as_ref().and_then(|n| model.templates.get(&**n)) else {
+                    continue;
+                };
+                let guarded = tree.chain(id).into_iter().any(|a| {
+                    tree.info(a).is_some_and(|t| {
+                        t.each.is_some()
+                            || t.thing
+                                .property("existence.mounted")
+                                .is_some_and(|m| !matches!(m.value, Value::Boolean(true)))
+                    })
+                });
+                if !guarded {
+                    edges.entry(index).or_default().push((*target, id));
+                }
+            }
+        }
+        for (&start, list) in &edges {
+            for &(next, id) in list {
+                if reaches(&edges, next, start) {
+                    let Some(tree) = model.tree(start) else { continue };
+                    let Some(info) = tree.info(id) else { continue };
+                    self.set_file(tree.file);
+                    let Some(member) = info.thing.property("structure.instance") else { continue };
+                    self.identity = Some(member_id(info, "structure.instance"));
+                    self.report(
+                        "D3303",
+                        "This instance places its own template again with no `structure.each` or `existence.mounted` to stop it.",
+                        At::Key(member),
+                    );
+                }
+            }
+        }
+    }
+
+    /// D3103: a persistence key used twice in the package.
+    fn persistence_keys(&mut self) {
+        let Some(model) = self.model else { return };
+        let mut seen: Vec<Rc<str>> = Vec::new();
+        for tree in &model.trees {
+            for info in &tree.things {
+                let Some(member) = info.thing.property("state.persistence") else { continue };
+                let Some(Node::Declarations { entries }) = member.value.as_node() else { continue };
+                for entry in entries {
+                    let Some(key) = &entry.key else { continue };
+                    if seen.contains(key) {
+                        self.set_file(tree.file);
+                        let identity =
+                            entry_identity(&member_id(info, "state.persistence"), &entry.name, true);
+                        self.report_id(
+                            "D3103",
+                            format!("The persistence key `{key}` is used twice in this package."),
+                            At::Entry(entry),
+                            &identity,
+                        );
+                    } else {
+                        seen.push(key.clone());
+                    }
+                }
+            }
+        }
+    }
+
+    fn normal_form(&mut self, marks: &[Mark]) {
+        let Some(model) = self.model else { return };
+        for mark in marks {
+            let Some(tree_index) =
+                model.trees.iter().position(|t| model.file(t.file).is_some_and(|d| d.path == mark.file))
+            else {
+                continue;
+            };
+            let Some(tree) = model.tree(tree_index) else { continue };
+            let Some(info) = tree.info(mark.thing) else { continue };
+            self.set_file(tree.file);
+            let member = if mark.argument {
+                info.thing.arguments.get(&mark.key)
+            } else {
+                info.thing.property(&mark.key)
+            };
+            let identity = member_identity(&info.identity, &mark.key);
+            let text = member.and_then(|m| crate::syntax::format_value(&mark.key, &m.value, true));
+            let mut d = Diagnostic::new(
+                "D6202",
+                format!(
+                    "This line is not in normal form; its normal form is written `{}`.",
+                    text.clone().unwrap_or_default()
+                ),
+            )
+            .in_file(self.file.clone())
+            .with_identity(identity.clone());
+            if let Some(location) = member.and_then(|m| self.text.find(crate::syntax::SpanKind::Key, m)) {
+                d = d.at(location);
+            }
+            if let Some(text) = text {
+                d = d.with_fix(Fix {
+                    label: "Write the normal form".to_string(),
+                    edits: vec![Edit {
+                        op: EditOp::Replace,
+                        target: identity,
+                        value: Some(text),
+                        field: None,
+                        index: None,
+                        name: None,
+                        location: None,
+                    }],
+                });
+            }
+            self.out.push(d);
+        }
+    }
+
+    /// D6204: a file whose document has no normal form.
+    fn unprintable(&mut self, docs: &[FileDoc]) {
+        for doc in docs {
+            if !doc.text.text().is_empty() {
+                continue;
+            }
+            self.out.push(
+                Diagnostic::new("D6204", format!("`{}` holds a node that has no canonical text.", doc.path))
+                    .in_file(doc.path.clone()),
+            );
+        }
+    }
+
+    // ---- Accessibility (schema/05 A7) ------------------------------------------------
+
+    fn accessibility(&mut self, site: Site, info: &ThingInfo<'_>) {
+        let Some(model) = self.model else { return };
+        let Some(tree) = model.tree(site.tree) else { return };
+        // The template layer of an instance root adds its lines.
+        let template_root =
+            info.instance.as_ref().and_then(|n| model.template(n)).and_then(|(_, t)| t.info(t.root()));
+        let line = |key: &str| -> Option<&Value> {
+            info.thing
+                .property(key)
+                .map(|m| &m.value)
+                .or_else(|| template_root.and_then(|t| t.thing.property(key)).map(|m| &m.value))
+        };
+        const INTERACTIVE: [&str; 19] = [
+            "button",
+            "link",
+            "checkbox",
+            "radio",
+            "switch",
+            "slider",
+            "spinbutton",
+            "textbox",
+            "searchbox",
+            "combobox",
+            "listbox",
+            "option",
+            "menuitem",
+            "menuitemcheckbox",
+            "menuitemradio",
+            "tab",
+            "treeitem",
+            "gridcell",
+            "button",
+        ];
+        const BY_CONTENT: [&str; 17] = [
+            "button",
+            "link",
+            "checkbox",
+            "radio",
+            "switch",
+            "tab",
+            "option",
+            "menuitem",
+            "menuitemcheckbox",
+            "menuitemradio",
+            "treeitem",
+            "cell",
+            "gridcell",
+            "columnheader",
+            "rowheader",
+            "heading",
+            "tooltip",
+        ];
+        let role = match line("accessibility.role") {
+            Some(Value::Symbol(r)) => Some(r.clone()),
+            Some(_) => return,
+            None => None,
+        };
+        let focusable = match line("interaction.focus.focusable") {
+            Some(Value::Boolean(b)) => *b,
+            Some(Value::Symbol(_)) | None => line("input.value").is_some(),
+            Some(_) => return,
+        };
+        let interactive = role.as_deref().is_some_and(|r| INTERACTIVE.contains(&r));
+        if focusable || interactive {
+            let labelled = match line("accessibility.label") {
+                None => false,
+                Some(Value::Text(t)) => !t.trim().is_empty(),
+                Some(_) => return,
+            };
+            let named_by_content = role.as_deref().is_some_and(|r| BY_CONTENT.contains(&r));
+            if !labelled && line("accessibility.relations.labelled-by").is_none() {
+                let content = if named_by_content {
+                    self.subtree_text(tree, site.thing, template_root)
+                } else {
+                    Some(false)
+                };
+                if content == Some(false) {
+                    self.report("D5002", format!("`{}` can be focused or used, but it has no accessible name; give it `accessibility.label`.", info.thing.name), At::Thing(info.thing));
+                }
+            }
+        }
+        let pressable =
+            ["interaction.pointer.click", "interaction.pointer.press", "interaction.pointer.double-click"]
+                .iter()
+                .any(|k| line(k).is_some());
+        let shows = [
+            "content.text.value",
+            "content.vector",
+            "content.vector.source",
+            "content.image",
+            "content.image.source",
+        ]
+        .iter()
+        .any(|k| line(k).is_some());
+        if pressable && shows && !focusable && !interactive {
+            let reachable = tree.chain(site.thing).into_iter().skip(1).any(|a| {
+                tree.info(a).is_some_and(|t| {
+                    matches!(
+                        t.thing.property("interaction.focus.focusable").map(|m| &m.value),
+                        Some(Value::Boolean(true))
+                    )
+                })
+            });
+            if !reachable {
+                self.report(
+                    "D5006",
+                    format!("`{}` reacts to a press but no keyboard can reach it; make it focusable or give it an interactive role.", info.thing.name),
+                    At::Thing(info.thing),
+                );
+            }
+        }
+    }
+
+    /// Whether some effectively visible descendant-or-self shows non-empty
+    /// text; `None` when a text is not a constant.
+    fn subtree_text(
+        &self,
+        tree: &super::model::TreeDoc<'_>,
+        id: u32,
+        template_root: Option<&ThingInfo<'_>>,
+    ) -> Option<bool> {
+        let mut stack = vec![id];
+        let mut unknown = false;
+        let mut guard = 0;
+        // `Some(true)` for a constant non-empty text, `None` for no text,
+        // and an unknown mark for a text that is not a constant.
+        let check = |value: Option<&Value>, unknown: &mut bool| match value {
+            Some(Value::Text(t)) if !t.trim().is_empty() => Some(true),
+            Some(Value::Text(_)) | None => None,
+            Some(_) => {
+                *unknown = true;
+                None
+            }
+        };
+        if let Some(found) = template_root
+            .and_then(|t| check(t.thing.property("content.text.value").map(|m| &m.value), &mut unknown))
+        {
+            return Some(found);
+        }
+        while let Some(at) = stack.pop() {
+            guard += 1;
+            if guard > 10_000 {
+                return None;
+            }
+            let Some(info) = tree.info(at) else { continue };
+            if matches!(
+                info.thing.property("existence.visible").map(|m| &m.value),
+                Some(Value::Boolean(false))
+            ) {
+                continue;
+            }
+            if let Some(found) =
+                check(info.thing.property("content.text.value").map(|m| &m.value), &mut unknown)
+            {
+                return Some(found);
+            }
+            if info.instance.is_some() {
+                unknown = true;
+            }
+            stack.extend(info.thing.children.iter().map(|c| c.0));
+        }
+        if unknown { None } else { Some(false) }
+    }
+}
+
+/// An event key's filters with defaults filled in, as canonical texts.
+fn filled(entry: &crate::schema::SchemaEntry, args: &[Value]) -> Vec<Value> {
+    entry
+        .arguments
+        .iter()
+        .enumerate()
+        .map(|(i, a)| match args.get(i) {
+            Some(v) => v.clone(),
+            None => crate::syntax::parse_expr(a.default).unwrap_or(Value::None),
+        })
+        .collect()
+}
+
+fn reaches(edges: &BTreeMap<usize, Vec<(usize, u32)>>, from: usize, to: usize) -> bool {
+    let mut stack = vec![from];
+    let mut seen = Vec::new();
+    while let Some(at) = stack.pop() {
+        if at == to {
+            return true;
+        }
+        if seen.contains(&at) {
+            continue;
+        }
+        seen.push(at);
+        if let Some(next) = edges.get(&at) {
+            stack.extend(next.iter().map(|(t, _)| *t));
+        }
+    }
+    false
+}
+
+/// `MAJOR.MINOR.PATCH` (or `MAJOR.MINOR` with `parts` 2): decimal, no
+/// leading zeros, nothing else (02 §5.3).
+fn version_ok(text: &str, parts: usize) -> bool {
+    let pieces: Vec<&str> = text.split('.').collect();
+    pieces.len() == parts
+        && pieces.iter().all(|p| {
+            !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()) && (*p == "0" || !p.starts_with('0'))
+        })
+}
+
+/// `owner/name@x.y.z` (02 §6.1).
+fn pin_ok(pin: &str) -> bool {
+    let Some((id, version)) = pin.split_once('@') else { return false };
+    let Some((owner, name)) = id.split_once('/') else { return false };
+    let part = |s: &str| {
+        !s.is_empty()
+            && s.len() <= 64
+            && s.split('-')
+                .all(|w| !w.is_empty() && w.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit()))
+    };
+    part(owner) && part(name) && version_ok(version, 3)
+}
