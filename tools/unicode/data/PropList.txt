@@ -1,0 +1,32 @@
+# PropList.txt (Ideographic only)
+# Unicode 16.0.0 subset rebuilt for the Desen engine by
+# tools/unicode/extract_ucd.py; see tools/unicode/README.md.
+# Source: Node regular expressions (ICU 77.1, Unicode 16.0)
+# This is not the official UCD file; an official UCD 16.0.0 file of the
+# same name can replace it.
+# ICU Unicode version at extraction: 17.0.0
+# Python unicodedata version: 16.0.0
+
+# Property: Ideographic
+3006..3007     ; Ideographic
+3021..3029     ; Ideographic
+3038..303A     ; Ideographic
+3400..4DBF     ; Ideographic
+4E00..9FFF     ; Ideographic
+F900..FA6D     ; Ideographic
+FA70..FAD9     ; Ideographic
+16FE4          ; Ideographic
+17000..187F7   ; Ideographic
+18800..18CD5   ; Ideographic
+18CFF..18D08   ; Ideographic
+1B170..1B2FB   ; Ideographic
+20000..2A6DF   ; Ideographic
+2A700..2B739   ; Ideographic
+2B740..2B81D   ; Ideographic
+2B820..2CEA1   ; Ideographic
+2CEB0..2EBE0   ; Ideographic
+2EBF0..2EE5D   ; Ideographic
+2F800..2FA1D   ; Ideographic
+30000..3134A   ; Ideographic
+31350..323AF   ; Ideographic
+

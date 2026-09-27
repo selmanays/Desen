@@ -1,0 +1,96 @@
+# Scripts.txt (Hiragana and the InCB scripts only)
+# Unicode 16.0.0 subset rebuilt for the Desen engine by
+# tools/unicode/extract_ucd.py; see tools/unicode/README.md.
+# Source: Node regular expressions (ICU 77.1, Unicode 16.0)
+# This is not the official UCD file; an official UCD 16.0.0 file of the
+# same name can replace it.
+# ICU Unicode version at extraction: 17.0.0
+# Python unicodedata version: 16.0.0
+
+# Property: Hiragana
+3041..3096     ; Hiragana
+309D..309F     ; Hiragana
+1B001..1B11F   ; Hiragana
+1B132          ; Hiragana
+1B150..1B152   ; Hiragana
+1F200          ; Hiragana
+
+# Property: Bengali
+0980..0983     ; Bengali
+0985..098C     ; Bengali
+098F..0990     ; Bengali
+0993..09A8     ; Bengali
+09AA..09B0     ; Bengali
+09B2           ; Bengali
+09B6..09B9     ; Bengali
+09BC..09C4     ; Bengali
+09C7..09C8     ; Bengali
+09CB..09CE     ; Bengali
+09D7           ; Bengali
+09DC..09DD     ; Bengali
+09DF..09E3     ; Bengali
+09E6..09FE     ; Bengali
+
+# Property: Devanagari
+0900..0950     ; Devanagari
+0955..0963     ; Devanagari
+0966..097F     ; Devanagari
+A8E0..A8FF     ; Devanagari
+11B00..11B09   ; Devanagari
+
+# Property: Gujarati
+0A81..0A83     ; Gujarati
+0A85..0A8D     ; Gujarati
+0A8F..0A91     ; Gujarati
+0A93..0AA8     ; Gujarati
+0AAA..0AB0     ; Gujarati
+0AB2..0AB3     ; Gujarati
+0AB5..0AB9     ; Gujarati
+0ABC..0AC5     ; Gujarati
+0AC7..0AC9     ; Gujarati
+0ACB..0ACD     ; Gujarati
+0AD0           ; Gujarati
+0AE0..0AE3     ; Gujarati
+0AE6..0AF1     ; Gujarati
+0AF9..0AFF     ; Gujarati
+
+# Property: Malayalam
+0D00..0D0C     ; Malayalam
+0D0E..0D10     ; Malayalam
+0D12..0D44     ; Malayalam
+0D46..0D48     ; Malayalam
+0D4A..0D4F     ; Malayalam
+0D54..0D63     ; Malayalam
+0D66..0D7F     ; Malayalam
+
+# Property: Oriya
+0B01..0B03     ; Oriya
+0B05..0B0C     ; Oriya
+0B0F..0B10     ; Oriya
+0B13..0B28     ; Oriya
+0B2A..0B30     ; Oriya
+0B32..0B33     ; Oriya
+0B35..0B39     ; Oriya
+0B3C..0B44     ; Oriya
+0B47..0B48     ; Oriya
+0B4B..0B4D     ; Oriya
+0B55..0B57     ; Oriya
+0B5C..0B5D     ; Oriya
+0B5F..0B63     ; Oriya
+0B66..0B77     ; Oriya
+
+# Property: Telugu
+0C00..0C0C     ; Telugu
+0C0E..0C10     ; Telugu
+0C12..0C28     ; Telugu
+0C2A..0C39     ; Telugu
+0C3C..0C44     ; Telugu
+0C46..0C48     ; Telugu
+0C4A..0C4D     ; Telugu
+0C55..0C56     ; Telugu
+0C58..0C5A     ; Telugu
+0C5D           ; Telugu
+0C60..0C63     ; Telugu
+0C66..0C6F     ; Telugu
+0C77..0C7F     ; Telugu
+
