@@ -554,6 +554,7 @@ Tüketilmemiş input'ların shell'e bildirilmesi [09-engine-publish-security](..
 - **Ayrılma.** Bir oturum, thing mounted kalırken `content.text.editing` false'a döndüğü için bittiğinde (focus ayrıldı, input readonly, düzenlenemez ya da disabled oldu, görünmez oldu), her iki type'ta `input.commit` `cause: leave` ile dispatch edilir. Bu commit iptal edilemez. Unmount olan bir input hiçbir şey dispatch etmez.
 - **Sıra.** Bir pointer press'i focus'u bir input'tan ayırdığında commit, o press'in her etkisinden önce teslim edilir: seçim değişiklikleri ve press handler'ları dahil ([06-behavior](../06-behavior.md) §9.3). Commit bu yüzden her zaman düzenlenmekte olan thing'e ulaşır.
 - `value` commit anındaki değerdir; `changed` bunun oturumun başındaki değerden farklı olup olmadığıdır. Commit her oturum sonunda dispatch edilir, değer değişmemiş olsa da. İlk commit `input.validation.touched`'ı true yapar.
+- Oturum sürerken `input.type` kalkarsa oturum commit'siz biter; `input.commit` etkisizdir (I1).
 
 **I5. Input pipeline'ı.** Her kullanıcı düzenlemesi, yani yazma, paste, drop, composition'ın bitişi ve shell'in `insert` ve `replace` düzenlemeleri ([09-engine-publish-security](../09-engine-publish-security.md)), şu adımlardan sırayla geçer:
 1. CRLF ve CR, LF olur; `line` bir input'ta her LF bir boşluk olur.
