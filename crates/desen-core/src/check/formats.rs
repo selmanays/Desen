@@ -286,6 +286,11 @@ mod tests {
         assert!(chord_error("mod+s").is_none());
         assert!(chord_error("mod+cmd+s").is_some());
         assert!(chord_error("shift+shift+a").is_some());
+        // The engine's Unicode 16.0.0 simple mapping, not the toolchain's:
+        // `İ` lowercases to `i` there, while its full mapping has two
+        // characters (07 §14.10).
+        assert_eq!(key_name_error("İ").as_deref(), Some("a character key is written in lowercase, `i`"));
+        assert_eq!(chord_error("shift+İ").as_deref(), Some("a character key is written in lowercase, `i`"));
         assert!(mask_error("(###) ###-####").is_none());
         assert!(mask_error("##\\").is_some());
         assert!(svg_path_error("M0 0 L10 10 Z").is_none());
