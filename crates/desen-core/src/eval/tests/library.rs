@@ -429,6 +429,38 @@ fn data_paths() {
     assert_eq!(run_in(&mut env, "delete-at($v, [\"nope\", 1]) == $v").unwrap(), b(true));
 }
 
+/// 05 §15.8: `put`, `merge` and `delete-at` walk the static type `T` of
+/// their value: a record's steps name its fields and its fields stay, a
+/// map's steps create keys, and the result is cast back to `T`.
+#[test]
+fn data_paths_follow_the_static_type() {
+    let t = Type::record([
+        (Rc::from("a"), Type::Number),
+        (Rc::from("b"), Type::optional(Type::Text)),
+        (Rc::from("m"), Type::map(Type::Number)),
+    ]);
+    let v = "{ a: 1, b: \"x\", m: { k: 1 } }";
+    let run = |call: &str| run_typed(&call.replace("V", v), 0, t.clone());
+    let with = |a: Value, b: Value, m: Value| record(&[("a", a), ("b", b), ("m", m)]);
+    assert_eq!(run("put(V, [\"c\"], 2)").unwrap_err().code, "R7002");
+    assert_eq!(run("put(V, [\"a\"], \"y\")").unwrap_err().code, "R7006");
+    assert_eq!(run("put(V, [\"a\"], 2)"), Ok(with(num(2.0), text("x"), record(&[("k", num(1.0))]))));
+    assert_eq!(
+        run("put(V, [\"m\", \"c\"], 2)"),
+        Ok(with(num(1.0), text("x"), record(&[("k", num(1.0)), ("c", num(2.0))])))
+    );
+    assert_eq!(run("merge(V, [], { c: 1 })").unwrap_err().code, "R7006");
+    assert_eq!(run("merge(V, [], { a: 2 })"), Ok(with(num(2.0), text("x"), record(&[("k", num(1.0))]))));
+    assert_eq!(
+        run("merge(V, [\"m\"], { c: 2 })"),
+        Ok(with(num(1.0), text("x"), record(&[("k", num(1.0)), ("c", num(2.0))])))
+    );
+    assert_eq!(run("delete-at(V, [\"b\"])"), Ok(with(num(1.0), Value::None, record(&[("k", num(1.0))]))));
+    assert_eq!(run("delete-at(V, [\"a\"])").unwrap_err().code, "R7006");
+    assert_eq!(run("delete-at(V, [\"c\"])"), Ok(with(num(1.0), text("x"), record(&[("k", num(1.0))]))));
+    assert_eq!(run("delete-at(V, [\"m\", \"k\"])"), Ok(with(num(1.0), text("x"), record(&[]))));
+}
+
 #[test]
 fn expr_fields_through_get_put_and_expr() {
     let mut env = FakeEnv::new().var("e", parse("f($x, 2)"));

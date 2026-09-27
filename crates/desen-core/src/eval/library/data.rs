@@ -1,25 +1,76 @@
 //! `logic.functions.data` (spec 05 §15.8): datapath access and the tree
 //! functions.
 //!
-//! Records and maps share one runtime representation, so these functions
-//! treat both as maps; the boundary conversion that follows the call
-//! (05 §3.8) projects the result back onto the declared type and fails
-//! with R7006 when a required field went missing. A lambda runs exactly
-//! once per visited node, in pre-order; its second parameter is the depth,
-//! 1 for the root's children.
+//! Records and maps share one runtime representation; the static type of
+//! the value tells them apart. `put`, `merge` and `delete-at` walk that type,
+//! the call's result type `T` the checker recorded, alongside the value: a
+//! record's steps name its fields, a map's steps name keys and create the
+//! last one, and the result is cast back to `T` (R7006 when it no longer
+//! fits). A call no checker typed treats records as maps. A lambda runs
+//! exactly once per visited node, in pre-order; its second parameter is the
+//! depth, 1 for the root's children.
 
 use std::rc::Rc;
 
 use super::{Args, Lambda, kind_error};
+use crate::eval::cast::{self, ALIAS_DEPTH};
 use crate::eval::env::{EvalError, EvalResult};
 use crate::eval::expr::Eval;
 use crate::eval::limits::{self, VALUE_NESTING};
 use crate::eval::node_map::{node_fields, node_from_fields};
 use crate::eval::select::{self, CHILDREN, list_position, with_key};
+use crate::types::{Field, Type, TypeEnv};
 use crate::value::{Record, Value};
 
 fn missing_path() -> EvalError {
     EvalError::new("R7002", "The datapath names nothing to write to.")
+}
+
+/// What the static type says about a position of the walk.
+#[derive(Clone, Copy)]
+enum Shape<'t> {
+    /// A record: its steps name these fields.
+    Record(&'t [Field]),
+    /// A map with this value type.
+    Map(&'t Type),
+    /// A list with this element type.
+    List(&'t Type),
+    /// Nothing: `any`, or a value no checker typed.
+    Unknown,
+}
+
+/// The shape `ty` gives `value`: named types are expanded, an optional is
+/// its present value's type and a union its member of the value's kind
+/// class (05 §3.2 item 2).
+fn shape<'t>(value: &Value, ty: &'t Type, types: &'t dyn TypeEnv, depth: usize) -> Shape<'t> {
+    if depth > ALIAS_DEPTH {
+        return Shape::Unknown;
+    }
+    match (ty, value) {
+        (Type::Named(name), _) => match types.named(name) {
+            Some(named) => shape(value, &named.definition, types, depth + 1),
+            None => Shape::Unknown,
+        },
+        (Type::Optional(inner), _) => shape(value, inner, types, depth + 1),
+        (Type::Union(members), _) => members
+            .iter()
+            .map(|member| shape(value, member, types, depth + 1))
+            .find(|found| !matches!(found, Shape::Unknown))
+            .unwrap_or(Shape::Unknown),
+        (Type::Record(fields), Value::Record(_)) => Shape::Record(fields),
+        (Type::Map(element), Value::Record(_)) => Shape::Map(element),
+        (Type::List(element), Value::List(_)) => Shape::List(element),
+        _ => Shape::Unknown,
+    }
+}
+
+/// The result of `put`, `merge` or `delete-at` cast back to `T` (05 §15.8).
+fn cast_back(value: Value, t: Option<&Type>, types: &dyn TypeEnv) -> EvalResult<Value> {
+    limits::check_nesting(&value)?;
+    match t {
+        Some(t) => cast::convert(value, t, types),
+        None => Ok(value),
+    }
 }
 
 fn path_arg<'c>(a: &Args<'c, '_>, i: usize) -> EvalResult<&'c [Value]> {
@@ -55,73 +106,117 @@ fn rebuilt_expr(fields: &Record) -> EvalResult<Value> {
     node_from_fields(&op, fields).map(Value::expr).map_err(|message| EvalError::new("R7006", message))
 }
 
-/// Replaces the value at `path` below `value` with `f(current)`. The last
-/// step may create a map key or append at `count` when `append` is set.
-fn edit(
-    value: &Value,
-    path: &[Value],
+/// What a walk does where its path ends: given the value there (`None`
+/// where the last step names a key to create) and its shape, the new
+/// value, or `None` to delete it.
+type Visit<'f> = dyn FnMut(Option<&Value>, Shape<'_>) -> EvalResult<Option<Value>> + 'f;
+
+/// The walk of `put`, `merge` and `delete-at`.
+struct Walk<'w> {
+    types: &'w dyn TypeEnv,
+    /// The last step may create a map key, or append at `count` to a list.
     append: bool,
-    f: &mut dyn FnMut(Option<&Value>) -> EvalResult<Option<Value>>,
-) -> EvalResult<Option<Value>> {
-    let Some((step, rest)) = path.split_first() else {
-        return f(Some(value));
-    };
-    // Every resolved step goes one level down, so a path longer than the
-    // nesting limit cannot resolve; this also bounds the recursion.
-    if path.len() > VALUE_NESTING + 1 {
-        return Err(limits::too_deep());
-    }
-    match (value, step) {
-        (Value::Record(record), Value::Text(key)) => {
-            let new = match record.get(key) {
-                Some(child) => edit(child, rest, append, f)?,
-                None if rest.is_empty() => f(None)?,
-                None => return Err(missing_path()),
-            };
-            let mut out = (**record).clone();
-            match new {
-                Some(new) => out.insert(key.clone(), new),
-                None => {
-                    out = out.iter().filter(|(k, _)| *k != key).map(|(k, v)| (k.clone(), v.clone())).collect()
-                }
-            }
-            Ok(Some(Value::record(out)))
+}
+
+impl Walk<'_> {
+    /// Replaces the value at `path` below `value` with what `f` gives.
+    /// `ty` is the value's static type, when the checker typed the call.
+    fn edit(
+        &self,
+        value: &Value,
+        ty: Option<&Type>,
+        path: &[Value],
+        f: &mut Visit<'_>,
+    ) -> EvalResult<Option<Value>> {
+        let shape = ty.map_or(Shape::Unknown, |ty| shape(value, ty, self.types, 0));
+        let Some((step, rest)) = path.split_first() else {
+            return f(Some(value), shape);
+        };
+        // Every resolved step goes one level down, so a path longer than the
+        // nesting limit cannot resolve; this also bounds the recursion.
+        if path.len() > VALUE_NESTING + 1 {
+            return Err(limits::too_deep());
         }
-        (Value::List(items), index) => {
-            let mut out = items.to_vec();
-            match list_position(items.len(), index) {
-                Some(i) => {
-                    let current = items.get(i).ok_or_else(missing_path)?;
-                    match edit(current, rest, append, f)? {
-                        Some(new) => {
-                            if let Some(slot) = out.get_mut(i) {
-                                *slot = new;
+        match (value, step) {
+            (Value::Record(record), Value::Text(key)) => {
+                let (child_ty, field) = match shape {
+                    Shape::Record(fields) => match fields.iter().find(|field| field.name == *key) {
+                        Some(field) => (Some(&field.ty), Some(field)),
+                        // A record's steps name its fields (05 §15.8).
+                        None => return Err(missing_path()),
+                    },
+                    Shape::Map(element) => (Some(element), None),
+                    Shape::List(_) | Shape::Unknown => (None, None),
+                };
+                let new = match record.get(key) {
+                    Some(child) => self.edit(child, child_ty, rest, f)?,
+                    None if rest.is_empty() => f(None, Shape::Unknown)?,
+                    None => return Err(missing_path()),
+                };
+                let mut out = (**record).clone();
+                match (new, field) {
+                    (Some(new), _) => out.insert(key.clone(), new),
+                    // A record keeps its fields: a deleted optional one is
+                    // `none` (05 §15.8).
+                    (None, Some(field)) if cast::fits(&Value::None, &field.ty, self.types) => {
+                        out.insert(key.clone(), Value::None)
+                    }
+                    (None, Some(field)) => {
+                        return Err(EvalError::new(
+                            "R7006",
+                            format!("The required field `{}` cannot be deleted.", field.name),
+                        ));
+                    }
+                    (None, None) => {
+                        out = out
+                            .iter()
+                            .filter(|(k, _)| *k != key)
+                            .map(|(k, v)| (k.clone(), v.clone()))
+                            .collect()
+                    }
+                }
+                Ok(Some(Value::record(out)))
+            }
+            (Value::List(items), index) => {
+                let element = match shape {
+                    Shape::List(element) => Some(element),
+                    _ => None,
+                };
+                let mut out = items.to_vec();
+                match list_position(items.len(), index) {
+                    Some(i) => {
+                        let current = items.get(i).ok_or_else(missing_path)?;
+                        match self.edit(current, element, rest, f)? {
+                            Some(new) => {
+                                if let Some(slot) = out.get_mut(i) {
+                                    *slot = new;
+                                }
+                            }
+                            None => {
+                                out.remove(i);
                             }
                         }
-                        None => {
-                            out.remove(i);
+                    }
+                    None if self.append && rest.is_empty() && *index == Value::Number(items.len() as f64) => {
+                        limits::check_entries(items.len() + 1)?;
+                        match f(None, Shape::Unknown)? {
+                            Some(new) => out.push(new),
+                            None => return Ok(Some(value.clone())),
                         }
                     }
+                    None => return Err(missing_path()),
                 }
-                None if append && rest.is_empty() && *index == Value::Number(items.len() as f64) => {
-                    limits::check_entries(items.len() + 1)?;
-                    match f(None)? {
-                        Some(new) => out.push(new),
-                        None => return Ok(Some(value.clone())),
-                    }
-                }
-                None => return Err(missing_path()),
+                Ok(Some(Value::list(out)))
             }
-            Ok(Some(Value::list(out)))
+            (Value::Expr(node), Value::Text(field)) => {
+                let mut fields = node_fields(node);
+                let current = fields.get(field).cloned().ok_or_else(missing_path)?;
+                let new = self.edit(&current, None, rest, f)?.unwrap_or(Value::None);
+                fields.insert(field.clone(), new);
+                rebuilt_expr(&fields).map(Some)
+            }
+            _ => Err(missing_path()),
         }
-        (Value::Expr(node), Value::Text(field)) => {
-            let mut fields = node_fields(node);
-            let current = fields.get(field).cloned().ok_or_else(missing_path)?;
-            let new = edit(&current, rest, append, f)?.unwrap_or(Value::None);
-            fields.insert(field.clone(), new);
-            rebuilt_expr(&fields).map(Some)
-        }
-        _ => Err(missing_path()),
     }
 }
 
@@ -137,15 +232,28 @@ pub(super) fn call(ev: &mut Eval<'_>, a: &Args<'_, '_>) -> EvalResult<Value> {
         }
         "put" => {
             a.arity(3, 3)?;
-            let x = a.value(2)?;
-            let result = edit(a.value(0)?, path_arg(a, 1)?, true, &mut |_| Ok(Some(x.clone())))?;
-            checked(result.unwrap_or(Value::None))
+            let (v, path, x) = (a.value(0)?, path_arg(a, 1)?, a.value(2)?);
+            let (t, types) = (a.result_type(ev), ev.env.types());
+            let walk = Walk { types, append: true };
+            let result = walk.edit(v, t, path, &mut |_, _| Ok(Some(x.clone())))?;
+            cast_back(result.unwrap_or(Value::None), t, types)
         }
         "merge" => {
             a.arity(3, 3)?;
-            let fields = a.map(2)?;
-            let result = edit(a.value(0)?, path_arg(a, 1)?, false, &mut |current| match current {
+            let (v, path, fields) = (a.value(0)?, path_arg(a, 1)?, a.map(2)?);
+            let (t, types) = (a.result_type(ev), ev.env.types());
+            let walk = Walk { types, append: false };
+            let result = walk.edit(v, t, path, &mut |current, shape| match current {
                 Some(Value::Record(record)) => {
+                    if let Shape::Record(declared) = shape
+                        && let Some((key, _)) =
+                            fields.iter().find(|(key, _)| !declared.iter().any(|field| field.name == **key))
+                    {
+                        return Err(EvalError::new(
+                            "R7006",
+                            format!("The record has no field `{key}` to merge."),
+                        ));
+                    }
                     let mut out = (**record).clone();
                     for (key, value) in fields.iter() {
                         out.insert(key.clone(), value.clone());
@@ -155,7 +263,7 @@ pub(super) fn call(ev: &mut Eval<'_>, a: &Args<'_, '_>) -> EvalResult<Value> {
                 Some(other) => Err(kind_error("merge", "a record or a map at the path", other)),
                 None => Err(missing_path()),
             })?;
-            checked(result.unwrap_or(Value::None))
+            cast_back(result.unwrap_or(Value::None), t, types)
         }
         "delete-at" => {
             a.arity(2, 2)?;
@@ -163,9 +271,11 @@ pub(super) fn call(ev: &mut Eval<'_>, a: &Args<'_, '_>) -> EvalResult<Value> {
             if path.is_empty() {
                 return Ok(value.clone());
             }
+            let (t, types) = (a.result_type(ev), ev.env.types());
+            let walk = Walk { types, append: false };
             // A missing target leaves the value unchanged.
-            match edit(value, path, false, &mut |_| Ok(None)) {
-                Ok(result) => Ok(result.unwrap_or(Value::None)),
+            match walk.edit(value, t, path, &mut |_, _| Ok(None)) {
+                Ok(result) => cast_back(result.unwrap_or(Value::None), t, types),
                 Err(error) if error.code == "R7002" => Ok(value.clone()),
                 Err(error) => Err(error),
             }

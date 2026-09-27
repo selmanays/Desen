@@ -824,6 +824,58 @@ fn an_empty_sum_is_the_zero_of_its_kind() {
     assert_eq!(h.state(s, "never"), Value::Number(0.0));
 }
 
+/// 05 §15.8: `put`, `merge` and `delete-at` walk the static type of their
+/// value. A record's steps name its fields and its fields stay, a map's
+/// steps create keys, and the result is cast back to the value's type.
+#[test]
+fn data_paths_follow_the_value_type() {
+    let lines = [
+        ("added", "put($record, [\"c\"], 2)"),
+        ("retyped", "put($record, [\"a\"], \"y\")"),
+        ("set", "put($record, [\"a\"], 2)"),
+        ("keyed", "put($map, [\"c\"], 2)"),
+        ("loose", "put($loose, [\"c\"], 2)"),
+        ("merged", "merge($record, [], $extra)"),
+        ("mapped", "merge($map, [], $extra)"),
+        ("cleared", "delete-at($record, [\"b\"])"),
+        ("kept", "delete-at($record, [\"a\"])"),
+    ];
+    let mut screen = String::from(
+        "thing s\n  state.local: {\n    $record: { a: number, b: text? } = { a: 1, b: \"x\" },\n    \
+         $map: map<number> = { a: 1 },\n    $loose: any = { a: 1 },\n    $extra: map<number> = { c: 1 },\n  }\n",
+    );
+    for (name, call) in lines {
+        screen.push_str(&format!("\n  thing {name}\n    content.text.value: format-json({call})\n"));
+    }
+    let package = package("s", &[("screens/s.dsn", &screen)]);
+    let errors: Vec<_> = crate::check::check_package(&package).into_iter().filter(|d| d.is_error()).collect();
+    assert!(errors.is_empty(), "{errors:#?}");
+    let mut h = Harness::launch(&package);
+    let mut text = |name: &str| {
+        let thing = h.find(&format!("screens/s.dsn#s/{name}"));
+        h.leaf(thing, "content.text.value")
+    };
+    assert_eq!(text("added"), Value::text(""), "a record names no field `c`");
+    assert_eq!(text("retyped"), Value::text(""), "`a` is a number");
+    assert_eq!(text("set"), Value::text("{\"a\":2,\"b\":\"x\"}"));
+    assert_eq!(text("keyed"), Value::text("{\"a\":1,\"c\":2}"));
+    assert_eq!(text("loose"), Value::text("{\"a\":1,\"c\":2}"));
+    assert_eq!(text("merged"), Value::text(""), "a record has no field `c` to merge");
+    assert_eq!(text("mapped"), Value::text("{\"a\":1,\"c\":1}"));
+    assert_eq!(text("cleared"), Value::text("{\"a\":1,\"b\":null}"));
+    assert_eq!(text("kept"), Value::text(""), "`a` is required");
+    let mut failed: Vec<String> = h
+        .diagnostics()
+        .into_iter()
+        .filter_map(|d| {
+            let (code, rest) = d.split_once(" screens/s.dsn#s/")?;
+            Some(format!("{code} {}", rest.split(':').next().unwrap_or("")))
+        })
+        .collect();
+    failed.sort();
+    assert_eq!(failed, ["R7002 added", "R7006 kept", "R7006 merged", "R7006 retyped"]);
+}
+
 /// schema/00 §13.1–§13.2: a bound carries its unit and an `every` range
 /// holds for each item or field, so duration, angle, list and record leaves
 /// out of their ranges are clamped, or take their default for `> a`.
