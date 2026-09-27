@@ -7,7 +7,8 @@ use std::path::{Path, PathBuf};
 
 use desen_core::base::archive::{FolderError, read_folder};
 use desen_core::check::{check_folder, diagnostic_json};
-use desen_core::diag::{Diagnostic, Severity};
+use desen_core::compile::Program;
+use desen_core::diag::{Diagnostic, Severity, sort_and_dedup};
 use desen_core::syntax::document::FileKind;
 use desen_core::syntax::{format_file, not_regular_entry, parse_file};
 
@@ -142,7 +143,10 @@ fn display_prefix(folder: &Path, cwd: &Path) -> String {
     if text.is_empty() || text == "." { String::new() } else { format!("{}/", text.trim_end_matches('/')) }
 }
 
-/// `desen check`: returns the output and the exit.
+/// `desen check`: returns the output and the exit. Besides the check's
+/// diagnostics it reports each use of a construct this CLI's engine build
+/// does not implement, the R7403s a load would refuse the package with
+/// (09 §7.3 item 5, §11).
 pub fn check(options: &Options, cwd: &Path) -> (String, Exit) {
     let folder = match package_folder(options.package.as_deref(), cwd) {
         Ok(folder) => folder,
@@ -152,7 +156,11 @@ pub fn check(options: &Options, cwd: &Path) -> (String, Exit) {
         Ok(read) => read,
         Err(e) => return (format!("desen check: cannot read {}: {e}\n", folder.display()), Exit::Usage),
     };
-    let (_, diagnostics) = check_folder(&files, &not_regular);
+    let (package, mut diagnostics) = check_folder(&files, &not_regular);
+    if let Some(package) = &package {
+        diagnostics.extend(Program::unimplemented(package));
+        sort_and_dedup(&mut diagnostics);
+    }
     let exit = if diagnostics.iter().any(Diagnostic::is_error) { Exit::Failed } else { Exit::Ok };
     let output = match options.format {
         Format::Text => {
@@ -268,6 +276,41 @@ mod tests {
         let (out, exit) = check(&json, &dir);
         assert_eq!(exit, Exit::Failed);
         assert!(out.starts_with("[{\"code\":\"D2102\",\"severity\":\"error\""), "{out}");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// 09 §11: `check` reports each use of a construct this engine build
+    /// does not implement as a located R7403 error, in order with the
+    /// check's own diagnostics, with or without check errors.
+    #[test]
+    fn reports_what_this_engine_build_does_not_implement() {
+        let dir = scratch("unimplemented");
+        fs::write(dir.join("package.dsn"), MANIFEST).unwrap();
+        let home = "thing home\n  geometry.size.width: 12\n  content.text.value: upper($a)\n  \
+                    interaction.pointer.click: navigate home\n  state.local: { $a = \"a\" }\n";
+        fs::write(dir.join("screens/home.dsn"), home).unwrap();
+        let options = Options { package: Some(dir.clone()), format: Format::Text };
+        let press = "screens/home.dsn:1:7: W D5006 `home` reacts to a press but no keyboard can reach it; \
+                     make it focusable or give it an interactive role.\n";
+        let upper =
+            "screens/home.dsn:3:23: E R7403 The function `upper` is not implemented by this engine build.\n";
+        let navigate =
+            "screens/home.dsn:4:30: E R7403 The action `navigate` is not implemented by this engine build.\n";
+        let (out, exit) = check(&options, &dir);
+        assert_eq!(exit, Exit::Failed);
+        assert_eq!(out, format!("{press}{upper}{navigate}"));
+        // A check error comes in its place among them.
+        fs::write(dir.join("screens/home.dsn"), home.replace("12", "\"wide\"")).unwrap();
+        let (out, exit) = check(&options, &dir);
+        assert_eq!(exit, Exit::Failed);
+        let wide = "screens/home.dsn:2:24: E D2406 Expected `(length | fill | fit)?`, found `text`.\n";
+        assert_eq!(out, format!("{press}{wide}{upper}{navigate}"));
+        let json = Options { format: Format::Json, ..options.clone() };
+        let (out, _) = check(&json, &dir);
+        assert_eq!(out.matches("\"code\":\"R7403\"").count(), 2, "{out}");
+        // Without them the package checks clean.
+        fs::write(dir.join("screens/home.dsn"), "thing home\n  content.text.value: trim(\" a \")\n").unwrap();
+        assert_eq!(check(&options, &dir), (String::new(), Exit::Ok));
         let _ = fs::remove_dir_all(&dir);
     }
 

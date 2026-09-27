@@ -1,7 +1,8 @@
 //! What this engine build runs. Language 1 is larger than the build: a
 //! package whose own code uses a construct the build does not implement is
 //! rejected while it compiles (09 §7.3 item 5), with an R7403 at each use,
-//! so the runtime and the evaluator never meet one. A design's values in
+//! so the runtime and the evaluator never meet one. `desen check` reports
+//! the same uses (09 §11, `Program::unimplemented`). A design's values in
 //! the editor are data (`any`) and never compiled, so they are not held to
 //! this.
 //!
@@ -53,6 +54,16 @@ pub(crate) fn unimplemented(package: &Package) -> Vec<Diagnostic> {
     }
     sort_and_dedup(&mut out);
     out
+}
+
+impl super::Program {
+    /// Every use in `package`'s own code of a construct this engine build
+    /// does not implement, as an R7403 in its file, sorted (10 §2.5): what
+    /// `Program::new` refuses the package for. The walk reads the document
+    /// only, so a package with check errors has its uses too.
+    pub fn unimplemented(package: &Package) -> Vec<Diagnostic> {
+        unimplemented(package)
+    }
 }
 
 fn diagnostic(construct: &str) -> Diagnostic {
