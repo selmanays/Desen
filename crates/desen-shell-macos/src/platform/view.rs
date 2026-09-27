@@ -1063,14 +1063,14 @@ extern "C" fn settings_changed(this: Id_, _cmd: Sel, _notification: Id_) {
 extern "C" fn will_terminate(this: Id_, _cmd: Sel, _notification: Id_) {
     autoreleasepool(|| {
         let Some(state) = state_of(this) else { return };
-        let problems = state.with_session(|s| {
-            s.flush_storage();
-            s.take_problems()
-        });
-        for problem in problems.into_iter().flatten() {
+        let Some((flushed, problems)) = state.with_session(|s| (s.flush_storage(), s.take_problems())) else {
+            return;
+        };
+        for problem in problems {
             report(&problem.0);
         }
-        if state.trace.is_some() {
+        // A smoke run checks that its writer thread was flushed.
+        if flushed && state.trace.is_some() {
             report("smoke: quit: the stored values are on disk");
         }
     })

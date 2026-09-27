@@ -164,13 +164,15 @@ impl Session {
     }
 
     /// Waits until every stored value sent so far is on disk: before the
-    /// app ends, which runs no destructor.
-    pub fn flush_storage(&mut self) {
-        if let Some(writer) = &self.writer {
-            writer.flush();
-            let problems = writer.take_problems();
-            self.problems.extend(problems);
-        }
+    /// app ends, which runs no destructor. Returns whether a writer
+    /// thread had them to write; without one they were written as they
+    /// came.
+    pub fn flush_storage(&mut self) -> bool {
+        let Some(writer) = &self.writer else { return false };
+        writer.flush();
+        let problems = writer.take_problems();
+        self.problems.extend(problems);
+        true
     }
 
     /// Sends `launch` (09 §4.3): `seed`, the whole environment from the
@@ -574,6 +576,7 @@ mod tests {
         ]);
         let ticked = s.tick(4.0);
         assert_eq!(ticked.requests, [ShellRequest::ClipboardWrite { text: "x".into() }]);
+        assert!(!s.flush_storage(), "no writer thread: written in the tick");
         let (values, problems) = DiskStorage::new(temp.0.join("storage")).snapshot();
         assert!(problems.is_empty());
         assert_eq!(values, [([2; 32], b"two again".to_vec())]);
@@ -600,7 +603,7 @@ mod tests {
         ]);
         let ticked = s.tick(4.0);
         assert_eq!(ticked.requests, [ShellRequest::ClipboardWrite { text: "x".into() }]);
-        s.flush_storage();
+        assert!(s.flush_storage(), "the writer thread had them");
         let (values, problems) = DiskStorage::new(temp.0.join("storage")).snapshot();
         assert!(problems.is_empty());
         assert_eq!(values, [([3; 32], b"three again".to_vec())]);

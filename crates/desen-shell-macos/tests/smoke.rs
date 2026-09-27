@@ -81,9 +81,12 @@ fn main() {
         run(&["--package", package, "--data", data_arg, "--smoke", "quit", "--seed", "8"]);
     println!("smoke quit: {status} in {took:?}");
     assert!(status.success(), "the quit run failed: {status}");
-    // Quitting ends with `exit`: the queued stored values were written
-    // before it.
-    assert!(reported.contains("smoke: quit: the stored values are on disk"), "no flush before quitting");
+    // Quitting ends with `exit`: the stored values queued for the writer
+    // thread were written before it.
+    assert!(
+        reported.contains("smoke: quit: the stored values are on disk"),
+        "no writer thread was flushed before quitting"
+    );
     assert_eq!(std::fs::read(data.join("last-good.dsnpkg")).unwrap(), archive);
     assert!(data.join("storage").is_dir(), "the storage folder is there");
     let files = stored(&data);
