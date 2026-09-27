@@ -378,9 +378,10 @@ fn finish(cx: &mut Cx<'_>, leaf: Leaf, info: &LeafInfo, value: Value, identity: 
 ///
 /// A leaf that no line or spread of the thing can assign and that is not a
 /// bind leaf reads its schema default for as long as the thing stays
-/// mounted (03 §11.2 item 4): it gets no node. Its readers depend on the thing's
-/// presence cell instead, which goes when the thing's leaf nodes go, so
-/// they recompute as they would through the leaf's own node.
+/// mounted (03 §11.2 item 4): it gets no node. Its readers depend on the
+/// thing's presence cell instead, which goes when the thing's leaf nodes
+/// go, so they recompute as they would through the leaf's own node. Any
+/// first read makes that cell.
 pub(crate) fn leaf(cx: &mut Cx<'_>, g: &mut G, thing: ThingRef, leaf: Leaf) -> EvalResult<Value> {
     let t = cx.w.thing(thing).ok_or_else(missing)?;
     let slot = cx.w.program.def(t.def).and_then(|d| Some((d.leaves.slot(leaf)?, d.leaves.len())));
