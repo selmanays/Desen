@@ -1,0 +1,428 @@
+//! The expression evaluator (spec 05 §6–§13).
+//!
+//! Values are evaluated recursively. Every evaluated expression node costs
+//! one VM step (05 §13.4); plain values are not nodes and cost nothing.
+//! Recursion is bounded by VALUE_NESTING, which also bounds the nesting of
+//! any document value the evaluator is given.
+
+use std::rc::Rc;
+
+use super::cast;
+use super::env::{Env, EvalError, EvalResult, Locals};
+use super::library::{self, Arg};
+use super::limits::{self, VALUE_NESTING};
+use super::ops::{self, kind_name};
+use super::select::{self, Step};
+use super::text::text_of;
+use crate::syntax::node::{BinaryOp, MatchArm, MatchSubject, Node, UnaryOp};
+use crate::value::{Record, Value};
+
+pub(crate) struct Eval<'a> {
+    pub(crate) locals: &'a mut Locals,
+    pub(crate) env: &'a mut dyn Env,
+    depth: usize,
+}
+
+/// What a `match` compares its patterns with.
+enum Subject {
+    One(Value),
+    Tuple(Vec<Value>),
+}
+
+pub(crate) fn not_a_value(node: &Node) -> EvalError {
+    if node.is_action() {
+        EvalError::new("D2707", format!("The action `{}` is not a value.", node.op()))
+    } else {
+        match node {
+            Node::Hole => EvalError::new("D6203", "An unfilled hole `?` has no value."),
+            Node::Lambda { .. } => {
+                EvalError::new("D2604", "A lambda is only a value as a direct argument of a function.")
+            }
+            _ => EvalError::new("D6204", format!("A `{}` node is not an expression here.", node.op())),
+        }
+    }
+}
+
+fn not_boolean(operator: &str, value: &Value) -> EvalError {
+    EvalError::new("R7006", format!("`{operator}` needs a boolean, not a {}.", kind_name(value)))
+}
+
+fn not_callable() -> EvalError {
+    EvalError::new("D2505", "Only a parameterized readout or an event payload field can be called.")
+}
+
+/// A `member` chain `base.a.b.c` as its base and names.
+fn member_chain(node: &Node) -> Option<(&Value, Vec<Rc<str>>)> {
+    let Node::Member { target, name } = node else { return None };
+    let mut names = vec![name.clone()];
+    let mut base = target;
+    while let Some(Node::Member { target, name }) = base.as_node() {
+        names.push(name.clone());
+        base = target;
+    }
+    names.reverse();
+    Some((base, names))
+}
+
+impl<'a> Eval<'a> {
+    pub(crate) fn new(locals: &'a mut Locals, env: &'a mut dyn Env) -> Self {
+        Eval { locals, env, depth: 0 }
+    }
+
+    /// Evaluates a document value: a plain value is itself.
+    pub(crate) fn value(&mut self, value: &Value) -> EvalResult<Value> {
+        let Value::Expr(node) = value else {
+            return Ok(value.clone());
+        };
+        if self.depth >= VALUE_NESTING {
+            return Err(limits::too_deep());
+        }
+        self.depth += 1;
+        let result = self.node(node);
+        self.depth -= 1;
+        result
+    }
+
+    pub(crate) fn values(&mut self, values: &[Value]) -> EvalResult<Vec<Value>> {
+        values.iter().map(|value| self.value(value)).collect()
+    }
+
+    /// A test position (05 §8.4): `true`, or an optional that holds a value.
+    pub(crate) fn test(&mut self, value: &Value) -> EvalResult<bool> {
+        Ok(match self.value(value)? {
+            Value::Boolean(b) => b,
+            Value::None => false,
+            _ => true,
+        })
+    }
+
+    fn node(&mut self, node: &Node) -> EvalResult<Value> {
+        self.env.step(1)?;
+        match node {
+            Node::Var { name } => match self.locals.get(name) {
+                Some(value) => Ok(value.clone()),
+                None => self.env.var(name),
+            },
+            Node::Thing { name, keys } => {
+                let keys = self.values(keys)?;
+                self.env.thing_named(name, &keys)
+            }
+            Node::ThingId { id } => match self.value(id)? {
+                Value::None => Ok(Value::None),
+                id => self.env.thing_by_id(&id),
+            },
+            Node::SelfRef => self.env.self_thing(),
+            Node::Parent => self.env.parent_thing(),
+            Node::Event => self.env.event(),
+            Node::Variable { collection, entry } => self.env.variable(collection, entry),
+            Node::Qualified { package, name } => Err(EvalError::new(
+                "R7006",
+                format!("The dependency asset `{package}::{name}` has no runtime value in this engine."),
+            )),
+            Node::Call { function, args } => self.call(function, args),
+            Node::Member { .. } => self.member(node),
+            Node::StateOf { target, name } => match self.value(target)? {
+                Value::None => Ok(Value::None),
+                thing @ Value::Thing(_) => self.env.state_of(&thing, name),
+                other => Err(EvalError::new(
+                    "D2505",
+                    format!("`.${name}` reads a thing, not a {}.", kind_name(&other)),
+                )),
+            },
+            Node::Apply { target, args } => self.apply(target, args),
+            Node::Index { target, index } => {
+                let target = self.value(target)?;
+                let index = self.value(index)?;
+                Ok(select::read(&target, &Step::Index(index)))
+            }
+            Node::Select { target, field, value, tree } => {
+                let target = self.value(target)?;
+                let value = self.value(value)?;
+                let step = if *tree {
+                    Step::Tree { field: field.clone(), value }
+                } else {
+                    Step::Select { field: field.clone(), value }
+                };
+                Ok(select::read(&target, &step))
+            }
+            Node::Unary { operator, operand } => {
+                let operand = self.value(operand)?;
+                match operator {
+                    UnaryOp::Minus => ops::negate(&operand),
+                    UnaryOp::Not => match operand {
+                        Value::Boolean(b) => Ok(Value::Boolean(!b)),
+                        other => Err(not_boolean("not", &other)),
+                    },
+                }
+            }
+            Node::Binary { operator, left, right } => self.binary(*operator, left, right),
+            Node::Cond { test, then, otherwise } => {
+                if self.test(test)? {
+                    self.value(then)
+                } else {
+                    self.value(otherwise)
+                }
+            }
+            Node::Match { subject, arms } => match self.match_arm(subject, arms)? {
+                Some(arm) => match arms.get(arm) {
+                    Some(arm) => self.value(&arm.value),
+                    None => Err(no_arm()),
+                },
+                None => Err(no_arm()),
+            },
+            Node::List { items } => {
+                let items = self.values(items)?;
+                limits::list(items)
+            }
+            Node::Record { entries } => {
+                limits::check_entries(entries.len())?;
+                let mut record = Record::new();
+                for (key, value) in entries {
+                    let value = self.value(value)?;
+                    record.insert(key.clone(), value);
+                }
+                let value = Value::record(record);
+                limits::check_nesting(&value)?;
+                Ok(value)
+            }
+            Node::Text { parts } => {
+                let mut out = String::new();
+                for part in parts {
+                    match part {
+                        Value::Text(text) => out.push_str(text),
+                        other => {
+                            let value = self.value(other)?;
+                            out.push_str(&text_of(&value)?);
+                        }
+                    }
+                    limits::check_text(&out)?;
+                }
+                limits::text(&out)
+            }
+            other => Err(not_a_value(other)),
+        }
+    }
+
+    fn binary(&mut self, operator: BinaryOp, left: &Value, right: &Value) -> EvalResult<Value> {
+        match operator {
+            BinaryOp::And | BinaryOp::Or => {
+                let word = operator.text();
+                let left = match self.value(left)? {
+                    Value::Boolean(b) => b,
+                    other => return Err(not_boolean(word, &other)),
+                };
+                // Short circuit (05 §7.5): the right side decides only when
+                // the left side does not.
+                if left == (operator == BinaryOp::Or) {
+                    return Ok(Value::Boolean(left));
+                }
+                match self.value(right)? {
+                    Value::Boolean(b) => Ok(Value::Boolean(b)),
+                    other => Err(not_boolean(word, &other)),
+                }
+            }
+            BinaryOp::Coalesce => match self.value(left)? {
+                Value::None => self.value(right),
+                present => Ok(present),
+            },
+            _ => {
+                let left = self.value(left)?;
+                let right = self.value(right)?;
+                match operator {
+                    BinaryOp::Eq | BinaryOp::Ne => {
+                        let mut count = 0;
+                        let same = ops::equal_counting(&left, &right, &mut count);
+                        self.env.step(count)?;
+                        Ok(Value::Boolean(same == (operator == BinaryOp::Eq)))
+                    }
+                    BinaryOp::In | BinaryOp::NotIn => {
+                        let mut count = 0;
+                        let found = ops::member_of(&left, &right, &mut count)?;
+                        self.env.step(count)?;
+                        Ok(Value::Boolean(found == (operator == BinaryOp::In)))
+                    }
+                    BinaryOp::Lt | BinaryOp::Le | BinaryOp::Gt | BinaryOp::Ge => {
+                        ops::compare(operator, &left, &right).map(Value::Boolean)
+                    }
+                    _ => ops::arithmetic(operator, &left, &right),
+                }
+            }
+        }
+    }
+
+    /// `t.a.b.c`: member access, where a thing value hands the remaining
+    /// names to `Env::capability` (05 §6.9) and `.parent` to
+    /// `Env::thing_parent`; `none` propagates (05 §8.1).
+    fn member(&mut self, node: &Node) -> EvalResult<Value> {
+        let Some((base, names)) = member_chain(node) else {
+            return Err(not_a_value(node));
+        };
+        // The outer member node is already charged; the inner ones are not
+        // evaluated through `node`.
+        self.env.step(names.len() as u64 - 1)?;
+        let mut current = self.value(base)?;
+        let mut i = 0;
+        while let Some(name) = names.get(i) {
+            match &current {
+                Value::None => return Ok(Value::None),
+                Value::Thing(_) if &**name == "parent" => {
+                    current = self.env.thing_parent(&current)?;
+                    i += 1;
+                }
+                Value::Thing(_) => {
+                    let rest = names.get(i..).unwrap_or_default();
+                    let (value, used) = self.env.capability(&current, rest)?;
+                    current = value;
+                    i += used.clamp(1, rest.len());
+                }
+                other => {
+                    current = select::read(other, &Step::Field(name.clone()));
+                    i += 1;
+                }
+            }
+        }
+        Ok(current)
+    }
+
+    /// `x.a.b(args)`: a parameterized readout on a thing, or an event
+    /// payload field called with arguments (05 §6.7 item 2, §6.9 item 4).
+    fn apply(&mut self, target: &Value, args: &[Value]) -> EvalResult<Value> {
+        let Some((base, names)) = target.as_node().and_then(member_chain) else {
+            return Err(not_callable());
+        };
+        self.env.step(names.len() as u64)?;
+        if let (Some(Node::Event), [field]) = (base.as_node(), names.as_slice()) {
+            self.env.step(1)?;
+            let args = self.values(args)?;
+            return self.env.event_call(field, &args);
+        }
+        let mut current = self.value(base)?;
+        let mut i = 0;
+        let last = names.len() - 1;
+        loop {
+            match &current {
+                Value::None => {
+                    self.values(args)?;
+                    return Ok(Value::None);
+                }
+                Value::Thing(_) if i < last && names.get(i).is_some_and(|n| &**n == "parent") => {
+                    current = self.env.thing_parent(&current)?;
+                    i += 1;
+                }
+                Value::Thing(_) => {
+                    let path = names.get(i..).unwrap_or_default().join(".");
+                    let args = self.values(args)?;
+                    return self.env.readout_call(&current, &path, &args);
+                }
+                other => {
+                    let Some(name) = names.get(i).filter(|_| i < last) else {
+                        return Err(not_callable());
+                    };
+                    current = select::read(other, &Step::Field(name.clone()));
+                    i += 1;
+                }
+            }
+        }
+    }
+
+    fn call(&mut self, function: &str, args: &[Value]) -> EvalResult<Value> {
+        let mut evaluated = Vec::with_capacity(args.len());
+        for arg in args {
+            evaluated.push(match arg.as_node() {
+                Some(Node::Lambda { params, body }) => Arg::Lambda { params, body },
+                _ => Arg::Value(self.value(arg)?),
+            });
+        }
+        library::call(self, function, &evaluated)
+    }
+
+    /// Runs a lambda body with its parameters bound (05 §14.4).
+    pub(crate) fn lambda(&mut self, params: &[Rc<str>], body: &Value, args: &[Value]) -> EvalResult<Value> {
+        if params.is_empty() || params.len() > args.len() {
+            return Err(EvalError::new("D2604", "The lambda takes more parameters than the function gives."));
+        }
+        let depth = self.locals.depth();
+        self.locals.push_frame();
+        for (param, arg) in params.iter().zip(args) {
+            self.locals.bind(param.clone(), arg.clone());
+        }
+        let result = self.value(body);
+        self.locals.truncate(depth);
+        result
+    }
+
+    /// The first arm whose pattern (or guard) accepts, top to bottom; the
+    /// subject is evaluated once (05 §10, §13.1).
+    pub(crate) fn match_arm(
+        &mut self,
+        subject: &MatchSubject,
+        arms: &[MatchArm],
+    ) -> EvalResult<Option<usize>> {
+        let subject = match subject {
+            MatchSubject::Guard => {
+                for (i, arm) in arms.iter().enumerate() {
+                    if matches!(arm.pattern.as_node(), Some(Node::Wild)) || self.test(&arm.pattern)? {
+                        return Ok(Some(i));
+                    }
+                }
+                return Ok(None);
+            }
+            MatchSubject::Subject(value) => Subject::One(self.value(value)?),
+            MatchSubject::Tuple(items) => Subject::Tuple(self.values(items)?),
+        };
+        for (i, arm) in arms.iter().enumerate() {
+            if self.pattern(&arm.pattern, &subject)? {
+                return Ok(Some(i));
+            }
+        }
+        Ok(None)
+    }
+
+    fn pattern(&mut self, pattern: &Value, subject: &Subject) -> EvalResult<bool> {
+        match (pattern.as_node(), subject) {
+            (Some(Node::Wild), _) => Ok(true),
+            (Some(Node::Alt { options }), _) => {
+                for option in options {
+                    if self.pattern(option, subject)? {
+                        return Ok(true);
+                    }
+                }
+                Ok(false)
+            }
+            (Some(Node::Tuple { items }), Subject::Tuple(values)) => {
+                if items.len() != values.len() {
+                    return Ok(false);
+                }
+                for (item, value) in items.iter().zip(values) {
+                    if !self.pattern(item, &Subject::One(value.clone()))? {
+                        return Ok(false);
+                    }
+                }
+                Ok(true)
+            }
+            (Some(Node::TypeTest { ty }), Subject::One(value)) => {
+                self.env.step(1)?;
+                cast::type_test(value, ty, self.env.types())
+            }
+            (Some(Node::Hole), _) => Err(not_a_value(&Node::Hole)),
+            (Some(Node::Qualified { package, name }), _) => Err(EvalError::new(
+                "R7006",
+                format!("The dependency asset `{package}::{name}` has no runtime value in this engine."),
+            )),
+            (Some(Node::Tuple { .. }) | Some(Node::TypeTest { .. }), _) => Ok(false),
+            (Some(other), _) => Err(not_a_value(other)),
+            (None, Subject::One(value)) => {
+                // Literal patterns compare with `==` (05 §10 item 4).
+                let mut count = 0;
+                let same = ops::equal_counting(pattern, value, &mut count);
+                self.env.step(1 + count)?;
+                Ok(same)
+            }
+            (None, Subject::Tuple(_)) => Ok(false),
+        }
+    }
+}
+
+fn no_arm() -> EvalError {
+    EvalError::new("R7006", "No arm of the `match` accepts the value.")
+}
