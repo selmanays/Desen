@@ -117,27 +117,42 @@ impl Pipeline {
         self.paint.clear();
         self.hits.clear();
         self.painted.clear();
-        let mut placed = vec![Placed::default(); self.entries.len()];
-        // `fixed` things paint as top-level nodes after the tree, in tree
-        // order (G2): each with the rest of its subtree.
-        let mut group: Vec<Option<usize>> = Vec::with_capacity(self.entries.len());
-        let mut fixed_roots = Vec::new();
-        for (index, entry) in self.entries.iter().enumerate() {
-            let inherited = entry.parent.and_then(|p| group.get(p).copied().flatten());
-            if entry.position == PositionMode::Fixed {
-                fixed_roots.push(index);
-                group.push(Some(index));
-            } else {
-                group.push(inherited);
+        let count = self.entries.len();
+        let mut placed = vec![Placed::default(); count];
+        // Effective visibility (E1) comes from the tree, whatever the paint
+        // order: parents are listed before their children.
+        for index in 0..count {
+            let Some(entry) = self.entries.get(index) else { break };
+            let parent = entry.parent.and_then(|p| placed.get(p)).is_none_or(|p| p.visible);
+            if let Some(slot) = placed.get_mut(index) {
+                slot.visible = entry.visible && parent;
             }
         }
-        let mut order: Vec<usize> =
-            (0..self.entries.len()).filter(|&i| group.get(i) == Some(&None)).collect();
-        for &root in &fixed_roots {
-            order.extend((root..self.entries.len()).filter(|&i| group.get(i) == Some(&Some(root))));
+        // Siblings paint by `z`, ties in child order (G4). `fixed` things
+        // leave the tree for the overlay stack, which paints after it in
+        // `z` and then mount order (G2); each takes its subtree along.
+        let mut children: Vec<(usize, f64, usize)> = Vec::with_capacity(count);
+        let mut roots = Vec::new();
+        let mut overlay: Vec<(f64, ThingId, usize)> = Vec::new();
+        for (index, entry) in self.entries.iter().enumerate() {
+            match (entry.position == PositionMode::Fixed, entry.parent) {
+                (true, _) => overlay.push((entry.z, entry.thing, index)),
+                (false, Some(parent)) => children.push((parent, entry.z, index)),
+                (false, None) => roots.push(index),
+            }
         }
-        for index in order {
-            self.draw_one(scene, index, &mut placed, now, editing);
+        children.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
+        overlay.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+        let mut stack: Vec<usize> = Vec::new();
+        let starts = roots.into_iter().chain(overlay.into_iter().map(|(_, _, index)| index));
+        for start in starts.collect::<Vec<_>>() {
+            stack.push(start);
+            while let Some(index) = stack.pop() {
+                self.draw_one(scene, index, &mut placed, now, editing);
+                let from = children.partition_point(|c| c.0 < index);
+                let to = children.partition_point(|c| c.0 <= index);
+                stack.extend(children.get(from..to).unwrap_or_default().iter().rev().map(|c| c.2));
+            }
         }
         let window = Window { size: device_size(view), density: view.density };
         match self.measurer.as_ref() {
@@ -159,10 +174,7 @@ impl Pipeline {
     ) {
         let Some(entry) = self.entries.get(index) else { return };
         let parent = entry.parent.and_then(|p| placed.get(p).copied());
-        let visible = entry.visible && parent.is_none_or(|p| p.visible);
-        if let Some(slot) = placed.get_mut(index) {
-            slot.visible = visible;
-        }
+        let visible = placed.get(index).is_some_and(|p| p.visible);
         let fixed = entry.position == PositionMode::Fixed;
         // A thing paints when it is visible, laid out and not a culled
         // virtual item, and its parent painted (a `fixed` thing only needs

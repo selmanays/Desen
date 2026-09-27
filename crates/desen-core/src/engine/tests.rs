@@ -497,3 +497,71 @@ fn diagnostics_are_capped_per_frame() {
     assert_eq!(all.last().map(|d| d.code.as_str()), Some("R7211"));
     assert_eq!(all[0].code, "R7004");
 }
+
+#[test]
+fn z_orders_siblings_and_fixed_things_paint_last() {
+    let mut fake = Fake::default();
+    fake.add(1, None, &[("geometry.size.width", sym("fill")), ("geometry.size.height", sym("fill"))]);
+    let square = |x: f64, rgb: u32| {
+        vec![
+            ("geometry.position", sym("absolute")),
+            ("geometry.position.x", n(x)),
+            ("geometry.size.width", n(50.0)),
+            ("geometry.size.height", n(50.0)),
+            ("appearance.fill.color", hex(rgb)),
+        ]
+    };
+    // A clipping box whose fixed child escapes it.
+    fake.add(
+        2,
+        Some(1),
+        &[("appearance.clipping", Value::Boolean(true)), ("interaction.cursor", sym("move"))],
+    );
+    let mut fixed = square(0.0, 0x00FF00);
+    fixed[0] = ("geometry.position", sym("fixed"));
+    fixed.push(("interaction.cursor", sym("crosshair")));
+    fake.add(3, Some(2), &fixed);
+    let mut high = square(10.0, 0xFF0000);
+    high.push(("geometry.position.z", n(1.0)));
+    high.push(("interaction.cursor", sym("pointer")));
+    fake.add(4, Some(1), &high);
+    fake.add(5, Some(1), &square(20.0, 0x0000FF));
+    let fake = Rc::new(RefCell::new(fake));
+    let (mut engine, out) = started(&fake, 200.0, 100.0);
+    assert_eq!(
+        rect_fills(&frame_parts(&out)),
+        [rgba(0x0000FF), rgba(0xFF0000), rgba(0x00FF00)],
+        "z 0 under z 1, the fixed thing on top of everything"
+    );
+    engine.send(pointer(3.0, 1, PointerPhase::Move, 30.0, 10.0));
+    assert_eq!(tick(&mut engine, 4.0).requests, [Request::Cursor { kind: Cursor::Crosshair, image: None }]);
+    engine.send(pointer(5.0, 2, PointerPhase::Move, 55.0, 10.0));
+    assert_eq!(tick(&mut engine, 6.0).requests, [Request::Cursor { kind: Cursor::Pointer, image: None }]);
+}
+
+#[test]
+fn overflow_and_container_readouts() {
+    let fake = small_scene();
+    fake.borrow_mut().add(
+        4,
+        Some(1),
+        &[("geometry.size.width", n(500.0)), ("geometry.size.height", n(10.0))],
+    );
+    let (_engine, _) = started(&fake, 400.0, 300.0);
+    let fake = fake.borrow();
+    let overflow = fake.readout(1, "appearance.overflow").expect("the root overflows");
+    let Value::Record(overflow) = overflow else { panic!("a record") };
+    assert_eq!(
+        (overflow.get("x"), overflow.get("y")),
+        (Some(&Value::Boolean(true)), Some(&Value::Boolean(false)))
+    );
+    assert_eq!(fake.readout(2, "appearance.overflow"), None, "the panel keeps its default");
+    // The root's content box: 400 minus 10 start padding, 300 minus 10 top padding.
+    assert_eq!(fake.readout(3, "responsive.container.width"), Some(n(390.0)));
+    assert_eq!(fake.readout(3, "responsive.container.height"), Some(n(290.0)));
+    assert_eq!(
+        fake.readout(1, "responsive.container.width"),
+        Some(n(400.0)),
+        "a root's container is the viewport"
+    );
+}

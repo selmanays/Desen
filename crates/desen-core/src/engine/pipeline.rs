@@ -60,6 +60,8 @@ pub(super) struct Entry {
     /// The effective `layout.direction` (L2).
     pub direction: Direction,
     pub scroller: bool,
+    /// `geometry.position.z`: the order among siblings (G4).
+    pub z: f64,
     pub text: Option<Shown>,
     /// The layout input, moved into the tree when the pass applies it.
     style: Style,
@@ -73,6 +75,8 @@ struct Written {
     metrics: TextMetrics,
     truncated: bool,
     stuck: bool,
+    overflow: (bool, bool),
+    container: (f64, f64),
 }
 
 impl Written {
@@ -82,7 +86,25 @@ impl Written {
         metrics: TextMetrics { lines: 0, width: 0.0, height: 0.0, baseline: 0.0 },
         truncated: false,
         stuck: false,
+        overflow: (false, false),
+        container: (0.0, 0.0),
     };
+}
+
+/// Sizes closer than this count as equal for `appearance.overflow`: layout
+/// adds and subtracts padding, which can move an edge by a few ulps.
+const OVERFLOW_EPSILON: f64 = 1e-6;
+
+/// Whether `inner` reaches beyond `outer` on each axis. Something without
+/// area covers nothing, so it never overflows.
+fn beyond(inner: Rect, outer: Rect) -> (bool, bool) {
+    if !(inner.width > 0.0 && inner.height > 0.0) {
+        return (false, false);
+    }
+    (
+        inner.x < outer.x - OVERFLOW_EPSILON || inner.right() > outer.right() + OVERFLOW_EPSILON,
+        inner.y < outer.y - OVERFLOW_EPSILON || inner.bottom() > outer.bottom() + OVERFLOW_EPSILON,
+    )
 }
 
 /// A layout node's slot.
@@ -343,6 +365,10 @@ impl Pipeline {
             let mut style = layout_style(&mut leaves, scroll_state, shows_text);
             style.each_group = thing.each;
             let direction = style.direction.unwrap_or(inherited);
+            let z = match leaves.leaf("geometry.position.z") {
+                Value::Number(z) if z.is_finite() => z,
+                _ => 0.0,
+            };
             let shown = if shows_text && style.visible {
                 let text_style = text_style(&mut leaves, direction);
                 if let Some(measurer) = self.measurer.as_mut() {
@@ -363,6 +389,7 @@ impl Pipeline {
                 position: style.position,
                 direction,
                 scroller,
+                z,
                 text: shown,
                 style,
             });
@@ -490,21 +517,46 @@ impl Pipeline {
                 changed = true;
             }
         }
-        changed |= self.write_readouts(scene);
+        changed |= self.write_readouts(scene, view);
         if changed {
             scene.layout_changed();
         }
         (changed, report.unsettled)
     }
 
-    /// Writes `scroll.extent`, `content.text.metrics`,
-    /// `content.text.truncated` and `geometry.position.sticky.stuck` where
-    /// they changed.
-    fn write_readouts(&mut self, scene: &mut dyn Scene) -> bool {
+    /// Writes the layout readouts of the things this pass laid out where
+    /// they changed: `scroll.extent`, `content.text.metrics`,
+    /// `content.text.truncated`, `geometry.position.sticky.stuck`,
+    /// `appearance.overflow` and `responsive.container.*`.
+    fn write_readouts(&mut self, scene: &mut dyn Scene, view: &View) -> bool {
+        // PA6: a thing overflows where its content or an in-flow or
+        // absolute child reaches beyond its content box.
+        let mut overflow = vec![(false, false); self.entries.len()];
+        for entry in &self.entries {
+            let (Some(parent), true) = (entry.parent, entry.position != PositionMode::Fixed) else {
+                continue;
+            };
+            let Some(parent_node) = self.entries.get(parent).map(|p| p.node) else { continue };
+            if !self.layout.laid_out_last(&self.tree, entry.node) {
+                continue;
+            }
+            let (Some(child), Some(outer)) = (self.layout.node(entry.node), self.layout.node(parent_node))
+            else {
+                continue;
+            };
+            let (x, y) = beyond(child.frame, outer.content_box);
+            if let Some(flags) = overflow.get_mut(parent) {
+                flags.0 |= x;
+                flags.1 |= y;
+            }
+        }
         let geometry = Geometry::new(&self.tree, &self.layout, &self.nodes);
         let mut changed = false;
-        for entry in &self.entries {
-            let Some(node) = self.layout.node(entry.node).filter(|n| n.seen && !n.culled) else { continue };
+        for (index, entry) in self.entries.iter().enumerate() {
+            if !self.layout.laid_out_last(&self.tree, entry.node) {
+                continue;
+            }
+            let Some(node) = self.layout.node(entry.node) else { continue };
             let Some(slot) = self.slots.get_mut(entry.node as usize) else { continue };
             let mut next = slot.written;
             if let Some(scroll) = node.scroll {
@@ -513,17 +565,29 @@ impl Pipeline {
             next.stuck = node.sticky_stuck;
             next.metrics = Written::DEFAULTS.metrics;
             next.truncated = false;
+            next.overflow = overflow.get(index).copied().unwrap_or_default();
+            let content = node.content_box;
             if entry.text.is_some()
                 && let Some(measurer) = self.measurer.as_mut()
-            {
-                let content = node.content_box;
-                if let Some(paragraph) =
+                && let Some(paragraph) =
                     measurer.place(entry.node, TextBox::new(Some(content.width), Some(content.height)))
-                {
-                    next.metrics = paragraph.metrics();
-                    next.truncated = paragraph.truncated();
-                }
+            {
+                next.metrics = paragraph.metrics();
+                next.truncated = paragraph.truncated();
+                let (width, height) = paragraph.content_size();
+                let text = Rect::new(content.x, content.y, width, height);
+                let (x, y) = beyond(text, content);
+                next.overflow = (next.overflow.0 || x, next.overflow.1 || y);
             }
+            // The space the parent offers: its content box, or the viewport
+            // for a layer root.
+            next.container = match entry.parent.and_then(|p| self.entries.get(p)) {
+                Some(parent) => self
+                    .layout
+                    .node(parent.node)
+                    .map_or((0.0, 0.0), |p| (p.content_box.width, p.content_box.height)),
+                None => (view.viewport.width, view.viewport.height),
+            };
             let written = slot.written;
             slot.written = next;
             let mut set = |path: &str, value: Value| {
@@ -549,6 +613,16 @@ impl Pipeline {
             }
             if next.stuck != written.stuck {
                 set("geometry.position.sticky.stuck", Value::Boolean(next.stuck));
+            }
+            if next.overflow != written.overflow {
+                let (x, y) = next.overflow;
+                set("appearance.overflow", record(&[("x", Value::Boolean(x)), ("y", Value::Boolean(y))]));
+            }
+            if next.container.0 != written.container.0 {
+                set("responsive.container.width", number(next.container.0));
+            }
+            if next.container.1 != written.container.1 {
+                set("responsive.container.height", number(next.container.1));
             }
         }
         changed
