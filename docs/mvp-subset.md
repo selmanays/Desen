@@ -27,7 +27,7 @@ Runtime, layout, text, renderer ve shell ise alt kümedir: playground'un kendi `
 | `types.dsn` | `type X` ve `type X key f`, record alanları. `type X = T` yok. |
 | `screens/*.dsn`, `templates/*.dsn` | `thing-file` ([01](language/01-syntax.md) §6.7). |
 
-`contract.dsn`, `variables/`, `samples/`, `assets/`, `packages/` ve `embedded/` yoktur. `.dsn` gramerleri tam parser'dadır; anlamları MVP dışıdır.
+`contract.dsn`, `variables/`, `samples/`, `assets/`, `packages/` ve `embedded/` yoktur. `.dsn` gramerleri tam parser'dadır; anlamları MVP dışıdır. MVP 2 `contract.dsn`'nin kontrollerini ekledi (Diagnostics).
 
 **Satırlar.** `thing` satırı ve child'lar, property satırları, sadece instance'larda argument satırları (D3009), yorumlar ve note'lara bağlanmaları ([01](language/01-syntax.md) §3, §6.7). Canonical sıra ve boş satırlar [08](language/08-document-editor.md) §3, §4.1'dedir.
 
@@ -189,6 +189,10 @@ Playground'un yazdığı ve okuduğu path'ler, domain'e göre:
 - Determinizm: sayılar, SplitMix64, sıralı map'ler ([07](language/07-runtime.md) §14). Headless testler kaydedilmiş message akışını yeniden oynatır ([09](language/09-engine-publish-security.md) §4.1).
 - Runtime hatalarının konuma göre etkisi ve sınırlar [07](language/07-runtime.md) §15–§16'dadır.
 
+**Binding adapter (MVP 2)** ([04](language/04-state-data-contract.md) §10–§13):
+- Adapter saftır ve runtime'a henüz bağlı değildir (A4, A5). `bindings.json`'ı okur, request kurar, cevabı tipli JSON'la çözer ve hataları eşler.
+- `page`, `stream`, `multipart`, `store`, `clear` ya da `file` kullanan bir üye runtime'da `unbound`'dur (R7302).
+
 ## Diagnostics
 
 Kodların anlamı ve seviyesi [10](language/10-diagnostics.md) §6'dadır.
@@ -213,6 +217,8 @@ Kodların anlamı ve seviyesi [10](language/10-diagnostics.md) §6'dadır.
 | `structure.example` | D3801, D3804 |
 | accessibility (warning) | D5002, D5006 |
 | belge | D6202, D6203 |
+
+**MVP 2.** Checker contract'ın kodlarını da bildirir: D4001–D4006, D4008–D4010. Deploy check D4501–D4513'ü core'da bildirir (`binding::deploy_check`); CLI'da henüz yoktur.
 
 **Check, tek değer için (`check-value`)** ([05](language/05-expressions-types-functions.md) §15.9):
 - Panel sadece error'ları gösterir. Adlar ve package'tan gelen adaylar çözülmez ([05](language/05-expressions-types-functions.md) §15.9: okumalar, custom event'ler, asset, screen ve template adları, `alias::`, TYPENAME'ler, contract üyeleri), bu yüzden D10xx, D11xx, D16xx ve D40xx oluşmaz.
@@ -253,9 +259,14 @@ Kodların anlamı ve seviyesi [10](language/10-diagnostics.md) §6'dadır.
 - `http` ve `http-cancel`: web shell gönderir; core henüz üretmez (MVP 2 A4–A5).
 - Gerekmeyen request'ler: `image-fetch`, `credential-*`, `clipboard-read`, `file-*`, `open-url`, `media-*`, `embed-*`, `window`, system request'leri, `request-cancel`, `storage-delete` (core language 1'de göndermez).
 
+**macOS shell:**
+- Tuşlar ve IME `NSTextInputClient` ile gelir; pano `NSPasteboard`, cursor `NSCursor`, edit menüsü `NSMenu`'dür ([09](language/09-engine-publish-security.md) §4.4, §5.8, §5.10, §6).
+- Kareler yeniden kullanılan IOSurface'lere sadece damage'ları kopyalanarak gösterilir.
+- Saklanan değerler ayrı bir thread'de, senkronize yazılır. Aynı adrese sonradan gelen bir değişiklik kuyruktaki eskisinin yerini alır; bu yüzden bir çökme farklı adreslerin değişikliklerini gönderildikleri sırayla bırakmayabilir. Çıkışta hepsi diske yazılmış olur.
+
 ## MVP dışı
 
-- Contract, `bindings.json`, binding adapter, HTTP, sample'lar, data source'lar, optimistic sync, pagination, deploy check ([04](language/04-state-data-contract.md) §5–§13).
+- Contract'ın runtime'ı: `bindings.json`'ın core'a yüklenmesi, HTTP request'lerinin üretilmesi, sample'lar, data source'lar, optimistic sync, pagination ([04](language/04-state-data-contract.md) §5–§13). Saf binding adapter ve contract kontrolleri MVP 2'de eklendi (Engine davranışları, Diagnostics).
 - Variables, token'lar ve mode'lar ([02](language/02-package.md) §8, [04](language/04-state-data-contract.md) §7).
 - Dependency'ler, vendoring, library'ler, renames ([02](language/02-package.md) §5.4–§6); embedded package'lar ([07](language/07-runtime.md) §13).
 - Asset'ler ve çözülmeleri ([02](language/02-package.md) §7); image, vector, video, audio, canvas shape'leri, embedded content ([schema/02](language/schema/02-appearance-content.md)).
@@ -266,7 +277,7 @@ Kodların anlamı ve seviyesi [10](language/10-diagnostics.md) §6'dadır.
 - Runtime'da: focus scope'ları, typeahead, `events.capture`, `events.listen`, slot'lar, `bind` parameter'ları, `.$x` ve copy key'leri.
 - Touch, pen, gesture input'u ve assistive action'lar ([06](language/06-behavior.md) §5.8, §8); semantics diff'in platforma bağlanması.
 - Locale'e bağlı formatlama, markdown ve `highlight` ([05](language/05-expressions-types-functions.md) §14.6, §15.3, §15.6, §16).
-- Editor altyapısı: `desen::Package` function'ları (`parse-package`, `format-package`, `check`, `expand`), editor komutları, option set'leri, history, merge ve preview ([08](language/08-document-editor.md) §7–§10). Playground belgeyi kendi `Document` type'ında tutar.
+- Editor altyapısı: `desen::Package` function'ları (`parse-package`, `format-package`, `check`, `expand`), editor komutları, option set'leri, history, merge ve preview ([08](language/08-document-editor.md) §7–§10). Playground belgeyi kendi `Document` type'ında tutar. MVP 2'nin B1a aşaması core'a yapısal komutları ve option set'lerini ekledi; playground onları kullanmaz ([mvp-2.md](mvp-2.md)).
 - Publish, semver, release, app açılışı ve CLI'ın `check` ve `fmt` dışındaki komutları ([09](language/09-engine-publish-security.md) §7.4, §8–§11).
 - macOS shell ve GPU renderer ([decisions.md](decisions.md) #13).
 - Canvas'ta editor'ün kullanmadığı görsel satırların çizimi: gradient, gölge, effect, material, blur, blend, mask, opacity, transform, `wrap` ve `grid` flow'ları, `sticky`, anchor, min ve max, aspect ratio, text run'ları ve dekorasyonları, renkli glyph'ler.

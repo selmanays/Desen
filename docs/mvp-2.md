@@ -1,6 +1,6 @@
 # MVP 2: İlk uygulama denemesi
 
-Son güncelleme: 2026-09-27 · Durum: S0 ve A1 (web) tamam; macOS'un HTTP gönderimi ayrı bir adım
+Son güncelleme: 2026-09-27 · Durum: S0, A1 (web), A2, A3 ve B1a tamam; macOS'un HTTP gönderimi ayrı bir adım
 
 İlk MVP'de Desen diliyle yazılmış bir editörün çalıştığı kanıtlandı. MVP 2 vizyonun henüz kanıtlanmamış iki iddiasını ayrı ayrı ölçer ([founder-questions.md](founder-questions.md)):
 
@@ -61,15 +61,15 @@ Playground'a, testlerine ve kayıtlı tasarımınıza hiçbir aşamada dokunulma
 
 | Aşama | İş | Sonuç | Gün |
 |---|---|---|---|
-| S0 | İskelet ve kapılar: yedek, cevap anahtarı package'ı, yerel API, deneme scripti, uyumluluk testi, deneme kapısı | Temel | 1–2 |
-| A1 | HTTP taşıma: `http` request'i ve web shell'de gönderim. macOS gönderimi A4'ten önce ayrı bir adımdır. | A: altyapı | 2–3 |
-| A2 | Binding adapter: `bindings.json` okuma, request kurma, tipli JSON, hata eşleme | A: eşleme | 3–4 |
-| A3 | Contract kontrolleri (D40xx) | A ve B için gerekli | 1–2 |
+| S0 | İskelet ve kapılar: yedek, cevap anahtarı package'ı, yerel API, deneme scripti, uyumluluk testi, deneme kapısı. **Tamam.** | Temel | 1–2 |
+| A1 | HTTP taşıma: `http` request'i ve web shell'de gönderim. macOS gönderimi A4'ten önce ayrı bir adımdır. **Web tamam.** | A: altyapı | 2–3 |
+| A2 | Binding adapter: `bindings.json` okuma, request kurma, tipli JSON, hata eşleme. **Tamam;** runtime'a A4'te bağlanır. | A: eşleme | 3–4 |
+| A3 | Contract kontrolleri (D40xx). **Tamam.** | A ve B için gerekli | 1–2 |
 | A4a | Source'lar: response task'ı ve bir yükleme, ekransız | A: liste | 2–3 |
 | A4b | Argüman değişimi, bayat cevaplar, unmount, `reload` | A: liste tam | 2–3 |
 | A5 | `invoke`, handle'lar, `refreshes` | A: form | 2–3 |
 | A6 | Kabul testi, backend değişimi, canlı deneme | **A kanıtlandı** | 1–2 |
-| B1a | Komutlar ve yapısal seçenekler | B: mekanizma | 3–4 |
+| B1a | Komutlar ve yapısal seçenekler. **Tamam:** Tasks ekranının yapısı seçerek kuruluyor; kalan 21 satır B1b'nin. | B: mekanizma | 3–4 |
 | B1b | Değer kurucu: ifadeler ve action'lar; sunulan her seçenek hatasız tamamlanabilir | B: mekanizma | 5–7 |
 | B2 | Replay ajanı ekranı sadece seçerek kurar; ikinci bir ekranla da denenir | **B modelde kanıtlandı** | 2–3 |
 | H0 | Ucuz insan denemesi: numaralı seçimlerle çalışan bir konsol | Seçerek kurmanın bir insan için işleyip işlemediği | 1–2 |

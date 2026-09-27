@@ -191,7 +191,7 @@ Blob boşluksuz UTF-8 JSON'dur: `{"desen":1,"v":E(v)}`. E(v) türe göre şöyle
 ### 5.1 `data.binding` entry'leri
 
 1. Entry `$n = member(name: e, …)`'dir. `member` bu package'ın bir contract `data` üyesidir. Bir `action` üyesi ya da bilinmeyen bir ad D4009'dur.
-2. **Argument'lar** named'dir ve üyenin parameter'larıyla eşleşir. Bilinmeyen bir ad ya da type'ı optional olmayan eksik bir parameter D4010'dur; aynı adı iki kez yazmak D0106'dır ([01](01-syntax.md) §7.13). Type'ı optional olan eksik bir parameter `none` alır.
+2. **Argument'lar** named'dir ve üyenin parameter'larıyla eşleşir. Bilinmeyen bir ad ya da type'ı optional olmayan eksik bir parameter D4010'dur; aynı adı iki kez yazmak D0106'dır ([01](01-syntax.md) §7.13). Type'ı optional olan eksik bir parameter `none` alır. Optional bir type'ı adlandıran bir type da (`type Maybe = text?`) optional'dır ([05](05-expressions-types-functions.md) §3.3 madde 4).
 3. **Kapılı argument'lar.**
    - Sadece bir `data.binding` çağrısında, `T` type'ındaki bir parameter'a `T?` type'ında bir argument verilebilir.
    - Böyle bir argument `none` iken argument tuple'ı **bağlanmamıştır**: source `empty` olur ve request gönderilmez.
@@ -432,23 +432,23 @@ action upload(content: file): Attachment
    - Bir dependency type'ına referans veren bir contract type'ı D4006'dır. Contract kendi içinde kapalıdır.
 2. Contract type'ları package'ın her yerinde, template'ler dahil, görünür. Type'ların ortak namespace'i [02](02-package.md)'dedir.
 3. **İzinli type'lar.** Parameter ve result type'ları JSON'a eşlenebilen data type'larıdır ([05](05-expressions-types-functions.md)), ayrıca `file`. `file` parameter'larda ve result'larda her derinlikte yazılabilir. Şunları içeren bir type D4004'tür: `bind`, `thing`, handle'lar, source'lar, `expr` ve asset türleri (`image`, `vector`, `font`).
-4. `stream<T>` sadece bir action'ın bütün result'u olabilir ve T bir data type'tır (D4004). `none` sadece bir action'ın result'u olabilir.
-5. **Contract union'ları.** Bir union symbol üyelerine ek olarak en çok bir üye taşır. Symbol üyeleri varken bu üye `text`, `time` ya da `color` olamaz, çünkü bunlar da JSON string'idir (D4004).
-6. `any` contract type'larının içinde yazılabilir. Bir üyenin bütün result type'ı `any` ise uyarı D4008'dir. Böyle bir üye yayınlanabilir; tasarım result'un alanlarını dinamik okur ([05](05-expressions-types-functions.md) §12). Geliştiricinin önce başladığı akış §11.4'tedir.
+4. `stream<T>` sadece bir action'ın bütün result'u olabilir ve T `file` içermeyen bir data type'tır (D4004). `none` sadece bir action'ın result'u olabilir.
+5. **Contract union'ları.** Bir union symbol üyelerine ek olarak en çok bir üye taşır. Symbol üyeleri varken bu üye `text`, `time`, `color` ya da `path` olamaz, çünkü bunlar da JSON string'idir (D4004). Açık `symbol` type'ı symbol üyeleriyle sayılır. Kural her union'a ayrı uygulanır; bir union'ın üyesinin içindeki union'a da (`low | list<text | number>`).
+6. `any` contract type'larının içinde yazılabilir. Bir üyenin bütün result type'ı `any` ise uyarı D4008'dir. Böyle bir üye yayınlanabilir; tasarım result'un alanlarını dinamik okur ([05](05-expressions-types-functions.md) §12). Geliştiricinin önce başladığı akış §11.4'tedir. Tanımı çözülemeyen bir alias D4008 vermez; D2405 yeterlidir ([10](10-diagnostics.md) §2.5 madde 4).
 7. `key` alanı ve type'ların diğer kuralları [05](05-expressions-types-functions.md)'tedir (D2409).
 
 ### 8.3 Üyeler ve option'lar
 
-1. Bir üyenin parameter adları üye içinde tektir (D4003).
+1. Bir üyenin parameter adları üye içinde tektir (D4003). Belge parameter'ları bir list olarak tutar; bu yüzden tekrar D0106 değil, check aşamasında D4003'tür.
 2. Option'lar üyenin altındaki girintili satırlardır:
 
 | Option | Nerede | Değer | Anlam |
 |---|---|---|---|
-| `paginated` | result'u `list<T>` olan `data` üyeleri | `true` | sayfa sayfa yüklenir (§5.4, §12.4) |
+| `paginated` | result'u, adlar açıldıktan sonra tam olarak `list<T>` olan (optional olmayan) `data` üyeleri | `true` | sayfa sayfa yüklenir (§5.4, §12.4) |
 | `errors` | `data` ve `action` üyeleri | birbirinden farklı symbol'lerden boş olmayan bir list; hiçbiri built-in bir kind değildir | tasarımın ele aldığı error kind'ları |
 | `progress` | bir parameter'ında ya da result'unda `file` bulunan action'lar | `true` | handle `progress` bildirir |
 
-3. `false`, bilinmeyen bir option ya da yanlış üyede bir option D4005'tir; aynı option iki kez D0106'dır.
+3. `false`, bilinmeyen bir option ya da yanlış üyede bir option D4005'tir; aynı option iki kez D0106'dır. Tablodakinden başka her option değeri de D4005'tir.
 
 ### 8.4 Status'ler ve error'lar
 
@@ -467,7 +467,10 @@ action upload(content: file): Attachment
 | `cancelled` | ayrılmıştır ve hiçbir error'da üretilmez; iptal bir handle status'üdür |
 
 4. `code` bir HTTP error'unda cevabın status kodudur, diğer error'larda `none`'dır.
-5. `message` bir HTTP error'unda cevabın JSON `message` ya da `error` string'idir, yoksa `""`'dir. Engine'in ürettiği kind'larda sabit bir İngilizce cümledir.
+5. `message` bir HTTP error'unda cevabın JSON `message` ya da `error` string'idir, yoksa `""`'dir. Engine'in ürettiği kind'larda sabit bir İngilizce cümledir. Binding adapter'ın cümleleri şunlardır:
+   - `network`: "The request did not reach the server, or its answer did not arrive."
+   - `shape`: "The data does not match the contract."
+   - `unbound`: "The app has no binding for this member."
 
 ### 8.5 Kullanım
 
@@ -553,7 +556,7 @@ sample summarize
 | Desen type | Çözme (cevaplar ve chunk'lar) | Kodlama (argument'lar) |
 |---|---|---|
 | `boolean` | `true`, `false` | aynı |
-| `number` | number. ±2^53'ün dışındaki tamsayı bir token `shape`'tir. Diğerleri en yakın binary64'e yuvarlanır; −0, 0 olur. | en kısa round-trip rakamları; 1e−6 ≤ \|x\| < 1e21 iken konumsal, değilse üslü; ECMAScript biçimi |
+| `number` | number. ±2^53'ün dışındaki tamsayı bir token `shape`'tir; tamsayı token'ı kesir ve üs kısmı olmayan token'dır. Diğerleri en yakın binary64'e yuvarlanır; −0, 0 olur. | en kısa round-trip rakamları; 1e−6 ≤ \|x\| < 1e21 iken konumsal, değilse üslü; ECMAScript biçimi |
 | `text` | string; NFC'ye normalize edilir | string |
 | symbol union | üyelerden birini adlandıran bir string; değilse `shape` | string |
 | `symbol` | geçerli bir symbol olan bir string ([01](01-syntax.md)); değilse `shape` | string |
@@ -562,8 +565,8 @@ sample summarize
 | `T?` | `null` ya da alanın yokluğu `none`'dır | bir record alanında yazılmaz; bir list item'ı ya da map değeri olarak `null` |
 | `list<T>` | array | array |
 | `map<T>` | object; tekrar eden bir key `shape`'tir; key sırası korunur | object, ekleme sırasıyla |
-| record | object. Eksik bir zorunlu alan ya da onun için `null` `shape`'tir. Fazla alanlar yok sayılır. | bildirilen alanlar bildirim sırasıyla; `none` alanlar yazılmaz |
-| `time` | RFC 3339 `date-time`: `Z` ya da bir offset; kesir milisaniyeye kesilir | `YYYY-MM-DDTHH:MM:SS.sssZ` |
+| record | object. Eksik bir zorunlu alan ya da onun için `null` `shape`'tir. Bildirilen bir alanın JSON adı iki kez geçerse `shape`'tir. Fazla alanlar yok sayılır. | bildirilen alanlar bildirim sırasıyla; `none` alanlar yazılmaz |
+| `time` | RFC 3339 `date-time`: `Z` ya da bir offset; kesir milisaniyeye kesilir | `YYYY-MM-DDTHH:MM:SS.sssZ`; 0000–9999 dışındaki bir yıl kodlanamaz (`shape`) |
 | `duration` | milisaniye | aynı |
 | `angle` | derece | aynı |
 | `length` | px | px; sıfır olmayan bir `%` kısmı kodlamayı başarısız yapar |
@@ -573,12 +576,15 @@ sample summarize
 | union | Union'da symbol üyeleri varsa bir string bunlardan birini adlandırır, değilse `shape`'tir. Başka her değer, symbol olmayan tek üye olarak çözülür. | runtime türüne göre |
 | `stream<T>` | her chunk T olarak çözülür | uygulanmaz |
 
+`list<text | number>` `datapath` ile aynı type'tır ve `datapath` satırıyla eşlenir: negatif ya da tam olmayan bir sayı iki yönde de `shape`'tir. Contract'ta bu type başka yoldan yazılamaz (`text | number` D4004'tür, §8.2 madde 5).
+
 3. **Alan adları.** Bir record alanının JSON adı alanın adıdır. `bindings.json`'daki `fields` yeniden adlandırmaları iki yönde de uygulanır (§11.3).
 4. **`file`.** `data` RFC 4648 standart alfabesiyle, padding'li base64'tür. `type` MIME type'tır, bilinmiyorsa `""`'dir. Çözülmüş boyutu 16 MiB'ı aşan bir file `shape`'tir.
 5. **Hatalar.**
    - Bir çözme hatası, ya da [07](07-runtime.md)'nin limitinden derin bir iç içelik, `shape` kind'lı bir error'dur (R7301).
    - Kodlanamayan bir argument'la bir `invoke` commit'te başarısız olur: request gönderilmez ve handle `shape` ile `error` olur. Bir data source'ta source `shape` ile `error` olur.
    - Boyut limitini aşan bir cevap ya da chunk `network` kind'lı bir error'dur (R7303, limit [07](07-runtime.md)).
+   - COLLECTION_ENTRIES ya da TEXT_CODE_POINTS'i ([07](07-runtime.md) §16) aşan bir cevap değeri `shape`'tir.
 
 ## 11. `bindings.json`
 
@@ -616,13 +622,13 @@ sample summarize
 |---|---|
 | `desen` | zorunlu; `1` |
 | `package` | zorunlu; manifest'in `owner/name`'ine eşittir (D4502) |
-| `api` | taban URL; bir entry göreli bir path taşıyorsa zorunludur (D4501) |
+| `api` | taban URL: `scheme://host[:port][/path]`; query, kullanıcı bilgisi ve fragment taşımaz. Bir entry göreli bir path taşıyorsa zorunludur. (D4501) |
 | `headers` | statik header'lar: adından metin değerine bir object |
 | `credentials` | adlandırılmış gizli slot'lar; her biri `{ header, format, persist }`. `format` `{value}` içerir. `persist` default olarak `true`'dur. (D4511) |
 | `cookies` | default `false`. `true` iken request'ler cookie gönderir ve saklar: web'de tarayıcının credential modu, native shell'lerde API origin'leri için app başına bir cookie jar. |
 | `timeout` | cevap header'ları gelene kadar ms; default `30000`; pozitif bir tamsayıdır (D4501). Stream'lerin toplam timeout'u yoktur. |
 | `fields` | genel alan yeniden adlandırmaları (§11.3) |
-| `media` | uzak media için izinli origin'ler. Yoksa her `https` origin'i, `[]` ise hiçbiri ([09](09-engine-publish-security.md)). |
+| `media` | uzak media için izinli origin'ler, `scheme://host[:port]` biçiminde (D4501). Yoksa her `https` origin'i, `[]` ise hiçbiri ([09](09-engine-publish-security.md)). |
 | `data`, `actions` | üye adıyla anahtarlanmış entry'ler, üyenin türüne uyan bölümde (D4504) |
 
 ### 11.2 Entry key'leri
@@ -641,12 +647,17 @@ sample summarize
 | `store` | sadece action'larda: `{ slot: pointer }`. 2xx cevap body'sinde pointer'ın gösterdiği text'i slot'a yazar (D4511). |
 | `clear` | sadece action'larda: 2xx cevaptan sonra boşaltılacak slot'ların listesi (D4511) |
 
-- JSON Pointer'lar geçersiz sözdizimindeyse D4513'tür.
+- Method key'inin değeri ya `/` ile başlayan bir path'tir ya da mutlak bir URL'dir; aksi D4501'dir. Path, sonundaki `/`'lar atılmış `api`'ye eklenir.
+- Bir URL ya da path `#`, boşluk ya da kontrol karakteri taşımaz (D4501).
+- Bir `{param}` placeholder'ının adı bir NAME'dir; bir placeholder açmayan süslü parantez D4501'dir. Hiçbir param'ı adlandırmayan ya da URL'nin host kısmında duran bir placeholder D4505'tir.
+- Dosyanın herhangi bir object'inde aynı ad iki kez D4501'dir.
+- JSON Pointer'lar geçersiz sözdizimindeyse D4513'tür. Object'te iki kez geçen bir adı gösteren adım değer göstermez.
 - URL'ler `https`'tir; `http` sadece `localhost`, `127.0.0.1` ve `[::1]` için yazılır (D4512).
 
 ### 11.3 `fields`
 
-1. Bir anahtar ya `"Type.field"`'dır, adlandırılmış bir contract type'ının alanı için, ya da bir parameter adından veya `result`'tan başlayan noktalı bir yoldur, satır içi record'ların alanları için: `"result.meta.nextCursor"`. Yolda list'ler şeffaftır.
+1. Bir anahtar ya `"Type.field"`'dır, adlandırılmış bir contract type'ının alanı için, ya da bir parameter adından veya `result`'tan başlayan noktalı bir yoldur, satır içi record'ların alanları için: `"result.meta.nextCursor"`. Yol alana giden en yakın adlandırılmış type'tan başlar: `Task`'ın satır içi `meta` record'unun alanı `"Task.meta.nextCursor"`'dır. List'ler, map'ler, optional'lar ve union'lar yolda şeffaftır.
+   - Anahtar en az iki NAME'dir; tek segmentli bir anahtar D4501'dir. Bir parameter'ın JSON adını değiştirmek language 1'de yoktur.
 2. Değer JSON'daki adıdır. Yeniden adlandırma çözmede ve kodlamada uygulanır.
 3. Bir entry'nin `fields`'ı aynı anahtar için genel `fields`'ı geçersiz kılar.
 
@@ -665,12 +676,14 @@ Binding adapter core'un bir parçasıdır. `bindings.json`'u okur, dili hiç oku
 ### 12.1 Request
 
 1. **URL.** Method key'inin değeri kullanılır. `{param}` placeholder'ı param'ın percent-encoded metin biçimiyle değişir: text olduğu gibi, number en kısa biçimde, symbol adıyla, boolean `true` ya da `false`, time ISO biçiminde. Path'teki bir param optional olmayan `text`, `number`, `symbol`, symbol union, `boolean` ya da `time`'dır (D4505).
+   - Percent-encoding, RFC 3986'nın unreserved kümesi (`A–Z a–z 0–9 - . _ ~`) dışındaki her UTF-8 byte'ını `%XX` yapar.
+   - Bir placeholder'ın durduğu path segment'i boş, `.` ya da `..` çıkarsa request gönderilmez; çağrı `shape` ile başarısız olur (R7301).
 2. **Param yerleşimi.** `params`'ta yazılmayan bir param, path'te geçiyorsa path'e, değilse `get` ve `delete`'te query'ye, `post`, `put` ve `patch`'te body'ye gider.
-3. **Query.** `name=value` çiftleridir. Bir list key'i her eleman için tekrarlar. `none` yazılmaz. Query'de bir record ya da map D4505'tir.
-4. **JSON body.** Body param'larından bir object'tir; §10'daki eşlemeyle ve `fields` ile kurulur. Body param'ı olmayan bir request body göndermez.
+3. **Query.** `name=value` çiftleridir. Bir list key'i her eleman için tekrarlar. `none` yazılmaz. Query'de bir record ya da map D4505'tir. Değerler madde 1'deki metin biçimiyle yazılır; diğer skalerler JSON kodlamalarının (§10) metniyle.
+4. **JSON body.** Body param'larından bir object'tir; §10'daki eşlemeyle ve `fields` ile kurulur. Body param'ı olmayan bir request body göndermez. Body param'ı olan bir request, bütün body argument'ları `none` olsa da body gönderir (`{}`); `none` bir `root` argument'ı body göndermez.
 5. **`root`.** Param'ın JSON'u bütün body olarak gönderilir. En çok bir param `root`'tur ve o zaman başka body param'ı olmaz (D4505). Multipart ile yazılmaz (D4508).
 6. **Multipart body.** Her body param'ı bir part'tır. Bir `file` adı ve MIME type'ıyla bir file part'ıdır. Bir `list<file>` her file için aynı adla bir part'tır. Diğer değerler JSON text part'larıdır.
-7. **Header'lar.** Sırasıyla: statik `headers`, sonra `header:` param'ları; değeri olan her credential slot'unun `format`'ıyla kurulan header'ı shell en sona ekler ([09](09-engine-publish-security.md) §5.4 madde 3). Bir `header:` param'ı metin biçimiyle gönderilir, `none` ise yazılmaz; bir list ya da record D4505'tir. `Content-Type` ve `Accept`'i adapter kendisi koyar; bu adlarla bir statik header ya da `header:` param'ı D4505'tir.
+7. **Header'lar.** Sırasıyla: statik `headers`, sonra `header:` param'ları. Adapter bunlardan sonra `Accept: application/json`'u, body varken de `Content-Type: application/json`'u ekler. Değeri olan her credential slot'unun `format`'ıyla kurulan header'ı shell en sona ekler ([09](09-engine-publish-security.md) §5.4 madde 3). Bir `header:` param'ı metin biçimiyle gönderilir, `none` ise yazılmaz; bir list ya da record D4505'tir. CR, LF ya da NUL içeren bir `header:` değeri `shape`'tir. Header adı bir RFC 9110 token'ıdır. `Content-Type` ve `Accept`'i adapter kendisi koyar; bu adlarla bir statik header ya da `header:` param'ı D4505'tir.
 
 ### 12.2 Cevap
 
@@ -678,7 +691,7 @@ Binding adapter core'un bir parçasıdır. `bindings.json`'u okur, dili hiç oku
 2. **2xx.** Body JSON olarak çözülür, `result` pointer'ı uygulanır ve değer type'ına eşlenir (§10). Pointer bir değer göstermiyorsa ya da değer uymuyorsa `shape`'tir. Result'u `none` olan bir üyede body çözülmez.
 3. **Diğer status'ler** `unknown`'dur ve `code` status'tür.
 4. `message` §8.4'e göredir.
-5. **Taşıma hatası ya da timeout** `network`'tür.
+5. **Taşıma hatası ya da timeout** `network`'tür. Taşıma hatasının runtime diagnostic'i yoktur.
 6. **`store`.** 2xx cevapta pointer bir text gösteriyorsa slot o text'i alır; göstermiyorsa slot değişmez. Action'ın sonucu bundan etkilenmez.
 7. **`clear`** listelenen slot'ları 2xx cevaptan sonra boşaltır.
 8. Adapter yeniden denemez ve cache'lemez. Runtime'da entry'si olmayan bir üye hemen `unbound` ile başarısız olur (R7302).
@@ -711,8 +724,8 @@ Binding adapter core'un bir parçasıdır. `bindings.json`'u okur, dili hiç oku
 
 1. Deploy check, bir package sürümünün belirli bir `bindings.json` ile çalışıp çalışamayacağını söyler. Bu, flows'taki temel kuralın birinci koşuludur. `check(document, bindings)` ([05](05-expressions-types-functions.md)) ve `desen check --bindings <file>` ([09](09-engine-publish-security.md)) onu çalıştırır.
 2. Kullanılan (§8.5) her üyenin, doğru bölümde (D4504) ve D4502–D4513'ün hepsini sağlayan bir entry'si vardır. Entry yoksa ya da bir boşluk taşıyorsa D4503'tür.
-3. **Boşluklar** şunlardır: boş bir string, boş bir `errors` listesi ve boş bir `page` alanı.
-4. Kullanılmayan entry'ler ve contract'ta olmayan adlar denetlenmez. Dosya biçimi (D4501) ve `package` (D4502) her zaman denetlenir.
+3. **Boşluklar** şunlardır: boş bir string, boş bir `errors` listesi ve boş bir `page` alanı. Pointer değerleri (`result`, `page.items`, `page.next` ve `store`'un değerleri) boş olabilir; boş pointer bütün body'yi gösterir.
+4. Kullanılmayan entry'ler ve contract'ta olmayan adlar denetlenmez. Dosya biçimi (D4501) ve `package` (D4502) her zaman denetlenir; üst seviye `api`, `media`, `headers` ve `credentials` da.
 5. Deploy check publish'i hiçbir zaman engellemez. Bir sürümün hangi app'e çıkacağına ve PR açılıp açılmayacağına karar verir ([09](09-engine-publish-security.md)).
 6. **İskelet satırları.** Check geçmediğinde açılan PR, `bindings.json`'a sağ tarafları boş satırlar ekler:
    - yeni bir data üyesi için `"name": { "get": "" }`; üye paginated ise ayrıca `"page": { "kind": "", "param": "" }`;

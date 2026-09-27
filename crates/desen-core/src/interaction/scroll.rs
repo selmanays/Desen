@@ -1,5 +1,6 @@
 //! Scrolling: wheel routing, latching and zoom (schema/03 S6, S8), scroll
-//! keys (S9), scrollbars (S12) and revealing a target (06 §7.8).
+//! keys (S9) and scrollbars (S12). Revealing a focused thing (06 §7.8) is
+//! computed by the layout that applies it (`layout::Layout::reveal`).
 //!
 //! Offsets are world px (content px before zoom, S2); wheel and key
 //! amounts are viewport px and divide by the zoom. Like layout, the model
@@ -534,55 +535,6 @@ pub fn scroll_key_target<T: ScrollTree>(tree: &T, start: T::Id, key: ScrollKey) 
         at = tree.parent(id);
     }
     None
-}
-
-/// Reveals `target` (a rect in viewport space) through its scrollers,
-/// innermost first (06 §7.8): each scrolls the least amount that shows
-/// the target whole, or aligns its start edge when it is larger than the
-/// viewport. Appends each scroller's new offset to `out`, in order. A
-/// scroller whose offset is one-way keeps it.
-pub fn reveal(target: Rect, scrollers: &[Scroller], out: &mut Vec<Point>) {
-    let mut target = target;
-    for scroller in scrollers {
-        if scroller.offset_one_way {
-            out.push(scroller.offset);
-            continue;
-        }
-        let zoom = scroller.effective_zoom();
-        let v = scroller.viewport;
-        let shift_x = if scroller.axis.horizontal() {
-            needed_shift(target.x, target.width, v.x, v.width, scroller.rtl)
-        } else {
-            0.0
-        };
-        let shift_y = if scroller.axis.vertical() {
-            needed_shift(target.y, target.height, v.y, v.height, false)
-        } else {
-            0.0
-        };
-        let wanted = Point { x: scroller.offset.x - shift_x / zoom, y: scroller.offset.y - shift_y / zoom };
-        let offset = scroller.clamp_offset_at(wanted, zoom);
-        target.x -= (offset.x - scroller.offset.x) * zoom;
-        target.y -= (offset.y - scroller.offset.y) * zoom;
-        out.push(offset);
-    }
-}
-
-/// How far (viewport px) content must move so `[start, start + len)` shows
-/// in `[view, view + view_len)`; a longer target aligns its start edge,
-/// the right edge when `rtl`.
-fn needed_shift(start: f64, len: f64, view: f64, view_len: f64, rtl: bool) -> f64 {
-    let end = start + len;
-    let view_end = view + view_len;
-    if len > view_len {
-        if rtl { view_end - end } else { view - start }
-    } else if start < view {
-        view - start
-    } else if end > view_end {
-        view_end - end
-    } else {
-        0.0
-    }
 }
 
 /// One scrollbar's geometry in the scroller's local px (S12).
@@ -1173,49 +1125,6 @@ mod tests {
             inner.chain = false;
         }
         assert_eq!(scroll_key_target(&tree, 2, ScrollKey::Down), None);
-    }
-
-    #[test]
-    fn reveal_scrolls_inner_then_outer() {
-        let mut outer = vertical(1000.0, 200.0);
-        outer.viewport = Rect::new(0.0, 0.0, 100.0, 200.0);
-        let mut inner = vertical(1000.0, 100.0);
-        inner.viewport = Rect::new(0.0, 150.0, 100.0, 100.0);
-        let mut out = Vec::new();
-        // The target sits 300 px down the inner content: inner scrolls 220 so
-        // the target ends at the inner viewport's bottom, then the outer
-        // shows the inner viewport's lower part.
-        reveal(Rect::new(0.0, 450.0, 100.0, 20.0), &[inner, outer], &mut out);
-        assert_eq!(out, [p(0.0, 220.0), p(0.0, 50.0)]);
-        let mut out = Vec::new();
-        reveal(Rect::new(0.0, 50.0, 100.0, 20.0), &[outer], &mut out);
-        assert_eq!(out, [p(0.0, 0.0)]);
-        let mut out = Vec::new();
-        reveal(Rect::new(0.0, 300.0, 100.0, 500.0), &[outer], &mut out);
-        assert_eq!(out, [p(0.0, 300.0)]);
-        let mut rtl = vertical(100.0, 100.0);
-        rtl.axis = ScrollAxis::Horizontal;
-        rtl.content = p(1000.0, 100.0);
-        rtl.rtl = true;
-        rtl.offset = p(900.0, 0.0);
-        let mut out = Vec::new();
-        reveal(Rect::new(-500.0, 0.0, 300.0, 10.0), &[rtl], &mut out);
-        assert_eq!(out, [p(600.0, 0.0)]);
-        let mut fixed = outer;
-        fixed.offset_one_way = true;
-        let mut out = Vec::new();
-        reveal(Rect::new(0.0, 450.0, 100.0, 20.0), &[fixed], &mut out);
-        assert_eq!(out, [p(0.0, 0.0)]);
-    }
-
-    #[test]
-    fn zoomed_reveal_divides_by_zoom() {
-        let mut s = vertical(1000.0, 200.0);
-        s.zoom = 2.0;
-        s.zoom_max = 2.0;
-        let mut out = Vec::new();
-        reveal(Rect::new(0.0, 300.0, 10.0, 20.0), &[s], &mut out);
-        assert_eq!(out, [p(0.0, 60.0)]);
     }
 
     #[test]

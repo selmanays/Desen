@@ -642,7 +642,7 @@ Mount edilmiş bir thing'in runtime identity'si belge identity'sini genişletir.
 ### 8.2 Page'ler ve seçim
 
 1. **Page.** Her screen ve her template kendi page'idir. Bir page'in canvas'ı root'unun açılmış ağacını çizer (§9). Bir template page'i template'i tek başına, `structure.example` ile çizer ([03](03-things.md) §6).
-2. Açılışta entry screen açılır; entry yoksa ada göre ilk page; page yoksa hiçbiri.
+2. Açılışta entry screen açılır; entry yoksa ada göre ilk page; page yoksa hiçbiri. Açık page silinirse hiçbir page açık kalmaz ve seçim `none` olur.
 
    > Geçici: Madde 1 ve 2, Desen Editor tasarlanana kadar geçici UX davranışlarıdır (§8.1 madde 6).
 3. **Seçim** en çok bir node'dur: açık page'in bir canvas node'u (runtime identity'siyle, §6.2), bir belge thing'i (belge identity'siyle, §6.1), bir declaration node'u (bir type, bir contract üyesi, bir collection, bir sample ya da manifest) veya `none`. Belge thing'i seçimi canvas node'u olmayan thing'ler içindir: kaynağı editor'de boş olan bir `structure.each`'in, mount edilmemiş bir ancestor'ın ya da çözülmeyen bir instance'ın altındakiler (§9.1).
@@ -691,7 +691,7 @@ Kısa yazımda bir declaration entry'si de S'siz adlandırılır: `set(state.loc
 1. **Yer.** `set` yeni bir node'u canonical yerine koyar: canonical sıralı map'lerde sırasına (§3), yazıldığı sırayı koruyan listelerde sona. Yeni bir mode değeri axis sırasındaki yerine girer.
 2. **Biçim değişimleri.** Bir collection entry'sine tek değer yazmak onu tek değer biçimine çevirir. Bir mode değeri yazmak onu mode başına biçime çevirir; diğer mode'lar önceki tek değeri alır. Bir type'a `alias` yazmak alanlarını, bir alan yazmak `alias`'ını siler.
 3. **Salt okunur hedefler.** `version`, `engine`, `renames` ve vendor edilmiş her node'u sadece araçlar yazar ([02](02-package.md) §5.3, §5.5, §6.2). Bunlardan birini ya da var olmayan bir hedefi adlandıran bir komut hiçbir option set'inde yoktur; verilirse reddedilir ve belge değişmez.
-4. **Placement'lar.** `inside(T)`: T'nin son child'ı. `before(S)`, `after(S)`: S'nin hemen önü ya da arkası. `area(page)`: page root'unun son child'ı. Sıralı elemanlar (type alanları, parametreler, collection entry'leri) sadece kendi container'larının içinde `before` ve `after` ile taşınır.
+4. **Placement'lar.** `inside(T)`: T'nin son child'ı. `before(S)`, `after(S)`: S'nin hemen önü ya da arkası. `area(page)`: page root'unun son child'ı. Bir thing sadece kendi dosyası içinde taşınır. Sıralı elemanlar (type alanları, parametreler, collection entry'leri) sadece kendi container'larının içinde `before` ve `after` ile taşınır.
 5. **İskeletler.** `create` şunları yazar:
 
    | kind | Yazılan |
@@ -707,7 +707,7 @@ Kısa yazımda bir declaration entry'si de S'siz adlandırılır: `set(state.loc
 7. **Kopya ve taşıma adları.** `duplicate`'in kopyası, ve yeni kardeşleri arasında adı çakışan taşınmış bir thing, adına en küçük boş `-<n>` ekini alır (n ≥ 2); referansları §8.10'daki gibi yeniden yazılır. Kopyanın alt ağacı adlarını korur.
 8. **Instance kurmak.** Required parameter'ları olan bir T template'i için de `set(S@structure.instance, T)` sunulur. Komut, S'de argument'ı olmayan her required parameter için bir argument da yazar:
    1. değeri T'nin `structure.example`'ındaki alanıdır; alan yoksa, ya da instance recursive'se (alt madde 3), parameter type'ının zero value'sudur ([05](05-expressions-types-functions.md) §2.3). Literal biçimi olmayan bir zero value onu üreten sabit çağrıyla yazılır (§2.2 madde 3): `time("1970-01-01T00:00:00Z")`;
-   2. bir `bind` parameter'ının argument'ı bir sabit değil, bir lvalue'dur ([03](03-things.md) §4.3). Bu argument'lar ve ne alanı ne zero value'su olan parameter'larınki, komutun değeriyle birlikte değer kurmayla (§8.6) kurulur; seçenek bu argument'lar tamamlanabildiğinde sunulur (§8.6 madde 4);
+   2. bir `bind` parameter'ının argument'ı bir sabit değil, bir lvalue'dur ([03](03-things.md) §4.3). Bu argument'lar ve ne alanı ne zero value'su olan parameter'larınki, komutun değeriyle birlikte değer kurmayla (§8.6) kurulur; seçenek bu argument'lar tamamlanabildiğinde sunulur (§8.6 madde 4). Değer kurucu bu argument'ları komuta katmadıysa komut yerel geçerli değildir ve reddedilir; argument'sız instance D3001 doğururdu (§8.4 madde 6);
    3. **Recursive instance.** Komut bir recursion kuruyorsa, yani S'nin bulunduğu template T'nin kendisi ya da T'nin gövdesinden instance'larla ulaşılan bir template'se ([03](03-things.md) §10), `structure.example` kullanılmaz ve değer zero value'dur. Example template'in tek başına çizimi içindir; her seviyede tekrarlansaydı template page'i data'dan bağımsız olarak derinlik sınırına (R7204) kadar iç içe çizilebilirdi. `[]` gibi bir zero value recursion'ı ilk seviyede bitirir.
 
    Komut S'nin var olan argument'larına dokunmaz ve hiçbirini silmez (§8.1 madde 7). Geçerliliği satırın ve argument'ların birlikte oluşturduğu sonuca göre değerlendirilir (§8.4 madde 6); argument'lar da aynı history adımındadır.
@@ -716,15 +716,18 @@ Kısa yazımda bir declaration entry'si de S'siz adlandırılır: `set(state.loc
 ### 8.4 Geçerlilik
 
 1. **Yerel geçerlilik.** Bir komut şu iki koşulda kabul edilir:
-   - değeri, key'i ve adı hatasız parse edilir (`parse-value`, `parse-key`);
+   - değeri, key'i ve adı hatasız parse edilir (`parse-value`, `parse-key`; bir thing adı bir NAME'dir, [01](01-syntax.md) §4.1);
    - komuttan sonra checker, komutun yazdığı node'lar ve onların içi için D6203 dışında yeni bir hata bildirmez.
 
    Kabul edilmeyen bir komut belgeyi değiştirmez; nedeni diagnostic'leriyle gösterilir.
 2. Komutun başka node'larda doğurduğu hatalar komutu engellemez. Örneğin bir state'i silmek onu okuyan satırlarda hata doğurur; belge hatalarıyla çalışmaya devam eder (§11) ve publish her hatayı engeller.
 3. **Global geçerlilik.** Option set'lerdeki her seçenek global geçerlidir: uygulandığında belgeye hiçbir yeni hata eklemez ([schema/00](schema/00-model.md) §15.1). Agent sadece seçeneklerden seçtiği için geçersiz bir package üretemez ve olmayan bir property uyduramaz.
 4. Yeni hata, komuttan önce olmayan bir (kod, hedef identity'si) çiftidir. Uyarılar geçerliliği etkilemez.
+   - Komutun taşıdığı identity'ler (rename, move, silme) karşılaştırmada izlenir: node'uyla birlikte taşınan bir hata yeni değildir, silinen node'un hatası düşer.
+   - Identity'si olmayan bir diagnostic'in hedefi dosyasıdır; komut o dosyaya yazdıysa hata komutun yazdıklarına sayılır.
 5. Tek istisna hole'dur: bir değer kurucusu hole bırakabilir (D6203) ve komut yine yerel geçerlidir. Agent hole'lu bir değer yazmaz (§8.6).
 6. **Bütün komut.** Birden çok node yazan bir komut tek bir birimdir: iskeletler (§8.3 madde 5), `set(structure.instance, T)`'nin argument'ları (§8.3 madde 8), bir rename'in yeniden yazdığı referanslar (§8.10 madde 5). Yerel ve global geçerlilik ara durumlara değil komutun bütün sonucuna bakar; kabul edilmeyen bir komutun hiçbir parçası yazılmaz. Örneğin argument'sız bir `structure.instance` satırı tek başına D3001 doğururdu; komut argument'larıyla birlikte değerlendirildiği için geçerlidir.
+7. **Referanslar.** Global geçerli bir komut, yani her seçenek ve tamamlanan her serbest giriş (§8.6 madde 12), var olan bir `@name`'in adlandırdığı thing'i değiştirmez. Yeni bir ad bir referansı sessizce kendine çekiyor ya da belirsizleştiriyorsa (D1002) komut sunulmaz ve tamamlanmaz. Hiçbir şeyi adlandırmayan bir referansın bir thing'i adlandırmaya başlaması engel değildir. Komutun kendisinin sildiği ya da üzerine yazdığı bir referans bu kurala girmez: bir satırı kaldırmak ya da değerini değiştirmek satırdaki `@name`'lerin adlandırdığı thing'i değiştirmez, onları belgeden çıkarır.
 
 ### 8.5 Option set'ler
 
@@ -750,6 +753,15 @@ Her komut parametresinin değeri, engine'in o anki belgeden ve `data.schema`'dan
 
 `set` bir keyed path'in key'ini path ve seçilen key kısmıyla adlandırır: `set(interaction.keyboard.key("Enter"), …)`.
 
+`open` ve `select` belgeyi değiştirmez; onlarda ölçüt editor'ün durumudur: açık page'i ya da seçimi değiştirmeyen seçenek sunulmaz.
+
+**Etiketler.** Her seçeneğin kümesinde tek olan bir etiketi vardır:
+- komutlar adlarıyla, page'ler dosyalarıyla, thing'ler belge identity'leriyle;
+- placement'lar `area(…)`, `inside(…)`, `before(…)`, `after(…)` ile;
+- satırlar key metinleriyle, property ağacının kademeleri `<path>.*` ile (`appearance.*`, `arguments.*`);
+- değerler tek satırlık canonical metinleriyle;
+- serbest girişler `<text>`, `<number>`, `<length>`, `<duration>`, `<angle>`, `<color>`, `<fraction>`, `<name>` ile.
+
 ### 8.6 Değer kurma
 
 1. Bir `set`'in değeri tek bir seçim olabileceği gibi kademe kademe kurulan bir ifade de olabilir. Kurulan değer belgede değil, editor'ün seçim durumunda durur; açık her parça bir hole'dur.
@@ -760,6 +772,8 @@ Her komut parametresinin değeri, engine'in o anki belgeden ve `data.schema`'dan
 4. **Tamamlanabilirlik.** Engine bir seçeneği, "bitir" dahil, sadece değer onunla hatasız ve satırın şimdiki değerinden farklı olarak tamamlanabiliyorsa sunar (§8.5). Örneğin bir guard `match` için "bitir", son kol `_` olmadan sunulmaz. Konulu bir `match`'te "bitir", kollar subject'in type'ını kapsadığında `_` olmadan da sunulur: `structure.each: [sm, md, lg]`'nin alias'ı `sm | md | lg` type'lıdır ([05](05-expressions-types-functions.md) §5.5), bu yüzden üç kolu olan bir `match $item { … }` `_` istemez. Bu yüzden tamamlanan değer global geçerlidir.
 5. Agent değeri bütün hole'ları dolunca `set` ile yazar.
 6. **Token'lar ve ölçekler.** Engine'in ayrılmış ölçek adları kataloğu yoktur. Type'ı hole'a uyan her token bir seçenektir ([schema/00](schema/00-model.md) §15); bir number ya da length collection'ının entry'leri onun adımlarıdır. Satırların adlandırılmış ölçeklere bağlanması token sistemiyle birlikte sonra kararlaştırılır. Package'ta hiç token yokken sunulacak değerler açık bir sorudur ([schema/00](schema/00-model.md) §15).
+
+   > Geçici: Satırın type'ı `number`, `length`, `duration`, `angle`, `color` ya da `desen::Flex` kabul ediyorsa, facet'in sabit ve token seçeneklerinden sonra her tür için bir serbest giriş sunulur (`<number>`, `<length>` …). Seçenek, o türden bir değerle satır hatasız ve şimdiki değerinden farklı tamamlanabildiğinde sunulur. Girilen metin madde 12'ye göre tamamlanır.
 7. MVP'nin geçici insan arayüzü değeri text olarak girer (§8.9). Desen Editor'de aynı option model insan arayüzünün seçicilerini besler ([agent.md](../agent.md) madde 10).
 8. **`none`.** Beklenen type'ı optional olan ya da bir leaf'in atanmamış kalabildiği her hole'da `none` bir seçenektir ve "atanmamış" demektir ([schema/00](schema/00-model.md) §15.3): koşulun dalları, `match` kolları, optional record alanları ve function argument'ları. Örneğin `self.responsive.pointer == coarse ? 44 : none`'ın `else` dalı. `none`'ın hata olduğu yerde sunulmaz: bir satırın ya da argument'ın bütün değeri (D2112), bir entry'nin default'u ve yazılmış bir action operand'ı (D0120). Oralarda atanmamışlık yazmamaktır; bir satırın değerini temizlemek `remove`'dur (§8.10 madde 1).
 9. **Yeni adlar.** Değerin içinde yeni bir ad isteyen her parça (declaration entry'si, custom event ve payload alanı, `let`, action `each` alias'ı, `structure.each` alias'ı, yeni bir symbol, beklenen type'ı olmayan bir record literal'inin alanı) adını §8.7'den alır: engine'in ürettiği ad, model çağrısı olmadan. Agent anlamlı bir ad isterse text model'i çağırabilir. Text model'in asıl işi görünen metinlerdir: text değerleri için "text model ile üret" seçeneği ([schema/00](schema/00-model.md) §15.2).
@@ -770,6 +784,7 @@ Her komut parametresinin değeri, engine'in o anki belgeden ve `data.schema`'dan
     - aynı değerde önce kurulan ve bu record'la join'lenecek record'ların (önceki `match` kolları, koşulun öbür dalı, önceki list item'ları) bu record'da henüz olmayan alan adları, yazıldıkları sırayla;
     - engine'in adı `field-<n>` (§8.7);
     - text model'in ürettiği bir ad.
+12. **Serbest girişin tamamlanması.** Serbest bir giriş seçeneği (`<text>`, `<number>` … `<name>`, §8.5) girilen metinle tamamlanır. Metin girişin türüne göre okunur. Çıkan komut seçeneklerin ölçütüne tabidir (§8.4 madde 3 ve 7): belgeyi değiştirir, yeni hata eklemez ve var olan her `@name`'in adlandırdığı thing'i korur. Bunları karşılamayan metin reddedilir ve belge değişmez; nedeni gösterilir.
 
 ### 8.7 Adlar
 
@@ -853,7 +868,7 @@ Her komut parametresinin değeri, engine'in o anki belgeden ve `data.schema`'dan
    3. aksi halde alias'lar `data.schema` sırasıyla alınır: leaf'lerinin hepsi atanmış, eşit ve önceki bir alias satırınca yazılmamış her alias için bir alias satırı yazılır;
    4. kalan her atanmış leaf için bir leaf satırı yazılır.
 
-   Kural sadece bu satırların hepsi sabitken uygulanır. Biri sabit değilse editor sadece değişen leaf'in satırını yazar; coverage onun kazanmasını sağlar ([schema/00](schema/00-model.md) §7.4). Composite satırlar ([schema/00](schema/00-model.md) §7.3) minimal cover'a girmez; editor bir composite satırını hiçbir zaman leaf satırlarına açmaz ve token referansı korunur.
+   Kural sadece bu satırların hepsi sabitken, hiçbiri yorum taşımıyorken ve eşit coverage'lı iki satır aynı leaf'i atamıyorken (D2103) uygulanır. Aksi halde editor sadece değişen leaf'in satırını yazar; coverage onun kazanmasını sağlar ([schema/00](schema/00-model.md) §7.4). Composite satırlar ([schema/00](schema/00-model.md) §7.3) minimal cover'a girmez; editor bir composite satırını hiçbir zaman leaf satırlarına açmaz ve token referansı korunur.
 5. **Rename'ler referansları yeniden yazar:**
 
    | Yeniden adlandırılan | Yeniden yazılanlar |
