@@ -68,8 +68,13 @@ fn geometry() {
     assert_eq!(ok("inside(point(11, 0), rect(0, 0, 10, 10))"), b(false));
     assert_eq!(ok("inside(point(5, 5), none)"), b(false));
     assert_eq!(ok("inside(none, rect(0, 0, 1, 1))"), b(false));
+    // The Point form comes first and a Rect is a Point (05 §3.7 item 7), so
+    // a Rect `p` takes it, as in the checker: only its corner counts.
     assert_eq!(ok("inside(rect(1, 1, 2, 2), rect(0, 0, 3, 3))"), b(true));
-    assert_eq!(ok("inside(rect(1, 1, 3, 2), rect(0, 0, 3, 3))"), b(false));
+    assert_eq!(ok("inside(rect(1, 1, 3, 2), rect(0, 0, 3, 3))"), b(true));
+    assert_eq!(ok("inside(rect(4, 4, 1, 1), rect(0, 0, 3, 3))"), b(false));
+    let mut env = FakeEnv::new().var("p", text("corner"));
+    assert_eq!(run_in(&mut env, "inside($p, rect(0, 0, 3, 3))").unwrap_err().code, "R7006");
     assert_eq!(ok("intersection(rect(0, 0, 10, 10), rect(5, 5, 10, 10))"), rect(5.0, 5.0, 5.0, 5.0));
     assert_eq!(ok("intersection(rect(0, 0, 10, 10), rect(10, 0, 5, 5))"), rect(10.0, 0.0, 0.0, 5.0));
     assert_eq!(ok("intersection(rect(0, 0, 1, 1), rect(5, 5, 1, 1))"), Value::None);

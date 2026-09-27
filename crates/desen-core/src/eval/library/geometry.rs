@@ -126,21 +126,19 @@ pub(super) fn call(a: &Args<'_, '_>) -> EvalResult<Value> {
         }
         "inside" => {
             a.arity(2, 2)?;
-            let Some(r) = optional_rect(a, 1)? else { return Ok(Value::Boolean(false)) };
-            let p = a.value(0)?;
-            // The Rect overload applies to a value with a size; a Point
-            // otherwise (a Rect would also pass as a Point, 05 §3.7 item 7).
-            Ok(Value::Boolean(match (rect_of(p), point_of(p)) {
-                (Some(inner), _) => {
-                    let inner = inner.normalized();
-                    inner.x >= r.x
-                        && inner.y >= r.y
-                        && inner.right() <= r.right()
-                        && inner.bottom() <= r.bottom()
-                }
-                (None, Some((x, y))) => x >= r.x && x <= r.right() && y >= r.y && y <= r.bottom(),
-                (None, None) if p.is_none() => false,
-                (None, None) => return Err(kind_error(a.name, "a desen::Point or a desen::Rect", p)),
+            // Overloads are tried in table order against the arguments'
+            // checked types (05 §14.2 item 3), and every desen::Rect is a
+            // desen::Point (05 §3.7 item 7), so the first form,
+            // `inside(p: desen::Point?, …)`, takes every `p` that checks, as
+            // in the checker; the Rect form after it is never chosen. `p` is
+            // projected onto its `x` and `y` (05 §3.8).
+            let p = match a.value(0)? {
+                Value::None => None,
+                value => Some(point_of(value).ok_or_else(|| kind_error(a.name, "a desen::Point", value))?),
+            };
+            Ok(Value::Boolean(match (p, optional_rect(a, 1)?) {
+                (Some((x, y)), Some(r)) => x >= r.x && x <= r.right() && y >= r.y && y <= r.bottom(),
+                _ => false,
             }))
         }
         "intersection" => {
