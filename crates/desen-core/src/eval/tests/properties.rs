@@ -1,0 +1,305 @@
+//! Laws of equality, ordering, conversion and number writing, checked on
+//! generated values (spec 05 §3.8, §7, §11).
+
+use std::cmp::Ordering;
+
+use super::*;
+use crate::eval::ops::{equal, order};
+use crate::eval::{convert, fits, positional, zero};
+use crate::syntax::node::BinaryOp;
+use crate::types::zero_value;
+use crate::value::Color;
+
+struct Gen(SplitMix64);
+
+impl Gen {
+    fn below(&mut self, n: u64) -> u64 {
+        self.0.next_u64() % n
+    }
+
+    fn number(&mut self) -> f64 {
+        match self.below(4) {
+            0 => self.below(10) as f64,
+            1 => (self.below(2001) as f64 - 1000.0) / 8.0,
+            2 => f64::from_bits(self.0.next_u64() >> 2) * if self.below(2) == 0 { 1.0 } else { -1.0 },
+            _ => (self.below(1 << 20) as f64) * 1e-9,
+        }
+    }
+
+    fn name(&mut self) -> String {
+        ["a", "b", "x-1", "sm", "md", "top-left"][self.below(6) as usize].to_string()
+    }
+
+    fn scalar(&mut self) -> Value {
+        match self.below(11) {
+            0 => Value::None,
+            1 => Value::Boolean(self.below(2) == 0),
+            2 => Value::Number(self.number() + 0.0),
+            3 => Value::length(self.number(), self.number()).unwrap_or(Value::None),
+            4 => Value::Duration(self.number() + 0.0),
+            5 => Value::Angle(self.number() + 0.0),
+            6 => Value::Color(Color { r: self.below(256) as u8, g: 0, b: self.below(256) as u8, a: 255 }),
+            7 => Value::text(["", "a", "é", "a b", "\u{1F600}"][self.below(5) as usize]),
+            8 => Value::symbol(&self.name()),
+            9 => Value::path("geometry.size"),
+            _ => Value::Time(self.below(1 << 40) as f64),
+        }
+    }
+
+    fn value(&mut self, depth: u32) -> Value {
+        if depth == 0 {
+            return self.scalar();
+        }
+        match self.below(4) {
+            0 => {
+                let n = self.below(4);
+                Value::list((0..n).map(|_| self.value(depth - 1)).collect())
+            }
+            1 => {
+                let n = self.below(4);
+                Value::record(
+                    (0..n).map(|_| (Rc::from(self.name().as_str()), self.value(depth - 1))).collect(),
+                )
+            }
+            _ => self.scalar(),
+        }
+    }
+
+    /// A value shaped after `ty`, with a random wrong part now and then.
+    fn value_for(&mut self, ty: &Type) -> Value {
+        if self.below(8) == 0 {
+            return self.scalar();
+        }
+        match ty {
+            Type::Boolean => Value::Boolean(true),
+            Type::Number | Type::Angle | Type::Length => Value::Number(self.number() + 0.0),
+            Type::Duration => Value::Duration(1.0),
+            Type::Text => Value::text("t"),
+            Type::Color => Value::Color(Color { r: 1, g: 2, b: 3, a: 4 }),
+            Type::Symbol | Type::Symbols(_) => Value::symbol(["a", "sm", "zz"][self.below(3) as usize]),
+            Type::Time => Value::Time(0.0),
+            Type::Optional(inner) => {
+                if self.below(3) == 0 {
+                    Value::None
+                } else {
+                    self.value_for(inner)
+                }
+            }
+            Type::List(inner) | Type::Map(inner) => {
+                let items: Vec<Value> = (0..self.below(3)).map(|_| self.value_for(inner)).collect();
+                if matches!(ty, Type::List(_)) {
+                    Value::list(items)
+                } else {
+                    Value::record(
+                        items
+                            .into_iter()
+                            .enumerate()
+                            .map(|(i, v)| (Rc::from(format!("k{i}").as_str()), v))
+                            .collect(),
+                    )
+                }
+            }
+            Type::Record(fields) => {
+                let mut entries: Vec<(Rc<str>, Value)> = Vec::new();
+                for field in fields.iter() {
+                    if self.below(5) != 0 {
+                        let value = self.value_for(&field.ty);
+                        entries.push((field.name.clone(), value));
+                    }
+                }
+                if self.below(3) == 0 {
+                    entries.push(("extra".into(), self.scalar()));
+                }
+                Value::record(entries.into_iter().collect())
+            }
+            _ => self.value(2),
+        }
+    }
+
+    fn ty(&mut self, depth: u32) -> Type {
+        let simple = [
+            Type::Any,
+            Type::Boolean,
+            Type::Number,
+            Type::Length,
+            Type::Angle,
+            Type::Duration,
+            Type::Text,
+            Type::Color,
+            Type::Symbol,
+            Type::Time,
+            Type::symbols(["a", "sm"]),
+            Type::optional(Type::Number),
+        ];
+        if depth == 0 {
+            return simple[self.below(simple.len() as u64) as usize].clone();
+        }
+        match self.below(5) {
+            0 => Type::list(self.ty(depth - 1)),
+            1 => Type::map(self.ty(depth - 1)),
+            2 => Type::record([
+                ("a".into(), self.ty(depth - 1)),
+                ("b".into(), Type::optional(self.ty(depth - 1))),
+            ]),
+            3 => Type::optional(self.ty(depth - 1)),
+            _ => simple[self.below(simple.len() as u64) as usize].clone(),
+        }
+    }
+}
+
+fn shuffled_record(g: &mut Gen, value: &Value) -> Value {
+    match value {
+        Value::Record(record) => {
+            let mut entries: Vec<(Rc<str>, Value)> =
+                record.iter().map(|(k, v)| (k.clone(), shuffled_record(g, v))).collect();
+            for i in (1..entries.len()).rev() {
+                entries.swap(i, g.below(i as u64 + 1) as usize);
+            }
+            Value::record(entries.into_iter().collect())
+        }
+        Value::List(items) => Value::list(items.iter().map(|item| shuffled_record(g, item)).collect()),
+        other => other.clone(),
+    }
+}
+
+#[test]
+fn equality_is_an_equivalence_that_ignores_key_order() {
+    let mut g = Gen(SplitMix64::new(1));
+    for _ in 0..2000 {
+        let a = g.value(3);
+        let b = g.value(3);
+        assert!(equal(&a, &a));
+        assert_eq!(equal(&a, &b), equal(&b, &a));
+        // Value's own equality keeps kinds apart; `==` widens numbers.
+        if a == b {
+            assert!(equal(&a, &b));
+        }
+        let shuffled = shuffled_record(&mut g, &a);
+        assert!(equal(&a, &shuffled), "{a:?} vs {shuffled:?}");
+    }
+}
+
+#[test]
+fn ordering_is_antisymmetric_where_defined() {
+    let mut g = Gen(SplitMix64::new(2));
+    for _ in 0..5000 {
+        let (a, b) = (g.scalar(), g.scalar());
+        if let (Ok(x), Ok(y)) = (order(&a, &b), order(&b, &a)) {
+            assert_eq!(x, y.reverse(), "{a:?} {b:?}");
+            if x == Ordering::Equal {
+                assert!(equal(&a, &b), "{a:?} {b:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn conversion_is_idempotent_and_agrees_with_fits() {
+    let mut g = Gen(SplitMix64::new(3));
+    let types = Types::new();
+    let mut converted = 0;
+    for _ in 0..5000 {
+        let ty = g.ty(2);
+        let value = if g.below(4) == 0 { g.value(2) } else { g.value_for(&ty) };
+        assert_eq!(convert(value.clone(), &Type::Any, &types).ok(), Some(value.clone()));
+        if fits(&value, &ty, &types) {
+            assert!(convert(value.clone(), &ty, &types).is_ok(), "{value:?} fits {ty} but does not convert");
+        }
+        if let Ok(once) = convert(value.clone(), &ty, &types) {
+            converted += 1;
+            assert!(fits(&once, &ty, &types), "{once:?} does not fit {ty}");
+            assert_eq!(convert(once.clone(), &ty, &types).ok(), Some(once.clone()), "{ty}");
+        }
+    }
+    assert!(converted > 500);
+}
+
+#[test]
+fn zero_values_fit_their_types() {
+    let mut g = Gen(SplitMix64::new(4));
+    let types = Types::new();
+    for _ in 0..2000 {
+        let ty = g.ty(3);
+        if let Some(z) = zero_value(&ty, &types) {
+            let value = zero(&z);
+            assert!(fits(&value, &ty, &types), "{value:?} is not a {ty}");
+        }
+    }
+}
+
+#[test]
+fn records_project_onto_their_type() {
+    let types = Types::new();
+    let ty = Type::record([("x".into(), Type::Angle), ("tag".into(), Type::optional(Type::Text))]);
+    let value = record(&[("extra", num(1.0)), ("x", num(90.0))]);
+    let converted = convert(value.clone(), &ty, &types).unwrap();
+    assert_eq!(converted, record(&[("x", Value::Angle(90.0)), ("tag", Value::None)]));
+    assert!(!fits(&value, &ty, &types));
+    assert!(fits(&converted, &ty, &types));
+    let missing = record(&[("tag", text("t"))]);
+    assert_eq!(convert(missing, &ty, &types).unwrap_err().code, "R7006");
+    assert_eq!(convert(num(0.0), &Type::Duration, &types).unwrap(), Value::Duration(0.0));
+    assert!(convert(num(1.0), &Type::Duration, &types).is_err());
+    assert!(convert(text("sm"), &Type::symbols(["sm"]), &types).is_err());
+    assert!(convert(sym("sm"), &Type::symbols(["sm"]), &types).is_ok());
+    let union = Type::union([Type::Text, Type::Length, Type::symbols(["auto"])]).unwrap();
+    assert!(convert(sym("auto"), &union, &types).is_ok());
+    assert!(convert(num(3.0), &union, &types).is_ok());
+    assert!(convert(sym("fit"), &union, &types).is_err());
+    let named = Type::Named(crate::types::TypeName::engine("Point"));
+    assert_eq!(
+        convert(record(&[("y", num(2.0)), ("x", num(1.0)), ("z", num(0.0))]), &named, &types).unwrap(),
+        point(1.0, 2.0)
+    );
+}
+
+#[test]
+fn numbers_are_written_so_they_read_back() {
+    let mut g = Gen(SplitMix64::new(5));
+    for _ in 0..5000 {
+        let x = g.number() + 0.0;
+        let written = positional(x);
+        assert!(!written.contains('e'), "{written}");
+        assert_eq!(written.parse::<f64>().ok(), Some(x), "{written}");
+    }
+}
+
+#[test]
+fn addition_of_numbers_commutes_and_subtraction_cancels() {
+    let mut g = Gen(SplitMix64::new(6));
+    for _ in 0..5000 {
+        let (a, b) = (Value::Number(g.number() + 0.0), Value::Number(g.number() + 0.0));
+        let ab = crate::eval::ops::arithmetic(BinaryOp::Add, &a, &b);
+        let ba = crate::eval::ops::arithmetic(BinaryOp::Add, &b, &a);
+        assert_eq!(ab.ok(), ba.ok());
+        if let Ok(zero) = crate::eval::ops::arithmetic(BinaryOp::Sub, &a, &a) {
+            assert!(matches!(zero, Value::Number(z) if z == 0.0 && z.is_sign_positive()));
+        }
+    }
+}
+
+#[test]
+fn random_expressions_never_panic() {
+    let mut g = Gen(SplitMix64::new(8));
+    let atoms = [
+        "1", "0", "-2.5", "50%", "1s", "90deg", "\"t\"", "none", "true", "sm", "[1, 2]", "{ a: 1 }", "$x",
+        "$l", "#FF0000",
+    ];
+    let ops = ["+", "-", "*", "/", "==", "<", "in", "and", "??"];
+    let functions =
+        ["count", "first", "abs", "trim", "keys", "reverse", "floor", "sum", "format-json", "get"];
+    for _ in 0..3000 {
+        let a = atoms[g.below(atoms.len() as u64) as usize];
+        let b = atoms[g.below(atoms.len() as u64) as usize];
+        let op = ops[g.below(ops.len() as u64) as usize];
+        let f = functions[g.below(functions.len() as u64) as usize];
+        let source = match g.below(3) {
+            0 => format!("{a} {op} {b}"),
+            1 => format!("{f}({a})"),
+            _ => format!("{f}({a}, {b})"),
+        };
+        let Ok(value) = crate::syntax::parse_expr(&source) else { continue };
+        let mut env = FakeEnv::new().var("x", Value::None).var("l", list(vec![num(1.0), text("a")]));
+        let _ = evaluate(&value, &mut Locals::new(), &mut env);
+    }
+}
