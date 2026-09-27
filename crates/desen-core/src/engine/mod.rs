@@ -266,6 +266,11 @@ impl Engine {
                 let what = "its `entry` names no screen";
                 return failed(LoadError::new(document.hash, LoadFailure::Check, what, found));
             }
+            Err(CompileError::Unimplemented(uses)) => {
+                let what = "it uses constructs this engine build does not implement";
+                found.extend(uses);
+                return failed(LoadError::new(document.hash, LoadFailure::Engine, what, found));
+            }
         };
         let result = LoadResult {
             hash: document.hash,

@@ -482,10 +482,11 @@ fn load_files(files: &[(&str, &str)]) -> desen_frame::LoadResult {
     }
 }
 
+const MANIFEST: &str =
+    "desen 1\n\npackage acme/app\n  version: \"1.0.0\"\n  engine: \"1.0\"\n  entry: home\n";
+
 #[test]
 fn a_failed_load_reports_r7401_once_then_its_causes() {
-    const MANIFEST: &str =
-        "desen 1\n\npackage acme/app\n  version: \"1.0.0\"\n  engine: \"1.0\"\n  entry: home\n";
     let parse = load_files(&[("package.dsn", MANIFEST), ("screens/home.dsn", "thing home\n  a: (((\n")]);
     let check = load_files(&[("package.dsn", MANIFEST), ("screens/home.dsn", "thing home\n  a: 1\n")]);
     for result in [parse, check] {
@@ -499,6 +500,33 @@ fn a_failed_load_reports_r7401_once_then_its_causes() {
             "{result:?}"
         );
     }
+}
+
+#[test]
+fn a_package_that_uses_what_this_build_lacks_does_not_load() {
+    let home = "thing home\n  content.text.value: upper($a)\n  interaction.pointer.click: navigate home\n  \
+                state.local: { $a = \"a\" }\n";
+    let result = load_files(&[("package.dsn", MANIFEST), ("screens/home.dsn", home)]);
+    assert!(!result.ok);
+    assert_eq!(result.reason, Some(LoadFailure::Engine));
+    // Check warnings (D5006 here) come along; the R7401s are the load's.
+    let found: Vec<(&str, &str)> = result
+        .diagnostics
+        .iter()
+        .filter(|d| d.code.starts_with('R'))
+        .map(|d| (d.code.as_str(), d.message.as_str()))
+        .collect();
+    assert_eq!(
+        found,
+        [
+            ("R7401", "The package failed to load: it uses constructs this engine build does not implement."),
+            ("R7401", "screens/home.dsn:2:23: The function `upper` is not implemented by this engine build."),
+            (
+                "R7401",
+                "screens/home.dsn:3:30: The action `navigate` is not implemented by this engine build."
+            ),
+        ]
+    );
 }
 
 #[test]

@@ -46,10 +46,12 @@
 //!
 //! Not in this runtime yet: the actions `focus`, `scroll`, `navigate`,
 //! `open`, `close`, `copy`, `invoke`, `cancel`, `reload`, `undo`, `redo`
-//! and the timers (running one is R7005 and rolls its savepoint back);
-//! handles and `network.*` keys; data sources (reading one is R7005);
-//! history; overlay layers, navigation and deep links; the live state
-//! limit (R7206).
+//! and the timers, so handles and the `network.*` keys that follow them;
+//! data sources; history; dependencies; overlay layers, navigation and
+//! deep links; the live state limit (R7206). `Runtime::new` refuses a
+//! package whose code uses one of these constructs or a function the
+//! evaluator does not carry (`CompileError::Unimplemented`), so none of
+//! them runs.
 
 pub mod globals;
 pub mod persist;

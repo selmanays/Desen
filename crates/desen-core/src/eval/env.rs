@@ -27,6 +27,15 @@ impl EvalError {
     pub fn new(code: &'static str, message: impl Into<String>) -> Self {
         EvalError { code, message: message.into() }
     }
+
+    /// A construct of language 1 that this engine build does not implement,
+    /// such as "The action `navigate`". Loading rejects a package whose code
+    /// uses one with this R7401 at each use (`compile::support`), so a
+    /// running program never fails with it; the checker's constant calls
+    /// can.
+    pub fn not_implemented(construct: &str) -> Self {
+        EvalError::new("R7401", format!("{construct} is not implemented by this engine build."))
+    }
 }
 
 pub type EvalResult<T> = Result<T, EvalError>;

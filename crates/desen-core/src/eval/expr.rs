@@ -123,10 +123,10 @@ impl<'a> Eval<'a> {
             Node::Parent => self.env.parent_thing(),
             Node::Event => self.env.event(),
             Node::Variable { collection, entry } => self.env.variable(collection, entry),
-            Node::Qualified { package, name } => Err(EvalError::new(
-                "R7006",
-                format!("The dependency asset `{package}::{name}` has no runtime value in this engine."),
-            )),
+            // Dependencies (`uses`) are not implemented by this build.
+            Node::Qualified { package, name } => {
+                Err(EvalError::not_implemented(&format!("The dependency name `{package}::{name}`")))
+            }
             Node::Call { function, args } => self.call(function, args),
             Node::Member { .. } => self.member(node),
             Node::StateOf { target, name } => match self.value(target)? {

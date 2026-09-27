@@ -14,7 +14,10 @@
 //! R7008, R7201 from `Env::step`). A statically invalid construct that still
 //! reaches the evaluator fails with the D code the checker reports for it
 //! (an action as a value D2707, a hole D6203, an unknown function D2602, …),
-//! so the runtime never has to invent a meaning for it.
+//! so the runtime never has to invent a meaning for it. In the same way a
+//! construct this engine build does not implement fails with the R7401 that
+//! rejects its package at load ([`EvalError::not_implemented`],
+//! [`unimplemented_call`]).
 
 mod cast;
 mod constant;
@@ -33,7 +36,7 @@ mod tests;
 pub use cast::{convert, fits, type_test, zero};
 pub use constant::{EVALUATION_STEPS, evaluate_constant};
 pub use env::{Env, EvalError, EvalResult, Locals};
-pub use library::diagnostic_value;
+pub use library::{diagnostic_value, unimplemented_call};
 pub use text::{positional, text_of};
 
 use crate::syntax::node::Node;

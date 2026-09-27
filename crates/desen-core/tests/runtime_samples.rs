@@ -1,13 +1,16 @@
 //! The runtime on the sample packages of docs/samples: every sample that
-//! forms a package launches, and every mounted thing takes a round of
-//! input events, without a panic. Diagnostics are expected (contracts,
-//! assets and navigation are not part of this runtime) and not checked.
+//! forms an app either launches, and every mounted thing takes a round of
+//! input events, without a panic, or uses constructs this engine build
+//! does not implement and is refused with an R7401 at each use. Runtime
+//! diagnostics are expected (contracts and assets are not part of this
+//! runtime) and not checked.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+use desen_core::compile::CompileError;
 use desen_core::runtime::{Event, LaunchOptions, NoHost, Payload, Runtime, TaskKind};
 use desen_core::syntax::parse_package;
 use desen_core::value::Value;
@@ -101,14 +104,22 @@ const EVENTS: [&str; 6] = [
 ];
 
 #[test]
-fn every_sample_package_runs_without_a_panic() {
+fn every_sample_package_runs_or_is_refused_without_a_panic() {
     let packages = sample_packages();
-    let mut ran = 0;
+    let (mut ran, mut refused) = (0, 0);
     for (page, files) in packages {
         let (package, _) = parse_package(&files);
         let Some(package) = package else { continue };
-        // A library has no entry screen to launch.
-        let Ok(mut runtime) = Runtime::new(&package) else { continue };
+        let mut runtime = match Runtime::new(&package) {
+            Ok(runtime) => runtime,
+            // A library has no entry screen to launch.
+            Err(CompileError::NoEntry) => continue,
+            Err(CompileError::Unimplemented(uses)) => {
+                assert!(uses.iter().all(|d| d.code == "R7401" && !d.file.is_empty()), "{page}: {uses:?}");
+                refused += 1;
+                continue;
+            }
+        };
         let mut host = NoHost;
         runtime.launch(&mut host, LaunchOptions::headless(42, 1_000.0));
         let mut time = 1_000.0;
@@ -135,5 +146,5 @@ fn every_sample_package_runs_without_a_panic() {
         assert!(runtime.root().is_some(), "{page}: the entry screen mounted");
         ran += 1;
     }
-    assert!(ran >= 4, "only {ran} samples launched");
+    assert!(ran + refused >= 4, "only {ran} samples launched and {refused} were refused");
 }

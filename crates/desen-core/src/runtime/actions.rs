@@ -29,8 +29,10 @@ fn handle_maker(value: &Value) -> Option<&Node> {
     value.as_node().filter(|n| matches!(n, Node::Invoke { .. } | Node::Timer { .. }))
 }
 
-fn unsupported(node: &Node) -> EvalError {
-    EvalError::new("R7005", format!("The action `{}` is not supported by this runtime.", node.op()))
+/// An action this engine build does not run. Loading rejects a package
+/// whose code has one (`compile::support`), so a program never gets here.
+fn not_implemented(action: &str) -> EvalError {
+    EvalError::not_implemented(&format!("The action `{action}`"))
 }
 
 impl Run<'_> {
@@ -64,13 +66,10 @@ impl Run<'_> {
                 match &**word {
                     "stop" => cx.w.flags.stop = true,
                     "prevent" => cx.w.flags.prevent = true,
-                    // `close` needs overlay layers, which this runtime has not.
-                    _ => {
-                        return Err(EvalError::new(
-                            "R7005",
-                            format!("`{word}` is not supported by this runtime."),
-                        ));
-                    }
+                    // `close` needs overlay layers, which this build has not;
+                    // another symbol is D2707.
+                    "close" => return Err(not_implemented(word)),
+                    _ => return Err(EvalError::new("D2707", format!("`{word}` is not an action."))),
                 }
                 cx.w.flags.acted = true;
                 cx.w.step(1)
@@ -169,9 +168,9 @@ impl Run<'_> {
         cx.w.flags.acted = true;
         match node {
             // `invoke` and timers on the right side make handles, which
-            // this runtime has not (06 §2.6, §2.8).
+            // this build has not (06 §2.6, §2.8).
             Node::Let { value, .. } | Node::Set { value, .. } if handle_maker(value).is_some() => {
-                Err(handle_maker(value).map_or_else(|| unsupported(node), unsupported))
+                Err(not_implemented(handle_maker(value).map_or(node.op(), Node::op)))
             }
             Node::Let { name, value } => {
                 let value = self.eval(cx, g, locals, value)?;
@@ -233,7 +232,9 @@ impl Run<'_> {
                 self.visibility(cx, g, &target, show);
                 Ok(())
             }
-            other => Err(unsupported(other)),
+            // `focus`, `scroll`, `navigate`, `open`, `copy`, `invoke`,
+            // `cancel`, `reload`, `undo`, `redo` and the timers.
+            other => Err(not_implemented(other.op())),
         }
     }
 

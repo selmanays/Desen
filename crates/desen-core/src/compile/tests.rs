@@ -167,3 +167,99 @@ fn an_each_source_that_reads_its_own_alias_lowers() {
     let cell = program.def(find(&program, "screens/s.dsn#s/cell")).unwrap();
     assert_eq!(cell.repeat.as_ref().unwrap().default_key, DefaultKey::Dynamic);
 }
+
+const APP: &str = "desen 1\n\npackage a/b\n  version: \"0.0.0\"\n  engine: \"1.0\"\n  entry: s\n";
+
+/// An R7401 of `Program::new`: file, line and column, identity, message.
+type Refusal = (String, Option<(u32, u32)>, String, String);
+
+/// What `Program::new` refuses in a package of canonical files.
+fn refused(files: &[(&str, &str)]) -> Vec<Refusal> {
+    let package = package_of(files);
+    for (path, text) in crate::syntax::format_package(&package) {
+        let written = files.iter().find(|(p, _)| *p == path).map(|(_, t)| *t);
+        assert_eq!(written, Some(text.as_str()), "{path} is canonical, so places are its lines");
+    }
+    match Program::new(&package) {
+        Ok(_) => Vec::new(),
+        Err(CompileError::Unimplemented(uses)) => uses
+            .into_iter()
+            .map(|d| {
+                assert_eq!(d.code, "R7401");
+                let at = d.location.map(|l| (l.line, l.column));
+                (d.file, at, d.identity.unwrap_or_default(), d.message)
+            })
+            .collect(),
+        Err(other) => panic!("{other:?}"),
+    }
+}
+
+fn refusal(file: &str, at: Option<(u32, u32)>, identity: &str, what: &str) -> Refusal {
+    let message = format!("{what} is not implemented by this engine build.");
+    (file.to_string(), at, identity.to_string(), message)
+}
+
+#[test]
+fn actions_this_build_does_not_run_stop_the_program() {
+    let screen = "thing s\n  interaction.pointer.click: [\n    set $n = 1,\n    navigate s,\n    \
+                  if $n > 1 then close else [\n      stop,\n      focus self,\n    ],\n  ]\n  \
+                  state.local: { $n = 0, $t: handle<none>? }\n  \
+                  lifecycle.mount: set $t = after 1s do set $n = 2\n";
+    let click = "screens/s.dsn#s@interaction.pointer.click";
+    let mount = "screens/s.dsn#s@lifecycle.mount";
+    assert_eq!(
+        refused(&[("package.dsn", APP), ("screens/s.dsn", screen)]),
+        [
+            refusal("screens/s.dsn", Some((4, 5)), click, "The action `navigate`"),
+            refusal("screens/s.dsn", Some((5, 20)), click, "The action `close`"),
+            refusal("screens/s.dsn", Some((7, 7)), click, "The action `focus`"),
+            refusal("screens/s.dsn", Some((11, 29)), mount, "The action `after`"),
+        ]
+    );
+}
+
+#[test]
+fn functions_keys_and_dependencies_this_build_lacks_stop_the_program() {
+    let manifest = format!("{APP}  uses\n    ui: \"acme/ui@1.0.0\"\n");
+    let screen = "thing s\n  content.text.value: \"{upper($a)} {parse($a, json)} {time-parts($t, utc).year}\"\n  \
+                  state.local: { $a = \"a\", $t: time = time(\"2026-01-01\") }\n  state.history: { $a }\n  \
+                  logic.when(lower($a) == \"x\"): set $a = \"y\"\n\n  \
+                  thing zoned\n    content.text.value: \"{time-parts($t).year} {parse($a, url)}\"\n";
+    let s = "screens/s.dsn#s";
+    let text = format!("{s}@content.text.value");
+    let history = format!("{s}@state.history");
+    let when = format!("{s}@logic.when(lower($a) == \"x\")");
+    let zoned = format!("{s}/zoned@content.text.value");
+    assert_eq!(
+        refused(&[("package.dsn", &manifest), ("screens/s.dsn", screen)]),
+        [
+            refusal("package.dsn", None, "", "The manifest item `uses`"),
+            refusal("screens/s.dsn", Some((2, 25)), &text, "The function `upper`"),
+            refusal("screens/s.dsn", Some((4, 3)), &history, "The key `state.history`"),
+            refusal("screens/s.dsn", Some((5, 3)), &when, "The function `lower`"),
+            refusal("screens/s.dsn", Some((8, 27)), &zoned, "`time-parts` in the `local` zone"),
+            refusal("screens/s.dsn", Some((8, 49)), &zoned, "`parse` in the `url` format"),
+        ]
+    );
+    let screen = "thing s\n  data.binding: { $m = messages() }\n";
+    assert_eq!(
+        refused(&[("package.dsn", APP), ("screens/s.dsn", screen)]),
+        [refusal("screens/s.dsn", Some((2, 3)), &format!("{s}@data.binding"), "The key `data.binding`")]
+    );
+    // A zone that is not written as `utc` may be `local` when it runs.
+    let screen = "thing s\n  content.text.value: \"{time-parts($t, $z).year}\"\n  \
+                  state.local: { $t: time = time(\"2026-01-01\"), $z: local | utc = utc }\n";
+    assert_eq!(
+        refused(&[("package.dsn", APP), ("screens/s.dsn", screen)]),
+        [refusal("screens/s.dsn", Some((2, 25)), &text, "`time-parts` in a zone not written as `utc`")]
+    );
+}
+
+#[test]
+fn what_this_build_implements_lowers() {
+    let screen = "thing s\n  content.text.value: \"{time-parts($t, utc).year} {parse($a, json)}\"\n  \
+                  interaction.pointer.click: [\n    set $a = \"b\",\n    prevent,\n  ]\n  \
+                  state.local: { $a = \"a\", $t: time = time(\"2026-01-01\") }\n";
+    assert!(refused(&[("package.dsn", APP), ("screens/s.dsn", screen)]).is_empty());
+    assert!(Program::new(&playground_package()).is_ok());
+}

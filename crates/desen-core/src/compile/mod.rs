@@ -15,14 +15,18 @@
 //! The program trusts a package that `check` accepted: where a rule is a
 //! check error, lowering keeps going with the most neutral reading instead of
 //! failing (for example an unknown key is simply not a leaf-affecting line).
+//! A package that uses a construct this engine build does not implement is
+//! not lowered at all (`support`).
 
 mod names;
+mod support;
 mod types;
 
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use crate::check::{EachKey, Typing};
+use crate::diag::Diagnostic;
 use crate::schema::{self, Class};
 use crate::syntax::document::{Package, ThingId, ThingTree};
 use crate::syntax::node::{DeclEntry, Node};
@@ -103,8 +107,9 @@ pub enum HandlerKind {
     Listen { thing: Rc<str>, target: CaptureTarget },
     /// `logic.when(c)` and `logic.when(e, changes)`.
     When { test: Value, changes: bool },
-    /// `network.stream($h)` and `network.response($h)`; not run by this
-    /// runtime (spec 06 §3.6 needs handles).
+    /// `network.stream($h)` and `network.response($h)` (06 §3.6). They
+    /// never fire in this build: what makes a handle (`invoke` and the
+    /// timers) is not implemented (`support`), so `$h` holds none.
     Handle { path: &'static str },
 }
 
@@ -162,9 +167,6 @@ pub struct Layer {
     pub locals: Vec<LocalDecl>,
     pub derived: Vec<DerivedDecl>,
     pub events: Vec<EventId>,
-    /// The names `data.binding` declares; this runtime does not load data
-    /// sources (04 §5), so they only explain a failed lookup.
-    pub bindings: Vec<Rc<str>>,
 }
 
 impl Layer {
@@ -267,15 +269,23 @@ pub struct Program {
 }
 
 /// Why a package cannot run at all.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum CompileError {
     /// The manifest's `entry` does not name a screen (D6106 is the check).
     NoEntry,
+    /// The package uses constructs this engine build does not implement:
+    /// an R7401 at each use.
+    Unimplemented(Vec<Diagnostic>),
 }
 
 impl Program {
-    /// Lowers a package document. Only a missing entry screen stops it.
+    /// Lowers a package document. A construct this engine build does not
+    /// implement or a missing entry screen stops it.
     pub fn new(package: &Package) -> Result<Program, CompileError> {
+        let unimplemented = support::unimplemented(package);
+        if !unimplemented.is_empty() {
+            return Err(CompileError::Unimplemented(unimplemented));
+        }
         let types = ProgramTypes::new(package);
         let mut builder =
             Builder { files: Vec::new(), defs: Vec::new(), things: Vec::new(), events: Vec::new() };
@@ -650,11 +660,9 @@ impl Builder {
                 }
                 return;
             }
-            "data.binding" => {
-                def.layer.bindings = declaration_entries(value).iter().map(|e| e.name.clone()).collect();
-                return;
-            }
-            "state.history" => return,
+            // Data sources and history are not implemented by this build;
+            // `support` keeps a package that declares them from lowering.
+            "data.binding" | "state.history" => return,
             _ => {}
         }
         if let Some(kind) = handler_kind(key) {
