@@ -1,10 +1,13 @@
 #!/bin/sh
 # The MVP 2 trial guard (docs/mvp-2.md), run at merge time next to
-# scripts/check.sh. It compares the branch's HEAD with its merge base,
-# `git merge-base HEAD main`, and fails when the playground changed:
+# scripts/check.sh. It judges a candidate branch: it compares the branch's
+# tip (HEAD below) with its merge base with the target, and fails when the
+# playground changed. Run it from the target's checkout, never from the
+# candidate's: the copy of this script that runs is the judge, and a
+# candidate could weaken its own copy.
 #
-#   scripts/trial-guard.sh            compare HEAD with its merge base with main
-#   scripts/trial-guard.sh BRANCH     ... with its merge base with BRANCH
+#   scripts/trial-guard.sh BRANCH           judge BRANCH against main
+#   scripts/trial-guard.sh BRANCH TARGET    ... against TARGET
 #
 # 1. Nothing changed in playground.desen/, scripts/playground.sh,
 #    docs/samples/ or the playground test files. A playground test file the
@@ -29,6 +32,9 @@
 #    is within SWITCH_BUDGET_MS, one 60 Hz frame. The test prints
 #    "selection switch: median <ms> ms ..."; its file is protected, so that
 #    line stays as it is.
+#
+# A candidate's changes to this script and to scripts/check.sh are shown for
+# review; they take effect once merged into the target.
 #
 # HEAD and the merge base are each checked out as a temporary worktree
 # under .work/ and built there, so what runs is the commits, never the
@@ -67,20 +73,29 @@ GUARD_TESTS="web/tests/storage.test.mjs"
 # so a loaded machine still passes.
 SWITCH_BUDGET_MS=16
 
-against="${1:-main}"
-if [ $# -gt 1 ]; then
-  echo "usage: scripts/trial-guard.sh [BRANCH]" >&2
+if [ $# -lt 1 ] || [ $# -gt 2 ]; then
+  echo "usage: scripts/trial-guard.sh BRANCH [TARGET]   (run it from TARGET's checkout)" >&2
   exit 2
 fi
-if ! base=$(git merge-base HEAD "$against"); then
-  echo "trial-guard: no merge base between HEAD and $against" >&2
+candidate="$1"
+against="${2:-main}"
+if ! head=$(git rev-parse --verify --quiet "$candidate^{commit}"); then
+  echo "trial-guard: $candidate is not a commit" >&2
   exit 2
 fi
-if ! git diff --quiet HEAD -- || ! git diff --cached --quiet --; then
-  echo "trial-guard: commit or set aside the changes to tracked files first; the guard compares commits" >&2
+if ! base=$(git merge-base "$head" "$against"); then
+  echo "trial-guard: no merge base between $candidate and $against" >&2
   exit 2
 fi
-head=$(git rev-parse HEAD)
+if [ "$(git rev-parse HEAD)" = "$head" ]; then
+  echo "trial-guard: note: this checkout is the candidate; run the guard from $against's checkout for a verdict the candidate cannot change"
+fi
+for f in scripts/trial-guard.sh scripts/check.sh; do
+  if ! git diff --quiet "$base" "$head" -- "$f"; then
+    echo "trial-guard: note: $candidate changes $f; review it before merging"
+    git --no-pager diff "$base" "$head" -- "$f"
+  fi
+done
 
 # The guard runs these files from HEAD. A branch made before MVP 2 stage S0
 # has none of them yet; one that deletes them fails the guard.
@@ -132,7 +147,7 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 130' INT TERM
 
-echo "trial-guard: HEAD $(git rev-parse --short HEAD) against the merge base $(git rev-parse --short "$base") with $against"
+echo "trial-guard: $candidate ($(git rev-parse --short "$head")) against the merge base $(git rev-parse --short "$base") with $against"
 git worktree add --quiet --detach "$work/head" "$head"
 # shellcheck disable=SC2086 # the lists are space-separated paths without spaces
 untracked=$(git ls-files --others --exclude-standard -- $PROTECTED_DIRS $PROTECTED_TESTS)
