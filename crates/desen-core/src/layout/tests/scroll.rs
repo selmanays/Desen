@@ -1,0 +1,366 @@
+use super::*;
+
+fn scroll(axis: ScrollAxis) -> Scroll {
+    Scroll { axis, ..Scroll::default() }
+}
+
+/// A 300 × 200 scroller under a fill root, with `rows` children of 100 × 50.
+fn list(scene: &mut Scene, config: Scroll, rows: usize) -> (NodeId, Vec<NodeId>) {
+    let root = scene.root(Style {
+        width: SizeValue::Fill,
+        height: SizeValue::Fill,
+        align_children: Alignment::Start,
+        ..Style::DEFAULT
+    });
+    let scroller = scene.add(root, Style { scroll: Some(config), ..sized(px(300.0), px(200.0)) });
+    let kids = (0..rows).map(|_| scene.add(scroller, sized(px(100.0), px(50.0)))).collect();
+    (scroller, kids)
+}
+
+fn state(scene: &Scene, id: NodeId) -> ScrollState {
+    scene.layout.node(id).unwrap().scroll.unwrap()
+}
+
+// --- S3, S4 extent and offset ---------------------------------------------------------
+
+#[test]
+fn extent_is_content_minus_viewport_and_the_offset_is_clamped_to_it() {
+    let mut scene = Scene::new(800.0, 600.0);
+    let config = Scroll { offset: Some(Point::new(40.0, 1000.0)), ..scroll(ScrollAxis::Vertical) };
+    let (scroller, _) = list(&mut scene, config, 10);
+    scene.run();
+    let s = state(&scene, scroller);
+    assert_eq!(s.content_size, Size::new(300.0, 500.0));
+    assert_eq!(s.extent, Point::new(0.0, 300.0));
+    // Clamped on the scrolled axis, 0 on the other.
+    assert_eq!(s.offset, Point::new(0.0, 300.0));
+
+    scene.style(scroller).scroll = Some(Scroll { offset: Some(Point::new(0.0, -20.0)), ..config });
+    scene.run();
+    assert_eq!(state(&scene, scroller).offset, Point::ZERO);
+}
+
+#[test]
+fn unbounded_pan_keeps_any_offset_on_scrolled_axes() {
+    let mut scene = Scene::new(800.0, 600.0);
+    let config = Scroll {
+        offset: Some(Point::new(-50.0, 9999.0)),
+        pan_bounds: PanBounds::Unbounded,
+        ..scroll(ScrollAxis::Both)
+    };
+    let (scroller, _) = list(&mut scene, config, 2);
+    scene.run();
+    assert_eq!(state(&scene, scroller).offset, Point::new(-50.0, 9999.0));
+    // Content never smaller than the box (S3).
+    assert_eq!(state(&scene, scroller).content_size, Size::new(300.0, 200.0));
+}
+
+#[test]
+fn zoom_is_clamped_and_shrinks_the_extent() {
+    let mut scene = Scene::new(800.0, 600.0);
+    let config = Scroll { zoom: 2.0, zoom_min: 0.5, zoom_max: 4.0, ..scroll(ScrollAxis::Vertical) };
+    let (scroller, _) = list(&mut scene, config, 10);
+    scene.run();
+    assert_eq!(state(&scene, scroller).extent, Point::new(0.0, 400.0));
+
+    let cases = [
+        (Scroll { zoom: 10.0, ..config }, 4.0),
+        // A min outside its range counts as 1 (`scroll.zoom.min`).
+        (Scroll { zoom: 0.5, zoom_min: 0.0, ..config }, 1.0),
+        // A max below min counts as min.
+        (Scroll { zoom: 1.0, zoom_min: 2.0, zoom_max: 1.5, ..config }, 2.0),
+        (Scroll { zoom: f64::NAN, ..config }, 1.0),
+    ];
+    for (config, zoom) in cases {
+        scene.style(scroller).scroll = Some(config);
+        scene.run();
+        assert_close(state(&scene, scroller).zoom, zoom);
+    }
+    scene.style(scroller).scroll = Some(Scroll { zoom: 10.0, ..config });
+    scene.run();
+    assert_close(state(&scene, scroller).extent.y, 450.0);
+}
+
+#[test]
+fn zoom_about_a_point_keeps_the_world_point_under_it() {
+    let offset = Point::new(100.0, 40.0);
+    let p = Point::new(150.0, 100.0);
+    let next = zoom_about(offset, 1.0, 2.0, p);
+    // World point under p: before offset + p / 1, after next + p / 2.
+    assert_close(next.x + p.x / 2.0, offset.x + p.x);
+    assert_close(next.y + p.y / 2.0, offset.y + p.y);
+    assert_eq!(zoom_about(offset, 0.0, 2.0, p), offset);
+}
+
+#[test]
+fn an_uncontrolled_rtl_horizontal_scroller_starts_at_its_extent() {
+    let mut scene = Scene::new(800.0, 600.0);
+    scene.env.direction = Direction::Rtl;
+    let root = scene.root(sized(SizeValue::Fill, SizeValue::Fill));
+    let scroller = scene.add(
+        root,
+        Style {
+            flow: Flow::Horizontal,
+            scroll: Some(scroll(ScrollAxis::Horizontal)),
+            ..sized(px(300.0), px(100.0))
+        },
+    );
+    let kids: Vec<NodeId> = (0..10).map(|_| scene.add(scroller, sized(px(100.0), px(10.0)))).collect();
+    scene.run();
+    let s = state(&scene, scroller);
+    assert_eq!(s.extent, Point::new(700.0, 0.0));
+    assert_eq!(s.offset, Point::new(700.0, 0.0));
+    // The px-wide scroller sits at the start (right) edge of the rtl root.
+    assert_close(scene.frame(scroller).x, 500.0);
+    // The first child is at the content's right end, which is in view.
+    assert_close(scene.frame(kids[0]).x, 900.0);
+    assert_rect(scene.viewport(kids[0]), rect(700.0, 0.0, 100.0, 10.0));
+}
+
+#[test]
+fn a_fit_scroller_grows_to_its_max_then_scrolls() {
+    let mut scene = Scene::new(800.0, 600.0);
+    let root = scene.root(Style { align_children: Alignment::Start, ..Style::DEFAULT });
+    let scroller = scene.add(
+        root,
+        Style {
+            max_height: Some(Length::px(200.0)),
+            scroll: Some(scroll(ScrollAxis::Vertical)),
+            ..sized(px(100.0), SizeValue::Fit)
+        },
+    );
+    for _ in 0..10 {
+        scene.add(scroller, sized(px(100.0), px(50.0)));
+    }
+    scene.run();
+    assert_close(scene.frame(scroller).height, 200.0);
+    assert_close(state(&scene, scroller).extent.y, 300.0);
+}
+
+#[test]
+fn fill_on_a_scrolled_axis_takes_the_scrollers_content_box() {
+    let mut scene = Scene::new(800.0, 600.0);
+    let root = scene.root(Style { align_children: Alignment::Start, ..Style::DEFAULT });
+    let pager = scene.add(
+        root,
+        Style {
+            padding: Padding::all(10.0),
+            scroll: Some(scroll(ScrollAxis::Vertical)),
+            ..sized(px(300.0), px(200.0))
+        },
+    );
+    let pages: Vec<NodeId> =
+        (0..3).map(|_| scene.add(pager, sized(SizeValue::Fill, SizeValue::Fill))).collect();
+    scene.run();
+    assert_rect(scene.frame(pages[0]), rect(10.0, 10.0, 280.0, 180.0));
+    assert_rect(scene.frame(pages[2]), rect(10.0, 370.0, 280.0, 180.0));
+    assert_eq!(state(&scene, pager).content_size, Size::new(300.0, 560.0));
+}
+
+#[test]
+fn small_content_is_placed_as_if_there_were_no_scrolling() {
+    let mut scene = Scene::new(800.0, 600.0);
+    let root = scene.root(Style::DEFAULT);
+    let scroller = scene.add(
+        root,
+        Style {
+            justification: Justification::Center,
+            scroll: Some(scroll(ScrollAxis::Vertical)),
+            ..sized(px(300.0), px(200.0))
+        },
+    );
+    let only = scene.add(scroller, sized(px(10.0), px(50.0)));
+    let other =
+        scene.add(root, Style { scroll: Some(scroll(ScrollAxis::Vertical)), ..sized(px(300.0), px(200.0)) });
+    let fixed = scene.add(other, sized(px(10.0), px(50.0)));
+    let grower = scene.add(other, Style { grow: 1.0, ..Style::DEFAULT });
+    scene.run();
+    assert_close(scene.frame(only).y, 75.0);
+    assert_close(scene.frame(fixed).y, 0.0);
+    assert_rect(scene.frame(grower), rect(0.0, 50.0, 300.0, 150.0));
+    assert_close(state(&scene, other).extent.y, 0.0);
+}
+
+#[test]
+fn content_moves_with_offset_and_zoom_but_absolute_children_do_not() {
+    let mut scene = Scene::new(800.0, 600.0);
+    let config = Scroll {
+        offset: Some(Point::new(0.0, 100.0)),
+        zoom: 2.0,
+        zoom_max: 4.0,
+        ..scroll(ScrollAxis::Vertical)
+    };
+    let (scroller, kids) = list(&mut scene, config, 10);
+    let badge = scene.add(
+        scroller,
+        Style {
+            position: PositionMode::Absolute,
+            alignment: Some(Align::TopEnd),
+            ..sized(px(20.0), px(20.0))
+        },
+    );
+    scene.run();
+    assert_rect(scene.frame(kids[3]), rect(0.0, 150.0, 100.0, 50.0));
+    assert_rect(scene.viewport(kids[3]), rect(0.0, 100.0, 200.0, 100.0));
+    assert_rect(scene.viewport(badge), rect(280.0, 0.0, 20.0, 20.0));
+}
+
+// --- G9 sticky ------------------------------------------------------------------------
+
+#[test]
+fn a_sticky_header_holds_to_the_top_of_the_visible_area() {
+    let mut scene = Scene::new(800.0, 600.0);
+    let config = Scroll { offset: Some(Point::new(0.0, 100.0)), ..scroll(ScrollAxis::Vertical) };
+    let root = scene.root(Style::DEFAULT);
+    let scroller = scene.add(root, Style { scroll: Some(config), ..sized(px(300.0), px(200.0)) });
+    let header =
+        scene.add(scroller, Style { position: PositionMode::Sticky, ..sized(SizeValue::Fit, px(30.0)) });
+    for _ in 0..10 {
+        scene.add(scroller, sized(px(100.0), px(50.0)));
+    }
+    let footer = scene.add(
+        scroller,
+        Style {
+            position: PositionMode::Sticky,
+            sticky_edges: EdgeSet::of(&[Edge::Bottom]),
+            sticky_offset: 4.0,
+            ..sized(px(10.0), px(30.0))
+        },
+    );
+    scene.run();
+    assert_rect(scene.frame(header), rect(0.0, 100.0, 300.0, 30.0));
+    assert!(scene.layout.node(header).unwrap().sticky_stuck);
+    assert_close(scene.viewport(header).y, 0.0);
+    // The footer (world y 530) is held 4 px above the visible bottom (300).
+    assert_close(scene.frame(footer).y, 266.0);
+
+    scene.style(scroller).scroll = Some(Scroll { offset: Some(Point::ZERO), ..config });
+    scene.run();
+    assert_close(scene.frame(header).y, 0.0);
+    assert!(!scene.layout.node(header).unwrap().sticky_stuck);
+}
+
+#[test]
+fn a_sticky_thing_never_leaves_its_parents_content_box() {
+    let mut scene = Scene::new(800.0, 600.0);
+    let config = Scroll { offset: Some(Point::new(0.0, 100.0)), ..scroll(ScrollAxis::Vertical) };
+    let root = scene.root(Style::DEFAULT);
+    let scroller = scene.add(root, Style { scroll: Some(config), ..sized(px(300.0), px(200.0)) });
+    let section = scene.add(scroller, Style::DEFAULT);
+    let header = scene.add(section, Style { position: PositionMode::Sticky, ..sized(px(50.0), px(30.0)) });
+    scene.add(section, sized(px(50.0), px(50.0)));
+    scene.add(scroller, sized(px(50.0), px(500.0)));
+    let loose = scene.add(root, Style { position: PositionMode::Sticky, ..sized(px(5.0), px(5.0)) });
+    scene.run();
+    assert_close(scene.frame(header).y, 50.0);
+    // Without an ancestor scroller sticky is relative.
+    assert_close(scene.frame(loose).y, 200.0);
+    assert!(!scene.layout.node(loose).unwrap().sticky_stuck);
+}
+
+// --- S7 virtualization ------------------------------------------------------------------
+
+/// A virtualizing 300 × 200 list of `count` rows; each row is an `each` copy
+/// with a fit height set by its inner block.
+fn virtual_list(scene: &mut Scene, count: usize, offset: f64) -> (NodeId, Vec<NodeId>, Vec<NodeId>) {
+    let root = scene.root(Style::DEFAULT);
+    let scroller = scene.add(
+        root,
+        Style {
+            scroll: Some(Scroll {
+                offset: Some(Point::new(0.0, offset)),
+                virtualization: true,
+                ..Scroll::default()
+            }),
+            ..sized(px(300.0), px(200.0))
+        },
+    );
+    let mut rows = Vec::new();
+    let mut inners = Vec::new();
+    for _ in 0..count {
+        let row = scene.add(scroller, Style { each_group: Some(7), ..Style::DEFAULT });
+        inners.push(scene.add(row, sized(px(10.0), px(50.0))));
+        rows.push(row);
+    }
+    (scroller, rows, inners)
+}
+
+#[test]
+fn virtual_items_outside_the_window_are_culled() {
+    let mut scene = Scene::new(800.0, 600.0);
+    let (scroller, rows, inners) = virtual_list(&mut scene, 1000, 0.0);
+    scene.text.calls = 0;
+    let report = scene.run();
+    assert!(!report.unsettled);
+    // The first copy is measured; the others are estimated from it.
+    assert_close(state(&scene, scroller).content_size.height, 50_000.0);
+    // Window: offset 0 ± one viewport (200) → rows 0..=7 are laid out.
+    for (index, row) in rows.iter().enumerate().take(12) {
+        let node = scene.layout.node(*row).unwrap();
+        assert_eq!(node.culled, index >= 8, "row {index}");
+        assert_rect(node.frame, rect(0.0, 50.0 * index as f64, 300.0, 50.0));
+    }
+    assert!(scene.layout.laid_out_last(&scene.tree, inners[7]));
+    assert!(!scene.layout.node(inners[8]).unwrap().seen);
+    // A never-laid-out descendant of a culled item sits at the item's origin.
+    assert!(scene.layout.has_geometry(&scene.tree, inners[8]));
+    assert_rect(
+        scene.layout.bounds(&scene.tree, inners[8], SpaceRef::Thing(rows[8])).unwrap(),
+        rect(0.0, 0.0, 0.0, 0.0),
+    );
+
+    let config =
+        Scroll { offset: Some(Point::new(0.0, 10_000.0)), virtualization: true, ..Scroll::default() };
+    scene.style(scroller).scroll = Some(config);
+    scene.run();
+    assert!(scene.layout.node(rows[0]).unwrap().culled);
+    assert!(scene.layout.node(rows[195]).unwrap().culled);
+    assert!(!scene.layout.node(rows[196]).unwrap().culled);
+    assert!(!scene.layout.node(rows[207]).unwrap().culled);
+    assert!(scene.layout.node(rows[208]).unwrap().culled);
+}
+
+#[test]
+fn a_measurement_that_differs_from_the_estimate_asks_for_another_pass() {
+    let mut scene = Scene::new(800.0, 600.0);
+    let (_, rows, inners) = virtual_list(&mut scene, 100, 0.0);
+    scene.style(inners[3]).height = px(100.0);
+    let report = scene.run();
+    assert!(report.unsettled);
+    assert_eq!(scene.layout.node(rows[3]).unwrap().measured, Some(Size::new(300.0, 100.0)));
+    // Placed with the estimate this pass: the next row still sits at 200.
+    assert_close(scene.frame(rows[4]).y, 200.0);
+
+    let report = scene.run();
+    assert!(!report.unsettled);
+    assert_close(scene.frame(rows[4]).y, 250.0);
+}
+
+#[test]
+fn virtualization_ends_at_absolute_things_and_inner_scrollers() {
+    let mut scene = Scene::new(800.0, 600.0);
+    let (scroller, _, _) = virtual_list(&mut scene, 0, 0.0);
+    let absolute = scene.add(scroller, Style { position: PositionMode::Absolute, ..Style::DEFAULT });
+    let not_item =
+        scene.add(absolute, Style { each_group: Some(1), y: Length::px(5000.0), ..sized(px(5.0), px(5.0)) });
+    let spacer = scene.add(scroller, sized(px(5.0), px(5000.0)));
+    let far = scene.add(scroller, Style { each_group: Some(2), ..sized(px(5.0), px(5.0)) });
+    scene.run();
+    assert!(!scene.layout.node(not_item).unwrap().culled);
+    assert!(scene.layout.laid_out_last(&scene.tree, spacer));
+    assert!(scene.layout.node(far).unwrap().culled);
+}
+
+// --- geometry.size.intrinsic -------------------------------------------------------------
+
+#[test]
+fn intrinsic_size_is_the_unconstrained_natural_size() {
+    let mut scene = Scene::new(800.0, 600.0);
+    let root = scene.root(sized(px(50.0), SizeValue::Fit));
+    let card = scene.add(root, Style { padding: Padding::all(2.0), ..Style::DEFAULT });
+    scene.text(card, Style::DEFAULT, "hello world");
+    scene.run();
+    assert_close(scene.frame(card).width, 50.0);
+    let intrinsic = scene.layout.intrinsic_size(&scene.tree, card, &mut scene.text);
+    assert_eq!(intrinsic, Size::new(92.0, 24.0));
+}

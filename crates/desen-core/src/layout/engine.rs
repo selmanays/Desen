@@ -1,0 +1,1115 @@
+//! The layout engine: persistent per-node results, the per-layout solver
+//! state, and the top-down arrangement (L11) with scrollers (S2–S7) and
+//! sticky offsets (G9).
+
+use super::geom::{Axis, Matrix, Point, Rect, Size};
+use super::measure::Measure;
+use super::style::{Direction, PanBounds, PositionMode, Scroll, Style, Transform, finite};
+use super::tree::{LayoutTree, NodeId};
+
+/// The deepest node layout visits; deeper nodes are not laid out and are
+/// reported. It bounds the recursion of the solver (roughly 1–2 KiB of
+/// stack per level), so layout never overflows a 1 MiB WebAssembly stack.
+pub const MAX_DEPTH: u32 = 256;
+
+/// Sizes that differ by less than this count as equal when deciding whether
+/// a virtual item's measurement moved its siblings.
+const MEASURE_EPSILON: f64 = 1e-9;
+
+/// What layout needs from the environment (spec 07 §17 DEFAULT_ENVIRONMENT).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Environment {
+    /// The viewport in logical px (G1).
+    pub viewport: Size,
+    /// Device px per logical px (the `screen` space).
+    pub density: f64,
+    /// `responsive.preference.direction`: the direction of screen and layer
+    /// roots that do not set `layout.direction` (L2).
+    pub direction: Direction,
+}
+
+impl Default for Environment {
+    fn default() -> Self {
+        Environment { viewport: Size::new(1280.0, 800.0), density: 1.0, direction: Direction::Ltr }
+    }
+}
+
+impl Environment {
+    fn sanitized(&self) -> Environment {
+        let density = if self.density.is_finite() && self.density > 0.0 { self.density } else { 1.0 };
+        Environment {
+            viewport: Size::new(nonneg(self.viewport.width), nonneg(self.viewport.height)),
+            density,
+            direction: self.direction,
+        }
+    }
+}
+
+/// A scroller's settled state (S3, S4, S6): the `scroll.extent` readout and
+/// the effective `scroll.offset` and `scroll.zoom.value`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ScrollState {
+    /// The content size in world px: the flow's fit size plus padding, never
+    /// smaller than the scroller's box on a scrolled axis.
+    pub content_size: Size,
+    pub extent: Point,
+    pub offset: Point,
+    pub zoom: f64,
+}
+
+/// The settled layout of one node: the data behind its layout readouts.
+#[derive(Debug, Clone, PartialEq)]
+pub struct NodeLayout {
+    /// The node has been laid out at least once, or placed as a culled
+    /// virtual item.
+    pub seen: bool,
+    /// The border box in the parent's child space: the parent's local space,
+    /// or the parent's world space for the in-flow content of a scroller; the
+    /// viewport for roots and `fixed` things. Includes `x`/`y` offsets and
+    /// sticky shifts; excludes the node's own transform.
+    pub frame: Rect,
+    /// The content box in the node's local space (L1).
+    pub content_box: Rect,
+    /// The resolved transform around the origin, in local space (G12).
+    pub transform: Matrix,
+    pub scroll: Option<ScrollState>,
+    /// A virtual item outside its scroller's window in the latest layout
+    /// (S7): placed, but its subtree not laid out.
+    pub culled: bool,
+    /// A virtual item's size from its latest layout (S7).
+    pub measured: Option<Size>,
+    /// `geometry.position.sticky.stuck`.
+    pub sticky_stuck: bool,
+    generation: u32,
+    pass: u64,
+}
+
+impl NodeLayout {
+    pub(super) fn last_pass(&self) -> u64 {
+        self.pass
+    }
+
+    fn fresh(generation: u32) -> Self {
+        NodeLayout {
+            seen: false,
+            frame: Rect::ZERO,
+            content_box: Rect::ZERO,
+            transform: Matrix::IDENTITY,
+            scroll: None,
+            culled: false,
+            measured: None,
+            sticky_stuck: false,
+            generation,
+            pass: 0,
+        }
+    }
+}
+
+/// What one layout pass reports to the runtime.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct LayoutReport {
+    /// A virtual item's measurement differed from the size it was placed
+    /// with, so another pass is needed within LAYOUT_PASSES (S7 step 4).
+    pub unsettled: bool,
+    /// Nodes deeper than [`MAX_DEPTH`]; they and their subtrees were not
+    /// laid out.
+    pub too_deep: Vec<NodeId>,
+}
+
+/// The layout engine of one engine instance. Results persist between
+/// layouts, so readouts of things that were not laid out report their last
+/// values (E1, schema/00 §10.7).
+#[derive(Debug, Default)]
+pub struct Layout {
+    pub(super) nodes: Vec<NodeLayout>,
+    pub(super) env: Environment,
+    pass: u64,
+    stamp: u32,
+    scratch: Scratch,
+}
+
+/// How a parent resolved one axis of a child before asking its size.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) enum AxisIn {
+    /// The final value, already clamped by min and max.
+    Exact(f64),
+    /// Measure the fit size, bounded by the cap when one is given (L5 step 1).
+    Fit(Option<f64>),
+}
+
+/// The box a child is measured and resolved against.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct ChildCtx {
+    /// The available size for the child's own content (L4); `None` is
+    /// unbounded.
+    pub avail: [Option<f64>; 2],
+    /// The containing box for `%` sizes, min and max (L15).
+    pub reference: [Option<f64>; 2],
+}
+
+/// The content box a flow arranges its in-flow children in.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct FlowBox {
+    /// The main and cross extents the flow distributes (`None`: unbounded,
+    /// the node's size on that axis is being measured).
+    pub size: [Option<f64>; 2],
+    pub avail: [Option<f64>; 2],
+    pub reference: [Option<f64>; 2],
+    /// Scrolled axes of a scroller: `%` and `fill` resolve against the
+    /// scroller's content box there (S3).
+    pub scrolled: [bool; 2],
+}
+
+impl FlowBox {
+    pub fn plain(size: [Option<f64>; 2]) -> Self {
+        FlowBox { size, avail: size, reference: size, scrolled: [false; 2] }
+    }
+
+    pub fn ctx(&self) -> ChildCtx {
+        ChildCtx { avail: self.avail, reference: self.reference }
+    }
+}
+
+/// A measurement cache key: the axis inputs plus only those parts of the
+/// context the node itself reads (its content's available width, and the
+/// reference of a `%` min or max). Children never see the context, so
+/// dropping the rest keeps the number of distinct keys per node small.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(super) struct CacheKey([u64; 6]);
+
+impl CacheKey {
+    pub fn new(w: AxisIn, h: AxisIn, ctx: &ChildCtx, style: &Style) -> Self {
+        fn axis(v: AxisIn) -> (u64, u64) {
+            match v {
+                AxisIn::Exact(x) => (0, x.to_bits()),
+                AxisIn::Fit(None) => (1, 0),
+                AxisIn::Fit(Some(c)) => (2, c.to_bits()),
+            }
+        }
+        fn opt(v: Option<f64>, used: bool) -> (u64, u64) {
+            match v.filter(|_| used) {
+                Some(x) => (1, x.to_bits()),
+                None => (0, 0),
+            }
+        }
+        let percent = |l: Option<super::style::Length>| l.is_some_and(|l| l.percent != 0.0);
+        let reads_avail =
+            matches!(style.content, super::style::Content::Text | super::style::Content::Natural { .. })
+                || matches!(style.flow, super::style::Flow::Wrap { .. });
+        let (wt, wv) = axis(w);
+        let (ht, hv) = axis(h);
+        let (at, av) = opt(ctx.avail[0], reads_avail);
+        let (xt, xv) = opt(ctx.reference[0], percent(style.min_width) || percent(style.max_width));
+        let (yt, yv) = opt(ctx.reference[1], percent(style.min_height) || percent(style.max_height));
+        CacheKey([wt | ht << 2 | at << 4 | xt << 5 | yt << 6, wv, hv, av, xv, yv])
+    }
+}
+
+const CACHE_SLOTS: usize = 6;
+
+#[derive(Debug, Clone, Copy, Default)]
+pub(super) struct Cache {
+    stamp: u32,
+    next: u8,
+    len: u8,
+    keys: [CacheKey; CACHE_SLOTS],
+    sizes: [Size; CACHE_SLOTS],
+}
+
+/// Per-node facts derived once per layout.
+#[derive(Debug, Clone, Copy, Default)]
+pub(super) struct Info {
+    pub participates: bool,
+    pub direction: Direction,
+    pub flow_start: u32,
+    pub flow_len: u32,
+    pub out_start: u32,
+    pub out_len: u32,
+    /// The virtualizing scroller whose virtualization domain holds this node.
+    pub virt: Option<NodeId>,
+    /// A virtual item measured for real in this layout (no size override).
+    pub live: bool,
+    pub counted: bool,
+    pub auto_min: [Option<(Option<f64>, f64)>; 2],
+}
+
+/// One in-flow child while its parent's flow runs.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Item {
+    pub id: NodeId,
+    pub cross_in: AxisIn,
+    pub basis: f64,
+    pub main: f64,
+    pub cross: f64,
+    pub grow: f64,
+    pub shrink: f64,
+    pub grower: bool,
+    pub shrinker: bool,
+    pub frozen: bool,
+    pub fills_cross: bool,
+    pub fit_main: bool,
+}
+
+/// A child placed by its parent's flow.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Placed {
+    pub id: NodeId,
+    pub rect: Rect,
+    /// The inputs that measure the child's real size again (S7 step 4).
+    pub w_in: AxisIn,
+    pub h_in: AxisIn,
+    pub ctx: ChildCtx,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct GroupAvg {
+    parent: Option<NodeId>,
+    group: u32,
+    sum: Size,
+    count: u32,
+}
+
+/// The virtualization context of an arrangement: the scroller's window in
+/// world space and the world position of the node being arranged.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct VirtCtx {
+    window: Rect,
+    origin: Point,
+}
+
+#[derive(Debug, Default)]
+pub(super) struct Scratch {
+    pub info: Vec<Info>,
+    pub cache: Vec<Cache>,
+    pub flow_list: Vec<NodeId>,
+    pub out_list: Vec<NodeId>,
+    pub work: Vec<Item>,
+    pub placed: Vec<Placed>,
+    groups: Vec<GroupAvg>,
+    sticky: Vec<NodeId>,
+    order: Vec<(f64, u32, NodeId)>,
+    stack: Vec<(NodeId, u32)>,
+}
+
+pub(super) static FALLBACK_STYLE: Style = Style::DEFAULT;
+
+/// The per-layout solver: borrows the tree, the measurer and the results.
+pub(super) struct Solver<'a> {
+    pub tree: &'a LayoutTree,
+    pub measure: &'a mut dyn Measure,
+    pub nodes: &'a mut Vec<NodeLayout>,
+    pub s: &'a mut Scratch,
+    pub env: Environment,
+    pub pass: u64,
+    pub stamp: u32,
+    pub virtualize: bool,
+    pub unsettled: bool,
+}
+
+impl Layout {
+    pub fn new() -> Self {
+        Layout::default()
+    }
+
+    /// Lays out every root of `tree` in the viewport (one pass of spec 07
+    /// §7.1 step 1): the in-flow tree, then absolute and fixed things, then
+    /// scroll offsets and sticky shifts (L11). Anchors are not implemented.
+    pub fn compute(
+        &mut self,
+        tree: &LayoutTree,
+        env: &Environment,
+        measure: &mut dyn Measure,
+    ) -> LayoutReport {
+        self.env = env.sanitized();
+        self.pass = self.pass.wrapping_add(1);
+        let stamp = self.next_stamp();
+        self.sync_generations(tree);
+        let mut report = LayoutReport::default();
+        let mut solver = Solver {
+            tree,
+            measure,
+            nodes: &mut self.nodes,
+            s: &mut self.scratch,
+            env: self.env,
+            pass: self.pass,
+            stamp,
+            virtualize: true,
+            unsettled: false,
+        };
+        solver.prepare(&mut report.too_deep);
+        for &root in tree.roots() {
+            if solver.info(root).participates {
+                solver.arrange_root(root);
+            }
+        }
+        solver.apply_sticky();
+        report.unsettled = solver.unsettled;
+        report
+    }
+
+    /// The `geometry.size.intrinsic` readout: the natural size with no
+    /// constraint, for the tree as it is now.
+    pub fn intrinsic_size(&mut self, tree: &LayoutTree, id: NodeId, measure: &mut dyn Measure) -> Size {
+        if !tree.contains(id) {
+            return Size::ZERO;
+        }
+        let stamp = self.next_stamp();
+        self.sync_generations(tree);
+        let mut too_deep = Vec::new();
+        let mut solver = Solver {
+            tree,
+            measure,
+            nodes: &mut self.nodes,
+            s: &mut self.scratch,
+            env: self.env,
+            pass: self.pass,
+            stamp,
+            virtualize: false,
+            unsettled: false,
+        };
+        solver.prepare(&mut too_deep);
+        if !solver.info(id).participates {
+            return Size::ZERO;
+        }
+        let unbounded = ChildCtx { avail: [None; 2], reference: [None; 2] };
+        solver.size_node(id, AxisIn::Fit(None), AxisIn::Fit(None), unbounded)
+    }
+
+    /// The settled layout of `id`, or `None` when the id is not in the tree
+    /// that was laid out last.
+    pub fn node(&self, id: NodeId) -> Option<&NodeLayout> {
+        self.nodes.get(id as usize)
+    }
+
+    pub fn environment(&self) -> &Environment {
+        &self.env
+    }
+
+    pub(super) fn last_pass(&self) -> u64 {
+        self.pass
+    }
+
+    /// A new cache stamp; 0 is never used, so a default cache is empty.
+    fn next_stamp(&mut self) -> u32 {
+        self.stamp = self.stamp.wrapping_add(1).max(1);
+        self.stamp
+    }
+
+    /// Resets the state of ids whose slot now holds a different thing.
+    fn sync_generations(&mut self, tree: &LayoutTree) {
+        let capacity = tree.capacity();
+        if self.nodes.len() < capacity {
+            self.nodes.resize_with(capacity, || NodeLayout::fresh(0));
+        }
+        for (index, node) in self.nodes.iter_mut().enumerate() {
+            let generation = tree.generation(index as NodeId).unwrap_or(0);
+            if node.generation != generation {
+                *node = NodeLayout::fresh(generation);
+            }
+        }
+    }
+
+    pub(super) fn state(&self, tree: &LayoutTree, id: NodeId) -> Option<&NodeLayout> {
+        let node = self.nodes.get(id as usize)?;
+        (tree.generation(id) == Some(node.generation)).then_some(node)
+    }
+}
+
+/// The new offset after a zoom change that keeps the world point under the
+/// viewport point `p` in place (S6): `w − p ÷ new_zoom`, where
+/// `w = offset + p ÷ old_zoom`. The runtime passes the pointer or pinch
+/// centre for gestures, and the viewport centre for every other change.
+pub fn zoom_about(offset: Point, old_zoom: f64, new_zoom: f64, p: Point) -> Point {
+    if !(old_zoom > 0.0 && new_zoom > 0.0) {
+        return offset;
+    }
+    let w = Point::new(offset.x + p.x / old_zoom, offset.y + p.y / old_zoom);
+    Point::new(w.x - p.x / new_zoom, w.y - p.y / new_zoom)
+}
+
+/// The effective zoom bounds and value (S6, `scroll.zoom.*` ranges).
+pub fn clamp_zoom(scroll: &Scroll) -> f64 {
+    let min = if scroll.zoom_min.is_finite() && scroll.zoom_min > 0.0 { scroll.zoom_min } else { 1.0 };
+    let max = if scroll.zoom_max.is_finite() && scroll.zoom_max > 0.0 { scroll.zoom_max } else { 1.0 };
+    let max = max.max(min);
+    let value = if scroll.zoom.is_finite() && scroll.zoom > 0.0 { scroll.zoom } else { 1.0 };
+    value.clamp(min, max)
+}
+
+pub(super) fn nonneg(v: f64) -> f64 {
+    if v > 0.0 { v } else { 0.0 }
+}
+
+/// Physical padding.
+#[derive(Debug, Clone, Copy, Default)]
+pub(super) struct Pads {
+    pub left: f64,
+    pub right: f64,
+    pub top: f64,
+    pub bottom: f64,
+}
+
+impl Pads {
+    pub fn along(&self, axis: Axis) -> f64 {
+        match axis {
+            Axis::X => self.left + self.right,
+            Axis::Y => self.top + self.bottom,
+        }
+    }
+}
+
+pub(super) fn physical_pads(style: &Style, direction: Direction) -> Pads {
+    let p = &style.padding;
+    let (start, end) = (nonneg(finite(p.start)), nonneg(finite(p.end)));
+    let (left, right) = match direction {
+        Direction::Ltr => (start, end),
+        Direction::Rtl => (end, start),
+    };
+    Pads { left, right, top: nonneg(finite(p.top)), bottom: nonneg(finite(p.bottom)) }
+}
+
+/// The content box inside a border box of `size` (L1): never negative;
+/// when the paddings exceed a size it is 0 at the start padding's edge.
+pub(super) fn content_box(size: Size, pads: Pads) -> Rect {
+    Rect::new(
+        pads.left,
+        pads.top,
+        nonneg(size.width - pads.left - pads.right),
+        nonneg(size.height - pads.top - pads.bottom),
+    )
+}
+
+pub(super) fn resolve_transform(transform: Option<&Transform>, size: Size) -> Matrix {
+    let Some(t) = transform else { return Matrix::IDENTITY };
+    let ox = t.origin[0].resolve_or_px(Some(size.width));
+    let oy = t.origin[1].resolve_or_px(Some(size.height));
+    let tx = t.translate[0].resolve_or_px(Some(size.width));
+    let ty = t.translate[1].resolve_or_px(Some(size.height));
+    Matrix::translate(ox + tx, oy + ty).then_apply(&t.matrix).then_apply(&Matrix::translate(-ox, -oy))
+}
+
+impl<'a> Solver<'a> {
+    pub fn style(&self, id: NodeId) -> &'a Style {
+        self.tree.style(id).unwrap_or(&FALLBACK_STYLE)
+    }
+
+    pub fn info(&self, id: NodeId) -> Info {
+        self.s.info.get(id as usize).copied().unwrap_or_default()
+    }
+
+    pub fn info_mut(&mut self, id: NodeId) -> Option<&mut Info> {
+        self.s.info.get_mut(id as usize)
+    }
+
+    pub fn node_mut(&mut self, id: NodeId) -> Option<&mut NodeLayout> {
+        self.nodes.get_mut(id as usize)
+    }
+
+    pub fn dir(&self, id: NodeId) -> Direction {
+        self.info(id).direction
+    }
+
+    pub fn pads(&self, id: NodeId) -> Pads {
+        physical_pads(self.style(id), self.dir(id))
+    }
+
+    pub fn flow_child(&self, index: usize) -> NodeId {
+        self.s.flow_list.get(index).copied().unwrap_or(0)
+    }
+
+    /// Derives participation, effective direction, layout-ordered in-flow
+    /// children, out-of-flow children and virtualization domains, top-down
+    /// without recursion.
+    fn prepare(&mut self, too_deep: &mut Vec<NodeId>) {
+        let capacity = self.tree.capacity();
+        self.s.info.clear();
+        self.s.info.resize(capacity, Info::default());
+        if self.s.cache.len() < capacity {
+            self.s.cache.resize(capacity, Cache::default());
+        }
+        self.s.flow_list.clear();
+        self.s.out_list.clear();
+        self.s.groups.clear();
+        self.s.sticky.clear();
+        self.s.work.clear();
+        self.s.placed.clear();
+        let mut stack = std::mem::take(&mut self.s.stack);
+        stack.clear();
+        for &root in self.tree.roots().iter().rev() {
+            let style = self.style(root);
+            let direction = style.direction.unwrap_or(self.env.direction);
+            if let Some(info) = self.info_mut(root) {
+                info.participates = style.visible || style.exiting;
+                info.direction = direction;
+            }
+            if style.visible || style.exiting {
+                stack.push((root, 0));
+            }
+        }
+        let mut order = std::mem::take(&mut self.s.order);
+        while let Some((id, depth)) = stack.pop() {
+            let info = self.info(id);
+            let style = self.style(id);
+            let virtualizing = style.scroll.is_some_and(|s| s.virtualization);
+            let continues_domain = info.virt.is_some()
+                && style.position.in_flow()
+                && style.scroll.is_none()
+                && !style.text_input;
+            order.clear();
+            let out_start = self.s.out_list.len() as u32;
+            for (index, &child) in self.tree.children(id).iter().enumerate() {
+                let cs = self.style(child);
+                if !(cs.visible || cs.exiting) {
+                    continue;
+                }
+                if depth + 1 > MAX_DEPTH {
+                    too_deep.push(child);
+                    continue;
+                }
+                let virt = if !cs.position.in_flow() {
+                    None
+                } else if virtualizing {
+                    Some(id)
+                } else if continues_domain {
+                    info.virt
+                } else {
+                    None
+                };
+                let direction = cs.direction.unwrap_or(info.direction);
+                if let Some(ci) = self.info_mut(child) {
+                    ci.participates = true;
+                    ci.direction = direction;
+                    ci.virt = virt;
+                }
+                if cs.position.in_flow() {
+                    order.push((finite(cs.order), index as u32, child));
+                } else {
+                    self.s.out_list.push(child);
+                }
+            }
+            if order.iter().any(|(o, _, _)| *o != 0.0) {
+                order.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+            }
+            let flow_start = self.s.flow_list.len() as u32;
+            self.s.flow_list.extend(order.iter().map(|(_, _, c)| *c));
+            let out_len = self.s.out_list.len() as u32 - out_start;
+            if let Some(info) = self.info_mut(id) {
+                info.flow_start = flow_start;
+                info.flow_len = order.len() as u32;
+                info.out_start = out_start;
+                info.out_len = out_len;
+            }
+            let pushed_from = stack.len();
+            for &child in self.tree.children(id) {
+                if self.info(child).participates {
+                    stack.push((child, depth + 1));
+                }
+            }
+            stack[pushed_from..].reverse();
+        }
+        self.s.order = order;
+        self.s.stack = stack;
+    }
+
+    pub fn cache_get(&self, id: NodeId, key: &CacheKey) -> Option<Size> {
+        let cache = self.s.cache.get(id as usize)?;
+        if cache.stamp != self.stamp {
+            return None;
+        }
+        let len = cache.len as usize;
+        let index = cache.keys.iter().take(len).position(|k| k == key)?;
+        cache.sizes.get(index).copied()
+    }
+
+    pub fn cache_put(&mut self, id: NodeId, key: CacheKey, size: Size) {
+        let stamp = self.stamp;
+        let Some(cache) = self.s.cache.get_mut(id as usize) else { return };
+        if cache.stamp != stamp {
+            *cache = Cache { stamp, ..Cache::default() };
+        }
+        let slot = cache.next as usize % CACHE_SLOTS;
+        if let (Some(k), Some(s)) = (cache.keys.get_mut(slot), cache.sizes.get_mut(slot)) {
+            *k = key;
+            *s = size;
+        }
+        cache.next = ((slot + 1) % CACHE_SLOTS) as u8;
+        cache.len = (cache.len + 1).min(CACHE_SLOTS as u8);
+    }
+
+    fn clear_cache(&mut self, id: NodeId) {
+        if let Some(cache) = self.s.cache.get_mut(id as usize) {
+            *cache = Cache::default();
+        }
+    }
+
+    // --- Virtualization (S7) ---------------------------------------------
+
+    pub fn is_virtual_item(&self, id: NodeId) -> bool {
+        self.virtualize && self.info(id).virt.is_some() && self.style(id).each_group.is_some()
+    }
+
+    /// The size a virtual item is placed with instead of being measured:
+    /// its measured size, else the average of its measured siblings of the
+    /// same `each` (S7 step 2). `None` makes the item measure for real.
+    pub fn virtual_override(&mut self, id: NodeId) -> Option<Size> {
+        if !self.is_virtual_item(id) || self.info(id).live {
+            return None;
+        }
+        if let Some(measured) = self.nodes.get(id as usize).and_then(|n| n.measured) {
+            return Some(measured);
+        }
+        if let Some(average) = self.group_average(id) {
+            return Some(average);
+        }
+        if let Some(info) = self.info_mut(id) {
+            info.live = true;
+        }
+        None
+    }
+
+    fn group_key(&self, id: NodeId) -> Option<(Option<NodeId>, u32)> {
+        Some((self.tree.parent(id), self.style(id).each_group?))
+    }
+
+    fn group_index(&mut self, parent: Option<NodeId>, group: u32) -> usize {
+        let key = |g: &GroupAvg| (g.parent, g.group);
+        match self.s.groups.binary_search_by(|g| key(g).cmp(&(parent, group))) {
+            Ok(index) => index,
+            Err(index) => {
+                let mut avg = GroupAvg { parent, group, sum: Size::ZERO, count: 0 };
+                if let Some(p) = parent {
+                    for &sibling in self.tree.children(p) {
+                        if self.style(sibling).each_group == Some(group)
+                            && let Some(m) = self.nodes.get(sibling as usize).and_then(|n| n.measured)
+                        {
+                            avg.sum.width += m.width;
+                            avg.sum.height += m.height;
+                            avg.count += 1;
+                        }
+                    }
+                }
+                self.s.groups.insert(index, avg);
+                index
+            }
+        }
+    }
+
+    fn group_average(&mut self, id: NodeId) -> Option<Size> {
+        let (parent, group) = self.group_key(id)?;
+        let index = self.group_index(parent, group);
+        let avg = self.s.groups.get(index)?;
+        (avg.count > 0).then(|| {
+            let n = avg.count as f64;
+            Size::new(avg.sum.width / n, avg.sum.height / n)
+        })
+    }
+
+    /// Counts a first copy's real size toward its group's estimate, so the
+    /// other copies are placed with it in the same layout.
+    pub fn note_live_size(&mut self, id: NodeId, size: Size) {
+        let info = self.info(id);
+        if !self.is_virtual_item(id) || !info.live || info.counted {
+            return;
+        }
+        if self.nodes.get(id as usize).is_some_and(|n| n.measured.is_some()) {
+            return;
+        }
+        let Some((parent, group)) = self.group_key(id) else { return };
+        let index = self.group_index(parent, group);
+        if let Some(avg) = self.s.groups.get_mut(index) {
+            avg.sum.width += size.width;
+            avg.sum.height += size.height;
+            avg.count += 1;
+        }
+        if let Some(info) = self.info_mut(id) {
+            info.counted = true;
+        }
+    }
+
+    // --- Arrangement (L11) -------------------------------------------------
+
+    fn arrange_root(&mut self, root: NodeId) {
+        let vp = self.env.viewport;
+        let style = self.style(root);
+        let frame = match style.position {
+            PositionMode::Absolute | PositionMode::Fixed => self.out_of_flow_frame(root, vp),
+            PositionMode::Relative | PositionMode::Sticky => {
+                // L13: the viewport is the available size and the % and fill
+                // reference; a root is never stretched and sits at the
+                // viewport's start.
+                let refs = [Some(vp.width), Some(vp.height)];
+                let ctx = ChildCtx { avail: refs, reference: refs };
+                let w = self.box_axis_in(root, Axis::X, vp.width, ctx.reference);
+                let h = self.box_axis_in(root, Axis::Y, vp.height, ctx.reference);
+                let size = self.size_node(root, w, h, ctx);
+                let x = match self.dir(root) {
+                    Direction::Ltr => 0.0,
+                    Direction::Rtl => vp.width - size.width,
+                };
+                let dx = style.x.resolve_or_px(Some(vp.width));
+                let dy = style.y.resolve_or_px(Some(vp.height));
+                Rect::new(x + dx, dy, size.width, size.height)
+            }
+        };
+        if let Some(node) = self.node_mut(root) {
+            node.frame = frame;
+        }
+        self.arrange(root, frame.size(), None);
+    }
+
+    /// The axis input of a child sized against a whole box: roots in the
+    /// viewport and `absolute`/`fixed` things in their containing box.
+    fn box_axis_in(&self, id: NodeId, axis: Axis, extent: f64, reference: [Option<f64>; 2]) -> AxisIn {
+        use super::style::SizeValue;
+        match self.style(id).size(axis) {
+            SizeValue::Length(l) => match l.resolve(Some(extent)) {
+                Some(v) => AxisIn::Exact(self.clamp(id, axis, v, reference)),
+                None => AxisIn::Fit(None),
+            },
+            SizeValue::Fill => AxisIn::Exact(self.clamp(id, axis, extent, reference)),
+            SizeValue::Fit => AxisIn::Fit(None),
+        }
+    }
+
+    /// Sizes and places an `absolute` (in `container`, the parent's bounds)
+    /// or `fixed` (in the viewport) thing: aligned when `alignment` is set,
+    /// then offset by `x` and `y` (G3, G5).
+    fn out_of_flow_frame(&mut self, id: NodeId, container: Size) -> Rect {
+        let style = self.style(id);
+        let container = if style.position == PositionMode::Fixed { self.env.viewport } else { container };
+        let refs = [Some(container.width), Some(container.height)];
+        let ctx = ChildCtx { avail: refs, reference: refs };
+        let w = self.box_axis_in(id, Axis::X, container.width, refs);
+        let h = self.box_axis_in(id, Axis::Y, container.height, refs);
+        let size = self.size_node(id, w, h, ctx);
+        let (mut x, mut y) = (0.0, 0.0);
+        if let Some(align) = style.alignment {
+            x = align_h(align.horizontal(), self.dir(id), container.width, size.width);
+            y = align_v(align.vertical(), container.height, size.height);
+        }
+        x += style.x.resolve_or_px(Some(container.width));
+        y += style.y.resolve_or_px(Some(container.height));
+        Rect::new(x, y, size.width, size.height)
+    }
+
+    /// Lays out `id` at `size` (its frame position is set by the caller):
+    /// its content box, transform, scroller state, in-flow children, then
+    /// its absolute and fixed children.
+    fn arrange(&mut self, id: NodeId, size: Size, vctx: Option<VirtCtx>) {
+        let style = self.style(id);
+        let pads = self.pads(id);
+        let cb = content_box(size, pads);
+        let pass = self.pass;
+        if let Some(node) = self.node_mut(id) {
+            node.seen = true;
+            node.pass = pass;
+            node.culled = false;
+            node.frame.width = size.width;
+            node.frame.height = size.height;
+            node.content_box = cb;
+            node.transform = resolve_transform(style.transform.as_ref(), size);
+            node.scroll = None;
+            node.sticky_stuck = false;
+        }
+        if style.position == PositionMode::Sticky {
+            self.s.sticky.push(id);
+        }
+        let inner = [Some(cb.width), Some(cb.height)];
+        let (fb, child_vctx) = match style.scroll {
+            Some(scroll) => self.arrange_scroller(id, size, cb, pads, scroll),
+            None => (FlowBox::plain(inner), vctx),
+        };
+        let info = self.info(id);
+        if info.flow_len > 0 {
+            let base = self.s.placed.len();
+            self.run_flow(id, &fb, true);
+            let count = self.s.placed.len() - base;
+            for i in 0..count {
+                let Some(placed) = self.s.placed.get(base + i).copied() else { break };
+                self.arrange_in_flow(placed, child_vctx);
+            }
+            self.s.placed.truncate(base);
+        }
+        for i in 0..info.out_len as usize {
+            let Some(child) = self.s.out_list.get(info.out_start as usize + i).copied() else { break };
+            let frame = self.out_of_flow_frame(child, size);
+            if let Some(node) = self.node_mut(child) {
+                node.frame = frame;
+            }
+            self.arrange(child, frame.size(), None);
+        }
+    }
+
+    fn arrange_in_flow(&mut self, placed: Placed, vctx: Option<VirtCtx>) {
+        let child = placed.id;
+        let mut rect = placed.rect;
+        let virtual_item = vctx.is_some() && self.is_virtual_item(child);
+        if let Some(ctx) = vctx.filter(|_| virtual_item) {
+            let world = Rect::new(rect.x + ctx.origin.x, rect.y + ctx.origin.y, rect.width, rect.height);
+            if !world.intersects(&ctx.window) {
+                if let Some(node) = self.node_mut(child) {
+                    node.seen = true;
+                    node.culled = true;
+                    node.frame = rect;
+                }
+                return;
+            }
+            if !self.info(child).live {
+                // In the window: measure for real (S7 step 4); a changed size
+                // moves the items after it, so another pass must follow.
+                if let Some(info) = self.info_mut(child) {
+                    info.live = true;
+                }
+                self.clear_cache(child);
+                let actual = self.size_node(child, placed.w_in, placed.h_in, placed.ctx);
+                if (actual.width - rect.width).abs() > MEASURE_EPSILON
+                    || (actual.height - rect.height).abs() > MEASURE_EPSILON
+                {
+                    self.unsettled = true;
+                }
+                rect.width = actual.width;
+                rect.height = actual.height;
+            }
+        }
+        if let Some(node) = self.node_mut(child) {
+            node.frame = rect;
+        }
+        let cs = self.style(child);
+        let child_ctx =
+            vctx.filter(|_| cs.position.in_flow() && cs.scroll.is_none() && !cs.text_input).map(|ctx| {
+                VirtCtx {
+                    window: ctx.window,
+                    origin: Point::new(ctx.origin.x + rect.x, ctx.origin.y + rect.y),
+                }
+            });
+        self.arrange(child, rect.size(), child_ctx);
+        if virtual_item && let Some(node) = self.node_mut(child) {
+            node.measured = Some(rect.size());
+        }
+    }
+
+    /// S3, S4, S6: measures the content on the scrolled axes with unbounded
+    /// space, clamps zoom and offset, and returns the box the content is
+    /// arranged in plus the virtualization window (S7).
+    fn arrange_scroller(
+        &mut self,
+        id: NodeId,
+        size: Size,
+        cb: Rect,
+        pads: Pads,
+        scroll: Scroll,
+    ) -> (FlowBox, Option<VirtCtx>) {
+        let scrolled = [scroll.axis.scrolls(Axis::X), scroll.axis.scrolls(Axis::Y)];
+        let inner = [Some(cb.width), Some(cb.height)];
+        let open = |axis: usize| if scrolled[axis] { None } else { inner[axis] };
+        let measure_box =
+            FlowBox { size: [open(0), open(1)], avail: [open(0), open(1)], reference: inner, scrolled };
+        let extent =
+            if self.info(id).flow_len > 0 { self.run_flow(id, &measure_box, false) } else { Size::ZERO };
+        let own_w = self.content_fit(id, Axis::X, Some(cb.height), open(0));
+        let own_h = self.content_fit(id, Axis::Y, Some(cb.width), open(0));
+        let content = |axis: Axis, own: f64, box_size: f64| {
+            if scrolled[axis.index()] {
+                (own.max(extent.get(axis)) + pads.along(axis)).max(box_size)
+            } else {
+                box_size
+            }
+        };
+        let content_size =
+            Size::new(content(Axis::X, own_w, size.width), content(Axis::Y, own_h, size.height));
+        let flow_size = [
+            Some(nonneg(content_size.width - pads.along(Axis::X))),
+            Some(nonneg(content_size.height - pads.along(Axis::Y))),
+        ];
+        let fb = FlowBox { size: flow_size, avail: [open(0), open(1)], reference: inner, scrolled };
+
+        let zoom = clamp_zoom(&scroll);
+        let view = Size::new(size.width / zoom, size.height / zoom);
+        let extent = Point::new(
+            if scrolled[0] { nonneg(content_size.width - view.width) } else { 0.0 },
+            if scrolled[1] { nonneg(content_size.height - view.height) } else { 0.0 },
+        );
+        let start_x = match self.dir(id) {
+            Direction::Ltr => 0.0,
+            Direction::Rtl => extent.x,
+        };
+        let requested =
+            scroll.offset.map_or(Point::new(start_x, 0.0), |o| Point::new(finite(o.x), finite(o.y)));
+        let clamp_axis = |value: f64, max: f64, axis: usize| {
+            if !scrolled[axis] {
+                0.0
+            } else if scroll.pan_bounds == PanBounds::Unbounded {
+                value
+            } else {
+                value.clamp(0.0, max)
+            }
+        };
+        let offset = Point::new(clamp_axis(requested.x, extent.x, 0), clamp_axis(requested.y, extent.y, 1));
+        if let Some(node) = self.node_mut(id) {
+            node.scroll = Some(ScrollState { content_size, extent, offset, zoom });
+        }
+        let vctx = scroll.virtualization.then(|| {
+            // VIRTUALIZATION_MARGIN: one viewport length (in world px) on
+            // each side of every scrolled axis.
+            let mx = if scrolled[0] { view.width } else { 0.0 };
+            let my = if scrolled[1] { view.height } else { 0.0 };
+            VirtCtx {
+                window: Rect::new(
+                    offset.x - mx,
+                    offset.y - my,
+                    view.width + 2.0 * mx,
+                    view.height + 2.0 * my,
+                ),
+                origin: Point::ZERO,
+            }
+        });
+        (fb, vctx)
+    }
+
+    // --- Sticky (G9) -----------------------------------------------------
+
+    fn apply_sticky(&mut self) {
+        let sticky = std::mem::take(&mut self.s.sticky);
+        for &id in &sticky {
+            self.stick(id);
+        }
+        self.s.sticky = sticky;
+    }
+
+    /// Shifts a sticky thing so each of its edges stays `offset` px inside
+    /// the nearest scroller's visible area, never leaving its parent's
+    /// content box. Without an in-flow path to a scroller it stays relative.
+    fn stick(&mut self, id: NodeId) {
+        let Some(parent) = self.tree.parent(id) else { return };
+        let (Some(rect), Some(parent_origin), Some(scroller)) = self.sticky_geometry(id, parent) else {
+            return;
+        };
+        let Some(scroll) = self.nodes.get(scroller as usize).and_then(|n| n.scroll) else { return };
+        let Some(scroller_node) = self.nodes.get(scroller as usize) else { return };
+        let visible = Rect::new(
+            scroll.offset.x,
+            scroll.offset.y,
+            scroller_node.frame.width / scroll.zoom,
+            scroller_node.frame.height / scroll.zoom,
+        );
+        let limit = if parent == scroller {
+            // The scroller's content area, which scrolls, rather than its box.
+            let pads = self.pads(scroller);
+            Rect::new(
+                pads.left,
+                pads.top,
+                nonneg(scroll.content_size.width - pads.along(Axis::X)),
+                nonneg(scroll.content_size.height - pads.along(Axis::Y)),
+            )
+        } else {
+            let Some(cb) = self.nodes.get(parent as usize).map(|n| n.content_box) else { return };
+            Rect::new(parent_origin.x + cb.x, parent_origin.y + cb.y, cb.width, cb.height)
+        };
+        let style = self.style(id);
+        let edges = style.sticky_edges;
+        let offset = nonneg(finite(style.sticky_offset));
+        let (start_is_left, end_is_right) = match self.dir(id) {
+            Direction::Ltr => (true, true),
+            Direction::Rtl => (false, false),
+        };
+        use super::style::Edge;
+        let left = edges.contains(Edge::Left)
+            || (edges.contains(Edge::Start) && start_is_left)
+            || (edges.contains(Edge::End) && !end_is_right);
+        let right = edges.contains(Edge::Right)
+            || (edges.contains(Edge::End) && end_is_right)
+            || (edges.contains(Edge::Start) && !start_is_left);
+        let dy = stick_axis(
+            edges.contains(Edge::Top),
+            edges.contains(Edge::Bottom),
+            (rect.y, rect.bottom()),
+            (visible.y, visible.bottom()),
+            (limit.y, limit.bottom()),
+            offset,
+        );
+        let dx = stick_axis(
+            left,
+            right,
+            (rect.x, rect.right()),
+            (visible.x, visible.right()),
+            (limit.x, limit.right()),
+            offset,
+        );
+        if let Some(node) = self.node_mut(id) {
+            node.frame.x += dx;
+            node.frame.y += dy;
+            node.sticky_stuck = dx != 0.0 || dy != 0.0;
+        }
+    }
+
+    /// The thing's rect and its parent's origin in the nearest scroller's
+    /// world space, and that scroller.
+    fn sticky_geometry(&self, id: NodeId, parent: NodeId) -> (Option<Rect>, Option<Point>, Option<NodeId>) {
+        let mut origin = Point::ZERO;
+        let mut cur = parent;
+        let mut child = id;
+        loop {
+            let child_style = self.style(child);
+            if !child_style.position.in_flow() {
+                return (None, None, None);
+            }
+            if self.style(cur).scroll.is_some() {
+                break;
+            }
+            let Some(frame) = self.nodes.get(cur as usize).map(|n| n.frame) else {
+                return (None, None, None);
+            };
+            origin.x += frame.x;
+            origin.y += frame.y;
+            let Some(next) = self.tree.parent(cur) else { return (None, None, None) };
+            child = cur;
+            cur = next;
+        }
+        let Some(frame) = self.nodes.get(id as usize).map(|n| n.frame) else { return (None, None, None) };
+        let rect = Rect::new(origin.x + frame.x, origin.y + frame.y, frame.width, frame.height);
+        (Some(rect), Some(origin), Some(cur))
+    }
+}
+
+/// The sticky shift along one axis: the near edge wins over the far edge.
+fn stick_axis(
+    near: bool,
+    far: bool,
+    (lo, hi): (f64, f64),
+    (view_lo, view_hi): (f64, f64),
+    (limit_lo, limit_hi): (f64, f64),
+    offset: f64,
+) -> f64 {
+    let mut shift = 0.0;
+    if far {
+        shift = (view_hi - offset - hi).min(0.0);
+    }
+    if near {
+        let push = (view_lo + offset - lo).max(0.0);
+        if push > 0.0 {
+            shift = push;
+        }
+    }
+    let max_shift = (limit_hi - hi).max(0.0);
+    let min_shift = (limit_lo - lo).min(0.0);
+    shift.clamp(min_shift, max_shift)
+}
+
+pub(super) fn align_h(h: super::style::HAlign, dir: Direction, avail: f64, size: f64) -> f64 {
+    use super::style::HAlign;
+    let free = avail - size;
+    match (h, dir) {
+        (HAlign::Left, _) | (HAlign::Start, Direction::Ltr) | (HAlign::End, Direction::Rtl) => 0.0,
+        (HAlign::Right, _) | (HAlign::End, Direction::Ltr) | (HAlign::Start, Direction::Rtl) => free,
+        (HAlign::Center, _) => free / 2.0,
+    }
+}
+
+pub(super) fn align_v(v: super::style::VAlign, avail: f64, size: f64) -> f64 {
+    use super::style::VAlign;
+    match v {
+        VAlign::Top => 0.0,
+        VAlign::Center => (avail - size) / 2.0,
+        VAlign::Bottom => avail - size,
+    }
+}
