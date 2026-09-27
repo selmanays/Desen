@@ -311,6 +311,14 @@ pub fn is_reserved(f: &KeyFields) -> bool {
         || (only(true, false, false) && (matches("`") || matches("~")))
 }
 
+/// Whether the view takes a chord AppKit offers it as a key equivalent,
+/// before the menus see it: a Command chord the system does not keep
+/// ([`is_reserved`]), while the view is the first responder of the key
+/// window. AppKit offers key equivalents to every view of its windows.
+pub fn takes_key_equivalent(f: &KeyFields, key_window: bool, first_responder: bool) -> bool {
+    modifiers(f.modifier_flags).cmd && key_window && first_responder && !is_reserved(f)
+}
+
 /// The modifier key a `flagsChanged:` event is about and whether it went
 /// down, or `None` for Caps Lock, Fn and anything else. The left and right
 /// keys have their own device bits in `modifierFlags`; an event without
@@ -565,6 +573,18 @@ mod tests {
         let mut dvorak = press(0x07, "q", "q", FLAG_COMMAND);
         dvorak.ignoring = "x".into();
         assert!(is_reserved(&dvorak));
+    }
+
+    #[test]
+    fn the_view_takes_the_command_chords_of_its_key_window() {
+        let copy = press(0x08, "c", "c", FLAG_COMMAND);
+        assert!(takes_key_equivalent(&copy, true, true));
+        assert!(!takes_key_equivalent(&copy, false, true), "a window that is not key");
+        assert!(!takes_key_equivalent(&copy, true, false), "another responder has the keys");
+        let quit = press(0x0C, "q", "q", FLAG_COMMAND);
+        assert!(!takes_key_equivalent(&quit, true, true), "the menus have ⌘Q");
+        let control = press(0x08, "\u{3}", "c", FLAG_CONTROL);
+        assert!(!takes_key_equivalent(&control, true, true), "not a Command chord");
     }
 
     #[test]

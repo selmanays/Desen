@@ -137,18 +137,12 @@ extern "C" fn perform_key_equivalent(this: Id_, _cmd: Sel, event: Id_) -> BOOL {
         let Some(state) = state_of(this) else { return NO };
         // SAFETY: AppKit passes a live NSEvent for the call's duration.
         let Some(e) = (unsafe { NSEvent::from_ptr(event) }) else { return NO };
-        if !modifiers(e.modifier_flags()).cmd {
-            return NO;
-        }
         // SAFETY: `this` is a live view; main thread.
         let Some(window) = (unsafe { appkit::view_window(this) }) else { return NO };
         // SAFETY: `-firstResponder` returns a +0 NSResponder or nil.
         let first: Id_ = unsafe { send(window.as_object(), sel!(c"firstResponder"), ()) };
-        if !window.is_key() || first != this {
-            return NO;
-        }
         let fields = e.key_fields();
-        if keys::is_reserved(&fields) {
+        if !keys::takes_key_equivalent(&fields, window.is_key(), first == this) {
             return NO;
         }
         // SAFETY: AppKit's event, for the call's duration.
