@@ -5,8 +5,8 @@
 #![forbid(unsafe_code)]
 
 use desen_frame::{
-    ColorScheme, Contrast, Direction, EnvironmentUpdate, EnvironmentValues, Modality, Os, Permission,
-    Permissions, PointerKind, ShellKind, Viewport,
+    ColorScheme, Contrast, Direction, EnvironmentUpdate, EnvironmentValues, KeyRepeat, Modality, Os,
+    Permission, Permissions, PointerKind, ShellKind, Viewport,
 };
 
 /// What the shell reads from AppKit at one moment.
@@ -18,7 +18,7 @@ pub struct Readings {
     pub density: f64,
     pub color_scheme: ColorScheme,
     /// The formatting locale as a BCP 47 tag (09 §4.5 item 3): on macOS
-    /// the Region setting's, `NSLocale.currentLocale`.
+    /// the Region setting's, the current `NSLocale`.
     pub locale: String,
     pub direction: Direction,
     /// An IANA name (`NSTimeZone.localTimeZone.name`).
@@ -38,8 +38,9 @@ pub struct Readings {
 impl Readings {
     /// The whole environment. A Mac has a fine pointer that hovers and a
     /// keyboard; text scale is 1 (macOS has no system-wide text size). The
-    /// platform settings of 07 §17 are not read yet, so the engine uses its
-    /// constants; this shell asks for no permission, so each is
+    /// platform settings of 07 §17 are the session's
+    /// ([`PlatformSettings`]); without them the engine uses its
+    /// constants. This shell asks for no permission, so each is
     /// `unsupported`.
     pub fn values(&self) -> EnvironmentValues {
         EnvironmentValues {
@@ -74,6 +75,65 @@ impl Readings {
                 notifications: Permission::Unsupported,
             },
         }
+    }
+}
+
+/// The user's settings of 07 §17 item 4 that macOS has: the double-click
+/// interval, key repeat and the caret's blink. macOS has no line length
+/// for the wheel, so `scroll-line` stays `none` and the core uses
+/// WHEEL_LINE.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct PlatformSettings {
+    pub multi_click: Option<f64>,
+    pub key_repeat: Option<KeyRepeat>,
+    pub caret_blink: Option<f64>,
+}
+
+impl PlatformSettings {
+    /// The settings from macOS's values: the double-click interval and the
+    /// key repeat's delay and interval in seconds (`NSEvent`), and the
+    /// caret's on and off periods in ms where the user set them
+    /// (`NSTextInsertionPointBlinkPeriodOn`, `…Off`). A value that is not
+    /// a positive number is no setting.
+    pub fn from_macos(
+        double_click_s: f64,
+        repeat_delay_s: f64,
+        repeat_interval_s: f64,
+        blink_on_ms: Option<f64>,
+        blink_off_ms: Option<f64>,
+    ) -> PlatformSettings {
+        let ms = |s: f64| Some(s * 1000.0).filter(|v| v.is_finite() && *v > 0.0);
+        let key_repeat = match (ms(repeat_delay_s), ms(repeat_interval_s)) {
+            (Some(delay), Some(interval)) => Some(KeyRepeat { delay, interval }),
+            _ => None,
+        };
+        PlatformSettings {
+            multi_click: ms(double_click_s),
+            key_repeat,
+            caret_blink: caret_blink(blink_on_ms, blink_off_ms),
+        }
+    }
+
+    /// Puts the settings into `values`.
+    pub fn apply(&self, values: &mut EnvironmentValues) {
+        values.multi_click = self.multi_click;
+        values.key_repeat = self.key_repeat;
+        values.caret_blink = self.caret_blink;
+    }
+}
+
+/// `caret-blink` from macOS's two periods. The spec has one phase for on
+/// and off (07 §17 item 4); macOS has one of each. One set alone is the
+/// phase; two keep the blink's cycle, their mean; no off period is a
+/// caret that never blinks (0). Unset, the core uses CARET_BLINK.
+pub fn caret_blink(on_ms: Option<f64>, off_ms: Option<f64>) -> Option<f64> {
+    let valid = |v: Option<f64>| v.filter(|v| v.is_finite() && *v >= 0.0);
+    match (valid(on_ms), valid(off_ms)) {
+        (_, Some(0.0)) => Some(0.0),
+        (Some(0.0), _) => None,
+        (Some(on), Some(off)) => Some((on + off) / 2.0),
+        (Some(phase), None) | (None, Some(phase)) => Some(phase),
+        (None, None) => None,
     }
 }
 
@@ -158,7 +218,7 @@ pub fn diff(old: &EnvironmentValues, new: &EnvironmentValues) -> Option<Environm
 
 #[cfg(test)]
 mod tests {
-    use desen_frame::{Insets, KeyRepeat};
+    use desen_frame::Insets;
 
     use super::*;
 
@@ -203,6 +263,35 @@ mod tests {
         );
         assert!(!values.suspended && values.clipboard_formats.is_none());
         assert_eq!(values.permissions.camera, Permission::Unsupported);
+    }
+
+    #[test]
+    fn macos_settings_in_ms() {
+        let settings = PlatformSettings::from_macos(0.5, 0.25, 0.03, None, None);
+        assert_eq!(settings.multi_click, Some(500.0));
+        assert_eq!(settings.key_repeat, Some(KeyRepeat { delay: 250.0, interval: 30.0 }));
+        assert_eq!(settings.caret_blink, None, "unset: the core's CARET_BLINK");
+        let none = PlatformSettings::from_macos(0.0, f64::NAN, 0.03, None, None);
+        assert_eq!((none.multi_click, none.key_repeat), (None, None));
+        let mut values = readings().values();
+        let settings = PlatformSettings { caret_blink: Some(530.0), ..settings };
+        settings.apply(&mut values);
+        assert_eq!(
+            (values.multi_click, values.key_repeat, values.caret_blink, values.scroll_line),
+            (Some(500.0), settings.key_repeat, Some(530.0), None)
+        );
+    }
+
+    #[test]
+    fn the_caret_blinks_with_one_phase() {
+        assert_eq!(caret_blink(None, None), None);
+        assert_eq!(caret_blink(Some(500.0), Some(500.0)), Some(500.0));
+        assert_eq!(caret_blink(Some(600.0), Some(400.0)), Some(500.0), "the cycle stays");
+        assert_eq!(caret_blink(Some(700.0), None), Some(700.0));
+        assert_eq!(caret_blink(None, Some(300.0)), Some(300.0));
+        assert_eq!(caret_blink(Some(500.0), Some(0.0)), Some(0.0), "never off: a steady caret");
+        assert_eq!(caret_blink(Some(0.0), Some(500.0)), None, "never on is no caret the spec has");
+        assert_eq!(caret_blink(Some(-1.0), Some(f64::INFINITY)), None);
     }
 
     #[test]

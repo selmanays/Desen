@@ -6,14 +6,19 @@
 //! ```
 //!
 //! The shell sees addresses and blobs only. Every file is replaced whole:
-//! written to a temporary file beside it, then renamed over it, so a crash
-//! leaves the old value or the new one.
+//! written to a temporary file beside it, synced, then renamed over it,
+//! and the folder synced, so a crash leaves the old value or the new one.
+//! A running app writes stored values on a thread of their own
+//! ([`StorageWriter`]).
 
 #![forbid(unsafe_code)]
 
+use std::collections::VecDeque;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
+use std::thread::JoinHandle;
 
 use desen_core::base::sha256::{sha256, to_hex};
 
@@ -100,7 +105,8 @@ fn dev_name(source: Option<&Path>) -> Result<String, Problem> {
 }
 
 /// Replaces `path` with `bytes`: a temporary file beside it, synced, then
-/// renamed over it. Creates the parent folder.
+/// renamed over it, and the folder synced so the rename is on disk too.
+/// Creates the parent folder.
 pub fn write_atomically(path: &Path, bytes: &[u8]) -> Result<(), Problem> {
     let fail = |e: std::io::Error| Problem(format!("cannot write {}: {e}", path.display()));
     let parent = path.parent().ok_or_else(|| Problem(format!("{} has no folder", path.display())))?;
@@ -115,7 +121,10 @@ pub fn write_atomically(path: &Path, bytes: &[u8]) -> Result<(), Problem> {
         let _ = fs::remove_file(&temporary);
         return Err(fail(e));
     }
-    Ok(())
+    // The new value is in place; only the rename may not be on disk yet.
+    fs::File::open(parent)
+        .and_then(|folder| folder.sync_all())
+        .map_err(|e| Problem(format!("wrote {} but cannot sync its folder: {e}", path.display())))
 }
 
 /// Stored values as `launch` carries them: address → blob.
@@ -184,6 +193,154 @@ impl DiskStorage {
     }
 }
 
+/// Where stored values go: the disk, or a test's record.
+pub trait Store: Send + 'static {
+    fn write(&mut self, key: &[u8; 32], value: &[u8]) -> Result<(), Problem>;
+    fn delete(&mut self, key: &[u8; 32]) -> Result<(), Problem>;
+}
+
+impl Store for DiskStorage {
+    fn write(&mut self, key: &[u8; 32], value: &[u8]) -> Result<(), Problem> {
+        DiskStorage::write(self, key, value)
+    }
+
+    fn delete(&mut self, key: &[u8; 32]) -> Result<(), Problem> {
+        DiskStorage::delete(self, key)
+    }
+}
+
+/// One change to a stored value.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StoreOp {
+    Write { key: [u8; 32], value: Vec<u8> },
+    Delete { key: [u8; 32] },
+}
+
+impl StoreOp {
+    fn key(&self) -> &[u8; 32] {
+        match self {
+            StoreOp::Write { key, .. } | StoreOp::Delete { key } => key,
+        }
+    }
+}
+
+/// The writer's queue and what it has left to do.
+#[derive(Default)]
+struct Queue {
+    ops: VecDeque<StoreOp>,
+    /// An op taken from the queue and not yet done.
+    busy: bool,
+    /// No more ops come: the thread ends once the queue is empty.
+    closed: bool,
+    problems: Vec<Problem>,
+}
+
+type Shared = Arc<(Mutex<Queue>, Condvar)>;
+
+/// Stored values written on a thread of their own, so the main thread
+/// never waits for the disk (a synced write takes milliseconds).
+///
+/// What persistence asks for still holds (09 §5.5, 04 §3.4):
+/// - every value is written whole, through a temporary file and a rename,
+///   synced, as [`DiskStorage`] writes;
+/// - changes go to disk in the order the core sent them, except that a
+///   queued change a later change of the same address replaces is
+///   skipped: the disk ends as it would have, only sooner, but a crash on
+///   the way can leave a later change of one address on disk without an
+///   earlier change of another;
+/// - a failure is a [`Problem`] the platform reports, never silent;
+/// - [`StorageWriter::flush`] waits for everything queued, and dropping
+///   the writer does too, so a closing window or a quitting app loses
+///   nothing.
+pub struct StorageWriter {
+    shared: Shared,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl StorageWriter {
+    /// Starts the writer's thread over `store`; `None` when no thread can
+    /// be made (the caller writes as it goes then).
+    pub fn start<S: Store>(store: S) -> Option<StorageWriter> {
+        let shared: Shared = Arc::new((Mutex::new(Queue::default()), Condvar::new()));
+        let for_thread = shared.clone();
+        let thread = std::thread::Builder::new()
+            .name("desen-storage".into())
+            .spawn(move || run(store, &for_thread))
+            .ok()?;
+        Some(StorageWriter { shared, thread: Some(thread) })
+    }
+
+    /// Queues one change; it returns at once.
+    pub fn push(&self, op: StoreOp) {
+        let (lock, wake) = &*self.shared;
+        let mut queue = lock.lock().unwrap_or_else(PoisonError::into_inner);
+        queue.ops.push_back(op);
+        wake.notify_all();
+    }
+
+    /// Waits until every queued change is on disk.
+    pub fn flush(&self) {
+        let (lock, wake) = &*self.shared;
+        let mut queue = lock.lock().unwrap_or_else(PoisonError::into_inner);
+        while !queue.ops.is_empty() || queue.busy {
+            queue = wake.wait(queue).unwrap_or_else(PoisonError::into_inner);
+        }
+    }
+
+    /// What went wrong since the last call.
+    pub fn take_problems(&self) -> Vec<Problem> {
+        let (lock, _) = &*self.shared;
+        std::mem::take(&mut lock.lock().unwrap_or_else(PoisonError::into_inner).problems)
+    }
+}
+
+impl Drop for StorageWriter {
+    /// Writes everything queued, then ends the thread.
+    fn drop(&mut self) {
+        {
+            let (lock, wake) = &*self.shared;
+            lock.lock().unwrap_or_else(PoisonError::into_inner).closed = true;
+            wake.notify_all();
+        }
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+/// The writer's thread: takes the oldest change, skips it when a later one
+/// of the same address is queued, and does it outside the lock.
+fn run<S: Store>(mut store: S, shared: &Shared) {
+    let (lock, wake) = &**shared;
+    loop {
+        let op = {
+            let mut queue = lock.lock().unwrap_or_else(PoisonError::into_inner);
+            queue.busy = false;
+            wake.notify_all();
+            loop {
+                if let Some(op) = queue.ops.pop_front() {
+                    if queue.ops.iter().any(|later| later.key() == op.key()) {
+                        continue;
+                    }
+                    queue.busy = true;
+                    break op;
+                }
+                if queue.closed {
+                    return;
+                }
+                queue = wake.wait(queue).unwrap_or_else(PoisonError::into_inner);
+            }
+        };
+        let done = match &op {
+            StoreOp::Write { key, value } => store.write(key, value),
+            StoreOp::Delete { key } => store.delete(key),
+        };
+        if let Err(problem) = done {
+            lock.lock().unwrap_or_else(PoisonError::into_inner).problems.push(problem);
+        }
+    }
+}
+
 /// The address a file name spells: exactly 64 lowercase hex digits.
 fn address(name: &str) -> Option<[u8; 32]> {
     let bytes = name.as_bytes();
@@ -224,6 +381,101 @@ pub(crate) mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
+    }
+
+    /// A store that records what it does, tells the test it took a change
+    /// and waits for its go before doing it, and fails on one address.
+    struct Recorder {
+        done: Arc<Mutex<Vec<StoreOp>>>,
+        taken: std::sync::mpsc::Sender<()>,
+        gate: std::sync::mpsc::Receiver<()>,
+        failing: [u8; 32],
+    }
+
+    impl Recorder {
+        fn step(&mut self, op: StoreOp) -> Result<(), Problem> {
+            let _ = self.taken.send(());
+            let _ = self.gate.recv();
+            if op.key() == &self.failing {
+                return Err(Problem("the disk is full".into()));
+            }
+            self.done.lock().unwrap().push(op);
+            Ok(())
+        }
+    }
+
+    impl Store for Recorder {
+        fn write(&mut self, key: &[u8; 32], value: &[u8]) -> Result<(), Problem> {
+            self.step(StoreOp::Write { key: *key, value: value.to_vec() })
+        }
+
+        fn delete(&mut self, key: &[u8; 32]) -> Result<(), Problem> {
+            self.step(StoreOp::Delete { key: *key })
+        }
+    }
+
+    type Taken = std::sync::mpsc::Receiver<()>;
+
+    fn recorder() -> (Recorder, Arc<Mutex<Vec<StoreOp>>>, std::sync::mpsc::Sender<()>, Taken) {
+        let done = Arc::new(Mutex::new(Vec::new()));
+        let (go, gate) = std::sync::mpsc::channel();
+        let (taken, took) = std::sync::mpsc::channel();
+        (Recorder { done: done.clone(), taken, gate, failing: [9; 32] }, done, go, took)
+    }
+
+    fn write(key: u8, value: &str) -> StoreOp {
+        StoreOp::Write { key: [key; 32], value: value.as_bytes().to_vec() }
+    }
+
+    #[test]
+    fn the_writer_keeps_the_order_and_skips_what_a_later_change_replaces() {
+        let (store, done, go, took) = recorder();
+        let writer = StorageWriter::start(store).unwrap();
+        // The thread takes the first change and waits at the gate; the
+        // rest queue behind it.
+        writer.push(write(1, "a1"));
+        took.recv().unwrap();
+        writer.push(write(2, "b1"));
+        writer.push(write(1, "a2"));
+        writer.push(StoreOp::Delete { key: [2; 32] });
+        writer.push(write(3, "c1"));
+        for _ in 0..8 {
+            go.send(()).unwrap();
+        }
+        writer.flush();
+        let expected = [write(1, "a1"), write(1, "a2"), StoreOp::Delete { key: [2; 32] }, write(3, "c1")];
+        assert_eq!(*done.lock().unwrap(), expected);
+        assert!(writer.take_problems().is_empty());
+    }
+
+    #[test]
+    fn a_failed_write_is_a_problem_and_dropping_writes_everything() {
+        let (store, done, go, _took) = recorder();
+        let writer = StorageWriter::start(store).unwrap();
+        writer.push(write(9, "lost"));
+        writer.push(write(4, "kept"));
+        for _ in 0..4 {
+            go.send(()).unwrap();
+        }
+        writer.flush();
+        assert_eq!(writer.take_problems(), [Problem("the disk is full".into())]);
+        assert!(writer.take_problems().is_empty(), "each problem once");
+        writer.push(write(5, "at the end"));
+        drop(writer);
+        assert_eq!(*done.lock().unwrap(), [write(4, "kept"), write(5, "at the end")]);
+    }
+
+    #[test]
+    fn the_writer_writes_to_disk() {
+        let temp = TempDir::new("writer");
+        let writer = StorageWriter::start(DiskStorage::new(temp.0.join("storage"))).unwrap();
+        writer.push(write(0x0a, "first"));
+        writer.push(write(0xbb, "second"));
+        writer.push(write(0x0a, "first, again"));
+        writer.flush();
+        let (values, problems) = DiskStorage::new(temp.0.join("storage")).snapshot();
+        assert!(problems.is_empty());
+        assert_eq!(values, [([0x0a; 32], b"first, again".to_vec()), ([0xbb; 32], b"second".to_vec())]);
     }
 
     #[test]
@@ -283,6 +535,27 @@ pub(crate) mod tests {
         let names: Vec<_> =
             fs::read_dir(temp.0.join("nested")).unwrap().map(|e| e.unwrap().file_name()).collect();
         assert_eq!(names, ["last-good.dsnpkg"], "no temporary file is left");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_that_cannot_be_synced_is_its_own_problem() {
+        use std::os::unix::fs::PermissionsExt;
+        let temp = TempDir::new("unsynced");
+        let folder = temp.0.join("storage");
+        fs::create_dir_all(&folder).unwrap();
+        // Files can be made and renamed in the folder, but it cannot be
+        // opened to sync it.
+        fs::set_permissions(&folder, fs::Permissions::from_mode(0o300)).unwrap();
+        let path = folder.join("value");
+        let written = write_atomically(&path, b"new");
+        fs::set_permissions(&folder, fs::Permissions::from_mode(0o700)).unwrap();
+        let problem = written.unwrap_err().0;
+        assert!(
+            problem.starts_with(&format!("wrote {} but cannot sync its folder", path.display())),
+            "{problem}"
+        );
+        assert_eq!(fs::read(&path).unwrap(), b"new", "the value is in place");
     }
 
     #[test]

@@ -164,17 +164,18 @@ impl NSBundle {
     }
 }
 
-/// The codes of `NSLocale.currentLocale`, the formatting locale: the
-/// user's language with the Region setting. `countryCode` follows a
-/// region override (`@rg=`) too.
+/// The codes of the current locale, the formatting locale: the user's
+/// language with the Region setting. `countryCode` follows a region
+/// override (`@rg=`) too. The auto-updating locale has a change as soon
+/// as it is made.
 pub fn current_locale() -> Option<LocaleCodes> {
     let cls = ClassRef::get(c"NSLocale").ok()?;
-    // SAFETY: `+currentLocale` returns a +0 NSLocale that lives through
-    // this call; `-languageCode`, `-scriptCode` and `-countryCode` (macOS
+    // SAFETY: `+autoupdatingCurrentLocale` returns a +0 NSLocale that
+    // lives through this call; `-languageCode`, `-scriptCode` and `-countryCode` (macOS
     // 10.12) take nothing and return a +0 NSString or nil, which
     // `NSString::retained` takes.
     unsafe {
-        let locale: *mut Object = send(cls.as_object(), sel!(c"currentLocale"), ());
+        let locale: *mut Object = send(cls.as_object(), sel!(c"autoupdatingCurrentLocale"), ());
         if locale.is_null() {
             return None;
         }

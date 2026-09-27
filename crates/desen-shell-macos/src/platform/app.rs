@@ -11,18 +11,19 @@ use std::rc::{Rc, Weak};
 use std::sync::OnceLock;
 
 use super::appkit::{
-    ACTIVATION_POLICY_PROHIBITED, ACTIVATION_POLICY_REGULAR, NSApplication, NSWindow, TERMINATE_NOW,
-    main_menu,
+    ACTIVATION_POLICY_PROHIBITED, ACTIVATION_POLICY_REGULAR, NSApplication, NSEvent, NSWindow, TERMINATE_NOW,
 };
 use super::ffi::{self, BOOL, NO, Object};
 use super::foundation::NSBundle;
 use super::objc::{
     ClassBuilder, ClassRef, Error, Id, MainThread, Message, NSRect, NSSize, Sel, autoreleasepool, method,
-    nil, object_type, sel, send,
+    nil, object_type, sel, send, send_super,
 };
-use super::smoke;
+use super::pasteboard::Pasteboard;
 use super::view::{DesenView, Trace, ViewState};
+use super::{menu, smoke};
 use crate::args::{self, Command, DEFAULT_SIZE, Options, USAGE};
+use crate::events::is_command_key_up;
 use crate::runtime::clock::Clock;
 use crate::runtime::load::Archives;
 use crate::runtime::report;
@@ -68,6 +69,68 @@ fn register_delegate() -> Result<ClassRef, Error> {
     Ok(builder.register())
 }
 
+static APPLICATION: OnceLock<Result<ClassRef, Error>> = OnceLock::new();
+
+/// Registers `DesenApplication` once per process: `NSApplication` with its
+/// own `sendEvent:`.
+pub fn application_class() -> Result<ClassRef, Error> {
+    APPLICATION.get_or_init(register_application).clone()
+}
+
+/// The methods `DesenApplication` overrides.
+pub fn application_methods() -> Vec<super::objc::Method> {
+    vec![method(c"sendEvent:", send_event as extern "C" fn(Id_, Sel, Id_))]
+}
+
+fn register_application() -> Result<ClassRef, Error> {
+    let mut builder = ClassBuilder::new(c"DesenApplication", ClassRef::get(c"NSApplication")?)?;
+    for m in application_methods() {
+        // SAFETY: `sendEvent:` is NSApplication's `(NSEvent *) -> void`;
+        // `application_methods_match_appkit` checks the encoding.
+        unsafe { builder.add_method(&m)? };
+    }
+    Ok(builder.register())
+}
+
+/// The shared application. The first call makes it a `DesenApplication`;
+/// it must come before anything else asks for `NSApp`.
+pub fn application(_mt: MainThread) -> Result<Id<NSApplication>, Error> {
+    let cls = application_class()?;
+    // SAFETY: `+sharedApplication` sent to a subclass of NSApplication
+    // creates NSApp as an instance of it when there is none yet, and
+    // returns it +0; main thread.
+    let ptr: Id_ = unsafe { send(cls.as_object(), sel!(c"sharedApplication"), ()) };
+    // SAFETY: nil or live.
+    unsafe { Id::retain(ptr.cast()) }.ok_or(Error::Nil("+[DesenApplication sharedApplication]"))
+}
+
+/// AppKit's `sendEvent:` drops a key release while Command is held, so
+/// the core would see ⌘A go down and never up. Those go to their window
+/// (the key window when the event names none), which hands them to the
+/// first responder's `keyUp:`; every other event is AppKit's.
+extern "C" fn send_event(this: Id_, _cmd: Sel, event: Id_) {
+    // SAFETY: AppKit passes a live NSEvent for the call's duration.
+    if let Some(e) = unsafe { NSEvent::from_ptr(event) }
+        && is_command_key_up(e.event_type(), e.modifier_flags())
+    {
+        let mut window = e.window_ptr();
+        if window.is_null() {
+            // SAFETY: `-keyWindow` returns a +0 NSWindow or nil.
+            window = unsafe { send(this, sel!(c"keyWindow"), ()) };
+        }
+        if !window.is_null() {
+            // SAFETY: `-[NSWindow sendEvent:]` takes an NSEvent.
+            unsafe { send::<_, ()>(window, sel!(c"sendEvent:"), (event,)) };
+            return;
+        }
+    }
+    if let Ok(superclass) = ClassRef::get(c"NSApplication") {
+        // SAFETY: `-[NSApplication sendEvent:]` takes an NSEvent;
+        // NSApplication is our direct superclass.
+        unsafe { send_super::<_, ()>(this, superclass, sel!(c"sendEvent:"), (event,)) }
+    }
+}
+
 /// The window's close ends the run itself (the view stops the app), so
 /// that `main` releases the engine before the process exits; AppKit's own
 /// termination after the last window would exit first.
@@ -75,7 +138,8 @@ extern "C" fn after_last_window(_this: Id_, _cmd: Sel, _app: Id_) -> BOOL {
     NO
 }
 
-/// Quit needs no waiting: stored values are written synchronously.
+/// Quit needs no waiting: the view writes every queued stored value when
+/// the app will terminate (`NSApplicationWillTerminateNotification`).
 extern "C" fn should_terminate(_this: Id_, _cmd: Sel, _app: Id_) -> usize {
     TERMINATE_NOW
 }
@@ -145,11 +209,17 @@ fn start(mt: MainThread, options: &Options) -> Result<(ExitCode, Option<Weak<Tra
     let mut clock = Clock::new();
     let frame_name = data.frame_name();
     let mut session = Session::open(clock.now(), archives, data);
+    // A tick never waits for the disk; without a thread for it, stored
+    // values are written as they come.
+    if !session.write_in_background() {
+        report("stored values are written on the main thread: no thread could be made for them");
+    }
     for problem in session.take_problems() {
         report(&problem.0);
     }
 
-    let app = NSApplication::shared(mt)?;
+    // Before anything else asks for NSApp, so NSApp is ours.
+    let app = application(mt)?;
     let smoke = options.smoke;
     // A smoke run must never take focus from the user. `finishLaunching`
     // activates even an accessory app started from a terminal (macOS 26),
@@ -163,13 +233,19 @@ fn start(mt: MainThread, options: &Options) -> Result<(ExitCode, Option<Weak<Tra
     let delegate = delegate.ok_or(Error::Nil("+[DesenAppDelegate new]"))?;
     app.set_delegate(delegate.as_object());
     let name = title(options);
-    app.set_main_menu(&*main_menu(mt, "Desen")?);
+    app.set_main_menu(&*menu::main_menu(mt, &app, "Desen")?);
 
     let (width, height) = options.size.unwrap_or(DEFAULT_SIZE);
     let size = NSSize { width, height };
     let window = NSWindow::new(mt, size, MIN_SIZE, &name)?;
     let trace = smoke.map(|_| Rc::new(Trace::default()));
-    let state = ViewState::new(session, clock, trace.clone());
+    // A smoke run never touches the user's clipboard.
+    let pasteboard = if smoke.is_some() { Pasteboard::private(mt)? } else { Pasteboard::general(mt)? };
+    let mut state = ViewState::new(session, clock, trace.clone()).with_pasteboard(pasteboard);
+    // A smoke run moves the pointer itself; the user's must not mix in.
+    if smoke.is_some() {
+        state = state.without_pointer_tracking();
+    }
     let view = DesenView::new(mt, NSRect::new(0.0, 0.0, width, height), state)?;
     // The display link comes autoreleased: its pool ends before the run.
     autoreleasepool(|| view.attach(&window))?;

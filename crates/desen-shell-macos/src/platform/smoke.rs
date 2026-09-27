@@ -10,12 +10,17 @@
 //! repository's playground package.
 //!
 //! In order: the first frame is shown without activating the app; launch
-//! carried the window's environment; the layer shows the frame exactly
-//! and upright; the display link and the timer follow the tick planner;
-//! a window that cannot be seen suspends the app; the pointer clicks,
-//! drops a thing and captures; scroll events made the system's way pan
-//! the canvas; a resize shows the new size at once; the window closes (or
-//! the app quits).
+//! carried the window's environment and the user's settings; the layer
+//! shows the frame exactly and upright; the display link and the timer
+//! follow the tick planner; a window that cannot be seen suspends the app;
+//! the pointer clicks and drops a thing; text is typed into a field,
+//! marked text composed and committed, and the field's text copied and
+//! pasted; the cursor follows the pointer; a secondary click shows the
+//! field's edit menu, and focus leaving the field closes it; the
+//! environment follows the settings and the appearance; the pointer
+//! captures; keys go down and up, ⌘ included; scroll events made the
+//! system's way pan the canvas; presenting a frame is measured; a resize
+//! shows the new size at once; the window closes (or the app quits).
 
 use std::cell::{Cell, RefCell};
 use std::ffi::{CStr, c_void};
@@ -23,23 +28,29 @@ use std::rc::Rc;
 use std::sync::OnceLock;
 
 use desen_frame::{
-    GesturePhase, InputKind, Modifiers, Os, Point, PointerInput, PointerPhase, PointerType, ShellKind,
-    WheelInput, WheelSource, WheelUnit,
+    ClipboardCommand, EditCommand, GesturePhase, InputKind, KeyPhase, Modifiers, Os, Point, PointerInput,
+    PointerPhase, PointerType, ShellKind, TextEvent, TextInputSession, TextRange, WheelInput, WheelSource,
+    WheelUnit,
 };
 
 use super::appkit::{self, NSApplication, NSEvent, NSWindow};
-use super::foundation::{NSDate, NSRunLoop, NSTimer};
-use super::objc::NSRect;
+use super::edit::MenuEvent;
+use super::ffi::BOOL;
+use super::foundation::{NSDate, NSRunLoop, NSString, NSTimer};
 use super::objc::{
     ClassBuilder, ClassRef, Error, Id, MainThread, Message, NSPoint, Sel, autoreleasepool, ivar_offset,
     method, object_type, sel, send, send_super,
 };
+use super::objc::{NSRange, NSRect, bool_of};
 use super::quartz;
 use super::view::{Callback, DesenView, Trace};
 use crate::args::SmokeEnd;
-use crate::frame_bytes::{BITMAP_INFO, BITS_PER_COMPONENT, BITS_PER_PIXEL};
+use crate::cursors::{Native, Shown};
+use crate::events::{EVENT_FLAGS_CHANGED, EVENT_KEY_DOWN, EVENT_KEY_UP, FLAG_COMMAND};
+use crate::keys::key_name;
 use crate::runtime::clock::Clock;
 use crate::runtime::report;
+use desen_shell::host::ShellRequest;
 
 object_type!(DesenSmoke);
 
@@ -236,8 +247,8 @@ extern "C" fn smoke_step(this: Id_, _cmd: Sel, _timer: Id_) {
 }
 
 extern "C" fn smoke_deadline(this: Id_, _cmd: Sel, _timer: Id_) {
-    let name = state_of(this).map_or("start", Smoke::step_name);
-    report(&format!("smoke: {name}: still waiting after {DEADLINE_S} s"));
+    let (name, stage) = state_of(this).map_or(("start", 0), |s| (s.step_name(), s.stage.get()));
+    report(&format!("smoke: {name}: still waiting after {DEADLINE_S} s, at stage {stage}"));
     std::process::exit(1);
 }
 
@@ -273,8 +284,16 @@ fn steps() -> Vec<(&'static str, Step)> {
         ("suspend", suspend),
         ("click", click),
         ("drop", drop_thing),
+        ("type", type_text),
+        ("compose", compose),
+        ("clipboard", clipboard),
+        ("cursor", cursor),
+        ("menu", menu),
+        ("settings", settings),
         ("capture", capture),
+        ("keys", keys),
         ("scroll", scroll),
+        ("present", present),
         ("resize", resize),
         ("end", end),
     ]
@@ -326,6 +345,14 @@ fn launched(smoke: &Smoke) -> Result<Progress, String> {
             smoke.window.is_key()
         ));
     }
+    // The user's settings as macOS has them (07 §17 item 4).
+    let settings = super::settings::platform_settings();
+    let launched = (environment.multi_click, environment.key_repeat, environment.caret_blink);
+    if launched != (settings.multi_click, settings.key_repeat, settings.caret_blink)
+        || settings.multi_click.is_none()
+    {
+        return Err(format!("the launch had the settings {launched:?}, macOS {settings:?}"));
+    }
     let data =
         smoke.view.with_state(|s| s.with_session(|s| s.data().clone())).flatten().ok_or("no session")?;
     if !data.last_good().is_file() {
@@ -352,9 +379,10 @@ fn presented(smoke: &Smoke) -> Result<Progress, String> {
     if (shown.width, shown.height) != size {
         return Err(format!("the image is {}x{}, the view {size:?} px", shown.width, shown.height));
     }
-    let format = (shown.bits_per_component, shown.bits_per_pixel, shown.bytes_per_row, shown.bitmap_info);
-    if format != (BITS_PER_COMPONENT, BITS_PER_PIXEL, shown.width * 4, BITMAP_INFO) || !shown.srgb {
-        return Err(format!("the image format is {format:?}, sRGB {}", shown.srgb));
+    // The frame is on screen in a reused IOSurface: BGRA, tagged sRGB.
+    let bgra = quartz::Format::Surface { pixel_format: super::surface::PIXEL_FORMAT_BGRA };
+    if shown.format != bgra || !shown.srgb {
+        return Err(format!("the layer shows {:?}, sRGB {}", shown.format, shown.srgb));
     }
     if shown.contents_scale != scale {
         return Err(format!("contentsScale {} but backingScaleFactor {scale}", shown.contents_scale));
@@ -562,7 +590,12 @@ fn suspend(smoke: &Smoke) -> Result<Progress, String> {
             Ok(Progress::Wait)
         }
         3 => {
-            if smoke.trace.ticks.borrow().len() != smoke.mark.get() {
+            // Each tick needs a message since the one before. The user's
+            // own pointer may still reach the window as it goes (a tracking
+            // area's exit): its input ticks, as every message does.
+            let counts = smoke.trace.messages_at_tick.borrow();
+            let since = counts.get(smoke.mark.get().saturating_sub(1)..).unwrap_or_default();
+            if since.windows(2).any(|pair| pair[1] == pair[0]) {
                 return Err("the suspended app ticked with no message".into());
             }
             if smoke.view.link_paused() != Some(true) {
@@ -740,11 +773,13 @@ fn drop_thing(smoke: &Smoke) -> Result<Progress, String> {
     if !repainted(smoke, DROP_BOX) {
         return Ok(Progress::Wait);
     }
+    // Stored values go to disk on a thread of their own: the file comes
+    // soon after the frame.
     let data =
         smoke.view.with_state(|s| s.with_session(|s| s.data().clone())).flatten().ok_or("no session")?;
     let stored = std::fs::read_dir(data.storage()).map(|d| d.count()).unwrap_or(0);
     if stored == 0 {
-        return Err("the new thing's document was not stored".into());
+        return Ok(Progress::Wait);
     }
     Ok(Progress::Done)
 }
@@ -773,6 +808,548 @@ fn capture(smoke: &Smoke) -> Result<Progress, String> {
         return Err(format!("the capture came back as {answers:?}"));
     }
     Ok(Progress::Done)
+}
+
+/// A key event of `kind` for the window, typing `characters`.
+fn key_event(
+    smoke: &Smoke,
+    kind: usize,
+    flags: u64,
+    characters: &str,
+    key_code: u16,
+) -> Result<Id<NSEvent>, String> {
+    NSEvent::key(kind, flags as usize, &smoke.window, characters, characters, false, key_code)
+        .map_err(|e| e.to_string())
+}
+
+/// Sends `event` to the view's `handler`, as AppKit does for the first
+/// responder of the key window (a smoke run's window is never key).
+fn to_view(smoke: &Smoke, handler: &'static CStr, event: &NSEvent) {
+    // SAFETY: the view's key handlers take one NSEvent.
+    unsafe {
+        send::<_, ()>(smoke.view.as_object(), super::objc::Sel::register(handler), (event.as_object(),))
+    };
+}
+
+/// The key inputs sent since `mark`, once all came back: kind, key,
+/// physical, text and whether Command was held.
+type KeySummary = (KeyPhase, String, String, Option<String>, bool);
+
+fn key_answers(smoke: &Smoke) -> Option<Vec<KeySummary>> {
+    let inputs = answered(smoke, smoke.mark.get())?;
+    Some(
+        inputs
+            .into_iter()
+            .filter_map(|(_, kind, _)| match kind {
+                InputKind::Key(k) => Some((k.kind, k.key, k.physical, k.text, k.modifiers.cmd)),
+                _ => None,
+            })
+            .collect(),
+    )
+}
+
+/// Key presses reach the core as the spec names them (06 §6.2), Command
+/// and its release included. The release of ⌘K goes through the
+/// application's `sendEvent:`, as a real one does: AppKit's own drops a
+/// release while Command is held, and the shell's delivers it. The key's
+/// name is what the user's layout makes of it, so it is read back from the
+/// event.
+fn keys(smoke: &Smoke) -> Result<Progress, String> {
+    const K: u16 = 0x28;
+    const COMMAND: u16 = 0x37;
+    // `NSEventModifierFlagCommand` with the left Command key's device bit.
+    let cmd = FLAG_COMMAND | 0x108;
+    let down = key_event(smoke, EVENT_KEY_DOWN, cmd, "k", K)?;
+    let name = key_name(&down.key_fields()).ok_or("the K key has no name")?;
+    if smoke.stage.get() == 0 {
+        smoke.mark.set(smoke.trace.sent.borrow().len());
+        to_view(smoke, c"flagsChanged:", &*key_event(smoke, EVENT_FLAGS_CHANGED, cmd, "", COMMAND)?);
+        to_view(smoke, c"keyDown:", &down);
+        smoke.app.send_event(&*key_event(smoke, EVENT_KEY_UP, cmd, "k", K)?);
+        to_view(smoke, c"flagsChanged:", &*key_event(smoke, EVENT_FLAGS_CHANGED, 0x100, "", COMMAND)?);
+        smoke.stage.set(1);
+        return Ok(Progress::Wait);
+    }
+    let Some(answers) = key_answers(smoke) else { return Ok(Progress::Wait) };
+    let s = |kind, key: &str, physical: &str, cmd| (kind, key.to_string(), physical.to_string(), None, cmd);
+    let expected = [
+        s(KeyPhase::Down, "Cmd", "Cmd", true),
+        s(KeyPhase::Down, &name, "k", true),
+        s(KeyPhase::Up, &name, "k", true),
+        s(KeyPhase::Up, "Cmd", "Cmd", false),
+    ];
+    if answers != expected {
+        return Err(format!("the keys came back as {answers:?}"));
+    }
+    Ok(Progress::Done)
+}
+
+/// The field of the dropped thing's `identity.role` row in the Properties
+/// panel, at 1280 × 800 points.
+const FIELD: Point = Point { x: 1120.0, y: 114.0 };
+
+/// The text-input session the shell has from the core.
+fn text_session(smoke: &Smoke) -> Option<TextInputSession> {
+    smoke.view.with_state(|s| s.text_session()).flatten()
+}
+
+/// Typing into a text input: a click opens the session (09 §6.1), and the
+/// presses of H, I and X reach the core as key inputs with their text
+/// through the input method's path (09 §6.3 item 1), then Backspace as a
+/// key without text; the core's session comes back with the value.
+fn type_text(smoke: &Smoke) -> Result<Progress, String> {
+    const H: u16 = 0x04;
+    const I: u16 = 0x22;
+    const X: u16 = 0x07;
+    const DELETE: u16 = 0x33;
+    match smoke.stage.get() {
+        0 => send_mice(
+            smoke,
+            &[
+                (c"mouseMoved:", MOUSE_MOVED, FIELD),
+                (c"mouseDown:", LEFT_MOUSE_DOWN, FIELD),
+                (c"mouseUp:", LEFT_MOUSE_UP, FIELD),
+            ],
+        ),
+        1 => {
+            let Some(session) = text_session(smoke) else { return Ok(Progress::Wait) };
+            if !session.value.is_empty() || !session.editable || session.readonly {
+                return Err(format!("the field opened as {session:?}"));
+            }
+            if !smoke.view.with_state(|s| s.uses_input_method()).unwrap_or(false) {
+                return Err("the field's session gives the view no input context".into());
+            }
+            smoke.mark.set(smoke.trace.sent.borrow().len());
+            for (text, code) in [("h", H), ("i", I), ("x", X), ("\u{7f}", DELETE)] {
+                to_view(smoke, c"keyDown:", &*key_event(smoke, EVENT_KEY_DOWN, 0, text, code)?);
+                to_view(smoke, c"keyUp:", &*key_event(smoke, EVENT_KEY_UP, 0, text, code)?);
+            }
+            smoke.stage.set(2);
+            Ok(Progress::Wait)
+        }
+        _ => {
+            let Some(answers) = key_answers(smoke) else { return Ok(Progress::Wait) };
+            let texts: Vec<(KeyPhase, Option<&str>)> =
+                answers.iter().map(|a| (a.0, a.3.as_deref())).collect();
+            use KeyPhase::{Down, Up};
+            let expected = [
+                (Down, Some("h")),
+                (Up, None),
+                (Down, Some("i")),
+                (Up, None),
+                (Down, Some("x")),
+                (Up, None),
+                (Down, None),
+                (Up, None),
+            ];
+            if texts != expected || answers[6].1 != "Backspace" {
+                return Err(format!("the presses came back as {answers:?}"));
+            }
+            let session = text_session(smoke).ok_or("the session closed")?;
+            if session.value != "hi" {
+                return Ok(Progress::Wait);
+            }
+            if session.selection != (TextRange { start: 2, end: 2 }) {
+                return Err(format!("the caret is at {:?}", session.selection));
+            }
+            Ok(Progress::Done)
+        }
+    }
+}
+
+/// Marked text as an input method makes it, through the view's
+/// `NSTextInputClient` methods (a smoke run's app is never active, so no
+/// real input method runs for it): the preedit shows in the core's
+/// session, the ranges are UTF-16 ranges, the candidate window's rect is
+/// the caret's on screen, and inserting commits it (09 §6.2).
+fn compose(smoke: &Smoke) -> Result<Progress, String> {
+    let view = smoke.view.as_object();
+    let not_found = NSRange { location: super::text::NOT_FOUND, length: 0 };
+    let has_marked = || {
+        // SAFETY: `hasMarkedText` returns BOOL.
+        bool_of(unsafe { send::<_, BOOL>(view, sel!(c"hasMarkedText"), ()) })
+    };
+    let ranges = || {
+        // SAFETY: `markedRange` and `selectedRange` return NSRange.
+        unsafe {
+            (
+                send::<_, NSRange>(view, sel!(c"markedRange"), ()),
+                send::<_, NSRange>(view, sel!(c"selectedRange"), ()),
+            )
+        }
+    };
+    match smoke.stage.get() {
+        0 => {
+            smoke.mark.set(smoke.trace.sent.borrow().len());
+            let marked = NSString::new("😀か").map_err(|e| e.to_string())?;
+            // SAFETY: `setMarkedText:selectedRange:replacementRange:` takes
+            // (id, NSRange, NSRange).
+            unsafe {
+                send::<_, ()>(
+                    view,
+                    sel!(c"setMarkedText:selectedRange:replacementRange:"),
+                    (marked.as_object(), NSRange { location: 3, length: 0 }, not_found),
+                )
+            };
+            let (marked, selected) = ranges();
+            if !has_marked() || marked != (NSRange { location: 2, length: 3 }) || selected.location != 5 {
+                return Err(format!("marked {marked:?}, selected {selected:?}"));
+            }
+            smoke.stage.set(1);
+            Ok(Progress::Wait)
+        }
+        1 => {
+            let session = text_session(smoke).ok_or("the session closed")?;
+            if session.preedit.is_none() {
+                return Ok(Progress::Wait);
+            }
+            let preedit = TextRange { start: 2, end: 4 };
+            if session.value != "hi😀か" || session.preedit != Some(preedit) {
+                return Err(format!(
+                    "the core shows {:?} with the preedit {:?}",
+                    session.value, session.preedit
+                ));
+            }
+            // The candidate window goes by the caret, on screen.
+            // SAFETY: `firstRectForCharacterRange:actualRange:` takes
+            // (NSRange, NSRangePointer nullable) and returns NSRect.
+            let rect: NSRect = unsafe {
+                send(
+                    view,
+                    sel!(c"firstRectForCharacterRange:actualRange:"),
+                    (NSRange { location: 2, length: 3 }, std::ptr::null_mut::<NSRange>()),
+                )
+            };
+            let frame = smoke.window.frame();
+            let inside = rect.origin.x >= frame.origin.x
+                && rect.origin.y >= frame.origin.y
+                && rect.origin.x + rect.size.width <= frame.origin.x + frame.size.width
+                && rect.origin.y + rect.size.height <= frame.origin.y + frame.size.height;
+            if !inside || rect.size.height < 1.0 {
+                return Err(format!("the caret's rect {rect:?} is not in the window's {frame:?}"));
+            }
+            let committed = NSString::new("書").map_err(|e| e.to_string())?;
+            // SAFETY: `insertText:replacementRange:` takes (id, NSRange).
+            unsafe {
+                send::<_, ()>(view, sel!(c"insertText:replacementRange:"), (committed.as_object(), not_found))
+            };
+            if has_marked() {
+                return Err("inserting left marked text".into());
+            }
+            smoke.stage.set(2);
+            Ok(Progress::Wait)
+        }
+        _ => {
+            let session = text_session(smoke).ok_or("the session closed")?;
+            if session.preedit.is_some() || session.value != "hi書" {
+                return Ok(Progress::Wait);
+            }
+            let Some(inputs) = answered(smoke, smoke.mark.get()) else { return Ok(Progress::Wait) };
+            let events: Vec<TextEvent> = inputs
+                .into_iter()
+                .filter_map(|(_, kind, _)| match kind {
+                    InputKind::Text(e) => Some(e),
+                    _ => None,
+                })
+                .collect();
+            let expected = [
+                TextEvent::Compose { text: "😀か".into(), cursor: 2 },
+                TextEvent::ComposeEnd { text: "書".into() },
+            ];
+            if events != expected {
+                return Err(format!("the text events were {events:?}"));
+            }
+            Ok(Progress::Done)
+        }
+    }
+}
+
+/// The key code that types `name` without modifiers in the user's layout,
+/// else the one at that US-QWERTY place.
+fn key_code_for(smoke: &Smoke, name: &str, us_qwerty: u16) -> Result<u16, String> {
+    for code in 0..=0x32u16 {
+        let event = key_event(smoke, EVENT_KEY_DOWN, 0, name, code)?;
+        if event.key_fields().unmodified == name {
+            return Ok(code);
+        }
+    }
+    Ok(us_qwerty)
+}
+
+/// Sends a standard action to the view, as an Edit menu item does.
+fn action(smoke: &Smoke, name: &'static CStr) {
+    // SAFETY: the view's Edit actions take one sender object.
+    unsafe { send::<_, ()>(smoke.view.as_object(), super::objc::Sel::register(name), (super::objc::nil(),)) };
+}
+
+/// The clipboard (09 §4.4 items 6–7, schema/03 M4, C13): the Edit menu's
+/// Select All and Copy select the field's text and copy it; the core's
+/// `clipboard-write` lands on the shell's pasteboard (the smoke run's
+/// own, never the user's). ⌘V's press carries that text to the core, and
+/// the Edit menu's Paste pastes it again.
+fn clipboard(smoke: &Smoke) -> Result<Progress, String> {
+    const RIGHT: u16 = 0x7C;
+    const COMMAND: u16 = 0x37;
+    let cmd = FLAG_COMMAND | 0x108;
+    let value = || text_session(smoke).map(|s| s.value);
+    match smoke.stage.get() {
+        0 => {
+            smoke.mark.set(smoke.trace.sent.borrow().len());
+            action(smoke, c"selectAll:");
+            action(smoke, c"copy:");
+            smoke.stage.set(1);
+            Ok(Progress::Wait)
+        }
+        1 => {
+            let copied = smoke.view.with_state(|s| s.clipboard_text()).flatten();
+            if copied.as_deref() != Some("hi書") {
+                return Ok(Progress::Wait);
+            }
+            let v = key_code_for(smoke, "v", 0x09)?;
+            smoke.mark.set(smoke.trace.sent.borrow().len());
+            to_view(smoke, c"keyDown:", &*key_event(smoke, EVENT_KEY_DOWN, 0, "\u{F703}", RIGHT)?);
+            to_view(smoke, c"keyUp:", &*key_event(smoke, EVENT_KEY_UP, 0, "\u{F703}", RIGHT)?);
+            to_view(smoke, c"flagsChanged:", &*key_event(smoke, EVENT_FLAGS_CHANGED, cmd, "", COMMAND)?);
+            to_view(smoke, c"keyDown:", &*key_event(smoke, EVENT_KEY_DOWN, cmd, "v", v)?);
+            smoke.app.send_event(&*key_event(smoke, EVENT_KEY_UP, cmd, "v", v)?);
+            to_view(smoke, c"flagsChanged:", &*key_event(smoke, EVENT_FLAGS_CHANGED, 0x100, "", COMMAND)?);
+            smoke.stage.set(2);
+            Ok(Progress::Wait)
+        }
+        2 => {
+            let Some(inputs) = answered(smoke, smoke.mark.get()) else { return Ok(Progress::Wait) };
+            let pasted: Vec<Option<String>> = inputs
+                .iter()
+                .filter_map(|(_, kind, _)| match kind {
+                    InputKind::Key(k) => Some(k.clipboard.as_ref().and_then(|c| c.text.clone())),
+                    _ => None,
+                })
+                .collect();
+            let v = Some("hi書".to_string());
+            if pasted != [None, None, None, v, None, None] {
+                return Err(format!("the keys carried {pasted:?}"));
+            }
+            if value().as_deref() != Some("hi書hi書") {
+                return Ok(Progress::Wait);
+            }
+            smoke.mark.set(smoke.trace.sent.borrow().len());
+            action(smoke, c"paste:");
+            smoke.stage.set(3);
+            Ok(Progress::Wait)
+        }
+        _ => {
+            if value().as_deref() != Some("hi書hi書hi書") {
+                return Ok(Progress::Wait);
+            }
+            let sent = smoke.trace.sent.borrow();
+            let paste = sent.get(smoke.mark.get()..).and_then(<[_]>::first).map(|(_, kind)| kind);
+            match paste {
+                Some(InputKind::Clipboard(c))
+                    if c.command == ClipboardCommand::Paste && c.text.as_deref() == Some("hi書") =>
+                {
+                    Ok(Progress::Done)
+                }
+                other => Err(format!("the Edit menu's Paste sent {other:?}")),
+            }
+        }
+    }
+}
+
+/// The cursor requests since `mark`: each kind and what the view shows.
+fn cursors_since(smoke: &Smoke) -> Vec<(desen_frame::Cursor, Shown)> {
+    smoke.trace.cursors.borrow().get(smoke.mark.get()..).map(<[_]>::to_vec).unwrap_or_default()
+}
+
+/// The Pages panel's page, at 1280 × 800 points.
+const PAGE: Point = Point { x: 120.0, y: 43.0 };
+
+/// The cursor follows the pointer (09 §5.8, schema/03 P3–P5): over the
+/// page item the core asks for `pointer` and over the text field for
+/// `i-beam`, and the view shows AppKit's own pointing hand and I-beam for
+/// them.
+fn cursor(smoke: &Smoke) -> Result<Progress, String> {
+    use desen_frame::Cursor;
+    match smoke.stage.get() {
+        0 => {
+            smoke.mark.set(smoke.trace.cursors.borrow().len());
+            mouse(smoke, c"mouseMoved:", MOUSE_MOVED, PAGE)?;
+            smoke.stage.set(1);
+            Ok(Progress::Wait)
+        }
+        1 => {
+            let seen = cursors_since(smoke);
+            if seen.is_empty() {
+                return Ok(Progress::Wait);
+            }
+            if seen != [(Cursor::Pointer, Shown::Native(Native::PointingHand))] {
+                return Err(format!("over the page the cursors were {seen:?}"));
+            }
+            mouse(smoke, c"mouseMoved:", MOUSE_MOVED, FIELD)?;
+            smoke.stage.set(2);
+            Ok(Progress::Wait)
+        }
+        _ => {
+            let seen = cursors_since(smoke);
+            if seen.len() < 2 {
+                return Ok(Progress::Wait);
+            }
+            if seen[1..] != [(Cursor::IBeam, Shown::Native(Native::IBeam))] {
+                return Err(format!("over the field the cursors were {seen:?}"));
+            }
+            let shown = smoke.view.with_state(|s| s.cursor()).flatten().ok_or("the view shows no cursor")?;
+            let ibeam = super::cursor::native_cursor(Native::IBeam).map_err(|e| e.to_string())?;
+            if shown.as_ptr() != ibeam.as_ptr() {
+                return Err("the view does not show AppKit's I-beam".into());
+            }
+            Ok(Progress::Done)
+        }
+    }
+}
+
+/// The Properties panel's heading: a press there takes the focus from
+/// the field and leaves the panel as it is.
+const PANEL: Point = Point { x: 1120.0, y: 16.0 };
+
+/// `NSEventType`s of the secondary button.
+const RIGHT_MOUSE_DOWN: usize = 3;
+const RIGHT_MOUSE_UP: usize = 4;
+
+/// The edit menu (09 §5.10 item 4, schema/03 P7): a secondary click in the
+/// focused field asks for it with the commands the field can run now (its
+/// selection is empty: no Cut or Copy), and the view shows AppKit's menu
+/// there without taking focus. A click elsewhere takes the focus from the
+/// field; the core sends `edit-menu-close` and the menu closes.
+fn menu(smoke: &Smoke) -> Result<Progress, String> {
+    let menus = || smoke.trace.menus.borrow().get(smoke.mark.get()..).map(<[_]>::to_vec).unwrap_or_default();
+    match smoke.stage.get() {
+        0 => {
+            smoke.mark.set(smoke.trace.menus.borrow().len());
+            smoke.value.set(smoke.trace.requests.borrow().len() as f64);
+            let at = FIELD;
+            // The secondary button: `buttonNumber` 1.
+            mouse(smoke, c"rightMouseDown:", RIGHT_MOUSE_DOWN, at)?;
+            mouse(smoke, c"rightMouseUp:", RIGHT_MOUSE_UP, at)?;
+            smoke.stage.set(1);
+            Ok(Progress::Wait)
+        }
+        1 => {
+            let seen = menus();
+            if seen.is_empty() {
+                return Ok(Progress::Wait);
+            }
+            let open = smoke.view.with_state(|s| s.edit_menu_open()).unwrap_or(false);
+            if seen != [MenuEvent::Shown(vec![EditCommand::Paste, EditCommand::SelectAll])] || !open {
+                return Err(format!("the edit menu went {seen:?}, open {open}"));
+            }
+            if smoke.app.is_active() {
+                return Err("showing the edit menu activated the app".into());
+            }
+            mouse(smoke, c"mouseDown:", LEFT_MOUSE_DOWN, PANEL)?;
+            mouse(smoke, c"mouseUp:", LEFT_MOUSE_UP, PANEL)?;
+            smoke.stage.set(2);
+            Ok(Progress::Wait)
+        }
+        _ => {
+            let seen = menus();
+            if seen.len() < 2 {
+                return Ok(Progress::Wait);
+            }
+            if seen[1] != MenuEvent::Closed(false)
+                || smoke.view.with_state(|s| s.edit_menu_open()) != Some(false)
+            {
+                return Err(format!("the edit menu went {seen:?}"));
+            }
+            let requests = smoke.trace.requests.borrow();
+            let since = requests.get(smoke.value.get() as usize..).unwrap_or_default();
+            if !since.iter().any(|r| matches!(r, ShellRequest::EditMenuClose)) {
+                return Err("the menu closed without edit-menu-close".into());
+            }
+            Ok(Progress::Done)
+        }
+    }
+}
+
+/// How many times each kind of present is measured.
+const PRESENTS: usize = 20;
+
+/// The median and the largest of some times.
+fn median_max(mut times: Vec<f64>) -> (f64, f64) {
+    times.sort_by(f64::total_cmp);
+    (times[times.len() / 2], times[times.len() - 1])
+}
+
+/// The frames so far added up to the last one in the layer's buffer, and
+/// what presenting a frame costs the main thread, the Core Animation
+/// commit included: the last frame presented again with full damage and
+/// with a 64 × 64 px damage, each [`PRESENTS`] times. The layer then still
+/// shows the frame exactly.
+fn present(smoke: &Smoke) -> Result<Progress, String> {
+    let image = smoke.view.with_state(|s| s.frame_image()).flatten().ok_or("no frame")?;
+    // After frames that each copied only their damage into one buffer or
+    // another, the layer still shows the last frame exactly.
+    // SAFETY: the view's layer is live and its contents are our frame.
+    let shown = unsafe { quartz::shown(smoke.view.layer()) }.ok_or("the layer shows no image")?;
+    if shown.bytes[..] != image.bytes[..] {
+        return Err("the buffers' damage did not add up to the frame".into());
+    }
+    let (width, height) = (image.width as u32, image.height as u32);
+    let full = desen_shell::pixels::PixelRect { x: 0, y: 0, width, height };
+    let small = desen_shell::pixels::PixelRect { x: width / 2, y: height / 2, width: 64, height: 64 };
+    let measure = |damage| -> Result<String, String> {
+        let times: Vec<(f64, f64)> = (0..PRESENTS)
+            .map(|_| smoke.view.present_again(&[damage]).ok_or_else(|| "cannot present".to_string()))
+            .collect::<Result<_, _>>()?;
+        let (presented, _) = median_max(times.iter().map(|t| t.0).collect());
+        let (committed, most) = median_max(times.iter().map(|t| t.1).collect());
+        Ok(format!("median {presented:.2} ms, {committed:.2} ms committed (max {most:.2} ms)"))
+    };
+    let full_times = measure(full)?;
+    let small_times = measure(small)?;
+    report(&format!(
+        "smoke: present: {width}x{height} px, full damage: {full_times}; 64x64 px damage: {small_times}"
+    ));
+    // SAFETY: the view's layer is live and its contents are our frame.
+    let shown = unsafe { quartz::shown(smoke.view.layer()) }.ok_or("the layer shows no image")?;
+    if shown.bytes[..] != image.bytes[..] {
+        return Err("after presenting again the layer does not show the frame".into());
+    }
+    Ok(Progress::Done)
+}
+
+/// The environment follows the platform (09 §4.5): a change the view
+/// hears of has it read everything again (a locale change, posted here as
+/// the system posts it), and a new appearance of the window goes to the
+/// core as the color scheme, then back.
+fn settings(smoke: &Smoke) -> Result<Progress, String> {
+    use desen_frame::ColorScheme;
+    let scheme = || smoke.view.with_state(|s| s.environment()).flatten().map(|e| e.color_scheme);
+    match smoke.stage.get() {
+        0 => {
+            let read = smoke.trace.readings.borrow().len();
+            super::settings::post_locale_change();
+            if smoke.trace.readings.borrow().len() == read {
+                return Err("a locale change was not read".into());
+            }
+            let before = scheme().ok_or("no launch")?;
+            smoke.flag.set(before == ColorScheme::Dark);
+            smoke.window.set_appearance(Some(before != ColorScheme::Dark));
+            smoke.stage.set(1);
+            Ok(Progress::Wait)
+        }
+        1 => {
+            let flipped = if smoke.flag.get() { ColorScheme::Light } else { ColorScheme::Dark };
+            if scheme() != Some(flipped) {
+                return Ok(Progress::Wait);
+            }
+            smoke.window.set_appearance(None);
+            smoke.stage.set(2);
+            Ok(Progress::Wait)
+        }
+        _ => {
+            let back = if smoke.flag.get() { ColorScheme::Dark } else { ColorScheme::Light };
+            Ok(if scheme() == Some(back) { Progress::Done } else { Progress::Wait })
+        }
+    }
 }
 
 /// One scroll event: a mouse-wheel notch of `dy` lines, or a trackpad

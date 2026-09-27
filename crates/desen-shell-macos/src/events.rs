@@ -29,6 +29,18 @@ pub const PHASE_MAY_BEGIN: u64 = 32;
 /// The platform pointer id of the mouse (09 §4.4): a Mac has one.
 pub const MOUSE_POINTER: u64 = 1;
 
+/// `NSEventType`s of the keyboard.
+pub const EVENT_KEY_DOWN: usize = 10;
+pub const EVENT_KEY_UP: usize = 11;
+pub const EVENT_FLAGS_CHANGED: usize = 12;
+
+/// A key release with Command held. `-[NSApplication sendEvent:]` drops
+/// these, so a key pressed with Command would never be released; the
+/// shell's application hands them to their window itself.
+pub fn is_command_key_up(event_type: usize, flags: u64) -> bool {
+    event_type == EVENT_KEY_UP && flags & FLAG_COMMAND != 0
+}
+
 /// Shift, Control, Option and Command (09 §4.4 item 2).
 pub fn modifiers(flags: u64) -> Modifiers {
     Modifiers {
@@ -48,6 +60,30 @@ pub fn button(number: i64) -> Option<PointerButton> {
         3 => Some(PointerButton::Back),
         4 => Some(PointerButton::Forward),
         _ => None,
+    }
+}
+
+/// Which family of mouse handlers an event came to: the handler names
+/// the button of the left and right buttons, whatever `buttonNumber` a
+/// made-up event carries; the other buttons have their number.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ButtonHandler {
+    /// `mouseDown:`, `mouseUp:`.
+    Left,
+    /// `rightMouseDown:`, `rightMouseUp:`.
+    Right,
+    /// `otherMouseDown:`, `otherMouseUp:`, and the moves.
+    Other,
+}
+
+impl ButtonHandler {
+    /// The `buttonNumber` of the event.
+    pub fn button(self, reported: i64) -> i64 {
+        match self {
+            ButtonHandler::Left => 0,
+            ButtonHandler::Right => 1,
+            ButtonHandler::Other => reported,
+        }
     }
 }
 
@@ -312,10 +348,27 @@ mod tests {
     use PointerPhase as P;
 
     #[test]
+    fn the_handler_names_the_left_and_right_buttons() {
+        assert_eq!(ButtonHandler::Left.button(1), 0);
+        assert_eq!(ButtonHandler::Right.button(0), 1, "a made-up right press reports 0");
+        assert_eq!(ButtonHandler::Other.button(3), 3);
+        assert_eq!(button(ButtonHandler::Right.button(0)), Some(Secondary));
+    }
+
+    #[test]
     fn button_numbers() {
         let names: Vec<_> = (0..6).map(button).collect();
         assert_eq!(names, [Some(Primary), Some(Secondary), Some(Middle), Some(Back), Some(Forward), None]);
         assert_eq!(button(-1), None);
+    }
+
+    #[test]
+    fn command_key_releases_are_delivered_by_the_shell() {
+        assert!(is_command_key_up(EVENT_KEY_UP, FLAG_COMMAND));
+        assert!(is_command_key_up(EVENT_KEY_UP, FLAG_COMMAND | FLAG_SHIFT));
+        assert!(!is_command_key_up(EVENT_KEY_UP, FLAG_SHIFT), "AppKit delivers these itself");
+        assert!(!is_command_key_up(EVENT_KEY_DOWN, FLAG_COMMAND));
+        assert!(!is_command_key_up(EVENT_FLAGS_CHANGED, FLAG_COMMAND));
     }
 
     #[test]
