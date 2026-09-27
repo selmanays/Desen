@@ -98,6 +98,30 @@ fn labels(blob: &[u8]) -> Vec<String> {
         .collect()
 }
 
+/// Asserts that a stored blob is the expected one, byte for byte. Blobs are
+/// JSON text, so a failure shows the text around the first byte that
+/// differs rather than two arrays of numbers.
+#[track_caller]
+fn assert_same_blob(actual: &[u8], expected: &[u8], what: &str) {
+    if actual == expected {
+        return;
+    }
+    let at =
+        actual.iter().zip(expected).position(|(a, e)| a != e).unwrap_or(actual.len().min(expected.len()));
+    let around = |blob: &[u8]| {
+        let before = String::from_utf8_lossy(&blob[at.saturating_sub(80)..at]);
+        let after = String::from_utf8_lossy(&blob[at..(at + 80).min(blob.len())]);
+        format!("…{before}[>]{after}…")
+    };
+    panic!(
+        "{what}: the bytes differ from byte {at} on ({} bytes, expected {}); [>] marks it\n  actual:   {}\n  expected: {}",
+        actual.len(),
+        expected.len(),
+        around(actual),
+        around(expected),
+    );
+}
+
 /// Writes the last frame to `target/engine-tests/<name>.png` for looking at.
 fn save(session: &Session, name: &str) {
     support::png::write(name, W, playground_scenario::H, &session.pixels);
@@ -145,7 +169,7 @@ fn the_fixture_holds_every_kind_the_panel_stores() {
     assert_eq!(labels(&blob), ["Home", "Card", "Nested", "Logic", "Second page thing"]);
     // The persistence encoding reads it and writes it back byte for byte.
     let value = persist::decode(&blob).expect("the blob decodes");
-    assert_eq!(persist::encode(&value).unwrap().as_bytes(), blob.as_slice());
+    assert_same_blob(persist::encode(&value).unwrap().as_bytes(), &blob, "the fixture encoded again");
 }
 
 /// The playground relaunched from the fixture: no R7009, both pages draw,
@@ -159,7 +183,7 @@ fn a_stored_document_of_every_kind_loads_renders_and_writes_back_the_same_bytes(
     let r7009: Vec<_> = s.diagnostics.iter().filter(|d| d.code == "R7009").collect();
     assert!(r7009.is_empty(), "the stored document no longer fits: {r7009:#?}");
     for write in &s.writes {
-        assert_eq!(write, &blob, "a write at launch keeps the stored bytes");
+        assert_same_blob(write, &blob, "a write at launch");
     }
     // The first page: its Layers rows and its drawn things.
     let rows = s.layer_rows();
@@ -186,7 +210,7 @@ fn a_stored_document_of_every_kind_loads_renders_and_writes_back_the_same_bytes(
     assert_ne!(s.writes.last().unwrap(), &blob, "the edit is stored");
     s.reassign("geometry.size.width", "80");
     assert!(s.writes.len() >= before + 2, "both edits are stored");
-    assert_eq!(s.writes.last().unwrap(), &blob, "the document is written back byte for byte");
+    assert_same_blob(s.writes.last().unwrap(), &blob, "the document written back");
     let warnings: Vec<_> = s.diagnostics.iter().filter(|d| d.code == "R7009").collect();
     assert!(warnings.is_empty(), "{warnings:#?}");
 }
@@ -206,6 +230,6 @@ fn write_the_every_kind_fixture() {
         std::fs::create_dir_all(fixture_path().parent().unwrap()).unwrap();
         std::fs::write(fixture_path(), &blob).unwrap();
     } else {
-        assert_eq!(String::from_utf8_lossy(&blob), String::from_utf8_lossy(&fixture()));
+        assert_same_blob(&blob, &fixture(), "today's playground's every-kind document");
     }
 }
