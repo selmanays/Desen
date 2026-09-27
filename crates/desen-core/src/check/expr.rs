@@ -145,6 +145,11 @@ impl Checker<'_> {
             Node::Thing { name, keys } => (self.thing_named(value, name, keys, cx), false),
             Node::ThingId { id } => {
                 self.expr(id, Some(&Type::optional(Type::Text)), cx);
+                // `check-value` does not resolve `@{…}` (05 §15.9).
+                if self.loose {
+                    self.note_unresolved();
+                    return (Type::Any, false);
+                }
                 (Type::optional(Type::Thing), false)
             }
             Node::SelfRef => {

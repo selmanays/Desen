@@ -292,6 +292,11 @@ impl<'a> Checker<'a> {
         for key in keys {
             self.expr(key, None, cx);
         }
+        // `check-value` does not resolve `@name` (05 §15.9).
+        if self.loose {
+            self.note_unresolved();
+            return Type::Any;
+        }
         let Some(site) = cx.site else { return Type::optional(Type::Thing) };
         let Some(model) = self.model else { return Type::optional(Type::Thing) };
         let Some(tree) = model.tree(site.tree) else { return Type::Any };

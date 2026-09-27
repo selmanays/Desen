@@ -868,6 +868,11 @@ fn check_value_names_are_any() {
         ("geometry.size.width", "$a.b.c + 1"),
         ("events.on.press", "emit anything { x: 1 }"),
         ("content.text.value", "event.value"),
+        ("geometry.size.width", "@x.geometry.size.width + 1"),
+        ("geometry.size.width", "@x[1].geometry.size.width + 1"),
+        ("existence.visible", "@{$id}.existence.visible and true"),
+        ("content.text.value", "@x"),
+        ("geometry.size.width", "@x.geometry.size.width + @y.geometry.size.width"),
     ] {
         let codes = value_codes(key, source);
         assert!(codes.is_empty(), "{key}: {source}: {codes:?}");
