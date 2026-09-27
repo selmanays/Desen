@@ -20,7 +20,7 @@ use super::world::{
     ThingRec, Watcher, WatcherId,
 };
 use crate::compile::{DefId, HandlerKind, ParamDecl, Program};
-use crate::value::{ThingRef, Value};
+use crate::value::{DeepMap, ThingRef, Value};
 
 /// RECURSION_DEPTH (07 §16).
 pub(crate) const RECURSION_DEPTH: usize = 64;
@@ -88,7 +88,8 @@ pub(crate) fn add_slot(
     {
         t.lexical.push(slot);
     }
-    let entries = if repeat { source_entries(cx, g, slot, true) } else { vec![(Value::None, None, None)] };
+    let entries =
+        if repeat { source_entries(cx, g, slot, true).items } else { vec![(Value::None, None, None)] };
     for (key, item, index) in entries {
         let copy = add_copy(cx, g, slot, key, item, index);
         if let Some(s) = cx.w.slot_mut(slot) {
@@ -101,29 +102,45 @@ pub(crate) fn add_slot(
     slot
 }
 
-/// The `[key, item, index]` entries of a slot's source, first key wins
-/// (R7003). A failed source gives no entries on first evaluation (07 §8.2).
-fn source_entries(
-    cx: &mut Cx<'_>,
-    g: &mut G,
-    slot: SlotId,
-    report: bool,
-) -> Vec<(Value, Option<Value>, Option<Value>)> {
-    let Some(source) = cx.w.slot(slot).and_then(|s| s.source) else { return Vec::new() };
+/// A copy's `[key, item, index]` entry of its slot's source.
+type Entry = (Value, Option<Value>, Option<Value>);
+
+/// A slot's source entries in source order, each key once, and where each
+/// key is among them.
+#[derive(Default)]
+struct Entries {
+    items: Vec<Entry>,
+    positions: DeepMap<usize>,
+}
+
+impl Entries {
+    /// The entry of a key, by deep equality (07 §9 item 1).
+    fn find(&self, key: &Value) -> Option<&Entry> {
+        self.positions.get(key).and_then(|at| self.items.get(*at))
+    }
+}
+
+/// The entries of a slot's source, first key wins (R7003). A failed source
+/// gives no entries on first evaluation (07 §8.2).
+fn source_entries(cx: &mut Cx<'_>, g: &mut G, slot: SlotId, report: bool) -> Entries {
+    let Some(source) = cx.w.slot(slot).and_then(|s| s.source) else { return Entries::default() };
     let identity = slot_origin(cx, slot);
     let triples = match cx.read(g, source) {
         Ok(Value::List(items)) => items,
-        Ok(_) => return Vec::new(),
+        Ok(_) => return Entries::default(),
         Err(error) => {
             cx.w.report(error.code, format!("`structure.each`: {}", error.message), Some(identity));
-            return Vec::new();
+            return Entries::default();
         }
     };
-    let mut out: Vec<(Value, Option<Value>, Option<Value>)> = Vec::with_capacity(triples.len());
+    let mut out = Entries {
+        items: Vec::with_capacity(triples.len()),
+        positions: DeepMap::with_capacity(triples.len()),
+    };
     for triple in triples.iter() {
         let Value::List(parts) = triple else { continue };
         let [key, item, index] = &parts[..] else { continue };
-        if out.iter().any(|(k, _, _)| k == key) {
+        if !out.positions.insert_first(key.clone(), out.items.len()) {
             if report {
                 cx.w.report(
                     "R7003",
@@ -133,7 +150,7 @@ fn source_entries(
             }
             continue;
         }
-        out.push((key.clone(), Some(item.clone()), Some(index.clone())));
+        out.items.push((key.clone(), Some(item.clone()), Some(index.clone())));
     }
     out
 }
@@ -813,20 +830,22 @@ pub(crate) fn input_changed(cx: &mut Cx<'_>, g: &mut G, kind: NodeKind) -> bool 
             changed
         }
         NodeKind::Source { slot } => {
-            let entries = source_entries(cx, g, slot, false);
+            let entries = source_entries(cx, g, slot, false).items;
             let copies = cx.w.slot(slot).map(|s| s.copies.clone()).unwrap_or_default();
             let mut changed = entries.len() != copies.len();
             for ((key, item, index), copy) in entries.iter().zip(&copies) {
                 if changed {
                     break;
                 }
-                let Some(c) = cx.w.copy(*copy).cloned() else {
+                let Some((same_key, item_cell, index_cell)) =
+                    cx.w.copy(*copy).map(|c| (c.key == *key, c.item, c.index))
+                else {
                     changed = true;
                     break;
                 };
-                let current_item = c.item.and_then(|id| cx.read(g, id).ok());
-                let current_index = c.index.and_then(|id| cx.read(g, id).ok());
-                changed = c.key != *key
+                let current_item = item_cell.and_then(|id| cx.read(g, id).ok());
+                let current_index = index_cell.and_then(|id| cx.read(g, id).ok());
+                changed = !same_key
                     || current_item != *item
                     || (current_index.is_some() && current_index != *index);
             }
@@ -852,8 +871,6 @@ pub(crate) fn maintain(cx: &mut Cx<'_>, g: &mut G) {
         stack.extend(children.into_iter().rev());
     }
 }
-
-type Entry = (Value, Option<Value>, Option<Value>);
 
 /// Reconciles the child slots of one parent (07 §8.1 item 2.2, §9): first
 /// the departing copies unmount in child order (their key left the source,
@@ -891,7 +908,7 @@ fn reconcile_children(cx: &mut Cx<'_>, g: &mut G, parent: ThingRef) {
                     key = to.clone();
                 }
             }
-            let Some((_, item, index)) = entries.iter().find(|(k, _, _)| *k == key) else {
+            let Some((_, item, index)) = entries.find(&key) else {
                 gone.insert(copy);
                 continue;
             };
@@ -917,11 +934,11 @@ fn reconcile_children(cx: &mut Cx<'_>, g: &mut G, parent: ThingRef) {
                 c.dirty = true;
             }
         }
-        plans.push((*slot, entries));
+        plans.push((*slot, entries.items));
     }
     // Departing copies unmount in child order, whichever way they depart:
     // slot by slot and, inside a slot, copy by copy (07 §8.4).
-    let mut to_mount: Vec<CopyId> = Vec::new();
+    let mut to_mount: BTreeSet<CopyId> = BTreeSet::new();
     for slot in &slots {
         let copies = cx.w.slot(*slot).map(|s| s.copies.clone()).unwrap_or_default();
         for copy in copies {
@@ -939,7 +956,9 @@ fn reconcile_children(cx: &mut Cx<'_>, g: &mut G, parent: ThingRef) {
             }
             match (copy_mounted(cx, g, copy), thing) {
                 (Some(false), Some(thing)) => unmount(cx, g, thing),
-                (Some(true), None) => to_mount.push(copy),
+                (Some(true), None) => {
+                    to_mount.insert(copy);
+                }
                 _ => {}
             }
         }
@@ -947,16 +966,23 @@ fn reconcile_children(cx: &mut Cx<'_>, g: &mut G, parent: ThingRef) {
             s.copies.retain(|c| !gone.contains(c));
         }
     }
-    // Kept copies take the source order; new keys get new copies.
+    // Kept copies take the source order; new keys get new copies. Of kept
+    // copies with the same key, the first in the old order takes it.
     for (slot, entries) in plans {
         let kept = cx.w.slot(slot).map(|s| s.copies.clone()).unwrap_or_default();
+        let mut by_key = DeepMap::with_capacity(kept.len());
+        for copy in kept {
+            if let Some(c) = cx.w.copy(copy) {
+                by_key.insert_first(c.key.clone(), copy);
+            }
+        }
         let mut order = Vec::with_capacity(entries.len());
         for (key, item, index) in entries {
-            match kept.iter().copied().find(|c| cx.w.copy(*c).is_some_and(|copy| copy.key == key)) {
-                Some(copy) => order.push(copy),
+            match by_key.get(&key) {
+                Some(copy) => order.push(*copy),
                 None => {
                     let copy = add_copy(cx, g, slot, key, item, index);
-                    to_mount.push(copy);
+                    to_mount.insert(copy);
                     order.push(copy);
                 }
             }

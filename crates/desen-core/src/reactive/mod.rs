@@ -11,6 +11,14 @@
 //! nothing about the language: the runtime supplies computations through
 //! `Compute`. Nodes live in an arena of `u32` slots with generations, so a
 //! removed node's id never aliases a new one.
+//!
+//! The bookkeeping stays proportional to the edges that change, however
+//! many nodes read one node: a computation records each read once through
+//! a mark on the read node, a node's readers keep the order they came to
+//! depend on it and each dependency knows its place among them, and an
+//! eager node knows whether it is already queued. The marks live apart
+//! from the slots, so the checks a frame makes of every node stay on small
+//! slots.
 
 use std::fmt;
 
@@ -76,16 +84,67 @@ struct Slot<V, E> {
     live: bool,
     kind: Kind,
     state: State,
+    eager: bool,
     /// The last result; `None` before the first computation.
     result: Option<Result<V, E>>,
     /// Global counter value of the last change of `result`.
     version: u64,
-    /// Nodes read by the last computation, with the version seen.
-    deps: Vec<(NodeId, u64)>,
-    /// Nodes whose last computation read this one (may hold stale entries;
-    /// they are filtered by generation and by the reader's own deps).
-    dependents: Vec<NodeId>,
-    eager: bool,
+    /// Nodes read by the last computation, each once, in the order read.
+    deps: Vec<Dep>,
+    /// Nodes whose last computation read this one, in the order they came
+    /// to depend on it; a reader that stopped leaves a hole.
+    readers: Vec<Reader>,
+}
+
+/// A slot's bookkeeping marks, at the slot's index in `Graph::marks`.
+#[derive(Debug, Clone, Copy, Default)]
+struct Marks {
+    /// In `stale_eager`, until the next `take_stale_eager`.
+    queued: bool,
+    /// The holes in the slot's `readers`.
+    holes: u32,
+    /// While `relink` runs: 1 plus this node's place in the old
+    /// dependencies of the node being relinked; 0 otherwise.
+    linking: u32,
+    /// The token of the innermost running computation that has read this
+    /// node, or of none: a read is recorded once per computation.
+    read_by: u64,
+}
+
+/// A dependency: the node read, the version seen, and the reader's place
+/// among the node's readers (`UNLINKED` if the node was gone by then).
+#[derive(Debug, Clone, Copy)]
+struct Dep {
+    node: NodeId,
+    version: u64,
+    at: u32,
+}
+
+/// A reader of a node, and where the reader's `deps` holds that node;
+/// `HOLE` for a reader that stopped reading it.
+#[derive(Debug, Clone, Copy)]
+struct Reader {
+    node: NodeId,
+    dep: u32,
+}
+
+const UNLINKED: u32 = u32::MAX;
+const HOLE: u32 = u32::MAX;
+
+/// A read the running computation recorded, and the read node's `read_by`
+/// before it, which comes back when the computation ends.
+#[derive(Debug, Clone, Copy)]
+struct Read {
+    node: NodeId,
+    version: u64,
+    outer: u64,
+}
+
+/// A running computation.
+#[derive(Debug)]
+struct Frame {
+    token: u64,
+    reads: Vec<Read>,
 }
 
 #[derive(Debug)]
@@ -98,12 +157,18 @@ struct UndoEntry<V, E> {
 #[derive(Debug)]
 pub struct Graph<V, E> {
     slots: Vec<Slot<V, E>>,
+    /// Parallel to `slots`.
+    marks: Vec<Marks>,
     free: Vec<u32>,
     /// Monotonic change counter; also used for rollbacks so a restored
     /// value never reuses a version some reader has already seen.
     clock: u64,
     /// Nodes being computed, innermost last, with the reads recorded so far.
-    frames: Vec<(NodeId, Vec<(NodeId, u64)>)>,
+    frames: Vec<Frame>,
+    /// The last frame's token; every frame gets a new one.
+    tokens: u64,
+    /// Emptied read lists of ended frames, for the next ones.
+    spare: Vec<Vec<Read>>,
     /// Open savepoints: each holds the undo entries of its writes.
     savepoints: Vec<Vec<UndoEntry<V, E>>>,
     /// Eager nodes that became stale since the last `take_stale_eager`.
@@ -123,9 +188,12 @@ impl<V: Clone + PartialEq, E: Clone + PartialEq> Graph<V, E> {
     pub fn new() -> Self {
         Graph {
             slots: Vec::new(),
+            marks: Vec::new(),
             free: Vec::new(),
             clock: 0,
             frames: Vec::new(),
+            tokens: 0,
+            spare: Vec::new(),
             savepoints: Vec::new(),
             stale_eager: Vec::new(),
             changes: 0,
@@ -151,15 +219,17 @@ impl<V: Clone + PartialEq, E: Clone + PartialEq> Graph<V, E> {
         let version = self.clock;
         if let Some(index) = self.free.pop()
             && let Some(slot) = self.slots.get_mut(index as usize)
+            && let Some(marks) = self.marks.get_mut(index as usize)
         {
             slot.live = true;
             slot.kind = kind;
             slot.state = state;
+            slot.eager = false;
             slot.result = result;
             slot.version = version;
             slot.deps.clear();
-            slot.dependents.clear();
-            slot.eager = false;
+            slot.readers.clear();
+            *marks = Marks::default();
             return NodeId { index, generation: slot.generation };
         }
         let index = self.slots.len() as u32;
@@ -168,12 +238,13 @@ impl<V: Clone + PartialEq, E: Clone + PartialEq> Graph<V, E> {
             live: true,
             kind,
             state,
+            eager: false,
             result,
             version,
             deps: Vec::new(),
-            dependents: Vec::new(),
-            eager: false,
+            readers: Vec::new(),
         });
+        self.marks.push(Marks::default());
         NodeId { index, generation: 0 }
     }
 
@@ -183,6 +254,19 @@ impl<V: Clone + PartialEq, E: Clone + PartialEq> Graph<V, E> {
 
     fn slot_mut(&mut self, id: NodeId) -> Option<&mut Slot<V, E>> {
         self.slots.get_mut(id.index as usize).filter(|slot| slot.live && slot.generation == id.generation)
+    }
+
+    /// A live node's slot and marks.
+    fn parts_mut(&mut self, id: NodeId) -> Option<(&mut Slot<V, E>, &mut Marks)> {
+        let slot = self
+            .slots
+            .get_mut(id.index as usize)
+            .filter(|slot| slot.live && slot.generation == id.generation)?;
+        Some((slot, self.marks.get_mut(id.index as usize)?))
+    }
+
+    fn marks_mut(&mut self, id: NodeId) -> Option<&mut Marks> {
+        self.parts_mut(id).map(|(_, marks)| marks)
     }
 
     /// A source cell holding `value`.
@@ -198,14 +282,10 @@ impl<V: Clone + PartialEq, E: Clone + PartialEq> Graph<V, E> {
     /// Marks a node as an eager consumer (07 §5.4): when it becomes stale it
     /// is reported by `take_stale_eager`.
     pub fn set_eager(&mut self, id: NodeId, eager: bool) {
-        let stale = match self.slot_mut(id) {
-            Some(slot) => {
-                slot.eager = eager;
-                slot.state != State::Clean
-            }
-            None => false,
-        };
-        if eager && stale && !self.stale_eager.contains(&id) {
+        let Some((slot, marks)) = self.parts_mut(id) else { return };
+        slot.eager = eager;
+        if eager && slot.state != State::Clean && !marks.queued {
+            marks.queued = true;
             self.stale_eager.push(id);
         }
     }
@@ -214,7 +294,15 @@ impl<V: Clone + PartialEq, E: Clone + PartialEq> Graph<V, E> {
     /// were marked.
     pub fn take_stale_eager(&mut self) -> Vec<NodeId> {
         let ids = std::mem::take(&mut self.stale_eager);
-        ids.into_iter().filter(|id| self.slot(*id).is_some()).collect()
+        ids.into_iter()
+            .filter(|id| match self.marks_mut(*id) {
+                Some(marks) => {
+                    marks.queued = false;
+                    true
+                }
+                None => false,
+            })
+            .collect()
     }
 
     pub fn contains(&self, id: NodeId) -> bool {
@@ -258,14 +346,39 @@ impl<V: Clone + PartialEq, E: Clone + PartialEq> Graph<V, E> {
         slot.generation = slot.generation.wrapping_add(1);
         slot.result = None;
         let deps = std::mem::take(&mut slot.deps);
-        let dependents = std::mem::take(&mut slot.dependents);
-        for (dep, _) in deps {
-            if let Some(dep_slot) = self.slot_mut(dep) {
-                dep_slot.dependents.retain(|d| *d != id);
+        let readers = std::mem::take(&mut slot.readers);
+        for dep in deps {
+            self.unlink(dep.node, dep.at, id);
+        }
+        self.mark_dependents(live_readers(&readers).collect());
+        self.free.push(id.index);
+    }
+
+    /// Takes `reader` out of `node`'s readers, where its dependency says it
+    /// is; the others keep their order. A list more than half holes is
+    /// packed, and the moved readers' dependencies learn their new places.
+    fn unlink(&mut self, node: NodeId, at: u32, reader: NodeId) {
+        let Some((slot, marks)) = self.parts_mut(node) else { return };
+        let Some(entry) = slot.readers.get_mut(at as usize).filter(|r| r.node == reader && r.dep != HOLE)
+        else {
+            return;
+        };
+        entry.dep = HOLE;
+        marks.holes += 1;
+        if marks.holes as usize * 2 <= slot.readers.len() {
+            return;
+        }
+        marks.holes = 0;
+        let mut readers = std::mem::take(&mut slot.readers);
+        readers.retain(|r| r.dep != HOLE);
+        for (place, r) in readers.iter().enumerate() {
+            if let Some(dep) = self.slot_mut(r.node).and_then(|s| s.deps.get_mut(r.dep as usize)) {
+                dep.at = place as u32;
             }
         }
-        self.mark_dependents(dependents);
-        self.free.push(id.index);
+        if let Some(slot) = self.slot_mut(node) {
+            slot.readers = readers;
+        }
     }
 
     /// Reads a node's value without recording a dependency when no
@@ -279,10 +392,12 @@ impl<V: Clone + PartialEq, E: Clone + PartialEq> Graph<V, E> {
         let slot = self.slot(id).ok_or(ReadError::Removed)?;
         let version = slot.version;
         let result = slot.result.clone();
-        if let Some((_, reads)) = self.frames.last_mut()
-            && !reads.iter().any(|(dep, _)| *dep == id)
+        if let Some(frame) = self.frames.last_mut()
+            && let Some(marks) = self.marks.get_mut(id.index as usize)
+            && marks.read_by != frame.token
         {
-            reads.push((id, version));
+            frame.reads.push(Read { node: id, version, outer: marks.read_by });
+            marks.read_by = frame.token;
         }
         match result {
             Some(Ok(value)) => Ok(value),
@@ -330,7 +445,7 @@ impl<V: Clone + PartialEq, E: Clone + PartialEq> Graph<V, E> {
         }
         let deps = self.slot(id).map(|slot| slot.deps.clone()).unwrap_or_default();
         let mut changed = false;
-        for (dep, seen) in deps {
+        for Dep { node: dep, version: seen, .. } in deps {
             match self.ensure(dep, compute) {
                 Ok(()) => {}
                 Err(ReadError::Removed) => {
@@ -364,26 +479,20 @@ impl<V: Clone + PartialEq, E: Clone + PartialEq> Graph<V, E> {
         if let Some(slot) = self.slot_mut(id) {
             slot.state = State::Computing;
         }
-        self.frames.push((id, Vec::new()));
+        self.tokens += 1;
+        let reads = self.spare.pop().unwrap_or_default();
+        self.frames.push(Frame { token: self.tokens, reads });
         let outcome = compute.compute(self, id);
-        let reads = self.frames.pop().map(|(_, reads)| reads).unwrap_or_default();
-
-        let Some(slot) = self.slot(id) else { return Err(ReadError::Removed) };
-        let old_deps = slot.deps.clone();
-        for (dep, _) in &old_deps {
-            if !reads.iter().any(|(read, _)| read == dep)
-                && let Some(dep_slot) = self.slot_mut(*dep)
-            {
-                dep_slot.dependents.retain(|d| *d != id);
+        let mut reads = self.frames.pop().map(|frame| frame.reads).unwrap_or_default();
+        for read in &reads {
+            if let Some(marks) = self.marks_mut(read.node) {
+                marks.read_by = read.outer;
             }
         }
-        for (dep, _) in &reads {
-            if let Some(dep_slot) = self.slot_mut(*dep)
-                && !dep_slot.dependents.contains(&id)
-            {
-                dep_slot.dependents.push(id);
-            }
-        }
+        let deps = self.slot(id).is_some().then(|| self.relink(id, &reads));
+        reads.clear();
+        self.spare.push(reads);
+        let Some(deps) = deps else { return Err(ReadError::Removed) };
 
         let result = match outcome {
             Ok(value) => Ok(value),
@@ -392,14 +501,14 @@ impl<V: Clone + PartialEq, E: Clone + PartialEq> Graph<V, E> {
                 // A cycle leaves the node stale so a later read retries it.
                 if let Some(slot) = self.slot_mut(id) {
                     slot.state = State::Stale;
-                    slot.deps = reads;
+                    slot.deps = deps;
                 }
                 return Err(ReadError::Cycle);
             }
             Err(ReadError::Removed) => {
                 if let Some(slot) = self.slot_mut(id) {
                     slot.state = State::Stale;
-                    slot.deps = reads;
+                    slot.deps = deps;
                 }
                 return Err(ReadError::Removed);
             }
@@ -411,10 +520,62 @@ impl<V: Clone + PartialEq, E: Clone + PartialEq> Graph<V, E> {
                 slot.result = Some(result);
                 slot.version = clock;
             }
-            slot.deps = reads;
+            slot.deps = deps;
             slot.state = State::Clean;
         }
         Ok(())
+    }
+
+    /// Makes a computation's reads the dependencies of `id`, which is
+    /// live. `id` keeps its place among the readers of a node it read
+    /// again, joins the end of the readers of a node it read first now, and
+    /// leaves those of a node it no longer reads.
+    fn relink(&mut self, id: NodeId, reads: &[Read]) -> Vec<Dep> {
+        let old = self.slot_mut(id).map(|slot| std::mem::take(&mut slot.deps)).unwrap_or_default();
+        if old.len() == reads.len() && old.iter().zip(reads).all(|(dep, read)| dep.node == read.node) {
+            // The same reads in the same order: every place stays.
+            let mut deps = old;
+            for (dep, read) in deps.iter_mut().zip(reads) {
+                dep.version = read.version;
+            }
+            return deps;
+        }
+        for (place, dep) in old.iter().enumerate() {
+            if let Some(marks) = self.marks_mut(dep.node) {
+                marks.linking = place as u32 + 1;
+            }
+        }
+        let mut deps = Vec::with_capacity(reads.len());
+        for (place, read) in reads.iter().enumerate() {
+            let place = place as u32;
+            let at = match self.parts_mut(read.node) {
+                Some((slot, marks)) => {
+                    let kept =
+                        marks.linking.checked_sub(1).and_then(|i| old.get(i as usize)).map(|dep| dep.at);
+                    marks.linking = 0;
+                    match kept.and_then(|at| slot.readers.get_mut(at as usize).map(|r| (at, r))) {
+                        Some((at, reader)) if reader.node == id && reader.dep != HOLE => {
+                            reader.dep = place;
+                            at
+                        }
+                        _ => {
+                            slot.readers.push(Reader { node: id, dep: place });
+                            slot.readers.len() as u32 - 1
+                        }
+                    }
+                }
+                None => UNLINKED,
+            };
+            deps.push(Dep { node: read.node, version: read.version, at });
+        }
+        for dep in &old {
+            let dropped =
+                self.marks_mut(dep.node).is_some_and(|marks| std::mem::take(&mut marks.linking) != 0);
+            if dropped {
+                self.unlink(dep.node, dep.at, id);
+            }
+        }
+        deps
     }
 
     /// Writes a cell. Returns whether the value changed; an equal value is
@@ -444,7 +605,7 @@ impl<V: Clone + PartialEq, E: Clone + PartialEq> Graph<V, E> {
                 slot.result = result;
                 slot.version = clock;
                 slot.state = State::Clean;
-                slot.dependents.clone()
+                live_readers(&slot.readers).collect()
             }
             None => return,
         };
@@ -462,9 +623,13 @@ impl<V: Clone + PartialEq, E: Clone + PartialEq> Graph<V, E> {
             if slot.state == State::Clean {
                 slot.state = State::Stale;
             }
-            let eager = slot.eager;
-            stack.extend(slot.dependents.iter().copied());
-            if eager && !self.stale_eager.contains(&id) {
+            stack.extend(live_readers(&slot.readers));
+            // Most nodes are lazy; only an eager one needs its marks.
+            if slot.eager
+                && let Some(marks) = self.marks.get_mut(id.index as usize)
+                && !marks.queued
+            {
+                marks.queued = true;
                 self.stale_eager.push(id);
             }
         }
@@ -500,6 +665,11 @@ impl<V: Clone + PartialEq, E: Clone + PartialEq> Graph<V, E> {
     }
 }
 
+/// The readers in a readers list, in order, without its holes.
+fn live_readers(readers: &[Reader]) -> impl Iterator<Item = NodeId> + '_ {
+    readers.iter().filter(|r| r.dep != HOLE).map(|r| r.node)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -508,11 +678,13 @@ mod tests {
     type G = Graph<i64, String>;
     type Rule = Box<dyn Fn(&mut G, &mut Formulas) -> Result<i64, ReadError<String>>>;
 
-    /// Formulas over other nodes; counts computations per node.
+    /// Formulas over other nodes; counts computations per node and logs
+    /// them in the order they end.
     #[derive(Default)]
     struct Formulas {
         rules: BTreeMap<NodeId, Rule>,
         runs: BTreeMap<NodeId, u32>,
+        ended: Vec<NodeId>,
     }
 
     struct Runner<'a>(&'a mut Formulas);
@@ -523,6 +695,7 @@ mod tests {
             let rule = self.rules.remove(&node).ok_or(ReadError::Removed)?;
             let result = rule(graph, self);
             self.rules.insert(node, rule);
+            self.ended.push(node);
             result
         }
     }
@@ -699,5 +872,268 @@ mod tests {
         graph.write(a, 2);
         assert_eq!(Runner(&mut formulas).read(&mut graph, sum), Ok(23));
         assert_eq!((formulas.runs[&left], formulas.runs[&right], formulas.runs[&sum]), (2, 2, 2));
+    }
+
+    fn deps_of(graph: &G, id: NodeId) -> Vec<NodeId> {
+        graph.slot(id).map(|slot| slot.deps.iter().map(|dep| dep.node).collect()).unwrap_or_default()
+    }
+
+    fn readers_of(graph: &G, id: NodeId) -> Vec<NodeId> {
+        graph.slot(id).map(|slot| live_readers(&slot.readers).collect()).unwrap_or_default()
+    }
+
+    /// Every dependency and its reader entry point at each other, holes are
+    /// counted and at most half of a list, and no computation's marks are
+    /// left behind.
+    fn check_links(graph: &G) {
+        assert!(graph.frames.is_empty());
+        for (index, slot) in graph.slots.iter().enumerate().filter(|(_, slot)| slot.live) {
+            let id = NodeId { index: index as u32, generation: slot.generation };
+            let marks = graph.marks[index];
+            assert_eq!((marks.read_by, marks.linking), (0, 0), "{id}");
+            for (place, dep) in slot.deps.iter().enumerate() {
+                assert!(
+                    slot.deps[..place].iter().all(|d| d.node != dep.node),
+                    "{id} reads {} twice",
+                    dep.node
+                );
+                if let Some(read) = graph.slot(dep.node) {
+                    let reader = read.readers.get(dep.at as usize);
+                    assert!(
+                        reader.is_some_and(|r| r.node == id && r.dep as usize == place),
+                        "{id} → {}",
+                        dep.node
+                    );
+                }
+            }
+            let holes = slot.readers.iter().filter(|r| r.dep == HOLE).count();
+            assert_eq!(holes, marks.holes as usize, "{id}");
+            assert!(holes * 2 <= slot.readers.len(), "{id}: {holes} holes of {}", slot.readers.len());
+            for (at, reader) in slot.readers.iter().enumerate().filter(|(_, r)| r.dep != HOLE) {
+                let dep = graph.slot(reader.node).and_then(|r| r.deps.get(reader.dep as usize));
+                assert!(dep.is_some_and(|d| d.node == id && d.at as usize == at), "{} → {id}", reader.node);
+            }
+        }
+    }
+
+    #[test]
+    fn a_computation_records_each_read_once() {
+        let mut graph = G::new();
+        let mut formulas = Formulas::default();
+        let a = graph.cell(1);
+        let b = rule(&mut formulas, &mut graph, move |g, f| Ok(g.read(a, f)? + 1));
+        let n = rule(&mut formulas, &mut graph, move |g, f| {
+            Ok(g.read(a, f)? + g.read(b, f)? + g.read(a, f)? + g.read(b, f)?)
+        });
+        assert_eq!(Runner(&mut formulas).read(&mut graph, n), Ok(6));
+        assert_eq!(deps_of(&graph, n), [a, b]);
+        assert_eq!(deps_of(&graph, b), [a]);
+        assert_eq!(readers_of(&graph, a), [b, n], "in the order their computations ended");
+        check_links(&graph);
+        graph.write(a, 2);
+        assert_eq!(Runner(&mut formulas).read(&mut graph, n), Ok(10));
+        assert_eq!((formulas.runs[&b], formulas.runs[&n]), (2, 2));
+        assert_eq!(readers_of(&graph, a), [b, n], "readers that read again keep their places");
+        check_links(&graph);
+    }
+
+    /// Nested computations that read the same nodes as the one around them
+    /// leave its marks as they were.
+    #[test]
+    fn a_computation_with_many_reads_records_each_once() {
+        let mut graph = G::new();
+        let mut formulas = Formulas::default();
+        let cells: Vec<NodeId> = (0..20).map(|i| graph.cell(i)).collect();
+        let (early, late) = (cells[..4].to_vec(), cells[4..].to_vec());
+        let inner = rule(&mut formulas, &mut graph, move |g, f| {
+            let mut sum = 0;
+            for cell in early.iter().chain(&late).rev() {
+                sum += g.read(*cell, f)?;
+            }
+            Ok(sum)
+        });
+        let all = cells.clone();
+        let outer = rule(&mut formulas, &mut graph, move |g, f| {
+            let mut sum = 0;
+            for (i, cell) in all.iter().enumerate() {
+                sum += g.read(*cell, f)?;
+                if i == 2 || i == 12 {
+                    sum += g.read(inner, f)?;
+                }
+                sum += g.read(all[i / 2], f)?;
+            }
+            Ok(sum)
+        });
+        assert!(Runner(&mut formulas).read(&mut graph, outer).is_ok());
+        let mut expected = cells[..3].to_vec();
+        expected.push(inner);
+        expected.extend(&cells[3..]);
+        assert_eq!(deps_of(&graph, outer), expected);
+        assert_eq!(deps_of(&graph, inner), cells.iter().rev().copied().collect::<Vec<_>>());
+        check_links(&graph);
+        graph.write(cells[15], 100);
+        assert!(Runner(&mut formulas).read(&mut graph, outer).is_ok());
+        assert_eq!(deps_of(&graph, outer), expected);
+        assert_eq!((formulas.runs[&inner], formulas.runs[&outer]), (2, 2));
+        check_links(&graph);
+    }
+
+    #[test]
+    fn eager_nodes_are_queued_once_until_taken() {
+        let mut graph = G::new();
+        let mut formulas = Formulas::default();
+        let (a, b) = (graph.cell(1), graph.cell(2));
+        let both = rule(&mut formulas, &mut graph, move |g, f| Ok(g.read(a, f)? + g.read(b, f)?));
+        let only_a = rule(&mut formulas, &mut graph, move |g, f| g.read(a, f));
+        graph.set_eager(both, true);
+        graph.set_eager(both, true);
+        graph.set_eager(only_a, true);
+        assert_eq!(graph.take_stale_eager(), [both, only_a]);
+        for node in [both, only_a] {
+            Runner(&mut formulas).read(&mut graph, node).unwrap();
+        }
+        graph.write(b, 3);
+        graph.write(a, 4);
+        graph.set_eager(both, true);
+        assert_eq!(graph.take_stale_eager(), [both, only_a]);
+        assert!(graph.take_stale_eager().is_empty());
+        for node in [both, only_a] {
+            Runner(&mut formulas).read(&mut graph, node).unwrap();
+        }
+        graph.write(a, 5);
+        graph.remove(only_a);
+        let reused = rule(&mut formulas, &mut graph, move |g, f| g.read(b, f));
+        assert_eq!(reused.index, only_a.index, "the removed node's slot");
+        graph.set_eager(reused, true);
+        assert_eq!(graph.take_stale_eager(), [both, reused], "a removed node is not reported");
+    }
+
+    /// A random graph of cells and derived nodes with dynamic dependencies,
+    /// read, written, made eager, removed and replaced at random. The
+    /// readers of every node are the ones a plain list would keep: kept
+    /// readers in place, new readers at the end, gone readers out.
+    #[test]
+    fn readers_keep_their_order_through_random_changes() {
+        use crate::base::rng::SplitMix64;
+        const CELLS: usize = 6;
+        let mut rng = SplitMix64::new(0x9e37_79b9);
+        let mut graph = G::new();
+        let mut formulas = Formulas::default();
+        let cells: Vec<NodeId> = (0..CELLS).map(|i| graph.cell(i as i64)).collect();
+        let mut nodes: Vec<NodeId> = Vec::new();
+        // The lists a plain `Vec` of readers would hold, and each node's
+        // dependencies as last linked.
+        let mut expected: BTreeMap<NodeId, Vec<NodeId>> = BTreeMap::new();
+        let mut linked: BTreeMap<NodeId, Vec<NodeId>> = BTreeMap::new();
+        let new_rule = |rng: &mut SplitMix64, graph: &mut G, formulas: &mut Formulas, nodes: &[NodeId]| {
+            let pool: Vec<NodeId> = cells.iter().chain(nodes).copied().collect();
+            let selector = cells[rng.next_u64() as usize % CELLS];
+            let wide = rng.next_u64().is_multiple_of(4);
+            let count = if wide { 16 } else { 6 };
+            let targets: Vec<NodeId> =
+                (0..count).map(|_| pool[rng.next_u64() as usize % pool.len()]).collect();
+            rule(formulas, graph, move |g, f| {
+                let mut sum = g.read(selector, f)?;
+                for (bit, target) in targets.iter().enumerate() {
+                    if (sum >> (bit % 3)) & 1 == 1 || bit % 6 == 5 {
+                        sum += match g.read(*target, f) {
+                            Ok(v) => v % 7,
+                            Err(ReadError::Removed) => 0,
+                            Err(other) => return Err(other),
+                        };
+                    }
+                }
+                Ok(sum)
+            })
+        };
+        for _ in 0..40 {
+            let node = new_rule(&mut rng, &mut graph, &mut formulas, &nodes);
+            nodes.push(node);
+        }
+        for _ in 0..3000 {
+            formulas.ended.clear();
+            match rng.next_u64() % 10 {
+                0..=3 => {
+                    let node = nodes[rng.next_u64() as usize % nodes.len()];
+                    let _ = Runner(&mut formulas).read(&mut graph, node);
+                }
+                4..=6 => {
+                    let cell = cells[rng.next_u64() as usize % CELLS];
+                    graph.write(cell, (rng.next_u64() % 8) as i64);
+                }
+                7 => {
+                    let node = nodes[rng.next_u64() as usize % nodes.len()];
+                    graph.set_eager(node, rng.next_u64().is_multiple_of(2));
+                }
+                8 => {
+                    let taken = graph.take_stale_eager();
+                    let mut unique = taken.clone();
+                    unique.sort();
+                    unique.dedup();
+                    assert_eq!(unique.len(), taken.len(), "an eager node is queued once");
+                }
+                _ => {
+                    let at = rng.next_u64() as usize % nodes.len();
+                    let gone = nodes[at];
+                    graph.remove(gone);
+                    for dep in linked.remove(&gone).unwrap_or_default() {
+                        if let Some(list) = expected.get_mut(&dep) {
+                            list.retain(|r| *r != gone);
+                        }
+                    }
+                    expected.remove(&gone);
+                    nodes[at] = new_rule(&mut rng, &mut graph, &mut formulas, &nodes);
+                }
+            }
+            // What the plain lists do, in the order the computations ended.
+            for node in formulas.ended.clone() {
+                let reads = deps_of(&graph, node);
+                let old = linked.insert(node, reads.clone()).unwrap_or_default();
+                for dep in old.iter().filter(|d| !reads.contains(d) && graph.contains(**d)) {
+                    expected.entry(*dep).or_default().retain(|r| *r != node);
+                }
+                for dep in reads.iter().filter(|d| graph.contains(**d)) {
+                    let list = expected.entry(*dep).or_default();
+                    if !list.contains(&node) {
+                        list.push(node);
+                    }
+                }
+            }
+            check_links(&graph);
+            for node in cells.iter().chain(&nodes) {
+                let want = expected.get(node).cloned().unwrap_or_default();
+                assert_eq!(readers_of(&graph, *node), want, "readers of {node}");
+            }
+        }
+    }
+
+    #[test]
+    fn many_readers_of_one_node_come_and_go_in_order() {
+        let mut graph = G::new();
+        let mut formulas = Formulas::default();
+        let shared = graph.cell(1);
+        let readers: Vec<NodeId> =
+            (0..10_000).map(|_| rule(&mut formulas, &mut graph, move |g, f| g.read(shared, f))).collect();
+        for reader in &readers {
+            Runner(&mut formulas).read(&mut graph, *reader).unwrap();
+        }
+        assert_eq!(readers_of(&graph, shared), readers);
+        for reader in readers.iter().step_by(2) {
+            graph.remove(*reader);
+        }
+        let kept: Vec<NodeId> = readers.iter().skip(1).step_by(2).copied().collect();
+        assert_eq!(readers_of(&graph, shared), kept);
+        assert!(graph.slot(shared).is_some_and(|s| s.readers.len() <= kept.len() * 2));
+        check_links(&graph);
+        for reader in &kept {
+            graph.set_eager(*reader, true);
+        }
+        graph.take_stale_eager();
+        for reader in &kept {
+            Runner(&mut formulas).read(&mut graph, *reader).unwrap();
+        }
+        graph.write(shared, 2);
+        let marked: Vec<NodeId> = kept.iter().rev().copied().collect();
+        assert_eq!(graph.take_stale_eager(), marked, "marked from the last reader back");
     }
 }
