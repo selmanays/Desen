@@ -1,5 +1,5 @@
-//! Typed AppKit wrappers: the application without a nib or Info.plist, a
-//! minimal main menu, the window, the screen, events and the system
+//! Typed AppKit wrappers: the application without a nib or Info.plist,
+//! menus and their items, the window, the screen, events and the system
 //! settings the environment reads. Each wrapper is one audited send.
 
 use desen_frame::{ColorScheme, Contrast, Direction};

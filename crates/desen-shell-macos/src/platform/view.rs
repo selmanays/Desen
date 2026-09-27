@@ -206,7 +206,7 @@ impl ViewState {
     /// What a paste carries, read from the clipboard now (09 §4.4 item 6).
     pub(super) fn paste_content(&self) -> PastedContent {
         match &self.pasteboard {
-            Some(pasteboard) => pasteboard.content(&mut self.files.borrow_mut()),
+            Some(pasteboard) => pasteboard.content(&self.files),
             None => PastedContent { text: None, files: Vec::new() },
         }
     }

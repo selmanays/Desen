@@ -2,6 +2,7 @@
 //! plain text and for reading the plain text and the files a paste
 //! carries, at the moment of the paste.
 
+use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 
 use desen_frame::PastedContent;
@@ -140,16 +141,27 @@ impl Pasteboard {
 
     /// What a paste carries (09 §4.4 item 6): the plain text and the files,
     /// each file given a reference in `files`. A file that cannot be read
-    /// is reported and left out.
-    pub fn content(&self, files: &mut Files) -> PastedContent {
+    /// is reported and left out. `files` is borrowed only once the
+    /// clipboard has been read, never across a message to it.
+    pub fn content(&self, files: &RefCell<Files>) -> PastedContent {
+        let text = self.text();
+        let typed: Vec<(PathBuf, Option<String>)> = self
+            .file_paths()
+            .into_iter()
+            .map(|path| {
+                let mime = mime_type(&path);
+                (path, mime)
+            })
+            .collect();
         let mut records = Vec::new();
-        for path in self.file_paths() {
-            match files.record(&path, mime_type(&path)) {
+        let mut files = files.borrow_mut();
+        for (path, mime) in typed {
+            match files.record(&path, mime) {
                 Ok(file) => records.push(file),
                 Err(problem) => report(&problem.0),
             }
         }
-        PastedContent { text: self.text(), files: records }
+        PastedContent { text, files: records }
     }
 }
 

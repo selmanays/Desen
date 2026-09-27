@@ -151,8 +151,9 @@ fn clipboard(mt: desen_shell_macos::platform::objc::MainThread) {
     let png = folder.join("pasted.png");
     std::fs::write(&png, b"\x89PNG").unwrap();
     assert!(pasteboard.write_files(&[png.as_path()]));
-    let mut files = Files::new();
-    let content = pasteboard.content(&mut files);
+    let files = std::cell::RefCell::new(Files::new());
+    let content = pasteboard.content(&files);
+    let files = files.into_inner();
     assert_eq!(content.files.len(), 1, "{content:?}");
     let file = &content.files[0];
     assert_eq!((file.name.as_str(), file.mime_type.as_str(), file.size), ("pasted.png", "image/png", 4));
