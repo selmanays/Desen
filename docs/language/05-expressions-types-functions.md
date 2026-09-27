@@ -879,7 +879,7 @@ thing pill
    | başka her değer | değerin kendi türünü içeren bir T | geçer |
 
    Başarısız bir cast R7006'dır.
-3. **`a ?? b`, `a: any`.** `b` `any` değilse sonuç `b`'nin tipindedir ve `a`'nın var olan değeri ona cast edilir. Bu yüzden `$props["x"] ?? 0` bir number'dır.
+3. **`a ?? b`, `a: any`.** `b` `any` değilse sonuç `b`'nin tipindedir ve `a`'nın var olan değeri ona cast edilir. Bu yüzden `$props["x"] ?? 0` bir number'dır. Hedef, checker'ın `b` için bulduğu tiptir; beklenen tip yoksa bu literal'in kendi tipidir. Örneğin beklenen tipi olmayan `$x ?? []`'in hedefi `list<never>`'dır ve dolu bir list R7006 verir.
 4. **Dinamik erişim.** `any` üzerinde member erişimi ve index'leme dinamiktir. `.f`, `[i]` ve `[k]` `any` verir; member yoksa ya da adım uygulanamıyorsa değer `none`'dır.
 5. **İki `any` operand.** İki operand'ı da `any` olan ve beklenen tipi olmayan bir operatör D2507'dir; fix-it bir tarafa `?? default` eklemektir.
 6. **Eşitlik** ve `in` iki tarafta da `any` kabul eder. `in`'in `any` bir sağ operand'ı runtime'da list ya da map değilse R7006'dır. Type-test pattern'leri bir `any` subject'ini daraltır (§10).
@@ -936,7 +936,7 @@ VM step'leri tam ve deterministik sayılır. Görev başına bütçe [07-runtime
 
 1. Argument'lar konumsaldır. Adlı bir argument D0108'dir.
 2. `p: T = v` biçimindeki optional parametreler sondadır ve yazılmayabilir. `…` variadic bir kuyruktur; listelenen parametreler en az sayıdır.
-3. **Overload'lar** tablodaki sırayla denenir. Arity'si uyan ve argument'ları kontrolden geçen ilk overload seçilir. Her overload argument'larını kendi çağrısıymış gibi kontrol eder: parametresinde olmayan bir alan taşıyan record literal'i o overload'dan geçmez (§5.5 madde 3). Seçim statiktir; runtime checker'ın seçtiği overload'u çalıştırır. Hiçbiri uymazsa D2601'dir ve imzaları listeler.
+3. **Overload'lar** tablodaki sırayla denenir. Arity'si uyan ve argument'ları kontrolden geçen ilk overload seçilir. Her overload argument'larını kendi çağrısıymış gibi kontrol eder: parametresinde olmayan bir alan taşıyan record literal'i o overload'dan geçmez, `map<E>` parametresine verilen record literal'i ise bir map literal'idir (§5.5 madde 3). Seçim statiktir; runtime checker'ın seçtiği overload'u çalıştırır. Hiçbiri uymazsa D2601'dir ve imzaları listeler.
 4. `lit` işaretli bir parametre literal bir symbol ister (D2603); o symbol overload'u seçer.
 5. `T?` tipli bir parametre `none` kabul eder. `T` parametresine `T?` vermek D2301'dir. `any` argument'lar cast edilir (§12).
 
@@ -1099,7 +1099,7 @@ Space dönüşümü bir function değil, `geometry.space.convert` readout'udur (
 - `compact(xs: list<T?>) → list<T>`.
 - `unique(xs: list<T>) → list<T>` ve `unique(xs: list<T>, key: T -> K) → list<T>`: her farklı değer ya da key için, derin eşitlikle, ilk elemanı tutar.
 - `group-by(xs: list<T>, key: T -> K) → list<{ key: K, items: list<T> }>`: gruplar ilk elemanlarının sırasıyla gelir; item'lar sıralarını korur. K herhangi bir data tipidir ve derin eşitlikle karşılaştırılır.
-- `sum(xs: list<N>) → N` ve `sum(xs: list<T>, f: T -> N) → N`: boş list N'nin zero value'sunu, `list<never>` 0 verir.
+- `sum(xs: list<N>) → N` ve `sum(xs: list<T>, f: T -> N) → N`: boş list N'nin zero value'sunu verir. `list<never>` ve N'yi hiçbir argument'ın bağlamadığı çağrı (örneğin `any` elemanlar) 0 verir.
 - `keys(m: map<T>) → list<text>`, `values(m: map<T>) → list<T>` ve `entries(m: map<T>) → list<{ key: text, value: T }>`: hepsi ekleme sırasıyla.
 - `to-map(xs: list<T>, key: T -> text) → map<T>` ve `to-map(xs: list<T>, key: T -> text, value: T -> U) → map<U>`: tekrarlanan bir key ilk konumunu korur ve son değeri alır.
 - `range(end: number) → list<number>` ve `range(start: number, end: number, step: number = 1) → list<number>`:
@@ -1186,7 +1186,7 @@ Space dönüşümü bir function değil, `geometry.space.convert` readout'udur (
 
 - `get(v: any, p: datapath) → any`: `p`'deki değer; bir adım yoksa ya da uygulanamıyorsa `none`.
 - `put(v: T, p: datapath, x: any) → T`: `p`'deki değeri değiştirilmiş `v`. `p = []` `v`'nin kendisini değiştirir.
-  - **Adımlar.** `p`'nin her adımı şunu adlandırır: bir map'te bir key (text olarak; son adım yoksa onu oluşturur); bir record'da bir alan; bir list'te 0 ≤ i < count olan tamsayı bir index (son adımda i = count ekler); bir `expr`'de bir alan.
+  - **Adımlar.** `p`'nin her adımı şunu adlandırır: bir map'te bir key (text olarak; son adım yoksa onu oluşturur); bir record'da bir alan; bir list'te 0 ≤ i < count olan tamsayı bir index (son adımda i = count ekler); bir `expr`'de bir alan. Bir konumun record mu map mi olduğunu T'deki statik tipi söyler; runtime değeri ikisini ayırmaz. `merge` ve `delete-at` da böyledir.
   - **Hatalar.** Eksik bir ara adım ya da uygulanamayan bir adım R7002'dir. Sonuç T'ye geri cast edilir (§12); artık uymayan bir sonuç R7006'dır.
 - `merge(v: T, p: datapath, fields: map<any>) → T`: `fields`'ı `p`'deki record'a ya da map'e sığ biçimde birleştirir. Her key, noktalı olsun olmasın, tek bir key'dir. Bilinmeyen bir record alanı ya da T'ye uymayan sonuç R7006, eksik bir `p` R7002'dir.
 - `delete-at(v: T, p: datapath) → T`: `p`'deki list elemanını siler (sonrakiler kayar) ya da map key'ini siler. Optional bir record alanı `none` olur; required bir alan R7006'dır. Eksik hedef `v`'yi değiştirmez.

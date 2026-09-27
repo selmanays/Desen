@@ -4,6 +4,13 @@ MVP'nin inşası sırasında yapılanların kısa kaydı. En yeni kayıt en üst
 
 ## 2026-09-27
 
+**09:35 — 4. dalga birleşti.** 941 test geçiyor, `scripts/check.sh` yeşil.
+- **Statik bilgi kanalı.** Checker her ifade node'u için statik bilgileri (tip testleri, `??`'nin hedef tipi, çağrının seçilen overload'u ve sonuç tipi) node adresiyle kaydediyor. `compile::Program` bunları taşıyor, evaluator `Env::statics` ile okuyor. Bununla şunlar spec'teki gibi çalışıyor: `any ?? b` cast'i, record ve map ayrımıyla `put`, `merge` ve `delete-at`, boş `sum`'ın zero value'su ve checker'ın seçtiği overload'un runtime'da çalışması.
+- **Sabit çağrılar.** Engine'in taşımadığı bir function'ın sabit çağrısı artık panelde yanlış bir D2605 vermiyor (örneğin `upper("a")`).
+- **Emit kuyruğu.** Enter ve ayrılma commit'leri ve clipboard komutları built-in event olarak kuyruğa giriyor; engine kuyruğu boşalana kadar işliyor (06 §4.8, §9.3).
+- **R7403.** Load kapısı gerçeklenmeyen yapıları R7403 ile bildiriyor. `desen check` de aynı kapıyı çalıştırıyor, bu yüzden `docs/samples` örnekleri artık R7403 hatalarıyla çıkıyor.
+- **THING_DEPTH.** Runtime 256'dan derin thing'leri mount etmiyor (R7214); engine her scene'de aynı sınırı uyguluyor ve layout'taki sessiz kesme kalktı. Tam derinlikte bir ağacın layout, boya ve isabet testi 1 MiB stack'te (wasm'ın stack'i) test ediliyor.
+
 **08:30 — 3. dalga birleşti.** 920 test geçiyor, `scripts/check.sh` yeşil. Playground tarayıcıda yeniden denendi: açılış, seçim, panel kaydırma ve Tab'la odağın gösterilmesi çalışıyor.
 - **Runtime:** Kardeşler child sırasıyla unmount oluyor. Live state sınırı (R7206) her commit'te denetleniyor ve aşan transaction bütünüyle geri alınıyor. Aralıklar süre, açı ve `every item` biçimlerini okuyor. `increment` time üzerinde çalışıyor. Lifecycle listener'ları çalışıyor. Built-in event'ler için emit kuyruğu hazır.
 - **Load:** Başarısız her load tek bir R7401 ve sebebinin konumlu diagnostic'lerini veriyor. Engine'in gerçeklemediği bir yapıyı kullanan package artık runtime'da R7005'le değil, load'da reddediliyor.
@@ -128,6 +135,7 @@ Bu dalganın ortak arayüzleri önce yazıldı:
 - **Overload seçimi (05 §14.2).** Seçim statiktir ve runtime checker'ın seçtiği overload'u çalıştırır. Bir overload argument'larını kendi çağrısıymış gibi kontrol eder. `inside`'ın Rect formu artık önce gelir; önceki sırada hiç seçilemiyordu, çünkü her Rect aynı zamanda bir Point'tir.
 - **Spec netleştirmeleri.** Engine yazılırken spec'in sustuğu yerler, uygulamanın okumasıyla dolduruldu: R7206'nın neyi geri aldığı (built-in yazımları dahil), listener'ların ne zaman bağlanıp ayrıldığı, cell sayımı, semantics diff'inin uygulanma sırası ve sadece focus değişince de gittiği, adlandırılmış type'lı union'lar, `0% + 5`. A1 ile A4 çelişiyordu: artık presentational bir node descendant'larının metniyle sadece role'ü içerikle adlandırılıyorsa adlanır (ARIA'daki gibi).
 - **Semantics'te iki boşluk (MVP dışı, sonra karar).** Bir node'un hangi assist action'larını listelediği ve custom action'ların etiketiyle nasıl taşınacağı tanımsız. `level`, `position`, `set-size`, `orientation`, `shortcut`, `language` ve `value.*` satırlarının SemanticsNode'da nerede taşınacağı da tanımsız. Önerim: action'lar capability'ye göre listelensin ve custom'lar için `{ name, label }` alanı eklensin; satırlar `states` içinde, satır adıyla taşınsın.
+- **`any ?? []` tuzağı (05 §12 madde 3).** `a ?? b`'de `a` `any` ise `a`'nın değeri `b`'nin tipine cast edilir. Beklenen tip yoksa `[]`'in tipi `list<never>`'dır, bu yüzden `let $x = $any ?? []` dolu her list'te R7006 verir. Spec şimdi bunu açıkça yazıyor. Önerim: bu konumda `never` elemanlı bir literal'in hedefi `list<any>` ve `map<any>` olsun.
 - **Doğum noktası.** Yeni thing'in konumu tam piksele yuvarlanır (mvp.md).
 - **Referans biçimi.** `§` sadece başlık numarasıdır; bir madde `§8.7 madde 3`, İngilizce metinde `§8.7 item 3` diye anılır (language/README.md). Mevcut 33 referans bu biçime getirildi.
 

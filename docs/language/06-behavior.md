@@ -459,7 +459,7 @@ Her ontology event'in bubble edip etmediği, `prevent`'in iptal ettiği built-in
 
 **`emit N [r]`**
 1. `r` değerlendirilir ve bildirilen payload record'una tam uymalıdır: fazla alan D2401, eksik required alan D2407'dir. Payload'ı olmayan bir event'e record vermek D2406'dır.
-2. (declaration, payload, emitter = satırın `self`'i, derinlik) o anki transaction'ın event kuyruğuna eklenir. Built-in'lerin kuyruğa eklediği ontology event'leri (`input.commit`, §9.3; clipboard komutları, §6.6 adım 10) aynı kuyruğa (event path'i, payload, target, derinlik) olarak girer: target input ya da komutun hedefi olan thing'dir; derinlik onları ekleyen dispatch'in derinliği + 1'dir, bir dispatch dışında eklenenlerde 1'dir. Bunlar §4.4'ün ontology key eşleşmesiyle ve kendi built-in'leriyle dispatch edilir; EMIT_DEPTH onlara da uygulanır.
+2. (declaration, payload, emitter = satırın `self`'i, derinlik) o anki transaction'ın event kuyruğuna eklenir. Built-in'lerin kuyruğa eklediği ontology event'leri (`input.commit`, §9.3; clipboard komutları, §6.6 adım 10) aynı kuyruğa (event path'i, payload, target, derinlik) olarak girer: target input ya da komutun hedefi olan thing'dir; derinlik onları ekleyen dispatch'in derinliği + 1'dir, bir dispatch dışında eklenenlerde 1'dir. Edit menüsünden gelen bir `clipboard` input'u ise kuyruğa girmez; kendi dispatch'idir ve derinliği 0'dır ([09](09-engine-publish-security.md) §4.4 madde 6). Bunlar §4.4'ün ontology key eşleşmesiyle ve kendi built-in'leriyle dispatch edilir; EMIT_DEPTH onlara da uygulanır.
 3. **Kuyruğun boşaltılması**, ilk giren ilk çıkar:
    - bir input dispatch'inde, bütün phase'lerinden ve built-in'lerinden sonra;
    - bir watcher değerinden, bir deferred body'den ve bir handle teslimatının bütün değerlerinden sonra;

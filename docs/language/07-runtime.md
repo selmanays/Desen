@@ -406,7 +406,7 @@ Bir X thing'i için, maintenance onu mount etmeden önce sırasıyla:
 1. X `structure.each` taşıyorsa source'u değerlendirilir ve her item için bir copy düşünülür (§9). Aşağıdaki adımlar her copy için ayrı çalışır.
 2. X bir instance ise argument'ları instance'ın site'ında değerlendirilir ve parameter'lara bağlanır ([03](03-things.md) §4.2). X'in kendi declaration'ları henüz yoktur; argument'lar onları okuyamaz (D3004).
 3. X'in `existence.mounted` leaf'i precedence ile çözülür ([03](03-things.md) §11). Template root'un satırı template scope'unda, argument'lar bağlandıktan sonra değerlendirilir. Scope'u her property değerininki gibidir ([05](05-expressions-types-functions.md) §6.1): X'in kendi `structure.each` alias'ları, atalarının `structure.each` alias'ları ve declaration'ları, template root'un satırında da template'in parameter'ları görünür. Sadece X'in kendi declaration'ları, `self` ve X'e ya da bir descendant'ına çözülen bir `@name` okunamaz, çünkü değerlendirme sırasında henüz yoktur (D3004, [schema/01](schema/01-geometry-layout.md) E3).
-4. X sadece değer `true` ise ve recursion sınırını aşmıyorsa (§8.6) mount edilir.
+4. X sadece değer `true` ise ve recursion (§8.6) ile derinlik (§8.7) sınırlarını aşmıyorsa mount edilir. İkisini birden aşan thing iki kodu da alır.
 5. `existence.mounted` değerlendirilemezse yapı olduğu gibi kalır: mount'lu X mount'lu, mount'suz X mount'suz kalır ve neden bildirilir. Bir `structure.each` source'u değerlendirilemezse mevcut copy'ler kalır; ilk değerlendirmede hiç copy oluşmaz.
 
 Bir screen root'u, destination'ı stack'te ya da overlay layer'ı açık olduğu sürece mount'ludur (D3012, §10).

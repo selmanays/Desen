@@ -675,7 +675,7 @@ Release, [decisions.md](../decisions.md)'deki temel kuralın app başına uygula
 
 | Komut | Yaptığı |
 |---|---|
-| `desen check [--bindings <file>] [--format text \| json]` | Package'ı kontrol eder ve diagnostic'leri yazar. CLI'ın engine build'inin gerçeklemediği yapıları da bildirir (R7403, §7.3). `--bindings` verilirse o dosyaya karşı deploy check'i de çalıştırır. |
+| `desen check [--bindings <file>] [--format text \| json]` | Package'ı kontrol eder ve diagnostic'leri yazar. CLI'ın engine build'inin gerçeklemediği yapıları, check error'ları olsa bile, bildirir (R7403, §7.3). `--bindings` verilirse o dosyaya karşı deploy check'i de çalıştırır. |
 | `desen fmt` | Vendor edilmemiş her `.dsn` dosyasını canonical metne yazar. Parser diagnostic'i olan dosyalara ([01](01-syntax.md)) ve D6204 veren belgeye dokunmaz. `engine`'i değiştirmez. |
 | `desen merge <base> <ours> <theirs> <path>` | Git merge driver'ı. Sonucu `<ours>`'a yazar. Node düzeyindeki algoritma ve conflict biçimi [08](08-document-editor.md)'dedir. |
 | `desen migrate` | N−1 major'ündeki package'ı CLI'ın engine major'ü N'ye yazar. Vendor edilmiş package'ları değiştirmez; N−1'den eski olanlar D6108'dir. |
