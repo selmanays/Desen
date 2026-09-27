@@ -101,6 +101,44 @@ pub fn prev_word_boundary(text: &str, offset: usize) -> Option<usize> {
     }
 }
 
+/// The start of the nearest word-like segment that starts before `offset`,
+/// or 0: the caret target of "previous word start" (spec schema/03 I3).
+pub fn prev_word_start(text: &str, offset: usize) -> usize {
+    let mut limit = offset.min(text.len());
+    while limit > 0 {
+        let start = paragraph_start(text, super::grapheme::floor_char_boundary(text, limit - 1));
+        let found = Words { text, at: start }
+            .take_while(|segment| segment.offset < limit)
+            .filter(|segment| segment.word_like)
+            .last();
+        if let Some(segment) = found {
+            return segment.offset;
+        }
+        limit = start;
+    }
+    0
+}
+
+/// The end of the nearest word-like segment that ends after `offset`, or
+/// `text.len()`: the caret target of "next word end" (spec schema/03 I3,
+/// `macos` and `ios`).
+pub fn next_word_end(text: &str, offset: usize) -> usize {
+    following_words(text, offset).find(|segment| segment.end() > offset).map_or(text.len(), |s| s.end())
+}
+
+/// The start of the nearest word-like segment that starts after `offset`,
+/// or `text.len()`: the caret target of "next word start" (spec schema/03
+/// I3, other platforms).
+pub fn next_word_start(text: &str, offset: usize) -> usize {
+    following_words(text, offset).find(|segment| segment.offset > offset).map_or(text.len(), |s| s.offset)
+}
+
+/// The word-like segments from the paragraph around `offset` on.
+fn following_words(text: &str, offset: usize) -> impl Iterator<Item = WordSegment<'_>> {
+    let start = paragraph_start(text, super::grapheme::floor_char_boundary(text, offset));
+    Words { text, at: start }.filter(|segment| segment.word_like)
+}
+
 /// An iterator over the word segments of a text; see [`words`].
 #[derive(Clone, Debug)]
 pub struct Words<'a> {
@@ -361,6 +399,35 @@ mod tests {
         assert_eq!(word_at(multi, 2).map(|s| s.text), Some("\n"));
         assert_eq!(word_at(multi, 6).map(|s| (s.offset, s.text)), Some((5, "\n")));
         assert_eq!(word_at("aé b", 2).map(|s| s.text), Some("aé"));
+    }
+
+    #[test]
+    fn caret_targets() {
+        let text = "hello, wide  world\n\n(ok)";
+        // Starts: hello 0, wide 7, world 13, ok 21; ends 5, 11, 18, 23.
+        let prev: Vec<usize> = (0..=text.len()).map(|o| prev_word_start(text, o)).collect();
+        assert_eq!(prev[0], 0);
+        assert_eq!(prev[3], 0);
+        assert_eq!(prev[7], 0);
+        assert_eq!(prev[8], 7);
+        assert_eq!(prev[13], 7);
+        assert_eq!(prev[21], 13, "across empty paragraphs");
+        assert_eq!(prev[text.len()], 21);
+        assert_eq!(next_word_end(text, 0), 5);
+        assert_eq!(next_word_end(text, 5), 11);
+        assert_eq!(next_word_end(text, 18), 23);
+        assert_eq!(next_word_end(text, 23), text.len());
+        assert_eq!(next_word_end(text, 99), text.len());
+        assert_eq!(next_word_start(text, 0), 7);
+        assert_eq!(next_word_start(text, 7), 13);
+        assert_eq!(next_word_start(text, 13), 21);
+        assert_eq!(next_word_start(text, 21), text.len());
+        assert_eq!(prev_word_start("", 5), 0);
+        assert_eq!(next_word_end("", 0), 0);
+        assert_eq!(next_word_start("  ", 0), 2);
+        // Offsets inside a character are rounded down.
+        assert_eq!(prev_word_start("aé b", 2), 0);
+        assert_eq!(next_word_end("aé b", 2), 3);
     }
 
     #[test]

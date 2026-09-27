@@ -251,3 +251,156 @@ fn icu_line_corpus() {
     assert!(failures.is_empty(), "{} failures:\n{shown:#?}", failures.len());
     assert!(count > 25_000, "{count}");
 }
+
+/// SplitMix64, for reproducible random texts.
+struct Random(u64);
+
+impl Random {
+    fn next(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^ (z >> 31)
+    }
+
+    fn below(&mut self, n: usize) -> usize {
+        (self.next() % n as u64) as usize
+    }
+}
+
+/// Random texts from characters every rule cares about keep the API's
+/// invariants and never panic.
+#[test]
+fn random_texts_keep_invariants() {
+    use super::{next_word_end, next_word_start, prev_word_start, word_at};
+    const POOL: &[char] = &[
+        'a',
+        'Z',
+        'ı',
+        'İ',
+        '1',
+        '٣',
+        ' ',
+        '\u{3000}',
+        '\t',
+        '\r',
+        '\n',
+        '\u{85}',
+        '\u{2028}',
+        '.',
+        ',',
+        ':',
+        '\'',
+        '"',
+        '“',
+        '”',
+        '«',
+        '»',
+        '(',
+        ')',
+        '[',
+        '!',
+        '?',
+        '-',
+        '\u{2010}',
+        '\u{AD}',
+        '_',
+        '$',
+        '%',
+        '/',
+        '…',
+        '—',
+        '\u{A0}',
+        '\u{200B}',
+        '\u{2060}',
+        '\u{200D}',
+        '\u{301}',
+        '\u{308}',
+        '\u{FE0F}',
+        '\u{600}',
+        '\u{903}',
+        '\u{915}',
+        '\u{94D}',
+        '\u{937}',
+        '\u{5D0}',
+        '\u{E01}',
+        '\u{E31}',
+        '\u{1100}',
+        '\u{1161}',
+        '\u{11A8}',
+        '\u{AC00}',
+        '中',
+        'ひ',
+        'カ',
+        'ー',
+        '😀',
+        '👍',
+        '\u{1F3FD}',
+        '\u{1F1F9}',
+        '\u{1F1F7}',
+        '\u{E0067}',
+        '\u{E007F}',
+        '\u{1B05}',
+        '\u{1B44}',
+        '\u{25CC}',
+        '\u{FFFC}',
+        '\u{378}',
+        '\u{E000}',
+        '\u{10FFFF}',
+        '\u{1FAFF}',
+    ];
+    let mut random = Random(0x5EED);
+    for _ in 0..2000 {
+        let len = random.below(24);
+        let text: String = (0..len).map(|_| POOL[random.below(POOL.len())]).collect();
+
+        let clusters: Vec<(usize, &str)> = graphemes(&text).collect();
+        assert_eq!(clusters.iter().map(|(_, g)| *g).collect::<String>(), text);
+        let mut backward: Vec<(usize, &str)> = graphemes(&text).rev().collect();
+        backward.reverse();
+        assert_eq!(backward, clusters, "{text:?}");
+        let mut grapheme_all: Vec<usize> = clusters.iter().map(|(offset, _)| *offset).collect();
+        grapheme_all.push(text.len());
+        grapheme_all.dedup();
+        check_random_access(
+            &text,
+            &grapheme_all,
+            is_grapheme_boundary,
+            next_grapheme_boundary,
+            prev_grapheme_boundary,
+        );
+
+        let segments: Vec<_> = words(&text).collect();
+        assert_eq!(segments.iter().map(|s| s.text).collect::<String>(), text);
+        let mut word_all = vec![0];
+        word_all.extend(segments.iter().map(|s| s.end()));
+        word_all.dedup();
+        check_random_access(&text, &word_all, is_word_boundary, next_word_boundary, prev_word_boundary);
+        for offset in 0..=text.len() + 1 {
+            if let Some(segment) = word_at(&text, offset) {
+                let at = offset.min(text.len() - 1);
+                assert!(segment.offset <= at && at < segment.end(), "{text:?} {offset}");
+            }
+            let starts = segments.iter().filter(|s| s.word_like).map(|s| s.offset);
+            let prev =
+                starts.clone().filter(|&start| start < offset.min(text.len())).next_back().unwrap_or(0);
+            assert_eq!(prev_word_start(&text, offset), prev, "{text:?} {offset}");
+            let ends = segments.iter().filter(|s| s.word_like).map(|s| s.end());
+            let next_end = ends.clone().find(|&end| end > offset).unwrap_or(text.len());
+            assert_eq!(next_word_end(&text, offset), next_end, "{text:?} {offset}");
+            let next_start = starts.clone().find(|&start| start > offset).unwrap_or(text.len());
+            assert_eq!(next_word_start(&text, offset), next_start, "{text:?} {offset}");
+        }
+
+        let breaks = line_break_opportunities(&text);
+        if text.is_empty() {
+            assert!(breaks.is_empty());
+            continue;
+        }
+        assert!(breaks.windows(2).all(|pair| pair[0].offset < pair[1].offset), "{text:?}");
+        assert!(breaks.iter().all(|b| b.offset > 0 && text.is_char_boundary(b.offset)), "{text:?}");
+        let last = breaks.last().unwrap();
+        assert_eq!((last.offset, last.kind), (text.len(), BreakKind::Mandatory));
+    }
+}

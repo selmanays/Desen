@@ -20,5 +20,6 @@ pub use grapheme::{
 pub use line::{BreakKind, LineBreakOpportunity, line_break_opportunities};
 pub use props::{GeneralCategory, general_category, is_extended_pictographic};
 pub use word::{
-    WordSegment, Words, is_word_boundary, next_word_boundary, prev_word_boundary, word_at, words,
+    WordSegment, Words, is_word_boundary, next_word_boundary, next_word_end, next_word_start,
+    prev_word_boundary, prev_word_start, word_at, words,
 };
