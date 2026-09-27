@@ -196,7 +196,7 @@ impl FlowBox {
 /// context the node itself reads (its content's available width, and the
 /// reference of a `%` min or max). Children never see the context, so
 /// dropping the rest keeps the number of distinct keys per node small.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub(super) struct CacheKey([u64; 6]);
 
 impl CacheKey {
