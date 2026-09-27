@@ -18,6 +18,7 @@ pub mod storage;
 pub mod ticks;
 
 use std::fmt;
+use std::io::Write;
 
 use desen_frame::RuntimeDiagnostic;
 
@@ -33,10 +34,16 @@ impl fmt::Display for Problem {
 
 /// The shell's one way to tell the developer: a line on stderr. Load
 /// failures, shell problems and the core's runtime diagnostics all come
-/// through here.
-#[allow(clippy::print_stderr)]
+/// through here. It never panics: it runs inside AppKit's callbacks,
+/// where a panic aborts, and stderr may be a closed pipe.
 pub fn report(line: &str) {
-    eprintln!("desen-shell-macos: {line}");
+    report_to(&mut std::io::stderr().lock(), line);
+}
+
+/// Writes the report's line to `out`; a failed write is dropped, as there
+/// is nowhere left to tell of it.
+fn report_to(out: &mut impl Write, line: &str) {
+    let _ = writeln!(out, "desen-shell-macos: {line}");
 }
 
 /// Reports a tick's runtime diagnostics (10 §5).
@@ -46,5 +53,37 @@ pub fn report_diagnostics(diagnostics: &[RuntimeDiagnostic]) {
             Some(subject) => report(&format!("{} {:?}: {} [{subject}]", d.code, d.severity, d.message)),
             None => report(&format!("{} {:?}: {}", d.code, d.severity, d.message)),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io;
+
+    use super::*;
+
+    /// A stderr whose reader has gone: every write fails.
+    struct ClosedPipe;
+
+    impl Write for ClosedPipe {
+        fn write(&mut self, _: &[u8]) -> io::Result<usize> {
+            Err(io::Error::from(io::ErrorKind::BrokenPipe))
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Err(io::Error::from(io::ErrorKind::BrokenPipe))
+        }
+    }
+
+    #[test]
+    fn a_report_is_one_line() {
+        let mut out = Vec::new();
+        report_to(&mut out, "the given archive did not load");
+        assert_eq!(out, b"desen-shell-macos: the given archive did not load\n");
+    }
+
+    #[test]
+    fn a_failed_write_is_not_a_panic() {
+        report_to(&mut ClosedPipe, "nobody reads this");
     }
 }
