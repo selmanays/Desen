@@ -305,6 +305,10 @@ impl Direct {
     }
 
     fn key(&mut self, name: &str) {
+        self.key_with(name, Modifiers::default());
+    }
+
+    fn key_with(&mut self, name: &str, modifiers: Modifiers) {
         for kind in [KeyPhase::Down, KeyPhase::Up] {
             self.input(InputKind::Key(KeyInput {
                 kind,
@@ -312,10 +316,16 @@ impl Direct {
                 physical: name.into(),
                 text: None,
                 repeat: false,
-                modifiers: Modifiers::default(),
+                modifiers,
                 clipboard: None,
             }));
         }
+    }
+
+    /// A ctrl chord: the text-editing shortcuts of the default environment,
+    /// a Linux one (schema/03 I3).
+    fn ctrl(&mut self, name: &str) {
+        self.key_with(name, Modifiers { ctrl: true, ..Modifiers::default() });
     }
 
     /// The first listed thing whose identity passes `test`.
@@ -397,6 +407,173 @@ impl Direct {
             })
             .collect()
     }
+
+    /// Every thing of the Properties rows with its identity.
+    fn row_things(&self) -> Vec<(u64, String)> {
+        let things: Vec<u64> = self.engine.pipeline().things().collect();
+        things
+            .into_iter()
+            .filter_map(|t| {
+                let identity = self.engine.identity(t)?;
+                identity.contains("/properties-panel/row[").then(|| (t, identity.to_string()))
+            })
+            .collect()
+    }
+
+    /// The value the field of the `path` row shows, as the semantics tree
+    /// reads it.
+    fn field_value(&self, path: &str) -> Option<String> {
+        self.tree().node(&format!("{ROOT}/properties-panel/row[\"{path}\"]/.field")).value.clone()
+    }
+
+    /// Ticks until the frame no longer changes: scrollbars have faded and
+    /// nothing is due.
+    fn settle(&mut self) {
+        for _ in 0..200 {
+            let out = self.tick();
+            if out.frame.is_none() && out.schedule.due.is_none() && !out.schedule.vsync {
+                return;
+            }
+        }
+        panic!("the frame never settled");
+    }
+}
+
+/// Two newborns labelled through their Properties rows, the second one
+/// selected; the centers of their Layers rows.
+fn two_labelled_things(p: &mut Direct) -> [(f32, f32); 2] {
+    p.add_thing(500.0, 300.0);
+    p.assign("identity.metadata", "{ label: \"First\" }");
+    p.add_thing(700.0, 500.0);
+    p.assign("identity.metadata", "{ label: \"Second\" }");
+    let rows = p.layer_rows();
+    assert_eq!(rows.len(), 2, "two Layers rows");
+    [p.center(rows[0]), p.center(rows[1])]
+}
+
+/// The Properties rows are keyed by their path: a new selection keeps them
+/// mounted, and the panel then draws, and reads in the semantics tree,
+/// exactly as it does when it opens on that thing.
+#[test]
+fn a_new_selection_keeps_the_rows_and_draws_like_a_fresh_panel() {
+    let mut p = Direct::start();
+    let [first, _] = two_labelled_things(&mut p);
+    let rows = p.row_things();
+    assert!(rows.len() > 300, "{}", rows.len());
+    assert_eq!(p.field_value("identity.metadata").as_deref(), Some("{ label: \"Second\" }"));
+    // A pointer move after the click is a task of its own: it lets the
+    // inputs catch up with values written from outside (schema/03 I6).
+    p.click(first.0, first.1);
+    p.pointer(PointerPhase::Move, first.0, first.1);
+    p.settle();
+    assert_eq!(p.row_things(), rows, "no row remounted");
+    assert_eq!(p.field_value("identity.metadata").as_deref(), Some("{ label: \"First\" }"));
+    p.save("playground-switched");
+    // The same document at a new launch, where the click opens the panel.
+    let mut opened = Direct::start_with(p.stored.clone().into_iter().collect());
+    opened.click(first.0, first.1);
+    opened.pointer(PointerPhase::Move, first.0, first.1);
+    opened.settle();
+    opened.save("playground-opened");
+    assert!(p.pixels == opened.pixels, "the switched panel draws as an opened one");
+    assert_eq!(p.tree().nodes, opened.tree().nodes);
+    assert_eq!(p.tree().focus, opened.tree().focus);
+}
+
+/// Text typed on one thing and not committed goes to that thing when a
+/// click selects another, because the commit comes before the press
+/// (06 §9.3 item 4). The row keeps nothing of it on the other thing: undo
+/// there cannot bring it back.
+#[test]
+fn typed_text_goes_to_its_own_thing_when_another_is_selected() {
+    let mut p = Direct::start();
+    let [first, second] = two_labelled_things(&mut p);
+    p.click(first.0, first.1);
+    p.type_into("content.text.value", "\"Typed\"");
+    p.click(second.0, second.1);
+    p.tick();
+    assert_eq!(p.field_value("content.text.value").as_deref(), Some(""), "the second thing has no text");
+    let field = p.row_field("content.text.value");
+    let (x, y) = p.center(field);
+    p.click(x, y);
+    assert_eq!(p.engine.focused(), Some(field));
+    p.ctrl("z");
+    p.ctrl("z");
+    p.tick();
+    assert_eq!(p.field_value("content.text.value").as_deref(), Some(""), "no history of the first thing");
+    p.key("Enter");
+    p.tick();
+    p.click(first.0, first.1);
+    p.tick();
+    p.save("playground-typed-first");
+    assert_eq!(p.field_value("content.text.value").as_deref(), Some("\"Typed\""));
+    assert!(ink(&p.pixels, 490, 290, 570, 330, 0x60) > 30, "Typed on the canvas");
+    p.click(second.0, second.1);
+    p.tick();
+    assert_eq!(p.field_value("content.text.value").as_deref(), Some(""), "the second thing still has none");
+}
+
+/// An error belongs to the thing whose value was rejected: another
+/// selection shows none, and nothing was assigned to bring it back.
+#[test]
+fn an_error_stays_with_the_thing_it_was_made_on() {
+    let mut p = Direct::start();
+    let [first, second] = two_labelled_things(&mut p);
+    // Unquoted `Hello` is an error (docs/mvp.md).
+    p.assign("content.text.value", "Hello");
+    let error = |p: &Direct| p.find(|i| i.ends_with("/properties-panel/row[\"content.text.value\"]/.error"));
+    assert!(error(&p).is_some(), "the row shows an error");
+    p.click(first.0, first.1);
+    p.tick();
+    assert!(error(&p).is_none(), "none on the first thing");
+    assert_eq!(p.field_value("content.text.value").as_deref(), Some(""));
+    p.click(second.0, second.1);
+    p.tick();
+    assert!(error(&p).is_none(), "none back on the second thing");
+    assert_eq!(p.field_value("content.text.value").as_deref(), Some(""));
+}
+
+/// A row's field keeps its own undo only while the value stays: a
+/// selection that shows another value in between clears it (schema/03 I6),
+/// so undo cannot bring back one thing's text on another thing that shows
+/// the same value.
+#[test]
+fn undo_in_a_row_never_reaches_another_things_text() {
+    let mut p = Direct::start();
+    p.add_thing(500.0, 300.0);
+    p.assign("content.text.value", "\"Same\"");
+    p.add_thing(600.0, 400.0);
+    p.assign("identity.metadata", "{ label: \"Between\" }");
+    // The edited thing's text goes from "Old" to "Same" in the field.
+    p.add_thing(700.0, 500.0);
+    p.assign("content.text.value", "\"Old\"");
+    p.ctrl("a");
+    p.input(InputKind::Text(TextEvent::Insert { text: "\"Same\"".into() }));
+    p.key("Enter");
+    p.tick();
+    assert_eq!(p.field_value("content.text.value").as_deref(), Some("\"Same\""));
+    // The field's own undo works while the value stays.
+    p.ctrl("z");
+    p.tick();
+    assert_eq!(p.field_value("content.text.value").as_deref(), Some("\"Old\""));
+    p.ctrl("y");
+    p.key("Enter");
+    p.tick();
+    assert_eq!(p.field_value("content.text.value").as_deref(), Some("\"Same\""));
+    let rows = p.layer_rows();
+    assert_eq!(rows.len(), 3, "three Layers rows");
+    let [same, between] = [p.center(rows[0]), p.center(rows[1])];
+    p.click(between.0, between.1);
+    p.click(same.0, same.1);
+    p.tick();
+    assert_eq!(p.field_value("content.text.value").as_deref(), Some("\"Same\""));
+    let field = p.row_field("content.text.value");
+    let (x, y) = p.center(field);
+    p.click(x, y);
+    assert_eq!(p.engine.focused(), Some(field));
+    p.ctrl("z");
+    p.tick();
+    assert_eq!(p.field_value("content.text.value").as_deref(), Some("\"Same\""), "no history to undo");
 }
 
 #[test]
