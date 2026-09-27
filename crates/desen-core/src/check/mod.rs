@@ -3,8 +3,9 @@
 //!
 //! `check_package` checks a parsed package and returns its sorted
 //! diagnostics, located on the canonical text of each file (10 §2.2).
-//! `check_files` is `parse-package` followed by `check`, for a folder's
-//! bytes (what `desen check` and the engine's `load` need).
+//! `check_files` is `parse-package` followed by `check`, for a package's
+//! bytes (what the engine's `load` needs); `check_folder` also takes a
+//! folder's entries that are not regular files (what `desen check` needs).
 //! `check_value` is `check-value(key, source)` of 05 §15.9: one value of a
 //! key, checked without a package, so names are `any`; `CheckedValue::
 //! to_value` is the `{ value, diagnostics }` record the language sees.
@@ -44,7 +45,7 @@ use std::rc::Rc;
 
 pub use crate::eval::diagnostic_value;
 pub use env::{PackageTypes, engine_types};
-pub use package::{check_files, package_types};
+pub use package::{check_files, check_folder, package_types};
 pub use value::{CheckedValue, check_value, diagnostic_json, diagnostics_value};
 
 use crate::diag::{Diagnostic, Location};

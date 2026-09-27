@@ -19,7 +19,17 @@ use crate::value::Value;
 
 /// Parses and checks a package's files: `parse-package` then `check`.
 pub fn check_files(files: &[(String, Vec<u8>)]) -> (Option<Package>, Vec<Diagnostic>) {
-    let (package, mut diagnostics) = crate::syntax::parse_package(files);
+    check_folder(files, &[])
+}
+
+/// `check_files` for a package folder that also holds `not_regular`
+/// entries (`syntax::parse_folder`): each is D6001, and what it would
+/// declare is assumed like the names of a file that does not parse.
+pub fn check_folder(
+    files: &[(String, Vec<u8>)],
+    not_regular: &[String],
+) -> (Option<Package>, Vec<Diagnostic>) {
+    let (package, mut diagnostics) = crate::syntax::parse_folder(files, not_regular);
     if let Some(package) = &package {
         let unparsed: Vec<String> =
             diagnostics.iter().filter(|d| !d.file.is_empty()).map(|d| d.file.clone()).collect();

@@ -116,6 +116,11 @@ fn read_header(chars: &[char], invalid_utf8: bool, file: &str) -> Result<(u32, u
     }
 }
 
+/// The D6001 of a package entry that is not a regular file (02 §2.2).
+pub fn not_regular_entry(path: &str) -> Diagnostic {
+    Diagnostic::new("D6001", format!("`{path}` is not a regular file.")).in_file(path)
+}
+
 /// Parses one `.dsn` file of a package; the grammar is chosen by `path`
 /// (01 §6.2). The declaration name must equal the file stem (D6004).
 pub fn parse_file(path: &str, text: &[u8]) -> (Option<File>, Vec<Diagnostic>) {
@@ -199,7 +204,20 @@ const WINDOWS_DEVICES: [&str; 22] = [
 /// front end. A file that fails to parse is left out of the document; the
 /// document is `None` only when `package.dsn` is missing or does not parse.
 pub fn parse_package(files: &[(String, Vec<u8>)]) -> (Option<Package>, Vec<Diagnostic>) {
-    let mut diagnostics = Vec::new();
+    parse_folder(files, &[])
+}
+
+/// `parse_package` for a package folder that also holds `not_regular`
+/// entries (symbolic links, devices), which no reader follows or reads.
+/// Each is D6001 wherever it is (02 §2.2) and, like a file that does not
+/// parse, is left out of the document; a non-regular `package.dsn` is not
+/// also reported missing (10 §2.5 item 4).
+pub fn parse_folder(
+    files: &[(String, Vec<u8>)],
+    not_regular: &[String],
+) -> (Option<Package>, Vec<Diagnostic>) {
+    let mut diagnostics: Vec<Diagnostic> =
+        not_regular.iter().filter(|path| !is_hidden(path)).map(|path| not_regular_entry(path)).collect();
     let mut parsed: BTreeMap<String, File> = BTreeMap::new();
     let mut stems: BTreeMap<(u8, String), String> = BTreeMap::new();
     let mut sorted: Vec<&(String, Vec<u8>)> = files.iter().collect();
@@ -245,7 +263,8 @@ pub fn parse_package(files: &[(String, Vec<u8>)]) -> (Option<Package>, Vec<Diagn
             parsed.insert(path.clone(), file);
         }
     }
-    if !files.iter().any(|(path, _)| path == "package.dsn") {
+    if !files.iter().any(|(path, _)| path == "package.dsn") && !not_regular.iter().any(|p| p == "package.dsn")
+    {
         diagnostics
             .push(Diagnostic::new("D6007", "The package has no `package.dsn`.").in_file("package.dsn"));
     }
