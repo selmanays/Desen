@@ -59,6 +59,15 @@ Bu dalganın ortak arayüzleri önce yazıldı:
 
 ## Açık kararlar (sabah onayın gereken)
 
+- **Web'de native edit menüsü (U9.4).** Tarayıcı kendi context menüsünü istek üzerine açamıyor. 09 §5.10'a göre web shell `edit-menu` isteğini yok sayıyor; kopyala, kes ve yapıştır tuş chord'larıyla ve tarayıcının Edit menüsüyle çalışıyor. İki yol var:
+  - Tarayıcının menüsünü odaktaki metin alanında kendiliğinden açmasına izin vermek. Bu durumda tasarımın `prevent`'i web'de menüyü iptal edemez.
+  - Kısıtı decisions.md #15'e not olarak eklemek.
+- **Shadow token'ı.** tokens.md artık shadow token'ını `list<Shadow>` type'lı bir leaf token'ı olarak tanımlıyor. `appearance.effect.shadow` birden çok gölge taşıyan bir leaf olduğu için bu seçildi. Tek bir `Shadow` token'ı da listenin elemanı olabiliyor. U7.2 "composite token bir group'a verilir" diyordu; shadow bu açıdan istisna oldu. Onayın gerekiyor.
+- **mvp.md örneği.** Properties panel örneğindeki `manipulation.draggable [true]` satırı `[move]` oldu. Bu satırın type'ı `move | copy | link` olduğu için `true` geçersizdi.
+- **language.md'de iki netleştirme.** Anlam değişmedi, onaylanmış metin daha kesin hale geldi:
+  - Satır kırma eşikleri açıkça yazıldı: 4'ten fazla eleman ya da 2 seviyeden derin iç içelik. U10'daki kuralın aynısı.
+  - `none` bir satırı atanmamış bıraktığında önce daha zayıf kaynağın (template satırı ya da spread), o da yoksa schema default'unun geçerli olduğu yazıldı. 03 §11 ile uyum için.
+
 - **Font'lar.** İnternetten indirmeden, diskteki açık lisanslı dosyalar kullanıldı. `sans` için Google Sans variable font'ları seçildi (SIL OFL 1.1): ağırlıklar 400–700, düz ve italic. `mono` için Liberation Mono 1.04 kullanıldı; lisansı Liberation 1.x lisansıdır ve 700 ağırlığı yoktur. Tam OFL metni ve daha iyi bir mono font için indirme onayı gerekiyor.
 - **Unicode verisi.** Spec Unicode 16.0.0'ı sabitliyor. Resmî UCD dosyaları diskte yok, bu yüzden veriler şöyle toplandı:
   - Normalizasyon: Python 3.14'ün `unicodedata`'sı. Bu doğrudan 16.0.0'dır.
