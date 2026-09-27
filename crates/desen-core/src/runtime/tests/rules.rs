@@ -724,6 +724,27 @@ fn a_rolled_back_line_value_does_not_reach_an_uncontrolled_leaf() {
     assert_eq!(h.leaf(field, "input.value"), Value::text("typed"), "the rolled back value is gone");
 }
 
+/// schema/00 §9.3 item 5: the value a bind leaf's line gives it only
+/// inside the transaction its thing mounts in never commits, so a leaf
+/// that transaction releases starts from the schema default.
+#[test]
+fn a_leaf_released_in_the_transaction_it_mounts_in_starts_from_the_default() {
+    let package = package(
+        "s",
+        &[(
+            "screens/s.dsn",
+            "thing s\n  state.local: { $held = true }\n\n  \
+             thing field\n    lifecycle.mount: set $held = false\n    input.value: $held ? \"abc\" : none\n",
+        )],
+    );
+    let mut h = Harness::launch(&package);
+    let s = h.find("screens/s.dsn#s");
+    let field = h.find("screens/s.dsn#s/field");
+    assert_eq!(h.state(s, "held"), Value::Boolean(false), "lifecycle.mount released it");
+    assert_eq!(h.leaf(field, "input.value"), Value::text(""));
+    assert!(h.diagnostics().is_empty());
+}
+
 /// schema/00 §9.3 item 5: a bind leaf released in the task its thing
 /// mounts in, before anything read it, starts from the value its line gave
 /// it when the mount committed.
