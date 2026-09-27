@@ -658,6 +658,46 @@ fn check_value_accepts_panel_values() {
     }
 }
 
+/// Every schema default is a valid value of its own row (schema/00 §6.2).
+#[test]
+fn every_schema_default_checks() {
+    let mut failures = Vec::new();
+    for entry in crate::schema::entries() {
+        if !matches!(entry.class, crate::schema::Class::Leaf | crate::schema::Class::ModeGroup)
+            || entry.default == "none"
+        {
+            continue;
+        }
+        let checked = check_value(entry.path, entry.default);
+        if checked.has_errors() {
+            failures.push(format!("{}: {}\n{}", entry.path, entry.default, show(&checked.diagnostics)));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// Every symbol member a row's type lists is a valid value of the row.
+#[test]
+fn every_symbol_member_checks() {
+    let types = super::PackageTypes::new();
+    let empty = super::locate::TextMap::empty();
+    let checker = super::Checker::new(None, &types, &empty);
+    let mut failures = Vec::new();
+    for entry in crate::schema::entries() {
+        if !matches!(entry.class, crate::schema::Class::Leaf | crate::schema::Class::ModeGroup) {
+            continue;
+        }
+        let Some(ty) = entry.ty.and_then(super::sig::plain_type) else { continue };
+        for member in checker.symbol_members(&ty).unwrap_or_default() {
+            let checked = check_value(entry.path, &member);
+            if checked.has_errors() {
+                failures.push(format!("{}: {member}\n{}", entry.path, show(&checked.diagnostics)));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
 #[test]
 fn check_value_reports_panel_errors() {
     let cases = [
