@@ -1039,3 +1039,124 @@ fn diagnostics_are_values() {
     let cx = super::Cx::new(None, super::EventTy::Any);
     assert!(checker.fits(&list[0], &ty, &cx), "{:?}", list[0]);
 }
+
+// ---- Contract (04 §8) --------------------------------------------------------
+
+const CONTRACT: &str = "type Task key id
+  id: text
+  title: text
+
+data task(id: text): Task?
+
+data tasks(folder: text, done: boolean?): list<Task>
+
+action createTask(title: text, note: text?): none
+  errors: [duplicate]
+";
+
+/// A package with `contract` and a screen `home` whose root body is `body`.
+fn with_contract(contract: &str, body: &str) -> Vec<(&'static str, String)> {
+    vec![("contract.dsn", contract.to_string()), ("screens/home.dsn", home(body))]
+}
+
+fn as_files<'a>(files: &'a [(&'static str, String)]) -> Vec<(&'static str, &'a str)> {
+    files.iter().map(|(p, t)| (*p, t.as_str())).collect()
+}
+
+fn expect_contract(code: &str, contract: &str, body: &str) {
+    expect(code, &as_files(&with_contract(contract, body)));
+}
+
+fn clean_contract(contract: &str, body: &str) {
+    clean(&as_files(&with_contract(contract, body)));
+}
+
+fn contract_codes(contract: &str, body: &str) -> Vec<&'static str> {
+    run(&as_files(&with_contract(contract, body))).iter().map(|d| d.code).collect()
+}
+
+/// D4001, D4002, D4004, D4006 and D4008: what the contract's types may be
+/// (04 §8.2).
+#[test]
+fn contract_types() {
+    let with = |extra: &str| format!("{CONTRACT}\n{extra}");
+    clean_contract(
+        &with("action upload(content: file, meta: { tags: list<text> }): desen::Point\n  progress: true\n"),
+        "",
+    );
+    clean_contract(&with("data size(): (sm | md | lg | { px: number })?\n"), "");
+    expect_contract("D4001", &with("type Extra\n  a: text\n"), "");
+    expect(
+        "D4002",
+        &[
+            ("types.dsn", "type Size = sm | md\n"),
+            ("contract.dsn", &with("data sizes(): list<Size>\n")),
+            ("screens/home.dsn", &home("")),
+        ],
+    );
+    for member in [
+        "data d(): thing",
+        "data d(): stream<Task>",
+        "data d(): none",
+        "action a(x: expr): none",
+        "action a(x: handle<none>): none",
+        "action a(x: none): none",
+        "action a(): list<stream<Task>>",
+        "action a(): stream<{ f: file }>",
+        "action a(x: low | text): none",
+        "action a(x: number | boolean): none",
+        "action a(x: symbol | time): none",
+        "action a(x: desen::Shape): none",
+    ] {
+        expect_contract("D4004", &with(&format!("{member}\n")), "");
+    }
+    // A misplaced `stream` or `none` in the contract is D4004, not D2402.
+    let codes = contract_codes(&with("type Bad\n  s: stream<text>\n\ndata bad(): Bad\n"), "");
+    assert_eq!(codes, ["D4004"]);
+    expect_contract("D4004", &with("type Picture\n  i: image\n\ndata pictures(): list<Picture>\n"), "");
+    let warning = run(&as_files(&with_contract(&with("data raw(): any\n"), "")));
+    assert_eq!(
+        warning.iter().map(|d| (d.code, d.severity)).collect::<Vec<_>>(),
+        [("D4008", Severity::Warning)]
+    );
+    let manifest = "desen 1\n\npackage acme/test\n  version: \"0.0.0\"\n  engine: \"1.0\"\n  entry: home\n  uses\n    ui: \"acme/ui@1.0.0\"\n";
+    let dependency = run(&[
+        ("package.dsn", manifest),
+        ("contract.dsn", &with("data sizes(): list<ui::Size>\n")),
+        ("screens/home.dsn", &home("")),
+    ]);
+    assert_eq!(dependency.iter().map(|d| d.code).collect::<Vec<_>>(), ["D4006"], "{}", show(&dependency));
+}
+
+/// D4005: `paginated` and `progress` are `true` on the members that take
+/// them; `errors` lists distinct kinds that are not built in (04 §8.3).
+#[test]
+fn contract_options() {
+    let with = |member: &str| format!("{CONTRACT}\n{member}\n");
+    clean_contract(&with("data pages(): list<Task>\n  paginated: true"), "");
+    for member in [
+        "data pages(): list<Task>\n  paginated: false",
+        "data pages(): list<Task>\n  paginated: 1",
+        "data one(): Task\n  paginated: true",
+        "action pages(): list<Task>\n  paginated: true",
+        "data pages(): list<Task>\n  retries: 3",
+        "action a(): none\n  errors: []",
+        "action a(): none\n  errors: [network]",
+        "action a(): none\n  errors: [cancelled]",
+        "action a(): none\n  errors: [late, late]",
+        "action a(): none\n  errors: late",
+        "action a(): none\n  progress: true",
+        "data files(): list<file>\n  progress: true",
+        "action up(f: file): none\n  progress: false",
+    ] {
+        expect_contract("D4005", &with(member), "");
+    }
+}
+
+/// D4003: the document keeps parameters as a list, so a name written
+/// twice parses and prints, and the checker reports it (04 §8.3 item 1).
+#[test]
+fn duplicate_contract_parameters() {
+    let codes = contract_codes(&format!("{CONTRACT}\naction a(x: text, x: number): none\n"), "");
+    assert_eq!(codes, ["D4003"]);
+}

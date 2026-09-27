@@ -742,19 +742,14 @@ impl<'a> Parser<'a> {
         let head = self.bump();
         let (name, _) = self.expect_name("a member name")?;
         self.expect(Punct::LParen)?;
+        // The document keeps the parameters as a list, so a name written
+        // twice is the checker's D4003, not D0106 (04 §8.3 item 1).
         let mut params: Vec<Param> = Vec::new();
         while !self.at(Punct::RParen) {
             let (param, token) = self.expect_name("a parameter name")?;
             self.expect(Punct::Colon)?;
             let ty = self.type_expr(false)?;
             self.check_depth(&ty, &token)?;
-            if params.iter().any(|p| *p.name == *param) {
-                return Err(self.error(
-                    "D0106",
-                    format!("The parameter `{param}` is written twice."),
-                    loc(&token),
-                ));
-            }
             params.push(Param { name: param.to_string(), ty });
             if self.at(Punct::Comma) {
                 self.bump();
