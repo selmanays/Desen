@@ -286,11 +286,12 @@ fn a_websocket_handshake_has_no_headers() {
 
 /// Placements see through names (05 §3.3 item 4): a name for an optional
 /// list of texts goes in the query, and a name for an optional record goes
-/// neither in the query nor in a header (04 §12.1 items 3 and 7).
+/// neither in the query nor in a header (04 §12.1 items 3 and 7). The
+/// query takes a scalar or a list of scalars, so no list of lists either.
 #[test]
 fn placements_see_through_names_to_optional_types() {
     let contract = "type Tags = list<text>?\n\ntype Filter = { field: text }?\n\n\
-                    data search(tags: Tags, filters: list<Filter>, filter: Filter): list<text>\n";
+                    data search(tags: Tags, filters: list<Filter>, filter: Filter, groups: list<list<text>>): list<text>\n";
     let screen = "thing inbox\n  data.binding: { $found = search() }\n";
     let package = package_of(TASKS_MANIFEST, contract, screen);
     let text = r#"{ "desen": 1, "package": "acme/tasks", "api": "https://a.com",
@@ -300,7 +301,8 @@ fn placements_see_through_names_to_optional_types() {
     assert_eq!(
         found,
         [
-            ("D4505", "`filters` is a `list<Filter>`; the query takes no record or map."),
+            ("D4505", "`filters` is a `list<Filter>`; the query takes a scalar or a list of scalars."),
+            ("D4505", "`groups` is a `list<list<text>>`; the query takes a scalar or a list of scalars."),
             ("D4505", "`filter` is a `Filter`; a header takes no list, record or map."),
         ],
         "{}",

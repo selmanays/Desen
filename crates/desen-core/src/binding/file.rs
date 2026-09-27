@@ -935,7 +935,7 @@ impl<'a> EntryCheck<'a> {
                     "`{name}` is a `{ty}`; a path parameter is a text, number, symbol, boolean or time that is never `none`."
                 )),
                 Placement::Query if !query_type(ty, env) => {
-                    Some(format!("`{name}` is a `{ty}`; the query takes no record or map."))
+                    Some(format!("`{name}` is a `{ty}`; the query takes a scalar or a list of scalars."))
                 }
                 Placement::Header(_) if !header_type(ty, env) => {
                     Some(format!("`{name}` is a `{ty}`; a header takes no list, record or map."))
