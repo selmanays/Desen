@@ -136,7 +136,7 @@ impl<'a> Checker<'a> {
             if !overload.accepts_count(args.len()) {
                 continue;
             }
-            if let Some(vars) = self.try_overload(overload, args, &arg_types, tree, &mut lit_error) {
+            if let Some(vars) = self.try_overload(overload, args, &arg_types, tree, &mut lit_error, cx) {
                 let ty = self.finish_call(at, overload, args, &arg_types, vars, args_unresolved, cx);
                 return (ty, Some(form));
             }
@@ -190,6 +190,7 @@ impl<'a> Checker<'a> {
         arg_types: &[Option<Type>],
         tree: bool,
         lit_error: &mut bool,
+        cx: &Cx,
     ) -> Option<Vars> {
         let mut vars = Vars { map: BTreeMap::new(), tree };
         for (i, arg) in args.iter().enumerate() {
@@ -238,10 +239,12 @@ impl<'a> Checker<'a> {
                         return None;
                     }
                     let want = subst(p, &vars);
-                    if !self.assignable(&ty, &want) && !self.assignable(&ty.non_optional(), &want) {
-                        return None;
-                    }
-                    if !self.literal_fields_fit(arg, &want, 0) {
+                    let fits = if list_items(arg).is_some() || record_entries(arg).is_some() {
+                        self.literal_fits(arg, &want, cx)
+                    } else {
+                        self.assignable(&ty, &want) || self.assignable(&ty.non_optional(), &want)
+                    };
+                    if !fits {
                         return None;
                     }
                 }
@@ -250,45 +253,17 @@ impl<'a> Checker<'a> {
         Some(vars)
     }
 
-    /// Whether the record literals of an argument, the argument itself and
-    /// those inside its list and record literals, name only fields of the
-    /// record types they meet in `want`. An overload checks its arguments
-    /// as its own call would, where another field is D2401 (05 §14.2 item
-    /// 3, §5.5 item 3); the arguments themselves were typed without it.
-    fn literal_fields_fit(&self, arg: &Value, want: &Type, depth: u32) -> bool {
-        if depth > 64 {
-            return true;
-        }
-        if let Some(entries) = record_entries(arg) {
-            let target = self
-                .members(want)
-                .into_iter()
-                .map(|member| self.expand(&member))
-                .find(|member| matches!(member, Type::Record(_) | Type::Map(_) | Type::Any));
-            return match target {
-                Some(Type::Record(fields)) => entries.iter().all(|(key, value)| {
-                    fields
-                        .iter()
-                        .find(|field| field.name == *key)
-                        .is_some_and(|field| self.literal_fields_fit(value, &field.ty, depth + 1))
-                }),
-                Some(Type::Map(element)) => {
-                    entries.iter().all(|(_, value)| self.literal_fields_fit(value, &element, depth + 1))
-                }
-                _ => true,
-            };
-        }
-        if let Some(items) = list_items(arg) {
-            let element = self.members(want).into_iter().find_map(|member| match self.expand(&member) {
-                Type::List(element) => Some(*element),
-                _ => None,
-            });
-            return match element {
-                Some(element) => items.iter().all(|item| self.literal_fields_fit(item, &element, depth + 1)),
-                None => true,
-            };
-        }
-        true
+    /// Whether a list, record or map literal checks against a parameter
+    /// type as its own call would check it: an overload's arguments are
+    /// checked so (05 §14.2 item 3). A record literal with a field the
+    /// parameter lacks does not pass, and one given for a map is a map
+    /// (§5.5 item 3). The literal was typed without the parameter's type,
+    /// which met its unresolved nodes already; the check reports nothing.
+    fn literal_fits(&mut self, arg: &Value, want: &Type, cx: &Cx) -> bool {
+        let unresolved = self.unresolved;
+        let fits = self.fits(arg, want, cx);
+        self.unresolved = unresolved;
+        fits
     }
 
     /// Checks the chosen overload's arguments for real and types the result.
@@ -310,13 +285,15 @@ impl<'a> Checker<'a> {
             match &param.ty {
                 SigType::Plain(p) => {
                     let want = subst(p, &vars);
+                    let literal = list_items(arg).is_some() || record_entries(arg).is_some();
                     match arg_types.get(i).cloned().flatten() {
-                        Some(ty) => {
+                        Some(ty) if !literal => {
                             if !self.assignable(&ty, &want) {
                                 self.fit(&ty, &want, arg);
                             }
                         }
-                        None => {
+                        // A literal and a bare name take the parameter's type.
+                        _ => {
                             self.expr(arg, Some(&want), cx);
                         }
                     }

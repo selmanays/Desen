@@ -407,9 +407,17 @@ fn functions() {
 
 /// 05 §14.2 item 3: an overload checks its arguments as its own call
 /// would, so a record literal with a field its parameter lacks does not
-/// pass that form (§5.5 item 3).
+/// pass that form, and one given for a map is a map (§5.5 item 3).
 #[test]
 fn an_overload_takes_record_literals_as_its_call_would() {
+    clean_home(
+        "  state.local: { $m: map<number> = { a: 1 }, $name: text = \"x\" }\n  \
+         state.derived: { $n = merge($m, [], { b: 2 }) }\n  content.text.value: fill(\"[name]\", { name: $name })\n",
+    );
+    expect_home(
+        "D2601",
+        "  state.local: { $m: map<number> = { a: 1 } }\n  state.derived: { $n = merge($m, [], 1) }\n",
+    );
     clean_home("  existence.visible: inside({ x: 1, y: 2 }, rect(0, 0, 10, 10))\n");
     clean_home("  existence.visible: inside({ x: 1, y: 2, width: 3, height: 4 }, rect(0, 0, 10, 10))\n");
     expect_home("D2601", "  existence.visible: inside({ x: 1, y: 2, z: 3 }, rect(0, 0, 10, 10))\n");
