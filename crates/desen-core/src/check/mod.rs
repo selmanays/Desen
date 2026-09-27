@@ -40,7 +40,7 @@ use std::rc::Rc;
 
 pub use crate::eval::diagnostic_value;
 pub use env::{PackageTypes, engine_types};
-pub use package::check_files;
+pub use package::{check_files, package_types};
 pub use value::{CheckedValue, check_value, diagnostic_json, diagnostics_value};
 
 use crate::diag::{Diagnostic, Location};

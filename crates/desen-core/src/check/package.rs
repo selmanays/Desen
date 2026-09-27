@@ -33,6 +33,14 @@ pub(crate) fn check(package: &Package) -> Vec<Diagnostic> {
     check_with(package, &[])
 }
 
+/// The named types of a package (its `types.dsn` and `contract.dsn` types
+/// and the engine types), for the runtime's casts and type tests. Types
+/// that do not resolve are `any`; `check_package` reports them.
+pub fn package_types(package: &Package) -> PackageTypes {
+    let docs = file_docs(normalize_package(package));
+    build_types(&docs, &mut Vec::new())
+}
+
 /// Checks a package whose files `unparsed` did not parse (10 §2.5 item 4).
 pub(crate) fn check_with(package: &Package, unparsed: &[String]) -> Vec<Diagnostic> {
     let normal = normalize_package(package);
@@ -453,6 +461,9 @@ impl<'a> Checker<'a> {
         let thing = info.thing;
         self.identity = Some(info.identity.clone());
         self.line = self.text.find(crate::syntax::SpanKind::Thing, thing);
+        if thing.name == "_" {
+            self.report("D1005", "`_` cannot be the name of a thing.", At::Thing(thing));
+        }
         self.siblings(site, info);
         self.roles(site, info, kind, is_root);
         self.arguments(site, info);

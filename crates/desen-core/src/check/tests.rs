@@ -401,6 +401,8 @@ fn templates_and_instances() {
     expect_card("D3302", "  structure.each: [a]\n");
     expect_card("D3302", "  thing c\n    structure.each: [{ a: 1 }]\n");
     expect_card("D3304", "  thing c\n    structure.each: [\"a\"] as $x key $x\n");
+    expect_card("D3302", "  state.local: { $l: list<any> = [] }\n\n  thing c\n    structure.each: $l\n");
+    expect_card("D1005", "  thing _\n");
     expect(
         "D3013",
         &[

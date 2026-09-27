@@ -1071,7 +1071,11 @@ impl Checker<'_> {
                 }
             }
             None => {
-                if default_key.is_none() && element != Type::Any {
+                // An `any` element needs a key too, unless the whole source is
+                // unknown (a consequence of another error, or check-value).
+                let known = element != Type::Any
+                    || (!self.loose && matches!(self.expand(&ty.non_optional()), Type::List(_)));
+                if default_key.is_none() && known {
                     self.report(
                         "D3302",
                         format!("A `{element}` has no default key; add `key` with a text, number or symbol."),
