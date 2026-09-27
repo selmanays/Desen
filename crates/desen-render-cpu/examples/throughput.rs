@@ -191,6 +191,28 @@ fn main() {
         renderer.invalidate();
         let _ = renderer.render(&text_only, &mut pixels);
     });
+    // Text moving by a fraction of a pixel every frame: glyphs are drawn at
+    // their exact positions, so new origins are rasterized again.
+    let moving: Vec<Frame> = (1..=runs)
+        .map(|k| {
+            let mut moved = text_only.clone();
+            for part in &mut moved.root.parts {
+                if let PartKind::Text(t) = &mut part.kind {
+                    for g in &mut t.glyphs {
+                        g.x += k as f32 * 0.37;
+                    }
+                }
+            }
+            moved
+        })
+        .collect();
+    let mut next = moving.iter();
+    let moving_time = time(runs, || {
+        if let Some(moved) = next.next() {
+            renderer.invalidate();
+            let _ = renderer.render(moved, &mut pixels);
+        }
+    });
 
     let glyphs: usize = frame
         .root
@@ -212,5 +234,6 @@ fn main() {
     );
     println!("  of which rects:               {:.2} ms", rects_time.as_secs_f64() * 1e3);
     println!("  of which text (clear + glyphs): {:.2} ms", text_time.as_secs_f64() * 1e3);
+    println!("  text moving by 0.37 px a frame: {:.2} ms", moving_time.as_secs_f64() * 1e3);
     println!("240×60 damage repaint:          {:.3} ms", partial.as_secs_f64() * 1e3);
 }

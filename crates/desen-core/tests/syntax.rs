@@ -528,7 +528,6 @@ fn literal_folding() {
     assert_eq!(value("-0"), Value::Number(0.0));
     assert_eq!(value("100% - 16"), Value::Length { px: -16.0, pct: 100.0 });
     assert_eq!(value("-50% + 8"), Value::Length { px: 8.0, pct: -50.0 });
-    assert_eq!(value("0% + 5"), node_value(BinaryOp::Add, Value::Number(0.0), Value::Number(5.0)));
     assert!(matches!(node(&value("100% + -16")), Node::Binary { .. }));
     assert!(matches!(node(&value("100% - 16 + 4")), Node::Binary { .. }));
     assert!(matches!(node(&value("1 + 1")), Node::Binary { .. }));
@@ -549,6 +548,36 @@ fn literal_folding() {
 
 fn node_value(operator: BinaryOp, left: Value, right: Value) -> Value {
     Value::expr(Node::Binary { operator, left, right })
+}
+
+#[test]
+fn a_zero_percentage_folds_like_any_percentage() {
+    // `0% + 5` is the mixed length (5, 0), which is the number 5 (01 §5.5
+    // item 1, 08 §2.2, §5.1 item 3).
+    assert_eq!(value("0% + 5"), Value::Number(5.0));
+    assert_eq!(value("0% - 16"), Value::Number(-16.0));
+    assert_eq!(value("-0% + 8"), Value::Number(8.0));
+    assert_eq!(value("(0%) + 5"), Value::Number(5.0));
+    assert_eq!(value("-(0.0%) - 1"), Value::Number(-1.0));
+    assert_eq!(parse_value("geometry.size.width", "0% + 5"), Ok(Value::Number(5.0)));
+    assert_eq!(parse_expr("0% - 5"), Ok(Value::Number(-5.0)));
+    assert_eq!(one_line("0% + 5"), "5");
+    assert_eq!(format_value("geometry.size.width", &value("0% + 5"), true).unwrap(), "5");
+    // Only the percentage's own sum folds, as for any other percentage.
+    let zero = Value::Number(0.0);
+    assert_eq!(value("0 + 5"), node_value(BinaryOp::Add, zero.clone(), Value::Number(5.0)));
+    assert_eq!(
+        value("0% + $a"),
+        node_value(BinaryOp::Add, zero.clone(), Value::expr(Node::Var { name: "a".into() }))
+    );
+    assert_eq!(value("0% * 2"), node_value(BinaryOp::Mul, zero.clone(), Value::Number(2.0)));
+    assert_eq!(value("(0% + 0) + 5"), node_value(BinaryOp::Add, zero, Value::Number(5.0)));
+    assert_eq!(value("0% + 5 + 1"), node_value(BinaryOp::Add, Value::Number(5.0), Value::Number(1.0)));
+    assert!(matches!(node(&value("0% + -5")), Node::Binary { .. }));
+    assert!(matches!(node(&value("1 + 0% + 5")), Node::Binary { .. }));
+    let matched = value("match (0%) + 5 { _: 1 }");
+    let Node::Match { subject: MatchSubject::Subject(subject), .. } = node(&matched) else { panic!() };
+    assert_eq!(subject, &Value::Number(5.0));
 }
 
 #[test]

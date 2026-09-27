@@ -273,6 +273,24 @@ fn cached_glyphs_match_the_same_glyph_drawn_as_a_path() {
 }
 
 #[test]
+fn cached_glyphs_are_drawn_at_their_exact_positions() {
+    // The renderer never snaps (09 §3.4): a cached glyph at a fractional
+    // device origin matches the same glyph filled as a path there. The
+    // origins are 2.1, 22.62 and 42.85 across and 24.3 down in device px.
+    let mut cached = Layer::plain(2);
+    cached.transform = [2.0, 0.0, 0.0, 0.0, 2.0, 0.0, 0.0, 0.0, 1.0];
+    cached.parts =
+        vec![text_part(3, &[(100, 1.05, 12.15), (100, 11.31, 12.15), (100, 21.425, 12.15)], 10.0, BLACK)];
+    let mut direct = cached.clone();
+    direct.transform[4] = 2.000_000_2;
+    let a = render(&glyph_frame(vec![background(64.0, 32.0), layer_part(4, cached)])).0;
+    let b = render(&glyph_frame(vec![background(64.0, 32.0), layer_part(4, direct)])).0;
+    let differing = a.chunks(4).zip(b.chunks(4)).filter(|(x, y)| x != y).count();
+    let max = a.iter().zip(&b).map(|(x, y)| x.abs_diff(*y)).max().unwrap_or(0);
+    assert!(max <= 2, "max channel difference {max} over {differing} pixels");
+}
+
+#[test]
 fn glyph_resources_live_until_removed() {
     let mut renderer = Renderer::new();
     let mut pixels = vec![0u8; 64 * 32 * 4];
@@ -355,6 +373,64 @@ fn mask_layer_multiplies_alpha() {
     let (pixels, _) = render(&f);
     assert_eq!(px(&pixels, 8, 1, 1), [128, 0, 0, 128]);
     assert_eq!(px(&pixels, 8, 6, 1), [0, 0, 0, 0]);
+}
+
+/// Drops a layer tree one layer at a time: dropping a deep tree whole
+/// recurses once per level.
+fn drop_flat(root: Layer) {
+    let mut layers = vec![root];
+    while let Some(mut layer) = layers.pop() {
+        layers.extend(layer.mask.take().map(|mask| *mask));
+        for part in layer.parts.drain(..) {
+            if let PartKind::Layer(child) = part.kind {
+                layers.push(*child);
+            }
+        }
+    }
+}
+
+#[test]
+fn layers_nested_at_any_depth_are_painted_on_a_small_stack() {
+    // Every frame carries the whole layer tree (09 §3.2 item 6), however
+    // deep. Every fourth layer clips to a rounded rect, has a mask or
+    // clips to pixels, so isolated surfaces nest too.
+    let handle = std::thread::Builder::new()
+        .stack_size(256 << 10)
+        .spawn(|| {
+            let depth = 5000;
+            let mut layer = Layer::plain(1);
+            layer.parts = vec![rect_part(2, Rect::new(2.0, 2.0, 4.0, 4.0), RED)];
+            for level in 1..=depth {
+                let id = 10 * level;
+                let mut parent = Layer::plain(id);
+                match level % 4 {
+                    1 => {
+                        parent.clip =
+                            Some(Clip { rect: Rect::new(0.0, 0.0, 8.0, 8.0), radii: [p(1.0, 1.0); 4] })
+                    }
+                    2 => {
+                        let mut mask = Layer::plain(id + 1);
+                        mask.parts = vec![rect_part(id + 2, Rect::new(0.0, 0.0, 8.0, 8.0), BLACK)];
+                        parent.mask = Some(Box::new(mask));
+                    }
+                    3 => parent.clip = Some(Clip { rect: Rect::new(1.0, 1.0, 6.0, 6.0), radii: NO_RADII }),
+                    _ => {}
+                }
+                parent.parts = vec![layer_part(id + 3, layer)];
+                layer = parent;
+            }
+            let mut f = frame(8, 8, vec![background(8.0, 8.0), layer_part(3, layer)]);
+            let (pixels, report) = render(&f);
+            drop_flat(std::mem::replace(&mut f.root, Layer::plain(1)));
+            (pixels, report.skipped)
+        })
+        .unwrap();
+    let (pixels, skipped) = handle.join().unwrap();
+    assert!(skipped.is_empty(), "{skipped:?}");
+    assert_eq!(px(&pixels, 8, 3, 3), [255, 0, 0, 255]);
+    assert_eq!(px(&pixels, 8, 5, 5), [255, 0, 0, 255]);
+    assert_eq!(px(&pixels, 8, 1, 1), [255, 255, 255, 255]);
+    assert_eq!(px(&pixels, 8, 6, 3), [255, 255, 255, 255]);
 }
 
 #[test]

@@ -66,9 +66,19 @@ pub(crate) fn fold_negation(operand: Value) -> Value {
 /// A binary node; a percentage plus or minus an unsigned number folds to a
 /// mixed length (01 §5.5 item 1).
 pub(crate) fn fold_binary(operator: BinaryOp, left: Value, right: Value) -> Value {
-    if matches!(operator, BinaryOp::Add | BinaryOp::Sub)
-        && let Value::Length { px, pct } = left
+    if let Value::Length { px, pct } = left
         && px == 0.0
+    {
+        return fold_percent(operator, pct, left, right);
+    }
+    expr(Node::Binary { operator, left, right })
+}
+
+/// A binary node whose left operand is the percentage `pct`. The parser
+/// calls it for a `0%` literal too, whose value is the number 0 (08 §2.2);
+/// the folded length then normalizes to its px number (08 §5.1 item 3).
+pub(crate) fn fold_percent(operator: BinaryOp, pct: f64, left: Value, right: Value) -> Value {
+    if matches!(operator, BinaryOp::Add | BinaryOp::Sub)
         && let Value::Number(n) = right
         && n >= 0.0
     {
