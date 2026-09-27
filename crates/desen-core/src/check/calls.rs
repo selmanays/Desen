@@ -56,9 +56,13 @@ impl<'a> Checker<'a> {
         }
         let Some(overloads) = entry.ty.and_then(super::sig::signatures) else { return Type::Any };
         let tree = entry.path.starts_with("logic.functions.data.tree-");
+        let errors = self.out.iter().filter(|d| d.is_error()).count();
         let ty = self.overloads_with(at, function, &overloads, args, expected, cx, tree);
-        self.constant_failure(at, function, args);
-        ty
+        // Only a well-typed call is evaluated.
+        if self.quiet == 0 && self.out.iter().filter(|d| d.is_error()).count() > errors {
+            return ty;
+        }
+        self.constant_call(at, function, entry.env, args, ty)
     }
 
     /// A call of a readout or payload field: no type variables.
@@ -385,55 +389,34 @@ impl<'a> Checker<'a> {
         }
     }
 
-    /// D2605: a call whose constant arguments fail at every run (05 §14.8).
-    fn constant_failure(&mut self, at: &Value, function: &str, args: &[Value]) {
-        let number = |i: usize| match args.get(i) {
-            Some(Value::Number(x)) => Some(*x),
-            _ => None,
-        };
-        let message = match function {
-            "format-number" => {
-                number(1).filter(|d| !(d.fract() == 0.0 && (0.0..=20.0).contains(d))).map(|d| {
-                    format!(
-                        "`decimals` is {}, but it must be a whole number from 0 to 20.",
-                        crate::base::number::format_number(d)
-                    )
-                })
+    /// A call with constant arguments is evaluated once (05 §5.9 item 2,
+    /// §14.8 item 3): one that fails is D2605, and a `T?` result of a
+    /// constant call that is present is a `T`.
+    fn constant_call(&mut self, at: &Value, function: &str, env: bool, args: &[Value], ty: Type) -> Type {
+        if function == "now" {
+            // The clock is not known at check time; only the step is.
+            if let Some(Value::Duration(ms)) = args.first()
+                && *ms < 16.0
+            {
+                self.report("D2605", "A `now` step is at least `16ms`.", At::Value(at));
             }
-            "format-shortcut" => match args.first() {
-                Some(Value::Text(chord)) => {
-                    super::formats::chord_error(chord).map(|e| format!("`{chord}` is not a chord: {e}"))
-                }
-                _ => None,
-            },
-            "now" => match args.first() {
-                Some(Value::Duration(ms)) if *ms < 16.0 => {
-                    Some("A `now` step is at least `16ms`.".to_string())
-                }
-                _ => None,
-            },
-            "floor" | "ceil" | "round" => match args.get(1) {
-                Some(Value::Number(s) | Value::Duration(s) | Value::Angle(s)) if *s <= 0.0 => {
-                    Some("The step must be greater than 0.".to_string())
-                }
-                _ => None,
-            },
-            "sqrt" => number(0)
-                .filter(|x| *x < 0.0)
-                .map(|_| "The square root of a negative number fails.".to_string()),
-            "mod" => match args.get(1) {
-                Some(Value::Number(y) | Value::Duration(y) | Value::Angle(y)) if *y == 0.0 => {
-                    Some("`mod` by 0 fails.".to_string())
-                }
-                _ => None,
-            },
-            "range" if args.len() == 3 => {
-                number(2).filter(|s| *s == 0.0).map(|_| "A `range` step of 0 fails.".to_string())
+            return ty;
+        }
+        if function == "uid"
+            || !args.iter().all(|a| super::members::is_constant(a, true) && !super::members::has_variable(a))
+        {
+            return ty;
+        }
+        match super::constant::evaluate_constant(at, self.types) {
+            super::constant::Outcome::Fails(message) => {
+                let text = crate::syntax::format_value("a", at, true).unwrap_or_else(|| function.to_string());
+                self.report("D2605", format!("`{text}` fails at every run: {message}"), At::Value(at));
+                ty
             }
-            _ => None,
-        };
-        if let Some(message) = message {
-            self.report("D2605", message, At::Value(at));
+            super::constant::Outcome::Value(value) if !env && ty.is_optional() && ty != Type::Any => {
+                if value.is_none() { Type::None } else { ty.non_optional() }
+            }
+            _ => ty,
         }
     }
 }

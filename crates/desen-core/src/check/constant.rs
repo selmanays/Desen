@@ -1,0 +1,120 @@
+//! Constant calls (spec 05 §5.9 item 2): the checker evaluates a call whose
+//! arguments are all constants once, with the engine's own evaluator. A
+//! call that fails is D2605; a `T?` result that is present has type `T`.
+
+use std::rc::Rc;
+
+use super::env::PackageTypes;
+use crate::eval::{Env, EvalError, EvalResult, Locals, evaluate};
+use crate::types::TypeEnv;
+use crate::value::Value;
+
+/// Steps a constant call may take before the checker gives up on it.
+const STEP_BUDGET: u64 = 100_000;
+
+/// What evaluating a constant call gave.
+pub(crate) enum Outcome {
+    Value(Value),
+    /// The call fails at every run: the evaluator's message.
+    Fails(String),
+    /// Not known at check time (a name, the clock, the budget).
+    Unknown,
+}
+
+/// An environment with no site: a constant reads no name, thing, event or
+/// clock, so each of those is an error that makes the call unknown.
+struct ConstEnv<'t> {
+    types: &'t PackageTypes,
+    steps: u64,
+}
+
+fn not_constant() -> EvalError {
+    EvalError::new("D2605", "Not a constant.")
+}
+
+impl Env for ConstEnv<'_> {
+    fn var(&mut self, _: &str) -> EvalResult<Value> {
+        Err(not_constant())
+    }
+
+    fn self_thing(&mut self) -> EvalResult<Value> {
+        Err(not_constant())
+    }
+
+    fn parent_thing(&mut self) -> EvalResult<Value> {
+        Err(not_constant())
+    }
+
+    fn event(&mut self) -> EvalResult<Value> {
+        Err(not_constant())
+    }
+
+    fn event_call(&mut self, _: &str, _: &[Value]) -> EvalResult<Value> {
+        Err(not_constant())
+    }
+
+    fn thing_named(&mut self, _: &str, _: &[Value]) -> EvalResult<Value> {
+        Err(not_constant())
+    }
+
+    fn thing_by_id(&mut self, _: &Value) -> EvalResult<Value> {
+        Err(not_constant())
+    }
+
+    fn variable(&mut self, _: &str, _: &str) -> EvalResult<Value> {
+        Err(not_constant())
+    }
+
+    fn capability(&mut self, _: &Value, _: &[Rc<str>]) -> EvalResult<(Value, usize)> {
+        Err(not_constant())
+    }
+
+    fn readout_call(&mut self, _: &Value, _: &str, _: &[Value]) -> EvalResult<Value> {
+        Err(not_constant())
+    }
+
+    fn state_of(&mut self, _: &Value, _: &str) -> EvalResult<Value> {
+        Err(not_constant())
+    }
+
+    fn thing_parent(&mut self, _: &Value) -> EvalResult<Value> {
+        Err(not_constant())
+    }
+
+    fn types(&self) -> &dyn TypeEnv {
+        self.types
+    }
+
+    fn now(&mut self) -> EvalResult<f64> {
+        Err(not_constant())
+    }
+
+    fn uid(&mut self) -> EvalResult<Value> {
+        Err(not_constant())
+    }
+
+    fn check_value(&mut self, key: &str, source: &str) -> EvalResult<Value> {
+        Ok(super::check_value(key, source).to_value())
+    }
+
+    fn step(&mut self, cost: u64) -> EvalResult<()> {
+        self.steps = self.steps.saturating_add(cost);
+        if self.steps > STEP_BUDGET {
+            return Err(EvalError::new("R7201", "The constant call takes too many steps."));
+        }
+        Ok(())
+    }
+}
+
+/// Evaluates a constant call.
+pub(crate) fn evaluate_constant(call: &Value, types: &PackageTypes) -> Outcome {
+    let mut env = ConstEnv { types, steps: 0 };
+    let mut locals = Locals::new();
+    match evaluate(call, &mut locals, &mut env) {
+        Ok(value) => Outcome::Value(value),
+        // Runtime failures are the call's own; a D code or the step budget
+        // means it could not be judged here.
+        Err(e) if e.code.starts_with('R') && e.code != "R7201" => Outcome::Fails(e.message),
+        Err(_) => Outcome::Unknown,
+    }
+}

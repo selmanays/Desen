@@ -48,7 +48,7 @@ pub(crate) fn is_constant(value: &Value, calls: bool) -> bool {
     }
 }
 
-fn has_variable(value: &Value) -> bool {
+pub(crate) fn has_variable(value: &Value) -> bool {
     match value {
         Value::Expr(node) => match &**node {
             Node::Variable { .. } => true,

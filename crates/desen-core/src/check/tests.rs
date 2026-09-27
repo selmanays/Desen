@@ -297,6 +297,12 @@ fn functions() {
     expect_home("D2604", "  content.text.value: trim($x -> $x)\n");
     expect_home("D2605", "  content.text.value: format-number(1, 30)\n");
     expect_home("D2605", "  content.text.value: format-shortcut(\"mod+cmd+s\")\n");
+    expect_home("D2605", "  geometry.size.width: sqrt(-1)\n");
+    expect_home("D2605", "  content.text.value: \"{now(1ms)}\"\n");
+    // A constant call whose `T?` result is present is a `T` (05 §5.9 item 2).
+    clean_home("  state.local: { $t: time = time(\"2026-01-01T00:00:00Z\"), $w: number = max([12, 14]) }\n");
+    expect_home("D2301", "  state.local: { $t: time = time(\"tomorrow\") }\n");
+    expect_home("D2301", "  state.local: { $l: list<number> = [], $w: number = max($l) }\n");
     clean_home(
         "  state.local: { $l: list<text> = [], $p = \"a\" }\n  geometry.size.width: count(filter($l, $t -> starts-with($t, $p)))\n",
     );
