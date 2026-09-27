@@ -72,7 +72,8 @@ thing playground
       // a page shows its identity.metadata label, or its place in the list
       thing page
         current: $pageItem.id == $page.id
-        label: get($pageItem.properties, ["identity.metadata", "label"]) ?? "Page {$pageOrder + 1}"
+        // only a text label is a label (schema/01 I3); anything else falls back to the order
+        label: match get($pageItem.properties, ["identity.metadata", "label"]) { text: get($pageItem.properties, ["identity.metadata", "label"]) ?? "", _: "Page {$pageOrder + 1}" }
         selected: $pageItem.id == $selection
         events.on.press: [
           set $pageId = $pageItem.id,
@@ -111,7 +112,7 @@ thing playground
       // every thing of the open page, one row each in tree order; a thing shows its identity.metadata label, or its place
       thing layer
         depth: $layer.depth
-        label: get($layer.node.properties, ["identity.metadata", "label"]) ?? "thing-{$layerOrder + 1}"
+        label: match get($layer.node.properties, ["identity.metadata", "label"]) { text: get($layer.node.properties, ["identity.metadata", "label"]) ?? "", _: "thing-{$layerOrder + 1}" }
         selected: $layer.node.id == $selection
         events.on.press: set $selection = $layer.node.id
         structure.instance: layer-row

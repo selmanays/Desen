@@ -321,3 +321,25 @@ fn the_pages_panel_follows_the_document() {
     assert_eq!(page_rows(&h).len(), 1);
     assert_eq!(h.state(root, "pageId"), field(&pages[0], "id"));
 }
+
+/// The label of the Layers row of `id`.
+fn layer_label(h: &mut Harness, id: &str) -> Value {
+    let row = h.find(&format!("{ROOT}/sidebar/layers-panel/layer[\"{id}\"]"));
+    h.leaf(row, "content.text.value")
+}
+
+/// schema/01 I3: only a text `label` in `identity.metadata` is a label;
+/// any other value falls back to the row's place in the tree.
+#[test]
+fn only_a_text_label_names_a_layer() {
+    let mut h = launch();
+    let id = add_thing(&mut h, 340.0, 50.0);
+    let metadata = row_field(&h, &id, "identity.metadata");
+    commit(&mut h, metadata, "{ label: \"Header\" }");
+    assert_eq!(layer_label(&mut h, &id), Value::text("Header"));
+    let metadata = row_field(&h, &id, "identity.metadata");
+    commit(&mut h, metadata, "{ label: 5 }");
+    let diagnostics = h.diagnostics();
+    assert!(diagnostics.is_empty(), "{diagnostics:#?}");
+    assert_eq!(layer_label(&mut h, &id), Value::text("thing-1"));
+}
