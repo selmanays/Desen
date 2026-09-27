@@ -578,6 +578,9 @@ fn increment(current: Option<&Value>, by: Option<&Value>) -> EvalResult<Value> {
             Value::angle(a + d).ok_or_else(non_finite)
         }
         (Some(Value::Duration(t)), Some(Value::Duration(d))) => Value::duration(t + d).ok_or_else(non_finite),
+        // A time moves by a duration, floored to whole ms; outside the time
+        // range it is R7004 (05 §2.1).
+        (Some(Value::Time(t)), Some(Value::Duration(d))) => crate::eval::ops::time_value(t + d),
         _ => Err(EvalError::new("R7005", "`increment` does not apply to this value.")),
     }
 }

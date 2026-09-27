@@ -474,6 +474,30 @@ fn an_any_test_is_cast_to_boolean() {
     assert_eq!(failed(&mut h), ["s/looped", "s"], "an `if` test in an `each` body");
 }
 
+/// 06 §2.4: `increment` moves a time by its duration `by`, floored to whole
+/// ms; a result outside the time range is R7004 and rolls the value back.
+#[test]
+fn increment_moves_a_time_by_a_duration() {
+    let package = package(
+        "s",
+        &[(
+            "screens/s.dsn",
+            "thing s\n  interaction.pointer.click: increment $t by 2.5s\n  \
+             interaction.pointer.double-click: increment $t by 8640000000000000ms\n  \
+             state.local: { $t: time = now() }\n",
+        )],
+    );
+    let mut h = Harness::launch(&package);
+    let s = h.find("screens/s.dsn#s");
+    assert_eq!(h.state(s, "t"), Value::Time(1_000.0));
+    h.click(s);
+    assert_eq!(h.state(s, "t"), Value::Time(3_500.0));
+    assert!(h.diagnostics().is_empty());
+    h.fire(s, "interaction.pointer.double-click", Payload::none());
+    assert_eq!(h.state(s, "t"), Value::Time(3_500.0));
+    assert_eq!(codes(&mut h), ["R7004"]);
+}
+
 #[test]
 fn unsupported_actions_roll_back_and_are_reported() {
     let package = package(
