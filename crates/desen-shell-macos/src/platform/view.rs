@@ -134,6 +134,11 @@ impl ViewState {
         self.with_session(|s| s.environment().cloned()).flatten()
     }
 
+    /// The last frame as the image the layer should show.
+    pub fn frame_image(&self) -> Option<FrameImage> {
+        self.with_session(|s| FrameImage::new(s.pixels(), s.frame_size(), s.frame_density())).flatten()
+    }
+
     /// Hands a message to the session behind any queued before it; while
     /// the session is borrowed it waits in the queue.
     fn deliver(&self, pending: Pending) {
