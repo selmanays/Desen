@@ -18,6 +18,11 @@ const PROPERTIES = {
   "Script=Malayalam": /^\p{Script=Malayalam}$/u,
   "Script=Oriya": /^\p{Script=Oriya}$/u,
   "Script=Telugu": /^\p{Script=Telugu}$/u,
+  "Script=Latin": /^\p{Script=Latin}$/u,
+  "Script=Greek": /^\p{Script=Greek}$/u,
+  "Script=Cyrillic": /^\p{Script=Cyrillic}$/u,
+  "Script=Common": /^\p{Script=Common}$/u,
+  "Script=Inherited": /^\p{Script=Inherited}$/u,
 };
 
 const out = { unicode, icu: process.versions.icu };
