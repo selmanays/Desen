@@ -10,7 +10,12 @@
 #    docs/samples/ or the playground test files. A playground test file the
 #    merge base does not have yet is being introduced, not changed. The web
 #    shell's storage test passes, and a diff in web/ is shown for review.
-# 2. No package under trials/ declares the id desen/playground.
+# 2. No package under trials/ declares the id desen/playground. Every test
+#    that runs at the merge base and has "playground" in its test source's
+#    path or its name still runs at HEAD: shared files such as
+#    crates/desen-core/src/runtime/persist/tests.rs hold playground tests
+#    too. Test names come from each test binary's `--list`, minus what
+#    `--list --ignored` shows.
 # 3. The playground scenario gives the same outputs: every load reply and
 #    tick output (frames and their pixels, requests with the storage-write
 #    bytes, input results, schedules, diagnostics, semantics), digested
@@ -26,9 +31,10 @@
 # sides run the same script. The temporary worktrees and their builds are
 # removed on exit, also on failure or Ctrl-C. Commit first: the guard
 # compares commits and refuses a tree with uncommitted changes to tracked
-# files. It needs git, cargo, node and a POSIX shell; it uses no network.
-# With TRIAL_GUARD_KEEP=<dir>, both sides' digest.txt and schema.txt are
-# copied to <dir>/base and <dir>/head.
+# files. It needs git, cargo, python3 (for cargo's JSON messages), node
+# and a POSIX shell; it uses no network. With TRIAL_GUARD_KEEP=<dir>, both
+# sides' digest.txt, schema.txt and playground-tests.txt are copied to
+# <dir>/base and <dir>/head.
 set -eu
 export LC_ALL=C
 export CARGO_INCREMENTAL=0
@@ -38,6 +44,9 @@ root=$(pwd)
 PROTECTED_DIRS="playground.desen scripts/playground.sh docs/samples"
 PROTECTED_TESTS="crates/desen-shell-web/tests/playground.rs
 crates/desen-core/src/runtime/tests/playground.rs
+crates/desen-core/src/eval/tests/playground.rs
+crates/desen-core/src/layout/tests/playground.rs
+crates/desen-shell-web/tests/support/scene.rs
 crates/desen-shell-web/tests/playground_persistence.rs
 crates/desen-shell-web/tests/playground_digest.rs
 crates/desen-shell-web/tests/playground_scenario/mod.rs
@@ -203,15 +212,47 @@ summarize_digests() {
   ' "$1" "$2"
 }
 
+# The test binaries in cargo's JSON messages on stdin, as "<test source>
+# <tab> <binary>", the source relative to the current folder.
+TEST_BINARIES='
+import json, os, sys
+root = os.path.realpath(os.getcwd())
+for line in sys.stdin:
+    message = json.loads(line)
+    if message.get("reason") == "compiler-artifact" and message["profile"]["test"] and message["executable"]:
+        source = os.path.relpath(os.path.realpath(message["target"]["src_path"]), root)
+        print(source, message["executable"], sep="\t")
+'
+tab=$(printf '\t')
+
+# 2, the tests. Builds every test of the tree $1 into the target folder $2
+# and writes to $3 the active ones whose "<test source>::<test name>" has
+# "playground", sorted; the build's messages go to $3.log.
+list_playground_tests() {
+  (
+    cd "$1" &&
+      CARGO_TARGET_DIR="$2" cargo test --workspace --no-run --message-format=json-render-diagnostics >"$3.json" 2>"$3.log" &&
+      python3 -c "$TEST_BINARIES" <"$3.json" >"$3.binaries"
+  ) || return 1
+  : >"$3.all"
+  while IFS="$tab" read -r source binary; do
+    "$binary" --list --ignored </dev/null >"$3.ignored" 2>>"$3.log" || return 1
+    sed -n 's/: test$//p' "$3.ignored" | sort >"$3.ignored.names"
+    "$binary" --list </dev/null >"$3.listed" 2>>"$3.log" || return 1
+    sed -n 's/: test$//p' "$3.listed" | sort | comm -23 - "$3.ignored.names" | sed "s|^|$source::|" >>"$3.all"
+  done <"$3.binaries"
+  grep playground "$3.all" | sort >"$3" || true
+}
+
 # 3 and 4. The scenario's outputs and the schema rows, in both trees.
 # Runs the driver's ignored tests in the tree $1, writing into $2, building
 # into the target folder $3.
 run_driver() {
   mkdir -p "$2"
   (
-    cd "$1"
-    CARGO_TARGET_DIR="$3" DESEN_GUARD_OUT="$2" \
-      cargo test --quiet -p desen-shell-web --test playground_digest -- --ignored --test-threads 2
+    cd "$1" &&
+      CARGO_TARGET_DIR="$3" DESEN_GUARD_OUT="$2" \
+        cargo test --quiet -p desen-shell-web --test playground_digest -- --ignored --test-threads 2
   ) >"$2/log" 2>&1
 }
 
@@ -219,6 +260,28 @@ if [ "$base" = "$head" ]; then
   echo "note: HEAD is the merge base; there are no outputs to compare"
 else
   git worktree add --quiet --detach "$work/base" "$base"
+  mkdir -p "$work/out-base" "$work/out-head"
+  listed=true
+  for side in base head; do
+    name="the merge base"
+    [ "$side" = base ] || name=HEAD
+    echo "trial-guard: building and listing the tests at $name"
+    if ! list_playground_tests "$work/$side" "$work/target-$side" "$work/out-$side/playground-tests.txt"; then
+      tail -n 30 "$work/out-$side/playground-tests.txt.log"
+      fail "the tests did not build or list at $name"
+      listed=false
+    fi
+  done
+  if [ "$listed" = true ]; then
+    gone=$(comm -23 "$work/out-base/playground-tests.txt" "$work/out-head/playground-tests.txt")
+    if [ -n "$gone" ]; then
+      fail "playground tests that run at the merge base do not run at HEAD (ignored, renamed or removed):"
+      echo "$gone" | sed 's/^/  /'
+    else
+      echo "note: HEAD runs all $(wc -l <"$work/out-base/playground-tests.txt" | tr -d ' ') playground tests the merge base runs"
+    fi
+  fi
+  # The driver joins the merge base's tree after its tests are listed.
   for path in $DRIVER; do
     mkdir -p "$(dirname "$work/base/$path")"
     git show "$head:$path" >"$work/base/$path"
