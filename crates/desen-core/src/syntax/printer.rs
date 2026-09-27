@@ -101,7 +101,12 @@ fn container(count: usize, actions: usize, elements: Shape, others: Shape) -> Sh
 
 fn shape(value: &Value) -> Shape {
     match value {
-        Value::List(items) => container(items.len(), 0, join(items.iter().map(shape)), Shape::default()),
+        Value::List(items) => container(
+            items.len(),
+            items.iter().filter(|i| is_action_item(i)).count(),
+            join(items.iter().map(shape)),
+            Shape::default(),
+        ),
         Value::Record(record) => {
             container(record.len(), 0, join(record.iter().map(|(_, v)| shape(v))), Shape::default())
         }

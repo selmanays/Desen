@@ -392,7 +392,7 @@ impl<'a> Parser<'a> {
         let head = self.bump();
         let (name, name_token) = self.expect_name("a thing name")?;
         if !matches!(self.peek().tok, Tok::Newline) {
-            return Err(self.thing_head_error(&name_token));
+            return Err(self.thing_head_error(&head, &name_token));
         }
         let before = self.notes.take_before();
         let id = ThingId(things.len() as u32);
@@ -414,7 +414,7 @@ impl<'a> Parser<'a> {
         Ok(id)
     }
 
-    fn thing_head_error(&self, name_token: &Token) -> Box<Diagnostic> {
+    fn thing_head_error(&self, head: &Token, name_token: &Token) -> Box<Diagnostic> {
         let token = self.peek();
         let d = self.error("D0102", "Nothing may follow `thing NAME` on its line.", loc(token));
         // `thing a: [alias::]t` was the old instance form.
@@ -437,7 +437,7 @@ impl<'a> Parser<'a> {
         if target.is_empty() || !matches!(self.peek_n(n).tok, Tok::Newline) {
             return d;
         }
-        let indent = " ".repeat((name_token.start.col as usize).saturating_sub(1).saturating_sub(4) + 2);
+        let indent = " ".repeat(head.start.col as usize + 1);
         let end = self.peek_n(n - 1).end;
         d.with_fix(self.fix(
             format!("Write `structure.instance: {target}`"),
