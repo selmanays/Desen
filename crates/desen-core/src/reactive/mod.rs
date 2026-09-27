@@ -22,6 +22,15 @@ pub struct NodeId {
     generation: u32,
 }
 
+impl NodeId {
+    /// The node's place in the graph's arena. Places are dense and reused
+    /// only by a node with a new generation, so a table beside the graph
+    /// can be indexed by them.
+    pub fn index(self) -> usize {
+        self.index as usize
+    }
+}
+
 impl fmt::Display for NodeId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "n{}.{}", self.index, self.generation)

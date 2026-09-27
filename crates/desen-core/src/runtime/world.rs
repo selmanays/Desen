@@ -178,6 +178,41 @@ pub(crate) struct Copy {
     pub dirty: bool,
 }
 
+/// What each derived node computes, by the node's place in the graph
+/// (`NodeId::index`): a flat table beside the graph's own arena.
+#[derive(Debug, Default)]
+pub(crate) struct NodeKinds {
+    kinds: Vec<Option<(NodeId, NodeKind)>>,
+}
+
+impl NodeKinds {
+    pub fn insert(&mut self, id: NodeId, kind: NodeKind) {
+        let index = id.index();
+        if self.kinds.len() <= index {
+            self.kinds.resize(index + 1, None);
+        }
+        if let Some(entry) = self.kinds.get_mut(index) {
+            *entry = Some((id, kind));
+        }
+    }
+
+    /// What `id` computes, while it is the node in its place.
+    pub fn get(&self, id: &NodeId) -> Option<&NodeKind> {
+        match self.kinds.get(id.index()) {
+            Some(Some((held, kind))) if held == id => Some(kind),
+            _ => None,
+        }
+    }
+
+    pub fn remove(&mut self, id: &NodeId) -> Option<NodeKind> {
+        let entry = self.kinds.get_mut(id.index())?;
+        match entry {
+            Some((held, _)) if held == id => entry.take().map(|(_, kind)| kind),
+            _ => None,
+        }
+    }
+}
+
 /// What a derived node computes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum NodeKind {
@@ -427,7 +462,7 @@ pub(crate) struct World {
     pub free_copies: Vec<u32>,
     pub watchers: Vec<Option<Watcher>>,
     pub free_watchers: Vec<u32>,
-    pub nodes: BTreeMap<NodeId, NodeKind>,
+    pub nodes: NodeKinds,
     pub root: Option<ThingRef>,
     pub root_slot: Option<SlotId>,
     /// Bumped whenever a thing mounts or unmounts.

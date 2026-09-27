@@ -120,3 +120,29 @@ fn a_first_read_after_a_mark_is_a_change() {
     assert!(h.rt.leaves_current(a) && !h.rt.leaves_unchanged_since(a, mark));
     assert!(h.rt.leaves_unchanged_since(b, mark));
 }
+
+/// The table of what derived nodes compute answers only for the node that
+/// holds a place now: a removed node's place, reused by a new node with a
+/// new generation, says nothing about the old one.
+#[test]
+fn node_kinds_follow_the_graphs_places() {
+    use super::world::{NodeKind, NodeKinds};
+    let mut g = G::new();
+    let mut kinds = NodeKinds::default();
+    let cell = g.cell(Value::None);
+    let a = g.derived();
+    kinds.insert(a, NodeKind::IdIndex);
+    assert_eq!(kinds.get(&a), Some(&NodeKind::IdIndex));
+    assert_eq!(kinds.get(&cell), None);
+    g.remove(a);
+    let b = g.derived();
+    assert_eq!(b.index(), a.index(), "the place is reused");
+    assert_eq!(kinds.get(&b), None);
+    assert_eq!(kinds.remove(&b), None);
+    let copy = super::world::CopyId(3);
+    kinds.insert(b, NodeKind::Mounted { copy });
+    assert_eq!(kinds.get(&a), None);
+    assert_eq!(kinds.remove(&a), None, "an old id removes nothing");
+    assert_eq!(kinds.remove(&b), Some(NodeKind::Mounted { copy }));
+    assert_eq!(kinds.get(&b), None);
+}

@@ -182,7 +182,7 @@ impl Runtime {
         let layout_epoch = g.cell(Value::Number(0.0));
         let id_index = g.derived();
         let environment = g.cell(Value::None);
-        let mut nodes = BTreeMap::new();
+        let mut nodes = world::NodeKinds::default();
         nodes.insert(id_index, world::NodeKind::IdIndex);
         let w = World {
             program,
