@@ -722,6 +722,9 @@ impl Checker<'_> {
 
     /// `event` itself (05 §6.7).
     pub fn event_value(&mut self, at: &Value, cx: &Cx) -> Type {
+        if self.loose {
+            return Type::Any;
+        }
         match &cx.event {
             EventTy::Missing => {
                 self.report(
@@ -1571,7 +1574,9 @@ impl Checker<'_> {
                             Pat::Value => {}
                         }
                     }
+                    let left = space.is_empty() || !space.iter().all(|m| covered.contains(m));
                     let reachable = !wild
+                        && left
                         && (arm_wild
                             || space.is_empty()
                             || arm_covers.iter().any(|c| !covered.contains(c))

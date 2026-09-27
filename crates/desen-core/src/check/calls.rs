@@ -85,6 +85,26 @@ impl<'a> Checker<'a> {
         cx: &Cx,
         tree: bool,
     ) -> Type {
+        // A lambda where no form takes a function is D2604 (05 §14.4).
+        for (i, arg) in args.iter().enumerate() {
+            let fits = overloads.iter().any(|o| {
+                o.accepts_count(args.len())
+                    && o.param(i).is_some_and(|p| matches!(p.ty, SigType::Func { .. }))
+            });
+            if is_lambda(arg) && !fits {
+                self.report(
+                    "D2604",
+                    format!("`{what}` takes no function at this position; a lambda cannot stand here."),
+                    At::Value(arg),
+                );
+                for arg in args {
+                    if !is_lambda(arg) {
+                        self.expr(arg, None, cx);
+                    }
+                }
+                return Type::Any;
+            }
+        }
         // Plain arguments are typed once; lambdas after an overload is chosen.
         let arg_types: Vec<Option<Type>> = args
             .iter()

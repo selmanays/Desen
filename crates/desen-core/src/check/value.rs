@@ -6,6 +6,7 @@ use std::rc::Rc;
 use super::env::PackageTypes;
 use super::locate::TextMap;
 use super::{Checker, Cx, EventTy};
+use crate::base::json::Json;
 use crate::diag::{Diagnostic, Edit, EditOp, Location, Severity, sort_and_dedup};
 use crate::syntax::document::Member;
 use crate::syntax::normal::normalize_value;
@@ -168,4 +169,25 @@ pub fn diagnostic_value(d: &Diagnostic) -> Value {
 /// A `list<desen::Diagnostic>`.
 pub fn diagnostics_value(list: &[Diagnostic]) -> Value {
     Value::list(list.iter().map(diagnostic_value).collect())
+}
+
+/// The JSON of a `desen::Diagnostic` (10 §2.6): its record with `none` as
+/// `null` and symbols as strings.
+pub fn diagnostic_json(d: &Diagnostic) -> Json {
+    value_json(&diagnostic_value(d))
+}
+
+fn value_json(value: &Value) -> Json {
+    match value {
+        Value::None => Json::Null,
+        Value::Boolean(b) => Json::Bool(*b),
+        Value::Number(x) => Json::Number(*x),
+        Value::Text(t) | Value::Symbol(t) | Value::Path(t) => Json::String(t.to_string()),
+        Value::List(items) => Json::Array(items.iter().map(value_json).collect()),
+        Value::Record(record) => {
+            Json::Object(record.iter().map(|(k, v)| (k.to_string(), value_json(v))).collect())
+        }
+        // A diagnostic holds no other kind; an edit's node value is text.
+        other => Json::String(crate::syntax::format_value("a", other, true).unwrap_or_default()),
+    }
 }

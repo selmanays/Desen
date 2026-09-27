@@ -462,11 +462,20 @@ impl Checker<'_> {
 
     /// D2108 formats and ranges of a constant line value.
     fn formats(&mut self, entry: &SchemaEntry, value: &Value) {
-        if let Some(text) = entry.range
-            && let Some(range) = super::formats::parse_range(text)
-            && let Some(problem) = super::formats::range_error(&range, text, value)
-        {
-            self.report("D2108", format!("`{}`: {problem}.", entry.path), At::Value(value));
+        // A group or alias value meets the range of every leaf it covers.
+        let mut ranges: Vec<(&str, &str)> = entry.range.map(|r| (entry.path, r)).into_iter().collect();
+        for leaf in entry.covers.iter().filter_map(|c| schema::entry(c)) {
+            if let Some(r) = leaf.range {
+                ranges.push((leaf.path, r));
+            }
+        }
+        for (path, text) in ranges {
+            if let Some(range) = super::formats::parse_range(text)
+                && let Some(problem) = super::formats::range_error(&range, text, value)
+            {
+                self.report("D2108", format!("`{path}`: {problem}."), At::Value(value));
+                break;
+            }
         }
         let Value::Text(text) = value else {
             if entry.path == "motion.keyframes" {

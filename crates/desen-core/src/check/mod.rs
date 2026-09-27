@@ -39,7 +39,7 @@ use std::rc::Rc;
 
 pub use env::{PackageTypes, engine_types};
 pub use package::check_files;
-pub use value::{CheckedValue, check_value, diagnostic_value, diagnostics_value};
+pub use value::{CheckedValue, check_value, diagnostic_json, diagnostic_value, diagnostics_value};
 
 use crate::diag::{Diagnostic, Location};
 use crate::syntax::SpanKind;
