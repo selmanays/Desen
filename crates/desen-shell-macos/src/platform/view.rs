@@ -84,11 +84,15 @@ pub struct Trace {
     pub frames: RefCell<Vec<FrameRecord>>,
     /// Every tick's time and the due time it reported.
     pub ticks: RefCell<Vec<(f64, Option<f64>)>>,
+    /// At each tick, how many inputs and readings had gone to the core.
+    pub messages_at_tick: RefCell<Vec<usize>>,
     /// Every display-link and timer callback, and whether it ran on the
     /// main thread.
     pub callbacks: RefCell<Vec<(Callback, bool)>>,
     /// Every request the core sent, in order.
     pub requests: RefCell<Vec<ShellRequest>>,
+    /// Every change of the platform's readings after launch, with its time.
+    pub readings: RefCell<Vec<(f64, Readings)>>,
 }
 
 /// The Rust side of one view.
@@ -205,7 +209,12 @@ impl ViewState {
                     trace.sent.borrow_mut().push((id, kind.clone()));
                 }
             }
-            Pending::Readings(readings) => session.set_readings(now, readings.clone()),
+            Pending::Readings(readings) => {
+                if let Some(trace) = &self.trace {
+                    trace.readings.borrow_mut().push((now, readings.clone()));
+                }
+                session.set_readings(now, readings.clone());
+            }
         }
     }
 
@@ -486,6 +495,8 @@ fn tick_now(state: &ViewState) {
     if let Some(trace) = &state.trace {
         trace.results.borrow_mut().extend(ticked.inputs.iter().copied());
         trace.ticks.borrow_mut().push((now, ticked.schedule.due));
+        let messages = trace.sent.borrow().len() + trace.readings.borrow().len();
+        trace.messages_at_tick.borrow_mut().push(messages);
         if let Some(f) = &ticked.frame {
             trace.frames.borrow_mut().push(FrameRecord {
                 t: now,

@@ -570,7 +570,12 @@ fn suspend(smoke: &Smoke) -> Result<Progress, String> {
             Ok(Progress::Wait)
         }
         3 => {
-            if smoke.trace.ticks.borrow().len() != smoke.mark.get() {
+            // Each tick needs a message since the one before. The user's
+            // own pointer may still reach the window as it goes (a tracking
+            // area's exit): its input ticks, as every message does.
+            let counts = smoke.trace.messages_at_tick.borrow();
+            let since = counts.get(smoke.mark.get().saturating_sub(1)..).unwrap_or_default();
+            if since.windows(2).any(|pair| pair[1] == pair[0]) {
                 return Err("the suspended app ticked with no message".into());
             }
             if smoke.view.link_paused() != Some(true) {
