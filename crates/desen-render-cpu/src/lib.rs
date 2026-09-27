@@ -41,17 +41,17 @@ impl Skipped {
     /// Path and text strokes.
     pub const STROKE: Skipped = Skipped(1 << 3);
     /// Layer blur.
-    pub const LAYER_BLUR: Skipped = Skipped(1 << 5);
+    pub const LAYER_BLUR: Skipped = Skipped(1 << 4);
     /// Layer filters.
-    pub const FILTER: Skipped = Skipped(1 << 6);
+    pub const FILTER: Skipped = Skipped(1 << 5);
     /// Layer backdrops.
-    pub const BACKDROP: Skipped = Skipped(1 << 7);
+    pub const BACKDROP: Skipped = Skipped(1 << 6);
     /// Glyphs whose resource was never added.
-    pub const MISSING_GLYPH: Skipped = Skipped(1 << 8);
+    pub const MISSING_GLYPH: Skipped = Skipped(1 << 7);
     /// Layers nested deeper than the renderer's limit.
-    pub const TOO_DEEP: Skipped = Skipped(1 << 9);
+    pub const TOO_DEEP: Skipped = Skipped(1 << 8);
     /// Geometry or transforms with non-finite numbers.
-    pub const NON_FINITE: Skipped = Skipped(1 << 10);
+    pub const NON_FINITE: Skipped = Skipped(1 << 9);
 
     pub const fn is_empty(self) -> bool {
         self.0 == 0
