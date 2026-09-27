@@ -5,6 +5,7 @@
 //! platform's libm or C library.
 
 pub mod archive;
+pub mod json;
 pub mod math;
 pub mod number;
 pub mod rng;

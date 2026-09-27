@@ -177,6 +177,9 @@ pub enum FolderError {
     NotRegular { path: String },
     /// A file or folder name that is not UTF-8.
     NameNotUtf8 { path: PathBuf },
+    /// The collected paths do not form an archive. File system names are
+    /// non-empty, unique and free of `/` and NUL, so this is not expected.
+    Archive(ArchiveError),
 }
 
 impl FolderError {
@@ -184,7 +187,7 @@ impl FolderError {
     pub fn code(&self) -> Option<&'static str> {
         match self {
             FolderError::NotRegular { .. } => Some("D6001"),
-            FolderError::Io { .. } | FolderError::NameNotUtf8 { .. } => None,
+            FolderError::Io { .. } | FolderError::NameNotUtf8 { .. } | FolderError::Archive(_) => None,
         }
     }
 }
@@ -195,6 +198,7 @@ impl fmt::Display for FolderError {
             FolderError::Io { path, message } => write!(f, "{}: {message}", path.display()),
             FolderError::NotRegular { path } => write!(f, "{path}: not a regular file"),
             FolderError::NameNotUtf8 { path } => write!(f, "{}: name is not UTF-8", path.display()),
+            FolderError::Archive(error) => write!(f, "{error}"),
         }
     }
 }
@@ -233,11 +237,7 @@ pub fn archive_folder(root: &Path) -> Result<Archive, FolderError> {
             }
         }
     }
-    // Names from the file system are non-empty, unique, NUL-free and not
-    // hidden, so the only possible failure is a name containing `/`, which
-    // no supported file system produces; it is reported as unreadable.
-    Archive::from_entries(entries)
-        .map_err(|error| FolderError::Io { path: root.to_path_buf(), message: error.to_string() })
+    Archive::from_entries(entries).map_err(FolderError::Archive)
 }
 
 #[cfg(test)]
