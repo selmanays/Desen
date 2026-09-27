@@ -24,6 +24,7 @@ crates/
   desen-frame        boundary types: draw parts, Frame, input messages, requests
   desen-core         lexer, parser, formatter, checker, data.schema, compiler, runtime, layout, text
   desen-render-cpu   turns a Frame into pixels
+  desen-shell        the shells' shared part: drives the core, rasterizes Frames, turns damage into pixel rects
   desen-shell-web    web shell: WebAssembly + a small JavaScript glue
   desen-shell-macos  macOS shell
   desen-cli          desen check, desen fmt and the other commands of the CLI
@@ -32,9 +33,9 @@ crates/
 Bağımlılık yönü:
 
 ```
-desen-shell-*  ──▶ desen-core ──▶ desen-frame
-      │                               ▲
-      └──────▶ desen-render-cpu ──────┘
+desen-shell-* ──▶ desen-shell ──▶ desen-core ──▶ desen-frame
+                      │                               ▲
+                      └──────▶ desen-render-cpu ──────┘
 desen-cli ──▶ desen-core
 ```
 

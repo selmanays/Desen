@@ -157,3 +157,4 @@ Diğer komutlar:
 - `cargo run -p desen-cli -- fmt playground.desen` dosyaları canonical metne yazar.
 - `scripts/check.sh` yerel kapıdır: generator kontrolleri, fmt, clippy, bütün testler ve wasm build'i.
 - Playground'un ekransız senaryosu `cargo test -p desen-shell-web --test playground` ile çalışır. Açılış, Add, property yazma, commit ve yeniden açılış burada test edilir.
+- macOS'ta: `cargo run -p desen-shell-macos -- --package playground.desen`. Tasarım `~/Library/Application Support/desen-dev/` altında saklanır; `--data` başka bir klasör seçer. Klavye, metin girişi ve pano henüz yoktur (macOS shell'in ikinci partisi). Pencere testi `DESEN_WINDOW=1 cargo test -p desen-shell-macos --test smoke` pencereyi kendisi açıp kapatır ve uygulamayı öne getirmez.

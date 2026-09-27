@@ -4,6 +4,21 @@ MVP'nin inşası sırasında yapılanların kısa kaydı. En yeni kayıt en üst
 
 ## 2026-09-27
 
+**15:50 — macOS shell'in temeli ve MVP 2'nin S0 aşaması birleşti.** 1.091 test geçiyor, `scripts/check.sh` ve deneme kapısı yeşil.
+- **macOS shell (1. parti).**
+  - AppKit'e hiçbir kütüphane olmadan, doğrudan Objective-C runtime'ı üzerinden bağlanıyor. Bağımsız bir inceleme bütün `unsafe` blokları doğru buldu: çağrı imzaları, bellek, ana thread ve ömürler.
+  - Pencere, Retina, ekranın yenilenme hızında tick, mouse, trackpad (kaydırma fazları ve momentum) ve pinch zoom çalışıyor. Tasarım diskte saklanıyor.
+  - Gizli bir pencere uygulamayı web'deki gibi askıya alıyor. Güncellenen bir uygulamada yeni paket açılıyor. Sistem saati geri alınsa da engine'in saati donmuyor.
+  - Playground'un ilk karesi web shell'inkiyle baytı baytına aynı.
+  - İki shell'in ortak parçası `desen-shell` crate'ine ayrıldı.
+  - Core'a trackpad pinch zoom'u eklendi. Enter native shell'de activation tuşu değil, Space öyle (06 §6.7).
+  - Ölçüm: tam pencere bir kare release'te yaklaşık 21 ms. Bunun 7 ms'si yeni görüntünün ekrana aktarılması; ikinci partide yeniden kullanılan bir buffer'la düşecek.
+- **MVP 2, S0.**
+  - Tasks'ın cevap anahtarı, iki `bindings.json`, yerel API, `scripts/trial.sh` ve deneme kapısı kuruldu. `desen check` cevap anahtarında tam olarak üç R7403 veriyor.
+  - Deneme kapısını iki ajan bilerek bozmaya çalıştı: playground dosyası, kareler, kayıt baytları, kayıt anahtarı, schema satırları, devre dışı testler ve package kimliği. Kapı her birini yakaladı.
+  - Son denemede, kapının kendi kopyasını "hep ok de" diye değiştiren bir commit kapıyı atlatabildi. Bu yüzden kapı artık main'in checkout'undan çalışıyor ve dalı yargılıyor.
+  - Yedeklenen tasarım yeni kodla hatasız yükleniyor ve baytı baytına aynı geri yazılıyor.
+
 **13:54 — Performans yol haritasının 1. adımı tamam.** Dört dal birleşti; 1.000 test geçiyor. Ölçümler release build'de, native:
 
 | | Önce | Sonra |

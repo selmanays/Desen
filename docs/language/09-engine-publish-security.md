@@ -27,12 +27,13 @@ package archive ─verify hash→ files ─parse→ desen::Package ◀── the
 | `desen-frame` | sınır type'ları: Frame, draw part'lar, mesajlar, request'ler | yok |
 | `desen-core` | dilin tamamı ve runtime | `desen-frame` |
 | `desen-render-cpu` | bir Frame'i piksele çevirir | `desen-frame` |
-| `desen-shell-web` | web shell: WebAssembly ve küçük bir JavaScript katmanı | `desen-core`, `desen-render-cpu` |
-| `desen-shell-macos` | macOS shell | `desen-core`, `desen-render-cpu` |
+| `desen-shell` | shell'lerin ortak parçası: core'u mesaj akışıyla sürer, Frame'leri piksel buffer'ına çizer, damage'ı piksel dikdörtgenlerine çevirir | `desen-core`, `desen-render-cpu` |
+| `desen-shell-web` | web shell: WebAssembly ve küçük bir JavaScript katmanı | `desen-shell` |
+| `desen-shell-macos` | macOS shell | `desen-shell` |
 | `desen-cli` | `desen` komutları (§11) | `desen-core` |
 
 1. Renderer crate'leri sadece `desen-frame`'e bağlıdır. Renderer'ın dili görmediğini böylece derleyici garanti eder.
-2. `desen-frame`, `desen-core`, `desen-render-cpu` ve `desen-cli` `#![forbid(unsafe_code)]` taşır. `unsafe` sadece shell crate'lerinin `platform` modülünde bulunur.
+2. `desen-frame`, `desen-core`, `desen-render-cpu`, `desen-shell` ve `desen-cli` `#![forbid(unsafe_code)]` taşır. `unsafe` sadece shell crate'lerinin `platform` modülünde bulunur.
 3. Bu bölümdeki Frame, mesaj ve request type'ları `desen-frame`'in Rust type'larıdır. Dilde görünmezler ve `desen::` namespace'inde değildirler. Aşağıdaki type gösterimleri Desen kodu değil, bu verinin şemasıdır. Alanlarda geçen `Blend`, `Filter`, `Cursor`, `Environment`, `PointerButton` ve `Permission` dilin `desen::` type'larıdır ve aynı üyeleri taşır ([05](05-expressions-types-functions.md)).
 
 ## 2. Sınır kuralı
