@@ -8,7 +8,9 @@
 //! the next editor, or refuses a command that is not locally valid (08 §8.4
 //! item 1); a refused command changes nothing. [`Editor::options`] answers
 //! one [`Query`]: the options of one parameter, each globally valid (08 §8.4
-//! item 3): applying it adds no error to the document.
+//! item 3): applying it adds no error to the document. A free input option
+//! is completed with [`Editor::complete`], which holds the typed value to
+//! the same rule.
 //!
 //! This is the structural part of the model (MVP 2 stage B1a). A value is a
 //! single choice here: a constant, a symbol, a token or a free literal
@@ -434,19 +436,57 @@ impl Editor {
         options::options(self, query)
     }
 
-    /// Whether `command` is an option: it changes the editor's state, and a
-    /// command that changes the document adds no error to it (08 §8.4 item
-    /// 3) and leaves every `@name` naming the thing it named.
-    fn offered(&self, command: &Command) -> bool {
-        let Ok(outcome) = self.run(command) else { return false };
-        match &outcome.document {
-            None => outcome.page != self.page || outcome.selection != self.selection,
-            Some(document) => {
-                *document != self.document
-                    && Errors::of(document).new_since(&self.errors, &outcome.map).is_empty()
-                    && refs::kept(&self.document, document, &outcome.map)
+    /// Completes a free input option of `query` with the typed `text` (08
+    /// §8.6 item 4, §8.7 item 2) and returns the command to apply. The text
+    /// is read as the input's kind, and the command must be one the editor
+    /// would offer: it changes the document, adds no error to it and leaves
+    /// every `@name` naming the thing it named. Otherwise it is refused and
+    /// the rejection says why; nothing changes.
+    pub fn complete(&self, query: &Query, input: &Input, text: &str) -> Result<Command, Rejection> {
+        let command = match (query, input.read(text)?) {
+            (Query::SetValue(line), Pick::Value(value)) if input.key == line.key => {
+                Command::Set(line.clone(), value)
             }
+            (Query::RenameName(target), Pick::Name(name)) => Command::Rename(target.clone(), name),
+            (Query::CreateName(kind), Pick::Name(name)) => Command::Create(*kind, name),
+            _ => return Err(Rejection::new("The input is not one of this question's options.")),
+        };
+        self.judge(&command)?;
+        Ok(command)
+    }
+
+    /// Whether `command` is an option.
+    fn offered(&self, command: &Command) -> bool {
+        self.judge(command).is_ok()
+    }
+
+    /// Whether `command` is an option, and why not: it changes the editor's
+    /// state, and a command that changes the document adds no error to it
+    /// (08 §8.4 item 3) and leaves every `@name` naming the thing it named.
+    fn judge(&self, command: &Command) -> Result<(), Rejection> {
+        let unchanged = || Err(Rejection::new("The command changes nothing."));
+        let outcome = self.run(command)?;
+        let Some(document) = &outcome.document else {
+            if outcome.page != self.page || outcome.selection != self.selection {
+                return Ok(());
+            }
+            return unchanged();
+        };
+        if *document == self.document {
+            return unchanged();
         }
+        let errors = Errors::of(document);
+        let new = errors.new_since(&self.errors, &outcome.map);
+        if !new.is_empty() {
+            return Err(Rejection {
+                message: "The command would add errors.".to_string(),
+                diagnostics: new.into_iter().cloned().collect(),
+            });
+        }
+        if let Some((site, target)) = refs::lost(&self.document, document, &outcome.map) {
+            return Err(Rejection::new(format!("A reference on `{site}` would stop naming `{target}`.")));
+        }
+        Ok(())
     }
 
     fn run(&self, command: &Command) -> Result<Outcome, Rejection> {

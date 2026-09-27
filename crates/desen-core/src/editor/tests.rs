@@ -512,14 +512,64 @@ fn a_renamed_thing_is_renamed_where_it_is_named() {
     assert_eq!(e.selection(), Some(&at("home/title")));
 }
 
+/// The `<name>` input of a rename of `thing`.
+fn name_input(e: &Editor, thing: &str) -> (Query, Input) {
+    let query = Query::RenameName(Target::Thing(at(thing)));
+    let Pick::Input(input) = pick(e, &query, "<name>") else { panic!() };
+    (query, input)
+}
+
 #[test]
-fn a_rename_that_would_capture_a_reference_is_not_offered() {
+fn a_typed_name_that_would_capture_a_reference_is_refused() {
     let body = "thing home\n\n  thing a\n    accessibility.relations.labelled-by: @y\n\n    thing x\n\n  thing b\n\n    thing y\n";
     let e = editor(&[("screens/home.dsn", body)]);
-    let rename = Command::Rename(Target::Thing(at("home/a/x")), "y".into());
-    // `@y` on `a` names `b/y`; a child `y` of `a` would be nearer.
-    assert!(!e.offered(&rename));
-    assert!(e.offered(&Command::Rename(Target::Thing(at("home/a/x")), "z".into())));
+    let (query, input) = name_input(&e, "home/a/x");
+    // `@y` on `a` names `b/y`; a child `y` of `a` would be nearer. The
+    // command alone adds no error at all.
+    let capture = Command::Rename(Target::Thing(at("home/a/x")), "y".into());
+    assert!(apply(&e, capture).errors().is_empty());
+    let refused = e.complete(&query, &input, "y").unwrap_err();
+    assert_eq!(
+        refused.message,
+        "A reference on `screens/home.dsn#home/a` would stop naming `screens/home.dsn#home/b/y`."
+    );
+    assert_eq!(
+        e.complete(&query, &input, "z"),
+        Ok(Command::Rename(Target::Thing(at("home/a/x")), "z".into()))
+    );
+}
+
+#[test]
+fn a_typed_name_that_would_add_an_error_elsewhere_is_refused() {
+    let body = "thing home\n\n  thing a\n    accessibility.relations.labelled-by: @y\n\n  thing b\n\n    thing y\n\n  thing c\n\n    thing x\n";
+    let e = editor(&[("screens/home.dsn", body)]);
+    let (query, input) = name_input(&e, "home/c/x");
+    // A `y` under `c` is as near to `a` as `b/y` (D1002). The error is not
+    // in what the rename writes, so the command alone is accepted.
+    let ambiguous = Command::Rename(Target::Thing(at("home/c/x")), "y".into());
+    let codes: Vec<&str> = apply(&e, ambiguous).errors().iter().map(|d| d.code).collect();
+    assert_eq!(codes, ["D1002"]);
+    let refused = e.complete(&query, &input, "y").unwrap_err();
+    let codes: Vec<&str> = refused.diagnostics.iter().map(|d| d.code).collect();
+    assert_eq!(codes, ["D1002"], "{refused:#?}");
+    assert!(e.complete(&query, &input, "w").is_ok());
+}
+
+#[test]
+fn a_typed_value_is_read_as_its_input_and_must_change_the_line() {
+    let e = editor(&[("screens/home.dsn", "thing home\n  content.text.weight: 600\n")]);
+    let line = LineRef::new(&home(), "content.text.weight");
+    let query = Query::SetValue(line.clone());
+    let e = select(&e, &home());
+    let Pick::Input(input) = pick(&e, &query, "<number>") else { panic!() };
+    assert_eq!(e.complete(&query, &input, "700"), Ok(Command::Set(line.clone(), Value::Number(700.0))));
+    assert!(e.complete(&query, &input, "#FFFFFF").is_err());
+    // The current value, and a value out of range.
+    assert_eq!(e.complete(&query, &input, "600").unwrap_err().message, "The command changes nothing.");
+    assert!(!e.complete(&query, &input, "2000").unwrap_err().diagnostics.is_empty());
+    // An input answers only its own question.
+    let other = Query::SetValue(LineRef::new(&home(), "geometry.position.z"));
+    assert!(e.complete(&other, &input, "1").is_err());
 }
 
 #[test]
@@ -630,14 +680,9 @@ fn ask(e: &Editor, q: &Query, rng: &mut Rng, trace: &mut Trace) -> Option<Pick> 
     Some(choice.pick)
 }
 
-/// A value for a free input: the first candidate, from a random start,
-/// whose command the editor offers; the walk types only what completes.
-fn typed(
-    e: &Editor,
-    input: &Input,
-    rng: &mut Rng,
-    make: &dyn Fn(Pick) -> Option<Command>,
-) -> Option<Command> {
+/// A command for a free input: the first text, from a random start, that
+/// the editor completes; the walk types only what completes.
+fn typed(e: &Editor, query: &Query, input: &Input, rng: &mut Rng) -> Option<Command> {
     let texts: Vec<String> = match input.kind {
         InputKind::Name => NAMES.iter().map(|s| s.to_string()).collect(),
         InputKind::Text => TEXTS.iter().map(|s| s.to_string()).collect(),
@@ -647,10 +692,9 @@ fn typed(
             .collect(),
     };
     let start = rng.below(texts.len().max(1));
-    (0..texts.len()).filter_map(|i| texts.get((start + i) % texts.len())).find_map(|text| {
-        let command = make(input.read(text).ok()?)?;
-        e.offered(&command).then_some(command)
-    })
+    (0..texts.len())
+        .filter_map(|i| texts.get((start + i) % texts.len()))
+        .find_map(|text| e.complete(query, input, text).ok())
 }
 
 /// A random command whose every parameter comes from its options.
@@ -678,12 +722,10 @@ fn random_command(e: &Editor, rng: &mut Rng, trace: &mut Trace) -> Option<Comman
                     _ => return None,
                 }
             };
-            match ask(e, &Query::SetValue(line.clone()), rng, trace)? {
+            let query = Query::SetValue(line.clone());
+            match ask(e, &query, rng, trace)? {
                 Pick::Value(value) => Command::Set(line, value),
-                Pick::Input(input) => typed(e, &input, rng, &|pick| match pick {
-                    Pick::Value(v) => Some(Command::Set(line.clone(), v)),
-                    _ => None,
-                })?,
+                Pick::Input(input) => typed(e, &query, &input, rng)?,
                 _ => return None,
             }
         }
@@ -706,23 +748,19 @@ fn random_command(e: &Editor, rng: &mut Rng, trace: &mut Trace) -> Option<Comman
         },
         CommandKind::Create => {
             let Pick::Kind(kind) = ask(e, &Query::CreateKind, rng, trace)? else { return None };
-            match ask(e, &Query::CreateName(kind), rng, trace)? {
+            let query = Query::CreateName(kind);
+            match ask(e, &query, rng, trace)? {
                 Pick::Name(name) => Command::Create(kind, name),
-                Pick::Input(input) => typed(e, &input, rng, &|pick| match pick {
-                    Pick::Name(name) => Some(Command::Create(kind, name)),
-                    _ => None,
-                })?,
+                Pick::Input(input) => typed(e, &query, &input, rng)?,
                 _ => return None,
             }
         }
         CommandKind::Rename => {
             let Pick::Target(target) = ask(e, &Query::RenameTarget, rng, trace)? else { return None };
-            match ask(e, &Query::RenameName(target.clone()), rng, trace)? {
+            let query = Query::RenameName(target.clone());
+            match ask(e, &query, rng, trace)? {
                 Pick::Name(name) => Command::Rename(target, name),
-                Pick::Input(input) => typed(e, &input, rng, &|pick| match pick {
-                    Pick::Name(name) => Some(Command::Rename(target.clone(), name)),
-                    _ => None,
-                })?,
+                Pick::Input(input) => typed(e, &query, &input, rng)?,
                 _ => return None,
             }
         }

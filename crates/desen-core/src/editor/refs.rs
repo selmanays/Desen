@@ -424,13 +424,14 @@ fn pairs(document: &Package) -> BTreeSet<(String, String)> {
     out
 }
 
-/// Whether every `@name` of `before` still names the same thing in
-/// `after`, following the identities `map` moved. A reference that named
-/// nothing may come to name a thing: that only fixes an error.
-pub(crate) fn kept(before: &Package, after: &Package, map: &IdentityMap) -> bool {
+/// The first `@name` of `before` that no longer names the same thing in
+/// `after`, following the identities `map` moved: (the thing it is written
+/// on, the thing it named). A reference that named nothing may come to name
+/// a thing: that only fixes an error.
+pub(crate) fn lost(before: &Package, after: &Package, map: &IdentityMap) -> Option<(String, String)> {
     let now = pairs(after);
-    pairs(before).into_iter().all(|(site, target)| match (map.map(&site), map.map(&target)) {
-        (Some(site), Some(target)) => now.contains(&(site, target)),
-        _ => true,
+    pairs(before).into_iter().find(|(site, target)| match (map.map(site), map.map(target)) {
+        (Some(site), Some(target)) => !now.contains(&(site, target)),
+        _ => false,
     })
 }

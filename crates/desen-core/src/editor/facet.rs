@@ -65,8 +65,8 @@ pub struct Input {
 impl Input {
     /// Reads what was typed: the literal's value, or a name. Whether the
     /// value fits the line (its range, the name's uniqueness) is the
-    /// command's validity (08 §8.4).
-    pub fn read(&self, text: &str) -> Result<Pick, Rejection> {
+    /// command's validity (08 §8.4), which [`Editor::complete`] judges.
+    pub(crate) fn read(&self, text: &str) -> Result<Pick, Rejection> {
         match self.kind {
             InputKind::Name => Ok(Pick::Name(text.to_string())),
             InputKind::Text => Ok(Pick::Value(Value::text(text))),

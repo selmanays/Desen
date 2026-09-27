@@ -1,7 +1,9 @@
 //! MVP 2 stage B1a (docs/mvp-2.md): the structure of the Tasks answer
 //! key's screen is built with the editor's commands (spec 08 §8.3), every
 //! parameter taken from the option set the editor offers for it (§8.5).
-//! Free input is used only for names, literal text, numbers and colors.
+//! Free input is used only for names, literal text, numbers and colors,
+//! and every typed value goes through the editor's completion step, which
+//! holds it to the options' rule (§8.6 item 4).
 //! Lines whose value is an expression, an action or a declaration need the
 //! value builder (stage B1b) and are left out of the comparison.
 
@@ -76,12 +78,15 @@ impl Session {
         }
     }
 
-    /// Types `text` into the free input option `label`.
-    fn input(&mut self, query: &Query, label: &str, text: &str) -> Pick {
-        match self.choose(query, label) {
-            Pick::Input(input) => input.read(text).unwrap(),
-            other => panic!("`{label}` is not an input: {other:?}"),
-        }
+    /// Types `text` into the free input option `label`; the editor
+    /// completes it to the command (08 §8.6 item 4), which is then applied.
+    fn input(&mut self, query: &Query, label: &str, text: &str) {
+        let Pick::Input(input) = self.choose(query, label) else { panic!("`{label}` is not an input") };
+        let command = self
+            .editor
+            .complete(query, &input, text)
+            .unwrap_or_else(|r| panic!("`{text}` does not complete {query:?}: {r:#?}"));
+        self.run(command);
     }
 
     fn run(&mut self, command: Command) {
@@ -92,18 +97,10 @@ impl Session {
         self.choose(&Query::Command, label);
     }
 
-    fn name(&mut self, query: &Query, name: &str) -> String {
-        match self.input(query, &InputKind::Name.label(), name) {
-            Pick::Name(name) => name,
-            other => panic!("not a name: {other:?}"),
-        }
-    }
-
     fn create_screen(&mut self, name: &str) {
         self.command("create");
         assert_eq!(self.choose(&Query::CreateKind, "screen"), Pick::Kind(CreateKind::Screen));
-        let name = self.name(&Query::CreateName(CreateKind::Screen), name);
-        self.run(Command::Create(CreateKind::Screen, name));
+        self.input(&Query::CreateName(CreateKind::Screen), &InputKind::Name.label(), name);
     }
 
     fn select(&mut self, thing: &ThingRef) {
@@ -124,10 +121,9 @@ impl Session {
         let added = self.editor.selection().unwrap().clone();
         self.command("rename");
         let Pick::Target(target) = self.choose(&Query::RenameTarget, &added.identity()) else { panic!() };
-        let name = self.name(&Query::RenameName(target.clone()), name);
-        self.run(Command::Rename(target, name.clone()));
+        self.input(&Query::RenameName(target), &InputKind::Name.label(), name);
         let renamed = self.editor.selection().unwrap().clone();
-        assert_eq!(renamed, parent.child(name.as_str()));
+        assert_eq!(renamed, parent.child(name));
         renamed
     }
 
@@ -159,26 +155,19 @@ impl Session {
         };
         let query = Query::SetValue(line.clone());
         let options = self.offered(&query);
-        let chosen = options.iter().find(|c| c.pick == Pick::Value(value.clone())).map(|c| c.pick.clone());
-        let value = match chosen {
-            Some(Pick::Value(value)) => value,
-            _ => {
-                let (kind, text) = match value {
-                    Value::Text(text) => (InputKind::Text, text.to_string()),
-                    Value::Color(_) => (InputKind::Color, format_value(key, value, true).unwrap()),
-                    Value::Number(_) if options.iter().any(|c| c.label == "<length>") => {
-                        (InputKind::Length, format_value(key, value, true).unwrap())
-                    }
-                    Value::Number(_) => (InputKind::Number, format_value(key, value, true).unwrap()),
-                    other => panic!("no option gives {other:?} for `{key}`"),
-                };
-                match self.input(&query, &kind.label(), &text) {
-                    Pick::Value(value) => value,
-                    other => panic!("{other:?}"),
-                }
+        if options.iter().any(|c| c.pick == Pick::Value(value.clone())) {
+            return self.run(Command::Set(line, value.clone()));
+        }
+        let (kind, text) = match value {
+            Value::Text(text) => (InputKind::Text, text.to_string()),
+            Value::Color(_) => (InputKind::Color, format_value(key, value, true).unwrap()),
+            Value::Number(_) if options.iter().any(|c| c.label == "<length>") => {
+                (InputKind::Length, format_value(key, value, true).unwrap())
             }
+            Value::Number(_) => (InputKind::Number, format_value(key, value, true).unwrap()),
+            other => panic!("no option gives {other:?} for `{key}`"),
         };
-        self.run(Command::Set(line, value));
+        self.input(&query, &kind.label(), &text);
     }
 }
 
