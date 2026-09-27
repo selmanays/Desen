@@ -86,7 +86,7 @@ impl FakeEnv {
             types: Types::new(),
             statics: Statics::default(),
             any_tests: false,
-            any_test: NodeStatics { any_test: true },
+            any_test: NodeStatics { any_test: true, ..NodeStatics::default() },
         }
     }
 

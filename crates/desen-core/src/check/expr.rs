@@ -1145,7 +1145,7 @@ impl Checker<'_> {
                 self.logic_operand(right, &inner);
                 (Type::Boolean, false)
             }
-            BinaryOp::Coalesce => self.coalesce(left, right, expected, cx),
+            BinaryOp::Coalesce => self.coalesce(at, left, right, expected, cx),
             BinaryOp::Eq | BinaryOp::Ne => {
                 self.equality(op, left, right, cx);
                 (Type::Boolean, false)
@@ -1397,10 +1397,21 @@ impl Checker<'_> {
         }
     }
 
-    fn coalesce(&mut self, left: &Value, right: &Value, expected: Option<&Type>, cx: &Cx) -> (Type, bool) {
+    fn coalesce(
+        &mut self,
+        at: &Value,
+        left: &Value,
+        right: &Value,
+        expected: Option<&Type>,
+        cx: &Cx,
+    ) -> (Type, bool) {
         let a = self.expr(left, None, cx);
         if a == Type::Any {
             let b = self.expr(right, expected, cx);
+            // 05 §12 item 3: the result has `b`'s type, so a present `a` is
+            // cast to it.
+            let cast = (b != Type::Any).then(|| b.clone());
+            self.record_coalesce(at, cast);
             return (if b == Type::Any { expected.cloned().unwrap_or(Type::Any) } else { b }, true);
         }
         if !a.is_optional() {

@@ -720,6 +720,37 @@ fn a_when_condition_keeps_its_static_facts() {
     assert!(h.diagnostics().iter().any(|d| d.starts_with("R7006 screens/s.dsn#s:")));
 }
 
+/// 05 §12 item 3: `a ?? b` with `a: any` and `b` of another type has the
+/// type of `b`, so a present `a` is cast to it, and a failed cast is R7006.
+#[test]
+fn an_any_coalesce_casts_to_the_right_side() {
+    let package = package(
+        "s",
+        &[(
+            "screens/s.dsn",
+            "thing s\n  state.local: { $text: any = \"x\", $five: any = 5, $point: any = { x: 1, y: 2, z: 3 } }\n\n  \
+             thing number\n    content.text.value: \"{$five ?? 0}\"\n\n  \
+             thing failed\n    content.text.value: \"{$text ?? 0}\"\n\n  \
+             thing projected\n    content.text.value: format-json($point ?? { x: 0, y: 0 })\n\n  \
+             thing kept\n    content.text.value: \"{$text ?? $five}\"\n",
+        )],
+    );
+    let errors: Vec<_> = crate::check::check_package(&package).into_iter().filter(|d| d.is_error()).collect();
+    assert!(errors.is_empty(), "{errors:#?}");
+    let mut h = Harness::launch(&package);
+    let text = |h: &mut Harness, name: &str| {
+        let thing = h.find(&format!("screens/s.dsn#s/{name}"));
+        h.leaf(thing, "content.text.value")
+    };
+    assert_eq!(text(&mut h, "number"), Value::text("5"));
+    assert_eq!(text(&mut h, "failed"), Value::text(""), "the leaf falls back to its default");
+    assert_eq!(text(&mut h, "projected"), Value::text("{\"x\":1,\"y\":2}"), "the record is projected");
+    assert_eq!(text(&mut h, "kept"), Value::text("x"), "an `any` right side casts nothing");
+    let failed: Vec<String> = h.diagnostics().into_iter().filter(|d| d.starts_with("R7006")).collect();
+    assert_eq!(failed.len(), 1, "{failed:#?}");
+    assert!(failed.iter().all(|d| d.starts_with("R7006 screens/s.dsn#s/failed")), "{failed:#?}");
+}
+
 /// schema/00 §13.1–§13.2: a bound carries its unit and an `every` range
 /// holds for each item or field, so duration, angle, list and record leaves
 /// out of their ranges are clamped, or take their default for `> a`.

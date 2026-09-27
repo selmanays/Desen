@@ -5,7 +5,8 @@
 //!   type);
 //! - the facts the evaluator needs about expression nodes
 //!   (`eval::statics`), such as a test position of type `any` (05 §8.4
-//!   item 2, §12 item 2);
+//!   item 2, §12 item 2) or the type `a ?? b` casts an `any` left side to
+//!   (§12 item 3);
 //! - the condition of every `logic.when` key as the checker parsed it from
 //!   the key, so the program runs the nodes the facts are about.
 //!
@@ -23,6 +24,7 @@ use std::rc::Rc;
 
 use super::{Checker, Site};
 use crate::eval::Statics;
+use crate::types::Type;
 use crate::value::Value;
 
 /// The default key of a `structure.each` line that writes no `key`.
@@ -95,6 +97,23 @@ impl Checker<'_> {
             }
         } else if let Some(statics) = self.statics.recorded(test) {
             statics.any_test = false;
+        }
+    }
+
+    /// Records the type a present left side of `a ?? b` is cast to, when
+    /// `a` has type `any` (05 §12 item 3): `b`'s, unless it is `any` too.
+    pub(crate) fn record_coalesce(&mut self, at: &Value, cast: Option<Type>) {
+        match cast {
+            Some(ty) => {
+                if let Some(statics) = self.statics.entry(at) {
+                    statics.coalesce = Some(ty);
+                }
+            }
+            None => {
+                if let Some(statics) = self.statics.recorded(at) {
+                    statics.coalesce = None;
+                }
+            }
         }
     }
 

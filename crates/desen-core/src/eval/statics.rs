@@ -2,16 +2,19 @@
 //!
 //! A runtime value does not carry its static type, and a few meanings
 //! depend on it: a test of type `any` casts its value to boolean (05 §8.4
-//! item 2, §12 item 2). The checker records such facts by the address of
-//! the node they belong to (`Statics`), the compiled program carries its
-//! package's table and the runtime hands it to the evaluator through
-//! `Env::statics`. The checker's own constant calls read the table it is
-//! filling. A value no checker typed has no facts: its tests test presence.
+//! item 2, §12 item 2), and `a ?? b` with `a: any` casts a present `a` to
+//! the type of `b` (§12 item 3). The checker records such facts by the
+//! address of the node they belong to (`Statics`), the compiled program
+//! carries its package's table and the runtime hands it to the evaluator
+//! through `Env::statics`. The checker's own constant calls read the table
+//! it is filling. A value no checker typed has no facts: its tests test
+//! presence and its `??` keeps a present left side as it is.
 
 use std::collections::BTreeMap;
 
 use crate::syntax::node::Node;
 use crate::syntax::span_addr;
+use crate::types::Type;
 use crate::value::Value;
 
 /// The static facts of one expression node.
@@ -19,6 +22,9 @@ use crate::value::Value;
 pub struct NodeStatics {
     /// A test position (05 §8.4) whose type is `any`.
     pub any_test: bool,
+    /// For `a ?? b` with `a: any` and `b` of another type: the type of
+    /// `b`, which a present `a` is cast to (05 §12 item 3).
+    pub coalesce: Option<Type>,
 }
 
 /// Static facts by the address of their node. Each entry holds its node's
