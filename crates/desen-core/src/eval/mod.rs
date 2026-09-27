@@ -14,6 +14,7 @@
 //! so the runtime never has to invent a meaning for it.
 
 mod cast;
+mod constant;
 pub mod env;
 mod expr;
 mod library;
@@ -27,6 +28,7 @@ mod text;
 mod tests;
 
 pub use cast::{convert, fits, type_test, zero};
+pub use constant::{EVALUATION_STEPS, evaluate_constant};
 pub use env::{Env, EvalError, EvalResult, Locals};
 pub use library::diagnostic_value;
 pub use text::{positional, text_of};

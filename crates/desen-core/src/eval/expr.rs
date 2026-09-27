@@ -405,10 +405,12 @@ impl<'a> Eval<'a> {
                 cast::type_test(value, ty, self.env.types())
             }
             (Some(Node::Hole), _) => Err(not_a_value(&Node::Hole)),
-            (Some(Node::Qualified { package, name }), _) => Err(EvalError::new(
-                "R7006",
-                format!("The dependency asset `{package}::{name}` has no runtime value in this engine."),
-            )),
+            // Asset values here are the running package's stems (05 §5.3
+            // item 5), so none of them is a dependency's asset.
+            (Some(Node::Qualified { .. }), _) => {
+                self.env.step(1)?;
+                Ok(false)
+            }
             (Some(Node::Tuple { .. }) | Some(Node::TypeTest { .. }), _) => Ok(false),
             (Some(other), _) => Err(not_a_value(other)),
             (None, Subject::One(value)) => {
