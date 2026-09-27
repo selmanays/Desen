@@ -1,0 +1,470 @@
+//! Evaluation sites and their scopes (spec 05 §6, 03 §1.4).
+//!
+//! `Cx` is everything a computation needs besides the reactive graph: the
+//! world and the engine stage's `Host`. `Scope` is the `eval::Env` of one
+//! site. Names resolve along the site's lexical chain: first the
+//! `structure.each` aliases of the site's thing and its lexical ancestors,
+//! then their declarations (05 §6.1). An instance root's template layer
+//! sees the instance's parameters and the template root's declarations and
+//! nothing above them (the file boundary).
+
+use std::rc::Rc;
+
+use super::Host;
+use super::world::{Budget, CopyId, LayerKind, NodeKind, Payload, PayloadCall, Site, World, G};
+use crate::compile::{DefId, Layer};
+use crate::eval::{Env, EvalError, EvalResult};
+use crate::reactive::{NodeId, ReadError};
+use crate::schema::{self, Class, Runtime as Facet};
+use crate::types::TypeEnv;
+use crate::value::{Record, ThingRef, Value};
+
+/// TASK_STEPS and EVALUATION_STEPS (07 §16).
+pub(crate) const TASK_STEPS: u64 = 10_000_000;
+pub(crate) const EVALUATION_STEPS: u64 = 10_000_000;
+
+pub(crate) struct Cx<'a> {
+    pub w: &'a mut World,
+    pub host: &'a mut dyn Host,
+}
+
+/// A graph read failure as an evaluation failure (07 §5.8, §8.5).
+pub(crate) fn read_error(error: ReadError<EvalError>) -> EvalError {
+    match error {
+        ReadError::Failed(error) => error,
+        ReadError::Cycle => EvalError::new("R7010", "The value depends on itself."),
+        ReadError::Removed => EvalError::new("R7011", "The value belongs to a thing that is no longer mounted."),
+    }
+}
+
+pub(crate) fn detached() -> EvalError {
+    EvalError::new("R7011", "The thing is not mounted.")
+}
+
+impl Cx<'_> {
+    pub fn read(&mut self, g: &mut G, id: NodeId) -> EvalResult<Value> {
+        g.read(id, self).map_err(read_error)
+    }
+
+    /// Registers a derived node.
+    pub fn derived(&mut self, g: &mut G, kind: NodeKind) -> NodeId {
+        let id = g.derived();
+        self.w.nodes.insert(id, kind);
+        id
+    }
+
+    pub fn remove_node(&mut self, g: &mut G, id: NodeId) {
+        self.w.nodes.remove(&id);
+        g.remove(id);
+    }
+
+    /// The layer of a def a site's lines come from.
+    pub fn layer_def(&self, site: Site) -> Option<DefId> {
+        self.w.site_def(site)
+    }
+}
+
+/// The declarations of one layer of a thing (or a copy's parameters).
+struct Frame {
+    copy: Option<CopyId>,
+    thing: Option<ThingRef>,
+    layer: LayerKind,
+}
+
+fn frame_of(w: &World, site: Site) -> Frame {
+    match site {
+        Site::Thing(r, layer) => Frame { copy: w.thing(r).map(|t| t.copy), thing: Some(r), layer },
+        Site::Copy(c, layer) => Frame { copy: Some(c), thing: None, layer },
+    }
+}
+
+/// The lexical parent frame of an own-layer frame.
+fn lexical_parent(w: &World, frame: &Frame) -> Option<Frame> {
+    let copy = w.copy(frame.copy?)?;
+    let (parent, layer) = w.slot(copy.slot)?.lexical?;
+    Some(Frame { copy: w.thing(parent).map(|t| t.copy), thing: Some(parent), layer })
+}
+
+/// What a `$name` resolves to.
+#[derive(Debug, Clone)]
+pub(crate) enum VarRef {
+    /// A `structure.each` alias's item or index cell.
+    Alias(NodeId),
+    Param(NodeId),
+    /// A `bind` parameter without an argument: the instance's own cell.
+    BindCell { node: NodeId, ty: crate::types::Type },
+    /// A `bind` parameter: reads and writes go to the argument's lvalue.
+    BindArgument { node: NodeId, copy: CopyId, argument: Value },
+    Local { node: NodeId, ty: crate::types::Type },
+    Derived(NodeId),
+}
+
+pub(crate) struct Scope<'s, 'a> {
+    pub cx: &'s mut Cx<'a>,
+    pub g: &'s mut G,
+    pub site: Site,
+    pub event: Option<&'s Payload>,
+}
+
+impl Scope<'_, '_> {
+    fn read(&mut self, id: NodeId) -> EvalResult<Value> {
+        self.cx.read(self.g, id)
+    }
+
+    fn layer_of(&self, def: DefId) -> Option<&Layer> {
+        self.cx.w.program.def(def).map(|d| &d.layer)
+    }
+
+    /// `$name` along the lexical chain (05 §6.1 items 3–4).
+    pub fn lookup(&mut self, name: &str) -> EvalResult<Value> {
+        match self.find_var(name) {
+            Some(id) => self.read(id),
+            None => Err(EvalError::new("D1006", format!("`${name}` is not declared here."))),
+        }
+    }
+
+    /// The node holding `$name` as seen from the site.
+    pub fn find_var(&self, name: &str) -> Option<NodeId> {
+        self.find_decl(name).map(|found| match found {
+            VarRef::Alias(node) | VarRef::Param(node) | VarRef::Derived(node) => node,
+            VarRef::BindCell { node, .. } | VarRef::BindArgument { node, .. } | VarRef::Local { node, .. } => node,
+        })
+    }
+
+    /// What `$name` names as seen from the site (05 §6.1 items 3–4).
+    pub fn find_decl(&self, name: &str) -> Option<VarRef> {
+        let w = &*self.cx.w;
+        // Aliases of the site thing and its lexical ancestors.
+        let mut frame = Some(frame_of(w, self.site));
+        while let Some(f) = frame {
+            if f.layer == LayerKind::Template {
+                break;
+            }
+            if let Some(copy) = f.copy.and_then(|c| w.copy(c))
+                && let Some(repeat) = w.slot(copy.slot).and_then(|s| w.program.def(s.def)).and_then(|d| d.repeat.as_ref())
+            {
+                if *repeat.item == *name {
+                    return copy.item.map(VarRef::Alias);
+                }
+                if repeat.index.as_deref() == Some(name) {
+                    return copy.index.map(VarRef::Alias);
+                }
+            }
+            frame = lexical_parent(w, &f);
+        }
+        // Declarations of the site thing and its lexical ancestors.
+        let mut frame = Some(frame_of(w, self.site));
+        while let Some(f) = frame {
+            let (def, nodes, file_boundary) = match f.layer {
+                LayerKind::Template => {
+                    let def = match (f.thing, f.copy) {
+                        (Some(r), _) => w.thing(r).and_then(|t| t.template),
+                        (None, Some(c)) => {
+                            w.copy(c).and_then(|c| w.slot(c.slot)).and_then(|s| w.program.def(s.def)?.instance_of)
+                        }
+                        _ => None,
+                    }?;
+                    (def, f.thing.and_then(|r| w.thing(r)).map(|t| &t.template_decls), true)
+                }
+                LayerKind::Own => match f.thing.and_then(|r| w.thing(r)) {
+                    Some(t) => (t.def, Some(&t.own), false),
+                    None => {
+                        frame = lexical_parent(w, &f);
+                        continue;
+                    }
+                },
+            };
+            let layer = self.layer_of(def)?;
+            // Parameters live on the copy: a template's are the instance's
+            // arguments, a screen root's are its own.
+            if let Some(i) = layer.params.iter().position(|p| &*p.name == name) {
+                let copy = f.copy.and_then(|c| w.copy(c))?;
+                let node = *copy.params.get(i)?;
+                let param = layer.params.get(i)?;
+                if !param.bind {
+                    return Some(VarRef::Param(node));
+                }
+                let instance = w.slot(copy.slot).and_then(|s| w.program.def(s.def));
+                let argument = instance.and_then(|d| d.arguments.iter().find(|(n, _)| *n == param.name));
+                return Some(match argument {
+                    Some((_, argument)) => VarRef::BindArgument { node, copy: f.copy?, argument: argument.clone() },
+                    None => VarRef::BindCell { node, ty: param.ty.clone() },
+                });
+            }
+            if let Some(nodes) = nodes {
+                if let Some(i) = layer.locals.iter().position(|l| &*l.name == name) {
+                    let local = layer.locals.get(i)?;
+                    return nodes.locals.get(i).map(|node| VarRef::Local { node: *node, ty: local.ty.clone() });
+                }
+                if let Some(i) = layer.derived.iter().position(|d| &*d.name == name) {
+                    return nodes.derived.get(i).copied().map(VarRef::Derived);
+                }
+            }
+            if file_boundary {
+                return None;
+            }
+            frame = lexical_parent(w, &f);
+        }
+        None
+    }
+
+    fn thing_ref(&self, value: &Value) -> EvalResult<ThingRef> {
+        match value {
+            Value::Thing(r) if self.cx.w.is_mounted(*r) => Ok(*r),
+            Value::Thing(_) => Err(detached()),
+            _ => Err(EvalError::new("R7011", "A capability read needs a thing.")),
+        }
+    }
+
+    /// The thing `self` would be for identity comparisons (05 §6.5): the
+    /// site's thing, or the parent a copy would mount under.
+    fn reference_thing(&self) -> Option<ThingRef> {
+        self.cx.w.site_thing(self.site).or_else(|| self.cx.w.site_parent(self.site))
+    }
+}
+
+fn decl_node(layer: &Layer, nodes: &super::world::DeclNodes, name: &str, params: bool) -> Option<NodeId> {
+    if params && let Some(i) = layer.params.iter().position(|p| &*p.name == name) {
+        return nodes.params.get(i).copied();
+    }
+    if let Some(i) = layer.locals.iter().position(|l| &*l.name == name) {
+        return nodes.locals.get(i).copied();
+    }
+    if let Some(i) = layer.derived.iter().position(|d| &*d.name == name) {
+        return nodes.derived.get(i).copied();
+    }
+    None
+}
+
+/// Global readouts: one value for the whole package (schema/00 §10.9).
+fn is_global(path: &str) -> bool {
+    path.starts_with("data.schema.")
+        || path.starts_with("system.window.")
+        || path.starts_with("system.permissions.")
+        || path == "system.clipboard.formats"
+        || path == "navigation.history"
+        || (path.starts_with("responsive.") && !path.starts_with("responsive.container."))
+}
+
+impl Env for Scope<'_, '_> {
+    fn var(&mut self, name: &str) -> EvalResult<Value> {
+        self.lookup(name)
+    }
+
+    fn self_thing(&mut self) -> EvalResult<Value> {
+        match self.cx.w.site_thing(self.site) {
+            Some(r) => Ok(Value::Thing(r)),
+            None => Err(EvalError::new("R7011", "`self` does not exist before the thing is mounted.")),
+        }
+    }
+
+    fn parent_thing(&mut self) -> EvalResult<Value> {
+        Ok(self.cx.w.site_parent(self.site).map_or(Value::None, Value::Thing))
+    }
+
+    fn event(&mut self) -> EvalResult<Value> {
+        match self.event {
+            Some(payload) => Ok(payload.fields.clone()),
+            None => Err(EvalError::new("D2309", "`event` has no value here.")),
+        }
+    }
+
+    fn event_call(&mut self, field: &str, args: &[Value]) -> EvalResult<Value> {
+        let call = self
+            .event
+            .and_then(|p| p.calls.iter().find(|(n, _)| &**n == field).map(|(_, c)| c.clone()))
+            .ok_or_else(|| EvalError::new("D2505", format!("The payload has no field `{field}(…)`.")))?;
+        let space = args.first().cloned().unwrap_or(Value::None);
+        let thing = self.cx.w.site_thing(self.site).ok_or_else(detached)?;
+        let point = |x: f64, y: f64| -> Value {
+            Value::record(
+                [(Rc::from("x"), Value::Number(x)), (Rc::from("y"), Value::Number(y))].into_iter().collect::<Record>(),
+            )
+        };
+        match call {
+            PayloadCall::Point { x, y } => {
+                self.readout_call(&Value::Thing(thing), "geometry.space.convert", &[
+                    point(x, y),
+                    Value::symbol("viewport"),
+                    space,
+                ])
+            }
+            PayloadCall::Delta { from, to } => {
+                let a = self.readout_call(&Value::Thing(thing), "geometry.space.convert", &[
+                    point(from.0, from.1),
+                    Value::symbol("viewport"),
+                    space.clone(),
+                ])?;
+                let b = self.readout_call(&Value::Thing(thing), "geometry.space.convert", &[
+                    point(to.0, to.1),
+                    Value::symbol("viewport"),
+                    space,
+                ])?;
+                let coord = |v: &Value, k: &str| match v {
+                    Value::Record(r) => match r.get(k) {
+                        Some(Value::Number(n)) => *n,
+                        _ => 0.0,
+                    },
+                    _ => 0.0,
+                };
+                let dx = coord(&b, "x") - coord(&a, "x");
+                let dy = coord(&b, "y") - coord(&a, "y");
+                Ok(point(dx, dy))
+            }
+        }
+    }
+
+    fn thing_named(&mut self, name: &str, keys: &[Value]) -> EvalResult<Value> {
+        // Reads depend on the tree's structure.
+        let structure = self.cx.w.structure;
+        self.read(structure)?;
+        Ok(super::names::thing_named(self.cx.w, self.site, name, keys).map_or(Value::None, Value::Thing))
+    }
+
+    fn thing_by_id(&mut self, id: &Value) -> EvalResult<Value> {
+        let index = self.cx.w.id_index;
+        let index = self.read(index)?;
+        let Value::Text(id) = id else {
+            return Err(EvalError::new("R7006", "An `@{…}` lookup needs a text."));
+        };
+        let reference = self.reference_thing();
+        let (found, tie) = super::names::thing_by_id(self.cx.w, &index, id, reference);
+        if tie {
+            let identity = self.cx.w.site_identity(self.site);
+            self.cx.w.report(
+                "R7001",
+                format!("`@{{\"{id}\"}}` found two things at the same distance; the first in tree order was used."),
+                Some(identity),
+            );
+        }
+        Ok(found.map_or(Value::None, Value::Thing))
+    }
+
+    fn variable(&mut self, collection: &str, entry: &str) -> EvalResult<Value> {
+        let value = super::props::variable_value(self.cx, self.g, self.site, collection, entry)?;
+        let mut locals = crate::eval::Locals::new();
+        super::evaluate::value(&value, &mut locals, self)
+    }
+
+    fn capability(&mut self, thing: &Value, segments: &[Rc<str>]) -> EvalResult<(Value, usize)> {
+        let r = self.thing_ref(thing)?;
+        for used in (1..=segments.len()).rev() {
+            let path = segments.get(..used).unwrap_or(&[]).join(".");
+            let Some(entry) = schema::entry(&path) else { continue };
+            let value = match entry.class {
+                Class::Leaf | Class::ModeGroup => match entry.runtime {
+                    Facet::Resolved => super::props::leaf(self.cx, self.g, r, entry.path)?,
+                    Facet::Effective => super::props::effective(self.cx, self.g, r, entry.path)?,
+                    Facet::No => return Err(EvalError::new("D2104", format!("`{path}` cannot be read."))),
+                },
+                Class::Readout => {
+                    if entry.ty.is_some_and(|t| t.starts_with('(')) {
+                        return Err(EvalError::new("D2505", format!("`{path}` is read by calling it.")));
+                    }
+                    if is_global(entry.path) {
+                        super::props::global(self.cx, self.g, entry.path)?
+                    } else {
+                        super::props::readout(self.cx, self.g, r, entry.path)?
+                    }
+                }
+                Class::Construct => match entry.path {
+                    "identity.name" => {
+                        let def = self.cx.w.thing(r).map(|t| t.def);
+                        Value::text(def.and_then(|d| self.cx.w.program.def(d)).map_or("", |d| &d.name))
+                    }
+                    "structure.children" => {
+                        let structure = self.cx.w.structure;
+                        self.read(structure)?;
+                        Value::list(self.cx.w.child_things(r).into_iter().map(Value::Thing).collect())
+                    }
+                    _ => return Err(EvalError::new("D2104", format!("`{path}` cannot be read."))),
+                },
+                _ => return Err(EvalError::new("D2104", format!("`{path}` cannot be read."))),
+            };
+            return Ok((value, used));
+        }
+        Err(EvalError::new("D2102", format!("`{}` is not a capability.", segments.join("."))))
+    }
+
+    fn readout_call(&mut self, thing: &Value, path: &str, args: &[Value]) -> EvalResult<Value> {
+        let r = self.thing_ref(thing)?;
+        let entry = schema::readout(path)
+            .ok_or_else(|| EvalError::new("D2505", format!("`{path}` is not a parameterized readout.")))?;
+        if entry.layout {
+            let epoch = self.cx.w.layout_epoch;
+            self.read(epoch)?;
+        }
+        match self.cx.host.readout_call(r, path, args) {
+            Some(result) => result,
+            None if path == "geometry.space.convert" => Ok(args.first().cloned().unwrap_or(Value::None)),
+            None => Ok(crate::syntax::parse_expr(entry.default).unwrap_or(Value::None)),
+        }
+    }
+
+    fn state_of(&mut self, thing: &Value, name: &str) -> EvalResult<Value> {
+        let r = self.thing_ref(thing)?;
+        let site_file = self.cx.w.site_def(self.site).and_then(|d| self.cx.w.program.def(d)).map(|d| d.file);
+        let t = self.cx.w.thing(r).ok_or_else(detached)?;
+        let template = t.template.and_then(|d| self.cx.w.program.def(d));
+        let (def, nodes) = match template {
+            Some(tdef) if Some(tdef.file) == site_file => (tdef.id, &t.template_decls),
+            _ => (t.def, &t.own),
+        };
+        let layer = self.layer_of(def).ok_or_else(detached)?;
+        let id = decl_node(layer, nodes, name, true)
+            .ok_or_else(|| EvalError::new("D1102", format!("The thing declares no `${name}` here.")))?;
+        self.read(id)
+    }
+
+    fn thing_parent(&mut self, thing: &Value) -> EvalResult<Value> {
+        let r = self.thing_ref(thing)?;
+        Ok(self.cx.w.thing(r).and_then(|t| t.parent).map_or(Value::None, Value::Thing))
+    }
+
+    fn types(&self) -> &dyn TypeEnv {
+        &self.cx.w.program.types
+    }
+
+    fn now(&mut self) -> EvalResult<f64> {
+        Ok(self.cx.w.now())
+    }
+
+    fn uid(&mut self) -> EvalResult<Value> {
+        Ok(Value::text(&self.cx.w.rng.next_uid()))
+    }
+
+    fn check_value(&mut self, key: &str, source: &str) -> EvalResult<Value> {
+        match self.cx.w.check_value.as_mut() {
+            Some(hook) => hook(key, source),
+            None => Err(EvalError::new("R7005", "`check-value` is not available in this engine.")),
+        }
+    }
+
+    fn step(&mut self, cost: u64) -> EvalResult<()> {
+        self.cx.w.step(cost)
+    }
+}
+
+impl World {
+    /// Charges VM steps to the innermost budget (07 §4.4).
+    pub fn step(&mut self, cost: u64) -> EvalResult<()> {
+        match self.budgets.last_mut() {
+            Some(Budget::Evaluation(left)) => {
+                if *left < cost {
+                    *left = 0;
+                    return Err(EvalError::new("R7201", "The evaluation step budget was exceeded."));
+                }
+                *left -= cost;
+                Ok(())
+            }
+            Some(Budget::Task) | None => {
+                let Some(task) = self.task.as_mut() else { return Ok(()) };
+                task.steps = task.steps.saturating_add(cost);
+                if task.steps > TASK_STEPS {
+                    return Err(EvalError::new("R7201", "The task step budget was exceeded."));
+                }
+                Ok(())
+            }
+        }
+    }
+}
