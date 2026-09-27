@@ -51,6 +51,10 @@ pub struct ScrollFacts {
     pub chain: bool,
     /// `scroll.pan.drag`.
     pub pan: PanDrag,
+    /// `scroll.scrollbar.thickness`.
+    pub thickness: f64,
+    /// `scroll.scrollbar.visibility` is not `hidden`.
+    pub bars: bool,
 }
 
 /// The resolved rows input routing reads, and the effective values.
@@ -150,6 +154,8 @@ pub fn read(leaves: &mut dyn Leaves, kind: ParagraphKind, scroller: bool, visibl
             unbounded: symbol(&leaves.leaf("scroll.pan.bounds")) == Some("unbounded"),
             chain: boolean(&leaves.leaf("scroll.overscroll.chain"), true),
             pan,
+            thickness: number(&leaves.leaf("scroll.scrollbar.thickness")).unwrap_or(6.0).max(0.0),
+            bars: symbol(&leaves.leaf("scroll.scrollbar.visibility")) != Some("hidden"),
         }
     });
     Facts {

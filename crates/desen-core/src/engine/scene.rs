@@ -96,6 +96,17 @@ pub enum GeometryError {
     Singular,
 }
 
+/// The engine's pointer and caret, for the readouts that report them.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Live {
+    /// The pointer in viewport px while it is in the window.
+    pub pointer: Option<Point>,
+    /// Its movement at the last move, in viewport px.
+    pub pointer_delta: Point,
+    /// The focused input's caret box in its local px.
+    pub caret: Option<(ThingId, Rect)>,
+}
+
 /// The settled geometry of the last layout pass (07 §7.2).
 #[derive(Debug, Clone, Copy)]
 pub struct Geometry<'a> {
@@ -104,6 +115,7 @@ pub struct Geometry<'a> {
     nodes: &'a BTreeMap<ThingId, NodeId>,
     /// The parents of the listed things, laid out or not.
     parents: &'a BTreeMap<ThingId, ThingId>,
+    live: Live,
 }
 
 impl<'a> Geometry<'a> {
@@ -112,8 +124,34 @@ impl<'a> Geometry<'a> {
         layout: &'a Layout,
         nodes: &'a BTreeMap<ThingId, NodeId>,
         parents: &'a BTreeMap<ThingId, ThingId>,
+        live: Live,
     ) -> Self {
-        Geometry { tree, layout, nodes, parents }
+        Geometry { tree, layout, nodes, parents, live }
+    }
+
+    /// `interaction.pointer.position(space)` read on `reader`: `None` while
+    /// the pointer is outside the window (06 §4.13 item 5).
+    pub fn pointer_position(&self, reader: ThingId, space: Space) -> Option<Result<Point, GeometryError>> {
+        let p = self.live.pointer?;
+        Some(self.convert_point(reader, p, Space::Viewport, space))
+    }
+
+    /// `interaction.pointer.delta(space)` read on `reader`: the last move
+    /// as a vector in `space` (06 §4.2 item 5).
+    pub fn pointer_delta(&self, reader: ThingId, space: Space) -> Result<Point, GeometryError> {
+        let Some(to) = self.live.pointer else { return Ok(Point::ZERO) };
+        let d = self.live.pointer_delta;
+        let from = Point::new(to.x - d.x, to.y - d.y);
+        let a = self.convert_point(reader, from, Space::Viewport, space)?;
+        let b = self.convert_point(reader, to, Space::Viewport, space)?;
+        Ok(Point::new(b.x - a.x, b.y - a.y))
+    }
+
+    /// `input.caret.bounds(space)` read on `thing`: `None` unless it is the
+    /// focused input.
+    pub fn caret_bounds(&self, thing: ThingId, space: Space) -> Option<Result<Rect, GeometryError>> {
+        let (input, rect) = self.live.caret.filter(|(t, _)| *t == thing)?;
+        Some(self.convert_rect(input, rect, Space::Local, space))
     }
 
     fn node(&self, thing: ThingId) -> Result<NodeId, GeometryError> {

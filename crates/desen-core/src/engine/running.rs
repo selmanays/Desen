@@ -131,6 +131,33 @@ impl Host for Readouts<'_> {
                 });
                 Some(result)
             }
+            "interaction.pointer.position" => {
+                let result = self.space(args.first().unwrap_or(&Value::None)).and_then(|space| {
+                    match self.geometry.pointer_position(id, space) {
+                        None => Ok(Value::None),
+                        Some(point) => point.map(|p| point_value(p.x, p.y)).map_err(Readouts::error),
+                    }
+                });
+                Some(result)
+            }
+            "interaction.pointer.delta" => {
+                let result = self.space(args.first().unwrap_or(&Value::None)).and_then(|space| {
+                    self.geometry
+                        .pointer_delta(id, space)
+                        .map(|p| point_value(p.x, p.y))
+                        .map_err(Readouts::error)
+                });
+                Some(result)
+            }
+            "input.caret.bounds" => {
+                let result = self.space(args.first().unwrap_or(&Value::None)).and_then(|space| {
+                    match self.geometry.caret_bounds(id, space) {
+                        None => Ok(Value::None),
+                        Some(rect) => rect.map(rect_value).map_err(Readouts::error),
+                    }
+                });
+                Some(result)
+            }
             "geometry.space.convert" => {
                 let value = args.first().cloned().unwrap_or(Value::None);
                 let from = args.get(1).unwrap_or(&Value::None);

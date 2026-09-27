@@ -119,6 +119,9 @@ pub struct Engine {
     cursor: Option<Cursor>,
     /// The scene version and editing state the last paint showed.
     drawn: Option<(Option<u64>, Option<Editing>)>,
+    /// Engine-held visuals changed (a scrollbar's hover): paint even when
+    /// the scene did not change.
+    repaint: bool,
     /// Inputs dropped before `launch`, reported unconsumed by the next tick.
     dropped: Vec<u64>,
     diagnostics: Vec<Diagnostic>,
@@ -145,6 +148,7 @@ impl Engine {
             dirty: false,
             cursor: None,
             drawn: None,
+            repaint: false,
             dropped: Vec::new(),
             diagnostics: Vec::new(),
         }
@@ -322,6 +326,7 @@ impl Engine {
             out.schedule.vsync = true;
         }
         self.input.forget_unmounted(&self.pipeline);
+        self.pipeline.settle_scroll();
         let animating = scrollbars_due(&self.pipeline, t, &mut out.schedule);
         let caret_due = self.input.caret_due(t, blink);
         if let Some(due) = caret_due {
@@ -333,7 +338,8 @@ impl Engine {
         let editing = self.input.editing(&self.pipeline, t, blink);
         let version = self.program.version();
         let same = version.is_some() && self.drawn == Some((version, editing.clone()));
-        if report.passes > 0 || animating || (self.dirty || caret_due.is_some()) && !same {
+        if report.passes > 0 || animating || self.repaint || (self.dirty || caret_due.is_some()) && !same {
+            self.repaint = false;
             out.frame = self.pipeline.draw(&mut *self.program, &view, t, editing.as_ref());
             self.drawn = Some((self.program.version(), editing));
         }
@@ -391,6 +397,23 @@ impl Engine {
                 );
                 self.diagnostics.extend(self.program.take_diagnostics());
                 self.dirty = true;
+                // The window lost system focus: the capture is cancelled, held
+                // keys and wheel sequences end (06 §5.11 item 2). The runtime
+                // runs environment tasks whole, so this is the task after it.
+                if update.window_focused == Some(false) {
+                    let mut task = TaskOut::default();
+                    {
+                        let mut cx = Cx {
+                            program: &mut *self.program,
+                            pipeline: &self.pipeline,
+                            env: &self.environment,
+                            t,
+                            out: &mut task,
+                        };
+                        self.input.window_blur(&mut cx);
+                    }
+                    self.finish_task(task, t, out);
+                }
             }
             MessageBody::Input(input) => {
                 self.dirty = true;
@@ -433,8 +456,21 @@ impl Engine {
 
     /// Takes a task's requests, diagnostics and scroll changes.
     fn finish_task(&mut self, task: TaskOut, t: f64, out: &mut TickOutput) {
+        let (pointer, delta) = self.input.pointer_state();
+        self.pipeline.live.pointer = pointer.map(|p| Point::new(f64::from(p.x), f64::from(p.y)));
+        self.pipeline.live.pointer_delta = Point::new(f64::from(delta.x), f64::from(delta.y));
         out.requests.extend(task.requests);
         self.diagnostics.extend(task.diagnostics);
+        if let Some(strip) = task.strip {
+            for (&thing, hold) in self.pipeline.scroll.iter_mut() {
+                let hovered = strip == Some(thing);
+                if hold.strip != hovered {
+                    hold.strip = hovered;
+                    hold.fade.set_hovered(hovered, t);
+                    self.repaint = true;
+                }
+            }
+        }
         for (thing, offset, zoom) in task.scrolls {
             let hold = self.pipeline.scroll.entry(thing).or_default();
             hold.offset = Some(offset);

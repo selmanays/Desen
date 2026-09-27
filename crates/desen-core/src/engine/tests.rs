@@ -851,3 +851,125 @@ fn tab_moves_focus_and_enter_activates() {
     tick(&mut engine, 6.5);
     assert_eq!(engine.focused(), Some(2), "shift+Tab goes back");
 }
+
+/// A 200 × 100 scroller with visible scrollbars over 500 px of content.
+fn scroller_scene() -> (Rc<RefCell<Fake>>, Live) {
+    let mut fake = Fake::default();
+    fake.add(1, None, &[("geometry.size.width", sym("fill")), ("geometry.size.height", sym("fill"))]);
+    fake.add(
+        2,
+        Some(1),
+        &[
+            ("geometry.size.width", n(200.0)),
+            ("geometry.size.height", n(100.0)),
+            ("scroll.scrollable", Value::Boolean(true)),
+            ("scroll.scrollbar.visibility", sym("visible")),
+        ],
+    );
+    fake.add(3, Some(2), &[("geometry.size.width", n(50.0)), ("geometry.size.height", n(500.0))]);
+    let fake = Rc::new(RefCell::new(fake));
+    let live = Live::new(&fake);
+    (fake, live)
+}
+
+fn drag(engine: &mut Engine, t: f64, id: u64, from: (f32, f32), to: (f32, f32)) {
+    engine.send(press(t, id, PointerPhase::Down, from.0, from.1));
+    engine.send(press(t + 0.1, id + 1, PointerPhase::Move, to.0, to.1));
+    engine.send(press(t + 0.2, id + 2, PointerPhase::Up, to.0, to.1));
+}
+
+#[test]
+fn the_scrollbar_thumb_drags_and_the_track_pages() {
+    let (fake, live) = scroller_scene();
+    let mut engine = Engine::with_program(Box::new(live.clone()));
+    engine.send(launch(1.0, 400.0, 300.0));
+    tick(&mut engine, 2.0);
+    // The thumb: x 192..198 (inset 2, thickness 6), y 2..22 (track 96,
+    // content 500 over 100 gives the 20 px minimum).
+    drag(&mut engine, 3.0, 1, (195.0, 10.0), (195.0, 30.0));
+    let out = tick(&mut engine, 4.0);
+    assert!(out.inputs.iter().all(|i| i.consumed), "{:?}", out.inputs);
+    // 20 px of 76 px of travel over an extent of 400.
+    let offset = -bounds(&engine, 3).y;
+    assert!((offset - 20.0 * 400.0 / 76.0).abs() < 1e-3, "{offset}");
+    let written = fake.borrow().things[1].leaves.get("scroll.offset").cloned();
+    assert_eq!(written, Some(pipeline::point_value(0.0, offset)), "the bind leaf follows");
+    // A press on the track below the thumb pages down by 90 px.
+    engine.send(press(5.0, 10, PointerPhase::Down, 195.0, 90.0));
+    engine.send(press(5.1, 11, PointerPhase::Up, 195.0, 90.0));
+    tick(&mut engine, 6.0);
+    assert!((-bounds(&engine, 3).y - (offset + 90.0)).abs() < 1e-3);
+    assert_eq!(engine.focused(), None, "scrollbar presses never focus");
+    let events: Vec<String> = live.take().into_iter().map(|(t, e)| format!("{t} {e}")).collect();
+    assert!(events.contains(&"2 interaction.pointer.press".to_string()), "{events:?}");
+    assert!(!events.iter().any(|e| e.ends_with("interaction.pointer.click")), "a claimed press never clicks");
+}
+
+#[test]
+fn wheel_scrolls_the_scroller_under_the_pointer() {
+    let (fake, live) = scroller_scene();
+    let mut engine = Engine::with_program(Box::new(live));
+    engine.send(launch(1.0, 400.0, 300.0));
+    tick(&mut engine, 2.0);
+    let wheel = |t: f64, id: u64, dy: f32| Message {
+        t,
+        body: MessageBody::Input(Input {
+            id,
+            kind: InputKind::Wheel(desen_frame::WheelInput {
+                position: Point { x: 50.0, y: 50.0 },
+                delta: Point { x: 0.0, y: dy },
+                unit: desen_frame::WheelUnit::Px,
+                modifiers: Modifiers::default(),
+                source: desen_frame::WheelSource::Mouse,
+                phase: None,
+                momentum: false,
+            }),
+        }),
+    };
+    engine.send(wheel(3.0, 1, 120.0));
+    let out = tick(&mut engine, 3.5);
+    assert_eq!(out.inputs, [InputResult { id: 1, consumed: true }]);
+    assert_eq!(bounds(&engine, 3).y, -120.0);
+    // The offset clamps at the extent, 400.
+    engine.send(wheel(4.0, 2, 1000.0));
+    tick(&mut engine, 4.5);
+    assert_eq!(bounds(&engine, 3).y, -400.0);
+    assert_eq!(fake.borrow().things[1].leaves.get("scroll.offset"), Some(&pipeline::point_value(0.0, 400.0)));
+    // Outside every scroller, after the sequence ended (WHEEL_SEQUENCE_GAP),
+    // the wheel does nothing and is not consumed.
+    engine.send(Message {
+        t: 500.0,
+        body: MessageBody::Input(Input {
+            id: 3,
+            kind: InputKind::Wheel(desen_frame::WheelInput {
+                position: Point { x: 300.0, y: 250.0 },
+                delta: Point { x: 0.0, y: 50.0 },
+                unit: desen_frame::WheelUnit::Px,
+                modifiers: Modifiers::default(),
+                source: desen_frame::WheelSource::Mouse,
+                phase: None,
+                momentum: false,
+            }),
+        }),
+    });
+    assert_eq!(tick(&mut engine, 500.5).inputs, [InputResult { id: 3, consumed: false }]);
+}
+
+#[test]
+fn losing_window_focus_cancels_the_press() {
+    let (fake, live) = input_scene();
+    let mut engine = Engine::with_program(Box::new(live.clone()));
+    engine.send(launch(1.0, 400.0, 300.0));
+    tick(&mut engine, 2.0);
+    engine.send(press(3.0, 1, PointerPhase::Down, 20.0, 20.0));
+    tick(&mut engine, 3.5);
+    assert_eq!(fake.borrow().readout(2, "interaction.pointer.captured"), Some(Value::Boolean(true)));
+    live.take();
+    let blur = EnvironmentUpdate { window_focused: Some(false), ..EnvironmentUpdate::default() };
+    engine.send(Message { t: 4.0, body: MessageBody::Environment(blur) });
+    engine.send(press(4.5, 2, PointerPhase::Up, 20.0, 20.0));
+    tick(&mut engine, 5.0);
+    let events: Vec<String> = live.take().into_iter().map(|(t, e)| format!("{t} {e}")).collect();
+    assert_eq!(events, ["2 interaction.pointer.release"], "a cancelled release, no click");
+    assert_eq!(fake.borrow().readout(2, "interaction.pointer.captured"), Some(Value::Boolean(false)));
+}

@@ -117,6 +117,7 @@ impl Pipeline {
         self.paint.clear();
         self.hits.clear();
         self.painted.clear();
+        self.live.caret = None;
         let count = self.entries.len();
         let mut placed = vec![Placed::default(); count];
         // Effective visibility (E1) comes from the tree, whatever the paint
@@ -201,7 +202,7 @@ impl Pipeline {
         let node_id = entry.node;
         let is_root = entry.parent.is_none();
 
-        let geometry = Geometry::new(&self.tree, &self.layout, &self.nodes, &self.parents);
+        let geometry = Geometry::new(&self.tree, &self.layout, &self.nodes, &self.parents, self.live);
         let mut leaves = SceneLeaves { scene: &mut *scene, geometry: &geometry, thing };
         let v = visuals(&mut leaves, rtl, frame.width, frame.height);
         let radii = fit_radii(frame.width, frame.height, v.radii);
@@ -268,9 +269,10 @@ impl Pipeline {
                     r.x += text_origin.x;
                     r.y += text_origin.y;
                 }
+                let rect = input.caret_bounds(e.caret, Affinity::Downstream);
+                self.live.caret = Some((thing, layout::Rect::new(rect.x, rect.y, rect.width, rect.height)));
                 if e.caret_lit {
                     let caret_color = color(&leaves.leaf("input.caret.color")).unwrap_or(ink);
-                    let rect = input.caret_bounds(e.caret, Affinity::Downstream);
                     caret = Some(Highlight { rect, color: caret_color });
                 }
                 if let Some((start, end)) = e.preedit {

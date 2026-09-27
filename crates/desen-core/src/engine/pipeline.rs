@@ -22,7 +22,7 @@ use crate::value::{Record, Value};
 use super::draw::{Editing, Painted};
 use super::facts::{self, Facts};
 use super::hit::HitNode;
-use super::scene::{Geometry, Scene, SceneThing, ThingId};
+use super::scene::{Geometry, Live, Scene, SceneThing, ThingId};
 use super::style::{Leaves, ScrollState, layout_style};
 use super::text::{paragraph_kind, text_style};
 
@@ -165,6 +165,8 @@ pub(super) struct ScrollHold {
     pub offset: Option<layout::Point>,
     pub zoom: Option<f64>,
     pub fade: ScrollbarFade,
+    /// The pointer is over its scrollbar hit strip.
+    pub strip: bool,
     /// The `scroll.offset` and `scroll.zoom.value` leaves as last seen: a
     /// change of either is applied (schema/00 §9.2).
     seen_offset: Option<Value>,
@@ -221,6 +223,8 @@ pub struct Pipeline {
     /// The parent of every listed thing, for readouts of things not laid
     /// out yet.
     pub(super) parents: BTreeMap<ThingId, ThingId>,
+    /// The engine's pointer and caret for their readouts.
+    pub(super) live: Live,
     slots: Vec<Slot>,
     free: Vec<NodeId>,
     pass: u64,
@@ -262,6 +266,7 @@ impl Pipeline {
             layout: Layout::new(),
             nodes: BTreeMap::new(),
             parents: BTreeMap::new(),
+            live: Live::default(),
             slots: Vec::new(),
             free: Vec::new(),
             pass: 0,
@@ -283,7 +288,7 @@ impl Pipeline {
 
     /// The geometry of the last layout pass.
     pub fn geometry(&self) -> Geometry<'_> {
-        Geometry::new(&self.tree, &self.layout, &self.nodes, &self.parents)
+        Geometry::new(&self.tree, &self.layout, &self.nodes, &self.parents, self.live)
     }
 
     /// The layout results (settled geometry of the last pass).
@@ -325,6 +330,23 @@ impl Pipeline {
     pub(super) fn children_of(&self, index: usize) -> &[usize] {
         let (start, len) = self.kid_range.get(index).copied().unwrap_or((0, 0));
         self.kids.get(start as usize..(start + len) as usize).unwrap_or_default()
+    }
+
+    /// The engine-held offsets and zooms take the values layout clamped
+    /// them to (S4, S6), so the next scroll starts from what shows.
+    pub(super) fn settle_scroll(&mut self) {
+        for (thing, hold) in self.scroll.iter_mut() {
+            let settled =
+                self.nodes.get(thing).and_then(|&node| self.layout.node(node)).and_then(|n| n.scroll);
+            if let Some(state) = settled {
+                if hold.offset.is_some() {
+                    hold.offset = Some(state.offset);
+                }
+                if hold.zoom.is_some() {
+                    hold.zoom = Some(state.zoom);
+                }
+            }
+        }
     }
 
     /// Layout input is known to be dirty: the next frame lays out even
@@ -420,7 +442,7 @@ impl Pipeline {
                 });
                 continue;
             }
-            let geometry = Geometry::new(&self.tree, &self.layout, &self.nodes, &self.parents);
+            let geometry = Geometry::new(&self.tree, &self.layout, &self.nodes, &self.parents, self.live);
             let mut leaves = SceneLeaves { scene: &mut *scene, geometry: &geometry, thing: thing.id };
             let scroller = matches!(leaves.leaf("scroll.scrollable"), Value::Boolean(true));
             let scroll_state = if scroller {
@@ -645,7 +667,13 @@ impl Pipeline {
         }
         changed |= self.write_readouts(scene, view);
         let pending = changed
-            && scene.layout_changed(&Geometry::new(&self.tree, &self.layout, &self.nodes, &self.parents));
+            && scene.layout_changed(&Geometry::new(
+                &self.tree,
+                &self.layout,
+                &self.nodes,
+                &self.parents,
+                self.live,
+            ));
         (changed, report.unsettled, pending)
     }
 
@@ -675,7 +703,7 @@ impl Pipeline {
                 flags.1 |= y;
             }
         }
-        let geometry = Geometry::new(&self.tree, &self.layout, &self.nodes, &self.parents);
+        let geometry = Geometry::new(&self.tree, &self.layout, &self.nodes, &self.parents, self.live);
         let mut changed = false;
         for (index, entry) in self.entries.iter().enumerate() {
             if !self.layout.laid_out_last(&self.tree, entry.node) {
