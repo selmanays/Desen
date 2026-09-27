@@ -609,10 +609,14 @@ extern "C" fn magnify_with_event(this: Id_, _cmd: Sel, event: Id_) {
     })
 }
 
+/// Installs the view's one tracking area; with InVisibleRect it follows
+/// the view's visible rect by itself.
 extern "C" fn update_tracking_areas(this: Id_, _cmd: Sel) {
     autoreleasepool(|| {
-        if let Some(state) = state_of(this)
-            && state.tracking.borrow().is_none()
+        let state = state_of(this);
+        let missing = state.is_some_and(|s| s.tracking.borrow().is_none());
+        if let Some(state) = state
+            && missing
             && let Ok(cls) = ClassRef::get(c"NSTrackingArea")
         {
             // SAFETY: `-initWithRect:options:owner:userInfo:` takes (NSRect,

@@ -8,6 +8,13 @@
 //! step closes the window (or quits), and `main` then checks that the
 //! view's state was freed. The checks expect the repository's playground
 //! package.
+//!
+//! In order: the first frame is shown without activating the app; launch
+//! carried the window's environment; the layer shows the frame exactly
+//! and upright; the display link and the timer follow the tick planner;
+//! the pointer clicks, drops a thing and captures; scroll events made the
+//! system's way pan the canvas; a resize shows the new size at once; the
+//! window closes (or the app quits).
 
 use std::cell::{Cell, RefCell};
 use std::ffi::{CStr, c_void};
@@ -255,6 +262,136 @@ fn steps() -> Vec<(&'static str, Step)> {
     ]
 }
 
+/// The window is on screen, never activated, and its layer already shows
+/// the first frame, made before the window was shown.
+fn shown(smoke: &Smoke) -> Result<Progress, String> {
+    if !smoke.window.shows_frames() {
+        return Ok(Progress::Wait);
+    }
+    if smoke.trace.frames.borrow().is_empty() {
+        return Err("no frame was made before the window showed".into());
+    }
+    // SAFETY: the view's layer is live and its contents are our CGImage.
+    if unsafe { quartz::shown(smoke.view.layer()) }.is_none() {
+        return Err("the layer shows no image".into());
+    }
+    if smoke.app.is_active() {
+        return Err("the smoke run activated the app".into());
+    }
+    Ok(Progress::Done)
+}
+
+/// The launch carried the window's real environment (09 §4.3, §4.5), and
+/// the data folder holds the archive that loaded and the stored values'
+/// folder.
+fn launched(smoke: &Smoke) -> Result<Progress, String> {
+    let environment = smoke.view.with_state(|s| s.environment()).flatten().ok_or("no launch")?;
+    let scale = smoke.window.backing_scale();
+    if environment.density != scale {
+        return Err(format!("density {} but backingScaleFactor {scale}", environment.density));
+    }
+    // SAFETY: the view is live; main thread.
+    let bounds = unsafe { appkit::view_bounds(smoke.view.as_object()) };
+    let viewport = (environment.viewport.width, environment.viewport.height);
+    if viewport != (bounds.size.width, bounds.size.height) {
+        return Err(format!("viewport {viewport:?} but content {:?}", bounds.size));
+    }
+    if (environment.os, environment.shell) != (Os::Macos, ShellKind::Native) {
+        return Err(format!("platform {:?} {:?}", environment.os, environment.shell));
+    }
+    let data =
+        smoke.view.with_state(|s| s.with_session(|s| s.data().clone())).flatten().ok_or("no session")?;
+    if !data.last_good().is_file() {
+        return Err(format!("no {}", data.last_good().display()));
+    }
+    if !data.storage().is_dir() {
+        return Err(format!("no {}", data.storage().display()));
+    }
+    Ok(Progress::Done)
+}
+
+/// The layer shows the last frame exactly, at the window's scale, and the
+/// window server's composition shows it upright: the frame view's layer
+/// tree, flips of every ancestor included, rendered into an sRGB bitmap
+/// matches the frame's pixels within ±1 across its rows, the top-left and
+/// bottom-left corners included (09 §3.2 item 2: origin top left).
+fn presented(smoke: &Smoke) -> Result<Progress, String> {
+    // SAFETY: the view's layer is live and its contents are our CGImage.
+    let shown = unsafe { quartz::shown(smoke.view.layer()) }.ok_or("the layer shows no image")?;
+    let scale = smoke.window.backing_scale();
+    // SAFETY: the view is live; main thread.
+    let bounds = unsafe { appkit::view_bounds(smoke.view.as_object()) };
+    let size = ((bounds.size.width * scale).round() as usize, (bounds.size.height * scale).round() as usize);
+    if (shown.width, shown.height) != size {
+        return Err(format!("the image is {}x{}, the view {size:?} px", shown.width, shown.height));
+    }
+    let format = (shown.bits_per_component, shown.bits_per_pixel, shown.bytes_per_row, shown.bitmap_info);
+    if format != (BITS_PER_COMPONENT, BITS_PER_PIXEL, shown.width * 4, BITMAP_INFO) || !shown.srgb {
+        return Err(format!("the image format is {format:?}, sRGB {}", shown.srgb));
+    }
+    if shown.contents_scale != scale {
+        return Err(format!("contentsScale {} but backingScaleFactor {scale}", shown.contents_scale));
+    }
+    let expected = smoke.view.with_state(|s| s.frame_image()).flatten().ok_or("no frame")?;
+    if shown.bytes[..] != expected.bytes[..] {
+        return Err("the image's bytes are not the frame's".into());
+    }
+    upright(smoke, &shown.bytes, shown.width, shown.height, scale)
+}
+
+/// Renders the window's layer tree and compares the view's part of it
+/// with `frame`: every 8th row from just under the titlebar, every column
+/// but those in the window's rounded bottom corners.
+fn upright(smoke: &Smoke, frame: &[u8], width: usize, height: usize, scale: f64) -> Result<Progress, String> {
+    let frame_view = smoke.window.frame_view();
+    // SAFETY: `-layer` returns the frame view's +0 CALayer, or nil until
+    // the window's first display.
+    let root: *mut super::ffi::Object = unsafe { send(frame_view, sel!(c"layer"), ()) };
+    if frame_view.is_null() || root.is_null() {
+        return Ok(Progress::Wait);
+    }
+    let window = smoke.window.frame();
+    let (total_w, total_h) =
+        ((window.size.width * scale).round() as usize, (window.size.height * scale).round() as usize);
+    // SAFETY: the frame view's layer is live; main thread.
+    let rendered =
+        unsafe { quartz::render(root, total_w, total_h, scale) }.ok_or("cannot render the window")?;
+    // SAFETY: the view is live and in the window.
+    let placed: NSRect = unsafe {
+        appkit::view_rect_to_window(smoke.view.as_object(), appkit::view_bounds(smoke.view.as_object()))
+    };
+    // Window coordinates grow upward; bitmap rows go down from the top.
+    let left = (placed.origin.x * scale).round() as usize;
+    let top = total_h.saturating_sub(((placed.origin.y + placed.size.height) * scale).round() as usize);
+    // The titlebar's separator line covers the content's top edge, and the
+    // window's bottom corners are rounded.
+    let under_titlebar = (4.0 * scale) as usize;
+    let margin = (32.0 * scale) as usize;
+    let mut rows: Vec<usize> = (under_titlebar..height).step_by(8).collect();
+    rows.push(height - 1);
+    let mut asymmetric = false;
+    for &y in &rows {
+        let mirror = height - 1 - y;
+        let row = |r: usize| &frame[r * width * 4..(r + 1) * width * 4];
+        asymmetric |= row(y) != row(mirror);
+        let x_range = if y + margin >= height { margin..width - margin } else { 0..width };
+        for x in x_range {
+            let f = &frame[(y * width + x) * 4..][..4];
+            let r = rendered
+                .get(((top + y) * total_w + left + x) * 4..)
+                .and_then(|p| p.get(..4))
+                .ok_or("outside")?;
+            if f.iter().zip(r).any(|(a, b)| a.abs_diff(*b) > 1) {
+                return Err(format!("at frame ({x}, {y}) the window shows {r:?}, the frame {f:?}"));
+            }
+        }
+    }
+    if !asymmetric {
+        return Err("the frame reads the same upside down: the check would not see a flip".into());
+    }
+    Ok(Progress::Done)
+}
+
 /// Over the canvas, clear of the toolbar and the panels.
 const CANVAS: Point = Point { x: 600.0, y: 400.0 };
 
@@ -347,136 +484,6 @@ fn fade(smoke: &Smoke) -> Result<Progress, String> {
             Ok(Progress::Done)
         }
     }
-}
-
-/// The layer shows the last frame exactly, at the window's scale, and the
-/// window server's composition shows it upright: the frame view's layer
-/// tree, flips of every ancestor included, rendered into an sRGB bitmap
-/// matches the frame's pixels within ±1 across its rows, the top-left and
-/// bottom-left corners included (09 §3.2 item 2: origin top left).
-fn presented(smoke: &Smoke) -> Result<Progress, String> {
-    // SAFETY: the view's layer is live and its contents are our CGImage.
-    let shown = unsafe { quartz::shown(smoke.view.layer()) }.ok_or("the layer shows no image")?;
-    let scale = smoke.window.backing_scale();
-    // SAFETY: the view is live; main thread.
-    let bounds = unsafe { appkit::view_bounds(smoke.view.as_object()) };
-    let size = ((bounds.size.width * scale).round() as usize, (bounds.size.height * scale).round() as usize);
-    if (shown.width, shown.height) != size {
-        return Err(format!("the image is {}x{}, the view {size:?} px", shown.width, shown.height));
-    }
-    let format = (shown.bits_per_component, shown.bits_per_pixel, shown.bytes_per_row, shown.bitmap_info);
-    if format != (BITS_PER_COMPONENT, BITS_PER_PIXEL, shown.width * 4, BITMAP_INFO) || !shown.srgb {
-        return Err(format!("the image format is {format:?}, sRGB {}", shown.srgb));
-    }
-    if shown.contents_scale != scale {
-        return Err(format!("contentsScale {} but backingScaleFactor {scale}", shown.contents_scale));
-    }
-    let expected = smoke.view.with_state(|s| s.frame_image()).flatten().ok_or("no frame")?;
-    if shown.bytes[..] != expected.bytes[..] {
-        return Err("the image's bytes are not the frame's".into());
-    }
-    upright(smoke, &shown.bytes, shown.width, shown.height, scale)
-}
-
-/// Renders the window's layer tree and compares the view's part of it
-/// with `frame`: every 8th row from just under the titlebar, every column
-/// but those in the window's rounded bottom corners.
-fn upright(smoke: &Smoke, frame: &[u8], width: usize, height: usize, scale: f64) -> Result<Progress, String> {
-    let frame_view = smoke.window.frame_view();
-    // SAFETY: `-layer` returns the frame view's +0 CALayer, or nil until
-    // the window's first display.
-    let root: *mut super::ffi::Object = unsafe { send(frame_view, sel!(c"layer"), ()) };
-    if frame_view.is_null() || root.is_null() {
-        return Ok(Progress::Wait);
-    }
-    let window = smoke.window.frame();
-    let (total_w, total_h) =
-        ((window.size.width * scale).round() as usize, (window.size.height * scale).round() as usize);
-    // SAFETY: the frame view's layer is live; main thread.
-    let rendered =
-        unsafe { quartz::render(root, total_w, total_h, scale) }.ok_or("cannot render the window")?;
-    // SAFETY: the view is live and in the window.
-    let placed: NSRect = unsafe {
-        appkit::view_rect_to_window(smoke.view.as_object(), appkit::view_bounds(smoke.view.as_object()))
-    };
-    // Window coordinates grow upward; bitmap rows go down from the top.
-    let left = (placed.origin.x * scale).round() as usize;
-    let top = total_h.saturating_sub(((placed.origin.y + placed.size.height) * scale).round() as usize);
-    // The titlebar's separator line covers the content's top edge, and the
-    // window's bottom corners are rounded.
-    let under_titlebar = (4.0 * scale) as usize;
-    let margin = (32.0 * scale) as usize;
-    let mut rows: Vec<usize> = (under_titlebar..height).step_by(8).collect();
-    rows.push(height - 1);
-    let mut asymmetric = false;
-    for &y in &rows {
-        let mirror = height - 1 - y;
-        let row = |r: usize| &frame[r * width * 4..(r + 1) * width * 4];
-        asymmetric |= row(y) != row(mirror);
-        let x_range = if y + margin >= height { margin..width - margin } else { 0..width };
-        for x in x_range {
-            let f = &frame[(y * width + x) * 4..][..4];
-            let r = rendered
-                .get(((top + y) * total_w + left + x) * 4..)
-                .and_then(|p| p.get(..4))
-                .ok_or("outside")?;
-            if f.iter().zip(r).any(|(a, b)| a.abs_diff(*b) > 1) {
-                return Err(format!("at frame ({x}, {y}) the window shows {r:?}, the frame {f:?}"));
-            }
-        }
-    }
-    if !asymmetric {
-        return Err("the frame reads the same upside down: the check would not see a flip".into());
-    }
-    Ok(Progress::Done)
-}
-
-/// The launch carried the window's real environment (09 §4.3, §4.5), and
-/// the data folder holds the archive that loaded and the stored values'
-/// folder.
-fn launched(smoke: &Smoke) -> Result<Progress, String> {
-    let environment = smoke.view.with_state(|s| s.environment()).flatten().ok_or("no launch")?;
-    let scale = smoke.window.backing_scale();
-    if environment.density != scale {
-        return Err(format!("density {} but backingScaleFactor {scale}", environment.density));
-    }
-    // SAFETY: the view is live; main thread.
-    let bounds = unsafe { appkit::view_bounds(smoke.view.as_object()) };
-    let viewport = (environment.viewport.width, environment.viewport.height);
-    if viewport != (bounds.size.width, bounds.size.height) {
-        return Err(format!("viewport {viewport:?} but content {:?}", bounds.size));
-    }
-    if (environment.os, environment.shell) != (Os::Macos, ShellKind::Native) {
-        return Err(format!("platform {:?} {:?}", environment.os, environment.shell));
-    }
-    let data =
-        smoke.view.with_state(|s| s.with_session(|s| s.data().clone())).flatten().ok_or("no session")?;
-    if !data.last_good().is_file() {
-        return Err(format!("no {}", data.last_good().display()));
-    }
-    if !data.storage().is_dir() {
-        return Err(format!("no {}", data.storage().display()));
-    }
-    Ok(Progress::Done)
-}
-
-/// The window is on screen, never activated, and its layer already shows
-/// the first frame, made before the window was shown.
-fn shown(smoke: &Smoke) -> Result<Progress, String> {
-    if !smoke.window.shows_frames() {
-        return Ok(Progress::Wait);
-    }
-    if smoke.trace.frames.borrow().is_empty() {
-        return Err("no frame was made before the window showed".into());
-    }
-    // SAFETY: the view's layer is live and its contents are our CGImage.
-    if unsafe { quartz::shown(smoke.view.layer()) }.is_none() {
-        return Err("the layer shows no image".into());
-    }
-    if smoke.app.is_active() {
-        return Err("the smoke run activated the app".into());
-    }
-    Ok(Progress::Done)
 }
 
 /// `NSEventType`s.
