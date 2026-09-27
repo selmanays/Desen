@@ -9,9 +9,9 @@ use super::{Checker, Cx, EventTy};
 use crate::base::json::Json;
 use crate::diag::{Diagnostic, sort_and_dedup};
 use crate::eval::diagnostic_value;
-use crate::syntax::Span;
 use crate::syntax::document::Member;
 use crate::syntax::normal::normalize_value;
+use crate::syntax::{Span, SpanKind, span_addr};
 use crate::value::{Record, Value};
 
 /// The result of `check-value`: `{ value: any, diagnostics: list<desen::Diagnostic> }`.
@@ -54,7 +54,15 @@ pub fn check_value(key: &str, source: &str) -> CheckedValue {
     // when the source is canonical.
     let canonical = printed == body;
     let spans = if canonical {
-        spans.into_iter().map(|s| Span { start: s.start + start, end: s.end + start, ..s }).collect()
+        // The whole text is the value's, even where the printer marks no
+        // span of its own (a declaration value).
+        let whole =
+            Span { kind: SpanKind::Value, addr: span_addr(&member.value), start: 0, end: printed.len() };
+        spans
+            .into_iter()
+            .chain([whole])
+            .map(|s| Span { start: s.start + start, end: s.end + start, ..s })
+            .collect()
     } else {
         Vec::new()
     };

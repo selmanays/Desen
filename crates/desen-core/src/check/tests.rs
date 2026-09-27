@@ -637,6 +637,7 @@ fn declarations() {
     expect_home("D3306", "  state.local: {}\n");
     expect_home("D2406", "  state.local: 1\n");
     expect_home("D2406", "  content.text.value: { $a = 1 }\n");
+    expect_home("D2406", "  interaction.pointer.click: { $a = 1 }\n");
     expect(
         "D3007",
         &[
@@ -945,6 +946,19 @@ fn check_value_locations_are_in_the_source() {
         let checked = check_value("geometry.size.width", source);
         let l = checked.diagnostics.first().unwrap().location.unwrap();
         assert_eq!((l.line, l.column, l.end_line, l.end_column), at, "{source:?}");
+    }
+}
+
+/// A declaration value on a key that is not a declaration key is D2406
+/// (01 §7.4 item 5), located on the whole value.
+#[test]
+fn check_value_locates_declaration_values_on_other_keys() {
+    for key in ["interaction.pointer.click", "logic.when($a)", "events.on.go", "geometry.size.width"] {
+        let checked = check_value(key, "{ $a = 1 }");
+        let codes: Vec<&str> = checked.diagnostics.iter().map(|d| d.code).collect();
+        assert_eq!(codes, ["D2406"], "{key}");
+        let l = checked.diagnostics.first().unwrap().location.unwrap();
+        assert_eq!((l.line, l.column, l.end_line, l.end_column), (1, 1, 1, 11), "{key}");
     }
 }
 

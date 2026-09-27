@@ -89,6 +89,15 @@ pub(crate) fn plain_type(entry: &SchemaEntry) -> Option<Type> {
     }
 }
 
+/// Whether a line's value is a declaration value (01 §7.4): declaration
+/// entries, event declarations or a `structure.each` repeat.
+pub(crate) fn is_declaration_value(value: &Value) -> bool {
+    matches!(
+        value.as_node(),
+        Some(Node::Declarations { .. } | Node::EventDeclarations { .. } | Node::Repeat { .. })
+    )
+}
+
 fn is_record_literal(value: &Value) -> bool {
     matches!(value, Value::Record(_)) || matches!(value.as_node(), Some(Node::Record { .. }))
 }
@@ -384,10 +393,7 @@ impl Checker<'_> {
             self.repeat(member, site);
             return;
         }
-        if matches!(
-            value.as_node(),
-            Some(Node::Declarations { .. } | Node::EventDeclarations { .. } | Node::Repeat { .. })
-        ) {
+        if is_declaration_value(value) {
             self.report(
                 "D2406",
                 format!("A declaration value belongs to a declaration key, not `{}`.", entry.path),

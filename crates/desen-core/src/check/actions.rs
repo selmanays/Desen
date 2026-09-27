@@ -5,6 +5,7 @@
 use std::rc::Rc;
 
 use super::expr::{drop_facts, narrow_path};
+use super::members::is_declaration_value;
 use super::model::DeclKind;
 use super::names::Binding;
 use super::{At, Checker, Cx, LocalKind, Slot};
@@ -14,8 +15,17 @@ use crate::types::{Type, TypeName};
 use crate::value::Value;
 
 impl Checker<'_> {
-    /// Checks a handler key's whole value: an action or an action list.
+    /// Checks a handler key's whole value: an action or an action list. A
+    /// declaration value is only a declaration key's (01 §7.4 item 5).
     pub fn action_value(&mut self, value: &Value, slot: Slot, cx: &Cx) {
+        if is_declaration_value(value) {
+            self.report(
+                "D2406",
+                "A declaration value belongs to a declaration key; a handler key holds actions.",
+                At::Value(value),
+            );
+            return;
+        }
         let mut cx = cx.clone();
         cx.reactive = false;
         self.action(value, slot, &mut cx, false);
