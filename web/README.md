@@ -4,10 +4,13 @@ Plain ES modules, no build step and no external scripts:
 
 - `index.html`: the full-window canvas, the diagnostics panel and the start call.
 - `desen.js`: browser events → shell messages, the tick loop, requests, text input.
+- `http.js`: the `http` request (spec 09 §5.4) over fetch or a WebSocket, answered with
+  `response` parts.
 - `keys.js`: key names (spec 06 §6.2) and US-QWERTY physical names.
 - `wire.js`: the wire format, mirroring `crates/desen-shell-web/src/wire`.
 - `tests/`: `node web/tests/wire.test.mjs`, `node web/tests/keys.test.mjs`,
-  `node web/tests/fallback.test.mjs` and `node web/tests/storage.test.mjs`.
+  `node web/tests/fallback.test.mjs`, `node web/tests/storage.test.mjs` and
+  `node web/tests/http.test.mjs`.
 
 ## Running
 
@@ -26,6 +29,15 @@ When the archive cannot be fetched or does not load, the page runs the archive t
 loaded on this origin (spec 09 §7.3). Development pages add `?fallback=0`: a failed load
 then shows its diagnostics and nothing runs, so an older archive can never pass for the
 new one.
+
+An `http` request goes out with `fetch`: without the browser's credentials unless the
+request has `cookies`, past the HTTP cache, with no retry. Its `timeout` runs until the
+response head; `http-cancel` aborts it and nothing more answers for it. A credential slot
+adds its header only when the shell's store has a value for it. A multipart body is built
+with its own boundary, which sets the Content-Type; a file part streams the file the user
+gave. A `websocket` stream opens a WebSocket (`https` → `wss`, `http` → `ws`): the
+handshake is a head with status 101, the body is the one message sent, each message
+received is a chunk, and a close with code 1000 is the end.
 
 Stored values (spec 09 §5.5) live in the origin's `localStorage`, each under `desen:` and
 its 32-byte address in lowercase hex, its bytes in standard base64; launch sends every

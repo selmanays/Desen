@@ -3,6 +3,7 @@
 // The engine itself runs in the WebAssembly module (crates/desen-shell-web).
 
 import { decodeOutput, encodeMessage } from './wire.js';
+import { HttpTransport } from './http.js';
 import { altGraphOf, keyName, keyText, modifiersOf, physicalName } from './keys.js';
 
 // Spec 07 §16 RESPONSE_SIZE: larger files cross without their bytes.
@@ -197,9 +198,13 @@ class Panel {
   }
 }
 
-/** The shell: browser events in, engine outputs applied. Exported for web/tests/storage.test.mjs. */
+/**
+ * The shell: browser events in, engine outputs applied. Exported for the
+ * tests in web/tests/, which pass fakes for the page's network and timers
+ * in `network` (see HttpTransport).
+ */
 export class WebShell {
-  constructor({ engine, canvas, panel }) {
+  constructor({ engine, canvas, panel, network = {} }) {
     this.engine = engine;
     this.canvas = canvas;
     this.context = canvas.getContext('2d');
@@ -227,6 +232,11 @@ export class WebShell {
     this.files = new Map();
     this.nextFileRef = 1n;
     this.fetches = new Map();
+    this.http = new HttpTransport({
+      ...network,
+      files: this.files,
+      respond: (request, part) => this.post({ type: 'response', request, part }),
+    });
     this.pendingAsync = 0;
     this.outbox = Promise.resolve();
     this.gestureScale = 1;
@@ -402,9 +412,13 @@ export class WebShell {
       case 'image-fetch':
         this.fetchImage(q);
         break;
+      case 'http':
+        this.http.send(q);
+        break;
       case 'http-cancel':
         this.fetches.get(q.id)?.abort();
         this.fetches.delete(q.id);
+        this.http.cancel(q.id);
         break;
       // The browser cannot open its edit menu on request (spec 09 §5.10);
       // requests answered by `data` need nothing on cancel here.
