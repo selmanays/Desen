@@ -10,17 +10,17 @@
 //! repository's playground package.
 //!
 //! In order: the first frame is shown without activating the app; launch
-//! carried the window's environment and the user's settings; the layer shows the frame exactly
-//! and upright; the display link and the timer follow the tick planner;
-//! a window that cannot be seen suspends the app; the pointer clicks,
-//! drops a thing; text is typed into a field, marked text composed and
-//! committed, and the field's text copied and pasted; the cursor follows
-//! the pointer; a secondary click shows the field's edit menu, and focus
-//! leaving the field closes it; the environment follows the settings and
-//! the appearance; the pointer captures; keys go down and up, ⌘ included;
-//! scroll events made the system's way pan
-//! the canvas; a resize shows the new size at once; the window closes (or
-//! the app quits).
+//! carried the window's environment and the user's settings; the layer
+//! shows the frame exactly and upright; the display link and the timer
+//! follow the tick planner; a window that cannot be seen suspends the app;
+//! the pointer clicks and drops a thing; text is typed into a field,
+//! marked text composed and committed, and the field's text copied and
+//! pasted; the cursor follows the pointer; a secondary click shows the
+//! field's edit menu, and focus leaving the field closes it; the
+//! environment follows the settings and the appearance; the pointer
+//! captures; keys go down and up, ⌘ included; scroll events made the
+//! system's way pan the canvas; presenting a frame is measured; a resize
+//! shows the new size at once; the window closes (or the app quits).
 
 use std::cell::{Cell, RefCell};
 use std::ffi::{CStr, c_void};
@@ -294,6 +294,7 @@ fn steps() -> Vec<(&'static str, Step)> {
         ("capture", capture),
         ("keys", keys),
         ("scroll", scroll),
+        ("present", present),
         ("resize", resize),
         ("end", end),
     ]
@@ -1264,6 +1265,45 @@ fn menu(smoke: &Smoke) -> Result<Progress, String> {
             Ok(Progress::Done)
         }
     }
+}
+
+/// How many times each kind of present is measured.
+const PRESENTS: usize = 20;
+
+/// The median and the largest of some times.
+fn median_max(mut times: Vec<f64>) -> (f64, f64) {
+    times.sort_by(f64::total_cmp);
+    (times[times.len() / 2], times[times.len() - 1])
+}
+
+/// What presenting a frame costs the main thread, the Core Animation
+/// commit included: the last frame presented again with full damage and
+/// with a 64 × 64 px damage, each [`PRESENTS`] times. The layer then still
+/// shows the frame exactly.
+fn present(smoke: &Smoke) -> Result<Progress, String> {
+    let image = smoke.view.with_state(|s| s.frame_image()).flatten().ok_or("no frame")?;
+    let (width, height) = (image.width as u32, image.height as u32);
+    let full = desen_shell::pixels::PixelRect { x: 0, y: 0, width, height };
+    let small = desen_shell::pixels::PixelRect { x: width / 2, y: height / 2, width: 64, height: 64 };
+    let measure = |damage| -> Result<String, String> {
+        let times: Vec<(f64, f64)> = (0..PRESENTS)
+            .map(|_| smoke.view.present_again(&[damage]).ok_or_else(|| "cannot present".to_string()))
+            .collect::<Result<_, _>>()?;
+        let (presented, _) = median_max(times.iter().map(|t| t.0).collect());
+        let (committed, most) = median_max(times.iter().map(|t| t.1).collect());
+        Ok(format!("median {presented:.2} ms, {committed:.2} ms committed (max {most:.2} ms)"))
+    };
+    let full_times = measure(full)?;
+    let small_times = measure(small)?;
+    report(&format!(
+        "smoke: present: {width}x{height} px, full damage: {full_times}; 64x64 px damage: {small_times}"
+    ));
+    // SAFETY: the view's layer is live and its contents are our frame.
+    let shown = unsafe { quartz::shown(smoke.view.layer()) }.ok_or("the layer shows no image")?;
+    if shown.bytes[..] != image.bytes[..] {
+        return Err("after presenting again the layer does not show the frame".into());
+    }
+    Ok(Progress::Done)
 }
 
 /// The environment follows the platform (09 §4.5): a change the view

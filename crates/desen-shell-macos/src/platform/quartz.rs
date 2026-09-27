@@ -157,6 +157,14 @@ pub unsafe fn present(layer: *mut Object, image: FrameImage) -> Result<(), Error
     Ok(())
 }
 
+/// Commits the current Core Animation transaction now, as the end of the
+/// run loop's pass would: for measuring what presenting costs.
+pub fn flush() {
+    let Ok(transaction) = ClassRef::get(c"CATransaction") else { return };
+    // SAFETY: `+flush` takes nothing; main thread.
+    unsafe { send::<_, ()>(transaction.as_object(), sel!(c"flush"), ()) }
+}
+
 /// What the layer shows, as Quartz sees it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Shown {

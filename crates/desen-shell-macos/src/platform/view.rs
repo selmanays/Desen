@@ -512,6 +512,25 @@ impl DesenView {
         .unwrap_or((false, false, false))
     }
 
+    /// Presents the last frame again as a frame with `damage`, for
+    /// measuring: how long until the present returned, and until Core
+    /// Animation had also committed it. The layer keeps showing the same
+    /// frame.
+    pub fn present_again(&self, damage: &[PixelRect]) -> Option<(f64, f64)> {
+        let _ = damage;
+        self.with_state(|s| {
+            let layer = s.layer.as_ref()?.as_ptr();
+            let started = std::time::Instant::now();
+            let image = s.frame_image()?;
+            // SAFETY: the layer is the view's own, retained by the state.
+            unsafe { quartz::present(layer, image) }.ok()?;
+            let presented = started.elapsed().as_secs_f64() * 1000.0;
+            quartz::flush();
+            Some((presented, started.elapsed().as_secs_f64() * 1000.0))
+        })
+        .flatten()
+    }
+
     /// Whether the display link is paused; `None` without one.
     pub fn link_paused(&self) -> Option<bool> {
         let link = self.with_state(|s| s.link.borrow().clone()).flatten()?;
