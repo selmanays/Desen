@@ -1,6 +1,7 @@
 //! Rules of spec 03, 06 and 07 on small packages.
 
 use super::*;
+use crate::value::Record;
 
 fn codes(h: &mut Harness) -> Vec<String> {
     h.diagnostics().into_iter().map(|d| d.split(' ').next().unwrap_or("").to_string()).collect()
@@ -387,6 +388,78 @@ fn show_and_hide_override_visibility_until_remount() {
     assert_eq!(h.rt.effective(&mut *h.host, inside, "existence.visible"), Value::Boolean(true));
     h.fire(s, "interaction.pointer.context", Payload::none());
     assert_eq!(codes(&mut h), ["R7106"]);
+}
+
+/// 03 §9, schema/00 §7: runtime spread maps expand groups, prefer smaller
+/// coverage, let a later equal key win (R7016) and skip what does not
+/// apply (R7015); a composite line assigns its fields' leaves.
+#[test]
+fn spread_maps_and_composites_assign_leaves() {
+    let package = package(
+        "s",
+        &[(
+            "screens/s.dsn",
+            "thing s\n  state.local: { $map: map<any> = {}, $border: { width: length?, color: color? } = { width: 3 } }\n\n  \
+             thing a\n    structure.spread: $map\n\n  thing b\n    appearance.border: $border\n",
+        )],
+    );
+    let mut h = Harness::launch(&package);
+    let s = h.find("screens/s.dsn#s");
+    let a = h.find("screens/s.dsn#s/a");
+    let b = h.find("screens/s.dsn#s/b");
+    assert_eq!(h.leaf(b, "appearance.border.width.top"), Value::Number(3.0));
+    assert_eq!(h.leaf(b, "appearance.border.width.start"), Value::Number(3.0));
+    let entries: Record = [
+        (Rc::from("layout.distribution.padding"), Value::Number(8.0)),
+        (Rc::from("layout.distribution.padding.top"), Value::Number(2.0)),
+        (Rc::from("layout.distribution.padding.horizontal"), Value::Number(5.0)),
+        (Rc::from("geometry.size"), Value::Number(10.0)),
+        (Rc::from("geometry.size.width"), Value::Number(20.0)),
+        (Rc::from("structure.template"), Value::Boolean(true)),
+        (Rc::from("content.text.value"), Value::Number(1.0)),
+        (Rc::from("appearance.border.radius.top"), Value::Number(4.0)),
+        (Rc::from("appearance.border.radius.start"), Value::Number(6.0)),
+    ]
+    .into_iter()
+    .collect();
+    // The map arrives at runtime: written straight into its cell.
+    let mut cx = Runtime::cx(&mut h.rt.w, &mut *h.host);
+    let scope = scope::Scope {
+        cx: &mut cx,
+        g: &mut h.rt.g,
+        site: world::Site::Thing(s, LayerKind::Own),
+        event: None,
+    };
+    let cell = scope.find_var("map").unwrap();
+    h.rt.g.write(cell, Value::record(entries));
+    assert_eq!(
+        h.leaf(a, "layout.distribution.padding.top"),
+        Value::Number(2.0),
+        "a leaf key beats its group"
+    );
+    assert_eq!(
+        h.leaf(a, "layout.distribution.padding.start"),
+        Value::Number(5.0),
+        "an alias beats the group"
+    );
+    assert_eq!(h.leaf(a, "layout.distribution.padding.bottom"), Value::Number(8.0));
+    assert_eq!(h.leaf(a, "geometry.size.width"), Value::Number(20.0));
+    assert_eq!(h.leaf(a, "geometry.size.height"), Value::Number(10.0));
+    assert_eq!(
+        h.leaf(a, "structure.template"),
+        Value::Boolean(false),
+        "static leaves never come from a spread"
+    );
+    assert_eq!(h.leaf(a, "content.text.value"), Value::text(""), "a value that does not fit is skipped");
+    assert_eq!(
+        h.leaf(a, "appearance.border.radius.top-start"),
+        Value::Number(6.0),
+        "the later equal key wins"
+    );
+    let mut codes = codes(&mut h);
+    codes.sort();
+    codes.dedup();
+    assert_eq!(codes, ["R7015", "R7016"]);
 }
 
 #[test]
