@@ -965,16 +965,28 @@ impl InputState {
         (edits && self.texts.get(&focused).is_some_and(TextInput::editing)).then_some(focused)
     }
 
+    /// Focus leaves the input, in whatever task moved it (I4, 06 §9.3 item
+    /// 7): a running composition enters the value through the input
+    /// pipeline, and the value and selection are written. The leave commit
+    /// comes back for the caller to deliver after that, where its task
+    /// puts it.
+    fn leave_session(&mut self, cx: &mut Cx<'_>, input: ThingId) -> Option<Commit> {
+        let model = self.texts.get_mut(&input)?;
+        let mut outcome = model.focus_lost(cx.t, &UNICODE);
+        let commit = outcome.commit.take();
+        self.apply(cx, input, outcome);
+        commit
+    }
+
     /// The leave commit of a press that takes focus from the input (I4,
     /// 06 §9.3 item 4): its session ends, and `input.commit` is dispatched
     /// and its emits drained before the press. The focus stays until the
     /// press's own built-ins move it.
     fn commit_leave(&mut self, cx: &mut Cx<'_>, input: ThingId) {
-        let Some(model) = self.texts.get_mut(&input) else { return };
-        let mut outcome = model.focus_lost(cx.t, &UNICODE);
-        let commit = outcome.commit.take();
-        model.focus_gained(cx.t, true);
-        self.apply(cx, input, outcome);
+        let commit = self.leave_session(cx, input);
+        if let Some(model) = self.texts.get_mut(&input) {
+            model.focus_gained(cx.t, true);
+        }
         if let Some(commit) = commit {
             let (event, payload) = commit_event(&commit);
             cx.dispatch(input, &event, &payload);
@@ -1003,16 +1015,11 @@ impl InputState {
         }
         if old != next {
             if let Some(old) = old
-                && let Some(model) = self.texts.get_mut(&old)
+                && let Some(commit) = self.leave_session(cx, old)
+                && self.committed != Some(old)
+                && cx.pipeline.entry_of(old).is_some()
             {
-                let mut outcome = model.focus_lost(cx.t, &UNICODE);
-                let commit = outcome.commit.take().filter(|_| self.committed != Some(old));
-                self.apply(cx, old, outcome);
-                if let Some(commit) = commit
-                    && cx.pipeline.entry_of(old).is_some()
-                {
-                    queue_commit(cx, old, &commit, false);
-                }
+                queue_commit(cx, old, &commit, false);
             }
             if let Some(next) = next
                 && self.is_text_input(cx, next)
@@ -1205,8 +1212,9 @@ impl InputState {
         cx.begin(TaskKind::Layout);
         if let Some(lost) = lost {
             // 06 §7.5 item 3: the nearest focusable ancestor, or nothing. A
-            // mounted input that stopped editing commits (I4); its keys run
-            // even when it became disabled or invisible.
+            // mounted input that stopped editing takes its composition into
+            // the value, writes it and commits (I4, 06 §9.3 item 7); the
+            // commit's keys run even when it became disabled or invisible.
             let mounted = cx.pipeline.entry_of(lost).is_some();
             let next = if mounted {
                 let tree = cx.tree();
@@ -1214,11 +1222,8 @@ impl InputState {
             } else {
                 None
             };
-            if mounted && let Some(model) = self.texts.get_mut(&lost) {
-                let mut outcome = model.focus_lost(cx.t, &UNICODE);
-                if let Some(commit) = outcome.commit.take() {
-                    queue_commit(cx, lost, &commit, true);
-                }
+            if mounted && let Some(commit) = self.leave_session(cx, lost) {
+                queue_commit(cx, lost, &commit, true);
             }
             if !mounted {
                 self.focus.forget(lost);

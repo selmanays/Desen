@@ -1,0 +1,62 @@
+//! The focused text input's session against the fake scene: how its edits,
+//! its composition and its commit reach the design when the session ends
+//! (06 §9.3, schema/03 I3–I6).
+
+use super::*;
+
+/// The input scene launched and laid out, with input 5 focused by Tab.
+fn focused_input() -> (Rc<RefCell<Fake>>, Live, Engine) {
+    let (fake, live) = input_scene();
+    let mut engine = Engine::with_program(Box::new(live.clone()));
+    engine.send(launch(1.0, 400.0, 300.0));
+    tick(&mut engine, 2.0);
+    engine.send(key(3.0, 100, "Tab", false));
+    tick(&mut engine, 3.5);
+    assert_eq!(engine.focused(), Some(5));
+    (fake, live, engine)
+}
+
+/// Records each `input.commit` at input 5: its `value` and what the input's
+/// `input.value` leaf held when it was dispatched.
+fn commits(live: &Live) -> Rc<RefCell<Vec<(Option<program::Field>, Option<Value>)>>> {
+    let seen = Rc::new(RefCell::new(Vec::new()));
+    let record = seen.clone();
+    live.on(
+        5,
+        "input.commit",
+        Box::new(move |fake, payload| {
+            record.borrow_mut().push((payload.get("value").cloned(), fake.leaf(5, "input.value")));
+            false
+        }),
+    );
+    seen
+}
+
+/// An IME preedit with its cursor at its end.
+fn compose(t: f64, id: u64, preedit: &str) -> Message {
+    let cursor = u32::try_from(preedit.chars().count()).unwrap_or(u32::MAX);
+    text_event(t, id, TextEvent::Compose { text: preedit.into(), cursor })
+}
+
+/// 06 §9.3 items 3 and 7, §7.5: the composition's own handler hides the
+/// input, so the layout task after it takes focus away. The preedit enters
+/// the value and `input.value` is written before the leave commit.
+#[test]
+fn focus_lost_in_a_layout_task_writes_the_finished_preedit_before_the_commit() {
+    let (fake, live, mut engine) = focused_input();
+    live.on(
+        5,
+        "interaction.keyboard.composition",
+        Box::new(|fake, _| {
+            fake.set(5, "existence.visible", Value::Boolean(false));
+            false
+        }),
+    );
+    let seen = commits(&live);
+    engine.send(compose(4.0, 1, "xy"));
+    tick(&mut engine, 4.5);
+    assert_eq!(engine.focused(), None);
+    assert_eq!(fake.borrow().leaf(5, "input.value"), Some(text("abcxy")));
+    let committed = Some(program::Field::Value(text("abcxy")));
+    assert_eq!(*seen.borrow(), [(committed, Some(text("abcxy")))], "the value is written before the commit");
+}

@@ -19,6 +19,7 @@ use crate::runtime::BindSource;
 use crate::value::{Color, Value};
 
 mod depth;
+mod editing;
 mod semantics;
 
 type Rule = Box<dyn Fn(&Geometry<'_>) -> Value>;
