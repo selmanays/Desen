@@ -104,7 +104,7 @@ Gradient = { stops: list<{ at: f32, color: RGBA8 }> } and one of:
 7. **Resource'lar.** `resources.add`, bu Frame'de ilk kez kullanılan resource'ları taşır. `resources.remove`, bu Frame'den sonra hiçbir part'ın kullanmadığı id'lerdir; renderer onları bırakır.
 8. **Glyph'ler.** Glyph outline'ları core'dan gelir, em birimindedir ve renderer hiçbir zaman font parse etmez. Sentetik bold ve oblique glyph resource'una işlenmiştir. `color-layers`, COLR version 0 renkli glyph'lerin katmanlarıdır; `foreground` part'ın paint'ini kullanır. Text part'ının `glyphs` konumları layer space'indedir ve `size` em başına pikseldir.
 9. **Image'lar.** Image resource'ları core'un çözdüğü piksellerdir: package asset'leri, kullanıcı dosyaları, fetch edilen image'lar ve contract'tan gelen `file` değerleri. Density variant'ının seçimi paint'tedir ([schema/02](schema/02-appearance-content.md)).
-10. **Boya sırası.** Bir layer'ın part'ları listedeki sırayla, alttan üste boyanır. Bir `layer` part'ı, kendi layer'ını efektleriyle birlikte o konumda boyar.
+10. **Boya sırası.** Bir layer'ın part'ları listedeki sırayla, alttan üste boyanır. Bir `layer` part'ı, kendi layer'ını efektleriyle birlikte o konumda boyar. Bir `rect` part'ı alttan üste şöyle boyanır: dış gölgeler (`shadows`'un son elemanından ilkine), `fill`, inset gölgeler (son elemandan ilkine), `borders`. Gölgelerin şekli [schema/02](schema/02-appearance-content.md) PA5'tedir. PA9 bu adımların arasına başka bir boya koyduğunda (bir image fill, içerik, children) core thing'i birden fazla part'a böler.
 11. **Layer efektleri.** Bir layer şu sırayla birleştirilir:
     1. `backdrop`: `rect` ve `radii` şeklinin içinde, arkada zaten boyanmış olan σ = `blur` ÷ 2 ile bulanıklaştırılır ve saturation'ı `saturation` çarpanıyla artırılır;
     2. part'lar ve child layer'lar boyanır; `clip` onları kırpar;
@@ -189,7 +189,7 @@ launch = { seed: u64, environment: EnvironmentValues, storage: map<bytes32, byte
 
 1. `seed`, `uid()` stream'inin başlangıç değeridir. Shell her açılışta platformun rastgelelik kaynağından yeni bir seed üretir.
 2. `environment` tamdır: her alan dolu (§4.5).
-3. `storage`, package'ın saklanan değerlerinin tamamıdır: 32 byte'lık adresten blob'a bir map. Mount sadece bu snapshot'ı okur; yazmalar `storage-write` request'i olarak çıkar (§5.5). Embedded package'lar shell storage'ına hiç dokunmaz.
+3. `storage`, package'ın saklanan değerlerinin tamamıdır: 32 byte'lık adresten blob'a bir map. Mount core'un persistence store'unu okur; store bu snapshot'la başlar ve core'un yazımlarıyla güncellenir ([04](04-state-data-contract.md) §3.3). Yazmalar `storage-write` request'i olarak çıkar (§5.5). Embedded package'lar shell storage'ına hiç dokunmaz.
 4. `deep-link`, app bir URL ile açıldıysa o URL'dir. Launch stack'i [03](03-things.md) ve [schema/04](schema/04-state-logic-data.md)'teki route kurallarıyla kurulur.
 5. `cursors`, shell'in platformda doğrudan gösterebildiği `Cursor` symbol'leridir (§5.8).
 6. Launch task'ının anlamı [07](07-runtime.md)'dedir.
@@ -214,7 +214,7 @@ Her input bir task'tır. Hangi input'ların gesture chain başlattığı ve disp
 
 1. **Konumlar** mantıksal pencere px'idir: device px ÷ `density`, origin sol üst.
 2. **`modifiers`** `{ shift, alt, ctrl, cmd: boolean }`'dur. AltGr ne `ctrl` ne `alt` olarak bildirilir. `mod`'u core platforma göre hesaplar ([06](06-behavior.md)).
-3. **`wheel`.** Shell delta'yı platformun verdiği birimde gönderir; core onu environment'taki scroll satır boyuyla (§4.5; yoksa WHEEL_LINE) ve WHEEL_PAGE ile px'e çevirir ([07](07-runtime.md)). `phase` trackpad jest'inin evresidir ve mouse wheel'inde `none`'dır. `momentum` trackpad'in atalet input'larını işaretler. Wheel sequence'ı ve scroller seçimi [schema/03](schema/03-interaction-input.md)'tedir.
+3. **`wheel`.** Shell delta'yı platformun verdiği birimde gönderir; core onu environment'taki scroll satır boyuyla (§4.5; yoksa WHEEL_LINE) ve WHEEL_PAGE ile px'e çevirir ([07](07-runtime.md)). `phase` trackpad jest'inin evresidir ve mouse wheel'inde `none`'dır. `momentum` trackpad'in atalet input'larını işaretler. Tarayıcı cihazı ve ataleti açmadığı için web shell her wheel input'unu `source: mouse`, `phase: none`, `momentum: false` olarak gönderir; tarayıcının atalet olayları sıradan wheel input'larıdır. Wheel sequence'ı ve scroller seçimi [schema/03](schema/03-interaction-input.md)'tedir.
 4. **`gesture`** native shell'lerin trackpad jest'leridir. Web shell pinch'i tarayıcının bildirdiği gibi ctrl basılı bir `wheel` input'u olarak gönderir.
 5. **`key`.** Key adları ve chord'lar [06](06-behavior.md)'dadır. İşletim sisteminin ayırdığı tuşlar (uygulama değiştirme, çıkış, pencere kapatma, ekran görüntüsü) core'a hiç ulaşmaz. Key adı listesinde olmayan tuşları (CapsLock, NumLock, medya tuşları gibi) shell göndermez. `physical` her key input'unda bulunur. `text`, basışın ekleyeceği metindir ya da `none`'dır (§6.3).
 6. **`clipboard`**, platformun Edit menüsünden, text'in edit menüsünden (§5.10) ya da bir shell komutundan gelen clipboard komutudur. mod+c, mod+x ve mod+v `key` input'u olarak gelir; onları core'un yerleşik tuş zinciri clipboard komutuna çevirir ([06](06-behavior.md)).
@@ -317,7 +317,7 @@ Her request type'lı veridir. `id` taşıyan request'lerin cevabı o id ile geli
 | `http-cancel` | bir `http` ya da `image-fetch` request'inin `id`'si | — |
 | `image-fetch` | `id`, `url` | `response` |
 | `storage-write` | `key: bytes32`, `value: bytes` | — |
-| `storage-delete` | `key: bytes32` | — |
+| `storage-delete` | `key: bytes32` | — (language 1'de core bunu hiç göndermez; §5.5) |
 | `credential-store` | `slot: text`, `value: text`, `persist: boolean` | — |
 | `credential-clear` | `slots: list<text>` | — |
 | `clipboard-write` | `text` | — |
@@ -379,7 +379,7 @@ Part = { name: text, filename: text?, type: text, content: bytes | File }
 2. Shell sadece adresleri ve blob'ları görür. Package adını, key'i ve değerin anlamını göremez.
 3. Shell'in storage'ı app başınadır; bir app tek bir package çalıştırır ve package'ın version'ları aynı adresleri kullanır. Native shell'ler uygulamanın veri klasöründe, web shell origin storage'ında saklar.
 4. `storage-write`, bir değerin değiştiği her task'ın commit'inde çıkar.
-5. Launch snapshot'ında decode edilemeyen ya da artık type'ına uymayan bir blob için core varsayılanı kullanır (R7009) ve o adrese bir `storage-delete` gönderir.
+5. Launch snapshot'ında decode edilemeyen ya da artık type'ına uymayan bir blob için core varsayılanı kullanır (R7009); blob silinmez ([04](04-state-data-contract.md) §3.4 madde 4), çünkü aynı adresi kullanan başka bir version, örneğin bir rollback'ten sonra yenisi, onu hâlâ çözebilir.
 
 ### 5.6 File'lar
 

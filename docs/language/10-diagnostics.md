@@ -16,7 +16,9 @@ Bu bölüm engine'in bir package, tek bir değer ya da çalışan bir tasarım h
    |---|---|---|
    | D, D45xx hariç | Package geçersizdir ve publish edilemez. Editor düzenlemeye ve preview'a devam eder ([08](08-document-editor.md)). | Package geçerlidir. Hiçbir şeyi engellemez. |
    | D45xx | Deploy check'i başarısız kılar: package o `bindings.json`'ı kullanan app'e release edilmez ([04](04-state-data-contract.md), [09](09-engine-publish-security.md)). Publish'i engellemez. | — |
-   | R | Bir işlem başarısız oldu ve [07](07-runtime.md)'deki başarısızlık kuralı uygulandı: rollback, schema default'u, mount edilmeme ya da `error` status'ü. Hiçbir şeyi engellemez. | Engine bir şeyi yok saydı, atladı ya da ayarladı ve devam etti. Hiçbir şeyi engellemez. |
+   | R | Tipik anlamı: bir işlem başarısız oldu ve [07](07-runtime.md)'deki başarısızlık kuralı uygulandı: rollback, schema default'u, mount edilmeme ya da `error` status'ü. Hiçbir şeyi engellemez. | Tipik anlamı: engine bir şeyi yok saydı, atladı ya da ayarladı ve devam etti. Hiçbir şeyi engellemez. |
+
+   R satırı tanım değildir: bir R kodunun etkisi, seviyesinden bağımsız olarak kuralın sahibi olan bölümdedir (§5.4 madde 2). Örneğin R7203 (E) event'i düşürür ve değer sürer; R7208 (W) handle'ı başarısız kılar.
 
 4. **Sabit seviye.** Bir kodun seviyesi registry'dedir. Hiçbir package, manifest, editor, CLI ya da shell ayarı bir kodun seviyesini değiştirmez, onu susturmaz ya da yeni bir kod tanımlamaz.
 5. **Tek registry.** §6 language 1'in kodlarının tek listesidir. Diğer bölümler bir kodu sadece numarasıyla anar ve hangi durumda verildiğini söyler.
@@ -318,7 +320,7 @@ Registry'nin "Aşama" sütunu her D kodunu hangi aşamanın verdiğini gösterir
 | D1001 | E | check | A declaration, `let`, action `each` alias, `structure.each` alias or lambda parameter that reuses a visible name. |
 | D1002 | E | check | An `@name` that resolves to two things at the same distance. |
 | D1003 | E | check | A reference into a repeated thing from outside it without copy keys, including an `events.listen` key. |
-| D1004 | E | check | A bare name with more than one candidate: a symbol member, assets of different kinds, a template or a screen. |
+| D1004 | E | check | A bare name with more than one candidate: a symbol member and an asset, or assets of different kinds. `structure.instance` and a manifest `entry` have one candidate kind only, a template or a screen. |
 | D1005 | E | check | A reserved or conflicting name: `_` as a name, symbol member, record field or value outside patterns and the last guard arm; a reserved word, a built-in type name, `bind` or an uppercase-initial word as a symbol member, mode name, screen, template, asset or font family name; a declared `$item` or `$index`, except `$item` as the element alias and `$index` as the index alias in the `as` of a `structure.each`; a screen or template named `back`, `url` or `else`; a custom event named `else`. |
 | D1006 | E | check | A `$x` that resolves to no declaration. |
 | D1007 | E | check | An `@name` that resolves to no thing. |
@@ -331,8 +333,8 @@ Registry'nin "Aşama" sütunu her D kodunu hangi aşamanın verdiğini gösterir
 | D1106 | E | check | An `alias::` that names no direct dependency. |
 | D1107 | E | check | An unknown asset. |
 | D1601 | E | check | `events.on.N`, `events.capture.N` or `events.listen.T.N`: no custom event N resolves. |
-| D1602 | E | check | `events.on.N`: N resolves to more than one declaration among the descendants. |
-| D1603 | E | check | `emit N`: N is not declared on the thing or on a lexical ancestor in its file. |
+| D1602 | E | check | `events.on.N`, `events.capture.N` or `events.listen.T.N`: N resolves to more than one declaration among the descendants. |
+| D1603 | E | check | `emit N`: N resolves neither on the thing (on an instance, including its template's interface) nor on a lexical ancestor in its file. |
 | D1605 | E | check | The number of copy keys in `@name[k…]` does not match the repeated things crossed. |
 | D2101 | E | check | A record literal on a group or alias, or any value on a group that has neither a shorthand nor a composite type. |
 | D2102 | E | check | An unknown path, including `<leaf>.<field>` forms, removed paths, physical sides, symbol entries used as paths and unknown request paths. |
@@ -392,12 +394,12 @@ Registry'nin "Aşama" sütunu her D kodunu hangi aşamanın verdiğini gösterir
 | D2701 | E | check | A key argument of the wrong form: an event filter that is not a literal of the declared type, a missing required key argument, more arguments than the key takes, arguments on a key that takes none, or a second `logic.when` argument other than `changes`. |
 | D2704 | E | check | `[tree f: v]` applied to a value that is not a tree type. |
 | D2705 | E | check | A `copy` operand of a type that cannot be copied. |
-| D2706 | E | check | A write to a target that cannot be written: a derived state, a parameter without `bind`, a `let` local, a source itself or its `status`, `error`, `more`, `reloading` or `paging`, a `source` or `handle` parameter, or another thing's state. |
+| D2706 | E | check | A write to a target that cannot be written: a derived state, a parameter without `bind`, a `let` local, a source itself or its `status`, `error`, `more`, `reloading` or `paging`, or a `source` or `handle` parameter. |
 | D2707 | E | check | An action where a value is required; in an action slot, an item that is not an action, `prevent`, `stop`, `close`, a `match`, a list or a hole; a list directly inside an action list; or a right side of `set` or `let` that is an action other than `invoke`, `after` or `every`. |
 | D3001 | E | check | A required parameter without a value: an instance argument, a field of a `navigate` or `open` record, or an argument of a system request. |
 | D3002 | E | check | A `bind` argument that is not an lvalue of the exact type, covariant `bind symbol` and `bind any` excepted. |
 | D3003 | E | check | `structure.slot.fill` on a thing not written directly in an instance body, a fill that names no placeholder of the template, or an unmarked fill when the template has no `default` placeholder. |
-| D3004 | E | check | `existence.mounted` reads a declaration of the thing itself other than its `structure.each` aliases, `self`, or an `@name` that resolves to the thing or a descendant. |
+| D3004 | E | check | `existence.mounted` reads a declaration of the thing itself other than its `structure.each` aliases, `self`, or an `@name` that resolves to the thing or a descendant; or an instance argument reads the instance's own `state.local`, `state.derived` or `data.binding` declaration. |
 | D3006 | E | check | A screen or contract member referenced outside a screen file. |
 | D3007 | E | check | `state.persistence` outside a screen file. |
 | D3008 | E | check | `structure.parameters` or `events.custom` on an instance. |

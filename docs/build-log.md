@@ -4,6 +4,32 @@ MVP'nin inşası sırasında yapılanların kısa kaydı. En yeni kayıt en üst
 
 ## 2026-09-27
 
+**03:55 — Engine'in ilk parçaları ve yapıştırma.**
+- Engine'in mesaj akışı hazır: aynı pointer'ın ardışık move'ları ve progress'ler birleşiyor, zaman geri gitmiyor.
+- `load` adımları hazır: hash, archive, header, engine gereksinimi ve parse. Playground arşivden okunuyor.
+- Yapıştırılan içerik artık mod+v `key` input'unun `clipboard` alanıyla geliyor (09 §4.4). Wire biçimi 2. sürüme geçti.
+- `desen serve --package` paketi her istekte yeniden arşivliyor. `scripts/playground.sh` build edip sunuyor.
+
+**03:45 — 2. dalga başladı.**
+- `eval`: ifade anlamı ve function kütüphanesi.
+- `check`: checker, `check-value`, `desen check` ve `desen fmt`.
+- `runtime`: thing ağacı, template ve instance'lar, `each`, spread, action'lar, event'ler, watcher'lar, transaction'lar, persistence ve launch.
+- `paragraph`: paragraf düzeni ve diğer modüllere adaptörler.
+
+Bu dalganın ortak arayüzleri önce yazıldı:
+- `eval::Env`: evaluator ile runtime arasındaki sınır.
+- `Value::Thing`: runtime'daki thing referansı.
+- `types::lower`: belge tip node'larını ve schema tip metinlerini semantik tiplere çeviriyor. Schema'daki 288 leaf tipinin hepsi okunuyor.
+
+**03:40 — 1. dalga birleşti.**
+- `syntax`: bütün gramer, belge modeli, note'lar ve canonical printer. Playground ve örneklerdeki 42 `.dsn` bloğu birebir round-trip ediyor. 1.500 rastgele belge ve 3.000 bozulmuş metinde panic yok.
+- `schema`: 785 entry, schema/00 §2'deki bütün alanlar, §19 lint'i.
+- `base`: deterministik math (1 ulp içinde), SHA-256, JSON, ECMAScript sayı metni, SplitMix64, `DSNPKG1`.
+- `unicode`: NFC, grapheme ve kelime sınırları. Resmî Unicode 16 conformance testlerinin hepsi ve Node Intl.Segmenter ile birebir karşılaştırma geçiyor. Satır kırma UAX #14'e göre çalışıyor.
+- `text`: TrueType ve variable font okuma, Google Sans 400–700 düz ve italic, kerning ve mark konumları (CoreText ile aynı sonuç), shaping.
+- `render`: CPU renderer. Anti-aliasing, katmanlar, köşe yuvarlama, kenarlıklar, gradient'ler, gölgeler ve glyph'ler çalışıyor. Tam kare 8,2 ms, damage'lı yeniden çizim 0,25 ms.
+- `shell`: wasm C ABI'si, ikili wire biçimi (Rust ve JS birebir), tarayıcı katmanı (pointer, klavye, IME, clipboard, storage, cursor) ve `desen serve`.
+
 **03:35 — Layout, paint ve etkileşim birleşti.**
 - `layout`: bütün flow'lar (grid ve wrap dahil), boyutlar, min/max, konumlar, scroll, zoom, virtualization ve space dönüşümleri. 76 test. 5352 node'luk bir ağaç 0,79 ms'de yerleşiyor.
 - `paint`: Frame üretimi, kararlı id'ler, damage, pixel snapping, glyph resource yaşam döngüsü ve scrollbar'lar. 48 test.
@@ -32,6 +58,15 @@ MVP'nin inşası sırasında yapılanların kısa kaydı. En yeni kayıt en üst
 **02:20 — Doküman düzeltmeleri başladı.** Sample ve playground incelemesinin bulduğu çelişkiler üç kümede düzeltiliyor (editor komutları, dil anlamı, MVP ve engine sınırı), ardından bütün dokümanlarda çelişki taraması yapılıyor.
 
 ## Açık kararlar (sabah onayın gereken)
+
+- **Web'de native edit menüsü (U9.4).** Tarayıcı kendi context menüsünü istek üzerine açamıyor. 09 §5.10'a göre web shell `edit-menu` isteğini yok sayıyor; kopyala, kes ve yapıştır tuş chord'larıyla ve tarayıcının Edit menüsüyle çalışıyor. İki yol var:
+  - Tarayıcının menüsünü odaktaki metin alanında kendiliğinden açmasına izin vermek. Bu durumda tasarımın `prevent`'i web'de menüyü iptal edemez.
+  - Kısıtı decisions.md #15'e not olarak eklemek.
+- **Shadow token'ı.** tokens.md artık shadow token'ını `list<Shadow>` type'lı bir leaf token'ı olarak tanımlıyor. `appearance.effect.shadow` birden çok gölge taşıyan bir leaf olduğu için bu seçildi. Tek bir `Shadow` token'ı da listenin elemanı olabiliyor. U7.2 "composite token bir group'a verilir" diyordu; shadow bu açıdan istisna oldu. Onayın gerekiyor.
+- **mvp.md örneği.** Properties panel örneğindeki `manipulation.draggable [true]` satırı `[move]` oldu. Bu satırın type'ı `move | copy | link` olduğu için `true` geçersizdi.
+- **language.md'de iki netleştirme.** Anlam değişmedi, onaylanmış metin daha kesin hale geldi:
+  - Satır kırma eşikleri açıkça yazıldı: 4'ten fazla eleman ya da 2 seviyeden derin iç içelik. U10'daki kuralın aynısı.
+  - `none` bir satırı atanmamış bıraktığında önce daha zayıf kaynağın (template satırı ya da spread), o da yoksa schema default'unun geçerli olduğu yazıldı. 03 §11 ile uyum için.
 
 - **Font'lar.** İnternetten indirmeden, diskteki açık lisanslı dosyalar kullanıldı. `sans` için Google Sans variable font'ları seçildi (SIL OFL 1.1): ağırlıklar 400–700, düz ve italic. `mono` için Liberation Mono 1.04 kullanıldı; lisansı Liberation 1.x lisansıdır ve 700 ağırlığı yoktur. Tam OFL metni ve daha iyi bir mono font için indirme onayı gerekiyor.
 - **Unicode verisi.** Spec Unicode 16.0.0'ı sabitliyor. Resmî UCD dosyaları diskte yok, bu yüzden veriler şöyle toplandı:
