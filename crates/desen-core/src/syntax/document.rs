@@ -1,0 +1,304 @@
+//! The document model (spec 08 §1): `desen::Package` and its nodes.
+//!
+//! Things live in a flat arena per file and refer to their children by
+//! `ThingId` (docs/engineering.md, "Veri tasarımı"). Maps whose canonical
+//! order is not byte order are vectors kept in canonical order (08 §3).
+
+use std::collections::BTreeMap;
+
+use crate::value::Value;
+
+/// Comments of a whole file (08 §1.5).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct FileNote {
+    pub head: Vec<String>,
+    pub tail: Vec<String>,
+}
+
+/// Comments of a line that cannot open a body.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct LineNote {
+    pub before: Vec<String>,
+    pub after: Option<String>,
+}
+
+/// Comments of a construct that can own a body.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Note {
+    pub before: Vec<String>,
+    pub after: Option<String>,
+    pub end: Vec<String>,
+}
+
+impl FileNote {
+    pub fn is_empty(&self) -> bool {
+        self.head.is_empty() && self.tail.is_empty()
+    }
+}
+
+impl LineNote {
+    pub fn is_empty(&self) -> bool {
+        self.before.is_empty() && self.after.is_none()
+    }
+}
+
+impl Note {
+    pub fn is_empty(&self) -> bool {
+        self.before.is_empty() && self.after.is_none() && self.end.is_empty()
+    }
+}
+
+/// An argument, property or option value with its comments.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Member {
+    pub value: Value,
+    pub note: Option<LineNote>,
+}
+
+impl Member {
+    pub fn new(value: Value) -> Self {
+        Member { value, note: None }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct ThingId(pub u32);
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Thing {
+    pub name: String,
+    /// One-segment names without `$`, in byte order.
+    pub arguments: BTreeMap<String, Member>,
+    /// Canonical key text to member, in key order (08 §3.2).
+    pub properties: Vec<(String, Member)>,
+    /// Source order.
+    pub children: Vec<ThingId>,
+    pub note: Option<Note>,
+    /// Only on the root thing of a file.
+    pub file: Option<FileNote>,
+}
+
+impl Thing {
+    pub fn new(name: &str) -> Self {
+        Thing {
+            name: name.to_string(),
+            arguments: BTreeMap::new(),
+            properties: Vec::new(),
+            children: Vec::new(),
+            note: None,
+            file: None,
+        }
+    }
+
+    pub fn property(&self, key: &str) -> Option<&Member> {
+        self.properties.iter().find(|(k, _)| k == key).map(|(_, m)| m)
+    }
+}
+
+/// The things of one screen or template file.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ThingTree {
+    pub things: Vec<Thing>,
+    pub root: ThingId,
+}
+
+impl ThingTree {
+    pub fn get(&self, id: ThingId) -> Option<&Thing> {
+        self.things.get(id.0 as usize)
+    }
+
+    pub fn root(&self) -> Option<&Thing> {
+        self.get(self.root)
+    }
+}
+
+/// A manifest section (`uses` or `renames`); absent when it has no lines.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Section<T> {
+    pub entries: Vec<T>,
+    pub note: Option<Note>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Use {
+    pub alias: String,
+    /// `"owner/name@x.y.z"`.
+    pub pin: String,
+    pub note: Option<LineNote>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Rename {
+    pub kind: String,
+    pub from: String,
+    pub to: String,
+    pub note: Option<LineNote>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Manifest {
+    pub owner: String,
+    pub name: String,
+    /// `version`, `engine` and `entry`, in that order.
+    pub options: Vec<(String, Member)>,
+    pub uses: Option<Section<Use>>,
+    pub renames: Option<Section<Rename>>,
+    /// `before` holds the comments between `desen N` and `package`.
+    pub note: Option<Note>,
+    /// `head` is always empty.
+    pub file: Option<FileNote>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Field {
+    pub name: String,
+    pub ty: Value,
+    pub note: Option<LineNote>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Param {
+    pub name: String,
+    pub ty: Value,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct MemberDecl {
+    pub name: String,
+    pub params: Vec<Param>,
+    pub result: Value,
+    /// Canonical option order (08 §3.3).
+    pub options: Vec<(String, Member)>,
+    pub note: Option<Note>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct TypeDecl {
+    pub name: String,
+    pub key: Option<String>,
+    pub fields: Vec<Field>,
+    /// The type of `type X = T`; `fields` is then empty.
+    pub alias: Option<Value>,
+    pub note: Option<Note>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Contract {
+    pub types: Vec<TypeDecl>,
+    pub data: Vec<MemberDecl>,
+    pub actions: Vec<MemberDecl>,
+    pub file: Option<FileNote>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct TypeFile {
+    pub types: Vec<TypeDecl>,
+    pub file: Option<FileNote>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Axis {
+    pub name: String,
+    pub modes: Vec<String>,
+    pub note: Option<LineNote>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ModeValue {
+    pub mode: String,
+    pub value: Value,
+    pub note: Option<LineNote>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct VarEntry {
+    /// A NAME or an INT, as written.
+    pub name: String,
+    /// The single value; `none` in the per-mode form.
+    pub value: Value,
+    /// `None` in the single-value form.
+    pub modes: Option<Vec<ModeValue>>,
+    pub note: Option<Note>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Collection {
+    pub name: String,
+    pub ty: Value,
+    pub axis: Option<Axis>,
+    pub entries: Vec<VarEntry>,
+    pub note: Option<Note>,
+    pub file: Option<FileNote>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Sample {
+    pub name: String,
+    /// Canonical option order (08 §3.3).
+    pub options: Vec<(String, Member)>,
+    pub note: Option<Note>,
+    pub file: Option<FileNote>,
+}
+
+/// A package's document (08 §1.2). Assets and vendored packages are not
+/// part of this front end.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Package {
+    /// The N of `desen N`.
+    pub language: u32,
+    pub manifest: Manifest,
+    pub contract: Option<Contract>,
+    pub types: Option<TypeFile>,
+    pub variables: BTreeMap<String, Collection>,
+    pub screens: BTreeMap<String, ThingTree>,
+    pub templates: BTreeMap<String, ThingTree>,
+    pub samples: BTreeMap<String, Sample>,
+}
+
+/// The document of one parsed `.dsn` file.
+#[derive(Debug, Clone, PartialEq)]
+pub enum File {
+    Package { language: u32, manifest: Manifest },
+    Contract(Contract),
+    Types(TypeFile),
+    Variables(Collection),
+    Sample(Sample),
+    Thing(ThingTree),
+}
+
+/// The grammar of a `.dsn` file, chosen by its path (01 §6.2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FileKind {
+    Package,
+    Contract,
+    Types,
+    Variables,
+    Screen,
+    Template,
+    Sample,
+}
+
+impl FileKind {
+    /// The kind and declaration stem for a package-relative path.
+    pub fn of_path(path: &str) -> Option<(FileKind, &str)> {
+        match path {
+            "package.dsn" => return Some((FileKind::Package, "package")),
+            "contract.dsn" => return Some((FileKind::Contract, "contract")),
+            "types.dsn" => return Some((FileKind::Types, "types")),
+            _ => {}
+        }
+        let (folder, file) = path.split_once('/')?;
+        let stem = file.strip_suffix(".dsn")?;
+        if stem.is_empty() || stem.contains('/') {
+            return None;
+        }
+        let kind = match folder {
+            "variables" => FileKind::Variables,
+            "screens" => FileKind::Screen,
+            "templates" => FileKind::Template,
+            "samples" => FileKind::Sample,
+            _ => return None,
+        };
+        Some((kind, stem))
+    }
+}
