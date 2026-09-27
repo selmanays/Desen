@@ -253,7 +253,8 @@ pub(super) struct Info {
     /// node's world origin in the previous layout (S13, `mark_anchor_path`).
     pub anchor_was: Option<Point>,
     /// An ancestor-or-self of a thing this layout must lay out (S7 item 7,
-    /// [`Layout::lay_out`]): a virtual item so marked is never culled.
+    /// [`Layout::lay_out`]): a virtual item so marked is never culled, and
+    /// only a scroller so marked is one a reveal may move.
     pub kept: bool,
 }
 

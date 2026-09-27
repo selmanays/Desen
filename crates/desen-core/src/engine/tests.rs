@@ -1844,6 +1844,40 @@ fn a_revealed_row_stays_shown_when_its_scroll_loads_rows_above() {
 }
 
 #[test]
+fn a_focus_move_to_a_shown_row_keeps_the_view_when_rows_land_above() {
+    // Ten 50 px rows in a 100 px scroller, scrolled to 70: row 4 (world
+    // 50..100) is the anchor and row 5 (world 100..150) shows whole at
+    // 30..80. Tab's own handler adds a 20 px row above them; its default
+    // moves focus to row 5 in the same task.
+    let fake = rows_scene(10);
+    fake.borrow_mut().set(5, "interaction.focus.focusable", Value::Boolean(true));
+    let live = Live::new(&fake);
+    live.on(
+        1,
+        "interaction.keyboard.key",
+        Box::new(|f: &mut Fake, _| {
+            f.insert_before(3, 20, Some(2), &row(20.0));
+            false
+        }),
+    );
+    let mut engine = Engine::with_program(Box::new(live));
+    engine.send(launch(1.0, 400.0, 300.0));
+    tick(&mut engine, 2.0);
+    engine.send(wheel_at(3.0, 1, (50.0, 50.0), (0.0, 70.0), Modifiers::default()));
+    tick(&mut engine, 3.5);
+    assert_eq!(bounds(&engine, 5).y, 30.0);
+    engine.send(key(4.0, 2, "Tab", false));
+    tick(&mut engine, 4.5);
+    assert_eq!(engine.focused(), Some(5));
+    // The layout that applies the reveal anchors first (S13 items 2-3):
+    // the offset follows the 20 px, row 5 still shows whole, and the
+    // reveal computed from that layout's positions leaves it in place.
+    assert_eq!(bounds(&engine, 20).y, -90.0);
+    assert_eq!(bounds(&engine, 5).y, 30.0);
+    assert_eq!(offset_leaf(&fake), Some(pipeline::point_value(0.0, 90.0)));
+}
+
+#[test]
 fn a_reveal_is_computed_against_the_layout_that_applies_it() {
     let view = View {
         viewport: crate::layout::Size::new(400.0, 300.0),
