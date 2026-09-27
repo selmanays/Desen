@@ -44,6 +44,8 @@ web/tests/storage.test.mjs"
 # What the guard builds in both trees: HEAD's copy is used in each.
 DRIVER="crates/desen-shell-web/tests/playground_digest.rs
 crates/desen-shell-web/tests/playground_scenario/mod.rs"
+# The protected tests the guard runs at HEAD.
+GUARD_TESTS="web/tests/storage.test.mjs"
 
 against="${1:-main}"
 if [ $# -gt 1 ]; then
@@ -59,6 +61,21 @@ if ! git diff --quiet HEAD -- || ! git diff --cached --quiet --; then
   exit 2
 fi
 head=$(git rev-parse HEAD)
+
+# The guard runs these files from HEAD. A branch made before MVP 2 stage S0
+# has none of them yet; one that deletes them fails the guard.
+for path in $DRIVER $GUARD_TESTS; do
+  if git cat-file -e "$head:$path" 2>/dev/null; then
+    continue
+  fi
+  if git cat-file -e "$base:$path" 2>/dev/null; then
+    echo "FAIL: HEAD deletes $path, which the guard runs"
+    echo "trial-guard: 1 check(s) failed"
+    exit 1
+  fi
+  echo "trial-guard: HEAD has no $path, which the guard runs: the branch predates the trial guard (docs/mvp-2.md, stage S0); merge main first" >&2
+  exit 2
+done
 
 failures=0
 fail() {
