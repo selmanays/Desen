@@ -363,7 +363,10 @@ fn type_into(h: &mut Harness, field: ThingRef, text: &str) {
     h.time += 16.0;
     let host = &mut *h.host;
     h.rt.begin_task(host, TaskKind::Input { activation: true }, h.time);
-    assert!(matches!(h.rt.builtin_write(host, field, "input.value", Value::text(text)), Ok(true)));
+    assert!(matches!(
+        h.rt.builtin_write(host, field, crate::leaf!("input.value"), Value::text(text)),
+        Ok(true)
+    ));
     h.rt.end_task(host);
 }
 

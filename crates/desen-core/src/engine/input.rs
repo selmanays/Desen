@@ -1219,7 +1219,7 @@ impl InputState {
             if !self.is_text_input(cx, thing) {
                 continue;
             }
-            let value = match cx.leaf(thing, "input.value") {
+            let value = match cx.leaf(thing, leaf!("input.value")) {
                 Value::Text(v) => v,
                 _ => Rc::from(""),
             };
