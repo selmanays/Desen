@@ -224,13 +224,18 @@ pub unsafe fn interpret(this: Id_, event: Id_) {
 }
 
 /// Tells AppKit what applying a session changed.
-pub fn applied(this: Id_, applied: Applied) {
+pub fn applied(state: &ViewState, applied: Applied) {
+    let this = state.view;
     let context = own_input_context(this);
     if !context.is_null() {
         if applied.discard {
+            // What the input method does in answer is not heard. It calls
+            // back into the view, so no borrow is held across the send.
+            state.text.borrow_mut().set_discarding(true);
             // SAFETY: `-discardMarkedText` takes nothing; the document has
             // already dropped its marked range, as AppKit asks.
             unsafe { send::<_, ()>(context, sel!(c"discardMarkedText"), ()) };
+            state.text.borrow_mut().set_discarding(false);
         }
         if applied.changed {
             // SAFETY: `-invalidateCharacterCoordinates` takes nothing.

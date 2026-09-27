@@ -165,6 +165,11 @@ pub struct TextInputClient {
     selection: Range16,
     marked: Option<Range16>,
     press: Option<Press>,
+    /// The platform is telling the input method that its composition is
+    /// over ([`Applied::discard`]). What the input method does meanwhile,
+    /// committing what it had for one, belongs to a composition the core
+    /// already ended, and is not heard.
+    discarding: bool,
 }
 
 impl TextInputClient {
@@ -212,6 +217,12 @@ impl TextInputClient {
         self.marked = if session.reset { None } else { session.preedit.map(range) };
         self.session = Some(session.clone());
         Applied { discard, context_changed: used != self.uses_input_method(), changed }
+    }
+
+    /// Whether the platform is telling the input method to drop its
+    /// composition: set around `discardMarkedText`.
+    pub fn set_discarding(&mut self, discarding: bool) {
+        self.discarding = discarding;
     }
 
     /// The caret box in logical window px.
@@ -291,6 +302,9 @@ impl TextInputClient {
     /// Text with no press, or after the press's `key` input went (a press
     /// that typed before a composition it started), is `insert`.
     pub fn insert_text(&mut self, text: &str, replacement: Option<Range16>) -> Vec<InputKind> {
+        if self.discarding {
+            return Vec::new();
+        }
         if let Some(marked) = self.marked.take() {
             let mut inputs = self.compose_with_press();
             let inserted = self.splice(marked, text);
@@ -333,6 +347,9 @@ impl TextInputClient {
         selected: Range16,
         replacement: Option<Range16>,
     ) -> Vec<InputKind> {
+        if self.discarding {
+            return Vec::new();
+        }
         if text.is_empty() {
             let Some(marked) = self.marked.take() else {
                 if let Some(press) = self.press.as_mut() {
@@ -374,6 +391,9 @@ impl TextInputClient {
 
     /// `unmarkText`: the composition is committed as it stands.
     pub fn unmark_text(&mut self) -> Vec<InputKind> {
+        if self.discarding {
+            return Vec::new();
+        }
         let Some(marked) = self.marked.take() else { return Vec::new() };
         let mut events = self.compose_with_press();
         self.selection = Range16::caret(marked.end);
@@ -395,6 +415,9 @@ impl TextInputClient {
     /// the press ended it, the input method passes the press on. The
     /// press's `key` input goes when the press ends.
     pub fn do_command(&mut self) {
+        if self.discarding {
+            return;
+        }
         let composing = self.marked.is_some();
         let Some(press) = self.press.as_mut() else { return };
         press.answered = true;
@@ -822,6 +845,27 @@ mod tests {
         c.set_marked_text("y", Range16::caret(1), None);
         let closed = c.apply(&session(TextInputPhase::Close, "", (0, 0)));
         assert_eq!(closed, Applied { discard: true, context_changed: true, changed: true });
+    }
+
+    #[test]
+    fn what_the_input_method_does_while_it_discards_is_not_heard() {
+        let mut c = open("ab", 1);
+        c.set_marked_text("か", Range16::caret(1), None);
+        let mut reset = session(TextInputPhase::Update, "ab", (1, 1));
+        reset.reset = true;
+        assert!(c.apply(&reset).discard);
+        // An input method may answer discardMarkedText by committing what
+        // it had: the core ended that composition already.
+        c.set_discarding(true);
+        assert!(c.insert_text("か", None).is_empty());
+        assert!(c.set_marked_text("か", Range16::caret(1), None).is_empty());
+        assert!(c.unmark_text().is_empty());
+        c.do_command();
+        c.set_discarding(false);
+        assert_eq!(c.substring(Range16::new(0, 9)).unwrap().0, "ab");
+        assert_eq!(c.marked_range(), None);
+        // Afterwards the input method is heard again.
+        assert_eq!(c.insert_text("x", None), [text(TextEvent::Insert { text: "x".into() })]);
     }
 
     #[test]

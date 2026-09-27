@@ -656,7 +656,7 @@ fn apply_requests(state: &ViewState, requests: Vec<ShellRequest>) {
         match request {
             ShellRequest::TextInput(session) => {
                 let applied = state.text.borrow_mut().apply(&session);
-                text::applied(state.view, applied);
+                text::applied(state, applied);
                 secure_input_follows(state);
             }
             ShellRequest::ClipboardWrite { text } => {
