@@ -4,6 +4,20 @@ Kurucunun sorgulamasıyla ortaya çıkan önemli konular. Her soru neyi açığa
 
 Durumlar: **açık** (karar bekliyor), **karara bağlandı** (uygulanmadı), **uygulanıyor**, **kapandı**.
 
+## 2026-09-28 — Geliştiricinin reposuna tasarımın hangi hâli girer?
+
+**Soru.** Tasarımcı yayınladıktan sonra geliştirici reposuna `.desen` klasörünü mü, `.dsnpkg` arşivini mi çeker? Geliştiricinin tasarıma dokunmasını istemiyoruz.
+
+**Açığa çıkardığı.**
+- Repoya klasör girer: `desen/<name>.desen/` ve `desen/bindings.json` ([flows.md](flows.md) §2). Desen'in PR'larında tasarımın değişikliği böylece okunur bir metin farkı olur; arşiv git'te ikili bir dosya olurdu.
+- Cihazdaki app tasarımı Desen'den alır: her açılışta kendine uyan en son sürümü sorar, arşivi indirir ve hash'iyle doğrular ([09](language/09-engine-publish-security.md) §7.4). Repodaki kopya ilk açılış ve internet yokken içindir (#12).
+- Repodaki kopyanın yayınlanmış bir sürümle aynı olduğunu hiçbir kural denetlemiyor. Geliştirici oradaki bir dosyayı değiştirirse build geçer ve değişiklik en azından ilk açılışta ve internet yokken kullanıcılara ulaşır. 09 §7.4 güncel arşivi Desen'in cevabıyla version'la mı hash'le mi karşılaştırdığını da söylemiyor; version'la karşılaştırıyorsa değişiklik yeni bir sürüm çıkana kadar kalır.
+- Vendor edilmiş library'ler için bu kural zaten var: kopya, yayınlanmış sürümle byte byte aynı olmalı (D6111, [02](language/02-package.md) §6.2 madde 3).
+
+**Öneri.** Aynı kural app'in repodaki kopyasına da uygulansın: kopyanın arşivi registry'deki yayınlanmış bir sürüme eşit değilse app'in build'i dursun. Shell de güncel arşivi hash'le karşılaştırsın. Böylece geliştirici tasarımı değiştiremez; tek dosyası `bindings.json` olur.
+
+**Durum.** Açık.
+
 ## 2026-09-28 — Hissedilen hız ve tutarlılık gerçek mi, yanılsama mı?
 
 **Soru.** Web'de ve macOS'ta arayüz, React ile yazılmış arayüzlerden daha hızlı, sağlam ve tutarlı hissettiriyor; bu normal mi, yanılsama mı?
