@@ -4,6 +4,12 @@ MVP'nin inşası sırasında yapılanların kısa kaydı. En yeni kayıt en üst
 
 ## 2026-09-27
 
+**03:35 — Layout, paint ve etkileşim birleşti.**
+- `layout`: bütün flow'lar (grid ve wrap dahil), boyutlar, min/max, konumlar, scroll, zoom, virtualization ve space dönüşümleri. 76 test. 5352 node'luk bir ağaç 0,79 ms'de yerleşiyor.
+- `paint`: Frame üretimi, kararlı id'ler, damage, pixel snapping, glyph resource yaşam döngüsü ve scrollbar'lar. 48 test.
+- `interaction`: tuş adları ve chord'lar, pointer jest makinesi (click sayımı, SLOP, claim'ler), focus ve Tab sırası, wheel/scroll/zoom, metin düzenleme modeli (C17, IME, undo). 107 test.
+- Eksik bırakılanlar raporlandı: anchor'lar, touch, typeahead, snapping ve momentum.
+
 **02:52 — Etkileşim ajanı başladı.** Pointer jest makinesi, tuş adları ve chord'lar, focus ve Tab sırası, wheel/scroll/zoom ve metin düzenleme modeli (C17), saf ve test edilebilir bileşenler olarak yazılıyor.
 
 **02:50 — Reaktif graf tamam.** Runtime'ın temeli: versiyonlu cell'ler, lazy derived node'lar, dinamik bağımlılık, eşit sonuçta okuyucuları kirletmeme, döngü tespiti (R7010), savepoint'le geri alma (07 §4–§5). 9 test.
