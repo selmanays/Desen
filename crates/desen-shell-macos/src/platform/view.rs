@@ -26,7 +26,7 @@ use super::objc::{
 };
 use super::quartz;
 use crate::events::{
-    MagnifyFields, MagnifyTracker, MouseFields, MouseKind, PointerTracker, ScrollFields, wheel,
+    MagnifyFields, MagnifyTracker, MouseFields, MouseKind, PointerTracker, ScrollFields, WheelTracker,
 };
 use crate::frame_bytes::FrameImage;
 use crate::runtime::clock::Clock;
@@ -93,6 +93,7 @@ pub struct ViewState {
     clock: RefCell<Clock>,
     pending: RefCell<VecDeque<Pending>>,
     pointer: RefCell<PointerTracker>,
+    wheel: RefCell<WheelTracker>,
     magnify: RefCell<MagnifyTracker>,
     /// The hosted layer; the view owns it.
     layer: Cell<*mut Object>,
@@ -111,6 +112,7 @@ impl ViewState {
             clock: RefCell::new(clock),
             pending: RefCell::new(VecDeque::new()),
             pointer: RefCell::new(PointerTracker::new()),
+            wheel: RefCell::new(WheelTracker::new()),
             magnify: RefCell::new(MagnifyTracker::new()),
             layer: Cell::new(nil()),
             link: RefCell::new(None),
@@ -581,7 +583,8 @@ extern "C" fn scroll_wheel(this: Id_, _cmd: Sel, event: Id_) {
             momentum_phase: event.momentum_phase(),
             modifier_flags: event.modifier_flags(),
         };
-        if let Some(input) = wheel(&fields) {
+        let input = state.wheel.borrow_mut().wheel(&fields);
+        if let Some(input) = input {
             state.deliver(Pending::Input(InputKind::Wheel(input)));
         }
         after_messages(state);

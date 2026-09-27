@@ -177,18 +177,44 @@ pub struct ScrollFields {
     pub modifier_flags: u64,
 }
 
-/// A scroll event as a wheel input (09 §4.4 item 3), or `None` for one
-/// that carries nothing:
+/// Scroll events as wheel inputs (09 §4.4 item 3):
 /// - `delta` is positive toward the end of the content, so it is minus
 ///   AppKit's scrolling delta;
 /// - a trackpad (an event with a phase or a momentum phase) reports its
 ///   gesture phases: began, changed and ended (or cancelled) become
 ///   `begin`, `change` and `end`; may-begin and stationary carry nothing;
 ///   an `end` without movement is still sent, it ends the sequence;
+/// - an `end` that ends nothing is dropped: fingers resting on the
+///   trackpad send may-begin, then cancelled, and never began;
 /// - inertia arrives as momentum events: `momentum` with no phase; those
 ///   without movement are dropped;
 /// - a mouse wheel without movement is dropped.
-pub fn wheel(e: &ScrollFields) -> Option<WheelInput> {
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct WheelTracker {
+    /// A trackpad gesture began (or changed) and has not ended.
+    open: bool,
+}
+
+impl WheelTracker {
+    pub fn new() -> Self {
+        WheelTracker { open: false }
+    }
+
+    /// The input one scroll event makes, or `None` for one that carries
+    /// nothing.
+    pub fn wheel(&mut self, e: &ScrollFields) -> Option<WheelInput> {
+        let input = wheel(e)?;
+        match input.phase {
+            Some(GesturePhase::Begin | GesturePhase::Change) => self.open = true,
+            Some(GesturePhase::End) if !std::mem::take(&mut self.open) => return None,
+            Some(GesturePhase::End) | None => {}
+        }
+        Some(input)
+    }
+}
+
+/// One scroll event's input, before the gesture's state is known.
+fn wheel(e: &ScrollFields) -> Option<WheelInput> {
     let delta = Point { x: -e.delta.0 as f32, y: -e.delta.1 as f32 };
     let still = delta.x == 0.0 && delta.y == 0.0;
     let trackpad = e.phase != 0 || e.momentum_phase != 0;
@@ -392,28 +418,35 @@ mod tests {
 
     type WheelSummary = (f32, f32, WheelUnit, WheelSource, Option<GesturePhase>, bool);
 
-    fn wheel_summary(e: &ScrollFields) -> Option<WheelSummary> {
-        wheel(e).map(|w| (w.delta.x, w.delta.y, w.unit, w.source, w.phase, w.momentum))
+    fn wheel_summary(t: &mut WheelTracker, e: &ScrollFields) -> Option<WheelSummary> {
+        t.wheel(e).map(|w| (w.delta.x, w.delta.y, w.unit, w.source, w.phase, w.momentum))
     }
 
     #[test]
     fn a_mouse_wheel_scrolls_by_lines() {
         use WheelSource::Mouse;
+        let mut t = WheelTracker::new();
         assert_eq!(
-            wheel_summary(&scroll(1.0, false, 0, 0)),
+            wheel_summary(&mut t, &scroll(1.0, false, 0, 0)),
             Some((-0.5, -1.0, WheelUnit::Line, Mouse, None, false))
         );
         assert_eq!(
-            wheel_summary(&scroll(-3.0, true, 0, 0)),
+            wheel_summary(&mut t, &scroll(-3.0, true, 0, 0)),
             Some((-0.5, 3.0, WheelUnit::Px, Mouse, None, false))
         );
         let mut still = scroll(0.0, false, 0, 0);
         still.delta.0 = 0.0;
-        assert_eq!(wheel(&still), None);
+        assert_eq!(t.wheel(&still), None);
         let mut e = scroll(1.0, false, 0, 0);
         e.modifier_flags = FLAG_CONTROL;
-        assert!(wheel(&e).unwrap().modifiers.ctrl);
-        assert_eq!(wheel(&e).unwrap().position, AT);
+        assert!(t.wheel(&e).unwrap().modifiers.ctrl);
+        assert_eq!(t.wheel(&e).unwrap().position, AT);
+    }
+
+    fn still(phase: u64, momentum: u64) -> ScrollFields {
+        let mut e = scroll(0.0, true, phase, momentum);
+        e.delta.0 = 0.0;
+        e
     }
 
     #[test]
@@ -421,27 +454,46 @@ mod tests {
         use GesturePhase::{Begin, Change, End};
         use WheelSource::Trackpad;
         let px = WheelUnit::Px;
-        let still = |phase, momentum| {
-            let mut e = scroll(0.0, true, phase, momentum);
-            e.delta.0 = 0.0;
-            e
-        };
+        // One gesture after another, in order.
+        let mut t = WheelTracker::new();
         let cases = [
             (still(PHASE_MAY_BEGIN, 0), None),
             (scroll(-2.0, true, PHASE_BEGAN, 0), Some((-0.5, 2.0, px, Trackpad, Some(Begin), false))),
             (scroll(-4.0, true, PHASE_CHANGED, 0), Some((-0.5, 4.0, px, Trackpad, Some(Change), false))),
             (still(PHASE_STATIONARY, 0), None),
             (still(PHASE_ENDED, 0), Some((0.0, 0.0, px, Trackpad, Some(End), false))),
+            (scroll(-3.0, true, PHASE_BEGAN, 0), Some((-0.5, 3.0, px, Trackpad, Some(Begin), false))),
             (scroll(-1.0, true, PHASE_CANCELLED, 0), Some((-0.5, 1.0, px, Trackpad, Some(End), false))),
             (scroll(-8.0, true, 0, PHASE_BEGAN), Some((-0.5, 8.0, px, Trackpad, None, true))),
             (scroll(-6.0, true, 0, PHASE_CHANGED), Some((-0.5, 6.0, px, Trackpad, None, true))),
             (still(0, PHASE_CHANGED), None),
             (still(0, PHASE_ENDED), None),
             (still(PHASE_BEGAN, 0), Some((0.0, 0.0, px, Trackpad, Some(Begin), false))),
+            (still(PHASE_ENDED, 0), Some((0.0, 0.0, px, Trackpad, Some(End), false))),
         ];
         for (e, expected) in cases {
-            assert_eq!(wheel_summary(&e), expected, "{e:?}");
+            assert_eq!(wheel_summary(&mut t, &e), expected, "{e:?}");
         }
+    }
+
+    #[test]
+    fn an_end_that_ends_nothing_is_dropped() {
+        use GesturePhase::{Change, End};
+        let phase = |t: &mut WheelTracker, e: &ScrollFields| t.wheel(e).map(|w| w.phase);
+        let mut t = WheelTracker::new();
+        // Fingers rest on the trackpad and lift: may-begin, then cancelled.
+        assert_eq!(phase(&mut t, &still(PHASE_MAY_BEGIN, 0)), None);
+        assert_eq!(phase(&mut t, &still(PHASE_CANCELLED, 0)), None);
+        assert_eq!(phase(&mut t, &still(PHASE_ENDED, 0)), None);
+        // A change without a begin starts a sequence in the core, so its
+        // end is sent; a second end is not.
+        assert_eq!(phase(&mut t, &scroll(-2.0, true, PHASE_CHANGED, 0)), Some(Some(Change)));
+        assert_eq!(phase(&mut t, &still(PHASE_ENDED, 0)), Some(Some(End)));
+        assert_eq!(phase(&mut t, &still(PHASE_CANCELLED, 0)), None);
+        // Momentum and the mouse wheel neither open nor close a gesture.
+        assert_eq!(phase(&mut t, &scroll(-8.0, true, 0, PHASE_BEGAN)), Some(None));
+        assert_eq!(phase(&mut t, &scroll(1.0, false, 0, 0)), Some(None));
+        assert_eq!(phase(&mut t, &still(PHASE_ENDED, 0)), None);
     }
 
     fn magnify(m: f64, phase: u64) -> MagnifyFields {
