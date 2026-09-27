@@ -478,7 +478,7 @@ Bir screen ya da layer root'u 0 derinliğindedir, her child parent'ından bir de
    - `each` source ifadesi bir lvalue path'idir: bir state, source ya da parameter path'i (`$messages.value` gibi);
    - o path'in değeri aynı task'ta bir key rename kaydetmiştir ([06](06-behavior.md)).
 
-   Aksi halde değişen bir key, bir kaldırma artı bir eklemedir.
+   Aksi halde değişen bir key, bir kaldırma artı bir eklemedir. Bir rename, aynı task'ta source'tan kaldırılmış bir item'ın key'ine yapılırsa yeniden adlandırılan copy o key'i state'iyle alır; kaldırılan item'ın copy'si unmount edilir.
 6. Source değerlendirilemezse copy'ler olduğu gibi kalır (§8.2).
 7. Kalan bir copy'nin item'ı değişince onu okuyan node'lar yeniden hesaplanır. Lifecycle event'i oluşmaz.
 

@@ -1,7 +1,7 @@
 //! Core → shell outputs (spec 09 §5).
 
 use crate::frame::{Frame, Point, Rect};
-use crate::message::Cursor;
+use crate::message::{Cursor, File, Header};
 use crate::text_input::TextInputSession;
 
 /// What the core returns after a tick.
@@ -86,9 +86,85 @@ pub struct CursorImage {
     pub hotspot: Point,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum HttpMethod {
+    Get,
+    Post,
+    Put,
+    Patch,
+    Delete,
+}
+
+/// How a streamed response arrives (spec 09 §4.6 item 3). A request that
+/// does not stream has none.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum HttpStream {
+    Sse,
+    Ndjson,
+    WebSocket,
+}
+
+/// A credential slot the shell fills from its own store: `format` with
+/// `{value}` replaced by the slot's value, sent under `header` (spec 09
+/// §5.4 item 3). The core never holds the value.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CredentialHeader {
+    pub slot: String,
+    pub header: String,
+    pub format: String,
+}
+
+/// What a part of a multipart body holds. A file part carries the
+/// shell's `File` reference; the shell streams its bytes (09 §5.4 item 2,
+/// §5.6 item 4).
+#[derive(Debug, Clone, PartialEq)]
+pub enum PartContent {
+    Bytes(Vec<u8>),
+    File(File),
+}
+
+/// One part of a multipart body (`Part` of spec 09 §5.4).
+#[derive(Debug, Clone, PartialEq)]
+pub struct BodyPart {
+    pub name: String,
+    pub filename: Option<String>,
+    /// The part's MIME type.
+    pub mime_type: String,
+    pub content: PartContent,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum HttpBody {
+    Bytes(Vec<u8>),
+    /// A multipart body: its parts in order.
+    Multipart(Vec<BodyPart>),
+}
+
+/// An HTTP request (spec 09 §5.4). Only the binding adapter builds one;
+/// its answer comes back as `response` messages with its `id` (09 §4.6).
+#[derive(Debug, Clone, PartialEq)]
+pub struct HttpRequest {
+    pub id: u64,
+    pub method: HttpMethod,
+    pub url: String,
+    pub headers: Vec<Header>,
+    pub body: Option<HttpBody>,
+    pub credentials: Vec<CredentialHeader>,
+    /// On the web the request goes with the browser's credentials (09
+    /// §5.4 item 5).
+    pub cookies: bool,
+    pub stream: Option<HttpStream>,
+    /// Milliseconds until the response head arrives; a stream has no total
+    /// timeout (09 §5.4 item 6).
+    pub timeout: u32,
+}
+
 /// A typed request to the shell (spec 09 §5.3). Requests carry no Desen
-/// names, paths or expressions. HTTP, credential, media, embed and system
+/// names, paths or expressions. Credential, media, embed and system
 /// requests join this list with the features that produce them.
+///
+/// A web shell's wire tag for a request is its variant's position, so new
+/// variants go at the end.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Request {
     StorageWrite { key: [u8; 32], value: Vec<u8> },
@@ -106,6 +182,7 @@ pub enum Request {
     FileSave { id: u64, name: String, content: Option<Vec<u8>>, url: Option<String> },
     HttpCancel { id: u64 },
     ImageFetch { id: u64, url: String },
+    Http(HttpRequest),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

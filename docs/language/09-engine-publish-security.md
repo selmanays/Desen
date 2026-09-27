@@ -259,7 +259,7 @@ response = { request: u64, part: head { status: u16, headers: list<{ name: text,
 
 1. `response`, `http` ve `image-fetch` request'lerini cevaplar (§5.3).
 2. **Sıra.** Bir request için `head` en çok bir kez ve ilk gelir. `chunk`'lar `head`'den sonra gelir. `progress` bir upload'ın gönderilen byte oranıdır ve her zaman gelebilir. Tam olarak bir `end` ya da `error` en son gelir. Bir `http-cancel`'dan sonra shell o id için başka bir şey göndermez; gelirse core atar.
-3. **Stream'ler.** SSE ve NDJSON byte'ları `chunk` olarak ham gelir; onları binding adapter ayrıştırır ([04](04-state-data-contract.md)). WebSocket'te `head` handshake'in tamamlanmasıdır, alınan her text mesajı bir `chunk`'tır, normal kapanış `end`'dir, diğer her kapanış `error`'dur.
+3. **Stream'ler.** SSE ve NDJSON byte'ları `chunk` olarak ham gelir; onları binding adapter ayrıştırır ([04](04-state-data-contract.md)). WebSocket'te `head` handshake'in tamamlanmasıdır; tarayıcı handshake'i açmadığı için web shell'de `status` 101'dir ve header yoktur. Alınan her mesaj, binary olanlar dahil, bir `chunk`'tır; 1000 kodlu temiz kapanış `end`'dir, diğer her kapanış `error`'dur.
 4. `timeout`, request'in `timeout`'u içinde `head` gelmediğinde shell'in bildirdiği sonuçtur.
 
 ### 4.7 `data`
@@ -366,13 +366,14 @@ Part = { name: text, filename: text?, type: text, content: bytes | File }
 ```
 
 1. **Sadece binding adapter** `http` request'i kurar. URL'ler, header'lar ve gövde `bindings.json`'dan ve contract argument'larından gelir ([04](04-state-data-contract.md)). Bir tasarım bir URL kuramaz ve bir endpoint seçemez.
-2. `body` bir `list<Part>` olduğunda istek multipart'tır. Bir `File` part'ını shell dosyanın byte'larından stream ederek gönderir.
-3. **Credential'lar.** `credentials`, shell'in kendi deposundan doldurduğu slot'lardır: değeri olan her slot için shell `format`'taki `{value}` yerine değeri koyar ve `header` adıyla ekler. Core credential değerlerini tutmaz.
+2. `body` bir `list<Part>` olduğunda istek multipart'tır. Bir `File` part'ını shell dosyanın byte'larından stream ederek gönderir. Multipart gövdenin sınırını shell seçer ve `Content-Type`'ı `multipart/form-data; boundary=…` olarak kendisi koyar; `headers`'taki bir `Content-Type` yok sayılır. Part adları ve dosya adları HTML form verisi gibi kaçırılır (CR, LF ve `"` → `%0D`, `%0A`, `%22`).
+3. **Credential'lar.** `credentials`, shell'in kendi deposundan doldurduğu slot'lardır: değeri olan her slot için shell `format`'taki `{value}` yerine değeri koyar ve `header` adıyla ekler. Credential header'ları `headers` listesinden sonra, `credentials` sırasıyla eklenir. Core credential değerlerini tutmaz.
 4. Bir `store` entry'si bir 2xx cevaptan bir değer okuduğunda core onu hemen `credential-store` ile shell'e verir ve saklamaz. `clear` entry'si `credential-clear` üretir. Entry'lerin kuralları [04](04-state-data-contract.md)'tedir.
-5. `cookies: true` web'de isteği credential'larla gönderir. Native shell'ler API origin'leri için app başına bir cookie jar tutar.
+5. `cookies: true` web'de isteği credential'larla gönderir. Native shell'ler API origin'leri için app başına bir cookie jar tutar. Web'de WebSocket handshake'i tarayıcının cookie kurallarıyla gider; `cookies: false` bunu değiştiremez.
 6. `timeout`, `head` gelene kadar milisaniyedir. Stream'lerin toplam timeout'u yoktur.
-7. `url`'nin scheme'i `https`'tir; `http` sadece `localhost`, `127.0.0.1` ve `[::1]` için olur (D4512). WebSocket'te shell `https`'i `wss`, `http`'yi `ws` olarak açar.
+7. `url`'nin scheme'i `https`'tir; `http` sadece `localhost`, `127.0.0.1` ve `[::1]` için olur (D4512). WebSocket'te shell `https`'i `wss`, `http`'yi `ws` olarak açar. Shell bu kurala uymayan bir request'i göndermez ve `network` hatasıyla cevaplar.
 8. Shell retry yapmaz ve cache kullanmaz. Redirect'leri platform izler.
+9. **CORS.** Web'de request'ler tarayıcının CORS kurallarına tabidir. API app'in origin'ine `Access-Control-Allow-Origin` ile izin verir; `cookies: true` iken ayrıca `Access-Control-Allow-Credentials: true` gerekir ve origin `*` olamaz. JSON gövdeli ya da özel header'lı request'lerden önce tarayıcı bir `OPTIONS` preflight'ı gönderir. Tarayıcı cevabın header'larından sadece CORS'un güvenli saydıklarını ve `Access-Control-Expose-Headers`'ta adı geçenleri açar; diğerleri `head`'de yoktur. CORS'un reddettiği bir request `network` hatasıdır.
 
 ### 5.5 Storage
 
@@ -530,7 +531,7 @@ Bir adım başarısız olursa core `load-result { ok: false, reason }` üretir v
 1. bu cihazda en son başarıyla yüklenmiş archive;
 2. app'e gömülü, repodaki kopya.
 
-Hiçbiri yüklenemezse shell boş bir pencere gösterir. App build'indeki `desen check` (§11) repodaki kopyanın yüklenebilir olmasını sağlar.
+Shell bu denemelerde de aynı `bindings`'i verir. Hiçbiri yüklenemezse shell boş bir pencere gösterir. App build'indeki `desen check` (§11) repodaki kopyanın yüklenebilir olmasını sağlar.
 
 ### 7.4 App açılışı
 
