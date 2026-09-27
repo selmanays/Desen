@@ -24,7 +24,7 @@ pub const LANGUAGE_MAJOR: u32 = 1;
 pub struct LoadedDocument {
     pub hash: Digest,
     pub package: Package,
-    /// Parse warnings, if any.
+    /// Parse warnings, if any; a parse error fails the load instead.
     pub diagnostics: Vec<Diagnostic>,
 }
 
@@ -37,6 +37,10 @@ pub struct LoadError {
 }
 
 /// Runs the load steps of 09 §7.3 items 1–5 (parse) on a `load` message.
+///
+/// A loaded package is never compiled error-tolerantly (09 §1.1 item 3):
+/// when parsing reports any error diagnostic, the load fails with
+/// `LoadFailure::Check` and those diagnostics followed by R7401.
 pub fn load_document(load: &Load) -> Result<LoadedDocument, LoadError> {
     let hash = sha256(&load.archive);
     let fail = |reason, diagnostics| Err(LoadError { hash, reason, diagnostics });
@@ -85,8 +89,9 @@ pub fn load_document(load: &Load) -> Result<LoadedDocument, LoadError> {
     }
     let files: Vec<(String, Vec<u8>)> =
         archive.entries().iter().map(|entry| (entry.path.clone(), entry.bytes.clone())).collect();
-    let (package, diagnostics) = parse_package(&files);
+    let (package, mut diagnostics) = parse_package(&files);
     let Some(package) = package else {
+        diagnostics.push(does_not_parse());
         return fail(LoadFailure::Check, diagnostics);
     };
     if let Some(required) = required_engine(&package)
@@ -104,7 +109,15 @@ pub fn load_document(load: &Load) -> Result<LoadedDocument, LoadError> {
             )],
         );
     }
+    if diagnostics.iter().any(Diagnostic::is_error) {
+        diagnostics.push(does_not_parse());
+        return fail(LoadFailure::Check, diagnostics);
+    }
     Ok(LoadedDocument { hash, package, diagnostics })
+}
+
+fn does_not_parse() -> Diagnostic {
+    Diagnostic::new("R7401", "The package has parse errors.")
 }
 
 /// The mini-reader of 01 §7.14: `desen`, one space, a major without leading
@@ -183,6 +196,35 @@ mod tests {
         let newer = MANIFEST.replace("\"1.0\"", "\"1.4\"");
         let newer = archive(&[("package.dsn", &newer), ("screens/home.dsn", "thing home\n")]);
         assert_eq!(load_document(&load(newer)).unwrap_err().reason, LoadFailure::Engine);
+    }
+
+    #[test]
+    fn rejects_a_package_with_a_file_that_does_not_parse() {
+        let bytes = archive(&[
+            ("package.dsn", MANIFEST),
+            ("screens/home.dsn", "thing home\n"),
+            ("templates/broken.dsn", "thing broken\n  geometry.size: (((\n"),
+        ]);
+        let error = load_document(&load(bytes)).unwrap_err();
+        assert_eq!(error.reason, LoadFailure::Check);
+        let codes: Vec<&str> = error.diagnostics.iter().map(|d| d.code).collect();
+        assert!(codes.contains(&"D0007"), "{codes:?}");
+        assert_eq!(codes.last(), Some(&"R7401"));
+    }
+
+    #[test]
+    fn rejects_a_manifest_that_does_not_parse() {
+        let bytes = archive(&[("package.dsn", "desen 1\n\npackage acme/app\n  version: (((\n")]);
+        let error = load_document(&load(bytes)).unwrap_err();
+        assert_eq!(error.reason, LoadFailure::Check);
+        assert_eq!(error.diagnostics.last().map(|d| d.code), Some("R7401"));
+    }
+
+    #[test]
+    fn the_engine_requirement_comes_before_parse_errors() {
+        let newer = MANIFEST.replace("\"1.0\"", "\"1.4\"");
+        let bytes = archive(&[("package.dsn", &newer), ("screens/home.dsn", "thing home\n  a: (((\n")]);
+        assert_eq!(load_document(&load(bytes)).unwrap_err().reason, LoadFailure::Engine);
     }
 
     #[test]
