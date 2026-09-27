@@ -39,6 +39,7 @@ use super::expr::Eval;
 use super::ops::kind_name;
 use super::select;
 use crate::syntax::node::Node;
+use crate::types::Type;
 use crate::value::{Record, Value};
 
 /// One call argument: a value, or a lambda the function runs.
@@ -51,6 +52,8 @@ pub(crate) enum Arg<'n> {
 pub(crate) struct Args<'c, 'n> {
     pub(crate) name: &'c str,
     pub(crate) args: &'c [Arg<'n>],
+    /// The call node, whose static facts the call reads.
+    call: &'c Node,
     /// The form the checker chose, when it typed the call.
     form: Option<usize>,
 }
@@ -104,6 +107,12 @@ impl<'c, 'n> Args<'c, 'n> {
     /// runtime arguments fit.
     pub(crate) fn form(&self, fitting: impl FnOnce() -> usize) -> usize {
         self.form.unwrap_or_else(fitting)
+    }
+
+    /// The call's result type as the checker typed it, with the chosen
+    /// form's type variables bound.
+    pub(crate) fn result_type<'e>(&self, ev: &'e Eval<'_>) -> Option<&'e Type> {
+        ev.env.statics(self.call)?.call.as_ref().map(|call| &call.result)
     }
 
     /// D2601 unless the count is within `min..=max`.
@@ -251,7 +260,7 @@ pub fn unimplemented_call(name: &str, args: &[Value]) -> Option<String> {
 /// Calls the library function `name` (05 §15) and charges its size cost.
 pub(crate) fn call(ev: &mut Eval<'_>, node: &Node, name: &str, args: &[Arg<'_>]) -> EvalResult<Value> {
     let form = ev.env.statics(node).and_then(|s| s.call.as_ref()).map(|call| call.form);
-    let a = Args { name, args, form };
+    let a = Args { name, args, call: node, form };
     let result = match name {
         "abs" | "floor" | "ceil" | "round" | "min" | "max" | "clamp" | "mod" | "sqrt" | "pow" | "sin"
         | "cos" | "atan2" => math::call(&a),

@@ -8,11 +8,13 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use super::{Args, Lambda, domain, kind_error};
+use crate::eval::cast;
 use crate::eval::env::{EvalError, EvalResult};
 use crate::eval::expr::Eval;
 use crate::eval::limits::{self, COLLECTION_ENTRIES};
 use crate::eval::ops::{self, Num, equal, equality_key, kind_name, mixed_lengths, widen};
 use crate::eval::text::Aligned;
+use crate::types::{Type, TypeEnv, zero_value};
 use crate::unicode::grapheme_count;
 use crate::value::{Record, Value};
 
@@ -200,12 +202,15 @@ pub(super) fn call(ev: &mut Eval<'_>, a: &Args<'_, '_>) -> EvalResult<Value> {
             let items = a.list(0)?;
             let mapped = a.form(|| usize::from(a.len() == 2)) == 1;
             let terms = if mapped { run_keys(ev, items, a.lambda(1)?)? } else { items.to_vec() };
+            if terms.is_empty() {
+                return Ok(empty_sum(a.result_type(ev), ev.env.types()));
+            }
             let mut total = Value::Number(0.0);
             for (i, term) in terms.iter().enumerate() {
                 if Num::of(term).is_none() {
                     return Err(kind_error(a.name, "numbers, lengths, durations or angles", term));
                 }
-                // The first term sets the kind, so an empty sum is 0.
+                // The first term sets the kind.
                 total = if i == 0 {
                     term.clone()
                 } else {
@@ -276,6 +281,14 @@ pub(super) fn call(ev: &mut Eval<'_>, a: &Args<'_, '_>) -> EvalResult<Value> {
         }
         _ => Err(EvalError::new("D2602", format!("There is no function `{}`.", a.name))),
     }
+}
+
+/// The sum of an empty list: the zero value of the call's `N` (05 §15.4,
+/// §2.3). An `N` no argument bound, as for `list<never>`, is a number.
+fn empty_sum(n: Option<&Type>, types: &dyn TypeEnv) -> Value {
+    n.filter(|n| matches!(n, Type::Number | Type::Length | Type::Duration | Type::Angle))
+        .and_then(|n| zero_value(n, types))
+        .map_or(Value::Number(0.0), |zero| cast::zero(&zero))
 }
 
 /// Runs a test lambda once per element, in order.

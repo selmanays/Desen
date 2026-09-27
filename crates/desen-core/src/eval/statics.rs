@@ -3,8 +3,9 @@
 //! A runtime value does not carry its static type, and a few meanings
 //! depend on it: a test of type `any` casts its value to boolean (05 §8.4
 //! item 2, §12 item 2), `a ?? b` with `a: any` casts a present `a` to the
-//! type of `b` (§12 item 3) and a call runs the overload the checker chose
-//! (§14.2 item 3). The checker records such facts by the address of the
+//! type of `b` (§12 item 3), a call runs the overload the checker chose
+//! (§14.2 item 3) and `sum` of an empty list is the zero value of its `N`
+//! (§15.4). The checker records such facts by the address of the
 //! node they belong to (`Statics`), the compiled program carries its
 //! package's table and the runtime hands it to the evaluator through
 //! `Env::statics`. The checker's own constant calls read the table it is

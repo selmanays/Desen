@@ -58,15 +58,19 @@ fn math() {
     assert_eq!(ok("atan2(0, -1)"), Value::Angle(180.0));
 }
 
-/// Evaluates `source` with the checker's choice of `form` recorded for its
-/// outermost call.
-fn run_form(source: &str, form: usize) -> EvalResult<Value> {
+/// Evaluates `source` with the checker's choice of `form` and its result
+/// type recorded for its outermost call.
+fn run_typed(source: &str, form: usize, result: Type) -> EvalResult<Value> {
     let value = parse(source);
     let mut env = FakeEnv::new();
     if let Some(statics) = env.statics.entry(&value) {
-        statics.call = Some(CallStatics { form, result: Type::Any });
+        statics.call = Some(CallStatics { form, result });
     }
     evaluate(&value, &mut Locals::new(), &mut env)
+}
+
+fn run_form(source: &str, form: usize) -> EvalResult<Value> {
+    run_typed(source, form, Type::Any)
 }
 
 /// 05 §14.2 item 3: a call runs the form the checker chose, whatever its
@@ -211,6 +215,11 @@ fn collections() {
     );
     assert_eq!(ok("sum([1, 2, 3])"), num(6.0));
     assert_eq!(ok("sum([])"), num(0.0));
+    // An empty list gives the zero value of the call's N (05 §15.4).
+    assert_eq!(run_typed("sum([])", 0, Type::Duration), Ok(Value::Duration(0.0)));
+    assert_eq!(run_typed("sum([], $i -> $i.a)", 1, Type::Angle), Ok(Value::Angle(0.0)));
+    assert_eq!(run_typed("sum([])", 0, Type::Length), Ok(num(0.0)));
+    assert_eq!(run_typed("sum([])", 0, Type::Any), Ok(num(0.0)), "no argument bound N");
     assert_eq!(ok("sum([1s, 2s])"), Value::Duration(3000.0));
     assert_eq!(ok("sum([{ p: 2 }, { p: 3 }], $i -> $i.p)"), num(5.0));
     assert_eq!(ok("keys({ b: 1, a: 2 })"), texts(&["b", "a"]));

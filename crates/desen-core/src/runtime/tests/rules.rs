@@ -798,6 +798,32 @@ fn a_call_runs_the_overload_the_checker_chose() {
     assert_eq!(failed, ["cornered", "counted", "indexed", "sliced"]);
 }
 
+/// 05 §15.4: `sum` of an empty list is the zero value of the call's `N`,
+/// and 0 for `list<never>`.
+#[test]
+fn an_empty_sum_is_the_zero_of_its_kind() {
+    let package = package(
+        "s",
+        &[(
+            "screens/s.dsn",
+            "thing s\n  state.local: {\n    $spans: list<duration> = [],\n    $turns: list<angle> = [],\n    \
+             $items: list<{ d: duration }> = [],\n    $numbers: list<number> = [],\n    \
+             $durations: any = sum($spans),\n    $angles: any = sum($turns),\n    \
+             $mapped: any = sum($items, $i -> $i.d),\n    $plain: any = sum($numbers),\n    \
+             $never: any = sum([]),\n  }\n",
+        )],
+    );
+    let errors: Vec<_> = crate::check::check_package(&package).into_iter().filter(|d| d.is_error()).collect();
+    assert!(errors.is_empty(), "{errors:#?}");
+    let mut h = Harness::launch(&package);
+    let s = h.find("screens/s.dsn#s");
+    assert_eq!(h.state(s, "durations"), Value::Duration(0.0));
+    assert_eq!(h.state(s, "angles"), Value::Angle(0.0));
+    assert_eq!(h.state(s, "mapped"), Value::Duration(0.0));
+    assert_eq!(h.state(s, "plain"), Value::Number(0.0));
+    assert_eq!(h.state(s, "never"), Value::Number(0.0));
+}
+
 /// schema/00 §13.1–§13.2: a bound carries its unit and an `every` range
 /// holds for each item or field, so duration, angle, list and record leaves
 /// out of their ranges are clamped, or take their default for `> a`.
