@@ -199,6 +199,20 @@ const WINDOWS_DEVICES: [&str; 22] = [
     "lpt1", "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9",
 ];
 
+/// What is wrong with `stem` as the name of a declaration file at `path`,
+/// apart from a letter-case clash with another file (02 §2): D6001 for a
+/// stem that is not a NAME, D6005 for one no file system can hold.
+pub(crate) fn stem_error(path: &str, stem: &str) -> Option<Diagnostic> {
+    if !lexer::is_name(stem) {
+        return Some(Diagnostic::new("D6001", format!("`{stem}` is not a name.")).in_file(path));
+    }
+    let folded = stem.to_ascii_lowercase();
+    if stem.len() > 64 || WINDOWS_DEVICES.contains(&folded.as_str()) {
+        return Some(Diagnostic::new("D6005", format!("`{stem}` cannot be a file name.")).in_file(path));
+    }
+    None
+}
+
 /// `parse-package` (08 §1.1): parses a package's files into its document.
 /// Files under `assets/`, `packages/` and `embedded/` are not read by this
 /// front end. A file that fails to parse is left out of the document; the
@@ -229,10 +243,8 @@ pub fn parse_folder(
         if let Some((kind, stem)) = FileKind::of_path(path)
             && !matches!(kind, FileKind::Package | FileKind::Contract | FileKind::Types)
         {
-            if !lexer::is_name(stem) {
-                diagnostics.push(
-                    Diagnostic::new("D6001", format!("`{stem}` is not a name.")).in_file(path.as_str()),
-                );
+            if let Some(d) = stem_error(path, stem) {
+                diagnostics.push(d);
                 continue;
             }
             let group = match kind {
@@ -241,13 +253,6 @@ pub fn parse_folder(
                 _ => 2,
             };
             let folded = stem.to_ascii_lowercase();
-            if stem.len() > 64 || WINDOWS_DEVICES.contains(&folded.as_str()) {
-                diagnostics.push(
-                    Diagnostic::new("D6005", format!("`{stem}` cannot be a file name."))
-                        .in_file(path.as_str()),
-                );
-                continue;
-            }
             if let Some(first) = stems.get(&(group, folded.clone())) {
                 diagnostics.push(
                     Diagnostic::new("D6005", format!("`{stem}` differs from `{first}` only in letter case."))
