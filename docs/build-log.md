@@ -4,6 +4,8 @@ MVP'nin inşası sırasında yapılanların kısa kaydı. En yeni kayıt en üst
 
 ## 2026-09-27
 
+**04:15 — Çizim zinciri uçtan uca çalışıyor.** Runtime olmadan, playground'un iskeleti elle verilen property değerlerinden çizildi ve pikseller doğru yerlerde çıktı: kenar çubuğu, canvas, köşeleri yuvarlatılmış toolbar, properties panel, 1 ve 2 density. Zincir: property değerleri → layout → paint → CPU renderer. Engine'e bu arada şunlar eklendi: property'leri layout ve paint girdilerine çeviren eşleme, hit-testing (06 §4.12), etkin cursor (P3–P5) ve web shell'in CPU renderer bağlantısı.
+
 **03:55 — Engine'in ilk parçaları ve yapıştırma.**
 - Engine'in mesaj akışı hazır: aynı pointer'ın ardışık move'ları ve progress'ler birleşiyor, zaman geri gitmiyor.
 - `load` adımları hazır: hash, archive, header, engine gereksinimi ve parse. Playground arşivden okunuyor.
