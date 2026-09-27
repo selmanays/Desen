@@ -2,7 +2,7 @@
 //! phase, readouts, paint, hit-testing and the cursor.
 
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::rc::Rc;
 
 use desen_frame::{
@@ -149,20 +149,28 @@ impl Scene for Shared {
 
 type Handler = Box<dyn FnMut(&mut Fake, &program::Payload) -> bool>;
 type Handlers = Rc<RefCell<Vec<(ThingId, &'static str, Handler)>>>;
+type EventQueue = Rc<RefCell<VecDeque<(ThingId, program::Event, program::Payload)>>>;
 
 /// The fake scene with behavior: bind writes land in the leaves (two-way),
 /// dispatches are recorded, and handlers registered per thing and event
 /// run along the bubble path; a handler returns whether it ran `prevent`.
+/// Queued events are dispatched first in first out.
 #[derive(Clone)]
 struct Live {
     scene: Shared,
     log: Rc<RefCell<Vec<(ThingId, String)>>>,
     handlers: Handlers,
+    queue: EventQueue,
 }
 
 impl Live {
     fn new(fake: &Rc<RefCell<Fake>>) -> Self {
-        Live { scene: Shared(fake.clone()), log: Rc::default(), handlers: Rc::default() }
+        Live {
+            scene: Shared(fake.clone()),
+            log: Rc::default(),
+            handlers: Rc::default(),
+            queue: Rc::default(),
+        }
     }
 
     fn on(&self, thing: ThingId, event: &'static str, handler: Handler) {
@@ -235,17 +243,22 @@ impl Program for Live {
         outcome
     }
 
-    fn dispatch_ended_session(
+    fn enqueue(
         &mut self,
-        geometry: &Geometry<'_>,
+        _: &Geometry<'_>,
         target: ThingId,
         event: &program::Event,
         payload: &program::Payload,
-    ) -> program::Outcome {
-        self.dispatch(geometry, target, event, payload)
+        _: bool,
+    ) {
+        self.queue.borrow_mut().push_back((target, event.clone(), payload.clone()));
     }
 
-    fn drain_emits(&mut self, _: &Geometry<'_>) {}
+    fn drain_emits(&mut self, geometry: &Geometry<'_>) -> Option<program::QueuedEvent> {
+        let (target, event, payload) = self.queue.borrow_mut().pop_front()?;
+        let outcome = self.dispatch(geometry, target, &event, &payload);
+        Some(program::QueuedEvent { target, event, payload, outcome })
+    }
 
     fn end_task(&mut self, _: &Geometry<'_>) -> program::Effects {
         program::Effects::default()
@@ -562,7 +575,8 @@ fn a_package_that_uses_what_this_build_lacks_does_not_load() {
     let result = load_files(&[("package.dsn", MANIFEST), ("screens/home.dsn", home)]);
     assert!(!result.ok);
     assert_eq!(result.reason, Some(LoadFailure::Engine));
-    // Check warnings (D5006 here) come along; the R7401s are the load's.
+    // Check warnings (D5006 here) come along. The load reports its one
+    // unlocated R7401, and an R7403 at each use (09 §7.3 item 5).
     let found: Vec<(&str, &str)> = result
         .diagnostics
         .iter()
@@ -573,9 +587,9 @@ fn a_package_that_uses_what_this_build_lacks_does_not_load() {
         found,
         [
             ("R7401", "The package failed to load: it uses constructs this engine build does not implement."),
-            ("R7401", "screens/home.dsn:2:23: The function `upper` is not implemented by this engine build."),
+            ("R7403", "screens/home.dsn:2:23: The function `upper` is not implemented by this engine build."),
             (
-                "R7401",
+                "R7403",
                 "screens/home.dsn:3:30: The action `navigate` is not implemented by this engine build."
             ),
         ]
@@ -1512,4 +1526,133 @@ fn a_running_package_reads_the_anchored_offset() {
     let geometry = engine.pipeline.geometry();
     let offset = engine.program.leaf(&geometry, list, "scroll.offset");
     assert_eq!(offset, pipeline::point_value(0.0, 100.0));
+}
+
+/// A launched engine running a checked package whose entry screen is
+/// `app`, written in `screens/app.dsn`.
+fn running_app(app: &str) -> Engine {
+    let manifest = "desen 1\n\npackage test/app\n  version: \"0.0.0\"\n  engine: \"1.0\"\n  entry: app\n";
+    let package = crate::compile::tests::package_of(&[("package.dsn", manifest), ("screens/app.dsn", app)]);
+    let errors: Vec<Diagnostic> =
+        crate::check::check_package(&package).into_iter().filter(Diagnostic::is_error).collect();
+    assert!(errors.is_empty(), "{errors:#?}");
+    let mut engine = Engine::with_program(Box::new(running::Running::new(&package).unwrap()));
+    engine.send(launch(1.0, 400.0, 300.0));
+    tick(&mut engine, 2.0);
+    engine
+}
+
+/// The text a thing of `screens/app.dsn` shows.
+fn shown(engine: &mut Engine, path: &str) -> Value {
+    let thing = engine.find(&format!("screens/app.dsn#app/{path}")).unwrap();
+    let geometry = engine.pipeline.geometry();
+    engine.program.leaf(&geometry, thing, "content.text.value")
+}
+
+/// A key press with modifiers and, for a paste chord, the clipboard text.
+fn chord(t: f64, id: u64, name: &str, modifiers: Modifiers, pasted: Option<&str>) -> Message {
+    let mut message = key(t, id, name, false);
+    if let MessageBody::Input(Input { kind: InputKind::Key(k), .. }) = &mut message.body {
+        k.modifiers = modifiers;
+        k.clipboard =
+            pasted.map(|text| desen_frame::PastedContent { text: Some(text.into()), files: Vec::new() });
+    }
+    message
+}
+
+fn codes(out: &TickOutput) -> Vec<&str> {
+    out.diagnostics.iter().map(|d| d.code.as_str()).collect()
+}
+
+/// 06 §9.3 item 2, §4.8 items 2 and 5: Enter's commit joins the emit queue
+/// behind what the key's own dispatch emitted, one level deeper than that
+/// dispatch, so what it emits is at depth 2 and EMIT_DEPTH leaves 31 runs
+/// of a self-emitting event.
+#[test]
+fn an_enter_commit_is_queued_behind_the_keys_emits() {
+    let mut engine = running_app(
+        "thing app\n  geometry.size: fill\n  events.custom: [note, ping]\n  \
+         events.on.note: add \"note\" to $log\n  events.on.ping: [\n    increment $n,\n    emit ping,\n  ]\n  \
+         state.local: { $log: list<text> = [], $n = 0 }\n\n  thing field\n    geometry.size.width: 200\n    \
+         input.type: line\n    interaction.keyboard.key(\"Enter\"): emit note\n    input.commit: [\n      \
+         add \"commit\" to $log,\n      emit ping,\n    ]\n\n  thing log\n    \
+         content.text.value: join($log, \" \")\n\n  thing count\n    content.text.value: \"{$n}\"\n",
+    );
+    engine.send(key(3.0, 1, "Tab", false));
+    tick(&mut engine, 3.5);
+    assert_eq!(engine.focused(), engine.find("screens/app.dsn#app/field"));
+    engine.send(key(4.0, 2, "Enter", false));
+    let out = tick(&mut engine, 4.5);
+    assert_eq!(out.inputs, [InputResult { id: 2, consumed: true }]);
+    assert_eq!(shown(&mut engine, "log"), text("note commit"));
+    assert_eq!(shown(&mut engine, "count"), text("31"), "the commit is at depth 1");
+    assert_eq!(codes(&out), ["R7203"]);
+}
+
+/// 06 §9.3 item 3: a leave commit joins the queue of the transaction that
+/// ended the session, here the Tab press's, behind the press's emits.
+#[test]
+fn a_leave_commit_is_queued_behind_the_keys_emits() {
+    let mut engine = running_app(
+        "thing app\n  geometry.size: fill\n  events.custom: [note]\n  events.on.note: add \"note\" to $log\n  \
+         state.local: { $log: list<text> = [] }\n\n  thing field\n    geometry.size.width: 200\n    \
+         input.type: line\n    interaction.keyboard.key(\"Tab\"): emit note\n    \
+         input.commit: add \"commit {event.cause}\" to $log\n\n  thing other\n    \
+         geometry.size.width: 200\n    input.type: line\n\n  thing log\n    \
+         content.text.value: join($log, \" \")\n",
+    );
+    engine.send(key(3.0, 1, "Tab", false));
+    engine.send(key(3.1, 2, "Tab", false));
+    tick(&mut engine, 3.5);
+    assert_eq!(engine.focused(), engine.find("screens/app.dsn#app/other"));
+    assert_eq!(shown(&mut engine, "log"), text("note commit leave"));
+}
+
+/// 06 §9.3 item 4: a press that takes focus from an editing input
+/// dispatches its commit and drains the commit's emits before the press.
+#[test]
+fn a_press_that_takes_focus_drains_the_commits_emits_first() {
+    let mut engine = running_app(
+        "thing app\n  geometry.size: fill\n  events.custom: [note]\n  events.on.note: add \"note\" to $log\n  \
+         state.local: { $log: list<text> = [] }\n\n  thing field\n    geometry.size.width: 200\n    \
+         input.type: line\n    input.commit: [\n      add \"commit\" to $log,\n      emit note,\n    ]\n\n  \
+         thing panel\n    geometry.size.width: 100\n    geometry.size.height: 40\n    \
+         interaction.pointer.press: add \"press\" to $log\n\n  thing log\n    \
+         content.text.value: join($log, \" \")\n",
+    );
+    engine.send(key(3.0, 1, "Tab", false));
+    tick(&mut engine, 3.5);
+    let panel = bounds(&engine, engine.find("screens/app.dsn#app/panel").unwrap());
+    click(&mut engine, 4.0, 2, (panel.x + 5.0) as f32, (panel.y + 5.0) as f32);
+    tick(&mut engine, 4.5);
+    assert_eq!(engine.focused(), None);
+    assert_eq!(shown(&mut engine, "log"), text("commit note press"));
+}
+
+/// 06 §6.6 step 10, §4.8 item 2, M4: a clipboard chord queues its command
+/// behind the key's emits; the command's default runs after its own
+/// dispatch unless that prevented it.
+#[test]
+fn a_clipboard_chord_is_queued_and_its_default_follows_its_dispatch() {
+    let mut engine = running_app(
+        "thing app\n  geometry.size: fill\n  events.custom: [note]\n  events.on.note: add \"note\" to $log\n  \
+         state.local: { $log: list<text> = [], $value = \"abc\", $locked = \"abc\" }\n\n  thing field\n    \
+         geometry.size.width: 200\n    input.type: line\n    input.value: $value\n    \
+         interaction.keyboard.key(\"v\"): emit note\n    \
+         manipulation.clipboard.paste: add \"paste {$value}\" to $log\n\n  thing locked\n    \
+         geometry.size.width: 200\n    input.type: line\n    input.value: $locked\n    \
+         manipulation.clipboard.paste: prevent\n\n  thing log\n    content.text.value: join($log, \" \")\n\n  \
+         thing values\n    content.text.value: \"{$value} {$locked}\"\n",
+    );
+    let ctrl = Modifiers { ctrl: true, ..Modifiers::default() };
+    engine.send(key(3.0, 1, "Tab", false));
+    engine.send(chord(3.1, 2, "v", ctrl, Some("zz")));
+    let out = tick(&mut engine, 3.5);
+    assert_eq!(out.inputs[1], InputResult { id: 2, consumed: true });
+    assert_eq!(shown(&mut engine, "log"), text("note paste abc"), "the paste's keys run before its default");
+    engine.send(key(4.0, 3, "Tab", false));
+    engine.send(chord(4.1, 4, "v", ctrl, Some("zz")));
+    tick(&mut engine, 4.5);
+    assert_eq!(engine.focused(), engine.find("screens/app.dsn#app/locked"));
+    assert_eq!(shown(&mut engine, "values"), text("abczz abc"));
 }

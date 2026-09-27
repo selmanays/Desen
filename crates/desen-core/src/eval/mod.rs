@@ -17,7 +17,7 @@
 //! reaches the evaluator fails with the D code the checker reports for it
 //! (an action as a value D2707, a hole D6203, an unknown function D2602, …),
 //! so the runtime never has to invent a meaning for it. In the same way a
-//! construct this engine build does not implement fails with the R7401 that
+//! construct this engine build does not implement fails with the R7403 that
 //! rejects its package at load ([`EvalError::not_implemented`],
 //! [`unimplemented_call`]).
 

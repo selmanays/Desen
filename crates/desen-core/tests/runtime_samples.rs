@@ -1,7 +1,7 @@
 //! The runtime on the sample packages of docs/samples: every sample that
 //! forms an app either launches, and every mounted thing takes a round of
 //! input events, without a panic, or uses constructs this engine build
-//! does not implement and is refused with an R7401 at each use. Runtime
+//! does not implement and is refused with an R7403 at each use. Runtime
 //! diagnostics are expected (contracts and assets are not part of this
 //! runtime) and not checked.
 
@@ -115,7 +115,7 @@ fn every_sample_package_runs_or_is_refused_without_a_panic() {
             // A library has no entry screen to launch.
             Err(CompileError::NoEntry) => continue,
             Err(CompileError::Unimplemented(uses)) => {
-                assert!(uses.iter().all(|d| d.code == "R7401" && !d.file.is_empty()), "{page}: {uses:?}");
+                assert!(uses.iter().all(|d| d.code == "R7403" && !d.file.is_empty()), "{page}: {uses:?}");
                 refused += 1;
                 continue;
             }

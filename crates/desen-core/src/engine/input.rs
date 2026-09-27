@@ -30,7 +30,7 @@ use crate::interaction::scroll::{
     thumb_drag_offset, track_press_offset, wheel_delta_px,
 };
 use crate::interaction::text_edit::{
-    CommitCause, EditOutcome, InputConfig, SessionFields, TextInput, TextLayoutQuery,
+    Commit, CommitCause, EditOutcome, InputConfig, SessionFields, TextInput, TextLayoutQuery,
 };
 use crate::layout;
 use crate::paint::Point64;
@@ -42,7 +42,7 @@ use crate::value::Value;
 use super::draw::Editing;
 use super::hit::hit_test;
 use super::pipeline::{Pipeline, Scrolled, number, point_value, record};
-use super::program::{Event, Outcome, Payload, PayloadCall, Program, TaskKind};
+use super::program::{Event, Field, Outcome, Payload, PayloadCall, Program, QueuedEvent, TaskKind};
 use super::scene::ThingId;
 use super::tree::Tree;
 
@@ -198,8 +198,9 @@ impl Cx<'_> {
         outcome
     }
 
-    fn drain(&mut self) {
-        self.program.drain_emits(&self.pipeline.geometry());
+    /// Queues an ontology event a built-in raises (06 §4.8 item 2).
+    fn enqueue(&mut self, target: ThingId, event: &Event, payload: &Payload, ended: bool) {
+        self.program.enqueue(&self.pipeline.geometry(), target, event, payload, ended);
     }
 
     fn leaf(&mut self, thing: ThingId, path: &str) -> Value {
@@ -392,7 +393,7 @@ impl InputState {
         self.run_steps(cx, &mut steps, input.modifiers.shift);
         self.update_hover(cx, hit);
         self.update_capture(cx, hit);
-        cx.drain();
+        self.drain(cx);
         self.sync_editing(cx);
         cx.end();
         self.follow_ups(cx);
@@ -551,7 +552,7 @@ impl InputState {
             WheelOutcome::Nothing => {}
         }
         self.update_hover(cx, hit);
-        cx.drain();
+        self.drain(cx);
         cx.end();
         self.follow_ups(cx);
     }
@@ -575,7 +576,7 @@ impl InputState {
             self.keys.key_down(input, None);
             self.run_steps(cx, &mut steps, false);
             cx.out.consumed = true;
-            cx.drain();
+            self.drain(cx);
             cx.end();
             self.follow_ups(cx);
             return;
@@ -623,7 +624,7 @@ impl InputState {
         } else if !press && input.key == "Space" {
             self.space_armed = None;
         }
-        cx.drain();
+        self.drain(cx);
         self.sync_editing(cx);
         cx.end();
         self.follow_ups(cx);
@@ -672,10 +673,13 @@ impl InputState {
             cx.out.consumed = true;
             return;
         }
-        // 10. Clipboard chords (M4, C13).
+        // 10. Clipboard chords (M4, C13): the command joins the queue; its
+        // default runs once the queue has dispatched it.
         if let Some(command) = clipboard_command(input, cx.os()) {
             let pasted = input.clipboard.as_ref().and_then(|c| c.text.clone());
-            self.clipboard(cx, command, pasted.as_deref(), focused.unwrap_or(root));
+            let target = focused.unwrap_or(root);
+            let (event, payload) = self.clipboard_event(cx, command, pasted.as_deref(), target);
+            cx.enqueue(target, &event, &payload, false);
             return;
         }
         // 12. Scroll keys (S9), from the focused thing or the root.
@@ -690,20 +694,15 @@ impl InputState {
         }
     }
 
-    /// A clipboard command: the `manipulation.clipboard.*` event at the
-    /// focused thing or the root, then the focused input's default (M4).
-    fn clipboard(
-        &mut self,
-        cx: &mut Cx<'_>,
+    /// A clipboard command's `manipulation.clipboard.*` event at the focused
+    /// thing or the root, with the pasted text (M4).
+    fn clipboard_event(
+        &self,
+        cx: &Cx<'_>,
         command: ClipboardCommand,
         pasted: Option<&str>,
         target: ThingId,
-    ) {
-        let path = match command {
-            ClipboardCommand::Copy => "manipulation.clipboard.copy",
-            ClipboardCommand::Cut => "manipulation.clipboard.cut",
-            ClipboardCommand::Paste => "manipulation.clipboard.paste",
-        };
+    ) -> (Event, Payload) {
         let mut payload = Payload::default().field("payload", Value::None);
         if command == ClipboardCommand::Paste {
             payload = payload
@@ -711,8 +710,19 @@ impl InputState {
                 .field("text", pasted.map_or(Value::None, text))
                 .call("position", self.center_of(cx, target));
         }
-        let outcome = cx.dispatch(target, &Event::new(path), &payload);
-        if outcome.prevented || !self.is_text_input(cx, target) {
+        (Event::new(clipboard_path(command)), payload)
+    }
+
+    /// A clipboard command's default in the focused input it went to (M4
+    /// items 2–4).
+    fn clipboard_default(
+        &mut self,
+        cx: &mut Cx<'_>,
+        command: ClipboardCommand,
+        pasted: Option<&str>,
+        target: ThingId,
+    ) {
+        if !self.is_text_input(cx, target) {
             return;
         }
         let Some(model) = self.texts.get_mut(&target) else { return };
@@ -721,14 +731,19 @@ impl InputState {
     }
 
     /// A clipboard command from the platform's Edit menu or the text's edit
-    /// menu (09 §4.4 item 6).
+    /// menu (09 §4.4 item 6): the input's own event at the focused thing or
+    /// the root, then its default unless prevented.
     pub fn clipboard_input(&mut self, cx: &mut Cx<'_>, input: &ClipboardInput) {
         let Some(root) = cx.tree().root_thing() else { return };
         cx.modality(Modality::Pointer);
         cx.begin(TaskKind::Input { activation: true });
         let target = self.focused(cx).unwrap_or(root);
-        self.clipboard(cx, input.command, input.text.as_deref(), target);
-        cx.drain();
+        let pasted = input.text.as_deref();
+        let (event, payload) = self.clipboard_event(cx, input.command, pasted, target);
+        if !cx.dispatch(target, &event, &payload).prevented {
+            self.clipboard_default(cx, input.command, pasted, target);
+        }
+        self.drain(cx);
         self.sync_editing(cx);
         cx.end();
         self.follow_ups(cx);
@@ -744,7 +759,7 @@ impl InputState {
             let outcome = model.select_all(cx.t);
             self.apply(cx, thing, outcome);
         }
-        cx.drain();
+        self.drain(cx);
         cx.end();
     }
 
@@ -779,10 +794,38 @@ impl InputState {
                 cx.dispatch(thing, &composition, &Payload::default().field("text", text(&shown)));
             }
         }
-        cx.drain();
+        self.drain(cx);
         self.sync_editing(cx);
         cx.end();
         self.follow_ups(cx);
+    }
+
+    /// Dispatches the emit queue until it is empty (06 §4.8 items 3–4). An
+    /// ontology event a built-in queued runs its own built-ins, unless it
+    /// was prevented, before the rest of the queue (item 2).
+    fn drain(&mut self, cx: &mut Cx<'_>) {
+        while let Some(queued) = cx.program.drain_emits(&cx.pipeline.geometry()) {
+            cx.out.consumed |= queued.outcome.consumed;
+            if !queued.outcome.prevented {
+                self.queued_builtins(cx, &queued);
+            }
+        }
+    }
+
+    /// The built-ins of a queued ontology event: a clipboard command's
+    /// default (M4); `input.commit` has none (06 §9.3 item 1).
+    fn queued_builtins(&mut self, cx: &mut Cx<'_>, queued: &QueuedEvent) {
+        let command = match queued.event.path {
+            "manipulation.clipboard.copy" => ClipboardCommand::Copy,
+            "manipulation.clipboard.cut" => ClipboardCommand::Cut,
+            "manipulation.clipboard.paste" => ClipboardCommand::Paste,
+            _ => return,
+        };
+        let pasted = match queued.payload.get("text") {
+            Some(Field::Value(Value::Text(pasted))) => Some(pasted.clone()),
+            _ => None,
+        };
+        self.clipboard_default(cx, command, pasted.as_deref(), queued.target);
     }
 
     /// Runs the queued follow-up tasks, first in first out (07 §3.3).
@@ -798,7 +841,7 @@ impl InputState {
                     cx.begin(TaskKind::FollowUp { activation: true });
                     let (name, payload) = pointer_event(&event, cx.os());
                     cx.dispatch(target, &name, &payload);
-                    cx.drain();
+                    self.drain(cx);
                     self.sync_editing(cx);
                     cx.end();
                     if double_click {
@@ -812,7 +855,7 @@ impl InputState {
                     cx.begin(TaskKind::FollowUp { activation: true });
                     let (_, payload) = pointer_event(&event, cx.os());
                     cx.dispatch(event.target, &Event::new("interaction.pointer.double-click"), &payload);
-                    cx.drain();
+                    self.drain(cx);
                     cx.end();
                 }
                 Next::Pointer(FollowUp::Context { position, button, pointer_type, modifiers }) => {
@@ -829,7 +872,7 @@ impl InputState {
                     if !outcome.prevented {
                         self.edit_menu(cx, target, position);
                     }
-                    cx.drain();
+                    self.drain(cx);
                     cx.end();
                 }
                 Next::Pointer(FollowUp::NavigationBack) => {}
@@ -850,7 +893,7 @@ impl InputState {
                         .thing("over", Some(target))
                         .field("count", number(1.0));
                     cx.dispatch(target, &Event::new("interaction.pointer.click"), &payload);
-                    cx.drain();
+                    self.drain(cx);
                     self.sync_editing(cx);
                     cx.end();
                 }
@@ -922,8 +965,10 @@ impl InputState {
         (edits && self.texts.get(&focused).is_some_and(TextInput::editing)).then_some(focused)
     }
 
-    /// The input's leave commit (I4, 06 §9.3): its session ends and the
-    /// focus stays until the press's own built-ins move it.
+    /// The leave commit of a press that takes focus from the input (I4,
+    /// 06 §9.3 item 4): its session ends, and `input.commit` is dispatched
+    /// and its emits drained before the press. The focus stays until the
+    /// press's own built-ins move it.
     fn commit_leave(&mut self, cx: &mut Cx<'_>, input: ThingId) {
         let Some(model) = self.texts.get_mut(&input) else { return };
         let mut outcome = model.focus_lost(cx.t, &UNICODE);
@@ -931,7 +976,9 @@ impl InputState {
         model.focus_gained(cx.t, true);
         self.apply(cx, input, outcome);
         if let Some(commit) = commit {
-            dispatch_commit(cx, input, &commit.value, commit.cause, commit.changed, false);
+            let (event, payload) = commit_event(&commit);
+            cx.dispatch(input, &event, &payload);
+            self.drain(cx);
         }
     }
 
@@ -964,7 +1011,7 @@ impl InputState {
                 if let Some(commit) = commit
                     && cx.pipeline.entry_of(old).is_some()
                 {
-                    dispatch_commit(cx, old, &commit.value, commit.cause, commit.changed, false);
+                    queue_commit(cx, old, &commit, false);
                 }
             }
             if let Some(next) = next
@@ -1089,7 +1136,7 @@ impl InputState {
             cx.out.requests.push(Request::ClipboardWrite { text: copy });
         }
         if let Some(commit) = outcome.commit {
-            dispatch_commit(cx, input, &commit.value, commit.cause, commit.changed, false);
+            queue_commit(cx, input, &commit, false);
         }
     }
 
@@ -1121,7 +1168,10 @@ impl InputState {
         outcome.value_changed = false;
         self.apply(cx, thing, outcome);
         if let Some(commit) = commit {
-            dispatch_commit(cx, thing, &commit.value, commit.cause, commit.changed, true);
+            // The session stopped editing in this task: its commit runs
+            // before the task ends (06 §9.3 items 3 and 5).
+            queue_commit(cx, thing, &commit, true);
+            self.drain(cx);
         }
         self.write_focus(cx);
     }
@@ -1167,7 +1217,7 @@ impl InputState {
             if mounted && let Some(model) = self.texts.get_mut(&lost) {
                 let mut outcome = model.focus_lost(cx.t, &UNICODE);
                 if let Some(commit) = outcome.commit.take() {
-                    dispatch_commit(cx, lost, &commit.value, commit.cause, commit.changed, true);
+                    queue_commit(cx, lost, &commit, true);
                 }
             }
             if !mounted {
@@ -1184,7 +1234,7 @@ impl InputState {
         }
         self.update_hover(cx, hit);
         self.update_capture(cx, hit);
-        cx.drain();
+        self.drain(cx);
         cx.end();
         true
     }
@@ -1205,7 +1255,7 @@ impl InputState {
         self.wheel.end();
         self.space_armed = None;
         self.update_capture(cx, self.hit);
-        cx.drain();
+        self.drain(cx);
         cx.end();
         self.follow_ups(cx);
     }
@@ -1312,7 +1362,7 @@ impl InputState {
             self.pointer.moved(&synthetic, self.hit, &tree, space, &mut steps);
         }
         self.run_steps(cx, &mut steps, false);
-        cx.drain();
+        self.drain(cx);
         cx.end();
         true
     }
@@ -1343,7 +1393,7 @@ impl InputState {
         for (scroller, offset) in moved {
             self.scroll_to(cx, scroller, offset, None, true);
         }
-        cx.drain();
+        self.drain(cx);
         cx.end();
         true
     }
@@ -1444,34 +1494,35 @@ impl InputState {
     }
 }
 
-/// Dispatches `input.commit` with `{ value, cause, changed }` and drains
-/// its emits (06 §9.3). `ended` is a session that ended because the input
-/// became disabled or invisible: its keys still run (§4.11 item 7).
-fn dispatch_commit(
-    cx: &mut Cx<'_>,
-    input: ThingId,
-    value: &str,
-    cause: CommitCause,
-    changed: bool,
-    ended: bool,
-) {
+/// `input.commit` with `{ value, cause, changed }` (06 §9.3, I4).
+fn commit_event(commit: &Commit) -> (Event, Payload) {
+    let cause = match commit.cause {
+        CommitCause::Enter => "enter",
+        CommitCause::Leave => "leave",
+    };
     let payload = Payload::default()
-        .field("value", text(value))
-        .field(
-            "cause",
-            sym(match cause {
-                CommitCause::Enter => "enter",
-                CommitCause::Leave => "leave",
-            }),
-        )
-        .field("changed", Value::Boolean(changed));
-    let event = Event::new("input.commit");
-    if ended {
-        cx.program.dispatch_ended_session(&cx.pipeline.geometry(), input, &event, &payload);
-    } else {
-        cx.dispatch(input, &event, &payload);
+        .field("value", text(&commit.value))
+        .field("cause", sym(cause))
+        .field("changed", Value::Boolean(commit.changed));
+    (Event::new("input.commit"), payload)
+}
+
+/// Queues `input.commit` at the input (06 §9.3 items 2–3): Enter's after
+/// the key's built-ins, a leave commit in the transaction that ended the
+/// session. `ended`: the session ended because the input became disabled
+/// or invisible, and its keys still run (§4.11 item 7, §9.3 item 5).
+fn queue_commit(cx: &mut Cx<'_>, input: ThingId, commit: &Commit, ended: bool) {
+    let (event, payload) = commit_event(commit);
+    cx.enqueue(input, &event, &payload, ended);
+}
+
+/// The event of a clipboard command (M4).
+fn clipboard_path(command: ClipboardCommand) -> &'static str {
+    match command {
+        ClipboardCommand::Copy => "manipulation.clipboard.copy",
+        ClipboardCommand::Cut => "manipulation.clipboard.cut",
+        ClipboardCommand::Paste => "manipulation.clipboard.paste",
     }
-    cx.drain();
 }
 
 /// Writes a boolean readout false where it left and true where it came.

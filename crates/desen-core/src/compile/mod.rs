@@ -274,7 +274,7 @@ pub enum CompileError {
     /// The manifest's `entry` does not name a screen (D6106 is the check).
     NoEntry,
     /// The package uses constructs this engine build does not implement:
-    /// an R7401 at each use.
+    /// an R7403 at each use.
     Unimplemented(Vec<Diagnostic>),
 }
 

@@ -175,7 +175,7 @@ fn json_in_and_out() {
     assert_eq!(ok("parse(\"Top\", symbol-name)"), Value::None);
     assert_eq!(ok("parse(\" a.b@c-d.io \", email)"), text("a.b@c-d.io"));
     assert_eq!(ok("parse(\"a@-b.io\", email)"), Value::None);
-    assert_eq!(code("parse(\"1\", numeric)"), "R7401");
+    assert_eq!(code("parse(\"1\", numeric)"), "R7403");
 }
 
 #[test]
@@ -387,7 +387,7 @@ fn time() {
     );
     assert_eq!(code("make-time({ year: 2026, month: 1.5, day: 1 }, utc)"), "R7005");
     assert_eq!(code("make-time({ year: 300000, month: 1, day: 1 }, utc)"), "R7004");
-    assert_eq!(code("time-parts(time(\"2026-01-01\"))"), "R7401");
+    assert_eq!(code("time-parts(time(\"2026-01-01\"))"), "R7403");
     assert_eq!(ok("format-json(time(\"2026-01-01T00:00:00Z\"))"), text("\"2026-01-01T00:00:00.000Z\""));
 }
 
@@ -553,7 +553,7 @@ fn documents_single_values() {
     assert_eq!(ok("format-value(\"x\", { a: [1, 2] }, true)"), text("{ a: [1, 2] }"));
     assert_eq!(code("format-value(\"x\", time(\"2026-01-01\"), true)"), "R7005");
     assert_eq!(ok("check-value(\"x\", \"[1, 2]\").value"), nums(&[1.0, 2.0]));
-    assert_eq!(code("lower(\"A\")"), "R7401");
+    assert_eq!(code("lower(\"A\")"), "R7403");
 }
 
 #[test]
