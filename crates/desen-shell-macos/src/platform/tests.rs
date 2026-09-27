@@ -1,8 +1,6 @@
 //! Tests that need the runtime but no window; they run on libtest's worker
 //! threads, so nothing here touches AppKit instances.
 
-#![allow(clippy::undocumented_unsafe_blocks)]
-
 use super::ffi::{BOOL, Object};
 use super::foundation::{NSArray, NSBundle, NSString, NSValue, preferred_language, time_zone_name};
 use super::objc::*;
@@ -55,6 +53,7 @@ fn arrays_hold_objects() {
     let b = NSString::new("b").unwrap();
     let array = NSArray::of(&[a.as_object(), b.as_object()]).unwrap();
     assert_eq!(array.count(), 2);
+    // SAFETY: the array's elements are live NSStrings.
     let first = unsafe { NSString::retained(array.first()) }.unwrap();
     assert_eq!(first.to_string_lossy(), "a");
     let empty = NSArray::of(&[]).unwrap();
@@ -120,11 +119,14 @@ fn defines_and_calls_methods_on_a_runtime_class() {
         unsafe { b.add_method(m) }.unwrap();
     }
     let cls = b.register();
+    // SAFETY: `+new` returns a +1 instance.
     let obj: Id<Object> = unsafe {
         let raw: *mut Object = send(cls.as_object(), sel!(c"new"), ());
         Id::from_owned(raw).unwrap()
     };
     let r = NSRect::new(1.0, 2.0, 3.0, 4.0);
+    // SAFETY: each send uses the signature its method was added with;
+    // `-respondsToSelector:` takes a SEL and returns BOOL.
     unsafe {
         assert_eq!(send::<_, isize>(obj.as_ptr(), sel!(c"twice:"), (21isize,)), 42);
         assert_eq!(send::<_, f64>(obj.as_ptr(), sel!(c"area:"), (r,)), 12.0);
@@ -152,9 +154,12 @@ fn overrides_match_the_inherited_encodings() {
         unsafe { b.add_method(m) }.unwrap();
     }
     let cls = b.register();
+    // SAFETY: `+new` returns a +1 instance.
     let obj: Id<Object> = unsafe { Id::from_owned(send(cls.as_object(), sel!(c"new"), ())).unwrap() };
+    // SAFETY: `-isEqual:` takes an object and returns BOOL.
     let equal: BOOL = unsafe { send(obj.as_ptr(), sel!(c"isEqual:"), (obj.as_ptr(),)) };
     assert!(bool_of(equal));
+    // SAFETY: `-hash` returns NSUInteger.
     assert_eq!(unsafe { send::<_, usize>(obj.as_ptr(), sel!(c"hash"), ()) }, 7);
     assert_eq!(strip_offsets("v24@0:8@16"), "v@:@");
 }

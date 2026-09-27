@@ -4,6 +4,8 @@
 //! cargo run -p desen-shell-macos -- --package playground.desen
 //! ```
 
+#![forbid(unsafe_code)]
+
 use std::process::ExitCode;
 
 #[cfg(target_os = "macos")]
