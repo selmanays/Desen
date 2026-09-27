@@ -75,7 +75,7 @@ impl Solver<'_> {
             return Size::new(nonneg(a), nonneg(b));
         }
         let key = CacheKey::new(w, h, &ctx, self.style(id));
-        if let Some(size) = self.cache_get(id, &key) {
+        if let Some(size) = self.s.sizes.get(id, key) {
             return size;
         }
         let ratio = self.style(id).aspect_ratio.filter(|r| r.is_finite() && *r > 0.0);
@@ -107,7 +107,7 @@ impl Solver<'_> {
             }
         };
         let size = Size::new(nonneg(width), nonneg(height));
-        self.cache_put(id, key, size);
+        self.s.sizes.put(id, key, size);
         self.note_live_size(id, size);
         size
     }
@@ -833,7 +833,7 @@ impl Solver<'_> {
     /// (S7).
     fn baseline_of(&mut self, id: NodeId, size: Size) -> Option<f64> {
         let key = [size.width.to_bits(), size.height.to_bits()];
-        if let Some(baseline) = self.s.baselines.get(id, &key) {
+        if let Some(baseline) = self.s.baselines.get(id, key) {
             return baseline;
         }
         let baseline = self.solve_baseline(id, size);

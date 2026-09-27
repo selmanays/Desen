@@ -37,9 +37,9 @@ struct Text {
 }
 
 /// Levels nested MAX_DEPTH deep, level `d` styled by `level(d)`: each holds
-/// the next level first, then a text whose top padding varies, so the texts'
-/// baselines sit at different heights in their boxes.
-fn nested(level: impl Fn(u32) -> Style) -> (Scene, Vec<Text>) {
+/// the next level first, then an "a" text styled by `text` whose top padding
+/// varies, so the texts' baselines sit at different heights in their boxes.
+fn nested(level: impl Fn(u32) -> Style, text: &Style) -> (Scene, Vec<Text>) {
     let mut scene = Scene::new(4000.0, 800.0);
     let mut levels = vec![scene.root(level(0))];
     for depth in 1..MAX_DEPTH {
@@ -49,7 +49,7 @@ fn nested(level: impl Fn(u32) -> Style) -> (Scene, Vec<Text>) {
     let mut texts = Vec::new();
     for (depth, &parent) in (0u32..).zip(&levels) {
         let top = f64::from(depth % 5) * 3.0;
-        let style = Style { padding: Padding { top, ..Padding::all(0.0) }, ..Style::DEFAULT };
+        let style = Style { padding: Padding { top, ..Padding::all(0.0) }, ..text.clone() };
         let id = scene.text(parent, style, "a");
         let in_row = !matches!(level(depth).flow, Flow::Vertical);
         texts.push(Text { id, top, in_row });
@@ -77,16 +77,40 @@ fn assert_row_texts_line_up(scene: &Scene, texts: &[Text]) {
 fn nested_baseline_rows_lay_out_in_time() {
     let wrap = Flow::Wrap { line_gap: None, line_alignment: LineAlignment::Start };
     for flow in [Flow::Horizontal, wrap] {
-        let (scene, texts) = nested(|_| baseline_row(flow.clone()));
+        let (scene, texts) = nested(|_| baseline_row(flow.clone()), &Style::DEFAULT);
         let scene = lay_out_in_time(scene);
         assert_row_texts_line_up(&scene, &texts);
     }
 }
 
+/// L5 steps 2–4: a level with a `%` basis that grows beside a growing text
+/// is measured at its fit width and at the width its row gives it, which
+/// differ at every level, so each level is measured under one more input
+/// than its parent.
+#[test]
+fn nested_growing_rows_with_percent_bases_lay_out_in_time() {
+    let row =
+        Style { flow: Flow::Horizontal, grow: 1.0, basis: Some(Length::percent(50.0)), ..Style::DEFAULT };
+    let (scene, texts) = nested(|_| row.clone(), &Style { grow: 1.0, ..Style::DEFAULT });
+    let scene = lay_out_in_time(scene);
+    // The root fits every text. Each level's row gives the nested level half
+    // its width and the text 8 px, then shares what is left between them;
+    // once nothing is left neither can shrink (L6) and the text overflows.
+    let mut width = f64::from(MAX_DEPTH) * CHAR;
+    for text in &texts[..texts.len() - 1] {
+        let free = width / 2.0 - CHAR;
+        width = if free > 0.0 { width / 2.0 + free / 2.0 } else { width / 2.0 };
+        assert_close(scene.viewport(text.id).x, width);
+    }
+    assert_close(scene.viewport(texts[texts.len() - 1].id).x, 0.0);
+}
+
 #[test]
 fn nested_rows_and_columns_with_baseline_alignment_lay_out_in_time() {
-    let (scene, texts) =
-        nested(|depth| baseline_row(if depth % 2 == 0 { Flow::Horizontal } else { Flow::Vertical }));
+    let (scene, texts) = nested(
+        |depth| baseline_row(if depth % 2 == 0 { Flow::Horizontal } else { Flow::Vertical }),
+        &Style::DEFAULT,
+    );
     let scene = lay_out_in_time(scene);
     assert_row_texts_line_up(&scene, &texts);
 }

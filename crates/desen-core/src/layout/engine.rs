@@ -4,6 +4,7 @@
 
 use super::geom::{Axis, Matrix, Point, Rect, Size};
 use super::measure::Measure;
+use super::memo::Memo;
 use super::style::{Direction, PanBounds, PositionMode, Scroll, Style, Transform, finite};
 use super::tree::{LayoutTree, NodeId};
 
@@ -137,7 +138,6 @@ pub struct Layout {
     pub(super) nodes: Vec<NodeLayout>,
     pub(super) env: Environment,
     pass: u64,
-    stamp: u32,
     scratch: Scratch,
     /// Scrollers whose offset the next layout applies without anchoring.
     skip_anchoring: Vec<NodeId>,
@@ -196,7 +196,7 @@ impl FlowBox {
 /// context the node itself reads (its content's available width, and the
 /// reference of a `%` min or max). Children never see the context, so
 /// dropping the rest keeps the number of distinct keys per node small.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(super) struct CacheKey([u64; 6]);
 
 impl CacheKey {
@@ -225,17 +225,6 @@ impl CacheKey {
         let (yt, yv) = opt(ctx.reference[1], percent(style.min_height) || percent(style.max_height));
         CacheKey([wt | ht << 2 | at << 4 | xt << 5 | yt << 6, wv, hv, av, xv, yv])
     }
-}
-
-const CACHE_SLOTS: usize = 6;
-
-#[derive(Debug, Clone, Copy, Default)]
-pub(super) struct Cache {
-    stamp: u32,
-    next: u8,
-    len: u8,
-    keys: [CacheKey; CACHE_SLOTS],
-    sizes: [Size; CACHE_SLOTS],
 }
 
 /// Per-node facts derived once per layout.
@@ -302,54 +291,14 @@ pub(super) struct VirtCtx {
     origin: Point,
 }
 
-/// Values the solver computes per node and key during one layout: nothing
-/// is evicted before [`Memo::reset`], so no input is solved twice.
-#[derive(Debug)]
-pub(super) struct Memo<K, V> {
-    /// Per node: one more than the index of its newest entry, or 0.
-    heads: Vec<u32>,
-    /// Key, value, and one more than the index of the node's next older
-    /// entry, or 0.
-    entries: Vec<(K, V, u32)>,
-}
-
-impl<K, V> Default for Memo<K, V> {
-    fn default() -> Self {
-        Memo { heads: Vec::new(), entries: Vec::new() }
-    }
-}
-
-impl<K: PartialEq, V: Copy> Memo<K, V> {
-    /// Forgets every value, for a tree whose ids are below `capacity`.
-    pub fn reset(&mut self, capacity: usize) {
-        self.heads.clear();
-        self.heads.resize(capacity, 0);
-        self.entries.clear();
-    }
-
-    pub fn get(&self, id: NodeId, key: &K) -> Option<V> {
-        let mut link = self.heads.get(id as usize).copied().unwrap_or(0);
-        while let Some((k, value, older)) = link.checked_sub(1).and_then(|i| self.entries.get(i as usize)) {
-            if k == key {
-                return Some(*value);
-            }
-            link = *older;
-        }
-        None
-    }
-
-    pub fn put(&mut self, id: NodeId, key: K, value: V) {
-        let Ok(link) = u32::try_from(self.entries.len() + 1) else { return };
-        let Some(head) = self.heads.get_mut(id as usize) else { return };
-        self.entries.push((key, value, *head));
-        *head = link;
-    }
-}
-
 #[derive(Debug, Default)]
 pub(super) struct Scratch {
     pub info: Vec<Info>,
-    pub cache: Vec<Cache>,
+    /// Border-box sizes by node and axis inputs, for `size_node`. A node is
+    /// measured under one more input for each ancestor that measures its
+    /// content at a size of its own, so the deeper it is, the more inputs it
+    /// sees.
+    pub sizes: Memo<CacheKey, Size>,
     /// First baselines by node and border-box size (L12), for `baseline_of`.
     pub baselines: Memo<[u64; 2], Option<f64>>,
     pub flow_list: Vec<NodeId>,
@@ -376,7 +325,6 @@ pub(super) struct Solver<'a> {
     pub s: &'a mut Scratch,
     pub env: Environment,
     pub pass: u64,
-    pub stamp: u32,
     pub virtualize: bool,
     pub unsettled: bool,
     /// Sorted scrollers whose offset is not corrected by anchoring.
@@ -399,7 +347,6 @@ impl Layout {
     ) -> LayoutReport {
         self.env = env.sanitized();
         self.pass = self.pass.wrapping_add(1);
-        let stamp = self.next_stamp();
         self.sync_generations(tree);
         self.skip_anchoring.sort_unstable();
         self.skip_anchoring.dedup();
@@ -411,7 +358,6 @@ impl Layout {
             s: &mut self.scratch,
             env: self.env,
             pass: self.pass,
-            stamp,
             virtualize: true,
             unsettled: false,
             skip_anchoring: &self.skip_anchoring,
@@ -443,7 +389,6 @@ impl Layout {
         if !tree.contains(id) {
             return Size::ZERO;
         }
-        let stamp = self.next_stamp();
         self.sync_generations(tree);
         let mut solver = Solver {
             tree,
@@ -452,7 +397,6 @@ impl Layout {
             s: &mut self.scratch,
             env: self.env,
             pass: self.pass,
-            stamp,
             virtualize: false,
             unsettled: false,
             skip_anchoring: &[],
@@ -477,12 +421,6 @@ impl Layout {
 
     pub(super) fn last_pass(&self) -> u64 {
         self.pass
-    }
-
-    /// A new cache stamp; 0 is never used, so a default cache is empty.
-    fn next_stamp(&mut self) -> u32 {
-        self.stamp = self.stamp.wrapping_add(1).max(1);
-        self.stamp
     }
 
     /// Resets the state of ids whose slot now holds a different thing.
@@ -615,9 +553,7 @@ impl<'a> Solver<'a> {
         let capacity = self.tree.capacity();
         self.s.info.clear();
         self.s.info.resize(capacity, Info::default());
-        if self.s.cache.len() < capacity {
-            self.s.cache.resize(capacity, Cache::default());
-        }
+        self.s.sizes.reset(capacity);
         self.s.baselines.reset(capacity);
         self.s.flow_list.clear();
         self.s.out_list.clear();
@@ -697,37 +633,6 @@ impl<'a> Solver<'a> {
         }
         self.s.order = order;
         self.s.stack = stack;
-    }
-
-    pub fn cache_get(&self, id: NodeId, key: &CacheKey) -> Option<Size> {
-        let cache = self.s.cache.get(id as usize)?;
-        if cache.stamp != self.stamp {
-            return None;
-        }
-        let len = cache.len as usize;
-        let index = cache.keys.iter().take(len).position(|k| k == key)?;
-        cache.sizes.get(index).copied()
-    }
-
-    pub fn cache_put(&mut self, id: NodeId, key: CacheKey, size: Size) {
-        let stamp = self.stamp;
-        let Some(cache) = self.s.cache.get_mut(id as usize) else { return };
-        if cache.stamp != stamp {
-            *cache = Cache { stamp, ..Cache::default() };
-        }
-        let slot = cache.next as usize % CACHE_SLOTS;
-        if let (Some(k), Some(s)) = (cache.keys.get_mut(slot), cache.sizes.get_mut(slot)) {
-            *k = key;
-            *s = size;
-        }
-        cache.next = ((slot + 1) % CACHE_SLOTS) as u8;
-        cache.len = (cache.len + 1).min(CACHE_SLOTS as u8);
-    }
-
-    fn clear_cache(&mut self, id: NodeId) {
-        if let Some(cache) = self.s.cache.get_mut(id as usize) {
-            *cache = Cache::default();
-        }
     }
 
     // --- Virtualization (S7) ---------------------------------------------
@@ -968,7 +873,7 @@ impl<'a> Solver<'a> {
                 if let Some(info) = self.info_mut(child) {
                     info.live = true;
                 }
-                self.clear_cache(child);
+                self.s.sizes.forget(child);
                 let actual = self.size_node(child, placed.w_in, placed.h_in, placed.ctx);
                 if (actual.width - rect.width).abs() > MEASURE_EPSILON
                     || (actual.height - rect.height).abs() > MEASURE_EPSILON

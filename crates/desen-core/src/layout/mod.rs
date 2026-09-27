@@ -13,6 +13,7 @@ mod flow;
 mod geom;
 mod grid;
 mod measure;
+mod memo;
 mod space;
 mod style;
 mod tree;
