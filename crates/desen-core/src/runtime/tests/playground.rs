@@ -6,7 +6,66 @@ use crate::compile::tests::playground_package;
 const ROOT: &str = "screens/playground.dsn#playground";
 
 fn launch() -> Harness {
-    Harness::launch(&playground_package())
+    prepare(Harness::launch(&playground_package()))
+}
+
+/// Every thing laid out as a size-less box at (240, 0) in the viewport, as
+/// newborns without a size are, and a `check-value`
+/// that only parses (the checker provides the real one).
+fn prepare(mut h: Harness) -> Harness {
+    h.host = Box::new(BoxHost { x: 240.0, y: 0.0, width: 0.0, height: 0.0 });
+    h.rt.set_check_value(Box::new(|key, source| {
+        let (value, diagnostics) = match crate::syntax::parse_value(key, source) {
+            Ok(value) => (value, Vec::new()),
+            Err(errors) => (
+                Value::None,
+                errors
+                    .iter()
+                    .map(|d| {
+                        record(&[("severity", Value::symbol("error")), ("message", Value::text(&d.message))])
+                    })
+                    .collect(),
+            ),
+        };
+        Ok(record(&[("value", value), ("diagnostics", Value::list(diagnostics))]))
+    }));
+    h
+}
+
+fn relaunch(snapshot: Vec<([u8; 32], Vec<u8>)>) -> Harness {
+    prepare(Harness::launch_with(&playground_package(), snapshot))
+}
+
+fn document_pages(h: &mut Harness) -> Vec<Value> {
+    let root = h.find(ROOT);
+    let Value::Record(document) = h.state(root, "document") else { panic!("no document") };
+    let Some(Value::List(pages)) = document.get("children") else { panic!("no pages") };
+    pages.to_vec()
+}
+
+fn field(value: &Value, name: &str) -> Value {
+    match value {
+        Value::Record(r) => r.get(name).cloned().unwrap_or(Value::None),
+        _ => Value::None,
+    }
+}
+
+/// Clicks the toolbar's tool button for `mode`.
+fn choose_tool(h: &mut Harness, mode: &str) {
+    let tool = h.find(&format!("{ROOT}/stage/toolbar/tool[{mode}]"));
+    h.click(tool);
+    let root = h.find(ROOT);
+    assert_eq!(h.state(root, "tool"), Value::symbol(mode));
+}
+
+/// Clicks the canvas at a viewport point.
+fn click_canvas(h: &mut Harness, x: f64, y: f64) -> TaskResult {
+    let workspace = h.find(&format!("{ROOT}/stage/workspace"));
+    let payload = Payload {
+        fields: record(&[("type", Value::symbol("mouse")), ("count", Value::Number(1.0))]),
+        calls: vec![(Rc::from("position"), PayloadCall::Point { x, y })],
+    };
+    h.fire(workspace, "interaction.pointer.click", payload).1
 }
 
 fn page_rows(h: &Harness) -> Vec<String> {
@@ -38,4 +97,145 @@ fn launch_mounts_the_entry_screen_with_one_page() {
     for tool in ["add", "select"] {
         h.find(&format!("{ROOT}/stage/toolbar/tool[{tool}]"));
     }
+}
+
+#[test]
+fn the_add_tool_drops_a_newborn_where_the_canvas_was_clicked() {
+    let mut h = launch();
+    choose_tool(&mut h, "add");
+    let result = click_canvas(&mut h, 340.0, 50.0);
+    let diagnostics = h.diagnostics();
+    assert!(diagnostics.is_empty(), "{diagnostics:#?}");
+    assert_eq!(result.effects.len(), 1, "the document changed, so it is stored");
+    let root = h.find(ROOT);
+    let pages = document_pages(&mut h);
+    let Value::List(children) = field(&pages[0], "children") else { panic!() };
+    assert_eq!(children.len(), 1);
+    let id = field(&children[0], "id");
+    assert_eq!(h.state(root, "selection"), id);
+    assert_eq!(h.state(root, "tool"), Value::symbol("select"));
+    let birth = h.state(root, "birth");
+    assert_eq!(field(&birth, "id"), id);
+    // The board lays out freely, so the newborn keeps the clicked point in
+    // the board's local space.
+    let position = field(&birth, "position");
+    assert_eq!((field(&position, "x"), field(&position, "y")), (Value::Number(100.0), Value::Number(50.0)));
+    // The canvas draws the newborn and the properties panel opened.
+    let Value::Text(id) = id else { panic!() };
+    h.find(&format!("{ROOT}/stage/workspace/board/.child[\"{id}\"]"));
+    let rows = h.rt.things().iter().filter(|t| t.identity.contains("/properties-panel/row[")).count();
+    assert!(rows > 100, "one row per assignable entry: {rows}");
+}
+
+/// The newborn's id after an Add click at a viewport point.
+fn add_thing(h: &mut Harness, x: f64, y: f64) -> Rc<str> {
+    choose_tool(h, "add");
+    click_canvas(h, x, y);
+    let root = h.find(ROOT);
+    match h.state(root, "selection") {
+        Value::Text(id) => id,
+        other => panic!("nothing was selected: {other:?}"),
+    }
+}
+
+#[test]
+fn the_life_rule_removes_an_empty_newborn_when_the_selection_moves() {
+    let mut h = launch();
+    let id = add_thing(&mut h, 340.0, 50.0);
+    // With the Select tool, a click on empty canvas clears the selection.
+    click_canvas(&mut h, 900.0, 500.0);
+    let diagnostics = h.diagnostics();
+    assert!(diagnostics.is_empty(), "{diagnostics:#?}");
+    let root = h.find(ROOT);
+    assert_eq!(h.state(root, "selection"), Value::None);
+    assert_eq!(h.state(root, "birth"), Value::None);
+    let pages = document_pages(&mut h);
+    assert_eq!(pages.len(), 1, "the last page stays");
+    assert_eq!(field(&pages[0], "children"), Value::list(Vec::new()), "the empty newborn is gone");
+    assert!(h.rt.find(&format!("{ROOT}/stage/workspace/board/.child[\"{id}\"]")).is_none());
+    assert!(h.rt.find(&format!("{ROOT}/properties-panel")).is_none());
+}
+
+/// The field of the properties row for `path` of the selected thing.
+fn row_field(h: &Harness, id: &str, path: &str) -> ThingRef {
+    h.find(&format!("{ROOT}/properties-panel/row[\"{id}%2F{path}\"]/.field"))
+}
+
+fn commit(h: &mut Harness, field: ThingRef, text: &str) -> TaskResult {
+    let payload = Payload::record(record(&[
+        ("value", Value::text(text)),
+        ("cause", Value::symbol("enter")),
+        ("changed", Value::Boolean(true)),
+    ]));
+    h.fire(field, "input.commit", payload).1
+}
+
+#[test]
+fn a_property_row_commit_writes_the_document_and_persists_it() {
+    let mut h = launch();
+    let id = add_thing(&mut h, 340.0, 50.0);
+    let field_thing = row_field(&h, &id, "appearance.fill.color");
+    let result = commit(&mut h, field_thing, "#FF0000");
+    let diagnostics = h.diagnostics();
+    assert!(diagnostics.is_empty(), "{diagnostics:#?}");
+    let pages = document_pages(&mut h);
+    let Value::List(children) = field(&pages[0], "children") else { panic!() };
+    let properties = field(&children[0], "properties");
+    let red = Value::Color(crate::value::Color { r: 255, g: 0, b: 0, a: 255 });
+    assert_eq!(field(&properties, "appearance.fill.color"), red);
+    // The newborn took the point where it was dropped with its first
+    // property.
+    assert_eq!(field(&properties, "geometry.position.x"), Value::Number(100.0));
+    assert_eq!(field(&properties, "geometry.position.y"), Value::Number(50.0));
+    let root = h.find(ROOT);
+    assert_eq!(h.state(root, "birth"), Value::None);
+    assert_eq!(result.effects.len(), 1, "one storage write");
+    // The row shows the stored value as canonical text.
+    let row = h.find(&format!("{ROOT}/properties-panel/row[\"{id}%2Fappearance.fill.color\"]"));
+    assert_eq!(h.state(row, "text"), Value::text("#FF0000"));
+    // The canvas draws it with the color.
+    let drawn = h.find(&format!("{ROOT}/stage/workspace/board/.child[\"{id}\"]"));
+    assert_eq!(h.leaf(drawn, "appearance.fill.color"), red);
+
+    // A relaunch from the storage snapshot restores the document; the
+    // cleanup keeps things with properties.
+    let snapshot = h.rt.storage_snapshot();
+    let mut again = relaunch(snapshot);
+    let diagnostics = again.diagnostics();
+    assert!(diagnostics.is_empty(), "{diagnostics:#?}");
+    let restored = document_pages(&mut again);
+    assert_eq!(restored, pages);
+    again.find(&format!("{ROOT}/stage/workspace/board/.child[\"{id}\"]"));
+}
+
+#[test]
+fn the_pages_panel_follows_the_document() {
+    let mut h = launch();
+    let new_page = h.find(&format!("{ROOT}/sidebar/pages-panel/new-page"));
+    h.click(new_page);
+    let diagnostics = h.diagnostics();
+    assert!(diagnostics.is_empty(), "{diagnostics:#?}");
+    let rows = page_rows(&h);
+    assert_eq!(rows.len(), 2, "{rows:#?}");
+    let labels: Vec<Value> = rows
+        .iter()
+        .map(|r| {
+            let row = h.find(r);
+            h.leaf(row, "content.text.value")
+        })
+        .collect();
+    assert_eq!(labels, [Value::text("Page 1"), Value::text("Page 2")]);
+    // The new page is open and selected.
+    let root = h.find(ROOT);
+    let pages = document_pages(&mut h);
+    assert_eq!(h.state(root, "pageId"), field(&pages[1], "id"));
+    assert_eq!(h.state(root, "selection"), field(&pages[1], "id"));
+    let current = h.find(&rows[1]);
+    assert_eq!(h.leaf(current, "content.text.weight"), Value::Number(600.0));
+    // Selecting the first page moves the selection off the empty second
+    // page, which the life rule removes; the first page opens.
+    let first = h.find(&rows[0]);
+    h.click(first);
+    assert_eq!(page_rows(&h).len(), 1);
+    assert_eq!(h.state(root, "pageId"), field(&pages[0], "id"));
 }
