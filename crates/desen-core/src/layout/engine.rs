@@ -302,10 +302,56 @@ pub(super) struct VirtCtx {
     origin: Point,
 }
 
+/// Values the solver computes per node and key during one layout: nothing
+/// is evicted before [`Memo::reset`], so no input is solved twice.
+#[derive(Debug)]
+pub(super) struct Memo<K, V> {
+    /// Per node: one more than the index of its newest entry, or 0.
+    heads: Vec<u32>,
+    /// Key, value, and one more than the index of the node's next older
+    /// entry, or 0.
+    entries: Vec<(K, V, u32)>,
+}
+
+impl<K, V> Default for Memo<K, V> {
+    fn default() -> Self {
+        Memo { heads: Vec::new(), entries: Vec::new() }
+    }
+}
+
+impl<K: PartialEq, V: Copy> Memo<K, V> {
+    /// Forgets every value, for a tree whose ids are below `capacity`.
+    pub fn reset(&mut self, capacity: usize) {
+        self.heads.clear();
+        self.heads.resize(capacity, 0);
+        self.entries.clear();
+    }
+
+    pub fn get(&self, id: NodeId, key: &K) -> Option<V> {
+        let mut link = self.heads.get(id as usize).copied().unwrap_or(0);
+        while let Some((k, value, older)) = link.checked_sub(1).and_then(|i| self.entries.get(i as usize)) {
+            if k == key {
+                return Some(*value);
+            }
+            link = *older;
+        }
+        None
+    }
+
+    pub fn put(&mut self, id: NodeId, key: K, value: V) {
+        let Ok(link) = u32::try_from(self.entries.len() + 1) else { return };
+        let Some(head) = self.heads.get_mut(id as usize) else { return };
+        self.entries.push((key, value, *head));
+        *head = link;
+    }
+}
+
 #[derive(Debug, Default)]
 pub(super) struct Scratch {
     pub info: Vec<Info>,
     pub cache: Vec<Cache>,
+    /// First baselines by node and border-box size (L12), for `baseline_of`.
+    pub baselines: Memo<[u64; 2], Option<f64>>,
     pub flow_list: Vec<NodeId>,
     pub out_list: Vec<NodeId>,
     pub work: Vec<Item>,
@@ -572,6 +618,7 @@ impl<'a> Solver<'a> {
         if self.s.cache.len() < capacity {
             self.s.cache.resize(capacity, Cache::default());
         }
+        self.s.baselines.reset(capacity);
         self.s.flow_list.clear();
         self.s.out_list.clear();
         self.s.groups.clear();

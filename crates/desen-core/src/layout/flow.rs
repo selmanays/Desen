@@ -822,7 +822,26 @@ impl Solver<'_> {
 
     /// L12: the first baseline of `id` laid out at `size`, from its top:
     /// its own text's, else that of the first in-flow child that has one.
+    ///
+    /// Each node and size is solved once per layout: solving lays the
+    /// node's flow out again and asks for its children's baselines, which a
+    /// baseline-aligned flow has just asked for while placing them, so
+    /// without the memo the work would double with every nested level. A
+    /// memoized baseline stays right: it is only asked for while an
+    /// ancestor places its children, before the node is arranged, and the
+    /// sizes in its subtree change only when its virtual items are arranged
+    /// (S7).
     fn baseline_of(&mut self, id: NodeId, size: Size) -> Option<f64> {
+        let key = [size.width.to_bits(), size.height.to_bits()];
+        if let Some(baseline) = self.s.baselines.get(id, &key) {
+            return baseline;
+        }
+        let baseline = self.solve_baseline(id, size);
+        self.s.baselines.put(id, key, baseline);
+        baseline
+    }
+
+    fn solve_baseline(&mut self, id: NodeId, size: Size) -> Option<f64> {
         let cb = content_box(size, self.pads(id), self.dir(id));
         if self.style(id).content == Content::Text
             && let Some(b) = self.measure.first_baseline(id, cb.width)
