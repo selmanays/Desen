@@ -4,6 +4,18 @@ MVP'nin inşası sırasında yapılanların kısa kaydı. En yeni kayıt en üst
 
 ## 2026-09-27
 
+**06:00 — Playground tarayıcıda çalışıyor.** `scripts/playground.sh` ile açılıyor. Tarayıcıda denenip doğrulananlar:
+- **Açılış:** Pages ve Layers panelleri, canvas ve Add/Select toolbar'ı çiziliyor. Metinler Google Sans ile, input değerleri mono fontla çiziliyor.
+- **Add:** Tool'a tıklanıyor, sonra canvas'a tıklanınca yeni doğmuş thing ekleniyor. Tıklanan noktada doğum işareti çıkıyor, Layers'ta `thing-1` seçili geliyor ve tool Select'e dönüyor.
+- **Properties paneli:** `data.schema`'dan üretiliyor, sanallaştırılmış olarak kayıyor ve scrollbar'ı görünüyor.
+- **Değer yazma:** `geometry.size: 120` Enter'la atanıyor ve doğum noktası `geometry.position.x`/`.y` olarak kendiliğinden yazılıyor. `appearance.fill.color: #0D99FF` ile mavi kare, `appearance.border.radius: 24` ile köşeler yuvarlanıyor.
+- **Seçimi bırakmak:** Boş alana tıklayınca seçim kalkıyor ve panel kapanıyor.
+- **İç içe thing:** Karenin içine tıklanınca `thing-2`, Layers'ta `thing-1`'in altında bir kademe içeride doğuyor.
+- **Kalıcılık:** Sayfa yenilenince tasarım `localStorage`'dan geri geliyor.
+- **Performans (native release):** Panel açılışı 57 ms, tekerlekle kaydırma 5,5 ms, commit 7,5 ms. Tarayıcıda 50 ms'yi aşan bir iş yok.
+
+**05:50 — İnceleme.** Birleşen kod dört alanda tarandı ve 18 doğrulanmış bulgu çıktı. Bunların 16'sı üç ajana düzeltmeye verildi. Kalan ikisi engine'e bağlı; biri web shell bağlantısıydı ve engine ajanı onu kapattı.
+
 **05:15 — 2. dalga birleşti: dil ve runtime tamam.**
 - `eval`: ifadeler, operatörler, `match`, cast'ler, function kütüphanesi. Playground'un kendi ifadeleri gerçek dosyalardan okunup doğru sonuç veriyor.
   - CLDR, tzdb, tam büyük-küçük harf dönüşümü, markdown ve URL gerektiren function'lar R7005 ile başarısız oluyor. Bunlar raporlandı.
