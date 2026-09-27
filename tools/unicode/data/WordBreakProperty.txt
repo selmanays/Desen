@@ -28,7 +28,6 @@
 00AD           ; Format
 00B5           ; ALetter
 00B7           ; MidLetter
-00B8           ; ALetter
 00BA           ; ALetter
 00C0..00D6     ; ALetter
 00D8..00F6     ; ALetter

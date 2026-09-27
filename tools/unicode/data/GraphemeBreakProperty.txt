@@ -1289,6 +1289,7 @@ FFF0..FFFB     ; Control
 11A01..11A0A   ; Extend
 11A33..11A38   ; Extend
 11A39          ; SpacingMark
+11A3A          ; Prepend
 11A3B..11A3E   ; Extend
 11A47          ; Extend
 11A51..11A56   ; Extend

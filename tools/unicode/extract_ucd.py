@@ -14,7 +14,7 @@ Sources:
   taken only where the 16.0 value is known to be the same (see value_16
   below).
 - Node (ICU 77.1, Unicode 16.0) regular expressions through node_props.mjs:
-  Extended_Pictographic, Ideographic and Script=Hiragana.
+  Extended_Pictographic, Ideographic and the Script values used here.
 
 Usage: tools/unicode/extract_ucd.py   (macOS only)
 """
@@ -82,6 +82,18 @@ PRIVATE_USE = {"gcb": "Other", "wb": "Other", "lb": "XX", "incb": "None"}
 # every HH code point was BA.
 LB_17_TO_16 = {"HH": "BA"}
 
+# The scripts whose consonants and viramas have Indic_Conjunct_Break Consonant
+# and Linker in Unicode 16.0 (UAX #44). 17.0 added more scripts.
+INCB_SCRIPTS = ["Bengali", "Devanagari", "Gujarati", "Malayalam", "Oriya", "Telugu"]
+
+# Code points assigned in 16.0 whose break property value changed in 17.0,
+# with their 16.0 value. The differential corpus from Intl.Segmenter
+# (gen_corpus.mjs, Unicode 16.0) found them.
+CHANGED_IN_17 = {
+    "gcb": {0x11A3A: "Prepend"},  # ZANABAZAR SQUARE CLUSTER-INITIAL LETTER RA
+    "wb": {0x00B8: "Other"},  # CEDILLA
+}
+
 # Code points whose General_Category differs between 16.0 and 17.0 while both
 # assign them. U+0295 moved from Ll to Lo; it is a letter either way, so its
 # break properties are unchanged.
@@ -140,6 +152,8 @@ def value_16(icu, prop, cp, gc16):
         if prop == "gcb" and any(lo <= cp <= hi for lo, hi in RESERVED_DEFAULT_IGNORABLE):
             return "Control"
         return missing_value(prop, cp)
+    if cp in CHANGED_IN_17.get(prop, {}):
+        return CHANGED_IN_17[prop][cp]
     code, choice = ICU_PROPS[prop]
     value = icu.value(code, cp, choice)
     if prop == "lb":
@@ -234,6 +248,16 @@ def main():
         for cp in range(lo, hi + 1):
             if gc16[cp] == "Cn" and props["lb"][cp] != "ID":
                 sys.exit(f"U+{cp:04X}: reserved Extended_Pictographic outside the ID defaults")
+    # Outside the 16.0 scripts, a 17.0 Linker or Consonant was Extend in 16.0
+    # when its Grapheme_Cluster_Break is Extend or ZWJ (like U+1039 MYANMAR
+    # SIGN VIRAMA), and None otherwise.
+    conjunct = set()
+    for name in INCB_SCRIPTS:
+        for lo, hi in node[f"Script={name}"]:
+            conjunct.update(range(lo, hi + 1))
+    for cp, value in enumerate(props["incb"]):
+        if value in ("Linker", "Consonant") and cp not in conjunct:
+            props["incb"][cp] = "Extend" if props["gcb"][cp] in ("Extend", "ZWJ") else "None"
     unexpected = {"E_Base", "E_Base_GAZ", "E_Modifier", "Glue_After_Zwj"}
     for prop in ("gcb", "wb"):
         bad = unexpected.intersection(props[prop])
@@ -271,8 +295,9 @@ def main():
         os.path.join(DATA, "PropList.txt"), "PropList.txt (Ideographic only)",
         node_src, icu.version, [("Ideographic", node["Ideographic"])])
     write_binary(
-        os.path.join(DATA, "Scripts.txt"), "Scripts.txt (Hiragana only)",
-        node_src, icu.version, [("Hiragana", node["Script=Hiragana"])])
+        os.path.join(DATA, "Scripts.txt"), "Scripts.txt (Hiragana and the InCB scripts only)",
+        node_src, icu.version,
+        [(name, node[f"Script={name}"]) for name in ["Hiragana"] + INCB_SCRIPTS])
 
 
 if __name__ == "__main__":

@@ -149,6 +149,8 @@ struct Unit {
     class: W,
     first: char,
     last: char,
+    /// Whether any character of the unit is an ideograph or hiragana.
+    ideographic: bool,
 }
 
 fn unit_at(text: &str, start: usize) -> Option<Unit> {
@@ -156,7 +158,14 @@ fn unit_at(text: &str, start: usize) -> Option<Unit> {
     let mut chars = rest.char_indices();
     let (_, first) = chars.next()?;
     let class = word_break(first);
-    let mut unit = Unit { start, end: start + first.len_utf8(), class, first, last: first };
+    let mut unit = Unit {
+        start,
+        end: start + first.len_utf8(),
+        class,
+        first,
+        last: first,
+        ideographic: is_ideographic_or_hiragana(first),
+    };
     if matches!(class, W::Cr | W::Lf | W::Newline) {
         return Some(unit);
     }
@@ -166,6 +175,7 @@ fn unit_at(text: &str, start: usize) -> Option<Unit> {
         }
         unit.end = start + at + c.len_utf8();
         unit.last = c;
+        unit.ideographic |= is_ideographic_or_hiragana(c);
     }
     Some(unit)
 }
@@ -218,15 +228,21 @@ fn breaks(before: Option<W>, left: &Unit, right: &Unit, after: Option<W>, flags:
 
 /// Whether a segment that ends with `unit` is word-like, following ICU's
 /// word break rule statuses (which `isWordLike` reports): the last unit is a
-/// letter, a digit, kana, an ideograph or a complex-context letter (Thai,
-/// Khmer and others, which ICU counts as letters), or a bare connector (`_`)
-/// or apostrophe that WB13a or WB7a joined to what precedes it. One with
-/// attached Extend or Format characters, or one on its own, is not.
+/// letter, a digit, kana, a complex-context letter (Thai, Khmer and others,
+/// which ICU counts as letters), or a bare connector (`_`) or apostrophe
+/// that WB13a or WB7a joined to what precedes it; or any of its characters
+/// is an ideograph or hiragana (ICU's ideograph rule also starts at an
+/// attached ideographic mark such as U+16FE4). A connector or apostrophe
+/// with attached characters, or one on its own, is not.
 fn last_unit_word_like(unit: &Unit, joined: bool) -> bool {
+    if unit.ideographic {
+        return true;
+    }
     match unit.class {
         W::ALetter | W::HebrewLetter | W::Numeric | W::Katakana => true,
         W::ExtendNumLet | W::SingleQuote => joined && unit.end == unit.start + unit.first.len_utf8(),
-        _ => is_ideographic_or_hiragana(unit.first) || is_complex_context(unit.first),
+        W::Extend | W::Format | W::Zwj => false,
+        _ => is_complex_context(unit.first),
     }
 }
 

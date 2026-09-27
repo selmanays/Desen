@@ -12,6 +12,12 @@ const PROPERTIES = {
   Extended_Pictographic: /^\p{Extended_Pictographic}$/u,
   Ideographic: /^\p{Ideographic}$/u,
   "Script=Hiragana": /^\p{Script=Hiragana}$/u,
+  "Script=Bengali": /^\p{Script=Bengali}$/u,
+  "Script=Devanagari": /^\p{Script=Devanagari}$/u,
+  "Script=Gujarati": /^\p{Script=Gujarati}$/u,
+  "Script=Malayalam": /^\p{Script=Malayalam}$/u,
+  "Script=Oriya": /^\p{Script=Oriya}$/u,
+  "Script=Telugu": /^\p{Script=Telugu}$/u,
 };
 
 const out = { unicode, icu: process.versions.icu };
