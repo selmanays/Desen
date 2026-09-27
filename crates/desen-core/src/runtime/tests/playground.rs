@@ -140,9 +140,14 @@ fn the_life_rule_removes_an_empty_newborn_when_the_selection_moves() {
     assert!(h.rt.find(&format!("{ROOT}/properties-panel")).is_none());
 }
 
-/// The field of the properties row for `path` of the selected thing.
-fn row_field(h: &Harness, id: &str, path: &str) -> ThingRef {
-    h.find(&format!("{ROOT}/properties-panel/row[\"{id}%2F{path}\"]/.field"))
+/// The properties row for `path`; it shows the selected thing's value.
+fn row(h: &Harness, path: &str) -> ThingRef {
+    h.find(&format!("{ROOT}/properties-panel/row[\"{path}\"]"))
+}
+
+/// The field of the properties row for `path`.
+fn row_field(h: &Harness, path: &str) -> ThingRef {
+    h.find(&format!("{ROOT}/properties-panel/row[\"{path}\"]/.field"))
 }
 
 fn commit(h: &mut Harness, field: ThingRef, text: &str) -> TaskResult {
@@ -158,7 +163,7 @@ fn commit(h: &mut Harness, field: ThingRef, text: &str) -> TaskResult {
 fn a_property_row_commit_writes_the_document_and_persists_it() {
     let mut h = launch();
     let id = add_thing(&mut h, 340.0, 50.0);
-    let field_thing = row_field(&h, &id, "appearance.fill.color");
+    let field_thing = row_field(&h, "appearance.fill.color");
     let result = commit(&mut h, field_thing, "#FF0000");
     let diagnostics = h.diagnostics();
     assert!(diagnostics.is_empty(), "{diagnostics:#?}");
@@ -175,8 +180,8 @@ fn a_property_row_commit_writes_the_document_and_persists_it() {
     assert_eq!(h.state(root, "birth"), Value::None);
     assert_eq!(result.effects.len(), 1, "one storage write");
     // The row shows the stored value as canonical text.
-    let row = h.find(&format!("{ROOT}/properties-panel/row[\"{id}%2Fappearance.fill.color\"]"));
-    assert_eq!(h.state(row, "text"), Value::text("#FF0000"));
+    let fill = row(&h, "appearance.fill.color");
+    assert_eq!(h.state(fill, "text"), Value::text("#FF0000"));
     // The canvas draws it with the color.
     let drawn = h.find(&format!("{ROOT}/stage/workspace/board/.child[\"{id}\"]"));
     assert_eq!(h.leaf(drawn, "appearance.fill.color"), red);
@@ -262,18 +267,18 @@ fn random_input_never_breaks_the_playground() {
     assert!(!document_pages(&mut h).is_empty(), "the last page always stays");
 }
 
-/// docs/mvp.md, "Engine önkoşulları": the rows of the properties panel
-/// remount on every selection change. `cargo test --release -- --ignored`
-/// prints the cost.
+/// docs/mvp.md, "Engine önkoşulları": a selection change updates the
+/// hundreds of rows of the properties panel, which stay mounted.
+/// `cargo test --release -- --ignored` prints the cost.
 #[test]
 #[ignore = "measurement"]
 fn measure_a_selection_change() {
     let mut h = launch();
     let first = add_thing(&mut h, 340.0, 50.0);
-    let field_thing = row_field(&h, &first, "appearance.fill.color");
+    let field_thing = row_field(&h, "appearance.fill.color");
     commit(&mut h, field_thing, "#FF0000");
-    let second = add_thing(&mut h, 440.0, 150.0);
-    let field_thing = row_field(&h, &second, "appearance.fill.color");
+    add_thing(&mut h, 440.0, 150.0);
+    let field_thing = row_field(&h, "appearance.fill.color");
     commit(&mut h, field_thing, "#00FF00");
     let layer_row =
         h.rt.things()
@@ -334,12 +339,137 @@ fn layer_label(h: &mut Harness, id: &str) -> Value {
 fn only_a_text_label_names_a_layer() {
     let mut h = launch();
     let id = add_thing(&mut h, 340.0, 50.0);
-    let metadata = row_field(&h, &id, "identity.metadata");
+    let metadata = row_field(&h, "identity.metadata");
     commit(&mut h, metadata, "{ label: \"Header\" }");
     assert_eq!(layer_label(&mut h, &id), Value::text("Header"));
-    let metadata = row_field(&h, &id, "identity.metadata");
+    let metadata = row_field(&h, "identity.metadata");
     commit(&mut h, metadata, "{ label: 5 }");
     let diagnostics = h.diagnostics();
     assert!(diagnostics.is_empty(), "{diagnostics:#?}");
     assert_eq!(layer_label(&mut h, &id), Value::text("thing-1"));
+}
+
+/// Selects `id` through its Layers row.
+fn select(h: &mut Harness, id: &str) {
+    let layer = h.find(&format!("{ROOT}/sidebar/layers-panel/layer[\"{id}\"]"));
+    h.click(layer);
+    let root = h.find(ROOT);
+    assert_eq!(h.state(root, "selection"), Value::text(id));
+}
+
+/// Text the designer typed into a field: the engine's two-way write of
+/// `input.value` (schema/03 I5), with no commit.
+fn type_into(h: &mut Harness, field: ThingRef, text: &str) {
+    h.time += 16.0;
+    let host = &mut *h.host;
+    h.rt.begin_task(host, TaskKind::Input { activation: true }, h.time);
+    assert!(matches!(h.rt.builtin_write(host, field, "input.value", Value::text(text)), Ok(true)));
+    h.rt.end_task(host);
+}
+
+/// Every thing of the properties rows with its mount order number.
+fn row_things(h: &Harness) -> Vec<(Rc<str>, ThingRef, u64)> {
+    h.rt.things()
+        .into_iter()
+        .filter(|t| t.identity.contains("/properties-panel/row["))
+        .map(|t| (t.identity, t.thing, t.mount_seq))
+        .collect()
+}
+
+/// The rows are keyed by their path: a new selection keeps every row
+/// mounted, and each shows the new thing's value.
+#[test]
+fn a_new_selection_keeps_the_rows_and_shows_its_values() {
+    let mut h = launch();
+    let first = add_thing(&mut h, 340.0, 50.0);
+    let fill = row_field(&h, "appearance.fill.color");
+    commit(&mut h, fill, "#FF0000");
+    let second = add_thing(&mut h, 440.0, 150.0);
+    assert_eq!(row_field(&h, "appearance.fill.color"), fill, "the row outlived the selection");
+    commit(&mut h, fill, "#00FF00");
+    let rows = row_things(&h);
+    assert!(rows.len() > 300, "{}", rows.len());
+    let fill_row = row(&h, "appearance.fill.color");
+    let x_row = row(&h, "geometry.position.x");
+    for (id, color, x) in
+        [(&first, "#FF0000", "100"), (&second, "#00FF00", "200"), (&first, "#FF0000", "100")]
+    {
+        select(&mut h, id);
+        assert_eq!(row_things(&h), rows, "no row remounted");
+        assert_eq!(h.state(fill_row, "text"), Value::text(color));
+        assert_eq!(h.leaf(fill, "input.value"), Value::text(color));
+        assert_eq!(h.state(x_row, "text"), Value::text(x));
+    }
+    let diagnostics = h.diagnostics();
+    assert!(diagnostics.is_empty(), "{diagnostics:#?}");
+}
+
+/// A row keeps nothing of the thing it showed before: an error, and text
+/// that is not the stored text, are gone on the next thing, also where both
+/// things show the same value. The engine commits typed text before the
+/// press that changes the selection (06 §9.3 item 4); so does this test.
+#[test]
+fn a_row_starts_over_on_a_new_selection() {
+    let mut h = launch();
+    let first = add_thing(&mut h, 340.0, 50.0);
+    let fill = row_field(&h, "appearance.fill.color");
+    commit(&mut h, fill, "#FF0000");
+    let second = add_thing(&mut h, 440.0, 150.0);
+    commit(&mut h, fill, "#00FF00");
+    // Neither thing has a text; unquoted `Hello` is an error (docs/mvp.md).
+    let text_row = row(&h, "content.text.value");
+    let text_field = row_field(&h, "content.text.value");
+    let error = format!("{ROOT}/properties-panel/row[\"content.text.value\"]/.error");
+    type_into(&mut h, text_field, "Hello");
+    commit(&mut h, text_field, "Hello");
+    assert!(matches!(h.state(text_row, "error"), Value::Text(_)), "an error");
+    h.find(&error);
+    assert_eq!(h.state(text_row, "text"), Value::text("Hello"));
+    select(&mut h, &first);
+    assert_eq!(h.state(text_row, "error"), Value::None);
+    assert!(h.rt.find(&error).is_none(), "the error line is gone");
+    assert_eq!(h.state(text_row, "text"), Value::text(""));
+    assert_eq!(h.leaf(text_field, "input.value"), Value::text(""));
+    // Spaces alone are the stored value, none, but not its text.
+    type_into(&mut h, text_field, "   ");
+    commit(&mut h, text_field, "   ");
+    assert_eq!(h.state(text_row, "text"), Value::text("   "));
+    select(&mut h, &second);
+    assert_eq!(h.state(text_row, "text"), Value::text(""), "the spaces stay behind");
+    assert_eq!(h.leaf(text_field, "input.value"), Value::text(""));
+    let pages = document_pages(&mut h);
+    let Value::List(children) = field(&pages[0], "children") else { panic!() };
+    for child in children.iter() {
+        assert_eq!(field(&field(child, "properties"), "content.text.value"), Value::None);
+    }
+    let diagnostics = h.diagnostics();
+    assert!(diagnostics.is_empty(), "{diagnostics:#?}");
+}
+
+/// Tabbing through the panel ends a session in every row, each with an
+/// unchanged commit. Those rows hold nothing, so a new selection runs no
+/// watcher for them and stays within the follow-up budget (07 §3.4).
+#[test]
+fn a_new_selection_runs_only_the_rows_that_change() {
+    let mut h = launch();
+    let first = add_thing(&mut h, 340.0, 50.0);
+    let fill = row_field(&h, "appearance.fill.color");
+    commit(&mut h, fill, "#FF0000");
+    add_thing(&mut h, 440.0, 150.0);
+    commit(&mut h, fill, "#00FF00");
+    let fields: Vec<ThingRef> =
+        h.rt.things()
+            .into_iter()
+            .filter(|t| t.identity.contains("/properties-panel/row[") && t.identity.ends_with("/.field"))
+            .map(|t| t.thing)
+            .collect();
+    assert!(fields.len() > 300, "{}", fields.len());
+    for field in fields {
+        let Value::Text(text) = h.leaf(field, "input.value") else { panic!("a text") };
+        commit(&mut h, field, &text);
+    }
+    select(&mut h, &first);
+    let diagnostics = h.diagnostics();
+    assert!(diagnostics.is_empty(), "{diagnostics:#?}");
+    assert_eq!(h.state(row(&h, "appearance.fill.color"), "text"), Value::text("#FF0000"));
 }

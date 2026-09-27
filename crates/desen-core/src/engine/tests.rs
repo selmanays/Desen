@@ -958,6 +958,56 @@ fn a_press_elsewhere_commits_the_input_before_its_own_dispatch() {
     assert_eq!(fake.borrow().readout(2, "interaction.pointer.hovered"), Some(Value::Boolean(true)));
 }
 
+/// I6: a value written from outside while the input has no focus clears
+/// the input's own undo, even when a later write brings back the value the
+/// input had when it lost focus.
+#[test]
+fn an_outside_write_clears_the_undo_of_an_input_without_focus() {
+    let (fake, live) = input_scene();
+    // Each click on the panel writes the input's value: away, then back.
+    let writes = Rc::new(RefCell::new(VecDeque::from([text("xyz"), text("abcd")])));
+    let next = writes.clone();
+    live.on(
+        2,
+        "interaction.pointer.click",
+        Box::new(move |fake, _| {
+            if let Some(value) = next.borrow_mut().pop_front() {
+                fake.set(5, "input.value", value);
+            }
+            false
+        }),
+    );
+    let mut engine = Engine::with_program(Box::new(live.clone()));
+    engine.send(launch(1.0, 400.0, 300.0));
+    tick(&mut engine, 2.0);
+    let input = bounds(&engine, 5);
+    let (x, y) = ((input.x + input.width - 4.0) as f32, (input.y + input.height / 2.0) as f32);
+    click(&mut engine, 3.0, 1, x, y);
+    engine.send(text_event(3.5, 3, TextEvent::Insert { text: "d".into() }));
+    tick(&mut engine, 4.0);
+    assert_eq!(fake.borrow().leaf(5, "input.value"), Some(text("abcd")));
+    click(&mut engine, 5.0, 4, 20.0, 20.0);
+    tick(&mut engine, 5.5);
+    assert_eq!(engine.focused(), None);
+    assert_eq!(fake.borrow().leaf(5, "input.value"), Some(text("xyz")), "written from outside");
+    click(&mut engine, 6.0, 6, 20.0, 20.0);
+    tick(&mut engine, 6.5);
+    assert_eq!(fake.borrow().leaf(5, "input.value"), Some(text("abcd")), "and back");
+    assert!(writes.borrow().is_empty());
+    // Focus returns to a value equal to the one the input left, but its
+    // typing is not history any more: undo keeps the value.
+    click(&mut engine, 7.0, 8, x, y);
+    tick(&mut engine, 7.5);
+    assert_eq!(engine.focused(), Some(5));
+    let mut undo = key(8.0, 10, "z", false);
+    if let MessageBody::Input(Input { kind: InputKind::Key(k), .. }) = &mut undo.body {
+        k.modifiers.ctrl = true;
+    }
+    engine.send(undo);
+    tick(&mut engine, 8.5);
+    assert_eq!(fake.borrow().leaf(5, "input.value"), Some(text("abcd")));
+}
+
 #[test]
 fn tab_moves_focus_and_enter_activates() {
     let (fake, live) = input_scene();

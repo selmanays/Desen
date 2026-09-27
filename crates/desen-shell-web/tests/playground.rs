@@ -305,6 +305,10 @@ impl Direct {
     }
 
     fn key(&mut self, name: &str) {
+        self.key_with(name, Modifiers::default());
+    }
+
+    fn key_with(&mut self, name: &str, modifiers: Modifiers) {
         for kind in [KeyPhase::Down, KeyPhase::Up] {
             self.input(InputKind::Key(KeyInput {
                 kind,
@@ -312,10 +316,16 @@ impl Direct {
                 physical: name.into(),
                 text: None,
                 repeat: false,
-                modifiers: Modifiers::default(),
+                modifiers,
                 clipboard: None,
             }));
         }
+    }
+
+    /// A ctrl chord: the text-editing shortcuts of the default environment,
+    /// a Linux one (schema/03 I3).
+    fn ctrl(&mut self, name: &str) {
+        self.key_with(name, Modifiers { ctrl: true, ..Modifiers::default() });
     }
 
     /// The first listed thing whose identity passes `test`.
@@ -336,6 +346,234 @@ impl Direct {
     fn tree(&self) -> &Tree {
         self.tree.as_ref().expect("the semantics tree is kept")
     }
+
+    /// The Add tool, then a click on the canvas at a viewport point: a
+    /// newborn there, selected.
+    fn add_thing(&mut self, x: f32, y: f32) {
+        let add = self.engine.find(&format!("{ROOT}/stage/toolbar/tool[add]")).expect("the Add tool");
+        let (ax, ay) = self.center(add);
+        self.click(ax, ay);
+        self.click(x, y);
+        self.tick();
+    }
+
+    /// The field of the Properties row whose path is `path`, scrolled into
+    /// the window.
+    fn row_field(&mut self, path: &str) -> u64 {
+        let suffix = format!("{path}\"]/.field");
+        let field_of = |p: &Direct| p.find(|i| i.contains("/properties-panel/row[") && i.ends_with(&suffix));
+        let mut field = field_of(self).unwrap_or_else(|| panic!("the {path} row"));
+        for _ in 0..40 {
+            let b = self.engine.bounds(field).unwrap();
+            if b.y > 100.0 && b.y + b.height < 700.0 {
+                break;
+            }
+            let step = (b.y - 300.0).clamp(-600.0, 600.0) as f32;
+            self.wheel(1100.0, 400.0, step);
+            field = field_of(self).expect("the row stays mounted");
+        }
+        field
+    }
+
+    /// Clicks the field of the `path` row and types `text` into it,
+    /// without committing.
+    fn type_into(&mut self, path: &str, text: &str) -> u64 {
+        let field = self.row_field(path);
+        let (x, y) = self.center(field);
+        self.click(x, y);
+        assert_eq!(self.engine.focused(), Some(field), "the {path} field has focus");
+        self.input(InputKind::Text(TextEvent::Insert { text: text.into() }));
+        self.tick();
+        field
+    }
+
+    /// Types `text` into the `path` row and commits it with Enter.
+    fn assign(&mut self, path: &str, text: &str) {
+        self.type_into(path, text);
+        self.key("Enter");
+        self.tick();
+        self.tick();
+    }
+
+    /// The Layers rows, in tree order.
+    fn layer_rows(&self) -> Vec<u64> {
+        let things: Vec<u64> = self.engine.pipeline().things().collect();
+        things
+            .into_iter()
+            .filter(|&t| {
+                self.engine
+                    .identity(t)
+                    .is_some_and(|i| i.contains("/layers-panel/layer[") && i.ends_with(']'))
+            })
+            .collect()
+    }
+
+    /// Every thing of the Properties rows with its identity.
+    fn row_things(&self) -> Vec<(u64, String)> {
+        let things: Vec<u64> = self.engine.pipeline().things().collect();
+        things
+            .into_iter()
+            .filter_map(|t| {
+                let identity = self.engine.identity(t)?;
+                identity.contains("/properties-panel/row[").then(|| (t, identity.to_string()))
+            })
+            .collect()
+    }
+
+    /// The value the field of the `path` row shows, as the semantics tree
+    /// reads it.
+    fn field_value(&self, path: &str) -> Option<String> {
+        self.tree().node(&format!("{ROOT}/properties-panel/row[\"{path}\"]/.field")).value.clone()
+    }
+
+    /// Ticks until the frame no longer changes: scrollbars have faded and
+    /// nothing is due.
+    fn settle(&mut self) {
+        for _ in 0..200 {
+            let out = self.tick();
+            if out.frame.is_none() && out.schedule.due.is_none() && !out.schedule.vsync {
+                return;
+            }
+        }
+        panic!("the frame never settled");
+    }
+}
+
+/// Two newborns labelled through their Properties rows, the second one
+/// selected; the centers of their Layers rows.
+fn two_labelled_things(p: &mut Direct) -> [(f32, f32); 2] {
+    p.add_thing(500.0, 300.0);
+    p.assign("identity.metadata", "{ label: \"First\" }");
+    p.add_thing(700.0, 500.0);
+    p.assign("identity.metadata", "{ label: \"Second\" }");
+    let rows = p.layer_rows();
+    assert_eq!(rows.len(), 2, "two Layers rows");
+    [p.center(rows[0]), p.center(rows[1])]
+}
+
+/// The Properties rows are keyed by their path: a new selection keeps them
+/// mounted, and the panel then draws, and reads in the semantics tree,
+/// exactly as it does when it opens on that thing.
+#[test]
+fn a_new_selection_keeps_the_rows_and_draws_like_a_fresh_panel() {
+    let mut p = Direct::start();
+    let [first, _] = two_labelled_things(&mut p);
+    let rows = p.row_things();
+    assert!(rows.len() > 300, "{}", rows.len());
+    assert_eq!(p.field_value("identity.metadata").as_deref(), Some("{ label: \"Second\" }"));
+    // A pointer move after the click is a task of its own: it lets the
+    // inputs catch up with values written from outside (schema/03 I6).
+    p.click(first.0, first.1);
+    p.pointer(PointerPhase::Move, first.0, first.1);
+    p.settle();
+    assert_eq!(p.row_things(), rows, "no row remounted");
+    assert_eq!(p.field_value("identity.metadata").as_deref(), Some("{ label: \"First\" }"));
+    p.save("playground-switched");
+    // The same document at a new launch, where the click opens the panel.
+    let mut opened = Direct::start_with(p.stored.clone().into_iter().collect());
+    opened.click(first.0, first.1);
+    opened.pointer(PointerPhase::Move, first.0, first.1);
+    opened.settle();
+    opened.save("playground-opened");
+    assert!(p.pixels == opened.pixels, "the switched panel draws as an opened one");
+    assert_eq!(p.tree().nodes, opened.tree().nodes);
+    assert_eq!(p.tree().focus, opened.tree().focus);
+}
+
+/// Text typed on one thing and not committed goes to that thing when a
+/// click selects another, because the commit comes before the press
+/// (06 §9.3 item 4). The row keeps nothing of it on the other thing: undo
+/// there cannot bring it back.
+#[test]
+fn typed_text_goes_to_its_own_thing_when_another_is_selected() {
+    let mut p = Direct::start();
+    let [first, second] = two_labelled_things(&mut p);
+    p.click(first.0, first.1);
+    p.type_into("content.text.value", "\"Typed\"");
+    p.click(second.0, second.1);
+    p.tick();
+    assert_eq!(p.field_value("content.text.value").as_deref(), Some(""), "the second thing has no text");
+    let field = p.row_field("content.text.value");
+    let (x, y) = p.center(field);
+    p.click(x, y);
+    assert_eq!(p.engine.focused(), Some(field));
+    p.ctrl("z");
+    p.ctrl("z");
+    p.tick();
+    assert_eq!(p.field_value("content.text.value").as_deref(), Some(""), "no history of the first thing");
+    p.key("Enter");
+    p.tick();
+    p.click(first.0, first.1);
+    p.tick();
+    p.save("playground-typed-first");
+    assert_eq!(p.field_value("content.text.value").as_deref(), Some("\"Typed\""));
+    assert!(ink(&p.pixels, 490, 290, 570, 330, 0x60) > 30, "Typed on the canvas");
+    p.click(second.0, second.1);
+    p.tick();
+    assert_eq!(p.field_value("content.text.value").as_deref(), Some(""), "the second thing still has none");
+}
+
+/// An error belongs to the thing whose value was rejected: another
+/// selection shows none, and nothing was assigned to bring it back.
+#[test]
+fn an_error_stays_with_the_thing_it_was_made_on() {
+    let mut p = Direct::start();
+    let [first, second] = two_labelled_things(&mut p);
+    // Unquoted `Hello` is an error (docs/mvp.md).
+    p.assign("content.text.value", "Hello");
+    let error = |p: &Direct| p.find(|i| i.ends_with("/properties-panel/row[\"content.text.value\"]/.error"));
+    assert!(error(&p).is_some(), "the row shows an error");
+    p.click(first.0, first.1);
+    p.tick();
+    assert!(error(&p).is_none(), "none on the first thing");
+    assert_eq!(p.field_value("content.text.value").as_deref(), Some(""));
+    p.click(second.0, second.1);
+    p.tick();
+    assert!(error(&p).is_none(), "none back on the second thing");
+    assert_eq!(p.field_value("content.text.value").as_deref(), Some(""));
+}
+
+/// A row's field keeps its own undo only while the value stays: a
+/// selection that shows another value in between clears it (schema/03 I6),
+/// so undo cannot bring back one thing's text on another thing that shows
+/// the same value.
+#[test]
+fn undo_in_a_row_never_reaches_another_things_text() {
+    let mut p = Direct::start();
+    p.add_thing(500.0, 300.0);
+    p.assign("content.text.value", "\"Same\"");
+    p.add_thing(600.0, 400.0);
+    p.assign("identity.metadata", "{ label: \"Between\" }");
+    // The edited thing's text goes from "Old" to "Same" in the field.
+    p.add_thing(700.0, 500.0);
+    p.assign("content.text.value", "\"Old\"");
+    p.ctrl("a");
+    p.input(InputKind::Text(TextEvent::Insert { text: "\"Same\"".into() }));
+    p.key("Enter");
+    p.tick();
+    assert_eq!(p.field_value("content.text.value").as_deref(), Some("\"Same\""));
+    // The field's own undo works while the value stays.
+    p.ctrl("z");
+    p.tick();
+    assert_eq!(p.field_value("content.text.value").as_deref(), Some("\"Old\""));
+    p.ctrl("y");
+    p.key("Enter");
+    p.tick();
+    assert_eq!(p.field_value("content.text.value").as_deref(), Some("\"Same\""));
+    let rows = p.layer_rows();
+    assert_eq!(rows.len(), 3, "three Layers rows");
+    let [same, between] = [p.center(rows[0]), p.center(rows[1])];
+    p.click(between.0, between.1);
+    p.click(same.0, same.1);
+    p.tick();
+    assert_eq!(p.field_value("content.text.value").as_deref(), Some("\"Same\""));
+    let field = p.row_field("content.text.value");
+    let (x, y) = p.center(field);
+    p.click(x, y);
+    assert_eq!(p.engine.focused(), Some(field));
+    p.ctrl("z");
+    p.tick();
+    assert_eq!(p.field_value("content.text.value").as_deref(), Some("\"Same\""), "no history to undo");
 }
 
 #[test]
@@ -369,19 +607,7 @@ fn add_a_thing_and_give_it_text_from_the_properties_panel() {
         .count();
     assert!(culled > 100, "most rows are culled: {culled}");
     // Scroll the panel to the `content.text.value` row, then click its field.
-    let field_of = |p: &Direct| {
-        p.find(|i| i.contains("/properties-panel/row[") && i.ends_with("content.text.value\"]/.field"))
-    };
-    let mut field = field_of(&p).expect("the content.text.value row");
-    for _ in 0..40 {
-        let b = p.engine.bounds(field).unwrap();
-        if b.y > 100.0 && b.y + b.height < 700.0 {
-            break;
-        }
-        let step = (b.y - 300.0).clamp(-600.0, 600.0) as f32;
-        p.wheel(1100.0, 400.0, step);
-        field = field_of(&p).expect("the row stays mounted");
-    }
+    let field = p.row_field("content.text.value");
     p.save("playground-panel-scrolled");
     let (fx, fy) = p.center(field);
     p.click(fx, fy);
@@ -495,9 +721,10 @@ fn the_semantics_tree_names_the_toolbar_and_the_properties_panel() {
 }
 
 /// Frame times of the real playground with a thing selected (every
-/// assignable row mounted under the virtualizing panel). Run in release
-/// mode with `--release -p desen-shell-web --test playground
-/// playground_times -- --ignored --nocapture`.
+/// assignable row mounted under the virtualizing panel), and of switching
+/// the selection between two things. Run in release mode with
+/// `--release -p desen-shell-web --test playground playground_times --
+/// --ignored --nocapture`.
 #[test]
 #[ignore]
 fn playground_times() {
@@ -564,6 +791,34 @@ fn playground_times() {
     time(&mut p, "type a character");
     p.key("Enter");
     time(&mut p, "Enter (commit)");
+    // Two things with text, then the selection switches between them
+    // through their Layers rows; the first frame after each click is timed.
+    p.assign("content.text.value", "\"Hello\"");
+    p.add_thing(700.0, 500.0);
+    p.assign("content.text.value", "\"World\"");
+    let mut switches = Vec::new();
+    for i in 0..10 {
+        let rows = p.layer_rows();
+        assert_eq!(rows.len(), 2, "two Layers rows");
+        let (x, y) = p.center(rows[i % 2]);
+        p.pointer(PointerPhase::Move, x, y);
+        p.pointer(PointerPhase::Down, x, y);
+        p.pointer(PointerPhase::Up, x, y);
+        let start = std::time::Instant::now();
+        p.tick();
+        switches.push(start.elapsed().as_secs_f64() * 1000.0);
+        p.tick();
+    }
+    switches.sort_by(f64::total_cmp);
+    let things = p.engine.pipeline().things().count();
+    println!(
+        "{:<32} {:8.2} ms  {things} things  (min {:.2}, max {:.2} of {})",
+        "switch the selection (median)",
+        switches[switches.len() / 2],
+        switches[0],
+        switches[switches.len() - 1],
+        switches.len()
+    );
 }
 
 /// Frame times of selection switches between two things through their

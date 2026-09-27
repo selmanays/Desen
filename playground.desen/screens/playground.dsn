@@ -214,12 +214,13 @@ thing playground
       content.text.fill: #6B6B6B
       accessibility.role: heading
 
-    // one row per assignable data.schema entry, in ontology order; keyed by the selection, so each thing gets fresh rows
+    // one row per assignable data.schema entry, in ontology order; keyed by the path, so a new selection keeps the rows
     thing row
       path: $entry.path
       // these four need template files and package rules, so a page shows them read-only
       readonly: $entry.path in [structure.template, structure.instance, structure.each, structure.spread]
       shown: $texts["{$entry.path}"] ?? ""
+      subject: $selection
       // a newborn takes the point where it was dropped together with its first property
       events.on.assign: [
         if $birth != none and $birth.id == $selection then [
@@ -233,4 +234,4 @@ thing playground
       ]
       events.on.clear: remove "{$entry.path}" from $document[tree id: $selection].properties
       structure.instance: property-row
-      structure.each: $entries as $entry key "{$selection}/{$entry.path}"
+      structure.each: $entries as $entry key "{$entry.path}"
