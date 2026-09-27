@@ -329,7 +329,7 @@ fn an_instance_gets_its_required_arguments() {
 }
 
 #[test]
-fn an_instance_needing_the_value_builder_is_not_offered() {
+fn an_instance_needing_the_value_builder_is_neither_offered_nor_applied() {
     let field = "thing field\n  structure.template: true\n  structure.parameters: { $value: bind text }\n";
     let e = editor(&[
         ("screens/home.dsn", "thing home\n\n  thing a\n"),
@@ -338,6 +338,13 @@ fn an_instance_needing_the_value_builder_is_not_offered() {
     ]);
     let e = select(&e, &at("home/a"));
     assert_eq!(value_labels(&e, &at("home/a"), "structure.instance"), ["chip"]);
+    // Nor is it written without its argument (D3001, 08 §8.4 item 6).
+    let line = LineRef::new(&at("home/a"), "structure.instance");
+    let refused = e.apply(&Command::Set(line, Value::symbol("field"))).unwrap_err();
+    assert_eq!(
+        refused.message,
+        "An instance of `field` needs arguments only the value builder makes: `value`."
+    );
 }
 
 #[test]

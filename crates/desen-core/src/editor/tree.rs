@@ -306,8 +306,10 @@ impl Edit {
     /// required parameter of T that has none (08 §8.3 item 8): T's
     /// `structure.example` field, or the type's zero value when there is no
     /// field or the instance is recursive. A `bind` parameter, and one with
-    /// neither, needs the value builder: it stays without an argument, so
-    /// the command adds D3001 and is not valid here.
+    /// neither, needs the value builder to make its argument together with
+    /// the command's value (item 8.2). A single value cannot carry it, so
+    /// the command is refused rather than leaving the instance without it
+    /// (D3001, 08 §8.4 item 6).
     fn instance_arguments(&mut self, thing: &ThingRef, value: &Value) -> Result<(), Rejection> {
         let Value::Symbol(template) = value else { return Ok(()) };
         let Some(root) = self.document.templates.get(&**template).and_then(ThingTree::root) else {
@@ -322,6 +324,7 @@ impl Edit {
             && names::reaches(&self.document, template, &thing.page.name);
         let types = crate::check::package_types(&self.document);
         let mut written = Vec::new();
+        let mut unbuilt = Vec::new();
         {
             let host = self.thing_mut(thing)?;
             for entry in parameters {
@@ -343,11 +346,20 @@ impl Edit {
                         .and_then(|param| zero_value(&param.ty, &types))
                         .and_then(|zero| zero_value_of(&zero)),
                 };
-                if let Some(value) = value {
-                    host.arguments.insert(name.clone(), Member::new(value));
-                    written.push(name);
+                match value {
+                    Some(value) => {
+                        host.arguments.insert(name.clone(), Member::new(value));
+                        written.push(name);
+                    }
+                    None => unbuilt.push(format!("`{name}`")),
                 }
             }
+        }
+        if !unbuilt.is_empty() {
+            return Err(Rejection::new(format!(
+                "An instance of `{template}` needs arguments only the value builder makes: {}.",
+                unbuilt.join(", ")
+            )));
         }
         self.write_lines(thing, &written);
         Ok(())
