@@ -696,6 +696,40 @@ fn a_released_bind_leaf_starts_from_its_last_value() {
     assert!(h.diagnostics().is_empty());
 }
 
+/// 07 §4.1 item 4, schema/00 §9.3 item 5: a built-in's write to a bind
+/// leaf a handler released earlier in the same transaction is final: the
+/// check point does not start the leaf from its line's last value over it.
+#[test]
+fn a_built_in_write_after_a_release_in_its_transaction_is_final() {
+    let package = package(
+        "s",
+        &[(
+            "screens/s.dsn",
+            "thing s\n  state.local: { $held = true }\n\n  \
+             thing field\n    input.type: line\n    interaction.pointer.click: set $held = false\n    \
+             input.value: $held ? \"abc\" : none\n    \
+             input.selection: $held ? { start: 1, end: 1 } : none\n",
+        )],
+    );
+    let mut h = Harness::launch(&package);
+    let field = h.find("screens/s.dsn#s/field");
+    let range =
+        |start: f64, end: f64| record(&[("start", Value::Number(start)), ("end", Value::Number(end))]);
+    assert_eq!(h.leaf(field, "input.selection"), range(1.0, 1.0));
+    h.time += 16.0;
+    let host = &mut *h.host;
+    h.rt.begin_task(host, TaskKind::Input { activation: true }, h.time);
+    let click = Event::ontology("interaction.pointer.click").unwrap();
+    h.rt.dispatch(host, field, &click, &Payload::none());
+    assert_eq!(h.rt.bind_source(host, field, leaf!("input.value")), BindSource::Uncontrolled);
+    assert_eq!(h.rt.builtin_write(host, field, leaf!("input.value"), Value::text("abcx")), Ok(true));
+    assert_eq!(h.rt.builtin_write(host, field, leaf!("input.selection"), range(3.0, 3.0)), Ok(true));
+    h.rt.end_task(host);
+    assert_eq!(h.leaf(field, "input.value"), Value::text("abcx"), "the built-in's value stays");
+    assert_eq!(h.leaf(field, "input.selection"), range(3.0, 3.0));
+    assert!(h.diagnostics().is_empty());
+}
+
 /// 07 §4.3, schema/00 §9.3 item 5: a value a bind leaf's line gives it
 /// only inside a savepoint that rolls back never becomes the engine's own,
 /// even when that savepoint is the first to read the leaf.

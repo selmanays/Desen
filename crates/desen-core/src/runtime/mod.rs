@@ -555,10 +555,11 @@ impl Runtime {
     }
 
     /// A built-in's write to a bind leaf (schema/00 §9.2): to the line's
-    /// lvalue when two-way, to the engine's cell when uncontrolled. When
-    /// one-way, the engine holds an `edge` leaf's new value until its
-    /// source gives another, and drops a `held` leaf's. Built-in writes
-    /// belong to no savepoint (06 §4.5).
+    /// lvalue when two-way, to the engine's cell when uncontrolled, even
+    /// when a handler released the leaf earlier in the transaction (07 §4.1
+    /// item 4). When one-way, the engine holds an `edge` leaf's new value
+    /// until its source gives another, and drops a `held` leaf's. Built-in
+    /// writes belong to no savepoint (06 §4.5).
     pub fn builtin_write(
         &mut self,
         host: &mut dyn Host,
@@ -569,10 +570,13 @@ impl Runtime {
         let mut cx = Self::cx(&mut self.w, host);
         let g = &mut self.g;
         match props::winning_line(&mut cx, g, thing, leaf) {
-            None => match props::bind_cell(&mut cx, g, thing, leaf) {
-                Some(cell) => Ok(transaction::write_kept(cx.w, g, cell, value)),
-                None => Ok(false),
-            },
+            None => {
+                props::cancel_release(&mut cx, thing, leaf);
+                match props::bind_cell(&mut cx, g, thing, leaf) {
+                    Some(cell) => Ok(transaction::write_kept(cx.w, g, cell, value)),
+                    None => Ok(false),
+                }
+            }
             Some((layer, line)) => {
                 let site = Site::Thing(thing, layer);
                 let two_way = actions::is_lvalue(&scope::Scope { cx: &mut cx, g, site, event: None }, &line);

@@ -1971,3 +1971,29 @@ fn a_zoom_released_by_its_line_keeps_its_last_value() {
     let value = engine.program.leaf(&geometry, canvas, crate::leaf!("scroll.zoom.value"));
     assert_eq!(value, n(2.0), "the engine holds the effective zoom");
 }
+
+/// 07 §4.1 item 4, schema/00 §9.3 item 5: a press whose handler releases
+/// an input's focus and caret leaves them where its built-ins moved them;
+/// the last values the lines gave do not overwrite those writes.
+#[test]
+fn a_press_that_releases_focus_and_the_caret_keeps_its_own_moves() {
+    let mut engine = running_app(
+        "thing app\n  geometry.size: fill\n  state.local: { $pin = true }\n\n  thing field\n    \
+         geometry.size.width: 200\n    input.type: line\n    input.value: \"abcd\"\n    \
+         interaction.focus.focused: $pin ? false : none\n    \
+         input.selection: $pin ? { start: 1, end: 1 } : none\n    \
+         interaction.pointer.press: set $pin = false\n\n  \
+         thing focused\n    content.text.value: @field.interaction.focus.focused ? \"yes\" : \"no\"\n\n  \
+         thing caret\n    content.text.value: \"{@field.input.selection.start}\"\n",
+    );
+    assert_eq!(shown(&mut engine, "focused"), text("no"));
+    assert_eq!(shown(&mut engine, "caret"), text("1"));
+    let field = engine.find("screens/app.dsn#app/field").unwrap();
+    let bounds = bounds(&engine, field);
+    let (x, y) = ((bounds.x + bounds.width - 4.0) as f32, (bounds.y + bounds.height / 2.0) as f32);
+    click(&mut engine, 3.0, 1, x, y);
+    tick(&mut engine, 3.5);
+    assert_eq!(engine.focused(), Some(field));
+    assert_eq!(shown(&mut engine, "focused"), text("yes"), "released, it keeps the press's focus");
+    assert_eq!(shown(&mut engine, "caret"), text("4"), "and its caret at the pointer");
+}

@@ -495,6 +495,16 @@ pub(crate) fn release(cx: &mut Cx<'_>, g: &mut G, thing: ThingRef, leaf: Leaf) {
     }
 }
 
+/// A built-in wrote a bind leaf no source assigns, and what it wrote is
+/// final (07 §4.1 item 4): when the sources stopped assigning the leaf since
+/// the last check point, the next one does not start the leaf from their
+/// last value over the write.
+pub(crate) fn cancel_release(cx: &mut Cx<'_>, thing: ThingRef, leaf: Leaf) {
+    if let Some(held) = cx.w.thing_mut(thing).and_then(|t| t.holds.get_mut(&leaf)) {
+        held.1 = Value::None;
+    }
+}
+
 /// A built-in's change to a one-way `edge` leaf (schema/00 §9.2 item 3):
 /// the engine holds the new value until the leaf's source gives another
 /// one, and writes nothing back. Returns whether a value the engine holds

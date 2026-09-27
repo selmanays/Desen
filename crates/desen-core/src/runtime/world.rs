@@ -77,7 +77,8 @@ pub(crate) struct ThingRec {
     /// Bind leaves with sources that can all stop assigning them
     /// (schema/00 §9.3 item 5): the node giving what the sources assign,
     /// `none` while none does, and that value as the last check point saw
-    /// it.
+    /// it, or `none` once a built-in wrote the leaf while none did (07 §4.1
+    /// item 4).
     pub holds: BTreeMap<Leaf, (NodeId, Value)>,
     /// One-way `edge` bind leaves read or moved so far (schema/00 §9.2
     /// item 3): the cell holding the value their source gave when a
