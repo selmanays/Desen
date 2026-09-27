@@ -4,6 +4,16 @@ Kurucunun sorgulamasıyla ortaya çıkan önemli konular. Her soru neyi açığa
 
 Durumlar: **açık** (karar bekliyor), **karara bağlandı** (uygulanmadı), **uygulanıyor**, **kapandı**.
 
+## 2026-09-27 — Web'e odaklanmak çok platformlu vizyonu bozdu mu?
+
+**Soru.** macOS, Linux, Windows, Android ve iOS dahil her platformu hedefliyoruz; web kararları odağı web'e kaydırıp vizyonu bozdu mu?
+
+**Açığa çıkardığı.** Kararların çoğu core'da ve bütün platformlar için geçerli: semantics tree ve ekran dışı içerik, davranıştan çıkan linkler ve adresler, tembel maddeleşme, görsel çözme. Web'e özel olanlar sadece web shell'de: sunucuda ilk HTML, DOM katmanı, Worker, font'ların ayrı yüklenmesi. [web.md](web.md) bunu yazmıyordu. Bir de risk gösterdi: tek shell'le ilerlemek core'a fark edilmeden web'e özgü varsayımlar sokabilir.
+
+**Karar.** [web.md](web.md)'ye "Diğer platformlar" bölümü eklendi. Spec'te web'e özel kavram olmayacak: sayfa numarası bir adrestir, URL onun web biçimidir. Core'un gerçekten platformdan bağımsız kaldığını ikinci bir shell kanıtlar; macOS shell'in ne zaman başlayacağı kurucunun onayını bekliyor ([decisions.md](decisions.md) #13).
+
+**Durum.** Karara bağlandı.
+
 ## 2026-09-27 — Frontend geliştiriciyi gereksiz kılan yolda mıyız?
 
 **Soru.** Arayüzü kodlanmaktan kurtaran bir altyapı mı geliştiriyoruz; frontend geliştirici ihtiyacını ortadan kaldıracak yolda mıyız?

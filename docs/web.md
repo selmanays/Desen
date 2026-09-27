@@ -27,6 +27,20 @@ Son güncelleme: 2026-09-27
 6. **Font'lar wasm'dan çıkar.** Wasm'ın 13,8 MB'ının 10 MB'ı gömülü font'lardır. Font'lar ayrı dosyalar olarak bir kez yüklenir; aynı baytlar hem engine'e hem DOM katmanına verilir.
 7. **Sayfada arama sonraya bırakılmaz.** Performans tasarımının bunu erteleyen D12 kararı geri çekildi. Semantics diff'inin yeni biçimi içerik alanlarını ve kaymayan bir kardeş referansını baştan taşır ([performance.md](performance.md) 6. adım).
 
+## Diğer platformlar
+
+Bu doküman web shell'in işidir; core bütün platformlarda aynıdır ([decisions.md](decisions.md) #5, #7). Ayrım şöyledir:
+
+| Parça | Nerede | Diğer platformlarda karşılığı |
+|---|---|---|
+| Semantics tree, görünen node'lar ve ekran dışı içerik | core | Her shell kendi erişilebilirlik API'sine bağlar: macOS ve iOS'ta NSAccessibility ve UIAccessibility, Android'de AccessibilityNodeInfo, Windows'ta UI Automation, Linux'ta AT-SPI. Ekran okuyucular ve bu API'leri okuyan ajanlar aynı bilgiyi alır. |
+| Davranıştan çıkan linkler ve sayfa adresleri | core | Aynı adresler native'de deep link olur: iOS universal link'leri ve Android app link'leri ([language/09](language/09-engine-publish-security.md) `deep-link` input'u). Uygulama içi arama indeksleri (Spotlight gibi) de aynı içerikten beslenir. |
+| Tembel maddeleşme, görsellerin çözülmesi | core | Aynı; en çok telefonda fark eder. |
+| GPU renderer | renderer | Her platformun GPU API'si; aynı draw part'lar. |
+| Sunucuda ilk HTML, `hidden="until-found"`, DOM katmanı, Worker, font'ların ayrı yüklenmesi | sadece web shell | Native uygulamanın arama motoru sorunu ve indirme boyutu derdi yoktur; font'lar uygulamanın içindedir. |
+
+Spec'te web'e özel bir kavram yoktur: sayfa numarası bir **adrestir**, URL onun web'deki biçimidir.
+
 ## Sıra
 
 | Öncelik | İş |
