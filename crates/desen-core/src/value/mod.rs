@@ -6,6 +6,7 @@
 //! handles, sources, files, time, functions) as further variants; code that
 //! must work on every value matches them with a final `_` arm.
 
+use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use crate::syntax::node::Node;
@@ -31,26 +32,46 @@ pub struct ThingRef {
 
 /// Text keys to values in insertion order; also the representation of a
 /// `map<T>` (05 §2.1).
-#[derive(Debug, Clone, Default)]
+#[derive(Clone, Default)]
 pub struct Record {
     entries: Vec<(Rc<str>, Value)>,
+    /// Key → position in `entries`, kept once the record is larger than
+    /// `INDEXED`, so a map of n entries builds in n log n (05 §14.8).
+    index: Option<BTreeMap<Rc<str>, usize>>,
 }
+
+/// Up to this many entries a scan is cheaper than an index.
+const INDEXED: usize = 16;
 
 impl Record {
     pub fn new() -> Self {
-        Record { entries: Vec::new() }
+        Record { entries: Vec::new(), index: None }
+    }
+
+    fn position(&self, key: &str) -> Option<usize> {
+        match &self.index {
+            Some(index) => index.get(key).copied(),
+            None => self.entries.iter().position(|(k, _)| &**k == key),
+        }
     }
 
     /// Inserts or replaces; a replaced key keeps its first position.
     pub fn insert(&mut self, key: Rc<str>, value: Value) {
-        match self.entries.iter_mut().find(|(k, _)| *k == key) {
-            Some(entry) => entry.1 = value,
-            None => self.entries.push((key, value)),
+        if let Some(entry) = self.position(&key).and_then(|i| self.entries.get_mut(i)) {
+            entry.1 = value;
+            return;
+        }
+        if let Some(index) = &mut self.index {
+            index.insert(key.clone(), self.entries.len());
+        }
+        self.entries.push((key, value));
+        if self.index.is_none() && self.entries.len() > INDEXED {
+            self.index = Some(self.entries.iter().enumerate().map(|(i, (k, _))| (k.clone(), i)).collect());
         }
     }
 
     pub fn get(&self, key: &str) -> Option<&Value> {
-        self.entries.iter().find(|(k, _)| &**k == key).map(|(_, v)| v)
+        self.position(key).and_then(|i| self.entries.get(i)).map(|(_, v)| v)
     }
 
     pub fn len(&self) -> usize {
@@ -67,6 +88,13 @@ impl Record {
 
     pub fn entries(&self) -> &[(Rc<str>, Value)] {
         &self.entries
+    }
+}
+
+/// The entries only: the index is a cache of them.
+impl std::fmt::Debug for Record {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Record").field("entries", &self.entries).finish()
     }
 }
 
@@ -287,5 +315,24 @@ mod tests {
         let keys: Vec<&str> = record.iter().map(|(k, _)| &**k).collect();
         assert_eq!(keys, ["a", "b"]);
         assert_eq!(record.get("a"), Some(&Value::Number(3.0)));
+    }
+
+    #[test]
+    fn large_records_keep_their_order_and_find_their_keys() {
+        let mut record = Record::new();
+        for i in 0..100 {
+            record.insert(Rc::from(format!("k{i}").as_str()), Value::Number(f64::from(i)));
+        }
+        record.insert(Rc::from("k3"), Value::Number(-1.0));
+        record.insert(Rc::from("k40"), Value::Number(-2.0));
+        assert_eq!(record.len(), 100);
+        assert_eq!(record.get("k3"), Some(&Value::Number(-1.0)));
+        assert_eq!(record.get("k40"), Some(&Value::Number(-2.0)));
+        assert_eq!(record.get("k99"), Some(&Value::Number(99.0)));
+        assert_eq!(record.get("k100"), None);
+        let keys: Vec<&str> = record.iter().map(|(k, _)| &**k).skip(2).take(3).collect();
+        assert_eq!(keys, ["k2", "k3", "k4"]);
+        let reversed: Record = record.entries().iter().rev().cloned().collect();
+        assert_eq!(reversed, record, "records compare as maps");
     }
 }

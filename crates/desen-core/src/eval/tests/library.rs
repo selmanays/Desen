@@ -193,6 +193,52 @@ fn collections() {
     assert_eq!(code("range(2000000)"), "R7007");
 }
 
+/// `unique` and `group-by` compare by deep equality (05 §7.2): numbers and
+/// angles of the same degrees are one key, records compare as maps.
+#[test]
+fn deduplication_follows_deep_equality() {
+    assert_eq!(
+        ok("unique([1, 1deg, 1ms, { a: 1, b: [2] }, { b: [2deg], a: 1 }, [1], [1deg], 50%, 50% + 0])"),
+        list(vec![
+            num(1.0),
+            Value::Duration(1.0),
+            record(&[("a", num(1.0)), ("b", nums(&[2.0]))]),
+            nums(&[1.0]),
+            Value::Length { px: 0.0, pct: 50.0 },
+        ])
+    );
+    assert_eq!(
+        ok("count(unique([parse-expr(\"$a + 1\"), parse-expr(\"$a + 1\"), parse-expr(\"$a + 1deg\")]))"),
+        num(2.0)
+    );
+    assert_eq!(
+        ok("group-by([1, 2, 3], $x -> { k: $x > 1 })"),
+        list(vec![
+            record(&[("key", record(&[("k", b(false))])), ("items", nums(&[1.0]))]),
+            record(&[("key", record(&[("k", b(true))])), ("items", nums(&[2.0, 3.0]))]),
+        ])
+    );
+}
+
+/// Building a map and deduplicating cost about n log n, so the step budget
+/// bounds how long they run (05 §14.8, 07 §16).
+#[test]
+fn large_maps_and_deduplication_stay_fast() {
+    let started = std::time::Instant::now();
+    let n = 100_000;
+    let expected = num(f64::from(n));
+    assert_eq!(ok(&format!("count(to-map(range({n}), $i -> \"{{$i}}\"))")), expected);
+    assert_eq!(
+        ok(&format!("count(parse(format-json(to-map(range({n}), $i -> \"{{$i}}\")), json))")),
+        expected
+    );
+    assert_eq!(ok(&format!("count(unique(range({n})))")), expected);
+    assert_eq!(ok(&format!("count(unique(range({n}), $i -> {{ a: [$i] }}))")), expected);
+    assert_eq!(ok(&format!("count(group-by(range({n}), $i -> \"{{$i}}\"))")), expected);
+    let seconds = started.elapsed().as_secs_f64();
+    assert!(seconds < 20.0, "took {seconds} s");
+}
+
 #[test]
 fn a_lambda_runs_once_per_element_even_after_a_match() {
     // The division fails on the third element although the second matches.

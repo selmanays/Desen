@@ -323,6 +323,81 @@ pub fn equal(a: &Value, b: &Value) -> bool {
     equal_counting(a, b, &mut count)
 }
 
+/// An ordered key of a value for grouping by deep equality: `equal(a, b)`
+/// implies equal keys, so only values that share a key can be equal.
+/// Records are keyed by their entries in key order; a number and the angle
+/// of the same degrees share a key, as they are `equal`. For normalized
+/// values outside `expr` values a shared key also means equal values; an
+/// `expr` value is keyed by its field map, which does not tell the written
+/// order of an argument map apart.
+pub(crate) fn equality_key(value: &Value) -> Vec<u8> {
+    let mut out = Vec::new();
+    key_into(value, false, &mut out);
+    out
+}
+
+/// `strict` inside an `expr` value, whose parts compare by `Value`'s own
+/// equality, where a number is not an angle.
+fn key_into(value: &Value, strict: bool, out: &mut Vec<u8>) {
+    fn number(tag: u8, x: f64, out: &mut Vec<u8>) {
+        out.push(tag);
+        // `+ 0.0` turns -0 into 0, which `==` does not tell apart.
+        out.extend_from_slice(&(x + 0.0).to_bits().to_le_bytes());
+    }
+    fn text(tag: u8, text: &str, out: &mut Vec<u8>) {
+        out.push(tag);
+        out.extend_from_slice(&(text.len() as u64).to_le_bytes());
+        out.extend_from_slice(text.as_bytes());
+    }
+    match value {
+        Value::None => out.push(0),
+        Value::Boolean(b) => out.extend_from_slice(&[1, u8::from(*b)]),
+        Value::Number(x) => number(2, *x, out),
+        Value::Length { px, pct } if *pct == 0.0 => number(2, *px, out),
+        Value::Angle(x) => number(if strict { 3 } else { 2 }, *x, out),
+        Value::Length { px, pct } => {
+            number(4, *px, out);
+            number(4, *pct, out);
+        }
+        Value::Flex(x) => number(5, *x, out),
+        Value::Duration(x) => number(6, *x, out),
+        Value::Time(x) => number(7, *x, out),
+        Value::Color(c) => out.extend_from_slice(&[8, c.r, c.g, c.b, c.a]),
+        Value::Text(t) => text(9, t, out),
+        Value::Symbol(s) => text(10, s, out),
+        Value::Path(p) => text(11, p, out),
+        Value::List(items) => {
+            out.push(12);
+            out.extend_from_slice(&(items.len() as u64).to_le_bytes());
+            for item in items.iter() {
+                key_into(item, strict, out);
+            }
+        }
+        Value::Record(record) => record_key(record, strict, out),
+        Value::Expr(node) => {
+            out.push(14);
+            record_key(&super::node_map::node_fields(node), true, out);
+        }
+        Value::Thing(r) => {
+            out.push(15);
+            out.extend_from_slice(&r.index.to_le_bytes());
+            out.extend_from_slice(&r.generation.to_le_bytes());
+        }
+    }
+}
+
+fn record_key(record: &crate::value::Record, strict: bool, out: &mut Vec<u8>) {
+    let mut entries: Vec<&(std::rc::Rc<str>, Value)> = record.entries().iter().collect();
+    entries.sort_by(|a, b| a.0.cmp(&b.0));
+    out.push(13);
+    out.extend_from_slice(&(entries.len() as u64).to_le_bytes());
+    for (key, value) in entries {
+        out.extend_from_slice(&(key.len() as u64).to_le_bytes());
+        out.extend_from_slice(key.as_bytes());
+        key_into(value, strict, out);
+    }
+}
+
 /// `a in xs` (05 §7.4): list membership by deep equality, or key presence
 /// in a map. Any other right side is R7006 (05 §12 item 6).
 pub fn member_of(a: &Value, xs: &Value, count: &mut u64) -> EvalResult<bool> {

@@ -4,13 +4,14 @@
 //! 4); functions that look for a first match still run it on every element.
 
 use std::cmp::Ordering;
+use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use super::{Args, Lambda, domain, kind_error};
 use crate::eval::env::{EvalError, EvalResult};
 use crate::eval::expr::Eval;
 use crate::eval::limits::{self, COLLECTION_ENTRIES};
-use crate::eval::ops::{self, Num, equal, kind_name, mixed_lengths, widen};
+use crate::eval::ops::{self, Num, equal, equality_key, kind_name, mixed_lengths, widen};
 use crate::eval::text::Aligned;
 use crate::unicode::grapheme_count;
 use crate::value::{Record, Value};
@@ -154,11 +155,10 @@ pub(super) fn call(ev: &mut Eval<'_>, a: &Args<'_, '_>) -> EvalResult<Value> {
             a.arity(1, 2)?;
             let items = a.list(0)?;
             let keys = if a.len() == 2 { run_keys(ev, items, a.lambda(1)?)? } else { items.to_vec() };
-            let mut seen: Vec<&Value> = Vec::new();
+            let mut seen = Seen::default();
             let mut out = Vec::new();
             for (item, key) in items.iter().zip(&keys) {
-                if !seen.iter().any(|s| equal(s, key)) {
-                    seen.push(key);
+                if seen.find_or_add(key, out.len()).is_none() {
                     out.push(item.clone());
                 }
             }
@@ -168,10 +168,15 @@ pub(super) fn call(ev: &mut Eval<'_>, a: &Args<'_, '_>) -> EvalResult<Value> {
             a.arity(2, 2)?;
             let items = a.list(0)?;
             let keys = run_keys(ev, items, a.lambda(1)?)?;
-            let mut groups: Vec<(Value, Vec<Value>)> = Vec::new();
-            for (item, key) in items.iter().zip(keys) {
-                match groups.iter_mut().find(|(k, _)| equal(k, &key)) {
-                    Some((_, members)) => members.push(item.clone()),
+            let mut seen = Seen::default();
+            let mut groups: Vec<(&Value, Vec<Value>)> = Vec::new();
+            for (item, key) in items.iter().zip(&keys) {
+                match seen.find_or_add(key, groups.len()) {
+                    Some(group) => {
+                        if let Some((_, members)) = groups.get_mut(group) {
+                            members.push(item.clone());
+                        }
+                    }
                     None => groups.push((key, vec![item.clone()])),
                 }
             }
@@ -179,7 +184,7 @@ pub(super) fn call(ev: &mut Eval<'_>, a: &Args<'_, '_>) -> EvalResult<Value> {
                 .into_iter()
                 .map(|(key, members)| {
                     Value::record(Record::from_iter([
-                        (Rc::from("key"), key),
+                        (Rc::from("key"), key.clone()),
                         (Rc::from("items"), Value::list(members)),
                     ]))
                 })
@@ -272,6 +277,26 @@ fn run_tests(ev: &mut Eval<'_>, items: &[Value], f: Lambda<'_>) -> EvalResult<Ve
 /// Runs a key or value lambda once per element, in order.
 fn run_keys(ev: &mut Eval<'_>, items: &[Value], f: Lambda<'_>) -> EvalResult<Vec<Value>> {
     items.iter().enumerate().map(|(i, item)| f.run(ev, item, i as f64)).collect()
+}
+
+/// The distinct values seen so far by deep equality (05 §7.2), found
+/// through their equality keys in log n instead of a pairwise scan.
+#[derive(Default)]
+struct Seen<'v> {
+    keys: BTreeMap<Vec<u8>, Vec<(&'v Value, usize)>>,
+}
+
+impl<'v> Seen<'v> {
+    /// The slot recorded for the first value equal to `value`; `None` after
+    /// recording `value` with `slot` when it is the first.
+    fn find_or_add(&mut self, value: &'v Value, slot: usize) -> Option<usize> {
+        let candidates = self.keys.entry(equality_key(value)).or_default();
+        if let Some((_, found)) = candidates.iter().find(|(seen, _)| equal(seen, value)) {
+            return Some(*found);
+        }
+        candidates.push((value, slot));
+        None
+    }
 }
 
 /// The `[from, to)` range of `slice` over `len` items (05 §15.4):
