@@ -8,7 +8,7 @@
 //! send; a message that finds the session borrowed is queued and delivered
 //! when it is free, never a panic.
 
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::ffi::{CStr, c_void};
 use std::rc::Rc;
@@ -95,8 +95,9 @@ pub struct ViewState {
     pointer: RefCell<PointerTracker>,
     wheel: RefCell<WheelTracker>,
     magnify: RefCell<MagnifyTracker>,
-    /// The hosted layer; the view owns it.
-    layer: Cell<*mut Object>,
+    /// The hosted layer, retained here as well as by the view; set once,
+    /// before the state goes into the view.
+    layer: Option<Id<Object>>,
     link: RefCell<Option<Id<Object>>>,
     timer: RefCell<Option<Id<NSTimer>>>,
     tracking: RefCell<Option<Id<Object>>>,
@@ -114,7 +115,7 @@ impl ViewState {
             pointer: RefCell::new(PointerTracker::new()),
             wheel: RefCell::new(WheelTracker::new()),
             magnify: RefCell::new(MagnifyTracker::new()),
-            layer: Cell::new(nil()),
+            layer: None,
             link: RefCell::new(None),
             timer: RefCell::new(None),
             tracking: RefCell::new(None),
@@ -124,6 +125,11 @@ impl ViewState {
 
     fn now(&self) -> f64 {
         self.clock.borrow_mut().now()
+    }
+
+    /// The hosted layer, nil before the view has one.
+    fn layer(&self) -> *mut Object {
+        self.layer.as_ref().map_or_else(nil, Id::as_ptr)
     }
 
     /// Runs `f` with the session unless it is borrowed further up the
@@ -271,13 +277,13 @@ impl DesenView {
         // SAFETY: nil or +1.
         let view = unsafe { Id::<DesenView>::from_owned(ptr.cast()) }
             .ok_or(Error::Nil("-[DesenView initWithFrame:]"))?;
-        let boxed = Box::into_raw(Box::new(state));
+        // SAFETY: the view is live; main thread. Until the state is written
+        // below, a callback finds no state and does nothing.
+        let layer = unsafe { quartz::host_layer(view.as_object())? };
+        let boxed = Box::into_raw(Box::new(ViewState { layer: Some(layer), ..state }));
         // SAFETY: `offset` is the pointer-sized `desenState` ivar of our
         // class; the instance is live and nothing else has written it.
         unsafe { view.as_object().cast::<u8>().offset(offset).cast::<*mut ViewState>().write(boxed) };
-        // SAFETY: the view is live; main thread.
-        let layer = unsafe { quartz::host_layer(view.as_object())? };
-        view.with_state(|s| s.layer.set(layer));
         Ok(view)
     }
 
@@ -288,7 +294,7 @@ impl DesenView {
 
     /// The hosted layer.
     pub fn layer(&self) -> *mut Object {
-        self.with_state(|s| s.layer.get()).unwrap_or_else(nil)
+        self.with_state(ViewState::layer).unwrap_or_else(nil)
     }
 
     /// Makes the view `window`'s content view, first responder and
@@ -456,9 +462,9 @@ fn tick_now(state: &ViewState) {
             });
         }
     }
-    if let Some(image) = image {
-        // SAFETY: the layer is the view's own, live while the view is.
-        if let Err(e) = unsafe { quartz::present(state.layer.get(), image) } {
+    if let (Some(image), Some(layer)) = (image, &state.layer) {
+        // SAFETY: the layer is the view's own, retained by the state.
+        if let Err(e) = unsafe { quartz::present(layer.as_ptr(), image) } {
             report(&format!("cannot show the frame: {e}"));
         }
     }
@@ -683,8 +689,10 @@ extern "C" fn backing_changed(this: Id_, _cmd: Sel) {
         let Some(window) = (unsafe { appkit::view_window(this) }) else { return };
         let density = window.backing_scale();
         // The flip of a hosted layer can change with its window.
-        // SAFETY: the layer is the view's own.
-        unsafe { quartz::orient(state.layer.get()) };
+        if let Some(layer) = &state.layer {
+            // SAFETY: the layer is the view's own, retained by the state.
+            unsafe { quartz::orient(layer.as_ptr()) };
+        }
         state.update_readings(|r| r.density = density);
         after_messages(state);
     })

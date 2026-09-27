@@ -4,7 +4,7 @@
 use std::ffi::c_void;
 
 use super::ffi::{self, BOOL, CFTypeRef, CGPoint, Object};
-use super::objc::{ClassRef, Error, bool_of, sel, send, to_bool};
+use super::objc::{ClassRef, Error, Id, bool_of, sel, send, to_bool};
 use crate::frame_bytes::{BITMAP_INFO, BITS_PER_COMPONENT, BITS_PER_PIXEL, FrameImage};
 
 /// An owned Core Foundation reference (from a Create or Copy call),
@@ -32,7 +32,7 @@ impl Drop for Cf {
 
 /// Gives a layer-hosting `view` its own `CALayer`: `setLayer:` comes
 /// before `setWantsLayer:`, so AppKit leaves the layer's contents to us.
-/// Returns the layer (+0, owned by the view).
+/// Returns the layer, retained for the caller (the view retains it too).
 ///
 /// The view is flipped, so AppKit flips the layer's geometry; the layer
 /// then reports `contentsAreFlipped` and the frame's first row belongs at
@@ -42,21 +42,21 @@ impl Drop for Cf {
 ///
 /// # Safety
 /// `view` is a live NSView and the caller is on the main thread.
-pub unsafe fn host_layer(view: *mut Object) -> Result<*mut Object, Error> {
+pub unsafe fn host_layer(view: *mut Object) -> Result<Id<Object>, Error> {
     let cls = ClassRef::get(c"CALayer")?;
-    // SAFETY: `+layer` returns a +0 CALayer; `-setLayer:` takes a CALayer
-    // (retained by the view) and `-setWantsLayer:` a BOOL.
+    // SAFETY: `+layer` returns a +0 CALayer, which `Id::retain` retains;
+    // `-setLayer:` takes a CALayer (retained by the view) and
+    // `-setWantsLayer:` a BOOL.
     unsafe {
         let layer: *mut Object = send(cls.as_object(), sel!(c"layer"), ());
-        if layer.is_null() {
-            return Err(Error::Nil("+[CALayer layer]"));
-        }
-        send::<_, ()>(view, sel!(c"setLayer:"), (layer,));
+        let layer = Id::retain(layer).ok_or(Error::Nil("+[CALayer layer]"))?;
+        let layer_ptr = layer.as_ptr();
+        send::<_, ()>(view, sel!(c"setLayer:"), (layer_ptr,));
         send::<_, ()>(view, sel!(c"setWantsLayer:"), (to_bool(true),));
-        orient(layer);
+        orient(layer_ptr);
         // SAFETY: the two filter names are immutable global strings.
-        send::<_, ()>(layer, sel!(c"setMagnificationFilter:"), (ffi::kCAFilterNearest,));
-        send::<_, ()>(layer, sel!(c"setMinificationFilter:"), (ffi::kCAFilterNearest,));
+        send::<_, ()>(layer_ptr, sel!(c"setMagnificationFilter:"), (ffi::kCAFilterNearest,));
+        send::<_, ()>(layer_ptr, sel!(c"setMinificationFilter:"), (ffi::kCAFilterNearest,));
         Ok(layer)
     }
 }
