@@ -1032,6 +1032,44 @@ fn tab_moves_focus_and_enter_activates() {
     assert_eq!(engine.focused(), Some(2), "shift+Tab goes back");
 }
 
+#[test]
+fn in_a_native_shell_enter_does_not_activate_and_space_does() {
+    // 06 §6.7 item 7: macOS's rule, where Return is not an activation key.
+    let (fake, live) = input_scene();
+    fake.borrow_mut().set(2, "interaction.focus.focusable", Value::Boolean(true));
+    let mut engine = Engine::with_program(Box::new(live.clone()));
+    let mut environment = environment(400.0, 300.0, 1.0);
+    environment.os = desen_frame::Os::Macos;
+    environment.shell = desen_frame::ShellKind::Native;
+    let launch = Launch { seed: 7, environment, storage: Vec::new(), deep_link: None, cursors: Vec::new() };
+    engine.send(Message { t: 1.0, body: MessageBody::Launch(launch) });
+    tick(&mut engine, 2.0);
+    engine.send(key(3.0, 1, "Tab", false));
+    tick(&mut engine, 3.5);
+    assert_eq!(engine.focused(), Some(2));
+    live.take();
+    engine.send(key(4.0, 2, "Enter", false));
+    let out = tick(&mut engine, 4.5);
+    let events: Vec<String> = live.take().into_iter().map(|(t, e)| format!("{t} {e}")).collect();
+    assert_eq!(events, ["2 interaction.keyboard.key"], "no click");
+    assert_eq!(out.inputs, [InputResult { id: 2, consumed: false }]);
+    engine.send(key(5.0, 3, "Space", false));
+    let out = tick(&mut engine, 5.5);
+    assert_eq!(out.inputs, [InputResult { id: 3, consumed: true }], "Space arms");
+    let mut release = key(6.0, 4, "Space", false);
+    if let MessageBody::Input(Input { kind: InputKind::Key(k), .. }) = &mut release.body {
+        k.kind = desen_frame::KeyPhase::Up;
+    }
+    engine.send(release);
+    tick(&mut engine, 6.5);
+    let events: Vec<String> = live.take().into_iter().map(|(t, e)| format!("{t} {e}")).collect();
+    assert_eq!(
+        events,
+        ["2 interaction.keyboard.key", "2 interaction.keyboard.key", "2 interaction.pointer.click"],
+        "and clicks on release"
+    );
+}
+
 /// A 200 × 100 scroller with visible scrollbars over 500 px of content.
 fn scroller_scene() -> (Rc<RefCell<Fake>>, Live) {
     let mut fake = Fake::default();

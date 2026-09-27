@@ -20,7 +20,9 @@ use desen_frame::{
 use crate::diag::Diagnostic;
 use crate::interaction::focus::{Focus, FocusTarget, FocusTree, TaskModality, press_focus};
 use crate::interaction::is_apple;
-use crate::interaction::keys::{KeyTracker, clipboard_command, sets_keyboard_modality, tab_direction};
+use crate::interaction::keys::{
+    ActivationPress, KeyTracker, activation_press, clipboard_command, sets_keyboard_modality, tab_direction,
+};
 use crate::interaction::pointer::{
     CancelCause, ClaimKind, FollowUp, HoverTracker, PointerEvent, PointerEventKind, PointerMachine,
     PointerStep, PointerTree, PressHit,
@@ -666,22 +668,24 @@ impl InputState {
             }
             return;
         }
-        // 8. Activation keys, web rules (06 §6.7).
-        let plain = !(input.modifiers.ctrl || input.modifiers.cmd || input.modifiers.alt);
-        if let Some(f) = focused
-            && plain
-            && !input.repeat
-            && matches!(input.key.as_str(), "Enter" | "Space")
-            && !self.is_text_input(cx, f)
-            && !cx.pipeline.entry_of(f).is_some_and(|e| e.scroller)
-        {
-            if input.key == "Enter" {
-                self.queue.push_back(Next::KeyClick { target: f, modifiers: input.modifiers });
-            } else {
-                self.space_armed = Some(f);
+        // 8. Activation keys (06 §6.7): Enter activates only in the web
+        // shell's rule, Space in every shell's (item 7).
+        if let Some(f) = focused {
+            let text_input = self.is_text_input(cx, f);
+            let scroller = cx.pipeline.entry_of(f).is_some_and(|e| e.scroller);
+            match activation_press(input, cx.env.shell, text_input, scroller) {
+                ActivationPress::Click => {
+                    self.queue.push_back(Next::KeyClick { target: f, modifiers: input.modifiers });
+                    cx.out.consumed = true;
+                    return;
+                }
+                ActivationPress::Arm => {
+                    self.space_armed = Some(f);
+                    cx.out.consumed = true;
+                    return;
+                }
+                ActivationPress::None => {}
             }
-            cx.out.consumed = true;
-            return;
         }
         // 10. Clipboard chords (M4, C13): the command joins the queue; its
         // default runs once the queue has dispatched it.
