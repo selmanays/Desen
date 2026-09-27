@@ -332,11 +332,12 @@ impl DesenView {
 
     /// Reads the environment, launches with `seed` and runs the first tick
     /// at once, so the window never shows an empty layer, then arms the
-    /// next one. Returns whether the session launched (an empty window
-    /// does not).
-    pub fn launch(&self, window: &NSWindow, seed: u64) -> bool {
+    /// next one. Launch comes just before the window is shown; `focused`
+    /// is whether the window will be key then. Returns whether the session
+    /// launched (an empty window does not).
+    pub fn launch(&self, window: &NSWindow, seed: u64, focused: bool) -> bool {
         let this = self.as_object();
-        let Some(readings) = read_environment(this, window) else { return false };
+        let Some(readings) = read_environment(this, window, focused) else { return false };
         let launched = self
             .with_state(|s| {
                 let now = s.now();
@@ -383,9 +384,10 @@ impl DesenView {
 
 /// The environment of the view's window (09 §4.5) as it will be once
 /// shown: launch comes just before the window is shown, so the app is not
-/// suspended (the window's occlusion state is only known some time after
-/// it is shown; its notification then tells).
-fn read_environment(this: Id_, window: &NSWindow) -> Option<Readings> {
+/// suspended, and the window is focused when it will be key (`focused`).
+/// The unshown window is neither key nor visible; its key and occlusion
+/// notifications tell of later changes.
+fn read_environment(this: Id_, window: &NSWindow, focused: bool) -> Option<Readings> {
     let mt = MainThread::get().ok()?;
     let app = NSApplication::shared(mt).ok()?;
     let (reduced_motion, reduced_transparency, contrast) = appkit::accessibility();
@@ -399,7 +401,7 @@ fn read_environment(this: Id_, window: &NSWindow) -> Option<Readings> {
         reduced_motion,
         reduced_transparency,
         contrast,
-        window_focused: window.is_key(),
+        window_focused: focused,
         fullscreen: window.is_full_screen(),
         suspended: false,
     })

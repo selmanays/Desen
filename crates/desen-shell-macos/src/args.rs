@@ -78,6 +78,16 @@ pub struct Options {
     pub seed: Option<u64>,
 }
 
+impl Options {
+    /// Whether the app takes focus: a normal run activates the app and
+    /// makes its window key; a smoke run never does, so it never takes
+    /// focus from the user. The launch environment says the window is
+    /// focused exactly then.
+    pub fn takes_focus(&self) -> bool {
+        self.smoke.is_none()
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Command {
     Run(Options),
@@ -190,6 +200,14 @@ mod tests {
         let options = run(&["--smoke", "quit", "--seed", "7"]).unwrap();
         assert_eq!((options.smoke, options.seed), (Some(SmokeEnd::Quit), Some(7)));
         assert_eq!(options.source.map(|s| s.path().to_path_buf()), None);
+    }
+
+    #[test]
+    fn only_a_normal_run_takes_focus() {
+        assert!(run(&[]).unwrap().takes_focus());
+        assert!(run(&["--package", "p.desen", "--size", "900x560"]).unwrap().takes_focus());
+        assert!(!run(&["--smoke"]).unwrap().takes_focus());
+        assert!(!run(&["--smoke", "quit", "--seed", "7"]).unwrap().takes_focus());
     }
 
     #[test]

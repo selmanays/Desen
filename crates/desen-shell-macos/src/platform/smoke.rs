@@ -318,6 +318,15 @@ fn launched(smoke: &Smoke) -> Result<Progress, String> {
     if (environment.os, environment.shell) != (Os::Macos, ShellKind::Native) {
         return Err(format!("platform {:?} {:?}", environment.os, environment.shell));
     }
+    // A smoke run never takes focus: its window is not key, and the launch
+    // said so from the first frame on.
+    if environment.window_focused || smoke.window.is_key() {
+        return Err(format!(
+            "window_focused {} but the window is key: {}",
+            environment.window_focused,
+            smoke.window.is_key()
+        ));
+    }
     let data =
         smoke.view.with_state(|s| s.with_session(|s| s.data().clone())).flatten().ok_or("no session")?;
     if !data.last_good().is_file() {

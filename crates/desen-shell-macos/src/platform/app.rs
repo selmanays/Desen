@@ -190,16 +190,20 @@ fn start(mt: MainThread, options: &Options) -> Result<(ExitCode, Option<Weak<Tra
         Some(seed) => seed,
         None => fresh_seed()?,
     };
-    view.launch(&window, seed);
+    // The window is key once shown exactly when the app takes focus; the
+    // first frame is made for the shown window, not the unshown one.
+    let focused = options.takes_focus();
+    view.launch(&window, seed, focused);
+    if focused {
+        app.activate();
+        window.make_key_and_order_front();
+    } else {
+        window.order_front_regardless();
+    }
 
     let harness = match smoke {
-        None => {
-            app.activate();
-            window.make_key_and_order_front();
-            None
-        }
+        None => None,
         Some(end) => {
-            window.order_front_regardless();
             let trace = trace.clone().ok_or(Error::Nil("the smoke trace"))?;
             Some(smoke::start(mt, &app, &window, &view, trace, end)?)
         }
