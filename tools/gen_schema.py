@@ -398,9 +398,10 @@ def parse_tags(row):
             tags.take("syntax", inner[len("syntax: "):], start, end)
         elif inner.startswith("read: "):
             tags.take("read", inner[len("read: "):], start, end)
-        elif handler and (inner.startswith("key ")):
+        elif handler and inner.startswith("key "):
             tags.take("key", inner[len("key "):].strip(), start, end)
-        elif cls == "construct" and inner.startswith("op ") and "syntax" not in tags.values:
+        elif cls == "construct" and inner.startswith("op "):
+            # A `syntax:` clause, when written, is the column and holds its ops.
             ops = tags.values.setdefault("op", [])
             ops.append(inner)
             tags.written.add("op")
@@ -423,7 +424,7 @@ def parse_tags(row):
         elif rest.startswith("alternatives: "):
             end = clause_end(text, start, top)
             tags.take("alternatives", text[start + len("alternatives: "):end], start, end)
-        elif rest.startswith("conventions C"):
+        elif re.match(r"conventions C\d", rest):
             c = re.match(r"conventions (C\d+(?:, C\d+)*)", rest)
             tags.take("conventions", c.group(1), start, start + c.end())
         elif rest.startswith("syntax: ") and cls in ("construct", "declaration"):
@@ -441,7 +442,7 @@ def parse_tags(row):
                 fail(row.where, "malformed `read:` tag")
             else:
                 tags.take("read", c.group(1), start, start + c.end())
-        elif rest.startswith("since "):
+        elif re.match(r"since \d+\.\d+\b", rest):
             c = re.match(r"since (\d+\.\d+)", rest)
             tags.take("since", c.group(1), start, start + c.end())
         elif handler:
@@ -458,9 +459,12 @@ def parse_handler_tag(tags, start, rest):
         for name in shared.group(1).split(", ")[1:]:
             tags.unmappable(name)
         tags.consumed = start + shared.end()
-    elif rest.startswith("arguments `"):
+    elif rest.startswith("arguments"):
         c = re.match(r"arguments `([^`]+)`", rest)
-        tags.take("arguments", c.group(1), start, start + c.end())
+        if c:
+            tags.take("arguments", c.group(1), start, start + c.end())
+        else:
+            tags.unmappable("arguments")
     elif rest.startswith("payload"):
         c = re.match(r"payload (none\b|`[^`]+`)", rest)
         if c and c.group(1) == "none":
@@ -681,9 +685,17 @@ def parent_of(path):
     return path.rsplit(".", 1)[0] if "." in path else None
 
 
-def resolve(path, name, by_path, relative_to):
-    """A tag's path name: a child of `relative_to`, a path under the parent, or absolute."""
-    for candidate in (f"{relative_to}.{name}", f"{parent_of(path)}.{name}", name):
+def resolve_cover(path, name, by_path):
+    """A shorthand's covered name: a child of the group (a sibling for an alias),
+    or, when dotted (`min.width`, `rotate.z`), a path under the group's parent."""
+    base = path if by_path[path]["class"] == "group" else parent_of(path)
+    candidate = f"{parent_of(path)}.{name}" if "." in name else f"{base}.{name}"
+    return candidate if candidate in by_path else None
+
+
+def resolve_activator(path, name, by_path):
+    """An activator: a child segment, or a full path (`motion.keyframes`)."""
+    for candidate in (f"{path}.{name}", name):
         if candidate in by_path:
             return candidate
     return None
@@ -699,6 +711,7 @@ def link(entries, by_path, domains):
             stack.pop()
         if parent is not None and not stack:
             fail(e["row"].where, "listed outside its parent's subtree (not pre-order)")
+            return
         n = counters.get(parent, 0) + 1
         counters[parent] = n
         e["order"] = n
@@ -714,12 +727,13 @@ def link(entries, by_path, domains):
         stack.append(path)
     # Covers, composites and activators.
     for e in entries:
-        path, cls = e["path"], e["class"]
+        path = e["path"]
         where = e["row"].where
-        base = path if cls == "group" else parent_of(path)
+        if e["covers_names"] and e["composite"]:
+            fail(where, "both a shorthand and a composite")
         covers = []
         for name in e["covers_names"]:
-            target = resolve(path, name, by_path, base)
+            target = resolve_cover(path, name, by_path)
             if target is None or by_path[target]["class"] != "leaf":
                 fail(where, f"shorthand covers {name!r}, which is not a leaf")
             else:
@@ -732,12 +746,12 @@ def link(entries, by_path, domains):
             elif target["class"] == "leaf":
                 covers.append(child)
             elif target["class"] in ("group", "alias") and target["covers_names"]:
-                covers.extend(t for t in resolved_covers(target, by_path))
+                covers.extend(c for c in (resolve_cover(child, n, by_path) for n in target["covers_names"]) if c)
             else:
                 fail(where, f"composite field {name!r} is neither a leaf nor a shorthand")
         e["covers"] = sorted(set(covers), key=lambda p: by_path[p]["index"])
         for name in e["activators_names"]:
-            target = resolve(path, name, by_path, path)
+            target = resolve_activator(path, name, by_path)
             if target is None:
                 fail(where, f"activator {name!r} is not a path")
             else:
@@ -769,16 +783,6 @@ def link(entries, by_path, domains):
         e = by_path.get(path)
         if e is None or e["tags"].skipped != skipped:
             fail(f"UNMAPPABLE[{path!r}]", "stale: the row no longer has these unmappable tags")
-
-
-def resolved_covers(e, by_path):
-    base = e["path"] if e["class"] == "group" else parent_of(e["path"])
-    out = []
-    for name in e["covers_names"]:
-        target = resolve(e["path"], name, by_path, base)
-        if target is not None:
-            out.append(target)
-    return out
 
 
 # ------------------------------------------------------------------ rendering
