@@ -138,14 +138,13 @@ pub fn read(target: &Value, step: &Step) -> Value {
 }
 
 fn missing(step: &Step) -> EvalError {
-    let what = match step {
+    let step = match step {
         Step::Field(name) => format!("`.{name}`"),
-        Step::Index(_) => "An index".to_string(),
+        Step::Index(_) => "`[…]`".to_string(),
         Step::Select { field, .. } => format!("`[{field}: …]`"),
         Step::Tree { field, .. } => format!("`[tree {field}: …]`"),
     };
-    let what = if what.starts_with('`') { format!("The step {what}") } else { what };
-    EvalError::new("R7002", format!("{what} names nothing to write to."))
+    EvalError::new("R7002", format!("The step {step} names nothing to write to."))
 }
 
 /// Writes through `steps` below `root` and returns the new root (06 §2.4).

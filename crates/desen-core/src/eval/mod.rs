@@ -62,6 +62,6 @@ pub fn select_match_arm(node: &Node, locals: &mut Locals, env: &mut dyn Env) -> 
             env.step(1)?;
             Eval::new(locals, env).match_arm(subject, arms)
         }
-        other => Err(expr::not_a_value(other)),
+        other => Err(EvalError::new("D6204", format!("A `{}` node is not a `match`.", other.op()))),
     }
 }

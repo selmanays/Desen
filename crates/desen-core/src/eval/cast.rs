@@ -83,6 +83,8 @@ impl Caster<'_> {
             return None;
         }
         let same = || Some(value.clone());
+        let keep = |ok: bool| ok.then(|| value.clone());
+        let fits_only = self.mode == Mode::Fits;
         match ty {
             Type::Any => same(),
             Type::Never => None,
@@ -94,33 +96,33 @@ impl Caster<'_> {
                     self.cast(value, inner, depth + 1)
                 }
             }
-            Type::Boolean => matches!(value, Value::Boolean(_)).then(same)?,
-            Type::Number => matches!(value, Value::Number(_)).then(same)?,
-            Type::Length => matches!(value, Value::Number(_) | Value::Length { .. }).then(same)?,
+            Type::Boolean => keep(matches!(value, Value::Boolean(_))),
+            Type::Number => keep(matches!(value, Value::Number(_))),
+            Type::Length => keep(matches!(value, Value::Number(_) | Value::Length { .. })),
             Type::Angle => match value {
                 Value::Angle(_) => same(),
-                Value::Number(x) if self.mode == Mode::Convert => Some(Value::Angle(*x)),
+                Value::Number(x) if !fits_only => Some(Value::Angle(*x)),
                 _ => None,
             },
             Type::Duration => match value {
                 Value::Duration(_) => same(),
-                Value::Number(x) if *x == 0.0 && self.mode == Mode::Convert => Some(Value::Duration(0.0)),
+                Value::Number(x) if *x == 0.0 && !fits_only => Some(Value::Duration(0.0)),
                 _ => None,
             },
-            Type::Flex => matches!(value, Value::Flex(_)).then(same)?,
-            Type::Color => matches!(value, Value::Color(_)).then(same)?,
-            Type::Time => matches!(value, Value::Time(_)).then(same)?,
-            Type::Text => matches!(value, Value::Text(_)).then(same)?,
-            Type::Symbol => matches!(value, Value::Symbol(_)).then(same)?,
+            Type::Flex => keep(matches!(value, Value::Flex(_))),
+            Type::Color => keep(matches!(value, Value::Color(_))),
+            Type::Time => keep(matches!(value, Value::Time(_))),
+            Type::Text => keep(matches!(value, Value::Text(_))),
+            Type::Symbol => keep(matches!(value, Value::Symbol(_))),
             Type::Symbols(members) => match value {
                 Value::Symbol(name) if members.contains(name) => same(),
                 _ => None,
             },
             // A one-segment path is stored as a bare name (05 §5.4).
-            Type::Path => matches!(value, Value::Path(_) | Value::Symbol(_)).then(same)?,
-            Type::Thing => matches!(value, Value::Thing(_)).then(same)?,
-            Type::Expr => matches!(value, Value::Expr(_)).then(same)?,
-            Type::Image | Type::Vector | Type::Font => matches!(value, Value::Symbol(_)).then(same)?,
+            Type::Path => keep(matches!(value, Value::Path(_) | Value::Symbol(_))),
+            Type::Thing => keep(matches!(value, Value::Thing(_))),
+            Type::Expr => keep(matches!(value, Value::Expr(_))),
+            Type::Image | Type::Vector | Type::Font => keep(matches!(value, Value::Symbol(_))),
             // No runtime values of these kinds reach the evaluator.
             Type::File | Type::Action | Type::Source(_) | Type::Handle(_) | Type::Stream(_) => None,
             Type::List(element) => match value {
@@ -131,9 +133,12 @@ impl Caster<'_> {
                 Value::Record(map) => {
                     let mut out = Record::new();
                     for (key, item) in map.iter() {
-                        out.insert(key.clone(), self.cast(item, element, depth + 1)?);
+                        let converted = self.cast(item, element, depth + 1)?;
+                        if !fits_only {
+                            out.insert(key.clone(), converted);
+                        }
                     }
-                    if self.mode == Mode::Fits { same() } else { Some(Value::record(out)) }
+                    if fits_only { same() } else { Some(Value::record(out)) }
                 }
                 _ => None,
             },
@@ -146,9 +151,11 @@ impl Caster<'_> {
                             None if field.ty.is_optional() => Value::None,
                             None => return None,
                         };
-                        out.insert(field.name.clone(), converted);
+                        if !fits_only {
+                            out.insert(field.name.clone(), converted);
+                        }
                     }
-                    if self.mode == Mode::Fits { same() } else { Some(Value::record(out)) }
+                    if fits_only { same() } else { Some(Value::record(out)) }
                 }
                 _ => None,
             },
@@ -156,8 +163,13 @@ impl Caster<'_> {
                 let definition = &self.types.named(name)?.definition;
                 self.cast(value, definition, depth + 1)
             }
-            // Members are kind-disjoint (05 §3.2), so at most one accepts.
-            Type::Union(members) => members.iter().find_map(|member| self.cast(value, member, depth + 1)),
+            // Members are kind-disjoint (05 §3.2); only a symbol can fit two
+            // of them, a symbol member and an asset type, and the member wins.
+            Type::Union(members) => {
+                let symbolic = |member: &&Type| matches!(member, Type::Symbols(_) | Type::Symbol);
+                let (first, rest): (Vec<&Type>, Vec<&Type>) = members.iter().partition(symbolic);
+                first.into_iter().chain(rest).find_map(|member| self.cast(value, member, depth + 1))
+            }
         }
     }
 

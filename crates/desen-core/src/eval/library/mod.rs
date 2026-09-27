@@ -259,5 +259,11 @@ fn size_cost(name: &str, args: &[Arg<'_>], result: &Value) -> u64 {
 
 /// The nodes of a tree: the root and its descendants.
 fn tree_nodes(root: &Value) -> u64 {
-    1 + select::descendants(root).len() as u64
+    let mut count = 0;
+    let mut stack = vec![root];
+    while let Some(node) = stack.pop() {
+        count += 1;
+        stack.extend(select::children(node).unwrap_or_default());
+    }
+    count
 }

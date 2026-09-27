@@ -5,6 +5,7 @@ mod expressions;
 mod library;
 mod playground;
 mod properties;
+mod select;
 
 use std::collections::BTreeMap;
 use std::rc::Rc;

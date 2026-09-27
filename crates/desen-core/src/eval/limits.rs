@@ -1,6 +1,7 @@
 //! The value size limits of spec 07 §16 that evaluation enforces.
 
 use super::env::{EvalError, EvalResult};
+use crate::syntax::normal::for_each_child;
 use crate::value::Value;
 
 /// COLLECTION_ENTRIES: the entries of one list or map.
@@ -39,19 +40,22 @@ pub(crate) fn check_text(text: &str) -> EvalResult<()> {
     }
 }
 
-/// How deep `value` nests: 0 for a scalar, 1 for a flat list or record.
-/// Stops counting once the limit is passed.
-pub(crate) fn nesting(value: &Value) -> usize {
+/// How deep `value` nests: 0 for a scalar, 1 for a flat list, record or
+/// `expr` node. Stops counting once the limit is passed.
+pub fn nesting(value: &Value) -> usize {
+    // Parts are shared through `Rc`, so the owned stack is cheap.
     let mut deepest = 0;
-    let mut stack: Vec<(&Value, usize)> = vec![(value, 0)];
+    let mut stack: Vec<(Value, usize)> = vec![(value.clone(), 0)];
     while let Some((value, depth)) = stack.pop() {
-        deepest = deepest.max(depth);
+        let container = matches!(value, Value::List(_) | Value::Record(_) | Value::Expr(_));
+        deepest = deepest.max(depth + usize::from(container));
         if deepest > VALUE_NESTING {
             break;
         }
-        match value {
-            Value::List(items) => stack.extend(items.iter().map(|item| (item, depth + 1))),
-            Value::Record(record) => stack.extend(record.iter().map(|(_, v)| (v, depth + 1))),
+        match &value {
+            Value::List(items) => stack.extend(items.iter().map(|item| (item.clone(), depth + 1))),
+            Value::Record(record) => stack.extend(record.iter().map(|(_, v)| (v.clone(), depth + 1))),
+            Value::Expr(node) => for_each_child(node, &mut |child| stack.push((child.clone(), depth + 1))),
             _ => {}
         }
     }

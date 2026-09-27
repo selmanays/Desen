@@ -7,6 +7,7 @@ use super::{Args, domain, kind_error};
 use crate::diag::{Diagnostic, Edit, EditOp, Location, Severity};
 use crate::eval::env::{EvalError, EvalResult};
 use crate::eval::expr::Eval;
+use crate::eval::limits;
 use crate::eval::node_map::node_from_fields;
 use crate::syntax;
 use crate::syntax::node::Node;
@@ -170,7 +171,9 @@ pub(super) fn call(ev: &mut Eval<'_>, a: &Args<'_, '_>) -> EvalResult<Value> {
             if fields.get("op").is_some() {
                 return Err(kind_error(a.name, "fields without `op`", a.value(1)?));
             }
-            node_from_fields(op, fields).map(|node| Value::Expr(Rc::new(node))).map_err(domain)
+            let node = node_from_fields(op, fields).map(|node| Value::Expr(Rc::new(node))).map_err(domain)?;
+            limits::check_nesting(&node)?;
+            Ok(node)
         }
         "check-value" => {
             a.arity(2, 2)?;

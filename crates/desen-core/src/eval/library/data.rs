@@ -68,6 +68,11 @@ fn edit(
     let Some((step, rest)) = path.split_first() else {
         return f(Some(value));
     };
+    // Every resolved step goes one level down, so a path longer than the
+    // nesting limit cannot resolve; this also bounds the recursion.
+    if path.len() > VALUE_NESTING + 1 {
+        return Err(limits::too_deep());
+    }
     match (value, step) {
         (Value::Record(record), Value::Text(key)) => {
             let new = match record.get(key) {
