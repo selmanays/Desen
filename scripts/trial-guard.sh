@@ -23,6 +23,12 @@
 # 4. The data.schema entries are the same, apart from added function or
 #    readout entries, and the playground builds the same Properties rows
 #    (path, class, type, order): the panel is built from them.
+# 5. The playground's selection-frame timing gate: in a release build of
+#    HEAD, playground_switch_times in crates/desen-shell-web/tests/
+#    playground.rs switches the selection 20 times, and the median frame
+#    is within SWITCH_BUDGET_MS, one 60 Hz frame. The test prints
+#    "selection switch: median <ms> ms ..."; its file is protected, so that
+#    line stays as it is.
 #
 # HEAD and the merge base are each checked out as a temporary worktree
 # under .work/ and built there, so what runs is the commits, never the
@@ -57,6 +63,9 @@ DRIVER="crates/desen-shell-web/tests/playground_digest.rs
 crates/desen-shell-web/tests/playground_scenario/mod.rs"
 # The protected tests the guard runs at HEAD.
 GUARD_TESTS="web/tests/storage.test.mjs"
+# 5: an absolute budget, generous next to today's median of about 2.5 ms,
+# so a loaded machine still passes.
+SWITCH_BUDGET_MS=16
 
 against="${1:-main}"
 if [ $# -gt 1 ]; then
@@ -337,6 +346,29 @@ if [ "${ran:-false}" = true ]; then
   if [ -n "$allowed" ]; then
     echo "note: added function or readout entries:"
     echo "$allowed" | sed 's/^/  /'
+  fi
+fi
+
+# 5. The selection switch, timed at HEAD.
+if [ "$base" != "$head" ]; then
+  echo "trial-guard: timing the playground's selection switch at HEAD (release build)"
+  if ! (
+    cd "$work/head" &&
+      CARGO_TARGET_DIR="$work/target-head" cargo test --release --quiet -p desen-shell-web --test playground \
+        playground_switch_times -- --ignored --exact --nocapture --test-threads 1
+  ) >"$work/switch.log" 2>&1; then
+    tail -n 30 "$work/switch.log"
+    fail "the selection-switch timing test did not run"
+  else
+    median=$(sed -n 's/^selection switch: median *\([0-9][0-9.]*\) ms .*/\1/p' "$work/switch.log")
+    if [ -z "$median" ]; then
+      sed 's/^/  /' "$work/switch.log" | tail -n 10
+      fail "the selection-switch timing test printed no median"
+    elif awk -v median="$median" -v budget="$SWITCH_BUDGET_MS" 'BEGIN { exit !(median + 0 <= budget + 0) }'; then
+      echo "note: the selection switch takes $median ms at the median (budget $SWITCH_BUDGET_MS ms)"
+    else
+      fail "the selection switch takes $median ms at the median, over its $SWITCH_BUDGET_MS ms budget"
+    fi
   fi
 fi
 
