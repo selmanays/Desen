@@ -25,6 +25,10 @@ use crate::value::{ThingRef, Value};
 /// RECURSION_DEPTH (07 §16).
 pub(crate) const RECURSION_DEPTH: usize = 64;
 
+/// THING_DEPTH (07 §16): the deepest a thing is in its thing tree, where a
+/// screen or layer root is at depth 0 (07 §8.7).
+pub const THING_DEPTH: usize = 256;
+
 /// Escapes a copy key's text for an identity (08 §6.1 item 3).
 fn escape(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
@@ -248,6 +252,19 @@ fn recursion_depth(cx: &Cx<'_>, parent: Option<ThingRef>, template: DefId) -> us
     count
 }
 
+/// The depth of a thing mounted under `parent` (07 §8.7): 0 for a screen
+/// root, one more than its parent's otherwise.
+fn thing_depth(cx: &Cx<'_>, parent: Option<ThingRef>) -> usize {
+    let mut depth = 0;
+    let mut at = parent;
+    while let Some(r) = at {
+        let Some(t) = cx.w.thing(r) else { break };
+        depth += 1;
+        at = t.parent;
+    }
+    depth
+}
+
 /// A slot's runtime identity without a copy key (08 §6.2): the lexical
 /// parent's identity, `/.` into a template or `/` otherwise, and the name.
 fn slot_step(cx: &Cx<'_>, slot: &Slot, def: DefId) -> String {
@@ -302,14 +319,26 @@ pub(crate) fn mount(cx: &mut Cx<'_>, g: &mut G, copy: CopyId) -> Option<ThingRef
     let def = program.def(slot.def)?;
     let template = def.instance_of;
     let identity = identity_of(cx, &slot, &c.key, slot.def);
-    if let Some(t) = template
-        && recursion_depth(cx, slot.parent, t) + 1 > RECURSION_DEPTH
-    {
+    // Each limit keeps the thing, and so its subtree, unmounted and reports
+    // on its own (07 §8.6, §8.7).
+    let origin = || Origin { identity: identity.clone(), file: program.file_path(slot.def) };
+    let too_recursive = template.is_some_and(|t| recursion_depth(cx, slot.parent, t) + 1 > RECURSION_DEPTH);
+    if too_recursive {
         cx.w.report(
             "R7204",
             format!("`{}` would nest more than {RECURSION_DEPTH} instances of its template.", def.name),
-            Some(Origin { identity, file: program.file_path(slot.def) }),
+            Some(origin()),
         );
+    }
+    let too_deep = thing_depth(cx, slot.parent) > THING_DEPTH;
+    if too_deep {
+        cx.w.report(
+            "R7214",
+            format!("`{}` would be deeper than {THING_DEPTH} in its thing tree.", def.name),
+            Some(origin()),
+        );
+    }
+    if too_recursive || too_deep {
         return None;
     }
     cx.w.mount_seq += 1;
