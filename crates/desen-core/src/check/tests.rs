@@ -1,0 +1,786 @@
+//! Checker tests: one negative case per code, and cases that must stay
+//! clean.
+
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+use super::{check_files, check_package, check_value};
+use crate::diag::{Diagnostic, Severity};
+
+const MANIFEST: &str =
+    "desen 1\n\npackage acme/test\n  version: \"0.0.0\"\n  engine: \"1.0\"\n  entry: home\n";
+
+fn run(files: &[(&str, &str)]) -> Vec<Diagnostic> {
+    let mut all: Vec<(String, Vec<u8>)> =
+        files.iter().map(|(p, t)| (p.to_string(), t.as_bytes().to_vec())).collect();
+    if !all.iter().any(|(p, _)| p == "package.dsn") {
+        all.push(("package.dsn".to_string(), MANIFEST.as_bytes().to_vec()));
+    }
+    check_files(&all).1
+}
+
+fn show(diagnostics: &[Diagnostic]) -> String {
+    diagnostics
+        .iter()
+        .map(|d| {
+            let place = d.location.map_or(String::new(), |l| {
+                format!("{}:{}-{}:{}", l.line, l.column, l.end_line, l.end_column)
+            });
+            format!(
+                "{} {place} {} {} [{}]",
+                d.file,
+                d.code,
+                d.message,
+                d.identity.clone().unwrap_or_default()
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// A screen `home` whose root body is `body` (already indented by two).
+fn home(body: &str) -> String {
+    format!("thing home\n{body}")
+}
+
+fn expect(code: &str, files: &[(&str, &str)]) {
+    let diagnostics = run(files);
+    assert!(
+        diagnostics.iter().any(|d| d.code == code),
+        "expected {code}, got:\n{}\nfor:\n{}",
+        show(&diagnostics),
+        files.iter().map(|(p, t)| format!("--- {p}\n{t}")).collect::<String>()
+    );
+    // A parse error would mean the case tests the parser, not the checker.
+    assert!(
+        !diagnostics.iter().any(|d| d.code.starts_with("D0") && d.code != "D0118"),
+        "parse error:\n{}",
+        show(&diagnostics)
+    );
+}
+
+fn expect_home(code: &str, body: &str) {
+    expect(code, &[("screens/home.dsn", &home(body))]);
+}
+
+fn clean(files: &[(&str, &str)]) {
+    let diagnostics = run(files);
+    assert!(diagnostics.is_empty(), "expected no diagnostics, got:\n{}", show(&diagnostics));
+}
+
+fn clean_home(body: &str) {
+    clean(&[("screens/home.dsn", &home(body))]);
+}
+
+// ---- Names and scopes --------------------------------------------------------
+
+#[test]
+fn names_and_scopes() {
+    expect_home("D1001", "  state.local: { $a = 1 }\n\n  thing child\n    state.local: { $a = 2 }\n");
+    expect_home(
+        "D1001",
+        "  state.local: { $a = 1 }\n  content.text.value: \"{count(filter([1], $a -> $a > 0))}\"\n",
+    );
+    expect_home("D1001", "  state.local: { $a = 1 }\n  interaction.pointer.click: let $a = 2\n");
+    expect_home("D1005", "  state.local: { $item = 1 }\n");
+    expect_home("D1006", "  content.text.value: $missing\n");
+    expect_home("D1007", "  accessibility.relations.controls: @nowhere\n");
+    expect_home(
+        "D1002",
+        "  accessibility.relations.controls: @x\n\n  thing a\n\n    thing x\n\n  thing b\n\n    thing x\n",
+    );
+    expect_home(
+        "D1003",
+        "  accessibility.relations.controls: @row\n\n  thing row\n    structure.each: [a, b]\n",
+    );
+    expect_home(
+        "D1605",
+        "  accessibility.relations.controls: @cell[a][b]\n\n  thing row\n    structure.each: [a, b]\n\n    thing cell\n",
+    );
+    expect_home("D1008", "  thing a\n\n  thing a\n");
+}
+
+#[test]
+fn let_scopes_and_unread_lets() {
+    expect_home("D2105", "  interaction.pointer.click: [\n    let $a = 1,\n    focus self,\n  ]\n");
+    expect_home("D2105", "  interaction.pointer.click: let $a = 1\n");
+    let unread = run(&[(
+        "screens/home.dsn",
+        "thing home\n  interaction.pointer.click: [\n    let $a = 1,\n    focus self,\n  ]\n",
+    )]);
+    let d = unread.iter().find(|d| d.code == "D2105").unwrap();
+    assert_eq!(d.location.map(|l| (l.line, l.column)), Some((3, 5)));
+    let events = run(&[("screens/home.dsn", "thing home\n  events.custom: [else]\n")]);
+    let d = events.iter().find(|d| d.code == "D1005").unwrap();
+    assert_eq!(d.identity.as_deref(), Some("screens/home.dsn#home@events.custom:else"));
+    clean_home(
+        "  state.local: { $n = 0 }\n  interaction.pointer.click: [\n    let $a = 1,\n    set $n = $a,\n  ]\n",
+    );
+    // Sibling lists and lambdas may reuse a name.
+    clean_home(
+        "  state.local: { $n = 0 }\n  interaction.pointer.click: [\n    if $n > 0 then [\n      let $a = 1,\n      set $n = $a,\n    ] else [\n      let $a = 2,\n      set $n = $a,\n    ],\n  ]\n",
+    );
+}
+
+// ---- Keys and paths ------------------------------------------------------------
+
+#[test]
+fn keys_and_classes() {
+    expect_home("D2101", "  appearance.fill: #FFFFFF\n");
+    expect_home("D2102", "  geometry.sizes: 1\n");
+    expect_home("D2104", "  geometry.space.bounds: 1\n");
+    expect_home("D2701", "  state.local: { $n = 0 }\n  interaction.keyboard.shortcut: set $n = 1\n");
+    expect_home("D2701", "  state.local: { $n = 0 }\n  interaction.pointer.click(primary): set $n = 1\n");
+    expect_home("D2108", "  state.local: { $n = 0 }\n  interaction.keyboard.key(\"Return\"): set $n = 1\n");
+    expect_home(
+        "D2108",
+        "  state.local: { $n = 0 }\n  interaction.keyboard.shortcut(\"mod+cmd+s\"): set $n = 1\n",
+    );
+    expect_home(
+        "D3706",
+        "  state.local: { $n = 0 }\n  interaction.keyboard.key(\"Enter\", press): set $n = 1\n",
+    );
+    expect_home(
+        "D3707",
+        "  state.local: { $n = 0 }\n  interaction.keyboard.key(\"Enter\"): set $n = 1\n  interaction.keyboard.key(\"Enter\", release): set $n = 2\n  interaction.keyboard.key(\"Enter\", press): set $n = 3\n",
+    );
+    expect_home(
+        "D3703",
+        "  state.local: { $n = 0 }\n  events.capture.interaction.pointer.hover: set $n = 1\n",
+    );
+}
+
+#[test]
+fn line_values() {
+    expect_home("D2106", "  structure.spread: { geometry.space.bounds: 1 }\n");
+    expect_home("D2106", "  structure.spread: { geometry.size.width: \"wide\" }\n");
+    expect_home(
+        "D2103",
+        "  structure.spread: { appearance.border.radius.top: 1, appearance.border.radius.start: 2 }\n",
+    );
+    expect_home("D2103", "  appearance.border.radius.top: 1\n  appearance.border.radius.start: 2\n");
+    clean_home("  layout.distribution.padding: 8\n  layout.distribution.padding.top: 4\n");
+    expect_home("D2108", "  existence.opacity: 2\n");
+    expect_home("D2108", "  layout.distribution.padding: 50%\n");
+    expect_home("D2108", "  content.vector.path: \"L 0 0\"\n");
+    expect_home("D2108", "  input.formatting.mask: \"##\\\\\"\n");
+    expect_home("D2108", "  content.image.source: \"http://example.com/a.png\"\n");
+    expect_home("D2108", "  accessibility.semantics.shortcut: \"shift+shift+a\"\n");
+    expect_home("D2111", "  geometry.size.width: { height: 1 }\n");
+    expect_home("D2112", "  geometry.size.width: none\n");
+    expect_home("D2406", "  geometry.size.width: \"wide\"\n");
+    expect_home("D2406", "  content.text.weight: bold\n");
+    expect_home("D2107", "  state.local: { $n = 0 }\n  input.value: $n\n");
+    clean_home(
+        "  state.local: { $t = \"\" }\n  input.value: $t\n  input.type: line\n  accessibility.label: \"Name\"\n",
+    );
+    clean_home(
+        "  geometry.size: fill\n  layout.distribution.padding.horizontal: 8\n  appearance.border.radius: 4\n  content.text.font: mono\n  interaction.cursor: pointer\n",
+    );
+}
+
+#[test]
+fn static_leaves() {
+    expect(
+        "D2110",
+        &[
+            ("screens/home.dsn", "thing home\n"),
+            (
+                "templates/card.dsn",
+                "thing card\n  structure.template: $x\n  structure.parameters: { $x: boolean = true }\n",
+            ),
+        ],
+    );
+    expect(
+        "D2110",
+        &[
+            ("screens/home.dsn", "thing home\n"),
+            (
+                "templates/card.dsn",
+                "thing card\n  structure.template: true\n  structure.example: { n: now() }\n  structure.parameters: { $n: time? }\n",
+            ),
+        ],
+    );
+    expect_home("D3404", "  navigation.route: \"/{1}\"\n");
+    expect_home("D3401", "  thing child\n    navigation.route: \"/a\"\n");
+}
+
+// ---- Types ------------------------------------------------------------------------
+
+#[test]
+fn written_types() {
+    expect_home("D2402", "  state.local: { $l: list<text, number>? }\n");
+    expect_home("D2402", "  state.local: { $n: number<text>? }\n");
+    expect_home("D2404", "  state.local: { $u: number | length = 1 }\n");
+    expect_home("D2405", "  state.local: { $u: Missing? }\n");
+    expect_home("D2405", "  state.local: { $u: desen::Missing? }\n");
+    expect_home("D2410", "  state.local: { $f: action? }\n");
+    expect_home("D2410", "  state.local: { $t: thing = self }\n");
+    expect_home("D2411", "  state.local: { $l = [1] }\n");
+    expect_home("D0118", "  state.local: { $a: bind text? }\n");
+    expect("D2408", &[("screens/home.dsn", "thing home\n"), ("types.dsn", "type A\n  a: A\n")]);
+    expect("D2408", &[("screens/home.dsn", "thing home\n"), ("types.dsn", "type A = B\n\ntype B = A\n")]);
+    clean(&[("screens/home.dsn", "thing home\n"), ("types.dsn", "type A\n  a: list<A>\n  b: A?\n")]);
+    expect("D2409", &[("screens/home.dsn", "thing home\n"), ("types.dsn", "type A key b\n  a: text\n")]);
+    expect("D2409", &[("screens/home.dsn", "thing home\n"), ("types.dsn", "type A key a\n  a: text?\n")]);
+}
+
+#[test]
+fn records() {
+    expect_home("D2401", "  state.local: { $p: desen::Point = { x: 1, y: 2, z: 3 } }\n");
+    expect_home("D2407", "  state.local: { $p: desen::Point = { x: 1 } }\n");
+    expect_home("D2412", "  state.local: { $p: desen::Point = { x: 1, a.b: 2 } }\n");
+    clean_home("  state.local: { $p: desen::Point = { x: 1, y: 2 } }\n  geometry.position.x: $p.x\n");
+}
+
+// ---- Expressions ------------------------------------------------------------------
+
+#[test]
+fn optionals_and_tests() {
+    expect_home("D2301", "  state.local: { $n: number? }\n  geometry.size.width: $n + 1\n");
+    expect_home("D2303", "  state.local: { $b: boolean? }\n  existence.visible: $b ? true : false\n");
+    expect_home("D2303", "  state.local: { $n = 1 }\n  existence.visible: $n ? true : false\n");
+    expect_home("D2304", "  state.local: { $t: text? }\n  existence.visible: $t and true\n");
+    expect_home("D2308", "  state.local: { $t = \"\" }\n  content.text.value: $t ?? \"x\"\n");
+    expect_home("D2308", "  state.local: { $t = \"\" }\n  existence.visible: $t != none\n");
+    expect_home("D2309", "  content.text.value: event.value\n");
+    // Narrowing lets an optional through where it is known present.
+    clean_home("  state.local: { $n: number? }\n  geometry.size.width: $n != none ? $n + 1 : 0\n");
+    clean_home("  state.local: { $p: desen::Point? }\n  geometry.size.width: $p == none ? 0 : $p.x\n");
+}
+
+#[test]
+fn match_rules() {
+    let states = "  state.local: { $s: a | b = a, $n = 0 }\n";
+    expect_home("D2302", &format!("{states}  content.text.value: match $s {{ a: \"A\" }}\n"));
+    expect_home("D2302", &format!("{states}  content.text.value: match {{ $n > 1: \"A\" }}\n"));
+    expect_home("D2305", &format!("{states}  interaction.pointer.click: match $s {{ a: set $n = 1 }}\n"));
+    expect_home(
+        "D2306",
+        &format!("{states}  content.text.value: match $s {{ a: \"A\", b: \"B\", _: \"C\" }}\n"),
+    );
+    expect_home("D2307", &format!("{states}  content.text.value: match $s {{ c: \"C\", _: \"\" }}\n"));
+    clean_home(&format!("{states}  content.text.value: match $s {{ a: \"A\", b: \"B\" }}\n"));
+    clean_home(&format!("{states}  interaction.pointer.click: match {{ $n > 1: set $n = 0, _: [] }}\n"));
+}
+
+#[test]
+fn operators() {
+    expect_home("D2403", "  state.local: { $b = true }\n  state.derived: { $x = $b ? 1deg : 1% }\n");
+    expect_home("D2501", "  content.text.value: \"a\" + \"b\"\n");
+    expect_home("D2501", "  state.local: { $c = #FFFFFF }\n  geometry.size.width: $c * 2\n");
+    expect_home("D2502", "  state.local: { $s: a | b = a }\n  existence.visible: $s == c\n");
+    expect_home("D2502", "  state.local: { $t = \"\" }\n  existence.visible: $t == 1\n");
+    expect_home("D2504", "  state.local: { $b = true }\n  content.text.value: \"{$b}\"\n");
+    expect_home(
+        "D2505",
+        "  state.local: { $p: desen::Point = { x: 1, y: 2 } }\n  geometry.position.x: $p.z\n",
+    );
+    expect_home("D2505", "  state.local: { $x = 0 }\n  interaction.pointer.click: set $x = event.position\n");
+    expect_home("D2506", "  state.local: { $t = \"abc\" }\n  content.text.value: $t[0] ?? \"\"\n");
+    expect_home("D2507", "  state.local: { $a: any, $b: any }\n  state.derived: { $c = $a + $b }\n");
+    expect_home("D2508", "  content.text.value: uid()\n");
+    expect_home("D2509", "  content.text.value: Foo\n");
+    expect_home("D2503", "  state.derived: { $a = $b + 1, $b = $a + 1 }\n");
+    expect_home("D2503", "  geometry.size.width: self.geometry.size.width\n");
+    expect_home(
+        "D2704",
+        "  state.local: { $l: list<text> = [] }\n  content.text.value: $l[tree id: \"x\"] ?? \"\"\n",
+    );
+}
+
+#[test]
+fn functions() {
+    expect_home("D2601", "  content.text.value: trim(1)\n");
+    expect_home("D2602", "  content.text.value: nothing(1)\n");
+    expect_home(
+        "D2603",
+        "  state.local: { $f = \"numeric\" }\n  content.text.value: \"{parse(\"1\", $f)}\"\n",
+    );
+    expect_home("D2604", "  content.text.value: trim($x -> $x)\n");
+    expect_home("D2605", "  content.text.value: format-number(1, 30)\n");
+    expect_home("D2605", "  content.text.value: format-shortcut(\"mod+cmd+s\")\n");
+    expect_home("D2605", "  geometry.size.width: sqrt(-1)\n");
+    expect_home("D2605", "  content.text.value: \"{now(1ms)}\"\n");
+    // A constant call whose `T?` result is present is a `T` (05 §5.9 item 2).
+    clean_home("  state.local: { $t: time = time(\"2026-01-01T00:00:00Z\"), $w: number = max([12, 14]) }\n");
+    expect_home("D2301", "  state.local: { $t: time = time(\"tomorrow\") }\n");
+    expect_home("D2301", "  state.local: { $l: list<number> = [], $w: number = max($l) }\n");
+    clean_home(
+        "  state.local: { $l: list<text> = [], $p = \"a\" }\n  geometry.size.width: count(filter($l, $t -> starts-with($t, $p)))\n",
+    );
+    clean_home("  state.local: { $l: list<number> = [] }\n  geometry.size.width: first(reverse($l)) ?? 0\n");
+}
+
+// ---- Actions -------------------------------------------------------------------------
+
+#[test]
+fn actions() {
+    expect_home("D2706", "  state.derived: { $d = 1 }\n  interaction.pointer.click: set $d = 2\n");
+    expect_home("D2706", "  interaction.pointer.click: [\n    let $a = 1,\n    set $a = 2,\n  ]\n");
+    expect_home("D2707", "  interaction.pointer.click: 1\n");
+    expect_home(
+        "D2707",
+        "  state.local: { $n = 0 }\n  interaction.pointer.click: [\n    [\n      set $n = 1,\n    ],\n  ]\n",
+    );
+    expect_home("D2707", "  state.local: { $n = 0 }\n  content.text.value: set $n = 1\n");
+    expect_home("D3701", "  lifecycle.mount: stop\n");
+    expect_home("D3702", "  interaction.pointer.move: prevent\n");
+    expect_home("D3306", "  interaction.pointer.click: []\n");
+    expect_home("D2406", "  state.local: { $n = 0 }\n  interaction.pointer.click: set $n = \"a\"\n");
+    expect_home(
+        "D2406",
+        "  state.local: { $m: map<text> = {} }\n  interaction.pointer.click: add \"a\" to $m\n",
+    );
+    expect_home("D2501", "  state.local: { $t = \"\" }\n  interaction.pointer.click: increment $t\n");
+    expect_home("D3112", "  state.local: { $n = 0 }\n  interaction.pointer.click: undo $n\n");
+    clean_home(
+        "  state.local: { $n = 0, $l: list<text> = [], $m: map<number> = {} }\n  interaction.pointer.click: [\n    increment $n,\n    add \"a\" to $l,\n    remove \"a\" from $l,\n    set $m[\"a\"] = 1,\n    remove \"a\" from $m,\n    toggle \"b\" in $l,\n  ]\n",
+    );
+}
+
+// ---- Events ------------------------------------------------------------------------------
+
+#[test]
+fn custom_events() {
+    expect_home("D1601", "  state.local: { $n = 0 }\n  events.on.nothing: set $n = 1\n");
+    expect_home("D1603", "  interaction.pointer.click: emit nothing\n");
+    expect_home(
+        "D1602",
+        "  state.local: { $n = 0 }\n  events.on.press: set $n = 1\n\n  thing a\n    events.custom: [press]\n\n  thing b\n    events.custom: [press]\n",
+    );
+    expect_home("D3601", "  events.custom: [pick: text]\n");
+    expect_home("D1005", "  events.custom: [else]\n");
+    expect_home(
+        "D2401",
+        "  events.custom: [pick: { id: text }]\n  interaction.pointer.click: emit pick { id: \"a\", extra: 1 }\n",
+    );
+    expect_home(
+        "D2407",
+        "  events.custom: [pick: { id: text }]\n  interaction.pointer.click: emit pick { }\n",
+    );
+    expect_home("D2406", "  events.custom: [done]\n  interaction.pointer.click: emit done { id: \"a\" }\n");
+    clean_home(
+        "  state.local: { $id = \"\" }\n  events.custom: [pick: { id: text }]\n  events.on.pick: set $id = event.id\n  interaction.pointer.click: emit pick { id: \"a\" }\n  interaction.focus.focusable: true\n  accessibility.label: \"Pick\"\n",
+    );
+}
+
+// ---- Templates and instances -----------------------------------------------------------
+
+const CARD: &str = "thing card\n  content.text.value: $label\n  events.custom: [press]\n  structure.template: true\n  structure.parameters: { $label: text, $size: sm | md = sm }\n  structure.example: { label: \"Card\" }\n";
+
+fn with_card(body: &str) -> Vec<(&'static str, String)> {
+    vec![("screens/home.dsn", home(body)), ("templates/card.dsn", CARD.to_string())]
+}
+
+fn expect_card(code: &str, body: &str) {
+    let files = with_card(body);
+    let refs: Vec<(&str, &str)> = files.iter().map(|(p, t)| (*p, t.as_str())).collect();
+    expect(code, &refs);
+}
+
+#[test]
+fn templates_and_instances() {
+    expect_card("D3001", "  thing c\n    structure.instance: card\n");
+    expect_card("D3009", "  thing c\n    label: \"a\"\n    color: 1\n    structure.instance: card\n");
+    expect_card("D3009", "  thing c\n    label: \"a\"\n");
+    expect_card("D2406", "  thing c\n    label: 1\n    structure.instance: card\n");
+    expect_card("D2406", "  thing c\n    label: \"a\"\n    size: lg\n    structure.instance: card\n");
+    expect_card("D2112", "  thing c\n    label: \"a\"\n    size: none\n    structure.instance: card\n");
+    expect_card(
+        "D3004",
+        "  thing c\n    label: $mine\n    state.local: { $mine = \"a\" }\n    structure.instance: card\n",
+    );
+    expect_card(
+        "D3008",
+        "  thing c\n    label: \"a\"\n    structure.instance: card\n    structure.parameters: { $x: text? }\n",
+    );
+    expect_card("D3014", "  thing c\n    structure.instance: nope\n");
+    expect_card("D3014", "  structure.instance: card\n");
+    expect_card("D3015", "  thing c\n    structure.parameters: { $x: text? }\n");
+    expect_card("D3801", "  thing c\n    structure.example: { x: 1 }\n");
+    expect_card("D3012", "  existence.mounted: true\n");
+    expect_card("D3004", "  thing c\n    existence.mounted: $open\n    state.local: { $open = true }\n");
+    expect_card("D3302", "  structure.each: [a]\n");
+    expect_card("D3302", "  thing c\n    structure.each: [{ a: 1 }]\n");
+    expect_card("D3304", "  thing c\n    structure.each: [\"a\"] as $x key $x\n");
+    expect_card("D3302", "  state.local: { $l: list<any> = [] }\n\n  thing c\n    structure.each: $l\n");
+    expect_card("D1005", "  thing _\n");
+    expect(
+        "D3013",
+        &[
+            ("screens/home.dsn", "thing home\n"),
+            ("templates/card.dsn", "thing card\n  content.text.value: \"a\"\n"),
+        ],
+    );
+    expect(
+        "D3303",
+        &[
+            ("screens/home.dsn", "thing home\n"),
+            (
+                "templates/loop.dsn",
+                "thing loop\n  structure.template: true\n\n  thing again\n    structure.instance: loop\n",
+            ),
+        ],
+    );
+    expect(
+        "D3010",
+        &[
+            ("screens/home.dsn", "thing home\n"),
+            (
+                "templates/card.dsn",
+                "thing card\n  structure.template: true\n  structure.parameters: { $a: text? = \"x\" }\n",
+            ),
+        ],
+    );
+    expect(
+        "D3010",
+        &[
+            ("screens/home.dsn", "thing home\n"),
+            (
+                "templates/card.dsn",
+                "thing card\n  structure.template: true\n  structure.parameters: { $a: text = trim($b), $b: text = \"\" }\n",
+            ),
+        ],
+    );
+    expect(
+        "D3804",
+        &[
+            ("screens/home.dsn", "thing home\n"),
+            (
+                "templates/card.dsn",
+                "thing card\n  structure.template: true\n  structure.parameters: { $t: thing }\n",
+            ),
+        ],
+    );
+    expect(
+        "D3011",
+        &[("screens/home.dsn", "thing home\n  structure.parameters: { $a: bind text = \"\" }\n")],
+    );
+    // Recursion through `structure.each` is guarded.
+    clean(&[
+        ("screens/home.dsn", "thing home\n"),
+        ("types.dsn", "type Node key id\n  id: text\n  children: list<Node>\n"),
+        (
+            "templates/tree.dsn",
+            "thing tree\n  content.text.value: $node.id\n  structure.template: true\n  structure.parameters: { $node: Node }\n  structure.example: { node: { id: \"a\", children: [] } }\n\n  thing child\n    node: $child\n    structure.instance: tree\n    structure.each: $node.children as $child\n",
+        ),
+    ]);
+    // A good instance with an event handler.
+    let files = with_card(
+        "  state.local: { $n = 0 }\n\n  thing c\n    label: \"a\"\n    events.on.press: set $n = 1\n    structure.instance: card\n",
+    );
+    let refs: Vec<(&str, &str)> = files.iter().map(|(p, t)| (*p, t.as_str())).collect();
+    clean(&refs);
+}
+
+#[test]
+fn bind_parameters() {
+    let switch = "thing switch\n  interaction.pointer.click: toggle $on\n  interaction.focus.focusable: true\n  accessibility.label: \"Switch\"\n  structure.template: true\n  structure.parameters: { $on: bind boolean = false }\n";
+    let files = |body: &str| {
+        vec![
+            ("screens/home.dsn".to_string(), home(body)),
+            ("templates/switch.dsn".to_string(), switch.to_string()),
+        ]
+    };
+    let check = |body: &str| {
+        let f = files(body);
+        let refs: Vec<(&str, &str)> = f.iter().map(|(p, t)| (p.as_str(), t.as_str())).collect();
+        run(&refs)
+    };
+    let bad = check("  thing s\n    on: true\n    structure.instance: switch\n");
+    assert!(bad.iter().any(|d| d.code == "D3002"), "{}", show(&bad));
+    let wrong = check("  state.local: { $n = 0 }\n\n  thing s\n    on: $n\n    structure.instance: switch\n");
+    assert!(wrong.iter().any(|d| d.code == "D3002"), "{}", show(&wrong));
+    let good =
+        check("  state.local: { $on = true }\n\n  thing s\n    on: $on\n    structure.instance: switch\n");
+    assert!(good.is_empty(), "{}", show(&good));
+}
+
+// ---- Declarations -----------------------------------------------------------------------
+
+#[test]
+fn declarations() {
+    expect_home("D3104", "  state.local: { $a: text }\n");
+    expect_home("D3105", "  state.derived: { $a: text }\n");
+    expect_home("D3110", "  state.local: { $a = 1 }\n  state.persistence: { $a = 1 key \"k\" }\n");
+    expect_home("D3113", "  state.local: { $a: number = $b, $b = 1 }\n");
+    expect_home("D3102", "  state.derived: { $a = 1 }\n  state.persistence: { $a key \"k\" }\n");
+    expect_home("D3103", "  state.local: { $a = 1 }\n  state.persistence: { $a }\n");
+    expect_home("D3103", "  state.local: { $a = 1 }\n  state.persistence: { $a key \"a b\" }\n");
+    expect_home(
+        "D3103",
+        "  state.local: { $a = 1, $b = 2 }\n  state.persistence: { $a key \"k\", $b key \"k\" }\n",
+    );
+    expect_home("D3101", "  state.derived: { $a = 1 }\n  state.history: { $a }\n");
+    expect_home("D3306", "  state.local: {}\n");
+    expect_home("D2406", "  state.local: 1\n");
+    expect_home("D2406", "  content.text.value: { $a = 1 }\n");
+    expect(
+        "D3007",
+        &[
+            ("screens/home.dsn", "thing home\n"),
+            (
+                "templates/card.dsn",
+                "thing card\n  state.local: { $a = 1 }\n  state.persistence: { $a key \"a\" }\n  structure.template: true\n",
+            ),
+        ],
+    );
+    clean_home(
+        "  state.local: { $a = 1, $b: number = $a }\n  state.derived: { $c = $b + 1 }\n  state.persistence: { $a key \"a\" }\n  state.history: { $b }\n  geometry.size.width: $c\n",
+    );
+}
+
+// ---- Manifest ------------------------------------------------------------------------------
+
+#[test]
+fn manifest() {
+    let with = |manifest: &str| run(&[("package.dsn", manifest), ("screens/home.dsn", "thing home\n")]);
+    let has = |manifest: &str, code: &str| {
+        let d = with(manifest);
+        assert!(d.iter().any(|d| d.code == code), "expected {code}:\n{}", show(&d));
+    };
+    has("desen 1\n\npackage acme/a\n  version: \"0.0.0\"\n  engine: \"1.4\"\n", "D6101");
+    has("desen 1\n\npackage acme/a\n  version: \"1.0\"\n  engine: \"1.0\"\n", "D6104");
+    has("desen 1\n\npackage acme/a\n  version: \"01.0.0\"\n  engine: \"1.0\"\n", "D6104");
+    has("desen 1\n\npackage acme/a\n  version: \"0.0.0\"\n  engine: \"2.0\"\n", "D6105");
+    has("desen 1\n\npackage acme/a\n  version: \"0.0.0\"\n  engine: \"1.0\"\n  entry: nowhere\n", "D6106");
+    has("desen 1\n\npackage acme/a\n  engine: \"1.0\"\n", "D6102");
+    let required = run(&[
+        ("package.dsn", MANIFEST),
+        (
+            "screens/home.dsn",
+            "thing home\n  structure.parameters: { $id: text }\n  structure.example: { id: \"a\" }\n",
+        ),
+    ]);
+    assert!(required.iter().any(|d| d.code == "D6106"), "{}", show(&required));
+    let d = with(MANIFEST);
+    assert!(d.is_empty(), "{}", show(&d));
+    let fixed = with("desen 1\n\npackage acme/a\n  version: \"0.0.0\"\n  engine: \"1.3\"\n");
+    let stale = fixed.iter().find(|d| d.code == "D6101").unwrap();
+    assert_eq!(stale.fixes.len(), 1);
+    assert_eq!(stale.identity.as_deref(), Some("package.dsn#manifest/option:engine"));
+}
+
+// ---- Accessibility --------------------------------------------------------------------------
+
+#[test]
+fn accessibility() {
+    expect_home(
+        "D5002",
+        "  thing icon\n    interaction.focus.focusable: true\n    accessibility.role: button\n",
+    );
+    expect_home(
+        "D5006",
+        "  state.local: { $n = 0 }\n  content.text.value: \"Go\"\n  interaction.pointer.click: set $n = 1\n",
+    );
+    clean_home(
+        "  state.local: { $n = 0 }\n\n  thing go\n    content.text.value: \"Go\"\n    interaction.pointer.click: set $n = 1\n    interaction.focus.focusable: true\n    accessibility.role: button\n",
+    );
+}
+
+// ---- Holes and normal form --------------------------------------------------------------------
+
+#[test]
+fn holes_and_normal_form() {
+    expect_home("D6203", "  content.text.value: ?\n");
+    expect_home("D6203", "  interaction.pointer.click: ?\n");
+    // A document built with a non-normal node: a list node of plain items.
+    let (package, _) = crate::syntax::parse_package(&[
+        ("package.dsn".to_string(), MANIFEST.as_bytes().to_vec()),
+        ("screens/home.dsn".to_string(), b"thing home\n  identity.tags: [a, b]\n".to_vec()),
+    ]);
+    let mut package = package.unwrap();
+    let tree = package.screens.get_mut("home").unwrap();
+    let root = tree.root.0 as usize;
+    let member = &mut tree.things[root].properties[0].1;
+    member.value = crate::value::Value::expr(crate::syntax::node::Node::List {
+        items: vec![crate::value::Value::symbol("a"), crate::value::Value::symbol("b")],
+    });
+    let diagnostics = check_package(&package);
+    let d =
+        diagnostics.iter().find(|d| d.code == "D6202").unwrap_or_else(|| panic!("{}", show(&diagnostics)));
+    assert_eq!(d.severity, Severity::Warning);
+    assert_eq!(d.identity.as_deref(), Some("screens/home.dsn#home@identity.tags"));
+    assert_eq!(d.fixes.len(), 1);
+}
+
+#[test]
+fn locations_are_on_canonical_text() {
+    let diagnostics = run(&[("screens/home.dsn", "thing home\n  geometry.size.width: \"wide\"\n")]);
+    let d = diagnostics.iter().find(|d| d.code == "D2406").unwrap();
+    let l = d.location.unwrap();
+    assert_eq!((l.line, l.column, l.end_line, l.end_column), (2, 24, 2, 30));
+    assert_eq!(d.identity.as_deref(), Some("screens/home.dsn#home@geometry.size.width"));
+    let entry = run(&[("screens/home.dsn", "thing home\n  state.local: { $a: text }\n")]);
+    let d = entry.iter().find(|d| d.code == "D3104").unwrap();
+    assert_eq!(d.identity.as_deref(), Some("screens/home.dsn#home@state.local:$a"));
+    let l = d.location.unwrap();
+    assert_eq!((l.line, l.column, l.end_column), (2, 18, 26));
+}
+
+// ---- check-value --------------------------------------------------------------------------------
+
+fn value_codes(key: &str, source: &str) -> Vec<&'static str> {
+    check_value(key, source).diagnostics.iter().map(|d| d.code).collect()
+}
+
+#[test]
+fn check_value_accepts_panel_values() {
+    for (key, source) in [
+        ("appearance.fill.color", "#0D99FF"),
+        ("geometry.size.width", "120"),
+        ("geometry.size.width", "fill"),
+        ("geometry.size", "100% - 16"),
+        ("layout.distribution.padding", "8"),
+        ("layout.flow", "horizontal"),
+        ("content.text.value", "\"Hello\""),
+        ("content.text.value", "\"Hello {$name}\""),
+        ("content.text.weight", "600"),
+        ("content.text.font", "mono"),
+        ("interaction.cursor", "pointer"),
+        ("interaction.pointer.click", "toggle $open"),
+        ("interaction.pointer.click", "[set $a = 1, emit press]"),
+        ("state.local", "{ $count: number = 0 }"),
+        ("state.local", "{ $open = false }"),
+        ("state.derived", "{ $double = $count * 2 }"),
+        ("events.custom", "[press, choose: { id: text }]"),
+        ("structure.parameters", "{ $label: text, $size: sm | md = sm }"),
+        ("structure.each", "$items as $item"),
+        ("existence.visible", "$open"),
+        ("appearance.fill.color", "self.interaction.pointer.hovered ? #F5F5F5 : #FFFFFF"),
+        ("geometry.size.width", "self.geometry.space.bounds(viewport).width"),
+        ("accessibility.role", "button"),
+        ("identity.metadata", "{ label: \"Card\" }"),
+        ("logic.when($a, changes)", "set $b = event.value"),
+        ("label", "\"Save\""),
+    ] {
+        let checked = check_value(key, source);
+        assert!(checked.value.is_some(), "{key}: {source}");
+        assert!(checked.diagnostics.is_empty(), "{key}: {source}:\n{}", show(&checked.diagnostics));
+    }
+}
+
+/// Every schema default is a valid value of its own row (schema/00 §6.2).
+#[test]
+fn every_schema_default_checks() {
+    let mut failures = Vec::new();
+    for entry in crate::schema::entries() {
+        if !matches!(entry.class, crate::schema::Class::Leaf | crate::schema::Class::ModeGroup)
+            || entry.default == "none"
+        {
+            continue;
+        }
+        let checked = check_value(entry.path, entry.default);
+        if checked.has_errors() {
+            failures.push(format!("{}: {}\n{}", entry.path, entry.default, show(&checked.diagnostics)));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// Every symbol member a row's type lists is a valid value of the row.
+#[test]
+fn every_symbol_member_checks() {
+    let types = super::PackageTypes::new();
+    let empty = super::locate::TextMap::empty();
+    let checker = super::Checker::new(None, &types, &empty);
+    let mut failures = Vec::new();
+    for entry in crate::schema::entries() {
+        if !matches!(entry.class, crate::schema::Class::Leaf | crate::schema::Class::ModeGroup) {
+            continue;
+        }
+        let Some(ty) = entry.ty.and_then(super::sig::plain_type) else { continue };
+        for member in checker.symbol_members(&ty).unwrap_or_default() {
+            let checked = check_value(entry.path, &member);
+            if checked.has_errors() {
+                failures.push(format!("{}: {member}\n{}", entry.path, show(&checked.diagnostics)));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn check_value_reports_panel_errors() {
+    let cases = [
+        ("appearance.fill.color", "12", "D2406"),
+        ("appearance.fill.color", "red", "D2406"),
+        ("geometry.size.width", "\"wide\"", "D2406"),
+        ("layout.distribution.padding", "-5", "D2108"),
+        ("existence.opacity", "2", "D2108"),
+        ("content.text.weight", "0", "D2108"),
+        ("layout.distribution.padding", "10%", "D2108"),
+        ("content.text.value", "1 +", "D0102"),
+        ("appearance.fill", "#FFFFFF", "D2101"),
+        ("geometry.sizes", "1", "D2102"),
+        ("geometry.space.bounds", "1", "D2104"),
+        ("interaction.keyboard.shortcut", "toggle $a", "D2701"),
+        ("state.local", "{ $items = [] }", "D2411"),
+        ("state.local", "{ $a: text }", "D3104"),
+        ("state.derived", "{ $a: text }", "D3105"),
+        ("state.persistence", "{ $a key \"a b\" }", "D3103"),
+        ("structure.parameters", "{ $a }", "D3010"),
+        ("events.custom", "[pick: text]", "D3601"),
+        ("lifecycle.mount", "stop", "D3701"),
+        ("interaction.pointer.move", "prevent", "D3702"),
+        ("interaction.pointer.click", "1", "D2707"),
+        ("content.text.value", "set $a = 1", "D2707"),
+        ("content.text.value", "?", "D6203"),
+        ("content.text.value", "trim(1)", "D2601"),
+        ("content.text.value", "uid()", "D2508"),
+        ("geometry.size.width", "none", "D2112"),
+        ("content.text.value", "\"a\" + \"b\"", "D2501"),
+        ("state.local", "{ $p: desen::Point = { x: 1 } }", "D2407"),
+    ];
+    for (key, source, code) in cases {
+        let codes = value_codes(key, source);
+        assert!(codes.contains(&code), "{key}: {source}: expected {code}, got {codes:?}");
+    }
+}
+
+#[test]
+fn check_value_names_are_any() {
+    for (key, source) in [
+        ("content.text.value", "$anything"),
+        ("content.text.value", "@thing.content.text.value"),
+        ("geometry.size.width", "$a.b.c + 1"),
+        ("events.on.press", "emit anything { x: 1 }"),
+        ("content.text.value", "event.value"),
+    ] {
+        let codes = value_codes(key, source);
+        assert!(codes.is_empty(), "{key}: {source}: {codes:?}");
+    }
+}
+
+#[test]
+fn check_value_locations_are_in_the_source() {
+    let checked = check_value("geometry.size.width", "\"wide\"");
+    let d = checked.diagnostics.first().unwrap();
+    assert_eq!(d.file, "");
+    let l = d.location.unwrap();
+    assert_eq!((l.line, l.column, l.end_column), (1, 1, 7));
+    // A non-canonical source is located as a whole.
+    let checked = check_value("geometry.size.width", "(  \"wide\" )");
+    let l = checked.diagnostics.first().unwrap().location.unwrap();
+    assert_eq!((l.column, l.end_column), (1, 12));
+}
+
+#[test]
+fn diagnostics_are_values() {
+    let checked = check_value("appearance.fill.color", "12");
+    let value = checked.to_value();
+    let crate::value::Value::Record(record) = &value else { panic!() };
+    let Some(crate::value::Value::List(list)) = record.get("diagnostics") else { panic!() };
+    let crate::value::Value::Record(d) = &list[0] else { panic!() };
+    assert_eq!(d.get("severity"), Some(&crate::value::Value::symbol("error")));
+    assert!(matches!(d.get("message"), Some(crate::value::Value::Text(_))));
+    assert_eq!(d.get("line"), Some(&crate::value::Value::Number(1.0)));
+    assert_eq!(record.get("value"), Some(&crate::value::Value::Number(12.0)));
+    // The record fits `desen::Diagnostic`.
+    let types = super::PackageTypes::new();
+    let ty = crate::types::Type::Named(crate::types::TypeName::engine("Diagnostic"));
+    let empty = super::locate::TextMap::empty();
+    let mut checker = super::Checker::new(None, &types, &empty);
+    let cx = super::Cx::new(None, super::EventTy::Any);
+    assert!(checker.fits(&list[0], &ty, &cx), "{:?}", list[0]);
+}

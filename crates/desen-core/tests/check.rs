@@ -1,0 +1,247 @@
+//! The checker over the repository's packages: the playground checks with
+//! no error, and every docs/samples package is checked (spec 10, mvp.md).
+
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::print_stdout)]
+
+use std::path::{Path, PathBuf};
+
+use desen_core::check::check_files;
+use desen_core::diag::Diagnostic;
+
+/// A sample page and its files.
+type Sample = (String, Vec<(String, Vec<u8>)>);
+
+fn repo() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+fn package_files(root: &Path) -> Vec<(String, Vec<u8>)> {
+    let mut files = Vec::new();
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        for entry in std::fs::read_dir(&dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                stack.push(path);
+            } else if path.extension().is_some_and(|e| e == "dsn") {
+                let relative = path.strip_prefix(root).unwrap().to_string_lossy().replace('\\', "/");
+                files.push((relative, std::fs::read(&path).unwrap()));
+            }
+        }
+    }
+    files.sort();
+    files
+}
+
+fn show(diagnostics: &[Diagnostic]) -> String {
+    diagnostics
+        .iter()
+        .map(|d| {
+            let place = d.location.map_or(String::new(), |l| format!("{}:{}", l.line, l.column));
+            format!("{}:{place}: {:?} {} {}", d.file, d.severity, d.code, d.message)
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+#[test]
+fn the_playground_checks_without_errors() {
+    let files = package_files(&repo().join("playground.desen"));
+    let (package, diagnostics) = check_files(&files);
+    assert!(package.is_some(), "{}", show(&diagnostics));
+    let errors: Vec<Diagnostic> = diagnostics.iter().filter(|d| d.is_error()).cloned().collect();
+    assert!(errors.is_empty(), "{}", show(&errors));
+    // Warnings are allowed, but the playground has none.
+    assert!(diagnostics.is_empty(), "{}", show(&diagnostics));
+}
+
+/// Odd values in every line of the playground never make the checker
+/// panic, and check-value takes every one of them for every key.
+#[test]
+fn odd_values_never_panic() {
+    let files = package_files(&repo().join("playground.desen"));
+    let odd = [
+        "none",
+        "?",
+        "$x",
+        "1",
+        "\"a\"",
+        "[a]",
+        "{}",
+        "@x",
+        "event",
+        "self",
+        "{ $a = 1 }",
+        "[set $a = 1]",
+        "match $x { _: 1 }",
+        "$x.y.z(1)",
+        "emit x",
+        "-1%",
+        "#FFFFFF",
+        "a.b.c",
+        "count()",
+    ];
+    let mut checked = 0;
+    for (index, (path, bytes)) in files.iter().enumerate() {
+        let text = String::from_utf8(bytes.clone()).unwrap();
+        let lines: Vec<&str> = text.lines().collect();
+        for (at, line) in lines.iter().enumerate() {
+            let Some((head, _)) = line.split_once(": ") else { continue };
+            if !head.starts_with("  ") || head.trim_start().starts_with("//") {
+                continue;
+            }
+            // A rotating few values per line keep the test fast.
+            for value in (0..4).map(|j| odd[(at + j * 5) % odd.len()]) {
+                let mut changed: Vec<String> = lines.iter().map(|l| l.to_string()).collect();
+                changed[at] = format!("{head}: {value}");
+                let mut all = files.clone();
+                all[index] = (path.clone(), (changed.join("\n") + "\n").into_bytes());
+                let _ = check_files(&all);
+                let _ = desen_core::check::check_value(head.trim(), value);
+                checked += 1;
+            }
+        }
+    }
+    assert!(checked > 800, "{checked}");
+}
+
+/// The `.dsn` blocks of each sample page with the files they name (the
+/// block conventions of tests/roundtrip.rs); a later block of a path wins.
+fn sample_packages(dir: &Path) -> Vec<Sample> {
+    let mut pages: Vec<PathBuf> = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.extension().is_some_and(|e| e == "md") && !p.ends_with("README.md"))
+        .collect();
+    pages.sort();
+    let mut out = Vec::new();
+    for page in pages {
+        let content = std::fs::read_to_string(&page).unwrap();
+        let lines: Vec<&str> = content.lines().collect();
+        let mut files: Vec<(String, Vec<u8>)> = Vec::new();
+        let mut heading = String::new();
+        let mut i = 0;
+        while i < lines.len() {
+            let line = lines[i];
+            if line.starts_with('#') {
+                heading = line.to_string();
+            }
+            let fence_len = line.chars().take_while(|&c| c == '`').count();
+            if fence_len >= 3 {
+                let info = &line[fence_len..];
+                let fence = &line[..fence_len];
+                let start = i + 1;
+                let mut end = start;
+                while end < lines.len() && lines[end] != fence {
+                    end += 1;
+                }
+                let body = &lines[start..end.min(lines.len())];
+                i = end + 1;
+                if !info.trim().is_empty() {
+                    continue;
+                }
+                let first = body.iter().find(|l| !l.trim().is_empty() && !l.trim_start().starts_with("//"));
+                let Some(first) = first else { continue };
+                if first.starts_with(' ') {
+                    continue;
+                }
+                let word = first.split_whitespace().next().unwrap_or("");
+                if let Some(path) = block_path(&heading, word, first) {
+                    let mut text = body.join("\n");
+                    text.push('\n');
+                    files.retain(|(p, _)| *p != path);
+                    files.push((path, text.into_bytes()));
+                }
+                continue;
+            }
+            i += 1;
+        }
+        out.push((page.file_name().unwrap().to_string_lossy().to_string(), files));
+    }
+    out
+}
+
+fn block_path(heading: &str, first_word: &str, first_line: &str) -> Option<String> {
+    let named = heading
+        .split(|c: char| c == '`' || c.is_whitespace())
+        .find(|w| w.ends_with(".dsn"))
+        .map(|w| w.to_string());
+    let folder = match first_word {
+        "desen" => return Some("package.dsn".to_string()),
+        "type" | "data" | "action" => return Some(named.unwrap_or_else(|| "contract.dsn".to_string())),
+        "variables" => "variables",
+        "sample" => "samples",
+        "thing" => "templates",
+        _ => return None,
+    };
+    if let Some(named) = named
+        && named.contains('/')
+    {
+        return Some(named);
+    }
+    let name = first_line.split_whitespace().nth(1)?.trim_end_matches(':');
+    Some(format!("{folder}/{name}.dsn"))
+}
+
+/// Samples use each other's templates (the chat sample uses them all) and
+/// some show no manifest: a sample takes the templates it names from the
+/// other pages, and a library manifest when it has none.
+fn complete(samples: &mut [Sample]) {
+    let all: Vec<(String, Vec<u8>)> = samples
+        .iter()
+        .flat_map(|(_, files)| {
+            files.iter().filter(|(p, _)| p.starts_with("templates/") || p.starts_with("variables/")).cloned()
+        })
+        .collect();
+    for (page, files) in samples.iter_mut() {
+        loop {
+            let mut wanted: Vec<String> = Vec::new();
+            let mut want = |path: String, files: &[(String, Vec<u8>)]| {
+                if !files.iter().any(|(p, _)| *p == path) && !wanted.contains(&path) {
+                    wanted.push(path);
+                }
+            };
+            for (_, text) in files.iter() {
+                let text = String::from_utf8_lossy(text);
+                for line in text.lines() {
+                    if let Some(name) = line.trim().strip_prefix("structure.instance: ") {
+                        want(format!("templates/{name}.dsn"), files);
+                    }
+                }
+                for part in text.split("var(").skip(1) {
+                    if let Some((collection, _)) = part.split_once('.') {
+                        want(format!("variables/{collection}.dsn"), files);
+                    }
+                }
+            }
+            let mut found: Vec<(String, Vec<u8>)> =
+                all.iter().filter(|(p, _)| wanted.contains(p)).cloned().collect();
+            found.sort_by(|a, b| a.0.cmp(&b.0));
+            found.dedup_by(|a, b| a.0 == b.0);
+            if found.is_empty() {
+                break;
+            }
+            files.extend(found);
+        }
+        if !files.iter().any(|(p, _)| p == "package.dsn") {
+            let name = page.trim_end_matches(".md");
+            let manifest =
+                format!("desen 1\n\npackage samples/{name}\n  version: \"0.0.0\"\n  engine: \"1.0\"\n");
+            files.push(("package.dsn".to_string(), manifest.into_bytes()));
+        }
+    }
+}
+
+/// Every sample assembles into a package and checks without panicking; the
+/// diagnostics are printed for review (`cargo test -- --nocapture`).
+#[test]
+fn every_sample_package_is_checked() {
+    let mut samples = sample_packages(&repo().join("docs/samples"));
+    assert!(samples.len() >= 5);
+    complete(&mut samples);
+    for (page, files) in samples {
+        let (_, diagnostics) = check_files(&files);
+        println!("== {page}: {} files, {} diagnostics", files.len(), diagnostics.len());
+        println!("{}", show(&diagnostics));
+    }
+}

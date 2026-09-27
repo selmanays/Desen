@@ -1,0 +1,313 @@
+//! The checker (spec 03–06, 10): every rule a package document or a single
+//! value can break without running.
+//!
+//! `check_package` checks a parsed package and returns its sorted
+//! diagnostics, located on the canonical text of each file (10 §2.2).
+//! `check_files` is `parse-package` followed by `check`, for a folder's
+//! bytes (what `desen check` and the engine's `load` need).
+//! `check_value` is `check-value(key, source)` of 05 §15.9: one value of a
+//! key, checked without a package, so names are `any`; `CheckedValue::
+//! to_value` is the `{ value, diagnostics }` record the language sees.
+//! `package_types` gives a package's named types for the runtime's casts.
+//!
+//! The checker works on the normal form N(d) of the document (08 §5): it
+//! reports D6202 where the document differs from it and checks N(d), whose
+//! canonical text the printer gives with the span of every node. Nodes are
+//! found in that text by address (`syntax::span_addr`), so the checked
+//! document is never cloned after printing.
+//!
+//! A node that cannot be resolved or typed (an unknown name, path, type or
+//! function, a hole, a path of the wrong class) has type `any`, so no
+//! consequence of an error is reported twice (10 §2.5 item 4).
+
+mod actions;
+mod calls;
+mod constant;
+mod env;
+mod expr;
+mod formats;
+mod keys;
+mod locate;
+mod members;
+mod model;
+mod names;
+mod package;
+mod sig;
+mod types;
+mod value;
+
+#[cfg(test)]
+mod tests;
+
+use std::collections::BTreeMap;
+use std::rc::Rc;
+
+pub use crate::eval::diagnostic_value;
+pub use env::{PackageTypes, engine_types};
+pub use package::{check_files, package_types};
+pub use value::{CheckedValue, check_value, diagnostic_json, diagnostics_value};
+
+use crate::diag::{Diagnostic, Location};
+use crate::syntax::SpanKind;
+use crate::syntax::document::{Field, Member, Package, Thing, TypeDecl};
+use crate::syntax::node::{DeclEntry, EventDecl};
+use crate::types::Type;
+use crate::value::Value;
+use locate::TextMap;
+use model::Model;
+use sig::PayloadField;
+
+/// Checks a package document (`check` of 05 §15.9 without bindings).
+pub fn check_package(package: &Package) -> Vec<Diagnostic> {
+    package::check(package)
+}
+
+/// Where a diagnostic points.
+#[derive(Clone, Copy)]
+pub(crate) enum At<'x> {
+    Value(&'x Value),
+    Key(&'x Member),
+    Thing(&'x Thing),
+    Entry(&'x DeclEntry),
+    Event(&'x EventDecl),
+    TypeDecl(&'x TypeDecl),
+    Field(&'x Field),
+    /// The current line.
+    Line,
+    /// A location found earlier.
+    Here(Location),
+}
+
+/// The type `event` has at a position (05 §6.7).
+#[derive(Debug, Clone)]
+pub(crate) enum EventTy {
+    /// There is no payload: reading `event` is D2309.
+    Missing,
+    /// `check-value` does not resolve `event`.
+    Any,
+    /// An ontology event's payload.
+    Fields(Rc<[(Rc<str>, PayloadField)]>),
+    /// A custom event's record or `logic.when(e, changes)`'s record.
+    Record(Type),
+}
+
+/// A narrowing fact about a path (05 §8.5).
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum Narrow {
+    /// The path is not `none`.
+    Present,
+    /// A type test narrowed the path to this type.
+    To(Type),
+}
+
+pub(crate) type Facts = Rc<BTreeMap<String, Narrow>>;
+
+/// A statically known line site: a thing of a checked tree.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct Site {
+    pub tree: usize,
+    pub thing: u32,
+}
+
+/// Limits on what a value may read (D3004, D3113).
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Limits {
+    /// `existence.mounted` or an instance argument of this thing: its own
+    /// `state.local`, `state.derived` and `data.binding` cannot be read.
+    pub own: Option<(Site, &'static str)>,
+    /// In `existence.mounted`: `self` and `@name` of the thing itself or a
+    /// descendant cannot be read either.
+    pub mounted: bool,
+    /// A `state.local` default: later entries of the same value.
+    pub later: Option<(Site, Rc<[Rc<str>]>)>,
+    /// The aliases of this thing's `structure.each` are not visible (its
+    /// own source).
+    pub hide_each: Option<Site>,
+    /// The leaf this property line assigns: reading it through `self` is a
+    /// cycle (D2503).
+    pub own_leaf: Option<&'static str>,
+}
+
+/// What an action slot may hold here (06 §2.1, §4.6).
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct Slot {
+    /// `stop` is allowed: a handler key of a bubbling event.
+    pub stop: bool,
+    /// `prevent` is allowed: a handler key of an event with built-ins.
+    pub prevent: bool,
+    /// Inside a deferred body (`after`, `every`, `debounce`, `throttle`).
+    pub deferred: bool,
+}
+
+/// The context of one expression.
+#[derive(Debug, Clone)]
+pub(crate) struct Cx {
+    pub site: Option<Site>,
+    pub event: EventTy,
+    pub facts: Facts,
+    /// A reactive position (05 §13.2): `uid()` and `now()` are D2508.
+    pub reactive: bool,
+    pub limits: Limits,
+}
+
+impl Cx {
+    pub fn new(site: Option<Site>, event: EventTy) -> Self {
+        Cx { site, event, facts: Rc::new(BTreeMap::new()), reactive: false, limits: Limits::default() }
+    }
+
+    pub fn reactive(mut self, reactive: bool) -> Self {
+        self.reactive = reactive;
+        self
+    }
+
+    pub fn with_facts(&self, facts: &[(String, Narrow)]) -> Cx {
+        if facts.is_empty() {
+            return self.clone();
+        }
+        let mut map = (*self.facts).clone();
+        for (path, narrow) in facts {
+            add_fact(&mut map, path, narrow.clone());
+        }
+        Cx { facts: Rc::new(map), ..self.clone() }
+    }
+}
+
+/// Adds a fact and the presence of every prefix of its path (05 §8.5 item 2).
+pub(crate) fn add_fact(map: &mut BTreeMap<String, Narrow>, path: &str, narrow: Narrow) {
+    let mut end = path.len();
+    let mut first = true;
+    loop {
+        let prefix = path.get(..end).unwrap_or(path);
+        if first {
+            map.insert(prefix.to_string(), narrow.clone());
+            first = false;
+        } else {
+            map.entry(prefix.to_string()).or_insert(Narrow::Present);
+        }
+        match prefix.rfind('.') {
+            Some(dot) => end = dot,
+            None => break,
+        }
+    }
+}
+
+/// A name bound inside a value: a lambda parameter, a `let` or an action
+/// `each` alias (05 §6.1 items 1–2).
+#[derive(Debug, Clone)]
+pub(crate) struct Local {
+    pub name: Rc<str>,
+    pub ty: Type,
+    pub kind: LocalKind,
+    pub read: bool,
+    /// Where a `let` is written, for D2105.
+    pub at: Option<Location>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LocalKind {
+    Lambda,
+    Let,
+    Each,
+}
+
+/// The state of a lazily computed declaration or alias type.
+#[derive(Debug, Clone)]
+pub(crate) enum Lazy {
+    Computing,
+    Done(Type),
+}
+
+/// The checker of one package or one value.
+pub(crate) struct Checker<'a> {
+    pub model: Option<&'a Model<'a>>,
+    pub types: &'a PackageTypes,
+    pub out: Vec<Diagnostic>,
+    /// Diagnostics are dropped while positive (types computed on demand).
+    pub quiet: u32,
+    pub file: String,
+    pub text: &'a TextMap,
+    pub identity: Option<String>,
+    /// The location of the current line, for nodes without a span.
+    pub line: Option<Location>,
+    /// When set, every location is this one (a `check-value` source that
+    /// is not its canonical text).
+    pub whole: Option<Location>,
+    pub locals: Vec<Local>,
+    pub decl_types: BTreeMap<(Site, usize), Lazy>,
+    pub each_types: BTreeMap<Site, Lazy>,
+    /// Declarations found in a dependency cycle (D2503).
+    pub cycles: std::collections::BTreeSet<(Site, usize)>,
+    /// `check-value`: names are not resolved.
+    pub loose: bool,
+    /// Nesting depth of the walk, to stay far from the stack's end.
+    pub depth: u32,
+}
+
+/// Values nest at most 128 deep (01 §2); this leaves room for the walk.
+pub(crate) const MAX_DEPTH: u32 = 400;
+
+impl<'a> Checker<'a> {
+    pub fn new(model: Option<&'a Model<'a>>, types: &'a PackageTypes, text: &'a TextMap) -> Self {
+        Checker {
+            model,
+            types,
+            out: Vec::new(),
+            quiet: 0,
+            file: String::new(),
+            text,
+            identity: None,
+            line: None,
+            whole: None,
+            locals: Vec::new(),
+            decl_types: BTreeMap::new(),
+            each_types: BTreeMap::new(),
+            cycles: std::collections::BTreeSet::new(),
+            loose: model.is_none(),
+            depth: 0,
+        }
+    }
+
+    pub fn locate(&self, at: At<'_>) -> Option<Location> {
+        if let Some(whole) = self.whole {
+            return Some(whole);
+        }
+        let found = match at {
+            At::Value(v) => self.text.find(SpanKind::Value, v),
+            At::Key(m) => self.text.find(SpanKind::Key, m),
+            At::Thing(t) => self.text.find(SpanKind::Thing, t),
+            At::Entry(e) => self.text.find(SpanKind::Entry, e),
+            At::Event(e) => self.text.find(SpanKind::Event, e),
+            At::TypeDecl(d) => self.text.find(SpanKind::TypeDecl, d),
+            At::Field(f) => self.text.find(SpanKind::Field, f),
+            At::Line => None,
+            At::Here(location) => Some(location),
+        };
+        found.or(self.line)
+    }
+
+    /// Reports a diagnostic at `at`, with the current file and identity.
+    pub fn report(&mut self, code: &'static str, message: impl Into<String>, at: At<'_>) {
+        if self.quiet > 0 {
+            return;
+        }
+        let mut d = Diagnostic::new(code, message).in_file(self.file.clone());
+        if let Some(location) = self.locate(at) {
+            d = d.at(location);
+        }
+        if let Some(identity) = &self.identity {
+            d = d.with_identity(identity.clone());
+        }
+        self.out.push(d);
+    }
+
+    /// Reports with an explicit identity.
+    pub fn report_id(&mut self, code: &'static str, message: impl Into<String>, at: At<'_>, identity: &str) {
+        let saved = self.identity.replace(identity.to_string());
+        self.report(code, message, at);
+        self.identity = saved;
+    }
+
+    pub fn push_local(&mut self, name: Rc<str>, ty: Type, kind: LocalKind) {
+        self.locals.push(Local { name, ty, kind, read: false, at: None });
+    }
+}

@@ -251,6 +251,42 @@ struct Printer {
     out: String,
     /// Indentation of the current physical line.
     line_indent: usize,
+    /// The byte ranges of printed nodes, when a caller asked for them.
+    spans: Option<Vec<Span>>,
+}
+
+/// What a printed span belongs to; a node is named by its address in the
+/// printed document (see `format_file_spans`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum SpanKind {
+    /// A `Value`: an expression, a literal, a type or a whole line value.
+    Value,
+    /// The key or name of an argument, property or option line (`Member`).
+    Key,
+    /// The name of a `thing NAME` line (`Thing`).
+    Thing,
+    /// A declaration entry (`DeclEntry`).
+    Entry,
+    /// An `events.custom` entry (`EventDecl`).
+    Event,
+    /// The name of a `type` declaration (`TypeDecl`).
+    TypeDecl,
+    /// A field line of a type (`Field`).
+    Field,
+}
+
+/// A byte range of the canonical text and the node printed there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Span {
+    pub kind: SpanKind,
+    pub addr: usize,
+    pub start: usize,
+    pub end: usize,
+}
+
+/// The address that names `node` in a span.
+pub fn span_addr<T>(node: &T) -> usize {
+    node as *const T as usize
 }
 
 fn var_text(name: &str) -> Result<String, Unprintable> {
@@ -263,7 +299,33 @@ fn check(ok: bool) -> Out {
 
 impl Printer {
     fn new() -> Self {
-        Printer { out: String::new(), line_indent: 0 }
+        Printer { out: String::new(), line_indent: 0, spans: None }
+    }
+
+    /// A printer for a part that is printed apart and then copied in.
+    fn probe(&self) -> Printer {
+        Printer {
+            out: String::new(),
+            line_indent: self.line_indent,
+            spans: self.spans.as_ref().map(|_| Vec::new()),
+        }
+    }
+
+    /// Copies a probe's text and spans in at the current end.
+    fn take_probe(&mut self, probe: Printer) {
+        let base = self.out.len();
+        if let (Some(spans), Some(found)) = (&mut self.spans, probe.spans) {
+            spans.extend(found.into_iter().map(|s| Span { start: s.start + base, end: s.end + base, ..s }));
+        }
+        self.push(&probe.out);
+        self.line_indent = probe.line_indent;
+    }
+
+    fn mark<T>(&mut self, kind: SpanKind, node: &T, start: usize) {
+        let end = self.out.len();
+        if let Some(spans) = &mut self.spans {
+            spans.push(Span { kind, addr: span_addr(node), start, end });
+        }
     }
 
     fn push(&mut self, text: &str) {
@@ -280,6 +342,13 @@ impl Printer {
 
     /// Writes `value` at a position that requires precedence `min`.
     fn value(&mut self, value: &Value, min: u8, ctx: Ctx) -> Out {
+        let start = self.out.len();
+        self.value_text(value, min, ctx)?;
+        self.mark(SpanKind::Value, value, start);
+        Ok(())
+    }
+
+    fn value_text(&mut self, value: &Value, min: u8, ctx: Ctx) -> Out {
         match value {
             Value::None => self.push("none"),
             Value::Boolean(b) => self.push(if *b { "true" } else { "false" }),
@@ -326,11 +395,7 @@ impl Printer {
                 self.push(path);
             }
             Value::List(items) => self.list(items, ctx, container_breaks(value))?,
-            Value::Record(record) => {
-                let entries: Vec<(Rc<str>, Value)> =
-                    record.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
-                self.record(&entries, ctx, container_breaks(value))?;
-            }
+            Value::Record(record) => self.record(record.entries(), ctx, container_breaks(value))?,
             Value::Expr(node) => self.node(value, node, min, ctx)?,
             // Runtime kinds have no literal form (08 §5.2 item 1).
             Value::Thing(_) | Value::Time(_) => return Err(Unprintable),
@@ -423,14 +488,13 @@ impl Printer {
             return self.value(value, P_COND, ctx.item());
         }
         // An expression that would read as an action gets parentheses (R3).
-        let mut probe = Printer { out: String::new(), line_indent: self.line_indent };
+        let mut probe = self.probe();
         probe.value(value, P_COND, ctx.item())?;
         // The probe's text is reused, so each subtree is printed once.
         let wrap = reads_as_action(&probe.out);
         self.paren_open(wrap);
-        self.push(&probe.out);
+        self.take_probe(probe);
         self.paren_close(wrap);
-        self.line_indent = probe.line_indent;
         Ok(())
     }
 
@@ -441,7 +505,9 @@ impl Printer {
                 self.push(", ");
             }
             if let Some(Node::Lambda { params, body }) = arg.as_node() {
+                let start = self.out.len();
                 self.lambda(params, body, ctx)?;
+                self.mark(SpanKind::Value, arg, start);
             } else {
                 self.value(arg, P_COND, ctx.expr())?;
             }
@@ -898,13 +964,12 @@ impl Printer {
         let guard = matches!(subject, MatchSubject::Guard);
         match subject {
             MatchSubject::Subject(s) => {
-                let mut probe = Printer { out: String::new(), line_indent: self.line_indent };
+                let mut probe = self.probe();
                 probe.value(s, P_COAL, e)?;
                 let wrap = probe.out.starts_with('{');
                 self.paren_open(wrap);
-                self.push(&probe.out);
+                self.take_probe(probe);
                 self.paren_close(wrap);
-                self.line_indent = probe.line_indent;
                 self.push(" ");
             }
             MatchSubject::Tuple(items) => {
@@ -998,6 +1063,13 @@ impl Printer {
     }
 
     fn type_node(&mut self, ty: &Value) -> Out {
+        let start = self.out.len();
+        self.type_text(ty)?;
+        self.mark(SpanKind::Value, ty, start);
+        Ok(())
+    }
+
+    fn type_text(&mut self, ty: &Value) -> Out {
         let Some(node) = ty.as_node() else {
             return Err(Unprintable);
         };
@@ -1119,11 +1191,13 @@ impl Printer {
                 check(names.windows(2).all(|w| w.first() != w.get(1)))?;
                 self.elements("[", "]", entries, broken, false, |p, entry| {
                     check(is_name(&entry.name))?;
+                    let start = p.out.len();
                     p.push(&entry.name);
                     if let Some(payload) = &entry.payload {
                         p.push(": ");
                         p.type_node(payload)?;
                     }
+                    p.mark(SpanKind::Event, entry, start);
                     Ok(())
                 })
             }
@@ -1176,38 +1250,45 @@ impl Printer {
         check(names.windows(2).all(|w| w.first() != w.get(1)))?;
         let broken = container_breaks(value) && !ctx.single;
         self.elements("{", "}", entries, broken, true, |p, entry| {
-            p.push(&var_text(&entry.name)?);
-            if binding {
-                check(entry.ty.is_none() && entry.key.is_none())?;
-                p.push(" = ");
-                return match entry.value.as_ref().and_then(Value::as_node) {
-                    Some(Node::MemberCall { member, args }) => {
-                        check(is_symbol_name(member))?;
-                        p.push(member);
-                        p.named_args(args, ctx)
-                    }
-                    Some(Node::Hole) => {
-                        p.push("?");
-                        Ok(())
-                    }
-                    _ => Err(Unprintable),
-                };
-            }
-            if let Some(ty) = &entry.ty {
-                p.push(": ");
-                p.param_type(ty)?;
-            }
-            if let Some(v) = &entry.value {
-                check(!v.is_none())?;
-                p.push(" = ");
-                p.value(v, P_COND, ctx.expr())?;
-            }
-            if let Some(key) = &entry.key {
-                p.push(" key ");
-                p.push(&text_literal(key));
-            }
+            let start = p.out.len();
+            p.decl_entry(entry, binding, ctx)?;
+            p.mark(SpanKind::Entry, entry, start);
             Ok(())
         })
+    }
+
+    fn decl_entry(&mut self, entry: &super::node::DeclEntry, binding: bool, ctx: Ctx) -> Out {
+        self.push(&var_text(&entry.name)?);
+        if binding {
+            check(entry.ty.is_none() && entry.key.is_none())?;
+            self.push(" = ");
+            return match entry.value.as_ref().and_then(Value::as_node) {
+                Some(Node::MemberCall { member, args }) => {
+                    check(is_symbol_name(member))?;
+                    self.push(member);
+                    self.named_args(args, ctx)
+                }
+                Some(Node::Hole) => {
+                    self.push("?");
+                    Ok(())
+                }
+                _ => Err(Unprintable),
+            };
+        }
+        if let Some(ty) = &entry.ty {
+            self.push(": ");
+            self.param_type(ty)?;
+        }
+        if let Some(v) = &entry.value {
+            check(!v.is_none())?;
+            self.push(" = ");
+            self.value(v, P_COND, ctx.expr())?;
+        }
+        if let Some(key) = &entry.key {
+            self.push(" key ");
+            self.push(&text_literal(key));
+        }
+        Ok(())
     }
 
     // ---- Lines and files ----------------------------------------------------------
@@ -1290,7 +1371,9 @@ impl Printer {
         let (before, after) = Self::line_note_parts(&member.note);
         self.before(indent, before)?;
         self.indent_line(indent);
+        let start = self.out.len();
         self.push(key);
+        self.mark(SpanKind::Key, member, start);
         self.push(": ");
         let level = indent / 2;
         check(!depth_exceeds(&member.value, MAX_NESTING.saturating_sub(level)))?;
@@ -1340,7 +1423,9 @@ impl Printer {
         self.before(indent, before)?;
         self.indent_line(indent);
         self.push("thing ");
+        let start = self.out.len();
         self.push(&thing.name);
+        self.mark(SpanKind::Thing, thing, start);
         self.after(&after)?;
         let body = indent + 2;
         for (name, member) in &thing.arguments {
@@ -1372,7 +1457,9 @@ impl Printer {
         self.before(0, before)?;
         self.indent_line(0);
         self.push("type ");
+        let start = self.out.len();
         self.push(&decl.name);
+        self.mark(SpanKind::TypeDecl, decl, start);
         if let Some(alias) = &decl.alias {
             check(decl.fields.is_empty() && decl.key.is_none())?;
             check(decl.note.as_ref().is_none_or(|n| n.end.is_empty()))?;
@@ -1396,9 +1483,11 @@ impl Printer {
             let (before, after) = Self::line_note_parts(&field.note);
             self.before(2, before)?;
             self.indent_line(2);
+            let start = self.out.len();
             self.push(&field.name);
             self.push(": ");
             self.type_node(&field.ty)?;
+            self.mark(SpanKind::Field, field, start);
             self.after(&after)?;
         }
         self.end(0, &decl.note)
@@ -1671,6 +1760,19 @@ pub fn format_value(key: &str, value: &Value, single_line: bool) -> Option<Strin
     Some(printer.out)
 }
 
+/// The one-line text of a value already in normal form, with the spans of
+/// its nodes (see `format_file_spans`); the value is not normalized again.
+pub fn format_value_spans(key: &str, value: &Value) -> Option<(String, Vec<Span>)> {
+    if depth_exceeds(value, MAX_NESTING) {
+        return None;
+    }
+    let mut printer = Printer { out: String::new(), line_indent: 0, spans: Some(Vec::new()) };
+    let ctx = Ctx { single: true, item: true, interpolation: false };
+    let value_key = key.contains('.').then_some(key);
+    printer.line_value(value_key, value, ctx).ok()?;
+    Some((printer.out, printer.spans.unwrap_or_default()))
+}
+
 fn values_too_deep(file: &File) -> bool {
     let mut too_deep = false;
     let mut visit = |v: &Value| too_deep = too_deep || depth_exceeds(v, RAW_DEPTH_LIMIT);
@@ -1718,8 +1820,24 @@ pub fn format_file(file: &File) -> Option<String> {
         return None;
     }
     let file = normalize_file(file);
-    let mut printer = Printer::new();
-    let result = match &file {
+    print_file(&file, Printer::new()).map(|(text, _)| text)
+}
+
+/// The text of a document already in normal form (`normalize_file`), with
+/// the byte range of every printed node. A span names its node by address
+/// (`span_addr`) in `file` itself, so the spans hold only while `file` is
+/// neither mutated nor cloned. For a normal-form file the text is its
+/// canonical text; the file is not normalized again.
+pub fn format_file_spans(file: &File) -> Option<(String, Vec<Span>)> {
+    if values_too_deep(file) {
+        return None;
+    }
+    let printer = Printer { out: String::new(), line_indent: 0, spans: Some(Vec::new()) };
+    print_file(file, printer).map(|(text, spans)| (text, spans.unwrap_or_default()))
+}
+
+fn print_file(file: &File, mut printer: Printer) -> Option<(String, Option<Vec<Span>>)> {
+    let result = match file {
         File::Package { language, manifest } => printer.manifest(*language, manifest),
         File::Contract(contract) => printer.contract(contract),
         File::Types(types) => printer.types_file(types),
@@ -1741,5 +1859,6 @@ pub fn format_file(file: &File) -> Option<String> {
         }
     };
     result.ok()?;
-    Some(printer.finish())
+    let spans = printer.spans.take();
+    Some((printer.finish(), spans))
 }
