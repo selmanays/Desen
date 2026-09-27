@@ -423,13 +423,11 @@ impl Printer {
         // An expression that would read as an action gets parentheses (R3).
         let mut probe = Printer { out: String::new(), line_indent: self.line_indent };
         probe.value(value, P_COND, ctx.item())?;
-        if reads_as_action(&probe.out) {
-            self.push("(");
-            self.value(value, P_COND, ctx.item())?;
-            self.push(")");
-            return Ok(());
-        }
+        // The probe's text is reused, so each subtree is printed once.
+        let wrap = reads_as_action(&probe.out);
+        self.paren_open(wrap);
         self.push(&probe.out);
+        self.paren_close(wrap);
         self.line_indent = probe.line_indent;
         Ok(())
     }
@@ -900,14 +898,11 @@ impl Printer {
             MatchSubject::Subject(s) => {
                 let mut probe = Printer { out: String::new(), line_indent: self.line_indent };
                 probe.value(s, P_COAL, e)?;
-                if probe.out.starts_with('{') {
-                    self.push("(");
-                    self.value(s, P_COND, e)?;
-                    self.push(")");
-                } else {
-                    self.push(&probe.out);
-                    self.line_indent = probe.line_indent;
-                }
+                let wrap = probe.out.starts_with('{');
+                self.paren_open(wrap);
+                self.push(&probe.out);
+                self.paren_close(wrap);
+                self.line_indent = probe.line_indent;
                 self.push(" ");
             }
             MatchSubject::Tuple(items) => {
