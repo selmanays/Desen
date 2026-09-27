@@ -528,6 +528,21 @@ impl Runtime {
         }
     }
 
+    /// Whether every leaf of `thing` read so far would read the same again:
+    /// none of their values is stale (07 §5.3). A thing none of whose
+    /// leaves was read yet is not current.
+    pub fn leaves_current(&self, thing: ThingRef) -> bool {
+        self.w.thing(thing).is_some_and(|t| {
+            !t.leaves.is_empty() && t.leaves.values().all(|&id| self.g.contains(id) && !self.g.is_stale(id))
+        })
+    }
+
+    /// Changes when state, structure or any engine-written value may have
+    /// changed: while it stays the same, every leaf reads as before.
+    pub fn changes(&self) -> u64 {
+        self.g.changes()
+    }
+
     /// Runtime diagnostics since the last call, in the order they occurred.
     pub fn take_diagnostics(&mut self) -> Vec<Diagnostic> {
         std::mem::take(&mut self.w.diagnostics)

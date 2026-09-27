@@ -302,6 +302,76 @@ fn add_a_thing_and_give_it_text_from_the_properties_panel() {
     assert!(ink(&p.pixels, 490, 290, 560, 330, 0x60) > 30, "Hello on the canvas");
 }
 
+/// Frame times of the real playground with a thing selected (every
+/// assignable row mounted under the virtualizing panel). Run in release
+/// mode with `--release -p desen-shell-web --test playground
+/// playground_times -- --ignored --nocapture`.
+#[test]
+#[ignore]
+fn playground_times() {
+    let started = std::time::Instant::now();
+    let mut p = Direct::start();
+    println!("load, launch and first frame {:8.2} ms", started.elapsed().as_secs_f64() * 1000.0);
+    let time = |p: &mut Direct, label: &str| {
+        let start = std::time::Instant::now();
+        let out = p.tick();
+        let ms = start.elapsed().as_secs_f64() * 1000.0;
+        let things = p.engine.pipeline().things().count();
+        println!("{label:<32} {ms:8.2} ms  {things} things  frame: {}", out.frame.is_some());
+    };
+    time(&mut p, "quiet frame");
+    let add = p.engine.find(&format!("{ROOT}/stage/toolbar/tool[add]")).expect("the Add tool");
+    let (x, y) = p.center(add);
+    p.pointer(PointerPhase::Move, x, y);
+    p.pointer(PointerPhase::Down, x, y);
+    p.pointer(PointerPhase::Up, x, y);
+    time(&mut p, "click Add");
+    p.pointer(PointerPhase::Move, 500.0, 300.0);
+    p.pointer(PointerPhase::Down, 500.0, 300.0);
+    p.pointer(PointerPhase::Up, 500.0, 300.0);
+    time(&mut p, "click the canvas (panel opens)");
+    time(&mut p, "next frame");
+    time(&mut p, "quiet frame");
+    p.pointer(PointerPhase::Move, 700.0, 400.0);
+    time(&mut p, "pointer move over the canvas");
+    p.pointer(PointerPhase::Move, 710.0, 410.0);
+    time(&mut p, "pointer move over the canvas");
+    p.pointer(PointerPhase::Move, 720.0, 420.0);
+    time(&mut p, "pointer move over the canvas");
+    p.pointer(PointerPhase::Move, 1100.0, 200.0);
+    time(&mut p, "pointer move into the panel");
+    p.input(InputKind::Wheel(desen_frame::WheelInput {
+        position: Point { x: 1100.0, y: 400.0 },
+        delta: Point { x: 0.0, y: 300.0 },
+        unit: desen_frame::WheelUnit::Px,
+        modifiers: Modifiers::default(),
+        source: desen_frame::WheelSource::Mouse,
+        phase: None,
+        momentum: false,
+    }));
+    time(&mut p, "wheel 300 px in the panel");
+    let fields: Vec<u64> = p.engine.pipeline().things().collect();
+    let field = fields
+        .into_iter()
+        .filter(|&t| {
+            p.engine
+                .identity(t)
+                .is_some_and(|i| i.contains("/properties-panel/row[") && i.ends_with("/.field"))
+        })
+        .find(|&t| p.engine.bounds(t).is_some_and(|b| b.y > 200.0 && b.y < 600.0))
+        .expect("a visible field");
+    let (fx, fy) = p.center(field);
+    p.pointer(PointerPhase::Down, fx, fy);
+    p.pointer(PointerPhase::Up, fx, fy);
+    time(&mut p, "click a field");
+    p.input(InputKind::Text(TextEvent::Insert { text: "1".into() }));
+    time(&mut p, "type a character");
+    p.input(InputKind::Text(TextEvent::Insert { text: "2".into() }));
+    time(&mut p, "type a character");
+    p.key("Enter");
+    time(&mut p, "Enter (commit)");
+}
+
 #[test]
 fn the_playground_launches_and_draws_its_panels() {
     let session = Session::start();

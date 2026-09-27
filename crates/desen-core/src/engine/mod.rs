@@ -37,7 +37,7 @@ use crate::diag::{self, Diagnostic};
 use crate::interaction::pointer::ClaimKind;
 use crate::layout::{self, Point};
 
-use self::draw::device_size;
+use self::draw::{Editing, device_size};
 use self::hit::hit_test;
 use self::input::{Cx, InputState, TaskOut};
 use self::load::{LoadedDocument, load_document};
@@ -117,6 +117,8 @@ pub struct Engine {
     dirty: bool,
     /// The cursor last requested (09 §5.8 item 1).
     cursor: Option<Cursor>,
+    /// The scene version and editing state the last paint showed.
+    drawn: Option<(Option<u64>, Option<Editing>)>,
     /// Inputs dropped before `launch`, reported unconsumed by the next tick.
     dropped: Vec<u64>,
     diagnostics: Vec<Diagnostic>,
@@ -142,6 +144,7 @@ impl Engine {
             pipeline: Pipeline::new(),
             dirty: false,
             cursor: None,
+            drawn: None,
             dropped: Vec::new(),
             diagnostics: Vec::new(),
         }
@@ -324,10 +327,15 @@ impl Engine {
         if let Some(due) = caret_due {
             out.schedule.due = Some(out.schedule.due.map_or(due, |d| d.min(due)));
         }
-        let caret_blinks = caret_due.is_some();
-        if self.dirty || report.passes > 0 || animating || caret_blinks {
-            let editing = self.input.editing(&self.pipeline, t, blink);
+        // Paint when something shown may have changed: layout ran, the
+        // scene or the editing state changed since the last paint, or a
+        // scrollbar fades.
+        let editing = self.input.editing(&self.pipeline, t, blink);
+        let version = self.program.version();
+        let same = version.is_some() && self.drawn == Some((version, editing.clone()));
+        if report.passes > 0 || animating || (self.dirty || caret_due.is_some()) && !same {
             out.frame = self.pipeline.draw(&mut *self.program, &view, t, editing.as_ref());
+            self.drawn = Some((self.program.version(), editing));
         }
         self.dirty = false;
         // Hover follows content that moved under a pointer at rest

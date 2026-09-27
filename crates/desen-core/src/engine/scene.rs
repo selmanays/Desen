@@ -52,6 +52,18 @@ pub trait Scene: AsScene {
     /// `logic.when` test or a maintenance input read the geometry, so a
     /// layout task must settle it (07 §7.3).
     fn layout_changed(&mut self, geometry: &Geometry<'_>) -> bool;
+
+    /// A number that changes whenever a leaf may read differently; `None`
+    /// when the scene cannot tell, so the pipeline reads it every frame.
+    fn version(&self) -> Option<u64> {
+        None
+    }
+
+    /// Whether every leaf of `thing` the pipeline read before would read
+    /// the same now. `false` when the scene cannot tell.
+    fn unchanged(&self, _thing: ThingId) -> bool {
+        false
+    }
 }
 
 /// A view of any scene, sized or not, as `dyn Scene`.

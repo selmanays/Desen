@@ -66,7 +66,26 @@ pub(super) struct Entry {
     pub text: Option<Shown>,
     /// What input routing reads.
     pub facts: Facts,
-    /// The layout input, moved into the tree when the pass applies it.
+    /// The layout input, moved into the tree when the pass applies it;
+    /// `None` when it is the tree's already.
+    style: Option<Style>,
+}
+
+/// What a full read of a thing gave, kept to reuse while the scene says its
+/// leaves read the same (`Scene::unchanged`).
+#[derive(Debug, Clone)]
+struct Read {
+    /// The direction it inherited then (its own `layout.direction` may be
+    /// unset).
+    inherited: Direction,
+    visible: bool,
+    position: PositionMode,
+    direction: Direction,
+    scroller: bool,
+    z: f64,
+    text: Option<Shown>,
+    /// The facts before the ancestors were folded in.
+    facts: Facts,
     style: Style,
 }
 
@@ -114,6 +133,7 @@ fn beyond(inner: Rect, outer: Rect) -> (bool, bool) {
 #[derive(Debug, Clone)]
 struct Slot {
     thing: Option<ThingId>,
+    read: Option<Box<Read>>,
     /// The pass that listed the thing last.
     pass: u64,
     /// Its index in the entries of that pass.
@@ -123,7 +143,8 @@ struct Slot {
 }
 
 impl Slot {
-    const FREE: Slot = Slot { thing: None, pass: 0, index: 0, text: false, written: Written::DEFAULTS };
+    const FREE: Slot =
+        Slot { thing: None, read: None, pass: 0, index: 0, text: false, written: Written::DEFAULTS };
 }
 
 /// What a layout readout reader could see of a node: when any of it
@@ -214,6 +235,8 @@ pub struct Pipeline {
     seen: Vec<Option<Seen>>,
     /// Applied layout input that no layout has computed yet.
     pending: bool,
+    /// The scene's version after the last layout phase.
+    version: Option<u64>,
     pub(super) paint: PaintTree,
     pub(super) builder: FrameBuilder,
     /// The painted things in paint order, as hit-testing sees them.
@@ -250,6 +273,7 @@ impl Pipeline {
             scroll: BTreeMap::new(),
             seen: Vec::new(),
             pending: false,
+            version: None,
             paint: PaintTree::new(),
             builder: FrameBuilder::new(),
             hits: Vec::new(),
@@ -365,6 +389,37 @@ impl Pipeline {
                 slot.index = index;
             }
             let inherited = parent.and_then(|p| self.entries.get(p)).map_or(view.direction, |e| e.direction);
+            let parent_facts = parent.and_then(|p| self.entries.get(p)).map(|e| e.facts.clone());
+            // A thing whose leaves read as before keeps its last read; the
+            // focused input's text comes from the engine, not its leaves.
+            let edited = editing.is_some_and(|e| e.thing == thing.id);
+            let kept = if !edited && scene.unchanged(thing.id) {
+                self.slots
+                    .get(node as usize)
+                    .and_then(|s| s.read.as_deref())
+                    .filter(|r| r.inherited == inherited)
+                    .cloned()
+            } else {
+                None
+            };
+            if let Some(read) = kept {
+                let mut facts = read.facts.clone();
+                facts.derive(parent_facts.as_ref());
+                self.entries.push(Entry {
+                    thing: thing.id,
+                    parent,
+                    node,
+                    visible: read.visible,
+                    position: read.position,
+                    direction: read.direction,
+                    scroller: read.scroller,
+                    z: read.z,
+                    text: read.text,
+                    facts,
+                    style: (!self.tree.contains(node)).then(|| read.style.clone()),
+                });
+                continue;
+            }
             let geometry = Geometry::new(&self.tree, &self.layout, &self.nodes, &self.parents);
             let mut leaves = SceneLeaves { scene: &mut *scene, geometry: &geometry, thing: thing.id };
             let scroller = matches!(leaves.leaf("scroll.scrollable"), Value::Boolean(true));
@@ -401,8 +456,9 @@ impl Pipeline {
                 Value::Number(z) if z.is_finite() => z,
                 _ => 0.0,
             };
-            let mut facts = facts::read(&mut leaves, kind, scroller, style.visible);
-            facts.derive(parent.and_then(|p| self.entries.get(p)).map(|e| &e.facts));
+            let resolved = facts::read(&mut leaves, kind, scroller, style.visible);
+            let mut facts = resolved.clone();
+            facts.derive(parent_facts.as_ref());
             let shown = if shows_text && style.visible {
                 let text_style = text_style(&mut leaves, direction);
                 if let Some(measurer) = self.measurer.as_mut() {
@@ -414,6 +470,21 @@ impl Pipeline {
             };
             if let Some(slot) = self.slots.get_mut(node as usize) {
                 slot.text = shown.is_some();
+                // A thing with engine-held scroll state reads its scroll
+                // leaves every pass (the sync of `ScrollHold`).
+                slot.read = (!scroller && !edited).then(|| {
+                    Box::new(Read {
+                        inherited,
+                        visible: style.visible,
+                        position: style.position,
+                        direction,
+                        scroller,
+                        z,
+                        text: shown,
+                        facts: resolved,
+                        style: style.clone(),
+                    })
+                });
             }
             self.entries.push(Entry {
                 thing: thing.id,
@@ -426,7 +497,7 @@ impl Pipeline {
                 z,
                 text: shown,
                 facts,
-                style,
+                style: Some(style),
             });
         }
         self.list = list;
@@ -484,7 +555,7 @@ impl Pipeline {
                 .and_then(|p| self.entries.get(p))
                 .map(|p| p.node);
             let Some(entry) = self.entries.get_mut(index) else { continue };
-            let style = std::mem::take(&mut entry.style);
+            let Some(style) = entry.style.take() else { continue };
             let node = entry.node;
             if !self.tree.contains(node) {
                 let inserted = match (entry.parent, parent_node) {
@@ -698,6 +769,23 @@ impl Pipeline {
         layout_task: &mut dyn FnMut(&mut P, &Pipeline),
     ) -> PhaseReport {
         let mut report = PhaseReport::default();
+        let version = scene.as_scene().version();
+        if version.is_some() && version == self.version && !self.pending {
+            return report;
+        }
+        self.phase_body(scene, view, editing, layout_task, &mut report);
+        self.version = scene.as_scene().version();
+        report
+    }
+
+    fn phase_body<P: Scene + ?Sized>(
+        &mut self,
+        scene: &mut P,
+        view: &View,
+        editing: Option<&Editing>,
+        layout_task: &mut dyn FnMut(&mut P, &Pipeline),
+        report: &mut PhaseReport,
+    ) {
         loop {
             let dirty = self.read(scene.as_scene(), view, editing) || self.pending;
             if !dirty && report.passes > 0 {
@@ -723,7 +811,6 @@ impl Pipeline {
                 break;
             }
         }
-        report
     }
 }
 

@@ -271,6 +271,14 @@ impl Scene for Running {
         let mut host = Readouts { geometry, names: &self.names };
         self.runtime.mark_layout_changed(&mut host)
     }
+
+    fn version(&self) -> Option<u64> {
+        Some(self.runtime.changes())
+    }
+
+    fn unchanged(&self, thing: ThingId) -> bool {
+        self.ref_of(thing).is_some_and(|r| self.runtime.leaves_current(r))
+    }
 }
 
 impl Program for Running {

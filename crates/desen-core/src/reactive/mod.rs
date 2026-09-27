@@ -99,6 +99,9 @@ pub struct Graph<V, E> {
     savepoints: Vec<Vec<UndoEntry<V, E>>>,
     /// Eager nodes that became stale since the last `take_stale_eager`.
     stale_eager: Vec<NodeId>,
+    /// Counts cell writes, rollbacks, new nodes and removals: while it
+    /// stays the same, every node reads what it read before.
+    changes: u64,
 }
 
 impl<V: Clone + PartialEq, E: Clone + PartialEq> Default for Graph<V, E> {
@@ -116,11 +119,19 @@ impl<V: Clone + PartialEq, E: Clone + PartialEq> Graph<V, E> {
             frames: Vec::new(),
             savepoints: Vec::new(),
             stale_eager: Vec::new(),
+            changes: 0,
         }
+    }
+
+    /// The change counter: equal between two moments when no cell was
+    /// written or rolled back and no node was added or removed.
+    pub fn changes(&self) -> u64 {
+        self.changes
     }
 
     fn alloc(&mut self, kind: Kind, result: Option<Result<V, E>>, state: State) -> NodeId {
         self.clock += 1;
+        self.changes += 1;
         let version = self.clock;
         if let Some(index) = self.free.pop()
             && let Some(slot) = self.slots.get_mut(index as usize)
@@ -216,6 +227,10 @@ impl<V: Clone + PartialEq, E: Clone + PartialEq> Graph<V, E> {
     /// Removes a node. Its dependents become stale; reading the removed id
     /// yields `ReadError::Removed`.
     pub fn remove(&mut self, id: NodeId) {
+        if self.slot(id).is_none() {
+            return;
+        }
+        self.changes += 1;
         let Some(slot) = self.slot_mut(id) else { return };
         slot.live = false;
         slot.generation = slot.generation.wrapping_add(1);
@@ -400,6 +415,7 @@ impl<V: Clone + PartialEq, E: Clone + PartialEq> Graph<V, E> {
 
     fn set_cell(&mut self, id: NodeId, result: Option<Result<V, E>>) {
         self.clock += 1;
+        self.changes += 1;
         let clock = self.clock;
         let dependents = match self.slot_mut(id) {
             Some(slot) => {

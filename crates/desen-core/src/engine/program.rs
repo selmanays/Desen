@@ -201,6 +201,14 @@ impl<S: Scene> Scene for Inert<S> {
     fn layout_changed(&mut self, geometry: &Geometry<'_>) -> bool {
         self.0.layout_changed(geometry)
     }
+
+    fn version(&self) -> Option<u64> {
+        self.0.version()
+    }
+
+    fn unchanged(&self, thing: ThingId) -> bool {
+        self.0.unchanged(thing)
+    }
 }
 
 impl<S: Scene> Program for Inert<S> {
