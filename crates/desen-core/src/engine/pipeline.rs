@@ -252,6 +252,12 @@ impl Pipeline {
         self.pending = true;
     }
 
+    /// Layout input is known to be dirty: the next frame lays out even
+    /// without a task.
+    pub fn needs_layout(&self) -> bool {
+        self.pending
+    }
+
     fn position_of(&self, thing: ThingId) -> Option<usize> {
         let node = *self.nodes.get(&thing)?;
         let slot = self.slots.get(node as usize)?;

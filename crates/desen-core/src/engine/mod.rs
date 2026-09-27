@@ -32,7 +32,7 @@ use crate::layout::{self, Point};
 use self::draw::{Editing, device_size};
 use self::hit::hit_test;
 use self::load::{LoadedDocument, load_document};
-use self::pipeline::{Pipeline, View};
+use self::pipeline::{PhaseReport, Pipeline, View};
 use self::scene::Scene;
 use self::stream::{Queued, Stream};
 
@@ -205,7 +205,13 @@ impl Engine {
             && let Some(scene) = self.scene.as_deref_mut()
         {
             let view = view_of(&self.environment);
-            let report = self.pipeline.layout_phase(scene, &view, self.editing.as_ref());
+            // The scene changes only in tasks: a frame without one has no
+            // layout work unless layout left some for it.
+            let report = if self.dirty || self.pipeline.needs_layout() {
+                self.pipeline.layout_phase(scene, &view, self.editing.as_ref())
+            } else {
+                PhaseReport::default()
+            };
             if report.overflowed {
                 self.diagnostics.push(Diagnostic::new(
                     "R7205",
