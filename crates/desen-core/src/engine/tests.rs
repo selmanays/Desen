@@ -11,10 +11,10 @@ use desen_frame::{
     Size, TickOutput, Viewport,
 };
 
-use super::draw::Editing;
 use super::scene::{Geometry, Scene, SceneThing, Space, ThingId};
 use super::*;
-use crate::paint::Point64;
+use desen_frame::{TextEvent, TextInputPhase, TextRange};
+
 use crate::value::{Color, Value};
 
 type Rule = Box<dyn Fn(&Geometry<'_>) -> Value>;
@@ -97,6 +97,119 @@ impl Scene for Shared {
 
     fn layout_changed(&mut self) {
         self.0.borrow_mut().layout_changes += 1;
+    }
+}
+
+type Handler = Box<dyn FnMut(&mut Fake, &program::Payload) -> bool>;
+type Handlers = Rc<RefCell<Vec<(ThingId, &'static str, Handler)>>>;
+
+/// The fake scene with behavior: bind writes land in the leaves (two-way),
+/// dispatches are recorded, and handlers registered per thing and event
+/// run along the bubble path; a handler returns whether it ran `prevent`.
+#[derive(Clone)]
+struct Live {
+    scene: Shared,
+    log: Rc<RefCell<Vec<(ThingId, String)>>>,
+    handlers: Handlers,
+}
+
+impl Live {
+    fn new(fake: &Rc<RefCell<Fake>>) -> Self {
+        Live { scene: Shared(fake.clone()), log: Rc::default(), handlers: Rc::default() }
+    }
+
+    fn on(&self, thing: ThingId, event: &'static str, handler: Handler) {
+        self.handlers.borrow_mut().push((thing, event, handler));
+    }
+
+    /// The dispatched events as `(target, path)`, then cleared.
+    fn take(&self) -> Vec<(ThingId, String)> {
+        std::mem::take(&mut *self.log.borrow_mut())
+    }
+}
+
+impl Scene for Live {
+    fn things(&mut self, out: &mut Vec<SceneThing>) {
+        self.scene.things(out);
+    }
+
+    fn leaf(&mut self, geometry: &Geometry<'_>, thing: ThingId, path: &str) -> Value {
+        self.scene.leaf(geometry, thing, path)
+    }
+
+    fn set_readout(&mut self, geometry: &Geometry<'_>, thing: ThingId, path: &str, value: Value) -> bool {
+        self.scene.set_readout(geometry, thing, path, value)
+    }
+
+    fn layout_changed(&mut self) {
+        self.scene.layout_changed();
+    }
+}
+
+impl Program for Live {
+    fn launch(&mut self, _: &Geometry<'_>, _: &Launch, _: f64) -> program::Effects {
+        program::Effects::default()
+    }
+
+    fn environment(&mut self, _: &Geometry<'_>, _: &EnvironmentValues, _: f64) -> program::Effects {
+        program::Effects::default()
+    }
+
+    fn begin_task(&mut self, _: &Geometry<'_>, _: program::TaskKind, _: f64) {}
+
+    fn dispatch(
+        &mut self,
+        _: &Geometry<'_>,
+        target: ThingId,
+        event: &program::Event,
+        payload: &program::Payload,
+    ) -> program::Outcome {
+        self.log.borrow_mut().push((target, event.path.to_string()));
+        let fake = self.scene.0.clone();
+        let mut path = vec![target];
+        while let Some(parent) =
+            path.last().and_then(|&t| fake.borrow().things.iter().find(|x| x.id == t).and_then(|x| x.parent))
+        {
+            path.push(parent);
+        }
+        let mut outcome = program::Outcome::default();
+        for thing in path {
+            for (on, name, handler) in self.handlers.borrow_mut().iter_mut() {
+                if *on == thing && *name == event.path {
+                    outcome.consumed = true;
+                    outcome.prevented |= handler(&mut fake.borrow_mut(), payload);
+                }
+            }
+        }
+        outcome
+    }
+
+    fn dispatch_ended_session(
+        &mut self,
+        geometry: &Geometry<'_>,
+        target: ThingId,
+        event: &program::Event,
+        payload: &program::Payload,
+    ) -> program::Outcome {
+        self.dispatch(geometry, target, event, payload)
+    }
+
+    fn drain_emits(&mut self, _: &Geometry<'_>) {}
+
+    fn end_task(&mut self, _: &Geometry<'_>) -> program::Effects {
+        program::Effects::default()
+    }
+
+    fn set_modality(&mut self, _: &Geometry<'_>, _: desen_frame::Modality) {}
+
+    fn write_bind(&mut self, _: &Geometry<'_>, thing: ThingId, leaf: &str, value: Value) -> bool {
+        let Some(path) = crate::schema::entry(leaf).map(|e| e.path) else { return false };
+        self.scene.0.borrow_mut().set(thing, path, value);
+        true
+    }
+
+    fn take_diagnostics(&mut self) -> Vec<Diagnostic> {
+        Vec::new()
     }
 }
 
@@ -205,7 +318,7 @@ fn small_scene() -> Rc<RefCell<Fake>> {
 }
 
 fn started(fake: &Rc<RefCell<Fake>>, width: f64, height: f64) -> (Engine, TickOutput) {
-    let mut engine = Engine::with_scene(Box::new(Shared(fake.clone())));
+    let mut engine = Engine::with_scene(Shared(fake.clone()));
     assert_eq!(engine.send(launch(1.0, width, height)), Reply::None);
     let out = tick(&mut engine, 2.0);
     (engine, out)
@@ -319,7 +432,7 @@ fn environment_changes_resize_the_frame() {
 #[test]
 fn messages_before_launch_are_dropped() {
     let fake = small_scene();
-    let mut engine = Engine::with_scene(Box::new(Shared(fake)));
+    let mut engine = Engine::with_scene(Shared(fake));
     engine.send(pointer(1.0, 41, PointerPhase::Move, 5.0, 5.0));
     let out = tick(&mut engine, 2.0);
     assert!(out.frame.is_none());
@@ -459,19 +572,42 @@ fn a_focused_input_shows_its_editing_state() {
             ("content.text.size", n(12.0)),
         ],
     );
-    let mut engine = Engine::with_scene(Box::new(Shared(fake.clone())));
-    engine.editing = Some(Editing {
-        thing: 5,
-        display: "abcd".into(),
-        selection: (1, 3),
-        caret: 3,
-        caret_lit: true,
-        preedit: Some((3, 4)),
-        scroll: Point64::default(),
-    });
+    let live = Live::new(&fake);
+    let mut engine = Engine::with_program(Box::new(live.clone()));
     engine.send(launch(1.0, 400.0, 300.0));
-    let out = tick(&mut engine, 2.0);
-    let all = frame_parts(&out);
+    let first = tick(&mut engine, 2.0);
+    assert!(first.requests.is_empty(), "nothing is focused: {:?}", first.requests);
+    // A click at the input's end focuses it and puts the caret there.
+    let b = bounds(&engine, 5);
+    let (x, y) = ((b.x + b.width - 4.0) as f32, (b.y + b.height / 2.0) as f32);
+    engine.send(press(3.0, 1, PointerPhase::Down, x, y));
+    engine.send(press(3.5, 2, PointerPhase::Up, x, y));
+    let focused = tick(&mut engine, 4.0);
+    assert_eq!(engine.focused(), Some(5));
+    assert_eq!(
+        focused.inputs,
+        [InputResult { id: 1, consumed: true }, InputResult { id: 2, consumed: false }]
+    );
+    let open = focused.requests.iter().find_map(|r| match r {
+        Request::TextInput(session) => Some(session.clone()),
+        _ => None,
+    });
+    let open = open.expect("a text-input session opens");
+    assert_eq!((open.phase, open.value.as_str()), (TextInputPhase::Open, "abc"));
+    assert_eq!(open.selection, TextRange { start: 3, end: 3 });
+    // Typing, then shift+ArrowLeft twice selects the last two graphemes.
+    engine.send(text_event(5.0, 3, TextEvent::Insert { text: "d".into() }));
+    engine.send(key(5.1, 4, "ArrowLeft", true));
+    engine.send(key(5.2, 5, "ArrowLeft", true));
+    let edited = tick(&mut engine, 5.3);
+    let update = edited.requests.iter().find_map(|r| match r {
+        Request::TextInput(session) => Some(session.clone()),
+        _ => None,
+    });
+    let update = update.expect("the session follows the edits");
+    assert_eq!((update.phase, update.value.as_str()), (TextInputPhase::Update, "abcd"));
+    assert_eq!(update.selection, TextRange { start: 2, end: 4 });
+    let all = frame_parts(&edited);
     let texts: Vec<usize> = all
         .iter()
         .filter_map(|p| match p {
@@ -479,11 +615,62 @@ fn a_focused_input_shows_its_editing_state() {
             _ => None,
         })
         .collect();
-    assert_eq!(texts, [5, 4], "Hello, then the display text with its preedit");
+    assert_eq!(texts, [5, 4], "Hello, then the edited value");
     let fills = rect_fills(&all);
     assert!(fills.contains(&Rgba8::new(13, 153, 255, 64)), "the selection: {fills:?}");
     assert!(fills.contains(&rgba(0x000000)), "the caret in the text fill: {fills:?}");
+    // A composition replaces the selection and shows underlined.
+    engine.send(text_event(6.0, 6, TextEvent::Compose { text: "xy".into(), cursor: 2 }));
+    let composing = tick(&mut engine, 6.1);
+    let all = frame_parts(&composing);
     assert!(all.iter().any(|p| matches!(p, PartKind::Path(_))), "the preedit underline");
+    // Enter ends the composition only (06 §6.8); a second Enter commits.
+    engine.send(key(7.0, 7, "Enter", false));
+    let confirmed = tick(&mut engine, 7.1);
+    assert_eq!(confirmed.inputs, [InputResult { id: 7, consumed: true }]);
+    assert!(!frame_parts(&confirmed).iter().any(|p| matches!(p, PartKind::Path(_))));
+    // The caret blinks: the schedule asks for its next toggle.
+    assert!(confirmed.schedule.due.is_some_and(|due| due > 7.1));
+    assert_eq!(fake.borrow().things[3].leaves.get("input.value"), Some(&text("abxy")), "two-way writes");
+    live.take();
+    engine.send(key(8.0, 8, "Enter", false));
+    let committed = tick(&mut engine, 8.1);
+    assert_eq!(committed.inputs, [InputResult { id: 8, consumed: true }]);
+    let log = live.take();
+    assert!(log.contains(&(5, "input.commit".to_string())), "{log:?}");
+}
+
+fn press(t: f64, id: u64, kind: PointerPhase, x: f32, y: f32) -> Message {
+    let mut message = pointer(t, id, kind, x, y);
+    if let MessageBody::Input(Input { kind: InputKind::Pointer(p), .. }) = &mut message.body {
+        p.button = Some(desen_frame::PointerButton::Primary);
+        if kind == PointerPhase::Down {
+            p.buttons = vec![desen_frame::PointerButton::Primary];
+        }
+    }
+    message
+}
+
+fn key(t: f64, id: u64, name: &str, shift: bool) -> Message {
+    Message {
+        t,
+        body: MessageBody::Input(Input {
+            id,
+            kind: InputKind::Key(desen_frame::KeyInput {
+                kind: desen_frame::KeyPhase::Down,
+                key: name.into(),
+                physical: name.into(),
+                text: None,
+                repeat: false,
+                modifiers: Modifiers { shift, ..Modifiers::default() },
+                clipboard: None,
+            }),
+        }),
+    }
+}
+
+fn text_event(t: f64, id: u64, event: TextEvent) -> Message {
+    Message { t, body: MessageBody::Input(Input { id, kind: InputKind::Text(event) }) }
 }
 
 #[test]
@@ -564,4 +751,100 @@ fn overflow_and_container_readouts() {
         Some(n(400.0)),
         "a root's container is the viewport"
     );
+}
+
+/// The small scene with a line input (5) under the label.
+fn input_scene() -> (Rc<RefCell<Fake>>, Live) {
+    let fake = small_scene();
+    fake.borrow_mut().add(
+        5,
+        Some(1),
+        &[
+            ("geometry.size.width", n(200.0)),
+            ("input.type", sym("line")),
+            ("input.value", text("abc")),
+            ("content.text.size", n(12.0)),
+        ],
+    );
+    let live = Live::new(&fake);
+    (fake, live)
+}
+
+fn click(engine: &mut Engine, t: f64, id: u64, x: f32, y: f32) {
+    engine.send(press(t, id, PointerPhase::Down, x, y));
+    engine.send(press(t + 0.1, id + 1, PointerPhase::Up, x, y));
+}
+
+#[test]
+fn a_press_elsewhere_commits_the_input_before_its_own_dispatch() {
+    let (fake, live) = input_scene();
+    let mut engine = Engine::with_program(Box::new(live.clone()));
+    engine.send(launch(1.0, 400.0, 300.0));
+    tick(&mut engine, 2.0);
+    let input = bounds(&engine, 5);
+    click(&mut engine, 3.0, 1, (input.x + 5.0) as f32, (input.y + 5.0) as f32);
+    tick(&mut engine, 4.0);
+    assert_eq!(engine.focused(), Some(5));
+    engine.send(text_event(5.0, 3, TextEvent::Insert { text: "x".into() }));
+    tick(&mut engine, 5.5);
+    live.take();
+    // The panel has a press handler; pressing it takes focus away.
+    let committed_first = Rc::new(RefCell::new(None));
+    let seen = committed_first.clone();
+    let log = live.log.clone();
+    live.on(
+        2,
+        "interaction.pointer.press",
+        Box::new(move |_, _| {
+            *seen.borrow_mut() = Some(log.borrow().iter().any(|(t, e)| *t == 5 && e == "input.commit"));
+            false
+        }),
+    );
+    click(&mut engine, 6.0, 4, 20.0, 20.0);
+    let out = tick(&mut engine, 7.0);
+    assert_eq!(*committed_first.borrow(), Some(true), "the commit came before the press's handlers");
+    let events: Vec<String> = live
+        .take()
+        .into_iter()
+        .filter(|(_, e)| e != "interaction.pointer.hover")
+        .map(|(t, e)| format!("{t} {e}"))
+        .collect();
+    assert_eq!(
+        events,
+        [
+            "5 input.commit",
+            "2 interaction.pointer.press",
+            "2 interaction.pointer.release",
+            "2 interaction.pointer.click"
+        ]
+    );
+    assert_eq!(engine.focused(), None, "the panel is not focusable");
+    let closed =
+        out.requests.iter().any(|r| matches!(r, Request::TextInput(s) if s.phase == TextInputPhase::Close));
+    assert!(closed, "the session closes: {:?}", out.requests);
+    assert_eq!(fake.borrow().readout(2, "interaction.pointer.hovered"), Some(Value::Boolean(true)));
+}
+
+#[test]
+fn tab_moves_focus_and_enter_activates() {
+    let (fake, live) = input_scene();
+    fake.borrow_mut().set(2, "interaction.focus.focusable", Value::Boolean(true));
+    let mut engine = Engine::with_program(Box::new(live.clone()));
+    engine.send(launch(1.0, 400.0, 300.0));
+    tick(&mut engine, 2.0);
+    engine.send(key(3.0, 1, "Tab", false));
+    tick(&mut engine, 3.5);
+    assert_eq!(engine.focused(), Some(2), "the focusable panel is the first stop");
+    assert_eq!(fake.borrow().readout(2, "interaction.focus.focus-visible"), Some(Value::Boolean(true)));
+    live.take();
+    engine.send(key(4.0, 2, "Enter", false));
+    tick(&mut engine, 4.5);
+    let events: Vec<String> = live.take().into_iter().map(|(t, e)| format!("{t} {e}")).collect();
+    assert_eq!(events, ["2 interaction.keyboard.key", "2 interaction.pointer.click"]);
+    engine.send(key(5.0, 3, "Tab", false));
+    tick(&mut engine, 5.5);
+    assert_eq!(engine.focused(), Some(5), "then the input");
+    engine.send(key(6.0, 4, "Tab", true));
+    tick(&mut engine, 6.5);
+    assert_eq!(engine.focused(), Some(2), "shift+Tab goes back");
 }

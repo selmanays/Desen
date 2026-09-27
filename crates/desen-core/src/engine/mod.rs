@@ -7,33 +7,42 @@
 //! frame (07 §2.2): a task per queued message in stream order, the layout
 //! phase, paint, and the tick's outputs (09 §5.1).
 //!
-//! The running package is reached through [`scene::Scene`]: the frame
-//! pipeline ([`pipeline`], [`draw`]) reads the top layer's things and
-//! their leaves from it and writes the layout readouts back.
+//! The running package is reached through [`program::Program`]: input
+//! routing ([`input`]) runs tasks and dispatches events through it, and
+//! the frame pipeline ([`pipeline`], [`draw`]) reads the top layer's things
+//! and their leaves through its [`scene::Scene`] side and writes the layout
+//! readouts back.
 
 pub mod cursor;
 pub mod draw;
+pub mod facts;
 pub mod hit;
+pub mod input;
 pub mod load;
 pub mod pipeline;
+pub mod program;
 pub mod scene;
 pub mod stream;
 pub mod style;
 pub mod text;
+pub mod tree;
 
 use desen_frame::{
     Cursor, EnvironmentUpdate, EnvironmentValues, InputKind, InputResult, LoadFailure, LoadResult, Message,
-    MessageBody, PointerPhase, Request, RuntimeDiagnostic, Schedule, Severity, TickOutput,
+    MessageBody, Request, RuntimeDiagnostic, Schedule, Severity, TickOutput,
 };
 
 use crate::diag::{self, Diagnostic};
+use crate::interaction::pointer::ClaimKind;
 use crate::layout::{self, Point};
 
-use self::draw::{Editing, device_size};
+use self::draw::device_size;
 use self::hit::hit_test;
+use self::input::{Cx, InputState, TaskOut};
 use self::load::{LoadedDocument, load_document};
 use self::pipeline::{PhaseReport, Pipeline, View};
-use self::scene::Scene;
+use self::program::{Inert, Program};
+use self::scene::{Geometry, Scene, SceneThing, ThingId};
 use self::stream::{Queued, Stream};
 
 /// DIAGNOSTICS_PER_FRAME (07 §16): runtime diagnostics one frame reports.
@@ -60,23 +69,45 @@ enum Phase {
     Launched,
 }
 
+/// The program of an engine that has loaded nothing: no things.
+struct Nothing;
+
+impl Scene for Nothing {
+    fn things(&mut self, out: &mut Vec<SceneThing>) {
+        out.clear();
+    }
+
+    fn leaf(&mut self, _geometry: &Geometry<'_>, _thing: ThingId, _path: &str) -> crate::value::Value {
+        crate::value::Value::None
+    }
+
+    fn set_readout(
+        &mut self,
+        _geometry: &Geometry<'_>,
+        _thing: ThingId,
+        _path: &str,
+        _value: crate::value::Value,
+    ) -> bool {
+        false
+    }
+
+    fn layout_changed(&mut self) {}
+}
+
 /// One engine instance: a running package behind the message stream.
 pub struct Engine {
     phase: Phase,
     stream: Stream,
     /// The document of the last successful `load`.
     document: Option<LoadedDocument>,
-    scene: Option<Box<dyn Scene>>,
+    program: Box<dyn Program>,
     environment: EnvironmentValues,
     /// The shell's own cursors (09 §4.3 item 5).
     cursors: Vec<Cursor>,
     pipeline: Pipeline,
-    editing: Option<Editing>,
+    input: InputState,
     /// Something a frame shows may have changed since the last paint.
     dirty: bool,
-    /// The primary pointer's last position in viewport px, while it is in
-    /// the window (06 §4.13).
-    pointer: Option<Point>,
     /// The cursor last requested (09 §5.8 item 1).
     cursor: Option<Cursor>,
     /// Inputs dropped before `launch`, reported unconsumed by the next tick.
@@ -92,27 +123,33 @@ impl Default for Engine {
 
 impl Engine {
     pub fn new() -> Self {
+        let environment = default_environment();
         Engine {
             phase: Phase::Empty,
             stream: Stream::new(),
             document: None,
-            scene: None,
-            environment: default_environment(),
+            program: Box::new(Inert(Nothing)),
+            input: InputState::new(&environment),
+            environment,
             cursors: Vec::new(),
             pipeline: Pipeline::new(),
-            editing: None,
             dirty: false,
-            pointer: None,
             cursor: None,
             dropped: Vec::new(),
             diagnostics: Vec::new(),
         }
     }
 
-    /// An engine that runs `scene` instead of a loaded package: it takes
-    /// `launch` without a `load`. Headless tests drive the pipeline this way.
-    pub fn with_scene(scene: Box<dyn Scene>) -> Self {
-        Engine { phase: Phase::Loaded, scene: Some(scene), ..Engine::new() }
+    /// An engine that runs `program` instead of a loaded package: it takes
+    /// `launch` without a `load`.
+    pub fn with_program(program: Box<dyn Program>) -> Self {
+        Engine { phase: Phase::Loaded, program, ..Engine::new() }
+    }
+
+    /// An engine that draws `scene` without behavior (see
+    /// [`program::Inert`]). Headless drawing tests run this way.
+    pub fn with_scene<S: Scene + 'static>(scene: S) -> Self {
+        Engine::with_program(Box::new(Inert(scene)))
     }
 
     /// The document of the last successful `load`.
@@ -128,6 +165,11 @@ impl Engine {
     /// The frame pipeline: the settled layout and the last paint.
     pub fn pipeline(&self) -> &Pipeline {
         &self.pipeline
+    }
+
+    /// The focused thing (06 §7).
+    pub fn focused(&self) -> Option<ThingId> {
+        self.input.focus.focused_thing()
     }
 
     /// Takes one message (09 §4).
@@ -201,45 +243,84 @@ impl Engine {
             self.task(queued, &mut out);
         }
         out.inputs.extend(self.dropped.drain(..).map(|id| InputResult { id, consumed: false }));
-        if self.phase == Phase::Launched
-            && let Some(scene) = self.scene.as_deref_mut()
-        {
-            let view = view_of(&self.environment);
-            // The scene changes only in tasks: a frame without one has no
-            // layout work unless layout left some for it.
-            let report = if self.dirty || self.pipeline.needs_layout() {
-                self.pipeline.layout_phase(scene, &view, self.editing.as_ref())
-            } else {
-                PhaseReport::default()
-            };
-            if report.overflowed {
-                self.diagnostics.push(Diagnostic::new(
-                    "R7205",
-                    "Layout input was still changing after 3 layout passes; the rest waits for the next frame.",
-                ));
-                out.schedule.vsync = true;
-            }
-            let animating = scrollbars_due(&self.pipeline, t, &mut out.schedule);
-            if self.dirty || report.passes > 0 || animating {
-                out.frame = self.pipeline.draw(scene, &view, t, self.editing.as_ref());
-            }
-            self.dirty = false;
-            if let Some(request) = self.cursor_request() {
-                out.requests.push(request);
-            }
+        if self.phase == Phase::Launched {
+            self.frame(t, &mut out);
         }
+        coalesce_storage(&mut out.requests);
         out.diagnostics = self.take_diagnostics();
         out
+    }
+
+    /// Steps 5–8 of a frame: layout, paint and the outputs.
+    fn frame(&mut self, t: f64, out: &mut TickOutput) {
+        let view = view_of(&self.environment);
+        let blink = self.environment.caret_blink;
+        let editing = self.input.editing(&self.pipeline, t, blink);
+        // The scene changes only in tasks: a frame without one has no
+        // layout work unless layout left some for it.
+        let report = if self.dirty || self.pipeline.needs_layout() {
+            self.pipeline.layout_phase(&mut *self.program, &view, editing.as_ref())
+        } else {
+            PhaseReport::default()
+        };
+        if report.overflowed {
+            self.diagnostics.push(Diagnostic::new(
+                "R7205",
+                "Layout input was still changing after 3 layout passes; the rest waits for the next frame.",
+            ));
+            out.schedule.vsync = true;
+        }
+        self.input.forget_unmounted(&self.pipeline);
+        let animating = scrollbars_due(&self.pipeline, t, &mut out.schedule);
+        let caret_due = self.input.caret_due(t, blink);
+        if let Some(due) = caret_due {
+            out.schedule.due = Some(out.schedule.due.map_or(due, |d| d.min(due)));
+        }
+        let caret_blinks = caret_due.is_some();
+        if self.dirty || report.passes > 0 || animating || caret_blinks {
+            let editing = self.input.editing(&self.pipeline, t, blink);
+            out.frame = self.pipeline.draw(&mut *self.program, &view, t, editing.as_ref());
+        }
+        self.dirty = false;
+        // Hover follows content that moved under a pointer at rest
+        // (07 §7.3), on the geometry just painted.
+        let mut task = TaskOut::default();
+        let ran = {
+            let mut cx = Cx {
+                program: &mut *self.program,
+                pipeline: &self.pipeline,
+                env: &self.environment,
+                t,
+                out: &mut task,
+            };
+            self.input.after_paint(&mut cx)
+        };
+        self.finish_task(task, t, out);
+        if ran {
+            self.dirty = true;
+            out.schedule.vsync = true;
+        }
+        self.input.session_requests(&self.pipeline, &mut out.requests);
+        if let Some(request) = self.cursor_request() {
+            out.requests.push(request);
+        }
     }
 
     /// One task (07 §3) for a queued message.
     fn task(&mut self, queued: Queued, out: &mut TickOutput) {
         let message = queued.message;
+        let t = message.t;
         match message.body {
             MessageBody::Launch(launch) => {
-                self.environment = launch.environment;
-                self.cursors = launch.cursors;
+                self.environment = launch.environment.clone();
+                self.cursors = launch.cursors.clone();
+                self.input.environment(&self.environment);
                 self.phase = Phase::Launched;
+                let effects = self.program.launch(&self.pipeline.geometry(), &launch, t);
+                out.requests.extend(
+                    effects.storage.into_iter().map(|(key, value)| Request::StorageWrite { key, value }),
+                );
+                self.diagnostics.extend(self.program.take_diagnostics());
                 self.pipeline.invalidate();
                 self.dirty = true;
             }
@@ -247,22 +328,65 @@ impl Engine {
                 if self.apply_environment(&update) {
                     self.pipeline.invalidate();
                 }
+                self.input.environment(&self.environment);
+                let effects = self.program.environment(&self.pipeline.geometry(), &self.environment, t);
+                out.requests.extend(
+                    effects.storage.into_iter().map(|(key, value)| Request::StorageWrite { key, value }),
+                );
+                self.diagnostics.extend(self.program.take_diagnostics());
                 self.dirty = true;
             }
             MessageBody::Input(input) => {
                 self.dirty = true;
-                if let InputKind::Pointer(pointer) = &input.kind {
-                    self.pointer = match pointer.kind {
-                        PointerPhase::Leave => None,
-                        _ => Some(Point::new(f64::from(pointer.position.x), f64::from(pointer.position.y))),
+                let mut task = TaskOut::default();
+                {
+                    let mut cx = Cx {
+                        program: &mut *self.program,
+                        pipeline: &self.pipeline,
+                        env: &self.environment,
+                        t,
+                        out: &mut task,
                     };
+                    match &input.kind {
+                        InputKind::Pointer(pointer) => self.input.pointer_input(&mut cx, pointer),
+                        InputKind::Wheel(wheel) => self.input.wheel_input(&mut cx, wheel),
+                        InputKind::Key(key) => self.input.key_input(&mut cx, key),
+                        InputKind::Text(event) => self.input.text_input(&mut cx, event),
+                        InputKind::Clipboard(clipboard) => self.input.clipboard_input(&mut cx, clipboard),
+                        InputKind::SelectAll => self.input.select_all_input(&mut cx),
+                        // Touch gestures, drops, assistive actions, back and
+                        // deep links are outside the first engine
+                        // (docs/mvp-subset.md): they are reported unconsumed.
+                        InputKind::Gesture(_)
+                        | InputKind::Drop(_)
+                        | InputKind::Assist(_)
+                        | InputKind::Back
+                        | InputKind::DeepLink { .. } => {}
+                    }
                 }
-                out.inputs.extend(queued.input_ids.iter().map(|&id| InputResult { id, consumed: false }));
+                let consumed = task.consumed;
+                self.finish_task(task, t, out);
+                out.inputs.extend(queued.input_ids.iter().map(|&id| InputResult { id, consumed }));
             }
             // No request of this engine is answered with a response or
             // data yet; a stray answer is dropped (09 §4.6 item 2).
             MessageBody::Response(_) | MessageBody::Data(_) => {}
             MessageBody::Load(_) | MessageBody::Tick => {}
+        }
+    }
+
+    /// Takes a task's requests, diagnostics and scroll changes.
+    fn finish_task(&mut self, task: TaskOut, t: f64, out: &mut TickOutput) {
+        out.requests.extend(task.requests);
+        self.diagnostics.extend(task.diagnostics);
+        for (thing, offset, zoom) in task.scrolls {
+            let hold = self.pipeline.scroll.entry(thing).or_default();
+            hold.offset = Some(offset);
+            if zoom.is_some() {
+                hold.zoom = zoom;
+            }
+            hold.fade.activity(t);
+            self.pipeline.invalidate();
         }
     }
 
@@ -274,17 +398,33 @@ impl Engine {
         view_of(&self.environment) != before
     }
 
-    /// The effective cursor at the pointer (schema/03 P3–P5), requested when
-    /// it differs from the last one sent.
+    /// The effective cursor (schema/03 P3–P5), requested when it differs
+    /// from the last one sent.
     fn cursor_request(&mut self) -> Option<Request> {
-        let pointer = self.pointer?;
+        let pointer = self.input.position?;
         let hits = &self.pipeline.hits;
         let painted = &self.pipeline.painted;
-        let hit = hit_test(hits, pointer).and_then(|thing| hits.iter().position(|h| h.id == thing));
-        let chain = std::iter::successors(hit, |&i| hits.get(i).and_then(|h| h.parent))
-            .filter_map(|i| painted.get(i).map(|p| p.cursor));
-        let resolved = cursor::resolve(chain);
-        let effective = cursor::effective(None, None, None, false, false, hit.map(|_| resolved));
+        let resolved_at = |index: Option<usize>| {
+            let chain = std::iter::successors(index, |&i| hits.get(i).and_then(|h| h.parent))
+                .filter_map(|i| painted.get(i).map(|p| p.cursor));
+            cursor::resolve(chain)
+        };
+        let point = Point::new(f64::from(pointer.x), f64::from(pointer.y));
+        let hit = hit_test(hits, point).and_then(|thing| hits.iter().position(|h| h.id == thing));
+        let capture = self.input.capture_target().and_then(|c| hits.iter().position(|h| h.id == c));
+        let gesture = self.input.claim().and_then(|kind| match kind {
+            ClaimKind::TextSelection => Some(cursor::GestureCursor::Fixed(Cursor::IBeam)),
+            ClaimKind::ScrollPan => Some(cursor::GestureCursor::Fixed(Cursor::Grabbing)),
+            _ => None,
+        });
+        let effective = cursor::effective(
+            gesture,
+            capture.map(|c| resolved_at(Some(c))),
+            None,
+            false,
+            false,
+            hit.map(|h| resolved_at(Some(h))),
+        );
         if self.cursor == Some(effective) {
             return None;
         }
@@ -311,6 +451,25 @@ impl Engine {
     pub fn frame_size(&self) -> desen_frame::Size {
         device_size(&view_of(&self.environment))
     }
+}
+
+/// Writes to the same storage address within a frame come down to the last
+/// (09 §5.2 item 3), which keeps its place.
+fn coalesce_storage(requests: &mut Vec<Request>) {
+    let mut keep = vec![true; requests.len()];
+    for (i, request) in requests.iter().enumerate() {
+        if let Request::StorageWrite { key, .. } = request {
+            let later = requests
+                .iter()
+                .skip(i + 1)
+                .any(|r| matches!(r, Request::StorageWrite { key: k, .. } if k == key));
+            if later && let Some(k) = keep.get_mut(i) {
+                *k = false;
+            }
+        }
+    }
+    let mut flags = keep.into_iter();
+    requests.retain(|_| flags.next().unwrap_or(true));
 }
 
 /// Scrollbar fades (S12): the earliest due time goes to `schedule`; returns

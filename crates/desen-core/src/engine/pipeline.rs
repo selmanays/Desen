@@ -20,6 +20,7 @@ use crate::text::{FontRegistry, TextMeasurer};
 use crate::value::{Record, Value};
 
 use super::draw::{Editing, Painted};
+use super::facts::{self, Facts};
 use super::hit::HitNode;
 use super::scene::{Geometry, Scene, SceneThing, ThingId};
 use super::style::{Leaves, ScrollState, layout_style};
@@ -63,6 +64,8 @@ pub(super) struct Entry {
     /// `geometry.position.z`: the order among siblings (G4).
     pub z: f64,
     pub text: Option<Shown>,
+    /// What input routing reads.
+    pub facts: Facts,
     /// The layout input, moved into the tree when the pass applies it.
     style: Style,
 }
@@ -200,6 +203,10 @@ pub struct Pipeline {
     list: Vec<SceneThing>,
     pub(super) entries: Vec<Entry>,
     children: Vec<(usize, NodeId)>,
+    /// Entry indices grouped by parent in child order, and per entry the
+    /// range of its children there.
+    kids: Vec<usize>,
+    kid_range: Vec<(u32, u32)>,
     pub(super) scroll: BTreeMap<ThingId, ScrollHold>,
     seen: Vec<Option<Seen>>,
     /// Applied layout input that no layout has computed yet.
@@ -234,6 +241,8 @@ impl Pipeline {
             list: Vec::new(),
             entries: Vec::new(),
             children: Vec::new(),
+            kids: Vec::new(),
+            kid_range: Vec::new(),
             scroll: BTreeMap::new(),
             seen: Vec::new(),
             pending: false,
@@ -272,6 +281,22 @@ impl Pipeline {
     /// density or direction changed, or engine-held state moved.
     pub fn invalidate(&mut self) {
         self.pending = true;
+    }
+
+    /// The listed thing's entry in the current pass.
+    pub(super) fn entry_of(&self, thing: ThingId) -> Option<&Entry> {
+        self.position_of(thing).and_then(|index| self.entries.get(index))
+    }
+
+    /// The index of the listed thing's entry in the current pass.
+    pub(super) fn index_of(&self, thing: ThingId) -> Option<usize> {
+        self.position_of(thing)
+    }
+
+    /// The children of the entry at `index`, in child order.
+    pub(super) fn children_of(&self, index: usize) -> &[usize] {
+        let (start, len) = self.kid_range.get(index).copied().unwrap_or((0, 0));
+        self.kids.get(start as usize..(start + len) as usize).unwrap_or_default()
     }
 
     /// Layout input is known to be dirty: the next frame lays out even
@@ -369,6 +394,8 @@ impl Pipeline {
                 Value::Number(z) if z.is_finite() => z,
                 _ => 0.0,
             };
+            let mut facts = facts::read(&mut leaves, kind, scroller, style.visible);
+            facts.derive(parent.and_then(|p| self.entries.get(p)).map(|e| &e.facts));
             let shown = if shows_text && style.visible {
                 let text_style = text_style(&mut leaves, direction);
                 if let Some(measurer) = self.measurer.as_mut() {
@@ -391,6 +418,7 @@ impl Pipeline {
                 scroller,
                 z,
                 text: shown,
+                facts,
                 style,
             });
         }
@@ -465,13 +493,30 @@ impl Pipeline {
             }
         }
         self.children.clear();
-        for entry in &self.entries {
+        self.kids.clear();
+        for (index, entry) in self.entries.iter().enumerate() {
             if let Some(parent) = entry.parent {
                 self.children.push((parent, entry.node));
+                self.kids.push(index);
             }
         }
         // A stable sort keeps each parent's children in listed order.
         self.children.sort_by_key(|&(parent, _)| parent);
+        let entries = &self.entries;
+        self.kids.sort_by_key(|&index| entries.get(index).and_then(|e| e.parent));
+        self.kid_range.clear();
+        self.kid_range.resize(self.entries.len(), (0, 0));
+        let mut at = 0;
+        while let Some(parent) = self.kids.get(at).and_then(|&i| self.entries.get(i)).and_then(|e| e.parent) {
+            let len = self.kids[at..]
+                .iter()
+                .take_while(|&&i| self.entries.get(i).and_then(|e| e.parent) == Some(parent))
+                .count();
+            if let Some(range) = self.kid_range.get_mut(parent) {
+                *range = (at as u32, len as u32);
+            }
+            at += len.max(1);
+        }
         let mut start = 0;
         while let Some(&(parent, _)) = self.children.get(start) {
             let end = start + self.children[start..].iter().take_while(|&&(p, _)| p == parent).count();

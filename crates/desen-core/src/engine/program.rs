@@ -1,0 +1,251 @@
+//! The running package as the engine drives it (spec 07 §3, §11, §12;
+//! 06 §4): tasks, dispatch, built-in writes to bind leaves and the task's
+//! shell effects.
+//!
+//! The runtime implements [`Program`]. An input task is `begin_task`, then
+//! `dispatch` for each event the engine routes, with the engine's
+//! built-ins in between (writing bind leaves with `write_bind` and
+//! readouts with `Scene::set_readout`), `drain_emits` after each input
+//! dispatch and its built-ins, and `end_task`, which settles the task and
+//! returns its effects (06 §4.4–§4.8, 07 §3.2).
+
+use std::rc::Rc;
+
+use desen_frame::{EnvironmentValues, Launch, Modality};
+
+use super::scene::{Geometry, Scene, SceneThing, ThingId};
+use crate::diag::Diagnostic;
+use crate::value::Value;
+
+/// An ontology event with its values for the filter arguments of the
+/// handler keys that select it (06 §3.2): `interaction.keyboard.key` with
+/// `[("name", "Enter"), ("phase", press)]`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Event {
+    pub path: &'static str,
+    pub filters: Vec<(Rc<str>, Value)>,
+}
+
+impl Event {
+    pub fn new(path: &'static str) -> Event {
+        Event { path, filters: Vec::new() }
+    }
+
+    pub fn with(mut self, name: &str, value: Value) -> Event {
+        self.filters.push((Rc::from(name), value));
+        self
+    }
+}
+
+/// A payload field read by calling it with a space (06 §4.2).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum PayloadCall {
+    /// `position(space)`: a point in viewport space.
+    Point { x: f64, y: f64 },
+    /// `delta(space)`: from one viewport point to another, converted.
+    Delta { from: (f64, f64), to: (f64, f64) },
+}
+
+/// A plain payload field, or a thing the program turns into its thing
+/// reference (`target`, `over`).
+#[derive(Debug, Clone, PartialEq)]
+pub enum Field {
+    Value(Value),
+    Thing(Option<ThingId>),
+}
+
+/// The payload of a dispatched event.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Payload {
+    /// The plain fields; `None` for an event without a payload.
+    pub fields: Option<Vec<(Rc<str>, Field)>>,
+    pub calls: Vec<(Rc<str>, PayloadCall)>,
+}
+
+impl Payload {
+    pub fn none() -> Payload {
+        Payload::default()
+    }
+
+    /// A payload with these plain fields and no calls.
+    pub fn of(fields: Vec<(Rc<str>, Field)>) -> Payload {
+        Payload { fields: Some(fields), calls: Vec::new() }
+    }
+
+    pub fn field(mut self, name: &str, value: Value) -> Payload {
+        self.fields.get_or_insert_with(Vec::new).push((Rc::from(name), Field::Value(value)));
+        self
+    }
+
+    pub fn thing(mut self, name: &str, thing: Option<ThingId>) -> Payload {
+        self.fields.get_or_insert_with(Vec::new).push((Rc::from(name), Field::Thing(thing)));
+        self
+    }
+
+    pub fn call(mut self, name: &str, call: PayloadCall) -> Payload {
+        self.fields.get_or_insert_with(Vec::new);
+        self.calls.push((Rc::from(name), call));
+        self
+    }
+
+    /// A plain field's value, for tests and adapters.
+    pub fn get(&self, name: &str) -> Option<&Field> {
+        self.fields.as_ref()?.iter().find(|(n, _)| &**n == name).map(|(_, f)| f)
+    }
+}
+
+/// What a dispatch did (06 §4.6, §9.5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Outcome {
+    /// `prevent` ran: the event's built-ins are cancelled.
+    pub prevented: bool,
+    /// `stop` ran.
+    pub stopped: bool,
+    /// A matching key ran an action, or `prevent` ran.
+    pub consumed: bool,
+}
+
+/// The kind of a task (07 §3.1) and whether it is a gesture chain (§3.6).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TaskKind {
+    Input { activation: bool },
+    FollowUp { activation: bool },
+    Layout,
+}
+
+/// The shell effects of a task, in commit order (07 §4.2).
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Effects {
+    /// `storage-write`s: address and blob (09 §5.5).
+    pub storage: Vec<([u8; 32], Vec<u8>)>,
+}
+
+/// The running package's side of the engine.
+pub trait Program: Scene {
+    /// The launch task (07 §11): environment, seed, storage snapshot and
+    /// the entry screen's mount.
+    fn launch(&mut self, geometry: &Geometry<'_>, launch: &Launch, t: f64) -> Effects;
+
+    /// An environment task (07 §12): `environment` is the full new
+    /// environment; the program writes what changed.
+    fn environment(&mut self, geometry: &Geometry<'_>, environment: &EnvironmentValues, t: f64) -> Effects;
+
+    /// Opens a task.
+    fn begin_task(&mut self, geometry: &Geometry<'_>, kind: TaskKind, t: f64);
+
+    /// Dispatches an event at a thing in the open task: capture and
+    /// bubble phases (06 §4.4). Built-ins and the emit queue come after.
+    fn dispatch(
+        &mut self,
+        geometry: &Geometry<'_>,
+        target: ThingId,
+        event: &Event,
+        payload: &Payload,
+    ) -> Outcome;
+
+    /// Dispatches an `input.commit` whose session ended because the input
+    /// became disabled or invisible: its keys still run (06 §4.11 item 7,
+    /// §9.3 item 5).
+    fn dispatch_ended_session(
+        &mut self,
+        geometry: &Geometry<'_>,
+        target: ThingId,
+        event: &Event,
+        payload: &Payload,
+    ) -> Outcome;
+
+    /// Dispatches the queued emitted events, first in first out (06 §4.8).
+    fn drain_emits(&mut self, geometry: &Geometry<'_>);
+
+    /// Settles the open task (maintenance, watchers) and returns its
+    /// effects (07 §3.2).
+    fn end_task(&mut self, geometry: &Geometry<'_>) -> Effects;
+
+    /// Sets `responsive.input.modality` before an input's dispatch (06
+    /// §7.7), without running handlers.
+    fn set_modality(&mut self, geometry: &Geometry<'_>, modality: Modality);
+
+    /// A built-in's write to a bind leaf (schema/00 §9.2): to the line's
+    /// lvalue when two-way, to the engine-held value when unset, nowhere
+    /// when one-way. Returns whether a value changed.
+    fn write_bind(&mut self, geometry: &Geometry<'_>, thing: ThingId, leaf: &str, value: Value) -> bool;
+
+    /// Runtime diagnostics since the last call, in order.
+    fn take_diagnostics(&mut self) -> Vec<Diagnostic>;
+}
+
+/// A scene without behavior: no handlers run, no state changes, nothing is
+/// stored. It lets the engine draw a scene alone, as headless drawing
+/// tests do.
+pub struct Inert<S>(pub S);
+
+impl<S: Scene> Scene for Inert<S> {
+    fn things(&mut self, out: &mut Vec<SceneThing>) {
+        self.0.things(out);
+    }
+
+    fn leaf(&mut self, geometry: &Geometry<'_>, thing: ThingId, path: &str) -> Value {
+        self.0.leaf(geometry, thing, path)
+    }
+
+    fn set_readout(&mut self, geometry: &Geometry<'_>, thing: ThingId, path: &str, value: Value) -> bool {
+        self.0.set_readout(geometry, thing, path, value)
+    }
+
+    fn layout_changed(&mut self) {
+        self.0.layout_changed();
+    }
+}
+
+impl<S: Scene> Program for Inert<S> {
+    fn launch(&mut self, _geometry: &Geometry<'_>, _launch: &Launch, _t: f64) -> Effects {
+        Effects::default()
+    }
+
+    fn environment(
+        &mut self,
+        _geometry: &Geometry<'_>,
+        _environment: &EnvironmentValues,
+        _t: f64,
+    ) -> Effects {
+        Effects::default()
+    }
+
+    fn begin_task(&mut self, _geometry: &Geometry<'_>, _kind: TaskKind, _t: f64) {}
+
+    fn dispatch(
+        &mut self,
+        _geometry: &Geometry<'_>,
+        _target: ThingId,
+        _event: &Event,
+        _payload: &Payload,
+    ) -> Outcome {
+        Outcome::default()
+    }
+
+    fn dispatch_ended_session(
+        &mut self,
+        _geometry: &Geometry<'_>,
+        _target: ThingId,
+        _event: &Event,
+        _payload: &Payload,
+    ) -> Outcome {
+        Outcome::default()
+    }
+
+    fn drain_emits(&mut self, _geometry: &Geometry<'_>) {}
+
+    fn end_task(&mut self, _geometry: &Geometry<'_>) -> Effects {
+        Effects::default()
+    }
+
+    fn set_modality(&mut self, _geometry: &Geometry<'_>, _modality: Modality) {}
+
+    fn write_bind(&mut self, _geometry: &Geometry<'_>, _thing: ThingId, _leaf: &str, _value: Value) -> bool {
+        false
+    }
+
+    fn take_diagnostics(&mut self) -> Vec<Diagnostic> {
+        Vec::new()
+    }
+}

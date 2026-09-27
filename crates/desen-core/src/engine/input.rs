@@ -1,0 +1,1210 @@
+//! Input routing (spec 06 §4–§9, schema/03): each input message is a task
+//! that dispatches its events through the program and runs the engine's
+//! built-ins with the interaction components: the pointer gesture machine
+//! and hover, keys and the built-in key chain, focus, wheel scrolling and
+//! zoom, and the focused text input's editing model.
+//!
+//! Hit-testing uses the last painted geometry (06 §4.2 item 6); nothing
+//! here lays out. Scroll changes and the text-input session reach the
+//! pipeline and the shell after the task.
+
+use std::collections::{BTreeMap, VecDeque};
+use std::rc::Rc;
+
+use desen_frame::{
+    ClipboardCommand, ClipboardInput, EnvironmentValues, KeyInput, KeyPhase, Modality, Modifiers, Os, Point,
+    PointerButton, PointerInput, PointerPhase, PointerType, Request, TextEvent, TextInputPhase,
+    TextInputSession, TextRange, WheelInput,
+};
+
+use crate::diag::Diagnostic;
+use crate::interaction::focus::{Focus, FocusTarget, FocusTree, TaskModality, press_focus};
+use crate::interaction::is_apple;
+use crate::interaction::keys::{KeyTracker, clipboard_command, sets_keyboard_modality, tab_direction};
+use crate::interaction::pointer::{
+    ClaimKind, FollowUp, HoverTracker, PointerEvent, PointerEventKind, PointerMachine, PointerStep,
+    PointerTree, PressHit,
+};
+use crate::interaction::scroll::{
+    ScrollTree, WheelOutcome, WheelRouter, scroll_key, scroll_key_target, wheel_delta_px,
+};
+use crate::interaction::text_edit::{
+    CommitCause, EditOutcome, InputConfig, SessionFields, TextInput, TextLayoutQuery,
+};
+use crate::layout;
+use crate::paint::Point64;
+use crate::text::input::InputGeometry;
+use crate::text::paragraph::{Paragraph, TextBox};
+use crate::text::segment::EngineUnicode;
+use crate::value::Value;
+
+use super::draw::Editing;
+use super::hit::hit_test;
+use super::pipeline::{Pipeline, number, point_value, record};
+use super::program::{Event, Outcome, Payload, PayloadCall, Program, TaskKind};
+use super::scene::ThingId;
+use super::tree::Tree;
+
+const UNICODE: EngineUnicode = EngineUnicode;
+
+/// A follow-up task (07 §3.3, 06 §4.9 item 6).
+#[derive(Debug, Clone, PartialEq)]
+enum Next {
+    Pointer(FollowUp<ThingId>),
+    DoubleClick(PointerEvent<ThingId>),
+    /// Enter or Space activation: a keyboard `click` (06 §6.7, P1).
+    KeyClick {
+        target: ThingId,
+        modifiers: Modifiers,
+    },
+}
+
+/// What a task hands back to the engine besides the program's own work.
+#[derive(Debug, Default)]
+pub(super) struct TaskOut {
+    pub requests: Vec<Request>,
+    /// New engine-held scroll offsets and zooms (S4, S6).
+    pub scrolls: Vec<(ThingId, layout::Point, Option<f64>)>,
+    /// A handler, `prevent` or a built-in used the input (06 §9.5).
+    pub consumed: bool,
+    pub diagnostics: Vec<Diagnostic>,
+}
+
+/// The readouts input routing maintains, as last written.
+#[derive(Debug, Default)]
+struct Written {
+    hovered: Vec<ThingId>,
+    captured: Vec<ThingId>,
+    pressed: Vec<ThingId>,
+    focus_within: Vec<ThingId>,
+    focused: Option<ThingId>,
+    focus_visible: Option<ThingId>,
+    editing: Option<ThingId>,
+}
+
+/// The engine's interaction state.
+pub(super) struct InputState {
+    pointer: PointerMachine<ThingId>,
+    hover: HoverTracker<ThingId>,
+    keys: KeyTracker<ThingId>,
+    pub focus: Focus<ThingId>,
+    wheel: WheelRouter<ThingId>,
+    /// The editing models of text inputs that have had focus, while they
+    /// stay mounted (the last selection returns with focus, I3).
+    texts: BTreeMap<ThingId, TextInput>,
+    /// The focused input's own scroll (I9), in its content px.
+    text_scroll: Point64,
+    /// Space activation is armed on this thing (06 §6.7 item 3).
+    space_armed: Option<ThingId>,
+    /// The pointer's position in viewport px while it is in the window.
+    pub position: Option<Point>,
+    /// The deepest thing hit at the pointer after the last hover update.
+    hit: Option<ThingId>,
+    queue: VecDeque<Next>,
+    /// The press whose leave commit already ran before its dispatch
+    /// (06 §9.3 item 4): its focus move commits nothing again.
+    committed: Option<ThingId>,
+    written: Written,
+    /// The text-input session last sent to the shell (09 §6.1).
+    session: Option<(ThingId, TextInputSession)>,
+}
+
+impl InputState {
+    pub fn new(env: &EnvironmentValues) -> Self {
+        InputState {
+            pointer: PointerMachine::new(env.density, env.multi_click),
+            hover: HoverTracker::new(),
+            keys: KeyTracker::new(),
+            focus: Focus::new(),
+            wheel: WheelRouter::new(),
+            texts: BTreeMap::new(),
+            text_scroll: Point64::default(),
+            space_armed: None,
+            position: None,
+            hit: None,
+            queue: VecDeque::new(),
+            committed: None,
+            written: Written::default(),
+            session: None,
+        }
+    }
+
+    /// An environment change the components read.
+    pub fn environment(&mut self, env: &EnvironmentValues) {
+        self.pointer.set_density(env.density);
+        self.pointer.set_multi_click(env.multi_click);
+    }
+}
+
+/// Everything a task step reaches.
+pub(super) struct Cx<'a> {
+    pub program: &'a mut dyn Program,
+    pub pipeline: &'a Pipeline,
+    pub env: &'a EnvironmentValues,
+    pub t: f64,
+    pub out: &'a mut TaskOut,
+}
+
+impl Cx<'_> {
+    fn tree(&self) -> Tree<'_> {
+        Tree::new(self.pipeline)
+    }
+
+    fn dispatch(&mut self, target: ThingId, event: &Event, payload: &Payload) -> Outcome {
+        let outcome = self.program.dispatch(&self.pipeline.geometry(), target, event, payload);
+        self.out.consumed |= outcome.consumed;
+        outcome
+    }
+
+    fn drain(&mut self) {
+        self.program.drain_emits(&self.pipeline.geometry());
+    }
+
+    fn leaf(&mut self, thing: ThingId, path: &str) -> Value {
+        self.program.leaf(&self.pipeline.geometry(), thing, path)
+    }
+
+    fn readout(&mut self, thing: ThingId, path: &str, value: Value) {
+        self.program.set_readout(&self.pipeline.geometry(), thing, path, value);
+    }
+
+    fn bind(&mut self, thing: ThingId, leaf: &str, value: Value) {
+        self.program.write_bind(&self.pipeline.geometry(), thing, leaf, value);
+    }
+
+    fn begin(&mut self, kind: TaskKind) {
+        self.program.begin_task(&self.pipeline.geometry(), kind, self.t);
+    }
+
+    fn end(&mut self) {
+        let effects = self.program.end_task(&self.pipeline.geometry());
+        for (key, value) in effects.storage {
+            self.out.requests.push(Request::StorageWrite { key, value });
+        }
+        let diagnostics = self.program.take_diagnostics();
+        self.out.diagnostics.extend(diagnostics);
+    }
+
+    fn modality(&mut self, modality: Modality) {
+        self.program.set_modality(&self.pipeline.geometry(), modality);
+    }
+
+    fn os(&self) -> Os {
+        self.env.os
+    }
+}
+
+fn sym(name: &str) -> Value {
+    Value::Symbol(Rc::from(name))
+}
+
+fn text(value: &str) -> Value {
+    Value::Text(Rc::from(value))
+}
+
+fn button_name(button: PointerButton) -> &'static str {
+    match button {
+        PointerButton::Primary => "primary",
+        PointerButton::Secondary => "secondary",
+        PointerButton::Middle => "middle",
+        PointerButton::Back => "back",
+        PointerButton::Forward => "forward",
+    }
+}
+
+fn type_name(pointer_type: PointerType) -> &'static str {
+    match pointer_type {
+        PointerType::Mouse => "mouse",
+        PointerType::Pen => "pen",
+        PointerType::Touch => "touch",
+    }
+}
+
+/// `desen::Modifiers`, with `mod` for the platform (06 §6.2 item 7).
+fn modifiers_value(m: Modifiers, os: Os) -> Value {
+    let mod_key = if is_apple(os) { m.cmd } else { m.ctrl };
+    record(&[
+        ("shift", Value::Boolean(m.shift)),
+        ("alt", Value::Boolean(m.alt)),
+        ("ctrl", Value::Boolean(m.ctrl)),
+        ("cmd", Value::Boolean(m.cmd)),
+        ("mod", Value::Boolean(mod_key)),
+    ])
+}
+
+fn point_call(p: Point) -> PayloadCall {
+    PayloadCall::Point { x: f64::from(p.x), y: f64::from(p.y) }
+}
+
+fn delta_call(position: Point, delta: Point) -> PayloadCall {
+    let to = (f64::from(position.x), f64::from(position.y));
+    PayloadCall::Delta { from: (to.0 - f64::from(delta.x), to.1 - f64::from(delta.y)), to }
+}
+
+/// A pointer event's name, filters and payload (schema/03 rows).
+fn pointer_event(e: &PointerEvent<ThingId>, os: Os) -> (Event, Payload) {
+    let button = e.button.unwrap_or(PointerButton::Primary);
+    let base = Payload::default()
+        .call("position", point_call(e.position))
+        .field("type", sym(type_name(e.pointer_type)))
+        .field("pressure", number(f64::from(e.pressure)))
+        .field("modifiers", modifiers_value(e.modifiers, os))
+        .thing("target", Some(e.target))
+        .thing("over", e.over);
+    match e.kind {
+        PointerEventKind::Press => (
+            Event::new("interaction.pointer.press").with("button", sym(button_name(button))),
+            base.field("button", sym(button_name(button))).field("count", number(f64::from(e.count))),
+        ),
+        PointerEventKind::Release => (
+            Event::new("interaction.pointer.release").with("button", sym(button_name(button))),
+            base.call("delta", delta_call(e.position, e.delta))
+                .field("button", sym(button_name(button)))
+                .field("cancelled", Value::Boolean(e.cancelled))
+                .field("moved", Value::Boolean(e.moved)),
+        ),
+        PointerEventKind::Move => {
+            (Event::new("interaction.pointer.move"), base.call("delta", delta_call(e.position, e.delta)))
+        }
+        PointerEventKind::Click => (
+            Event::new("interaction.pointer.click"),
+            base.call("delta", delta_call(e.position, e.delta))
+                .field("button", sym("primary"))
+                .field("count", number(f64::from(e.count))),
+        ),
+    }
+}
+
+impl InputState {
+    // --- tasks ------------------------------------------------------------
+
+    /// A mouse or pen input (06 §5). Touch is not part of the first engine.
+    pub fn pointer_input(&mut self, cx: &mut Cx<'_>, input: &PointerInput) {
+        if input.pointer_type == PointerType::Touch {
+            return;
+        }
+        self.position = match input.kind {
+            PointerPhase::Leave => None,
+            _ => Some(input.position),
+        };
+        let hit = self.position.and_then(|p| hit_at(cx.pipeline, p));
+        let activation = matches!(input.kind, PointerPhase::Down | PointerPhase::Up);
+        cx.begin(TaskKind::Input { activation });
+        cx.modality(Modality::Pointer);
+        self.focus.modality_changed(false);
+        // A primary press that takes focus from an editing input commits
+        // first, with the emits of the commit drained (06 §9.3 item 4).
+        self.committed = None;
+        if input.kind == PointerPhase::Down
+            && input.button.unwrap_or(PointerButton::Primary) == PointerButton::Primary
+            && let Some(target) = hit
+            && self.pointer.capture_target().is_none()
+            && let Some(editing) = self.editing_thing(cx)
+        {
+            let tree = cx.tree();
+            let lands = if tree.active(target) { press_focus(&tree, target) } else { None };
+            if lands != Some(editing) {
+                self.commit_leave(cx, editing);
+                self.committed = Some(editing);
+            }
+        }
+        let mut steps = Vec::new();
+        {
+            let tree = cx.tree();
+            let space = self.keys.is_held("Space");
+            self.pointer.input(input, cx.t, PressHit::thing(hit), &tree, space, &mut steps);
+        }
+        self.run_steps(cx, &mut steps, input.modifiers.shift);
+        self.update_hover(cx, hit);
+        self.update_capture(cx, hit);
+        cx.drain();
+        self.sync_editing(cx);
+        cx.end();
+        self.follow_ups(cx);
+    }
+
+    fn run_steps(&mut self, cx: &mut Cx<'_>, steps: &mut Vec<PointerStep<ThingId>>, shift: bool) {
+        let mut index = 0;
+        while let Some(step) = steps.get(index).copied() {
+            index += 1;
+            match step {
+                PointerStep::Dispatch(event) => {
+                    let (name, payload) = pointer_event(&event, cx.os());
+                    let outcome = cx.dispatch(event.target, &name, &payload);
+                    if event.kind == PointerEventKind::Press {
+                        self.pointer.press_dispatched(outcome.prevented, steps);
+                    }
+                }
+                PointerStep::PressBuiltins { target } => {
+                    let count = steps
+                        .iter()
+                        .find_map(|s| match s {
+                            PointerStep::Dispatch(e) if e.kind == PointerEventKind::Press => Some(e.count),
+                            _ => None,
+                        })
+                        .unwrap_or(1);
+                    self.press_builtins(cx, target, count, shift);
+                }
+                PointerStep::FollowUp(next) => self.queue.push_back(Next::Pointer(next)),
+                PointerStep::ClaimStart(_) => cx.out.consumed = true,
+                PointerStep::ClaimMove { claim, position, delta, .. } => match claim.kind {
+                    ClaimKind::TextSelection => self.drag_select(cx, claim.thing, position),
+                    ClaimKind::ScrollPan => self.pan(cx, claim.thing, delta),
+                    _ => {}
+                },
+                PointerStep::ClaimEnd { claim, .. } => {
+                    if claim.kind == ClaimKind::TextSelection
+                        && let Some(model) = self.texts.get_mut(&claim.thing)
+                    {
+                        model.pointer_release();
+                    }
+                }
+            }
+        }
+    }
+
+    /// The primary press built-ins (06 §7.4, schema/03 I3 Pointer): focus
+    /// moves to the innermost focusable ancestor-or-self, and a text input
+    /// puts its caret at the pointer.
+    fn press_builtins(&mut self, cx: &mut Cx<'_>, target: ThingId, count: u32, shift: bool) {
+        let lands = press_focus(&cx.tree(), target);
+        self.set_focus(cx, lands, TaskModality::Pointer, true);
+        let Some(input) = lands.filter(|&f| cx.tree().chain(target).any(|t| t == f)) else { return };
+        let Some(point) = self.position.and_then(|p| cx.tree().to_local(input, p)) else { return };
+        let Some(outcome) = self.with_layout(cx, input, |model, layout, t| {
+            model.pointer_press(point, count, shift, t, &UNICODE, layout)
+        }) else {
+            return;
+        };
+        self.apply(cx, input, outcome);
+    }
+
+    fn drag_select(&mut self, cx: &mut Cx<'_>, input: ThingId, position: Point) {
+        let Some(point) = cx.tree().to_local(input, position) else { return };
+        if let Some(outcome) =
+            self.with_layout(cx, input, |model, layout, t| model.pointer_drag(point, t, &UNICODE, layout))
+        {
+            self.apply(cx, input, outcome);
+        }
+    }
+
+    /// A scroll pan claim moved the pointer by `delta` (S6, 06 §5.6).
+    fn pan(&mut self, cx: &mut Cx<'_>, scroller: ThingId, delta: Point) {
+        let Some(s) = cx.tree().scroller(scroller) else { return };
+        let offset = s.scrolled_by(Point { x: -delta.x, y: -delta.y });
+        cx.out.scrolls.push((scroller, layout::Point::new(f64::from(offset.x), f64::from(offset.y)), None));
+    }
+
+    /// A wheel input (06 §5.10, schema/03 S8): dispatched to the deepest
+    /// hit thing (its nearest enabled ancestor, 06 §4.11 item 5), then the
+    /// scroll or zoom built-in unless prevented.
+    pub fn wheel_input(&mut self, cx: &mut Cx<'_>, input: &WheelInput) {
+        self.position = Some(input.position);
+        let hit = hit_at(cx.pipeline, input.position);
+        cx.begin(TaskKind::Input { activation: false });
+        cx.modality(Modality::Pointer);
+        let target = hit.and_then(|h| cx.tree().chain(h).find(|&t| cx.tree().active(t)));
+        let mut prevented = false;
+        if let Some(target) = target {
+            let page = Point { x: 0.0, y: 0.0 };
+            let wheel = wheel_delta_px(input, cx.env.scroll_line, page);
+            let payload = Payload::default()
+                .call("position", point_call(input.position))
+                .field("wheel", point_value(f64::from(wheel.x), f64::from(wheel.y)))
+                .field("modifiers", modifiers_value(input.modifiers, cx.os()))
+                .field("type", sym("mouse"))
+                .thing("target", Some(target))
+                .thing("over", hit);
+            prevented = cx.dispatch(target, &Event::new("interaction.pointer.wheel"), &payload).prevented;
+        }
+        let outcome = {
+            let tree = cx.tree();
+            self.wheel.wheel(input, cx.t, target, &tree, cx.env.scroll_line, prevented)
+        };
+        match outcome {
+            WheelOutcome::Scroll { scroller, offset } => {
+                let point = layout::Point::new(f64::from(offset.x), f64::from(offset.y));
+                cx.out.scrolls.push((scroller, point, None));
+                cx.out.consumed = true;
+            }
+            WheelOutcome::Zoom { scroller, zoom, offset } => {
+                let point = layout::Point::new(f64::from(offset.x), f64::from(offset.y));
+                cx.out.scrolls.push((scroller, point, Some(f64::from(zoom))));
+                cx.out.consumed = true;
+            }
+            WheelOutcome::Nothing => {}
+        }
+        self.update_hover(cx, hit);
+        cx.drain();
+        cx.end();
+        self.follow_ups(cx);
+    }
+
+    /// A key press, auto-repeat or release (06 §6).
+    pub fn key_input(&mut self, cx: &mut Cx<'_>, input: &KeyInput) {
+        let press = input.kind == KeyPhase::Down;
+        let activation = press && !matches!(input.key.as_str(), "Escape" | "Shift" | "Ctrl" | "Alt" | "Cmd");
+        let Some(root) = cx.tree().root_thing() else { return };
+        cx.begin(TaskKind::Input { activation });
+        if sets_keyboard_modality(input) {
+            cx.modality(Modality::Keyboard);
+            self.focus.modality_changed(true);
+        }
+        self.keys.set_modifiers(input.modifiers);
+        let focused = self.focused(cx);
+        let target = if press {
+            focused.unwrap_or(root)
+        } else {
+            match self.keys.key_up(input) {
+                Some(t) if cx.tree().can_receive(t) => t,
+                _ => focused.unwrap_or(root),
+            }
+        };
+        if press {
+            self.keys.key_down(input, Some(target));
+        }
+        let event = Event::new("interaction.keyboard.key")
+            .with("name", text(&input.key))
+            .with("phase", sym(if press { "press" } else { "release" }));
+        let payload = Payload::default()
+            .field("key", text(&input.key))
+            .field("physical", text(&input.physical))
+            .field("text", input.text.as_deref().map_or(Value::None, text))
+            .field("modifiers", modifiers_value(input.modifiers, cx.os()))
+            .field("repeat", Value::Boolean(input.repeat));
+        let outcome = cx.dispatch(target, &event, &payload);
+        if !outcome.prevented {
+            if press {
+                self.key_chain(cx, input, focused, root);
+            } else if input.key == "Space" {
+                // Space activation clicks on release (06 §6.7 item 3).
+                if let Some(armed) = self.space_armed.take()
+                    && focused == Some(armed)
+                    && cx.tree().can_receive(armed)
+                {
+                    self.queue.push_back(Next::KeyClick { target: armed, modifiers: input.modifiers });
+                    cx.out.consumed = true;
+                }
+            }
+        } else if !press && input.key == "Space" {
+            self.space_armed = None;
+        }
+        cx.drain();
+        self.sync_editing(cx);
+        cx.end();
+        self.follow_ups(cx);
+    }
+
+    /// The built-in key chain (06 §6.6) steps of the first engine: 1 text
+    /// editing, 4 Tab, 8 activation, 10 clipboard chords, 12 scroll keys.
+    fn key_chain(&mut self, cx: &mut Cx<'_>, input: &KeyInput, focused: Option<ThingId>, root: ThingId) {
+        // 1. Text editing in the focused input, Enter's commit included.
+        if let Some(thing) = focused.filter(|&f| self.is_text_input(cx, f)) {
+            let outcome =
+                self.with_layout(cx, thing, |model, layout, t| model.key(input, t, &UNICODE, layout));
+            if let Some(outcome) = outcome
+                && outcome.consumed
+            {
+                self.apply(cx, thing, outcome);
+                return;
+            }
+        }
+        // 4. Tab and shift+Tab (06 §7.9).
+        if let Some(direction) = tab_direction(input, cx.os()) {
+            let next = {
+                let tree = cx.tree();
+                self.focus.tab(&tree, direction).map(FocusTarget::thing)
+            };
+            if let Some(next) = next {
+                self.set_focus(cx, Some(next), TaskModality::Keyboard, false);
+                cx.out.consumed = true;
+            }
+            return;
+        }
+        // 8. Activation keys, web rules (06 §6.7).
+        let plain = !(input.modifiers.ctrl || input.modifiers.cmd || input.modifiers.alt);
+        if let Some(f) = focused
+            && plain
+            && !input.repeat
+            && matches!(input.key.as_str(), "Enter" | "Space")
+            && !self.is_text_input(cx, f)
+            && !cx.pipeline.entry_of(f).is_some_and(|e| e.scroller)
+        {
+            if input.key == "Enter" {
+                self.queue.push_back(Next::KeyClick { target: f, modifiers: input.modifiers });
+            } else {
+                self.space_armed = Some(f);
+            }
+            cx.out.consumed = true;
+            return;
+        }
+        // 10. Clipboard chords (M4, C13).
+        if let Some(command) = clipboard_command(input, cx.os()) {
+            let pasted = input.clipboard.as_ref().and_then(|c| c.text.clone());
+            self.clipboard(cx, command, pasted.as_deref(), focused.unwrap_or(root));
+            return;
+        }
+        // 12. Scroll keys (S9), from the focused thing or the root.
+        if let Some(key) = scroll_key(input) {
+            let found = {
+                let tree = cx.tree();
+                scroll_key_target(&tree, focused.unwrap_or(root), key)
+            };
+            if let Some((scroller, offset)) = found {
+                let point = layout::Point::new(f64::from(offset.x), f64::from(offset.y));
+                cx.out.scrolls.push((scroller, point, None));
+                cx.out.consumed = true;
+            }
+        }
+    }
+
+    /// A clipboard command: the `manipulation.clipboard.*` event at the
+    /// focused thing or the root, then the focused input's default (M4).
+    fn clipboard(
+        &mut self,
+        cx: &mut Cx<'_>,
+        command: ClipboardCommand,
+        pasted: Option<&str>,
+        target: ThingId,
+    ) {
+        let path = match command {
+            ClipboardCommand::Copy => "manipulation.clipboard.copy",
+            ClipboardCommand::Cut => "manipulation.clipboard.cut",
+            ClipboardCommand::Paste => "manipulation.clipboard.paste",
+        };
+        let mut payload = Payload::default().field("payload", Value::None);
+        if command == ClipboardCommand::Paste {
+            payload = payload
+                .field("files", Value::List(Rc::from(Vec::new())))
+                .field("text", pasted.map_or(Value::None, text))
+                .call("position", self.center_of(cx, target));
+        }
+        let outcome = cx.dispatch(target, &Event::new(path), &payload);
+        if outcome.prevented || !self.is_text_input(cx, target) {
+            return;
+        }
+        let Some(model) = self.texts.get_mut(&target) else { return };
+        let outcome = model.clipboard(command, pasted, cx.t, &UNICODE);
+        self.apply(cx, target, outcome);
+    }
+
+    /// A clipboard command from the platform's Edit menu or the text's edit
+    /// menu (09 §4.4 item 6).
+    pub fn clipboard_input(&mut self, cx: &mut Cx<'_>, input: &ClipboardInput) {
+        let Some(root) = cx.tree().root_thing() else { return };
+        cx.begin(TaskKind::Input { activation: true });
+        cx.modality(Modality::Pointer);
+        let target = self.focused(cx).unwrap_or(root);
+        self.clipboard(cx, input.command, input.text.as_deref(), target);
+        cx.drain();
+        self.sync_editing(cx);
+        cx.end();
+        self.follow_ups(cx);
+    }
+
+    /// The `select-all` command (09 §4.4 item 7): the focused text input's
+    /// whole value.
+    pub fn select_all_input(&mut self, cx: &mut Cx<'_>) {
+        cx.begin(TaskKind::Input { activation: false });
+        if let Some(thing) = self.focused(cx).filter(|&f| self.is_text_input(cx, f))
+            && let Some(model) = self.texts.get_mut(&thing)
+        {
+            let outcome = model.select_all(cx.t);
+            self.apply(cx, thing, outcome);
+        }
+        cx.drain();
+        cx.end();
+    }
+
+    /// A shell text event (09 §6.2): it edits the focused input, with the
+    /// composition events of 06 §6.8.
+    pub fn text_input(&mut self, cx: &mut Cx<'_>, event: &TextEvent) {
+        let activation = !matches!(event, TextEvent::Compose { .. } | TextEvent::ComposeCancel);
+        cx.begin(TaskKind::Input { activation });
+        cx.modality(Modality::Keyboard);
+        self.focus.modality_changed(true);
+        if let Some(thing) = self.focused(cx).filter(|&f| self.is_text_input(cx, f)) {
+            let composing = self.texts.get(&thing).is_some_and(|m| m.preedit().is_some());
+            let phase = match event {
+                TextEvent::Compose { .. } if composing => Some(("update", None)),
+                TextEvent::Compose { .. } => Some(("start", None)),
+                TextEvent::ComposeEnd { text } => Some(("end", Some(text.clone()))),
+                TextEvent::ComposeCancel if composing => Some(("end", Some(String::new()))),
+                _ => None,
+            };
+            let outcome =
+                self.with_layout(cx, thing, |model, layout, t| model.text_event(event, t, &UNICODE, layout));
+            if let Some(outcome) = outcome {
+                self.apply(cx, thing, outcome);
+            }
+            if let Some((phase, ended)) = phase {
+                let shown = match (&ended, event) {
+                    (Some(t), _) => t.clone(),
+                    (None, TextEvent::Compose { text, .. }) => text.clone(),
+                    _ => String::new(),
+                };
+                let composition = Event::new("interaction.keyboard.composition").with("phase", sym(phase));
+                cx.dispatch(thing, &composition, &Payload::default().field("text", text(&shown)));
+            }
+        }
+        cx.drain();
+        self.sync_editing(cx);
+        cx.end();
+        self.follow_ups(cx);
+    }
+
+    /// Runs the queued follow-up tasks, first in first out (07 §3.3).
+    fn follow_ups(&mut self, cx: &mut Cx<'_>) {
+        while let Some(next) = self.queue.pop_front() {
+            match next {
+                Next::Pointer(FollowUp::Click { event, double_click, .. }) => {
+                    let Some(target) = cx.tree().chain(event.target).find(|&t| cx.tree().can_receive(t))
+                    else {
+                        continue;
+                    };
+                    let event = PointerEvent { target, ..event };
+                    cx.begin(TaskKind::FollowUp { activation: true });
+                    let (name, payload) = pointer_event(&event, cx.os());
+                    cx.dispatch(target, &name, &payload);
+                    cx.drain();
+                    self.sync_editing(cx);
+                    cx.end();
+                    if double_click {
+                        self.queue.push_back(Next::DoubleClick(event));
+                    }
+                }
+                Next::DoubleClick(event) => {
+                    if !cx.tree().can_receive(event.target) {
+                        continue;
+                    }
+                    cx.begin(TaskKind::FollowUp { activation: true });
+                    let (_, payload) = pointer_event(&event, cx.os());
+                    cx.dispatch(event.target, &Event::new("interaction.pointer.double-click"), &payload);
+                    cx.drain();
+                    cx.end();
+                }
+                Next::Pointer(FollowUp::Context { position, button, pointer_type, modifiers }) => {
+                    let Some(target) = hit_at(cx.pipeline, position) else { continue };
+                    cx.begin(TaskKind::FollowUp { activation: true });
+                    let payload = Payload::default()
+                        .call("position", point_call(position))
+                        .field("button", sym(button_name(button)))
+                        .field("type", sym(type_name(pointer_type)))
+                        .field("modifiers", modifiers_value(modifiers, cx.os()))
+                        .thing("target", Some(target))
+                        .thing("over", Some(target));
+                    cx.dispatch(target, &Event::new("interaction.pointer.context"), &payload);
+                    cx.drain();
+                    cx.end();
+                }
+                Next::Pointer(FollowUp::NavigationBack) => {}
+                Next::KeyClick { target, modifiers } => {
+                    if !cx.tree().can_receive(target) {
+                        continue;
+                    }
+                    // P1: a click sent to the thing without hit-testing.
+                    cx.begin(TaskKind::FollowUp { activation: true });
+                    let payload = Payload::default()
+                        .call("position", self.center_of(cx, target))
+                        .call("delta", PayloadCall::Delta { from: (0.0, 0.0), to: (0.0, 0.0) })
+                        .field("button", sym("primary"))
+                        .field("type", sym("keyboard"))
+                        .field("pressure", number(0.0))
+                        .field("modifiers", modifiers_value(modifiers, cx.os()))
+                        .thing("target", Some(target))
+                        .thing("over", Some(target))
+                        .field("count", number(1.0));
+                    cx.dispatch(target, &Event::new("interaction.pointer.click"), &payload);
+                    cx.drain();
+                    self.sync_editing(cx);
+                    cx.end();
+                }
+            }
+        }
+    }
+
+    // --- hover, capture and pressed (06 §4.13, schema/03 rows) -------------
+
+    /// Hover at the pointer: `leave`s deepest first, then `enter`s
+    /// outermost first, each at its own thing, with the readouts.
+    fn update_hover(&mut self, cx: &mut Cx<'_>, hit: Option<ThingId>) {
+        self.hit = hit;
+        let mut leaves = Vec::new();
+        let mut enters = Vec::new();
+        {
+            let tree = cx.tree();
+            self.hover.update(hit, self.position.is_some(), &tree, &mut leaves, &mut enters);
+        }
+        let position = self.position.unwrap_or_default();
+        for (things, phase) in [(&leaves, "leave"), (&enters, "enter")] {
+            for &thing in things.iter() {
+                cx.readout(thing, "interaction.pointer.hovered", Value::Boolean(phase == "enter"));
+                let payload = Payload::default()
+                    .call("position", point_call(position))
+                    .field("type", sym("mouse"))
+                    .field("pressure", number(0.0))
+                    .field("modifiers", modifiers_value(self.keys.modifiers(), cx.os()))
+                    .thing("target", Some(thing));
+                let event = Event::new("interaction.pointer.hover").with("phase", sym(phase));
+                cx.dispatch(thing, &event, &payload);
+            }
+        }
+        self.written.hovered.retain(|t| !leaves.contains(t));
+        self.written.hovered.extend(enters);
+    }
+
+    /// `captured` along the capture target's chain and `pressed` where the
+    /// pointer is over it (schema/03 rows).
+    fn update_capture(&mut self, cx: &mut Cx<'_>, hit: Option<ThingId>) {
+        let tree = cx.tree();
+        let captured: Vec<ThingId> = self
+            .pointer
+            .capture_target()
+            .map(|c| tree.chain(c).filter(|&t| tree.active(t)).collect())
+            .unwrap_or_default();
+        let under: Vec<ThingId> = hit.map(|h| tree.chain(h).collect()).unwrap_or_default();
+        let pressed: Vec<ThingId> = captured.iter().copied().filter(|t| under.contains(t)).collect();
+        let old_captured = std::mem::replace(&mut self.written.captured, captured.clone());
+        let old_pressed = std::mem::replace(&mut self.written.pressed, pressed.clone());
+        write_set(cx, "interaction.pointer.captured", &old_captured, &captured);
+        write_set(cx, "interaction.pointer.pressed", &old_pressed, &pressed);
+    }
+
+    // --- focus ------------------------------------------------------------
+
+    fn focused(&self, cx: &Cx<'_>) -> Option<ThingId> {
+        self.focus.focused_thing().filter(|&f| cx.pipeline.entry_of(f).is_some())
+    }
+
+    fn is_text_input(&self, cx: &Cx<'_>, thing: ThingId) -> bool {
+        cx.pipeline.entry_of(thing).is_some_and(|e| e.facts.input.is_some())
+    }
+
+    /// The focused input while it edits (`content.text.editing`).
+    fn editing_thing(&self, cx: &Cx<'_>) -> Option<ThingId> {
+        let focused = self.focused(cx)?;
+        let edits = cx.pipeline.entry_of(focused).is_some_and(|e| e.facts.edits());
+        (edits && self.texts.get(&focused).is_some_and(TextInput::editing)).then_some(focused)
+    }
+
+    /// The input's leave commit (I4, 06 §9.3): its session ends and the
+    /// focus stays until the press's own built-ins move it.
+    fn commit_leave(&mut self, cx: &mut Cx<'_>, input: ThingId) {
+        let Some(model) = self.texts.get_mut(&input) else { return };
+        let mut outcome = model.focus_lost(cx.t, &UNICODE);
+        let commit = outcome.commit.take();
+        model.focus_gained(cx.t, true);
+        self.apply(cx, input, outcome);
+        if let Some(commit) = commit {
+            dispatch_commit(cx, input, &commit.value, commit.cause, commit.changed, false);
+        }
+    }
+
+    /// Moves focus (06 §7): the old input's session ends with its leave
+    /// commit, the focus readouts follow, and a newly focused text input
+    /// opens its editing model.
+    pub(super) fn set_focus(
+        &mut self,
+        cx: &mut Cx<'_>,
+        next: Option<ThingId>,
+        modality: TaskModality,
+        by_pointer: bool,
+    ) {
+        let old = self.focus.focused_thing();
+        {
+            let tree = cx.tree();
+            self.focus.set(&tree, next.map(FocusTarget::Thing), modality);
+        }
+        if old != next {
+            if let Some(old) = old
+                && let Some(model) = self.texts.get_mut(&old)
+            {
+                let mut outcome = model.focus_lost(cx.t, &UNICODE);
+                let commit = outcome.commit.take().filter(|_| self.committed != Some(old));
+                self.apply(cx, old, outcome);
+                if let Some(commit) = commit
+                    && cx.pipeline.entry_of(old).is_some()
+                {
+                    dispatch_commit(cx, old, &commit.value, commit.cause, commit.changed, false);
+                }
+            }
+            if let Some(next) = next
+                && self.is_text_input(cx, next)
+            {
+                self.text_scroll = Point64::default();
+                let value = match cx.leaf(next, "input.value") {
+                    Value::Text(v) => v,
+                    _ => Rc::from(""),
+                };
+                let config = config_of(cx, next);
+                let model = self.texts.entry(next).or_insert_with(|| TextInput::new(&value, config));
+                if model.value() != &*value {
+                    model.set_value_external(&value, false, cx.t, &UNICODE);
+                }
+                let outcome = model.focus_gained(cx.t, by_pointer);
+                self.apply(cx, next, outcome);
+            }
+        }
+        self.write_focus(cx);
+    }
+
+    /// `focused`, `focus-within`, `focus-visible` and `content.text.editing`.
+    fn write_focus(&mut self, cx: &mut Cx<'_>) {
+        let focused = self.focused(cx);
+        if self.written.focused != focused {
+            if let Some(old) = self.written.focused {
+                cx.bind(old, "interaction.focus.focused", Value::Boolean(false));
+            }
+            if let Some(new) = focused {
+                cx.bind(new, "interaction.focus.focused", Value::Boolean(true));
+            }
+            self.written.focused = focused;
+        }
+        let within: Vec<ThingId> = focused.map(|f| cx.tree().chain(f).collect()).unwrap_or_default();
+        let old = std::mem::replace(&mut self.written.focus_within, within.clone());
+        write_set(cx, "interaction.focus.focus-within", &old, &within);
+        let editable = focused.is_some_and(|f| {
+            cx.pipeline.entry_of(f).and_then(|e| e.facts.input.as_ref()).is_some_and(|i| i.editable)
+        });
+        let visible = focused.filter(|_| self.focus.focus_visible(editable));
+        if self.written.focus_visible != visible {
+            if let Some(old) = self.written.focus_visible {
+                cx.readout(old, "interaction.focus.focus-visible", Value::Boolean(false));
+            }
+            if let Some(new) = visible {
+                cx.readout(new, "interaction.focus.focus-visible", Value::Boolean(true));
+            }
+            self.written.focus_visible = visible;
+        }
+        let editing = self.editing_thing(cx);
+        if self.written.editing != editing {
+            if let Some(old) = self.written.editing {
+                cx.readout(old, "content.text.editing", Value::Boolean(false));
+            }
+            if let Some(new) = editing {
+                cx.readout(new, "content.text.editing", Value::Boolean(true));
+            }
+            self.written.editing = editing;
+        }
+    }
+
+    // --- the focused input ------------------------------------------------
+
+    /// Runs `f` on the input's model with its laid-out display text. The
+    /// paragraph is the last layout's; when edits since then changed the
+    /// display text, it is shaped again with the same style and box.
+    fn with_layout<R>(
+        &mut self,
+        cx: &mut Cx<'_>,
+        input: ThingId,
+        f: impl FnOnce(&mut TextInput, &InputGeometry<'_>, f64) -> R,
+    ) -> Option<R> {
+        let entry = cx.pipeline.entry_of(input)?;
+        let laid = cx.pipeline.layout.node(entry.node)?;
+        let content = laid.content_box;
+        let caret_width = entry.facts.input.as_ref().map_or(2.0, |i| i.caret_width);
+        let measurer = cx.pipeline.measurer.as_ref()?;
+        let current = measurer.paragraph(entry.node)?;
+        let model = self.texts.get_mut(&input)?;
+        let mut display = String::new();
+        model.display(&mut display);
+        let fresh;
+        let paragraph = if current.text() == display {
+            current
+        } else {
+            let mut p = Paragraph::new(measurer.fonts(), &display, current.style(), current.kind());
+            p.layout(TextBox::new(Some(content.width), Some(content.height)));
+            fresh = p;
+            &fresh
+        };
+        let origin = Point64::new(content.x, content.y);
+        let geometry = InputGeometry::new(paragraph, origin, self.text_scroll, caret_width);
+        let result = f(model, &geometry, cx.t);
+        let caret = model.display_caret();
+        self.text_scroll = geometry.reveal(caret);
+        Some(result)
+    }
+
+    /// Applies an edit's outcome: the value and selection writes (bind
+    /// leaves, I3), the readouts, a commit and a clipboard write.
+    fn apply(&mut self, cx: &mut Cx<'_>, input: ThingId, outcome: EditOutcome) {
+        if outcome.consumed || outcome.value_changed || outcome.selection_changed {
+            cx.out.consumed |= outcome.consumed;
+        }
+        let Some(model) = self.texts.get(&input) else { return };
+        if outcome.value_changed {
+            let value = text(model.value());
+            cx.bind(input, "input.value", value);
+        }
+        if outcome.selection_changed {
+            let TextRange { start, end } = model.selection_graphemes(&UNICODE);
+            let caret = model.caret_position(&UNICODE);
+            cx.bind(
+                input,
+                "input.selection",
+                record(&[("start", number(f64::from(start))), ("end", number(f64::from(end)))]),
+            );
+            cx.readout(input, "input.caret.position", number(f64::from(caret)));
+        }
+        if let Some(copy) = outcome.copy {
+            cx.out.requests.push(Request::ClipboardWrite { text: copy });
+        }
+        if let Some(commit) = outcome.commit {
+            dispatch_commit(cx, input, &commit.value, commit.cause, commit.changed, false);
+        }
+    }
+
+    /// After a task: an input value that changed outside the input's own
+    /// edits reaches the model (I6); new rows reach its configuration.
+    fn sync_editing(&mut self, cx: &mut Cx<'_>) {
+        if let Some(focused) = self.focus.focused_thing()
+            && cx.pipeline.entry_of(focused).is_none()
+        {
+            // An unmounted input dispatches nothing (I4).
+            self.focus.forget(focused);
+        }
+        let Some(thing) = self.focused(cx).filter(|&f| self.is_text_input(cx, f)) else {
+            self.write_focus(cx);
+            return;
+        };
+        let value = match cx.leaf(thing, "input.value") {
+            Value::Text(v) => v,
+            _ => Rc::from(""),
+        };
+        let config = config_of(cx, thing);
+        let Some(model) = self.texts.get_mut(&thing) else { return };
+        let mut outcome = model.set_config(config, cx.t, &UNICODE);
+        let commit = outcome.commit.take();
+        if model.value() != &*value {
+            let external = model.set_value_external(&value, false, cx.t, &UNICODE);
+            outcome.selection_changed |= external.selection_changed;
+        }
+        outcome.value_changed = false;
+        self.apply(cx, thing, outcome);
+        if let Some(commit) = commit {
+            dispatch_commit(cx, thing, &commit.value, commit.cause, commit.changed, true);
+        }
+        self.write_focus(cx);
+    }
+
+    /// The center of a thing's bounds, for synthesized events (P1).
+    fn center_of(&self, cx: &Cx<'_>, thing: ThingId) -> PayloadCall {
+        let b = cx.tree().bounds_of(thing).unwrap_or_default();
+        PayloadCall::Point { x: f64::from(b.x + b.width / 2.0), y: f64::from(b.y + b.height / 2.0) }
+    }
+
+    /// Forgets the models of unmounted inputs.
+    pub fn forget_unmounted(&mut self, pipeline: &Pipeline) {
+        self.texts.retain(|&thing, _| pipeline.entry_of(thing).is_some());
+        if let Some(armed) = self.space_armed
+            && pipeline.entry_of(armed).is_none()
+        {
+            self.space_armed = None;
+        }
+    }
+
+    /// The layout task's input part (07 §7.3 item 3) on the geometry just
+    /// painted: when the thing under a resting pointer changed or the
+    /// focused thing can no longer hold focus, hover, `pressed` and focus
+    /// follow in a layout task. Returns whether one ran.
+    pub fn after_paint(&mut self, cx: &mut Cx<'_>) -> bool {
+        let hit = self.position.and_then(|p| hit_at(cx.pipeline, p));
+        let lost = self.focus.focused_thing().filter(|&f| !cx.tree().focusable(f));
+        if hit == self.hit && lost.is_none() {
+            return false;
+        }
+        cx.begin(TaskKind::Layout);
+        if let Some(lost) = lost {
+            // 06 §7.5 item 3: the nearest focusable ancestor, or nothing. A
+            // mounted input that stopped editing commits (I4); its keys run
+            // even when it became disabled or invisible.
+            let mounted = cx.pipeline.entry_of(lost).is_some();
+            let next = if mounted {
+                let tree = cx.tree();
+                tree.chain(lost).skip(1).find(|&t| tree.focusable(t))
+            } else {
+                None
+            };
+            if mounted && let Some(model) = self.texts.get_mut(&lost) {
+                let mut outcome = model.focus_lost(cx.t, &UNICODE);
+                if let Some(commit) = outcome.commit.take() {
+                    dispatch_commit(cx, lost, &commit.value, commit.cause, commit.changed, true);
+                }
+            }
+            if !mounted {
+                self.focus.forget(lost);
+            }
+            {
+                let tree = cx.tree();
+                self.focus.set(&tree, None, TaskModality::Pointer);
+            }
+            if let Some(next) = next {
+                self.set_focus(cx, Some(next), TaskModality::Pointer, false);
+            }
+            self.write_focus(cx);
+        }
+        self.update_hover(cx, hit);
+        self.update_capture(cx, hit);
+        cx.drain();
+        cx.end();
+        true
+    }
+
+    /// The capture target of the pointer (schema/03 `captured`).
+    pub fn capture_target(&self) -> Option<ThingId> {
+        self.pointer.capture_target()
+    }
+
+    /// The running claimed gesture's kind (P3 item 1).
+    pub fn claim(&self) -> Option<ClaimKind> {
+        self.pointer.active_claim().map(|c| c.kind)
+    }
+
+    // --- output -----------------------------------------------------------
+
+    /// The focused input's editing state for layout and paint.
+    pub fn editing(&self, pipeline: &Pipeline, t: f64, caret_blink: Option<f64>) -> Option<Editing> {
+        let thing = self.focus.focused_thing()?;
+        pipeline.entry_of(thing)?.facts.input.as_ref()?;
+        let model = self.texts.get(&thing)?;
+        let mut display = String::new();
+        let preedit = model.display(&mut display);
+        let (start, end) = model.selection_range();
+        let selection = if preedit.is_some() { (0, 0) } else { (start, end) };
+        Some(Editing {
+            thing,
+            display,
+            selection,
+            caret: model.display_caret(),
+            caret_lit: model.config().editable && model.caret_visible(t, caret_blink),
+            preedit,
+            scroll: self.text_scroll,
+        })
+    }
+
+    /// When the caret next blinks, for the schedule (07 §2.3 item 3).
+    pub fn caret_due(&self, t: f64, caret_blink: Option<f64>) -> Option<f64> {
+        let thing = self.focus.focused_thing()?;
+        self.texts.get(&thing)?.caret_next_toggle(t, caret_blink)
+    }
+
+    /// The text-input session requests when the focused input's session
+    /// opened, changed or closed (09 §6.1).
+    pub fn session_requests(&mut self, pipeline: &Pipeline, out: &mut Vec<Request>) {
+        let focused = self.focus.focused_thing().filter(|&f| pipeline.entry_of(f).is_some());
+        let current = focused.and_then(|thing| {
+            let entry = pipeline.entry_of(thing)?;
+            let facts = entry.facts.input.as_ref()?;
+            let (keyboard_type, autocomplete) = (facts.keyboard_type.clone(), facts.autocomplete.clone());
+            let caret = self.caret_rect(pipeline, thing).unwrap_or_default();
+            let model = self.texts.get_mut(&thing)?;
+            let fields =
+                SessionFields { keyboard_type: &keyboard_type, autocomplete: autocomplete.as_deref() };
+            Some((thing, model.session(TextInputPhase::Update, caret, fields)))
+        });
+        let with = |session: &TextInputSession, phase| {
+            Request::TextInput(TextInputSession { phase, ..session.clone() })
+        };
+        match (self.session.take(), current) {
+            (None, None) => {}
+            (Some((_, old)), None) => out.push(with(&old, TextInputPhase::Close)),
+            (None, Some((thing, session))) => {
+                out.push(with(&session, TextInputPhase::Open));
+                self.session = Some((thing, session));
+            }
+            (Some((old_thing, old)), Some((thing, session))) => {
+                if old_thing != thing {
+                    out.push(with(&old, TextInputPhase::Close));
+                    out.push(with(&session, TextInputPhase::Open));
+                } else if old != session {
+                    out.push(with(&session, TextInputPhase::Update));
+                }
+                self.session = Some((thing, session));
+            }
+        }
+    }
+
+    /// The caret box of the focused input in logical window px.
+    fn caret_rect(&self, pipeline: &Pipeline, thing: ThingId) -> Option<desen_frame::Rect> {
+        let entry = pipeline.entry_of(thing)?;
+        let laid = pipeline.layout.node(entry.node)?;
+        let content = laid.content_box;
+        let paragraph = pipeline.measurer.as_ref()?.paragraph(entry.node)?;
+        let caret_width = entry.facts.input.as_ref().map_or(2.0, |i| i.caret_width);
+        let model = self.texts.get(&thing)?;
+        let geometry =
+            InputGeometry::new(paragraph, Point64::new(content.x, content.y), self.text_scroll, caret_width);
+        let local = geometry.caret_rect(model.display_caret().min(paragraph.text().len()));
+        let bounds = Tree::new(pipeline).bounds_of(thing)?;
+        let scale = if laid.frame.width > 0.0 { bounds.width / laid.frame.width as f32 } else { 1.0 };
+        Some(desen_frame::Rect::new(
+            bounds.x + local.x * scale,
+            bounds.y + local.y * scale,
+            local.width * scale,
+            local.height * scale,
+        ))
+    }
+}
+
+/// Dispatches `input.commit` with `{ value, cause, changed }` and drains
+/// its emits (06 §9.3). `ended` is a session that ended because the input
+/// became disabled or invisible: its keys still run (§4.11 item 7).
+fn dispatch_commit(
+    cx: &mut Cx<'_>,
+    input: ThingId,
+    value: &str,
+    cause: CommitCause,
+    changed: bool,
+    ended: bool,
+) {
+    let payload = Payload::default()
+        .field("value", text(value))
+        .field(
+            "cause",
+            sym(match cause {
+                CommitCause::Enter => "enter",
+                CommitCause::Leave => "leave",
+            }),
+        )
+        .field("changed", Value::Boolean(changed));
+    let event = Event::new("input.commit");
+    if ended {
+        cx.program.dispatch_ended_session(&cx.pipeline.geometry(), input, &event, &payload);
+    } else {
+        cx.dispatch(input, &event, &payload);
+    }
+    cx.drain();
+}
+
+/// Writes a boolean readout false where it left and true where it came.
+fn write_set(cx: &mut Cx<'_>, path: &str, old: &[ThingId], new: &[ThingId]) {
+    for &thing in old.iter().filter(|t| !new.contains(t)) {
+        cx.readout(thing, path, Value::Boolean(false));
+    }
+    for &thing in new.iter().filter(|t| !old.contains(t)) {
+        cx.readout(thing, path, Value::Boolean(true));
+    }
+}
+
+/// The deepest painted thing hit at `point` (06 §4.12).
+fn hit_at(pipeline: &Pipeline, point: Point) -> Option<ThingId> {
+    hit_test(&pipeline.hits, layout::Point::new(f64::from(point.x), f64::from(point.y)))
+}
+
+/// The model configuration from the input's rows (schema/03 I1–I9).
+fn config_of(cx: &Cx<'_>, thing: ThingId) -> InputConfig {
+    let entry = cx.pipeline.entry_of(thing);
+    let facts = entry.and_then(|e| e.facts.input.as_ref());
+    let editable_subtree = entry.is_some_and(|e| e.facts.editable_subtree);
+    InputConfig {
+        kind: facts.map_or(crate::interaction::text_edit::InputKind::Line, |f| f.kind),
+        editable: facts.is_some_and(|f| f.editable),
+        readonly: facts.is_some_and(|f| f.readonly) || !editable_subtree,
+        secure: facts.is_some_and(|f| f.secure),
+        case: facts.and_then(|f| f.case),
+        max_length: facts.and_then(|f| f.max_length),
+        own_undo: true,
+        rtl: entry.is_some_and(|e| e.direction == layout::Direction::Rtl),
+        os: cx.env.os,
+    }
+}

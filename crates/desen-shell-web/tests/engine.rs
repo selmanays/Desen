@@ -42,7 +42,7 @@ fn launch(width: f64, height: f64, density: f64) -> Message {
 }
 
 fn shell(scene: Fixed) -> Shell {
-    let engine = Engine::with_scene(Box::new(scene));
+    let engine = Engine::with_scene(scene);
     Shell::new(Box::new(engine), Box::new(Renderer::new()), Box::new(Renderer::new()))
 }
 
@@ -140,7 +140,7 @@ fn the_properties_panel_virtualizes_and_scrolls() {
     let playground = playground(300);
     let panel = playground.panel;
     let shared = Shared(Rc::new(RefCell::new(playground.scene)));
-    let engine = Engine::with_scene(Box::new(shared.clone()));
+    let engine = Engine::with_scene(shared.clone());
     let mut shell = Shell::new(Box::new(engine), Box::new(Renderer::new()), Box::new(Renderer::new()));
     shell.send(launch(f64::from(w), f64::from(h), 1.0));
     assert!(report(shell.tick(2.0)).frame.is_some());
@@ -187,7 +187,7 @@ fn playground_frame_times() {
     let panel = playground.panel;
     let field = playground.first_field.expect("a field");
     let shared = Shared(Rc::new(RefCell::new(playground.scene)));
-    let engine = Engine::with_scene(Box::new(shared.clone()));
+    let engine = Engine::with_scene(shared.clone());
     let mut shell = Shell::new(Box::new(engine), Box::new(Renderer::new()), Box::new(Renderer::new()));
     shell.send(launch(f64::from(w), f64::from(h), 1.0));
     let mut t = 2.0;
