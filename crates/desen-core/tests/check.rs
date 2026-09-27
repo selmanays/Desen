@@ -245,3 +245,55 @@ fn every_sample_package_is_checked() {
         println!("{}", show(&diagnostics));
     }
 }
+
+/// The codes of a small package whose `types.dsn` is `types` (none when
+/// empty) and whose entry screen `home` has the lines `body`.
+fn package_codes(types: &str, body: &str) -> Vec<&'static str> {
+    let manifest = "desen 1\n\npackage acme/test\n  version: \"0.0.0\"\n  engine: \"1.0\"\n  entry: home\n";
+    let home = format!("thing home\n{body}");
+    let files: Vec<(String, Vec<u8>)> =
+        [("package.dsn", manifest), ("screens/home.dsn", home.as_str()), ("types.dsn", types)]
+            .iter()
+            .filter(|(_, text)| !text.is_empty())
+            .map(|(path, text)| (path.to_string(), text.as_bytes().to_vec()))
+            .collect();
+    check_files(&files).1.iter().map(|d| d.code).collect()
+}
+
+/// A named union member is classified by what the name stands for, since
+/// named types are structural (05 §3.2 item 2, §3.3 item 4).
+#[test]
+fn named_union_members_are_classified_by_their_definitions() {
+    let codes = |source: &str| -> Vec<&'static str> {
+        let checked = desen_core::check::check_value("structure.parameters", source);
+        checked.diagnostics.iter().map(|d| d.code).collect()
+    };
+    // `desen::Space` is a symbol union and `desen::Point` a record.
+    assert_eq!(codes("{ $s: desen::Space | desen::Point }"), Vec::<&str>::new());
+    assert_eq!(codes("{ $s: desen::Space | desen::Modality | text }"), Vec::<&str>::new());
+    // `desen::Track` holds `length`, which is numeric like `number`.
+    assert_eq!(codes("{ $s: desen::Track | number }"), vec!["D2404"]);
+    assert_eq!(codes("{ $s: desen::Space | viewport }"), vec!["D2404"]);
+    assert_eq!(codes("{ $s: desen::Space | symbol }"), vec!["D2404"]);
+    assert_eq!(codes("{ $s: desen::Point | desen::Rect }"), vec!["D2404"]);
+
+    // A package's own names, in a parameter and in `types.dsn`.
+    let parameter = |ty: &str| format!("  structure.parameters: {{ $s: ({ty})? }}\n");
+    let size = "type Size = sm | md\n";
+    assert_eq!(package_codes(size, &parameter("Size | desen::Point")), Vec::<&str>::new());
+    assert_eq!(package_codes(size, &parameter("Size | md")), vec!["D2404"]);
+    let wide = "type Where = desen::Space | desen::Point\n\ntype Wide = desen::Track | number\n";
+    assert_eq!(package_codes(wide, &parameter("Where")), vec!["D2404"]);
+
+    // A join is a union only of kind-disjoint types (05 §5.6 items 8–9):
+    // a symbol union and a record are, `desen::Track` and `angle` are not.
+    let join = |a: &str, b: &str| {
+        format!(
+            "  structure.parameters: {{ $a: {a}, $b: {b}, $c: boolean = false }}\n  \
+             state.derived: {{ $d = $c ? $a : $b }}\n"
+        )
+    };
+    let space_or_point = join("desen::Space = viewport", "desen::Point = { x: 0, y: 0 }");
+    assert_eq!(package_codes("", &space_or_point), Vec::<&str>::new());
+    assert_eq!(package_codes("", &join("desen::Track = 0", "angle = 0deg")), vec!["D2403"]);
+}

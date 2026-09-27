@@ -166,7 +166,7 @@ impl Checker<'_> {
                     }
                     return Type::Any;
                 }
-                match Type::union(out) {
+                match Type::union_in(out, self.types) {
                     Ok(ty) => ty,
                     Err(e) => {
                         let message = match e {
@@ -404,7 +404,7 @@ impl Checker<'_> {
         if self.assignable(b, a) {
             return Some(a.clone());
         }
-        Type::union([a.clone(), b.clone()]).ok()
+        Type::union_in([a.clone(), b.clone()], self.types).ok()
     }
 }
 

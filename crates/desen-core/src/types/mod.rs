@@ -190,27 +190,58 @@ impl Type {
 
     /// Builds a union in normal form from any members: flattens nested
     /// unions, folds `none` and optionals into one outer `?`, merges symbol
-    /// members, drops `never`, and checks kind-disjointness.
+    /// members, drops `never`, and checks kind-disjointness (05 §3.2).
+    /// Named members stay names with no kind class, since nothing resolves
+    /// them here; `union_in` resolves them where the named types are known.
     pub fn union(members: impl IntoIterator<Item = Type>) -> Result<Type, UnionError> {
+        Type::union_in(members, &NoNames)
+    }
+
+    /// `union` with named members resolved through `env`: named types are
+    /// structural (05 §3.3 item 4), so a name is classified by what it
+    /// stands for (05 §3.2 item 2). A name for a union, an optional, `none`,
+    /// symbols or `symbol` is flattened like a nested union, so its symbols
+    /// merge with the others and its members are checked one by one. Any
+    /// other name keeps its place and takes its definition's kind class. A
+    /// name that does not resolve, that is defined as `any` (the stand-in of
+    /// a name whose definition is not known yet) or that leads back to
+    /// itself has no kind class and is checked only for repetition.
+    pub fn union_in(members: impl IntoIterator<Item = Type>, env: &dyn TypeEnv) -> Result<Type, UnionError> {
         let mut optional = false;
-        let mut flat: Vec<Type> = Vec::new();
-        let mut stack: Vec<Type> = members.into_iter().collect();
+        // Each member with its kind class, in order.
+        let mut flat: Vec<(Type, Option<KindClass>)> = Vec::new();
+        // Each pending member with the names expanded on the way to it.
+        let mut stack: Vec<(Type, Vec<TypeName>)> = members.into_iter().map(|m| (m, Vec::new())).collect();
         stack.reverse();
-        while let Some(member) = stack.pop() {
+        while let Some((member, mut seen)) = stack.pop() {
             match member {
                 Type::Never => {}
                 Type::None => optional = true,
                 Type::Any => return Err(UnionError::AnyMember),
                 Type::Optional(inner) => {
                     optional = true;
-                    stack.push(*inner);
+                    stack.push((*inner, seen));
                 }
                 Type::Union(inner) => {
                     for m in inner.iter().rev() {
-                        stack.push(m.clone());
+                        stack.push((m.clone(), seen.clone()));
                     }
                 }
-                other => flat.push(other),
+                Type::Named(name) => match definition(&name, env, &mut seen) {
+                    Some(
+                        definition @ (Type::Union(_)
+                        | Type::Optional(_)
+                        | Type::None
+                        | Type::Symbols(_)
+                        | Type::Symbol),
+                    ) => stack.push((definition, seen)),
+                    Some(definition) => flat.push((Type::Named(name), definition.structural_class())),
+                    None => flat.push((Type::Named(name), None)),
+                },
+                other => {
+                    let class = other.structural_class();
+                    flat.push((other, class));
+                }
             }
         }
 
@@ -219,7 +250,7 @@ impl Type {
         let mut symbol_members: Vec<Rc<str>> = Vec::new();
         let mut classes: BTreeSet<KindClass> = BTreeSet::new();
         let mut open_symbol = false;
-        for member in flat {
+        for (member, class) in flat {
             match member {
                 Type::Symbols(names) => {
                     if symbol_slot.is_none() {
@@ -244,7 +275,7 @@ impl Type {
                     if result.contains(&other) {
                         return Err(UnionError::Duplicate);
                     }
-                    if let Some(class) = other.structural_class()
+                    if let Some(class) = class
                         && !classes.insert(class)
                     {
                         return Err(UnionError::SameKindClass(class));
@@ -270,13 +301,13 @@ impl Type {
         Ok(if optional { Type::optional(core) } else { core })
     }
 
-    /// The kind class of a non-symbol, non-named member, without resolving
-    /// names. Named types are records unless they alias something else; the
-    /// checker resolves those with `kind_class`.
+    /// The kind class of a type written out, without resolving names: a
+    /// name has none of its own (`kind_class` resolves it), and neither has
+    /// a union, an optional, `none`, `never` or `any`.
     fn structural_class(&self) -> Option<KindClass> {
         Some(match self {
             Type::Number | Type::Length | Type::Angle => KindClass::Numeric,
-            Type::Map(_) | Type::Record(_) | Type::Named(_) => KindClass::Object,
+            Type::Map(_) | Type::Record(_) => KindClass::Object,
             Type::List(_) => KindClass::List,
             Type::Duration => KindClass::Duration,
             Type::Time => KindClass::Time,
@@ -296,20 +327,16 @@ impl Type {
             Type::Stream(_) => KindClass::Stream,
             Type::Action => KindClass::Action,
             Type::Symbol | Type::Symbols(_) => KindClass::Symbol,
-            Type::Never | Type::None | Type::Any | Type::Union(_) | Type::Optional(_) => return None,
+            Type::Never | Type::None | Type::Any | Type::Union(_) | Type::Optional(_) | Type::Named(_) => {
+                return None;
+            }
         })
     }
 
-    /// The kind class, resolving named aliases through `env`.
+    /// The kind class, resolving named types through `env` (05 §3.3 item 4).
     pub fn kind_class(&self, env: &dyn TypeEnv) -> Option<KindClass> {
         match self {
-            Type::Named(name) => match env.named(name) {
-                Some(def) => match &def.definition {
-                    Type::Named(_) => None,
-                    other => other.kind_class(env),
-                },
-                None => None,
-            },
+            Type::Named(name) => definition(name, env, &mut Vec::new())?.structural_class(),
             other => other.structural_class(),
         }
     }
@@ -324,6 +351,34 @@ impl Type {
             Type::Optional(inner) => (**inner).clone(),
             Type::None => Type::Never,
             other => other.clone(),
+        }
+    }
+}
+
+/// The environment of `Type::union`: it resolves no name.
+struct NoNames;
+
+impl TypeEnv for NoNames {
+    fn named(&self, _: &TypeName) -> Option<&NamedType> {
+        None
+    }
+}
+
+/// What `name` stands for: its definition, through names that alias other
+/// names. `seen` holds the names already expanded and gets the ones
+/// followed here. `None` when a name does not resolve, is defined as
+/// `any` or is in `seen`, so that it leads back to itself.
+fn definition(name: &TypeName, env: &dyn TypeEnv, seen: &mut Vec<TypeName>) -> Option<Type> {
+    let mut name = name.clone();
+    loop {
+        if seen.contains(&name) {
+            return None;
+        }
+        seen.push(name.clone());
+        match &env.named(&name)?.definition {
+            Type::Named(next) => name = next.clone(),
+            Type::Any => return None,
+            other => return Some(other.clone()),
         }
     }
 }
@@ -658,6 +713,58 @@ mod tests {
             Type::union([Type::Symbol, Type::Text]).map(|t| t.to_string()),
             Ok("symbol | text".to_string())
         );
+    }
+
+    /// 05 §3.2 item 2, §3.3 item 4: a named member is classified by what it
+    /// stands for, and a named union is flattened into the union.
+    #[test]
+    fn named_members_are_classified_by_their_definitions() {
+        let named = |name: &str| Type::Named(TypeName::local(name));
+        let point = Type::record([field("x", Type::Number), field("y", Type::Number)]);
+        let env = Env::default()
+            .with("Space", None, Type::symbols(["screen", "viewport"]))
+            .with("Mode", None, Type::symbols(["light", "dark"]))
+            .with("Point", None, point.clone())
+            .with("Track", None, Type::union([Type::Length, Type::symbols(["fit"])]).unwrap())
+            .with("Money", None, Type::Number)
+            .with("Amount", None, named("Money"))
+            .with("Maybe", None, Type::optional(Type::Text))
+            .with("Pending", None, Type::Any)
+            .with("Loop", None, Type::union([named("Loop"), Type::Text]).unwrap());
+        let union = |members: &[Type]| Type::union_in(members.to_vec(), &env).map(|t| t.to_string());
+
+        assert_eq!(union(&[named("Space"), named("Point")]), Ok("screen | viewport | Point".to_string()));
+        assert_eq!(
+            union(&[named("Space"), named("Mode")]),
+            Ok("screen | viewport | light | dark".to_string())
+        );
+        assert_eq!(union(&[named("Maybe"), Type::Number]), Ok("(text | number)?".to_string()));
+        assert_eq!(union(&[named("Amount"), Type::Text]), Ok("Amount | text".to_string()));
+        assert_eq!(union(&[named("Space"), Type::symbols(["viewport"])]), Err(UnionError::Duplicate));
+        assert_eq!(union(&[named("Space"), named("Space")]), Err(UnionError::Duplicate));
+        assert_eq!(union(&[named("Space"), Type::Symbol]), Err(UnionError::SymbolWithMembers));
+        assert_eq!(
+            union(&[named("Track"), Type::Number]),
+            Err(UnionError::SameKindClass(KindClass::Numeric))
+        );
+        assert_eq!(
+            union(&[named("Amount"), Type::Angle]),
+            Err(UnionError::SameKindClass(KindClass::Numeric))
+        );
+        assert_eq!(union(&[named("Point"), point]), Err(UnionError::SameKindClass(KindClass::Object)));
+        // A name defined as `any` or leading back to itself has no class.
+        assert_eq!(union(&[named("Pending"), named("Point")]), Ok("Pending | Point".to_string()));
+        assert_eq!(union(&[named("Loop"), Type::Number]), Ok("Loop | text | number".to_string()));
+        // Without an environment no name has a class.
+        assert_eq!(
+            Type::union([named("Money"), Type::Number]).map(|t| t.to_string()),
+            Ok("Money | number".to_string())
+        );
+
+        assert_eq!(named("Amount").kind_class(&env), Some(KindClass::Numeric));
+        assert_eq!(named("Space").kind_class(&env), Some(KindClass::Symbol));
+        assert_eq!(named("Track").kind_class(&env), None);
+        assert_eq!(named("Unknown").kind_class(&env), None);
     }
 
     #[test]
