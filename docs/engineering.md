@@ -81,6 +81,7 @@ desen-cli ──▶ desen-core
 - Web'de playground için hedef, kare başına 16 ms'nin altında kalmaktır.
 - Ölçümü kendi yazdığımız küçük bir benchmark aracı yapar. Performans kararları tahminle değil, ölçerek verilir.
 - Ölçüm kapıları: 10.000 ve 100.000 öğelik listeler ve playground'un seçim karesi, native ve WebAssembly'de.
+- Boyut kapısı: web'de engine kodu brotli ile sıkıştırılmış halde en çok 1,5 MB'tır; font'lar wasm'ın içinde değil, ayrı dosyalar olarak bir kez yüklenir ([web.md](web.md)). Bugün wasm 13,3 MB, sıkıştırılmış 4,1 MB; bunun 9,6 MB'ı font'tur.
 
 ## Çalışma şekli
 

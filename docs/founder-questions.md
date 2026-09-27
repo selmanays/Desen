@@ -4,6 +4,16 @@ Kurucunun sorgulamasıyla ortaya çıkan önemli konular. Her soru neyi açığa
 
 Durumlar: **açık** (karar bekliyor), **karara bağlandı** (uygulanmadı), **uygulanıyor**, **kapandı**.
 
+## 2026-09-27 — Geliştiricinin projesine ne kadar büyük bir şey gelecek?
+
+**Soru.** Proje klasörü GB'lara çıktı; bir geliştirici Desen arayüzünü projesine bağladığında da bu kadar büyük dosyalar mı oluşacak, engine ve renderer aşırı büyük mü olacak?
+
+**Açığa çıkardığı.** GB'lar geliştirme çıktıları (derleyici dosyaları, test binary'leri, ajan kopyaları); geliştiricinin reposuna sadece `.dsn` dosyaları (playground 48 KB) ve `bindings.json` girer, engine npm'den hazır gelir. Ama web'deki engine bugün 13,3 MB (sıkıştırılmış 4,1 MB) ve bunun 9,6 MB'ı gömülü font'lar; boyutu denetleyen bir kapı da yoktu.
+
+**Karar.** [engineering.md](engineering.md)'ye boyut kapısı eklendi: web'de engine kodu sıkıştırılmış halde en çok 1,5 MB, font'lar ayrı yüklenir ([web.md](web.md)).
+
+**Durum.** Karara bağlandı.
+
 ## 2026-09-27 — Web'e odaklanmak çok platformlu vizyonu bozdu mu?
 
 **Soru.** macOS, Linux, Windows, Android ve iOS dahil her platformu hedefliyoruz; web kararları odağı web'e kaydırıp vizyonu bozdu mu?
