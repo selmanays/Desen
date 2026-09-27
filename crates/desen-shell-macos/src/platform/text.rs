@@ -103,10 +103,12 @@ extern "C" fn insert_text(this: Id_, _cmd: Sel, string: Id_, replacement: NSRang
     })
 }
 
+/// A command goes as the press's `key` input once the press ends
+/// ([`crate::text_input::TextInputClient::do_command`]).
 extern "C" fn do_command(this: Id_, _cmd: Sel, _selector: Sel) {
-    let Some(state) = state_of(this) else { return };
-    let inputs = state.text.borrow_mut().do_command();
-    send_inputs(state, inputs);
+    if let Some(state) = state_of(this) {
+        state.text.borrow_mut().do_command();
+    }
 }
 
 extern "C" fn set_marked_text(this: Id_, _cmd: Sel, string: Id_, selected: NSRange, replacement: NSRange) {

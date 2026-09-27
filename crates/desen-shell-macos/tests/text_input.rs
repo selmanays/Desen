@@ -198,10 +198,16 @@ fn typed_presses_and_commands_edit_the_field() {
     assert_eq!(app.session().value, "hix");
     // Backspace is a command: the key goes without text and the core's
     // text editing deletes (schema/03 I3).
-    app.press(key(0x33, "\u{7f}"), |c| c.do_command());
+    app.press(key(0x33, "\u{7f}"), |c| {
+        c.do_command();
+        Vec::new()
+    });
     assert_eq!(app.session().value, "hi");
     // ArrowLeft moves the caret; the character viewer inserts there.
-    app.press(key(0x7B, "\u{F702}"), |c| c.do_command());
+    app.press(key(0x7B, "\u{F702}"), |c| {
+        c.do_command();
+        Vec::new()
+    });
     assert_eq!(app.session().selection, TextRange { start: 1, end: 1 });
     let inserted = app.client.insert_text("😀", None);
     app.send(inserted);
