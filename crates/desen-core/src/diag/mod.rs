@@ -5,6 +5,7 @@
 //! place; messages are written by the stage that knows the names involved
 //! (10 §2.3).
 
+#[rustfmt::skip]
 mod registry;
 
 use registry::REGISTRY;

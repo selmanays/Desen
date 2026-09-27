@@ -3,6 +3,7 @@
 //! The tables are generated from the domain files in `docs/language/schema`;
 //! the docs are the single source and a generator check keeps them in sync.
 
+#[rustfmt::skip]
 mod order_table;
 
 use order_table::{PATHS_BY_NAME, PATHS_IN_ORDER};
