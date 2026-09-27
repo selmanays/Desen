@@ -224,6 +224,9 @@ impl Runtime {
         }
         // The initial maintenance is not a follow-up transaction (07 §3.4).
         if let Some(entry) = cx.w.program.entry {
+            let screen = cx.w.program.def(entry).map(|d| d.name.clone()).unwrap_or_else(|| Rc::from(""));
+            let history = g.cell(globals::navigation_history(&screen));
+            cx.w.globals.insert("navigation.history", history);
             mount::add_slot(&mut cx, g, None, None, entry);
         }
         dispatch::drain(&mut cx, g);

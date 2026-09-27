@@ -1,12 +1,13 @@
 //! Global readouts (schema/00 §10.9): `data.schema.*` as values, and the
-//! environment readouts `responsive.*` and `system.window.*` from the
+//! environment readouts `responsive.*`, `system.window.*`, `system.permissions.*`
+//! and `system.clipboard.formats` from the
 //! shell's environment values (07 §11–§12, §17).
 
 use std::rc::Rc;
 
 use desen_frame::message::{
-    ColorScheme, Contrast, Direction, EnvironmentValues, Insets, Modality, Os, PointerKind, ShellKind,
-    Viewport,
+    ClipboardFormat, ColorScheme, Contrast, Direction, EnvironmentValues, Insets, Modality, Os, Permission,
+    Permissions, PointerKind, ShellKind, Viewport,
 };
 
 use crate::diag::{self, Severity};
@@ -146,10 +147,10 @@ pub fn default_environment() -> EnvironmentValues {
         scroll_line: None,
         suspended: false,
         clipboard_formats: None,
-        permissions: desen_frame::message::Permissions {
-            camera: desen_frame::message::Permission::Prompt,
-            microphone: desen_frame::message::Permission::Prompt,
-            notifications: desen_frame::message::Permission::Prompt,
+        permissions: Permissions {
+            camera: Permission::Prompt,
+            microphone: Permission::Prompt,
+            notifications: Permission::Prompt,
         },
     }
 }
@@ -253,7 +254,45 @@ pub fn environment_readouts(env: &EnvironmentValues) -> Vec<(&'static str, Value
         ("responsive.preference.text-scale", number(env.text_scale)),
         ("system.window.focused", Value::Boolean(env.window_focused)),
         ("system.window.fullscreen", Value::Boolean(env.fullscreen)),
+        ("system.permissions.camera", permission(env.permissions.camera)),
+        ("system.permissions.microphone", permission(env.permissions.microphone)),
+        ("system.permissions.notifications", permission(env.permissions.notifications)),
+        (
+            "system.clipboard.formats",
+            env.clipboard_formats.as_ref().map_or(Value::None, |formats| {
+                Value::list(
+                    formats
+                        .iter()
+                        .map(|f| {
+                            Value::symbol(match f {
+                                ClipboardFormat::PlainText => "plain-text",
+                                ClipboardFormat::Files => "files",
+                                ClipboardFormat::Payload => "payload",
+                            })
+                        })
+                        .collect(),
+                )
+            }),
+        ),
     ]
+}
+
+fn permission(p: Permission) -> Value {
+    Value::symbol(match p {
+        Permission::Granted => "granted",
+        Permission::Denied => "denied",
+        Permission::Prompt => "prompt",
+        Permission::Unsupported => "unsupported",
+    })
+}
+
+/// `navigation.history` (schema/04): the destination stack, bottom first;
+/// this runtime has the entry screen's one destination.
+pub fn navigation_history(screen: &str) -> Value {
+    Value::list(vec![record(vec![
+        ("screen", Value::text(screen)),
+        ("arguments", Value::record(Record::new())),
+    ])])
 }
 
 /// A `desen::Environment` record (05 §4) of the environment values.
