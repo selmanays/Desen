@@ -4,6 +4,21 @@ Kurucunun sorgulamasıyla ortaya çıkan önemli konular. Her soru neyi açığa
 
 Durumlar: **açık** (karar bekliyor), **karara bağlandı** (uygulanmadı), **uygulanıyor**, **kapandı**.
 
+## 2026-09-27 — Frontend geliştiriciyi gereksiz kılan yolda mıyız?
+
+**Soru.** Arayüzü kodlanmaktan kurtaran bir altyapı mı geliştiriyoruz; frontend geliştirici ihtiyacını ortadan kaldıracak yolda mıyız?
+
+**Açığa çıkardığı.**
+- **Kanıtlanan:** Playground'daki editör hiç frontend kodu olmadan çalışan etkileşimli bir arayüz: state, event'ler, listeler, doğrulama, kalıcılık. Evrensel davranışlar (Tab, seçim, pano, IME, kaydırma) engine'den kendiliğinden geliyor.
+- **Henüz kanıtlanmayan:**
+  1. Tasarımcının davranışı kod yazmadan, basit bir editörle kurması (#4, #9, #16). Playground'un dosyaları metin olarak yazıldı; bugünkü editör sadece property değerlerini düzenliyor. Ürünün en büyük riski budur.
+  2. Backend bağlantısı: contract, `bindings.json` ve HTTP (#11).
+  3. Dilin tamamının engine'de çalışması: navigation, overlay'ler, timer'lar, undo; `docs/samples` örnekleri.
+  4. Üretime hazırlık: ölçek, GPU renderer, native shell'ler, görseller, web'de bulunabilirlik.
+- Frontend işi ortadan kalkmıyor, yer değiştiriyor: bir kısmı bir kez ve herkes için engine'e, bir kısmı editörün sadeliğine gidiyor; geliştiriciye binding'ler kalıyor.
+
+**Durum.** Açık. İddia 1. ve 2. madde kanıtlanınca doğru olur.
+
 ## 2026-09-27 — Tembellik SEO'yu ve siteyi ziyaret eden ajanları olumsuz etkiler mi?
 
 **Soru.** Görünmeyen kısım maddeleşmezse DOM tam oluşmaz; web'de arama motorları ve siteyi ziyaret eden yapay zekâ ajanları eksik bir sayfa görmez mi?
