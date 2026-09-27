@@ -12,21 +12,21 @@ pub const MULTI_CLICK_MS: f64 = 500.0;
 /// CARET_BLINK: one on or off phase; fallback of `caret-blink`.
 pub const CARET_BLINK_MS: f64 = 500.0;
 /// WHEEL_LINE: px per wheel line; fallback of `scroll-line`.
-pub const WHEEL_LINE_PX: f32 = 40.0;
+pub const WHEEL_LINE_PX: f64 = 40.0;
 /// WHEEL_SEQUENCE_GAP: a longer gap between wheel inputs starts a new sequence.
 pub const WHEEL_SEQUENCE_GAP_MS: f64 = 150.0;
 /// WHEEL_ZOOM: each wheel input multiplies the zoom by 2^(−wheel.y ÷ this).
 pub const WHEEL_ZOOM_DIVISOR: f64 = 100.0;
 /// SCROLL_KEY_STEP: px per arrow key.
-pub const SCROLL_KEY_STEP_PX: f32 = 40.0;
+pub const SCROLL_KEY_STEP_PX: f64 = 40.0;
 /// SCROLL_PAGE: the fraction of the viewport length a page key scrolls.
-pub const SCROLL_PAGE_FRACTION: f32 = 0.9;
+pub const SCROLL_PAGE_FRACTION: f64 = 0.9;
 /// SCROLLBAR: inset from the scroller's edges.
-pub const SCROLLBAR_INSET_PX: f32 = 2.0;
+pub const SCROLLBAR_INSET_PX: f64 = 2.0;
 /// SCROLLBAR: the hit strip is the thickness plus this.
-pub const SCROLLBAR_HIT_EXTRA_PX: f32 = 4.0;
+pub const SCROLLBAR_HIT_EXTRA_PX: f64 = 4.0;
 /// SCROLLBAR: the smallest thumb length.
-pub const SCROLLBAR_MIN_THUMB_PX: f32 = 20.0;
+pub const SCROLLBAR_MIN_THUMB_PX: f64 = 20.0;
 /// SCROLLBAR: how long an `auto` scrollbar stays visible after activity.
 pub const SCROLLBAR_VISIBLE_MS: f64 = 1000.0;
 /// SCROLLBAR: how long the fade-out takes.
@@ -56,9 +56,9 @@ pub fn effective_caret_blink(setting: Option<f64>) -> f64 {
 
 /// The wheel line length: the platform's `scroll-line` setting, else
 /// WHEEL_LINE.
-pub fn effective_wheel_line(setting: Option<f64>) -> f32 {
+pub fn effective_wheel_line(setting: Option<f64>) -> f64 {
     match setting {
-        Some(px) if px.is_finite() && px > 0.0 => px as f32,
+        Some(px) if px.is_finite() && px > 0.0 => px,
         _ => WHEEL_LINE_PX,
     }
 }

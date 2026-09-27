@@ -369,14 +369,14 @@ fn scrollbars(
     leaves: &mut dyn Leaves,
     scroll: &layout::ScrollState,
     frame: layout::Rect,
-    fade: f32,
+    fade: f64,
     rtl: bool,
 ) -> Option<Scrollbars> {
     let visibility = leaves.leaf("scroll.scrollbar.visibility");
     let opacity = match symbol(&visibility) {
         Some("hidden") => return None,
         Some("visible") => 1.0,
-        _ => f64::from(fade),
+        _ => fade,
     };
     if symbol(&leaves.leaf("scroll.pan.bounds")) == Some("unbounded") {
         return None;

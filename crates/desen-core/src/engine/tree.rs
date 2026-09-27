@@ -29,23 +29,30 @@ impl<'a> Tree<'a> {
 
     /// The thing's painted border box in viewport px, if it was laid out.
     pub fn bounds_of(&self, id: ThingId) -> Option<Rect> {
-        let node = self.entry(id)?.node;
-        let r = self
-            .pipeline
-            .layout
-            .bounds(&self.pipeline.tree, node, SpaceRef::Space(layout::Space::Viewport))
-            .ok()?;
+        let r = self.viewport_bounds(id)?;
         Some(Rect::new(r.x as f32, r.y as f32, r.width as f32, r.height as f32))
+    }
+
+    /// [`Tree::bounds_of`] in f64 px, as layout computes it (L14).
+    pub fn viewport_bounds(&self, id: ThingId) -> Option<layout::Rect> {
+        let node = self.entry(id)?.node;
+        let viewport = SpaceRef::Space(layout::Space::Viewport);
+        self.pipeline.layout.bounds(&self.pipeline.tree, node, viewport).ok()
     }
 
     /// A point in viewport px converted to the thing's local px.
     pub fn to_local(&self, id: ThingId, point: Point) -> Option<Point> {
-        let node = self.entry(id)?.node;
         let p = layout::Point::new(f64::from(point.x), f64::from(point.y));
+        let q = self.local_point(id, p)?;
+        Some(Point { x: q.x as f32, y: q.y as f32 })
+    }
+
+    /// [`Tree::to_local`] in f64 px.
+    pub fn local_point(&self, id: ThingId, point: layout::Point) -> Option<layout::Point> {
+        let node = self.entry(id)?.node;
         let local = SpaceRef::Space(layout::Space::Local);
         let viewport = SpaceRef::Space(layout::Space::Viewport);
-        let q = self.pipeline.layout.convert_point(&self.pipeline.tree, node, p, viewport, local).ok()?;
-        Some(Point { x: q.x as f32, y: q.y as f32 })
+        self.pipeline.layout.convert_point(&self.pipeline.tree, node, point, viewport, local).ok()
     }
 
     /// The layer root: the first listed thing.
@@ -171,20 +178,20 @@ impl ScrollTree for Tree<'_> {
             return None;
         }
         let state = self.pipeline.layout.node(entry.node)?.scroll?;
-        let viewport = self.bounds_of(id)?;
+        let viewport = self.viewport_bounds(id)?;
         Some(Scroller {
             axis: facts.axis,
             viewport,
-            content: Point { x: state.content_size.width as f32, y: state.content_size.height as f32 },
-            offset: Point { x: state.offset.x as f32, y: state.offset.y as f32 },
-            zoom: state.zoom as f32,
-            zoom_min: facts.zoom_min as f32,
-            zoom_max: facts.zoom_max as f32,
+            content: layout::Point::new(state.content_size.width, state.content_size.height),
+            offset: state.offset,
+            zoom: state.zoom,
+            zoom_min: facts.zoom_min,
+            zoom_max: facts.zoom_max,
             zoom_origin_center: facts.zoom_origin_center,
             unbounded: facts.unbounded,
             chain: facts.chain,
-            offset_one_way: false,
-            zoom_one_way: false,
+            offset_one_way: facts.sources.offset_one_way(),
+            zoom_one_way: facts.sources.zoom_one_way(),
             rtl: entry.direction == Direction::Rtl,
         })
     }

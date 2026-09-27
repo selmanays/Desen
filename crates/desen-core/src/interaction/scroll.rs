@@ -2,16 +2,19 @@
 //! keys (S9), scrollbars (S12) and revealing a target (06 §7.8).
 //!
 //! Offsets are world px (content px before zoom, S2); wheel and key
-//! amounts are viewport px and divide by the zoom. Snapping (S11),
+//! amounts are viewport px and divide by the zoom. Like layout, the model
+//! computes in f64 logical px and never rounds (schema/01 L14): only the
+//! positions and deltas that arrive in messages are f32. Snapping (S11),
 //! momentum and overscroll bounce are not modelled here.
 
-use desen_frame::{GesturePhase, KeyInput, KeyPhase, Point, Rect, WheelInput, WheelUnit};
+use desen_frame::{GesturePhase, KeyInput, KeyPhase, WheelInput, WheelUnit};
 
 use super::constants::{
     SCROLL_KEY_STEP_PX, SCROLL_PAGE_FRACTION, SCROLLBAR_FADE_MS, SCROLLBAR_HIT_EXTRA_PX, SCROLLBAR_INSET_PX,
     SCROLLBAR_MIN_THUMB_PX, SCROLLBAR_VISIBLE_MS, WHEEL_SEQUENCE_GAP_MS, WHEEL_ZOOM_DIVISOR,
     effective_wheel_line,
 };
+use crate::layout::{Point, Rect};
 
 /// `scroll.axis`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -40,9 +43,9 @@ pub struct Scroller {
     /// The content size (S3) in world px.
     pub content: Point,
     pub offset: Point,
-    pub zoom: f32,
-    pub zoom_min: f32,
-    pub zoom_max: f32,
+    pub zoom: f64,
+    pub zoom_min: f64,
+    pub zoom_max: f64,
     /// `scroll.zoom.origin: center` (else `pointer`).
     pub zoom_origin_center: bool,
     /// `scroll.pan.bounds: unbounded`.
@@ -57,21 +60,21 @@ pub struct Scroller {
     pub rtl: bool,
 }
 
-fn finite_or(value: f32, fallback: f32) -> f32 {
+fn finite_or(value: f64, fallback: f64) -> f64 {
     if value.is_finite() { value } else { fallback }
 }
 
 impl Scroller {
     /// The effective zoom range: a bound that is not positive counts as 1
     /// and a `max` below `min` as `min` (schema/03 rows).
-    pub fn zoom_range(&self) -> (f32, f32) {
+    pub fn zoom_range(&self) -> (f64, f64) {
         let min = if self.zoom_min.is_finite() && self.zoom_min > 0.0 { self.zoom_min } else { 1.0 };
         let max = if self.zoom_max.is_finite() && self.zoom_max > 0.0 { self.zoom_max } else { 1.0 };
         (min, max.max(min))
     }
 
     /// The zoom in use, clamped to the range.
-    pub fn effective_zoom(&self) -> f32 {
+    pub fn effective_zoom(&self) -> f64 {
         let (min, max) = self.zoom_range();
         finite_or(self.zoom, 1.0).clamp(min, max)
     }
@@ -83,8 +86,8 @@ impl Scroller {
     }
 
     /// `scroll.extent` at `zoom` (S3).
-    pub fn extent_at(&self, zoom: f32) -> Point {
-        let axis_extent = |scrolls: bool, content: f32, viewport: f32| {
+    pub fn extent_at(&self, zoom: f64) -> Point {
+        let axis_extent = |scrolls: bool, content: f64, viewport: f64| {
             if scrolls { (finite_or(content, 0.0) - finite_or(viewport, 0.0) / zoom).max(0.0) } else { 0.0 }
         };
         Point {
@@ -100,9 +103,9 @@ impl Scroller {
 
     /// Clamps an offset at `zoom` (S4): `0..extent` on scrolled axes unless
     /// unbounded, 0 on the others.
-    pub fn clamp_offset_at(&self, offset: Point, zoom: f32) -> Point {
+    pub fn clamp_offset_at(&self, offset: Point, zoom: f64) -> Point {
         let extent = self.extent_at(zoom);
-        let axis = |scrolls: bool, value: f32, extent: f32| {
+        let axis = |scrolls: bool, value: f64, extent: f64| {
             let value = finite_or(value, 0.0);
             match (scrolls, self.unbounded) {
                 (false, _) => 0.0,
@@ -135,7 +138,7 @@ impl Scroller {
     /// Zooms to `zoom` keeping the world point under viewport point `p`
     /// (relative to the viewport's top-left) fixed (S6). Returns the
     /// clamped zoom and the offset.
-    pub fn zoom_about(&self, zoom: f32, p: Point) -> (f32, Point) {
+    pub fn zoom_about(&self, zoom: f64, p: Point) -> (f64, Point) {
         let (min, max) = self.zoom_range();
         let old = self.effective_zoom();
         let new = finite_or(zoom, old).clamp(min, max);
@@ -179,7 +182,7 @@ pub trait ScrollTree {
 /// The wheel delta in px (09 §4.4 item 3): lines use the `scroll-line`
 /// setting or WHEEL_LINE, pages the viewport length (WHEEL_PAGE).
 pub fn wheel_delta_px(input: &WheelInput, scroll_line: Option<f64>, page: Point) -> Point {
-    let (x, y) = (finite_or(input.delta.x, 0.0), finite_or(input.delta.y, 0.0));
+    let (x, y) = (finite_or(f64::from(input.delta.x), 0.0), finite_or(f64::from(input.delta.y), 0.0));
     match input.unit {
         WheelUnit::Px => Point { x, y },
         WheelUnit::Line => {
@@ -197,7 +200,7 @@ pub enum WheelOutcome<I> {
     /// latched scroller cannot use the delta; the input is still consumed.
     Scroll { scroller: I, offset: Point },
     /// Set the scroller's zoom and offset.
-    Zoom { scroller: I, zoom: f32, offset: Point },
+    Zoom { scroller: I, zoom: f64, offset: Point },
     /// No built-in work: no scroller or zoom target, or the input was
     /// prevented.
     Nothing,
@@ -303,13 +306,13 @@ impl<I: Copy + PartialEq> WheelRouter<I> {
                 let Some(scroller) = tree.scroller(id) else { return WheelOutcome::Nothing };
                 let page = Point { x: scroller.viewport.width, y: scroller.viewport.height };
                 let delta = wheel_delta_px(input, scroll_line, page);
-                let factor = exp2(-f64::from(delta.y) / WHEEL_ZOOM_DIVISOR) as f32;
+                let factor = exp2(-delta.y / WHEEL_ZOOM_DIVISOR);
                 let p = if scroller.zoom_origin_center {
                     Point { x: scroller.viewport.width / 2.0, y: scroller.viewport.height / 2.0 }
                 } else {
                     Point {
-                        x: input.position.x - scroller.viewport.x,
-                        y: input.position.y - scroller.viewport.y,
+                        x: f64::from(input.position.x) - scroller.viewport.x,
+                        y: f64::from(input.position.y) - scroller.viewport.y,
                     }
                 };
                 let (zoom, offset) = scroller.zoom_about(scroller.effective_zoom() * factor, p);
@@ -387,7 +390,7 @@ pub fn scroll_key_offset(scroller: &Scroller, key: ScrollKey) -> Point {
     let page =
         SCROLL_PAGE_FRACTION * if vertical { scroller.viewport.height } else { scroller.viewport.width };
     // Toward the end of the primary axis; horizontal end is logical.
-    let forward = |amount: f32| {
+    let forward = |amount: f64| {
         if vertical {
             Point { x: 0.0, y: amount }
         } else if scroller.rtl {
@@ -476,7 +479,7 @@ pub fn reveal(target: Rect, scrollers: &[Scroller], out: &mut Vec<Point>) {
 /// How far (viewport px) content must move so `[start, start + len)` shows
 /// in `[view, view + view_len)`; a longer target aligns its start edge,
 /// the right edge when `rtl`.
-fn needed_shift(start: f32, len: f32, view: f32, view_len: f32, rtl: bool) -> f32 {
+fn needed_shift(start: f64, len: f64, view: f64, view_len: f64, rtl: bool) -> f64 {
     let end = start + len;
     let view_end = view + view_len;
     if len > view_len {
@@ -508,7 +511,7 @@ pub struct Scrollbars {
 /// The scrollbars a scroller has (S12 presence and geometry). The vertical
 /// bar is on the end side (left in `rtl`), the horizontal at the bottom;
 /// when both exist each track stops short of the other bar.
-pub fn scrollbars(scroller: &Scroller, thickness: f32) -> Scrollbars {
+pub fn scrollbars(scroller: &Scroller, thickness: f64) -> Scrollbars {
     let thickness = finite_or(thickness, 0.0).max(0.0);
     let zoom = scroller.effective_zoom();
     let extent = scroller.extent_at(zoom);
@@ -545,7 +548,7 @@ pub fn scrollbars(scroller: &Scroller, thickness: f32) -> Scrollbars {
 }
 
 /// The thumb's start within the track and its length.
-fn thumb_span(track: f32, visible: f32, content: f32, offset: f32, extent: f32) -> (f32, f32) {
+fn thumb_span(track: f64, visible: f64, content: f64, offset: f64, extent: f64) -> (f64, f64) {
     let fraction = if content > 0.0 { (visible / content).clamp(0.0, 1.0) } else { 1.0 };
     let len = (track * fraction).max(SCROLLBAR_MIN_THUMB_PX).min(track);
     let travel = track - len;
@@ -559,8 +562,8 @@ pub fn thumb_drag_offset(
     scroller: &Scroller,
     vertical: bool,
     start_offset: Point,
-    drag: f32,
-    thickness: f32,
+    drag: f64,
+    thickness: f64,
 ) -> Point {
     let bars = scrollbars(scroller, thickness);
     let bar = if vertical { bars.vertical } else { bars.horizontal };
@@ -583,7 +586,7 @@ pub fn thumb_drag_offset(
 
 /// A track press pages once toward the pointer (S12). `at` is the press
 /// position along the bar's axis in the scroller's local px.
-pub fn track_press_offset(scroller: &Scroller, vertical: bool, at: f32, thickness: f32) -> Point {
+pub fn track_press_offset(scroller: &Scroller, vertical: bool, at: f64, thickness: f64) -> Point {
     let bars = scrollbars(scroller, thickness);
     let bar = if vertical { bars.vertical } else { bars.horizontal };
     let Some(bar) = bar else { return scroller.offset };
@@ -630,7 +633,7 @@ impl ScrollbarFade {
     }
 
     /// The opacity at `t`, 0..1.
-    pub fn opacity(&self, t: f64) -> f32 {
+    pub fn opacity(&self, t: f64) -> f64 {
         if self.hovered {
             return 1.0;
         }
@@ -639,7 +642,7 @@ impl ScrollbarFade {
         if since <= SCROLLBAR_VISIBLE_MS {
             1.0
         } else if since < SCROLLBAR_VISIBLE_MS + SCROLLBAR_FADE_MS {
-            (1.0 - (since - SCROLLBAR_VISIBLE_MS) / SCROLLBAR_FADE_MS) as f32
+            1.0 - (since - SCROLLBAR_VISIBLE_MS) / SCROLLBAR_FADE_MS
         } else {
             0.0
         }
@@ -669,11 +672,11 @@ mod tests {
 
     use super::*;
 
-    fn p(x: f32, y: f32) -> Point {
+    fn p(x: f64, y: f64) -> Point {
         Point { x, y }
     }
 
-    fn vertical(content: f32, viewport: f32) -> Scroller {
+    fn vertical(content: f64, viewport: f64) -> Scroller {
         Scroller {
             axis: ScrollAxis::Vertical,
             viewport: Rect::new(0.0, 0.0, 100.0, viewport),
@@ -693,8 +696,8 @@ mod tests {
 
     fn wheel(y: f32) -> WheelInput {
         WheelInput {
-            position: p(10.0, 10.0),
-            delta: p(0.0, y),
+            position: desen_frame::Point { x: 10.0, y: 10.0 },
+            delta: desen_frame::Point { x: 0.0, y },
             unit: WheelUnit::Px,
             modifiers: Modifiers::default(),
             source: WheelSource::Mouse,
@@ -761,6 +764,31 @@ mod tests {
         s.zoom_max = 0.5;
         assert_eq!(s.zoom_range(), (1.0, 1.0));
         assert!(!s.zoomable());
+    }
+
+    #[test]
+    fn far_offsets_and_zoom_steps_are_not_rounded() {
+        // An unbounded canvas 2e7 px from its origin, where f32 steps by 2.
+        let mut canvas = vertical(1000.0, 200.0);
+        canvas.axis = ScrollAxis::Both;
+        canvas.unbounded = true;
+        canvas.zoom_min = 0.1;
+        canvas.zoom_max = 8.0;
+        canvas.offset = p(20_000_000.0, 0.0);
+        assert!(canvas.can_move(p(1.0, 0.0)));
+        assert_eq!(canvas.scrolled_by(p(1.0, 0.0)), p(20_000_001.0, 0.0));
+        let tree = Tree { scrollers: vec![Some(canvas)] };
+        let mut input = wheel(0.0);
+        input.delta.x = 1.0;
+        let mut router = WheelRouter::new();
+        assert_eq!(
+            router.wheel(&input, 0.0, Some(0), &tree, None, false),
+            WheelOutcome::Scroll { scroller: 0, offset: p(20_000_001.0, 0.0) }
+        );
+        // A zoom step reads back as the number it is.
+        let (zoom, offset) = canvas.zoom_about(1.1, p(100.0, 0.0));
+        assert_eq!(zoom, 1.1);
+        assert_eq!(offset, p(20_000_100.0 - 100.0 / 1.1, 0.0));
     }
 
     #[test]
@@ -882,7 +910,7 @@ mod tests {
         let tree = Tree { scrollers: vec![Some(canvas), None, None] };
         let mut input = wheel(-100.0);
         input.modifiers.ctrl = true;
-        input.position = p(150.0, 100.0);
+        input.position = desen_frame::Point { x: 150.0, y: 100.0 };
         let mut router = WheelRouter::new();
         let out = router.wheel(&input, 0.0, Some(2), &tree, None, false);
         // The world point under the pointer (150, 150) stays put at zoom 2.

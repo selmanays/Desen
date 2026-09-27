@@ -41,7 +41,7 @@ use crate::value::Value;
 
 use super::draw::Editing;
 use super::hit::hit_test;
-use super::pipeline::{Pipeline, number, point_value, record};
+use super::pipeline::{Pipeline, Scrolled, number, point_value, record};
 use super::program::{Event, Outcome, Payload, PayloadCall, Program, TaskKind};
 use super::scene::ThingId;
 use super::tree::Tree;
@@ -67,7 +67,7 @@ struct BarHit {
     vertical: bool,
     on_thumb: bool,
     /// The point along the bar's axis, in the scroller's local px.
-    along: f32,
+    along: f64,
 }
 
 /// A running thumb drag: where the offset started.
@@ -75,7 +75,7 @@ struct BarHit {
 struct BarDrag {
     scroller: ThingId,
     vertical: bool,
-    start: Point,
+    start: layout::Point,
 }
 
 /// What a task hands back to the engine besides the program's own work.
@@ -83,7 +83,7 @@ struct BarDrag {
 pub(super) struct TaskOut {
     pub requests: Vec<Request>,
     /// New engine-held scroll offsets and zooms (S4, S6).
-    pub scrolls: Vec<(ThingId, layout::Point, Option<f64>)>,
+    pub scrolls: Vec<Scrolled>,
     /// The scroller whose scrollbar hit strip is under the pointer, when a
     /// pointer input moved it (S12 `auto` shows the bar there).
     pub strip: Option<Option<ThingId>>,
@@ -359,7 +359,7 @@ impl InputState {
                         Some(BarDrag { scroller: b.scroller, vertical: b.vertical, start: s.offset });
                 } else {
                     let offset = track_press_offset(&s, b.vertical, b.along, thickness);
-                    self.scroll_to(cx, b.scroller, offset, None);
+                    self.scroll_to(cx, b.scroller, offset, None, false);
                 }
             }
         }
@@ -481,8 +481,8 @@ impl InputState {
     /// A scroll pan claim moved the pointer by `delta` (S6, 06 §5.6).
     fn pan(&mut self, cx: &mut Cx<'_>, scroller: ThingId, delta: Point) {
         let Some(s) = cx.tree().scroller(scroller) else { return };
-        let offset = s.scrolled_by(Point { x: -delta.x, y: -delta.y });
-        self.scroll_to(cx, scroller, offset, None);
+        let offset = s.scrolled_by(layout::Point::new(-f64::from(delta.x), -f64::from(delta.y)));
+        self.scroll_to(cx, scroller, offset, None, false);
     }
 
     /// The thumb moved `total` px from its press point (S12: the offset
@@ -491,21 +491,27 @@ impl InputState {
         let Some(drag) = self.bar_drag else { return };
         let Some(s) = cx.tree().scroller(drag.scroller) else { return };
         let thickness = scroll_thickness(cx, drag.scroller);
-        let along = if drag.vertical { total.y } else { total.x };
+        let along = f64::from(if drag.vertical { total.y } else { total.x });
         let offset = thumb_drag_offset(&s, drag.vertical, drag.start, along, thickness);
-        self.scroll_to(cx, drag.scroller, offset, None);
+        self.scroll_to(cx, drag.scroller, offset, None, false);
     }
 
     /// A built-in scroll: the engine-held offset (and zoom) and the bind
-    /// leaves they write (schema/00 §9, S4, S6).
-    fn scroll_to(&mut self, cx: &mut Cx<'_>, scroller: ThingId, offset: Point, zoom: Option<f32>) {
-        let point = layout::Point::new(f64::from(offset.x), f64::from(offset.y));
-        let zoom = zoom.map(f64::from);
-        cx.bind(scroller, "scroll.offset", point_value(point.x, point.y));
+    /// leaves they write (schema/00 §9, S4, S6). `reveal`: it shows a
+    /// focused thing (06 §7.8), which anchoring leaves as given (S13).
+    fn scroll_to(
+        &mut self,
+        cx: &mut Cx<'_>,
+        scroller: ThingId,
+        offset: layout::Point,
+        zoom: Option<f64>,
+        reveal: bool,
+    ) {
+        cx.bind(scroller, "scroll.offset", point_value(offset.x, offset.y));
         if let Some(z) = zoom {
             cx.bind(scroller, "scroll.zoom.value", number(z));
         }
-        cx.out.scrolls.push((scroller, point, zoom));
+        cx.out.scrolls.push(Scrolled { thing: scroller, offset, zoom, reveal });
         cx.out.consumed = true;
     }
 
@@ -522,11 +528,11 @@ impl InputState {
         if let Some(target) = target {
             // A page is the window's length here: the scroller that takes
             // the wheel is chosen after the dispatch (S8).
-            let page = Point { x: cx.env.viewport.width as f32, y: cx.env.viewport.height as f32 };
+            let page = layout::Point::new(cx.env.viewport.width, cx.env.viewport.height);
             let wheel = wheel_delta_px(input, cx.env.scroll_line, page);
             let payload = Payload::default()
                 .call("position", point_call(input.position))
-                .field("wheel", point_value(f64::from(wheel.x), f64::from(wheel.y)))
+                .field("wheel", point_value(wheel.x, wheel.y))
                 .field("modifiers", modifiers_value(input.modifiers, cx.os()))
                 .field("type", sym("mouse"))
                 .thing("target", Some(target))
@@ -538,8 +544,10 @@ impl InputState {
             self.wheel.wheel(input, cx.t, target, &tree, cx.env.scroll_line, prevented)
         };
         match outcome {
-            WheelOutcome::Scroll { scroller, offset } => self.scroll_to(cx, scroller, offset, None),
-            WheelOutcome::Zoom { scroller, zoom, offset } => self.scroll_to(cx, scroller, offset, Some(zoom)),
+            WheelOutcome::Scroll { scroller, offset } => self.scroll_to(cx, scroller, offset, None, false),
+            WheelOutcome::Zoom { scroller, zoom, offset } => {
+                self.scroll_to(cx, scroller, offset, Some(zoom), false)
+            }
             WheelOutcome::Nothing => {}
         }
         self.update_hover(cx, hit);
@@ -677,7 +685,7 @@ impl InputState {
                 scroll_key_target(&tree, focused.unwrap_or(root), key)
             };
             if let Some((scroller, offset)) = found {
-                self.scroll_to(cx, scroller, offset, None);
+                self.scroll_to(cx, scroller, offset, None, false);
             }
         }
     }
@@ -1316,12 +1324,12 @@ impl InputState {
     pub fn reveal_focused(&mut self, cx: &mut Cx<'_>) -> bool {
         let Some(thing) = self.reveal.take() else { return false };
         let tree = cx.tree();
-        let Some(target) = tree.bounds_of(thing) else { return false };
+        let Some(target) = tree.viewport_bounds(thing) else { return false };
         let chain: Vec<ThingId> = tree.chain(thing).skip(1).filter(|&t| tree.scroller(t).is_some()).collect();
         let scrollers: Vec<_> = chain.iter().filter_map(|&t| tree.scroller(t)).collect();
         let mut offsets = Vec::new();
         reveal(target, &scrollers, &mut offsets);
-        let moved: Vec<(ThingId, Point)> = chain
+        let moved: Vec<(ThingId, layout::Point)> = chain
             .iter()
             .zip(&scrollers)
             .zip(offsets)
@@ -1333,7 +1341,7 @@ impl InputState {
         }
         cx.begin(TaskKind::Layout);
         for (scroller, offset) in moved {
-            self.scroll_to(cx, scroller, offset, None);
+            self.scroll_to(cx, scroller, offset, None, true);
         }
         cx.drain();
         cx.end();
@@ -1481,18 +1489,19 @@ fn write_set(cx: &mut Cx<'_>, path: &str, old: &[ThingId], new: &[ThingId]) {
 /// the hit thing whose strip holds the point wins.
 fn scrollbar_at(cx: &Cx<'_>, hit: Option<ThingId>, point: Point) -> Option<BarHit> {
     let tree = cx.tree();
-    let inside = |r: desen_frame::Rect, p: Point| {
+    let inside = |r: layout::Rect, p: layout::Point| {
         p.x >= r.x && p.x < r.x + r.width && p.y >= r.y && p.y < r.y + r.height
     };
+    let point = layout::Point::new(f64::from(point.x), f64::from(point.y));
     for thing in tree.chain(hit?) {
         let Some(facts) = cx.pipeline.entry_of(thing).and_then(|e| e.facts.scroll) else { continue };
         if !facts.bars {
             continue;
         }
-        let (Some(scroller), Some(local)) = (tree.scroller(thing), tree.to_local(thing, point)) else {
+        let (Some(scroller), Some(local)) = (tree.scroller(thing), tree.local_point(thing, point)) else {
             continue;
         };
-        let bars = scrollbars(&scroller, facts.thickness as f32);
+        let bars = scrollbars(&scroller, facts.thickness);
         for (vertical, bar) in [(true, bars.vertical), (false, bars.horizontal)] {
             if let Some(bar) = bar
                 && inside(bar.hit, local)
@@ -1520,8 +1529,8 @@ fn content_box(cx: &Cx<'_>, input: ThingId) -> Option<layout::Rect> {
 }
 
 /// `scroll.scrollbar.thickness` of a scroller.
-fn scroll_thickness(cx: &Cx<'_>, scroller: ThingId) -> f32 {
-    cx.pipeline.entry_of(scroller).and_then(|e| e.facts.scroll).map_or(6.0, |f| f.thickness as f32)
+fn scroll_thickness(cx: &Cx<'_>, scroller: ThingId) -> f64 {
+    cx.pipeline.entry_of(scroller).and_then(|e| e.facts.scroll).map_or(6.0, |f| f.thickness)
 }
 
 /// The deepest painted thing hit at `point` (06 §4.12).

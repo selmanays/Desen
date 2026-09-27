@@ -15,6 +15,7 @@ use desen_frame::{EnvironmentUpdate, Launch, Modality};
 
 use super::scene::{Geometry, Scene, SceneThing, ThingId};
 use crate::diag::Diagnostic;
+use crate::runtime::BindSource;
 use crate::value::Value;
 
 /// An ontology event with its values for the filter arguments of the
@@ -227,6 +228,10 @@ impl<S: Scene> Scene for Inert<S> {
 
     fn assigned(&self, thing: ThingId, prefix: &str) -> Option<Vec<&'static str>> {
         self.0.assigned(thing, prefix)
+    }
+
+    fn bind_source(&mut self, geometry: &Geometry<'_>, thing: ThingId, leaf: &str) -> BindSource {
+        self.0.bind_source(geometry, thing, leaf)
     }
 }
 

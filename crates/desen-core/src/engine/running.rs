@@ -15,7 +15,7 @@ use crate::compile::{CompileError, DefId};
 use crate::diag::Diagnostic;
 use crate::eval::{EvalError, EvalResult};
 use crate::layout;
-use crate::runtime::{self, Effect, Host, LaunchOptions, Runtime, TaskResult};
+use crate::runtime::{self, BindSource, Effect, Host, LaunchOptions, Runtime, TaskResult};
 use crate::syntax::document::Package;
 use crate::value::{ThingRef, Value};
 
@@ -328,6 +328,12 @@ impl Scene for Running {
 
     fn assigned(&self, thing: ThingId, prefix: &str) -> Option<Vec<&'static str>> {
         self.runtime.assigned(self.ref_of(thing)?, prefix)
+    }
+
+    fn bind_source(&mut self, geometry: &Geometry<'_>, thing: ThingId, leaf: &str) -> BindSource {
+        let Some(r) = self.ref_of(thing) else { return BindSource::Uncontrolled };
+        let mut host = Readouts { geometry, names: &self.names };
+        self.runtime.bind_source(&mut host, r, leaf)
     }
 }
 

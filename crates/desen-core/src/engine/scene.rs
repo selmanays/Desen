@@ -12,6 +12,7 @@
 use std::collections::BTreeMap;
 
 use crate::layout::{self, Layout, LayoutTree, NodeId, Point, Rect, SpaceError, SpaceRef};
+use crate::runtime::BindSource;
 use crate::value::Value;
 
 /// Names one mounting of a thing: the same while the thing stays mounted and
@@ -82,6 +83,12 @@ pub trait Scene: AsScene {
     /// its schema default. `None` when the scene cannot tell.
     fn assigned(&self, _thing: ThingId, _prefix: &str) -> Option<Vec<&'static str>> {
         None
+    }
+
+    /// Where a bind leaf of `thing` takes its value from (schema/00 §9.2).
+    /// A scene without lines leaves every bind leaf uncontrolled.
+    fn bind_source(&mut self, _geometry: &Geometry<'_>, _thing: ThingId, _leaf: &str) -> BindSource {
+        BindSource::Uncontrolled
     }
 }
 

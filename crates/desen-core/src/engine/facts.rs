@@ -7,6 +7,7 @@ use std::rc::Rc;
 use crate::interaction::pointer::PanDrag;
 use crate::interaction::scroll::ScrollAxis;
 use crate::interaction::text_edit::{Case, InputKind};
+use crate::runtime::BindSource;
 use crate::text::paragraph::ParagraphKind;
 use crate::value::Value;
 
@@ -55,6 +56,27 @@ pub struct ScrollFacts {
     pub thickness: f64,
     /// `scroll.scrollbar.visibility` is not `hidden`.
     pub bars: bool,
+    /// Where `scroll.offset` and `scroll.zoom.value` come from.
+    pub sources: ScrollSources,
+}
+
+/// Where a scroller's `scroll.offset` and `scroll.zoom.value` take their
+/// values from (schema/00 §9.2). A one-way offset drops the user's
+/// scrolls (S4) and is never corrected by anchoring (S13 item 3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ScrollSources {
+    pub offset: BindSource,
+    pub zoom: BindSource,
+}
+
+impl ScrollSources {
+    pub fn offset_one_way(&self) -> bool {
+        self.offset == BindSource::OneWay
+    }
+
+    pub fn zoom_one_way(&self) -> bool {
+        self.zoom == BindSource::OneWay
+    }
 }
 
 /// The resolved rows input routing reads, and the effective values.
@@ -100,10 +122,16 @@ fn symbol(value: &Value) -> Option<&str> {
     }
 }
 
-/// Reads a thing's facts; `kind` is what it shows (I1) and `scroller`
-/// whether `scroll.scrollable` is true. The effective values start as the
-/// resolved ones; `derive` folds in the ancestors.
-pub fn read(leaves: &mut dyn Leaves, kind: ParagraphKind, scroller: bool, visible: bool) -> Facts {
+/// Reads a thing's facts; `kind` is what it shows (I1) and `scroller` the
+/// sources of its scroll bind leaves when `scroll.scrollable` is true. The
+/// effective values start as the resolved ones; `derive` folds in the
+/// ancestors.
+pub fn read(
+    leaves: &mut dyn Leaves,
+    kind: ParagraphKind,
+    scroller: Option<ScrollSources>,
+    visible: bool,
+) -> Facts {
     let enabled = boolean(&leaves.leaf("existence.enabled"), true);
     let focusable = match leaves.leaf("interaction.focus.focusable") {
         Value::Boolean(b) => Some(b),
@@ -133,7 +161,7 @@ pub fn read(leaves: &mut dyn Leaves, kind: ParagraphKind, scroller: bool, visibl
         },
         caret_width: number(&leaves.leaf("input.caret.width")).unwrap_or(2.0).max(0.0),
     });
-    let scroll = scroller.then(|| {
+    let scroll = scroller.map(|sources| {
         let pan = match leaves.leaf("scroll.pan.drag") {
             Value::List(items) => PanDrag {
                 primary: items.iter().any(|v| symbol(v) == Some("primary")),
@@ -156,6 +184,7 @@ pub fn read(leaves: &mut dyn Leaves, kind: ParagraphKind, scroller: bool, visibl
             pan,
             thickness: number(&leaves.leaf("scroll.scrollbar.thickness")).unwrap_or(6.0).max(0.0),
             bars: symbol(&leaves.leaf("scroll.scrollbar.visibility")) != Some("hidden"),
+            sources,
         }
     });
     Facts {

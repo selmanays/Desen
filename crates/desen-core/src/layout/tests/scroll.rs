@@ -388,6 +388,38 @@ fn content_inserted_above_the_viewport_keeps_the_visible_content_in_place() {
 }
 
 #[test]
+fn the_shift_is_the_anchors_displacement_in_world_px_at_any_zoom() {
+    let mut scene = Scene::new(800.0, 600.0);
+    // At zoom 2 the 300 × 200 box shows 150 × 100 world px from y 120.
+    let (scroller, kids) = list(&mut scene, Scroll { zoom: 2.0, zoom_max: 2.0, ..at(120.0) }, 10);
+    scene.run();
+    // kids[2], at world 100..150, is the anchor.
+    assert_close(scene.viewport(kids[2]).y, -40.0);
+    scene.style(kids[0]).height = px(80.0);
+    scene.run();
+    assert_close(state(&scene, scroller).offset.y, 150.0);
+    assert_close(scene.viewport(kids[2]).y, -40.0);
+}
+
+#[test]
+fn a_zoom_correction_and_anchoring_compose() {
+    let mut scene = Scene::new(800.0, 600.0);
+    let config = Scroll { zoom_max: 2.0, ..at(120.0) };
+    let (scroller, kids) = list(&mut scene, config, 10);
+    scene.run();
+    // The box's centre shows world y 220 at zoom 1. The engine zooms to 2
+    // about it (S6) while the first row grows by 30 px (S13): the same
+    // content, now at world y 250, stays at the centre.
+    let offset = zoom_about(Point::new(0.0, 120.0), 1.0, 2.0, Point::new(150.0, 100.0));
+    scene.style(scroller).scroll = Some(Scroll { zoom: 2.0, offset: Some(offset), ..config });
+    scene.style(kids[0]).height = px(80.0);
+    scene.run();
+    let s = state(&scene, scroller);
+    assert_close(s.offset.y, 200.0);
+    assert_close(s.offset.y + 100.0 / s.zoom, 250.0);
+}
+
+#[test]
 fn the_anchor_is_the_deepest_visible_thing() {
     let mut scene = Scene::new(800.0, 600.0);
     let root = scene.root(Style::DEFAULT);
