@@ -121,7 +121,10 @@ pub fn write_atomically(path: &Path, bytes: &[u8]) -> Result<(), Problem> {
         let _ = fs::remove_file(&temporary);
         return Err(fail(e));
     }
-    fs::File::open(parent).and_then(|folder| folder.sync_all()).map_err(fail)
+    // The new value is in place; only the rename may not be on disk yet.
+    fs::File::open(parent)
+        .and_then(|folder| folder.sync_all())
+        .map_err(|e| Problem(format!("wrote {} but cannot sync its folder: {e}", path.display())))
 }
 
 /// Stored values as `launch` carries them: address → blob.
@@ -530,6 +533,27 @@ pub(crate) mod tests {
         let names: Vec<_> =
             fs::read_dir(temp.0.join("nested")).unwrap().map(|e| e.unwrap().file_name()).collect();
         assert_eq!(names, ["last-good.dsnpkg"], "no temporary file is left");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_that_cannot_be_synced_is_its_own_problem() {
+        use std::os::unix::fs::PermissionsExt;
+        let temp = TempDir::new("unsynced");
+        let folder = temp.0.join("storage");
+        fs::create_dir_all(&folder).unwrap();
+        // Files can be made and renamed in the folder, but it cannot be
+        // opened to sync it.
+        fs::set_permissions(&folder, fs::Permissions::from_mode(0o300)).unwrap();
+        let path = folder.join("value");
+        let written = write_atomically(&path, b"new");
+        fs::set_permissions(&folder, fs::Permissions::from_mode(0o700)).unwrap();
+        let problem = written.unwrap_err().0;
+        assert!(
+            problem.starts_with(&format!("wrote {} but cannot sync its folder", path.display())),
+            "{problem}"
+        );
+        assert_eq!(fs::read(&path).unwrap(), b"new", "the value is in place");
     }
 
     #[test]
