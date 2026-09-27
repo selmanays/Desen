@@ -550,7 +550,8 @@ fn moves_stay_inside_their_file() {
     let e =
         editor(&[("screens/home.dsn", "thing home\n\n  thing a\n"), ("screens/about.dsn", "thing about\n")]);
     let other = Page::screen("about").root();
-    assert!(e.apply(&Command::Move(at("home/a"), Placement::Inside(other))).is_err());
+    let refused = e.apply(&Command::Move(at("home/a"), Placement::Inside(other))).unwrap_err();
+    assert_eq!(refused.message, "A thing moves only inside its own file.");
 }
 
 // ---- delete ------------------------------------------------------------------------
