@@ -4,6 +4,7 @@ set -eu
 cd "$(dirname "$0")/.."
 python3 tools/gen_schema_order.py --check
 python3 tools/gen_diagnostics.py --check
+python3 tools/gen_math_reference.py --check
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace --quiet

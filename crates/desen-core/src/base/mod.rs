@@ -5,5 +5,6 @@
 //! platform's libm or C library.
 
 pub mod archive;
+pub mod math;
 pub mod rng;
 pub mod sha256;
