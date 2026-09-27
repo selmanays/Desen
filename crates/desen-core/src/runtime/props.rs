@@ -442,7 +442,9 @@ fn hold(cx: &mut Cx<'_>, g: &mut G, thing: ThingRef, leaf: Leaf) {
         return;
     }
     let id = cx.derived(g, NodeKind::Held { thing, leaf });
-    let value = cx.read(g, id).unwrap_or(Value::None);
+    // What the sources assign inside an open transaction may never commit
+    // (07 §4.3): the next check point takes the value then.
+    let value = if cx.w.txn.is_some() { Value::None } else { cx.read(g, id).unwrap_or(Value::None) };
     g.set_eager(id, true);
     if let Some(t) = cx.w.thing_mut(thing) {
         t.holds.insert(leaf, (id, value));

@@ -696,6 +696,34 @@ fn a_released_bind_leaf_starts_from_its_last_value() {
     assert!(h.diagnostics().is_empty());
 }
 
+/// 07 §4.3, schema/00 §9.3 item 5: a value a bind leaf's line gives it
+/// only inside a savepoint that rolls back never becomes the engine's own,
+/// even when that savepoint is the first to read the leaf.
+#[test]
+fn a_rolled_back_line_value_does_not_reach_an_uncontrolled_leaf() {
+    let package = package(
+        "s",
+        &[(
+            "screens/s.dsn",
+            "thing s\n  interaction.pointer.click: [\n    set $held = true,\n    \
+             add @field.input.value to $log,\n    set $log[5] = \"x\",\n  ]\n  \
+             state.local: { $held = false, $log: list<text> = [] }\n\n  \
+             thing field\n    input.value: $held ? \"abc\" : none\n",
+        )],
+    );
+    let mut h = Harness::launch(&package);
+    let s = h.find("screens/s.dsn#s");
+    let field = h.find("screens/s.dsn#s/field");
+    let host = &mut *h.host;
+    assert_eq!(h.rt.builtin_write(host, field, leaf!("input.value"), Value::text("typed")), Ok(true));
+    h.click(s);
+    let diagnostics = h.diagnostics();
+    assert!(diagnostics.iter().any(|d| d.starts_with("R7002 screens/s.dsn#s")), "{diagnostics:?}");
+    assert_eq!(h.state(s, "held"), Value::Boolean(false));
+    assert_eq!(h.state(s, "log"), Value::list(Vec::new()));
+    assert_eq!(h.leaf(field, "input.value"), Value::text("typed"), "the rolled back value is gone");
+}
+
 #[test]
 fn effective_leaves_inherit() {
     let package = package(
