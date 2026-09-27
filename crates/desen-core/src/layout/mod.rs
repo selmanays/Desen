@@ -17,9 +17,7 @@ mod space;
 mod style;
 mod tree;
 
-pub use engine::{
-    Environment, Layout, LayoutReport, MAX_DEPTH, NodeLayout, ScrollState, clamp_zoom, zoom_about,
-};
+pub use engine::{Environment, Layout, LayoutReport, NodeLayout, ScrollState, clamp_zoom, zoom_about};
 pub use geom::{Axis, Matrix, Point, Rect, Size};
 pub use grid::{GRID_CELL_LIMIT, GRID_TRACK_LIMIT};
 pub use measure::{Measure, NoText};
@@ -29,7 +27,7 @@ pub use style::{
     LineAlignment, Padding, PanBounds, PositionMode, Scroll, ScrollAxis, SizeValue, Style, Track, Transform,
     VAlign,
 };
-pub use tree::{LayoutTree, MAX_NODE_ID, NodeId, TreeError};
+pub use tree::{LayoutTree, MAX_DEPTH, MAX_NODE_ID, NodeId, TreeError};
 
 #[cfg(test)]
 mod tests;

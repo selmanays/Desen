@@ -9,6 +9,12 @@ pub type NodeId = u32;
 /// The largest id the arena accepts; ids index flat arrays.
 pub const MAX_NODE_ID: NodeId = (1 << 24) - 1;
 
+/// The deepest a node can be: a root is at depth 0 and a child one deeper
+/// than its parent. The solver recurses once per level, so a tree this deep
+/// lays out on a 1 MiB WebAssembly stack. It is THING_DEPTH (spec 07 §8.7,
+/// §16), so every thing tree fits.
+pub const MAX_DEPTH: u32 = 256;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TreeError {
     /// The id is above [`MAX_NODE_ID`].
@@ -19,6 +25,8 @@ pub enum TreeError {
     Missing(NodeId),
     /// A reorder list is not a permutation of the current children.
     NotAPermutation,
+    /// The id would be deeper than [`MAX_DEPTH`].
+    TooDeep(NodeId),
 }
 
 #[derive(Debug, Clone)]
@@ -26,14 +34,17 @@ struct NodeData {
     parent: Option<NodeId>,
     children: Vec<NodeId>,
     style: Style,
+    /// 0 for a root; fixed, since nodes never move.
+    depth: u32,
     /// Changes whenever the slot is filled again, so layout state of a
     /// removed thing never leaks to a new one with the same id.
     generation: u32,
 }
 
 /// A forest: screen and layer roots, each laid out in the viewport (L13).
-/// Insertion only ever attaches a new id, so the structure is always a
-/// forest without cycles.
+/// Insertion only ever attaches a new id, never deeper than [`MAX_DEPTH`],
+/// so the structure is always a forest without cycles whose depth is
+/// bounded.
 #[derive(Debug, Clone, Default)]
 pub struct LayoutTree {
     slots: Vec<Option<NodeData>>,
@@ -48,24 +59,33 @@ impl LayoutTree {
 
     /// Adds a root after the existing ones.
     pub fn insert_root(&mut self, id: NodeId, style: Style) -> Result<(), TreeError> {
-        self.fill(id, None, style)?;
+        self.fill(id, None, 0, style)?;
         self.roots.push(id);
         Ok(())
     }
 
     /// Adds `id` as the last child of `parent`.
     pub fn insert_child(&mut self, parent: NodeId, id: NodeId, style: Style) -> Result<(), TreeError> {
-        if !self.contains(parent) {
+        let Some(depth) = self.node(parent).map(|n| n.depth + 1) else {
             return Err(TreeError::Missing(parent));
+        };
+        if depth > MAX_DEPTH {
+            return Err(TreeError::TooDeep(id));
         }
-        self.fill(id, Some(parent), style)?;
+        self.fill(id, Some(parent), depth, style)?;
         if let Some(Some(data)) = self.slots.get_mut(parent as usize) {
             data.children.push(id);
         }
         Ok(())
     }
 
-    fn fill(&mut self, id: NodeId, parent: Option<NodeId>, style: Style) -> Result<(), TreeError> {
+    fn fill(
+        &mut self,
+        id: NodeId,
+        parent: Option<NodeId>,
+        depth: u32,
+        style: Style,
+    ) -> Result<(), TreeError> {
         if id > MAX_NODE_ID {
             return Err(TreeError::IdTooLarge(id));
         }
@@ -78,7 +98,13 @@ impl LayoutTree {
         }
         self.next_generation = self.next_generation.wrapping_add(1);
         if let Some(slot) = self.slots.get_mut(index) {
-            *slot = Some(NodeData { parent, children: Vec::new(), style, generation: self.next_generation });
+            *slot = Some(NodeData {
+                parent,
+                children: Vec::new(),
+                style,
+                depth,
+                generation: self.next_generation,
+            });
         }
         Ok(())
     }
@@ -200,6 +226,22 @@ mod tests {
         assert_eq!(tree.reorder_children(0, &[1]), Err(TreeError::NotAPermutation));
         tree.reorder_children(0, &[2, 1]).unwrap();
         assert_eq!(tree.children(0), &[2, 1]);
+    }
+
+    #[test]
+    fn rejects_nodes_deeper_than_the_limit() {
+        let mut tree = LayoutTree::new();
+        tree.insert_root(0, Style::default()).unwrap();
+        for id in 1..=MAX_DEPTH {
+            tree.insert_child(id - 1, id, Style::default()).unwrap();
+        }
+        let deeper = MAX_DEPTH + 1;
+        assert_eq!(tree.insert_child(MAX_DEPTH, deeper, Style::default()), Err(TreeError::TooDeep(deeper)));
+        assert!(!tree.contains(deeper));
+        assert!(tree.children(MAX_DEPTH).is_empty());
+        // A sibling at the limit still enters.
+        tree.insert_child(MAX_DEPTH - 1, deeper, Style::default()).unwrap();
+        assert_eq!(tree.parent(deeper), Some(MAX_DEPTH - 1));
     }
 
     #[test]

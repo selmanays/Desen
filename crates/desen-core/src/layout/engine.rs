@@ -7,11 +7,6 @@ use super::measure::Measure;
 use super::style::{Direction, PanBounds, PositionMode, Scroll, Style, Transform, finite};
 use super::tree::{LayoutTree, NodeId};
 
-/// The deepest node layout visits; deeper nodes are not laid out and are
-/// reported. It bounds the recursion of the solver (roughly 1–2 KiB of
-/// stack per level), so layout never overflows a 1 MiB WebAssembly stack.
-pub const MAX_DEPTH: u32 = 256;
-
 /// Sizes that differ by less than this count as equal when deciding whether
 /// a virtual item's measurement moved its siblings.
 const MEASURE_EPSILON: f64 = 1e-9;
@@ -132,9 +127,6 @@ pub struct LayoutReport {
     /// away from the one its window was built with (S13), so another pass
     /// is needed within LAYOUT_PASSES.
     pub unsettled: bool,
-    /// Nodes deeper than [`MAX_DEPTH`]; they and their subtrees were not
-    /// laid out.
-    pub too_deep: Vec<NodeId>,
 }
 
 /// The layout engine of one engine instance. Results persist between
@@ -321,7 +313,7 @@ pub(super) struct Scratch {
     groups: Vec<GroupAvg>,
     sticky: Vec<NodeId>,
     order: Vec<(f64, u32, NodeId)>,
-    stack: Vec<(NodeId, u32)>,
+    stack: Vec<NodeId>,
     /// The anchor search: a thing and its parent's origin in world space.
     anchor_stack: Vec<(NodeId, Point)>,
 }
@@ -329,6 +321,8 @@ pub(super) struct Scratch {
 pub(super) static FALLBACK_STYLE: Style = Style::DEFAULT;
 
 /// The per-layout solver: borrows the tree, the measurer and the results.
+/// Sizing and arrangement recurse once per tree level, which the tree
+/// bounds at [`MAX_DEPTH`](super::MAX_DEPTH).
 pub(super) struct Solver<'a> {
     pub tree: &'a LayoutTree,
     pub measure: &'a mut dyn Measure,
@@ -376,7 +370,7 @@ impl Layout {
             unsettled: false,
             skip_anchoring: &self.skip_anchoring,
         };
-        solver.prepare(&mut report.too_deep);
+        solver.prepare();
         for &root in tree.roots() {
             if solver.info(root).participates {
                 solver.arrange_root(root);
@@ -405,7 +399,6 @@ impl Layout {
         }
         let stamp = self.next_stamp();
         self.sync_generations(tree);
-        let mut too_deep = Vec::new();
         let mut solver = Solver {
             tree,
             measure,
@@ -418,7 +411,7 @@ impl Layout {
             unsettled: false,
             skip_anchoring: &[],
         };
-        solver.prepare(&mut too_deep);
+        solver.prepare();
         if !solver.info(id).participates {
             return Size::ZERO;
         }
@@ -572,7 +565,7 @@ impl<'a> Solver<'a> {
     /// Derives participation, effective direction, layout-ordered in-flow
     /// children, out-of-flow children and virtualization domains, top-down
     /// without recursion.
-    fn prepare(&mut self, too_deep: &mut Vec<NodeId>) {
+    fn prepare(&mut self) {
         let capacity = self.tree.capacity();
         self.s.info.clear();
         self.s.info.resize(capacity, Info::default());
@@ -595,11 +588,11 @@ impl<'a> Solver<'a> {
                 info.direction = direction;
             }
             if style.visible || style.exiting {
-                stack.push((root, 0));
+                stack.push(root);
             }
         }
         let mut order = std::mem::take(&mut self.s.order);
-        while let Some((id, depth)) = stack.pop() {
+        while let Some(id) = stack.pop() {
             let info = self.info(id);
             let style = self.style(id);
             let virtualizing = style.scroll.is_some_and(|s| s.virtualization);
@@ -612,10 +605,6 @@ impl<'a> Solver<'a> {
             for (index, &child) in self.tree.children(id).iter().enumerate() {
                 let cs = self.style(child);
                 if !(cs.visible || cs.exiting) {
-                    continue;
-                }
-                if depth + 1 > MAX_DEPTH {
-                    too_deep.push(child);
                     continue;
                 }
                 let virt = if !cs.position.in_flow() {
@@ -654,7 +643,7 @@ impl<'a> Solver<'a> {
             let pushed_from = stack.len();
             for &child in self.tree.children(id) {
                 if self.info(child).participates {
-                    stack.push((child, depth + 1));
+                    stack.push(child);
                 }
             }
             stack[pushed_from..].reverse();
