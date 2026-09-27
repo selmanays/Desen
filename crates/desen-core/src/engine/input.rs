@@ -738,6 +738,9 @@ impl InputState {
         }
         let Some(model) = self.texts.get_mut(&target) else { return };
         let outcome = model.clipboard(command, pasted, cx.t, &UNICODE);
+        if outcome.selection_changed {
+            self.reveal_caret(cx, target);
+        }
         self.apply(cx, target, outcome);
     }
 
@@ -768,6 +771,9 @@ impl InputState {
             && let Some(model) = self.texts.get_mut(&thing)
         {
             let outcome = model.select_all(cx.t);
+            if outcome.selection_changed {
+                self.reveal_caret(cx, thing);
+            }
             self.apply(cx, thing, outcome);
         }
         self.drain(cx);
@@ -1045,6 +1051,11 @@ impl InputState {
                 let mut outcome = catch_up(model, &value, config, cx.t);
                 let gained = model.focus_gained(cx.t, by_pointer);
                 outcome.selection_changed |= gained.selection_changed;
+                // A focus move that shows the input shows its caret too (I9,
+                // 06 §7.8); a press puts the caret at the pointer instead.
+                if !by_pointer {
+                    self.reveal_caret(cx, next);
+                }
                 self.apply(cx, next, outcome);
             }
         }
@@ -1128,6 +1139,12 @@ impl InputState {
         Some(result)
     }
 
+    /// Scrolls the focused input's text the least that shows its caret
+    /// (I9) after a change that did not run under [`Self::with_layout`].
+    fn reveal_caret(&mut self, cx: &mut Cx<'_>, input: ThingId) {
+        self.with_layout(cx, input, |_, _, _| {});
+    }
+
     /// Applies an edit's outcome: the value and selection writes (bind
     /// leaves, I3), the readouts, a commit and a clipboard write.
     fn apply(&mut self, cx: &mut Cx<'_>, input: ThingId, outcome: EditOutcome) {
@@ -1175,6 +1192,9 @@ impl InputState {
         let Some(model) = self.texts.get_mut(&thing) else { return };
         let mut outcome = catch_up(model, &value, config, cx.t);
         let commit = outcome.commit.take();
+        if outcome.selection_changed {
+            self.reveal_caret(cx, thing);
+        }
         self.apply(cx, thing, outcome);
         if let Some(commit) = commit {
             // The session stopped editing in this task: its commit runs

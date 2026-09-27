@@ -1,6 +1,7 @@
-//! The focused text input's session against the fake scene: how its edits,
-//! its composition and its commit reach the design when the session ends
-//! (06 §9.3, schema/03 I3–I6).
+//! The focused text input against the fake scene: how its edits, its
+//! composition, its selection and its commit reach the design, how it
+//! scrolls to its caret, and where a paste is placed (06 §9.3, schema/03
+//! I3–I9, M4).
 
 use super::*;
 
@@ -201,4 +202,89 @@ fn an_input_made_readonly_while_unfocused_commits_nothing_on_refocus() {
     tick(&mut engine, 7.5);
     assert_eq!(engine.focused(), Some(2));
     assert!(seen.borrow().is_empty(), "{:?}", seen.borrow());
+}
+
+/// A value far wider than input 5's 200 px.
+const LONG: &str = "abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghij";
+
+/// The caret box of the last text-input session request in `out`.
+fn session_caret(out: &TickOutput) -> Option<desen_frame::Rect> {
+    out.requests.iter().rev().find_map(|r| match r {
+        Request::TextInput(session) => Some(session.caret),
+        _ => None,
+    })
+}
+
+/// Whether input 5 shows the caret box `caret` in its bounds (I9).
+fn shows_caret(engine: &Engine, caret: desen_frame::Rect) -> bool {
+    let b = bounds(engine, 5);
+    let (start, end) = (f64::from(caret.x), f64::from(caret.x + caret.width));
+    start >= b.x - 0.5 && end <= b.x + b.width + 0.5
+}
+
+/// The input scene with input 5 holding LONG, launched, and the tick of
+/// the Tab that focuses it (the first stop).
+fn long_input() -> (Engine, TickOutput) {
+    let (fake, live) = input_scene();
+    fake.borrow_mut().set(5, "input.value", text(LONG));
+    let mut engine = Engine::with_program(Box::new(live));
+    engine.send(launch(1.0, 400.0, 300.0));
+    tick(&mut engine, 2.0);
+    engine.send(key(3.0, 100, "Tab", false));
+    let out = tick(&mut engine, 3.5);
+    assert_eq!(engine.focused(), Some(5));
+    (engine, out)
+}
+
+/// I9, 06 §7.8: a focus move that is not a press shows the input, and the
+/// input scrolls its text to show the caret the focus put at the end.
+#[test]
+fn a_focus_move_scrolls_the_input_to_its_caret() {
+    let (engine, out) = long_input();
+    let caret = session_caret(&out).expect("the session opens");
+    assert!(shows_caret(&engine, caret), "{caret:?} in {:?}", bounds(&engine, 5));
+}
+
+/// I9: a paste edits the value and moves the caret, so the input scrolls
+/// its text to show the caret, as after a typed edit.
+#[test]
+fn a_paste_scrolls_the_input_to_its_caret() {
+    let (_fake, _live, mut engine) = focused_input();
+    let ctrl = Modifiers { ctrl: true, ..Modifiers::default() };
+    engine.send(chord(4.0, 1, "v", ctrl, Some(LONG)));
+    let out = tick(&mut engine, 4.5);
+    let caret = session_caret(&out).expect("the session follows the paste");
+    assert!(shows_caret(&engine, caret), "{caret:?} in {:?}", bounds(&engine, 5));
+}
+
+/// I9: the Edit menu's select-all moves the caret to the value's end, so
+/// the input scrolls its text to show it.
+#[test]
+fn select_all_scrolls_the_input_to_its_caret() {
+    let (mut engine, _) = long_input();
+    engine.send(key(4.0, 1, "Home", false));
+    tick(&mut engine, 4.5);
+    engine.send(Message { t: 5.0, body: MessageBody::Input(Input { id: 2, kind: InputKind::SelectAll }) });
+    let out = tick(&mut engine, 5.5);
+    let caret = session_caret(&out).expect("the session follows the selection");
+    assert!(shows_caret(&engine, caret), "{caret:?} in {:?}", bounds(&engine, 5));
+}
+
+/// I6, I9: a value written outside the input's edits while it is focused
+/// moves the caret to its end, and the input scrolls its text to show it.
+#[test]
+fn an_external_value_scrolls_the_focused_input_to_its_caret() {
+    let (_fake, live, mut engine) = focused_input();
+    live.on(
+        5,
+        "interaction.keyboard.key",
+        Box::new(|fake, _| {
+            fake.set(5, "input.value", text(LONG));
+            false
+        }),
+    );
+    engine.send(key(4.0, 1, "F2", false));
+    let out = tick(&mut engine, 4.5);
+    let caret = session_caret(&out).expect("the session follows the value");
+    assert!(shows_caret(&engine, caret), "{caret:?} in {:?}", bounds(&engine, 5));
 }
