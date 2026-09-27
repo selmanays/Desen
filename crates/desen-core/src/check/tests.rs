@@ -1216,11 +1216,17 @@ fn contract_types() {
     let codes = contract_codes(&with("type Bad\n  s: stream<text>\n\ndata bad(): Bad\n"), "");
     assert_eq!(codes, ["D4004"]);
     expect_contract("D4004", &with("type Picture\n  i: image\n\ndata pictures(): list<Picture>\n"), "");
-    let warning = run(&as_files(&with_contract(&with("data raw(): any\n"), "")));
-    assert_eq!(
-        warning.iter().map(|d| (d.code, d.severity)).collect::<Vec<_>>(),
-        [("D4008", Severity::Warning)]
-    );
+    for raw in ["data raw(): any\n", "type Raw = any\n\ndata raw(): Raw\n"] {
+        let warning = run(&as_files(&with_contract(&with(raw), "")));
+        assert_eq!(
+            warning.iter().map(|d| (d.code, d.severity)).collect::<Vec<_>>(),
+            [("D4008", Severity::Warning)],
+            "{raw}"
+        );
+    }
+    // An alias whose definition does not resolve is not `any`: D4008
+    // would only repeat D2405 (10 §2.5 item 4).
+    assert_eq!(contract_codes(&with("type Raw = Missing\n\ndata raw(): Raw\n"), ""), ["D2405"]);
     let manifest = "desen 1\n\npackage acme/test\n  version: \"0.0.0\"\n  engine: \"1.0\"\n  entry: home\n  uses\n    ui: \"acme/ui@1.0.0\"\n";
     let dependency = run(&[
         ("package.dsn", manifest),

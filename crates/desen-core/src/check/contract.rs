@@ -127,6 +127,30 @@ impl Checker<'_> {
         None
     }
 
+    /// Whether a written type is `any`, also through the aliases of the
+    /// package's types (`type Raw = any`). A name whose definition does
+    /// not resolve stands for `any` too, but only because of its D2405 or
+    /// D2408, so it is not `any` here (10 §2.5 item 4).
+    fn written_any(&self, value: &Value) -> bool {
+        let Some(model) = self.model else { return false };
+        let decls = super::package::type_decls(model.files);
+        let mut seen: Vec<&str> = Vec::new();
+        let mut value = value;
+        loop {
+            match value.as_node() {
+                Some(Node::TBuiltin { name, args }) => return &**name == "any" && args.is_empty(),
+                Some(Node::TNamed { package: None, name }) if !seen.contains(&&**name) => {
+                    seen.push(name);
+                    let alias =
+                        decls.iter().find(|(_, d)| d.name == **name).and_then(|(_, d)| d.alias.as_ref());
+                    let Some(alias) = alias else { return false };
+                    value = alias;
+                }
+                _ => return false,
+            }
+        }
+    }
+
     /// The result of a member: an action's whole result may be
     /// `stream<T>`, with data chunks, or `none` (04 §8.2 item 4).
     fn member_result(&mut self, decl: &MemberDecl, data: bool) -> Type {
@@ -204,9 +228,8 @@ impl Checker<'_> {
             params.push(self.written_type(&param.ty, Place::Contract));
         }
         self.identity = Some(format!("{root}/result"));
-        let before = self.unresolved;
         let result = self.member_result(decl, data);
-        if self.unresolved == before && self.expand(&result) == Type::Any {
+        if self.written_any(&decl.result) {
             self.report(
                 "D4008",
                 format!("`{}` returns `any`: the design reads its fields as they come.", decl.name),

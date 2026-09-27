@@ -163,7 +163,7 @@ fn manifest_order(package: &Package) -> Vec<String> {
 
 // ---- Types (05 §3.3) ------------------------------------------------------------
 
-fn type_decls(docs: &[FileDoc]) -> Vec<(usize, &TypeDecl)> {
+pub(super) fn type_decls(docs: &[FileDoc]) -> Vec<(usize, &TypeDecl)> {
     let mut out = Vec::new();
     for (index, doc) in docs.iter().enumerate() {
         match &doc.file {
