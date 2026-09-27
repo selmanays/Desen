@@ -1405,6 +1405,55 @@ fn a_far_canvas_takes_every_wheel_pixel_and_exact_zoom_steps() {
     assert!((zoom - std::f64::consts::SQRT_2).abs() < 1e-12, "{zoom}");
 }
 
+#[test]
+fn a_zoom_no_gesture_made_keeps_the_viewport_centre_in_place() {
+    // A 200 × 200 canvas zoomable 0.25..8 over 1000 × 1000 px of content,
+    // scrolled to (100, 100): its centre shows world (200, 200).
+    let mut fake = Fake::default();
+    fake.add(1, None, &[("geometry.size.width", sym("fill")), ("geometry.size.height", sym("fill"))]);
+    fake.add(
+        2,
+        Some(1),
+        &[
+            ("geometry.size.width", n(200.0)),
+            ("geometry.size.height", n(200.0)),
+            ("scroll.scrollable", Value::Boolean(true)),
+            ("scroll.axis", sym("both")),
+            ("scroll.zoom.min", n(0.25)),
+            ("scroll.zoom.max", n(8.0)),
+            ("scroll.offset", pipeline::point_value(100.0, 100.0)),
+        ],
+    );
+    fake.add(3, Some(2), &[("geometry.size.width", n(1000.0)), ("geometry.size.height", n(1000.0))]);
+    let fake = Rc::new(RefCell::new(fake));
+    let mut engine = running(&fake);
+    let state = |engine: &Engine| {
+        let p = engine.pipeline();
+        p.layout().node(p.node_of(2).unwrap()).unwrap().scroll.unwrap()
+    };
+    let point = |x: f64| pipeline::point_value(x, x);
+    // S6: the design writes the zoom; the world point under the viewport
+    // centre stays, and the corrected offset is written back with it.
+    fake.borrow_mut().set(2, "scroll.zoom.value", n(2.0));
+    nudge(&mut engine, 3.0, 1);
+    assert_eq!((state(&engine).zoom, state(&engine).offset), (2.0, crate::layout::Point::new(150.0, 150.0)));
+    assert_eq!(offset_leaf(&fake), Some(point(150.0)));
+    // A lower max clamps the zoom to 1.6 about the centre too.
+    fake.borrow_mut().set(2, "scroll.zoom.max", n(1.6));
+    nudge(&mut engine, 4.0, 2);
+    assert_eq!(state(&engine).zoom, 1.6);
+    assert_eq!(state(&engine).offset, crate::layout::Point::new(137.5, 137.5));
+    assert_eq!(fake.borrow().leaf(2, "scroll.zoom.value"), Some(n(1.6)));
+    assert_eq!(offset_leaf(&fake), Some(point(137.5)));
+    // So does a new value of a one-way zoom expression.
+    fake.borrow_mut().one_way.push((2, "scroll.zoom.value"));
+    fake.borrow_mut().set(2, "scroll.zoom.value", n(1.0));
+    nudge(&mut engine, 5.0, 3);
+    assert_eq!(state(&engine).zoom, 1.0);
+    assert_eq!(state(&engine).offset, crate::layout::Point::new(100.0, 100.0));
+    assert_eq!(offset_leaf(&fake), Some(point(100.0)));
+}
+
 fn pinch(t: f64, id: u64, phase: desen_frame::GesturePhase, scale: f32, at: Point) -> Message {
     let gesture = desen_frame::GestureInput {
         kind: desen_frame::GestureKind::Pinch,

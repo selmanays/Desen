@@ -182,6 +182,8 @@ pub(super) struct ScrollHold {
     /// change of either is applied (schema/00 §9.2).
     seen_offset: Option<Value>,
     seen_zoom: Option<Value>,
+    /// The effective zoom the held offset was made at.
+    offset_zoom: Option<f64>,
 }
 
 impl ScrollHold {
@@ -202,6 +204,26 @@ impl ScrollHold {
             }
             self.seen_zoom = Some(zoom);
         }
+    }
+
+    /// S6: a change of the effective zoom that no gesture made (the design
+    /// wrote `scroll.zoom.value`, a one-way zoom's expression changed, or
+    /// `min` or `max` clamp it anew) keeps the world point under the
+    /// centre of the viewport, a box of `size`, in place. The held offset
+    /// is corrected from the zoom it was made at to the one `scroll` lays
+    /// out with; a gesture's zoom comes with its offset already corrected
+    /// about its own point (`Pipeline::scrolled`).
+    fn follow_zoom(&mut self, scroll: &mut layout::Scroll, size: Size) {
+        let zoom = layout::clamp_zoom(scroll);
+        if let (Some(from), Some(offset)) = (self.offset_zoom, self.offset)
+            && from != zoom
+        {
+            let centre = layout::Point::new(size.width / 2.0, size.height / 2.0);
+            let corrected = layout::zoom_about(offset, from, zoom, centre);
+            self.offset = Some(corrected);
+            scroll.offset = Some(corrected);
+        }
+        self.offset_zoom = Some(zoom);
     }
 }
 
@@ -395,6 +417,7 @@ impl Pipeline {
         hold.offset = Some(scrolled.offset);
         if scrolled.zoom.is_some() {
             hold.zoom = scrolled.zoom;
+            hold.offset_zoom = scrolled.zoom;
         }
         hold.fade.activity(t);
         self.invalidate();
@@ -437,6 +460,7 @@ impl Pipeline {
             }
             let Some(state) = self.layout.node(entry.node).and_then(|n| n.scroll) else { continue };
             let Some(hold) = self.scroll.get_mut(&entry.thing) else { continue };
+            hold.offset_zoom = Some(state.zoom);
             let mut style = self.tree.style_mut(entry.node).and_then(|s| s.scroll.as_mut());
             if !sources.offset_one_way() {
                 hold.offset = Some(state.offset);
@@ -602,6 +626,12 @@ impl Pipeline {
             let shows_text = kind.is_input() || !text.is_empty();
             let mut style = layout_style(&mut leaves, scroll_state, shows_text);
             style.each_group = thing.each;
+            if let Some(scroll) = style.scroll.as_mut()
+                && let Some(hold) = self.scroll.get_mut(&thing.id)
+            {
+                let size = self.layout.node(node).map_or(Size::ZERO, |n| n.frame.size());
+                hold.follow_zoom(scroll, size);
+            }
             let direction = style.direction.unwrap_or(inherited);
             let z = match leaves.leaf(leaf!("geometry.position.z")) {
                 Value::Number(z) if z.is_finite() => z,
