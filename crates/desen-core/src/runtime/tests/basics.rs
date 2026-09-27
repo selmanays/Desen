@@ -183,6 +183,36 @@ fn persisted_state_survives_a_relaunch() {
     assert!(stale.diagnostics().iter().any(|d| d.starts_with("R7009")));
 }
 
+/// 04 §3.4, 07 §8.4 item 4: a write committed before its thing unmounts
+/// later in the same task is still stored; the thing's own
+/// `lifecycle.destroy` write during the unmounting is discarded.
+#[test]
+fn a_persisted_write_is_stored_when_its_thing_unmounts_in_the_task() {
+    let package = package(
+        "s",
+        &[(
+            "screens/s.dsn",
+            "thing s\n  interaction.pointer.click: set $show = false\n  state.local: { $show = true }\n\n  \
+             thing c\n    existence.mounted: $show\n    interaction.pointer.click: set $v = 5\n    \
+             lifecycle.destroy: set $v = 9\n    state.local: { $v = 0 }\n    \
+             state.persistence: { $v key \"v\" }\n",
+        )],
+    );
+    let mut h = Harness::launch(&package);
+    let c = h.find("screens/s.dsn#s/c");
+    let (_, result) = h.click(c);
+    assert!(h.rt.find("screens/s.dsn#s/c").is_none(), "c unmounted in the task");
+    let address = persist::address("test", "app", "v", &[]);
+    assert_eq!(
+        result.effects,
+        vec![Effect::StorageWrite { address, blob: b"{\"desen\":1,\"v\":5}".to_vec() }]
+    );
+    assert!(h.diagnostics().is_empty());
+    let mut relaunched = Harness::launch_with(&package, h.rt.storage_snapshot());
+    let c = relaunched.find("screens/s.dsn#s/c");
+    assert_eq!(relaunched.state(c, "v"), Value::Number(5.0));
+}
+
 /// 07 §15, 07 §4.3: a failing handler value rolls back its own writes and
 /// emits; the next value still runs.
 #[test]
