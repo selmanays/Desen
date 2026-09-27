@@ -250,6 +250,7 @@ fn steps() -> Vec<(&'static str, Step)> {
         ("drop", drop_thing),
         ("capture", capture),
         ("scroll", scroll),
+        ("resize", resize),
         ("end", end),
     ]
 }
@@ -775,6 +776,43 @@ fn scroll(smoke: &Smoke) -> Result<Progress, String> {
     if after.bytes[..] == smoke.before.borrow()[..] {
         return Err("the canvas did not move".into());
     }
+    Ok(Progress::Done)
+}
+
+/// A new content size is shown at once: when `setContentSize:` returns,
+/// the layer already holds a frame of the new size in device pixels, made
+/// with full damage, and the core has the new viewport; nothing was shown
+/// stretched in between. Reports how long the synchronous tick took.
+fn resize(smoke: &Smoke) -> Result<Progress, String> {
+    let (width, height) = (900.0, 560.0);
+    let frames = smoke.trace.frames.borrow().len();
+    let started = smoke.now();
+    smoke.window.set_content_size(super::objc::NSSize { width, height });
+    let took = smoke.now() - started;
+    let scale = smoke.window.backing_scale();
+    let size = ((width * scale).round() as usize, (height * scale).round() as usize);
+    // SAFETY: the view's layer is live and its contents are our CGImage.
+    let shown = unsafe { quartz::shown(smoke.view.layer()) }.ok_or("the layer shows no image")?;
+    if (shown.width, shown.height) != size {
+        return Err(format!(
+            "after the resize the layer shows {}x{}, not {size:?}",
+            shown.width, shown.height
+        ));
+    }
+    let records = smoke.trace.frames.borrow();
+    let last = records.get(frames..).and_then(<[_]>::last).ok_or("the resize made no frame")?;
+    let full = desen_shell::pixels::PixelRect { x: 0, y: 0, width: size.0 as u32, height: size.1 as u32 };
+    if (last.width as usize, last.height as usize) != size || last.damage != [full] {
+        return Err(format!(
+            "the resize's frame is {}x{} with damage {:?}",
+            last.width, last.height, last.damage
+        ));
+    }
+    let environment = smoke.view.with_state(|s| s.environment()).flatten().ok_or("no launch")?;
+    if (environment.viewport.width, environment.viewport.height) != (width, height) {
+        return Err(format!("the core has the viewport {:?}", environment.viewport));
+    }
+    report(&format!("smoke: resize: the tick at {}x{} px took {took:.1} ms", size.0, size.1));
     Ok(Progress::Done)
 }
 
