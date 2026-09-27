@@ -1107,12 +1107,17 @@ impl<'a> EntryCheck<'a> {
     }
 
     /// D4510: `refreshes` names data members only.
+    /// A member named twice reloads once.
     fn refreshes(&mut self) -> Vec<Rc<str>> {
-        let mut found = Vec::new();
+        let mut found: Vec<Rc<str>> = Vec::new();
         for item in self.get("refreshes").and_then(JsonNode::items).unwrap_or_default() {
             let Some(name) = item.as_str().filter(|n| !n.is_empty()) else { continue };
             match self.contract.member(name) {
-                Some(m) if m.kind == MemberKind::Data => found.push(m.name.clone()),
+                Some(m) if m.kind == MemberKind::Data => {
+                    if !found.contains(&m.name) {
+                        found.push(m.name.clone());
+                    }
+                }
                 _ => self.out.push(finding(
                     "D4510",
                     format!("`{name}` is not a data member of the contract."),

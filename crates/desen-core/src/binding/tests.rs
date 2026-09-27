@@ -382,6 +382,15 @@ fn every_member_of_the_tasks_file_is_bound() {
     assert_eq!(adapter.refreshes("createTask"), [Rc::from("tasks")]);
     assert!(adapter.refreshes("replace").is_empty());
     assert_eq!(adapter.unbound("nothing"), Some(Unbound::NoEntry));
+    // A member named twice in `refreshes` reloads once.
+    let package = package_of(TASKS_MANIFEST, TASKS_CONTRACT, "thing inbox\n");
+    let twice = TASKS_BINDINGS.replacen(
+        "\"refreshes\": [\"tasks\"]",
+        "\"refreshes\": [\"tasks\", \"task\", \"tasks\"]",
+        1,
+    );
+    let adapter = Adapter::new(&package, Some(twice.as_bytes()));
+    assert_eq!(adapter.refreshes("createTask"), [Rc::from("tasks"), Rc::from("task")]);
 }
 
 /// GET parameters go to the query, a list repeats its key, `none` is not
