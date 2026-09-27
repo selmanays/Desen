@@ -21,9 +21,15 @@ cp path/to/app.dsnpkg web/            # a DSNPKG1 archive (spec 09 §7.1)
 cargo run -p desen-cli -- serve web   # http://127.0.0.1:8000/
 ```
 
-`index.html` takes `?wasm=<url>` (default `desen_shell_web.wasm`) and `?package=<url>`
-(default `app.dsnpkg`). The module imports nothing and is instantiated with
-`WebAssembly.instantiateStreaming`.
+`index.html` takes `?wasm=<url>` (default `desen_shell_web.wasm`), `?package=<url>`
+(default `app.dsnpkg`) and `?bindings=<url>`, the app's `bindings.json` (none by default).
+The module imports nothing and is instantiated with `WebAssembly.instantiateStreaming`.
+
+Without `?bindings=` the archive goes in through `desen_load`, which sends `load` with no
+bindings. With it, the shell reads the file and sends the wire's `load` message, archive
+and bindings, through `desen_send`; the last-good archive below loads with the same
+bindings. Bindings the page names but the shell cannot read stop the start, with a note
+in the panel.
 
 When the archive cannot be fetched or does not load, the page runs the archive that last
 loaded on this origin (spec 09 §7.3). Development pages add `?fallback=0`: a failed load

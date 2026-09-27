@@ -108,8 +108,8 @@ function permissionState(state) {
   return state === 'granted' ? 'granted' : state === 'denied' ? 'denied' : 'prompt';
 }
 
-/** The page's module: one engine instance and its C ABI. */
-class Engine {
+/** The page's module: one engine instance and its C ABI. Exported for web/tests/fallback.test.mjs. */
+export class Engine {
   constructor(instance) {
     this.x = instance.exports;
     this.handle = this.x.desen_create();
@@ -134,7 +134,12 @@ class Engine {
     return this.output(this.x.desen_send(this.handle, this.write(bytes), bytes.length));
   }
 
-  load(t, archive) {
+  /**
+   * `load` (spec 09 §4.2). Without bindings it goes through `desen_load`;
+   * with the app's `bindings.json` bytes it is the wire's load message.
+   */
+  load(t, archive, bindings = null) {
+    if (bindings !== null) return this.send({ t, type: 'load', archive, hash: null, bindings });
     return this.output(this.x.desen_load(this.handle, t, this.write(archive), archive.length));
   }
 
@@ -1145,13 +1150,21 @@ export function fallbackEnabled(options, params) {
   return options.fallback ?? params.get('fallback') !== '0';
 }
 
+/**
+ * The address of the app's `bindings.json` (spec 09 §4.2 item 3): `?bindings=<url>`
+ * or `start({ bindings })`, like the package's; null when the page names none.
+ */
+export function bindingsAddress(options, params) {
+  return options.bindings ?? (params.get('bindings') || null);
+}
+
 // Spec 09 §7.3: when the archive cannot be fetched or does not load, the
 // shell tries the archive that last loaded on this device, unless the
-// fallback is off.
-export async function loadPackage(shell, archive, { fallback = true } = {}) {
+// fallback is off. The app's bindings go with either archive.
+export async function loadPackage(shell, archive, { fallback = true, bindings = null } = {}) {
   const cache = 'caches' in window ? await caches.open(LAST_GOOD_CACHE).catch(() => null) : null;
   if (archive) {
-    const loaded = shell.engine.load(now(), archive);
+    const loaded = shell.engine.load(now(), archive, bindings);
     shell.panel.add('load', loaded.diagnostics);
     if (loaded.ok) {
       await cache?.put('last-good', new Response(archive)).catch(() => {});
@@ -1165,7 +1178,7 @@ export async function loadPackage(shell, archive, { fallback = true } = {}) {
   }
   const previous = await cache?.match('last-good').catch(() => null);
   if (!previous) return false;
-  const retry = shell.engine.load(now(), new Uint8Array(await previous.arrayBuffer()));
+  const retry = shell.engine.load(now(), new Uint8Array(await previous.arrayBuffer()), bindings);
   shell.panel.add('load', retry.diagnostics);
   if (retry.ok) shell.panel.note('running the last archive that loaded on this device');
   return retry.ok;
@@ -1174,26 +1187,32 @@ export async function loadPackage(shell, archive, { fallback = true } = {}) {
 /**
  * Starts the shell. Options default to the page's query string:
  * `?wasm=<url>` (default desen_shell_web.wasm), `?package=<url>`
- * (default app.dsnpkg, a DSNPKG1 archive) and `?fallback=0` (no fallback
- * to the last-good archive; see `fallbackEnabled`).
+ * (default app.dsnpkg, a DSNPKG1 archive), `?bindings=<url>` (the app's
+ * bindings.json; none by default, see `bindingsAddress`) and `?fallback=0`
+ * (no fallback to the last-good archive; see `fallbackEnabled`). Bindings
+ * the page names but the shell cannot read stop the start: the app would
+ * run without the backend the page asked for.
  */
 export async function start(options = {}) {
   const params = new URLSearchParams(location.search);
   const canvas = options.canvas ?? document.getElementById('desen-canvas');
   const panel = new Panel(options.panel ?? document.getElementById('desen-diagnostics'));
   try {
-    const [instance, archive] = await Promise.all([
+    const bindingsUrl = bindingsAddress(options, params);
+    const [instance, archive, bindings] = await Promise.all([
       instantiate(options.wasm ?? params.get('wasm') ?? 'desen_shell_web.wasm'),
       fetchBytes(options.package ?? params.get('package') ?? 'app.dsnpkg').catch((error) => {
         panel.note(String(error));
         return null;
       }),
+      bindingsUrl === null ? null : fetchBytes(bindingsUrl),
     ]);
     const shell = new WebShell({ engine: new Engine(instance), canvas, panel });
     shell.safeAreaProbe = document.getElementById('desen-safe-area');
     shell.createTextElements();
     await Promise.all([shell.readLayout(), shell.readPermissions()]);
-    if (!(await loadPackage(shell, archive, { fallback: fallbackEnabled(options, params) }))) return null;
+    const fallback = fallbackEnabled(options, params);
+    if (!(await loadPackage(shell, archive, { fallback, bindings }))) return null;
     shell.listen();
     shell.launch();
     canvas.focus({ preventScroll: true });

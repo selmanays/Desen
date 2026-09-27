@@ -1,14 +1,17 @@
-// The last-good archive fallback of web/desen.js (spec 09 §7.3) and the
-// development option that turns it off (`?fallback=0`), with a fake engine,
-// panel and Cache Storage.
+// The last-good archive fallback of web/desen.js (spec 09 §7.3), the
+// development option that turns it off (`?fallback=0`) and the app's
+// bindings that go with a load (`?bindings=`), with a fake engine, panel and
+// Cache Storage, and a fake module for the load's two ways in.
 // Run: node web/tests/fallback.test.mjs
 
 import { deepStrictEqual, strictEqual } from 'node:assert/strict';
 
+import { decodeMessage, encodeOutput } from '../wire.js';
+
 // desen.js reads Cache Storage through the page's globals.
 globalThis.window = globalThis;
 
-const { fallbackEnabled, loadPackage } = await import('../desen.js');
+const { Engine, bindingsAddress, fallbackEnabled, loadPackage } = await import('../desen.js');
 
 const GOOD = Uint8Array.of(1, 2, 3);
 const OLD = Uint8Array.of(7, 7);
@@ -36,12 +39,14 @@ function installCaches(lastGood) {
 function fakeShell() {
   const shell = {
     loads: [],
+    bindings: [],
     diagnostics: [],
     notes: [],
     engine: {
-      load(t, archive) {
+      load(t, archive, bindings) {
         strictEqual(typeof t, 'number');
         shell.loads.push(Array.from(archive));
+        shell.bindings.push(bindings);
         const ok = archive !== BAD;
         return { type: 'load', ok, reason: ok ? null : 'check', diagnostics: ok ? [] : [FAILURE] };
       },
@@ -133,6 +138,85 @@ await test('?fallback=0 turns the fallback off; an explicit option wins', () => 
   strictEqual(fallbackEnabled({}, query('?fallback=1')), true);
   strictEqual(fallbackEnabled({ fallback: false }, query('')), false);
   strictEqual(fallbackEnabled({ fallback: true }, query('?fallback=0')), true);
+});
+
+const BINDINGS = new TextEncoder().encode('{"desen":1}');
+
+await test('without bindings every load has none', async () => {
+  installCaches(OLD);
+  const shell = fakeShell();
+  strictEqual(await loadPackage(shell, BAD), true);
+  deepStrictEqual(shell.bindings, [null, null]);
+});
+
+await test('the app bindings go with the load and with the last good archive', async () => {
+  installCaches(OLD);
+  const shell = fakeShell();
+  strictEqual(await loadPackage(shell, GOOD, { bindings: BINDINGS }), true);
+  deepStrictEqual(shell.bindings, [BINDINGS]);
+  installCaches(OLD);
+  const again = fakeShell();
+  strictEqual(await loadPackage(again, BAD, { bindings: BINDINGS }), true);
+  deepStrictEqual(again.loads, [[9], [7, 7]]);
+  deepStrictEqual(again.bindings, [BINDINGS, BINDINGS]);
+});
+
+await test('?bindings= names the bindings; an explicit option wins; empty is none', () => {
+  const query = (search) => new URLSearchParams(search);
+  strictEqual(bindingsAddress({}, query('')), null);
+  strictEqual(bindingsAddress({}, query('?package=app.dsnpkg')), null);
+  strictEqual(bindingsAddress({}, query('?bindings=')), null);
+  strictEqual(bindingsAddress({}, query('?fallback=0&bindings=bindings.json')), 'bindings.json');
+  strictEqual(bindingsAddress({}, query('?bindings=%2Fapi%2Fb.json')), '/api/b.json');
+  strictEqual(bindingsAddress({ bindings: 'alt.json' }, query('?bindings=bindings.json')), 'alt.json');
+});
+
+/** A module that records the ABI calls a load makes and answers load-ok. */
+function fakeModule() {
+  const memory = new WebAssembly.Memory({ initial: 1 });
+  const calls = [];
+  let top = 16;
+  const OUTPUT = 32 * 1024;
+  const bytes = (ptr, len) => new Uint8Array(memory.buffer, ptr, len).slice();
+  const answer = () => {
+    const out = encodeOutput({ type: 'load', hash: new Uint8Array(32), ok: true, reason: null, diagnostics: [] });
+    new Uint8Array(memory.buffer, OUTPUT, out.length).set(out);
+    return out.length;
+  };
+  const exports = {
+    memory,
+    desen_create: () => 1,
+    desen_alloc: (len) => {
+      const ptr = top;
+      top += len;
+      return ptr;
+    },
+    desen_output_ptr: () => OUTPUT,
+    desen_load: (handle, t, ptr, len) => {
+      calls.push(['load', t, Array.from(bytes(ptr, len))]);
+      return answer();
+    },
+    desen_send: (handle, ptr, len) => {
+      calls.push(['send', decodeMessage(bytes(ptr, len))]);
+      return answer();
+    },
+  };
+  return { calls, engine: new Engine({ exports }) };
+}
+
+await test('a load without bindings takes desen_load, as before bindings existed', () => {
+  const { calls, engine } = fakeModule();
+  strictEqual(engine.load(5, GOOD).ok, true);
+  strictEqual(engine.load(6, GOOD, null).ok, true);
+  deepStrictEqual(calls, [['load', 5, [1, 2, 3]], ['load', 6, [1, 2, 3]]]);
+});
+
+await test('a load with bindings is the wire load message through desen_send', () => {
+  const { calls, engine } = fakeModule();
+  const out = engine.load(5, GOOD, BINDINGS);
+  strictEqual(out.type, 'load');
+  strictEqual(out.ok, true);
+  deepStrictEqual(calls, [['send', { t: 5, type: 'load', archive: GOOD, hash: null, bindings: BINDINGS }]]);
 });
 
 console.log(`fallback: ${passed} passed`);
