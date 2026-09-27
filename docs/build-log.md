@@ -4,6 +4,8 @@ MVP'nin inşası sırasında yapılanların kısa kaydı. En yeni kayıt en üst
 
 ## 2026-09-27
 
+**12:10 — Tembel maddeleşmenin tasarımı kabul edildi** ([performance.md](performance.md)). Üç yaklaşım yazıldı ve üç merceklerden (anlam, ölçek, vizyon) değerlendirildi. Kazanan tasarımda "mount" dilin kavramı olarak kalıyor ve anlamı değişmiyor. Engine'in bir thing için kurduğu her şey, gözlenemeyen bir önbellek oluyor. `scroll.virtualization` kalkıyor ve her scroller otomatik olarak ayıklıyor. Maliyet sınırları spec'e karmaşıklık garantisi olarak giriyor. Reddedilen tasarım, ekran dışındaki öğeleri uyutuyordu; aramaların `none` dönmesi ve lifecycle'ın kaydırmaya bağlı olması tasarımın anlamını değiştiriyordu. Spec değişiklikleri engine'le birlikte, yol haritasının adımlarında girecek.
+
 **10:40 — Performans araştırması.** Playground'da seçim karesi yaklaşık 60 ms sürüyordu. Ölçüm, profil ve 100–10.000 öğelik liste testleriyle incelendi:
 - Karenin %73'ü engine'in her thing'in yaklaşık 50 property'sini okumasıydı. Bu okumaların %88'i atanmamış property'lerdi ve her biri kalıcı bir reaktif node yaratıyordu. Layout %1, çizim %2 sürüyordu.
 - Üç yerel düzeltmenin prototipi kareyi, piksel aynı kalarak 70 ms'den 32 ms'ye indirdi. Panel satırlarını path'e göre anahtarlamak seçim değişimini 80 ms'den 5 ms'ye indirdi.

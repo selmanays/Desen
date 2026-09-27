@@ -77,9 +77,10 @@ desen-cli ──▶ desen-core
 
 ## Performans
 
-- Değişen şey kadar iş yapılır: sadece etkilenen property'ler yeniden hesaplanır, sadece değişen bölge yeniden çizilir.
+- Değişen ve görünen şey kadar iş yapılır: sadece etkilenen property'ler yeniden hesaplanır, sadece değişen bölge yeniden çizilir, ekranda olmayan içerik maddeleşmez. Mimarisi ve yol haritası [performance.md](performance.md)'dedir.
 - Web'de playground için hedef, kare başına 16 ms'nin altında kalmaktır.
 - Ölçümü kendi yazdığımız küçük bir benchmark aracı yapar. Performans kararları tahminle değil, ölçerek verilir.
+- Ölçüm kapıları: 10.000 ve 100.000 öğelik listeler ve playground'un seçim karesi, native ve WebAssembly'de.
 
 ## Çalışma şekli
 

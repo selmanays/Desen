@@ -1,0 +1,68 @@
+# Performans mimarisi
+
+Son güncelleme: 2026-09-27
+
+İlke [decisions.md](decisions.md) #18'dedir: engine sadece görüneni ve değişeni hesaplar, tasarımcı hiçbir performans ayarı yapmaz. Bu doküman ilkenin nasıl gerçekleneceğini söyler. Kabul edilmiş bir tasarımdır; spec değişiklikleri engine'le birlikte, yol haritasının adımlarında girer. O zamana kadar geçerli kurallar spec'tekilerdir.
+
+## Neden
+
+Ölçümler [build-log.md](build-log.md)'dedir (27 Eylül, 10:40). Bugünkü engine her mount edilmiş thing için iş yapar. Sanallaştırma sadece yerleşimi ve çizimi atlar, öğeleri kurmayı atlamaz. Bu yüzden 10.000 öğelik bir listede açılış 3,8 sn, bir kaydırma karesi 371 ms, bellek 1,2 GB'tır.
+
+## Model: mount ve maddeleşme
+
+- **Mount dilin kavramıdır ve anlamı değişmez** ([language/07](language/07-runtime.md) §8). Mount edilmiş bir thing'in state'i, watcher'ları, timer'ları, lifecycle'ı, aramaları, Tab sırası ve semantics tree'deki yeri vardır; ekranda olsun olmasın.
+- **Maddeleşme engine'in önbelleğidir.** Engine bir thing için kurduğu her şeyi (hücreler, graph node'ları, layout node'u, şekillenmiş metin, draw part'lar, semantics node'u) istediği an atıp yeniden kurabilir. Yeni kural (07 §5.9): kurmak hiçbir değer çalıştırmaz, başarısız olabilecek hiçbir şeyi değerlendirmez, `uid()` ya da sıra numarası tüketmez. Her message akışı için sonuç, her şeyi her an maddeleşmiş tutan bir engine'inkiyle bit bit aynıdır.
+- **Yerleşim terimleri** (schema/03 S7): her scroller'ın içindeki `each` kopyaları her layout'ta ya *yerleşir* ya da *ayıklanır*. Ayıklanan öğe yerini tutar ama yerleşmez, çizilmez, isabet almaz ve semantics diff'ine girmez. Focus, erişilebilirlik imleci, bir capture ya da metin seçimi tutan öğe *tutulur* ve nerede olursa olsun yerleşir.
+
+## Kararlar
+
+1. **Her scroller ayıklar; `scroll.virtualization` kalkar.** Sadece hız için var olan bir ayar tasarımcıya açılmaz (#18, #15).
+2. **Spec'in değişen yerleri sadece geometri ve erişilebilirliktir.** Tasarımın davranışı değişmez. Değişiklikler aşağıdaki listededir.
+3. **Kaydırma ekseninde boyutlar 1/64 px'e yuvarlanır.** Böylece öğe konumları O(log N)'lik bir ağaçla toplanır ve determinizm bozulmaz (07 §14).
+4. **Pencere kenarındaki öğeler kare başına bütçeyle doldurulur.** Görünen alan her zaman tamdır.
+5. **Semantics tree'nin anlamı aynı kalır, diff'i sadece görünenleri taşır.** Duyurular ve ilişkiler tree üzerinde karar verilir. Scroller'lar birer node'dur ve bounds scroller'a görelidir; böylece bir kaydırma karesi yalnızca bir node'u ve giren ya da çıkan öğeleri değiştirir.
+6. **Maliyet sınırları spec'e karmaşıklık garantisi olarak girer (yeni 07 §18).** Mesajsız bir kare O(1)'dir. Bir kare O(değişen + tasarımın istediği iş + yerleşimi değişen öğeler + log N) iş yapar. Bir kopyayı mount etmek O(1)'dir. Ayıklanmış bir öğe, tanımının üretmeyeceği değerler dışında O(1) bellek tutar. Sayısal hedefler [engineering.md](engineering.md)'deki ölçüm kapılarıdır.
+7. **Doğruluk bir oracle ile korunur.** Her kayıtlı message akışı üç modda çalışır: her şeyi maddeleştiren, normal ve her karede her şeyi atan. Bu üç modun state'i, Frame'leri, semantics diff'leri, request'leri ve diagnostic'leri bit bit aynı olmalıdır.
+
+## Spec değişiklikleri
+
+Yol haritasının 3. adımında girer.
+
+| | Değişiklik | Yer |
+|---|---|---|
+| 1 | Her scroller ayıklar; `scroll.virtualization` silinir, kalan satırı D2102'dir. | schema/03 S7 |
+| 2 | Boyut ve aralıklar 1/64 px'e yuvarlanır. Ölçülmemiş öğe, kendi satırlarının sabitlediği boyutu grup ortalamasından önce kullanır. | S7 |
+| 3 | Tutulan öğeler pencere dışında da yerleşir. | S7 |
+| 4 | Pencere kenarı MARGIN_ITEMS bütçesiyle dolar; kalan iş R7205 değildir. | S7, 07 §7.5 |
+| 5 | Ayıklanan öğe `lifecycle.update` almaz; property'leri okunduğunda değerlendirilir. | S7, 07 §5.4 |
+| 6 | Ayıklanan öğenin descendant'ları hiç yerleşmemiş gibi okunur. | S7 |
+| 7 | `scroll S to start` ve `end` o uçtaki öğeleri önce yerleştirir; ayıklanmış bir öğedeki snap noktası tahmini kutusundan alınır. | S7, 06 §2.5 |
+| 8 | Sanal öğeler üstündeki `fit` grid kolonu o ana kadar ölçülenlerle boyutlanır. | S7, schema/01 L8 |
+| 9 | Semantics diff'i sadece görünen node'ları taşır. Scroller'lar node'dur, bounds scroller'a görelidir, `index` görünen kardeşleri sayar. | schema/05 A1, A2, A6; 09 §5.9 |
+| 10 | Görünmeyen bir thing'i adlandıran `assist` o thing'e uygulanır. | 06 §8 |
+
+## Yol haritası
+
+| Adım | İş |
+|---|---|
+| 0 | 10.000 ve 100.000 öğelik liste ölçümleri, native ve WebAssembly'de. Bugünün rakamları kaydedilir. |
+| 1 | Ölçülen düzeltmeler: atanmamış property'ler için node yok, property kimlikleri, metni ancak gerekince şekillendirmek, karesel algoritmaların giderilmesi. (Sürüyor.) |
+| 2 | Oracle: üç modda aynı akışı çalıştıran test düzeneği. |
+| 3 | Spec değişiklikleri ve `scroll.virtualization`'ın kaldırılması. |
+| 4 | Her scroller'da ayıklama, boyut ağacı, tutulan öğeler, kenar bütçesi. |
+| 5 | Sadece yerleşen ve görünen thing'ler için sunum (layout, metin, çizim, semantics). |
+| 6 | Semantics diff'inin yeni biçimi. |
+| 7–11 | Kopyaların adres olarak tutulması; tablolar, planlar ve overlay'ler; kolon olarak değerlendirilen watcher'lar; geçici scope'lar; tembel indeksler. |
+| 12 | Kapalı ekranlar ve görünmeyen alt ağaçlar da önbellekten düşer. |
+| 13 | Telefon ve WebAssembly ölçümleri; sabitlerin ayarı; ölçüm kapılarının dondurulması. |
+
+1–6. adımlar 10.000 öğelik listeleri akıcı yapar. 7–12. adımlar 100.000 öğede açılışı ve belleği sınırlar. Projeksiyon: 10.000 öğede kaydırma karesi 371 ms'den 1–2 ms'ye, bir alanı düzenlemek 1,8 sn'den 0,3 ms'nin altına, bellek 1,2 GB'tan birkaç MB'a iner.
+
+## Açık sorular
+
+- FOLLOW_UP_TRANSACTIONS (100), büyük bir listede her satırın mount'ta çalışan watcher'larını keser. Bir maintenance'ın yarattığı round'ların ayrı bir bütçesi olmalı mı?
+- Web'de ekran dışındaki metinde sayfada arama ve arama motorları (#20): sonraki bir minor'da semantics tree'den metin isteyen bir sorgu.
+- VIRTUALIZATION_MARGIN, MARGIN_ITEMS ve 1/64 px telefondaki ölçümlerle kesinleşir.
+- `existence.mounted` ile süzülen bir listede `set-size` kaynağı mı, mount edilenleri mi sayar?
+- Kaydırmayan ama kesen kapsayıcılarda ayıklama.
+- 1 milyon ve üstü öğe: `bindings.json`'dan bilinen bir toplam ve sayfaların bellekten düşmesi.
