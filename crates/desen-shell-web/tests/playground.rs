@@ -566,6 +566,76 @@ fn playground_times() {
     time(&mut p, "Enter (commit)");
 }
 
+/// Frame times of selection changes: two things on the canvas, selected in
+/// turn from their Layers rows; each change remounts the Properties panel's
+/// rows. Run in release mode with `--release -p desen-shell-web --test
+/// playground playground_selection_times -- --ignored --nocapture`.
+#[test]
+#[ignore]
+fn playground_selection_times() {
+    /// Adds a thing at (x, y) and gives it a text from its Properties row,
+    /// so it stays when another thing is added.
+    fn add_with_text(p: &mut Direct, x: f32, y: f32, text: &str) {
+        let add = p.engine.find(&format!("{ROOT}/stage/toolbar/tool[add]")).expect("the Add tool");
+        let (ax, ay) = p.center(add);
+        p.click(ax, ay);
+        p.click(x, y);
+        p.tick();
+        let field = |p: &Direct| {
+            p.find(|i| i.contains("/properties-panel/row[") && i.ends_with("content.text.value\"]/.field"))
+                .expect("the content.text.value row")
+        };
+        for _ in 0..40 {
+            let b = p.engine.bounds(field(p)).expect("laid out");
+            if b.y > 100.0 && b.y + b.height < 700.0 {
+                break;
+            }
+            p.wheel(1100.0, 400.0, (b.y - 300.0).clamp(-600.0, 600.0) as f32);
+        }
+        let (fx, fy) = p.center(field(p));
+        p.click(fx, fy);
+        p.input(InputKind::Text(TextEvent::Insert { text: format!("\"{text}\"") }));
+        p.tick();
+        p.key("Enter");
+        p.tick();
+        p.tick();
+    }
+    let mut p = Direct::start();
+    p.tree = None;
+    add_with_text(&mut p, 500.0, 300.0, "Hello");
+    add_with_text(&mut p, 700.0, 500.0, "World");
+    let layers = |p: &Direct| -> Vec<u64> {
+        let things: Vec<u64> = p.engine.pipeline().things().collect();
+        things
+            .into_iter()
+            .filter(|&t| {
+                p.engine.identity(t).is_some_and(|i| i.contains("/layers-panel/layer[") && i.ends_with(']'))
+            })
+            .collect()
+    };
+    assert_eq!(layers(&p).len(), 2, "a Layers row for each thing");
+    let mut times = Vec::new();
+    for i in 0..20 {
+        let (x, y) = p.center(layers(&p)[i % 2]);
+        p.pointer(PointerPhase::Move, x, y);
+        p.pointer(PointerPhase::Down, x, y);
+        p.pointer(PointerPhase::Up, x, y);
+        let start = std::time::Instant::now();
+        p.tick();
+        times.push(start.elapsed().as_secs_f64() * 1000.0);
+        p.tick();
+    }
+    times.sort_by(f64::total_cmp);
+    let things = p.engine.pipeline().things().count();
+    println!(
+        "selection change ({} runs, {things} things): min {:.2} median {:.2} max {:.2} ms",
+        times.len(),
+        times[0],
+        times[times.len() / 2],
+        times[times.len() - 1]
+    );
+}
+
 #[test]
 fn the_playground_launches_and_draws_its_panels() {
     let session = Session::start();
