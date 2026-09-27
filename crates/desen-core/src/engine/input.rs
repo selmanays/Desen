@@ -1149,7 +1149,9 @@ impl InputState {
             // An unmounted input dispatches nothing (I4).
             self.focus.forget(focused);
         }
-        let Some(thing) = self.focused(cx).filter(|&f| self.is_text_input(cx, f)) else {
+        let focused = self.focused(cx).filter(|&f| self.is_text_input(cx, f));
+        self.sync_resting(cx, focused);
+        let Some(thing) = focused else {
             self.write_focus(cx);
             return;
         };
@@ -1174,6 +1176,29 @@ impl InputState {
             self.drain(cx);
         }
         self.write_focus(cx);
+    }
+
+    /// I6 for the inputs that keep an editing model without focus: a value
+    /// written from outside since the last sync clears their undo and redo
+    /// and puts their selection at its end now, so every such write counts,
+    /// not only the one a later focus finds.
+    fn sync_resting(&mut self, cx: &mut Cx<'_>, focused: Option<ThingId>) {
+        let resting: Vec<ThingId> = self.texts.keys().copied().filter(|&t| Some(t) != focused).collect();
+        for thing in resting {
+            if !self.is_text_input(cx, thing) {
+                continue;
+            }
+            let value = match cx.leaf(thing, "input.value") {
+                Value::Text(v) => v,
+                _ => Rc::from(""),
+            };
+            let Some(model) = self.texts.get_mut(&thing) else { continue };
+            if model.value() != &*value {
+                let mut outcome = model.set_value_external(&value, false, cx.t, &UNICODE);
+                outcome.value_changed = false;
+                self.apply(cx, thing, outcome);
+            }
+        }
     }
 
     /// The center of a thing's bounds, for synthesized events (P1).
