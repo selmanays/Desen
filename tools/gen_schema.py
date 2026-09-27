@@ -186,8 +186,11 @@ def clean_meaning(text, cuts):
             at_start = not "".join(out).strip()
             at_end = j == len(t)
             followed_by_arrow = t[j:j + 1] == "→"
-            decimal = run in (".",) and j < len(t) and t[j].isdigit()
-            if decimal or (len(seps) <= 1 and not at_start and not at_end and not followed_by_arrow):
+            # Only runs a removed tag can leave behind are tidied: separators
+            # with spaces between them, or at either end. `0..1` stays.
+            inside_word = " " not in run
+            if (inside_word and not at_start and not at_end) or (
+                    len(seps) <= 1 and not at_start and not at_end and not followed_by_arrow):
                 out.append(run)
             elif at_start:
                 pass
@@ -344,7 +347,18 @@ class Tags:
         fail(self.row.where, f"cannot map tag `{tag}`: {self.text!r}")
 
     def meaning(self):
-        return clean_meaning(self.text, self.cuts)
+        meaning = clean_meaning(self.text, self.cuts)
+        # Tidying may only drop separators and spaces, never words.
+        kept, last = [], 0
+        for start, end in sorted(self.cuts):
+            if start >= last:
+                kept.append(self.text[last:start])
+                last = end
+        kept.append(self.text[last:])
+        squeeze = lambda s: re.sub(r"[\s.;,:]", "", s)
+        if squeeze("".join(kept)) != squeeze(meaning):
+            fail(self.row.where, f"meaning lost text: {meaning!r}")
+        return meaning
 
 
 def code_spans(text):

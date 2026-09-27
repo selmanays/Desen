@@ -6259,7 +6259,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 4,
-        meaning: "`range`: every field 0. 1. The source region used before fitting, in fractions of the natural size (IM3).",
+        meaning: "`range`: every field 0..1. The source region used before fitting, in fractions of the natural size (IM3).",
     },
     SchemaEntry {
         path: "content.image.sampling",
