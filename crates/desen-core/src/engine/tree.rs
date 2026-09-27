@@ -190,8 +190,8 @@ impl ScrollTree for Tree<'_> {
             zoom_origin_center: facts.zoom_origin_center,
             unbounded: facts.unbounded,
             chain: facts.chain,
-            offset_one_way: false,
-            zoom_one_way: false,
+            offset_one_way: facts.sources.offset_one_way(),
+            zoom_one_way: facts.sources.zoom_one_way(),
             rtl: entry.direction == Direction::Rtl,
         })
     }

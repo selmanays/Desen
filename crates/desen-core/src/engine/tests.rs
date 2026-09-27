@@ -15,6 +15,7 @@ use super::scene::{Geometry, Scene, SceneThing, Space, ThingId};
 use super::*;
 use desen_frame::{TextEvent, TextInputPhase, TextRange};
 
+use crate::runtime::BindSource;
 use crate::value::{Color, Value};
 
 type Rule = Box<dyn Fn(&Geometry<'_>) -> Value>;
@@ -35,6 +36,9 @@ struct Fake {
     things: Vec<FakeThing>,
     readouts: BTreeMap<(ThingId, String), Value>,
     layout_changes: usize,
+    /// Bind leaves set by an expression that is not an lvalue; the others
+    /// are uncontrolled.
+    one_way: Vec<(ThingId, &'static str)>,
 }
 
 impl Fake {
@@ -131,6 +135,14 @@ impl Scene for Shared {
         self.0.borrow_mut().layout_changes += 1;
         false
     }
+
+    fn bind_source(&mut self, _geometry: &Geometry<'_>, thing: ThingId, leaf: &str) -> BindSource {
+        if self.0.borrow().one_way.iter().any(|&(t, l)| t == thing && l == leaf) {
+            BindSource::OneWay
+        } else {
+            BindSource::Uncontrolled
+        }
+    }
 }
 
 type Handler = Box<dyn FnMut(&mut Fake, &program::Payload) -> bool>;
@@ -176,6 +188,10 @@ impl Scene for Live {
 
     fn layout_changed(&mut self, geometry: &Geometry<'_>) -> bool {
         self.scene.layout_changed(geometry)
+    }
+
+    fn bind_source(&mut self, geometry: &Geometry<'_>, thing: ThingId, leaf: &str) -> BindSource {
+        self.scene.bind_source(geometry, thing, leaf)
     }
 }
 
@@ -237,8 +253,11 @@ impl Program for Live {
         program::Effects::default()
     }
 
-    fn write_bind(&mut self, _: &Geometry<'_>, thing: ThingId, leaf: &str, value: Value) -> bool {
+    fn write_bind(&mut self, geometry: &Geometry<'_>, thing: ThingId, leaf: &str, value: Value) -> bool {
         let Some(path) = crate::schema::entry(leaf).map(|e| e.path) else { return false };
+        if self.scene.bind_source(geometry, thing, path) == BindSource::OneWay {
+            return false;
+        }
         self.scene.0.borrow_mut().set(thing, path, value);
         true
     }
@@ -1291,6 +1310,61 @@ fn an_unscrolled_scroller_keeps_its_anchored_offset_in_later_layouts() {
     nudge(&mut engine, 4.0, 2);
     assert_eq!(bounds(&engine, 3).y, 0.0);
     assert_eq!(offset_leaf(&fake), Some(pipeline::point_value(0.0, 50.0)));
+}
+
+#[test]
+fn an_uncontrolled_rtl_scroller_starts_at_its_end_and_a_one_way_one_where_it_says() {
+    for one_way in [false, true] {
+        let fake = rows_scene(0);
+        {
+            let mut f = fake.borrow_mut();
+            f.set(2, "scroll.axis", sym("horizontal"));
+            f.set(2, "layout.flow", sym("horizontal"));
+            f.set(2, "layout.direction", sym("rtl"));
+            for id in 3..13 {
+                f.add(id, Some(2), &[("geometry.size.width", n(50.0))]);
+            }
+            if one_way {
+                f.set(2, "scroll.offset", pipeline::point_value(0.0, 0.0));
+                f.one_way.push((2, "scroll.offset"));
+            }
+        }
+        let engine = running(&fake);
+        // 500 px of columns in a 200 px box: the extent is 300.
+        let expected = if one_way { 0.0 } else { 300.0 };
+        let offset = engine.pipeline().layout().node(engine.pipeline().node_of(2).unwrap()).unwrap().scroll;
+        assert_eq!(offset.map(|s| s.offset.x), Some(expected), "one-way: {one_way}");
+        let written = if one_way { 0.0 } else { 300.0 };
+        assert_eq!(offset_leaf(&fake), Some(pipeline::point_value(written, 0.0)));
+    }
+}
+
+#[test]
+fn a_one_way_offset_is_neither_anchored_nor_scrolled() {
+    let fake = rows_scene(10);
+    fake.borrow_mut().set(2, "scroll.offset", pipeline::point_value(0.0, 70.0));
+    fake.borrow_mut().one_way.push((2, "scroll.offset"));
+    let mut engine = running(&fake);
+    assert_eq!(bounds(&engine, 4).y, -20.0);
+    // No anchoring (S13 item 3): the rows move down with the growth.
+    fake.borrow_mut().set(3, "geometry.size.height", n(80.0));
+    nudge(&mut engine, 3.0, 1);
+    assert_eq!(bounds(&engine, 4).y, 10.0);
+    // The user's scroll is dropped and the wheel finds no scroller that
+    // can move (S4, S8).
+    engine.send(wheel_at(4.0, 2, (50.0, 50.0), (0.0, 40.0), Modifiers::default()));
+    assert_eq!(tick(&mut engine, 4.5).inputs, [InputResult { id: 2, consumed: false }]);
+    assert_eq!(bounds(&engine, 4).y, 10.0);
+    // So is a page from the scrollbar's track, below its thumb.
+    engine.send(press(5.0, 3, PointerPhase::Down, 195.0, 90.0));
+    engine.send(press(5.1, 4, PointerPhase::Up, 195.0, 90.0));
+    tick(&mut engine, 5.5);
+    assert_eq!(bounds(&engine, 4).y, 10.0);
+    assert_eq!(offset_leaf(&fake), Some(pipeline::point_value(0.0, 70.0)));
+    // A new value of the expression applies as it is.
+    fake.borrow_mut().set(2, "scroll.offset", pipeline::point_value(0.0, 130.0));
+    nudge(&mut engine, 6.0, 5);
+    assert_eq!(bounds(&engine, 4).y, -50.0);
 }
 
 #[test]

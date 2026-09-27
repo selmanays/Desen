@@ -15,12 +15,13 @@ use crate::layout::{
     self, Direction, Layout, LayoutTree, MAX_NODE_ID, Matrix, NoText, NodeId, PositionMode, Rect, Size, Style,
 };
 use crate::paint::{FrameBuilder, PaintTree};
+use crate::runtime::BindSource;
 use crate::text::paragraph::{ParagraphKind, TextBox, TextMetrics};
 use crate::text::{FontRegistry, TextMeasurer};
 use crate::value::{Record, Value};
 
 use super::draw::{Editing, Painted};
-use super::facts::{self, Facts};
+use super::facts::{self, Facts, ScrollSources};
 use super::hit::HitNode;
 use super::scene::{Geometry, Live, Scene, SceneThing, ThingId};
 use super::style::{Leaves, ScrollState, layout_style};
@@ -161,7 +162,7 @@ struct Seen {
 /// The engine-held state of a scroller (schema/00 §9 bind leaves; S4, S6,
 /// S12, S13): the offset and zoom it lays out with and its scrollbar fade.
 /// After each layout pass the offset and zoom are the effective ones, after
-/// the clamps and anchoring.
+/// the clamps and anchoring, unless their leaf is one-way.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub(super) struct ScrollHold {
     pub offset: Option<layout::Point>,
@@ -176,11 +177,13 @@ pub(super) struct ScrollHold {
 }
 
 impl ScrollHold {
-    fn sync(&mut self, offset: Value, zoom: Value) {
+    fn sync(&mut self, offset: Value, zoom: Value, sources: ScrollSources) {
         if self.seen_offset.as_ref() != Some(&offset) {
-            // Before any change the engine keeps no offset, so an `rtl`
-            // scroller starts at its end (S4); a written offset applies.
-            if self.seen_offset.is_some() || offset != point_value(0.0, 0.0) {
+            // Before any change the engine keeps no offset for an
+            // uncontrolled scroller, so an `rtl` one starts at its end (S4);
+            // a written offset, or a controlled one, applies.
+            let start = self.seen_offset.is_none() && sources.offset == BindSource::Uncontrolled;
+            if !start || offset != point_value(0.0, 0.0) {
                 self.offset = point_of(&offset);
             }
             self.seen_offset = Some(offset);
@@ -204,6 +207,13 @@ pub(super) struct SceneLeaves<'s, 'g> {
 impl Leaves for SceneLeaves<'_, '_> {
     fn leaf(&mut self, path: &str) -> Value {
         self.scene.leaf(self.geometry, self.thing, path)
+    }
+}
+
+impl SceneLeaves<'_, '_> {
+    /// Where one of the thing's bind leaves takes its value from.
+    fn bind_source(&mut self, path: &str) -> BindSource {
+        self.scene.bind_source(self.geometry, self.thing, path)
     }
 }
 
@@ -350,8 +360,13 @@ impl Pipeline {
     }
 
     /// Applies a task's built-in scroll to the scroller's engine-held
-    /// state.
+    /// state. The user's scroll of a one-way offset is dropped (S4); the
+    /// correction a zoom makes to it still applies (S6).
     pub(super) fn scrolled(&mut self, scrolled: Scrolled, t: f64) {
+        let sources = self.entry_of(scrolled.thing).and_then(|e| e.facts.scroll).map(|s| s.sources);
+        if scrolled.zoom.is_none() && sources.is_some_and(|s| s.offset_one_way()) {
+            return;
+        }
         let hold = self.scroll.entry(scrolled.thing).or_default();
         hold.offset = Some(scrolled.offset);
         if scrolled.zoom.is_some() {
@@ -380,28 +395,37 @@ impl Pipeline {
     /// no change: laid out again, they give the same result. Where a leaf
     /// reads another value, the sync step writes the effective one to it:
     /// to a two-way lvalue, or to the engine-held value an uncontrolled
-    /// leaf reads (07 §7.4, schema/00 §9.3).
+    /// leaf reads (07 §7.4, schema/00 §9.3). A one-way leaf keeps its
+    /// expression's value and is never written.
     fn adopt_scroll(&mut self) {
         self.sync.clear();
         for entry in &self.entries {
-            if !entry.scroller || !self.layout.laid_out_last(&self.tree, entry.node) {
+            let Some(sources) = entry.facts.scroll.map(|s| s.sources) else { continue };
+            if !self.layout.laid_out_last(&self.tree, entry.node) {
                 continue;
             }
             let Some(state) = self.layout.node(entry.node).and_then(|n| n.scroll) else { continue };
             let Some(hold) = self.scroll.get_mut(&entry.thing) else { continue };
-            hold.offset = Some(state.offset);
-            hold.zoom = Some(state.zoom);
-            if let Some(scroll) = self.tree.style_mut(entry.node).and_then(|s| s.scroll.as_mut()) {
-                scroll.offset = Some(state.offset);
-                scroll.zoom = state.zoom;
+            let mut style = self.tree.style_mut(entry.node).and_then(|s| s.scroll.as_mut());
+            if !sources.offset_one_way() {
+                hold.offset = Some(state.offset);
+                if let Some(scroll) = style.as_mut() {
+                    scroll.offset = Some(state.offset);
+                }
+                let value = point_value(state.offset.x, state.offset.y);
+                if hold.seen_offset.as_ref() != Some(&value) {
+                    self.sync.push((entry.thing, "scroll.offset", value));
+                }
             }
-            let offset = point_value(state.offset.x, state.offset.y);
-            if hold.seen_offset.as_ref() != Some(&offset) {
-                self.sync.push((entry.thing, "scroll.offset", offset));
-            }
-            let zoom = number(state.zoom);
-            if hold.seen_zoom.as_ref() != Some(&zoom) {
-                self.sync.push((entry.thing, "scroll.zoom.value", zoom));
+            if !sources.zoom_one_way() {
+                hold.zoom = Some(state.zoom);
+                if let Some(scroll) = style.as_mut() {
+                    scroll.zoom = state.zoom;
+                }
+                let value = number(state.zoom);
+                if hold.seen_zoom.as_ref() != Some(&value) {
+                    self.sync.push((entry.thing, "scroll.zoom.value", value));
+                }
             }
         }
     }
@@ -502,14 +526,19 @@ impl Pipeline {
             let geometry = Geometry::new(&self.tree, &self.layout, &self.nodes, &self.parents, self.live);
             let mut leaves = SceneLeaves { scene: &mut *scene, geometry: &geometry, thing: thing.id };
             let scroller = matches!(leaves.leaf("scroll.scrollable"), Value::Boolean(true));
-            let scroll_state = if scroller {
-                let offset = leaves.leaf("scroll.offset");
-                let zoom = leaves.leaf("scroll.zoom.value");
-                let hold = self.scroll.entry(thing.id).or_default();
-                hold.sync(offset, zoom);
-                ScrollState { offset: hold.offset, zoom: hold.zoom }
-            } else {
-                ScrollState::default()
+            let sources = scroller.then(|| ScrollSources {
+                offset: leaves.bind_source("scroll.offset"),
+                zoom: leaves.bind_source("scroll.zoom.value"),
+            });
+            let scroll_state = match sources {
+                Some(sources) => {
+                    let offset = leaves.leaf("scroll.offset");
+                    let zoom = leaves.leaf("scroll.zoom.value");
+                    let hold = self.scroll.entry(thing.id).or_default();
+                    hold.sync(offset, zoom, sources);
+                    ScrollState { offset: hold.offset, zoom: hold.zoom }
+                }
+                None => ScrollState::default(),
             };
             let kind = paragraph_kind(&mut leaves);
             let (text, placeholder) = if kind.is_input() {
@@ -535,7 +564,7 @@ impl Pipeline {
                 Value::Number(z) if z.is_finite() => z,
                 _ => 0.0,
             };
-            let resolved = facts::read(&mut leaves, kind, scroller, style.visible);
+            let resolved = facts::read(&mut leaves, kind, sources, style.visible);
             let mut facts = resolved.clone();
             facts.derive(parent_facts.as_ref());
             let shown = if shows_text && style.visible {
@@ -698,6 +727,12 @@ impl Pipeline {
     fn compute(&mut self, scene: &mut dyn Scene, view: &View) -> (bool, bool, bool) {
         let env =
             layout::Environment { viewport: view.viewport, density: view.density, direction: view.direction };
+        // Anchoring never corrects a one-way offset (S13 item 3).
+        for entry in &self.entries {
+            if entry.facts.scroll.is_some_and(|s| s.sources.offset_one_way()) {
+                self.layout.skip_anchoring(entry.node);
+            }
+        }
         let report = match self.measurer.as_mut() {
             Some(measurer) => self.layout.compute(&self.tree, &env, measurer),
             None => self.layout.compute(&self.tree, &env, &mut NoText),
