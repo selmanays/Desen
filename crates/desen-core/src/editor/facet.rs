@@ -141,15 +141,19 @@ fn list(text: &str) -> Vec<&str> {
     text.split(',').map(str::trim).filter(|s| !s.is_empty()).collect()
 }
 
+/// A symbol member's spelling: a NAME that starts with a lowercase ASCII
+/// letter (02 §4.3). `enum Align` lists no member: `Align` is a type name.
+fn member(text: &str) -> bool {
+    crate::syntax::lexer::is_name(text) && text.starts_with(|c: char| c.is_ascii_lowercase())
+}
+
 fn form(text: &str) -> Form<'_> {
     let (word, rest) = text.split_once(' ').unwrap_or((text, ""));
     let rest = rest.trim();
     match word {
         "enum" => match rest.strip_prefix("of ") {
             Some(ty) => Form::EnumOf(ty.trim()),
-            None if !rest.is_empty() && list(rest).iter().all(|m| crate::syntax::lexer::is_name(m)) => {
-                Form::Enum(list(rest))
-            }
+            None if !rest.is_empty() && list(rest).iter().all(|m| member(m)) => Form::Enum(list(rest)),
             None => Form::Other,
         },
         "enum:" => Form::EnumOfLine,
@@ -554,4 +558,16 @@ pub(crate) fn samples(input: &Input) -> Vec<Value> {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_enum_lists_symbol_members_only() {
+        assert_eq!(forms("enum start, end"), [(Form::Enum(vec!["start", "end"]), None)]);
+        assert_eq!(forms("enum of Align"), [(Form::EnumOf("Align"), None)]);
+        assert_eq!(forms("enum Align"), [(Form::Other, None)]);
+    }
 }
