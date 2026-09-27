@@ -86,6 +86,9 @@ pub(crate) struct ThingRec {
     pub identity: Rc<str>,
     /// Being unmounted in the current maintenance.
     pub leaving: bool,
+    /// Its `events.listen.*` keys are detached: its unmount reached step 3
+    /// (07 §8.4).
+    pub listeners_detached: bool,
 }
 
 #[derive(Debug)]

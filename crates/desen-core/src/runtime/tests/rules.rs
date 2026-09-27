@@ -737,6 +737,46 @@ fn listeners_run_after_the_listened_things_own_keys() {
     assert_eq!(h.state(s, "log"), texts(&["list", "listener"]));
 }
 
+/// 06 §4.7 item 6, §4.10 item 3: listeners hear T's lifecycle events right
+/// after T's own keys. A listener being unmounted with T hears T's
+/// `lifecycle.destroy` until its own unmount detaches it (07 §8.4 item 3),
+/// so a thing never hears its own `lifecycle.destroy`.
+#[test]
+fn listeners_hear_lifecycle_events() {
+    let package = package(
+        "s",
+        &[(
+            "screens/s.dsn",
+            "thing s\n  interaction.pointer.click: set $open = false\n  \
+             state.local: { $log: list<text> = [], $open = true }\n\n  thing watcher\n    \
+             events.listen.panel.lifecycle.create: add \"heard create\" to $log\n    \
+             events.listen.panel.lifecycle.destroy: add \"heard destroy\" to $log\n    \
+             events.listen.panel.lifecycle.mount: add \"heard mount\" to $log\n    \
+             events.listen.panel.lifecycle.suspend(end): add \"heard resume\" to $log\n\n  thing panel\n    \
+             events.listen.inner.lifecycle.destroy: add \"panel heard inner\" to $log\n    \
+             events.listen.panel.lifecycle.destroy: add \"panel heard itself\" to $log\n    \
+             existence.mounted: $open\n    lifecycle.create: add \"create\" to $log\n    \
+             lifecycle.destroy: add \"destroy\" to $log\n    lifecycle.mount: add \"mount\" to $log\n    \
+             lifecycle.suspend(end): add \"resume\" to $log\n\n    thing inner\n      \
+             lifecycle.destroy: add \"inner\" to $log\n",
+        )],
+    );
+    let mut h = Harness::launch(&package);
+    let s = h.find("screens/s.dsn#s");
+    assert_eq!(h.state(s, "log"), texts(&["create", "heard create", "mount", "heard mount"]));
+    for suspended in [true, false] {
+        let update = EnvironmentUpdate { suspended: Some(suspended), ..Default::default() };
+        h.rt.environment_task(&mut *h.host, 2_000.0, &update);
+    }
+    h.click(s);
+    let Value::List(log) = h.state(s, "log") else { panic!() };
+    assert_eq!(
+        Value::list(log[4..].to_vec()),
+        texts(&["resume", "heard resume", "inner", "panel heard inner", "destroy", "heard destroy"])
+    );
+    assert!(h.diagnostics().is_empty());
+}
+
 #[test]
 fn a_disabled_inputs_commit_still_runs_when_asked() {
     let package = package(

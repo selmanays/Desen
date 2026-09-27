@@ -315,6 +315,7 @@ pub(crate) fn mount(cx: &mut Cx<'_>, g: &mut G, copy: CopyId) -> Option<ThingRef
         mount_seq: cx.w.mount_seq,
         identity,
         leaving: false,
+        listeners_detached: false,
     };
     let r = cx.w.add_thing(rec);
     if slot.parent.is_none() {
@@ -554,13 +555,14 @@ pub(crate) fn unmount(cx: &mut Cx<'_>, g: &mut G, r: ThingRef) {
             }
         }
     }
-    // Watchers detach before `lifecycle.destroy` runs.
+    // Watchers and listeners detach before `lifecycle.destroy` runs.
     let watchers = cx.w.thing(r).map(|t| t.watchers.clone()).unwrap_or_default();
     for watcher in watchers {
         super::watch::remove(cx, g, watcher);
     }
     if let Some(t) = cx.w.thing_mut(r) {
         t.watchers.clear();
+        t.listeners_detached = true;
     }
     dispatch::lifecycle(cx, g, r, "lifecycle.destroy");
     for slot in children {
