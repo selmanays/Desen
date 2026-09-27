@@ -336,6 +336,67 @@ impl Direct {
     fn tree(&self) -> &Tree {
         self.tree.as_ref().expect("the semantics tree is kept")
     }
+
+    /// The Add tool, then a click on the canvas at a viewport point: a
+    /// newborn there, selected.
+    fn add_thing(&mut self, x: f32, y: f32) {
+        let add = self.engine.find(&format!("{ROOT}/stage/toolbar/tool[add]")).expect("the Add tool");
+        let (ax, ay) = self.center(add);
+        self.click(ax, ay);
+        self.click(x, y);
+        self.tick();
+    }
+
+    /// The field of the Properties row whose path is `path`, scrolled into
+    /// the window.
+    fn row_field(&mut self, path: &str) -> u64 {
+        let suffix = format!("{path}\"]/.field");
+        let field_of = |p: &Direct| p.find(|i| i.contains("/properties-panel/row[") && i.ends_with(&suffix));
+        let mut field = field_of(self).unwrap_or_else(|| panic!("the {path} row"));
+        for _ in 0..40 {
+            let b = self.engine.bounds(field).unwrap();
+            if b.y > 100.0 && b.y + b.height < 700.0 {
+                break;
+            }
+            let step = (b.y - 300.0).clamp(-600.0, 600.0) as f32;
+            self.wheel(1100.0, 400.0, step);
+            field = field_of(self).expect("the row stays mounted");
+        }
+        field
+    }
+
+    /// Clicks the field of the `path` row and types `text` into it,
+    /// without committing.
+    fn type_into(&mut self, path: &str, text: &str) -> u64 {
+        let field = self.row_field(path);
+        let (x, y) = self.center(field);
+        self.click(x, y);
+        assert_eq!(self.engine.focused(), Some(field), "the {path} field has focus");
+        self.input(InputKind::Text(TextEvent::Insert { text: text.into() }));
+        self.tick();
+        field
+    }
+
+    /// Types `text` into the `path` row and commits it with Enter.
+    fn assign(&mut self, path: &str, text: &str) {
+        self.type_into(path, text);
+        self.key("Enter");
+        self.tick();
+        self.tick();
+    }
+
+    /// The Layers rows, in tree order.
+    fn layer_rows(&self) -> Vec<u64> {
+        let things: Vec<u64> = self.engine.pipeline().things().collect();
+        things
+            .into_iter()
+            .filter(|&t| {
+                self.engine
+                    .identity(t)
+                    .is_some_and(|i| i.contains("/layers-panel/layer[") && i.ends_with(']'))
+            })
+            .collect()
+    }
 }
 
 #[test]
@@ -369,19 +430,7 @@ fn add_a_thing_and_give_it_text_from_the_properties_panel() {
         .count();
     assert!(culled > 100, "most rows are culled: {culled}");
     // Scroll the panel to the `content.text.value` row, then click its field.
-    let field_of = |p: &Direct| {
-        p.find(|i| i.contains("/properties-panel/row[") && i.ends_with("content.text.value\"]/.field"))
-    };
-    let mut field = field_of(&p).expect("the content.text.value row");
-    for _ in 0..40 {
-        let b = p.engine.bounds(field).unwrap();
-        if b.y > 100.0 && b.y + b.height < 700.0 {
-            break;
-        }
-        let step = (b.y - 300.0).clamp(-600.0, 600.0) as f32;
-        p.wheel(1100.0, 400.0, step);
-        field = field_of(&p).expect("the row stays mounted");
-    }
+    let field = p.row_field("content.text.value");
     p.save("playground-panel-scrolled");
     let (fx, fy) = p.center(field);
     p.click(fx, fy);
@@ -495,9 +544,10 @@ fn the_semantics_tree_names_the_toolbar_and_the_properties_panel() {
 }
 
 /// Frame times of the real playground with a thing selected (every
-/// assignable row mounted under the virtualizing panel). Run in release
-/// mode with `--release -p desen-shell-web --test playground
-/// playground_times -- --ignored --nocapture`.
+/// assignable row mounted under the virtualizing panel), and of switching
+/// the selection between two things. Run in release mode with
+/// `--release -p desen-shell-web --test playground playground_times --
+/// --ignored --nocapture`.
 #[test]
 #[ignore]
 fn playground_times() {
@@ -564,6 +614,34 @@ fn playground_times() {
     time(&mut p, "type a character");
     p.key("Enter");
     time(&mut p, "Enter (commit)");
+    // Two things with text, then the selection switches between them
+    // through their Layers rows; the first frame after each click is timed.
+    p.assign("content.text.value", "\"Hello\"");
+    p.add_thing(700.0, 500.0);
+    p.assign("content.text.value", "\"World\"");
+    let mut switches = Vec::new();
+    for i in 0..10 {
+        let rows = p.layer_rows();
+        assert_eq!(rows.len(), 2, "two Layers rows");
+        let (x, y) = p.center(rows[i % 2]);
+        p.pointer(PointerPhase::Move, x, y);
+        p.pointer(PointerPhase::Down, x, y);
+        p.pointer(PointerPhase::Up, x, y);
+        let start = std::time::Instant::now();
+        p.tick();
+        switches.push(start.elapsed().as_secs_f64() * 1000.0);
+        p.tick();
+    }
+    switches.sort_by(f64::total_cmp);
+    let things = p.engine.pipeline().things().count();
+    println!(
+        "{:<32} {:8.2} ms  {things} things  (min {:.2}, max {:.2} of {})",
+        "switch the selection (median)",
+        switches[switches.len() / 2],
+        switches[0],
+        switches[switches.len() - 1],
+        switches.len()
+    );
 }
 
 #[test]
