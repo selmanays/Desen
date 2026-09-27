@@ -23,4 +23,5 @@
 #![forbid(unsafe_code)]
 
 pub mod diag;
+pub mod paint;
 pub mod schema;

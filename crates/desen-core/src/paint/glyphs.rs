@@ -1,0 +1,107 @@
+//! Glyph resources (spec 09 §3.2 items 7–8): outlines come from the core's
+//! fonts, are sent once when first used and released when no part uses them.
+
+use std::collections::BTreeMap;
+
+use desen_frame::{ColorLayer, Command, GlyphResource, Point, Resource};
+
+use super::geom::Aabb;
+
+/// A glyph outline in em units, y growing downward, synthetic bold and
+/// oblique already applied.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct GlyphOutline {
+    pub commands: Vec<Command>,
+    /// COLR version 0 layers, for colour glyphs.
+    pub color_layers: Option<Vec<ColorLayer>>,
+}
+
+/// Where outlines come from: the core's fonts (`crate::text`). Paint asks
+/// once per glyph while the glyph stays in use.
+pub trait GlyphSource {
+    /// An unknown face or glyph gives an empty outline.
+    fn outline(&mut self, face: u32, glyph: u32) -> GlyphOutline;
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Entry {
+    id: u64,
+    used: u64,
+    /// The outline's control-point box in em: curves stay inside it.
+    em: Option<Aabb>,
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct GlyphCache {
+    entries: BTreeMap<(u32, u32), Entry>,
+}
+
+pub(crate) struct Use<'a> {
+    pub serial: u64,
+    pub next_id: &'a mut u64,
+    pub source: &'a mut dyn GlyphSource,
+    pub added: &'a mut Vec<Resource>,
+}
+
+impl GlyphCache {
+    /// The resource id of a glyph used in frame `serial`; a new glyph gets an
+    /// id and its outline goes to `added`.
+    pub fn resolve(&mut self, face: u32, glyph: u32, at: &mut Use<'_>) -> (u64, Option<Aabb>) {
+        if let Some(entry) = self.entries.get_mut(&(face, glyph)) {
+            entry.used = at.serial;
+            return (entry.id, entry.em);
+        }
+        let outline = at.source.outline(face, glyph);
+        let id = super::builder::next(at.next_id);
+        let mut em = bounds(&outline.commands);
+        for layer in outline.color_layers.iter().flatten() {
+            if let Some(b) = bounds(&layer.commands) {
+                em = Some(Aabb::union_opt(em, b));
+            }
+        }
+        at.added.push(Resource::Glyph(GlyphResource {
+            id,
+            commands: outline.commands,
+            color_layers: outline.color_layers,
+        }));
+        self.entries.insert((face, glyph), Entry { id, used: at.serial, em });
+        (id, em)
+    }
+
+    /// Drops every glyph not used in frame `serial`, in key order.
+    pub fn sweep(&mut self, serial: u64, removed: &mut Vec<u64>) {
+        self.entries.retain(|_, entry| {
+            let keep = entry.used == serial;
+            if !keep {
+                removed.push(entry.id);
+            }
+            keep
+        });
+    }
+}
+
+fn bounds(commands: &[Command]) -> Option<Aabb> {
+    let mut b: Option<Aabb> = None;
+    let mut add = |p: &Point| {
+        let (x, y) = (p.x as f64, p.y as f64);
+        if x.is_finite() && y.is_finite() {
+            b = Some(Aabb::union_opt(b, Aabb { x0: x, y0: y, x1: x, y1: y }));
+        }
+    };
+    for command in commands {
+        match command {
+            Command::Move(p) | Command::Line(p) => add(p),
+            Command::Quad(c, p) => {
+                add(c);
+                add(p);
+            }
+            Command::Cubic(c1, c2, p) => {
+                add(c1);
+                add(c2);
+                add(p);
+            }
+            Command::Close => {}
+        }
+    }
+    b
+}
