@@ -7721,7 +7721,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 7,
-        meaning: "Domain: pointer, jest ve klavye input'u, focus ve cursor. Shorthand'i yok.",
+        meaning: "Domain: pointer, gesture and keyboard input, focus and cursor. No shorthand.",
     },
     SchemaEntry {
         path: "interaction.pointer",
@@ -7755,7 +7755,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 1,
-        meaning: "Shorthand'i yok. Mouse, pen, touch ya da assistive teknolojiden gelen input. Event'ler ve readout'lar primary pointer'ı izler: mouse, pen ya da ilk touch teması; diğer temaslar sadece `interaction.gesture`'ı besler. Hit-testing, dispatch target'ları, capture, iptal ve gesture claim'leri [06-behavior](../06-behavior.md) §4.12, §5'tedir.",
+        meaning: "No shorthand. Input from a mouse, pen, touch or assistive technology. Events and readouts follow the primary pointer: the mouse, the pen or the first touch contact; other contacts only feed `interaction.gesture`. Hit-testing, dispatch targets, capture, cancellation and gesture claims are in [06-behavior](../06-behavior.md) §4.12, §5.",
     },
     SchemaEntry {
         path: "interaction.pointer.click",
@@ -7789,7 +7789,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 1,
-        meaning: "Claim ve iptal olmadan biten bir primary press ve release ([06-behavior](../06-behavior.md) §5.7). Sadece primary button. `count` 1'den başlar ve MULTI_CLICK içinde artar; `delta` press'ten beri hareket. Activation tuşları (C1) ve assistive `activate` da onu dispatch eder (P1).",
+        meaning: "A primary press and release that ends without a claim or cancellation ([06-behavior](../06-behavior.md) §5.7). Primary button only. `count` starts at 1 and increases within MULTI_CLICK; `delta` is the movement since the press. Activation keys (C1) and assistive `activate` also dispatch it (P1).",
     },
     SchemaEntry {
         path: "interaction.pointer.double-click",
@@ -7823,7 +7823,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 2,
-        meaning: "`click`'teki gibi. `count`'u 2 olan bir `click`'ten hemen sonra dispatch edilir; iki click de ayrıca dispatch edilir. Kelime seçimi `count`'u 2 olan press'e aittir (I3).",
+        meaning: "as in `click`. Dispatched right after a `click` whose `count` is 2; both clicks are also dispatched. Word selection belongs to the press whose `count` is 2 (I3).",
     },
     SchemaEntry {
         path: "interaction.pointer.hover",
@@ -7857,7 +7857,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 3,
-        meaning: "Bu thing'in `hovered`'ı değişti: true olunca `enter`, false olunca `leave`. `hovered`'ı değişen her thing kendi event'ini alır; önce leave'ler en derinden, sonra enter'lar en dıştan ([06-behavior](../06-behavior.md) §4.13).",
+        meaning: "This thing's `hovered` changed: `enter` when it becomes true, `leave` when it becomes false. Every thing whose `hovered` changes gets its own event; first the leaves from the deepest, then the enters from the outermost ([06-behavior](../06-behavior.md) §4.13).",
     },
     SchemaEntry {
         path: "interaction.pointer.press",
@@ -7891,7 +7891,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 4,
-        meaning: "Bir button indi ya da bir touch veya pen teması başladı. Press pointer'ı capture eder ([06-behavior](../06-behavior.md) §5.3). `count` bu press'in başlattığı click sayısıdır. `prevent` press dizisinin bütün built-in'lerini, release ve click anındakiler dahil, iptal eder.",
+        meaning: "A button went down, or a touch or pen contact began. The press captures the pointer ([06-behavior](../06-behavior.md) §5.3). `count` is the count of the click this press starts. `prevent` cancels all built-ins of the press sequence, including those at release and click.",
     },
     SchemaEntry {
         path: "interaction.pointer.release",
@@ -7925,7 +7925,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 5,
-        meaning: "Basılan button ya da temas kalktı, ya da press iptal edildi (`cancelled: true`). Pointer nerede olursa olsun capture target'ına gider. `delta` press'ten beri hareket; `moved`, dizi SLOP'u geçtiyse true'dur.",
+        meaning: "The pressed button or contact lifted, or the press was cancelled (`cancelled: true`). Goes to the capture target wherever the pointer is. `delta` is the movement since the press; `moved` is true if the sequence passed SLOP.",
     },
     SchemaEntry {
         path: "interaction.pointer.move",
@@ -7959,7 +7959,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 6,
-        meaning: "Pointer thing'in üstünde hareket etti, ya da bu thing veya bir descendant'ı capture'ı tutarken herhangi bir yerde. Move'lar pointer başına frame'de bire birleşir ve `delta` onların toplamıdır.",
+        meaning: "The pointer moved over the thing, or anywhere while this thing or a descendant holds the capture. Moves coalesce to one per pointer per frame and `delta` is their sum.",
     },
     SchemaEntry {
         path: "interaction.pointer.wheel",
@@ -7993,7 +7993,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 7,
-        meaning: "Bir mouse wheel'i ya da iki parmaklı bir trackpad scroll'u. `wheel` px cinsinden bir `Point`'tir ve içeriğin sonuna doğru pozitiftir; bir satır WHEEL_LINE, bir sayfa WHEEL_PAGE'dir.",
+        meaning: "A mouse wheel or a two-finger trackpad scroll. `wheel` is a `Point` in px and is positive toward the end of the content; a line is WHEEL_LINE, a page WHEEL_PAGE.",
     },
     SchemaEntry {
         path: "interaction.pointer.context",
@@ -8027,7 +8027,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 8,
-        meaning: "Bir context menü isteği: bir secondary press (follow-up task olarak, yeniden hit-test edilir), `prevent` edilmemiş bir touch ya da pen `long-press`'i, ya da context tuşu, Menu veya shift+F10; context tuşu `type: keyboard` ile odaktaki thing'i alt-başlangıç köşesinde hedefler ([06-behavior](../06-behavior.md) §5.9).",
+        meaning: "A context menu request: a secondary press (as a follow-up task, hit-tested again), a touch or pen `long-press` that is not `prevent`ed, or the context key, Menu or shift+F10; the context key targets the focused thing at its bottom-start corner with `type: keyboard` ([06-behavior](../06-behavior.md) §5.9).",
     },
     SchemaEntry {
         path: "interaction.pointer.position",
@@ -8061,7 +8061,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 9,
-        meaning: "Primary pointer'ın o space'teki şu anki yeri. Pointer yokken `none`: hover eden mouse ya da pen yok, temas yok, ya da pointer capture olmadan pencerenin dışında. Capture sürerken pencere dışındaki konumları da bildirir. Aynı adlı payload alanı `event.position(space)` ise optional olmayan bir `Point`'tir (Okuma).",
+        meaning: "The primary pointer's current location in that space. `none` when there is no pointer: no hovering mouse or pen, no contact, or outside the window without pointer capture. While capture lasts it also reports positions outside the window. The payload field of the same name, `event.position(space)`, is a non-optional `Point` (Okuma).",
     },
     SchemaEntry {
         path: "interaction.pointer.delta",
@@ -8095,7 +8095,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 10,
-        meaning: "Son dispatch edilen move'un hareketi, vektör olarak çevrilmiş. Aynı adlı payload alanı `event.delta(space)` de optional olmayan bir `Point`'tir; anlamı her event'in satırındadır (Okuma).",
+        meaning: "The movement of the last dispatched move, converted as a vector. The payload field of the same name, `event.delta(space)`, is also a non-optional `Point`; its meaning is on each event's row (Okuma).",
     },
     SchemaEntry {
         path: "interaction.pointer.button",
@@ -8129,7 +8129,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 11,
-        meaning: "Şu an basılı button: birden çoğu basılıysa `PointerButton` sırasındaki ilki; hiçbiri basılı değilse `none`. Bir payload'da inen ya da kalkan button'dır.",
+        meaning: "The button pressed now: if more than one is pressed, the first in `PointerButton` order; `none` if none is pressed. In a payload, the button that went down or up.",
     },
     SchemaEntry {
         path: "interaction.pointer.type",
@@ -8163,7 +8163,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 12,
-        meaning: "Son pointer input'unun türü. `keyboard` tuşlarla, `assistive` assistive teknolojiyle yapılan click'leri ve context'leri işaretler (P1).",
+        meaning: "The kind of the last pointer input. `keyboard` marks clicks and contexts made with keys, `assistive` those made with assistive technology (P1).",
     },
     SchemaEntry {
         path: "interaction.pointer.pressure",
@@ -8197,7 +8197,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 13,
-        meaning: "Pen ya da touch donanım basıncını bildirir; mouse bir button basılıyken 0.5, değilken 0 bildirir; sentezlenmiş event'ler 0 bildirir.",
+        meaning: "A pen or touch reports hardware pressure; a mouse reports 0.5 while a button is pressed and 0 otherwise; synthesized events report 0.",
     },
     SchemaEntry {
         path: "interaction.pointer.hovered",
@@ -8231,7 +8231,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 14,
-        meaning: "Bir mouse ya da hover eden bir pen bu thing'i ya da bir descendant'ını hit-test ettiği sürece true: passthrough, clipping ve `z` sayılır ([06-behavior](../06-behavior.md) §4.12). Touch hiç hover etmez. Disabled bir thing false okur.",
+        meaning: "True while a mouse or a hovering pen hit-tests this thing or a descendant: passthrough, clipping and `z` count ([06-behavior](../06-behavior.md) §4.12). Touch never hovers. A disabled thing reads false.",
     },
     SchemaEntry {
         path: "interaction.pointer.pressed",
@@ -8265,7 +8265,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 15,
-        meaning: "`captured` true iken ve pointer'ın şu anki konumunda hit-test edilen en derin thing bu thing ya da bir descendant'ı iken true: ayrılınca false, geri gelince yine true. Disabled bir thing'de ve bir iptalden sonra false. Tuşlar onu hiç set etmez.",
+        meaning: "True while `captured` is true and the deepest thing hit-tested at the pointer's current position is this thing or a descendant: false on leaving, true again on returning. False on a disabled thing and after a cancellation. Keys never set it.",
     },
     SchemaEntry {
         path: "interaction.pointer.captured",
@@ -8299,7 +8299,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 16,
-        meaning: "Capture target'ı bu thing ya da bir descendant'ı olan primary bir press'ten o capture bitene kadar, pointer nerede olursa olsun true. Klavye ve assistive aktivasyon onu hiç set etmez. Disabled bir thing false okur.",
+        meaning: "True from a primary press whose capture target is this thing or a descendant until that capture ends, wherever the pointer is. Keyboard and assistive activation never set it. A disabled thing reads false.",
     },
     SchemaEntry {
         path: "interaction.pointer.approaching",
@@ -8333,7 +8333,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 17,
-        meaning: "Primary pointer thing'in dışındayken ve ona doğru hareket ederken true (P6). Layout görmemiş, culled ya da effectively görünmez bir thing false okur.",
+        meaning: "True while the primary pointer is outside the thing and moving toward it (P6). A thing that has not seen layout, is culled or is effectively invisible reads false.",
     },
     SchemaEntry {
         path: "interaction.pointer.passthrough",
@@ -8367,7 +8367,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 18,
-        meaning: "Hit-testing thing'in kendisini atlar; event'ler, hover ve cursor altındakine gider; children'ı yine hit-test edilir. Miras alınmaz.",
+        meaning: "Hit-testing skips the thing itself; events, hover and the cursor go to what is below it; its children are still hit-tested. Not inherited.",
     },
     SchemaEntry {
         path: "interaction.gesture",
@@ -8401,7 +8401,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 2,
-        meaning: "Shorthand'i yok. Touchscreen ve trackpad jestleri. Bir jestin target'ı, jest başladığında temasının ya da iki temasın merkezinin altında vurulan en derin thing'dir. İki temasın tanınması [06-behavior](../06-behavior.md) §5.8'dedir.",
+        meaning: "No shorthand. Touchscreen and trackpad gestures. A gesture's target is the deepest thing hit under its contact, or under the center of the two contacts, when the gesture begins. Recognition of two contacts is in [06-behavior](../06-behavior.md) §5.8.",
     },
     SchemaEntry {
         path: "interaction.gesture.tap",
@@ -8435,7 +8435,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 1,
-        meaning: "Claim ve long-press olmadan biten bir touch ya da pen teması. Aynı temasın `click`'inden hemen önce dispatch edilir. `count` MULTI_CLICK içinde artar.",
+        meaning: "A touch or pen contact that ends without a claim or a long-press. Dispatched right before the same contact's `click`. `count` increases within MULTI_CLICK.",
     },
     SchemaEntry {
         path: "interaction.gesture.long-press",
@@ -8469,7 +8469,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 2,
-        meaning: "SLOP içinde LONG_PRESS kadar tutulan bir touch ya da pen teması. Seçilebilir text'te önce kelime seçilir. Bir drag source'ta ya da bir reorderable'ın child'ında temas bunun yerine sürüklemeyi kaldırır ve `long-press` dispatch edilmez ([06-behavior](../06-behavior.md) §5.8). Temas sonra tap ya da click üretmez.",
+        meaning: "A touch or pen contact held for LONG_PRESS within SLOP. On selectable text the word is selected first. On a drag source or a child of a reorderable the contact lifts the drag instead and `long-press` is not dispatched ([06-behavior](../06-behavior.md) §5.8). The contact then produces no tap or click.",
     },
     SchemaEntry {
         path: "interaction.gesture.swipe",
@@ -8503,7 +8503,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 3,
-        meaning: "SWIPE eşiklerini geçerek biten tek temaslı bir touch sürüklemesi, ya da shell'in bildirdiği bir trackpad swipe'ı. `direction` fiziksel bir `SwipeDirection`'dır; `position` swipe'ın başladığı yerdir. Sürüklemenin yaptığı scroll kalır.",
+        meaning: "A single-contact touch drag that ends past the SWIPE thresholds, or a trackpad swipe the shell reports. `direction` is a physical `SwipeDirection`; `position` is where the swipe began. The scroll the drag made stays.",
     },
     SchemaEntry {
         path: "interaction.gesture.pinch",
@@ -8537,7 +8537,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 4,
-        meaning: "İki temaslı bir touch pinch'i ya da bir trackpad pinch'i. `scale` `start`'tan beri birikir, `start`'ta 1'dir; `position` merkezdir.",
+        meaning: "A two-contact touch pinch or a trackpad pinch. `scale` accumulates since `start` and is 1 at `start`; `position` is the center.",
     },
     SchemaEntry {
         path: "interaction.gesture.rotate",
@@ -8571,7 +8571,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 5,
-        meaning: "İki temaslı bir touch rotasyonu ya da bir trackpad rotasyonu. `angle` `start`'tan beri birikir ve saat yönünde pozitiftir.",
+        meaning: "A two-contact touch rotation or a trackpad rotation. `angle` accumulates since `start` and is positive clockwise.",
     },
     SchemaEntry {
         path: "interaction.keyboard",
@@ -8605,7 +8605,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 3,
-        meaning: "Shorthand'i yok. Donanım ya da ekran klavyesinden input. Yönlendirme, key adları, chord'lar, eşleşme ve built-in key zinciri [06-behavior](../06-behavior.md) §6'dadır. IME composition'ının tükettiği tuşlar hiç dispatch edilmez.",
+        meaning: "No shorthand. Input from a hardware or on-screen keyboard. Routing, key names, chords, matching and the built-in key chain are in [06-behavior](../06-behavior.md) §6. Keys consumed by IME composition are never dispatched.",
     },
     SchemaEntry {
         path: "interaction.keyboard.key",
@@ -8639,7 +8639,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 1,
-        meaning: "[06-behavior](../06-behavior.md) §6.2'nin key adları dışındaki bir ad D2108'dir; `ArrowStart` ve `ArrowEnd` işleyen thing'in effective `layout.direction`'ına göre çözülür. activation: press için yes, Escape ve modifier tuşları hariç; release için matching-press. Bir tuş indi (auto-repeat'ler dahil, `repeat: true`) ya da kalktı.",
+        meaning: "A name outside the key names of [06-behavior](../06-behavior.md) §6.2 is D2108; `ArrowStart` and `ArrowEnd` resolve by the effective `layout.direction` of the handling thing. activation: yes for press, except for Escape and modifier keys; matching-press for release. A key went down (auto-repeats included, `repeat: true`) or up.",
     },
     SchemaEntry {
         path: "interaction.keyboard.shortcut",
@@ -8673,7 +8673,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 2,
-        meaning: "Chord zorunludur: path tek başına D2701'dir; bozuk bir chord D2108'dir. activation: bir `key` press'i gibi. Basılı modifier kümesi chord'unkine eşit olan bir press ya da auto-repeat; `key` ile aynı dispatch'te eşleşir ([06-behavior](../06-behavior.md) §6.3).",
+        meaning: "The chord is required: the path alone is D2701; a malformed chord is D2108. activation: like a `key` press. A press or auto-repeat whose set of held modifiers equals the chord's; it matches in the same dispatch as `key` ([06-behavior](../06-behavior.md) §6.3).",
     },
     SchemaEntry {
         path: "interaction.keyboard.composition",
@@ -8707,7 +8707,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 3,
-        meaning: "(composition iptal edilemez); (`compose-end`'den gelen `end` bir activation task'ındadır, `compose` ve `compose-cancel`'dan gelenler değildir; [06-behavior](../06-behavior.md) §4.9). Odaktaki text input'ta IME composition'ı: `text`, `start` ve `update`'te preedit'tir, `end`'de commit edilen metindir; composition iptal edildiyse `\"\"`.",
+        meaning: "(composition cannot be cancelled); (an `end` from `compose-end` is in an activation task, those from `compose` and `compose-cancel` are not; [06-behavior](../06-behavior.md) §4.9). IME composition in the focused text input: `text` is the preedit at `start` and `update` and the committed text at `end`; `\"\"` if the composition was cancelled.",
     },
     SchemaEntry {
         path: "interaction.keyboard.modifiers",
@@ -8741,7 +8741,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 4,
-        meaning: "Şu an basılı modifier tuşları. Global: her thing aynı değeri okur. Aynı zamanda bir payload alanıdır.",
+        meaning: "The modifier keys held now. Global: every thing reads the same value. It is also a payload field.",
     },
     SchemaEntry {
         path: "interaction.keyboard.held",
@@ -8775,7 +8775,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 5,
-        meaning: "Şu an basılı tuşların adları, basılma sırasıyla. Global.",
+        meaning: "The names of the keys held now, in the order they were pressed. Global.",
     },
     SchemaEntry {
         path: "interaction.focus",
@@ -8809,7 +8809,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 4,
-        meaning: "Shorthand'i yok. Klavye focus'u. Pencerede, gömülü package'lar dahil, en çok bir thing odaktadır. Focus ve seçim ayrıdır. Focus istekleri ve sıraları, Tab sırası, gösterme, modality ve layer focus'u [06-behavior](../06-behavior.md) §7'dedir.",
+        meaning: "No shorthand. Keyboard focus. At most one thing in the window is focused, embedded packages included. Focus and selection are separate. Focus requests and their order, Tab order, reveal, modality and layer focus are in [06-behavior](../06-behavior.md) §7.",
     },
     SchemaEntry {
         path: "interaction.focus.focusable",
@@ -8843,7 +8843,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 1,
-        meaning: "Effective değer: thing'in şu an focus alıp alamayacağı. `auto`, `input.editable`'ı true olan bir text input için true, diğerleri için false'tur. Hiçbir zaman focusable olmayanlar: disabled, görünmez, unmount olmuş ya da exit oynayan bir thing, ve top layer'ın altındaki bir layer'daki thing.",
+        meaning: "Effective value: whether the thing can take focus now. `auto` is true for a text input whose `input.editable` is true, false for others. Never focusable: a thing that is disabled, invisible, unmounted or playing its exit, and a thing in a layer below the top layer.",
     },
     SchemaEntry {
         path: "interaction.focus.autofocus",
@@ -8877,7 +8877,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 2,
-        meaning: "Thing mount olduğunda ya da görünür olduğunda focus ister; bu isteklerin sırası [06-behavior](../06-behavior.md) §7.2'dedir.",
+        meaning: "The thing requests focus when it mounts or becomes visible; the order of these requests is in [06-behavior](../06-behavior.md) §7.2.",
     },
     SchemaEntry {
         path: "interaction.focus.focus-order",
@@ -8911,7 +8911,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: true,
         since: "1.0",
         order: 3,
-        meaning: "Kardeşler arasında Tab sırası: artan, eşitlikte child sırası; her child'ın subtree'si bir sonraki child'dan önce bütün olarak. Hiçbir zaman global değildir; `layout.child.order`, `z` ve transform'lar onu hiç değiştirmez.",
+        meaning: "Tab order among siblings: ascending, ties in child order; each child's subtree as a whole before the next child. Never global; `layout.child.order`, `z` and transforms never change it.",
     },
     SchemaEntry {
         path: "interaction.focus.focus-scope",
@@ -8945,7 +8945,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 4,
-        meaning: "Shorthand'i yok. Group aktifken thing bir focus scope'tur. Üyeleri, kendileri sayılmadan en yakın focus-scope ancestor'ı bu thing olan focusable thing'lerdir; üyelik template ve slot sınırlarından geçen mounted tree'yi izler.",
+        meaning: "No shorthand. While the group is active the thing is a focus scope. Its members are the focusable things whose nearest focus-scope ancestor, not counting themselves, is this thing; membership follows the mounted tree across template and slot boundaries.",
     },
     SchemaEntry {
         path: "interaction.focus.focus-scope.trap",
@@ -8979,7 +8979,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 1,
-        meaning: "Focus scope'un içindeyken Tab ve shift+Tab subtree'sinin Tab duraklarında döner. Trap kendiliğinden focus almaz ve diğer her focus isteği onu geçer.",
+        meaning: "While focus is inside the scope, Tab and shift+Tab cycle through the Tab stops of its subtree. The trap does not take focus by itself, and every other focus request passes through it.",
     },
     SchemaEntry {
         path: "interaction.focus.focus-scope.navigation",
@@ -9013,7 +9013,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 2,
-        meaning: "Ok tuşları, Home ve End focus'u üyeler arasında taşır ve scope tek bir Tab durağı olur. Her değerin hareketi [06-behavior](../06-behavior.md) §7.10'dadır.",
+        meaning: "Arrow keys, Home and End move focus among the members and the scope becomes a single Tab stop. The movement for each value is in [06-behavior](../06-behavior.md) §7.10.",
     },
     SchemaEntry {
         path: "interaction.focus.focus-scope.wrap",
@@ -9047,7 +9047,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 3,
-        meaning: "Ok navigasyonu son üyeden ilkine ve geri devam eder; Home, End ya da `grid` için hiç. `navigation` olmadan etkisizdir (D2105).",
+        meaning: "Arrow navigation continues from the last member to the first and back; never for Home, End or `grid`. No effect without `navigation` (D2105).",
     },
     SchemaEntry {
         path: "interaction.focus.focus-scope.typeahead",
@@ -9081,7 +9081,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 4,
-        meaning: "Yazmak focus'u accessible name'ine göre bir üyeye taşır.",
+        meaning: "Typing moves focus to a member by its accessible name.",
     },
     SchemaEntry {
         path: "interaction.focus.focus-scope.entry",
@@ -9115,7 +9115,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 5,
-        meaning: "Focus scope'a bir bütün olarak girdiğinde focus'u alan üye. `first` ve `last` Tab sırasındadır; `selected`, `manipulation.selected`'ı true olan, Tab sırasındaki ilk üyedir; `last-focused`, bu scope instance'ında en son focus'u alan üyedir. Seçilen üye yoksa ya da focusable değilse ilk üye.",
+        meaning: "The member that takes focus when focus enters the scope as a whole. `first` and `last` are in Tab order; `selected` is the first member in Tab order whose `manipulation.selected` is true; `last-focused` is the member that last took focus in this scope instance. The first member if the chosen member does not exist or is not focusable.",
     },
     SchemaEntry {
         path: "interaction.focus.focus-scope.restore",
@@ -9149,7 +9149,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 6,
-        meaning: "Scope, focus içindeyken kapandığında focus'un gittiği yer: `previous`, focus scope'a en son girmeden hemen önce odakta olan thing'dir; bir thing o thing'dir; `skip` [06-behavior](../06-behavior.md) §7.5'in bir sonraki fallback'ine geçer. Gitmiş ya da focusable olmayan bir hedef atlanır. `none` veren bir ifade leaf'i atanmamış bırakır; leaf bir sonraki kaynağına, o da yoksa `previous`'a düşer ([00-model](00-model.md) §6.1).",
+        meaning: "Where focus goes when the scope closes with focus inside: `previous` is the thing that was focused right before focus last entered the scope; a thing is that thing; `skip` moves on to the next fallback of [06-behavior](../06-behavior.md) §7.5. A target that is gone or not focusable is skipped. An expression that yields `none` leaves the leaf unassigned; the leaf falls to its next source, or to `previous` if there is none ([00-model](00-model.md) §6.1).",
     },
     SchemaEntry {
         path: "interaction.focus.focused",
@@ -9183,7 +9183,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 5,
-        meaning: "focus alamayan bir thing'de `true`, `false` olur. Effective değer: thing'in şu an odakta olup olmadığı; disabled bir thing false okur. Bir lvalue ile: true'ya değişim thing'i odaklar, thing odaktayken false'a değişim focus'u temizler ve her focus değişimi sync step ile geri yazılır ([07-runtime](../07-runtime.md) §7.4). Başka bir ifadeyle: değerinin her değişimi focus'u aynı biçimde taşır ve hiçbir şey yazılmaz.",
+        meaning: "on a thing that cannot take focus, `true` becomes `false`. Effective value: whether the thing is focused now; a disabled thing reads false. With an lvalue: a change to true focuses the thing, a change to false while the thing is focused clears focus, and every focus change is written back by the sync step ([07-runtime](../07-runtime.md) §7.4). With any other expression: every change of its value moves focus the same way and nothing is written.",
     },
     SchemaEntry {
         path: "interaction.focus.focus-visible",
@@ -9217,7 +9217,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 6,
-        meaning: "Thing odaktayken ve şunlardan biri tutarken true: focus hareketi keyboard modality'sindeki bir task'ta yapıldı; modality o zamandan beri keyboard oldu; thing `input.editable`'ı true olan bir text input'tur; ya da odaktaki link run'ı uygundur ([06-behavior](../06-behavior.md) §7.7). Engine ring çizmez; tasarım bunu okur.",
+        meaning: "True while the thing is focused and one of these holds: the focus move was made in a task in keyboard modality; the modality has been keyboard since then; the thing is a text input whose `input.editable` is true; or the focused link run qualifies ([06-behavior](../06-behavior.md) §7.7). The engine draws no ring; the design reads this.",
     },
     SchemaEntry {
         path: "interaction.focus.focus-within",
@@ -9251,7 +9251,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 7,
-        meaning: "Thing ya da bir descendant'ı odaktayken true; template içleri, slot fill'leri, fixed thing'ler ve içinde host edilen gömülü bir package sayılır. Disabled bir thing false okur.",
+        meaning: "True while the thing or a descendant is focused; template interiors, slot fills, fixed things and an embedded package hosted inside count. A disabled thing reads false.",
     },
     SchemaEntry {
         path: "interaction.cursor",
@@ -9285,7 +9285,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 5,
-        meaning: "Effective değer: çözülmüş cursor (P4), hiçbir zaman `auto` değildir. Sadece `custom`'ın configuration'ı vardır. Bir CSS cursor adı P2'nin fix-it'iyle D2406'dır.",
+        meaning: "Effective value: the resolved cursor (P4), never `auto`. Only `custom` has a configuration. A CSS cursor name is D2406, with the fix-it of P2.",
     },
     SchemaEntry {
         path: "interaction.cursor.auto",
@@ -9319,7 +9319,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 1,
-        meaning: "Logical parent'ın çözülmüş cursor'ı (P4).",
+        meaning: "The resolved cursor of the logical parent (P4).",
     },
     SchemaEntry {
         path: "interaction.cursor.default",
@@ -9353,7 +9353,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 2,
-        meaning: "Platformun oku.",
+        meaning: "The platform's arrow.",
     },
     SchemaEntry {
         path: "interaction.cursor.pointer",
@@ -9387,7 +9387,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 3,
-        meaning: "İşaret eden el; link'ler ve kontroller için.",
+        meaning: "A pointing hand; for links and controls.",
     },
     SchemaEntry {
         path: "interaction.cursor.i-beam",
@@ -9421,7 +9421,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 4,
-        meaning: "Yatay metin ekleme.",
+        meaning: "Horizontal text insertion.",
     },
     SchemaEntry {
         path: "interaction.cursor.vertical-i-beam",
@@ -9455,7 +9455,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 5,
-        meaning: "Dikey metin ekleme.",
+        meaning: "Vertical text insertion.",
     },
     SchemaEntry {
         path: "interaction.cursor.crosshair",
@@ -9489,7 +9489,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 6,
-        meaning: "Hassas seçim.",
+        meaning: "Precise selection.",
     },
     SchemaEntry {
         path: "interaction.cursor.move",
@@ -9523,7 +9523,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 7,
-        meaning: "Bir şey taşınacak.",
+        meaning: "Something will be moved.",
     },
     SchemaEntry {
         path: "interaction.cursor.grab",
@@ -9557,7 +9557,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 8,
-        meaning: "Bir şey tutulabilir.",
+        meaning: "Something can be grabbed.",
     },
     SchemaEntry {
         path: "interaction.cursor.grabbing",
@@ -9591,7 +9591,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 9,
-        meaning: "Bir şey sürükleniyor.",
+        meaning: "Something is being dragged.",
     },
     SchemaEntry {
         path: "interaction.cursor.not-allowed",
@@ -9625,7 +9625,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 10,
-        meaning: "Eylem burada izinli değil.",
+        meaning: "The action is not allowed here.",
     },
     SchemaEntry {
         path: "interaction.cursor.wait",
@@ -9659,7 +9659,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 11,
-        meaning: "Meşgul; input kabul edilmiyor.",
+        meaning: "Busy; input is not accepted.",
     },
     SchemaEntry {
         path: "interaction.cursor.progress",
@@ -9693,7 +9693,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 12,
-        meaning: "Meşgul; input yine kabul ediliyor.",
+        meaning: "Busy; input is still accepted.",
     },
     SchemaEntry {
         path: "interaction.cursor.help",
@@ -9727,7 +9727,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 13,
-        meaning: "Yardım var.",
+        meaning: "Help is available.",
     },
     SchemaEntry {
         path: "interaction.cursor.context-menu",
@@ -9761,7 +9761,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 14,
-        meaning: "Bir context menü var.",
+        meaning: "A context menu is available.",
     },
     SchemaEntry {
         path: "interaction.cursor.copy",
@@ -9795,7 +9795,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 15,
-        meaning: "Bırakma kopyalar.",
+        meaning: "Dropping copies.",
     },
     SchemaEntry {
         path: "interaction.cursor.alias",
@@ -9829,7 +9829,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 16,
-        meaning: "Bırakma link verir.",
+        meaning: "Dropping makes a link.",
     },
     SchemaEntry {
         path: "interaction.cursor.zoom-in",
@@ -9863,7 +9863,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 17,
-        meaning: "Yakınlaştırma.",
+        meaning: "Zooming in.",
     },
     SchemaEntry {
         path: "interaction.cursor.zoom-out",
@@ -9897,7 +9897,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 18,
-        meaning: "Uzaklaştırma.",
+        meaning: "Zooming out.",
     },
     SchemaEntry {
         path: "interaction.cursor.resize-horizontal",
@@ -9931,7 +9931,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 19,
-        meaning: "Sola ve sağa boyutlandırma.",
+        meaning: "Resizing left and right.",
     },
     SchemaEntry {
         path: "interaction.cursor.resize-vertical",
@@ -9965,7 +9965,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 20,
-        meaning: "Yukarı ve aşağı boyutlandırma.",
+        meaning: "Resizing up and down.",
     },
     SchemaEntry {
         path: "interaction.cursor.resize-diagonal-down",
@@ -9999,7 +9999,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 21,
-        meaning: "Sol üstten sağ alta boyutlandırma.",
+        meaning: "Resizing from top left to bottom right.",
     },
     SchemaEntry {
         path: "interaction.cursor.resize-diagonal-up",
@@ -10033,7 +10033,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 22,
-        meaning: "Sol alttan sağ üste boyutlandırma.",
+        meaning: "Resizing from bottom left to top right.",
     },
     SchemaEntry {
         path: "interaction.cursor.resize-column",
@@ -10067,7 +10067,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 23,
-        meaning: "Bir sütun ayırıcısını taşıma.",
+        meaning: "Moving a column divider.",
     },
     SchemaEntry {
         path: "interaction.cursor.resize-row",
@@ -10101,7 +10101,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 24,
-        meaning: "Bir satır ayırıcısını taşıma.",
+        meaning: "Moving a row divider.",
     },
     SchemaEntry {
         path: "interaction.cursor.rotate",
@@ -10135,7 +10135,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 25,
-        meaning: "Döndürme.",
+        meaning: "Rotating.",
     },
     SchemaEntry {
         path: "interaction.cursor.hidden",
@@ -10169,7 +10169,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 26,
-        meaning: "Cursor gösterilmez.",
+        meaning: "No cursor is shown.",
     },
     SchemaEntry {
         path: "interaction.cursor.custom",
@@ -10203,7 +10203,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 27,
-        meaning: "Bir vector'den çizilen cursor.",
+        meaning: "A cursor drawn from a vector.",
     },
     SchemaEntry {
         path: "interaction.cursor.custom.image",
@@ -10237,7 +10237,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 1,
-        meaning: "Cursor görüntüsü, intrinsic boyutunda; aspect ratio'su korunarak 64 × 64 px'e sığacak kadar küçültülür. `none` ile shell `default` gösterir.",
+        meaning: "The cursor image, at its intrinsic size; scaled down, keeping its aspect ratio, to fit 64 × 64 px. With `none` the shell shows `default`.",
     },
     SchemaEntry {
         path: "interaction.cursor.custom.hotspot",
@@ -10271,7 +10271,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 2,
-        meaning: "Görüntünün, sol üstünden px cinsinden, pointer konumunun karşılık geldiği noktası.",
+        meaning: "The point of the image, in px from its top-left, that corresponds to the pointer position.",
     },
     SchemaEntry {
         path: "manipulation",
@@ -10305,7 +10305,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 8,
-        meaning: "Shorthand'i yok. Domain: doğrudan manipülasyon. Built-in jestler thing'i hiç değiştirmez: event'ler ve readout'larla bildirir, sonucu tasarım yazar (M1).",
+        meaning: "No shorthand. Domain: direct manipulation. Built-in gestures never change the thing: they report through events and readouts, and the design writes the result (M1).",
     },
     SchemaEntry {
         path: "manipulation.draggable",
@@ -10339,7 +10339,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 1,
-        meaning: "Bu thing'den, `manipulation.payload`'ı taşıyan sürükle-bırak (M2). Thing'i hiç taşımaz. `manipulation.draggable.axis` ve `.bounds` D2102'dir; fix-it `manipulation.movable.axis` ve `.bounds`'a gider.",
+        meaning: "Drag and drop from this thing, carrying `manipulation.payload` (M2). Never moves the thing. `manipulation.draggable.axis` and `.bounds` are D2102; the fix-it goes to `manipulation.movable.axis` and `.bounds`.",
     },
     SchemaEntry {
         path: "manipulation.draggable.effect",
@@ -10373,7 +10373,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 1,
-        meaning: "Set edildiğinde thing bir drag source'tur. Effect, drop target'a ve diğer app'lere sürüklemenin ne demek olduğunu söyler; cursor onu gösterir (P3). Modifier tuşları onu hiç değiştirmez.",
+        meaning: "When set, the thing is a drag source. The effect tells the drop target and other apps what the drag means; the cursor shows it (P3). Modifier keys never change it.",
     },
     SchemaEntry {
         path: "manipulation.draggable.preview",
@@ -10407,7 +10407,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 2,
-        meaning: "`snapshot`: thing'in subtree'si DRAG_PREVIEW_OPACITY ile bir top overlay layer olarak yeniden boyanır, sürükleme başladığından beri pointer'la hareket eder ve hiç hit-test edilmez; thing yerinde kalır. `hidden`: pointer'ı hiçbir şey izlemez.",
+        meaning: "`snapshot`: the thing's subtree is repainted with DRAG_PREVIEW_OPACITY as a top overlay layer, moves with the pointer since the drag began and is never hit-tested; the thing stays in place. `hidden`: nothing follows the pointer.",
     },
     SchemaEntry {
         path: "manipulation.draggable.start",
@@ -10441,7 +10441,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 3,
-        meaning: "Bu thing'den bir sürükleme başladı: bu thing'in claim ettiği, SLOP'u geçen primary bir sürükleme, ya da kaldırılıp hareket eden bir touch teması ([06-behavior](../06-behavior.md) §5.6, §5.8).",
+        meaning: "A drag began from this thing: a primary drag past SLOP that this thing claimed, or a touch contact that was lifted and moves ([06-behavior](../06-behavior.md) §5.6, §5.8).",
     },
     SchemaEntry {
         path: "manipulation.draggable.end",
@@ -10475,7 +10475,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 4,
-        meaning: "Sürükleme bitti. `dropped`, kabul eden bir drop target onu aldığında (`target` o thing'dir) ya da başka bir app onu platform drag'i olarak kabul ettiğinde (`target: none`) true'dur. Escape, bir iptal ya da başka her yerde bırakma `dropped: false` ve `target: none` verir.",
+        meaning: "The drag ended. `dropped` is true when an accepting drop target took it (`target` is that thing) or another app accepted it as a platform drag (`target: none`). Escape, a cancellation or a drop anywhere else gives `dropped: false` and `target: none`.",
     },
     SchemaEntry {
         path: "manipulation.droppable",
@@ -10509,7 +10509,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 2,
-        meaning: "Bu package'tan ve diğer app'lerden gelen sürüklemeler için bir drop target (M2).",
+        meaning: "A drop target for drags from this package and from other apps (M2).",
     },
     SchemaEntry {
         path: "manipulation.droppable.accepts",
@@ -10543,7 +10543,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 1,
-        meaning: "`files`: OS'tan dosyalar. `plain-text`: OS'tan, bir text seçiminden ya da bir text payload'ından metin. `payload`: bir in-app drag source'unun payload'ı.",
+        meaning: "`files`: files from the OS. `plain-text`: text from the OS, from a text selection or from a text payload. `payload`: the payload of an in-app drag source.",
     },
     SchemaEntry {
         path: "manipulation.droppable.drop",
@@ -10577,7 +10577,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 2,
-        meaning: "Kabul edilen bir sürükleme bu drop target'ın üstünde bırakıldı. `payload` ve `source` in-app sürüklemelerde set edilir; `files` bırakılan dosyaları, `text` düz metni tutar. Dosyalar sadece bu task'ın gesture chain'inde okunabilir ([09-engine-publish-security](../09-engine-publish-security.md)).",
+        meaning: "An accepted drag was dropped on this drop target. `payload` and `source` are set for in-app drags; `files` holds the dropped files, `text` the plain text. The files can only be read in this task's gesture chain ([09-engine-publish-security](../09-engine-publish-security.md)).",
     },
     SchemaEntry {
         path: "manipulation.movable",
@@ -10611,7 +10611,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 3,
-        meaning: "Thing'i sürükleyerek ya da ok tuşlarıyla taşımak: bildirir, tasarım yazar (M1).",
+        meaning: "Moving the thing by dragging or with the arrow keys: it reports, the design writes (M1).",
     },
     SchemaEntry {
         path: "manipulation.movable.axis",
@@ -10645,7 +10645,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 1,
-        meaning: "Offset'lerin bildirildiği eksenler.",
+        meaning: "The axes on which offsets are reported.",
     },
     SchemaEntry {
         path: "manipulation.movable.bounds",
@@ -10679,7 +10679,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 2,
-        meaning: "Bildirilen offset'leri, thing'in başlangıçtaki kutusu `offset` kadar kaydırıldığında bu thing'in kutusunun içinde kalacak şekilde sınırlar (M1).",
+        meaning: "Limits the reported offsets so that the thing's starting box, shifted by `offset`, stays inside this thing's box (M1).",
     },
     SchemaEntry {
         path: "manipulation.movable.start",
@@ -10713,7 +10713,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 3,
-        meaning: "Bir taşıma başladı.",
+        meaning: "A move began.",
     },
     SchemaEntry {
         path: "manipulation.movable.move",
@@ -10747,7 +10747,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 4,
-        meaning: "Thing taşındı: `delta` önceki event'ten, `offset` başlangıçtan beri; ikisi de `axis` ve `bounds` ile clamp edilir; `position` hiç clamp edilmez.",
+        meaning: "The thing moved: `delta` since the previous event, `offset` since the start; both are clamped by `axis` and `bounds`; `position` is never clamped.",
     },
     SchemaEntry {
         path: "manipulation.movable.end",
@@ -10781,7 +10781,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 5,
-        meaning: "Taşıma bitti. Escape'ten ya da iptal edilen bir press'ten sonra `cancelled` true'dur; tasarım o zaman başlangıç değerlerini geri koyar.",
+        meaning: "The move ended. `cancelled` is true after Escape or a cancelled press; the design then restores the starting values.",
     },
     SchemaEntry {
         path: "manipulation.resizable",
@@ -10815,7 +10815,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 4,
-        meaning: "Thing'i kenarlarını ve köşelerini sürükleyerek boyutlandırmak (M1).",
+        meaning: "Resizing the thing by dragging its edges and corners (M1).",
     },
     SchemaEntry {
         path: "manipulation.resizable.axis",
@@ -10849,7 +10849,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 1,
-        meaning: "Resize zone'ları ekler (RESIZE_ZONE): `horizontal` sol ve sağ kenar bantlarını, `vertical` üst ve alt bantları, `both` dört bandı ve dört köşe karesini.",
+        meaning: "Adds resize zones (RESIZE_ZONE): `horizontal` the left and right edge bands, `vertical` the top and bottom bands, `both` the four bands and the four corner squares.",
     },
     SchemaEntry {
         path: "manipulation.resizable.start",
@@ -10883,7 +10883,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 2,
-        meaning: "`zone`'dan (bir `ResizeZone`) bir resize başladı.",
+        meaning: "A resize began from `zone` (a `ResizeZone`).",
     },
     SchemaEntry {
         path: "manipulation.resizable.resize",
@@ -10917,7 +10917,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 3,
-        meaning: "Bir zone sürüklendi; tasarım zone'un kenarlarını offset kadar taşır, örneğin shift basılıyken aspect ratio'yu koruyarak.",
+        meaning: "A zone was dragged; the design moves the zone's edges by the offset, for example keeping the aspect ratio while shift is held.",
     },
     SchemaEntry {
         path: "manipulation.resizable.end",
@@ -10951,7 +10951,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 4,
-        meaning: "Resize bitti ya da iptal edildi.",
+        meaning: "The resize ended or was cancelled.",
     },
     SchemaEntry {
         path: "manipulation.rotatable",
@@ -10985,7 +10985,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 5,
-        meaning: "Thing'i döndürmek (M1).",
+        meaning: "Rotating the thing (M1).",
     },
     SchemaEntry {
         path: "manipulation.rotatable.enabled",
@@ -11019,7 +11019,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 1,
-        meaning: "Rotate zone'ları ekler (ROTATE_ZONE). Bir zone'daki sürükleme, ya da thing'in veya bir descendant'ının üstündeki iki temaslı touch ya da trackpad rotasyonu, `geometry.transform.origin` etrafında bir açı bildirir.",
+        meaning: "Adds rotate zones (ROTATE_ZONE). A drag in a zone, or a two-contact touch or trackpad rotation over the thing or a descendant, reports an angle around `geometry.transform.origin`.",
     },
     SchemaEntry {
         path: "manipulation.rotatable.step",
@@ -11053,7 +11053,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: true,
         since: "1.0",
         order: 2,
-        meaning: "dışındaki bir runtime değeri `none` sayılır. Bildirilen açıyı step'in katlarına snap eder; shift snapping'i tersine çevirir (M1). `steps` geçicidir.",
+        meaning: "a runtime value outside it is treated as `none`. Snaps the reported angle to multiples of the step; shift inverts snapping (M1). `steps` are provisional.",
     },
     SchemaEntry {
         path: "manipulation.rotatable.start",
@@ -11087,7 +11087,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 3,
-        meaning: "Bir rotasyon başladı.",
+        meaning: "A rotation began.",
     },
     SchemaEntry {
         path: "manipulation.rotatable.rotate",
@@ -11121,7 +11121,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 4,
-        meaning: "`angle` başlangıçtan beri rotasyondur, saat yönünde pozitif ve snap edilmiş; `change` önceki event'ten beri rotasyondur.",
+        meaning: "`angle` is the rotation since the start, positive clockwise and snapped; `change` is the rotation since the previous event.",
     },
     SchemaEntry {
         path: "manipulation.rotatable.end",
@@ -11155,7 +11155,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 5,
-        meaning: "Rotasyon bitti ya da iptal edildi.",
+        meaning: "The rotation ended or was cancelled.",
     },
     SchemaEntry {
         path: "manipulation.selectable",
@@ -11189,7 +11189,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 6,
-        meaning: "Thing en yakın selection scope'unun bir item'ıdır; seçimdeki değeri `identity.id`'sidir (M3).",
+        meaning: "The thing is an item of its nearest selection scope; its value in the selection is its `identity.id` (M3).",
     },
     SchemaEntry {
         path: "manipulation.selection",
@@ -11223,7 +11223,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 7,
-        meaning: "Shorthand'i yok. En yakın scope'u bu thing olan item'lar üzerinde bir selection scope (M3).",
+        meaning: "No shorthand. A selection scope over the items whose nearest scope is this thing (M3).",
     },
     SchemaEntry {
         path: "manipulation.selection.mode",
@@ -11257,7 +11257,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 1,
-        meaning: "Thing'i bir selection scope yapar. `single` `value`'yu, `multiple` `values`'u kullanır; diğer modun leaf'i etkisizdir (mode literal ise D2105).",
+        meaning: "Makes the thing a selection scope. `single` uses `value`, `multiple` uses `values`; the other mode's leaf has no effect (D2105 if the mode is a literal).",
     },
     SchemaEntry {
         path: "manipulation.selection.value",
@@ -11291,7 +11291,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 2,
-        meaning: "normalizasyon yok. Single modda seçili item'ın id'si. Bir lvalue ile: iki yönlü; lvalue'nun type'ı tam olarak `text?` olmalıdır (D2107). Başka bir ifadeyle: tek yönlü; built-in seçim değişiklikleri atılır.",
+        meaning: "no normalization. The id of the selected item in single mode. With an lvalue: two-way; the lvalue's type must be exactly `text?` (D2107). With any other expression: one-way; built-in selection changes are discarded.",
     },
     SchemaEntry {
         path: "manipulation.selection.values",
@@ -11325,7 +11325,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 3,
-        meaning: "tekrarlar kaldırılır, ilki kalır. Multiple modda seçili id'ler, seçim sırasıyla. Bağlama `value`'daki gibidir, tam type `list<text>` ile (D2107).",
+        meaning: "duplicates are removed, the first is kept. The selected ids in multiple mode, in selection order. Binding is as for `value`, with the exact type `list<text>` (D2107).",
     },
     SchemaEntry {
         path: "manipulation.selection.required",
@@ -11359,7 +11359,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 4,
-        meaning: "Kullanıcı seçimi hiç boşaltamaz. Kendiliğinden hiçbir şey seçmez.",
+        meaning: "The user can never empty the selection. Selects nothing by itself.",
     },
     SchemaEntry {
         path: "manipulation.selection.follows-focus",
@@ -11393,7 +11393,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 5,
-        meaning: "Scope içindeki ok ve typeahead focus hareketleri yeni odaklanan item'ı da seçer (M3). Ne `interaction.focus.focus-scope.navigation` ne `.typeahead` olan bir scope'ta etkisizdir (D2105).",
+        meaning: "Arrow and typeahead focus moves within the scope also select the newly focused item (M3). No effect in a scope that is neither `interaction.focus.focus-scope.navigation` nor `.typeahead` (D2105).",
     },
     SchemaEntry {
         path: "manipulation.selected",
@@ -11427,7 +11427,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 8,
-        meaning: "Thing bir item iken ve id'si scope'unun değerindeyken true, disabled olsa bile.",
+        meaning: "True while the thing is an item and its id is in its scope's value, even when it is disabled.",
     },
     SchemaEntry {
         path: "manipulation.dragging",
@@ -11461,7 +11461,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 9,
-        meaning: "Bu thing'in sahip olduğu bir jest sürerken true: onun bir taşıması, resize'ı ya da rotasyonu, ondan bir sürükleme, ya da kendi reorder sürüklemesi. Disabled bir thing false okur.",
+        meaning: "True while a gesture this thing owns lasts: a move, resize or rotation of it, a drag from it, or its own reorder drag. A disabled thing reads false.",
     },
     SchemaEntry {
         path: "manipulation.drag-over",
@@ -11495,7 +11495,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 10,
-        meaning: "Thing kabul edilen bir sürüklemenin drop target'ı iken ya da bir reorder sürüklemesinin üstünde olduğu container iken true. Disabled bir thing false okur.",
+        meaning: "True while the thing is the drop target of an accepted drag, or the container a reorder drag is over. A disabled thing reads false.",
     },
     SchemaEntry {
         path: "manipulation.payload",
@@ -11529,7 +11529,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 11,
-        meaning: "Kapsamdaki değerler ve list'ler ifade türleri olarak sunulur ([00-model](00-model.md) §15.5). Thing sürüklendiğinde ya da yeniden sıralandığında taşıdığı data. Bir `text` payload'ı diğer app'lere düz metin olarak da sunulur. JSON'a eşlenebilir olmalıdır: static type'ı eşlenebilir olmayan bir değer D2406'dır.",
+        meaning: "Values and lists in scope are offered as expression kinds ([00-model](00-model.md) §15.5). The data the thing carries when it is dragged or reordered. A `text` payload is also offered to other apps as plain text. It must map to JSON: a value whose static type does not map is D2406.",
     },
     SchemaEntry {
         path: "manipulation.editable",
@@ -11563,7 +11563,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 12,
-        meaning: "Effective değer: bu thing ve ancestor'ları üzerinden AND. Bir kilit: false iken thing ve subtree'si move, resize, rotate ya da reorder jestlerini claim etmez ve tuşlarını yok sayar, drop kabul etmez, `cut` ya da `paste` dispatch etmez ve text input'larını `input.readonly` sayar. Seçim, focus, scroll, kopyalama ve dışarı sürükleme yine çalışır. Metni hiçbir zaman düzenlenebilir yapmaz.",
+        meaning: "Effective value: the AND over this thing and its ancestors. A lock: while false, the thing and its subtree claim no move, resize, rotate or reorder gestures and ignore their keys, accept no drops, dispatch no `cut` or `paste`, and treat their text inputs as `input.readonly`. Selection, focus, scroll, copying and dragging out still work. Never makes text editable.",
     },
     SchemaEntry {
         path: "manipulation.reorderable",
@@ -11597,7 +11597,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 13,
-        meaning: "Thing'in children'ını sürükleyerek ya da alt+ok tuşlarıyla yeniden sıralamak; kurallar [06-behavior](../06-behavior.md) §5.6'dadır.",
+        meaning: "Reordering the thing's children by dragging or with alt+arrow keys; the rules are in [06-behavior](../06-behavior.md) §5.6.",
     },
     SchemaEntry {
         path: "manipulation.reorderable.scope",
@@ -11631,7 +11631,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 1,
-        meaning: "`within`: children bu thing'in içinde kalır. `across`: children, `group`'u aynı olan diğer reorderable'lara ve onlardan da taşınır. Sadece `horizontal`, `vertical`, `wrap` ve `grid` flow'ları yeniden sıralar; `overlay` ya da `free` bir flow'da etkisizdir (D2105).",
+        meaning: "`within`: children stay inside this thing. `across`: children also move to and from other reorderables with the same `group`. Only `horizontal`, `vertical`, `wrap` and `grid` flows reorder; no effect in an `overlay` or `free` flow (D2105).",
     },
     SchemaEntry {
         path: "manipulation.reorderable.group",
@@ -11665,7 +11665,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 2,
-        meaning: "Group text'i aynı olan reorderable'lar `across` modunda children değiş tokuş eder.",
+        meaning: "Reorderables with the same group text exchange children in `across` mode.",
     },
     SchemaEntry {
         path: "manipulation.reorderable.reorder",
@@ -11699,7 +11699,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 3,
-        meaning: "Bir child yeni bir konuma bırakıldı; alan container'a dispatch edilir. `from` kaynağın katılan children'ı arasındaki indeksi, `to` son indeksi, `item` child, `source` kaynak container ve `payload` child'ın `manipulation.payload`'ıdır. Geçici sıra task'ın commit'inde biter; yeni sırayı sadece tasarımın bir data değişikliği korur.",
+        meaning: "A child was dropped at a new position; dispatched to the receiving container. `from` is the child's index among the source's participating children, `to` the final index, `item` the child, `source` the source container and `payload` the child's `manipulation.payload`. The temporary order ends at the task's commit; only a data change by the design keeps the new order.",
     },
     SchemaEntry {
         path: "manipulation.clipboard",
@@ -11733,7 +11733,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 14,
-        meaning: "Shorthand'i yok. Odaktaki thing'e ya da top layer'ın root'una dispatch edilen clipboard komutları (M4): her package'ın satırsız sahip olduğu C13'ün event'leri ([00-model](00-model.md) §16 madde 3).",
+        meaning: "No shorthand. Clipboard commands dispatched to the focused thing or to the top layer's root (M4): the events of C13, which every package has without a row ([00-model](00-model.md) §16 item 3).",
     },
     SchemaEntry {
         path: "manipulation.clipboard.copy",
@@ -11767,7 +11767,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 1,
-        meaning: "Bir copy komutu. Bir handler kendi data'sını `copy` action'ıyla clipboard'a koyar ([06-behavior](../06-behavior.md)).",
+        meaning: "A copy command. A handler puts its own data on the clipboard with the `copy` action ([06-behavior](../06-behavior.md)).",
     },
     SchemaEntry {
         path: "manipulation.clipboard.cut",
@@ -11801,7 +11801,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 2,
-        meaning: "Bir cut komutu.",
+        meaning: "A cut command.",
     },
     SchemaEntry {
         path: "manipulation.clipboard.paste",
@@ -11835,7 +11835,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 3,
-        meaning: "Bir paste komutu; alanlar M4'tedir.",
+        meaning: "A paste command; the fields are in M4.",
     },
     SchemaEntry {
         path: "scroll",
@@ -11869,7 +11869,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 9,
-        meaning: "Shorthand'i yok. Domain: bir scroller'ın içeriğini kaydırmak, pan etmek ve zoom'lamak (S1). `scroll.zoom`, `scroll.pan` ve `scroll.snap` kendi activator'larını bildirir.",
+        meaning: "No shorthand. Domain: scrolling, panning and zooming the content of a scroller (S1). `scroll.zoom`, `scroll.pan` and `scroll.snap` declare their own activators.",
     },
     SchemaEntry {
         path: "scroll.scrollable",
@@ -11903,7 +11903,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 1,
-        meaning: "Thing'i bir scroller yapar (S1). `{ axis: vertical }` gibi bir record literal'i D2111'dir; fix-it `scroll.scrollable: true` artı bir `scroll.axis` satırıdır. Bir text input'ta etkisizdir (D2105, I9).",
+        meaning: "Makes the thing a scroller (S1). A record literal like `{ axis: vertical }` is D2111; the fix-it is `scroll.scrollable: true` plus a `scroll.axis` line. No effect on a text input (D2105, I9).",
     },
     SchemaEntry {
         path: "scroll.axis",
@@ -11937,7 +11937,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 2,
-        meaning: "Kaydırılan eksenler. Zoom, bu ne derse desin iki ekseni birden ölçekler (S6).",
+        meaning: "The scrolled axes. Zoom scales both axes whatever this says (S6).",
     },
     SchemaEntry {
         path: "scroll.offset",
@@ -11971,7 +11971,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 3,
-        meaning: "kaydırılan her eksende, `scroll.pan.bounds` `unbounded` değilse `0..scroll.extent`'e clamp edilir; kaydırılmayan eksende 0. Effective değer: clamp'ten, zoom'un bağlı düzeltmesinden ve anchoring'den sonra (S4, S6, S13). Viewport'un sol üstünde gösterilen world noktası, zoom'dan önceki içerik px'i cinsinden.",
+        meaning: "on each scrolled axis, clamped to `0..scroll.extent` unless `scroll.pan.bounds` is `unbounded`; 0 on an axis that is not scrolled. Effective value: after the clamp, the correction tied to zoom, and anchoring (S4, S6, S13). The world point shown at the viewport's top-left, in content px before zoom.",
     },
     SchemaEntry {
         path: "scroll.extent",
@@ -12005,7 +12005,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 4,
-        meaning: "Her eksendeki en büyük offset: max(0, içerik boyutu − viewport boyutu ÷ zoom); kaydırılmayan eksende ve scroller olmayan bir thing'de 0 (S3). `self.scroll.offset.y >= self.scroll.extent.y - 24` \"sona yakın\" demektir.",
+        meaning: "The largest offset on each axis: max(0, content size − viewport size ÷ zoom); 0 on an axis that is not scrolled and on a thing that is not a scroller (S3). `self.scroll.offset.y >= self.scroll.extent.y - 24` means \"near the end\".",
     },
     SchemaEntry {
         path: "scroll.overscroll",
@@ -12039,7 +12039,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 5,
-        meaning: "Shorthand'i yok. Kenarlarda olan. Kenardaki bounce ya da durma engine davranışıdır ve platformu izler (Platform hissi); tasarımın seçimi sadece zincirlemedir.",
+        meaning: "No shorthand. What happens at the edges. Bouncing or stopping at the edge is engine behavior and follows the platform (Platform hissi); the design's only choice is chaining.",
     },
     SchemaEntry {
         path: "scroll.overscroll.chain",
@@ -12073,7 +12073,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 1,
-        meaning: "Bu scroller hareket edemediğinde scroll dışarıdaki bir sonraki scroller'a geçer (S8, S9). `false` onu tutar; bir menü ya da bir dialog böyle yapmalıdır.",
+        meaning: "When this scroller cannot move, the scroll passes to the next scroller outside (S8, S9). `false` keeps it; a menu or a dialog should do so.",
     },
     SchemaEntry {
         path: "scroll.momentum",
@@ -12107,7 +12107,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 6,
-        meaning: "Scroller bırakılmış bir touch fling'inin ya da trackpad momentum input'larının kaymasıyla hareket ederken true; scroller olmayan bir thing false okur. Momentum engine davranışıdır ve ayarlanamaz (Platform hissi).",
+        meaning: "True while the scroller moves by the glide of a released touch fling or of trackpad momentum input; a thing that is not a scroller reads false. Momentum is engine behavior and cannot be set (Platform hissi).",
     },
     SchemaEntry {
         path: "scroll.snap",
@@ -12141,7 +12141,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 7,
-        meaning: "Scroll'un dinlenme konumları (S11). `mode` bir scroller'da set edilir (başka yerde D2105); `align` ve `stop` onun descendant'larında.",
+        meaning: "The resting positions of scroll (S11). `mode` is set on a scroller (D2105 elsewhere); `align` and `stop` on its descendants.",
     },
     SchemaEntry {
         path: "scroll.snap.mode",
@@ -12175,7 +12175,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 1,
-        meaning: "`mandatory`: scroll en yakın snap konumunda durur. `proximity`: sadece SNAP_PROXIMITY içindeki birinde.",
+        meaning: "`mandatory`: scroll stops at the nearest snap position. `proximity`: only at one within SNAP_PROXIMITY.",
     },
     SchemaEntry {
         path: "scroll.snap.align",
@@ -12209,7 +12209,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 2,
-        meaning: "Thing'i, `snap.mode`'u set olan en yakın ancestor scroller'ının bir snap konumu yapar; başlangıcını, merkezini ya da sonunu viewport'unkiyle hizalar. `start` ve `end` yatay eksende mantıksaldır.",
+        meaning: "Makes the thing a snap position of its nearest ancestor scroller whose `snap.mode` is set; aligns its start, center or end with the viewport's. `start` and `end` are logical on the horizontal axis.",
     },
     SchemaEntry {
         path: "scroll.snap.stop",
@@ -12243,7 +12243,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 3,
-        meaning: "Bir fling bu snap konumunu geçemez; böylece bir pager her swipe'ta bir sayfa ilerler. Aynı thing'de `snap.align` olmadan etkisizdir (D2105).",
+        meaning: "A fling cannot pass this snap position; so a pager advances one page per swipe. No effect without `snap.align` on the same thing (D2105).",
     },
     SchemaEntry {
         path: "scroll.scrollbar",
@@ -12277,7 +12277,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 8,
-        meaning: "Core scrollbar'ları scroller'ın children'ının üstünde çizer; hiç layout yeri kaplamazlar (S12).",
+        meaning: "The core draws scrollbars above the scroller's children; they take no layout space (S12).",
     },
     SchemaEntry {
         path: "scroll.scrollbar.visibility",
@@ -12311,7 +12311,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 1,
-        meaning: "`auto`: scroll sırasında ve pointer hit şeridinin üstündeyken gösterilir, sonra SCROLLBAR'a göre solar. `visible`: ekseni kaydırabildiği sürece hep gösterilir. `hidden`: hiç gösterilmez.",
+        meaning: "`auto`: shown while scrolling and while the pointer is over the hit strip, then fades per SCROLLBAR. `visible`: always shown while the axis can scroll. `hidden`: never shown.",
     },
     SchemaEntry {
         path: "scroll.scrollbar.color",
@@ -12345,7 +12345,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: true,
         since: "1.0",
         order: 2,
-        meaning: "Thumb'ın rengi. Görünür bir track yoktur.",
+        meaning: "The thumb's color. There is no visible track.",
     },
     SchemaEntry {
         path: "scroll.scrollbar.thickness",
@@ -12379,7 +12379,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: true,
         since: "1.0",
         order: 3,
-        meaning: "Thumb'ın kalınlığı.",
+        meaning: "The thumb's thickness.",
     },
     SchemaEntry {
         path: "scroll.zoom",
@@ -12413,7 +12413,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 9,
-        meaning: "Shorthand'i yok. Bir scroller'ın içeriğini ölçeklemek (S6); scroller olmayan bir thing'de etkisizdir (D2105).",
+        meaning: "No shorthand. Scaling a scroller's content (S6); no effect on a thing that is not a scroller (D2105).",
     },
     SchemaEntry {
         path: "scroll.zoom.value",
@@ -12447,7 +12447,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: true,
         since: "1.0",
         order: 1,
-        meaning: "`min..max`'a clamp edilir. İçerik ölçeği. Pinch ve ctrl ya da cmd ile wheel `origin`'i sabit tutar; diğer her değişiklik viewport merkezini sabit tutar. Offset iki durumda da düzeltilir (S6). `steps` geçicidir.",
+        meaning: "clamped to `min..max`. The content scale. Pinch, and wheel with ctrl or cmd, keep `origin` fixed; every other change keeps the viewport center fixed. The offset is corrected in both cases (S6). `steps` are provisional.",
     },
     SchemaEntry {
         path: "scroll.zoom.min",
@@ -12481,7 +12481,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: true,
         since: "1.0",
         order: 2,
-        meaning: "dışındaki bir runtime değeri 1 sayılır. En küçük ölçek. `steps` geçicidir.",
+        meaning: "a runtime value outside it is treated as 1. The smallest scale. `steps` are provisional.",
     },
     SchemaEntry {
         path: "scroll.zoom.max",
@@ -12515,7 +12515,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: true,
         since: "1.0",
         order: 3,
-        meaning: "dışındaki bir runtime değeri 1 sayılır; `min`'in altındaki bir runtime değeri `min` sayılır. En büyük ölçek. Kullanıcı sadece bu `min`'in üstündeyken zoom yapar. `steps` geçicidir.",
+        meaning: "a runtime value outside it is treated as 1; a runtime value below `min` is treated as `min`. The largest scale. The user zooms only while this is above `min`. `steps` are provisional.",
     },
     SchemaEntry {
         path: "scroll.zoom.origin",
@@ -12549,7 +12549,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 4,
-        meaning: "Bir jest zoom yaparken sabit kalan nokta: pointer ya da pinch merkezi, ya da viewport merkezi.",
+        meaning: "The point that stays fixed while a gesture zooms: the pointer or pinch center, or the viewport center.",
     },
     SchemaEntry {
         path: "scroll.pan",
@@ -12583,7 +12583,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 10,
-        meaning: "Shorthand'i yok. Bir scroller'ın içeriğini sürükleyerek taşımak ve bunun sınırları; scroller olmayan bir thing'de etkisizdir (D2105).",
+        meaning: "No shorthand. Moving a scroller's content by dragging, and its limits; no effect on a thing that is not a scroller (D2105).",
     },
     SchemaEntry {
         path: "scroll.pan.bounds",
@@ -12617,7 +12617,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 1,
-        meaning: "`content` offset'i `0..extent` içinde tutar. `unbounded` onu kaydırılan eksenlerde serbest bırakır, sonsuz bir canvas'taki gibi.",
+        meaning: "`content` keeps the offset within `0..extent`. `unbounded` frees it on the scrolled axes, as on an infinite canvas.",
     },
     SchemaEntry {
         path: "scroll.pan.drag",
@@ -12651,7 +12651,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 2,
-        meaning: "Pan eden mouse ve pen sürüklemeleri: primary bir sürükleme, middle bir sürükleme, ya da Space kuruluyken primary bir sürükleme. Touch sürüklemeleri her zaman pan eder ve girdi gerektirmez. Claim'ler [06-behavior](../06-behavior.md) §5.6'dadır.",
+        meaning: "The mouse and pen drags that pan: a primary drag, a middle drag, or a primary drag while Space is armed. Touch drags always pan and need no entry. Claims are in [06-behavior](../06-behavior.md) §5.6.",
     },
     SchemaEntry {
         path: "scroll.virtualization",
@@ -12685,7 +12685,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 11,
-        meaning: "Pencerenin dışındaki virtual item'lar dizilmez, boyanmaz ve hit-test edilmez; mounted kalırlar (S7).",
+        meaning: "Virtual items outside the window are not laid out, painted or hit-tested; they stay mounted (S7).",
     },
     SchemaEntry {
         path: "input",
@@ -12719,7 +12719,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 10,
-        meaning: "Shorthand'i yok. Domain: metin girişi. Bir thing tam olarak `input.type` `line` ya da `multiline` iken text input'tur (I1). Değerini ya da placeholder'ını, `content.text.*` ile biçimlendirilmiş olarak gösterir.",
+        meaning: "No shorthand. Domain: text entry. A thing is a text input exactly when `input.type` is `line` or `multiline` (I1). It shows its value or its placeholder, styled with `content.text.*`.",
     },
     SchemaEntry {
         path: "input.value",
@@ -12753,7 +12753,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 1,
-        meaning: "normalizasyon yok. Metin. Set edilmemişse input kendi metnini tutar ve boş başlar. Bir lvalue ile: iki yönlü; kabul edilen her düzenleme onu kendi task'ında yazar, IME composition'ı sadece bittiğinde yazar. Başka bir ifadeyle: metin onu izler ve kullanıcı düzenlemeleri atılır.",
+        meaning: "no normalization. The text. When not set, the input holds its own text and starts empty. With an lvalue: two-way; every accepted edit writes it in its own task, and IME composition writes only when it ends. With any other expression: the text follows it and user edits are discarded.",
     },
     SchemaEntry {
         path: "input.type",
@@ -12787,7 +12787,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 2,
-        meaning: "`line`: yatay kayan tek satır; Enter commit eder (I4). `multiline`: `content.text.wrapping`'e göre sarılır, dikey kayar ve Enter satır kırar. Tab hiç eklemez; focus'u taşır.",
+        meaning: "`line`: a single line that scrolls horizontally; Enter commits (I4). `multiline`: wraps per `content.text.wrapping`, scrolls vertically, and Enter breaks the line. Tab never inserts; it moves focus.",
     },
     SchemaEntry {
         path: "input.placeholder",
@@ -12821,7 +12821,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 3,
-        meaning: "Değer boşken, thing'in text stiliyle gösterilir. Başka hiçbir şey adlandırmıyorsa input'u adlandırır ([05-motion-responsive-system-structure](05-motion-responsive-system-structure.md) A4).",
+        meaning: "Shown with the thing's text style while the value is empty. Names the input if nothing else names it ([05-motion-responsive-system-structure](05-motion-responsive-system-structure.md) A4).",
     },
     SchemaEntry {
         path: "input.placeholder-fill",
@@ -12855,7 +12855,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: true,
         since: "1.0",
         order: 4,
-        meaning: "Placeholder'ın paint'i. `none` ile `content.text.fill` %50 alpha'yla.",
+        meaning: "The placeholder's paint. With `none`, `content.text.fill` at 50% alpha.",
     },
     SchemaEntry {
         path: "input.editable",
@@ -12889,7 +12889,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 5,
-        meaning: "False iken input sadece gösterir: değerini ya da placeholder'ını gösterir; caret'i, text seçimi, yazması, IME'si ve clipboard default'ları yoktur; `focusable: auto` false'a çözülür; semantics tree'de değeriyle adlandırılan static text'tir. Yeniden açılması değeri ve her state'i korur, remount olmaz.",
+        meaning: "While false the input only displays: it shows its value or placeholder; it has no caret, text selection, typing, IME or clipboard defaults; `focusable: auto` resolves to false; in the semantics tree it is static text named by its value. Turning it back on keeps the value and all state; there is no remount.",
     },
     SchemaEntry {
         path: "input.readonly",
@@ -12923,7 +12923,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 6,
-        meaning: "Kullanıcı değeri değiştiremez. Hâlâ izinli: focus, caret hareketleri, seçme ve kopyalama. Kapalı: yazma, silme, cut, paste, drop, IME ve input'un kendi undo'su. Tasarımın yazmaları yine uygulanır. Semantics tree `readonly` alır.",
+        meaning: "The user cannot change the value. Still allowed: focus, caret movement, selecting and copying. Off: typing, deleting, cut, paste, drop, IME and the input's own undo. The design's writes still apply. The semantics tree gets `readonly`.",
     },
     SchemaEntry {
         path: "input.required",
@@ -12957,7 +12957,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 7,
-        meaning: "Boşlukları kırpıldıktan sonra boş olan bir değer geçersizdir. Semantics tree `required` alır.",
+        meaning: "A value that is empty after trimming whitespace is invalid. The semantics tree gets `required`.",
     },
     SchemaEntry {
         path: "input.validation",
@@ -12991,7 +12991,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 8,
-        meaning: "Shorthand'i yok. Değerin kabul edilebilir olup olmadığı. Yazmayı hiç engellemez.",
+        meaning: "No shorthand. Whether the value is acceptable. Never blocks typing.",
     },
     SchemaEntry {
         path: "input.validation.error",
@@ -13025,7 +13025,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 1,
-        meaning: "Tasarımın hesapladığı bir hata mesajı, örneğin `logic.validate` ile ([04-state-logic-data](04-state-logic-data.md)). Herhangi bir text input'u geçersiz yapar ve accessible description'ı olur.",
+        meaning: "An error message the design computes, for example with `logic.validate` ([04-state-logic-data](04-state-logic-data.md)). Makes any text input invalid and becomes its accessible description.",
     },
     SchemaEntry {
         path: "input.validation.valid",
@@ -13059,7 +13059,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 2,
-        meaning: "Değer hem required hem boş değilken, `error` `none` iken ve varsa `formatting.mask` tamamken true.",
+        meaning: "True while the value is not both required and empty, `error` is `none`, and `formatting.mask`, if any, is complete.",
     },
     SchemaEntry {
         path: "input.validation.touched",
@@ -13093,7 +13093,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 3,
-        meaning: "Kullanıcı değeri değiştirdiğinde ya da bir düzenleme oturumu bittiğinde (I4) true olur, thing remount olana kadar. Tasarımın hataları sadece etkileşimden sonra göstermesini sağlar.",
+        meaning: "Becomes true when the user changes the value or an editing session ends (I4), until the thing remounts. Lets the design show errors only after interaction.",
     },
     SchemaEntry {
         path: "input.formatting",
@@ -13127,7 +13127,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 9,
-        meaning: "Shorthand'i yok. Kullanıcının yazdığı, yapıştırdığı ya da bıraktığı şeyin kuralları (I5). Tasarımın yazmaları hiç biçimlenmez.",
+        meaning: "No shorthand. Rules for what the user types, pastes or drops (I5). The design's writes are never formatted.",
     },
     SchemaEntry {
         path: "input.formatting.mask",
@@ -13161,7 +13161,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 1,
-        meaning: "`\"(###) ###-####\"` gibi bir desen: `#` bir ondalık rakam (Unicode Nd), `A` bir harf (Unicode L), `*` herhangi bir grapheme'dir ve `\\` sonraki karakteri kaçırır; diğer her karakter otomatik eklenen bir literal'dir. Desenin ötesindeki input atılır; değer literal'leri tutar. Bozuk bir literal mask D2108'dir. `multiline` bir input'ta etkisizdir (D2105).",
+        meaning: "A pattern like `\"(###) ###-####\"`: `#` is a decimal digit (Unicode Nd), `A` a letter (Unicode L), `*` any grapheme, and `\\` escapes the next character; every other character is a literal inserted automatically. Input beyond the pattern is discarded; the value keeps the literals. A malformed literal mask is D2108. No effect on a `multiline` input (D2105).",
     },
     SchemaEntry {
         path: "input.formatting.case",
@@ -13195,7 +13195,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 2,
-        meaning: "Girilen metni, locale'den bağımsız Unicode basit büyük/küçük harf eşlemesiyle çevirir.",
+        meaning: "Converts the entered text with Unicode simple case mapping, independent of locale.",
     },
     SchemaEntry {
         path: "input.formatting.max-length",
@@ -13229,7 +13229,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: true,
         since: "1.0",
         order: 3,
-        meaning: "bir runtime değeri aşağı yuvarlanır, sonra en az 0'dır. Değerin tutabileceği en çok grapheme; daha uzun girişler kesilir. `steps` geçicidir.",
+        meaning: "a runtime value is floored, then at least 0. The most graphemes the value can hold; longer entries are truncated. `steps` are provisional.",
     },
     SchemaEntry {
         path: "input.selection",
@@ -13263,7 +13263,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 10,
-        meaning: "değerin grapheme sayısına clamp edilir, `start <= end` ile. Grapheme indeksleriyle seçili aralık; `start == end` caret'tir. Set edilmemişse: ilk focus caret'i sona koyar, bir pointer press'i pointer'a koyar ve sonraki focus'lar son seçimi geri getirir. Bir lvalue ile: iki yönlü. Başka bir ifadeyle: mount'ta ve değerinin her değişiminde uygulanır ve kullanıcı yine taşıyabilir.",
+        meaning: "clamped to the value's grapheme count, with `start <= end`. The selected range in grapheme indices; `start == end` is the caret. When not set: the first focus puts the caret at the end, a pointer press puts it at the pointer, and later focuses restore the last selection. With an lvalue: two-way. With any other expression: applied at mount and at every change of its value, and the user can still move it.",
     },
     SchemaEntry {
         path: "input.caret",
@@ -13297,7 +13297,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 11,
-        meaning: "Shorthand'i yok. Caret'in görünüşü ve konumu. Yanıp sönmesi engine davranışıdır ve platformun ayarını izler (Platform hissi).",
+        meaning: "No shorthand. The caret's look and position. Its blinking is engine behavior and follows the platform's setting (Platform hissi).",
     },
     SchemaEntry {
         path: "input.caret.color",
@@ -13331,7 +13331,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: true,
         since: "1.0",
         order: 1,
-        meaning: "`none` ile: text fill'i, ya da bir gradient fill'in ilk stop'u.",
+        meaning: "With `none`: the text fill, or the first stop of a gradient fill.",
     },
     SchemaEntry {
         path: "input.caret.width",
@@ -13365,7 +13365,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: true,
         since: "1.0",
         order: 2,
-        meaning: "Caret'in genişliği.",
+        meaning: "The caret's width.",
     },
     SchemaEntry {
         path: "input.caret.position",
@@ -13399,7 +13399,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 3,
-        meaning: "Caret'in grapheme indeksi: seçimin hareket eden ucu.",
+        meaning: "The caret's grapheme index: the moving end of the selection.",
     },
     SchemaEntry {
         path: "input.caret.bounds",
@@ -13433,7 +13433,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 4,
-        meaning: "Caret'in dikdörtgeni; input odakta değilken `none`. Bir öneri popup'ını anchor'layabilir.",
+        meaning: "The caret's rectangle; `none` while the input is not focused. It can anchor a suggestion popup.",
     },
     SchemaEntry {
         path: "input.keyboard-type",
@@ -13467,7 +13467,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 12,
-        meaning: "Shell'in istediği ekran klavyesi. `numeric`, `decimal`, `phone`, `email` ve `url` autocorrect'i ve otomatik büyük harfi de kapatır; `default` ve `search` platformun ayarlarını korur.",
+        meaning: "The on-screen keyboard the shell requests. `numeric`, `decimal`, `phone`, `email` and `url` also turn off autocorrect and automatic capitalization; `default` and `search` keep the platform's settings.",
     },
     SchemaEntry {
         path: "input.autocomplete",
@@ -13501,7 +13501,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 13,
-        meaning: "Shell'in platforma geçtiği autofill ipucu. `none` autofill'i kapatır.",
+        meaning: "The autofill hint the shell passes to the platform. `none` turns autofill off.",
     },
     SchemaEntry {
         path: "input.secure-entry",
@@ -13535,7 +13535,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 14,
-        meaning: "Değeri maskeler; kopyalamayı, kesmeyi, dışarı sürüklemeyi, IME'yi ve input'un kendi undo'sunu kapatır (I8).",
+        meaning: "Masks the value; turns off copying, cutting, dragging out, IME and the input's own undo (I8).",
     },
     SchemaEntry {
         path: "input.commit",
@@ -13569,7 +13569,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 15,
-        meaning: "Bu input'un bir düzenleme oturumu bitti (I4). `value` commit edilen metindir; `cause` `enter` ya da `leave`'dir; `changed`, değer oturumun başındaki değerinden farklıysa true'dur.",
+        meaning: "An editing session of this input ended (I4). `value` is the committed text; `cause` is `enter` or `leave`; `changed` is true if the value differs from its value at the start of the session.",
     },
     SchemaEntry {
         path: "state",
@@ -13603,7 +13603,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 11,
-        meaning: "Domain: thing'in kendi değerleri, package dışında sahip olunan değerler ve değerlerin nasıl tutulduğu. Shorthand'i yok.",
+        meaning: "Domain: the thing's own values, values owned outside the package, and how values are kept. No shorthand.",
     },
     SchemaEntry {
         path: "state.local",
@@ -13637,7 +13637,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 1,
-        meaning: "Thing'in state cell'leri. Entry biçimi, type'ın ne zaman yazılmayabileceği, mount anındaki default ve scope → [L04]. Bir instance'ta entry'ler host tarafındaki cell'leri adlandırır → [L03]. Başka bir thing onları sadece `@x.$n` ile okur → [L05].",
+        meaning: "The thing's state cells. The entry form, when the type may be omitted, the default at mount and scope → [L04]. In an instance the entries name the cells on the host side → [L03]. Another thing reads them only with `@x.$n` → [L05].",
     },
     SchemaEntry {
         path: "state.derived",
@@ -13671,7 +13671,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 2,
-        meaning: "Başka değerlerden hesaplanan bir değer; hiç yazılmaz (D2706) → [L04]. Tembellik ve yeniden hesaplama → [L07].",
+        meaning: "A value computed from other values; never written (D2706) → [L04]. Laziness and recomputation → [L07].",
     },
     SchemaEntry {
         path: "state.external",
@@ -13705,7 +13705,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 3,
-        meaning: "Package dışında sahip olunan state → [L04].",
+        meaning: "State owned outside the package → [L04].",
     },
     SchemaEntry {
         path: "state.binding",
@@ -13739,7 +13739,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 4,
-        meaning: "İki yönlü bağlama.",
+        meaning: "Two-way binding.",
     },
     SchemaEntry {
         path: "state.default",
@@ -13773,7 +13773,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 5,
-        meaning: "Başlangıç ve fallback değerleri.",
+        meaning: "Initial and fallback values.",
     },
     SchemaEntry {
         path: "state.persistence",
@@ -13807,7 +13807,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 6,
-        meaning: "Aynı thing'in bir local state'ini cihazda tutar. Sadece screen dosyalarında (D3007); entry kontrolleri D3102, D3103. Adresler, kodlama, okuma, yazma ve kota → [L04].",
+        meaning: "Keeps a local state of the same thing on the device. Only in screen files (D3007); entry checks D3102, D3103. Addresses, encoding, reading, writing and quota → [L04].",
     },
     SchemaEntry {
         path: "state.synchronization",
@@ -13875,7 +13875,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 8,
-        meaning: "Aynı thing'in listelenen state'leri için tek bir undo stack'i (D3101). Adımlar, birleştirme, sınırlar ve yaşam süresi → [L04]. Entry aşağıdaki dört satırın da parent'ıdır. geri alma tuşları (Kural B1).",
+        meaning: "A single undo stack for the listed states of the same thing (D3101). Steps, merging, limits and lifetime → [L04]. The entry is also the parent of the four rows below. the undo keys (Rule B1).",
     },
     SchemaEntry {
         path: "state.history.undo",
@@ -13909,7 +13909,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 1,
-        meaning: "Hiçbir blokta olmayan bir state: D3112 → [L04].",
+        meaning: "A state in no block: D3112 → [L04].",
     },
     SchemaEntry {
         path: "state.history.redo",
@@ -13977,7 +13977,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 3,
-        meaning: "Thing'in kendi `state.history` bloğunun geri alınacak bir adımı varken true; bloğu olmayan bir thing'de false. Sahibi üzerinden okunur: `@canvas.state.history.can-undo`.",
+        meaning: "True while the thing's own `state.history` block has a step to undo; false on a thing without a block. Read through its owner: `@canvas.state.history.can-undo`.",
     },
     SchemaEntry {
         path: "state.history.can-redo",
@@ -14011,7 +14011,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 4,
-        meaning: "Thing'in kendi `state.history` bloğunun ileri alınacak bir adımı varken true.",
+        meaning: "True while the thing's own `state.history` block has a step to redo.",
     },
     SchemaEntry {
         path: "state.variables",
@@ -14045,7 +14045,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 9,
-        meaning: "Design variable'lar (token'lar); saklama ve mode'a göre çözümleme → [L04]; model → [tokens.md][tokens]. Diğer satırlara `token T` seçenekleri olarak ulaşırlar.",
+        meaning: "Design variables (tokens); storage and resolution by mode → [L04]; model → [tokens.md][tokens]. They reach other rows as `token T` options.",
     },
     SchemaEntry {
         path: "state.mode",
@@ -14079,7 +14079,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 10,
-        meaning: "Thing'in subtree'si için mode seçer: `{ scheme: dark, locale: tr }`. Effective değer: thing'de effective bir mode'u olan her axis, o mode'la; mode'u olmayan axis yer almaz. Bildirilmiş hiçbir axis'i adlandırmayan bir key: D2207. Axis'in bildirmediği literal bir mode: D2208. Effective mode, layer mirası ve fallback → [L04].",
+        meaning: "Selects modes for the thing's subtree: `{ scheme: dark, locale: tr }`. Effective value: every axis that has an effective mode on the thing, with that mode; an axis without a mode is absent. A key that names no declared axis: D2207. A literal mode the axis does not declare: D2208. Effective mode, layer inheritance and fallback → [L04].",
     },
     SchemaEntry {
         path: "logic",
@@ -14113,7 +14113,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 12,
-        meaning: "Domain: trigger'lar, koşullar, operatörler, local'ler, timer'lar ve function kütüphanesi. Shorthand'i yok.",
+        meaning: "Domain: triggers, conditions, operators, locals, timers and the function library. No shorthand.",
     },
     SchemaEntry {
         path: "logic.when",
@@ -14147,7 +14147,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 1,
-        meaning: "Reaktif bir trigger: koşul true olduğunda (`T?` bir koşulda: var olduğunda) ya da `changes` ile değerinin commit edilen her değişiminden sonra çalışır. payload: `changes` ile `{ value: T, previous: T }`, yoksa none (D2309). Koşul `event` okuyamaz. `stop`, `prevent`: D3701, D3702. Anlam → [L06]; round'lar ve sıra → [L07].",
+        meaning: "A reactive trigger: runs when the condition becomes true (for a `T?` condition: when it exists), or with `changes` after every committed change of its value. payload: `{ value: T, previous: T }` with `changes`, otherwise none (D2309). The condition cannot read `event`. `stop`, `prevent`: D3701, D3702. Meaning → [L06]; rounds and order → [L07].",
     },
     SchemaEntry {
         path: "logic.if",
@@ -14181,7 +14181,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 2,
-        meaning: "Test'ler ve daraltma → [L05]; action → [L06].",
+        meaning: "Tests and narrowing → [L05]; action → [L06].",
     },
     SchemaEntry {
         path: "logic.else",
@@ -14283,7 +14283,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 5,
-        meaning: "Karşılaştırma ve üyelik → [L05].",
+        meaning: "Comparison and membership → [L05].",
     },
     SchemaEntry {
         path: "logic.and",
@@ -14317,7 +14317,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 6,
-        meaning: "Mantıksal ve → [L05].",
+        meaning: "Logical and → [L05].",
     },
     SchemaEntry {
         path: "logic.or",
@@ -14351,7 +14351,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 7,
-        meaning: "Mantıksal veya → [L05].",
+        meaning: "Logical or → [L05].",
     },
     SchemaEntry {
         path: "logic.not",
@@ -14385,7 +14385,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 8,
-        meaning: "Değilleme ve `not in`'in `not`'u → [L05].",
+        meaning: "Negation and the `not` of `not in` → [L05].",
     },
     SchemaEntry {
         path: "logic.calculate",
@@ -14419,7 +14419,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 9,
-        meaning: "Aritmetik → [L05].",
+        meaning: "Arithmetic → [L05].",
     },
     SchemaEntry {
         path: "logic.derive",
@@ -14487,7 +14487,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 11,
-        meaning: "Kendi sözdizimi yok. Validation, `input.validation.error`'a verilen bir `text?` ifadesidir ([S03]): `parse($email, email) == none ? \"Enter an e-mail address\" : none`.",
+        meaning: "No syntax of its own. Validation is a `text?` expression given to `input.validation.error` ([S03]): `parse($email, email) == none ? \"Enter an e-mail address\" : none`.",
     },
     SchemaEntry {
         path: "logic.after",
@@ -14521,7 +14521,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: true,
         since: "1.0",
         order: 12,
-        meaning: "`set` ya da `let`'in bütün sağ tarafı olarak bir `handle<none>` verir → [L06]. Gecikmenin `steps`'i geçicidir.",
+        meaning: "Yields a `handle<none>` as the whole right-hand side of a `set` or `let` → [L06]. The delay's `steps` are provisional.",
     },
     SchemaEntry {
         path: "logic.every",
@@ -14555,7 +14555,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 13,
-        meaning: "`after` gibi bir `handle<none>` verir → [L06].",
+        meaning: "Yields a `handle<none>` like `after` → [L06].",
     },
     SchemaEntry {
         path: "logic.debounce",
@@ -14691,7 +14691,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 17,
-        meaning: "Standart function kütüphanesi. Dizin aşağıda.",
+        meaning: "The standard function library. The index is below.",
     },
     SchemaEntry {
         path: "logic.functions.math",
@@ -14725,7 +14725,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 1,
-        meaning: "Sayılar ve birimler.",
+        meaning: "Numbers and units.",
     },
     SchemaEntry {
         path: "logic.functions.math.abs",
@@ -14759,7 +14759,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 1,
-        meaning: "Mutlak değer.",
+        meaning: "Absolute value.",
     },
     SchemaEntry {
         path: "logic.functions.math.floor",
@@ -14793,7 +14793,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 2,
-        meaning: "Aşağı yuvarlar; tam birime ya da bir adıma.",
+        meaning: "Rounds down; to a whole unit or to a step.",
     },
     SchemaEntry {
         path: "logic.functions.math.ceil",
@@ -14827,7 +14827,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 3,
-        meaning: "Yukarı yuvarlar; tam birime ya da bir adıma.",
+        meaning: "Rounds up; to a whole unit or to a step.",
     },
     SchemaEntry {
         path: "logic.functions.math.round",
@@ -14861,7 +14861,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 4,
-        meaning: "En yakına yuvarlar; yarımlar sıfırdan uzağa.",
+        meaning: "Rounds to the nearest; halves away from zero.",
     },
     SchemaEntry {
         path: "logic.functions.math.min",
@@ -14895,7 +14895,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 5,
-        meaning: "Argument'larının ya da bir list'in en küçüğü.",
+        meaning: "The smallest of its arguments or of a list.",
     },
     SchemaEntry {
         path: "logic.functions.math.max",
@@ -14929,7 +14929,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 6,
-        meaning: "Argument'larının ya da bir list'in en büyüğü.",
+        meaning: "The largest of its arguments or of a list.",
     },
     SchemaEntry {
         path: "logic.functions.math.clamp",
@@ -14963,7 +14963,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 7,
-        meaning: "Bir değeri bir aralığa sınırlar.",
+        meaning: "Limits a value to a range.",
     },
     SchemaEntry {
         path: "logic.functions.math.mod",
@@ -14997,7 +14997,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 8,
-        meaning: "Aşağı yuvarlanan bölmenin kalanı (floored).",
+        meaning: "The remainder of the division rounded down (floored).",
     },
     SchemaEntry {
         path: "logic.functions.math.sqrt",
@@ -15031,7 +15031,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 9,
-        meaning: "Karekök.",
+        meaning: "Square root.",
     },
     SchemaEntry {
         path: "logic.functions.math.pow",
@@ -15065,7 +15065,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 10,
-        meaning: "Üs.",
+        meaning: "Exponentiation.",
     },
     SchemaEntry {
         path: "logic.functions.math.sin",
@@ -15099,7 +15099,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 11,
-        meaning: "Bir açının sinüsü.",
+        meaning: "The sine of an angle.",
     },
     SchemaEntry {
         path: "logic.functions.math.cos",
@@ -15133,7 +15133,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 12,
-        meaning: "Bir açının kosinüsü.",
+        meaning: "The cosine of an angle.",
     },
     SchemaEntry {
         path: "logic.functions.math.atan2",
@@ -15167,7 +15167,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 13,
-        meaning: "Bir vektörün açısı.",
+        meaning: "The angle of a vector.",
     },
     SchemaEntry {
         path: "logic.functions.geometry",
@@ -15201,7 +15201,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 2,
-        meaning: "Noktalar ve dikdörtgenler.",
+        meaning: "Points and rectangles.",
     },
     SchemaEntry {
         path: "logic.functions.geometry.point",
@@ -15235,7 +15235,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 1,
-        meaning: "Bir `Point` kurar.",
+        meaning: "Builds a `Point`.",
     },
     SchemaEntry {
         path: "logic.functions.geometry.rect",
@@ -15269,7 +15269,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 2,
-        meaning: "Sayılardan ya da iki köşeden bir `Rect` kurar.",
+        meaning: "Builds a `Rect` from numbers or from two corners.",
     },
     SchemaEntry {
         path: "logic.functions.geometry.intersects",
@@ -15303,7 +15303,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 3,
-        meaning: "İki dikdörtgenin ortak bir noktası olup olmadığı.",
+        meaning: "Whether two rectangles have a point in common.",
     },
     SchemaEntry {
         path: "logic.functions.geometry.inside",
@@ -15337,7 +15337,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 4,
-        meaning: "Bir noktanın ya da dikdörtgenin bir dikdörtgenin içinde olup olmadığı.",
+        meaning: "Whether a point or a rectangle is inside a rectangle.",
     },
     SchemaEntry {
         path: "logic.functions.geometry.intersection",
@@ -15371,7 +15371,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 5,
-        meaning: "İki dikdörtgenin ortak kısmı.",
+        meaning: "The common part of two rectangles.",
     },
     SchemaEntry {
         path: "logic.functions.geometry.union",
@@ -15405,7 +15405,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 6,
-        meaning: "Verilenleri içeren en küçük dikdörtgen.",
+        meaning: "The smallest rectangle that contains the given ones.",
     },
     SchemaEntry {
         path: "logic.functions.text",
@@ -15439,7 +15439,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 3,
-        meaning: "Metin.",
+        meaning: "Text.",
     },
     SchemaEntry {
         path: "logic.functions.text.trim",
@@ -15473,7 +15473,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 1,
-        meaning: "Çevreleyen boşlukları siler.",
+        meaning: "Removes the surrounding whitespace.",
     },
     SchemaEntry {
         path: "logic.functions.text.lower",
@@ -15507,7 +15507,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 2,
-        meaning: "Küçük harf eşlemesi.",
+        meaning: "Lowercase mapping.",
     },
     SchemaEntry {
         path: "logic.functions.text.upper",
@@ -15541,7 +15541,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 3,
-        meaning: "Büyük harf eşlemesi.",
+        meaning: "Uppercase mapping.",
     },
     SchemaEntry {
         path: "logic.functions.text.starts-with",
@@ -15575,7 +15575,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 4,
-        meaning: "Önek testi.",
+        meaning: "Prefix test.",
     },
     SchemaEntry {
         path: "logic.functions.text.ends-with",
@@ -15609,7 +15609,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 5,
-        meaning: "Sonek testi.",
+        meaning: "Suffix test.",
     },
     SchemaEntry {
         path: "logic.functions.text.contains",
@@ -15643,7 +15643,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 6,
-        meaning: "Alt metin testi.",
+        meaning: "Substring test.",
     },
     SchemaEntry {
         path: "logic.functions.text.split",
@@ -15677,7 +15677,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 7,
-        meaning: "Bir ayırıcıdan böler.",
+        meaning: "Splits at a separator.",
     },
     SchemaEntry {
         path: "logic.functions.text.join",
@@ -15711,7 +15711,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 8,
-        meaning: "Bir ayırıcıyla birleştirir.",
+        meaning: "Joins with a separator.",
     },
     SchemaEntry {
         path: "logic.functions.text.replace",
@@ -15745,7 +15745,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 9,
-        meaning: "Bir parçanın her geçişini değiştirir.",
+        meaning: "Replaces every occurrence of a part.",
     },
     SchemaEntry {
         path: "logic.functions.text.fill",
@@ -15779,7 +15779,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 10,
-        meaning: "`[name]` yer tutucularını bir map'ten doldurur; yerelleştirilmiş metinler için kullanılır.",
+        meaning: "Fills `[name]` placeholders from a map; used for localized texts.",
     },
     SchemaEntry {
         path: "logic.functions.text.format-number",
@@ -15813,7 +15813,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 11,
-        meaning: "Yerelleştirilmiş bir sayı metni.",
+        meaning: "A localized number text.",
     },
     SchemaEntry {
         path: "logic.functions.text.format-shortcut",
@@ -15847,7 +15847,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 12,
-        meaning: "Bir chord, platformun yazdığı gibi.",
+        meaning: "A chord, as the platform writes it.",
     },
     SchemaEntry {
         path: "logic.functions.text.format-json",
@@ -15881,7 +15881,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 13,
-        meaning: "Bir değer, kompakt JSON metni olarak.",
+        meaning: "A value, as compact JSON text.",
     },
     SchemaEntry {
         path: "logic.functions.text.parse",
@@ -15915,7 +15915,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 14,
-        meaning: "Yapılı metin okur. `markdown` sonucunda bir list bloğu `type: item-list`'tir.",
+        meaning: "Reads structured text. In a `markdown` result a list block is `type: item-list`.",
     },
     SchemaEntry {
         path: "logic.functions.text.highlight",
@@ -15949,7 +15949,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 15,
-        meaning: "Syntax-highlight run'ları. Bir sayı token'ının run kind'ı `numeric`'tir.",
+        meaning: "Syntax-highlight runs. The run kind of a number token is `numeric`.",
     },
     SchemaEntry {
         path: "logic.functions.collection",
@@ -15983,7 +15983,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 4,
-        meaning: "List'ler ve map'ler.",
+        meaning: "Lists and maps.",
     },
     SchemaEntry {
         path: "logic.functions.collection.count",
@@ -16017,7 +16017,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 1,
-        meaning: "Eleman, entry ya da grapheme sayısı, ya da eşleşen elemanların sayısı.",
+        meaning: "The number of elements, entries or graphemes, or the number of matching elements.",
     },
     SchemaEntry {
         path: "logic.functions.collection.first",
@@ -16051,7 +16051,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 2,
-        meaning: "İlk eleman.",
+        meaning: "The first element.",
     },
     SchemaEntry {
         path: "logic.functions.collection.last",
@@ -16085,7 +16085,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 3,
-        meaning: "Son eleman.",
+        meaning: "The last element.",
     },
     SchemaEntry {
         path: "logic.functions.collection.find",
@@ -16119,7 +16119,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 4,
-        meaning: "Eşleşen ilk eleman.",
+        meaning: "The first matching element.",
     },
     SchemaEntry {
         path: "logic.functions.collection.find-index",
@@ -16153,7 +16153,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 5,
-        meaning: "Eşleşen ilk elemanın indeksi.",
+        meaning: "The index of the first matching element.",
     },
     SchemaEntry {
         path: "logic.functions.collection.index-of",
@@ -16187,7 +16187,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 6,
-        meaning: "Bir değerin ya da bir metin parçasının indeksi.",
+        meaning: "The index of a value or of a text part.",
     },
     SchemaEntry {
         path: "logic.functions.collection.filter",
@@ -16221,7 +16221,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 7,
-        meaning: "Eşleşen elemanlar.",
+        meaning: "The matching elements.",
     },
     SchemaEntry {
         path: "logic.functions.collection.map",
@@ -16255,7 +16255,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 8,
-        meaning: "Her eleman dönüştürülmüş.",
+        meaning: "Every element transformed.",
     },
     SchemaEntry {
         path: "logic.functions.collection.all",
@@ -16289,7 +16289,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 9,
-        meaning: "Her elemanın eşleşip eşleşmediği.",
+        meaning: "Whether every element matches.",
     },
     SchemaEntry {
         path: "logic.functions.collection.some",
@@ -16323,7 +16323,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 10,
-        meaning: "Bir elemanın eşleşip eşleşmediği.",
+        meaning: "Whether any element matches.",
     },
     SchemaEntry {
         path: "logic.functions.collection.sort",
@@ -16357,7 +16357,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 11,
-        meaning: "Değere ya da key'e göre stabil sıralama.",
+        meaning: "A stable sort by value or by key.",
     },
     SchemaEntry {
         path: "logic.functions.collection.reverse",
@@ -16391,7 +16391,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 12,
-        meaning: "Elemanlar ters sırada.",
+        meaning: "The elements in reverse order.",
     },
     SchemaEntry {
         path: "logic.functions.collection.slice",
@@ -16425,7 +16425,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 13,
-        meaning: "Bir list'in ya da metnin bir parçası.",
+        meaning: "A part of a list or of a text.",
     },
     SchemaEntry {
         path: "logic.functions.collection.concat",
@@ -16459,7 +16459,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 14,
-        meaning: "Sırayla birleştirilmiş list'ler.",
+        meaning: "Lists joined in order.",
     },
     SchemaEntry {
         path: "logic.functions.collection.flatten",
@@ -16493,7 +16493,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 15,
-        meaning: "İç içeliğin bir düzeyi kaldırılmış.",
+        meaning: "One level of nesting removed.",
     },
     SchemaEntry {
         path: "logic.functions.collection.compact",
@@ -16527,7 +16527,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 16,
-        meaning: "`none` elemanlar kaldırılmış.",
+        meaning: "`none` elements removed.",
     },
     SchemaEntry {
         path: "logic.functions.collection.unique",
@@ -16561,7 +16561,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 17,
-        meaning: "Her ayrı değerin ya da key'in ilk elemanı.",
+        meaning: "The first element of each distinct value or key.",
     },
     SchemaEntry {
         path: "logic.functions.collection.group-by",
@@ -16595,7 +16595,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 18,
-        meaning: "Key'e göre gruplanmış elemanlar.",
+        meaning: "The elements grouped by key.",
     },
     SchemaEntry {
         path: "logic.functions.collection.sum",
@@ -16629,7 +16629,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 19,
-        meaning: "Elemanların ya da her birinin bir key'inin toplamı.",
+        meaning: "The sum of the elements, or of a key of each.",
     },
     SchemaEntry {
         path: "logic.functions.collection.keys",
@@ -16663,7 +16663,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 20,
-        meaning: "Bir map'in key'leri.",
+        meaning: "The keys of a map.",
     },
     SchemaEntry {
         path: "logic.functions.collection.values",
@@ -16697,7 +16697,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 21,
-        meaning: "Bir map'in değerleri.",
+        meaning: "The values of a map.",
     },
     SchemaEntry {
         path: "logic.functions.collection.entries",
@@ -16731,7 +16731,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 22,
-        meaning: "Bir map'in entry'leri, `{ key, value }` record'ları olarak.",
+        meaning: "The entries of a map, as `{ key, value }` records.",
     },
     SchemaEntry {
         path: "logic.functions.collection.to-map",
@@ -16765,7 +16765,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 23,
-        meaning: "Bir list'ten key'e göre kurulan bir map.",
+        meaning: "A map built from a list by key.",
     },
     SchemaEntry {
         path: "logic.functions.collection.range",
@@ -16799,7 +16799,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 24,
-        meaning: "Bir sayı list'i.",
+        meaning: "A list of numbers.",
     },
     SchemaEntry {
         path: "logic.functions.color",
@@ -16833,7 +16833,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 5,
-        meaning: "Renkler.",
+        meaning: "Colors.",
     },
     SchemaEntry {
         path: "logic.functions.color.mix",
@@ -16867,7 +16867,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 1,
-        meaning: "İki rengi ara değerler.",
+        meaning: "Interpolates two colors.",
     },
     SchemaEntry {
         path: "logic.functions.color.alpha",
@@ -16901,7 +16901,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 2,
-        meaning: "Alpha'yı değiştirir.",
+        meaning: "Changes the alpha.",
     },
     SchemaEntry {
         path: "logic.functions.color.rgb",
@@ -16935,7 +16935,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 3,
-        meaning: "Kanallardan bir renk.",
+        meaning: "A color from channels.",
     },
     SchemaEntry {
         path: "logic.functions.color.hsl",
@@ -16969,7 +16969,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 4,
-        meaning: "Hue, saturation ve lightness'tan bir renk.",
+        meaning: "A color from hue, saturation and lightness.",
     },
     SchemaEntry {
         path: "logic.functions.color.rgb-parts",
@@ -17003,7 +17003,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 5,
-        meaning: "Bir rengin kanalları.",
+        meaning: "The channels of a color.",
     },
     SchemaEntry {
         path: "logic.functions.color.hsl-parts",
@@ -17037,7 +17037,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 6,
-        meaning: "Bir rengin hue, saturation ve lightness'ı.",
+        meaning: "The hue, saturation and lightness of a color.",
     },
     SchemaEntry {
         path: "logic.functions.color.contrast",
@@ -17071,7 +17071,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 7,
-        meaning: "İki rengin kontrast oranı.",
+        meaning: "The contrast ratio of two colors.",
     },
     SchemaEntry {
         path: "logic.functions.time",
@@ -17105,7 +17105,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 6,
-        meaning: "Zaman.",
+        meaning: "Time.",
     },
     SchemaEntry {
         path: "logic.functions.time.now",
@@ -17139,7 +17139,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 1,
-        meaning: "Task'ın enjekte edilen saati. Reaktif bir konumda adımsız: D2508.",
+        meaning: "The task's injected clock. Without a step in a reactive position: D2508.",
     },
     SchemaEntry {
         path: "logic.functions.time.time",
@@ -17173,7 +17173,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 2,
-        meaning: "ISO bir tarihi ya da tarih-saati parse eder.",
+        meaning: "Parses an ISO date or date-time.",
     },
     SchemaEntry {
         path: "logic.functions.time.add-time",
@@ -17207,7 +17207,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 3,
-        meaning: "Bir süre kadar kaydırılmış bir zaman.",
+        meaning: "A time shifted by a duration.",
     },
     SchemaEntry {
         path: "logic.functions.time.diff",
@@ -17241,7 +17241,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 4,
-        meaning: "İki zaman arasındaki süre.",
+        meaning: "The duration between two times.",
     },
     SchemaEntry {
         path: "logic.functions.time.time-parts",
@@ -17275,7 +17275,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 5,
-        meaning: "Bir zamanın takvim parçaları.",
+        meaning: "The calendar parts of a time.",
     },
     SchemaEntry {
         path: "logic.functions.time.make-time",
@@ -17309,7 +17309,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 6,
-        meaning: "Takvim parçalarından bir zaman.",
+        meaning: "A time from calendar parts.",
     },
     SchemaEntry {
         path: "logic.functions.time.relative-day",
@@ -17343,7 +17343,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 7,
-        meaning: "Yerelleştirilmiş \"bugün\", \"dün\", bir haftanın günü ya da bir tarih.",
+        meaning: "A localized \"today\", \"yesterday\", a weekday or a date.",
     },
     SchemaEntry {
         path: "logic.functions.time.format-time",
@@ -17377,7 +17377,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 8,
-        meaning: "Yerelleştirilmiş bir tarih ya da saat metni.",
+        meaning: "A localized date or time text.",
     },
     SchemaEntry {
         path: "logic.functions.time.format-relative",
@@ -17411,7 +17411,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 9,
-        meaning: "Yerelleştirilmiş göreli bir zaman, \"5 dk önce\" gibi.",
+        meaning: "A localized relative time, like \"5 min ago\".",
     },
     SchemaEntry {
         path: "logic.functions.identity",
@@ -17445,7 +17445,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 7,
-        meaning: "Kimlikler.",
+        meaning: "Identities.",
     },
     SchemaEntry {
         path: "logic.functions.identity.uid",
@@ -17479,7 +17479,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 1,
-        meaning: "Enjekte edilen seed'den yeni bir id. Reaktif bir konumda: D2508.",
+        meaning: "A new id from the injected seed. In a reactive position: D2508.",
     },
     SchemaEntry {
         path: "logic.functions.data",
@@ -17513,7 +17513,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 8,
-        meaning: "İç içe data'da (`data.path`) ve ağaçlarda (`data.tree`) okuma ve yazma.",
+        meaning: "Reading and writing in nested data (`data.path`) and in trees (`data.tree`).",
     },
     SchemaEntry {
         path: "logic.functions.data.get",
@@ -17547,7 +17547,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 1,
-        meaning: "Bir `datapath`'teki değer.",
+        meaning: "The value at a `datapath`.",
     },
     SchemaEntry {
         path: "logic.functions.data.put",
@@ -17581,7 +17581,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 2,
-        meaning: "Bir path'teki değeri değiştirilmiş bir kopya.",
+        meaning: "A copy with the value at a path replaced.",
     },
     SchemaEntry {
         path: "logic.functions.data.merge",
@@ -17615,7 +17615,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 3,
-        meaning: "Bir path'te alanları birleştirilmiş bir kopya.",
+        meaning: "A copy with fields merged at a path.",
     },
     SchemaEntry {
         path: "logic.functions.data.delete-at",
@@ -17649,7 +17649,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 4,
-        meaning: "Bir elemanı ya da key'i kaldırılmış bir kopya.",
+        meaning: "A copy with an element or a key removed.",
     },
     SchemaEntry {
         path: "logic.functions.data.tree-find",
@@ -17683,7 +17683,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 5,
-        meaning: "Eşleşen ilk descendant.",
+        meaning: "The first matching descendant.",
     },
     SchemaEntry {
         path: "logic.functions.data.tree-path",
@@ -17717,7 +17717,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 6,
-        meaning: "Eşleşen ilk descendant'ın path'i.",
+        meaning: "The path of the first matching descendant.",
     },
     SchemaEntry {
         path: "logic.functions.data.tree-flatten",
@@ -17751,7 +17751,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 7,
-        meaning: "Her descendant, pre-order'da.",
+        meaning: "Every descendant, in pre-order.",
     },
     SchemaEntry {
         path: "logic.functions.data.tree-entries",
@@ -17785,7 +17785,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 8,
-        meaning: "Derinliği ve path'iyle her descendant.",
+        meaning: "Every descendant with its depth and path.",
     },
     SchemaEntry {
         path: "logic.functions.data.tree-map",
@@ -17819,7 +17819,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 9,
-        meaning: "Her descendant dönüştürülmüş.",
+        meaning: "Every descendant transformed.",
     },
     SchemaEntry {
         path: "logic.functions.data.tree-filter",
@@ -17853,7 +17853,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 10,
-        meaning: "Eşleşmeyen descendant'lar kaldırılmış.",
+        meaning: "The descendants that do not match removed.",
     },
     SchemaEntry {
         path: "logic.functions.data.tree-insert",
@@ -17887,7 +17887,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 11,
-        meaning: "Bir ağaca eklenmiş bir node.",
+        meaning: "A node inserted into a tree.",
     },
     SchemaEntry {
         path: "logic.functions.document",
@@ -17921,7 +17921,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 9,
-        meaning: "Package belgeleri. Editor bunları kullanır; metni hiçbir zaman kod olarak çalıştırmazlar → [L08].",
+        meaning: "Package documents. The editor uses them; they never run text as code → [L08].",
     },
     SchemaEntry {
         path: "logic.functions.document.parse-package",
@@ -17955,7 +17955,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 1,
-        meaning: "Package dosyalarını bir belgeye parse eder.",
+        meaning: "Parses package files into a document.",
     },
     SchemaEntry {
         path: "logic.functions.document.format-package",
@@ -17989,7 +17989,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 2,
-        meaning: "Bir belgenin canonical dosyaları ve line map'i.",
+        meaning: "The canonical files and line map of a document.",
     },
     SchemaEntry {
         path: "logic.functions.document.check",
@@ -18023,7 +18023,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 3,
-        meaning: "Her publish kontrolü ve gereken engine.",
+        meaning: "Every publish check and the required engine.",
     },
     SchemaEntry {
         path: "logic.functions.document.expand",
@@ -18057,7 +18057,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 4,
-        meaning: "Bir root'un canvas ağacı.",
+        meaning: "The canvas tree of a root.",
     },
     SchemaEntry {
         path: "logic.functions.document.parse-expr",
@@ -18091,7 +18091,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 5,
-        meaning: "Tek bir ifadeyi parse eder.",
+        meaning: "Parses a single expression.",
     },
     SchemaEntry {
         path: "logic.functions.document.format-expr",
@@ -18125,7 +18125,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 6,
-        meaning: "Tek bir ifadeyi yazar.",
+        meaning: "Writes a single expression.",
     },
     SchemaEntry {
         path: "logic.functions.document.expr",
@@ -18159,7 +18159,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 7,
-        meaning: "Tek bir ifade node'u kurar.",
+        meaning: "Builds a single expression node.",
     },
     SchemaEntry {
         path: "logic.functions.document.parse-value",
@@ -18193,7 +18193,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 8,
-        meaning: "Tek bir üye değerini, verilen key'li bir satırın okuyacağı gibi parse eder.",
+        meaning: "Parses a single member value as a line with the given key would read it.",
     },
     SchemaEntry {
         path: "logic.functions.document.format-value",
@@ -18227,7 +18227,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 9,
-        meaning: "Verilen bir key için tek bir üye değerini yazar.",
+        meaning: "Writes a single member value for a given key.",
     },
     SchemaEntry {
         path: "logic.functions.document.parse-key",
@@ -18261,7 +18261,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 10,
-        meaning: "Bir key'i canonical key metnine parse eder.",
+        meaning: "Parses a key into canonical key text.",
     },
     SchemaEntry {
         path: "logic.functions.document.check-value",
@@ -18295,7 +18295,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 11,
-        meaning: "Bir key için bir üye değerini parse eder ve package olmadan key'in type'ına karşı kontrol eder.",
+        meaning: "Parses a member value for a key and checks it against the key's type without a package.",
     },
     SchemaEntry {
         path: "events",
@@ -18329,7 +18329,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 13,
-        meaning: "Domain: event'leri işlemek, emit etmek ve bildirmek. Bir ontology event'i kendi path'iyle key olarak işlenir (`interaction.pointer.click: …`); bu domain custom event'lerin, capture phase'inin ve başka thing'leri dinlemenin key'lerini tutar. Shorthand'i yok.",
+        meaning: "Domain: handling, emitting and declaring events. An ontology event is handled with its own path as the key (`interaction.pointer.click: …`); this domain holds the keys for custom events, the capture phase and listening to other things. No shorthand.",
     },
     SchemaEntry {
         path: "events.on",
@@ -18363,7 +18363,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 1,
-        meaning: "Thing'de ve bubble ederken geçtiği yerde bir custom event'i işler. payload: bildirilen record, ya da none (D2309). Çözümleme: D1601, D1602 → [L06].",
+        meaning: "Handles a custom event on the thing and wherever it passes while bubbling. payload: the declared record, or none (D2309). Resolution: D1601, D1602 → [L06].",
     },
     SchemaEntry {
         path: "events.emit",
@@ -18431,7 +18431,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 3,
-        meaning: "Event dinlenen thing'de dispatch edildiğinde, o thing'in kendi key'lerinden hemen sonra çalışır: bubble phase'inde, ya da bubble etmeyen bir event'in target'ında. payload, bubbles, builtins, activation: event'inkiler. Dışarıdan tekrarlanan bir thing'in içine: D1003 → [L06].",
+        meaning: "When the event is dispatched at the listened thing, runs right after that thing's own keys: in the bubble phase, or at the target of an event that does not bubble. payload, bubbles, builtins, activation: the event's. Into a thing repeated from outside: D1003 → [L06].",
     },
     SchemaEntry {
         path: "events.propagate",
@@ -18465,7 +18465,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 4,
-        meaning: "Propagation'ı o anki thing'den sonra bitirir; D3701 → [L06].",
+        meaning: "Ends propagation after the current thing; D3701 → [L06].",
     },
     SchemaEntry {
         path: "events.capture",
@@ -18499,7 +18499,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 5,
-        meaning: "Değeri capture phase'inde çalıştırır. payload, builtins, activation: event'inkiler. Bubble etmeyen bir event: D3703 → [L06].",
+        meaning: "Runs the value in the capture phase. payload, builtins, activation: the event's. An event that does not bubble: D3703 → [L06].",
     },
     SchemaEntry {
         path: "events.prevent",
@@ -18533,7 +18533,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 6,
-        meaning: "O anki event'in built-in davranışlarını iptal eder; D3702 → [L06].",
+        meaning: "Cancels the built-in behaviors of the current event; D3702 → [L06].",
     },
     SchemaEntry {
         path: "events.custom",
@@ -18567,7 +18567,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 7,
-        meaning: "Custom event'leri bildirir; bir template root'unda template'in interface'idir. Bir instance'ta: D3008. Record olmayan bir payload: D3601 → [L06], [L03].",
+        meaning: "Declares custom events; on a template root it is the template's interface. On an instance: D3008. A payload that is not a record: D3601 → [L06], [L03].",
     },
     SchemaEntry {
         path: "actions",
@@ -18601,7 +18601,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 14,
-        meaning: "Domain: action kelimeleri. Shorthand'i yok.",
+        meaning: "Domain: action words. No shorthand.",
     },
     SchemaEntry {
         path: "actions.set",
@@ -18635,7 +18635,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 1,
-        meaning: "Yazılamayan bir hedef: D2706 → [L06].",
+        meaning: "A target that cannot be written: D2706 → [L06].",
     },
     SchemaEntry {
         path: "actions.toggle",
@@ -18805,7 +18805,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 6,
-        meaning: "Hesaplanan görünürlük: D3201 → [L06].",
+        meaning: "Computed visibility: D3201 → [L06].",
     },
     SchemaEntry {
         path: "actions.hide",
@@ -18907,7 +18907,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 9,
-        meaning: "Statik olarak descendant olmayan bir hedef: D3705 → [L06].",
+        meaning: "A target that is not statically a descendant: D3705 → [L06].",
     },
     SchemaEntry {
         path: "actions.navigate",
@@ -18941,7 +18941,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 10,
-        meaning: "`navigate s` sadece screen dosyalarında (D3006); `navigate back` her yerde. `navigate back`, `navigation.back`'i dispatch etmeden gerçekler → [L06]; stack → [L07].",
+        meaning: "`navigate s` only in screen files (D3006); `navigate back` anywhere. `navigate back` realizes `navigation.back` without dispatching it → [L06]; stack → [L07].",
     },
     SchemaEntry {
         path: "actions.open",
@@ -18975,7 +18975,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 11,
-        meaning: "Screen biçimi bir overlay layer açar; layer'ın root'u C20'yi getirir (Kural B2). `open s` sadece screen dosyalarında (D3006); `open url` her yerde. `open url` gesture'a bağlıdır (D3603) → [L06].",
+        meaning: "The screen form opens an overlay layer; the layer's root brings C20 (Rule B2). `open s` only in screen files (D3006); `open url` anywhere. `open url` is bound to a gesture (D3603) → [L06].",
     },
     SchemaEntry {
         path: "actions.close",
@@ -19009,7 +19009,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 12,
-        meaning: "`self`'i içeren overlay layer'ı kapatır → [L06].",
+        meaning: "Closes the overlay layer that contains `self` → [L06].",
     },
     SchemaEntry {
         path: "actions.copy",
@@ -19043,7 +19043,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 13,
-        meaning: "Operand type'ı: D2705. Gesture'a bağlıdır (D3603) → [L06].",
+        meaning: "Operand type: D2705. Bound to a gesture (D3603) → [L06].",
     },
     SchemaEntry {
         path: "actions.invoke",
@@ -19077,7 +19077,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 14,
-        meaning: "`id`, `status`, `progress`, `result`, `last`, `error` alanlı bir `handle<T>` verir. Eksik bir argument: contract üyesinde D4010, system request'te D3001; screen dosyası dışında bir contract üyesi: D3006 → [L06].",
+        meaning: "Yields a `handle<T>` with the fields `id`, `status`, `progress`, `result`, `last`, `error`. A missing argument: D4010 on a contract member, D3001 on a system request; a contract member outside a screen file: D3006 → [L06].",
     },
     SchemaEntry {
         path: "actions.cancel",
@@ -19145,7 +19145,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 15,
-        meaning: "Domain: değerler, data source'lar, sayfalama, iç içe data ve schema'nın kendisi. Shorthand'i yok.",
+        meaning: "Domain: values, data sources, pagination, nested data and the schema itself. No shorthand.",
     },
     SchemaEntry {
         path: "data.value",
@@ -19281,7 +19281,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 4,
-        meaning: "Bir contract `data` üyesini bağlar; `$n` bir `source<T>` okur (`data.async`). Sadece screen dosyalarında (D3006). Yükleme, gated argument'lar ve reload'lar → [L04].",
+        meaning: "Binds a contract `data` member; `$n` reads a `source<T>` (`data.async`). Only in screen files (D3006). Loading, gated arguments and reloads → [L04].",
     },
     SchemaEntry {
         path: "data.query",
@@ -19485,7 +19485,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 10,
-        meaning: "Kullanıcı kaydırdıkça sayfalı bir source'un sonraki sayfalarını yükler. Kurallar D1–D5. Shorthand'i yok.",
+        meaning: "Loads the next pages of a paged source as the user scrolls. Rules D1–D5. No shorthand.",
     },
     SchemaEntry {
         path: "data.pagination.source",
@@ -19519,7 +19519,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 1,
-        meaning: "Statik bir referans: böyle bir entry'nin `$name`'i. Başka her şey: D3501; bir parameter için kontrol, argument'ı bir `data.binding` entry'si olan her instance'ta çalışır. Her `source<list<T>>` bu type'a atanabilir ([L05] §3.7 madde 9).",
+        meaning: "A static reference: the `$name` of such an entry. Anything else: D3501; for a parameter the check runs at every instance whose argument is a `data.binding` entry. Every `source<list<T>>` is assignable to this type ([L05] §3.7 item 9).",
     },
     SchemaEntry {
         path: "data.pagination.threshold",
@@ -19553,7 +19553,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: true,
         since: "1.0",
         order: 2,
-        meaning: "Bir sayfanın, yükleme kenarına ne kadar yakınken istendiği (Kural D2). `%`, scroller'ın sayfalama eksenindeki görünen boyunun yüzdesidir.",
+        meaning: "How close to the loading edge a page is requested (Rule D2). `%` is a percentage of the scroller's visible size on the paging axis.",
     },
     SchemaEntry {
         path: "data.pagination.edge",
@@ -19587,7 +19587,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 3,
-        meaning: "Daha fazlasını yükleyen kenar: `end` sona ekler, `start` başa ekler. Başa eklenen içerik scroll anchoring ile yerini korur ([S03]).",
+        meaning: "The edge that loads more: `end` appends, `start` prepends. Prepended content keeps its place through scroll anchoring ([S03]).",
     },
     SchemaEntry {
         path: "data.async",
@@ -19621,7 +19621,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 11,
-        meaning: "Durumlar ve geçişler → [L04]; type → [L05].",
+        meaning: "States and transitions → [L04]; type → [L05].",
     },
     SchemaEntry {
         path: "data.async.reload",
@@ -19757,7 +19757,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 14,
-        meaning: "Ontology ve dil, data olarak. Readout'ları global'dir: her thing aynı değeri okur ([S00] §10). Shorthand'i yok.",
+        meaning: "The ontology and the language, as data. Its readouts are global: every thing reads the same value ([S00] §10). No shorthand.",
     },
     SchemaEntry {
         path: "data.schema.entries",
@@ -19791,7 +19791,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 1,
-        meaning: "Çalışan engine'in her entry'si, canonical sırayla ([S00]).",
+        meaning: "Every entry of the running engine, in canonical order ([S00]).",
     },
     SchemaEntry {
         path: "data.schema.language",
@@ -19825,7 +19825,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 2,
-        meaning: "Belge node type'ları ve op'lar (her op'un path'iyle), action kelimeleri, action symbol'leri ve key-directed key'ler ([S00] §18). [L01] §8'in `data.schema.language.*` path'leri bu değerin içindeki dil node'larını adlandırır; schema entry'si değildirler.",
+        meaning: "Document node types and ops (each op with its path), action words, action symbols and key-directed keys ([S00] §18). The `data.schema.language.*` paths of [L01] §8 name the language nodes inside this value; they are not schema entries.",
     },
     SchemaEntry {
         path: "data.schema.diagnostics",
@@ -19859,7 +19859,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 3,
-        meaning: "Çalışan engine'in kod registry'si ([L10]).",
+        meaning: "The code registry of the running engine ([L10]).",
     },
     SchemaEntry {
         path: "network",
@@ -19893,7 +19893,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 16,
-        meaning: "Domain: binding adapter'ın yaptığı request'ler, response'ları ve stream'leri. Shorthand'i yok.",
+        meaning: "Domain: the requests the binding adapter makes, their responses and their streams. No shorthand.",
     },
     SchemaEntry {
         path: "network.request",
@@ -19927,7 +19927,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 1,
-        meaning: "Bir contract action'ının her `invoke`'u ve her data yüklemesi: binding adapter'ın `bindings.json`'dan kurduğu HTTP request. Tasarım hiçbir zaman bir URL görmez → [L04].",
+        meaning: "Every `invoke` of a contract action and every data load: the HTTP request the binding adapter builds from `bindings.json`. The design never sees a URL → [L04].",
     },
     SchemaEntry {
         path: "network.response",
@@ -19961,7 +19961,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 2,
-        meaning: "Handle terminal olduğunda bir kez teslim edilir: contract-action, system-request ve timer handle'ları. sadece key argument'ı handle'ı tutan thing'ler alır. Argument: D3602 → [L06].",
+        meaning: "Delivered once when the handle is terminal: contract-action, system-request and timer handles. only the things whose key argument holds the handle receive it. Argument: D3602 → [L06].",
     },
     SchemaEntry {
         path: "network.stream",
@@ -19995,7 +19995,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 3,
-        meaning: "Bir stream handle'ının her chunk'ı için, geliş sırasıyla bir kez teslim edilir. payload: bir `handle<stream<T>>`'nin chunk'ı, `T`. Argument: D3602, D3704 → [L06].",
+        meaning: "Delivered once for each chunk of a stream handle, in arrival order. payload: the chunk of a `handle<stream<T>>`, `T`. Argument: D3602, D3704 → [L06].",
     },
     SchemaEntry {
         path: "network.websocket",
@@ -20131,7 +20131,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 7,
-        meaning: "Sonucu `T`, `stream<T>` ya da `none`'dır; handle status'leri `pending`, `streaming`, `success`, `error`, `cancelled`'dır → [L04].",
+        meaning: "Its result is `T`, `stream<T>` or `none`; the handle statuses are `pending`, `streaming`, `success`, `error`, `cancelled` → [L04].",
     },
     SchemaEntry {
         path: "navigation",
@@ -20165,7 +20165,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 17,
-        meaning: "Domain: destination olarak screen'ler, destination stack'i, geri istekleri, deep link'ler ve screen geçişleri. Shorthand'i yok.",
+        meaning: "Domain: screens as destinations, the destination stack, back requests, deep links and screen transitions. No shorthand.",
     },
     SchemaEntry {
         path: "navigation.route",
@@ -20199,7 +20199,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 1,
-        meaning: "Bir screen'in URL deseni: `/`, literal segmentler ve screen'in route'un adlandırabileceği parameter'larından `:name` segmentleriyle kurulan bir route; ya da `\"*\"`. Desen, parameter'lar, sadece screen root'larında (D3401), sadece literal (D3404) → [L03] §14. Eşleşme ve web adresi: Kural N1–N3. (Kural B4).",
+        meaning: "A screen's URL pattern: a route built from `/`, literal segments and `:name` segments from the screen's parameters that the route can name; or `\"*\"`. Pattern, parameters, only on screen roots (D3401), literal only (D3404) → [L03] §14. Matching and the web address: Rules N1–N3. (Rule B4).",
     },
     SchemaEntry {
         path: "navigation.destination",
@@ -20267,7 +20267,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 3,
-        meaning: "Thing'i içeren destination ya da overlay layer: screen'in adı, `$`'sız parameter adına göre argument'ları ve layer'ın bir overlay layer olup olmadığı.",
+        meaning: "The destination or overlay layer that contains the thing: the screen's name, its arguments by parameter name without `$`, and whether the layer is an overlay layer.",
     },
     SchemaEntry {
         path: "navigation.history",
@@ -20301,7 +20301,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 4,
-        meaning: "Destination stack'i, en alttaki ilk; overlay layer'lar içinde değildir. Çalışan bir package içinde global; gömülü bir package'ın kendi stack'i vardır.",
+        meaning: "The destination stack, bottom first; overlay layers are not in it. Global within a running package; an embedded package has its own stack.",
     },
     SchemaEntry {
         path: "navigation.back",
@@ -20335,7 +20335,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 5,
-        meaning: "Platformun geri isteği; kaynakları Kural B3'tedir. odaktaki thing'den, hiçbir şey odakta değilse top layer'ın root'undan → [L06].",
+        meaning: "The platform's back request; its sources are in Rule B3. from the focused thing, or from the top layer's root if nothing is focused → [L06].",
     },
     SchemaEntry {
         path: "navigation.deep-link",
@@ -20369,7 +20369,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 6,
-        meaning: "App'i bir URL'de açmak; URL `navigation.route` değerleriyle eşleştirilir: Kural N1–N3. Launch stack'i → [L03] §13, [L07].",
+        meaning: "Opening the app at a URL; the URL is matched against the `navigation.route` values: Rules N1–N3. The launch stack → [L03] §13, [L07].",
     },
     SchemaEntry {
         path: "navigation.transition",
@@ -20403,7 +20403,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 7,
-        meaning: "Bir destination screen'in nasıl girip çıktığı: Kural N4–N6. Sadece screen root'larında (D3401).",
+        meaning: "How a destination screen enters and leaves: Rules N4–N6. Only on screen roots (D3401).",
     },
     SchemaEntry {
         path: "navigation.transition.push",
@@ -20437,7 +20437,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 1,
-        meaning: "Screen `from` kenarından kayarak girer ve oraya geri kayarak çıkar.",
+        meaning: "The screen enters sliding from the `from` edge and leaves sliding back to it.",
     },
     SchemaEntry {
         path: "navigation.transition.push.from",
@@ -20471,7 +20471,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 1,
-        meaning: "`end`: sondaki kenar, sağdan sola layout'larda aynalanır. `bottom`: bir sheet.",
+        meaning: "`end`: the end edge, mirrored in right-to-left layouts. `bottom`: a sheet.",
     },
     SchemaEntry {
         path: "navigation.transition.fade",
@@ -20505,7 +20505,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 2,
-        meaning: "Gelen screen'in opacity'si çıkanın üstünde 0'dan 1'e gider; pop edilen bir screen'inki 1'den 0'a.",
+        meaning: "The incoming screen's opacity goes from 0 to 1 above the outgoing one; a popped screen's from 1 to 0.",
     },
     SchemaEntry {
         path: "navigation.transition.instant",
@@ -20539,7 +20539,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 3,
-        meaning: "Hareket yok. `duration` ve `easing` etkisizdir (`instant` literal ise D2105).",
+        meaning: "No motion. `duration` and `easing` have no effect (D2105 if `instant` is a literal).",
     },
     SchemaEntry {
         path: "navigation.transition.duration",
@@ -20573,7 +20573,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: true,
         since: "1.0",
         order: 4,
-        meaning: "`push` ve `fade`'in süresi. `steps` geçicidir.",
+        meaning: "The duration of `push` and `fade`. `steps` are provisional.",
     },
     SchemaEntry {
         path: "navigation.transition.easing",
@@ -20607,7 +20607,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 5,
-        meaning: "`push` ve `fade`'in easing'i. `spring`, destination root'unun `motion.spring`'ini kullanır ([S05]).",
+        meaning: "The easing of `push` and `fade`. `spring` uses the destination root's `motion.spring` ([S05]).",
     },
     SchemaEntry {
         path: "motion",
@@ -20641,7 +20641,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 18,
-        meaning: "Domain: çözülmüş değerlerin zaman içinde hareketi (M1). Shorthand'i yok.",
+        meaning: "Domain: the motion of resolved values over time (M1). No shorthand.",
     },
     SchemaEntry {
         path: "motion.duration",
@@ -20777,7 +20777,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 4,
-        meaning: "Thing'in çözülmüş değerlerinin değişimlerini canlandırır (M3). Shorthand'i yok. Behavior group değildir: `duration`, `delay` ve `easing`'i `enter` ve `exit`'in de fallback'leridir.",
+        meaning: "Animates changes of the thing's resolved values (M3). No shorthand. Not a behavior group: its `duration`, `delay` and `easing` are also the fallbacks of `enter` and `exit`.",
     },
     SchemaEntry {
         path: "motion.transition.properties",
@@ -20811,7 +20811,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 1,
-        meaning: "Geçiş yapan leaf'ler (M3). `all` frame leaf'lerini hiç kapsamaz. Girdiler path-map key kurallarına uyar (D2106).",
+        meaning: "The leaves that transition (M3). `all` never covers frame leaves. Entries follow the path-map key rules (D2106).",
     },
     SchemaEntry {
         path: "motion.transition.duration",
@@ -20845,7 +20845,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: true,
         since: "1.0",
         order: 2,
-        meaning: "Değişim geçişleri sadece bu 0'dan büyükken çalışır.",
+        meaning: "Change transitions run only while this is greater than 0.",
     },
     SchemaEntry {
         path: "motion.transition.delay",
@@ -20879,7 +20879,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: true,
         since: "1.0",
         order: 3,
-        meaning: "Her değişimin hareket etmeye başlamadan önceki beklemesi.",
+        meaning: "The wait of each change before it starts moving.",
     },
     SchemaEntry {
         path: "motion.transition.easing",
@@ -20913,7 +20913,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 4,
-        meaning: "Değişim geçişlerinin easing'i (M6).",
+        meaning: "The easing of change transitions (M6).",
     },
     SchemaEntry {
         path: "motion.transition.enter",
@@ -20947,7 +20947,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 5,
-        meaning: "Thing göründüğünde oynayan hareket (M4). Shorthand'i yok.",
+        meaning: "The motion played when the thing appears (M4). No shorthand.",
     },
     SchemaEntry {
         path: "motion.transition.enter.from",
@@ -20981,7 +20981,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 1,
-        meaning: "Başlangıç değerleri; her key buradan çözülmüş değerine gider. `{}`: enter hareketi yok.",
+        meaning: "Starting values; each key goes from here to its resolved value. `{}`: no enter motion.",
     },
     SchemaEntry {
         path: "motion.transition.enter.duration",
@@ -21049,7 +21049,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: true,
         since: "1.0",
         order: 3,
-        meaning: "`none`: `motion.transition.delay`. `$index * 30ms` bir `each`'in kopyalarını kademeli başlatır.",
+        meaning: "`none`: `motion.transition.delay`. `$index * 30ms` staggers the copies of an `each`.",
     },
     SchemaEntry {
         path: "motion.transition.enter.easing",
@@ -21117,7 +21117,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 6,
-        meaning: "Thing kaybolduğunda oynayan hareket (M4). Shorthand'i yok.",
+        meaning: "The motion played when the thing disappears (M4). No shorthand.",
     },
     SchemaEntry {
         path: "motion.transition.exit.to",
@@ -21151,7 +21151,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 1,
-        meaning: "Son değerler, ya da `reverse`: enter'ın geriye oynatılması. `{}`: exit hareketi yok.",
+        meaning: "Final values, or `reverse`: the enter played backward. `{}`: no exit motion.",
     },
     SchemaEntry {
         path: "motion.transition.exit.duration",
@@ -21185,7 +21185,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: true,
         since: "1.0",
         order: 2,
-        meaning: "`none`: `reverse` ile enter'ın çözülmüş süresi; değilse `motion.transition.duration`.",
+        meaning: "`none`: with `reverse`, the enter's resolved duration; otherwise `motion.transition.duration`.",
     },
     SchemaEntry {
         path: "motion.transition.exit.delay",
@@ -21219,7 +21219,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: true,
         since: "1.0",
         order: 3,
-        meaning: "`none`: `exit.duration`'daki gibi, gecikmelerle.",
+        meaning: "`none`: as for `exit.duration`, with delays.",
     },
     SchemaEntry {
         path: "motion.transition.exit.easing",
@@ -21253,7 +21253,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 4,
-        meaning: "`none`: `reverse` ile enter'ın easing'i geriye oynatılır, e′(u) = 1 − e(1 − u); değilse `motion.transition.easing`.",
+        meaning: "`none`: with `reverse`, the enter's easing played backward, e′(u) = 1 − e(1 − u); otherwise `motion.transition.easing`.",
     },
     SchemaEntry {
         path: "motion.animation",
@@ -21287,7 +21287,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 5,
-        meaning: "Thing'in tek animation'ı (M5); bağımsız döngüler iç içe thing'lerle yapılır. Shorthand'i yok.",
+        meaning: "The thing's single animation (M5); independent loops are made with nested things. No shorthand.",
     },
     SchemaEntry {
         path: "motion.animation.from",
@@ -21321,7 +21321,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 1,
-        meaning: "0 konumundaki değerler.",
+        meaning: "The values at position 0.",
     },
     SchemaEntry {
         path: "motion.animation.to",
@@ -21355,7 +21355,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 2,
-        meaning: "1 konumundaki değerler.",
+        meaning: "The values at position 1.",
     },
     SchemaEntry {
         path: "motion.animation.duration",
@@ -21389,7 +21389,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: true,
         since: "1.0",
         order: 3,
-        meaning: "Bir iterasyonun uzunluğu. `0ms`'de bir clock animation'ı hiç çalışmaz.",
+        meaning: "The length of one iteration. At `0ms` a clock animation never runs.",
     },
     SchemaEntry {
         path: "motion.animation.delay",
@@ -21423,7 +21423,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: true,
         since: "1.0",
         order: 4,
-        meaning: "İlk iterasyondan önceki bekleme.",
+        meaning: "The wait before the first iteration.",
     },
     SchemaEntry {
         path: "motion.animation.easing",
@@ -21457,7 +21457,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 5,
-        meaning: "İki stop arasındaki her segmentin easing'i; segmentin başlangıç keyframe'i kendininkini set etmedikçe.",
+        meaning: "The easing of every segment between two stops, unless the segment's starting keyframe sets its own.",
     },
     SchemaEntry {
         path: "motion.animation.repeat",
@@ -21491,7 +21491,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: true,
         since: "1.0",
         order: 6,
-        meaning: "İterasyon sayısı. Kesirli bir değer son iterasyonun bir kısmında durur; 0 hiçbir şey oynatmaz.",
+        meaning: "The number of iterations. A fractional value stops partway through the last iteration; 0 plays nothing.",
     },
     SchemaEntry {
         path: "motion.animation.alternate",
@@ -21525,7 +21525,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 7,
-        meaning: "Her ikinci iterasyon geriye çalışır.",
+        meaning: "Every second iteration runs backward.",
     },
     SchemaEntry {
         path: "motion.animation.play",
@@ -21559,7 +21559,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 8,
-        meaning: "Animation sadece bu true iken çalışır; her true'ya dönüş onu 0 konumundan yeniden başlatır (M5).",
+        meaning: "The animation runs only while this is true; every return to true restarts it from position 0 (M5).",
     },
     SchemaEntry {
         path: "motion.keyframes",
@@ -21593,7 +21593,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 6,
-        meaning: "`motion.animation.from` ile `motion.animation.to` arasındaki stop'lar (M5). `Keyframe`, `{ at: number, values: PathMap, easing: Easing? }`'dir; `at`'in `range`'i `0..1`'dir. Literal bir list azalmayan `at` sırasında olmalıdır (D2108); hesaplanan bir list `at`'e göre stabil sıralanır.",
+        meaning: "The stops between `motion.animation.from` and `motion.animation.to` (M5). `Keyframe` is `{ at: number, values: PathMap, easing: Easing? }`; the `range` of `at` is `0..1`. A literal list must be in non-decreasing `at` order (D2108); a computed list is stably sorted by `at`.",
     },
     SchemaEntry {
         path: "motion.spring",
@@ -21627,7 +21627,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: true,
         since: "1.0",
         order: 7,
-        meaning: "`spring` easing'inin fiziği (M7).",
+        meaning: "The physics of the `spring` easing (M7).",
     },
     SchemaEntry {
         path: "motion.spring.bounce",
@@ -21661,7 +21661,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: true,
         since: "1.0",
         order: 1,
-        meaning: "0 hiç aşmaz; yüksek değerler daha çok aşar.",
+        meaning: "0 never overshoots; higher values overshoot more.",
     },
     SchemaEntry {
         path: "motion.timeline",
@@ -21695,7 +21695,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 8,
-        meaning: "sıradan çocukları yok. `motion.animation`'ı neyin sürdüğü; transition'lar, enter ve exit her zaman clock'ta çalışır. Seçilen symbol'ü okur.",
+        meaning: "no ordinary children. What drives `motion.animation`; transitions, enter and exit always run on the clock. Reads the chosen symbol.",
     },
     SchemaEntry {
         path: "motion.timeline.clock",
@@ -21729,7 +21729,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 1,
-        meaning: "Animation'ı zaman sürer; duration, delay, repeat, alternate ve play'iyle. Configuration'ı yok.",
+        meaning: "Time drives the animation, with its duration, delay, repeat, alternate and play. No configuration.",
     },
     SchemaEntry {
         path: "motion.timeline.progress",
@@ -21763,7 +21763,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 2,
-        meaning: "Animation'ı bir sayı sürer; duration, delay, repeat, alternate ve play yok sayılır (M5).",
+        meaning: "A number drives the animation; duration, delay, repeat, alternate and play are ignored (M5).",
     },
     SchemaEntry {
         path: "motion.timeline.progress.value",
@@ -21797,7 +21797,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: true,
         since: "1.0",
         order: 1,
-        meaning: "Animation'daki konum. Scroll'a bağlı hareket örneğin `@list.scroll.offset.y / @list.scroll.extent.y` okur.",
+        meaning: "The position in the animation. Scroll-linked motion reads, for example, `@list.scroll.offset.y / @list.scroll.extent.y`.",
     },
     SchemaEntry {
         path: "motion.repeat",
@@ -21865,7 +21865,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 19,
-        meaning: "Domain: shell'in enjekte ettiği ortam (`Environment`). Shorthand'i yok. Kural R1.",
+        meaning: "Domain: the environment the shell injects (`Environment`). No shorthand. Rule R1.",
     },
     SchemaEntry {
         path: "responsive.viewport",
@@ -21899,7 +21899,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 1,
-        meaning: "Pencerenin px cinsinden görünen alanı. Ekran klavyesini içermez; layout'lar ona kendiliğinden yer açar.",
+        meaning: "The visible area of the window in px. It does not include the on-screen keyboard; layouts make room for it by themselves.",
     },
     SchemaEntry {
         path: "responsive.viewport.width",
@@ -21933,7 +21933,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 1,
-        meaning: "`global`. Viewport'un genişliği.",
+        meaning: "`global`. The viewport's width.",
     },
     SchemaEntry {
         path: "responsive.viewport.height",
@@ -21967,7 +21967,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 2,
-        meaning: "`global`. Viewport'un yüksekliği.",
+        meaning: "`global`. The viewport's height.",
     },
     SchemaEntry {
         path: "responsive.viewport.safe-area",
@@ -22001,7 +22001,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 3,
-        meaning: "`global`. Sistem UI'ının kapladığı iç boşluklar: bir çentik, bir status bar, bir home indicator. Kenarlar fizikseldir.",
+        meaning: "`global`. The insets covered by system UI: a notch, a status bar, a home indicator. The edges are physical.",
     },
     SchemaEntry {
         path: "responsive.container",
@@ -22035,7 +22035,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 2,
-        meaning: "Parent'ın sunduğu alan: parent'ın content box'ı, ya da bir screen veya layer root'u için viewport. Onu layout'u etkileyen bir satırda okumak layout feedback'ine yol açabilir ([07-runtime](../07-runtime.md) §7.5).",
+        meaning: "The space the parent offers: the parent's content box, or the viewport for a screen or layer root. Reading it in a line that affects layout can cause layout feedback ([07-runtime](../07-runtime.md) §7.5).",
     },
     SchemaEntry {
         path: "responsive.container.width",
@@ -22069,7 +22069,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 1,
-        meaning: "Container'ın genişliği.",
+        meaning: "The container's width.",
     },
     SchemaEntry {
         path: "responsive.container.height",
@@ -22103,7 +22103,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 2,
-        meaning: "Container'ın yüksekliği.",
+        meaning: "The container's height.",
     },
     SchemaEntry {
         path: "responsive.orientation",
@@ -22137,7 +22137,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 3,
-        meaning: "`global`. Viewport en az genişliği kadar uzunsa `portrait`.",
+        meaning: "`global`. `portrait` if the viewport is at least as tall as it is wide.",
     },
     SchemaEntry {
         path: "responsive.density",
@@ -22171,7 +22171,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 4,
-        meaning: "`global`. px başına cihaz pikseli; 1, 2 ya da 3 gibi.",
+        meaning: "`global`. Device pixels per px; like 1, 2 or 3.",
     },
     SchemaEntry {
         path: "responsive.pointer",
@@ -22205,7 +22205,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 5,
-        meaning: "`global`. Birincil işaret cihazının doğruluğu, CSS `pointer` özelliği gibi: touchscreen için `coarse`; mouse, trackpad ya da pen için `fine`; hiç yoksa `no-pointer`.",
+        meaning: "`global`. The accuracy of the primary pointing device, like the CSS `pointer` feature: `coarse` for a touchscreen; `fine` for a mouse, trackpad or pen; `no-pointer` if there is none.",
     },
     SchemaEntry {
         path: "responsive.input",
@@ -22239,7 +22239,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 6,
-        meaning: "Mevcut input cihazları, CSS `any-pointer` ve `any-hover` gibi, ve son kullanılan input'un türü.",
+        meaning: "The available input devices, like CSS `any-pointer` and `any-hover`, and the kind of the last input used.",
     },
     SchemaEntry {
         path: "responsive.input.touch",
@@ -22273,7 +22273,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 1,
-        meaning: "`global`. Bir touchscreen var.",
+        meaning: "`global`. There is a touchscreen.",
     },
     SchemaEntry {
         path: "responsive.input.hover",
@@ -22307,7 +22307,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 2,
-        meaning: "`global`. Hover edebilen bir pointer var.",
+        meaning: "`global`. There is a pointer that can hover.",
     },
     SchemaEntry {
         path: "responsive.input.keyboard",
@@ -22341,7 +22341,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 3,
-        meaning: "`global`. Bir donanım klavyesi var.",
+        meaning: "`global`. There is a hardware keyboard.",
     },
     SchemaEntry {
         path: "responsive.input.modality",
@@ -22375,7 +22375,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 4,
-        meaning: "`global`. Son kullanıcı input'unun türü (`pointer`: mouse ya da pen). Her input'un dispatch'inden önce set edilir ve `focus-visible`'ı belirler ([06-behavior](../06-behavior.md) §7.7).",
+        meaning: "`global`. The kind of the last user input (`pointer`: mouse or pen). Set before the dispatch of every input, and determines `focus-visible` ([06-behavior](../06-behavior.md) §7.7).",
     },
     SchemaEntry {
         path: "responsive.platform",
@@ -22409,7 +22409,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 7,
-        meaning: "Engine'in çalıştığı yer.",
+        meaning: "Where the engine runs.",
     },
     SchemaEntry {
         path: "responsive.platform.os",
@@ -22443,7 +22443,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 1,
-        meaning: "`global`. İşletim sistemi, web shell altında da. `mod` modifier'ının anlamını belirler.",
+        meaning: "`global`. The operating system, also under the web shell. Determines the meaning of the `mod` modifier.",
     },
     SchemaEntry {
         path: "responsive.platform.shell",
@@ -22477,7 +22477,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 2,
-        meaning: "`global`. Shell'in bir tarayıcı mı native bir app mi olduğu.",
+        meaning: "`global`. Whether the shell is a browser or a native app.",
     },
     SchemaEntry {
         path: "responsive.preference",
@@ -22511,7 +22511,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 8,
-        meaning: "Kullanıcının OS'taki ayarları (R1).",
+        meaning: "The user's settings in the OS (R1).",
     },
     SchemaEntry {
         path: "responsive.preference.color-scheme",
@@ -22545,7 +22545,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 1,
-        meaning: "`global`. Genellikle `state.mode: { scheme: self.responsive.preference.color-scheme }` ile uygulanır.",
+        meaning: "`global`. Usually applied with `state.mode: { scheme: self.responsive.preference.color-scheme }`.",
     },
     SchemaEntry {
         path: "responsive.preference.locale",
@@ -22579,7 +22579,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 2,
-        meaning: "`global`. Canonical BCP 47 tag'i, `tr-TR` gibi. Parse edilemeyen bir shell değeri `en` olur.",
+        meaning: "`global`. The canonical BCP 47 tag, like `tr-TR`. A shell value that cannot be parsed becomes `en`.",
     },
     SchemaEntry {
         path: "responsive.preference.direction",
@@ -22613,7 +22613,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 3,
-        meaning: "`global`. Locale'in yazı yönü ve effective `layout.direction`'ın root değeri ([01-geometry-layout](01-geometry-layout.md)).",
+        meaning: "`global`. The locale's writing direction and the root value of the effective `layout.direction` ([01-geometry-layout](01-geometry-layout.md)).",
     },
     SchemaEntry {
         path: "responsive.preference.time-zone",
@@ -22647,7 +22647,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 4,
-        meaning: "`global`. Bir IANA adı, `\"Europe/Istanbul\"` gibi.",
+        meaning: "`global`. An IANA name, like `\"Europe/Istanbul\"`.",
     },
     SchemaEntry {
         path: "responsive.preference.reduced-motion",
@@ -22681,7 +22681,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 5,
-        meaning: "`global`. Kullanıcı daha az hareket istedi. Hiçbir zaman kendiliğinden uygulanmaz (R1, D5005).",
+        meaning: "`global`. The user asked for less motion. Never applied automatically (R1, D5005).",
     },
     SchemaEntry {
         path: "responsive.preference.reduced-transparency",
@@ -22715,7 +22715,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 6,
-        meaning: "`global`. Kullanıcı daha az saydamlık ve blur istedi. Hiçbir zaman kendiliğinden uygulanmaz.",
+        meaning: "`global`. The user asked for less transparency and blur. Never applied automatically.",
     },
     SchemaEntry {
         path: "responsive.preference.contrast",
@@ -22749,7 +22749,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 7,
-        meaning: "`global`. Kullanıcı daha çok kontrast istedi. Hiçbir zaman kendiliğinden uygulanmaz.",
+        meaning: "`global`. The user asked for more contrast. Never applied automatically.",
     },
     SchemaEntry {
         path: "responsive.preference.text-scale",
@@ -22783,7 +22783,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 8,
-        meaning: "`global`. Tercih edilen metin boyutu çarpanı; 1 default'tur. Hiçbir zaman kendiliğinden uygulanmaz; hiçbir kontrol onu okumaz.",
+        meaning: "`global`. The preferred text size multiplier; 1 is the default. Never applied automatically; no control reads it.",
     },
     SchemaEntry {
         path: "responsive.conditional",
@@ -22851,7 +22851,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 20,
-        meaning: "Domain: semantics tree (A1). Shorthand'i yok.",
+        meaning: "Domain: the semantics tree (A1). No shorthand.",
     },
     SchemaEntry {
         path: "accessibility.role",
@@ -22885,7 +22885,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 1,
-        meaning: "Thing'in assistive teknoloji için ne olduğu. `none`: türetilir (A2). `identity.role` onu hiç etkilemez.",
+        meaning: "What the thing is for assistive technology. `none`: derived (A2). `identity.role` never affects it.",
     },
     SchemaEntry {
         path: "accessibility.label",
@@ -22919,7 +22919,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 2,
-        meaning: "Accessible name. `none`: türetilir (A4).",
+        meaning: "The accessible name. `none`: derived (A4).",
     },
     SchemaEntry {
         path: "accessibility.description",
@@ -22953,7 +22953,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 3,
-        meaning: "Addan sonra okunan ek bilgi. `none`: `relations.described-by`'ın metni, sonra `input.validation.error`.",
+        meaning: "Extra information read after the name. `none`: the text of `relations.described-by`, then `input.validation.error`.",
     },
     SchemaEntry {
         path: "accessibility.value",
@@ -22987,7 +22987,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 4,
-        meaning: "Bir aralık ya da text kontrolünün değeri. Shorthand'i yok.",
+        meaning: "The value of a range or text control. No shorthand.",
     },
     SchemaEntry {
         path: "accessibility.value.now",
@@ -23021,7 +23021,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: true,
         since: "1.0",
         order: 1,
-        meaning: "Bir slider, spinbutton, progressbar, meter ya da scrollbar'ın şu anki değeri. `none`: dışarıda bırakılır.",
+        meaning: "The current value of a slider, spinbutton, progressbar, meter or scrollbar. `none`: omitted.",
     },
     SchemaEntry {
         path: "accessibility.value.min",
@@ -23055,7 +23055,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: true,
         since: "1.0",
         order: 2,
-        meaning: "Minimum. `none`: dışarıda bırakılır.",
+        meaning: "Minimum. `none`: omitted.",
     },
     SchemaEntry {
         path: "accessibility.value.max",
@@ -23089,7 +23089,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: true,
         since: "1.0",
         order: 3,
-        meaning: "Maksimum. `none`: dışarıda bırakılır.",
+        meaning: "Maximum. `none`: omitted.",
     },
     SchemaEntry {
         path: "accessibility.value.text",
@@ -23123,7 +23123,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 4,
-        meaning: "Sesli okunan değer, `\"Medium\"` gibi. `none`: bir text input `input.value`'sunu okur.",
+        meaning: "The value read aloud, like `\"Medium\"`. `none`: a text input reads its `input.value`.",
     },
     SchemaEntry {
         path: "accessibility.state",
@@ -23157,7 +23157,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 5,
-        meaning: "Dinamik durumlar. Shorthand'i yok.",
+        meaning: "Dynamic states. No shorthand.",
     },
     SchemaEntry {
         path: "accessibility.state.selected",
@@ -23191,7 +23191,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 1,
-        meaning: "`none`: `manipulation.selectable`'ı true olan bir thing için `manipulation.selected`.",
+        meaning: "`none`: `manipulation.selected` for a thing whose `manipulation.selectable` is true.",
     },
     SchemaEntry {
         path: "accessibility.state.checked",
@@ -23225,7 +23225,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 2,
-        meaning: "Bir checkbox, radio, switch ya da işaretlenebilir menü item'ının durumu. `none`: dışarıda bırakılır.",
+        meaning: "The state of a checkbox, radio, switch or checkable menu item. `none`: omitted.",
     },
     SchemaEntry {
         path: "accessibility.state.pressed",
@@ -23259,7 +23259,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 3,
-        meaning: "Bir `button`'ı toggle button yapar. `none`: dışarıda bırakılır.",
+        meaning: "Makes a `button` a toggle button. `none`: omitted.",
     },
     SchemaEntry {
         path: "accessibility.state.expanded",
@@ -23293,7 +23293,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 4,
-        meaning: "Thing'in kontrol ettiği popup'ın ya da bölümün açık olup olmadığı. `none`: dışarıda bırakılır, yani thing genişletilebilir değildir.",
+        meaning: "Whether the popup or section the thing controls is open. `none`: omitted, so the thing is not expandable.",
     },
     SchemaEntry {
         path: "accessibility.state.disabled",
@@ -23327,7 +23327,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 5,
-        meaning: "`none`: effective `existence.enabled` false iken true.",
+        meaning: "`none`: true while the effective `existence.enabled` is false.",
     },
     SchemaEntry {
         path: "accessibility.state.busy",
@@ -23361,7 +23361,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 6,
-        meaning: "Thing güncelleniyor; live-region duyuruları onu bekler (A5).",
+        meaning: "The thing is updating; live-region announcements wait for it (A5).",
     },
     SchemaEntry {
         path: "accessibility.state.readonly",
@@ -23395,7 +23395,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 7,
-        meaning: "`none`: `input.readonly` olan ya da `manipulation.editable` ile kilitlenen bir text input için true.",
+        meaning: "`none`: true for a text input that is `input.readonly` or locked by `manipulation.editable`.",
     },
     SchemaEntry {
         path: "accessibility.state.required",
@@ -23463,7 +23463,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 9,
-        meaning: "`none`: touched olan ve geçerli olmayan bir text input için true ([03-interaction-input](03-interaction-input.md)).",
+        meaning: "`none`: true for a text input that is touched and not valid ([03-interaction-input](03-interaction-input.md)).",
     },
     SchemaEntry {
         path: "accessibility.state.current",
@@ -23497,7 +23497,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 10,
-        meaning: "Thing bir kümenin şu anki item'ıdır, bir navigation'daki şu anki sayfa gibi.",
+        meaning: "The thing is the current item of a set, like the current page in a navigation.",
     },
     SchemaEntry {
         path: "accessibility.state.has-popup",
@@ -23531,7 +23531,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 11,
-        meaning: "Thing'in açtığı popup'ın türü. Popup'ın kendisi, mounted iken, `relations.controls`'tur. `none`: dışarıda bırakılır.",
+        meaning: "The kind of popup the thing opens. The popup itself, while mounted, is `relations.controls`. `none`: omitted.",
     },
     SchemaEntry {
         path: "accessibility.live-region",
@@ -23565,7 +23565,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 6,
-        meaning: "Değişimleri duyurmak (A5).",
+        meaning: "Announcing changes (A5).",
     },
     SchemaEntry {
         path: "accessibility.live-region.politeness",
@@ -23599,7 +23599,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 1,
-        meaning: "`polite` assistive teknoloji boşta olana kadar bekler; `assertive` araya girer. `none`: role'den türetilir: `alert` `assertive`, `status` ve `log` `polite`, diğer her role `off` verir.",
+        meaning: "`polite` waits until assistive technology is idle; `assertive` interrupts. `none`: derived from the role: `alert` gives `assertive`, `status` and `log` `polite`, every other role `off`.",
     },
     SchemaEntry {
         path: "accessibility.live-region.atomic",
@@ -23633,7 +23633,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 2,
-        meaning: "Sadece değişen kısımlar yerine bütün bölgenin metnini duyurur.",
+        meaning: "Announces the text of the whole region instead of only the changed parts.",
     },
     SchemaEntry {
         path: "accessibility.focus",
@@ -23667,7 +23667,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 7,
-        meaning: "Assistive teknolojinin cursor'ı, örneğin VoiceOver cursor'ı, shell'in bildirdiğine göre thing'in üstündeyken true. Klavye focus'undan ayrıdır.",
+        meaning: "True while the assistive technology's cursor, for example the VoiceOver cursor, is on the thing, as the shell reports. Separate from keyboard focus.",
     },
     SchemaEntry {
         path: "accessibility.actions",
@@ -23701,7 +23701,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 8,
-        meaning: "Assistive teknolojinin thing'e yapabildikleri. Shorthand'i yok. `assist` input'u bu event'leri node'un sahibi olan thing'e dispatch eder ([06-behavior](../06-behavior.md) §8).",
+        meaning: "What assistive technology can do to the thing. No shorthand. `assist` input dispatches these events to the thing that owns the node ([06-behavior](../06-behavior.md) §8).",
     },
     SchemaEntry {
         path: "accessibility.actions.custom",
@@ -23735,7 +23735,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 1,
-        meaning: "Assistive teknolojinin sunduğu ek adlandırılmış action'lar, bir list item'ında \"Sil\" gibi. `label` sesli okunur; birini seçmek `accessibility.actions.invoke` dispatch eder.",
+        meaning: "Extra named actions the assistive technology offers, like \"Delete\" on a list item. `label` is read aloud; choosing one dispatches `accessibility.actions.invoke`.",
     },
     SchemaEntry {
         path: "accessibility.actions.activate",
@@ -23769,7 +23769,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 2,
-        meaning: "Bir text input'ta sadece focus hareketi olur ve shell klavyeyi gösterir.",
+        meaning: "On a text input only the focus move happens and the shell shows the keyboard.",
     },
     SchemaEntry {
         path: "accessibility.actions.focus",
@@ -23837,7 +23837,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 4,
-        meaning: "Hiçbir zaman aynalanmaz.",
+        meaning: "Never mirrored.",
     },
     SchemaEntry {
         path: "accessibility.actions.decrement",
@@ -24041,7 +24041,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 10,
-        meaning: "seçilen `custom` action'ın `name`'i.",
+        meaning: "the `name` of the chosen `custom` action.",
     },
     SchemaEntry {
         path: "accessibility.reading-order",
@@ -24075,7 +24075,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: true,
         since: "1.0",
         order: 9,
-        meaning: "Assistive teknolojinin kardeşleri okuma sırası: artan, eşitlikte child sırası. Hiçbir zaman global değildir ([06-behavior](../06-behavior.md)).",
+        meaning: "The order in which assistive technology reads siblings: ascending, ties in child order. Never global ([06-behavior](../06-behavior.md)).",
     },
     SchemaEntry {
         path: "accessibility.semantics",
@@ -24109,7 +24109,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 10,
-        meaning: "Semantics tree'nin yapısı. Shorthand'i yok.",
+        meaning: "The structure of the semantics tree. No shorthand.",
     },
     SchemaEntry {
         path: "accessibility.semantics.hidden",
@@ -24143,7 +24143,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 1,
-        meaning: "thing ve ancestor'ları üzerinden OR. Thing'i ve subtree'sini ağacın dışında bırakır.",
+        meaning: "OR over the thing and its ancestors. Leaves the thing and its subtree out of the tree.",
     },
     SchemaEntry {
         path: "accessibility.semantics.merge",
@@ -24177,7 +24177,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 2,
-        meaning: "Thing'i ve subtree'sini tek bir node olarak sunar: adı children'ın adlarını birleştirir ve children'ın action'ları düşer.",
+        meaning: "Presents the thing and its subtree as a single node: its name joins the children's names and the children's actions are dropped.",
     },
     SchemaEntry {
         path: "accessibility.semantics.modal",
@@ -24211,7 +24211,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 3,
-        meaning: "bir overlay layer'ın root'unda her zaman true. Thing mounted ve görünürken dışındaki her şey assistive teknolojiden gizlenir; en son mount edilen modal kazanır. Focus'u tuzağa almak ayrıdır (`interaction.focus.focus-scope.trap`).",
+        meaning: "always true on the root of an overlay layer. While the thing is mounted and visible, everything outside it is hidden from assistive technology; the most recently mounted modal wins. Trapping focus is separate (`interaction.focus.focus-scope.trap`).",
     },
     SchemaEntry {
         path: "accessibility.semantics.level",
@@ -24245,7 +24245,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: true,
         since: "1.0",
         order: 4,
-        meaning: "Bir heading'in ya da tree item'ının düzeyi. `none`: bir heading düzey 2'dir; bir tree item'ının düzeyi tree item'ları arasındaki derinliğidir.",
+        meaning: "The level of a heading or tree item. `none`: a heading is level 2; a tree item's level is its depth among tree items.",
     },
     SchemaEntry {
         path: "accessibility.semantics.position",
@@ -24279,7 +24279,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: true,
         since: "1.0",
         order: 5,
-        meaning: "Item'ın kümesindeki konumu. `none`: set-item role'lü bir thing için (`article listitem menuitem menuitemcheckbox menuitemradio option radio row tab treeitem`), en yakın ancestor-or-self `each` kopyasının indeksi + 1.",
+        meaning: "The item's position in its set. `none`: for a thing with a set-item role (`article listitem menuitem menuitemcheckbox menuitemradio option radio row tab treeitem`), the index of the nearest ancestor-or-self `each` copy + 1.",
     },
     SchemaEntry {
         path: "accessibility.semantics.set-size",
@@ -24313,7 +24313,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: true,
         since: "1.0",
         order: 6,
-        meaning: "Item'ın kümesinin boyu. `none`: o `each`'in eleman sayısı. Virtualized list'ler onu set eder.",
+        meaning: "The size of the item's set. `none`: the element count of that `each`. Virtualized lists set it.",
     },
     SchemaEntry {
         path: "accessibility.semantics.orientation",
@@ -24347,7 +24347,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 7,
-        meaning: "`none`: `slider` ve `separator` yatay, `scrollbar` dikeydir; diğer her role `layout.flow`'u izler: `horizontal` ve `wrap` için yatay, `vertical` için dikey, diğerlerinde dışarıda bırakılır.",
+        meaning: "`none`: `slider` and `separator` are horizontal, `scrollbar` vertical; every other role follows `layout.flow`: horizontal for `horizontal` and `wrap`, vertical for `vertical`, omitted for the others.",
     },
     SchemaEntry {
         path: "accessibility.semantics.shortcut",
@@ -24381,7 +24381,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 8,
-        meaning: "`interaction.keyboard.shortcut` sözdiziminde, thing'le birlikte duyurulan bir chord. Tuşu işlemez. Bozuk bir literal D2108'dir. `none`: dışarıda bırakılır.",
+        meaning: "A chord in the `interaction.keyboard.shortcut` syntax, announced with the thing. Does not handle the key. A malformed literal is D2108. `none`: omitted.",
     },
     SchemaEntry {
         path: "accessibility.semantics.language",
@@ -24415,7 +24415,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 9,
-        meaning: "en yakın ancestor-or-self değeri, yoksa `responsive.preference.locale`. Subtree metninin, telaffuz için BCP 47 dili.",
+        meaning: "the nearest ancestor-or-self value, otherwise `responsive.preference.locale`. The BCP 47 language of the subtree's text, for pronunciation.",
     },
     SchemaEntry {
         path: "accessibility.relations",
@@ -24449,7 +24449,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 11,
-        meaning: "Thing'ler arası bağlantılar (A6). Shorthand'i yok. Değerleri thing ya da `none` veren ifadeler olabilir: `$open ? @list : none`.",
+        meaning: "Links between things (A6). No shorthand. Values can be expressions that yield a thing or `none`: `$open ? @list : none`.",
     },
     SchemaEntry {
         path: "accessibility.relations.controls",
@@ -24483,7 +24483,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 1,
-        meaning: "Bu thing'in içeriğini ya da görünürlüğünü kontrol ettiği thing; bir tab'ın panelini kontrol etmesi gibi.",
+        meaning: "The thing whose content or visibility this thing controls; like a tab controlling its panel.",
     },
     SchemaEntry {
         path: "accessibility.relations.labelled-by",
@@ -24517,7 +24517,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 2,
-        meaning: "Accessible name'i bu thing'i adlandıran thing.",
+        meaning: "The thing whose accessible name names this thing.",
     },
     SchemaEntry {
         path: "accessibility.relations.described-by",
@@ -24551,7 +24551,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 3,
-        meaning: "Metni bu thing'i açıklayan thing.",
+        meaning: "The thing whose text describes this thing.",
     },
     SchemaEntry {
         path: "accessibility.relations.owns",
@@ -24585,7 +24585,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 4,
-        meaning: "Kendi parent'larının altında değil, bu thing'in children'ı olarak ağaçta sunulan thing'ler.",
+        meaning: "Things presented in the tree as children of this thing, not under their own parents.",
     },
     SchemaEntry {
         path: "accessibility.relations.popup",
@@ -24653,7 +24653,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 21,
-        meaning: "Domain: platformun sistem yetenekleri. Shorthand'i yok. Request'ler sadece `invoke` hedefidir (S1).",
+        meaning: "Domain: the platform's system capabilities. No shorthand. Requests are only `invoke` targets (S1).",
     },
     SchemaEntry {
         path: "system.clipboard",
@@ -24687,7 +24687,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 1,
-        meaning: "Sistem clipboard'u. Yazmak `copy` action'ıdır; bir thing'e yapıştırmak `manipulation.clipboard.paste`'tir ([03-interaction-input](03-interaction-input.md)).",
+        meaning: "The system clipboard. Writing is the `copy` action; pasting into a thing is `manipulation.clipboard.paste` ([03-interaction-input](03-interaction-input.md)).",
     },
     SchemaEntry {
         path: "system.clipboard.formats",
@@ -24721,7 +24721,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 1,
-        meaning: "`global`. Clipboard'un tuttuğu formatlar; içerik açığa çıkarmaz. `none`: platform izin istemi olmadan söyleyemez. Örnek: `existence.enabled: (self.system.clipboard.formats ?? [plain-text]) != []`.",
+        meaning: "`global`. The formats the clipboard holds; reveals no content. `none`: the platform cannot tell without a permission prompt. Example: `existence.enabled: (self.system.clipboard.formats ?? [plain-text]) != []`.",
     },
     SchemaEntry {
         path: "system.clipboard.read",
@@ -24755,7 +24755,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 2,
-        meaning: "Clipboard'un metnini ve dosyalarını okur. Package'ın özel payload'ını hiçbir zaman döndürmez.",
+        meaning: "Reads the clipboard's text and files. Never returns the package's private payload.",
     },
     SchemaEntry {
         path: "system.file",
@@ -24789,7 +24789,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 2,
-        meaning: "Kullanıcının seçtiği, bıraktığı ya da yapıştırdığı dosyalar (S4).",
+        meaning: "Files the user picked, dropped or pasted (S4).",
     },
     SchemaEntry {
         path: "system.file.open",
@@ -24823,7 +24823,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 1,
-        meaning: "Dosya seçiciyi açar. `accept` MIME type'ları (`\"image/*\"`) ya da uzantılar (`\".pdf\"`) tutar; `[]` her dosyayı kabul eder. Kapatılması `cancelled`'dır.",
+        meaning: "Opens the file picker. `accept` holds MIME types (`\"image/*\"`) or extensions (`\".pdf\"`); `[]` accepts every file. Dismissing it is `cancelled`.",
     },
     SchemaEntry {
         path: "system.file.save",
@@ -24857,7 +24857,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 2,
-        meaning: "Bir dosyayı kullanıcının seçtiği yere kaydeder. `content` (tasarımın ürettiği metin) ve `url`'den (shell'in indirdiği bir `https` URL'si) tam olarak birini alır; başka her durum başarısız olur (R7005). Handle'ın `progress`'i bir indirmeyi izler. Kapatılması `cancelled`'dır.",
+        meaning: "Saves a file where the user chooses. Takes exactly one of `content` (text the design produced) and `url` (an `https` URL the shell downloads); every other case fails (R7005). The handle's `progress` follows a download. Dismissing it is `cancelled`.",
     },
     SchemaEntry {
         path: "system.camera",
@@ -24891,7 +24891,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 3,
-        meaning: "Cihaz kamerası.",
+        meaning: "The device camera.",
     },
     SchemaEntry {
         path: "system.camera.capture",
@@ -24925,7 +24925,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 1,
-        meaning: "Platformun kamera ekranını açar ve çekilen fotoğrafı ya da videoyu döndürür.",
+        meaning: "Opens the platform's camera screen and returns the captured photo or video.",
     },
     SchemaEntry {
         path: "system.microphone",
@@ -24959,7 +24959,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 4,
-        meaning: "Mikrofon.",
+        meaning: "The microphone.",
     },
     SchemaEntry {
         path: "system.microphone.record",
@@ -24993,7 +24993,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: true,
         since: "1.0",
         order: 1,
-        meaning: "Ses kaydeder. Kayıt sürerken handle `streaming`'dir ve `progress`'i geçen süre ÷ `max`'tır. Kayıt `max`'ta ya da `system.microphone.stop`'ta biter ve handle o zaman dosyayla başarılı olur; `cancel` onu atar.",
+        meaning: "Records audio. While recording, the handle is `streaming` and its `progress` is the elapsed time ÷ `max`. The recording ends at `max` or at `system.microphone.stop`, and the handle then succeeds with the file; `cancel` discards it.",
     },
     SchemaEntry {
         path: "system.microphone.stop",
@@ -25027,7 +25027,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 2,
-        meaning: "Bir kaydı bitirir, böylece handle'ı dosyayla başarılı olur. Kayıt yapmayan bir handle olduğu gibi bırakılır.",
+        meaning: "Ends a recording, so that its handle succeeds with the file. A handle that is not recording is left as it is.",
     },
     SchemaEntry {
         path: "system.notifications",
@@ -25061,7 +25061,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 5,
-        meaning: "Yerel bildirimler. Uzak push bildirimleri language 1'in parçası değildir.",
+        meaning: "Local notifications. Remote push notifications are not part of language 1.",
     },
     SchemaEntry {
         path: "system.notifications.show",
@@ -25095,7 +25095,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 1,
-        meaning: "Şimdi ya da `at`'te bir bildirim gösterir. İzin `prompt` iken istem sadece bir gesture chain içinde gösterilir; dışında handle `denied` ile başarısız olur. Handle, kullanıcı bildirimi aktive edene kadar `pending` kalır; aktivasyon app'i öne getirir ve başarılı olur; `cancel` bildirimi kaldırır.",
+        meaning: "Shows a notification now or at `at`. While the permission is `prompt`, the prompt is shown only within a gesture chain; outside one the handle fails with `denied`. The handle stays `pending` until the user activates the notification; activation brings the app to the front and succeeds; `cancel` removes the notification.",
     },
     SchemaEntry {
         path: "system.haptics",
@@ -25129,7 +25129,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 6,
-        meaning: "Dokunsal geri bildirim.",
+        meaning: "Haptic feedback.",
     },
     SchemaEntry {
         path: "system.haptics.play",
@@ -25163,7 +25163,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 1,
-        meaning: "Bir haptic deseni oynatır. Haptic'i olmayan bir platformda etkisiz olarak başarılı olur.",
+        meaning: "Plays a haptic pattern. On a platform without haptics it succeeds with no effect.",
     },
     SchemaEntry {
         path: "system.share",
@@ -25197,7 +25197,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 7,
-        meaning: "Platformun paylaşım sayfası.",
+        meaning: "The platform's share sheet.",
     },
     SchemaEntry {
         path: "system.share.open",
@@ -25231,7 +25231,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 1,
-        meaning: "Paylaşım sayfasını `text`, `url` ve `files`'tan en az biriyle açar; hiçbiri yoksa başarısız olur (R7005). Handle bir şey paylaşıldığında başarılı olur, sayfa kapatılınca `cancelled` olur.",
+        meaning: "Opens the share sheet with at least one of `text`, `url` and `files`; fails if there is none (R7005). The handle succeeds when something is shared and becomes `cancelled` when the sheet is closed.",
     },
     SchemaEntry {
         path: "system.drag-and-drop",
@@ -25265,7 +25265,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 8,
-        meaning: "Evrensel ([06-behavior](../06-behavior.md) §9): başka bir app'ten bırakma `manipulation.droppable.drop` payload'ında `files` ve `text` verir, ve payload'ı text ya da dosya olan draggable bir thing başka app'lere bırakılabilir.",
+        meaning: "Universal ([06-behavior](../06-behavior.md) §9): a drop from another app gives `files` and `text` in the `manipulation.droppable.drop` payload, and a draggable thing whose payload is text or files can be dropped into other apps.",
     },
     SchemaEntry {
         path: "system.window",
@@ -25299,7 +25299,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 9,
-        meaning: "App'in penceresi.",
+        meaning: "The app's window.",
     },
     SchemaEntry {
         path: "system.window.title",
@@ -25333,7 +25333,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 1,
-        meaning: "Bu screen en üstteki destination iken pencerenin ya da tarayıcı sekmesinin başlığı. Sadece bir screen root'unda (D3401). `none`: shell'in default'u, app'in adı.",
+        meaning: "The title of the window or browser tab while this screen is the top destination. Only on a screen root (D3401). `none`: the shell's default, the app's name.",
     },
     SchemaEntry {
         path: "system.window.focused",
@@ -25367,7 +25367,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 2,
-        meaning: "`global`. Pencere system focus'undayken true. Kaybı capture'ları, basılı tuşları ve modifier'ları sıfırlar ([06-behavior](../06-behavior.md) §5.11).",
+        meaning: "`global`. True while the window has system focus. Losing it resets captures, held keys and modifiers ([06-behavior](../06-behavior.md) §5.11).",
     },
     SchemaEntry {
         path: "system.window.fullscreen",
@@ -25401,7 +25401,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 3,
-        meaning: "`global`. Pencere tam ekranken true.",
+        meaning: "`global`. True while the window is fullscreen.",
     },
     SchemaEntry {
         path: "system.window.set-fullscreen",
@@ -25435,7 +25435,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 4,
-        meaning: "Tam ekrana girer ya da çıkar. Pencere tam ekranı olmayan bir platformda etkisiz olarak başarılı olur.",
+        meaning: "Enters or leaves fullscreen. On a platform without window fullscreen it succeeds with no effect.",
     },
     SchemaEntry {
         path: "system.permissions",
@@ -25469,7 +25469,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 10,
-        meaning: "Her iznin durumu, bir `Permission`: `granted`, `denied`, `prompt` (henüz sorulmadı) ya da `unsupported`.",
+        meaning: "The state of each permission, a `Permission`: `granted`, `denied`, `prompt` (not asked yet) or `unsupported`.",
     },
     SchemaEntry {
         path: "system.permissions.camera",
@@ -25503,7 +25503,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 1,
-        meaning: "`global`. Kamera izni.",
+        meaning: "`global`. The camera permission.",
     },
     SchemaEntry {
         path: "system.permissions.microphone",
@@ -25537,7 +25537,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 2,
-        meaning: "`global`. Mikrofon izni.",
+        meaning: "`global`. The microphone permission.",
     },
     SchemaEntry {
         path: "system.permissions.notifications",
@@ -25571,7 +25571,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 3,
-        meaning: "`global`. Bildirim izni.",
+        meaning: "`global`. The notification permission.",
     },
     SchemaEntry {
         path: "system.permissions.request",
@@ -25605,7 +25605,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 4,
-        meaning: "Durum `prompt` iken platformun istemini gösterir; değilse hemen şu anki durumla başarılı olur.",
+        meaning: "Shows the platform's prompt while the state is `prompt`; otherwise succeeds at once with the current state.",
     },
     SchemaEntry {
         path: "lifecycle",
@@ -25639,7 +25639,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 22,
-        meaning: "Domain: thing'in varoluş event'leri. Shorthand'i yok. Kural L1.",
+        meaning: "Domain: the existence events of the thing. No shorthand. Rule L1.",
     },
     SchemaEntry {
         path: "lifecycle.create",
@@ -25673,7 +25673,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 1,
-        meaning: "Thing yaratıldığında bir kez: parameter'ları, state'leri, data source'ları ve property'leri vardır, children'ı henüz yaratılmamıştır. Parent'lar children'dan önce çalışır.",
+        meaning: "Once when the thing is created: it has its parameters, states, data sources and properties; its children are not created yet. Parents run before children.",
     },
     SchemaEntry {
         path: "lifecycle.mount",
@@ -25707,7 +25707,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 2,
-        meaning: "Thing ve bütün subtree'si yaratıldıktan sonra bir kez. Children parent'lardan önce çalışır.",
+        meaning: "Once after the thing and its whole subtree are created. Children run before parents.",
     },
     SchemaEntry {
         path: "lifecycle.appear",
@@ -25741,7 +25741,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 3,
-        meaning: "Thing'in ekrana geldiği bir layout'tan sonra: mounted'dır, effectively görünürdür, örtülmüş bir destination'da değildir ve clip edilmiş bounds'u pencereyle pozitif bir alanda kesişir; opacity önemli değildir.",
+        meaning: "After a layout in which the thing comes on screen: it is mounted, effectively visible, not in a covered destination, and its clipped bounds intersect the window in a positive area; opacity does not matter.",
     },
     SchemaEntry {
         path: "lifecycle.disappear",
@@ -25775,7 +25775,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 4,
-        meaning: "Görünmüş bir thing ekranda olmayı bıraktığında: ekrandayken unmount olursa `destroy`'dan hemen önce, gizlenirse exit'inin başladığı task'ta (M4).",
+        meaning: "When a thing that has appeared stops being on screen: right before `destroy` if it unmounts while on screen, in the task where its exit starts if it is hidden (M4).",
     },
     SchemaEntry {
         path: "lifecycle.update",
@@ -25809,7 +25809,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 5,
-        meaning: "Thing'in border-box boyutunu ya da parent'ının space'indeki konumunu değiştiren bir layout'tan sonra; ilk layout'tan sonra hiç, frame başına en çok bir kez. Yeni geometri `self.geometry.space.bounds(…)` ile okunur.",
+        meaning: "After a layout that changes the thing's border-box size or its position in its parent's space; never after the first layout, at most once per frame. The new geometry is read with `self.geometry.space.bounds(…)`.",
     },
     SchemaEntry {
         path: "lifecycle.suspend",
@@ -25843,7 +25843,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 6,
-        meaning: "App arka plana geçtiğinde ya da penceresi gizlendiğinde `start`, geri geldiğinde `end`; key'i eşleşen her mounted thing'e tree pre-order'ıyla yayınlanır. Suspend sürerken timer'lar programlarını korur ve kaçırılan tick'ler tekrar oynatılmaz.",
+        meaning: "`start` when the app goes to the background or its window is hidden, `end` when it comes back; broadcast in tree pre-order to every mounted thing whose key matches. While suspended, timers keep their schedules and missed ticks are not replayed.",
     },
     SchemaEntry {
         path: "lifecycle.destroy",
@@ -25877,7 +25877,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 7,
-        meaning: "Thing ağaçtan ayrıldığında: `existence.mounted`'ı false olur, `each` elemanı gider, parent'ı destroy edilir ya da layer'ı kapanır. Children parent'lardan önce çalışır; thing'in timer'ları durduktan, data source'ları iptal edildikten ve handle subscription'ları ayrıldıktan sonra. Aynı pass'te destroy edilen thing'lerin state'lerine yazmalar atılır; diğer yazmalar ve etkiler uygulanır ve `emit` mounted kalan ancestor'lara ulaşır. Sonra bir ghost üzerinde bir exit oynar (M4).",
+        meaning: "When the thing leaves the tree: its `existence.mounted` becomes false, its `each` element goes away, its parent is destroyed or its layer closes. Children run before parents; after the thing's timers have stopped, its data sources have been cancelled and its handle subscriptions have been detached. Writes to the states of things destroyed in the same pass are discarded; other writes and effects apply, and `emit` reaches the ancestors that stay mounted. Then an exit plays on a ghost (M4).",
     },
     SchemaEntry {
         path: "structure",
@@ -25911,7 +25911,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 23,
-        meaning: "Domain: yeniden kullanım, tekrar ve gömme. Shorthand'i yok.",
+        meaning: "Domain: reuse, repetition and embedding. No shorthand.",
     },
     SchemaEntry {
         path: "structure.children",
@@ -25945,7 +25945,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 1,
-        meaning: "mounted children sırasıyla, `each` kopyaları açılmış. Bir placeholder'ın list'i fill thing'lerini içerir. `.$x` bu değerler üzerinden hiç okunmaz.",
+        meaning: "the mounted children in order, with `each` copies expanded. A placeholder's list contains its fill things. `.$x` is never read through these values.",
     },
     SchemaEntry {
         path: "structure.slot",
@@ -25979,7 +25979,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 2,
-        meaning: "Aynı thing'de `structure.slot.placeholder` ile D2103.",
+        meaning: "D2103 with `structure.slot.placeholder` on the same thing.",
     },
     SchemaEntry {
         path: "structure.slot.placeholder",
@@ -26013,7 +26013,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 1,
-        meaning: "Bir template dosyasında bir placeholder'ı işaretler; kendi children'ı fallback'tir. Template dosyası dışında, ya da bir template'te bir ad iki kez: D3301. Bir instance root'unda: D3307. Template içindeki bir `structure.each`'in üstünde ya da altında: D3308.",
+        meaning: "Marks a placeholder in a template file; its own children are the fallback. Outside a template file, or a name twice in a template: D3301. On an instance root: D3307. Above or below a `structure.each` inside the template: D3308.",
     },
     SchemaEntry {
         path: "structure.slot.fill",
@@ -26047,7 +26047,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 2,
-        meaning: "Bir fill thing'in doldurduğu slot; `none` `default`'u doldurur. `default` yazmak: D3309. Doğrudan bir instance gövdesinde yazılmamış bir thing'de, template'in placeholder'ı olmayan bir ad, ya da template'in `default` placeholder'ı yokken işaretsiz bir fill: D3003.",
+        meaning: "The slot a fill thing fills; `none` fills `default`. Writing `default`: D3309. On a thing not written directly in an instance body, a name that is not a placeholder of the template, or an unmarked fill while the template has no `default` placeholder: D3003.",
     },
     SchemaEntry {
         path: "structure.template",
@@ -26081,7 +26081,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 3,
-        meaning: "`true`: thing bir template'tir, bildirildiği yerde hiç mount edilmez. Her `templates/` root'unda vardır, başka hiçbir thing'de yoktur (D3013).",
+        meaning: "`true`: the thing is a template and is never mounted where it is declared. Present on every `templates/` root and on no other thing (D3013).",
     },
     SchemaEntry {
         path: "structure.parameters",
@@ -26115,7 +26115,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 4,
-        meaning: "Bir template ya da screen root'unun input'ları. Bir instance'ta D3008; başka herhangi bir thing'de D3015. Eksik bir type, sabit olmayan bir default, ya da optional bir parameter'da default: D3010. `bind` sadece bir type'ın başında (D0118), hiçbir zaman bir screen'de değil (D3011).",
+        meaning: "The inputs of a template or screen root. D3008 on an instance; D3015 on any other thing. A missing type, a default that is not constant, or a default on an optional parameter: D3010. `bind` only at the start of a type (D0118), never in a screen (D3011).",
     },
     SchemaEntry {
         path: "structure.example",
@@ -26149,7 +26149,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 5,
-        meaning: "Checker onu [03-things](../03-things.md) §6 madde 3'ün parameter başına record'u olarak tipler; `map<any>` sadece saklanan biçimdir. Alanlar sabittir ([05-expressions-types-functions](../05-expressions-types-functions.md) §5.9): literal'i olmayan bir değer sabit argument'lı saf bir çağrıyla yazılır, `time(\"2026-01-01T00:00:00Z\")` gibi. Bir template ya da screen root'unun editor'deki tek başına çizimi için sabit argument'lar; slot'lar fallback'lerini gösterir. Runtime etkisi yoktur ve `self.` ile okunamaz (D2104). Template ya da screen root'unda değilse: D3801. Parameter adlandırmayan bir alan: D2401; uymayan bir değer: D2406.",
+        meaning: "The checker types it as the per-parameter record of [03-things](../03-things.md) §6 item 3; `map<any>` is only the stored form. The fields are constant ([05-expressions-types-functions](../05-expressions-types-functions.md) §5.9): a value without a literal is written as a pure call with constant arguments, like `time(\"2026-01-01T00:00:00Z\")`. Constant arguments for the standalone drawing of a template or screen root in the editor; slots show their fallbacks. It has no runtime effect and cannot be read with `self.` (D2104). If not on a template or screen root: D3801. A field that names no parameter: D2401; a value that does not fit: D2406.",
     },
     SchemaEntry {
         path: "structure.instance",
@@ -26183,7 +26183,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 6,
-        meaning: "Buraya yerleştirilen template: `NAME`, ya da `qualified` bir değer olarak saklanan `alias::NAME`; check zamanında çözülür. `structure.template: true` olan bir thing'i adlandırmalıdır ve hiçbir zaman bir dosya root'unda durmaz (D3014). Sadece onu taşıyan thing argument satırları alır (D3009). `set(structure.instance, T)` T'nin required parameter'ları için argument satırlarını da yazar, değerlerini T'nin `structure.example`'ından ya da zero value'dan alarak; `bind` argument'ları ve ne alanı ne zero value'su olan parameter'larınkiler değer kurmayla kurulur. Required parameter'lı bir template de, bu argument'lar tamamlanabildiğinde ve sonuç yeni bir hata taşımıyorsa, seçenektir ([03-things](../03-things.md) §4.2 madde 9, [00-model](00-model.md) §15.1, [08-document-editor](../08-document-editor.md) §8.3 madde 8).",
+        meaning: "The template placed here: `NAME`, or `alias::NAME` stored as a `qualified` value; resolved at check time. It must name a thing with `structure.template: true` and never stands on a file root (D3014). Only the thing that carries it takes argument lines (D3009). `set(structure.instance, T)` also writes argument lines for T's required parameters, taking their values from T's `structure.example` or from the zero value; `bind` arguments and those of parameters with neither a field nor a zero value are set up with value building. A template with required parameters is also an option when these arguments can be completed and the result carries no new error ([03-things](../03-things.md) §4.2 item 9, [00-model](00-model.md) §15.1, [08-document-editor](../08-document-editor.md) §8.3 item 8).",
     },
     SchemaEntry {
         path: "structure.each",
@@ -26217,7 +26217,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 7,
-        meaning: "Eleman başına bir kopya. `as` yazılmazsa alias'lar `$item` ve `$index`'tir; `as $item[, $index]` buna eşdeğerdir, başka bir `as` sadece yazdığı adları tanımlar. Alias'lar thing'in her property değerinde, `existence.mounted` dahil, ve descendant'larında görünür ([03-things](../03-things.md) §8.2). Symbol'lerden oluşan bir list literal'i source'unun type'ı member'larının union'ının list'idir: `structure.each: [sm, md, lg]`'de `$item` `sm | md | lg`'dir ve onun üzerindeki kapsayıcı bir `match` `_` istemez ([05-expressions-types-functions](../05-expressions-types-functions.md) §5.1). Elemanların default key'i yokken `key` yoksa, ya da bir dosya root'unda: D3302. Default key'e eşit açık bir key: D3304.",
+        meaning: "One copy per element. Without `as` the aliases are `$item` and `$index`; `as $item[, $index]` is equivalent to that, and any other `as` defines only the names it writes. The aliases are visible in every property value of the thing, `existence.mounted` included, and in its descendants ([03-things](../03-things.md) §8.2). For a list literal of symbols, the source's type is the list of the union of its members: in `structure.each: [sm, md, lg]`, `$item` is `sm | md | lg` and an exhaustive `match` on it needs no `_` ([05-expressions-types-functions](../05-expressions-types-functions.md) §5.1). Without `key` while the elements have no default key, or on a file root: D3302. An explicit key equal to the default key: D3304.",
     },
     SchemaEntry {
         path: "structure.spread",
@@ -26251,7 +26251,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 8,
-        meaning: "Tam path'e göre key'lenmiş değerler, aynı layer'ın açık satırlarının altında uygulanır. Literal bir map'te static bir leaf key'i D2110'dur; bilinmeyen bir key, başka bir class'ın key'i, `existence.mounted`, başka herhangi bir `structure.*` key'i ya da uymayan bir değer D2106'dır; bir leaf için eşit kapsamlı iki key D2103'tür. Runtime'da kurulan bir map böyle girişleri atlar (R7015) ve eşit kapsamlı iki key'den sonraki kazanır (R7016).",
+        meaning: "Values keyed by full path, applied below the explicit lines of the same layer. In a literal map a static leaf key is D2110; an unknown key, a key of another class, `existence.mounted`, any other `structure.*` key or a value that does not fit is D2106; two keys of equal coverage for one leaf are D2103. A map built at runtime skips such entries (R7015), and of two keys of equal coverage the later wins (R7016).",
     },
     SchemaEntry {
         path: "structure.recursion",
@@ -26285,7 +26285,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 9,
-        meaning: "Her döngü, bir `structure.each` olan ya da onun altında duran, veya literal olmayan bir `existence.mounted`'ı olan bir instance'tan geçer (D3303). Engine'in recursion derinliğinin ötesinde instance mount edilmez (R7204).",
+        meaning: "Every cycle passes through an instance that is, or stands under, a `structure.each`, or that has a non-literal `existence.mounted` (D3303). Beyond the engine's recursion depth no instance is mounted (R7204).",
     },
     SchemaEntry {
         path: "structure.package",
@@ -26319,7 +26319,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 10,
-        meaning: "Seçenekleri `structure.package.source`'unkilerdir. Thing'in kutusunda başka bir package'ı yalıtılmış bir sub-engine olarak çalıştırır (T2). Children'ı, `content.*`'ı, `structure.instance`'ı ya da slot placeholder'ı olan bir thing'de değil (D3406). Gömme derinliği EMBED_DEPTH'i aşamaz (R7213, [07-runtime](../07-runtime.md) §16); yüklenemeyen bir package hiçbir şey göstermez (R7402).",
+        meaning: "Its options are those of `structure.package.source`. Runs another package in the thing's box as an isolated sub-engine (T2). Not on a thing that has children, `content.*`, `structure.instance` or a slot placeholder (D3406). The embedding depth cannot exceed EMBED_DEPTH (R7213, [07-runtime](../07-runtime.md) §16); a package that cannot be loaded shows nothing (R7402).",
     },
     SchemaEntry {
         path: "structure.package.source",
@@ -26353,7 +26353,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 1,
-        meaning: "Çalıştırılacak package: bir belge değeri (editor'ün önizlemesinin verdiği gibi) ya da literal bir `\"owner/name@x.y.z\"` (D3404); publish'te `embedded/`'a vendor edilir ([02-package](../02-package.md)) ve `::` ile hiç ulaşılmaz. Bir belge source'u check hataları olsa da çalışır. `text` seçeneklerinde package'ta zaten gömülü `\"owner/name@x.y.z\"` text'leri önce gelir.",
+        meaning: "The package to run: a document value (as the editor's preview gives) or a literal `\"owner/name@x.y.z\"` (D3404); at publish it is vendored into `embedded/` ([02-package](../02-package.md)) and never reached with `::`. A document source runs even with check errors. Among the `text` options, the `\"owner/name@x.y.z\"` texts already embedded in the package come first.",
     },
     SchemaEntry {
         path: "structure.package.entry",
@@ -26387,7 +26387,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 2,
-        meaning: "Başlatılacak screen ya da template; literal bir source'un screen ve template adları text olarak yazılır. `none`: source'un manifest `entry`'si; sadece bir app için geçerli. Bir library source'u bir template entry'si ister. Source'u için geçerli olmayan bir entry: D3405. Bir template entry'si kendi `structure.example`'ını alır, `parameters` onu ezer.",
+        meaning: "The screen or template to start; the screen and template names of a literal source are written as text. `none`: the source's manifest `entry`; valid only for an app. A library source requires a template entry. An entry not valid for its source: D3405. A template entry gets its own `structure.example`, and `parameters` overrides it.",
     },
     SchemaEntry {
         path: "structure.package.parameters",
@@ -26421,7 +26421,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 3,
-        meaning: "Entry'nin `structure.parameters`'ı için argument'lar.",
+        meaning: "Arguments for the entry's `structure.parameters`.",
     },
     SchemaEntry {
         path: "structure.package.environment",
@@ -26455,7 +26455,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 4,
-        meaning: "Kısmi bir ortam: set edilen bir alan package içinde host'un değerini ezer, diğer her alan host'u izler ve viewport thing'in content box'ıdır. İşaret cihazı yoksa `pointer: no-pointer`'dır.",
+        meaning: "A partial environment: a set field overrides the host's value inside the package, every other field follows the host, and the viewport is the thing's content box. Without a pointing device it is `pointer: no-pointer`.",
     },
     SchemaEntry {
         path: "structure.package.modes",
@@ -26489,7 +26489,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 5,
-        meaning: "Gömülü root'ta uygulanan mode'lar. Host'un mode'ları package'a hiç geçmez.",
+        meaning: "Modes applied at the embedded root. The host's modes never pass into the package.",
     },
     SchemaEntry {
         path: "structure.package.data",
@@ -26523,7 +26523,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 6,
-        meaning: "Contract data üyeleri için, üye adına göre değerler. Sample'ları ezerler.",
+        meaning: "Values for contract data members, by member name. They override the samples.",
     },
     SchemaEntry {
         path: "structure.package.statuses",
@@ -26557,7 +26557,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 7,
-        meaning: "Üye adına göre zorlanmış status'ler, `{ messages: loading, sendMessage: error }` gibi. Zorlanmış bir `error` sample'ın `error`'unu kullanır.",
+        meaning: "Forced statuses by member name, like `{ messages: loading, sendMessage: error }`. A forced `error` uses the sample's `error`.",
     },
     SchemaEntry {
         path: "structure.package.system",
@@ -26591,7 +26591,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 8,
-        meaning: "Package'ın sistem request'lerinin, `copy`'nin, `open url`'in ve clipboard okumalarının nasıl çalıştığı: `deny` onları `denied` hata türüyle başarısız kılar ya da hiçbir şey yapmaz (R7102); `allow` onları host'un gesture chain'i içinde host'un shell'ine gönderir.",
+        meaning: "How the package's system requests, `copy`, `open url` and clipboard reads work: `deny` makes them fail with the `denied` error kind or do nothing (R7102); `allow` sends them to the host's shell within the host's gesture chain.",
     },
     SchemaEntry {
         path: "structure.package.diagnostics",
@@ -26625,7 +26625,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 9,
-        meaning: "Package'ın check ve runtime diagnostic'leri.",
+        meaning: "The package's check and runtime diagnostics.",
     },
     SchemaEntry {
         path: "structure.package.invoked",
@@ -26659,7 +26659,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 10,
-        meaning: "Package bir contract action'ı invoke ettiğinde, sample cevapladıktan sonra tetiklenir.",
+        meaning: "Fires when the package invokes a contract action, after the sample answers.",
     },
     SchemaEntry {
         path: "structure.package.requested",
@@ -26693,7 +26693,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 11,
-        meaning: "Package bir sistem request'i, `copy`, `open url` ya da bir clipboard okuması yaptığında, `system` ne derse desin, ve stack'inin dibinde `navigate back` çalıştırdığında (`request: navigation.back`) tetiklenir.",
+        meaning: "Fires when the package makes a system request, a `copy`, an `open url` or a clipboard read, whatever `system` says, and when it runs `navigate back` at the bottom of its stack (`request: navigation.back`).",
     },
 ];
 

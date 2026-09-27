@@ -135,7 +135,7 @@ Engine type adları `desen::SchemaEntry` ve `desen::SchemaArgument`'tır ve alan
 | `tokens` | hepsi | Token uygunluğu (§14). |
 | `since` | hepsi | `"major.minor"`. Language 1'in bütün satırları `"1.0"`'dır. Bir package'ın kullandığı entry'lerin en yüksek `since`'i required engine'e girer ([09-engine-publish-security](../09-engine-publish-security.md)). |
 | `order` | hepsi | Kardeşler arasındaki sıra (§5). |
-| `meaning` | hepsi | Satırın normatif açıklaması. `meaning` engine verisidir ve diagnostic mesajları gibi İngilizcedir ([10-diagnostics](../10-diagnostics.md) §1.8). Domain dosyalarındaki satır notları Türkçe yazılabilir; normatif olan nottur, engine'in `meaning`'i onun İngilizce çevirisidir. |
+| `meaning` | hepsi | Satırın normatif açıklaması. `meaning` ve satır notları engine verisidir ve diagnostic mesajları gibi İngilizcedir ([10-diagnostics](../10-diagnostics.md) §1.8). |
 
 Bir class'a uygulanmayan sütun boş değerini taşır: `none`, `false`, `[]` ya da `no`.
 
