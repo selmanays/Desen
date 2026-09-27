@@ -280,7 +280,8 @@ fn add_a_thing_and_give_it_text_from_the_properties_panel() {
     p.click(x, y);
     p.save("playground-add-tool");
     assert_eq!(pixel(&p.pixels, x as u32 - 12, y as u32), [0x0D, 0x99, 0xFF, 255], "Add is active");
-    p.click(500.0, 300.0);
+    // A point between pixels: the birth point is written in whole px.
+    p.click(500.4, 300.6);
     p.tick();
     p.save("playground-newborn");
     let panel = p.engine.find(&format!("{ROOT}/properties-panel")).expect("the Properties panel opened");
@@ -330,6 +331,13 @@ fn add_a_thing_and_give_it_text_from_the_properties_panel() {
     // The document went to storage; the next launch starts from it
     // (04 §3, 09 §5.5).
     assert!(!p.stored.is_empty(), "the document is stored");
+    let blob: String = p.stored.values().map(|v| String::from_utf8_lossy(v).into_owned()).collect();
+    for key in ["geometry.position.x", "geometry.position.y"] {
+        let pair = format!("[\"{key}\",");
+        let at = blob.find(&pair).unwrap_or_else(|| panic!("{key} is stored: {blob}")) + pair.len();
+        let number: f64 = blob[at..].split(']').next().and_then(|n| n.parse().ok()).expect("a number");
+        assert_eq!(number.fract(), 0.0, "{key} is a whole px: {number}");
+    }
     let again = Direct::start_with(p.stored.clone().into_iter().collect());
     again.save("playground-relaunched");
     assert!(ink(&again.pixels, 490, 290, 560, 330, 0x60) > 30, "Hello after a relaunch");

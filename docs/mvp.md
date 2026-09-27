@@ -48,7 +48,7 @@ UX'e odaklanılmaz; önce çalıştığı görülür, UX sonra iyileştirilir.
 - Canvas'ta bir yere tıklanınca oraya yeni doğmuş bir thing bırakır. Bu thing'in hiçbir property'si yoktur, sadece thing'dir.
 - Boş alana tıklanırsa yeni thing page'in child'ı olur. Bir thing'in üstüne tıklanırsa onun child'ı olur. Things (children'ı olan thing'ler) böyle oluşur.
 - Yeni thing hemen seçilir ve tool Select'e döner.
-- Doğum noktasını editor tutar. Thing ilk property'sini aldığında doğum noktası `geometry.position.x` ve `.y` olarak yazılır. Böylece görünür olduğunda doğduğu yerde durur.
+- Doğum noktasını editor tutar. Thing ilk property'sini aldığında doğum noktası tam piksele yuvarlanıp `geometry.position.x` ve `.y` olarak yazılır. Böylece görünür olduğunda doğduğu yerde durur.
 - Page'ler, kendilerine `layout.flow` verilmedikçe serbest yerleşimli birer tahtadır, yani page'in child'ları tıklanan yerde durur. Bir thing'in içine eklenen child ise o thing'in layout'una uyar; `geometry.position` sadece parent'ın layout'u serbestse yazılır. Serbest olmayan bir layout'ta `x` ve `y` sadece görsel bir kaydırma olurdu ([language/schema/01](language/schema/01-geometry-layout.md) G3).
 
 **Seçim işareti**

@@ -137,7 +137,7 @@ thing playground
           let $host = @{$parent.id},
           let $local = $host.geometry.space.convert($point, viewport, local),
           let $start = $host.layout.direction == rtl ? $host.layout.distribution.padding.end : $host.layout.distribution.padding.start,
-          let $position = $host.layout.flow == free and $local != none ? { x: $local.x - ($start ?? 0), y: $local.y - ($host.layout.distribution.padding.top ?? 0) } : none,
+          let $position = $host.layout.flow == free and $local != none ? { x: round($local.x - ($start ?? 0)), y: round($local.y - ($host.layout.distribution.padding.top ?? 0)) } : none,
           add { id: $id, properties: {}, children: [] } to $document[tree id: $parent.id].children,
           set $birth = { id: $id, position: $position, mark: event.position(world) },
           set $selection = $id,
