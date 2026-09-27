@@ -345,6 +345,9 @@ fn carets_follow_lines_and_affinity() {
     assert_eq!(p.line_of(10, Affinity::Upstream), 0);
     // Inside a grapheme the caret snaps to its start.
     let p = para("ae\u{301}b", &s);
+    assert_eq!(p.grapheme_count(), 3);
+    assert_eq!((p.grapheme_offset(2), p.grapheme_offset(9)), (4, 5));
+    assert_eq!((p.grapheme_index(2), p.grapheme_index(4), p.grapheme_index(99)), (1, 2, 3));
     assert_eq!(p.caret(2, Affinity::Downstream).x, p.caret(1, Affinity::Downstream).x);
     assert_close(p.caret(4, Affinity::Downstream).x, sans_advance("ae\u{301}", 20.0));
     // The end of the text, and past it.

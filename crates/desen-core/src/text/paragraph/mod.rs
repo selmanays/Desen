@@ -274,10 +274,6 @@ impl Paragraph {
         self.next_word_break.get(b).copied().unwrap_or(usize::MAX)
     }
 
-    fn grapheme_count(&self) -> usize {
-        self.shaped.graphemes.len()
-    }
-
     fn has_flag(&self, g: usize, flag: u8) -> bool {
         self.shaped.graphemes.get(g).is_some_and(|gr| gr.has(flag))
     }
@@ -474,6 +470,22 @@ impl Paragraph {
     /// The grapheme boundary at or before `offset`, as a grapheme index.
     fn boundary(&self, offset: usize) -> usize {
         self.shaped.graphemes.partition_point(|g| g.end <= offset)
+    }
+
+    /// The number of grapheme clusters: `input.selection` and TX13's
+    /// `selection.range` count in them.
+    pub fn grapheme_count(&self) -> usize {
+        self.shaped.graphemes.len()
+    }
+
+    /// The byte offset of grapheme index `index`, clamped to the end.
+    pub fn grapheme_offset(&self, index: usize) -> usize {
+        self.byte_offset(index)
+    }
+
+    /// The index of the grapheme boundary at or before byte `offset`.
+    pub fn grapheme_index(&self, offset: usize) -> usize {
+        self.boundary(offset)
     }
 
     /// The line holding boundary `b`.
