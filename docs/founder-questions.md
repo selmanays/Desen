@@ -28,12 +28,21 @@ Durumlar: **açık** (karar bekliyor), **karara bağlandı** (uygulanmadı), **u
 - Tembel tasarımda içerik kaybolmuyor: ekran dışındaki öğe mount edilmiş durumda ve core sayfanın tamamını biliyor.
 - Yine de tasarım, shell'e sadece ekranda yerleşen öğelerin anlamını gönderiyordu. Ekran dışındaki metinde sayfada arama ve arama motorları konusunu sonraya bırakmıştı ([performance.md](performance.md), Açık sorular). Bu soru o ertelemenin yapılamayacağını gösterdi.
 
-**Yön.** Sunum ile içerik ayrılır:
-- mount edilmiş her thing'in anlamlı içeriği DOM'da hafif metin olarak bulunur;
-- her ekranın ve her sonuç sayfasının ilk hali, kendi URL'iyle sunucuda aynı core ile üretilir;
-- ajanlara yapılandırılmış içerik tasarımcı hiçbir şey yapmadan sunulur.
+**Araştırma.**
+- JavaScript çalıştırmayan yapay zekâ tarayıcıları ve link önizlemeleri sadece sunucu HTML'ini görür.
+- Googlebot kaydırmaz ve tıklamaz; ilk sayfadan sonrasını ancak sayfa URL'leriyle görür.
+- Tembelliğin gerçek etkisi iki yerde: sayfada arama ve DOM'u okuyan ajanlar. Tarayıcı devralırken DOM'daki içeriği azaltırsa tembellik Google'a da zarar verir.
+- Wasm'ın 10 MB'ı gömülü font'lardı.
 
-**Durum.** Açık. Arama motorlarının ve ajanların gerçek davranışı araştırılıyor; sonuç [decisions.md](decisions.md) #20'ye ve [performance.md](performance.md)'ye işlenecek.
+**Karar.** [web.md](web.md), [decisions.md](decisions.md) #20:
+- sunucuda gerçek HTML zorunlu; devralırken içerik azalmaz;
+- her sonuç sayfasının URL'i var; linkler `navigate` davranışından çıkar;
+- tarayıcıda görünen katman ve ekran dışı içerik katmanı;
+- font'lar wasm'dan çıkar.
+
+Yerelleştirmeye bağlı URL biçimi, yerelleştirme kararıyla birlikte açık kaldı.
+
+**Durum.** Karara bağlandı; uygulama performans yol haritasının 6. adımı ve web işleriyle gelecek.
 
 ## 2026-09-27 — Lazy sanallaştırma bir liste özelliği değil, mimarinin garantisi olmalı
 

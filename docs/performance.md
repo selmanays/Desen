@@ -20,7 +20,7 @@ Son güncelleme: 2026-09-27
 2. **Spec'in değişen yerleri sadece geometri ve erişilebilirliktir.** Tasarımın davranışı değişmez. Değişiklikler aşağıdaki listededir.
 3. **Kaydırma ekseninde boyutlar 1/64 px'e yuvarlanır.** Böylece öğe konumları O(log N)'lik bir ağaçla toplanır ve determinizm bozulmaz (07 §14).
 4. **Pencere kenarındaki öğeler kare başına bütçeyle doldurulur.** Görünen alan her zaman tamdır.
-5. **Semantics tree'nin anlamı aynı kalır, diff'i sadece görünenleri taşır.** Duyurular ve ilişkiler tree üzerinde karar verilir. Scroller'lar birer node'dur ve bounds scroller'a görelidir; böylece bir kaydırma karesi yalnızca bir node'u ve giren ya da çıkan öğeleri değiştirir.
+5. **Semantics tree'nin anlamı aynı kalır, diff'i görünenleri ve ekran dışındaki içeriği ayrı taşır** ([web.md](web.md)). Duyurular ve ilişkiler tree üzerinde karar verilir. Scroller'lar birer node'dur ve bounds scroller'a görelidir; böylece bir kaydırma karesi yalnızca bir node'u ve giren ya da çıkan öğeleri değiştirir.
 6. **Maliyet sınırları spec'e karmaşıklık garantisi olarak girer (yeni 07 §18).** Mesajsız bir kare O(1)'dir. Bir kare O(değişen + tasarımın istediği iş + yerleşimi değişen öğeler + log N) iş yapar. Bir kopyayı mount etmek O(1)'dir. Ayıklanmış bir öğe, tanımının üretmeyeceği değerler dışında O(1) bellek tutar. Sayısal hedefler [engineering.md](engineering.md)'deki ölçüm kapılarıdır.
 7. **Doğruluk bir oracle ile korunur.** Her kayıtlı message akışı üç modda çalışır: her şeyi maddeleştiren, normal ve her karede her şeyi atan. Bu üç modun state'i, Frame'leri, semantics diff'leri, request'leri ve diagnostic'leri bit bit aynı olmalıdır.
 
@@ -51,7 +51,7 @@ Yol haritasının 3. adımında girer.
 | 3 | Spec değişiklikleri ve `scroll.virtualization`'ın kaldırılması. |
 | 4 | Her scroller'da ayıklama, boyut ağacı, tutulan öğeler, kenar bütçesi. |
 | 5 | Sadece yerleşen ve görünen thing'ler için sunum (layout, metin, çizim, semantics). |
-| 6 | Semantics diff'inin yeni biçimi. |
+| 6 | Semantics diff'inin yeni biçimi: görünen node'lar, ekran dışı içerik alanları ([web.md](web.md)) ve sıra değişince kaymayan bir kardeş referansı. |
 | 7–11 | Kopyaların adres olarak tutulması; tablolar, planlar ve overlay'ler; kolon olarak değerlendirilen watcher'lar; geçici scope'lar; tembel indeksler. |
 | 12 | Kapalı ekranlar ve görünmeyen alt ağaçlar da önbellekten düşer. |
 | 13 | Telefon ve WebAssembly ölçümleri; sabitlerin ayarı; ölçüm kapılarının dondurulması. |
@@ -61,7 +61,6 @@ Yol haritasının 3. adımında girer.
 ## Açık sorular
 
 - FOLLOW_UP_TRANSACTIONS (100), büyük bir listede her satırın mount'ta çalışan watcher'larını keser. Bir maintenance'ın yarattığı round'ların ayrı bir bütçesi olmalı mı?
-- Web'de ekran dışındaki içerik: arama motorları, sayfaya gelen ajanlar ve sayfada arama (#20). Sonraya bırakılamaz; karar araştırılıyor ([founder-questions.md](founder-questions.md)).
 - VIRTUALIZATION_MARGIN, MARGIN_ITEMS ve 1/64 px telefondaki ölçümlerle kesinleşir.
 - `existence.mounted` ile süzülen bir listede `set-size` kaynağı mı, mount edilenleri mi sayar?
 - Kaydırmayan ama kesen kapsayıcılarda ayıklama.
