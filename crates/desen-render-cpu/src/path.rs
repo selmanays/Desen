@@ -342,6 +342,35 @@ impl Flattener {
     }
 }
 
+/// The box `[x0, y0, x1, y1]` of every point of the commands, which holds
+/// the path; `None` when there is no point or one is not finite. A path
+/// that draws before its first move starts at the origin.
+pub(crate) fn command_bounds(commands: &[Command]) -> Option<[f64; 4]> {
+    let mut b = EMPTY_EXTENT;
+    let mut add = |p: desen_frame::Point| {
+        let [x, y] = pt(p);
+        b = [b[0].min(x), b[1].min(y), b[2].max(x), b[3].max(y)];
+    };
+    let first = commands.iter().find(|c| !matches!(c, Command::Close));
+    if !matches!(first, Some(Command::Move(_)) | None) {
+        add(desen_frame::Point { x: 0.0, y: 0.0 });
+    }
+    let mut finite = true;
+    for c in commands {
+        let points: &[desen_frame::Point] = match c {
+            Command::Move(p) | Command::Line(p) => std::slice::from_ref(p),
+            Command::Quad(c, p) => &[*c, *p],
+            Command::Cubic(c1, c2, p) => &[*c1, *c2, *p],
+            Command::Close => &[],
+        };
+        for p in points {
+            finite &= p.x.is_finite() && p.y.is_finite();
+            add(*p);
+        }
+    }
+    (finite && b[0] <= b[2] && b[1] <= b[3]).then_some(b)
+}
+
 fn pt(p: desen_frame::Point) -> Pt {
     [f64::from(p.x), f64::from(p.y)]
 }

@@ -3,10 +3,10 @@
 //! A cached mask is a pure function of its key (glyph, layer, device pixels
 //! per em and subpixel phase), so a hit and a miss draw the same pixels.
 
-use crate::geom::{Mat3, PixelRect};
-use crate::path::Flattener;
+use crate::geom::Mat3;
+use crate::path::{Flattener, command_bounds};
 use crate::raster::{Mask, Rasterizer};
-use desen_frame::{Command, FillRule};
+use desen_frame::{Command, FillRule, GlyphResource};
 use std::collections::BTreeMap;
 
 /// Glyph origins are quantized to this many positions per device pixel.
@@ -76,7 +76,7 @@ impl GlyphCache {
     pub(crate) fn get_or_insert(
         &mut self,
         key: GlyphKey,
-        outline: &[Command],
+        outline: &Outline<'_>,
         flattener: &mut Flattener,
         raster: &mut Rasterizer,
     ) -> &Entry {
@@ -117,7 +117,7 @@ impl GlyphCache {
     }
 }
 
-fn render(key: GlyphKey, outline: &[Command], flattener: &mut Flattener, raster: &mut Rasterizer) -> Entry {
+fn render(key: GlyphKey, outline: &Outline<'_>, flattener: &mut Flattener, raster: &mut Rasterizer) -> Entry {
     let ppem = f64::from_bits(key.ppem_bits);
     let m = Mat3::scale_translate(
         ppem,
@@ -125,48 +125,64 @@ fn render(key: GlyphKey, outline: &[Command], flattener: &mut Flattener, raster:
         f64::from(key.phase_x) / SUBPIXEL as f64,
         f64::from(key.phase_y) / SUBPIXEL as f64,
     );
-    let bounds = control_bounds(outline, &m);
+    let Some(bounds) = m.box_bounds(outline.em) else { return Entry::TooLarge };
     if bounds.area() > MAX_MASK_AREA || bounds.width() > 4096 || bounds.height() > 4096 {
         return Entry::TooLarge;
     }
     flattener.begin(&m, bounds);
-    flattener.commands(outline);
+    flattener.commands(outline.commands);
     let mut mask = Mask::default();
     raster.fill(&flattener.edges, flattener.extent(), FillRule::NonZero, bounds, &mut mask);
     Entry::Mask(mask)
 }
 
-/// Pixel bounds of the mapped control points, which contain the outline.
-fn control_bounds(outline: &[Command], m: &Mat3) -> PixelRect {
-    let mut b = [f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY];
-    let mut add = |p: desen_frame::Point| {
-        let [x, y] = m.map(f64::from(p.x), f64::from(p.y));
-        b = [b[0].min(x), b[1].min(y), b[2].max(x), b[3].max(y)];
-    };
-    for c in outline {
-        match *c {
-            Command::Move(p) | Command::Line(p) => add(p),
-            Command::Quad(c, p) => {
-                add(c);
-                add(p);
-            }
-            Command::Cubic(c1, c2, p) => {
-                add(c1);
-                add(c2);
-                add(p);
-            }
-            Command::Close => {}
+/// A glyph resource with the em boxes of its outline and colour layers.
+#[derive(Debug)]
+pub(crate) struct Glyph {
+    pub(crate) resource: GlyphResource,
+    pub(crate) outline: Shape,
+    pub(crate) layers: Vec<Shape>,
+}
+
+impl Glyph {
+    pub(crate) fn new(resource: GlyphResource) -> Glyph {
+        let outline = Shape::of(&resource.commands);
+        let layers = resource.color_layers.iter().flatten().map(|l| Shape::of(&l.commands)).collect();
+        Glyph { resource, outline, layers }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum Shape {
+    /// No points: nothing to draw.
+    Empty,
+    /// A point is not finite: the outline is not drawn.
+    NonFinite,
+    /// The em box `[x0, y0, x1, y1]` of every point.
+    Box([f64; 4]),
+}
+
+impl Shape {
+    fn of(commands: &[Command]) -> Shape {
+        if let Some(b) = command_bounds(commands) {
+            return Shape::Box(b);
         }
+        let points = commands.iter().any(|c| !matches!(c, Command::Close));
+        if points { Shape::NonFinite } else { Shape::Empty }
     }
-    if b[0] > b[2] {
-        return PixelRect::EMPTY;
-    }
-    PixelRect::outer(b[0], b[1], b[2], b[3])
+}
+
+/// Glyph commands with their em box.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Outline<'a> {
+    pub(crate) commands: &'a [Command],
+    pub(crate) em: [f64; 4],
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::geom::PixelRect;
 
     #[test]
     fn placement_rounds_to_quarter_pixels() {
@@ -181,12 +197,16 @@ mod tests {
     #[test]
     fn cache_keeps_one_mask_per_key_until_the_glyph_is_removed() {
         let p = |x, y| desen_frame::Point { x, y };
-        let square = [
+        let commands = [
             Command::Move(p(0.0, -1.0)),
             Command::Line(p(1.0, -1.0)),
             Command::Line(p(1.0, 0.0)),
             Command::Line(p(0.0, 0.0)),
         ];
+        assert_eq!(Shape::of(&commands), Shape::Box([0.0, -1.0, 1.0, 0.0]));
+        assert_eq!(Shape::of(&[Command::Close]), Shape::Empty);
+        assert_eq!(Shape::of(&[Command::Line(p(f32::NAN, 0.0))]), Shape::NonFinite);
+        let square = Outline { commands: &commands, em: [0.0, -1.0, 1.0, 0.0] };
         let mut cache = GlyphCache::default();
         let mut flattener = Flattener::default();
         let mut raster = Rasterizer::default();

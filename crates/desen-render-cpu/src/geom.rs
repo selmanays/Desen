@@ -72,6 +72,24 @@ impl Mat3 {
         [m[0] * x + m[1] * y + m[2], m[3] * x + m[4] * y + m[5], m[6] * x + m[7] * y + m[8]]
     }
 
+    /// The device pixels that can hold the image of the layer-space box
+    /// `[x0, y0, x1, y1]`, or `None` when part of the box is at or behind
+    /// the projective horizon. `w` is linear, so it is positive over the
+    /// whole box when it is at the corners, and the image is then the
+    /// convex hull of the mapped corners.
+    pub(crate) fn box_bounds(&self, r: [f64; 4]) -> Option<PixelRect> {
+        let mut b = [f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY];
+        for (x, y) in [(r[0], r[1]), (r[2], r[1]), (r[2], r[3]), (r[0], r[3])] {
+            let [px, py, w] = self.map_h(x, y);
+            if w.is_nan() || w <= 0.0 {
+                return None;
+            }
+            let (px, py) = (px / w, py / w);
+            b = [b[0].min(px), b[1].min(py), b[2].max(px), b[3].max(py)];
+        }
+        b.iter().all(|v| v.is_finite()).then(|| PixelRect::outer(b[0], b[1], b[2], b[3]))
+    }
+
     pub(crate) fn determinant(&self) -> f64 {
         let m = &self.0;
         m[0] * (m[4] * m[8] - m[5] * m[7]) - m[1] * (m[3] * m[8] - m[5] * m[6])
@@ -146,9 +164,24 @@ impl PixelRect {
         self.x1 <= self.x0 || self.y1 <= self.y0
     }
 
-    /// Pixel count (zero for an empty rectangle).
+    /// Pixel count (zero for an empty rectangle), saturating where `usize`
+    /// is narrow.
     pub fn area(&self) -> usize {
-        self.width() as usize * self.height() as usize
+        (self.width() as usize).saturating_mul(self.height() as usize)
+    }
+
+    /// Grows every side by `d` pixels.
+    pub(crate) fn outset(&self, d: i32) -> PixelRect {
+        PixelRect {
+            x0: self.x0.saturating_sub(d),
+            y0: self.y0.saturating_sub(d),
+            x1: self.x1.saturating_add(d),
+            y1: self.y1.saturating_add(d),
+        }
+    }
+
+    pub(crate) fn intersects(&self, other: &PixelRect) -> bool {
+        !self.intersect(other).is_empty()
     }
 
     pub fn intersect(&self, other: &PixelRect) -> PixelRect {

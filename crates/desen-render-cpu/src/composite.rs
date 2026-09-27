@@ -2,7 +2,7 @@
 
 use crate::geom::PixelRect;
 use crate::paint::{Px, Shader, div255};
-use crate::raster::Mask;
+use crate::raster::{Mask, unit_to_u8};
 use desen_frame::Blend;
 
 /// Premultiplied RGBA8 pixels covering `rect` in device space, row-major.
@@ -94,22 +94,76 @@ pub(crate) fn fill_mask(
     if area.is_empty() || shader.is_transparent() {
         return;
     }
-    let width = area.width() as usize;
     for y in area.y0..area.y1 {
         let cov = mask.row(y - dy, area.x0 - dx, area.x1 - dx);
-        let row = dst.row_mut(y, area.x0, area.x1);
-        match shader {
-            Shader::Solid(px) => {
-                for (d, c) in row.chunks_exact_mut(4).zip(cov) {
-                    over(d, *px, *c);
-                }
+        paint_row(dst, y, area.x0, area.x1, cov, shader, colors);
+    }
+}
+
+/// Paints `shader` over the exact coverage of the device-space box
+/// `[x0, y0, x1, y1]` inside `clip`. `columns` and `coverage` are scratch.
+pub(crate) fn fill_box(
+    dst: &mut Surface<'_>,
+    r: [f64; 4],
+    clip: PixelRect,
+    shader: &Shader<'_>,
+    columns: &mut Vec<f64>,
+    coverage: &mut Vec<u8>,
+    colors: &mut Vec<Px>,
+) {
+    let [x0, y0, x1, y1] = r;
+    let area = PixelRect::outer(x0, y0, x1, y1).intersect(&clip).intersect(&dst.rect);
+    if area.is_empty() || shader.is_transparent() {
+        return;
+    }
+    let overlap = |p: i32, lo: f64, hi: f64| {
+        let p = f64::from(p);
+        (hi.min(p + 1.0) - lo.max(p)).clamp(0.0, 1.0)
+    };
+    columns.clear();
+    columns.extend((area.x0..area.x1).map(|x| overlap(x, x0, x1)));
+    let width = columns.len();
+    coverage.clear();
+    coverage.extend(columns.iter().map(|ox| unit_to_u8(*ox as f32)));
+    coverage.resize(2 * width, 0);
+    // Rows the box covers from top to bottom share one coverage row.
+    let (full, partial) = coverage.split_at_mut(width);
+    for y in area.y0..area.y1 {
+        let oy = overlap(y, y0, y1);
+        let cov: &[u8] = if oy == 1.0 {
+            full
+        } else {
+            for (c, ox) in partial.iter_mut().zip(columns.iter()) {
+                *c = unit_to_u8((ox * oy) as f32);
             }
-            Shader::Gradient(_) => {
-                colors.resize(width, [0; 4]);
-                shader.row(y, area.x0, colors);
-                for ((d, c), s) in row.chunks_exact_mut(4).zip(cov).zip(colors.iter()) {
-                    over(d, *s, *c);
-                }
+            partial
+        };
+        paint_row(dst, y, area.x0, area.x1, cov, shader, colors);
+    }
+}
+
+/// Paints `shader` scaled by `cov` over row `y`, columns `x0..x1`.
+fn paint_row(
+    dst: &mut Surface<'_>,
+    y: i32,
+    x0: i32,
+    x1: i32,
+    cov: &[u8],
+    shader: &Shader<'_>,
+    colors: &mut Vec<Px>,
+) {
+    let row = dst.row_mut(y, x0, x1);
+    match shader {
+        Shader::Solid(px) => {
+            for (d, c) in row.chunks_exact_mut(4).zip(cov) {
+                over(d, *px, *c);
+            }
+        }
+        Shader::Gradient(_) => {
+            colors.resize(cov.len(), [0; 4]);
+            shader.row(y, x0, colors);
+            for ((d, c), s) in row.chunks_exact_mut(4).zip(cov).zip(colors.iter()) {
+                over(d, *s, *c);
             }
         }
     }

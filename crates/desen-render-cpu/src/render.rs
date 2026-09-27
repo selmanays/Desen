@@ -1,16 +1,16 @@
 //! Frame traversal: layers, parts and damage.
 
-use crate::composite::{Surface, apply_alpha_mask, composite_layer, fill_mask, over};
+use crate::composite::{Surface, apply_alpha_mask, composite_layer, fill_box, fill_mask, over};
 use crate::geom::{Mat3, PixelRect};
-use crate::glyph::{self, Entry, GlyphCache, GlyphKey};
+use crate::glyph::{self, Entry, Glyph, GlyphCache, GlyphKey, Outline, Shape};
 use crate::paint::{Px, Shader, Unpaintable};
 use crate::path::{self, Flattener, Radii};
 use crate::raster::{Mask, Rasterizer, unit_to_u8};
 use crate::region::damage_region;
 use crate::{MAX_SIDE, RenderError, RenderReport, Skipped};
 use desen_frame::{
-    Blend, BorderStyle, Clip, Command, FillRule, Frame, GlyphResource, Layer, LayerColor, Paint, Part,
-    PartKind, PathPart, RectPart, Resource, Size, TextPart,
+    Blend, BorderStyle, Clip, Command, FillRule, Frame, Layer, LayerColor, Paint, Part, PartKind, PathPart,
+    RectPart, Resource, Size, TextPart,
 };
 use std::collections::BTreeMap;
 
@@ -26,7 +26,7 @@ const MAX_DEPTH: u32 = 128;
 /// start transparent.
 #[derive(Debug, Default)]
 pub struct Renderer {
-    glyphs: BTreeMap<u64, GlyphResource>,
+    glyphs: BTreeMap<u64, Glyph>,
     cache: GlyphCache,
     last_size: Option<Size>,
     frame_rect: PixelRect,
@@ -37,6 +37,7 @@ pub struct Renderer {
     colors: Vec<Px>,
     damage: Vec<PixelRect>,
     columns: Vec<f64>,
+    coverage: Vec<u8>,
     skipped: Skipped,
 }
 
@@ -77,7 +78,7 @@ impl Renderer {
     fn add_resource(&mut self, resource: &Resource) {
         if let Resource::Glyph(g) = resource {
             self.cache.remove_glyph(g.id);
-            self.glyphs.insert(g.id, g.clone());
+            self.glyphs.insert(g.id, Glyph::new(g.clone()));
         }
     }
 
@@ -263,6 +264,9 @@ impl Renderer {
             self.skipped.insert(Skipped::STROKE);
         }
         let Some(fill) = &p.fill else { return };
+        if outside(m, path::command_bounds(&p.commands), clip) {
+            return;
+        }
         let Some(shader) = self.shader(fill, m) else { return };
         self.flattener.begin(m, self.frame_rect);
         self.flattener.commands(&p.commands);
@@ -278,7 +282,7 @@ impl Renderer {
             return;
         };
         let (w, h) = (rect[2] - rect[0], rect[3] - rect[1]);
-        if w <= 0.0 || h <= 0.0 {
+        if w <= 0.0 || h <= 0.0 || outside(m, Some(rect), clip) {
             return;
         }
         let radii = path::normalize_radii(w, h, radii(&r.radii));
@@ -288,15 +292,15 @@ impl Renderer {
             if path::radii_are_zero(&radii) && m.is_axis_aligned() {
                 let [ax, ay] = m.map(rect[0], rect[1]);
                 let [bx, by] = m.map(rect[2], rect[3]);
-                let mut mask = self.take_mask();
-                box_mask(
+                fill_box(
+                    dst,
                     [ax.min(bx), ay.min(by), ax.max(bx), ay.max(by)],
                     clip,
-                    &mut mask,
+                    &shader,
                     &mut self.columns,
+                    &mut self.coverage,
+                    &mut self.colors,
                 );
-                fill_mask(dst, &mask, (0, 0), clip, &shader, &mut self.colors);
-                self.masks.push(mask);
             } else {
                 self.flattener.begin(m, self.frame_rect);
                 path::rounded_rect(&mut self.flattener, rect, &radii, false);
@@ -415,41 +419,48 @@ impl Renderer {
         let Some(paint) = self.shader_any(&t.paint, m) else { return };
         let glyphs = std::mem::take(&mut self.glyphs);
         for g in &t.glyphs {
-            let Some(resource) = glyphs.get(&g.glyph) else {
+            let Some(glyph) = glyphs.get(&g.glyph) else {
                 self.skipped.insert(Skipped::MISSING_GLYPH);
                 continue;
             };
-            let (gx, gy) = (f64::from(g.x), f64::from(g.y));
-            if !(gx.is_finite() && gy.is_finite()) {
+            let at = (f64::from(g.x), f64::from(g.y));
+            if !(at.0.is_finite() && at.1.is_finite()) {
                 self.skipped.insert(Skipped::NON_FINITE);
                 continue;
             }
+            let resource = &glyph.resource;
             match resource.color_layers.as_deref() {
                 Some(layers) if !layers.is_empty() => {
-                    for (i, layer) in layers.iter().enumerate() {
+                    for (i, (layer, shape)) in layers.iter().zip(&glyph.layers).enumerate() {
                         let shader = match layer.color {
                             LayerColor::Foreground => paint,
                             LayerColor::Rgba(c) => Shader::Solid(crate::paint::premultiply(c)),
                         };
-                        if shader.is_transparent() {
-                            continue;
+                        let Ok(index) = u32::try_from(i + 1) else { break };
+                        if !shader.is_transparent() {
+                            let placed = Placed {
+                                commands: &layer.commands,
+                                shape: *shape,
+                                glyph: resource.id,
+                                layer: index,
+                                size,
+                                at,
+                            };
+                            self.draw_glyph(&placed, m, &shader, dst, clip);
                         }
-                        let id = (resource.id, i as u32 + 1);
-                        self.draw_glyph(&layer.commands, id, size, (gx, gy), m, &shader, dst, clip);
                     }
                 }
                 _ => {
                     if !paint.is_transparent() {
-                        self.draw_glyph(
-                            &resource.commands,
-                            (resource.id, 0),
+                        let placed = Placed {
+                            commands: &resource.commands,
+                            shape: glyph.outline,
+                            glyph: resource.id,
+                            layer: 0,
                             size,
-                            (gx, gy),
-                            m,
-                            &paint,
-                            dst,
-                            clip,
-                        );
+                            at,
+                        };
+                        self.draw_glyph(&placed, m, &paint, dst, clip);
                     }
                 }
             }
@@ -470,35 +481,69 @@ impl Renderer {
         }
     }
 
-    /// Draws one glyph outline (em units, y down) scaled by `size` with its
-    /// origin at `at` in layer space.
-    #[allow(clippy::too_many_arguments)]
+    /// Draws one glyph outline (em units, y down) scaled by its size with its
+    /// origin at its position in layer space. Under a translation with a
+    /// positive uniform scale the coverage comes from the cache, placed at
+    /// the nearest quarter pixel; otherwise the outline is filled as a path.
     fn draw_glyph(
         &mut self,
-        outline: &[Command],
-        id: (u64, u32),
-        size: f64,
-        at: (f64, f64),
+        g: &Placed<'_>,
         m: &Mat3,
         shader: &Shader<'_>,
         dst: &mut Surface<'_>,
         clip: PixelRect,
     ) {
+        let em = match g.shape {
+            Shape::Empty => return,
+            Shape::NonFinite => {
+                self.skipped.insert(Skipped::NON_FINITE);
+                return;
+            }
+            Shape::Box(em) => em,
+        };
+        let (x, y, s) = (g.at.0, g.at.1, g.size);
+        let layer_box = [x + em[0] * s, y + em[1] * s, x + em[2] * s, y + em[3] * s];
+        // Quantized placement moves a glyph by up to 1/8 px.
+        if let Some(b) = m.box_bounds(layer_box)
+            && !b.outset(1).intersects(&clip)
+        {
+            return;
+        }
         if let Some(scale) = m.uniform_scale() {
-            let ppem = size * scale;
-            let [ox, oy] = m.map(at.0, at.1);
+            let ppem = s * scale;
+            let [ox, oy] = m.map(x, y);
             let Some(place) = glyph::place(ox, oy) else { return };
-            let key = GlyphKey::new(id.0, id.1, ppem, place);
-            let entry = self.cache.get_or_insert(key, outline, &mut self.flattener, &mut self.raster);
+            let key = GlyphKey::new(g.glyph, g.layer, ppem, place);
+            let outline = Outline { commands: g.commands, em };
+            let entry = self.cache.get_or_insert(key, &outline, &mut self.flattener, &mut self.raster);
             if let Entry::Mask(mask) = entry {
                 fill_mask(dst, mask, (place.x, place.y), clip, shader, &mut self.colors);
                 return;
             }
         }
-        let g = m.mul(&Mat3::scale_translate(size, size, at.0, at.1));
-        self.flattener.begin(&g, self.frame_rect);
-        self.flattener.commands(outline);
+        let gm = m.mul(&Mat3::scale_translate(s, s, x, y));
+        self.flattener.begin(&gm, self.frame_rect);
+        self.flattener.commands(g.commands);
         self.fill_edges(FillRule::NonZero, shader, dst, clip);
+    }
+}
+
+/// One glyph outline or colour layer at a position.
+struct Placed<'a> {
+    commands: &'a [Command],
+    shape: Shape,
+    glyph: u64,
+    /// 0 for the outline, `i + 1` for colour layer `i`.
+    layer: u32,
+    size: f64,
+    at: (f64, f64),
+}
+
+/// Whether the layer-space box certainly maps outside `clip`.
+fn outside(m: &Mat3, b: Option<[f64; 4]>, clip: PixelRect) -> bool {
+    match b.and_then(|b| m.box_bounds(b)) {
+        Some(device) => !device.intersects(&clip),
+        None => false,
     }
 }
 
@@ -517,29 +562,6 @@ fn finite_rect(r: &desen_frame::Rect) -> Option<[f64; 4]> {
 
 fn radii(r: &desen_frame::Radii) -> Radii {
     r.map(|p| [f64::from(p.x), f64::from(p.y)])
-}
-
-/// Exact coverage of a device-space rectangle.
-fn box_mask(r: [f64; 4], clip: PixelRect, mask: &mut Mask, columns: &mut Vec<f64>) {
-    let [x0, y0, x1, y1] = r;
-    let area = PixelRect::outer(x0, y0, x1, y1).intersect(&clip);
-    mask.reset(area);
-    if area.is_empty() {
-        return;
-    }
-    let overlap = |p: i32, lo: f64, hi: f64| {
-        let p = f64::from(p);
-        (hi.min(p + 1.0) - lo.max(p)).clamp(0.0, 1.0)
-    };
-    columns.clear();
-    columns.extend((area.x0..area.x1).map(|x| overlap(x, x0, x1)));
-    let width = area.width() as usize;
-    for (row, y) in mask.data.chunks_exact_mut(width).zip(area.y0..area.y1) {
-        let oy = overlap(y, y0, y1);
-        for (c, ox) in row.iter_mut().zip(columns.iter()) {
-            *c = unit_to_u8((ox * oy) as f32);
-        }
-    }
 }
 
 /// The region of border side `side` (top, right, bottom, left): points whose
