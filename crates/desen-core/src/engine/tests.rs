@@ -575,7 +575,8 @@ fn a_package_that_uses_what_this_build_lacks_does_not_load() {
     let result = load_files(&[("package.dsn", MANIFEST), ("screens/home.dsn", home)]);
     assert!(!result.ok);
     assert_eq!(result.reason, Some(LoadFailure::Engine));
-    // Check warnings (D5006 here) come along; the R7401s are the load's.
+    // Check warnings (D5006 here) come along. The load reports its one
+    // unlocated R7401, and an R7403 at each use (09 §7.3 item 5).
     let found: Vec<(&str, &str)> = result
         .diagnostics
         .iter()
@@ -586,9 +587,9 @@ fn a_package_that_uses_what_this_build_lacks_does_not_load() {
         found,
         [
             ("R7401", "The package failed to load: it uses constructs this engine build does not implement."),
-            ("R7401", "screens/home.dsn:2:23: The function `upper` is not implemented by this engine build."),
+            ("R7403", "screens/home.dsn:2:23: The function `upper` is not implemented by this engine build."),
             (
-                "R7401",
+                "R7403",
                 "screens/home.dsn:3:30: The action `navigate` is not implemented by this engine build."
             ),
         ]

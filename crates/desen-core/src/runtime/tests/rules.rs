@@ -781,7 +781,7 @@ fn a_package_with_an_action_this_build_does_not_run_does_not_start() {
         panic!("the runtime started a package that uses `focus`")
     };
     let found: Vec<(&str, &str)> = uses.iter().map(|d| (d.code, d.message.as_str())).collect();
-    assert_eq!(found, [("R7401", "The action `focus` is not implemented by this engine build.")]);
+    assert_eq!(found, [("R7403", "The action `focus` is not implemented by this engine build.")]);
 }
 
 #[test]

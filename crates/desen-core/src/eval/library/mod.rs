@@ -204,7 +204,7 @@ fn function(name: &str) -> String {
 /// carry, `parse` in a format whose rules or data it does not carry, or a
 /// zoned time function outside `utc` (`local` needs tzdb; a zone that is
 /// not written as `utc` may be `local`). Loading rejects a package with
-/// such a call (`compile::support`); the call fails with the same R7401
+/// such a call (`compile::support`); the call fails with the same R7403
 /// (`EvalError::not_implemented`).
 pub fn unimplemented_call(name: &str, args: &[Value]) -> Option<String> {
     if UNIMPLEMENTED.contains(&name) {

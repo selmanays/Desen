@@ -1,6 +1,6 @@
 //! What this engine build runs. Language 1 is larger than the build: a
 //! package whose own code uses a construct the build does not implement is
-//! rejected while it compiles (09 §7.3 item 5), with an R7401 at each use,
+//! rejected while it compiles (09 §7.3 item 5), with an R7403 at each use,
 //! so the runtime and the evaluator never meet one. A design's values in
 //! the editor are data (`any`) and never compiled, so they are not held to
 //! this.
@@ -29,7 +29,7 @@ use crate::syntax::{SpanKind, format_file_spans};
 use crate::value::Value;
 
 /// Every use in `package` of a construct this engine build does not
-/// implement, as an R7401 in its file, sorted (10 §2.5).
+/// implement, as an R7403 in its file, sorted (10 §2.5).
 pub(crate) fn unimplemented(package: &Package) -> Vec<Diagnostic> {
     let mut out = Vec::new();
     if package.manifest.uses.is_some() {

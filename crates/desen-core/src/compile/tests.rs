@@ -170,7 +170,7 @@ fn an_each_source_that_reads_its_own_alias_lowers() {
 
 const APP: &str = "desen 1\n\npackage a/b\n  version: \"0.0.0\"\n  engine: \"1.0\"\n  entry: s\n";
 
-/// An R7401 of `Program::new`: file, line and column, identity, message.
+/// An R7403 of `Program::new`: file, line and column, identity, message.
 type Refusal = (String, Option<(u32, u32)>, String, String);
 
 /// What `Program::new` refuses in a package of canonical files.
@@ -185,7 +185,7 @@ fn refused(files: &[(&str, &str)]) -> Vec<Refusal> {
         Err(CompileError::Unimplemented(uses)) => uses
             .into_iter()
             .map(|d| {
-                assert_eq!(d.code, "R7401");
+                assert_eq!(d.code, "R7403");
                 let at = d.location.map(|l| (l.line, l.column));
                 (d.file, at, d.identity.unwrap_or_default(), d.message)
             })
