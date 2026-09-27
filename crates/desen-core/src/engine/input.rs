@@ -186,7 +186,10 @@ impl Cx<'_> {
     }
 
     fn modality(&mut self, modality: Modality) {
-        self.program.set_modality(&self.pipeline.geometry(), modality);
+        let effects = self.program.set_modality(&self.pipeline.geometry(), modality, self.t);
+        for (key, value) in effects.storage {
+            self.out.requests.push(Request::StorageWrite { key, value });
+        }
     }
 
     fn os(&self) -> Os {
@@ -289,8 +292,8 @@ impl InputState {
         };
         let hit = self.position.and_then(|p| hit_at(cx.pipeline, p));
         let activation = matches!(input.kind, PointerPhase::Down | PointerPhase::Up);
-        cx.begin(TaskKind::Input { activation });
         cx.modality(Modality::Pointer);
+        cx.begin(TaskKind::Input { activation });
         self.focus.modality_changed(false);
         // A primary press that takes focus from an editing input commits
         // first, with the emits of the commit drained (06 §9.3 item 4).
@@ -401,8 +404,8 @@ impl InputState {
     pub fn wheel_input(&mut self, cx: &mut Cx<'_>, input: &WheelInput) {
         self.position = Some(input.position);
         let hit = hit_at(cx.pipeline, input.position);
-        cx.begin(TaskKind::Input { activation: false });
         cx.modality(Modality::Pointer);
+        cx.begin(TaskKind::Input { activation: false });
         let target = hit.and_then(|h| cx.tree().chain(h).find(|&t| cx.tree().active(t)));
         let mut prevented = false;
         if let Some(target) = target {
@@ -445,11 +448,11 @@ impl InputState {
         let press = input.kind == KeyPhase::Down;
         let activation = press && !matches!(input.key.as_str(), "Escape" | "Shift" | "Ctrl" | "Alt" | "Cmd");
         let Some(root) = cx.tree().root_thing() else { return };
-        cx.begin(TaskKind::Input { activation });
         if sets_keyboard_modality(input) {
             cx.modality(Modality::Keyboard);
             self.focus.modality_changed(true);
         }
+        cx.begin(TaskKind::Input { activation });
         self.keys.set_modifiers(input.modifiers);
         let focused = self.focused(cx);
         let target = if press {
@@ -592,8 +595,8 @@ impl InputState {
     /// menu (09 §4.4 item 6).
     pub fn clipboard_input(&mut self, cx: &mut Cx<'_>, input: &ClipboardInput) {
         let Some(root) = cx.tree().root_thing() else { return };
-        cx.begin(TaskKind::Input { activation: true });
         cx.modality(Modality::Pointer);
+        cx.begin(TaskKind::Input { activation: true });
         let target = self.focused(cx).unwrap_or(root);
         self.clipboard(cx, input.command, input.text.as_deref(), target);
         cx.drain();
@@ -620,8 +623,8 @@ impl InputState {
     /// composition events of 06 §6.8.
     pub fn text_input(&mut self, cx: &mut Cx<'_>, event: &TextEvent) {
         let activation = !matches!(event, TextEvent::Compose { .. } | TextEvent::ComposeCancel);
-        cx.begin(TaskKind::Input { activation });
         cx.modality(Modality::Keyboard);
+        cx.begin(TaskKind::Input { activation });
         self.focus.modality_changed(true);
         if let Some(thing) = self.focused(cx).filter(|&f| self.is_text_input(cx, f)) {
             let composing = self.texts.get(&thing).is_some_and(|m| m.preedit().is_some());

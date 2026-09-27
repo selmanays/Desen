@@ -11,7 +11,7 @@
 
 use std::rc::Rc;
 
-use desen_frame::{EnvironmentValues, Launch, Modality};
+use desen_frame::{EnvironmentUpdate, Launch, Modality};
 
 use super::scene::{Geometry, Scene, SceneThing, ThingId};
 use crate::diag::Diagnostic;
@@ -126,9 +126,9 @@ pub trait Program: Scene {
     /// the entry screen's mount.
     fn launch(&mut self, geometry: &Geometry<'_>, launch: &Launch, t: f64) -> Effects;
 
-    /// An environment task (07 §12): `environment` is the full new
-    /// environment; the program writes what changed.
-    fn environment(&mut self, geometry: &Geometry<'_>, environment: &EnvironmentValues, t: f64) -> Effects;
+    /// An environment task (07 §12) for the fields an `environment`
+    /// message changed.
+    fn environment(&mut self, geometry: &Geometry<'_>, update: &EnvironmentUpdate, t: f64) -> Effects;
 
     /// Opens a task.
     fn begin_task(&mut self, geometry: &Geometry<'_>, kind: TaskKind, t: f64);
@@ -163,7 +163,7 @@ pub trait Program: Scene {
 
     /// Sets `responsive.input.modality` before an input's dispatch (06
     /// §7.7), without running handlers.
-    fn set_modality(&mut self, geometry: &Geometry<'_>, modality: Modality);
+    fn set_modality(&mut self, geometry: &Geometry<'_>, modality: Modality, t: f64) -> Effects;
 
     /// A built-in's write to a bind leaf (schema/00 §9.2): to the line's
     /// lvalue when two-way, to the engine-held value when unset, nowhere
@@ -172,6 +172,12 @@ pub trait Program: Scene {
 
     /// Runtime diagnostics since the last call, in order.
     fn take_diagnostics(&mut self) -> Vec<Diagnostic>;
+
+    /// The runtime identity of a thing (08 §6.2), for tools and tests; a
+    /// program without identities answers `None`.
+    fn identity(&self, _thing: ThingId) -> Option<Rc<str>> {
+        None
+    }
 }
 
 /// A scene without behavior: no handlers run, no state changes, nothing is
@@ -192,8 +198,8 @@ impl<S: Scene> Scene for Inert<S> {
         self.0.set_readout(geometry, thing, path, value)
     }
 
-    fn layout_changed(&mut self) {
-        self.0.layout_changed();
+    fn layout_changed(&mut self, geometry: &Geometry<'_>) -> bool {
+        self.0.layout_changed(geometry)
     }
 }
 
@@ -202,12 +208,7 @@ impl<S: Scene> Program for Inert<S> {
         Effects::default()
     }
 
-    fn environment(
-        &mut self,
-        _geometry: &Geometry<'_>,
-        _environment: &EnvironmentValues,
-        _t: f64,
-    ) -> Effects {
+    fn environment(&mut self, _geometry: &Geometry<'_>, _update: &EnvironmentUpdate, _t: f64) -> Effects {
         Effects::default()
     }
 
@@ -239,7 +240,9 @@ impl<S: Scene> Program for Inert<S> {
         Effects::default()
     }
 
-    fn set_modality(&mut self, _geometry: &Geometry<'_>, _modality: Modality) {}
+    fn set_modality(&mut self, _geometry: &Geometry<'_>, _modality: Modality, _t: f64) -> Effects {
+        Effects::default()
+    }
 
     fn write_bind(&mut self, _geometry: &Geometry<'_>, _thing: ThingId, _leaf: &str, _value: Value) -> bool {
         false

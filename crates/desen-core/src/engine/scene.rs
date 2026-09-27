@@ -33,7 +33,7 @@ pub struct SceneThing {
 }
 
 /// The running package, as the frame pipeline reads and writes it.
-pub trait Scene {
+pub trait Scene: AsScene {
     /// Replaces `out` with the mounted things of the top layer in tree
     /// pre-order (07 §1): every parent before its children, siblings in
     /// child order.
@@ -48,8 +48,21 @@ pub trait Scene {
     fn set_readout(&mut self, geometry: &Geometry<'_>, thing: ThingId, path: &str, value: Value) -> bool;
 
     /// Laid-out geometry changed: every value that read a layout readout
-    /// computes again on its next read (07 §7.2 item 4).
-    fn layout_changed(&mut self);
+    /// computes again on its next read (07 §7.2 item 4). Returns whether a
+    /// `logic.when` test or a maintenance input read the geometry, so a
+    /// layout task must settle it (07 §7.3).
+    fn layout_changed(&mut self, geometry: &Geometry<'_>) -> bool;
+}
+
+/// A view of any scene, sized or not, as `dyn Scene`.
+pub trait AsScene {
+    fn as_scene(&mut self) -> &mut dyn Scene;
+}
+
+impl<S: Scene> AsScene for S {
+    fn as_scene(&mut self) -> &mut dyn Scene {
+        self
+    }
 }
 
 /// `desen::SpaceRef` with things named by [`ThingId`] (schema/01 G13).
@@ -77,6 +90,8 @@ pub struct Geometry<'a> {
     tree: &'a LayoutTree,
     layout: &'a Layout,
     nodes: &'a BTreeMap<ThingId, NodeId>,
+    /// The parents of the listed things, laid out or not.
+    parents: &'a BTreeMap<ThingId, ThingId>,
 }
 
 impl<'a> Geometry<'a> {
@@ -84,8 +99,9 @@ impl<'a> Geometry<'a> {
         tree: &'a LayoutTree,
         layout: &'a Layout,
         nodes: &'a BTreeMap<ThingId, NodeId>,
+        parents: &'a BTreeMap<ThingId, ThingId>,
     ) -> Self {
-        Geometry { tree, layout, nodes }
+        Geometry { tree, layout, nodes, parents }
     }
 
     fn node(&self, thing: ThingId) -> Result<NodeId, GeometryError> {
@@ -127,11 +143,50 @@ impl<'a> Geometry<'a> {
         self.node(thing).is_ok_and(|node| self.layout.has_geometry(self.tree, node))
     }
 
-    /// `geometry.space.bounds(space)` read on `thing`.
+    /// `geometry.space.bounds(space)` read on `thing`. A mounted thing that
+    /// was never laid out is a zero-size rect at its parent's content box
+    /// origin (schema/00 §10.7).
     pub fn bounds(&self, thing: ThingId, space: Space) -> Result<Rect, GeometryError> {
-        let node = self.node(thing)?;
-        let space_ref = self.space(space)?;
-        self.layout.bounds(self.tree, node, space_ref).map_err(|e| self.error(e, thing, &[space]))
+        if let Ok(node) = self.node(thing)
+            && self.layout.has_geometry(self.tree, node)
+        {
+            let space_ref = self.space(space)?;
+            return self
+                .layout
+                .bounds(self.tree, node, space_ref)
+                .map_err(|e| self.error(e, thing, &[space]));
+        }
+        let parent = *self.parents.get(&thing).ok_or(GeometryError::NotLaidOut(thing))?;
+        let (reader, origin, from) = self.child_origin(parent)?;
+        if space == Space::Local {
+            return Ok(Rect::new(0.0, 0.0, 0.0, 0.0));
+        }
+        let to = self.space(space)?;
+        let p = self
+            .layout
+            .convert_point(self.tree, reader, origin, from, to)
+            .map_err(|e| self.error(e, thing, &[space]))?;
+        Ok(Rect::new(p.x, p.y, 0.0, 0.0))
+    }
+
+    /// Where `parent` places a child that has no layout yet: its content box
+    /// origin, in the space its children are placed in; for a parent that
+    /// has no layout either, where its own parent would place it.
+    fn child_origin(&self, parent: ThingId) -> Result<(NodeId, Point, SpaceRef), GeometryError> {
+        let mut at = parent;
+        for _ in 0..=self.nodes.len() {
+            if let Ok(node) = self.node(at)
+                && self.layout.has_geometry(self.tree, node)
+                && let Some(laid) = self.layout.node(node)
+            {
+                // A scroller places its children in its world space (S2).
+                let from = if laid.scroll.is_some() { layout::Space::World } else { layout::Space::Local };
+                let origin = Point::new(laid.content_box.x, laid.content_box.y);
+                return Ok((node, origin, SpaceRef::Space(from)));
+            }
+            at = *self.parents.get(&at).ok_or(GeometryError::NotLaidOut(parent))?;
+        }
+        Err(GeometryError::NotLaidOut(parent))
     }
 
     /// `geometry.space.convert(point, from, to)` read on `reader`.

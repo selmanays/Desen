@@ -15,8 +15,3 @@ desen-render-cpu.workspace = true
 
 [lints]
 workspace = true
-
-# A test harness for web/ (see the file); not part of the shell.
-[[example]]
-name = "echo"
-crate-type = ["cdylib"]

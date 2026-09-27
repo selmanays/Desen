@@ -21,15 +21,9 @@ cargo run -p desen-cli -- serve web   # http://127.0.0.1:8000/
 (default `app.dsnpkg`). The module imports nothing and is instantiated with
 `WebAssembly.instantiateStreaming`.
 
-Until `desen_core::Engine` is wired into `desen-shell-web` (with
-`export_create!`), `desen_shell_web.wasm` has no `desen_create`. The test harness
-`crates/desen-shell-web/examples/echo.rs` has one:
-
-```sh
-cargo build -p desen-shell-web --example echo --target wasm32-unknown-unknown --release
-cp target/wasm32-unknown-unknown/release/examples/echo.wasm web/
-# open http://127.0.0.1:8000/index.html?wasm=echo.wasm&package=index.html
-```
+`desen_shell_web.wasm` runs `desen_core::engine::Engine` with the CPU renderer
+(`export_create!` in `crates/desen-shell-web/src/platform.rs`). `scripts/playground.sh`
+builds it and serves the playground package.
 
 ## C ABI
 

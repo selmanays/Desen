@@ -1,0 +1,365 @@
+//! The runtime behind the engine's [`Program`] boundary: things named by
+//! their mount serial, parameterized readouts answered from the laid-out
+//! geometry (schema/00 §10), and tasks, dispatch and bind writes passed
+//! through.
+
+use std::collections::BTreeMap;
+use std::rc::Rc;
+
+use desen_frame::{EnvironmentUpdate, Launch, Modality};
+
+use super::pipeline::{point_value, record};
+use super::program::{Effects, Event, Field, Outcome, Payload, PayloadCall, Program, TaskKind};
+use super::scene::{Geometry, GeometryError, Scene, SceneThing, Space, ThingId};
+use crate::check;
+use crate::compile::{CompileError, DefId};
+use crate::diag::Diagnostic;
+use crate::eval::{EvalError, EvalResult};
+use crate::layout;
+use crate::runtime::{self, Effect, Host, LaunchOptions, Runtime, TaskResult};
+use crate::syntax::document::Package;
+use crate::value::{ThingRef, Value};
+
+/// Thing references and mount serials of the last listing.
+#[derive(Debug, Default)]
+struct Names {
+    refs: BTreeMap<ThingId, ThingRef>,
+    ids: BTreeMap<ThingRef, ThingId>,
+}
+
+/// A running package (07) as the engine's program.
+pub struct Running {
+    runtime: Runtime,
+    names: Names,
+    /// Each `structure.each`'s number, by its copies' parent and definition.
+    groups: BTreeMap<(ThingRef, DefId), u32>,
+    modality: Option<Modality>,
+}
+
+impl Running {
+    /// Lowers a checked package and installs the checker's `check-value`
+    /// (05 §15.9).
+    pub fn new(package: &Package) -> Result<Running, CompileError> {
+        let mut runtime = Runtime::new(package)?;
+        runtime.set_check_value(Box::new(|key, source| Ok(check::check_value(key, source).to_value())));
+        Ok(Running { runtime, names: Names::default(), groups: BTreeMap::new(), modality: None })
+    }
+
+    pub fn runtime(&self) -> &Runtime {
+        &self.runtime
+    }
+
+    pub fn runtime_mut(&mut self) -> &mut Runtime {
+        &mut self.runtime
+    }
+
+    /// The mount serial of a thing reference, if it was listed.
+    pub fn id_of(&self, thing: ThingRef) -> Option<ThingId> {
+        self.names.ids.get(&thing).copied()
+    }
+
+    /// The thing reference of a listed thing.
+    pub fn ref_of(&self, thing: ThingId) -> Option<ThingRef> {
+        self.names.refs.get(&thing).copied()
+    }
+}
+
+/// The readouts the runtime asks the engine for while it evaluates.
+struct Readouts<'g> {
+    geometry: &'g Geometry<'g>,
+    names: &'g Names,
+}
+
+fn not_laid_out(detail: &str) -> EvalError {
+    EvalError::new("R7011", format!("{detail} goes through a thing that is missing or was never laid out."))
+}
+
+impl Readouts<'_> {
+    fn space(&self, value: &Value) -> EvalResult<Space> {
+        match value {
+            Value::Symbol(name) => match &**name {
+                "screen" => Ok(Space::Screen),
+                "viewport" => Ok(Space::Viewport),
+                "world" => Ok(Space::World),
+                "local" => Ok(Space::Local),
+                other => Err(EvalError::new("R7005", format!("`{other}` is not a space."))),
+            },
+            Value::Thing(r) => self
+                .names
+                .ids
+                .get(r)
+                .map(|&id| Space::Thing(id))
+                .ok_or_else(|| not_laid_out("A space argument")),
+            _ => Err(not_laid_out("A space argument")),
+        }
+    }
+
+    fn error(error: GeometryError) -> EvalError {
+        match error {
+            GeometryError::NotLaidOut(_) => not_laid_out("A geometry readout"),
+            GeometryError::Singular => {
+                EvalError::new("R7004", "The transform chain cannot map this value: it is singular.")
+            }
+        }
+    }
+}
+
+fn number_of(record: &Value, field: &str) -> Option<f64> {
+    match record {
+        Value::Record(r) => match r.get(field) {
+            Some(Value::Number(x)) => Some(*x),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+fn rect_value(r: layout::Rect) -> Value {
+    let n = |x: f64| Value::number(x).unwrap_or(Value::Number(0.0));
+    record(&[("x", n(r.x)), ("y", n(r.y)), ("width", n(r.width)), ("height", n(r.height))])
+}
+
+impl Host for Readouts<'_> {
+    fn readout_call(&mut self, thing: ThingRef, path: &str, args: &[Value]) -> Option<EvalResult<Value>> {
+        let Some(&id) = self.names.ids.get(&thing) else {
+            return Some(Err(not_laid_out("A geometry readout")));
+        };
+        match path {
+            "geometry.space.bounds" => {
+                let result = self.space(args.first().unwrap_or(&Value::None)).and_then(|space| {
+                    self.geometry.bounds(id, space).map(rect_value).map_err(Readouts::error)
+                });
+                Some(result)
+            }
+            "geometry.space.convert" => {
+                let value = args.first().cloned().unwrap_or(Value::None);
+                let from = args.get(1).unwrap_or(&Value::None);
+                let to = args.get(2).unwrap_or(&Value::None);
+                let result = self.space(from).and_then(|from| {
+                    let to = self.space(to)?;
+                    match (number_of(&value, "width"), number_of(&value, "height")) {
+                        (Some(width), Some(height)) => {
+                            let x = number_of(&value, "x").unwrap_or(0.0);
+                            let y = number_of(&value, "y").unwrap_or(0.0);
+                            let rect = layout::Rect::new(x, y, width, height);
+                            self.geometry
+                                .convert_rect(id, rect, from, to)
+                                .map(rect_value)
+                                .map_err(Readouts::error)
+                        }
+                        _ => {
+                            let point = layout::Point::new(
+                                number_of(&value, "x").unwrap_or(0.0),
+                                number_of(&value, "y").unwrap_or(0.0),
+                            );
+                            self.geometry
+                                .convert_point(id, point, from, to)
+                                .map(|p| point_value(p.x, p.y))
+                                .map_err(Readouts::error)
+                        }
+                    }
+                });
+                Some(result)
+            }
+            _ => None,
+        }
+    }
+}
+
+fn effects(result: TaskResult) -> Effects {
+    let storage = result
+        .effects
+        .into_iter()
+        .map(|effect| match effect {
+            Effect::StorageWrite { address, blob } => (address, blob),
+        })
+        .collect();
+    Effects { storage }
+}
+
+fn task_kind(kind: TaskKind) -> runtime::TaskKind {
+    match kind {
+        TaskKind::Input { activation } => runtime::TaskKind::Input { activation },
+        TaskKind::FollowUp { activation } => runtime::TaskKind::FollowUp { activation },
+        TaskKind::Layout => runtime::TaskKind::Layout,
+    }
+}
+
+impl Running {
+    fn event(event: &Event) -> runtime::Event {
+        runtime::Event::Ontology { path: event.path, filters: event.filters.clone() }
+    }
+
+    fn payload(&self, payload: &Payload) -> runtime::Payload {
+        let fields = match &payload.fields {
+            None => Value::None,
+            Some(fields) => Value::Record(Rc::new(
+                fields
+                    .iter()
+                    .map(|(name, field)| {
+                        let value = match field {
+                            Field::Value(v) => v.clone(),
+                            Field::Thing(t) => {
+                                t.and_then(|t| self.ref_of(t)).map_or(Value::None, Value::Thing)
+                            }
+                        };
+                        (name.clone(), value)
+                    })
+                    .collect(),
+            )),
+        };
+        let calls = payload
+            .calls
+            .iter()
+            .map(|(name, call)| {
+                let call = match *call {
+                    PayloadCall::Point { x, y } => runtime::PayloadCall::Point { x, y },
+                    PayloadCall::Delta { from, to } => runtime::PayloadCall::Delta { from, to },
+                };
+                (name.clone(), call)
+            })
+            .collect();
+        runtime::Payload { fields, calls }
+    }
+}
+
+impl Scene for Running {
+    fn things(&mut self, out: &mut Vec<SceneThing>) {
+        out.clear();
+        let things = self.runtime.things();
+        self.names.refs.clear();
+        self.names.ids.clear();
+        for info in &things {
+            self.names.refs.insert(info.mount_seq, info.thing);
+            self.names.ids.insert(info.thing, info.mount_seq);
+        }
+        let mut used = BTreeMap::new();
+        for info in things {
+            let parent = info.parent.and_then(|p| self.names.ids.get(&p).copied());
+            // A copy's runtime identity ends in its key (08 §6.2 item 1);
+            // copies of one `each` share their parent and definition.
+            let each = match (info.parent, self.runtime.def(info.thing)) {
+                (Some(p), Some(def)) if info.identity.ends_with(']') => {
+                    let next = u32::try_from(self.groups.len()).unwrap_or(u32::MAX);
+                    let group = *self.groups.entry((p, def)).or_insert(next);
+                    used.insert((p, def), group);
+                    Some(group)
+                }
+                _ => None,
+            };
+            out.push(SceneThing { id: info.mount_seq, parent, each });
+        }
+        self.groups = used;
+    }
+
+    fn leaf(&mut self, geometry: &Geometry<'_>, thing: ThingId, path: &str) -> Value {
+        let Some(r) = self.ref_of(thing) else {
+            let default = crate::schema::entry(path).map_or("none", |e| e.default);
+            return crate::syntax::parse_expr(default).unwrap_or(Value::None);
+        };
+        let mut host = Readouts { geometry, names: &self.names };
+        self.runtime.leaf(&mut host, r, path)
+    }
+
+    fn set_readout(&mut self, geometry: &Geometry<'_>, thing: ThingId, path: &str, value: Value) -> bool {
+        let Some(r) = self.ref_of(thing) else { return false };
+        let mut host = Readouts { geometry, names: &self.names };
+        self.runtime.set_readout(&mut host, r, path, value)
+    }
+
+    fn layout_changed(&mut self, geometry: &Geometry<'_>) -> bool {
+        let mut host = Readouts { geometry, names: &self.names };
+        self.runtime.mark_layout_changed(&mut host)
+    }
+}
+
+impl Program for Running {
+    fn launch(&mut self, geometry: &Geometry<'_>, launch: &Launch, t: f64) -> Effects {
+        self.modality = Some(launch.environment.modality);
+        let options = LaunchOptions {
+            seed: launch.seed,
+            time: t,
+            environment: launch.environment.clone(),
+            storage: launch.storage.clone(),
+        };
+        let mut host = Readouts { geometry, names: &self.names };
+        effects(self.runtime.launch(&mut host, options))
+    }
+
+    fn environment(&mut self, geometry: &Geometry<'_>, update: &EnvironmentUpdate, t: f64) -> Effects {
+        if let Some(modality) = update.modality {
+            self.modality = Some(modality);
+        }
+        let mut host = Readouts { geometry, names: &self.names };
+        effects(self.runtime.environment_task(&mut host, t, update))
+    }
+
+    fn begin_task(&mut self, geometry: &Geometry<'_>, kind: TaskKind, t: f64) {
+        let mut host = Readouts { geometry, names: &self.names };
+        self.runtime.begin_task(&mut host, task_kind(kind), t);
+    }
+
+    fn dispatch(
+        &mut self,
+        geometry: &Geometry<'_>,
+        target: ThingId,
+        event: &Event,
+        payload: &Payload,
+    ) -> Outcome {
+        let Some(r) = self.ref_of(target) else { return Outcome::default() };
+        let payload = self.payload(payload);
+        let mut host = Readouts { geometry, names: &self.names };
+        let outcome = self.runtime.dispatch(&mut host, r, &Running::event(event), &payload);
+        Outcome { prevented: outcome.prevented, stopped: outcome.stopped, consumed: outcome.consumed }
+    }
+
+    fn dispatch_ended_session(
+        &mut self,
+        geometry: &Geometry<'_>,
+        target: ThingId,
+        event: &Event,
+        payload: &Payload,
+    ) -> Outcome {
+        let Some(r) = self.ref_of(target) else { return Outcome::default() };
+        let payload = self.payload(payload);
+        let mut host = Readouts { geometry, names: &self.names };
+        let outcome = self.runtime.dispatch_to_disabled(&mut host, r, &Running::event(event), &payload);
+        Outcome { prevented: outcome.prevented, stopped: outcome.stopped, consumed: outcome.consumed }
+    }
+
+    fn drain_emits(&mut self, geometry: &Geometry<'_>) {
+        let mut host = Readouts { geometry, names: &self.names };
+        self.runtime.drain_emits(&mut host);
+    }
+
+    fn end_task(&mut self, geometry: &Geometry<'_>) -> Effects {
+        let mut host = Readouts { geometry, names: &self.names };
+        effects(self.runtime.end_task(&mut host))
+    }
+
+    /// The runtime writes environment readouts only in environment tasks,
+    /// so a modality change runs one right before the input's task.
+    fn set_modality(&mut self, geometry: &Geometry<'_>, modality: Modality, t: f64) -> Effects {
+        if self.modality == Some(modality) {
+            return Effects::default();
+        }
+        self.modality = Some(modality);
+        let update = EnvironmentUpdate { modality: Some(modality), ..EnvironmentUpdate::default() };
+        let mut host = Readouts { geometry, names: &self.names };
+        effects(self.runtime.environment_task(&mut host, t, &update))
+    }
+
+    fn write_bind(&mut self, geometry: &Geometry<'_>, thing: ThingId, leaf: &str, value: Value) -> bool {
+        let Some(r) = self.ref_of(thing) else { return false };
+        let mut host = Readouts { geometry, names: &self.names };
+        self.runtime.builtin_write(&mut host, r, leaf, value).unwrap_or(false)
+    }
+
+    fn take_diagnostics(&mut self) -> Vec<Diagnostic> {
+        self.runtime.take_diagnostics()
+    }
+
+    fn identity(&self, thing: ThingId) -> Option<Rc<str>> {
+        self.runtime.info(self.ref_of(thing)?).map(|info| info.identity)
+    }
+}

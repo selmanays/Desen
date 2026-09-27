@@ -1,0 +1,339 @@
+//! The MVP playground (docs/mvp.md) end to end and headless: its archive
+//! loads into the engine behind the web shell, launches, and scripted
+//! inputs drive it; every frame is rendered by the CPU renderer. The
+//! frames are written to `target/engine-tests/` for looking at.
+
+// Test helpers outside `#[test]` functions may unwrap.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+mod support;
+
+use desen_core::engine::Engine;
+use desen_frame::{
+    EnvironmentValues, Input, InputKind, KeyInput, KeyPhase, Launch, Message, MessageBody, Modifiers, Point,
+    PointerButton, PointerInput, PointerPhase, PointerType, TextEvent, Viewport,
+};
+use desen_render_cpu::Renderer;
+use desen_shell_web::shell::Shell;
+use desen_shell_web::wire::{Output, ShellRequest, TickReport, decode_output, encode_message};
+
+const W: u32 = 1280;
+const H: u32 = 800;
+
+fn archive() -> Vec<u8> {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../playground.desen");
+    desen_core::base::archive::archive_folder(&dir).unwrap().to_bytes()
+}
+
+fn environment() -> EnvironmentValues {
+    let mut env = desen_core::engine::default_environment();
+    env.viewport = Viewport { width: f64::from(W), height: f64::from(H), safe_area: env.viewport.safe_area };
+    env
+}
+
+/// A playground driven through the web shell, with its clock.
+struct Session {
+    shell: Shell,
+    t: f64,
+    next_id: u64,
+}
+
+impl Session {
+    fn start() -> Session {
+        let engine = Engine::new();
+        let mut shell = Shell::new(Box::new(engine), Box::new(Renderer::new()), Box::new(Renderer::new()));
+        let Output::Load(result) = decode_output(shell.load(1.0, archive())).unwrap() else {
+            panic!("a load result")
+        };
+        assert!(result.ok, "the playground loads: {:#?}", result.diagnostics);
+        let launch = Launch {
+            seed: 0x5eed,
+            environment: environment(),
+            storage: Vec::new(),
+            deep_link: None,
+            cursors: Vec::new(),
+        };
+        shell.send(Message { t: 2.0, body: MessageBody::Launch(launch) });
+        let mut session = Session { shell, t: 3.0, next_id: 1 };
+        let report = session.tick();
+        assert!(report.frame.is_some(), "the first frame");
+        session
+    }
+
+    fn tick(&mut self) -> TickReport {
+        self.t += 16.0;
+        match decode_output(self.shell.tick(self.t)).unwrap() {
+            Output::Tick(report) => {
+                assert!(
+                    report.diagnostics.iter().all(|d| d.severity != desen_frame::Severity::Error),
+                    "runtime errors: {:#?}",
+                    report.diagnostics
+                );
+                report
+            }
+            other => panic!("a tick report, got {other:?}"),
+        }
+    }
+
+    fn input(&mut self, kind: InputKind) {
+        self.t += 1.0;
+        let id = self.next_id;
+        self.next_id += 1;
+        // Inputs take the page's path: the wire format, decoded by the shell.
+        let message = Message { t: self.t, body: MessageBody::Input(Input { id, kind }) };
+        let output = decode_output(self.shell.send_encoded(&encode_message(&message))).unwrap();
+        assert_eq!(output, Output::None);
+    }
+
+    fn pointer(&mut self, phase: PointerPhase, x: f32, y: f32) {
+        let button = matches!(phase, PointerPhase::Down | PointerPhase::Up).then_some(PointerButton::Primary);
+        let buttons = if phase == PointerPhase::Down { vec![PointerButton::Primary] } else { Vec::new() };
+        self.input(InputKind::Pointer(PointerInput {
+            kind: phase,
+            pointer: 1,
+            pointer_type: PointerType::Mouse,
+            button,
+            buttons,
+            position: Point { x, y },
+            pressure: 0.0,
+            modifiers: Modifiers::default(),
+        }));
+    }
+
+    /// A click at a point, then a frame.
+    fn click(&mut self, x: f32, y: f32) -> TickReport {
+        self.pointer(PointerPhase::Move, x, y);
+        self.pointer(PointerPhase::Down, x, y);
+        self.pointer(PointerPhase::Up, x, y);
+        self.tick()
+    }
+
+    fn pixels(&self) -> &[u8] {
+        self.shell.pixels()
+    }
+
+    fn save(&self, name: &str) {
+        support::png::write(name, W, H, self.pixels());
+    }
+}
+
+fn pixel(pixels: &[u8], x: u32, y: u32) -> [u8; 4] {
+    let i = ((y * W + x) * 4) as usize;
+    [pixels[i], pixels[i + 1], pixels[i + 2], pixels[i + 3]]
+}
+
+/// Pixels in a box darker than `threshold` on every channel.
+fn ink(pixels: &[u8], x0: u32, y0: u32, x1: u32, y1: u32, threshold: u8) -> usize {
+    let mut count = 0;
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let [r, g, b, _] = pixel(pixels, x, y);
+            if r < threshold && g < threshold && b < threshold {
+                count += 1;
+            }
+        }
+    }
+    count
+}
+
+/// The playground driven on the engine directly, to find things by their
+/// runtime identity; frames go through the same CPU renderer.
+struct Direct {
+    engine: Engine,
+    renderer: Renderer,
+    pixels: Vec<u8>,
+    t: f64,
+    next_id: u64,
+}
+
+const ROOT: &str = "screens/playground.dsn#playground";
+
+impl Direct {
+    fn start() -> Direct {
+        let mut engine = Engine::new();
+        let load = desen_frame::Load { archive: archive(), hash: None, bindings: None };
+        let reply = engine.send(Message { t: 1.0, body: MessageBody::Load(load) });
+        assert!(matches!(reply, desen_core::engine::Reply::Load(ref r) if r.ok), "{reply:?}");
+        let launch = Launch {
+            seed: 0x5eed,
+            environment: environment(),
+            storage: Vec::new(),
+            deep_link: None,
+            cursors: Vec::new(),
+        };
+        engine.send(Message { t: 2.0, body: MessageBody::Launch(launch) });
+        let mut direct = Direct {
+            engine,
+            renderer: Renderer::new(),
+            pixels: vec![0; (W * H * 4) as usize],
+            t: 3.0,
+            next_id: 1,
+        };
+        direct.tick();
+        direct
+    }
+
+    fn tick(&mut self) -> desen_frame::TickOutput {
+        self.t += 16.0;
+        let reply = self.engine.send(Message { t: self.t, body: MessageBody::Tick });
+        let desen_core::engine::Reply::Tick(out) = reply else { panic!("a tick answers with a tick") };
+        let errors: Vec<_> =
+            out.diagnostics.iter().filter(|d| d.severity == desen_frame::Severity::Error).collect();
+        assert!(errors.is_empty(), "runtime errors: {errors:#?}");
+        if let Some(frame) = &out.frame {
+            self.renderer.render(frame, &mut self.pixels).unwrap();
+        }
+        *out
+    }
+
+    fn input(&mut self, kind: InputKind) {
+        self.t += 1.0;
+        let id = self.next_id;
+        self.next_id += 1;
+        self.engine.send(Message { t: self.t, body: MessageBody::Input(Input { id, kind }) });
+    }
+
+    fn pointer(&mut self, phase: PointerPhase, x: f32, y: f32) {
+        let button = matches!(phase, PointerPhase::Down | PointerPhase::Up).then_some(PointerButton::Primary);
+        let buttons = if phase == PointerPhase::Down { vec![PointerButton::Primary] } else { Vec::new() };
+        self.input(InputKind::Pointer(PointerInput {
+            kind: phase,
+            pointer: 1,
+            pointer_type: PointerType::Mouse,
+            button,
+            buttons,
+            position: Point { x, y },
+            pressure: 0.0,
+            modifiers: Modifiers::default(),
+        }));
+    }
+
+    fn click(&mut self, x: f32, y: f32) -> desen_frame::TickOutput {
+        self.pointer(PointerPhase::Move, x, y);
+        self.pointer(PointerPhase::Down, x, y);
+        self.pointer(PointerPhase::Up, x, y);
+        self.tick()
+    }
+
+    fn wheel(&mut self, x: f32, y: f32, dy: f32) -> desen_frame::TickOutput {
+        self.input(InputKind::Wheel(desen_frame::WheelInput {
+            position: Point { x, y },
+            delta: Point { x: 0.0, y: dy },
+            unit: desen_frame::WheelUnit::Px,
+            modifiers: Modifiers::default(),
+            source: desen_frame::WheelSource::Mouse,
+            phase: None,
+            momentum: false,
+        }));
+        self.tick()
+    }
+
+    fn key(&mut self, name: &str) {
+        for kind in [KeyPhase::Down, KeyPhase::Up] {
+            self.input(InputKind::Key(KeyInput {
+                kind,
+                key: name.into(),
+                physical: name.into(),
+                text: None,
+                repeat: false,
+                modifiers: Modifiers::default(),
+                clipboard: None,
+            }));
+        }
+    }
+
+    /// The first listed thing whose identity passes `test`.
+    fn find(&self, test: impl Fn(&str) -> bool) -> Option<u64> {
+        let things: Vec<u64> = self.engine.pipeline().things().collect();
+        things.into_iter().find(|&t| self.engine.identity(t).is_some_and(|i| test(&i)))
+    }
+
+    fn center(&self, thing: u64) -> (f32, f32) {
+        let b = self.engine.bounds(thing).expect("laid out");
+        ((b.x + b.width / 2.0) as f32, (b.y + b.height / 2.0) as f32)
+    }
+
+    fn save(&self, name: &str) {
+        support::png::write(name, W, H, &self.pixels);
+    }
+}
+
+#[test]
+fn add_a_thing_and_give_it_text_from_the_properties_panel() {
+    let mut p = Direct::start();
+    // The Add tool, then a click on the canvas drops a newborn there.
+    let add = p.engine.find(&format!("{ROOT}/stage/toolbar/tool[add]")).expect("the Add tool");
+    let (x, y) = p.center(add);
+    p.click(x, y);
+    p.save("playground-add-tool");
+    assert_eq!(pixel(&p.pixels, x as u32 - 12, y as u32), [0x0D, 0x99, 0xFF, 255], "Add is active");
+    p.click(500.0, 300.0);
+    p.tick();
+    p.save("playground-newborn");
+    let panel = p.engine.find(&format!("{ROOT}/properties-panel")).expect("the Properties panel opened");
+    let panel_box = p.engine.bounds(panel).unwrap();
+    assert_eq!((panel_box.x, panel_box.width), (960.0, 320.0));
+    // Scroll the panel to the `content.text.value` row, then click its field.
+    let field_of = |p: &Direct| {
+        p.find(|i| i.contains("/properties-panel/row[") && i.ends_with("content.text.value\"]/.field"))
+    };
+    let mut field = field_of(&p).expect("the content.text.value row");
+    for _ in 0..40 {
+        let b = p.engine.bounds(field).unwrap();
+        if b.y > 100.0 && b.y + b.height < 700.0 {
+            break;
+        }
+        let step = (b.y - 300.0).clamp(-600.0, 600.0) as f32;
+        p.wheel(1100.0, 400.0, step);
+        field = field_of(&p).expect("the row stays mounted");
+    }
+    p.save("playground-panel-scrolled");
+    let (fx, fy) = p.center(field);
+    p.click(fx, fy);
+    assert_eq!(p.engine.focused(), Some(field), "the field has focus");
+    p.input(InputKind::Text(TextEvent::Insert { text: "\"Hello\"".into() }));
+    p.tick();
+    p.save("playground-typed");
+    p.key("Enter");
+    p.tick();
+    p.tick();
+    p.save("playground-committed");
+    // The canvas shows the text where the newborn was dropped.
+    assert!(ink(&p.pixels, 490, 290, 560, 330, 0x60) > 30, "Hello on the canvas");
+}
+
+#[test]
+fn the_playground_launches_and_draws_its_panels() {
+    let session = Session::start();
+    session.save("playground-launch");
+    let pixels = session.pixels();
+    assert_eq!(pixel(pixels, 200, 600), [0xF7, 0xF7, 0xF7, 255], "the sidebar");
+    assert_eq!(pixel(pixels, 239, 600), [0xE3, 0xE3, 0xE3, 255], "the sidebar's end border");
+    assert_eq!(pixel(pixels, 700, 300), [0xED, 0xED, 0xED, 255], "the canvas");
+    assert!(ink(pixels, 16, 8, 80, 30, 0xB0) > 20, "the Pages title");
+    assert!(ink(pixels, 16, 30, 80, 55, 0x60) > 20, "the Page 1 row");
+}
+
+/// Through the web shell's wire format: the Add tool (bottom center of the
+/// canvas), then a click on the canvas opens the Properties panel.
+#[test]
+fn clicks_through_the_web_shell_open_the_properties_panel() {
+    let mut session = Session::start();
+    assert_eq!(pixel(session.pixels(), 964, 400), [0xED, 0xED, 0xED, 255], "no panel yet");
+    let report = session.click(727.0, 763.0);
+    assert!(report.inputs.iter().any(|i| i.consumed), "the press reached the tool: {:?}", report.inputs);
+    assert!(
+        report
+            .requests
+            .iter()
+            .any(|r| matches!(r, ShellRequest::Cursor { kind: desen_frame::Cursor::Pointer, .. })),
+        "the tool shows the pointer cursor: {:?}",
+        report.requests
+    );
+    let report = session.click(500.0, 300.0);
+    assert!(report.frame.is_some());
+    session.tick();
+    session.save("playground-shell-panel");
+    assert_eq!(pixel(session.pixels(), 964, 400), [0xF7, 0xF7, 0xF7, 255], "the Properties panel");
+    assert!(ink(session.pixels(), 16, 120, 80, 142, 0x60) > 20, "the Layers row of the newborn");
+}

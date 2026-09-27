@@ -40,6 +40,14 @@ macro_rules! export_create {
     };
 }
 
+// The module's instances run the engine with the CPU renderer for the
+// window and for cursor images.
+crate::export_create!(Shell::new(
+    Box::new(desen_core::engine::Engine::new()),
+    Box::new(desen_render_cpu::Renderer::new()),
+    Box::new(desen_render_cpu::Renderer::new()),
+));
+
 /// The wire format version the module speaks.
 #[unsafe(no_mangle)]
 pub extern "C" fn desen_wire_version() -> u32 {

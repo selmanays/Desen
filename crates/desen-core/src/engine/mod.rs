@@ -21,6 +21,7 @@ pub mod input;
 pub mod load;
 pub mod pipeline;
 pub mod program;
+pub mod running;
 pub mod scene;
 pub mod stream;
 pub mod style;
@@ -44,6 +45,10 @@ use self::pipeline::{PhaseReport, Pipeline, View};
 use self::program::{Inert, Program};
 use self::scene::{Geometry, Scene, SceneThing, ThingId};
 use self::stream::{Queued, Stream};
+
+/// DEFAULT_ENVIRONMENT (07 §17): what an engine lays out with until
+/// `launch` brings the shell's values.
+pub use crate::runtime::globals::default_environment;
 
 /// DIAGNOSTICS_PER_FRAME (07 §16): runtime diagnostics one frame reports.
 pub const DIAGNOSTICS_PER_FRAME: usize = 100;
@@ -91,7 +96,9 @@ impl Scene for Nothing {
         false
     }
 
-    fn layout_changed(&mut self) {}
+    fn layout_changed(&mut self, _geometry: &Geometry<'_>) -> bool {
+        false
+    }
 }
 
 /// One engine instance: a running package behind the message stream.
@@ -172,6 +179,21 @@ impl Engine {
         self.input.focus.focused_thing()
     }
 
+    /// The runtime identity of a listed thing (08 §6.2).
+    pub fn identity(&self, thing: ThingId) -> Option<std::rc::Rc<str>> {
+        self.program.identity(thing)
+    }
+
+    /// The listed thing with a runtime identity.
+    pub fn find(&self, identity: &str) -> Option<ThingId> {
+        self.pipeline.things().find(|&t| self.program.identity(t).is_some_and(|i| &*i == identity))
+    }
+
+    /// A thing's settled border box in viewport px (G13).
+    pub fn bounds(&self, thing: ThingId) -> Option<layout::Rect> {
+        self.pipeline.geometry().bounds(thing, scene::Space::Viewport).ok()
+    }
+
     /// Takes one message (09 §4).
     pub fn send(&mut self, message: Message) -> Reply {
         match message.body {
@@ -210,30 +232,43 @@ impl Engine {
         }
     }
 
-    /// The load steps (09 §7.3). Checking comes with the checker; until
-    /// then a package that parses loads.
+    /// The load steps (09 §7.3): archive, header, manifest, parse, check
+    /// (a check error rejects the package) and compile.
     fn load(&mut self, load: &desen_frame::Load) -> LoadResult {
-        match load_document(load) {
-            Ok(document) => {
-                let result = LoadResult {
-                    hash: document.hash,
-                    ok: true,
-                    reason: None,
-                    diagnostics: document.diagnostics.iter().map(load_diagnostic).collect(),
-                };
-                self.document = Some(document);
-                self.phase = Phase::Loaded;
-                result
-            }
-            Err(error) => {
-                let mut diagnostics = vec![load_diagnostic(&Diagnostic::new(
-                    "R7401",
-                    format!("The package failed to load: {}.", failure_name(error.reason)),
-                ))];
-                diagnostics.extend(error.diagnostics.iter().map(load_diagnostic));
-                LoadResult { hash: error.hash, ok: false, reason: Some(error.reason), diagnostics }
-            }
+        let failed = |hash, reason, found: &[Diagnostic]| {
+            let mut diagnostics = vec![load_diagnostic(&Diagnostic::new(
+                "R7401",
+                format!("The package failed to load: {}.", failure_name(reason)),
+            ))];
+            diagnostics.extend(found.iter().map(load_diagnostic));
+            LoadResult { hash, ok: false, reason: Some(reason), diagnostics }
+        };
+        let document = match load_document(load) {
+            Ok(document) => document,
+            Err(error) => return failed(error.hash, error.reason, &error.diagnostics),
+        };
+        let mut found = document.diagnostics.clone();
+        found.extend(crate::check::check_package(&document.package));
+        if found.iter().any(Diagnostic::is_error) {
+            return failed(document.hash, LoadFailure::Check, &found);
         }
+        let running = match running::Running::new(&document.package) {
+            Ok(running) => running,
+            Err(error) => {
+                found.push(Diagnostic::new("R7401", format!("The package does not compile: {error:?}.")));
+                return failed(document.hash, LoadFailure::Check, &found);
+            }
+        };
+        let result = LoadResult {
+            hash: document.hash,
+            ok: true,
+            reason: None,
+            diagnostics: found.iter().map(load_diagnostic).collect(),
+        };
+        self.program = Box::new(running);
+        self.document = Some(document);
+        self.phase = Phase::Loaded;
+        result
     }
 
     /// One frame (07 §2.2) at time `t`.
@@ -258,11 +293,24 @@ impl Engine {
         let editing = self.input.editing(&self.pipeline, t, blink);
         // The scene changes only in tasks: a frame without one has no
         // layout work unless layout left some for it.
+        let mut task = TaskOut::default();
         let report = if self.dirty || self.pipeline.needs_layout() {
-            self.pipeline.layout_phase(&mut *self.program, &view, editing.as_ref())
+            // A layout task settles watchers and maintenance that read the
+            // geometry of a pass (07 §7.3).
+            let mut layout_task = |program: &mut (dyn Program + 'static), pipeline: &Pipeline| {
+                let geometry = pipeline.geometry();
+                program.begin_task(&geometry, program::TaskKind::Layout, t);
+                let effects = program.end_task(&geometry);
+                task.requests.extend(
+                    effects.storage.into_iter().map(|(key, value)| Request::StorageWrite { key, value }),
+                );
+                task.diagnostics.extend(program.take_diagnostics());
+            };
+            self.pipeline.layout_phase(&mut *self.program, &view, editing.as_ref(), &mut layout_task)
         } else {
             PhaseReport::default()
         };
+        self.finish_task(task, t, out);
         if report.overflowed {
             self.diagnostics.push(Diagnostic::new(
                 "R7205",
@@ -329,7 +377,7 @@ impl Engine {
                     self.pipeline.invalidate();
                 }
                 self.input.environment(&self.environment);
-                let effects = self.program.environment(&self.pipeline.geometry(), &self.environment, t);
+                let effects = self.program.environment(&self.pipeline.geometry(), &update, t);
                 out.requests.extend(
                     effects.storage.into_iter().map(|(key, value)| Request::StorageWrite { key, value }),
                 );
@@ -543,53 +591,6 @@ fn failure_name(reason: LoadFailure) -> &'static str {
         LoadFailure::Header => "the manifest has no `desen 1` header",
         LoadFailure::Engine => "this engine cannot run it",
         LoadFailure::Check => "it has errors",
-    }
-}
-
-/// DEFAULT_ENVIRONMENT (07 §17) plus the shell fields of 09 §4.5 at what a
-/// shell reports when it knows nothing: no platform settings, not suspended,
-/// no clipboard formats, every permission `prompt`. An engine lays out with
-/// it until `launch` brings the real values.
-pub fn default_environment() -> EnvironmentValues {
-    use desen_frame::{
-        ColorScheme, Contrast, Direction, Insets, Modality, Os, Permission, Permissions, PointerKind,
-        ShellKind, Viewport,
-    };
-    EnvironmentValues {
-        viewport: Viewport {
-            width: 1280.0,
-            height: 800.0,
-            safe_area: Insets { top: 0.0, right: 0.0, bottom: 0.0, left: 0.0 },
-        },
-        density: 1.0,
-        pointer: PointerKind::Fine,
-        touch: false,
-        hover: true,
-        keyboard: true,
-        modality: Modality::Pointer,
-        os: Os::Linux,
-        shell: ShellKind::Web,
-        color_scheme: ColorScheme::Light,
-        locale: "en".into(),
-        direction: Direction::Ltr,
-        time_zone: "UTC".into(),
-        reduced_motion: false,
-        reduced_transparency: false,
-        contrast: Contrast::Standard,
-        text_scale: 1.0,
-        window_focused: true,
-        fullscreen: false,
-        multi_click: None,
-        key_repeat: None,
-        caret_blink: None,
-        scroll_line: None,
-        suspended: false,
-        clipboard_formats: None,
-        permissions: Permissions {
-            camera: Permission::Prompt,
-            microphone: Permission::Prompt,
-            notifications: Permission::Prompt,
-        },
     }
 }
 

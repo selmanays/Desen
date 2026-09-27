@@ -105,7 +105,9 @@ impl Scene for Fixed {
         false
     }
 
-    fn layout_changed(&mut self) {}
+    fn layout_changed(&mut self, _geometry: &Geometry<'_>) -> bool {
+        false
+    }
 }
 
 /// A scene the test keeps a handle to while the engine owns it.
@@ -125,8 +127,8 @@ impl Scene for Shared {
         self.0.borrow_mut().set_readout(geometry, thing, path, value)
     }
 
-    fn layout_changed(&mut self) {
-        self.0.borrow_mut().layout_changed();
+    fn layout_changed(&mut self, geometry: &Geometry<'_>) -> bool {
+        self.0.borrow_mut().layout_changed(geometry)
     }
 }
 

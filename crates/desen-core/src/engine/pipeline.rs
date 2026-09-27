@@ -197,6 +197,9 @@ pub struct Pipeline {
     pub(super) tree: LayoutTree,
     pub(super) layout: Layout,
     pub(super) nodes: BTreeMap<ThingId, NodeId>,
+    /// The parent of every listed thing, for readouts of things not laid
+    /// out yet.
+    pub(super) parents: BTreeMap<ThingId, ThingId>,
     slots: Vec<Slot>,
     free: Vec<NodeId>,
     pass: u64,
@@ -235,6 +238,7 @@ impl Pipeline {
             tree: LayoutTree::new(),
             layout: Layout::new(),
             nodes: BTreeMap::new(),
+            parents: BTreeMap::new(),
             slots: Vec::new(),
             free: Vec::new(),
             pass: 0,
@@ -255,7 +259,7 @@ impl Pipeline {
 
     /// The geometry of the last layout pass.
     pub fn geometry(&self) -> Geometry<'_> {
-        Geometry::new(&self.tree, &self.layout, &self.nodes)
+        Geometry::new(&self.tree, &self.layout, &self.nodes, &self.parents)
     }
 
     /// The layout results (settled geometry of the last pass).
@@ -352,13 +356,16 @@ impl Pipeline {
                 continue;
             }
             let Some(node) = self.node_for(thing.id) else { continue };
+            if let Some(parent) = thing.parent {
+                self.parents.insert(thing.id, parent);
+            }
             let index = self.entries.len();
             if let Some(slot) = self.slots.get_mut(node as usize) {
                 slot.pass = self.pass;
                 slot.index = index;
             }
             let inherited = parent.and_then(|p| self.entries.get(p)).map_or(view.direction, |e| e.direction);
-            let geometry = Geometry::new(&self.tree, &self.layout, &self.nodes);
+            let geometry = Geometry::new(&self.tree, &self.layout, &self.nodes, &self.parents);
             let mut leaves = SceneLeaves { scene: &mut *scene, geometry: &geometry, thing: thing.id };
             let scroller = matches!(leaves.leaf("scroll.scrollable"), Value::Boolean(true));
             let scroll_state = if scroller {
@@ -447,6 +454,7 @@ impl Pipeline {
             }
             self.free.push(node);
             self.nodes.remove(&thing);
+            self.parents.remove(&thing);
             self.scroll.remove(&thing);
             if let Some(measurer) = self.measurer.as_mut() {
                 measurer.remove(node);
@@ -535,7 +543,9 @@ impl Pipeline {
     /// Runs layout once and writes the layout readouts. Returns whether
     /// anything a readout shows changed, and whether a virtual item's
     /// measurement asks for another pass.
-    fn compute(&mut self, scene: &mut dyn Scene, view: &View) -> (bool, bool) {
+    /// Returns whether geometry changed, whether a virtual item asks for
+    /// another pass, and whether the scene has settled work pending.
+    fn compute(&mut self, scene: &mut dyn Scene, view: &View) -> (bool, bool, bool) {
         let env =
             layout::Environment { viewport: view.viewport, density: view.density, direction: view.direction };
         let report = match self.measurer.as_mut() {
@@ -563,10 +573,9 @@ impl Pipeline {
             }
         }
         changed |= self.write_readouts(scene, view);
-        if changed {
-            scene.layout_changed();
-        }
-        (changed, report.unsettled)
+        let pending = changed
+            && scene.layout_changed(&Geometry::new(&self.tree, &self.layout, &self.nodes, &self.parents));
+        (changed, report.unsettled, pending)
     }
 
     /// Writes the layout readouts of the things this pass laid out where
@@ -595,7 +604,7 @@ impl Pipeline {
                 flags.1 |= y;
             }
         }
-        let geometry = Geometry::new(&self.tree, &self.layout, &self.nodes);
+        let geometry = Geometry::new(&self.tree, &self.layout, &self.nodes, &self.parents);
         let mut changed = false;
         for (index, entry) in self.entries.iter().enumerate() {
             if !self.layout.laid_out_last(&self.tree, entry.node) {
@@ -678,15 +687,19 @@ impl Pipeline {
     /// follows while geometry that values may read changed and those values
     /// changed layout input; input still dirty after the last pass stays
     /// for the next frame.
-    pub fn layout_phase(
+    ///
+    /// `layout_task` runs the layout task (07 §7.3) after a pass whose
+    /// geometry a `logic.when` test or a maintenance input read.
+    pub fn layout_phase<P: Scene + ?Sized>(
         &mut self,
-        scene: &mut dyn Scene,
+        scene: &mut P,
         view: &View,
         editing: Option<&Editing>,
+        layout_task: &mut dyn FnMut(&mut P, &Pipeline),
     ) -> PhaseReport {
         let mut report = PhaseReport::default();
         loop {
-            let dirty = self.read(scene, view, editing) || self.pending;
+            let dirty = self.read(scene.as_scene(), view, editing) || self.pending;
             if !dirty && report.passes > 0 {
                 break;
             }
@@ -698,10 +711,13 @@ impl Pipeline {
             if !dirty {
                 break;
             }
-            let (geometry_changed, unsettled) = self.compute(scene, view);
+            let (geometry_changed, unsettled, pending) = self.compute(scene.as_scene(), view);
             report.passes += 1;
             if unsettled {
                 self.pending = true;
+            }
+            if pending {
+                layout_task(scene, self);
             }
             if !geometry_changed && !unsettled {
                 break;

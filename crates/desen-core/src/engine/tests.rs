@@ -95,8 +95,9 @@ impl Scene for Shared {
         old.as_ref() != Some(&value)
     }
 
-    fn layout_changed(&mut self) {
+    fn layout_changed(&mut self, _geometry: &Geometry<'_>) -> bool {
         self.0.borrow_mut().layout_changes += 1;
+        false
     }
 }
 
@@ -141,8 +142,8 @@ impl Scene for Live {
         self.scene.set_readout(geometry, thing, path, value)
     }
 
-    fn layout_changed(&mut self) {
-        self.scene.layout_changed();
+    fn layout_changed(&mut self, geometry: &Geometry<'_>) -> bool {
+        self.scene.layout_changed(geometry)
     }
 }
 
@@ -151,7 +152,7 @@ impl Program for Live {
         program::Effects::default()
     }
 
-    fn environment(&mut self, _: &Geometry<'_>, _: &EnvironmentValues, _: f64) -> program::Effects {
+    fn environment(&mut self, _: &Geometry<'_>, _: &EnvironmentUpdate, _: f64) -> program::Effects {
         program::Effects::default()
     }
 
@@ -200,7 +201,9 @@ impl Program for Live {
         program::Effects::default()
     }
 
-    fn set_modality(&mut self, _: &Geometry<'_>, _: desen_frame::Modality) {}
+    fn set_modality(&mut self, _: &Geometry<'_>, _: desen_frame::Modality, _: f64) -> program::Effects {
+        program::Effects::default()
+    }
 
     fn write_bind(&mut self, _: &Geometry<'_>, thing: ThingId, leaf: &str, value: Value) -> bool {
         let Some(path) = crate::schema::entry(leaf).map(|e| e.path) else { return false };
