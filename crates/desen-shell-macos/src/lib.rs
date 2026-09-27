@@ -7,6 +7,7 @@
 //! - [`args`]: the command line.
 //! - [`events`]: AppKit's event fields as the core's inputs.
 //! - [`frame_bytes`]: a frame as the image the window's layer shows.
+//! - `platform` (macOS only): the AppKit bridge, the window and the app.
 //!
 //! `unsafe` is denied here and forbidden in every module outside the
 //! platform bridge; every block there carries a `// SAFETY:` comment.
@@ -17,3 +18,7 @@ pub mod args;
 pub mod events;
 pub mod frame_bytes;
 pub mod runtime;
+
+#[cfg(target_os = "macos")]
+#[allow(unsafe_code)]
+pub mod platform;
