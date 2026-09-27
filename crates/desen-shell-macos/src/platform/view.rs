@@ -103,10 +103,12 @@ pub struct ViewState {
 }
 
 impl ViewState {
-    pub fn new(session: Session, trace: Option<Rc<Trace>>) -> ViewState {
+    /// The state of a view whose `session` was opened at a time `clock`
+    /// read, so the messages that follow never go back from it.
+    pub fn new(session: Session, clock: Clock, trace: Option<Rc<Trace>>) -> ViewState {
         ViewState {
             session: RefCell::new(Some(session)),
-            clock: RefCell::new(Clock::new()),
+            clock: RefCell::new(clock),
             pending: RefCell::new(VecDeque::new()),
             pointer: RefCell::new(PointerTracker::new()),
             magnify: RefCell::new(MagnifyTracker::new()),

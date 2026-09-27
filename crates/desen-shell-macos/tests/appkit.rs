@@ -23,6 +23,7 @@ fn main() {
     use desen_shell::raster::Raster;
     use desen_shell_macos::platform::objc::{MainThread, NSRect, autoreleasepool};
     use desen_shell_macos::platform::view::{DesenView, ViewState};
+    use desen_shell_macos::runtime::clock::Clock;
     use desen_shell_macos::runtime::environment::Readings;
     use desen_shell_macos::runtime::load::Archives;
     use desen_shell_macos::runtime::session::Session;
@@ -90,7 +91,7 @@ fn main() {
         let archives = Archives { given: Some(b"archive".to_vec()), bundled: None };
         let session = Session::with_host(host, 1.0, archives, DataDir::new(data.clone()));
         let frame = NSRect::new(0.0, 0.0, 320.0, 200.0);
-        let view = DesenView::new(mt, frame, ViewState::new(session, None)).unwrap();
+        let view = DesenView::new(mt, frame, ViewState::new(session, Clock::new(), None)).unwrap();
         assert!(!view.layer().is_null(), "the view hosts a layer");
         let launched = view
             .with_state(|s| {

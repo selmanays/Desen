@@ -141,7 +141,8 @@ fn start(mt: MainThread, options: &Options) -> Result<(ExitCode, Option<Weak<Tra
         }
     };
     let archives = Archives { given, bundled: bundle.resource("app", "dsnpkg").map(PathBuf::from) };
-    let mut session = Session::open(Clock::new().now(), archives, data);
+    let mut clock = Clock::new();
+    let mut session = Session::open(clock.now(), archives, data);
     for problem in session.take_problems() {
         report(&problem.0);
     }
@@ -166,8 +167,8 @@ fn start(mt: MainThread, options: &Options) -> Result<(ExitCode, Option<Weak<Tra
     let size = NSSize { width, height };
     let window = NSWindow::new(mt, size, MIN_SIZE, &name)?;
     let trace = smoke.map(|_| Rc::new(Trace::default()));
-    let view =
-        DesenView::new(mt, NSRect::new(0.0, 0.0, width, height), ViewState::new(session, trace.clone()))?;
+    let state = ViewState::new(session, clock, trace.clone());
+    let view = DesenView::new(mt, NSRect::new(0.0, 0.0, width, height), state)?;
     // The display link comes autoreleased: its pool ends before the run.
     autoreleasepool(|| view.attach(&window))?;
     match smoke {
