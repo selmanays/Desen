@@ -5,10 +5,16 @@
 //!   Frame commands (em units, y down; spec 09 §3.2 item 8).
 //! - `bundled`: BUNDLED_FONTS and face selection (TX2, TX3).
 //! - `shape`: glyphs, positions and clusters for a run of text.
+//! - `registry`: the faces of an engine instance under stable ids, and
+//!   their outlines for paint.
+//! - `paragraph`: a text in one style laid out in a box: line breaking,
+//!   alignment, truncation, carets, hit testing and glyphs for paint.
 
 pub mod bundled;
 pub mod face;
 pub mod font;
+pub mod paragraph;
+pub mod registry;
 pub mod shape;
 
 pub use bundled::{
@@ -16,6 +22,11 @@ pub use bundled::{
 };
 pub use face::{Face, FaceMetrics, LineMetrics, SYNTHETIC_OBLIQUE_SHEAR, outline_commands};
 pub use font::{Axis, Font, FontError, FontMetrics, GlyphClass, GlyphId, OutlinePoint, RawOutline, Tag};
+pub use paragraph::{
+    Affinity, Caret, DecorationLine, DecorationSpan, GlyphLine, Hit, LineInfo, Overflow, Paragraph,
+    ParagraphKind, TextAlign, TextBox, TextMetrics, TextStyle, VerticalAlign, Wrapping,
+};
+pub use registry::{FaceId, FontRegistry, RegisteredFace};
 pub use shape::{Cluster, ShapeOptions, ShapedGlyph, ShapedRun, advance, fallback_face, shape};
 
 #[cfg(test)]

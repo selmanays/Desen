@@ -1,0 +1,324 @@
+//! Width-independent work: grapheme clusters, per-grapheme font fallback
+//! (TX4), shaping per run of one face and script, and the vertical metrics
+//! of each face used (TX5).
+
+use crate::text::bundled::BundledFamily;
+use crate::text::font::Tag;
+use crate::text::registry::{FaceId, FontRegistry};
+use crate::text::shape::{ShapeOptions, shape};
+use crate::unicode::{GeneralCategory, general_category, graphemes};
+
+use super::script::script_tags;
+use super::style::TextStyle;
+
+/// The grapheme hangs past the line end at a soft wrap and does not count
+/// toward fit (spaces other than no-break spaces, and tabs).
+pub(super) const HANG: u8 = 1;
+/// The grapheme is a word separator that `justify` stretches (TX8).
+pub(super) const GAP: u8 = 2;
+/// The grapheme is a line terminator (UAX #14 BK, CR, LF, NL): a hard break
+/// that is never drawn.
+pub(super) const TERMINATOR: u8 = 4;
+
+/// A face a paragraph uses, with its metrics at the paragraph's size.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct UsedFace {
+    pub id: FaceId,
+    pub ascent: f64,
+    pub descent: f64,
+    /// The half-leading box above and below the baseline (TX5).
+    pub above: f64,
+    pub below: f64,
+    /// Top edge (down from the baseline) and thickness of the underline
+    /// (`post`) and the strikethrough (`OS/2`) in px (TX7).
+    pub underline: (f64, f64),
+    pub strikeout: (f64, f64),
+}
+
+/// A glyph of a grapheme: `dx` from the grapheme's pen position and `dy`
+/// from the baseline, down, in px.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct GlyphPiece {
+    pub glyph: u16,
+    pub dx: f64,
+    pub dy: f64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct Grapheme {
+    /// Byte range in the text.
+    pub start: usize,
+    pub end: usize,
+    /// Index into `Shaped::faces`.
+    pub face: usize,
+    /// Range of `Shaped::glyphs`.
+    pub glyph_start: usize,
+    pub glyph_end: usize,
+    pub advance: f64,
+    pub flags: u8,
+}
+
+impl Grapheme {
+    pub fn has(&self, flag: u8) -> bool {
+        self.flags & flag != 0
+    }
+}
+
+/// A short text shaped on its own: the ellipsis of TX10.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub(super) struct Piece {
+    /// Index into `Shaped::faces`.
+    pub face: usize,
+    pub glyphs: Vec<GlyphPiece>,
+    pub advance: f64,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct Shaped {
+    /// `faces[0]` is the requested family's face: it draws `.notdef`, sets
+    /// the metrics of lines without drawn graphemes and gives decorations
+    /// their metrics.
+    pub faces: Vec<UsedFace>,
+    pub graphemes: Vec<Grapheme>,
+    pub glyphs: Vec<GlyphPiece>,
+    /// "…" (U+2026) in the paragraph's style (TX10).
+    pub ellipsis: Piece,
+    /// The advance of a space: the width a selected line terminator shows.
+    pub space: f64,
+}
+
+/// UAX #14 classes BK, CR, LF and NL.
+fn is_terminator(c: char) -> bool {
+    matches!(c, '\n' | '\u{B}' | '\u{C}' | '\r' | '\u{85}' | '\u{2028}' | '\u{2029}')
+}
+
+/// Spaces that hang at a soft wrap: space separators except the no-break
+/// spaces (UAX #14 GL), and the tab.
+fn is_hanging(c: char) -> bool {
+    c == '\t'
+        || (general_category(c) == GeneralCategory::Zs && !matches!(c, '\u{A0}' | '\u{2007}' | '\u{202F}'))
+}
+
+/// The word-separator characters that `justify` stretches, as CSS Text 3
+/// lists them.
+fn is_word_separator(c: char) -> bool {
+    matches!(c, ' ' | '\u{A0}' | '\u{1361}' | '\u{10100}' | '\u{10101}' | '\u{1039F}' | '\u{1091F}')
+}
+
+fn classify(cluster: &str) -> u8 {
+    let Some(first) = cluster.chars().next() else { return 0 };
+    if is_terminator(first) {
+        return TERMINATOR;
+    }
+    let mut flags = 0;
+    if cluster.chars().all(is_hanging) {
+        flags |= HANG;
+    }
+    if is_word_separator(first) {
+        flags |= GAP;
+    }
+    flags
+}
+
+fn used_face(fonts: &FontRegistry, id: FaceId, style: &TextStyle) -> UsedFace {
+    let Some(face) = fonts.face(id) else {
+        return UsedFace {
+            id,
+            ascent: 0.0,
+            descent: 0.0,
+            above: 0.0,
+            below: 0.0,
+            underline: (0.0, 0.0),
+            strikeout: (0.0, 0.0),
+        };
+    };
+    let size = style.size;
+    let line = face.line_metrics(size);
+    let glyph_height = line.ascent + line.descent;
+    let height = match style.line_height {
+        Some(multiple) => multiple * size,
+        None => line.height(),
+    };
+    let half = (height - glyph_height) / 2.0;
+    let metrics = face.metrics();
+    let scale = if metrics.units_per_em > 0.0 { size / metrics.units_per_em } else { 0.0 };
+    UsedFace {
+        id,
+        ascent: line.ascent,
+        descent: line.descent,
+        above: line.ascent + half,
+        below: line.descent + half,
+        underline: (-metrics.underline_position * scale + 0.0, metrics.underline_thickness * scale),
+        strikeout: (-metrics.strikeout_position * scale + 0.0, metrics.strikeout_thickness * scale),
+    }
+}
+
+struct Faces<'a> {
+    fonts: &'a FontRegistry,
+    style: &'a TextStyle,
+    /// TX4's chain: the requested family's face, then `sans` (the `emoji`
+    /// family is not bundled yet).
+    chain: Vec<FaceId>,
+    used: Vec<UsedFace>,
+}
+
+impl Faces<'_> {
+    fn index_of(&mut self, id: FaceId) -> usize {
+        if let Some(index) = self.used.iter().position(|f| f.id == id) {
+            return index;
+        }
+        self.used.push(used_face(self.fonts, id, self.style));
+        self.used.len() - 1
+    }
+
+    /// TX4: the first face of the chain whose `cmap` maps every code point
+    /// of `cluster`; the requested family's face (drawing `.notdef`) when
+    /// none does.
+    fn for_cluster(&mut self, cluster: &str) -> usize {
+        let id = self
+            .chain
+            .iter()
+            .copied()
+            .find(|&id| self.fonts.face(id).is_some_and(|face| face.covers(cluster)))
+            .or_else(|| self.chain.first().copied());
+        match id {
+            Some(id) => self.index_of(id),
+            None => 0,
+        }
+    }
+}
+
+/// Shapes `text` alone as one run, for the ellipsis and the space.
+fn shape_piece(faces: &mut Faces<'_>, text: &str) -> Piece {
+    let face_index = faces.for_cluster(text);
+    let mut piece = Piece { face: face_index, glyphs: Vec::new(), advance: 0.0 };
+    let Some(face) = faces.used.get(face_index).and_then(|f| faces.fonts.face(f.id)) else {
+        return piece;
+    };
+    let run = shape(face, faces.style.size, text, &ShapeOptions::default());
+    let mut pen = 0.0;
+    for g in &run.glyphs {
+        piece.glyphs.push(GlyphPiece { glyph: g.glyph.0, dx: pen + g.x_offset, dy: g.y_offset });
+        pen += g.advance;
+    }
+    piece.advance = run.advance;
+    piece
+}
+
+/// Shapes `text` in `style` (sanitized) with the registry's faces.
+pub(super) fn shape_text(fonts: &FontRegistry, text: &str, style: &TextStyle) -> Shaped {
+    let mut chain = Vec::with_capacity(2);
+    for id in [
+        fonts.select(style.family, style.weight, style.italic),
+        fonts.select(BundledFamily::Sans, style.weight, style.italic),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        if !chain.contains(&id) {
+            chain.push(id);
+        }
+    }
+    let primary = chain.first().copied().unwrap_or(FaceId(u32::MAX));
+    let mut faces = Faces { fonts, style, chain, used: Vec::new() };
+    faces.index_of(primary);
+
+    let mut clusters: Vec<Grapheme> = Vec::new();
+    for (start, cluster) in graphemes(text) {
+        let flags = classify(cluster);
+        let face = if flags & TERMINATOR != 0 { 0 } else { faces.for_cluster(cluster) };
+        clusters.push(Grapheme {
+            start,
+            end: start + cluster.len(),
+            face,
+            glyph_start: 0,
+            glyph_end: 0,
+            advance: 0.0,
+            flags,
+        });
+    }
+
+    let tags = script_tags(text, &clusters);
+    let mut glyphs: Vec<GlyphPiece> = Vec::with_capacity(text.len());
+    let mut starts: Vec<usize> = Vec::new();
+    let mut first = 0;
+    while first < clusters.len() {
+        let Some(head) = clusters.get(first).copied() else { break };
+        let tag = tags.get(first).copied().unwrap_or(Tag(*b"latn"));
+        if head.has(TERMINATOR) {
+            if let Some(g) = clusters.get_mut(first) {
+                g.glyph_start = glyphs.len();
+                g.glyph_end = glyphs.len();
+            }
+            first += 1;
+            continue;
+        }
+        let mut last = first + 1;
+        while let Some(next) = clusters.get(last) {
+            let same_tag = tags.get(last).is_some_and(|t| *t == tag);
+            if next.has(TERMINATOR) || next.face != head.face || !same_tag {
+                break;
+            }
+            last += 1;
+        }
+        let run_start = head.start;
+        let run_end = clusters.get(last - 1).map_or(run_start, |g| g.end);
+        starts.clear();
+        starts.extend(clusters.get(first..last).unwrap_or_default().iter().map(|g| g.start - run_start));
+        let face = faces.used.get(head.face).and_then(|f| fonts.face(f.id));
+        let run_text = text.get(run_start..run_end).unwrap_or_default();
+        if let Some(face) = face {
+            let run = shape(face, style.size, run_text, &ShapeOptions { script: tag, clusters: &starts });
+            assign_glyphs(&run, run_start, clusters.get_mut(first..last).unwrap_or_default(), &mut glyphs);
+        }
+        first = last;
+    }
+
+    let ellipsis = shape_piece(&mut faces, "\u{2026}");
+    let space = shape_piece(&mut faces, " ").advance;
+    Shaped { faces: faces.used, graphemes: clusters, glyphs, ellipsis, space }
+}
+
+/// Hands a shaped run's glyphs to the graphemes they belong to. Glyphs come
+/// in logical order and each names the byte offset of its cluster, which is
+/// a grapheme start.
+fn assign_glyphs(
+    run: &crate::text::shape::ShapedRun,
+    run_start: usize,
+    graphemes: &mut [Grapheme],
+    glyphs: &mut Vec<GlyphPiece>,
+) {
+    let mut index = 0;
+    let mut pen = 0.0;
+    let mut grapheme_pen = 0.0;
+    if let Some(g) = graphemes.first_mut() {
+        g.glyph_start = glyphs.len();
+        g.glyph_end = glyphs.len();
+    }
+    for shaped in &run.glyphs {
+        let at = run_start + shaped.cluster;
+        while graphemes.get(index).is_some_and(|g| g.end <= at) && index + 1 < graphemes.len() {
+            index += 1;
+            grapheme_pen = pen;
+            if let Some(g) = graphemes.get_mut(index) {
+                g.glyph_start = glyphs.len();
+                g.glyph_end = glyphs.len();
+            }
+        }
+        glyphs.push(GlyphPiece {
+            glyph: shaped.glyph.0,
+            dx: pen - grapheme_pen + shaped.x_offset,
+            dy: shaped.y_offset,
+        });
+        if let Some(g) = graphemes.get_mut(index) {
+            g.glyph_end = glyphs.len();
+            g.advance += shaped.advance;
+        }
+        pen += shaped.advance;
+    }
+    // Graphemes after the last glyph (none in practice) stay empty.
+    for g in graphemes.iter_mut().skip(index + 1) {
+        g.glyph_start = glyphs.len();
+        g.glyph_end = glyphs.len();
+    }
+}
