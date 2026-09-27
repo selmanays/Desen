@@ -1,0 +1,17 @@
+# Scripts.txt (Hiragana only)
+# Unicode 16.0.0 subset rebuilt for the Desen engine by
+# tools/unicode/extract_ucd.py; see tools/unicode/README.md.
+# Source: Node regular expressions (ICU 77.1, Unicode 16.0)
+# This is not the official UCD file; an official UCD 16.0.0 file of the
+# same name can replace it.
+# ICU Unicode version at extraction: 17.0.0
+# Python unicodedata version: 16.0.0
+
+# Property: Hiragana
+3041..3096     ; Hiragana
+309D..309F     ; Hiragana
+1B001..1B11F   ; Hiragana
+1B132          ; Hiragana
+1B150..1B152   ; Hiragana
+1F200          ; Hiragana
+
