@@ -16,6 +16,12 @@ fn main() -> ExitCode {
             print_usage();
             ExitCode::SUCCESS
         }
+        // The CLI's engine version (09 §11 item 6).
+        Some("--version") => {
+            let (major, minor, patch) = desen_core::engine::load::ENGINE_VERSION;
+            println!("desen {major}.{minor}.{patch}");
+            ExitCode::SUCCESS
+        }
         Some(command @ ("check" | "fmt")) => package_command(command, &args[1..]),
         Some("serve") => match serve::parse_args(&args[1..]).and_then(|options| serve::run(&options)) {
             Ok(()) => ExitCode::SUCCESS,
