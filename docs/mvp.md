@@ -126,7 +126,7 @@ UX'e odaklanılmaz; önce çalıştığı görülür, UX sonra iyileştirilir.
 - Desen'in function library'si şunları içermeli: bir değerin metnini parse etmek, bir değeri canonical metne çevirmek ve bir değeri bir property'nin type'ına göre kontrol etmek.
 - `uid()` her açılışta farklı bir başlangıç değeri almalı; yoksa yeni thing'ler kayıtlı thing'lerle aynı kimliği alabilir.
 - Cihazda saklama 1 MB'ı aşarsa kayıt sessizce başarısız olmamalı.
-- Sağ panelde yüzlerce satır var. Seçim her değiştiğinde bunların hepsinin yeniden kurulması performans açısından ölçülmeli.
+- Sağ panelde yüzlerce satır var. Seçim değişince satırlar mount'lu kalır; seçim değişikliğinin süresi `playground_switch_times` ile ölçülür.
 - Sıfır dependency ile text input (caret, selection, IME) yazmak MVP'nin en büyük mühendislik parçası.
 
 ## Desen diliyle yazılmış hali

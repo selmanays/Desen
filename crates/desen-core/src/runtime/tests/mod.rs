@@ -2,6 +2,7 @@
 
 mod basics;
 mod leaves;
+mod lists;
 mod playground;
 mod rules;
 

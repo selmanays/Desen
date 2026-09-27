@@ -1,6 +1,6 @@
 # MVP 2: İlk uygulama denemesi
 
-Son güncelleme: 2026-09-27 · Durum: plan, onay bekliyor
+Son güncelleme: 2026-09-27 · Durum: onaylandı, S0 sürüyor
 
 İlk MVP'de Desen diliyle yazılmış bir editörün çalıştığı kanıtlandı. MVP 2 vizyonun henüz kanıtlanmamış iki iddiasını ayrı ayrı ölçer ([founder-questions.md](founder-questions.md)):
 
@@ -40,7 +40,7 @@ Playground'a, testlerine ve kayıtlı tasarımınıza hiçbir aşamada dokunulma
 | Alan | Kural |
 |---|---|
 | Kayıtlı tasarım | İlk iş, :8000'deki kayıtlı tasarımın yedeği `.work/backup/`'a alınır (zorunlu). Web denemeleri :8000'de değil, yedekten yüklenen ayrı bir portta yapılır. :8000 ancak ekransız uyumluluk testi geçtikten sonra açılır. |
-| Klasörler | Deneme `trials/` altında durur: cevap anahtarı olan package, `bindings.json`'lar, yerel API. Tasarımcının çıktıları `.work/` ya da `target/` altına yazılır. `playground.desen/`, `docs/samples/` ve `web/` değişmez. |
+| Klasörler | Deneme `trials/` altında durur: cevap anahtarı olan package, `bindings.json`'lar, yerel API. Tasarımcının çıktıları `.work/` ya da `target/` altına yazılır. `playground.desen/` ve `docs/samples/` değişmez. Deneme build çıktılarını `web/`'e değil `target/trial-web/`'e yazar; web shell'in kodu (`web/*.js`) sadece genel ve geriye uyumlu eklemelerle değişir. |
 | Package'lar | Kimlikler `desen/tasks-trial` ve `desen/editor-trial`; saklama adresleri playground'unkiyle çakışamaz. `desen/playground` kimliğini kullanan bir deneme package'ı kapıda reddedilir. |
 | Portlar | Uygulama 8001, deneme editörü 8002, tasarımcının uygulaması 8003, API 8787. Her port ayrı bir origin olduğu için tarayıcı depolaması, kota ve son başarılı arşiv önbelleği ayrışır. Script 8000'i reddeder. Geliştirme sayfaları, önbellekteki eski arşive sessizce düşmeyi kapatan bir seçenekle açılır; böylece yanlış bir "geçti" oluşamaz. |
 | `bindings.json` | Sayfa adresindeki bir parametreyle verilir (`?bindings=`), mevcut `?package=` gibi. Verilmezse playground'un yükleme yolu birebir aynı kalır. |

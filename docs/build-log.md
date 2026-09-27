@@ -4,17 +4,37 @@ MVP'nin inşası sırasında yapılanların kısa kaydı. En yeni kayıt en üst
 
 ## 2026-09-27
 
-**14:00 — macOS shell başladı.** Kurucu onayladı. İkinci bir shell, core'un web'e özgü varsayım taşımadığını sürekli kanıtlayacak. AppKit'e hiçbir kütüphane olmadan, doğrudan Objective-C runtime'ı üzerinden bağlanılıyor (decisions.md #6). İlk parti temeli kuruyor: pencere, piksellerin ekrana basılması, ekranın yenilenme hızında tick, package yükleme ve launch, mouse ve trackpad (web'in veremediği kaydırma fazları ve momentum dahil), boyut ve Retina ölçeği, diskte kalıcılık. İkinci parti klavyeyi, IME ile metin girişini, panoyu, imleci, menüleri ve platform ayarlarını ekleyecek.
+**13:54 — Performans yol haritasının 1. adımı tamam.** Dört dal birleşti; 1.000 test geçiyor. Ölçümler release build'de, native:
 
-**13:40 — Web'de içerik kararı** ([web.md](web.md)). Kurucunun sorusu üzerine arama motorlarının ve ajanların sayfaları nasıl okuduğu kaynaklarıyla araştırıldı ve bağımsız olarak sorgulandı. Sorunun kaynağı tembellik değil, canvas ve içeriksiz sunucu yanıtı. Sunucuda gerçek HTML zorunlu oldu; tarayıcı devralırken içerik azalmıyor; sonuç sayfalarının URL'i var; font'lar wasm'dan çıkıyor. Performans tasarımının sayfada aramayı erteleyen D12 kararı geri çekildi.
+| | Önce | Sonra |
+|---|---|---|
+| Playground: panel açılışı (1.196 thing kurulur) | 60 ms | 31 ms |
+| Playground: seçim değişimi | 70–80 ms | 2,5 ms |
+| Playground: Enter ile commit | 7,6 ms | 5,6 ms |
+| 10.000 öğe: açılış | 3,8 sn | 0,37 sn |
+| 10.000 öğe: bir öğeyi düzenlemek | 0,85–1,8 sn | 88 ms |
+| 10.000 öğe: kaydırma karesi | 371 ms | 133 ms |
 
-**13:05 — 5. dalga birleşti.** 961 test geçiyor, `scripts/check.sh` yeşil.
+- **Property modeli:** Atanamayan property'ler artık reaktif node yaratmıyor; thing başına node sayısı 58'den 14,5'e düştü. Property'ler string yerine derlemede doğrulanan sayısal kimliklerle taşınıyor.
+- **Metin:** Sadece gereken an şekilleniyor; şekillenmiş metin paylaşılan, sınırlı bir önbellekte tutuluyor. Panel açılışında şekillenen paragraf 792'den 72'ye indi.
+- **Algoritmalar:** Anahtar eşleştirme, reaktif graf ve state hücresi sayımı karesel olmaktan çıktı; 10.000 öğede ölçümler artık doğrusal büyüyor.
+- **Playground:** Satırlar path'le anahtarlanıyor ve seçim değişince yerinde kalıyor.
+- **Doğrulama:** Her dalda çıktıların birebir aynı kaldığı, kare, piksel ve semantics özetleriyle doğrulandı.
+- **Kalan:** 10.000 öğede kaydırma hâlâ O(N). Engine her karede bütün thing'leri yokluyor. Bunu yol haritasının 4–6. adımları çözer.
+
+**13:40 — MVP 2 onaylandı, S0 başladı** ([mvp-2.md](mvp-2.md)). Kurucu küçük uygulama denemesini onayladı. Uygulama içi tarayıcıdaki playground kaydı `.work/backup/`'a yedeklendi. S0; iskeleti, yerel API'yi, deneme scriptini ve playground'u koruyan kapıları kuruyor. Ardından ikinci bir ajan, playground'u bilerek bozarak kapıların bunu yakaladığını kanıtlayacak. A1, macOS shell'in temeli birleşince; A4, performans dalgasının son ajanı birleşince başlayacak.
+
+**13:27 — macOS shell başladı.** Kurucu onayladı. İkinci bir shell, core'un web'e özgü varsayım taşımadığını sürekli kanıtlayacak. AppKit'e hiçbir kütüphane olmadan, doğrudan Objective-C runtime'ı üzerinden bağlanılıyor (decisions.md #6). İlk parti temeli kuruyor: pencere, piksellerin ekrana basılması, ekranın yenilenme hızında tick, package yükleme ve launch, mouse ve trackpad (web'in veremediği kaydırma fazları ve momentum dahil), boyut ve Retina ölçeği, diskte kalıcılık. İkinci parti klavyeyi, IME ile metin girişini, panoyu, imleci, menüleri ve platform ayarlarını ekleyecek.
+
+**13:21 — Web'de içerik kararı** ([web.md](web.md)). Kurucunun sorusu üzerine arama motorlarının ve ajanların sayfaları nasıl okuduğu kaynaklarıyla araştırıldı ve bağımsız olarak sorgulandı. Sorunun kaynağı tembellik değil, canvas ve içeriksiz sunucu yanıtı. Sunucuda gerçek HTML zorunlu oldu; tarayıcı devralırken içerik azalmıyor; sonuç sayfalarının URL'i var; font'lar wasm'dan çıkıyor. Performans tasarımının sayfada aramayı erteleyen D12 kararı geri çekildi.
+
+**12:56 — 5. dalga birleşti.** 961 test geçiyor, `scripts/check.sh` yeşil.
 - **Layout artık derinlikte üstel değil.** Baseline'lar layout başına bir kez çözülüyor. Ölçülen boyutlar layout sonuna kadar saklanıyor. Bir flow çocuklarını sadece okuduğu kadar ölçüyor. Eskiden 64 seviye iç içe baseline satırı 60 saniyede bitmiyordu; şimdi 256 seviye yaklaşık 0,5 ms sürüyor. Her flow ve hizalama türü 256 derinlikte zaman sınırıyla test ediliyor. Sonuçların değişmediği, bütün layout sahnelerinin ve 1.500 rastgele ağacın çıktısının birebir karşılaştırılmasıyla ve basit bir referans çözücüye karşı rastgele testlerle doğrulandı.
 - **Metin girişi.** Focus bir layout task'ında kaybolunca IME'nin bitmiş metni artık kaybolmuyor. Aynı türden dört hata daha düzeldi: bir outcome'un yarısı hesaplanıp atılıyordu. Yapıştırmanın `position`'ı son pointer konumunu veriyor.
 
-**12:10 — Tembel maddeleşmenin tasarımı kabul edildi** ([performance.md](performance.md)). Üç yaklaşım yazıldı ve üç mercekten (anlam, ölçek, vizyon) değerlendirildi. Kazanan tasarımda "mount" dilin kavramı olarak kalıyor ve anlamı değişmiyor. Engine'in bir thing için kurduğu her şey, gözlenemeyen bir önbellek oluyor. `scroll.virtualization` kalkıyor ve her scroller otomatik olarak ayıklıyor. Maliyet sınırları spec'e karmaşıklık garantisi olarak giriyor. Reddedilen tasarım, ekran dışındaki öğeleri uyutuyordu; aramaların `none` dönmesi ve lifecycle'ın kaydırmaya bağlı olması tasarımın anlamını değiştiriyordu. Spec değişiklikleri engine'le birlikte, yol haritasının adımlarında girecek.
+**12:08 — Tembel maddeleşmenin tasarımı kabul edildi** ([performance.md](performance.md)). Üç yaklaşım yazıldı ve üç mercekten (anlam, ölçek, vizyon) değerlendirildi. Kazanan tasarımda "mount" dilin kavramı olarak kalıyor ve anlamı değişmiyor. Engine'in bir thing için kurduğu her şey, gözlenemeyen bir önbellek oluyor. `scroll.virtualization` kalkıyor ve her scroller otomatik olarak ayıklıyor. Maliyet sınırları spec'e karmaşıklık garantisi olarak giriyor. Reddedilen tasarım, ekran dışındaki öğeleri uyutuyordu; aramaların `none` dönmesi ve lifecycle'ın kaydırmaya bağlı olması tasarımın anlamını değiştiriyordu. Spec değişiklikleri engine'le birlikte, yol haritasının adımlarında girecek.
 
-**10:40 — Performans araştırması.** Playground'da seçim karesi yaklaşık 60 ms sürüyordu. Ölçüm, profil ve 100–10.000 öğelik liste testleriyle incelendi:
+**11:24 — Performans araştırması.** Playground'da seçim karesi yaklaşık 60 ms sürüyordu. Ölçüm, profil ve 100–10.000 öğelik liste testleriyle incelendi:
 - Karenin %73'ü engine'in her thing'in yaklaşık 50 property'sini okumasıydı. Bu okumaların %88'i atanmamış property'lerdi ve her biri kalıcı bir reaktif node yaratıyordu. Layout %1, çizim %2 sürüyordu.
 - Üç yerel düzeltmenin prototipi kareyi, piksel aynı kalarak 70 ms'den 32 ms'ye indirdi. Panel satırlarını path'e göre anahtarlamak seçim değişimini 80 ms'den 5 ms'ye indirdi.
 - Büyük listelerde engine ölçeklenmiyor. 1.000 öğede kaydırma karesi 16 ms, 10.000'de 371 ms; tek bir öğeyi düzenlemek karesel büyüyor. Üç sebebi var: sanallaştırma öğeleri kurmayı atlamıyor; engine her karede bütün thing'leri yokluyor; anahtar eşleştirmede karesel kod var.
@@ -152,6 +172,7 @@ Bu dalganın ortak arayüzleri önce yazıldı:
 Spec'e göre engine'in henüz yapmadığı ya da geç yaptığı şeyler. Her biri düzeltilecek; kapananlar buradan silinir.
 - **Metin girişi.** Tekerlek, çift tık sonrası, pencere focus kaybı, autoscroll ve layout task'ları, bir handler'ın odaktaki input'a yazdığını modelle hemen eşitlemiyor. Bir satır değişikliğiyle (readonly, düzenlenemez) biten bir session commit'ini bir task geç yapıyor (06 §9.3 madde 3). Core bir composition'ı kendisi bitirince shell'e `reset` göndermiyor (09 §6.1 madde 5).
 - **Scroll.** Ayıklanmış bir öğeye focus ya da `scroll` hedefi gidince öğe, hedef hesaplanmadan önce yerleşmiyor (S7 madde 7). Bir reveal ile anchor'ın üstüne ekleme aynı layout'a düşerse gösterilen thing görünüm dışında kalabiliyor (S13). İkisi de performans yol haritasının 4. adımında ele alınıyor ([performance.md](performance.md)).
+- **Anahtarlı liste.** Aynı task'ta bir kopya silinip başka bir kopya onun anahtarına yeniden adlandırılırsa iki kopya da aynı anahtarda kalıyor. Spec bu durumu da açıkça söylemiyor (07 §9 madde 5); beklenen kural, yeniden adlandırılanın anahtarı alması ve diğerinin unmount olmasıdır.
 - **Bind leaf'ler.** Controlled'dan uncontrolled'a geçen bir leaf son effective değerini tutmuyor (schema/00 §9.3 madde 5). Tasarımın yazdığı zoom değişikliklerinde görünümün merkezine göre offset düzeltmesi yok (S6). İkisi de playground'da oluşmuyor.
 
 ## Açık kararlar (sabah onayın gereken)

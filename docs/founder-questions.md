@@ -84,14 +84,14 @@ Yerelleştirmeye bağlı URL biçimi, yerelleştirme kararıyla birlikte açık 
 
 **Karar.** Satırlar sadece path'e göre anahtarlanır ve satır state'i seçim değişince açıkça sıfırlanır. Tuzağın kendisini tembel maddeleşme ve ucuz mount kapatır.
 
-**Durum.** Uygulanıyor.
+**Durum.** Kapandı. Seçim değişimi 70–80 ms'den 2,5 ms'ye indi; tuzağın mimari çözümü [performance.md](performance.md) yol haritasında.
 
 ## 2026-09-27 — 57 ms'lik kare mimaride çözülmesi gereken bir sorun mu?
 
 **Soru.** Seçim karesinin 57 ms sürmesi, Trendyol ve Amazon gibi müşterileri hedeflememize engel mi?
 
 **Açığa çıkardığı.**
-- Ölçüm, profil ve 100–10.000 öğelik liste testleri yapıldı ([build-log.md](build-log.md), 27 Eylül 10:40).
+- Ölçüm, profil ve 100–10.000 öğelik liste testleri yapıldı ([build-log.md](build-log.md), 27 Eylül 11:24).
 - Temel sağlam: reaktif çekirdek, anahtarlı kimlik, frame modeli ve core ile renderer arasındaki ayrım.
 - Bugünkü engine büyük listelerde ölçeklenmiyor. 10.000 öğede kaydırma karesi 371 ms, bellek 1,2 GB. Üç sebebi var:
   - sanallaştırma öğeleri kurmayı atlamıyor;
@@ -107,4 +107,4 @@ Yerelleştirmeye bağlı URL biçimi, yerelleştirme kararıyla birlikte açık 
 
 Tasarım [performance.md](performance.md)'dedir.
 
-**Durum.** Uygulanıyor.
+**Durum.** Uygulanıyor. Yol haritasının 1. adımından sonra panel açılışı 31 ms, seçim değişimi 2,5 ms; 10.000 öğede kaydırma hâlâ O(N) ve sonraki adımları bekliyor.
