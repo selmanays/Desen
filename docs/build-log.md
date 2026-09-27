@@ -4,6 +4,13 @@ MVP'nin inşası sırasında yapılanların kısa kaydı. En yeni kayıt en üst
 
 ## 2026-09-27
 
+**20:23 — Metin girişinin üç eksiği kapandı.**
+- Her task'ın sonunda odaktaki input, task'ın değere ve satırlara yazdıklarıyla eşitleniyor; environment task'ı da dahil.
+- Satırlar son layout'tan değil, o anki değerlerinden okunuyor. Bir satırla biten session commit'ini onu bitiren task'ta yapıyor (06 §9.3 madde 3).
+- Core bir composition'ı kendisi bitirince session `reset: true` taşıyor (09 §6.1 madde 5).
+- Playground çıktıları değişmedi, deneme kapısı yeşil.
+- Kalan iki sınır durumu "Bilinen eksikler"de.
+
 **17:36 — MVP 2 A1, web HTTP taşıması birleşti.**
 - `http` request'i sınıra ve web wire'ına eklendi (etiket 15; eski fixture'lar baytı baytına aynı).
 - Web shell request'i fetch ile gönderiyor: head gelene kadar timeout, `http-cancel`, `credentials: omit`, önbellek yok, sıralı response parçaları, multipart ve WebSocket. Sadece https ve loopback http gidiyor.
@@ -192,7 +199,7 @@ Bu dalganın ortak arayüzleri önce yazıldı:
 ## Bilinen eksikler
 
 Spec'e göre engine'in henüz yapmadığı ya da geç yaptığı şeyler. Her biri düzeltilecek; kapananlar buradan silinir.
-- **Metin girişi.** Tekerlek, çift tık sonrası, pencere focus kaybı, autoscroll ve layout task'ları, bir handler'ın odaktaki input'a yazdığını modelle hemen eşitlemiyor. Bir satır değişikliğiyle (readonly, düzenlenemez) biten bir session commit'ini bir task geç yapıyor (06 §9.3 madde 3). Core bir composition'ı kendisi bitirince shell'e `reset` göndermiyor (09 §6.1 madde 5).
+- **Metin girişi.** Bir task'ın watcher'larının odaktaki input'a yazdıkları ancak sonraki task'ta modele ulaşıyor; eşitleme settle'dan önce çalışıyor. Bir handler'ın yazdığı satırlar, aynı task'ın built-in düzenlemesine henüz yansımıyor. Pencere focus kaybının etkileri environment task'ında değil, hemen ardındaki task'ta çalışıyor (06 §5.11 madde 2).
 - **Scroll.** Ayıklanmış bir öğeye focus ya da `scroll` hedefi gidince öğe, hedef hesaplanmadan önce yerleşmiyor (S7 madde 7). Bir reveal ile anchor'ın üstüne ekleme aynı layout'a düşerse gösterilen thing görünüm dışında kalabiliyor (S13). İkisi de performans yol haritasının 4. adımında ele alınıyor ([performance.md](performance.md)).
 - **Anahtarlı liste.** Aynı task'ta bir kopya silinip başka bir kopya onun anahtarına yeniden adlandırılırsa iki kopya da aynı anahtarda kalıyor. Spec bu durumu da açıkça söylemiyor (07 §9 madde 5); beklenen kural, yeniden adlandırılanın anahtarı alması ve diğerinin unmount olmasıdır.
 - **Bind leaf'ler.** Controlled'dan uncontrolled'a geçen bir leaf son effective değerini tutmuyor (schema/00 §9.3 madde 5). Tasarımın yazdığı zoom değişikliklerinde görünümün merkezine göre offset düzeltmesi yok (S6). İkisi de playground'da oluşmuyor.
