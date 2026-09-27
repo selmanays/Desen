@@ -1,0 +1,629 @@
+//! Frame traversal: layers, parts and damage.
+
+use crate::composite::{Surface, apply_alpha_mask, composite_layer, fill_mask, over};
+use crate::geom::{Mat3, PixelRect};
+use crate::glyph::{self, Entry, GlyphCache, GlyphKey};
+use crate::paint::{Px, Shader, Unpaintable};
+use crate::path::{self, Flattener, Radii};
+use crate::raster::{Mask, Rasterizer, unit_to_u8};
+use crate::region::damage_region;
+use crate::{MAX_SIDE, RenderError, RenderReport, Skipped};
+use desen_frame::{
+    Blend, BorderStyle, Clip, Command, FillRule, Frame, GlyphResource, Layer, LayerColor, Paint, Part,
+    PartKind, PathPart, RectPart, Resource, Size, TextPart,
+};
+use std::collections::BTreeMap;
+
+/// Nested layers deeper than this are not painted.
+const MAX_DEPTH: u32 = 128;
+
+/// Paints frames into premultiplied RGBA8 buffers.
+///
+/// The renderer assumes the buffer passed to [`Renderer::render`] still holds
+/// the previous frame it painted, and repaints only the frame's damage. The
+/// first frame, a frame whose size changed and the first frame after
+/// [`Renderer::invalidate`] or an error repaint everything. Repainted pixels
+/// start transparent.
+#[derive(Debug, Default)]
+pub struct Renderer {
+    glyphs: BTreeMap<u64, GlyphResource>,
+    cache: GlyphCache,
+    last_size: Option<Size>,
+    frame_rect: PixelRect,
+    flattener: Flattener,
+    raster: Rasterizer,
+    masks: Vec<Mask>,
+    surfaces: Vec<Vec<u8>>,
+    colors: Vec<Px>,
+    damage: Vec<PixelRect>,
+    columns: Vec<f64>,
+    skipped: Skipped,
+}
+
+impl Renderer {
+    pub fn new() -> Renderer {
+        Renderer::default()
+    }
+
+    /// Makes the next frame repaint everything, for example after the
+    /// caller's buffer lost its content.
+    pub fn invalidate(&mut self) {
+        self.last_size = None;
+    }
+
+    /// Glyph resources currently held.
+    pub fn glyph_count(&self) -> usize {
+        self.glyphs.len()
+    }
+
+    /// Applies the frame's resources and paints its damage into `pixels`
+    /// (premultiplied RGBA8, row-major, `frame.size`).
+    pub fn render(&mut self, frame: &Frame, pixels: &mut [u8]) -> Result<RenderReport, RenderError> {
+        self.skipped = Skipped::NONE;
+        for resource in &frame.resources.add {
+            self.add_resource(resource);
+        }
+        let result = self.paint_frame(frame, pixels);
+        for id in &frame.resources.remove {
+            self.glyphs.remove(id);
+            self.cache.remove_glyph(*id);
+        }
+        if result.is_err() {
+            self.last_size = None;
+        }
+        result
+    }
+
+    fn add_resource(&mut self, resource: &Resource) {
+        if let Resource::Glyph(g) = resource {
+            self.cache.remove_glyph(g.id);
+            self.glyphs.insert(g.id, g.clone());
+        }
+    }
+
+    fn paint_frame(&mut self, frame: &Frame, pixels: &mut [u8]) -> Result<RenderReport, RenderError> {
+        let Size { width, height } = frame.size;
+        if width > MAX_SIDE || height > MAX_SIDE {
+            return Err(RenderError::TooLarge);
+        }
+        let expected = width as usize * height as usize * 4;
+        if pixels.len() != expected {
+            return Err(RenderError::BufferSize { expected, actual: pixels.len() });
+        }
+        let full = PixelRect::new(0, 0, width as i32, height as i32);
+        self.frame_rect = full;
+        let mut rects = std::mem::take(&mut self.damage);
+        if self.last_size == Some(frame.size) {
+            damage_region(&frame.damage, full, &mut rects);
+        } else {
+            rects.clear();
+            rects.push(full);
+        }
+        self.last_size = Some(frame.size);
+        let mut target = Surface { data: pixels, rect: full };
+        let mut painted = PixelRect::EMPTY;
+        for rect in &rects {
+            if rect.is_empty() {
+                continue;
+            }
+            target.clear(*rect);
+            self.paint_layer(&frame.root, &Mat3::IDENTITY, &mut target, *rect, 0);
+            painted = painted.union(rect);
+        }
+        self.damage = rects;
+        Ok(RenderReport { painted, skipped: self.skipped })
+    }
+
+    fn take_mask(&mut self) -> Mask {
+        self.masks.pop().unwrap_or_default()
+    }
+
+    fn take_surface(&mut self, rect: PixelRect) -> Vec<u8> {
+        let mut data = self.surfaces.pop().unwrap_or_default();
+        data.clear();
+        data.resize(rect.area() * 4, 0);
+        data
+    }
+
+    /// Paints `layer`, whose parent space maps to device px by `parent`,
+    /// onto `dst` inside `clip` (which lies inside `dst`).
+    fn paint_layer(
+        &mut self,
+        layer: &Layer,
+        parent: &Mat3,
+        dst: &mut Surface<'_>,
+        clip: PixelRect,
+        depth: u32,
+    ) {
+        if depth > MAX_DEPTH {
+            self.skipped.insert(Skipped::TOO_DEEP);
+            return;
+        }
+        let m = parent.mul(&Mat3::from_frame(&layer.transform));
+        if !m.is_finite() {
+            self.skipped.insert(Skipped::NON_FINITE);
+            return;
+        }
+        let opacity = unit_to_u8(layer.opacity);
+        if opacity == 0 || clip.is_empty() {
+            return;
+        }
+        if layer.blur > 0.0 {
+            self.skipped.insert(Skipped::LAYER_BLUR);
+        }
+        if !layer.filters.is_empty() {
+            self.skipped.insert(Skipped::FILTER);
+        }
+        if layer.backdrop.is_some() {
+            self.skipped.insert(Skipped::BACKDROP);
+        }
+
+        let mut clip = clip;
+        let mut clip_mask = None;
+        if let Some(c) = &layer.clip {
+            match self.layer_clip(c, &m, clip) {
+                LayerClip::Pixels(r) => clip = r,
+                LayerClip::Smooth(mask) => {
+                    clip = mask.rect;
+                    clip_mask = Some(mask);
+                }
+            }
+            if clip.is_empty() {
+                if let Some(mask) = clip_mask {
+                    self.masks.push(mask);
+                }
+                return;
+            }
+        }
+
+        let isolated =
+            opacity < 255 || clip_mask.is_some() || layer.mask.is_some() || layer.blend != Blend::Normal;
+        if !isolated {
+            self.paint_parts(&layer.parts, &m, dst, clip, depth);
+            return;
+        }
+
+        let mut data = self.take_surface(clip);
+        let mut surface = Surface { data: &mut data, rect: clip };
+        self.paint_parts(&layer.parts, &m, &mut surface, clip, depth);
+        if let Some(mask_layer) = &layer.mask {
+            let mut mask_data = self.take_surface(clip);
+            let mut mask_surface = Surface { data: &mut mask_data, rect: clip };
+            self.paint_layer(mask_layer, &m, &mut mask_surface, clip, depth + 1);
+            apply_alpha_mask(&mut surface, &mask_surface);
+            self.surfaces.push(mask_data);
+        }
+        composite_layer(dst, &surface, clip, clip_mask.as_ref(), opacity, layer.blend);
+        self.surfaces.push(data);
+        if let Some(mask) = clip_mask {
+            self.masks.push(mask);
+        }
+    }
+
+    fn paint_parts(&mut self, parts: &[Part], m: &Mat3, dst: &mut Surface<'_>, clip: PixelRect, depth: u32) {
+        for part in parts {
+            match &part.kind {
+                PartKind::Rect(r) => self.paint_rect(r, m, dst, clip),
+                PartKind::Text(t) => self.paint_text(t, m, dst, clip),
+                PartKind::Path(p) => self.paint_path(p, m, dst, clip),
+                PartKind::Image(_) => self.skipped.insert(Skipped::IMAGE),
+                PartKind::Layer(l) => self.paint_layer(l, m, dst, clip, depth + 1),
+            }
+        }
+    }
+
+    /// A layer clip in its own space. Pixel-aligned rectangles clip exactly;
+    /// every other shape becomes an anti-aliased coverage mask.
+    fn layer_clip(&mut self, c: &Clip, m: &Mat3, clip: PixelRect) -> LayerClip {
+        let Some(rect) = finite_rect(&c.rect) else {
+            self.skipped.insert(Skipped::NON_FINITE);
+            return LayerClip::Pixels(PixelRect::EMPTY);
+        };
+        let radii = path::normalize_radii(rect[2] - rect[0], rect[3] - rect[1], radii(&c.radii));
+        if rect[2] <= rect[0] || rect[3] <= rect[1] {
+            return LayerClip::Pixels(PixelRect::EMPTY);
+        }
+        if path::radii_are_zero(&radii) && m.is_axis_aligned() {
+            let [ax, ay] = m.map(rect[0], rect[1]);
+            let [bx, by] = m.map(rect[2], rect[3]);
+            let (x0, x1) = (ax.min(bx), ax.max(bx));
+            let (y0, y1) = (ay.min(by), ay.max(by));
+            if [x0, y0, x1, y1].iter().all(|v| v.fract() == 0.0) {
+                return LayerClip::Pixels(PixelRect::outer(x0, y0, x1, y1).intersect(&clip));
+            }
+        }
+        let mut mask = self.take_mask();
+        self.flattener.begin(m, self.frame_rect);
+        path::rounded_rect(&mut self.flattener, rect, &radii, false);
+        self.raster.fill(&self.flattener.edges, self.flattener.extent(), FillRule::NonZero, clip, &mut mask);
+        LayerClip::Smooth(mask)
+    }
+
+    fn shader<'p>(&mut self, paint: &'p Paint, m: &Mat3) -> Option<Shader<'p>> {
+        match Shader::new(paint, m) {
+            Ok(s) if !s.is_transparent() => Some(s),
+            Ok(_) | Err(Unpaintable::Invisible) => None,
+            Err(Unpaintable::Angular) => {
+                self.skipped.insert(Skipped::ANGULAR_GRADIENT);
+                None
+            }
+        }
+    }
+
+    /// Rasterizes the edges now in the flattener and paints them.
+    fn fill_edges(&mut self, rule: FillRule, shader: &Shader<'_>, dst: &mut Surface<'_>, clip: PixelRect) {
+        let mut mask = self.take_mask();
+        self.raster.fill(&self.flattener.edges, self.flattener.extent(), rule, clip, &mut mask);
+        fill_mask(dst, &mask, (0, 0), clip, shader, &mut self.colors);
+        self.masks.push(mask);
+    }
+
+    fn paint_path(&mut self, p: &PathPart, m: &Mat3, dst: &mut Surface<'_>, clip: PixelRect) {
+        if p.stroke.is_some() {
+            self.skipped.insert(Skipped::STROKE);
+        }
+        let Some(fill) = &p.fill else { return };
+        let Some(shader) = self.shader(fill, m) else { return };
+        self.flattener.begin(m, self.frame_rect);
+        self.flattener.commands(&p.commands);
+        self.fill_edges(p.fill_rule, &shader, dst, clip);
+    }
+
+    fn paint_rect(&mut self, r: &RectPart, m: &Mat3, dst: &mut Surface<'_>, clip: PixelRect) {
+        if !r.shadows.is_empty() {
+            self.skipped.insert(Skipped::SHADOW);
+        }
+        let Some(rect) = finite_rect(&r.bounds) else {
+            self.skipped.insert(Skipped::NON_FINITE);
+            return;
+        };
+        let (w, h) = (rect[2] - rect[0], rect[3] - rect[1]);
+        if w <= 0.0 || h <= 0.0 {
+            return;
+        }
+        let radii = path::normalize_radii(w, h, radii(&r.radii));
+        if let Some(fill) = &r.fill
+            && let Some(shader) = self.shader(fill, m)
+        {
+            if path::radii_are_zero(&radii) && m.is_axis_aligned() {
+                let [ax, ay] = m.map(rect[0], rect[1]);
+                let [bx, by] = m.map(rect[2], rect[3]);
+                let mut mask = self.take_mask();
+                box_mask(
+                    [ax.min(bx), ay.min(by), ax.max(bx), ay.max(by)],
+                    clip,
+                    &mut mask,
+                    &mut self.columns,
+                );
+                fill_mask(dst, &mask, (0, 0), clip, &shader, &mut self.colors);
+                self.masks.push(mask);
+            } else {
+                self.flattener.begin(m, self.frame_rect);
+                path::rounded_rect(&mut self.flattener, rect, &radii, false);
+                self.fill_edges(FillRule::NonZero, &shader, dst, clip);
+            }
+        }
+        self.paint_borders(r, rect, &radii, m, dst, clip);
+    }
+
+    /// Inside borders (schema/02 PA4): the band between the box shape and
+    /// the shape inset by each side's width, with inner radii reduced by the
+    /// adjacent widths. Sides of different paints meet on the line where the
+    /// width-normalized distances to both sides are equal, which runs from
+    /// the outer corner through the inner corner, as in CSS.
+    fn paint_borders(
+        &mut self,
+        r: &RectPart,
+        rect: [f64; 4],
+        radii: &Radii,
+        m: &Mat3,
+        dst: &mut Surface<'_>,
+        clip: PixelRect,
+    ) {
+        let sides = [&r.borders.top, &r.borders.right, &r.borders.bottom, &r.borders.left];
+        let widths = sides.map(|s| {
+            let w = f64::from(s.width);
+            if w.is_finite() && w > 0.0 { w } else { 0.0 }
+        });
+        if widths.iter().all(|w| *w == 0.0) {
+            return;
+        }
+        let mut shaders: [Option<Shader<'_>>; 4] = [None; 4];
+        for (i, side) in sides.iter().enumerate() {
+            if widths[i] == 0.0 {
+                continue;
+            }
+            if side.style != BorderStyle::Solid {
+                self.skipped.insert(Skipped::BORDER_STYLE);
+                continue;
+            }
+            shaders[i] = self.shader(&side.paint, m);
+        }
+        if shaders.iter().all(Option::is_none) {
+            return;
+        }
+        let [x0, y0, x1, y1] = rect;
+        let [wt, wr, wb, wl] = widths;
+        let inner = [x0 + wl, y0 + wt, x1 - wr, y1 - wb];
+        self.flattener.begin(m, self.frame_rect);
+        path::rounded_rect(&mut self.flattener, rect, radii, false);
+        if inner[0] < inner[2] && inner[1] < inner[3] {
+            let [tl, tr, br, bl] = *radii;
+            let shrink = |c: [f64; 2], wx: f64, wy: f64| [(c[0] - wx).max(0.0), (c[1] - wy).max(0.0)];
+            let inner_radii = path::normalize_radii(
+                inner[2] - inner[0],
+                inner[3] - inner[1],
+                [shrink(tl, wl, wt), shrink(tr, wr, wt), shrink(br, wr, wb), shrink(bl, wl, wb)],
+            );
+            path::rounded_rect(&mut self.flattener, inner, &inner_radii, true);
+        }
+
+        // One paint for every side with a width: a single band fill.
+        let first = sides.iter().zip(&widths).find(|(_, w)| **w > 0.0).map(|(s, _)| (&s.paint, s.style));
+        let uniform = sides.iter().zip(&widths).all(|(s, w)| *w == 0.0 || Some((&s.paint, s.style)) == first);
+        if uniform {
+            if let Some(shader) = shaders.iter().flatten().next().copied() {
+                self.fill_edges(FillRule::NonZero, &shader, dst, clip);
+            }
+            return;
+        }
+
+        let mut band = self.take_mask();
+        self.raster.fill(&self.flattener.edges, self.flattener.extent(), FillRule::NonZero, clip, &mut band);
+        if band.rect.is_empty() {
+            self.masks.push(band);
+            return;
+        }
+        let mut wedges: [Option<Mask>; 4] = [None, None, None, None];
+        let margin = (x1 - x0).max(y1 - y0);
+        for i in 0..4 {
+            if widths[i] == 0.0 {
+                continue;
+            }
+            let polygon = wedge(i, rect, widths, margin);
+            let mut mask = self.take_mask();
+            self.flattener.begin(m, self.frame_rect);
+            path::polygon(&mut self.flattener, &polygon);
+            self.raster.fill(
+                &self.flattener.edges,
+                self.flattener.extent(),
+                FillRule::NonZero,
+                band.rect,
+                &mut mask,
+            );
+            wedges[i] = Some(mask);
+        }
+        mix_sides(dst, &band, &wedges, &shaders, clip);
+        self.masks.push(band);
+        for mask in wedges.into_iter().flatten() {
+            self.masks.push(mask);
+        }
+    }
+
+    fn paint_text(&mut self, t: &TextPart, m: &Mat3, dst: &mut Surface<'_>, clip: PixelRect) {
+        if t.stroke.is_some() {
+            self.skipped.insert(Skipped::STROKE);
+        }
+        let size = f64::from(t.size);
+        if !size.is_finite() {
+            self.skipped.insert(Skipped::NON_FINITE);
+            return;
+        }
+        if size <= 0.0 {
+            return;
+        }
+        let Some(paint) = self.shader_any(&t.paint, m) else { return };
+        let glyphs = std::mem::take(&mut self.glyphs);
+        for g in &t.glyphs {
+            let Some(resource) = glyphs.get(&g.glyph) else {
+                self.skipped.insert(Skipped::MISSING_GLYPH);
+                continue;
+            };
+            let (gx, gy) = (f64::from(g.x), f64::from(g.y));
+            if !(gx.is_finite() && gy.is_finite()) {
+                self.skipped.insert(Skipped::NON_FINITE);
+                continue;
+            }
+            match resource.color_layers.as_deref() {
+                Some(layers) if !layers.is_empty() => {
+                    for (i, layer) in layers.iter().enumerate() {
+                        let shader = match layer.color {
+                            LayerColor::Foreground => paint,
+                            LayerColor::Rgba(c) => Shader::Solid(crate::paint::premultiply(c)),
+                        };
+                        if shader.is_transparent() {
+                            continue;
+                        }
+                        let id = (resource.id, i as u32 + 1);
+                        self.draw_glyph(&layer.commands, id, size, (gx, gy), m, &shader, dst, clip);
+                    }
+                }
+                _ => {
+                    if !paint.is_transparent() {
+                        self.draw_glyph(
+                            &resource.commands,
+                            (resource.id, 0),
+                            size,
+                            (gx, gy),
+                            m,
+                            &paint,
+                            dst,
+                            clip,
+                        );
+                    }
+                }
+            }
+        }
+        self.glyphs = glyphs;
+    }
+
+    /// Like `shader`, but keeps transparent solid paints (colour glyph
+    /// layers have their own colours).
+    fn shader_any<'p>(&mut self, paint: &'p Paint, m: &Mat3) -> Option<Shader<'p>> {
+        match Shader::new(paint, m) {
+            Ok(s) => Some(s),
+            Err(Unpaintable::Invisible) => None,
+            Err(Unpaintable::Angular) => {
+                self.skipped.insert(Skipped::ANGULAR_GRADIENT);
+                None
+            }
+        }
+    }
+
+    /// Draws one glyph outline (em units, y down) scaled by `size` with its
+    /// origin at `at` in layer space.
+    #[allow(clippy::too_many_arguments)]
+    fn draw_glyph(
+        &mut self,
+        outline: &[Command],
+        id: (u64, u32),
+        size: f64,
+        at: (f64, f64),
+        m: &Mat3,
+        shader: &Shader<'_>,
+        dst: &mut Surface<'_>,
+        clip: PixelRect,
+    ) {
+        if let Some(scale) = m.uniform_scale() {
+            let ppem = size * scale;
+            let [ox, oy] = m.map(at.0, at.1);
+            let Some(place) = glyph::place(ox, oy) else { return };
+            let key = GlyphKey::new(id.0, id.1, ppem, place);
+            let entry = self.cache.get_or_insert(key, outline, &mut self.flattener, &mut self.raster);
+            if let Entry::Mask(mask) = entry {
+                fill_mask(dst, mask, (place.x, place.y), clip, shader, &mut self.colors);
+                return;
+            }
+        }
+        let g = m.mul(&Mat3::scale_translate(size, size, at.0, at.1));
+        self.flattener.begin(&g, self.frame_rect);
+        self.flattener.commands(outline);
+        self.fill_edges(FillRule::NonZero, shader, dst, clip);
+    }
+}
+
+enum LayerClip {
+    Pixels(PixelRect),
+    Smooth(Mask),
+}
+
+fn finite_rect(r: &desen_frame::Rect) -> Option<[f64; 4]> {
+    let x0 = f64::from(r.x);
+    let y0 = f64::from(r.y);
+    let x1 = x0 + f64::from(r.width);
+    let y1 = y0 + f64::from(r.height);
+    [x0, y0, x1, y1].iter().all(|v| v.is_finite()).then_some([x0, y0, x1, y1])
+}
+
+fn radii(r: &desen_frame::Radii) -> Radii {
+    r.map(|p| [f64::from(p.x), f64::from(p.y)])
+}
+
+/// Exact coverage of a device-space rectangle.
+fn box_mask(r: [f64; 4], clip: PixelRect, mask: &mut Mask, columns: &mut Vec<f64>) {
+    let [x0, y0, x1, y1] = r;
+    let area = PixelRect::outer(x0, y0, x1, y1).intersect(&clip);
+    mask.reset(area);
+    if area.is_empty() {
+        return;
+    }
+    let overlap = |p: i32, lo: f64, hi: f64| {
+        let p = f64::from(p);
+        (hi.min(p + 1.0) - lo.max(p)).clamp(0.0, 1.0)
+    };
+    columns.clear();
+    columns.extend((area.x0..area.x1).map(|x| overlap(x, x0, x1)));
+    let width = area.width() as usize;
+    for (row, y) in mask.data.chunks_exact_mut(width).zip(area.y0..area.y1) {
+        let oy = overlap(y, y0, y1);
+        for (c, ox) in row.iter_mut().zip(columns.iter()) {
+            *c = unit_to_u8((ox * oy) as f32);
+        }
+    }
+}
+
+/// The region of border side `side` (top, right, bottom, left): points whose
+/// width-normalized distance to that side is not larger than to any other
+/// side with a width.
+fn wedge(side: usize, rect: [f64; 4], widths: [f64; 4], margin: f64) -> Vec<[f64; 2]> {
+    let [x0, y0, x1, y1] = rect;
+    // Signed distance to each side as `a·x + b·y + c`, positive inside.
+    let dist = [[0.0, 1.0, -y0], [-1.0, 0.0, x1], [0.0, -1.0, y1], [1.0, 0.0, -x0]];
+    let mut poly = vec![
+        [x0 - margin, y0 - margin],
+        [x1 + margin, y0 - margin],
+        [x1 + margin, y1 + margin],
+        [x0 - margin, y1 + margin],
+    ];
+    let di = dist[side];
+    for other in 0..4 {
+        if other == side || widths[other] == 0.0 {
+            continue;
+        }
+        let dj = dist[other];
+        let (wi, wj) = (widths[side], widths[other]);
+        // Keep d_i / w_i ≤ d_j / w_j, i.e. f(p) = w_j·d_i − w_i·d_j ≤ 0.
+        let f = [wj * di[0] - wi * dj[0], wj * di[1] - wi * dj[1], wj * di[2] - wi * dj[2]];
+        poly = clip_half_plane(&poly, f);
+        if poly.is_empty() {
+            break;
+        }
+    }
+    poly
+}
+
+fn clip_half_plane(poly: &[[f64; 2]], f: [f64; 3]) -> Vec<[f64; 2]> {
+    let eval = |p: &[f64; 2]| f[0] * p[0] + f[1] * p[1] + f[2];
+    let mut out = Vec::with_capacity(poly.len() + 1);
+    for (i, a) in poly.iter().enumerate() {
+        let b = &poly[(i + 1) % poly.len()];
+        let (fa, fb) = (eval(a), eval(b));
+        if fa <= 0.0 {
+            out.push(*a);
+        }
+        if (fa <= 0.0) != (fb <= 0.0) {
+            let t = fa / (fa - fb);
+            out.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
+        }
+    }
+    out
+}
+
+/// Paints the border band with each pixel's colour mixed from the sides by
+/// their wedge coverage, so differently painted sides meet without seams.
+fn mix_sides(
+    dst: &mut Surface<'_>,
+    band: &Mask,
+    wedges: &[Option<Mask>; 4],
+    shaders: &[Option<Shader<'_>>; 4],
+    clip: PixelRect,
+) {
+    let area = band.rect.intersect(&clip).intersect(&dst.rect);
+    for y in area.y0..area.y1 {
+        for x in area.x0..area.x1 {
+            let cov = band.at(x, y);
+            if cov == 0 {
+                continue;
+            }
+            let mut sum = 0u32;
+            let mut acc = [0u32; 4];
+            for (wedge, shader) in wedges.iter().zip(shaders) {
+                let Some(wedge) = wedge else { continue };
+                let w = u32::from(wedge.at(x, y));
+                sum += w;
+                if let Some(shader) = shader {
+                    for (a, c) in acc.iter_mut().zip(shader.at(x, y)) {
+                        *a += w * u32::from(c);
+                    }
+                }
+            }
+            if sum == 0 {
+                continue;
+            }
+            let color = acc.map(|a| ((a + sum / 2) / sum) as u8);
+            if let Some(px) = dst.pixel_mut(x, y) {
+                over(px, color, cov);
+            }
+        }
+    }
+}
