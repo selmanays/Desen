@@ -162,6 +162,40 @@ const SESSION = {
   reset: true,
 };
 
+const header = (name, value) => ({ name, value });
+const PLAIN_HTTP = {
+  type: 'http', id: 9n, method: 'get', url: 'http://127.0.0.1:8787/api/tasks',
+  headers: [header('Accept', 'application/json')], body: null, credentials: [], cookies: false, stream: null,
+  timeout: 30000,
+};
+const HTTP_REQUESTS = [
+  PLAIN_HTTP,
+  {
+    type: 'http', id: 10n, method: 'post', url: 'https://api.acme.com/v1/threads/a%2Fb/summary',
+    headers: [header('Content-Type', 'application/json'), header('X-Client', 'désen')],
+    body: { type: 'bytes', bytes: ascii('{"lang":"tr"}') },
+    credentials: [{ slot: 'token', header: 'Authorization', format: 'Bearer {value}' }],
+    cookies: true, stream: 'sse', timeout: 5000,
+  },
+  {
+    ...PLAIN_HTTP, id: 300n, method: 'put', url: 'https://api.acme.com/v1/files', headers: [],
+    body: {
+      type: 'multipart',
+      parts: [
+        { name: 'meta', filename: null, mimeType: 'application/json', content: { type: 'bytes', bytes: ascii('{"n":1}') } },
+        { name: 'file', filename: 'a.png', mimeType: 'image/png', content: { type: 'file', file: { ...FILE, bytes: null } } },
+      ],
+    },
+    timeout: 0xffffffff,
+  },
+  { ...PLAIN_HTTP, id: 11n, method: 'patch', body: { type: 'bytes', bytes: new Uint8Array(0) }, stream: 'ndjson' },
+  {
+    ...PLAIN_HTTP, id: 12n, url: 'https://api.acme.com/v1/live', headers: [],
+    body: { type: 'bytes', bytes: ascii('{"room":"a"}') }, stream: 'websocket', timeout: 0,
+  },
+  { ...PLAIN_HTTP, id: 0xffffffffffffffffn, method: 'delete', headers: [] },
+];
+
 const OUTPUTS = {
   none: { type: 'none' },
   'load-ok': { type: 'load', hash: filled(32, 3), ok: true, reason: null, diagnostics: [] },
@@ -201,6 +235,14 @@ const OUTPUTS = {
     inputs: [{ id: 1n, consumed: true }, { id: 2n, consumed: false }],
     schedule: { due: 1700000000123.5, vsync: true },
     diagnostics: [{ code: 'R7207', severity: 'warning', message: 'quota', subject: '/playground' }],
+  },
+  'tick-http': {
+    type: 'tick',
+    frame: null,
+    requests: HTTP_REQUESTS,
+    inputs: [],
+    schedule: { due: null, vsync: false },
+    diagnostics: [],
   },
   rejected: { type: 'rejected', reason: 'unknown message tag 9' },
 };
@@ -246,6 +288,26 @@ test('truncated buffers throw WireError', () => {
       throws(() => decodeOutput(bytes.subarray(0, end)), WireError);
     }
   }
+});
+
+test('an http request takes request tag 15, after image-fetch', () => {
+  const tick = (request) => encodeOutput({ ...OUTPUTS['tick-empty'], requests: [request] });
+  // Version, tick tag, no frame, one request, then the request's tag.
+  strictEqual(tick({ type: 'image-fetch', id: 1n, url: '' })[4], 14);
+  for (const request of HTTP_REQUESTS) strictEqual(tick(request)[4], 15);
+});
+
+test('unknown http body and part tags throw', () => {
+  const tick = (request) => encodeOutput({ ...OUTPUTS['tick-empty'], requests: [request] });
+  const bytes = tick({ ...PLAIN_HTTP, body: { type: 'bytes', bytes: Uint8Array.of(0xaa) } });
+  const at = bytes.indexOf(0xaa) - 2; // the body's tag, before its length
+  strictEqual(bytes[at], 0);
+  throws(() => decodeOutput(Uint8Array.of(...bytes.subarray(0, at), 2, ...bytes.subarray(at + 1))), WireError);
+  const part = { name: 'p', filename: null, mimeType: 't', content: { type: 'bytes', bytes: Uint8Array.of(0xbb) } };
+  const multipart = tick({ ...PLAIN_HTTP, body: { type: 'multipart', parts: [part] } });
+  const tag = multipart.indexOf(0xbb) - 2;
+  strictEqual(multipart[tag], 0);
+  throws(() => decodeOutput(Uint8Array.of(...multipart.subarray(0, tag), 2, ...multipart.subarray(tag + 1))), WireError);
 });
 
 test('trailing bytes and bad versions throw', () => {

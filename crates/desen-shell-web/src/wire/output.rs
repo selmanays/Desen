@@ -8,14 +8,17 @@
 #![forbid(unsafe_code)]
 
 use desen_frame::{
-    Cursor, EditCommand, EditMenuKind, InputResult, LoadFailure, LoadResult, Rect, RuntimeDiagnostic,
-    Schedule, Severity, TextInputPhase, TextInputSession, TextInputType,
+    BodyPart, CredentialHeader, Cursor, EditCommand, EditMenuKind, HttpBody, HttpMethod, HttpRequest,
+    HttpStream, InputResult, LoadFailure, LoadResult, PartContent, Rect, RuntimeDiagnostic, Schedule,
+    Severity, TextInputPhase, TextInputSession, TextInputType,
 };
 pub use desen_shell::host::{Bitmap, CursorBitmap, FrameReport, ShellRequest, TickReport};
 pub use desen_shell::pixels::PixelRect;
 
 use super::codec::{Reader, WireError, WireResult, Writer, impl_code};
-use super::message::{read_point, read_range, write_point, write_range};
+use super::message::{
+    read_file, read_header, read_point, read_range, write_file, write_header, write_point, write_range,
+};
 
 impl_code!(Severity, "severity", [Error, Warning, Info]);
 impl_code!(LoadFailure, "load failure", [Hash, Archive, Header, Engine, Check]);
@@ -23,6 +26,8 @@ impl_code!(EditMenuKind, "edit menu kind", [Menu, Callout]);
 impl_code!(EditCommand, "edit command", [Cut, Copy, Paste, SelectAll]);
 impl_code!(TextInputPhase, "text input phase", [Open, Update, Close]);
 impl_code!(TextInputType, "text input type", [Line, Multiline]);
+impl_code!(HttpMethod, "http method", [Get, Post, Put, Patch, Delete]);
+impl_code!(HttpStream, "http stream", [Sse, Ndjson, WebSocket]);
 
 /// Everything one call into the module can answer.
 #[derive(Debug, Clone, PartialEq)]
@@ -280,7 +285,89 @@ fn write_request(w: &mut Writer, request: &ShellRequest) {
             w.varint(*id);
             w.str(url);
         }
+        ShellRequest::Http(http) => {
+            w.u8(15);
+            write_http(w, http);
+        }
     }
+}
+
+const BODY_BYTES: u8 = 0;
+const BODY_MULTIPART: u8 = 1;
+const PART_BYTES: u8 = 0;
+const PART_FILE: u8 = 1;
+
+fn write_http(w: &mut Writer, http: &HttpRequest) {
+    w.varint(http.id);
+    w.code(http.method);
+    w.str(&http.url);
+    w.list(&http.headers, write_header);
+    w.option(http.body.as_ref(), |w, body| match body {
+        HttpBody::Bytes(bytes) => {
+            w.u8(BODY_BYTES);
+            w.bytes(bytes);
+        }
+        HttpBody::Multipart(parts) => {
+            w.u8(BODY_MULTIPART);
+            w.list(parts, write_part);
+        }
+    });
+    w.list(&http.credentials, |w, c| {
+        w.str(&c.slot);
+        w.str(&c.header);
+        w.str(&c.format);
+    });
+    w.bool(http.cookies);
+    w.option(http.stream, Writer::code);
+    w.u32(http.timeout);
+}
+
+fn read_http(r: &mut Reader<'_>) -> WireResult<HttpRequest> {
+    Ok(HttpRequest {
+        id: r.varint()?,
+        method: r.code()?,
+        url: r.string()?,
+        headers: r.list(read_header)?,
+        body: r.option(|r| match r.u8()? {
+            BODY_BYTES => Ok(HttpBody::Bytes(r.bytes()?)),
+            BODY_MULTIPART => Ok(HttpBody::Multipart(r.list(read_part)?)),
+            tag => Err(WireError::Tag { what: "http body", tag }),
+        })?,
+        credentials: r
+            .list(|r| Ok(CredentialHeader { slot: r.string()?, header: r.string()?, format: r.string()? }))?,
+        cookies: r.bool()?,
+        stream: r.option(Reader::code)?,
+        timeout: r.u32()?,
+    })
+}
+
+fn write_part(w: &mut Writer, part: &BodyPart) {
+    w.str(&part.name);
+    w.option(part.filename.as_deref(), Writer::str);
+    w.str(&part.mime_type);
+    match &part.content {
+        PartContent::Bytes(bytes) => {
+            w.u8(PART_BYTES);
+            w.bytes(bytes);
+        }
+        PartContent::File(file) => {
+            w.u8(PART_FILE);
+            write_file(w, file);
+        }
+    }
+}
+
+fn read_part(r: &mut Reader<'_>) -> WireResult<BodyPart> {
+    Ok(BodyPart {
+        name: r.string()?,
+        filename: r.option(Reader::string)?,
+        mime_type: r.string()?,
+        content: match r.u8()? {
+            PART_BYTES => PartContent::Bytes(r.bytes()?),
+            PART_FILE => PartContent::File(read_file(r)?),
+            tag => return Err(WireError::Tag { what: "body part", tag }),
+        },
+    })
 }
 
 fn read_cursor_bitmap(r: &mut Reader<'_>) -> WireResult<CursorBitmap> {
@@ -328,6 +415,7 @@ fn read_request(r: &mut Reader<'_>) -> WireResult<ShellRequest> {
         },
         13 => ShellRequest::HttpCancel { id: r.varint()? },
         14 => ShellRequest::ImageFetch { id: r.varint()?, url: r.string()? },
+        15 => ShellRequest::Http(read_http(r)?),
         tag => return Err(WireError::Tag { what: "request", tag }),
     })
 }
