@@ -6,7 +6,7 @@ use crate::glyph::{self, Entry, Glyph, GlyphCache, GlyphKey, Outline, Shape};
 use crate::paint::{Px, Shader, Unpaintable};
 use crate::path::{self, Flattener, Radii};
 use crate::raster::{Mask, Rasterizer, unit_to_u8};
-use crate::region::damage_region;
+use crate::region::{RegionScratch, damage_region};
 use crate::{MAX_SIDE, RenderError, RenderReport, Skipped};
 use desen_frame::{
     Blend, BorderStyle, Clip, Command, FillRule, Frame, Layer, LayerColor, Paint, Part, PartKind, PathPart,
@@ -38,6 +38,7 @@ pub struct Renderer {
     damage: Vec<PixelRect>,
     columns: Vec<f64>,
     coverage: Vec<u8>,
+    region: RegionScratch,
     skipped: Skipped,
 }
 
@@ -87,7 +88,10 @@ impl Renderer {
         if width > MAX_SIDE || height > MAX_SIDE {
             return Err(RenderError::TooLarge);
         }
-        let expected = width as usize * height as usize * 4;
+        let expected = (width as usize)
+            .checked_mul(height as usize)
+            .and_then(|n| n.checked_mul(4))
+            .ok_or(RenderError::TooLarge)?;
         if pixels.len() != expected {
             return Err(RenderError::BufferSize { expected, actual: pixels.len() });
         }
@@ -95,7 +99,7 @@ impl Renderer {
         self.frame_rect = full;
         let mut rects = std::mem::take(&mut self.damage);
         if self.last_size == Some(frame.size) {
-            damage_region(&frame.damage, full, &mut rects);
+            damage_region(&frame.damage, full, &mut rects, &mut self.region);
         } else {
             rects.clear();
             rects.push(full);
@@ -387,7 +391,7 @@ impl Renderer {
             let polygon = wedge(i, rect, widths, margin);
             let mut mask = self.take_mask();
             self.flattener.begin(m, self.frame_rect);
-            path::polygon(&mut self.flattener, &polygon);
+            path::polygon(&mut self.flattener, polygon.points());
             self.raster.fill(
                 &self.flattener.edges,
                 self.flattener.extent(),
@@ -567,48 +571,68 @@ fn radii(r: &desen_frame::Radii) -> Radii {
 /// The region of border side `side` (top, right, bottom, left): points whose
 /// width-normalized distance to that side is not larger than to any other
 /// side with a width.
-fn wedge(side: usize, rect: [f64; 4], widths: [f64; 4], margin: f64) -> Vec<[f64; 2]> {
+fn wedge(side: usize, rect: [f64; 4], widths: [f64; 4], margin: f64) -> Poly {
     let [x0, y0, x1, y1] = rect;
     // Signed distance to each side as `a·x + b·y + c`, positive inside.
     let dist = [[0.0, 1.0, -y0], [-1.0, 0.0, x1], [0.0, -1.0, y1], [1.0, 0.0, -x0]];
-    let mut poly = vec![
+    let mut poly = Poly::default();
+    for p in [
         [x0 - margin, y0 - margin],
         [x1 + margin, y0 - margin],
         [x1 + margin, y1 + margin],
         [x0 - margin, y1 + margin],
-    ];
-    let di = dist[side];
-    for other in 0..4 {
-        if other == side || widths[other] == 0.0 {
+    ] {
+        poly.push(p);
+    }
+    let (Some(di), Some(&wi)) = (dist.get(side), widths.get(side)) else { return Poly::default() };
+    for (dj, &wj) in dist.iter().zip(&widths).enumerate().filter(|(j, _)| *j != side).map(|(_, v)| v) {
+        if wj == 0.0 {
             continue;
         }
-        let dj = dist[other];
-        let (wi, wj) = (widths[side], widths[other]);
         // Keep d_i / w_i ≤ d_j / w_j, i.e. f(p) = w_j·d_i − w_i·d_j ≤ 0.
         let f = [wj * di[0] - wi * dj[0], wj * di[1] - wi * dj[1], wj * di[2] - wi * dj[2]];
-        poly = clip_half_plane(&poly, f);
-        if poly.is_empty() {
-            break;
-        }
+        poly = poly.clip(f);
     }
     poly
 }
 
-fn clip_half_plane(poly: &[[f64; 2]], f: [f64; 3]) -> Vec<[f64; 2]> {
-    let eval = |p: &[f64; 2]| f[0] * p[0] + f[1] * p[1] + f[2];
-    let mut out = Vec::with_capacity(poly.len() + 1);
-    for (i, a) in poly.iter().enumerate() {
-        let b = &poly[(i + 1) % poly.len()];
-        let (fa, fb) = (eval(a), eval(b));
-        if fa <= 0.0 {
-            out.push(*a);
-        }
-        if (fa <= 0.0) != (fb <= 0.0) {
-            let t = fa / (fa - fb);
-            out.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
+/// A convex polygon: a quadrilateral clipped by at most three half-planes,
+/// each adding at most one point.
+#[derive(Debug, Clone, Copy, Default)]
+struct Poly {
+    pts: [[f64; 2]; 8],
+    len: usize,
+}
+
+impl Poly {
+    fn points(&self) -> &[[f64; 2]] {
+        self.pts.get(..self.len).unwrap_or(&[])
+    }
+
+    fn push(&mut self, p: [f64; 2]) {
+        if let Some(slot) = self.pts.get_mut(self.len) {
+            *slot = p;
+            self.len += 1;
         }
     }
-    out
+
+    /// The part where `f[0]·x + f[1]·y + f[2] ≤ 0`.
+    fn clip(&self, f: [f64; 3]) -> Poly {
+        let eval = |p: &[f64; 2]| f[0] * p[0] + f[1] * p[1] + f[2];
+        let pts = self.points();
+        let mut out = Poly::default();
+        for (a, b) in pts.iter().zip(pts.iter().cycle().skip(1)) {
+            let (fa, fb) = (eval(a), eval(b));
+            if fa <= 0.0 {
+                out.push(*a);
+            }
+            if (fa <= 0.0) != (fb <= 0.0) {
+                let t = fa / (fa - fb);
+                out.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
+            }
+        }
+        out
+    }
 }
 
 /// Paints the border band with each pixel's colour mixed from the sides by

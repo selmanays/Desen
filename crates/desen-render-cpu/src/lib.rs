@@ -78,7 +78,8 @@ pub struct RenderReport {
 pub enum RenderError {
     /// The pixel buffer is not `width × height × 4` bytes.
     BufferSize { expected: usize, actual: usize },
-    /// A frame side is larger than [`MAX_SIDE`].
+    /// A frame side is larger than [`MAX_SIDE`], or the buffer size does not
+    /// fit in `usize`.
     TooLarge,
 }
 
