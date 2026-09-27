@@ -18,7 +18,7 @@ use super::ffi::{self, BOOL, NO, Object};
 use super::foundation::NSBundle;
 use super::objc::{
     ClassBuilder, ClassRef, Error, Id, MainThread, Message, NSRect, NSSize, Sel, autoreleasepool, method,
-    object_type, sel, send,
+    nil, object_type, sel, send,
 };
 use super::smoke;
 use super::view::{DesenView, Trace, ViewState};
@@ -216,6 +216,8 @@ fn start(mt: MainThread, options: &Options) -> Result<(ExitCode, Option<Weak<Tra
     window.remove_content_view();
     drop(view);
     drop(window);
+    // The application lets go of its delegate before the delegate goes.
+    app.set_delegate(nil());
     drop(delegate);
     Ok((ExitCode::SUCCESS, trace.map(|t| Rc::downgrade(&t))))
 }

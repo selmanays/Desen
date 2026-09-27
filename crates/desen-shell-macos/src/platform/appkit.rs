@@ -48,10 +48,11 @@ impl NSApplication {
         bool_of(unsafe { send::<_, BOOL>(self.as_object(), sel!(c"setActivationPolicy:"), (policy,)) })
     }
 
-    /// The application keeps a weak reference to its delegate.
+    /// The application keeps a weak reference to its delegate; nil clears
+    /// it.
     pub fn set_delegate(&self, delegate: *mut Object) {
         // SAFETY: `-setDelegate:` takes an object conforming to
-        // NSApplicationDelegate (unretained).
+        // NSApplicationDelegate (unretained), or nil.
         unsafe { send::<_, ()>(self.as_object(), sel!(c"setDelegate:"), (delegate,)) }
     }
 
