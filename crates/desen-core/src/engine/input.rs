@@ -1036,16 +1036,15 @@ impl InputState {
                 && self.is_text_input(cx, next)
             {
                 self.text_scroll = Point64::default();
-                let value = match cx.leaf(next, "input.value") {
-                    Value::Text(v) => v,
-                    _ => Rc::from(""),
-                };
+                let value = value_leaf(cx, next);
                 let config = config_of(cx, next);
                 let model = self.texts.entry(next).or_insert_with(|| TextInput::new(&value, config));
-                if model.value() != &*value {
-                    model.set_value_external(&value, false, cx.t, &UNICODE);
-                }
-                let outcome = model.focus_gained(cx.t, by_pointer);
+                // The value and rows it got while unfocused reach the model
+                // before its session starts; the selection they moved is
+                // written with the one focus sets.
+                let mut outcome = catch_up(model, &value, config, cx.t);
+                let gained = model.focus_gained(cx.t, by_pointer);
+                outcome.selection_changed |= gained.selection_changed;
                 self.apply(cx, next, outcome);
             }
         }

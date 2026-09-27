@@ -158,3 +158,47 @@ fn a_session_that_stops_editing_writes_the_finished_preedit_before_the_commit() 
     let committed = Some(program::Field::Value(text("abcxy")));
     assert_eq!(*seen.borrow(), [(committed, Some(text("abcxy")))]);
 }
+
+/// I6: a value written while the input was unfocused reaches its model
+/// when focus returns. The selection moves to the new value's end, and
+/// `input.selection` and `input.caret.position` follow it.
+#[test]
+fn a_value_written_while_unfocused_moves_the_selection_on_refocus() {
+    let (fake, _live, mut engine) = focused_input();
+    engine.send(key(4.0, 1, "ArrowLeft", false));
+    engine.send(key(4.1, 2, "ArrowLeft", false));
+    engine.send(key(4.2, 3, "Tab", false));
+    tick(&mut engine, 4.5);
+    assert_eq!(engine.focused(), Some(2));
+    assert_eq!(fake.borrow().readout(5, "input.caret.position"), Some(n(1.0)));
+    fake.borrow_mut().set(5, "input.value", text("hello"));
+    engine.send(key(5.0, 4, "Tab", false));
+    tick(&mut engine, 5.5);
+    assert_eq!(engine.focused(), Some(5));
+    let end = pipeline::record(&[("start", n(5.0)), ("end", n(5.0))]);
+    assert_eq!(fake.borrow().leaf(5, "input.selection"), Some(end));
+    assert_eq!(fake.borrow().readout(5, "input.caret.position"), Some(n(5.0)));
+}
+
+/// I4: an input made readonly while unfocused has no editing session when
+/// focus returns, so neither its rows reaching it nor focus leaving it
+/// again commits.
+#[test]
+fn an_input_made_readonly_while_unfocused_commits_nothing_on_refocus() {
+    let (fake, live, mut engine) = focused_input();
+    engine.send(key(4.0, 1, "Tab", false));
+    tick(&mut engine, 4.5);
+    assert_eq!(engine.focused(), Some(2));
+    let seen = commits(&live);
+    fake.borrow_mut().set(5, "input.readonly", Value::Boolean(true));
+    // Any task lets the next layout apply the row.
+    engine.send(pointer(5.0, 2, PointerPhase::Move, 390.0, 290.0));
+    tick(&mut engine, 5.5);
+    engine.send(key(6.0, 3, "Tab", false));
+    tick(&mut engine, 6.5);
+    assert_eq!(engine.focused(), Some(5));
+    engine.send(key(7.0, 4, "Tab", false));
+    tick(&mut engine, 7.5);
+    assert_eq!(engine.focused(), Some(2));
+    assert!(seen.borrow().is_empty(), "{:?}", seen.borrow());
+}
