@@ -561,3 +561,60 @@ fn baseline_alignment_lines_up_first_baselines() {
     assert_close(scene.frame(boxy).y, 0.0);
     assert_close(scene.frame(nested).y, 22.0);
 }
+
+// --- L1 box model, L15 percentages, basis, content kinds ---------------------------
+
+#[test]
+fn an_over_padded_content_box_is_empty_at_the_start_padding_edge() {
+    let mut scene = Scene::new(800.0, 600.0);
+    let root = scene.root(Style::DEFAULT);
+    let padding = Padding { start: 8.0, end: 6.0, ..Padding::all(0.0) };
+    let ltr = scene.add(root, Style { padding, ..sized(px(10.0), px(10.0)) });
+    let rtl =
+        scene.add(root, Style { direction: Some(Direction::Rtl), padding, ..sized(px(10.0), px(10.0)) });
+    let inside = scene.add(rtl, sized(px(4.0), px(4.0)));
+    scene.run();
+    assert_rect(scene.layout.node(ltr).unwrap().content_box, rect(8.0, 0.0, 0.0, 10.0));
+    assert_rect(scene.layout.node(rtl).unwrap().content_box, rect(2.0, 0.0, 0.0, 10.0));
+    // The rtl child starts at the empty box's right (start) edge.
+    assert_close(scene.frame(inside).x, -2.0);
+}
+
+#[test]
+fn percentages_and_basis_resolve_against_the_parent_content_box() {
+    let mut scene = Scene::new(800.0, 600.0);
+    let root = scene.root(Style {
+        width: SizeValue::Fill,
+        flow: Flow::Horizontal,
+        padding: Padding::axes(0.0, 50.0),
+        ..Style::DEFAULT
+    });
+    let quarter = scene.add(root, sized(pct(25.0), px(10.0)));
+    let a = scene
+        .add(root, Style { basis: Some(Length::px(100.0)), grow: 1.0, ..sized(SizeValue::Fit, px(10.0)) });
+    let b =
+        scene.add(root, Style { basis: Some(Length::percent(10.0)), grow: 1.0, ..sized(px(5.0), px(10.0)) });
+    scene.run();
+    // Content box 700: 25% is 175, basis 10% is 70, and a and b share the
+    // remaining 700 − 175 − 100 − 70 = 355 equally.
+    assert_rect(scene.frame(quarter), rect(50.0, 0.0, 175.0, 10.0));
+    assert_rect(scene.frame(a), rect(225.0, 0.0, 277.5, 10.0));
+    assert_rect(scene.frame(b), rect(502.5, 0.0, 247.5, 10.0));
+}
+
+#[test]
+fn images_scale_down_to_the_available_width_and_vectors_never_scale() {
+    let mut scene = Scene::new(800.0, 600.0);
+    let root = scene.root(Style { width: px(100.0), align_children: Alignment::Start, ..Style::DEFAULT });
+    let image = scene
+        .add(root, Style { content: Content::Natural { width: 400.0, height: 200.0 }, ..Style::DEFAULT });
+    let small =
+        scene.add(root, Style { content: Content::Natural { width: 40.0, height: 20.0 }, ..Style::DEFAULT });
+    let vector =
+        scene.add(root, Style { content: Content::Fixed { width: 300.0, height: 30.0 }, ..Style::DEFAULT });
+    scene.run();
+    assert_rect(scene.frame(image), rect(0.0, 0.0, 100.0, 50.0));
+    assert_rect(scene.frame(small), rect(0.0, 50.0, 40.0, 20.0));
+    // The vector keeps its extent, bounded by Cc as a fit cross size (L5 step 1).
+    assert_rect(scene.frame(vector), rect(0.0, 70.0, 100.0, 30.0));
+}

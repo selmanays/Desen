@@ -1,6 +1,7 @@
 //! Layout scenarios, one or more per spec rule.
 
 mod flows;
+mod perf;
 mod playground;
 mod robustness;
 mod scroll;

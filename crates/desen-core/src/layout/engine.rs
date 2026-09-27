@@ -158,11 +158,18 @@ pub(super) struct FlowBox {
     /// Scrolled axes of a scroller: `%` and `fill` resolve against the
     /// scroller's content box there (S3).
     pub scrolled: [bool; 2],
+    /// Where the content box starts in the space children are placed in.
+    pub origin: Point,
 }
 
 impl FlowBox {
     pub fn plain(size: [Option<f64>; 2]) -> Self {
-        FlowBox { size, avail: size, reference: size, scrolled: [false; 2] }
+        FlowBox { size, avail: size, reference: size, scrolled: [false; 2], origin: Point::ZERO }
+    }
+
+    pub fn at(mut self, origin: Point) -> Self {
+        self.origin = origin;
+        self
     }
 
     pub fn ctx(&self) -> ChildCtx {
@@ -469,14 +476,15 @@ pub(super) fn physical_pads(style: &Style, direction: Direction) -> Pads {
 }
 
 /// The content box inside a border box of `size` (L1): never negative;
-/// when the paddings exceed a size it is 0 at the start padding's edge.
-pub(super) fn content_box(size: Size, pads: Pads) -> Rect {
-    Rect::new(
-        pads.left,
-        pads.top,
-        nonneg(size.width - pads.left - pads.right),
-        nonneg(size.height - pads.top - pads.bottom),
-    )
+/// when the paddings exceed a size it is 0 at the start padding's edge,
+/// which is the right one in `rtl`.
+pub(super) fn content_box(size: Size, pads: Pads, direction: Direction) -> Rect {
+    let width = size.width - pads.left - pads.right;
+    let x = match direction {
+        Direction::Rtl if width < 0.0 => size.width - pads.right,
+        _ => pads.left,
+    };
+    Rect::new(x, pads.top, nonneg(width), nonneg(size.height - pads.top - pads.bottom))
 }
 
 pub(super) fn resolve_transform(transform: Option<&Transform>, size: Size) -> Matrix {
@@ -798,7 +806,7 @@ impl<'a> Solver<'a> {
     fn arrange(&mut self, id: NodeId, size: Size, vctx: Option<VirtCtx>) {
         let style = self.style(id);
         let pads = self.pads(id);
-        let cb = content_box(size, pads);
+        let cb = content_box(size, pads, self.dir(id));
         let pass = self.pass;
         if let Some(node) = self.node_mut(id) {
             node.seen = true;
@@ -817,7 +825,7 @@ impl<'a> Solver<'a> {
         let inner = [Some(cb.width), Some(cb.height)];
         let (fb, child_vctx) = match style.scroll {
             Some(scroll) => self.arrange_scroller(id, size, cb, pads, scroll),
-            None => (FlowBox::plain(inner), vctx),
+            None => (FlowBox::plain(inner).at(cb.origin()), vctx),
         };
         let info = self.info(id);
         if info.flow_len > 0 {
@@ -902,8 +910,13 @@ impl<'a> Solver<'a> {
         let scrolled = [scroll.axis.scrolls(Axis::X), scroll.axis.scrolls(Axis::Y)];
         let inner = [Some(cb.width), Some(cb.height)];
         let open = |axis: usize| if scrolled[axis] { None } else { inner[axis] };
-        let measure_box =
-            FlowBox { size: [open(0), open(1)], avail: [open(0), open(1)], reference: inner, scrolled };
+        let measure_box = FlowBox {
+            size: [open(0), open(1)],
+            avail: [open(0), open(1)],
+            reference: inner,
+            scrolled,
+            origin: Point::ZERO,
+        };
         let extent =
             if self.info(id).flow_len > 0 { self.run_flow(id, &measure_box, false) } else { Size::ZERO };
         let own_w = self.content_fit(id, Axis::X, Some(cb.height), open(0));
@@ -921,7 +934,15 @@ impl<'a> Solver<'a> {
             Some(nonneg(content_size.width - pads.along(Axis::X))),
             Some(nonneg(content_size.height - pads.along(Axis::Y))),
         ];
-        let fb = FlowBox { size: flow_size, avail: [open(0), open(1)], reference: inner, scrolled };
+        // World origin is the box's top-left at offset 0, so the content box
+        // sits at the same place in world space as in local space (S2).
+        let fb = FlowBox {
+            size: flow_size,
+            avail: [open(0), open(1)],
+            reference: inner,
+            scrolled,
+            origin: cb.origin(),
+        };
 
         let zoom = clamp_zoom(&scroll);
         let view = Size::new(size.width / zoom, size.height / zoom);

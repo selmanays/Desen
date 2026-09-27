@@ -182,7 +182,6 @@ impl Solver<'_> {
     ) {
         let style = self.style(id);
         let dir = self.dir(id);
-        let pads = self.pads(id);
         let ctx = fb.ctx();
         let content_w = fb.size[0].unwrap_or(total_w);
         let ncols = widths.len();
@@ -253,7 +252,8 @@ impl Solver<'_> {
             };
             let dx = cs.x.resolve_or_px(fb.reference[0]);
             let dy = cs.y.resolve_or_px(fb.reference[1]);
-            let rect = Rect::new(pads.left + left + dx, pads.top + cell_y + oy + dy, size.width, size.height);
+            let rect =
+                Rect::new(fb.origin.x + left + dx, fb.origin.y + cell_y + oy + dy, size.width, size.height);
             self.s.placed.push(Placed { id: cell.id, rect, w_in, h_in, ctx });
         }
     }

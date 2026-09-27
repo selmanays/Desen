@@ -191,7 +191,13 @@ impl Solver<'_> {
             Some(scroll) => {
                 let scrolled = [scroll.axis.scrolls(Axis::X), scroll.axis.scrolls(Axis::Y)];
                 let open = |a: usize| if scrolled[a] { None } else { size[a] };
-                FlowBox { size: [open(0), open(1)], avail: [open(0), open(1)], reference: size, scrolled }
+                FlowBox {
+                    size: [open(0), open(1)],
+                    avail: [open(0), open(1)],
+                    reference: size,
+                    scrolled,
+                    origin: Default::default(),
+                }
             }
             None => FlowBox::plain(size),
         };
@@ -500,7 +506,6 @@ impl Solver<'_> {
         let style = self.style(id);
         let cross = main.other();
         let dir = self.dir(id);
-        let pads = self.pads(id);
         let n = len as f64;
         let free = cm - line.sum_main - line.gaps;
         let justify = match style.justification {
@@ -565,7 +570,7 @@ impl Solver<'_> {
             };
             let dx = cs.x.resolve_or_px(fb.reference[0]);
             let dy = cs.y.resolve_or_px(fb.reference[1]);
-            let rect = Rect::new(pads.left + x + dx, pads.top + y + dy, size.width, size.height);
+            let rect = Rect::new(fb.origin.x + x + dx, fb.origin.y + y + dy, size.width, size.height);
             let main_again =
                 if it.fit_main && it.main == it.basis { AxisIn::Fit(None) } else { AxisIn::Exact(it.main) };
             let (w_in, h_in) = axes(main, main_again, it.cross_in);
@@ -668,7 +673,6 @@ impl Solver<'_> {
         let info = self.info(id);
         let style = self.style(id);
         let dir = self.dir(id);
-        let pads = self.pads(id);
         let ctx = fb.ctx();
         let mut extent = Size::ZERO;
         for i in 0..info.flow_len as usize {
@@ -710,7 +714,7 @@ impl Solver<'_> {
             };
             let dx = cs.x.resolve_or_px(fb.reference[0]);
             let dy = cs.y.resolve_or_px(fb.reference[1]);
-            let rect = Rect::new(pads.left + x + dx, pads.top + y + dy, size.width, size.height);
+            let rect = Rect::new(fb.origin.x + x + dx, fb.origin.y + y + dy, size.width, size.height);
             self.s.placed.push(Placed { id: child, rect, w_in, h_in, ctx });
         }
         extent
@@ -718,7 +722,6 @@ impl Solver<'_> {
 
     fn free(&mut self, id: NodeId, fb: &FlowBox, place: bool) -> Size {
         let info = self.info(id);
-        let pads = self.pads(id);
         let ctx = fb.ctx();
         let mut extent = Size::ZERO;
         for i in 0..info.flow_len as usize {
@@ -741,7 +744,7 @@ impl Solver<'_> {
                 ),
                 _ => (dx, dy),
             };
-            let rect = Rect::new(pads.left + x, pads.top + y, size.width, size.height);
+            let rect = Rect::new(fb.origin.x + x, fb.origin.y + y, size.width, size.height);
             self.s.placed.push(Placed { id: child, rect, w_in, h_in, ctx });
         }
         Size::new(nonneg(extent.width), nonneg(extent.height))
@@ -820,8 +823,7 @@ impl Solver<'_> {
     /// L12: the first baseline of `id` laid out at `size`, from its top:
     /// its own text's, else that of the first in-flow child that has one.
     fn baseline_of(&mut self, id: NodeId, size: Size) -> Option<f64> {
-        let pads = self.pads(id);
-        let cb = content_box(size, pads);
+        let cb = content_box(size, self.pads(id), self.dir(id));
         if self.style(id).content == Content::Text
             && let Some(b) = self.measure.first_baseline(id, cb.width)
         {
@@ -831,7 +833,7 @@ impl Solver<'_> {
             return None;
         }
         let base = self.s.placed.len();
-        self.run_flow(id, &FlowBox::plain([Some(cb.width), Some(cb.height)]), true);
+        self.run_flow(id, &FlowBox::plain([Some(cb.width), Some(cb.height)]).at(cb.origin()), true);
         let count = self.s.placed.len() - base;
         let mut found = None;
         for i in 0..count {
