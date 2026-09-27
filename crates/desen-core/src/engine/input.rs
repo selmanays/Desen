@@ -41,7 +41,7 @@ use crate::value::Value;
 
 use super::draw::Editing;
 use super::hit::hit_test;
-use super::pipeline::{Pipeline, number, point_value, record};
+use super::pipeline::{Pipeline, Scrolled, number, point_value, record};
 use super::program::{Event, Outcome, Payload, PayloadCall, Program, TaskKind};
 use super::scene::ThingId;
 use super::tree::Tree;
@@ -83,7 +83,7 @@ struct BarDrag {
 pub(super) struct TaskOut {
     pub requests: Vec<Request>,
     /// New engine-held scroll offsets and zooms (S4, S6).
-    pub scrolls: Vec<(ThingId, layout::Point, Option<f64>)>,
+    pub scrolls: Vec<Scrolled>,
     /// The scroller whose scrollbar hit strip is under the pointer, when a
     /// pointer input moved it (S12 `auto` shows the bar there).
     pub strip: Option<Option<ThingId>>,
@@ -359,7 +359,7 @@ impl InputState {
                         Some(BarDrag { scroller: b.scroller, vertical: b.vertical, start: s.offset });
                 } else {
                     let offset = track_press_offset(&s, b.vertical, b.along, thickness);
-                    self.scroll_to(cx, b.scroller, offset, None);
+                    self.scroll_to(cx, b.scroller, offset, None, false);
                 }
             }
         }
@@ -482,7 +482,7 @@ impl InputState {
     fn pan(&mut self, cx: &mut Cx<'_>, scroller: ThingId, delta: Point) {
         let Some(s) = cx.tree().scroller(scroller) else { return };
         let offset = s.scrolled_by(layout::Point::new(-f64::from(delta.x), -f64::from(delta.y)));
-        self.scroll_to(cx, scroller, offset, None);
+        self.scroll_to(cx, scroller, offset, None, false);
     }
 
     /// The thumb moved `total` px from its press point (S12: the offset
@@ -493,17 +493,25 @@ impl InputState {
         let thickness = scroll_thickness(cx, drag.scroller);
         let along = f64::from(if drag.vertical { total.y } else { total.x });
         let offset = thumb_drag_offset(&s, drag.vertical, drag.start, along, thickness);
-        self.scroll_to(cx, drag.scroller, offset, None);
+        self.scroll_to(cx, drag.scroller, offset, None, false);
     }
 
     /// A built-in scroll: the engine-held offset (and zoom) and the bind
-    /// leaves they write (schema/00 §9, S4, S6).
-    fn scroll_to(&mut self, cx: &mut Cx<'_>, scroller: ThingId, offset: layout::Point, zoom: Option<f64>) {
+    /// leaves they write (schema/00 §9, S4, S6). `reveal`: it shows a
+    /// focused thing (06 §7.8), which anchoring leaves as given (S13).
+    fn scroll_to(
+        &mut self,
+        cx: &mut Cx<'_>,
+        scroller: ThingId,
+        offset: layout::Point,
+        zoom: Option<f64>,
+        reveal: bool,
+    ) {
         cx.bind(scroller, "scroll.offset", point_value(offset.x, offset.y));
         if let Some(z) = zoom {
             cx.bind(scroller, "scroll.zoom.value", number(z));
         }
-        cx.out.scrolls.push((scroller, offset, zoom));
+        cx.out.scrolls.push(Scrolled { thing: scroller, offset, zoom, reveal });
         cx.out.consumed = true;
     }
 
@@ -536,8 +544,10 @@ impl InputState {
             self.wheel.wheel(input, cx.t, target, &tree, cx.env.scroll_line, prevented)
         };
         match outcome {
-            WheelOutcome::Scroll { scroller, offset } => self.scroll_to(cx, scroller, offset, None),
-            WheelOutcome::Zoom { scroller, zoom, offset } => self.scroll_to(cx, scroller, offset, Some(zoom)),
+            WheelOutcome::Scroll { scroller, offset } => self.scroll_to(cx, scroller, offset, None, false),
+            WheelOutcome::Zoom { scroller, zoom, offset } => {
+                self.scroll_to(cx, scroller, offset, Some(zoom), false)
+            }
             WheelOutcome::Nothing => {}
         }
         self.update_hover(cx, hit);
@@ -675,7 +685,7 @@ impl InputState {
                 scroll_key_target(&tree, focused.unwrap_or(root), key)
             };
             if let Some((scroller, offset)) = found {
-                self.scroll_to(cx, scroller, offset, None);
+                self.scroll_to(cx, scroller, offset, None, false);
             }
         }
     }
@@ -1331,7 +1341,7 @@ impl InputState {
         }
         cx.begin(TaskKind::Layout);
         for (scroller, offset) in moved {
-            self.scroll_to(cx, scroller, offset, None);
+            self.scroll_to(cx, scroller, offset, None, true);
         }
         cx.drain();
         cx.end();

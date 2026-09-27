@@ -22,6 +22,8 @@ type Rule = Box<dyn Fn(&Geometry<'_>) -> Value>;
 struct FakeThing {
     id: ThingId,
     parent: Option<ThingId>,
+    /// The `structure.each` it is a copy of.
+    each: Option<u32>,
     leaves: BTreeMap<&'static str, Value>,
     rules: BTreeMap<&'static str, Rule>,
 }
@@ -40,9 +42,39 @@ impl Fake {
         self.things.push(FakeThing {
             id,
             parent,
+            each: None,
             leaves: leaves.iter().cloned().collect(),
             rules: BTreeMap::new(),
         });
+    }
+
+    /// Adds a thing listed right before `before`: an earlier sibling.
+    fn insert_before(
+        &mut self,
+        before: ThingId,
+        id: ThingId,
+        parent: Option<ThingId>,
+        leaves: &[(&'static str, Value)],
+    ) {
+        let index = self.things.iter().position(|t| t.id == before).unwrap_or(self.things.len());
+        self.add(id, parent, leaves);
+        if let Some(thing) = self.things.pop() {
+            self.things.insert(index, thing);
+        }
+    }
+
+    fn remove(&mut self, id: ThingId) {
+        self.things.retain(|t| t.id != id);
+    }
+
+    fn each(&mut self, id: ThingId, group: u32) {
+        if let Some(thing) = self.things.iter_mut().find(|t| t.id == id) {
+            thing.each = Some(group);
+        }
+    }
+
+    fn leaf(&self, id: ThingId, path: &str) -> Option<Value> {
+        self.things.iter().find(|t| t.id == id).and_then(|t| t.leaves.get(path).cloned())
     }
 
     fn rule(&mut self, id: ThingId, path: &'static str, rule: Rule) {
@@ -76,7 +108,7 @@ impl Scene for Shared {
         out.extend(self.0.borrow().things.iter().map(|t| SceneThing {
             id: t.id,
             parent: t.parent,
-            each: None,
+            each: t.each,
         }));
     }
 
@@ -1170,4 +1202,143 @@ fn a_far_canvas_takes_every_wheel_pixel_and_exact_zoom_steps() {
     let zoom = fake.borrow().things[1].leaves.get("scroll.zoom.value").cloned();
     let Some(Value::Number(zoom)) = zoom else { panic!("the zoom is written: {zoom:?}") };
     assert!((zoom - std::f64::consts::SQRT_2).abs() < 1e-12, "{zoom}");
+}
+
+// --- S13 anchoring --------------------------------------------------------------------------
+
+/// A 200 × 100 scroller (2) in a fill root (1) over `rows` rows of 50 px,
+/// ids 3 onward.
+fn rows_scene(rows: u64) -> Rc<RefCell<Fake>> {
+    let mut fake = Fake::default();
+    fake.add(1, None, &[("geometry.size.width", sym("fill")), ("geometry.size.height", sym("fill"))]);
+    fake.add(
+        2,
+        Some(1),
+        &[
+            ("geometry.size.width", n(200.0)),
+            ("geometry.size.height", n(100.0)),
+            ("scroll.scrollable", Value::Boolean(true)),
+        ],
+    );
+    for id in 3..3 + rows {
+        fake.add(id, Some(2), &row(50.0));
+    }
+    Rc::new(RefCell::new(fake))
+}
+
+fn row(height: f64) -> [(&'static str, Value); 1] {
+    [("geometry.size.height", n(height))]
+}
+
+/// Starts `fake` with the two-way program at 400 × 300.
+fn running(fake: &Rc<RefCell<Fake>>) -> Engine {
+    let mut engine = Engine::with_program(Box::new(Live::new(fake)));
+    engine.send(launch(1.0, 400.0, 300.0));
+    tick(&mut engine, 2.0);
+    engine
+}
+
+/// A pointer move away from the scroller, so the next frame reads the
+/// scene again.
+fn nudge(engine: &mut Engine, t: f64, id: u64) {
+    engine.send(pointer(t, id, PointerPhase::Move, 390.0, 290.0));
+    tick(engine, t + 0.5);
+}
+
+fn offset_leaf(fake: &Rc<RefCell<Fake>>) -> Option<Value> {
+    fake.borrow().leaf(2, "scroll.offset")
+}
+
+#[test]
+fn content_changing_above_the_viewport_keeps_the_visible_rows_in_place() {
+    let fake = rows_scene(10);
+    let mut engine = running(&fake);
+    engine.send(wheel_at(3.0, 1, (50.0, 50.0), (0.0, 70.0), Modifiers::default()));
+    tick(&mut engine, 3.5);
+    // Row 4 (world 50..100) is the anchor: the first thing in the viewport.
+    assert_eq!(bounds(&engine, 4).y, -20.0);
+    // The row above it grows by 30 px: the offset follows (S13 item 2) and
+    // the two-way leaf takes the effective offset (item 4).
+    fake.borrow_mut().set(3, "geometry.size.height", n(80.0));
+    nudge(&mut engine, 4.0, 2);
+    assert_eq!(bounds(&engine, 4).y, -20.0);
+    assert_eq!(offset_leaf(&fake), Some(pipeline::point_value(0.0, 100.0)));
+    // A row inserted above it: the same.
+    fake.borrow_mut().insert_before(3, 20, Some(2), &row(40.0));
+    nudge(&mut engine, 5.0, 3);
+    assert_eq!(bounds(&engine, 4).y, -20.0);
+    assert_eq!(offset_leaf(&fake), Some(pipeline::point_value(0.0, 140.0)));
+    // Rows removed below leave 220 px of content, an extent of 120: the
+    // shifted offset is clamped (S4) and the clamped one written back.
+    for id in 6..13 {
+        fake.borrow_mut().remove(id);
+    }
+    nudge(&mut engine, 6.0, 4);
+    assert_eq!(bounds(&engine, 4).y, 0.0);
+    assert_eq!(offset_leaf(&fake), Some(pipeline::point_value(0.0, 120.0)));
+}
+
+#[test]
+fn an_unscrolled_scroller_keeps_its_anchored_offset_in_later_layouts() {
+    let fake = rows_scene(10);
+    let mut engine = running(&fake);
+    fake.borrow_mut().insert_before(3, 20, Some(2), &row(50.0));
+    nudge(&mut engine, 3.0, 1);
+    assert_eq!(bounds(&engine, 3).y, 0.0);
+    assert_eq!(bounds(&engine, 20).y, -50.0);
+    // The next layout starts from the anchored offset, not from the start.
+    fake.borrow_mut().set(12, "geometry.size.height", n(60.0));
+    nudge(&mut engine, 4.0, 2);
+    assert_eq!(bounds(&engine, 3).y, 0.0);
+    assert_eq!(offset_leaf(&fake), Some(pipeline::point_value(0.0, 50.0)));
+}
+
+#[test]
+fn anchoring_a_virtual_list_holds_through_the_passes_that_measure_it() {
+    // 100 copies of one `each`, 50 px each, in a virtualizing scroller
+    // scrolled to 1000: row 23 is the first one in the viewport.
+    let fake = rows_scene(100);
+    {
+        let mut f = fake.borrow_mut();
+        f.set(2, "scroll.virtualization", Value::Boolean(true));
+        f.set(2, "scroll.offset", pipeline::point_value(0.0, 1000.0));
+        for id in 3..103 {
+            f.each(id, 1);
+        }
+    }
+    let mut engine = running(&fake);
+    assert_eq!(bounds(&engine, 23).y, 0.0);
+    // A copy added at the top is placed with the estimate, outside the
+    // window: the anchor moves 50 px and the window follows in the next
+    // pass (S7 step 4), which keeps the anchored offset.
+    fake.borrow_mut().insert_before(3, 200, Some(2), &row(50.0));
+    fake.borrow_mut().each(200, 1);
+    nudge(&mut engine, 3.0, 1);
+    assert_eq!(bounds(&engine, 23).y, 0.0);
+    assert_eq!(offset_leaf(&fake), Some(pipeline::point_value(0.0, 1050.0)));
+}
+
+#[test]
+fn the_layout_that_applies_a_reveal_takes_its_offset_as_given() {
+    let view = View {
+        viewport: crate::layout::Size::new(400.0, 300.0),
+        density: 1.0,
+        direction: crate::layout::Direction::Ltr,
+    };
+    for reveal in [true, false] {
+        let fake = rows_scene(10);
+        let mut scene = Shared(fake.clone());
+        let mut pipeline = Pipeline::new();
+        let mut layout_task = |_: &mut Shared, _: &Pipeline| {};
+        pipeline.layout_phase(&mut scene, &view, None, &mut layout_task);
+        // A scroll to 400 and a row inserted above the anchor (row 3) reach
+        // the same layout.
+        let offset = crate::layout::Point::new(0.0, 400.0);
+        pipeline.scrolled(pipeline::Scrolled { thing: 2, offset, zoom: None, reveal }, 3.0);
+        fake.borrow_mut().insert_before(3, 20, Some(2), &row(50.0));
+        pipeline.layout_phase(&mut scene, &view, None, &mut layout_task);
+        let state = pipeline.layout().node(pipeline.node_of(2).unwrap()).unwrap().scroll.unwrap();
+        // S13 item 3: a reveal is not corrected; another scroll is.
+        assert_eq!(state.offset.y, if reveal { 400.0 } else { 450.0 }, "reveal: {reveal}");
+    }
 }

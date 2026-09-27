@@ -349,7 +349,6 @@ impl Engine {
             out.schedule.vsync = true;
         }
         self.input.forget_unmounted(&self.pipeline);
-        self.pipeline.settle_scroll();
         let animating = scrollbars_due(&self.pipeline, t, &mut out.schedule);
         let caret_due = self.input.caret_due(t, blink);
         if let Some(due) = caret_due {
@@ -394,8 +393,9 @@ impl Engine {
         }
     }
 
-    /// The layout phase (07 §7) with its layout tasks: one settles the
-    /// watchers and maintenance that read the geometry of a pass (07 §7.3).
+    /// The layout phase (07 §7) with its layout tasks: one runs the sync
+    /// step and settles the watchers and maintenance that read the geometry
+    /// of a pass (07 §7.3, §7.4).
     fn layout_phase(
         &mut self,
         view: &View,
@@ -408,6 +408,9 @@ impl Engine {
             let mut layout_task = |program: &mut (dyn Program + 'static), pipeline: &Pipeline| {
                 let geometry = pipeline.geometry();
                 program.begin_task(&geometry, program::TaskKind::Layout, t);
+                for (thing, leaf, value) in pipeline.sync_writes() {
+                    program.write_bind(&geometry, *thing, leaf, value.clone());
+                }
                 let effects = program.end_task(&geometry);
                 task.requests.extend(
                     effects.storage.into_iter().map(|(key, value)| Request::StorageWrite { key, value }),
@@ -523,14 +526,8 @@ impl Engine {
                 }
             }
         }
-        for (thing, offset, zoom) in task.scrolls {
-            let hold = self.pipeline.scroll.entry(thing).or_default();
-            hold.offset = Some(offset);
-            if zoom.is_some() {
-                hold.zoom = zoom;
-            }
-            hold.fade.activity(t);
-            self.pipeline.invalidate();
+        for scrolled in task.scrolls {
+            self.pipeline.scrolled(scrolled, t);
         }
     }
 

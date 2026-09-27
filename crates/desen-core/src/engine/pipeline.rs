@@ -159,7 +159,9 @@ struct Seen {
 }
 
 /// The engine-held state of a scroller (schema/00 §9 bind leaves; S4, S6,
-/// S12): the offset and zoom it lays out with and its scrollbar fade.
+/// S12, S13): the offset and zoom it lays out with and its scrollbar fade.
+/// After each layout pass the offset and zoom are the effective ones, after
+/// the clamps and anchoring.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub(super) struct ScrollHold {
     pub offset: Option<layout::Point>,
@@ -205,6 +207,18 @@ impl Leaves for SceneLeaves<'_, '_> {
     }
 }
 
+/// A task's built-in scroll (S4, S6): a scroller's new offset, and its zoom
+/// when that changed too.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct Scrolled {
+    pub thing: ThingId,
+    pub offset: layout::Point,
+    pub zoom: Option<f64>,
+    /// A reveal (06 §7.8): the layout that applies it takes the offset as
+    /// given, without anchoring (S13 item 3).
+    pub reveal: bool,
+}
+
 /// How one layout phase ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct PhaseReport {
@@ -236,6 +250,8 @@ pub struct Pipeline {
     kids: Vec<usize>,
     kid_range: Vec<(u32, u32)>,
     pub(super) scroll: BTreeMap<ThingId, ScrollHold>,
+    /// The sync step's writes after the last layout pass (07 §7.4).
+    sync: Vec<(ThingId, &'static str, Value)>,
     seen: Vec<Option<Seen>>,
     /// Applied layout input that no layout has computed yet.
     pending: bool,
@@ -276,6 +292,7 @@ impl Pipeline {
             kids: Vec::new(),
             kid_range: Vec::new(),
             scroll: BTreeMap::new(),
+            sync: Vec::new(),
             seen: Vec::new(),
             pending: false,
             version: None,
@@ -332,19 +349,59 @@ impl Pipeline {
         self.kids.get(start as usize..(start + len) as usize).unwrap_or_default()
     }
 
-    /// The engine-held offsets and zooms take the values layout clamped
-    /// them to (S4, S6), so the next scroll starts from what shows.
-    pub(super) fn settle_scroll(&mut self) {
-        for (thing, hold) in self.scroll.iter_mut() {
-            let settled =
-                self.nodes.get(thing).and_then(|&node| self.layout.node(node)).and_then(|n| n.scroll);
-            if let Some(state) = settled {
-                if hold.offset.is_some() {
-                    hold.offset = Some(state.offset);
-                }
-                if hold.zoom.is_some() {
-                    hold.zoom = Some(state.zoom);
-                }
+    /// Applies a task's built-in scroll to the scroller's engine-held
+    /// state.
+    pub(super) fn scrolled(&mut self, scrolled: Scrolled, t: f64) {
+        let hold = self.scroll.entry(scrolled.thing).or_default();
+        hold.offset = Some(scrolled.offset);
+        if scrolled.zoom.is_some() {
+            hold.zoom = scrolled.zoom;
+        }
+        hold.fade.activity(t);
+        if scrolled.reveal
+            && let Some(&node) = self.nodes.get(&scrolled.thing)
+        {
+            self.layout.skip_anchoring(node);
+        }
+        self.invalidate();
+    }
+
+    /// The sync step's writes after the last layout pass (07 §7.4): the
+    /// effective `scroll.offset` and `scroll.zoom.value` of each scroller
+    /// whose leaf reads another value. The layout task makes them first.
+    pub(super) fn sync_writes(&self) -> &[(ThingId, &'static str, Value)] {
+        &self.sync
+    }
+
+    /// After a layout pass, each scroller's effective offset and zoom (after
+    /// the clamps and anchoring, S4, S6, S13) become the ones it holds and
+    /// lays out with next, so the next anchoring corrects them rather than
+    /// the requested ones. The layout input takes them as well, which is
+    /// no change: laid out again, they give the same result. Where a leaf
+    /// reads another value, the sync step writes the effective one to it:
+    /// to a two-way lvalue, or to the engine-held value an uncontrolled
+    /// leaf reads (07 §7.4, schema/00 §9.3).
+    fn adopt_scroll(&mut self) {
+        self.sync.clear();
+        for entry in &self.entries {
+            if !entry.scroller || !self.layout.laid_out_last(&self.tree, entry.node) {
+                continue;
+            }
+            let Some(state) = self.layout.node(entry.node).and_then(|n| n.scroll) else { continue };
+            let Some(hold) = self.scroll.get_mut(&entry.thing) else { continue };
+            hold.offset = Some(state.offset);
+            hold.zoom = Some(state.zoom);
+            if let Some(scroll) = self.tree.style_mut(entry.node).and_then(|s| s.scroll.as_mut()) {
+                scroll.offset = Some(state.offset);
+                scroll.zoom = state.zoom;
+            }
+            let offset = point_value(state.offset.x, state.offset.y);
+            if hold.seen_offset.as_ref() != Some(&offset) {
+                self.sync.push((entry.thing, "scroll.offset", offset));
+            }
+            let zoom = number(state.zoom);
+            if hold.seen_zoom.as_ref() != Some(&zoom) {
+                self.sync.push((entry.thing, "scroll.zoom.value", zoom));
             }
         }
     }
@@ -646,6 +703,7 @@ impl Pipeline {
             None => self.layout.compute(&self.tree, &env, &mut NoText),
         };
         self.pending = false;
+        self.adopt_scroll();
         let mut changed = false;
         if self.seen.len() < self.slots.len() {
             self.seen.resize(self.slots.len(), None);
@@ -832,10 +890,13 @@ impl Pipeline {
             if unsettled {
                 self.pending = true;
             }
-            if pending {
+            // The sync step runs in the layout task (07 §7.3); what its
+            // writes change is read by the next pass.
+            let synced = !self.sync.is_empty();
+            if pending || synced {
                 layout_task(scene, self);
             }
-            if !geometry_changed && !unsettled {
+            if !geometry_changed && !unsettled && !synced {
                 break;
             }
         }
