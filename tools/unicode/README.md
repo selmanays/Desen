@@ -64,5 +64,13 @@ and regenerate.
 
 ## Verification
 
-There is no local Unicode 16.0 line break oracle; line breaking is tested
-with hand-written cases from the rules of UAX #14 16.0.
+- `import_conformance.py` rebuilds the test lines of the official Unicode
+  16.0.0 `GraphemeBreakTest.txt` and `WordBreakTest.txt` into
+  `crates/desen-core/src/unicode/testdata/`, from the copy of their cases in
+  the unicode-segmentation 1.12.0 crate found in the local Cargo registry
+  (its `tests/testdata/mod.rs` is generated from those files and names them).
+  The crate is only read for this data; nothing depends on it. The Rust tests
+  in `conformance.rs` run every line, and the official files can replace the
+  rebuilt ones unchanged.
+- There is no local Unicode 16.0 line break oracle; line breaking is tested
+  with hand-written cases from the rules of UAX #14 16.0.
