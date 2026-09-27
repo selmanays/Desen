@@ -128,9 +128,10 @@ if ! node web/tests/storage.test.mjs >"$work/storage.log" 2>&1; then
   fail "web/tests/storage.test.mjs failed: the web shell no longer stores or reads values as the stored design needs"
 fi
 
-# 2. No trial package takes the playground's id.
+# 2. No trial package takes the playground's id. The id may be followed by
+# a comment; desen/playground-trial and the like are other ids.
 for manifest in $(git ls-tree -r --name-only "$head" -- trials | grep '/package\.dsn$' || true); do
-  if git show "$head:$manifest" | grep -Eq '^package[[:space:]]+desen/playground[[:space:]]*$'; then
+  if git show "$head:$manifest" | grep -Eq '^package[[:space:]]+desen/playground([[:space:]]|/|$)'; then
     fail "$manifest declares the id desen/playground"
   fi
 done
