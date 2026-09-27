@@ -4,10 +4,12 @@ mod depth;
 mod flows;
 mod perf;
 mod playground;
+mod reference;
 mod robustness;
 mod scroll;
 mod spaces;
 
+use super::engine::Reference;
 use super::*;
 use std::collections::BTreeMap;
 
@@ -16,6 +18,23 @@ use std::collections::BTreeMap;
 pub const CHAR: f64 = 8.0;
 pub const LINE: f64 = 20.0;
 pub const BASELINE: f64 = 16.0;
+
+/// SplitMix64, for reproducible random trees.
+pub struct Rng(pub u64);
+
+impl Rng {
+    pub fn next(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^ (z >> 31)
+    }
+
+    pub fn below(&mut self, n: u64) -> u64 {
+        self.next() % n
+    }
+}
 
 #[derive(Default)]
 pub struct FakeText {
@@ -84,6 +103,9 @@ pub struct Scene {
     pub tree: LayoutTree,
     pub text: FakeText,
     pub layout: Layout,
+    /// Lays the same tree out as the eager reference: `run` checks that
+    /// both agree.
+    reference: Layout,
     pub env: Environment,
     next: NodeId,
 }
@@ -94,6 +116,7 @@ impl Scene {
             tree: LayoutTree::new(),
             text: FakeText::default(),
             layout: Layout::new(),
+            reference: Layout::reference(Reference::Eager),
             env: Environment { viewport: Size::new(width, height), ..Environment::default() },
             next: 0,
         }
@@ -119,8 +142,26 @@ impl Scene {
         id
     }
 
+    /// Lays the tree out, and checks that the eager reference lays it out
+    /// the same.
+    #[track_caller]
     pub fn run(&mut self) -> LayoutReport {
-        self.layout.compute(&self.tree, &self.env, &mut self.text)
+        let report = self.layout.compute(&self.tree, &self.env, &mut self.text);
+        let expected = self.reference.compute(&self.tree, &self.env, &mut self.text);
+        assert_eq!(report, expected, "the eager reference reports otherwise");
+        for id in 0..self.next {
+            assert_eq!(
+                self.layout.node(id),
+                self.reference.node(id),
+                "the eager reference lays {id} out otherwise"
+            );
+        }
+        report
+    }
+
+    pub fn skip_anchoring(&mut self, id: NodeId) {
+        self.layout.skip_anchoring(id);
+        self.reference.skip_anchoring(id);
     }
 
     pub fn style(&mut self, id: NodeId) -> &mut Style {

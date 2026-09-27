@@ -321,6 +321,22 @@ pub(super) struct Scratch {
     stack: Vec<NodeId>,
     /// The anchor search: a thing and its parent's origin in world space.
     anchor_stack: Vec<(NodeId, Point)>,
+    /// The reference this layout solves as, in tests that compare the
+    /// solver with one.
+    #[cfg(test)]
+    pub reference: Option<Reference>,
+}
+
+/// A straightforward way of solving that the tests compare the solver with:
+/// it gives the same layout, only with more work.
+#[cfg(test)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Reference {
+    /// Every in-flow child is measured whole at its inputs as soon as its
+    /// flow starts (L5 step 1), whatever the flow reads of it.
+    Eager,
+    /// Eager, and every input is solved again whenever it is asked for.
+    Plain,
 }
 
 pub(super) static FALLBACK_STYLE: Style = Style::DEFAULT;
@@ -344,6 +360,19 @@ pub(super) struct Solver<'a> {
 impl Layout {
     pub fn new() -> Self {
         Layout::default()
+    }
+
+    /// A layout that solves as `reference` does.
+    #[cfg(test)]
+    pub(super) fn reference(reference: Reference) -> Self {
+        let mut layout = Layout::default();
+        let scratch = &mut layout.scratch;
+        scratch.reference = Some(reference);
+        let plain = reference == Reference::Plain;
+        scratch.sizes.bypass = plain;
+        scratch.fit_widths.bypass = plain;
+        scratch.baselines.bypass = plain;
+        layout
     }
 
     /// Lays out every root of `tree` in the viewport (one pass of spec 07
@@ -666,6 +695,18 @@ impl<'a> Solver<'a> {
 
     pub fn is_virtual_item(&self, id: NodeId) -> bool {
         self.virtualize && self.info(id).virt.is_some() && self.style(id).each_group.is_some()
+    }
+
+    /// Whether a flow measures `id` whole as soon as it starts (L5 step 1),
+    /// whatever it reads of it: measuring a node that holds a virtual item
+    /// can set a group's estimate (S7 step 2), which must not depend on what
+    /// the flow reads. A reference measures every node so.
+    pub fn measures_eagerly(&self, id: NodeId) -> bool {
+        #[cfg(test)]
+        if self.s.reference.is_some() {
+            return true;
+        }
+        self.info(id).holds_virtual
     }
 
     /// The size a virtual item is placed with instead of being measured:

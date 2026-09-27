@@ -194,6 +194,27 @@ fn px_children_do_not_shrink() {
     assert_close(scene.frame(b).width, 48.0);
 }
 
+/// L6: a text's automatic minimum in a column is its height at the width
+/// the column gives it.
+#[test]
+fn a_column_shrinks_a_text_to_its_height_at_its_width() {
+    let mut scene = Scene::new(800.0, 600.0);
+    let column = scene.root(Style {
+        width: px(80.0),
+        height: px(100.0),
+        align_children: Alignment::Start,
+        ..Style::DEFAULT
+    });
+    let basis = Style { basis: Some(Length::px(100.0)), ..Style::DEFAULT };
+    let text = scene.text(column, basis, "aaaa bbbb cccc");
+    let fixed = scene.add(column, sized(px(10.0), px(80.0)));
+    scene.run();
+    // At 80 px the text breaks into two lines, so it shrinks from its basis
+    // only to 40, not to the 20 that would fit.
+    assert_rect(scene.frame(text), rect(0.0, 0.0, 80.0, 40.0));
+    assert_close(scene.frame(fixed).y, 40.0);
+}
+
 // --- L2 direction -----------------------------------------------------------------
 
 #[test]

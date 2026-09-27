@@ -115,11 +115,10 @@ impl Solver<'_> {
     /// The border-box width `size_node` gives `id` at these inputs. A `fit`
     /// width never reads the height (L4), so it is solved alone, and a flow
     /// that reads only the width does not lay the node out at a height it
-    /// never uses. A node that holds a virtual item is measured in full, as
-    /// measuring it can set a group's estimate (S7 step 2).
+    /// never uses; a node the flows measure eagerly is measured in full.
     pub fn width_at(&mut self, id: NodeId, w: AxisIn, h: AxisIn, ctx: ChildCtx) -> f64 {
         match (w, h) {
-            (AxisIn::Fit(cap), AxisIn::Fit(_)) if !self.info(id).holds_virtual => {
+            (AxisIn::Fit(cap), AxisIn::Fit(_)) if !self.measures_eagerly(id) => {
                 // Keyed with an open height, which the width never reads.
                 let key = CacheKey::new(w, AxisIn::Fit(None), &ctx, self.style(id));
                 if let Some(width) = self.s.fit_widths.get(id, key) {
@@ -333,23 +332,21 @@ impl Solver<'_> {
                 },
             };
             let (w_in, h_in) = axes(main, main_in, cross_in);
+            let eager = self.measures_eagerly(child);
             let (basis, measured) = match known_basis {
                 // Step 2: the fit main size, measured at the cross input. A
                 // row reads only the width.
-                None if main == Axis::X => (self.width_at(child, w_in, h_in, ctx), None),
+                None if main == Axis::X && !eager => (self.width_at(child, w_in, h_in, ctx), None),
                 None => {
                     let size = self.size_node(child, w_in, h_in, ctx);
                     (size.get(main), Some(size))
                 }
                 // Measuring would give only the cross size at the basis,
                 // which only a shrinking column reads (L6), so it waits until
-                // read. Measuring a child that holds a virtual item can set
-                // its group's estimate, which must not depend on what the
-                // flow reads, so such a child is measured now unless it is a
-                // `fill` with an exact cross size, whose size is known.
+                // read. A child measured eagerly is measured now, unless it
+                // is a `fill` with an exact cross size, whose size is known.
                 Some(basis) => {
-                    let now = self.info(child).holds_virtual
-                        && !(flex_fill && matches!(cross_in, AxisIn::Exact(_)));
+                    let now = eager && !(flex_fill && matches!(cross_in, AxisIn::Exact(_)));
                     (basis, now.then(|| self.size_node(child, w_in, h_in, ctx)))
                 }
             };

@@ -14,11 +14,20 @@ pub(super) struct Memo<K, V> {
     /// Per node: the epoch its values are stored under; `forget` moves it on
     /// so the earlier values no longer match.
     epochs: Vec<u32>,
+    /// Holds nothing, so every input is solved again: the plain reference
+    /// the tests compare the solver with.
+    #[cfg(test)]
+    pub bypass: bool,
 }
 
 impl<K, V> Default for Memo<K, V> {
     fn default() -> Self {
-        Memo { values: HashMap::default(), epochs: Vec::new() }
+        Memo {
+            values: HashMap::default(),
+            epochs: Vec::new(),
+            #[cfg(test)]
+            bypass: false,
+        }
     }
 }
 
@@ -31,6 +40,10 @@ impl<K: Hash + Eq, V: Copy> Memo<K, V> {
     }
 
     pub fn get(&self, id: NodeId, key: K) -> Option<V> {
+        #[cfg(test)]
+        if self.bypass {
+            return None;
+        }
         let epoch = *self.epochs.get(id as usize)?;
         self.values.get(&(id, epoch, key)).copied()
     }
