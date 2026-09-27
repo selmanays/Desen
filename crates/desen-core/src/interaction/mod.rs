@@ -30,6 +30,7 @@ pub mod focus;
 pub mod keys;
 pub mod pointer;
 pub mod scroll;
+pub mod text_edit;
 
 use desen_frame::Os;
 
@@ -102,9 +103,80 @@ fn next_grapheme(seg: &impl Segmenter, text: &str, offset: usize) -> usize {
     }
 }
 
+/// `Segmenter::prev_grapheme`, forced to move backward onto a char boundary.
+fn prev_grapheme(seg: &impl Segmenter, text: &str, offset: usize) -> usize {
+    let offset = floor_char_boundary(text, offset);
+    if offset == 0 {
+        return 0;
+    }
+    let prev = seg.prev_grapheme(text, offset);
+    if prev < offset && text.is_char_boundary(prev) { prev } else { floor_char_boundary(text, offset - 1) }
+}
+
+fn next_word_boundary(seg: &impl Segmenter, text: &str, offset: usize) -> usize {
+    let offset = floor_char_boundary(text, offset);
+    if offset >= text.len() {
+        return text.len();
+    }
+    let next = seg.next_word_boundary(text, offset);
+    if next > offset && next <= text.len() && text.is_char_boundary(next) {
+        next
+    } else {
+        next_grapheme(seg, text, offset)
+    }
+}
+
+fn prev_word_boundary(seg: &impl Segmenter, text: &str, offset: usize) -> usize {
+    let offset = floor_char_boundary(text, offset);
+    if offset == 0 {
+        return 0;
+    }
+    let prev = seg.prev_word_boundary(text, offset);
+    if prev < offset && text.is_char_boundary(prev) { prev } else { prev_grapheme(seg, text, offset) }
+}
+
+/// Snaps `offset` down to a grapheme boundary.
+fn floor_grapheme(seg: &impl Segmenter, text: &str, offset: usize) -> usize {
+    let offset = floor_char_boundary(text, offset);
+    if offset == 0 || offset == text.len() {
+        return offset;
+    }
+    let before = prev_grapheme(seg, text, offset);
+    if next_grapheme(seg, text, before) == offset { offset } else { before }
+}
+
+/// Snaps `offset` up to a grapheme boundary.
+fn ceil_grapheme(seg: &impl Segmenter, text: &str, offset: usize) -> usize {
+    let floor = floor_grapheme(seg, text, offset);
+    if floor == offset.min(text.len()) { floor } else { next_grapheme(seg, text, floor) }
+}
+
 /// Whether `text` is exactly one grapheme.
 fn is_single_grapheme(seg: &impl Segmenter, text: &str) -> bool {
     !text.is_empty() && next_grapheme(seg, text, 0) == text.len()
+}
+
+/// The number of graphemes in `text`.
+fn grapheme_count(seg: &impl Segmenter, text: &str) -> usize {
+    let mut count = 0;
+    let mut offset = 0;
+    while offset < text.len() {
+        offset = next_grapheme(seg, text, offset);
+        count += 1;
+    }
+    count
+}
+
+/// The byte offset of grapheme index `index`, clamped to the end.
+fn grapheme_offset(seg: &impl Segmenter, text: &str, index: usize) -> usize {
+    let mut offset = 0;
+    for _ in 0..index {
+        if offset >= text.len() {
+            break;
+        }
+        offset = next_grapheme(seg, text, offset);
+    }
+    offset
 }
 
 #[cfg(test)]
@@ -252,12 +324,27 @@ mod tests {
         assert_eq!(next_grapheme(&Broken, text, 0), 1);
         assert_eq!(next_grapheme(&Broken, text, 1), 3);
         assert_eq!(next_grapheme(&Broken, text, 99), text.len());
+        assert_eq!(prev_grapheme(&Broken, text, 6), 3);
+        assert_eq!(prev_grapheme(&Broken, text, 2), 0);
+        assert_eq!(next_word_boundary(&Broken, text, 3), 6);
+        assert_eq!(prev_word_boundary(&Broken, text, 6), 1);
+        assert_eq!(grapheme_count(&Broken, text), 3);
+        assert_eq!(grapheme_offset(&Broken, text, 2), 3);
+        assert_eq!(grapheme_offset(&Broken, text, 9), 6);
     }
 
     #[test]
     fn fake_segments_graphemes_and_words() {
         let text = "ae\u{301}b cd,";
         assert_eq!(next_grapheme(&FakeUnicode, text, 1), 4);
+        assert_eq!(prev_grapheme(&FakeUnicode, text, 4), 1);
+        assert_eq!(floor_grapheme(&FakeUnicode, text, 2), 1);
+        assert_eq!(ceil_grapheme(&FakeUnicode, text, 2), 4);
+        assert_eq!(ceil_grapheme(&FakeUnicode, text, 4), 4);
+        assert_eq!(grapheme_count(&FakeUnicode, text), 7);
+        assert_eq!(next_word_boundary(&FakeUnicode, text, 0), 5);
+        assert_eq!(next_word_boundary(&FakeUnicode, text, 5), 6);
+        assert_eq!(prev_word_boundary(&FakeUnicode, text, 8), 6);
         assert!(is_single_grapheme(&FakeUnicode, "e\u{301}"));
         assert!(!is_single_grapheme(&FakeUnicode, "ab"));
         assert!(is_apple(Os::Ios) && !is_apple(Os::Windows));
