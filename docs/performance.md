@@ -61,7 +61,7 @@ Yol haritasının 3. adımında girer.
 ## Açık sorular
 
 - FOLLOW_UP_TRANSACTIONS (100), büyük bir listede her satırın mount'ta çalışan watcher'larını keser. Bir maintenance'ın yarattığı round'ların ayrı bir bütçesi olmalı mı?
-- Web'de ekran dışındaki metinde sayfada arama ve arama motorları (#20): sonraki bir minor'da semantics tree'den metin isteyen bir sorgu.
+- Web'de ekran dışındaki içerik: arama motorları, sayfaya gelen ajanlar ve sayfada arama (#20). Sonraya bırakılamaz; karar araştırılıyor ([founder-questions.md](founder-questions.md)).
 - VIRTUALIZATION_MARGIN, MARGIN_ITEMS ve 1/64 px telefondaki ölçümlerle kesinleşir.
 - `existence.mounted` ile süzülen bir listede `set-size` kaynağı mı, mount edilenleri mi sayar?
 - Kaydırmayan ama kesen kapsayıcılarda ayıklama.
