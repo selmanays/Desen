@@ -165,6 +165,12 @@ class Panel {
     return node instanceof Node && this.root.contains(node);
   }
 
+  // Text selected in the panel keeps the browser's own copy working.
+  hasSelection() {
+    const selection = window.getSelection();
+    return Boolean(selection && !selection.isCollapsed && this.contains(selection.anchorNode));
+  }
+
   add(source, diagnostics) {
     for (const d of diagnostics) {
       const row = document.createElement('li');
@@ -256,10 +262,24 @@ class WebShell {
   }
 
   deliver(message) {
-    const out = this.engine.send({ ...message, t: this.time() });
+    if (!this.launched) return;
+    const out = this.call(() => this.engine.send({ ...message, t: this.time() }));
+    if (!out) return;
     this.handleOutput(out);
     this.dirty = true;
     this.requestTick();
+  }
+
+  // A trap in the module leaves the instance unusable: report it and stop.
+  call(body) {
+    try {
+      return body();
+    } catch (error) {
+      this.launched = false;
+      clearTimeout(this.dueTimer);
+      this.panel.note(`the engine stopped: ${error}`);
+      return null;
+    }
   }
 
   input(input) {
@@ -290,7 +310,8 @@ class WebShell {
     }
     this.dirty = false;
     this.lastT = Math.max(this.lastT, t);
-    this.handleOutput(this.engine.tick(this.lastT));
+    const out = this.launched ? this.call(() => this.engine.tick(this.lastT)) : null;
+    if (out) this.handleOutput(out);
   }
 
   planTick() {
@@ -764,7 +785,7 @@ class WebShell {
   }
 
   onKey(event) {
-    if (this.panel.contains(event.target)) return;
+    if (this.panel.contains(event.target) || this.panel.hasSelection()) return;
     // Keys the IME composition consumes are never sent (spec 09 §6.3 item 2).
     if (event.isComposing || event.keyCode === 229) return;
     const down = event.type === 'keydown';
@@ -812,7 +833,7 @@ class WebShell {
   // Clipboard (spec 09 §4.4 item 6).
 
   onClipboard(event) {
-    if (this.panel.contains(event.target)) return;
+    if (this.panel.contains(event.target) || this.panel.hasSelection()) return;
     event.preventDefault();
     if (event.type !== 'paste') {
       this.input({ type: 'clipboard', command: event.type, text: null, files: [] });
