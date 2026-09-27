@@ -651,40 +651,11 @@ impl Checker<'_> {
                 At::Value(at),
             );
         }
-        for (_, v) in arguments {
-            self.expr(v, None, cx);
-        }
-        // The member's result type, when the contract declares it.
-        match self.contract_result(name, false) {
-            Some(result) => Type::Handle(Box::new(result)),
-            None => Type::Any,
-        }
-    }
-
-    /// The result type of a contract member (`data` or `action`).
-    pub fn contract_result(&mut self, name: &str, data: bool) -> Option<Type> {
-        let contract = self.model?.contract?;
-        let members = if data { &contract.data } else { &contract.actions };
-        let member = members.iter().find(|m| m.name == name)?;
-        let result = member.result.clone();
-        self.quiet += 1;
-        let ty = self.contract_type(&result);
-        self.quiet -= 1;
-        (ty != Type::Any).then_some(ty)
-    }
-
-    /// A contract result type: `stream<T>` and `none` are allowed there.
-    fn contract_type(&mut self, value: &Value) -> Type {
-        match value.as_node() {
-            Some(Node::TBuiltin { name, args }) if &**name == "stream" && args.len() == 1 => {
-                let chunk = args
-                    .first()
-                    .map(|a| self.written_type(a, super::types::Place::TypeFile))
-                    .unwrap_or(Type::Any);
-                Type::Stream(Box::new(chunk))
-            }
-            Some(Node::TBuiltin { name, args }) if &**name == "none" && args.is_empty() => Type::None,
-            _ => self.written_type(value, super::types::Place::TypeFile),
+        // The member (D4009), its arguments (D4010 and their types) and its
+        // result type, when the contract declares it.
+        match self.contract_call(at, name, arguments, false, cx) {
+            Some(result) if result != Type::Any => Type::Handle(Box::new(result)),
+            _ => Type::Any,
         }
     }
 

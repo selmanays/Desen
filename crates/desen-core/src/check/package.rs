@@ -77,6 +77,7 @@ pub(crate) fn check_with(package: &Package, unparsed: &[String]) -> Vec<Diagnost
     let types = build_types(&docs, &mut out);
     let mut model = Model::new(&docs);
     model.types_unparsed = unparsed.iter().any(|f| f == "types.dsn" || f == "contract.dsn");
+    model.contract_unparsed = unparsed.iter().any(|f| f == "contract.dsn");
     model.unparsed_roots = unparsed
         .iter()
         .filter_map(|f| {

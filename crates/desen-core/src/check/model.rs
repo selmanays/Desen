@@ -106,6 +106,9 @@ pub(crate) struct Model<'d> {
     /// `types.dsn` or `contract.dsn` did not parse: every type name is
     /// assumed to exist (10 §2.5 item 4).
     pub types_unparsed: bool,
+    /// `contract.dsn` did not parse: every member name is assumed to exist
+    /// and takes any arguments (10 §2.5 item 4).
+    pub contract_unparsed: bool,
     /// Screen and template files that did not parse, by name: references
     /// to them are assumed to resolve.
     pub unparsed_roots: Vec<String>,
@@ -275,6 +278,7 @@ impl<'d> Model<'d> {
             contract: None,
             types_file: None,
             types_unparsed: false,
+            contract_unparsed: false,
             unparsed_roots: Vec::new(),
         };
         for (index, doc) in files.iter().enumerate() {

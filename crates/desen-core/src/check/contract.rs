@@ -1,14 +1,17 @@
 //! The contract (spec 04 §8): `contract.dsn`'s own rules (D4001–D4006,
-//! D4008).
+//! D4008) and the two places a design calls a member, a `data.binding`
+//! entry and `invoke` (D4009, D4010, and each argument against its
+//! parameter's type).
 //!
 //! What only a type node shows is reported while it is lowered with
 //! `Place::Contract` (`types.rs`): `stream<T>` and `none` below an action's
 //! whole result, and the types that are not data. The rest is here.
 
 use std::collections::BTreeSet;
+use std::rc::Rc;
 
 use super::types::Place;
-use super::{At, Checker};
+use super::{At, Checker, Cx};
 use crate::syntax::document::{Contract, File, MemberDecl, TypeDecl};
 use crate::syntax::node::Node;
 use crate::syntax::normal::for_each_child;
@@ -18,6 +21,12 @@ use crate::value::Value;
 /// The error kinds that are never declared (04 §8.4 item 3).
 const BUILT_IN_KINDS: [&str; 7] =
     ["network", "shape", "unbound", "unknown", "denied", "unsupported", "cancelled"];
+
+/// A member of the contract, found by a call.
+pub(crate) struct Called {
+    pub params: Vec<(Rc<str>, Type)>,
+    pub result: Type,
+}
 
 fn member_root(decl: &MemberDecl, data: bool) -> String {
     format!("contract.dsn#{}:{}", if data { "data" } else { "action" }, decl.name)
@@ -423,4 +432,106 @@ fn decl_nodes(decl: &TypeDecl) -> Vec<(&Value, String)> {
         out.push((alias, format!("{root}/alias")));
     }
     out
+}
+
+// ---- Calls (04 §5.1, §8.5) ---------------------------------------------------------------
+
+impl Checker<'_> {
+    /// The member `name` of the kind a call needs, when the contract
+    /// declares it: its parameters and result, lowered without reports
+    /// (`contract_file` reports them where they are written).
+    fn called(&mut self, name: &str, data: bool) -> Option<Called> {
+        let contract = self.model?.contract?;
+        let members = if data { &contract.data } else { &contract.actions };
+        let decl = members.iter().find(|m| m.name == name)?;
+        // A parameter's broken type is reported in `contract.dsn`; it is no
+        // unresolved node of this call. A broken result type is: the
+        // call's `any` stands for it.
+        let unresolved = self.unresolved;
+        self.quiet += 1;
+        let params = decl
+            .params
+            .iter()
+            .map(|p| (Rc::from(p.name.as_str()), self.written_type(&p.ty, Place::Contract)))
+            .collect();
+        self.unresolved = unresolved;
+        let result = self.member_result(decl, data);
+        self.quiet -= 1;
+        Some(Called { params, result })
+    }
+
+    /// The result type of a contract member (`data` or `action`), when the
+    /// contract declares it with a type that resolves.
+    pub fn contract_result(&mut self, name: &str, data: bool) -> Option<Type> {
+        let called = self.called(name, data)?;
+        (called.result != Type::Any).then_some(called.result)
+    }
+
+    /// A call of the member `name` at `at`: the right side of a
+    /// `data.binding` entry (`data`) or an `invoke` (04 §5.1, §8.5). The
+    /// member is of the call's kind (D4009) and the named arguments match
+    /// its parameters (D4010); each argument is checked against its
+    /// parameter's type, and in a `data.binding` a `T?` argument gates a
+    /// `T` parameter (§5.1 item 3). Returns the member's result type.
+    /// `check-value` resolves no member, and neither does a package whose
+    /// `contract.dsn` did not parse (10 §2.5 item 4).
+    pub(super) fn contract_call(
+        &mut self,
+        at: &Value,
+        name: &str,
+        args: &[(Rc<str>, Value)],
+        data: bool,
+        cx: &Cx,
+    ) -> Option<Type> {
+        let unchecked = self.loose || self.model.is_none_or(|m| m.contract_unparsed);
+        let called = if unchecked { None } else { self.called(name, data) };
+        let Some(called) = called else {
+            if unchecked {
+                self.note_unresolved();
+            } else {
+                let other = self.model.and_then(|m| m.contract).is_some_and(|c| {
+                    let others = if data { &c.actions } else { &c.data };
+                    others.iter().any(|m| m.name == name)
+                });
+                let message = match (data, other) {
+                    (true, true) => {
+                        format!("`{name}` is an `action` member; `data.binding` binds a `data` member.")
+                    }
+                    (true, false) => format!("`{name}` is not a `data` member of the contract."),
+                    (false, true) => {
+                        format!("`{name}` is a `data` member; `invoke` calls an `action` member.")
+                    }
+                    (false, false) => format!("`{name}` is not an `action` member of the contract."),
+                };
+                self.report("D4009", message, At::Value(at));
+            }
+            for (_, value) in args {
+                self.expr(value, None, cx);
+            }
+            return None;
+        };
+        for (arg, value) in args {
+            match called.params.iter().find(|(param, _)| param == arg) {
+                Some((_, ty)) => {
+                    let expected = if data { Type::optional(ty.clone()) } else { ty.clone() };
+                    self.expr(value, Some(&expected), cx);
+                }
+                None => {
+                    self.report("D4010", format!("`{name}` has no parameter `{arg}`."), At::Value(value));
+                    self.expr(value, None, cx);
+                }
+            }
+        }
+        let mut seen: Vec<&str> = Vec::new();
+        for (param, ty) in &called.params {
+            if seen.contains(&&**param) {
+                continue;
+            }
+            seen.push(param);
+            if !ty.is_optional() && !args.iter().any(|(arg, _)| arg == param) {
+                self.report("D4010", format!("`{name}` needs the argument `{param}`."), At::Value(at));
+            }
+        }
+        Some(called.result)
+    }
 }

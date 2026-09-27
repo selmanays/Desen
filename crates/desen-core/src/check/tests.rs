@@ -1075,6 +1075,88 @@ fn contract_codes(contract: &str, body: &str) -> Vec<&'static str> {
     run(&as_files(&with_contract(contract, body))).iter().map(|d| d.code).collect()
 }
 
+/// D4009 and D4010: a call names a member of its kind with its named
+/// parameters; each argument is checked against its parameter's type
+/// (04 §5.1, §8.5).
+#[test]
+fn contract_calls() {
+    clean_contract(
+        CONTRACT,
+        "  state.local: { $h: handle<none>? }\n  data.binding: { $tasks = tasks(folder: \"inbox\") }\n  \
+         interaction.pointer.click: set $h = invoke createTask(title: \"Buy milk\")\n",
+    );
+    // A `data.binding` argument may be `T?` for a `T` parameter: it gates
+    // the source (§5.1 item 3).
+    clean_contract(
+        CONTRACT,
+        "  state.local: { $folder: text? }\n  data.binding: { $tasks = tasks(folder: $folder, done: true) }\n",
+    );
+    expect_contract("D4009", CONTRACT, "  data.binding: { $tasks = taskz(folder: \"x\") }\n");
+    expect_contract("D4009", CONTRACT, "  data.binding: { $tasks = createTask(title: \"x\") }\n");
+    expect_contract("D4009", CONTRACT, "  interaction.pointer.click: invoke tasks(folder: \"x\")\n");
+    expect_contract("D4009", CONTRACT, "  interaction.pointer.click: invoke creatTask(title: \"x\")\n");
+    expect_contract("D4010", CONTRACT, "  data.binding: { $tasks = tasks(name: \"x\") }\n");
+    expect_contract("D4010", CONTRACT, "  data.binding: { $tasks = tasks() }\n");
+    expect_contract("D4010", CONTRACT, "  interaction.pointer.click: invoke createTask()\n");
+    expect_contract(
+        "D4010",
+        CONTRACT,
+        "  interaction.pointer.click: invoke createTask(title: \"a\", due: 1)\n",
+    );
+    expect_contract("D2406", CONTRACT, "  data.binding: { $tasks = tasks(folder: 1) }\n");
+    expect_contract("D2406", CONTRACT, "  interaction.pointer.click: invoke createTask(title: 1)\n");
+    // `invoke` takes no gated argument.
+    let gated = contract_codes(
+        CONTRACT,
+        "  state.local: { $t: text? }\n  interaction.pointer.click: invoke createTask(title: $t)\n",
+    );
+    assert!(!gated.is_empty() && gated.iter().all(|c| c.starts_with("D23") || *c == "D2406"), "{gated:?}");
+    // With no contract, no member exists; with one that does not parse,
+    // every member is assumed (10 §2.5 item 4).
+    expect("D4009", &[("screens/home.dsn", &home("  interaction.pointer.click: invoke createTask()\n"))]);
+    let unparsed = run(&[
+        ("contract.dsn", "data tasks(: list<Task>\n"),
+        ("screens/home.dsn", &home("  interaction.pointer.click: invoke anything(x: 1)\n")),
+    ]);
+    assert!(unparsed.iter().all(|d| !d.code.starts_with("D40")), "{}", show(&unparsed));
+}
+
+#[test]
+fn contract_call_diagnostics_name_the_call() {
+    let diagnostics = run(&as_files(&with_contract(
+        CONTRACT,
+        "  data.binding: { $tasks = createTask(title: \"x\") }\n  interaction.pointer.click: invoke createTask(titel: \"x\")\n",
+    )));
+    let found: Vec<(&str, &str, String)> = diagnostics
+        .iter()
+        .map(|d| (d.code, d.message.as_str(), d.identity.clone().unwrap_or_default()))
+        .collect();
+    // In the canonical text the handler comes first: the missing argument
+    // is at the call, the unknown one at its value.
+    assert_eq!(
+        found,
+        [
+            (
+                "D4010",
+                "`createTask` needs the argument `title`.",
+                "screens/home.dsn#home@interaction.pointer.click".to_string()
+            ),
+            (
+                "D4010",
+                "`createTask` has no parameter `titel`.",
+                "screens/home.dsn#home@interaction.pointer.click".to_string()
+            ),
+            (
+                "D4009",
+                "`createTask` is an `action` member; `data.binding` binds a `data` member.",
+                "screens/home.dsn#home@data.binding:$tasks".to_string()
+            ),
+        ],
+        "{}",
+        show(&diagnostics)
+    );
+}
+
 /// D4001, D4002, D4004, D4006 and D4008: what the contract's types may be
 /// (04 §8.2).
 #[test]
@@ -1159,4 +1241,18 @@ fn contract_options() {
 fn duplicate_contract_parameters() {
     let codes = contract_codes(&format!("{CONTRACT}\naction a(x: text, x: number): none\n"), "");
     assert_eq!(codes, ["D4003"]);
+}
+
+/// A contract like the Tasks trial's and a screen that uses it as the
+/// rules ask: nothing is reported.
+#[test]
+fn a_contract_the_design_uses_checks_clean() {
+    let contract = "type Task key id\n  id: text\n  title: text\n\ndata tasks(): list<Task>\n\naction createTask(title: text): none\n  errors: [duplicate]\n";
+    clean_contract(
+        contract,
+        "  state.local: { $title = \"\", $saving: handle<none>? }\n  data.binding: { $tasks = tasks() }\n  \
+         interaction.pointer.click: set $saving = invoke createTask(title: trim($title))\n  \
+         interaction.focus.focusable: true\n  accessibility.role: button\n  \
+         content.text.value: \"{count($tasks.value)}\"\n",
+    );
 }
