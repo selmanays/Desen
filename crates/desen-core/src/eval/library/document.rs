@@ -3,7 +3,7 @@
 
 use std::rc::Rc;
 
-use super::{Args, domain, kind_error};
+use super::{Args, domain};
 use crate::diag::{Diagnostic, Edit, EditOp, Location, Severity};
 use crate::eval::env::{EvalError, EvalResult};
 use crate::eval::expr::Eval;
@@ -168,8 +168,14 @@ pub(super) fn call(ev: &mut Eval<'_>, a: &Args<'_, '_>) -> EvalResult<Value> {
         "expr" => {
             a.arity(2, 2)?;
             let (op, fields) = (a.text(0)?, a.map(1)?);
+            // `op` is no field of any row of the op table (08 §2.3–§2.6), so
+            // fields that hold it do not fit the op's row (05 §15.9).
+            // `node_from_fields` takes it, as the field maps of `get` and
+            // of persistence carry it.
             if fields.get("op").is_some() {
-                return Err(kind_error(a.name, "fields without `op`", a.value(1)?));
+                return Err(domain(format!(
+                    "A `{op}` node has no field `op`; the op is the first argument."
+                )));
             }
             let node = node_from_fields(op, fields).map(Value::expr).map_err(domain)?;
             limits::check_nesting(&node)?;
