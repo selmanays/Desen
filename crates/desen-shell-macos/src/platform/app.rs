@@ -39,7 +39,8 @@ const AUTOSAVE_NAME: &str = "DesenWindow";
 
 static DELEGATE: OnceLock<Result<ClassRef, Error>> = OnceLock::new();
 
-fn delegate_class() -> Result<ClassRef, Error> {
+/// Registers the class once per process.
+pub fn delegate_class() -> Result<ClassRef, Error> {
     DELEGATE.get_or_init(register_delegate).clone()
 }
 
@@ -60,8 +61,11 @@ fn register_delegate() -> Result<ClassRef, Error> {
     let mut builder = ClassBuilder::new(c"DesenAppDelegate", ClassRef::get(c"NSObject")?)?;
     builder.add_protocol(c"NSApplicationDelegate")?;
     for m in delegate_methods() {
-        // SAFETY: both signatures are NSApplicationDelegate's (checked
-        // against the protocol's encodings by the tests).
+        // SAFETY: both signatures are NSApplicationDelegate's: BOOL for
+        // `…AfterLastWindowClosed:`, NSApplicationTerminateReply
+        // (NSUInteger) for `applicationShouldTerminate:`, each taking the
+        // NSApplication. `delegate_methods_match_appkit` checks them
+        // against the protocol's encodings in the runtime.
         unsafe { builder.add_method(&m)? };
     }
     Ok(builder.register())

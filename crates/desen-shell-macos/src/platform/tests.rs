@@ -201,3 +201,16 @@ fn view_methods_match_appkit() {
     }
     assert_eq!(own, ["desenFrame:", "desenTimer:"], "every other method is AppKit's");
 }
+
+#[test]
+fn delegate_methods_match_appkit() {
+    let cls = super::app::delegate_class().unwrap();
+    assert!(cls.conforms_to(c"NSApplicationDelegate"));
+    let methods = super::app::delegate_methods();
+    assert_eq!(methods.len(), 2);
+    for m in methods {
+        let expected = protocol_method_types(c"NSApplicationDelegate", m.sel, false)
+            .unwrap_or_else(|| panic!("{:?} is not an NSApplicationDelegate method", m.sel));
+        assert_eq!(m.types, strip_offsets(&expected), "{:?}", m.sel);
+    }
+}
