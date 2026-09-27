@@ -514,6 +514,14 @@ fn inputs_ignore_max_lines_and_overflow() {
     let mut p = Paragraph::new(fonts(), "one two three four five", &s, ParagraphKind::LineInput);
     p.layout(TextBox::new(Some(80.0), None));
     assert_eq!(p.line_count(), 1, "a line input never wraps");
+    // Text taller than the box starts at the top, where scrolling starts.
+    let s = TextStyle { vertical_alignment: VerticalAlign::Center, ..s };
+    let mut p = Paragraph::new(fonts(), "one two three four five", &s, ParagraphKind::MultilineInput);
+    p.layout(TextBox::new(Some(80.0), Some(30.0)));
+    assert!(p.line_count() > 2);
+    assert_eq!(p.line(0).unwrap().top, 0.0);
+    p.layout(TextBox::new(Some(500.0), Some(45.04)));
+    assert_close(p.line(0).unwrap().top, 10.0);
 }
 
 // --- vertical placement -----------------------------------------------------

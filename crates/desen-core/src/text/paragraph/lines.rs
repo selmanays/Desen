@@ -231,8 +231,11 @@ fn line_box(p: &Paragraph, line: &mut LineBox, hidden: &[bool]) {
 }
 
 /// TX10: the lines that fit in the box height, at most `max-lines`, and
-/// always at least one.
+/// always at least one. An input shows every line and scrolls (TX14, I9).
 fn visible_count(p: &Paragraph, frame: TextBox, lines: &[LineBox]) -> usize {
+    if p.kind.is_input() {
+        return lines.len();
+    }
     let cap = p.style.max_lines.map_or(usize::MAX, |m| usize::try_from(m).unwrap_or(usize::MAX));
     let mut y = 0.0;
     let mut count = 0;

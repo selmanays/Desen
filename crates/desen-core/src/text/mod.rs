@@ -9,12 +9,19 @@
 //!   their outlines for paint.
 //! - `paragraph`: a text in one style laid out in a box: line breaking,
 //!   alignment, truncation, carets, hit testing and glyphs for paint.
+//! - `measure`, `input`, `segment`: the adapters that give layout
+//!   (`Measure`), the text input model (`TextLayoutQuery`) and the
+//!   interaction components (`Segmenter`, `CharData`) the engine's text and
+//!   Unicode data.
 
 pub mod bundled;
 pub mod face;
 pub mod font;
+pub mod input;
+pub mod measure;
 pub mod paragraph;
 pub mod registry;
+pub mod segment;
 pub mod shape;
 
 pub use bundled::{
@@ -22,11 +29,14 @@ pub use bundled::{
 };
 pub use face::{Face, FaceMetrics, LineMetrics, SYNTHETIC_OBLIQUE_SHEAR, outline_commands};
 pub use font::{Axis, Font, FontError, FontMetrics, GlyphClass, GlyphId, OutlinePoint, RawOutline, Tag};
+pub use input::InputGeometry;
+pub use measure::TextMeasurer;
 pub use paragraph::{
     Affinity, Caret, DecorationLine, DecorationSpan, GlyphLine, Hit, LineInfo, Overflow, Paragraph,
     ParagraphKind, TextAlign, TextBox, TextMetrics, TextStyle, VerticalAlign, Wrapping,
 };
 pub use registry::{FaceId, FontRegistry, RegisteredFace};
+pub use segment::EngineUnicode;
 pub use shape::{Cluster, ShapeOptions, ShapedGlyph, ShapedRun, advance, fallback_face, shape};
 
 #[cfg(test)]
