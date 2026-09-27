@@ -475,6 +475,41 @@ fn templates_and_instances() {
     clean(&refs);
 }
 
+/// A parameter type that is `any` only because a name in it does not
+/// resolve is not an optional type (10 §2.5 item 4, 05 §15.9).
+#[test]
+fn unresolved_parameter_types_take_defaults() {
+    let template = |parameters: &str| {
+        format!("thing card\n  structure.template: true\n  structure.parameters: {parameters}\n")
+    };
+    let unknown = run(&[
+        ("screens/home.dsn", "thing home\n"),
+        ("templates/card.dsn", &template("{ $other: Unknown = 1 }")),
+    ]);
+    let codes: Vec<&str> = unknown.iter().map(|d| d.code).collect();
+    assert_eq!(codes, ["D2405"], "{}", show(&unknown));
+    expect(
+        "D3010",
+        &[
+            ("screens/home.dsn", "thing home\n"),
+            ("templates/card.dsn", &template("{ $other: Unknown? = 1 }")),
+        ],
+    );
+    expect(
+        "D3010",
+        &[("screens/home.dsn", "thing home\n"), ("templates/card.dsn", &template("{ $other: any = 1 }"))],
+    );
+    for source in ["{ $size: Size = md }", "{ $owner: User = { name: \"Ada\" } }", "{ $on: bind Mode = on }"]
+    {
+        let codes = value_codes("structure.parameters", source);
+        assert!(codes.is_empty(), "{source}: {codes:?}");
+    }
+    for source in ["{ $size: Size? = md }", "{ $v: any = 1 }", "{ $v: bind Size? = md }"] {
+        let codes = value_codes("structure.parameters", source);
+        assert!(codes.contains(&"D3010"), "{source}: {codes:?}");
+    }
+}
+
 #[test]
 fn bind_parameters() {
     let switch = "thing switch\n  interaction.pointer.click: toggle $on\n  interaction.focus.focusable: true\n  accessibility.label: \"Switch\"\n  structure.template: true\n  structure.parameters: { $on: bind boolean = false }\n";

@@ -829,7 +829,7 @@ impl Checker<'_> {
                     }
                 }
                 if let Some(v) = &decl.value {
-                    if ty.is_optional() {
+                    if written_optional(ty_node, &ty) {
                         self.report(
                             "D3010",
                             format!("The optional parameter `${name}` has no default; it starts as `none`."),
@@ -1187,6 +1187,22 @@ pub(crate) fn persistence_key_ok(key: &str) -> bool {
     !key.is_empty()
         && key.len() <= 64
         && key.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+}
+
+/// Whether a parameter's written type is optional (03 §4.1 item 5): `T?`,
+/// `any`, or a type that lowers to an optional one. A type that lowers to
+/// `any` only because a name in it is not resolved is not known to be
+/// optional (05 §15.9, 10 §2.5 item 4).
+fn written_optional(node: &Value, ty: &Type) -> bool {
+    let node = match node.as_node() {
+        Some(Node::TBind { ty }) => ty,
+        _ => node,
+    };
+    match node.as_node() {
+        Some(Node::TOptional { .. }) => true,
+        Some(Node::TBuiltin { name, args }) if &**name == "any" && args.is_empty() => true,
+        _ => ty.is_optional() && *ty != Type::Any,
+    }
 }
 
 /// `bind` wraps no `thing`, `source`, `handle`, `file` or `expr` (03 §4.3).
