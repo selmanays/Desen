@@ -365,13 +365,16 @@ impl Program {
             }
         }
         for (def, i, event) in updates {
-            let Some(line) = self.defs.get_mut(def.0 as usize).and_then(|d| d.layer.handlers.get_mut(i)) else {
+            let Some(line) = self.defs.get_mut(def.0 as usize).and_then(|d| d.layer.handlers.get_mut(i))
+            else {
                 continue;
             };
             match &mut line.kind {
                 HandlerKind::On { event: slot, .. }
                 | HandlerKind::Capture(CaptureTarget::Custom { event: slot, .. })
-                | HandlerKind::Listen { target: CaptureTarget::Custom { event: slot, .. }, .. } => *slot = event,
+                | HandlerKind::Listen { target: CaptureTarget::Custom { event: slot, .. }, .. } => {
+                    *slot = event
+                }
                 _ => {}
             }
         }
@@ -474,7 +477,11 @@ impl Builder {
                 instance: None,
                 instance_of: None,
                 template_root: false,
-                arguments: thing.arguments.iter().map(|(k, m)| (Rc::from(k.as_str()), m.value.clone())).collect(),
+                arguments: thing
+                    .arguments
+                    .iter()
+                    .map(|(k, m)| (Rc::from(k.as_str()), m.value.clone()))
+                    .collect(),
                 layer: Layer::default(),
                 repeat: None,
                 placeholder: None,
@@ -723,7 +730,8 @@ fn handler_kind(key: &str) -> Option<HandlerKind> {
         "logic.when" => {
             let inner = rest.strip_prefix('(')?.strip_suffix(')')?;
             let mut args = key_arguments(inner)?;
-            let changes = args.len() == 2 && matches!(args.last(), Some(Value::Symbol(s)) if &**s == "changes");
+            let changes =
+                args.len() == 2 && matches!(args.last(), Some(Value::Symbol(s)) if &**s == "changes");
             if changes {
                 args.pop();
             }
@@ -751,9 +759,12 @@ fn prop_line(key: &str, value: &Value) -> Option<PropLine> {
             for field in entry.composite {
                 let Some(child) = schema::entry(&format!("{}.{field}", entry.path)) else { continue };
                 match child.class {
-                    Class::Leaf | Class::ModeGroup => composite.push(Target { leaf: child.path, field: Some(field) }),
-                    Class::Group | Class::Alias => composite
-                        .extend(child.covers.iter().map(|leaf| Target { leaf, field: Some(field) })),
+                    Class::Leaf | Class::ModeGroup => {
+                        composite.push(Target { leaf: child.path, field: Some(field) })
+                    }
+                    Class::Group | Class::Alias => {
+                        composite.extend(child.covers.iter().map(|leaf| Target { leaf, field: Some(field) }))
+                    }
                     _ => {}
                 }
             }
@@ -772,9 +783,10 @@ fn variables(package: &Package) -> BTreeMap<Rc<str>, VariableCollection> {
         .variables
         .iter()
         .map(|(name, c)| {
-            let axis = c.axis.as_ref().map(|a| {
-                (Rc::from(a.name.as_str()), a.modes.iter().map(|m| Rc::from(m.as_str())).collect())
-            });
+            let axis = c
+                .axis
+                .as_ref()
+                .map(|a| (Rc::from(a.name.as_str()), a.modes.iter().map(|m| Rc::from(m.as_str())).collect()));
             let entries = c
                 .entries
                 .iter()
@@ -794,4 +806,4 @@ fn variables(package: &Package) -> BTreeMap<Rc<str>, VariableCollection> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

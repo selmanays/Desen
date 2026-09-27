@@ -58,11 +58,10 @@ impl NameCache {
                 }
             }
             for name in names {
-                let key = (def.id, name.clone());
-                if !cache.resolved.contains_key(&key) {
-                    let path = search(program, def.id, &name);
-                    cache.resolved.insert(key, path);
-                }
+                cache
+                    .resolved
+                    .entry((def.id, name.clone()))
+                    .or_insert_with(|| search(program, def.id, &name));
             }
         }
         cache
@@ -120,7 +119,8 @@ fn search(program: &Program, site: DefId, name: &str) -> Option<NamePath> {
 /// match; `None` when two matches tie at the nearest depth.
 fn breadth_first(program: &Program, root: DefId, name: &str) -> Option<Option<Vec<DefId>>> {
     let mut parents: BTreeMap<DefId, DefId> = BTreeMap::new();
-    let mut level: VecDeque<DefId> = program.def(root).map(|d| d.children.iter().copied().collect()).unwrap_or_default();
+    let mut level: VecDeque<DefId> =
+        program.def(root).map(|d| d.children.iter().copied().collect()).unwrap_or_default();
     for child in &level {
         parents.insert(*child, root);
     }

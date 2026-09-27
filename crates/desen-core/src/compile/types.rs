@@ -83,11 +83,7 @@ fn named_type(decl: &TypeDecl) -> Option<NamedType> {
             Type::record(fields)
         }
     };
-    Some(NamedType {
-        name: TypeName::local(&decl.name),
-        key: decl.key.as_deref().map(Rc::from),
-        definition,
-    })
+    Some(NamedType { name: TypeName::local(&decl.name), key: decl.key.as_deref().map(Rc::from), definition })
 }
 
 /// `desen::SchemaEntry` and `desen::SchemaArgument` (schema/00 §2), which
