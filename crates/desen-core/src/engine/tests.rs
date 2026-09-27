@@ -1416,3 +1416,38 @@ fn the_layout_that_applies_a_reveal_takes_its_offset_as_given() {
         assert_eq!(state.offset.y, if reveal { 400.0 } else { 450.0 }, "reveal: {reveal}");
     }
 }
+
+#[test]
+fn a_running_package_reads_the_anchored_offset() {
+    // An uncontrolled scroller over nine 50 px rows; a click on the root
+    // grows the first row to 80 px.
+    let manifest = "desen 1\n\npackage test/app\n  version: \"0.0.0\"\n  engine: \"1.0\"\n  entry: app\n";
+    let mut app = String::from(
+        "thing app\n  geometry.size: fill\n  state.local: { $top = 50 }\n  \
+         interaction.pointer.click: set $top = 80\n\n  thing list\n    geometry.size.width: 200\n    \
+         geometry.size.height: 100\n    scroll.scrollable: true\n\n    thing first\n      \
+         geometry.size.width: 100\n      geometry.size.height: $top\n",
+    );
+    for name in ["a", "b", "c", "d", "e", "f", "g", "h"] {
+        app.push_str(&format!(
+            "\n    thing {name}\n      geometry.size.width: 100\n      geometry.size.height: 50\n"
+        ));
+    }
+    let files = [("package.dsn", manifest), ("screens/app.dsn", app.as_str())];
+    let package = crate::compile::tests::package_of(&files);
+    let mut engine = Engine::with_program(Box::new(running::Running::new(&package).unwrap()));
+    engine.send(launch(1.0, 400.0, 300.0));
+    tick(&mut engine, 2.0);
+    let list = engine.find("screens/app.dsn#app/list").unwrap();
+    let a = engine.find("screens/app.dsn#app/list/a").unwrap();
+    engine.send(wheel_at(3.0, 1, (50.0, 50.0), (0.0, 70.0), Modifiers::default()));
+    tick(&mut engine, 3.5);
+    assert_eq!(bounds(&engine, a).y, -20.0);
+    click(&mut engine, 4.0, 2, 300.0, 250.0);
+    tick(&mut engine, 4.5);
+    assert_eq!(bounds(&engine, a).y, -20.0);
+    // `self.scroll.offset` reads the effective, anchored offset.
+    let geometry = engine.pipeline.geometry();
+    let offset = engine.program.leaf(&geometry, list, "scroll.offset");
+    assert_eq!(offset, pipeline::point_value(0.0, 100.0));
+}
