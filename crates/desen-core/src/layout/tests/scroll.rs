@@ -564,6 +564,204 @@ fn measurements_replacing_estimates_do_not_move_the_visible_rows() {
     assert!(scene.layout.laid_out_last(&scene.tree, rows[21]));
 }
 
+// --- 06 §7.8 reveal ----------------------------------------------------------------------
+
+#[test]
+fn a_reveal_scrolls_the_least_that_shows_the_thing() {
+    let mut scene = Scene::new(800.0, 600.0);
+    let (scroller, kids) = list(&mut scene, at(0.0), 10);
+    scene.run();
+    // kids[5], at 250..300, ends where the viewport ends.
+    scene.reveal(kids[5]);
+    scene.run();
+    assert_close(state(&scene, scroller).offset.y, 100.0);
+    assert_eq!(scene.layout.revealed(), [scroller]);
+    // kids[1], at 50..100, starts where it starts.
+    adopt(&mut scene, scroller);
+    scene.reveal(kids[1]);
+    scene.run();
+    assert_close(state(&scene, scroller).offset.y, 50.0);
+    // A thing already shown whole moves nothing.
+    adopt(&mut scene, scroller);
+    scene.reveal(kids[2]);
+    scene.run();
+    assert_close(state(&scene, scroller).offset.y, 50.0);
+    assert!(scene.layout.revealed().is_empty());
+    // A thing taller than the viewport shows its start edge.
+    scene.style(kids[7]).height = px(300.0);
+    scene.reveal(kids[7]);
+    scene.run();
+    assert_close(state(&scene, scroller).offset.y, 350.0);
+    // The request lasts one layout.
+    adopt(&mut scene, scroller);
+    scene.style(scroller).scroll = Some(at(0.0));
+    scene.run();
+    assert_close(state(&scene, scroller).offset.y, 0.0);
+}
+
+#[test]
+fn a_reveal_works_in_world_px_and_aligns_the_logical_start_in_rtl() {
+    let mut scene = Scene::new(800.0, 600.0);
+    // At zoom 2 the 300 × 200 box shows 150 × 100 world px.
+    let (scroller, kids) = list(&mut scene, Scroll { zoom: 2.0, zoom_max: 2.0, ..at(0.0) }, 10);
+    scene.run();
+    scene.reveal(kids[6]);
+    scene.run();
+    assert_close(state(&scene, scroller).offset.y, 250.0);
+    assert_rect(scene.viewport(kids[6]), rect(0.0, 100.0, 200.0, 100.0));
+
+    let mut scene = Scene::new(800.0, 600.0);
+    scene.env.direction = Direction::Rtl;
+    let root = scene.root(sized(SizeValue::Fill, SizeValue::Fill));
+    let scroller = scene.add(
+        root,
+        Style {
+            flow: Flow::Horizontal,
+            scroll: Some(scroll(ScrollAxis::Horizontal)),
+            ..sized(px(100.0), px(100.0))
+        },
+    );
+    let kids: Vec<NodeId> = (0..10).map(|_| scene.add(scroller, sized(px(100.0), px(10.0)))).collect();
+    scene.style(kids[4]).width = px(300.0);
+    scene.run();
+    // The rtl scroller starts at its extent, 1100; kids[4] spans world
+    // 500..800 and is wider than the viewport: its right edge shows.
+    assert_close(state(&scene, scroller).offset.x, 1100.0);
+    scene.reveal(kids[4]);
+    scene.run();
+    assert_close(state(&scene, scroller).offset.x, 700.0);
+}
+
+/// An outer 300 × 200 scroller over a 150 px block, an inner 300 × 100
+/// scroller of ten 50 px rows, and ten more rows.
+fn nested(scene: &mut Scene) -> (NodeId, NodeId, Vec<NodeId>) {
+    let root = scene.root(Style::DEFAULT);
+    let outer = scene.add(root, Style { scroll: Some(at(0.0)), ..sized(px(300.0), px(200.0)) });
+    scene.add(outer, sized(px(100.0), px(150.0)));
+    let inner = scene.add(outer, Style { scroll: Some(at(0.0)), ..sized(px(300.0), px(100.0)) });
+    let rows = (0..10).map(|_| scene.add(inner, sized(px(100.0), px(50.0)))).collect();
+    for _ in 0..10 {
+        scene.add(outer, sized(px(100.0), px(50.0)));
+    }
+    (outer, inner, rows)
+}
+
+#[test]
+fn a_reveal_scrolls_the_inner_scroller_then_the_outer() {
+    let mut scene = Scene::new(800.0, 600.0);
+    let (outer, inner, rows) = nested(&mut scene);
+    scene.run();
+    // rows[6] (inner world 300..350) ends at the inner viewport's end, 250
+    // in outer world; the outer then shows the inner viewport's end.
+    scene.reveal(rows[6]);
+    scene.run();
+    assert_close(state(&scene, inner).offset.y, 250.0);
+    assert_close(state(&scene, outer).offset.y, 50.0);
+    assert_eq!(scene.layout.revealed(), [inner, outer]);
+    assert_rect(scene.viewport(rows[6]), rect(0.0, 150.0, 100.0, 50.0));
+
+    // A one-way inner offset stays; the outer shows the row where that
+    // leaves it, unclipped: outer world 450..500.
+    let mut scene = Scene::new(800.0, 600.0);
+    let (outer, inner, rows) = nested(&mut scene);
+    scene.run();
+    scene.skip_anchoring(inner);
+    scene.reveal(rows[6]);
+    scene.run();
+    assert_close(state(&scene, inner).offset.y, 0.0);
+    assert_close(state(&scene, outer).offset.y, 300.0);
+}
+
+#[test]
+fn a_reveal_moves_only_the_scrollers_whose_offset_moves_the_thing() {
+    let mut scene = Scene::new(800.0, 600.0);
+    let (scroller, _) = list(&mut scene, at(0.0), 10);
+    let badge = scene.add(
+        scroller,
+        Style { position: PositionMode::Absolute, y: Length::px(400.0), ..sized(px(20.0), px(20.0)) },
+    );
+    let fixed = scene.add(
+        scroller,
+        Style { position: PositionMode::Fixed, y: Length::px(500.0), ..sized(px(20.0), px(20.0)) },
+    );
+    scene.run();
+    for thing in [badge, fixed] {
+        scene.reveal(thing);
+        scene.run();
+        assert_close(state(&scene, scroller).offset.y, 0.0);
+    }
+}
+
+#[test]
+fn a_stuck_sticky_thing_is_shown_where_it_is_stuck() {
+    let mut scene = Scene::new(800.0, 600.0);
+    let root = scene.root(Style::DEFAULT);
+    let scroller = scene.add(root, Style { scroll: Some(at(300.0)), ..sized(px(300.0), px(200.0)) });
+    let header =
+        scene.add(scroller, Style { position: PositionMode::Sticky, ..sized(SizeValue::Fit, px(30.0)) });
+    let button = scene.add(header, sized(px(40.0), px(20.0)));
+    for _ in 0..10 {
+        scene.add(scroller, sized(px(100.0), px(50.0)));
+    }
+    scene.run();
+    assert_close(scene.viewport(button).y, 0.0);
+    scene.reveal(button);
+    scene.run();
+    assert_close(state(&scene, scroller).offset.y, 300.0);
+    assert!(scene.layout.node(header).unwrap().sticky_stuck);
+    assert_close(scene.viewport(button).y, 0.0);
+}
+
+#[test]
+fn a_reveal_shows_the_thing_where_the_layout_that_applies_it_puts_it() {
+    let mut scene = Scene::new(800.0, 600.0);
+    let (scroller, kids) = list(&mut scene, at(0.0), 10);
+    scene.run();
+    // A row inserted above in the same layout moves kids[5] to 300..350:
+    // the reveal shows it there.
+    let new = scene.add(scroller, sized(px(100.0), px(50.0)));
+    let order: Vec<NodeId> = std::iter::once(new).chain(kids.iter().copied()).collect();
+    scene.tree.reorder_children(scroller, &order).unwrap();
+    scene.reveal(kids[5]);
+    scene.run();
+    assert_close(state(&scene, scroller).offset.y, 150.0);
+    assert_rect(scene.viewport(kids[5]), rect(0.0, 150.0, 100.0, 50.0));
+    // The anchor recorded is under the revealed offset: a row growing
+    // above the viewport in the next layout moves nothing in view.
+    adopt(&mut scene, scroller);
+    scene.style(new).height = px(80.0);
+    scene.run();
+    assert_close(state(&scene, scroller).offset.y, 180.0);
+    assert_rect(scene.viewport(kids[5]), rect(0.0, 150.0, 100.0, 50.0));
+}
+
+#[test]
+fn a_culled_thing_is_laid_out_and_shown_with_its_measured_size() {
+    let mut scene = Scene::new(800.0, 600.0);
+    let (scroller, rows, inners) = virtual_list(&mut scene, 1000, 0.0);
+    scene.style(inners[500]).height = px(80.0);
+    scene.run();
+    assert!(scene.layout.node(rows[500]).unwrap().culled);
+    // Placed at 25 000 with the estimate and measured 80 tall (S7 item 7):
+    // its end meets the viewport's.
+    scene.reveal(inners[500]);
+    let report = scene.run();
+    assert!(report.unsettled);
+    assert_close(state(&scene, scroller).offset.y, 24_880.0);
+    assert_rect(scene.viewport(rows[500]), rect(0.0, 120.0, 300.0, 80.0));
+    // The next layouts estimate the other rows with the new average and
+    // measure the rows entering the window; anchoring absorbs it, so the
+    // row stays in view, up to the rounding of positions this far down.
+    for _ in 0..6 {
+        adopt(&mut scene, scroller);
+        scene.run();
+        let shown = scene.viewport(rows[500]);
+        let inside = shown.y >= -1e-9 && shown.y + shown.height <= 200.0 + 1e-9;
+        assert!(inside && shown.height == 80.0, "{shown:?}");
+    }
+    assert!(state(&scene, scroller).offset.y > 25_000.0);
+}
+
 // --- geometry.size.intrinsic -------------------------------------------------------------
 
 #[test]

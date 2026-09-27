@@ -169,6 +169,11 @@ impl Scene {
         self.reference.lay_out(id);
     }
 
+    pub fn reveal(&mut self, id: NodeId) {
+        self.layout.reveal(id);
+        self.reference.reveal(id);
+    }
+
     pub fn style(&mut self, id: NodeId) -> &mut Style {
         self.tree.style_mut(id).unwrap()
     }

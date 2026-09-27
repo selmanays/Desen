@@ -16,7 +16,7 @@
 //!   resolution (§7.3), press focus (§7.4), loss and restore (§7.5),
 //!   modality and `focus-visible` (§7.7).
 //! - `scroll`: wheel routing, latching and zoom (schema/03 S6, S8), scroll
-//!   keys (S9), scrollbars (S12) and the reveal computation (06 §7.8).
+//!   keys (S9) and scrollbars (S12).
 //! - `text_edit`: the text input model (schema/03 C17, I1–I10) and the
 //!   text-input session data (09 §6).
 //! - `constants`: the 07 §17 constants these use.

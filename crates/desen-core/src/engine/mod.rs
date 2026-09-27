@@ -332,37 +332,18 @@ impl Engine {
         let view = view_of(&self.environment);
         let blink = self.environment.caret_blink;
         let editing = self.input.editing(&self.pipeline, t, blink);
-        // The thing a focus move went to is laid out before its reveal is
-        // computed, even as a culled virtual item (S7 item 7).
-        if let Some(thing) = self.input.revealing() {
-            self.pipeline.lay_out(thing);
+        // A focus move shows its thing (06 §7.8): the first layout of the
+        // phase lays it out and computes the reveal from its own positions.
+        if let Some(thing) = self.input.take_reveal() {
+            self.pipeline.reveal(thing, t);
         }
         // The scene changes only in tasks: a frame without one has no
         // layout work unless layout left some for it.
-        let mut report = if self.dirty || self.pipeline.needs_layout() {
+        let report = if self.dirty || self.pipeline.needs_layout() {
             self.layout_phase(&view, editing.as_ref(), t, out)
         } else {
             PhaseReport::default()
         };
-        // A focus move shows its thing after the layout that applied it; the
-        // scroll lays out again in this frame (06 §7.8).
-        let mut task = TaskOut::default();
-        let revealed = {
-            let mut cx = Cx {
-                program: &mut *self.program,
-                pipeline: &self.pipeline,
-                env: &self.environment,
-                t,
-                out: &mut task,
-            };
-            self.input.reveal_focused(&mut cx)
-        };
-        self.finish_task(task, t, out);
-        if revealed {
-            let second = self.layout_phase(&view, editing.as_ref(), t, out);
-            report.passes += second.passes;
-            report.overflowed |= second.overflowed;
-        }
         if report.overflowed {
             self.diagnostics.push(Diagnostic::new(
                 "R7205",

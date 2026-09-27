@@ -154,17 +154,22 @@ impl Scene for Shared {
 type Handler = Box<dyn FnMut(&mut Fake, &program::Payload) -> bool>;
 type Handlers = Rc<RefCell<Vec<(ThingId, &'static str, Handler)>>>;
 type EventQueue = Rc<RefCell<VecDeque<(ThingId, program::Event, program::Payload)>>>;
+type Watcher = Box<dyn FnMut(&mut Fake, &Value)>;
+type Watchers = Rc<RefCell<Vec<(ThingId, &'static str, Watcher)>>>;
 
 /// The fake scene with behavior: bind writes land in the leaves (two-way),
 /// dispatches are recorded, and handlers registered per thing and event
 /// run along the bubble path; a handler returns whether it ran `prevent`.
-/// Queued events are dispatched first in first out.
+/// Queued events are dispatched first in first out. Watchers registered
+/// per thing and bind leaf run on each write that lands in that leaf, in
+/// the writing task, as a design's `logic.when` on the lvalue would.
 #[derive(Clone)]
 struct Live {
     scene: Shared,
     log: Rc<RefCell<Vec<(ThingId, String)>>>,
     handlers: Handlers,
     queue: EventQueue,
+    watchers: Watchers,
 }
 
 impl Live {
@@ -174,11 +179,16 @@ impl Live {
             log: Rc::default(),
             handlers: Rc::default(),
             queue: Rc::default(),
+            watchers: Rc::default(),
         }
     }
 
     fn on(&self, thing: ThingId, event: &'static str, handler: Handler) {
         self.handlers.borrow_mut().push((thing, event, handler));
+    }
+
+    fn watch(&self, thing: ThingId, leaf: &'static str, watcher: Watcher) {
+        self.watchers.borrow_mut().push((thing, leaf, watcher));
     }
 
     /// The dispatched events as `(target, path)`, then cleared.
@@ -276,7 +286,12 @@ impl Program for Live {
         if self.scene.bind_source(geometry, thing, leaf) == BindSource::OneWay {
             return false;
         }
-        self.scene.0.borrow_mut().set(thing, leaf.path(), value);
+        self.scene.0.borrow_mut().set(thing, leaf.path(), value.clone());
+        for (on, path, watcher) in self.watchers.borrow_mut().iter_mut() {
+            if *on == thing && *path == leaf.path() {
+                watcher(&mut self.scene.0.borrow_mut(), &value);
+            }
+        }
         true
     }
 
@@ -1654,6 +1669,12 @@ fn culled_virtual_items_shape_their_text_when_they_enter_the_window() {
     assert!(glyphs >= 6, "the rows scrolled to draw their text: {glyphs}");
 }
 
+/// Whether `b` lies within viewport y `0..height`, up to the rounding of
+/// world positions far from the origin that anchoring shifts.
+fn shows_whole(b: crate::layout::Rect, height: f64) -> bool {
+    b.y >= -1e-9 && b.y + b.height <= height + 1e-9
+}
+
 /// A 200 × 100 virtualizing scroller (2) over `rows` copies of one `each`
 /// (ids 3 onward), each as tall as its 30 px inner block (its id + 1000).
 fn virtual_rows_scene(rows: u64) -> Rc<RefCell<Fake>> {
@@ -1700,11 +1721,43 @@ fn tab_into_a_culled_row_reveals_it_with_its_measured_size() {
     assert_eq!(engine.focused(), Some(60));
     let b = bounds(&engine, 60);
     assert_eq!(b.height, 80.0);
-    assert!(b.y >= 0.0 && b.y + b.height <= 100.0, "row 60 shows whole: {b:?}");
+    assert!(shows_whole(b, 100.0), "row 60 shows whole: {b:?}");
 }
 
 #[test]
-fn the_layout_that_applies_a_reveal_takes_its_offset_as_given() {
+fn a_revealed_row_stays_shown_when_its_scroll_loads_rows_above() {
+    // Ten 50 px rows in a 100 px scroller; row 8 (world 250..300) takes
+    // focus. The first scroll of the list loads a row above the others, as
+    // `data.pagination`'s start edge does (S13 item 5).
+    let fake = rows_scene(10);
+    fake.borrow_mut().set(8, "interaction.focus.focusable", Value::Boolean(true));
+    let live = Live::new(&fake);
+    live.watch(
+        2,
+        "scroll.offset",
+        Box::new(|f: &mut Fake, offset: &Value| {
+            let scrolled = pipeline::point_of(offset).is_some_and(|p| p.y > 0.0);
+            if scrolled && !f.things.iter().any(|t| t.id == 20) {
+                f.insert_before(3, 20, Some(2), &row(50.0));
+            }
+        }),
+    );
+    let mut engine = Engine::with_program(Box::new(live));
+    engine.send(launch(1.0, 400.0, 300.0));
+    tick(&mut engine, 2.0);
+    engine.send(key(3.0, 1, "Tab", false));
+    tick(&mut engine, 3.5);
+    assert_eq!(engine.focused(), Some(8));
+    assert!(fake.borrow().things.iter().any(|t| t.id == 20), "the row above loaded");
+    // The reveal is computed against the layout that applies it; the row
+    // loaded after it is absorbed by anchoring (S13).
+    let b = bounds(&engine, 8);
+    assert!(b.y >= 0.0 && b.y + b.height <= 100.0, "row 8 shows whole: {b:?}");
+    assert_eq!(bounds(&engine, 20).y, -250.0);
+}
+
+#[test]
+fn a_reveal_is_computed_against_the_layout_that_applies_it() {
     let view = View {
         viewport: crate::layout::Size::new(400.0, 300.0),
         density: 1.0,
@@ -1716,15 +1769,23 @@ fn the_layout_that_applies_a_reveal_takes_its_offset_as_given() {
         let mut pipeline = Pipeline::new();
         let mut layout_task = |_: &mut Shared, _: &Pipeline| {};
         pipeline.layout_phase(&mut scene, &view, None, &mut layout_task);
-        // A scroll to 400 and a row inserted above the anchor (row 3) reach
+        // A reveal of row 11 (world 400..450), or a user scroll to 350 that
+        // would show it, and a row inserted above the anchor (row 3) reach
         // the same layout.
-        let offset = crate::layout::Point::new(0.0, 400.0);
-        pipeline.scrolled(pipeline::Scrolled { thing: 2, offset, zoom: None, reveal }, 3.0);
+        if reveal {
+            pipeline.reveal(11, 3.0);
+        } else {
+            let offset = crate::layout::Point::new(0.0, 350.0);
+            pipeline.scrolled(pipeline::Scrolled { thing: 2, offset, zoom: None }, 3.0);
+        }
         fake.borrow_mut().insert_before(3, 20, Some(2), &row(50.0));
         pipeline.layout_phase(&mut scene, &view, None, &mut layout_task);
         let state = pipeline.layout().node(pipeline.node_of(2).unwrap()).unwrap().scroll.unwrap();
-        // S13 item 3: a reveal is not corrected; another scroll is.
-        assert_eq!(state.offset.y, if reveal { 400.0 } else { 450.0 }, "reveal: {reveal}");
+        // The reveal shows row 11 where that layout puts it, 450..500; the
+        // user scroll is anchored instead (S13 item 2).
+        assert_eq!(state.offset.y, 400.0, "reveal: {reveal}");
+        // Either one shows the scrollbar (S12).
+        assert_eq!(pipeline.scroll[&2].fade.opacity(3.0), 1.0, "reveal: {reveal}");
     }
 }
 

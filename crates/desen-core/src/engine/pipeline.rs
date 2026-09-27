@@ -232,9 +232,6 @@ pub(super) struct Scrolled {
     pub thing: ThingId,
     pub offset: layout::Point,
     pub zoom: Option<f64>,
-    /// A reveal (06 §7.8): the layout that applies it takes the offset as
-    /// given, without anchoring (S13 item 3).
-    pub reveal: bool,
 }
 
 /// How one layout phase ended.
@@ -275,9 +272,9 @@ pub struct Pipeline {
     refused: Vec<ThingId>,
     /// The sync step's writes after the last layout pass (07 §7.4).
     sync: Vec<(ThingId, Leaf, Value)>,
-    /// A thing every layout of the next phase lays out, even inside a
-    /// culled virtual item (S7 item 7).
-    lay_out: Option<ThingId>,
+    /// The thing a focus move went to, which the next layout shows (06
+    /// §7.8), and the time of that frame.
+    reveal: Option<(ThingId, f64)>,
     seen: Vec<Option<Seen>>,
     /// Applied layout input that no layout has computed yet.
     pending: bool,
@@ -321,7 +318,7 @@ impl Pipeline {
             too_deep: BTreeSet::new(),
             refused: Vec::new(),
             sync: Vec::new(),
-            lay_out: None,
+            reveal: None,
             seen: Vec::new(),
             pending: false,
             version: None,
@@ -400,23 +397,19 @@ impl Pipeline {
             hold.zoom = scrolled.zoom;
         }
         hold.fade.activity(t);
-        if scrolled.reveal
-            && let Some(&node) = self.nodes.get(&scrolled.thing)
-        {
-            self.layout.skip_anchoring(node);
-        }
         self.invalidate();
     }
 
-    /// Every layout of the next layout phase lays `thing` out, even when it
-    /// is, or is inside, a culled virtual item: focus moved to it and the
-    /// reveal after the phase reads its laid-out box (S7 item 7). A thing
-    /// the last layout did not lay out makes that phase run.
-    pub(super) fn lay_out(&mut self, thing: ThingId) {
-        self.lay_out = Some(thing);
-        if !self.nodes.get(&thing).is_some_and(|&node| self.layout.laid_out_last(&self.tree, node)) {
-            self.invalidate();
-        }
+    /// Shows `thing`, which a focus move went to, in the first layout of
+    /// the next phase (06 §7.8): that layout lays it out, even as a culled
+    /// virtual item (S7 item 7), and computes the reveal from its own
+    /// positions ([`layout::Layout::reveal`]); the pending scroll effect
+    /// makes the phase run (07 §7.1 step 3). A scroller the reveal moves
+    /// shows its scrollbar from `t` (S12), and the sync step writes its
+    /// offset (07 §7.4).
+    pub(super) fn reveal(&mut self, thing: ThingId, t: f64) {
+        self.reveal = Some((thing, t));
+        self.invalidate();
     }
 
     /// The sync step's writes after the last layout pass (07 §7.4): the
@@ -784,13 +777,22 @@ impl Pipeline {
                 self.layout.skip_anchoring(entry.node);
             }
         }
-        if let Some(&node) = self.lay_out.and_then(|thing| self.nodes.get(&thing)) {
-            self.layout.lay_out(node);
+        let reveal = self.reveal.take();
+        if let Some(&node) = reveal.and_then(|(thing, _)| self.nodes.get(&thing)) {
+            self.layout.reveal(node);
         }
         let report = match self.measurer.as_mut() {
             Some(measurer) => self.layout.compute(&self.tree, &env, measurer),
             None => self.layout.compute(&self.tree, &env, &mut NoText),
         };
+        if let Some((_, t)) = reveal {
+            for &node in self.layout.revealed() {
+                let thing = self.slots.get(node as usize).and_then(|s| s.thing);
+                if let Some(hold) = thing.and_then(|thing| self.scroll.get_mut(&thing)) {
+                    hold.fade.activity(t);
+                }
+            }
+        }
         self.pending = false;
         self.adopt_scroll();
         let mut changed = false;
@@ -946,12 +948,10 @@ impl Pipeline {
         let mut report = PhaseReport::default();
         let version = scene.as_scene().version();
         if version.is_some() && version == self.version && !self.pending {
-            self.lay_out = None;
             return report;
         }
         self.phase_body(scene, view, editing, layout_task, &mut report);
         self.version = scene.as_scene().version();
-        self.lay_out = None;
         report
     }
 

@@ -29,7 +29,7 @@ use crate::interaction::pointer::{
     PointerStep, PointerTree, PressHit,
 };
 use crate::interaction::scroll::{
-    PinchOutcome, PinchRouter, ScrollTree, WheelOutcome, WheelRouter, reveal, scroll_key, scroll_key_target,
+    PinchOutcome, PinchRouter, ScrollTree, WheelOutcome, WheelRouter, scroll_key, scroll_key_target,
     scrollbars, thumb_drag_offset, track_press_offset, wheel_delta_px,
 };
 use crate::interaction::text_edit::{
@@ -138,7 +138,7 @@ pub(super) struct InputState {
     /// (06 §9.3 item 4): its focus move commits nothing again.
     committed: Option<ThingId>,
     bar_drag: Option<BarDrag>,
-    /// A focus move to show after the next layout (06 §7.8).
+    /// A focus move the next layout shows (06 §7.8).
     reveal: Option<ThingId>,
     /// The last pointer input, for synthetic moves.
     pointer_input: Option<PointerInput>,
@@ -372,7 +372,7 @@ impl InputState {
                         Some(BarDrag { scroller: b.scroller, vertical: b.vertical, start: s.offset });
                 } else {
                     let offset = track_press_offset(&s, b.vertical, b.along, thickness);
-                    self.scroll_to(cx, b.scroller, offset, None, false);
+                    self.scroll_to(cx, b.scroller, offset, None);
                 }
             }
         }
@@ -495,7 +495,7 @@ impl InputState {
     fn pan(&mut self, cx: &mut Cx<'_>, scroller: ThingId, delta: Point) {
         let Some(s) = cx.tree().scroller(scroller) else { return };
         let offset = s.scrolled_by(layout::Point::new(-f64::from(delta.x), -f64::from(delta.y)));
-        self.scroll_to(cx, scroller, offset, None, false);
+        self.scroll_to(cx, scroller, offset, None);
     }
 
     /// The thumb moved `total` px from its press point (S12: the offset
@@ -506,25 +506,17 @@ impl InputState {
         let thickness = scroll_thickness(cx, drag.scroller);
         let along = f64::from(if drag.vertical { total.y } else { total.x });
         let offset = thumb_drag_offset(&s, drag.vertical, drag.start, along, thickness);
-        self.scroll_to(cx, drag.scroller, offset, None, false);
+        self.scroll_to(cx, drag.scroller, offset, None);
     }
 
     /// A built-in scroll: the engine-held offset (and zoom) and the bind
-    /// leaves they write (schema/00 §9, S4, S6). `reveal`: it shows a
-    /// focused thing (06 §7.8), which anchoring leaves as given (S13).
-    fn scroll_to(
-        &mut self,
-        cx: &mut Cx<'_>,
-        scroller: ThingId,
-        offset: layout::Point,
-        zoom: Option<f64>,
-        reveal: bool,
-    ) {
+    /// leaves they write (schema/00 §9, S4, S6).
+    fn scroll_to(&mut self, cx: &mut Cx<'_>, scroller: ThingId, offset: layout::Point, zoom: Option<f64>) {
         cx.bind(scroller, leaf!("scroll.offset"), point_value(offset.x, offset.y));
         if let Some(z) = zoom {
             cx.bind(scroller, leaf!("scroll.zoom.value"), number(z));
         }
-        cx.out.scrolls.push(Scrolled { thing: scroller, offset, zoom, reveal });
+        cx.out.scrolls.push(Scrolled { thing: scroller, offset, zoom });
         cx.out.consumed = true;
     }
 
@@ -558,10 +550,8 @@ impl InputState {
             self.wheel.wheel(input, cx.t, target, &tree, cx.env.scroll_line, prevented)
         };
         match outcome {
-            WheelOutcome::Scroll { scroller, offset } => self.scroll_to(cx, scroller, offset, None, false),
-            WheelOutcome::Zoom { scroller, zoom, offset } => {
-                self.scroll_to(cx, scroller, offset, Some(zoom), false)
-            }
+            WheelOutcome::Scroll { scroller, offset } => self.scroll_to(cx, scroller, offset, None),
+            WheelOutcome::Zoom { scroller, zoom, offset } => self.scroll_to(cx, scroller, offset, Some(zoom)),
             WheelOutcome::Nothing => {}
         }
         self.update_hover(cx, hit);
@@ -607,7 +597,7 @@ impl InputState {
             self.pinch.pinch(input.phase, scale, input.position, &tree, prevented)
         };
         if let PinchOutcome::Zoom { scroller, zoom, offset } = outcome {
-            self.scroll_to(cx, scroller, offset, Some(zoom), false);
+            self.scroll_to(cx, scroller, offset, Some(zoom));
         }
         self.update_hover(cx, hit);
         self.drain(cx);
@@ -751,7 +741,7 @@ impl InputState {
                 scroll_key_target(&tree, focused.unwrap_or(root), key)
             };
             if let Some((scroller, offset)) = found {
-                self.scroll_to(cx, scroller, offset, None, false);
+                self.scroll_to(cx, scroller, offset, None);
             }
         }
     }
@@ -1474,40 +1464,10 @@ impl InputState {
         true
     }
 
-    /// The thing a focus move went to that the next reveal shows.
-    pub fn revealing(&self) -> Option<ThingId> {
-        self.reveal
-    }
-
-    /// Shows the thing a focus move went to (06 §7.8), after the layout
-    /// that applied it: each scroller around it, innermost first, scrolls
-    /// the least that shows it. The scroll is a layout task's built-in.
-    /// Returns whether a scroller moved.
-    pub fn reveal_focused(&mut self, cx: &mut Cx<'_>) -> bool {
-        let Some(thing) = self.reveal.take() else { return false };
-        let tree = cx.tree();
-        let Some(target) = tree.viewport_bounds(thing) else { return false };
-        let chain: Vec<ThingId> = tree.chain(thing).skip(1).filter(|&t| tree.scroller(t).is_some()).collect();
-        let scrollers: Vec<_> = chain.iter().filter_map(|&t| tree.scroller(t)).collect();
-        let mut offsets = Vec::new();
-        reveal(target, &scrollers, &mut offsets);
-        let moved: Vec<(ThingId, layout::Point)> = chain
-            .iter()
-            .zip(&scrollers)
-            .zip(offsets)
-            .filter(|((_, s), offset)| s.offset != *offset)
-            .map(|((&t, _), offset)| (t, offset))
-            .collect();
-        if moved.is_empty() {
-            return false;
-        }
-        cx.begin(TaskKind::Layout);
-        for (scroller, offset) in moved {
-            self.scroll_to(cx, scroller, offset, None, true);
-        }
-        self.drain(cx);
-        cx.end();
-        true
+    /// The thing the last focus move went to, which the next layout shows
+    /// (06 §7.8).
+    pub fn take_reveal(&mut self) -> Option<ThingId> {
+        self.reveal.take()
     }
 
     /// The capture target of the pointer (schema/03 `captured`).

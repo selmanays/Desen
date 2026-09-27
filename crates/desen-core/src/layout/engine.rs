@@ -143,6 +143,8 @@ pub struct Layout {
     skip_anchoring: Vec<NodeId>,
     /// Things the next layout lays out even inside a culled virtual item.
     lay_out: Vec<NodeId>,
+    /// The thing the next layout shows in its scrollers (06 §7.8).
+    reveal: Option<NodeId>,
 }
 
 /// How a parent resolved one axis of a child before asking its size.
@@ -326,6 +328,12 @@ pub(super) struct Scratch {
     stack: Vec<NodeId>,
     /// The anchor search: a thing and its parent's origin in world space.
     anchor_stack: Vec<(NodeId, Point)>,
+    /// The reveal's path from its target up to a scroller, and the frames
+    /// of the sticky things on it before their shift.
+    reveal_path: Vec<NodeId>,
+    reveal_frames: Vec<(NodeId, Rect)>,
+    /// The scrollers the reveal of the latest layout moved.
+    revealed: Vec<NodeId>,
     /// The reference this layout solves as, in tests that compare the
     /// solver with one.
     #[cfg(test)]
@@ -362,6 +370,8 @@ pub(super) struct Solver<'a> {
     pub skip_anchoring: &'a [NodeId],
     /// Things laid out even inside a culled virtual item.
     pub lay_out: &'a [NodeId],
+    /// The thing shown in its scrollers.
+    pub reveal: Option<NodeId>,
 }
 
 impl Layout {
@@ -384,7 +394,8 @@ impl Layout {
 
     /// Lays out every root of `tree` in the viewport (one pass of spec 07
     /// §7.1 step 1): the in-flow tree, then absolute and fixed things, then
-    /// scroll offsets with anchoring (S13) and sticky shifts (L11).
+    /// scroll offsets with anchoring (S13) and a reveal (06 §7.8), and
+    /// sticky shifts (L11).
     pub fn compute(
         &mut self,
         tree: &LayoutTree,
@@ -396,6 +407,7 @@ impl Layout {
         self.sync_generations(tree);
         self.skip_anchoring.sort_unstable();
         self.skip_anchoring.dedup();
+        self.scratch.revealed.clear();
         let mut report = LayoutReport::default();
         let mut solver = Solver {
             tree,
@@ -408,6 +420,7 @@ impl Layout {
             unsettled: false,
             skip_anchoring: &self.skip_anchoring,
             lay_out: &self.lay_out,
+            reveal: self.reveal,
         };
         solver.prepare();
         for &root in tree.roots() {
@@ -419,16 +432,37 @@ impl Layout {
         report.unsettled = solver.unsettled;
         self.skip_anchoring.clear();
         self.lay_out.clear();
+        self.reveal = None;
         report
     }
 
     /// Makes the next [`Layout::compute`] apply scroller `id`'s requested
-    /// offset without shifting it by its anchor's displacement (S13 item
-    /// 3): the scroller's `scroll.offset` is one-way, which needs this
-    /// before every layout, or that layout applies a `scroll` action or a
-    /// reveal to it. The layout still records the scroller's anchor.
+    /// offset as given (S13 item 3): its anchor's displacement does not
+    /// shift it and a reveal does not move it. The scroller's
+    /// `scroll.offset` is one-way, which needs this before every layout,
+    /// or that layout applies a `scroll` action to it. The layout still
+    /// records the scroller's anchor.
     pub fn skip_anchoring(&mut self, id: NodeId) {
         self.skip_anchoring.push(id);
+    }
+
+    /// Makes the next [`Layout::compute`] show `id` (06 §7.8), against the
+    /// positions of that same layout: `id` is laid out first, even inside
+    /// a culled virtual item ([`Layout::lay_out`]). Each scroller whose
+    /// offset moves it, innermost first, is anchored as usual (S13), then
+    /// scrolls the least amount that shows `id`'s bounds whole in its
+    /// viewport, or aligns `id`'s start edge when it is larger. Nothing
+    /// corrects that offset again in this layout (S13 item 3); the next
+    /// layout anchors it as usual, which absorbs what the measurements of
+    /// the items entering the window move.
+    pub fn reveal(&mut self, id: NodeId) {
+        self.lay_out(id);
+        self.reveal = Some(id);
+    }
+
+    /// The scrollers the reveal of the last [`Layout::compute`] moved.
+    pub fn revealed(&self) -> &[NodeId] {
+        &self.scratch.revealed
     }
 
     /// Makes the next [`Layout::compute`] lay `id` out where it is placed,
@@ -460,6 +494,7 @@ impl Layout {
             unsettled: false,
             skip_anchoring: &[],
             lay_out: &[],
+            reveal: None,
         };
         solver.prepare();
         if !solver.info(id).participates {
@@ -1088,7 +1123,8 @@ impl<'a> Solver<'a> {
 
     /// After the scroller's content is laid out: shifts the requested offset
     /// by the displacement of the previous anchor and clamps it again (item
-    /// 2, unless skipped per item 3), then records the new anchor under the
+    /// 2, unless skipped per item 3), scrolls to the reveal's target when it
+    /// is in the content (06 §7.8), then records the new anchor under the
     /// effective offset (item 1). It runs before sticky shifts, which follow
     /// the offset.
     fn anchor_scroller(&mut self, id: NodeId, size: Size, scroll: &Scroll, requested: Point) {
@@ -1096,7 +1132,8 @@ impl<'a> Solver<'a> {
         let Some(state) = node.scroll else { return };
         let previous = node.anchor;
         let mut offset = state.offset;
-        if self.skip_anchoring.binary_search(&id).is_err()
+        let given = self.skip_anchoring.binary_search(&id).is_ok();
+        if !given
             && let Some(previous) = previous
             && self.tree.generation(previous.id) == Some(previous.generation)
             && self.laid_out(previous.id)
@@ -1110,6 +1147,13 @@ impl<'a> Solver<'a> {
             // is not applied.
             if shifted.x.is_finite() && shifted.y.is_finite() {
                 offset = clamp_offset(scroll, state.extent, shifted);
+            }
+        }
+        if !given && let Some(target) = self.reveal.filter(|&t| self.info(id).kept && self.laid_out(t)) {
+            let anchored = offset;
+            offset = self.reveal_offset(id, target, size, scroll, state, anchored);
+            if offset != anchored {
+                self.s.revealed.push(id);
             }
         }
         let moved = (offset.x - state.offset.x).abs() > MEASURE_EPSILON
@@ -1272,6 +1316,118 @@ impl<'a> Solver<'a> {
         })
     }
 
+    // --- Reveal (06 §7.8) --------------------------------------------------
+
+    /// The offset of `scroller` (box `size`) that shows `target` from
+    /// `offset`, the anchored one: the least scroll on each scrolled axis
+    /// that shows the target's bounds whole in the viewport, or aligns its
+    /// start edge where it is larger (the logical start on the x axis),
+    /// clamped (S4). `offset` stays when scrolling does not move `target`.
+    fn reveal_offset(
+        &mut self,
+        scroller: NodeId,
+        target: NodeId,
+        size: Size,
+        scroll: &Scroll,
+        state: ScrollState,
+        offset: Point,
+    ) -> Point {
+        // The target's bounds as this layout shows them without the reveal.
+        if let Some(held) = self.node_mut(scroller).and_then(|n| n.scroll.as_mut()) {
+            held.offset = offset;
+        }
+        let Some(bounds) = self.content_bounds(scroller, target) else { return offset };
+        let view = Size::new(size.width / state.zoom, size.height / state.zoom);
+        let rtl = self.dir(scroller) == Direction::Rtl;
+        let shift = |scrolls: bool, start: f64, len: f64, from: f64, view: f64, rtl: bool| {
+            if scrolls { needed_shift(start, len, from, view, rtl) } else { 0.0 }
+        };
+        let dx = shift(scroll.axis.scrolls(Axis::X), bounds.x, bounds.width, offset.x, view.width, rtl);
+        let dy = shift(scroll.axis.scrolls(Axis::Y), bounds.y, bounds.height, offset.y, view.height, false);
+        if dx == 0.0 && dy == 0.0 {
+            return offset;
+        }
+        let wanted = Point::new(offset.x - dx, offset.y - dy);
+        if !(wanted.x.is_finite() && wanted.y.is_finite()) {
+            return offset;
+        }
+        clamp_offset(scroll, state.extent, wanted)
+    }
+
+    /// The bounds of `id` in `scroller`'s world space as the offsets held
+    /// now show them: the bounding box of its border box through the
+    /// frames, sticky shifts and transforms of the things on its way up,
+    /// and the zoom and offset of the scrollers there (G13). `None` when
+    /// `scroller`'s offset does not move `id`: it is not in the content,
+    /// or it is `fixed` or `absolute` on the way.
+    fn content_bounds(&mut self, scroller: NodeId, id: NodeId) -> Option<Rect> {
+        let mut path = std::mem::take(&mut self.s.reveal_path);
+        path.clear();
+        let mut at = id;
+        let moves = loop {
+            let position = self.style(at).position;
+            let Some(parent) = self.tree.parent(at) else { break false };
+            if position == PositionMode::Fixed {
+                break false;
+            }
+            path.push(at);
+            if parent == scroller {
+                break position.in_flow();
+            }
+            at = parent;
+        };
+        let bounds = if moves { self.path_bounds(&path) } else { None };
+        path.clear();
+        self.s.reveal_path = path;
+        bounds
+    }
+
+    /// The bounds of `path`'s first thing in the space its last thing is
+    /// placed in; `path` runs up from the thing, each entry the child of
+    /// the next. Sticky things on it take the shift the offsets held now
+    /// give them, outermost first as `apply_sticky` does, and get their
+    /// frames back afterwards.
+    fn path_bounds(&mut self, path: &[NodeId]) -> Option<Rect> {
+        let mut frames = std::mem::take(&mut self.s.reveal_frames);
+        frames.clear();
+        for &id in path.iter().rev() {
+            if self.style(id).position != PositionMode::Sticky {
+                continue;
+            }
+            if let Some(shift) = self.sticky_shift(id)
+                && let Some(node) = self.node_mut(id)
+            {
+                frames.push((id, node.frame));
+                node.frame.x += shift.x;
+                node.frame.y += shift.y;
+            }
+        }
+        let mut m = Matrix::IDENTITY;
+        for (index, &id) in path.iter().enumerate() {
+            let Some(node) = self.nodes.get(id as usize) else { continue };
+            m = Matrix::translate(node.frame.x, node.frame.y).then_apply(&node.transform).then_apply(&m);
+            // The content of a scroller on the way sits in its world space.
+            if let Some(&parent) = path.get(index + 1)
+                && self.style(id).position.in_flow()
+                && let Some(scroll) = self.nodes.get(parent as usize).and_then(|n| n.scroll)
+            {
+                m = Matrix::scale(scroll.zoom, scroll.zoom)
+                    .then_apply(&Matrix::translate(-scroll.offset.x, -scroll.offset.y))
+                    .then_apply(&m);
+            }
+        }
+        let size = path.first().and_then(|&id| self.nodes.get(id as usize)).map(|n| n.frame.size());
+        let bounds = size.and_then(|size| m.apply_rect(&Rect::from_origin_size(Point::ZERO, size)));
+        for &(id, frame) in frames.iter().rev() {
+            if let Some(node) = self.node_mut(id) {
+                node.frame = frame;
+            }
+        }
+        frames.clear();
+        self.s.reveal_frames = frames;
+        bounds
+    }
+
     // --- Sticky (G9) -----------------------------------------------------
 
     fn apply_sticky(&mut self) {
@@ -1282,16 +1438,27 @@ impl<'a> Solver<'a> {
         self.s.sticky = sticky;
     }
 
-    /// Shifts a sticky thing so each of its edges stays `offset` px inside
-    /// the nearest scroller's visible area, never leaving its parent's
-    /// content box. Without an in-flow path to a scroller it stays relative.
+    /// Shifts a sticky thing by [`Solver::sticky_shift`].
     fn stick(&mut self, id: NodeId) {
-        let Some(parent) = self.tree.parent(id) else { return };
+        let Some(shift) = self.sticky_shift(id) else { return };
+        if let Some(node) = self.node_mut(id) {
+            node.frame.x += shift.x;
+            node.frame.y += shift.y;
+            node.sticky_stuck = shift.x != 0.0 || shift.y != 0.0;
+        }
+    }
+
+    /// The shift that keeps each edge of a sticky thing `offset` px inside
+    /// the nearest scroller's visible area, never leaving its parent's
+    /// content box. Without an in-flow path to a scroller it stays relative
+    /// (`None`).
+    fn sticky_shift(&self, id: NodeId) -> Option<Point> {
+        let parent = self.tree.parent(id)?;
         let (Some(rect), Some(parent_origin), Some(scroller)) = self.sticky_geometry(id, parent) else {
-            return;
+            return None;
         };
-        let Some(scroll) = self.nodes.get(scroller as usize).and_then(|n| n.scroll) else { return };
-        let Some(scroller_node) = self.nodes.get(scroller as usize) else { return };
+        let scroll = self.nodes.get(scroller as usize).and_then(|n| n.scroll)?;
+        let scroller_node = self.nodes.get(scroller as usize)?;
         let visible = Rect::new(
             scroll.offset.x,
             scroll.offset.y,
@@ -1308,7 +1475,7 @@ impl<'a> Solver<'a> {
                 nonneg(scroll.content_size.height - pads.along(Axis::Y)),
             )
         } else {
-            let Some(cb) = self.nodes.get(parent as usize).map(|n| n.content_box) else { return };
+            let cb = self.nodes.get(parent as usize).map(|n| n.content_box)?;
             Rect::new(parent_origin.x + cb.x, parent_origin.y + cb.y, cb.width, cb.height)
         };
         let style = self.style(id);
@@ -1341,11 +1508,7 @@ impl<'a> Solver<'a> {
             (limit.x, limit.right()),
             offset,
         );
-        if let Some(node) = self.node_mut(id) {
-            node.frame.x += dx;
-            node.frame.y += dy;
-            node.sticky_stuck = dx != 0.0 || dy != 0.0;
-        }
+        Some(Point::new(dx, dy))
     }
 
     /// The thing's rect and its parent's origin in the nearest scroller's
@@ -1390,6 +1553,23 @@ fn clamp_offset(scroll: &Scroll, extent: Point, requested: Point) -> Point {
         }
     };
     Point::new(clamp_axis(requested.x, extent.x, Axis::X), clamp_axis(requested.y, extent.y, Axis::Y))
+}
+
+/// How far content must move so `[start, start + len)` shows in
+/// `[view, view + view_len)` (06 §7.8): the least amount, or to align the
+/// start edge of a longer target, which is its right edge when `rtl`.
+fn needed_shift(start: f64, len: f64, view: f64, view_len: f64, rtl: bool) -> f64 {
+    let end = start + len;
+    let view_end = view + view_len;
+    if len > view_len {
+        if rtl { view_end - end } else { view - start }
+    } else if start < view {
+        view - start
+    } else if end > view_end {
+        view_end - end
+    } else {
+        0.0
+    }
 }
 
 /// The sticky shift along one axis: the near edge wins over the far edge.
