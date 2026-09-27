@@ -117,6 +117,9 @@ pub enum Value {
     Expr(Rc<Node>),
     /// A runtime thing. Never a document value: it has no literal form.
     Thing(ThingRef),
+    /// `time`: whole milliseconds since 1970-01-01T00:00:00Z, within
+    /// ±8.64e15 (05 §2.1). Never a document value.
+    Time(f64),
 }
 
 fn no_negative_zero(x: f64) -> f64 {
@@ -228,6 +231,7 @@ impl PartialEq for Value {
             (Value::Record(a), Value::Record(b)) => a == b,
             (Value::Expr(a), Value::Expr(b)) => a == b,
             (Value::Thing(a), Value::Thing(b)) => a == b,
+            (Value::Time(a), Value::Time(b)) => a == b,
             _ => false,
         }
     }

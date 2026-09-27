@@ -1,0 +1,181 @@
+//! `logic.functions.document` for single values (spec 05 §15.9): reading
+//! and writing expressions, values and keys, and `check-value`.
+
+use std::rc::Rc;
+
+use super::{Args, domain, kind_error};
+use crate::diag::{Diagnostic, Edit, EditOp, Location, Severity};
+use crate::eval::env::{EvalError, EvalResult};
+use crate::eval::expr::Eval;
+use crate::eval::node_map::node_from_fields;
+use crate::syntax;
+use crate::syntax::node::Node;
+use crate::value::{Record, Value};
+
+fn record(fields: Vec<(&str, Value)>) -> Value {
+    Value::record(fields.into_iter().map(|(k, v)| (Rc::from(k), v)).collect::<Record>())
+}
+
+fn number(x: u32) -> Value {
+    Value::Number(f64::from(x))
+}
+
+fn opt_text(text: &Option<String>) -> Value {
+    text.as_deref().map_or(Value::None, Value::text)
+}
+
+/// The four place fields of 10 §2.2: all present or all `none`.
+fn place(fields: &mut Vec<(&str, Value)>, location: Option<Location>) {
+    let (line, column, end_line, end_column) = match location {
+        Some(l) => (number(l.line), number(l.column), number(l.end_line), number(l.end_column)),
+        None => (Value::None, Value::None, Value::None, Value::None),
+    };
+    fields.extend([("line", line), ("column", column), ("end-line", end_line), ("end-column", end_column)]);
+}
+
+fn edit_op(op: EditOp) -> &'static str {
+    match op {
+        EditOp::Replace => "replace",
+        EditOp::Remove => "remove",
+        EditOp::Insert => "insert",
+        EditOp::Rename => "rename",
+        EditOp::ReplaceText => "replace-text",
+        EditOp::RenameFile => "rename-file",
+        EditOp::RemoveFile => "remove-file",
+    }
+}
+
+/// A `desen::Edit` (10 §3.2). An edit's `value` is carried as its text.
+fn edit_value(edit: &Edit) -> Value {
+    let mut fields = vec![
+        ("op", Value::symbol(edit_op(edit.op))),
+        ("target", Value::text(&edit.target)),
+        ("value", opt_text(&edit.value)),
+        ("field", opt_text(&edit.field)),
+        ("index", edit.index.map_or(Value::None, number)),
+        ("name", opt_text(&edit.name)),
+    ];
+    place(&mut fields, edit.location);
+    record(fields)
+}
+
+/// A diagnostic as a `desen::Diagnostic` value (10 §2.1).
+pub fn diagnostic_value(d: &Diagnostic) -> Value {
+    let severity = match d.severity {
+        Severity::Error => "error",
+        Severity::Warning => "warning",
+    };
+    let mut fields = vec![
+        ("code", Value::text(d.code)),
+        ("severity", Value::symbol(severity)),
+        ("message", Value::text(&d.message)),
+        ("file", Value::text(&d.file)),
+    ];
+    place(&mut fields, d.location);
+    let related = d
+        .related
+        .iter()
+        .map(|r| {
+            let mut fields = vec![("message", Value::text(&r.message)), ("file", Value::text(&r.file))];
+            place(&mut fields, r.location);
+            fields.push(("identity", opt_text(&r.identity)));
+            record(fields)
+        })
+        .collect();
+    let fixes = d
+        .fixes
+        .iter()
+        .map(|fix| {
+            record(vec![
+                ("label", Value::text(&fix.label)),
+                ("edits", Value::list(fix.edits.iter().map(edit_value).collect())),
+            ])
+        })
+        .collect();
+    fields.extend([
+        ("identity", opt_text(&d.identity)),
+        ("related", Value::list(related)),
+        ("fixes", Value::list(fixes)),
+        ("task", d.task.map_or(Value::None, |t| Value::Number(t as f64))),
+        ("time", d.time.map_or(Value::None, Value::Time)),
+    ]);
+    record(fields)
+}
+
+fn diagnostics(list: &[Diagnostic]) -> Value {
+    Value::list(list.iter().map(diagnostic_value).collect())
+}
+
+/// `{ value, diagnostics }` from a single-value parse.
+fn parsed(result: Result<Value, Vec<Diagnostic>>) -> Value {
+    let (value, found) = match result {
+        Ok(value) => (value, Value::list(Vec::new())),
+        Err(found) => (Value::None, diagnostics(&found)),
+    };
+    record(vec![("value", value), ("diagnostics", found)])
+}
+
+/// Whether a node is an expression node (08 §2.3), as `format-expr` needs.
+fn is_expression(node: &Node) -> bool {
+    !(node.is_action()
+        || node.is_type()
+        || matches!(
+            node,
+            Node::Declarations { .. }
+                | Node::EventDeclarations { .. }
+                | Node::Repeat { .. }
+                | Node::MemberCall { .. }
+        ))
+}
+
+pub(super) fn call(ev: &mut Eval<'_>, a: &Args<'_, '_>) -> EvalResult<Value> {
+    match a.name {
+        "parse-expr" => {
+            a.arity(1, 1)?;
+            Ok(parsed(syntax::parse_expr(a.text(0)?)))
+        }
+        "parse-value" => {
+            a.arity(2, 2)?;
+            Ok(parsed(syntax::parse_value(a.text(0)?, a.text(1)?)))
+        }
+        "parse-key" => {
+            a.arity(1, 1)?;
+            let (key, found) = match syntax::parse_key(a.text(0)?) {
+                Ok(key) => (Value::text(&key), Value::list(Vec::new())),
+                Err(found) => (Value::text(""), diagnostics(&found)),
+            };
+            Ok(record(vec![("key", key), ("diagnostics", found)]))
+        }
+        "format-expr" => {
+            a.arity(1, 1)?;
+            let value = a.value(0)?;
+            if value.as_node().is_some_and(|node| !is_expression(node)) {
+                return Err(domain("`format-expr` writes expressions, not other document nodes."));
+            }
+            let normal = syntax::normal::normalize_value(value);
+            syntax::printer::inline_text(&normal)
+                .map(|text| Value::text(&text))
+                .ok_or_else(|| domain("The value has no text form."))
+        }
+        "format-value" => {
+            a.arity(3, 3)?;
+            let (key, value, inline) = (a.text(0)?, a.value(1)?, a.boolean(2)?);
+            syntax::format_value(key, value, inline)
+                .map(|text| Value::text(&text))
+                .ok_or_else(|| domain(format!("The value has no text form as the value of `{key}`.")))
+        }
+        "expr" => {
+            a.arity(2, 2)?;
+            let (op, fields) = (a.text(0)?, a.map(1)?);
+            if fields.get("op").is_some() {
+                return Err(kind_error(a.name, "fields without `op`", a.value(1)?));
+            }
+            node_from_fields(op, fields).map(|node| Value::Expr(Rc::new(node))).map_err(domain)
+        }
+        "check-value" => {
+            a.arity(2, 2)?;
+            ev.env.check_value(a.text(0)?, a.text(1)?)
+        }
+        _ => Err(EvalError::new("D2602", format!("There is no function `{}`.", a.name))),
+    }
+}
