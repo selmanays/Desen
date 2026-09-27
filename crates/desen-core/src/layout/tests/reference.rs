@@ -69,9 +69,8 @@ fn tracks(rng: &mut Rng, most: u64) -> Vec<Track> {
         .collect()
 }
 
-/// Any style, with every flow, size, alignment and position; scrollers
-/// virtualize only when `virtualization` is set.
-fn style(rng: &mut Rng, virtualization: bool) -> Style {
+/// Any style, with every flow, size, alignment and position.
+fn style(rng: &mut Rng) -> Style {
     let lines = [LineAlignment::Start, LineAlignment::Center, LineAlignment::End];
     let flow = match rng.below(9) {
         0 | 1 => Flow::Horizontal,
@@ -109,7 +108,7 @@ fn style(rng: &mut Rng, virtualization: bool) -> Style {
         zoom: [1.0, 2.0, 0.5][rng.below(3) as usize],
         zoom_max: 4.0,
         zoom_min: 0.25,
-        virtualization: virtualization && rng.below(2) == 0,
+        virtualization: rng.below(2) == 0,
         ..Scroll::default()
     });
     Style {
@@ -178,16 +177,16 @@ fn assert_same(fast: &Layout, slow: &Layout, count: u32, what: &str) {
 /// Lays a random tree of 2 to `most + 1` things out three times with the
 /// solver and with `reference`, then asks for an intrinsic size, replaces a
 /// thing and lays it out again, and checks that both agree throughout.
-fn agree(seed: u64, reference: Reference, most: u64, virtualization: bool) {
+fn agree(seed: u64, reference: Reference, most: u64) {
     let mut rng = Rng(seed);
     let mut tree = LayoutTree::new();
     let mut text = Shifting(FakeText::default());
-    tree.insert_root(0, style(&mut rng, virtualization)).unwrap();
+    tree.insert_root(0, style(&mut rng)).unwrap();
     let count = 2 + rng.below(most) as u32;
     for id in 1..count {
         // Parents near the end more often, for deeper trees.
         let parent = if rng.below(2) == 0 { id - 1 } else { rng.below(u64::from(id)) as u32 };
-        let style = style(&mut rng, virtualization);
+        let style = style(&mut rng);
         if style.content == Content::Text {
             text.0.texts.insert(id, WORDS[rng.below(6) as usize].to_string());
         }
@@ -215,7 +214,7 @@ fn agree(seed: u64, reference: Reference, most: u64, virtualization: bool) {
     let parent = tree.parent(replaced).unwrap_or(0);
     tree.remove(replaced).unwrap();
     if tree.contains(parent) {
-        tree.insert_child(parent, replaced, style(&mut rng, virtualization)).unwrap();
+        tree.insert_child(parent, replaced, style(&mut rng)).unwrap();
     }
     let skipped = rng.below(u64::from(count)) as u32;
     fast.skip_anchoring(skipped);
@@ -228,18 +227,15 @@ fn agree(seed: u64, reference: Reference, most: u64, virtualization: bool) {
 #[test]
 fn random_trees_lay_out_as_the_eager_reference() {
     for seed in 0..500 {
-        agree(seed, Reference::Eager, if seed % 3 == 0 { 60 } else { 25 }, true);
+        agree(seed, Reference::Eager, if seed % 3 == 0 { 60 } else { 25 });
     }
 }
 
-/// A virtual item's estimate moves as its group is measured (S7 step 2), so
-/// solving its size again can give another one than the memoized size, which
-/// keeps the estimate it was first measured with. These trees do not
-/// virtualize; they are small, as the plain reference's work doubles with
-/// every level.
+/// The trees are smaller than the eager reference's, as the plain
+/// reference's work can double with every level.
 #[test]
 fn random_trees_lay_out_as_the_plain_reference() {
     for seed in 0..500 {
-        agree(seed, Reference::Plain, 12, false);
+        agree(seed, Reference::Plain, 25);
     }
 }
