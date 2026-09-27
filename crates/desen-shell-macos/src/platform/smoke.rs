@@ -2,21 +2,20 @@
 //!
 //! The run is an app that is never activated (its activation policy is
 //! "prohibited": no Dock icon, no menu bar, no focus): its window comes to
-//! the front without taking focus from the user. A timer walks a list
-//! of steps; a step waits, passes or fails. A failure, or a step still
+//! the front without taking focus from the user. A timer walks a list of
+//! steps; a step waits, passes or fails. A failure, or a step still
 //! waiting [`DEADLINE_S`] after it started, reports on stderr and exits
-//! with 1. The last
-//! step closes the window (or quits), and `main` then checks that the
-//! view's state was freed. The checks expect the repository's playground
-//! package.
+//! with 1. The last step closes the window (or quits), and `main` then
+//! checks that the view's state was freed. The checks expect the
+//! repository's playground package.
 //!
 //! In order: the first frame is shown without activating the app; launch
 //! carried the window's environment; the layer shows the frame exactly
 //! and upright; the display link and the timer follow the tick planner;
 //! a window that cannot be seen suspends the app; the pointer clicks,
-//! drops a thing and captures; scroll events made the
-//! system's way pan the canvas; a resize shows the new size at once; the
-//! window closes (or the app quits).
+//! drops a thing and captures; scroll events made the system's way pan
+//! the canvas; a resize shows the new size at once; the window closes (or
+//! the app quits).
 
 use std::cell::{Cell, RefCell};
 use std::ffi::{CStr, c_void};
