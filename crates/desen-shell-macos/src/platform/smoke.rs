@@ -14,7 +14,9 @@ use std::ffi::{CStr, c_void};
 use std::rc::Rc;
 use std::sync::OnceLock;
 
-use super::appkit::{NSApplication, NSWindow};
+use desen_frame::{Os, ShellKind};
+
+use super::appkit::{self, NSApplication, NSWindow};
 use super::foundation::{NSDate, NSRunLoop, NSTimer};
 use super::objc::{
     ClassBuilder, ClassRef, Error, Id, MainThread, Message, NSPoint, Sel, autoreleasepool, ivar_offset,
@@ -216,7 +218,36 @@ extern "C" fn dealloc(this: Id_, _cmd: Sel) {
 
 /// The checks, in order.
 fn steps() -> Vec<(&'static str, Step)> {
-    vec![("shown", shown), ("end", end)]
+    vec![("shown", shown), ("launched", launched), ("end", end)]
+}
+
+/// The launch carried the window's real environment (09 §4.3, §4.5), and
+/// the data folder holds the archive that loaded and the stored values'
+/// folder.
+fn launched(smoke: &Smoke) -> Result<Progress, String> {
+    let environment = smoke.view.with_state(|s| s.environment()).flatten().ok_or("no launch")?;
+    let scale = smoke.window.backing_scale();
+    if environment.density != scale {
+        return Err(format!("density {} but backingScaleFactor {scale}", environment.density));
+    }
+    // SAFETY: the view is live; main thread.
+    let bounds = unsafe { appkit::view_bounds(smoke.view.as_object()) };
+    let viewport = (environment.viewport.width, environment.viewport.height);
+    if viewport != (bounds.size.width, bounds.size.height) {
+        return Err(format!("viewport {viewport:?} but content {:?}", bounds.size));
+    }
+    if (environment.os, environment.shell) != (Os::Macos, ShellKind::Native) {
+        return Err(format!("platform {:?} {:?}", environment.os, environment.shell));
+    }
+    let data =
+        smoke.view.with_state(|s| s.with_session(|s| s.data().clone())).flatten().ok_or("no session")?;
+    if !data.last_good().is_file() {
+        return Err(format!("no {}", data.last_good().display()));
+    }
+    if !data.storage().is_dir() {
+        return Err(format!("no {}", data.storage().display()));
+    }
+    Ok(Progress::Done)
 }
 
 /// The window is on screen, never activated, and its layer already shows
