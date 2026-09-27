@@ -7,6 +7,8 @@
 //! - [`args`]: the command line.
 //! - [`events`]: AppKit's pointer and scroll fields as the core's inputs.
 //! - [`keys`]: AppKit's key fields as the core's `key` inputs.
+//! - [`text_input`]: the text-input session as AppKit's input system sees
+//!   it, and what its calls send.
 //! - [`frame_bytes`]: a frame as the image the window's layer shows.
 //! - `platform` (macOS only): the AppKit bridge, the window and the app.
 //!
@@ -20,6 +22,7 @@ pub mod events;
 pub mod frame_bytes;
 pub mod keys;
 pub mod runtime;
+pub mod text_input;
 
 #[cfg(target_os = "macos")]
 #[allow(unsafe_code)]

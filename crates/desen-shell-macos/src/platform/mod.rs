@@ -8,6 +8,7 @@
 //! - [`quartz`]: the hosted layer, frame images, read-backs.
 //! - [`view`]: `DesenView`, which owns the session and shows its frames.
 //! - [`keyboard`]: the view's key presses, releases and modifier keys.
+//! - [`text`]: the view as a text input client of the input methods.
 //! - [`app`]: the application delegate, the window and the run.
 //! - [`smoke`]: `--smoke`, the window checking itself.
 
@@ -19,6 +20,7 @@ pub mod keyboard;
 pub mod objc;
 pub mod quartz;
 pub mod smoke;
+pub mod text;
 pub mod view;
 
 #[cfg(test)]

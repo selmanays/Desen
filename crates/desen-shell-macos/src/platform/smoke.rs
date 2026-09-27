@@ -13,8 +13,9 @@
 //! carried the window's environment; the layer shows the frame exactly
 //! and upright; the display link and the timer follow the tick planner;
 //! a window that cannot be seen suspends the app; the pointer clicks,
-//! drops a thing and captures; keys go down and up, ⌘ included; scroll
-//! events made the system's way pan
+//! drops a thing; text is typed into a field, and marked text composed
+//! and committed; the pointer captures; keys go down and up, ⌘ included;
+//! scroll events made the system's way pan
 //! the canvas; a resize shows the new size at once; the window closes (or
 //! the app quits).
 
@@ -25,21 +26,23 @@ use std::sync::OnceLock;
 
 use desen_frame::{
     GesturePhase, InputKind, KeyPhase, Modifiers, Os, Point, PointerInput, PointerPhase, PointerType,
-    ShellKind, WheelInput, WheelSource, WheelUnit,
+    ShellKind, TextEvent, TextInputSession, TextRange, WheelInput, WheelSource, WheelUnit,
 };
 
 use super::appkit::{self, NSApplication, NSEvent, NSWindow};
-use super::foundation::{NSDate, NSRunLoop, NSTimer};
-use super::objc::NSRect;
+use super::ffi::BOOL;
+use super::foundation::{NSDate, NSRunLoop, NSString, NSTimer};
 use super::objc::{
     ClassBuilder, ClassRef, Error, Id, MainThread, Message, NSPoint, Sel, autoreleasepool, ivar_offset,
     method, object_type, sel, send, send_super,
 };
+use super::objc::{NSRange, NSRect, bool_of};
 use super::quartz;
 use super::view::{Callback, DesenView, Trace};
 use crate::args::SmokeEnd;
 use crate::events::{EVENT_FLAGS_CHANGED, EVENT_KEY_DOWN, EVENT_KEY_UP, FLAG_COMMAND};
 use crate::frame_bytes::{BITMAP_INFO, BITS_PER_COMPONENT, BITS_PER_PIXEL};
+use crate::keys::key_name;
 use crate::runtime::clock::Clock;
 use crate::runtime::report;
 
@@ -275,6 +278,8 @@ fn steps() -> Vec<(&'static str, Step)> {
         ("suspend", suspend),
         ("click", click),
         ("drop", drop_thing),
+        ("type", type_text),
+        ("compose", compose),
         ("capture", capture),
         ("keys", keys),
         ("scroll", scroll),
@@ -778,22 +783,25 @@ fn capture(smoke: &Smoke) -> Result<Progress, String> {
     Ok(Progress::Done)
 }
 
-/// Sends a key event of `kind` to the view's `handler`, as AppKit does.
-fn key(
+/// A key event of `kind` for the window, typing `characters`.
+fn key_event(
     smoke: &Smoke,
-    handler: &'static CStr,
     kind: usize,
     flags: u64,
     characters: &str,
     key_code: u16,
-) -> Result<(), String> {
-    let event = NSEvent::key(kind, flags as usize, &smoke.window, characters, characters, false, key_code)
-        .map_err(|e| e.to_string())?;
+) -> Result<Id<NSEvent>, String> {
+    NSEvent::key(kind, flags as usize, &smoke.window, characters, characters, false, key_code)
+        .map_err(|e| e.to_string())
+}
+
+/// Sends `event` to the view's `handler`, as AppKit does for the first
+/// responder of the key window (a smoke run's window is never key).
+fn to_view(smoke: &Smoke, handler: &'static CStr, event: &NSEvent) {
     // SAFETY: the view's key handlers take one NSEvent.
     unsafe {
         send::<_, ()>(smoke.view.as_object(), super::objc::Sel::register(handler), (event.as_object(),))
     };
-    Ok(())
 }
 
 /// The key inputs sent since `mark`, once all came back: kind, key,
@@ -816,35 +824,217 @@ fn key_answers(smoke: &Smoke) -> Option<Vec<KeySummary>> {
 /// Key presses reach the core as the spec names them (06 §6.2), Command
 /// and its release included. The release of ⌘K goes through the
 /// application's `sendEvent:`, as a real one does: AppKit's own drops a
-/// release while Command is held, and the shell's delivers it.
+/// release while Command is held, and the shell's delivers it. The key's
+/// name is what the user's layout makes of it, so it is read back from the
+/// event.
 fn keys(smoke: &Smoke) -> Result<Progress, String> {
     const K: u16 = 0x28;
     const COMMAND: u16 = 0x37;
     // `NSEventModifierFlagCommand` with the left Command key's device bit.
     let cmd = FLAG_COMMAND | 0x108;
+    let down = key_event(smoke, EVENT_KEY_DOWN, cmd, "k", K)?;
+    let name = key_name(&down.key_fields()).ok_or("the K key has no name")?;
     if smoke.stage.get() == 0 {
         smoke.mark.set(smoke.trace.sent.borrow().len());
-        key(smoke, c"flagsChanged:", EVENT_FLAGS_CHANGED, cmd, "", COMMAND)?;
-        key(smoke, c"keyDown:", EVENT_KEY_DOWN, cmd, "k", K)?;
-        let up = NSEvent::key(EVENT_KEY_UP, cmd as usize, &smoke.window, "k", "k", false, K)
-            .map_err(|e| e.to_string())?;
-        smoke.app.send_event(&up);
-        key(smoke, c"flagsChanged:", EVENT_FLAGS_CHANGED, 0x100, "", COMMAND)?;
+        to_view(smoke, c"flagsChanged:", &*key_event(smoke, EVENT_FLAGS_CHANGED, cmd, "", COMMAND)?);
+        to_view(smoke, c"keyDown:", &down);
+        smoke.app.send_event(&*key_event(smoke, EVENT_KEY_UP, cmd, "k", K)?);
+        to_view(smoke, c"flagsChanged:", &*key_event(smoke, EVENT_FLAGS_CHANGED, 0x100, "", COMMAND)?);
         smoke.stage.set(1);
         return Ok(Progress::Wait);
     }
     let Some(answers) = key_answers(smoke) else { return Ok(Progress::Wait) };
-    let s = |kind, key: &str, cmd| (kind, key.to_string(), key.to_string(), None, cmd);
+    let s = |kind, key: &str, physical: &str, cmd| (kind, key.to_string(), physical.to_string(), None, cmd);
     let expected = [
-        s(KeyPhase::Down, "Cmd", true),
-        s(KeyPhase::Down, "k", true),
-        s(KeyPhase::Up, "k", true),
-        s(KeyPhase::Up, "Cmd", false),
+        s(KeyPhase::Down, "Cmd", "Cmd", true),
+        s(KeyPhase::Down, &name, "k", true),
+        s(KeyPhase::Up, &name, "k", true),
+        s(KeyPhase::Up, "Cmd", "Cmd", false),
     ];
     if answers != expected {
         return Err(format!("the keys came back as {answers:?}"));
     }
     Ok(Progress::Done)
+}
+
+/// The field of the dropped thing's `identity.role` row in the Properties
+/// panel, at 1280 × 800 points.
+const FIELD: Point = Point { x: 1120.0, y: 114.0 };
+
+/// The text-input session the shell has from the core.
+fn text_session(smoke: &Smoke) -> Option<TextInputSession> {
+    smoke.view.with_state(|s| s.text_session()).flatten()
+}
+
+/// Typing into a text input: a click opens the session (09 §6.1), and the
+/// presses of H, I and X reach the core as key inputs with their text
+/// through the input method's path (09 §6.3 item 1), then Backspace as a
+/// key without text; the core's session comes back with the value.
+fn type_text(smoke: &Smoke) -> Result<Progress, String> {
+    const H: u16 = 0x04;
+    const I: u16 = 0x22;
+    const X: u16 = 0x07;
+    const DELETE: u16 = 0x33;
+    match smoke.stage.get() {
+        0 => send_mice(
+            smoke,
+            &[
+                (c"mouseMoved:", MOUSE_MOVED, FIELD),
+                (c"mouseDown:", LEFT_MOUSE_DOWN, FIELD),
+                (c"mouseUp:", LEFT_MOUSE_UP, FIELD),
+            ],
+        ),
+        1 => {
+            let Some(session) = text_session(smoke) else { return Ok(Progress::Wait) };
+            if !session.value.is_empty() || !session.editable || session.readonly {
+                return Err(format!("the field opened as {session:?}"));
+            }
+            if !smoke.view.with_state(|s| s.uses_input_method()).unwrap_or(false) {
+                return Err("the field's session gives the view no input context".into());
+            }
+            smoke.mark.set(smoke.trace.sent.borrow().len());
+            for (text, code) in [("h", H), ("i", I), ("x", X), ("\u{7f}", DELETE)] {
+                to_view(smoke, c"keyDown:", &*key_event(smoke, EVENT_KEY_DOWN, 0, text, code)?);
+                to_view(smoke, c"keyUp:", &*key_event(smoke, EVENT_KEY_UP, 0, text, code)?);
+            }
+            smoke.stage.set(2);
+            Ok(Progress::Wait)
+        }
+        _ => {
+            let Some(answers) = key_answers(smoke) else { return Ok(Progress::Wait) };
+            let texts: Vec<(KeyPhase, Option<&str>)> =
+                answers.iter().map(|a| (a.0, a.3.as_deref())).collect();
+            use KeyPhase::{Down, Up};
+            let expected = [
+                (Down, Some("h")),
+                (Up, None),
+                (Down, Some("i")),
+                (Up, None),
+                (Down, Some("x")),
+                (Up, None),
+                (Down, None),
+                (Up, None),
+            ];
+            if texts != expected || answers[6].1 != "Backspace" {
+                return Err(format!("the presses came back as {answers:?}"));
+            }
+            let session = text_session(smoke).ok_or("the session closed")?;
+            if session.value != "hi" {
+                return Ok(Progress::Wait);
+            }
+            if session.selection != (TextRange { start: 2, end: 2 }) {
+                return Err(format!("the caret is at {:?}", session.selection));
+            }
+            Ok(Progress::Done)
+        }
+    }
+}
+
+/// Marked text as an input method makes it, through the view's
+/// `NSTextInputClient` methods (a smoke run's app is never active, so no
+/// real input method runs for it): the preedit shows in the core's
+/// session, the ranges are UTF-16 ranges, the candidate window's rect is
+/// the caret's on screen, and inserting commits it (09 §6.2).
+fn compose(smoke: &Smoke) -> Result<Progress, String> {
+    let view = smoke.view.as_object();
+    let not_found = NSRange { location: super::text::NOT_FOUND, length: 0 };
+    let has_marked = || {
+        // SAFETY: `hasMarkedText` returns BOOL.
+        bool_of(unsafe { send::<_, BOOL>(view, sel!(c"hasMarkedText"), ()) })
+    };
+    let ranges = || {
+        // SAFETY: `markedRange` and `selectedRange` return NSRange.
+        unsafe {
+            (
+                send::<_, NSRange>(view, sel!(c"markedRange"), ()),
+                send::<_, NSRange>(view, sel!(c"selectedRange"), ()),
+            )
+        }
+    };
+    match smoke.stage.get() {
+        0 => {
+            smoke.mark.set(smoke.trace.sent.borrow().len());
+            let marked = NSString::new("😀か").map_err(|e| e.to_string())?;
+            // SAFETY: `setMarkedText:selectedRange:replacementRange:` takes
+            // (id, NSRange, NSRange).
+            unsafe {
+                send::<_, ()>(
+                    view,
+                    sel!(c"setMarkedText:selectedRange:replacementRange:"),
+                    (marked.as_object(), NSRange { location: 3, length: 0 }, not_found),
+                )
+            };
+            let (marked, selected) = ranges();
+            if !has_marked() || marked != (NSRange { location: 2, length: 3 }) || selected.location != 5 {
+                return Err(format!("marked {marked:?}, selected {selected:?}"));
+            }
+            smoke.stage.set(1);
+            Ok(Progress::Wait)
+        }
+        1 => {
+            let session = text_session(smoke).ok_or("the session closed")?;
+            if session.preedit.is_none() {
+                return Ok(Progress::Wait);
+            }
+            let preedit = TextRange { start: 2, end: 4 };
+            if session.value != "hi😀か" || session.preedit != Some(preedit) {
+                return Err(format!(
+                    "the core shows {:?} with the preedit {:?}",
+                    session.value, session.preedit
+                ));
+            }
+            // The candidate window goes by the caret, on screen.
+            // SAFETY: `firstRectForCharacterRange:actualRange:` takes
+            // (NSRange, NSRangePointer nullable) and returns NSRect.
+            let rect: NSRect = unsafe {
+                send(
+                    view,
+                    sel!(c"firstRectForCharacterRange:actualRange:"),
+                    (NSRange { location: 2, length: 3 }, std::ptr::null_mut::<NSRange>()),
+                )
+            };
+            let frame = smoke.window.frame();
+            let inside = rect.origin.x >= frame.origin.x
+                && rect.origin.y >= frame.origin.y
+                && rect.origin.x + rect.size.width <= frame.origin.x + frame.size.width
+                && rect.origin.y + rect.size.height <= frame.origin.y + frame.size.height;
+            if !inside || rect.size.height < 1.0 {
+                return Err(format!("the caret's rect {rect:?} is not in the window's {frame:?}"));
+            }
+            let committed = NSString::new("書").map_err(|e| e.to_string())?;
+            // SAFETY: `insertText:replacementRange:` takes (id, NSRange).
+            unsafe {
+                send::<_, ()>(view, sel!(c"insertText:replacementRange:"), (committed.as_object(), not_found))
+            };
+            if has_marked() {
+                return Err("inserting left marked text".into());
+            }
+            smoke.stage.set(2);
+            Ok(Progress::Wait)
+        }
+        _ => {
+            let session = text_session(smoke).ok_or("the session closed")?;
+            if session.preedit.is_some() || session.value != "hi書" {
+                return Ok(Progress::Wait);
+            }
+            let Some(inputs) = answered(smoke, smoke.mark.get()) else { return Ok(Progress::Wait) };
+            let events: Vec<TextEvent> = inputs
+                .into_iter()
+                .filter_map(|(_, kind, _)| match kind {
+                    InputKind::Text(e) => Some(e),
+                    _ => None,
+                })
+                .collect();
+            let expected = [
+                TextEvent::Compose { text: "😀か".into(), cursor: 2 },
+                TextEvent::ComposeEnd { text: "書".into() },
+            ];
+            if events != expected {
+                return Err(format!("the text events were {events:?}"));
+            }
+            Ok(Progress::Done)
+        }
+    }
 }
 
 /// One scroll event: a mouse-wheel notch of `dy` lines, or a trackpad

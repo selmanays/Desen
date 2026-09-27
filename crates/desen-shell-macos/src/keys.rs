@@ -215,6 +215,12 @@ fn is_typed(c: char) -> bool {
     general_category(c) != GeneralCategory::Cc && !is_function_key_char(c)
 }
 
+/// Text a key press types: at least one character, none a control or
+/// function-key character.
+pub fn types_text(text: &str) -> bool {
+    !text.is_empty() && text.chars().all(is_typed)
+}
+
 /// The key name of a character: exactly one grapheme, not whitespace,
 /// lowercased by the simple mapping, `+` written `plus` (06 §6.2 item 1).
 fn char_name(text: &str) -> Option<String> {
@@ -250,8 +256,7 @@ pub fn key_text(f: &KeyFields) -> Option<String> {
     if m.ctrl || m.cmd {
         return None;
     }
-    let typed =
-        (!f.characters.is_empty() && f.characters.chars().all(is_typed)).then(|| f.characters.clone());
+    let typed = types_text(&f.characters).then(|| f.characters.clone());
     match code(f.key_code) {
         Code::Named("Space") => typed.or_else(|| Some(" ".into())),
         Code::Named(_) | Code::Never => None,

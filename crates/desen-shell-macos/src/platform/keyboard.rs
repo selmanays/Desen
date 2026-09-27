@@ -6,7 +6,8 @@
 //!   commands (06 §6.6 step 10), so they reach it as keys. The chords the
 //!   system keeps ([`keys::is_reserved`]) go on to the menus.
 //! - Every other press comes through `keyDown:`; a reserved chord no menu
-//!   took goes on along the responder chain.
+//!   took goes on along the responder chain. While a text input has focus
+//!   the input method has the press first ([`super::text`]).
 //! - Releases come through `keyUp:`; `DesenApplication` delivers those
 //!   AppKit drops while Command is held.
 //! - Shift, Control, Option and Command come through `flagsChanged:`.
@@ -16,6 +17,7 @@ use desen_frame::{InputKind, KeyPhase};
 use super::appkit::{self, NSEvent};
 use super::ffi::{BOOL, NO, Object, YES};
 use super::objc::{ClassRef, Message, Method, Sel, autoreleasepool, method, sel, send, send_super};
+use super::text;
 use super::view::{Pending, ViewState, after_messages, state_of};
 use crate::events::modifiers;
 use crate::keys::{self, KeyFields};
@@ -33,15 +35,33 @@ pub fn methods() -> Vec<Method> {
     ]
 }
 
-/// Sends a press to the core, unless the shell never sends it: a key
-/// without a name or a dead key (09 §6.3 item 2).
-fn press(state: &ViewState, fields: &KeyFields) {
-    if keys::is_dead(fields) {
+/// Sends a press to the core. While a text input has focus the input
+/// method has it first and decides what it becomes (09 §6.3); a Command
+/// chord is always a key. Otherwise the press goes as it is, unless the
+/// shell never sends it: a key without a name or a dead key.
+///
+/// # Safety
+/// `event` is the live NSEvent AppKit passed to the handler.
+unsafe fn press(state: &ViewState, this: Id_, event: Id_, fields: &KeyFields) {
+    let command = modifiers(fields.modifier_flags).cmd;
+    let input = if keys::is_dead(fields) { None } else { keys::key_input(fields, KeyPhase::Down) };
+    if command || !state.text.borrow().uses_input_method() {
+        let Some(input) = input else { return };
+        state.keys.borrow_mut().pressed(fields.key_code, &input);
+        state.deliver(Pending::Input(InputKind::Key(input)));
+        after_messages(state);
         return;
     }
-    let Some(input) = keys::key_input(fields, KeyPhase::Down) else { return };
-    state.keys.borrow_mut().pressed(fields.key_code, &input);
-    state.deliver(Pending::Input(InputKind::Key(input)));
+    state.text.borrow_mut().begin_press(input);
+    // SAFETY: forwarded to the caller.
+    unsafe { text::interpret(this, event) };
+    let pressed = state.text.borrow_mut().end_press();
+    if let Some(sent) = &pressed.sent {
+        state.keys.borrow_mut().pressed(fields.key_code, sent);
+    }
+    for input in pressed.inputs {
+        state.deliver(Pending::Input(input));
+    }
     after_messages(state);
 }
 
@@ -60,7 +80,8 @@ extern "C" fn key_down(this: Id_, _cmd: Sel, event: Id_) {
             }
             return;
         }
-        press(state, &fields);
+        // SAFETY: AppKit's event, for the handler's duration.
+        unsafe { press(state, this, event, &fields) };
     })
 }
 
@@ -123,7 +144,8 @@ extern "C" fn perform_key_equivalent(this: Id_, _cmd: Sel, event: Id_) -> BOOL {
         if keys::is_reserved(&fields) {
             return NO;
         }
-        press(state, &fields);
+        // SAFETY: AppKit's event, for the call's duration.
+        unsafe { press(state, this, event, &fields) };
         YES
     })
 }

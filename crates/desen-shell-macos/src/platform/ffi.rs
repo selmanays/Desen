@@ -123,6 +123,14 @@ unsafe extern "C" {
     pub static NSAppearanceNameDarkAqua: *mut Object;
 }
 
+#[link(name = "Carbon", kind = "framework")]
+unsafe extern "C" {
+    /// Secure event input (HIToolbox): no other process sees the keys
+    /// typed while it is on. Every enable needs one disable.
+    pub fn EnableSecureEventInput() -> i32;
+    pub fn DisableSecureEventInput() -> i32;
+}
+
 /// `CFTypeRef` and friends: every Core Foundation and Core Graphics object.
 pub type CFTypeRef = *const c_void;
 

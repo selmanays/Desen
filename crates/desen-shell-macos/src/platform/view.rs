@@ -15,6 +15,7 @@ use std::rc::Rc;
 use std::sync::OnceLock;
 
 use desen_frame::{EnvironmentValues, InputKind, InputResult, Insets, Point, Viewport};
+use desen_shell::host::ShellRequest;
 use desen_shell::pixels::PixelRect;
 
 use super::appkit::{self, NSApplication, NSEvent, NSWindow};
@@ -24,7 +25,7 @@ use super::objc::{
     ClassBuilder, ClassRef, Error, Id, MainThread, Message, Method, NSRect, NSSize, Sel, autoreleasepool,
     bool_of, ivar_offset, method, nil, object_type, sel, send, send_super, to_bool,
 };
-use super::{keyboard, quartz};
+use super::{keyboard, quartz, text};
 use crate::events::{
     MagnifyFields, MagnifyTracker, MouseFields, MouseKind, PointerTracker, ScrollFields, WheelTracker,
 };
@@ -35,6 +36,7 @@ use crate::runtime::environment::Readings;
 use crate::runtime::session::Session;
 use crate::runtime::ticks::Wake;
 use crate::runtime::{report, report_diagnostics};
+use crate::text_input::{SecureInput, TextInputClient};
 
 object_type!(DesenView);
 
@@ -85,6 +87,8 @@ pub struct Trace {
     /// Every display-link and timer callback, and whether it ran on the
     /// main thread.
     pub callbacks: RefCell<Vec<(Callback, bool)>>,
+    /// Every request the core sent, in order.
+    pub requests: RefCell<Vec<ShellRequest>>,
 }
 
 /// The Rust side of one view.
@@ -98,6 +102,13 @@ pub struct ViewState {
     magnify: RefCell<MagnifyTracker>,
     /// The key presses that went to the core.
     pub(super) keys: RefCell<KeysDown>,
+    /// The focused text input's document for the input methods.
+    pub(super) text: RefCell<TextInputClient>,
+    pub(super) secure: RefCell<SecureInput>,
+    /// The view this state belongs to: it frees the state in `dealloc`,
+    /// so the pointer is live whenever the state is. Set once, before the
+    /// state goes into the view.
+    pub(super) view: Id_,
     /// The hosted layer, retained here as well as by the view; set once,
     /// before the state goes into the view.
     layer: Option<Id<Object>>,
@@ -119,6 +130,9 @@ impl ViewState {
             wheel: RefCell::new(WheelTracker::new()),
             magnify: RefCell::new(MagnifyTracker::new()),
             keys: RefCell::new(KeysDown::new()),
+            text: RefCell::new(TextInputClient::new()),
+            secure: RefCell::new(SecureInput::default()),
+            view: nil(),
             layer: None,
             link: RefCell::new(None),
             timer: RefCell::new(None),
@@ -141,6 +155,17 @@ impl ViewState {
     pub fn with_session<R>(&self, f: impl FnOnce(&mut Session) -> R) -> Option<R> {
         let mut slot = self.session.try_borrow_mut().ok()?;
         slot.as_mut().map(f)
+    }
+
+    /// The text-input session the shell has from the core.
+    pub fn text_session(&self) -> Option<desen_frame::TextInputSession> {
+        self.text.borrow().session().cloned()
+    }
+
+    /// Whether the input method takes part: the view offers its input
+    /// context.
+    pub fn uses_input_method(&self) -> bool {
+        self.text.borrow().uses_input_method()
     }
 
     /// The environment the core has.
@@ -206,6 +231,7 @@ fn register() -> Result<(ClassRef, isize), Error> {
     let mut builder = ClassBuilder::new(c"DesenView", ClassRef::get(c"NSView")?)?;
     builder.add_ivar::<*mut c_void>(STATE_IVAR)?;
     builder.add_protocol(c"NSWindowDelegate")?;
+    builder.add_protocol(c"NSTextInputClient")?;
     for m in methods() {
         // SAFETY: each IMP's Rust signature is the C signature AppKit's
         // headers declare for that selector (checked against the runtime's
@@ -254,6 +280,7 @@ pub fn methods() -> Vec<Method> {
         method(c"windowDidChangeOcclusionState:", window_occlusion_changed as Event),
     ];
     methods.extend(keyboard::methods());
+    methods.extend(text::methods());
     methods
 }
 
@@ -286,7 +313,8 @@ impl DesenView {
         // SAFETY: the view is live; main thread. Until the state is written
         // below, a callback finds no state and does nothing.
         let layer = unsafe { quartz::host_layer(view.as_object())? };
-        let boxed = Box::into_raw(Box::new(ViewState { layer: Some(layer), ..state }));
+        let boxed =
+            Box::into_raw(Box::new(ViewState { layer: Some(layer), view: view.as_object(), ..state }));
         // SAFETY: `offset` is the pointer-sized `desenState` ivar of our
         // class; the instance is live and nothing else has written it.
         unsafe { view.as_object().cast::<u8>().offset(offset).cast::<*mut ViewState>().write(boxed) };
@@ -474,6 +502,31 @@ fn tick_now(state: &ViewState) {
             report(&format!("cannot show the frame: {e}"));
         }
     }
+    apply_requests(state, ticked.requests);
+}
+
+/// Carries out the tick's requests, in order (09 §5.2); stored values are
+/// already written.
+fn apply_requests(state: &ViewState, requests: Vec<ShellRequest>) {
+    for request in requests {
+        if let Some(trace) = &state.trace {
+            trace.requests.borrow_mut().push(request.clone());
+        }
+        if let ShellRequest::TextInput(session) = request {
+            let applied = state.text.borrow_mut().apply(&session);
+            text::applied(state.view, applied);
+            secure_input_follows(state);
+        }
+    }
+}
+
+/// Secure event input is on while a secure input has focus in the key
+/// window.
+fn secure_input_follows(state: &ViewState) {
+    // SAFETY: the state's view is live; main thread.
+    let key = unsafe { appkit::view_window(state.view) }.is_some_and(|w| w.is_key());
+    let secure = state.text.borrow().secure();
+    text::secure_input(state, secure && key);
 }
 
 /// Arms the display link or the timer for the next owed tick (07 §2.3).
@@ -734,6 +787,7 @@ extern "C" fn window_will_close(this: Id_, _cmd: Sel, _notification: Id_) {
         if let Some(timer) = timer {
             timer.invalidate();
         }
+        text::secure_input(state, false);
         let session = state.session.try_borrow_mut().ok().and_then(|mut slot| slot.take());
         drop(session);
         state.pending.borrow_mut().clear();
@@ -750,6 +804,7 @@ extern "C" fn window_will_close(this: Id_, _cmd: Sel, _notification: Id_) {
 extern "C" fn window_did_become_key(this: Id_, _cmd: Sel, _notification: Id_) {
     autoreleasepool(|| {
         let Some(state) = state_of(this) else { return };
+        secure_input_follows(state);
         state.update_readings(|r| r.window_focused = true);
         after_messages(state);
     })
@@ -763,6 +818,7 @@ extern "C" fn window_did_resign_key(this: Id_, _cmd: Sel, _notification: Id_) {
         // The core lets go of every held key (06 §5.11 item 2); their
         // releases, if they come, belong to no sent press.
         state.keys.borrow_mut().clear();
+        text::secure_input(state, false);
         let cancel = state.pointer.borrow_mut().resign_key();
         if let Some(cancel) = cancel {
             state.deliver(Pending::Input(InputKind::Pointer(cancel)));
@@ -810,6 +866,8 @@ extern "C" fn dealloc(this: Id_, _cmd: Sel) {
             let state = slot.read();
             slot.write(std::ptr::null_mut());
             if !state.is_null() {
+                // Secure event input never outlives the view.
+                text::secure_input(&*state, false);
                 drop(Box::from_raw(state));
             }
         }
