@@ -27,6 +27,7 @@ pub(crate) fn begin(cx: &mut Cx<'_>, kind: TaskKind, time: f64) {
     cx.w.task_seq += 1;
     let time = if time < cx.w.last_time { cx.w.last_time } else { time };
     cx.w.last_time = time;
+    cx.w.builtin_depth = 0;
     cx.w.reported.clear();
     cx.w.task = Some(Task {
         seq: cx.w.task_seq,

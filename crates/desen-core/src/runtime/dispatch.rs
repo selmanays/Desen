@@ -6,7 +6,7 @@ use std::rc::Rc;
 use super::actions::Run;
 use super::props;
 use super::scope::Cx;
-use super::world::{Budget, Emitted, Flags, G, LayerKind, Mark, Payload, Site};
+use super::world::{Budget, Emitted, Flags, G, LayerKind, Mark, Payload, Site, World};
 use crate::compile::{CaptureTarget, EventId, HandlerKind};
 use crate::eval::{EvalError, EvalResult, Locals};
 use crate::schema;
@@ -353,19 +353,87 @@ pub(crate) fn emit(cx: &mut Cx<'_>, g: &mut G, site: Site, name: &str, payload: 
         path.push(parent);
         at = parent;
     }
-    cx.w.emits.push_back(Emitted { event, payload, emitter, depth, path });
+    cx.w.emits.push_back(Emitted {
+        event: Event::Custom(event),
+        payload: Payload::record(payload),
+        target: emitter,
+        depth,
+        path,
+        allow_disabled_target: false,
+    });
     Ok(())
 }
 
-/// Drains the emit queue first-in first-out (06 §4.8 item 3): each event
-/// bubbles from its emitter; events emitted meanwhile join the queue.
-pub(crate) fn drain(cx: &mut Cx<'_>, g: &mut G) {
-    while let Some(emitted) = cx.w.emits.pop_front() {
-        // An unmounted emitter's event bubbles through the ancestors that
-        // are still mounted (06 §4.8 item 6).
-        let path = if cx.w.is_mounted(emitted.emitter) { None } else { Some(emitted.path) };
-        let payload = Payload::record(emitted.payload);
-        let route = Route { depth: emitted.depth, path, allow_disabled_target: false };
-        dispatch(cx, g, emitted.emitter, &Event::Custom(emitted.event), &payload, route);
+/// Queues an ontology event a built-in raises at `target` (06 §4.8 item
+/// 2): one level deeper than the dispatch whose built-ins queue it, 1
+/// outside a dispatch. Past EMIT_DEPTH it is dropped (R7203).
+pub(crate) fn enqueue(
+    w: &mut World,
+    target: ThingRef,
+    event: &Event,
+    payload: &Payload,
+    allow_disabled: bool,
+) {
+    let depth = w.builtin_depth + 1;
+    if depth > EMIT_DEPTH {
+        let identity = w.thing_origin(target);
+        let name: Rc<str> = match event {
+            Event::Ontology { path, .. } => Rc::from(*path),
+            Event::Custom(id) => w.program.event(*id).map_or_else(|| Rc::from(""), |e| e.name.clone()),
+        };
+        w.report("R7203", format!("`{name}` would nest deeper than {EMIT_DEPTH}; it was dropped."), identity);
+        return;
     }
+    w.emits.push_back(Emitted {
+        event: event.clone(),
+        payload: payload.clone(),
+        target,
+        depth,
+        path: Vec::new(),
+        allow_disabled_target: allow_disabled,
+    });
+}
+
+/// An ontology event a built-in queued, once the emit queue dispatched it
+/// (06 §4.8 item 2): the engine runs its built-ins unless it was
+/// prevented.
+#[derive(Debug, Clone, PartialEq)]
+pub struct QueuedEvent {
+    pub target: ThingRef,
+    pub event: Event,
+    pub payload: Payload,
+    pub outcome: DispatchOutcome,
+}
+
+/// Dispatches the emit queue first in first out (06 §4.8 items 3–4) until
+/// it is empty, or until it dispatched an ontology event a built-in
+/// queued, which it returns so its built-ins run before the rest of the
+/// queue. Events queued meanwhile join the queue.
+pub(crate) fn drain_next(cx: &mut Cx<'_>, g: &mut G) -> Option<QueuedEvent> {
+    while let Some(emitted) = cx.w.emits.pop_front() {
+        let Emitted { event, payload, target, depth, path, allow_disabled_target } = emitted;
+        let path = match (&event, cx.w.is_mounted(target)) {
+            (_, true) => None,
+            // An unmounted emitter's event bubbles through the ancestors
+            // that are still mounted (06 §4.8 item 6).
+            (Event::Custom(_), false) => Some(path),
+            // A built-in's target that unmounted gets nothing (§9.3 item 5).
+            (Event::Ontology { .. }, false) => continue,
+        };
+        let route = Route { depth, path, allow_disabled_target };
+        let outcome = dispatch(cx, g, target, &event, &payload, route);
+        if matches!(event, Event::Ontology { .. }) {
+            cx.w.builtin_depth = depth;
+            return Some(QueuedEvent { target, event, payload, outcome });
+        }
+    }
+    None
+}
+
+/// Drains the emit queue at the runtime's own points: after lifecycle and
+/// watcher values (06 §4.8 item 3). Built-ins are the engine's, so the
+/// engine drains the events its built-ins queue itself, with
+/// `Runtime::drain_emits`, before the task reaches a check point.
+pub(crate) fn drain(cx: &mut Cx<'_>, g: &mut G) {
+    while drain_next(cx, g).is_some() {}
 }

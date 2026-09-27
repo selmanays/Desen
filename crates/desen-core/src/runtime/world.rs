@@ -7,8 +7,9 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::rc::Rc;
 
+use super::dispatch::Event;
 use crate::base::rng::SplitMix64;
-use crate::compile::{DefId, EventId, Program};
+use crate::compile::{DefId, Program};
 use crate::diag::Diagnostic;
 use crate::eval::EvalError;
 use crate::reactive::{Graph, NodeId};
@@ -170,15 +171,21 @@ pub(crate) struct Persisted {
     pub stored: Value,
 }
 
-/// A custom event waiting in the emit queue (06 §4.8).
+/// An event waiting in the emit queue (06 §4.8): a custom event a value
+/// emitted, or an ontology event a built-in queued (item 2).
 #[derive(Debug, Clone)]
 pub(crate) struct Emitted {
-    pub event: EventId,
-    pub payload: Value,
-    pub emitter: ThingRef,
+    pub event: Event,
+    pub payload: Payload,
+    /// The emitter of a custom event; the thing a built-in queued an
+    /// ontology event at.
+    pub target: ThingRef,
     pub depth: u32,
-    /// The emitter and its ancestors when it emitted.
+    /// A custom event's emitter and its ancestors when it emitted: its
+    /// path if the emitter unmounts (item 6). Empty for a built-in's event.
     pub path: Vec<ThingRef>,
+    /// The target's keys run even when it is disabled (06 §4.11 item 7).
+    pub allow_disabled_target: bool,
 }
 
 /// A parametric payload field, resolved against the running handler's
@@ -312,6 +319,9 @@ pub(crate) struct World {
     pub flags: Flags,
     pub emits: VecDeque<Emitted>,
     pub dispatch_depth: u32,
+    /// The depth of the dispatch whose built-ins the engine runs now: an
+    /// event they queue is one deeper (06 §4.8 item 2). 0 outside one.
+    pub builtin_depth: u32,
     pub renames: Vec<Rename>,
     pub diagnostics: Vec<Diagnostic>,
     pub reported: BTreeSet<(&'static str, Rc<str>)>,

@@ -803,6 +803,93 @@ fn a_disabled_inputs_commit_still_runs_when_asked() {
     assert_eq!(h.state(s, "done"), Value::Boolean(true));
 }
 
+/// 06 §4.8 item 2, §9.3 item 2: an ontology event a built-in queues joins
+/// the emit queue behind the events its dispatch emitted, one level deeper
+/// than that dispatch (1 outside one), and EMIT_DEPTH holds for it. The
+/// queue hands it back so its built-ins run; what they queue is one level
+/// deeper again.
+#[test]
+fn built_in_events_share_the_emit_queue() {
+    let package = package(
+        "s",
+        &[(
+            "screens/s.dsn",
+            "thing s\n  events.custom: [note, ping]\n  events.on.note: add \"note\" to $log\n  \
+             events.on.ping: [\n    increment $n,\n    emit ping,\n  ]\n  \
+             state.local: { $log: list<text> = [], $n = 0 }\n\n  thing field\n    input.type: line\n    \
+             input.commit: [\n      add \"commit\" to $log,\n      emit ping,\n    ]\n    \
+             interaction.keyboard.key: emit note\n    manipulation.clipboard.copy: prevent\n    \
+             manipulation.clipboard.paste: add \"paste\" to $log\n",
+        )],
+    );
+    let mut h = Harness::launch(&package);
+    let s = h.find("screens/s.dsn#s");
+    let field = h.find("screens/s.dsn#s/field");
+    let commit = Event::ontology("input.commit").unwrap();
+    let fields = Payload::record(record(&[
+        ("value", Value::text("v")),
+        ("cause", Value::symbol("enter")),
+        ("changed", Value::Boolean(true)),
+    ]));
+    let host = &mut *h.host;
+    h.rt.begin_task(host, TaskKind::Input { activation: true }, 2_000.0);
+    h.rt.dispatch(host, field, &Event::ontology("interaction.keyboard.key").unwrap(), &Payload::none());
+    // Enter's built-in commits after the press's own emits.
+    h.rt.enqueue(field, &commit, &fields);
+    let queued = h.rt.drain_emits(host).unwrap();
+    assert_eq!((queued.target, &queued.event, &queued.payload), (field, &commit, &fields));
+    assert_eq!(h.rt.drain_emits(host), None);
+    h.rt.end_task(host);
+    assert_eq!(h.state(s, "log"), texts(&["note", "commit"]));
+    assert_eq!(h.state(s, "n"), Value::Number(31.0), "the commit is at depth 1");
+    assert_eq!(codes(&mut h), ["R7203"]);
+
+    // Clipboard commands from the Edit menu, outside a dispatch.
+    let host = &mut *h.host;
+    h.rt.begin_task(host, TaskKind::Input { activation: true }, 3_000.0);
+    h.rt.enqueue(field, &Event::ontology("manipulation.clipboard.copy").unwrap(), &Payload::none());
+    h.rt.enqueue(field, &Event::ontology("manipulation.clipboard.paste").unwrap(), &Payload::none());
+    let copy = h.rt.drain_emits(host).unwrap();
+    assert!(copy.outcome.prevented, "the copy's built-ins are cancelled");
+    let paste = h.rt.drain_emits(host).unwrap();
+    assert!(!paste.outcome.prevented && paste.outcome.consumed);
+    // An event the paste's built-ins queue is one level deeper.
+    h.rt.enqueue(field, &commit, &fields);
+    assert!(h.rt.drain_emits(host).is_some());
+    assert_eq!(h.rt.drain_emits(host), None);
+    h.rt.end_task(host);
+    assert_eq!(h.state(s, "n"), Value::Number(61.0), "the commit is at depth 2");
+    assert_eq!(codes(&mut h), ["R7203"]);
+}
+
+/// 06 §4.11 item 7, §9.3 items 3 and 5: a queued commit of an input that is
+/// disabled runs its keys only for a session that ended because the input
+/// became disabled.
+#[test]
+fn a_queued_commit_of_a_disabled_input_runs_when_asked() {
+    let package = package(
+        "s",
+        &[(
+            "screens/s.dsn",
+            "thing s\n  state.local: { $n = 0 }\n\n  thing field\n    existence.enabled: false\n    \
+             input.type: line\n    input.commit: increment $n\n",
+        )],
+    );
+    let mut h = Harness::launch(&package);
+    let s = h.find("screens/s.dsn#s");
+    let field = h.find("screens/s.dsn#s/field");
+    let event = Event::ontology("input.commit").unwrap();
+    let host = &mut *h.host;
+    h.rt.begin_task(host, TaskKind::Layout, 2_000.0);
+    h.rt.enqueue(field, &event, &Payload::none());
+    h.rt.enqueue_to_disabled(field, &event, &Payload::none());
+    assert!(h.rt.drain_emits(host).is_some());
+    assert!(h.rt.drain_emits(host).is_some());
+    assert_eq!(h.rt.drain_emits(host), None);
+    h.rt.end_task(host);
+    assert_eq!(h.state(s, "n"), Value::Number(1.0));
+}
+
 /// 07 §7.2–§7.3: values that read geometry follow layout changes; a watcher
 /// on geometry asks for a layout task.
 #[test]
