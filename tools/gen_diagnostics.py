@@ -11,7 +11,7 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SRC = os.path.join(ROOT, "docs/language/10-diagnostics.md")
 OUT = os.path.join(ROOT, "crates/desen-core/src/diag/registry.rs")
-ROW4 = re.compile(r"^\| ([DR]\d{4}) \| ([EW]) \| ([a-z\-]+) \| (.*) \|\s*$")
+ROW4 = re.compile(r"^\| ([DR]\d{4}) \| ([EW]) \| ([a-z\-]+(?:, [a-z\-]+)*) \| (.*) \|\s*$")
 ROW3 = re.compile(r"^\| (R\d{4}) \| ([EW]) \| (.*) \|\s*$")
 STAGES = {"parse": "Parse", "check": "Check", "deploy": "Deploy", "publish": "Publish", "load": "Load",
           "runtime": "Runtime"}
@@ -27,9 +27,11 @@ def rows():
         for line in f:
             m = ROW4.match(line)
             if m:
-                code, sev, stage, meaning = m.groups()
-                if stage not in STAGES:
-                    sys.exit(f"unknown stage {stage!r} for {code}")
+                code, sev, stages, meaning = m.groups()
+                # A code reported by two stages is registered under the first.
+                stage = stages.split(", ")[0]
+                if any(s not in STAGES for s in stages.split(", ")):
+                    sys.exit(f"unknown stage {stages!r} for {code}")
                 out.append((code, sev, STAGES[stage], meaning.strip()))
                 continue
             m = ROW3.match(line)
