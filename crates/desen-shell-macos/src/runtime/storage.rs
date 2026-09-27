@@ -243,9 +243,11 @@ type Shared = Arc<(Mutex<Queue>, Condvar)>;
 /// What persistence asks for still holds (09 §5.5, 04 §3.4):
 /// - every value is written whole, through a temporary file and a rename,
 ///   synced, as [`DiskStorage`] writes;
-/// - values go to disk in the order the core sent them; a queued write of
-///   an address that a later write or delete replaces is skipped, so the
-///   disk ends as it would have, only sooner;
+/// - changes go to disk in the order the core sent them, except that a
+///   queued change a later change of the same address replaces is
+///   skipped: the disk ends as it would have, only sooner, but a crash on
+///   the way can leave a later change of one address on disk without an
+///   earlier change of another;
 /// - a failure is a [`Problem`] the platform reports, never silent;
 /// - [`StorageWriter::flush`] waits for everything queued, and dropping
 ///   the writer does too, so a closing window or a quitting app loses
