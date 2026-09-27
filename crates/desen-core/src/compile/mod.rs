@@ -9,8 +9,10 @@
 //! name resolution that the runtime needs (custom event declarations,
 //! 06 §4.8; `@name`, 05 §6.3) is computed here once and cached. What
 //! depends on static types (the default `structure.each` keys, 03 §8.3, and
-//! the test positions of type `any`, 05 §8.4) comes from the checker's
-//! typing of the package (`check::type_package`).
+//! the facts the evaluator takes about expression nodes, `eval::statics`)
+//! comes from the checker's typing of the package (`check::type_package`);
+//! a `logic.when` key runs the checker's parse of its condition, so the
+//! facts about its nodes are found.
 //!
 //! The program trusts a package that `check` accepted: where a rule is a
 //! check error, lowering keeps going with the most neutral reading instead of
@@ -27,10 +29,10 @@ use std::rc::Rc;
 
 use crate::check::{EachKey, Typing};
 use crate::diag::Diagnostic;
+use crate::eval::{NodeStatics, Statics};
 use crate::schema::{self, Class};
 use crate::syntax::document::{Package, ThingId, ThingTree};
 use crate::syntax::node::{DeclEntry, Node};
-use crate::syntax::span_addr;
 use crate::types::lower::{NameContext, lower, lower_param};
 use crate::types::{Type, TypeEnv};
 use crate::value::Value;
@@ -262,10 +264,8 @@ pub struct Program {
     /// Some line is an `events.listen.*` key.
     pub listens: bool,
     names: names::NameCache,
-    /// The test positions whose static type is `any` (05 §8.4 item 2), by
-    /// the address of their node; the values keep the nodes alive, so an
-    /// address stays its node's.
-    any_tests: BTreeMap<usize, Value>,
+    /// The checker's facts about the package's expression nodes.
+    statics: Statics,
 }
 
 /// Why a package cannot run at all.
@@ -329,13 +329,14 @@ impl Program {
             variables: variables(package),
             listens,
             names: names::NameCache::default(),
-            any_tests: BTreeMap::new(),
+            statics: Statics::default(),
         };
         program.names = names::NameCache::build(&program);
         program.resolve_events();
         let typing = crate::check::type_package(package);
         program.resolve_default_keys(&typing, &things);
-        program.resolve_any_tests(&typing, &things);
+        program.resolve_conditions(&typing, &things);
+        program.statics = typing.into_statics();
         Ok(program)
     }
 
@@ -375,11 +376,10 @@ impl Program {
         self.names.resolve(self, site, name)
     }
 
-    /// Whether a test position (05 §8.4) has the static type `any`: its
-    /// value is then cast to boolean (05 §12 item 2), where another test
-    /// position tests presence.
-    pub fn test_is_any(&self, test: &Node) -> bool {
-        self.any_tests.contains_key(&span_addr(test))
+    /// What the checker's static types say about an expression node of
+    /// the package (`eval::statics`).
+    pub fn statics(&self, node: &Node) -> Option<&NodeStatics> {
+        self.statics.get(node)
     }
 
     pub fn type_env(&self) -> &dyn TypeEnv {
@@ -464,23 +464,27 @@ impl Program {
         found
     }
 
-    /// The checker's test positions of type `any`, and the conditions of the
-    /// `logic.when(c)` keys, which the program parses from the keys itself.
-    fn resolve_any_tests(&mut self, typing: &Typing, things: &[u32]) {
-        let mut tests: BTreeMap<usize, Value> =
-            typing.any_tests().filter_map(|v| Some((span_addr(v.as_node()?), v.clone()))).collect();
+    /// The checker's parse of each `logic.when` key's condition, in place
+    /// of the program's own: the checker's facts are about its nodes.
+    /// `things` holds each def's index in its file's tree.
+    fn resolve_conditions(&mut self, typing: &Typing, things: &[u32]) {
+        let mut conditions = Vec::new();
         for (def, thing) in self.defs.iter().zip(things) {
             let file = self.file_path(def.id);
-            for line in &def.layer.handlers {
-                if let HandlerKind::When { test, changes: false } = &line.kind
-                    && let Some(node) = test.as_node()
-                    && typing.is_any_when(&file, *thing, &line.key)
+            for (i, line) in def.layer.handlers.iter().enumerate() {
+                if let HandlerKind::When { .. } = &line.kind
+                    && let Some(condition) = typing.condition(&file, *thing, &line.key)
                 {
-                    tests.insert(span_addr(node), test.clone());
+                    conditions.push((def.id, i, condition.clone()));
                 }
             }
         }
-        self.any_tests = tests;
+        for (def, i, condition) in conditions {
+            let line = self.defs.get_mut(def.0 as usize).and_then(|d| d.layer.handlers.get_mut(i));
+            if let Some(HandlerLine { kind: HandlerKind::When { test, .. }, .. }) = line {
+                *test = condition;
+            }
+        }
     }
 
     /// The default key of every `structure.each` from the checker's element

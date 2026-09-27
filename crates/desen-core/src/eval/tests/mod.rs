@@ -10,7 +10,7 @@ mod select;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
-use super::{Env, EvalError, EvalResult, Locals, evaluate};
+use super::{Env, EvalError, EvalResult, Locals, NodeStatics, Statics, evaluate};
 use crate::base::rng::SplitMix64;
 use crate::types::engine::EngineTypes;
 use crate::types::{NamedType, Type, TypeEnv, TypeName};
@@ -63,8 +63,12 @@ pub(super) struct FakeEnv {
     pub clock: f64,
     pub rng: SplitMix64,
     pub types: Types,
+    /// The checker's facts about nodes of the evaluated values.
+    pub statics: Statics,
     /// Every test position has the static type `any`.
     pub any_tests: bool,
+    /// The facts `any_tests` gives a node that has none recorded.
+    any_test: NodeStatics,
 }
 
 impl FakeEnv {
@@ -80,7 +84,9 @@ impl FakeEnv {
             clock: 0.0,
             rng: SplitMix64::new(7),
             types: Types::new(),
+            statics: Statics::default(),
             any_tests: false,
+            any_test: NodeStatics { any_test: true },
         }
     }
 
@@ -198,8 +204,8 @@ impl Env for FakeEnv {
         &self.types
     }
 
-    fn test_is_any(&self, _test: &crate::syntax::node::Node) -> bool {
-        self.any_tests
+    fn statics(&self, node: &crate::syntax::node::Node) -> Option<&NodeStatics> {
+        self.statics.get(node).or(self.any_tests.then_some(&self.any_test))
     }
 
     fn now(&mut self) -> EvalResult<f64> {

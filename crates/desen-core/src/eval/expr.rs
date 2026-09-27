@@ -92,7 +92,7 @@ impl<'a> Eval<'a> {
     /// A test of static type `any` casts its value to boolean instead, and
     /// a failed cast is R7006 (05 §12 item 2).
     pub(crate) fn test(&mut self, value: &Value) -> EvalResult<bool> {
-        let cast = value.as_node().is_some_and(|node| self.env.test_is_any(node));
+        let cast = value.as_node().and_then(|node| self.env.statics(node)).is_some_and(|s| s.any_test);
         match self.value(value)? {
             Value::Boolean(b) => Ok(b),
             // Only a boolean passes the cast, so this is R7006.

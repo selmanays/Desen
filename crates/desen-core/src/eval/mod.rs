@@ -9,7 +9,8 @@
 //! reads and writes agree. The checker evaluates constant calls (05 §5.9
 //! item 2) with [`evaluate`] too, in an [`Env`] of its own that reads no
 //! names. [`ops`] holds the operators the runtime's `increment`, `toggle`
-//! and `remove` reuse.
+//! and `remove` reuse. What a meaning takes from the checker's static types
+//! comes through [`Env::statics`] ([`statics`]).
 //!
 //! Errors carry registry codes. Runtime failures are R codes (R7002, R7004–
 //! R7008, R7201 from `Env::step`). A statically invalid construct that still
@@ -28,6 +29,7 @@ pub mod limits;
 pub mod node_map;
 pub mod ops;
 pub mod select;
+pub mod statics;
 mod text;
 
 #[cfg(test)]
@@ -36,6 +38,7 @@ mod tests;
 pub use cast::{convert, fits, type_test, zero};
 pub use env::{Env, EvalError, EvalResult, Locals};
 pub use library::{diagnostic_value, unimplemented_call};
+pub use statics::{NodeStatics, Statics};
 pub use text::{positional, text_of};
 
 use crate::syntax::node::Node;
@@ -51,8 +54,8 @@ pub fn evaluate(value: &Value, locals: &mut Locals, env: &mut dyn Env) -> EvalRe
 
 /// Evaluates a test position (05 §8.4): `true` for the boolean `true` or
 /// for an optional that holds a value, `false` for `false` and `none`. A
-/// test whose static type is `any` (`Env::test_is_any`) casts its value to
-/// boolean instead, and a failed cast is R7006 (05 §12 item 2).
+/// test whose static type is `any` (`NodeStatics::any_test`) casts its
+/// value to boolean instead, and a failed cast is R7006 (05 §12 item 2).
 pub fn truthy_test(value: &Value, locals: &mut Locals, env: &mut dyn Env) -> EvalResult<bool> {
     Eval::new(locals, env).test(value)
 }

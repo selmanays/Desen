@@ -1002,12 +1002,12 @@ impl Checker<'_> {
         }
     }
 
-    /// A test position (05 §8.4) of a document value; one of type `any` is
-    /// recorded for the runtime, which casts it to boolean (§12 item 2).
+    /// A test position (05 §8.4) of a document value; whether it has type
+    /// `any` is recorded for the runtime, which then casts it to boolean
+    /// (§12 item 2).
     pub fn test(&mut self, value: &Value, cx: &Cx) {
-        if self.test_type(value, cx) == Type::Any {
-            self.record_any_test(value);
-        }
+        let any = self.test_type(value, cx) == Type::Any;
+        self.record_test(value, any);
     }
 
     /// Types a test position and checks what it accepts (05 §8.4 items

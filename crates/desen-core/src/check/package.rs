@@ -64,7 +64,7 @@ pub fn type_package(package: &Package) -> Typing {
     for index in 0..model.trees.len() {
         checker.tree(index);
     }
-    checker.typing.unwrap_or_default()
+    checker.take_typing()
 }
 
 /// Checks a package whose files `unparsed` did not parse (10 §2.5 item 4).

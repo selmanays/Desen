@@ -697,6 +697,29 @@ fn an_any_test_is_cast_to_boolean() {
     assert_eq!(failed(&mut h), ["s/looped", "s"], "an `if` test in an `each` body");
 }
 
+/// A `logic.when` key runs the checker's parse of its condition, so the
+/// static facts about the nodes inside it hold: here a test of type `any`
+/// (05 §8.4 item 2) that is not the whole condition.
+#[test]
+fn a_when_condition_keeps_its_static_facts() {
+    let package = package(
+        "s",
+        &[(
+            "screens/s.dsn",
+            "thing s\n  logic.when(($five ? 1 : 2) == 1): set $fired = true\n  \
+             logic.when(($yes ? 1 : 2) == 1): set $also = true\n  \
+             state.local: { $five: any = 5, $yes: any = true, $fired = false, $also = false }\n",
+        )],
+    );
+    let errors: Vec<_> = crate::check::check_package(&package).into_iter().filter(|d| d.is_error()).collect();
+    assert!(errors.is_empty(), "{errors:#?}");
+    let mut h = Harness::launch(&package);
+    let s = h.find("screens/s.dsn#s");
+    assert_eq!(h.state(s, "fired"), Value::Boolean(false), "5 is not a boolean");
+    assert_eq!(h.state(s, "also"), Value::Boolean(true));
+    assert!(h.diagnostics().iter().any(|d| d.starts_with("R7006 screens/s.dsn#s:")));
+}
+
 /// schema/00 §13.1–§13.2: a bound carries its unit and an `every` range
 /// holds for each item or field, so duration, angle, list and record leaves
 /// out of their ranges are clamped, or take their default for `> a`.
