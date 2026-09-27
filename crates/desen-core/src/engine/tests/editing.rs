@@ -4,13 +4,17 @@
 
 use super::*;
 
-/// The input scene launched and laid out, with input 5 focused by Tab.
+/// The input scene with a focusable panel 2, launched and laid out, and
+/// input 5 focused by Tab: the panel is the first stop, the input the
+/// second.
 fn focused_input() -> (Rc<RefCell<Fake>>, Live, Engine) {
     let (fake, live) = input_scene();
+    fake.borrow_mut().set(2, "interaction.focus.focusable", Value::Boolean(true));
     let mut engine = Engine::with_program(Box::new(live.clone()));
     engine.send(launch(1.0, 400.0, 300.0));
     tick(&mut engine, 2.0);
     engine.send(key(3.0, 100, "Tab", false));
+    engine.send(key(3.1, 101, "Tab", false));
     tick(&mut engine, 3.5);
     assert_eq!(engine.focused(), Some(5));
     (fake, live, engine)
@@ -110,4 +114,21 @@ fn a_paste_goes_to_the_last_pointer_position_or_the_targets_centre() {
         program::PayloadCall::Point { x: f64::from(x + width / 2.0), y: f64::from(y + height / 2.0) };
     let last = program::PayloadCall::Point { x: 50.0, y: 60.0 };
     assert_eq!(*seen.borrow(), [Some(centre), Some(last), Some(last), Some(last)]);
+}
+
+/// I3, 06 §6.6 step 1: a key text editing does not consume, here Tab, still
+/// ends a running composition first. Its value is written before the chain
+/// goes on to Tab, whose focus move then commits it.
+#[test]
+fn a_key_that_ends_a_composition_writes_the_value_before_the_chain_goes_on() {
+    let (fake, live, mut engine) = focused_input();
+    let seen = commits(&live);
+    engine.send(compose(4.0, 1, "xy"));
+    tick(&mut engine, 4.5);
+    engine.send(key(5.0, 2, "Tab", false));
+    tick(&mut engine, 5.5);
+    assert_eq!(engine.focused(), Some(2), "Tab moved focus on");
+    assert_eq!(fake.borrow().leaf(5, "input.value"), Some(text("abcxy")));
+    let committed = Some(program::Field::Value(text("abcxy")));
+    assert_eq!(*seen.borrow(), [(committed, Some(text("abcxy")))]);
 }

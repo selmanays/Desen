@@ -639,14 +639,16 @@ impl InputState {
     /// The built-in key chain (06 §6.6) steps of the first engine: 1 text
     /// editing, 4 Tab, 8 activation, 10 clipboard chords, 12 scroll keys.
     fn key_chain(&mut self, cx: &mut Cx<'_>, input: &KeyInput, focused: Option<ThingId>, root: ThingId) {
-        // 1. Text editing in the focused input, Enter's commit included.
-        if let Some(thing) = focused.filter(|&f| self.is_text_input(cx, f)) {
-            let outcome =
-                self.with_layout(cx, thing, |model, layout, t| model.key(input, t, &UNICODE, layout));
-            if let Some(outcome) = outcome
-                && outcome.consumed
-            {
-                self.apply(cx, thing, outcome);
+        // 1. Text editing in the focused input, Enter's commit included. A
+        // key it does not consume still ended a running composition, whose
+        // value is written before the chain goes on (I3).
+        if let Some(thing) = focused.filter(|&f| self.is_text_input(cx, f))
+            && let Some(outcome) =
+                self.with_layout(cx, thing, |model, layout, t| model.key(input, t, &UNICODE, layout))
+        {
+            let consumed = outcome.consumed;
+            self.apply(cx, thing, outcome);
+            if consumed {
                 return;
             }
         }
