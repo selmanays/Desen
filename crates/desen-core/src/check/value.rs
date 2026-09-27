@@ -9,6 +9,7 @@ use super::{Checker, Cx, EventTy};
 use crate::base::json::Json;
 use crate::diag::{Diagnostic, sort_and_dedup};
 use crate::eval::diagnostic_value;
+use crate::syntax::Span;
 use crate::syntax::document::Member;
 use crate::syntax::normal::normalize_value;
 use crate::value::{Record, Value};
@@ -45,14 +46,23 @@ pub fn check_value(key: &str, source: &str) -> CheckedValue {
         Err(diagnostics) => return CheckedValue { value: None, diagnostics },
     };
     let member = Member::new(normalize_value(&value));
-    let (text, spans) = crate::syntax::format_value_spans(key, &member.value).unwrap_or_default();
-    let printed = TextMap::new(text, spans);
-    let source_map = TextMap::new(source.trim_end_matches(['\n', '\r']).to_string(), Vec::new());
+    let (printed, spans) = crate::syntax::format_value_spans(key, &member.value).unwrap_or_default();
+    // The value's text: the source without the whitespace around it.
+    let body = source.trim();
+    let start = source.len() - source.trim_start().len();
+    // Printed spans are the source's own, past its leading whitespace, only
+    // when the source is canonical.
+    let canonical = printed == body;
+    let spans = if canonical {
+        spans.into_iter().map(|s| Span { start: s.start + start, end: s.end + start, ..s }).collect()
+    } else {
+        Vec::new()
+    };
+    let text = TextMap::new(source.to_string(), spans);
     let types = PackageTypes::new();
-    let mut checker = Checker::new(None, &types, &printed);
-    // Printed spans are the source's own only when the source is canonical.
-    if printed.text() != source.trim() {
-        checker.whole = Some(source_map.whole());
+    let mut checker = Checker::new(None, &types, &text);
+    if !canonical {
+        checker.whole = Some(text.range(start, start + body.len()));
     }
     if key.contains('.') {
         match crate::syntax::parse_key(key) {

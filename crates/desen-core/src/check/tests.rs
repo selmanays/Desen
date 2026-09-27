@@ -934,6 +934,18 @@ fn check_value_locations_are_in_the_source() {
     let checked = check_value("geometry.size.width", "(  \"wide\" )");
     let l = checked.diagnostics.first().unwrap().location.unwrap();
     assert_eq!((l.column, l.end_column), (1, 12));
+    // Whitespace around the value is not part of it.
+    for (source, at) in [
+        ("  \"wide\"", (1, 3, 1, 9)),
+        ("\"wide\"  ", (1, 1, 1, 7)),
+        ("\n  \"wide\"\n", (2, 3, 2, 9)),
+        ("  (  \"wide\" )  ", (1, 3, 1, 14)),
+        ("\n(  \"wide\" )\n", (2, 1, 2, 12)),
+    ] {
+        let checked = check_value("geometry.size.width", source);
+        let l = checked.diagnostics.first().unwrap().location.unwrap();
+        assert_eq!((l.line, l.column, l.end_line, l.end_column), at, "{source:?}");
+    }
 }
 
 #[test]
