@@ -1,0 +1,556 @@
+//! The editor's command and option model (spec 08 §8.2–§8.5, §8.7, §8.10):
+//! typed commands over a package document and the finite option set of
+//! every command parameter. The human interface and an agent ask the same
+//! questions and get the same options (08 §8.1 item 2, decisions #16).
+//!
+//! An [`Editor`] holds a document in normal form, the open page and the
+//! selection (08 §8.2). [`Editor::apply`] runs one [`Command`] and returns
+//! the next editor, or refuses a command that is not locally valid (08 §8.4
+//! item 1); a refused command changes nothing. [`Editor::options`] answers
+//! one [`Query`]: the options of one parameter, each globally valid (08 §8.4
+//! item 3): applying it adds no error to the document. A free input option
+//! is completed with [`Editor::complete`], which holds the typed value to
+//! the same rule.
+//!
+//! This is the structural part of the model (MVP 2 stage B1a). A value is a
+//! single choice here: a constant, a symbol, a token or a free literal
+//! (text, number, length, color, …). A line whose value needs the value
+//! builder of 08 §8.6 (expressions, actions, declarations, `structure.each`)
+//! has no complete option yet, so it is not offered; the value builder adds
+//! those options. The selection is a document thing: canvas nodes come with
+//! `expand` (08 §9).
+
+mod cover;
+mod facet;
+mod names;
+mod options;
+mod refs;
+mod tree;
+mod validity;
+
+#[cfg(test)]
+mod tests;
+
+use crate::diag::Diagnostic;
+use crate::syntax::document::Package;
+use crate::syntax::normal::normalize_package;
+use crate::value::Value;
+
+pub use facet::{Input, InputKind};
+
+use validity::{Errors, IdentityMap};
+
+/// Whether a page is a screen or a template (08 §8.2 item 1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum PageKind {
+    Screen,
+    Template,
+}
+
+/// A screen or a template, named by its root.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Page {
+    pub kind: PageKind,
+    pub name: String,
+}
+
+impl Page {
+    pub fn screen(name: &str) -> Self {
+        Page { kind: PageKind::Screen, name: name.to_string() }
+    }
+
+    pub fn template(name: &str) -> Self {
+        Page { kind: PageKind::Template, name: name.to_string() }
+    }
+
+    /// The page's file, which is also its identity: `screens/home.dsn`.
+    pub fn file(&self) -> String {
+        let folder = match self.kind {
+            PageKind::Screen => "screens",
+            PageKind::Template => "templates",
+        };
+        format!("{folder}/{}.dsn", self.name)
+    }
+
+    /// Its root thing.
+    pub fn root(&self) -> ThingRef {
+        ThingRef { page: self.clone(), path: vec![self.name.clone()] }
+    }
+}
+
+/// A thing of a page, by the names from the root down (08 §6.1).
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct ThingRef {
+    pub page: Page,
+    /// The root's name first; never empty.
+    pub path: Vec<String>,
+}
+
+impl ThingRef {
+    /// Its document identity: `screens/home.dsn#home/list/row`.
+    pub fn identity(&self) -> String {
+        format!("{}#{}", self.page.file(), self.path.join("/"))
+    }
+
+    pub fn name(&self) -> &str {
+        self.path.last().map_or("", String::as_str)
+    }
+
+    pub fn is_root(&self) -> bool {
+        self.path.len() <= 1
+    }
+
+    pub fn child(&self, name: &str) -> ThingRef {
+        let mut path = self.path.clone();
+        path.push(name.to_string());
+        ThingRef { page: self.page.clone(), path }
+    }
+
+    pub fn parent(&self) -> Option<ThingRef> {
+        if self.is_root() {
+            return None;
+        }
+        let mut path = self.path.clone();
+        path.pop();
+        Some(ThingRef { page: self.page.clone(), path })
+    }
+
+    /// Whether `self` is `other` or one of its descendants.
+    pub fn is_within(&self, other: &ThingRef) -> bool {
+        self.page == other.page && self.path.starts_with(&other.path)
+    }
+}
+
+/// An argument or property line of a thing: a node that holds a value
+/// (08 §8.3). A one-segment key is an argument.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct LineRef {
+    pub thing: ThingRef,
+    /// The canonical key text, or an argument's name without `$`.
+    pub key: String,
+}
+
+impl LineRef {
+    pub fn new(thing: &ThingRef, key: &str) -> Self {
+        LineRef { thing: thing.clone(), key: key.to_string() }
+    }
+
+    /// `screens/home.dsn#home/save@label` (08 §6.1).
+    pub fn identity(&self) -> String {
+        crate::check::locate::member_identity(&self.thing.identity(), &self.key)
+    }
+
+    pub fn is_argument(&self) -> bool {
+        !self.key.contains('.') && !self.key.contains('(')
+    }
+}
+
+/// Where `add` and `move` put a thing (08 §8.3 item 4).
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Placement {
+    /// The last child of the page's root.
+    Area(Page),
+    /// The last child of the thing.
+    Inside(ThingRef),
+    Before(ThingRef),
+    After(ThingRef),
+}
+
+impl Placement {
+    /// `area(screens/home.dsn)`, `inside(…)`, `before(…)`, `after(…)`.
+    pub fn label(&self) -> String {
+        match self {
+            Placement::Area(page) => format!("area({})", page.file()),
+            Placement::Inside(thing) => format!("inside({})", thing.identity()),
+            Placement::Before(thing) => format!("before({})", thing.identity()),
+            Placement::After(thing) => format!("after({})", thing.identity()),
+        }
+    }
+}
+
+/// The target of `delete` and `rename`: a thing or a page.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Target {
+    Thing(ThingRef),
+    Page(Page),
+}
+
+impl Target {
+    pub fn identity(&self) -> String {
+        match self {
+            Target::Thing(thing) => thing.identity(),
+            Target::Page(page) => page.file(),
+        }
+    }
+}
+
+/// The declaration kinds `create` makes here (08 §8.3 item 5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum CreateKind {
+    Screen,
+    Template,
+}
+
+impl CreateKind {
+    pub fn label(self) -> &'static str {
+        match self {
+            CreateKind::Screen => "screen",
+            CreateKind::Template => "template",
+        }
+    }
+}
+
+/// An editor command (08 §8.3). Targets are named by identity.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Command {
+    /// Opens a page and clears the selection.
+    Open(Page),
+    /// Selects a document thing, or nothing.
+    Select(Option<ThingRef>),
+    /// Makes a thing without lines, named by 08 §8.7, and selects it.
+    Add(Placement),
+    /// Writes a line's value, making the line when it is missing.
+    Set(LineRef, Value),
+    /// Removes an existing line.
+    Remove(LineRef),
+    /// Moves a non-root thing.
+    Move(ThingRef, Placement),
+    /// Deletes a non-root thing or a page.
+    Delete(Target),
+    /// Renames a non-root thing or a page and rewrites what refers to it
+    /// (08 §8.10 item 5).
+    Rename(Target, String),
+    /// Makes a screen or template file and opens its page.
+    Create(CreateKind, String),
+}
+
+/// The commands, in the order of 08 §8.3's table.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum CommandKind {
+    Open,
+    Select,
+    Add,
+    Set,
+    Remove,
+    Move,
+    Delete,
+    Create,
+    Rename,
+}
+
+impl CommandKind {
+    pub const ALL: [CommandKind; 9] = [
+        CommandKind::Open,
+        CommandKind::Select,
+        CommandKind::Add,
+        CommandKind::Set,
+        CommandKind::Remove,
+        CommandKind::Move,
+        CommandKind::Delete,
+        CommandKind::Create,
+        CommandKind::Rename,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            CommandKind::Open => "open",
+            CommandKind::Select => "select",
+            CommandKind::Add => "add",
+            CommandKind::Set => "set",
+            CommandKind::Remove => "remove",
+            CommandKind::Move => "move",
+            CommandKind::Delete => "delete",
+            CommandKind::Create => "create",
+            CommandKind::Rename => "rename",
+        }
+    }
+}
+
+/// A step of the property tree in `set`'s target question (schema/00
+/// §15.7): a domain or group path, or an instance's missing arguments.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Level {
+    Path(String),
+    Arguments,
+}
+
+/// One question: the options of one command parameter (08 §8.5).
+#[derive(Debug, Clone, PartialEq)]
+pub enum Query {
+    /// Which command (agent.md step 1): every command with an option.
+    Command,
+    OpenPage,
+    SelectTarget,
+    AddPlacement,
+    /// `set`'s target at a level of the property tree; `None` is the first
+    /// level: the edited thing's lines, the domains and `arguments`.
+    SetTarget(Option<Level>),
+    SetValue(LineRef),
+    RemoveTarget,
+    MoveTarget,
+    MovePlacement(ThingRef),
+    DeleteTarget,
+    RenameTarget,
+    RenameName(Target),
+    CreateKind,
+    CreateName(CreateKind),
+}
+
+/// What choosing an option gives.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Pick {
+    Command(CommandKind),
+    Page(Page),
+    Selection(Option<ThingRef>),
+    Placement(Placement),
+    /// Descends one level of the property tree.
+    Level(Level),
+    Line(LineRef),
+    Value(Value),
+    /// A free input: literal text, a number, a color, a name (docs/mvp-2.md).
+    Input(Input),
+    Target(Target),
+    Name(String),
+    Kind(CreateKind),
+}
+
+/// One option: a label that is unique in its set, and what it gives.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Choice {
+    pub label: String,
+    pub pick: Pick,
+}
+
+/// Why a command or an input was refused. The document does not change.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Rejection {
+    pub message: String,
+    pub diagnostics: Vec<Diagnostic>,
+}
+
+impl Rejection {
+    fn new(message: impl Into<String>) -> Self {
+        Rejection { message: message.into(), diagnostics: Vec::new() }
+    }
+}
+
+/// The editor's state: the document, the open page and the selection.
+#[derive(Debug, Clone)]
+pub struct Editor {
+    document: Package,
+    page: Option<Page>,
+    selection: Option<ThingRef>,
+    /// The document's errors, for telling new ones (08 §8.4 item 4).
+    errors: Errors,
+}
+
+/// What running a command gives before it is judged.
+struct Outcome {
+    /// `None` when the command does not touch the document.
+    document: Option<Package>,
+    page: Option<Page>,
+    selection: Option<ThingRef>,
+    /// How identities moved.
+    map: IdentityMap,
+    /// The identities of the nodes the command wrote (08 §8.4 item 1).
+    written: Vec<String>,
+}
+
+impl Editor {
+    /// An editor on `document`, opened as 08 §8.2 item 2 says: the entry
+    /// screen, or the first page by name, or none.
+    pub fn new(document: &Package) -> Self {
+        let document = tree::compact_package(&normalize_package(document));
+        let entry =
+            document.manifest.options.iter().find(|(key, _)| key == "entry").and_then(|(_, member)| {
+                match &member.value {
+                    Value::Symbol(name) => Some(Page::screen(name)),
+                    _ => None,
+                }
+            });
+        let page = entry
+            .filter(|page| tree::tree(&document, page).is_some())
+            .or_else(|| tree::pages(&document).into_iter().next());
+        let errors = Errors::of(&document);
+        Editor { document, page, selection: None, errors }
+    }
+
+    pub fn document(&self) -> &Package {
+        &self.document
+    }
+
+    pub fn page(&self) -> Option<&Page> {
+        self.page.as_ref()
+    }
+
+    pub fn selection(&self) -> Option<&ThingRef> {
+        self.selection.as_ref()
+    }
+
+    /// The document's errors, as the checker reports them.
+    pub fn errors(&self) -> &[Diagnostic] {
+        self.errors.list()
+    }
+
+    /// The edited node S (08 §8.2 item 4): the selected thing.
+    pub fn edited(&self) -> Option<&ThingRef> {
+        self.selection.as_ref()
+    }
+
+    /// The edited file's page: the edited node's, else the open page.
+    pub fn edited_page(&self) -> Option<&Page> {
+        self.selection.as_ref().map(|thing| &thing.page).or(self.page.as_ref())
+    }
+
+    /// Runs a command. A refused command changes nothing (08 §8.4 item 1):
+    /// it names a missing or read-only target, or the checker reports a new
+    /// error in the nodes it wrote (a hole, D6203, excepted).
+    pub fn apply(&self, command: &Command) -> Result<Editor, Rejection> {
+        let outcome = self.run(command)?;
+        let Some(document) = outcome.document else {
+            return Ok(Editor {
+                document: self.document.clone(),
+                page: outcome.page,
+                selection: outcome.selection,
+                errors: self.errors.clone(),
+            });
+        };
+        let errors = Errors::of(&document);
+        let local: Vec<Diagnostic> = errors
+            .new_since(&self.errors, &outcome.map)
+            .into_iter()
+            .filter(|d| d.code != "D6203" && validity::wrote(&outcome.written, d))
+            .cloned()
+            .collect();
+        if !local.is_empty() {
+            return Err(Rejection {
+                message: "The command would add errors.".to_string(),
+                diagnostics: local,
+            });
+        }
+        Ok(Editor { document, page: outcome.page, selection: outcome.selection, errors })
+    }
+
+    /// The options of one question (08 §8.5), in a fixed order.
+    pub fn options(&self, query: &Query) -> Vec<Choice> {
+        options::options(self, query)
+    }
+
+    /// Completes a free input option of `query` with the typed `text` (08
+    /// §8.6 item 4, §8.7 item 2) and returns the command to apply. The text
+    /// is read as the input's kind, and the command must be one the editor
+    /// would offer: it changes the document, adds no error to it and leaves
+    /// every `@name` it keeps naming the thing it named. Otherwise it is
+    /// refused and the rejection says why; nothing changes.
+    pub fn complete(&self, query: &Query, input: &Input, text: &str) -> Result<Command, Rejection> {
+        let command = match (query, input.read(text)?) {
+            (Query::SetValue(line), Pick::Value(value)) if input.key == line.key => {
+                Command::Set(line.clone(), value)
+            }
+            (Query::RenameName(target), Pick::Name(name)) => Command::Rename(target.clone(), name),
+            (Query::CreateName(kind), Pick::Name(name)) => Command::Create(*kind, name),
+            _ => return Err(Rejection::new("The input is not one of this question's options.")),
+        };
+        self.judge(&command)?;
+        Ok(command)
+    }
+
+    /// Whether `command` is an option.
+    fn offered(&self, command: &Command) -> bool {
+        self.judge(command).is_ok()
+    }
+
+    /// Whether `command` is an option, and why not: it changes the editor's
+    /// state, and a command that changes the document adds no error to it
+    /// (08 §8.4 item 3) and leaves every `@name` it keeps naming the thing
+    /// it named.
+    fn judge(&self, command: &Command) -> Result<(), Rejection> {
+        let unchanged = || Err(Rejection::new("The command changes nothing."));
+        let outcome = self.run(command)?;
+        let Some(document) = &outcome.document else {
+            if outcome.page != self.page || outcome.selection != self.selection {
+                return Ok(());
+            }
+            return unchanged();
+        };
+        if *document == self.document {
+            return unchanged();
+        }
+        let errors = Errors::of(document);
+        let new = errors.new_since(&self.errors, &outcome.map);
+        if !new.is_empty() {
+            return Err(Rejection {
+                message: "The command would add errors.".to_string(),
+                diagnostics: new.into_iter().cloned().collect(),
+            });
+        }
+        // A reference the command itself removes or overwrites is not lost:
+        // taking a line out changes what no `@name` resolves to, so the
+        // references are compared as if the line had never been there.
+        let without = match command {
+            Command::Set(line, _) | Command::Remove(line) => tree::without_line(&self.document, line),
+            _ => None,
+        };
+        let before = without.as_ref().unwrap_or(&self.document);
+        if let Some((site, target)) = refs::lost(before, document, &outcome.map) {
+            return Err(Rejection::new(format!("A reference on `{site}` would stop naming `{target}`.")));
+        }
+        Ok(())
+    }
+
+    fn run(&self, command: &Command) -> Result<Outcome, Rejection> {
+        let unchanged = |page: Option<Page>, selection: Option<ThingRef>| Outcome {
+            document: None,
+            page,
+            selection,
+            map: IdentityMap::default(),
+            written: Vec::new(),
+        };
+        match command {
+            Command::Open(page) => {
+                if tree::tree(&self.document, page).is_none() {
+                    return Err(Rejection::new(format!("There is no page `{}`.", page.file())));
+                }
+                Ok(unchanged(Some(page.clone()), None))
+            }
+            Command::Select(None) => Ok(unchanged(self.page.clone(), None)),
+            Command::Select(Some(thing)) => {
+                if tree::thing(&self.document, thing).is_none() {
+                    return Err(Rejection::new(format!("There is no thing `{}`.", thing.identity())));
+                }
+                Ok(unchanged(self.page.clone(), Some(thing.clone())))
+            }
+            _ => {
+                let mut edit = tree::Edit::new(&self.document);
+                edit.run(command)?;
+                Ok(self.finish(edit))
+            }
+        }
+    }
+
+    /// Brings an edit to normal form and moves the page and the selection
+    /// along (08 §8.2 item 5).
+    fn finish(&self, edit: tree::Edit) -> Outcome {
+        let tree::Edit { document, map, written, created, opened } = edit;
+        let document = tree::compact_package(&normalize_package(&document));
+        let follow = |page: &Page| -> Option<Page> {
+            let root = map.map(&page.root().identity())?;
+            tree::thing_at(&document, &root).map(|thing| thing.page)
+        };
+        let reopened = opened.is_some();
+        let page = match opened {
+            Some(page) => Some(page),
+            None => self.page.as_ref().and_then(follow),
+        };
+        let selection = match created {
+            Some(thing) => Some(thing),
+            None if reopened => None,
+            None => self
+                .selection
+                .as_ref()
+                .and_then(|thing| map.map(&thing.identity()))
+                .and_then(|identity| tree::thing_at(&document, &identity)),
+        };
+        Outcome { document: Some(document), page, selection, map, written }
+    }
+}

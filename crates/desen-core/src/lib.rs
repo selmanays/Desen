@@ -29,6 +29,7 @@ pub mod binding;
 pub mod check;
 pub mod compile;
 pub mod diag;
+pub mod editor;
 pub mod engine;
 pub mod eval;
 pub mod interaction;
