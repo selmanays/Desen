@@ -4,13 +4,28 @@ Kurucunun sorgulamasıyla ortaya çıkan önemli konular. Her soru neyi açığa
 
 Durumlar: **açık** (karar bekliyor), **karara bağlandı** (uygulanmadı), **uygulanıyor**, **kapandı**.
 
+## 2026-09-28 — Kademeli yayını tasarımcı da kurabilmeli
+
+**Soru.** Deneyimi tasarlayan kişi, tasarımını kademeli yayınlayıp farklı ortamlarda nasıl çalıştığını gözlemlemek isteyebilir. Kademeli yayını tasarımcı da Desen'de kurabilmeli mi?
+
+**Açığa çıkardığı.** Teslim için önerilen mekanizma (aşağıdaki iki soru) buna uygun. CDN'deki küçük yayın dosyası "yeni sürüm cihazların %X'ine" der. Her cihaz kurulumda kendine sabit, rastgele bir sayı seçer ve sayısı X'in altındaysa yeni sürümü alır; karar cihazda verilir, sunucu kimin hangi sürümü aldığını bilmez. Ayar bu dosyada durduğu için editörün yayın akışından yönetilebilir. Kurgusu henüz belli değil.
+
+**Açık sorular.**
+- Bölme sadece yüzdeyle mi, yoksa platform, cihaz, ülke, dil ya da "önce sadece ekip" gibi gruplarla da mı?
+- Tasarımcı neyi gözlemler: yükleme hataları, hata kodları, kare süreleri, kullanım? Bu, kullanıcının gizliliğiyle nasıl dengelenir?
+- Kim karar verir: tasarımcı tek başına mı, şirketin kuralıyla mı (ör. her yayın %5'ten başlar), yoksa bir onayla mı?
+- Aynı kişi telefonda ve web'de aynı sürümü mü görmeli? Bu, kullanıcıyı tanımayı gerektirir; kullanıcıyı bilen uygulamadır.
+- Doğal devamı A/B testi: iki tasarımı aynı anda yayınlayıp hangisinin daha iyi çalıştığını ölçmek.
+
+**Durum.** Açık; şimdiki iş değil, mimari onu mümkün bırakmalı.
+
 ## 2026-09-28 — Repodaki tasarım silinir ya da bozulursa ne olur?
 
 **Soru.** Biri repodaki Desen dosyalarını silerse ya da bozarsa ne olur; güncel paketi yeniden çekecek bir CLI mekanizması gerekir mi?
 
 **Açığa çıkardığı.** Yayındaki uygulamalar etkilenmez: tasarımı Desen'den alırlar ve cihaz son başarılı arşivi tutar ([09](language/09-engine-publish-security.md) §7.3–§7.4). Kırılan, bir sonraki build'dir. Spec'te bozuk kopyayı onaran bir komut yok. Bir boşluk daha çıktı: yeni kurulumda gömülü kopya yüklenemezse shell boş pencere gösteriyor, indirdiği sürümü de ancak sonraki açılışta çalıştırıyor.
 
-**Öneri (#21'in tasarım dokümanına girer).**
+**Öneri.**
 - `desen check` her build'de ağsız doğrular: arşiv yerinde, hash'i kilittekine eşit, kilidin imzası geçerli, kilitteki package `bindings.json`'dakiyle aynı. Hata nedeni ve çözümü söyler.
 - `desen restore` kilitteki sürümü hash'iyle indirir ve doğrular; sonuç öncekiyle byte byte aynıdır. Kilit de yoksa `bindings.json`'daki package için yayınlanmış en yeni sürümü çeker. CLI arşivleri makinede hash'le önbellekler.
 - Build kendini onarmaz; aynı commit her zaman aynı uygulamayı üretir.
@@ -18,7 +33,7 @@ Durumlar: **açık** (karar bekliyor), **karara bağlandı** (uygulanmadı), **u
 - `bindings.json` geliştiricinindir; Desen onu hiçbir zaman üzerine yazmaz.
 - Hiçbir kopya yüklenemiyorsa shell Desen'in cevabını bekler ve indirdiği sürümü hemen açar.
 
-**Durum.** Açık.
+**Durum.** Açık; şimdiki iş değil, mimari onu mümkün bırakmalı.
 
 ## 2026-09-28 — Geliştiricinin reposuna tasarımın hangi hâli girer?
 
@@ -30,16 +45,16 @@ Durumlar: **açık** (karar bekliyor), **karara bağlandı** (uygulanmadı), **u
 - Repodaki kopyanın yayınlanmış bir sürümle aynı olduğunu hiçbir kural denetlemiyor. Geliştirici oradaki bir dosyayı değiştirirse build geçer ve değişiklik en azından ilk açılışta ve internet yokken kullanıcılara ulaşır. 09 §7.4 güncel arşivi Desen'in cevabıyla version'la mı hash'le mi karşılaştırdığını da söylemiyor; version'la karşılaştırıyorsa değişiklik yeni bir sürüm çıkana kadar kalır.
 - Vendor edilmiş library'ler için bu kural zaten var: kopya, yayınlanmış sürümle byte byte aynı olmalı (D6111, [02](language/02-package.md) §6.2 madde 3).
 
-**Karar.** Kurucu: akış [flows.md](flows.md)'deki gibi kalır, geliştirici tasarım dosyalarına müdahale edemez ve kontrol mekanizması Amazon, Trendyol gibi şirketleri ikna edecek kadar verimli olur ([decisions.md](decisions.md) #21).
+**Karar.** Kurucu: akış [flows.md](flows.md)'deki gibi kalır, geliştirici tasarım dosyalarına müdahale edemez ve kontrol mekanizması Amazon, Trendyol gibi şirketleri ikna edecek kadar verimli olur.
 
-**Öneri (tasarım dokümanında netleşecek).**
+**Öneri.**
 - Repoya klasör değil, mühürlü arşiv girer: `.dsnpkg` ve Desen'in imzası (package, version, hash). Build imzayı ağ olmadan milisaniyelerde doğrular; engine de sadece imzalı arşivleri çalıştırır. Güncel arşiv hash'le karşılaştırılır.
 - Yayın kararı yayında bir kez verilir ve CDN'de küçük bir dosya olarak durur; açılış onu sadece okur. Sözleşme ve gereken engine değişmediyse karar yeniden hesaplanmaz; değiştiyse her app build'i için iki kısa liste karşılaştırılır.
 - Arşivler içerik adreslidir ve CDN'de süresiz önbelleklenir. Sadece değişen dosyalar iner ve yeni sürüm arka planda derlenir.
 - Kademeli yayın ve anında geri alma, aynı önceden hesaplanmış cevapla yapılır.
 - Mühür bir süreç garantisidir, DRM değildir: uygulamanın sahibi engine'i bilerek değiştirebilir, ama bu kazara ya da kestirme olarak yapılamaz ve görünür.
 
-**Durum.** Karara bağlandı; mekanizmanın tasarım dokümanı yazılacak.
+**Durum.** Karara bağlandı; mekanizma şimdiki iş değil, mimari onu mümkün bırakmalı.
 
 ## 2026-09-28 — Hissedilen hız ve tutarlılık gerçek mi, yanılsama mı?
 
