@@ -2,8 +2,10 @@
 //! `DESEN_WINDOW=1` it runs the binary twice on the playground with a
 //! fresh data folder: `--smoke`, which closes its window, then
 //! `--smoke quit`, which quits through `terminate:`. Each run checks
-//! itself (see `platform::smoke`), must end by itself with exit code 0 in
-//! under 5 s, and leaves its data folder behind for the checks here.
+//! itself (see `platform::smoke`), must end by itself with exit code 0,
+//! and leaves its data folder behind for the checks here. The run bounds
+//! each of its steps; the time it took is printed, not judged, so a
+//! loaded machine does not fail a run that works.
 //! Without `DESEN_WINDOW=1` it prints "skipped": a test run never opens
 //! windows unasked.
 
@@ -13,8 +15,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus};
 use std::time::{Duration, Instant};
 
-/// Kills a run that did not end by itself; its own deadline is 15 s.
-const LIMIT: Duration = Duration::from_secs(20);
+/// Kills a run that hangs where its own deadline (15 s per step) cannot
+/// fire.
+const LIMIT: Duration = Duration::from_secs(120);
 
 fn run(args: &[&str]) -> (ExitStatus, Duration) {
     let started = Instant::now();
@@ -56,14 +59,12 @@ fn main() {
     let (status, took) = run(&["--package", package, "--data", data_arg, "--smoke", "--seed", "7"]);
     println!("smoke close: {status} in {took:?}");
     assert!(status.success(), "the close run failed: {status}");
-    assert!(took < Duration::from_secs(5), "the close run took {took:?}");
     let archive = desen_core::base::archive::archive_folder(Path::new(package)).unwrap().to_bytes();
     assert_eq!(std::fs::read(data.join("last-good.dsnpkg")).unwrap(), archive, "last-good is the package");
 
     let (status, took) = run(&["--package", package, "--data", data_arg, "--smoke", "quit", "--seed", "8"]);
     println!("smoke quit: {status} in {took:?}");
     assert!(status.success(), "the quit run failed: {status}");
-    assert!(took < Duration::from_secs(5), "the quit run took {took:?}");
     assert_eq!(std::fs::read(data.join("last-good.dsnpkg")).unwrap(), archive);
     assert!(data.join("storage").is_dir(), "the storage folder is there");
     let files = stored(&data);

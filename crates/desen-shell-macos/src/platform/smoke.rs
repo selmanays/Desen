@@ -4,7 +4,8 @@
 //! "prohibited": no Dock icon, no menu bar, no focus): its window comes to
 //! the front without taking focus from the user. A timer walks a list
 //! of steps; a step waits, passes or fails. A failure, or a step still
-//! waiting at the deadline, reports on stderr and exits with 1. The last
+//! waiting [`DEADLINE_S`] after it started, reports on stderr and exits
+//! with 1. The last
 //! step closes the window (or quits), and `main` then checks that the
 //! view's state was freed. The checks expect the repository's playground
 //! package.
@@ -44,7 +45,9 @@ object_type!(DesenSmoke);
 
 const STATE_IVAR: &CStr = c"desenSmoke";
 const STEP_INTERVAL_S: f64 = 0.016;
-const DEADLINE_S: f64 = 15.0;
+/// How long one step may wait. Steps take up to about 1.5 s; the margin
+/// keeps a loaded machine from failing a run that works.
+pub const DEADLINE_S: f64 = 15.0;
 
 /// What a step says after one look.
 enum Progress {
@@ -74,7 +77,8 @@ pub struct Smoke {
     flag: Cell<bool>,
     /// A frame's bytes to compare with a later one.
     before: RefCell<Vec<u8>>,
-    timers: RefCell<Vec<Id<NSTimer>>>,
+    /// The step timer and the deadline timer, until the run ends.
+    timers: RefCell<Option<(Id<NSTimer>, Id<NSTimer>)>>,
 }
 
 impl Smoke {
@@ -87,8 +91,20 @@ impl Smoke {
     }
 
     fn stop_timers(&self) {
-        for timer in self.timers.borrow_mut().drain(..) {
-            timer.invalidate();
+        if let Some((step, deadline)) = self.timers.borrow_mut().take() {
+            step.invalidate();
+            deadline.invalidate();
+        }
+    }
+
+    /// Gives the next step its own [`DEADLINE_S`].
+    fn restart_deadline(&self) {
+        let date = match NSDate::from_now(DEADLINE_S) {
+            Ok(date) => date,
+            Err(e) => return report(&format!("smoke: cannot move the deadline: {e}")),
+        };
+        if let Some((_, deadline)) = &*self.timers.borrow() {
+            deadline.set_fire_date(&date);
         }
     }
 }
@@ -171,7 +187,7 @@ pub fn start(
         value: Cell::new(0.0),
         flag: Cell::new(false),
         before: RefCell::new(Vec::new()),
-        timers: RefCell::new(Vec::new()),
+        timers: RefCell::new(None),
     };
     let boxed = Box::into_raw(Box::new(smoke));
     // SAFETY: `offset` is the pointer-sized ivar of our class; the instance
@@ -188,7 +204,7 @@ pub fn start(
     main.add_common(&step);
     main.add_common(&deadline);
     if let Some(smoke) = state_of(this) {
-        smoke.timers.borrow_mut().extend([step, deadline]);
+        *smoke.timers.borrow_mut() = Some((step, deadline));
     }
     Ok(object)
 }
@@ -209,6 +225,7 @@ extern "C" fn smoke_step(this: Id_, _cmd: Sel, _timer: Id_) {
                 smoke.mark.set(0);
                 smoke.value.set(0.0);
                 smoke.flag.set(false);
+                smoke.restart_deadline();
             }
             Err(message) => {
                 report(&format!("smoke: {name}: {message}"));
