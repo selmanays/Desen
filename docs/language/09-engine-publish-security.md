@@ -669,7 +669,7 @@ Release, [decisions.md](../decisions.md)'deki temel kuralın app başına uygula
 ## 11. CLI
 
 1. CLI komutları `desen-cli`'dadır. Native binary ve npm `desen` package'ı (core ile CLI'ın WebAssembly build'i) aynı komutları ve aynı çıktıyı verir.
-2. **Package klasörü.** `desen merge` dışındaki komutlar bir package klasöründe çalışır. Klasörü `--package <path>` verir. Verilmezse: bulunulan dizin `package.dsn` içeriyorsa odur; içermiyorsa `desen/` altındaki tek `*.desen` klasörüdür. İkisi de yoksa ya da birden çok klasör varsa kullanım hatasıdır.
+2. **Package klasörü.** `desen merge` ve `desen serve` dışındaki komutlar bir package klasöründe çalışır. Klasörü `--package <path>` verir. Verilmezse: bulunulan dizin `package.dsn` içeriyorsa odur; içermiyorsa `desen/` altındaki tek `*.desen` klasörüdür. İkisi de yoksa ya da birden çok klasör varsa kullanım hatasıdır.
 
 | Komut | Yaptığı |
 |---|---|
@@ -680,6 +680,7 @@ Release, [decisions.md](../decisions.md)'deki temel kuralın app başına uygula
 | `desen upgrade <alias> [x.y.z]` | Bir `uses` pin'ini taşır: version verilmezse aynı major'ün en yeni version'ına. Aradaki yayınlanmış version'ların `renames`'ini package'a uygular ve yeni version'ı vendor eder. Major değiştiren bir taşıma açık bir version ister. |
 | `desen pull [owner/name] [--bindings <file>]` | Package'ı `desen/<name>.desen/`'e çeker ve `bindings.json`'ı kaydeder. İlk çekişte `owner/name` gerekir; en yeni yayınlanmış version'ı çeker ve sol tarafları dolu, sağ tarafları boş bir `bindings.json` yazar. Sonraki çekişler, o `bindings.json` ve CLI'ın engine'i için release edilmiş en yeni version'ı çeker (§10.3). |
 | `desen register [--bindings <file>]` | `bindings.json`'ın içeriğini bir app build'i için Desen'e kaydeder. App build'leri bunu build sırasında çalıştırır. |
+| `desen serve [--port N] [--package <path>] [dir]` | Geliştirme için `dir`'i yerel bir HTTP sunucusuyla sunar: sadece loopback adresinde, dizin listelemeden ve `dir`'in dışına çıkmadan. `--package` verilirse `/app.dsnpkg`, o package klasörünün her istekte yeniden kurulan archive'ıdır (§7.1); web shell package'ı oradan yükler. Bu komut §2'deki package klasörü kuralına uymaz: package'ı sadece `--package` verir. |
 
 3. `pull` ve `register`'da `--bindings` verilmezse dosya `desen/bindings.json`'dır. `check` deploy check'i sadece `--bindings` verildiğinde çalıştırır.
 4. **Çıktı.** `text` biçiminde her diagnostic bir satırdır: `<path>:<line>:<col>: <E|W> <code> <message>`. Path'ler bulunulan dizine görelidir. `json` biçimi `list<desen::Diagnostic>`'in JSON'udur ([10](10-diagnostics.md)).
