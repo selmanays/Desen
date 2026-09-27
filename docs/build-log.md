@@ -4,6 +4,13 @@ MVP'nin inşası sırasında yapılanların kısa kaydı. En yeni kayıt en üst
 
 ## 2026-09-27
 
+**04:35 — Engine ajanı başladı (3. dalga).**
+- Önce runtime'dan bağımsız kısmı kuruyor: mesaj ve frame döngüsü, paragraflı layout, paint, hit-testing ve çıktılar.
+- Runtime main'e gelince onu bu yapıya bağlayacak; ardından input yönlendirmesini ve readout'ları ekleyecek.
+- Son adımda web shell'e bağlayacak ve playground'u ekransız uçtan uca çalıştıracak.
+
+Evaluator ile paragraf düzeninin ara hali main'e birleştirildi. Schema'daki bütün options facet'leri §15.2 notasyonunda yazıldı, 513 satır notu İngilizceye çevrildi.
+
 **04:15 — Çizim zinciri uçtan uca çalışıyor.** Runtime olmadan, playground'un iskeleti elle verilen property değerlerinden çizildi ve pikseller doğru yerlerde çıktı: kenar çubuğu, canvas, köşeleri yuvarlatılmış toolbar, properties panel, 1 ve 2 density. Zincir: property değerleri → layout → paint → CPU renderer. Engine'e bu arada şunlar eklendi: property'leri layout ve paint girdilerine çeviren eşleme, hit-testing (06 §4.12), etkin cursor (P3–P5) ve web shell'in CPU renderer bağlantısı.
 
 **03:55 — Engine'in ilk parçaları ve yapıştırma.**

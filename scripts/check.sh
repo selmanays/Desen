@@ -7,6 +7,7 @@ python3 tools/gen_diagnostics.py --check
 python3 tools/unicode/gen_normalization.py --check
 python3 tools/gen_math_reference.py --check
 python3 -B tools/unicode/gen_tables.py --check
+python3 -B tools/unicode/gen_text_tables.py --check
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace --quiet
