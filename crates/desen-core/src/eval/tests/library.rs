@@ -396,6 +396,8 @@ fn expr_fields_through_get_put_and_expr() {
     assert_eq!(run_in(&mut env, "format-expr(expr(\"var\", { name: \"y\" }))").unwrap(), text("$y"));
     assert_eq!(run_in(&mut env, "expr(\"var\", { name: \"y\", extra: 1 })").unwrap_err().code, "R7005");
     assert_eq!(run_in(&mut env, "expr(\"nope\", {})").unwrap_err().code, "R7005");
+    // `op` is the first argument, not a field of any op's row (05 §15.9).
+    assert_eq!(run_in(&mut env, "expr(\"var\", { op: \"var\", name: \"y\" })").unwrap_err().code, "R7005");
 }
 
 #[test]
