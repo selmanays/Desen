@@ -1,0 +1,19 @@
+[package]
+name = "desen-shell-macos"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+desen-frame.workspace = true
+desen-core.workspace = true
+desen-render-cpu.workspace = true
+desen-shell.workspace = true
+
+[dev-dependencies]
+# Only for the pixel test: the macOS path must show what the web shell shows.
+desen-shell-web.workspace = true
+
+[lints]
+workspace = true

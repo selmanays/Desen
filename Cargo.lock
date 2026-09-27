@@ -37,6 +37,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "desen-shell-macos"
+version = "0.1.0"
+dependencies = [
+ "desen-core",
+ "desen-frame",
+ "desen-render-cpu",
+ "desen-shell",
+ "desen-shell-web",
+]
+
+[[package]]
 name = "desen-shell-web"
 version = "0.1.0"
 dependencies = [

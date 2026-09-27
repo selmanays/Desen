@@ -6,6 +6,7 @@ members = [
     "crates/desen-render-cpu",
     "crates/desen-shell",
     "crates/desen-shell-web",
+    "crates/desen-shell-macos",
     "crates/desen-cli",
 ]
 
@@ -20,6 +21,7 @@ desen-frame = { path = "crates/desen-frame" }
 desen-core = { path = "crates/desen-core" }
 desen-render-cpu = { path = "crates/desen-render-cpu" }
 desen-shell = { path = "crates/desen-shell" }
+desen-shell-web = { path = "crates/desen-shell-web" }
 
 [workspace.lints.rust]
 unused_must_use = "deny"

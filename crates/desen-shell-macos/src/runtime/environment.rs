@@ -1,0 +1,202 @@
+//! The environment of a macOS window (09 §4.5): what the platform reads,
+//! the full `EnvironmentValues` that `launch` carries, and the changed
+//! fields a later `environment` message carries.
+
+#![forbid(unsafe_code)]
+
+use desen_frame::{
+    ColorScheme, Contrast, Direction, EnvironmentUpdate, EnvironmentValues, Modality, Os, Permission,
+    Permissions, PointerKind, ShellKind, Viewport,
+};
+
+/// What the shell reads from AppKit at one moment.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Readings {
+    /// The view's size and safe area in points, which are logical px.
+    pub viewport: Viewport,
+    /// The window's `backingScaleFactor`: device px per point.
+    pub density: f64,
+    pub color_scheme: ColorScheme,
+    /// `NSLocale.preferredLanguages[0]`, a BCP 47 tag.
+    pub locale: String,
+    pub direction: Direction,
+    /// An IANA name (`NSTimeZone.localTimeZone.name`).
+    pub time_zone: String,
+    pub reduced_motion: bool,
+    pub reduced_transparency: bool,
+    pub contrast: Contrast,
+    /// The window is the key window.
+    pub window_focused: bool,
+    pub fullscreen: bool,
+}
+
+impl Readings {
+    /// The whole environment. A Mac has a fine pointer that hovers and a
+    /// keyboard; text scale is 1 (macOS has no system-wide text size). The
+    /// platform settings of 07 §17 are not read yet, so the engine uses its
+    /// constants; this shell asks for no permission, so each is
+    /// `unsupported`.
+    pub fn values(&self) -> EnvironmentValues {
+        EnvironmentValues {
+            viewport: self.viewport,
+            density: self.density,
+            pointer: PointerKind::Fine,
+            touch: false,
+            hover: true,
+            keyboard: true,
+            modality: Modality::Pointer,
+            os: Os::Macos,
+            shell: ShellKind::Native,
+            color_scheme: self.color_scheme,
+            locale: self.locale.clone(),
+            direction: self.direction,
+            time_zone: self.time_zone.clone(),
+            reduced_motion: self.reduced_motion,
+            reduced_transparency: self.reduced_transparency,
+            contrast: self.contrast,
+            text_scale: 1.0,
+            window_focused: self.window_focused,
+            fullscreen: self.fullscreen,
+            multi_click: None,
+            key_repeat: None,
+            caret_blink: None,
+            scroll_line: None,
+            suspended: false,
+            clipboard_formats: None,
+            permissions: Permissions {
+                camera: Permission::Unsupported,
+                microphone: Permission::Unsupported,
+                notifications: Permission::Unsupported,
+            },
+        }
+    }
+}
+
+/// The fields of `new` that differ from `old`, or `None` when nothing
+/// changed. `modality` is left out: after `launch` the core tracks it from
+/// the inputs (07 §12).
+pub fn diff(old: &EnvironmentValues, new: &EnvironmentValues) -> Option<EnvironmentUpdate> {
+    fn changed<T: PartialEq + Clone>(old: &T, new: &T) -> Option<T> {
+        (old != new).then(|| new.clone())
+    }
+    let update = EnvironmentUpdate {
+        viewport: changed(&old.viewport, &new.viewport),
+        density: changed(&old.density, &new.density),
+        pointer: changed(&old.pointer, &new.pointer),
+        touch: changed(&old.touch, &new.touch),
+        hover: changed(&old.hover, &new.hover),
+        keyboard: changed(&old.keyboard, &new.keyboard),
+        modality: None,
+        os: changed(&old.os, &new.os),
+        shell: changed(&old.shell, &new.shell),
+        color_scheme: changed(&old.color_scheme, &new.color_scheme),
+        locale: changed(&old.locale, &new.locale),
+        direction: changed(&old.direction, &new.direction),
+        time_zone: changed(&old.time_zone, &new.time_zone),
+        reduced_motion: changed(&old.reduced_motion, &new.reduced_motion),
+        reduced_transparency: changed(&old.reduced_transparency, &new.reduced_transparency),
+        contrast: changed(&old.contrast, &new.contrast),
+        text_scale: changed(&old.text_scale, &new.text_scale),
+        window_focused: changed(&old.window_focused, &new.window_focused),
+        fullscreen: changed(&old.fullscreen, &new.fullscreen),
+        multi_click: changed(&old.multi_click, &new.multi_click),
+        key_repeat: changed(&old.key_repeat, &new.key_repeat),
+        caret_blink: changed(&old.caret_blink, &new.caret_blink),
+        scroll_line: changed(&old.scroll_line, &new.scroll_line),
+        suspended: changed(&old.suspended, &new.suspended),
+        clipboard_formats: changed(&old.clipboard_formats, &new.clipboard_formats),
+        permissions: changed(&old.permissions, &new.permissions),
+    };
+    (update != EnvironmentUpdate::default()).then_some(update)
+}
+
+#[cfg(test)]
+mod tests {
+    use desen_frame::{Insets, KeyRepeat};
+
+    use super::*;
+
+    fn readings() -> Readings {
+        Readings {
+            viewport: Viewport {
+                width: 640.0,
+                height: 400.0,
+                safe_area: Insets { top: 0.0, right: 0.0, bottom: 0.0, left: 0.0 },
+            },
+            density: 2.0,
+            color_scheme: ColorScheme::Dark,
+            locale: "tr-TR".into(),
+            direction: Direction::Ltr,
+            time_zone: "Europe/Istanbul".into(),
+            reduced_motion: true,
+            reduced_transparency: false,
+            contrast: Contrast::More,
+            window_focused: false,
+            fullscreen: false,
+        }
+    }
+
+    #[test]
+    fn readings_make_a_native_macos_environment() {
+        let values = readings().values();
+        assert_eq!((values.os, values.shell), (Os::Macos, ShellKind::Native));
+        assert_eq!((values.viewport.width, values.viewport.height, values.density), (640.0, 400.0, 2.0));
+        assert_eq!(
+            (values.pointer, values.touch, values.hover, values.keyboard),
+            (PointerKind::Fine, false, true, true)
+        );
+        assert_eq!(values.modality, Modality::Pointer);
+        assert_eq!((values.color_scheme, values.contrast), (ColorScheme::Dark, Contrast::More));
+        assert_eq!((values.locale.as_str(), values.time_zone.as_str()), ("tr-TR", "Europe/Istanbul"));
+        assert!(values.reduced_motion && !values.reduced_transparency && !values.window_focused);
+        assert_eq!(values.text_scale, 1.0);
+        assert_eq!(
+            (values.multi_click, values.key_repeat, values.caret_blink, values.scroll_line),
+            (None, None, None, None)
+        );
+        assert!(!values.suspended && values.clipboard_formats.is_none());
+        assert_eq!(values.permissions.camera, Permission::Unsupported);
+    }
+
+    #[test]
+    fn nothing_changed_is_no_update() {
+        let values = readings().values();
+        assert_eq!(diff(&values, &values), None);
+        let mut other = values.clone();
+        other.modality = Modality::Keyboard;
+        assert_eq!(diff(&values, &other), None, "the core owns the modality");
+    }
+
+    #[test]
+    fn an_update_carries_only_what_changed() {
+        let old = readings().values();
+        let mut r = readings();
+        r.viewport.width = 900.0;
+        r.density = 1.0;
+        let update = diff(&old, &r.values()).unwrap();
+        assert_eq!(
+            update,
+            EnvironmentUpdate {
+                viewport: Some(r.viewport),
+                density: Some(1.0),
+                ..EnvironmentUpdate::default()
+            }
+        );
+        let mut r = readings();
+        r.fullscreen = true;
+        r.window_focused = true;
+        r.viewport.safe_area.top = 32.0;
+        let update = diff(&old, &r.values()).unwrap();
+        assert_eq!(update.fullscreen, Some(true));
+        assert_eq!(update.window_focused, Some(true));
+        assert_eq!(update.viewport.map(|v| v.safe_area.top), Some(32.0));
+        assert_eq!(update.density, None);
+        let mut new = old.clone();
+        new.key_repeat = Some(KeyRepeat { delay: 250.0, interval: 30.0 });
+        new.caret_blink = Some(530.0);
+        let update = diff(&old, &new).unwrap();
+        assert_eq!(update.key_repeat, Some(Some(KeyRepeat { delay: 250.0, interval: 30.0 })));
+        assert_eq!(update.caret_blink, Some(Some(530.0)));
+        assert_eq!(diff(&new, &old).unwrap().caret_blink, Some(None), "a setting that goes away");
+    }
+}

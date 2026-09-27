@@ -1,0 +1,454 @@
+//! One engine instance behind a window with everything around it that is
+//! not AppKit: the load policy, launch, the environment the core has and
+//! its changes, input ids, stored values and the tick planner.
+//!
+//! Every call takes the message time; the platform reads it from its
+//! [`super::clock::Clock`], tests choose it.
+
+#![forbid(unsafe_code)]
+
+use std::fs;
+
+use desen_core::engine::Engine;
+use desen_frame::{
+    EnvironmentValues, Input, InputKind, InputResult, Launch, Message, MessageBody, RuntimeDiagnostic,
+    Schedule, Size,
+};
+use desen_render_cpu::Renderer;
+use desen_shell::host::{FrameReport, Host, HostOutput, ShellRequest};
+
+use super::Problem;
+use super::environment::{Readings, diff};
+use super::load::{Archives, Source, load};
+use super::storage::{DataDir, DiskStorage};
+use super::ticks::{TickPlanner, Wake};
+
+/// What one tick brought that the platform acts on. Stored values are
+/// already written.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Ticked {
+    pub frame: Option<FrameReport>,
+    /// The density the frame was rendered at: its device px per point.
+    pub density: f64,
+    /// The requests other than `storage-write` and `storage-delete`.
+    pub requests: Vec<ShellRequest>,
+    pub inputs: Vec<InputResult>,
+    pub schedule: Schedule,
+    pub diagnostics: Vec<RuntimeDiagnostic>,
+}
+
+pub struct Session {
+    host: Host,
+    planner: TickPlanner,
+    data: DataDir,
+    storage: DiskStorage,
+    source: Option<Source>,
+    /// The platform's latest readings.
+    readings: Option<Readings>,
+    /// The environment the core has: what `launch` sent, with every
+    /// `environment` message since. `None` before launch.
+    sent: Option<EnvironmentValues>,
+    next_input: u64,
+    /// The density of the last rendered frame.
+    frame_density: f64,
+    problems: Vec<Problem>,
+}
+
+impl Session {
+    /// Loads (09 §7.3) into a new engine that renders with the CPU renderer.
+    pub fn open(t: f64, archives: Archives, data: DataDir) -> Session {
+        let host = Host::new(Box::new(Engine::new()), Box::new(Renderer::new()), Box::new(Renderer::new()));
+        Session::with_host(host, t, archives, data)
+    }
+
+    /// Loads into `host`.
+    pub fn with_host(mut host: Host, t: f64, archives: Archives, data: DataDir) -> Session {
+        let mut problems = Vec::new();
+        let source = load(&mut host, t, archives, &data, &mut problems);
+        let storage = DiskStorage::new(data.storage());
+        Session {
+            host,
+            planner: TickPlanner::new(),
+            data,
+            storage,
+            source,
+            readings: None,
+            sent: None,
+            next_input: 1,
+            frame_density: 1.0,
+            problems,
+        }
+    }
+
+    /// Where the running archive came from; `None` for an empty window.
+    pub fn source(&self) -> Option<Source> {
+        self.source
+    }
+
+    pub fn data(&self) -> &DataDir {
+        &self.data
+    }
+
+    pub fn launched(&self) -> bool {
+        self.sent.is_some()
+    }
+
+    /// The environment the core has, once launched.
+    pub fn environment(&self) -> Option<&EnvironmentValues> {
+        self.sent.as_ref()
+    }
+
+    /// Takes the platform's readings. Before launch they are what `launch`
+    /// will send; after it, the fields that changed go to the core as an
+    /// `environment` message (09 §4.5 item 1).
+    pub fn set_readings(&mut self, t: f64, readings: Readings) {
+        if let Some(sent) = &self.sent {
+            let mut values = readings.values();
+            values.modality = sent.modality;
+            if let Some(update) = diff(sent, &values) {
+                self.sent = Some(values);
+                self.send(t, MessageBody::Environment(update));
+            }
+        }
+        self.readings = Some(readings);
+    }
+
+    /// Sends `launch` (09 §4.3): `seed`, the whole environment from the
+    /// readings, every stored value, no deep link, and no cursor this shell
+    /// shows by itself yet. Returns whether it launched: it needs a loaded
+    /// archive and readings, and happens once.
+    pub fn launch(&mut self, t: f64, seed: u64) -> bool {
+        if self.source.is_none() || self.sent.is_some() {
+            return false;
+        }
+        let Some(readings) = &self.readings else { return false };
+        let environment = readings.values();
+        let (storage, problems) = self.storage.snapshot();
+        self.problems.extend(problems);
+        if let Err(e) = fs::create_dir_all(self.storage.dir()) {
+            self.problems.push(Problem(format!("cannot create {}: {e}", self.storage.dir().display())));
+        }
+        let launch =
+            Launch { seed, environment: environment.clone(), storage, deep_link: None, cursors: Vec::new() };
+        self.sent = Some(environment);
+        self.send(t, MessageBody::Launch(launch));
+        true
+    }
+
+    /// Sends an input with the next id (09 §4.1 item 3) and returns the id.
+    /// Before launch nothing runs to take it.
+    pub fn input(&mut self, t: f64, kind: InputKind) -> Option<u64> {
+        if !self.launched() {
+            return None;
+        }
+        let id = self.next_input;
+        self.next_input += 1;
+        self.send(t, MessageBody::Input(Input { id, kind }));
+        Some(id)
+    }
+
+    /// Sends `tick` (09 §4.8), writes the stored values it asks for in
+    /// order (09 §5.2), and returns the rest.
+    pub fn tick(&mut self, t: f64) -> Ticked {
+        let density = self.sent.as_ref().map_or(1.0, |e| e.density);
+        let report = match self.host.send(Message { t, body: MessageBody::Tick }) {
+            HostOutput::Tick(report) => report,
+            HostOutput::None | HostOutput::Load(_) => Default::default(),
+        };
+        self.planner.ticked(t, report.schedule);
+        if report.frame.is_some() {
+            self.frame_density = density;
+        }
+        let mut requests = Vec::new();
+        for request in report.requests {
+            let written = match request {
+                ShellRequest::StorageWrite { key, value } => self.storage.write(&key, &value),
+                ShellRequest::StorageDelete { key } => self.storage.delete(&key),
+                other => {
+                    requests.push(other);
+                    Ok(())
+                }
+            };
+            if let Err(problem) = written {
+                self.problems.push(problem);
+            }
+        }
+        Ticked {
+            frame: report.frame,
+            density,
+            requests,
+            inputs: report.inputs,
+            schedule: report.schedule,
+            diagnostics: report.diagnostics,
+        }
+    }
+
+    /// Whether a tick is owed at `now` (07 §2.3).
+    pub fn tick_owed(&self, now: f64) -> bool {
+        self.planner.owed(now)
+    }
+
+    /// What the platform arms next.
+    pub fn wake(&self, now: f64) -> Wake {
+        self.planner.wake(now)
+    }
+
+    /// Whether vsyncs arrive: false while the window cannot show frames.
+    pub fn set_vsync_available(&mut self, available: bool) {
+        self.planner.set_vsync_available(available);
+    }
+
+    /// The last frame: premultiplied RGBA8, `frame_size()` large.
+    pub fn pixels(&self) -> &[u8] {
+        self.host.pixels()
+    }
+
+    pub fn frame_size(&self) -> Size {
+        self.host.size()
+    }
+
+    /// The density the last frame was rendered at.
+    pub fn frame_density(&self) -> f64 {
+        self.frame_density
+    }
+
+    /// What went wrong since the last call, for the platform to report.
+    pub fn take_problems(&mut self) -> Vec<Problem> {
+        std::mem::take(&mut self.problems)
+    }
+
+    fn send(&mut self, t: f64, body: MessageBody) {
+        self.host.send(Message { t, body });
+        self.planner.message();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    use desen_core::engine::Reply;
+    use desen_frame::{
+        ColorScheme, Contrast, Direction, Frame, Insets, Layer, LoadResult, Modality, Rect, Request,
+        Resources, TickOutput, Viewport,
+    };
+    use desen_shell::host::Core;
+    use desen_shell::raster::Raster;
+
+    use super::super::storage::tests::TempDir;
+    use super::*;
+
+    /// Records every message; answers `load` with success and each tick
+    /// with a frame of the environment's size plus the scripted requests.
+    #[derive(Clone, Default)]
+    struct Recorder {
+        seen: Rc<RefCell<Vec<Message>>>,
+        requests: Rc<RefCell<Vec<Request>>>,
+        density: Rc<RefCell<(f64, f64, f64)>>,
+    }
+
+    impl Core for Recorder {
+        fn send(&mut self, message: Message) -> Reply {
+            let reply = match &message.body {
+                MessageBody::Load(_) => {
+                    Reply::Load(LoadResult { hash: [0; 32], ok: true, reason: None, diagnostics: Vec::new() })
+                }
+                MessageBody::Launch(launch) => {
+                    let e = &launch.environment;
+                    *self.density.borrow_mut() = (e.viewport.width, e.viewport.height, e.density);
+                    Reply::None
+                }
+                MessageBody::Environment(update) => {
+                    let mut d = self.density.borrow_mut();
+                    if let Some(v) = update.viewport {
+                        (d.0, d.1) = (v.width, v.height);
+                    }
+                    if let Some(density) = update.density {
+                        d.2 = density;
+                    }
+                    Reply::None
+                }
+                MessageBody::Tick => {
+                    let (w, h, density) = *self.density.borrow();
+                    let size = Size { width: (w * density) as u32, height: (h * density) as u32 };
+                    let frame = Frame {
+                        size,
+                        root: Layer::plain(1),
+                        resources: Resources::default(),
+                        damage: vec![Rect::new(0.0, 0.0, 1.0, 1.0)],
+                    };
+                    Reply::Tick(Box::new(TickOutput {
+                        frame: Some(frame),
+                        requests: std::mem::take(&mut *self.requests.borrow_mut()),
+                        schedule: Schedule { due: Some(message.t + 1000.0), vsync: false },
+                        ..TickOutput::default()
+                    }))
+                }
+                _ => Reply::None,
+            };
+            self.seen.borrow_mut().push(message);
+            reply
+        }
+    }
+
+    struct NoRaster;
+
+    impl Raster for NoRaster {
+        fn render(&mut self, _: &Frame, _: &mut [u8]) {}
+    }
+
+    fn readings(width: f64, density: f64) -> Readings {
+        Readings {
+            viewport: Viewport {
+                width,
+                height: 100.0,
+                safe_area: Insets { top: 0.0, right: 0.0, bottom: 0.0, left: 0.0 },
+            },
+            density,
+            color_scheme: ColorScheme::Light,
+            locale: "en-US".into(),
+            direction: Direction::Ltr,
+            time_zone: "UTC".into(),
+            reduced_motion: false,
+            reduced_transparency: false,
+            contrast: Contrast::Standard,
+            window_focused: true,
+            fullscreen: false,
+        }
+    }
+
+    fn session(temp: &TempDir) -> (Session, Recorder) {
+        let core = Recorder::default();
+        let host = Host::new(Box::new(core.clone()), Box::new(NoRaster), Box::new(NoRaster));
+        let archives = Archives { given: Some(b"archive".to_vec()), bundled: None };
+        (Session::with_host(host, 1.0, archives, DataDir::new(temp.0.clone())), core)
+    }
+
+    fn bodies(core: &Recorder) -> Vec<String> {
+        core.seen
+            .borrow()
+            .iter()
+            .map(|m| match &m.body {
+                MessageBody::Load(_) => "load".to_string(),
+                MessageBody::Launch(l) => format!("launch {} values", l.storage.len()),
+                MessageBody::Environment(u) => {
+                    format!("environment {:?} {:?}", u.viewport.map(|v| v.width), u.density)
+                }
+                MessageBody::Input(i) => format!("input {}", i.id),
+                MessageBody::Tick => "tick".to_string(),
+                other => format!("{other:?}"),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn readings_before_launch_are_launched_and_changes_after_it_are_sent() {
+        let temp = TempDir::new("session-env");
+        let (mut s, core) = session(&temp);
+        assert_eq!(s.source(), Some(Source::Given));
+        assert_eq!(s.input(2.0, InputKind::Back), None, "nothing runs before launch");
+        assert!(!s.launch(2.0, 7), "no readings yet");
+        s.set_readings(2.0, readings(300.0, 1.0));
+        s.set_readings(2.5, readings(320.0, 1.0));
+        assert!(s.launch(3.0, 7));
+        assert!(!s.launch(3.0, 7), "once");
+        assert!(temp.0.join("storage").is_dir(), "the storage folder exists from launch on");
+        {
+            let seen = core.seen.borrow();
+            let MessageBody::Launch(launch) = &seen[1].body else { panic!("launch second") };
+            assert_eq!((launch.seed, launch.environment.viewport.width), (7, 320.0));
+            assert_eq!(launch.environment, readings(320.0, 1.0).values());
+        }
+        s.set_readings(4.0, readings(320.0, 1.0));
+        s.set_readings(5.0, readings(400.0, 2.0));
+        assert_eq!(s.input(6.0, InputKind::Back), Some(1));
+        assert_eq!(s.input(6.0, InputKind::Back), Some(2));
+        assert_eq!(
+            bodies(&core),
+            ["load", "launch 0 values", "environment Some(400.0) Some(2.0)", "input 1", "input 2"]
+        );
+        assert_eq!(s.environment().map(|e| e.density), Some(2.0));
+        assert!(s.take_problems().is_empty());
+    }
+
+    #[test]
+    fn the_core_keeps_its_modality() {
+        let temp = TempDir::new("session-modality");
+        let (mut s, core) = session(&temp);
+        s.set_readings(2.0, readings(300.0, 1.0));
+        s.launch(3.0, 7);
+        // The launch said pointer; readings always say pointer too, so a
+        // change of anything else never sends a modality.
+        s.set_readings(4.0, readings(310.0, 1.0));
+        let seen = core.seen.borrow();
+        let MessageBody::Environment(update) = &seen[2].body else { panic!("an environment message") };
+        assert_eq!(update.modality, None);
+        assert_eq!(s.environment().map(|e| e.modality), Some(Modality::Pointer));
+    }
+
+    #[test]
+    fn ticks_follow_the_planner_and_frames_carry_their_density() {
+        let temp = TempDir::new("session-ticks");
+        let (mut s, _) = session(&temp);
+        s.set_readings(2.0, readings(300.0, 1.0));
+        s.launch(3.0, 7);
+        assert!(s.tick_owed(3.0));
+        assert_eq!(s.wake(3.0), Wake::Vsync);
+        let ticked = s.tick(4.0);
+        assert_eq!(ticked.frame.as_ref().map(|f| (f.width, f.height)), Some((300, 100)));
+        assert_eq!((ticked.density, s.frame_density()), (1.0, 1.0));
+        assert!(!s.tick_owed(5.0));
+        assert_eq!(s.wake(5.0), Wake::At(1004.0));
+        // A density change: the next frame is twice as large, and the
+        // frame shown until then keeps its density.
+        s.set_readings(6.0, readings(300.0, 2.0));
+        assert_eq!(s.frame_density(), 1.0);
+        assert!(s.tick_owed(6.0));
+        let ticked = s.tick(7.0);
+        assert_eq!(ticked.frame.as_ref().map(|f| (f.width, f.height)), Some((600, 200)));
+        assert_eq!((ticked.density, s.frame_density()), (2.0, 2.0));
+        assert_eq!(s.frame_size(), Size { width: 600, height: 200 });
+        s.set_vsync_available(false);
+        assert_eq!(s.wake(8.0), Wake::At(1007.0));
+    }
+
+    #[test]
+    fn stored_values_are_written_in_order_and_other_requests_pass_on() {
+        let temp = TempDir::new("session-storage");
+        let (mut s, core) = session(&temp);
+        s.set_readings(2.0, readings(300.0, 1.0));
+        s.launch(3.0, 7);
+        core.requests.borrow_mut().extend([
+            Request::StorageWrite { key: [1; 32], value: b"one".to_vec() },
+            Request::ClipboardWrite { text: "x".into() },
+            Request::StorageWrite { key: [2; 32], value: b"two".to_vec() },
+            Request::StorageDelete { key: [1; 32] },
+            Request::StorageWrite { key: [2; 32], value: b"two again".to_vec() },
+        ]);
+        let ticked = s.tick(4.0);
+        assert_eq!(ticked.requests, [ShellRequest::ClipboardWrite { text: "x".into() }]);
+        let (values, problems) = DiskStorage::new(temp.0.join("storage")).snapshot();
+        assert!(problems.is_empty());
+        assert_eq!(values, [([2; 32], b"two again".to_vec())]);
+        // The next session launches with them.
+        let (mut again, core) = session(&temp);
+        again.set_readings(5.0, readings(300.0, 1.0));
+        again.launch(6.0, 8);
+        let seen = core.seen.borrow();
+        let MessageBody::Launch(launch) = &seen[1].body else { panic!("launch second") };
+        assert_eq!(launch.storage, [([2; 32], b"two again".to_vec())]);
+    }
+
+    #[test]
+    fn an_empty_window_never_launches() {
+        let temp = TempDir::new("session-empty");
+        let host = Host::new(Box::new(Recorder::default()), Box::new(NoRaster), Box::new(NoRaster));
+        let mut s = Session::with_host(host, 1.0, Archives::default(), DataDir::new(temp.0.clone()));
+        assert_eq!(s.source(), None);
+        s.set_readings(2.0, readings(300.0, 1.0));
+        assert!(!s.launch(3.0, 7));
+        assert_eq!(s.take_problems().len(), 1, "nothing could be loaded");
+        assert!(!s.tick_owed(4.0));
+    }
+}
