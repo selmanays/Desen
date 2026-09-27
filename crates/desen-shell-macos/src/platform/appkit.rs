@@ -180,6 +180,22 @@ impl NSMenu {
         // SAFETY: `-addItem:` takes an NSMenuItem (retained by the menu).
         unsafe { send::<_, ()>(self.as_object(), sel!(c"addItem:"), (item.as_object(),)) }
     }
+
+    pub fn set_title(&self, title: &str) -> Result<(), Error> {
+        let title = NSString::new(title)?;
+        // SAFETY: `-setTitle:` takes an NSString.
+        unsafe { send::<_, ()>(self.as_object(), sel!(c"setTitle:"), (title.as_object(),)) };
+        Ok(())
+    }
+
+    pub fn items(&self) -> Vec<*mut Object> {
+        // SAFETY: `-numberOfItems` returns NSInteger; `-itemAtIndex:` takes
+        // NSInteger and returns a +0 NSMenuItem.
+        unsafe {
+            let count: isize = send(self.as_object(), sel!(c"numberOfItems"), ());
+            (0..count).map(|i| send(self.as_object(), sel!(c"itemAtIndex:"), (i,))).collect()
+        }
+    }
 }
 
 impl NSMenuItem {
@@ -212,11 +228,48 @@ impl NSMenuItem {
         // SAFETY: `-setSubmenu:` takes an NSMenu.
         unsafe { send::<_, ()>(self.as_object(), sel!(c"setSubmenu:"), (menu.as_object(),)) }
     }
+
+    /// Borrows an item a menu holds.
+    ///
+    /// # Safety
+    /// `item` is a live NSMenuItem that outlives the returned reference.
+    pub unsafe fn from_ptr<'a>(item: *mut Object) -> Option<&'a NSMenuItem> {
+        // SAFETY: forwarded to the caller; `NSMenuItem` is zero-sized.
+        unsafe { item.cast::<NSMenuItem>().as_ref() }
+    }
+
+    pub fn title(&self) -> String {
+        // SAFETY: `-title` returns a +0 NSString.
+        let ptr: *mut Object = unsafe { send(self.as_object(), sel!(c"title"), ()) };
+        // SAFETY: nil or a live NSString.
+        unsafe { NSString::retained(ptr) }.map(|s| s.to_string_lossy()).unwrap_or_default()
+    }
+
+    pub fn action(&self) -> Sel {
+        // SAFETY: `-action` returns a SEL or NULL.
+        unsafe { send(self.as_object(), sel!(c"action"), ()) }
+    }
+
+    pub fn key_equivalent(&self) -> String {
+        // SAFETY: `-keyEquivalent` returns a +0 NSString.
+        let ptr: *mut Object = unsafe { send(self.as_object(), sel!(c"keyEquivalent"), ()) };
+        // SAFETY: nil or a live NSString.
+        unsafe { NSString::retained(ptr) }.map(|s| s.to_string_lossy()).unwrap_or_default()
+    }
+
+    /// The item's submenu, +0, or nil.
+    pub fn submenu(&self) -> *mut Object {
+        // SAFETY: `-submenu` returns a +0 NSMenu or nil.
+        unsafe { send(self.as_object(), sel!(c"submenu"), ()) }
+    }
 }
 
-/// The app menu with Quit (⌘Q) and a File menu with Close (⌘W); both
-/// items go along the responder chain: `terminate:` to the application,
-/// `performClose:` to the key window.
+/// The app menu with Quit (⌘Q), a File menu with Close (⌘W) and the Edit
+/// menu with Cut, Copy, Paste and Select All (⌘X, ⌘C, ⌘V, ⌘A). Every
+/// item goes along the responder chain: `terminate:` to the application,
+/// `performClose:` to the key window, the Edit commands to the view. The
+/// Edit items show their chords, but the view takes Command chords
+/// first, as keys (09 §4.4 item 6); the items answer clicks.
 pub fn main_menu(mt: MainThread, app_name: &str) -> Result<Id<NSMenu>, Error> {
     let bar = NSMenu::new(mt)?;
     let app_item = NSMenuItem::new(mt, "", None, "")?;
@@ -229,7 +282,27 @@ pub fn main_menu(mt: MainThread, app_name: &str) -> Result<Id<NSMenu>, Error> {
     file_menu.add(&*NSMenuItem::new(mt, "Close", Some(sel!(c"performClose:")), "w")?);
     file_item.set_submenu(&file_menu);
     bar.add(&file_item);
+    bar.add(&*edit_menu(mt)?);
     Ok(bar)
+}
+
+/// The Edit menu's item. AppKit adds its own items to a menu titled Edit
+/// (Emoji & Symbols, Dictation), which reach the view through the input
+/// method.
+fn edit_menu(mt: MainThread) -> Result<Id<NSMenuItem>, Error> {
+    let item = NSMenuItem::new(mt, "Edit", None, "")?;
+    let menu = NSMenu::new(mt)?;
+    menu.set_title("Edit")?;
+    for (title, action, key) in [
+        ("Cut", sel!(c"cut:"), "x"),
+        ("Copy", sel!(c"copy:"), "c"),
+        ("Paste", sel!(c"paste:"), "v"),
+        ("Select All", sel!(c"selectAll:"), "a"),
+    ] {
+        menu.add(&*NSMenuItem::new(mt, title, Some(action), key)?);
+    }
+    item.set_submenu(&menu);
+    Ok(item)
 }
 
 impl NSWindow {

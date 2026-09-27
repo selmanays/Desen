@@ -121,7 +121,13 @@ unsafe extern "C" {
 unsafe extern "C" {
     pub static NSAppearanceNameAqua: *mut Object;
     pub static NSAppearanceNameDarkAqua: *mut Object;
+    pub static NSPasteboardTypeString: *mut Object;
+    pub static NSPasteboardURLReadingFileURLsOnlyKey: *mut Object;
 }
+
+// `UTType` (macOS 11), for the MIME types of pasted files.
+#[link(name = "UniformTypeIdentifiers", kind = "framework")]
+unsafe extern "C" {}
 
 #[link(name = "Carbon", kind = "framework")]
 unsafe extern "C" {

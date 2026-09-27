@@ -197,7 +197,10 @@ fn view_methods_match_appkit() {
         let inherited = inherited_method_types(nsview, m.sel);
         let delegate = protocol_method_types(c"NSWindowDelegate", m.sel, false);
         let client = protocol_method_types(c"NSTextInputClient", m.sel, true);
-        match inherited.or(delegate).or(client) {
+        let validation = protocol_method_types(c"NSMenuItemValidation", m.sel, true);
+        // The Edit actions are NSText's.
+        let edit = inherited_method_types(ClassRef::get(c"NSText").unwrap(), m.sel);
+        match inherited.or(delegate).or(client).or(validation).or(edit) {
             Some(expected) => assert_eq!(m.types, strip_offsets(&expected), "{:?}", m.sel),
             None => own.push(m.sel.to_str().unwrap()),
         }

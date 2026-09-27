@@ -12,7 +12,8 @@
 //!   AppKit drops while Command is held.
 //! - Shift, Control, Option and Command come through `flagsChanged:`.
 
-use desen_frame::{InputKind, KeyPhase};
+use desen_core::interaction::keys::clipboard_command;
+use desen_frame::{ClipboardCommand, InputKind, KeyPhase, Os};
 
 use super::appkit::{self, NSEvent};
 use super::ffi::{BOOL, NO, Object, YES};
@@ -46,7 +47,13 @@ unsafe fn press(state: &ViewState, this: Id_, event: Id_, fields: &KeyFields) {
     let command = modifiers(fields.modifier_flags).cmd;
     let input = if keys::is_dead(fields) { None } else { keys::key_input(fields, KeyPhase::Down) };
     if command || !state.text.borrow().uses_input_method() {
-        let Some(input) = input else { return };
+        let Some(mut input) = input else { return };
+        // Every press of mod+v carries what the clipboard holds now (09
+        // §4.4 item 6); the core's key chain matches it as it matches
+        // the paste chord.
+        if clipboard_command(&input, Os::Macos) == Some(ClipboardCommand::Paste) {
+            input.clipboard = Some(state.paste_content());
+        }
         state.keys.borrow_mut().pressed(fields.key_code, &input);
         state.deliver(Pending::Input(InputKind::Key(input)));
         after_messages(state);

@@ -20,6 +20,7 @@ use super::objc::{
     ClassBuilder, ClassRef, Error, Id, MainThread, Message, NSRect, NSSize, Sel, autoreleasepool, method,
     nil, object_type, sel, send, send_super,
 };
+use super::pasteboard::Pasteboard;
 use super::smoke;
 use super::view::{DesenView, Trace, ViewState};
 use crate::args::{self, Command, DEFAULT_SIZE, Options, USAGE};
@@ -233,7 +234,9 @@ fn start(mt: MainThread, options: &Options) -> Result<(ExitCode, Option<Weak<Tra
     let size = NSSize { width, height };
     let window = NSWindow::new(mt, size, MIN_SIZE, &name)?;
     let trace = smoke.map(|_| Rc::new(Trace::default()));
-    let state = ViewState::new(session, clock, trace.clone());
+    // A smoke run never touches the user's clipboard.
+    let pasteboard = if smoke.is_some() { Pasteboard::private(mt)? } else { Pasteboard::general(mt)? };
+    let state = ViewState::new(session, clock, trace.clone()).with_pasteboard(pasteboard);
     let view = DesenView::new(mt, NSRect::new(0.0, 0.0, width, height), state)?;
     // The display link comes autoreleased: its pool ends before the run.
     autoreleasepool(|| view.attach(&window))?;

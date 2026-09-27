@@ -122,7 +122,69 @@ fn main() {
     });
     assert_eq!(drops.get(), 1, "dealloc freed the view's state and its engine");
     let _ = std::fs::remove_dir_all(&data);
+
+    autoreleasepool(|| clipboard(mt));
+    autoreleasepool(|| edit_menu(mt));
     println!("appkit: ok");
+}
+
+/// A pasteboard of the test's own (never the user's clipboard): plain text
+/// goes in and comes back; a file on it crosses with a reference, its
+/// bytes and its type (09 §5.6).
+#[cfg(target_os = "macos")]
+fn clipboard(mt: desen_shell_macos::platform::objc::MainThread) {
+    use desen_shell_macos::files::Files;
+    use desen_shell_macos::platform::pasteboard::{Pasteboard, mime_type};
+
+    let pasteboard = Pasteboard::private(mt).unwrap();
+    assert_eq!(pasteboard.text(), None);
+    assert!(pasteboard.write_text("héllo 😀\u{FEFF}"));
+    assert_eq!(pasteboard.text().as_deref(), Some("héllo 😀\u{FEFF}"));
+    assert!(pasteboard.file_paths().is_empty());
+
+    let folder = std::env::temp_dir().join(format!("desen-macos-appkit-files-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let png = folder.join("pasted.png");
+    std::fs::write(&png, b"\x89PNG").unwrap();
+    assert!(pasteboard.write_files(&[png.as_path()]));
+    let mut files = Files::new();
+    let content = pasteboard.content(&mut files);
+    assert_eq!(content.files.len(), 1, "{content:?}");
+    let file = &content.files[0];
+    assert_eq!((file.name.as_str(), file.mime_type.as_str(), file.size), ("pasted.png", "image/png", 4));
+    assert_eq!(file.bytes.as_deref(), Some(&b"\x89PNG"[..]));
+    assert_eq!(files.path(file.reference).and_then(|p| p.file_name()), png.file_name());
+    assert_eq!(mime_type(std::path::Path::new("notes.txt")).as_deref(), Some("text/plain"));
+    assert_eq!(mime_type(std::path::Path::new("no-extension")), None);
+    let _ = std::fs::remove_dir_all(&folder);
+}
+
+/// The main menu's Edit menu sends the standard actions with their chords.
+#[cfg(target_os = "macos")]
+fn edit_menu(mt: desen_shell_macos::platform::objc::MainThread) {
+    use desen_shell_macos::platform::appkit::{NSMenu, NSMenuItem, main_menu};
+
+    let bar = main_menu(mt, "Desen").unwrap();
+    // SAFETY: the bar's items and their submenus live as long as the bar.
+    let item = |ptr| unsafe { NSMenuItem::from_ptr(ptr) }.unwrap();
+    let edit = bar.items().into_iter().map(item).find(|i| i.title() == "Edit").expect("an Edit menu");
+    // SAFETY: as above; a submenu is an NSMenu.
+    let menu = unsafe { edit.submenu().cast::<NSMenu>().as_ref() }.expect("its submenu");
+    let items: Vec<(String, String, String)> = menu
+        .items()
+        .into_iter()
+        .map(item)
+        .map(|i| (i.title(), i.action().name(), i.key_equivalent()))
+        .collect();
+    let expected = [
+        ("Cut", "cut:", "x"),
+        ("Copy", "copy:", "c"),
+        ("Paste", "paste:", "v"),
+        ("Select All", "selectAll:", "a"),
+    ];
+    let expected: Vec<(String, String, String)> =
+        expected.iter().map(|(t, a, k)| (t.to_string(), a.to_string(), k.to_string())).collect();
+    assert_eq!(items, expected);
 }
 
 #[cfg(not(target_os = "macos"))]

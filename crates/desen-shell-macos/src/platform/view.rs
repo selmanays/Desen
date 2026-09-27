@@ -14,7 +14,7 @@ use std::ffi::{CStr, c_void};
 use std::rc::Rc;
 use std::sync::OnceLock;
 
-use desen_frame::{EnvironmentValues, InputKind, InputResult, Insets, Point, Viewport};
+use desen_frame::{EnvironmentValues, InputKind, InputResult, Insets, PastedContent, Point, Viewport};
 use desen_shell::host::ShellRequest;
 use desen_shell::pixels::PixelRect;
 
@@ -25,10 +25,12 @@ use super::objc::{
     ClassBuilder, ClassRef, Error, Id, MainThread, Message, Method, NSRect, NSSize, Sel, autoreleasepool,
     bool_of, ivar_offset, method, nil, object_type, sel, send, send_super, to_bool,
 };
-use super::{keyboard, quartz, text};
+use super::pasteboard::Pasteboard;
+use super::{edit, keyboard, quartz, text};
 use crate::events::{
     MagnifyFields, MagnifyTracker, MouseFields, MouseKind, PointerTracker, ScrollFields, WheelTracker,
 };
+use crate::files::Files;
 use crate::frame_bytes::FrameImage;
 use crate::keys::KeysDown;
 use crate::runtime::clock::Clock;
@@ -109,6 +111,10 @@ pub struct ViewState {
     /// The focused text input's document for the input methods.
     pub(super) text: RefCell<TextInputClient>,
     pub(super) secure: RefCell<SecureInput>,
+    /// The clipboard: the system's, or a smoke run's own.
+    pasteboard: Option<Pasteboard>,
+    /// The files pasted so far, by reference.
+    files: RefCell<Files>,
     /// The view this state belongs to: it frees the state in `dealloc`,
     /// so the pointer is live whenever the state is. Set once, before the
     /// state goes into the view.
@@ -136,6 +142,8 @@ impl ViewState {
             keys: RefCell::new(KeysDown::new()),
             text: RefCell::new(TextInputClient::new()),
             secure: RefCell::new(SecureInput::default()),
+            pasteboard: None,
+            files: RefCell::new(Files::new()),
             view: nil(),
             layer: None,
             link: RefCell::new(None),
@@ -145,8 +153,26 @@ impl ViewState {
         }
     }
 
+    /// The state with its clipboard.
+    pub fn with_pasteboard(self, pasteboard: Pasteboard) -> ViewState {
+        ViewState { pasteboard: Some(pasteboard), ..self }
+    }
+
     fn now(&self) -> f64 {
         self.clock.borrow_mut().now()
+    }
+
+    /// What a paste carries, read from the clipboard now (09 §4.4 item 6).
+    pub(super) fn paste_content(&self) -> PastedContent {
+        match &self.pasteboard {
+            Some(pasteboard) => pasteboard.content(&mut self.files.borrow_mut()),
+            None => PastedContent { text: None, files: Vec::new() },
+        }
+    }
+
+    /// The clipboard's plain text.
+    pub fn clipboard_text(&self) -> Option<String> {
+        self.pasteboard.as_ref().and_then(Pasteboard::text)
     }
 
     /// The hosted layer, nil before the view has one.
@@ -289,6 +315,7 @@ pub fn methods() -> Vec<Method> {
         method(c"windowDidChangeOcclusionState:", window_occlusion_changed as Event),
     ];
     methods.extend(keyboard::methods());
+    methods.extend(edit::methods());
     methods.extend(text::methods());
     methods
 }
@@ -523,10 +550,18 @@ fn apply_requests(state: &ViewState, requests: Vec<ShellRequest>) {
         if let Some(trace) = &state.trace {
             trace.requests.borrow_mut().push(request.clone());
         }
-        if let ShellRequest::TextInput(session) = request {
-            let applied = state.text.borrow_mut().apply(&session);
-            text::applied(state.view, applied);
-            secure_input_follows(state);
+        match request {
+            ShellRequest::TextInput(session) => {
+                let applied = state.text.borrow_mut().apply(&session);
+                text::applied(state.view, applied);
+                secure_input_follows(state);
+            }
+            ShellRequest::ClipboardWrite { text } => {
+                if !state.pasteboard.as_ref().is_some_and(|p| p.write_text(&text)) {
+                    report("cannot write to the clipboard");
+                }
+            }
+            _ => {}
         }
     }
 }

@@ -9,15 +9,19 @@
 //! - [`view`]: `DesenView`, which owns the session and shows its frames.
 //! - [`keyboard`]: the view's key presses, releases and modifier keys.
 //! - [`text`]: the view as a text input client of the input methods.
+//! - [`pasteboard`]: the clipboard.
+//! - [`edit`]: the Edit menu's commands.
 //! - [`app`]: the application delegate, the window and the run.
 //! - [`smoke`]: `--smoke`, the window checking itself.
 
 pub mod app;
 pub mod appkit;
+pub mod edit;
 pub mod ffi;
 pub mod foundation;
 pub mod keyboard;
 pub mod objc;
+pub mod pasteboard;
 pub mod quartz;
 pub mod smoke;
 pub mod text;

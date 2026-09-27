@@ -13,8 +13,8 @@
 //! carried the window's environment; the layer shows the frame exactly
 //! and upright; the display link and the timer follow the tick planner;
 //! a window that cannot be seen suspends the app; the pointer clicks,
-//! drops a thing; text is typed into a field, and marked text composed
-//! and committed; the pointer captures; keys go down and up, ⌘ included;
+//! drops a thing; text is typed into a field, marked text composed and
+//! committed, and the field's text copied and pasted; the pointer captures; keys go down and up, ⌘ included;
 //! scroll events made the system's way pan
 //! the canvas; a resize shows the new size at once; the window closes (or
 //! the app quits).
@@ -25,8 +25,8 @@ use std::rc::Rc;
 use std::sync::OnceLock;
 
 use desen_frame::{
-    GesturePhase, InputKind, KeyPhase, Modifiers, Os, Point, PointerInput, PointerPhase, PointerType,
-    ShellKind, TextEvent, TextInputSession, TextRange, WheelInput, WheelSource, WheelUnit,
+    ClipboardCommand, GesturePhase, InputKind, KeyPhase, Modifiers, Os, Point, PointerInput, PointerPhase,
+    PointerType, ShellKind, TextEvent, TextInputSession, TextRange, WheelInput, WheelSource, WheelUnit,
 };
 
 use super::appkit::{self, NSApplication, NSEvent, NSWindow};
@@ -280,6 +280,7 @@ fn steps() -> Vec<(&'static str, Step)> {
         ("drop", drop_thing),
         ("type", type_text),
         ("compose", compose),
+        ("clipboard", clipboard),
         ("capture", capture),
         ("keys", keys),
         ("scroll", scroll),
@@ -1038,6 +1039,97 @@ fn compose(smoke: &Smoke) -> Result<Progress, String> {
                 return Err(format!("the text events were {events:?}"));
             }
             Ok(Progress::Done)
+        }
+    }
+}
+
+/// The key code that types `name` without modifiers in the user's layout,
+/// else the one at that US-QWERTY place.
+fn key_code_for(smoke: &Smoke, name: &str, us_qwerty: u16) -> Result<u16, String> {
+    for code in 0..=0x32u16 {
+        let event = key_event(smoke, EVENT_KEY_DOWN, 0, name, code)?;
+        if event.key_fields().unmodified == name {
+            return Ok(code);
+        }
+    }
+    Ok(us_qwerty)
+}
+
+/// Sends a standard action to the view, as an Edit menu item does.
+fn action(smoke: &Smoke, name: &'static CStr) {
+    // SAFETY: the view's Edit actions take one sender object.
+    unsafe { send::<_, ()>(smoke.view.as_object(), super::objc::Sel::register(name), (super::objc::nil(),)) };
+}
+
+/// The clipboard (09 §4.4 items 6–7, schema/03 M4, C13): the Edit menu's
+/// Select All and Copy select the field's text and copy it; the core's
+/// `clipboard-write` lands on the shell's pasteboard (the smoke run's
+/// own, never the user's). ⌘V's press carries that text to the core, and
+/// the Edit menu's Paste pastes it again.
+fn clipboard(smoke: &Smoke) -> Result<Progress, String> {
+    const RIGHT: u16 = 0x7C;
+    const COMMAND: u16 = 0x37;
+    let cmd = FLAG_COMMAND | 0x108;
+    let value = || text_session(smoke).map(|s| s.value);
+    match smoke.stage.get() {
+        0 => {
+            smoke.mark.set(smoke.trace.sent.borrow().len());
+            action(smoke, c"selectAll:");
+            action(smoke, c"copy:");
+            smoke.stage.set(1);
+            Ok(Progress::Wait)
+        }
+        1 => {
+            let copied = smoke.view.with_state(|s| s.clipboard_text()).flatten();
+            if copied.as_deref() != Some("hi書") {
+                return Ok(Progress::Wait);
+            }
+            let v = key_code_for(smoke, "v", 0x09)?;
+            smoke.mark.set(smoke.trace.sent.borrow().len());
+            to_view(smoke, c"keyDown:", &*key_event(smoke, EVENT_KEY_DOWN, 0, "\u{F703}", RIGHT)?);
+            to_view(smoke, c"keyUp:", &*key_event(smoke, EVENT_KEY_UP, 0, "\u{F703}", RIGHT)?);
+            to_view(smoke, c"flagsChanged:", &*key_event(smoke, EVENT_FLAGS_CHANGED, cmd, "", COMMAND)?);
+            to_view(smoke, c"keyDown:", &*key_event(smoke, EVENT_KEY_DOWN, cmd, "v", v)?);
+            smoke.app.send_event(&*key_event(smoke, EVENT_KEY_UP, cmd, "v", v)?);
+            to_view(smoke, c"flagsChanged:", &*key_event(smoke, EVENT_FLAGS_CHANGED, 0x100, "", COMMAND)?);
+            smoke.stage.set(2);
+            Ok(Progress::Wait)
+        }
+        2 => {
+            let Some(inputs) = answered(smoke, smoke.mark.get()) else { return Ok(Progress::Wait) };
+            let pasted: Vec<Option<String>> = inputs
+                .iter()
+                .filter_map(|(_, kind, _)| match kind {
+                    InputKind::Key(k) => Some(k.clipboard.as_ref().and_then(|c| c.text.clone())),
+                    _ => None,
+                })
+                .collect();
+            let v = Some("hi書".to_string());
+            if pasted != [None, None, None, v, None, None] {
+                return Err(format!("the keys carried {pasted:?}"));
+            }
+            if value().as_deref() != Some("hi書hi書") {
+                return Ok(Progress::Wait);
+            }
+            smoke.mark.set(smoke.trace.sent.borrow().len());
+            action(smoke, c"paste:");
+            smoke.stage.set(3);
+            Ok(Progress::Wait)
+        }
+        _ => {
+            if value().as_deref() != Some("hi書hi書hi書") {
+                return Ok(Progress::Wait);
+            }
+            let sent = smoke.trace.sent.borrow();
+            let paste = sent.get(smoke.mark.get()..).and_then(<[_]>::first).map(|(_, kind)| kind);
+            match paste {
+                Some(InputKind::Clipboard(c))
+                    if c.command == ClipboardCommand::Paste && c.text.as_deref() == Some("hi書") =>
+                {
+                    Ok(Progress::Done)
+                }
+                other => Err(format!("the Edit menu's Paste sent {other:?}")),
+            }
         }
     }
 }

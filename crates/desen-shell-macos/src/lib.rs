@@ -10,6 +10,7 @@
 //! - [`text_input`]: the text-input session as AppKit's input system sees
 //!   it, and what its calls send.
 //! - [`frame_bytes`]: a frame as the image the window's layer shows.
+//! - [`files`]: files given to the app, with the references the shell keeps.
 //! - `platform` (macOS only): the AppKit bridge, the window and the app.
 //!
 //! `unsafe` is denied here and forbidden in every module outside the
@@ -19,6 +20,7 @@
 
 pub mod args;
 pub mod events;
+pub mod files;
 pub mod frame_bytes;
 pub mod keys;
 pub mod runtime;
