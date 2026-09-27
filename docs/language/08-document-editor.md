@@ -560,7 +560,7 @@ N(d) şunları değiştirmez:
 ### 5.4 Araçlar
 
 1. `format-package` N(d)'yi yazar ve `lines`'ı döndürür (§6.3).
-2. `check`, d ≠ N(d) olan her node için D6202 bildirir; fix-it node'u normal formuyla değiştirir. Editor her komutun sonucunu normal forma getirir, bu yüzden tuttuğu belge hep normal formdadır ve kayıtta kendiliğinden uygulanacak bir D6202 fix'i kalmaz ([10](10-diagnostics.md) §3.4). Parse edilen bir belge D6202 almaz (§5.3, madde 1).
+2. `check`, d ≠ N(d) olan her node için D6202 bildirir; fix-it node'u normal formuyla değiştirir. Editor her komutun sonucunu normal forma getirir, bu yüzden tuttuğu belge hep normal formdadır ve kayıtta kendiliğinden uygulanacak bir D6202 fix'i kalmaz ([10](10-diagnostics.md) §3.4). Parse edilen bir belge D6202 almaz (§5.3 madde 1).
 3. `desen fmt` vendor edilmemiş her `.dsn` dosyasını `fmt(t)` ile yazar ([09](09-engine-publish-security.md) §11). Default'a eşit hiçbir satırı silmez ve hiçbir cover'ı değiştirmez.
 4. Publish, byte'ları `fmt(t)`'ye eşit olmayan her dosyayı D6201 ile reddeder ([09](09-engine-publish-security.md) §10.1).
 
@@ -969,7 +969,7 @@ thing node-view
 
 > Geçici: Bu bölüm, ikinci tıklamayla instance'ın içine girme ve layers panel dahil, Desen Editor tasarlanana kadar geçicidir (§8.1 madde 6).
 
-1. **İsabet.** Pointer girdisi canvas yüzeyine gelir; çizilen node'lar passthrough'tur (§9.3). Editor isabet eden node H'yi kendisi bulur. Dilde nokta isabeti readout'u yoktur; geometry readout'ları paint sırasını ve boyanmış geometriyi değil, settled kutuyu bildirir ([schema/00](schema/00-model.md) §10.6). Bu yüzden H, MVP playground'unda da, yaklaşıktır: editor mount edilmiş ve effectively görünür node'ları belge ağacının ters pre-order'ında gezer ve `geometry.space.bounds(viewport)`'u noktayı içeren ilk node'u alır. `geometry.position.z`, clip eden ancestor'lar, rotate ve skew (sadece bounding box) ve yuvarlatılmış köşeler hesaba girmez ([mvp-subset.md](../mvp-subset.md)).
+1. **İsabet.** Pointer girdisi canvas yüzeyine gelir; çizilen node'lar passthrough'tur (§9.3). Editor isabet eden node H'yi kendisi bulur. Dilde nokta isabeti readout'u yoktur; geometry readout'ları paint sırasını ve boyanmış geometriyi değil, settled kutuyu bildirir ([schema/00](schema/00-model.md) §10 madde 6). Bu yüzden H, MVP playground'unda da, yaklaşıktır: editor mount edilmiş ve effectively görünür node'ları belge ağacının ters pre-order'ında gezer ve `geometry.space.bounds(viewport)`'u noktayı içeren ilk node'u alır. `geometry.position.z`, clip eden ancestor'lar, rotate ve skew (sadece bounding box) ve yuvarlatılmış köşeler hesaba girmez ([mvp-subset.md](../mvp-subset.md)).
 2. **Seviye ve kapsam.** Bir runtime identity'nin seviyesi içindeki `/.` sayısıdır; kapsamı, son `/.` adımından önceki kısmıdır. Seviye 0'daki node'lar page dosyasında yazılmış thing'lerdir ve kapsamları yoktur. Ancestor'lar runtime ağacındaki ancestor'lardır.
 3. **Seçim.** S seçili node olsun; S yoksa ya da bir belge thing'iyse (§8.2 madde 3) L = 0, aksi halde L S'nin seviyesidir.
    1. D, H'nin seviyesi L olan ve kapsamı S'ninkiyle aynı olan en derin ancestor-or-self'idir. Böyle bir node yoksa L = 0 olur ve D, H'nin seviyesi 0 olan en derin ancestor-or-self'idir.

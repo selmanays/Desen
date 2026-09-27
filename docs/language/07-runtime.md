@@ -102,7 +102,7 @@ Her task şu adımlarla çalışır:
 ### 3.3 Follow-up task'lar
 
 1. Core bazı task'ları kendisi oluşturur:
-   - bir `cancel` için `network.response` teslimi; bir sınır ya da eksik gesture chain yüzünden reddedilen bir `invoke`'un teslimi; unmount'ta cancel edilen timer'ların teslimi ([06](06-behavior.md), §8.4);
+   - bir `cancel` için `network.response` teslimi; bir sınır ya da eksik gesture chain yüzünden reddedilen bir `invoke`'un teslimi; unmount'ta cancel edilen timer'ların teslimi (§8.4, [06](06-behavior.md));
    - bir input'un ilk dispatch'inden sonra ürettiği dispatch'ler, örneğin bir `release`'ten sonraki `click` ya da ikincil bir press'ten sonraki `context`. Listesi [06](06-behavior.md) §4.9'dadır.
 2. Follow-up task'lar, onları oluşturan task'tan hemen sonra ve frame'in sıradaki task'ından önce, first-in first-out çalışır. Bir follow-up task'ın kendi follow-up task'ları da bu kurala uyar.
 3. Bir follow-up task, onu oluşturan task'ın gesture chain'ine aittir (§3.6).
@@ -647,7 +647,7 @@ thing confirm-clear
    - Engine'in kendi libm'i ve sayı yazdırması engine version'ının parçasıdır. Sayılar en kısa round-trip biçimiyle yazdırılır.
    - Layout ve paint aynı kurallara uyar.
 8. **Koleksiyonlar.** Map'ler insertion sırasını korur ve sort'lar stable'dır. Hiçbir şey hash sırasıyla dolaşılmaz.
-9. **Text.** Text girdiği her yerde NFC'ye normalize edilir: literal'ler ([01](01-syntax.md)), input, response'lar, clipboard ve dosya adları. Text'ler code point ile karşılaştırılır. Grapheme segmentasyonu, satır kırma ve bidi, engine'in sabitlediği Unicode version'ını kullanır (§14.10).
+9. **Text.** Text girdiği her yerde NFC'ye normalize edilir: literal'ler ([01](01-syntax.md)), input, response'lar, clipboard ve dosya adları. Text'ler code point ile karşılaştırılır. Grapheme segmentasyonu, satır kırma ve bidi, engine'in sabitlediği Unicode version'ını kullanır (§14 madde 10).
 10. **Engine version verisi.** Bu madde engine version verisinin tek sahibidir. Unicode, CLDR alt kümesi, IANA time-zone veritabanı (tzdb), CommonMark ve GFM version'ları engine version'ına sabittir. **Engine 1.0:** Unicode 16.0.0, CLDR 46 (Unicode 16.0 üzerine kurulu), tzdb 2025b, CommonMark 0.31.2, GFM 0.29. Bir engine minor'ü onları `since` ile günceller; bunlar major'ün sabitleri değildir ([09](09-engine-publish-security.md) §8.2).
 11. **Locale ve zone.** Environment bir BCP 47 locale'i ve bir IANA zone adı verir.
     - Formatlama locale'i her zaman environment'ın locale'idir. Mode'lar generic'tir: ayrılmış bir `locale` ekseni yoktur ve hiçbir mode formatlamayı değiştirmez ([04](04-state-data-contract.md) §7.3).
@@ -787,7 +787,7 @@ Bu sınırlar engine sabitleridir (§17); language major 1 içinde değişmez. H
 - `mono`: 400 ve 700 weight'leri, upright.
 - `emoji`: tek bir `COLR` version 0 face'i.
 - `sans` ve `mono` şu blokları kapsar: Basic Latin, Latin-1 Supplement, Latin Extended-A, Latin Extended-B, Latin Extended Additional, Greek and Coptic, Cyrillic, General Punctuation, Currency Symbols, Letterlike Symbols, Number Forms ve Arrows. `mono` ayrıca Box Drawing ve Block Elements'i kapsar.
-- `emoji`, engine'in sabitlediği Unicode version'ının (§14.10) her RGI emoji dizisini kapsar.
+- `emoji`, engine'in sabitlediği Unicode version'ının (§14 madde 10) her RGI emoji dizisini kapsar.
 - Başka hiçbir yazı sistemi bundle edilmez.
 
 **DEFAULT_ENVIRONMENT.** Canvas, headless koşular ve eksik environment alanları bu değeri kullanır. `responsive.*` readout'larının default'ları da buradan gelir ([schema/05](schema/05-motion-responsive-system-structure.md)). Type'ı `desen::Environment`'tır ([05](05-expressions-types-functions.md)).

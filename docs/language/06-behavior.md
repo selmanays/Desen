@@ -983,7 +983,7 @@ Watcher transaction'ları ve kuyruktaki emit'ler task'larının modality'sini de
 1. Bilgisayar kullanmanın evrensel yolları capability'lerin built-in davranışıdır. Tasarımcı onları tasarlamaz, ayarlamaz, açmaz. Bir thing ilgili capability'yi aldığında kendiliğinden gelirler.
 2. Tasarım onlara sıradan handler satırlarıyla tepki verebilir ve birini `prevent` ile iptal edebilir. Default her zaman platformun evrensel kuralıdır.
 3. Language 1'in built-in'leri §9.2'deki katalog ile row'ların `builtins` kolonundakilerdir (§4.1). Bunların dışındaki bir davranış built-in değildir; tasarımın işidir.
-4. **Platform.** Kurallar platformu ve shell'i izler: web shell tarayıcıyı, native shell'ler işletim sistemini ([schema/00](schema/00-model.md) §16.4). İşletim sisteminin kullanıcı ayarları (çift tıklama aralığı, tuş tekrarı, caret'in yanıp sönmesi, scroll satır boyu) environment ile gelir; engine sabitleri sadece fallback'tir ([07](07-runtime.md) §17). Platform başına activation tuşları §6.7'de, edit menüsü §5.9'dadır.
+4. **Platform.** Kurallar platformu ve shell'i izler: web shell tarayıcıyı, native shell'ler işletim sistemini ([schema/00](schema/00-model.md) §16 madde 4). İşletim sisteminin kullanıcı ayarları (çift tıklama aralığı, tuş tekrarı, caret'in yanıp sönmesi, scroll satır boyu) environment ile gelir; engine sabitleri sadece fallback'tir ([07](07-runtime.md) §17). Platform başına activation tuşları §6.7'de, edit menüsü §5.9'dadır.
 5. **Platform hissi ayar değildir.** Caret'in yanıp sönmesi, scroll momentum'u ve kenarda bounce ya da clamp engine davranışıdır; onları açan, kapatan ya da ayarlayan satır yoktur ([schema/03](schema/03-interaction-input.md)).
 
 ### 9.2 Capability başına kurallar

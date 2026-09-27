@@ -446,7 +446,7 @@ variables font: font
   code: mono
 ```
 
-Bir `text` collection'ı, örneğin çeviri metinlerini, mode başına tutabilir. Mode'lar generic'tir: aşağıdaki `locale` sıradan bir axis adıdır. Engine'in ayrılmış bir `locale` axis'i ve BCP-47 prefix fallback'i yoktur; mode'u `state.mode` seçer ([04](04-state-data-contract.md) §7). Formatlama locale'i her zaman environment'tan gelir ([07](07-runtime.md) §12). Localization stratejisi sonra kararlaştırılır (§8.9).
+Bir `text` collection'ı, örneğin çeviri metinlerini, mode başına tutabilir. Mode'lar generic'tir: aşağıdaki `locale` sıradan bir axis adıdır. Engine'in ayrılmış bir `locale` axis'i ve BCP-47 prefix fallback'i yoktur; mode'u `state.mode` seçer ([04](04-state-data-contract.md) §7). Formatlama locale'i her zaman environment'tan gelir ([07](07-runtime.md) §14 madde 11). Localization stratejisi sonra kararlaştırılır (§8.9).
 
 ```
 variables strings: text

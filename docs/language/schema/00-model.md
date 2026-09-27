@@ -31,7 +31,7 @@ Her domain dosyası her ontology kategorisi için bir tablo verir: `path | class
 | `eff` | `runtime: effective` | leaf, mode-group ve readout'ta `resolved`; diğerlerinde `no` |
 | `no-read` | `runtime: no` | `eff` gibi |
 | `read: T` | construct'ın `type`'ı T, `runtime: resolved` | `runtime: no` |
-| `global` | sütunu yok; sadece `meaning`'in parçasıdır (§10.9) | — |
+| `global` | sütunu yok; sadece `meaning`'in parçasıdır (§10 madde 9) | — |
 | `layout` | `layout` | `false` |
 | `range …`, `px only` | `range` (§13) | `none` |
 | `shorthand T → a, b` | `shorthand`, `covers` | `none`, `[]` |
@@ -135,7 +135,7 @@ Engine type adları `desen::SchemaEntry` ve `desen::SchemaArgument`'tır ve alan
 | `tokens` | hepsi | Token uygunluğu (§14). |
 | `since` | hepsi | `"major.minor"`. Language 1'in bütün satırları `"1.0"`'dır. Bir package'ın kullandığı entry'lerin en yüksek `since`'i required engine'e girer ([09-engine-publish-security](../09-engine-publish-security.md)). |
 | `order` | hepsi | Kardeşler arasındaki sıra (§5). |
-| `meaning` | hepsi | Satırın normatif açıklaması. `meaning` ve satır notları engine verisidir ve diagnostic mesajları gibi İngilizcedir ([10-diagnostics](../10-diagnostics.md) §1.8). |
+| `meaning` | hepsi | Satırın normatif açıklaması. `meaning` ve satır notları engine verisidir ve diagnostic mesajları gibi İngilizcedir ([10-diagnostics](../10-diagnostics.md) §1 madde 8). |
 
 Bir class'a uygulanmayan sütun boş değerini taşır: `none`, `false`, `[]` ya da `no`.
 
@@ -178,7 +178,7 @@ On iki class vardır.
 | `alias` | `none` | `none` | shorthand type'ının seçenekleri |
 | `mode-group` | alternative'lerinin union'ı | alternative'lerinden biri | `enum` (alternative'leri) |
 | `alternative` | `none` | `none` | `—` |
-| `readout` | `R` ya da `(p: T, …) → R`; parametreli bir readout'ta function'lardaki gibi overload imzaları, deneme sırasıyla | `R`'nin bir sabiti; §10.5'in istisnasında `none` (§10) | `read` |
+| `readout` | `R` ya da `(p: T, …) → R`; parametreli bir readout'ta function'lardaki gibi overload imzaları, deneme sırasıyla | `R`'nin bir sabiti; §10 madde 5'in istisnasında `none` (§10) | `read` |
 | `handler` | `action \| list<action>` | `none` | `key …; actions`; key almayan bir event'te `actions` |
 | `declaration` | `declarations`; `events.custom` için `event-declarations` | `none` | `entries` |
 | `construct` | `none`; `structure.each` için `repeat`; `read:` etiketlilerde okunan type | `none` | `structure.each` için `repeat`; `identity.name` için `name`; action ve ifade biçimleri için `operands …` (ifade ve action türleri olarak kurulurlar, §15.5); diğerleri `—` |
@@ -244,7 +244,7 @@ Domain segment'leri sabittir:
 
 ### 6.1 `none` "atanmamış" demektir
 
-1. Her leaf ve readout için: type optional'dır (`T?`) **ancak ve ancak** default `none` ise. Tek istisna §10.5'teki argument'ına düşen parametreli readout'tur.
+1. Her leaf ve readout için: type optional'dır (`T?`) **ancak ve ancak** default `none` ise. Tek istisna §10 madde 5'teki argument'ına düşen parametreli readout'tur.
 2. Default'undan farklı bir "X yok" anlamı gereken leaf bunun için bir symbol üyesi kullanır: `content.text.wrapping: off`, `content.image.fit: natural`, `navigation.transition: instant`, `scroll.pan.bounds: unbounded`, `interaction.focus.focus-scope.restore: skip`.
 3. `none` hiçbir zaman bir property ya da argument satırının bütün değeri değildir (D2112). Bir değeri temizlemek satırı siler. Bir değerin içinde, örneğin bir koşulun dalında, `none` yazılır ve bir seçenektir (§15.3).
 4. **Düşme.** Bir property değeri `none`'a değerlendiğinde, kapsadığı leaf'ler o değerlendirme için atanmamış kalır ve her biri bir sonraki aday kaynağa düşer. Bu optional olsun olmasın her leaf, group shorthand'i, alias, composite ve mode group için geçerlidir. Adayların sırası [03-things](../03-things.md)'tedir.
@@ -291,7 +291,7 @@ Alias, çocuğu olmayan ve shorthand'i parent group'unun bildirilen kardeş leaf
    | `appearance.border` | `width, color, style` | `{ width: length?, color: Paint?, style: (solid \| dashed \| dotted)? }` |
    | `content.text` | `font, weight, size, line-height` | `{ font: font?, weight: number?, size: number?, line-height: number? }` |
 
-   Composite type, çocukların satırlarındaki type'lardan türetilir (§14.5, [02-appearance-content](02-appearance-content.md) PA0); tablo ile satırlar ayrışırsa satırlar geçerlidir.
+   Composite type, çocukların satırlarındaki type'lardan türetilir (§14 madde 5, [02-appearance-content](02-appearance-content.md) PA0); tablo ile satırlar ayrışırsa satırlar geçerlidir.
 6. Composite bir group PathMap key'i, transition hedefi ya da spread key'i değildir (D2106); bu yerlerde çocukları ayrı key'lerle yazılır.
 7. Shadow bir composite group değildir: `appearance.effect.shadow` bir `list<Shadow>` leaf'idir ve token'ı doğrudan o type'tadır (§14).
 
@@ -409,7 +409,7 @@ Seçimin diğer mode'unun leaf'inin etkisi yoktur; mode literal ise D2105'tir.
 3. Başka her değer (bir koşul, bir `$`, `@`, `self` ya da `event` okuması, `structure.example` dışında bir `var()` ya da çağrı, `structure.example`'da sabit çağrı olmayan bir çağrı, örneğin `now()`) D2110'dur; `navigation.route` için D3404'tür. Static bir leaf için bir spread girişi D2110'dur; runtime'da oluşan bir map'te atlanır (R7015).
 4. Bu yüzden template'lik, instance'lık, slot işaretleri, standalone örnekler ve route'lar hiçbir zaman koşullu değildir.
 5. Static leaf'ler animatable, bind ya da token alan leaf'ler değildir ve ifade türleri sunmaz (§15.5). `structure.example`'ın alanları parameter type'larının sabit seçeneklerini, token'lar ve sabit çağrılar dahil, alır (§15.5).
-6. `structure.example`'ın satır type'ı `map<any>`'dir; checker değeri root'un parameter'larından türetilen record type'ına karşı kontrol eder ([03-things](../03-things.md) §6.3). §4.3'ün 6. kuralının tek istisnası budur.
+6. `structure.example`'ın satır type'ı `map<any>`'dir; checker değeri root'un parameter'larından türetilen record type'ına karşı kontrol eder ([03-things](../03-things.md) §6 madde 3). §4.3 madde 6'nın tek istisnası budur.
 
 ---
 
@@ -497,7 +497,7 @@ Leaf aralıkları satırlarındadır.
 | `record`, `record f: X; …` | Alan alan kurulan bir record; her alan kendi type'ının seçenekleriyle, ya da `f` alanı X'in seçenekleriyle; optional alanlar atlanabilir. Beklenen type'ı olmayan bir record literal'inin alan adları [08-document-editor](../08-document-editor.md) §8.6 madde 11'dedir. |
 | `chord` | Chord kurucusu ([06-behavior](../06-behavior.md) §6.2): `mod`, `cmd`, `ctrl`, `alt`, `shift`'ten bir modifier kümesi, bu sırayla yazılır ve `mod`'u `cmd` ya da `ctrl` ile birleştirmez; sonra modifier tuşu olmayan bir `keyname`. |
 | `keyname` | Bir key adı ([06-behavior](../06-behavior.md) §6.2): `named-key`'ler grammar sırasıyla, `ArrowStart` ve `ArrowEnd` dahil; sonra karakter tuşları, yani boşluk, `+` ve `A`–`Z` dışındaki yazdırılabilir ASCII; sonra `plus`. |
-| `locales` | Engine'in sabit CLDR verisindeki locale tag'leri, tag sırasıyla ([07-runtime](../07-runtime.md) §14.10). |
+| `locales` | Engine'in sabit CLDR verisindeki locale tag'leri, tag sırasıyla ([07-runtime](../07-runtime.md) §14 madde 10). |
 | `languages` | `highlight`'ın dilleri, text olarak, listelendikleri sırayla ([05-expressions-types-functions](../05-expressions-types-functions.md) §16.3). |
 | `params p: X; …`, `params —` | Bir request: action kurucusunda `invoke` hedefi olarak sunulur; named parameter `p` X'in seçeneklerini alır. `params —` parametresiz request'tir. |
 | `modes` | Mode map'leri için: bildirilmiş axis'ler, sonra seçilen axis'in mode'ları ([04-state-data-contract](../04-state-data-contract.md)). |
@@ -622,7 +622,7 @@ Bu bölümün satırları MVP'nin geçici metin yüzeyidir: değerler ve key'ler
    2. Aksi halde editor bir **bekleyen satır** yaratır. Belgeye yazılmaz; canonical key metniyle etiketlidir ve boş bir değer girdisi vardır. Key satırının girdisi temizlenir.
    3. Üye ancak bekleyen satırın değeri boş ya da `none` olmayan bir değer commit ettiğinde yazılır. Seçim thing'den ayrılınca bekleyen satır düşer.
    4. Keyed bir path'in var olan bir üyesi canonical key'iyle etiketli sıradan bir satırdır. Key'i düzenlenemez: argument'larını değiştirmek o satırı temizleyip yeni key'i key satırından eklemektir.
-4. **Değerler ve template katmanı.** Bir değerin commit'i ve instance satırında template katmanının gösterilmesi [08-document-editor](../08-document-editor.md) §8.9.3–§8.9.4'tedir. Bir instance satırı template'in değerine eşit olsa bile override olarak kalır; editor onu kendiliğinden silmez (§6.2).
+4. **Değerler ve template katmanı.** Bir değerin commit'i ve instance satırında template katmanının gösterilmesi [08-document-editor](../08-document-editor.md) §8.9 madde 3–4'tedir. Bir instance satırı template'in değerine eşit olsa bile override olarak kalır; editor onu kendiliğinden silmez (§6.2).
 5. **Playground.** Playground'un paneli sadece bir thing'in sabit satırlarını gösterir; key satırı, bekleyen satır ve argument satırı yoktur. Hangi satırların salt okunur olduğu [mvp.md](../../mvp.md)'nin kararıdır.
 
 ---
@@ -663,11 +663,11 @@ Engine kurulurken `data.schema` üzerinde bir lint çalışır. Bir ihlal engine
 2. **Ağaç.** Path'ler tektir; leaf'lerin çocuğu yoktur; her alternative'in bir entry'si vardır ve alternative'ler mode group type'ının üyeleridir; `order` kardeşler arasında tektir.
 3. **Major içinde değişmezlik.** Bir önceki engine minor'ının schema'sına göre hiçbir entry silinmez; sırası, class'ı, type'ı, default'u, `static`'i, `bind`'ı ve `range`'i değişmez. Yeni entry'ler kardeşlerinin sonuna eklenir ve `since`'leri yeni minor'dır.
 4. **Sütunlar class'a uyar** (§2, §3.2); uygulanmayan sütun boş değerindedir.
-5. **`none` kuralı** (§6.1): optional type ⇔ default `none`. Default type'ın bir sabitidir ve `range`'in içindedir. Tek istisna, argument'ına düşen parametreli readout'un `default: none`'ıdır (§10.5).
+5. **`none` kuralı** (§6.1): optional type ⇔ default `none`. Default type'ın bir sabitidir ve `range`'in içindedir. Tek istisna, argument'ına düşen parametreli readout'un `default: none`'ıdır (§10 madde 5).
 6. **Shorthand ve composite.** Shorthand type'ı record değildir; her covered leaf onu kabul eder; bir alias'ın `covers`'ı parent'ının kardeş leaf'leridir. `composite`'in elemanları çocuk segment'lerdir ve her biri leaf, shorthand'li group ya da alias'tır.
 7. **Listeler.** `activators` leaf path'leridir. Bind leaf'ler tam olarak §9.1'in listesi, static leaf'ler tam olarak §12'nin listesidir; ikisi de `animatable: false`'tur.
 8. **Handler'lar ve convention'lar.** `key` §15.6'nın biçimlerinden biridir; `arguments`'ta required olmayan her argument'ın `default`'u type'ının bir sabitidir, required olanınki `none`'dır; `bubbles` ve `activation` her event'te yazılıdır; `conventions`'daki her kimlik §16'nın kataloğundadır.
-9. **Options.** Facet §15.2'ye göre parse edilir; her biçim entry'nin type'ına uyar; `token ±T`'nin T'si `number` ya da `length`'tir; bir satırla atanabilen her entry'nin facet'i en az bir sabit ya da token seçeneği ya da `lvalue` üretebilir; static bir entry'nin facet'inde `lvalue` yoktur ve `token` sadece `structure.example`'ın alanlarında bulunur; §14'ün 4. maddesindeki her entry `tokens: true`'dur. Lint hiçbir satırdan literal default değer istemez (§15.4).
+9. **Options.** Facet §15.2'ye göre parse edilir; her biçim entry'nin type'ına uyar; `token ±T`'nin T'si `number` ya da `length`'tir; bir satırla atanabilen her entry'nin facet'i en az bir sabit ya da token seçeneği ya da `lvalue` üretebilir; static bir entry'nin facet'inde `lvalue` yoktur ve `token` sadece `structure.example`'ın alanlarında bulunur; §14 madde 4'teki her entry `tokens: true`'dur. Lint hiçbir satırdan literal default değer istemez (§15.4).
 10. **Sürüm.** `since` engine'in sürümünü geçmez. Language 1'in satırları `"1.0"`'dır.
 
 Reserved-word kuralına uyan yazımlar; satırlar sadece sağ sütundakileri kullanır:

@@ -549,7 +549,7 @@ Hiçbiri yüklenemezse shell boş bir pencere gösterir. App build'indeki `desen
 ### 8.2 `since`
 
 1. Her `data.schema` entry'si, function, event, action biçimi, type ve sözdizimi özelliği bir `since: "MAJOR.MINOR"` taşır. Language 1'in her şeyi `"1.0"`'dır.
-2. Engine'in sürüme bağlı verileri ([07](07-runtime.md) §14.10) ve BUNDLED_FONTS engine version'ının parçasıdır. Bir engine minor'ü onları `since` ile günceller. Bu güncellemeler bir package'ın required engine'ini yükseltmez.
+2. Engine'in sürüme bağlı verileri ([07](07-runtime.md) §14 madde 10) ve BUNDLED_FONTS engine version'ının parçasıdır. Bir engine minor'ü onları `since` ile günceller. Bu güncellemeler bir package'ın required engine'ini yükseltmez.
 3. Engine sabitleri bir major içinde hiç değişmez ([07](07-runtime.md)). Yeni davranış her zaman yeni bir path, function ya da biçimle gelir.
 
 ### 8.3 Engine version'ı

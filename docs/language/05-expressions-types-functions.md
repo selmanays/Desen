@@ -268,7 +268,7 @@ Değer beklenen tipe atanabilir değilse D2406'dır. Optional bir değer optiona
 1. **Tip.** `var(c.e)`'nin tipi, c collection'ının bildirdiği T tipidir ([02-package](02-package.md) §8.2). Bir token'ın tipi budur. Referansın belgede saklanması, çözümü ve mode seçimi [04-state-data-contract](04-state-data-contract.md)'tedir.
 2. **Literal ya da token.** Bir konum `var(c.e)`'yi T o konumun beklenen tipine atanabildiğinde (§3.7) kabul eder. Ayrı bir kural yoktur: color, length, number, duration, angle, font ve composite tipli her property hem literal'i hem token'ı alır ([../tokens.md](../tokens.md)).
 3. **Tip güvenliği.** Color bekleyen bir property'ye length token'ı vermek D2406'dır. `number` bir `length`'e atanabilir, tersi atanamaz.
-4. **Composite token'lar.** Composite token record tipli bir token'dır ([02-package](02-package.md) §8.6). Bir composite group'a verilir ve group'un composite type'ına sıradan record kurallarıyla (§3.7, 7. kural) atanabilir olmalıdır (D2406). Hangi group'ların composite olduğu, composite type'ları ve değerin çocuklara nasıl dağıldığı [schema/00-model](schema/00-model.md) §7.3'tedir.
+4. **Composite token'lar.** Composite token record tipli bir token'dır ([02-package](02-package.md) §8.6). Bir composite group'a verilir ve group'un composite type'ına sıradan record kurallarıyla (§3.7 madde 7) atanabilir olmalıdır (D2406). Hangi group'ların composite olduğu, composite type'ları ve değerin çocuklara nasıl dağıldığı [schema/00-model](schema/00-model.md) §7.3'tedir.
 5. **Sabit.** `var()` bir sabittir (§5.9).
 6. **Seçenekler.** T bir property'nin tipine atanabildiğinde token o property'nin options facet'inde görünür ([schema/00-model](schema/00-model.md) §15, [../agent.md](../agent.md)). Bir `number` ya da `length` collection'ının entry'leri onun adımlarıdır; engine'in ayrılmış scale adları yoktur ([02-package](02-package.md) §8.7). Package'ta tipi uyan token yokken sunulacak değerler açık sorudur ([schema/00-model](schema/00-model.md) §15.4).
 7. **Language 1'in kapsamı.** Language 1'de bir package sadece kendi collection'larını okur; `var()` package öneki almaz (D0102, [01-syntax](01-syntax.md) §6.10).
@@ -974,12 +974,12 @@ thing cart
 
 ### 14.6 Formatlama locale'i ve time zone
 
-1. **Locale.** Formatlama locale'i her zaman ortamın locale'idir: owner'ın okuduğu `responsive.preference.locale` ([07-runtime](07-runtime.md) §14.11). Mode'lar generic'tir: ayrılmış bir `locale` axis'i yoktur ve hiçbir mode formatlamayı etkilemez. Çeviri metinleri yine bir `text` collection'ının mode'larında tutulabilir ([02-package](02-package.md) §8.7). Yerelleştirme stratejisi sonra kararlaştırılır.
+1. **Locale.** Formatlama locale'i her zaman ortamın locale'idir: owner'ın okuduğu `responsive.preference.locale` ([07-runtime](07-runtime.md) §14 madde 11). Mode'lar generic'tir: ayrılmış bir `locale` axis'i yoktur ve hiçbir mode formatlamayı etkilemez. Çeviri metinleri yine bir `text` collection'ının mode'larında tutulabilir ([02-package](02-package.md) §8.7). Yerelleştirme stratejisi sonra kararlaştırılır.
 2. **Okuma.** Locale symbol'ü bir BCP 47 etiketi olarak okunur: `en-GB`.
 3. **Veri fallback'i.** Engine'in locale verisi olmayan bir etiket, veri bulunana kadar son alt etiketini düşürür; en sonda `en`'e düşer. Bu sadece engine'in CLDR verisini arar; mode seçiminde BCP 47 prefix geri düşüşü yoktur ([04-state-data-contract](04-state-data-contract.md) §7.2).
-4. **Veri.** Engine "modern" kapsamda CLDR verisi taşır: sayı sembolleri, gruplama, compact kalıpları, tarih ve saat kalıpları, gün ve ay adları, göreli zaman kalıpları. Engine 1.0'ın CLDR, tzdb, CommonMark ve GFM sürümleri [07-runtime](07-runtime.md) §14.10'dadır.
+4. **Veri.** Engine "modern" kapsamda CLDR verisi taşır: sayı sembolleri, gruplama, compact kalıpları, tarih ve saat kalıpları, gün ve ay adları, göreli zaman kalıpları. Engine 1.0'ın CLDR, tzdb, CommonMark ve GFM sürümleri [07-runtime](07-runtime.md) §14 madde 10'dadır.
 5. **Time zone** ortamın IANA zone'udur (`responsive.preference.time-zone`). Engine tzdb taşır; bilinmeyen bir zone UTC sayılır.
-6. Bu veri sürümleri engine sürümüne aittir; bir engine minor'ı onları `since` ile günceller ([07-runtime](07-runtime.md) §14.10).
+6. Bu veri sürümleri engine sürümüne aittir; bir engine minor'ı onları `since` ile günceller ([07-runtime](07-runtime.md) §14 madde 10).
 
 ### 14.7 Text
 
@@ -1250,7 +1250,7 @@ Bu function'lar package belgelerini ve tek değerleri işler. Editor, playground
 
 ### 16.2 `parse(t, markdown)`
 
-1. **Lehçe.** CommonMark ile GFM'in üç uzantısı: tablolar, strikethrough (`~~`) ve genişletilmiş autolink'ler. Engine 1.0'ın CLDR, tzdb, CommonMark ve GFM sürümleri [07-runtime](07-runtime.md) §14.10'dadır.
+1. **Lehçe.** CommonMark ile GFM'in üç uzantısı: tablolar, strikethrough (`~~`) ve genişletilmiş autolink'ler. Engine 1.0'ın CLDR, tzdb, CommonMark ve GFM sürümleri [07-runtime](07-runtime.md) §14 madde 10'dadır.
    - Task list item'ları desteklenmez; `[ ]` text olarak kalır.
    - Dipnotlar desteklenmez.
    - Blok ya da satır içi ham HTML literal text olarak kalır.

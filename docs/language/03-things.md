@@ -590,7 +590,7 @@ thing tag
    - `navigate NAME { … }` ve `open NAME { … }` record'u ([06](06-behavior.md));
    - route segment'leri ve query parameter'ları (§14);
    - editor'deki tek başına çizimde `structure.example` (§6).
-4. `navigate` ve `open` record'u screen'in argument'larıdır ve argument gibi check edilir: eksik required parameter D3001, parameter olmayan alan D3009, uymayan değer D2406'dır. Record'da `none` olan alan parameter'ı atanmamış bırakır (§4.2, madde 7).
+4. `navigate` ve `open` record'u screen'in argument'larıdır ve argument gibi check edilir: eksik required parameter D3001, parameter olmayan alan D3009, uymayan değer D2406'dır. Record'da `none` olan alan parameter'ı atanmamış bırakır (§4.2 madde 7).
 5. Screen parameter'ı `bind` olamaz (D3011).
 6. Şunlar sadece screen dosyalarında olur: `data.binding`, bir contract üyesine `invoke`, `navigate NAME`, `open NAME` (D3006) ve `state.persistence` (D3007).
 7. Screen root:
