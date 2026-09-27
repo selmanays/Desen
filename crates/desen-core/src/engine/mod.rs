@@ -3,3 +3,4 @@
 
 pub mod load;
 pub mod stream;
+pub mod style;
