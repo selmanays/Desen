@@ -819,6 +819,10 @@ fn members_without_a_usable_entry_are_unbound() {
     for member in ["archive", "logout"] {
         assert_eq!(adapter.unbound(member), Some(Unbound::InvalidFile));
     }
+    assert_eq!(
+        failure(&adapter, "archive"),
+        "`archive` has no binding: `bindings.json` breaks its rules; the deploy check names them."
+    );
     let wrong_package = MAIL_BINDINGS.replacen("acme/mail", "acme/other", 1);
     assert_eq!(
         Adapter::new(&package, Some(wrong_package.as_bytes())).unbound("archive"),
@@ -827,9 +831,11 @@ fn members_without_a_usable_entry_are_unbound() {
 
     // A missing or invalid entry unbinds its member only.
     let entry = MAIL_BINDINGS.replacen("/threads/{id}/archive", "/threads/{ident}/archive", 1);
+    let adapter = Adapter::new(&package, Some(entry.as_bytes()));
+    assert_eq!(adapter.unbound("archive"), Some(Unbound::InvalidEntry));
     assert_eq!(
-        Adapter::new(&package, Some(entry.as_bytes())).unbound("archive"),
-        Some(Unbound::InvalidEntry)
+        failure(&adapter, "archive"),
+        "`archive` has no binding: its entry in `bindings.json` breaks its rules; the deploy check names them."
     );
     let missing = MAIL_BINDINGS.replacen(
         "\"archive\": { \"post\": \"/threads/{id}/archive\", \"refreshes\": [\"threads\"] },",

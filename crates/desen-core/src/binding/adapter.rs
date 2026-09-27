@@ -38,12 +38,11 @@ impl Unbound {
         match self {
             Unbound::NoFile => "the app has no `bindings.json`".to_string(),
             Unbound::InvalidFile => {
-                "`bindings.json` breaks its rules; `desen check --bindings` names them".to_string()
+                "`bindings.json` breaks its rules; the deploy check names them".to_string()
             }
             Unbound::NoEntry => "`bindings.json` has no entry for it".to_string(),
             Unbound::InvalidEntry => {
-                "its entry in `bindings.json` breaks its rules; `desen check --bindings` names them"
-                    .to_string()
+                "its entry in `bindings.json` breaks its rules; the deploy check names them".to_string()
             }
             Unbound::Unsupported(what) => format!("this engine build does not run `{what}`"),
         }
