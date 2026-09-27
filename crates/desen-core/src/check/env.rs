@@ -1,0 +1,195 @@
+//! The type environment of a package: its `types.dsn` and contract types
+//! and every `desen::` engine type (spec 05 §3.3, §4).
+
+use std::collections::BTreeMap;
+use std::rc::Rc;
+
+use crate::types::engine::EngineTypes;
+use crate::types::lower::{NameContext, lower_text};
+use crate::types::{NamedType, Type, TypeEnv, TypeName};
+
+/// Engine types defined outside 05 §4 itself, as the chapters that own them
+/// write them (schema/00 §2, §18; schema/01, schema/02; 05 §16.1; 10 §2.1,
+/// §3.2). Bare uppercase names are engine names.
+const ENGINE_TYPE_TEXTS: &[(&str, &str)] = &[
+    ("Edge", "top | bottom | start | end | left | right"),
+    (
+        "Align",
+        "top-start | top | top-end | top-left | top-right | start | center | end | left | right \
+         | bottom-start | bottom | bottom-end | bottom-left | bottom-right",
+    ),
+    (
+        "Placement",
+        "top | top-start | top-end | top-left | top-right | bottom | bottom-start | bottom-end \
+         | bottom-left | bottom-right | left | left-top | left-bottom | right | right-top | right-bottom \
+         | start | start-top | start-bottom | end | end-top | end-bottom | center",
+    ),
+    ("Stop", "{ at: number, color: color }"),
+    (
+        "Gradient",
+        "{ kind: linear | radial | angular, stops: list<Stop>, angle: angle?, \
+         center: { x: length, y: length }?, radius: length?, offset: number? }",
+    ),
+    ("Paint", "color | Gradient"),
+    ("Shadow", "{ color: color, x: number?, y: number?, blur: number?, spread: number?, inset: boolean? }"),
+    (
+        "Filter",
+        "{ kind: brightness | contrast | saturate | grayscale | sepia | invert | hue-rotate, amount: number }",
+    ),
+    (
+        "Blend",
+        "normal | multiply | screen | overlay | darken | lighten | color-dodge | color-burn | hard-light \
+         | soft-light | difference | exclusion | hue | saturation | hue-saturation | luminosity",
+    ),
+    ("Border", "{ width: length?, color: Paint?, style: (solid | dashed | dotted)? }"),
+    ("Typography", "{ font: font?, weight: number?, size: number?, line-height: number? }"),
+    (
+        "RunStyle",
+        "{ font: font?, weight: number?, italic: boolean?, size: number?, tracking: length?, fill: Paint?, \
+         background: color?, decoration: (underline | strikethrough | overline)? }",
+    ),
+    (
+        "Run",
+        "{ start: number, end: number, kind: symbol?, link: text?, font: font?, weight: number?, \
+         italic: boolean?, size: number?, tracking: length?, fill: Paint?, background: color?, \
+         decoration: (underline | strikethrough | overline)? }",
+    ),
+    ("TextRange", "{ start: number, end: number }"),
+    ("TextMetrics", "{ lines: number, width: number, height: number, baseline: number }"),
+    (
+        "Shape",
+        "{ kind: rect | ellipse | line | curve | label | picture, x: number?, y: number?, width: number?, \
+         height: number?, x2: number?, y2: number?, radius: number?, data: text?, label: text?, font: font?, \
+         size: number?, weight: number?, picture: image?, fill: Paint?, stroke: Paint?, \
+         stroke-width: number?, opacity: number? }",
+    ),
+    ("MediaStatus", "empty | loading | ready | playing | ended | blocked | error"),
+    (
+        "Block",
+        "{ type: paragraph | heading | item-list | code | quote | rule | table, text: text, runs: list<Run>, \
+         level: number?, ordered: boolean?, start: number?, items: list<{ blocks: list<Block> }>?, \
+         blocks: list<Block>?, language: text?, rows: list<list<{ text: text, runs: list<Run> }>>?, \
+         alignments: list<(start | center | end)?>? }",
+    ),
+    ("SchemaArgument", "{ name: text, type: text, default: any, required: boolean }"),
+    (
+        "SchemaEntry",
+        "{ path: path, class: leaf | group | alias | mode-group | alternative | readout | handler \
+         | declaration | construct | value | function | request, type: text?, default: any, static: boolean, \
+         bind: no | held | edge, shorthand: text?, covers: list<path>, composite: list<text>, \
+         activators: list<path>, alternatives: list<symbol>, runtime: no | resolved | effective, \
+         animatable: boolean, frame: boolean, layout: boolean, range: text?, key: text?, \
+         arguments: list<SchemaArgument>, payload: text?, bubbles: boolean, builtins: list<text>, \
+         activation: yes | no | matching-press | inherit, conventions: list<text>, gesture: boolean, \
+         permission: symbol?, env: boolean, syntax: text?, options: text, tokens: boolean, since: text, \
+         order: number, meaning: text }",
+    ),
+    (
+        "LanguageNode",
+        "{ name: text, kind: node | op | type | construct | word, fields: map<text>, text: text?, \
+         path: path?, values: list<any>, since: text }",
+    ),
+    (
+        "Edit",
+        "{ op: replace | remove | insert | rename | replace-text | rename-file | remove-file, target: text, \
+         value: any, field: text?, index: number?, name: text?, line: number?, column: number?, \
+         end-line: number?, end-column: number? }",
+    ),
+    (
+        "Diagnostic",
+        "{ code: text, severity: error | warning, message: text, file: text, line: number?, column: number?, \
+         end-line: number?, end-column: number?, identity: text?, related: list<{ message: text, file: text, \
+         line: number?, column: number?, end-line: number?, end-column: number?, identity: text? }>, \
+         fixes: list<{ label: text, edits: list<Edit> }>, task: number?, time: time? }",
+    ),
+];
+
+/// Every engine type of language 1 that has a definition in the spec.
+/// `desen::Package` and the document node types of spec 08 §1 are not
+/// registered yet: they only appear in the editor functions that are
+/// outside the first engine (docs/mvp-subset.md).
+pub fn engine_types() -> EngineTypes {
+    let mut types = EngineTypes::new();
+    for (name, text) in ENGINE_TYPE_TEXTS {
+        // The texts are fixed engine data; a failure is a bug the tests catch.
+        if let Ok(ty) = lower_text(text, NameContext::Schema) {
+            types.insert(name, ty);
+        }
+    }
+    types
+}
+
+/// A package's named types: the engine types and the package's own
+/// `types.dsn` and `contract.dsn` types (`TypeEnv`).
+#[derive(Debug, Clone)]
+pub struct PackageTypes {
+    engine: EngineTypes,
+    local: BTreeMap<Rc<str>, NamedType>,
+}
+
+impl Default for PackageTypes {
+    fn default() -> Self {
+        PackageTypes::new()
+    }
+}
+
+impl PackageTypes {
+    /// The engine types only.
+    pub fn new() -> Self {
+        PackageTypes { engine: engine_types(), local: BTreeMap::new() }
+    }
+
+    /// Adds or replaces a package type.
+    pub fn insert_local(&mut self, name: &str, key: Option<Rc<str>>, definition: Type) {
+        let type_name = TypeName::local(name);
+        self.local.insert(name.into(), NamedType { name: type_name, key, definition });
+    }
+
+    pub fn local(&self, name: &str) -> Option<&NamedType> {
+        self.local.get(name)
+    }
+
+    pub fn engine(&self) -> &EngineTypes {
+        &self.engine
+    }
+
+    /// The package type names, in byte order.
+    pub fn local_names(&self) -> impl Iterator<Item = &str> {
+        self.local.keys().map(|name| &**name)
+    }
+}
+
+impl TypeEnv for PackageTypes {
+    fn named(&self, name: &TypeName) -> Option<&NamedType> {
+        match name.package.as_deref() {
+            Some("desen") => self.engine.named(name),
+            Some(_) => None,
+            None => self.local.get(&name.name),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::types::assignable;
+
+    #[test]
+    fn every_engine_type_text_lowers() {
+        for (name, text) in ENGINE_TYPE_TEXTS {
+            assert!(lower_text(text, NameContext::Schema).is_ok(), "{name}");
+        }
+        let types = engine_types();
+        for name in ["Paint", "SchemaEntry", "SchemaArgument", "Diagnostic", "Edit", "Align", "Block"] {
+            assert!(types.get(name).is_some(), "{name}");
+        }
+    }
+
+    #[test]
+    fn colors_are_paints() {
+        let env = PackageTypes::new();
+        let paint = Type::Named(TypeName::engine("Paint"));
+        assert!(assignable(&Type::Color, &paint, &env));
+        assert!(!assignable(&Type::Text, &paint, &env));
+    }
+}

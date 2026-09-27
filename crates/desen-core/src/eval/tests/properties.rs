@@ -303,3 +303,19 @@ fn random_expressions_never_panic() {
         let _ = evaluate(&value, &mut Locals::new(), &mut env);
     }
 }
+
+#[test]
+fn the_deepest_parsed_expressions_fit_a_small_stack() {
+    // The parser keeps values within 128 levels; evaluating the deepest
+    // shapes must fit well inside a 1 MiB stack (the web shell's).
+    let sums = (0..60).fold("1".to_string(), |inner, _| format!("abs({inner} + 1)"));
+    let lambdas = (0..40).fold("1".to_string(), |inner, i| format!("sum(map([1], $x{i} -> {inner}))"));
+    for source in [&sums, &lambdas] {
+        assert!(crate::syntax::parse_expr(source).is_ok(), "{source}");
+    }
+    let handle = std::thread::Builder::new()
+        .stack_size(1 << 20)
+        .spawn(move || (run(&sums).ok() == Some(num(61.0)), run(&lambdas).ok() == Some(num(1.0))))
+        .unwrap();
+    assert_eq!(handle.join().unwrap(), (true, true));
+}

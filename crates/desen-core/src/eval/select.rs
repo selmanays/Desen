@@ -11,13 +11,59 @@
 
 use std::rc::Rc;
 
-use super::env::{EvalError, EvalResult};
+use super::env::{Env, EvalError, EvalResult, Locals};
+use super::evaluate;
 use super::limits::{VALUE_NESTING, too_deep};
 use super::ops::equal;
+use crate::syntax::node::Node;
 use crate::value::{Record, Value};
 
 /// The field that links a tree node to its children.
 pub const CHILDREN: &str = "children";
+
+/// A resolved lvalue (01 §6.9): the `$name` it starts with and its steps,
+/// with every index and selector value already evaluated.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Lvalue {
+    pub name: Rc<str>,
+    pub steps: Vec<Step>,
+}
+
+/// Resolves a write target: a `var` followed by `member`, `index` and
+/// `select` nodes. The index and selector expressions are evaluated from
+/// the base outwards, left to right (06 §2.2 item 2), before the runtime
+/// applies the write with [`update`]. Anything else is D0112.
+pub fn lvalue(target: &Value, locals: &mut Locals, env: &mut dyn Env) -> EvalResult<Lvalue> {
+    let not_lvalue =
+        || EvalError::new("D0112", "The write target is not a `$name` followed by `.f`, `[i]` or selectors.");
+    let mut chain: Vec<&Node> = Vec::new();
+    let mut current = target.as_node().ok_or_else(not_lvalue)?;
+    let name = loop {
+        match current {
+            Node::Var { name } => break name.clone(),
+            Node::Member { target, .. } | Node::Index { target, .. } | Node::Select { target, .. } => {
+                chain.push(current);
+                current = target.as_node().ok_or_else(not_lvalue)?;
+            }
+            _ => return Err(not_lvalue()),
+        }
+    };
+    let mut steps = Vec::with_capacity(chain.len());
+    for node in chain.into_iter().rev() {
+        steps.push(match node {
+            Node::Member { name, .. } => Step::Field(name.clone()),
+            Node::Index { index, .. } => Step::Index(evaluate(index, locals, env)?),
+            Node::Select { field, value, tree: false, .. } => {
+                Step::Select { field: field.clone(), value: evaluate(value, locals, env)? }
+            }
+            Node::Select { field, value, .. } => {
+                Step::Tree { field: field.clone(), value: evaluate(value, locals, env)? }
+            }
+            _ => return Err(not_lvalue()),
+        });
+    }
+    Ok(Lvalue { name, steps })
+}
 
 /// One step of a read or an lvalue after its base.
 #[derive(Debug, Clone, PartialEq)]

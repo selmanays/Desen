@@ -260,7 +260,14 @@ impl<'a> Eval<'a> {
         // The outer member node is already charged; the inner ones are not
         // evaluated through `node`.
         self.env.step(names.len() as u64 - 1)?;
-        let mut current = self.value(base)?;
+        let base = self.value(base)?;
+        self.read_path(base, &names)
+    }
+
+    /// Reads `names` below `current`: on a thing the longest schema path is
+    /// a capability read and `.parent` is the parent relation; elsewhere
+    /// each name is a field; `none` stays `none` (05 §6.9, §8.1).
+    pub(crate) fn read_path(&mut self, mut current: Value, names: &[Rc<str>]) -> EvalResult<Value> {
         let mut i = 0;
         while let Some(name) = names.get(i) {
             match &current {
@@ -405,10 +412,12 @@ impl<'a> Eval<'a> {
                 cast::type_test(value, ty, self.env.types())
             }
             (Some(Node::Hole), _) => Err(not_a_value(&Node::Hole)),
-            (Some(Node::Qualified { package, name }), _) => Err(EvalError::new(
-                "R7006",
-                format!("The dependency asset `{package}::{name}` has no runtime value in this engine."),
-            )),
+            // Asset values here are the running package's stems (05 §5.3
+            // item 5), so none of them is a dependency's asset.
+            (Some(Node::Qualified { .. }), _) => {
+                self.env.step(1)?;
+                Ok(false)
+            }
             (Some(Node::Tuple { .. }) | Some(Node::TypeTest { .. }), _) => Ok(false),
             (Some(other), _) => Err(not_a_value(other)),
             (None, Subject::One(value)) => {

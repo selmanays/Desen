@@ -83,6 +83,38 @@ fn writes_resolve_every_step() {
 }
 
 #[test]
+fn lvalues_resolve_their_selectors_left_to_right() {
+    use crate::eval::select::{Lvalue, lvalue};
+    use crate::syntax::node::Node;
+    let action = crate::syntax::parse_value(
+        "events.on.assign",
+        "set $document[tree id: $selection].properties[\"{$entry.path}\"] = event.value",
+    )
+    .unwrap();
+    let Some(Node::Set { target, .. }) = action.as_node() else { panic!("not a set") };
+    let mut env = FakeEnv::new()
+        .var("selection", text("a"))
+        .var("entry", record(&[("path", Value::path("appearance.fill.color"))]));
+    let resolved = lvalue(target, &mut Locals::new(), &mut env).unwrap();
+    assert_eq!(
+        resolved,
+        Lvalue {
+            name: "document".into(),
+            steps: vec![
+                tree("id", text("a")),
+                field("properties"),
+                Step::Index(text("appearance.fill.color"))
+            ],
+        }
+    );
+    let written = set(&doc(), &resolved.steps, num(1.0)).unwrap();
+    let props = read(&read(&written, &tree("id", text("a"))), &field("properties"));
+    assert_eq!(props, record(&[("x", num(1.0)), ("appearance.fill.color", num(1.0))]));
+    let not_lvalue = parse("f($x).y");
+    assert_eq!(lvalue(&not_lvalue, &mut Locals::new(), &mut env).unwrap_err().code, "D0112");
+}
+
+#[test]
 fn writes_keep_values_within_the_nesting_limit() {
     let mut deep = Value::list(Vec::new());
     for _ in 0..253 {

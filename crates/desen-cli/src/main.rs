@@ -6,6 +6,7 @@
 
 use std::process::ExitCode;
 
+mod package;
 mod serve;
 
 fn main() -> ExitCode {
@@ -15,6 +16,13 @@ fn main() -> ExitCode {
             print_usage();
             ExitCode::SUCCESS
         }
+        // The CLI's engine version (09 §11 item 6).
+        Some("--version") => {
+            let (major, minor, patch) = desen_core::engine::load::ENGINE_VERSION;
+            println!("desen {major}.{minor}.{patch}");
+            ExitCode::SUCCESS
+        }
+        Some(command @ ("check" | "fmt")) => package_command(command, &args[1..]),
         Some("serve") => match serve::parse_args(&args[1..]).and_then(|options| serve::run(&options)) {
             Ok(()) => ExitCode::SUCCESS,
             Err(message) => {
@@ -31,7 +39,45 @@ fn main() -> ExitCode {
     }
 }
 
+fn package_command(command: &str, args: &[String]) -> ExitCode {
+    let check = command == "check";
+    let usage = if check { package::CHECK_USAGE } else { package::FMT_USAGE };
+    let options = match package::parse_args(args, check) {
+        Ok(options) => options,
+        Err(message) => {
+            eprintln!("desen {command}: {message}");
+            eprintln!("usage: {usage}");
+            return ExitCode::from(2);
+        }
+    };
+    let cwd = match std::env::current_dir() {
+        Ok(cwd) => cwd,
+        Err(e) => {
+            eprintln!("desen {command}: {e}");
+            return ExitCode::from(2);
+        }
+    };
+    let (output, exit) = if check { package::check(&options, &cwd) } else { package::fmt(&options, &cwd) };
+    match exit {
+        package::Exit::Ok => {
+            print!("{output}");
+            ExitCode::SUCCESS
+        }
+        package::Exit::Failed => {
+            print!("{output}");
+            ExitCode::from(1)
+        }
+        package::Exit::Usage => {
+            eprint!("{output}");
+            eprintln!("usage: {usage}");
+            ExitCode::from(2)
+        }
+    }
+}
+
 fn print_usage() {
     println!("usage: desen <command>");
+    println!("  {}", package::CHECK_USAGE);
+    println!("  {}", package::FMT_USAGE);
     println!("  {}", serve::USAGE);
 }
