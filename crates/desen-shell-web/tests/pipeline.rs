@@ -1,6 +1,9 @@
 //! The drawing pipeline without a runtime: resolved leaves → layout →
 //! paint → the CPU renderer, on the playground's frame (docs/mvp.md).
 
+// Test helpers outside `#[test]` functions may unwrap.
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
