@@ -6,5 +6,6 @@
 
 pub mod archive;
 pub mod math;
+pub mod number;
 pub mod rng;
 pub mod sha256;
