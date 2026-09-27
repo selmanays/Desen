@@ -26,6 +26,7 @@
 //! Positions are logical window px (viewport space) unless stated.
 
 pub mod constants;
+pub mod focus;
 pub mod keys;
 pub mod pointer;
 pub mod scroll;
