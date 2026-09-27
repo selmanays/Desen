@@ -113,7 +113,32 @@ pub unsafe fn observe(view: *mut Object) {
     }
 }
 
-/// Undoes [`observe`]; harmless when there is nothing to undo.
+/// Has `view`'s `desenWillTerminate:` called when the app is about to
+/// end: it ends with `exit`, which runs no destructor.
+///
+/// # Safety
+/// As for [`observe`], for `desenWillTerminate:`.
+pub unsafe fn observe_termination(view: *mut Object) {
+    let Ok(cls) = ClassRef::get(c"NSNotificationCenter") else { return };
+    // SAFETY: `+defaultCenter` returns the +0 shared center;
+    // `-addObserver:selector:name:object:` takes (id, SEL,
+    // NSNotificationName nullable, id nullable) and keeps the observer
+    // unretained; the name is an immutable global string; the caller
+    // vouches for the selector and for stopping.
+    unsafe {
+        let center: *mut Object = send(cls.as_object(), sel!(c"defaultCenter"), ());
+        if !center.is_null() {
+            send::<_, ()>(
+                center,
+                sel!(c"addObserver:selector:name:object:"),
+                (view, sel!(c"desenWillTerminate:"), ffi::NSApplicationWillTerminateNotification, nil()),
+            );
+        }
+    }
+}
+
+/// Undoes [`observe`] and [`observe_termination`]; harmless when there is
+/// nothing to undo.
 ///
 /// # Safety
 /// `view` is a live object.

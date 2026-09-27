@@ -138,7 +138,8 @@ extern "C" fn after_last_window(_this: Id_, _cmd: Sel, _app: Id_) -> BOOL {
     NO
 }
 
-/// Quit needs no waiting: stored values are written synchronously.
+/// Quit needs no waiting: the view writes every queued stored value when
+/// the app will terminate (`NSApplicationWillTerminateNotification`).
 extern "C" fn should_terminate(_this: Id_, _cmd: Sel, _app: Id_) -> usize {
     TERMINATE_NOW
 }
@@ -208,6 +209,11 @@ fn start(mt: MainThread, options: &Options) -> Result<(ExitCode, Option<Weak<Tra
     let mut clock = Clock::new();
     let frame_name = data.frame_name();
     let mut session = Session::open(clock.now(), archives, data);
+    // A tick never waits for the disk; without a thread for it, stored
+    // values are written as they come.
+    if !session.write_in_background() {
+        report("stored values are written on the main thread: no thread could be made for them");
+    }
     for problem in session.take_problems() {
         report(&problem.0);
     }

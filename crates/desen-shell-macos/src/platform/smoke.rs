@@ -773,11 +773,13 @@ fn drop_thing(smoke: &Smoke) -> Result<Progress, String> {
     if !repainted(smoke, DROP_BOX) {
         return Ok(Progress::Wait);
     }
+    // Stored values go to disk on a thread of their own: the file comes
+    // soon after the frame.
     let data =
         smoke.view.with_state(|s| s.with_session(|s| s.data().clone())).flatten().ok_or("no session")?;
     let stored = std::fs::read_dir(data.storage()).map(|d| d.count()).unwrap_or(0);
     if stored == 0 {
-        return Err("the new thing's document was not stored".into());
+        return Ok(Progress::Wait);
     }
     Ok(Progress::Done)
 }

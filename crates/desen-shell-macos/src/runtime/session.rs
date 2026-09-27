@@ -20,7 +20,7 @@ use desen_shell::host::{FrameReport, Host, HostOutput, ShellRequest};
 use super::Problem;
 use super::environment::{PlatformSettings, Readings, diff};
 use super::load::{Archives, Source, load};
-use super::storage::{DataDir, DiskStorage};
+use super::storage::{DataDir, DiskStorage, StorageWriter, StoreOp};
 use super::ticks::{TickPlanner, Wake};
 
 /// What one tick brought that the platform acts on. Stored values are
@@ -42,6 +42,9 @@ pub struct Session {
     planner: TickPlanner,
     data: DataDir,
     storage: DiskStorage,
+    /// The thread stored values are written on, once the platform asked
+    /// for it; until then they are written as they come.
+    writer: Option<StorageWriter>,
     source: Option<Source>,
     /// The platform's latest readings.
     readings: Option<Readings>,
@@ -75,6 +78,7 @@ impl Session {
             planner: TickPlanner::new(),
             data,
             storage,
+            writer: None,
             source,
             readings: None,
             settings: PlatformSettings::default(),
@@ -149,6 +153,26 @@ impl Session {
         self.cursors = cursors;
     }
 
+    /// Writes stored values on a thread of their own from now on, so a
+    /// tick never waits for the disk. Returns whether it does: without a
+    /// thread they keep being written as they come.
+    pub fn write_in_background(&mut self) -> bool {
+        if self.writer.is_none() {
+            self.writer = StorageWriter::start(self.storage.clone());
+        }
+        self.writer.is_some()
+    }
+
+    /// Waits until every stored value sent so far is on disk: before the
+    /// app ends, which runs no destructor.
+    pub fn flush_storage(&mut self) {
+        if let Some(writer) = &self.writer {
+            writer.flush();
+            let problems = writer.take_problems();
+            self.problems.extend(problems);
+        }
+    }
+
     /// Sends `launch` (09 §4.3): `seed`, the whole environment from the
     /// readings, every stored value, no deep link, and the platform's own
     /// cursors. Returns whether it launched: it needs a loaded archive and
@@ -201,13 +225,21 @@ impl Session {
         }
         let mut requests = Vec::new();
         for request in report.requests {
-            let written = match request {
-                ShellRequest::StorageWrite { key, value } => self.storage.write(&key, &value),
-                ShellRequest::StorageDelete { key } => self.storage.delete(&key),
+            let op = match request {
+                ShellRequest::StorageWrite { key, value } => StoreOp::Write { key, value },
+                ShellRequest::StorageDelete { key } => StoreOp::Delete { key },
                 other => {
                     requests.push(other);
+                    continue;
+                }
+            };
+            let written = match (&self.writer, op) {
+                (Some(writer), op) => {
+                    writer.push(op);
                     Ok(())
                 }
+                (None, StoreOp::Write { key, value }) => self.storage.write(&key, &value),
+                (None, StoreOp::Delete { key }) => self.storage.delete(&key),
             };
             if let Err(problem) = written {
                 self.problems.push(problem);
@@ -253,8 +285,12 @@ impl Session {
         self.frame_density
     }
 
-    /// What went wrong since the last call, for the platform to report.
+    /// What went wrong since the last call, for the platform to report:
+    /// the background writer's failures too.
     pub fn take_problems(&mut self) -> Vec<Problem> {
+        if let Some(writer) = &self.writer {
+            self.problems.extend(writer.take_problems());
+        }
         std::mem::take(&mut self.problems)
     }
 
@@ -548,6 +584,38 @@ mod tests {
         let seen = core.seen.borrow();
         let MessageBody::Launch(launch) = &seen[1].body else { panic!("launch second") };
         assert_eq!(launch.storage, [([2; 32], b"two again".to_vec())]);
+    }
+
+    #[test]
+    fn stored_values_can_be_written_in_the_background() {
+        let temp = TempDir::new("session-background");
+        let (mut s, core) = session(&temp);
+        assert!(s.write_in_background());
+        s.set_readings(2.0, readings(300.0, 1.0));
+        s.launch(3.0, 7);
+        core.requests.borrow_mut().extend([
+            Request::StorageWrite { key: [3; 32], value: b"three".to_vec() },
+            Request::ClipboardWrite { text: "x".into() },
+            Request::StorageWrite { key: [3; 32], value: b"three again".to_vec() },
+        ]);
+        let ticked = s.tick(4.0);
+        assert_eq!(ticked.requests, [ShellRequest::ClipboardWrite { text: "x".into() }]);
+        s.flush_storage();
+        let (values, problems) = DiskStorage::new(temp.0.join("storage")).snapshot();
+        assert!(problems.is_empty());
+        assert_eq!(values, [([3; 32], b"three again".to_vec())]);
+        // A failure comes back as a problem: a folder where the value goes.
+        fs::create_dir_all(temp.0.join("storage").join(desen_core::base::sha256::to_hex(&[4; 32]))).unwrap();
+        core.requests.borrow_mut().push(Request::StorageWrite { key: [4; 32], value: b"four".to_vec() });
+        s.tick(5.0);
+        s.flush_storage();
+        assert_eq!(s.take_problems().len(), 1);
+        // Dropping the session writes what is queued.
+        core.requests.borrow_mut().push(Request::StorageWrite { key: [5; 32], value: b"five".to_vec() });
+        s.tick(6.0);
+        drop(s);
+        let (values, _) = DiskStorage::new(temp.0.join("storage")).snapshot();
+        assert!(values.contains(&([5; 32], b"five".to_vec())));
     }
 
     #[test]

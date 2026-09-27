@@ -207,7 +207,7 @@ fn view_methods_match_appkit() {
     }
     assert_eq!(
         own,
-        ["desenFrame:", "desenTimer:", "desenSettingsChanged:", "desenShowEditMenu:"],
+        ["desenFrame:", "desenTimer:", "desenSettingsChanged:", "desenWillTerminate:", "desenShowEditMenu:"],
         "every other method is AppKit's"
     );
 }

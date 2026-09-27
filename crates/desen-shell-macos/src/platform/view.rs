@@ -365,6 +365,7 @@ pub fn methods() -> Vec<Method> {
         method(c"desenFrame:", desen_frame as Event),
         method(c"desenTimer:", desen_timer as Event),
         method(c"desenSettingsChanged:", settings_changed as Event),
+        method(c"desenWillTerminate:", will_terminate as Event),
         method(c"viewDidChangeEffectiveAppearance", appearance_changed as Plain),
         method(c"dealloc", dealloc as Plain),
         // NSWindowDelegate.
@@ -460,9 +461,13 @@ impl DesenView {
         let timer = unsafe { NSTimer::repeating(TIMER_INTERVAL_S, this, sel!(c"desenTimer:"))? };
         timer.set_fire_date(&*NSDate::distant_future()?);
         NSRunLoop::main()?.add_common(&timer);
-        // SAFETY: the view's `desenSettingsChanged:` takes one object; the
-        // view stops observing when its window closes and in `dealloc`.
-        unsafe { settings::observe(this) };
+        // SAFETY: the view's `desenSettingsChanged:` and
+        // `desenWillTerminate:` take one object; the view stops observing
+        // when its window closes and in `dealloc`.
+        unsafe {
+            settings::observe(this);
+            settings::observe_termination(this);
+        }
         self.with_state(|s| {
             *s.link.borrow_mut() = Some(link);
             *s.timer.borrow_mut() = Some(timer);
@@ -1050,6 +1055,24 @@ extern "C" fn settings_changed(this: Id_, _cmd: Sel, _notification: Id_) {
         });
         state.deliver(Pending::Settings(settings::platform_settings()));
         after_messages(state);
+    })
+}
+
+/// The app is about to end, with `exit`: every stored value still queued
+/// goes to disk now (04 §3.4), since no destructor runs.
+extern "C" fn will_terminate(this: Id_, _cmd: Sel, _notification: Id_) {
+    autoreleasepool(|| {
+        let Some(state) = state_of(this) else { return };
+        let problems = state.with_session(|s| {
+            s.flush_storage();
+            s.take_problems()
+        });
+        for problem in problems.into_iter().flatten() {
+            report(&problem.0);
+        }
+        if state.trace.is_some() {
+            report("smoke: quit: the stored values are on disk");
+        }
     })
 }
 
