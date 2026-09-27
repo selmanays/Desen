@@ -88,12 +88,13 @@ pub(crate) struct ThingRec {
 
 /// The nodes of a thing's resolved leaves (03 §11), made on first read:
 /// one per leaf its definition's lines, spreads or the engine can give a
-/// value (`Def::leaves`). Every other leaf is its schema default for as
-/// long as the thing stays mounted and needs no node; the presence cell
-/// stands in for them.
+/// value, in that leaf's slot of `Def::leaves`. Every other leaf is its
+/// schema default for as long as the thing stays mounted and needs no
+/// node; the presence cell stands in for them.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct LeafNodes {
-    nodes: BTreeMap<Leaf, NodeId>,
+    /// By slot; empty until the first node.
+    nodes: Vec<Option<NodeId>>,
     /// Made by the first leaf read since the thing mounted or its nodes
     /// were last removed, and removed with them. A read of a leaf without
     /// a node depends on it, as it would on that leaf's own node; that it
@@ -102,12 +103,18 @@ pub(crate) struct LeafNodes {
 }
 
 impl LeafNodes {
-    pub fn get(&self, leaf: Leaf) -> Option<NodeId> {
-        self.nodes.get(&leaf).copied()
+    pub fn get(&self, slot: usize) -> Option<NodeId> {
+        self.nodes.get(slot).copied().flatten()
     }
 
-    pub fn insert(&mut self, leaf: Leaf, node: NodeId) {
-        self.nodes.insert(leaf, node);
+    /// Puts a node in a slot of a definition with `slots` of them.
+    pub fn insert(&mut self, slot: usize, slots: usize, node: NodeId) {
+        if self.nodes.len() <= slot {
+            self.nodes.resize(slots.max(slot + 1), None);
+        }
+        if let Some(entry) = self.nodes.get_mut(slot) {
+            *entry = Some(node);
+        }
     }
 
     pub fn presence(&self) -> Option<NodeId> {
@@ -126,7 +133,7 @@ impl LeafNodes {
 
     /// Every node held: the leaves' and the presence cell.
     pub fn values(&self) -> impl Iterator<Item = &NodeId> {
-        self.nodes.values().chain(&self.presence)
+        self.nodes.iter().flatten().chain(&self.presence)
     }
 
     pub fn clear(&mut self) {

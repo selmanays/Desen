@@ -383,8 +383,8 @@ fn finish(cx: &mut Cx<'_>, leaf: Leaf, info: &LeafInfo, value: Value, identity: 
 /// they recompute as they would through the leaf's own node.
 pub(crate) fn leaf(cx: &mut Cx<'_>, g: &mut G, thing: ThingRef, leaf: Leaf) -> EvalResult<Value> {
     let t = cx.w.thing(thing).ok_or_else(missing)?;
-    let assignable = cx.w.program.def(t.def).is_some_and(|d| d.leaves.slot(leaf).is_some());
-    let (node, presence) = (t.leaves.get(leaf), t.leaves.presence());
+    let slot = cx.w.program.def(t.def).and_then(|d| Some((d.leaves.slot(leaf)?, d.leaves.len())));
+    let (node, presence) = (slot.and_then(|(slot, _)| t.leaves.get(slot)), t.leaves.presence());
     let presence = match presence {
         Some(id) => id,
         None => {
@@ -395,16 +395,16 @@ pub(crate) fn leaf(cx: &mut Cx<'_>, g: &mut G, thing: ThingRef, leaf: Leaf) -> E
             id
         }
     };
-    if !assignable {
+    let Some((slot, slots)) = slot else {
         cx.read(g, presence)?;
         return Ok(leaf_info(cx, leaf).default.clone());
-    }
+    };
     let node = match node {
         Some(id) => id,
         None => {
             let id = cx.derived(g, NodeKind::Leaf { thing, leaf });
             if let Some(t) = cx.w.thing_mut(thing) {
-                t.leaves.insert(leaf, id);
+                t.leaves.insert(slot, slots, id);
             }
             id
         }

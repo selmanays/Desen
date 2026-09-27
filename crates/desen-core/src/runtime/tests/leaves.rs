@@ -41,6 +41,13 @@ fn only_leaves_a_thing_can_assign_get_a_node() {
     assert_eq!(h.rt.g.len() - before, (5 + binds) + 2 + binds + 1);
     assert!(h.rt.leaves_current(s));
     assert!(h.diagnostics().is_empty());
+    // Each of those leaves has its own slot of the definition's table.
+    let t = h.rt.w.thing(s).unwrap();
+    let slots = h.rt.w.program.def(t.def).unwrap().leaves.len();
+    assert_eq!(slots, 5 + binds);
+    assert_eq!(t.leaves.values().count(), slots + 1, "every slot and the presence cell");
+    let again = h.rt.leaf(&mut *h.host, s, leaf!("layout.distribution.padding.end"));
+    assert_eq!((again, h.rt.w.thing(s).unwrap().leaves.values().count()), (Value::Number(8.0), slots + 1));
 }
 
 /// A value that read a leaf without a node of another thing, through a
