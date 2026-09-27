@@ -7,9 +7,9 @@ use desen_frame::{
     Cursor, DataErrorKind, DataPart, DataReply, DeleteDirection, DeleteUnit, Direction, DropInput, DropPhase,
     EnvironmentUpdate, EnvironmentValues, File, GestureInput, GestureKind, GesturePhase, Header, Input,
     InputKind, Insets, KeyInput, KeyPhase, KeyRepeat, Launch, Load, Message, MessageBody, Modality,
-    Modifiers, NetworkFailure, Os, Permission, Permissions, Point, PointerButton, PointerInput, PointerKind,
-    PointerPhase, PointerType, ReplyValue, Response, ResponsePart, ShellKind, TextEvent, TextRange, Viewport,
-    WheelInput, WheelSource, WheelUnit,
+    Modifiers, NetworkFailure, Os, PastedContent, Permission, Permissions, Point, PointerButton,
+    PointerInput, PointerKind, PointerPhase, PointerType, ReplyValue, Response, ResponsePart, ShellKind,
+    TextEvent, TextRange, Viewport, WheelInput, WheelSource, WheelUnit,
 };
 
 use super::codec::{Code, MAX_NESTING, Reader, WireError, WireResult, Writer, impl_code};
@@ -615,6 +615,10 @@ fn write_input(w: &mut Writer, kind: &InputKind) {
             w.option(k.text.as_deref(), Writer::str);
             w.bool(k.repeat);
             write_modifiers(w, k.modifiers);
+            w.option(k.clipboard.as_ref(), |w, pasted| {
+                w.option(pasted.text.as_deref(), Writer::str);
+                w.list(&pasted.files, write_file);
+            });
         }
         InputKind::Text(event) => {
             w.u8(INPUT_TEXT);
@@ -682,6 +686,9 @@ fn read_input(r: &mut Reader<'_>) -> WireResult<InputKind> {
             text: r.option(Reader::string)?,
             repeat: r.bool()?,
             modifiers: read_modifiers(r)?,
+            clipboard: r.option(|r| {
+                Ok(PastedContent { text: r.option(Reader::string)?, files: r.list(read_file)? })
+            })?,
         }),
         INPUT_TEXT => InputKind::Text(read_text_event(r)?),
         INPUT_CLIPBOARD => InputKind::Clipboard(ClipboardInput {

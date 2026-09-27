@@ -86,9 +86,18 @@ const MESSAGES = {
   gesture: input(5, { type: 'gesture', kind: 'rotate', phase: 'change', scale: 1.5, angle: -0.75, position: P }),
   'key-down': input(6, {
     type: 'key', phase: 'down', key: 'a', physical: 'a', text: 'A', repeat: false, modifiers: mods(true, false, false, false),
+    clipboard: null,
+  }),
+  'key-paste': input(8, {
+    type: 'key', phase: 'down', key: 'v', physical: 'v', text: null, repeat: false, modifiers: mods(false, false, false, true),
+    clipboard: {
+      text: 'pasted text',
+      files: [FILE],
+    },
   }),
   'key-up': input(7, {
     type: 'key', phase: 'up', key: 'Enter', physical: 'Enter', text: null, repeat: true, modifiers: mods(false, true, true, false),
+    clipboard: null,
   }),
   insert: text({ type: 'insert', text: 'héllo 🎉' }),
   delete: text({ type: 'delete', direction: 'forward', unit: 'word' }),
@@ -242,7 +251,7 @@ test('truncated buffers throw WireError', () => {
 test('trailing bytes and bad versions throw', () => {
   const tick = hexToBytes(fixtures.messages.find((f) => f.name === 'tick').hex);
   throws(() => decodeMessage(Uint8Array.of(...tick, 0)), WireError);
-  throws(() => decodeMessage(Uint8Array.of(2, ...tick.subarray(1))), WireError);
+  throws(() => decodeMessage(Uint8Array.of(WIRE_VERSION + 1, ...tick.subarray(1))), WireError);
 });
 
 console.log(`wire: ${passed} passed`);

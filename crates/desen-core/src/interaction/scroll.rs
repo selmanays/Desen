@@ -921,6 +921,7 @@ mod tests {
             text: None,
             repeat: false,
             modifiers: Modifiers { shift, ..Modifiers::default() },
+            clipboard: None,
         }
     }
 
