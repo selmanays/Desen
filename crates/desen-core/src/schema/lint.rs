@@ -1,51 +1,16 @@
 //! The schema lint of schema/00 §19, run over the whole table.
 //!
-//! The engine refuses to start on a violation, so each rule is a test. A few
-//! rows of the current spec break a rule; they are listed in `KNOWN` with the
-//! rule they break, and a test fails both on a new violation and on a listed
-//! one that has been fixed, so the list tracks the spec exactly.
+//! The engine refuses to start on a violation, so each rule is a test. Spec
+//! rows that break a rule are listed in `KNOWN` with the rule they break, and
+//! a test fails both on a new violation and on a listed one that has been
+//! fixed, so the list tracks the spec exactly.
 
 use super::*;
 use std::collections::BTreeSet;
 
-/// Spec rows that break a lint rule today: (rule, path).
-const KNOWN: &[(&str, &str)] = &[
-    // §3.2: a handler's facet is `key …; actions` or `actions`.
-    ("options-class", "logic.when"),
-    ("options-class", "events.on"),
-    ("options-class", "events.listen"),
-    ("options-class", "events.capture"),
-    ("options-class", "network.response"),
-    ("options-class", "network.stream"),
-    // §3.2: `structure.each`'s facet is `repeat`.
-    // §15.2: facet parts that are prose rather than a form.
-    ("options-form", "content.image.crop"),
-    ("options-form", "interaction.keyboard.key"),
-    ("options-form", "state.local"),
-    ("options-form", "state.derived"),
-    ("options-form", "logic.when"),
-    ("options-form", "logic.if"),
-    ("options-form", "logic.match"),
-    ("options-form", "logic.derive"),
-    ("options-form", "logic.after"),
-    ("options-form", "logic.each"),
-    ("options-form", "logic.functions.time.now"),
-    ("options-form", "logic.functions.identity.uid"),
-    ("options-form", "events.emit"),
-    ("options-form", "actions.set"),
-    ("options-form", "actions.toggle"),
-    ("options-form", "actions.increment"),
-    ("options-form", "actions.add"),
-    ("options-form", "actions.remove"),
-    ("options-form", "actions.scroll"),
-    ("options-form", "actions.navigate"),
-    ("options-form", "actions.open"),
-    ("options-form", "actions.invoke"),
-    ("options-form", "data.binding"),
-    ("options-form", "structure.spread"),
-    ("options-form", "structure.package.data"),
-    ("options-form", "structure.package.statuses"),
-];
+/// Spec rows that break a lint rule today: (rule, path). Empty while the
+/// spec passes every rule.
+const KNOWN: &[(&str, &str)] = &[];
 
 /// Collects violations of one rule and compares them with `KNOWN`.
 struct Rule {
@@ -790,6 +755,14 @@ const FORMS: &[&str] = &[
     "—",
     "known key",
     "known keys",
+    "keyname",
+    "languages",
+    "events",
+    "values",
+    "test",
+    "patterns",
+    "typed",
+    "none",
 ];
 
 /// Whether a facet part starts with a §15.2 form keyword.

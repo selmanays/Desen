@@ -20,20 +20,20 @@ Bu dosya ontology'nin 11 STATE, 12 LOGIC, 13 EVENTS, 14 ACTIONS, 15 DATA, 16 NET
 | path | class | type | default | options | notes |
 |---|---|---|---|---|---|
 | `state` | group | — | — | — | Domain: the thing's own values, values owned outside the package, and how values are kept. No shorthand. |
-| `state.local` | declaration | `declarations` | — | `entries`: `name`; type kurucusundan type ([L08] §8.5; bir contract üyesinin ya da system request'in sonucunun handle'ı tek bir seçenektir); entry'nin type'ına göre default | syntax: `$n [: T] [= e]`. The thing's state cells. The entry form, when the type may be omitted, the default at mount and scope → [L04]. In an instance the entries name the cells on the host side → [L03]. Another thing reads them only with `@x.$n` → [L05]. |
-| `state.derived` | declaration | `declarations` | — | `entries`: `name`; değer ifadesi | syntax: `$n [: T] = e`. A value computed from other values; never written (D2706) → [L04]. Laziness and recomputation → [L07]. |
+| `state.local` | declaration | `declarations` | — | entries | syntax: `$n [: T] [= e]`. The thing's state cells. The entry form, when the type may be omitted, the default at mount and scope → [L04]. In an instance the entries name the cells on the host side → [L03]. Another thing reads them only with `@x.$n` → [L05]. |
+| `state.derived` | declaration | `declarations` | — | entries | syntax: `$n [: T] = e`. A value computed from other values; never written (D2706) → [L04]. Laziness and recomputation → [L07]. |
 | `state.external` | construct | — | — | — | syntax: bir `data.binding` entry'sinin bağladığı bir contract `data` üyesi; `$n.value` ile okunur. State owned outside the package → [L04]. |
 | `state.binding` | construct | — | — | — | syntax: `bind T` parameter type'ı → [L03]; bir bind leaf'e verilen lvalue → [S00]. Two-way binding. |
 | `state.default` | construct | — | — | — | syntax: `state.local` entry'lerinde `= e` → [L04] ve `structure.parameters` entry'lerinde → [L03]; her schema entry'sinin `default`'u → [S00]. Initial and fallback values. |
-| `state.persistence` | declaration | `declarations` | — | `entries`: `refs states` (thing'in `state.local` entry'leri); `key`: state'in adı, package bu adı zaten kullanıyorsa en küçük boş `-2`, `-3` … son ekiyle | syntax: `$n key "k"`. Keeps a local state of the same thing on the device. Only in screen files (D3007); entry checks D3102, D3103. Addresses, encoding, reading, writing and quota → [L04]. |
+| `state.persistence` | declaration | `declarations` | — | entries name: refs states; key: name | syntax: `$n key "k"`. Keeps a local state of the same thing on the device. Only in screen files (D3007); entry checks D3102, D3103. Addresses, encoding, reading, writing and quota → [L04]. |
 | `state.synchronization` | construct | — | — | — | syntax: lvalue'su bir `data.binding` source'unun `.value`'sunda başlayan her yazma: `set`, `add`, `remove`, `toggle`, `increment` ve key rename'leri. Optimistic data → [L04]. |
-| `state.history` | declaration | `declarations` | — | `entries`: `refs states` (thing'in `state.local` entry'leri) | syntax: `$n`. A single undo stack for the listed states of the same thing (D3101). Steps, merging, limits and lifetime → [L04]. The entry is also the parent of the four rows below. conventions C19: the undo keys (Rule B1). |
-| `state.history.undo` | construct | — | — | `operands`: `refs states` (kapsamdaki bir `state.history` bloğunda listelenen state'ler) | syntax: `undo $n` action'ı; `op undo`. A state in no block: D3112 → [L04]. |
-| `state.history.redo` | construct | — | — | `operands`: `undo`'daki gibi | syntax: `redo $n` action'ı; `op redo` → [L04]. |
-| `state.history.can-undo` | readout | `boolean` | `false` | `read` | True while the thing's own `state.history` block has a step to undo; false on a thing without a block. Read through its owner: `@canvas.state.history.can-undo`. |
-| `state.history.can-redo` | readout | `boolean` | `false` | `read` | True while the thing's own `state.history` block has a step to redo. |
+| `state.history` | declaration | `declarations` | — | entries name: refs states | syntax: `$n`. A single undo stack for the listed states of the same thing (D3101). Steps, merging, limits and lifetime → [L04]. The entry is also the parent of the four rows below. conventions C19: the undo keys (Rule B1). |
+| `state.history.undo` | construct | — | — | operands state: refs states | syntax: `undo $n` action'ı; `op undo`. A state in no block: D3112 → [L04]. |
+| `state.history.redo` | construct | — | — | operands state: refs states | syntax: `redo $n` action'ı; `op redo` → [L04]. |
+| `state.history.can-undo` | readout | `boolean` | `false` | read | True while the thing's own `state.history` block has a step to undo; false on a thing without a block. Read through its owner: `@canvas.state.history.can-undo`. |
+| `state.history.can-redo` | readout | `boolean` | `false` | read | True while the thing's own `state.history` block has a step to redo. |
 | `state.variables` | construct | — | — | — | syntax: `variables/*.dsn`'in collection'ları → [L02]; `var(c.e)` ifadesi → [L05]. Design variables (tokens); storage and resolution by mode → [L04]; model → [tokens.md][tokens]. They reach other rows as `token T` options. |
-| `state.mode` | leaf | `map<symbol>` | `{}` | `modes` | `eff`. Selects modes for the thing's subtree: `{ scheme: dark, locale: tr }`. Effective value: every axis that has an effective mode on the thing, with that mode; an axis without a mode is absent. A key that names no declared axis: D2207. A literal mode the axis does not declare: D2208. Effective mode, layer inheritance and fallback → [L04]. |
+| `state.mode` | leaf | `map<symbol>` | `{}` | modes | `eff`. Selects modes for the thing's subtree: `{ scheme: dark, locale: tr }`. Effective value: every axis that has an effective mode on the thing, with that mode; an axis without a mode is absent. A key that names no declared axis: D2207. A literal mode the axis does not declare: D2208. Effective mode, layer inheritance and fallback → [L04]. |
 
 ---
 
@@ -42,22 +42,22 @@ Bu dosya ontology'nin 11 STATE, 12 LOGIC, 13 EVENTS, 14 ACTIONS, 15 DATA, 16 NET
 | path | class | type | default | options | notes |
 |---|---|---|---|---|---|
 | `logic` | group | — | — | — | Domain: triggers, conditions, operators, locals, timers and the function library. No shorthand. |
-| `logic.when` | handler | `action \| list<action>` | — | `key`: yükselen kenar için kapsamdaki boolean ve optional state'ler, derived state'ler, parameter'lar ve readout'lar ile değillenmişleri; `changes` ile bunlardan herhangi bir değer; diğer her koşul ifade kurucusuyla | `key (<condition>[, changes])`. A reactive trigger: runs when the condition becomes true (for a `T?` condition: when it exists), or with `changes` after every committed change of its value. payload: `{ value: T, previous: T }` with `changes`, otherwise none (D2309). The condition cannot read `event`. `stop`, `prevent`: D3701, D3702. Meaning → [L06]; rounds and order → [L07]. |
-| `logic.if` | construct | — | — | `operands`: test (bir boolean ya da presence test); `then` ve `else`: bir action slot'unda `actions`, başka yerde değerler; bir property satırının dallarında ve optional bir konumda `none` dahil ([00-model][S00] §15.3) | syntax: `if c then a [else b]` action'ı (`op if`) ve `c ? a : b` ifadesi (`op cond`). Tests and narrowing → [L05]; action → [L06]. |
-| `logic.else` | construct | — | — | `operands`: `logic.if`'in bir parçası olarak, ve `??`'nin iki tarafı | syntax: `else`, `? :`'nin `:`'sı ve `a ?? b`; fallback dalı → [L05], [L06]. |
-| `logic.match` | construct | — | — | `operands`: konu, ya da guard match için yok; konunun type'ından pattern'ler (üyeleri ve literal'leri, sonra `_`); kol değerleri: bir action slot'unda `actions`, başka yerde değerler; `none` `logic.if`'teki gibi | syntax: konulu, tuple ve guard biçimlerinde `match` ifadesi ve bir action slot'unda `match`; `op match` → [L05], [L06]. |
-| `logic.compare` | construct | — | — | `operands`: `enum ==, !=, <, <=, >, >=, in, not in`, sonra iki taraf | Comparison and membership; `op binary` → [L05]. |
-| `logic.and` | construct | — | — | `operands`: iki boolean ya da presence test | Logical and; `op binary` → [L05]. |
-| `logic.or` | construct | — | — | `operands`: `and`'deki gibi | Logical or; `op binary` → [L05]. |
-| `logic.not` | construct | — | — | `operands`: bir boolean | Negation and the `not` of `not in`; `op unary` → [L05]. |
-| `logic.calculate` | construct | — | — | `operands`: `enum +, -, *, /` ya da tekli `-`, sonra kabul edilen kind'lardan operand'lar | Arithmetic; `op binary`, `op unary` → [L05]. |
-| `logic.derive` | construct | — | — | `operands`: local'in `name`'i; değeri, ya da `invoke`, `after`, `every` | syntax: `let $x = v` action'ı (`op let`) → [L06]; `state.derived`'in entry'leri → [L04]. |
+| `logic.when` | handler | `action \| list<action>` | — | key condition: test or values; changes: enum changes; actions | `key (<condition>[, changes])`. A reactive trigger: runs when the condition becomes true (for a `T?` condition: when it exists), or with `changes` after every committed change of its value. payload: `{ value: T, previous: T }` with `changes`, otherwise none (D2309). The condition cannot read `event`. `stop`, `prevent`: D3701, D3702. Meaning → [L06]; rounds and order → [L07]. |
+| `logic.if` | construct | — | — | operands test: test; then, else: actions or typed | syntax: `if c then a [else b]` action'ı (`op if`) ve `c ? a : b` ifadesi (`op cond`). Tests and narrowing → [L05]; action → [L06]. |
+| `logic.else` | construct | — | — | operands | syntax: `else`, `? :`'nin `:`'sı ve `a ?? b`; fallback dalı → [L05], [L06]. |
+| `logic.match` | construct | — | — | operands subject: typed or none; pattern: patterns; value: actions or typed | syntax: konulu, tuple ve guard biçimlerinde `match` ifadesi ve bir action slot'unda `match`; `op match` → [L05], [L06]. |
+| `logic.compare` | construct | — | — | operands operator: enum ==, !=, <, <=, >, >=, in, not in | Comparison and membership; `op binary` → [L05]. |
+| `logic.and` | construct | — | — | operands left, right: test | Logical and; `op binary` → [L05]. |
+| `logic.or` | construct | — | — | operands left, right: test | Logical or; `op binary` → [L05]. |
+| `logic.not` | construct | — | — | operands operand: bool | Negation and the `not` of `not in`; `op unary` → [L05]. |
+| `logic.calculate` | construct | — | — | operands operator: enum +, -, *, / or enum - | Arithmetic; `op binary`, `op unary` → [L05]. |
+| `logic.derive` | construct | — | — | operands name: name; value: typed or actions | syntax: `let $x = v` action'ı (`op let`) → [L06]; `state.derived`'in entry'leri → [L04]. |
 | `logic.validate` | construct | — | — | — | No syntax of its own. Validation is a `text?` expression given to `input.validation.error` ([S03]): `parse($email, email) == none ? "Enter an e-mail address" : none`. |
-| `logic.after` | construct | — | — | `operands`: gecikme, `steps 0ms, 100ms, 150ms, 200ms, 300ms, 500ms, 1s, 2s, 5s` ya da `token duration`; gövde, `actions` | syntax: `after d do a` action'ı; `op after`. Yields a `handle<none>` as the whole right-hand side of a `set` or `let` → [L06]. The delay's `steps` are provisional. |
-| `logic.every` | construct | — | — | `operands`: `after`'daki gibi | syntax: `every d do a` action'ı; `op every`. Yields a `handle<none>` like `after` → [L06]. |
-| `logic.debounce` | construct | — | — | `operands`: `after`'daki gibi | syntax: `debounce d do a` action'ı; `op debounce` → [L06]. |
-| `logic.throttle` | construct | — | — | `operands`: `after`'daki gibi | syntax: `throttle d do a` action'ı; `op throttle` → [L06]. |
-| `logic.each` | construct | — | — | `operands`: source (kapsamdaki list'ler ve map'ler); alias'ların `name`'i; gövde, `actions` | syntax: `each s as $x[, $i] do a` action'ı; `op each` → [L06]. |
+| `logic.after` | construct | — | — | operands delay: steps 0ms, 100ms, 150ms, 200ms, 300ms, 500ms, 1s, 2s, 5s or token duration; body: actions | syntax: `after d do a` action'ı; `op after`. Yields a `handle<none>` as the whole right-hand side of a `set` or `let` → [L06]. The delay's `steps` are provisional. |
+| `logic.every` | construct | — | — | operands delay: steps 0ms, 100ms, 150ms, 200ms, 300ms, 500ms, 1s, 2s, 5s or token duration; body: actions | syntax: `every d do a` action'ı; `op every`. Yields a `handle<none>` like `after` → [L06]. |
+| `logic.debounce` | construct | — | — | operands delay: steps 0ms, 100ms, 150ms, 200ms, 300ms, 500ms, 1s, 2s, 5s or token duration; body: actions | syntax: `debounce d do a` action'ı; `op debounce` → [L06]. |
+| `logic.throttle` | construct | — | — | operands delay: steps 0ms, 100ms, 150ms, 200ms, 300ms, 500ms, 1s, 2s, 5s or token duration; body: actions | syntax: `throttle d do a` action'ı; `op throttle` → [L06]. |
+| `logic.each` | construct | — | — | operands source: values list<any> or values map<any>; item, index: name; body: actions | syntax: `each s as $x[, $i] do a` action'ı; `op each` → [L06]. |
 | `logic.functions` | group | — | — | — | The standard function library. The index is below. |
 
 ### Functions
@@ -69,111 +69,111 @@ Bu dosya ontology'nin 11 STATE, 12 LOGIC, 13 EVENTS, 14 ACTIONS, 15 DATA, 16 NET
 | path | class | type | default | options | notes |
 |---|---|---|---|---|---|
 | `logic.functions.math` | group | — | — | — | Numbers and units. |
-| `logic.functions.math.abs` | function | → [L05] | — | `call` | Absolute value. |
-| `logic.functions.math.floor` | function | → [L05] | — | `call` | Rounds down; to a whole unit or to a step. |
-| `logic.functions.math.ceil` | function | → [L05] | — | `call` | Rounds up; to a whole unit or to a step. |
-| `logic.functions.math.round` | function | → [L05] | — | `call` | Rounds to the nearest; halves away from zero. |
-| `logic.functions.math.min` | function | → [L05] | — | `call` | The smallest of its arguments or of a list. |
-| `logic.functions.math.max` | function | → [L05] | — | `call` | The largest of its arguments or of a list. |
-| `logic.functions.math.clamp` | function | → [L05] | — | `call` | Limits a value to a range. |
-| `logic.functions.math.mod` | function | → [L05] | — | `call` | The remainder of the division rounded down (floored). |
-| `logic.functions.math.sqrt` | function | → [L05] | — | `call` | Square root. |
-| `logic.functions.math.pow` | function | → [L05] | — | `call` | Exponentiation. |
-| `logic.functions.math.sin` | function | → [L05] | — | `call` | The sine of an angle. |
-| `logic.functions.math.cos` | function | → [L05] | — | `call` | The cosine of an angle. |
-| `logic.functions.math.atan2` | function | → [L05] | — | `call` | The angle of a vector. |
+| `logic.functions.math.abs` | function | → [L05] | — | call | Absolute value. |
+| `logic.functions.math.floor` | function | → [L05] | — | call | Rounds down; to a whole unit or to a step. |
+| `logic.functions.math.ceil` | function | → [L05] | — | call | Rounds up; to a whole unit or to a step. |
+| `logic.functions.math.round` | function | → [L05] | — | call | Rounds to the nearest; halves away from zero. |
+| `logic.functions.math.min` | function | → [L05] | — | call | The smallest of its arguments or of a list. |
+| `logic.functions.math.max` | function | → [L05] | — | call | The largest of its arguments or of a list. |
+| `logic.functions.math.clamp` | function | → [L05] | — | call | Limits a value to a range. |
+| `logic.functions.math.mod` | function | → [L05] | — | call | The remainder of the division rounded down (floored). |
+| `logic.functions.math.sqrt` | function | → [L05] | — | call | Square root. |
+| `logic.functions.math.pow` | function | → [L05] | — | call | Exponentiation. |
+| `logic.functions.math.sin` | function | → [L05] | — | call | The sine of an angle. |
+| `logic.functions.math.cos` | function | → [L05] | — | call | The cosine of an angle. |
+| `logic.functions.math.atan2` | function | → [L05] | — | call | The angle of a vector. |
 | `logic.functions.geometry` | group | — | — | — | Points and rectangles. |
-| `logic.functions.geometry.point` | function | → [L05] | — | `call` | Builds a `Point`. |
-| `logic.functions.geometry.rect` | function | → [L05] | — | `call` | Builds a `Rect` from numbers or from two corners. |
-| `logic.functions.geometry.intersects` | function | → [L05] | — | `call` | Whether two rectangles have a point in common. |
-| `logic.functions.geometry.inside` | function | → [L05] | — | `call` | Whether a point or a rectangle is inside a rectangle. |
-| `logic.functions.geometry.intersection` | function | → [L05] | — | `call` | The common part of two rectangles. |
-| `logic.functions.geometry.union` | function | → [L05] | — | `call` | The smallest rectangle that contains the given ones. |
+| `logic.functions.geometry.point` | function | → [L05] | — | call | Builds a `Point`. |
+| `logic.functions.geometry.rect` | function | → [L05] | — | call | Builds a `Rect` from numbers or from two corners. |
+| `logic.functions.geometry.intersects` | function | → [L05] | — | call | Whether two rectangles have a point in common. |
+| `logic.functions.geometry.inside` | function | → [L05] | — | call | Whether a point or a rectangle is inside a rectangle. |
+| `logic.functions.geometry.intersection` | function | → [L05] | — | call | The common part of two rectangles. |
+| `logic.functions.geometry.union` | function | → [L05] | — | call | The smallest rectangle that contains the given ones. |
 | `logic.functions.text` | group | — | — | — | Text. |
-| `logic.functions.text.trim` | function | → [L05] | — | `call` | Removes the surrounding whitespace. |
-| `logic.functions.text.lower` | function | → [L05] | — | `call` | Lowercase mapping. |
-| `logic.functions.text.upper` | function | → [L05] | — | `call` | Uppercase mapping. |
-| `logic.functions.text.starts-with` | function | → [L05] | — | `call` | Prefix test. |
-| `logic.functions.text.ends-with` | function | → [L05] | — | `call` | Suffix test. |
-| `logic.functions.text.contains` | function | → [L05] | — | `call` | Substring test. |
-| `logic.functions.text.split` | function | → [L05] | — | `call` | Splits at a separator. |
-| `logic.functions.text.join` | function | → [L05] | — | `call` | Joins with a separator. |
-| `logic.functions.text.replace` | function | → [L05] | — | `call` | Replaces every occurrence of a part. |
-| `logic.functions.text.fill` | function | → [L05] | — | `call` | Fills `[name]` placeholders from a map; used for localized texts. |
-| `logic.functions.text.format-number` | function | → [L05] | — | `call`; `style`: `enum decimal, percent, compact` | `env`. A localized number text. |
-| `logic.functions.text.format-shortcut` | function | → [L05] | — | `call` | `env`. A chord, as the platform writes it. |
-| `logic.functions.text.format-json` | function | → [L05] | — | `call` | A value, as compact JSON text. |
-| `logic.functions.text.parse` | function | → [L05] | — | `call`; `format` (`lit`): `enum markdown, numeric, email, url, hex-color, symbol-name, json` | `env`. Reads structured text. In a `markdown` result a list block is `type: item-list`. |
-| `logic.functions.text.highlight` | function | → [L05] | — | `call`; `language`: [L05]'te listelenen diller | Syntax-highlight runs. The run kind of a number token is `numeric`. |
+| `logic.functions.text.trim` | function | → [L05] | — | call | Removes the surrounding whitespace. |
+| `logic.functions.text.lower` | function | → [L05] | — | call | Lowercase mapping. |
+| `logic.functions.text.upper` | function | → [L05] | — | call | Uppercase mapping. |
+| `logic.functions.text.starts-with` | function | → [L05] | — | call | Prefix test. |
+| `logic.functions.text.ends-with` | function | → [L05] | — | call | Suffix test. |
+| `logic.functions.text.contains` | function | → [L05] | — | call | Substring test. |
+| `logic.functions.text.split` | function | → [L05] | — | call | Splits at a separator. |
+| `logic.functions.text.join` | function | → [L05] | — | call | Joins with a separator. |
+| `logic.functions.text.replace` | function | → [L05] | — | call | Replaces every occurrence of a part. |
+| `logic.functions.text.fill` | function | → [L05] | — | call | Fills `[name]` placeholders from a map; used for localized texts. |
+| `logic.functions.text.format-number` | function | → [L05] | — | call; style: enum decimal, percent, compact | `env`. A localized number text. |
+| `logic.functions.text.format-shortcut` | function | → [L05] | — | call | `env`. A chord, as the platform writes it. |
+| `logic.functions.text.format-json` | function | → [L05] | — | call | A value, as compact JSON text. |
+| `logic.functions.text.parse` | function | → [L05] | — | call; format (lit): enum markdown, numeric, email, url, hex-color, symbol-name, json | `env`. Reads structured text. In a `markdown` result a list block is `type: item-list`. |
+| `logic.functions.text.highlight` | function | → [L05] | — | call; language: languages | Syntax-highlight runs. The run kind of a number token is `numeric`. |
 | `logic.functions.collection` | group | — | — | — | Lists and maps. |
-| `logic.functions.collection.count` | function | → [L05] | — | `call` | The number of elements, entries or graphemes, or the number of matching elements. |
-| `logic.functions.collection.first` | function | → [L05] | — | `call` | The first element. |
-| `logic.functions.collection.last` | function | → [L05] | — | `call` | The last element. |
-| `logic.functions.collection.find` | function | → [L05] | — | `call` | The first matching element. |
-| `logic.functions.collection.find-index` | function | → [L05] | — | `call` | The index of the first matching element. |
-| `logic.functions.collection.index-of` | function | → [L05] | — | `call` | The index of a value or of a text part. |
-| `logic.functions.collection.filter` | function | → [L05] | — | `call` | The matching elements. |
-| `logic.functions.collection.map` | function | → [L05] | — | `call` | Every element transformed. |
-| `logic.functions.collection.all` | function | → [L05] | — | `call` | Whether every element matches. |
-| `logic.functions.collection.some` | function | → [L05] | — | `call` | Whether any element matches. |
-| `logic.functions.collection.sort` | function | → [L05] | — | `call`; `order`: `enum ascending, descending` | A stable sort by value or by key. |
-| `logic.functions.collection.reverse` | function | → [L05] | — | `call` | The elements in reverse order. |
-| `logic.functions.collection.slice` | function | → [L05] | — | `call` | A part of a list or of a text. |
-| `logic.functions.collection.concat` | function | → [L05] | — | `call` | Lists joined in order. |
-| `logic.functions.collection.flatten` | function | → [L05] | — | `call` | One level of nesting removed. |
-| `logic.functions.collection.compact` | function | → [L05] | — | `call` | `none` elements removed. |
-| `logic.functions.collection.unique` | function | → [L05] | — | `call` | The first element of each distinct value or key. |
-| `logic.functions.collection.group-by` | function | → [L05] | — | `call` | The elements grouped by key. |
-| `logic.functions.collection.sum` | function | → [L05] | — | `call` | The sum of the elements, or of a key of each. |
-| `logic.functions.collection.keys` | function | → [L05] | — | `call` | The keys of a map. |
-| `logic.functions.collection.values` | function | → [L05] | — | `call` | The values of a map. |
-| `logic.functions.collection.entries` | function | → [L05] | — | `call` | The entries of a map, as `{ key, value }` records. |
-| `logic.functions.collection.to-map` | function | → [L05] | — | `call` | A map built from a list by key. |
-| `logic.functions.collection.range` | function | → [L05] | — | `call` | A list of numbers. |
+| `logic.functions.collection.count` | function | → [L05] | — | call | The number of elements, entries or graphemes, or the number of matching elements. |
+| `logic.functions.collection.first` | function | → [L05] | — | call | The first element. |
+| `logic.functions.collection.last` | function | → [L05] | — | call | The last element. |
+| `logic.functions.collection.find` | function | → [L05] | — | call | The first matching element. |
+| `logic.functions.collection.find-index` | function | → [L05] | — | call | The index of the first matching element. |
+| `logic.functions.collection.index-of` | function | → [L05] | — | call | The index of a value or of a text part. |
+| `logic.functions.collection.filter` | function | → [L05] | — | call | The matching elements. |
+| `logic.functions.collection.map` | function | → [L05] | — | call | Every element transformed. |
+| `logic.functions.collection.all` | function | → [L05] | — | call | Whether every element matches. |
+| `logic.functions.collection.some` | function | → [L05] | — | call | Whether any element matches. |
+| `logic.functions.collection.sort` | function | → [L05] | — | call; order: enum ascending, descending | A stable sort by value or by key. |
+| `logic.functions.collection.reverse` | function | → [L05] | — | call | The elements in reverse order. |
+| `logic.functions.collection.slice` | function | → [L05] | — | call | A part of a list or of a text. |
+| `logic.functions.collection.concat` | function | → [L05] | — | call | Lists joined in order. |
+| `logic.functions.collection.flatten` | function | → [L05] | — | call | One level of nesting removed. |
+| `logic.functions.collection.compact` | function | → [L05] | — | call | `none` elements removed. |
+| `logic.functions.collection.unique` | function | → [L05] | — | call | The first element of each distinct value or key. |
+| `logic.functions.collection.group-by` | function | → [L05] | — | call | The elements grouped by key. |
+| `logic.functions.collection.sum` | function | → [L05] | — | call | The sum of the elements, or of a key of each. |
+| `logic.functions.collection.keys` | function | → [L05] | — | call | The keys of a map. |
+| `logic.functions.collection.values` | function | → [L05] | — | call | The values of a map. |
+| `logic.functions.collection.entries` | function | → [L05] | — | call | The entries of a map, as `{ key, value }` records. |
+| `logic.functions.collection.to-map` | function | → [L05] | — | call | A map built from a list by key. |
+| `logic.functions.collection.range` | function | → [L05] | — | call | A list of numbers. |
 | `logic.functions.color` | group | — | — | — | Colors. |
-| `logic.functions.color.mix` | function | → [L05] | — | `call` | Interpolates two colors. |
-| `logic.functions.color.alpha` | function | → [L05] | — | `call` | Changes the alpha. |
-| `logic.functions.color.rgb` | function | → [L05] | — | `call` | A color from channels. |
-| `logic.functions.color.hsl` | function | → [L05] | — | `call` | A color from hue, saturation and lightness. |
-| `logic.functions.color.rgb-parts` | function | → [L05] | — | `call` | The channels of a color. |
-| `logic.functions.color.hsl-parts` | function | → [L05] | — | `call` | The hue, saturation and lightness of a color. |
-| `logic.functions.color.contrast` | function | → [L05] | — | `call` | The contrast ratio of two colors. |
+| `logic.functions.color.mix` | function | → [L05] | — | call | Interpolates two colors. |
+| `logic.functions.color.alpha` | function | → [L05] | — | call | Changes the alpha. |
+| `logic.functions.color.rgb` | function | → [L05] | — | call | A color from channels. |
+| `logic.functions.color.hsl` | function | → [L05] | — | call | A color from hue, saturation and lightness. |
+| `logic.functions.color.rgb-parts` | function | → [L05] | — | call | The channels of a color. |
+| `logic.functions.color.hsl-parts` | function | → [L05] | — | call | The hue, saturation and lightness of a color. |
+| `logic.functions.color.contrast` | function | → [L05] | — | call | The contrast ratio of two colors. |
 | `logic.functions.time` | group | — | — | — | Time. |
-| `logic.functions.time.now` | function | → [L05] | — | `call`; reaktif bir konumda sadece adımlı biçim | The task's injected clock. Without a step in a reactive position: D2508. |
-| `logic.functions.time.time` | function | → [L05] | — | `call` | Parses an ISO date or date-time. |
-| `logic.functions.time.add-time` | function | → [L05] | — | `call` | A time shifted by a duration. |
-| `logic.functions.time.diff` | function | → [L05] | — | `call` | The duration between two times. |
-| `logic.functions.time.time-parts` | function | → [L05] | — | `call`; `zone`: `enum local, utc` | `env`. The calendar parts of a time. |
-| `logic.functions.time.make-time` | function | → [L05] | — | `call`; `zone`: `enum local, utc` | `env`. A time from calendar parts. |
-| `logic.functions.time.relative-day` | function | → [L05] | — | `call` | `env`. A localized "today", "yesterday", a weekday or a date. |
-| `logic.functions.time.format-time` | function | → [L05] | — | `call`; `style`: `enum date, short-date, time-of-day, date-time, weekday, weekday-short, month-year` | `env`. A localized date or time text. |
-| `logic.functions.time.format-relative` | function | → [L05] | — | `call` | `env`. A localized relative time, like "5 min ago". |
+| `logic.functions.time.now` | function | → [L05] | — | call | The task's injected clock. Without a step in a reactive position: D2508. |
+| `logic.functions.time.time` | function | → [L05] | — | call | Parses an ISO date or date-time. |
+| `logic.functions.time.add-time` | function | → [L05] | — | call | A time shifted by a duration. |
+| `logic.functions.time.diff` | function | → [L05] | — | call | The duration between two times. |
+| `logic.functions.time.time-parts` | function | → [L05] | — | call; zone: enum local, utc | `env`. The calendar parts of a time. |
+| `logic.functions.time.make-time` | function | → [L05] | — | call; zone: enum local, utc | `env`. A time from calendar parts. |
+| `logic.functions.time.relative-day` | function | → [L05] | — | call | `env`. A localized "today", "yesterday", a weekday or a date. |
+| `logic.functions.time.format-time` | function | → [L05] | — | call; style: enum date, short-date, time-of-day, date-time, weekday, weekday-short, month-year | `env`. A localized date or time text. |
+| `logic.functions.time.format-relative` | function | → [L05] | — | call | `env`. A localized relative time, like "5 min ago". |
 | `logic.functions.identity` | group | — | — | — | Identities. |
-| `logic.functions.identity.uid` | function | → [L05] | — | `call`; reaktif bir konumda hiç sunulmaz | A new id from the injected seed. In a reactive position: D2508. |
+| `logic.functions.identity.uid` | function | → [L05] | — | call | A new id from the injected seed. In a reactive position: D2508. |
 | `logic.functions.data` | group | — | — | — | Reading and writing in nested data (`data.path`) and in trees (`data.tree`). |
-| `logic.functions.data.get` | function | → [L05] | — | `call` | The value at a `datapath`. |
-| `logic.functions.data.put` | function | → [L05] | — | `call` | A copy with the value at a path replaced. |
-| `logic.functions.data.merge` | function | → [L05] | — | `call` | A copy with fields merged at a path. |
-| `logic.functions.data.delete-at` | function | → [L05] | — | `call` | A copy with an element or a key removed. |
-| `logic.functions.data.tree-find` | function | → [L05] | — | `call` | The first matching descendant. |
-| `logic.functions.data.tree-path` | function | → [L05] | — | `call` | The path of the first matching descendant. |
-| `logic.functions.data.tree-flatten` | function | → [L05] | — | `call` | Every descendant, in pre-order. |
-| `logic.functions.data.tree-entries` | function | → [L05] | — | `call` | Every descendant with its depth and path. |
-| `logic.functions.data.tree-map` | function | → [L05] | — | `call` | Every descendant transformed. |
-| `logic.functions.data.tree-filter` | function | → [L05] | — | `call` | The descendants that do not match removed. |
-| `logic.functions.data.tree-insert` | function | → [L05] | — | `call` | A node inserted into a tree. |
+| `logic.functions.data.get` | function | → [L05] | — | call | The value at a `datapath`. |
+| `logic.functions.data.put` | function | → [L05] | — | call | A copy with the value at a path replaced. |
+| `logic.functions.data.merge` | function | → [L05] | — | call | A copy with fields merged at a path. |
+| `logic.functions.data.delete-at` | function | → [L05] | — | call | A copy with an element or a key removed. |
+| `logic.functions.data.tree-find` | function | → [L05] | — | call | The first matching descendant. |
+| `logic.functions.data.tree-path` | function | → [L05] | — | call | The path of the first matching descendant. |
+| `logic.functions.data.tree-flatten` | function | → [L05] | — | call | Every descendant, in pre-order. |
+| `logic.functions.data.tree-entries` | function | → [L05] | — | call | Every descendant with its depth and path. |
+| `logic.functions.data.tree-map` | function | → [L05] | — | call | Every descendant transformed. |
+| `logic.functions.data.tree-filter` | function | → [L05] | — | call | The descendants that do not match removed. |
+| `logic.functions.data.tree-insert` | function | → [L05] | — | call | A node inserted into a tree. |
 | `logic.functions.document` | group | — | — | — | Package documents. The editor uses them; they never run text as code → [L08]. |
-| `logic.functions.document.parse-package` | function | → [L05] | — | `call` | Parses package files into a document. |
-| `logic.functions.document.format-package` | function | → [L05] | — | `call` | The canonical files and line map of a document. |
-| `logic.functions.document.check` | function | → [L05] | — | `call` | Every publish check and the required engine. |
-| `logic.functions.document.expand` | function | → [L05] | — | `call` | The canvas tree of a root. |
-| `logic.functions.document.parse-expr` | function | → [L05] | — | `call` | Parses a single expression. |
-| `logic.functions.document.format-expr` | function | → [L05] | — | `call` | Writes a single expression. |
-| `logic.functions.document.expr` | function | → [L05] | — | `call` | Builds a single expression node. |
-| `logic.functions.document.parse-value` | function | → [L05] | — | `call` | Parses a single member value as a line with the given key would read it. |
-| `logic.functions.document.format-value` | function | → [L05] | — | `call` | Writes a single member value for a given key. |
-| `logic.functions.document.parse-key` | function | → [L05] | — | `call` | Parses a key into canonical key text. |
-| `logic.functions.document.check-value` | function | → [L05] | — | `call` | Parses a member value for a key and checks it against the key's type without a package. |
+| `logic.functions.document.parse-package` | function | → [L05] | — | call | Parses package files into a document. |
+| `logic.functions.document.format-package` | function | → [L05] | — | call | The canonical files and line map of a document. |
+| `logic.functions.document.check` | function | → [L05] | — | call | Every publish check and the required engine. |
+| `logic.functions.document.expand` | function | → [L05] | — | call | The canvas tree of a root. |
+| `logic.functions.document.parse-expr` | function | → [L05] | — | call | Parses a single expression. |
+| `logic.functions.document.format-expr` | function | → [L05] | — | call | Writes a single expression. |
+| `logic.functions.document.expr` | function | → [L05] | — | call | Builds a single expression node. |
+| `logic.functions.document.parse-value` | function | → [L05] | — | call | Parses a single member value as a line with the given key would read it. |
+| `logic.functions.document.format-value` | function | → [L05] | — | call | Writes a single member value for a given key. |
+| `logic.functions.document.parse-key` | function | → [L05] | — | call | Parses a key into canonical key text. |
+| `logic.functions.document.check-value` | function | → [L05] | — | call | Parses a member value for a key and checks it against the key's type without a package. |
 
 ---
 
@@ -182,13 +182,13 @@ Bu dosya ontology'nin 11 STATE, 12 LOGIC, 13 EVENTS, 14 ACTIONS, 15 DATA, 16 NET
 | path | class | type | default | options | notes |
 |---|---|---|---|---|---|
 | `events` | group | — | — | — | Domain: handling, emitting and declaring events. An ontology event is handled with its own path as the key (`interaction.pointer.click: …`); this domain holds the keys for custom events, the capture phase and listening to other things. No shorthand. |
-| `events.on` | handler | `action \| list<action>` | — | `key`: `refs custom-events` (satırın site'ında çözülenler) | `key .<custom-event>`. Handles a custom event on the thing and wherever it passes while bubbling. payload: the declared record, or none (D2309). bubbles yes; builtins —; activation inherit. Resolution: D1601, D1602 → [L06]. |
-| `events.emit` | construct | — | — | `operands`: `refs custom-events` (thing'de, bir instance'ta template'inin interface event'leri, ya da dosyasındaki lexical bir ancestor'ında bildirilenler); payload record'u, alan alan, bildirilen type'tan | syntax: `emit N [record]` action'ı; `op emit`. D1603 → [L06]. |
-| `events.listen` | handler | `action \| list<action>` | — | `key`: satırın site'ının adlandırabildiği `things`, sonra o thing'in filter argument'larıyla custom ve ontology event'leri | `key .<thing>.<event>`. When the event is dispatched at the listened thing, runs right after that thing's own keys: in the bubble phase, or at the target of an event that does not bubble. payload, bubbles, builtins, activation: the event's. Into a thing repeated from outside: D1003 → [L06]. |
+| `events.on` | handler | `action \| list<action>` | — | key refs custom-events; actions | `key .<custom-event>`. Handles a custom event on the thing and wherever it passes while bubbling. payload: the declared record, or none (D2309). bubbles yes; builtins —; activation inherit. Resolution: D1601, D1602 → [L06]. |
+| `events.emit` | construct | — | — | operands event: refs custom-events; payload: record | syntax: `emit N [record]` action'ı; `op emit`. D1603 → [L06]. |
+| `events.listen` | handler | `action \| list<action>` | — | key thing: things; event: refs custom-events or events; actions | `key .<thing>.<event>`. When the event is dispatched at the listened thing, runs right after that thing's own keys: in the bubble phase, or at the target of an event that does not bubble. payload, bubbles, builtins, activation: the event's. Into a thing repeated from outside: D1003 → [L06]. |
 | `events.propagate` | construct | — | — | — | syntax: bir action slot'unda `stop` symbol'ü. Ends propagation after the current thing; D3701 → [L06]. |
-| `events.capture` | handler | `action \| list<action>` | — | `key`: kapsamdaki `refs custom-events` ve bubble eden ontology event'leri | `key .<event>`. Runs the value in the capture phase. payload, builtins, activation: the event's. An event that does not bubble: D3703 → [L06]. |
+| `events.capture` | handler | `action \| list<action>` | — | key refs custom-events or events bubbling; actions | `key .<event>`. Runs the value in the capture phase. payload, builtins, activation: the event's. An event that does not bubble: D3703 → [L06]. |
 | `events.prevent` | construct | — | — | — | syntax: bir action slot'unda `prevent` symbol'ü. Cancels the built-in behaviors of the current event; D3702 → [L06]. |
-| `events.custom` | declaration | `event-declarations` | — | `entries`: `name`; record type kurucusundan payload | syntax: `[n, n: RecordType]`. Declares custom events; on a template root it is the template's interface. On an instance: D3008. A payload that is not a record: D3601 → [L06], [L03]. |
+| `events.custom` | declaration | `event-declarations` | — | entries | syntax: `[n, n: RecordType]`. Declares custom events; on a template root it is the template's interface. On an instance: D3008. A payload that is not a record: D3601 → [L06], [L03]. |
 
 ---
 
@@ -199,21 +199,21 @@ Action'lar handler, trigger ve handle satırlarının değeridir; action slot'la
 | path | class | type | default | options | notes |
 |---|---|---|---|---|---|
 | `actions` | group | — | — | — | Domain: action words. No shorthand. |
-| `actions.set` | construct | — | — | `operands`: hedef, `lvalue` (local state'ler, `bind` parameter'lar, bir source'un `.value`'su altındaki path'ler); değer, hedefin type'ına göre, ya da `invoke`, `after`, `every` | syntax: `set lv = v`; `op set`. A target that cannot be written: D2706 → [L06]. |
-| `actions.toggle` | construct | — | — | `operands`: bir boolean `lvalue`; ya da bir item ve bir list `lvalue`'su | syntax: `toggle lv`, `toggle v in lv`; `op toggle` → [L06]. |
-| `actions.increment` | construct | — | — | `operands`: bir number, length, duration, angle ya da time `lvalue`'su; hedefin kind'ından `by` (time için bir duration) | syntax: `increment lv [by e]`; `op increment` → [L06]. |
-| `actions.add` | construct | — | — | `operands`: eleman type'ına göre değer; bir list ya da text `lvalue`'su; `at`, bir indeks | syntax: `add e to lv [at i]`; `op add` → [L06]. |
-| `actions.remove` | construct | — | — | `operands`: değer; bir list ya da map `lvalue`'su | syntax: `remove e from lv`; `op remove` → [L06]. |
-| `actions.show` | construct | — | — | `operands`: görünürlüğü hesaplanmayan `things`, `self`, `@{…}` | syntax: `show t`; `op show`. Computed visibility: D3201 → [L06]. |
-| `actions.hide` | construct | — | — | `operands`: `show`'daki gibi | syntax: `hide t`; `op hide` → [L06]. |
-| `actions.focus` | construct | — | — | `operands`: focusable `things`, `self`, `@{…}` ya da `none` | syntax: `focus t`, `focus none`; `op focus` → [L06]. |
-| `actions.scroll` | construct | — | — | `operands`: scroll eden `things`, `self`; hedef `enum start, end`, bir descendant thing, bir `Point` ya da bir sayı; `animated` | syntax: `scroll t to e [animated]`; `op scroll`. A target that is not statically a descendant: D3705 → [L06]. |
-| `actions.navigate` | construct | — | — | `operands`: `refs screens` (bu package'ın screen'leri, sadece screen dosyalarında), sonra o screen'in parameter'larının bir record'u, sonra `replace`; ya da `back` | syntax: `navigate s [r] [replace]`, `navigate back`; `op navigate`. `navigate s` only in screen files (D3006); `navigate back` anywhere. `navigate back` realizes `navigation.back` without dispatching it → [L06]; stack → [L07]. |
-| `actions.open` | construct | — | — | `operands`: `refs screens` (sadece screen dosyalarında), sonra o screen'in parameter'larının bir record'u; ya da `url` ve bir text | syntax: `open s [r]`, `open url e`; `op open`. The screen form opens an overlay layer; the layer's root brings C20 (Rule B2). `open s` only in screen files (D3006); `open url` anywhere. `open url` is bound to a gesture (D3603) → [L06]. |
+| `actions.set` | construct | — | — | operands target: lvalue; value: typed or actions | syntax: `set lv = v`; `op set`. A target that cannot be written: D2706 → [L06]. |
+| `actions.toggle` | construct | — | — | operands target: lvalue | syntax: `toggle lv`, `toggle v in lv`; `op toggle` → [L06]. |
+| `actions.increment` | construct | — | — | operands target: lvalue | syntax: `increment lv [by e]`; `op increment` → [L06]. |
+| `actions.add` | construct | — | — | operands target: lvalue | syntax: `add e to lv [at i]`; `op add` → [L06]. |
+| `actions.remove` | construct | — | — | operands target: lvalue | syntax: `remove e from lv`; `op remove` → [L06]. |
+| `actions.show` | construct | — | — | operands thing: things | syntax: `show t`; `op show`. Computed visibility: D3201 → [L06]. |
+| `actions.hide` | construct | — | — | operands thing: things | syntax: `hide t`; `op hide` → [L06]. |
+| `actions.focus` | construct | — | — | operands thing: things focusable | syntax: `focus t`, `focus none`; `op focus` → [L06]. |
+| `actions.scroll` | construct | — | — | operands thing: things scrollable; to: enum start, end or things or record or token number; animated: bool | syntax: `scroll t to e [animated]`; `op scroll`. A target that is not statically a descendant: D3705 → [L06]. |
+| `actions.navigate` | construct | — | — | operands screen: refs screens; arguments: record; replace, back: bool | syntax: `navigate s [r] [replace]`, `navigate back`; `op navigate`. `navigate s` only in screen files (D3006); `navigate back` anywhere. `navigate back` realizes `navigation.back` without dispatching it → [L06]; stack → [L07]. |
+| `actions.open` | construct | — | — | operands url: bool; target: refs screens or text; arguments: record | syntax: `open s [r]`, `open url e`; `op open`. The screen form opens an overlay layer; the layer's root brings C20 (Rule B2). `open s` only in screen files (D3006); `open url` anywhere. `open url` is bound to a gesture (D3603) → [L06]. |
 | `actions.close` | construct | — | — | — | syntax: bir action slot'unda `close` symbol'ü. Closes the overlay layer that contains `self` → [L06]. |
-| `actions.copy` | construct | — | — | `operands`: kapsamdaki bir text, JSON'a eşlenebilir bir değer, ya da bunlardan birinin handle'ı | syntax: `copy e`; `op copy`. Operand type: D2705. Bound to a gesture (D3603) → [L06]. |
-| `actions.invoke` | construct | — | — | `operands`: `refs contract-actions` (sadece screen dosyalarında) ve `refs requests` ([S05]); sonra her named argument, parameter type'ına göre | syntax: `invoke m(p: e, …)`, `invoke system.<group>.<request>(p: e, …)`; `op invoke`. Yields a `handle<T>` with the fields `id`, `status`, `progress`, `result`, `last`, `error`. A missing argument: D4010 on a contract member, D3001 on a system request; a contract member outside a screen file: D3006 → [L06]. |
-| `actions.cancel` | construct | — | — | `operands`: `refs handles` | syntax: `cancel h`; `op cancel` → [L06]. |
+| `actions.copy` | construct | — | — | operands value: values | syntax: `copy e`; `op copy`. Operand type: D2705. Bound to a gesture (D3603) → [L06]. |
+| `actions.invoke` | construct | — | — | operands target: refs contract-actions or refs requests | syntax: `invoke m(p: e, …)`, `invoke system.<group>.<request>(p: e, …)`; `op invoke`. Yields a `handle<T>` with the fields `id`, `status`, `progress`, `result`, `last`, `error`. A missing argument: D4010 on a contract member, D3001 on a system request; a contract member outside a screen file: D3006 → [L06]. |
+| `actions.cancel` | construct | — | — | operands handle: refs handles | syntax: `cancel h`; `op cancel` → [L06]. |
 
 ---
 
@@ -225,24 +225,24 @@ Action'lar handler, trigger ve handle satırlarının değeridir; action slot'la
 | `data.value` | construct | — | — | — | syntax: literal'ler, symbol'ler, text'ler ve `$x` okumaları → [L05]. |
 | `data.object` | construct | — | — | — | syntax: record literal'leri, record type'ları ve `key`'li adlandırılmış type'lar → [L05]. |
 | `data.collection` | construct | — | — | — | syntax: list literal'leri, `list<T>`, `map<T>` ve index ile select adımları → [L05]. |
-| `data.binding` | declaration | `declarations` | — | `entries`: `name`; üye, `refs contract-data`; her named argument, parameter type'ına göre | syntax: `{ $n = member(p: e, …) }`. Binds a contract `data` member; `$n` reads a `source<T>` (`data.async`). Only in screen files (D3006). Loading, gated arguments and reloads → [L04]. |
+| `data.binding` | declaration | `declarations` | — | entries value: refs contract-data | syntax: `{ $n = member(p: e, …) }`. Binds a contract `data` member; `$n` reads a `source<T>` (`data.async`). Only in screen files (D3006). Loading, gated arguments and reloads → [L04]. |
 | `data.query` | construct | — | — | — | syntax: bir `data.binding` çağrısının named argument'ları; `bindings.json` her birini path'e, query'ye ya da body'ye koyar → [L04]. |
 | `data.filter` | construct | — | — | — | syntax: `filter`, `find`, `find-index`, `compact`, `unique`, `tree-filter` function'ları. |
 | `data.sort` | construct | — | — | — | syntax: `sort`, `reverse` function'ları. |
 | `data.map` | construct | — | — | — | syntax: `map`, `to-map`, `tree-map` function'ları. |
 | `data.aggregate` | construct | — | — | — | syntax: `count`, `sum`, `min`, `max`, `all`, `some`, `group-by` function'ları. |
 | `data.pagination` | group | — | — | — | `activators: source`. Loads the next pages of a paged source as the user scrolls. Rules D1–D5. No shorthand. |
-| `data.pagination.source` | leaf | `source<list<any>>?` | `none` | `refs sources` (bu dosyanın, üyesi `paginated` olan `data.binding` entry'leri ve type'ı `source<list<T>>` olan `structure.parameters` entry'leri) | A static reference: the `$name` of such an entry. Anything else: D3501; for a parameter the check runs at every instance whose argument is a `data.binding` entry. Every `source<list<T>>` is assignable to this type ([L05] §3.7 item 9). |
-| `data.pagination.threshold` | leaf | `length` | `400` | `token length` | `range ≥ 0`. How close to the loading edge a page is requested (Rule D2). `%` is a percentage of the scroller's visible size on the paging axis. |
-| `data.pagination.edge` | leaf | `start \| end` | `end` | `enum end, start` | The edge that loads more: `end` appends, `start` prepends. Prepended content keeps its place through scroll anchoring ([S03]). |
+| `data.pagination.source` | leaf | `source<list<any>>?` | `none` | refs sources | A static reference: the `$name` of such an entry. Anything else: D3501; for a parameter the check runs at every instance whose argument is a `data.binding` entry. Every `source<list<T>>` is assignable to this type ([L05] §3.7 item 9). |
+| `data.pagination.threshold` | leaf | `length` | `400` | token length | `range ≥ 0`. How close to the loading edge a page is requested (Rule D2). `%` is a percentage of the scroller's visible size on the paging axis. |
+| `data.pagination.edge` | leaf | `start \| end` | `end` | enum end, start | The edge that loads more: `end` appends, `start` prepends. Prepended content keeps its place through scroll anchoring ([S03]). |
 | `data.async` | construct | — | — | — | syntax: bir `data.binding` entry'sinin `source<T>`'su; alanları `value`, `status` (`loading`, `empty`, `error`, `ready`), `error`, `more`, `reloading`, `paging`. States and transitions → [L04]; type → [L05]. |
-| `data.async.reload` | construct | — | — | `operands`: `refs sources` | syntax: `reload $s` action'ı; `op reload` → [L04], [L06]. |
+| `data.async.reload` | construct | — | — | operands source: refs sources | syntax: `reload $s` action'ı; `op reload` → [L04], [L06]. |
 | `data.path` | construct | — | — | — | syntax: `datapath` type'ı, `.f`, `[i]`, `[f: v]` lvalue adımları ve `get`, `put`, `merge`, `delete-at` function'ları → [L05]. |
 | `data.tree` | construct | — | — | — | syntax: `[tree f: v]` selector'ı ve `tree-*` function'ları; bir ağaç, `children`'ı aynı biçimde record'lar tutan bir record'dur → [L05]. |
 | `data.schema` | group | — | — | — | The ontology and the language, as data. Its readouts are global: every thing reads the same value ([S00] §10). No shorthand. |
-| `data.schema.entries` | readout | `list<SchemaEntry>` | `[]` | `read` | Every entry of the running engine, in canonical order ([S00]). |
-| `data.schema.language` | readout | `list<LanguageNode>` | `[]` | `read` | Document node types and ops (each op with its path), action words, action symbols and key-directed keys ([S00] §18). The `data.schema.language.*` paths of [L01] §8 name the language nodes inside this value; they are not schema entries. |
-| `data.schema.diagnostics` | readout | `list<{ code: text, severity: error \| warning, message: text, since: text }>` | `[]` | `read` | The code registry of the running engine ([L10]). |
+| `data.schema.entries` | readout | `list<SchemaEntry>` | `[]` | read | Every entry of the running engine, in canonical order ([S00]). |
+| `data.schema.language` | readout | `list<LanguageNode>` | `[]` | read | Document node types and ops (each op with its path), action words, action symbols and key-directed keys ([S00] §18). The `data.schema.language.*` paths of [L01] §8 name the language nodes inside this value; they are not schema entries. |
+| `data.schema.diagnostics` | readout | `list<{ code: text, severity: error \| warning, message: text, since: text }>` | `[]` | read | The code registry of the running engine ([L10]). |
 
 ### Kurallar
 
@@ -266,8 +266,8 @@ Action'lar handler, trigger ve handle satırlarının değeridir; action slot'la
 |---|---|---|---|---|---|
 | `network` | group | — | — | — | Domain: the requests the binding adapter makes, their responses and their streams. No shorthand. |
 | `network.request` | construct | — | — | — | syntax: dilde yok. Every `invoke` of a contract action and every data load: the HTTP request the binding adapter builds from `bindings.json`. The design never sees a URL → [L04]. |
-| `network.response` | handler | `action \| list<action>` | — | `key`: `refs handles` | `key (<handle>)`. Delivered once when the handle is terminal: contract-action, system-request and timer handles. payload `{ status: success \| error \| cancelled, result: T?, error: Error? }`. bubbles no: only the things whose key argument holds the handle receive it. builtins —; activation no. Argument: D3602 → [L06]. |
-| `network.stream` | handler | `action \| list<action>` | — | `key`: `refs handles` (stream handle'ları) | `key (<handle>)`. Delivered once for each chunk of a stream handle, in arrival order. payload: the chunk of a `handle<stream<T>>`, `T`. bubbles no; builtins —; activation no. Argument: D3602, D3704 → [L06]. |
+| `network.response` | handler | `action \| list<action>` | — | key refs handles; actions | `key (<handle>)`. Delivered once when the handle is terminal: contract-action, system-request and timer handles. payload `{ status: success \| error \| cancelled, result: T?, error: Error? }`. bubbles no: only the things whose key argument holds the handle receive it. builtins —; activation no. Argument: D3602 → [L06]. |
+| `network.stream` | handler | `action \| list<action>` | — | key refs handles; actions | `key (<handle>)`. Delivered once for each chunk of a stream handle, in arrival order. payload: the chunk of a `handle<stream<T>>`, `T`. bubbles no; builtins —; activation no. Argument: D3602, D3704 → [L06]. |
 | `network.websocket` | construct | — | — | — | syntax: sonucu `stream<T>` olan ve `bindings.json`'da `"stream": "websocket"` ile bağlanan bir contract action'ı → [L04]. |
 | `network.upload` | construct | — | — | — | syntax: `file` parameter'lı ve `progress: true` olan, `"body": "multipart"` ile bağlanan bir contract action'ı; ilerleme handle'ın `.progress`'inden okunur → [L04]. |
 | `network.download` | construct | — | — | — | syntax: `invoke system.file.save(name: …, url: …)` ([S05]). |
@@ -282,17 +282,17 @@ Action'lar handler, trigger ve handle satırlarının değeridir; action slot'la
 | `navigation` | group | — | — | — | Domain: screens as destinations, the destination stack, back requests, deep links and screen transitions. No shorthand. |
 | `navigation.route` | leaf | `text?` | `none` | text | `static`. A screen's URL pattern: a route built from `/`, literal segments and `:name` segments from the screen's parameters that the route can name; or `"*"`. Pattern, parameters, only on screen roots (D3401), literal only (D3404) → [L03] §14. Matching and the web address: Rules N1–N3. conventions C22 (Rule B4). |
 | `navigation.destination` | construct | — | — | — | syntax: `navigate` ya da `open`'ın adlandırdığı, record'u `structure.parameters`'ını dolduran bir screen → [L03]; destination stack'i → [L07]. |
-| `navigation.current` | readout | `{ screen: text, arguments: map<any>, overlay: boolean }` | `{ screen: "", arguments: {}, overlay: false }` | `read` | The destination or overlay layer that contains the thing: the screen's name, its arguments by parameter name without `$`, and whether the layer is an overlay layer. |
-| `navigation.history` | readout | `list<{ screen: text, arguments: map<any> }>` | `[]` | `read` | The destination stack, bottom first; overlay layers are not in it. Global within a running package; an embedded package has its own stack. |
-| `navigation.back` | handler | `action \| list<action>` | — | `actions` | `key —`. The platform's back request; its sources are in Rule B3. payload none. bubbles yes: from the focused thing, or from the top layer's root if nothing is focused. builtins: top overlay layer'ı kapatmak; yoksa top destination'ı pop etmek; yoksa isteği platforma geri vermek, platform sayfadan ya da app'ten çıkar. activation no → [L06]. conventions C21. |
+| `navigation.current` | readout | `{ screen: text, arguments: map<any>, overlay: boolean }` | `{ screen: "", arguments: {}, overlay: false }` | read | The destination or overlay layer that contains the thing: the screen's name, its arguments by parameter name without `$`, and whether the layer is an overlay layer. |
+| `navigation.history` | readout | `list<{ screen: text, arguments: map<any> }>` | `[]` | read | The destination stack, bottom first; overlay layers are not in it. Global within a running package; an embedded package has its own stack. |
+| `navigation.back` | handler | `action \| list<action>` | — | actions | `key —`. The platform's back request; its sources are in Rule B3. payload none. bubbles yes: from the focused thing, or from the top layer's root if nothing is focused. builtins: top overlay layer'ı kapatmak; yoksa top destination'ı pop etmek; yoksa isteği platforma geri vermek, platform sayfadan ya da app'ten çıkar. activation no → [L06]. conventions C21. |
 | `navigation.deep-link` | construct | — | — | — | syntax: kendine ait yok. Opening the app at a URL; the URL is matched against the `navigation.route` values: Rules N1–N3. The launch stack → [L03] §13, [L07]. |
-| `navigation.transition` | mode-group | `push \| fade \| instant` | `push` | `enum push, fade, instant` | `alternatives: push, fade, instant`. How a destination screen enters and leaves: Rules N4–N6. Only on screen roots (D3401). |
+| `navigation.transition` | mode-group | `push \| fade \| instant` | `push` | enum push, fade, instant | `alternatives: push, fade, instant`. How a destination screen enters and leaves: Rules N4–N6. Only on screen roots (D3401). |
 | `navigation.transition.push` | alternative | — | — | — | The screen enters sliding from the `from` edge and leaves sliding back to it. |
-| `navigation.transition.push.from` | leaf | `end \| bottom` | `end` | `enum end, bottom` | `end`: the end edge, mirrored in right-to-left layouts. `bottom`: a sheet. |
+| `navigation.transition.push.from` | leaf | `end \| bottom` | `end` | enum end, bottom | `end`: the end edge, mirrored in right-to-left layouts. `bottom`: a sheet. |
 | `navigation.transition.fade` | alternative | — | — | — | The incoming screen's opacity goes from 0 to 1 above the outgoing one; a popped screen's from 1 to 0. |
 | `navigation.transition.instant` | alternative | — | — | — | No motion. `duration` and `easing` have no effect (D2105 if `instant` is a literal). |
-| `navigation.transition.duration` | leaf | `duration` | `300ms` | `steps 150ms, 200ms, 250ms, 300ms, 400ms, 500ms`; `token duration` | `range ≥ 0ms`. The duration of `push` and `fade`. `steps` are provisional. |
-| `navigation.transition.easing` | leaf | `Easing` | `ease-in-out` | `enum` adlandırılmış `Easing` üyeleri; record kurucusundan record biçimi | The easing of `push` and `fade`. `spring` uses the destination root's `motion.spring` ([S05]). |
+| `navigation.transition.duration` | leaf | `duration` | `300ms` | steps 150ms, 200ms, 250ms, 300ms, 400ms, 500ms; token duration | `range ≥ 0ms`. The duration of `push` and `fade`. `steps` are provisional. |
+| `navigation.transition.easing` | leaf | `Easing` | `ease-in-out` | enum of Easing; record | The easing of `push` and `fade`. `spring` uses the destination root's `motion.spring` ([S05]). |
 
 ### Kurallar
 

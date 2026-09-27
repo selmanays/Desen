@@ -91,7 +91,7 @@ fn parameterized_readout_row() {
             default: "{ x: 0, y: 0, width: 0, height: 0 }",
             runtime: Runtime::Resolved,
             layout: true,
-            options: "read; space: enum screen, viewport, world, local, and things",
+            options: "read; space: enum screen, viewport, world, local or things",
             meaning: "The settled border box in that space, or its bounding box when transformed. It excludes \
                       shadows, outside borders and overflowing children.",
             ..empty("geometry.space.bounds", Class::Readout, 6)
@@ -222,7 +222,7 @@ fn event_with_filter_arguments() {
     );
     assert_eq!((e.bubbles, e.activation, e.key), (true, Activation::Yes, None));
     assert_eq!(e.builtins.len(), 3);
-    assert_eq!(e.options, "key enum primary, secondary, middle, back, forward ve none; actions");
+    assert_eq!(e.options, "key enum primary, secondary, middle, back, forward or none; actions");
     let key = get("interaction.keyboard.key");
     assert_eq!(
         key.arguments,

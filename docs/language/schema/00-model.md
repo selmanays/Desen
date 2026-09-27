@@ -472,7 +472,7 @@ Leaf aralıkları satırlarındadır.
 
 ### 15.2 Notasyon
 
-`options` sütunu `;` ile ayrılmış biçimlerden oluşur. Yazılış sırası sunuluş sırasıdır. Bu tablo options notasyonunun tek tanımıdır; domain dosyaları onu tekrarlamaz, buraya bağlanır.
+`options` sütunu `;` ile ayrılmış biçimlerden oluşur. Yazılış sırası sunuluş sırasıdır. Bu tablo options notasyonunun tek tanımıdır; domain dosyaları onu tekrarlamaz, buraya bağlanır. Bir biçim bir seçenek türünü adlandırır; o site'ta geçersiz olan seçenekler zaten sunulmadığı için (§15.1 madde 3) satırlar notes'taki kodların getirdiği kısıtları biçime yazmaz: bir screen dosyası dışında `refs screens` boştur (D3006).
 
 | Biçim | Sunduğu seçenekler |
 |---|---|
@@ -484,29 +484,39 @@ Leaf aralıkları satırlarındadır.
 | `text` | "Text model ile üret"; package'ta zaten geçen text'ler (önce bu path'inkiler, sonra diğerleri, belge sırasıyla, tekrarsız); type'ı `text` olan design variable'lar `var(c.e)` olarak. |
 | `symbols p` | Package'ta p path'inin değeri olarak zaten kullanılan symbol'ler, ve yeni bir symbol: engine onu model çağrısı olmadan üretir (`symbol-<n>`); agent anlamlı bir ad için text model'i çağırabilir ([08-document-editor](../08-document-editor.md) §8.7). İkisi de symbol member kuralına uyar (D1005). |
 | `name` | Engine'in ürettiği yeni bir ad, `thing-3` gibi; model çağrısı yoktur ([08-document-editor](../08-document-editor.md) §8.7). Agent anlamlı bir ad için text model'i çağırabilir; ad yine ad kurallarına uyar. Text model'in asıl işi görünen metindir (`text`). |
-| `things` | `self`, `parent` ve satırın site'ının `@name` ile adlandırabildiği thing'ler, ağaç sırasıyla ([05-expressions-types-functions](../05-expressions-types-functions.md)). |
+| `things`, `things focusable`, `things scrollable` | `self`, `parent` ve satırın site'ının `@name` ile adlandırabildiği thing'ler, ağaç sırasıyla ([05-expressions-types-functions](../05-expressions-types-functions.md)). `focusable` ve `scrollable`, `interaction.focus.focusable`'ı ya da `scroll.scrollable`'ı o thing'de true olabilenlerle sınırlar. |
 | `ids` | Belgede selection scope'un item'larına yazılmış `identity.id` değerleri, text olarak. |
-| `refs K` | Site'ın ulaşabildiği K türündeki var olan adlar. K şunlardan biridir: `states`, `sources`, `handles`, `screens`, `templates`, `slots`, `contract-data`, `contract-actions`, `requests`, `custom-events`, `axes`. `templates` bu package'ın template'leri, sonra her direct dependency'ninkiler `alias::name` olarak; `slots` instance'ın template'indeki placeholder adları, `default` hariç (işaretsiz fill onu doldurur). |
+| `refs K` | Site'ın ulaşabildiği K türündeki var olan adlar. K şunlardan biridir: `states`, `sources`, `handles`, `screens`, `templates`, `slots`, `contract-data`, `contract-actions`, `requests`, `custom-events`, `axes`. `templates` bu package'ın template'leri, sonra her direct dependency'ninkiler `alias::name` olarak; `slots` instance'ın template'indeki placeholder adları, `default` hariç (işaretsiz fill onu doldurur); `custom-events` [06-behavior](../06-behavior.md) §4.8'in çözümlemesiyle satırın thing'inde, `events.listen`'in `event` parçasında ise dinlenen thing'de çözülen adlar. `structure.package`'ın satırlarında `contract-data` ve `contract-actions` gömülü package'ın (`structure.package.source`) üyeleridir. |
 | `templates`, `screens`, `slots` | `refs templates`, `refs screens`, `refs slots`'ın kısa yazımı. |
 | `assets K` | Package'ın ve direct dependency'lerin K türündeki asset'leri (`image`, `vector`, `font`) ([02-package](../02-package.md)). `vectors`, `assets vector`'ün kısa yazımıdır. |
-| `paths`, `paths animatable` | Ontology path'leri, kademe kademe; `animatable` PathMap key'i olabilenlerle sınırlar (§11). |
+| `paths`, `paths animatable`, `paths spread` | Ontology path'leri, kademe kademe; `animatable` PathMap key'i olabilenlerle (§11), `spread` spread key'i olabilenlerle (§3.1) sınırlar. |
+| `events`, `events bubbling` | Ontology event'leri ([06-behavior](../06-behavior.md) §3.1 madde 1), kademe kademe; seçilen event'in filter argument'ları o event'in kendi `key X`'inden. `bubbling`, `bubbles`'ı true olanlarla sınırlar. |
 | `list of X` | Item item kurulan bir list (`add …` / `finish`); her item X'ten. |
-| `map`, `map; known key k (T)` | Entry entry kurulan bir map: önce key (bilinen key'ler ya da yeni bir ad), sonra değeri. |
+| `map`, `map key: X`, `map; known key k (T)` | Entry entry kurulan bir map: önce key (bilinen key'ler ya da yeni bir ad), sonra değeri. `key: X` key'leri X'in seçenekleriyle sınırlar; bir key biçiminin ardından `(T)`, `known key k (T)`'deki gibi o key'lerin değer type'ıdır. |
 | `path map` | Key'leri `paths animatable`'dan gelen bir `map`; her değer key'inin type'ının seçenekleriyle (§11). |
 | `record`, `record f: X; …` | Alan alan kurulan bir record; her alan kendi type'ının seçenekleriyle, ya da `f` alanı X'in seçenekleriyle; optional alanlar atlanabilir. Beklenen type'ı olmayan bir record literal'inin alan adları [08-document-editor](../08-document-editor.md) §8.6 madde 11'dedir. |
-| `chord` | Chord kurucusu: modifier'lar, sonra bir key adı ([06-behavior](../06-behavior.md) §6.2). |
+| `chord` | Chord kurucusu ([06-behavior](../06-behavior.md) §6.2): `mod`, `cmd`, `ctrl`, `alt`, `shift`'ten bir modifier kümesi, bu sırayla yazılır ve `mod`'u `cmd` ya da `ctrl` ile birleştirmez; sonra modifier tuşu olmayan bir `keyname`. |
+| `keyname` | Bir key adı ([06-behavior](../06-behavior.md) §6.2): `named-key`'ler grammar sırasıyla, `ArrowStart` ve `ArrowEnd` dahil; sonra karakter tuşları, yani boşluk, `+` ve `A`–`Z` dışındaki yazdırılabilir ASCII; sonra `plus`. |
 | `locales` | Engine'in sabit CLDR verisindeki locale tag'leri, tag sırasıyla ([07-runtime](../07-runtime.md) §14.10). |
+| `languages` | `highlight`'ın dilleri, text olarak, listelendikleri sırayla ([05-expressions-types-functions](../05-expressions-types-functions.md) §16.3). |
 | `params p: X; …`, `params —` | Bir request: action kurucusunda `invoke` hedefi olarak sunulur; named parameter `p` X'in seçeneklerini alır. `params —` parametresiz request'tir. |
 | `modes` | Mode map'leri için: bildirilmiş axis'ler, sonra seçilen axis'in mode'ları ([04-state-data-contract](../04-state-data-contract.md)). |
-| `lvalue T` | Scope'taki yazılabilir değerler (state'ler, `bind` parameter'lar, data source `.value`'ları ve alanları), type'ı tam olarak T olanlar. T yazılmazsa entry'nin type'ıdır. Seçilmesi bir bind leaf'i two-way yapar. |
-| `key X` | Keyed bir handler'ın key kısmı: her filter argument'ı için, argument sırasıyla, X'in biçimleri; prefix ve trigger key'lerinde §15.6'nın kümeleri. |
+| `lvalue T` | Scope'taki yazılabilir değerler (state'ler, `bind` parameter'lar, data source `.value`'ları ve alanları), type'ı tam olarak T olanlar. T yazılmazsa entry'nin type'ıdır; bir operand'da operand'ın kabul ettiği type'lardır ([06-behavior](../06-behavior.md) §2.4). Seçilmesi bir bind leaf'i two-way yapar. |
+| `values`, `values T` | Scope'taki okunabilir değerler (state'ler, derived state'ler, parameter'lar, alias'lar, `let`'ler, data source'lar ve readout okumaları), type'ı T'ye atanabilenler; T yazılmazsa her type'tan. |
+| `test` | Bir test konumu ([05-expressions-types-functions](../05-expressions-types-functions.md) §8.4). Sabit seçeneği yoktur: önce scope'taki boolean ve optional state'ler, derived state'ler, parameter'lar ve readout'lar ile değillenmişleri, sonra ifade kurucusuyla başka her koşul (§15.5). |
+| `patterns` | Bir `match` kolunun pattern'i ([05-expressions-types-functions](../05-expressions-types-functions.md) §10): konunun type'ının üyeleri ve literal'leri, sonra `_`. |
+| `typed` | Konumun beklenen type'ından türeyen facet (§15.3). Type başka bir parçaya bağlıysa (`set`'in değeri hedefinin type'ındadır) o parça seçilince hesaplanır. |
+| `none` | `none` seçeneği, yazıldığı sırada. Sadece §15.3'ün `none` kuralının kapsamadığı konumlarda yazılır: optional bir filter argument'ı ve bir `match`'in konusu (konusuz guard match). |
+| `key X`, `key a: X; …` | Keyed bir handler'ın key kısmı. Tek parçalı bir key'de X o parçanın biçimleridir; çok parçalı bir key'de her parça adıyla yazılır: filter argument'ları imzadaki ad ve sırasıyla, prefix, trigger ve handle key'lerinde key biçiminin parçaları (`.<thing>.<event>`'in `thing`'i ve `event`'i, `(<condition>[, changes])`'in `condition`'ı ve `changes`'i). Prefix, trigger ve handle key'lerinin kümeleri §15.6'dadır. |
 | `actions` | Action kurucusu (§15.5). |
-| `operands …` | Bir action ya da ifade biçimi olan construct için her operand'ın seçenekleri. |
+| `operands`, `operands o: X; …` | Bir action ya da ifade biçimi olan construct'ın operand'ları. `o` bir op alanıdır ([08-document-editor](../08-document-editor.md) §2.3, §2.4) ve alanlar op'taki sırayla yazılır; bir list operand'ının item alanları da adıyla yazılır (`match` kollarının `pattern`'i ve `value`'su). Yazılmayan operand `typed`'dır. |
 | `entries` | Declaration kurucusu: `add entry` / `finish`; her entry'nin adı `name`'den, type'ı type kurucusundan ([08-document-editor](../08-document-editor.md) §8.5; bir contract üyesinin ya da system request'in sonucunun handle'ı tek bir seçenektir), default'u o type'ın seçeneklerinden, `key`'i (persistence) `name`'den; key'in `syntax`'taki entry biçimine göre ([04-state-data-contract](../04-state-data-contract.md)). `data.binding` entry'lerinin sağ tarafı contract'ın data üyeleri ve named argument'larıdır. `events.custom` entry'sinin payload'ı "payload yok", bir record type ya da yeni bir record type'tır ([08-document-editor](../08-document-editor.md) §8.5). |
 | `repeat` | Repeat clause kurucusu: source (scope'taki list ve map değerleri ve onların optional'ları), alias'lar (`as`'sız, yani `$item` ve `$index`, ya da `name`'den; `as $item[, $index]` `as`'sız yazıma eşdeğerdir), isteğe bağlı key (item type'ının scalar alanları ya da index alias'ı) ([03-things](../03-things.md) §8.2, §8.3). |
 | `read` | Yok: bir readout. İfade kurulurken type'ı uyan bir runtime değeri olarak sunulur; parametreleri kendi type'larının seçeneklerini alır. |
 | `call` | Yok: bir function. Function çağrısı ifade kurulurken sunulur: önce group, sonra function. Argument'ları parametre type'larının seçeneklerini alır; lambda parametreleri lambda kurucusuyla kurulur ve adlarını editor, `$item`, `$index` ve görünen adlarla hiç çakışmayan bir şemayla verir (D1001, D1005); gövdesi, beklenen type'ı lambda'nın result type'ı olan sıradan bir hole'dur ([08-document-editor](../08-document-editor.md) §8.6 madde 10). Request'ler `params` ile yazılır. |
 | `—` | Yok: satır değer tutmaz. |
+| `f: X`, `f, g: X` | Bir biçimi izleyen parça: biçimin kurduğu şeyin f adlı parçası (record alanı, map key'i, request parameter'ı, readout ya da function argument'ı, construct operand'ı, declaration entry alanı, key parçası) X'in seçeneklerini alır. Parçalar `;` ile ayrılır. Yazılmayan parça `typed`'dır. |
+| `X or Y` | Tek bir konumun birden çok biçimi, yazıldığı sırayla: `enum start, end or things`. `or` ayrılmış bir kelime olduğu için bir listenin üyesi olamaz; önündeki listeyi bitirir. |
 
 ### 15.3 Type'a göre facet
 

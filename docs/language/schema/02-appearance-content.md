@@ -375,7 +375,7 @@ Bold hiçbir zaman sentezlenmez.
 | `content.image.source` | leaf | `(image \| file \| text)?` | `none` | assets image; text | A package or dependency image, a picked, dropped or pasted `file`, or an `https` URL (IM1). |
 | `content.image.fit` | leaf | `cover \| contain \| stretch \| natural` | `cover` | enum cover, contain, stretch, natural | `cover` fills and crops, `contain` fits inside, `stretch` distorts, `natural` draws at the natural size (IM3). |
 | `content.image.alignment` | leaf | `Align` | `center` | enum Align | Where the image sits for `contain` and `natural`, and which part `cover` keeps. No effect with a literal `stretch` (D2105). |
-| `content.image.crop` | leaf | `Rect?` | `none` | record; every field: steps 0, 0.25, 0.5, 0.75, 1 | `range`: every field 0..1. The source region used before fitting, in fractions of the natural size (IM3). |
+| `content.image.crop` | leaf | `Rect?` | `none` | record x, y, width, height: steps 0, 0.25, 0.5, 0.75, 1 | `range`: every field 0..1. The source region used before fitting, in fractions of the natural size (IM3). |
 | `content.image.sampling` | leaf | `smooth \| pixelated` | `smooth` | enum smooth, pixelated | Bilinear, area-averaging when shrinking; or nearest-neighbor. |
 | `content.image.status` | readout | `LoadStatus` | `empty` | read | IM1. |
 | `content.image.natural-size` | readout | `Size?` | `none` | read | The logical size of the image once it is `ready`, otherwise `none` (IM2). |
