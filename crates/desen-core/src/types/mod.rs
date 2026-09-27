@@ -234,6 +234,9 @@ impl Type {
                     }
                 }
                 Type::Symbol => {
+                    if open_symbol {
+                        return Err(UnionError::Duplicate);
+                    }
                     open_symbol = true;
                     result.push(Type::Symbol);
                 }
@@ -641,6 +644,20 @@ mod tests {
         assert_eq!(Type::union([Type::Text, Type::Text]), Err(UnionError::Duplicate));
         assert_eq!(Type::union([Type::Any, Type::Text]), Err(UnionError::AnyMember));
         assert!(Type::union([Type::Text, Type::Number, Type::symbols(["auto"])]).is_ok());
+    }
+
+    /// 05 §3.2 item 2: a repeated member is D2404, the open `symbol` too.
+    #[test]
+    fn the_open_symbol_type_is_a_member_once() {
+        assert_eq!(Type::union([Type::Symbol, Type::Symbol]), Err(UnionError::Duplicate));
+        assert_eq!(
+            Type::union([Type::Symbol, Type::Text, Type::optional(Type::Symbol)]),
+            Err(UnionError::Duplicate)
+        );
+        assert_eq!(
+            Type::union([Type::Symbol, Type::Text]).map(|t| t.to_string()),
+            Ok("symbol | text".to_string())
+        );
     }
 
     #[test]
