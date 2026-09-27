@@ -365,6 +365,15 @@ impl DesenView {
         });
     }
 
+    /// Whether the view still has a display link, a timer and an engine.
+    pub fn alive_parts(&self) -> (bool, bool, bool) {
+        self.with_state(|s| {
+            let engine = s.session.try_borrow().map(|slot| slot.is_some()).unwrap_or(true);
+            (s.link.borrow().is_some(), s.timer.borrow().is_some(), engine)
+        })
+        .unwrap_or((false, false, false))
+    }
+
     /// Whether the display link is paused; `None` without one.
     pub fn link_paused(&self) -> Option<bool> {
         let link = self.with_state(|s| s.link.borrow().clone()).flatten()?;

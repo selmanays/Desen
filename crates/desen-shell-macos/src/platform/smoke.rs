@@ -816,12 +816,21 @@ fn resize(smoke: &Smoke) -> Result<Progress, String> {
     Ok(Progress::Done)
 }
 
-/// Closes the window (the view stops the app and `main` checks that the
-/// state was freed), or quits through `terminate:`.
+/// Closes the window as its Close item does: the view has invalidated its
+/// display link and timer and released the engine by the time
+/// `performClose:` returns, the run stops, and `main` checks that the
+/// view's state was freed. With `quit`, quits through `terminate:`
+/// instead, which exits at once (stored values are already on disk).
 fn end(smoke: &Smoke) -> Result<Progress, String> {
     smoke.stop_timers();
     match smoke.end {
-        SmokeEnd::Close => smoke.window.perform_close(),
+        SmokeEnd::Close => {
+            smoke.window.perform_close();
+            let (link, timer, engine) = smoke.view.alive_parts();
+            if link || timer || engine {
+                return Err(format!("after the close: link {link}, timer {timer}, engine {engine}"));
+            }
+        }
         SmokeEnd::Quit => smoke.app.terminate(),
     }
     Ok(Progress::Done)
