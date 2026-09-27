@@ -308,12 +308,26 @@ fn package_texts(document: &Package, key: &str) -> Vec<Value> {
     out
 }
 
-/// The symbols already used as a whole value of `path`, and a new one
-/// (schema/00 §15.2 `symbols p`).
+/// Whether a line keyed `key` gives its whole value to the leaf `path`:
+/// the leaf's own line, or a shorthand group's or alias's line that covers
+/// it (schema/00 §7.2).
+fn gives(key: &str, path: &str) -> bool {
+    key == path
+        || schema::entry(key).is_some_and(|e| {
+            matches!(e.class, Class::Group | Class::Alias)
+                && e.shorthand.is_some()
+                && e.composite.is_empty()
+                && e.covers.contains(&path)
+        })
+}
+
+/// The symbols already used as the value of `path`, written on its own
+/// line or through a shorthand, and a new one (schema/00 §15.2 `symbols
+/// p`).
 fn used_symbols(document: &Package, path: &str) -> Vec<Value> {
     let mut out = Vec::new();
     for (k, value) in lines(document) {
-        if k == path && matches!(value, Value::Symbol(_)) {
+        if gives(k, path) && matches!(value, Value::Symbol(_)) {
             push_unique(&mut out, value.clone());
         }
     }

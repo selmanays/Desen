@@ -372,6 +372,23 @@ fn a_fill_thing_is_offered_its_templates_slots() {
     assert_eq!(value_labels(&e, &f, "structure.slot.fill"), ["header"]);
 }
 
+#[test]
+fn a_symbol_written_through_a_shorthand_is_offered_again() {
+    // `structure.slot: header` gives `header` to the placeholder leaf.
+    let card = "thing card\n  structure.template: true\n\n  thing top\n    structure.slot: header\n";
+    let row = "thing row\n  structure.template: true\n\n  thing lead\n";
+    let e = editor(&[
+        ("screens/home.dsn", "thing home\n"),
+        ("templates/card.dsn", card),
+        ("templates/row.dsn", row),
+    ]);
+    let lead = ThingRef { page: Page::template("row"), path: vec!["row".into(), "lead".into()] };
+    let e = apply(&e, Command::Open(Page::template("row")));
+    let e = select(&e, &lead);
+    assert_eq!(value_labels(&e, &lead, "structure.slot.placeholder"), ["default", "header", "symbol-1"]);
+    assert_eq!(value_labels(&e, &lead, "structure.slot"), ["default", "header", "symbol-1"]);
+}
+
 // ---- remove (08 §8.3, §8.4 item 2) ------------------------------------------------
 
 #[test]
