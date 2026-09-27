@@ -337,6 +337,38 @@ fn recursion_stops_at_the_depth_limit() {
     assert_eq!(codes(&mut h), ["R7204"]);
 }
 
+/// 07 §8.7: a template that recurses through four plain things reaches
+/// THING_DEPTH long before RECURSION_DEPTH. The thing that would be deeper
+/// is not mounted, and neither is its subtree.
+#[test]
+fn things_deeper_than_the_depth_limit_are_not_mounted() {
+    let package = package(
+        "s",
+        &[
+            (
+                "templates/nest.dsn",
+                "thing nest\n  structure.template: true\n\n  thing a\n    thing b\n      thing c\n        \
+                 thing d\n          thing inner\n            structure.instance: nest\n            \
+                 structure.each: [1]\n",
+            ),
+            ("screens/s.dsn", "thing s\n  thing top\n    structure.instance: nest\n"),
+        ],
+    );
+    let mut h = Harness::launch(&package);
+    let things = h.rt.things();
+    let depth = |thing: ThingRef| std::iter::successors(h.rt.parent(thing), |&p| h.rt.parent(p)).count();
+    let deepest = things.iter().map(|t| t.thing).max_by_key(|&t| depth(t)).unwrap();
+    // One thing per depth: the screen root, then five per instance of
+    // `nest` (the instance, a, b, c and d).
+    assert_eq!(things.len(), THING_DEPTH + 1);
+    assert_eq!(depth(deepest), THING_DEPTH);
+    let nests = things.iter().filter(|t| t.template.as_deref() == Some("nest")).count();
+    assert_eq!(nests, 52);
+    assert_eq!(h.rt.info(deepest).unwrap().template.as_deref(), Some("nest"));
+    assert!(h.rt.children(deepest).is_empty(), "its `a` would be deeper than the limit");
+    assert_eq!(codes(&mut h), ["R7214"]);
+}
+
 #[test]
 fn a_duplicate_key_mounts_only_the_first_item() {
     let package = package(

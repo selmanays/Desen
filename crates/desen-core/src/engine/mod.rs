@@ -39,6 +39,7 @@ use crate::compile::CompileError;
 use crate::diag::{self, Diagnostic};
 use crate::interaction::pointer::ClaimKind;
 use crate::layout::{self, Point};
+use crate::runtime::THING_DEPTH;
 
 use self::draw::{Editing, device_size};
 use self::hit::hit_test;
@@ -443,6 +444,17 @@ impl Engine {
             };
             self.pipeline.layout_phase(&mut *self.program, view, editing, &mut layout_task)
         };
+        // The runtime mounts nothing deeper than THING_DEPTH; the pipeline
+        // leaves out what another scene lists deeper (07 §8.7).
+        for thing in self.pipeline.take_refused() {
+            let message =
+                format!("The thing would be deeper than {THING_DEPTH} in its thing tree; it is not shown.");
+            let diagnostic = Diagnostic::new("R7214", message);
+            self.diagnostics.push(match self.program.identity(thing) {
+                Some(identity) => diagnostic.with_identity(identity.to_string()),
+                None => diagnostic,
+            });
+        }
         self.finish_task(task, t, out);
         report
     }

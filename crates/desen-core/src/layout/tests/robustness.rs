@@ -189,26 +189,26 @@ fn garbage_measurements_become_zero_sizes() {
 }
 
 #[test]
-fn a_tree_deeper_than_the_limit_is_cut_and_reported_without_overflowing_a_small_stack() {
+fn a_tree_at_the_depth_limit_lays_out_on_a_small_stack() {
     let handle = std::thread::Builder::new()
         .stack_size(1 << 20)
         .spawn(|| {
             let mut tree = LayoutTree::new();
             tree.insert_root(0, Style::DEFAULT).unwrap();
-            let depth = MAX_DEPTH + 40;
-            for id in 1..=depth {
+            for id in 1..=MAX_DEPTH {
                 let style = Style { padding: Padding::all(1.0), content: Content::Text, ..Style::DEFAULT };
                 tree.insert_child(id - 1, id, style).unwrap();
             }
             let mut layout = Layout::new();
-            let report = layout.compute(&tree, &Environment::default(), &mut FakeText::default());
-            (report.too_deep, layout.node(0).unwrap().frame, layout.node(MAX_DEPTH + 1).unwrap().seen)
+            layout.compute(&tree, &Environment::default(), &mut FakeText::default());
+            let intrinsic = layout.intrinsic_size(&tree, 0, &mut FakeText::default());
+            (layout.node(0).unwrap().frame, layout.node(MAX_DEPTH).unwrap().seen, intrinsic)
         })
         .unwrap();
-    let (too_deep, root, deepest_seen) = handle.join().unwrap();
-    assert_eq!(too_deep, vec![MAX_DEPTH + 1]);
+    let (root, deepest_seen, intrinsic) = handle.join().unwrap();
     assert_close(root.height, 2.0 * MAX_DEPTH as f64);
-    assert!(!deepest_seen);
+    assert_close(intrinsic.height, 2.0 * MAX_DEPTH as f64);
+    assert!(deepest_seen);
 }
 
 #[test]

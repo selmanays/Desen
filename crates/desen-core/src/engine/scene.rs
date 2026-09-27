@@ -37,7 +37,8 @@ pub struct SceneThing {
 pub trait Scene: AsScene {
     /// Replaces `out` with the mounted things of the top layer in tree
     /// pre-order (07 §1): every parent before its children, siblings in
-    /// child order.
+    /// child order. None is deeper than THING_DEPTH (07 §8.7); the pipeline
+    /// leaves out a deeper one with its subtree and reports it (R7214).
     fn things(&mut self, out: &mut Vec<SceneThing>);
 
     /// A thing's resolved leaf (03 §11): the schema default when nothing

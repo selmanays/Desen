@@ -93,6 +93,7 @@ use crate::syntax::document::Package;
 use crate::value::{ThingRef, Value};
 
 pub use dispatch::{DispatchOutcome, Event, QueuedEvent};
+pub use mount::THING_DEPTH;
 pub use task::TaskResult;
 pub use world::{Effect, LayerKind, Payload, PayloadCall, TaskKind};
 
