@@ -34,7 +34,7 @@ impl ProgramTypes {
                 types.insert(Rc::from(decl.name.as_str()), named);
             }
         }
-        let mut engine = EngineTypes::new();
+        let mut engine = crate::check::engine_types();
         register_schema_types(&mut engine);
         ProgramTypes { package: types, engine }
     }
