@@ -11,10 +11,13 @@
 //! - A key press goes through the input method. What it does with the
 //!   press decides what the core gets (09 §6.3): text it inserts is the
 //!   press's `key` input with that text; a command (a caret key, Delete,
-//!   Return) is the `key` input without text; a press it composes with
-//!   is never sent, and composing is `compose`, `compose-end` and
-//!   `compose-cancel`. Text it inserts or replaces outside a press
-//!   (dictation, the character viewer) is `insert` and `replace`.
+//!   Return) is the `key` input without text; a press the composition
+//!   consumes is never sent, and composing is `compose`, `compose-end`
+//!   and `compose-cancel`. A press that ends a composition and that the
+//!   input method then passes on (Korean input methods do, with the caret
+//!   keys, Tab and Space) goes after `compose-end`, except Enter, which
+//!   is the composition's (item 3). Text it inserts or replaces outside a
+//!   press (dictation, the character viewer) is `insert` and `replace`.
 
 #![forbid(unsafe_code)]
 
@@ -101,11 +104,19 @@ struct Press {
     input: Option<KeyInput>,
     /// The `key` input that went, if one did.
     sent: Option<KeyInput>,
-    /// The input method composed with the press, or rewrote text with it:
-    /// the press is never sent.
+    /// The press took part in a composition: one ran when it began, or
+    /// the input method composed or rewrote text with it.
     composed: bool,
     /// The input method answered the press at all.
     answered: bool,
+}
+
+impl Press {
+    /// Enter during a composition belongs to it (09 §6.3 item 3): once it
+    /// ended the composition, nothing the input method passes on goes.
+    fn is_the_compositions_enter(&self) -> bool {
+        self.composed && self.input.as_ref().is_some_and(|input| input.key == "Enter")
+    }
 }
 
 /// What a press became once the input method was done with it.
@@ -254,7 +265,10 @@ impl TextInputClient {
         }
         if let Some(press) = self.press.as_mut() {
             press.answered = true;
-            if let (None, false, Some(input)) = (&press.sent, press.composed, &press.input) {
+            if press.is_the_compositions_enter() {
+                return Vec::new();
+            }
+            if let (None, Some(input)) = (&press.sent, &press.input) {
                 let typed = types_text(text);
                 let input = KeyInput { text: typed.then(|| text.to_string()), ..input.clone() };
                 press.sent = Some(input.clone());
@@ -326,11 +340,13 @@ impl TextInputClient {
     /// text, which the core's key chain handles (moving the caret,
     /// deleting, Return, Tab, Escape); outside one (a menu, a service) it
     /// is nothing: those commands reach the core as their own inputs.
+    /// While a composition runs the command is the composition's; once
+    /// the press ended it, the input method passes the press on.
     pub fn do_command(&mut self) -> Vec<InputKind> {
         let composing = self.marked.is_some();
         let Some(press) = self.press.as_mut() else { return Vec::new() };
         press.answered = true;
-        if press.sent.is_some() || press.composed || composing {
+        if composing || press.sent.is_some() || press.is_the_compositions_enter() {
             return Vec::new();
         }
         let Some(input) = press.input.as_ref() else { return Vec::new() };
@@ -434,6 +450,21 @@ mod tests {
 
     fn text(event: TextEvent) -> InputKind {
         InputKind::Text(event)
+    }
+
+    /// A press as the view runs it: `method` is what the input method
+    /// does with it. Returns every input the press made, in order, and
+    /// the `key` input whose release goes.
+    fn run(
+        c: &mut TextInputClient,
+        input: KeyInput,
+        method: impl FnOnce(&mut TextInputClient) -> Vec<InputKind>,
+    ) -> (Vec<InputKind>, Option<KeyInput>) {
+        c.begin_press(Some(input));
+        let mut inputs = method(c);
+        let pressed = c.end_press();
+        inputs.extend(pressed.inputs);
+        (inputs, pressed.sent)
     }
 
     #[test]
@@ -550,6 +581,59 @@ mod tests {
         assert!(c.do_command().is_empty(), "the input method has the press");
         assert_eq!(c.insert_text("書", None), [text(TextEvent::ComposeEnd { text: "書".into() })]);
         assert_eq!(c.end_press(), Pressed::default());
+    }
+
+    #[test]
+    fn a_press_that_ends_a_composition_and_is_passed_on_goes() {
+        let composing = |marked: &str| {
+            let mut c = open("", 0);
+            c.set_marked_text(marked, Range16::caret(1), None);
+            c
+        };
+        let end = |marked: &str| text(TextEvent::ComposeEnd { text: marked.into() });
+        // A Korean input method commits the syllable, then passes the
+        // caret key on as a command: the caret moves (09 §6.3 item 2 drops
+        // only what the composition consumed).
+        let mut c = composing("한");
+        let (inputs, sent) = run(&mut c, key("ArrowLeft", None), |c| {
+            let mut inputs = c.insert_text("한", None);
+            inputs.extend(c.do_command());
+            inputs
+        });
+        assert_eq!(inputs, [end("한"), InputKind::Key(key("ArrowLeft", None))]);
+        assert_eq!(sent, Some(key("ArrowLeft", None)), "its release goes too");
+        // Tab moves the focus on.
+        let mut c = composing("한");
+        let (inputs, _) = run(&mut c, key("Tab", None), |c| {
+            let mut inputs = c.insert_text("한", None);
+            inputs.extend(c.do_command());
+            inputs
+        });
+        assert_eq!(inputs, [end("한"), InputKind::Key(key("Tab", None))]);
+        // Space commits and types its space: the press's key with it.
+        let mut c = composing("한");
+        let (inputs, _) = run(&mut c, key("Space", Some(" ")), |c| {
+            let mut inputs = c.insert_text("한", None);
+            inputs.extend(c.insert_text(" ", None));
+            inputs
+        });
+        assert_eq!(inputs, [end("한"), InputKind::Key(key("Space", Some(" ")))]);
+        assert_eq!(c.substring(Range16::new(0, 9)).unwrap().0, "한 ");
+        // Enter is the composition's: only compose-end (item 3), whether
+        // the input method passes it on as a command or as a line break.
+        let mut c = composing("한");
+        let (inputs, sent) = run(&mut c, key("Enter", None), |c| {
+            let mut inputs = c.insert_text("한", None);
+            inputs.extend(c.do_command());
+            inputs.extend(c.insert_text("\n", None));
+            inputs
+        });
+        assert_eq!((inputs, sent), (vec![end("한")], None));
+        assert_eq!(c.substring(Range16::new(0, 9)).unwrap().0, "한");
+        // A command while the composition still runs is the composition's.
+        let mut c = composing("か");
+        let (inputs, sent) = run(&mut c, key("ArrowLeft", None), |c| c.do_command());
+        assert_eq!((inputs, sent), (Vec::new(), None));
     }
 
     #[test]
