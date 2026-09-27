@@ -251,6 +251,23 @@ fn a_broken_slot_is_reported_once() {
     );
 }
 
+/// An empty pointer is no gap: `""` shows the whole body (04 §11.2, §12.4
+/// item 5), so `result`, `page.items`, `page.next` and a `store` pointer may
+/// be empty (04 §13 item 3).
+#[test]
+fn empty_pointers_are_not_gaps() {
+    let text = MAIL_BINDINGS
+        .replacen("\"result\": \"/user\"", "\"result\": \"\"", 1)
+        .replacen("\"items\": \"/items\"", "\"items\": \"\"", 1)
+        .replacen("\"next\": \"/next\"", "\"next\": \"\"", 1)
+        .replacen("\"token\": \"/token\"", "\"token\": \"\"", 1);
+    for pointer in ["\"result\": \"\"", "\"items\": \"\"", "\"next\": \"\"", "\"token\": \"\""] {
+        assert!(text.contains(pointer), "{pointer}");
+    }
+    let diagnostics = deploy_check(text.as_bytes(), &mail());
+    assert!(diagnostics.is_empty(), "{}", show(&diagnostics));
+}
+
 /// A WebSocket handshake carries no custom header (04 §12.3 item 3).
 #[test]
 fn a_websocket_handshake_has_no_headers() {
@@ -559,6 +576,30 @@ fn a_root_parameter_is_the_whole_body() {
     assert_eq!(request.method, Method::Put);
     assert_eq!(request.url, "https://api.acme.com/v1/tasks/1");
     assert_eq!(body_text(&request), r#"{"id":"1","title":"t","is_done":false}"#);
+}
+
+/// A request with a body parameter sends a body, `{}` when every body
+/// argument is `none`; a `none` root argument sends none (04 §12.1 items
+/// 4 and 5).
+#[test]
+fn body_parameters_always_send_a_body() {
+    let package = package_of(TASKS_MANIFEST, "action ping(note: text?): none\n", "thing inbox\n");
+    let adapter = |entry: &str| {
+        let text = format!(
+            r#"{{ "desen": 1, "package": "acme/tasks", "api": "https://a.com", "actions": {{ "ping": {entry} }} }}"#
+        );
+        Adapter::new(&package, Some(text.as_bytes()))
+    };
+    let body = adapter(r#"{ "post": "/ping" }"#);
+    let empty = body.request("ping", &[]).unwrap();
+    assert_eq!(body_text(&empty), "{}");
+    assert_eq!(header_names(&empty), ["Accept", "Content-Type"]);
+    let note = body.request("ping", &args(&[("note", text("hi"))])).unwrap();
+    assert_eq!(body_text(&note), r#"{"note":"hi"}"#);
+    let root = adapter(r#"{ "post": "/ping", "params": { "note": "root" } }"#);
+    let request = root.request("ping", &[]).unwrap();
+    assert_eq!(request.body, None);
+    assert_eq!(header_names(&request), ["Accept"]);
 }
 
 #[test]
