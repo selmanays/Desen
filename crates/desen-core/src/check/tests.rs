@@ -1121,6 +1121,20 @@ fn contract_calls() {
     assert!(unparsed.iter().all(|d| !d.code.starts_with("D40")), "{}", show(&unparsed));
 }
 
+/// Named types are structural (05 §3.3 item 4): a parameter whose type
+/// names an optional type is optional, so a call may leave it out
+/// (04 §5.1 item 2, §8.5 item 3).
+#[test]
+fn a_parameter_of_an_optional_alias_is_optional() {
+    let contract = format!(
+        "{CONTRACT}\ntype Maybe = text?\n\ndata find(query: Maybe): list<Task>\n\naction note(body: Maybe): none\n"
+    );
+    clean_contract(
+        &contract,
+        "  data.binding: { $found = find() }\n  interaction.pointer.click: invoke note()\n",
+    );
+}
+
 #[test]
 fn contract_call_diagnostics_name_the_call() {
     let diagnostics = run(&as_files(&with_contract(

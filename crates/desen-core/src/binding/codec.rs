@@ -141,6 +141,12 @@ impl Codec<'_> {
         expand(ty, self.types)
     }
 
+    /// Whether a record field of type `ty` may be left out: its type takes
+    /// `none`, also through a name (05 §3.3 items 1 and 4).
+    fn optional(&self, ty: &Type) -> bool {
+        self.expand(ty).is_optional()
+    }
+
     /// The scope a named type gives its fields: a package type's name.
     fn named_scope<'t>(ty: &'t Type, scope: Option<&'t str>) -> Option<&'t str> {
         match ty {
@@ -336,7 +342,7 @@ impl Codec<'_> {
                     self.read(text, &member.value, &field.ty, field_scope.as_deref(), inner)
                         .map_err(|m| m.inside(name))?
                 }
-                _ if field.ty.is_optional() => Value::None,
+                _ if self.optional(&field.ty) => Value::None,
                 _ => return Err(Mismatch::new(format!("an object with the member `{name}`"))),
             };
             out.insert(field.name.clone(), value);
@@ -441,7 +447,7 @@ impl Codec<'_> {
                 for field in fields.iter() {
                     let name = self.renames.json_name(scope, &field.name);
                     match record.get(&field.name) {
-                        None | Some(Value::None) if field.ty.is_optional() => {}
+                        None | Some(Value::None) if self.optional(&field.ty) => {}
                         None | Some(Value::None) => {
                             return Err(
                                 Mismatch::new(format!("a record with the field `{}`", field.name)).into()

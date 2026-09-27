@@ -264,6 +264,30 @@ fn a_websocket_handshake_has_no_headers() {
     assert!(deploy_check(MAIL_BINDINGS.replacen(from, &query, 1).as_bytes(), &mail()).is_empty());
 }
 
+/// Placements see through names (05 §3.3 item 4): a name for an optional
+/// list of texts goes in the query, and a name for an optional record goes
+/// neither in the query nor in a header (04 §12.1 items 3 and 7).
+#[test]
+fn placements_see_through_names_to_optional_types() {
+    let contract = "type Tags = list<text>?\n\ntype Filter = { field: text }?\n\n\
+                    data search(tags: Tags, filters: list<Filter>, filter: Filter): list<text>\n";
+    let screen = "thing inbox\n  data.binding: { $found = search() }\n";
+    let package = package_of(TASKS_MANIFEST, contract, screen);
+    let text = r#"{ "desen": 1, "package": "acme/tasks", "api": "https://a.com",
+        "data": { "search": { "get": "/search", "params": { "filter": "header:X-Filter" } } } }"#;
+    let diagnostics = deploy_check(text.as_bytes(), &package);
+    let found: Vec<(&str, &str)> = diagnostics.iter().map(|d| (d.code, d.message.as_str())).collect();
+    assert_eq!(
+        found,
+        [
+            ("D4505", "`filters` is a `list<Filter>`; the query takes no record or map."),
+            ("D4505", "`filter` is a `Filter`; a header takes no list, record or map."),
+        ],
+        "{}",
+        show(&diagnostics)
+    );
+}
+
 /// 04 §13 item 4: unused entries and names outside the contract are not
 /// checked, but the file's format is.
 #[test]
@@ -790,10 +814,13 @@ fn decode(json: &str, t: &str) -> Result<Value, String> {
     decode_with(&PackageTypes::new(), json, t)
 }
 
-fn encode(value: &Value, t: &str) -> Result<String, Unwritable> {
-    let types = PackageTypes::new();
-    let codec = Codec { types: &types, renames: Renames { entry: &[], global: &[] } };
+fn encode_with(types: &PackageTypes, value: &Value, t: &str) -> Result<String, Unwritable> {
+    let codec = Codec { types, renames: Renames { entry: &[], global: &[] } };
     codec.encode(value, &ty(t), Some("p")).map(|json| json.to_text())
+}
+
+fn encode(value: &Value, t: &str) -> Result<String, Unwritable> {
+    encode_with(&PackageTypes::new(), value, t)
 }
 
 /// The decoding column of 04 §10's table, row by row.
@@ -868,6 +895,21 @@ fn decodes_records() {
     assert!(decode("{\"id\": null}", t).is_err());
     assert!(decode("{\"id\": \"1\", \"id\": \"2\"}", t).is_err());
     assert_eq!(decode("[{\"id\": 1}]", "list<{ id: text }>"), Err("/0/id a `text`".to_string()));
+}
+
+/// A field whose type names an optional type is optional (05 §3.3 item 4):
+/// its absence decodes as `none`, and `none` is left out (04 §10, the `T?`
+/// row).
+#[test]
+fn a_field_of_an_optional_alias_is_optional() {
+    let mut types = PackageTypes::new();
+    types.insert_local("Maybe", None, ty("text?"));
+    types.insert_local("Note", None, ty("{ title: text, body: Maybe }"));
+    let sparse = record(&[("title", text("t")), ("body", Value::None)]);
+    assert_eq!(decode_with(&types, "{\"title\": \"t\"}", "Note"), Ok(sparse.clone()));
+    assert_eq!(decode_with(&types, "{\"title\": \"t\", \"body\": null}", "Note"), Ok(sparse.clone()));
+    assert_eq!(encode_with(&types, &sparse, "Note").unwrap(), "{\"title\":\"t\"}");
+    assert_eq!(encode_with(&types, &record(&[("title", text("t"))]), "Note").unwrap(), "{\"title\":\"t\"}");
 }
 
 /// `any` is untagged: objects are maps (04 §10).

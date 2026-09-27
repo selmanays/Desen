@@ -1207,18 +1207,42 @@ fn path_type(ty: &Type, env: &dyn TypeEnv) -> bool {
         )
 }
 
-/// Whether a type is a list, record or map, through names and `?`.
+/// Whether a type is a list, record or map, or a union or optional with
+/// one, through names (05 §3.3 item 4).
 fn structured(ty: &Type, env: &dyn TypeEnv) -> bool {
-    match expand(&ty.non_optional(), env) {
-        Type::List(_) | Type::Map(_) | Type::Record(_) => true,
-        Type::Union(members) => members.iter().any(|m| structured(m, env)),
-        _ => false,
+    let mut seen: Vec<Type> = Vec::new();
+    let mut stack = vec![ty.clone()];
+    while let Some(ty) = stack.pop() {
+        match ty {
+            Type::List(_) | Type::Map(_) | Type::Record(_) => return true,
+            Type::Optional(inner) => stack.push(*inner),
+            Type::Union(members) => stack.extend(members.iter().cloned()),
+            Type::Named(_) if !seen.contains(&ty) => {
+                stack.push(expand(&ty, env));
+                seen.push(ty);
+            }
+            _ => {}
+        }
     }
+    false
+}
+
+/// A type without its names and its outer `?`, which may come through a
+/// name (`type Tags = list<text>?`); `any` for names that never end.
+fn required(ty: &Type, env: &dyn TypeEnv) -> Type {
+    let mut ty = expand(ty, env);
+    for _ in 0..64 {
+        match ty {
+            Type::Optional(inner) => ty = expand(&inner, env),
+            other => return other,
+        }
+    }
+    Type::Any
 }
 
 /// The query takes scalars and lists of scalars (04 §12.1 item 3).
 fn query_type(ty: &Type, env: &dyn TypeEnv) -> bool {
-    match expand(&ty.non_optional(), env) {
+    match required(ty, env) {
         Type::List(element) => !structured(&element, env),
         other => !structured(&other, env),
     }

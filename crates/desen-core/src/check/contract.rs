@@ -528,7 +528,9 @@ impl Checker<'_> {
                 continue;
             }
             seen.push(param);
-            if !ty.is_optional() && !args.iter().any(|(arg, _)| arg == param) {
+            // Named types are structural (05 §3.3 item 4): a name for `T?`
+            // is optional too.
+            if !self.expand(ty).is_optional() && !args.iter().any(|(arg, _)| arg == param) {
                 self.report("D4010", format!("`{name}` needs the argument `{param}`."), At::Value(at));
             }
         }
