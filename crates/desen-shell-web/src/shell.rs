@@ -6,7 +6,7 @@
 
 #![forbid(unsafe_code)]
 
-use desen_frame::{CursorImage, Frame, Load, LoadResult, Message, MessageBody, Size, TickOutput};
+use desen_frame::{CursorImage, Frame, Load, Message, MessageBody, Size};
 
 use crate::pixels::{buffer_len, pixel_rect, unpremultiply_rect};
 use crate::wire::{
@@ -15,17 +15,17 @@ use crate::wire::{
 };
 
 /// The core's answer to one message.
-#[derive(Debug, Clone, PartialEq)]
-pub enum Reply {
-    /// Messages other than `load` and `tick` are answered by a later tick.
-    None,
-    Load(LoadResult),
-    Tick(Box<TickOutput>),
-}
+pub use desen_core::engine::Reply;
 
 /// The engine as a shell drives it (spec 09 §4–§6).
 pub trait Core {
     fn send(&mut self, message: Message) -> Reply;
+}
+
+impl Core for desen_core::engine::Engine {
+    fn send(&mut self, message: Message) -> Reply {
+        desen_core::engine::Engine::send(self, message)
+    }
 }
 
 /// A renderer (spec 09 §3).

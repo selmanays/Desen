@@ -1,0 +1,389 @@
+//! Paint (spec 07 §2.2 step 7): the laid-out things into the paint tree in
+//! paint order, the Frame, and the hit list from the painted geometry
+//! (06 §4.12).
+
+use desen_frame::{Cursor, Frame, Rgba8, Size};
+
+use crate::layout::{self, Direction, PositionMode, SpaceRef};
+use crate::paint::{
+    Decoration, GlyphOutline, GlyphSource, Highlight, Node, NodeId as PaintId, Paint, Point64, Rect64,
+    Scroll, ScrollbarAxis, Scrollbars, Text, TextRun, Window,
+};
+use crate::text::FontRegistry;
+use crate::text::input::InputGeometry;
+use crate::text::paragraph::{Affinity, DecorationLine, DecorationSpan, GlyphLine, TextBox};
+use crate::value::Value;
+
+use super::cursor::{CursorFacts, from_symbol};
+use super::hit::HitNode;
+use super::pipeline::{Pipeline, SceneLeaves, View};
+use super::scene::{Geometry, Scene, ThingId};
+use super::style::{Leaves, color, solid_paint, visuals};
+
+/// A focused text input's editing state, which the engine holds (schema/03
+/// I1–I3, I9): the pipeline shows `display` instead of the input's value
+/// and draws the selection, the caret and the preedit underline.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Editing {
+    pub thing: ThingId,
+    /// The value with any preedit (NFC).
+    pub display: String,
+    /// The selected byte range of `display`; empty when only the caret shows.
+    pub selection: (usize, usize),
+    /// The caret's byte offset in `display`.
+    pub caret: usize,
+    /// The caret is lit in this frame (CARET_BLINK, 07 §17).
+    pub caret_lit: bool,
+    /// The preedit's byte range in `display` (I3).
+    pub preedit: Option<(usize, usize)>,
+    /// The input's own scroll offset (I9), in its content px.
+    pub scroll: Point64,
+}
+
+/// What P3–P5 need about a painted thing, next to its hit node.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Painted {
+    pub thing: ThingId,
+    pub cursor: CursorFacts,
+}
+
+/// Glyph outlines when the fonts did not load: nothing to draw.
+struct NoGlyphs;
+
+impl GlyphSource for NoGlyphs {
+    fn outline(&mut self, _face: u32, _glyph: u32) -> GlyphOutline {
+        GlyphOutline::default()
+    }
+}
+
+/// The frame size in device px for a view.
+pub fn device_size(view: &View) -> Size {
+    let side = |logical: f64| {
+        let px = (logical * view.density).round();
+        if px.is_finite() && px > 0.0 { px.min(f64::from(u32::MAX)) as u32 } else { 0 }
+    };
+    Size { width: side(view.viewport.width), height: side(view.viewport.height) }
+}
+
+/// PA1: radii longer than their side shrink together.
+fn fit_radii(width: f64, height: f64, radii: [f64; 4]) -> [f64; 4] {
+    let [tl, tr, br, bl] = radii;
+    let mut factor: f64 = 1.0;
+    for (side, sum) in [(width, tl + tr), (height, tr + br), (width, br + bl), (height, bl + tl)] {
+        if sum > side && sum > 0.0 {
+            factor = factor.min(side.max(0.0) / sum);
+        }
+    }
+    if factor < 1.0 { radii.map(|r| r * factor) } else { radii }
+}
+
+fn boolean(value: &Value) -> bool {
+    matches!(value, Value::Boolean(true))
+}
+
+fn symbol(value: &Value) -> Option<&str> {
+    match value {
+        Value::Symbol(name) => Some(name),
+        _ => None,
+    }
+}
+
+fn length_px(value: &Value, default: f64) -> f64 {
+    match value {
+        Value::Number(px) if px.is_finite() => *px,
+        _ => default,
+    }
+}
+
+/// Where each listed thing went in this paint.
+#[derive(Debug, Clone, Copy, Default)]
+struct Placed {
+    /// Mounted, and it and every ancestor resolve to visible (E1).
+    visible: bool,
+    paint: Option<PaintId>,
+    hit: Option<usize>,
+}
+
+impl Pipeline {
+    /// Fills the paint tree and the hit list from the last layout, and
+    /// builds the Frame. `None` when nothing changed (09 §3.2 item 14).
+    pub fn draw(
+        &mut self,
+        scene: &mut dyn Scene,
+        view: &View,
+        now: f64,
+        editing: Option<&Editing>,
+    ) -> Option<Frame> {
+        self.paint.clear();
+        self.hits.clear();
+        self.painted.clear();
+        let mut placed = vec![Placed::default(); self.entries.len()];
+        // `fixed` things paint as top-level nodes after the tree, in tree
+        // order (G2): each with the rest of its subtree.
+        let mut group: Vec<Option<usize>> = Vec::with_capacity(self.entries.len());
+        let mut fixed_roots = Vec::new();
+        for (index, entry) in self.entries.iter().enumerate() {
+            let inherited = entry.parent.and_then(|p| group.get(p).copied().flatten());
+            if entry.position == PositionMode::Fixed {
+                fixed_roots.push(index);
+                group.push(Some(index));
+            } else {
+                group.push(inherited);
+            }
+        }
+        let mut order: Vec<usize> =
+            (0..self.entries.len()).filter(|&i| group.get(i) == Some(&None)).collect();
+        for &root in &fixed_roots {
+            order.extend((root..self.entries.len()).filter(|&i| group.get(i) == Some(&Some(root))));
+        }
+        for index in order {
+            self.draw_one(scene, index, &mut placed, now, editing);
+        }
+        let window = Window { size: device_size(view), density: view.density };
+        match self.measurer.as_ref() {
+            Some(measurer) => {
+                let mut fonts: &FontRegistry = measurer.fonts();
+                self.builder.build(&self.paint, window, &mut fonts)
+            }
+            None => self.builder.build(&self.paint, window, &mut NoGlyphs),
+        }
+    }
+
+    fn draw_one(
+        &mut self,
+        scene: &mut dyn Scene,
+        index: usize,
+        placed: &mut [Placed],
+        now: f64,
+        editing: Option<&Editing>,
+    ) {
+        let Some(entry) = self.entries.get(index) else { return };
+        let parent = entry.parent.and_then(|p| placed.get(p).copied());
+        let visible = entry.visible && parent.is_none_or(|p| p.visible);
+        if let Some(slot) = placed.get_mut(index) {
+            slot.visible = visible;
+        }
+        let fixed = entry.position == PositionMode::Fixed;
+        // A thing paints when it is visible, laid out and not a culled
+        // virtual item, and its parent painted (a `fixed` thing only needs
+        // its logical ancestors visible).
+        let paint_parent = match parent {
+            None => None,
+            Some(_) if fixed => None,
+            Some(p) => match p.paint {
+                Some(id) => Some(id),
+                None => return,
+            },
+        };
+        if !visible {
+            return;
+        }
+        let Some(laid) = self.layout.node(entry.node).filter(|n| n.seen && !n.culled) else { return };
+        let frame = laid.frame;
+        let content = laid.content_box;
+        let scroll_state = laid.scroll;
+        let parent_scroller = entry.parent.and_then(|p| self.entries.get(p)).is_some_and(|p| p.scroller);
+        let rtl = entry.direction == Direction::Rtl;
+        let thing = entry.thing;
+        let shown = entry.text;
+        let node_id = entry.node;
+        let is_root = entry.parent.is_none();
+
+        let geometry = Geometry::new(&self.tree, &self.layout, &self.nodes);
+        let mut leaves = SceneLeaves { scene: &mut *scene, geometry: &geometry, thing };
+        let v = visuals(&mut leaves, rtl, frame.width, frame.height);
+        let radii = fit_radii(frame.width, frame.height, v.radii);
+        let mut node = Node::new(thing, Rect64::new(frame.x, frame.y, frame.width, frame.height));
+        node.unscrolled = parent_scroller && entry.position == PositionMode::Absolute;
+        node.fill_color = v.fill_color;
+        node.radii = radii;
+        node.border = v.border;
+        node.clipping = v.clipping;
+        node.opacity = v.opacity;
+        if let Some(s) = scroll_state {
+            node.scroll = Some(Scroll { offset: Point64::new(s.offset.x, s.offset.y), zoom: s.zoom });
+            let hold = self.scroll.entry(thing).or_default();
+            node.scrollbars = scrollbars(&mut leaves, &s, frame, hold.fade.opacity(now), rtl);
+        }
+
+        // Text: the paragraph laid out in the content box; an input's text
+        // scrolls under it and is clipped to it (I9).
+        let mut glyphs = Vec::new();
+        let mut lines: Vec<GlyphLine> = Vec::new();
+        let mut selection = Vec::new();
+        let mut spans: Vec<DecorationSpan> = Vec::new();
+        let mut caret = None;
+        let mut text_clip = None;
+        let mut ink = Rgba8::new(0, 0, 0, 255);
+        let mut run_paint = Paint::Solid(ink);
+        let mut size = 0.0;
+        let mut text_origin = Point64::default();
+        let mut selection_color = Rgba8::new(13, 153, 255, 64);
+        let mut cursor_text = false;
+        if let (Some(shown), Some(measurer)) = (shown, self.measurer.as_mut())
+            && let Some(paragraph) =
+                measurer.place(node_id, TextBox::new(Some(content.width), Some(content.height)))
+        {
+            let fill = leaves.leaf("content.text.fill");
+            ink = color(&fill).unwrap_or(ink);
+            run_paint = if shown.placeholder {
+                match color(&leaves.leaf("input.placeholder-fill")) {
+                    Some(c) => Paint::Solid(c),
+                    // `none`: the text fill at 50% alpha.
+                    None => Paint::Solid(Rgba8 { a: ink.a / 2, ..ink }),
+                }
+            } else {
+                solid_paint(&fill).unwrap_or(Paint::Solid(ink))
+            };
+            if let Some(c) = color(&leaves.leaf("content.text.selection.color")) {
+                selection_color = c;
+            }
+            size = paragraph.size();
+            let origin = Point64::new(content.x, content.y);
+            let mine = editing.filter(|e| e.thing == thing);
+            let scroll = mine.map_or(Point64::default(), |e| e.scroll);
+            let caret_width = length_px(&leaves.leaf("input.caret.width"), 2.0).max(0.0);
+            let input = InputGeometry::new(paragraph, origin, scroll, caret_width);
+            text_origin = input.text_origin();
+            paragraph.write_glyphs(text_origin, &mut glyphs, &mut lines);
+            if shown.kind.is_input() || paragraph.clips() {
+                text_clip = Some(Rect64::new(content.x, content.y, content.width, content.height));
+            }
+            if let Some(e) = mine {
+                let (start, end) = e.selection;
+                paragraph.selection_rects(start, end, &mut selection);
+                for r in &mut selection {
+                    r.x += text_origin.x;
+                    r.y += text_origin.y;
+                }
+                if e.caret_lit {
+                    let caret_color = color(&leaves.leaf("input.caret.color")).unwrap_or(ink);
+                    let rect = input.caret_bounds(e.caret, Affinity::Downstream);
+                    caret = Some(Highlight { rect, color: caret_color });
+                }
+                if let Some((start, end)) = e.preedit {
+                    paragraph.decorations(start, end, DecorationLine::Underline, &mut spans);
+                }
+            }
+            cursor_text = !shown.kind.is_input()
+                && !paragraph.text().is_empty()
+                && boolean(&leaves.leaf("content.text.selection.enabled"));
+        }
+        let editable_input =
+            shown.is_some_and(|s| s.kind.is_input()) && boolean(&leaves.leaf("input.editable"));
+        let cursor = CursorFacts {
+            written: symbol(&leaves.leaf("interaction.cursor")).and_then(from_symbol).unwrap_or(Cursor::Auto),
+            selectable_text: cursor_text,
+            editable_input,
+            layer_root: is_root,
+        };
+        let passthrough = boolean(&leaves.leaf("interaction.pointer.passthrough"));
+
+        // The preedit underline (I3) is a decoration of its line's run, so
+        // it moves with the run's snapped baseline.
+        let mut underlines: Vec<Vec<Decoration>> = vec![Vec::new(); lines.len()];
+        for span in &spans {
+            if let Some(run) = lines.iter().position(|l| l.line == span.line)
+                && let Some(list) = underlines.get_mut(run)
+            {
+                list.push(Decoration {
+                    x: span.x + text_origin.x,
+                    width: span.width,
+                    offset: span.offset,
+                    thickness: span.thickness,
+                    color: ink,
+                });
+            }
+        }
+        let runs: Vec<TextRun<'_>> = lines
+            .iter()
+            .zip(&underlines)
+            .map(|(line, underline)| TextRun {
+                size,
+                baseline: line.baseline,
+                paint: run_paint.clone(),
+                stroke: None,
+                glyphs: glyphs.get(line.glyphs.clone()).unwrap_or_default(),
+                decorations: underline,
+            })
+            .collect();
+        if shown.is_some() {
+            node.text = Some(Text {
+                clip: text_clip,
+                backgrounds: &[],
+                selection: &selection,
+                selection_color,
+                runs: &runs,
+                caret,
+            });
+        }
+        let Ok(paint_id) = self.paint.push(paint_parent, node) else { return };
+
+        // The hit node: the painted border box in viewport px.
+        let Ok(bounds) = self.layout.bounds(&self.tree, node_id, SpaceRef::Space(layout::Space::Viewport))
+        else {
+            return;
+        };
+        let scale = if frame.width > 0.0 { bounds.width / frame.width } else { 1.0 };
+        let scaled = radii.map(|r| r * scale);
+        // A `fixed` thing keeps its logical parent for the event path
+        // (06 §4.3); `fixed` makes hit-testing skip that parent's clips.
+        let parent_hit = parent.and_then(|p| p.hit);
+        let hit = HitNode {
+            id: thing,
+            parent: parent_hit,
+            rect: bounds,
+            radii: scaled,
+            hittable: true,
+            passthrough,
+            clip: v.clipping.then_some((bounds, scaled)),
+            fixed,
+        };
+        let hit_index = self.hits.len();
+        self.hits.push(hit);
+        self.painted.push(Painted { thing, cursor });
+        if let Some(slot) = placed.get_mut(index) {
+            slot.paint = Some(paint_id);
+            slot.hit = Some(hit_index);
+        }
+    }
+}
+
+/// The scrollbars of a scroller (S12): an axis shows while it scrolls with
+/// bounded panning and `visibility` is not `hidden`.
+fn scrollbars(
+    leaves: &mut dyn Leaves,
+    scroll: &layout::ScrollState,
+    frame: layout::Rect,
+    fade: f32,
+    rtl: bool,
+) -> Option<Scrollbars> {
+    let visibility = leaves.leaf("scroll.scrollbar.visibility");
+    let opacity = match symbol(&visibility) {
+        Some("hidden") => return None,
+        Some("visible") => 1.0,
+        _ => f64::from(fade),
+    };
+    if symbol(&leaves.leaf("scroll.pan.bounds")) == Some("unbounded") {
+        return None;
+    }
+    let (horizontal, vertical) = match symbol(&leaves.leaf("scroll.axis")) {
+        Some("horizontal") => (true, false),
+        Some("both") => (true, true),
+        _ => (false, true),
+    };
+    let zoom = if scroll.zoom > 0.0 { scroll.zoom } else { 1.0 };
+    let axis = |content: f64, box_len: f64, offset: f64| ScrollbarAxis {
+        content,
+        visible: box_len / zoom,
+        offset,
+        opacity,
+    };
+    Some(Scrollbars {
+        vertical: vertical.then(|| axis(scroll.content_size.height, frame.height, scroll.offset.y)),
+        horizontal: horizontal.then(|| axis(scroll.content_size.width, frame.width, scroll.offset.x)),
+        thickness: length_px(&leaves.leaf("scroll.scrollbar.thickness"), 6.0).max(0.0),
+        color: color(&leaves.leaf("scroll.scrollbar.color")).unwrap_or(Rgba8::new(0x80, 0x80, 0x80, 0x99)),
+        vertical_on_left: rtl,
+    })
+}

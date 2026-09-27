@@ -1,0 +1,616 @@
+//! The layout phase of a frame (spec 07 §7): the scene's things become a
+//! layout tree, text is measured with paragraphs, layout runs in passes,
+//! and the layout readouts go back to the scene.
+//!
+//! The layout tree is kept from frame to frame: every thing keeps its node
+//! id while it stays mounted, so layout's per-node state (virtual item
+//! sizes, caches) survives, and each pass only changes the styles, texts
+//! and structure that differ.
+
+use std::collections::BTreeMap;
+use std::rc::Rc;
+
+use crate::interaction::scroll::ScrollbarFade;
+use crate::layout::{
+    self, Direction, Layout, LayoutTree, MAX_NODE_ID, Matrix, NoText, NodeId, PositionMode, Rect, Size, Style,
+};
+use crate::paint::{FrameBuilder, PaintTree};
+use crate::text::paragraph::{ParagraphKind, TextBox, TextMetrics};
+use crate::text::{FontRegistry, TextMeasurer};
+use crate::value::{Record, Value};
+
+use super::draw::{Editing, Painted};
+use super::hit::HitNode;
+use super::scene::{Geometry, Scene, SceneThing, ThingId};
+use super::style::{Leaves, ScrollState, layout_style};
+use super::text::{paragraph_kind, text_style};
+
+/// LAYOUT_PASSES (07 §17): layout passes per frame.
+pub const LAYOUT_PASSES: usize = 3;
+
+/// What the pipeline needs from the environment.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct View {
+    /// The viewport in logical px.
+    pub viewport: Size,
+    /// Device px per logical px.
+    pub density: f64,
+    /// `responsive.preference.direction`.
+    pub direction: Direction,
+}
+
+/// What a thing shows as text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Shown {
+    pub kind: ParagraphKind,
+    /// An input shows its placeholder: its value is empty (schema/03 I1).
+    pub placeholder: bool,
+}
+
+/// One listed thing in the current pass.
+#[derive(Debug, Clone)]
+pub(super) struct Entry {
+    pub thing: ThingId,
+    /// The parent's index in the entries.
+    pub parent: Option<usize>,
+    pub node: NodeId,
+    /// The resolved `existence.visible`.
+    pub visible: bool,
+    pub position: PositionMode,
+    /// The effective `layout.direction` (L2).
+    pub direction: Direction,
+    pub scroller: bool,
+    pub text: Option<Shown>,
+    /// The layout input, moved into the tree when the pass applies it.
+    style: Style,
+}
+
+/// The layout readouts last written for a thing (07 §7.2), so only changes
+/// reach the scene.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Written {
+    extent: (f64, f64),
+    metrics: TextMetrics,
+    truncated: bool,
+    stuck: bool,
+}
+
+impl Written {
+    /// The schema defaults: a thing's readouts before its first layout.
+    const DEFAULTS: Written = Written {
+        extent: (0.0, 0.0),
+        metrics: TextMetrics { lines: 0, width: 0.0, height: 0.0, baseline: 0.0 },
+        truncated: false,
+        stuck: false,
+    };
+}
+
+/// A layout node's slot.
+#[derive(Debug, Clone)]
+struct Slot {
+    thing: Option<ThingId>,
+    /// The pass that listed the thing last.
+    pass: u64,
+    /// Its index in the entries of that pass.
+    index: usize,
+    text: bool,
+    written: Written,
+}
+
+impl Slot {
+    const FREE: Slot = Slot { thing: None, pass: 0, index: 0, text: false, written: Written::DEFAULTS };
+}
+
+/// What a layout readout reader could see of a node: when any of it
+/// changes, the scene hears that geometry changed.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Seen {
+    frame: Rect,
+    content: Rect,
+    transform: Matrix,
+    scroll: Option<layout::ScrollState>,
+    culled: bool,
+}
+
+/// The engine-held state of a scroller (schema/00 §9 bind leaves; S4, S6,
+/// S12): the offset and zoom it lays out with and its scrollbar fade.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub(super) struct ScrollHold {
+    pub offset: Option<layout::Point>,
+    pub zoom: Option<f64>,
+    pub fade: ScrollbarFade,
+    /// The `scroll.offset` and `scroll.zoom.value` leaves as last seen: a
+    /// change of either is applied (schema/00 §9.2).
+    seen_offset: Option<Value>,
+    seen_zoom: Option<Value>,
+}
+
+impl ScrollHold {
+    fn sync(&mut self, offset: Value, zoom: Value) {
+        if self.seen_offset.as_ref() != Some(&offset) {
+            // Before any change the engine keeps no offset, so an `rtl`
+            // scroller starts at its end (S4); a written offset applies.
+            if self.seen_offset.is_some() || offset != point_value(0.0, 0.0) {
+                self.offset = point_of(&offset);
+            }
+            self.seen_offset = Some(offset);
+        }
+        if self.seen_zoom.as_ref() != Some(&zoom) {
+            if let Value::Number(z) = zoom {
+                self.zoom = Some(z);
+            }
+            self.seen_zoom = Some(zoom);
+        }
+    }
+}
+
+/// A thing's leaves read through the scene.
+pub(super) struct SceneLeaves<'s, 'g> {
+    pub scene: &'s mut dyn Scene,
+    pub geometry: &'g Geometry<'g>,
+    pub thing: ThingId,
+}
+
+impl Leaves for SceneLeaves<'_, '_> {
+    fn leaf(&mut self, path: &str) -> Value {
+        self.scene.leaf(self.geometry, self.thing, path)
+    }
+}
+
+/// How one layout phase ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct PhaseReport {
+    /// Passes that ran layout.
+    pub passes: usize,
+    /// Layout input was still dirty after LAYOUT_PASSES (R7205).
+    pub overflowed: bool,
+}
+
+/// The layout and paint state of one engine instance.
+pub struct Pipeline {
+    pub(super) measurer: Option<TextMeasurer>,
+    pub(super) tree: LayoutTree,
+    pub(super) layout: Layout,
+    pub(super) nodes: BTreeMap<ThingId, NodeId>,
+    slots: Vec<Slot>,
+    free: Vec<NodeId>,
+    pass: u64,
+    list: Vec<SceneThing>,
+    pub(super) entries: Vec<Entry>,
+    children: Vec<(usize, NodeId)>,
+    pub(super) scroll: BTreeMap<ThingId, ScrollHold>,
+    seen: Vec<Option<Seen>>,
+    /// Applied layout input that no layout has computed yet.
+    pending: bool,
+    pub(super) paint: PaintTree,
+    pub(super) builder: FrameBuilder,
+    /// The painted things in paint order, as hit-testing sees them.
+    pub(super) hits: Vec<HitNode<ThingId>>,
+    /// Beside each hit node: what cursor resolution needs.
+    pub(super) painted: Vec<Painted>,
+}
+
+impl Default for Pipeline {
+    fn default() -> Self {
+        Pipeline::new()
+    }
+}
+
+impl Pipeline {
+    pub fn new() -> Self {
+        // BUNDLED_FONTS is compiled in; without it the pipeline still lays
+        // out and paints everything but text.
+        let measurer = FontRegistry::bundled().ok().map(TextMeasurer::new);
+        Pipeline {
+            measurer,
+            tree: LayoutTree::new(),
+            layout: Layout::new(),
+            nodes: BTreeMap::new(),
+            slots: Vec::new(),
+            free: Vec::new(),
+            pass: 0,
+            list: Vec::new(),
+            entries: Vec::new(),
+            children: Vec::new(),
+            scroll: BTreeMap::new(),
+            seen: Vec::new(),
+            pending: false,
+            paint: PaintTree::new(),
+            builder: FrameBuilder::new(),
+            hits: Vec::new(),
+            painted: Vec::new(),
+        }
+    }
+
+    /// The geometry of the last layout pass.
+    pub fn geometry(&self) -> Geometry<'_> {
+        Geometry::new(&self.tree, &self.layout, &self.nodes)
+    }
+
+    /// The layout results (settled geometry of the last pass).
+    pub fn layout(&self) -> &Layout {
+        &self.layout
+    }
+
+    pub fn tree(&self) -> &LayoutTree {
+        &self.tree
+    }
+
+    /// The layout node of a listed thing.
+    pub fn node_of(&self, thing: ThingId) -> Option<NodeId> {
+        self.nodes.get(&thing).copied()
+    }
+
+    /// The things of the last pass in tree pre-order.
+    pub fn things(&self) -> impl Iterator<Item = ThingId> + '_ {
+        self.entries.iter().map(|e| e.thing)
+    }
+
+    /// The next layout must run even if no input changed: the viewport,
+    /// density or direction changed, or engine-held state moved.
+    pub fn invalidate(&mut self) {
+        self.pending = true;
+    }
+
+    fn position_of(&self, thing: ThingId) -> Option<usize> {
+        let node = *self.nodes.get(&thing)?;
+        let slot = self.slots.get(node as usize)?;
+        (slot.pass == self.pass && slot.thing == Some(thing)).then_some(slot.index)
+    }
+
+    /// The node of `thing`, allocated when it has none.
+    fn node_for(&mut self, thing: ThingId) -> Option<NodeId> {
+        if let Some(&node) = self.nodes.get(&thing) {
+            return Some(node);
+        }
+        let node = match self.free.pop() {
+            Some(node) => node,
+            None => {
+                let next = NodeId::try_from(self.slots.len()).ok().filter(|&n| n <= MAX_NODE_ID)?;
+                self.slots.push(Slot::FREE);
+                next
+            }
+        };
+        if let Some(slot) = self.slots.get_mut(node as usize) {
+            *slot = Slot { thing: Some(thing), ..Slot::FREE };
+        }
+        self.nodes.insert(thing, node);
+        Some(node)
+    }
+
+    /// Reads the scene into entries and applies them to the layout tree and
+    /// the text measurer. Returns whether any layout input changed.
+    fn read(&mut self, scene: &mut dyn Scene, view: &View, editing: Option<&Editing>) -> bool {
+        self.pass = self.pass.wrapping_add(1).max(1);
+        scene.things(&mut self.list);
+        self.entries.clear();
+        let mut changed = false;
+        let list = std::mem::take(&mut self.list);
+        for thing in &list {
+            let parent = match thing.parent {
+                None => None,
+                // A thing whose parent was not listed first is not shown.
+                Some(parent) => match self.position_of(parent) {
+                    Some(index) => Some(index),
+                    None => continue,
+                },
+            };
+            if self.position_of(thing.id).is_some() {
+                continue;
+            }
+            let Some(node) = self.node_for(thing.id) else { continue };
+            let index = self.entries.len();
+            if let Some(slot) = self.slots.get_mut(node as usize) {
+                slot.pass = self.pass;
+                slot.index = index;
+            }
+            let inherited = parent.and_then(|p| self.entries.get(p)).map_or(view.direction, |e| e.direction);
+            let geometry = Geometry::new(&self.tree, &self.layout, &self.nodes);
+            let mut leaves = SceneLeaves { scene: &mut *scene, geometry: &geometry, thing: thing.id };
+            let scroller = matches!(leaves.leaf("scroll.scrollable"), Value::Boolean(true));
+            let scroll_state = if scroller {
+                let offset = leaves.leaf("scroll.offset");
+                let zoom = leaves.leaf("scroll.zoom.value");
+                let hold = self.scroll.entry(thing.id).or_default();
+                hold.sync(offset, zoom);
+                ScrollState { offset: hold.offset, zoom: hold.zoom }
+            } else {
+                ScrollState::default()
+            };
+            let kind = paragraph_kind(&mut leaves);
+            let (text, placeholder) = if kind.is_input() {
+                // A focused input shows its editing text: the value with any
+                // preedit (I3).
+                let value = match editing.filter(|e| e.thing == thing.id) {
+                    Some(e) => Rc::from(e.display.as_str()),
+                    None => text_of(leaves.leaf("input.value")),
+                };
+                if value.is_empty() {
+                    (text_of(leaves.leaf("input.placeholder")), true)
+                } else {
+                    (value, false)
+                }
+            } else {
+                (text_of(leaves.leaf("content.text.value")), false)
+            };
+            let shows_text = kind.is_input() || !text.is_empty();
+            let mut style = layout_style(&mut leaves, scroll_state, shows_text);
+            style.each_group = thing.each;
+            let direction = style.direction.unwrap_or(inherited);
+            let shown = if shows_text && style.visible {
+                let text_style = text_style(&mut leaves, direction);
+                if let Some(measurer) = self.measurer.as_mut() {
+                    changed |= measurer.set(node, &text, &text_style, kind);
+                }
+                Some(Shown { kind, placeholder })
+            } else {
+                None
+            };
+            if let Some(slot) = self.slots.get_mut(node as usize) {
+                slot.text = shown.is_some();
+            }
+            self.entries.push(Entry {
+                thing: thing.id,
+                parent,
+                node,
+                visible: style.visible,
+                position: style.position,
+                direction,
+                scroller,
+                text: shown,
+                style,
+            });
+        }
+        self.list = list;
+        changed |= self.remove_stale();
+        changed |= self.apply();
+        changed
+    }
+
+    /// Removes the nodes of things this pass did not list.
+    fn remove_stale(&mut self) -> bool {
+        let pass = self.pass;
+        let mut changed = false;
+        for index in 0..self.slots.len() {
+            let Some(slot) = self.slots.get_mut(index) else { continue };
+            let Some(thing) = slot.thing else { continue };
+            if slot.pass == pass {
+                continue;
+            }
+            *slot = Slot::FREE;
+            let node = index as NodeId;
+            if self.tree.contains(node) {
+                // Removing a node removes its subtree; stale descendants
+                // are already gone when their turn comes.
+                let _ = self.tree.remove(node);
+            }
+            self.free.push(node);
+            self.nodes.remove(&thing);
+            self.scroll.remove(&thing);
+            if let Some(measurer) = self.measurer.as_mut() {
+                measurer.remove(node);
+            }
+            if let Some(seen) = self.seen.get_mut(index) {
+                *seen = None;
+            }
+            self.builder.release(thing);
+            changed = true;
+        }
+        if let Some(measurer) = self.measurer.as_mut() {
+            let slots = &self.slots;
+            measurer.retain(|node| slots.get(node as usize).is_some_and(|s| s.text && s.pass == pass));
+        }
+        changed
+    }
+
+    /// Inserts new things, updates changed styles and puts children in
+    /// the listed order.
+    fn apply(&mut self) -> bool {
+        let mut changed = false;
+        for index in 0..self.entries.len() {
+            let parent_node = self
+                .entries
+                .get(index)
+                .and_then(|e| e.parent)
+                .and_then(|p| self.entries.get(p))
+                .map(|p| p.node);
+            let Some(entry) = self.entries.get_mut(index) else { continue };
+            let style = std::mem::take(&mut entry.style);
+            let node = entry.node;
+            if !self.tree.contains(node) {
+                let inserted = match (entry.parent, parent_node) {
+                    (None, _) => self.tree.insert_root(node, style),
+                    (Some(_), Some(parent)) => self.tree.insert_child(parent, node, style),
+                    (Some(_), None) => continue,
+                };
+                changed |= inserted.is_ok();
+            } else if let Some(current) = self.tree.style_mut(node)
+                && *current != style
+            {
+                *current = style;
+                changed = true;
+            }
+        }
+        self.children.clear();
+        for entry in &self.entries {
+            if let Some(parent) = entry.parent {
+                self.children.push((parent, entry.node));
+            }
+        }
+        // A stable sort keeps each parent's children in listed order.
+        self.children.sort_by_key(|&(parent, _)| parent);
+        let mut start = 0;
+        while let Some(&(parent, _)) = self.children.get(start) {
+            let end = start + self.children[start..].iter().take_while(|&&(p, _)| p == parent).count();
+            let Some(parent_node) = self.entries.get(parent).map(|e| e.node) else { break };
+            let wanted = &self.children[start..end];
+            let current = self.tree.children(parent_node);
+            if current.len() != wanted.len() || current.iter().zip(wanted).any(|(a, (_, b))| a != b) {
+                let order: Vec<NodeId> = wanted.iter().map(|&(_, node)| node).collect();
+                changed |= self.tree.reorder_children(parent_node, &order).is_ok();
+            }
+            start = end;
+        }
+        changed
+    }
+
+    /// Runs layout once and writes the layout readouts. Returns whether
+    /// anything a readout shows changed, and whether a virtual item's
+    /// measurement asks for another pass.
+    fn compute(&mut self, scene: &mut dyn Scene, view: &View) -> (bool, bool) {
+        let env =
+            layout::Environment { viewport: view.viewport, density: view.density, direction: view.direction };
+        let report = match self.measurer.as_mut() {
+            Some(measurer) => self.layout.compute(&self.tree, &env, measurer),
+            None => self.layout.compute(&self.tree, &env, &mut NoText),
+        };
+        self.pending = false;
+        let mut changed = false;
+        if self.seen.len() < self.slots.len() {
+            self.seen.resize(self.slots.len(), None);
+        }
+        for entry in &self.entries {
+            let now = self.layout.node(entry.node).filter(|n| n.seen).map(|n| Seen {
+                frame: n.frame,
+                content: n.content_box,
+                transform: n.transform,
+                scroll: n.scroll,
+                culled: n.culled,
+            });
+            if let Some(seen) = self.seen.get_mut(entry.node as usize)
+                && *seen != now
+            {
+                *seen = now;
+                changed = true;
+            }
+        }
+        changed |= self.write_readouts(scene);
+        if changed {
+            scene.layout_changed();
+        }
+        (changed, report.unsettled)
+    }
+
+    /// Writes `scroll.extent`, `content.text.metrics`,
+    /// `content.text.truncated` and `geometry.position.sticky.stuck` where
+    /// they changed.
+    fn write_readouts(&mut self, scene: &mut dyn Scene) -> bool {
+        let geometry = Geometry::new(&self.tree, &self.layout, &self.nodes);
+        let mut changed = false;
+        for entry in &self.entries {
+            let Some(node) = self.layout.node(entry.node).filter(|n| n.seen && !n.culled) else { continue };
+            let Some(slot) = self.slots.get_mut(entry.node as usize) else { continue };
+            let mut next = slot.written;
+            if let Some(scroll) = node.scroll {
+                next.extent = (scroll.extent.x, scroll.extent.y);
+            }
+            next.stuck = node.sticky_stuck;
+            next.metrics = Written::DEFAULTS.metrics;
+            next.truncated = false;
+            if entry.text.is_some()
+                && let Some(measurer) = self.measurer.as_mut()
+            {
+                let content = node.content_box;
+                if let Some(paragraph) =
+                    measurer.place(entry.node, TextBox::new(Some(content.width), Some(content.height)))
+                {
+                    next.metrics = paragraph.metrics();
+                    next.truncated = paragraph.truncated();
+                }
+            }
+            let written = slot.written;
+            slot.written = next;
+            let mut set = |path: &str, value: Value| {
+                changed |= scene.set_readout(&geometry, entry.thing, path, value);
+            };
+            if next.extent != written.extent {
+                set("scroll.extent", point_value(next.extent.0, next.extent.1));
+            }
+            if next.metrics != written.metrics {
+                let m = next.metrics;
+                set(
+                    "content.text.metrics",
+                    record(&[
+                        ("lines", number(m.lines as f64)),
+                        ("width", number(m.width)),
+                        ("height", number(m.height)),
+                        ("baseline", number(m.baseline)),
+                    ]),
+                );
+            }
+            if next.truncated != written.truncated {
+                set("content.text.truncated", Value::Boolean(next.truncated));
+            }
+            if next.stuck != written.stuck {
+                set("geometry.position.sticky.stuck", Value::Boolean(next.stuck));
+            }
+        }
+        changed
+    }
+
+    /// The layout phase (07 §7.1): up to LAYOUT_PASSES passes, each reading
+    /// the scene, laying out what changed and writing the readouts. A pass
+    /// follows while geometry that values may read changed and those values
+    /// changed layout input; input still dirty after the last pass stays
+    /// for the next frame.
+    pub fn layout_phase(
+        &mut self,
+        scene: &mut dyn Scene,
+        view: &View,
+        editing: Option<&Editing>,
+    ) -> PhaseReport {
+        let mut report = PhaseReport::default();
+        loop {
+            let dirty = self.read(scene, view, editing) || self.pending;
+            if !dirty && report.passes > 0 {
+                break;
+            }
+            if report.passes == LAYOUT_PASSES {
+                report.overflowed = dirty;
+                self.pending = dirty;
+                break;
+            }
+            if !dirty {
+                break;
+            }
+            let (geometry_changed, unsettled) = self.compute(scene, view);
+            report.passes += 1;
+            if unsettled {
+                self.pending = true;
+            }
+            if !geometry_changed && !unsettled {
+                break;
+            }
+        }
+        report
+    }
+}
+
+fn text_of(value: Value) -> Rc<str> {
+    match value {
+        Value::Text(text) => text,
+        _ => Rc::from(""),
+    }
+}
+
+pub(super) fn number(x: f64) -> Value {
+    Value::number(x).unwrap_or(Value::Number(0.0))
+}
+
+pub(super) fn record(fields: &[(&str, Value)]) -> Value {
+    Value::Record(Rc::new(fields.iter().map(|(k, v)| (Rc::from(*k), v.clone())).collect::<Record>()))
+}
+
+/// A `desen::Point` value.
+pub(super) fn point_value(x: f64, y: f64) -> Value {
+    record(&[("x", number(x)), ("y", number(y))])
+}
+
+/// A `desen::Point` from a record with numeric `x` and `y`.
+pub(super) fn point_of(value: &Value) -> Option<layout::Point> {
+    let Value::Record(r) = value else { return None };
+    match (r.get("x"), r.get("y")) {
+        (Some(Value::Number(x)), Some(Value::Number(y))) => Some(layout::Point::new(*x, *y)),
+        _ => None,
+    }
+}
