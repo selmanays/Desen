@@ -5,7 +5,7 @@
 //! implementation that rounds the same way computes the same instance.
 
 use super::reader::{
-    Reader, f2dot14_at, fixed_at, i8_at, i16_at, i32_at, offset32, tag_at, u8_at, u16_at, u32_at,
+    Reader, element, f2dot14_at, fixed_at, i8_at, i16_at, i32_at, offset32, tag_at, u8_at, u16_at, u32_at,
 };
 use super::{FontError, GlyphId, Tag};
 
@@ -467,14 +467,15 @@ impl VarStore {
         if u16_at(table, offset).ok_or_else(malformed)? != 1 {
             return Err(malformed());
         }
-        let regions = offset + offset32(table, offset + 2).ok_or_else(malformed)?;
+        let regions =
+            offset.checked_add(offset32(table, offset + 2).ok_or_else(malformed)?).ok_or_else(malformed)?;
         let axis_count = usize::from(u16_at(table, regions).ok_or_else(malformed)?);
         let region_count = usize::from(u16_at(table, regions + 2).ok_or_else(malformed)?);
         let mut scalars = Vec::with_capacity(region_count);
         for region in 0..region_count {
             let mut scalar = 1.0;
             for axis in 0..axis_count {
-                let at = regions + 4 + (region * axis_count + axis) * 6;
+                let at = element(regions + 4, region * axis_count + axis, 6).ok_or_else(malformed)?;
                 let start = f2dot14_at(table, at).ok_or_else(malformed)?;
                 let peak = f2dot14_at(table, at + 2).ok_or_else(malformed)?;
                 let end = f2dot14_at(table, at + 4).ok_or_else(malformed)?;
@@ -495,8 +496,9 @@ impl VarStore {
         if outer >= count {
             return None;
         }
-        let data =
-            self.offset + usize::try_from(u32_at(table, self.offset + 8 + usize::from(outer) * 4)?).ok()?;
+        let data = self
+            .offset
+            .checked_add(usize::try_from(u32_at(table, self.offset + 8 + usize::from(outer) * 4)?).ok()?)?;
         let item_count = u16_at(table, data)?;
         if inner >= item_count {
             return None;
@@ -511,7 +513,7 @@ impl VarStore {
         let (word_size, short_size) = if long_words { (4, 2) } else { (2, 1) };
         let row_size = word_count * word_size + (region_count - word_count) * short_size;
         let rows = data + 6 + region_count * 2;
-        let row = rows + usize::from(inner) * row_size;
+        let row = element(rows, usize::from(inner), row_size)?;
         let mut delta = 0.0;
         let mut at = row;
         for index in 0..region_count {
@@ -546,7 +548,7 @@ pub(crate) fn delta_set_index(table: &[u8], map: usize, index: u32) -> Option<(u
     let index = usize::try_from(index.min(count - 1)).ok()?;
     let mut entry: u32 = 0;
     for byte in 0..entry_size {
-        entry = (entry << 8) | u32::from(u8_at(table, entries + index * entry_size + byte)?);
+        entry = (entry << 8) | u32::from(u8_at(table, element(entries, index, entry_size)? + byte)?);
     }
     let outer = u16::try_from(entry >> inner_bits).ok()?;
     let inner = u16::try_from(entry & ((1u32 << inner_bits) - 1)).ok()?;

@@ -8,9 +8,11 @@ use super::{Font, FontError, GlyphId};
 /// Composite nesting deeper than this is treated as malformed (it also
 /// stops reference cycles).
 const MAX_COMPONENT_DEPTH: u32 = 16;
-/// An upper bound on the points of one resolved glyph, so that a font of
-/// nested composites cannot make a glyph exponentially large.
+/// Upper bounds on the points and on the component glyphs of one resolved
+/// glyph, so that nested composites cannot make a glyph exponentially
+/// large or slow.
 const MAX_POINTS: usize = 1 << 17;
+const MAX_COMPONENTS: u32 = 1 << 14;
 
 /// A resolved outline in font units, y growing upward.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -70,7 +72,8 @@ pub(crate) fn resolve(
     glyph: GlyphId,
 ) -> Result<(RawOutline, [(f64, f64); 4]), FontError> {
     let mut outline = RawOutline::default();
-    let phantom = resolve_into(font, coords, glyph, 0, &mut outline)?;
+    let mut budget = MAX_COMPONENTS;
+    let phantom = resolve_into(font, coords, glyph, 0, &mut budget, &mut outline)?;
     Ok((outline, phantom))
 }
 
@@ -79,11 +82,13 @@ fn resolve_into(
     coords: &[i16],
     glyph: GlyphId,
     depth: u32,
+    budget: &mut u32,
     out: &mut RawOutline,
 ) -> Result<[(f64, f64); 4], FontError> {
     if depth > MAX_COMPONENT_DEPTH {
         return Err(FontError::Malformed("glyf: composite glyphs nest too deeply"));
     }
+    *budget = budget.checked_sub(1).ok_or(FontError::Malformed("glyf: too many components"))?;
     let data = glyph_bytes(font, glyph)?;
     if data.is_empty() {
         return phantom_deltas_only(font, coords, glyph, 0);
@@ -117,7 +122,7 @@ fn resolve_into(
         out.contour_ends.extend(ends.iter().map(|end| end + base));
         Ok(phantom_of(&deltas))
     } else {
-        resolve_composite(font, coords, glyph, data, depth, out)
+        resolve_composite(font, coords, glyph, data, depth, budget, out)
     }
 }
 
@@ -175,6 +180,7 @@ fn parse_simple(data: &[u8], contour_count: usize) -> Result<(Vec<OutlinePoint>,
     flags.truncate(point_count);
     let mut points: Vec<OutlinePoint> =
         flags.iter().map(|&flag| OutlinePoint { x: 0.0, y: 0.0, on_curve: flag & 0x01 != 0 }).collect();
+    // At most 65536 steps of at most 32768 each: an i32 cannot overflow.
     let mut value: i32 = 0;
     for (point, &flag) in points.iter_mut().zip(&flags) {
         value += read_coordinate(&mut reader, flag, 0x02, 0x10).ok_or_else(malformed)?;
@@ -268,6 +274,7 @@ fn resolve_composite(
     glyph: GlyphId,
     data: &[u8],
     depth: u32,
+    budget: &mut u32,
     out: &mut RawOutline,
 ) -> Result<[(f64, f64); 4], FontError> {
     let components = parse_components(data)?;
@@ -284,7 +291,7 @@ fn resolve_composite(
     }
     for (component, delta) in components.iter().zip(&deltas) {
         let mut child = RawOutline::default();
-        resolve_into(font, coords, component.glyph, depth + 1, &mut child)?;
+        resolve_into(font, coords, component.glyph, depth + 1, budget, &mut child)?;
         let [a, b, c, d] = component.matrix;
         for point in &mut child.points {
             let (x, y) = (point.x, point.y);

@@ -57,6 +57,12 @@ pub(crate) fn offset32(data: &[u8], at: usize) -> Option<usize> {
     }
 }
 
+/// `base + index * size`, or `None` on overflow. Offsets built from 32-bit
+/// font fields can exceed a 32-bit `usize`.
+pub(crate) fn element(base: usize, index: usize, size: usize) -> Option<usize> {
+    base.checked_add(index.checked_mul(size)?)
+}
+
 /// A sequential reader over a slice.
 #[derive(Clone, Copy)]
 pub(crate) struct Reader<'a> {

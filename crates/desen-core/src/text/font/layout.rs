@@ -2,9 +2,9 @@
 //! and mark-to-mark adjustments of the `kern`, `mark` and `mkmk` features)
 //! and the legacy `kern` table.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
-use super::reader::{i16_at, offset16, offset32, tag_at, u16_at, u32_at};
+use super::reader::{element, i16_at, offset16, offset32, tag_at, u16_at, u32_at};
 use super::variation::VarStore;
 use super::{Font, FontError, GlyphId, Tag};
 
@@ -194,6 +194,14 @@ struct Lookup {
     subtables: Vec<(u16, usize)>,
 }
 
+/// Bounds on the work of selecting lookups and of applying them, so that a
+/// crafted `GPOS` cannot make loading or shaping slow.
+const MAX_SELECTION_READS: u32 = 1 << 22;
+const MAX_SUBTABLES_PER_SCRIPT: usize = 1 << 12;
+/// How far back a mark looks for the glyph it attaches to; longer runs of
+/// marks stay unattached instead of making shaping quadratic.
+const MAX_MARK_DISTANCE: usize = 64;
+
 pub(crate) fn parse_gpos(gpos: &[u8]) -> Result<Gpos, FontError> {
     let malformed = || FontError::Malformed("GPOS");
     if u16_at(gpos, 0).ok_or_else(malformed)? != 1 {
@@ -207,13 +215,24 @@ pub(crate) fn parse_gpos(gpos: &[u8]) -> Result<Gpos, FontError> {
     let feature_count = u16_at(gpos, features).ok_or_else(malformed)?;
     let lookup_count = u16_at(gpos, lookup_list).ok_or_else(malformed)?;
     let script_count = usize::from(u16_at(gpos, script_list).ok_or_else(malformed)?);
+    let mut budget = MAX_SELECTION_READS;
+    let mut spend = || {
+        budget = budget.checked_sub(1).ok_or(FontError::Malformed("GPOS: too many feature lookups"))?;
+        Ok::<(), FontError>(())
+    };
     let mut gpos_lookups = BTreeMap::new();
     let mut scripts = Vec::with_capacity(script_count);
+    // Scripts often share a language system; select its lookups once.
+    let mut by_lang_sys: BTreeMap<usize, (Vec<u16>, bool)> = BTreeMap::new();
     for script_index in 0..script_count {
         let record = script_list + 2 + script_index * 6;
         let script = Tag(tag_at(gpos, record).ok_or_else(malformed)?);
         let table = script_list + usize::from(u16_at(gpos, record + 4).ok_or_else(malformed)?);
         let Some(lang_sys) = offset16(gpos, table).map(|offset| table + offset) else { continue };
+        if let Some((lookups, has_kern)) = by_lang_sys.get(&lang_sys) {
+            scripts.push(ScriptLookups { script, lookups: lookups.clone(), has_kern: *has_kern });
+            continue;
+        }
         let mut feature_indices = Vec::new();
         let required = u16_at(gpos, lang_sys + 2).ok_or_else(malformed)?;
         if required != 0xFFFF {
@@ -221,10 +240,14 @@ pub(crate) fn parse_gpos(gpos: &[u8]) -> Result<Gpos, FontError> {
         }
         let count = u16_at(gpos, lang_sys + 4).ok_or_else(malformed)?;
         for index in 0..usize::from(count) {
+            spend()?;
             feature_indices.push(u16_at(gpos, lang_sys + 6 + index * 2).ok_or_else(malformed)?);
         }
+        feature_indices.sort_unstable();
+        feature_indices.dedup();
         let mut lookups = Vec::new();
         let mut has_kern = false;
+        let mut seen_tables = BTreeSet::new();
         for feature in feature_indices {
             if feature >= feature_count {
                 return Err(malformed());
@@ -237,22 +260,37 @@ pub(crate) fn parse_gpos(gpos: &[u8]) -> Result<Gpos, FontError> {
             let feature_table =
                 features + usize::from(u16_at(gpos, feature_record + 4).ok_or_else(malformed)?);
             let lookup_indices = u16_at(gpos, feature_table + 2).ok_or_else(malformed)?;
+            has_kern |= tag == Tag(*b"kern") && lookup_indices > 0;
+            if !seen_tables.insert(feature_table) {
+                continue;
+            }
             for index in 0..usize::from(lookup_indices) {
+                spend()?;
                 lookups.push(u16_at(gpos, feature_table + 4 + index * 2).ok_or_else(malformed)?);
             }
-            has_kern |= tag == Tag(*b"kern") && lookup_indices > 0;
         }
+        // Lookups run in lookup-list order, each once.
         lookups.sort_unstable();
         lookups.dedup();
+        let mut subtables = 0;
         for &index in &lookups {
             if index >= lookup_count {
                 return Err(malformed());
             }
-            if let std::collections::btree_map::Entry::Vacant(entry) = gpos_lookups.entry(index) {
-                let offset = u16_at(gpos, lookup_list + 2 + usize::from(index) * 2).ok_or_else(malformed)?;
-                entry.insert(parse_lookup(gpos, lookup_list + usize::from(offset)).ok_or_else(malformed)?);
+            let lookup = match gpos_lookups.entry(index) {
+                std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
+                std::collections::btree_map::Entry::Vacant(entry) => {
+                    let offset =
+                        u16_at(gpos, lookup_list + 2 + usize::from(index) * 2).ok_or_else(malformed)?;
+                    entry.insert(parse_lookup(gpos, lookup_list + usize::from(offset)).ok_or_else(malformed)?)
+                }
+            };
+            subtables += lookup.subtables.len();
+            if subtables > MAX_SUBTABLES_PER_SCRIPT {
+                return Err(FontError::Malformed("GPOS: too many subtables"));
             }
         }
+        by_lang_sys.insert(lang_sys, (lookups.clone(), has_kern));
         scripts.push(ScriptLookups { script, lookups, has_kern });
     }
     Ok(Gpos { lookups: gpos_lookups, scripts })
@@ -368,7 +406,8 @@ impl Positioner<'_> {
             if u16_at(gdef, sets)? != 1 || set >= u16_at(gdef, sets + 2)? {
                 return None;
             }
-            let at = sets + usize::try_from(u32_at(gdef, sets + 4 + usize::from(set) * 4)?).ok()?;
+            let at =
+                sets.checked_add(usize::try_from(u32_at(gdef, sets + 4 + usize::from(set) * 4)?).ok()?)?;
             coverage(gdef, at, glyph)
         };
         found().is_some()
@@ -513,10 +552,8 @@ impl Positioner<'_> {
                 if class1 >= class1_count || class2 >= class2_count {
                     return None;
                 }
-                let record = subtable
-                    + 16
-                    + (usize::from(class1) * usize::from(class2_count) + usize::from(class2))
-                        * (size1 + size2);
+                let index = usize::from(class1) * usize::from(class2_count) + usize::from(class2);
+                let record = element(subtable + 16, index, size1 + size2)?;
                 (self.value(subtable, record, format1)?, self.value(subtable, record + size1, format2)?)
             }
             _ => return None,
@@ -563,9 +600,13 @@ impl Positioner<'_> {
         // The glyph the mark attaches to: the previous non-mark for
         // mark-to-base, the directly preceding unskipped mark for mark-to-mark.
         let base = if kind == LOOKUP_MARK_TO_BASE {
-            (0..i).rev().find(|&j| glyphs.get(j).is_some_and(|g| g.class != GlyphClass::Mark))?
+            (i.saturating_sub(MAX_MARK_DISTANCE)..i)
+                .rev()
+                .find(|&j| glyphs.get(j).is_some_and(|g| g.class != GlyphClass::Mark))?
         } else {
-            let j = (0..i).rev().find(|&j| glyphs.get(j).is_some_and(|g| !self.skipped(lookup, g)))?;
+            let j = (i.saturating_sub(MAX_MARK_DISTANCE)..i)
+                .rev()
+                .find(|&j| glyphs.get(j).is_some_and(|g| !self.skipped(lookup, g)))?;
             if glyphs.get(j)?.class != GlyphClass::Mark {
                 return None;
             }
@@ -588,7 +629,8 @@ impl Positioner<'_> {
             return None;
         }
         let mark_anchor = self.anchor(mark_array + offset16(gpos, mark_record + 2)?)?;
-        let base_anchor_offset = offset16(gpos, base_array + 2 + (base_index * class_count + class) * 2)?;
+        let base_anchor_offset =
+            offset16(gpos, element(base_array + 2, base_index * class_count + class, 2)?)?;
         let base_anchor = self.anchor(base_array + base_anchor_offset)?;
         let mark = glyphs.get_mut(i)?;
         mark.attach = Some((base, base_anchor.0 - mark_anchor.0, base_anchor.1 - mark_anchor.1));
@@ -690,7 +732,8 @@ fn kern_subtables(kern: &[u8]) -> Vec<(usize, usize)> {
         if length == 0 {
             break;
         }
-        at += length;
+        let Some(next) = at.checked_add(length) else { break };
+        at = next;
     }
     found
 }

@@ -512,6 +512,50 @@ fn the_kern_table_applies_without_gpos() {
     assert_eq!((run.glyphs[0].glyph, run.glyphs[0].advance), (GlyphId::NOTDEF, 500.0));
 }
 
+#[test]
+fn cyclic_and_exploding_composites_are_errors() {
+    use builder::{Placement, TestFont, Transform, composite_glyph, simple_glyph};
+    let fan_out = |glyph: u16| {
+        let components: Vec<_> =
+            (0..200).map(|_| (glyph, Placement::Offset(0, 0), Transform::None)).collect();
+        composite_glyph(&components, [0, 0, 0, 0])
+    };
+    let font = TestFont {
+        units_per_em: 1000,
+        cmap: vec![('A', 1), ('B', 2)],
+        advances: vec![500; 5],
+        glyphs: vec![
+            simple_glyph(&[&square(0, 0, 100)]),
+            composite_glyph(&[(1, Placement::Offset(10, 0), Transform::None)], [0, 0, 0, 0]),
+            fan_out(3),
+            fan_out(4),
+            Vec::new(),
+        ],
+        kern: Vec::new(),
+    }
+    .build();
+    let face = Face::new(Font::from_shared(font.into()).unwrap(), &[]).unwrap();
+    assert_eq!(face.outline(GlyphId(1)), Err(FontError::Malformed("glyf: composite glyphs nest too deeply")));
+    assert_eq!(face.outline(GlyphId(2)), Err(FontError::Malformed("glyf: too many components")));
+    assert_eq!(face.outline(GlyphId(3)).unwrap(), Vec::new());
+    assert_eq!(face.outline(GlyphId(9)), Err(FontError::GlyphOutOfRange(GlyphId(9))));
+    // Shaping still works: advances come from hmtx.
+    assert_eq!(shape(&face, 1000.0, "AB", &latin()).advance, 1000.0);
+}
+
+#[test]
+fn long_runs_of_marks_stay_linear() {
+    let face = sans(400.0);
+    let text: String = std::iter::once('q').chain(std::iter::repeat_n('\u{301}', 5000)).collect();
+    let run = shape(face, 1000.0, &text, &latin());
+    assert_eq!(run.glyphs.len(), 5001);
+    assert_close(run.advance, 600.0, "marks add no advance");
+    // The first mark attaches to the q, the next stacks on it (mkmk).
+    assert_close(run.glyphs[0].advance + run.glyphs[1].x_offset, 106.0, "first acute");
+    assert!(run.glyphs[2].y_offset < run.glyphs[1].y_offset);
+    assert!(run.glyphs.iter().all(|g| g.x_offset.is_finite() && g.y_offset.is_finite()));
+}
+
 /// Parses, draws and shapes everything a font offers; errors are fine,
 /// panics are not.
 fn exercise(bytes: Vec<u8>) {
