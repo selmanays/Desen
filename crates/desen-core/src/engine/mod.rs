@@ -363,6 +363,8 @@ impl Engine {
             out.schedule.vsync = true;
         }
         self.input.session_requests(&self.pipeline, &mut out.requests);
+        // Reads during layout and paint report their failures too (07 §15).
+        self.diagnostics.extend(self.program.take_diagnostics());
         if let Some(request) = self.cursor_request() {
             out.requests.push(request);
         }

@@ -144,12 +144,19 @@ struct Direct {
     pixels: Vec<u8>,
     t: f64,
     next_id: u64,
+    /// What the engine asked the shell to store, as a shell keeps it.
+    stored: std::collections::BTreeMap<[u8; 32], Vec<u8>>,
 }
 
 const ROOT: &str = "screens/playground.dsn#playground";
 
 impl Direct {
     fn start() -> Direct {
+        Direct::start_with(Vec::new())
+    }
+
+    /// A launch with a storage snapshot (09 §4.3 item 3).
+    fn start_with(storage: Vec<([u8; 32], Vec<u8>)>) -> Direct {
         let mut engine = Engine::new();
         let load = desen_frame::Load { archive: archive(), hash: None, bindings: None };
         let reply = engine.send(Message { t: 1.0, body: MessageBody::Load(load) });
@@ -157,7 +164,7 @@ impl Direct {
         let launch = Launch {
             seed: 0x5eed,
             environment: environment(),
-            storage: Vec::new(),
+            storage,
             deep_link: None,
             cursors: Vec::new(),
         };
@@ -168,6 +175,7 @@ impl Direct {
             pixels: vec![0; (W * H * 4) as usize],
             t: 3.0,
             next_id: 1,
+            stored: std::collections::BTreeMap::new(),
         };
         direct.tick();
         direct
@@ -182,6 +190,11 @@ impl Direct {
         assert!(errors.is_empty(), "runtime errors: {errors:#?}");
         if let Some(frame) = &out.frame {
             self.renderer.render(frame, &mut self.pixels).unwrap();
+        }
+        for request in &out.requests {
+            if let desen_frame::Request::StorageWrite { key, value } = request {
+                self.stored.insert(*key, value.clone());
+            }
         }
         *out
     }
@@ -300,6 +313,13 @@ fn add_a_thing_and_give_it_text_from_the_properties_panel() {
     p.save("playground-committed");
     // The canvas shows the text where the newborn was dropped.
     assert!(ink(&p.pixels, 490, 290, 560, 330, 0x60) > 30, "Hello on the canvas");
+    // The document went to storage; the next launch starts from it
+    // (04 §3, 09 §5.5).
+    assert!(!p.stored.is_empty(), "the document is stored");
+    let again = Direct::start_with(p.stored.clone().into_iter().collect());
+    again.save("playground-relaunched");
+    assert!(ink(&again.pixels, 490, 290, 560, 330, 0x60) > 30, "Hello after a relaunch");
+    assert!(again.engine.find(&format!("{ROOT}/properties-panel")).is_none(), "nothing is selected");
 }
 
 /// Frame times of the real playground with a thing selected (every
