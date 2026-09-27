@@ -4,10 +4,16 @@
 //! - [`runtime`]: everything that needs no platform: the tick planner, the
 //!   environment and its changes, the data folder, the load policy and the
 //!   [`runtime::session::Session`] that ties them to the shared host.
+//! - [`args`]: the command line.
+//! - [`events`]: AppKit's event fields as the core's inputs.
+//! - [`frame_bytes`]: a frame as the image the window's layer shows.
 //!
 //! `unsafe` is denied here and forbidden in every module outside the
 //! platform bridge; every block there carries a `// SAFETY:` comment.
 
 #![deny(unsafe_code, unsafe_op_in_unsafe_fn, clippy::undocumented_unsafe_blocks)]
 
+pub mod args;
+pub mod events;
+pub mod frame_bytes;
 pub mod runtime;

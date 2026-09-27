@@ -1,0 +1,226 @@
+//! The command line.
+//!
+//! ```text
+//! desen-shell-macos [--package <dir> | --archive <file>] [--data <dir>]
+//!                   [--size <width>x<height>] [--smoke [quit] [--seed <u64>]]
+//! ```
+
+#![forbid(unsafe_code)]
+
+use std::ffi::OsString;
+use std::fmt;
+use std::path::PathBuf;
+
+pub const USAGE: &str = "\
+usage: desen-shell-macos [--package <dir> | --archive <file>] [--data <dir>]
+                         [--size <width>x<height>] [--smoke [quit] [--seed <u64>]]
+
+  --package <dir>    run a package folder (archived on start)
+  --archive <file>   run a package archive (.dsnpkg)
+  --data <dir>       the data folder (default: ~/Library/Application Support/<app>)
+  --size WxH         the window's content size in points (default 1280x800)
+  --smoke [quit]     open, check the window and end by itself; `quit` ends
+                     through the app's Quit instead of closing the window
+  --seed <u64>       the launch seed of a smoke run (a normal run draws one)";
+
+/// The largest content side accepted, in points.
+const MAX_SIDE: f64 = 16384.0;
+
+/// What the app runs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SourceArg {
+    Package(PathBuf),
+    Archive(PathBuf),
+}
+
+impl SourceArg {
+    pub fn path(&self) -> &std::path::Path {
+        match self {
+            SourceArg::Package(path) | SourceArg::Archive(path) => path,
+        }
+    }
+
+    /// The archive bytes: a package folder is archived (09 §7.1).
+    pub fn archive(&self) -> Result<Vec<u8>, String> {
+        match self {
+            SourceArg::Package(dir) => desen_core::base::archive::archive_folder(dir)
+                .map(|archive| archive.to_bytes())
+                .map_err(|e| format!("cannot archive {}: {e}", dir.display())),
+            SourceArg::Archive(file) => {
+                std::fs::read(file).map_err(|e| format!("cannot read {}: {e}", file.display()))
+            }
+        }
+    }
+}
+
+/// How a smoke run ends.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SmokeEnd {
+    /// The window closes; `run` returns and the app exits.
+    Close,
+    /// The app's Quit (`terminate:`).
+    Quit,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Options {
+    pub source: Option<SourceArg>,
+    pub data: Option<PathBuf>,
+    /// The content size in points.
+    pub size: (f64, f64),
+    pub smoke: Option<SmokeEnd>,
+    /// Only with `--smoke`: runs are reproducible only there (09 §4.3).
+    pub seed: Option<u64>,
+}
+
+impl Default for Options {
+    fn default() -> Self {
+        Options { source: None, data: None, size: (1280.0, 800.0), smoke: None, seed: None }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Command {
+    Run(Options),
+    Help,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ArgError(pub String);
+
+impl fmt::Display for ArgError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+/// Parses the arguments after the program name.
+pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, ArgError> {
+    let mut options = Options::default();
+    let mut size = None;
+    let mut args = args.into_iter().peekable();
+    while let Some(arg) = args.next() {
+        let flag = arg.to_str().ok_or_else(|| ArgError(format!("unknown argument {arg:?}")))?;
+        let mut value = |name: &str| args.next().ok_or_else(|| ArgError(format!("{name} needs a value")));
+        match flag {
+            "--help" | "-h" => return Ok(Command::Help),
+            "--package" | "--archive" => {
+                if options.source.is_some() {
+                    return Err(ArgError("give one of --package and --archive, once".into()));
+                }
+                let path = PathBuf::from(value(flag)?);
+                options.source = Some(if flag == "--package" {
+                    SourceArg::Package(path)
+                } else {
+                    SourceArg::Archive(path)
+                });
+            }
+            "--data" => {
+                once(&options.data, flag)?;
+                options.data = Some(PathBuf::from(value(flag)?));
+            }
+            "--size" => {
+                once(&size, flag)?;
+                size = Some(parse_size(&value(flag)?)?);
+            }
+            "--seed" => {
+                once(&options.seed, flag)?;
+                let text = value(flag)?;
+                let seed = text.to_str().and_then(|t| t.parse::<u64>().ok());
+                options.seed =
+                    Some(seed.ok_or_else(|| ArgError(format!("--seed takes a u64, not {text:?}")))?);
+            }
+            "--smoke" => {
+                once(&options.smoke, flag)?;
+                let quit = args.peek().is_some_and(|next| next == "quit");
+                if quit {
+                    args.next();
+                }
+                options.smoke = Some(if quit { SmokeEnd::Quit } else { SmokeEnd::Close });
+            }
+            _ => return Err(ArgError(format!("unknown argument {flag}"))),
+        }
+    }
+    if options.seed.is_some() && options.smoke.is_none() {
+        return Err(ArgError("--seed is only for --smoke; a normal launch draws a fresh seed".into()));
+    }
+    if let Some(size) = size {
+        options.size = size;
+    }
+    Ok(Command::Run(options))
+}
+
+fn once<T>(slot: &Option<T>, flag: &str) -> Result<(), ArgError> {
+    if slot.is_some() { Err(ArgError(format!("{flag} is given twice"))) } else { Ok(()) }
+}
+
+fn parse_size(text: &OsString) -> Result<(f64, f64), ArgError> {
+    let fail = || ArgError(format!("--size takes <width>x<height> in points, not {text:?}"));
+    let text = text.to_str().ok_or_else(fail)?;
+    let (w, h) = text.split_once('x').ok_or_else(fail)?;
+    let side = |s: &str| s.parse::<f64>().ok().filter(|v| v.is_finite() && *v >= 1.0 && *v <= MAX_SIDE);
+    Ok((side(w).ok_or_else(fail)?, side(h).ok_or_else(fail)?))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn run(args: &[&str]) -> Result<Options, ArgError> {
+        match parse(args.iter().map(OsString::from))? {
+            Command::Run(options) => Ok(options),
+            Command::Help => Err(ArgError("help".into())),
+        }
+    }
+
+    #[test]
+    fn defaults() {
+        assert_eq!(run(&[]).unwrap(), Options::default());
+        assert_eq!(Options::default().size, (1280.0, 800.0));
+        assert_eq!(parse([OsString::from("--help")]).unwrap(), Command::Help);
+    }
+
+    #[test]
+    fn every_flag() {
+        let options =
+            run(&["--package", "playground.desen", "--data", "/tmp/d", "--size", "900x560.5"]).unwrap();
+        assert_eq!(options.source, Some(SourceArg::Package("playground.desen".into())));
+        assert_eq!(options.data, Some(PathBuf::from("/tmp/d")));
+        assert_eq!(options.size, (900.0, 560.5));
+        assert_eq!(options.smoke, None);
+        let options = run(&["--archive", "a.dsnpkg", "--smoke", "--seed", "42"]).unwrap();
+        assert_eq!(options.source, Some(SourceArg::Archive("a.dsnpkg".into())));
+        assert_eq!((options.smoke, options.seed), (Some(SmokeEnd::Close), Some(42)));
+        let options = run(&["--smoke", "quit", "--seed", "7"]).unwrap();
+        assert_eq!((options.smoke, options.seed), (Some(SmokeEnd::Quit), Some(7)));
+        assert_eq!(options.source.map(|s| s.path().to_path_buf()), None);
+    }
+
+    #[test]
+    fn mistakes_are_errors() {
+        for args in [
+            &["--seed", "1"][..],
+            &["--package", "a", "--archive", "b"],
+            &["--package", "a", "--package", "b"],
+            &["--size", "0x10"],
+            &["--size", "100"],
+            &["--size", "100x-1"],
+            &["--size", "1e9x10"],
+            &["--smoke", "--seed", "x"],
+            &["--smoke", "--smoke"],
+            &["--data"],
+            &["--frobnicate"],
+            &["quit"],
+        ] {
+            assert!(run(args).is_err(), "{args:?}");
+        }
+    }
+
+    #[test]
+    fn a_missing_package_is_a_readable_error() {
+        let missing = SourceArg::Package(std::env::temp_dir().join("desen-no-such-package.desen"));
+        assert!(missing.archive().unwrap_err().starts_with("cannot archive"));
+        let missing = SourceArg::Archive(std::env::temp_dir().join("desen-no-such-archive.dsnpkg"));
+        assert!(missing.archive().unwrap_err().starts_with("cannot read"));
+    }
+}
