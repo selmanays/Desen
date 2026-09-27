@@ -141,6 +141,8 @@ pub struct Layout {
     scratch: Scratch,
     /// Scrollers whose offset the next layout applies without anchoring.
     skip_anchoring: Vec<NodeId>,
+    /// Things the next layout lays out even inside a culled virtual item.
+    lay_out: Vec<NodeId>,
 }
 
 /// How a parent resolved one axis of a child before asking its size.
@@ -248,6 +250,9 @@ pub(super) struct Info {
     /// On the path from a virtualizing scroller's anchor up to it: the
     /// node's world origin in the previous layout (S13, `mark_anchor_path`).
     pub anchor_was: Option<Point>,
+    /// An ancestor-or-self of a thing this layout must lay out (S7 item 7,
+    /// [`Layout::lay_out`]): a virtual item so marked is never culled.
+    pub kept: bool,
 }
 
 /// One in-flow child while its parent's flow runs.
@@ -355,6 +360,8 @@ pub(super) struct Solver<'a> {
     pub unsettled: bool,
     /// Sorted scrollers whose offset is not corrected by anchoring.
     pub skip_anchoring: &'a [NodeId],
+    /// Things laid out even inside a culled virtual item.
+    pub lay_out: &'a [NodeId],
 }
 
 impl Layout {
@@ -400,6 +407,7 @@ impl Layout {
             virtualize: true,
             unsettled: false,
             skip_anchoring: &self.skip_anchoring,
+            lay_out: &self.lay_out,
         };
         solver.prepare();
         for &root in tree.roots() {
@@ -410,6 +418,7 @@ impl Layout {
         solver.apply_sticky();
         report.unsettled = solver.unsettled;
         self.skip_anchoring.clear();
+        self.lay_out.clear();
         report
     }
 
@@ -420,6 +429,17 @@ impl Layout {
     /// reveal to it. The layout still records the scroller's anchor.
     pub fn skip_anchoring(&mut self, id: NodeId) {
         self.skip_anchoring.push(id);
+    }
+
+    /// Makes the next [`Layout::compute`] lay `id` out where it is placed,
+    /// even when it is, or is inside, a virtual item outside its scroller's
+    /// window: focus moved to it or a `scroll` targets it, and the reveal
+    /// or the scroll is computed from its laid-out box (S7 item 7). Every
+    /// virtual item around it is measured and laid out; the estimate the
+    /// measurement corrects moves what follows it, which anchoring and the
+    /// remaining passes absorb.
+    pub fn lay_out(&mut self, id: NodeId) {
+        self.lay_out.push(id);
     }
 
     /// The `geometry.size.intrinsic` readout: the natural size with no
@@ -439,6 +459,7 @@ impl Layout {
             virtualize: false,
             unsettled: false,
             skip_anchoring: &[],
+            lay_out: &[],
         };
         solver.prepare();
         if !solver.info(id).participates {
@@ -674,6 +695,15 @@ impl<'a> Solver<'a> {
         self.s.order = order;
         self.s.stack = stack;
         if self.virtualize {
+            for &id in self.lay_out {
+                let mut at = self.tree.contains(id).then_some(id);
+                while let Some(node) = at {
+                    if let Some(info) = self.info_mut(node) {
+                        info.kept = true;
+                    }
+                    at = self.tree.parent(node);
+                }
+            }
             // `flow_list` lists a node's in-flow children after the node, so
             // walking it backwards reaches every child before its parent.
             for index in (0..self.s.flow_list.len()).rev() {
@@ -922,11 +952,13 @@ impl<'a> Solver<'a> {
         if let Some(ctx) = vctx.filter(|_| virtual_item) {
             let world = Rect::new(rect.x + ctx.origin.x, rect.y + ctx.origin.y, rect.width, rect.height);
             // The anchor's item stays when anchoring brings it back into the
-            // window: when it would intersect it at its previous place.
-            let keep = self
-                .info(child)
-                .anchor_was
-                .is_some_and(|was| Rect::new(was.x, was.y, rect.width, rect.height).intersects(&ctx.window));
+            // window: when it would intersect it at its previous place. An
+            // item around a thing the layout must lay out stays too.
+            let info = self.info(child);
+            let keep = info.kept
+                || info.anchor_was.is_some_and(|was| {
+                    Rect::new(was.x, was.y, rect.width, rect.height).intersects(&ctx.window)
+                });
             if !world.intersects(&ctx.window) && !keep {
                 if let Some(node) = self.node_mut(child) {
                     node.seen = true;

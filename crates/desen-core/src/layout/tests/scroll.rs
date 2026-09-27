@@ -337,6 +337,29 @@ fn a_measurement_that_differs_from_the_estimate_asks_for_another_pass() {
 }
 
 #[test]
+fn a_thing_to_lay_out_keeps_its_culled_item_for_one_layout() {
+    let mut scene = Scene::new(800.0, 600.0);
+    let (_, rows, inners) = virtual_list(&mut scene, 1000, 0.0);
+    scene.style(inners[500]).height = px(80.0);
+    scene.run();
+    assert!(scene.layout.node(rows[500]).unwrap().culled);
+    assert_close(scene.frame(rows[500]).height, 50.0);
+    // Focus moves into row 500 (S7 item 7): its block is laid out, so the
+    // row is measured, where it is placed, with its real size.
+    scene.lay_out(inners[500]);
+    let report = scene.run();
+    assert!(report.unsettled, "the measurement differs from the estimate");
+    assert!(scene.layout.laid_out_last(&scene.tree, rows[500]));
+    assert!(scene.layout.laid_out_last(&scene.tree, inners[500]));
+    assert_rect(scene.frame(rows[500]), rect(0.0, 25_000.0, 300.0, 80.0));
+    assert!(scene.layout.node(rows[499]).unwrap().culled);
+    // The mark lasts one layout; the row keeps its measured size.
+    scene.run();
+    assert!(scene.layout.node(rows[500]).unwrap().culled);
+    assert_eq!(scene.layout.node(rows[500]).unwrap().measured, Some(Size::new(300.0, 80.0)));
+}
+
+#[test]
 fn virtualization_ends_at_absolute_things_and_inner_scrollers() {
     let mut scene = Scene::new(800.0, 600.0);
     let (scroller, _, _) = virtual_list(&mut scene, 0, 0.0);

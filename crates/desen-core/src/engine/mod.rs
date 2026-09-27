@@ -332,6 +332,11 @@ impl Engine {
         let view = view_of(&self.environment);
         let blink = self.environment.caret_blink;
         let editing = self.input.editing(&self.pipeline, t, blink);
+        // The thing a focus move went to is laid out before its reveal is
+        // computed, even as a culled virtual item (S7 item 7).
+        if let Some(thing) = self.input.revealing() {
+            self.pipeline.lay_out(thing);
+        }
         // The scene changes only in tasks: a frame without one has no
         // layout work unless layout left some for it.
         let mut report = if self.dirty || self.pipeline.needs_layout() {

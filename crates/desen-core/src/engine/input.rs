@@ -1474,6 +1474,11 @@ impl InputState {
         true
     }
 
+    /// The thing a focus move went to that the next reveal shows.
+    pub fn revealing(&self) -> Option<ThingId> {
+        self.reveal
+    }
+
     /// Shows the thing a focus move went to (06 §7.8), after the layout
     /// that applied it: each scroller around it, innermost first, scrolls
     /// the least that shows it. The scroll is a layout task's built-in.

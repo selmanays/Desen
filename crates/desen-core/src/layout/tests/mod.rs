@@ -164,6 +164,11 @@ impl Scene {
         self.reference.skip_anchoring(id);
     }
 
+    pub fn lay_out(&mut self, id: NodeId) {
+        self.layout.lay_out(id);
+        self.reference.lay_out(id);
+    }
+
     pub fn style(&mut self, id: NodeId) -> &mut Style {
         self.tree.style_mut(id).unwrap()
     }

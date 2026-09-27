@@ -1654,6 +1654,55 @@ fn culled_virtual_items_shape_their_text_when_they_enter_the_window() {
     assert!(glyphs >= 6, "the rows scrolled to draw their text: {glyphs}");
 }
 
+/// A 200 × 100 virtualizing scroller (2) over `rows` copies of one `each`
+/// (ids 3 onward), each as tall as its 30 px inner block (its id + 1000).
+fn virtual_rows_scene(rows: u64) -> Rc<RefCell<Fake>> {
+    let fake = rows_scene(0);
+    {
+        let mut f = fake.borrow_mut();
+        f.set(2, "scroll.virtualization", Value::Boolean(true));
+        for id in 3..3 + rows {
+            f.add(id, Some(2), &[]);
+            f.each(id, 1);
+            f.add(
+                id + 1000,
+                Some(id),
+                &[("geometry.size.width", n(10.0)), ("geometry.size.height", n(30.0))],
+            );
+        }
+    }
+    fake
+}
+
+#[test]
+fn tab_into_a_culled_row_reveals_it_with_its_measured_size() {
+    // Only rows 3 and 60 take focus; row 60's block is 80 px tall. Row 60
+    // sits far outside the window, culled with the 30 px estimate.
+    let fake = virtual_rows_scene(100);
+    {
+        let mut f = fake.borrow_mut();
+        f.set(1060, "geometry.size.height", n(80.0));
+        for id in [3, 60] {
+            f.set(id, "interaction.focus.focusable", Value::Boolean(true));
+        }
+    }
+    let mut engine = running(&fake);
+    engine.send(key(3.0, 1, "Tab", false));
+    tick(&mut engine, 3.5);
+    assert_eq!(engine.focused(), Some(3));
+    let node = engine.pipeline().node_of(60).unwrap();
+    assert!(engine.pipeline().layout().node(node).unwrap().culled);
+    assert_eq!(bounds(&engine, 60).height, 30.0);
+    // S7 item 7: the row is laid out before the reveal is computed, so the
+    // reveal shows its measured 80 px, not the estimate.
+    engine.send(key(4.0, 2, "Tab", false));
+    tick(&mut engine, 4.5);
+    assert_eq!(engine.focused(), Some(60));
+    let b = bounds(&engine, 60);
+    assert_eq!(b.height, 80.0);
+    assert!(b.y >= 0.0 && b.y + b.height <= 100.0, "row 60 shows whole: {b:?}");
+}
+
 #[test]
 fn the_layout_that_applies_a_reveal_takes_its_offset_as_given() {
     let view = View {

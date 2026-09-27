@@ -275,6 +275,9 @@ pub struct Pipeline {
     refused: Vec<ThingId>,
     /// The sync step's writes after the last layout pass (07 §7.4).
     sync: Vec<(ThingId, Leaf, Value)>,
+    /// A thing every layout of the next phase lays out, even inside a
+    /// culled virtual item (S7 item 7).
+    lay_out: Option<ThingId>,
     seen: Vec<Option<Seen>>,
     /// Applied layout input that no layout has computed yet.
     pending: bool,
@@ -318,6 +321,7 @@ impl Pipeline {
             too_deep: BTreeSet::new(),
             refused: Vec::new(),
             sync: Vec::new(),
+            lay_out: None,
             seen: Vec::new(),
             pending: false,
             version: None,
@@ -402,6 +406,17 @@ impl Pipeline {
             self.layout.skip_anchoring(node);
         }
         self.invalidate();
+    }
+
+    /// Every layout of the next layout phase lays `thing` out, even when it
+    /// is, or is inside, a culled virtual item: focus moved to it and the
+    /// reveal after the phase reads its laid-out box (S7 item 7). A thing
+    /// the last layout did not lay out makes that phase run.
+    pub(super) fn lay_out(&mut self, thing: ThingId) {
+        self.lay_out = Some(thing);
+        if !self.nodes.get(&thing).is_some_and(|&node| self.layout.laid_out_last(&self.tree, node)) {
+            self.invalidate();
+        }
     }
 
     /// The sync step's writes after the last layout pass (07 §7.4): the
@@ -769,6 +784,9 @@ impl Pipeline {
                 self.layout.skip_anchoring(entry.node);
             }
         }
+        if let Some(&node) = self.lay_out.and_then(|thing| self.nodes.get(&thing)) {
+            self.layout.lay_out(node);
+        }
         let report = match self.measurer.as_mut() {
             Some(measurer) => self.layout.compute(&self.tree, &env, measurer),
             None => self.layout.compute(&self.tree, &env, &mut NoText),
@@ -928,10 +946,12 @@ impl Pipeline {
         let mut report = PhaseReport::default();
         let version = scene.as_scene().version();
         if version.is_some() && version == self.version && !self.pending {
+            self.lay_out = None;
             return report;
         }
         self.phase_body(scene, view, editing, layout_task, &mut report);
         self.version = scene.as_scene().version();
+        self.lay_out = None;
         report
     }
 
