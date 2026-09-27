@@ -11,7 +11,7 @@ use crate::syntax::node::{
     BinaryOp, DeclEntry, EventDecl, MatchArm, MatchSubject, NameOrHole, Node, TimerOp, UnaryOp, expr, hole,
 };
 use crate::syntax::normal::{
-    fold_binary, fold_negation, list_value, make_optional, make_union, record_value,
+    fold_binary, fold_negation, fold_percent, list_value, make_optional, make_union, record_value,
 };
 use crate::value::Value;
 
@@ -477,11 +477,13 @@ impl Parser<'_> {
     }
 
     /// Precedence climbing over the binary levels; `first` is an already
-    /// read primary that starts the operand.
-    fn binary_from(&mut self, min: u8, first: Option<Value>) -> PResult<Value> {
+    /// read primary that starts the operand, with the index of its first
+    /// token.
+    fn binary_from(&mut self, min: u8, first: Option<(usize, Value)>) -> PResult<Value> {
         let start = self.peek().clone();
+        let operand_from = first.as_ref().map_or(self.pos, |(from, _)| *from);
         let mut left = match first {
-            Some(head) => self.postfix_from(head, &start)?,
+            Some((_, head)) => self.postfix_from(head, &start)?,
             None if min <= NOT && self.at_word("not") && self.word_at(1) != Some("in") => {
                 self.bump();
                 let operand = self.nested(|p| p.binary(NOT))?;
@@ -489,6 +491,10 @@ impl Parser<'_> {
             }
             None => self.unary()?,
         };
+        // A `0%` literal is the number 0 as a value (08 §2.2), so only its
+        // tokens tell that it folds with a following number (01 §5.5 item 1).
+        let mut zero_percent =
+            matches!(left, Value::Number(n) if n == 0.0) && self.is_percent_literal(operand_from);
         let mut after_comparison = false;
         loop {
             let token = self.peek().clone();
@@ -540,7 +546,11 @@ impl Parser<'_> {
                 CMP => self.binary(COAL)?,
                 _ => self.binary(prec + 1)?,
             };
-            left = fold_binary(op, left, right);
+            left = if std::mem::take(&mut zero_percent) {
+                fold_percent(op, 0.0, left, right)
+            } else {
+                fold_binary(op, left, right)
+            };
             after_comparison = prec == CMP;
             self.check_depth(&left, &start)?;
         }
@@ -561,6 +571,24 @@ impl Parser<'_> {
         }
         let operand = self.nested(|p| p.unary())?;
         Ok(fold_negation(operand))
+    }
+
+    /// Whether the tokens read since index `from` are a percentage literal,
+    /// negated or in parentheses any number of times.
+    fn is_percent_literal(&self, from: usize) -> bool {
+        let mut toks = self.toks.get(from..self.pos).unwrap_or(&[]);
+        loop {
+            toks = match toks {
+                [only] => return matches!(only.tok, Tok::Number { unit: Unit::Percent, .. }),
+                [first, rest @ ..] if first.tok == Tok::P(Punct::Minus) => rest,
+                [first, inner @ .., last]
+                    if first.tok == Tok::P(Punct::LParen) && last.tok == Tok::P(Punct::RParen) =>
+                {
+                    inner
+                }
+                _ => return false,
+            };
+        }
     }
 
     fn postfix(&mut self) -> PResult<Value> {
@@ -945,6 +973,7 @@ impl Parser<'_> {
             return Ok(expr(Node::Match { subject: MatchSubject::Guard, arms }));
         }
         let subject = if self.at(Punct::LParen) {
+            let from = self.pos;
             self.bump();
             let first = self.expr()?;
             if self.at(Punct::Comma) {
@@ -960,7 +989,7 @@ impl Parser<'_> {
                 MatchSubject::Tuple(items)
             } else {
                 self.expect(Punct::RParen)?;
-                MatchSubject::Subject(self.binary_from(COAL, Some(first))?)
+                MatchSubject::Subject(self.binary_from(COAL, Some((from, first)))?)
             }
         } else {
             MatchSubject::Subject(self.binary(COAL)?)
