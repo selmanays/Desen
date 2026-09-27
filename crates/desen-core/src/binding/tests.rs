@@ -886,6 +886,12 @@ fn decodes_each_type() {
         decode("[\"items\", 0]", "datapath"),
         Ok(Value::list(vec![text("items"), Value::Number(0.0)]))
     );
+    assert_eq!(decode("[2.0, \"\"]", "datapath"), Ok(Value::list(vec![Value::Number(2.0), text("")])));
+    assert_eq!(decode("[\"a\", -1.5]", "datapath"), Err("/1 a text or a non-negative integer".to_string()));
+    for bad in ["[-1]", "[0.5]", "[true]", "[null]", "[[0]]", "{}"] {
+        assert!(decode(bad, "datapath").is_err(), "{bad}");
+    }
+    assert_eq!(decode("[null]", "list<(text | number)?>"), Ok(Value::list(vec![Value::None])));
     assert_eq!(decode("null", "text?"), Ok(Value::None));
     assert_eq!(
         decode("[1, 2]", "list<number>"),
@@ -953,6 +959,19 @@ fn a_field_of_an_optional_alias_is_optional() {
     assert_eq!(encode_with(&types, &record(&[("title", text("t"))]), "Note").unwrap(), "{\"title\":\"t\"}");
 }
 
+/// A name for `datapath` has its row too (05 §3.3 item 4).
+#[test]
+fn a_named_datapath_takes_its_row() {
+    let mut types = PackageTypes::new();
+    types.insert_local("Where", None, ty("datapath"));
+    assert_eq!(
+        decode_with(&types, "[\"a\", 0]", "Where"),
+        Ok(Value::list(vec![text("a"), Value::Number(0.0)]))
+    );
+    assert!(decode_with(&types, "[\"a\", -1]", "Where").is_err());
+    assert!(encode_with(&types, &Value::list(vec![Value::Number(1.5)]), "Where").is_err());
+}
+
 /// `any` is untagged: objects are maps (04 §10).
 #[test]
 fn decodes_any() {
@@ -1015,6 +1034,12 @@ fn encodes_each_type() {
     assert!(encode(&Value::symbol("mid"), "low | high").is_err());
     assert_eq!(encode(&Value::path("a.b"), "path").unwrap(), "\"a.b\"");
     assert_eq!(encode(&Value::list(vec![text("a"), Value::Number(1.0)]), "datapath").unwrap(), "[\"a\",1]");
+    for bad in [Value::Number(-1.0), Value::Number(0.5)] {
+        assert!(
+            matches!(encode(&Value::list(vec![bad.clone()]), "datapath"), Err(Unwritable::Shape(_))),
+            "{bad:?}"
+        );
+    }
     assert_eq!(encode(&Value::list(vec![Value::None, text("a")]), "list<text?>").unwrap(), "[null,\"a\"]");
     let map = record(&[("z", Value::Number(1.0)), ("a", Value::None)]);
     assert_eq!(encode(&map, "map<number?>").unwrap(), "{\"z\":1,\"a\":null}");

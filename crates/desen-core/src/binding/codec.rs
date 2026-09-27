@@ -13,13 +13,16 @@ use super::tree::{JsonKind, JsonNode};
 use crate::base::json::Json;
 use crate::eval::limits::{COLLECTION_ENTRIES, TEXT_CODE_POINTS, VALUE_NESTING};
 use crate::eval::{color_text, hex_color, is_symbol, iso_text, parse_iso};
-use crate::types::{Field, Type, TypeEnv};
+use crate::types::{Field, Type, TypeEnv, equivalent};
 use crate::unicode::nfc;
 use crate::value::{Record, Value};
 
 /// How many steps a value may take through names, optionals and unions
 /// without going into an item: a type like `type A = A?` would never end.
 const NAME_CHAIN: usize = 64;
+
+/// What a `datapath` holds (04 §10, the `datapath` row).
+const STEP: &str = "a text or a non-negative integer";
 
 /// Where the walk is: how deep in the value (VALUE_NESTING, 07 §16), and
 /// how many steps it has taken on the same value.
@@ -145,6 +148,14 @@ impl Codec<'_> {
     /// `none`, also through a name (05 §3.3 items 1 and 4).
     fn optional(&self, ty: &Type) -> bool {
         self.expand(ty).is_optional()
+    }
+
+    /// Whether `ty` is `datapath`, which is `list<text | number>` (05
+    /// §3.1). Its row of 04 §10 takes only strings and non-negative
+    /// integers; in a contract no other list has that type, since the
+    /// union `text | number` is D4004 (04 §8.2 item 5).
+    fn is_datapath(&self, ty: &Type) -> bool {
+        equivalent(ty, &Type::datapath(), self.types)
     }
 
     /// The scope a named type gives its fields: a package type's name.
@@ -273,6 +284,7 @@ impl Codec<'_> {
                     None => return Err(expected()),
                 }
             }
+            Type::List(_) if self.is_datapath(ty) => self.read_datapath(text, json, at)?,
             Type::List(element) => {
                 let items = json.items().ok_or_else(expected)?;
                 if items.len() > COLLECTION_ENTRIES {
@@ -379,6 +391,28 @@ impl Codec<'_> {
             .ok_or_else(expected)
     }
 
+    /// The `datapath` row: an array of strings and non-negative integers.
+    fn read_datapath(&self, text: &str, json: &JsonNode, at: Depth) -> Result<Value, Mismatch> {
+        let items = json.items().ok_or_else(|| Mismatch::new("a `datapath`"))?;
+        if items.len() > COLLECTION_ENTRIES {
+            return Err(Mismatch::new(format!("at most {COLLECTION_ENTRIES} items")));
+        }
+        at.item()?;
+        let mut out = Vec::with_capacity(items.len());
+        for (index, item) in items.iter().enumerate() {
+            let step = match &item.kind {
+                JsonKind::String(name) => checked_text(name).map(Value::text),
+                JsonKind::Number(_) => number(text, item)
+                    .filter(|x| is_step_number(*x))
+                    .map(Value::Number)
+                    .ok_or_else(|| Mismatch::new(STEP)),
+                _ => Err(Mismatch::new(STEP)),
+            };
+            out.push(step.map_err(|m| m.inside(index.to_string()))?);
+        }
+        Ok(Value::list(out))
+    }
+
     /// The `any` row: untagged, objects as maps.
     fn read_any(&self, text: &str, json: &JsonNode, at: Depth) -> Result<Value, Mismatch> {
         Ok(match &json.kind {
@@ -420,6 +454,18 @@ impl Codec<'_> {
             (Type::Path, Value::Path(path) | Value::Symbol(path)) => Json::String(path.to_string()),
             (Type::Time, Value::Time(ms)) => Json::String(time_text(*ms).ok_or_else(expected)?),
             (Type::Color, Value::Color(color)) => Json::String(color_text(*color)),
+            (Type::List(_), Value::List(items)) if self.is_datapath(ty) => {
+                at.item()?;
+                let mut out = Vec::with_capacity(items.len());
+                for (index, item) in items.iter().enumerate() {
+                    out.push(match item {
+                        Value::Text(t) => Json::String(t.to_string()),
+                        Value::Number(x) if is_step_number(*x) => Json::Number(*x),
+                        _ => return Err(Mismatch::new(STEP).inside(index.to_string()).into()),
+                    });
+                }
+                Json::Array(out)
+            }
             (Type::List(element), Value::List(items)) => {
                 let mut out = Vec::with_capacity(items.len());
                 let inner = at.item()?;
@@ -539,6 +585,11 @@ fn number(text: &str, json: &JsonNode) -> Option<f64> {
         JsonKind::Number(x) if !json.is_unsafe_integer(text) => Some(x),
         _ => None,
     }
+}
+
+/// A number step of a `datapath`: a non-negative integer.
+fn is_step_number(x: f64) -> bool {
+    x >= 0.0 && x.fract() == 0.0
 }
 
 /// A decoded text within TEXT_CODE_POINTS.
