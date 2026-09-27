@@ -6,7 +6,8 @@ Plain ES modules, no build step and no external scripts:
 - `desen.js`: browser events → shell messages, the tick loop, requests, text input.
 - `keys.js`: key names (spec 06 §6.2) and US-QWERTY physical names.
 - `wire.js`: the wire format, mirroring `crates/desen-shell-web/src/wire`.
-- `tests/`: `node web/tests/wire.test.mjs` and `node web/tests/keys.test.mjs`.
+- `tests/`: `node web/tests/wire.test.mjs`, `node web/tests/keys.test.mjs` and
+  `node web/tests/fallback.test.mjs`.
 
 ## Running
 
@@ -20,6 +21,11 @@ cargo run -p desen-cli -- serve web   # http://127.0.0.1:8000/
 `index.html` takes `?wasm=<url>` (default `desen_shell_web.wasm`) and `?package=<url>`
 (default `app.dsnpkg`). The module imports nothing and is instantiated with
 `WebAssembly.instantiateStreaming`.
+
+When the archive cannot be fetched or does not load, the page runs the archive that last
+loaded on this origin (spec 09 §7.3). Development pages add `?fallback=0`: a failed load
+then shows its diagnostics and nothing runs, so an older archive can never pass for the
+new one.
 
 `desen_shell_web.wasm` runs `desen_core::engine::Engine` with the CPU renderer
 (`export_create!` in `crates/desen-shell-web/src/platform.rs`). `scripts/playground.sh`

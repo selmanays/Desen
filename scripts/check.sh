@@ -14,4 +14,5 @@ cargo test --workspace --quiet
 cargo build -p desen-shell-web --target wasm32-unknown-unknown --release --quiet
 node web/tests/wire.test.mjs
 node web/tests/keys.test.mjs
+node web/tests/fallback.test.mjs
 echo "check: ok"
