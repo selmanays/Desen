@@ -6,6 +6,7 @@
 //! Checking, casts and persistence all share this one model.
 
 pub mod engine;
+pub mod lower;
 
 use std::collections::BTreeSet;
 use std::fmt;
