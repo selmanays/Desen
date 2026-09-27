@@ -102,8 +102,10 @@ impl Checker<'_> {
 
     /// The contract union rule (04 §8.2 item 5): a union holds its symbols
     /// and at most one other member, and next to symbols that member is
-    /// not a JSON string. The open `symbol` type reads strings too, so it
-    /// counts with the symbols.
+    /// not a JSON string: not `text`, `time` or `color`, and not `path`
+    /// either (04 §10), whose strings a union with symbols would read as
+    /// symbols. The open `symbol` type reads strings too, so it counts with
+    /// the symbols.
     fn contract_union(&self, ty: &Type) -> Option<String> {
         let Type::Union(members) = ty.non_optional() else { return None };
         let symbols = members.iter().any(|m| matches!(m, Type::Symbols(_) | Type::Symbol));
@@ -116,9 +118,9 @@ impl Checker<'_> {
             );
         }
         let string = others.first().map(|other| self.expand(other).non_optional());
-        if symbols && matches!(string, Some(Type::Text | Type::Time | Type::Color)) {
+        if symbols && matches!(string, Some(Type::Text | Type::Time | Type::Color | Type::Path)) {
             return Some(
-                "Next to symbols, a contract union's other member is not `text`, `time` or `color`: they are JSON strings too."
+                "Next to symbols, a contract union's other member is not `text`, `time`, `color` or `path`: they are JSON strings too."
                     .to_string(),
             );
         }

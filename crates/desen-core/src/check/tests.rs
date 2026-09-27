@@ -1202,6 +1202,7 @@ fn contract_types() {
         "action a(x: low | text): none",
         "action a(x: number | boolean): none",
         "action a(x: symbol | time): none",
+        "action a(x: low | path): none",
         "action a(x: desen::Shape): none",
     ] {
         expect_contract("D4004", &with(&format!("{member}\n")), "");
