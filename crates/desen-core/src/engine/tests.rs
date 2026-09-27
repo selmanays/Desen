@@ -1115,3 +1115,59 @@ fn a_text_drag_past_the_edge_autoscrolls() {
     let still = tick(&mut engine, 91.0);
     assert!(!still.schedule.vsync, "no autoscroll inside the input");
 }
+
+fn wheel_at(t: f64, id: u64, position: (f32, f32), delta: (f32, f32), modifiers: Modifiers) -> Message {
+    Message {
+        t,
+        body: MessageBody::Input(Input {
+            id,
+            kind: InputKind::Wheel(desen_frame::WheelInput {
+                position: Point { x: position.0, y: position.1 },
+                delta: Point { x: delta.0, y: delta.1 },
+                unit: desen_frame::WheelUnit::Px,
+                modifiers,
+                source: desen_frame::WheelSource::Mouse,
+                phase: None,
+                momentum: false,
+            }),
+        }),
+    }
+}
+
+#[test]
+fn a_far_canvas_takes_every_wheel_pixel_and_exact_zoom_steps() {
+    let mut fake = Fake::default();
+    fake.add(1, None, &[("geometry.size.width", sym("fill")), ("geometry.size.height", sym("fill"))]);
+    fake.add(
+        2,
+        Some(1),
+        &[
+            ("geometry.size.width", n(200.0)),
+            ("geometry.size.height", n(100.0)),
+            ("scroll.scrollable", Value::Boolean(true)),
+            ("scroll.axis", sym("both")),
+            ("scroll.pan.bounds", sym("unbounded")),
+            ("scroll.zoom.min", n(0.1)),
+            ("scroll.zoom.max", n(8.0)),
+            // 2e7 px from the origin, where f32 steps by 2 px.
+            ("scroll.offset", pipeline::point_value(20_000_000.0, 0.0)),
+        ],
+    );
+    fake.add(3, Some(2), &[("geometry.size.width", n(50.0)), ("geometry.size.height", n(50.0))]);
+    let fake = Rc::new(RefCell::new(fake));
+    let mut engine = Engine::with_program(Box::new(Live::new(&fake)));
+    engine.send(launch(1.0, 400.0, 300.0));
+    tick(&mut engine, 2.0);
+    engine.send(wheel_at(3.0, 1, (50.0, 50.0), (1.0, 0.0), Modifiers::default()));
+    let out = tick(&mut engine, 3.5);
+    assert_eq!(out.inputs, [InputResult { id: 1, consumed: true }]);
+    let offset = fake.borrow().things[1].leaves.get("scroll.offset").cloned();
+    assert_eq!(offset, Some(pipeline::point_value(20_000_001.0, 0.0)));
+    // ctrl+wheel by −50 px zooms by 2^0.5 about the viewport's top-left.
+    let ctrl = Modifiers { ctrl: true, ..Modifiers::default() };
+    engine.send(wheel_at(500.0, 2, (0.0, 0.0), (0.0, -50.0), ctrl));
+    tick(&mut engine, 500.5);
+    let zoom = fake.borrow().things[1].leaves.get("scroll.zoom.value").cloned();
+    let Some(Value::Number(zoom)) = zoom else { panic!("the zoom is written: {zoom:?}") };
+    assert!((zoom - std::f64::consts::SQRT_2).abs() < 1e-12, "{zoom}");
+}
