@@ -302,9 +302,14 @@ impl Run<'_> {
         let root = cx.read(g, target.cell)?;
         let leaf_type = target.ty.as_ref().and_then(|ty| type_along(&program, ty, &target.steps));
         let rename = rename_of(&program, &root, &target);
-        let new = evaluate::update(&root, &target.steps, &mut |current| f(current, leaf_type.as_ref()))?;
+        let mut written = Value::None;
+        let new = evaluate::update(&root, &target.steps, &mut |current| {
+            let value = f(current, leaf_type.as_ref())?;
+            written = value.clone();
+            Ok(value)
+        })?;
         if let Some((list, from)) = rename {
-            let to = evaluate::read_path(&new, &target.steps);
+            let to = written;
             if to != from {
                 // A rename to a key the list already holds is R7002.
                 if list

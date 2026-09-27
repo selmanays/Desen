@@ -1,0 +1,368 @@
+//! Rules of spec 03, 06 and 07 on small packages.
+
+use super::*;
+
+fn codes(h: &mut Harness) -> Vec<String> {
+    h.diagnostics().into_iter().map(|d| d.split(' ').next().unwrap_or("").to_string()).collect()
+}
+
+#[test]
+fn lifecycle_order_is_create_down_mount_up_destroy_up() {
+    let package = package(
+        "s",
+        &[(
+            "screens/s.dsn",
+            "thing s\n  interaction.pointer.double-click: set $open = false\n  \
+             lifecycle.create: add \"create s\" to $log\n  lifecycle.mount: add \"mount s\" to $log\n  \
+             state.local: { $log: list<text> = [], $open = true }\n\n  thing a\n    existence.mounted: $open\n    \
+             lifecycle.create: add \"create a\" to $log\n    lifecycle.destroy: add \"destroy a\" to $log\n    \
+             lifecycle.mount: add \"mount a\" to $log\n\n    thing b\n      \
+             lifecycle.create: add \"create b\" to $log\n      lifecycle.destroy: add \"destroy b\" to $log\n      \
+             lifecycle.mount: add \"mount b\" to $log\n",
+        )],
+    );
+    let mut h = Harness::launch(&package);
+    let s = h.find("screens/s.dsn#s");
+    assert_eq!(
+        h.state(s, "log"),
+        texts(&["create s", "create a", "create b", "mount b", "mount a", "mount s"])
+    );
+    h.fire(s, "interaction.pointer.double-click", Payload::none());
+    let Value::List(log) = h.state(s, "log") else { panic!() };
+    assert_eq!(&log[6..], &[Value::text("destroy b"), Value::text("destroy a")]);
+    assert!(h.diagnostics().is_empty());
+}
+
+#[test]
+fn names_find_copies_by_key_and_ids_by_distance() {
+    let package = package(
+        "s",
+        &[(
+            "screens/s.dsn",
+            "thing s\n  interaction.pointer.click: set $picked = @row[\"b\"].identity.id\n  \
+             interaction.pointer.double-click: set $near = @{\"x\"}.identity.name\n  \
+             state.local: { $near: text? , $picked: text? }\n\n  thing row\n    identity.id: \"row-{$item}\"\n    \
+             structure.each: [\"a\", \"b\"]\n\n  thing left\n    identity.id: \"x\"\n\n  thing right\n    \
+             identity.id: \"x\"\n",
+        )],
+    );
+    let mut h = Harness::launch(&package);
+    let s = h.find("screens/s.dsn#s");
+    h.click(s);
+    assert_eq!(h.state(s, "picked"), Value::text("row-b"));
+    h.fire(s, "interaction.pointer.double-click", Payload::none());
+    assert_eq!(h.state(s, "near"), Value::text("left"), "a tie goes to tree order");
+    assert_eq!(codes(&mut h), ["R7001"]);
+}
+
+#[test]
+fn a_watcher_loop_stops_at_the_follow_up_budget() {
+    let package = package(
+        "s",
+        &[(
+            "screens/s.dsn",
+            "thing s\n  interaction.pointer.click: increment $n\n  state.local: { $n = 0 }\n  \
+             logic.when($n, changes): increment $n\n",
+        )],
+    );
+    let mut h = Harness::launch(&package);
+    let s = h.find("screens/s.dsn#s");
+    let (_, result) = h.click(s);
+    assert_eq!(result.follow_ups, 100);
+    assert_eq!(h.state(s, "n"), Value::Number(101.0));
+    assert_eq!(codes(&mut h), ["R7202"]);
+    // The next task starts with a fresh budget and a watcher whose baseline
+    // kept its last value.
+    let (_, result) = h.click(s);
+    assert_eq!(result.follow_ups, 100);
+}
+
+#[test]
+fn emits_deeper_than_the_limit_are_dropped() {
+    let package = package(
+        "s",
+        &[(
+            "screens/s.dsn",
+            "thing s\n  interaction.pointer.click: emit ping\n  events.on.ping: [\n    increment $n,\n    \
+             emit ping,\n  ]\n  events.custom: [ping]\n  state.local: { $n = 0 }\n",
+        )],
+    );
+    let mut h = Harness::launch(&package);
+    let s = h.find("screens/s.dsn#s");
+    h.click(s);
+    assert_eq!(h.state(s, "n"), Value::Number(32.0));
+    assert_eq!(codes(&mut h), ["R7203"]);
+}
+
+#[test]
+fn recursion_stops_at_the_depth_limit() {
+    let package = package(
+        "s",
+        &[
+            (
+                "templates/nest.dsn",
+                "thing nest\n  structure.template: true\n\n  thing inner\n    structure.instance: nest\n    \
+                 structure.each: [1]\n",
+            ),
+            ("screens/s.dsn", "thing s\n  thing top\n    structure.instance: nest\n"),
+        ],
+    );
+    let mut h = Harness::launch(&package);
+    let nests = h.rt.things().iter().filter(|t| t.template.as_deref() == Some("nest")).count();
+    assert_eq!(nests, 64);
+    assert_eq!(codes(&mut h), ["R7204"]);
+}
+
+#[test]
+fn a_duplicate_key_mounts_only_the_first_item() {
+    let package = package(
+        "s",
+        &[("screens/s.dsn", "thing s\n  thing row\n    structure.each: [\"a\", \"b\", \"a\"]\n")],
+    );
+    let mut h = Harness::launch(&package);
+    let s = h.find("screens/s.dsn#s");
+    assert_eq!(h.rt.children(s).len(), 2);
+    assert_eq!(codes(&mut h), ["R7003"]);
+}
+
+#[test]
+fn a_failing_default_without_a_zero_value_does_not_mount() {
+    let package = package(
+        "s",
+        &[(
+            "screens/s.dsn",
+            "thing s\n  state.local: { $list: list<symbol> = [] }\n\n  thing broken\n    \
+             state.local: { $s: symbol = $list[0] }\n\n  thing fine\n    state.local: { $t: text = $list[0] }\n",
+        )],
+    );
+    let mut h = Harness::launch(&package);
+    assert!(h.rt.find("screens/s.dsn#s/broken").is_none());
+    let fine = h.find("screens/s.dsn#s/fine");
+    assert_eq!(h.state(fine, "t"), Value::text(""), "a zero value replaces a failed default");
+    let codes = codes(&mut h);
+    assert!(codes.contains(&"R7013".to_string()), "{codes:?}");
+}
+
+#[test]
+fn unstorable_values_and_the_quota_are_reported() {
+    let package = package(
+        "s",
+        &[(
+            "screens/s.dsn",
+            "thing s\n  interaction.pointer.click: set $any = self\n  \
+             interaction.pointer.double-click: set $big = \"xy\"\n  state.local: { $any: any, $big = \"\" }\n  \
+             state.persistence: { $any key \"any\", $big key \"big\" }\n",
+        )],
+    );
+    // Another entry already fills the quota to its last byte.
+    let filler = vec![([9u8; 32], vec![b' '; persist::QUOTA - 2 * persist::ADDRESS_BYTES])];
+    let mut h = Harness::launch_with(&package, filler);
+    let s = h.find("screens/s.dsn#s");
+    let (_, result) = h.click(s);
+    assert!(result.effects.is_empty());
+    assert_eq!(codes(&mut h), ["R7014"]);
+    let (_, result) = h.fire(s, "interaction.pointer.double-click", Payload::none());
+    assert!(result.effects.is_empty());
+    assert_eq!(codes(&mut h), ["R7207"]);
+    assert_eq!(h.state(s, "big"), Value::text("xy"), "the cell keeps the new value");
+}
+
+#[test]
+fn fill_things_mount_under_their_placeholders() {
+    let package = package(
+        "s",
+        &[
+            (
+                "templates/card.dsn",
+                "thing card\n  structure.template: true\n\n  thing header\n    structure.slot: header\n\n    \
+                 thing fallback\n\n  thing body\n    structure.slot: default\n\n    thing empty\n",
+            ),
+            (
+                "screens/s.dsn",
+                "thing s\n  state.local: { $title = \"Hi\" }\n\n  thing panel\n    structure.instance: card\n\n    \
+                 thing save\n      content.text.value: $title\n",
+            ),
+        ],
+    );
+    let mut h = Harness::launch(&package);
+    let body = h.find("screens/s.dsn#s/panel/.body");
+    let save = h.find("screens/s.dsn#s/panel/save");
+    assert_eq!(h.rt.parent(save), Some(body), "a fill thing's parent is its placeholder");
+    assert_eq!(h.leaf(save, "content.text.value"), Value::text("Hi"), "fill things read their host's names");
+    assert!(h.rt.find("screens/s.dsn#s/panel/.body/empty").is_none());
+    h.find("screens/s.dsn#s/panel/.header/fallback");
+    assert!(h.diagnostics().is_empty());
+}
+
+#[test]
+fn a_two_way_input_value_takes_built_in_writes() {
+    let package = package(
+        "s",
+        &[(
+            "screens/s.dsn",
+            "thing s\n  state.local: { $text = \"a\" }\n\n  thing two\n    input.value: $text\n    input.type: line\n\n  \
+             thing one\n    input.value: \"fixed\"\n    input.type: line\n\n  thing free\n    input.type: line\n",
+        )],
+    );
+    let mut h = Harness::launch(&package);
+    let s = h.find("screens/s.dsn#s");
+    let [two, one, free] = ["two", "one", "free"].map(|n| h.find(&format!("screens/s.dsn#s/{n}")));
+    let host = &mut *h.host;
+    assert_eq!(h.rt.bind_source(host, two, "input.value"), BindSource::TwoWay);
+    assert_eq!(h.rt.bind_source(host, one, "input.value"), BindSource::OneWay);
+    assert_eq!(h.rt.bind_source(host, free, "input.value"), BindSource::Uncontrolled);
+    assert_eq!(h.rt.builtin_write(host, two, "input.value", Value::text("ab")), Ok(true));
+    assert_eq!(h.rt.builtin_write(host, free, "input.value", Value::text("typed")), Ok(true));
+    assert_eq!(h.state(s, "text"), Value::text("ab"));
+    assert_eq!(h.leaf(two, "input.value"), Value::text("ab"));
+    assert_eq!(h.leaf(free, "input.value"), Value::text("typed"));
+    assert_eq!(h.leaf(one, "input.value"), Value::text("fixed"));
+    assert_eq!(h.leaf(free, "interaction.focus.focusable"), Value::symbol("auto"));
+    assert_eq!(h.rt.effective(&mut *h.host, free, "interaction.focus.focusable"), Value::Boolean(true));
+    assert_eq!(h.rt.effective(&mut *h.host, free, "interaction.cursor"), Value::symbol("i-beam"));
+}
+
+#[test]
+fn effective_leaves_inherit() {
+    let package = package(
+        "s",
+        &[(
+            "screens/s.dsn",
+            "thing s\n  interaction.cursor: pointer\n\n  thing a\n    existence.visible: false\n    \
+             layout.direction: rtl\n\n    thing b\n      existence.visible: true\n",
+        )],
+    );
+    let mut h = Harness::launch(&package);
+    let s = h.find("screens/s.dsn#s");
+    let b = h.find("screens/s.dsn#s/a/b");
+    let host = &mut *h.host;
+    assert_eq!(h.rt.effective(host, b, "existence.visible"), Value::Boolean(false));
+    assert_eq!(h.rt.leaf(host, b, "existence.visible"), Value::Boolean(true));
+    assert_eq!(h.rt.effective(host, b, "layout.direction"), Value::symbol("rtl"));
+    assert_eq!(h.rt.effective(host, s, "layout.direction"), Value::symbol("ltr"), "from the environment");
+    assert_eq!(h.rt.effective(host, b, "interaction.cursor"), Value::symbol("pointer"));
+    assert_eq!(h.rt.effective(host, b, "existence.enabled"), Value::Boolean(true));
+}
+
+#[test]
+fn disabled_things_skip_input_keys_but_run_lifecycle() {
+    let package = package(
+        "s",
+        &[(
+            "screens/s.dsn",
+            "thing s\n  interaction.pointer.click: add \"s\" to $log\n  state.local: { $log: list<text> = [] }\n\n  \
+             thing off\n    existence.enabled: false\n    interaction.pointer.click: add \"off\" to $log\n    \
+             lifecycle.mount: add \"mounted\" to $log\n",
+        )],
+    );
+    let mut h = Harness::launch(&package);
+    let s = h.find("screens/s.dsn#s");
+    let off = h.find("screens/s.dsn#s/off");
+    h.click(off);
+    assert_eq!(h.state(s, "log"), texts(&["mounted", "s"]), "the event bubbles past the disabled thing");
+}
+
+#[test]
+fn stop_ends_bubbling_and_capture_runs_first() {
+    let package = package(
+        "s",
+        &[(
+            "screens/s.dsn",
+            "thing s\n  interaction.pointer.click: add \"bubble s\" to $log\n  \
+             events.capture.interaction.pointer.click: add \"capture s\" to $log\n  \
+             state.local: { $log: list<text> = [] }\n\n  thing a\n    interaction.pointer.click: [\n      \
+             add \"bubble a\" to $log,\n      stop,\n    ]\n",
+        )],
+    );
+    let mut h = Harness::launch(&package);
+    let s = h.find("screens/s.dsn#s");
+    let a = h.find("screens/s.dsn#s/a");
+    let (outcome, _) = h.click(a);
+    assert!(outcome.stopped && outcome.consumed && !outcome.prevented);
+    assert_eq!(h.state(s, "log"), texts(&["capture s", "bubble a"]));
+}
+
+#[test]
+fn a_handler_in_an_ancestor_resolves_a_descendant_instances_event() {
+    let package = package(
+        "s",
+        &[
+            (
+                "templates/button.dsn",
+                "thing button\n  interaction.pointer.click: emit press { label: $label }\n  \
+                 events.custom: [press: { label: text }]\n  structure.template: true\n  \
+                 structure.parameters: { $label: text }\n  structure.example: { label: \"x\" }\n",
+            ),
+            (
+                "screens/s.dsn",
+                "thing s\n  events.on.press: add event.label to $log\n  state.local: { $log: list<text> = [] }\n\n  \
+                 thing group\n    thing ok\n      label: \"OK\"\n      structure.instance: button\n",
+            ),
+        ],
+    );
+    let mut h = Harness::launch(&package);
+    let s = h.find("screens/s.dsn#s");
+    let ok = h.find("screens/s.dsn#s/group/ok");
+    h.click(ok);
+    assert_eq!(h.state(s, "log"), texts(&["OK"]));
+    assert!(h.diagnostics().is_empty());
+}
+
+#[test]
+fn a_key_rename_keeps_the_copy_and_its_state() {
+    let package = package(
+        "s",
+        &[
+            ("types.dsn", "type Todo key id\n  id: text\n  title: text\n"),
+            (
+                "screens/s.dsn",
+                "thing s\n  interaction.pointer.double-click: set $items[id: \"a\"].id = \"z\"\n  \
+                 state.local: { $items: list<Todo> = [{ id: \"a\", title: \"A\" }, { id: \"b\", title: \"B\" }] }\n\n  \
+                 thing row\n    interaction.pointer.click: increment $n\n    state.local: { $n = 0 }\n    \
+                 structure.each: $items as $todo\n",
+            ),
+        ],
+    );
+    let mut h = Harness::launch(&package);
+    let s = h.find("screens/s.dsn#s");
+    let a = h.find("screens/s.dsn#s/row[\"a\"]");
+    h.click(a);
+    h.fire(s, "interaction.pointer.double-click", Payload::none());
+    assert!(h.rt.is_mounted(a), "the renamed copy stays");
+    assert_eq!(h.state(a, "n"), Value::Number(1.0));
+    assert_eq!(&*h.rt.info(a).unwrap().identity, "screens/s.dsn#s/row[\"z\"]");
+    assert!(h.diagnostics().is_empty());
+}
+
+#[test]
+fn unsupported_actions_roll_back_and_are_reported() {
+    let package = package(
+        "s",
+        &[(
+            "screens/s.dsn",
+            "thing s\n  interaction.pointer.click: [\n    set $n = 1,\n    focus self,\n  ]\n  \
+             state.local: { $n = 0 }\n",
+        )],
+    );
+    let mut h = Harness::launch(&package);
+    let s = h.find("screens/s.dsn#s");
+    h.click(s);
+    assert_eq!(h.state(s, "n"), Value::Number(0.0));
+    assert_eq!(codes(&mut h), ["R7005"]);
+}
+
+#[test]
+fn environment_tasks_update_environment_readouts() {
+    let package = package(
+        "s",
+        &[("screens/s.dsn", "thing s\n  geometry.size.width: self.responsive.viewport.width / 2\n")],
+    );
+    let mut h = Harness::launch(&package);
+    let s = h.find("screens/s.dsn#s");
+    assert_eq!(h.leaf(s, "geometry.size.width"), Value::Number(640.0));
+    let mut env = globals::default_environment();
+    env.viewport.width = 1000.0;
+    let update = EnvironmentUpdate { viewport: Some(env.viewport), ..Default::default() };
+    h.rt.environment_task(&mut *h.host, 2_000.0, &update);
+    assert_eq!(h.leaf(s, "geometry.size.width"), Value::Number(500.0));
+}

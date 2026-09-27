@@ -2,6 +2,7 @@
 
 mod basics;
 mod playground;
+mod rules;
 
 use super::*;
 use crate::compile::tests::package_of;
