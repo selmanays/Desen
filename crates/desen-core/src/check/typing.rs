@@ -6,7 +6,8 @@
 //! - the facts the evaluator needs about expression nodes
 //!   (`eval::statics`), such as a test position of type `any` (05 §8.4
 //!   item 2, §12 item 2), the type `a ?? b` casts an `any` left side to
-//!   (§12 item 3) or the overload a call takes (§14.2 item 3);
+//!   (§12 item 3) or the overload a call takes and its result type
+//!   (§14.2 item 3);
 //! - the condition of every `logic.when` key as the checker parsed it from
 //!   the key, so the program runs the nodes the facts are about.
 //!

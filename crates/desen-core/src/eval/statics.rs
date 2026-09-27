@@ -4,14 +4,18 @@
 //! depend on it: a test of type `any` casts its value to boolean (05 §8.4
 //! item 2, §12 item 2), `a ?? b` with `a: any` casts a present `a` to the
 //! type of `b` (§12 item 3), a call runs the overload the checker chose
-//! (§14.2 item 3) and `sum` of an empty list is the zero value of its `N`
-//! (§15.4). The checker records such facts by the address of the
-//! node they belong to (`Statics`), the compiled program carries its
+//! (§14.2 item 3), `sum` of an empty list is the zero value of its `N`
+//! (§15.4), and `put`, `merge` and `delete-at` walk the record type of
+//! their value (§15.8). The checker records such facts by the address of
+//! the node they belong to (`Statics`), the compiled program carries its
 //! package's table and the runtime hands it to the evaluator through
 //! `Env::statics`. The checker's own constant calls read the table it is
-//! filling. A value no checker typed has no facts: its tests test presence,
-//! its `??` keeps a present left side as it is and each overloaded function
-//! takes the first form its runtime arguments fit.
+//! filling.
+//!
+//! A value no checker typed has no facts: its tests test presence, its
+//! `??` keeps a present left side as it is, each overloaded function takes
+//! the first form its runtime arguments fit and `put`, `merge` and
+//! `delete-at` treat records as maps.
 
 use std::collections::BTreeMap;
 
