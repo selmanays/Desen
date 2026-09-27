@@ -197,7 +197,8 @@ class Panel {
   }
 }
 
-class WebShell {
+/** The shell: browser events in, engine outputs applied. Exported for web/tests/storage.test.mjs. */
+export class WebShell {
   constructor({ engine, canvas, panel }) {
     this.engine = engine;
     this.canvas = canvas;
@@ -1121,9 +1122,19 @@ async function instantiate(url) {
   }
 }
 
+/**
+ * Whether a failed load may run the last-good archive. A development page
+ * turns it off with `?fallback=0` (or `start({ fallback: false })`), so a
+ * failed load shows its own diagnostics instead of an older archive running.
+ */
+export function fallbackEnabled(options, params) {
+  return options.fallback ?? params.get('fallback') !== '0';
+}
+
 // Spec 09 §7.3: when the archive cannot be fetched or does not load, the
-// shell tries the archive that last loaded on this device.
-async function loadPackage(shell, archive) {
+// shell tries the archive that last loaded on this device, unless the
+// fallback is off.
+export async function loadPackage(shell, archive, { fallback = true } = {}) {
   const cache = 'caches' in window ? await caches.open(LAST_GOOD_CACHE).catch(() => null) : null;
   if (archive) {
     const loaded = shell.engine.load(now(), archive);
@@ -1133,6 +1144,10 @@ async function loadPackage(shell, archive) {
       return true;
     }
     shell.panel.note(`package failed to load (${loaded.reason})`);
+  }
+  if (!fallback) {
+    shell.panel.note('not running the last archive that loaded on this device: the fallback is off');
+    return false;
   }
   const previous = await cache?.match('last-good').catch(() => null);
   if (!previous) return false;
@@ -1144,8 +1159,9 @@ async function loadPackage(shell, archive) {
 
 /**
  * Starts the shell. Options default to the page's query string:
- * `?wasm=<url>` (default desen_shell_web.wasm) and `?package=<url>`
- * (default app.dsnpkg, a DSNPKG1 archive).
+ * `?wasm=<url>` (default desen_shell_web.wasm), `?package=<url>`
+ * (default app.dsnpkg, a DSNPKG1 archive) and `?fallback=0` (no fallback
+ * to the last-good archive; see `fallbackEnabled`).
  */
 export async function start(options = {}) {
   const params = new URLSearchParams(location.search);
@@ -1163,7 +1179,7 @@ export async function start(options = {}) {
     shell.safeAreaProbe = document.getElementById('desen-safe-area');
     shell.createTextElements();
     await Promise.all([shell.readLayout(), shell.readPermissions()]);
-    if (!(await loadPackage(shell, archive))) return null;
+    if (!(await loadPackage(shell, archive, { fallback: fallbackEnabled(options, params) }))) return null;
     shell.listen();
     shell.launch();
     canvas.focus({ preventScroll: true });

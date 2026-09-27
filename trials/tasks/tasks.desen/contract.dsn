@@ -1,0 +1,8 @@
+type Task key id
+  id: text
+  title: text
+
+data tasks(): list<Task>
+
+action createTask(title: text): none
+  errors: [duplicate]

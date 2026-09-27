@@ -1,0 +1,11 @@
+{
+  "desen": 1,
+  "package": "desen/tasks-trial",
+  "api": "http://127.0.0.1:8787/api",
+  "data": {
+    "tasks": { "get": "/tasks", "result": "/data" }
+  },
+  "actions": {
+    "createTask": { "post": "/tasks", "errors": { "duplicate": [409] }, "refreshes": ["tasks"] }
+  }
+}
