@@ -115,7 +115,7 @@ Gradient = { stops: list<{ at: f32, color: RGBA8 }> } and one of:
     7. `blend` layer'ı arkasındakine birleştirir.
 12. **Compositing** premultiplied sRGB'de yapılır; lineerleştirme yoktur. Gradient stop'ları arasındaki renkler premultiplied sRGB'de lineer interpolate edilir.
 13. **Gradient'ler.** Geometrisi layer px'indedir. Core `offset`'i stop'lara işler. `linear` ve `radial`'de `at` 0..1 dışında olabilir; ilk stop'tan önce ilk rengin, son stop'tan sonra son rengin kullanılır. `angular`'da core stop'ları [0, 1) aralığına sarar.
-14. **Ne zaman.** Bir frame'de bir layer ya da part değiştiyse core tam olarak bir Frame, bir semantics node değiştiyse tam olarak bir semantics diff üretir. Değişmeyen için hiçbir şey üretmez ([07](07-runtime.md)).
+14. **Ne zaman.** Bir frame'de bir layer ya da part değiştiyse core tam olarak bir Frame, bir semantics node ya da focus'taki node değiştiyse tam olarak bir semantics diff üretir. Değişmeyen için hiçbir şey üretmez ([07](07-runtime.md)).
 15. Bir thing'in hangi durumda kendi layer'ı olduğu ve bir thing'in kendi içindeki boya sırası [schema/02](schema/02-appearance-content.md)'dedir.
 
 ### 3.3 Core'un part'lara indirdikleri
@@ -429,9 +429,11 @@ SemanticsNode = { id: text, parent: text?, index: u32, role: symbol, name: text,
                   protected: boolean }
 ```
 
-1. Diff frame başına en çok bir kez gider. Node id'leri runtime identity'leridir ([08](08-document-editor.md) §6.2); embedded package node'ları `/+` önekini taşır. `index`, node'un parent'ının child'ları arasındaki sırasıdır; `bounds` pencerenin device px'indedir.
+1. Diff frame başına en çok bir kez gider. Node id'leri runtime identity'leridir ([08](08-document-editor.md) §6.2); embedded package node'ları `/+` önekini taşır. `index`, node'un parent'ının child'ları arasındaki sırasıdır; `bounds` pencerenin device px'indedir. `role` bir `desen::Role` member'ıdır; static-text node'larında `static-text`'tir ([schema/05](schema/05-motion-responsive-system-structure.md) A1, A2).
 2. `update` bir node'un bütün alanlarını taşır. `remove` edilen bir node'un altındaki node'lar da kaldırılmış sayılır.
-3. `focus`, focus'taki node'un id'sidir. `announcements`, bu frame'in task'larındaki live region duyurularıdır, sırasıyla.
+   - Shell bir diff'i şu sırayla uygular: `add`, parent'lar child'larından önce; sonra `update`; sonra `remove`.
+   - `remove` sadece kaldırılan en üst node'ları adlandırır. Kaldırılan bir node'un altından başka bir parent'a geçen node, yeni parent'ıyla bir `update` olarak gelir.
+3. `focus`, focus'taki node'un id'sidir. Her diff o anki focus'u taşır; focus'taki thing bir node değilse ya da focus'ta thing yoksa `none`'dır. `announcements`, bu frame'in task'larındaki live region duyurularıdır, sırasıyla.
 4. `protected` bir `secure-entry` input'udur: node değer taşımaz.
 5. Hangi thing'in node olduğu, rolü, adı ve duyuruların kuralları [schema/05](schema/05-motion-responsive-system-structure.md)'tedir. Shell diff'i platformun accessibility API'sine çevirir.
 

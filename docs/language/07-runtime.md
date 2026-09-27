@@ -56,7 +56,7 @@ Core sadece bir `tick` geldiğinde iş yapar. T zamanlı bir tick, sırasıyla �
    - Engine animasyonları sadece engine'in tuttuğu değerleri değiştirir. Two-way lvalue'lara onları sync step yazar (§7.4).
 5. **Layout phase** (§7).
 6. **Embedded package'lar.** Her sub-engine kendi frame'ini çalıştırır (§13).
-7. **Paint.** Bir layer, draw part ya da semantics node değiştiyse bir Frame ve bir semantics diff üretilir; hiçbiri değişmediyse hiçbir şey üretilmez ([09](09-engine-publish-security.md)).
+7. **Paint.** Bir layer ya da draw part değiştiyse bir Frame, bir semantics node ya da focus'taki node değiştiyse bir semantics diff üretilir; hiçbiri değişmediyse hiçbir şey üretilmez ([09](09-engine-publish-security.md)).
    - Frame leaf'lerinin painted frame'i burada, laid-out frame'e göre hesaplanır ([schema/05](schema/05-motion-responsive-system-structure.md)).
    - Layout phase'te commit edilen bir değişikliğin motion'ı T'de başlar; bu frame onu başlangıç değeriyle boyar.
 8. **Çıktı ve zamanlama.** Frame renderer'a; frame'in shell effect'leri (§4.2), semantics diff'i ve zamanlama shell'e gider ([09](09-engine-publish-security.md) §5.1). Core shell'e en erken bekleyen due time'ı ve bir sonraki vsync'te tick isteyip istemediğini bildirir (§2.3).
@@ -153,13 +153,15 @@ Her task şu adımlarla çalışır:
    - bir handle teslimindeki her değer ([06](06-behavior.md));
    - bir deferred body.
 3. Bir savepoint içinde runtime hatası olursa sadece o savepoint'in yaptıkları geri alınır (§4.3) ve neden bildirilir. Transaction sıradaki değerle devam eder. Aynı transaction'da daha önce tamamlanmış savepoint'ler kalır.
-4. Built-in behavior'lar ([06](06-behavior.md)) hiçbir savepoint'e ait değildir. Başarısız olmazlar ve geri alınmazlar; bind leaf'lere yazdıkları kesindir.
+4. Built-in behavior'lar ([06](06-behavior.md)) hiçbir savepoint'e ait değildir. Başarısız olmazlar ve geri alınmazlar; bind leaf'lere yazdıkları kesindir. Tek istisna live state sınırıdır: R7206 transaction'ı built-in yazımlarıyla birlikte geri alır (§4.2 madde 2).
 5. Bir task'ın transaction'ları sırayla çalışır. Hiçbir transaction bir başkasının yarım kalmış yazımlarını görmez.
 
 ### 4.2 Commit ve effect'ler
 
 1. Commit'te yazımlar kesinleşir; ardından bir check point gelir (§3.2).
 2. Live state sınırı her commit'te denetlenir. Aşılırsa commit eden transaction bütünüyle geri alınır (R7206, §16).
+   - Geri alma, §4.3'te bir savepoint için sayılan her şeyi, built-in'lerin two-way lvalue'lara yazımlarını ve transaction'ın yapı değişikliklerini (mount'lar, unmount'lar, `each` reconciliation'ı, layer stack) kapsar.
+   - Readout'lar, engine'in tuttuğu bind değerleri ve environment değerleri son değerlerini korur.
 3. Effect'ler şunlardır:
 
    | Effect | Tür | Ne zaman uygulanır |
@@ -304,6 +306,7 @@ Kurallar:
 - Adım 1 ve 3'te atlanan bir W bütçeye girmez. Adım 4'e gelen her W bir follow-up transaction'dır (§3.4), değerinin baştaki `if`'i yanlış çıksa da.
 - Değerin başındaki `if` bir guard'dır. Koşulu değer çalışırken, önceki watcher'ların yazımlarından sonra değerlendirilir.
 - Değerin emit ettiği event'ler, değerden sonra watcher'ın kendi transaction'ında dispatch edilir ([06](06-behavior.md)).
+- Transaction'ı R7206 ile geri alınan bir W yeniden denenmez: pending flag'i adım 2'de temizlenmiştir ve baseline'ı check'te güncellenmiştir (§6.3).
 - Her round'dan sonra bir check point gelir.
 
 ### 6.5 Diğer kurallar
@@ -390,7 +393,7 @@ Son pass'ten sonra kalan kirli layout işi, bekleyen `focus` ve `scroll` effect'
    - layer stack: `navigate`, `open`, `close` ve deep link'ler (§10).
 2. Maintenance transaction'ı sırasıyla:
    1. layer stack değişikliklerini uygular (§10);
-   2. kirli yapıyı tree pre-order'da dolaşır. Her P parent'ında önce gitmesi gereken child'ları unmount eder (§8.4), sonra kalan `each` copy'lerini yeniden sıralar ve item'larını günceller (§9), sonra yeni child'ları child sırasıyla mount eder (§8.2, §8.3);
+   2. kirli yapıyı tree pre-order'da dolaşır. Her P parent'ında önce gitmesi gereken child'ları unmount eder (§8.4), sonra kalan `each` copy'lerini yeniden sıralar ve item'larını günceller (§9), sonra yeni child'ları child sırasıyla mount eder (§8.2, §8.3). Kalan copy'lerin yeni item'ı ve index'i, hangi child'ların gideceğine karar verilmeden önce yazılır; bu yüzden bir copy'nin `existence.mounted`'ı yeni item'ını görür;
    3. argument tuple'ı değişen her mount'lu source'u işler ([04](04-state-data-contract.md));
    4. lifecycle değerlerinin bu transaction'da emit ettiği event'leri first-in first-out dispatch eder ([06](06-behavior.md));
    5. commit eder.
@@ -711,8 +714,8 @@ Bu sınırlar engine sabitleridir (§17); language major 1 içinde değişmez. H
 | DIAGNOSTICS_PER_FRAME: bir frame'deki runtime diagnostic'leri | 100 | R7211 ([10](10-diagnostics.md)) |
 | EMBED_DEPTH: `structure.package` iç içeliği | 4 | daha derin package hiçbir şey göstermez (R7213) |
 
-**Cell sayımı.** Bir scalar 1 cell'dir. Bir text 1 artı code point sayısıdır. Bir list, map ya da record 1 artı elemanlarının cell'leridir; map key'leri text olarak sayılır. Live state şunların toplamıdır:
-- mount'lu her state cell'i;
+**Cell sayımı.** Bir scalar 1 cell'dir. Bir text 1 artı code point sayısıdır. Bir list, map ya da record 1 artı elemanlarının cell'leridir; map key'leri text olarak sayılır. `any` içinde tutulan bir record map gibi sayılır. Bir `expr` değeri, [08](08-document-editor.md) §2.3–§2.6'daki alanlarının record'u gibi sayılır. Live state şunların toplamıdır:
+- mount'lu her state cell'i; bir `bind` parameter'ının kendi cell'i ([03](03-things.md) §4.3 madde 7) de bir state cell'idir;
 - her source'un base'i ve overlay'leri;
 - referans verilen her handle'ın `result`'ı ve `last`'ı.
 

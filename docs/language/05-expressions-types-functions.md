@@ -115,6 +115,7 @@ Tip üretimleri [01-syntax](01-syntax.md) §6.11'dedir. Bu bölüm tiplerin anla
    | list | `list<…>`, `datapath` |
    | tek başına bir class | `duration`, `time`, `color`, `text`, `boolean`, `path`, `thing`, `handle<…>`, `source<…>`, `file`, `image`, `vector`, `font`, `expr`, `desen::Flex` |
 
+   - Adlandırılmış bir tip adlandırdığı tip sayılır (§3.3 madde 4). Bir union'ı, optional'ı, symbol union'ı ya da `symbol`'ü adlandıran tip iç içe bir union gibi açılır; diğer adlandırılmış tipler tanımlarının class'ını alır.
    - Açık `symbol` tipi symbol member'larla birlikte bulunamaz.
    - `any` hiçbir zaman bir union üyesi değildir.
    - Tekrarlanan üyeler ve bu kuralların başka her ihlali D2404'tür.

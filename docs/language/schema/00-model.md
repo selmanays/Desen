@@ -359,7 +359,7 @@ Seçimin diğer mode'unun leaf'inin etkisi yoktur; mode literal ise D2105'tir.
 1. Bir bind leaf'in effective value'su normalize edilmiş değeridir, artı domain'inin tanımladığı bağlı düzeltme. Language 1'deki tek bağlı düzeltme: `scroll.zoom.value`'nun değişmesi `scroll.offset`'i düzeltir ([03-interaction-input](03-interaction-input.md)).
 2. `self.<bind leaf>` effective value'yu okur.
 3. Engine'in uyguladığı bir değer two-way bir lvalue'nun değerinden farklıysa, sync step onu lvalue'ya yazar ([07-runtime](../07-runtime.md)).
-4. One-way `held` bir leaf hiçbir zaman geri yazılmaz; effective value'su bu yüzden ifadenin değerinden farklı olabilir.
+4. One-way `held` bir leaf hiçbir zaman geri yazılmaz; effective value'su bu yüzden ifadenin değerinden farklı olabilir. Bağlı düzeltme, ifadenin değeri değişene kadar geçerli kalır.
 5. **Kaynak değişince.** Uncontrolled'dan controlled'a geçen leaf controlled değeri alır. Controlled'dan uncontrolled'a geçen leaf'te engine son effective value'yu kendi başlangıç değeri olarak tutar.
 
 ### 9.4 Diğer bağlamlar

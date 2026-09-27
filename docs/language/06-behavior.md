@@ -437,6 +437,8 @@ Her ontology event'in bubble edip etmediği, `prevent`'in iptal ettiği built-in
 2. T, L'deki satırın site'ından statik olarak çözülür ([05](05-expressions-types-functions.md)). Listener key'leri copy key'i almaz; bu yüzden dışarıdan tekrarlanan bir thing'in içine listener D1003'tür. Tekrarlanan bir thing'in içindeki bir listener, kendi copy bağlamındaki T'yi dinler.
 3. Listener'daki `stop`, propagation'ı T'den sonra bitirir.
 4. Listener L ve T mount'lu olduğu sürece bağlıdır; L unmount olunca ayrılır.
+   - L, kendi mount'u başladığı andan dinler ([07](07-runtime.md) §8.3). Bu yüzden onunla birlikte mount edilen descendant'larının `lifecycle.create` ve `lifecycle.mount`'unu duyar.
+   - L'nin listener'ları kendi unmount'unun adım 3'ünde ayrılır ([07](07-runtime.md) §8.4). Bu yüzden T ile birlikte kaldırılan bir ancestor T'nin `lifecycle.destroy`'unu duyar; bir thing kendi `lifecycle.destroy`'unu hiçbir zaman duymaz.
 5. Payload'daki `local` space L'dir (§4.2). `events.listen.T.N`'deki custom ad N, T'de çözülür (§4.8).
 6. Lifecycle event'leri de dinlenir: `events.listen.T.lifecycle.mount`, T'nin kendi `lifecycle.mount` key'lerinden hemen sonra çalışır.
 

@@ -231,6 +231,8 @@ U+200C ve U+200D E'de değildir, çünkü yazı sistemleri ve emoji onlara ihtiy
    - bir numeric literal'e bitişik unary `-`: negatif bir literal;
    - sol operand'ı (negatif olabilen) bir yüzde literal'i, sağ operand'ı işaretsiz bir sayı literal'i olan `+` ya da `-`: karışık bir length (`100% - 16`).
 
+   Sıfır bir yüzde de katlanır: `0% + 5`, `pct`'si 0 olan bir length'tir, yani 5 sayısıdır ([08](08-document-editor.md) §2.2). Literal'lerin etrafındaki parantezler katlamayı değiştirmez, çünkü saklanmazlar ([08](08-document-editor.md) §2.1 madde 4).
+
    Başka hiçbir şey katlanmaz; `1 + 1` bir ifade olarak kalır.
 2. **Bare adlar.** Değer konumunda bir bare NAME symbol, noktalı bir bare ad path olarak saklanır. `alias::name` bir `qualified` node'udur. Belgede tek segmentli path yoktur: path bekleyen bir yere yazılan bare NAME symbol olarak saklanır ve checker onu orada tek segmentli bir path'e çevirir ([05-expressions-types-functions.md](05-expressions-types-functions.md) §5.4).
 3. Parser bir bare adın neyi gösterdiğine hiç karar vermez. Checker onu beklenen type'a göre bir symbol member'ı, bir asset, bir template ya da bir screen olarak çözer ([05-expressions-types-functions.md](05-expressions-types-functions.md)).

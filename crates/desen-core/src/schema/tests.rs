@@ -184,6 +184,7 @@ fn bind_leaf_row() {
             runtime: Runtime::Resolved,
             options: "token duration; lvalue duration",
             tokens: true,
+            range: Some("≥ 0ms"),
             meaning: "clamped to `0ms..duration` once the duration is known. The playback position (ME5).",
             ..empty("content.video.time", Class::Leaf, 3)
         }

@@ -434,7 +434,7 @@ Bold hiçbir zaman sentezlenmez.
 | `content.video` | group | — | — | text | shorthand `(file \| text)?` → `source`. activators: `source`. Video decoded and played by the shell (ME1). |
 | `content.video.source` | leaf | `(file \| text)?` | `none` | text | An `https` URL, or a picked or dropped `file` (ME2). Packages have no video assets. |
 | `content.video.playing` | leaf | `boolean` | `false` | bool | `no-anim`. Playback runs while true and the status is not `ended` (ME3). |
-| `content.video.time` | leaf | `duration` | `0ms` | token duration; lvalue duration | `bind edge`, clamped to `0ms..duration` once the duration is known. `no-anim`. The playback position (ME5). |
+| `content.video.time` | leaf | `duration` | `0ms` | token duration; lvalue duration | `bind edge`, `range ≥ 0ms`, clamped to `0ms..duration` once the duration is known. `no-anim`. The playback position (ME5). |
 | `content.video.loop` | leaf | `boolean` | `false` | bool | `no-anim`. Restart at `0ms` instead of ending. |
 | `content.video.muted` | leaf | `boolean` | `false` | bool | `no-anim`. |
 | `content.video.volume` | leaf | `number` | `1` | steps 0, 0.25, 0.5, 0.75, 1; token number | `range 0..1`. |
@@ -452,7 +452,7 @@ Bold hiçbir zaman sentezlenmez.
 | `content.audio` | group | — | — | text | shorthand `(file \| text)?` → `source`. activators: `source`. Sound decoded and played by the shell. It draws nothing and has a fit size of 0 (ME1). |
 | `content.audio.source` | leaf | `(file \| text)?` | `none` | text | As `content.video.source`. |
 | `content.audio.playing` | leaf | `boolean` | `false` | bool | `no-anim`. As `content.video.playing`. |
-| `content.audio.time` | leaf | `duration` | `0ms` | token duration; lvalue duration | `bind edge`, clamped to `0ms..duration` once the duration is known. `no-anim`. As `content.video.time`. |
+| `content.audio.time` | leaf | `duration` | `0ms` | token duration; lvalue duration | `bind edge`, `range ≥ 0ms`, clamped to `0ms..duration` once the duration is known. `no-anim`. As `content.video.time`. |
 | `content.audio.loop` | leaf | `boolean` | `false` | bool | `no-anim`. As `content.video.loop`. |
 | `content.audio.muted` | leaf | `boolean` | `false` | bool | `no-anim`. |
 | `content.audio.volume` | leaf | `number` | `1` | steps 0, 0.25, 0.5, 0.75, 1; token number | `range 0..1`. |

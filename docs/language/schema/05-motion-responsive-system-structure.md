@@ -213,7 +213,7 @@ thing sidebar
 
 ## 20 ACCESSIBILITY
 
-Bu alanın satırları core'un shell'e gönderdiği semantics tree'yi kurar (A1). Type'ı `T?` ve default'u `none` olan bir leaf'te `none` şu demektir: satır bir türetme yazıyorsa değer türetilir; yazmıyorsa property semantics tree'ye hiç yazılmaz. Bir değer yazmak türetmeyi ezer.
+Bu alanın satırları core'un shell'e gönderdiği semantics tree'yi kurar (A1). Type'ı `T?` ve default'u `none` olan bir leaf'te `none` şu demektir: satır bir türetme yazıyorsa değer türetilir; yazmıyorsa property semantics tree'ye hiç yazılmaz. Bir değer yazmak türetmeyi ezer. Türetilen bir `false` da semantics tree'ye yazılır. Type'ı `T?` olmayan state satırları (`state.busy`, `state.current`) tree'ye her zaman yazılır.
 
 ### Node, ad ve değer
 
@@ -296,11 +296,11 @@ Bu alanın satırları core'un shell'e gönderdiği semantics tree'yi kurar (A1)
 ### Kurallar
 
 **A1. Semantics tree.**
-- **Node'lar.** Bir thing, role'ü (yazılmış ya da türetilmiş) varsa, focusable ise ya da bir `accessibility.label`'ı varsa bir node'dur. Role'ü olmayan ve boş olmayan kendi `content.text.value`'su olan thing, o metinle adlandırılan bir static-text node'udur. Link run'ları node'dur ([02-appearance-content](02-appearance-content.md)). Diğer thing'ler child'larını parent'larına geçirir. `identity.role` hiçbir zaman bir etki yapmaz.
+- **Node'lar.** Bir thing, role'ü (yazılmış ya da türetilmiş) varsa, focusable ise ([06-behavior](../06-behavior.md) §7.1) ya da bir `accessibility.label`'ı varsa bir node'dur. Role'ü olmayan ve boş olmayan kendi `content.text.value`'su olan thing, o metinle adlandırılan bir static-text node'udur. Link run'ları node'dur ([02-appearance-content](02-appearance-content.md)). Diğer thing'ler child'larını parent'larına geçirir. `identity.role` hiçbir zaman bir etki yapmaz.
 - **Dışarıda kalanlar:** effectively görünmeyen, unmount olmuş ya da exit oynayan thing'ler; `semantics.hidden` altındakiler; en son mount edilen `semantics.modal`'ın dışındakiler.
 - **Sıra ve bounds.** Sibling'ler `reading-order`'a, eşitlikte child sırasına göre sıralanır ([06-behavior](../06-behavior.md)). Bounds viewport bounds'tur; cull edilmiş virtual item'lar için tahmindir.
 - **Etkinleştirme.** Role'ü interactive olan (A7), focusable olan ya da bir `interaction.pointer.click` handler'ı olan node etkinleştirilebilir.
-- **Presentational child'lar.** Role'ü `button checkbox radio switch tab option menuitem menuitemcheckbox menuitemradio img progressbar meter slider separator scrollbar` olan bir node, focusable descendant'ları dışında hiçbir descendant node içermez; descendant'larının metni onun adını besler.
+- **Presentational child'lar.** Role'ü `button checkbox radio switch tab option menuitem menuitemcheckbox menuitemradio img progressbar meter slider separator scrollbar` olan bir node, focusable descendant'ları dışında hiçbir descendant node içermez. Role'ü içerikle adlandırılıyorsa (A4 madde 3) descendant'larının metni onun adını besler.
 - Gömülü bir package'ın node'ları host thing'in node'unun child'larıdır. Core semantics diff'ini frame başına bir kez gönderir ([09-engine-publish-security](../09-engine-publish-security.md)); node id'leri runtime identity'leridir ([08-document-editor](../08-document-editor.md) §6.2).
 
 **A2. Role türetme.** `accessibility.role` `none` iken:
@@ -323,6 +323,8 @@ thing row
 3. içerikle adlandırılan role'ler (`button link checkbox radio switch tab option menuitem menuitemcheckbox menuitemradio treeitem cell gridcell columnheader rowheader heading tooltip`) için subtree'nin metni, okuma sırasıyla, boşlukla birleştirilmiş;
 4. role'ü olmayan bir thing için kendi `content.text.value`'su;
 5. bir text input için `input.placeholder`.
+
+Bir kaynak, metni sadece boşluk değilse ad verir; D5002 de label'ı böyle değerlendirir. Madde 3'ün metni, effectively görünür ve `semantics.hidden` altında olmayan descendant-or-self'lerin sadece boşluk olmayan `content.text.value`'larıdır.
 
 Typeahead aynı adı kullanır ([06-behavior](../06-behavior.md)).
 
