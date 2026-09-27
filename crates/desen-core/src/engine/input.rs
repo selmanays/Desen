@@ -120,6 +120,9 @@ pub(super) struct InputState {
     space_armed: Option<ThingId>,
     /// The pointer's position in viewport px while it is in the window.
     pub position: Option<Point>,
+    /// Its last known position, which stays when it leaves the window;
+    /// `None` until it first has one (a paste's position, M4).
+    last_position: Option<Point>,
     /// Its movement at the last pointer input.
     delta: Point,
     /// The deepest thing hit at the pointer after the last hover update.
@@ -156,6 +159,7 @@ impl InputState {
             text_scroll: Point64::default(),
             space_armed: None,
             position: None,
+            last_position: None,
             delta: Point { x: 0.0, y: 0.0 },
             hit: None,
             queue: VecDeque::new(),
@@ -335,6 +339,7 @@ impl InputState {
             PointerPhase::Leave => None,
             _ => Some(input.position),
         };
+        self.last_position = self.position.or(self.last_position);
         self.delta = match (previous, self.position) {
             (Some(a), Some(b)) => Point { x: b.x - a.x, y: b.y - a.y },
             _ => Point { x: 0.0, y: 0.0 },
@@ -521,6 +526,7 @@ impl InputState {
     /// scroll or zoom built-in unless prevented.
     pub fn wheel_input(&mut self, cx: &mut Cx<'_>, input: &WheelInput) {
         self.position = Some(input.position);
+        self.last_position = self.position;
         let hit = hit_at(cx.pipeline, input.position);
         cx.modality(Modality::Pointer);
         cx.begin(TaskKind::Input { activation: false });
@@ -695,7 +701,9 @@ impl InputState {
     }
 
     /// A clipboard command's `manipulation.clipboard.*` event at the focused
-    /// thing or the root, with the pasted text (M4).
+    /// thing or the root, with the pasted text (M4). A paste's position is
+    /// the pointer's last known one; with none yet, the target's centre
+    /// (M4 item 5).
     fn clipboard_event(
         &self,
         cx: &Cx<'_>,
@@ -705,10 +713,11 @@ impl InputState {
     ) -> (Event, Payload) {
         let mut payload = Payload::default().field("payload", Value::None);
         if command == ClipboardCommand::Paste {
+            let position = self.last_position.map_or_else(|| self.center_of(cx, target), point_call);
             payload = payload
                 .field("files", Value::list(Vec::new()))
                 .field("text", pasted.map_or(Value::None, text))
-                .call("position", self.center_of(cx, target));
+                .call("position", position);
         }
         (Event::new(clipboard_path(command)), payload)
     }

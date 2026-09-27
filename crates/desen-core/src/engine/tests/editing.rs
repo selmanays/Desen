@@ -60,3 +60,54 @@ fn focus_lost_in_a_layout_task_writes_the_finished_preedit_before_the_commit() {
     let committed = Some(program::Field::Value(text("abcxy")));
     assert_eq!(*seen.borrow(), [(committed, Some(text("abcxy")))], "the value is written before the commit");
 }
+
+/// The `position` call of each `manipulation.clipboard.paste` that reaches
+/// `thing`.
+fn paste_positions(live: &Live, thing: ThingId) -> Rc<RefCell<Vec<Option<program::PayloadCall>>>> {
+    let seen = Rc::new(RefCell::new(Vec::new()));
+    let record = seen.clone();
+    live.on(
+        thing,
+        "manipulation.clipboard.paste",
+        Box::new(move |_, payload| {
+            let position = payload.calls.iter().find(|(name, _)| &**name == "position").map(|(_, c)| *c);
+            record.borrow_mut().push(position);
+            false
+        }),
+    );
+    seen
+}
+
+/// schema/03 M4 item 5: a paste's position is the pointer's last known
+/// position, which stays when the pointer leaves the window; before any
+/// pointer position, the centre of the thing the paste went to. The chord
+/// and the Edit menu's command place it alike.
+#[test]
+fn a_paste_goes_to_the_last_pointer_position_or_the_targets_centre() {
+    let (_fake, live, mut engine) = focused_input();
+    let seen = paste_positions(&live, 5);
+    let ctrl = Modifiers { ctrl: true, ..Modifiers::default() };
+    engine.send(chord(4.0, 1, "v", ctrl, Some("z")));
+    tick(&mut engine, 4.5);
+    engine.send(pointer(5.0, 2, PointerPhase::Move, 50.0, 60.0));
+    engine.send(chord(5.1, 3, "v", ctrl, Some("z")));
+    tick(&mut engine, 5.5);
+    engine.send(pointer(6.0, 4, PointerPhase::Leave, 399.0, 0.0));
+    engine.send(chord(6.1, 5, "v", ctrl, Some("z")));
+    let menu = desen_frame::ClipboardInput {
+        command: desen_frame::ClipboardCommand::Paste,
+        text: Some("z".into()),
+        files: Vec::new(),
+    };
+    engine.send(Message {
+        t: 6.2,
+        body: MessageBody::Input(Input { id: 6, kind: InputKind::Clipboard(menu) }),
+    });
+    tick(&mut engine, 6.5);
+    let b = bounds(&engine, 5);
+    let (x, y, width, height) = (b.x as f32, b.y as f32, b.width as f32, b.height as f32);
+    let centre =
+        program::PayloadCall::Point { x: f64::from(x + width / 2.0), y: f64::from(y + height / 2.0) };
+    let last = program::PayloadCall::Point { x: 50.0, y: 60.0 };
+    assert_eq!(*seen.borrow(), [Some(centre), Some(last), Some(last), Some(last)]);
+}
