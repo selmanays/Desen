@@ -1,0 +1,110 @@
+thing tasks-app
+  geometry.size: fill
+  layout.flow: vertical
+  layout.distribution.gap: 16
+  layout.distribution.padding: 24
+  appearance.fill.color: #FFFFFF
+  state.local: { $title = "", $tried = false, $saving: handle<none>?, $failure: text? }
+  state.derived: { $problem = trim($title) == "" ? "Enter a title." : none, $message = $tried and $problem != none ? $problem : $failure }
+  data.binding: { $tasks = tasks() }
+  network.response($saving): [
+    match event.status {
+      success: [
+        set $title = "",
+        set $tried = false,
+      ],
+      error: set $failure = match event.error.kind { duplicate: "This task is already on the list.", _: "The task could not be added." },
+      cancelled: [],
+    },
+    set $saving = none,
+  ]
+
+  thing heading
+    content.text.value: "Tasks"
+    content.text.weight: 600
+    content.text.size: 20
+    accessibility.role: heading
+
+  thing form
+    layout.flow: horizontal
+    layout.distribution.gap: 8
+
+    thing title
+      geometry.size.width: fill
+      layout.distribution.padding.horizontal: 8
+      layout.distribution.padding.vertical: 6
+      appearance.border.width: 1
+      appearance.border.color: $message == none ? #D0D0D0 : #F24822
+      appearance.border.radius: 4
+      input.value: $title
+      input.type: line
+      input.placeholder: "New task"
+      input.readonly: $saving != none
+      input.validation.error: $message
+      accessibility.label: "New task"
+
+    thing add
+      existence.enabled: $saving == none
+      layout.distribution.padding.horizontal: 12
+      layout.distribution.padding.vertical: 6
+      appearance.fill.color: #0D99FF
+      appearance.border.radius: 4
+      content.text.value: $saving == none ? "Add" : "Adding…"
+      content.text.fill: #FFFFFF
+      interaction.pointer.click: [
+        set $tried = true,
+        set $failure = none,
+        if $problem == none then set $saving = invoke createTask(title: trim($title)),
+      ]
+      interaction.focus.focusable: true
+      interaction.cursor: pointer
+      accessibility.role: button
+
+  thing message
+    existence.mounted: $message != none
+    content.text.value: $message ?? ""
+    content.text.size: 13
+    content.text.fill: #F24822
+
+  thing loading
+    existence.mounted: $tasks.status == loading
+    content.text.value: "Loading tasks…"
+    content.text.fill: #6B6B6B
+
+  thing empty
+    existence.mounted: $tasks.status == empty
+    content.text.value: "No tasks yet. Add the first one above."
+    content.text.fill: #6B6B6B
+
+  thing failed
+    existence.mounted: $tasks.status == error
+    layout.flow: horizontal
+    layout.distribution.gap: 12
+
+    thing reason
+      content.text.value: match $tasks.error.kind { network: "The server could not be reached.", _: "Tasks could not be loaded." }
+      content.text.fill: #F24822
+
+    thing retry
+      layout.distribution.padding.horizontal: 12
+      layout.distribution.padding.vertical: 6
+      appearance.border.width: 1
+      appearance.border.color: #D0D0D0
+      appearance.border.radius: 4
+      content.text.value: "Retry"
+      interaction.pointer.click: reload $tasks
+      interaction.focus.focusable: true
+      interaction.cursor: pointer
+      accessibility.role: button
+
+  thing list
+    existence.mounted: $tasks.status == ready
+    geometry.size.height: fill
+    scroll.scrollable: true
+
+    thing row
+      layout.distribution.padding.vertical: 8
+      appearance.border.width.top: 1
+      appearance.border.color: #E3E3E3
+      content.text.value: $task.title
+      structure.each: $tasks.value as $task
