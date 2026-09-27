@@ -1,6 +1,6 @@
 # Desen Decisions
 
-Son güncelleme: 2026-09-27
+Son güncelleme: 2026-09-28
 
 ## Amaç
 
@@ -40,3 +40,4 @@ Adım adım akışlar: [flows.md](flows.md).
 18. **Performans mimarinin garantisidir.** Engine sadece görüneni ve değişeni hesaplar: değerler okununca hesaplanır, görünmeyen içerik gerekince maddeleşir, layout, metin, çizim ve erişilebilirlik sadece değişen yerde yeniden yapılır. Tasarımcı hiçbir performans ayarı yapmaz ve bir tasarımı hız için farklı yazmak zorunda kalmaz. Bir bileşene ya da senaryoya özel hızlandırma eklenmez. Mimarisi: [performance.md](performance.md).
 19. **Görselleri core çözer, arayüzü bekletmeden.** Çözme güvenlik için core'daki Rust kodundadır ([language/09](language/09-engine-publish-security.md) §12.4). Arayüzün thread'ini bekletmez, görselin gösterildiği boyutta yapılır ve önbelleğe alınır.
 20. **Web'de uygulama bir web sayfası gibi bulunur ve doldurulur.** Her ekranın ilk hali sunucuda aynı core ile gerçek HTML olarak üretilir; arama motorları ve ajanlar kullanıcının gördüğünü görür. Tarayıcıda canvas görüntüyü çizer ve core'un semantics tree'si DOM'a yansıtılır; böylece ekran okuyucular, ajanlar, otomatik doldurma ve sayfada arama çalışır. Tarayıcı devralırken DOM'daki içerik azalmaz; sonuç sayfalarının kendi URL'i vardır. Ayrıntılar: [web.md](web.md).
+21. **Tasarım uygulamaya tek yoldan ve mühürlü gider.** Tasarımı sadece tasarımcı, editörden yayınlayarak değiştirir; acil düzeltmeler de bu yoldan gider. Geliştiricinin reposundaki kopya mühürlüdür: build ve engine onu Desen'in imzasıyla doğrular, değiştirilmiş bir tasarım hiçbir yerde çalışmaz. Geliştiricinin dokunduğu tek dosya `bindings.json`'dır. Teslim büyük ölçekte ucuzdur: yayın kararı yayında bir kez verilir ve açılışta sadece okunur, app açılışta ağı hiç beklemez, güncellemeler arka planda iner ve derlenir.

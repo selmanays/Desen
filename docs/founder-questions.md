@@ -14,9 +14,16 @@ Durumlar: **açık** (karar bekliyor), **karara bağlandı** (uygulanmadı), **u
 - Repodaki kopyanın yayınlanmış bir sürümle aynı olduğunu hiçbir kural denetlemiyor. Geliştirici oradaki bir dosyayı değiştirirse build geçer ve değişiklik en azından ilk açılışta ve internet yokken kullanıcılara ulaşır. 09 §7.4 güncel arşivi Desen'in cevabıyla version'la mı hash'le mi karşılaştırdığını da söylemiyor; version'la karşılaştırıyorsa değişiklik yeni bir sürüm çıkana kadar kalır.
 - Vendor edilmiş library'ler için bu kural zaten var: kopya, yayınlanmış sürümle byte byte aynı olmalı (D6111, [02](language/02-package.md) §6.2 madde 3).
 
-**Öneri.** Aynı kural app'in repodaki kopyasına da uygulansın: kopyanın arşivi registry'deki yayınlanmış bir sürüme eşit değilse app'in build'i dursun. Shell de güncel arşivi hash'le karşılaştırsın. Böylece geliştirici tasarımı değiştiremez; tek dosyası `bindings.json` olur.
+**Karar.** Kurucu: akış [flows.md](flows.md)'deki gibi kalır, geliştirici tasarım dosyalarına müdahale edemez ve kontrol mekanizması Amazon, Trendyol gibi şirketleri ikna edecek kadar verimli olur ([decisions.md](decisions.md) #21).
 
-**Durum.** Açık.
+**Öneri (tasarım dokümanında netleşecek).**
+- Repoya klasör değil, mühürlü arşiv girer: `.dsnpkg` ve Desen'in imzası (package, version, hash). Build imzayı ağ olmadan milisaniyelerde doğrular; engine de sadece imzalı arşivleri çalıştırır. Güncel arşiv hash'le karşılaştırılır.
+- Yayın kararı yayında bir kez verilir ve CDN'de küçük bir dosya olarak durur; açılış onu sadece okur. Sözleşme ve gereken engine değişmediyse karar yeniden hesaplanmaz; değiştiyse her app build'i için iki kısa liste karşılaştırılır.
+- Arşivler içerik adreslidir ve CDN'de süresiz önbelleklenir. Sadece değişen dosyalar iner ve yeni sürüm arka planda derlenir.
+- Kademeli yayın ve anında geri alma, aynı önceden hesaplanmış cevapla yapılır.
+- Mühür bir süreç garantisidir, DRM değildir: uygulamanın sahibi engine'i bilerek değiştirebilir, ama bu kazara ya da kestirme olarak yapılamaz ve görünür.
+
+**Durum.** Karara bağlandı; mekanizmanın tasarım dokümanı yazılacak.
 
 ## 2026-09-28 — Hissedilen hız ve tutarlılık gerçek mi, yanılsama mı?
 

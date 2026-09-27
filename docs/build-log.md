@@ -214,7 +214,7 @@ Bu dalganın ortak arayüzleri önce yazıldı:
 Bir sonraki oturumda ilk bakılacaklar. Yapılanlar buradan silinir.
 - **`web/` klasörünü taşı.** Web shell'in JS katmanı ve testleri `crates/desen-shell-web/web/` altına geçer, çünkü her platformun shell'i kendi crate'inde durmalı. `scripts/playground.sh`, `scripts/trial.sh`, `scripts/check.sh`'taki node test yolları, `desen serve` kullanımı ve dokümanlardaki yollar güncellenir.
 - **React karşılaştırması.** Aynı playground React'le yazılır ve aynı ölçümlerle karşılaştırılır ([founder-questions.md](founder-questions.md), 2026-09-28).
-- **Repodaki tasarım kopyasının kilidi.** Karar bekliyor ([founder-questions.md](founder-questions.md), 2026-09-28).
+- **Teslim mekanizmasının tasarımı** ([decisions.md](decisions.md) #21). Önce ölçüm kapılarıyla bir tasarım dokümanı, sonra engine tarafı (imza doğrulama, parça parça güncelleme, arka planda derleme). Desen servisi (registry, yayın kararı, CDN, PR) MVP 2'den sonra.
 - **iOS planı.** Önce core'a dokunmatik girdi, sonra iOS shell'i. Rust'ın iOS target'larını indirmek onay ister.
 - **`?bindings=` sadece aynı origin'den.** Credential store'dan önce yapılmalı; yoksa hazırlanmış bir link, kullanıcının token'ını başka bir host'a gönderen bir `bindings.json` yükletebilir.
 - **"Devam" denince:** MVP 2'de A4 ve sonrası ([mvp-2.md](mvp-2.md)), performans yol haritasının 0. ve 2–6. adımları ([performance.md](performance.md)).
