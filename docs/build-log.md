@@ -4,7 +4,7 @@ MVP'nin inşası sırasında yapılanların kısa kaydı. En yeni kayıt en üst
 
 ## 2026-09-27
 
-**17:40 — MVP 2 A1, web HTTP taşıması birleşti.**
+**17:36 — MVP 2 A1, web HTTP taşıması birleşti.**
 - `http` request'i sınıra ve web wire'ına eklendi (etiket 15; eski fixture'lar baytı baytına aynı).
 - Web shell request'i fetch ile gönderiyor: head gelene kadar timeout, `http-cancel`, `credentials: omit`, önbellek yok, sıralı response parçaları, multipart ve WebSocket. Sadece https ve loopback http gidiyor.
 - `?bindings=` load mesajıyla iletiliyor; verilmezse yükleme yolu aynı.
