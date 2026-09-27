@@ -132,3 +132,29 @@ fn a_key_that_ends_a_composition_writes_the_value_before_the_chain_goes_on() {
     let committed = Some(program::Field::Value(text("abcxy")));
     assert_eq!(*seen.borrow(), [(committed, Some(text("abcxy")))]);
 }
+
+/// 06 §9.3 items 3 and 7, I4: the composition's handler makes the input
+/// readonly, and the task after the layout that applied the row ends the
+/// session while focus stays. The preedit enters the value and is written
+/// before the leave commit.
+#[test]
+fn a_session_that_stops_editing_writes_the_finished_preedit_before_the_commit() {
+    let (fake, live, mut engine) = focused_input();
+    live.on(
+        5,
+        "interaction.keyboard.composition",
+        Box::new(|fake, _| {
+            fake.set(5, "input.readonly", Value::Boolean(true));
+            false
+        }),
+    );
+    let seen = commits(&live);
+    engine.send(compose(4.0, 1, "xy"));
+    tick(&mut engine, 4.5);
+    engine.send(pointer(5.0, 2, PointerPhase::Move, 390.0, 290.0));
+    tick(&mut engine, 5.5);
+    assert_eq!(engine.focused(), Some(5), "a readonly input keeps focus");
+    assert_eq!(fake.borrow().leaf(5, "input.value"), Some(text("abcxy")));
+    let committed = Some(program::Field::Value(text("abcxy")));
+    assert_eq!(*seen.borrow(), [(committed, Some(text("abcxy")))]);
+}

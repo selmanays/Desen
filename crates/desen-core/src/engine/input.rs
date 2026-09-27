@@ -1171,19 +1171,11 @@ impl InputState {
             self.write_focus(cx);
             return;
         };
-        let value = match cx.leaf(thing, "input.value") {
-            Value::Text(v) => v,
-            _ => Rc::from(""),
-        };
+        let value = value_leaf(cx, thing);
         let config = config_of(cx, thing);
         let Some(model) = self.texts.get_mut(&thing) else { return };
-        let mut outcome = model.set_config(config, cx.t, &UNICODE);
+        let mut outcome = catch_up(model, &value, config, cx.t);
         let commit = outcome.commit.take();
-        if model.value() != &*value {
-            let external = model.set_value_external(&value, false, cx.t, &UNICODE);
-            outcome.selection_changed |= external.selection_changed;
-        }
-        outcome.value_changed = false;
         self.apply(cx, thing, outcome);
         if let Some(commit) = commit {
             // The session stopped editing in this task: its commit runs
@@ -1603,6 +1595,27 @@ fn scroll_thickness(cx: &Cx<'_>, scroller: ThingId) -> f64 {
 /// The deepest painted thing hit at `point` (06 §4.12).
 fn hit_at(pipeline: &Pipeline, point: Point) -> Option<ThingId> {
     hit_test(&pipeline.hits, layout::Point::new(f64::from(point.x), f64::from(point.y)))
+}
+
+/// The input's `input.value` leaf.
+fn value_leaf(cx: &mut Cx<'_>, thing: ThingId) -> Rc<str> {
+    match cx.leaf(thing, "input.value") {
+        Value::Text(v) => v,
+        _ => Rc::from(""),
+    }
+}
+
+/// Brings an input's model up to `value`, its `input.value` leaf, and
+/// `config`, its rows. A value written outside the input's own edits comes
+/// first (I6): a running composition drops and the selection moves. Then
+/// the rows: a session they end takes its composition into the value and
+/// commits (06 §9.3 item 7). The outcome writes what the model changed;
+/// the leaf's own value is not written back.
+fn catch_up(model: &mut TextInput, value: &str, config: InputConfig, t: f64) -> EditOutcome {
+    let external = model.set_value_external(value, false, t, &UNICODE);
+    let mut outcome = model.set_config(config, t, &UNICODE);
+    outcome.selection_changed |= external.selection_changed;
+    outcome
 }
 
 /// The model configuration from the input's rows (schema/03 I1–I9).
