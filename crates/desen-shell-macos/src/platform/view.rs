@@ -115,6 +115,8 @@ pub struct ViewState {
     pasteboard: Option<Pasteboard>,
     /// The files pasted so far, by reference.
     files: RefCell<Files>,
+    /// The view follows the user's pointer with a tracking area.
+    follows_pointer: bool,
     /// The view this state belongs to: it frees the state in `dealloc`,
     /// so the pointer is live whenever the state is. Set once, before the
     /// state goes into the view.
@@ -144,6 +146,7 @@ impl ViewState {
             secure: RefCell::new(SecureInput::default()),
             pasteboard: None,
             files: RefCell::new(Files::new()),
+            follows_pointer: true,
             view: nil(),
             layer: None,
             link: RefCell::new(None),
@@ -156,6 +159,13 @@ impl ViewState {
     /// The state with its clipboard.
     pub fn with_pasteboard(self, pasteboard: Pasteboard) -> ViewState {
         ViewState { pasteboard: Some(pasteboard), ..self }
+    }
+
+    /// The state of a view with no tracking area: the user's pointer never
+    /// moves over it or leaves it. A smoke run drives the pointer itself,
+    /// and a real one over its window would mix in.
+    pub fn without_pointer_tracking(self) -> ViewState {
+        ViewState { follows_pointer: false, ..self }
     }
 
     fn now(&self) -> f64 {
@@ -731,7 +741,7 @@ extern "C" fn magnify_with_event(this: Id_, _cmd: Sel, event: Id_) {
 extern "C" fn update_tracking_areas(this: Id_, _cmd: Sel) {
     autoreleasepool(|| {
         let state = state_of(this);
-        let missing = state.is_some_and(|s| s.tracking.borrow().is_none());
+        let missing = state.is_some_and(|s| s.follows_pointer && s.tracking.borrow().is_none());
         if let Some(state) = state
             && missing
             && let Ok(cls) = ClassRef::get(c"NSTrackingArea")

@@ -236,7 +236,11 @@ fn start(mt: MainThread, options: &Options) -> Result<(ExitCode, Option<Weak<Tra
     let trace = smoke.map(|_| Rc::new(Trace::default()));
     // A smoke run never touches the user's clipboard.
     let pasteboard = if smoke.is_some() { Pasteboard::private(mt)? } else { Pasteboard::general(mt)? };
-    let state = ViewState::new(session, clock, trace.clone()).with_pasteboard(pasteboard);
+    let mut state = ViewState::new(session, clock, trace.clone()).with_pasteboard(pasteboard);
+    // A smoke run moves the pointer itself; the user's must not mix in.
+    if smoke.is_some() {
+        state = state.without_pointer_tracking();
+    }
     let view = DesenView::new(mt, NSRect::new(0.0, 0.0, width, height), state)?;
     // The display link comes autoreleased: its pool ends before the run.
     autoreleasepool(|| view.attach(&window))?;
