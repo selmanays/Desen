@@ -2417,7 +2417,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 5,
-        meaning: "Converts through the settled transform chain. The overload is chosen by the static type of `value`; a `Rect` becomes the bounding box of its converted corners. With nothing to report, it returns `value` unchanged ([00-model](00-model.md) §10.5).",
+        meaning: "Converts through the settled transform chain. The overload is chosen by the static type of `value`; a `Rect` becomes the bounding box of its converted corners. With nothing to report, it returns `value` unchanged ([00-model](00-model.md) §10 item 5).",
     },
     SchemaEntry {
         path: "geometry.space.bounds",

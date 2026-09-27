@@ -254,7 +254,7 @@ Placement = top | top-start | top-end | top-left | top-right
 | `geometry.space.viewport` | value | `Space` | — | — | Logical px of the window (G1), origin top-left. |
 | `geometry.space.world` | value | `Space` | — | — | The content space of the nearest ancestor-or-self scroller; the viewport when there is none. |
 | `geometry.space.local` | value | `Space` | — | — | The thing's own border box, inside its own transform, origin top-left. |
-| `geometry.space.convert` | readout | `(value: Point, from: SpaceRef, to: SpaceRef) → Point`; `(value: Rect, from: SpaceRef, to: SpaceRef) → Rect` | `none` | read; from, to: enum screen, viewport, world, local or things | `layout`. Converts through the settled transform chain. The overload is chosen by the static type of `value`; a `Rect` becomes the bounding box of its converted corners. With nothing to report, it returns `value` unchanged ([00-model](00-model.md) §10 madde 5). |
+| `geometry.space.convert` | readout | `(value: Point, from: SpaceRef, to: SpaceRef) → Point`; `(value: Rect, from: SpaceRef, to: SpaceRef) → Rect` | `none` | read; from, to: enum screen, viewport, world, local or things | `layout`. Converts through the settled transform chain. The overload is chosen by the static type of `value`; a `Rect` becomes the bounding box of its converted corners. With nothing to report, it returns `value` unchanged ([00-model](00-model.md) §10 item 5). |
 | `geometry.space.bounds` | readout | `(space: SpaceRef) → Rect` | `{ x: 0, y: 0, width: 0, height: 0 }` | read; space: enum screen, viewport, world, local or things | `layout`. The settled border box in that space, or its bounding box when transformed. It excludes shadows, outside borders and overflowing children. |
 
 **G13. Space'ler.**

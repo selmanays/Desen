@@ -30,7 +30,7 @@ Bu klasör Desen dilinin ilk major'ünü, yani language 1'i (`desen 1`) ayrınt�
 ## Konvansiyonlar
 
 1. **Dil.** Prose Türkçedir, teknik terimler İngilizcedir. Kod, path'ler, diagnostic mesajları ve fix etiketleri İngilizcedir.
-2. **Referans.** Başka bir chapter numarası ve section'ıyla anılır: `[04](04-state-data-contract.md) §11.4`. Schema dosyaları `schema/00` … `schema/05` diye anılır. `§` sadece başlık numarasıdır; bir section'ın numaralı maddesi `§8.7 madde 3` diye anılır.
+2. **Referans.** Başka bir chapter numarası ve section'ıyla anılır: `[04](04-state-data-contract.md) §11.4`. Schema dosyaları `schema/00` … `schema/05` diye anılır. `§` sadece başlık numarasıdır; bir section'ın numaralı maddesi `§8.7 madde 3`, İngilizce metinde (`data.schema` satırları, diagnostic mesajları) `§8.7 item 3` diye anılır.
 3. **Diagnostic kodları.** Bir kod sadece numarasıyla anılır: `D2406`, `R7004`.
    - `D` ve dört rakam derleme zamanı kodudur (parse, check, deploy, publish); `R` ve dört rakam runtime kodudur.
    - Kuralın sahibi olan chapter kodun hangi durumda verildiğini söyler. Kodun anlamı, seviyesi (`error`, `warning`) ve aşaması sadece [10](10-diagnostics.md) §6'daki registry'dedir. Numara aralıkları §6.1'dedir.
