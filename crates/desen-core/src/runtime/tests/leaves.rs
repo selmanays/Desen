@@ -1,0 +1,115 @@
+//! Leaves no line, spread or engine can give a value read their schema
+//! default without a node of their own (03 §11.2), and read exactly as
+//! before: the same values, the same invalidation, the same diagnostics.
+
+use super::*;
+use crate::leaf;
+use crate::schema::Leaf;
+
+fn default_of(leaf: Leaf) -> Value {
+    crate::syntax::parse_expr(leaf.entry().map_or("none", |e| e.default)).unwrap_or(Value::None)
+}
+
+#[test]
+fn only_leaves_a_thing_can_assign_get_a_node() {
+    let package = package(
+        "s",
+        &[(
+            "screens/s.dsn",
+            "thing s\n  state.local: { $fill = #FF0000 }\n  appearance.fill.color: $fill\n  \
+             layout.distribution.padding: 8\n",
+        )],
+    );
+    let mut h = Harness::launch(&package);
+    let s = h.find("screens/s.dsn#s");
+    assert!(!h.rt.leaves_current(s), "nothing was read yet");
+    let before = h.rt.g.len();
+    for leaf in Leaf::all() {
+        let value = h.rt.leaf(&mut *h.host, s, leaf);
+        match leaf.path() {
+            "appearance.fill.color" => {
+                assert_eq!(value, Value::Color(crate::value::Color { r: 255, g: 0, b: 0, a: 255 }))
+            }
+            path if path.starts_with("layout.distribution.padding.") => assert_eq!(value, Value::Number(8.0)),
+            _ => assert_eq!(value, default_of(leaf), "{}", leaf.path()),
+        }
+    }
+    let binds = Leaf::all().filter(|l| l.is_bind()).count();
+    // A node per assigned leaf (the fill and four paddings) and per bind
+    // leaf, the two lines, a cell per unassigned bind leaf's engine value,
+    // and the presence cell.
+    assert_eq!(h.rt.g.len() - before, (5 + binds) + 2 + binds + 1);
+    assert!(h.rt.leaves_current(s));
+    assert!(h.diagnostics().is_empty());
+}
+
+/// A value that read a leaf without a node of another thing, through a
+/// thing held in state, recomputes when that thing unmounts: the read now
+/// fails (R7011), as it did through the leaf's node.
+#[test]
+fn a_default_read_goes_stale_when_its_thing_unmounts() {
+    let package = package(
+        "s",
+        &[(
+            "screens/s.dsn",
+            "thing s\n  state.local: { $shown = true, $target: thing? }\n  \
+             content.text.value: $target != none ? \"{$target.existence.opacity}\" : \"none\"\n  \
+             interaction.pointer.click: set $target = @other\n  \
+             interaction.pointer.double-click: set $shown = false\n\n  \
+             thing other\n    existence.mounted: $shown\n",
+        )],
+    );
+    let mut h = Harness::launch(&package);
+    let s = h.find("screens/s.dsn#s");
+    assert_eq!(h.leaf(s, "content.text.value"), Value::text("none"));
+    h.click(s);
+    assert_eq!(h.leaf(s, "content.text.value"), Value::text("1"));
+    assert!(h.diagnostics().is_empty());
+    h.fire(s, "interaction.pointer.double-click", Payload::none());
+    assert!(h.rt.find("screens/s.dsn#s/other").is_none());
+    assert_eq!(h.leaf(s, "content.text.value"), Value::text(""), "the failing line gives the default");
+    let diagnostics = h.diagnostics();
+    assert!(diagnostics.iter().any(|d| d.starts_with("R7011")), "{diagnostics:?}");
+}
+
+/// `leaves_current` and `leaves_unchanged_since` see a thing's first leaf
+/// read since it mounted, whether the leaf has a node or not; a later
+/// first read of a default changes nothing.
+#[test]
+fn a_first_read_after_a_mark_is_a_change() {
+    let package = package(
+        "s",
+        &[(
+            "screens/s.dsn",
+            "thing s\n  state.local: { $n = 1 }\n  interaction.pointer.click: increment $n\n\n  thing a\n    geometry.size.width: $n\n\n  thing b\n",
+        )],
+    );
+    let mut h = Harness::launch(&package);
+    let [a, b] = ["a", "b"].map(|n| h.find(&format!("screens/s.dsn#s/{n}")));
+    let mark = h.rt.mark();
+    assert!(!h.rt.leaves_unchanged_since(b, mark) && !h.rt.leaves_current(b));
+    assert_eq!(
+        h.rt.leaf(&mut *h.host, b, leaf!("geometry.size.width")),
+        default_of(leaf!("geometry.size.width"))
+    );
+    assert!(h.rt.leaves_current(b));
+    assert!(!h.rt.leaves_unchanged_since(b, mark), "read for the first time after the mark");
+    let mark = h.rt.mark();
+    assert!(h.rt.leaves_unchanged_since(b, mark));
+    assert_eq!(h.rt.leaf(&mut *h.host, b, leaf!("appearance.fill.color")), Value::None);
+    assert!(
+        h.rt.leaves_unchanged_since(b, mark),
+        "a default never changes, so a first read of one is no change"
+    );
+
+    assert_eq!(h.rt.leaf(&mut *h.host, a, leaf!("geometry.size.width")), Value::Number(1.0));
+    let mark = h.rt.mark();
+    assert!(h.rt.leaves_current(a) && h.rt.leaves_unchanged_since(a, mark));
+    let s = h.find("screens/s.dsn#s");
+    h.click(s);
+    assert!(!h.rt.leaves_current(a), "its width went stale");
+    assert!(h.rt.leaves_current(b), "only defaults were read");
+    assert_eq!(h.rt.leaf(&mut *h.host, a, leaf!("geometry.size.width")), Value::Number(2.0));
+    assert!(h.rt.leaves_current(a) && !h.rt.leaves_unchanged_since(a, mark));
+    assert!(h.rt.leaves_unchanged_since(b, mark));
+}

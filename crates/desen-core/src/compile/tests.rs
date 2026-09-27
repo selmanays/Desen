@@ -103,6 +103,115 @@ fn covers_leaves_through_groups_aliases_and_composites() {
     assert!(border.covers(leaf!("appearance.border.width.top")));
 }
 
+/// A template root with lines and a spread, and an instance of it with its
+/// own lines and spread: every rank of 03 §11.1.
+fn chip_package() -> Package {
+    package_of(&[
+        ("package.dsn", "desen 1\n\npackage a/b\n  version: \"0.0.0\"\n  engine: \"1.0\"\n  entry: s\n"),
+        (
+            "templates/chip.dsn",
+            "thing chip\n  layout.distribution.padding: 8\n  layout.distribution.padding.top: 4\n  \
+             appearance.border: { width: 1, color: #000000 }\n  structure.template: true\n  \
+             structure.spread: { appearance.fill.color: #FF0000 }\n",
+        ),
+        (
+            "screens/s.dsn",
+            "thing s\n  state.local: { $text = \"\" }\n  input.value: $text\n\n  thing tag\n    \
+             layout.distribution.padding: 12\n    layout.distribution.padding.horizontal: 2\n    \
+             structure.instance: chip\n    structure.spread: { content.text.value: \"spread\" }\n",
+        ),
+    ])
+}
+
+/// The sources of a leaf found by scanning a def's two layers, as the
+/// runtime did on every leaf read before `Def::leaves`.
+fn sources_by_scan(program: &Program, def: &Def, leaf: Leaf) -> Vec<Source> {
+    let mut out = Vec::new();
+    let template = def.instance_of.and_then(|t| program.def(t));
+    for (kind, d) in [(LayerKind::Own, Some(def)), (LayerKind::Template, template)] {
+        let Some(d) = d else { continue };
+        let mut lines: Vec<(u32, usize)> = d
+            .layer
+            .props
+            .iter()
+            .enumerate()
+            .filter(|(_, l)| l.covers(leaf))
+            .map(|(i, l)| (l.coverage, i))
+            .collect();
+        lines.sort();
+        out.extend(lines.into_iter().map(|(_, i)| Source::Line(kind, i)));
+        let spread_takes = !leaf.path().starts_with("structure.") && leaf.path() != "existence.mounted";
+        if d.layer.spread.is_some() && spread_takes {
+            out.push(Source::Spread(kind));
+        }
+    }
+    out
+}
+
+#[test]
+fn leaf_sources_are_what_a_scan_of_both_layers_finds() {
+    for package in [playground_package(), chip_package()] {
+        let program = Program::new(&package).unwrap();
+        for def in &program.defs {
+            for leaf in Leaf::all() {
+                let scanned = sources_by_scan(&program, def, leaf);
+                let identity = program.identity(def.id);
+                assert_eq!(def.leaves.of(leaf), scanned.as_slice(), "{identity} {}", leaf.path());
+                let slot = def.leaves.slot(leaf);
+                assert_eq!(
+                    slot.is_some(),
+                    !scanned.is_empty() || leaf.is_bind(),
+                    "{identity} {}",
+                    leaf.path()
+                );
+                if let Some(slot) = slot {
+                    assert_eq!(def.leaves.leaves().get(slot), Some(&leaf));
+                    assert_eq!(def.leaves.sources(slot), scanned.as_slice());
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn leaf_sources_rank_own_lines_own_spread_then_the_template() {
+    let program = Program::new(&chip_package()).unwrap();
+    let tag = program.def(find(&program, "screens/s.dsn#s/tag")).unwrap();
+    let chip = program.template_of(tag.id).unwrap();
+    let own = |key: &str| tag.layer.props.iter().position(|l| &*l.key == key).unwrap();
+    let template = |key: &str| chip.layer.props.iter().position(|l| &*l.key == key).unwrap();
+    assert_eq!(
+        tag.leaves.of(leaf!("layout.distribution.padding.start")),
+        [
+            Source::Line(LayerKind::Own, own("layout.distribution.padding.horizontal")),
+            Source::Line(LayerKind::Own, own("layout.distribution.padding")),
+            Source::Spread(LayerKind::Own),
+            Source::Line(LayerKind::Template, template("layout.distribution.padding")),
+            Source::Spread(LayerKind::Template),
+        ],
+        "a smaller coverage first, then own spread, then the template's lines and spread"
+    );
+    assert_eq!(
+        tag.leaves.of(leaf!("appearance.border.color")),
+        [
+            Source::Spread(LayerKind::Own),
+            Source::Line(LayerKind::Template, template("appearance.border")),
+            Source::Spread(LayerKind::Template),
+        ],
+        "a composite line is a source of its fields' leaves"
+    );
+    assert!(tag.leaves.slot(leaf!("existence.mounted")).is_none(), "no spread takes it");
+    assert!(tag.leaves.slot(leaf!("structure.template")).is_none());
+
+    let s = program.def(program.entry.unwrap()).unwrap();
+    let input = s.layer.props.iter().position(|l| &*l.key == "input.value").unwrap();
+    assert_eq!(s.leaves.of(leaf!("input.value")), [Source::Line(LayerKind::Own, input)]);
+    let scroll = s.leaves.slot(leaf!("scroll.offset")).expect("a bind leaf always has a slot");
+    assert!(s.leaves.sources(scroll).is_empty());
+    assert!(s.leaves.slot(leaf!("appearance.fill.color")).is_none(), "no line or spread assigns it");
+    assert_eq!(s.leaves.len(), Leaf::all().filter(|l| l.is_bind()).count());
+}
+
 #[test]
 fn resolves_names_statically() {
     let program = Program::new(&playground_package()).unwrap();

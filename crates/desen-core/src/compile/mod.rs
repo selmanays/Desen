@@ -19,7 +19,12 @@
 //! failing (for example an unknown key is simply not a leaf-affecting line).
 //! A package that uses a construct this engine build does not implement is
 //! not lowered at all (`support`).
+//!
+//! Each def also knows which leaves its things can take a value for other
+//! than the schema default, and from which lines (`leaves`): a thing reads
+//! every other leaf as its default for its whole life.
 
+mod leaves;
 mod names;
 mod support;
 mod types;
@@ -37,6 +42,7 @@ use crate::types::lower::{NameContext, lower, lower_param};
 use crate::types::{Type, TypeEnv};
 use crate::value::Value;
 
+pub use leaves::{LeafSources, Source, spread_reaches};
 pub use names::NamePath;
 pub use types::ProgramTypes;
 
@@ -50,6 +56,16 @@ pub struct FileId(pub u32);
 /// A custom event declaration (06 §4.8 item 2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct EventId(pub u32);
+
+/// One of the two layers of an instance root (03 §3.2); every other thing
+/// has only its own layer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum LayerKind {
+    /// The template root's lines, in the template's scope.
+    Template,
+    /// The thing's own lines (an instance's lines, in the host's scope).
+    Own,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FileKind {
@@ -226,6 +242,9 @@ pub struct Def {
     pub placeholder: Option<Rc<str>>,
     /// `structure.slot.fill`.
     pub fill: Option<Rc<str>>,
+    /// The leaves its things take a value for from a line, a spread or the
+    /// engine, with its layer and its template root's.
+    pub leaves: LeafSources,
 }
 
 #[derive(Debug, Clone)]
@@ -302,6 +321,16 @@ impl Program {
         let Builder { files, mut defs, things, events } = builder;
         for def in &mut defs {
             def.instance_of = def.instance.as_ref().and_then(|name| templates.get(name).copied());
+        }
+        let sources: Vec<LeafSources> = defs
+            .iter()
+            .map(|def| {
+                let template = def.instance_of.and_then(|t| defs.get(t.0 as usize)).map(|t| &t.layer);
+                LeafSources::new(&def.layer, template)
+            })
+            .collect();
+        for (def, leaves) in defs.iter_mut().zip(sources) {
+            def.leaves = leaves;
         }
         let entry = package
             .manifest
@@ -554,6 +583,7 @@ impl Builder {
                 repeat: None,
                 placeholder: None,
                 fill: None,
+                leaves: LeafSources::default(),
             };
             let mut persist: Vec<(Rc<str>, Rc<str>)> = Vec::new();
             for (key, member) in &thing.properties {

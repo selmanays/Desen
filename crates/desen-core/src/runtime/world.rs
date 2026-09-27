@@ -17,17 +17,9 @@ use crate::schema::Leaf;
 use crate::types::Type;
 use crate::value::{ThingRef, Value};
 
-pub(crate) type G = Graph<Value, EvalError>;
+pub use crate::compile::LayerKind;
 
-/// One of the two layers of an instance root (03 §3.2); every other thing
-/// has only its own layer.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum LayerKind {
-    /// The template root's lines, in the template's scope.
-    Template,
-    /// The thing's own lines (an instance's lines, in the host's scope).
-    Own,
-}
+pub(crate) type G = Graph<Value, EvalError>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) struct SlotId(pub u32);
@@ -71,7 +63,7 @@ pub(crate) struct ThingRec {
     pub own: DeclNodes,
     pub template_decls: DeclNodes,
     /// Resolved leaves (03 §11), created on first read.
-    pub leaves: BTreeMap<Leaf, NodeId>,
+    pub leaves: LeafNodes,
     /// Effective leaves (schema/00 §10.2).
     pub effective: BTreeMap<Leaf, NodeId>,
     /// Evaluated property lines, by layer and line index.
@@ -92,6 +84,55 @@ pub(crate) struct ThingRec {
     /// Its `events.listen.*` keys are detached: its unmount reached step 3
     /// (07 §8.4).
     pub listeners_detached: bool,
+}
+
+/// The nodes of a thing's resolved leaves (03 §11), made on first read:
+/// one per leaf its definition's lines, spreads or the engine can give a
+/// value (`Def::leaves`). Every other leaf is its schema default for as
+/// long as the thing stays mounted and needs no node; the presence cell
+/// stands in for them.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct LeafNodes {
+    nodes: BTreeMap<Leaf, NodeId>,
+    /// Made by the first leaf read since the thing mounted or its nodes
+    /// were last removed, and removed with them. A read of a leaf without
+    /// a node depends on it, as it would on that leaf's own node; that it
+    /// exists says some leaf was read.
+    presence: Option<NodeId>,
+}
+
+impl LeafNodes {
+    pub fn get(&self, leaf: Leaf) -> Option<NodeId> {
+        self.nodes.get(&leaf).copied()
+    }
+
+    pub fn insert(&mut self, leaf: Leaf, node: NodeId) {
+        self.nodes.insert(leaf, node);
+    }
+
+    pub fn presence(&self) -> Option<NodeId> {
+        self.presence
+    }
+
+    pub fn set_presence(&mut self, cell: NodeId) {
+        self.presence = Some(cell);
+    }
+
+    /// Whether any leaf was read since the thing mounted or its nodes were
+    /// last removed.
+    pub fn read(&self) -> bool {
+        self.presence.is_some()
+    }
+
+    /// Every node held: the leaves' and the presence cell.
+    pub fn values(&self) -> impl Iterator<Item = &NodeId> {
+        self.nodes.values().chain(&self.presence)
+    }
+
+    pub fn clear(&mut self) {
+        self.nodes.clear();
+        self.presence = None;
+    }
 }
 
 #[derive(Debug)]

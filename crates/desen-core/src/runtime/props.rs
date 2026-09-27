@@ -13,7 +13,7 @@ use std::rc::Rc;
 use super::evaluate;
 use super::scope::{Cx, EVALUATION_STEPS, Scope};
 use super::world::{Budget, CopyId, G, LayerKind, LeafInfo, NodeKind, Origin, Site, SlotId, WatcherId};
-use crate::compile::{DefaultKey, Layer, PropLine, VariableValue};
+use crate::compile::{DefaultKey, Layer, PropLine, Source, VariableValue, spread_reaches};
 use crate::eval::{EvalError, EvalResult, Locals};
 use crate::leaf;
 use crate::reactive::{Compute, NodeId, ReadError};
@@ -221,12 +221,6 @@ fn spread_targets(key: &str) -> Option<Vec<Leaf>> {
     (!leaves.is_empty() && leaves.iter().all(allowed)).then_some(leaves)
 }
 
-/// Whether a `structure.spread` is a source of a leaf (03 §9 item 3, §11):
-/// of every leaf but `existence.mounted` and the `structure.*` ones.
-fn spread_reaches(leaf: Leaf) -> bool {
-    !leaf.path().starts_with("structure.") && leaf != leaf!("existence.mounted")
-}
-
 /// A property line's value for one of its leaves.
 fn extract(line: &PropLine, value: &Value, leaf: Leaf) -> Value {
     let whole = line.whole.contains(&leaf);
@@ -240,40 +234,10 @@ fn extract(line: &PropLine, value: &Value, leaf: Leaf) -> Value {
     }
 }
 
-enum Candidate {
-    Line(LayerKind, usize),
-    Spread(LayerKind),
-}
-
-/// The candidates for a leaf, strongest first (03 §11.1–§11.2).
-fn candidates(
-    program: &crate::compile::Program,
-    def: crate::compile::DefId,
-    template: Option<crate::compile::DefId>,
-    leaf: Leaf,
-) -> Vec<Candidate> {
-    let mut out = Vec::new();
-    let mut layer = |layer: LayerKind, def: crate::compile::DefId| {
-        let Some(d) = program.def(def) else { return };
-        let mut lines: Vec<(u32, usize)> = d
-            .layer
-            .props
-            .iter()
-            .enumerate()
-            .filter(|(_, l)| l.covers(leaf))
-            .map(|(i, l)| (l.coverage, i))
-            .collect();
-        lines.sort();
-        out.extend(lines.into_iter().map(|(_, i)| Candidate::Line(layer, i)));
-        if d.layer.spread.is_some() && spread_reaches(leaf) {
-            out.push(Candidate::Spread(layer));
-        }
-    };
-    layer(LayerKind::Own, def);
-    if let Some(template) = template {
-        layer(LayerKind::Template, template);
-    }
-    out
+/// The sources of a leaf of a thing of `def`, strongest first (03 §11.1–
+/// §11.2).
+fn sources(program: &crate::compile::Program, def: crate::compile::DefId, leaf: Leaf) -> &[Source] {
+    program.def(def).map_or(&[], |d| d.leaves.of(leaf))
 }
 
 pub(crate) fn line_node(
@@ -309,9 +273,9 @@ fn resolve_leaf(cx: &mut Cx<'_>, g: &mut G, thing: ThingRef, leaf: Leaf) -> Valu
     else {
         return info.default.clone();
     };
-    for candidate in candidates(&program, def, template, leaf) {
-        let found = match candidate {
-            Candidate::Line(layer, index) => {
+    for &source in sources(&program, def, leaf) {
+        let found = match source {
+            Source::Line(layer, index) => {
                 let Some(line) = program
                     .def(if layer == LayerKind::Own { def } else { template.unwrap_or(def) })
                     .and_then(|d| d.layer.props.get(index))
@@ -321,7 +285,7 @@ fn resolve_leaf(cx: &mut Cx<'_>, g: &mut G, thing: ThingRef, leaf: Leaf) -> Valu
                 let Some(node) = line_node(cx, g, thing, layer, index) else { continue };
                 cx.read(g, node).map(|v| extract(line, &v, leaf))
             }
-            Candidate::Spread(layer) => {
+            Source::Spread(layer) => {
                 let Some(node) = spread_node(cx, g, thing, layer) else { continue };
                 cx.read(g, node).map(|v| match v {
                     Value::Record(map) => map.get(leaf.path()).cloned().unwrap_or(Value::None),
@@ -361,9 +325,9 @@ pub(crate) fn winning_line(
     let program = cx.w.program.clone();
     let (def, template) = cx.w.thing(thing).map(|t| (t.def, t.template))?;
     let bind = leaf.is_bind();
-    for candidate in candidates(&program, def, template, leaf) {
-        match candidate {
-            Candidate::Line(layer, index) => {
+    for &source in sources(&program, def, leaf) {
+        match source {
+            Source::Line(layer, index) => {
                 let line = program
                     .def(if layer == LayerKind::Own { def } else { template.unwrap_or(def) })
                     .and_then(|d| d.layer.props.get(index))?;
@@ -378,7 +342,7 @@ pub(crate) fn winning_line(
                     _ => return Some((layer, line.value.clone())),
                 }
             }
-            Candidate::Spread(layer) => {
+            Source::Spread(layer) => {
                 let node = spread_node(cx, g, thing, layer)?;
                 if let Ok(Value::Record(map)) = cx.read(g, node)
                     && map.get(leaf.path()).is_some_and(|v| !v.is_none())
@@ -411,9 +375,32 @@ fn finish(cx: &mut Cx<'_>, leaf: Leaf, info: &LeafInfo, value: Value, identity: 
 }
 
 /// The resolved value of a leaf of a mounted thing.
+///
+/// A leaf that no line or spread of the thing can assign and that is not a
+/// bind leaf reads its schema default for as long as the thing stays
+/// mounted (03 §11.2 item 4): it gets no node. Its readers depend on the thing's
+/// presence cell instead, which goes when the thing's leaf nodes go, so
+/// they recompute as they would through the leaf's own node.
 pub(crate) fn leaf(cx: &mut Cx<'_>, g: &mut G, thing: ThingRef, leaf: Leaf) -> EvalResult<Value> {
-    let node = match cx.w.thing(thing).ok_or_else(missing)?.leaves.get(&leaf) {
-        Some(id) => *id,
+    let t = cx.w.thing(thing).ok_or_else(missing)?;
+    let assignable = cx.w.program.def(t.def).is_some_and(|d| d.leaves.slot(leaf).is_some());
+    let (node, presence) = (t.leaves.get(leaf), t.leaves.presence());
+    let presence = match presence {
+        Some(id) => id,
+        None => {
+            let id = g.cell(Value::None);
+            if let Some(t) = cx.w.thing_mut(thing) {
+                t.leaves.set_presence(id);
+            }
+            id
+        }
+    };
+    if !assignable {
+        cx.read(g, presence)?;
+        return Ok(leaf_info(cx, leaf).default.clone());
+    }
+    let node = match node {
+        Some(id) => id,
         None => {
             let id = cx.derived(g, NodeKind::Leaf { thing, leaf });
             if let Some(t) = cx.w.thing_mut(thing) {
@@ -722,16 +709,8 @@ fn test(cx: &mut Cx<'_>, g: &mut G, watcher: WatcherId) -> EvalResult<Value> {
 
 /// Whether a thing may carry an `identity.id`: a line covers it or a
 /// spread may set it.
-fn may_have_id(
-    program: &crate::compile::Program,
-    def: crate::compile::DefId,
-    template: Option<crate::compile::DefId>,
-) -> bool {
-    [Some(def), template]
-        .into_iter()
-        .flatten()
-        .filter_map(|d| program.def(d))
-        .any(|d| d.layer.spread.is_some() || d.layer.props.iter().any(|l| l.covers(leaf!("identity.id"))))
+fn may_have_id(program: &crate::compile::Program, def: crate::compile::DefId) -> bool {
+    !sources(program, def, leaf!("identity.id")).is_empty()
 }
 
 /// The id index (05 §6.5): id text → the mounted things carrying it, in
@@ -742,8 +721,8 @@ fn id_index(cx: &mut Cx<'_>, g: &mut G) -> EvalResult<Value> {
     let program = cx.w.program.clone();
     let mut index = Record::new();
     for r in cx.w.pre_order() {
-        let Some((def, template)) = cx.w.thing(r).map(|t| (t.def, t.template)) else { continue };
-        if !may_have_id(&program, def, template) {
+        let Some(def) = cx.w.thing(r).map(|t| t.def) else { continue };
+        if !may_have_id(&program, def) {
             continue;
         }
         if let Ok(Value::Text(id)) = self::leaf(cx, g, r, leaf!("identity.id")) {

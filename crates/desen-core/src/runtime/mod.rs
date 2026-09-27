@@ -578,7 +578,7 @@ impl Runtime {
     /// leaves was read yet is not current.
     pub fn leaves_current(&self, thing: ThingRef) -> bool {
         self.w.thing(thing).is_some_and(|t| {
-            !t.leaves.is_empty() && t.leaves.values().all(|&id| self.g.contains(id) && !self.g.is_stale(id))
+            t.leaves.read() && t.leaves.values().all(|&id| self.g.contains(id) && !self.g.is_stale(id))
         })
     }
 
@@ -595,11 +595,13 @@ impl Runtime {
 
     /// Whether every leaf of `thing` read so far has kept the value it had
     /// at `mark`, whoever read it since: none is stale and none changed
-    /// after the mark. A thing none of whose leaves was read yet has not.
+    /// after the mark. A thing none of whose leaves was read yet has not,
+    /// and neither has one whose first read since it mounted, or since its
+    /// nodes were last removed, came after the mark.
     pub fn leaves_unchanged_since(&self, thing: ThingRef, mark: u64) -> bool {
-        self.w.thing(thing).is_some_and(|t| {
-            !t.leaves.is_empty() && t.leaves.values().all(|&id| self.g.unchanged_since(id, mark))
-        })
+        self.w
+            .thing(thing)
+            .is_some_and(|t| t.leaves.read() && t.leaves.values().all(|&id| self.g.unchanged_since(id, mark)))
     }
 
     /// Runtime diagnostics since the last call, in the order they occurred.
