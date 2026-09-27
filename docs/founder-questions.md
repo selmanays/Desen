@@ -10,9 +10,9 @@ Durumlar: **açık** (karar bekliyor), **karara bağlandı** (uygulanmadı), **u
 
 **Açığa çıkardığı.** Kararların çoğu core'da ve bütün platformlar için geçerli: semantics tree ve ekran dışı içerik, davranıştan çıkan linkler ve adresler, tembel maddeleşme, görsel çözme. Web'e özel olanlar sadece web shell'de: sunucuda ilk HTML, DOM katmanı, Worker, font'ların ayrı yüklenmesi. [web.md](web.md) bunu yazmıyordu. Bir de risk gösterdi: tek shell'le ilerlemek core'a fark edilmeden web'e özgü varsayımlar sokabilir.
 
-**Karar.** [web.md](web.md)'ye "Diğer platformlar" bölümü eklendi. Spec'te web'e özel kavram olmayacak: sayfa numarası bir adrestir, URL onun web biçimidir. Core'un gerçekten platformdan bağımsız kaldığını ikinci bir shell kanıtlar; macOS shell'in ne zaman başlayacağı kurucunun onayını bekliyor ([decisions.md](decisions.md) #13).
+**Karar.** [web.md](web.md)'ye "Diğer platformlar" bölümü eklendi. Spec'te web'e özel kavram olmayacak: sayfa numarası bir adrestir, URL onun web biçimidir. Core'un gerçekten platformdan bağımsız kaldığını ikinci bir shell kanıtlar. Kurucu onayladı ve macOS shell başladı ([decisions.md](decisions.md) #13).
 
-**Durum.** Karara bağlandı.
+**Durum.** Uygulanıyor.
 
 ## 2026-09-27 — Frontend geliştiriciyi gereksiz kılan yolda mıyız?
 

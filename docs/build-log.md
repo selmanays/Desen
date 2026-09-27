@@ -4,6 +4,8 @@ MVP'nin inşası sırasında yapılanların kısa kaydı. En yeni kayıt en üst
 
 ## 2026-09-27
 
+**14:00 — macOS shell başladı.** Kurucu onayladı. İkinci bir shell, core'un web'e özgü varsayım taşımadığını sürekli kanıtlayacak. AppKit'e hiçbir kütüphane olmadan, doğrudan Objective-C runtime'ı üzerinden bağlanılıyor (decisions.md #6). İlk parti temeli kuruyor: pencere, piksellerin ekrana basılması, ekranın yenilenme hızında tick, package yükleme ve launch, mouse ve trackpad (web'in veremediği kaydırma fazları ve momentum dahil), boyut ve Retina ölçeği, diskte kalıcılık. İkinci parti klavyeyi, IME ile metin girişini, panoyu, imleci, menüleri ve platform ayarlarını ekleyecek.
+
 **13:40 — Web'de içerik kararı** ([web.md](web.md)). Kurucunun sorusu üzerine arama motorlarının ve ajanların sayfaları nasıl okuduğu kaynaklarıyla araştırıldı ve bağımsız olarak sorgulandı. Sorunun kaynağı tembellik değil, canvas ve içeriksiz sunucu yanıtı. Sunucuda gerçek HTML zorunlu oldu; tarayıcı devralırken içerik azalmıyor; sonuç sayfalarının URL'i var; font'lar wasm'dan çıkıyor. Performans tasarımının sayfada aramayı erteleyen D12 kararı geri çekildi.
 
 **13:05 — 5. dalga birleşti.** 961 test geçiyor, `scripts/check.sh` yeşil.
