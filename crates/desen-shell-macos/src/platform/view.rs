@@ -31,7 +31,8 @@ use super::pasteboard::Pasteboard;
 use super::{cursor, edit, keyboard, quartz, text};
 use crate::cursors::{self, Native, Shown};
 use crate::events::{
-    MagnifyFields, MagnifyTracker, MouseFields, MouseKind, PointerTracker, ScrollFields, WheelTracker,
+    ButtonHandler, MagnifyFields, MagnifyTracker, MouseFields, MouseKind, PointerTracker, ScrollFields,
+    WheelTracker,
 };
 use crate::files::Files;
 use crate::frame_bytes::FrameImage;
@@ -696,7 +697,7 @@ extern "C" fn yes(_this: Id_, _cmd: Sel) -> BOOL {
 }
 
 /// A mouse event handler: the event's fields, the tracker, the inputs.
-fn mouse(this: Id_, event: Id_, kind: MouseKind) {
+fn mouse(this: Id_, event: Id_, kind: MouseKind, cmd: Sel) {
     autoreleasepool(|| {
         let Some(state) = state_of(this) else { return };
         // SAFETY: AppKit passes a live NSEvent for the handler's duration.
@@ -713,7 +714,7 @@ fn mouse(this: Id_, event: Id_, kind: MouseKind) {
         let tracking = matches!(kind, MouseKind::Entered | MouseKind::Exited);
         let fields = MouseFields {
             kind,
-            button: if button_event { event.button_number() } else { 0 },
+            button: if button_event { handler(cmd).button(event.button_number()) } else { 0 },
             position: Point { x: position.x as f32, y: position.y as f32 },
             inside,
             modifier_flags: event.modifier_flags(),
@@ -733,28 +734,39 @@ fn mouse(this: Id_, event: Id_, kind: MouseKind) {
     })
 }
 
+/// The handler family a mouse handler's selector belongs to.
+fn handler(cmd: Sel) -> ButtonHandler {
+    if cmd == sel!(c"mouseDown:") || cmd == sel!(c"mouseUp:") {
+        ButtonHandler::Left
+    } else if cmd == sel!(c"rightMouseDown:") || cmd == sel!(c"rightMouseUp:") {
+        ButtonHandler::Right
+    } else {
+        ButtonHandler::Other
+    }
+}
+
 extern "C" fn mouse_down(this: Id_, _cmd: Sel, event: Id_) {
-    mouse(this, event, MouseKind::Down);
+    mouse(this, event, MouseKind::Down, _cmd);
 }
 
 extern "C" fn mouse_up(this: Id_, _cmd: Sel, event: Id_) {
-    mouse(this, event, MouseKind::Up);
+    mouse(this, event, MouseKind::Up, _cmd);
 }
 
 extern "C" fn mouse_dragged(this: Id_, _cmd: Sel, event: Id_) {
-    mouse(this, event, MouseKind::Dragged);
+    mouse(this, event, MouseKind::Dragged, _cmd);
 }
 
 extern "C" fn mouse_moved(this: Id_, _cmd: Sel, event: Id_) {
-    mouse(this, event, MouseKind::Moved);
+    mouse(this, event, MouseKind::Moved, _cmd);
 }
 
 extern "C" fn mouse_entered(this: Id_, _cmd: Sel, event: Id_) {
-    mouse(this, event, MouseKind::Entered);
+    mouse(this, event, MouseKind::Entered, _cmd);
 }
 
 extern "C" fn mouse_exited(this: Id_, _cmd: Sel, event: Id_) {
-    mouse(this, event, MouseKind::Exited);
+    mouse(this, event, MouseKind::Exited, _cmd);
 }
 
 extern "C" fn scroll_wheel(this: Id_, _cmd: Sel, event: Id_) {

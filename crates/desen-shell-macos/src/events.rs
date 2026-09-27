@@ -63,6 +63,30 @@ pub fn button(number: i64) -> Option<PointerButton> {
     }
 }
 
+/// Which family of mouse handlers an event came to: the handler names
+/// the button of the left and right buttons, whatever `buttonNumber` a
+/// made-up event carries; the other buttons have their number.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ButtonHandler {
+    /// `mouseDown:`, `mouseUp:`.
+    Left,
+    /// `rightMouseDown:`, `rightMouseUp:`.
+    Right,
+    /// `otherMouseDown:`, `otherMouseUp:`, and the moves.
+    Other,
+}
+
+impl ButtonHandler {
+    /// The `buttonNumber` of the event.
+    pub fn button(self, reported: i64) -> i64 {
+        match self {
+            ButtonHandler::Left => 0,
+            ButtonHandler::Right => 1,
+            ButtonHandler::Other => reported,
+        }
+    }
+}
+
 /// The mouse event handlers of the view.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MouseKind {
@@ -322,6 +346,14 @@ mod tests {
     use MouseKind::*;
     use PointerButton::{Back, Forward, Middle, Primary, Secondary};
     use PointerPhase as P;
+
+    #[test]
+    fn the_handler_names_the_left_and_right_buttons() {
+        assert_eq!(ButtonHandler::Left.button(1), 0);
+        assert_eq!(ButtonHandler::Right.button(0), 1, "a made-up right press reports 0");
+        assert_eq!(ButtonHandler::Other.button(3), 3);
+        assert_eq!(button(ButtonHandler::Right.button(0)), Some(Secondary));
+    }
 
     #[test]
     fn button_numbers() {
