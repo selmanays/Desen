@@ -267,8 +267,11 @@ pub fn compare(operator: BinaryOp, a: &Value, b: &Value) -> EvalResult<bool> {
     })
 }
 
-/// Deep equality (05 §7.2). The count is the number of value nodes
-/// compared, which `==`, `!=` and `in` charge as steps (05 §13.4).
+/// Deep equality (05 §7.2): records as maps, lists in order, things by
+/// identity, and a number equal to the length or angle it widens to. Unlike
+/// `Value`'s own equality, which keeps kinds apart, this is the language's
+/// `==`. The count is the number of value nodes compared, which `==`, `!=`
+/// and `in` charge as steps (05 §13.4).
 pub fn equal_counting(a: &Value, b: &Value, count: &mut u64) -> bool {
     let mut stack: Vec<(&Value, &Value)> = vec![(a, b)];
     while let Some((a, b)) = stack.pop() {
