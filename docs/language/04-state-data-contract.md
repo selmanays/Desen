@@ -620,7 +620,7 @@ sample summarize
 | `headers` | statik header'lar: adından metin değerine bir object |
 | `credentials` | adlandırılmış gizli slot'lar; her biri `{ header, format, persist }`. `format` `{value}` içerir. `persist` default olarak `true`'dur. (D4511) |
 | `cookies` | default `false`. `true` iken request'ler cookie gönderir ve saklar: web'de tarayıcının credential modu, native shell'lerde API origin'leri için app başına bir cookie jar. |
-| `timeout` | cevap header'ları gelene kadar ms; default `30000`. Stream'lerin toplam timeout'u yoktur. |
+| `timeout` | cevap header'ları gelene kadar ms; default `30000`; pozitif bir tamsayıdır (D4501). Stream'lerin toplam timeout'u yoktur. |
 | `fields` | genel alan yeniden adlandırmaları (§11.3) |
 | `media` | uzak media için izinli origin'ler. Yoksa her `https` origin'i, `[]` ise hiçbiri ([09](09-engine-publish-security.md)). |
 | `data`, `actions` | üye adıyla anahtarlanmış entry'ler, üyenin türüne uyan bölümde (D4504) |
@@ -670,7 +670,7 @@ Binding adapter core'un bir parçasıdır. `bindings.json`'u okur, dili hiç oku
 4. **JSON body.** Body param'larından bir object'tir; §10'daki eşlemeyle ve `fields` ile kurulur. Body param'ı olmayan bir request body göndermez.
 5. **`root`.** Param'ın JSON'u bütün body olarak gönderilir. En çok bir param `root`'tur ve o zaman başka body param'ı olmaz (D4505). Multipart ile yazılmaz (D4508).
 6. **Multipart body.** Her body param'ı bir part'tır. Bir `file` adı ve MIME type'ıyla bir file part'ıdır. Bir `list<file>` her file için aynı adla bir part'tır. Diğer değerler JSON text part'larıdır.
-7. **Header'lar.** Sırasıyla: statik `headers`, değeri olan her credential slot'unun `format`'ıyla kurulan header'ı, sonra `header:` param'ları. Bir `header:` param'ı metin biçimiyle gönderilir, `none` ise yazılmaz; bir list ya da record D4505'tir. `Content-Type` ve `Accept`'i adapter kendisi koyar; bu adlarla bir statik header ya da `header:` param'ı D4505'tir.
+7. **Header'lar.** Sırasıyla: statik `headers`, sonra `header:` param'ları; değeri olan her credential slot'unun `format`'ıyla kurulan header'ı shell en sona ekler ([09](09-engine-publish-security.md) §5.4 madde 3). Bir `header:` param'ı metin biçimiyle gönderilir, `none` ise yazılmaz; bir list ya da record D4505'tir. `Content-Type` ve `Accept`'i adapter kendisi koyar; bu adlarla bir statik header ya da `header:` param'ı D4505'tir.
 
 ### 12.2 Cevap
 

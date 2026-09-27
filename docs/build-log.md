@@ -4,6 +4,13 @@ MVP'nin inşası sırasında yapılanların kısa kaydı. En yeni kayıt en üst
 
 ## 2026-09-27
 
+**17:40 — MVP 2 A1, web HTTP taşıması birleşti.**
+- `http` request'i sınıra ve web wire'ına eklendi (etiket 15; eski fixture'lar baytı baytına aynı).
+- Web shell request'i fetch ile gönderiyor: head gelene kadar timeout, `http-cancel`, `credentials: omit`, önbellek yok, sıralı response parçaları, multipart ve WebSocket. Sadece https ve loopback http gidiyor.
+- `?bindings=` load mesajıyla iletiliyor; verilmezse yükleme yolu aynı.
+- Playground'un çıktıları değişmedi (deneme kapısı yeşil). Canlı denemede GET 200, POST 201, 409, timeout ve iptal doğru.
+- İnceleme testleri 19 kasıtlı bozmayla sınadı; 16'sını yakaladılar. Core yanıtları A4'e kadar okumuyor; macOS'un HTTP gönderimi A4'ten önce ayrı bir adım.
+
 **16:13 — macOS shell'in temeli ve MVP 2'nin S0 aşaması birleşti.** 1.091 test geçiyor, `scripts/check.sh` ve deneme kapısı yeşil.
 - **macOS shell (1. parti).**
   - AppKit'e hiçbir kütüphane olmadan, doğrudan Objective-C runtime'ı üzerinden bağlanıyor. Bağımsız bir inceleme bütün `unsafe` blokları doğru buldu: çağrı imzaları, bellek, ana thread ve ömürler.
