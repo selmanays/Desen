@@ -3,8 +3,12 @@
 //!
 //! `check_package` checks a parsed package and returns its sorted
 //! diagnostics, located on the canonical text of each file (10 §2.2).
+//! `check_files` is `parse-package` followed by `check`, for a folder's
+//! bytes (what `desen check` and the engine's `load` need).
 //! `check_value` is `check-value(key, source)` of 05 §15.9: one value of a
-//! key, checked without a package, so names are `any`.
+//! key, checked without a package, so names are `any`; `CheckedValue::
+//! to_value` is the `{ value, diagnostics }` record the language sees.
+//! `package_types` gives a package's named types for the runtime's casts.
 //!
 //! The checker works on the normal form N(d) of the document (08 §5): it
 //! reports D6202 where the document differs from it and checks N(d), whose
