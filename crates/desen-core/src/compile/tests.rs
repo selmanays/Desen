@@ -152,7 +152,7 @@ fn keys_filters_and_triggers() {
 #[test]
 fn an_each_source_that_reads_its_own_alias_lowers() {
     // 05 §6.1 item 8: the source does not see the line's own aliases, so
-    // `$x` is D1006 here; lowering still ends.
+    // `$x` is D1006 here; lowering still ends, with no static element type.
     let package = package_of(&[
         ("package.dsn", "desen 1\n\npackage a/b\n  version: \"0.0.0\"\n  engine: \"1.0\"\n  entry: s\n"),
         (
@@ -163,7 +163,7 @@ fn an_each_source_that_reads_its_own_alias_lowers() {
     ]);
     let program = Program::new(&package).unwrap();
     let row = program.def(find(&program, "screens/s.dsn#s/row")).unwrap();
-    assert_eq!(row.repeat.as_ref().unwrap().default_key, DefaultKey::Item);
+    assert_eq!(row.repeat.as_ref().unwrap().default_key, DefaultKey::Dynamic);
     let cell = program.def(find(&program, "screens/s.dsn#s/cell")).unwrap();
-    assert_eq!(cell.repeat.as_ref().unwrap().default_key, DefaultKey::Item);
+    assert_eq!(cell.repeat.as_ref().unwrap().default_key, DefaultKey::Dynamic);
 }

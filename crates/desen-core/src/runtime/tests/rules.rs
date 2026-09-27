@@ -370,6 +370,48 @@ fn a_key_rename_keeps_the_copy_and_its_state() {
     assert!(h.diagnostics().is_empty());
 }
 
+/// 03 §8.3 item 1, 07 §9 item 3: a keyed named element type keys its copies
+/// by its key field whatever expression gives the source, so editing
+/// another field keeps each copy and its state. With an `any` source, a
+/// record of a keyed type is keyed by that type's field; a record of none
+/// is reported rather than keyed silently by the whole record.
+#[test]
+fn default_keys_follow_the_element_type() {
+    let row = "    interaction.pointer.click: increment $n\n    state.local: { $n = 0 }\n";
+    let package = package(
+        "s",
+        &[
+            ("types.dsn", "type Todo key id\n  id: text\n  title: text\n"),
+            (
+                "screens/s.dsn",
+                &format!(
+                    "thing s\n  interaction.pointer.click: [\n    set $items[id: \"a\"].title = \"Z\",\n    \
+                     set $loose = [{{ id: \"a\", title: \"Z\" }}],\n  ]\n  \
+                     state.local: {{\n    $items: list<Todo> = [{{ id: \"a\", title: \"A\" }}],\n    \
+                     $loose: any = [{{ id: \"a\", title: \"A\" }}],\n    $bare: any = [{{ x: 1 }}],\n  }}\n\n  \
+                     thing joined\n{row}    structure.each: concat($items, [])\n\n  \
+                     thing chosen\n{row}    structure.each: $items ?? []\n\n  \
+                     thing loose\n{row}    structure.each: $loose\n\n  \
+                     thing bare\n    structure.each: $bare\n"
+                ),
+            ),
+        ],
+    );
+    let errors: Vec<_> = crate::check::check_package(&package).into_iter().filter(|d| d.is_error()).collect();
+    assert!(errors.is_empty(), "{errors:#?}");
+    let mut h = Harness::launch(&package);
+    let copies = ["joined", "chosen", "loose"].map(|n| h.find(&format!("screens/s.dsn#s/{n}[\"a\"]")));
+    for copy in copies {
+        h.click(copy);
+    }
+    for copy in copies {
+        assert!(h.rt.is_mounted(copy), "editing the title keeps the copy");
+        assert_eq!(h.state(copy, "n"), Value::Number(1.0));
+    }
+    h.find("screens/s.dsn#s/bare[{ x%3A 1 }]");
+    assert!(h.diagnostics().iter().any(|d| d.starts_with("D3302 screens/s.dsn#s/bare")));
+}
+
 #[test]
 fn unsupported_actions_roll_back_and_are_reported() {
     let package = package(

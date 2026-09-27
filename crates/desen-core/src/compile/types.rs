@@ -1,17 +1,12 @@
-//! The package's named types and the small static typing the runtime needs:
-//! the element type of a `structure.each` source, for its default key
-//! (03 §8.3 item 1).
+//! The package's named types, for the runtime's casts and type tests.
 
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
-use super::{DefId, Program};
 use crate::syntax::document::{Package, TypeDecl};
-use crate::syntax::node::Node;
 use crate::types::engine::EngineTypes;
 use crate::types::lower::{NameContext, lower, lower_text};
 use crate::types::{NamedType, Type, TypeEnv, TypeName};
-use crate::value::Value;
 
 /// The named types a running package sees: its own (`types.dsn`,
 /// `contract.dsn`) and the engine's `desen::` types.
@@ -45,6 +40,12 @@ impl ProgramTypes {
             Type::Named(name) => self.named(name),
             _ => None,
         }
+    }
+
+    /// The package's named types that declare a `key` (03 §8.3 item 1), in
+    /// name order.
+    pub fn keyed(&self) -> impl Iterator<Item = &NamedType> {
+        self.package.values().filter(|t| t.key.is_some())
     }
 
     /// `ty` with named types unfolded until it is not a name.
@@ -151,142 +152,4 @@ fn register_schema_types(engine: &mut EngineTypes) {
             engine.insert("SchemaEntry", Type::record(fields));
         }
     }
-}
-
-const MAX_DEPTH: u32 = 32;
-
-/// The element type of the `structure.each` source of `def`, when it can be
-/// read from declared types; `None` otherwise.
-pub(super) fn element_type(program: &Program, def: DefId, source: &Value) -> Option<Type> {
-    source_element(program, def, source, 0)
-}
-
-/// The source is typed from the thing's lexical parent: it does not see its
-/// own line's aliases (05 §6.1 item 8) and runs in the parent's scope.
-/// `depth` goes on through aliases, so a source that reaches itself ends.
-fn source_element(program: &Program, def: DefId, source: &Value, depth: u32) -> Option<Type> {
-    let parent = program.def(def)?.parent?;
-    let ty = type_of(program, parent, source, depth + 1)?;
-    match program.types.unfold(&ty.non_optional()) {
-        Type::List(element) | Type::Map(element) => Some(*element),
-        _ => None,
-    }
-}
-
-/// The static type of an lvalue-like expression, list literal or
-/// element-preserving collection call.
-fn type_of(program: &Program, def: DefId, value: &Value, depth: u32) -> Option<Type> {
-    if depth > MAX_DEPTH {
-        return None;
-    }
-    match value {
-        Value::List(items) => literal_list_type(items),
-        Value::Text(_) => Some(Type::Text),
-        Value::Number(_) => Some(Type::Number),
-        Value::Boolean(_) => Some(Type::Boolean),
-        Value::Symbol(s) => Some(Type::symbols([&**s])),
-        Value::Expr(node) => match &**node {
-            Node::Var { name } => var_type(program, def, name, depth + 1),
-            Node::Member { target, name } => {
-                let target = program.types.unfold(&type_of(program, def, target, depth + 1)?);
-                let optional = target.is_optional();
-                let field = match program.types.unfold(&target.non_optional()) {
-                    Type::Record(fields) => fields.iter().find(|f| f.name == *name).map(|f| f.ty.clone()),
-                    Type::Map(element) => Some(Type::optional(*element)),
-                    _ => None,
-                }?;
-                Some(if optional { Type::optional(field) } else { field })
-            }
-            Node::Index { target, .. } => {
-                match program.types.unfold(&type_of(program, def, target, depth + 1)?.non_optional()) {
-                    Type::List(element) | Type::Map(element) => Some(Type::optional(*element)),
-                    _ => None,
-                }
-            }
-            Node::Select { target, tree, .. } => {
-                let target = program.types.unfold(&type_of(program, def, target, depth + 1)?.non_optional());
-                let element = if *tree { children_element(program, &target) } else { list_element(&target) };
-                element.map(Type::optional)
-            }
-            Node::Call { function, args } => match &**function {
-                "filter" | "reverse" | "slice" | "sort" | "sort-by" | "unique" | "take" | "drop" => {
-                    type_of(program, def, args.first()?, depth + 1)
-                }
-                "tree-flatten" => {
-                    let root = program.types.unfold(&type_of(program, def, args.first()?, depth + 1)?);
-                    children_element(program, &root.non_optional()).map(Type::list)
-                }
-                _ => None,
-            },
-            _ => None,
-        },
-        _ => None,
-    }
-}
-
-fn list_element(ty: &Type) -> Option<Type> {
-    match ty {
-        Type::List(element) => Some((**element).clone()),
-        _ => None,
-    }
-}
-
-/// The node type `N` of a tree type's `children: list<N>` field.
-fn children_element(program: &Program, ty: &Type) -> Option<Type> {
-    match program.types.unfold(ty) {
-        Type::Record(fields) => {
-            let children = fields.iter().find(|f| &*f.name == "children")?;
-            list_element(&program.types.unfold(&children.ty.non_optional()))
-        }
-        _ => None,
-    }
-}
-
-fn literal_list_type(items: &[Value]) -> Option<Type> {
-    if items.iter().all(|v| matches!(v, Value::Symbol(_))) {
-        let names: Vec<&str> =
-            items.iter().filter_map(|v| if let Value::Symbol(s) = v { Some(&**s) } else { None }).collect();
-        return Some(Type::list(Type::symbols(names)));
-    }
-    let first = items.first()?;
-    let element = match first {
-        Value::Text(_) => Type::Text,
-        Value::Number(_) => Type::Number,
-        Value::Boolean(_) => Type::Boolean,
-        Value::Color(_) => Type::Color,
-        _ => return None,
-    };
-    let same = items.iter().all(|v| std::mem::discriminant(v) == std::mem::discriminant(first));
-    same.then(|| Type::list(element))
-}
-
-/// The declared type of `$name` seen from `def` (05 §6.1 within one file).
-fn var_type(program: &Program, def: DefId, name: &str, depth: u32) -> Option<Type> {
-    let mut at = Some(def);
-    while let Some(id) = at {
-        let d = program.def(id)?;
-        if let Some(repeat) = &d.repeat {
-            if *repeat.item == *name {
-                return source_element(program, id, &repeat.source, depth);
-            }
-            if repeat.index.as_deref() == Some(name) {
-                return Some(Type::Number);
-            }
-        }
-        if let Some(p) = d.layer.params.iter().find(|p| &*p.name == name) {
-            return Some(p.ty.clone());
-        }
-        if let Some(l) = d.layer.locals.iter().find(|l| &*l.name == name) {
-            return Some(l.ty.clone());
-        }
-        if let Some(v) = d.layer.derived.iter().find(|v| &*v.name == name) {
-            return match &v.ty {
-                Some(ty) => Some(ty.clone()),
-                None if depth < MAX_DEPTH => type_of(program, id, &v.value, depth + 1),
-                None => None,
-            };
-        }
-        at = d.parent;
-    }
-    None
 }

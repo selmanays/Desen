@@ -7,8 +7,9 @@ use std::rc::Rc;
 
 use super::env::PackageTypes;
 use super::locate::{TextMap, entry_identity, member_identity};
-use super::model::{DeclKind, FileDoc, Model, ThingInfo, file_docs, member_id};
+use super::model::{DeclKind, FileDoc, Model, ThingInfo, file_docs, member_id, unprinted_file_docs};
 use super::types::Place;
+use super::typing::Typing;
 use super::{At, Checker, Cx, EventTy, Site};
 use crate::diag::{Diagnostic, Edit, EditOp, Fix, sort_and_dedup};
 use crate::syntax::document::{File, FileKind, Member, Package, ThingTree, TypeDecl};
@@ -39,6 +40,21 @@ pub(crate) fn check(package: &Package) -> Vec<Diagnostic> {
 pub fn package_types(package: &Package) -> PackageTypes {
     let docs = file_docs(normalize_package(package));
     build_types(&docs, &mut Vec::new())
+}
+
+/// The static types the runtime needs (`Typing`): the walk of `check` over
+/// the package's trees, recording instead of reporting.
+pub fn type_package(package: &Package) -> Typing {
+    let docs = unprinted_file_docs(package.clone());
+    let types = build_types(&docs, &mut Vec::new());
+    let model = Model::new(&docs);
+    let empty = TextMap::empty();
+    let mut checker = Checker::new(Some(&model), &types, &empty);
+    checker.typing = Some(Typing::default());
+    for index in 0..model.trees.len() {
+        checker.tree(index);
+    }
+    checker.typing.unwrap_or_default()
 }
 
 /// Checks a package whose files `unparsed` did not parse (10 §2.5 item 4).

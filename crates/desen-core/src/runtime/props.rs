@@ -588,6 +588,40 @@ fn mounted(cx: &mut Cx<'_>, g: &mut G, copy: CopyId) -> EvalResult<Value> {
     Ok(Value::Boolean(true))
 }
 
+/// The default key of an item whose element type the checker could not
+/// give (03 §8.3 item 1): a scalar or a symbol keys itself; a record is
+/// keyed by the `key` field of the package's keyed named types it is a
+/// value of, with no fields beyond theirs (a runtime value has its type's
+/// exact shape, 05 §3.8 item 4). `None` when no keyed type fits, or two
+/// fitting types have different key fields.
+fn dynamic_key(program: &crate::compile::Program, item: &Value) -> Option<Value> {
+    match item {
+        Value::Text(_) | Value::Number(_) | Value::Boolean(_) | Value::Color(_) | Value::Symbol(_) => {
+            Some(item.clone())
+        }
+        Value::Record(record) => {
+            let mut found: Option<&Rc<str>> = None;
+            for named in program.types.keyed() {
+                let crate::types::Type::Record(fields) = program.types.unfold(&named.definition) else {
+                    continue;
+                };
+                let own_fields = record.iter().all(|(k, _)| fields.iter().any(|f| f.name == *k));
+                let ty = crate::types::Type::Named(named.name.clone());
+                if !own_fields || !evaluate::fits(item, &ty, &program.types) {
+                    continue;
+                }
+                match (found, &named.key) {
+                    (Some(field), Some(key)) if field != key => return None,
+                    (_, Some(key)) => found = Some(key),
+                    (_, None) => {}
+                }
+            }
+            found.and_then(|field| record.get(field).cloned())
+        }
+        _ => None,
+    }
+}
+
 /// A `structure.each` source as `[key, item, index]` triples (03 §8,
 /// 07 §9): evaluated in the scope of the thing's lexical parent, keys with
 /// the item aliases bound.
@@ -630,6 +664,27 @@ fn source(cx: &mut Cx<'_>, g: &mut G, slot: SlotId) -> EvalResult<Value> {
                 (DefaultKey::Field(field), Value::Record(record)) => {
                     record.get(field).cloned().unwrap_or(Value::None)
                 }
+                (DefaultKey::Dynamic, _) => match dynamic_key(&program, &item) {
+                    Some(key) => key,
+                    None => {
+                        // D3302's case reached at runtime: the copy is still
+                        // keyed, by its whole item, but not silently.
+                        let origin = Origin {
+                            identity: Rc::from(program.identity(def.id).as_str()),
+                            file: program.file_path(def.id),
+                        };
+                        cx.w.report(
+                            "D3302",
+                            format!(
+                                "A `structure.each` item {} has no default key; add `key` with a text, \
+                                 number or symbol.",
+                                crate::eval::ops::kind_name(&item)
+                            ),
+                            Some(origin),
+                        );
+                        item.clone()
+                    }
+                },
                 _ => item.clone(),
             },
         };

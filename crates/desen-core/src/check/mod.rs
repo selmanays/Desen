@@ -34,6 +34,7 @@ mod names;
 mod package;
 mod sig;
 mod types;
+mod typing;
 mod value;
 
 #[cfg(test)]
@@ -44,7 +45,8 @@ use std::rc::Rc;
 
 pub use crate::eval::diagnostic_value;
 pub use env::{PackageTypes, engine_types};
-pub use package::{check_files, package_types};
+pub use package::{check_files, package_types, type_package};
+pub use typing::{EachKey, Typing};
 pub use value::{CheckedValue, check_value, diagnostic_json, diagnostics_value};
 
 use crate::diag::{Diagnostic, Location};
@@ -241,6 +243,8 @@ pub(crate) struct Checker<'a> {
     pub loose: bool,
     /// Nesting depth of the walk, to stay far from the stack's end.
     pub depth: u32,
+    /// What `typing` records for the runtime, when it is the walk.
+    pub typing: Option<Typing>,
 }
 
 /// Values nest at most 128 deep (01 §2); this leaves room for the walk.
@@ -264,6 +268,7 @@ impl<'a> Checker<'a> {
             cycles: std::collections::BTreeSet::new(),
             loose: model.is_none(),
             depth: 0,
+            typing: None,
         }
     }
 

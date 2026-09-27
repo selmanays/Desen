@@ -1069,6 +1069,16 @@ impl Checker<'_> {
             );
         }
         let default_key = self.default_key(&element, is_map);
+        if key.is_none()
+            && let Some(site) = site
+        {
+            let each_key = match default_key.as_deref() {
+                Some("") => super::EachKey::Item,
+                Some(field) => super::EachKey::Field(Rc::from(field)),
+                None => super::EachKey::None,
+            };
+            self.record_each_key(site, each_key);
+        }
         match key {
             Some(k) => {
                 let mut key_cx = Cx::new(site, EventTy::Missing).reactive(true);

@@ -113,6 +113,16 @@ pub(crate) struct Model<'d> {
 
 /// Splits a normalized package into files and prints each one.
 pub(crate) fn file_docs(package: Package) -> Vec<FileDoc> {
+    split_files(package, true)
+}
+
+/// Splits a package into files without printing them: for a walk that
+/// locates nothing (`typing`).
+pub(crate) fn unprinted_file_docs(package: Package) -> Vec<FileDoc> {
+    split_files(package, false)
+}
+
+fn split_files(package: Package, print: bool) -> Vec<FileDoc> {
     let mut files = Vec::new();
     let Package { language, manifest, contract, types, variables, screens, templates, samples } = package;
     files.push(("package.dsn".to_string(), File::Package { language, manifest }));
@@ -140,7 +150,8 @@ pub(crate) fn file_docs(package: Package) -> Vec<FileDoc> {
         .map(|(path, file)| {
             // Printing after the move keeps the spans' addresses valid: the
             // nodes live in heap buffers that moving a `File` does not touch.
-            let text = match format_file_spans(&file) {
+            let printed = if print { format_file_spans(&file) } else { None };
+            let text = match printed {
                 Some((text, spans)) => TextMap::new(text, spans),
                 None => TextMap::empty(),
             };
