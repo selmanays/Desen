@@ -503,7 +503,9 @@ impl InputState {
         let target = hit.and_then(|h| cx.tree().chain(h).find(|&t| cx.tree().active(t)));
         let mut prevented = false;
         if let Some(target) = target {
-            let page = Point { x: 0.0, y: 0.0 };
+            // A page is the window's length here: the scroller that takes
+            // the wheel is chosen after the dispatch (S8).
+            let page = Point { x: cx.env.viewport.width as f32, y: cx.env.viewport.height as f32 };
             let wheel = wheel_delta_px(input, cx.env.scroll_line, page);
             let payload = Payload::default()
                 .call("position", point_call(input.position))
@@ -541,12 +543,30 @@ impl InputState {
         cx.begin(TaskKind::Input { activation });
         self.keys.set_modifiers(input.modifiers);
         let focused = self.focused(cx);
+        // Escape during a claimed gesture ends the gesture and reaches no
+        // key (06 §5.6 item 7).
+        let mut steps = Vec::new();
+        if press && input.key == "Escape" && self.pointer.escape(&mut steps) {
+            self.keys.key_down(input, None);
+            self.run_steps(cx, &mut steps, false);
+            cx.out.consumed = true;
+            cx.drain();
+            cx.end();
+            self.follow_ups(cx);
+            return;
+        }
         let target = if press {
             focused.unwrap_or(root)
         } else {
             match self.keys.key_up(input) {
                 Some(t) if cx.tree().can_receive(t) => t,
-                _ => focused.unwrap_or(root),
+                Some(_) => focused.unwrap_or(root),
+                // Its press was never dispatched: neither is the release
+                // (06 §6.1 item 1).
+                None => {
+                    cx.end();
+                    return;
+                }
             }
         };
         if press {

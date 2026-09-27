@@ -33,6 +33,8 @@ pub struct Running {
     names: Names,
     /// Each `structure.each`'s number, by its copies' parent and definition.
     groups: BTreeMap<(ThingRef, DefId), u32>,
+    /// The number the next `each` gets; numbers are never reused.
+    next_group: u32,
     modality: Option<Modality>,
 }
 
@@ -42,7 +44,13 @@ impl Running {
     pub fn new(package: &Package) -> Result<Running, CompileError> {
         let mut runtime = Runtime::new(package)?;
         runtime.set_check_value(Box::new(|key, source| Ok(check::check_value(key, source).to_value())));
-        Ok(Running { runtime, names: Names::default(), groups: BTreeMap::new(), modality: None })
+        Ok(Running {
+            runtime,
+            names: Names::default(),
+            groups: BTreeMap::new(),
+            next_group: 0,
+            modality: None,
+        })
     }
 
     pub fn runtime(&self) -> &Runtime {
@@ -267,8 +275,14 @@ impl Scene for Running {
             // copies of one `each` share their parent and definition.
             let each = match (info.parent, self.runtime.def(info.thing)) {
                 (Some(p), Some(def)) if info.identity.ends_with(']') => {
-                    let next = u32::try_from(self.groups.len()).unwrap_or(u32::MAX);
-                    let group = *self.groups.entry((p, def)).or_insert(next);
+                    let group = match used.get(&(p, def)).or_else(|| self.groups.get(&(p, def))) {
+                        Some(&group) => group,
+                        None => {
+                            let group = self.next_group;
+                            self.next_group = self.next_group.wrapping_add(1);
+                            group
+                        }
+                    };
                     used.insert((p, def), group);
                     Some(group)
                 }

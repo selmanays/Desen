@@ -286,6 +286,20 @@ fn add_a_thing_and_give_it_text_from_the_properties_panel() {
     let panel = p.engine.find(&format!("{ROOT}/properties-panel")).expect("the Properties panel opened");
     let panel_box = p.engine.bounds(panel).unwrap();
     assert_eq!((panel_box.x, panel_box.width), (960.0, 320.0));
+    // The rows are copies of one `each` under a virtualizing panel: the
+    // ones far below the window are culled (S7).
+    let rows: Vec<u64> = p.engine.pipeline().things().collect();
+    let culled = rows
+        .iter()
+        .filter(|&&t| {
+            p.engine.identity(t).is_some_and(|i| i.contains("/properties-panel/row[") && !i.contains("/."))
+        })
+        .filter(|&&t| {
+            let pipeline = p.engine.pipeline();
+            pipeline.node_of(t).and_then(|n| pipeline.layout().node(n)).is_some_and(|n| n.culled)
+        })
+        .count();
+    assert!(culled > 100, "most rows are culled: {culled}");
     // Scroll the panel to the `content.text.value` row, then click its field.
     let field_of = |p: &Direct| {
         p.find(|i| i.contains("/properties-panel/row[") && i.ends_with("content.text.value\"]/.field"))
