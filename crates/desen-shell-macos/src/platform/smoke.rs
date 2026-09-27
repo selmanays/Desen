@@ -15,8 +15,8 @@ use std::rc::Rc;
 use std::sync::OnceLock;
 
 use desen_frame::{
-    InputKind, Modifiers, Os, Point, PointerInput, PointerPhase, PointerType, ShellKind, WheelInput,
-    WheelSource, WheelUnit,
+    GesturePhase, InputKind, Modifiers, Os, Point, PointerInput, PointerPhase, PointerType, ShellKind,
+    WheelInput, WheelSource, WheelUnit,
 };
 
 use super::appkit::{self, NSApplication, NSEvent, NSWindow};
@@ -65,6 +65,8 @@ pub struct Smoke {
     mark: Cell<usize>,
     value: Cell<f64>,
     flag: Cell<bool>,
+    /// A frame's bytes to compare with a later one.
+    before: RefCell<Vec<u8>>,
     timers: RefCell<Vec<Id<NSTimer>>>,
 }
 
@@ -161,6 +163,7 @@ pub fn start(
         mark: Cell::new(0),
         value: Cell::new(0.0),
         flag: Cell::new(false),
+        before: RefCell::new(Vec::new()),
         timers: RefCell::new(Vec::new()),
     };
     let boxed = Box::into_raw(Box::new(smoke));
@@ -246,6 +249,7 @@ fn steps() -> Vec<(&'static str, Step)> {
         ("click", click),
         ("drop", drop_thing),
         ("capture", capture),
+        ("scroll", scroll),
         ("end", end),
     ]
 }
@@ -658,6 +662,118 @@ fn capture(smoke: &Smoke) -> Result<Progress, String> {
     let order: Vec<PointerPhase> = answers.iter().map(|a| a.0).collect();
     if order != [Down, Move, Move, Up, Leave] {
         return Err(format!("the capture came back as {answers:?}"));
+    }
+    Ok(Progress::Done)
+}
+
+/// One scroll event: a mouse-wheel notch of `dy` lines, or a trackpad
+/// movement of `dy` px with Quartz's gesture and momentum phases.
+struct Scroll {
+    dy: i32,
+    trackpad: bool,
+    phase: i64,
+    momentum: i64,
+}
+
+/// Scroll events made the way the system makes them (a Quartz event with
+/// its continuous, phase and momentum fields, then `eventWithCGEvent:`)
+/// pan the canvas: a wheel notch, then a trackpad gesture with its end
+/// and inertia. They reach the view's `scrollWheel:`: an event made from a
+/// Quartz event belongs to no window, and AppKit's window dispatch would
+/// hit-test its screen position as a window position.
+fn scroll(smoke: &Smoke) -> Result<Progress, String> {
+    use quartz::{
+        CG_MOMENTUM_BEGIN, CG_MOMENTUM_CONTINUE, CG_MOMENTUM_END, CG_SCROLL_BEGAN, CG_SCROLL_CHANGED,
+        CG_SCROLL_ENDED,
+    };
+    if smoke.stage.get() == 0 {
+        smoke.mark.set(smoke.trace.sent.borrow().len());
+        smoke.value.set(smoke.trace.frames.borrow().len() as f64);
+        let before = smoke.view.with_state(|s| s.frame_image()).flatten().ok_or("no frame")?;
+        *smoke.before.borrow_mut() = before.bytes.to_vec();
+        let pad = |dy, phase, momentum| Scroll { dy, trackpad: true, phase, momentum };
+        let events = [
+            Scroll { dy: -1, trackpad: false, phase: 0, momentum: 0 },
+            pad(-4, CG_SCROLL_BEGAN, 0),
+            pad(-6, CG_SCROLL_CHANGED, 0),
+            pad(-6, CG_SCROLL_CHANGED, 0),
+            pad(-6, CG_SCROLL_CHANGED, 0),
+            pad(0, CG_SCROLL_ENDED, 0),
+            pad(-8, 0, CG_MOMENTUM_BEGIN),
+            pad(-4, 0, CG_MOMENTUM_CONTINUE),
+            pad(0, 0, CG_MOMENTUM_END),
+        ];
+        let view = smoke.view.as_object();
+        let point = NSPoint { x: f64::from(CANVAS.x), y: f64::from(CANVAS.y) };
+        // SAFETY: the view is live and in the window; main thread.
+        let location = unsafe { appkit::view_point_to_window(view, point) };
+        let global = smoke.window.point_to_display(location).ok_or("no screen")?;
+        for e in events {
+            let cg = quartz::scroll_event(global, e.dy, e.trackpad, e.phase, e.momentum)
+                .ok_or("no scroll event")?;
+            // SAFETY: `cg` is a live CGEvent.
+            let event = unsafe { NSEvent::from_cg(cg.as_ptr()) }.map_err(|e| e.to_string())?;
+            // SAFETY: `scrollWheel:` takes one NSEvent.
+            unsafe { send::<_, ()>(view, sel!(c"scrollWheel:"), (event.as_object(),)) };
+        }
+        smoke.stage.set(1);
+        return Ok(Progress::Wait);
+    }
+    let Some(inputs) = answered(smoke, smoke.mark.get()) else { return Ok(Progress::Wait) };
+    let wheels: Vec<(Option<GesturePhase>, bool, f32, WheelSource, WheelUnit, bool)> = inputs
+        .iter()
+        .filter_map(|(_, kind, consumed)| match kind {
+            InputKind::Wheel(w) => Some((w.phase, w.momentum, w.delta.y, w.source, w.unit, *consumed)),
+            _ => None,
+        })
+        .collect();
+    use GesturePhase::{Begin, Change, End};
+    let shape: Vec<(Option<GesturePhase>, bool)> = wheels.iter().map(|w| (w.0, w.1)).collect();
+    let expected = [
+        (None, false),
+        (Some(Begin), false),
+        (Some(Change), false),
+        (Some(Change), false),
+        (Some(Change), false),
+        (Some(End), false),
+        (None, true),
+        (None, true),
+    ];
+    if shape != expected {
+        return Err(format!("the wheel inputs were {wheels:?}"));
+    }
+    if (wheels[0].3, wheels[0].4) != (WheelSource::Mouse, WheelUnit::Line) || wheels[0].2 <= 0.0 {
+        return Err(format!("the notch came as {:?}", wheels[0]));
+    }
+    if wheels[1..].iter().any(|w| (w.3, w.4) != (WheelSource::Trackpad, WheelUnit::Px)) {
+        return Err(format!("the trackpad came as {wheels:?}"));
+    }
+    if wheels[5].2 != 0.0 {
+        return Err(format!("the end moved: {:?}", wheels[5]));
+    }
+    if let Some(w) = wheels.iter().find(|w| !w.5) {
+        return Err(format!("the canvas did not take {w:?}"));
+    }
+    // A window-less event's screen position lands where it was aimed.
+    let misplaced = inputs.iter().find_map(|(_, kind, _)| match kind {
+        InputKind::Wheel(w)
+            if (w.position.x - CANVAS.x).abs() > 0.5 || (w.position.y - CANVAS.y).abs() > 0.5 =>
+        {
+            Some(w.position)
+        }
+        _ => None,
+    });
+    if let Some(at) = misplaced {
+        return Err(format!("a scroll aimed at {CANVAS:?} arrived at {at:?}"));
+    }
+    let frames = smoke.trace.frames.borrow();
+    if frames.len() <= smoke.value.get() as usize {
+        return Ok(Progress::Wait);
+    }
+    drop(frames);
+    let after = smoke.view.with_state(|s| s.frame_image()).flatten().ok_or("no frame")?;
+    if after.bytes[..] == smoke.before.borrow()[..] {
+        return Err("the canvas did not move".into());
     }
     Ok(Progress::Done)
 }

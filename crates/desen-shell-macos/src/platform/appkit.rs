@@ -365,6 +365,27 @@ impl NSWindow {
         unsafe { send(self.as_object(), sel!(c"windowNumber"), ()) }
     }
 
+    /// Where a point of the window is in Quartz's global display
+    /// coordinates (top-left origin of the primary display).
+    pub fn point_to_display(&self, point: NSPoint) -> Option<ffi::CGPoint> {
+        let screen = self.rect_to_screen(NSRect { origin: point, size: NSSize::default() }).origin;
+        let cls = ClassRef::get(c"NSScreen").ok()?;
+        // SAFETY: `+screens` returns a +0 NSArray of NSScreens whose first
+        // is the primary display; `-frame` returns NSRect.
+        let primary: NSRect = unsafe {
+            let screens: *mut Object = send(cls.as_object(), sel!(c"screens"), ());
+            if screens.is_null() {
+                return None;
+            }
+            let first: *mut Object = send(screens, sel!(c"firstObject"), ());
+            if first.is_null() {
+                return None;
+            }
+            send(first, sel!(c"frame"), ())
+        };
+        Some(ffi::CGPoint { x: screen.x, y: primary.size.height - screen.y })
+    }
+
     /// The visible frame (without the menu bar and the Dock) of the
     /// window's screen, else of the main screen.
     pub fn visible_screen_frame(&self) -> Option<NSRect> {
