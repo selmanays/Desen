@@ -714,7 +714,7 @@ class WebShell {
       let source = 'trackpad';
       if (event.deltaMode !== 0) {
         source = 'mouse';
-      } else if (!event.ctrlKey && event.deltaX === 0 && Number.isInteger(event.deltaY)) {
+      } else if (event.deltaX === 0 && Number.isInteger(event.deltaY)) {
         const legacy = event.wheelDeltaY;
         if ((legacy && legacy % 120 === 0) || Math.abs(event.deltaY) >= 50) source = 'mouse';
       }
@@ -773,12 +773,13 @@ class WebShell {
       if (!sent) return;
       this.keysDown.delete(event.code || event.key);
       event.preventDefault();
-      this.input({ ...sent, phase: 'up', repeat: false, modifiers: modifiersOf(event) });
+      const release = (key) => this.input({ ...key, phase: 'up', text: null, repeat: false, modifiers: modifiersOf(event) });
+      release(sent);
       // macOS browsers swallow the releases of keys pressed with cmd held.
       if (sent.key === 'Cmd' && this.os === 'macos') {
         for (const [code, other] of this.keysDown) {
           this.keysDown.delete(code);
-          this.input({ ...other, phase: 'up', repeat: false, modifiers: modifiersOf(event) });
+          release(other);
         }
       }
       return;
@@ -1097,17 +1098,19 @@ async function instantiate(url) {
   }
 }
 
-// Spec 09 §7.3: after a failed load the shell tries the archive that last
-// loaded on this device.
+// Spec 09 §7.3: when the archive cannot be fetched or does not load, the
+// shell tries the archive that last loaded on this device.
 async function loadPackage(shell, archive) {
-  const loaded = shell.engine.load(now(), archive);
-  shell.panel.add('load', loaded.diagnostics);
   const cache = 'caches' in window ? await caches.open(LAST_GOOD_CACHE).catch(() => null) : null;
-  if (loaded.ok) {
-    await cache?.put('last-good', new Response(archive)).catch(() => {});
-    return true;
+  if (archive) {
+    const loaded = shell.engine.load(now(), archive);
+    shell.panel.add('load', loaded.diagnostics);
+    if (loaded.ok) {
+      await cache?.put('last-good', new Response(archive)).catch(() => {});
+      return true;
+    }
+    shell.panel.note(`package failed to load (${loaded.reason})`);
   }
-  shell.panel.note(`package failed to load (${loaded.reason})`);
   const previous = await cache?.match('last-good').catch(() => null);
   if (!previous) return false;
   const retry = shell.engine.load(now(), new Uint8Array(await previous.arrayBuffer()));
@@ -1128,7 +1131,10 @@ export async function start(options = {}) {
   try {
     const [instance, archive] = await Promise.all([
       instantiate(options.wasm ?? params.get('wasm') ?? 'desen_shell_web.wasm'),
-      fetchBytes(options.package ?? params.get('package') ?? 'app.dsnpkg'),
+      fetchBytes(options.package ?? params.get('package') ?? 'app.dsnpkg').catch((error) => {
+        panel.note(String(error));
+        return null;
+      }),
     ]);
     const shell = new WebShell({ engine: new Engine(instance), canvas, panel });
     shell.safeAreaProbe = document.getElementById('desen-safe-area');

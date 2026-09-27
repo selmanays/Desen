@@ -86,17 +86,18 @@ export function modifiersOf(event) {
  * (CapsLock, media keys, dead keys, IME processing, F13 and above).
  *
  * A character key is named by what it types without modifiers in the active
- * layout. `layoutMap` (navigator.keyboard.getLayoutMap(), Chromium only)
- * gives that directly; without it a shifted letter is lowercased and any
- * other modified character falls back to its US-QWERTY name.
+ * layout: `key` itself when no shift, alt or AltGr is held; otherwise
+ * `layoutMap` (navigator.keyboard.getLayoutMap(), Chromium only) gives it,
+ * and without one a shifted letter is lowercased and any other modified
+ * character falls back to its US-QWERTY name.
  */
 export function keyName({ key, code, shift, alt, altGraph }, layoutMap) {
   const named = NAMED.get(key);
   if (named) return named;
   if (typeof key !== 'string' || !isOneGrapheme(key)) return null;
+  if (!shift && !alt && !altGraph) return charName(key);
   const unmodified = layoutMap?.get?.(code);
   if (unmodified) return charName(unmodified);
-  if (!shift && !alt && !altGraph) return charName(key);
   const hasCase = key.toLowerCase() !== key.toUpperCase();
   if (hasCase && !alt && !altGraph) return charName(key);
   const physical = physicalName(code);
