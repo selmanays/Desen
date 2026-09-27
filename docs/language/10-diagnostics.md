@@ -554,11 +554,13 @@ Bütün R kodlarının aşaması `runtime`'dır.
 | R7211 | W | Further runtime diagnostics in this frame were suppressed. |
 | R7212 | W | The overlay layer limit was reached; `open` was ignored. |
 | R7213 | E | The embedding depth limit was exceeded; the embedded package shows nothing. |
+| R7214 | E | A thing would be deeper than THING_DEPTH in its thing tree; it was not mounted. |
 | R7301 | E | A contract value did not match its type in either direction (kind `shape`). |
 | R7302 | E | A contract member has no binding at runtime (kind `unbound`). |
 | R7303 | E | A response or chunk exceeded the size limit, or a JSON body needs the bytes of a `file` the core does not hold (kind `network`). |
 | R7401 | E | The package failed to load; the previous version runs. |
 | R7402 | E | An embedded package failed to load. |
+| R7403 | E | The package uses a construct this engine build does not implement; it was not loaded. |
 
 ### 6.4 Atanmayan numaralar
 

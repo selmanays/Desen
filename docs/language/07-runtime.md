@@ -457,6 +457,10 @@ Kurallar:
 
 Ancestor zincirinde, kendisi de sayılınca, aynı template'in RECURSION_DEPTH'ten fazla instance'ını oluşturacak bir instance mount edilmez ve R7204 verilir ([03](03-things.md) §10).
 
+### 8.7 Derinlik sınırı
+
+Bir screen ya da layer root'u 0 derinliğindedir, her child parent'ından bir derindir. Derinliği THING_DEPTH'i geçecek bir thing mount edilmez ve R7214 verilir; child'ları da mount edilmez. Böylece layout, boya ve isabet testi her zaman sınırlı bir ağaçta çalışır.
+
 ## 9. Keyed `structure.each` reconciliation
 
 1. Source her yeniden değerlendirildiğinde item'ların key'leri hesaplanır ([03](03-things.md) §8.3). Key'ler derin eşitlikle karşılaştırılır.
@@ -686,6 +690,7 @@ Bu sınırlar engine sabitleridir (§17); language major 1 içinde değişmez. H
 | Sınır | Değer | Aşılınca |
 |---|---|---|
 | RECURSION_DEPTH: bir ancestor zincirinde aynı template'in instance'ları | 64 | instance mount edilmez (R7204) |
+| THING_DEPTH: bir thing'in thing ağacındaki derinliği (§8.7) | 256 | thing mount edilmez (R7214) |
 | FOLLOW_UP_TRANSACTIONS: bir task'ın follow-up transaction'ları | 100 | §3.4 (R7202) |
 | EMIT_DEPTH: emit derinliği | 32 | emit atılır, değer devam eder (R7203, [06](06-behavior.md)) |
 | TASK_STEPS: bir task'ın VM adımları | 10,000,000 | çalışan savepoint geri alınır; task'ın kalan handler değerleri, watcher run'ları ve deferred body'leri atlanır; maintenance tamamlanır ama lifecycle değerlerini çalıştırmaz; built-in'ler çalışır (R7201) |

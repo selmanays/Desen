@@ -519,7 +519,7 @@ Core bir `load` mesajını şu sırayla işler:
 2. Archive'ı okur.
 3. Mini-reader `package.dsn`'in header'ını okur ([01](01-syntax.md)). Major'ü engine çalıştırmıyorsa yükleme başarısızdır (D6009).
 4. Manifest'i okur. Engine manifest'in `engine` değerini karşılamıyorsa (§8.3) yükleme başarısızdır.
-5. Compile cache'te hash ve engine version'ı için bir sonuç varsa onu kullanır. Yoksa package'ı parse eder ve kontrol eder; check error'ı olan bir package reddedilir. Sonra derler.
+5. Compile cache'te hash ve engine version'ı için bir sonuç varsa onu kullanır. Yoksa package'ı parse eder ve kontrol eder; check error'ı olan bir package reddedilir. Sonra derler. Language 1'in bir kısmını gerçekleyen bir engine build'i (ilk engine gibi, [mvp-subset.md](../mvp-subset.md)) derlerken package'ın kendi kodunda gerçeklemediği her yapıyı konumuyla bildirir (R7403) ve package'ı `engine` sebebiyle reddeder.
 6. `bindings`'i binding adapter'a verir. Geçersiz bir `bindings.json` yüklemeyi durdurmaz; her contract üyesi runtime'da `unbound` ile başarısız olur (R7302).
 7. `load-result { ok: true }` üretir ve `launch`'ı bekler.
 
@@ -673,7 +673,7 @@ Release, [decisions.md](../decisions.md)'deki temel kuralın app başına uygula
 
 | Komut | Yaptığı |
 |---|---|
-| `desen check [--bindings <file>] [--format text \| json]` | Package'ı kontrol eder ve diagnostic'leri yazar. `--bindings` verilirse o dosyaya karşı deploy check'i de çalıştırır. |
+| `desen check [--bindings <file>] [--format text \| json]` | Package'ı kontrol eder ve diagnostic'leri yazar. CLI'ın engine build'inin gerçeklemediği yapıları da bildirir (R7403, §7.3). `--bindings` verilirse o dosyaya karşı deploy check'i de çalıştırır. |
 | `desen fmt` | Vendor edilmemiş her `.dsn` dosyasını canonical metne yazar. Parser diagnostic'i olan dosyalara ([01](01-syntax.md)) ve D6204 veren belgeye dokunmaz. `engine`'i değiştirmez. |
 | `desen merge <base> <ours> <theirs> <path>` | Git merge driver'ı. Sonucu `<ours>`'a yazar. Node düzeyindeki algoritma ve conflict biçimi [08](08-document-editor.md)'dedir. |
 | `desen migrate` | N−1 major'ündeki package'ı CLI'ın engine major'ü N'ye yazar. Vendor edilmiş package'ları değiştirmez; N−1'den eski olanlar D6108'dir. |

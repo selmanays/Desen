@@ -511,4 +511,5 @@ Kodların tanımı [10-diagnostics](../10-diagnostics.md)'tedir. Bu alanlarda ş
 | R7204 | Template recursion derinliği aşıldı; instance mount edilmedi. |
 | R7208 | Uçuşta çok fazla request var; handle başarısız oldu. |
 | R7213 | Gömme derinliği aşıldı; gömülü package hiçbir şey göstermez. |
+| R7214 | Thing ağacının derinlik sınırı aşıldı; thing mount edilmedi. |
 | R7402 | Gömülü bir package yüklenemedi. |

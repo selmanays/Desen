@@ -269,9 +269,11 @@ pub(super) static REGISTRY: &[CodeInfo] = &[
     CodeInfo { code: "R7211", severity: Severity::Warning, stage: Stage::Runtime, meaning: "Further runtime diagnostics in this frame were suppressed." },
     CodeInfo { code: "R7212", severity: Severity::Warning, stage: Stage::Runtime, meaning: "The overlay layer limit was reached; `open` was ignored." },
     CodeInfo { code: "R7213", severity: Severity::Error, stage: Stage::Runtime, meaning: "The embedding depth limit was exceeded; the embedded package shows nothing." },
+    CodeInfo { code: "R7214", severity: Severity::Error, stage: Stage::Runtime, meaning: "A thing would be deeper than THING_DEPTH in its thing tree; it was not mounted." },
     CodeInfo { code: "R7301", severity: Severity::Error, stage: Stage::Runtime, meaning: "A contract value did not match its type in either direction (kind `shape`)." },
     CodeInfo { code: "R7302", severity: Severity::Error, stage: Stage::Runtime, meaning: "A contract member has no binding at runtime (kind `unbound`)." },
     CodeInfo { code: "R7303", severity: Severity::Error, stage: Stage::Runtime, meaning: "A response or chunk exceeded the size limit, or a JSON body needs the bytes of a `file` the core does not hold (kind `network`)." },
     CodeInfo { code: "R7401", severity: Severity::Error, stage: Stage::Runtime, meaning: "The package failed to load; the previous version runs." },
     CodeInfo { code: "R7402", severity: Severity::Error, stage: Stage::Runtime, meaning: "An embedded package failed to load." },
+    CodeInfo { code: "R7403", severity: Severity::Error, stage: Stage::Runtime, meaning: "The package uses a construct this engine build does not implement; it was not loaded." },
 ];

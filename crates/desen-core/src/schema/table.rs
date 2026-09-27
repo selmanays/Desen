@@ -15308,7 +15308,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
     SchemaEntry {
         path: "logic.functions.geometry.inside",
         class: Class::Function,
-        ty: Some("(p: desen::Point?, r: desen::Rect?) → boolean; (p: desen::Rect?, r: desen::Rect?) → boolean"),
+        ty: Some("(p: desen::Rect?, r: desen::Rect?) → boolean; (p: desen::Point?, r: desen::Rect?) → boolean"),
         default: "none",
         is_static: false,
         bind: Bind::No,

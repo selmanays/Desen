@@ -935,7 +935,7 @@ VM step'leri tam ve deterministik sayılır. Görev başına bütçe [07-runtime
 
 1. Argument'lar konumsaldır. Adlı bir argument D0108'dir.
 2. `p: T = v` biçimindeki optional parametreler sondadır ve yazılmayabilir. `…` variadic bir kuyruktur; listelenen parametreler en az sayıdır.
-3. **Overload'lar** tablodaki sırayla denenir. Arity'si uyan ve argument'ları kontrolden geçen ilk overload seçilir. Hiçbiri uymazsa D2601'dir ve imzaları listeler.
+3. **Overload'lar** tablodaki sırayla denenir. Arity'si uyan ve argument'ları kontrolden geçen ilk overload seçilir. Her overload argument'larını kendi çağrısıymış gibi kontrol eder: parametresinde olmayan bir alan taşıyan record literal'i o overload'dan geçmez (§5.5 madde 3). Seçim statiktir; runtime checker'ın seçtiği overload'u çalıştırır. Hiçbiri uymazsa D2601'dir ve imzaları listeler.
 4. `lit` işaretli bir parametre literal bir symbol ister (D2603); o symbol overload'u seçer.
 5. `T?` tipli bir parametre `none` kabul eder. `T` parametresine `T?` vermek D2301'dir. `any` argument'lar cast edilir (§12).
 
@@ -1026,8 +1026,8 @@ Bütün değerler px'tir. `inside`, `intersects`, `intersection` ve `union` gird
 - `rect(x: number, y: number, width: number, height: number) → desen::Rect`: negatif bir genişlik `x`'i genişlik kadar kaydırır ve genişliğin işaretini değiştirir; yükseklik için de aynısı.
 - `rect(a: desen::Point, b: desen::Point) → desen::Rect`: iki köşeyi kapsayan dikdörtgen.
 - `intersects(a: desen::Rect?, b: desen::Rect?) → boolean`: kapalı dikdörtgenler bir noktayı paylaşıyorsa true; değen kenarlar sayılır. Biri `none` ise false.
-- `inside(p: desen::Point?, r: desen::Rect?) → boolean`: p kenarlar dahil r'nin içindedir. `none` için false.
 - `inside(p: desen::Rect?, r: desen::Rect?) → boolean`: p kenarlar dahil tamamen r'nin içindedir. `none` için false.
+- `inside(p: desen::Point?, r: desen::Rect?) → boolean`: p kenarlar dahil r'nin içindedir. `none` için false.
 - `intersection(a: desen::Rect?, b: desen::Rect?) → desen::Rect?`: ortak dikdörtgen; sadece değiyorlarsa boyutu sıfırdır. Ayrıklarsa ya da biri `none` ise `none`.
 - `union(a: desen::Rect, b: desen::Rect) → desen::Rect` ve `union(rs: list<desen::Rect>) → desen::Rect?`: hepsini içeren en küçük dikdörtgen. Boş list `none` verir.
 
@@ -1225,10 +1225,10 @@ Bu function'lar package belgelerini ve tek değerleri işler. Editor, playground
     - `desen::` dışındaki TYPENAME'ler `any` sayılır;
     - `invoke`'taki ve `data.binding`'deki contract üyesi çağrılarının sonucu `any`'dir ve argument'ları üyeye karşı kontrol edilmez.
 
-    Bu yüzden `check-value` D10xx, D11xx, D16xx ve D40xx kodlarını, bilinmeyen type adı için D2405'i ve bu okumalardan dolayı D2507'yi bildirmez. Ad ve kapsam kontrolleri `check`'in işidir.
+    Bu yüzden `check-value` D10xx, D11xx, D16xx ve D40xx kodlarını, bilinmeyen type adı için D2405'i ve bu okumalardan dolayı D2507'yi bildirmez. D10xx'ler tek değerde görülebilen ad kuralları için de (D1001, D1005) bildirilmez. Ad ve kapsam kontrolleri `check`'in işidir.
   - Parse hatası varsa `value` `none`'dır; sadece check hataları varsa `value` okunan değerdir.
 
-`parse-expr`, `parse-value`, `parse-key` ve `check-value`'nun diagnostic'lerinde konum `source` içindedir ve `file` alanı `""`'dir.
+`parse-expr`, `parse-value`, `parse-key` ve `check-value`'nun diagnostic'lerinde konum `source` içindedir ve `file` alanı `""`'dir. `check-value`'da key'le ilgili bir diagnostic'in (D2101, D2102, D2104, D2701) konumu yoktur, çünkü key `source`'un parçası değildir.
 
 ## 16. Yapılandırılmış text
 

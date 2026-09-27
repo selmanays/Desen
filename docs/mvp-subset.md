@@ -106,7 +106,7 @@ Playground'un yazdığı ve okuduğu path'ler, domain'e göre:
 | document (§15.9) | `check-value`, `format-value` | panel satırı |
 
 - Function gibi çağrılan readout ve payload alanları: `geometry.space.bounds`, `geometry.space.convert` ([schema/01](language/schema/01-geometry-layout.md) G13) ve `event.position` ([06](language/06-behavior.md) §4.2).
-- Runtime sadece bu function'ları çalıştırır. Tasarımın ifadeleri canvas'ta hiç değerlendirilmez; diğer function'lar checker'da imzalarıyla bilinir ve sabit çağrıları değerlendirilmez (Diagnostics › Bilinen sınırlar).
+- Runtime'ın kütüphanesi bunlardan fazlasını taşır: Launch ve determinizm'deki R7403 listesinde olmayan her function'ı. Checker sabit çağrıları bu kütüphaneyle değerlendirir (Diagnostics › Bilinen sınırlar). Tasarımın ifadeleri canvas'ta hiç değerlendirilmez.
 - `check-value` `parse-value`'yu içerir. `format-value(key, value, true)` tek satırdır; dosya yazdırma aynı printer'ı kırarak kullanır ([08](language/08-document-editor.md) §4.5).
 - *env* function'ları ve CLDR ile tzdb verisi gerekmez ([05](language/05-expressions-types-functions.md) §14.6); number interpolation'ı locale'den bağımsızdır (§11).
 
@@ -178,6 +178,12 @@ Playground'un yazdığı ve okuduğu path'ler, domain'e göre:
 
 **Launch ve determinizm:**
 - `load`: archive, header, parse, check ve compile ([09](language/09-engine-publish-security.md) §7.1–§7.3); hash ve `bindings` yoktur.
+- Bu engine'in gerçeklemediği bir yapıyı kendi kodunda kullanan package load'da reddedilir: her kullanım konumuyla R7403'tür, `load-result`'ın sebebi `engine`'dir ([09](language/09-engine-publish-security.md) §7.3). `desen check` aynı kullanımları bildirir. Bu yapılar:
+  - `focus`, `scroll`, `navigate`, `open`, `close`, `copy`, `invoke`, `cancel`, `reload`, `undo`, `redo`, `after`, `every`, `debounce` ve `throttle` action'ları;
+  - `data.binding` ve `state.history` key'leri ve manifest'in `uses` item'ı;
+  - `lower`, `upper`, `format-number`, `format-time`, `relative-day`, `format-relative`, `highlight`, `parse-package`, `format-package`, `check` ve `expand` function'ları; `markdown`, `numeric` ve `url` biçiminde `parse`; zone'u literal `utc` olmayan `time-parts` ve `make-time`.
+
+  [samples](samples/)'taki örnekler bu yapıları kullandığı için bu engine'de yüklenmez.
 - `launch`: her açılışta yeni seed ([09](language/09-engine-publish-security.md) §4.3), environment, storage snapshot'ı. Entry screen mount olur ve `lifecycle.mount` temizliği çalışır ([07](language/07-runtime.md) §11).
 - Determinizm: sayılar, SplitMix64, sıralı map'ler ([07](language/07-runtime.md) §14). Headless testler kaydedilmiş message akışını yeniden oynatır ([09](language/09-engine-publish-security.md) §4.1).
 - Runtime hatalarının konuma göre etkisi ve sınırlar [07](language/07-runtime.md) §15–§16'dadır.
@@ -211,9 +217,9 @@ Kodların anlamı ve seviyesi [10](language/10-diagnostics.md) §6'dadır.
 - Panel sadece error'ları gösterir. Adlar ve package'tan gelen adaylar çözülmez ([05](language/05-expressions-types-functions.md) §15.9: okumalar, custom event'ler, asset, screen ve template adları, `alias::`, TYPENAME'ler, contract üyeleri), bu yüzden D10xx, D11xx, D16xx ve D40xx oluşmaz.
 - Oluşabilenler: tek değerdeki D0 kodları; key biçimi ve class'ı (D2101, D2102, D2104, D2701); değerin türü ve type'ı (D2106, D2108, D2110–D2112, D2301–D2308, D24xx, D2503 dışındaki D25xx, D26xx, D2704, D2707); declaration entry'leri (D2411, D3010, D3103 sadece eksik ya da bozuk key için, D3104, D3105, D3110; key'in package'ta iki kez kullanılması `check`'in işidir); D3601, D3701, D3702, D6203.
 - Panel atanabilen her entry'yi listelediği için D2108 bütün biçimler için gerekir: chord'lar, input mask'ları, SVG path data, URL'ler, keyframe'ler, aralıklar.
-- Bilinen sınırlar: tablodaki function'lar dışındaki bir function'ın sabit çağrısı check sırasında değerlendirilmez ([05](language/05-expressions-types-functions.md) §5.9 madde 2). Onun için D2605 oluşmaz ve `T?` sonuçlu bir sabit çağrının tipi `T?` kalır; bu yüzden `content.text.size: max([12, 14])` panelde D2301 alır. Yerleşim kuralları package olmadan bilinemez (örneğin `navigation.route` ve `system.window.title` için D3401); bu değerler saklanır ve etkisiz kalır. Zorunlu filter argument'ı olan event'lerin (`interaction.keyboard.shortcut`) ve keyed path'lerin satırı yoktur; [schema/00](language/schema/00-model.md) §17 madde 3'ün key satırları MVP'de yoktur (§17 madde 5).
+- Bilinen sınırlar: bu engine'in taşımadığı bir function'ın (Launch ve determinizm'deki R7403 listesi) sabit çağrısı check sırasında değerlendirilmez ([05](language/05-expressions-types-functions.md) §5.9 madde 2); onun için D2605 oluşmaz. Yerleşim kuralları package olmadan bilinemez (örneğin `navigation.route` ve `system.window.title` için D3401); bu değerler saklanır ve etkisiz kalır. Zorunlu filter argument'ı olan event'lerin (`interaction.keyboard.shortcut`) ve keyed path'lerin satırı yoktur; [schema/00](language/schema/00-model.md) §17 madde 3'ün key satırları MVP'de yoktur (§17 madde 5).
 
-**Runtime:** R7001–R7011, R7013–R7016, R7201–R7207, R7211, R7401. Teslimi tick'in `diagnostics` çıktısıyladır ([10](language/10-diagnostics.md) §5).
+**Runtime ve load:** R7001–R7011, R7013–R7016, R7201–R7207, R7211, R7214, R7401, R7403. Teslimi tick'in `diagnostics` çıktısıyladır ([10](language/10-diagnostics.md) §5).
 
 ## Renderer ve shell
 
