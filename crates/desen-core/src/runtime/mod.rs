@@ -219,7 +219,7 @@ impl Runtime {
         cx.w.rng = SplitMix64::new(options.seed);
         for (address, blob) in options.storage {
             let old = cx.w.store.get(&address).map_or(0, |b| b.len() + persist::ADDRESS_BYTES);
-            cx.w.stored_bytes = cx.w.stored_bytes - old + persist::ADDRESS_BYTES + blob.len();
+            cx.w.stored_bytes = cx.w.stored_bytes.saturating_sub(old) + persist::ADDRESS_BYTES + blob.len();
             cx.w.store.insert(address, blob);
         }
         // The initial maintenance is not a follow-up transaction (07 §3.4).

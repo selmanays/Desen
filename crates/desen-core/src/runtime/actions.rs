@@ -23,6 +23,12 @@ pub(crate) struct Run<'p> {
     pub event: Option<&'p Payload>,
 }
 
+/// The `invoke`, `after` or `every` node on the right side of `set` or
+/// `let`.
+fn handle_maker(value: &Value) -> Option<&Node> {
+    value.as_node().filter(|n| matches!(n, Node::Invoke { .. } | Node::Timer { .. }))
+}
+
 fn unsupported(node: &Node) -> EvalError {
     EvalError::new("R7005", format!("The action `{}` is not supported by this runtime.", node.op()))
 }
@@ -162,6 +168,11 @@ impl Run<'_> {
         cx.w.step(1)?;
         cx.w.flags.acted = true;
         match node {
+            // `invoke` and timers on the right side make handles, which
+            // this runtime has not (06 §2.6, §2.8).
+            Node::Let { value, .. } | Node::Set { value, .. } if handle_maker(value).is_some() => {
+                Err(handle_maker(value).map_or_else(|| unsupported(node), unsupported))
+            }
             Node::Let { name, value } => {
                 let value = self.eval(cx, g, locals, value)?;
                 locals.bind(name.clone(), value);

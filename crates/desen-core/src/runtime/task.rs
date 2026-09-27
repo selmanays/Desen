@@ -152,7 +152,7 @@ fn commit_persistence(cx: &mut Cx<'_>, g: &mut G) {
             }
         };
         let old = cx.w.store.get(&p.address).map_or(0, |b| b.len() + persist::ADDRESS_BYTES);
-        let total = cx.w.stored_bytes - old + persist::ADDRESS_BYTES + blob.len();
+        let total = cx.w.stored_bytes.saturating_sub(old) + persist::ADDRESS_BYTES + blob.len();
         if total > persist::QUOTA {
             cx.w.report(
                 "R7207",

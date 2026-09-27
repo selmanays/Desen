@@ -157,6 +157,9 @@ pub struct Layer {
     pub locals: Vec<LocalDecl>,
     pub derived: Vec<DerivedDecl>,
     pub events: Vec<EventId>,
+    /// The names `data.binding` declares; this runtime does not load data
+    /// sources (04 §5), so they only explain a failed lookup.
+    pub bindings: Vec<Rc<str>>,
 }
 
 impl Layer {
@@ -601,7 +604,11 @@ impl Builder {
                 }
                 return;
             }
-            "state.history" | "data.binding" => return,
+            "data.binding" => {
+                def.layer.bindings = declaration_entries(value).iter().map(|e| e.name.clone()).collect();
+                return;
+            }
+            "state.history" => return,
             _ => {}
         }
         if let Some(kind) = handler_kind(key) {
