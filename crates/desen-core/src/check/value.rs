@@ -11,6 +11,7 @@ use crate::diag::{Diagnostic, sort_and_dedup};
 use crate::eval::diagnostic_value;
 use crate::syntax::document::Member;
 use crate::syntax::normal::normalize_value;
+use crate::syntax::{Span, SpanKind, span_addr};
 use crate::value::{Record, Value};
 
 /// The result of `check-value`: `{ value: any, diagnostics: list<desen::Diagnostic> }`.
@@ -45,14 +46,31 @@ pub fn check_value(key: &str, source: &str) -> CheckedValue {
         Err(diagnostics) => return CheckedValue { value: None, diagnostics },
     };
     let member = Member::new(normalize_value(&value));
-    let (text, spans) = crate::syntax::format_value_spans(key, &member.value).unwrap_or_default();
-    let printed = TextMap::new(text, spans);
-    let source_map = TextMap::new(source.trim_end_matches(['\n', '\r']).to_string(), Vec::new());
+    let (printed, spans) = crate::syntax::format_value_spans(key, &member.value).unwrap_or_default();
+    // The value's text: the source without the whitespace around it.
+    let body = source.trim();
+    let start = source.len() - source.trim_start().len();
+    // Printed spans are the source's own, past its leading whitespace, only
+    // when the source is canonical.
+    let canonical = printed == body;
+    let spans = if canonical {
+        // The whole text is the value's, even where the printer marks no
+        // span of its own (a declaration value).
+        let whole =
+            Span { kind: SpanKind::Value, addr: span_addr(&member.value), start: 0, end: printed.len() };
+        spans
+            .into_iter()
+            .chain([whole])
+            .map(|s| Span { start: s.start + start, end: s.end + start, ..s })
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let text = TextMap::new(source.to_string(), spans);
     let types = PackageTypes::new();
-    let mut checker = Checker::new(None, &types, &printed);
-    // Printed spans are the source's own only when the source is canonical.
-    if printed.text() != source.trim() {
-        checker.whole = Some(source_map.whole());
+    let mut checker = Checker::new(None, &types, &text);
+    if !canonical {
+        checker.whole = Some(text.range(start, start + body.len()));
     }
     if key.contains('.') {
         match crate::syntax::parse_key(key) {
@@ -61,17 +79,26 @@ pub fn check_value(key: &str, source: &str) -> CheckedValue {
             }
             Err(mut diagnostics) => checker.out.append(&mut diagnostics),
         }
-    } else {
+    } else if !checker.whole_none(&member.value, "argument") {
         let cx = Cx::new(None, EventTy::Any).reactive(true);
         checker.expr(&member.value, None, &cx);
     }
     let mut diagnostics = checker.out;
+    // Names and scopes are `check`'s job (05 §15.9); the walk still counts
+    // such an error, so none of its consequences is reported either.
+    diagnostics.retain(|d| !is_name_code(d.code));
     for d in &mut diagnostics {
         d.file = String::new();
         d.identity = None;
     }
     sort_and_dedup(&mut diagnostics);
     CheckedValue { value: Some(value), diagnostics }
+}
+
+/// Whether `code` is one `check-value` never reports: D10xx, D11xx, D16xx
+/// or D40xx (05 §15.9).
+fn is_name_code(code: &str) -> bool {
+    matches!(code.get(..3), Some("D10" | "D11" | "D16" | "D40"))
 }
 
 /// A `list<desen::Diagnostic>`; one diagnostic is `eval::diagnostic_value`.

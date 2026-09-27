@@ -256,6 +256,13 @@ fn static_leaves() {
 fn written_types() {
     expect_home("D2402", "  state.local: { $l: list<text, number>? }\n");
     expect_home("D2402", "  state.local: { $n: number<text>? }\n");
+    // `none` alone, at any depth, only as a contract action result or in
+    // `handle<none>` (05 §3.1 item 4).
+    expect_home("D2402", "  state.local: { $l: list<none> = [] }\n");
+    expect_home("D2402", "  state.local: { $r: { a: none }? }\n");
+    expect_home("D2402", "  state.local: { $m: map<list<none>>? }\n");
+    expect("D2402", &[("screens/home.dsn", "thing home\n"), ("types.dsn", "type A\n  a: list<none>\n")]);
+    clean_home("  state.local: { $h: handle<none>?, $t: text | none, $s: handle<stream<text>>? }\n");
     expect_home("D2404", "  state.local: { $u: number | length = 1 }\n");
     expect_home("D2405", "  state.local: { $u: Missing? }\n");
     expect_home("D2405", "  state.local: { $u: desen::Missing? }\n");
@@ -637,6 +644,7 @@ fn declarations() {
     expect_home("D3306", "  state.local: {}\n");
     expect_home("D2406", "  state.local: 1\n");
     expect_home("D2406", "  content.text.value: { $a = 1 }\n");
+    expect_home("D2406", "  interaction.pointer.click: { $a = 1 }\n");
     expect(
         "D3007",
         &[
@@ -764,6 +772,7 @@ fn check_value_accepts_panel_values() {
         ("interaction.pointer.click", "[set $a = 1, emit press]"),
         ("state.local", "{ $count: number = 0 }"),
         ("state.local", "{ $open = false }"),
+        ("state.local", "{ $h: handle<none>?, $t: text | none }"),
         ("state.derived", "{ $double = $count * 2 }"),
         ("events.custom", "[press, choose: { id: text }]"),
         ("structure.parameters", "{ $label: text, $size: sm | md = sm }"),
@@ -851,8 +860,11 @@ fn check_value_reports_panel_errors() {
         ("content.text.value", "trim(1)", "D2601"),
         ("content.text.value", "uid()", "D2508"),
         ("geometry.size.width", "none", "D2112"),
+        ("label", "none", "D2112"),
         ("content.text.value", "\"a\" + \"b\"", "D2501"),
         ("state.local", "{ $p: desen::Point = { x: 1 } }", "D2407"),
+        ("state.local", "{ $a: list<none> = [] }", "D2402"),
+        ("state.local", "{ $a: { b: none }? }", "D2402"),
     ];
     for (key, source, code) in cases {
         let codes = value_codes(key, source);
@@ -876,6 +888,27 @@ fn check_value_names_are_any() {
     ] {
         let codes = value_codes(key, source);
         assert!(codes.is_empty(), "{key}: {source}: {codes:?}");
+    }
+}
+
+/// Names and scopes are `check`'s job: `check-value` reports no D10xx,
+/// D11xx, D16xx or D40xx (05 §15.9).
+#[test]
+fn check_value_reports_no_name_codes() {
+    for (key, source) in [
+        ("state.local", "{ $item = 1 }"),
+        ("interaction.pointer.click", "[let $x = 1, let $x = 2, emit go { x: $x }]"),
+        ("a", "[a, b, list]"),
+        ("events.custom", "[else]"),
+        ("content.text.value", "_"),
+        ("state.local", "{ $a: ui::Item? }"),
+        ("state.local", "{ $a: { _: text }? }"),
+    ] {
+        let codes = value_codes(key, source);
+        assert!(
+            !codes.iter().any(|c| ["D10", "D11", "D16", "D40"].iter().any(|f| c.starts_with(f))),
+            "{key}: {source}: {codes:?}"
+        );
     }
 }
 
@@ -912,6 +945,31 @@ fn check_value_locations_are_in_the_source() {
     let checked = check_value("geometry.size.width", "(  \"wide\" )");
     let l = checked.diagnostics.first().unwrap().location.unwrap();
     assert_eq!((l.column, l.end_column), (1, 12));
+    // Whitespace around the value is not part of it.
+    for (source, at) in [
+        ("  \"wide\"", (1, 3, 1, 9)),
+        ("\"wide\"  ", (1, 1, 1, 7)),
+        ("\n  \"wide\"\n", (2, 3, 2, 9)),
+        ("  (  \"wide\" )  ", (1, 3, 1, 14)),
+        ("\n(  \"wide\" )\n", (2, 1, 2, 12)),
+    ] {
+        let checked = check_value("geometry.size.width", source);
+        let l = checked.diagnostics.first().unwrap().location.unwrap();
+        assert_eq!((l.line, l.column, l.end_line, l.end_column), at, "{source:?}");
+    }
+}
+
+/// A declaration value on a key that is not a declaration key is D2406
+/// (01 §7.4 item 5), located on the whole value.
+#[test]
+fn check_value_locates_declaration_values_on_other_keys() {
+    for key in ["interaction.pointer.click", "logic.when($a)", "events.on.go", "geometry.size.width"] {
+        let checked = check_value(key, "{ $a = 1 }");
+        let codes: Vec<&str> = checked.diagnostics.iter().map(|d| d.code).collect();
+        assert_eq!(codes, ["D2406"], "{key}");
+        let l = checked.diagnostics.first().unwrap().location.unwrap();
+        assert_eq!((l.line, l.column, l.end_line, l.end_column), (1, 1, 1, 11), "{key}");
+    }
 }
 
 #[test]

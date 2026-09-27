@@ -32,20 +32,7 @@ impl Checker<'_> {
     /// Lowers a written type node (08 §2.6) and reports what is wrong with
     /// it. Parts that cannot be resolved are `any`.
     pub fn written_type(&mut self, value: &Value, place: Place) -> Type {
-        let ty = self.lower_node(value, place, true, 0);
-        if place != Place::Pattern
-            && let Some(Node::TBuiltin { name, args }) = value.as_node()
-            && &**name == "none"
-            && args.is_empty()
-        {
-            self.report(
-                "D2402",
-                "`none` alone is a type only as a contract result or in `handle<none>`.",
-                At::Value(value),
-            );
-            return Type::Any;
-        }
-        ty
+        self.lower_node(value, place, true, 0)
     }
 
     fn lower_node(&mut self, value: &Value, place: Place, top: bool, depth: u32) -> Type {
@@ -122,7 +109,18 @@ impl Checker<'_> {
                     "font" => Type::Font,
                     "image" => Type::Image,
                     "length" => Type::Length,
-                    "none" => Type::None,
+                    // `none` alone is written only as a contract action's
+                    // result or in `handle<none>`, anywhere in a type
+                    // (05 §3.1 item 4); a pattern tests for the value.
+                    "none" if place == Place::Pattern => Type::None,
+                    "none" => {
+                        self.report(
+                            "D2402",
+                            "`none` alone is a type only as a contract result or in `handle<none>`.",
+                            At::Value(value),
+                        );
+                        Type::Any
+                    }
                     "number" => Type::Number,
                     "path" => Type::Path,
                     "symbol" => Type::Symbol,
@@ -154,7 +152,12 @@ impl Checker<'_> {
             Node::TUnion { members } => {
                 let mut out = Vec::with_capacity(members.len());
                 for member in members {
-                    out.push(self.lower_node(member, place, false, depth + 1));
+                    // In a union `none` folds into `?` (05 §3.2).
+                    out.push(if is_none_type(member) {
+                        Type::None
+                    } else {
+                        self.lower_node(member, place, false, depth + 1)
+                    });
                 }
                 if out.contains(&Type::Any) {
                     // An unresolved member was reported; a written `any` is D2404.
@@ -432,6 +435,11 @@ pub(crate) fn class_word(class: KindClass) -> &'static str {
         KindClass::Stream => "stream",
         KindClass::Action => "action",
     }
+}
+
+/// Whether a type node is the bare `none` type.
+fn is_none_type(value: &Value) -> bool {
+    matches!(value.as_node(), Some(Node::TBuiltin { name, args }) if &**name == "none" && args.is_empty())
 }
 
 /// Whether a type is one of the numeric kinds N of 05 §7.

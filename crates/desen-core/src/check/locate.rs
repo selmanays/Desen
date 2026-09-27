@@ -62,11 +62,6 @@ impl TextMap {
     pub fn find<T>(&self, kind: SpanKind, node: &T) -> Option<Location> {
         self.spans.get(&(kind, span_addr(node))).map(|&(start, end)| self.range(start, end))
     }
-
-    /// The whole text, for a source that is not the printed text.
-    pub fn whole(&self) -> Location {
-        self.range(0, self.text.trim_end_matches('\n').len())
-    }
 }
 
 /// Escapes a key text, entry name or copy key for an identity (08 §6.1 item 3).

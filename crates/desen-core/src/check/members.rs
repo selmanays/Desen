@@ -89,6 +89,15 @@ pub(crate) fn plain_type(entry: &SchemaEntry) -> Option<Type> {
     }
 }
 
+/// Whether a line's value is a declaration value (01 §7.4): declaration
+/// entries, event declarations or a `structure.each` repeat.
+pub(crate) fn is_declaration_value(value: &Value) -> bool {
+    matches!(
+        value.as_node(),
+        Some(Node::Declarations { .. } | Node::EventDeclarations { .. } | Node::Repeat { .. })
+    )
+}
+
 fn is_record_literal(value: &Value) -> bool {
     matches!(value, Value::Record(_)) || matches!(value.as_node(), Some(Node::Record { .. }))
 }
@@ -115,12 +124,7 @@ impl Checker<'_> {
             }
         };
         let value = &member.value;
-        if value.is_none() {
-            self.report(
-                "D2112",
-                "`none` is never the whole value of a line; delete the line to leave it unset.",
-                At::Value(value),
-            );
+        if self.whole_none(value, "line") {
             return Some(form);
         }
         match &form {
@@ -209,6 +213,20 @@ impl Checker<'_> {
             }
         }
         Some(form)
+    }
+
+    /// D2112: `none` is never the whole value of a property or argument
+    /// line (schema/00 §6.1 item 3). `line` names what to delete.
+    pub fn whole_none(&mut self, value: &Value, line: &str) -> bool {
+        if !value.is_none() {
+            return false;
+        }
+        self.report(
+            "D2112",
+            format!("`none` is never the whole value of a line; delete the {line} to leave it unset."),
+            At::Value(value),
+        );
+        true
     }
 
     /// The payload of a custom event a handler key selects.
@@ -375,10 +393,7 @@ impl Checker<'_> {
             self.repeat(member, site);
             return;
         }
-        if matches!(
-            value.as_node(),
-            Some(Node::Declarations { .. } | Node::EventDeclarations { .. } | Node::Repeat { .. })
-        ) {
+        if is_declaration_value(value) {
             self.report(
                 "D2406",
                 format!("A declaration value belongs to a declaration key, not `{}`.", entry.path),
