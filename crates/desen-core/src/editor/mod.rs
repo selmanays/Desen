@@ -440,8 +440,8 @@ impl Editor {
     /// §8.6 item 4, §8.7 item 2) and returns the command to apply. The text
     /// is read as the input's kind, and the command must be one the editor
     /// would offer: it changes the document, adds no error to it and leaves
-    /// every `@name` naming the thing it named. Otherwise it is refused and
-    /// the rejection says why; nothing changes.
+    /// every `@name` it keeps naming the thing it named. Otherwise it is
+    /// refused and the rejection says why; nothing changes.
     pub fn complete(&self, query: &Query, input: &Input, text: &str) -> Result<Command, Rejection> {
         let command = match (query, input.read(text)?) {
             (Query::SetValue(line), Pick::Value(value)) if input.key == line.key => {
@@ -462,7 +462,8 @@ impl Editor {
 
     /// Whether `command` is an option, and why not: it changes the editor's
     /// state, and a command that changes the document adds no error to it
-    /// (08 §8.4 item 3) and leaves every `@name` naming the thing it named.
+    /// (08 §8.4 item 3) and leaves every `@name` it keeps naming the thing
+    /// it named.
     fn judge(&self, command: &Command) -> Result<(), Rejection> {
         let unchanged = || Err(Rejection::new("The command changes nothing."));
         let outcome = self.run(command)?;
@@ -483,7 +484,15 @@ impl Editor {
                 diagnostics: new.into_iter().cloned().collect(),
             });
         }
-        if let Some((site, target)) = refs::lost(&self.document, document, &outcome.map) {
+        // A reference the command itself removes or overwrites is not lost:
+        // taking a line out changes what no `@name` resolves to, so the
+        // references are compared as if the line had never been there.
+        let without = match command {
+            Command::Set(line, _) | Command::Remove(line) => tree::without_line(&self.document, line),
+            _ => None,
+        };
+        let before = without.as_ref().unwrap_or(&self.document);
+        if let Some((site, target)) = refs::lost(before, document, &outcome.map) {
             return Err(Rejection::new(format!("A reference on `{site}` would stop naming `{target}`.")));
         }
         Ok(())

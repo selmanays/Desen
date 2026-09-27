@@ -427,7 +427,8 @@ fn pairs(document: &Package) -> BTreeSet<(String, String)> {
 /// The first `@name` of `before` that no longer names the same thing in
 /// `after`, following the identities `map` moved: (the thing it is written
 /// on, the thing it named). A reference that named nothing may come to name
-/// a thing: that only fixes an error.
+/// a thing: that only fixes an error. `before` leaves out the references
+/// the command itself takes out of the document.
 pub(crate) fn lost(before: &Package, after: &Package, map: &IdentityMap) -> Option<(String, String)> {
     let now = pairs(after);
     pairs(before).into_iter().find(|(site, target)| match (map.map(site), map.map(target)) {

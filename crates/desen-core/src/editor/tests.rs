@@ -360,6 +360,21 @@ fn an_instance_needing_the_value_builder_is_neither_offered_nor_applied() {
 }
 
 #[test]
+fn a_bind_argument_is_left_to_the_value_builder_even_with_an_example() {
+    // The example's field is a constant; a `bind` argument is an lvalue
+    // (08 §8.3 item 8.2).
+    let field = "thing field\n  structure.template: true\n  structure.parameters: { $value: bind text }\n  structure.example: { value: \"x\" }\n";
+    let e = editor(&[("screens/home.dsn", "thing home\n\n  thing a\n"), ("templates/field.dsn", field)]);
+    let line = LineRef::new(&at("home/a"), "structure.instance");
+    let refused = e.apply(&Command::Set(line, Value::symbol("field"))).unwrap_err();
+    assert_eq!(
+        refused.message,
+        "An instance of `field` needs arguments only the value builder makes: `value`."
+    );
+    assert!(refused.diagnostics.is_empty(), "{refused:#?}");
+}
+
+#[test]
 fn a_recursive_instance_takes_zero_values() {
     let node = "thing node\n  structure.template: true\n  structure.parameters: { $depth: number }\n  structure.example: { depth: 3 }\n\n  thing inner\n    existence.mounted: $depth > 0\n";
     let e = editor(&[("screens/home.dsn", "thing home\n"), ("templates/node.dsn", node)]);
@@ -653,6 +668,27 @@ fn a_typed_name_that_would_add_an_error_elsewhere_is_refused() {
     let codes: Vec<&str> = refused.diagnostics.iter().map(|d| d.code).collect();
     assert_eq!(codes, ["D1002"], "{refused:#?}");
     assert!(e.complete(&query, &input, "w").is_ok());
+}
+
+#[test]
+fn a_line_that_names_a_thing_can_be_changed_and_removed() {
+    // Taking a line out of the document changes what no `@name` names: its
+    // own references leave with it and are not lost (08 §8.4 item 3, §8.5).
+    let body = "thing home\n  existence.visible: @a.interaction.pointer.hovered\n\n  thing a\n    content.text.value: \"A\"\n\n  thing b\n    accessibility.label: \"{@a.content.text.value}\"\n\n  thing c\n    accessibility.relations.labelled-by: @a\n";
+    let e = editor(&[("screens/home.dsn", body)]);
+    let e = select(&e, &home());
+    assert_eq!(value_labels(&e, &home(), "existence.visible"), ["true", "false"]);
+    assert_eq!(labels(&e, &Query::RemoveTarget), ["existence.visible"]);
+    let b = at("home/b");
+    let e = select(&e, &b);
+    let line = LineRef::new(&b, "accessibility.label");
+    let query = Query::SetValue(line.clone());
+    let Pick::Input(input) = pick(&e, &query, "<text>") else { panic!() };
+    assert_eq!(e.complete(&query, &input, "B"), Ok(Command::Set(line, Value::text("B"))));
+    assert_eq!(labels(&e, &Query::RemoveTarget), ["accessibility.label"]);
+    let c = at("home/c");
+    let e = select(&e, &c);
+    assert_eq!(labels(&e, &Query::RemoveTarget), ["accessibility.relations.labelled-by"]);
 }
 
 #[test]

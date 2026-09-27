@@ -172,6 +172,29 @@ fn missing(what: &str) -> Rejection {
     Rejection::new(format!("There is no {what}."))
 }
 
+/// Takes `line`, whose canonical key is `key`, off `thing`; whether it was
+/// there.
+fn take_line(thing: &mut Thing, line: &LineRef, key: &str) -> bool {
+    if line.is_argument() {
+        thing.arguments.remove(key).is_some()
+    } else {
+        let before = thing.properties.len();
+        thing.properties.retain(|(k, _)| k != key);
+        thing.properties.len() != before
+    }
+}
+
+/// `document` without `line`, or `None` when it has no such line. No name
+/// resolves differently: a line names things but makes none.
+pub(crate) fn without_line(document: &Package, line: &LineRef) -> Option<Package> {
+    let key = canonical(line).ok()?;
+    let mut out = document.clone();
+    let tree = tree_mut(&mut out, &line.thing.page)?;
+    let id = find(tree, &line.thing.path)?;
+    let thing = tree.things.get_mut(id.0 as usize)?;
+    take_line(thing, line, &key).then_some(out)
+}
+
 /// A command's edit of the document.
 pub(crate) struct Edit {
     pub document: Package,
@@ -287,14 +310,7 @@ impl Edit {
     fn remove(&mut self, line: &LineRef) -> Result<(), Rejection> {
         let key = canonical(line)?;
         let thing = self.thing_mut(&line.thing)?;
-        let removed = if line.is_argument() {
-            thing.arguments.remove(&key).is_some()
-        } else {
-            let before = thing.properties.len();
-            thing.properties.retain(|(k, _)| *k != key);
-            thing.properties.len() != before
-        };
-        if !removed {
+        if !take_line(thing, line, &key) {
             return Err(missing(&format!("line `{}`", line.identity())));
         }
         let covered = super::cover::rewrite(thing, &key);
@@ -305,11 +321,12 @@ impl Edit {
     /// `set(structure.instance, T)` also writes an argument for each
     /// required parameter of T that has none (08 §8.3 item 8): T's
     /// `structure.example` field, or the type's zero value when there is no
-    /// field or the instance is recursive. A `bind` parameter, and one with
-    /// neither, needs the value builder to make its argument together with
-    /// the command's value (item 8.2). A single value cannot carry it, so
-    /// the command is refused rather than leaving the instance without it
-    /// (D3001, 08 §8.4 item 6).
+    /// field or the instance is recursive. A `bind` parameter, even one the
+    /// example has a field for, and one with neither need the value builder
+    /// to make their arguments together with the command's value (item
+    /// 8.2). A single value cannot carry them, so the command is refused
+    /// rather than leaving the instance without them (D3001, 08 §8.4 item
+    /// 6).
     fn instance_arguments(&mut self, thing: &ThingRef, value: &Value) -> Result<(), Rejection> {
         let Value::Symbol(template) = value else { return Ok(()) };
         let Some(root) = self.document.templates.get(&**template).and_then(ThingTree::root) else {
@@ -333,18 +350,21 @@ impl Edit {
                     continue;
                 }
                 let field = example.as_ref().filter(|_| !recursive).and_then(|r| r.get(&name)).cloned();
-                let value = match field {
-                    Some(field) => Some(field),
-                    None => entry
-                        .ty
-                        .as_ref()
-                        .and_then(|ty| {
-                            crate::types::lower::lower_param(ty, crate::types::lower::NameContext::Package)
-                                .ok()
-                        })
-                        .filter(|param| !param.bind)
-                        .and_then(|param| zero_value(&param.ty, &types))
-                        .and_then(|zero| zero_value_of(&zero)),
+                // A `bind` argument is an lvalue, never the example's field
+                // or a zero value (item 8.2).
+                let value = if bind(&entry) {
+                    None
+                } else {
+                    field.or_else(|| {
+                        entry
+                            .ty
+                            .as_ref()
+                            .and_then(|ty| {
+                                crate::types::lower::lower(ty, crate::types::lower::NameContext::Package).ok()
+                            })
+                            .and_then(|ty| zero_value(&ty, &types))
+                            .and_then(|zero| zero_value_of(&zero))
+                    })
                 };
                 match value {
                     Some(value) => {
@@ -569,6 +589,11 @@ pub(crate) fn parameters(root: &Thing) -> Vec<DeclEntry> {
         Some(Node::Declarations { entries }) => entries.clone(),
         _ => Vec::new(),
     }
+}
+
+/// A `bind` parameter (03 §4.3): `t-bind` stands outermost in its type.
+fn bind(entry: &DeclEntry) -> bool {
+    matches!(entry.ty.as_ref().and_then(Value::as_node), Some(Node::TBind { .. }))
 }
 
 /// A parameter without a default whose type is not optional (03 §4.2
