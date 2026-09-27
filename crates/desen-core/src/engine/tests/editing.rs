@@ -291,3 +291,160 @@ fn an_external_value_scrolls_the_focused_input_to_its_caret() {
     let caret = session_caret(&out).expect("the session follows the value");
     assert!(shows_caret(&engine, caret), "{caret:?} in {:?}", bounds(&engine, 5));
 }
+
+// --- every task kind catches the input up (I4–I6, 06 §9.3) -------------------
+
+/// A handler for `event` at `thing` that writes "hello" to input 5's value,
+/// outside the input's own edits (I6).
+fn writes_the_value_on(live: &Live, thing: ThingId, event: &'static str) {
+    live.on(
+        thing,
+        event,
+        Box::new(|fake, _| {
+            fake.set(5, "input.value", text("hello"));
+            false
+        }),
+    );
+}
+
+/// The value of the last text-input session request in `out`.
+fn session_value(out: &TickOutput) -> Option<String> {
+    out.requests.iter().rev().find_map(|r| match r {
+        Request::TextInput(session) => Some(session.value.clone()),
+        _ => None,
+    })
+}
+
+/// I6 in the task that wrote "hello": input 5's model took the value, so
+/// its selection went to the end and the tick's session carries it.
+fn assert_caught_up(fake: &Rc<RefCell<Fake>>, out: &TickOutput) {
+    let end = pipeline::record(&[("start", n(5.0)), ("end", n(5.0))]);
+    assert_eq!(fake.borrow().leaf(5, "input.selection"), Some(end), "the selection is at the new end");
+    assert_eq!(session_value(out).as_deref(), Some("hello"), "{:?}", out.requests);
+}
+
+/// The middle of input 5.
+fn input_middle(engine: &Engine) -> (f32, f32) {
+    let b = bounds(engine, 5);
+    ((b.x + b.width / 2.0) as f32, (b.y + b.height / 2.0) as f32)
+}
+
+#[test]
+fn a_wheel_task_catches_the_input_up_with_what_it_wrote() {
+    let (fake, live, mut engine) = focused_input();
+    writes_the_value_on(&live, 1, "interaction.pointer.wheel");
+    engine.send(wheel_at(4.0, 1, (50.0, 50.0), (0.0, 10.0), Modifiers::default()));
+    let out = tick(&mut engine, 4.5);
+    assert_caught_up(&fake, &out);
+}
+
+#[test]
+fn a_pinch_task_catches_the_input_up_with_what_it_wrote() {
+    let (fake, live, mut engine) = focused_input();
+    writes_the_value_on(&live, 1, "interaction.gesture.pinch");
+    engine.send(pinch(4.0, 1, desen_frame::GesturePhase::Begin, 1.0, Point { x: 50.0, y: 50.0 }));
+    let out = tick(&mut engine, 4.5);
+    assert_caught_up(&fake, &out);
+}
+
+#[test]
+fn a_double_click_task_catches_the_input_up_with_what_it_wrote() {
+    let (fake, live, mut engine) = focused_input();
+    writes_the_value_on(&live, 5, "interaction.pointer.double-click");
+    let (x, y) = input_middle(&engine);
+    click(&mut engine, 4.0, 1, x, y);
+    click(&mut engine, 4.2, 3, x, y);
+    let out = tick(&mut engine, 4.5);
+    assert_caught_up(&fake, &out);
+}
+
+/// The secondary press queues the `context` follow-up (06 §4.9); the
+/// release, whose task would catch the input up too, is not sent.
+#[test]
+fn a_context_task_catches_the_input_up_with_what_it_wrote() {
+    let (fake, live, mut engine) = focused_input();
+    writes_the_value_on(&live, 5, "interaction.pointer.context");
+    let (x, y) = input_middle(&engine);
+    let mut secondary = press(4.0, 1, PointerPhase::Down, x, y);
+    if let MessageBody::Input(Input { kind: InputKind::Pointer(p), .. }) = &mut secondary.body {
+        p.button = Some(desen_frame::PointerButton::Secondary);
+        p.buttons = vec![desen_frame::PointerButton::Secondary];
+    }
+    engine.send(secondary);
+    let out = tick(&mut engine, 4.5);
+    assert_caught_up(&fake, &out);
+}
+
+/// 06 §5.11 item 2: losing window focus cancels the press on the input, and
+/// the cancelled release's handler writes the value.
+#[test]
+fn a_window_blur_task_catches_the_input_up_with_what_it_wrote() {
+    let (fake, live, mut engine) = focused_input();
+    let (x, y) = input_middle(&engine);
+    engine.send(press(4.0, 1, PointerPhase::Down, x, y));
+    tick(&mut engine, 4.5);
+    writes_the_value_on(&live, 5, "interaction.pointer.release");
+    let blur = EnvironmentUpdate { window_focused: Some(false), ..EnvironmentUpdate::default() };
+    engine.send(Message { t: 5.0, body: MessageBody::Environment(blur) });
+    let out = tick(&mut engine, 5.5);
+    assert_caught_up(&fake, &out);
+}
+
+/// 07 §12 item 2: `lifecycle.suspend` runs in the environment task.
+#[test]
+fn an_environment_task_catches_the_input_up_with_what_it_wrote() {
+    let (fake, live, mut engine) = focused_input();
+    writes_the_value_on(&live, 5, "lifecycle.suspend");
+    let suspend = EnvironmentUpdate { suspended: Some(true), ..EnvironmentUpdate::default() };
+    engine.send(Message { t: 4.0, body: MessageBody::Environment(suspend) });
+    let out = tick(&mut engine, 4.5);
+    assert_caught_up(&fake, &out);
+}
+
+/// 06 §5.6: the autoscroll's synthetic `move` reaches the captured input,
+/// whose handler writes the value.
+#[test]
+fn an_autoscroll_task_catches_the_input_up_with_what_it_wrote() {
+    let (fake, live) = input_scene();
+    fake.borrow_mut().set(5, "input.value", text(LONG));
+    let mut engine = Engine::with_program(Box::new(live.clone()));
+    engine.send(launch(1.0, 400.0, 300.0));
+    tick(&mut engine, 2.0);
+    let b = bounds(&engine, 5);
+    let y = (b.y + b.height / 2.0) as f32;
+    engine.send(press(10.0, 1, PointerPhase::Down, (b.x + 2.0) as f32, y));
+    tick(&mut engine, 11.0);
+    let mut moved = press(20.0, 2, PointerPhase::Move, (b.x + b.width + 40.0) as f32, y);
+    if let MessageBody::Input(Input { kind: InputKind::Pointer(p), .. }) = &mut moved.body {
+        p.buttons = vec![desen_frame::PointerButton::Primary];
+    }
+    engine.send(moved);
+    let dragging = tick(&mut engine, 21.0);
+    assert!(dragging.schedule.vsync, "the autoscroll runs");
+    writes_the_value_on(&live, 5, "interaction.pointer.move");
+    let out = tick(&mut engine, 31.0);
+    assert_caught_up(&fake, &out);
+}
+
+/// 07 §7.3: content moves away from a resting pointer, and the layout
+/// task's hover `leave` handler writes the value.
+#[test]
+fn a_layout_task_catches_the_input_up_with_what_it_wrote() {
+    let (fake, live, mut engine) = focused_input();
+    engine.send(pointer(4.0, 1, PointerPhase::Move, 20.0, 20.0));
+    tick(&mut engine, 4.5);
+    assert_eq!(fake.borrow().readout(2, "interaction.pointer.hovered"), Some(Value::Boolean(true)));
+    writes_the_value_on(&live, 2, "interaction.pointer.hover");
+    live.on(
+        5,
+        "interaction.keyboard.key",
+        Box::new(|fake, _| {
+            fake.set(2, "geometry.size.width", n(5.0));
+            false
+        }),
+    );
+    engine.send(key(5.0, 2, "F2", false));
+    let out = tick(&mut engine, 5.5);
+    assert_eq!(fake.borrow().readout(2, "interaction.pointer.hovered"), Some(Value::Boolean(false)));
+    assert_caught_up(&fake, &out);
+}

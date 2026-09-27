@@ -50,6 +50,10 @@
 //!   (items 2–3). `dispatch_to_disabled` and `enqueue_to_disabled` deliver
 //!   the commit of an input whose session ended because it became
 //!   disabled.
+//! - **Environment tasks.** `environment_task` runs one whole (07 §12).
+//!   An engine that ends it itself, after its own built-ins, opens it with
+//!   `begin_task(TaskKind::Environment)`, runs `environment_writes`, then
+//!   `drain_emits` and `end_task`.
 //! - **Layout tasks.** `mark_layout_changed` and `has_pending_work` say
 //!   whether a layout task should run (07 §7.3); it is `begin_task(Layout)`,
 //!   the engine's sync step and effects, then `end_task`.
@@ -383,6 +387,15 @@ impl Runtime {
         update: &EnvironmentUpdate,
     ) -> TaskResult {
         self.begin_task(host, TaskKind::Environment, time);
+        self.environment_writes(host, update);
+        self.end_task(host)
+    }
+
+    /// The initial transaction of an environment task (07 §12 item 2) in
+    /// the open task: writes the changed values, then runs
+    /// `lifecycle.suspend` when suspension changed. An engine that ends the
+    /// task itself opens it with `begin_task(TaskKind::Environment)`.
+    pub fn environment_writes(&mut self, host: &mut dyn Host, update: &EnvironmentUpdate) {
         let mut cx = Self::cx(&mut self.w, host);
         let g = &mut self.g;
         let mut env = current_environment(&mut cx, g);
@@ -392,7 +405,6 @@ impl Runtime {
         if env.suspended != was_suspended {
             dispatch::suspend(&mut cx, g, env.suspended);
         }
-        task::end(&mut cx, g)
     }
 
     /// The screen root.

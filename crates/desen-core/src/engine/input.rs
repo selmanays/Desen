@@ -12,10 +12,10 @@ use std::collections::{BTreeMap, VecDeque};
 use std::rc::Rc;
 
 use desen_frame::{
-    ClipboardCommand, ClipboardInput, EditCommand, EditMenuKind, EnvironmentValues, GestureInput,
-    GestureKind, GesturePhase, KeyInput, KeyPhase, Modality, Modifiers, Os, Point, PointerButton,
-    PointerInput, PointerPhase, PointerType, Request, TextEvent, TextInputPhase, TextInputSession, TextRange,
-    WheelInput,
+    ClipboardCommand, ClipboardInput, EditCommand, EditMenuKind, EnvironmentUpdate, EnvironmentValues,
+    GestureInput, GestureKind, GesturePhase, KeyInput, KeyPhase, Modality, Modifiers, Os, Point,
+    PointerButton, PointerInput, PointerPhase, PointerType, Request, TextEvent, TextInputPhase,
+    TextInputSession, TextRange, WheelInput,
 };
 
 use crate::diag::Diagnostic;
@@ -405,9 +405,7 @@ impl InputState {
         self.run_steps(cx, &mut steps, input.modifiers.shift);
         self.update_hover(cx, hit);
         self.update_capture(cx, hit);
-        self.drain(cx);
-        self.sync_editing(cx);
-        cx.end();
+        self.end_task(cx);
         self.follow_ups(cx);
     }
 
@@ -565,8 +563,7 @@ impl InputState {
             WheelOutcome::Nothing => {}
         }
         self.update_hover(cx, hit);
-        self.drain(cx);
-        cx.end();
+        self.end_task(cx);
         self.follow_ups(cx);
     }
 
@@ -610,8 +607,7 @@ impl InputState {
             self.scroll_to(cx, scroller, offset, Some(zoom), false);
         }
         self.update_hover(cx, hit);
-        self.drain(cx);
-        cx.end();
+        self.end_task(cx);
         self.follow_ups(cx);
     }
 
@@ -634,8 +630,7 @@ impl InputState {
             self.keys.key_down(input, None);
             self.run_steps(cx, &mut steps, false);
             cx.out.consumed = true;
-            self.drain(cx);
-            cx.end();
+            self.end_task(cx);
             self.follow_ups(cx);
             return;
         }
@@ -648,7 +643,7 @@ impl InputState {
                 // Its press was never dispatched: neither is the release
                 // (06 §6.1 item 1).
                 None => {
-                    cx.end();
+                    self.end_task(cx);
                     return;
                 }
             }
@@ -682,9 +677,7 @@ impl InputState {
         } else if !press && input.key == "Space" {
             self.space_armed = None;
         }
-        self.drain(cx);
-        self.sync_editing(cx);
-        cx.end();
+        self.end_task(cx);
         self.follow_ups(cx);
     }
 
@@ -811,9 +804,7 @@ impl InputState {
         if !cx.dispatch(target, &event, &payload).prevented {
             self.clipboard_default(cx, input.command, pasted, target);
         }
-        self.drain(cx);
-        self.sync_editing(cx);
-        cx.end();
+        self.end_task(cx);
         self.follow_ups(cx);
     }
 
@@ -830,8 +821,7 @@ impl InputState {
             }
             self.apply(cx, thing, outcome);
         }
-        self.drain(cx);
-        cx.end();
+        self.end_task(cx);
     }
 
     /// A shell text event (09 §6.2): it edits the focused input, with the
@@ -865,10 +855,27 @@ impl InputState {
                 cx.dispatch(thing, &composition, &Payload::default().field("text", text(&shown)));
             }
         }
+        self.end_task(cx);
+        self.follow_ups(cx);
+    }
+
+    /// An environment task (07 §12): the program writes the values the
+    /// message changed and runs `lifecycle.suspend`, then the task ends
+    /// like any other, the focused input catching up with what it wrote.
+    pub fn environment_task(&mut self, cx: &mut Cx<'_>, update: &EnvironmentUpdate) {
+        cx.begin(TaskKind::Environment);
+        cx.program.environment(&cx.pipeline.geometry(), update);
+        self.end_task(cx);
+    }
+
+    /// Ends the open task. The emit queue drains, then the focused input
+    /// catches up with what the task wrote to its value and rows (I4–I6):
+    /// a session this ends commits in the task that ended it (06 §9.3 item
+    /// 3). Then the task settles and hands over its effects.
+    fn end_task(&mut self, cx: &mut Cx<'_>) {
         self.drain(cx);
         self.sync_editing(cx);
         cx.end();
-        self.follow_ups(cx);
     }
 
     /// Dispatches the emit queue until it is empty (06 §4.8 items 3–4). An
@@ -912,9 +919,7 @@ impl InputState {
                     cx.begin(TaskKind::FollowUp { activation: true });
                     let (name, payload) = pointer_event(&event, cx.os());
                     cx.dispatch(target, &name, &payload);
-                    self.drain(cx);
-                    self.sync_editing(cx);
-                    cx.end();
+                    self.end_task(cx);
                     if double_click {
                         self.queue.push_back(Next::DoubleClick(event));
                     }
@@ -926,8 +931,7 @@ impl InputState {
                     cx.begin(TaskKind::FollowUp { activation: true });
                     let (_, payload) = pointer_event(&event, cx.os());
                     cx.dispatch(event.target, &Event::new("interaction.pointer.double-click"), &payload);
-                    self.drain(cx);
-                    cx.end();
+                    self.end_task(cx);
                 }
                 Next::Pointer(FollowUp::Context { position, button, pointer_type, modifiers }) => {
                     let Some(target) = hit_at(cx.pipeline, position) else { continue };
@@ -943,8 +947,7 @@ impl InputState {
                     if !outcome.prevented {
                         self.edit_menu(cx, target, position);
                     }
-                    self.drain(cx);
-                    cx.end();
+                    self.end_task(cx);
                 }
                 Next::Pointer(FollowUp::NavigationBack) => {}
                 Next::KeyClick { target, modifiers } => {
@@ -964,9 +967,7 @@ impl InputState {
                         .thing("over", Some(target))
                         .field("count", number(1.0));
                     cx.dispatch(target, &Event::new("interaction.pointer.click"), &payload);
-                    self.drain(cx);
-                    self.sync_editing(cx);
-                    cx.end();
+                    self.end_task(cx);
                 }
             }
         }
@@ -1340,8 +1341,7 @@ impl InputState {
         }
         self.update_hover(cx, hit);
         self.update_capture(cx, hit);
-        self.drain(cx);
-        cx.end();
+        self.end_task(cx);
         true
     }
 
@@ -1362,8 +1362,7 @@ impl InputState {
         self.pinch.end();
         self.space_armed = None;
         self.update_capture(cx, self.hit);
-        self.drain(cx);
-        cx.end();
+        self.end_task(cx);
         self.follow_ups(cx);
     }
 
@@ -1469,8 +1468,7 @@ impl InputState {
             self.pointer.moved(&synthetic, self.hit, &tree, space, &mut steps);
         }
         self.run_steps(cx, &mut steps, false);
-        self.drain(cx);
-        cx.end();
+        self.end_task(cx);
         true
     }
 
@@ -1500,8 +1498,7 @@ impl InputState {
         for (scroller, offset) in moved {
             self.scroll_to(cx, scroller, offset, None, true);
         }
-        self.drain(cx);
-        cx.end();
+        self.end_task(cx);
         true
     }
 

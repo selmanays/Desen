@@ -354,6 +354,9 @@ impl Engine {
         };
         self.finish_task(task, t, out);
         if revealed {
+            // The reveal's task may have brought the focused input up to
+            // date; the second phase lays out what it shows now.
+            let editing = self.input.editing(&self.pipeline, t, blink);
             let second = self.layout_phase(&view, editing.as_ref(), t, out);
             report.passes += second.passes;
             report.overflowed |= second.overflowed;
@@ -487,15 +490,22 @@ impl Engine {
                     self.pipeline.invalidate();
                 }
                 self.input.environment(&self.environment);
-                let effects = self.program.environment(&self.pipeline.geometry(), &update, t);
-                out.requests.extend(
-                    effects.storage.into_iter().map(|(key, value)| Request::StorageWrite { key, value }),
-                );
-                self.diagnostics.extend(self.program.take_diagnostics());
+                let mut task = TaskOut::default();
+                {
+                    let mut cx = Cx {
+                        program: &mut *self.program,
+                        pipeline: &self.pipeline,
+                        env: &self.environment,
+                        t,
+                        out: &mut task,
+                    };
+                    self.input.environment_task(&mut cx, &update);
+                }
+                self.finish_task(task, t, out);
                 self.dirty = true;
                 // The window lost system focus: the capture is cancelled, held
-                // keys and wheel sequences end (06 §5.11 item 2). The runtime
-                // runs environment tasks whole, so this is the task after it.
+                // keys and wheel sequences end. 06 §5.11 item 2 puts this in
+                // the environment task; it runs in the task right after it.
                 if update.window_focused == Some(false) {
                     let mut task = TaskOut::default();
                     {

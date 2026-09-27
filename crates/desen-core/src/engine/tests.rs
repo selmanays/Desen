@@ -214,8 +214,21 @@ impl Program for Live {
         program::Effects::default()
     }
 
-    fn environment(&mut self, _: &Geometry<'_>, _: &EnvironmentUpdate, _: f64) -> program::Effects {
-        program::Effects::default()
+    /// `lifecycle.suspend` runs at each thing that has it, in tree order,
+    /// when the message carries suspension (07 §12 item 2).
+    fn environment(&mut self, _: &Geometry<'_>, update: &EnvironmentUpdate) {
+        if update.suspended.is_none() {
+            return;
+        }
+        let fake = self.scene.0.clone();
+        let things: Vec<ThingId> = fake.borrow().things.iter().map(|t| t.id).collect();
+        for thing in things {
+            for (on, name, handler) in self.handlers.borrow_mut().iter_mut() {
+                if *on == thing && *name == "lifecycle.suspend" {
+                    handler(&mut fake.borrow_mut(), &program::Payload::none());
+                }
+            }
+        }
     }
 
     fn begin_task(&mut self, _: &Geometry<'_>, _: program::TaskKind, _: f64) {}
