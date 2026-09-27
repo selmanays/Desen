@@ -1,0 +1,822 @@
+//! The program: a package document lowered into immutable definitions the
+//! runtime instantiates (spec 03, 04 §1, 06 §3, 07).
+//!
+//! Every thing of every screen and template file becomes a `Def` with its
+//! lexical parent and children, its role, its argument lines and its lines
+//! sorted by what the runtime does with them: leaf-affecting property lines
+//! with the leaves they cover (schema/00 §7), handler lines with their keys
+//! parsed (06 §3), declarations (04 §1.2) and the `structure.*` lines. Static
+//! name resolution that the runtime needs (custom event declarations,
+//! 06 §4.8; `@name`, 05 §6.3) is computed here once and cached.
+//!
+//! The program trusts a package that `check` accepted: where a rule is a
+//! check error, lowering keeps going with the most neutral reading instead of
+//! failing (for example an unknown key is simply not a leaf-affecting line).
+
+mod names;
+mod types;
+
+use std::collections::BTreeMap;
+use std::rc::Rc;
+
+use crate::schema::{self, Class};
+use crate::syntax::document::{Package, ThingId, ThingTree};
+use crate::syntax::node::{DeclEntry, Node};
+use crate::types::lower::{NameContext, lower, lower_param};
+use crate::types::{Type, TypeEnv};
+use crate::value::Value;
+
+pub use names::NamePath;
+pub use types::ProgramTypes;
+
+/// A definition: one `thing` of one file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct DefId(pub u32);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct FileId(pub u32);
+
+/// A custom event declaration (06 §4.8 item 2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct EventId(pub u32);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FileKind {
+    Screen,
+    Template,
+}
+
+#[derive(Debug, Clone)]
+pub struct FileDef {
+    /// Package-relative path: `screens/playground.dsn`.
+    pub path: Rc<str>,
+    pub kind: FileKind,
+    pub root: DefId,
+}
+
+/// Where one covered leaf takes its value from a line's value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Target {
+    /// A leaf or mode-group path.
+    pub leaf: &'static str,
+    /// For a composite line, the record field that carries the leaf's value.
+    pub field: Option<&'static str>,
+}
+
+/// A property line that assigns leaves: a leaf, mode group, alias, or a group
+/// with a shorthand or a composite (schema/00 §3.1, §7).
+#[derive(Debug, Clone)]
+pub struct PropLine {
+    pub key: Rc<str>,
+    pub value: Value,
+    /// The leaves the line assigns through its shorthand (or itself).
+    pub whole: Vec<&'static str>,
+    /// For a composite group, the leaves each record field assigns.
+    pub composite: Vec<Target>,
+    /// schema/00 §7.4: the number of leaves the line assigns.
+    pub coverage: u32,
+}
+
+impl PropLine {
+    /// Whether the line can assign `leaf`.
+    pub fn covers(&self, leaf: &str) -> bool {
+        self.whole.contains(&leaf) || self.composite.iter().any(|t| t.leaf == leaf)
+    }
+}
+
+/// What a handler key selects (06 §3.1).
+#[derive(Debug, Clone, PartialEq)]
+pub enum HandlerKind {
+    /// An ontology event with its filter arguments, defaults filled in, in
+    /// the order of the entry's `arguments`.
+    Event { path: &'static str, filters: Vec<(Rc<str>, Value)> },
+    /// `events.on.N`, resolved to its declaration.
+    On { name: Rc<str>, event: Option<EventId> },
+    /// `events.capture.E`.
+    Capture(CaptureTarget),
+    /// `events.listen.T.E`: T by name, resolved like `@T` from the line.
+    Listen { thing: Rc<str>, target: CaptureTarget },
+    /// `logic.when(c)` and `logic.when(e, changes)`.
+    When { test: Value, changes: bool },
+    /// `network.stream($h)` and `network.response($h)`; not run by this
+    /// runtime (spec 06 §3.6 needs handles).
+    Handle { path: &'static str },
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum CaptureTarget {
+    Event { path: &'static str, filters: Vec<(Rc<str>, Value)> },
+    Custom { name: Rc<str>, event: Option<EventId> },
+}
+
+#[derive(Debug, Clone)]
+pub struct HandlerLine {
+    /// The canonical key text.
+    pub key: Rc<str>,
+    pub value: Value,
+    pub kind: HandlerKind,
+}
+
+#[derive(Debug, Clone)]
+pub struct ParamDecl {
+    pub name: Rc<str>,
+    pub ty: Type,
+    pub bind: bool,
+    pub default: Option<Value>,
+}
+
+#[derive(Debug, Clone)]
+pub struct LocalDecl {
+    pub name: Rc<str>,
+    /// The written type, or the type of a scalar literal default (04 §2.1).
+    pub ty: Type,
+    pub default: Option<Value>,
+    /// The `state.persistence` key naming this entry, if any.
+    pub persist: Option<Rc<str>>,
+}
+
+#[derive(Debug, Clone)]
+pub struct DerivedDecl {
+    pub name: Rc<str>,
+    pub ty: Option<Type>,
+    pub value: Value,
+}
+
+/// The lines of one layer (06 §1): a template root's lines, or a thing's own.
+#[derive(Debug, Clone, Default)]
+pub struct Layer {
+    /// Leaf-affecting property lines in canonical key order.
+    pub props: Vec<PropLine>,
+    /// The `structure.spread` line's value.
+    pub spread: Option<Value>,
+    /// The `existence.mounted` line's value.
+    pub mounted: Option<Value>,
+    /// Handler lines in canonical key order.
+    pub handlers: Vec<HandlerLine>,
+    pub params: Vec<ParamDecl>,
+    pub locals: Vec<LocalDecl>,
+    pub derived: Vec<DerivedDecl>,
+    pub events: Vec<EventId>,
+    /// The names `data.binding` declares; this runtime does not load data
+    /// sources (04 §5), so they only explain a failed lookup.
+    pub bindings: Vec<Rc<str>>,
+}
+
+impl Layer {
+    pub fn has_declarations(&self) -> bool {
+        !self.params.is_empty() || !self.locals.is_empty() || !self.derived.is_empty()
+    }
+}
+
+/// How `structure.each` keys items when no `key` is written (03 §8.3).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DefaultKey {
+    /// The `key f` field of a named element type.
+    Field(Rc<str>),
+    /// The item itself (scalars and symbols), or the map key for a map.
+    Item,
+}
+
+/// A `structure.each` line (03 §8).
+#[derive(Debug, Clone)]
+pub struct Repeat {
+    pub source: Value,
+    pub item: Rc<str>,
+    pub index: Option<Rc<str>>,
+    pub key: Option<Value>,
+    pub default_key: DefaultKey,
+    /// The source is an lvalue path (`$x`, `$x.f`…) that a key rename can
+    /// follow (07 §9 item 5).
+    pub source_path: Option<Vec<Rc<str>>>,
+}
+
+#[derive(Debug, Clone)]
+pub struct Def {
+    pub id: DefId,
+    pub file: FileId,
+    pub name: Rc<str>,
+    pub parent: Option<DefId>,
+    pub children: Vec<DefId>,
+    /// The thing's path inside its file: `playground/sidebar/pages-panel`.
+    pub path: Rc<str>,
+    /// The template name written in `structure.instance`.
+    pub instance: Option<Rc<str>>,
+    /// The template root this thing instantiates.
+    pub instance_of: Option<DefId>,
+    /// `structure.template: true` on a template file's root.
+    pub template_root: bool,
+    /// Argument lines, by parameter name.
+    pub arguments: Vec<(Rc<str>, Value)>,
+    pub layer: Layer,
+    pub repeat: Option<Repeat>,
+    /// `structure.slot` / `structure.slot.placeholder`.
+    pub placeholder: Option<Rc<str>>,
+    /// `structure.slot.fill`.
+    pub fill: Option<Rc<str>>,
+}
+
+#[derive(Debug, Clone)]
+pub struct EventDecl {
+    pub def: DefId,
+    pub name: Rc<str>,
+    pub payload: Option<Type>,
+}
+
+/// A variable collection (04 §7).
+#[derive(Debug, Clone)]
+pub struct VariableCollection {
+    pub axis: Option<(Rc<str>, Vec<Rc<str>>)>,
+    /// Entry name → its single value, or its per-mode values.
+    pub entries: BTreeMap<Rc<str>, VariableValue>,
+}
+
+#[derive(Debug, Clone)]
+pub enum VariableValue {
+    Single(Value),
+    Modes(Vec<(Rc<str>, Value)>),
+}
+
+#[derive(Debug)]
+pub struct Program {
+    pub owner: Rc<str>,
+    pub name: Rc<str>,
+    pub files: Vec<FileDef>,
+    pub defs: Vec<Def>,
+    pub events: Vec<EventDecl>,
+    pub types: ProgramTypes,
+    pub entry: Option<DefId>,
+    pub screens: BTreeMap<Rc<str>, DefId>,
+    pub templates: BTreeMap<Rc<str>, DefId>,
+    pub variables: BTreeMap<Rc<str>, VariableCollection>,
+    /// Some line is an `events.listen.*` key.
+    pub listens: bool,
+    names: names::NameCache,
+}
+
+/// Why a package cannot run at all.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CompileError {
+    /// The manifest's `entry` does not name a screen (D6106 is the check).
+    NoEntry,
+}
+
+impl Program {
+    /// Lowers a package document. Only a missing entry screen stops it.
+    pub fn new(package: &Package) -> Result<Program, CompileError> {
+        let types = ProgramTypes::new(package);
+        let mut builder = Builder { files: Vec::new(), defs: Vec::new(), events: Vec::new() };
+        let mut screens = BTreeMap::new();
+        let mut templates = BTreeMap::new();
+        for (name, tree) in &package.screens {
+            let root = builder.file(&format!("screens/{name}.dsn"), FileKind::Screen, tree);
+            screens.insert(Rc::from(name.as_str()), root);
+        }
+        for (name, tree) in &package.templates {
+            let root = builder.file(&format!("templates/{name}.dsn"), FileKind::Template, tree);
+            templates.insert(Rc::from(name.as_str()), root);
+        }
+        let Builder { files, mut defs, events } = builder;
+        for def in &mut defs {
+            def.instance_of = def.instance.as_ref().and_then(|name| templates.get(name).copied());
+        }
+        let entry = package
+            .manifest
+            .options
+            .iter()
+            .find(|(k, _)| k == "entry")
+            .and_then(|(_, m)| match &m.value {
+                Value::Symbol(name) | Value::Text(name) => screens.get(name).copied(),
+                _ => None,
+            })
+            .ok_or(CompileError::NoEntry)?;
+        let listens = defs
+            .iter()
+            .any(|d| d.layer.handlers.iter().any(|h| matches!(h.kind, HandlerKind::Listen { .. })));
+        let mut program = Program {
+            owner: Rc::from(package.manifest.owner.as_str()),
+            name: Rc::from(package.manifest.name.as_str()),
+            files,
+            defs,
+            events,
+            types,
+            entry: Some(entry),
+            screens,
+            templates,
+            variables: variables(package),
+            listens,
+            names: names::NameCache::default(),
+        };
+        program.names = names::NameCache::build(&program);
+        program.resolve_events();
+        program.resolve_default_keys();
+        Ok(program)
+    }
+
+    pub fn def(&self, id: DefId) -> Option<&Def> {
+        self.defs.get(id.0 as usize)
+    }
+
+    pub fn file(&self, id: FileId) -> Option<&FileDef> {
+        self.files.get(id.0 as usize)
+    }
+
+    pub fn event(&self, id: EventId) -> Option<&EventDecl> {
+        self.events.get(id.0 as usize)
+    }
+
+    /// The template root a def instantiates, if it is an instance.
+    pub fn template_of(&self, id: DefId) -> Option<&Def> {
+        self.def(id).and_then(|d| d.instance_of).and_then(|t| self.def(t))
+    }
+
+    /// The file path of a def.
+    pub fn file_path(&self, id: DefId) -> Rc<str> {
+        self.def(id).and_then(|d| self.file(d.file)).map(|f| f.path.clone()).unwrap_or_else(|| Rc::from(""))
+    }
+
+    /// The document identity of a def: `screens/drafts.dsn#drafts/save`
+    /// (08 §6.1).
+    pub fn identity(&self, id: DefId) -> String {
+        match self.def(id) {
+            Some(def) => format!("{}#{}", self.file_path(id), def.path),
+            None => String::new(),
+        }
+    }
+
+    /// Resolves `@name` from a line whose site is `site` (05 §6.3).
+    pub fn resolve_name(&self, site: DefId, name: &str) -> Option<NamePath> {
+        self.names.resolve(self, site, name)
+    }
+
+    pub fn type_env(&self) -> &dyn TypeEnv {
+        &self.types
+    }
+
+    /// 06 §4.8 resolution for every `events.on.N` and `events.capture.N`.
+    fn resolve_events(&mut self) {
+        let mut updates = Vec::new();
+        for def in &self.defs {
+            for (i, line) in def.layer.handlers.iter().enumerate() {
+                let resolved = match &line.kind {
+                    HandlerKind::On { name, .. } => Some(self.resolve_event(def.id, name, true)),
+                    HandlerKind::Capture(CaptureTarget::Custom { name, .. }) => {
+                        Some(self.resolve_event(def.id, name, true))
+                    }
+                    HandlerKind::Listen { thing, target: CaptureTarget::Custom { name, .. } } => self
+                        .names
+                        .resolve(self, def.id, thing)
+                        .map(|path| self.resolve_event(path.target, name, true)),
+                    _ => None,
+                };
+                if let Some(event) = resolved {
+                    updates.push((def.id, i, event));
+                }
+            }
+        }
+        for (def, i, event) in updates {
+            let Some(line) = self.defs.get_mut(def.0 as usize).and_then(|d| d.layer.handlers.get_mut(i))
+            else {
+                continue;
+            };
+            match &mut line.kind {
+                HandlerKind::On { event: slot, .. }
+                | HandlerKind::Capture(CaptureTarget::Custom { event: slot, .. })
+                | HandlerKind::Listen { target: CaptureTarget::Custom { event: slot, .. }, .. } => {
+                    *slot = event
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// The declarations a def declares for `name`: its own `events.custom`,
+    /// and for an instance its template's interface (06 §4.8 item 1).
+    fn declared_at(&self, def: DefId, name: &str) -> Option<EventId> {
+        let d = self.def(def)?;
+        let own = d.layer.events.iter().copied().find(|e| self.event(*e).is_some_and(|x| &*x.name == name));
+        own.or_else(|| {
+            let template = self.template_of(def)?;
+            template.layer.events.iter().copied().find(|e| self.event(*e).is_some_and(|x| &*x.name == name))
+        })
+    }
+
+    /// Resolves the custom event `name` for a line of `site` (06 §4.8):
+    /// the thing itself, then its lexical ancestors, then (for handler keys)
+    /// exactly one declaration among its lexical descendants.
+    pub fn resolve_event(&self, site: DefId, name: &str, handler: bool) -> Option<EventId> {
+        let mut at = Some(site);
+        while let Some(def) = at {
+            if let Some(found) = self.declared_at(def, name) {
+                return Some(found);
+            }
+            at = self.def(def).and_then(|d| d.parent);
+        }
+        if !handler {
+            return None;
+        }
+        let mut found: Option<EventId> = None;
+        let mut stack: Vec<DefId> = self.def(site).map(|d| d.children.clone()).unwrap_or_default();
+        while let Some(def) = stack.pop() {
+            if let Some(event) = self.declared_at(def, name) {
+                match found {
+                    Some(other) if other != event => return None,
+                    _ => found = Some(event),
+                }
+            }
+            if let Some(d) = self.def(def) {
+                stack.extend(d.children.iter().copied());
+            }
+        }
+        found
+    }
+
+    fn resolve_default_keys(&mut self) {
+        let mut keys = Vec::new();
+        for def in &self.defs {
+            if let Some(repeat) = &def.repeat {
+                let element = types::element_type(self, def.id, &repeat.source);
+                let key = match element.as_ref().map(|t| self.types.resolve(t)) {
+                    Some(Some(named)) => match &named.key {
+                        Some(field) => DefaultKey::Field(field.clone()),
+                        None => DefaultKey::Item,
+                    },
+                    _ => DefaultKey::Item,
+                };
+                keys.push((def.id, key));
+            }
+        }
+        for (def, key) in keys {
+            if let Some(repeat) = self.defs.get_mut(def.0 as usize).and_then(|d| d.repeat.as_mut()) {
+                repeat.default_key = key;
+            }
+        }
+    }
+}
+
+struct Builder {
+    files: Vec<FileDef>,
+    defs: Vec<Def>,
+    events: Vec<EventDecl>,
+}
+
+impl Builder {
+    fn file(&mut self, path: &str, kind: FileKind, tree: &ThingTree) -> DefId {
+        let file = FileId(self.files.len() as u32);
+        let root = DefId(self.defs.len() as u32);
+        self.files.push(FileDef { path: Rc::from(path), kind, root });
+        // Things are visited in pre-order with an explicit stack so deep
+        // documents cannot overflow; children are pushed reversed, so each
+        // parent's `children` fills in source order.
+        let mut stack: Vec<(ThingId, Option<DefId>, String)> = vec![(tree.root, None, String::new())];
+        while let Some((id, parent, parent_path)) = stack.pop() {
+            let Some(thing) = tree.get(id) else { continue };
+            let def_id = DefId(self.defs.len() as u32);
+            let path = if parent_path.is_empty() {
+                thing.name.clone()
+            } else {
+                format!("{parent_path}/{}", thing.name)
+            };
+            let mut def = Def {
+                id: def_id,
+                file,
+                name: Rc::from(thing.name.as_str()),
+                parent,
+                children: Vec::new(),
+                path: Rc::from(path.as_str()),
+                instance: None,
+                instance_of: None,
+                template_root: false,
+                arguments: thing
+                    .arguments
+                    .iter()
+                    .map(|(k, m)| (Rc::from(k.as_str()), m.value.clone()))
+                    .collect(),
+                layer: Layer::default(),
+                repeat: None,
+                placeholder: None,
+                fill: None,
+            };
+            let mut persist: Vec<(Rc<str>, Rc<str>)> = Vec::new();
+            for (key, member) in &thing.properties {
+                self.line(&mut def, key, &member.value, &mut persist);
+            }
+            for local in &mut def.layer.locals {
+                local.persist = persist.iter().find(|(n, _)| *n == local.name).map(|(_, k)| k.clone());
+            }
+            if let Some(parent) = parent.and_then(|p| self.defs.get_mut(p.0 as usize)) {
+                parent.children.push(def_id);
+            }
+            self.defs.push(def);
+            for child in thing.children.iter().rev() {
+                stack.push((*child, Some(def_id), path.clone()));
+            }
+        }
+        root
+    }
+
+    fn line(&mut self, def: &mut Def, key: &str, value: &Value, persist: &mut Vec<(Rc<str>, Rc<str>)>) {
+        match key {
+            "structure.template" => {
+                def.template_root = matches!(value, Value::Boolean(true));
+                return;
+            }
+            "structure.instance" => {
+                // Linked to the template's root once every file is lowered.
+                if let Value::Symbol(name) | Value::Text(name) = value {
+                    def.instance = Some(name.clone());
+                }
+                return;
+            }
+            "structure.each" => {
+                def.repeat = repeat(value);
+                return;
+            }
+            "structure.slot" | "structure.slot.placeholder" => {
+                if let Value::Symbol(name) = value {
+                    def.placeholder = Some(name.clone());
+                }
+                return;
+            }
+            "structure.slot.fill" => {
+                if let Value::Symbol(name) = value {
+                    def.fill = Some(name.clone());
+                }
+                return;
+            }
+            "structure.example" => return,
+            "structure.parameters" => {
+                def.layer.params = declaration_entries(value)
+                    .iter()
+                    .filter_map(|e| {
+                        let param = lower_param(e.ty.as_ref()?, NameContext::Package).ok();
+                        Some(ParamDecl {
+                            name: e.name.clone(),
+                            ty: param.as_ref().map_or(Type::Any, |p| p.ty.clone()),
+                            bind: param.is_some_and(|p| p.bind),
+                            default: e.value.clone(),
+                        })
+                    })
+                    .collect();
+                return;
+            }
+            "state.local" => {
+                def.layer.locals = declaration_entries(value)
+                    .iter()
+                    .map(|e| LocalDecl {
+                        name: e.name.clone(),
+                        ty: local_type(e),
+                        default: e.value.clone(),
+                        persist: None,
+                    })
+                    .collect();
+                return;
+            }
+            "state.derived" => {
+                def.layer.derived = declaration_entries(value)
+                    .iter()
+                    .filter_map(|e| {
+                        Some(DerivedDecl {
+                            name: e.name.clone(),
+                            ty: e.ty.as_ref().and_then(|t| lower(t, NameContext::Package).ok()),
+                            value: e.value.clone()?,
+                        })
+                    })
+                    .collect();
+                return;
+            }
+            "state.persistence" => {
+                for e in declaration_entries(value) {
+                    if let Some(k) = &e.key {
+                        persist.push((e.name.clone(), k.clone()));
+                    }
+                }
+                return;
+            }
+            "events.custom" => {
+                if let Some(Node::EventDeclarations { entries }) = value.as_node() {
+                    for entry in entries {
+                        let payload =
+                            entry.payload.as_ref().and_then(|p| lower(p, NameContext::Package).ok());
+                        let id = EventId(self.events.len() as u32);
+                        self.events.push(EventDecl { def: def.id, name: entry.name.clone(), payload });
+                        def.layer.events.push(id);
+                    }
+                }
+                return;
+            }
+            "data.binding" => {
+                def.layer.bindings = declaration_entries(value).iter().map(|e| e.name.clone()).collect();
+                return;
+            }
+            "state.history" => return,
+            _ => {}
+        }
+        if let Some(kind) = handler_kind(key) {
+            def.layer.handlers.push(HandlerLine { key: Rc::from(key), value: value.clone(), kind });
+            return;
+        }
+        if key == "structure.spread" {
+            def.layer.spread = Some(value.clone());
+        }
+        if key == "existence.mounted" {
+            def.layer.mounted = Some(value.clone());
+        }
+        if let Some(line) = prop_line(key, value) {
+            def.layer.props.push(line);
+        }
+    }
+}
+
+fn declaration_entries(value: &Value) -> &[DeclEntry] {
+    match value.as_node() {
+        Some(Node::Declarations { entries }) => entries,
+        _ => &[],
+    }
+}
+
+/// 04 §2.1 item 2: an untyped entry takes its scalar literal's type.
+fn local_type(entry: &DeclEntry) -> Type {
+    if let Some(ty) = &entry.ty {
+        return lower(ty, NameContext::Package).unwrap_or(Type::Any);
+    }
+    match &entry.value {
+        Some(Value::Number(_)) => Type::Number,
+        Some(Value::Length { .. }) => Type::Length,
+        Some(Value::Duration(_)) => Type::Duration,
+        Some(Value::Angle(_)) => Type::Angle,
+        Some(Value::Color(_)) => Type::Color,
+        Some(Value::Text(_)) => Type::Text,
+        Some(Value::Boolean(_)) => Type::Boolean,
+        Some(Value::Flex(_)) => Type::Flex,
+        // A missing type is a check error (D2411, D3104); `any` keeps the
+        // runtime from rejecting values the check would have typed.
+        _ => Type::Any,
+    }
+}
+
+fn repeat(value: &Value) -> Option<Repeat> {
+    let Some(Node::Repeat { source, item, index, key }) = value.as_node() else { return None };
+    // 03 §8.2: no `as`, `as $item` and `as $item, $index` all name both.
+    let (item, index) = match (item, index) {
+        (None, _) => (Rc::from("item"), Some(Rc::from("index"))),
+        (Some(i), None) if &**i == "item" => (i.clone(), Some(Rc::from("index"))),
+        (Some(i), index) => (i.clone(), index.clone()),
+    };
+    Some(Repeat {
+        source: source.clone(),
+        item,
+        index,
+        key: key.clone(),
+        default_key: DefaultKey::Item,
+        source_path: lvalue_path(source),
+    })
+}
+
+/// The `$x.f.g` form of a value, as names: `["x", "f", "g"]`.
+fn lvalue_path(value: &Value) -> Option<Vec<Rc<str>>> {
+    match value.as_node()? {
+        Node::Var { name } => Some(vec![name.clone()]),
+        Node::Member { target, name } => {
+            let mut path = lvalue_path(target)?;
+            path.push(name.clone());
+            Some(path)
+        }
+        _ => None,
+    }
+}
+
+/// Parses the arguments of a canonical key text (`k(a, b)`) as values.
+fn key_arguments(text: &str) -> Option<Vec<Value>> {
+    let parsed = crate::syntax::parse_expr(&format!("[{text}]")).ok()?;
+    match parsed {
+        Value::List(items) => Some(items.to_vec()),
+        other => match other.as_node() {
+            Some(Node::List { items }) => Some(items.clone()),
+            _ => None,
+        },
+    }
+}
+
+/// An event key's filters: the written arguments, then the defaults of the
+/// rest (06 §3.2 item 3).
+fn filters(entry: &schema::SchemaEntry, args: &str) -> Vec<(Rc<str>, Value)> {
+    let written = match args.strip_prefix('(').and_then(|a| a.strip_suffix(')')) {
+        Some(inner) => key_arguments(inner).unwrap_or_default(),
+        None => Vec::new(),
+    };
+    entry
+        .arguments
+        .iter()
+        .enumerate()
+        .map(|(i, arg)| {
+            let value = written
+                .get(i)
+                .cloned()
+                .unwrap_or_else(|| crate::syntax::parse_expr(arg.default).unwrap_or(Value::None));
+            (Rc::from(arg.name), value)
+        })
+        .collect()
+}
+
+fn capture_target(rest: &str) -> Option<CaptureTarget> {
+    if !rest.contains('.') && !rest.contains('(') {
+        return Some(CaptureTarget::Custom { name: Rc::from(rest), event: None });
+    }
+    let (entry, args) = schema::handler_for_key(rest)?;
+    if !entry.is_event() {
+        return None;
+    }
+    Some(CaptureTarget::Event { path: entry.path, filters: filters(entry, args) })
+}
+
+/// Parses a handler key (06 §3.1, 01 §6.12).
+fn handler_kind(key: &str) -> Option<HandlerKind> {
+    let (entry, rest) = schema::handler_for_key(key)?;
+    match entry.path {
+        "events.on" => Some(HandlerKind::On { name: Rc::from(rest.strip_prefix('.')?), event: None }),
+        "events.capture" => Some(HandlerKind::Capture(capture_target(rest.strip_prefix('.')?)?)),
+        "events.listen" => {
+            let rest = rest.strip_prefix('.')?;
+            let (thing, event) = rest.split_once('.')?;
+            Some(HandlerKind::Listen { thing: Rc::from(thing), target: capture_target(event)? })
+        }
+        "logic.when" => {
+            let inner = rest.strip_prefix('(')?.strip_suffix(')')?;
+            let mut args = key_arguments(inner)?;
+            let changes =
+                args.len() == 2 && matches!(args.last(), Some(Value::Symbol(s)) if &**s == "changes");
+            if changes {
+                args.pop();
+            }
+            let test = args.into_iter().next()?;
+            Some(HandlerKind::When { test, changes })
+        }
+        "network.stream" | "network.response" => Some(HandlerKind::Handle { path: entry.path }),
+        _ if entry.is_event() => Some(HandlerKind::Event { path: entry.path, filters: filters(entry, rest) }),
+        _ => None,
+    }
+}
+
+/// The leaves a property line assigns (schema/00 §7).
+fn prop_line(key: &str, value: &Value) -> Option<PropLine> {
+    let entry = schema::entry(key)?;
+    let mut whole = Vec::new();
+    let mut composite = Vec::new();
+    match entry.class {
+        Class::Leaf | Class::ModeGroup => whole.push(entry.path),
+        Class::Alias => whole.extend(entry.covers.iter().copied()),
+        Class::Group => {
+            if entry.shorthand.is_some() {
+                whole.extend(entry.covers.iter().copied());
+            }
+            for field in entry.composite {
+                let Some(child) = schema::entry(&format!("{}.{field}", entry.path)) else { continue };
+                match child.class {
+                    Class::Leaf | Class::ModeGroup => {
+                        composite.push(Target { leaf: child.path, field: Some(field) })
+                    }
+                    Class::Group | Class::Alias => {
+                        composite.extend(child.covers.iter().map(|leaf| Target { leaf, field: Some(field) }))
+                    }
+                    _ => {}
+                }
+            }
+            if whole.is_empty() && composite.is_empty() {
+                return None;
+            }
+        }
+        _ => return None,
+    }
+    let coverage = whole.len().max(composite.len()) as u32;
+    Some(PropLine { key: Rc::from(key), value: value.clone(), whole, composite, coverage })
+}
+
+fn variables(package: &Package) -> BTreeMap<Rc<str>, VariableCollection> {
+    package
+        .variables
+        .iter()
+        .map(|(name, c)| {
+            let axis = c
+                .axis
+                .as_ref()
+                .map(|a| (Rc::from(a.name.as_str()), a.modes.iter().map(|m| Rc::from(m.as_str())).collect()));
+            let entries = c
+                .entries
+                .iter()
+                .map(|e| {
+                    let value = match &e.modes {
+                        Some(modes) => VariableValue::Modes(
+                            modes.iter().map(|m| (Rc::from(m.mode.as_str()), m.value.clone())).collect(),
+                        ),
+                        None => VariableValue::Single(e.value.clone()),
+                    };
+                    (Rc::from(e.name.as_str()), value)
+                })
+                .collect();
+            (Rc::from(name.as_str()), VariableCollection { axis, entries })
+        })
+        .collect()
+}
+
+#[cfg(test)]
+pub(crate) mod tests;

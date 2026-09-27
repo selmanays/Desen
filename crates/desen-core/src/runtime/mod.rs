@@ -1,0 +1,636 @@
+//! The running package (spec 07): the thing tree, state, reactivity, tasks,
+//! actions, events, watchers and persistence of one package version.
+//!
+//! Layout, paint, input routing and the shell's message loop are the engine
+//! stage's; it drives this runtime through the API below.
+//!
+//! # Guide for the engine stage
+//!
+//! - **Create and launch.** `Runtime::new(&package)` lowers a checked
+//!   package; `set_check_value` installs the checker's `check-value`;
+//!   `launch(host, LaunchOptions { seed, time, environment, storage })` runs
+//!   the launch task (07 §11): environment readouts, the `uid()` seed, the
+//!   storage snapshot, and one maintenance that mounts the entry screen.
+//! - **Input tasks.** `begin_task(TaskKind::Input { activation }, t)`, then
+//!   `dispatch(host, target, &event, &payload)` runs the capture and bubble
+//!   phases and returns a `DispatchOutcome`; unless it was `prevented`, the
+//!   engine runs the event's built-ins (writing bind leaves with
+//!   `builtin_write` and readouts with `set_readout`); then `drain_emits`
+//!   dispatches the emitted custom events (06 §4.4–§4.8) and `end_task`
+//!   settles the task (maintenance, watcher rounds) and returns its
+//!   effects. Follow-up tasks (a click after a release, 07 §3.3) are the
+//!   same sequence with `TaskKind::FollowUp`. `dispatch_event` does the
+//!   whole sequence for an event without built-ins.
+//! - **Reading the tree.** `things()` lists mounted things in tree
+//!   pre-order with their parent, identity and definition; `leaf` and
+//!   `effective` read any leaf of a thing (resolved or effective,
+//!   schema/00 §10.2). Reads are reactive and cached; they may report
+//!   runtime diagnostics.
+//! - **Readouts.** Per-thing readouts that the engine maintains (hovered,
+//!   pressed, focused, text-editing, scroll offset…) are written with
+//!   `set_readout`; unset readouts read their schema default. Parameterized
+//!   readouts (`geometry.space.bounds(s)`, `geometry.space.convert(p, a,
+//!   b)`) and payload positions go to `Host::readout_call`; after a layout
+//!   pass that changed geometry call `mark_layout_changed`, so every value
+//!   that read geometry recomputes (07 §7.2 item 4).
+//! - **Pointer order.** For a press that takes focus from an input, the
+//!   engine dispatches `input.commit` and drains its emits in the same task
+//!   before the press (06 §9.3 item 4); `dispatch_to_disabled` delivers the
+//!   commit of an input whose session ended because it became disabled.
+//! - **Layout tasks.** `mark_layout_changed` and `has_pending_work` say
+//!   whether a layout task should run (07 §7.3); it is `begin_task(Layout)`,
+//!   the engine's sync step and effects, then `end_task`.
+//! - **Output.** `take_diagnostics` drains runtime diagnostics (R codes
+//!   with runtime identities, 10 §5); task results carry effects such as
+//!   `storage-write` (09 §5.5); `store()` is the persistence store.
+//!
+//! Not in this runtime yet: the actions `focus`, `scroll`, `navigate`,
+//! `open`, `close`, `copy`, `invoke`, `cancel`, `reload`, `undo`, `redo`
+//! and the timers (running one is R7005 and rolls its savepoint back);
+//! handles and `network.*` keys; data sources (reading one is R7005);
+//! history; overlay layers, navigation and deep links; the live state
+//! limit (R7206).
+
+pub mod globals;
+pub mod persist;
+
+mod actions;
+mod dispatch;
+mod evaluate;
+mod mount;
+mod names;
+mod props;
+mod scope;
+mod task;
+mod watch;
+mod world;
+
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::rc::Rc;
+
+use desen_frame::message::{EnvironmentUpdate, EnvironmentValues};
+
+use crate::base::rng::SplitMix64;
+use crate::compile::{CompileError, DefId, Program};
+use crate::diag::Diagnostic;
+use crate::eval::{EvalError, EvalResult};
+use crate::syntax::document::Package;
+use crate::value::{ThingRef, Value};
+
+pub use dispatch::{DispatchOutcome, Event};
+pub use task::TaskResult;
+pub use world::{CheckValue, Effect, LayerKind, Payload, PayloadCall, TaskKind};
+
+use scope::Cx;
+use world::{Flags, G, Site, World};
+
+/// What the runtime needs from the engine stage while it evaluates.
+pub trait Host {
+    /// A parameterized readout of a thing (`geometry.space.bounds`,
+    /// `geometry.space.convert`, …) from the last layout. `None` when the
+    /// engine has nothing to report: the readout then gives its schema
+    /// default, and `convert` its value unchanged (schema/00 §10.5).
+    fn readout_call(&mut self, thing: ThingRef, path: &str, args: &[Value]) -> Option<EvalResult<Value>>;
+}
+
+/// A host without layout: every readout call gives its default.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct NoHost;
+
+impl Host for NoHost {
+    fn readout_call(&mut self, _thing: ThingRef, _path: &str, _args: &[Value]) -> Option<EvalResult<Value>> {
+        None
+    }
+}
+
+/// The `launch` message's values (07 §11, 09 §4.3).
+#[derive(Debug, Clone)]
+pub struct LaunchOptions {
+    pub seed: u64,
+    /// The message's `t`, epoch ms.
+    pub time: f64,
+    pub environment: EnvironmentValues,
+    /// The storage snapshot: address → blob.
+    pub storage: Vec<([u8; 32], Vec<u8>)>,
+}
+
+impl LaunchOptions {
+    /// A headless launch: the default environment and no storage.
+    pub fn headless(seed: u64, time: f64) -> LaunchOptions {
+        LaunchOptions { seed, time, environment: globals::default_environment(), storage: Vec::new() }
+    }
+}
+
+/// A mounted thing, as the engine stage sees it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ThingInfo {
+    pub thing: ThingRef,
+    pub parent: Option<ThingRef>,
+    /// The runtime identity (08 §6.2).
+    pub identity: Rc<str>,
+    /// The thing's name (`identity.name`).
+    pub name: Rc<str>,
+    /// The template name for an instance root.
+    pub template: Option<Rc<str>>,
+    /// The package-relative file its definition is written in.
+    pub file: Rc<str>,
+    /// The running package's mount order number (07 §8.3).
+    pub mount_seq: u64,
+}
+
+/// Where a bind leaf's value comes from (schema/00 §9.2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BindSource {
+    /// No line: the engine holds the value.
+    Uncontrolled,
+    /// A line whose value is an lvalue: built-in changes write it.
+    TwoWay,
+    /// Any other expression: built-in changes are dropped (held) or kept
+    /// only by the engine (edge).
+    OneWay,
+}
+
+/// A running package.
+pub struct Runtime {
+    g: G,
+    w: World,
+}
+
+impl Runtime {
+    /// Lowers a package that passed `check` into a runtime ready to launch.
+    pub fn new(package: &Package) -> Result<Runtime, CompileError> {
+        let program = Rc::new(Program::new(package)?);
+        let mut g = G::new();
+        let structure = g.cell(Value::Number(0.0));
+        let layout_epoch = g.cell(Value::Number(0.0));
+        let id_index = g.derived();
+        let environment = g.cell(Value::None);
+        let mut nodes = BTreeMap::new();
+        nodes.insert(id_index, world::NodeKind::IdIndex);
+        let w = World {
+            program,
+            things: Vec::new(),
+            free_things: Vec::new(),
+            slots: Vec::new(),
+            free_slots: Vec::new(),
+            copies: Vec::new(),
+            free_copies: Vec::new(),
+            watchers: Vec::new(),
+            free_watchers: Vec::new(),
+            nodes,
+            root: None,
+            root_slot: None,
+            structure,
+            layout_epoch,
+            id_index,
+            globals: BTreeMap::new(),
+            environment,
+            schema_entries: None,
+            schema_diagnostics: None,
+            store: BTreeMap::new(),
+            stored_bytes: 0,
+            persisted: Vec::new(),
+            rng: SplitMix64::new(0),
+            mount_seq: 0,
+            task_seq: 0,
+            task: None,
+            last_time: 0.0,
+            marks: Vec::new(),
+            flags: Flags::default(),
+            emits: VecDeque::new(),
+            dispatch_depth: 0,
+            renames: Vec::new(),
+            diagnostics: Vec::new(),
+            reported: BTreeSet::new(),
+            budgets: Vec::new(),
+            leaf_info: BTreeMap::new(),
+            check_value: None,
+            launched: false,
+            environment_values: None,
+        };
+        Ok(Runtime { g, w })
+    }
+
+    /// Installs `check-value` (05 §15.9), which the checker implements.
+    pub fn set_check_value(&mut self, hook: CheckValue) {
+        self.w.check_value = Some(hook);
+    }
+
+    fn cx<'a>(w: &'a mut World, host: &'a mut dyn Host) -> Cx<'a> {
+        Cx { w, host }
+    }
+
+    /// The launch task (07 §11). A second launch does nothing.
+    pub fn launch(&mut self, host: &mut dyn Host, options: LaunchOptions) -> TaskResult {
+        if self.w.launched {
+            return TaskResult::default();
+        }
+        self.w.launched = true;
+        let mut cx = Self::cx(&mut self.w, host);
+        let g = &mut self.g;
+        task::begin(&mut cx, TaskKind::Launch, options.time);
+        write_environment(&mut cx, g, &options.environment);
+        cx.w.rng = SplitMix64::new(options.seed);
+        for (address, blob) in options.storage {
+            let old = cx.w.store.get(&address).map_or(0, |b| b.len() + persist::ADDRESS_BYTES);
+            cx.w.stored_bytes = cx.w.stored_bytes.saturating_sub(old) + persist::ADDRESS_BYTES + blob.len();
+            cx.w.store.insert(address, blob);
+        }
+        // The initial maintenance is not a follow-up transaction (07 §3.4).
+        if let Some(entry) = cx.w.program.entry {
+            let screen = cx.w.program.def(entry).map(|d| d.name.clone()).unwrap_or_else(|| Rc::from(""));
+            let history = g.cell(globals::navigation_history(&screen));
+            cx.w.globals.insert("navigation.history", history);
+            mount::add_slot(&mut cx, g, None, None, entry);
+        }
+        dispatch::drain(&mut cx, g);
+        task::end(&mut cx, g)
+    }
+
+    /// Opens a task; ends any task still open first.
+    pub fn begin_task(&mut self, host: &mut dyn Host, kind: TaskKind, time: f64) {
+        if self.w.task.is_some() {
+            self.end_task(host);
+        }
+        let mut cx = Self::cx(&mut self.w, host);
+        task::begin(&mut cx, kind, time);
+    }
+
+    /// Dispatches an event at a mounted thing in the open task (06 §4.4):
+    /// the capture and bubble phases only. Built-ins and the emit queue come
+    /// after, from the engine stage.
+    pub fn dispatch(
+        &mut self,
+        host: &mut dyn Host,
+        target: ThingRef,
+        event: &Event,
+        payload: &Payload,
+    ) -> DispatchOutcome {
+        self.dispatch_with(host, target, event, payload, false)
+    }
+
+    /// `dispatch` for an `input.commit` whose session ended because the
+    /// input became disabled: its keys still run (06 §4.11 item 7).
+    pub fn dispatch_to_disabled(
+        &mut self,
+        host: &mut dyn Host,
+        target: ThingRef,
+        event: &Event,
+        payload: &Payload,
+    ) -> DispatchOutcome {
+        self.dispatch_with(host, target, event, payload, true)
+    }
+
+    fn dispatch_with(
+        &mut self,
+        host: &mut dyn Host,
+        target: ThingRef,
+        event: &Event,
+        payload: &Payload,
+        allow_disabled: bool,
+    ) -> DispatchOutcome {
+        if !self.w.is_mounted(target) {
+            return DispatchOutcome::default();
+        }
+        let mut cx = Self::cx(&mut self.w, host);
+        let route = dispatch::Route { depth: 0, path: None, allow_disabled_target: allow_disabled };
+        dispatch::dispatch(&mut cx, &mut self.g, target, event, payload, route)
+    }
+
+    /// Dispatches the queued custom events, first in first out (06 §4.8).
+    pub fn drain_emits(&mut self, host: &mut dyn Host) {
+        let mut cx = Self::cx(&mut self.w, host);
+        dispatch::drain(&mut cx, &mut self.g);
+    }
+
+    /// The open task's sequence number, kind and time.
+    pub fn current_task(&self) -> Option<(u64, TaskKind, f64)> {
+        self.w.task.as_ref().map(|t| (t.seq, t.kind, t.time))
+    }
+
+    /// Ends the open task: settles it and returns its effects.
+    pub fn end_task(&mut self, host: &mut dyn Host) -> TaskResult {
+        let mut cx = Self::cx(&mut self.w, host);
+        task::end(&mut cx, &mut self.g)
+    }
+
+    /// A whole task for one event without built-ins: dispatch, the emit
+    /// queue, settle.
+    pub fn dispatch_event(
+        &mut self,
+        host: &mut dyn Host,
+        kind: TaskKind,
+        time: f64,
+        target: ThingRef,
+        event: &Event,
+        payload: &Payload,
+    ) -> (DispatchOutcome, TaskResult) {
+        self.begin_task(host, kind, time);
+        let outcome = self.dispatch(host, target, event, payload);
+        self.drain_emits(host);
+        (outcome, self.end_task(host))
+    }
+
+    /// An environment task (07 §12): writes the changed values.
+    pub fn environment_task(
+        &mut self,
+        host: &mut dyn Host,
+        time: f64,
+        update: &EnvironmentUpdate,
+    ) -> TaskResult {
+        self.begin_task(host, TaskKind::Environment, time);
+        let mut cx = Self::cx(&mut self.w, host);
+        let g = &mut self.g;
+        let mut env = current_environment(&mut cx, g);
+        let was_suspended = env.suspended;
+        apply_update(&mut env, update);
+        write_environment(&mut cx, g, &env);
+        if env.suspended != was_suspended {
+            dispatch::suspend(&mut cx, g, env.suspended);
+        }
+        task::end(&mut cx, g)
+    }
+
+    /// The screen root.
+    pub fn root(&self) -> Option<ThingRef> {
+        self.w.root
+    }
+
+    /// Mounted things in tree pre-order (07 §1).
+    pub fn things(&self) -> Vec<ThingInfo> {
+        self.w.pre_order().into_iter().filter_map(|r| self.info(r)).collect()
+    }
+
+    pub fn info(&self, thing: ThingRef) -> Option<ThingInfo> {
+        let t = self.w.thing(thing)?;
+        let def = self.w.program.def(t.def)?;
+        Some(ThingInfo {
+            thing,
+            parent: t.parent,
+            identity: t.identity.clone(),
+            name: def.name.clone(),
+            template: t.template.and_then(|d| self.w.program.def(d)).map(|d| d.name.clone()),
+            file: self.w.program.file_path(t.def),
+            mount_seq: t.mount_seq,
+        })
+    }
+
+    pub fn is_mounted(&self, thing: ThingRef) -> bool {
+        self.w.is_mounted(thing)
+    }
+
+    pub fn parent(&self, thing: ThingRef) -> Option<ThingRef> {
+        self.w.thing(thing)?.parent
+    }
+
+    pub fn children(&self, thing: ThingRef) -> Vec<ThingRef> {
+        self.w.child_things(thing)
+    }
+
+    /// The mounted thing with a runtime identity.
+    pub fn find(&self, identity: &str) -> Option<ThingRef> {
+        self.w.pre_order().into_iter().find(|r| self.w.thing(*r).is_some_and(|t| &*t.identity == identity))
+    }
+
+    /// A leaf's resolved value (03 §11); its schema default for an unknown
+    /// path or an unmounted thing.
+    pub fn leaf(&mut self, host: &mut dyn Host, thing: ThingRef, path: &str) -> Value {
+        let Some(path) = leaf_path(path) else { return Value::None };
+        let mut cx = Self::cx(&mut self.w, host);
+        props::leaf(&mut cx, &mut self.g, thing, path).unwrap_or(Value::None)
+    }
+
+    /// A leaf's effective value (schema/00 §10.2).
+    pub fn effective(&mut self, host: &mut dyn Host, thing: ThingRef, path: &str) -> Value {
+        let Some(path) = leaf_path(path) else { return Value::None };
+        let mut cx = Self::cx(&mut self.w, host);
+        props::effective(&mut cx, &mut self.g, thing, path).unwrap_or(Value::None)
+    }
+
+    /// A leaf's resolved value when it is a number (a px length included).
+    pub fn leaf_number(&mut self, host: &mut dyn Host, thing: ThingRef, path: &str) -> Option<f64> {
+        match self.leaf(host, thing, path) {
+            Value::Number(x) => Some(x),
+            _ => None,
+        }
+    }
+
+    /// A leaf's resolved value when it is a boolean.
+    pub fn leaf_bool(&mut self, host: &mut dyn Host, thing: ThingRef, path: &str) -> Option<bool> {
+        match self.leaf(host, thing, path) {
+            Value::Boolean(b) => Some(b),
+            _ => None,
+        }
+    }
+
+    /// A leaf's resolved value when it is a text.
+    pub fn leaf_text(&mut self, host: &mut dyn Host, thing: ThingRef, path: &str) -> Option<Rc<str>> {
+        match self.leaf(host, thing, path) {
+            Value::Text(t) => Some(t),
+            _ => None,
+        }
+    }
+
+    /// A leaf's resolved value when it is a symbol (a mode group's choice).
+    pub fn leaf_symbol(&mut self, host: &mut dyn Host, thing: ThingRef, path: &str) -> Option<Rc<str>> {
+        match self.leaf(host, thing, path) {
+            Value::Symbol(s) => Some(s),
+            _ => None,
+        }
+    }
+
+    /// The value `$name` has as seen from a thing's own lines (its aliases and
+    /// declarations, then its lexical ancestors', 05 §6.1), else from its
+    /// template layer.
+    pub fn state(&mut self, host: &mut dyn Host, thing: ThingRef, name: &str) -> Option<Value> {
+        let mut cx = Self::cx(&mut self.w, host);
+        for layer in [LayerKind::Own, LayerKind::Template] {
+            let scope =
+                scope::Scope { cx: &mut cx, g: &mut self.g, site: Site::Thing(thing, layer), event: None };
+            if let Some(node) = scope.find_var(name) {
+                return cx.read(&mut self.g, node).ok();
+            }
+        }
+        None
+    }
+
+    /// Writes an engine-maintained readout of a thing (07 §5.1). Returns
+    /// whether the value changed.
+    pub fn set_readout(&mut self, host: &mut dyn Host, thing: ThingRef, path: &str, value: Value) -> bool {
+        let Some(path) = crate::schema::readout(path).map(|e| e.path) else { return false };
+        let mut cx = Self::cx(&mut self.w, host);
+        match props::readout_cell(&mut cx, &mut self.g, thing, path) {
+            Some(cell) => self.g.write(cell, value),
+            None => false,
+        }
+    }
+
+    /// Tells the runtime laid-out geometry changed: everything that read a
+    /// layout readout recomputes on its next read (07 §7.2 item 4). Returns
+    /// whether a layout task should run because a `logic.when` test or a
+    /// maintenance input read the geometry (07 §7.3).
+    pub fn mark_layout_changed(&mut self, host: &mut dyn Host) -> bool {
+        let epoch = self.w.layout_epoch;
+        let next = match self.g.read(epoch, &mut NoCompute) {
+            Ok(Value::Number(n)) => n + 1.0,
+            _ => 1.0,
+        };
+        self.g.write(epoch, Value::Number(next));
+        self.has_pending_work(host)
+    }
+
+    /// Whether the next check point has work: a maintenance input changed
+    /// or a `logic.when` test went stale since the last task (for example
+    /// after `set_readout`).
+    pub fn has_pending_work(&mut self, host: &mut dyn Host) -> bool {
+        let mut cx = Self::cx(&mut self.w, host);
+        task::pending_work(&mut cx, &mut self.g)
+    }
+
+    /// Where a bind leaf of a thing takes its value from.
+    pub fn bind_source(&mut self, host: &mut dyn Host, thing: ThingRef, leaf: &str) -> BindSource {
+        let Some(leaf) = leaf_path(leaf) else { return BindSource::OneWay };
+        let mut cx = Self::cx(&mut self.w, host);
+        match props::winning_line(&mut cx, &mut self.g, thing, leaf) {
+            None => BindSource::Uncontrolled,
+            Some((layer, value)) => {
+                let scope = scope::Scope {
+                    cx: &mut cx,
+                    g: &mut self.g,
+                    site: Site::Thing(thing, layer),
+                    event: None,
+                };
+                if actions::is_lvalue(&scope, &value) { BindSource::TwoWay } else { BindSource::OneWay }
+            }
+        }
+    }
+
+    /// A built-in's write to a bind leaf (schema/00 §9.2): to the line's
+    /// lvalue when two-way, to the engine's cell when uncontrolled, nowhere
+    /// when one-way. Built-in writes belong to no savepoint (06 §4.5).
+    pub fn builtin_write(
+        &mut self,
+        host: &mut dyn Host,
+        thing: ThingRef,
+        leaf: &str,
+        value: Value,
+    ) -> EvalResult<bool> {
+        let leaf = leaf_path(leaf).ok_or_else(|| EvalError::new("D2102", "Unknown leaf."))?;
+        let mut cx = Self::cx(&mut self.w, host);
+        match props::winning_line(&mut cx, &mut self.g, thing, leaf) {
+            None => match props::bind_cell(&mut cx, &mut self.g, thing, leaf) {
+                Some(cell) => Ok(self.g.write(cell, value)),
+                None => Ok(false),
+            },
+            Some((layer, line)) => {
+                actions::write_lvalue(&mut cx, &mut self.g, Site::Thing(thing, layer), &line, value)
+            }
+        }
+    }
+
+    /// Runtime diagnostics since the last call, in the order they occurred.
+    pub fn take_diagnostics(&mut self) -> Vec<Diagnostic> {
+        std::mem::take(&mut self.w.diagnostics)
+    }
+
+    /// The persistence store: address → blob (04 §3.3).
+    pub fn store(&self) -> &BTreeMap<[u8; 32], Vec<u8>> {
+        &self.w.store
+    }
+
+    /// The storage snapshot to launch again from.
+    pub fn storage_snapshot(&self) -> Vec<([u8; 32], Vec<u8>)> {
+        self.w.store.iter().map(|(k, v)| (*k, v.clone())).collect()
+    }
+
+    /// The program the runtime runs.
+    pub fn program(&self) -> &Program {
+        &self.w.program
+    }
+
+    /// The definition a thing instantiates.
+    pub fn def(&self, thing: ThingRef) -> Option<DefId> {
+        self.w.thing(thing).map(|t| t.def)
+    }
+}
+
+/// A computation stand-in for reading cells outside any evaluation.
+struct NoCompute;
+
+impl crate::reactive::Compute<Value, EvalError> for NoCompute {
+    fn compute(
+        &mut self,
+        _graph: &mut G,
+        _node: crate::reactive::NodeId,
+    ) -> Result<Value, crate::reactive::ReadError<EvalError>> {
+        Err(crate::reactive::ReadError::Removed)
+    }
+}
+
+/// A known leaf or mode-group path as the schema's static text.
+fn leaf_path(path: &str) -> Option<&'static str> {
+    crate::schema::entry(path)
+        .filter(|e| matches!(e.class, crate::schema::Class::Leaf | crate::schema::Class::ModeGroup))
+        .map(|e| e.path)
+}
+
+/// Writes the environment readouts and `desen::Environment`.
+fn write_environment(cx: &mut Cx<'_>, g: &mut G, env: &EnvironmentValues) {
+    for (path, value) in globals::environment_readouts(env) {
+        match cx.w.globals.get(path).copied() {
+            Some(cell) => {
+                g.write(cell, value);
+            }
+            None => {
+                let cell = g.cell(value);
+                cx.w.globals.insert(path, cell);
+            }
+        }
+    }
+    let environment = cx.w.environment;
+    g.write(environment, globals::environment_record(env));
+    cx.w.environment_values = Some(env.clone());
+}
+
+fn current_environment(cx: &mut Cx<'_>, _g: &mut G) -> EnvironmentValues {
+    cx.w.environment_values.clone().unwrap_or_else(globals::default_environment)
+}
+
+fn apply_update(env: &mut EnvironmentValues, update: &EnvironmentUpdate) {
+    macro_rules! set {
+        ($($field:ident),*) => {
+            $(if let Some(value) = &update.$field { env.$field = value.clone(); })*
+        };
+    }
+    set!(
+        viewport,
+        density,
+        pointer,
+        touch,
+        hover,
+        keyboard,
+        modality,
+        os,
+        shell,
+        color_scheme,
+        locale,
+        direction,
+        time_zone,
+        reduced_motion,
+        reduced_transparency,
+        contrast,
+        text_scale,
+        window_focused,
+        fullscreen,
+        multi_click,
+        key_repeat,
+        caret_blink,
+        scroll_line,
+        suspended,
+        clipboard_formats,
+        permissions
+    );
+}
+
+#[cfg(test)]
+mod tests;

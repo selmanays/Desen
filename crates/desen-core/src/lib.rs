@@ -24,6 +24,7 @@
 
 pub mod base;
 pub mod check;
+pub mod compile;
 pub mod diag;
 pub mod engine;
 pub mod eval;
@@ -31,6 +32,7 @@ pub mod interaction;
 pub mod layout;
 pub mod paint;
 pub mod reactive;
+pub mod runtime;
 pub mod schema;
 pub mod syntax;
 pub mod text;

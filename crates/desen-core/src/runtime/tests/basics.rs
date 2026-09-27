@@ -1,0 +1,234 @@
+use super::*;
+
+/// 07 §6.6: the counter example, exactly.
+#[test]
+fn the_counter_watchers_behave_as_the_spec_says() {
+    let package = package(
+        "counter",
+        &[(
+            "screens/counter.dsn",
+            "thing counter\n  content.text.value: \"Count {$count}\"\n  interaction.pointer.click: increment $count\n  \
+             state.local: { $count = 0, $peak = 0 }\n  \
+             logic.when($count, changes): if event.value > $peak then set $peak = event.value\n  \
+             logic.when($count > 9): set $count = 0\n",
+        )],
+    );
+    let mut h = Harness::launch(&package);
+    let counter = h.find("screens/counter.dsn#counter");
+    for n in 1..=9 {
+        let (_, result) = h.click(counter);
+        assert_eq!(h.state(counter, "count"), Value::Number(f64::from(n)));
+        assert_eq!(result.follow_ups, 1, "only the changes watcher runs");
+    }
+    assert_eq!(h.state(counter, "peak"), Value::Number(9.0));
+    let (outcome, result) = h.click(counter);
+    assert!(outcome.consumed);
+    assert_eq!(h.state(counter, "count"), Value::Number(0.0));
+    assert_eq!(h.state(counter, "peak"), Value::Number(10.0));
+    assert_eq!(result.follow_ups, 3, "the task used three follow-up transactions");
+    assert_eq!(h.leaf(counter, "content.text.value"), Value::text("Count 0"));
+    assert!(h.diagnostics().is_empty());
+}
+
+/// 03 §5: the template layer's key runs first, then the instance's; the
+/// emitted event is dispatched after both.
+#[test]
+fn template_layer_runs_before_the_instance_layer() {
+    let package = package(
+        "editor",
+        &[
+            (
+                "templates/button.dsn",
+                "thing button\n  interaction.pointer.click: [\n    add \"template\" to $log,\n    emit press,\n  ]\n  \
+                 events.custom: [press]\n  structure.template: true\n  \
+                 structure.parameters: { $label: text, $log: bind list<text> }\n  structure.example: { label: \"Save\" }\n",
+            ),
+            (
+                "screens/editor.dsn",
+                "thing editor\n  state.local: { $dirty = true, $log: list<text> = [] }\n\n  thing save\n    \
+                 label: \"Save\"\n    log: $log\n    interaction.pointer.click: [\n      set $dirty = false,\n      \
+                 add \"instance\" to $log,\n    ]\n    events.on.press: add \"press\" to $log\n    \
+                 structure.instance: button\n",
+            ),
+        ],
+    );
+    let mut h = Harness::launch(&package);
+    let editor = h.find("screens/editor.dsn#editor");
+    let save = h.find("screens/editor.dsn#editor/save");
+    h.click(save);
+    assert_eq!(h.state(editor, "log"), texts(&["template", "instance", "press"]));
+    assert_eq!(h.state(editor, "dirty"), Value::Boolean(false));
+    assert!(h.diagnostics().is_empty());
+}
+
+/// 07 §9: keyed copies move with their state when the source reorders; a
+/// removed key unmounts only its copy.
+#[test]
+fn keyed_each_keeps_state_across_reorders() {
+    let package = package(
+        "list",
+        &[(
+            "screens/list.dsn",
+            "thing list\n  interaction.pointer.double-click: set $items = reverse($items)\n  \
+             interaction.pointer.context: set $items = filter($items, $i -> $i != \"a\")\n  \
+             state.local: { $items: list<text> = [\"a\", \"b\", \"c\"] }\n\n  thing row\n    \
+             content.text.value: $item\n    interaction.pointer.click: increment $n\n    \
+             state.local: { $n = 0 }\n    structure.each: $items\n",
+        )],
+    );
+    let mut h = Harness::launch(&package);
+    let list = h.find("screens/list.dsn#list");
+    let b = h.find("screens/list.dsn#list/row[\"b\"]");
+    h.click(b);
+    h.click(b);
+    assert_eq!(h.state(b, "n"), Value::Number(2.0));
+    h.fire(list, "interaction.pointer.double-click", Payload::none());
+    let order: Vec<String> =
+        h.rt.children(list).iter().map(|r| h.rt.info(*r).unwrap().identity.to_string()).collect();
+    assert_eq!(
+        order,
+        [
+            "screens/list.dsn#list/row[\"c\"]",
+            "screens/list.dsn#list/row[\"b\"]",
+            "screens/list.dsn#list/row[\"a\"]"
+        ]
+    );
+    assert!(h.rt.is_mounted(b), "the copy moved instead of remounting");
+    assert_eq!(h.state(b, "n"), Value::Number(2.0));
+    assert_eq!(h.state(b, "index"), Value::Number(1.0), "the index cell follows the new order");
+    assert_eq!(h.leaf(b, "content.text.value"), Value::text("b"));
+    let a = h.find("screens/list.dsn#list/row[\"a\"]");
+    h.fire(list, "interaction.pointer.context", Payload::none());
+    assert!(!h.rt.is_mounted(a));
+    assert!(h.rt.is_mounted(b));
+    assert_eq!(h.rt.children(list).len(), 2);
+    assert!(h.diagnostics().is_empty());
+}
+
+/// 03 §11: own lines beat own spread, which beats template lines, which
+/// beat the template's spread; `none` falls through; a failing line gives
+/// the schema default without falling through.
+#[test]
+fn leaves_resolve_by_precedence() {
+    let package = package(
+        "s",
+        &[
+            (
+                "templates/chip.dsn",
+                "thing chip\n  layout.distribution.padding: 8\n  layout.distribution.padding.top: 4\n  \
+                 appearance.border.radius: 6\n  content.text.value: \"template\"\n  structure.template: true\n  \
+                 structure.spread: { appearance.fill.color: #FF0000, content.text.size: 20 }\n",
+            ),
+            (
+                "screens/s.dsn",
+                "thing s\n  state.local: { $compact = false, $zero = 0 }\n\n  thing tag\n    \
+                 layout.distribution.padding: 12\n    appearance.border.radius: $compact ? 12 : none\n    \
+                 content.text.size: 30 / $zero\n    structure.instance: chip\n    \
+                 structure.spread: { content.text.value: \"spread\", geometry.size.width: 5 }\n",
+            ),
+        ],
+    );
+    let mut h = Harness::launch(&package);
+    let tag = h.find("screens/s.dsn#s/tag");
+    assert_eq!(h.leaf(tag, "layout.distribution.padding.top"), Value::Number(12.0), "rank beats coverage");
+    assert_eq!(h.leaf(tag, "appearance.border.radius.top-start"), Value::Number(6.0), "`none` falls through");
+    assert_eq!(h.leaf(tag, "content.text.value"), Value::text("spread"), "own spread beats template lines");
+    assert_eq!(h.leaf(tag, "geometry.size.width"), Value::Number(5.0));
+    assert_eq!(
+        h.leaf(tag, "appearance.fill.color"),
+        Value::Color(crate::value::Color { r: 255, g: 0, b: 0, a: 255 }),
+        "the template's spread is the weakest source"
+    );
+    // A failing candidate takes the default and does not fall through to
+    // the template spread's 20.
+    let default_size = h.leaf(tag, "content.text.size");
+    assert_ne!(default_size, Value::Number(20.0));
+    let diagnostics = h.diagnostics();
+    assert!(diagnostics.iter().any(|d| d.starts_with("R7004")), "{diagnostics:?}");
+}
+
+/// 04 §3: a changed persisted state is written at the task's commit, and a
+/// relaunch from the storage snapshot restores it.
+#[test]
+fn persisted_state_survives_a_relaunch() {
+    let package = package(
+        "notes",
+        &[(
+            "screens/notes.dsn",
+            "thing notes\n  interaction.pointer.click: add \"x\" to $items\n  \
+             state.local: { $items: list<text> = [] }\n  state.persistence: { $items key \"items\" }\n",
+        )],
+    );
+    let mut h = Harness::launch(&package);
+    let notes = h.find("screens/notes.dsn#notes");
+    let (_, result) = h.click(notes);
+    let address = persist::address("test", "app", "items", &[]);
+    assert_eq!(
+        result.effects,
+        vec![Effect::StorageWrite { address, blob: b"{\"desen\":1,\"v\":[\"x\"]}".to_vec() }]
+    );
+    let (_, again) = h.click(notes);
+    assert_eq!(again.effects.len(), 1);
+    let snapshot = h.rt.storage_snapshot();
+    let mut relaunched = Harness::launch_with(&package, snapshot);
+    let notes = relaunched.find("screens/notes.dsn#notes");
+    assert_eq!(relaunched.state(notes, "items"), texts(&["x", "x"]));
+    assert!(relaunched.diagnostics().is_empty());
+
+    // A blob that no longer fits the type gives the default and R7009.
+    let bad = vec![(address, b"{\"desen\":1,\"v\":[1]}".to_vec())];
+    let mut stale = Harness::launch_with(&package, bad);
+    let notes = stale.find("screens/notes.dsn#notes");
+    assert_eq!(stale.state(notes, "items"), texts(&[]));
+    assert!(stale.diagnostics().iter().any(|d| d.starts_with("R7009")));
+}
+
+/// 07 §15, 07 §4.3: a failing handler value rolls back its own writes and
+/// emits; the next value still runs.
+#[test]
+fn a_failing_value_rolls_back_its_savepoint() {
+    let package = package(
+        "s",
+        &[(
+            "screens/s.dsn",
+            "thing s\n  interaction.pointer.click: [\n    set $a = 1,\n    set $list[5] = \"x\",\n  ]\n  \
+             lifecycle.mount: set $b = 2\n  state.local: { $a = 0, $b = 0, $list: list<text> = [] }\n",
+        )],
+    );
+    let mut h = Harness::launch(&package);
+    let s = h.find("screens/s.dsn#s");
+    assert_eq!(h.state(s, "b"), Value::Number(2.0), "lifecycle.mount ran at launch");
+    let (outcome, _) = h.click(s);
+    assert_eq!(h.state(s, "a"), Value::Number(0.0));
+    assert!(outcome.consumed, "actions ran before the failure");
+    let diagnostics = h.diagnostics();
+    assert!(diagnostics.iter().any(|d| d.starts_with("R7002 screens/s.dsn#s")), "{diagnostics:?}");
+}
+
+/// 07 §8.2: `existence.mounted` mounts and unmounts; state starts fresh on
+/// every mount.
+#[test]
+fn mounted_toggles_structure_and_resets_state() {
+    let package = package(
+        "s",
+        &[(
+            "screens/s.dsn",
+            "thing s\n  interaction.pointer.double-click: set $open = not $open\n  state.local: { $open = true }\n\n  \
+             thing panel\n    existence.mounted: $open\n    interaction.pointer.click: increment $n\n    \
+             state.local: { $n = 0 }\n",
+        )],
+    );
+    let mut h = Harness::launch(&package);
+    let s = h.find("screens/s.dsn#s");
+    let panel = h.find("screens/s.dsn#s/panel");
+    h.click(panel);
+    assert_eq!(h.state(panel, "n"), Value::Number(1.0));
+    h.fire(s, "interaction.pointer.double-click", Payload::none());
+    assert!(!h.rt.is_mounted(panel));
+    assert!(h.rt.find("screens/s.dsn#s/panel").is_none());
+    h.fire(s, "interaction.pointer.double-click", Payload::none());
+    let again = h.find("screens/s.dsn#s/panel");
+
+    assert_ne!(again, panel, "a new mount is a new thing");
+    assert_eq!(h.state(again, "n"), Value::Number(0.0));
+}

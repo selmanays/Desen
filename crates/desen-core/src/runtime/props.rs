@@ -1,0 +1,864 @@
+//! Derived values: the computations behind every derived node (07 §5.2).
+//!
+//! Property leaves resolve by precedence (03 §11): the thing's own lines,
+//! its own `structure.spread`, the template root's lines, the template
+//! root's spread, then the `data.schema` default. Inside a rank a smaller
+//! coverage comes first. The first candidate whose value is not `none`
+//! decides; a candidate that fails gives the schema default and is reported
+//! (07 §15). Effective leaves then inherit along the logical parents
+//! (schema/00 §10.2).
+
+use std::rc::Rc;
+
+use super::evaluate;
+use super::scope::{Cx, EVALUATION_STEPS, Scope};
+use super::world::{Budget, CopyId, G, LayerKind, LeafInfo, NodeKind, Origin, Site, SlotId, WatcherId};
+use crate::compile::{DefaultKey, Layer, PropLine, VariableValue};
+use crate::eval::{EvalError, EvalResult, Locals};
+use crate::reactive::{Compute, NodeId, ReadError};
+use crate::schema::{self, Class};
+use crate::types::lower::{NameContext, lower_text};
+use crate::types::zero_value;
+use crate::value::{Record, ThingRef, Value};
+
+impl Compute<Value, EvalError> for Cx<'_> {
+    fn compute(&mut self, g: &mut G, node: NodeId) -> Result<Value, ReadError<EvalError>> {
+        let Some(kind) = self.w.nodes.get(&node).copied() else { return Err(ReadError::Removed) };
+        self.w.budgets.push(Budget::Evaluation(EVALUATION_STEPS));
+        let result = match kind {
+            NodeKind::Derived { thing, layer, index } => derived(self, g, thing, layer, index),
+            NodeKind::Param { copy, index } => param(self, g, copy, index),
+            NodeKind::Line { thing, layer, index } => line(self, g, thing, layer, index),
+            NodeKind::Spread { thing, layer } => spread(self, g, thing, layer),
+            NodeKind::Leaf { thing, leaf } => Ok(resolve_leaf(self, g, thing, leaf)),
+            NodeKind::Effective { thing, leaf } => compute_effective(self, g, thing, leaf),
+            NodeKind::Mounted { copy } => mounted(self, g, copy),
+            NodeKind::Source { slot } => source(self, g, slot),
+            NodeKind::Test { watcher } => test(self, g, watcher),
+            NodeKind::IdIndex => id_index(self, g),
+        };
+        self.w.budgets.pop();
+        result.map_err(ReadError::Failed)
+    }
+}
+
+/// Evaluates a value at a site outside any action.
+pub(crate) fn eval_at(cx: &mut Cx<'_>, g: &mut G, site: Site, value: &Value) -> EvalResult<Value> {
+    if !matches!(value, Value::Expr(_)) {
+        return Ok(value.clone());
+    }
+    let mut locals = Locals::new();
+    let mut scope = Scope { cx, g, site, event: None };
+    evaluate::value(value, &mut locals, &mut scope)
+}
+
+fn layer_def<'p>(program: &'p crate::compile::Program, cx: &Cx<'_>, site: Site) -> Option<&'p Layer> {
+    cx.w.site_def(site).and_then(|d| program.def(d)).map(|d| &d.layer)
+}
+
+fn missing() -> EvalError {
+    EvalError::new("R7011", "The thing is not mounted.")
+}
+
+fn derived(cx: &mut Cx<'_>, g: &mut G, thing: ThingRef, layer: LayerKind, index: usize) -> EvalResult<Value> {
+    let program = cx.w.program.clone();
+    let site = Site::Thing(thing, layer);
+    let decl = layer_def(&program, cx, site).and_then(|l| l.derived.get(index)).ok_or_else(missing)?;
+    let value = eval_at(cx, g, site, &decl.value)?;
+    match &decl.ty {
+        Some(ty) => evaluate::convert(value, ty, &program.types),
+        None => Ok(value),
+    }
+}
+
+/// A parameter value (03 §4.1–§4.2): the argument, evaluated in the host
+/// scope; its default, or `none`, when the argument is missing or `none`.
+fn param(cx: &mut Cx<'_>, g: &mut G, copy: CopyId, index: usize) -> EvalResult<Value> {
+    let program = cx.w.program.clone();
+    let slot = cx.w.copy(copy).map(|c| c.slot).ok_or_else(missing)?;
+    let def = program.def(cx.w.slot(slot).ok_or_else(missing)?.def).ok_or_else(missing)?;
+    let template = def.instance_of.and_then(|t| program.def(t));
+    // A screen root's parameters are its own.
+    let decl = match template {
+        Some(t) => t.layer.params.get(index),
+        None => def.layer.params.get(index),
+    }
+    .ok_or_else(missing)?;
+    let argument = def.arguments.iter().find(|(name, _)| *name == decl.name).map(|(_, v)| v.clone());
+    let value = match argument {
+        Some(argument) => eval_at(cx, g, Site::Copy(copy, LayerKind::Own), &argument)?,
+        None => Value::None,
+    };
+    // A default is a constant of the declaring layer: the template's, or a
+    // screen root's own.
+    let declaring = if template.is_some() { LayerKind::Template } else { LayerKind::Own };
+    let value = match (value, &decl.default) {
+        (Value::None, Some(default)) => eval_at(cx, g, Site::Copy(copy, declaring), default)?,
+        (value, _) => value,
+    };
+    if value.is_none() && !decl.ty.is_optional() {
+        return Err(EvalError::new(
+            "R7006",
+            format!("The required parameter `${}` has no value.", decl.name),
+        ));
+    }
+    evaluate::convert(value, &decl.ty, &program.types)
+}
+
+fn line(cx: &mut Cx<'_>, g: &mut G, thing: ThingRef, layer: LayerKind, index: usize) -> EvalResult<Value> {
+    let program = cx.w.program.clone();
+    let site = Site::Thing(thing, layer);
+    let line = layer_def(&program, cx, site).and_then(|l| l.props.get(index)).ok_or_else(missing)?;
+    eval_at(cx, g, site, &line.value)
+}
+
+/// The leaf info of a schema leaf or mode group, parsed once.
+pub(crate) fn leaf_info(cx: &mut Cx<'_>, leaf: &'static str) -> LeafInfo {
+    if let Some(info) = cx.w.leaf_info.get(leaf) {
+        return info.clone();
+    }
+    let entry = schema::entry(leaf);
+    let info = LeafInfo {
+        default: entry.map_or(Value::None, |e| crate::syntax::parse_expr(e.default).unwrap_or(Value::None)),
+        ty: entry.and_then(|e| e.ty).and_then(|t| lower_text(t, NameContext::Schema).ok()),
+        range: entry.and_then(|e| e.range).and_then(Range::parse),
+    };
+    cx.w.leaf_info.insert(leaf, info.clone());
+    info
+}
+
+/// A spread map normalized to one value per leaf (03 §9): group and alias
+/// keys expand to their leaves, a smaller coverage wins, equal coverages go
+/// to the later key (R7016), and entries that do not apply are skipped
+/// (R7015).
+fn spread(cx: &mut Cx<'_>, g: &mut G, thing: ThingRef, layer: LayerKind) -> EvalResult<Value> {
+    let program = cx.w.program.clone();
+    let site = Site::Thing(thing, layer);
+    let source = layer_def(&program, cx, site).and_then(|l| l.spread.clone()).ok_or_else(missing)?;
+    let map = match eval_at(cx, g, site, &source)? {
+        Value::Record(map) => map,
+        Value::None => return Ok(Value::record(Record::new())),
+        other => {
+            let value =
+                evaluate::convert(other, &crate::types::Type::map(crate::types::Type::Any), &program.types)?;
+            match value {
+                Value::Record(map) => map,
+                _ => return Ok(Value::record(Record::new())),
+            }
+        }
+    };
+    let identity = cx.w.site_origin(site);
+    let mut out: Vec<(&'static str, u32, Value)> = Vec::new();
+    for (key, value) in map.iter() {
+        let Some(targets) = spread_targets(key) else {
+            cx.w.report(
+                "R7015",
+                format!("The spread key `{key}` does not apply to a leaf."),
+                Some(identity.clone()),
+            );
+            continue;
+        };
+        if matches!(value, Value::Expr(_)) {
+            cx.w.report(
+                "R7015",
+                format!("The spread value of `{key}` is an expression."),
+                Some(identity.clone()),
+            );
+            continue;
+        }
+        if value.is_none() {
+            continue;
+        }
+        let coverage = targets.len() as u32;
+        for leaf in targets {
+            let info = leaf_info(cx, leaf);
+            let converted = match &info.ty {
+                Some(ty) => evaluate::convert(value.clone(), ty, &program.types),
+                None => Ok(value.clone()),
+            };
+            let Ok(converted) = converted else {
+                cx.w.report(
+                    "R7015",
+                    format!("The spread value of `{key}` does not fit `{leaf}`."),
+                    Some(identity.clone()),
+                );
+                continue;
+            };
+            match out.iter_mut().find(|(l, _, _)| *l == leaf) {
+                Some(slot) if slot.1 < coverage => {}
+                Some(slot) => {
+                    if slot.1 == coverage {
+                        cx.w.report(
+                            "R7016",
+                            format!("Two spread keys set `{leaf}`; `{key}` came later and won."),
+                            Some(identity.clone()),
+                        );
+                    }
+                    *slot = (leaf, coverage, converted);
+                }
+                None => out.push((leaf, coverage, converted)),
+            }
+        }
+    }
+    Ok(Value::record(out.into_iter().map(|(leaf, _, value)| (Rc::from(leaf), value)).collect()))
+}
+
+/// The leaves a spread key assigns, or `None` for a key spread never takes
+/// (03 §9 items 2–3, schema/00 §3.1).
+fn spread_targets(key: &str) -> Option<Vec<&'static str>> {
+    let entry = schema::entry(key)?;
+    let allowed = |leaf: &str| {
+        !leaf.starts_with("structure.")
+            && leaf != "existence.mounted"
+            && schema::entry(leaf).is_some_and(|e| !e.is_static)
+    };
+    let leaves: Vec<&'static str> = match entry.class {
+        Class::Leaf | Class::ModeGroup => vec![entry.path],
+        Class::Alias => entry.covers.to_vec(),
+        Class::Group if entry.shorthand.is_some() => entry.covers.to_vec(),
+        _ => return None,
+    };
+    (!leaves.is_empty() && leaves.iter().all(|l| allowed(l))).then_some(leaves)
+}
+
+/// A property line's value for one of its leaves.
+fn extract(line: &PropLine, value: &Value, leaf: &str) -> Value {
+    let whole = line.whole.contains(&leaf);
+    let composite = line.composite.iter().find(|t| t.leaf == leaf);
+    match (whole, composite, value) {
+        (_, Some(target), Value::Record(record)) => {
+            target.field.and_then(|f| record.get(f)).cloned().unwrap_or(Value::None)
+        }
+        (true, _, value) => value.clone(),
+        _ => Value::None,
+    }
+}
+
+enum Candidate {
+    Line(LayerKind, usize),
+    Spread(LayerKind),
+}
+
+/// The candidates for a leaf, strongest first (03 §11.1–§11.2).
+fn candidates(
+    program: &crate::compile::Program,
+    def: crate::compile::DefId,
+    template: Option<crate::compile::DefId>,
+    leaf: &str,
+) -> Vec<Candidate> {
+    let mut out = Vec::new();
+    let mut layer = |layer: LayerKind, def: crate::compile::DefId| {
+        let Some(d) = program.def(def) else { return };
+        let mut lines: Vec<(u32, usize)> = d
+            .layer
+            .props
+            .iter()
+            .enumerate()
+            .filter(|(_, l)| l.covers(leaf))
+            .map(|(i, l)| (l.coverage, i))
+            .collect();
+        lines.sort();
+        out.extend(lines.into_iter().map(|(_, i)| Candidate::Line(layer, i)));
+        if d.layer.spread.is_some() && !leaf.starts_with("structure.") && leaf != "existence.mounted" {
+            out.push(Candidate::Spread(layer));
+        }
+    };
+    layer(LayerKind::Own, def);
+    if let Some(template) = template {
+        layer(LayerKind::Template, template);
+    }
+    out
+}
+
+pub(crate) fn line_node(
+    cx: &mut Cx<'_>,
+    g: &mut G,
+    thing: ThingRef,
+    layer: LayerKind,
+    index: usize,
+) -> Option<NodeId> {
+    if let Some(id) = cx.w.thing(thing)?.lines.get(&(layer, index)) {
+        return Some(*id);
+    }
+    let id = cx.derived(g, NodeKind::Line { thing, layer, index });
+    cx.w.thing_mut(thing)?.lines.insert((layer, index), id);
+    Some(id)
+}
+
+fn spread_node(cx: &mut Cx<'_>, g: &mut G, thing: ThingRef, layer: LayerKind) -> Option<NodeId> {
+    if let Some(id) = cx.w.thing(thing)?.spreads.get(&layer) {
+        return Some(*id);
+    }
+    let id = cx.derived(g, NodeKind::Spread { thing, layer });
+    cx.w.thing_mut(thing)?.spreads.insert(layer, id);
+    Some(id)
+}
+
+/// The resolved value of a leaf: precedence, conversion and range.
+fn resolve_leaf(cx: &mut Cx<'_>, g: &mut G, thing: ThingRef, leaf: &'static str) -> Value {
+    let program = cx.w.program.clone();
+    let info = leaf_info(cx, leaf);
+    let Some((def, template, identity)) =
+        cx.w.thing(thing).map(|t| (t.def, t.template, cx.w.thing_origin(thing)))
+    else {
+        return info.default;
+    };
+    for candidate in candidates(&program, def, template, leaf) {
+        let found = match candidate {
+            Candidate::Line(layer, index) => {
+                let Some(line) = program
+                    .def(if layer == LayerKind::Own { def } else { template.unwrap_or(def) })
+                    .and_then(|d| d.layer.props.get(index))
+                else {
+                    continue;
+                };
+                let Some(node) = line_node(cx, g, thing, layer, index) else { continue };
+                cx.read(g, node).map(|v| extract(line, &v, leaf))
+            }
+            Candidate::Spread(layer) => {
+                let Some(node) = spread_node(cx, g, thing, layer) else { continue };
+                cx.read(g, node).map(|v| match v {
+                    Value::Record(map) => map.get(leaf).cloned().unwrap_or(Value::None),
+                    _ => Value::None,
+                })
+            }
+        };
+        match found {
+            Ok(Value::None) => continue,
+            Ok(value) => return finish(cx, leaf, &info, value, &identity),
+            Err(error) => {
+                cx.w.report(error.code, format!("`{leaf}`: {}", error.message), identity);
+                return info.default;
+            }
+        }
+    }
+    // An unassigned bind leaf is uncontrolled: the engine holds its value.
+    if schema::entry(leaf).is_some_and(|e| e.bind != schema::Bind::No)
+        && let Some(cell) = bind_cell(cx, g, thing, leaf)
+    {
+        return cx.read(g, cell).unwrap_or(info.default);
+    }
+    info.default
+}
+
+/// The source that currently assigns a leaf: a property line (its layer and
+/// written value) or, for a spread entry, the layer with `none`. `None`
+/// when no source assigns it.
+pub(crate) fn winning_line(
+    cx: &mut Cx<'_>,
+    g: &mut G,
+    thing: ThingRef,
+    leaf: &'static str,
+) -> Option<(LayerKind, Value)> {
+    let program = cx.w.program.clone();
+    let (def, template) = cx.w.thing(thing).map(|t| (t.def, t.template))?;
+    for candidate in candidates(&program, def, template, leaf) {
+        match candidate {
+            Candidate::Line(layer, index) => {
+                let line = program
+                    .def(if layer == LayerKind::Own { def } else { template.unwrap_or(def) })
+                    .and_then(|d| d.layer.props.get(index))?;
+                let node = line_node(cx, g, thing, layer, index)?;
+                match cx.read(g, node).map(|v| extract(line, &v, leaf)) {
+                    Ok(Value::None) => continue,
+                    _ => return Some((layer, line.value.clone())),
+                }
+            }
+            Candidate::Spread(layer) => {
+                let node = spread_node(cx, g, thing, layer)?;
+                if let Ok(Value::Record(map)) = cx.read(g, node)
+                    && map.get(leaf).is_some_and(|v| !v.is_none())
+                {
+                    return Some((layer, Value::None));
+                }
+            }
+        }
+    }
+    None
+}
+
+fn finish(
+    cx: &mut Cx<'_>,
+    leaf: &'static str,
+    info: &LeafInfo,
+    value: Value,
+    identity: &Option<Origin>,
+) -> Value {
+    let program = cx.w.program.clone();
+    let converted = match &info.ty {
+        Some(ty) => evaluate::convert(value, ty, &program.types),
+        None => Ok(value),
+    };
+    let converted = converted.and_then(|v| match &info.range {
+        Some(range) => range.apply(v, &info.default),
+        None => Ok(v),
+    });
+    match converted {
+        Ok(value) => value,
+        Err(error) => {
+            cx.w.report(error.code, format!("`{leaf}`: {}", error.message), identity.clone());
+            info.default.clone()
+        }
+    }
+}
+
+/// The resolved value of a leaf of a mounted thing.
+pub(crate) fn leaf(cx: &mut Cx<'_>, g: &mut G, thing: ThingRef, leaf: &'static str) -> EvalResult<Value> {
+    let node = match cx.w.thing(thing).ok_or_else(missing)?.leaves.get(leaf) {
+        Some(id) => *id,
+        None => {
+            let id = cx.derived(g, NodeKind::Leaf { thing, leaf });
+            if let Some(t) = cx.w.thing_mut(thing) {
+                t.leaves.insert(leaf, id);
+            }
+            id
+        }
+    };
+    cx.read(g, node)
+}
+
+/// The effective value of a leaf (schema/00 §10.2).
+pub(crate) fn effective(
+    cx: &mut Cx<'_>,
+    g: &mut G,
+    thing: ThingRef,
+    leaf: &'static str,
+) -> EvalResult<Value> {
+    let runtime = schema::entry(leaf).map(|e| e.runtime);
+    if runtime != Some(schema::Runtime::Effective) {
+        return self::leaf(cx, g, thing, leaf);
+    }
+    let node = match cx.w.thing(thing).ok_or_else(missing)?.effective.get(leaf) {
+        Some(id) => *id,
+        None => {
+            let id = cx.derived(g, NodeKind::Effective { thing, leaf });
+            if let Some(t) = cx.w.thing_mut(thing) {
+                t.effective.insert(leaf, id);
+            }
+            id
+        }
+    };
+    cx.read(g, node)
+}
+
+fn truthy(value: &Value) -> bool {
+    matches!(value, Value::Boolean(true))
+}
+
+fn compute_effective(cx: &mut Cx<'_>, g: &mut G, thing: ThingRef, leaf: &'static str) -> EvalResult<Value> {
+    let own = self::leaf(cx, g, thing, leaf)?;
+    let parent = cx.w.thing(thing).and_then(|t| t.parent);
+    let inherited = |cx: &mut Cx<'_>, g: &mut G| -> EvalResult<Option<Value>> {
+        match parent {
+            Some(p) => effective(cx, g, p, leaf).map(Some),
+            None => Ok(None),
+        }
+    };
+    Ok(match leaf {
+        "existence.visible" => {
+            // An assigned visibility override replaces the effective value
+            // (06 §2.5, `show` and `hide`).
+            let cell = visibility_cell(cx, g, thing).ok_or_else(missing)?;
+            match cx.read(g, cell)? {
+                Value::Boolean(b) => Value::Boolean(b),
+                _ => {
+                    let up = inherited(cx, g)?.is_none_or(|v| truthy(&v));
+                    Value::Boolean(truthy(&own) && up)
+                }
+            }
+        }
+        "existence.enabled" | "manipulation.editable" => {
+            let up = inherited(cx, g)?.is_none_or(|v| truthy(&v));
+            Value::Boolean(truthy(&own) && up)
+        }
+        "accessibility.semantics.hidden" => {
+            let up = inherited(cx, g)?.is_some_and(|v| truthy(&v));
+            Value::Boolean(truthy(&own) || up)
+        }
+        "layout.direction" | "accessibility.semantics.language" => {
+            if !own.is_none() {
+                own
+            } else {
+                match inherited(cx, g)? {
+                    Some(v) => v,
+                    None => {
+                        let path = if leaf == "layout.direction" {
+                            "responsive.preference.direction"
+                        } else {
+                            "responsive.preference.locale"
+                        };
+                        global(cx, g, path)?
+                    }
+                }
+            }
+        }
+        "appearance.clipping" => {
+            let scroller = truthy(&self::leaf(cx, g, thing, "scroll.scrollable")?);
+            Value::Boolean(truthy(&own) || scroller)
+        }
+        "interaction.focus.focusable" => {
+            let enabled = truthy(&effective(cx, g, thing, "existence.enabled")?);
+            let visible = truthy(&effective(cx, g, thing, "existence.visible")?);
+            Value::Boolean(
+                enabled
+                    && visible
+                    && match own {
+                        Value::Boolean(b) => b,
+                        _ => text_input(cx, g, thing)?,
+                    },
+            )
+        }
+        "interaction.cursor" => {
+            if !matches!(&own, Value::Symbol(s) if &**s == "auto") {
+                own
+            } else if text_input(cx, g, thing)? || selectable_text(cx, g, thing)? {
+                Value::symbol("i-beam")
+            } else {
+                inherited(cx, g)?.unwrap_or_else(|| Value::symbol("default"))
+            }
+        }
+        "state.mode" => {
+            let axes: Vec<Rc<str>> =
+                cx.w.program
+                    .variables
+                    .values()
+                    .filter_map(|c| c.axis.as_ref().map(|(a, _)| a.clone()))
+                    .collect();
+            let mut merged = match inherited(cx, g)? {
+                Some(Value::Record(r)) => (*r).clone(),
+                _ => Record::new(),
+            };
+            if let Value::Record(own) = &own {
+                for (axis, mode) in own.iter() {
+                    if axes.contains(axis) && !mode.is_none() {
+                        merged.insert(axis.clone(), mode.clone());
+                    }
+                }
+            }
+            Value::record(merged)
+        }
+        _ => own,
+    })
+}
+
+/// A text input with editing on (schema/03 C17, `focusable: auto`).
+fn text_input(cx: &mut Cx<'_>, g: &mut G, thing: ThingRef) -> EvalResult<bool> {
+    let kind = self::leaf(cx, g, thing, "input.type")?;
+    Ok(!kind.is_none() && truthy(&self::leaf(cx, g, thing, "input.editable")?))
+}
+
+/// Non-empty selectable text (schema/03 P4).
+fn selectable_text(cx: &mut Cx<'_>, g: &mut G, thing: ThingRef) -> EvalResult<bool> {
+    let text = self::leaf(cx, g, thing, "content.text.value")?;
+    let non_empty = matches!(&text, Value::Text(t) if !t.is_empty());
+    Ok(non_empty && truthy(&self::leaf(cx, g, thing, "content.text.selection.enabled")?))
+}
+
+/// `existence.mounted` of a copy, before its thing exists (07 §8.2 item 3).
+fn mounted(cx: &mut Cx<'_>, g: &mut G, copy: CopyId) -> EvalResult<Value> {
+    let program = cx.w.program.clone();
+    let slot = cx.w.copy(copy).map(|c| c.slot).ok_or_else(missing)?;
+    let def = program.def(cx.w.slot(slot).ok_or_else(missing)?.def).ok_or_else(missing)?;
+    let template = def.instance_of.and_then(|t| program.def(t));
+    let lines = [
+        (LayerKind::Own, def.layer.mounted.as_ref()),
+        (LayerKind::Template, template.and_then(|t| t.layer.mounted.as_ref())),
+    ];
+    for (layer, line) in lines {
+        let Some(line) = line else { continue };
+        match eval_at(cx, g, Site::Copy(copy, layer), line)? {
+            Value::None => continue,
+            Value::Boolean(b) => return Ok(Value::Boolean(b)),
+            other => {
+                return Err(EvalError::new(
+                    "R7006",
+                    format!("`existence.mounted` is not a boolean: {other:?}."),
+                ));
+            }
+        }
+    }
+    Ok(Value::Boolean(true))
+}
+
+/// A `structure.each` source as `[key, item, index]` triples (03 §8,
+/// 07 §9): evaluated in the scope of the thing's lexical parent, keys with
+/// the item aliases bound.
+fn source(cx: &mut Cx<'_>, g: &mut G, slot: SlotId) -> EvalResult<Value> {
+    let program = cx.w.program.clone();
+    let s = cx.w.slot(slot).ok_or_else(missing)?;
+    let def = program.def(s.def).ok_or_else(missing)?;
+    let repeat = def.repeat.as_ref().ok_or_else(missing)?;
+    let (parent, layer) = s.lexical.ok_or_else(missing)?;
+    let site = Site::Thing(parent, layer);
+    let items: Vec<(Value, Value)> = match eval_at(cx, g, site, &repeat.source)? {
+        Value::None => Vec::new(),
+        Value::List(items) => {
+            items.iter().enumerate().map(|(i, item)| (item.clone(), Value::Number(i as f64))).collect()
+        }
+        Value::Record(map) => map.iter().map(|(k, v)| (v.clone(), Value::Text(k.clone()))).collect(),
+        other => {
+            return Err(EvalError::new(
+                "R7006",
+                format!("A `structure.each` source is not a list or map: {other:?}."),
+            ));
+        }
+    };
+    let is_map = items.first().is_some_and(|(_, index)| matches!(index, Value::Text(_)));
+    let mut out = Vec::with_capacity(items.len());
+    for (item, index) in items {
+        let key = match &repeat.key {
+            Some(expression) => {
+                let mut locals = Locals::new();
+                locals.push_frame();
+                locals.bind(repeat.item.clone(), item.clone());
+                if let Some(name) = &repeat.index {
+                    locals.bind(name.clone(), index.clone());
+                }
+                let mut scope = Scope { cx, g, site, event: None };
+                evaluate::value(expression, &mut locals, &mut scope)?
+            }
+            None if is_map => index.clone(),
+            None => match (&repeat.default_key, &item) {
+                (DefaultKey::Field(field), Value::Record(record)) => {
+                    record.get(field).cloned().unwrap_or(Value::None)
+                }
+                _ => item.clone(),
+            },
+        };
+        out.push(Value::list(vec![key, item, index]));
+    }
+    Ok(Value::list(out))
+}
+
+fn test(cx: &mut Cx<'_>, g: &mut G, watcher: WatcherId) -> EvalResult<Value> {
+    let program = cx.w.program.clone();
+    let w = cx.w.watcher(watcher).ok_or_else(missing)?;
+    let site = Site::Thing(w.thing, w.layer);
+    let line = w.line;
+    let value = layer_def(&program, cx, site)
+        .and_then(|l| l.handlers.get(line))
+        .and_then(|h| match &h.kind {
+            crate::compile::HandlerKind::When { test, .. } => Some(test.clone()),
+            _ => None,
+        })
+        .ok_or_else(missing)?;
+    eval_at(cx, g, site, &value)
+}
+
+/// Whether a thing may carry an `identity.id`: a line covers it or a
+/// spread may set it.
+fn may_have_id(
+    program: &crate::compile::Program,
+    def: crate::compile::DefId,
+    template: Option<crate::compile::DefId>,
+) -> bool {
+    [Some(def), template]
+        .into_iter()
+        .flatten()
+        .filter_map(|d| program.def(d))
+        .any(|d| d.layer.spread.is_some() || d.layer.props.iter().any(|l| l.covers("identity.id")))
+}
+
+/// The id index (05 §6.5): id text → the mounted things carrying it, in
+/// tree pre-order.
+fn id_index(cx: &mut Cx<'_>, g: &mut G) -> EvalResult<Value> {
+    let structure = cx.w.structure;
+    cx.read(g, structure)?;
+    let program = cx.w.program.clone();
+    let mut index = Record::new();
+    for r in cx.w.pre_order() {
+        let Some((def, template)) = cx.w.thing(r).map(|t| (t.def, t.template)) else { continue };
+        if !may_have_id(&program, def, template) {
+            continue;
+        }
+        if let Ok(Value::Text(id)) = self::leaf(cx, g, r, "identity.id") {
+            let mut things = match index.get(&id) {
+                Some(Value::List(items)) => items.to_vec(),
+                _ => Vec::new(),
+            };
+            things.push(Value::Thing(r));
+            index.insert(id, Value::list(things));
+        }
+    }
+    Ok(Value::record(index))
+}
+
+/// A global readout (schema/00 §10.9).
+pub(crate) fn global(cx: &mut Cx<'_>, g: &mut G, path: &'static str) -> EvalResult<Value> {
+    match path {
+        "data.schema.entries" => {
+            let entries = cx.w.schema_entries.get_or_insert_with(super::globals::schema_entries);
+            Ok(entries.clone())
+        }
+        "data.schema.diagnostics" => {
+            let codes = cx.w.schema_diagnostics.get_or_insert_with(super::globals::schema_diagnostics);
+            Ok(codes.clone())
+        }
+        _ => match cx.w.globals.get(path).copied() {
+            Some(cell) => cx.read(g, cell),
+            None => Ok(schema::readout(path)
+                .map_or(Value::None, |e| crate::syntax::parse_expr(e.default).unwrap_or(Value::None))),
+        },
+    }
+}
+
+/// A per-thing readout the engine stage maintains; unset readouts read
+/// their schema default (schema/00 §10.5).
+pub(crate) fn readout(cx: &mut Cx<'_>, g: &mut G, thing: ThingRef, path: &'static str) -> EvalResult<Value> {
+    let cell = readout_cell(cx, g, thing, path).ok_or_else(missing)?;
+    cx.read(g, cell)
+}
+
+pub(crate) fn readout_cell(
+    cx: &mut Cx<'_>,
+    g: &mut G,
+    thing: ThingRef,
+    path: &'static str,
+) -> Option<NodeId> {
+    if let Some(id) = cx.w.thing(thing)?.readouts.get(path) {
+        return Some(*id);
+    }
+    let default = schema::readout(path)
+        .map_or(Value::None, |e| crate::syntax::parse_expr(e.default).unwrap_or(Value::None));
+    let id = g.cell(default);
+    cx.w.thing_mut(thing)?.readouts.insert(path, id);
+    Some(id)
+}
+
+/// A thing's visibility override cell (06 §2.5): `none` until `show` or
+/// `hide` assigns it; every mount starts unassigned.
+pub(crate) fn visibility_cell(cx: &mut Cx<'_>, g: &mut G, thing: ThingRef) -> Option<NodeId> {
+    if let Some(id) = cx.w.thing(thing)?.visibility {
+        return Some(id);
+    }
+    let id = g.cell(Value::None);
+    cx.w.thing_mut(thing)?.visibility = Some(id);
+    Some(id)
+}
+
+/// The cell holding an uncontrolled bind leaf's engine value.
+pub(crate) fn bind_cell(cx: &mut Cx<'_>, g: &mut G, thing: ThingRef, leaf: &'static str) -> Option<NodeId> {
+    if let Some(id) = cx.w.thing(thing)?.binds.get(leaf) {
+        return Some(*id);
+    }
+    let info = leaf_info(cx, leaf);
+    let id = g.cell(info.default);
+    cx.w.thing_mut(thing)?.binds.insert(leaf, id);
+    Some(id)
+}
+
+/// `var(c.e)` (04 §7.2): the entry's value in the effective mode of the
+/// site's thing for the collection's axis.
+pub(crate) fn variable_value(
+    cx: &mut Cx<'_>,
+    g: &mut G,
+    site: Site,
+    collection: &str,
+    entry: &str,
+) -> EvalResult<Value> {
+    let program = cx.w.program.clone();
+    let c = program
+        .variables
+        .get(collection)
+        .ok_or_else(|| EvalError::new("D1104", format!("There is no variable collection `{collection}`.")))?;
+    let value = c
+        .entries
+        .get(entry)
+        .ok_or_else(|| EvalError::new("D1104", format!("`{collection}` has no entry `{entry}`.")))?;
+    match value {
+        VariableValue::Single(v) => Ok(v.clone()),
+        VariableValue::Modes(modes) => {
+            let owner = cx.w.site_thing(site).or_else(|| cx.w.site_parent(site));
+            let mode = match (owner, &c.axis) {
+                (Some(owner), Some((axis, _))) => match effective(cx, g, owner, "state.mode")? {
+                    Value::Record(map) => map.get(axis).cloned(),
+                    _ => None,
+                },
+                _ => None,
+            };
+            let chosen = mode
+                .and_then(|m| match m {
+                    Value::Symbol(m) => modes.iter().find(|(name, _)| *name == m).map(|(_, v)| v.clone()),
+                    _ => None,
+                })
+                .or_else(|| {
+                    let first = c.axis.as_ref().and_then(|(_, list)| list.first().cloned());
+                    first.and_then(|f| modes.iter().find(|(name, _)| *name == f).map(|(_, v)| v.clone()))
+                })
+                .or_else(|| modes.first().map(|(_, v)| v.clone()));
+            chosen.ok_or_else(|| EvalError::new("D1104", format!("`{collection}.{entry}` has no value.")))
+        }
+    }
+}
+
+/// The zero value of a type, if it has one.
+pub(crate) fn zero_of(cx: &Cx<'_>, ty: &crate::types::Type) -> Option<Value> {
+    zero_value(ty, &cx.w.program.types).map(|z| evaluate::zero(&z))
+}
+
+/// A value range (schema/00 §13.1).
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Range {
+    pub min: Option<f64>,
+    pub max: Option<f64>,
+    /// `> a`: out-of-range values take the default.
+    pub above: Option<f64>,
+    pub integer: bool,
+    pub px_only: bool,
+}
+
+impl Range {
+    pub fn parse(text: &str) -> Option<Range> {
+        let mut range = Range { min: None, max: None, above: None, integer: false, px_only: false };
+        for part in text.split(',').map(str::trim) {
+            let mut part = part;
+            if part == "px" || part == "px only" {
+                range.px_only = true;
+                continue;
+            }
+            if let Some(rest) = part.strip_prefix("integer") {
+                range.integer = true;
+                part = rest.trim();
+            }
+            let number = |s: &str| s.trim().replace('−', "-").parse::<f64>().ok();
+            if let Some(rest) = part.strip_prefix('≥') {
+                range.min = number(rest);
+            } else if let Some(rest) = part.strip_prefix('≤') {
+                range.max = number(rest);
+            } else if let Some(rest) = part.strip_prefix('>') {
+                range.above = number(rest);
+            } else if let Some((a, b)) = part.split_once("..") {
+                range.min = number(a);
+                range.max = number(b);
+            }
+        }
+        Some(range)
+    }
+
+    /// Applies the range to a resolved value (schema/00 §13.2).
+    pub fn apply(&self, value: Value, default: &Value) -> EvalResult<Value> {
+        match value {
+            Value::Length { .. } if self.px_only => {
+                Err(EvalError::new("R7004", "Only a px length is allowed here, not a `%` part."))
+            }
+            Value::Number(mut x) => {
+                if let Some(above) = self.above
+                    && x <= above
+                {
+                    return Ok(default.clone());
+                }
+                if self.integer {
+                    x = x.floor();
+                }
+                if let Some(min) = self.min {
+                    x = x.max(min);
+                }
+                if let Some(max) = self.max {
+                    x = x.min(max);
+                }
+                Ok(Value::Number(if x == 0.0 { 0.0 } else { x }))
+            }
+            other => Ok(other),
+        }
+    }
+}

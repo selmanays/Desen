@@ -1,0 +1,565 @@
+//! The running package's data: the thing arena, child slots and `each`
+//! copies, the map from derived nodes to what they compute, and the task
+//! state. Everything is in flat vectors indexed by `u32` ids
+//! (docs/engineering.md, "Veri tasarımı"); the reactive graph lives next to
+//! this struct in `Runtime` so computations can borrow both.
+
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::rc::Rc;
+
+use crate::base::rng::SplitMix64;
+use crate::compile::{DefId, EventId, Program};
+use crate::diag::Diagnostic;
+use crate::eval::EvalError;
+use crate::reactive::{Graph, NodeId};
+use crate::value::{ThingRef, Value};
+
+pub(crate) type G = Graph<Value, EvalError>;
+
+/// One of the two layers of an instance root (03 §3.2); every other thing
+/// has only its own layer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum LayerKind {
+    /// The template root's lines, in the template's scope.
+    Template,
+    /// The thing's own lines (an instance's lines, in the host's scope).
+    Own,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(crate) struct SlotId(pub u32);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(crate) struct CopyId(pub u32);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(crate) struct WatcherId(pub u32);
+
+/// Where a line is evaluated (03 §1.4): a mounted thing and one of its
+/// layers, or an `each` copy before its thing exists (arguments and
+/// `existence.mounted`, 07 §8.2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Site {
+    Thing(ThingRef, LayerKind),
+    Copy(CopyId, LayerKind),
+}
+
+/// The cells and nodes of one layer's declarations, parallel to the
+/// layer's `params`, `locals` and `derived`.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct DeclNodes {
+    pub params: Vec<NodeId>,
+    pub locals: Vec<NodeId>,
+    pub derived: Vec<NodeId>,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct ThingRec {
+    pub def: DefId,
+    /// The template root, for an instance root.
+    pub template: Option<DefId>,
+    pub copy: CopyId,
+    pub parent: Option<ThingRef>,
+    /// Child slots in child order.
+    pub children: Vec<SlotId>,
+    /// Slots whose lexical parent is this thing (children, and fill things
+    /// mounted under placeholders), for `@name` (05 §6.3).
+    pub lexical: Vec<SlotId>,
+    pub own: DeclNodes,
+    pub template_decls: DeclNodes,
+    /// Resolved leaves (03 §11), created on first read.
+    pub leaves: BTreeMap<&'static str, NodeId>,
+    /// Effective leaves (schema/00 §10.2).
+    pub effective: BTreeMap<&'static str, NodeId>,
+    /// Evaluated property lines, by layer and line index.
+    pub lines: BTreeMap<(LayerKind, usize), NodeId>,
+    /// Evaluated `structure.spread` maps, by layer.
+    pub spreads: BTreeMap<LayerKind, NodeId>,
+    /// Engine-maintained readout cells (07 §5.1).
+    pub readouts: BTreeMap<&'static str, NodeId>,
+    /// Engine-held values of uncontrolled bind leaves (schema/00 §9.2).
+    pub binds: BTreeMap<&'static str, NodeId>,
+    /// The visibility override cell of `show` and `hide` (06 §2.5).
+    pub visibility: Option<NodeId>,
+    pub watchers: Vec<WatcherId>,
+    pub mount_seq: u64,
+    pub identity: Rc<str>,
+    /// Being unmounted in the current maintenance.
+    pub leaving: bool,
+}
+
+#[derive(Debug)]
+pub(crate) struct ThingEntry {
+    pub generation: u32,
+    pub rec: Option<ThingRec>,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct Slot {
+    pub def: DefId,
+    pub parent: Option<ThingRef>,
+    /// The lexical parent and the layer whose file the def is in.
+    pub lexical: Option<(ThingRef, LayerKind)>,
+    /// The eager node computing `[key, item]` pairs of a `structure.each`.
+    pub source: Option<NodeId>,
+    pub copies: Vec<CopyId>,
+    /// The source changed since the last maintenance.
+    pub dirty: bool,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct Copy {
+    pub slot: SlotId,
+    /// The `each` key; `none` for a thing without `structure.each`.
+    pub key: Value,
+    pub item: Option<NodeId>,
+    pub index: Option<NodeId>,
+    /// Parameter values, parallel to the template's parameters.
+    pub params: Vec<NodeId>,
+    /// The eager `existence.mounted` node.
+    pub mounted: NodeId,
+    /// The mounted value the structure reflects.
+    pub applied: bool,
+    pub thing: Option<ThingRef>,
+    pub dirty: bool,
+}
+
+/// What a derived node computes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum NodeKind {
+    Derived { thing: ThingRef, layer: LayerKind, index: usize },
+    Param { copy: CopyId, index: usize },
+    Line { thing: ThingRef, layer: LayerKind, index: usize },
+    Spread { thing: ThingRef, layer: LayerKind },
+    Leaf { thing: ThingRef, leaf: &'static str },
+    Effective { thing: ThingRef, leaf: &'static str },
+    Mounted { copy: CopyId },
+    Source { slot: SlotId },
+    Test { watcher: WatcherId },
+    IdIndex,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct Watcher {
+    pub thing: ThingRef,
+    pub layer: LayerKind,
+    /// The handler line's index in its layer.
+    pub line: usize,
+    pub changes: bool,
+    pub test: NodeId,
+    /// Rising edge: whether the baseline holds. Changes: the baseline value.
+    pub holds: bool,
+    pub baseline: Value,
+    /// No check point has evaluated the test since mount.
+    pub fresh: bool,
+    pub pending: bool,
+    pub previous: Value,
+    pub dirty: bool,
+}
+
+/// A persisted state cell (04 §3).
+#[derive(Debug, Clone)]
+pub(crate) struct Persisted {
+    pub thing: ThingRef,
+    pub cell: NodeId,
+    pub address: [u8; 32],
+    /// The value last written to or read from the store.
+    pub stored: Value,
+}
+
+/// A custom event waiting in the emit queue (06 §4.8).
+#[derive(Debug, Clone)]
+pub(crate) struct Emitted {
+    pub event: EventId,
+    pub payload: Value,
+    pub emitter: ThingRef,
+    pub depth: u32,
+    /// The emitter and its ancestors when it emitted.
+    pub path: Vec<ThingRef>,
+}
+
+/// A parametric payload field, resolved against the running handler's
+/// thing when called (06 §4.2).
+#[derive(Debug, Clone, PartialEq)]
+pub enum PayloadCall {
+    /// `position(space)`: a point in viewport space.
+    Point { x: f64, y: f64 },
+    /// `delta(space)`: the difference of two viewport points, converted.
+    Delta { from: (f64, f64), to: (f64, f64) },
+}
+
+/// The payload of the event a handler runs for.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Payload {
+    /// The plain fields (`value`, `cause`, `target` …), as a record, or
+    /// `none` for an event without payload.
+    pub fields: Value,
+    /// Fields called with a space.
+    pub calls: Vec<(Rc<str>, PayloadCall)>,
+}
+
+impl Payload {
+    pub fn none() -> Payload {
+        Payload { fields: Value::None, calls: Vec::new() }
+    }
+
+    pub fn record(fields: Value) -> Payload {
+        Payload { fields, calls: Vec::new() }
+    }
+}
+
+/// Flags of the event being dispatched (06 §4.6, §9.5).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct Flags {
+    pub stop: bool,
+    pub prevent: bool,
+    pub acted: bool,
+}
+
+/// What a savepoint must undo besides cell writes (07 §4.3).
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Mark {
+    pub effects: usize,
+    pub emits: usize,
+    pub flags: Flags,
+    pub renames: usize,
+}
+
+/// A key rename recorded by a write (06 §2.4 item 5, 07 §9 item 5).
+#[derive(Debug, Clone)]
+pub(crate) struct Rename {
+    pub cell: NodeId,
+    pub path: Vec<Rc<str>>,
+    pub from: Value,
+    pub to: Value,
+}
+
+/// Whose VM step budget an evaluation spends (07 §4.4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Budget {
+    /// Action values spend the running task's budget.
+    Task,
+    /// Every other evaluation has its own.
+    Evaluation(u64),
+}
+
+/// An effect for the shell or the engine stage, in commit order.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Effect {
+    /// `storage-write` (09 §5.5): a new blob for an address.
+    StorageWrite { address: [u8; 32], blob: Vec<u8> },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TaskKind {
+    Launch,
+    Input { activation: bool },
+    FollowUp { activation: bool },
+    Environment,
+    Layout,
+}
+
+#[derive(Debug)]
+pub(crate) struct Task {
+    pub seq: u64,
+    pub time: f64,
+    pub kind: TaskKind,
+    /// Follow-up transactions run so far (07 §3.4).
+    pub follow_ups: u32,
+    pub budget_reported: bool,
+    pub effects: Vec<Effect>,
+    pub steps: u64,
+}
+
+/// `check-value(key, source)` (05 §15.9), which the checker implements.
+pub type CheckValue = Box<dyn FnMut(&str, &str) -> Result<Value, EvalError>>;
+
+pub(crate) struct World {
+    pub program: Rc<Program>,
+    pub things: Vec<ThingEntry>,
+    pub free_things: Vec<u32>,
+    pub slots: Vec<Option<Slot>>,
+    pub free_slots: Vec<u32>,
+    pub copies: Vec<Option<Copy>>,
+    pub free_copies: Vec<u32>,
+    pub watchers: Vec<Option<Watcher>>,
+    pub free_watchers: Vec<u32>,
+    pub nodes: BTreeMap<NodeId, NodeKind>,
+    pub root: Option<ThingRef>,
+    pub root_slot: Option<SlotId>,
+    /// Bumped whenever a thing mounts or unmounts.
+    pub structure: NodeId,
+    /// Bumped by the engine stage when laid-out geometry changes.
+    pub layout_epoch: NodeId,
+    pub id_index: NodeId,
+    /// Global readouts (environment, `system.window.*`), by path.
+    pub globals: BTreeMap<&'static str, NodeId>,
+    pub environment: NodeId,
+    pub schema_entries: Option<Value>,
+    pub schema_diagnostics: Option<Value>,
+    pub store: BTreeMap<[u8; 32], Vec<u8>>,
+    pub stored_bytes: usize,
+    pub persisted: Vec<Persisted>,
+    pub rng: SplitMix64,
+    pub mount_seq: u64,
+    pub task_seq: u64,
+    pub task: Option<Task>,
+    pub last_time: f64,
+    pub marks: Vec<Mark>,
+    pub flags: Flags,
+    pub emits: VecDeque<Emitted>,
+    pub dispatch_depth: u32,
+    pub renames: Vec<Rename>,
+    pub diagnostics: Vec<Diagnostic>,
+    pub reported: BTreeSet<(&'static str, Rc<str>)>,
+    /// The step budgets of the evaluations in progress, innermost last.
+    pub budgets: Vec<Budget>,
+    /// Parsed schema defaults and leaf types, by path.
+    pub leaf_info: BTreeMap<&'static str, LeafInfo>,
+    pub check_value: Option<CheckValue>,
+    pub launched: bool,
+    /// The environment as the shell last described it.
+    pub environment_values: Option<desen_frame::message::EnvironmentValues>,
+}
+
+impl World {
+    pub fn thing(&self, r: ThingRef) -> Option<&ThingRec> {
+        self.things
+            .get(r.index as usize)
+            .filter(|e| e.generation == r.generation)
+            .and_then(|e| e.rec.as_ref())
+    }
+
+    pub fn thing_mut(&mut self, r: ThingRef) -> Option<&mut ThingRec> {
+        self.things
+            .get_mut(r.index as usize)
+            .filter(|e| e.generation == r.generation)
+            .and_then(|e| e.rec.as_mut())
+    }
+
+    pub fn is_mounted(&self, r: ThingRef) -> bool {
+        self.thing(r).is_some_and(|t| !t.leaving)
+    }
+
+    pub fn slot(&self, id: SlotId) -> Option<&Slot> {
+        self.slots.get(id.0 as usize).and_then(Option::as_ref)
+    }
+
+    pub fn slot_mut(&mut self, id: SlotId) -> Option<&mut Slot> {
+        self.slots.get_mut(id.0 as usize).and_then(Option::as_mut)
+    }
+
+    pub fn copy(&self, id: CopyId) -> Option<&Copy> {
+        self.copies.get(id.0 as usize).and_then(Option::as_ref)
+    }
+
+    pub fn copy_mut(&mut self, id: CopyId) -> Option<&mut Copy> {
+        self.copies.get_mut(id.0 as usize).and_then(Option::as_mut)
+    }
+
+    pub fn watcher(&self, id: WatcherId) -> Option<&Watcher> {
+        self.watchers.get(id.0 as usize).and_then(Option::as_ref)
+    }
+
+    pub fn watcher_mut(&mut self, id: WatcherId) -> Option<&mut Watcher> {
+        self.watchers.get_mut(id.0 as usize).and_then(Option::as_mut)
+    }
+
+    pub fn add_thing(&mut self, rec: ThingRec) -> ThingRef {
+        if let Some(index) = self.free_things.pop()
+            && let Some(entry) = self.things.get_mut(index as usize)
+        {
+            entry.rec = Some(rec);
+            return ThingRef { index, generation: entry.generation };
+        }
+        let index = self.things.len() as u32;
+        self.things.push(ThingEntry { generation: 0, rec: Some(rec) });
+        ThingRef { index, generation: 0 }
+    }
+
+    /// Frees a thing's slot; its generation moves on, so old references are
+    /// detached (07 §8.5).
+    pub fn remove_thing(&mut self, r: ThingRef) -> Option<ThingRec> {
+        let entry = self.things.get_mut(r.index as usize).filter(|e| e.generation == r.generation)?;
+        let rec = entry.rec.take()?;
+        entry.generation = entry.generation.wrapping_add(1);
+        self.free_things.push(r.index);
+        Some(rec)
+    }
+
+    pub fn add_slot(&mut self, slot: Slot) -> SlotId {
+        if let Some(index) = self.free_slots.pop()
+            && let Some(entry) = self.slots.get_mut(index as usize)
+        {
+            *entry = Some(slot);
+            return SlotId(index);
+        }
+        self.slots.push(Some(slot));
+        SlotId(self.slots.len() as u32 - 1)
+    }
+
+    pub fn add_copy(&mut self, copy: Copy) -> CopyId {
+        if let Some(index) = self.free_copies.pop()
+            && let Some(entry) = self.copies.get_mut(index as usize)
+        {
+            *entry = Some(copy);
+            return CopyId(index);
+        }
+        self.copies.push(Some(copy));
+        CopyId(self.copies.len() as u32 - 1)
+    }
+
+    pub fn add_watcher(&mut self, watcher: Watcher) -> WatcherId {
+        if let Some(index) = self.free_watchers.pop()
+            && let Some(entry) = self.watchers.get_mut(index as usize)
+        {
+            *entry = Some(watcher);
+            return WatcherId(index);
+        }
+        self.watchers.push(Some(watcher));
+        WatcherId(self.watchers.len() as u32 - 1)
+    }
+
+    /// The def and layer a site's lines are written in.
+    pub fn site_def(&self, site: Site) -> Option<DefId> {
+        let (def, template, layer) = match site {
+            Site::Thing(r, layer) => {
+                let t = self.thing(r)?;
+                (t.def, t.template, layer)
+            }
+            Site::Copy(c, layer) => {
+                let def = self.slot(self.copy(c)?.slot)?.def;
+                (def, self.program.def(def)?.instance_of, layer)
+            }
+        };
+        match layer {
+            LayerKind::Template => template,
+            LayerKind::Own => Some(def),
+        }
+    }
+
+    /// The thing `self` names at a site, if it exists yet.
+    pub fn site_thing(&self, site: Site) -> Option<ThingRef> {
+        match site {
+            Site::Thing(r, _) => Some(r),
+            Site::Copy(..) => None,
+        }
+    }
+
+    /// The logical parent of a site's thing (or of the thing a copy would
+    /// mount).
+    pub fn site_parent(&self, site: Site) -> Option<ThingRef> {
+        match site {
+            Site::Thing(r, _) => self.thing(r)?.parent,
+            Site::Copy(c, _) => self.slot(self.copy(c)?.slot)?.parent,
+        }
+    }
+
+    /// Where a thing's diagnostics point (10 §5.1 items 3–4).
+    pub fn thing_origin(&self, r: ThingRef) -> Option<Origin> {
+        let t = self.thing(r)?;
+        Some(Origin { identity: t.identity.clone(), file: self.program.file_path(t.def) })
+    }
+
+    /// Where a site's diagnostics point: its thing, or for a copy that is
+    /// not mounted, its definition.
+    pub fn site_origin(&self, site: Site) -> Origin {
+        let origin = match site {
+            Site::Thing(r, _) => self.thing_origin(r),
+            Site::Copy(c, _) => self.copy(c).and_then(|copy| self.slot(copy.slot)).map(|slot| Origin {
+                identity: Rc::from(self.program.identity(slot.def).as_str()),
+                file: self.program.file_path(slot.def),
+            }),
+        };
+        origin.unwrap_or_else(|| Origin { identity: Rc::from(""), file: Rc::from("") })
+    }
+
+    /// The things of the tree in pre-order (07 §1).
+    pub fn pre_order(&self) -> Vec<ThingRef> {
+        let mut out = Vec::new();
+        let mut stack: Vec<ThingRef> = self.root.into_iter().collect();
+        while let Some(r) = stack.pop() {
+            let Some(t) = self.thing(r) else { continue };
+            out.push(r);
+            let mut children = Vec::new();
+            for slot in &t.children {
+                for copy in self.slot(*slot).map(|s| s.copies.as_slice()).unwrap_or(&[]) {
+                    if let Some(child) = self.copy(*copy).and_then(|c| c.thing) {
+                        children.push(child);
+                    }
+                }
+            }
+            stack.extend(children.into_iter().rev());
+        }
+        out
+    }
+
+    /// The child things of a thing, in order.
+    pub fn child_things(&self, r: ThingRef) -> Vec<ThingRef> {
+        let Some(t) = self.thing(r) else { return Vec::new() };
+        t.children
+            .iter()
+            .filter_map(|s| self.slot(*s))
+            .flat_map(|s| s.copies.iter())
+            .filter_map(|c| self.copy(*c).and_then(|c| c.thing))
+            .collect()
+    }
+
+    /// A sort key of a thing's place in tree pre-order: the positions of
+    /// its slot and copy at every level from the root.
+    pub fn order_key(&self, r: ThingRef) -> Vec<u32> {
+        let mut key = Vec::new();
+        let mut at = Some(r);
+        while let Some(current) = at {
+            let Some(t) = self.thing(current) else { break };
+            let Some(copy) = self.copy(t.copy) else { break };
+            let Some(parent) = t.parent else { break };
+            let slot_pos = self.thing(parent).and_then(|p| p.children.iter().position(|s| *s == copy.slot));
+            let copy_pos = self.slot(copy.slot).and_then(|s| s.copies.iter().position(|c| *c == t.copy));
+            key.push(copy_pos.unwrap_or(0) as u32);
+            key.push(slot_pos.unwrap_or(0) as u32);
+            at = Some(parent);
+        }
+        key.reverse();
+        key
+    }
+
+    pub fn now(&self) -> f64 {
+        self.task.as_ref().map_or(self.last_time, |t| t.time)
+    }
+
+    /// Reports a runtime diagnostic (10 §5): once per code and identity in
+    /// a task.
+    pub fn report(&mut self, code: &'static str, message: String, origin: Option<Origin>) {
+        let key = (code, origin.as_ref().map_or_else(|| Rc::from(""), |o| o.identity.clone()));
+        if !self.reported.insert(key) {
+            return;
+        }
+        let mut diagnostic = Diagnostic::new(code, message);
+        if let Some(origin) = origin.filter(|o| !o.identity.is_empty()) {
+            diagnostic =
+                diagnostic.in_file(origin.file.to_string()).with_identity(origin.identity.to_string());
+        }
+        if let Some(task) = &self.task {
+            diagnostic.task = Some(task.seq);
+            diagnostic.time = Some(task.time);
+        }
+        self.diagnostics.push(diagnostic);
+    }
+}
+
+/// The runtime identity of the thing a diagnostic is about and the file
+/// its definition is written in (10 §5.1).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Origin {
+    pub identity: Rc<str>,
+    pub file: Rc<str>,
+}
+
+/// What the runtime needs of a leaf's schema row, parsed once.
+#[derive(Debug, Clone)]
+pub(crate) struct LeafInfo {
+    pub default: Value,
+    pub ty: Option<crate::types::Type>,
+    pub range: Option<super::props::Range>,
+}
