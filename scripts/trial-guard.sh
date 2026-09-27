@@ -1,0 +1,241 @@
+#!/bin/sh
+# The MVP 2 trial guard (docs/mvp-2.md), run at merge time next to
+# scripts/check.sh. It compares the branch's HEAD with its merge base,
+# `git merge-base HEAD main`, and fails when the playground changed:
+#
+#   scripts/trial-guard.sh            compare HEAD with its merge base with main
+#   scripts/trial-guard.sh BRANCH     ... with its merge base with BRANCH
+#
+# 1. Nothing changed in playground.desen/, scripts/playground.sh,
+#    docs/samples/ or the playground test files. A playground test file the
+#    merge base does not have yet is being introduced, not changed.
+# 2. No package under trials/ declares the id desen/playground.
+# 3. The playground scenario gives the same outputs: every load reply and
+#    tick output (frames and their pixels, requests with the storage-write
+#    bytes, input results, schedules, diagnostics, semantics), digested
+#    line by line by crates/desen-shell-web/tests/playground_digest.rs.
+# 4. The data.schema entries are the same, apart from added function or
+#    readout entries, and the playground builds the same Properties rows
+#    (path, class, type, order): the panel is built from them.
+#
+# For 3 and 4 the merge base is checked out as a temporary worktree under
+# .work/ and HEAD's copy of the digest test and its scenario module is
+# built in both trees, so both sides run the same script. The temporary
+# worktree and its build are removed on exit, also on failure or Ctrl-C.
+# Commit first: the guard compares commits and refuses a tree with
+# uncommitted changes to tracked files. It needs git, cargo and a POSIX
+# shell; it uses no network. With TRIAL_GUARD_KEEP=<dir>, both sides'
+# digest.txt and schema.txt are copied to <dir>/base and <dir>/head.
+set -eu
+export LC_ALL=C
+export CARGO_INCREMENTAL=0
+cd "$(dirname "$0")/.."
+root=$(pwd)
+
+PROTECTED_DIRS="playground.desen scripts/playground.sh docs/samples"
+PROTECTED_TESTS="crates/desen-shell-web/tests/playground.rs
+crates/desen-core/src/runtime/tests/playground.rs
+crates/desen-shell-web/tests/playground_persistence.rs
+crates/desen-shell-web/tests/playground_digest.rs
+crates/desen-shell-web/tests/playground_scenario/mod.rs
+crates/desen-shell-web/tests/data/playground-every-kind.json"
+# What the guard builds in both trees: HEAD's copy is used in each.
+DRIVER="crates/desen-shell-web/tests/playground_digest.rs
+crates/desen-shell-web/tests/playground_scenario/mod.rs"
+
+against="${1:-main}"
+if [ $# -gt 1 ]; then
+  echo "usage: scripts/trial-guard.sh [BRANCH]" >&2
+  exit 2
+fi
+if ! base=$(git merge-base HEAD "$against"); then
+  echo "trial-guard: no merge base between HEAD and $against" >&2
+  exit 2
+fi
+if ! git diff --quiet HEAD -- || ! git diff --cached --quiet --; then
+  echo "trial-guard: commit or set aside the changes to tracked files first; the guard compares commits" >&2
+  exit 2
+fi
+head=$(git rev-parse HEAD)
+
+failures=0
+fail() {
+  echo "FAIL: $1"
+  failures=$((failures + 1))
+}
+
+made_work=false
+if [ ! -d .work ]; then
+  mkdir .work
+  made_work=true
+fi
+work=$(mktemp -d "$root/.work/trial-guard.XXXXXX")
+cleanup() {
+  if [ -n "${TRIAL_GUARD_KEEP:-}" ]; then
+    for side in base head; do
+      if [ -d "$work/out-$side" ]; then
+        mkdir -p "$TRIAL_GUARD_KEEP/$side"
+        cp "$work/out-$side"/*.txt "$TRIAL_GUARD_KEEP/$side/" 2>/dev/null || true
+      fi
+    done
+  fi
+  if [ -d "$work/base" ]; then
+    git -C "$root" worktree remove --force "$work/base" >/dev/null 2>&1 || true
+  fi
+  rm -rf "$work"
+  git -C "$root" worktree prune >/dev/null 2>&1 || true
+  if [ "$made_work" = true ]; then
+    rmdir "$root/.work" 2>/dev/null || true
+  fi
+}
+trap cleanup EXIT
+trap 'exit 130' INT TERM
+
+echo "trial-guard: HEAD $(git rev-parse --short HEAD) against the merge base $(git rev-parse --short "$base") with $against"
+
+# 1. Protected files.
+# shellcheck disable=SC2086 # the lists are space-separated paths without spaces
+changed=$(git diff --name-status "$base" "$head" -- $PROTECTED_DIRS)
+if [ -n "$changed" ]; then
+  fail "the playground's files changed:"
+  echo "$changed" | sed 's/^/  /'
+fi
+for path in $PROTECTED_TESTS; do
+  if git diff --quiet "$base" "$head" -- "$path"; then
+    continue
+  fi
+  if git cat-file -e "$base:$path" 2>/dev/null; then
+    fail "the playground test file $path changed"
+  else
+    echo "note: $path is introduced by this branch"
+  fi
+done
+
+# 2. No trial package takes the playground's id.
+for manifest in $(git ls-tree -r --name-only "$head" -- trials | grep '/package\.dsn$' || true); do
+  if git show "$head:$manifest" | grep -Eq '^package[[:space:]]+desen/playground[[:space:]]*$'; then
+    fail "$manifest declares the id desen/playground"
+  fi
+done
+
+# Names what differs in the first differing lines of two digests, and
+# counts them. A line is "<session> <n> <step>: frame H pixels H ..."; a
+# load reply's line is "<session> load: H".
+summarize_digests() {
+  awk '
+    function label(line) { return substr(line, 1, index(line, ": ") - 1) }
+    function parts(line, into,    n, i, fields) {
+      n = split(substr(line, index(line, ": ") + 2), fields, " ")
+      for (i = 1; i < n; i += 2) into[fields[i]] = fields[i + 1]
+    }
+    NR == FNR { base[FNR] = $0; lines = FNR; next }
+    {
+      seen = FNR
+      if (FNR > lines) { extra++; next }
+      if (base[FNR] == $0) next
+      differ++
+      if (differ > 5) next
+      if (label(base[FNR]) != label($0)) {
+        print "  line " FNR ": the steps differ: merge base \"" label(base[FNR]) "\", HEAD \"" label($0) "\""
+        next
+      }
+      split("", b)
+      split("", h)
+      parts(base[FNR], b)
+      parts($0, h)
+      which = ""
+      n = split("frame pixels semantics requests inputs schedule diagnostics", keys, " ")
+      for (i = 1; i <= n; i++) if (b[keys[i]] != h[keys[i]]) which = which " " keys[i]
+      if (which == "") which = " the whole output"
+      print "  line " FNR " (" label($0) "):" which
+    }
+    END {
+      if (seen < lines) print "  HEAD has " lines - seen " fewer lines"
+      if (extra) print "  HEAD has " extra " more lines"
+      print "  " differ + 0 " of " lines " lines differ"
+    }
+  ' "$1" "$2"
+}
+
+# 3 and 4. The scenario's outputs and the schema rows, in both trees.
+# Runs the driver's ignored tests in the tree $1, writing into $2, building
+# into the target folder $3 (the tree's own when empty).
+run_driver() {
+  mkdir -p "$2"
+  (
+    cd "$1"
+    if [ -n "$3" ]; then
+      CARGO_TARGET_DIR="$3"
+      export CARGO_TARGET_DIR
+    fi
+    DESEN_GUARD_OUT="$2" cargo test --quiet -p desen-shell-web --test playground_digest -- --ignored --test-threads 2
+  ) >"$2/log" 2>&1
+}
+
+if [ "$base" = "$head" ]; then
+  echo "note: HEAD is the merge base; there are no outputs to compare"
+else
+  git worktree add --quiet --detach "$work/base" "$base"
+  for path in $DRIVER; do
+    mkdir -p "$(dirname "$work/base/$path")"
+    git show "$head:$path" >"$work/base/$path"
+  done
+  ran=true
+  echo "trial-guard: running the playground scenario at the merge base"
+  if ! run_driver "$work/base" "$work/out-base" "$work/target"; then
+    tail -n 30 "$work/out-base/log"
+    fail "the playground scenario did not run at the merge base (HEAD's driver may use an API the base lacks)"
+    ran=false
+  fi
+  echo "trial-guard: running the playground scenario at HEAD"
+  if ! run_driver "$root" "$work/out-head" ""; then
+    tail -n 30 "$work/out-head/log"
+    fail "the playground scenario did not run at HEAD"
+    ran=false
+  fi
+  for side in base head; do
+    for file in digest.txt schema.txt; do
+      if [ "$ran" = true ] && [ ! -s "$work/out-$side/$file" ]; then
+        fail "the playground scenario wrote no $file at the $side"
+        ran=false
+      fi
+    done
+  done
+fi
+
+if [ "${ran:-false}" = true ]; then
+  if ! cmp -s "$work/out-base/digest.txt" "$work/out-head/digest.txt"; then
+    fail "the playground scenario's outputs differ from the merge base's:"
+    summarize_digests "$work/out-base/digest.txt" "$work/out-head/digest.txt"
+  fi
+  grep '^row ' "$work/out-base/schema.txt" >"$work/rows.base" || true
+  grep '^row ' "$work/out-head/schema.txt" >"$work/rows.head" || true
+  if ! cmp -s "$work/rows.base" "$work/rows.head"; then
+    fail "the Properties rows changed (merge base <, HEAD >):"
+    diff "$work/rows.base" "$work/rows.head" | head -n 40 | sed 's/^/  /' || true
+  fi
+  grep '^entry ' "$work/out-base/schema.txt" | sort >"$work/entries.base" || true
+  grep '^entry ' "$work/out-head/schema.txt" | sort >"$work/entries.head" || true
+  removed=$(comm -23 "$work/entries.base" "$work/entries.head")
+  added=$(comm -13 "$work/entries.base" "$work/entries.head")
+  refused=$(echo "$added" | awk 'NF && $3 != "function" && $3 != "readout"')
+  allowed=$(echo "$added" | awk 'NF && ($3 == "function" || $3 == "readout")')
+  if [ -n "$removed" ]; then
+    fail "data.schema entries were removed or changed class:"
+    echo "$removed" | sed 's/^/  /'
+  fi
+  if [ -n "$refused" ]; then
+    fail "data.schema entries were added that are neither functions nor readouts:"
+    echo "$refused" | sed 's/^/  /'
+  fi
+  if [ -n "$allowed" ]; then
+    echo "note: added function or readout entries:"
+    echo "$allowed" | sed 's/^/  /'
+  fi
+fi
+
+if [ "$failures" -gt 0 ]; then
+  echo "trial-guard: $failures check(s) failed"
+  exit 1
+fi
+echo "trial-guard: ok"
