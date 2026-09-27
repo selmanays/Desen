@@ -182,11 +182,23 @@ pub(super) struct ScrollHold {
     /// change of either is applied (schema/00 §9.2).
     seen_offset: Option<Value>,
     seen_zoom: Option<Value>,
+    /// The effective offset and the effective zoom it goes with, whatever
+    /// the offset's source: the last layout's, after its clamps and
+    /// anchoring, or what a built-in scroll, a design's write or a zoom's
+    /// correction made of them since. S6's correction starts from them,
+    /// as the view shows them before the zoom changes.
+    effective: Option<(layout::Point, f64)>,
 }
 
 impl ScrollHold {
-    fn sync(&mut self, offset: Value, zoom: Value, sources: ScrollSources) {
-        if self.seen_offset.as_ref() != Some(&offset) {
+    /// Applies the leaves as read; returns whether the design wrote the
+    /// offset: its leaf reads a new value, and not the effective offset,
+    /// which is what the engine's own writes (a built-in scroll, the sync
+    /// step) give it.
+    fn sync(&mut self, offset: Value, zoom: Value, sources: ScrollSources) -> bool {
+        let read = self.seen_offset.as_ref() != Some(&offset);
+        let written = read && point_of(&offset) != self.effective.map(|(offset, _)| offset);
+        if read {
             // Before any change the engine keeps no offset for an
             // uncontrolled scroller, so an `rtl` one starts at its end (S4);
             // a written offset, or a controlled one, applies.
@@ -201,6 +213,32 @@ impl ScrollHold {
                 self.zoom = Some(z);
             }
             self.seen_zoom = Some(zoom);
+        }
+        written
+    }
+
+    /// S6: a change of the effective zoom that no gesture made (the design
+    /// wrote `scroll.zoom.value`, a one-way zoom's expression changed, or
+    /// `min` or `max` clamp it anew) keeps the world point under the
+    /// centre of the viewport, a box of `size`, in place. The offset is
+    /// corrected from the effective one, for a one-way offset too, whose
+    /// expression may lie outside its range. An offset the design wrote
+    /// (`offset_written`) applies as written, with the zoom it wrote
+    /// alongside it, if any, so a design sets an exact view in one handler.
+    /// A gesture's zoom comes with its offset already corrected about its
+    /// own point (`Pipeline::scrolled`). Either way the result is the view
+    /// the next change starts from, until a layout gives its effective one.
+    fn follow_zoom(&mut self, scroll: &mut layout::Scroll, size: Size, offset_written: bool) {
+        let zoom = layout::clamp_zoom(scroll);
+        let Some((effective, from)) = self.effective else { return };
+        if offset_written {
+            self.effective = Some((self.offset.unwrap_or(effective), zoom));
+        } else if from != zoom {
+            let centre = layout::Point::new(size.width / 2.0, size.height / 2.0);
+            let corrected = layout::zoom_about(effective, from, zoom, centre);
+            self.offset = Some(corrected);
+            scroll.offset = Some(corrected);
+            self.effective = Some((corrected, zoom));
         }
     }
 }
@@ -232,9 +270,6 @@ pub(super) struct Scrolled {
     pub thing: ThingId,
     pub offset: layout::Point,
     pub zoom: Option<f64>,
-    /// A reveal (06 §7.8): the layout that applies it takes the offset as
-    /// given, without anchoring (S13 item 3).
-    pub reveal: bool,
 }
 
 /// How one layout phase ended.
@@ -275,6 +310,9 @@ pub struct Pipeline {
     refused: Vec<ThingId>,
     /// The sync step's writes after the last layout pass (07 §7.4).
     sync: Vec<(ThingId, Leaf, Value)>,
+    /// The thing a focus move went to, which the next layout shows (06
+    /// §7.8), and the time of that frame.
+    reveal: Option<(ThingId, f64)>,
     seen: Vec<Option<Seen>>,
     /// Applied layout input that no layout has computed yet.
     pending: bool,
@@ -318,6 +356,7 @@ impl Pipeline {
             too_deep: BTreeSet::new(),
             refused: Vec::new(),
             sync: Vec::new(),
+            reveal: None,
             seen: Vec::new(),
             pending: false,
             version: None,
@@ -395,12 +434,21 @@ impl Pipeline {
         if scrolled.zoom.is_some() {
             hold.zoom = scrolled.zoom;
         }
+        let zoom = scrolled.zoom.or(hold.effective.map(|(_, zoom)| zoom));
+        hold.effective = zoom.map(|zoom| (scrolled.offset, zoom));
         hold.fade.activity(t);
-        if scrolled.reveal
-            && let Some(&node) = self.nodes.get(&scrolled.thing)
-        {
-            self.layout.skip_anchoring(node);
-        }
+        self.invalidate();
+    }
+
+    /// Shows `thing`, which a focus move went to, in the first layout of
+    /// the next phase (06 §7.8): that layout lays it out, even as a culled
+    /// virtual item (S7 item 7), and computes the reveal from its own
+    /// positions ([`layout::Layout::reveal`]); the pending scroll effect
+    /// makes the phase run (07 §7.1 step 3). A scroller the reveal moves
+    /// shows its scrollbar from `t` (S12), and the sync step writes its
+    /// offset (07 §7.4).
+    pub(super) fn reveal(&mut self, thing: ThingId, t: f64) {
+        self.reveal = Some((thing, t));
         self.invalidate();
     }
 
@@ -429,6 +477,7 @@ impl Pipeline {
             }
             let Some(state) = self.layout.node(entry.node).and_then(|n| n.scroll) else { continue };
             let Some(hold) = self.scroll.get_mut(&entry.thing) else { continue };
+            hold.effective = Some((state.offset, state.zoom));
             let mut style = self.tree.style_mut(entry.node).and_then(|s| s.scroll.as_mut());
             if !sources.offset_one_way() {
                 hold.offset = Some(state.offset);
@@ -565,15 +614,15 @@ impl Pipeline {
                 offset: leaves.bind_source(leaf!("scroll.offset")),
                 zoom: leaves.bind_source(leaf!("scroll.zoom.value")),
             });
-            let scroll_state = match sources {
+            let (scroll_state, offset_written) = match sources {
                 Some(sources) => {
                     let offset = leaves.leaf(leaf!("scroll.offset"));
                     let zoom = leaves.leaf(leaf!("scroll.zoom.value"));
                     let hold = self.scroll.entry(thing.id).or_default();
-                    hold.sync(offset, zoom, sources);
-                    ScrollState { offset: hold.offset, zoom: hold.zoom }
+                    let offset_written = hold.sync(offset, zoom, sources);
+                    (ScrollState { offset: hold.offset, zoom: hold.zoom }, offset_written)
                 }
-                None => ScrollState::default(),
+                None => (ScrollState::default(), false),
             };
             let kind = paragraph_kind(&mut leaves);
             let (text, placeholder) = if kind.is_input() {
@@ -594,6 +643,12 @@ impl Pipeline {
             let shows_text = kind.is_input() || !text.is_empty();
             let mut style = layout_style(&mut leaves, scroll_state, shows_text);
             style.each_group = thing.each;
+            if let Some(scroll) = style.scroll.as_mut()
+                && let Some(hold) = self.scroll.get_mut(&thing.id)
+            {
+                let size = self.layout.node(node).map_or(Size::ZERO, |n| n.frame.size());
+                hold.follow_zoom(scroll, size, offset_written);
+            }
             let direction = style.direction.unwrap_or(inherited);
             let z = match leaves.leaf(leaf!("geometry.position.z")) {
                 Value::Number(z) if z.is_finite() => z,
@@ -769,10 +824,22 @@ impl Pipeline {
                 self.layout.skip_anchoring(entry.node);
             }
         }
+        let reveal = self.reveal.take();
+        if let Some(&node) = reveal.and_then(|(thing, _)| self.nodes.get(&thing)) {
+            self.layout.reveal(node);
+        }
         let report = match self.measurer.as_mut() {
             Some(measurer) => self.layout.compute(&self.tree, &env, measurer),
             None => self.layout.compute(&self.tree, &env, &mut NoText),
         };
+        if let Some((_, t)) = reveal {
+            for &node in self.layout.revealed() {
+                let thing = self.slots.get(node as usize).and_then(|s| s.thing);
+                if let Some(hold) = thing.and_then(|thing| self.scroll.get_mut(&thing)) {
+                    hold.fade.activity(t);
+                }
+            }
+        }
         self.pending = false;
         self.adopt_scroll();
         let mut changed = false;

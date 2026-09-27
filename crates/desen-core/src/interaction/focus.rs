@@ -5,7 +5,8 @@
 //!
 //! `Focus` holds the focus and the per-scope memory the rules need; the
 //! runtime applies every move through `Focus::set` and reads the tree
-//! through `FocusTree`. Revealing the focused thing is `scroll::reveal`.
+//! through `FocusTree`. The layout that applies a move reveals the focused
+//! thing (`layout::Layout::reveal`).
 
 use desen_frame::{KeyInput, KeyPhase, Rect};
 

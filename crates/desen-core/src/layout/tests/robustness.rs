@@ -133,6 +133,7 @@ fn random_trees_with_hostile_values_never_panic() {
         let mut layout = Layout::new();
         let mut text = FakeText::default();
         layout.compute(&tree, &env, &mut text);
+        layout.reveal(rng.below(count as u64) as u32);
         layout.compute(&tree, &env, &mut Hostile);
         // Anchors (S13) removed or replaced by a new thing with the same id.
         let removed = 1 + rng.below(count as u64 - 1) as u32;
@@ -142,6 +143,7 @@ fn random_trees_with_hostile_values_never_panic() {
             tree.insert_child(parent, removed, random_style(&mut rng)).unwrap();
         }
         layout.skip_anchoring(rng.below(count as u64) as u32);
+        layout.reveal(rng.below(count as u64) as u32);
         layout.compute(&tree, &env, &mut text);
         for id in 0..count {
             let _ = layout.bounds(&tree, id, SpaceRef::Space(Space::Screen));

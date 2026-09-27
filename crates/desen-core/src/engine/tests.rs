@@ -154,17 +154,22 @@ impl Scene for Shared {
 type Handler = Box<dyn FnMut(&mut Fake, &program::Payload) -> bool>;
 type Handlers = Rc<RefCell<Vec<(ThingId, &'static str, Handler)>>>;
 type EventQueue = Rc<RefCell<VecDeque<(ThingId, program::Event, program::Payload)>>>;
+type Watcher = Box<dyn FnMut(&mut Fake, &Value)>;
+type Watchers = Rc<RefCell<Vec<(ThingId, &'static str, Watcher)>>>;
 
 /// The fake scene with behavior: bind writes land in the leaves (two-way),
 /// dispatches are recorded, and handlers registered per thing and event
 /// run along the bubble path; a handler returns whether it ran `prevent`.
-/// Queued events are dispatched first in first out.
+/// Queued events are dispatched first in first out. Watchers registered
+/// per thing and bind leaf run on each write that lands in that leaf, in
+/// the writing task, as a design's `logic.when` on the lvalue would.
 #[derive(Clone)]
 struct Live {
     scene: Shared,
     log: Rc<RefCell<Vec<(ThingId, String)>>>,
     handlers: Handlers,
     queue: EventQueue,
+    watchers: Watchers,
 }
 
 impl Live {
@@ -174,11 +179,16 @@ impl Live {
             log: Rc::default(),
             handlers: Rc::default(),
             queue: Rc::default(),
+            watchers: Rc::default(),
         }
     }
 
     fn on(&self, thing: ThingId, event: &'static str, handler: Handler) {
         self.handlers.borrow_mut().push((thing, event, handler));
+    }
+
+    fn watch(&self, thing: ThingId, leaf: &'static str, watcher: Watcher) {
+        self.watchers.borrow_mut().push((thing, leaf, watcher));
     }
 
     /// The dispatched events as `(target, path)`, then cleared.
@@ -289,7 +299,12 @@ impl Program for Live {
         if self.scene.bind_source(geometry, thing, leaf) == BindSource::OneWay {
             return false;
         }
-        self.scene.0.borrow_mut().set(thing, leaf.path(), value);
+        self.scene.0.borrow_mut().set(thing, leaf.path(), value.clone());
+        for (on, path, watcher) in self.watchers.borrow_mut().iter_mut() {
+            if *on == thing && *path == leaf.path() {
+                watcher(&mut self.scene.0.borrow_mut(), &value);
+            }
+        }
         true
     }
 
@@ -1403,6 +1418,166 @@ fn a_far_canvas_takes_every_wheel_pixel_and_exact_zoom_steps() {
     assert!((zoom - std::f64::consts::SQRT_2).abs() < 1e-12, "{zoom}");
 }
 
+/// A 200 × 200 canvas (2) zoomable 0.25..8 over 1000 × 1000 px of
+/// content, at `offset` on both axes.
+fn zoom_canvas(offset: f64) -> Rc<RefCell<Fake>> {
+    let mut fake = Fake::default();
+    fake.add(1, None, &[("geometry.size.width", sym("fill")), ("geometry.size.height", sym("fill"))]);
+    fake.add(
+        2,
+        Some(1),
+        &[
+            ("geometry.size.width", n(200.0)),
+            ("geometry.size.height", n(200.0)),
+            ("scroll.scrollable", Value::Boolean(true)),
+            ("scroll.axis", sym("both")),
+            ("scroll.zoom.min", n(0.25)),
+            ("scroll.zoom.max", n(8.0)),
+            ("scroll.offset", pipeline::point_value(offset, offset)),
+        ],
+    );
+    fake.add(3, Some(2), &[("geometry.size.width", n(1000.0)), ("geometry.size.height", n(1000.0))]);
+    Rc::new(RefCell::new(fake))
+}
+
+/// The effective zoom and offset of the canvas (2) in the last layout.
+fn canvas_view(engine: &Engine) -> (f64, crate::layout::Point) {
+    let p = engine.pipeline();
+    let state = p.layout().node(p.node_of(2).unwrap()).unwrap().scroll.unwrap();
+    (state.zoom, state.offset)
+}
+
+#[test]
+fn a_zoom_no_gesture_made_keeps_the_viewport_centre_in_place() {
+    // Scrolled to (100, 100), the canvas's centre shows world (200, 200).
+    let fake = zoom_canvas(100.0);
+    let mut engine = running(&fake);
+    let at = |x: f64| crate::layout::Point::new(x, x);
+    let point = |x: f64| pipeline::point_value(x, x);
+    // S6: the design writes the zoom; the world point under the viewport
+    // centre stays, and the corrected offset is written back with it.
+    fake.borrow_mut().set(2, "scroll.zoom.value", n(2.0));
+    nudge(&mut engine, 3.0, 1);
+    assert_eq!(canvas_view(&engine), (2.0, at(150.0)));
+    assert_eq!(offset_leaf(&fake), Some(point(150.0)));
+    // A lower max clamps the zoom to 1.6 about the centre too.
+    fake.borrow_mut().set(2, "scroll.zoom.max", n(1.6));
+    nudge(&mut engine, 4.0, 2);
+    assert_eq!(canvas_view(&engine), (1.6, at(137.5)));
+    assert_eq!(fake.borrow().leaf(2, "scroll.zoom.value"), Some(n(1.6)));
+    assert_eq!(offset_leaf(&fake), Some(point(137.5)));
+    // So does a new value of a one-way zoom expression.
+    fake.borrow_mut().one_way.push((2, "scroll.zoom.value"));
+    fake.borrow_mut().set(2, "scroll.zoom.value", n(1.0));
+    nudge(&mut engine, 5.0, 3);
+    assert_eq!(canvas_view(&engine), (1.0, at(100.0)));
+    assert_eq!(offset_leaf(&fake), Some(point(100.0)));
+}
+
+#[test]
+fn a_zoom_corrects_a_one_way_offset_from_the_offset_it_shows() {
+    // The one-way offset (2000, 2000) is clamped to (800, 800): the
+    // canvas's centre shows world (900, 900).
+    let fake = zoom_canvas(2000.0);
+    fake.borrow_mut().one_way.push((2, "scroll.offset"));
+    let mut engine = running(&fake);
+    let at = |x: f64| crate::layout::Point::new(x, x);
+    assert_eq!(canvas_view(&engine), (1.0, at(800.0)));
+    // S6: a zoom to 2 keeps world (900, 900) under the centre, which the
+    // offset shown before the change gives, not the expression's value.
+    fake.borrow_mut().set(2, "scroll.zoom.value", n(2.0));
+    nudge(&mut engine, 3.0, 1);
+    assert_eq!(canvas_view(&engine), (2.0, at(850.0)));
+    // The one-way leaf keeps its expression's value (schema/00 §9.3 item 4).
+    assert_eq!(offset_leaf(&fake), Some(pipeline::point_value(2000.0, 2000.0)));
+}
+
+/// A package whose 200 × 200 canvas zooms 0.25..8 over 1000 × 1000 px of
+/// content, its offset and zoom two-way on `$offset` and `$zoom`, at
+/// (100, 100) and 1. F2 sets the zoom, then the offset; F3 the other way
+/// round; F4 only the zoom.
+fn canvas_app() -> (Engine, ThingId) {
+    let engine = running_app(
+        "thing app\n  geometry.size: fill\n  \
+         state.local: { $offset: desen::Point = { x: 100, y: 100 }, $zoom = 1 }\n  \
+         interaction.keyboard.key(\"F2\"): [\n    set $zoom = 2,\n    set $offset = { x: 300, y: 300 },\n  ]\n  \
+         interaction.keyboard.key(\"F3\"): [\n    set $offset = { x: 100, y: 100 },\n    set $zoom = 1,\n  ]\n  \
+         interaction.keyboard.key(\"F4\"): set $zoom = 2\n\n  \
+         thing canvas\n    geometry.size.width: 200\n    geometry.size.height: 200\n    \
+         scroll.scrollable: true\n    scroll.axis: both\n    scroll.zoom.min: 0.25\n    scroll.zoom.max: 8\n    \
+         scroll.offset: $offset\n    scroll.zoom.value: $zoom\n\n    \
+         thing content\n      geometry.size.width: 1000\n      geometry.size.height: 1000\n",
+    );
+    let canvas = engine.find("screens/app.dsn#app/canvas").unwrap();
+    (engine, canvas)
+}
+
+/// The effective zoom and offset of `scroller` in the last layout, and
+/// the offset its `scroll.offset` reads.
+fn view_of_scroller(engine: &mut Engine, scroller: ThingId) -> (f64, crate::layout::Point, Value) {
+    let p = engine.pipeline();
+    let state = p.layout().node(p.node_of(scroller).unwrap()).unwrap().scroll.unwrap();
+    let geometry = engine.pipeline.geometry();
+    let leaf = engine.program.leaf(&geometry, scroller, crate::leaf!("scroll.offset"));
+    (state.zoom, state.offset, leaf)
+}
+
+#[test]
+fn a_design_that_writes_the_offset_and_the_zoom_sets_the_view_as_written() {
+    let (mut engine, canvas) = canvas_app();
+    let at = |x: f64| crate::layout::Point::new(x, x);
+    let point = |x: f64| pipeline::point_value(x, x);
+    assert_eq!(view_of_scroller(&mut engine, canvas), (1.0, at(100.0), point(100.0)));
+    // One handler writes both: the offset applies as written, with no
+    // correction about the centre (S6), whichever it writes first.
+    engine.send(key(3.0, 1, "F2", false));
+    tick(&mut engine, 3.5);
+    assert_eq!(view_of_scroller(&mut engine, canvas), (2.0, at(300.0), point(300.0)));
+    engine.send(key(4.0, 2, "F3", false));
+    tick(&mut engine, 4.5);
+    assert_eq!(view_of_scroller(&mut engine, canvas), (1.0, at(100.0), point(100.0)));
+    // The zoom alone keeps the centre's world point (200, 200) in place.
+    engine.send(key(5.0, 3, "F4", false));
+    tick(&mut engine, 5.5);
+    assert_eq!(view_of_scroller(&mut engine, canvas), (2.0, at(150.0), point(150.0)));
+}
+
+#[test]
+fn a_zoom_written_after_a_wheel_scroll_is_corrected_from_it() {
+    let (mut engine, canvas) = canvas_app();
+    // A wheel scroll by 60 px writes the offset (100, 160); a handler in
+    // the next task of the same frame writes only the zoom. The wheel's
+    // write is the engine's own: the zoom keeps the centre's world point
+    // (200, 260) in place (S6).
+    engine.send(wheel_at(3.0, 1, (50.0, 50.0), (0.0, 60.0), Modifiers::default()));
+    engine.send(key(3.1, 2, "F4", false));
+    tick(&mut engine, 3.5);
+    let (zoom, offset, leaf) = view_of_scroller(&mut engine, canvas);
+    assert_eq!((zoom, offset), (2.0, crate::layout::Point::new(150.0, 210.0)));
+    assert_eq!(leaf, pipeline::point_value(150.0, 210.0));
+}
+
+#[test]
+fn a_hidden_canvas_shows_the_view_the_design_wrote_while_it_was_hidden() {
+    // The canvas at (100, 100) is hidden, so no layout gives its effective
+    // view; the design writes both its offset and its zoom meanwhile.
+    let fake = zoom_canvas(100.0);
+    let mut engine = running(&fake);
+    fake.borrow_mut().set(2, "existence.visible", Value::Boolean(false));
+    nudge(&mut engine, 3.0, 1);
+    {
+        let mut f = fake.borrow_mut();
+        f.set(2, "scroll.zoom.value", n(2.0));
+        f.set(2, "scroll.offset", pipeline::point_value(300.0, 300.0));
+    }
+    nudge(&mut engine, 4.0, 2);
+    // Shown again, it shows that view as written: the written zoom is
+    // not taken for a change the offset has yet to follow (S6).
+    fake.borrow_mut().set(2, "existence.visible", Value::Boolean(true));
+    nudge(&mut engine, 5.0, 3);
+    assert_eq!(canvas_view(&engine), (2.0, crate::layout::Point::new(300.0, 300.0)));
+}
+
 fn pinch(t: f64, id: u64, phase: desen_frame::GesturePhase, scale: f32, at: Point) -> Message {
     let gesture = desen_frame::GestureInput {
         kind: desen_frame::GestureKind::Pinch,
@@ -1667,8 +1842,129 @@ fn culled_virtual_items_shape_their_text_when_they_enter_the_window() {
     assert!(glyphs >= 6, "the rows scrolled to draw their text: {glyphs}");
 }
 
+/// Whether `b` lies within viewport y `0..height`, up to the rounding of
+/// world positions far from the origin that anchoring shifts.
+fn shows_whole(b: crate::layout::Rect, height: f64) -> bool {
+    b.y >= -1e-9 && b.y + b.height <= height + 1e-9
+}
+
+/// A 200 × 100 virtualizing scroller (2) over `rows` copies of one `each`
+/// (ids 3 onward), each as tall as its 30 px inner block (its id + 1000).
+fn virtual_rows_scene(rows: u64) -> Rc<RefCell<Fake>> {
+    let fake = rows_scene(0);
+    {
+        let mut f = fake.borrow_mut();
+        f.set(2, "scroll.virtualization", Value::Boolean(true));
+        for id in 3..3 + rows {
+            f.add(id, Some(2), &[]);
+            f.each(id, 1);
+            f.add(
+                id + 1000,
+                Some(id),
+                &[("geometry.size.width", n(10.0)), ("geometry.size.height", n(30.0))],
+            );
+        }
+    }
+    fake
+}
+
 #[test]
-fn the_layout_that_applies_a_reveal_takes_its_offset_as_given() {
+fn tab_into_a_culled_row_reveals_it_with_its_measured_size() {
+    // Only rows 3 and 60 take focus; row 60's block is 80 px tall. Row 60
+    // sits far outside the window, culled with the 30 px estimate.
+    let fake = virtual_rows_scene(100);
+    {
+        let mut f = fake.borrow_mut();
+        f.set(1060, "geometry.size.height", n(80.0));
+        for id in [3, 60] {
+            f.set(id, "interaction.focus.focusable", Value::Boolean(true));
+        }
+    }
+    let mut engine = running(&fake);
+    engine.send(key(3.0, 1, "Tab", false));
+    tick(&mut engine, 3.5);
+    assert_eq!(engine.focused(), Some(3));
+    let node = engine.pipeline().node_of(60).unwrap();
+    assert!(engine.pipeline().layout().node(node).unwrap().culled);
+    assert_eq!(bounds(&engine, 60).height, 30.0);
+    // S7 item 7: the row is laid out before the reveal is computed, so the
+    // reveal shows its measured 80 px, not the estimate.
+    engine.send(key(4.0, 2, "Tab", false));
+    tick(&mut engine, 4.5);
+    assert_eq!(engine.focused(), Some(60));
+    let b = bounds(&engine, 60);
+    assert_eq!(b.height, 80.0);
+    assert!(shows_whole(b, 100.0), "row 60 shows whole: {b:?}");
+}
+
+#[test]
+fn a_revealed_row_stays_shown_when_its_scroll_loads_rows_above() {
+    // Ten 50 px rows in a 100 px scroller; row 8 (world 250..300) takes
+    // focus. The first scroll of the list loads a row above the others, as
+    // `data.pagination`'s start edge does (S13 item 5).
+    let fake = rows_scene(10);
+    fake.borrow_mut().set(8, "interaction.focus.focusable", Value::Boolean(true));
+    let live = Live::new(&fake);
+    live.watch(
+        2,
+        "scroll.offset",
+        Box::new(|f: &mut Fake, offset: &Value| {
+            let scrolled = pipeline::point_of(offset).is_some_and(|p| p.y > 0.0);
+            if scrolled && !f.things.iter().any(|t| t.id == 20) {
+                f.insert_before(3, 20, Some(2), &row(50.0));
+            }
+        }),
+    );
+    let mut engine = Engine::with_program(Box::new(live));
+    engine.send(launch(1.0, 400.0, 300.0));
+    tick(&mut engine, 2.0);
+    engine.send(key(3.0, 1, "Tab", false));
+    tick(&mut engine, 3.5);
+    assert_eq!(engine.focused(), Some(8));
+    assert!(fake.borrow().things.iter().any(|t| t.id == 20), "the row above loaded");
+    // The reveal is computed against the layout that applies it; the row
+    // loaded after it is absorbed by anchoring (S13).
+    let b = bounds(&engine, 8);
+    assert!(b.y >= 0.0 && b.y + b.height <= 100.0, "row 8 shows whole: {b:?}");
+    assert_eq!(bounds(&engine, 20).y, -250.0);
+}
+
+#[test]
+fn a_focus_move_to_a_shown_row_keeps_the_view_when_rows_land_above() {
+    // Ten 50 px rows in a 100 px scroller, scrolled to 70: row 4 (world
+    // 50..100) is the anchor and row 5 (world 100..150) shows whole at
+    // 30..80. Tab's own handler adds a 20 px row above them; its default
+    // moves focus to row 5 in the same task.
+    let fake = rows_scene(10);
+    fake.borrow_mut().set(5, "interaction.focus.focusable", Value::Boolean(true));
+    let live = Live::new(&fake);
+    live.on(
+        1,
+        "interaction.keyboard.key",
+        Box::new(|f: &mut Fake, _| {
+            f.insert_before(3, 20, Some(2), &row(20.0));
+            false
+        }),
+    );
+    let mut engine = Engine::with_program(Box::new(live));
+    engine.send(launch(1.0, 400.0, 300.0));
+    tick(&mut engine, 2.0);
+    engine.send(wheel_at(3.0, 1, (50.0, 50.0), (0.0, 70.0), Modifiers::default()));
+    tick(&mut engine, 3.5);
+    assert_eq!(bounds(&engine, 5).y, 30.0);
+    engine.send(key(4.0, 2, "Tab", false));
+    tick(&mut engine, 4.5);
+    assert_eq!(engine.focused(), Some(5));
+    // The layout that applies the reveal anchors first (S13 items 2-3):
+    // the offset follows the 20 px, row 5 still shows whole, and the
+    // reveal computed from that layout's positions leaves it in place.
+    assert_eq!(bounds(&engine, 20).y, -90.0);
+    assert_eq!(bounds(&engine, 5).y, 30.0);
+    assert_eq!(offset_leaf(&fake), Some(pipeline::point_value(0.0, 90.0)));
+}
+
+#[test]
+fn a_reveal_is_computed_against_the_layout_that_applies_it() {
     let view = View {
         viewport: crate::layout::Size::new(400.0, 300.0),
         density: 1.0,
@@ -1680,15 +1976,23 @@ fn the_layout_that_applies_a_reveal_takes_its_offset_as_given() {
         let mut pipeline = Pipeline::new();
         let mut layout_task = |_: &mut Shared, _: &Pipeline| {};
         pipeline.layout_phase(&mut scene, &view, None, &mut layout_task);
-        // A scroll to 400 and a row inserted above the anchor (row 3) reach
+        // A reveal of row 11 (world 400..450), or a user scroll to 350 that
+        // would show it, and a row inserted above the anchor (row 3) reach
         // the same layout.
-        let offset = crate::layout::Point::new(0.0, 400.0);
-        pipeline.scrolled(pipeline::Scrolled { thing: 2, offset, zoom: None, reveal }, 3.0);
+        if reveal {
+            pipeline.reveal(11, 3.0);
+        } else {
+            let offset = crate::layout::Point::new(0.0, 350.0);
+            pipeline.scrolled(pipeline::Scrolled { thing: 2, offset, zoom: None }, 3.0);
+        }
         fake.borrow_mut().insert_before(3, 20, Some(2), &row(50.0));
         pipeline.layout_phase(&mut scene, &view, None, &mut layout_task);
         let state = pipeline.layout().node(pipeline.node_of(2).unwrap()).unwrap().scroll.unwrap();
-        // S13 item 3: a reveal is not corrected; another scroll is.
-        assert_eq!(state.offset.y, if reveal { 400.0 } else { 450.0 }, "reveal: {reveal}");
+        // The reveal shows row 11 where that layout puts it, 450..500; the
+        // user scroll is anchored instead (S13 item 2).
+        assert_eq!(state.offset.y, 400.0, "reveal: {reveal}");
+        // Either one shows the scrollbar (S12).
+        assert_eq!(pipeline.scroll[&2].fade.opacity(3.0), 1.0, "reveal: {reveal}");
     }
 }
 
