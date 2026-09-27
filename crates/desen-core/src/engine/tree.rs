@@ -2,6 +2,8 @@
 //! `PointerTree`, `FocusTree` and `ScrollTree` of the top layer, over the
 //! pipeline's entries of the last layout pass and their facts.
 
+use std::collections::BTreeMap;
+
 use desen_frame::{Point, Rect};
 
 use crate::interaction::focus::{FocusScope, FocusTree};
@@ -9,6 +11,7 @@ use crate::interaction::pointer::{ClaimOffer, PointerTree};
 use crate::interaction::scroll::{ScrollTree, Scroller};
 use crate::layout::{self, Direction, SpaceRef};
 
+use super::facts::ScrollSources;
 use super::pipeline::{Entry, Pipeline};
 use super::scene::ThingId;
 
@@ -194,5 +197,32 @@ impl ScrollTree for Tree<'_> {
             zoom_one_way: facts.sources.zoom_one_way(),
             rtl: entry.direction == Direction::Rtl,
         })
+    }
+}
+
+/// The scrollers as a built-in that runs after its input's dispatch routes
+/// on them: the handlers ran first and what they wrote shows at once (07
+/// §4.1 item 1, S8 item 2), so a scroller in `sources` takes the sources
+/// its `scroll.offset` and `scroll.zoom.value` have now over those the last
+/// layout pass read.
+pub struct Sourced<'a> {
+    pub tree: Tree<'a>,
+    pub sources: BTreeMap<ThingId, ScrollSources>,
+}
+
+impl ScrollTree for Sourced<'_> {
+    type Id = ThingId;
+
+    fn parent(&self, id: ThingId) -> Option<ThingId> {
+        ScrollTree::parent(&self.tree, id)
+    }
+
+    fn scroller(&self, id: ThingId) -> Option<Scroller> {
+        let mut scroller = self.tree.scroller(id)?;
+        if let Some(sources) = self.sources.get(&id) {
+            scroller.offset_one_way = sources.offset_one_way();
+            scroller.zoom_one_way = sources.zoom_one_way();
+        }
+        Some(scroller)
     }
 }

@@ -249,6 +249,9 @@ pub(super) struct Scrolled {
     pub thing: ThingId,
     pub offset: layout::Point,
     pub zoom: Option<f64>,
+    /// The offset was one-way when the built-in ran, after the handlers
+    /// before it (07 §4.1 item 1): the user's scroll is dropped (S4).
+    pub offset_one_way: bool,
     /// A reveal (06 §7.8): the layout that applies it takes the offset as
     /// given, without anchoring (S13 item 3).
     pub reveal: bool,
@@ -403,8 +406,7 @@ impl Pipeline {
     /// state. The user's scroll of a one-way offset is dropped (S4); the
     /// correction a zoom makes to it still applies (S6).
     pub(super) fn scrolled(&mut self, scrolled: Scrolled, t: f64) {
-        let sources = self.entry_of(scrolled.thing).and_then(|e| e.facts.scroll).map(|s| s.sources);
-        if scrolled.zoom.is_none() && sources.is_some_and(|s| s.offset_one_way()) {
+        if scrolled.zoom.is_none() && scrolled.offset_one_way {
             return;
         }
         let hold = self.scroll.entry(scrolled.thing).or_default();

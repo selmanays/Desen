@@ -1683,7 +1683,8 @@ fn the_layout_that_applies_a_reveal_takes_its_offset_as_given() {
         // A scroll to 400 and a row inserted above the anchor (row 3) reach
         // the same layout.
         let offset = crate::layout::Point::new(0.0, 400.0);
-        pipeline.scrolled(pipeline::Scrolled { thing: 2, offset, zoom: None, reveal }, 3.0);
+        let scrolled = pipeline::Scrolled { thing: 2, offset, zoom: None, offset_one_way: false, reveal };
+        pipeline.scrolled(scrolled, 3.0);
         fake.borrow_mut().insert_before(3, 20, Some(2), &row(50.0));
         pipeline.layout_phase(&mut scene, &view, None, &mut layout_task);
         let state = pipeline.layout().node(pipeline.node_of(2).unwrap()).unwrap().scroll.unwrap();
@@ -1996,4 +1997,34 @@ fn a_press_that_releases_focus_and_the_caret_keeps_its_own_moves() {
     assert_eq!(engine.focused(), Some(field));
     assert_eq!(shown(&mut engine, "focused"), text("yes"), "released, it keeps the press's focus");
     assert_eq!(shown(&mut engine, "caret"), text("4"), "and its caret at the pointer");
+}
+
+/// 07 §4.1 item 4, schema/00 §9.3 item 5: a wheel whose handler releases a
+/// scroller's offset scrolls it from where it was, and the offset line's
+/// last value does not overwrite that scroll.
+#[test]
+fn a_wheel_that_releases_the_offset_keeps_its_own_scroll() {
+    let mut app = String::from(
+        "thing app\n  geometry.size: fill\n  state.local: { $pinned = true }\n\n  thing list\n    \
+         geometry.size.width: 200\n    geometry.size.height: 100\n    scroll.scrollable: true\n    \
+         scroll.offset: $pinned ? { x: 0, y: 100 } : none\n    \
+         interaction.pointer.wheel: set $pinned = false\n",
+    );
+    for name in ["a", "b", "c", "d", "e", "f", "g", "h"] {
+        app.push_str(&format!(
+            "\n    thing {name}\n      geometry.size.width: 100\n      geometry.size.height: 50\n"
+        ));
+    }
+    let mut engine = running_app(&app);
+    let list = engine.find("screens/app.dsn#app/list").unwrap();
+    let a = engine.find("screens/app.dsn#app/list/a").unwrap();
+    let top = bounds(&engine, list).y;
+    assert_eq!(bounds(&engine, a).y, top - 100.0);
+    engine.send(wheel_at(3.0, 1, (50.0, top as f32 + 50.0), (0.0, -70.0), Modifiers::default()));
+    tick(&mut engine, 3.5);
+    assert_eq!(bounds(&engine, a).y, top - 30.0, "released, the scroller took the wheel");
+    assert_eq!(engine.pipeline.scroll[&list].fade.opacity(3.5), 1.0, "and shows its scrollbar");
+    let geometry = engine.pipeline.geometry();
+    let offset = engine.program.leaf(&geometry, list, crate::leaf!("scroll.offset"));
+    assert_eq!(offset, pipeline::point_value(0.0, 30.0), "the engine holds the scrolled offset");
 }

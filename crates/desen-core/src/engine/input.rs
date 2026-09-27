@@ -38,6 +38,7 @@ use crate::interaction::text_edit::{
 use crate::layout;
 use crate::leaf;
 use crate::paint::Point64;
+use crate::runtime::BindSource;
 use crate::schema::Leaf;
 use crate::text::input::InputGeometry;
 use crate::text::paragraph::{Paragraph, TextBox};
@@ -51,7 +52,7 @@ use super::pipeline::{Pipeline, Scrolled, number, point_value, record};
 use super::program::{Event, Field, Outcome, Payload, PayloadCall, Program, QueuedEvent, TaskKind};
 use super::scene::ThingId;
 use super::text::paragraph_kind;
-use super::tree::Tree;
+use super::tree::{Sourced, Tree};
 
 const UNICODE: EngineUnicode = EngineUnicode;
 
@@ -250,6 +251,36 @@ impl Cx<'_> {
 
     fn os(&self) -> Os {
         self.env.os
+    }
+}
+
+impl<'a> Cx<'a> {
+    /// The scroll tree the built-ins after a dispatch route on: each
+    /// scroller from one of `from` outward with the sources it has now.
+    fn sourced(&mut self, from: &[ThingId]) -> Sourced<'a> {
+        let tree = Tree::new(self.pipeline);
+        let mut sources = BTreeMap::new();
+        for &start in from {
+            for id in tree.chain(start) {
+                if tree.scroller(id).is_some() && !sources.contains_key(&id) {
+                    sources.insert(id, self.scroll_sources(id));
+                }
+            }
+        }
+        Sourced { tree, sources }
+    }
+
+    /// Where a scroller's offset and zoom take their values from now.
+    fn scroll_sources(&mut self, scroller: ThingId) -> facts::ScrollSources {
+        facts::ScrollSources {
+            offset: self.bind_source(scroller, leaf!("scroll.offset")),
+            zoom: self.bind_source(scroller, leaf!("scroll.zoom.value")),
+        }
+    }
+
+    /// Where a bind leaf takes its value from now (schema/00 §9.2).
+    fn bind_source(&mut self, thing: ThingId, leaf: Leaf) -> BindSource {
+        self.program.bind_source(&self.pipeline.geometry(), thing, leaf)
     }
 }
 
@@ -520,11 +551,12 @@ impl InputState {
         zoom: Option<f64>,
         reveal: bool,
     ) {
+        let offset_one_way = cx.bind_source(scroller, leaf!("scroll.offset")) == BindSource::OneWay;
         cx.bind(scroller, leaf!("scroll.offset"), point_value(offset.x, offset.y));
         if let Some(z) = zoom {
             cx.bind(scroller, leaf!("scroll.zoom.value"), number(z));
         }
-        cx.out.scrolls.push(Scrolled { thing: scroller, offset, zoom, reveal });
+        cx.out.scrolls.push(Scrolled { thing: scroller, offset, zoom, offset_one_way, reveal });
         cx.out.consumed = true;
     }
 
@@ -553,8 +585,10 @@ impl InputState {
                 .thing("over", hit);
             prevented = cx.dispatch(target, &Event::new("interaction.pointer.wheel"), &payload).prevented;
         }
+        // The scrollers it may take route on the sources its handlers left.
+        let from: Vec<ThingId> = target.into_iter().chain(self.wheel.latched()).collect();
         let outcome = {
-            let tree = cx.tree();
+            let tree = cx.sourced(&from);
             self.wheel.wheel(input, cx.t, target, &tree, cx.env.scroll_line, prevented)
         };
         match outcome {
