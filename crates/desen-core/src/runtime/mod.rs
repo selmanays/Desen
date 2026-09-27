@@ -412,14 +412,25 @@ impl Runtime {
     }
 
     /// Tells the runtime laid-out geometry changed: everything that read a
-    /// layout readout recomputes on its next read (07 §7.2 item 4).
-    pub fn mark_layout_changed(&mut self) {
+    /// layout readout recomputes on its next read (07 §7.2 item 4). Returns
+    /// whether a layout task should run because a `logic.when` test or a
+    /// maintenance input read the geometry (07 §7.3).
+    pub fn mark_layout_changed(&mut self, host: &mut dyn Host) -> bool {
         let epoch = self.w.layout_epoch;
         let next = match self.g.read(epoch, &mut NoCompute) {
             Ok(Value::Number(n)) => n + 1.0,
             _ => 1.0,
         };
         self.g.write(epoch, Value::Number(next));
+        self.has_pending_work(host)
+    }
+
+    /// Whether the next check point has work: a maintenance input changed
+    /// or a `logic.when` test went stale since the last task (for example
+    /// after `set_readout`).
+    pub fn has_pending_work(&mut self, host: &mut dyn Host) -> bool {
+        let mut cx = Self::cx(&mut self.w, host);
+        task::pending_work(&mut cx, &mut self.g)
     }
 
     /// Where a bind leaf of a thing takes its value from.

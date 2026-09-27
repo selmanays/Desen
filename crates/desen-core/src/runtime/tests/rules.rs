@@ -367,6 +367,79 @@ fn environment_tasks_update_environment_readouts() {
     assert_eq!(h.leaf(s, "geometry.size.width"), Value::Number(500.0));
 }
 
+#[test]
+fn listeners_run_after_the_listened_things_own_keys() {
+    let package = package(
+        "s",
+        &[(
+            "screens/s.dsn",
+            "thing s\n  state.local: { $log: list<text> = [] }\n\n  thing list\n    \
+             interaction.pointer.click: add \"list\" to $log\n\n    thing item\n\n  thing watcher\n    \
+             events.listen.list.interaction.pointer.click: add \"listener\" to $log\n",
+        )],
+    );
+    let mut h = Harness::launch(&package);
+    let s = h.find("screens/s.dsn#s");
+    let item = h.find("screens/s.dsn#s/list/item");
+    h.click(item);
+    assert_eq!(h.state(s, "log"), texts(&["list", "listener"]));
+}
+
+#[test]
+fn a_disabled_inputs_commit_still_runs_when_asked() {
+    let package = package(
+        "s",
+        &[(
+            "screens/s.dsn",
+            "thing s\n  state.local: { $done = false }\n\n  thing field\n    existence.enabled: false\n    \
+             input.type: line\n    input.commit: set $done = true\n",
+        )],
+    );
+    let mut h = Harness::launch(&package);
+    let s = h.find("screens/s.dsn#s");
+    let field = h.find("screens/s.dsn#s/field");
+    let event = Event::ontology("input.commit").unwrap();
+    let host = &mut *h.host;
+    h.rt.begin_task(host, TaskKind::Input { activation: false }, 2_000.0);
+    h.rt.dispatch(host, field, &event, &Payload::none());
+    h.rt.end_task(host);
+    assert_eq!(h.state(s, "done"), Value::Boolean(false), "a disabled thing's input keys do not run");
+    let host = &mut *h.host;
+    h.rt.begin_task(host, TaskKind::Input { activation: false }, 2_100.0);
+    h.rt.dispatch_to_disabled(host, field, &event, &Payload::none());
+    h.rt.end_task(host);
+    assert_eq!(h.state(s, "done"), Value::Boolean(true));
+}
+
+/// 07 §7.2–§7.3: values that read geometry follow layout changes; a watcher
+/// on geometry asks for a layout task.
+#[test]
+fn layout_readouts_drive_values_and_watchers() {
+    let package = package(
+        "s",
+        &[(
+            "screens/s.dsn",
+            "thing s\n  appearance.border.radius: self.interaction.pointer.hovered ? 12 : none\n  \
+             content.text.value: \"{self.geometry.space.bounds(viewport).width}\"\n  \
+             logic.when(self.geometry.space.bounds(viewport).width > 100): set $wide = true\n  \
+             state.local: { $wide = false }\n",
+        )],
+    );
+    let mut h = Harness::launch(&package);
+    let s = h.find("screens/s.dsn#s");
+    assert_eq!(h.leaf(s, "content.text.value"), Value::text("0"), "never laid out");
+    h.host = Box::new(BoxHost { x: 0.0, y: 0.0, width: 200.0, height: 50.0 });
+    assert!(h.rt.mark_layout_changed(&mut *h.host));
+    assert_eq!(h.leaf(s, "content.text.value"), Value::text("200"));
+    let host = &mut *h.host;
+    h.rt.begin_task(host, TaskKind::Layout, 2_000.0);
+    h.rt.end_task(host);
+    assert_eq!(h.state(s, "wide"), Value::Boolean(true));
+    assert_eq!(h.leaf(s, "appearance.border.radius.top-start"), Value::Number(0.0));
+    assert!(h.rt.set_readout(&mut *h.host, s, "interaction.pointer.hovered", Value::Boolean(true)));
+    assert_eq!(h.leaf(s, "appearance.border.radius.top-start"), Value::Number(12.0));
+}
+
 /// 10 §5.1: a diagnostic names the runtime identity and the file its
 /// definition is written in, the template file for a template's inside.
 #[test]

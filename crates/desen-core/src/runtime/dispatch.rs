@@ -109,7 +109,9 @@ impl Cx<'_> {
                 task.effects.truncate(mark.effects);
             }
             self.w.emits.truncate(mark.emits);
-            self.w.flags = mark.flags;
+            // `stop` and `prevent` roll back (07 §4.3); actions that ran still
+            // consumed the input (06 §9.5).
+            self.w.flags = Flags { acted: self.w.flags.acted, ..mark.flags };
             self.w.renames.truncate(mark.renames);
         }
     }

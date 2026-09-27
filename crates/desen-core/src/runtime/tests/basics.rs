@@ -200,7 +200,7 @@ fn a_failing_value_rolls_back_its_savepoint() {
     assert_eq!(h.state(s, "b"), Value::Number(2.0), "lifecycle.mount ran at launch");
     let (outcome, _) = h.click(s);
     assert_eq!(h.state(s, "a"), Value::Number(0.0));
-    assert!(!outcome.consumed, "a rolled-back value consumed nothing");
+    assert!(outcome.consumed, "actions ran before the failure");
     let diagnostics = h.diagnostics();
     assert!(diagnostics.iter().any(|d| d.starts_with("R7002 screens/s.dsn#s")), "{diagnostics:?}");
 }

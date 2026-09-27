@@ -80,6 +80,12 @@ fn collect(cx: &mut Cx<'_>, g: &mut G) -> bool {
     cx.w.slots.iter().flatten().any(|s| s.dirty) || cx.w.copies.iter().flatten().any(|c| c.dirty)
 }
 
+/// Whether a check point would do anything: maintenance or a watcher test
+/// to evaluate.
+pub(crate) fn pending_work(cx: &mut Cx<'_>, g: &mut G) -> bool {
+    collect(cx, g) || cx.w.watchers.iter().flatten().any(|w| w.dirty || w.fresh || w.pending)
+}
+
 /// The settle loop (07 §3.2 item 2).
 pub(crate) fn settle(cx: &mut Cx<'_>, g: &mut G) {
     loop {
