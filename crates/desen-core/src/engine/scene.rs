@@ -13,6 +13,7 @@ use std::collections::BTreeMap;
 
 use crate::layout::{self, Layout, LayoutTree, NodeId, Point, Rect, SpaceError, SpaceRef};
 use crate::runtime::BindSource;
+use crate::schema::Leaf;
 use crate::value::Value;
 
 /// Names one mounting of a thing: the same while the thing stays mounted and
@@ -42,8 +43,8 @@ pub trait Scene: AsScene {
     fn things(&mut self, out: &mut Vec<SceneThing>);
 
     /// A thing's resolved leaf (03 §11): the schema default when nothing
-    /// sets it, when the path is unknown or when the thing is not mounted.
-    fn leaf(&mut self, geometry: &Geometry<'_>, thing: ThingId, path: &str) -> Value;
+    /// sets it or when the thing is not mounted.
+    fn leaf(&mut self, geometry: &Geometry<'_>, thing: ThingId, leaf: Leaf) -> Value;
 
     /// Writes an engine-maintained readout of a thing (07 §7.2); returns
     /// whether its value changed.
@@ -82,13 +83,13 @@ pub trait Scene: AsScene {
     /// The leaves whose path starts with `prefix` that some line of
     /// `thing` may set; each other such leaf that is not a bind leaf reads
     /// its schema default. `None` when the scene cannot tell.
-    fn assigned(&self, _thing: ThingId, _prefix: &str) -> Option<Vec<&'static str>> {
+    fn assigned(&self, _thing: ThingId, _prefix: &str) -> Option<Vec<Leaf>> {
         None
     }
 
     /// Where a bind leaf of `thing` takes its value from (schema/00 §9.2).
     /// A scene without lines leaves every bind leaf uncontrolled.
-    fn bind_source(&mut self, _geometry: &Geometry<'_>, _thing: ThingId, _leaf: &str) -> BindSource {
+    fn bind_source(&mut self, _geometry: &Geometry<'_>, _thing: ThingId, _leaf: Leaf) -> BindSource {
         BindSource::Uncontrolled
     }
 }

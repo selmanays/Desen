@@ -15,7 +15,7 @@ use super::world::{Budget, CopyId, G, LayerKind, NodeKind, Payload, PayloadCall,
 use crate::compile::{DefId, Layer};
 use crate::eval::{Env, EvalError, EvalResult, NodeStatics};
 use crate::reactive::{NodeId, ReadError};
-use crate::schema::{self, Class, Runtime as Facet};
+use crate::schema::{self, Class, Leaf, Runtime as Facet};
 use crate::syntax::node::Node;
 use crate::types::TypeEnv;
 use crate::value::{Record, ThingRef, Value};
@@ -375,11 +375,16 @@ impl Env for Scope<'_, '_> {
             let path = segments.get(..used).unwrap_or(&[]).join(".");
             let Some(entry) = schema::entry(&path) else { continue };
             let value = match entry.class {
-                Class::Leaf | Class::ModeGroup => match entry.runtime {
-                    Facet::Resolved => super::props::leaf(self.cx, self.g, r, entry.path)?,
-                    Facet::Effective => super::props::effective(self.cx, self.g, r, entry.path)?,
-                    Facet::No => return Err(EvalError::new("D2104", format!("`{path}` cannot be read."))),
-                },
+                Class::Leaf | Class::ModeGroup => {
+                    let Some(leaf) = Leaf::of(entry.path) else { continue };
+                    match entry.runtime {
+                        Facet::Resolved => super::props::leaf(self.cx, self.g, r, leaf)?,
+                        Facet::Effective => super::props::effective(self.cx, self.g, r, leaf)?,
+                        Facet::No => {
+                            return Err(EvalError::new("D2104", format!("`{path}` cannot be read.")));
+                        }
+                    }
+                }
                 Class::Readout => {
                     if entry.ty.is_some_and(|t| t.starts_with('(')) {
                         return Err(EvalError::new("D2505", format!("`{path}` is read by calling it.")));

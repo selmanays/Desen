@@ -139,8 +139,8 @@ fn every_sample_package_runs_or_is_refused_without_a_panic() {
                     &event,
                     &payload,
                 );
-                let _ = runtime.leaf(&mut host, info.thing, "content.text.value");
-                let _ = runtime.effective(&mut host, info.thing, "existence.visible");
+                let _ = runtime.leaf(&mut host, info.thing, desen_core::leaf!("content.text.value"));
+                let _ = runtime.effective(&mut host, info.thing, desen_core::leaf!("existence.visible"));
             }
         }
         assert!(runtime.root().is_some(), "{page}: the entry screen mounted");

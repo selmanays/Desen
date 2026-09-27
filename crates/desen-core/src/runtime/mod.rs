@@ -89,6 +89,7 @@ use crate::base::rng::SplitMix64;
 use crate::compile::{CompileError, DefId, Program};
 use crate::diag::Diagnostic;
 use crate::eval::{EvalError, EvalResult};
+use crate::schema::Leaf;
 use crate::syntax::document::Package;
 use crate::value::{ThingRef, Value};
 
@@ -181,7 +182,7 @@ impl Runtime {
         let layout_epoch = g.cell(Value::Number(0.0));
         let id_index = g.derived();
         let environment = g.cell(Value::None);
-        let mut nodes = BTreeMap::new();
+        let mut nodes = world::NodeKinds::default();
         nodes.insert(id_index, world::NodeKind::IdIndex);
         let w = World {
             program,
@@ -222,7 +223,7 @@ impl Runtime {
             diagnostics: Vec::new(),
             reported: BTreeSet::new(),
             budgets: Vec::new(),
-            leaf_info: BTreeMap::new(),
+            leaf_info: vec![None; crate::schema::entries().len()],
             launched: false,
             environment_values: None,
         };
@@ -440,48 +441,46 @@ impl Runtime {
         self.w.pre_order().into_iter().find(|r| self.w.thing(*r).is_some_and(|t| &*t.identity == identity))
     }
 
-    /// A leaf's resolved value (03 §11); its schema default for an unknown
-    /// path or an unmounted thing.
-    pub fn leaf(&mut self, host: &mut dyn Host, thing: ThingRef, path: &str) -> Value {
-        let Some(path) = leaf_path(path) else { return Value::None };
+    /// A leaf's resolved value (03 §11); `none` for an unmounted thing.
+    pub fn leaf(&mut self, host: &mut dyn Host, thing: ThingRef, leaf: Leaf) -> Value {
         let mut cx = Self::cx(&mut self.w, host);
-        props::leaf(&mut cx, &mut self.g, thing, path).unwrap_or(Value::None)
+        props::leaf(&mut cx, &mut self.g, thing, leaf).unwrap_or(Value::None)
     }
 
-    /// A leaf's effective value (schema/00 §10.2).
-    pub fn effective(&mut self, host: &mut dyn Host, thing: ThingRef, path: &str) -> Value {
-        let Some(path) = leaf_path(path) else { return Value::None };
+    /// A leaf's effective value (schema/00 §10.2); `none` for an unmounted
+    /// thing.
+    pub fn effective(&mut self, host: &mut dyn Host, thing: ThingRef, leaf: Leaf) -> Value {
         let mut cx = Self::cx(&mut self.w, host);
-        props::effective(&mut cx, &mut self.g, thing, path).unwrap_or(Value::None)
+        props::effective(&mut cx, &mut self.g, thing, leaf).unwrap_or(Value::None)
     }
 
     /// A leaf's resolved value when it is a number (a px length included).
-    pub fn leaf_number(&mut self, host: &mut dyn Host, thing: ThingRef, path: &str) -> Option<f64> {
-        match self.leaf(host, thing, path) {
+    pub fn leaf_number(&mut self, host: &mut dyn Host, thing: ThingRef, leaf: Leaf) -> Option<f64> {
+        match self.leaf(host, thing, leaf) {
             Value::Number(x) => Some(x),
             _ => None,
         }
     }
 
     /// A leaf's resolved value when it is a boolean.
-    pub fn leaf_bool(&mut self, host: &mut dyn Host, thing: ThingRef, path: &str) -> Option<bool> {
-        match self.leaf(host, thing, path) {
+    pub fn leaf_bool(&mut self, host: &mut dyn Host, thing: ThingRef, leaf: Leaf) -> Option<bool> {
+        match self.leaf(host, thing, leaf) {
             Value::Boolean(b) => Some(b),
             _ => None,
         }
     }
 
     /// A leaf's resolved value when it is a text.
-    pub fn leaf_text(&mut self, host: &mut dyn Host, thing: ThingRef, path: &str) -> Option<Rc<str>> {
-        match self.leaf(host, thing, path) {
+    pub fn leaf_text(&mut self, host: &mut dyn Host, thing: ThingRef, leaf: Leaf) -> Option<Rc<str>> {
+        match self.leaf(host, thing, leaf) {
             Value::Text(t) => Some(t),
             _ => None,
         }
     }
 
     /// A leaf's resolved value when it is a symbol (a mode group's choice).
-    pub fn leaf_symbol(&mut self, host: &mut dyn Host, thing: ThingRef, path: &str) -> Option<Rc<str>> {
-        match self.leaf(host, thing, path) {
+    pub fn leaf_symbol(&mut self, host: &mut dyn Host, thing: ThingRef, leaf: Leaf) -> Option<Rc<str>> {
+        match self.leaf(host, thing, leaf) {
             Value::Symbol(s) => Some(s),
             _ => None,
         }
@@ -536,8 +535,7 @@ impl Runtime {
     }
 
     /// Where a bind leaf of a thing takes its value from.
-    pub fn bind_source(&mut self, host: &mut dyn Host, thing: ThingRef, leaf: &str) -> BindSource {
-        let Some(leaf) = leaf_path(leaf) else { return BindSource::OneWay };
+    pub fn bind_source(&mut self, host: &mut dyn Host, thing: ThingRef, leaf: Leaf) -> BindSource {
         let mut cx = Self::cx(&mut self.w, host);
         match props::winning_line(&mut cx, &mut self.g, thing, leaf) {
             None => BindSource::Uncontrolled,
@@ -560,10 +558,9 @@ impl Runtime {
         &mut self,
         host: &mut dyn Host,
         thing: ThingRef,
-        leaf: &str,
+        leaf: Leaf,
         value: Value,
     ) -> EvalResult<bool> {
-        let leaf = leaf_path(leaf).ok_or_else(|| EvalError::new("D2102", "Unknown leaf."))?;
         let mut cx = Self::cx(&mut self.w, host);
         match props::winning_line(&mut cx, &mut self.g, thing, leaf) {
             None => match props::bind_cell(&mut cx, &mut self.g, thing, leaf) {
@@ -581,7 +578,7 @@ impl Runtime {
     /// leaves was read yet is not current.
     pub fn leaves_current(&self, thing: ThingRef) -> bool {
         self.w.thing(thing).is_some_and(|t| {
-            !t.leaves.is_empty() && t.leaves.values().all(|&id| self.g.contains(id) && !self.g.is_stale(id))
+            t.leaves.read() && t.leaves.values().all(|&id| self.g.contains(id) && !self.g.is_stale(id))
         })
     }
 
@@ -598,11 +595,13 @@ impl Runtime {
 
     /// Whether every leaf of `thing` read so far has kept the value it had
     /// at `mark`, whoever read it since: none is stale and none changed
-    /// after the mark. A thing none of whose leaves was read yet has not.
+    /// after the mark. A thing none of whose leaves was read yet has not,
+    /// and neither has one whose first read since it mounted, or since its
+    /// nodes were last removed, came after the mark.
     pub fn leaves_unchanged_since(&self, thing: ThingRef, mark: u64) -> bool {
-        self.w.thing(thing).is_some_and(|t| {
-            !t.leaves.is_empty() && t.leaves.values().all(|&id| self.g.unchanged_since(id, mark))
-        })
+        self.w
+            .thing(thing)
+            .is_some_and(|t| t.leaves.read() && t.leaves.values().all(|&id| self.g.unchanged_since(id, mark)))
     }
 
     /// Runtime diagnostics since the last call, in the order they occurred.
@@ -634,7 +633,7 @@ impl Runtime {
     /// a thing can assign, in its template or its own layer; each other such
     /// leaf that is not a bind leaf reads its schema default. `None` when a
     /// spread can assign any of them, or the thing is not mounted.
-    pub fn assigned(&self, thing: ThingRef, prefix: &str) -> Option<Vec<&'static str>> {
+    pub fn assigned(&self, thing: ThingRef, prefix: &str) -> Option<Vec<Leaf>> {
         let t = self.w.thing(thing)?;
         let program = &self.w.program;
         let mut out = Vec::new();
@@ -645,7 +644,7 @@ impl Runtime {
             for line in &d.layer.props {
                 let composite = line.composite.iter().map(|target| target.leaf);
                 for leaf in line.whole.iter().copied().chain(composite) {
-                    if leaf.starts_with(prefix) && !out.contains(&leaf) {
+                    if leaf.path().starts_with(prefix) && !out.contains(&leaf) {
                         out.push(leaf);
                     }
                 }
@@ -678,13 +677,6 @@ impl crate::reactive::Compute<Value, EvalError> for NoCompute {
     ) -> Result<Value, crate::reactive::ReadError<EvalError>> {
         Err(crate::reactive::ReadError::Removed)
     }
-}
-
-/// A known leaf or mode-group path as the schema's static text.
-fn leaf_path(path: &str) -> Option<&'static str> {
-    crate::schema::entry(path)
-        .filter(|e| matches!(e.class, crate::schema::Class::Leaf | crate::schema::Class::ModeGroup))
-        .map(|e| e.path)
 }
 
 /// Writes the environment readouts and `desen::Environment`.

@@ -5,6 +5,7 @@
 use desen_frame::{Cursor, Frame, Rgba8, Size};
 
 use crate::layout::{self, Direction, PositionMode, SpaceRef};
+use crate::leaf;
 use crate::paint::{
     Decoration, GlyphOutline, GlyphSource, Highlight, Node, NodeId as PaintId, Paint, Point64, Rect64,
     Scroll, ScrollbarAxis, Scrollbars, Text, TextRun, Window,
@@ -237,10 +238,10 @@ impl Pipeline {
             && let Some(paragraph) =
                 measurer.place(node_id, TextBox::new(Some(content.width), Some(content.height)))
         {
-            let fill = leaves.leaf("content.text.fill");
+            let fill = leaves.leaf(leaf!("content.text.fill"));
             ink = color(&fill).unwrap_or(ink);
             run_paint = if shown.placeholder {
-                match color(&leaves.leaf("input.placeholder-fill")) {
+                match color(&leaves.leaf(leaf!("input.placeholder-fill"))) {
                     Some(c) => Paint::Solid(c),
                     // `none`: the text fill at 50% alpha.
                     None => Paint::Solid(Rgba8 { a: ink.a / 2, ..ink }),
@@ -248,14 +249,14 @@ impl Pipeline {
             } else {
                 solid_paint(&fill).unwrap_or(Paint::Solid(ink))
             };
-            if let Some(c) = color(&leaves.leaf("content.text.selection.color")) {
+            if let Some(c) = color(&leaves.leaf(leaf!("content.text.selection.color"))) {
                 selection_color = c;
             }
             size = paragraph.size();
             let origin = Point64::new(content.x, content.y);
             let mine = editing.filter(|e| e.thing == thing);
             let scroll = mine.map_or(Point64::default(), |e| e.scroll);
-            let caret_width = length_px(&leaves.leaf("input.caret.width"), 2.0).max(0.0);
+            let caret_width = length_px(&leaves.leaf(leaf!("input.caret.width")), 2.0).max(0.0);
             let input = InputGeometry::new(paragraph, origin, scroll, caret_width);
             text_origin = input.text_origin();
             paragraph.write_glyphs(text_origin, &mut glyphs, &mut lines);
@@ -272,7 +273,7 @@ impl Pipeline {
                 let rect = input.caret_bounds(e.caret, Affinity::Downstream);
                 self.live.caret = Some((thing, layout::Rect::new(rect.x, rect.y, rect.width, rect.height)));
                 if e.caret_lit {
-                    let caret_color = color(&leaves.leaf("input.caret.color")).unwrap_or(ink);
+                    let caret_color = color(&leaves.leaf(leaf!("input.caret.color"))).unwrap_or(ink);
                     caret = Some(Highlight { rect, color: caret_color });
                 }
                 if let Some((start, end)) = e.preedit {
@@ -281,17 +282,19 @@ impl Pipeline {
             }
             cursor_text = !shown.kind.is_input()
                 && !paragraph.text().is_empty()
-                && boolean(&leaves.leaf("content.text.selection.enabled"));
+                && boolean(&leaves.leaf(leaf!("content.text.selection.enabled")));
         }
         let editable_input =
-            shown.is_some_and(|s| s.kind.is_input()) && boolean(&leaves.leaf("input.editable"));
+            shown.is_some_and(|s| s.kind.is_input()) && boolean(&leaves.leaf(leaf!("input.editable")));
         let cursor = CursorFacts {
-            written: symbol(&leaves.leaf("interaction.cursor")).and_then(from_symbol).unwrap_or(Cursor::Auto),
+            written: symbol(&leaves.leaf(leaf!("interaction.cursor")))
+                .and_then(from_symbol)
+                .unwrap_or(Cursor::Auto),
             selectable_text: cursor_text,
             editable_input,
             layer_root: is_root,
         };
-        let passthrough = boolean(&leaves.leaf("interaction.pointer.passthrough"));
+        let passthrough = boolean(&leaves.leaf(leaf!("interaction.pointer.passthrough")));
 
         // The preedit underline (I3) is a decoration of its line's run, so
         // it moves with the run's snapped baseline.
@@ -372,16 +375,16 @@ fn scrollbars(
     fade: f64,
     rtl: bool,
 ) -> Option<Scrollbars> {
-    let visibility = leaves.leaf("scroll.scrollbar.visibility");
+    let visibility = leaves.leaf(leaf!("scroll.scrollbar.visibility"));
     let opacity = match symbol(&visibility) {
         Some("hidden") => return None,
         Some("visible") => 1.0,
         _ => fade,
     };
-    if symbol(&leaves.leaf("scroll.pan.bounds")) == Some("unbounded") {
+    if symbol(&leaves.leaf(leaf!("scroll.pan.bounds"))) == Some("unbounded") {
         return None;
     }
-    let (horizontal, vertical) = match symbol(&leaves.leaf("scroll.axis")) {
+    let (horizontal, vertical) = match symbol(&leaves.leaf(leaf!("scroll.axis"))) {
         Some("horizontal") => (true, false),
         Some("both") => (true, true),
         _ => (false, true),
@@ -396,8 +399,9 @@ fn scrollbars(
     Some(Scrollbars {
         vertical: vertical.then(|| axis(scroll.content_size.height, frame.height, scroll.offset.y)),
         horizontal: horizontal.then(|| axis(scroll.content_size.width, frame.width, scroll.offset.x)),
-        thickness: length_px(&leaves.leaf("scroll.scrollbar.thickness"), 6.0).max(0.0),
-        color: color(&leaves.leaf("scroll.scrollbar.color")).unwrap_or(Rgba8::new(0x80, 0x80, 0x80, 0x99)),
+        thickness: length_px(&leaves.leaf(leaf!("scroll.scrollbar.thickness")), 6.0).max(0.0),
+        color: color(&leaves.leaf(leaf!("scroll.scrollbar.color")))
+            .unwrap_or(Rgba8::new(0x80, 0x80, 0x80, 0x99)),
         vertical_on_left: rtl,
     })
 }

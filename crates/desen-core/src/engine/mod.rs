@@ -87,7 +87,12 @@ impl Scene for Nothing {
         out.clear();
     }
 
-    fn leaf(&mut self, _geometry: &Geometry<'_>, _thing: ThingId, _path: &str) -> crate::value::Value {
+    fn leaf(
+        &mut self,
+        _geometry: &Geometry<'_>,
+        _thing: ThingId,
+        _leaf: crate::schema::Leaf,
+    ) -> crate::value::Value {
         crate::value::Value::None
     }
 
@@ -434,7 +439,7 @@ impl Engine {
                 let geometry = pipeline.geometry();
                 program.begin_task(&geometry, program::TaskKind::Layout, t);
                 for (thing, leaf, value) in pipeline.sync_writes() {
-                    program.write_bind(&geometry, *thing, leaf, value.clone());
+                    program.write_bind(&geometry, *thing, *leaf, value.clone());
                 }
                 let effects = program.end_task(&geometry);
                 task.requests.extend(

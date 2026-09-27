@@ -251,7 +251,9 @@ impl Run<'_> {
                 return;
             }
         };
-        if let Some((_, Value::Expr(_))) = super::props::winning_line(cx, g, r, "existence.visible") {
+        if let Some((_, Value::Expr(_))) =
+            super::props::winning_line(cx, g, r, crate::leaf!("existence.visible"))
+        {
             cx.w.report(
                 "R7106",
                 "The target's `existence.visible` is an expression, so `show` and `hide` do nothing."

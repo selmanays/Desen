@@ -566,6 +566,74 @@ fn playground_times() {
     time(&mut p, "Enter (commit)");
 }
 
+/// Frame times of selection switches between two things through their
+/// Layers rows: each switch re-keys every Properties row, so the panel's
+/// ~1,200 row things unmount and mount again. Run in release mode with
+/// `--release -p desen-shell-web --test playground playground_switch_times
+/// -- --ignored --nocapture`.
+#[test]
+#[ignore]
+fn playground_switch_times() {
+    let mut p = Direct::start();
+    p.tree = None;
+    let add = p.engine.find(&format!("{ROOT}/stage/toolbar/tool[add]")).expect("the Add tool");
+    // Two things, each with a property: a thing without one lives only
+    // while it is selected.
+    for (x, y) in [(500.0, 300.0), (620.0, 450.0)] {
+        let (ax, ay) = p.center(add);
+        p.click(ax, ay);
+        p.click(x, y);
+        p.tick();
+        p.wheel(1100.0, 400.0, 300.0);
+        let field = p
+            .engine
+            .pipeline()
+            .things()
+            .filter(|&t| {
+                p.engine
+                    .identity(t)
+                    .is_some_and(|i| i.contains("/properties-panel/row[") && i.ends_with("/.field"))
+            })
+            .find(|&t| p.engine.bounds(t).is_some_and(|b| b.y > 200.0 && b.y < 600.0))
+            .expect("a visible field");
+        let (fx, fy) = p.center(field);
+        p.click(fx, fy);
+        p.input(InputKind::Text(TextEvent::Insert { text: "1".into() }));
+        p.tick();
+        p.key("Enter");
+        p.tick();
+    }
+    let rows: Vec<u64> = p
+        .engine
+        .pipeline()
+        .things()
+        .filter(|&t| {
+            p.engine.identity(t).is_some_and(|i| i.contains("/layers-panel/layer[") && i.ends_with(']'))
+        })
+        .collect();
+    assert_eq!(rows.len(), 2, "a Layers row per thing");
+    let points: Vec<(f32, f32)> = rows.iter().map(|&row| p.center(row)).collect();
+    let mut times = Vec::new();
+    for switch in 0..20 {
+        let (x, y) = points[switch % 2];
+        p.pointer(PointerPhase::Move, x, y);
+        p.pointer(PointerPhase::Down, x, y);
+        p.pointer(PointerPhase::Up, x, y);
+        let start = std::time::Instant::now();
+        p.tick();
+        times.push(start.elapsed().as_secs_f64() * 1000.0);
+        p.tick();
+    }
+    let things = p.engine.pipeline().things().count();
+    times.sort_by(f64::total_cmp);
+    println!(
+        "selection switch: median {:8.2} ms  min {:8.2} ms  max {:8.2} ms  {things} things",
+        times[times.len() / 2],
+        times[0],
+        times[times.len() - 1],
+    );
+}
+
 #[test]
 fn the_playground_launches_and_draws_its_panels() {
     let session = Session::start();

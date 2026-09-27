@@ -12,17 +12,19 @@ use crate::layout::{
     Align, Alignment, Content, Direction, Distribution, Flow, Justification, Length, LineAlignment, Padding,
     PanBounds, PositionMode, Scroll, ScrollAxis, SizeValue, Style, Track,
 };
+use crate::leaf;
 use crate::paint::{Border, BorderPlacement, Paint, Sides};
+use crate::schema::Leaf;
 use crate::value::Value;
 
-/// Reads a thing's resolved leaf by its full path.
+/// Reads a thing's resolved leaves.
 pub trait Leaves {
-    fn leaf(&mut self, path: &str) -> Value;
+    fn leaf(&mut self, leaf: Leaf) -> Value;
 }
 
-impl<F: FnMut(&str) -> Value> Leaves for F {
-    fn leaf(&mut self, path: &str) -> Value {
-        self(path)
+impl<F: FnMut(Leaf) -> Value> Leaves for F {
+    fn leaf(&mut self, leaf: Leaf) -> Value {
+        self(leaf)
     }
 }
 
@@ -107,20 +109,20 @@ fn tracks(value: &Value) -> Vec<Track> {
 }
 
 fn flow(leaves: &mut dyn Leaves) -> Flow {
-    match symbol(&leaves.leaf("layout.flow")) {
+    match symbol(&leaves.leaf(leaf!("layout.flow"))) {
         Some("horizontal") => Flow::Horizontal,
         Some("wrap") => Flow::Wrap {
-            line_gap: length(&leaves.leaf("layout.flow.wrap.line-gap")).map(|l| l.px),
-            line_alignment: match symbol(&leaves.leaf("layout.flow.wrap.line-alignment")) {
+            line_gap: length(&leaves.leaf(leaf!("layout.flow.wrap.line-gap"))).map(|l| l.px),
+            line_alignment: match symbol(&leaves.leaf(leaf!("layout.flow.wrap.line-alignment"))) {
                 Some("center") => LineAlignment::Center,
                 Some("end") => LineAlignment::End,
                 _ => LineAlignment::Start,
             },
         },
         Some("grid") => Flow::Grid {
-            columns: tracks(&leaves.leaf("layout.flow.grid.columns")),
-            rows: tracks(&leaves.leaf("layout.flow.grid.rows")),
-            row_gap: length(&leaves.leaf("layout.flow.grid.row-gap")).map(|l| l.px),
+            columns: tracks(&leaves.leaf(leaf!("layout.flow.grid.columns"))),
+            rows: tracks(&leaves.leaf(leaf!("layout.flow.grid.rows"))),
+            row_gap: length(&leaves.leaf(leaf!("layout.flow.grid.row-gap"))).map(|l| l.px),
         },
         Some("overlay") => Flow::Overlay,
         Some("free") => Flow::Free,
@@ -148,86 +150,85 @@ pub struct ScrollState {
 /// (its `content.text.value` or a text input), which layout measures.
 pub fn layout_style(leaves: &mut dyn Leaves, scroll_state: ScrollState, text: bool) -> Style {
     let mut style = Style::DEFAULT;
-    style.visible = boolean(&leaves.leaf("existence.visible"), true);
-    style.position = match symbol(&leaves.leaf("geometry.position")) {
+    style.visible = boolean(&leaves.leaf(leaf!("existence.visible")), true);
+    style.position = match symbol(&leaves.leaf(leaf!("geometry.position"))) {
         Some("absolute") => PositionMode::Absolute,
         Some("fixed") => PositionMode::Fixed,
         Some("sticky") => PositionMode::Sticky,
         _ => PositionMode::Relative,
     };
-    style.x = length(&leaves.leaf("geometry.position.x")).unwrap_or(Length::ZERO);
-    style.y = length(&leaves.leaf("geometry.position.y")).unwrap_or(Length::ZERO);
-    style.alignment = symbol(&leaves.leaf("geometry.position.alignment")).and_then(align);
-    style.width = size(&leaves.leaf("geometry.size.width"));
-    style.height = size(&leaves.leaf("geometry.size.height"));
-    style.min_width = length(&leaves.leaf("geometry.size.min.width"));
-    style.min_height = length(&leaves.leaf("geometry.size.min.height"));
-    style.max_width = length(&leaves.leaf("geometry.size.max.width"));
-    style.max_height = length(&leaves.leaf("geometry.size.max.height"));
-    style.aspect_ratio = match leaves.leaf("geometry.size.aspect-ratio") {
+    style.x = length(&leaves.leaf(leaf!("geometry.position.x"))).unwrap_or(Length::ZERO);
+    style.y = length(&leaves.leaf(leaf!("geometry.position.y"))).unwrap_or(Length::ZERO);
+    style.alignment = symbol(&leaves.leaf(leaf!("geometry.position.alignment"))).and_then(align);
+    style.width = size(&leaves.leaf(leaf!("geometry.size.width")));
+    style.height = size(&leaves.leaf(leaf!("geometry.size.height")));
+    style.min_width = length(&leaves.leaf(leaf!("geometry.size.min.width")));
+    style.min_height = length(&leaves.leaf(leaf!("geometry.size.min.height")));
+    style.max_width = length(&leaves.leaf(leaf!("geometry.size.max.width")));
+    style.max_height = length(&leaves.leaf(leaf!("geometry.size.max.height")));
+    style.aspect_ratio = match leaves.leaf(leaf!("geometry.size.aspect-ratio")) {
         Value::Number(ratio) if ratio.is_finite() && ratio > 0.0 => Some(ratio),
         _ => None,
     };
     style.flow = flow(leaves);
-    style.direction = direction(&leaves.leaf("layout.direction"));
-    let pad = |leaves: &mut dyn Leaves, edge: &str| {
-        length(&leaves.leaf(&format!("layout.distribution.padding.{edge}"))).map_or(0.0, |l| l.px)
-    };
+    style.direction = direction(&leaves.leaf(leaf!("layout.direction")));
+    let pad = |leaves: &mut dyn Leaves, edge: Leaf| length(&leaves.leaf(edge)).map_or(0.0, |l| l.px);
     style.padding = Padding {
-        top: pad(leaves, "top"),
-        end: pad(leaves, "end"),
-        bottom: pad(leaves, "bottom"),
-        start: pad(leaves, "start"),
+        top: pad(leaves, leaf!("layout.distribution.padding.top")),
+        end: pad(leaves, leaf!("layout.distribution.padding.end")),
+        bottom: pad(leaves, leaf!("layout.distribution.padding.bottom")),
+        start: pad(leaves, leaf!("layout.distribution.padding.start")),
     };
-    style.gap = length(&leaves.leaf("layout.distribution.gap")).map_or(0.0, |l| l.px);
-    style.align_children = match symbol(&leaves.leaf("layout.distribution.alignment")) {
+    style.gap = length(&leaves.leaf(leaf!("layout.distribution.gap"))).map_or(0.0, |l| l.px);
+    style.align_children = match symbol(&leaves.leaf(leaf!("layout.distribution.alignment"))) {
         Some("start") => Alignment::Start,
         Some("center") => Alignment::Center,
         Some("end") => Alignment::End,
         Some("baseline") => Alignment::Baseline,
         _ => Alignment::Stretch,
     };
-    style.justification = match symbol(&leaves.leaf("layout.distribution.justification")) {
+    style.justification = match symbol(&leaves.leaf(leaf!("layout.distribution.justification"))) {
         Some("center") => Justification::Center,
         Some("end") => Justification::End,
         _ => Justification::Start,
     };
-    style.distribution = match symbol(&leaves.leaf("layout.distribution.distribution")) {
+    style.distribution = match symbol(&leaves.leaf(leaf!("layout.distribution.distribution"))) {
         Some("space-between") => Distribution::SpaceBetween,
         Some("space-around") => Distribution::SpaceAround,
         Some("space-evenly") => Distribution::SpaceEvenly,
         _ => Distribution::Packed,
     };
-    style.grow = number(&leaves.leaf("layout.child.grow"), 0.0);
-    style.shrink = number(&leaves.leaf("layout.child.shrink"), 1.0);
-    style.basis = length(&leaves.leaf("layout.child.basis"));
-    style.span_columns = number(&leaves.leaf("layout.child.span.columns"), 1.0).clamp(1.0, 1000.0) as u32;
-    style.span_rows = number(&leaves.leaf("layout.child.span.rows"), 1.0).clamp(1.0, 1000.0) as u32;
-    style.order = number(&leaves.leaf("layout.child.order"), 0.0);
-    let scrollable = boolean(&leaves.leaf("scroll.scrollable"), false);
+    style.grow = number(&leaves.leaf(leaf!("layout.child.grow")), 0.0);
+    style.shrink = number(&leaves.leaf(leaf!("layout.child.shrink")), 1.0);
+    style.basis = length(&leaves.leaf(leaf!("layout.child.basis")));
+    style.span_columns =
+        number(&leaves.leaf(leaf!("layout.child.span.columns")), 1.0).clamp(1.0, 1000.0) as u32;
+    style.span_rows = number(&leaves.leaf(leaf!("layout.child.span.rows")), 1.0).clamp(1.0, 1000.0) as u32;
+    style.order = number(&leaves.leaf(leaf!("layout.child.order")), 0.0);
+    let scrollable = boolean(&leaves.leaf(leaf!("scroll.scrollable")), false);
     // A scroller always clips (S5).
-    style.clipping = scrollable || boolean(&leaves.leaf("appearance.clipping"), false);
+    style.clipping = scrollable || boolean(&leaves.leaf(leaf!("appearance.clipping")), false);
     if scrollable {
-        let zoom_min = number(&leaves.leaf("scroll.zoom.min"), 1.0);
-        let zoom_max = number(&leaves.leaf("scroll.zoom.max"), 1.0);
+        let zoom_min = number(&leaves.leaf(leaf!("scroll.zoom.min")), 1.0);
+        let zoom_max = number(&leaves.leaf(leaf!("scroll.zoom.max")), 1.0);
         style.scroll = Some(Scroll {
-            axis: match symbol(&leaves.leaf("scroll.axis")) {
+            axis: match symbol(&leaves.leaf(leaf!("scroll.axis"))) {
                 Some("horizontal") => ScrollAxis::Horizontal,
                 Some("both") => ScrollAxis::Both,
                 _ => ScrollAxis::Vertical,
             },
             offset: scroll_state.offset,
-            zoom: scroll_state.zoom.unwrap_or_else(|| number(&leaves.leaf("scroll.zoom.value"), 1.0)),
+            zoom: scroll_state.zoom.unwrap_or_else(|| number(&leaves.leaf(leaf!("scroll.zoom.value")), 1.0)),
             zoom_min,
             zoom_max,
-            pan_bounds: match symbol(&leaves.leaf("scroll.pan.bounds")) {
+            pan_bounds: match symbol(&leaves.leaf(leaf!("scroll.pan.bounds"))) {
                 Some("unbounded") => PanBounds::Unbounded,
                 _ => PanBounds::Content,
             },
-            virtualization: boolean(&leaves.leaf("scroll.virtualization"), false),
+            virtualization: boolean(&leaves.leaf(leaf!("scroll.virtualization")), false),
         });
     }
-    style.text_input = matches!(symbol(&leaves.leaf("input.type")), Some("line" | "multiline"));
+    style.text_input = matches!(symbol(&leaves.leaf(leaf!("input.type"))), Some("line" | "multiline"));
     style.content = if text || style.text_input { Content::Text } else { Content::None };
     style
 }
@@ -262,41 +263,39 @@ pub struct Visuals {
 /// `height` the laid-out border box (`%` radii use its shorter side, PA1).
 pub fn visuals(leaves: &mut dyn Leaves, rtl: bool, width: f64, height: f64) -> Visuals {
     let shorter = width.min(height).max(0.0);
-    let radius = |leaves: &mut dyn Leaves, corner: &str| {
-        length(&leaves.leaf(&format!("appearance.border.radius.{corner}")))
-            .map_or(0.0, |l| (l.px + l.percent / 100.0 * shorter).max(0.0))
+    let radius = |leaves: &mut dyn Leaves, corner: Leaf| {
+        length(&leaves.leaf(corner)).map_or(0.0, |l| (l.px + l.percent / 100.0 * shorter).max(0.0))
     };
-    let top_start = radius(leaves, "top-start");
-    let top_end = radius(leaves, "top-end");
-    let bottom_end = radius(leaves, "bottom-end");
-    let bottom_start = radius(leaves, "bottom-start");
+    let top_start = radius(leaves, leaf!("appearance.border.radius.top-start"));
+    let top_end = radius(leaves, leaf!("appearance.border.radius.top-end"));
+    let bottom_end = radius(leaves, leaf!("appearance.border.radius.bottom-end"));
+    let bottom_start = radius(leaves, leaf!("appearance.border.radius.bottom-start"));
     let radii = if rtl {
         [top_end, top_start, bottom_start, bottom_end]
     } else {
         [top_start, top_end, bottom_end, bottom_start]
     };
-    let width_of = |leaves: &mut dyn Leaves, edge: &str| {
-        length(&leaves.leaf(&format!("appearance.border.width.{edge}"))).map_or(0.0, |l| l.px.max(0.0))
-    };
-    let top = width_of(leaves, "top");
-    let end = width_of(leaves, "end");
-    let bottom = width_of(leaves, "bottom");
-    let start = width_of(leaves, "start");
+    let width_of =
+        |leaves: &mut dyn Leaves, edge: Leaf| length(&leaves.leaf(edge)).map_or(0.0, |l| l.px.max(0.0));
+    let top = width_of(leaves, leaf!("appearance.border.width.top"));
+    let end = width_of(leaves, leaf!("appearance.border.width.end"));
+    let bottom = width_of(leaves, leaf!("appearance.border.width.bottom"));
+    let start = width_of(leaves, leaf!("appearance.border.width.start"));
     let widths = if rtl {
         Sides { top, right: start, bottom, left: end }
     } else {
         Sides { top, right: end, bottom, left: start }
     };
     let border = if widths.top > 0.0 || widths.right > 0.0 || widths.bottom > 0.0 || widths.left > 0.0 {
-        solid_paint(&leaves.leaf("appearance.border.color")).map(|paint| Border {
+        solid_paint(&leaves.leaf(leaf!("appearance.border.color"))).map(|paint| Border {
             widths,
             paint,
-            style: match symbol(&leaves.leaf("appearance.border.style")) {
+            style: match symbol(&leaves.leaf(leaf!("appearance.border.style"))) {
                 Some("dashed") => desen_frame::BorderStyle::Dashed,
                 Some("dotted") => desen_frame::BorderStyle::Dotted,
                 _ => desen_frame::BorderStyle::Solid,
             },
-            placement: match symbol(&leaves.leaf("appearance.border.alignment")) {
+            placement: match symbol(&leaves.leaf(leaf!("appearance.border.alignment"))) {
                 Some("center") => BorderPlacement::Center,
                 Some("outside") => BorderPlacement::Outside,
                 _ => BorderPlacement::Inside,
@@ -306,12 +305,12 @@ pub fn visuals(leaves: &mut dyn Leaves, rtl: bool, width: f64, height: f64) -> V
         None
     };
     Visuals {
-        fill_color: color(&leaves.leaf("appearance.fill.color")),
+        fill_color: color(&leaves.leaf(leaf!("appearance.fill.color"))),
         radii,
         border,
-        clipping: boolean(&leaves.leaf("appearance.clipping"), false)
-            || boolean(&leaves.leaf("scroll.scrollable"), false),
-        opacity: number(&leaves.leaf("existence.opacity"), 1.0).clamp(0.0, 1.0),
+        clipping: boolean(&leaves.leaf(leaf!("appearance.clipping")), false)
+            || boolean(&leaves.leaf(leaf!("scroll.scrollable")), false),
+        opacity: number(&leaves.leaf(leaf!("existence.opacity")), 1.0).clamp(0.0, 1.0),
     }
 }
 
@@ -324,11 +323,11 @@ mod tests {
     use crate::value::Color;
 
     /// Leaves from a map, with the schema defaults for everything else.
-    fn leaves(values: &[(&str, Value)]) -> impl FnMut(&str) -> Value + use<> {
+    fn leaves(values: &[(&str, Value)]) -> impl FnMut(Leaf) -> Value + use<> {
         let map: BTreeMap<String, Value> = values.iter().map(|(k, v)| (k.to_string(), v.clone())).collect();
-        move |path: &str| {
-            map.get(path).cloned().unwrap_or_else(|| {
-                let default = crate::schema::entry(path).map_or("none", |e| e.default);
+        move |leaf: Leaf| {
+            map.get(leaf.path()).cloned().unwrap_or_else(|| {
+                let default = leaf.entry().map_or("none", |e| e.default);
                 crate::syntax::parse_expr(default).unwrap_or(Value::None)
             })
         }

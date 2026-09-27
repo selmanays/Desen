@@ -13,20 +13,13 @@ use crate::compile::{DefId, Program};
 use crate::diag::Diagnostic;
 use crate::eval::EvalError;
 use crate::reactive::{Graph, NodeId};
+use crate::schema::Leaf;
 use crate::types::Type;
 use crate::value::{ThingRef, Value};
 
-pub(crate) type G = Graph<Value, EvalError>;
+pub use crate::compile::LayerKind;
 
-/// One of the two layers of an instance root (03 §3.2); every other thing
-/// has only its own layer.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum LayerKind {
-    /// The template root's lines, in the template's scope.
-    Template,
-    /// The thing's own lines (an instance's lines, in the host's scope).
-    Own,
-}
+pub(crate) type G = Graph<Value, EvalError>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) struct SlotId(pub u32);
@@ -70,9 +63,9 @@ pub(crate) struct ThingRec {
     pub own: DeclNodes,
     pub template_decls: DeclNodes,
     /// Resolved leaves (03 §11), created on first read.
-    pub leaves: BTreeMap<&'static str, NodeId>,
+    pub leaves: LeafNodes,
     /// Effective leaves (schema/00 §10.2).
-    pub effective: BTreeMap<&'static str, NodeId>,
+    pub effective: BTreeMap<Leaf, NodeId>,
     /// Evaluated property lines, by layer and line index.
     pub lines: BTreeMap<(LayerKind, usize), NodeId>,
     /// Evaluated `structure.spread` maps, by layer.
@@ -80,7 +73,7 @@ pub(crate) struct ThingRec {
     /// Engine-maintained readout cells (07 §5.1).
     pub readouts: BTreeMap<&'static str, NodeId>,
     /// Engine-held values of uncontrolled bind leaves (schema/00 §9.2).
-    pub binds: BTreeMap<&'static str, NodeId>,
+    pub binds: BTreeMap<Leaf, NodeId>,
     /// The visibility override cell of `show` and `hide` (06 §2.5).
     pub visibility: Option<NodeId>,
     pub watchers: Vec<WatcherId>,
@@ -91,6 +84,62 @@ pub(crate) struct ThingRec {
     /// Its `events.listen.*` keys are detached: its unmount reached step 3
     /// (07 §8.4).
     pub listeners_detached: bool,
+}
+
+/// The nodes of a thing's resolved leaves (03 §11), made on first read:
+/// one per leaf its definition's lines, spreads or the engine can give a
+/// value, in that leaf's slot of `Def::leaves`. Every other leaf is its
+/// schema default for as long as the thing stays mounted and needs no
+/// node; the presence cell stands in for them.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct LeafNodes {
+    /// By slot; empty until the first node.
+    nodes: Vec<Option<NodeId>>,
+    /// Made by the first leaf read since the thing mounted or its nodes
+    /// were last removed, and removed with them. A read of a leaf without
+    /// a node depends on it, as it would on that leaf's own node; that it
+    /// exists says some leaf was read.
+    presence: Option<NodeId>,
+}
+
+impl LeafNodes {
+    pub fn get(&self, slot: usize) -> Option<NodeId> {
+        self.nodes.get(slot).copied().flatten()
+    }
+
+    /// Puts a node in a slot of a definition with `slots` of them.
+    pub fn insert(&mut self, slot: usize, slots: usize, node: NodeId) {
+        if self.nodes.len() <= slot {
+            self.nodes.resize(slots.max(slot + 1), None);
+        }
+        if let Some(entry) = self.nodes.get_mut(slot) {
+            *entry = Some(node);
+        }
+    }
+
+    pub fn presence(&self) -> Option<NodeId> {
+        self.presence
+    }
+
+    pub fn set_presence(&mut self, cell: NodeId) {
+        self.presence = Some(cell);
+    }
+
+    /// Whether any leaf was read since the thing mounted or its nodes were
+    /// last removed.
+    pub fn read(&self) -> bool {
+        self.presence.is_some()
+    }
+
+    /// Every node held: the leaves' and the presence cell.
+    pub fn values(&self) -> impl Iterator<Item = &NodeId> {
+        self.nodes.iter().flatten().chain(&self.presence)
+    }
+
+    pub fn clear(&mut self) {
+        self.nodes.clear();
+        self.presence = None;
+    }
 }
 
 #[derive(Debug)]
@@ -129,6 +178,41 @@ pub(crate) struct Copy {
     pub dirty: bool,
 }
 
+/// What each derived node computes, by the node's place in the graph
+/// (`NodeId::index`): a flat table beside the graph's own arena.
+#[derive(Debug, Default)]
+pub(crate) struct NodeKinds {
+    kinds: Vec<Option<(NodeId, NodeKind)>>,
+}
+
+impl NodeKinds {
+    pub fn insert(&mut self, id: NodeId, kind: NodeKind) {
+        let index = id.index();
+        if self.kinds.len() <= index {
+            self.kinds.resize(index + 1, None);
+        }
+        if let Some(entry) = self.kinds.get_mut(index) {
+            *entry = Some((id, kind));
+        }
+    }
+
+    /// What `id` computes, while it is the node in its place.
+    pub fn get(&self, id: &NodeId) -> Option<&NodeKind> {
+        match self.kinds.get(id.index()) {
+            Some(Some((held, kind))) if held == id => Some(kind),
+            _ => None,
+        }
+    }
+
+    pub fn remove(&mut self, id: &NodeId) -> Option<NodeKind> {
+        let entry = self.kinds.get_mut(id.index())?;
+        match entry {
+            Some((held, _)) if held == id => entry.take().map(|(_, kind)| kind),
+            _ => None,
+        }
+    }
+}
+
 /// What a derived node computes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum NodeKind {
@@ -136,8 +220,8 @@ pub(crate) enum NodeKind {
     Param { copy: CopyId, index: usize },
     Line { thing: ThingRef, layer: LayerKind, index: usize },
     Spread { thing: ThingRef, layer: LayerKind },
-    Leaf { thing: ThingRef, leaf: &'static str },
-    Effective { thing: ThingRef, leaf: &'static str },
+    Leaf { thing: ThingRef, leaf: Leaf },
+    Effective { thing: ThingRef, leaf: Leaf },
     Mounted { copy: CopyId },
     Source { slot: SlotId },
     Test { watcher: WatcherId },
@@ -378,7 +462,7 @@ pub(crate) struct World {
     pub free_copies: Vec<u32>,
     pub watchers: Vec<Option<Watcher>>,
     pub free_watchers: Vec<u32>,
-    pub nodes: BTreeMap<NodeId, NodeKind>,
+    pub nodes: NodeKinds,
     pub root: Option<ThingRef>,
     pub root_slot: Option<SlotId>,
     /// Bumped whenever a thing mounts or unmounts.
@@ -414,8 +498,9 @@ pub(crate) struct World {
     pub reported: BTreeSet<(&'static str, Rc<str>)>,
     /// The step budgets of the evaluations in progress, innermost last.
     pub budgets: Vec<Budget>,
-    /// Parsed schema defaults and leaf types, by path.
-    pub leaf_info: BTreeMap<&'static str, LeafInfo>,
+    /// Parsed schema defaults, types and ranges, by `Leaf::index`, each
+    /// parsed on first use.
+    pub leaf_info: Vec<Option<Rc<LeafInfo>>>,
     pub launched: bool,
     /// The environment as the shell last described it.
     pub environment_values: Option<desen_frame::message::EnvironmentValues>,

@@ -33,7 +33,9 @@ use crate::interaction::text_edit::{
     Commit, CommitCause, EditOutcome, InputConfig, SessionFields, TextInput, TextLayoutQuery,
 };
 use crate::layout;
+use crate::leaf;
 use crate::paint::Point64;
+use crate::schema::Leaf;
 use crate::text::input::InputGeometry;
 use crate::text::paragraph::{Paragraph, TextBox};
 use crate::text::segment::EngineUnicode;
@@ -207,15 +209,15 @@ impl Cx<'_> {
         self.program.enqueue(&self.pipeline.geometry(), target, event, payload, ended);
     }
 
-    fn leaf(&mut self, thing: ThingId, path: &str) -> Value {
-        self.program.leaf(&self.pipeline.geometry(), thing, path)
+    fn leaf(&mut self, thing: ThingId, leaf: Leaf) -> Value {
+        self.program.leaf(&self.pipeline.geometry(), thing, leaf)
     }
 
     fn readout(&mut self, thing: ThingId, path: &str, value: Value) {
         self.program.set_readout(&self.pipeline.geometry(), thing, path, value);
     }
 
-    fn bind(&mut self, thing: ThingId, leaf: &str, value: Value) {
+    fn bind(&mut self, thing: ThingId, leaf: Leaf, value: Value) {
         self.program.write_bind(&self.pipeline.geometry(), thing, leaf, value);
     }
 
@@ -513,9 +515,9 @@ impl InputState {
         zoom: Option<f64>,
         reveal: bool,
     ) {
-        cx.bind(scroller, "scroll.offset", point_value(offset.x, offset.y));
+        cx.bind(scroller, leaf!("scroll.offset"), point_value(offset.x, offset.y));
         if let Some(z) = zoom {
-            cx.bind(scroller, "scroll.zoom.value", number(z));
+            cx.bind(scroller, leaf!("scroll.zoom.value"), number(z));
         }
         cx.out.scrolls.push(Scrolled { thing: scroller, offset, zoom, reveal });
         cx.out.consumed = true;
@@ -1067,10 +1069,10 @@ impl InputState {
         let focused = self.focused(cx);
         if self.written.focused != focused {
             if let Some(old) = self.written.focused {
-                cx.bind(old, "interaction.focus.focused", Value::Boolean(false));
+                cx.bind(old, leaf!("interaction.focus.focused"), Value::Boolean(false));
             }
             if let Some(new) = focused {
-                cx.bind(new, "interaction.focus.focused", Value::Boolean(true));
+                cx.bind(new, leaf!("interaction.focus.focused"), Value::Boolean(true));
             }
             self.written.focused = focused;
         }
@@ -1154,14 +1156,14 @@ impl InputState {
         let Some(model) = self.texts.get(&input) else { return };
         if outcome.value_changed {
             let value = text(model.value());
-            cx.bind(input, "input.value", value);
+            cx.bind(input, leaf!("input.value"), value);
         }
         if outcome.selection_changed {
             let TextRange { start, end } = model.selection_graphemes(&UNICODE);
             let caret = model.caret_position(&UNICODE);
             cx.bind(
                 input,
-                "input.selection",
+                leaf!("input.selection"),
                 record(&[("start", number(f64::from(start))), ("end", number(f64::from(end)))]),
             );
             cx.readout(input, "input.caret.position", number(f64::from(caret)));
@@ -1618,7 +1620,7 @@ fn hit_at(pipeline: &Pipeline, point: Point) -> Option<ThingId> {
 
 /// The input's `input.value` leaf.
 fn value_leaf(cx: &mut Cx<'_>, thing: ThingId) -> Rc<str> {
-    match cx.leaf(thing, "input.value") {
+    match cx.leaf(thing, leaf!("input.value")) {
         Value::Text(v) => v,
         _ => Rc::from(""),
     }

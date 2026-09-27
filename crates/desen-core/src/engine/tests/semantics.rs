@@ -57,11 +57,11 @@ impl Scene for Named {
         self.scene.things(out);
     }
 
-    fn leaf(&mut self, geometry: &Geometry<'_>, thing: ThingId, path: &str) -> Value {
-        if path == "accessibility.role" {
+    fn leaf(&mut self, geometry: &Geometry<'_>, thing: ThingId, leaf: Leaf) -> Value {
+        if leaf == crate::leaf!("accessibility.role") {
             self.roles.borrow_mut().push(thing);
         }
-        self.scene.leaf(geometry, thing, path)
+        self.scene.leaf(geometry, thing, leaf)
     }
 
     fn set_readout(&mut self, geometry: &Geometry<'_>, thing: ThingId, path: &str, value: Value) -> bool {
@@ -116,7 +116,7 @@ impl Program for Named {
         program::Effects::default()
     }
 
-    fn write_bind(&mut self, _: &Geometry<'_>, _: ThingId, _: &str, _: Value) -> bool {
+    fn write_bind(&mut self, _: &Geometry<'_>, _: ThingId, _: Leaf, _: Value) -> bool {
         false
     }
 

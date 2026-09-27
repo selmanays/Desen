@@ -1,6 +1,7 @@
 //! Headless runtime tests on small packages and on the playground.
 
 mod basics;
+mod leaves;
 mod playground;
 mod rules;
 
@@ -51,7 +52,8 @@ impl Harness {
     }
 
     pub fn leaf(&mut self, thing: ThingRef, path: &str) -> Value {
-        self.rt.leaf(&mut *self.host, thing, path)
+        let leaf = Leaf::of(path).unwrap_or_else(|| panic!("no leaf {path}"));
+        self.rt.leaf(&mut *self.host, thing, leaf)
     }
 
     pub fn click(&mut self, thing: ThingRef) -> (DispatchOutcome, TaskResult) {
