@@ -131,6 +131,10 @@ pub(super) struct InputState {
     bar_drag: Option<BarDrag>,
     /// A focus move to show after the next layout (06 §7.8).
     reveal: Option<ThingId>,
+    /// The last pointer input, for synthetic moves.
+    pointer_input: Option<PointerInput>,
+    /// When the text autoscroll last ran.
+    autoscroll_at: Option<f64>,
     /// The input whose edit menu the shell shows (09 §5.10).
     menu: Option<ThingId>,
     /// The menu's input held focus when the menu was last checked.
@@ -158,6 +162,8 @@ impl InputState {
             committed: None,
             bar_drag: None,
             reveal: None,
+            pointer_input: None,
+            autoscroll_at: None,
             menu: None,
             focused_at_menu: None,
             written: Written::default(),
@@ -323,6 +329,7 @@ impl InputState {
             return;
         }
         let previous = self.position;
+        self.pointer_input = Some(input.clone());
         self.position = match input.kind {
             PointerPhase::Leave => None,
             _ => Some(input.position),
@@ -452,8 +459,18 @@ impl InputState {
         self.apply(cx, input, outcome);
     }
 
+    /// The text drag-selection moved: the selection extends to the text
+    /// under the pointer, taken inside the input's content box; beyond it
+    /// the autoscroll moves the text (06 §5.6).
     fn drag_select(&mut self, cx: &mut Cx<'_>, input: ThingId, position: Point) {
         let Some(point) = cx.tree().to_local(input, position) else { return };
+        let point = match content_box(cx, input) {
+            Some(b) => Point {
+                x: point.x.clamp(b.x as f32, (b.x + b.width) as f32),
+                y: point.y.clamp(b.y as f32, (b.y + b.height) as f32),
+            },
+            None => point,
+        };
         if let Some(outcome) =
             self.with_layout(cx, input, |model, layout, t| model.pointer_drag(point, t, &UNICODE, layout))
         {
@@ -1233,6 +1250,65 @@ impl InputState {
         self.focused_at_menu = self.focus.focused_thing().filter(|&f| Some(f) == self.menu);
     }
 
+    /// The core gesture timer of text drag-selection (06 §5.6 Autoscroll,
+    /// 07 §3.5): while the pointer rests within AUTOSCROLL of the input's
+    /// content box edge or beyond it, each frame scrolls the input's text
+    /// by 1.2 px/ms × (32 − d) ÷ 32 (d in screen px, 0 beyond the edge) and
+    /// dispatches a synthetic `move`. Returns whether it ran, so the frame
+    /// asks for the next vsync.
+    pub fn autoscroll(&mut self, cx: &mut Cx<'_>) -> bool {
+        let claim = self.pointer.active_claim().filter(|c| c.kind == ClaimKind::TextSelection);
+        let (Some(claim), Some(position), Some(pointer)) = (claim, self.position, self.pointer_input.clone())
+        else {
+            self.autoscroll_at = None;
+            return false;
+        };
+        let input = claim.thing;
+        let (Some(local), Some(b)) = (cx.tree().to_local(input, position), content_box(cx, input)) else {
+            return false;
+        };
+        let multiline = cx
+            .pipeline
+            .entry_of(input)
+            .and_then(|e| e.facts.input.as_ref())
+            .is_some_and(|i| i.kind == crate::interaction::text_edit::InputKind::Multiline);
+        let density = if cx.env.density.is_finite() && cx.env.density > 0.0 { cx.env.density } else { 1.0 };
+        let (at, start, end) = if multiline {
+            (f64::from(local.y), b.y, b.y + b.height)
+        } else {
+            (f64::from(local.x), b.x, b.x + b.width)
+        };
+        // Distance to the nearer edge in screen px, 0 at or beyond it.
+        let (direction, d) = if at < start + AUTOSCROLL_ZONE / density {
+            (-1.0, ((at - start) * density).clamp(0.0, AUTOSCROLL_ZONE))
+        } else if at > end - AUTOSCROLL_ZONE / density {
+            (1.0, ((end - at) * density).clamp(0.0, AUTOSCROLL_ZONE))
+        } else {
+            self.autoscroll_at = None;
+            return false;
+        };
+        let since = self.autoscroll_at.map_or(0.0, |last| (cx.t - last).max(0.0));
+        self.autoscroll_at = Some(cx.t);
+        let step = direction * AUTOSCROLL_SPEED * (AUTOSCROLL_ZONE - d) / AUTOSCROLL_ZONE * since;
+        if multiline {
+            self.text_scroll.y += step;
+        } else {
+            self.text_scroll.x += step;
+        }
+        cx.begin(TaskKind::Input { activation: false });
+        let mut steps = Vec::new();
+        {
+            let tree = cx.tree();
+            let space = self.keys.is_held("Space");
+            let synthetic = PointerInput { kind: PointerPhase::Move, ..pointer };
+            self.pointer.moved(&synthetic, self.hit, &tree, space, &mut steps);
+        }
+        self.run_steps(cx, &mut steps, false);
+        cx.drain();
+        cx.end();
+        true
+    }
+
     /// Shows the thing a focus move went to (06 §7.8), after the layout
     /// that applied it: each scroller around it, innermost first, scrolls
     /// the least that shows it. The scroll is a layout task's built-in.
@@ -1430,6 +1506,17 @@ fn scrollbar_at(cx: &Cx<'_>, hit: Option<ThingId>, point: Point) -> Option<BarHi
         }
     }
     None
+}
+
+/// AUTOSCROLL (07 §17): the zone along an edge, in screen px, and the top
+/// speed in px per ms.
+const AUTOSCROLL_ZONE: f64 = 32.0;
+const AUTOSCROLL_SPEED: f64 = 1.2;
+
+/// A laid-out input's content box in its local px.
+fn content_box(cx: &Cx<'_>, input: ThingId) -> Option<layout::Rect> {
+    let entry = cx.pipeline.entry_of(input)?;
+    Some(cx.pipeline.layout.node(entry.node)?.content_box)
 }
 
 /// `scroll.scrollbar.thickness` of a scroller.

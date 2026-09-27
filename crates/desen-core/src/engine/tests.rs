@@ -1051,3 +1051,67 @@ fn a_secondary_press_on_an_input_asks_for_the_edit_menu() {
     let out = tick(&mut engine, 6.5);
     assert!(out.requests.contains(&Request::EditMenuClose), "{:?}", out.requests);
 }
+
+/// The selection a tick's text-input session request carries.
+fn session_selection(out: &TickOutput) -> Option<TextRange> {
+    out.requests.iter().rev().find_map(|r| match r {
+        Request::TextInput(session) => Some(session.selection),
+        _ => None,
+    })
+}
+
+#[test]
+fn a_text_drag_past_the_edge_autoscrolls() {
+    let fake = small_scene();
+    let value: String = "abcdefghij".repeat(8);
+    fake.borrow_mut().add(
+        5,
+        Some(1),
+        &[
+            ("geometry.size.width", n(100.0)),
+            ("input.type", sym("line")),
+            ("input.value", text(&value)),
+            ("content.text.font", sym("mono")),
+            ("content.text.size", n(12.0)),
+        ],
+    );
+    let live = Live::new(&fake);
+    let mut engine = Engine::with_program(Box::new(live));
+    engine.send(launch(1.0, 400.0, 300.0));
+    tick(&mut engine, 2.0);
+    let b = bounds(&engine, 5);
+    let y = (b.y + b.height / 2.0) as f32;
+    engine.send(press(10.0, 1, PointerPhase::Down, (b.x + 2.0) as f32, y));
+    let pressed = tick(&mut engine, 11.0);
+    assert_eq!(engine.focused(), Some(5));
+    assert_eq!(session_selection(&pressed), Some(TextRange { start: 0, end: 0 }));
+    // The pointer leaves the input on the right and stays there.
+    let mut moved = press(20.0, 2, PointerPhase::Move, (b.x + b.width + 40.0) as f32, y);
+    if let MessageBody::Input(Input { kind: InputKind::Pointer(p), .. }) = &mut moved.body {
+        p.buttons = vec![desen_frame::PointerButton::Primary];
+    }
+    engine.send(moved);
+    let first = tick(&mut engine, 21.0);
+    let start = session_selection(&first).map_or(0, |s| s.end);
+    assert!(start > 0, "the selection follows the pointer to the edge");
+    assert!(first.schedule.vsync, "the autoscroll asks for the next frame");
+    let mut end = start;
+    for i in 1..=5 {
+        let out = tick(&mut engine, 21.0 + 10.0 * f64::from(i));
+        assert!(out.schedule.vsync, "the autoscroll keeps running");
+        let now = session_selection(&out).map_or(end, |s| s.end);
+        assert!(now >= end, "the selection only grows: {now} after {end}");
+        end = now;
+    }
+    // 50 ms at the full 1.2 px/ms is 60 px, about eight mono glyphs.
+    assert!(end > start + 4, "the text scrolled: {start} to {end}");
+    // Back inside, the autoscroll stops.
+    let mut back = press(80.0, 3, PointerPhase::Move, (b.x + b.width / 2.0) as f32, y);
+    if let MessageBody::Input(Input { kind: InputKind::Pointer(p), .. }) = &mut back.body {
+        p.buttons = vec![desen_frame::PointerButton::Primary];
+    }
+    engine.send(back);
+    tick(&mut engine, 81.0);
+    let still = tick(&mut engine, 91.0);
+    assert!(!still.schedule.vsync, "no autoscroll inside the input");
+}

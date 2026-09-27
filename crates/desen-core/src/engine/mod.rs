@@ -295,6 +295,23 @@ impl Engine {
 
     /// Steps 5–8 of a frame: layout, paint and the outputs.
     fn frame(&mut self, t: f64, out: &mut TickOutput) {
+        // The core gesture timer of text drag-selection (07 §3.5).
+        let mut task = TaskOut::default();
+        let scrolled = {
+            let mut cx = Cx {
+                program: &mut *self.program,
+                pipeline: &self.pipeline,
+                env: &self.environment,
+                t,
+                out: &mut task,
+            };
+            self.input.autoscroll(&mut cx)
+        };
+        self.finish_task(task, t, out);
+        if scrolled {
+            self.dirty = true;
+            out.schedule.vsync = true;
+        }
         let view = view_of(&self.environment);
         let blink = self.environment.caret_blink;
         let editing = self.input.editing(&self.pipeline, t, blink);
