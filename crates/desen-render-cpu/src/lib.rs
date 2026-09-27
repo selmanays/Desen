@@ -48,10 +48,8 @@ impl Skipped {
     pub const BACKDROP: Skipped = Skipped(1 << 6);
     /// Glyphs whose resource was never added.
     pub const MISSING_GLYPH: Skipped = Skipped(1 << 7);
-    /// Layers nested deeper than the renderer's limit.
-    pub const TOO_DEEP: Skipped = Skipped(1 << 8);
     /// Geometry or transforms with non-finite numbers.
-    pub const NON_FINITE: Skipped = Skipped(1 << 9);
+    pub const NON_FINITE: Skipped = Skipped(1 << 8);
 
     pub const fn is_empty(self) -> bool {
         self.0 == 0

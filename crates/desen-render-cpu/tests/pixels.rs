@@ -375,6 +375,64 @@ fn mask_layer_multiplies_alpha() {
     assert_eq!(px(&pixels, 8, 6, 1), [0, 0, 0, 0]);
 }
 
+/// Drops a layer tree one layer at a time: dropping a deep tree whole
+/// recurses once per level.
+fn drop_flat(root: Layer) {
+    let mut layers = vec![root];
+    while let Some(mut layer) = layers.pop() {
+        layers.extend(layer.mask.take().map(|mask| *mask));
+        for part in layer.parts.drain(..) {
+            if let PartKind::Layer(child) = part.kind {
+                layers.push(*child);
+            }
+        }
+    }
+}
+
+#[test]
+fn layers_nested_at_any_depth_are_painted_on_a_small_stack() {
+    // Every frame carries the whole layer tree (09 §3.2 item 6), however
+    // deep. Every fourth layer clips to a rounded rect, has a mask or
+    // clips to pixels, so isolated surfaces nest too.
+    let handle = std::thread::Builder::new()
+        .stack_size(256 << 10)
+        .spawn(|| {
+            let depth = 5000;
+            let mut layer = Layer::plain(1);
+            layer.parts = vec![rect_part(2, Rect::new(2.0, 2.0, 4.0, 4.0), RED)];
+            for level in 1..=depth {
+                let id = 10 * level;
+                let mut parent = Layer::plain(id);
+                match level % 4 {
+                    1 => {
+                        parent.clip =
+                            Some(Clip { rect: Rect::new(0.0, 0.0, 8.0, 8.0), radii: [p(1.0, 1.0); 4] })
+                    }
+                    2 => {
+                        let mut mask = Layer::plain(id + 1);
+                        mask.parts = vec![rect_part(id + 2, Rect::new(0.0, 0.0, 8.0, 8.0), BLACK)];
+                        parent.mask = Some(Box::new(mask));
+                    }
+                    3 => parent.clip = Some(Clip { rect: Rect::new(1.0, 1.0, 6.0, 6.0), radii: NO_RADII }),
+                    _ => {}
+                }
+                parent.parts = vec![layer_part(id + 3, layer)];
+                layer = parent;
+            }
+            let mut f = frame(8, 8, vec![background(8.0, 8.0), layer_part(3, layer)]);
+            let (pixels, report) = render(&f);
+            drop_flat(std::mem::replace(&mut f.root, Layer::plain(1)));
+            (pixels, report.skipped)
+        })
+        .unwrap();
+    let (pixels, skipped) = handle.join().unwrap();
+    assert!(skipped.is_empty(), "{skipped:?}");
+    assert_eq!(px(&pixels, 8, 3, 3), [255, 0, 0, 255]);
+    assert_eq!(px(&pixels, 8, 5, 5), [255, 0, 0, 255]);
+    assert_eq!(px(&pixels, 8, 1, 1), [255, 255, 255, 255]);
+    assert_eq!(px(&pixels, 8, 6, 3), [255, 255, 255, 255]);
+}
+
 #[test]
 fn gradients_fill_in_layer_space() {
     let gradient = Paint::Gradient(Gradient {

@@ -1,4 +1,7 @@
 //! Frame traversal: layers, parts and damage.
+//!
+//! The layer tree is walked without recursion, so a frame of any depth is
+//! painted whole (09 §3.2 item 6) on any stack.
 
 use crate::blur::{self, BlurScratch};
 use crate::composite::{Surface, apply_alpha_mask, composite_layer, fill_box, fill_mask, over};
@@ -10,13 +13,10 @@ use crate::raster::{Mask, Rasterizer, unit_to_u8};
 use crate::region::{RegionScratch, damage_region};
 use crate::{MAX_SIDE, RenderError, RenderReport, Skipped};
 use desen_frame::{
-    Blend, BorderStyle, Clip, Command, FillRule, Frame, Layer, LayerColor, Paint, Part, PartKind, PathPart,
+    Blend, BorderStyle, Clip, Command, FillRule, Frame, Layer, LayerColor, Paint, PartKind, PathPart,
     RectPart, Resource, Shadow, Size, TextPart,
 };
 use std::collections::BTreeMap;
-
-/// Nested layers deeper than this are not painted.
-const MAX_DEPTH: u32 = 128;
 
 /// Paints frames into premultiplied RGBA8 buffers.
 ///
@@ -107,14 +107,15 @@ impl Renderer {
             rects.push(full);
         }
         self.last_size = Some(frame.size);
-        let mut target = Surface { data: pixels, rect: full };
+        let mut targets = Targets { frame: Surface { data: pixels, rect: full }, layers: Vec::new() };
+        let mut open = Vec::new();
         let mut painted = PixelRect::EMPTY;
         for rect in &rects {
             if rect.is_empty() {
                 continue;
             }
-            target.clear(*rect);
-            self.paint_layer(&frame.root, &Mat3::IDENTITY, &mut target, *rect, 0);
+            targets.frame.clear(*rect);
+            self.paint_tree(&frame.root, *rect, &mut targets, &mut open);
             painted = painted.union(rect);
         }
         self.damage = rects;
@@ -132,20 +133,55 @@ impl Renderer {
         data
     }
 
-    /// Paints `layer`, whose parent space maps to device px by `parent`,
-    /// onto `dst` inside `clip` (which lies inside `dst`).
-    fn paint_layer(
+    /// Paints the layer tree of `root`, whose parent space is device px,
+    /// onto the frame buffer inside `clip`. `open` holds the layers being
+    /// painted, innermost last; the top one paints its next part, opens a
+    /// child layer or its mask layer, or is finished.
+    fn paint_tree<'f>(
         &mut self,
-        layer: &Layer,
-        parent: &Mat3,
-        dst: &mut Surface<'_>,
+        root: &'f Layer,
         clip: PixelRect,
-        depth: u32,
+        targets: &mut Targets<'_>,
+        open: &mut Vec<Open<'f>>,
     ) {
-        if depth > MAX_DEPTH {
-            self.skipped.insert(Skipped::TOO_DEEP);
-            return;
+        open.clear();
+        self.open_layer(root, &Mat3::IDENTITY, FRAME, clip, targets, open);
+        while let Some(top) = open.last_mut() {
+            let layer = top.layer;
+            if let Some(part) = layer.parts.get(top.next) {
+                top.next += 1;
+                let (m, clip, target) = (top.m, top.clip, top.target);
+                if let PartKind::Layer(child) = &part.kind {
+                    self.open_layer(child, &m, target, clip, targets, open);
+                } else if let Some(mut dst) = targets.get(target) {
+                    self.paint_part(&part.kind, &m, &mut dst, clip);
+                }
+            } else if let Some(mask) = top.start_mask() {
+                // The mask layer paints in the layer's space into a surface
+                // of its own (09 §3.2 item 11 step 5).
+                let (m, clip) = (top.m, top.clip);
+                let data = self.take_surface(clip);
+                let target = targets.push(data, clip);
+                self.open_layer(mask, &m, target, clip, targets, open);
+            } else if let Some(done) = open.pop() {
+                self.close_layer(done, targets);
+            }
         }
+    }
+
+    /// Starts `layer`, whose parent space maps to device px by `parent`, on
+    /// target `dst` inside `clip` (which lies inside `dst`). Nothing is
+    /// opened when nothing of the layer can show. An isolated layer paints
+    /// into a surface of its own, composited when it is closed.
+    fn open_layer<'f>(
+        &mut self,
+        layer: &'f Layer,
+        parent: &Mat3,
+        dst: usize,
+        clip: PixelRect,
+        targets: &mut Targets<'_>,
+        open: &mut Vec<Open<'f>>,
+    ) {
         let m = parent.mul(&Mat3::from_frame(&layer.transform));
         if !m.is_finite() {
             self.skipped.insert(Skipped::NON_FINITE);
@@ -185,37 +221,60 @@ impl Renderer {
 
         let isolated =
             opacity < 255 || clip_mask.is_some() || layer.mask.is_some() || layer.blend != Blend::Normal;
-        if !isolated {
-            self.paint_parts(&layer.parts, &m, dst, clip, depth);
-            return;
-        }
+        let (target, isolation) = if isolated {
+            let data = self.take_surface(clip);
+            let target = targets.push(data, clip);
+            let mask = match layer.mask.as_deref() {
+                Some(mask) => MaskStep::Pending(mask),
+                None => MaskStep::None,
+            };
+            (target, Some(Isolation { dst, opacity, blend: layer.blend, clip_mask, mask }))
+        } else {
+            (dst, None)
+        };
+        open.push(Open { layer, m, clip, target, next: 0, isolation });
+    }
 
-        let mut data = self.take_surface(clip);
-        let mut surface = Surface { data: &mut data, rect: clip };
-        self.paint_parts(&layer.parts, &m, &mut surface, clip, depth);
-        if let Some(mask_layer) = &layer.mask {
-            let mut mask_data = self.take_surface(clip);
-            let mut mask_surface = Surface { data: &mut mask_data, rect: clip };
-            self.paint_layer(mask_layer, &m, &mut mask_surface, clip, depth + 1);
-            apply_alpha_mask(&mut surface, &mask_surface);
+    /// Finishes a layer whose parts, child layers and mask layer are
+    /// painted: an isolated layer's surface is masked, then composited onto
+    /// the target below it.
+    fn close_layer(&mut self, done: Open<'_>, targets: &mut Targets<'_>) {
+        let Some(isolation) = done.isolation else { return };
+        if let MaskStep::Painted = isolation.mask
+            && let Some((mut mask_data, rect)) = targets.pop()
+        {
+            if let Some(mut surface) = targets.get(done.target) {
+                apply_alpha_mask(&mut surface, &Surface { data: &mut mask_data, rect });
+            }
             self.surfaces.push(mask_data);
         }
-        composite_layer(dst, &surface, clip, clip_mask.as_ref(), opacity, layer.blend);
-        self.surfaces.push(data);
-        if let Some(mask) = clip_mask {
+        if let Some((mut data, rect)) = targets.pop() {
+            if let Some(mut dst) = targets.get(isolation.dst) {
+                let src = Surface { data: &mut data, rect };
+                composite_layer(
+                    &mut dst,
+                    &src,
+                    done.clip,
+                    isolation.clip_mask.as_ref(),
+                    isolation.opacity,
+                    isolation.blend,
+                );
+            }
+            self.surfaces.push(data);
+        }
+        if let Some(mask) = isolation.clip_mask {
             self.masks.push(mask);
         }
     }
 
-    fn paint_parts(&mut self, parts: &[Part], m: &Mat3, dst: &mut Surface<'_>, clip: PixelRect, depth: u32) {
-        for part in parts {
-            match &part.kind {
-                PartKind::Rect(r) => self.paint_rect(r, m, dst, clip),
-                PartKind::Text(t) => self.paint_text(t, m, dst, clip),
-                PartKind::Path(p) => self.paint_path(p, m, dst, clip),
-                PartKind::Image(_) => self.skipped.insert(Skipped::IMAGE),
-                PartKind::Layer(l) => self.paint_layer(l, m, dst, clip, depth + 1),
-            }
+    /// Paints a part other than a layer, which the traversal opens.
+    fn paint_part(&mut self, kind: &PartKind, m: &Mat3, dst: &mut Surface<'_>, clip: PixelRect) {
+        match kind {
+            PartKind::Rect(r) => self.paint_rect(r, m, dst, clip),
+            PartKind::Text(t) => self.paint_text(t, m, dst, clip),
+            PartKind::Path(p) => self.paint_path(p, m, dst, clip),
+            PartKind::Image(_) => self.skipped.insert(Skipped::IMAGE),
+            PartKind::Layer(_) => {}
         }
     }
 
@@ -644,6 +703,81 @@ impl Renderer {
         self.flattener.commands(g.commands);
         self.fill_edges(FillRule::NonZero, shader, dst, clip);
     }
+}
+
+/// The target of the frame buffer.
+const FRAME: usize = 0;
+
+/// The surfaces a layer tree paints into: target [`FRAME`] is the frame
+/// buffer, and target `i > 0` the own surface of the `i`-th open isolated
+/// layer or mask layer. Surfaces are pushed and popped in the order layers
+/// open and close.
+struct Targets<'p> {
+    frame: Surface<'p>,
+    layers: Vec<(Vec<u8>, PixelRect)>,
+}
+
+impl Targets<'_> {
+    fn get(&mut self, target: usize) -> Option<Surface<'_>> {
+        match target.checked_sub(1) {
+            None => Some(Surface { data: &mut *self.frame.data, rect: self.frame.rect }),
+            Some(i) => {
+                self.layers.get_mut(i).map(|(data, rect)| Surface { data: data.as_mut_slice(), rect: *rect })
+            }
+        }
+    }
+
+    /// Pushes a surface covering `rect` and returns its target.
+    fn push(&mut self, data: Vec<u8>, rect: PixelRect) -> usize {
+        self.layers.push((data, rect));
+        self.layers.len()
+    }
+
+    fn pop(&mut self) -> Option<(Vec<u8>, PixelRect)> {
+        self.layers.pop()
+    }
+}
+
+/// A layer being painted.
+struct Open<'f> {
+    layer: &'f Layer,
+    /// Maps the layer's space to device px.
+    m: Mat3,
+    clip: PixelRect,
+    /// Where the parts paint: the target below, or the layer's own surface.
+    target: usize,
+    /// The next part to paint.
+    next: usize,
+    isolation: Option<Isolation<'f>>,
+}
+
+impl<'f> Open<'f> {
+    /// The mask layer, once the parts are painted and the mask is not yet.
+    fn start_mask(&mut self) -> Option<&'f Layer> {
+        let isolation = self.isolation.as_mut()?;
+        let MaskStep::Pending(mask) = isolation.mask else { return None };
+        isolation.mask = MaskStep::Painted;
+        Some(mask)
+    }
+}
+
+/// How an isolated layer's surface joins the target below it
+/// (09 §3.2 item 11).
+struct Isolation<'f> {
+    dst: usize,
+    opacity: u8,
+    blend: Blend,
+    /// The coverage of a clip that is not pixel-aligned.
+    clip_mask: Option<Mask>,
+    mask: MaskStep<'f>,
+}
+
+enum MaskStep<'f> {
+    None,
+    /// The mask layer, painted after the parts.
+    Pending(&'f Layer),
+    /// The mask layer is painted, on the target above the layer's own.
+    Painted,
 }
 
 /// One glyph outline or colour layer at a position.
