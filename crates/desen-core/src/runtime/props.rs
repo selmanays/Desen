@@ -10,6 +10,7 @@
 
 use std::rc::Rc;
 
+use super::BindSource;
 use super::evaluate;
 use super::scope::{Cx, EVALUATION_STEPS, Scope};
 use super::world::{Budget, CopyId, G, LayerKind, LeafInfo, NodeKind, Origin, Site, SlotId, WatcherId};
@@ -270,6 +271,11 @@ fn spread_node(cx: &mut Cx<'_>, g: &mut G, thing: ThingRef, layer: LayerKind) ->
 /// The resolved value of a leaf: precedence, conversion and range.
 fn resolve_leaf(cx: &mut Cx<'_>, g: &mut G, thing: ThingRef, leaf: Leaf) -> Value {
     if let Some(value) = assigned(cx, g, thing, leaf, true) {
+        if leaf.is_edge()
+            && let Some(moved) = moved(cx, g, thing, leaf, &value)
+        {
+            return moved;
+        }
         return value;
     }
     let info = leaf_info(cx, leaf);
@@ -323,6 +329,17 @@ fn assigned(cx: &mut Cx<'_>, g: &mut G, thing: ThingRef, leaf: Leaf, report: boo
         }));
     }
     None
+}
+
+/// Where a bind leaf's value comes from now (schema/00 §9.2).
+pub(crate) fn source_kind(cx: &mut Cx<'_>, g: &mut G, thing: ThingRef, leaf: Leaf) -> BindSource {
+    match winning_line(cx, g, thing, leaf) {
+        None => BindSource::Uncontrolled,
+        Some((layer, value)) => {
+            let scope = Scope { cx: &mut *cx, g: &mut *g, site: Site::Thing(thing, layer), event: None };
+            if super::actions::is_lvalue(&scope, &value) { BindSource::TwoWay } else { BindSource::OneWay }
+        }
+    }
 }
 
 /// The source that currently assigns a leaf: a property line (its layer and
@@ -464,14 +481,72 @@ fn hold(cx: &mut Cx<'_>, g: &mut G, thing: ThingRef, leaf: Leaf) {
 pub(crate) fn release(cx: &mut Cx<'_>, g: &mut G, thing: ThingRef, leaf: Leaf) {
     let Some((id, last)) = cx.w.thing(thing).and_then(|t| t.holds.get(&leaf).cloned()) else { return };
     let now = cx.read(g, id).unwrap_or(Value::None);
+    // A move made while the sources gave the last value left the leaf's
+    // last effective value in the engine's cell already.
     if now.is_none()
         && !last.is_none()
+        && moved_against(cx, g, thing, leaf) != last
         && let Some(cell) = bind_cell(cx, g, thing, leaf)
     {
         super::transaction::write_kept(cx.w, g, cell, last);
     }
     if let Some(held) = cx.w.thing_mut(thing).and_then(|t| t.holds.get_mut(&leaf)) {
         held.1 = now;
+    }
+}
+
+/// A built-in's change to a one-way `edge` leaf (schema/00 §9.2 item 3):
+/// the engine holds the new value until the leaf's source gives another
+/// one, and writes nothing back. Returns whether a value the engine holds
+/// changed.
+pub(crate) fn move_edge(cx: &mut Cx<'_>, g: &mut G, thing: ThingRef, leaf: Leaf, value: Value) -> bool {
+    let Some(against) = assigned(cx, g, thing, leaf, false) else { return false };
+    let (Some(cell), Some(mark)) = (bind_cell(cx, g, thing, leaf), move_cell(cx, g, thing, leaf)) else {
+        return false;
+    };
+    let moved = super::transaction::write_kept(cx.w, g, cell, value);
+    let marked = super::transaction::write_kept(cx.w, g, mark, against);
+    if !cx.w.moves.contains(&(thing, leaf)) {
+        cx.w.moves.push((thing, leaf));
+    }
+    moved || marked
+}
+
+/// The value a built-in moved a one-way `edge` leaf to, while the leaf's
+/// source still gives `value`, the value it gave then.
+fn moved(cx: &mut Cx<'_>, g: &mut G, thing: ThingRef, leaf: Leaf, value: &Value) -> Option<Value> {
+    let mark = move_cell(cx, g, thing, leaf)?;
+    if cx.read(g, mark).ok().as_ref() != Some(value) || source_kind(cx, g, thing, leaf) != BindSource::OneWay
+    {
+        return None;
+    }
+    let cell = bind_cell(cx, g, thing, leaf)?;
+    cx.read(g, cell).ok()
+}
+
+/// The value a one-way `edge` leaf's source gave when a built-in last
+/// moved the leaf, `none` while the leaf takes the source's value.
+fn moved_against(cx: &mut Cx<'_>, g: &mut G, thing: ThingRef, leaf: Leaf) -> Value {
+    let mark = cx.w.thing(thing).and_then(|t| t.moved.get(&leaf).copied());
+    mark.and_then(|mark| cx.read(g, mark).ok()).unwrap_or(Value::None)
+}
+
+/// A check point's look at the one-way `edge` leaves built-ins moved: a
+/// move ends once the leaf's source gives another value than it gave then,
+/// or no one-way source assigns the leaf (schema/00 §9.2 item 3).
+pub(crate) fn end_moves(cx: &mut Cx<'_>, g: &mut G) {
+    for (thing, leaf) in std::mem::take(&mut cx.w.moves) {
+        let Some(mark) = cx.w.thing(thing).and_then(|t| t.moved.get(&leaf).copied()) else { continue };
+        let against = cx.read(g, mark).unwrap_or(Value::None);
+        let now = match source_kind(cx, g, thing, leaf) {
+            BindSource::OneWay => assigned(cx, g, thing, leaf, false),
+            _ => None,
+        };
+        if now.as_ref() == Some(&against) {
+            cx.w.moves.push((thing, leaf));
+        } else {
+            super::transaction::write_kept(cx.w, g, mark, Value::None);
+        }
     }
 }
 
@@ -861,6 +936,16 @@ pub(crate) fn bind_cell(cx: &mut Cx<'_>, g: &mut G, thing: ThingRef, leaf: Leaf)
     let info = leaf_info(cx, leaf);
     let id = g.cell(info.default.clone());
     cx.w.thing_mut(thing)?.binds.insert(leaf, id);
+    Some(id)
+}
+
+/// The cell of a one-way `edge` leaf's move (`ThingRec::moved`).
+fn move_cell(cx: &mut Cx<'_>, g: &mut G, thing: ThingRef, leaf: Leaf) -> Option<NodeId> {
+    if let Some(id) = cx.w.thing(thing)?.moved.get(&leaf) {
+        return Some(*id);
+    }
+    let id = g.cell(Value::None);
+    cx.w.thing_mut(thing)?.moved.insert(leaf, id);
     Some(id)
 }
 

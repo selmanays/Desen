@@ -282,6 +282,11 @@ impl Leaf {
     pub fn is_bind(self) -> bool {
         self.entry().is_some_and(|e| e.bind != Bind::No)
     }
+
+    /// An `edge` bind leaf (schema/00 §9.1).
+    pub fn is_edge(self) -> bool {
+        self.entry().is_some_and(|e| e.bind == Bind::Edge)
+    }
 }
 
 const fn is_leaf(class: Class) -> bool {

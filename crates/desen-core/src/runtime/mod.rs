@@ -222,6 +222,7 @@ impl Runtime {
             dispatch_depth: 0,
             builtin_depth: 0,
             renames: Vec::new(),
+            moves: Vec::new(),
             rename_seq: 0,
             txn: None,
             live: world::Tally::default(),
@@ -550,23 +551,14 @@ impl Runtime {
     /// Where a bind leaf of a thing takes its value from.
     pub fn bind_source(&mut self, host: &mut dyn Host, thing: ThingRef, leaf: Leaf) -> BindSource {
         let mut cx = Self::cx(&mut self.w, host);
-        match props::winning_line(&mut cx, &mut self.g, thing, leaf) {
-            None => BindSource::Uncontrolled,
-            Some((layer, value)) => {
-                let scope = scope::Scope {
-                    cx: &mut cx,
-                    g: &mut self.g,
-                    site: Site::Thing(thing, layer),
-                    event: None,
-                };
-                if actions::is_lvalue(&scope, &value) { BindSource::TwoWay } else { BindSource::OneWay }
-            }
-        }
+        props::source_kind(&mut cx, &mut self.g, thing, leaf)
     }
 
     /// A built-in's write to a bind leaf (schema/00 §9.2): to the line's
-    /// lvalue when two-way, to the engine's cell when uncontrolled, nowhere
-    /// when one-way. Built-in writes belong to no savepoint (06 §4.5).
+    /// lvalue when two-way, to the engine's cell when uncontrolled. When
+    /// one-way, the engine holds an `edge` leaf's new value until its
+    /// source gives another, and drops a `held` leaf's. Built-in writes
+    /// belong to no savepoint (06 §4.5).
     pub fn builtin_write(
         &mut self,
         host: &mut dyn Host,
@@ -575,13 +567,22 @@ impl Runtime {
         value: Value,
     ) -> EvalResult<bool> {
         let mut cx = Self::cx(&mut self.w, host);
-        match props::winning_line(&mut cx, &mut self.g, thing, leaf) {
-            None => match props::bind_cell(&mut cx, &mut self.g, thing, leaf) {
-                Some(cell) => Ok(transaction::write_kept(cx.w, &mut self.g, cell, value)),
+        let g = &mut self.g;
+        match props::winning_line(&mut cx, g, thing, leaf) {
+            None => match props::bind_cell(&mut cx, g, thing, leaf) {
+                Some(cell) => Ok(transaction::write_kept(cx.w, g, cell, value)),
                 None => Ok(false),
             },
             Some((layer, line)) => {
-                actions::write_lvalue(&mut cx, &mut self.g, Site::Thing(thing, layer), &line, value)
+                let site = Site::Thing(thing, layer);
+                let two_way = actions::is_lvalue(&scope::Scope { cx: &mut cx, g, site, event: None }, &line);
+                if two_way {
+                    actions::write_lvalue(&mut cx, g, site, &line, value)
+                } else if leaf.is_edge() {
+                    Ok(props::move_edge(&mut cx, g, thing, leaf, value))
+                } else {
+                    Ok(false)
+                }
             }
         }
     }

@@ -385,6 +385,7 @@ pub(crate) fn mount(cx: &mut Cx<'_>, g: &mut G, copy: CopyId) -> Option<ThingRef
         readouts: Default::default(),
         binds: Default::default(),
         holds: Default::default(),
+        moved: Default::default(),
         visibility: None,
         watchers: Vec::new(),
         mount_seq: cx.w.mount_seq,
@@ -719,7 +720,8 @@ fn strip_copy(cx: &mut Cx<'_>, g: &mut G, copy: &Copy) {
 /// parameters belong to its copy), its persisted entries and its place.
 pub(crate) fn finish_thing(cx: &mut Cx<'_>, g: &mut G, r: ThingRef, t: ThingRec) {
     let locals = t.own.locals.iter().chain(&t.template_decls.locals);
-    for id in locals.chain(t.readouts.values()).chain(t.binds.values()).chain(&t.visibility) {
+    let cells = t.readouts.values().chain(t.binds.values()).chain(t.moved.values()).chain(&t.visibility);
+    for id in locals.chain(cells) {
         g.remove(*id);
     }
     cx.w.persisted.retain(|p| p.thing != r);

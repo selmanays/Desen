@@ -79,6 +79,10 @@ pub(crate) struct ThingRec {
     /// `none` while none does, and that value as the last check point saw
     /// it.
     pub holds: BTreeMap<Leaf, (NodeId, Value)>,
+    /// One-way `edge` bind leaves read or moved so far (schema/00 §9.2
+    /// item 3): the cell holding the value their source gave when a
+    /// built-in last moved them, `none` while they take the source's value.
+    pub moved: BTreeMap<Leaf, NodeId>,
     /// The visibility override cell of `show` and `hide` (06 §2.5).
     pub visibility: Option<NodeId>,
     pub watchers: Vec<WatcherId>,
@@ -538,6 +542,9 @@ pub(crate) struct World {
     pub renames: Vec<Rename>,
     /// How many key renames were ever recorded: the last one's `seq`.
     pub rename_seq: u64,
+    /// The one-way `edge` leaves a built-in moved whose move has not ended:
+    /// their `ThingRec::moved` cell is set (schema/00 §9.2 item 3).
+    pub moves: Vec<(ThingRef, Leaf)>,
     /// The open transaction.
     pub txn: Option<Txn>,
     pub live: Tally,

@@ -1881,6 +1881,37 @@ fn an_input_released_by_its_line_keeps_its_last_value() {
     assert_eq!(shown(&mut engine, "shown"), text("abcx"), "and edits go on from it");
 }
 
+/// schema/00 §9.2 item 3: a press that focuses a text input and the keys
+/// that move its caret change its one-way `edge` leaves, and the design
+/// reads where they moved to; a change of an expression's value applies
+/// it again.
+#[test]
+fn focus_and_the_caret_move_one_way_edge_leaves() {
+    let mut engine = running_app(
+        "thing app\n  geometry.size: fill\n  state.local: { $at = 1 }\n\n  thing field\n    \
+         geometry.size.width: 200\n    input.type: line\n    input.value: \"abcd\"\n    \
+         interaction.focus.focused: $at < 0\n    input.selection: { start: $at, end: $at }\n    \
+         interaction.keyboard.key(\"Enter\"): set $at = 2\n\n  \
+         thing focused\n    content.text.value: @field.interaction.focus.focused ? \"yes\" : \"no\"\n\n  \
+         thing caret\n    content.text.value: \"{@field.input.selection.start}\"\n",
+    );
+    assert_eq!(shown(&mut engine, "focused"), text("no"));
+    assert_eq!(shown(&mut engine, "caret"), text("1"));
+    let field = bounds(&engine, engine.find("screens/app.dsn#app/field").unwrap());
+    let (x, y) = ((field.x + field.width - 4.0) as f32, (field.y + field.height / 2.0) as f32);
+    click(&mut engine, 3.0, 1, x, y);
+    tick(&mut engine, 3.5);
+    assert_eq!(shown(&mut engine, "focused"), text("yes"), "the press focused it");
+    assert_eq!(shown(&mut engine, "caret"), text("4"), "at the pointer");
+    engine.send(key(4.0, 3, "ArrowLeft", false));
+    tick(&mut engine, 4.5);
+    assert_eq!(shown(&mut engine, "caret"), text("3"), "the key moved the caret");
+    engine.send(key(5.0, 4, "Enter", false));
+    tick(&mut engine, 5.5);
+    assert_eq!(shown(&mut engine, "caret"), text("2"), "the new value applies");
+    assert_eq!(shown(&mut engine, "focused"), text("yes"), "`$at < 0` kept its value");
+}
+
 /// schema/00 §9.3 item 5: a scroller whose offset line stops assigning it
 /// stays at its last effective offset, the one after the clamp, and the
 /// engine holds and scrolls on from there.

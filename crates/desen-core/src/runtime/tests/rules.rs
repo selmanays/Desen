@@ -786,6 +786,121 @@ fn a_thing_whose_unmount_rolled_back_still_holds_its_leaves() {
     assert_eq!(h.leaf(field, "input.value"), Value::text("abc"));
 }
 
+/// schema/00 §9.2 item 3: built-in changes to a one-way `edge` leaf hold
+/// between its expression's changes and write nothing back. The
+/// expression's value applies again, and at once, when it changes; the
+/// value it had before does not bring an ended change back, and a change a
+/// savepoint rolls back is none. Released, the leaf keeps the value a
+/// built-in moved it to (§9.3 item 5).
+#[test]
+fn a_one_way_edge_leaf_keeps_built_in_changes_between_its_changes() {
+    let package = package(
+        "s",
+        &[(
+            "screens/s.dsn",
+            "thing s\n  state.local: { $n = 1, $s = 0, $on = true, $log: list<number> = [] }\n\n  \
+             thing field\n    input.type: line\n    interaction.focus.focused: $n == 0\n    \
+             input.selection: $on ? { start: $s, end: $s } : none\n\n  \
+             thing bump\n    interaction.pointer.click: set $n = $n + 1\n\n  \
+             thing clear\n    interaction.pointer.click: set $n = 0\n\n  \
+             thing step\n    interaction.pointer.click: [\n      set $s = $s + 1,\n      \
+             add @field.input.selection.start to $log,\n    ]\n\n  \
+             thing zero\n    interaction.pointer.click: set $s = 0\n\n  \
+             thing fail\n    interaction.pointer.click: [\n      set $s = 5,\n      set $log[9] = 0,\n    ]\n\n  \
+             thing off\n    interaction.pointer.click: set $on = false\n",
+        )],
+    );
+    let mut h = Harness::launch(&package);
+    let s = h.find("screens/s.dsn#s");
+    let [field, bump, clear, step, zero, fail, off] =
+        ["field", "bump", "clear", "step", "zero", "fail", "off"]
+            .map(|n| h.find(&format!("screens/s.dsn#s/{n}")));
+    let focused = leaf!("interaction.focus.focused");
+    let range =
+        |start: f64, end: f64| record(&[("start", Value::Number(start)), ("end", Value::Number(end))]);
+
+    assert_eq!(h.leaf(field, "interaction.focus.focused"), Value::Boolean(false));
+    let host = &mut *h.host;
+    assert_eq!(h.rt.bind_source(host, field, focused), BindSource::OneWay);
+    assert_eq!(h.rt.builtin_write(host, field, focused, Value::Boolean(true)), Ok(true));
+    assert_eq!(h.leaf(field, "interaction.focus.focused"), Value::Boolean(true), "the focus moved");
+    assert_eq!(h.state(s, "n"), Value::Number(1.0), "nothing is written back");
+    h.click(bump);
+    assert_eq!(h.leaf(field, "interaction.focus.focused"), Value::Boolean(true), "the value stayed false");
+    h.click(clear);
+    assert_eq!(h.leaf(field, "interaction.focus.focused"), Value::Boolean(true), "it changed to true");
+    h.click(bump);
+    assert_eq!(h.leaf(field, "interaction.focus.focused"), Value::Boolean(false), "and back to false");
+
+    assert_eq!(h.leaf(field, "input.selection"), range(0.0, 0.0));
+    let host = &mut *h.host;
+    assert_eq!(h.rt.builtin_write(host, field, leaf!("input.selection"), range(2.0, 3.0)), Ok(true));
+    assert_eq!(h.leaf(field, "input.selection"), range(2.0, 3.0), "the caret moved");
+    h.click(step);
+    assert_eq!(h.state(s, "log"), Value::list(vec![Value::Number(1.0)]), "the change applies at once");
+    assert_eq!(h.leaf(field, "input.selection"), range(1.0, 1.0));
+    h.click(zero);
+    assert_eq!(h.leaf(field, "input.selection"), range(0.0, 0.0), "the old value does not bring it back");
+    let host = &mut *h.host;
+    assert_eq!(h.rt.builtin_write(host, field, leaf!("input.selection"), range(4.0, 4.0)), Ok(true));
+    h.click(fail);
+    assert_eq!(h.state(s, "s"), Value::Number(0.0));
+    assert_eq!(h.leaf(field, "input.selection"), range(4.0, 4.0), "a rolled back change is none");
+    let codes: Vec<String> = h.diagnostics().iter().map(|d| d[..5].to_string()).collect();
+    assert_eq!(codes, ["R7002"]);
+    h.click(off);
+    let host = &mut *h.host;
+    assert_eq!(h.rt.bind_source(host, field, leaf!("input.selection")), BindSource::Uncontrolled);
+    assert_eq!(h.leaf(field, "input.selection"), range(4.0, 4.0), "released, it keeps the moved value");
+    assert!(h.diagnostics().is_empty());
+}
+
+/// schema/00 §9.2: a built-in change to a one-way `edge` leaf ends when a
+/// two-way line takes the leaf over, even one whose value is the one the
+/// change was made against; the one-way line that takes it back applies
+/// its own value.
+#[test]
+fn a_two_way_line_taking_over_ends_a_built_in_change() {
+    let package = package(
+        "s",
+        &[
+            (
+                "templates/toggle.dsn",
+                "thing toggle\n  structure.template: true\n  state.local: { $f = false }\n  \
+                 interaction.focus.focused: $f\n",
+            ),
+            (
+                "screens/s.dsn",
+                "thing s\n  interaction.pointer.click: [\n    set $use = false,\n    \
+                 add @field.interaction.focus.focused to $log,\n  ]\n  \
+                 interaction.pointer.double-click: set $use = true\n  \
+                 state.local: { $use = true, $log: list<boolean> = [] }\n\n  \
+                 thing field\n    structure.instance: toggle\n    \
+                 interaction.focus.focused: $use ? false : none\n",
+            ),
+        ],
+    );
+    let mut h = Harness::launch(&package);
+    let s = h.find("screens/s.dsn#s");
+    let field = h.find("screens/s.dsn#s/field");
+    let focused = leaf!("interaction.focus.focused");
+    let host = &mut *h.host;
+    assert_eq!(h.rt.bind_source(host, field, focused), BindSource::OneWay);
+    assert_eq!(h.rt.builtin_write(host, field, focused, Value::Boolean(true)), Ok(true));
+    assert_eq!(h.leaf(field, "interaction.focus.focused"), Value::Boolean(true));
+    h.click(s);
+    assert_eq!(h.state(s, "log"), Value::list(vec![Value::Boolean(false)]), "at once");
+    let host = &mut *h.host;
+    assert_eq!(h.rt.bind_source(host, field, focused), BindSource::TwoWay);
+    assert_eq!(h.leaf(field, "interaction.focus.focused"), Value::Boolean(false), "the two-way line decides");
+    let host = &mut *h.host;
+    assert_eq!(h.rt.builtin_write(host, field, focused, Value::Boolean(true)), Ok(true));
+    assert_eq!(h.state(field, "f"), Value::Boolean(true), "written back");
+    h.fire(s, "interaction.pointer.double-click", Payload::none());
+    assert_eq!(h.leaf(field, "interaction.focus.focused"), Value::Boolean(false), "the one-way line again");
+    assert!(h.diagnostics().is_empty());
+}
+
 #[test]
 fn effective_leaves_inherit() {
     let package = package(

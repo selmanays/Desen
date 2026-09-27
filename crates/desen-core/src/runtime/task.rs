@@ -82,6 +82,7 @@ fn collect(cx: &mut Cx<'_>, g: &mut G) -> bool {
             _ => {}
         }
     }
+    super::props::end_moves(cx, g);
     cx.w.slots.iter().flatten().any(|s| s.dirty) || cx.w.copies.iter().flatten().any(|c| c.dirty)
 }
 
