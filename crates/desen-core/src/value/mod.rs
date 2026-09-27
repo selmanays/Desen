@@ -166,15 +166,17 @@ impl std::ops::Deref for Expr {
     }
 }
 
+/// A shared list equals itself without a look at its items: values never
+/// hold a NaN, so every value equals itself.
 impl PartialEq for List {
     fn eq(&self, other: &Self) -> bool {
-        self.0.value == other.0.value
+        Rc::ptr_eq(&self.0, &other.0) || self.0.value == other.0.value
     }
 }
 
 impl PartialEq for Expr {
     fn eq(&self, other: &Self) -> bool {
-        self.0.value == other.0.value
+        Rc::ptr_eq(&self.0, &other.0) || self.0.value == other.0.value
     }
 }
 
@@ -329,6 +331,7 @@ impl Value {
 
 /// Deep structural equality (05 §7.2): numbers by IEEE equality, lengths by
 /// component, records as maps, lists in order, `expr` values by structure.
+/// A shared text, list, record or node equals itself at once.
 impl PartialEq for Value {
     fn eq(&self, other: &Self) -> bool {
         match (self, other) {
@@ -341,11 +344,11 @@ impl PartialEq for Value {
             (Value::Duration(a), Value::Duration(b)) => a == b,
             (Value::Angle(a), Value::Angle(b)) => a == b,
             (Value::Color(a), Value::Color(b)) => a == b,
-            (Value::Text(a), Value::Text(b)) => a == b,
+            (Value::Text(a), Value::Text(b)) => Rc::ptr_eq(a, b) || a == b,
             (Value::Symbol(a), Value::Symbol(b)) => a == b,
             (Value::Path(a), Value::Path(b)) => a == b,
             (Value::List(a), Value::List(b)) => a == b,
-            (Value::Record(a), Value::Record(b)) => a == b,
+            (Value::Record(a), Value::Record(b)) => Rc::ptr_eq(a, b) || a == b,
             (Value::Expr(a), Value::Expr(b)) => a == b,
             (Value::Thing(a), Value::Thing(b)) => a == b,
             (Value::Time(a), Value::Time(b)) => a == b,
@@ -423,5 +426,28 @@ mod tests {
         assert_eq!(keys, ["k2", "k3", "k4"]);
         let reversed: Record = record.entries().iter().rev().cloned().collect();
         assert_eq!(reversed, record, "records compare as maps");
+    }
+
+    fn record_of(entries: &[(&str, Value)]) -> Value {
+        Value::record(entries.iter().map(|(k, v)| (Rc::from(*k), v.clone())).collect())
+    }
+
+    #[test]
+    fn shared_parts_equal_themselves() {
+        let list =
+            Value::list((0..1000).map(|i| record_of(&[("id", Value::Number(f64::from(i)))])).collect());
+        assert_eq!(list, list.clone());
+        let Value::List(items) = &list else { unreachable!() };
+        assert_eq!(list, Value::list(items.to_vec()), "a new list of the same items");
+        let mut changed = items.to_vec();
+        changed[999] = record_of(&[("id", Value::Number(-1.0))]);
+        assert_ne!(list, Value::list(changed));
+        // A NaN is never a value; here it shows that a shared part is not
+        // looked into, while a copy of it is.
+        let odd = |v: Value| [Value::list(vec![v.clone()]), record_of(&[("x", v)])];
+        for (shared, copy) in odd(Value::Number(f64::NAN)).into_iter().zip(odd(Value::Number(f64::NAN))) {
+            assert_eq!(shared, shared.clone());
+            assert_ne!(shared, copy);
+        }
     }
 }
