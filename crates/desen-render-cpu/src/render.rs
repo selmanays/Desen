@@ -600,8 +600,8 @@ impl Renderer {
 
     /// Draws one glyph outline (em units, y down) scaled by its size with its
     /// origin at its position in layer space. Under a translation with a
-    /// positive uniform scale the coverage comes from the cache, placed at
-    /// the nearest quarter pixel; otherwise the outline is filled as a path.
+    /// positive uniform scale the coverage comes from the cache, rasterized
+    /// at the exact device origin; otherwise the outline is filled as a path.
     fn draw_glyph(
         &mut self,
         g: &Placed<'_>,
@@ -620,7 +620,8 @@ impl Renderer {
         };
         let (x, y, s) = (g.at.0, g.at.1, g.size);
         let layer_box = [x + em[0] * s, y + em[1] * s, x + em[2] * s, y + em[3] * s];
-        // Quantized placement moves a glyph by up to 1/8 px.
+        // The cached mask's box comes from the device origin, so it can
+        // differ from this one by rounding.
         if let Some(b) = m.box_bounds(layer_box)
             && !b.outset(1).intersects(&clip)
         {

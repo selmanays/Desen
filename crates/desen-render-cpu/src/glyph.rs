@@ -1,7 +1,9 @@
 //! Glyph resources and a cache of rasterized glyph coverage.
 //!
-//! A cached mask is a pure function of its key (glyph, layer, device pixels
-//! per em and subpixel phase), so a hit and a miss draw the same pixels.
+//! Glyphs are rasterized at their exact positions: the renderer never snaps
+//! (09 §3.4). A cached mask is a pure function of its key (glyph, layer,
+//! device pixels per em and the exact fraction of the device origin), so a
+//! hit and a miss draw the same pixels.
 
 use crate::geom::Mat3;
 use crate::path::{Flattener, command_bounds};
@@ -9,14 +11,12 @@ use crate::raster::{Mask, Rasterizer};
 use desen_frame::{Command, FillRule, GlyphResource};
 use std::collections::BTreeMap;
 
-/// Glyph origins are quantized to this many positions per device pixel.
-pub(crate) const SUBPIXEL: i64 = 4;
 /// Larger glyphs are drawn as paths every time.
 const MAX_MASK_AREA: usize = 256 * 256;
 /// The cache is emptied when its masks would exceed this many bytes.
 const BUDGET_BYTES: usize = 16 << 20;
 /// Glyph origins beyond this are outside any frame.
-const MAX_ORIGIN: i64 = 1 << 24;
+const MAX_ORIGIN: f64 = (1 << 24) as f64;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct GlyphKey {
@@ -24,36 +24,42 @@ pub(crate) struct GlyphKey {
     /// 0 for the outline, `i + 1` for colour layer `i`.
     pub(crate) layer: u32,
     ppem_bits: u64,
-    phase_x: u8,
-    phase_y: u8,
+    fraction_x_bits: u64,
+    fraction_y_bits: u64,
 }
 
-/// A glyph origin in device space split into whole pixels and a phase.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// A glyph origin in device space split into whole pixels and the fraction
+/// in `[0, 1]` that the coverage is rasterized at.
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Placement {
     pub(crate) x: i32,
     pub(crate) y: i32,
-    phase_x: u8,
-    phase_y: u8,
+    fraction_x: f64,
+    fraction_y: f64,
 }
 
 pub(crate) fn place(x: f64, y: f64) -> Option<Placement> {
-    let split = |v: f64| -> Option<(i32, u8)> {
-        let q = (v * SUBPIXEL as f64).round();
-        if !q.is_finite() || q.abs() > (MAX_ORIGIN * SUBPIXEL) as f64 {
+    let split = |v: f64| -> Option<(i32, f64)> {
+        if !v.is_finite() || v.abs() > MAX_ORIGIN {
             return None;
         }
-        let q = q as i64;
-        Some((q.div_euclid(SUBPIXEL) as i32, q.rem_euclid(SUBPIXEL) as u8))
+        let whole = v.floor();
+        Some((whole as i32, v - whole))
     };
-    let (x, phase_x) = split(x)?;
-    let (y, phase_y) = split(y)?;
-    Some(Placement { x, y, phase_x, phase_y })
+    let (x, fraction_x) = split(x)?;
+    let (y, fraction_y) = split(y)?;
+    Some(Placement { x, y, fraction_x, fraction_y })
 }
 
 impl GlyphKey {
     pub(crate) fn new(glyph: u64, layer: u32, ppem: f64, at: Placement) -> GlyphKey {
-        GlyphKey { glyph, layer, ppem_bits: ppem.to_bits(), phase_x: at.phase_x, phase_y: at.phase_y }
+        GlyphKey {
+            glyph,
+            layer,
+            ppem_bits: ppem.to_bits(),
+            fraction_x_bits: at.fraction_x.to_bits(),
+            fraction_y_bits: at.fraction_y.to_bits(),
+        }
     }
 }
 
@@ -122,8 +128,8 @@ fn render(key: GlyphKey, outline: &Outline<'_>, flattener: &mut Flattener, raste
     let m = Mat3::scale_translate(
         ppem,
         ppem,
-        f64::from(key.phase_x) / SUBPIXEL as f64,
-        f64::from(key.phase_y) / SUBPIXEL as f64,
+        f64::from_bits(key.fraction_x_bits),
+        f64::from_bits(key.fraction_y_bits),
     );
     let Some(bounds) = m.box_bounds(outline.em) else { return Entry::TooLarge };
     if bounds.area() > MAX_MASK_AREA || bounds.width() > 4096 || bounds.height() > 4096 {
@@ -185,11 +191,14 @@ mod tests {
     use crate::geom::PixelRect;
 
     #[test]
-    fn placement_rounds_to_quarter_pixels() {
-        let p = place(10.3, -0.2).unwrap();
-        assert_eq!((p.x, p.phase_x, p.y, p.phase_y), (10, 1, -1, 3));
+    fn placement_keeps_the_exact_fraction() {
+        let p = place(10.3, -0.25).unwrap();
+        assert_eq!((p.x, p.y, p.fraction_y), (10, -1, 0.75));
+        // Whole pixels and a fraction add up to the origin: nothing snaps.
+        assert_eq!(f64::from(p.x) + p.fraction_x, 10.3);
         let p = place(10.9, 0.0).unwrap();
-        assert_eq!((p.x, p.phase_x), (11, 0));
+        assert_eq!((p.x, p.y, p.fraction_y), (10, 0, 0.0));
+        assert_eq!(f64::from(p.x) + p.fraction_x, 10.9);
         assert!(place(f64::NAN, 0.0).is_none());
         assert!(place(1e30, 0.0).is_none());
     }

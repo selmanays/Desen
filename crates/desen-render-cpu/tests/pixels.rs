@@ -273,6 +273,24 @@ fn cached_glyphs_match_the_same_glyph_drawn_as_a_path() {
 }
 
 #[test]
+fn cached_glyphs_are_drawn_at_their_exact_positions() {
+    // The renderer never snaps (09 §3.4): a cached glyph at a fractional
+    // device origin matches the same glyph filled as a path there. The
+    // origins are 2.1, 22.62 and 42.85 across and 24.3 down in device px.
+    let mut cached = Layer::plain(2);
+    cached.transform = [2.0, 0.0, 0.0, 0.0, 2.0, 0.0, 0.0, 0.0, 1.0];
+    cached.parts =
+        vec![text_part(3, &[(100, 1.05, 12.15), (100, 11.31, 12.15), (100, 21.425, 12.15)], 10.0, BLACK)];
+    let mut direct = cached.clone();
+    direct.transform[4] = 2.000_000_2;
+    let a = render(&glyph_frame(vec![background(64.0, 32.0), layer_part(4, cached)])).0;
+    let b = render(&glyph_frame(vec![background(64.0, 32.0), layer_part(4, direct)])).0;
+    let differing = a.chunks(4).zip(b.chunks(4)).filter(|(x, y)| x != y).count();
+    let max = a.iter().zip(&b).map(|(x, y)| x.abs_diff(*y)).max().unwrap_or(0);
+    assert!(max <= 2, "max channel difference {max} over {differing} pixels");
+}
+
+#[test]
 fn glyph_resources_live_until_removed() {
     let mut renderer = Renderer::new();
     let mut pixels = vec![0u8; 64 * 32 * 4];
