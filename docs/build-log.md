@@ -4,6 +4,20 @@ MVP'nin inşası sırasında yapılanların kısa kaydı. En yeni kayıt en üst
 
 ## 2026-09-27
 
+**06:50 — mvp.md'nin kuralları tarayıcıda tek tek denendi.** Hepsi yazıldığı gibi çalışıyor:
+- **Açılış temizliği:** Yeni doğmuş thing seçiliyken sayfa kapanınca bir sonraki açılışta o boş thing yok oluyor.
+- **Pages:** "+ Page" boş bir Page 2 doğurup açıyor. Page 1'e dönülünce boş Page 2 yok oluyor.
+- **Hatalı değer:** `existence.opacity: abc` input'un altında "Expected `number?`, found the symbol `abc`." hatasını ve kırmızı kenarlığı gösteriyor, değer atanmıyor. `0.5` yazılınca kare yarı saydam oluyor.
+- **Silme:** Input'u boşaltmak ya da `none` yazmak property'yi siliyor.
+- **Etiket:** `identity.metadata: { label: "Header" }` Layers satırını "Header" yapıyor.
+- **Seçim:** Canvas'ta bir thing'e tıklamak onu seçiyor, boş alana tıklamak seçimi kaldırıyor. Seçim yokken panel kapanıyor, canvas genişliyor ve toolbar yeni ortaya kayıyor.
+- **Yaşam kuralı:** Property almamış yeni thing, seçim ondan ayrılınca yok oluyor.
+- **Tıklamadan önce commit:** Enter'a basmadan yazılan değer, boş alana tıklanınca önce doğru thing'e atanıyor, sonra seçim kalkıyor.
+- **Canvas:** Wheel dikey, shift+wheel yatay kaydırıyor. ctrl+wheel imlecin altındaki noktayı sabit tutarak zoom yapıyor.
+- **Kalıcılık:** Sayfa yenilenince thing'ler geri geliyor.
+
+Bir kusur bulunup düzeltildi. Zoom'lu ya da kaydırılmış canvas'ta doğum noktası `182.2903527312764` gibi ham değerlerle yazılıyordu; artık tam piksele yuvarlanıyor (mvp.md'ye eklendi).
+
 **06:00 — Playground tarayıcıda çalışıyor.** `scripts/playground.sh` ile açılıyor. Tarayıcıda denenip doğrulananlar:
 - **Açılış:** Pages ve Layers panelleri, canvas ve Add/Select toolbar'ı çiziliyor. Metinler Google Sans ile, input değerleri mono fontla çiziliyor.
 - **Add:** Tool'a tıklanıyor, sonra canvas'a tıklanınca yeni doğmuş thing ekleniyor. Tıklanan noktada doğum işareti çıkıyor, Layers'ta `thing-1` seçili geliyor ve tool Select'e dönüyor.
