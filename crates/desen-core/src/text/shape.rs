@@ -91,8 +91,8 @@ impl ShapedRun {
 pub struct ShapeOptions<'a> {
     /// The run's OpenType script tag (`latn`, `grek`, `cyrl`, ...), from
     /// its Unicode script (UAX #24). It selects the language system whose
-    /// `kern`, `mark` and `mkmk` features apply; `DFLT` is text of no
-    /// particular script.
+    /// `kern`, `mark` and `mkmk` features apply; a script the font lacks
+    /// falls back to `DFLT`, then `latn`.
     pub script: Tag,
     /// Byte offsets where clusters start, ascending (grapheme cluster
     /// boundaries). Offset 0 always starts a cluster; offsets that are not
@@ -102,8 +102,10 @@ pub struct ShapeOptions<'a> {
 }
 
 impl Default for ShapeOptions<'_> {
+    /// Latin, the main script of BUNDLED_FONTS: in Google Sans `DFLT`
+    /// carries only part of the Latin kerning.
     fn default() -> Self {
-        ShapeOptions { script: Tag(*b"DFLT"), clusters: &[] }
+        ShapeOptions { script: Tag(*b"latn"), clusters: &[] }
     }
 }
 
@@ -163,7 +165,8 @@ pub fn shape(face: &Face, size: f64, text: &str, options: &ShapeOptions<'_>) -> 
             cluster,
             advance: g.advance * scale,
             x_offset: g.x_offset * scale,
-            y_offset: -g.y_offset * scale,
+            // Adding +0 turns a negated zero into +0 (spec 07 §14.7).
+            y_offset: -g.y_offset * scale + 0.0,
         })
         .collect();
 

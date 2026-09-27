@@ -230,6 +230,17 @@ fn bold_differs_from_regular() {
 }
 
 #[test]
+fn the_script_selects_the_language_system() {
+    let face = sans(400.0);
+    let first_advance = |options: &ShapeOptions<'_>| shape(face, 1000.0, "AV", options).glyphs[0].advance;
+    // Google Sans keeps the A–V pair in a Latin-only lookup.
+    assert_eq!(first_advance(&ShapeOptions::default()), 590.0);
+    assert_eq!(first_advance(&ShapeOptions::script(b"DFLT")), 670.0);
+    // A script the font does not list falls back to DFLT.
+    assert_eq!(first_advance(&ShapeOptions::script(b"zzzz")), 670.0);
+}
+
+#[test]
 fn kerning_matches_coretext() {
     // (weight, italic, [A, V] advances in "AV", [T, o] advances in "To").
     let expected: [(f64, bool, [f64; 2], [f64; 2]); 6] = [
@@ -481,6 +492,22 @@ fn composite_glyphs_apply_offsets_and_transforms() {
             Command::Close,
         ]
     );
+}
+
+#[test]
+fn outputs_never_hold_negative_zero() {
+    let face = built_face();
+    let positive_if_zero = |v: f32| v != 0.0 || v.is_sign_positive();
+    let mut zeros = 0;
+    for command in face.outline(GlyphId(1)).unwrap() {
+        if let Command::Move(p) | Command::Line(p) = command {
+            assert!(positive_if_zero(p.x) && positive_if_zero(p.y), "{p:?}");
+            zeros += usize::from(p.y == 0.0);
+        }
+    }
+    assert!(zeros > 0, "the square has points on the baseline");
+    let run = shape(&face, 10.0, "AB", &latin());
+    assert!(run.glyphs.iter().all(|g| g.y_offset.is_sign_positive()));
 }
 
 #[test]

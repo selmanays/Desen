@@ -111,7 +111,7 @@ impl Face {
         let scale = size / self.metrics.units_per_em;
         LineMetrics {
             ascent: self.metrics.ascender * scale,
-            descent: -self.metrics.descender * scale,
+            descent: -self.metrics.descender * scale + 0.0,
             line_gap: self.metrics.line_gap * scale,
         }
     }
@@ -195,7 +195,9 @@ fn face_metrics(font: &Font, coords: &[i16]) -> Result<FaceMetrics, FontError> {
 /// are multiplied by `scale`, y is flipped to grow downward, and x is
 /// sheared by `shear` per unit of height above the baseline.
 pub fn outline_commands(outline: &RawOutline, scale: f64, shear: f64) -> Vec<Command> {
-    let point = |x: f64, y: f64| Point { x: ((x + shear * y) * scale) as f32, y: (-y * scale) as f32 };
+    // Adding +0 turns a negated zero into +0, so equal outlines are equal bits.
+    let point =
+        |x: f64, y: f64| Point { x: ((x + shear * y) * scale + 0.0) as f32, y: (-y * scale + 0.0) as f32 };
     let mut commands = Vec::with_capacity(outline.points.len() + outline.contour_ends.len() * 2);
     let mut start = 0;
     for &end in &outline.contour_ends {
