@@ -6,15 +6,9 @@
 
 /// SLOP for mouse and pen, in screen (device) px.
 pub const SLOP_MOUSE_SCREEN_PX: f32 = 3.0;
-/// SLOP for touch, in screen (device) px.
-pub const SLOP_TOUCH_SCREEN_PX: f32 = 10.0;
 /// MULTI_CLICK: the longest gap between a press and the previous one that
 /// still counts toward the click count; fallback of `multi-click`.
 pub const MULTI_CLICK_MS: f64 = 500.0;
-/// LONG_PRESS: how long a touch contact is held within SLOP.
-pub const LONG_PRESS_MS: f64 = 500.0;
-/// TYPEAHEAD_RESET: the search buffer empties this long after the last key.
-pub const TYPEAHEAD_RESET_MS: f64 = 500.0;
 /// CARET_BLINK: one on or off phase; fallback of `caret-blink`.
 pub const CARET_BLINK_MS: f64 = 500.0;
 /// WHEEL_LINE: px per wheel line; fallback of `scroll-line`.

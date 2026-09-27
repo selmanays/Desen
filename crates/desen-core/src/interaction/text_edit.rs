@@ -329,8 +329,10 @@ impl TextInput {
 
     fn restore(&mut self, state: State) {
         self.value = state.value;
-        self.anchor = state.anchor.min(self.value.len());
-        self.focus = state.focus.min(self.value.len());
+        self.anchor = super::floor_char_boundary(&self.value, state.anchor);
+        self.focus = super::floor_char_boundary(&self.value, state.focus);
+        self.drag = None;
+        self.goal_x = None;
     }
 
     fn touch_caret(&mut self, t: f64) {
@@ -407,7 +409,13 @@ impl TextInput {
     /// the undo stacks clear, and the selection goes to the end unless
     /// `input.selection` has an expression (`selection_controlled`; the
     /// runtime then applies it with `set_selection_graphemes`).
-    pub fn set_value_external(&mut self, value: &str, selection_controlled: bool, t: f64) -> EditOutcome {
+    pub fn set_value_external(
+        &mut self,
+        value: &str,
+        selection_controlled: bool,
+        t: f64,
+        seg: &impl Segmenter,
+    ) -> EditOutcome {
         if value == self.value {
             return EditOutcome::default();
         }
@@ -420,8 +428,8 @@ impl TextInput {
         self.goal_x = None;
         self.drag = None;
         if selection_controlled {
-            self.anchor = self.anchor.min(self.value.len());
-            self.focus = self.focus.min(self.value.len());
+            self.anchor = floor_grapheme(seg, &self.value, self.anchor);
+            self.focus = floor_grapheme(seg, &self.value, self.focus);
         } else {
             self.anchor = self.value.len();
             self.focus = self.value.len();
@@ -722,6 +730,7 @@ impl TextInput {
 
     fn record(&mut self, before: State, t: f64, typing: bool) {
         self.goal_x = None;
+        self.drag = None;
         if !self.own_undo() {
             return;
         }
@@ -1802,16 +1811,16 @@ mod tests {
         typed(&mut i, "ab", 0.0);
         let layout = Layout::of(&i);
         i.text_event(&TextEvent::Compose { text: "x".into(), cursor: 1 }, 0.0, &U, &layout);
-        let outcome = i.set_value_external("hello", false, 5.0);
+        let outcome = i.set_value_external("hello", false, 5.0, &U);
         assert!(outcome.value_changed);
         assert_eq!((i.value(), i.selection(), i.preedit()), ("hello", (5, 5), None));
         assert!(!key(&mut i, "z", mods(false, false, true, false), 10.0).consumed);
         let fields = SessionFields { keyboard_type: "default", autocomplete: None };
         assert!(i.session(TextInputPhase::Update, Rect::default(), fields).reset);
         assert!(!i.session(TextInputPhase::Update, Rect::default(), fields).reset);
-        assert_eq!(i.set_value_external("hello", false, 6.0), EditOutcome::default());
+        assert_eq!(i.set_value_external("hello", false, 6.0, &U), EditOutcome::default());
         i.set_selection_graphemes(&U, TextRange { start: 1, end: 2 });
-        i.set_value_external("hi", true, 7.0);
+        i.set_value_external("hi", true, 7.0, &U);
         assert_eq!(i.selection(), (1, 2));
     }
 
@@ -1861,5 +1870,146 @@ mod tests {
         assert!(!i.caret_visible(1250.0, Some(200.0)));
         i.focus_lost(3000.0, &U);
         assert_eq!(i.caret_next_toggle(3000.0, None), None);
+    }
+
+    /// A layout that answers arbitrary offsets, as a buggy one might.
+    struct Wild {
+        seed: usize,
+    }
+
+    impl TextLayoutQuery for Wild {
+        fn caret_rect(&self, offset: usize) -> Rect {
+            Rect::new(offset as f32, -3.0, f32::NAN, 1.0)
+        }
+        fn line_count(&self) -> usize {
+            0
+        }
+        fn line_of(&self, _: usize) -> usize {
+            self.seed
+        }
+        fn line_bounds(&self, _: usize) -> (usize, usize) {
+            (self.seed.wrapping_mul(7), self.seed / 3)
+        }
+        fn offset_on_line(&self, _: usize, _: f32) -> usize {
+            self.seed.wrapping_mul(31)
+        }
+        fn offset_at_point(&self, _: Point) -> usize {
+            self.seed.wrapping_mul(13) % 97
+        }
+        fn viewport_height(&self) -> f32 {
+            f32::INFINITY
+        }
+    }
+
+    #[test]
+    fn random_operations_never_panic() {
+        let mut state: u64 = 0x9E37_79B9_7F4A_7C15;
+        let mut next = move || {
+            state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
+            let mut z = state;
+            z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+            z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+            (z ^ (z >> 31)) as usize
+        };
+        let keys = [
+            "ArrowLeft",
+            "ArrowRight",
+            "ArrowUp",
+            "ArrowDown",
+            "Home",
+            "End",
+            "PageUp",
+            "PageDown",
+            "Backspace",
+            "Delete",
+            "Enter",
+            "a",
+            "z",
+            "y",
+            "é",
+            "Space",
+        ];
+        let texts = ["", "a", "é", "e\u{301}", "\r\n", "日本", "🙂", "x\ny"];
+        for round in 0..200 {
+            let kind = if round % 2 == 0 { InputKind::Line } else { InputKind::Multiline };
+            let os = if round % 3 == 0 { Os::Macos } else { Os::Windows };
+            let mut i = input("ağ\u{301}🙂 b\nc", kind, os);
+            if round % 5 == 0 {
+                i.set_config(
+                    InputConfig { max_length: Some(4), case: Some(Case::Upper), ..*i.config() },
+                    0.0,
+                    &U,
+                );
+            }
+            for step in 0..60 {
+                let t = f64::from(step) * 7.0;
+                let wild = Wild { seed: next() };
+                let n = next();
+                let text = texts[n % texts.len()];
+                let range = TextRange { start: (next() % 20) as u32, end: (next() % 20) as u32 };
+                match n % 9 {
+                    0 => {
+                        let m = mods(n & 16 != 0, n & 32 != 0, n & 64 != 0, n & 128 != 0);
+                        let mut k = press(keys[next() % keys.len()], m);
+                        k.repeat = n & 256 != 0;
+                        let layout = Layout::of(&i);
+                        i.key(&k, t, &U, &layout);
+                        i.key(&k, t, &U, &wild);
+                    }
+                    1 => {
+                        let event = match next() % 7 {
+                            0 => TextEvent::Insert { text: text.into() },
+                            1 => TextEvent::Compose { text: text.into(), cursor: (next() % 9) as u32 },
+                            2 => TextEvent::ComposeEnd { text: text.into() },
+                            3 => TextEvent::ComposeCancel,
+                            4 => TextEvent::Replace { range, text: text.into() },
+                            5 => TextEvent::Select { range },
+                            _ => TextEvent::Delete {
+                                direction: DeleteDirection::Forward,
+                                unit: DeleteUnit::Line,
+                            },
+                        };
+                        i.text_event(&event, t, &U, &wild);
+                    }
+                    2 => {
+                        let command =
+                            [ClipboardCommand::Copy, ClipboardCommand::Cut, ClipboardCommand::Paste][n % 3];
+                        i.clipboard(command, Some(text), t, &U);
+                    }
+                    3 => {
+                        i.pointer_press(
+                            Point { x: 1.0, y: 1.0 },
+                            (next() % 5) as u32,
+                            n & 1 == 0,
+                            t,
+                            &U,
+                            &wild,
+                        );
+                        i.pointer_drag(Point { x: 0.0, y: 0.0 }, t, &U, &wild);
+                    }
+                    4 => {
+                        i.set_selection_graphemes(&U, range);
+                    }
+                    5 => {
+                        i.set_value_external(text, n & 1 == 0, t, &U);
+                    }
+                    6 => {
+                        i.focus_lost(t, &U);
+                        i.focus_gained(t, n & 1 == 0);
+                    }
+                    7 => {
+                        let fields = SessionFields { keyboard_type: "default", autocomplete: None };
+                        let s = i.session(TextInputPhase::Update, Rect::default(), fields);
+                        assert!(s.selection.start <= s.selection.end);
+                    }
+                    _ => {
+                        i.select_all(t);
+                    }
+                }
+                let (a, f) = i.selection();
+                assert!(i.value().is_char_boundary(a) && i.value().is_char_boundary(f));
+                assert!(i.selection_graphemes(&U).start <= i.selection_graphemes(&U).end);
+            }
+        }
     }
 }
