@@ -1,0 +1,144 @@
+//! The boundary between expression evaluation and the running package.
+//!
+//! The evaluator knows expressions, operators, `match`, casts and the
+//! function library. Everything that depends on the thing tree — names that
+//! are not local, `self`, `event`, capability reads, thing lookups, the
+//! clock and `uid()` — comes through `Env`, which the runtime implements for
+//! one evaluation site (a line's thing and layer, 03 §1.4). The checker has
+//! already resolved every name statically and forbids shadowing (05 §6.1
+//! item 4), so looking a name up at runtime along the site's lexical chain
+//! finds the same declaration.
+
+use std::rc::Rc;
+
+use crate::types::TypeEnv;
+use crate::value::Value;
+
+/// A runtime evaluation failure (07 §15). `code` is the registry code, for
+/// example `"R7004"`; `message` is one English sentence (10 §2.3).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EvalError {
+    pub code: &'static str,
+    pub message: String,
+}
+
+impl EvalError {
+    pub fn new(code: &'static str, message: impl Into<String>) -> Self {
+        EvalError { code, message: message.into() }
+    }
+}
+
+pub type EvalResult<T> = Result<T, EvalError>;
+
+/// Names bound inside a value: lambda parameters, `let`s and action `each`
+/// aliases (05 §6.1 items 1–2). Frames are pushed and popped by whoever
+/// evaluates the enclosing construct; lookup goes from the innermost frame
+/// outwards and falls back to `Env::var`.
+#[derive(Debug, Clone, Default)]
+pub struct Locals {
+    frames: Vec<Vec<(Rc<str>, Value)>>,
+}
+
+impl Locals {
+    pub fn new() -> Self {
+        Locals { frames: Vec::new() }
+    }
+
+    pub fn push_frame(&mut self) {
+        self.frames.push(Vec::new());
+    }
+
+    pub fn pop_frame(&mut self) {
+        self.frames.pop();
+    }
+
+    /// Binds `name` in the innermost frame, opening one if none is open.
+    pub fn bind(&mut self, name: Rc<str>, value: Value) {
+        if self.frames.is_empty() {
+            self.frames.push(Vec::new());
+        }
+        if let Some(frame) = self.frames.last_mut() {
+            match frame.iter_mut().find(|(n, _)| *n == name) {
+                Some(slot) => slot.1 = value,
+                None => frame.push((name, value)),
+            }
+        }
+    }
+
+    pub fn get(&self, name: &str) -> Option<&Value> {
+        self.frames
+            .iter()
+            .rev()
+            .find_map(|frame| frame.iter().rev().find(|(n, _)| &**n == name).map(|(_, v)| v))
+    }
+
+    pub fn depth(&self) -> usize {
+        self.frames.len()
+    }
+
+    /// Drops frames above `depth`; used to unwind after a failure.
+    pub fn truncate(&mut self, depth: usize) {
+        self.frames.truncate(depth);
+    }
+}
+
+/// What the evaluator needs from the running package for one site.
+pub trait Env {
+    /// `$name` when no local binds it: `structure.each` aliases, then
+    /// declarations, along the site's lexical chain (05 §6.1 items 3–4).
+    fn var(&mut self, name: &str) -> EvalResult<Value>;
+
+    /// `self` (05 §6.2).
+    fn self_thing(&mut self) -> EvalResult<Value>;
+
+    /// `parent`: `none` on a screen root.
+    fn parent_thing(&mut self) -> EvalResult<Value>;
+
+    /// `event`: the running key's payload (05 §6.7). Payload fields that are
+    /// plain values are members of the returned record.
+    fn event(&mut self) -> EvalResult<Value>;
+
+    /// A payload field called with arguments: `event.position(viewport)`
+    /// (06 §4.2).
+    fn event_call(&mut self, field: &str, args: &[Value]) -> EvalResult<Value>;
+
+    /// `@name[k…]` (05 §6.3–§6.4): a thing or `none`.
+    fn thing_named(&mut self, name: &str, keys: &[Value]) -> EvalResult<Value>;
+
+    /// `@{id}` (05 §6.5): a thing or `none`.
+    fn thing_by_id(&mut self, id: &Value) -> EvalResult<Value>;
+
+    /// `var(collection.entry)` (05 §6.8).
+    fn variable(&mut self, collection: &str, entry: &str) -> EvalResult<Value>;
+
+    /// A capability read on a thing value (05 §6.9): the longest prefix of
+    /// `segments` that names a schema entry is read, and the number of
+    /// segments it used is returned with the value; the evaluator applies
+    /// the rest as member accesses.
+    fn capability(&mut self, thing: &Value, segments: &[Rc<str>]) -> EvalResult<(Value, usize)>;
+
+    /// A parametric readout call: `t.geometry.space.bounds(viewport)`.
+    fn readout_call(&mut self, thing: &Value, path: &str, args: &[Value]) -> EvalResult<Value>;
+
+    /// `t.$x` (05 §6.6).
+    fn state_of(&mut self, thing: &Value, name: &str) -> EvalResult<Value>;
+
+    /// `t.parent` (05 §6.2 item 3): a thing or `none`.
+    fn thing_parent(&mut self, thing: &Value) -> EvalResult<Value>;
+
+    /// Named types for casts and type tests.
+    fn types(&self) -> &dyn TypeEnv;
+
+    /// The task's time in epoch ms (07 §5.6).
+    fn now(&mut self) -> EvalResult<f64>;
+
+    /// The next `uid()` text (07 §14.5).
+    fn uid(&mut self) -> EvalResult<Value>;
+
+    /// `check-value(key, source)` (05 §15.9); the checker implements it.
+    fn check_value(&mut self, key: &str, source: &str) -> EvalResult<Value>;
+
+    /// Charges `cost` VM steps (05 §13.4, 07 §4.4); fails with R7201 when
+    /// the budget is spent.
+    fn step(&mut self, cost: u64) -> EvalResult<()>;
+}

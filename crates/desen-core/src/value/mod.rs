@@ -20,6 +20,15 @@ pub struct Color {
     pub a: u8,
 }
 
+/// A reference to a runtime thing (05 §3.6 item 2). The running package
+/// owns the arena these indices point into; a stale generation is a detached
+/// thing (07 §8.5). Things compare by identity.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct ThingRef {
+    pub index: u32,
+    pub generation: u32,
+}
+
 /// Text keys to values in insertion order; also the representation of a
 /// `map<T>` (05 §2.1).
 #[derive(Debug, Clone, Default)]
@@ -106,6 +115,8 @@ pub enum Value {
     Record(Rc<Record>),
     /// A document node (08 §2.3–§2.6).
     Expr(Rc<Node>),
+    /// A runtime thing. Never a document value: it has no literal form.
+    Thing(ThingRef),
 }
 
 fn no_negative_zero(x: f64) -> f64 {
@@ -216,6 +227,7 @@ impl PartialEq for Value {
             (Value::List(a), Value::List(b)) => a == b,
             (Value::Record(a), Value::Record(b)) => a == b,
             (Value::Expr(a), Value::Expr(b)) => a == b,
+            (Value::Thing(a), Value::Thing(b)) => a == b,
             _ => false,
         }
     }
