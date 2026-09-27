@@ -7,7 +7,7 @@
 //! 1000 units per em, so at 1000 px a px is a font unit.
 
 mod builder;
-mod raster;
+pub(super) mod raster;
 
 use std::sync::OnceLock;
 

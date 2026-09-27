@@ -36,7 +36,7 @@ Bu bölüm Desen ifadelerinin anlamını tanımlar: değerler, tip sistemi ve at
 | `text` | NFC'de Unicode scalar değerlerinden oluşan dizi. Tasarımın oluşturduğu ya da aldığı her text NFC'ye normalize edilir. Grapheme bir extended grapheme cluster'dır (UAX #29). |
 | `boolean` | `true` ya da `false`. |
 | `symbol` | Symbol member kuralına uyan bir NAME: küçük harfle başlar; ayrılmış bir kelime, built-in bir tip adı, `bind` ya da `_` değildir ([01-syntax](01-syntax.md) §4.3). |
-| `path` | İki ya da daha fazla NAME'den oluşan bir ontology path'i. |
+| `path` | Bir ya da daha fazla NAME'den oluşan bir ontology path'i. Tek segmentli bir path belgede bare bir NAME olarak yazılır (§5.4). |
 | `list<T>` | Sıralı elemanlar. |
 | `map<T>` | Text key'ler ve değerler, ekleme sırasıyla. |
 | record | Sabit bir alan kümesi. |
@@ -398,9 +398,11 @@ Değer konumundaki bare bir ad `w`'yi checker beklenen tip E'ye göre çözer. K
    - bu package'ta stem'i `w` olan ve türü K(E)'de bulunan her asset; türü `font` ise engine'in `sans`, `mono` ve `emoji` family'leri de ([02-package](02-package.md) §7.6);
    - konum `structure.instance` ise `w` adlı template ([03-things](03-things.md));
    - konum manifest `entry`'si ise `w` adlı screen ([02-package](02-package.md)).
+
+   `structure.instance`'ta tek aday `w` adlı template'tir, manifest `entry`'sinde `w` adlı screen'dir; E'nin açık `symbol`'ü ve asset'ler orada aday değildir. Aday yoksa `structure.instance`'ta D3014, `entry`'de D6106'dır.
 2. **Sonuç.** Tek aday o adaydır. Birden fazla aday D1004'tür. Aday yoksa: K(E) boş değilse ve E symbol içermiyorsa D1107, değilse D2406 (E'nin member'larını listeler).
 3. **Beklenen tip yoksa** ya da E `any` ise bare ad bir symbol'dür; tipi tek elemanlı symbol union'ıdır.
-4. **Qualified ad.** `a::w` aynı adaylarla ama sadece doğrudan dependency `a`'da çözülür: bir asset ya da `structure.instance` için bir template. Qualified bir ad hiçbir zaman symbol değildir, çünkü runtime symbol'leri package taşımaz. Bilinmeyen alias D1106, `ui::x.y` D0107'dir ([01-syntax](01-syntax.md) §7.10).
+4. **Qualified ad.** `a::w` aynı adaylarla ama sadece doğrudan dependency `a`'da çözülür: bir asset ya da `structure.instance` için bir template. Qualified bir ad hiçbir zaman symbol değildir, çünkü runtime symbol'leri package taşımaz. `structure.instance`'ın satırı `symbol?` type'lı olsa da `qualified` olarak saklanan `alias::NAME`'i kabul eder ([01-syntax](01-syntax.md) §8). Bilinmeyen alias D1106, `ui::x.y` D0107'dir ([01-syntax](01-syntax.md) §7.10).
 5. **Runtime.** Bir `any` cast'i ya da `structure.spread` ile asset tipli bir konuma gelen bir symbol, çalışan package'ın o stem'li asset'idir. Yoksa R7006'dır.
 6. Değer konumunda büyük harfle başlayan bare bir kelime D2509'dur: tipler değer değildir.
 
@@ -466,7 +468,7 @@ J(A, B), beklenen tip olmadan `? :`'nin dallarını, `match`'in kollarını, lis
 
 1. Bir **sabit** şunlardan biridir:
    - bir literal: number, length (katlanmış karışık length dahil), `fr`, duration, angle, color, interpolation içermeyen text, `true`, `false`, `none`, ve negatif literal'ler;
-   - bare bir ad (§5.3'e göre bir symbol, asset, template ya da screen) ya da qualified bir ad `alias::name`;
+   - bare ya da noktalı bir ad (§5.3'e göre bir symbol, asset, template ya da screen; §5.4'e göre bir path) ya da qualified bir ad `alias::name`;
    - bir `var()` referansı;
    - item'ları ve alanları sabit olan bir list ya da record literal'i;
    - bir **sabit çağrı**: argument'larının hepsi `var()` içermeyen sabitler olan ve *env* olarak değerlendirilmeyen (§14.5) bir function çağrısı. `now` ve `uid` hiçbir zaman sabit çağrı değildir; bir lambda sabit değildir. Örnekler: `time("2026-01-01T00:00:00Z")`, `rgb(13, 153, 255)`, `alpha(#0D99FF, 0.5)`.
@@ -493,9 +495,10 @@ Bir hole (`?`) bulunduğu konumun beklenen tipini alır; beklenen tip yoksa tipi
 5. **`$item` ve `$index`**, `as` yazılmamış bir `structure.each`'in örtük alias'larıdır; thing'de ve descendant'larında görünürler. `as $item` ve `as $item, $index` geçerlidir ve `as`'sız yazıma eşdeğerdir. Başka her `as` sadece yazdığı adları tanımlar: `as $x` index'e ad vermez, `as $x, $i` ikisini de adlandırır; o zaman `$item` ve `$index` yoktur. Onları başka bir rolde ya da başka bir yerde (declaration, `let`, action `each`, lambda parametresi) declare etmek D1005'tir ([01-syntax](01-syntax.md) §4.3, [03-things](03-things.md) §8.2).
 6. **Key argument'ları.** `logic.when` koşulundaki ve bir handle key'indeki adlar key'in satırının site'ından çözülür. Orada `let`'ler, action `each` alias'ları ve `event` görünmez.
 7. **Runtime.** `$x` statik olarak tek bir declaration'a çözülür. Runtime'da, geçerli copy yolunda declare eden thing'e karşılık gelen runtime thing'in cell'ini okur. Bir `bind` parameter'ı host lvalue'sunu okur ([03-things](03-things.md) §4.3).
-8. **Her property değeri aynı kapsamı görür.** 1. maddedeki arama her property değeri için aynıdır, `existence.mounted` dahil: site thing'in ve ancestor'larının `structure.each` alias'ları ile ancestor'ların declaration'ları her zaman görünür. İki sınır vardır:
+8. **Her property değeri aynı kapsamı görür.** 1. maddedeki arama her property değeri için aynıdır, `existence.mounted` dahil: site thing'in ve ancestor'larının `structure.each` alias'ları ile ancestor'ların declaration'ları her zaman görünür. Üç sınır vardır:
    - Bir `structure.each` satırının source'u o satırın kendi alias'larını görmez.
    - `existence.mounted` thing var olmadan değerlendirilir. Bu yüzden thing'in kendi `state.local`, `state.derived` ve `data.binding` declaration'larını, `self`'i ve thing'e ya da bir descendant'ına çözülen bir `@name`'i okuyamaz (D3004). Bir template root'ta kendi parameter'larını okur ([schema/01-geometry-layout](schema/01-geometry-layout.md) E3).
+   - Bir instance'ın argument'ları da instance var olmadan değerlendirilir ([07-runtime](07-runtime.md) §8.2). Bu yüzden instance'ın kendi `state.local`, `state.derived` ve `data.binding` declaration'larını okuyamaz (D3004).
 
 ### 6.2 `self`, `parent` ve `.parent`
 
@@ -537,7 +540,7 @@ Bir hole (`?`) bulunduğu konumun beklenen tipini alır; beklenen tip yoksa tipi
 
 1. **Receiver.** Receiver, aynı dosyada statik olarak çözülen bir `@name` ya da `@name[k…]`'dir. Başka her receiver D1101'dir: `self`, `parent`, `@{…}`, `event.target`, bir thing değeri ve `.parent` zincirleri dahil.
 2. **Ad.** `$x`, o thing'e o dosyada yazılmış bir declaration'dır. Yerleştirilmiş bir template'in içindeki bir declaration hiçbir zaman okunamaz. Aksi D1102'dir.
-3. **Erişim.** Okuma salt okunurdur ve reaktiftir. Ona yazmak D2706'dır ([06-behavior](06-behavior.md)).
+3. **Erişim.** Okuma salt okunurdur ve reaktiftir. `.$x` hiçbir zaman lvalue değildir: lvalue bir `$x` ile başlar, bu yüzden onu hedef almak bir parse hatasıdır ([01-syntax](01-syntax.md) §6.9).
 4. **Tip.** Declaration'ın tipidir; receiver `thing?` ise optional olur.
 5. `any` üzerinde `.$x` D2505'tir.
 
@@ -585,7 +588,7 @@ Bir hole (`?`) bulunduğu konumun beklenen tipini alır; beklenen tip yoksa tipi
 
 1. Mount'tan çıkmış bir thing'e referans veren bir thing değeri **detached**'tir. Detached bir değer sadece kendine eşittir.
 2. `@name`, `@name[k…]` ve `@{}` hiçbir zaman detached bir thing vermez; `none` verir.
-3. `thing?` tipli bir cell'den (state, parameter, derived state) okunan detached bir thing `none` okunur. Cell'lerin optional olmayan `thing` taşıyamaması bu yüzdendir (§3.4).
+3. `thing?` tipli bir cell'den (state, parameter, derived state) okunan detached bir thing `none` okunur. Sadece `state.local` optional olmayan `thing` taşıyamaz (§3.4). Optional olmayan `thing` tipli bir parameter ya da derived state detached değeri tutar; onun üzerinden okumalar madde 4'teki gibi R7011 ile başarısız olur.
 4. Detached bir thing üzerinden bir capability okuması, bir `.parent` ya da bir space argument'ı R7011 ile başarısız olur. Hiç layout görmemiş bir thing'i space argument'ı olarak kullanmak da R7011'dir; sanallaştırmada cull edilmiş bir item bunun dışındadır ([schema/03-interaction-input](schema/03-interaction-input.md)). Layout readout'ları ise ilk layout'a kadar sıfır değerlerini verir ([07-runtime](07-runtime.md)).
 5. Detached bir action hedefinin davranışı [06-behavior](06-behavior.md)'dadır.
 
@@ -682,7 +685,7 @@ Bir hole (`?`) bulunduğu konumun beklenen tipini alır; beklenen tip yoksa tipi
 
 ### 8.1 Optional erişim
 
-`R?` tipli bir receiver üzerinde `.f`, `.$x`, bir readout çağrısı `(…)`, `[i]` ve `[f: v]`, receiver `none` ise `none` verir. Tipleri `U?`'dir, hiçbir zaman `U??` değil.
+`R?` tipli bir receiver üzerinde `.f`, `.$x`, bir readout çağrısı `(…)`, `[i]`, `[f: v]` ve `[tree f: v]`, receiver `none` ise `none` verir. Tipleri `U?`'dir, hiçbir zaman `U??` değil.
 
 ### 8.2 Optional olmayan değer isteyen yerler
 
@@ -695,7 +698,7 @@ T `any` değilken `T?` tipli bir ifade optional olmayan bir tip gereken yerde D2
 - `emit` payload alanları;
 - optional olmayan tipli record alanları ve list item'ları;
 - tipi optional olmayan `set`, `add`, `toggle` ve `increment` hedefleri ve değerleri;
-- index ifadeleri.
+- index ifadeleri; `[f: v]` ve `[tree f: v]`'nin v'si değil (§9).
 
 ### 8.3 Esneklik
 
@@ -775,7 +778,7 @@ thing profile
    | `m[k]` | `m: map<T>`, `k: text` | `T?`: key yoksa `none` |
    | `m.k` | `m: map<T>` | `m["k"]` ile aynı |
    | `xs[f: v]` | `xs: list<T>`, T f alanı olan bir record; v alanla karşılaştırılabilir, optional olabilir | `T?`: f'si v'ye derin eşit ilk eleman |
-   | `x[tree f: v]` | `x` bir tree tipi: `children: list<N>` ya da `list<N>?` alanlı, N'si de aynı biçimde olan bir record | `N?`: x'in descendant'ları arasında, x hariç, pre-order'da f'si v'ye derin eşit ilk node |
+   | `x[tree f: v]` | `x` bir tree tipi: `children: list<N>` ya da `list<N>?` alanlı, N'si de aynı biçimde olan bir record; f, N'nin bir alanıdır (D2506); v alanla karşılaştırılabilir, optional olabilir | `N?`: x'in descendant'ları arasında, x hariç, pre-order'da f'si v'ye derin eşit ilk node |
    | `r.f` | bir record | alanın tipi |
 
 2. **Hatalar:**
@@ -1215,7 +1218,14 @@ Bu function'lar package belgelerini ve tek değerleri işler. Editor, playground
 - `check-value(key: text, source: text) → { value: any, diagnostics: list<desen::Diagnostic> }`: `parse-value` gibi okur, sonra değeri tek başına, bir package olmadan kontrol eder. Playground'un paneli bir değeri bununla property'nin tipine göre kontrol eder ([../mvp.md](../mvp.md)).
   - Key'in biçimini ve class'ını `check` gibi kontrol eder: D2102, D2104, D2101, D2701.
   - Değerin türünü (ifade, action değeri, declaration değeri) ve tipini key'in tipine karşı `check` gibi kontrol eder: literal'ler, symbol member'ları, operatörler, function çağrıları, `self` üzerinden capability okumaları ve atanabilirlik.
-  - Adları çözmez: her `$x`, `@name`, `@{…}`, `.$x`, `event` ve `var()` okumasının tipi `any`'dir ve bir ad diagnostic'i üretmez. Bu yüzden D2507 bu okumalardan dolayı bildirilmez. Ad ve kapsam kontrolleri `check`'in işidir.
+  - Adları ve package'tan gelen adayları çözmez:
+    - her `$x`, `@name`, `@{…}`, `.$x`, `event` ve `var()` okumasının tipi `any`'dir;
+    - `emit`'teki ve `events.on`, `events.capture`, `events.listen` key'lerindeki custom event adları çözülmez; `emit N r`'nin payload'ı bir declaration'a karşı kontrol edilmez;
+    - adayı package'tan gelen bare bir ad (K(E) boş değilken bir asset, `navigate` ve `open`'ın hedefinde bir screen, `structure.instance`'ta bir template; §5.3) E'nin bir symbol member'ı değilse o türden bir aday sayılır; `alias::` adları çözülmez; `navigate` ve `open`'ın record'u screen'in parameter'larına karşı kontrol edilmez;
+    - `desen::` dışındaki TYPENAME'ler `any` sayılır;
+    - `invoke`'taki ve `data.binding`'deki contract üyesi çağrılarının sonucu `any`'dir ve argument'ları üyeye karşı kontrol edilmez.
+
+    Bu yüzden `check-value` D10xx, D11xx, D16xx ve D40xx kodlarını, bilinmeyen type adı için D2405'i ve bu okumalardan dolayı D2507'yi bildirmez. Ad ve kapsam kontrolleri `check`'in işidir.
   - Parse hatası varsa `value` `none`'dır; sadece check hataları varsa `value` okunan değerdir.
 
 `parse-expr`, `parse-value`, `parse-key` ve `check-value`'nun diagnostic'lerinde konum `source` içindedir ve `file` alanı `""`'dir.

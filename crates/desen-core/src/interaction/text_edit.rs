@@ -1330,6 +1330,7 @@ mod tests {
             text,
             repeat: false,
             modifiers,
+            clipboard: None,
         }
     }
 

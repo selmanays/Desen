@@ -341,7 +341,7 @@ Variables dosyaları package'ın token'larını, yani design variable'larını D
 1. `variables/<c>.dsn` tam olarak bir collection tanımlar. İlk satırı `variables c: T`'dir: collection'ın adı ve değer type'ı. Adı dosyanın stem'ine eşittir (D6004).
 2. Satırın altında sırasıyla şunlar bulunur:
    - isteğe bağlı bir axis satırı: `mode axis: m1 | m2 | …`;
-   - en az bir entry.
+   - sıfır ya da daha fazla entry. Entry'siz bir collection geçerlidir ve hiçbir token sunmaz.
 3. Collection adları NAME'dir ve collections grubunda tektir (§4).
 
 ```

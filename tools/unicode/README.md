@@ -18,6 +18,8 @@ The data is under the Unicode License v3; see `NOTICE`.
 python3 tools/unicode/extract_ucd.py         # macOS only: rewrite data/ from local sources
 python3 tools/unicode/gen_tables.py          # rewrite tables.rs from data/
 python3 tools/unicode/gen_tables.py --check  # fail if tables.rs is stale (scripts/check.sh)
+python3 tools/unicode/gen_text_tables.py      # rewrite case_tables.rs and script_tables.rs from data/
+python3 tools/unicode/gen_text_tables.py --check
 python3 tools/unicode/import_conformance.py  # rebuild the official UAX #29 test lines
 node tools/unicode/gen_corpus.mjs            # rebuild the Intl.Segmenter corpus (Node 24)
 python3 tools/unicode/gen_line_corpus.py     # macOS only: rebuild the ICU line break corpus
@@ -37,7 +39,8 @@ The test data lives in `crates/desen-core/src/unicode/testdata/`.
 | `LineBreak.txt` | Line_Break | macOS ICU, as above, with the 17.0 class HH mapped back to BA (in 16.0 every HH code point was BA). |
 | `emoji-data.txt` | Extended_Pictographic (only) | Node 24 (ICU 77.1, Unicode 16.0) regular expression `\p{Extended_Pictographic}`, via `node_props.mjs`. Exact, including reserved code points. |
 | `PropList.txt` | Ideographic (only) | Node 24 `\p{Ideographic}`. Exact. |
-| `Scripts.txt` | Script: Hiragana, Bengali, Devanagari, Gujarati, Malayalam, Oriya, Telugu (only) | Node 24 `\p{Script=…}`. Exact. |
+| `Scripts.txt` | Script: Hiragana, Bengali, Devanagari, Gujarati, Malayalam, Oriya, Telugu; and Latin, Greek, Cyrillic, Common, Inherited for text itemization (only) | Node 24 `\p{Script=…}`. Exact. |
+| `UnicodeData.txt` | Simple_Uppercase_Mapping and Simple_Lowercase_Mapping (fields 12 and 13 only) | macOS ICU `u_toupper` and `u_tolower` via ctypes, for code points assigned in 16.0 and mapping to code points assigned in 16.0 (17.0 added U+A7D2, the capital of U+A7D3). Checked against Python 3.14 `str.upper`/`str.lower` (UCD 16.0.0) wherever those return one character: the simple and full mappings differ only in SpecialCasing.txt, whose unconditional entries map to several characters. `case.rs` tests them again against Rust's `char` case data (Unicode 16.0.0 in the pinned toolchain). |
 
 How the ICU 17 values are restricted to 16.0 (`value_16` in `extract_ucd.py`):
 

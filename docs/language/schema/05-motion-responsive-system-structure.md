@@ -23,41 +23,41 @@ Motion çözülmüş değerleri zaman içinde hareket ettirir; neyin, ne zaman v
 
 | path | class | type | default | options | notes |
 |---|---|---|---|---|---|
-| `motion` | group | — | — | — | Domain: çözülmüş değerlerin zaman içinde hareketi (M1). Shorthand'i yok. |
+| `motion` | group | — | — | — | Domain: the motion of resolved values over time (M1). No shorthand. |
 | `motion.duration` | construct | — | — | — | realized by: `motion.transition.duration`, `motion.transition.enter.duration`, `motion.transition.exit.duration`, `motion.animation.duration`. |
 | `motion.delay` | construct | — | — | — | realized by: `motion.transition.delay`, `motion.transition.enter.delay`, `motion.transition.exit.delay`, `motion.animation.delay`. |
-| `motion.easing` | construct | — | — | — | realized by: `motion.transition.easing`, `motion.transition.enter.easing`, `motion.transition.exit.easing`, `motion.animation.easing` ve her keyframe'in `easing`'i; hepsi `Easing` type'ında (M6). |
-| `motion.transition` | group | — | — | — | Thing'in çözülmüş değerlerinin değişimlerini canlandırır (M3). Shorthand'i yok. Behavior group değildir: `duration`, `delay` ve `easing`'i `enter` ve `exit`'in de fallback'leridir. |
-| `motion.transition.properties` | leaf | `list<path> \| all` | `all` | enum all; list of paths animatable | Geçiş yapan leaf'ler (M3). `all` frame leaf'lerini hiç kapsamaz. Girdiler path-map key kurallarına uyar (D2106). |
-| `motion.transition.duration` | leaf | `duration` | `0ms` | token duration | `range ≥ 0ms`. Değişim geçişleri sadece bu 0'dan büyükken çalışır. |
-| `motion.transition.delay` | leaf | `duration` | `0ms` | token duration | `range ≥ 0ms`. Her değişimin hareket etmeye başlamadan önceki beklemesi. |
-| `motion.transition.easing` | leaf | `Easing` | `ease` | enum linear, ease, ease-in, ease-out, ease-in-out, step-start, step-end, spring; record x1: steps 0, 0.25, 0.5, 0.75, 1; y1, x2, y2: aynı | Değişim geçişlerinin easing'i (M6). |
-| `motion.transition.enter` | group | — | — | — | `activators: from`. Thing göründüğünde oynayan hareket (M4). Shorthand'i yok. |
-| `motion.transition.enter.from` | leaf | `PathMap` | `{}` | path map | Başlangıç değerleri; her key buradan çözülmüş değerine gider. `{}`: enter hareketi yok. |
+| `motion.easing` | construct | — | — | — | realized by: `motion.transition.easing`, `motion.transition.enter.easing`, `motion.transition.exit.easing`, `motion.animation.easing` and each keyframe's `easing`; all of type `Easing` (M6). |
+| `motion.transition` | group | — | — | — | Animates changes of the thing's resolved values (M3). No shorthand. Not a behavior group: its `duration`, `delay` and `easing` are also the fallbacks of `enter` and `exit`. |
+| `motion.transition.properties` | leaf | `list<path> \| all` | `all` | enum all; list of paths animatable | The leaves that transition (M3). `all` never covers frame leaves. Entries follow the path-map key rules (D2106). |
+| `motion.transition.duration` | leaf | `duration` | `0ms` | token duration | `range ≥ 0ms`. Change transitions run only while this is greater than 0. |
+| `motion.transition.delay` | leaf | `duration` | `0ms` | token duration | `range ≥ 0ms`. The wait of each change before it starts moving. |
+| `motion.transition.easing` | leaf | `Easing` | `ease` | enum linear, ease, ease-in, ease-out, ease-in-out, step-start, step-end, spring; record x1: steps 0, 0.25, 0.5, 0.75, 1; y1, x2, y2: the same | The easing of change transitions (M6). |
+| `motion.transition.enter` | group | — | — | — | `activators: from`. The motion played when the thing appears (M4). No shorthand. |
+| `motion.transition.enter.from` | leaf | `PathMap` | `{}` | path map | Starting values; each key goes from here to its resolved value. `{}`: no enter motion. |
 | `motion.transition.enter.duration` | leaf | `duration?` | `none` | token duration | `range ≥ 0ms`. `none`: `motion.transition.duration`. |
-| `motion.transition.enter.delay` | leaf | `duration?` | `none` | token duration | `range ≥ 0ms`. `none`: `motion.transition.delay`. `$index * 30ms` bir `each`'in kopyalarını kademeli başlatır. |
-| `motion.transition.enter.easing` | leaf | `Easing?` | `none` | `motion.transition.easing`'deki gibi | `none`: `motion.transition.easing`. |
-| `motion.transition.exit` | group | — | — | — | `activators: to`. Thing kaybolduğunda oynayan hareket (M4). Shorthand'i yok. |
-| `motion.transition.exit.to` | leaf | `PathMap \| reverse` | `{}` | enum reverse; path map | Son değerler, ya da `reverse`: enter'ın geriye oynatılması. `{}`: exit hareketi yok. |
-| `motion.transition.exit.duration` | leaf | `duration?` | `none` | token duration | `range ≥ 0ms`. `none`: `reverse` ile enter'ın çözülmüş süresi; değilse `motion.transition.duration`. |
-| `motion.transition.exit.delay` | leaf | `duration?` | `none` | token duration | `range ≥ 0ms`. `none`: `exit.duration`'daki gibi, gecikmelerle. |
-| `motion.transition.exit.easing` | leaf | `Easing?` | `none` | `motion.transition.easing`'deki gibi | `none`: `reverse` ile enter'ın easing'i geriye oynatılır, e′(u) = 1 − e(1 − u); değilse `motion.transition.easing`. |
-| `motion.animation` | group | — | — | — | `activators: from, to, motion.keyframes`. Thing'in tek animation'ı (M5); bağımsız döngüler iç içe thing'lerle yapılır. Shorthand'i yok. |
-| `motion.animation.from` | leaf | `PathMap` | `{}` | path map | 0 konumundaki değerler. |
-| `motion.animation.to` | leaf | `PathMap` | `{}` | path map | 1 konumundaki değerler. |
-| `motion.animation.duration` | leaf | `duration` | `0ms` | token duration | `range ≥ 0ms`. Bir iterasyonun uzunluğu. `0ms`'de bir clock animation'ı hiç çalışmaz. |
-| `motion.animation.delay` | leaf | `duration` | `0ms` | token duration | `range ≥ 0ms`. İlk iterasyondan önceki bekleme. |
-| `motion.animation.easing` | leaf | `Easing` | `ease` | `motion.transition.easing`'deki gibi | İki stop arasındaki her segmentin easing'i; segmentin başlangıç keyframe'i kendininkini set etmedikçe. |
-| `motion.animation.repeat` | leaf | `number \| infinite` | `1` | enum infinite; steps 1, 2, 3, 5, 10; token number | `range ≥ 0`. İterasyon sayısı. Kesirli bir değer son iterasyonun bir kısmında durur; 0 hiçbir şey oynatmaz. |
-| `motion.animation.alternate` | leaf | `boolean` | `false` | bool | Her ikinci iterasyon geriye çalışır. |
-| `motion.animation.play` | leaf | `boolean` | `true` | bool | Animation sadece bu true iken çalışır; her true'ya dönüş onu 0 konumundan yeniden başlatır (M5). |
-| `motion.keyframes` | leaf | `list<Keyframe>` | `[]` | list of record at: steps 0, 0.25, 0.5, 0.75, 1; values: path map; easing: `motion.transition.easing`'deki gibi | `motion.animation.from` ile `motion.animation.to` arasındaki stop'lar (M5). `Keyframe`, `{ at: number, values: PathMap, easing: Easing? }`'dir; `at`'in `range`'i `0..1`'dir. Literal bir list azalmayan `at` sırasında olmalıdır (D2108); hesaplanan bir list `at`'e göre stabil sıralanır. |
-| `motion.spring` | group | — | — | steps 0, 0.1, 0.2, 0.3, 0.5; token number | `shorthand number → bounce`. `spring` easing'inin fiziği (M7). |
-| `motion.spring.bounce` | leaf | `number` | `0` | steps 0, 0.1, 0.2, 0.3, 0.5; token number | `range 0..0.95`. 0 hiç aşmaz; yüksek değerler daha çok aşar. |
-| `motion.timeline` | mode-group | `clock \| progress` | `clock` | enum clock, progress | `alternatives: clock, progress`; sıradan çocukları yok. `motion.animation`'ı neyin sürdüğü; transition'lar, enter ve exit her zaman clock'ta çalışır. Seçilen symbol'ü okur. |
-| `motion.timeline.clock` | alternative | — | — | — | Animation'ı zaman sürer; duration, delay, repeat, alternate ve play'iyle. Configuration'ı yok. |
-| `motion.timeline.progress` | alternative | — | — | — | Animation'ı bir sayı sürer; duration, delay, repeat, alternate ve play yok sayılır (M5). |
-| `motion.timeline.progress.value` | leaf | `number` | `0` | steps 0, 0.25, 0.5, 0.75, 1; token number | `range 0..1`. Animation'daki konum. Scroll'a bağlı hareket örneğin `@list.scroll.offset.y / @list.scroll.extent.y` okur. |
+| `motion.transition.enter.delay` | leaf | `duration?` | `none` | token duration | `range ≥ 0ms`. `none`: `motion.transition.delay`. `$index * 30ms` staggers the copies of an `each`. |
+| `motion.transition.enter.easing` | leaf | `Easing?` | `none` | enum linear, ease, ease-in, ease-out, ease-in-out, step-start, step-end, spring; record x1: steps 0, 0.25, 0.5, 0.75, 1; y1, x2, y2: the same | `none`: `motion.transition.easing`. |
+| `motion.transition.exit` | group | — | — | — | `activators: to`. The motion played when the thing disappears (M4). No shorthand. |
+| `motion.transition.exit.to` | leaf | `PathMap \| reverse` | `{}` | enum reverse; path map | Final values, or `reverse`: the enter played backward. `{}`: no exit motion. |
+| `motion.transition.exit.duration` | leaf | `duration?` | `none` | token duration | `range ≥ 0ms`. `none`: with `reverse`, the enter's resolved duration; otherwise `motion.transition.duration`. |
+| `motion.transition.exit.delay` | leaf | `duration?` | `none` | token duration | `range ≥ 0ms`. `none`: as for `exit.duration`, with delays. |
+| `motion.transition.exit.easing` | leaf | `Easing?` | `none` | enum linear, ease, ease-in, ease-out, ease-in-out, step-start, step-end, spring; record x1: steps 0, 0.25, 0.5, 0.75, 1; y1, x2, y2: the same | `none`: with `reverse`, the enter's easing played backward, e′(u) = 1 − e(1 − u); otherwise `motion.transition.easing`. |
+| `motion.animation` | group | — | — | — | `activators: from, to, motion.keyframes`. The thing's single animation (M5); independent loops are made with nested things. No shorthand. |
+| `motion.animation.from` | leaf | `PathMap` | `{}` | path map | The values at position 0. |
+| `motion.animation.to` | leaf | `PathMap` | `{}` | path map | The values at position 1. |
+| `motion.animation.duration` | leaf | `duration` | `0ms` | token duration | `range ≥ 0ms`. The length of one iteration. At `0ms` a clock animation never runs. |
+| `motion.animation.delay` | leaf | `duration` | `0ms` | token duration | `range ≥ 0ms`. The wait before the first iteration. |
+| `motion.animation.easing` | leaf | `Easing` | `ease` | enum linear, ease, ease-in, ease-out, ease-in-out, step-start, step-end, spring; record x1: steps 0, 0.25, 0.5, 0.75, 1; y1, x2, y2: the same | The easing of every segment between two stops, unless the segment's starting keyframe sets its own. |
+| `motion.animation.repeat` | leaf | `number \| infinite` | `1` | enum infinite; steps 1, 2, 3, 5, 10; token number | `range ≥ 0`. The number of iterations. A fractional value stops partway through the last iteration; 0 plays nothing. |
+| `motion.animation.alternate` | leaf | `boolean` | `false` | bool | Every second iteration runs backward. |
+| `motion.animation.play` | leaf | `boolean` | `true` | bool | The animation runs only while this is true; every return to true restarts it from position 0 (M5). |
+| `motion.keyframes` | leaf | `list<Keyframe>` | `[]` | list of record at: steps 0, 0.25, 0.5, 0.75, 1; values: path map; easing: as in `motion.transition.easing` | The stops between `motion.animation.from` and `motion.animation.to` (M5). `Keyframe` is `{ at: number, values: PathMap, easing: Easing? }`; the `range` of `at` is `0..1`. A literal list must be in non-decreasing `at` order (D2108); a computed list is stably sorted by `at`. |
+| `motion.spring` | group | — | — | steps 0, 0.1, 0.2, 0.3, 0.5; token number | `shorthand number → bounce`. The physics of the `spring` easing (M7). |
+| `motion.spring.bounce` | leaf | `number` | `0` | steps 0, 0.1, 0.2, 0.3, 0.5; token number | `range 0..0.95`. 0 never overshoots; higher values overshoot more. |
+| `motion.timeline` | mode-group | `clock \| progress` | `clock` | enum clock, progress | `alternatives: clock, progress`; no ordinary children. What drives `motion.animation`; transitions, enter and exit always run on the clock. Reads the chosen symbol. |
+| `motion.timeline.clock` | alternative | — | — | — | Time drives the animation, with its duration, delay, repeat, alternate and play. No configuration. |
+| `motion.timeline.progress` | alternative | — | — | — | A number drives the animation; duration, delay, repeat, alternate and play are ignored (M5). |
+| `motion.timeline.progress.value` | leaf | `number` | `0` | steps 0, 0.25, 0.5, 0.75, 1; token number | `range 0..1`. The position in the animation. Scroll-linked motion reads, for example, `@list.scroll.offset.y / @list.scroll.extent.y`. |
 | `motion.repeat` | construct | — | — | — | realized by: `motion.animation.repeat`. |
 
 ### Kurallar
@@ -159,35 +159,35 @@ Bu alan shell'in verdiği ortamın readout'larıdır ve herhangi bir thing üzer
 
 | path | class | type | default | options | notes |
 |---|---|---|---|---|---|
-| `responsive` | group | — | — | — | Domain: shell'in enjekte ettiği ortam (`Environment`). Shorthand'i yok. Kural R1. |
-| `responsive.viewport` | group | — | — | — | Pencerenin px cinsinden görünen alanı. Ekran klavyesini içermez; layout'lar ona kendiliğinden yer açar. |
-| `responsive.viewport.width` | readout | `number` | `1280` | read | `global`. Viewport'un genişliği. |
-| `responsive.viewport.height` | readout | `number` | `800` | read | `global`. Viewport'un yüksekliği. |
-| `responsive.viewport.safe-area` | readout | `{ top: number, right: number, bottom: number, left: number }` | `{ top: 0, right: 0, bottom: 0, left: 0 }` | read | `global`. Sistem UI'ının kapladığı iç boşluklar: bir çentik, bir status bar, bir home indicator. Kenarlar fizikseldir. |
-| `responsive.container` | group | — | — | — | Parent'ın sunduğu alan: parent'ın content box'ı, ya da bir screen veya layer root'u için viewport. Onu layout'u etkileyen bir satırda okumak layout feedback'ine yol açabilir ([07-runtime](../07-runtime.md) §7.5). |
-| `responsive.container.width` | readout | `number` | `0` | read | `layout`. Container'ın genişliği. |
-| `responsive.container.height` | readout | `number` | `0` | read | `layout`. Container'ın yüksekliği. |
-| `responsive.orientation` | readout | `portrait \| landscape` | `landscape` | read | `global`. Viewport en az genişliği kadar uzunsa `portrait`. |
-| `responsive.density` | readout | `number` | `1` | read | `global`. px başına cihaz pikseli; 1, 2 ya da 3 gibi. |
-| `responsive.pointer` | readout | `coarse \| fine \| no-pointer` | `fine` | read | `global`. Birincil işaret cihazının doğruluğu, CSS `pointer` özelliği gibi: touchscreen için `coarse`; mouse, trackpad ya da pen için `fine`; hiç yoksa `no-pointer`. |
-| `responsive.input` | group | — | — | — | Mevcut input cihazları, CSS `any-pointer` ve `any-hover` gibi, ve son kullanılan input'un türü. |
-| `responsive.input.touch` | readout | `boolean` | `false` | read | `global`. Bir touchscreen var. |
-| `responsive.input.hover` | readout | `boolean` | `true` | read | `global`. Hover edebilen bir pointer var. |
-| `responsive.input.keyboard` | readout | `boolean` | `true` | read | `global`. Bir donanım klavyesi var. |
-| `responsive.input.modality` | readout | `pointer \| touch \| keyboard` | `pointer` | read | `global`. Son kullanıcı input'unun türü (`pointer`: mouse ya da pen). Her input'un dispatch'inden önce set edilir ve `focus-visible`'ı belirler ([06-behavior](../06-behavior.md) §7.7). |
-| `responsive.platform` | group | — | — | — | Engine'in çalıştığı yer. |
-| `responsive.platform.os` | readout | `macos \| windows \| linux \| ios \| android \| other` | `linux` | read | `global`. İşletim sistemi, web shell altında da. `mod` modifier'ının anlamını belirler. |
-| `responsive.platform.shell` | readout | `web \| native` | `web` | read | `global`. Shell'in bir tarayıcı mı native bir app mi olduğu. |
-| `responsive.preference` | group | — | — | — | Kullanıcının OS'taki ayarları (R1). |
-| `responsive.preference.color-scheme` | readout | `light \| dark` | `light` | read | `global`. Genellikle `state.mode: { scheme: self.responsive.preference.color-scheme }` ile uygulanır. |
-| `responsive.preference.locale` | readout | `symbol` | `en` | read | `global`. Canonical BCP 47 tag'i, `tr-TR` gibi. Parse edilemeyen bir shell değeri `en` olur. |
-| `responsive.preference.direction` | readout | `ltr \| rtl` | `ltr` | read | `global`. Locale'in yazı yönü ve effective `layout.direction`'ın root değeri ([01-geometry-layout](01-geometry-layout.md)). |
-| `responsive.preference.time-zone` | readout | `text` | `"UTC"` | read | `global`. Bir IANA adı, `"Europe/Istanbul"` gibi. |
-| `responsive.preference.reduced-motion` | readout | `boolean` | `false` | read | `global`. Kullanıcı daha az hareket istedi. Hiçbir zaman kendiliğinden uygulanmaz (R1, D5005). |
-| `responsive.preference.reduced-transparency` | readout | `boolean` | `false` | read | `global`. Kullanıcı daha az saydamlık ve blur istedi. Hiçbir zaman kendiliğinden uygulanmaz. |
-| `responsive.preference.contrast` | readout | `standard \| more` | `standard` | read | `global`. Kullanıcı daha çok kontrast istedi. Hiçbir zaman kendiliğinden uygulanmaz. |
-| `responsive.preference.text-scale` | readout | `number` | `1` | read | `global`. Tercih edilen metin boyutu çarpanı; 1 default'tur. Hiçbir zaman kendiliğinden uygulanmaz; hiçbir kontrol onu okumaz. |
-| `responsive.conditional` | construct | — | — | — | realized by: herhangi bir satırda, sonucu `none` olabilen koşullu bir değer (`? :`, `match`) (R2). |
+| `responsive` | group | — | — | — | Domain: the environment the shell injects (`Environment`). No shorthand. Rule R1. |
+| `responsive.viewport` | group | — | — | — | The visible area of the window in px. It does not include the on-screen keyboard; layouts make room for it by themselves. |
+| `responsive.viewport.width` | readout | `number` | `1280` | read | `global`. The viewport's width. |
+| `responsive.viewport.height` | readout | `number` | `800` | read | `global`. The viewport's height. |
+| `responsive.viewport.safe-area` | readout | `{ top: number, right: number, bottom: number, left: number }` | `{ top: 0, right: 0, bottom: 0, left: 0 }` | read | `global`. The insets covered by system UI: a notch, a status bar, a home indicator. The edges are physical. |
+| `responsive.container` | group | — | — | — | The space the parent offers: the parent's content box, or the viewport for a screen or layer root. Reading it in a line that affects layout can cause layout feedback ([07-runtime](../07-runtime.md) §7.5). |
+| `responsive.container.width` | readout | `number` | `0` | read | `layout`. The container's width. |
+| `responsive.container.height` | readout | `number` | `0` | read | `layout`. The container's height. |
+| `responsive.orientation` | readout | `portrait \| landscape` | `landscape` | read | `global`. `portrait` if the viewport is at least as tall as it is wide. |
+| `responsive.density` | readout | `number` | `1` | read | `global`. Device pixels per px; like 1, 2 or 3. |
+| `responsive.pointer` | readout | `coarse \| fine \| no-pointer` | `fine` | read | `global`. The accuracy of the primary pointing device, like the CSS `pointer` feature: `coarse` for a touchscreen; `fine` for a mouse, trackpad or pen; `no-pointer` if there is none. |
+| `responsive.input` | group | — | — | — | The available input devices, like CSS `any-pointer` and `any-hover`, and the kind of the last input used. |
+| `responsive.input.touch` | readout | `boolean` | `false` | read | `global`. There is a touchscreen. |
+| `responsive.input.hover` | readout | `boolean` | `true` | read | `global`. There is a pointer that can hover. |
+| `responsive.input.keyboard` | readout | `boolean` | `true` | read | `global`. There is a hardware keyboard. |
+| `responsive.input.modality` | readout | `pointer \| touch \| keyboard` | `pointer` | read | `global`. The kind of the last user input (`pointer`: mouse or pen). Set before the dispatch of every input, and determines `focus-visible` ([06-behavior](../06-behavior.md) §7.7). |
+| `responsive.platform` | group | — | — | — | Where the engine runs. |
+| `responsive.platform.os` | readout | `macos \| windows \| linux \| ios \| android \| other` | `linux` | read | `global`. The operating system, also under the web shell. Determines the meaning of the `mod` modifier. |
+| `responsive.platform.shell` | readout | `web \| native` | `web` | read | `global`. Whether the shell is a browser or a native app. |
+| `responsive.preference` | group | — | — | — | The user's settings in the OS (R1). |
+| `responsive.preference.color-scheme` | readout | `light \| dark` | `light` | read | `global`. Usually applied with `state.mode: { scheme: self.responsive.preference.color-scheme }`. |
+| `responsive.preference.locale` | readout | `symbol` | `en` | read | `global`. The canonical BCP 47 tag, like `tr-TR`. A shell value that cannot be parsed becomes `en`. |
+| `responsive.preference.direction` | readout | `ltr \| rtl` | `ltr` | read | `global`. The locale's writing direction and the root value of the effective `layout.direction` ([01-geometry-layout](01-geometry-layout.md)). |
+| `responsive.preference.time-zone` | readout | `text` | `"UTC"` | read | `global`. An IANA name, like `"Europe/Istanbul"`. |
+| `responsive.preference.reduced-motion` | readout | `boolean` | `false` | read | `global`. The user asked for less motion. Never applied automatically (R1, D5005). |
+| `responsive.preference.reduced-transparency` | readout | `boolean` | `false` | read | `global`. The user asked for less transparency and blur. Never applied automatically. |
+| `responsive.preference.contrast` | readout | `standard \| more` | `standard` | read | `global`. The user asked for more contrast. Never applied automatically. |
+| `responsive.preference.text-scale` | readout | `number` | `1` | read | `global`. The preferred text size multiplier; 1 is the default. Never applied automatically; no control reads it. |
+| `responsive.conditional` | construct | — | — | — | realized by: on any line, a conditional value whose result can be `none` (`? :`, `match`) (R2). |
 
 ### Kurallar
 
@@ -219,79 +219,79 @@ Bu alanın satırları core'un shell'e gönderdiği semantics tree'yi kurar (A1)
 
 | path | class | type | default | options | notes |
 |---|---|---|---|---|---|
-| `accessibility` | group | — | — | — | Domain: semantics tree (A1). Shorthand'i yok. |
-| `accessibility.role` | leaf | `Role?` | `none` | enum of `Role` | Thing'in assistive teknoloji için ne olduğu. `none`: türetilir (A2). `identity.role` onu hiç etkilemez. |
-| `accessibility.label` | leaf | `text?` | `none` | text | Accessible name. `none`: türetilir (A4). |
-| `accessibility.description` | leaf | `text?` | `none` | text | Addan sonra okunan ek bilgi. `none`: `relations.described-by`'ın metni, sonra `input.validation.error`. |
-| `accessibility.value` | group | — | — | — | Bir aralık ya da text kontrolünün değeri. Shorthand'i yok. |
-| `accessibility.value.now` | leaf | `number?` | `none` | steps 0, 1, 10, 100; token number | Bir slider, spinbutton, progressbar, meter ya da scrollbar'ın şu anki değeri. `none`: dışarıda bırakılır. |
-| `accessibility.value.min` | leaf | `number?` | `none` | steps 0, 1, 10, 100; token number | Minimum. `none`: dışarıda bırakılır. |
-| `accessibility.value.max` | leaf | `number?` | `none` | steps 0, 1, 10, 100; token number | Maksimum. `none`: dışarıda bırakılır. |
-| `accessibility.value.text` | leaf | `text?` | `none` | text | Sesli okunan değer, `"Medium"` gibi. `none`: bir text input `input.value`'sunu okur. |
+| `accessibility` | group | — | — | — | Domain: the semantics tree (A1). No shorthand. |
+| `accessibility.role` | leaf | `Role?` | `none` | enum of `Role` | What the thing is for assistive technology. `none`: derived (A2). `identity.role` never affects it. |
+| `accessibility.label` | leaf | `text?` | `none` | text | The accessible name. `none`: derived (A4). |
+| `accessibility.description` | leaf | `text?` | `none` | text | Extra information read after the name. `none`: the text of `relations.described-by`, then `input.validation.error`. |
+| `accessibility.value` | group | — | — | — | The value of a range or text control. No shorthand. |
+| `accessibility.value.now` | leaf | `number?` | `none` | steps 0, 1, 10, 100; token number | The current value of a slider, spinbutton, progressbar, meter or scrollbar. `none`: omitted. |
+| `accessibility.value.min` | leaf | `number?` | `none` | steps 0, 1, 10, 100; token number | Minimum. `none`: omitted. |
+| `accessibility.value.max` | leaf | `number?` | `none` | steps 0, 1, 10, 100; token number | Maximum. `none`: omitted. |
+| `accessibility.value.text` | leaf | `text?` | `none` | text | The value read aloud, like `"Medium"`. `none`: a text input reads its `input.value`. |
 
 ### State
 
 | path | class | type | default | options | notes |
 |---|---|---|---|---|---|
-| `accessibility.state` | group | — | — | — | Dinamik durumlar. Shorthand'i yok. |
-| `accessibility.state.selected` | leaf | `boolean?` | `none` | bool | `none`: `manipulation.selectable`'ı true olan bir thing için `manipulation.selected`. |
-| `accessibility.state.checked` | leaf | `(boolean \| mixed)?` | `none` | bool; enum mixed | Bir checkbox, radio, switch ya da işaretlenebilir menü item'ının durumu. `none`: dışarıda bırakılır. |
-| `accessibility.state.pressed` | leaf | `(boolean \| mixed)?` | `none` | bool; enum mixed | Bir `button`'ı toggle button yapar. `none`: dışarıda bırakılır. |
-| `accessibility.state.expanded` | leaf | `boolean?` | `none` | bool | Thing'in kontrol ettiği popup'ın ya da bölümün açık olup olmadığı. `none`: dışarıda bırakılır, yani thing genişletilebilir değildir. |
-| `accessibility.state.disabled` | leaf | `boolean?` | `none` | bool | `none`: effective `existence.enabled` false iken true. |
-| `accessibility.state.busy` | leaf | `boolean` | `false` | bool | Thing güncelleniyor; live-region duyuruları onu bekler (A5). |
-| `accessibility.state.readonly` | leaf | `boolean?` | `none` | bool | `none`: `input.readonly` olan ya da `manipulation.editable` ile kilitlenen bir text input için true. |
+| `accessibility.state` | group | — | — | — | Dynamic states. No shorthand. |
+| `accessibility.state.selected` | leaf | `boolean?` | `none` | bool | `none`: `manipulation.selected` for a thing whose `manipulation.selectable` is true. |
+| `accessibility.state.checked` | leaf | `(boolean \| mixed)?` | `none` | bool; enum mixed | The state of a checkbox, radio, switch or checkable menu item. `none`: omitted. |
+| `accessibility.state.pressed` | leaf | `(boolean \| mixed)?` | `none` | bool; enum mixed | Makes a `button` a toggle button. `none`: omitted. |
+| `accessibility.state.expanded` | leaf | `boolean?` | `none` | bool | Whether the popup or section the thing controls is open. `none`: omitted, so the thing is not expandable. |
+| `accessibility.state.disabled` | leaf | `boolean?` | `none` | bool | `none`: true while the effective `existence.enabled` is false. |
+| `accessibility.state.busy` | leaf | `boolean` | `false` | bool | The thing is updating; live-region announcements wait for it (A5). |
+| `accessibility.state.readonly` | leaf | `boolean?` | `none` | bool | `none`: true for a text input that is `input.readonly` or locked by `manipulation.editable`. |
 | `accessibility.state.required` | leaf | `boolean?` | `none` | bool | `none`: `input.required`. |
-| `accessibility.state.invalid` | leaf | `boolean?` | `none` | bool | `none`: touched olan ve geçerli olmayan bir text input için true ([03-interaction-input](03-interaction-input.md)). |
-| `accessibility.state.current` | leaf | `boolean` | `false` | bool | Thing bir kümenin şu anki item'ıdır, bir navigation'daki şu anki sayfa gibi. |
-| `accessibility.state.has-popup` | leaf | `HasPopup?` | `none` | enum menu, listbox, tree, grid, dialog | Thing'in açtığı popup'ın türü. Popup'ın kendisi, mounted iken, `relations.controls`'tur. `none`: dışarıda bırakılır. |
+| `accessibility.state.invalid` | leaf | `boolean?` | `none` | bool | `none`: true for a text input that is touched and not valid ([03-interaction-input](03-interaction-input.md)). |
+| `accessibility.state.current` | leaf | `boolean` | `false` | bool | The thing is the current item of a set, like the current page in a navigation. |
+| `accessibility.state.has-popup` | leaf | `HasPopup?` | `none` | enum menu, listbox, tree, grid, dialog | The kind of popup the thing opens. The popup itself, while mounted, is `relations.controls`. `none`: omitted. |
 
 ### Live region, focus ve action'lar
 
 | path | class | type | default | options | notes |
 |---|---|---|---|---|---|
-| `accessibility.live-region` | group | — | — | enum off, polite, assertive | `shorthand off \| polite \| assertive → politeness`. Değişimleri duyurmak (A5). |
-| `accessibility.live-region.politeness` | leaf | `(off \| polite \| assertive)?` | `none` | enum off, polite, assertive | `polite` assistive teknoloji boşta olana kadar bekler; `assertive` araya girer. `none`: role'den türetilir: `alert` `assertive`, `status` ve `log` `polite`, diğer her role `off` verir. |
-| `accessibility.live-region.atomic` | leaf | `boolean` | `false` | bool | Sadece değişen kısımlar yerine bütün bölgenin metnini duyurur. |
-| `accessibility.focus` | readout | `boolean` | `false` | read | Assistive teknolojinin cursor'ı, örneğin VoiceOver cursor'ı, shell'in bildirdiğine göre thing'in üstündeyken true. Klavye focus'undan ayrıdır. |
-| `accessibility.actions` | group | — | — | — | Assistive teknolojinin thing'e yapabildikleri. Shorthand'i yok. `assist` input'u bu event'leri node'un sahibi olan thing'e dispatch eder ([06-behavior](../06-behavior.md) §8). |
-| `accessibility.actions.custom` | leaf | `list<{ name: text, label: text }>` | `[]` | list of record name: text; label: text | Assistive teknolojinin sunduğu ek adlandırılmış action'lar, bir list item'ında "Sil" gibi. `label` sesli okunur; birini seçmek `accessibility.actions.invoke` dispatch eder. |
-| `accessibility.actions.activate` | handler | `action \| list<action>` | — | actions | payload none; bubbles no; activation yes. builtins: thing focusable ise klavye focus'u ona, focus ring'i olmadan, taşınır; sonra `type: assistive` ile primary bir `interaction.pointer.press`, `release` ve `click`, merkezinde hit-test yapılmadan, tek task'ta dispatch edilir. Bir text input'ta sadece focus hareketi olur ve shell klavyeyi gösterir. |
-| `accessibility.actions.focus` | handler | `action \| list<action>` | — | actions | payload none; bubbles no; activation no. builtins: thing focusable ise klavye focus'u ona taşınır. |
-| `accessibility.actions.increment` | handler | `action \| list<action>` | — | actions | payload none; bubbles no; activation yes. builtins: thing focusable ise klavye focus'u ona taşınır; sonra thing'e `repeat: false` ile bir `ArrowRight` press ve release'i dispatch edilir, effective `semantics.orientation` yatay değilse `ArrowUp`. Hiçbir zaman aynalanmaz. |
-| `accessibility.actions.decrement` | handler | `action \| list<action>` | — | actions | payload none; bubbles no; activation yes. builtins: `increment`'teki gibi, `ArrowLeft` ya da `ArrowDown` ile. |
-| `accessibility.actions.dismiss` | handler | `action \| list<action>` | — | actions | payload none; bubbles no; activation no. builtins: odaktaki thing'e, hiçbir şey odakta değilse top layer'ın root'una bir `Escape` press ve release'i dispatch edilir. |
-| `accessibility.actions.scroll-forward` | handler | `action \| list<action>` | — | actions | payload none; bubbles no; activation no. builtins: bir scroller, birincil ekseninde `SCROLL_PAGE` kadar ileri kayar; animasyonsuz ve event'siz. |
-| `accessibility.actions.scroll-backward` | handler | `action \| list<action>` | — | actions | payload none; bubbles no; activation no. builtins: `scroll-forward`'daki gibi, geriye. |
-| `accessibility.actions.scroll-into-view` | handler | `action \| list<action>` | — | actions | payload none; bubbles no; activation no. builtins: thing bir focus hareketinin gösterdiği gibi gösterilir; klavye focus'u taşınmaz. |
-| `accessibility.actions.invoke` | handler | `action \| list<action>` | — | actions | payload `{ name: text }`, seçilen `custom` action'ın `name`'i; bubbles no; builtins —; activation yes. |
+| `accessibility.live-region` | group | — | — | enum off, polite, assertive | `shorthand off \| polite \| assertive → politeness`. Announcing changes (A5). |
+| `accessibility.live-region.politeness` | leaf | `(off \| polite \| assertive)?` | `none` | enum off, polite, assertive | `polite` waits until assistive technology is idle; `assertive` interrupts. `none`: derived from the role: `alert` gives `assertive`, `status` and `log` `polite`, every other role `off`. |
+| `accessibility.live-region.atomic` | leaf | `boolean` | `false` | bool | Announces the text of the whole region instead of only the changed parts. |
+| `accessibility.focus` | readout | `boolean` | `false` | read | True while the assistive technology's cursor, for example the VoiceOver cursor, is on the thing, as the shell reports. Separate from keyboard focus. |
+| `accessibility.actions` | group | — | — | — | What assistive technology can do to the thing. No shorthand. `assist` input dispatches these events to the thing that owns the node ([06-behavior](../06-behavior.md) §8). |
+| `accessibility.actions.custom` | leaf | `list<{ name: text, label: text }>` | `[]` | list of record name: text; label: text | Extra named actions the assistive technology offers, like "Delete" on a list item. `label` is read aloud; choosing one dispatches `accessibility.actions.invoke`. |
+| `accessibility.actions.activate` | handler | `action \| list<action>` | — | actions | payload none; bubbles no; activation yes. builtins: if the thing is focusable, keyboard focus is moved to it, without a focus ring; then a primary `interaction.pointer.press`, `release` and `click` with `type: assistive` are dispatched at its center, without hit-testing, in one task. On a text input only the focus move happens and the shell shows the keyboard. |
+| `accessibility.actions.focus` | handler | `action \| list<action>` | — | actions | payload none; bubbles no; activation no. builtins: if the thing is focusable, keyboard focus is moved to it. |
+| `accessibility.actions.increment` | handler | `action \| list<action>` | — | actions | payload none; bubbles no; activation yes. builtins: if the thing is focusable, keyboard focus is moved to it; then an `ArrowRight` press and release with `repeat: false` are dispatched to the thing, `ArrowUp` if the effective `semantics.orientation` is not horizontal. Never mirrored. |
+| `accessibility.actions.decrement` | handler | `action \| list<action>` | — | actions | payload none; bubbles no; activation yes. builtins: as in `increment`, with `ArrowLeft` or `ArrowDown`. |
+| `accessibility.actions.dismiss` | handler | `action \| list<action>` | — | actions | payload none; bubbles no; activation no. builtins: an `Escape` press and release are dispatched to the focused thing, or to the top layer's root if nothing is focused. |
+| `accessibility.actions.scroll-forward` | handler | `action \| list<action>` | — | actions | payload none; bubbles no; activation no. builtins: a scroller scrolls forward by `SCROLL_PAGE` on its primary axis; without animation and without events. |
+| `accessibility.actions.scroll-backward` | handler | `action \| list<action>` | — | actions | payload none; bubbles no; activation no. builtins: as in `scroll-forward`, backward. |
+| `accessibility.actions.scroll-into-view` | handler | `action \| list<action>` | — | actions | payload none; bubbles no; activation no. builtins: the thing is shown as a focus move shows it; keyboard focus is not moved. |
+| `accessibility.actions.invoke` | handler | `action \| list<action>` | — | actions | payload `{ name: text }`, the `name` of the chosen `custom` action; bubbles no; builtins —; activation yes. |
 
 ### Okuma sırası ve semantics
 
 | path | class | type | default | options | notes |
 |---|---|---|---|---|---|
-| `accessibility.reading-order` | leaf | `number` | `0` | steps -1, 0, 1, 2, 3; token number | Assistive teknolojinin kardeşleri okuma sırası: artan, eşitlikte child sırası. Hiçbir zaman global değildir ([06-behavior](../06-behavior.md)). |
-| `accessibility.semantics` | group | — | — | — | Semantics tree'nin yapısı. Shorthand'i yok. |
-| `accessibility.semantics.hidden` | leaf | `boolean` | `false` | bool | `eff`: thing ve ancestor'ları üzerinden OR. Thing'i ve subtree'sini ağacın dışında bırakır. |
-| `accessibility.semantics.merge` | leaf | `boolean` | `false` | bool | Thing'i ve subtree'sini tek bir node olarak sunar: adı children'ın adlarını birleştirir ve children'ın action'ları düşer. |
-| `accessibility.semantics.modal` | leaf | `boolean` | `false` | bool | `eff`: bir overlay layer'ın root'unda her zaman true. Thing mounted ve görünürken dışındaki her şey assistive teknolojiden gizlenir; en son mount edilen modal kazanır. Focus'u tuzağa almak ayrıdır (`interaction.focus.focus-scope.trap`). |
-| `accessibility.semantics.level` | leaf | `number?` | `none` | steps 1, 2, 3, 4, 5, 6; token number | `range integer ≥ 1`. Bir heading'in ya da tree item'ının düzeyi. `none`: bir heading düzey 2'dir; bir tree item'ının düzeyi tree item'ları arasındaki derinliğidir. |
-| `accessibility.semantics.position` | leaf | `number?` | `none` | steps 1, 2, 3, 5, 10; token number | `range integer ≥ 1`. Item'ın kümesindeki konumu. `none`: set-item role'lü bir thing için (`article listitem menuitem menuitemcheckbox menuitemradio option radio row tab treeitem`), en yakın ancestor-or-self `each` kopyasının indeksi + 1. |
-| `accessibility.semantics.set-size` | leaf | `number?` | `none` | steps 1, 2, 3, 5, 10; token number | `range integer ≥ 0`. Item'ın kümesinin boyu. `none`: o `each`'in eleman sayısı. Virtualized list'ler onu set eder. |
-| `accessibility.semantics.orientation` | leaf | `(horizontal \| vertical)?` | `none` | enum horizontal, vertical | `none`: `slider` ve `separator` yatay, `scrollbar` dikeydir; diğer her role `layout.flow`'u izler: `horizontal` ve `wrap` için yatay, `vertical` için dikey, diğerlerinde dışarıda bırakılır. |
-| `accessibility.semantics.shortcut` | leaf | `text?` | `none` | chord | `interaction.keyboard.shortcut` sözdiziminde, thing'le birlikte duyurulan bir chord. Tuşu işlemez. Bozuk bir literal D2108'dir. `none`: dışarıda bırakılır. |
-| `accessibility.semantics.language` | leaf | `symbol?` | `none` | locales | `eff`: en yakın ancestor-or-self değeri, yoksa `responsive.preference.locale`. Subtree metninin, telaffuz için BCP 47 dili. |
+| `accessibility.reading-order` | leaf | `number` | `0` | steps -1, 0, 1, 2, 3; token number | The order in which assistive technology reads siblings: ascending, ties in child order. Never global ([06-behavior](../06-behavior.md)). |
+| `accessibility.semantics` | group | — | — | — | The structure of the semantics tree. No shorthand. |
+| `accessibility.semantics.hidden` | leaf | `boolean` | `false` | bool | `eff`: OR over the thing and its ancestors. Leaves the thing and its subtree out of the tree. |
+| `accessibility.semantics.merge` | leaf | `boolean` | `false` | bool | Presents the thing and its subtree as a single node: its name joins the children's names and the children's actions are dropped. |
+| `accessibility.semantics.modal` | leaf | `boolean` | `false` | bool | `eff`: always true on the root of an overlay layer. While the thing is mounted and visible, everything outside it is hidden from assistive technology; the most recently mounted modal wins. Trapping focus is separate (`interaction.focus.focus-scope.trap`). |
+| `accessibility.semantics.level` | leaf | `number?` | `none` | steps 1, 2, 3, 4, 5, 6; token number | `range integer ≥ 1`. The level of a heading or tree item. `none`: a heading is level 2; a tree item's level is its depth among tree items. |
+| `accessibility.semantics.position` | leaf | `number?` | `none` | steps 1, 2, 3, 5, 10; token number | `range integer ≥ 1`. The item's position in its set. `none`: for a thing with a set-item role (`article listitem menuitem menuitemcheckbox menuitemradio option radio row tab treeitem`), the index of the nearest ancestor-or-self `each` copy + 1. |
+| `accessibility.semantics.set-size` | leaf | `number?` | `none` | steps 1, 2, 3, 5, 10; token number | `range integer ≥ 0`. The size of the item's set. `none`: the element count of that `each`. Virtualized lists set it. |
+| `accessibility.semantics.orientation` | leaf | `(horizontal \| vertical)?` | `none` | enum horizontal, vertical | `none`: `slider` and `separator` are horizontal, `scrollbar` vertical; every other role follows `layout.flow`: horizontal for `horizontal` and `wrap`, vertical for `vertical`, omitted for the others. |
+| `accessibility.semantics.shortcut` | leaf | `text?` | `none` | chord | A chord in the `interaction.keyboard.shortcut` syntax, announced with the thing. Does not handle the key. A malformed literal is D2108. `none`: omitted. |
+| `accessibility.semantics.language` | leaf | `symbol?` | `none` | locales | `eff`: the nearest ancestor-or-self value, otherwise `responsive.preference.locale`. The BCP 47 language of the subtree's text, for pronunciation. |
 
 ### Relations
 
 | path | class | type | default | options | notes |
 |---|---|---|---|---|---|
-| `accessibility.relations` | group | — | — | — | Thing'ler arası bağlantılar (A6). Shorthand'i yok. Değerleri thing ya da `none` veren ifadeler olabilir: `$open ? @list : none`. |
-| `accessibility.relations.controls` | leaf | `thing?` | `none` | things | Bu thing'in içeriğini ya da görünürlüğünü kontrol ettiği thing; bir tab'ın panelini kontrol etmesi gibi. |
-| `accessibility.relations.labelled-by` | leaf | `thing?` | `none` | things | Accessible name'i bu thing'i adlandıran thing. |
-| `accessibility.relations.described-by` | leaf | `thing?` | `none` | things | Metni bu thing'i açıklayan thing. |
-| `accessibility.relations.owns` | leaf | `list<thing>` | `[]` | list of things | Kendi parent'larının altında değil, bu thing'in children'ı olarak ağaçta sunulan thing'ler. |
-| `accessibility.relations.popup` | construct | — | — | — | realized by: `accessibility.state.has-popup` (popup'ın türü) ve `accessibility.relations.controls` (popup thing'i). |
+| `accessibility.relations` | group | — | — | — | Links between things (A6). No shorthand. Values can be expressions that yield a thing or `none`: `$open ? @list : none`. |
+| `accessibility.relations.controls` | leaf | `thing?` | `none` | things | The thing whose content or visibility this thing controls; like a tab controlling its panel. |
+| `accessibility.relations.labelled-by` | leaf | `thing?` | `none` | things | The thing whose accessible name names this thing. |
+| `accessibility.relations.described-by` | leaf | `thing?` | `none` | things | The thing whose text describes this thing. |
+| `accessibility.relations.owns` | leaf | `list<thing>` | `[]` | list of things | Things presented in the tree as children of this thing, not under their own parents. |
+| `accessibility.relations.popup` | construct | — | — | — | realized by: `accessibility.state.has-popup` (the popup's kind) and `accessibility.relations.controls` (the popup thing). |
 
 ### Kurallar
 
@@ -352,35 +352,35 @@ Typeahead aynı adı kullanır ([06-behavior](../06-behavior.md)).
 
 | path | class | type | default | options | notes |
 |---|---|---|---|---|---|
-| `system` | group | — | — | — | Domain: platformun sistem yetenekleri. Shorthand'i yok. Request'ler sadece `invoke` hedefidir (S1). |
-| `system.clipboard` | group | — | — | — | Sistem clipboard'u. Yazmak `copy` action'ıdır; bir thing'e yapıştırmak `manipulation.clipboard.paste`'tir ([03-interaction-input](03-interaction-input.md)). |
-| `system.clipboard.formats` | readout | `list<plain-text \| files \| payload>?` | `none` | read | `global`. Clipboard'un tuttuğu formatlar; içerik açığa çıkarmaz. `none`: platform izin istemi olmadan söyleyemez. Örnek: `existence.enabled: (self.system.clipboard.formats ?? [plain-text]) != []`. |
-| `system.clipboard.read` | request | `() → { text: text?, files: list<file> }` | — | params — | `gesture`. Clipboard'un metnini ve dosyalarını okur. Package'ın özel payload'ını hiçbir zaman döndürmez. |
-| `system.file` | group | — | — | — | Kullanıcının seçtiği, bıraktığı ya da yapıştırdığı dosyalar (S4). |
-| `system.file.open` | request | `(multiple: boolean = false, accept: list<text> = []) → list<file>` | — | params multiple: bool; accept: list of text | `gesture`. Dosya seçiciyi açar. `accept` MIME type'ları (`"image/*"`) ya da uzantılar (`".pdf"`) tutar; `[]` her dosyayı kabul eder. Kapatılması `cancelled`'dır. |
-| `system.file.save` | request | `(name: text, content: text?, url: text?) → none` | — | params name: text; content: text; url: text | `gesture`. Bir dosyayı kullanıcının seçtiği yere kaydeder. `content` (tasarımın ürettiği metin) ve `url`'den (shell'in indirdiği bir `https` URL'si) tam olarak birini alır; başka her durum başarısız olur (R7005). Handle'ın `progress`'i bir indirmeyi izler. Kapatılması `cancelled`'dır. |
-| `system.camera` | group | — | — | — | Cihaz kamerası. |
-| `system.camera.capture` | request | `(kind: photo \| video = photo) → file` | — | params kind: enum photo, video | `gesture`; `permission camera`. Platformun kamera ekranını açar ve çekilen fotoğrafı ya da videoyu döndürür. |
-| `system.microphone` | group | — | — | — | Mikrofon. |
-| `system.microphone.record` | request | `(max: duration = 300s) → file` | — | params max: token duration | `gesture`; `permission microphone`. Ses kaydeder. Kayıt sürerken handle `streaming`'dir ve `progress`'i geçen süre ÷ `max`'tır. Kayıt `max`'ta ya da `system.microphone.stop`'ta biter ve handle o zaman dosyayla başarılı olur; `cancel` onu atar. |
-| `system.microphone.stop` | request | `(recording: handle<file>) → none` | — | params recording: kapsamdaki `handle<file>` değerleri | Bir kaydı bitirir, böylece handle'ı dosyayla başarılı olur. Kayıt yapmayan bir handle olduğu gibi bırakılır. |
-| `system.notifications` | group | — | — | — | Yerel bildirimler. Uzak push bildirimleri language 1'in parçası değildir. |
-| `system.notifications.show` | request | `(title: text, body: text?, at: time?) → none` | — | params title: text; body: text | `permission notifications`. Şimdi ya da `at`'te bir bildirim gösterir. İzin `prompt` iken istem sadece bir gesture chain içinde gösterilir; dışında handle `denied` ile başarısız olur. Handle, kullanıcı bildirimi aktive edene kadar `pending` kalır; aktivasyon app'i öne getirir ve başarılı olur; `cancel` bildirimi kaldırır. |
-| `system.haptics` | group | — | — | — | Dokunsal geri bildirim. |
-| `system.haptics.play` | request | `(pattern: selection \| light \| medium \| heavy \| success \| warning \| error = light) → none` | — | params pattern: enum selection, light, medium, heavy, success, warning, error | Bir haptic deseni oynatır. Haptic'i olmayan bir platformda etkisiz olarak başarılı olur. |
-| `system.share` | group | — | — | — | Platformun paylaşım sayfası. |
-| `system.share.open` | request | `(text: text?, url: text?, files: list<file> = [], title: text?) → none` | — | params text: text; url: text; title: text | `gesture`. Paylaşım sayfasını `text`, `url` ve `files`'tan en az biriyle açar; hiçbiri yoksa başarısız olur (R7005). Handle bir şey paylaşıldığında başarılı olur, sayfa kapatılınca `cancelled` olur. |
-| `system.drag-and-drop` | construct | — | — | — | realized by: `manipulation.draggable`, `manipulation.droppable` ve `manipulation.payload` ([03-interaction-input](03-interaction-input.md)). Evrensel ([06-behavior](../06-behavior.md) §9): başka bir app'ten bırakma `manipulation.droppable.drop` payload'ında `files` ve `text` verir, ve payload'ı text ya da dosya olan draggable bir thing başka app'lere bırakılabilir. |
-| `system.window` | group | — | — | — | App'in penceresi. |
-| `system.window.title` | leaf | `text?` | `none` | text | Bu screen en üstteki destination iken pencerenin ya da tarayıcı sekmesinin başlığı. Sadece bir screen root'unda (D3401). `none`: shell'in default'u, app'in adı. |
-| `system.window.focused` | readout | `boolean` | `true` | read | `global`. Pencere system focus'undayken true. Kaybı capture'ları, basılı tuşları ve modifier'ları sıfırlar ([06-behavior](../06-behavior.md) §5.11). |
-| `system.window.fullscreen` | readout | `boolean` | `false` | read | `global`. Pencere tam ekranken true. |
-| `system.window.set-fullscreen` | request | `(value: boolean) → none` | — | params value: bool | `gesture`. Tam ekrana girer ya da çıkar. Pencere tam ekranı olmayan bir platformda etkisiz olarak başarılı olur. |
-| `system.permissions` | group | — | — | — | Her iznin durumu, bir `Permission`: `granted`, `denied`, `prompt` (henüz sorulmadı) ya da `unsupported`. |
-| `system.permissions.camera` | readout | `Permission` | `prompt` | read | `global`. Kamera izni. |
-| `system.permissions.microphone` | readout | `Permission` | `prompt` | read | `global`. Mikrofon izni. |
-| `system.permissions.notifications` | readout | `Permission` | `prompt` | read | `global`. Bildirim izni. |
-| `system.permissions.request` | request | `(kind: camera \| microphone \| notifications) → Permission` | — | params kind: enum camera, microphone, notifications | `gesture`. Durum `prompt` iken platformun istemini gösterir; değilse hemen şu anki durumla başarılı olur. |
+| `system` | group | — | — | — | Domain: the platform's system capabilities. No shorthand. Requests are only `invoke` targets (S1). |
+| `system.clipboard` | group | — | — | — | The system clipboard. Writing is the `copy` action; pasting into a thing is `manipulation.clipboard.paste` ([03-interaction-input](03-interaction-input.md)). |
+| `system.clipboard.formats` | readout | `list<plain-text \| files \| payload>?` | `none` | read | `global`. The formats the clipboard holds; reveals no content. `none`: the platform cannot tell without a permission prompt. Example: `existence.enabled: (self.system.clipboard.formats ?? [plain-text]) != []`. |
+| `system.clipboard.read` | request | `() → { text: text?, files: list<file> }` | — | params — | `gesture`. Reads the clipboard's text and files. Never returns the package's private payload. |
+| `system.file` | group | — | — | — | Files the user picked, dropped or pasted (S4). |
+| `system.file.open` | request | `(multiple: boolean = false, accept: list<text> = []) → list<file>` | — | params multiple: bool; accept: list of text | `gesture`. Opens the file picker. `accept` holds MIME types (`"image/*"`) or extensions (`".pdf"`); `[]` accepts every file. Dismissing it is `cancelled`. |
+| `system.file.save` | request | `(name: text, content: text?, url: text?) → none` | — | params name: text; content: text; url: text | `gesture`. Saves a file where the user chooses. Takes exactly one of `content` (text the design produced) and `url` (an `https` URL the shell downloads); every other case fails (R7005). The handle's `progress` follows a download. Dismissing it is `cancelled`. |
+| `system.camera` | group | — | — | — | The device camera. |
+| `system.camera.capture` | request | `(kind: photo \| video = photo) → file` | — | params kind: enum photo, video | `gesture`; `permission camera`. Opens the platform's camera screen and returns the captured photo or video. |
+| `system.microphone` | group | — | — | — | The microphone. |
+| `system.microphone.record` | request | `(max: duration = 300s) → file` | — | params max: token duration | `gesture`; `permission microphone`. Records audio. While recording, the handle is `streaming` and its `progress` is the elapsed time ÷ `max`. The recording ends at `max` or at `system.microphone.stop`, and the handle then succeeds with the file; `cancel` discards it. |
+| `system.microphone.stop` | request | `(recording: handle<file>) → none` | — | params recording: the `handle<file>` values in scope | Ends a recording, so that its handle succeeds with the file. A handle that is not recording is left as it is. |
+| `system.notifications` | group | — | — | — | Local notifications. Remote push notifications are not part of language 1. |
+| `system.notifications.show` | request | `(title: text, body: text?, at: time?) → none` | — | params title: text; body: text | `permission notifications`. Shows a notification now or at `at`. While the permission is `prompt`, the prompt is shown only within a gesture chain; outside one the handle fails with `denied`. The handle stays `pending` until the user activates the notification; activation brings the app to the front and succeeds; `cancel` removes the notification. |
+| `system.haptics` | group | — | — | — | Haptic feedback. |
+| `system.haptics.play` | request | `(pattern: selection \| light \| medium \| heavy \| success \| warning \| error = light) → none` | — | params pattern: enum selection, light, medium, heavy, success, warning, error | Plays a haptic pattern. On a platform without haptics it succeeds with no effect. |
+| `system.share` | group | — | — | — | The platform's share sheet. |
+| `system.share.open` | request | `(text: text?, url: text?, files: list<file> = [], title: text?) → none` | — | params text: text; url: text; title: text | `gesture`. Opens the share sheet with at least one of `text`, `url` and `files`; fails if there is none (R7005). The handle succeeds when something is shared and becomes `cancelled` when the sheet is closed. |
+| `system.drag-and-drop` | construct | — | — | — | realized by: `manipulation.draggable`, `manipulation.droppable` and `manipulation.payload` ([03-interaction-input](03-interaction-input.md)). Universal ([06-behavior](../06-behavior.md) §9): a drop from another app gives `files` and `text` in the `manipulation.droppable.drop` payload, and a draggable thing whose payload is text or files can be dropped into other apps. |
+| `system.window` | group | — | — | — | The app's window. |
+| `system.window.title` | leaf | `text?` | `none` | text | The title of the window or browser tab while this screen is the top destination. Only on a screen root (D3401). `none`: the shell's default, the app's name. |
+| `system.window.focused` | readout | `boolean` | `true` | read | `global`. True while the window has system focus. Losing it resets captures, held keys and modifiers ([06-behavior](../06-behavior.md) §5.11). |
+| `system.window.fullscreen` | readout | `boolean` | `false` | read | `global`. True while the window is fullscreen. |
+| `system.window.set-fullscreen` | request | `(value: boolean) → none` | — | params value: bool | `gesture`. Enters or leaves fullscreen. On a platform without window fullscreen it succeeds with no effect. |
+| `system.permissions` | group | — | — | — | The state of each permission, a `Permission`: `granted`, `denied`, `prompt` (not asked yet) or `unsupported`. |
+| `system.permissions.camera` | readout | `Permission` | `prompt` | read | `global`. The camera permission. |
+| `system.permissions.microphone` | readout | `Permission` | `prompt` | read | `global`. The microphone permission. |
+| `system.permissions.notifications` | readout | `Permission` | `prompt` | read | `global`. The notification permission. |
+| `system.permissions.request` | request | `(kind: camera \| microphone \| notifications) → Permission` | — | params kind: enum camera, microphone, notifications | `gesture`. Shows the platform's prompt while the state is `prompt`; otherwise succeeds at once with the current state. |
 
 ### Kurallar
 
@@ -413,14 +413,14 @@ thing attach
 
 | path | class | type | default | options | notes |
 |---|---|---|---|---|---|
-| `lifecycle` | group | — | — | — | Domain: thing'in varoluş event'leri. Shorthand'i yok. Kural L1. |
-| `lifecycle.create` | handler | `action \| list<action>` | — | actions | payload none; bubbles no; builtins —; activation inherit. Thing yaratıldığında bir kez: parameter'ları, state'leri, data source'ları ve property'leri vardır, children'ı henüz yaratılmamıştır. Parent'lar children'dan önce çalışır. |
-| `lifecycle.mount` | handler | `action \| list<action>` | — | actions | payload none; bubbles no; builtins —; activation inherit. Thing ve bütün subtree'si yaratıldıktan sonra bir kez. Children parent'lardan önce çalışır. |
-| `lifecycle.appear` | handler | `action \| list<action>` | — | actions | payload none; bubbles no; builtins —; activation inherit. Thing'in ekrana geldiği bir layout'tan sonra: mounted'dır, effectively görünürdür, örtülmüş bir destination'da değildir ve clip edilmiş bounds'u pencereyle pozitif bir alanda kesişir; opacity önemli değildir. |
-| `lifecycle.disappear` | handler | `action \| list<action>` | — | actions | payload none; bubbles no; builtins —; activation inherit. Görünmüş bir thing ekranda olmayı bıraktığında: ekrandayken unmount olursa `destroy`'dan hemen önce, gizlenirse exit'inin başladığı task'ta (M4). |
-| `lifecycle.update` | handler | `action \| list<action>` | — | actions | payload none; bubbles no; builtins —; activation inherit. Thing'in border-box boyutunu ya da parent'ının space'indeki konumunu değiştiren bir layout'tan sonra; ilk layout'tan sonra hiç, frame başına en çok bir kez. Yeni geometri `self.geometry.space.bounds(…)` ile okunur. |
-| `lifecycle.suspend` | handler | `action \| list<action>` | — | key `end`; actions | arguments `(phase: start \| end = start)`; payload none; bubbles no; builtins —; activation inherit. App arka plana geçtiğinde ya da penceresi gizlendiğinde `start`, geri geldiğinde `end`; key'i eşleşen her mounted thing'e tree pre-order'ıyla yayınlanır. Suspend sürerken timer'lar programlarını korur ve kaçırılan tick'ler tekrar oynatılmaz. |
-| `lifecycle.destroy` | handler | `action \| list<action>` | — | actions | payload none; bubbles no; builtins —; activation inherit. Thing ağaçtan ayrıldığında: `existence.mounted`'ı false olur, `each` elemanı gider, parent'ı destroy edilir ya da layer'ı kapanır. Children parent'lardan önce çalışır; thing'in timer'ları durduktan, data source'ları iptal edildikten ve handle subscription'ları ayrıldıktan sonra. Aynı pass'te destroy edilen thing'lerin state'lerine yazmalar atılır; diğer yazmalar ve etkiler uygulanır ve `emit` mounted kalan ancestor'lara ulaşır. Sonra bir ghost üzerinde bir exit oynar (M4). |
+| `lifecycle` | group | — | — | — | Domain: the existence events of the thing. No shorthand. Rule L1. |
+| `lifecycle.create` | handler | `action \| list<action>` | — | actions | payload none; bubbles no; builtins —; activation inherit. Once when the thing is created: it has its parameters, states, data sources and properties; its children are not created yet. Parents run before children. |
+| `lifecycle.mount` | handler | `action \| list<action>` | — | actions | payload none; bubbles no; builtins —; activation inherit. Once after the thing and its whole subtree are created. Children run before parents. |
+| `lifecycle.appear` | handler | `action \| list<action>` | — | actions | payload none; bubbles no; builtins —; activation inherit. After a layout in which the thing comes on screen: it is mounted, effectively visible, not in a covered destination, and its clipped bounds intersect the window in a positive area; opacity does not matter. |
+| `lifecycle.disappear` | handler | `action \| list<action>` | — | actions | payload none; bubbles no; builtins —; activation inherit. When a thing that has appeared stops being on screen: right before `destroy` if it unmounts while on screen, in the task where its exit starts if it is hidden (M4). |
+| `lifecycle.update` | handler | `action \| list<action>` | — | actions | payload none; bubbles no; builtins —; activation inherit. After a layout that changes the thing's border-box size or its position in its parent's space; never after the first layout, at most once per frame. The new geometry is read with `self.geometry.space.bounds(…)`. |
+| `lifecycle.suspend` | handler | `action \| list<action>` | — | key `end`; actions | arguments `(phase: start \| end = start)`; payload none; bubbles no; builtins —; activation inherit. `start` when the app goes to the background or its window is hidden, `end` when it comes back; broadcast in tree pre-order to every mounted thing whose key matches. While suspended, timers keep their schedules and missed ticks are not replayed. |
+| `lifecycle.destroy` | handler | `action \| list<action>` | — | actions | payload none; bubbles no; builtins —; activation inherit. When the thing leaves the tree: its `existence.mounted` becomes false, its `each` element goes away, its parent is destroyed or its layer closes. Children run before parents; after the thing's timers have stopped, its data sources have been cancelled and its handle subscriptions have been detached. Writes to the states of things destroyed in the same pass are discarded; other writes and effects apply, and `emit` reaches the ancestors that stay mounted. Then an exit plays on a ghost (M4). |
 
 ### Kurallar
 
@@ -440,30 +440,30 @@ Bu satırların kuralları [03-things](../03-things.md)'tedir: template ve insta
 
 | path | class | type | default | options | notes |
 |---|---|---|---|---|---|
-| `structure` | group | — | — | — | Domain: yeniden kullanım, tekrar ve gömme. Shorthand'i yok. |
-| `structure.children` | construct | — | — | — | syntax: gövdenin `thing` satırları, kaynak sırasıyla, fill thing'ler dahil; `read: list<thing>`: mounted children sırasıyla, `each` kopyaları açılmış. Bir placeholder'ın list'i fill thing'lerini içerir. `.$x` bu değerler üzerinden hiç okunmaz. |
-| `structure.slot` | group | — | — | enum default; symbols `structure.slot.placeholder` | `shorthand symbol? → placeholder`; `static`. Aynı thing'de `structure.slot.placeholder` ile D2103. |
-| `structure.slot.placeholder` | leaf | `symbol?` | `none` | enum default; symbols `structure.slot.placeholder` | `static`. Bir template dosyasında bir placeholder'ı işaretler; kendi children'ı fallback'tir. Template dosyası dışında, ya da bir template'te bir ad iki kez: D3301. Bir instance root'unda: D3307. Template içindeki bir `structure.each`'in üstünde ya da altında: D3308. |
-| `structure.slot.fill` | leaf | `symbol?` | `none` | slots | `static`. Bir fill thing'in doldurduğu slot; `none` `default`'u doldurur. `default` yazmak: D3309. Doğrudan bir instance gövdesinde yazılmamış bir thing'de, template'in placeholder'ı olmayan bir ad, ya da template'in `default` placeholder'ı yokken işaretsiz bir fill: D3003. |
-| `structure.template` | leaf | `boolean` | `false` | bool (sadece bir `templates/` root'unda sunulur) | `static`. `true`: thing bir template'tir, bildirildiği yerde hiç mount edilmez. Her `templates/` root'unda vardır, başka hiçbir thing'de yoktur (D3013). |
-| `structure.parameters` | declaration | `declarations` | — | entries | `syntax: $n: T [= c]`. Bir template ya da screen root'unun input'ları. Bir instance'ta D3008; başka herhangi bir thing'de D3015. Eksik bir type, sabit olmayan bir default, ya da optional bir parameter'da default: D3010. `bind` sadece bir type'ın başında (D0118), hiçbir zaman bir screen'de değil (D3011). |
-| `structure.example` | leaf | `map<any>` | `{}` | record: root'un her parameter'ı için bir alan, her biri type'ının sabit seçeneklerinden ve sabit çağrılardan ([00-model](00-model.md) §15.5) | `static`; `no-read`. Checker onu [03-things](../03-things.md) §6 madde 3'ün parameter başına record'u olarak tipler; `map<any>` sadece saklanan biçimdir. Alanlar sabittir ([05-expressions-types-functions](../05-expressions-types-functions.md) §5.9): literal'i olmayan bir değer sabit argument'lı saf bir çağrıyla yazılır, `time("2026-01-01T00:00:00Z")` gibi. Bir template ya da screen root'unun editor'deki tek başına çizimi için sabit argument'lar; slot'lar fallback'lerini gösterir. Runtime etkisi yoktur ve `self.` ile okunamaz (D2104). Template ya da screen root'unda değilse: D3801. Parameter adlandırmayan bir alan: D2401; uymayan bir değer: D2406. |
-| `structure.instance` | leaf | `symbol?` | `none` | templates | `static`. Buraya yerleştirilen template: `NAME`, ya da `qualified` bir değer olarak saklanan `alias::NAME`; check zamanında çözülür. `structure.template: true` olan bir thing'i adlandırmalıdır ve hiçbir zaman bir dosya root'unda durmaz (D3014). Sadece onu taşıyan thing argument satırları alır (D3009). `set(structure.instance, T)` T'nin required parameter'ları için argument satırlarını da yazar, değerlerini T'nin `structure.example`'ından ya da zero value'dan alarak; required parameter'lı bir template de, sonuç yeni bir hata taşımıyorsa, seçenektir ([03-things](../03-things.md) §4.2 madde 9, [00-model](00-model.md) §15.1). |
-| `structure.each` | construct | — | — | source: kapsamdaki list'ler ve map'ler; alias'lar: `as`'sız (`$item`, `$index`) ya da `as` adları, name; `key`: eleman type'ının alanları, `$i` | syntax: `structure.each: source [as $x[, $i]] [key e]`, property satırı olarak yazılan tek construct; bir `repeat` değeri olarak saklanır. Eleman başına bir kopya. `as` yazılmazsa alias'lar `$item` ve `$index`'tir; `as $item[, $index]` buna eşdeğerdir, başka bir `as` sadece yazdığı adları tanımlar. Alias'lar thing'in her property değerinde, `existence.mounted` dahil, ve descendant'larında görünür ([03-things](../03-things.md) §8.2). Symbol'lerden oluşan bir list literal'i source'unun type'ı member'larının union'ının list'idir: `structure.each: [sm, md, lg]`'de `$item` `sm \| md \| lg`'dir ve onun üzerindeki kapsayıcı bir `match` `_` istemez ([05-expressions-types-functions](../05-expressions-types-functions.md) §5.1). Elemanların default key'i yokken `key` yoksa, ya da bir dosya root'unda: D3302. Default key'e eşit açık bir key: D3304. |
-| `structure.spread` | leaf | `map<any>` | `{}` | map; key'ler: leaf, mode-group, alias ve shorthand-group path'leri | Tam path'e göre key'lenmiş değerler, aynı layer'ın açık satırlarının altında uygulanır. Literal bir map'te static bir leaf key'i D2110'dur; bilinmeyen bir key, başka bir class'ın key'i, `existence.mounted`, başka herhangi bir `structure.*` key'i ya da uymayan bir değer D2106'dır; bir leaf için eşit kapsamlı iki key D2103'tür. Runtime'da kurulan bir map böyle girişleri atlar (R7015) ve eşit kapsamlı iki key'den sonraki kazanır (R7016). |
-| `structure.recursion` | construct | — | — | — | realized by: kendi gövdesine `structure.instance` ile kendini yerleştiren bir template. Her döngü, bir `structure.each` olan ya da onun altında duran, veya literal olmayan bir `existence.mounted`'ı olan bir instance'tan geçer (D3303). Engine'in recursion derinliğinin ötesinde instance mount edilmez (R7204). |
-| `structure.package` | group | — | — | `structure.package.source`'taki gibi | `shorthand (Package \| text)? → source`; `activators: source`. Thing'in kutusunda başka bir package'ı yalıtılmış bir sub-engine olarak çalıştırır (T2). Children'ı, `content.*`'ı, `structure.instance`'ı ya da slot placeholder'ı olan bir thing'de değil (D3406). Gömme derinliği EMBED_DEPTH'i aşamaz (R7213, [07-runtime](../07-runtime.md) §16); yüklenemeyen bir package hiçbir şey göstermez (R7402). |
-| `structure.package.source` | leaf | `(Package \| text)?` | `none` | package'ta zaten gömülü `"owner/name@x.y.z"` text'leri | Çalıştırılacak package: bir belge değeri (editor'ün önizlemesinin verdiği gibi) ya da literal bir `"owner/name@x.y.z"` (D3404); publish'te `embedded/`'a vendor edilir ([02-package](../02-package.md)) ve `::` ile hiç ulaşılmaz. Bir belge source'u check hataları olsa da çalışır. |
-| `structure.package.entry` | leaf | `text?` | `none` | literal bir source'un screen'leri ve template'leri | Başlatılacak screen ya da template. `none`: source'un manifest `entry`'si; sadece bir app için geçerli. Bir library source'u bir template entry'si ister. Source'u için geçerli olmayan bir entry: D3405. Bir template entry'si kendi `structure.example`'ını alır, `parameters` onu ezer. |
-| `structure.package.parameters` | leaf | `map<any>` | `{}` | record: entry'nin parameter'ları, her biri type'ının seçeneklerinden | Entry'nin `structure.parameters`'ı için argument'lar. |
-| `structure.package.environment` | leaf | `Environment` | `{}` | record: `Environment` alanları, her biri type'ının seçeneklerinden | Kısmi bir ortam: set edilen bir alan package içinde host'un değerini ezer, diğer her alan host'u izler ve viewport thing'in content box'ıdır. İşaret cihazı yoksa `pointer: no-pointer`'dır. |
-| `structure.package.modes` | leaf | `map<symbol>` | `{}` | modes (source'un axis'leri) | Gömülü root'ta uygulanan mode'lar. Host'un mode'ları package'a hiç geçmez. |
-| `structure.package.data` | leaf | `map<any>` | `{}` | map; key'ler: source'un data üyeleri | Contract data üyeleri için, üye adına göre değerler. Sample'ları ezerler. |
-| `structure.package.statuses` | leaf | `map<symbol>` | `{}` | map; key'ler: source'un contract üyeleri; değerler: üyenin kind'ının status'leri | Üye adına göre zorlanmış status'ler, `{ messages: loading, sendMessage: error }` gibi. Zorlanmış bir `error` sample'ın `error`'unu kullanır. |
-| `structure.package.system` | leaf | `allow \| deny` | `deny` | enum allow, deny | Package'ın sistem request'lerinin, `copy`'nin, `open url`'in ve clipboard okumalarının nasıl çalıştığı: `deny` onları `denied` hata türüyle başarısız kılar ya da hiçbir şey yapmaz (R7102); `allow` onları host'un gesture chain'i içinde host'un shell'ine gönderir. |
-| `structure.package.diagnostics` | readout | `list<Diagnostic>` | `[]` | read | Package'ın check ve runtime diagnostic'leri. |
-| `structure.package.invoked` | handler | `action \| list<action>` | — | actions | payload `{ member: text, arguments: map<any> }`; bubbles yes; builtins —; activation no. Package bir contract action'ı invoke ettiğinde, sample cevapladıktan sonra tetiklenir. |
-| `structure.package.requested` | handler | `action \| list<action>` | — | actions | payload `{ request: path, arguments: map<any> }`; bubbles yes; builtins —; activation inherit. Package bir sistem request'i, `copy`, `open url` ya da bir clipboard okuması yaptığında, `system` ne derse desin, ve stack'inin dibinde `navigate back` çalıştırdığında (`request: navigation.back`) tetiklenir. |
+| `structure` | group | — | — | — | Domain: reuse, repetition and embedding. No shorthand. |
+| `structure.children` | construct | — | — | — | syntax: the body's `thing` lines, in source order, fill things included; `read: list<thing>`: the mounted children in order, with `each` copies expanded. A placeholder's list contains its fill things. `.$x` is never read through these values. |
+| `structure.slot` | group | — | — | enum default; symbols `structure.slot.placeholder` | `shorthand symbol? → placeholder`; `static`. D2103 with `structure.slot.placeholder` on the same thing. |
+| `structure.slot.placeholder` | leaf | `symbol?` | `none` | enum default; symbols `structure.slot.placeholder` | `static`. Marks a placeholder in a template file; its own children are the fallback. Outside a template file, or a name twice in a template: D3301. On an instance root: D3307. Above or below a `structure.each` inside the template: D3308. |
+| `structure.slot.fill` | leaf | `symbol?` | `none` | slots | `static`. The slot a fill thing fills; `none` fills `default`. Writing `default`: D3309. On a thing not written directly in an instance body, a name that is not a placeholder of the template, or an unmarked fill while the template has no `default` placeholder: D3003. |
+| `structure.template` | leaf | `boolean` | `false` | bool (offered only on a `templates/` root) | `static`. `true`: the thing is a template and is never mounted where it is declared. Present on every `templates/` root and on no other thing (D3013). |
+| `structure.parameters` | declaration | `declarations` | — | entries | `syntax: $n: T [= c]`. The inputs of a template or screen root. D3008 on an instance; D3015 on any other thing. A missing type, a default that is not constant, or a default on an optional parameter: D3010. `bind` only at the start of a type (D0118), never in a screen (D3011). |
+| `structure.example` | leaf | `map<any>` | `{}` | record: a field for each parameter of the root, each from its type's constant options and constant calls ([00-model](00-model.md) §15.5) | `static`; `no-read`. The checker types it as the per-parameter record of [03-things](../03-things.md) §6 item 3; `map<any>` is only the stored form. The fields are constant ([05-expressions-types-functions](../05-expressions-types-functions.md) §5.9): a value without a literal is written as a pure call with constant arguments, like `time("2026-01-01T00:00:00Z")`. Constant arguments for the standalone drawing of a template or screen root in the editor; slots show their fallbacks. It has no runtime effect and cannot be read with `self.` (D2104). If not on a template or screen root: D3801. A field that names no parameter: D2401; a value that does not fit: D2406. |
+| `structure.instance` | leaf | `symbol?` | `none` | templates | `static`. The template placed here: `NAME`, or `alias::NAME` stored as a `qualified` value; resolved at check time. It must name a thing with `structure.template: true` and never stands on a file root (D3014). Only the thing that carries it takes argument lines (D3009). `set(structure.instance, T)` also writes argument lines for T's required parameters, taking their values from T's `structure.example` or from the zero value; `bind` arguments and those of parameters with neither a field nor a zero value are set up with value building. A template with required parameters is also an option when these arguments can be completed and the result carries no new error ([03-things](../03-things.md) §4.2 item 9, [00-model](00-model.md) §15.1, [08-document-editor](../08-document-editor.md) §8.3 item 8). |
+| `structure.each` | construct | `repeat` | — | repeat | syntax: `structure.each: source [as $x[, $i]] [key e]`, the only construct written as a property line; stored as a `repeat` value. One copy per element. Without `as` the aliases are `$item` and `$index`; `as $item[, $index]` is equivalent to that, and any other `as` defines only the names it writes. The aliases are visible in every property value of the thing, `existence.mounted` included, and in its descendants ([03-things](../03-things.md) §8.2). For a list literal of symbols, the source's type is the list of the union of its members: in `structure.each: [sm, md, lg]`, `$item` is `sm \| md \| lg` and an exhaustive `match` on it needs no `_` ([05-expressions-types-functions](../05-expressions-types-functions.md) §5.1). Without `key` while the elements have no default key, or on a file root: D3302. An explicit key equal to the default key: D3304. |
+| `structure.spread` | leaf | `map<any>` | `{}` | map key: paths spread | Values keyed by full path, applied below the explicit lines of the same layer. In a literal map a static leaf key is D2110; an unknown key, a key of another class, `existence.mounted`, any other `structure.*` key or a value that does not fit is D2106; two keys of equal coverage for one leaf are D2103. A map built at runtime skips such entries (R7015), and of two keys of equal coverage the later wins (R7016). |
+| `structure.recursion` | construct | — | — | — | realized by: a template that places itself in its own body with `structure.instance`. Every cycle passes through an instance that is, or stands under, a `structure.each`, or that has a non-literal `existence.mounted` (D3303). Beyond the engine's recursion depth no instance is mounted (R7204). |
+| `structure.package` | group | — | — | text | `shorthand (Package \| text)? → source`; `activators: source`. Its options are those of `structure.package.source`. Runs another package in the thing's box as an isolated sub-engine (T2). Not on a thing that has children, `content.*`, `structure.instance` or a slot placeholder (D3406). The embedding depth cannot exceed EMBED_DEPTH (R7213, [07-runtime](../07-runtime.md) §16); a package that cannot be loaded shows nothing (R7402). |
+| `structure.package.source` | leaf | `(Package \| text)?` | `none` | text | The package to run: a document value (as the editor's preview gives) or a literal `"owner/name@x.y.z"` (D3404); at publish it is vendored into `embedded/` ([02-package](../02-package.md)) and never reached with `::`. A document source runs even with check errors. Among the `text` options, the `"owner/name@x.y.z"` texts already embedded in the package come first. |
+| `structure.package.entry` | leaf | `text?` | `none` | text | The screen or template to start; the screen and template names of a literal source are written as text. `none`: the source's manifest `entry`; valid only for an app. A library source requires a template entry. An entry not valid for its source: D3405. A template entry gets its own `structure.example`, and `parameters` overrides it. |
+| `structure.package.parameters` | leaf | `map<any>` | `{}` | record: the entry's parameters, each from its type's options | Arguments for the entry's `structure.parameters`. |
+| `structure.package.environment` | leaf | `Environment` | `{}` | record: the `Environment` fields, each from its type's options | A partial environment: a set field overrides the host's value inside the package, every other field follows the host, and the viewport is the thing's content box. Without a pointing device it is `pointer: no-pointer`. |
+| `structure.package.modes` | leaf | `map<symbol>` | `{}` | modes (the source's axes) | Modes applied at the embedded root. The host's modes never pass into the package. |
+| `structure.package.data` | leaf | `map<any>` | `{}` | map key: refs contract-data | Values for contract data members, by member name. They override the samples. |
+| `structure.package.statuses` | leaf | `map<symbol>` | `{}` | map key: refs contract-data (LoadStatus) or refs contract-actions (HandleStatus) | Forced statuses by member name, like `{ messages: loading, sendMessage: error }`. A forced `error` uses the sample's `error`. |
+| `structure.package.system` | leaf | `allow \| deny` | `deny` | enum allow, deny | How the package's system requests, `copy`, `open url` and clipboard reads work: `deny` makes them fail with the `denied` error kind or do nothing (R7102); `allow` sends them to the host's shell within the host's gesture chain. |
+| `structure.package.diagnostics` | readout | `list<Diagnostic>` | `[]` | read | The package's check and runtime diagnostics. |
+| `structure.package.invoked` | handler | `action \| list<action>` | — | actions | payload `{ member: text, arguments: map<any> }`; bubbles yes; builtins —; activation no. Fires when the package invokes a contract action, after the sample answers. |
+| `structure.package.requested` | handler | `action \| list<action>` | — | actions | payload `{ request: path, arguments: map<any> }`; bubbles yes; builtins —; activation inherit. Fires when the package makes a system request, a `copy`, an `open url` or a clipboard read, whatever `system` says, and when it runs `navigate back` at the bottom of its stack (`request: navigation.back`). |
 
 ### Kurallar
 

@@ -84,8 +84,8 @@ Bir savepoint geri alındığında onun write'ları, visibility override'ları, 
 **Lvalue ve write kuralları**
 
 1. Lvalue, bir `$x` ile `.field`, `[i]`, `[f: v]` ve `[tree f: v]` adımlarından oluşur ([01](01-syntax.md)). Okuma anlamı [05](05-expressions-types-functions.md)'tedir.
-2. **Yazılabilir hedefler:** bir `state.local` entry'si; bir `bind` parameter'ı, yani host'taki lvalue ([03](03-things.md)); bir `data.binding` source'unun `.value`'su ve altı, yani optimistic overlay ([04](04-state-data-contract.md)).
-3. **Yazılamaz hedefler** (D2706): derived state, `bind`'sız parameter, `let` local'i, bir source'un `status`, `error` ve `more` alanları, `source` ya da `handle` type'lı bir parameter ve başka bir thing'in state'i.
+2. **Yazılabilir hedefler:** `$x`'in [05](05-expressions-types-functions.md) §6.1'e göre çözüldüğü bir `state.local` entry'si, satırın thing'inde ya da aynı dosyadaki lexical bir ancestor'ında; bir `bind` parameter'ı, yani host'taki lvalue ([03](03-things.md)); bir `data.binding` source'unun `.value`'su ve altı, yani optimistic overlay ([04](04-state-data-contract.md)).
+3. **Yazılamaz hedefler** (D2706): derived state, `bind`'sız parameter, `let` local'i, bir source'un kendisi ya da `status`, `error`, `more`, `reloading` ve `paging` alanları ([04](04-state-data-contract.md) §5.5), `source` ya da `handle` type'lı bir parameter. Başka bir thing'in state'ine sadece `@x.$n` ile ulaşılır; o hiçbir zaman lvalue değildir ve onu hedef almak bir parse hatasıdır ([01](01-syntax.md) §6.9).
 4. **Her adım çözülmelidir.** Aralık dışı ya da tamsayı olmayan index, eşleşmeyen selector ve eksik bir ara değer R7002'dir; savepoint geri alınır. Olmayan bir map key'ine yazmak o key'i yaratır.
 5. **Key rename.** Keyed bir list elemanının key alanına `[key: v]`, `[tree key: v]` ya da index üzerinden yazmak bir key rename'dir. Var olan bir key'e rename R7002'dir. Rename'in `each` copy'lerine etkisi [07](07-runtime.md)'de, source overlay'ine etkisi [04](04-state-data-contract.md)'tedir.
 6. Değerin type'ı hedefin type'ına uymazsa D2406'dır.
@@ -98,7 +98,7 @@ Bir savepoint geri alındığında onun write'ları, visibility override'ları, 
 | `toggle v in lv` | `lv: list<T>`, `v: T` | `v`'ye derinlemesine eşit her elemanı çıkarır; hiç yoksa `v`'yi sona ekler. |
 | `increment lv [by e]` | `lv`: number, length, angle, duration ya da time | `e`'yi ekler; negatif `e` azaltır. `by` yazılmazsa number için `1`, length için `1` (px), angle için `1deg`'dir. Duration ve time için `by` zorunludur ve type'ı `duration`'dır. |
 | `add e to lv [at i]` | `lv: list<T>` ve `e: T`; ya da `lv: text` ve `e: text` | Sona ekler. `at i` ile `i` konumuna ekler: list index'i ya da grapheme index'i, `0..count`. |
-| `remove e from lv` | `lv: list<T>` ya da `lv: map<T>` | List'ten `e`'ye derinlemesine eşit her elemanı, map'ten `e` key'li entry'yi çıkarır. |
+| `remove e from lv` | `lv: list<T>` ve `e: T`; ya da `lv: map<T>` ve `e: text` (D2406) | List'ten `e`'ye derinlemesine eşit her elemanı, map'ten `e` key'li entry'yi çıkarır. Eşleşen eleman ya da key yoksa hiçbir şey yapmaz. |
 | `undo $s`, `redo $s` | `$s`, bir `state.history` entry'si | `$s`'yi listeleyen history stack'inde bir adım geri ya da ileri gider ([04](04-state-data-contract.md)). |
 
 - `toggle`'ın hedefi lvalue değilse D0112'dir; `toggle none in lv` D0120'dir.
@@ -206,7 +206,7 @@ Bir `thingref` şunlardan biridir: `@name`, `@name[k…]`, `@{e}`, `self`, `pare
 ### 2.8 Kontrol action'ları ve timer'lar
 
 **`if c then a [else b]`**
-1. `c` bir `boolean` ya da bir presence test'tir (D2303). `and`, `or` ve `not` içindeki presence test D2304'tür ([05](05-expressions-types-functions.md)).
+1. `c` bir test konumudur ([05](05-expressions-types-functions.md) §8.4): `boolean`, boolean'a cast edilen `any` ya da presence test (D2303). `and`, `or` ve `not` içindeki presence test D2304'tür.
 2. Narrowing `a`'nın içinde geçerlidir ([05](05-expressions-types-functions.md)).
 3. `c` false ve `else` yoksa hiçbir şey olmaz. `c` runtime'da başarısız olursa savepoint geri alınır.
 
@@ -215,7 +215,7 @@ Bir `thingref` şunlardan biridir: `@name`, `@name[k…]`, `@{e}`, `self`, `pare
 2. Sonlu bir subject üzerinde `_`'sız ve kapsayıcı olmayan bir match D2305'tir (uyarı). Bir guard match yine `_` ile biter (D2302).
 
 **`each s as $x[, $i] do a`**
-1. `s` sonlu bir list (item ve number index) ya da map'tir (değer ve text key); başka bir type D2406'dır.
+1. `s` sonlu bir list (item ve number index), map (değer ve text key) ya da bunların optional'ıdır; başka bir type D2406'dır. `none` hiç tur üretmez.
 2. Action başladığında alınan bir snapshot üzerinde döner. Her tur yeni bir scope alır. Gövdedeki write'lar sonraki turlara görünür.
 3. Alias'lar D1001'e uyar.
 
@@ -297,7 +297,7 @@ Parser bir key'i path ve isteğe bağlı bir argument list'i olarak okur. Checke
 
 ### 3.5 `logic.when`
 
-1. `logic.when(c): v` koşulun yükselen kenarında çalışır: `c` true olduğunda, mount'ta zaten true ise de. `c` bir `boolean` ya da presence test'tir (D2303).
+1. `logic.when(c): v` koşulun yükselen kenarında çalışır: `c` true olduğunda, mount'ta zaten true ise de. `c` bir test konumudur ([05](05-expressions-types-functions.md) §8.4): `boolean`, boolean'a cast edilen `any` ya da presence test (D2303).
 2. `logic.when(e, changes): v`, `e`'nin her commit edilmiş değişikliğinden sonra, derin karşılaştırmayla çalışır. `event`, `{ value: T, previous: T }`'dir. Mount'ta çalışmaz.
 3. Key'deki koşul thing'in site'ında değerlendirilir ve reaktif bir konumdur: `uid()` ve adımsız `now()` D2508'dir. Koşul `event` okuyamaz (D2309). `changes`'siz bir key'in değeri de `event` okuyamaz.
 4. Değerdeki guard, yani baştaki `if`, watcher'ın kendi transaction'ında çalışır; `changes` için `event` bağlıdır.
@@ -342,7 +342,7 @@ Her ontology event'in bubble edip etmediği, `prevent`'in iptal ettiği built-in
 | `interaction.gesture.rotate` | evet | `manipulation.rotatable`'ı sürmek | hayır |
 | `interaction.keyboard.key`, press (aynı dispatch'teki `shortcut` key'leriyle) | evet | §6.6'daki built-in zinciri | evet; Escape ve modifier tuşları hariç |
 | `interaction.keyboard.key`, release | evet | Space aktivasyonu (§6.7) | press'i activation ise evet |
-| `interaction.keyboard.composition` | evet | — (composition iptal edilemez) | hayır |
+| `interaction.keyboard.composition` | evet | — (composition iptal edilemez) | task'ınkini devralır: `compose-end`'den gelen `end`'de evet, `compose` ve `compose-cancel`'dan gelenlerde hayır (§4.9) |
 | `input.commit` | evet | — | task'ınkini devralır |
 | `content.text.link` | evet | URL'yi açmak | evet |
 | `manipulation.droppable.drop` | evet | — | evet |
@@ -365,7 +365,7 @@ Her ontology event'in bubble edip etmediği, `prevent`'in iptal ettiği built-in
 
 ### 4.2 `event` payload'ı ve space'ler
 
-1. Bir handler değerindeki `event`'in type'ı key'in event'inin payload'ıdır; custom event için bildirilen record'dur ([05](05-expressions-types-functions.md)). Payload'ı olmayan bir event için `event` okumak D2309'dur. Payload alanları row'lardadır ([schema/](schema/00-model.md)).
+1. Bir handler değerindeki `event`'in type'ı key'in event'inin payload'ıdır; custom event için bildirilen record'dur ([05](05-expressions-types-functions.md)). Payload'ı olmayan bir event için `event` okumak D2309'dur. Payload'ın record type'ı, alanların type'larıyla, row'un `payload` etiketindedir ([schema/00](schema/00-model.md) §2).
 2. **Space'ler.** `position(space)`, `delta(space)` ve `offset(space)` gibi payload alanları bir `desen::SpaceRef` ile çağrılır:
    - `local`: handler'ı çalışan thing'in local space'i. Bir listener'da bu, dinleyen thing'dir. Local space, thing'in transform'larından sonraki border box'ıdır; orijini sol üsttür;
    - `world`: handler'ı çalışan thing'in ancestor-or-self'i olan en yakın scroller'ın content space'i; o scroller'ın offset ve zoom'undan bağımsızdır. Zoom yapan bir scroller kendi world'üdür. Scroller yoksa `world` viewport'tur;
@@ -457,13 +457,13 @@ Her ontology event'in bubble edip etmediği, `prevent`'in iptal ettiği built-in
 
 **`emit N [r]`**
 1. `r` değerlendirilir ve bildirilen payload record'una tam uymalıdır: fazla alan D2401, eksik required alan D2407'dir. Payload'ı olmayan bir event'e record vermek D2406'dır.
-2. (declaration, payload, emitter = satırın `self`'i, derinlik) o anki transaction'ın event kuyruğuna eklenir.
+2. (declaration, payload, emitter = satırın `self`'i, derinlik) o anki transaction'ın event kuyruğuna eklenir. Built-in'lerin kuyruğa eklediği ontology event'leri (`input.commit`, §9.3; clipboard komutları, §6.6 adım 10) aynı kuyruğa (event path'i, payload, target, derinlik) olarak girer: target input ya da komutun hedefi olan thing'dir; derinlik onları ekleyen dispatch'in derinliği + 1'dir, bir dispatch dışında eklenenlerde 1'dir. Bunlar §4.4'ün ontology key eşleşmesiyle ve kendi built-in'leriyle dispatch edilir; EMIT_DEPTH onlara da uygulanır.
 3. **Kuyruğun boşaltılması**, ilk giren ilk çıkar:
    - bir input dispatch'inde, bütün phase'lerinden ve built-in'lerinden sonra;
    - bir watcher değerinden, bir deferred body'den ve bir handle teslimatının bütün değerlerinden sonra;
    - maintenance'ta, lifecycle key'lerinin çalıştığı geçişin sonunda;
    - layout task'ında, lifecycle dispatch'lerinden sonra.
-4. Kuyruktaki her event, target'ı emitter olan bubble eden bir event olarak dispatch edilir. Bu sırada emit edilen event'ler aynı kuyruğun sonuna eklenir.
+4. Kuyruktaki her event, target'ı emitter (ontology event'lerinde madde 2'deki target) olan bubble eden bir event olarak dispatch edilir. Bu sırada emit edilen event'ler aynı kuyruğun sonuna eklenir.
 5. **Derinlik.** Bir dispatch başlatan event'in derinliği 0'dır; dispatch olmayan bir değerden (watcher, deferred body, handle teslimatı, maintenance'taki lifecycle) yapılan emit 1 derinlik yaratır. d derinliğindeki bir event dispatch edilirken emit edilen event d + 1'dir. EMIT_DEPTH'i aşacak bir `emit` düşürülür, R7203 raporlanır ve değer sürer.
 6. **Destroy'dan emit.** Emitter unmount oluyorsa (`lifecycle.destroy`), event path'i mount'lu kalan atalarıdır.
 7. Custom event'lerin built-in'i yoktur (`prevent` D3702); bubble ederler, `stop` yazılabilir.
@@ -481,7 +481,7 @@ Her ontology event'in bubble edip etmediği, `prevent`'in iptal ettiği built-in
    - shell'in `insert`, `delete`, `compose-end`, `replace` ve `select` text event'leri ([09](09-engine-publish-security.md) §6.2). `compose` ve `compose-cancel` activation input'u değildir;
    - assistive `activate`, `increment`, `decrement` ve `invoke` (§8).
 2. **Gesture chain**, bir activation task'ının ve onun follow-up task'larının bütün transaction'larıdır: dispatch, emit edilen event'ler, lifecycle key'leriyle maintenance ve watcher'lar. Zaman penceresi yoktur.
-3. **Hiçbir zaman chain değildir:** move, wheel, hover, swipe, pinch, rotate, composition ve input olmayan her task (response, chunk, timer, data yüklemesi, environment, layout task, frame sync).
+3. **Hiçbir zaman chain değildir:** move, wheel, hover, swipe, pinch, rotate, shell'in `compose` ve `compose-cancel` text event'lerinden gelen composition ve input olmayan her task (response, chunk, timer, data yüklemesi, environment, layout task, frame sync).
 4. Lifecycle key'leri çalıştıkları task'ın chain'ine aittir: bir input task'ının tetiklediği mount'lar chain'dedir; layout ve environment task'larının chain'i yoktur.
 5. Gesture-gated effect'ler §2.9'dadır.
 6. **Follow-up dispatch'ler.** Bir input'un ilk dispatch'inden sonra core şu event'leri, sırasıyla, birer follow-up task olarak dispatch eder ([07](07-runtime.md) §3.3). Her biri, varsa, onu oluşturan task'ın gesture chain'ine aittir.
@@ -526,7 +526,7 @@ Her ontology event'in bubble edip etmediği, `prevent`'in iptal ettiği built-in
 6. **Yapamadıkları.** Disabled thing hiçbir zaman focusable, selectable, draggable, movable, resizable, rotatable, reorderable, editable ya da drop target değildir. Disabled olunca focus'u kaybeder (§7.5).
 7. **Hangi key'leri çalışır.** Lifecycle, handle ve `logic.when` key'leri çalışır. Input event'lerinin ve custom event'lerin key'leri hiç çalışmaz; tek istisna, disabled olduğu için oturumu biten input'un `input.commit`'idir (§9.3). Input event'leri, `lifecycle.*`, `network.*`, `structure.package.invoked` ve `structure.package.requested` dışındaki bütün ontology event'leridir. Disabled bir thing'den bubble ederek geçen bir event onun key'lerini atlar ve sürer.
 8. Capture target'ın disabled olması press'i iptal eder (§5.5).
-9. **Görünmez thing'ler** hit-test edilmez ve focusable değildir. Onlara ulaşan event'lerin key'leri yine çalışır; bunlar sadece emit edilen event'ler, handle event'leri, lifecycle event'leri ve watcher'lardır.
+9. **Görünmez thing'ler** hit-test edilmez ve focusable değildir. Onlara ulaşan event'lerin key'leri yine çalışır; bunlar sadece emit edilen event'ler, handle event'leri, lifecycle event'leri, watcher'lar ve input görünmez olduğu için biten bir oturumun `input.commit`'idir (§9.3 madde 5).
 
 ### 4.12 Layer'lar ve hit-testing
 
@@ -1002,7 +1002,7 @@ Düzenleme oturumu, `input.commit`'in row'u ve payload'ı (`value`, `cause`, `ch
    - Karar handler'lardan önce verilir. Focus'u input'ta tutan sonraki bir `prevent` commit'i geri almaz; input o anki değerle yeni bir oturum başlatır.
    - Touch'ta commit, temas başındaki `press`'ten sonra, focus'u taşıyan `tap`'ten önce gelir.
    - Focus değiştirmeyen press'ler (secondary, scrollbar, anında claim edilen) commit etmez.
-5. **Disabled input.** Oturumu, input disabled olduğu için biten bir input'un `input.commit` key'leri çalışır; §4.11'in disabled kuralının tek istisnasıdır. Unmount olan ya da exit eden bir input hiçbir şey dispatch etmez.
+5. **Disabled ya da görünmez input.** Oturumu, input disabled ya da görünmez olduğu için biten bir input'un `input.commit` key'leri çalışır; §4.11'in disabled ve görünmez kurallarının istisnasıdır. Unmount olan ya da exit eden bir input hiçbir şey dispatch etmez.
 6. **Pencere.** Pencerenin system focus'unu kaybetmesi thing focus'unu değiştirmez (§5.11); oturum sürer ve commit olmaz.
 7. **IME.** Composition sırasında Enter sadece composition'ı onaylar; commit olmaz. Composition sürerken oturum biterse preedit önce input pipeline'ından geçerek değere eklenir, sonra ayrılma commit'i gelir.
 8. **`multiline`.** Enter ve shift+Enter yeni satır ekler; ayrılma yine commit eder. Enter ile gönderen bir tasarım `interaction.keyboard.key("Enter")` değerinde `prevent` yazar (§10.3).

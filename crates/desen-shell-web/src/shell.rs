@@ -326,7 +326,7 @@ mod tests {
     #[test]
     fn undecodable_messages_never_reach_the_core() {
         let mut h = harness(Vec::new());
-        let output = decode_output(h.shell.send_encoded(&[1, 0, 0])).unwrap();
+        let output = decode_output(h.shell.send_encoded(&[crate::wire::WIRE_VERSION, 0, 0])).unwrap();
         assert!(matches!(output, Output::Rejected(reason) if reason.contains("end")));
         assert!(h.seen.borrow().is_empty());
     }

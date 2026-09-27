@@ -33,9 +33,11 @@ dbg_macro = "deny"
 print_stdout = "warn"
 print_stderr = "warn"
 
-# Tests and the CPU renderer are slow without optimization; keep debug info.
+# Tests and the CPU renderer are slow without optimization. Line tables keep
+# backtraces readable at a fraction of full debug info's disk size.
 [profile.dev]
 opt-level = 1
+debug = "line-tables-only"
 
 [profile.release]
 opt-level = 3
