@@ -421,6 +421,54 @@ fn a_cover_with_an_expression_is_left_alone() {
     );
 }
 
+#[test]
+fn a_cover_with_a_comment_is_left_alone() {
+    let body = "thing home\n  // Wide.\n  layout.distribution.padding.horizontal: 8\n";
+    let e = editor(&[("screens/home.dsn", body)]);
+    let e = set(&e, &home(), "layout.distribution.padding.vertical", "8");
+    assert_eq!(
+        home_text(&e),
+        "thing home\n  // Wide.\n  layout.distribution.padding.horizontal: 8\n  layout.distribution.padding.vertical: 8\n"
+    );
+}
+
+#[test]
+fn a_cover_with_two_lines_on_one_leaf_is_left_alone() {
+    // `top` and `start` both assign the top-start corner (D2103): the
+    // corner has no value, so no cover is computed and no line is lost.
+    let body = "thing home\n  appearance.border.radius.top: 1\n  appearance.border.radius.start: 2\n";
+    let e = Editor::new(&package(&[("screens/home.dsn", body)]));
+    let codes: Vec<&str> = e.errors().iter().map(|d| d.code).collect();
+    assert_eq!(codes, ["D2103"]);
+    let e = set(&e, &home(), "appearance.border.radius.bottom-end", "3");
+    assert_eq!(
+        home_text(&e),
+        "thing home\n  appearance.border.radius.top: 1\n  appearance.border.radius.start: 2\n  appearance.border.radius.bottom-end: 3\n"
+    );
+}
+
+// ---- Errors that move with their node (08 §8.4 item 4) ------------------------------
+
+#[test]
+fn an_error_that_moves_with_its_node_is_not_new() {
+    let body = "thing home\n\n  thing a\n    content.text.weight: 2000\n\n  thing b\n";
+    let e = Editor::new(&package(&[("screens/home.dsn", body)]));
+    let places: Vec<&str> = e.errors().iter().filter_map(|d| d.identity.as_deref()).collect();
+    assert_eq!(places, ["screens/home.dsn#home/a@content.text.weight"]);
+    // The rename writes the renamed thing, which now holds the error, and
+    // the move writes the moved one; the error only moved with it.
+    let a = Target::Thing(at("home/a"));
+    assert_eq!(labels(&e, &Query::RenameName(a.clone())), ["thing-1", "<name>"]);
+    let renamed = apply(&e, Command::Rename(a, "c".into()));
+    let places: Vec<&str> = renamed.errors().iter().filter_map(|d| d.identity.as_deref()).collect();
+    assert_eq!(places, ["screens/home.dsn#home/c@content.text.weight"]);
+    let placement = Placement::Inside(at("home/b"));
+    assert!(labels(&e, &Query::MovePlacement(at("home/a"))).contains(&placement.label()));
+    let moved = apply(&e, Command::Move(at("home/a"), placement));
+    let places: Vec<&str> = moved.errors().iter().filter_map(|d| d.identity.as_deref()).collect();
+    assert_eq!(places, ["screens/home.dsn#home/b/a@content.text.weight"]);
+}
+
 // ---- move (08 §8.3 items 4 and 7) -------------------------------------------------
 
 #[test]
@@ -512,6 +560,20 @@ fn a_renamed_thing_is_renamed_where_it_is_named() {
     assert_eq!(e.selection(), Some(&at("home/title")));
 }
 
+#[test]
+fn a_renamed_thing_is_renamed_in_keys() {
+    // A key argument's `@a` and the thing segment of `events.listen.a.…`
+    // (08 §8.10 item 5).
+    let body = "thing home\n  state.local: { $n = 0 }\n  logic.when(@a.interaction.pointer.hovered): set $n = 1\n  events.listen.a.interaction.pointer.press: set $n = 2\n\n  thing a\n";
+    let e = editor(&[("screens/home.dsn", body)]);
+    let e = apply(&e, Command::Rename(Target::Thing(at("home/a")), "title".into()));
+    assert_eq!(
+        home_text(&e),
+        "thing home\n  state.local: { $n = 0 }\n  logic.when(@title.interaction.pointer.hovered): set $n = 1\n  events.listen.title.interaction.pointer.press: set $n = 2\n\n  thing title\n"
+    );
+    assert!(e.errors().is_empty(), "{:#?}", e.errors());
+}
+
 /// The `<name>` input of a rename of `thing`.
 fn name_input(e: &Editor, thing: &str) -> (Query, Input) {
     let query = Query::RenameName(Target::Thing(at(thing)));
@@ -574,24 +636,29 @@ fn a_typed_value_is_read_as_its_input_and_must_change_the_line() {
 
 #[test]
 fn a_renamed_page_is_renamed_where_it_is_named() {
-    let about = "thing about\n  interaction.pointer.click: navigate home\n\n  thing c\n    label: \"A\"\n    on: true\n    structure.instance: chip\n";
-    let e = editor(&[
-        ("screens/home.dsn", "thing home\n"),
-        ("screens/about.dsn", about),
-        ("templates/chip.dsn", CHIP),
-    ]);
+    let about = "thing about\n  interaction.pointer.click: navigate home\n\n  thing c\n    label: \"A\"\n    on: true\n    structure.instance: chip\n\n  thing d\n    interaction.pointer.click: open home\n";
+    let home = "thing home\n\n  thing t\n    accessibility.relations.labelled-by: @home\n";
+    let chip = format!("{CHIP}\n  thing inner\n    accessibility.relations.labelled-by: @chip\n");
+    let e =
+        editor(&[("screens/home.dsn", home), ("screens/about.dsn", about), ("templates/chip.dsn", &chip)]);
     let e = apply(&e, Command::Rename(Target::Page(Page::screen("home")), "start".into()));
     assert_eq!(e.page(), Some(&Page::screen("start")));
     assert!(file_text(&e, "package.dsn").contains("entry: start"));
-    assert!(file_text(&e, "screens/about.dsn").contains("navigate start"));
-    assert_eq!(file_text(&e, "screens/start.dsn"), "thing start\n");
+    let about = file_text(&e, "screens/about.dsn");
+    assert!(about.contains("navigate start") && about.contains("open start"), "{about}");
+    // `@home` inside the page names its root.
+    assert_eq!(
+        file_text(&e, "screens/start.dsn"),
+        "thing start\n  thing t\n    accessibility.relations.labelled-by: @start\n"
+    );
     let e = apply(&e, Command::Rename(Target::Page(Page::template("chip")), "tag".into()));
     assert!(
         file_text(&e, "screens/about.dsn").contains("structure.instance: tag"),
         "{}",
         file_text(&e, "screens/about.dsn")
     );
-    assert!(file_text(&e, "templates/tag.dsn").starts_with("thing tag\n"));
+    let tag = file_text(&e, "templates/tag.dsn");
+    assert!(tag.starts_with("thing tag\n") && tag.contains("labelled-by: @tag\n"), "{tag}");
     assert!(e.errors().is_empty(), "{:#?}", e.errors());
 }
 
