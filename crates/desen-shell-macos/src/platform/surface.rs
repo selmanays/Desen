@@ -170,9 +170,9 @@ impl Presenter {
                 self.surfaces.push(Surface::new(width, height)?);
                 self.plan.add_buffer()
             }
-            // Every buffer is busy: the one shown longest ago, whose frame
-            // the window server has the least reason to still read.
-            None => self.plan.choose(self.shown, |_| false).ok_or(Error::Nil("a free buffer"))?,
+            // Every other buffer is busy: the one shown longest ago, which
+            // the window server has had the longest to finish reading.
+            None => self.plan.least_recent(self.shown).ok_or(Error::Nil("a free buffer"))?,
         };
         if !self.surfaces[index].copy(pixels, &self.plan.copy_for(index)) {
             return Err(Error::Nil("IOSurfaceLock"));

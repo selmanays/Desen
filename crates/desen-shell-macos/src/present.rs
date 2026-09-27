@@ -2,10 +2,14 @@
 //! few reused buffers (IOSurfaces), and each frame copies only what
 //! changed into the buffer it goes to (09 §3.2 damage).
 //!
-//! A buffer the window server may still be reading is never written, so
-//! a frame goes to another buffer than the one on screen. A buffer that
-//! last held an older frame gets the damage of every frame since then;
-//! when that is too much to know, or the size changed, the whole frame.
+//! A frame never goes to the buffer on screen, nor to one the window
+//! server may still be reading while another is free. When every other
+//! buffer is still in use, the frame goes to the one holding the oldest
+//! frame: what the window server may still read of it can tear, where
+//! skipping the frame would leave the screen stale until the next one.
+//! A buffer that last held an older frame gets the damage of every frame
+//! since then; when that is too much to know, or the size changed, the
+//! whole frame.
 
 #![forbid(unsafe_code)]
 
@@ -82,6 +86,13 @@ impl DamagePlan {
     /// other one is busy.
     pub fn choose(&self, shown: Option<usize>, busy: impl Fn(usize) -> bool) -> Option<usize> {
         (0..self.held.len()).filter(|&i| Some(i) != shown && !busy(i)).max_by_key(|&i| self.held[i])
+    }
+
+    /// The buffer to write when every one but `shown` is busy: the one
+    /// holding the oldest frame, which the window server has had the
+    /// longest to finish reading. `None` with no other buffer.
+    pub fn least_recent(&self, shown: Option<usize>) -> Option<usize> {
+        (0..self.held.len()).filter(|&i| Some(i) != shown).min_by_key(|&i| self.held[i])
     }
 
     /// What buffer `index` needs to hold the new frame.
@@ -239,6 +250,22 @@ mod tests {
         assert_eq!(plan.choose(Some(b), |i| i == a), Some(c));
         assert_eq!(plan.choose(Some(b), |i| i != b), None);
         assert_eq!(plan.choose(None, |_| false), Some(b));
+    }
+
+    #[test]
+    fn when_every_buffer_is_busy_the_one_shown_longest_ago_is_written() {
+        let mut plan = DamagePlan::new();
+        plan.frame((4, 4), &[]);
+        let (a, b, c) = (plan.add_buffer(), plan.add_buffer(), plan.add_buffer());
+        for buffer in [a, b, c] {
+            plan.filled(buffer);
+            plan.frame((4, 4), &[rect(0, 0, 1, 1)]);
+        }
+        // c is on screen, a and b are still read.
+        assert_eq!(plan.choose(Some(c), |_| true), None);
+        assert_eq!(plan.least_recent(Some(c)), Some(a));
+        assert_eq!(plan.least_recent(Some(a)), Some(b), "never the one on screen");
+        assert_eq!(DamagePlan::new().least_recent(None), None);
     }
 
     #[test]
