@@ -12,6 +12,7 @@ crate-type = ["cdylib", "rlib"]
 desen-frame.workspace = true
 desen-core.workspace = true
 desen-render-cpu.workspace = true
+desen-shell.workspace = true
 
 [lints]
 workspace = true

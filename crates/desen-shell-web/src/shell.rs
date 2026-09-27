@@ -1,80 +1,26 @@
 //! One engine instance behind the page.
 //!
-//! The shell owns the core and the renderer through two small traits so it
-//! can be driven and tested without either: [`Core`] is the message-stream
-//! API of spec 09 §4–§6, [`Raster`] turns a Frame into pixels.
+//! The shell is the shared [`Host`] plus the page's side of it: it decodes
+//! wire messages, keeps the last frame as the straight-alpha pixels a
+//! canvas `ImageData` takes, and encodes the outputs. The core and the
+//! renderer are reached through [`Core`] and [`Raster`], so the shell can
+//! be driven and tested without either.
 
 #![forbid(unsafe_code)]
 
-use desen_frame::{CursorImage, Frame, Load, Message, MessageBody, Size};
+use desen_frame::{Load, Message, MessageBody, Size};
+use desen_shell::host::{FrameReport, Host, HostOutput};
 
-use crate::pixels::{buffer_len, pixel_rect, unpremultiply_rect};
-use crate::wire::{
-    Bitmap, CursorBitmap, FrameReport, Output, PixelRect, ShellRequest, TickReport, decode_message,
-    encode_output_into,
-};
+use crate::pixels::{unpremultiply, unpremultiply_rect};
+use crate::wire::{Output, ShellRequest, decode_message, encode_output_into};
 
-/// The core's answer to one message.
-pub use desen_core::engine::Reply;
-
-/// The engine as a shell drives it (spec 09 §4–§6).
-pub trait Core {
-    fn send(&mut self, message: Message) -> Reply;
-}
-
-impl Core for desen_core::engine::Engine {
-    fn send(&mut self, message: Message) -> Reply {
-        desen_core::engine::Engine::send(self, message)
-    }
-}
-
-/// A renderer (spec 09 §3).
-pub trait Raster {
-    /// Paints `frame` into `pixels`: premultiplied RGBA8, row-major,
-    /// `frame.size` large. The buffer holds the previous frame of the same
-    /// size, so only the damage needs painting.
-    fn render(&mut self, frame: &Frame, pixels: &mut [u8]);
-}
-
-/// Cursor images larger than this on either side are not rasterized.
-pub const MAX_CURSOR_SIDE: u32 = 512;
-
-/// More damage rectangles than this are merged into their bounding box.
-const MAX_DAMAGE_RECTS: usize = 32;
-
-/// A premultiplied render target and its size.
-struct Target {
-    size: Size,
-    pixels: Vec<u8>,
-}
-
-impl Target {
-    fn empty() -> Self {
-        Target { size: Size::default(), pixels: Vec::new() }
-    }
-
-    /// Resizes to `size` (clearing the pixels) when it differs; returns
-    /// whether it did, or `None` when the size is not allowed.
-    fn fit(&mut self, size: Size) -> Option<bool> {
-        let len = buffer_len(size)?;
-        if size == self.size && self.pixels.len() == len {
-            return Some(false);
-        }
-        self.size = size;
-        self.pixels = vec![0; len];
-        Some(true)
-    }
-}
+pub use desen_shell::host::{Core, MAX_CURSOR_SIDE, Reply};
+pub use desen_shell::raster::Raster;
 
 pub struct Shell {
-    core: Box<dyn Core>,
-    raster: Box<dyn Raster>,
-    cursor_raster: Box<dyn Raster>,
-    last_t: f64,
-    target: Target,
+    host: Host,
     /// The last frame as straight-alpha RGBA8, what the page copies.
     present: Vec<u8>,
-    cursor_target: Target,
     output: Vec<u8>,
 }
 
@@ -82,23 +28,24 @@ impl Shell {
     /// `cursor_raster` renders the small cursor Frames (spec 09 §5.8), a
     /// stream separate from the window's.
     pub fn new(core: Box<dyn Core>, raster: Box<dyn Raster>, cursor_raster: Box<dyn Raster>) -> Shell {
-        Shell {
-            core,
-            raster,
-            cursor_raster,
-            last_t: 0.0,
-            target: Target::empty(),
-            present: Vec::new(),
-            cursor_target: Target::empty(),
-            output: Vec::new(),
-        }
+        Shell { host: Host::new(core, raster, cursor_raster), present: Vec::new(), output: Vec::new() }
     }
 
     /// Sends one message and returns the encoded [`Output`].
-    pub fn send(&mut self, mut message: Message) -> &[u8] {
-        message.t = self.clamp_time(message.t);
-        let reply = self.core.send(message);
-        let output = self.answer(reply);
+    pub fn send(&mut self, message: Message) -> &[u8] {
+        let output = match self.host.send(message) {
+            HostOutput::None => Output::None,
+            HostOutput::Load(result) => Output::Load(result),
+            HostOutput::Tick(mut tick) => {
+                if let Some(frame) = &tick.frame {
+                    self.present(frame);
+                }
+                for request in &mut tick.requests {
+                    straighten_cursor(request);
+                }
+                Output::Tick(tick)
+            }
+        };
         self.encode(&output)
     }
 
@@ -130,16 +77,7 @@ impl Shell {
     }
 
     pub fn size(&self) -> Size {
-        self.target.size
-    }
-
-    /// Spec 09 §4.1 item 2: `t` never decreases; a smaller or non-finite
-    /// value is clamped to the previous one.
-    fn clamp_time(&mut self, t: f64) -> f64 {
-        if t.is_finite() && t > self.last_t {
-            self.last_t = t;
-        }
-        self.last_t
+        self.host.size()
     }
 
     fn encode(&mut self, output: &Output) -> &[u8] {
@@ -147,87 +85,27 @@ impl Shell {
         &self.output
     }
 
-    fn answer(&mut self, reply: Reply) -> Output {
-        match reply {
-            Reply::None => Output::None,
-            Reply::Load(result) => Output::Load(result),
-            Reply::Tick(tick) => {
-                let tick = *tick;
-                let frame = tick.frame.and_then(|frame| self.render(&frame));
-                let cursor_raster = &mut self.cursor_raster;
-                let cursor_target = &mut self.cursor_target;
-                let mut rasterize =
-                    |image: &CursorImage| rasterize_cursor(cursor_raster.as_mut(), cursor_target, image);
-                let requests = tick
-                    .requests
-                    .into_iter()
-                    .map(|r| ShellRequest::from_request(r, &mut rasterize))
-                    .collect();
-                Output::Tick(TickReport {
-                    frame,
-                    requests,
-                    inputs: tick.inputs,
-                    schedule: tick.schedule,
-                    diagnostics: tick.diagnostics,
-                })
-            }
+    /// Brings the frame's damage into the presented buffer. A new size
+    /// damages the whole frame, so a reallocated buffer is filled at once.
+    fn present(&mut self, frame: &FrameReport) {
+        let pixels = self.host.pixels();
+        if self.present.len() != pixels.len() {
+            self.present = vec![0; pixels.len()];
         }
-    }
-
-    /// Renders `frame` and brings its damage into the presented buffer.
-    /// A frame whose size cannot be allocated is dropped.
-    fn render(&mut self, frame: &Frame) -> Option<FrameReport> {
-        let size = frame.size;
-        let resized = self.target.fit(size)?;
-        if resized {
-            self.present = vec![0; self.target.pixels.len()];
+        for rect in &frame.damage {
+            unpremultiply_rect(pixels, &mut self.present, frame.width, *rect);
         }
-        self.raster.render(frame, &mut self.target.pixels);
-        let full = PixelRect { x: 0, y: 0, width: size.width, height: size.height };
-        let mut damage: Vec<PixelRect> = if resized {
-            vec![full]
-        } else {
-            frame.damage.iter().filter_map(|rect| pixel_rect(*rect, size)).collect()
-        };
-        if damage.len() > MAX_DAMAGE_RECTS {
-            damage = vec![bounding_box(&damage)];
-        }
-        if size.width == 0 || size.height == 0 {
-            damage.clear();
-        }
-        for rect in &damage {
-            unpremultiply_rect(&self.target.pixels, &mut self.present, size.width, *rect);
-        }
-        Some(FrameReport { width: size.width, height: size.height, damage })
     }
 }
 
-fn bounding_box(rects: &[PixelRect]) -> PixelRect {
-    let x0 = rects.iter().map(|r| r.x).min().unwrap_or(0);
-    let y0 = rects.iter().map(|r| r.y).min().unwrap_or(0);
-    let x1 = rects.iter().map(|r| r.x + r.width).max().unwrap_or(0);
-    let y1 = rects.iter().map(|r| r.y + r.height).max().unwrap_or(0);
-    PixelRect { x: x0, y: y0, width: x1 - x0, height: y1 - y0 }
-}
-
-fn rasterize_cursor(
-    raster: &mut dyn Raster,
-    target: &mut Target,
-    image: &CursorImage,
-) -> Option<CursorBitmap> {
-    let size = image.frame.size;
-    if size.width == 0 || size.height == 0 || size.width > MAX_CURSOR_SIDE || size.height > MAX_CURSOR_SIDE {
-        return None;
+/// A cursor image crosses the wire as straight alpha.
+fn straighten_cursor(request: &mut ShellRequest) {
+    if let ShellRequest::Cursor { image: Some(cursor), .. } = request {
+        for pixel in cursor.bitmap.pixels.chunks_exact_mut(4) {
+            let straight = unpremultiply([pixel[0], pixel[1], pixel[2], pixel[3]]);
+            pixel.copy_from_slice(&straight);
+        }
     }
-    target.fit(size)?;
-    raster.render(&image.frame, &mut target.pixels);
-    let mut pixels = vec![0; target.pixels.len()];
-    let full = PixelRect { x: 0, y: 0, width: size.width, height: size.height };
-    unpremultiply_rect(&target.pixels, &mut pixels, size.width, full);
-    Some(CursorBitmap {
-        bitmap: Bitmap { width: size.width, height: size.height, pixels },
-        hotspot: image.hotspot,
-    })
 }
 
 #[cfg(test)]
@@ -238,7 +116,8 @@ mod tests {
     use desen_frame::*;
 
     use super::*;
-    use crate::wire::{decode_output, encode_message};
+    use crate::pixels::{PixelRect, pixel_rect};
+    use crate::wire::{Bitmap, CursorBitmap, TickReport, decode_output, encode_message};
 
     /// Records every message and answers from a script.
     struct ScriptedCore {

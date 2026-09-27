@@ -28,10 +28,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "desen-shell"
+version = "0.1.0"
+dependencies = [
+ "desen-core",
+ "desen-frame",
+ "desen-render-cpu",
+]
+
+[[package]]
 name = "desen-shell-web"
 version = "0.1.0"
 dependencies = [
  "desen-core",
  "desen-frame",
  "desen-render-cpu",
+ "desen-shell",
 ]

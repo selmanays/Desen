@@ -2,14 +2,17 @@
 //!
 //! This is the core's reply as the page needs it: the Frame is already
 //! rendered, so only its size and damaged pixel rectangles cross; a cursor
-//! image crosses as straight-alpha pixels.
+//! image crosses as straight-alpha pixels. The types are the host's
+//! (`desen_shell::host`); this module only encodes them.
 
 #![forbid(unsafe_code)]
 
 use desen_frame::{
-    Cursor, EditCommand, EditMenuKind, InputResult, LoadFailure, LoadResult, Point, Rect, Request,
-    RuntimeDiagnostic, Schedule, Severity, TextInputPhase, TextInputSession, TextInputType,
+    Cursor, EditCommand, EditMenuKind, InputResult, LoadFailure, LoadResult, Rect, RuntimeDiagnostic,
+    Schedule, Severity, TextInputPhase, TextInputSession, TextInputType,
 };
+pub use desen_shell::host::{Bitmap, CursorBitmap, FrameReport, ShellRequest, TickReport};
+pub use desen_shell::pixels::PixelRect;
 
 use super::codec::{Reader, WireError, WireResult, Writer, impl_code};
 use super::message::{read_point, read_range, write_point, write_range};
@@ -20,100 +23,6 @@ impl_code!(EditMenuKind, "edit menu kind", [Menu, Callout]);
 impl_code!(EditCommand, "edit command", [Cut, Copy, Paste, SelectAll]);
 impl_code!(TextInputPhase, "text input phase", [Open, Update, Close]);
 impl_code!(TextInputType, "text input type", [Line, Multiline]);
-
-/// A rectangle of whole device pixels inside the frame.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct PixelRect {
-    pub x: u32,
-    pub y: u32,
-    pub width: u32,
-    pub height: u32,
-}
-
-/// A rendered frame: the pixel buffer now holds it and `damage` lists the
-/// rectangles the page must copy.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct FrameReport {
-    pub width: u32,
-    pub height: u32,
-    pub damage: Vec<PixelRect>,
-}
-
-/// Straight-alpha RGBA8 pixels, row-major.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Bitmap {
-    pub width: u32,
-    pub height: u32,
-    pub pixels: Vec<u8>,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct CursorBitmap {
-    pub bitmap: Bitmap,
-    /// Device px inside the bitmap.
-    pub hotspot: Point,
-}
-
-/// A request as the page receives it: `desen_frame::Request` with the
-/// cursor image rasterized.
-#[derive(Debug, Clone, PartialEq)]
-pub enum ShellRequest {
-    StorageWrite { key: [u8; 32], value: Vec<u8> },
-    StorageDelete { key: [u8; 32] },
-    ClipboardWrite { text: String },
-    ClipboardRead { id: u64 },
-    OpenUrl { url: String },
-    Cursor { kind: Cursor, image: Option<CursorBitmap> },
-    EditMenu { kind: EditMenuKind, position: Point, anchor: Rect, commands: Vec<EditCommand> },
-    EditMenuClose,
-    TextInput(TextInputSession),
-    Window { id: u64, title: Option<String>, fullscreen: Option<bool> },
-    RequestCancel { id: u64 },
-    FileOpen { id: u64, multiple: bool, accept: Vec<String> },
-    FileSave { id: u64, name: String, content: Option<Vec<u8>>, url: Option<String> },
-    HttpCancel { id: u64 },
-    ImageFetch { id: u64, url: String },
-}
-
-impl ShellRequest {
-    /// Converts a core request; `rasterize` renders a cursor image and may
-    /// fail, in which case the cursor request carries no image.
-    pub fn from_request(
-        request: Request,
-        rasterize: &mut dyn FnMut(&desen_frame::CursorImage) -> Option<CursorBitmap>,
-    ) -> ShellRequest {
-        match request {
-            Request::StorageWrite { key, value } => ShellRequest::StorageWrite { key, value },
-            Request::StorageDelete { key } => ShellRequest::StorageDelete { key },
-            Request::ClipboardWrite { text } => ShellRequest::ClipboardWrite { text },
-            Request::ClipboardRead { id } => ShellRequest::ClipboardRead { id },
-            Request::OpenUrl { url } => ShellRequest::OpenUrl { url },
-            Request::Cursor { kind, image } => {
-                ShellRequest::Cursor { kind, image: image.and_then(|image| rasterize(&image)) }
-            }
-            Request::EditMenu { kind, position, anchor, commands } => {
-                ShellRequest::EditMenu { kind, position, anchor, commands }
-            }
-            Request::EditMenuClose => ShellRequest::EditMenuClose,
-            Request::TextInput(session) => ShellRequest::TextInput(session),
-            Request::Window { id, title, fullscreen } => ShellRequest::Window { id, title, fullscreen },
-            Request::RequestCancel { id } => ShellRequest::RequestCancel { id },
-            Request::FileOpen { id, multiple, accept } => ShellRequest::FileOpen { id, multiple, accept },
-            Request::FileSave { id, name, content, url } => ShellRequest::FileSave { id, name, content, url },
-            Request::HttpCancel { id } => ShellRequest::HttpCancel { id },
-            Request::ImageFetch { id, url } => ShellRequest::ImageFetch { id, url },
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Default)]
-pub struct TickReport {
-    pub frame: Option<FrameReport>,
-    pub requests: Vec<ShellRequest>,
-    pub inputs: Vec<InputResult>,
-    pub schedule: Schedule,
-    pub diagnostics: Vec<RuntimeDiagnostic>,
-}
 
 /// Everything one call into the module can answer.
 #[derive(Debug, Clone, PartialEq)]
