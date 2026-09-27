@@ -182,10 +182,27 @@ pub(super) struct ScrollHold {
     /// change of either is applied (schema/00 §9.2).
     seen_offset: Option<Value>,
     seen_zoom: Option<Value>,
+    /// Where the two leaves came from when last seen.
+    sources: Option<ScrollSources>,
+    /// The effective offset and zoom of the last layout that laid the
+    /// scroller out, whatever their leaves' sources.
+    effective: Option<(layout::Point, f64)>,
 }
 
 impl ScrollHold {
     fn sync(&mut self, offset: Value, zoom: Value, sources: ScrollSources) {
+        // A one-way leaf whose line stops assigning it goes on from its
+        // last effective value, which the engine now holds as its own
+        // (schema/00 §9.3 item 5); the sync step writes it to the leaf.
+        if let (Some(before), Some((effective_offset, effective_zoom))) = (self.sources, self.effective) {
+            if before.offset_one_way() && !sources.offset_one_way() {
+                self.offset = Some(effective_offset);
+            }
+            if before.zoom_one_way() && !sources.zoom_one_way() {
+                self.zoom = Some(effective_zoom);
+            }
+        }
+        self.sources = Some(sources);
         if self.seen_offset.as_ref() != Some(&offset) {
             // Before any change the engine keeps no offset for an
             // uncontrolled scroller, so an `rtl` one starts at its end (S4);
@@ -429,6 +446,7 @@ impl Pipeline {
             }
             let Some(state) = self.layout.node(entry.node).and_then(|n| n.scroll) else { continue };
             let Some(hold) = self.scroll.get_mut(&entry.thing) else { continue };
+            hold.effective = Some((state.offset, state.zoom));
             let mut style = self.tree.style_mut(entry.node).and_then(|s| s.scroll.as_mut());
             if !sources.offset_one_way() {
                 hold.offset = Some(state.offset);

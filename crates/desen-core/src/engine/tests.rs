@@ -1867,3 +1867,63 @@ fn an_input_released_by_its_line_keeps_its_last_value() {
     tick(&mut engine, 5.5);
     assert_eq!(shown(&mut engine, "shown"), text("abcx"), "and edits go on from it");
 }
+
+/// schema/00 §9.3 item 5: a scroller whose offset line stops assigning it
+/// stays at its last effective offset, the one after the clamp, and the
+/// engine holds and scrolls on from there.
+#[test]
+fn a_scroller_released_by_its_line_keeps_its_last_offset() {
+    let mut app = String::from(
+        "thing app\n  geometry.size: fill\n  state.local: { $pinned = true }\n\n  thing release\n    \
+         geometry.size.width: 100\n    geometry.size.height: 40\n    \
+         interaction.pointer.click: set $pinned = false\n\n  thing list\n    geometry.size.width: 200\n    \
+         geometry.size.height: 100\n    scroll.scrollable: true\n    \
+         scroll.offset: $pinned ? { x: 0, y: 5000 } : none\n",
+    );
+    for name in ["a", "b", "c", "d", "e", "f", "g", "h"] {
+        app.push_str(&format!(
+            "\n    thing {name}\n      geometry.size.width: 100\n      geometry.size.height: 50\n"
+        ));
+    }
+    let mut engine = running_app(&app);
+    let list = engine.find("screens/app.dsn#app/list").unwrap();
+    let a = engine.find("screens/app.dsn#app/list/a").unwrap();
+    let top = bounds(&engine, list).y;
+    // Eight 50 px rows in 100 px: the offset clamps to 300.
+    assert_eq!(bounds(&engine, a).y, top - 300.0);
+    click(&mut engine, 3.0, 1, 5.0, 5.0);
+    tick(&mut engine, 3.5);
+    assert_eq!(bounds(&engine, a).y, top - 300.0, "released, the scroller stays");
+    let geometry = engine.pipeline.geometry();
+    let offset = engine.program.leaf(&geometry, list, crate::leaf!("scroll.offset"));
+    assert_eq!(offset, pipeline::point_value(0.0, 300.0), "the engine holds the effective offset");
+    engine.send(wheel_at(4.0, 3, (50.0, top as f32 + 50.0), (0.0, -70.0), Modifiers::default()));
+    tick(&mut engine, 4.5);
+    assert_eq!(bounds(&engine, a).y, top - 230.0, "and scrolls on from it");
+}
+
+/// schema/00 §9.3 item 5: a zoom whose line stops assigning it stays at its
+/// last effective value, the one after the clamp to its range.
+#[test]
+fn a_zoom_released_by_its_line_keeps_its_last_value() {
+    let mut engine = running_app(
+        "thing app\n  geometry.size: fill\n  state.local: { $pinned = true }\n\n  thing release\n    \
+         geometry.size.width: 100\n    geometry.size.height: 40\n    \
+         interaction.pointer.click: set $pinned = false\n\n  thing canvas\n    geometry.size.width: 200\n    \
+         geometry.size.height: 100\n    scroll.scrollable: true\n    scroll.zoom.min: 1\n    \
+         scroll.zoom.max: 2\n    scroll.zoom.value: $pinned ? 5 : none\n\n    thing board\n      \
+         geometry.size.width: 400\n      geometry.size.height: 400\n",
+    );
+    let canvas = engine.find("screens/app.dsn#app/canvas").unwrap();
+    let zoom = |engine: &Engine| {
+        let node = engine.pipeline.node_of(canvas).unwrap();
+        engine.pipeline.layout().node(node).unwrap().scroll.unwrap().zoom
+    };
+    assert_eq!(zoom(&engine), 2.0, "the zoom clamps to its range");
+    click(&mut engine, 3.0, 1, 5.0, 5.0);
+    tick(&mut engine, 3.5);
+    assert_eq!(zoom(&engine), 2.0, "released, the scroller keeps it");
+    let geometry = engine.pipeline.geometry();
+    let value = engine.program.leaf(&geometry, canvas, crate::leaf!("scroll.zoom.value"));
+    assert_eq!(value, n(2.0), "the engine holds the effective zoom");
+}
