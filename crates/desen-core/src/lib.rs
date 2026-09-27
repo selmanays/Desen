@@ -23,6 +23,7 @@
 #![forbid(unsafe_code)]
 
 pub mod diag;
+pub mod interaction;
 pub mod layout;
 pub mod paint;
 pub mod reactive;
