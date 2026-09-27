@@ -4,7 +4,8 @@
 //! or correctly rounded on every platform (`+ - * /`, `sqrt`, `floor`,
 //! `ceil`, `trunc`, `abs`), so results are bit-identical everywhere. The
 //! transcendental functions are ports of FreeBSD msun / musl (fdlibm); their
-//! error is below one ulp. Nothing calls the platform libm.
+//! error is at most one ulp (two for `atan2_degrees`). No transcendental
+//! function comes from the platform libm.
 //!
 //! The functions follow C99 Annex F for special values (NaN, infinities,
 //! signed zeros). The runtime turns non-finite results into R7004 and `-0`

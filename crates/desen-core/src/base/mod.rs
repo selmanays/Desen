@@ -1,8 +1,9 @@
 //! Self-written foundations with no Desen semantics.
 //!
 //! Everything here is deterministic and platform independent: the engine
-//! version pins these algorithms (spec 07 §14.7), so no module calls the
-//! platform's libm or C library.
+//! version pins these algorithms (spec 07 §14.7). Only exact or correctly
+//! rounded IEEE-754 operations come from the platform; transcendental math
+//! and number text are written here.
 
 pub mod archive;
 pub mod json;
