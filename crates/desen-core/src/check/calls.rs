@@ -110,6 +110,7 @@ impl<'a> Checker<'a> {
             }
         }
         // Plain arguments are typed once; lambdas after an overload is chosen.
+        let before = self.unresolved;
         let arg_types: Vec<Option<Type>> = args
             .iter()
             .map(|a| {
@@ -120,13 +121,16 @@ impl<'a> Checker<'a> {
                 }
             })
             .collect();
+        // Lambda parameters typed from arguments that met an unresolved
+        // node may stand for it.
+        let args_unresolved = self.unresolved != before;
         let mut lit_error = false;
         for overload in overloads {
             if !overload.accepts_count(args.len()) {
                 continue;
             }
             if let Some(vars) = self.try_overload(overload, args, &arg_types, tree, &mut lit_error) {
-                return self.finish_call(at, overload, args, &arg_types, vars, cx);
+                return self.finish_call(at, overload, args, &arg_types, vars, args_unresolved, cx);
             }
         }
         if lit_error {
@@ -164,7 +168,7 @@ impl<'a> Checker<'a> {
         // Keep checking inside lambdas with unknown parameter types.
         for arg in args {
             if let Some(Node::Lambda { params, body }) = arg.as_node() {
-                self.lambda(arg, params, body, &[Type::Any, Type::Number], None, cx);
+                self.lambda(arg, params, body, &[Type::Any, Type::Number], None, true, cx);
             }
         }
         Type::Any
@@ -236,6 +240,8 @@ impl<'a> Checker<'a> {
     }
 
     /// Checks the chosen overload's arguments for real and types the result.
+    /// `args_unresolved` says the plain arguments met an unresolved node.
+    #[allow(clippy::too_many_arguments)]
     fn finish_call(
         &mut self,
         at: &Value,
@@ -243,6 +249,7 @@ impl<'a> Checker<'a> {
         args: &[Value],
         arg_types: &[Option<Type>],
         mut vars: Vars,
+        args_unresolved: bool,
         cx: &Cx,
     ) -> Type {
         let _ = at;
@@ -266,7 +273,15 @@ impl<'a> Checker<'a> {
                     let Some(Node::Lambda { params, body }) = arg.as_node() else { continue };
                     let first = subst(p, &vars);
                     let want = if has_vars(result) { None } else { Some(subst(result, &vars)) };
-                    let got = self.lambda(arg, params, body, &[first, Type::Number], want.as_ref(), cx);
+                    let got = self.lambda(
+                        arg,
+                        params,
+                        body,
+                        &[first, Type::Number],
+                        want.as_ref(),
+                        args_unresolved,
+                        cx,
+                    );
                     if want.is_none() {
                         self.bind(result, &got, &mut vars, 0);
                     }
@@ -278,6 +293,8 @@ impl<'a> Checker<'a> {
     }
 
     /// Checks a lambda with parameter types; returns its body's type.
+    /// `unresolved` says the parameter types came with an unresolved node.
+    #[allow(clippy::too_many_arguments)]
     pub fn lambda(
         &mut self,
         at: &Value,
@@ -285,6 +302,7 @@ impl<'a> Checker<'a> {
         body: &Value,
         types: &[Type],
         result: Option<&Type>,
+        unresolved: bool,
         cx: &Cx,
     ) -> Type {
         if params.is_empty() || params.len() > 2 {
@@ -294,7 +312,7 @@ impl<'a> Checker<'a> {
         for (i, name) in params.iter().enumerate() {
             self.declare_local(name, at, cx);
             let ty = types.get(i).cloned().unwrap_or(Type::Any);
-            self.push_local(name.clone(), ty, LocalKind::Lambda);
+            self.push_local(name.clone(), ty, LocalKind::Lambda, unresolved);
         }
         let ty = self.expr(body, result, cx);
         self.locals.truncate(mark);

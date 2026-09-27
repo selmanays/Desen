@@ -90,13 +90,18 @@ impl<'a> Checker<'a> {
             if !self.loose && !self.site_unknown(cx) {
                 self.report("D1006", format!("`${name}` is not declared here."), At::Value(at));
             }
+            self.note_unresolved();
             return Type::Any;
         };
         let ty = match binding {
             Binding::Local { index, .. } => {
                 let Some(local) = self.locals.get_mut(index) else { return Type::Any };
                 local.read = true;
-                local.ty.clone()
+                let (ty, unresolved) = (local.ty.clone(), local.unresolved);
+                if unresolved {
+                    self.note_unresolved();
+                }
+                ty
             }
             Binding::Alias { site, item } => {
                 self.check_limits_alias(site, cx);
@@ -150,20 +155,29 @@ impl<'a> Checker<'a> {
     /// The type of a declaration, computed once (05 §5.7).
     pub fn decl_type(&mut self, site: Site, index: usize) -> Type {
         match self.decl_types.get(&(site, index)) {
-            Some(Lazy::Done(t)) => return t.clone(),
+            Some(Lazy::Done(t, unresolved)) => {
+                let (t, unresolved) = (t.clone(), *unresolved);
+                if unresolved {
+                    self.note_unresolved();
+                }
+                return t;
+            }
             Some(Lazy::Computing) => {
                 // Reported where the walk reaches the entry (types are
                 // computed quietly).
                 self.cycles.insert((site, index));
+                self.note_unresolved();
                 return Type::Any;
             }
             None => {}
         }
         self.decl_types.insert((site, index), Lazy::Computing);
+        let before = self.unresolved;
         self.quiet += 1;
         let ty = self.compute_decl_type(site, index);
         self.quiet -= 1;
-        self.decl_types.insert((site, index), Lazy::Done(ty.clone()));
+        let unresolved = self.unresolved != before;
+        self.decl_types.insert((site, index), Lazy::Done(ty.clone(), unresolved));
         ty
     }
 
@@ -215,14 +229,20 @@ impl<'a> Checker<'a> {
     /// The element and index types of a thing's `structure.each` (05 §5.7).
     pub fn each_types(&mut self, site: Site) -> (Type, Type) {
         let computed = match self.each_types.get(&site) {
-            Some(Lazy::Done(t)) => Some(t.clone()),
-            Some(Lazy::Computing) => Some(Type::Any),
+            Some(Lazy::Done(t, unresolved)) => Some((t.clone(), *unresolved)),
+            Some(Lazy::Computing) => Some((Type::Any, true)),
             None => None,
         };
         let source_ty = match computed {
-            Some(t) => t,
+            Some((t, unresolved)) => {
+                if unresolved {
+                    self.note_unresolved();
+                }
+                t
+            }
             None => {
                 self.each_types.insert(site, Lazy::Computing);
+                let before = self.unresolved;
                 let source = self
                     .model
                     .and_then(|m| m.thing(site.tree, site.thing))
@@ -239,7 +259,8 @@ impl<'a> Checker<'a> {
                     }
                     None => Type::Any,
                 };
-                self.each_types.insert(site, Lazy::Done(ty.clone()));
+                let unresolved = self.unresolved != before;
+                self.each_types.insert(site, Lazy::Done(ty.clone(), unresolved));
                 ty
             }
         };
@@ -270,6 +291,11 @@ impl<'a> Checker<'a> {
     pub fn thing_named(&mut self, at: &Value, name: &str, keys: &[Value], cx: &Cx) -> Type {
         for key in keys {
             self.expr(key, None, cx);
+        }
+        // `check-value` does not resolve `@name` (05 §15.9).
+        if self.loose {
+            self.note_unresolved();
+            return Type::Any;
         }
         let Some(site) = cx.site else { return Type::optional(Type::Thing) };
         let Some(model) = self.model else { return Type::optional(Type::Thing) };
@@ -375,6 +401,7 @@ impl<'a> Checker<'a> {
     /// `var(c.e)` (05 §6.8).
     pub fn variable(&mut self, at: &Value, collection: &str, entry: &str) -> Type {
         if self.loose {
+            self.note_unresolved();
             return Type::Any;
         }
         let Some(model) = self.model else { return Type::Any };
@@ -401,6 +428,7 @@ impl<'a> Checker<'a> {
     pub fn state_of(&mut self, at: &Value, target: &Value, name: &str, cx: &Cx) -> Type {
         let receiver = self.expr(target, None, cx);
         if self.loose {
+            self.note_unresolved();
             return Type::Any;
         }
         let Some(Node::Thing { name: thing, .. }) = target.as_node() else {

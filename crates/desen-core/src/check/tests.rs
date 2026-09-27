@@ -178,6 +178,52 @@ fn line_values() {
     );
 }
 
+/// The ranges of engine record fields (schema/00 §13.2 item 4).
+#[test]
+fn engine_field_ranges() {
+    expect_home(
+        "D2108",
+        "  appearance.fill.gradient: { kind: linear, stops: [{ at: 2, color: #000000 }] }\n",
+    );
+    // The diagnostic points at the field's value.
+    let shadow = check_value("appearance.effect.shadow", "[{ blur: -4, color: #000000 }]");
+    let [d] = shadow.diagnostics.as_slice() else { panic!("{}", show(&shadow.diagnostics)) };
+    assert_eq!(d.location.map(|l| (l.line, l.column, l.end_column)), Some((1, 10, 12)));
+    for (key, source) in [
+        ("appearance.fill.gradient", "{ kind: linear, stops: [{ at: 2, color: #000000 }] }"),
+        ("appearance.border.color", "{ kind: radial, stops: [{ at: -0.5, color: #000000 }] }"),
+        ("appearance.effect.mask", "{ kind: linear, stops: [{ at: 1.5, color: #000000 }] }"),
+        ("motion.animation.easing", "{ x1: 2, y1: 0, x2: 0.5, y2: 1 }"),
+        ("motion.transition.easing", "{ x1: 0.5, y1: 0, x2: -1, y2: 1 }"),
+        ("motion.keyframes", "[{ at: 0, values: {}, easing: { x1: 3, y1: 0, x2: 0, y2: 1 } }]"),
+        ("motion.keyframes", "[{ at: 2, values: {} }]"),
+        ("appearance.effect.shadow", "[{ y: 2, blur: -4, color: #000000 }]"),
+        ("appearance.effect.filter", "[{ kind: grayscale, amount: 2 }]"),
+        ("appearance.effect.filter", "[{ kind: brightness, amount: -1 }]"),
+        ("content.canvas", "[{ kind: rect, opacity: 2 }]"),
+        ("content.canvas", "[{ kind: rect, stroke-width: -1 }]"),
+        ("content.canvas", "[{ kind: rect, radius: -2 }]"),
+        ("content.canvas", "[{ kind: rect, fill: { kind: linear, stops: [{ at: 3, color: #000000 }] } }]"),
+        ("appearance.effect.shadow", "[{ blur: -4, color: $c }]"),
+    ] {
+        let codes = value_codes(key, source);
+        assert_eq!(codes, ["D2108"], "{key}: {source}");
+    }
+    for (key, source) in [
+        (
+            "appearance.fill.gradient",
+            "{ kind: linear, stops: [{ at: 0, color: #000000 }, { at: 1, color: #FFFFFF }] }",
+        ),
+        ("motion.animation.easing", "{ x1: 0.2, y1: -1, x2: 0.8, y2: 2 }"),
+        ("appearance.effect.shadow", "[{ x: -2, y: -2, blur: 0, spread: -1, color: #000000 }]"),
+        ("appearance.effect.filter", "[{ kind: brightness, amount: 2 }, { kind: hue-rotate, amount: -400 }]"),
+        ("content.canvas", "[{ kind: rect, opacity: 1, radius: 0, stroke-width: 2 }]"),
+    ] {
+        let codes = value_codes(key, source);
+        assert!(codes.is_empty(), "{key}: {source}: {codes:?}");
+    }
+}
+
 #[test]
 fn static_leaves() {
     expect(
@@ -282,10 +328,51 @@ fn operators() {
     expect_home("D2509", "  content.text.value: Foo\n");
     expect_home("D2503", "  state.derived: { $a = $b + 1, $b = $a + 1 }\n");
     expect_home("D2503", "  geometry.size.width: self.geometry.size.width\n");
+    // `.parent` is the parent relation: its leaf is not this line's (05 §6.11).
+    clean_home("  thing child\n    geometry.size.width: self.parent.geometry.size.width\n");
     expect_home(
         "D2704",
         "  state.local: { $l: list<text> = [] }\n  content.text.value: $l[tree id: \"x\"] ?? \"\"\n",
     );
+}
+
+/// A node that does not resolve or type is `any` only for the checks that
+/// contain it: no D2507 or D2302 has it as its only cause (10 §2.5 item 4).
+#[test]
+fn unresolved_operands_cause_nothing_more() {
+    let codes = |body: &str| -> Vec<&'static str> {
+        run(&[("screens/home.dsn", &home(body))]).iter().map(|d| d.code).collect()
+    };
+    for (body, want) in [
+        ("  existence.visible: $nope > $nada\n", vec!["D1006", "D1006"]),
+        ("  geometry.size.height: match $nope { sm: 28, md: 36, lg: 44 }\n", vec!["D1006"]),
+        (
+            "  state.local: { $a: any }\n  state.derived: { $d = $nope, $e = $d + $a }\n  geometry.size.width: $e ?? 0\n",
+            vec!["D1006"],
+        ),
+        (
+            "  state.local: { $a: any, $u: Unknown? }\n  state.derived: { $e = $u + $a }\n  geometry.size.width: $e ?? 0\n",
+            vec!["D2405"],
+        ),
+        ("  geometry.size.width: count(filter($nope, $i -> $i.a > $i.b))\n", vec!["D1006"]),
+        (
+            "  state.local: { $n = 0, $a: any }\n  interaction.pointer.click: [\n    let $x = $nope,\n    if $x < $a then set $n = 1,\n  ]\n",
+            vec!["D1006"],
+        ),
+        (
+            "  thing row\n    state.derived: { $s = $item.a + $item.b }\n    structure.each: $nope as $item\n",
+            vec!["D1006"],
+        ),
+        // A D2507 is not repeated where its result is read.
+        (
+            "  state.local: { $a: any, $b: any }\n  state.derived: { $c = $a + $b, $d = $c + $a }\n  geometry.size.width: $d ?? 0\n",
+            vec!["D2507"],
+        ),
+    ] {
+        let mut got = codes(body);
+        got.sort_unstable();
+        assert_eq!(got, want, "{body}");
+    }
 }
 
 #[test]
@@ -471,6 +558,41 @@ fn templates_and_instances() {
     );
     let refs: Vec<(&str, &str)> = files.iter().map(|(p, t)| (*p, t.as_str())).collect();
     clean(&refs);
+}
+
+/// A parameter type that is `any` only because a name in it does not
+/// resolve is not an optional type (10 §2.5 item 4, 05 §15.9).
+#[test]
+fn unresolved_parameter_types_take_defaults() {
+    let template = |parameters: &str| {
+        format!("thing card\n  structure.template: true\n  structure.parameters: {parameters}\n")
+    };
+    let unknown = run(&[
+        ("screens/home.dsn", "thing home\n"),
+        ("templates/card.dsn", &template("{ $other: Unknown = 1 }")),
+    ]);
+    let codes: Vec<&str> = unknown.iter().map(|d| d.code).collect();
+    assert_eq!(codes, ["D2405"], "{}", show(&unknown));
+    expect(
+        "D3010",
+        &[
+            ("screens/home.dsn", "thing home\n"),
+            ("templates/card.dsn", &template("{ $other: Unknown? = 1 }")),
+        ],
+    );
+    expect(
+        "D3010",
+        &[("screens/home.dsn", "thing home\n"), ("templates/card.dsn", &template("{ $other: any = 1 }"))],
+    );
+    for source in ["{ $size: Size = md }", "{ $owner: User = { name: \"Ada\" } }", "{ $on: bind Mode = on }"]
+    {
+        let codes = value_codes("structure.parameters", source);
+        assert!(codes.is_empty(), "{source}: {codes:?}");
+    }
+    for source in ["{ $size: Size? = md }", "{ $v: any = 1 }", "{ $v: bind Size? = md }"] {
+        let codes = value_codes("structure.parameters", source);
+        assert!(codes.contains(&"D3010"), "{source}: {codes:?}");
+    }
 }
 
 #[test]
@@ -746,10 +868,37 @@ fn check_value_names_are_any() {
         ("geometry.size.width", "$a.b.c + 1"),
         ("events.on.press", "emit anything { x: 1 }"),
         ("content.text.value", "event.value"),
+        ("geometry.size.width", "@x.geometry.size.width + 1"),
+        ("geometry.size.width", "@x[1].geometry.size.width + 1"),
+        ("existence.visible", "@{$id}.existence.visible and true"),
+        ("content.text.value", "@x"),
+        ("geometry.size.width", "@x.geometry.size.width + @y.geometry.size.width"),
     ] {
         let codes = value_codes(key, source);
         assert!(codes.is_empty(), "{key}: {source}: {codes:?}");
     }
+}
+
+/// Names `check-value` does not resolve cause no D2507 and no
+/// exhaustiveness error (05 §15.9); an `any` of its own still does.
+#[test]
+fn check_value_unresolved_names_are_not_any_operands() {
+    for (key, source) in [
+        ("existence.visible", "$count > $limit"),
+        ("existence.visible", "var(c.e) > var(c.f)"),
+        ("x", "$a + $b"),
+        ("x", "$a.w * $b.w"),
+        ("interaction.pointer.click", "if $a < $b then emit go"),
+        ("interaction.pointer.click", "[let $x = $a, let $y = $b, if $x < $y then emit go]"),
+        ("geometry.size.width", "count(filter($items, $i -> $i.a > $i.b))"),
+        ("geometry.size.height", "match $size { sm: 28, md: 36, lg: 44 }"),
+        ("geometry.size.height", "match ($size, $dense) { (sm, true): 24, (sm, false): 28 }"),
+    ] {
+        let codes = value_codes(key, source);
+        assert!(codes.is_empty(), "{key}: {source}: {codes:?}");
+    }
+    let codes = value_codes("x", "parse(\"1\", json) + parse(\"2\", json)");
+    assert_eq!(codes, ["D2507"]);
 }
 
 #[test]

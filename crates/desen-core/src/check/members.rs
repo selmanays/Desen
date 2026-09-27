@@ -453,15 +453,15 @@ impl Checker<'_> {
             }
         }
         self.expr(value, Some(&expected), &cx);
-        self.formats(entry, value);
+        self.formats(entry, &ty, value);
     }
 
     fn map_or_any(&self, ty: &Type) -> bool {
         matches!(self.expand(&ty.non_optional()), Type::Map(_) | Type::Any)
     }
 
-    /// D2108 formats and ranges of a constant line value.
-    fn formats(&mut self, entry: &SchemaEntry, value: &Value) {
+    /// D2108 formats and ranges of a constant line value of type `ty`.
+    fn formats(&mut self, entry: &SchemaEntry, ty: &Type, value: &Value) {
         // A group or alias value meets the range of every leaf it covers.
         let mut ranges: Vec<(&str, &str)> = entry.range.map(|r| (entry.path, r)).into_iter().collect();
         for leaf in entry.covers.iter().filter_map(|c| schema::entry(c)) {
@@ -477,6 +477,7 @@ impl Checker<'_> {
                 break;
             }
         }
+        self.engine_ranges(ty, None, value, 0);
         let Value::Text(text) = value else {
             if entry.path == "motion.keyframes" {
                 self.keyframes(value);
@@ -504,19 +505,72 @@ impl Checker<'_> {
         }
     }
 
-    /// Literal keyframes: every `at` in 0..1 and not decreasing.
+    /// Literal keyframes are in non-decreasing order of `at`; an `at`
+    /// outside `0..1` is reported by `engine_ranges`.
     fn keyframes(&mut self, value: &Value) {
-        let Value::List(items) = value else { return };
         let mut last = f64::NEG_INFINITY;
-        for item in items.iter() {
-            let Value::Record(record) = item else { continue };
-            let Some(Value::Number(at)) = record.get("at") else { continue };
+        for item in literal_items(value) {
+            let Some(entries) = literal_entries(item) else { continue };
+            let Some((_, Value::Number(at))) = entries.iter().find(|(k, _)| &**k == "at") else { continue };
             if !(0.0..=1.0).contains(at) {
-                self.report("D2108", "A keyframe's `at` is in the range `0..1`.", At::Value(item));
-            } else if *at < last {
+                continue;
+            }
+            if *at < last {
                 self.report("D2108", "Literal keyframes are written in order of `at`.", At::Value(item));
             }
             last = last.max(*at);
+        }
+    }
+
+    /// D2108 for the literal fields of engine records in a line value of
+    /// type `ty` (schema/00 §13.2 items 2 and 4), through literal lists,
+    /// optionals, unions and nested records. `owner` is the engine type
+    /// whose record `ty` is.
+    fn engine_ranges(&mut self, ty: &Type, owner: Option<&str>, value: &Value, depth: u32) {
+        if depth > 32 {
+            return;
+        }
+        match ty {
+            Type::Named(name) => {
+                let owner = name.is_engine().then_some(&*name.name);
+                self.engine_ranges(&self.expand(ty), owner, value, depth + 1);
+            }
+            Type::Optional(inner) => self.engine_ranges(inner, owner, value, depth + 1),
+            Type::Union(members) => {
+                // A record literal meets the union's one record member.
+                if literal_entries(value).is_none() {
+                    return;
+                }
+                let record = members.iter().find(|m| matches!(self.expand(m), Type::Record(_)));
+                if let Some(member) = record {
+                    self.engine_ranges(member, owner, value, depth + 1);
+                }
+            }
+            Type::List(element) => {
+                for item in literal_items(value) {
+                    self.engine_ranges(element, None, item, depth + 1);
+                }
+            }
+            Type::Record(fields) => {
+                let Some(entries) = literal_entries(value) else { return };
+                let kind = entries.iter().find_map(|(k, v)| match v {
+                    Value::Symbol(s) if &**k == "kind" => Some(&**s),
+                    _ => None,
+                });
+                for (key, v) in entries {
+                    if let Some(owner) = owner
+                        && let Some(text) = super::formats::engine_field_range(owner, key, kind)
+                        && let Some(range) = super::formats::parse_range(text)
+                        && let Some(problem) = super::formats::range_error(&range, text, v)
+                    {
+                        self.report("D2108", format!("`{owner}.{key}`: {problem}."), At::Value(v));
+                    }
+                    if let Some(field) = fields.iter().find(|f| f.name == *key) {
+                        self.engine_ranges(&field.ty, None, v, depth + 1);
+                    }
+                }
+            }
+            _ => {}
         }
     }
 
@@ -829,7 +883,7 @@ impl Checker<'_> {
                     }
                 }
                 if let Some(v) = &decl.value {
-                    if ty.is_optional() {
+                    if written_optional(ty_node, &ty) {
                         self.report(
                             "D3010",
                             format!("The optional parameter `${name}` has no default; it starts as `none`."),
@@ -1187,6 +1241,46 @@ pub(crate) fn persistence_key_ok(key: &str) -> bool {
     !key.is_empty()
         && key.len() <= 64
         && key.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+}
+
+/// The items of a list literal, plain or with expression items.
+fn literal_items(value: &Value) -> &[Value] {
+    match value {
+        Value::List(items) => items,
+        Value::Expr(node) => match &**node {
+            Node::List { items } => items,
+            _ => &[],
+        },
+        _ => &[],
+    }
+}
+
+/// The entries of a record literal, plain or with expression values.
+fn literal_entries(value: &Value) -> Option<&[(Rc<str>, Value)]> {
+    match value {
+        Value::Record(record) => Some(record.entries()),
+        Value::Expr(node) => match &**node {
+            Node::Record { entries } => Some(entries),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// Whether a parameter's written type is optional (03 §4.1 item 5): `T?`,
+/// `any`, or a type that lowers to an optional one. A type that lowers to
+/// `any` only because a name in it is not resolved is not known to be
+/// optional (05 §15.9, 10 §2.5 item 4).
+fn written_optional(node: &Value, ty: &Type) -> bool {
+    let node = match node.as_node() {
+        Some(Node::TBind { ty }) => ty,
+        _ => node,
+    };
+    match node.as_node() {
+        Some(Node::TOptional { .. }) => true,
+        Some(Node::TBuiltin { name, args }) if &**name == "any" && args.is_empty() => true,
+        _ => ty.is_optional() && *ty != Type::Any,
+    }
 }
 
 /// `bind` wraps no `thing`, `source`, `handle`, `file` or `expr` (03 §4.3).

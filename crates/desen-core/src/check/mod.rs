@@ -18,7 +18,10 @@
 //!
 //! A node that cannot be resolved or typed (an unknown name, path, type or
 //! function, a hole, a path of the wrong class) has type `any`, so no
-//! consequence of an error is reported twice (10 §2.5 item 4).
+//! consequence of an error is reported twice (10 §2.5 item 4). Such an
+//! `any` is told from one of the language's own by `Checker::unresolved`:
+//! no diagnostic is reported for being `any` (D2507, D2302) when that `any`
+//! may stand for such a node, or for a name `check-value` does not resolve.
 
 mod actions;
 mod calls;
@@ -47,7 +50,7 @@ pub use env::{PackageTypes, engine_types};
 pub use package::{check_files, package_types};
 pub use value::{CheckedValue, check_value, diagnostic_json, diagnostics_value};
 
-use crate::diag::{Diagnostic, Location};
+use crate::diag::{Diagnostic, Location, Severity, code_info};
 use crate::syntax::SpanKind;
 use crate::syntax::document::{Field, Member, Package, Thing, TypeDecl};
 use crate::syntax::node::{DeclEntry, EventDecl};
@@ -201,6 +204,8 @@ pub(crate) struct Local {
     pub read: bool,
     /// Where a `let` is written, for D2105.
     pub at: Option<Location>,
+    /// Its type was computed with an unresolved node (`Checker::unresolved`).
+    pub unresolved: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -214,7 +219,9 @@ pub(crate) enum LocalKind {
 #[derive(Debug, Clone)]
 pub(crate) enum Lazy {
     Computing,
-    Done(Type),
+    /// The type, and whether it was computed with an unresolved node
+    /// (`Checker::unresolved`).
+    Done(Type, bool),
 }
 
 /// The checker of one package or one value.
@@ -241,6 +248,11 @@ pub(crate) struct Checker<'a> {
     pub loose: bool,
     /// Nesting depth of the walk, to stay far from the stack's end.
     pub depth: u32,
+    /// How many unresolved nodes the walk has met: a node an error is
+    /// reported for (it has no type of its own), a name `check-value` does
+    /// not resolve (05 §15.9) and a name assumed to exist (10 §2.5 item 4).
+    /// An `any` whose check advanced it may stand for such a node.
+    pub unresolved: u64,
 }
 
 /// Values nest at most 128 deep (01 §2); this leaves room for the walk.
@@ -264,6 +276,7 @@ impl<'a> Checker<'a> {
             cycles: std::collections::BTreeSet::new(),
             loose: model.is_none(),
             depth: 0,
+            unresolved: 0,
         }
     }
 
@@ -286,7 +299,11 @@ impl<'a> Checker<'a> {
     }
 
     /// Reports a diagnostic at `at`, with the current file and identity.
+    /// An error counts as an unresolved node even where it is dropped.
     pub fn report(&mut self, code: &'static str, message: impl Into<String>, at: At<'_>) {
+        if code_info(code).is_none_or(|info| info.severity == Severity::Error) {
+            self.note_unresolved();
+        }
         if self.quiet > 0 {
             return;
         }
@@ -307,7 +324,21 @@ impl<'a> Checker<'a> {
         self.identity = saved;
     }
 
-    pub fn push_local(&mut self, name: Rc<str>, ty: Type, kind: LocalKind) {
-        self.locals.push(Local { name, ty, kind, read: false, at: None });
+    pub fn push_local(&mut self, name: Rc<str>, ty: Type, kind: LocalKind, unresolved: bool) {
+        self.locals.push(Local { name, ty, kind, read: false, at: None, unresolved });
+    }
+
+    /// Notes an unresolved node (`unresolved`).
+    pub fn note_unresolved(&mut self) {
+        self.unresolved = self.unresolved.saturating_add(1);
+    }
+
+    /// Checks `value` with no expected type. The flag says its type is an
+    /// `any` that may stand for an unresolved node, not one of its own.
+    pub fn operand(&mut self, value: &Value, cx: &Cx) -> (Type, bool) {
+        let before = self.unresolved;
+        let ty = self.expr(value, None, cx);
+        let unresolved = ty == Type::Any && self.unresolved != before;
+        (ty, unresolved)
     }
 }

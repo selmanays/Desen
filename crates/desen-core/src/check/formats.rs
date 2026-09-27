@@ -1,6 +1,6 @@
 //! D2108: constants that break a schema format or range (schema/00 §13,
 //! 06 §6.2): ranges, `px only` rows, key names, chords, input masks, SVG
-//! path data, `https` URLs, keyframes and easing records.
+//! path data, `https` URLs and the fields of engine records.
 
 use crate::interaction::keys::{ChordError, KeyNameError, parse_chord, parse_key_name};
 use crate::text::segment::EngineUnicode;
@@ -196,6 +196,22 @@ pub(crate) fn parse_range(text: &str) -> Option<Range> {
         }
     }
     Some(range)
+}
+
+/// The range of a field of an engine record type (schema/00 §13.2 item 4),
+/// or `None` for a free field. `kind` is the record's literal `kind`, which
+/// decides the range of `Filter.amount`.
+pub(crate) fn engine_field_range(owner: &str, field: &str, kind: Option<&str>) -> Option<&'static str> {
+    match (owner, field) {
+        ("Stop" | "Keyframe", "at") | ("Shape", "opacity") | ("Easing", "x1" | "x2") => Some("0..1"),
+        ("Shadow", "blur") | ("Shape", "stroke-width" | "radius") => Some("≥ 0"),
+        ("Filter", "amount") => match kind? {
+            "brightness" | "contrast" | "saturate" => Some("≥ 0"),
+            "grayscale" | "sepia" | "invert" => Some("0..1"),
+            _ => None,
+        },
+        _ => None,
+    }
 }
 
 fn describe(range_text: &str) -> String {
