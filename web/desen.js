@@ -197,7 +197,8 @@ class Panel {
   }
 }
 
-class WebShell {
+/** The shell: browser events in, engine outputs applied. Exported for web/tests/storage.test.mjs. */
+export class WebShell {
   constructor({ engine, canvas, panel }) {
     this.engine = engine;
     this.canvas = canvas;

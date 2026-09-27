@@ -8,7 +8,8 @@
 #
 # 1. Nothing changed in playground.desen/, scripts/playground.sh,
 #    docs/samples/ or the playground test files. A playground test file the
-#    merge base does not have yet is being introduced, not changed.
+#    merge base does not have yet is being introduced, not changed. The web
+#    shell's storage test passes, and a diff in web/ is shown for review.
 # 2. No package under trials/ declares the id desen/playground.
 # 3. The playground scenario gives the same outputs: every load reply and
 #    tick output (frames and their pixels, requests with the storage-write
@@ -23,8 +24,8 @@
 # built in both trees, so both sides run the same script. The temporary
 # worktree and its build are removed on exit, also on failure or Ctrl-C.
 # Commit first: the guard compares commits and refuses a tree with
-# uncommitted changes to tracked files. It needs git, cargo and a POSIX
-# shell; it uses no network. With TRIAL_GUARD_KEEP=<dir>, both sides'
+# uncommitted changes to tracked files. It needs git, cargo, node and a
+# POSIX shell; it uses no network. With TRIAL_GUARD_KEEP=<dir>, both sides'
 # digest.txt and schema.txt are copied to <dir>/base and <dir>/head.
 set -eu
 export LC_ALL=C
@@ -38,7 +39,8 @@ crates/desen-core/src/runtime/tests/playground.rs
 crates/desen-shell-web/tests/playground_persistence.rs
 crates/desen-shell-web/tests/playground_digest.rs
 crates/desen-shell-web/tests/playground_scenario/mod.rs
-crates/desen-shell-web/tests/data/playground-every-kind.json"
+crates/desen-shell-web/tests/data/playground-every-kind.json
+web/tests/storage.test.mjs"
 # What the guard builds in both trees: HEAD's copy is used in each.
 DRIVER="crates/desen-shell-web/tests/playground_digest.rs
 crates/desen-shell-web/tests/playground_scenario/mod.rs"
@@ -110,6 +112,21 @@ for path in $PROTECTED_TESTS; do
     echo "note: $path is introduced by this branch"
   fi
 done
+
+# The web shell's page code may change only by general, backward-compatible
+# additions (docs/mvp-2.md), which takes a reader: a diff is shown, not
+# failed. What must not change, the storage key and encoding the stored
+# design is found by, is pinned by web/tests/storage.test.mjs, run here.
+web_changed=$(git diff --name-status "$base" "$head" -- web)
+if [ -n "$web_changed" ]; then
+  echo "review: web/ differs from the merge base; only general, backward-compatible additions belong there:"
+  echo "$web_changed" | sed 's/^/  /'
+  git diff "$base" "$head" -- web ':(exclude)web/tests' | sed 's/^/  | /'
+fi
+if ! node web/tests/storage.test.mjs >"$work/storage.log" 2>&1; then
+  sed 's/^/  /' "$work/storage.log" | head -n 20
+  fail "web/tests/storage.test.mjs failed: the web shell no longer stores or reads values as the stored design needs"
+fi
 
 # 2. No trial package takes the playground's id.
 for manifest in $(git ls-tree -r --name-only "$head" -- trials | grep '/package\.dsn$' || true); do

@@ -6,8 +6,8 @@ Plain ES modules, no build step and no external scripts:
 - `desen.js`: browser events → shell messages, the tick loop, requests, text input.
 - `keys.js`: key names (spec 06 §6.2) and US-QWERTY physical names.
 - `wire.js`: the wire format, mirroring `crates/desen-shell-web/src/wire`.
-- `tests/`: `node web/tests/wire.test.mjs`, `node web/tests/keys.test.mjs` and
-  `node web/tests/fallback.test.mjs`.
+- `tests/`: `node web/tests/wire.test.mjs`, `node web/tests/keys.test.mjs`,
+  `node web/tests/fallback.test.mjs` and `node web/tests/storage.test.mjs`.
 
 ## Running
 
@@ -26,6 +26,11 @@ When the archive cannot be fetched or does not load, the page runs the archive t
 loaded on this origin (spec 09 §7.3). Development pages add `?fallback=0`: a failed load
 then shows its diagnostics and nothing runs, so an older archive can never pass for the
 new one.
+
+Stored values (spec 09 §5.5) live in the origin's `localStorage`, each under `desen:` and
+its 32-byte address in lowercase hex, its bytes in standard base64; launch sends every
+such entry, sorted by address. The playground's saved design is found this way, so
+`tests/storage.test.mjs` pins the key and the encoding.
 
 `desen_shell_web.wasm` runs `desen_core::engine::Engine` with the CPU renderer
 (`export_create!` in `crates/desen-shell-web/src/platform.rs`). `scripts/playground.sh`
