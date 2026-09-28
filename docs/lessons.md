@@ -2,6 +2,20 @@
 
 Yaptığım hatalardan çıkan dersler: neyi neden yanlış anladığım ve doğrusunu söyleyen kaynak. En yeni ders en üsttedir.
 
+## 2026-09-28 — Proje açmak, tasarımın durağan bir değerine yazıldı
+
+**Ne oldu.** S1c'de editör kendi package'ını açtı, ama canvas'ta çizilen editör de kendi package'ını açıp kendini yeniden çizdi. Editörler iç içe dört kat indi, en içteki canvas boş kaldı. Kurucu bunun olamayacağını gösterdi.
+
+**Neyi neden yanlış yaptım.**
+- S1c'nin görev tanımında belgeyi durağan bir değer olarak tarif ettim: "belge, package'ın kendisidir". Canvas'ın bir tasarımı çizerken onun state'ini ve türetilmiş değerlerini de hesapladığını düşünmedim. Bu yüzden çizilen her editör aynı değeri hesaplayıp projeyi yeniden "açtı".
+- Tüneli görünce modeli sorgulamak yerine onu "gerçek bir sonuç, hile değil" diye açıkladım.
+
+**Doğrusu.** Proje açmak çalışan editörün bir eylemidir: bugün açılışta, ileride Open Project ile. Canvas hiçbir eylemi, açılış olayını ya da handler'ı çalıştırmaz ([language/08](language/08-document-editor.md) §9.1 madde 3). Bu yüzden çizilen bir editörde proje açık değildir ve canvas'ı boştur. İç editörün bir proje açması ancak canlı bir önizlemede, çalışırken mümkündür.
+
+**Ders.**
+- Bir şeyin olması (proje açmak, veri yüklemek) bir eylemdir; tasarımın durağan bir değerine yazılırsa, tasarım her çizildiğinde o şey yeniden olur.
+- Tuhaf bir sonuç (kendini dört kez çizen bir editör) modeli sorgulama işaretidir, açıklanacak bir özellik değildir.
+
 ## 2026-09-28 — Page eklemek, bir thing eklemek sanıldı
 
 **Ne oldu.** Kurucu, playground'da "+ Page"e basınca yeni bir thing eklenmiş gibi hissedildiğini fark etti: yeni page seçiliyor, Properties paneli açılıyor ve köşede yeni thing'lere çizilen küçük kare çıkıyordu. İlk açıklamamda bunların çoğunu "bilinçli" saydım ve sadece kareyi gizlemeyi önerdim. Kurucu öneriyi doğru bulmadı.
