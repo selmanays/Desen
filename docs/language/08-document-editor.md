@@ -942,11 +942,11 @@ Her komut parametresinin değeri, engine'in o anki belgeden ve `data.schema`'dan
    - `data.binding` bir source'tur. `value`'su `scope.data[member]`, yoksa sample'ın `value`'su ya da ilk page'i, yoksa boş değerdir. `status`'ü `scope.statuses[member]`, yoksa değere göre `ready` ya da `empty`'dir. `error`'u, status `error` iken sample'ın `error`'udur. `more`, `reloading` ve `paging` false'tur. Sample ifadeleri `$arguments` ile binding'in değerlendirilen argument'larını okur ([04](04-state-data-contract.md) §9); gecikmeler yok sayılır.
    - Handle state'leri, `scope.states`'te değilse `none`'dır.
    - `self` ya da `@x` üzerinden bir readout `scope.forced[id][path]`, yoksa `scope.forced["*"][path]`, yoksa schema default'udur. Layout readout'ları (bounds, extent'ler, text metrikleri) hep bu yoldan gelir, çünkü `expand` layout'tan önce çalışır.
-   - `responsive.*` ve `system.window.*` dışındaki global readout'lar ([schema/00](schema/00-model.md) §10 madde 9) da böyle okunur. `data.schema.*` forced değilse canvas'ı çizen engine'in schema'sıdır, çünkü tasarımı çalıştıracak engine odur. `data.package.files` forced değilse schema default'u `{}`'dir: çizilen tasarım yüklenmiş bir package değildir ve hiçbir dosya okumaz. Bu yüzden çizilen bir tasarım, kendi dosyalarını açan bir değer taşısa da hiçbir projeyi açmaz.
+   - `responsive.*` ve `system.window.*` dışındaki global readout'ların ([schema/00](schema/00-model.md) §10 madde 9) bütün çizimde tek değeri vardır: sadece `scope.forced["*"][path]` ile zorlanır, bir id'nin kaydı onları zorlamaz. `data.schema.*` forced değilse canvas'ı çizen engine'in schema'sıdır, çünkü tasarımı çalıştıracak engine odur. `data.package.files` forced değilse schema default'u `{}`'dir: çizilen tasarım yüklenmiş bir package değildir ve hiçbir dosya okumaz. Bu yüzden çizilen bir tasarım, kendi dosyalarını açan bir değer taşısa da hiçbir projeyi açmaz.
    - Uncontrolled bir bind leaf default'unu, controlled bir bind leaf ifadesinin değerini alır ([schema/00](schema/00-model.md) §9.4).
    - `@name` ve `@{e}` açılan ağacın node'larına çözülür; `.$x` bir node'un state'ini aynı kurallarla okur.
    - `var()` root'ta `scope.modes` ile, ağaç boyunca değerlendirilen `state.mode` satırlarıyla çözülür ([04](04-state-data-contract.md) §7).
-   - `responsive.*` ve `system.window.*` readout'ları `scope.environment`'ı `DEFAULT_ENVIRONMENT` üzerine birleştirip okur ([07](07-runtime.md) §17).
+   - `responsive.*` ve `system.window.*` readout'ları `scope.environment`'ı, `expand`'ı çağıran engine'in kendi environment'ı üzerine, alan alan birleştirip okur: editor'de bu, editor'ün çalıştığı cihazın environment'ıdır. Çağıran bir engine yoksa (headless çağrılar, testler) `DEFAULT_ENVIRONMENT` üzerine birleştirir ([07](07-runtime.md) §17). Environment değişince çizim de değişir.
    - `now()` `scope.now`'dur. `uid()`, `scope.seed`'den, açılış sırasıyla ilerleyen deterministik bir dizidir.
    - Handler'lar, trigger'lar, handle teslimleri, timer'lar, lifecycle event'leri ve motion hiç çalışmaz.
 4. **Başarısızlık.** Runtime'da başarısız olan bir ifadenin leaf'i schema default'unu alır. `expr`, handle, source ya da function olan bir değer `properties`'e girmez (R7015).
@@ -968,7 +968,7 @@ type CanvasNode key id
   diagnostics: list<desen::Diagnostic>
 
 type Scope
-  environment: desen::Environment // partial; missing fields take DEFAULT_ENVIRONMENT
+  environment: desen::Environment // partial; missing fields take the calling engine's environment (§9.1 item 3)
   modes: map<symbol>
   arguments: map<any> // root parameters by name, without $
   example: symbol? // the root's example to draw, by name; none: its main example (§9.1 item 1)
