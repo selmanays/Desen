@@ -1,9 +1,12 @@
 //! The language front end: lexer, parser, the document model, note
-//! attachment, normal form and the canonical printer (spec 01, 08 §1–§5).
+//! attachment, normal form, the canonical printer, package folders and
+//! document identities with their line map (spec 01, 02 §1–§2, 08 §1–§6).
 
 pub mod document;
 pub mod folder;
+pub mod identity;
 pub(crate) mod lexer;
+pub mod lines;
 pub mod node;
 pub mod normal;
 pub(crate) mod notes;
@@ -191,47 +194,10 @@ fn declaration_name(file: &File) -> Option<String> {
     }
 }
 
-/// `format-package` (08 §5.4): the canonical files of a document, by path.
-/// Empty when any node has no normal form (08 §5.2).
+/// `format-package` (08 §5.4): the canonical `.dsn` files of a document,
+/// by path. Empty when any node has no normal form (08 §5.2).
 pub fn format_package(package: &Package) -> Vec<(String, String)> {
-    let mut files = Vec::new();
-    let mut add = |path: String, file: File| -> bool {
-        match format_file(&file) {
-            Some(text) => {
-                files.push((path, text));
-                true
-            }
-            None => false,
-        }
-    };
-    let mut ok = add(
-        "package.dsn".to_string(),
-        File::Package { language: package.language, manifest: package.manifest.clone() },
-    );
-    if let Some(contract) = &package.contract {
-        ok &= add("contract.dsn".to_string(), File::Contract(contract.clone()));
-    }
-    if let Some(types) = &package.types {
-        ok &= add("types.dsn".to_string(), File::Types(types.clone()));
-    }
-    for (name, collection) in &package.variables {
-        ok &= collection.name == *name
-            && add(format!("variables/{name}.dsn"), File::Variables(collection.clone()));
-    }
-    for (folder, map) in [("screens", &package.screens), ("templates", &package.templates)] {
-        for (name, tree) in map {
-            ok &= tree.root().is_some_and(|t| t.name == *name)
-                && add(format!("{folder}/{name}.dsn"), File::Thing(tree.clone()));
-        }
-    }
-    for (name, sample) in &package.samples {
-        ok &= sample.name == *name && add(format!("samples/{name}.dsn"), File::Sample(sample.clone()));
-    }
-    if !ok {
-        return Vec::new();
-    }
-    files.sort_by(|a, b| a.0.cmp(&b.0));
-    files
+    lines::print_package(package).map(|printed| printed.files).unwrap_or_default()
 }
 
 fn single(source: &str, what: parser::Single<'_>) -> Result<parser::SingleResult, Vec<Diagnostic>> {

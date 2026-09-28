@@ -1,0 +1,328 @@
+//! The canonical files of a document with its line map (spec 08 §5.4,
+//! §6.3): each document identity (08 §6.1) of a printed file and the
+//! 1-based line its node starts on, `before` comments excluded.
+//!
+//! A declaration entry is on its own line when its value is broken and on
+//! its member's line otherwise; the span of the entry says which. A
+//! contract or types file's own identity (`contract.dsn#file`) is its first
+//! line. Assets and vendored files are not printed, so they have no line.
+
+use std::collections::BTreeMap;
+
+use super::document::{File, Member, MemberDecl, Package, ThingId, ThingTree, TypeDecl};
+use super::identity::{entry_identity, escape, member_identity, thing_identity};
+use super::node::Node;
+use super::normal::normalize_file;
+use super::printer::{Span, SpanKind, format_file_spans, span_addr, values_too_deep};
+
+/// A document's canonical `.dsn` files and its line map, both by path.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Printed {
+    pub files: Vec<(String, String)>,
+    /// Identity → `path:line`, file by file in path order and within a file
+    /// in the order the printer writes the nodes.
+    pub lines: Vec<(String, String)>,
+}
+
+/// The document's files before printing, by path; `None` when a map key is
+/// not its node's name (08 §5.2 item 3).
+fn files_of(package: &Package) -> Option<Vec<(String, File)>> {
+    let mut files = vec![(
+        "package.dsn".to_string(),
+        File::Package { language: package.language, manifest: package.manifest.clone() },
+    )];
+    if let Some(contract) = &package.contract {
+        files.push(("contract.dsn".to_string(), File::Contract(contract.clone())));
+    }
+    if let Some(types) = &package.types {
+        files.push(("types.dsn".to_string(), File::Types(types.clone())));
+    }
+    for (name, collection) in &package.variables {
+        if collection.name != *name {
+            return None;
+        }
+        files.push((format!("variables/{name}.dsn"), File::Variables(collection.clone())));
+    }
+    for (folder, map) in [("screens", &package.screens), ("templates", &package.templates)] {
+        for (name, tree) in map {
+            if tree.root().is_none_or(|t| t.name != *name) {
+                return None;
+            }
+            files.push((format!("{folder}/{name}.dsn"), File::Thing(tree.clone())));
+        }
+    }
+    for (name, sample) in &package.samples {
+        if sample.name != *name {
+            return None;
+        }
+        files.push((format!("samples/{name}.dsn"), File::Sample(sample.clone())));
+    }
+    files.sort_by(|a, b| a.0.cmp(&b.0));
+    Some(files)
+}
+
+/// `format-package`'s `.dsn` part (08 §5.4): N(d) printed file by file and
+/// the line map; `None` when some node has no normal form (08 §5.2).
+pub fn print_package(package: &Package) -> Option<Printed> {
+    let mut printed = Printed { files: Vec::new(), lines: Vec::new() };
+    for (path, raw) in files_of(package)? {
+        if values_too_deep(&raw) {
+            return None;
+        }
+        let file = normalize_file(&raw);
+        let (text, spans) = format_file_spans(&file)?;
+        let map = LineMap::new(&text, spans);
+        let mut walk = Walk { path: &path, map: &map, out: &mut printed.lines };
+        walk.file(&file);
+        printed.files.push((path, text));
+    }
+    Some(printed)
+}
+
+/// Where each marked node of one printed file starts.
+struct LineMap {
+    line_starts: Vec<usize>,
+    starts: BTreeMap<(SpanKind, usize), usize>,
+}
+
+impl LineMap {
+    fn new(text: &str, spans: Vec<Span>) -> Self {
+        let mut line_starts = vec![0];
+        line_starts.extend(text.match_indices('\n').map(|(i, _)| i + 1));
+        let mut starts = BTreeMap::new();
+        for span in spans {
+            // A node marked twice starts where it was first marked.
+            starts.entry((span.kind, span.addr)).or_insert(span.start);
+        }
+        LineMap { line_starts, starts }
+    }
+
+    /// The 1-based line `node` starts on.
+    fn line<T>(&self, kind: SpanKind, node: &T) -> Option<usize> {
+        let offset = *self.starts.get(&(kind, span_addr(node)))?;
+        Some(match self.line_starts.binary_search(&offset) {
+            Ok(i) => i + 1,
+            Err(i) => i,
+        })
+    }
+}
+
+struct Walk<'a> {
+    path: &'a str,
+    map: &'a LineMap,
+    out: &'a mut Vec<(String, String)>,
+}
+
+impl Walk<'_> {
+    fn add(&mut self, identity: String, line: Option<usize>) {
+        if let Some(line) = line {
+            self.out.push((identity, format!("{}:{line}", self.path)));
+        }
+    }
+
+    fn file(&mut self, file: &File) {
+        let path = self.path;
+        match file {
+            File::Package { manifest, .. } => {
+                let base = format!("{path}#manifest");
+                self.add(base.clone(), self.map.line(SpanKind::Manifest, manifest));
+                self.options(&base, &manifest.options);
+                if let Some(uses) = &manifest.uses {
+                    self.add(format!("{base}/uses"), self.map.line(SpanKind::Section, uses));
+                    for entry in &uses.entries {
+                        self.add(format!("{base}/uses:{}", entry.alias), self.map.line(SpanKind::Use, entry));
+                    }
+                }
+                if let Some(renames) = &manifest.renames {
+                    self.add(format!("{base}/renames"), self.map.line(SpanKind::Section, renames));
+                    for entry in &renames.entries {
+                        let identity = format!("{base}/renames:{}:{}", entry.kind, escape(&entry.from));
+                        self.add(identity, self.map.line(SpanKind::Rename, entry));
+                    }
+                }
+            }
+            File::Contract(contract) => {
+                self.file_node();
+                self.types(&contract.types);
+                for (word, decls) in [("data", &contract.data), ("action", &contract.actions)] {
+                    for decl in decls {
+                        self.member_decl(word, decl);
+                    }
+                }
+            }
+            File::Types(types) => {
+                self.file_node();
+                self.types(&types.types);
+            }
+            File::Variables(collection) => {
+                let base = format!("{path}#{}", collection.name);
+                let line = self.map.line(SpanKind::Collection, collection);
+                self.add(base.clone(), line);
+                self.add(format!("{base}/type"), line);
+                if let Some(axis) = &collection.axis {
+                    self.add(format!("{base}/axis"), self.map.line(SpanKind::Axis, axis));
+                }
+                for entry in &collection.entries {
+                    let identity = format!("{base}/entry:{}", entry.name);
+                    self.add(identity.clone(), self.map.line(SpanKind::VarEntry, entry));
+                    for mode in entry.modes.iter().flatten() {
+                        let line = self.map.line(SpanKind::ModeValue, mode);
+                        self.add(format!("{identity}/mode:{}", mode.mode), line);
+                    }
+                }
+            }
+            File::Sample(sample) => {
+                let base = format!("{path}#{}", sample.name);
+                self.add(base.clone(), self.map.line(SpanKind::Sample, sample));
+                self.options(&base, &sample.options);
+            }
+            File::Thing(tree) => self.thing(tree, tree.root, &mut Vec::new()),
+        }
+    }
+
+    /// `contract.dsn#file` and `types.dsn#file`: the file's first line.
+    fn file_node(&mut self) {
+        self.add(format!("{}#file", self.path), Some(1));
+    }
+
+    fn options(&mut self, base: &str, options: &[(String, Member)]) {
+        for (name, member) in options {
+            self.add(format!("{base}/option:{name}"), self.map.line(SpanKind::Key, member));
+        }
+    }
+
+    fn types(&mut self, types: &[TypeDecl]) {
+        for decl in types {
+            let base = format!("{}#type:{}", self.path, decl.name);
+            let line = self.map.line(SpanKind::TypeDecl, decl);
+            self.add(base.clone(), line);
+            if decl.key.is_some() {
+                self.add(format!("{base}/key"), line);
+            }
+            if decl.alias.is_some() {
+                self.add(format!("{base}/alias"), line);
+            }
+            for field in &decl.fields {
+                self.add(format!("{base}/field:{}", field.name), self.map.line(SpanKind::Field, field));
+            }
+        }
+    }
+
+    fn member_decl(&mut self, word: &str, decl: &MemberDecl) {
+        let base = format!("{}#{word}:{}", self.path, decl.name);
+        self.add(base.clone(), self.map.line(SpanKind::MemberDecl, decl));
+        for param in &decl.params {
+            self.add(format!("{base}/param:{}", param.name), self.map.line(SpanKind::Param, param));
+        }
+        self.add(format!("{base}/result"), self.map.line(SpanKind::Value, &decl.result));
+        self.options(&base, &decl.options);
+    }
+
+    fn thing(&mut self, tree: &ThingTree, id: ThingId, path: &mut Vec<String>) {
+        let Some(thing) = tree.get(id) else { return };
+        path.push(thing.name.clone());
+        let names: Vec<&str> = path.iter().map(String::as_str).collect();
+        let identity = thing_identity(self.path, &names);
+        self.add(identity.clone(), self.map.line(SpanKind::Thing, thing));
+        let members = thing.arguments.iter().map(|(name, member)| (name.as_str(), member));
+        let lines = thing.properties.iter().map(|(key, member)| (key.as_str(), member));
+        for (key, member) in members.chain(lines) {
+            let member_id = member_identity(&identity, key);
+            self.add(member_id.clone(), self.map.line(SpanKind::Key, member));
+            match member.value.as_node() {
+                Some(Node::Declarations { entries }) => {
+                    for entry in entries {
+                        let line = self.map.line(SpanKind::Entry, entry);
+                        self.add(entry_identity(&member_id, &entry.name, true), line);
+                    }
+                }
+                Some(Node::EventDeclarations { entries }) => {
+                    for entry in entries {
+                        let line = self.map.line(SpanKind::Event, entry);
+                        self.add(entry_identity(&member_id, &entry.name, false), line);
+                    }
+                }
+                _ => {}
+            }
+        }
+        for child in &thing.children {
+            self.thing(tree, *child, path);
+        }
+        path.pop();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const MANIFEST: &str = "desen 1\n\npackage a/b // the app\n  version: \"1.0.0\"\n";
+
+    const HOME: &str = "// Home.
+
+thing home
+  state.local: {
+    $a = 1,
+    $b = 2,
+    $c = 3,
+    $d = 4,
+    $e = 5,
+  }
+
+  // the title
+  thing title
+    content.text.value: \"x\"
+    events.custom: [press]
+";
+
+    /// 08 §6.3: an identity's line is where its node starts, `before`
+    /// comments excluded; an entry of a broken declaration is on its own
+    /// line, an entry of a one-line one on its member's.
+    #[test]
+    fn identities_map_to_the_lines_their_nodes_start_on() {
+        let files: Vec<(String, Vec<u8>)> = [("package.dsn", MANIFEST), ("screens/home.dsn", HOME)]
+            .iter()
+            .map(|(path, text)| (path.to_string(), text.as_bytes().to_vec()))
+            .collect();
+        let (package, diagnostics) = crate::syntax::parse_package(&files);
+        assert!(diagnostics.is_empty(), "{diagnostics:#?}");
+        let printed = print_package(&package.unwrap()).unwrap();
+        let texts: Vec<(&str, &str)> = printed.files.iter().map(|(p, t)| (p.as_str(), t.as_str())).collect();
+        assert_eq!(texts, [("package.dsn", MANIFEST), ("screens/home.dsn", HOME)], "both are canonical");
+        let lines: Vec<(&str, &str)> = printed.lines.iter().map(|(i, l)| (i.as_str(), l.as_str())).collect();
+        assert_eq!(
+            lines,
+            [
+                ("package.dsn#manifest", "package.dsn:3"),
+                ("package.dsn#manifest/option:version", "package.dsn:4"),
+                ("screens/home.dsn#home", "screens/home.dsn:3"),
+                ("screens/home.dsn#home@state.local", "screens/home.dsn:4"),
+                ("screens/home.dsn#home@state.local:$a", "screens/home.dsn:5"),
+                ("screens/home.dsn#home@state.local:$b", "screens/home.dsn:6"),
+                ("screens/home.dsn#home@state.local:$c", "screens/home.dsn:7"),
+                ("screens/home.dsn#home@state.local:$d", "screens/home.dsn:8"),
+                ("screens/home.dsn#home@state.local:$e", "screens/home.dsn:9"),
+                ("screens/home.dsn#home/title", "screens/home.dsn:13"),
+                ("screens/home.dsn#home/title@content.text.value", "screens/home.dsn:14"),
+                ("screens/home.dsn#home/title@events.custom", "screens/home.dsn:15"),
+                ("screens/home.dsn#home/title@events.custom:press", "screens/home.dsn:15"),
+            ]
+        );
+    }
+
+    /// 08 §5.2 item 3: a map key that is not its node's name has no normal
+    /// form, so nothing is printed.
+    #[test]
+    fn a_key_that_is_not_its_name_prints_nothing() {
+        let files = vec![
+            ("package.dsn".to_string(), MANIFEST.as_bytes().to_vec()),
+            ("screens/home.dsn".to_string(), HOME.as_bytes().to_vec()),
+        ];
+        let (package, _) = crate::syntax::parse_package(&files);
+        let mut package = package.unwrap();
+        let home = package.screens.remove("home").unwrap();
+        package.screens.insert("other".to_string(), home);
+        assert_eq!(print_package(&package), None);
+        assert!(crate::syntax::format_package(&package).is_empty());
+    }
+}

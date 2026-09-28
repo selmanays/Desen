@@ -273,6 +273,28 @@ pub enum SpanKind {
     TypeDecl,
     /// A field line of a type (`Field`).
     Field,
+    /// The `package owner/name` line (`Manifest`).
+    Manifest,
+    /// A `uses` or `renames` line (`Section`).
+    Section,
+    /// A `uses` entry line (`Use`).
+    Use,
+    /// A `renames` line (`Rename`).
+    Rename,
+    /// A `data` or `action` member line (`MemberDecl`).
+    MemberDecl,
+    /// A member's parameter (`Param`).
+    Param,
+    /// The `variables` line (`Collection`).
+    Collection,
+    /// The `mode` line of a collection (`Axis`).
+    Axis,
+    /// A collection entry's line (`VarEntry`).
+    VarEntry,
+    /// A mode line of an entry (`ModeValue`).
+    ModeValue,
+    /// The `sample` line (`Sample`).
+    Sample,
 }
 
 /// A byte range of the canonical text and the node printed there.
@@ -326,6 +348,12 @@ impl Printer {
         if let Some(spans) = &mut self.spans {
             spans.push(Span { kind, addr: span_addr(node), start, end });
         }
+    }
+
+    /// Marks where `node` starts: here, on the current line.
+    fn mark_start<T>(&mut self, kind: SpanKind, node: &T) {
+        let start = self.out.len();
+        self.mark(kind, node, start);
     }
 
     fn push(&mut self, text: &str) {
@@ -1368,10 +1396,26 @@ impl Printer {
 
     /// `key: value` with its comments, at `indent`.
     fn member_line(&mut self, indent: usize, key: &str, member: &Member, value_key: Option<&str>) -> Out {
+        self.marked_member_line(indent, key, member, value_key, None)
+    }
+
+    /// `member_line` for a line that stands for another node too, which
+    /// `node` marks where the line starts.
+    fn marked_member_line(
+        &mut self,
+        indent: usize,
+        key: &str,
+        member: &Member,
+        value_key: Option<&str>,
+        node: Option<(SpanKind, usize)>,
+    ) -> Out {
         let (before, after) = Self::line_note_parts(&member.note);
         self.before(indent, before)?;
         self.indent_line(indent);
         let start = self.out.len();
+        if let (Some((kind, addr)), Some(spans)) = (node, &mut self.spans) {
+            spans.push(Span { kind, addr, start, end: start });
+        }
         self.push(key);
         self.mark(SpanKind::Key, member, start);
         self.push(": ");
@@ -1498,6 +1542,7 @@ impl Printer {
         let (before, after) = Self::note_parts(&decl.note);
         self.before(0, before)?;
         self.indent_line(0);
+        self.mark_start(SpanKind::MemberDecl, decl);
         self.push(word);
         self.push(" ");
         self.push(&decl.name);
@@ -1507,6 +1552,7 @@ impl Printer {
         self.elements("(", ")", &decl.params, broken, false, |p, param| {
             check(is_name(&param.name))?;
             check(!depth_exceeds(&param.ty, MAX_NESTING - 1))?;
+            p.mark_start(SpanKind::Param, param);
             p.push(&param.name);
             p.push(": ");
             p.type_node(&param.ty)
@@ -1572,6 +1618,7 @@ impl Printer {
         let (before, after) = Self::note_parts(&collection.note);
         self.before(0, before)?;
         self.indent_line(0);
+        self.mark_start(SpanKind::Collection, collection);
         self.push("variables ");
         self.push(&collection.name);
         self.push(": ");
@@ -1583,6 +1630,7 @@ impl Printer {
             let (before, after) = Self::line_note_parts(&axis.note);
             self.before(2, before)?;
             self.indent_line(2);
+            self.mark_start(SpanKind::Axis, axis);
             self.push("mode ");
             self.push(&axis.name);
             self.push(": ");
@@ -1601,13 +1649,16 @@ impl Printer {
                         .note
                         .as_ref()
                         .map(|n| LineNote { before: n.before.clone(), after: n.after.clone() });
-                    self.member_line(2, &entry.name, &Member { value: entry.value.clone(), note }, None)?;
+                    let member = Member { value: entry.value.clone(), note };
+                    let node = Some((SpanKind::VarEntry, span_addr(entry)));
+                    self.marked_member_line(2, &entry.name, &member, None, node)?;
                 }
                 Some(modes) => {
                     check(entry.value.is_none())?;
                     let (before, after) = Self::note_parts(&entry.note);
                     self.before(2, before)?;
                     self.indent_line(2);
+                    self.mark_start(SpanKind::VarEntry, entry);
                     self.push(&entry.name);
                     self.after(&after)?;
                     let mut names: Vec<&str> = modes.iter().map(|m| m.mode.as_str()).collect();
@@ -1615,12 +1666,9 @@ impl Printer {
                     check(names.windows(2).all(|w| w.first() != w.get(1)))?;
                     for mode in modes {
                         check(is_name(&mode.mode))?;
-                        self.member_line(
-                            4,
-                            &mode.mode,
-                            &Member { value: mode.value.clone(), note: mode.note.clone() },
-                            None,
-                        )?;
+                        let member = Member { value: mode.value.clone(), note: mode.note.clone() };
+                        let node = Some((SpanKind::ModeValue, span_addr(mode)));
+                        self.marked_member_line(4, &mode.mode, &member, None, node)?;
                     }
                     self.end(2, &entry.note)?;
                 }
@@ -1636,6 +1684,7 @@ impl Printer {
         let (before, after) = Self::note_parts(&sample.note);
         self.before(0, before)?;
         self.indent_line(0);
+        self.mark_start(SpanKind::Sample, sample);
         self.push("sample ");
         self.push(&sample.name);
         self.after(&after)?;
@@ -1652,6 +1701,7 @@ impl Printer {
         let (before, after) = Self::note_parts(&manifest.note);
         self.before(0, before)?;
         self.indent_line(0);
+        self.mark_start(SpanKind::Manifest, manifest);
         self.push(&format!("package {}/{}", manifest.owner, manifest.name));
         self.after(&after)?;
         for (name, member) in &manifest.options {
@@ -1669,6 +1719,7 @@ impl Printer {
             let (before, after) = Self::note_parts(&uses.note);
             self.before(2, before)?;
             self.indent_line(2);
+            self.mark_start(SpanKind::Section, uses);
             self.push("uses");
             self.after(&after)?;
             for entry in &uses.entries {
@@ -1676,6 +1727,7 @@ impl Printer {
                 let (before, after) = Self::line_note_parts(&entry.note);
                 self.before(4, before)?;
                 self.indent_line(4);
+                self.mark_start(SpanKind::Use, entry);
                 self.push(&entry.alias);
                 self.push(": ");
                 self.push(&text_literal(&entry.pin));
@@ -1688,6 +1740,7 @@ impl Printer {
             let (before, after) = Self::note_parts(&renames.note);
             self.before(2, before)?;
             self.indent_line(2);
+            self.mark_start(SpanKind::Section, renames);
             self.push("renames");
             self.after(&after)?;
             for entry in &renames.entries {
@@ -1695,6 +1748,7 @@ impl Printer {
                 let (before, after) = Self::line_note_parts(&entry.note);
                 self.before(4, before)?;
                 self.indent_line(4);
+                self.mark_start(SpanKind::Rename, entry);
                 self.push(&format!("{} {} -> {}", entry.kind, entry.from, entry.to));
                 self.after(&after)?;
             }
@@ -1772,7 +1826,9 @@ pub fn format_value_spans(key: &str, value: &Value) -> Option<(String, Vec<Span>
     Some((printer.out, printer.spans.unwrap_or_default()))
 }
 
-fn values_too_deep(file: &File) -> bool {
+/// Whether a document value of `file` nests too deep to be normalized
+/// and printed.
+pub(crate) fn values_too_deep(file: &File) -> bool {
     let mut too_deep = false;
     let mut visit = |v: &Value| too_deep = too_deep || depth_exceeds(v, RAW_DEPTH_LIMIT);
     match file {

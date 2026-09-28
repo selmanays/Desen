@@ -11,8 +11,9 @@
 //!   deterministic math, SHA-256, JSON, SplitMix64, the package archive.
 //! - `unicode`: Unicode 16.0.0 data and algorithms (NFC, UAX #29, UAX #14).
 //! - `diag`: diagnostics and the code registry (spec 10).
-//! - `syntax`: lexer, parser, the document model, note attachment and the
-//!   canonical printer (spec 01, 08 §1–§5).
+//! - `syntax`: lexer, parser, the document model, note attachment, the
+//!   canonical printer, package folders and the line map (spec 01, 02 §1–§2,
+//!   08 §1–§6).
 //! - `value`: runtime values (spec 05 §2).
 //! - `schema`: `data.schema` (spec schema/00–05).
 //! - `types`, `check`: the type model and the checker.
