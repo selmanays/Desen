@@ -22,6 +22,22 @@ fn launch() -> Harness {
     Harness { rt, host, time: 1_000.0, launched }
 }
 
+/// A test package that extends the playground with more files, launched
+/// the same way: the viewer opens it, extra pages included.
+fn launch_with(extra: &[(&str, &str)]) -> Harness {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../playground.desen");
+    let mut files: Vec<(String, Vec<u8>)> =
+        archive_folder(&dir).unwrap().into_entries().into_iter().map(|e| (e.path, e.bytes)).collect();
+    files.extend(extra.iter().map(|(path, text)| (path.to_string(), text.as_bytes().to_vec())));
+    let (package, diagnostics) = crate::syntax::parse_package(&files);
+    assert!(diagnostics.is_empty(), "{diagnostics:#?}");
+    let mut rt = Runtime::new(&package.unwrap()).unwrap();
+    rt.set_package_files(files);
+    let mut host: Box<dyn Host> = Box::new(NoHost);
+    let launched = rt.launch(&mut *host, LaunchOptions::headless(7, 1_000.0));
+    Harness { rt, host, time: 1_000.0, launched }
+}
+
 /// The canvas nodes of the viewer's `$canvas`, in pre-order.
 fn drawn_nodes(h: &mut Harness) -> Vec<Value> {
     let root = h.find(ROOT);
@@ -225,6 +241,44 @@ fn the_drawn_editor_opens_no_project() {
         .collect();
     assert_eq!(reported, Vec::<Value>::new(), "no node reports a diagnostic, R7213 among them");
     assert_eq!(h.diagnostics(), Vec::<String>::new());
+}
+
+/// A screen of a test package whose root fills its window and shows the
+/// viewport it reads.
+const FILLING: (&str, &str) = (
+    "screens/probe.dsn",
+    "thing probe\n  geometry.size: fill\n  \
+     content.text.value: \"{self.responsive.viewport.width}x{self.responsive.viewport.height}\"\n",
+);
+
+/// 08 §9.2, §9.3 item 6: the canvas previews the open page in the viewer's
+/// one `$viewport`, DEFAULT_ENVIRONMENT's 1280 × 800 (07 §17). The scope
+/// passes it on, and the drawn root takes its size where the root's own is
+/// `fill`, so a drawn screen reads the size it is drawn at; a root size
+/// that is not `fill` is left to the root.
+#[test]
+fn a_drawn_screen_fills_and_reads_the_preview_viewport() {
+    let mut h = launch_with(&[FILLING]);
+    let root = h.find(ROOT);
+    let viewport = record(&[("width", Value::Number(1280.0)), ("height", Value::Number(800.0))]);
+    assert_eq!(h.state(root, "viewport"), viewport);
+    let row = h.find(&format!("{}[\"probe\"]/.name", pages_prefix()));
+    press(&mut h, row);
+    let probe = "screens/probe.dsn#probe";
+    let node = canvas_node(&mut h, probe);
+    let Value::Record(properties) = field(&node, "properties") else { panic!() };
+    assert_eq!(properties.get("content.text.value"), Some(&text("1280x800")));
+    assert_eq!(properties.get("geometry.size.width"), Some(&Value::symbol("fill")), "the root's own size");
+    let board = drawn(&mut h, probe);
+    let size = |h: &mut Harness, board: ThingRef| {
+        (h.leaf(board, "geometry.size.width"), h.leaf(board, "geometry.size.height"))
+    };
+    assert_eq!(size(&mut h, board), (Value::Number(1280.0), Value::Number(800.0)));
+    // The tool button's own height stays, and its width fits its label.
+    let row = h.find(&format!("{}[\"tool-button\"]/.name", pages_prefix()));
+    press(&mut h, row);
+    let board = drawn(&mut h, "templates/tool-button.dsn#tool-button");
+    assert_eq!(size(&mut h, board), (Value::symbol("fit"), Value::Number(32.0)));
 }
 
 /// 08 §9.4 item 4: Layers shows the open page file's document tree as it

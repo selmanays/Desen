@@ -979,7 +979,8 @@ thing node-view
 3. `existence.enabled: false` node'ları focus alamaz, düzenlenemez, seçilemez ve sürüklenemez yapar ([06](06-behavior.md) §4.11). Tasarımın input'ları, scroller'ları ve convention'ları canvas'ta çalışmaz.
 4. `interaction.pointer.passthrough: true` pointer girdisini, hover'ı ve cursor'ı node'ların altındaki canvas yüzeyine bırakır ([schema/03](schema/03-interaction-input.md)).
 5. `fixed` bir node canvas'ta `absolute` çizilir; editor'ün panellerini örtmez. `sticky` bir node `relative` çizilir; en yakın scroller'ı editor'ün canvas'ı olabileceği için ona yapışmaz ([schema/01](schema/01-geometry-layout.md) G9).
-6. Canvas böylece düzenleme modundadır: thing'ler property'lerine göre görünür ama hiçbir davranışları çalışmaz, ve tasarımın property'leri editor'ün kendi arayüzünü etkilemez.
+6. Page'in root'u canvas'a doğrudan çizilir; etrafında editöre ait bir kutu yoktur ve seçilebilir bir thing'dir. Root'un `fill` boyutu penceresini doldurur; canvas'ta pencere önizleme ortamının viewport'udur (`scope.environment`, varsayılanı [07](07-runtime.md) §17'deki DEFAULT_ENVIRONMENT). Root'un kendi boyutu `fill` değilse olduğu gibi kalır.
+7. Canvas böylece düzenleme modundadır: thing'ler property'lerine göre görünür ama hiçbir davranışları çalışmaz, ve tasarımın property'leri editor'ün kendi arayüzünü etkilemez.
 
 ### 9.4 Canvas'ta seçim
 

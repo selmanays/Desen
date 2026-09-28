@@ -394,6 +394,10 @@ pub fn browse(session: &mut Session) {
         session.click((drawn.x + 100.0) as f32, (drawn.y + 100.0) as f32);
         session.tick();
     }
+    session.at("click beside the page");
+    let canvas = session.engine.bounds(session.engine.find(&thing("stage/workspace")).unwrap()).unwrap();
+    session.click((canvas.x + 20.0) as f32, (canvas.y + 20.0) as f32);
+    session.tick();
     session.at("pan to the drawn toolbar and click its Select tool twice");
     session.input(InputKind::Wheel(WheelInput {
         position: Point { x: 600.0, y: 400.0 },

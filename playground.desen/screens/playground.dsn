@@ -26,21 +26,25 @@ thing playground
     $page: text?,
     $selection: Selection?,
   }
-  // Every screen and every template is a page, named by its file and listed by name (08 §8.2 item 1, §8.5 open.page);
-  // at launch the entry screen is open, else the first page (08 §8.2 item 2). $things holds every document thing of
-  // every page with its document identity (08 §6.1). $canvas is the open page's tree as the canvas draws it, with the
-  // page's own defaults and samples, the default environment and the editor's clock (08 §9.1–§9.2); a template page
-  // draws from its example. $nodes holds every canvas node in pre-order, the root first (08 §8.5 select.target); a
-  // runtime identity's level is its count of "/." and its scope what comes before the last one (08 §9.4 item 2).
-  // $source is the edited node: a canvas node's source, or the selected document thing itself (08 §8.2 item 4).
-  // $entries are the assignable rows; an event stands alone only when none of its filter arguments is required.
+  // $viewport is the viewport of the environment the canvas previews the open page in, DEFAULT_ENVIRONMENT's (07 §17):
+  // the canvas's scope passes it on and a root that fills its window takes its size (08 §9.3 item 6), so a drawn screen
+  // reads the size it is drawn at. Every screen and every template is a page, named by its file and listed by name
+  // (08 §8.2 item 1, §8.5 open.page); at launch the entry screen is open, else the first page (08 §8.2 item 2). $things
+  // holds every document thing of every page with its document identity (08 §6.1). $canvas is the open page's tree as
+  // the canvas draws it, with the page's own defaults and samples, the preview environment and the editor's clock
+  // (08 §9.1–§9.2); a template page draws from its example. $nodes holds every canvas node in pre-order, the root first
+  // (08 §8.5 select.target); a runtime identity's level is its count of "/." and its scope what comes before the last
+  // one (08 §9.4 item 2). $source is the edited node: a canvas node's source, or the selected document thing itself
+  // (08 §8.2 item 4). $entries are the assignable rows; an event stands alone only when none of its filter arguments is
+  // required.
   state.derived: {
+    $viewport = { width: 1280, height: 800 },
     $pages = sort(concat(map(entries($document.screens), $e -> { name: $e.key, file: "screens/{$e.key}.dsn", root: $e.value }), map(entries($document.templates), $e -> { name: $e.key, file: "templates/{$e.key}.dsn", root: $e.value })), $p -> $p.name),
     $launch = get($document.manifest.options, ["entry", "value"]),
     $open = first(concat(filter($pages, $p -> $p.name == $page), filter($pages, $p -> $launch != none and $p.name == "{$launch}" and starts-with($p.file, "screens/")), $pages)),
     $things = flatten(map($pages, $p -> concat([{ id: "{$p.file}#{$p.name}", page: $p.name, depth: 0, node: $p.root }], map(tree-entries($p.root), $e -> { id: join(concat(["{$p.file}#{$p.name}"], map(range(1, $e.depth + 1), $m -> get($p.root, slice($e.path, 0, 2 * $m)).name ?? "")), "/"), page: $p.name, depth: $e.depth, node: $e.node })))),
     $canvas = $open == none ? none : expand($document, $open.name, {
-      environment: {},
+      environment: { viewport: $viewport },
       modes: {},
       arguments: {},
       states: {},
@@ -136,10 +140,12 @@ thing playground
     appearance.clipping: true
 
     // the infinite canvas: wheel, shift+wheel and two-finger scroll pan it, ctrl+wheel and pinch zoom it; all of them
-    // are the scroller's own. It is the editor's own surface, never a thing of the design.
+    // are the scroller's own. It is the editor's own surface, never a thing of the design; the page's root is drawn on
+    // it directly, 40 px in.
     thing workspace
       geometry.size: fill
       layout.flow: free
+      layout.distribution.padding: 40
       appearance.fill.color: #EDEDED
       // every drawn node is passthrough, so the canvas finds the node under the pointer itself, topmost first, and
       // selects by levels and scopes (08 §9.4): a click on an instance selects its root, a second click enters it.
@@ -163,8 +169,13 @@ thing playground
       scroll.zoom.max: 8
       scroll.pan.bounds: unbounded
 
+      // the page's root, drawn on the canvas directly, a thing like any other (08 §9.3 item 6). A root's fill fills its
+      // window, and on the canvas the window is the preview environment's viewport. A size that is not fill stays the
+      // root's own: a none line falls back to the spread. The root's children are drawn as they are.
       thing board
         node: $root
+        geometry.size.width: $root.properties["geometry.size.width"] == fill ? $viewport.width : none
+        geometry.size.height: $root.properties["geometry.size.height"] == fill ? $viewport.height : none
         structure.instance: node-view
         structure.each: compact([$canvas]) as $root
 

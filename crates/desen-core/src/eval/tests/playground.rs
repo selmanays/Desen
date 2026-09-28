@@ -230,6 +230,59 @@ fn pages_open_the_entry_and_things_have_their_identities() {
     assert_eq!(locals.get("canvas"), Some(&Value::None));
 }
 
+/// 08 §9.2 Scope.environment, §9.3 item 6: the canvas previews the open
+/// page in the viewer's one `$viewport`, so a drawn screen reads the size
+/// its root is drawn at; here a phone's instead of DEFAULT_ENVIRONMENT's.
+#[test]
+fn the_canvas_previews_the_open_page_in_the_viewers_viewport() {
+    let screen = tree("screens/playground.dsn", SCREEN);
+    let playground = thing(&screen, "playground");
+    let derived = property(playground, "state.derived");
+    let mut env = screen_env().var("opened", Value::Time(0.0));
+    let home = "thing home\n  content.text.value: \"{self.responsive.viewport.width}x{self.responsive.viewport.height}\"\n";
+    env.things[0]
+        .capabilities
+        .insert("data.package.files".into(), files(&[("package.dsn", MANIFEST), ("screens/home.dsn", home)]));
+    open_project(&mut env, playground);
+    let locals = derive(&mut env, derived, "open");
+    assert_eq!(locals.get("viewport"), Some(&record(&[("width", num(1280.0)), ("height", num(800.0))])));
+    let shown = |env: &mut FakeEnv| {
+        let canvas = eval(env, &mut Locals::new(), &declaration(derived, "canvas"));
+        get_field(&get_field(&canvas, "properties"), "content.text.value")
+    };
+    assert_eq!(shown(&mut env), text("1280x800"));
+    env.vars.insert("viewport".into(), record(&[("width", num(390.0)), ("height", num(844.0))]));
+    assert_eq!(shown(&mut env), text("390x844"));
+}
+
+/// 08 §9.3 item 6: the board that draws the page's root gives it the
+/// preview viewport's size where the root's own is `fill`, the window it
+/// fills; any other size, or none, is left to the root.
+#[test]
+fn a_filling_root_takes_the_preview_viewport() {
+    let screen = tree("screens/playground.dsn", SCREEN);
+    let board = thing(&screen, "board");
+    let size = |own: &[(&str, Value)]| {
+        let root = record(&[("properties", record(own))]);
+        let viewport = record(&[("width", num(390.0)), ("height", num(844.0))]);
+        let mut env = screen_env().var("root", root).var("viewport", viewport);
+        let mut locals = Locals::new();
+        let width = eval(&mut env, &mut locals, property(board, "geometry.size.width"));
+        let height = eval(&mut env, &mut locals, property(board, "geometry.size.height"));
+        (width, height)
+    };
+    let fill = sym("fill");
+    assert_eq!(
+        size(&[("geometry.size.width", fill.clone()), ("geometry.size.height", fill.clone())]),
+        (num(390.0), num(844.0))
+    );
+    assert_eq!(
+        size(&[("geometry.size.width", num(320.0)), ("geometry.size.height", fill)]),
+        (Value::None, num(844.0))
+    );
+    assert_eq!(size(&[]), (Value::None, Value::None));
+}
+
 fn canvas_node(id: &str, template: Option<&str>, children: Vec<Value>) -> Value {
     record(&[
         ("id", text(id)),
