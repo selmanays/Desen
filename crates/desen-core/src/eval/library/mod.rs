@@ -207,9 +207,9 @@ impl<'c, 'n> Args<'c, 'n> {
 
 /// The functions of 05 §15 that this engine build does not carry: `lower`
 /// and `upper` need Unicode's full case mapping data, the formatting
-/// functions CLDR and tzdb, `highlight` its grammars, and the package
-/// functions package documents as runtime values.
-const UNIMPLEMENTED: [&str; 11] = [
+/// functions CLDR and tzdb, `highlight` its grammars, `check` every publish
+/// check over a document value and `expand` the canvas (08 §9).
+const UNIMPLEMENTED: [&str; 9] = [
     "lower",
     "upper",
     "format-number",
@@ -217,8 +217,6 @@ const UNIMPLEMENTED: [&str; 11] = [
     "relative-day",
     "format-relative",
     "highlight",
-    "parse-package",
-    "format-package",
     "check",
     "expand",
 ];
@@ -281,8 +279,8 @@ pub(crate) fn call(ev: &mut Eval<'_>, node: &Node, name: &str, args: &[Arg<'_>])
         }
         "get" | "put" | "merge" | "delete-at" | "tree-find" | "tree-path" | "tree-flatten"
         | "tree-entries" | "tree-map" | "tree-filter" | "tree-insert" => data::call(ev, &a),
-        "parse-expr" | "format-expr" | "expr" | "parse-value" | "format-value" | "parse-key"
-        | "check-value" => document::call(ev, &a),
+        "parse-package" | "format-package" | "parse-expr" | "format-expr" | "expr" | "parse-value"
+        | "format-value" | "parse-key" | "check-value" => document::call(ev, &a),
         _ if UNIMPLEMENTED.contains(&name) => return Err(EvalError::not_implemented(&function(name))),
         _ => return Err(EvalError::new("D2602", format!("There is no function `{name}`."))),
     }?;
@@ -299,7 +297,7 @@ fn size_cost(name: &str, args: &[Arg<'_>], result: &Value) -> u64 {
         _ => 64,
     };
     let tree = name.starts_with("tree-");
-    let mut cost = 0u64;
+    let mut cost = package_bytes(name, args, result).div_ceil(16);
     let mut add = |value: &Value, is_tree_argument: bool| match value {
         Value::List(items) => cost += items.len() as u64,
         Value::Text(text) => cost += (text.chars().count() as u64).div_ceil(per_text),
@@ -320,6 +318,30 @@ fn size_cost(name: &str, args: &[Arg<'_>], result: &Value) -> u64 {
         cost += n * u64::from(64 - n.leading_zeros());
     }
     cost
+}
+
+/// The bytes of the files `parse-package` reads or `format-package` writes
+/// (05 §14.8 item 1); 0 for other functions. This engine keeps no cache of
+/// parsed files, so every file counts; hidden files are never read
+/// (02 §2.1).
+fn package_bytes(name: &str, args: &[Arg<'_>], result: &Value) -> u64 {
+    let files = match (name, args.first(), result) {
+        ("parse-package", Some(Arg::Value(Value::Record(files))), _) => files.clone(),
+        ("format-package", _, Value::Record(result)) => match result.get("files") {
+            Some(Value::Record(files)) => files.clone(),
+            _ => return 0,
+        },
+        _ => return 0,
+    };
+    files
+        .iter()
+        .filter(|(path, _)| !crate::syntax::folder::is_hidden(path))
+        .map(|(_, content)| match content {
+            Value::Text(text) => text.len() as u64,
+            Value::File(file) => file.bytes().len() as u64,
+            _ => 0,
+        })
+        .sum()
 }
 
 /// The nodes of a tree: the root and its descendants.

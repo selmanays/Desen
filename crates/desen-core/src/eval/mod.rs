@@ -28,6 +28,7 @@ mod library;
 pub mod limits;
 pub mod node_map;
 pub mod ops;
+pub mod package_map;
 pub mod select;
 pub mod statics;
 mod text;

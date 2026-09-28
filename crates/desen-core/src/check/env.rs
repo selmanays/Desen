@@ -9,8 +9,9 @@ use crate::types::lower::{NameContext, lower_text};
 use crate::types::{NamedType, Type, TypeEnv, TypeName};
 
 /// Engine types defined outside 05 §4 itself, as the chapters that own them
-/// write them (schema/00 §2, §18; schema/01, schema/02; 05 §16.1; 10 §2.1,
-/// §3.2). Bare uppercase names are engine names.
+/// write them (schema/00 §2, §18; schema/01, schema/02; 05 §16.1; 08 §1;
+/// 10 §2.1, §3.2). Bare uppercase names are engine names; fields are in the
+/// chapters' order.
 const ENGINE_TYPE_TEXTS: &[(&str, &str)] = &[
     ("Edge", "top | bottom | start | end | left | right"),
     (
@@ -102,12 +103,54 @@ const ENGINE_TYPE_TEXTS: &[(&str, &str)] = &[
          line: number?, column: number?, end-line: number?, end-column: number?, identity: text? }>, \
          fixes: list<{ label: text, edits: list<Edit> }>, task: number?, time: time? }",
     ),
+    // The document (08 §1.2–§1.5).
+    (
+        "Package",
+        "{ language: number, manifest: Manifest, contract: Contract?, types: TypeFile?, \
+         variables: map<Collection>, screens: map<Thing>, templates: map<Thing>, samples: map<Sample>, \
+         images: list<Asset>, vectors: list<Asset>, fonts: list<Asset>, dependencies: map<Vendored>, \
+         embedded: map<Vendored> }",
+    ),
+    ("Asset", "{ name: text, variant: text?, format: png | jpeg | svg | ttf, data: file }"),
+    (
+        "Contract",
+        "{ types: list<TypeDecl>, data: list<MemberDecl>, actions: list<MemberDecl>, file: FileNote? }",
+    ),
+    ("TypeFile", "{ types: list<TypeDecl>, file: FileNote? }"),
+    ("Vendored", "{ document: Package, files: map<text | file> }"),
+    (
+        "Manifest",
+        "{ owner: text, name: text, options: map<Member>, uses: { entries: list<Use>, note: Note? }?, \
+         renames: { entries: list<Rename>, note: Note? }?, note: Note?, file: FileNote? }",
+    ),
+    ("Rename", "{ kind: text, from: text, to: text, note: LineNote? }"),
+    ("Use", "{ alias: text, pin: text, note: LineNote? }"),
+    ("Field", "{ name: text, type: any, note: LineNote? }"),
+    ("MemberDecl", "{ name: text, params: list<Param>, result: any, options: map<Member>, note: Note? }"),
+    ("Param", "{ name: text, type: any }"),
+    ("TypeDecl", "{ name: text, key: text?, fields: list<Field>, alias: any, note: Note? }"),
+    ("Axis", "{ name: text, modes: list<text>, note: LineNote? }"),
+    (
+        "Collection",
+        "{ name: text, type: any, axis: Axis?, entries: list<VarEntry>, note: Note?, file: FileNote? }",
+    ),
+    ("ModeValue", "{ mode: text, value: any, note: LineNote? }"),
+    ("Sample", "{ name: text, options: map<Member>, note: Note?, file: FileNote? }"),
+    ("VarEntry", "{ name: text, value: any, modes: list<ModeValue>?, note: Note? }"),
+    ("Member", "{ value: any, note: LineNote? }"),
+    (
+        "Thing",
+        "{ name: text, arguments: map<Member>, properties: map<Member>, children: list<Thing>, note: Note?, \
+         file: FileNote? }",
+    ),
+    ("FileNote", "{ head: list<text>, tail: list<text> }"),
+    ("LineNote", "{ before: list<text>, after: text? }"),
+    ("Note", "{ before: list<text>, after: text?, end: list<text> }"),
 ];
 
 /// Every engine type of language 1 that has a definition in the spec.
-/// `desen::Package` and the document node types of spec 08 §1 are not
-/// registered yet: they only appear in the editor functions that are
-/// outside the first engine (docs/mvp-subset.md).
+/// `desen::Scope` and `desen::CanvasNode` (08 §9.2) are not registered
+/// yet: only `expand`, which this engine build does not carry, uses them.
 pub fn engine_types() -> EngineTypes {
     let mut types = EngineTypes::new();
     for (name, text) in ENGINE_TYPE_TEXTS {
@@ -180,7 +223,17 @@ mod tests {
             assert!(lower_text(text, NameContext::Schema).is_ok(), "{name}");
         }
         let types = engine_types();
-        for name in ["Paint", "SchemaEntry", "SchemaArgument", "Diagnostic", "Edit", "Align", "Block"] {
+        for name in [
+            "Paint",
+            "SchemaEntry",
+            "SchemaArgument",
+            "Diagnostic",
+            "Edit",
+            "Align",
+            "Block",
+            "Package",
+            "Thing",
+        ] {
             assert!(types.get(name).is_some(), "{name}");
         }
     }

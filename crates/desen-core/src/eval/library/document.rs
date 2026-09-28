@@ -1,5 +1,6 @@
-//! `logic.functions.document` for single values (spec 05 §15.9): reading
-//! and writing expressions, values and keys, and `check-value`.
+//! `logic.functions.document` (spec 05 §15.9): package documents
+//! (`parse-package`, `format-package`) and single values (reading and
+//! writing expressions, values and keys, and `check-value`).
 
 use std::rc::Rc;
 
@@ -9,7 +10,10 @@ use crate::eval::env::{EvalError, EvalResult};
 use crate::eval::expr::Eval;
 use crate::eval::limits;
 use crate::eval::node_map::node_from_fields;
+use crate::eval::ops::kind_name;
+use crate::eval::package_map::{Unfit, content_value, package_value, written_value};
 use crate::syntax;
+use crate::syntax::document::Content;
 use crate::syntax::node::Node;
 use crate::value::{Record, Value};
 
@@ -129,8 +133,76 @@ fn is_expression(node: &Node) -> bool {
         ))
 }
 
+/// The files of `parse-package`'s argument (05 §15.9): each a text or a
+/// file, by path.
+fn given_files(files: &Record) -> EvalResult<Vec<(String, Content)>> {
+    files
+        .iter()
+        .map(|(path, value)| match value {
+            Value::Text(text) => Ok((path.to_string(), Content::Text(text.clone()))),
+            Value::File(file) => Ok((path.to_string(), Content::File(file.clone()))),
+            other => Err(EvalError::new(
+                "R7006",
+                format!("`parse-package` needs a text or a file at `{path}`, not a {}.", kind_name(other)),
+            )),
+        })
+        .collect()
+}
+
+/// `parse-package(files)` (05 §15.9, 08 §1): the document of the files, the
+/// files that do not parse and the parse diagnostics.
+fn parse_package(files: &Record) -> EvalResult<Value> {
+    let folder = syntax::read_folder(given_files(files)?, &[]);
+    let document = package_value(&folder);
+    limits::check_nesting(&document)?;
+    let unparsed = Value::list(folder.unparsed.iter().map(|path| Value::text(path)).collect());
+    Ok(record(vec![
+        ("document", document),
+        ("unparsed", unparsed),
+        ("diagnostics", diagnostics(&folder.diagnostics)),
+    ]))
+}
+
+/// `format-package(document)` (05 §15.9, 08 §5.4): the canonical files of
+/// the document's normal form and its line map (08 §6.3); both empty when a
+/// node has no normal form (08 §5.2).
+fn format_package(document: &Value) -> EvalResult<Value> {
+    let empty =
+        || record(vec![("files", Value::record(Record::new())), ("lines", Value::record(Record::new()))]);
+    let written = match written_value(document) {
+        Ok(written) => written,
+        Err(Unfit::Unprintable) => return Ok(empty()),
+        Err(Unfit::Type(place)) => {
+            return Err(EvalError::new(
+                "R7006",
+                format!("The document does not fit `desen::Package`: {place}."),
+            ));
+        }
+    };
+    let Some(printed) = syntax::lines::print_package(&written.package) else {
+        return Ok(empty());
+    };
+    let mut files: Vec<(Rc<str>, Value)> =
+        printed.files.iter().map(|(path, text)| (Rc::from(path.as_str()), Value::text(text))).collect();
+    files.extend(
+        written.files.iter().map(|(path, content)| (Rc::from(path.as_str()), content_value(content))),
+    );
+    files.sort_by(|a, b| a.0.cmp(&b.0));
+    let lines: Record =
+        printed.lines.iter().map(|(id, line)| (Rc::from(id.as_str()), Value::text(line))).collect();
+    Ok(record(vec![("files", Value::record(files.into_iter().collect())), ("lines", Value::record(lines))]))
+}
+
 pub(super) fn call(ev: &mut Eval<'_>, a: &Args<'_, '_>) -> EvalResult<Value> {
     match a.name {
+        "parse-package" => {
+            a.arity(1, 1)?;
+            parse_package(a.map(0)?)
+        }
+        "format-package" => {
+            a.arity(1, 1)?;
+            format_package(a.value(0)?)
+        }
         "parse-expr" => {
             a.arity(1, 1)?;
             Ok(parsed(syntax::parse_expr(a.text(0)?)))

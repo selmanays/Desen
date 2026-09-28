@@ -1,0 +1,871 @@
+//! Package documents as values (spec 08 §1–§2): `parse-package`,
+//! `format-package` (05 §15.9) and the `file` values they carry.
+
+use std::path::{Path, PathBuf};
+
+use super::*;
+use crate::base::archive::archive_folder;
+use crate::eval::package_map::files_value;
+use crate::syntax::document::Content;
+use crate::syntax::node::{Node, expr};
+use crate::value::FileRef;
+
+fn repo(path: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").join(path)
+}
+
+/// A package folder's archive entries (09 §7.1) as `map<text | file>`.
+fn folder_files(path: &str) -> Value {
+    let archive = archive_folder(&repo(path)).unwrap_or_else(|e| panic!("{path}: {e}"));
+    let contents: Vec<(String, Content)> = archive
+        .into_entries()
+        .into_iter()
+        .map(|entry| {
+            let content = Content::from_bytes(&entry.path, entry.bytes);
+            (entry.path, content)
+        })
+        .collect();
+    files_value(&contents)
+}
+
+/// `.dsn` texts by path as `map<text | file>`.
+fn text_files(files: &[(&str, &str)]) -> Value {
+    record(&files.iter().map(|(path, t)| (*path, text(t))).collect::<Vec<_>>())
+}
+
+fn field(value: &Value, name: &str) -> Value {
+    match value {
+        Value::Record(record) => record.get(name).cloned().unwrap_or_else(|| panic!("no field `{name}`")),
+        other => panic!("not a record: {other:?}"),
+    }
+}
+
+fn keys(value: &Value) -> Vec<String> {
+    match value {
+        Value::Record(record) => record.iter().map(|(k, _)| k.to_string()).collect(),
+        other => panic!("not a map: {other:?}"),
+    }
+}
+
+/// Evaluates `source` with `$name` bound to each value.
+fn eval(vars: &[(&str, Value)], source: &str) -> EvalResult<Value> {
+    let mut env = FakeEnv::new();
+    for (name, value) in vars {
+        env.vars.insert(name.to_string(), value.clone());
+    }
+    run_in(&mut env, source)
+}
+
+fn parse_package(files: &Value) -> Value {
+    eval(&[("files", files.clone())], "parse-package($files)").unwrap_or_else(|e| panic!("{e:?}"))
+}
+
+fn format_package(document: &Value) -> Value {
+    eval(&[("document", document.clone())], "format-package($document)").unwrap_or_else(|e| panic!("{e:?}"))
+}
+
+fn bytes(value: &Value) -> &[u8] {
+    match value {
+        Value::Text(text) => text.as_bytes(),
+        Value::File(file) => file.bytes(),
+        other => panic!("not a text or a file: {other:?}"),
+    }
+}
+
+/// The first place where `a` and `b` differ, comparing records by their
+/// entries in order: the document's field and key order is part of it.
+fn difference(a: &Value, b: &Value, at: &str) -> Option<String> {
+    match (a, b) {
+        (Value::Record(x), Value::Record(y)) => {
+            let (xk, yk): (Vec<&str>, Vec<&str>) =
+                (x.iter().map(|(k, _)| &**k).collect(), y.iter().map(|(k, _)| &**k).collect());
+            if xk != yk {
+                return Some(format!("{at}: keys {xk:?}, expected {yk:?}"));
+            }
+            x.iter().zip(y.iter()).find_map(|((k, v), (_, w))| difference(v, w, &format!("{at}.{k}")))
+        }
+        (Value::List(x), Value::List(y)) if x.len() == y.len() => {
+            x.iter().zip(y.iter()).enumerate().find_map(|(i, (v, w))| difference(v, w, &format!("{at}[{i}]")))
+        }
+        _ if a == b => None,
+        _ => Some(format!("{at}: {a:?}, expected {b:?}")),
+    }
+}
+
+fn assert_same(actual: &Value, expected: &Value) {
+    if let Some(difference) = difference(actual, expected, "document") {
+        panic!("{difference}");
+    }
+}
+
+// ---- The repository's own packages -------------------------------------------------
+
+/// Undoes the identity escapes of 08 §6.1 item 3.
+fn unescape(text: &str) -> String {
+    [("%2F", "/"), ("%23", "#"), ("%40", "@"), ("%3A", ":"), ("%5B", "["), ("%5D", "]"), ("%25", "%")]
+        .iter()
+        .fold(text.to_string(), |t, (from, to)| t.replace(from, to))
+}
+
+/// Whether `line` is where the node named by `identity` starts (08 §6.3).
+fn starts_there(identity: &str, line: &str) -> bool {
+    let Some((file, node)) = identity.split_once('#') else { return false };
+    let t = line.trim_start();
+    if let Some((_, member)) = node.split_once('@') {
+        // A key is escaped, so its first `:` starts an entry's name.
+        return match member.split_once(':') {
+            Some((_, entry)) => line.contains(&unescape(entry)),
+            None => t.starts_with(&format!("{}: ", unescape(member))),
+        };
+    }
+    let steps: Vec<&str> = node.split('/').collect();
+    let option = |step: &str| step.strip_prefix("option:").map(|name| t.starts_with(&format!("{name}: ")));
+    match steps.as_slice() {
+        ["manifest"] => t.starts_with("package "),
+        ["manifest", "uses"] => t == "uses" || t.starts_with("uses //"),
+        ["manifest", "renames"] => t == "renames" || t.starts_with("renames //"),
+        ["manifest", step] if step.starts_with("uses:") => t.starts_with(&format!("{}: ", &step[5..])),
+        ["manifest", step] if step.starts_with("renames:") => {
+            let (kind, from) = step[8..].split_once(':').unwrap_or_default();
+            t.starts_with(&format!("{kind} {} -> ", unescape(from)))
+        }
+        ["manifest", step] => option(step).unwrap_or(false),
+        ["file"] => true,
+        [first, rest @ ..] if first.starts_with("type:") => match rest {
+            [] => t.starts_with(&format!("type {}", &first[5..])),
+            ["key"] => t.contains(" key "),
+            ["alias"] => t.contains(" = "),
+            [step] if step.starts_with("field:") => t.starts_with(&format!("{}: ", &step[6..])),
+            _ => false,
+        },
+        [first, rest @ ..] if first.starts_with("data:") || first.starts_with("action:") => {
+            let (word, name) = first.split_once(':').unwrap_or_default();
+            match rest {
+                [] => t.starts_with(&format!("{word} {name}(")),
+                ["result"] => t.contains("): "),
+                [step] if step.starts_with("param:") => t.contains(&format!("{}: ", &step[6..])),
+                [step] => option(step).unwrap_or(false),
+                _ => false,
+            }
+        }
+        [name, rest @ ..] if file.starts_with("variables/") => match rest {
+            [] | ["type"] => t.starts_with(&format!("variables {name}: ")),
+            ["axis"] => t.starts_with("mode "),
+            [entry] => t.starts_with(entry.strip_prefix("entry:").unwrap_or("?")),
+            [_, mode] => t.starts_with(&format!("{}: ", mode.strip_prefix("mode:").unwrap_or("?"))),
+            _ => false,
+        },
+        [name, rest @ ..] if file.starts_with("samples/") => match rest {
+            [] => t.starts_with(&format!("sample {name}")),
+            [step] => option(step).unwrap_or(false),
+            _ => false,
+        },
+        [.., name] => t == format!("thing {name}") || t.starts_with(&format!("thing {name} //")),
+        [] => false,
+    }
+}
+
+/// Checks a line map against the files it maps into: every identity names
+/// a line of its file where its node starts, and every `thing` line has one.
+fn check_lines(files: &Value, lines: &Value) {
+    let Value::Record(lines) = lines else { panic!("lines is not a map") };
+    let mut things: std::collections::BTreeMap<String, usize> = Default::default();
+    for (identity, place) in lines.iter() {
+        let Value::Text(place) = place else { panic!("{identity}: {place:?}") };
+        let (path, line) = place.rsplit_once(':').unwrap_or_else(|| panic!("{identity}: {place}"));
+        assert!(identity.starts_with(&format!("{path}#")), "{identity} maps to {place}");
+        let text = String::from_utf8(bytes(&field(files, path)).to_vec()).unwrap();
+        let number: usize = line.parse().unwrap();
+        let written = text.lines().nth(number - 1).unwrap_or_else(|| panic!("{identity}: no line {number}"));
+        assert!(starts_there(identity, written), "{identity} → {place}: {written:?}");
+        if written.trim_start().starts_with("thing ") && !identity.contains('@') {
+            *things.entry(path.to_string()).or_default() += 1;
+        }
+    }
+    for (path, content) in match files {
+        Value::Record(files) => files.iter().collect::<Vec<_>>(),
+        _ => Vec::new(),
+    } {
+        let written = String::from_utf8_lossy(bytes(content)).to_string();
+        let thing_lines = written.lines().filter(|l| l.trim_start().starts_with("thing ")).count();
+        assert_eq!(things.get(&**path).copied().unwrap_or(0), thing_lines, "{path}: every thing has a line");
+    }
+}
+
+/// 05 §15.9, 08 §5.3 item 2: both packages are canonical, so their files
+/// come back byte for byte, and the line map points at each node.
+#[test]
+fn own_packages_come_back_byte_for_byte() {
+    for folder in ["playground.desen", "trials/tasks/tasks.desen"] {
+        let files = folder_files(folder);
+        let parsed = parse_package(&files);
+        assert_eq!(field(&parsed, "diagnostics"), list(vec![]), "{folder}");
+        assert_eq!(field(&parsed, "unparsed"), list(vec![]), "{folder}");
+        let formatted = format_package(&field(&parsed, "document"));
+        let written = field(&formatted, "files");
+        assert_eq!(keys(&written), keys(&files), "{folder}: the same paths in the archive's order");
+        for path in keys(&files) {
+            assert_eq!(bytes(&field(&written, &path)), bytes(&field(&files, &path)), "{folder}/{path}");
+        }
+        assert_eq!(written, files, "{folder}");
+        let lines = field(&formatted, "lines");
+        assert!(keys(&lines).len() > 20, "{folder}");
+        check_lines(&written, &lines);
+    }
+}
+
+// ---- The document model, field by field ---------------------------------------------
+
+const MANIFEST: &str = "desen 1\n\n// The app.\npackage acme/drafts // the manifest\n  version: \"1.0.0\"\n  \
+                        engine: \"1.0\"\n  entry: drafts\n";
+
+const CONTRACT: &str = "// The backend.\n\ntype Draft key id\n  id: text\n  // shown in the list\n  title: text\n\n\
+                        data drafts(): list<Draft>\n\naction saveDraft(id: text, title: text): none\n  \
+                        errors: [conflict]\n";
+
+const TYPES: &str = "type Size = sm | md | lg\n";
+
+const COLOR: &str = "variables color: color\n  mode scheme: light | dark\n  primary\n    light: #0D99FF\n    \
+                     dark: #FFFFFF\n  ink: #000000 // text\n";
+
+const SAMPLE: &str = "sample drafts\n  value: [{ id: \"d1\", title: \"First\" }]\n";
+
+/// The screen of 08 §4.7, as written there.
+const DRAFTS: &str = "// The drafts screen.
+// Autosaves while typing.
+
+thing drafts
+  layout.flow: vertical
+  layout.distribution.gap: 8
+  interaction.keyboard.shortcut(\"mod+s\"): invoke saveDraft(id: $id, title: $title)
+  state.local: { $id = \"d1\", $title = \"\" } // the open draft
+  // autosave half a second after the last keystroke
+  logic.when($title, changes): debounce 500ms do invoke saveDraft(id: $id, title: $title)
+
+  thing title
+    input.value: $title
+    input.type: line
+    input.placeholder: \"Title\"
+    accessibility.label: \"Title\"
+
+  // saves and returns to the title
+  thing save
+    label: \"Save\"
+    events.on.press: [
+      invoke saveDraft(id: $id, title: $title),
+      focus @title,
+    ] // one step for pointer and keyboard
+    structure.instance: button
+    // more actions come here
+";
+
+const BUTTON: &str = "thing button\n  content.text.value: $label\n  events.custom: [press]\n  \
+                      structure.template: true\n  structure.parameters: { $label: text }\n  \
+                      structure.example: { label: \"OK\" }\n";
+
+fn drafts_files() -> Value {
+    text_files(&[
+        ("contract.dsn", CONTRACT),
+        ("package.dsn", MANIFEST),
+        ("samples/drafts.dsn", SAMPLE),
+        ("screens/drafts.dsn", DRAFTS),
+        ("templates/button.dsn", BUTTON),
+        ("types.dsn", TYPES),
+        ("variables/color.dsn", COLOR),
+    ])
+}
+
+fn texts(items: &[&str]) -> Value {
+    list(items.iter().map(|t| text(t)).collect())
+}
+
+fn line_note(before: &[&str], after: Option<&str>) -> Value {
+    record(&[("before", texts(before)), ("after", after.map_or(Value::None, text))])
+}
+
+fn note(before: &[&str], after: Option<&str>, end: &[&str]) -> Value {
+    record(&[("before", texts(before)), ("after", after.map_or(Value::None, text)), ("end", texts(end))])
+}
+
+fn member(value: Value, note: Value) -> Value {
+    record(&[("value", value), ("note", note)])
+}
+
+/// A member value as the parser reads it for `key` (08 §2).
+fn value(key: &str, source: &str) -> Value {
+    crate::syntax::parse_value(key, source).unwrap_or_else(|d| panic!("{source}: {d:?}"))
+}
+
+fn builtin(name: &str, args: Vec<Value>) -> Value {
+    expr(Node::TBuiltin { name: name.into(), args })
+}
+
+fn thing(
+    name: &str,
+    arguments: Vec<(&str, Value)>,
+    properties: Vec<(&str, Value)>,
+    children: Vec<Value>,
+) -> Value {
+    record(&[
+        ("name", text(name)),
+        ("arguments", record(&arguments)),
+        ("properties", record(&properties)),
+        ("children", list(children)),
+        ("note", Value::None),
+        ("file", Value::None),
+    ])
+}
+
+fn with(value: Value, name: &str, field: Value) -> Value {
+    let Value::Record(record) = &value else { panic!() };
+    let mut record = (**record).clone();
+    record.insert(name.into(), field);
+    Value::record(record)
+}
+
+/// The document of `drafts_files`, written out from 08 §1–§2 and the table
+/// of 08 §4.7.
+fn drafts_document() -> Value {
+    let none = || Value::None;
+    let manifest = record(&[
+        ("owner", text("acme")),
+        ("name", text("drafts")),
+        (
+            "options",
+            record(&[
+                ("version", member(text("1.0.0"), none())),
+                ("engine", member(text("1.0"), none())),
+                ("entry", member(sym("drafts"), none())),
+            ]),
+        ),
+        ("uses", none()),
+        ("renames", none()),
+        ("note", note(&["The app."], Some("the manifest"), &[])),
+        ("file", none()),
+    ]);
+    let text_type = || builtin("text", vec![]);
+    let contract = record(&[
+        (
+            "types",
+            list(vec![record(&[
+                ("name", text("Draft")),
+                ("key", text("id")),
+                (
+                    "fields",
+                    list(vec![
+                        record(&[("name", text("id")), ("type", text_type()), ("note", none())]),
+                        record(&[
+                            ("name", text("title")),
+                            ("type", text_type()),
+                            ("note", line_note(&["shown in the list"], None)),
+                        ]),
+                    ]),
+                ),
+                ("alias", none()),
+                ("note", none()),
+            ])]),
+        ),
+        (
+            "data",
+            list(vec![record(&[
+                ("name", text("drafts")),
+                ("params", list(vec![])),
+                ("result", builtin("list", vec![expr(Node::TNamed { package: None, name: "Draft".into() })])),
+                ("options", record(&[])),
+                ("note", none()),
+            ])]),
+        ),
+        (
+            "actions",
+            list(vec![record(&[
+                ("name", text("saveDraft")),
+                (
+                    "params",
+                    list(vec![
+                        record(&[("name", text("id")), ("type", text_type())]),
+                        record(&[("name", text("title")), ("type", text_type())]),
+                    ]),
+                ),
+                ("result", builtin("none", vec![])),
+                ("options", record(&[("errors", member(list(vec![sym("conflict")]), none()))])),
+                ("note", none()),
+            ])]),
+        ),
+        ("file", record(&[("head", texts(&["The backend."])), ("tail", texts(&[]))])),
+    ]);
+    let types = record(&[
+        (
+            "types",
+            list(vec![record(&[
+                ("name", text("Size")),
+                ("key", none()),
+                ("fields", list(vec![])),
+                (
+                    "alias",
+                    expr(Node::TUnion {
+                        members: ["sm", "md", "lg"]
+                            .iter()
+                            .map(|m| expr(Node::TSymbol { name: (*m).into() }))
+                            .collect(),
+                    }),
+                ),
+                ("note", none()),
+            ])]),
+        ),
+        ("file", none()),
+    ]);
+    let color = |hex: &str| value("x", hex);
+    let collection = record(&[
+        ("name", text("color")),
+        ("type", builtin("color", vec![])),
+        ("axis", record(&[("name", text("scheme")), ("modes", texts(&["light", "dark"])), ("note", none())])),
+        (
+            "entries",
+            list(vec![
+                record(&[
+                    ("name", text("primary")),
+                    ("value", none()),
+                    (
+                        "modes",
+                        list(vec![
+                            record(&[("mode", text("light")), ("value", color("#0D99FF")), ("note", none())]),
+                            record(&[("mode", text("dark")), ("value", color("#FFFFFF")), ("note", none())]),
+                        ]),
+                    ),
+                    ("note", none()),
+                ]),
+                record(&[
+                    ("name", text("ink")),
+                    ("value", color("#000000")),
+                    ("modes", none()),
+                    ("note", note(&[], Some("text"), &[])),
+                ]),
+            ]),
+        ),
+        ("note", none()),
+        ("file", none()),
+    ]);
+    let sample = record(&[
+        ("name", text("drafts")),
+        (
+            "options",
+            record(&[("value", member(value("value", "[{ id: \"d1\", title: \"First\" }]"), none()))]),
+        ),
+        ("note", none()),
+        ("file", none()),
+    ]);
+    let invoke = "invoke saveDraft(id: $id, title: $title)";
+    let title = thing(
+        "title",
+        vec![],
+        vec![
+            ("input.value", member(value("input.value", "$title"), none())),
+            ("input.type", member(sym("line"), none())),
+            ("input.placeholder", member(text("Title"), none())),
+            ("accessibility.label", member(text("Title"), none())),
+        ],
+        vec![],
+    );
+    let press = value("events.on.press", "[invoke saveDraft(id: $id, title: $title), focus @title]");
+    let save = with(
+        thing(
+            "save",
+            vec![("label", member(text("Save"), none()))],
+            vec![
+                ("events.on.press", member(press, line_note(&[], Some("one step for pointer and keyboard")))),
+                ("structure.instance", member(sym("button"), none())),
+            ],
+            vec![],
+        ),
+        "note",
+        note(&["saves and returns to the title"], None, &["more actions come here"]),
+    );
+    let when = "logic.when($title, changes)";
+    let drafts = with(
+        thing(
+            "drafts",
+            vec![],
+            vec![
+                ("layout.flow", member(sym("vertical"), none())),
+                ("layout.distribution.gap", member(num(8.0), none())),
+                (
+                    "interaction.keyboard.shortcut(\"mod+s\")",
+                    member(value("interaction.keyboard.shortcut(\"mod+s\")", invoke), none()),
+                ),
+                (
+                    "state.local",
+                    member(
+                        value("state.local", "{ $id = \"d1\", $title = \"\" }"),
+                        line_note(&[], Some("the open draft")),
+                    ),
+                ),
+                (
+                    when,
+                    member(
+                        value(when, &format!("debounce 500ms do {invoke}")),
+                        line_note(&["autosave half a second after the last keystroke"], None),
+                    ),
+                ),
+            ],
+            vec![title, save],
+        ),
+        "file",
+        record(&[("head", texts(&["The drafts screen.", "Autosaves while typing."])), ("tail", texts(&[]))]),
+    );
+    let button = thing(
+        "button",
+        vec![],
+        vec![
+            ("content.text.value", member(value("content.text.value", "$label"), none())),
+            ("events.custom", member(value("events.custom", "[press]"), none())),
+            ("structure.template", member(Value::Boolean(true), none())),
+            ("structure.parameters", member(value("structure.parameters", "{ $label: text }"), none())),
+            ("structure.example", member(value("structure.example", "{ label: \"OK\" }"), none())),
+        ],
+        vec![],
+    );
+    record(&[
+        ("language", num(1.0)),
+        ("manifest", manifest),
+        ("contract", contract),
+        ("types", types),
+        ("variables", record(&[("color", collection)])),
+        ("screens", record(&[("drafts", drafts)])),
+        ("templates", record(&[("button", button)])),
+        ("samples", record(&[("drafts", sample)])),
+        ("images", list(vec![])),
+        ("vectors", list(vec![])),
+        ("fonts", list(vec![])),
+        ("dependencies", record(&[])),
+        ("embedded", record(&[])),
+    ])
+}
+
+/// 08 §1–§2: every node is a record with the fields 08 names, in its order,
+/// and every value a plain value or an `expr` node; notes land where 01
+/// §3.2 attaches them (the rows of 08 §4.7).
+#[test]
+fn a_document_value_has_the_fields_of_the_document_model() {
+    let parsed = parse_package(&drafts_files());
+    assert_eq!(field(&parsed, "diagnostics"), list(vec![]));
+    let document = field(&parsed, "document");
+    assert_same(&document, &drafts_document());
+    // The rows of 08 §4.7, read through the value.
+    let rows = [
+        ("screens.drafts.file.head", texts(&["The drafts screen.", "Autosaves while typing."])),
+        ("screens.drafts.children[1].arguments.label.value", text("Save")),
+        ("screens.drafts.children[1].properties[\"structure.instance\"].value", sym("button")),
+        ("screens.drafts.children[1].note.end", texts(&["more actions come here"])),
+    ];
+    for (path, expected) in rows {
+        let got = eval(&[("d", document.clone())], &format!("$d.{path}")).unwrap();
+        assert_eq!(got, expected, "{path}");
+    }
+    // A declaration value is an `expr` node whose entries `get` reads.
+    let entries = eval(
+        &[("d", document.clone())],
+        "get($d.screens.drafts.properties[\"state.local\"].value, [\"entries\", 1, \"name\"])",
+    );
+    assert_eq!(entries, Ok(text("title")));
+}
+
+/// 08 §1.4 item 2, §3.2: properties are in canonical key order, whatever
+/// order the file writes them in.
+#[test]
+fn properties_come_in_canonical_order() {
+    let files = text_files(&[
+        ("package.dsn", MANIFEST),
+        (
+            "screens/drafts.dsn",
+            "thing drafts\n  state.local: { $a = 1 }\n  layout.flow: vertical\n  identity.id: \"x\"\n",
+        ),
+    ]);
+    let document = field(&parse_package(&files), "document");
+    let properties = eval(&[("d", document)], "$d.screens.drafts.properties").unwrap();
+    assert_eq!(keys(&properties), ["identity.id", "layout.flow", "state.local"]);
+}
+
+/// 08 §6.3: each document identity maps to the line its node starts on.
+#[test]
+fn the_line_map_names_every_node_of_the_drafts_package() {
+    let files = drafts_files();
+    let formatted = format_package(&field(&parse_package(&files), "document"));
+    assert_eq!(field(&formatted, "files"), files, "the files are canonical");
+    let lines = field(&formatted, "lines");
+    check_lines(&files, &lines);
+    let expected = [
+        ("package.dsn#manifest", "package.dsn:4"),
+        ("package.dsn#manifest/option:entry", "package.dsn:7"),
+        ("contract.dsn#file", "contract.dsn:1"),
+        ("contract.dsn#type:Draft", "contract.dsn:3"),
+        ("contract.dsn#type:Draft/key", "contract.dsn:3"),
+        ("contract.dsn#type:Draft/field:title", "contract.dsn:6"),
+        ("contract.dsn#data:drafts", "contract.dsn:8"),
+        ("contract.dsn#data:drafts/result", "contract.dsn:8"),
+        ("contract.dsn#action:saveDraft/param:title", "contract.dsn:10"),
+        ("contract.dsn#action:saveDraft/option:errors", "contract.dsn:11"),
+        ("types.dsn#type:Size/alias", "types.dsn:1"),
+        ("variables/color.dsn#color/type", "variables/color.dsn:1"),
+        ("variables/color.dsn#color/axis", "variables/color.dsn:2"),
+        ("variables/color.dsn#color/entry:primary/mode:dark", "variables/color.dsn:5"),
+        ("variables/color.dsn#color/entry:ink", "variables/color.dsn:6"),
+        ("samples/drafts.dsn#drafts/option:value", "samples/drafts.dsn:2"),
+        ("screens/drafts.dsn#drafts", "screens/drafts.dsn:4"),
+        ("screens/drafts.dsn#drafts@interaction.keyboard.shortcut(\"mod+s\")", "screens/drafts.dsn:7"),
+        ("screens/drafts.dsn#drafts@state.local:$title", "screens/drafts.dsn:8"),
+        ("screens/drafts.dsn#drafts@logic.when($title, changes)", "screens/drafts.dsn:10"),
+        ("screens/drafts.dsn#drafts/save", "screens/drafts.dsn:19"),
+        ("screens/drafts.dsn#drafts/save@label", "screens/drafts.dsn:20"),
+        ("screens/drafts.dsn#drafts/save@events.on.press", "screens/drafts.dsn:21"),
+        ("templates/button.dsn#button@events.custom:press", "templates/button.dsn:3"),
+        ("templates/button.dsn#button@structure.parameters:$label", "templates/button.dsn:5"),
+    ];
+    for (identity, place) in expected {
+        assert_eq!(field(&lines, identity), text(place), "{identity}");
+    }
+}
+
+/// 08 §6.1: the manifest's sections and lines, and a broken declaration's
+/// entries on their own lines.
+#[test]
+fn the_line_map_names_manifest_sections_and_broken_entries() {
+    let manifest = "desen 1\n\npackage acme/ui\n  version: \"2.1.0\"\n  engine: \"1.2\"\n  uses\n    \
+                    icons: \"acme/icons@1.3.0\"\n  renames\n    template chip -> tag\n    \
+                    parameter button.$label -> button.$text\n";
+    let screen = "thing home\n  state.local: {\n    $a = 1,\n    $b = 2,\n    $c = 3,\n    $d = 4,\n    $e = 5,\n  }\n";
+    let files = text_files(&[("package.dsn", manifest), ("screens/home.dsn", screen)]);
+    let formatted = format_package(&field(&parse_package(&files), "document"));
+    assert_eq!(field(&formatted, "files"), files, "the files are canonical");
+    let lines = field(&formatted, "lines");
+    check_lines(&files, &lines);
+    for (identity, place) in [
+        ("package.dsn#manifest/uses", "package.dsn:6"),
+        ("package.dsn#manifest/uses:icons", "package.dsn:7"),
+        ("package.dsn#manifest/renames", "package.dsn:8"),
+        ("package.dsn#manifest/renames:parameter:button.$label", "package.dsn:10"),
+        ("screens/home.dsn#home@state.local", "screens/home.dsn:2"),
+        ("screens/home.dsn#home@state.local:$a", "screens/home.dsn:3"),
+        ("screens/home.dsn#home@state.local:$e", "screens/home.dsn:7"),
+    ] {
+        assert_eq!(field(&lines, identity), text(place), "{identity}");
+    }
+}
+
+// ---- Files that do not parse ---------------------------------------------------------
+
+/// 05 §15.9: a file that does not parse adds no declaration, is listed in
+/// `unparsed` and reports its D0 errors; the other files still add theirs.
+#[test]
+fn a_file_that_does_not_parse_is_unparsed() {
+    let latin = Value::File(FileRef::new("latin.dsn", "", b"thing latin\n  label: \"\xFF\"\n".to_vec()));
+    let files = record(&[
+        ("package.dsn", text(MANIFEST)),
+        ("screens/bad.dsn", text("thing bad\n  layout.flow: [\n")),
+        ("screens/drafts.dsn", text("thing drafts\n")),
+        ("screens/latin.dsn", latin),
+        ("screens/home.dsn", Value::File(FileRef::new("home.dsn", "", b"thing home\n".to_vec()))),
+    ]);
+    let parsed = parse_package(&files);
+    assert_eq!(field(&parsed, "unparsed"), texts(&["screens/bad.dsn", "screens/latin.dsn"]));
+    let diagnostics = field(&parsed, "diagnostics");
+    let found: Vec<(Value, Value, Value)> = match &diagnostics {
+        Value::List(items) => {
+            items.iter().map(|d| (field(d, "code"), field(d, "file"), field(d, "severity"))).collect()
+        }
+        _ => panic!(),
+    };
+    assert_eq!(
+        found,
+        [
+            (text("D0007"), text("screens/bad.dsn"), sym("error")),
+            (text("D0010"), text("screens/latin.dsn"), sym("error")),
+        ]
+    );
+    assert!(match &diagnostics {
+        Value::List(items) => items.iter().all(|d| field(d, "line") != Value::None),
+        _ => false,
+    });
+    // A `file` value for a `.dsn` path is read as UTF-8 (`home`).
+    let document = field(&parsed, "document");
+    assert_eq!(keys(&field(&document, "screens")), ["drafts", "home"]);
+}
+
+/// Without `package.dsn` the document keeps the other files' declarations;
+/// its language and manifest are zero values (05 §2.3), which have no
+/// normal form, so `format-package` writes nothing (08 §5.2).
+#[test]
+fn a_package_without_a_manifest_still_has_a_document() {
+    let files = text_files(&[("screens/drafts.dsn", "thing drafts\n")]);
+    let parsed = parse_package(&files);
+    assert_eq!(field(&parsed, "unparsed"), list(vec![]));
+    let diagnostics = field(&parsed, "diagnostics");
+    let Value::List(diagnostics) = diagnostics else { panic!() };
+    assert_eq!(diagnostics.len(), 1);
+    assert_eq!(field(&diagnostics[0], "code"), text("D6007"));
+    assert_eq!(field(&diagnostics[0], "file"), text("package.dsn"));
+    assert_eq!(field(&diagnostics[0], "line"), Value::None);
+    let document = field(&parsed, "document");
+    assert_eq!(field(&document, "language"), num(0.0));
+    assert_eq!(field(&field(&document, "manifest"), "owner"), text(""));
+    assert_eq!(keys(&field(&document, "screens")), ["drafts"]);
+    let empty = record(&[("files", record(&[])), ("lines", record(&[]))]);
+    assert_eq!(format_package(&document), empty);
+}
+
+// ---- Assets and vendored folders ------------------------------------------------------
+
+fn png(name: &str) -> FileRef {
+    FileRef::new(name, "image/png", b"\x89PNG\r\n\x1a\nrest".to_vec())
+}
+
+/// 08 §1.2: assets are read from their paths and keep their `file` values;
+/// a vendored folder keeps its exact files and gets its own document.
+#[test]
+fn assets_and_vendored_folders_come_back_as_given() {
+    let logo = png("logo.png");
+    let logo2x = png("logo@2x.png");
+    let face = FileRef::new("400.ttf", "font/ttf", vec![0, 1, 0, 0]);
+    let chip = "thing chip\n  structure.template: true\n";
+    let files = record(&[
+        ("assets/fonts/inter/400.ttf", Value::File(face.clone())),
+        ("assets/images/logo.png", Value::File(logo.clone())),
+        ("assets/images/logo@2x.png", Value::File(logo2x.clone())),
+        ("embedded/acme/chat@1.0.0/package.dsn", text("desen 1\n\npackage acme/chat\n")),
+        ("package.dsn", text(MANIFEST)),
+        ("packages/ui/package.dsn", text("desen 1\n\npackage acme/ui\n")),
+        ("packages/ui/templates/chip.dsn", text(chip)),
+        ("screens/drafts.dsn", text("thing drafts\n")),
+    ]);
+    let parsed = parse_package(&files);
+    assert_eq!(field(&parsed, "diagnostics"), list(vec![]));
+    let document = field(&parsed, "document");
+    let asset = |name: &str, variant: Option<&str>, format: &str, data: &FileRef| {
+        record(&[
+            ("name", text(name)),
+            ("variant", variant.map_or(Value::None, text)),
+            ("format", sym(format)),
+            ("data", Value::File(data.clone())),
+        ])
+    };
+    assert_same(
+        &field(&document, "images"),
+        &list(vec![asset("logo", None, "png", &logo), asset("logo", Some("2x"), "png", &logo2x)]),
+    );
+    assert_same(&field(&document, "fonts"), &list(vec![asset("inter", Some("400"), "ttf", &face)]));
+    let ui = field(&field(&document, "dependencies"), "ui");
+    assert_same(
+        &field(&ui, "files"),
+        &record(&[("package.dsn", text("desen 1\n\npackage acme/ui\n")), ("templates/chip.dsn", text(chip))]),
+    );
+    assert_eq!(keys(&field(&field(&ui, "document"), "templates")), ["chip"]);
+    assert_eq!(keys(&field(&document, "embedded")), ["acme/chat@1.0.0"]);
+    // Everything is written back as given: the same texts and the same files.
+    let formatted = format_package(&document);
+    assert_eq!(field(&formatted, "files"), files);
+}
+
+/// 02 §1–§2: a path outside the package's layout is D6001 and a name that
+/// differs from another only in letter case D6005; the file is unparsed.
+#[test]
+fn assets_outside_the_layout_do_not_parse() {
+    let files = record(&[
+        ("assets/images/Logo.png", Value::File(png("Logo.png"))),
+        ("assets/images/anim.gif", Value::File(FileRef::new("anim.gif", "", vec![1]))),
+        ("assets/images/logo.png", Value::File(png("logo.png"))),
+        ("assets/images/photo.jpeg", Value::File(FileRef::new("photo.jpeg", "", vec![1]))),
+        ("assets/sounds/beep.wav", Value::File(FileRef::new("beep.wav", "", vec![1]))),
+        ("package.dsn", text(MANIFEST)),
+        ("packages/loose.dsn", text("thing loose\n")),
+    ]);
+    let parsed = parse_package(&files);
+    let codes: Vec<(Value, Value)> = match field(&parsed, "diagnostics") {
+        Value::List(items) => items.iter().map(|d| (field(d, "file"), field(d, "code"))).collect(),
+        _ => panic!(),
+    };
+    assert_eq!(
+        codes,
+        [
+            (text("assets/images/anim.gif"), text("D6001")),
+            (text("assets/images/logo.png"), text("D6005")),
+            (text("assets/images/photo.jpeg"), text("D6001")),
+            (text("assets/sounds/beep.wav"), text("D6001")),
+            (text("packages/loose.dsn"), text("D6001")),
+        ]
+    );
+    assert_eq!(
+        field(&parsed, "unparsed"),
+        texts(&[
+            "assets/images/anim.gif",
+            "assets/images/logo.png",
+            "assets/images/photo.jpeg",
+            "assets/sounds/beep.wav",
+            "packages/loose.dsn",
+        ])
+    );
+    let images = field(&field(&parsed, "document"), "images");
+    assert_eq!(eval(&[("i", images)], "count($i)"), Ok(num(1.0)), "only `Logo.png` is an image");
+}
+
+// ---- `format-package`'s refusals --------------------------------------------------------
+
+/// 08 §5.2: a node without a normal form writes nothing; a value that is not
+/// a `desen::Package` is R7006, as its cast would be.
+#[test]
+fn format_package_refuses_what_it_cannot_write() {
+    let document = field(&parse_package(&drafts_files()), "document");
+    let renamed =
+        eval(&[("d", document.clone())], "put($d, [\"screens\", \"drafts\", \"name\"], \"Not a name\")")
+            .unwrap();
+    let empty = record(&[("files", record(&[])), ("lines", record(&[]))]);
+    assert_eq!(format_package(&renamed), empty);
+    let moved =
+        eval(&[("d", document.clone())], "put($d, [\"screens\", \"other\"], $d.screens.drafts)").unwrap();
+    assert_eq!(format_package(&moved), empty, "a key that is not its node's name");
+    let half = eval(&[("d", document.clone())], "put($d, [\"language\"], 1.5)").unwrap();
+    assert_eq!(format_package(&half), empty);
+    assert_eq!(eval(&[], "format-package({ language: 1 })").unwrap_err().code, "R7006");
+    let broken = eval(&[("d", document)], "put($d, [\"screens\", \"drafts\", \"children\"], 3)").unwrap();
+    let error = eval(&[("d", broken)], "format-package($d)").unwrap_err();
+    assert_eq!(error.code, "R7006");
+    assert!(error.message.contains("document.screens.drafts.children"), "{}", error.message);
+    assert_eq!(eval(&[], "parse-package({ \"package.dsn\": 1 })").unwrap_err().code, "R7006");
+}
+
+/// `check` and `expand` are not in this engine build (docs/mvp-subset.md).
+#[test]
+fn check_and_expand_stay_unimplemented() {
+    for source in ["check({})", "expand({}, \"home\", {})"] {
+        assert_eq!(eval(&[], source).unwrap_err().code, "R7403", "{source}");
+    }
+    for name in ["check", "expand"] {
+        assert!(crate::eval::unimplemented_call(name, &[]).is_some(), "{name}");
+    }
+    for name in ["parse-package", "format-package"] {
+        assert!(crate::eval::unimplemented_call(name, &[]).is_none(), "{name}");
+    }
+}
+
+/// 05 §14.8 item 1: the call, its argument, and a step per 16 bytes read.
+#[test]
+fn parse_package_costs_its_bytes() {
+    let manifest = "desen 1\n\npackage acme/drafts\n";
+    let files = text_files(&[
+        (".notes/todo.dsn", "not read"),
+        ("package.dsn", manifest),
+        ("screens/a.dsn", "thing a\n"),
+    ]);
+    let mut env = FakeEnv::new().var("files", files);
+    run_in(&mut env, "parse-package($files)").unwrap();
+    let bytes = (manifest.len() + "thing a\n".len()) as u64;
+    assert_eq!(env.steps, 2 + bytes.div_ceil(16));
+}
+
+/// 05 §15.9: assets are `file` values; a text given for one is the file
+/// of its UTF-8 bytes.
+#[test]
+fn a_text_given_for_an_asset_is_the_file_of_its_bytes() {
+    let files = text_files(&[("assets/vectors/dot.svg", "<svg/>"), ("package.dsn", MANIFEST)]);
+    let dot = eval(&[("f", files)], "parse-package($f).document.vectors[0].data");
+    let Ok(Value::File(dot)) = dot else { panic!("{dot:?}") };
+    assert_eq!((dot.name(), dot.mime_type(), dot.bytes()), ("dot.svg", "image/svg+xml", &b"<svg/>"[..]));
+}

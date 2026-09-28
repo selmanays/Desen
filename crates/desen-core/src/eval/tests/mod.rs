@@ -3,6 +3,7 @@
 
 mod expressions;
 mod library;
+mod package;
 mod playground;
 mod properties;
 mod select;
