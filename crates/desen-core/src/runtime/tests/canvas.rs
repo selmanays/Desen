@@ -299,7 +299,7 @@ fn scope_statuses_switch_the_tasks_list() {
     };
     // No sample and no data: the empty value, so `empty`.
     let root = expand(&document, "tasks-app", &scope());
-    assert_eq!(every_diagnostic(&root).into_iter().filter(|d| !d.contains("D4103")).count(), 0);
+    assert_eq!(every_diagnostic(&root), Vec::<String>::new());
     assert!(only("empty", &root), "{:?}", mounted_state(&root));
     let status = |s: &str| Scope { statuses: vec![("tasks", Value::symbol(s))], ..scope() };
     assert!(only("loading", &expand(&document, "tasks-app", &status("loading"))));
@@ -694,4 +694,69 @@ fn instances_open_dependency_templates() {
     assert_eq!(field(&mark, "template"), text("icons::dot"));
     assert_eq!(property(&mark, "geometry.size.width"), Some(Value::Number(4.0)));
     assert_eq!(every_diagnostic(&root), Vec::<String>::new());
+}
+
+/// 08 §11.1 item 7: a required parameter without an argument takes its
+/// type's zero value; without one, the instance is an empty thing.
+#[test]
+fn a_missing_argument_takes_the_zero_value() {
+    let document = texts(&[
+        (
+            "screens/home.dsn",
+            "thing home\n\n  thing count\n    structure.instance: counter\n\n  thing photo\n    structure.instance: picture\n",
+        ),
+        (
+            "templates/counter.dsn",
+            "thing counter\n  structure.template: true\n  structure.parameters: { $n: number }\n  content.text.value: \"{$n}\"\n",
+        ),
+        (
+            "templates/picture.dsn",
+            "thing picture\n  structure.template: true\n  structure.parameters: { $f: file }\n  content.text.value: \"picture\"\n\n  \
+             thing frame\n    content.text.value: \"frame\"\n",
+        ),
+    ]);
+    let root = expand(&document, "home", &scope());
+    let count = node(&root, "screens/home.dsn#home/count");
+    assert_eq!(property(&count, "content.text.value"), Some(text("0")));
+    let photo = node(&root, "screens/home.dsn#home/photo");
+    assert_eq!(field(&photo, "properties"), Value::record(Record::new()));
+    assert!(children(&photo).is_empty());
+    assert_eq!(field(&photo, "template"), text("picture"));
+}
+
+/// 08 §9.1 item 3, 05 §3.5: a handle state comes from `scope.states`, and a
+/// source reaches a template through a `source<T>` parameter.
+#[test]
+fn handles_and_sources_are_values_of_their_fields() {
+    let pending = record(&[
+        ("id", text("h1")),
+        ("status", Value::symbol("pending")),
+        ("progress", Value::None),
+        ("result", Value::None),
+        ("last", Value::None),
+        ("error", Value::None),
+    ]);
+    let states = Scope { states: vec![(format!("{TASKS}@state.local:$saving"), pending)], ..scope() };
+    let root = expand(&tasks(), "tasks-app", &states);
+    assert_eq!(every_diagnostic(&root), Vec::<String>::new());
+    let add = node(&root, &format!("{TASKS}/form/add"));
+    assert_eq!(property(&add, "content.text.value"), Some(text("Adding…")));
+    assert_eq!(property(&add, "existence.enabled"), Some(Value::Boolean(false)));
+
+    let mut files = SOURCED.to_vec();
+    files.push((
+        "templates/list-count.dsn",
+        "thing list-count\n  structure.template: true\n  structure.parameters: { $items: source<list<Item>> }\n  \
+         content.text.value: \"{count($items.value)} {$items.status}\"\n",
+    ));
+    files.retain(|(path, _)| *path != "screens/home.dsn");
+    files.push((
+        "screens/home.dsn",
+        "thing home\n  data.binding: { $items = items(folder: \"x\") }\n\n  thing count\n    items: $items\n    \
+         structure.instance: list-count\n",
+    ));
+    let root = expand(&texts(&files), "home", &scope());
+    assert_eq!(every_diagnostic(&root), Vec::<String>::new());
+    let count = node(&root, "screens/home.dsn#home/count");
+    assert_eq!(property(&count, "content.text.value"), Some(text("1 ready")));
 }
