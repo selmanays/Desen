@@ -4,6 +4,12 @@ MVP'nin inşası sırasında yapılanların kısa kaydı. En yeni kayıt en üst
 
 ## 2026-09-28
 
+**23:36 — MVP 1, aşama 3: page ve thing oluşturmak, yeniden adlandırmak, silmek.**
+- Pages başlığında + Screen ve + Template var: `create` engine'in adıyla bir page doğuruyor ve açıyor, seçim kalkıyor. Açık page'in satırındaki "×" eski playground'daki gibi bir kez daha soruyor ve page'i tek bir `delete` ile siliyor; sonra açılış page'i açılıyor. Son page silinmiyor. Kurucunun istediği bu özellik bir yeniden yazımda kaybolmuştu.
+- Properties'in başında Name satırı var: `rename`. Page'in root'unu yeniden adlandırmak page'i yeniden adlandırıyor; 08 §8.10 madde 5 bunu yazıyor. Toolbar'daki Delete düzenlenen thing'i siliyor, root'ta kapalı. `types.dsn` kalktı.
+- Spec: 08 §8.2 madde 2 ve 05 §15.9 aynı şeyi söylüyor: açık page silinince açılış page'i açılır ve seçim kalkar. Engine başka bir page'in seçili thing'ini tutuyordu; artık kaldırıyor. Başka bir page'in adına yeniden adlandırmak artık "harf büyüklüğü" hatası değil, "zaten var" diyor.
+- Testler: sekiz yeni playground testi ve iki genişleyen core testi temel commit'te başarısız, dalda geçiyor. Bu container'da seçim değişimi medyanı temelde 5,4, dalda 5,4–5,8 ms; commit temelde 34, dalda 38–41 ms. Engine aynı; fark playground'un büyüyen belgesinden.
+
 **22:50 — MVP 1, aşama 2: checker önbelleği ve commit süresi.**
 - Her `run-command` belgenin tamamını iki kez kontrol ediyordu, canvas yeni belgeyi bir kez daha. Checker artık son dört belgenin sonucunu thread başına tutuyor; bir commit yeni belgeyi bir kez kontrol ediyor. 08 §8.1 madde 3'ün dosya başına önbelleği sonra gelecek. Anahtar canonical metin ve yazıldığı haliyle belgenin kendisi: yalnız metin, normal formda olmayan belgeyi (D6202) normal formuyla karıştırırdı; yalnız belge, anahtarları başka sırada yazılmış bir record'u. Canvas'ın derleme önbelleği de artık böyle.
 - `run-command`'ın maliyeti önbellekten bağımsız, kontrol edilen canonical metnin byte'ları ([05](language/05-expressions-types-functions.md) §15.9, §14.8).
