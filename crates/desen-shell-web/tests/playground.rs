@@ -1256,3 +1256,44 @@ fn playground_switch_times() {
         times[times.len() - 1],
     );
 }
+
+/// Frame times of committed values: each commit of a fill color on the
+/// root of the open playground page runs `set` through `run-command`, and
+/// the frame draws the new document on the canvas and in the panel. Run in
+/// release mode with `--release -p desen-shell-web --test playground
+/// playground_commit_times -- --ignored --nocapture`.
+#[test]
+#[ignore]
+fn playground_commit_times() {
+    let mut p = Direct::start();
+    let row = p.layer_row(ROOT);
+    p.press(row);
+    p.assign("appearance.fill.color", "#0000FF");
+    assert_eq!(p.field_value("appearance.fill.color").as_deref(), Some("#0000FF"), "a commit is written");
+    p.tree = None;
+    let mut times = Vec::new();
+    // A new color each time: every commit gives a document not seen before.
+    for commit in 0..20 {
+        let color = format!("#{:02X}0000", 0x10 + commit);
+        let field = p.row_field("appearance.fill.color");
+        let (x, y) = p.center(field);
+        p.click(x, y);
+        assert_eq!(p.engine.focused(), Some(field));
+        p.key_with("a", Modifiers { ctrl: true, ..Modifiers::default() });
+        p.input(InputKind::Text(TextEvent::Insert { text: color }));
+        p.tick();
+        let start = std::time::Instant::now();
+        p.key_with("Enter", Modifiers::default());
+        p.tick();
+        times.push(start.elapsed().as_secs_f64() * 1000.0);
+        p.tick();
+    }
+    times.sort_by(f64::total_cmp);
+    let median = times[times.len() / 2];
+    println!(
+        "commit: median {median:8.2} ms  min {:8.2} ms  max {:8.2} ms",
+        times[0],
+        times[times.len() - 1],
+    );
+    assert!(median <= 50.0, "a commit takes {median:.2} ms, over 50 ms");
+}
