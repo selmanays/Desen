@@ -393,6 +393,9 @@ fn create_and_rename_take_the_engines_name_without_one() {
     assert_eq!(selection, Value::None);
     assert!(file(&d, "screens/home.dsn").contains("thing template-1-1\n"));
     assert_canonical(&d);
+    // A missing target has no engine's name: the rename is refused.
+    let (refusal, _) = refused(&start, "{ op: rename, target: \"screens/home.dsn#home/nowhere\" }", None);
+    assert_eq!(refusal, "There is no `screens/home.dsn#home/nowhere`.");
 }
 
 /// 05 §15.9: `escape-identity` writes one identity part with the escapes

@@ -280,13 +280,11 @@ fn read(command: &Record, document: &Package) -> Result<Command, Rejection> {
         "delete" => Ok(Command::Delete(thing_or_page(command, "delete")?)),
         "rename" => {
             let target = thing_or_page(command, "rename")?;
-            // A missing target keeps its name, and the editor refuses it.
-            let name = text(command, "name")
-                .or_else(|| names::engine_name(document, &target))
-                .unwrap_or_else(|| match &target {
-                    Target::Thing(thing) => thing.name().to_string(),
-                    Target::Page(page) => page.name.clone(),
-                });
+            let name = match text(command, "name") {
+                Some(name) => name,
+                None => names::engine_name(document, &target)
+                    .ok_or_else(|| Rejection::new(format!("There is no `{}`.", target.identity())))?,
+            };
             Ok(Command::Rename(target, name))
         }
         "create" => create(command, document),
