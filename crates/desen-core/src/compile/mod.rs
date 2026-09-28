@@ -24,6 +24,7 @@
 //! than the schema default, and from which lines (`leaves`): a thing reads
 //! every other leaf as its default for its whole life.
 
+pub mod faulty;
 mod leaves;
 mod names;
 mod support;
@@ -170,6 +171,27 @@ pub struct DerivedDecl {
     pub value: Value,
 }
 
+/// A `data.binding` entry (04 §5.1): `$name = member(arg: e, …)`. Only the
+/// canvas reads it (`Program::for_canvas`); a running package that
+/// declares one is refused (`support`).
+#[derive(Debug, Clone)]
+pub struct SourceDecl {
+    pub name: Rc<str>,
+    /// The contract data member; `None` when the entry is not a member call.
+    pub member: Option<Rc<str>>,
+    pub args: Vec<(Rc<str>, Value)>,
+    /// The entry holds a hole: a source that is `empty` and never loads
+    /// (08 §11.1 item 4).
+    pub unloaded: bool,
+}
+
+/// A contract data member (04 §8.3): its parameters and result type.
+#[derive(Debug, Clone)]
+pub struct DataMember {
+    pub params: Vec<(Rc<str>, Type)>,
+    pub result: Type,
+}
+
 /// The lines of one layer (06 §1): a template root's lines, or a thing's own.
 #[derive(Debug, Clone, Default)]
 pub struct Layer {
@@ -184,12 +206,17 @@ pub struct Layer {
     pub params: Vec<ParamDecl>,
     pub locals: Vec<LocalDecl>,
     pub derived: Vec<DerivedDecl>,
+    /// `data.binding` entries, in entry order.
+    pub sources: Vec<SourceDecl>,
     pub events: Vec<EventId>,
 }
 
 impl Layer {
     pub fn has_declarations(&self) -> bool {
-        !self.params.is_empty() || !self.locals.is_empty() || !self.derived.is_empty()
+        !self.params.is_empty()
+            || !self.locals.is_empty()
+            || !self.derived.is_empty()
+            || !self.sources.is_empty()
     }
 }
 
@@ -242,6 +269,8 @@ pub struct Def {
     pub placeholder: Option<Rc<str>>,
     /// `structure.slot.fill`.
     pub fill: Option<Rc<str>>,
+    /// A root's `structure.example` record (03 §6); only the canvas reads it.
+    pub example: Option<Value>,
     /// The leaves its things take a value for from a line, a spread or the
     /// engine, with its layer and its template root's.
     pub leaves: LeafSources,
@@ -280,11 +309,17 @@ pub struct Program {
     pub screens: BTreeMap<Rc<str>, DefId>,
     pub templates: BTreeMap<Rc<str>, DefId>,
     pub variables: BTreeMap<Rc<str>, VariableCollection>,
+    /// The contract's data members, by name.
+    pub data: BTreeMap<Rc<str>, DataMember>,
+    /// Each sample's options, by member name (04 §9).
+    pub samples: BTreeMap<Rc<str>, Vec<(Rc<str>, Value)>>,
     /// Some line is an `events.listen.*` key.
     pub listens: bool,
     names: names::NameCache,
     /// The checker's facts about the package's expression nodes.
     statics: Statics,
+    /// Each def's index in its file's tree, until `finish` uses them.
+    things: Vec<u32>,
 }
 
 /// Why a package cannot run at all.
@@ -305,6 +340,28 @@ impl Program {
         if !unimplemented.is_empty() {
             return Err(CompileError::Unimplemented(unimplemented));
         }
+        let mut program = Program::lower(package);
+        if program.entry.is_none() {
+            return Err(CompileError::NoEntry);
+        }
+        program.finish(package);
+        Ok(program)
+    }
+
+    /// Lowers a package document for the canvas (08 §9.1): whatever this
+    /// engine build does not run, since the canvas runs no handler, and
+    /// without an entry screen. `package` is compiled as 08 §11.1 says
+    /// (`faulty`): an instance whose template is not found, or that lacks a
+    /// required argument whose type has no zero value, is an empty thing.
+    pub fn for_canvas(package: &Package) -> Program {
+        let mut program = Program::lower(package);
+        program.finish(package);
+        program.empty_broken_instances();
+        program
+    }
+
+    /// The program of a package's files: definitions, names and types.
+    fn lower(package: &Package) -> Program {
         let types = ProgramTypes::new(package);
         let mut builder =
             Builder { files: Vec::new(), defs: Vec::new(), things: Vec::new(), events: Vec::new() };
@@ -332,41 +389,77 @@ impl Program {
         for (def, leaves) in defs.iter_mut().zip(sources) {
             def.leaves = leaves;
         }
-        let entry = package
-            .manifest
-            .options
-            .iter()
-            .find(|(k, _)| k == "entry")
-            .and_then(|(_, m)| match &m.value {
+        let entry =
+            package.manifest.options.iter().find(|(k, _)| k == "entry").and_then(|(_, m)| match &m.value {
                 Value::Symbol(name) | Value::Text(name) => screens.get(name).copied(),
                 _ => None,
-            })
-            .ok_or(CompileError::NoEntry)?;
+            });
         let listens = defs
             .iter()
             .any(|d| d.layer.handlers.iter().any(|h| matches!(h.kind, HandlerKind::Listen { .. })));
-        let mut program = Program {
+        Program {
             owner: Rc::from(package.manifest.owner.as_str()),
             name: Rc::from(package.manifest.name.as_str()),
             files,
             defs,
             events,
             types,
-            entry: Some(entry),
+            entry,
             screens,
             templates,
             variables: variables(package),
+            data: data_members(package),
+            samples: samples(package),
             listens,
             names: names::NameCache::default(),
             statics: Statics::default(),
-        };
-        program.names = names::NameCache::build(&program);
-        program.resolve_events();
+            things,
+        }
+    }
+
+    /// Static name resolution and what depends on the checker's typing.
+    fn finish(&mut self, package: &Package) {
+        self.names = names::NameCache::build(self);
+        self.resolve_events();
         let typing = crate::check::type_package(package);
-        program.resolve_default_keys(&typing, &things);
-        program.resolve_conditions(&typing, &things);
-        program.statics = typing.into_statics();
-        Ok(program)
+        let things = std::mem::take(&mut self.things);
+        self.resolve_default_keys(&typing, &things);
+        self.resolve_conditions(&typing, &things);
+        self.statics = typing.into_statics();
+    }
+
+    /// 08 §11.1 items 5 and 7: an instance whose template is not found, or
+    /// that has no argument, no default and no zero value for a required
+    /// parameter, is an empty thing: no lines and no children.
+    fn empty_broken_instances(&mut self) {
+        let mut broken = Vec::new();
+        for def in &self.defs {
+            if def.instance.is_none() {
+                continue;
+            }
+            let missing = match def.instance_of.and_then(|t| self.def(t)) {
+                None => true,
+                Some(template) => template.layer.params.iter().any(|param| {
+                    !param.ty.is_optional()
+                        && param.default.is_none()
+                        && !def.arguments.iter().any(|(name, _)| *name == param.name)
+                        && crate::types::zero_value(&param.ty, &self.types).is_none()
+                }),
+            };
+            if missing {
+                broken.push(def.id);
+            }
+        }
+        for id in broken {
+            if let Some(def) = self.defs.get_mut(id.0 as usize) {
+                def.instance_of = None;
+                def.arguments.clear();
+                def.layer = Layer::default();
+                def.children.clear();
+                def.repeat = None;
+                def.leaves = LeafSources::default();
+            }
+        }
     }
 
     pub fn def(&self, id: DefId) -> Option<&Def> {
@@ -583,6 +676,7 @@ impl Builder {
                 repeat: None,
                 placeholder: None,
                 fill: None,
+                example: None,
                 leaves: LeafSources::default(),
             };
             let mut persist: Vec<(Rc<str>, Rc<str>)> = Vec::new();
@@ -633,7 +727,10 @@ impl Builder {
                 }
                 return;
             }
-            "structure.example" => return,
+            "structure.example" => {
+                def.example = Some(value.clone());
+                return;
+            }
             "structure.parameters" => {
                 def.layer.params = declaration_entries(value)
                     .iter()
@@ -694,9 +791,14 @@ impl Builder {
                 }
                 return;
             }
-            // Data sources and history are not implemented by this build;
-            // `support` keeps a package that declares them from lowering.
-            "data.binding" | "state.history" => return,
+            // Data sources run only on the canvas; history is not
+            // implemented by this build. `support` keeps a package that
+            // declares either from running.
+            "data.binding" => {
+                def.layer.sources = declaration_entries(value).iter().map(source_decl).collect();
+                return;
+            }
+            "state.history" => return,
             _ => {}
         }
         if let Some(kind) = handler_kind(key) {
@@ -713,6 +815,43 @@ impl Builder {
             def.layer.props.push(line);
         }
     }
+}
+
+/// A `data.binding` entry (04 §5.1).
+fn source_decl(entry: &DeclEntry) -> SourceDecl {
+    let (member, args) = match entry.value.as_ref().and_then(Value::as_node) {
+        Some(Node::MemberCall { member, args }) => (Some(member.clone()), args.clone()),
+        _ => (None, Vec::new()),
+    };
+    let unloaded = entry.value.as_ref().is_none_or(crate::syntax::normal::has_hole);
+    SourceDecl { name: entry.name.clone(), member, args, unloaded }
+}
+
+/// The contract's data members with their lowered types; a type that does
+/// not lower is `any`.
+fn data_members(package: &Package) -> BTreeMap<Rc<str>, DataMember> {
+    let lowered = |ty: &Value| lower(ty, NameContext::Package).unwrap_or(Type::Any);
+    package
+        .contract
+        .iter()
+        .flat_map(|c| c.data.iter())
+        .map(|m| {
+            let params = m.params.iter().map(|p| (Rc::from(p.name.as_str()), lowered(&p.ty))).collect();
+            (Rc::from(m.name.as_str()), DataMember { params, result: lowered(&m.result) })
+        })
+        .collect()
+}
+
+fn samples(package: &Package) -> BTreeMap<Rc<str>, Vec<(Rc<str>, Value)>> {
+    package
+        .samples
+        .iter()
+        .map(|(name, sample)| {
+            let options =
+                sample.options.iter().map(|(key, m)| (Rc::from(key.as_str()), m.value.clone())).collect();
+            (Rc::from(name.as_str()), options)
+        })
+        .collect()
 }
 
 fn declaration_entries(value: &Value) -> &[DeclEntry] {
