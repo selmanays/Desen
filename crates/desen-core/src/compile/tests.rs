@@ -69,12 +69,14 @@ fn lowers_the_playground() {
     let repeat = program.def(board).unwrap().repeat.as_ref().unwrap();
     assert_eq!(repeat.default_key, DefaultKey::Field(Rc::from("id")));
 
-    // The viewer stores nothing and runs nothing at mount.
+    // The viewer stores nothing; its only handler at the root opens its own
+    // package when it mounts.
     let root = program.def(entry).unwrap();
     let locals: Vec<&str> = root.layer.locals.iter().map(|l| &*l.name).collect();
-    assert_eq!(locals, ["opened", "page", "selection"]);
+    assert_eq!(locals, ["document", "opened", "page", "selection"]);
     assert!(root.layer.locals.iter().all(|l| l.persist.is_none()));
-    assert!(root.layer.handlers.is_empty());
+    let handlers: Vec<&HandlerKind> = root.layer.handlers.iter().map(|h| &h.kind).collect();
+    assert_eq!(handlers, [&HandlerKind::Event { path: "lifecycle.mount", filters: Vec::new() }]);
 }
 
 #[test]

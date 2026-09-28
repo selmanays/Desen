@@ -22,6 +22,13 @@ fn launch() -> Harness {
     Harness { rt, host, time: 1_000.0, launched }
 }
 
+/// The canvas nodes of the viewer's `$canvas`, in pre-order.
+fn drawn_nodes(h: &mut Harness) -> Vec<Value> {
+    let root = h.find(ROOT);
+    let Value::List(nodes) = h.state(root, "nodes") else { panic!("no canvas nodes") };
+    nodes.to_vec()
+}
+
 fn field(value: &Value, name: &str) -> Value {
     match value {
         Value::Record(r) => r.get(name).cloned().unwrap_or(Value::None),
@@ -173,9 +180,51 @@ fn launch_opens_the_entry_page_and_lists_every_page() {
         assert_eq!(h.leaf(thing, "content.text.value"), text(label), "{id} is drawn");
         assert_eq!(h.leaf(thing, "existence.enabled"), Value::Boolean(false), "{id} is inert");
     }
-    // Its own page rows are the same six pages.
-    let inner = canvas_node(&mut h, &format!("{ROOT}/sidebar/pages-panel/page[\"layer-row\"]"));
-    assert_eq!(field(&inner, "template"), text("page-item"));
+}
+
+/// Opening a project is an act of the running editor (docs/mvp.md): the
+/// viewer opens its own package when it mounts, and nothing runs on the
+/// canvas (08 §9.1 item 3), so the editor drawn there has none open. Its
+/// Pages and Layers list nothing and its board draws nothing: no canvas
+/// node comes from a canvas nested in it, and no node reports R7213
+/// (07 §16 EMBED_DEPTH).
+#[test]
+fn the_drawn_editor_opens_no_project() {
+    let mut h = launch();
+    let root = h.find(ROOT);
+    let document = h.state(root, "document");
+    assert_eq!(
+        field(&field(&document, "manifest"), "name"),
+        text("playground"),
+        "the running viewer's project"
+    );
+    assert_eq!(copies(&h, &pages_prefix()).len(), 6);
+    let nodes = drawn_nodes(&mut h);
+    let ids: Vec<String> = nodes
+        .iter()
+        .map(|n| match field(n, "id") {
+            Value::Text(id) => id.to_string(),
+            other => panic!("{other:?}"),
+        })
+        .collect();
+    for (under, what) in [
+        ("sidebar/pages-panel/page", "the drawn editor lists no page"),
+        ("sidebar/layers-panel/layer", "the drawn editor lists no layer"),
+        ("stage/workspace/board", "the drawn editor's board draws nothing"),
+    ] {
+        let prefix = format!("{ROOT}/{under}");
+        let found: Vec<&String> = ids.iter().filter(|id| id.contains(&prefix)).collect();
+        assert!(found.is_empty(), "{what}: {found:#?}");
+    }
+    let reported: Vec<Value> = nodes
+        .iter()
+        .flat_map(|n| match field(n, "diagnostics") {
+            Value::List(items) => items.to_vec(),
+            _ => Vec::new(),
+        })
+        .collect();
+    assert_eq!(reported, Vec::<Value>::new(), "no node reports a diagnostic, R7213 among them");
+    assert_eq!(h.diagnostics(), Vec::<String>::new());
 }
 
 /// 08 §9.4 item 4: Layers shows the open page file's document tree as it
@@ -231,16 +280,16 @@ fn a_layer_row_selects_the_first_canvas_node_and_shows_its_lines() {
     assert_eq!(shown(&mut h, "appearance.fill.color"), text(""), "an unwritten line is empty");
     let field = h.find(&format!("{ROOT}/properties-panel/row[\"content.text.value\"]/.field"));
     assert_eq!(h.leaf(field, "input.readonly"), Value::Boolean(true));
-    // The pages list: its first copy is selected, and the lines are those of
-    // the document thing that defines every copy.
+    // The pages list: the drawn editor opens no project, so the thing that
+    // defines every page row has no canvas node and is selected as a
+    // document thing, with its own lines (08 §8.2 items 3 and 5).
     let page = format!("{ROOT}/sidebar/pages-panel/page");
     let row = layer(&h, &page);
     press(&mut h, row);
-    let first = format!("{page}[\"layer-row\"]");
-    assert_eq!(selection(&mut h), record(&[("id", text(&first)), ("canvas", Value::Boolean(true))]));
+    assert_eq!(selection(&mut h), record(&[("id", text(&page)), ("canvas", Value::Boolean(false))]));
     assert_eq!(shown(&mut h, "structure.each"), text("$pages as $item key $item.name"));
     assert_eq!(shown(&mut h, "structure.instance"), text("page-item"));
-    assert_eq!(shown(&mut h, "content.text.value"), text(""), "the copy's own line, not its template's");
+    assert_eq!(shown(&mut h, "content.text.value"), text(""), "the thing's own line, not its template's");
     // The design's canvas is an ordinary thing with its real lines.
     let workspace = format!("{ROOT}/stage/workspace");
     let row = layer(&h, &workspace);

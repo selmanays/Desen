@@ -171,12 +171,35 @@ fn copies(root: &Value, prefix: &str) -> Vec<Value> {
         .collect()
 }
 
-/// 08 §8.2 item 1: the playground screen, opened with an empty scope, has
-/// every value its expressions, instances and `each` lines give, and no
-/// diagnostic.
+/// The scope with the playground's own document in its `$document`: no
+/// canvas opens a project itself (08 §9.1 item 3), so a test gives it one.
+fn opened() -> Scope {
+    Scope { states: vec![(format!("{PLAYGROUND}@state.local:$document"), playground())], ..scope() }
+}
+
+/// Opening a project is an act of the running editor (docs/mvp.md), and
+/// nothing runs on a canvas (08 §9.1 item 3): the playground screen opened
+/// with its defaults, as the viewer's canvas opens it, has the empty
+/// document. Its Pages and Layers list nothing and its board draws
+/// nothing, so it nests no canvas and no node reports R7213
+/// (07 §16 EMBED_DEPTH); its own design still draws.
+#[test]
+fn the_playground_on_a_canvas_opens_no_project() {
+    let root = expand(&playground(), "playground", &scope());
+    assert_eq!(every_diagnostic(&root), Vec::<String>::new());
+    for rows in ["sidebar/pages-panel/page[", "sidebar/layers-panel/layer[", "stage/workspace/board["] {
+        assert!(copies(&root, &format!("{PLAYGROUND}/{rows}")).is_empty(), "no {rows}…]");
+    }
+    let select = node(&root, &format!("{PLAYGROUND}/stage/toolbar/select"));
+    assert_eq!(property(&select, "content.text.value"), Some(text("Select")));
+}
+
+/// 08 §8.2 item 1: the playground screen, opened with its own document in
+/// its state, has every value its expressions, instances and `each` lines
+/// give, and no diagnostic.
 #[test]
 fn the_playground_screen_expands() {
-    let root = expand(&playground(), "playground", &scope());
+    let root = expand(&playground(), "playground", &opened());
     assert_eq!(every_diagnostic(&root), Vec::<String>::new());
     assert_eq!(field(&root, "source"), text(PLAYGROUND));
     assert_eq!(field(&root, "template"), Value::None);
@@ -246,9 +269,10 @@ fn each_playground_template_expands_from_its_example() {
 }
 
 /// 08 §6.2, §9.2: node ids are the runtime identities the engine gives the
-/// same things when it runs the package. The drawing on the playground's
-/// board is left out: the running playground's canvas nests one canvas more
-/// than this one's (07 §16 EMBED_DEPTH), so it draws one level deeper.
+/// same things when it runs the package. The running playground opens its
+/// own package when it mounts, which a canvas never does; given that
+/// document in its state, the canvas mounts the same things, down to the
+/// editor its board draws, which opens none in either.
 #[test]
 fn node_ids_are_the_runtime_identities() {
     let dir = repo("playground.desen");
@@ -256,18 +280,17 @@ fn node_ids_are_the_runtime_identities() {
     let mut rt = Runtime::new(&crate::compile::tests::playground_package()).unwrap();
     rt.set_package_files(files);
     rt.launch(&mut NoHost, LaunchOptions::headless(7, 1_000.0));
-    let board = format!("{PLAYGROUND}/stage/workspace/board[\"screens%2Fplayground.dsn%23playground\"]/");
-    let outside = |id: &String| !id.starts_with(&board);
-    let running: Vec<String> = rt.things().iter().map(|t| t.identity.to_string()).filter(outside).collect();
-    let root = expand(&playground(), "playground", &scope());
-    let mounted: Vec<String> = all(&root)
-        .iter()
-        .filter(|n| field(n, "mounted") == Value::Boolean(true))
-        .map(id)
-        .filter(outside)
-        .collect();
+    let running: Vec<String> = rt.things().iter().map(|t| t.identity.to_string()).collect();
+    let root = expand(&playground(), "playground", &opened());
+    let mounted: Vec<String> =
+        all(&root).iter().filter(|n| field(n, "mounted") == Value::Boolean(true)).map(id).collect();
     assert_eq!(mounted, running);
-    assert!(mounted.len() > 30, "{mounted:#?}");
+    // The board's copy draws the page's root and a thing under it draws
+    // each other mounted node of the page as a canvas opens it.
+    let board = format!("{PLAYGROUND}/stage/workspace/board[\"screens%2Fplayground.dsn%23playground\"]/");
+    let drawn = mounted.iter().filter(|id| id.starts_with(&board)).count();
+    let page = expand(&playground(), "playground", &scope());
+    assert_eq!(drawn + 1, all(&page).iter().filter(|n| field(n, "mounted") == Value::Boolean(true)).count());
 }
 
 /// The same document, root and scope give the same node; the second call
@@ -421,13 +444,11 @@ fn a_required_parameter_without_a_value_leaves_the_root_empty() {
 fn scope_states_give_locals_their_values() {
     let selected =
         record(&[("id", text(&format!("{PLAYGROUND}/sidebar"))), ("canvas", Value::Boolean(false))]);
-    let states = Scope {
-        states: vec![
-            (format!("{PLAYGROUND}@state.local:$page"), text("tool-button")),
-            (format!("{PLAYGROUND}@state.local:$selection"), selected),
-        ],
-        ..scope()
-    };
+    let mut states = opened();
+    states.states.extend([
+        (format!("{PLAYGROUND}@state.local:$page"), text("tool-button")),
+        (format!("{PLAYGROUND}@state.local:$selection"), selected),
+    ]);
     let root = expand(&playground(), "playground", &states);
     assert_eq!(every_diagnostic(&root), Vec::<String>::new());
     let page = node(&root, &format!("{PLAYGROUND}/sidebar/pages-panel/page[\"tool-button\"]/.name"));
@@ -443,18 +464,18 @@ fn scope_states_give_locals_their_values() {
     assert!(copies(&root, &format!("{PLAYGROUND}/properties-panel/row[")).len() > 100);
     // A value that does not fit the local's type is reported and the
     // default is used.
-    let wrong =
-        Scope { states: vec![(format!("{PLAYGROUND}@state.local:$page"), Value::Number(3.0))], ..scope() };
+    let mut wrong = opened();
+    wrong.states.push((format!("{PLAYGROUND}@state.local:$page"), Value::Number(3.0)));
     let root = expand(&playground(), "playground", &wrong);
     assert!(diagnostics(&root).iter().any(|d| d.starts_with("R7006")), "{:?}", diagnostics(&root));
     let page = node(&root, &format!("{PLAYGROUND}/sidebar/pages-panel/page[\"playground\"]/.name"));
     assert_eq!(property(&page, "accessibility.state.current"), Some(Value::Boolean(true)));
 }
 
-/// 07 §16 EMBED_DEPTH: a canvas runs its page like a sub-engine, so an
-/// `expand` inside a canvas nests one canvas more. A page that draws itself
-/// nests EMBED_DEPTH canvases; the next `expand` fails with R7213 and that
-/// canvas shows nothing.
+/// 08 §9.1 item 7, 07 §16 EMBED_DEPTH: an `expand` evaluated on a canvas
+/// opens one canvas more. A page that draws itself nests EMBED_DEPTH
+/// canvases; the next `expand` fails with R7213 and that canvas shows
+/// nothing.
 #[test]
 fn canvases_nest_at_most_embed_depth_deep() {
     let document = texts(&[(

@@ -712,7 +712,7 @@ Bu sınırlar engine sabitleridir (§17); language major 1 içinde değişmez. H
 | SOURCE_NESTING: kaynak metinde iç içelik (ifadeler, thing'ler) | 128 | D0009 |
 | RESPONSE_SIZE: tek bir response ya da chunk | 16,777,216 byte | `network` kind'ıyla `error` (R7303) |
 | DIAGNOSTICS_PER_FRAME: bir frame'deki runtime diagnostic'leri | 100 | R7211 ([10](10-diagnostics.md)) |
-| EMBED_DEPTH: `structure.package` iç içeliği | 4 | daha derin package hiçbir şey göstermez (R7213) |
+| EMBED_DEPTH: `structure.package` ve iç içe canvas (`expand`) iç içeliği | 4 | daha derin package hiçbir şey göstermez (R7213) |
 
 **Cell sayımı.** Bir scalar 1 cell'dir. Bir text 1 artı code point sayısıdır. Bir list, map ya da record 1 artı elemanlarının cell'leridir; map key'leri text olarak sayılır. `any` içinde tutulan bir record map gibi sayılır. Bir `expr` değeri, [08](08-document-editor.md) §2.3–§2.6'daki alanlarının record'u gibi sayılır. Live state şunların toplamıdır:
 - mount'lu her state cell'i; bir `bind` parameter'ının kendi cell'i ([03](03-things.md) §4.3 madde 7) de bir state cell'idir;

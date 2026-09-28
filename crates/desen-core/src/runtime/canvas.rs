@@ -42,10 +42,10 @@ struct Compiled {
     files: Value,
 }
 
-/// EMBED_DEPTH (07 §16): how many canvases may nest. A canvas runs its
-/// page like a sub-engine, so an `expand` evaluated inside a canvas, like an
-/// editor drawing its own editor, nests one more; past this the nested
-/// `expand` fails with R7213 and its canvas shows nothing.
+/// EMBED_DEPTH (07 §16, 08 §9.1 item 7): how many canvases may nest. An
+/// `expand` evaluated on a canvas opens one canvas more, as a sub-engine
+/// nests; past this the nested `expand` fails with R7213 and its canvas
+/// shows nothing.
 pub(crate) const EMBED_DEPTH: usize = 4;
 
 thread_local! {

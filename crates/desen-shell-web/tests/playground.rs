@@ -25,9 +25,35 @@ const W: u32 = 1280;
 const H: u32 = 800;
 
 fn archive() -> Vec<u8> {
-    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../playground.desen");
-    desen_core::base::archive::archive_folder(&dir).unwrap().to_bytes()
+    archive_with(&[])
 }
+
+/// The playground's archive with more files. The viewer opens the package
+/// it runs as, so a test package that extends the playground shows its
+/// extra pages too.
+fn archive_with(extra: &[(&str, &str)]) -> Vec<u8> {
+    use desen_core::base::archive::{Archive, Entry};
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../playground.desen");
+    let mut entries = desen_core::base::archive::archive_folder(&dir).unwrap().into_entries();
+    entries.extend(
+        extra.iter().map(|(path, text)| Entry { path: path.to_string(), bytes: text.as_bytes().to_vec() }),
+    );
+    Archive::from_entries(entries).unwrap().to_bytes()
+}
+
+/// A screen of a test package: smaller than its window, it shows the
+/// viewport it reads and holds two instances of the playground's
+/// `page-item`, a template with a thing inside.
+const PROBE: (&str, &str) = (
+    "screens/probe.dsn",
+    "thing probe\n  geometry.size.width: 320\n  geometry.size.height: 200\n  layout.distribution.gap: 8\n  \
+     layout.distribution.padding: 8\n  appearance.fill.color: #FFFFFF\n\n  thing size\n    \
+     content.text.value: \"{self.responsive.viewport.width}x{self.responsive.viewport.height}\"\n\n  \
+     thing first\n    current: true\n    label: \"first\"\n    structure.instance: page-item\n\n  \
+     thing second\n    label: \"second\"\n    structure.instance: page-item\n",
+);
+
+const PROBE_ROOT: &str = "screens/probe.dsn#probe";
 
 fn environment() -> EnvironmentValues {
     let mut env = desen_core::engine::default_environment();
@@ -214,19 +240,19 @@ const ROOT: &str = "screens/playground.dsn#playground";
 
 impl Direct {
     fn start() -> Direct {
-        Direct::start_with(Vec::new())
+        Direct::start_with(archive())
     }
 
-    /// A launch with a storage snapshot (09 §4.3 item 3).
-    fn start_with(storage: Vec<([u8; 32], Vec<u8>)>) -> Direct {
+    /// A launch of a package's archive with an empty storage.
+    fn start_with(archive: Vec<u8>) -> Direct {
         let mut engine = Engine::new();
-        let load = desen_frame::Load { archive: archive(), hash: None, bindings: None };
+        let load = desen_frame::Load { archive, hash: None, bindings: None };
         let reply = engine.send(Message { t: 1.0, body: MessageBody::Load(load) });
         assert!(matches!(reply, desen_core::engine::Reply::Load(ref r) if r.ok), "{reply:?}");
         let launch = Launch {
             seed: 0x5eed,
             environment: environment(),
-            storage,
+            storage: Vec::new(),
             deep_link: None,
             cursors: Vec::new(),
         };
@@ -446,23 +472,66 @@ fn launch_opens_the_entry_page_and_draws_the_editors_own_design() {
         assert!(glyphs > 20, "{text} is drawn in {b:?}: {glyphs} glyph pixels");
     }
     // The drawn editor is the design itself: its sidebar starts where the
-    // canvas does, and its own canvas draws the editor once more.
+    // canvas does.
     assert_eq!(pixel(&p.pixels, 300, 700), [0xF7, 0xF7, 0xF7, 255], "the drawn sidebar");
     assert_eq!(pixel(&p.pixels, 479, 700), [0xE3, 0xE3, 0xE3, 255], "its end border");
-    let inner = format!("{}{}/.child{}", thing("stage/workspace/board"), key(ROOT), key(&thing("sidebar")));
-    let b = p.engine.bounds(p.drawn(ROOT, &inner)).expect("the editor drawn by the drawn editor");
-    assert_eq!((b.x, b.width), (480.0, 240.0));
     assert!(p.stored.is_empty(), "nothing is stored");
+}
+
+/// Opening a project is an act of the running editor (docs/mvp.md): the
+/// viewer opens its own package at launch, but nothing runs on the canvas
+/// (08 §9.1 item 3), so the editor drawn there opens none. Its Pages and
+/// Layers are empty and its canvas draws nothing, so no drawn thing comes
+/// from a canvas nested in it, and no R7213 (07 §16 EMBED_DEPTH) is
+/// reported.
+#[test]
+fn the_drawn_editor_opens_no_project() {
+    let mut p = Direct::start();
+    p.settle();
+    p.save("playground-drawn-editor");
+    // The running viewer opened its package: its six pages and the entry
+    // page's 18 things are listed.
+    let rows = |p: &Direct, of: &str| {
+        let things: Vec<u64> = p.engine.pipeline().things().collect();
+        let prefix = format!("{ROOT}/sidebar/{of}[");
+        let row = |i: &str| i.strip_prefix(&prefix).is_some_and(|rest| !rest.contains("]/"));
+        things.into_iter().filter(|&t| p.engine.identity(t).is_some_and(|i| row(&i))).count()
+    };
+    assert_eq!(rows(&p, "pages-panel/page"), 6);
+    assert_eq!(rows(&p, "layers-panel/layer"), 18);
+    // The drawn editor has none: the only thing in each drawn panel is its
+    // title, and nothing is drawn in its canvas.
+    let identities: Vec<String> =
+        p.engine.pipeline().things().filter_map(|t| p.engine.identity(t).map(|i| i.to_string())).collect();
+    let drawn_in = |id: &str| {
+        let at = format!("{}/", drawn_identity(ROOT, &thing(id)));
+        identities.iter().filter(|i| i.starts_with(&at)).cloned().collect::<Vec<String>>()
+    };
+    for panel in ["pages-panel", "layers-panel"] {
+        let title = drawn_identity(ROOT, &thing(&format!("sidebar/{panel}/title")));
+        assert_eq!(drawn_in(&format!("sidebar/{panel}")), [title], "the drawn {panel}");
+    }
+    assert_eq!(drawn_in("stage/workspace"), Vec::<String>::new(), "the drawn canvas draws nothing");
+    let canvas = p.engine.bounds(p.drawn(ROOT, &thing("stage/workspace"))).unwrap();
+    let (x0, y0) = (canvas.x as u32 + 1, canvas.y as u32 + 1);
+    let marks = (y0..y0 + 600)
+        .flat_map(|y| (x0..W).map(move |x| (x, y)))
+        .filter(|&(x, y)| pixel(&p.pixels, x, y) != [0xED, 0xED, 0xED, 255])
+        .count();
+    assert_eq!(marks, 0, "the drawn canvas is its plain surface");
+    // No tick reported a runtime error, R7213 among them (`Direct::tick`).
+    assert!(p.stored.is_empty());
 }
 
 /// 08 §9.4, §8.2 item 4, §8.9: a click on the canvas selects the drawn
 /// node; the overlay frames it, Layers highlights its source and Properties
 /// shows the source's lines, read-only. A click on an instance selects its
 /// root and the next one enters it; a click outside the entered scope goes
-/// back to level 0.
+/// back to level 0. The drawn editor has no instance with a thing inside,
+/// so the probe page of a test package holds two.
 #[test]
 fn clicks_on_the_canvas_select_by_levels_and_show_the_lines() {
-    let mut p = Direct::start();
+    let mut p = Direct::start_with(archive_with(&[PROBE]));
     let title = thing("sidebar/pages-panel/title");
     let drawn = p.drawn(ROOT, &title);
     p.press(drawn);
@@ -475,41 +544,34 @@ fn clicks_on_the_canvas_select_by_levels_and_show_the_lines() {
     let field = p.tree().node(&format!("{ROOT}/properties-panel/row[\"content.text.value\"]/.field"));
     assert_eq!(state(field, "readonly"), Some("true"));
 
-    // A drawn page row is an instance of page-item: the first click selects
-    // its root, whose lines are the `page` thing's; the second enters it.
-    let page = thing("sidebar/pages-panel/page[\"node-view\"]");
-    let root = p.drawn(ROOT, &page);
-    let name = p.drawn(ROOT, &format!("{page}/.name"));
+    // The probe's `first` is an instance of page-item: the first click
+    // selects its root, whose lines are the `first` thing's; the second
+    // enters it.
+    let row = p.page_row("probe");
+    p.press(row);
+    let first = format!("{PROBE_ROOT}/first");
+    let root = p.drawn(PROBE_ROOT, &first);
+    let name = p.drawn(PROBE_ROOT, &format!("{first}/.name"));
     p.press(name);
     assert_eq!(p.mark(), p.engine.bounds(root), "the instance's root");
-    assert_eq!(p.highlighted(&thing("sidebar/pages-panel/page")).as_deref(), Some("true"));
+    assert_eq!(p.highlighted(&first).as_deref(), Some("true"));
     assert_eq!(p.field_value("structure.instance").as_deref(), Some("page-item"));
-    assert_eq!(p.field_value("structure.each").as_deref(), Some("$pages as $item key $item.name"));
     p.press(name);
     assert_eq!(p.mark(), p.engine.bounds(name), "the second click entered it");
     // The edited node is the template's `name`, in another page's file.
     assert_eq!(p.field_value("content.text.value").as_deref(), Some("$label"));
     assert_eq!(p.field_value("interaction.pointer.click").as_deref(), Some("emit press"));
-    assert_eq!(p.highlighted(&thing("sidebar/pages-panel/page")).as_deref(), Some("false"));
+    assert_eq!(p.highlighted(&first).as_deref(), Some("false"));
     // Another instance's `name` is outside the entered scope: the click is
     // back at level 0 and selects that instance's root.
-    let other = thing("sidebar/pages-panel/page[\"layer-row\"]");
-    p.press(p.drawn(ROOT, &format!("{other}/.name")));
-    assert_eq!(p.mark(), p.engine.bounds(p.drawn(ROOT, &other)));
+    let second = format!("{PROBE_ROOT}/second");
+    p.press(p.drawn(PROBE_ROOT, &format!("{second}/.name")));
+    assert_eq!(p.mark(), p.engine.bounds(p.drawn(PROBE_ROOT, &second)));
     // A plain thing outside the instance: level 0 too.
-    let layers = p.drawn(ROOT, &thing("sidebar/layers-panel/title"));
-    p.press(layers);
-    assert_eq!(p.mark(), p.engine.bounds(layers));
-    assert_eq!(p.field_value("content.text.value").as_deref(), Some("\"Layers\""));
-    // The design's overlay covers its stage and comes after the canvas in
-    // tree order, so a click inside the drawn editor's canvas hits it: 08
-    // §9.4 item 1 takes the topmost box, whatever the design's own
-    // passthrough says.
-    let (x, y) = p.center(p.drawn(ROOT, &thing("stage/workspace")));
-    p.click(x, y - 100.0);
-    p.tick();
-    assert_eq!(p.highlighted(&thing("stage/overlay")).as_deref(), Some("true"));
-    assert_eq!(p.field_value("interaction.pointer.passthrough").as_deref(), Some("true"));
+    let size = p.drawn(PROBE_ROOT, &format!("{PROBE_ROOT}/size"));
+    p.press(size);
+    assert_eq!(p.mark(), p.engine.bounds(size));
+    assert!(p.field_value("content.text.value").is_some_and(|v| v.starts_with("\"{self.responsive")));
     assert!(p.stored.is_empty(), "selecting stores nothing");
 }
 
@@ -615,8 +677,8 @@ fn the_semantics_tree_names_the_toolbar_and_the_properties_panel() {
 fn clicks_through_the_web_shell_open_the_properties_panel() {
     let mut session = Session::start();
     session.save("playground-shell-launch");
-    // The innermost drawn canvas, empty (07 §16 EMBED_DEPTH), shows at the
-    // right edge until the panel takes that place.
+    // The drawn editor's empty canvas shows at the right edge until the
+    // panel takes that place.
     assert_eq!(pixel(session.pixels(), 1270, 400), [0xED, 0xED, 0xED, 255], "no panel yet");
     assert!(ink(session.pixels(), 16, 8, 80, 30, 0xB0) > 20, "the Pages title");
     // The Layers row of the root thing, first under the Layers title.
@@ -683,8 +745,8 @@ fn playground_times() {
 
 /// Frame times of selection switches between two things through their
 /// Layers rows: each switch gives every Properties row its new text, with
-/// the panel's ~1,200 row things mounted and the canvas drawing four
-/// nested editors. Run in release mode with `--release
+/// the panel's ~1,200 row things mounted and the canvas drawing the
+/// editor's own page. Run in release mode with `--release
 /// -p desen-shell-web --test playground playground_switch_times --
 /// --ignored --nocapture`.
 #[test]

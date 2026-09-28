@@ -160,6 +160,14 @@ fn files(entries: &[(&str, &str)]) -> Value {
     record(&entries.iter().map(|(path, source)| (*path, text(source))).collect::<Vec<_>>())
 }
 
+/// Opens the project in the fake package's files as the running viewer does
+/// when it mounts: `$document` takes the value its `lifecycle.mount` sets.
+fn open_project(env: &mut FakeEnv, playground: &Thing) {
+    let mount = property(playground, "lifecycle.mount");
+    let document = eval(env, &mut Locals::new(), &set_value(mount, "document"));
+    env.vars.insert("document".into(), document);
+}
+
 const MANIFEST: &str =
     "desen 1\n\npackage test/app\n  version: \"0.0.0\"\n  engine: \"1.0\"\n  entry: home\n";
 
@@ -169,7 +177,8 @@ const MANIFEST: &str =
 #[test]
 fn pages_open_the_entry_and_things_have_their_identities() {
     let screen = tree("screens/playground.dsn", SCREEN);
-    let derived = property(thing(&screen, "playground"), "state.derived");
+    let playground = thing(&screen, "playground");
+    let derived = property(playground, "state.derived");
     let mut env = screen_env();
     env.things[0].capabilities.insert(
         "data.package.files".into(),
@@ -180,6 +189,7 @@ fn pages_open_the_entry_and_things_have_their_identities() {
             ("templates/card.dsn", "thing card\n  structure.template: true\n\n  thing title\n"),
         ]),
     );
+    open_project(&mut env, playground);
     let locals = derive(&mut env, derived, "things");
     let names = |value: &Value, field: &str| -> Vec<Value> {
         let Value::List(items) = value else { panic!("{value:?}") };
@@ -210,6 +220,14 @@ fn pages_open_the_entry_and_things_have_their_identities() {
     env.vars.insert("page".into(), text("card"));
     let locals = derive(&mut env, derived, "open");
     assert_eq!(get_field(locals.get("open").unwrap(), "name"), text("card"));
+    // With no project open, as on a canvas, the document is the empty
+    // package its default gives: no page and nothing to draw.
+    let default = declaration(property(playground, "state.local"), "document");
+    let empty = eval(&mut screen_env(), &mut Locals::new(), &default);
+    let mut env = screen_env().var("document", empty);
+    let locals = derive(&mut env, derived, "canvas");
+    assert_eq!(locals.get("pages"), Some(&list(vec![])));
+    assert_eq!(locals.get("canvas"), Some(&Value::None));
 }
 
 fn canvas_node(id: &str, template: Option<&str>, children: Vec<Value>) -> Value {
