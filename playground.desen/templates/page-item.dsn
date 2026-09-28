@@ -1,19 +1,23 @@
 // One row of the Pages panel. A page is open or not; it is never selected like a thing (08 §8.2).
 thing page-item
-  layout.distribution.padding.horizontal: 8
-  layout.distribution.padding.vertical: 4
+  layout.flow: horizontal
   appearance.fill.color: $current ? #DCEEFF : none
   appearance.border.radius: 4
-  content.text.value: $label
-  content.text.weight: $current ? 600 : 400
-  content.text.size: 12
-  content.text.fill: #1E1E1E
-  interaction.pointer.click: emit press
-  interaction.focus.focusable: true
-  interaction.cursor: pointer
   events.custom: [press]
-  accessibility.role: button
-  accessibility.state.current: $current
   structure.template: true
   structure.parameters: { $current: boolean = false, $label: text }
   structure.example: { label: "screens/home.dsn" }
+
+  thing name
+    geometry.size.width: fill
+    layout.distribution.padding.horizontal: 8
+    layout.distribution.padding.vertical: 4
+    content.text.value: $label
+    content.text.weight: $current ? 600 : 400
+    content.text.size: 12
+    content.text.fill: #1E1E1E
+    interaction.pointer.click: emit press
+    interaction.focus.focusable: true
+    interaction.cursor: pointer
+    accessibility.role: button
+    accessibility.state.current: $current

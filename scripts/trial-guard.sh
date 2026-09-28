@@ -59,7 +59,7 @@ crates/desen-core/src/runtime/tests/playground.rs
 crates/desen-core/src/eval/tests/playground.rs
 crates/desen-core/src/layout/tests/playground.rs
 crates/desen-shell-web/tests/support/scene.rs
-crates/desen-shell-web/tests/playground_persistence.rs
+crates/desen-shell-macos/tests/playground.rs
 crates/desen-shell-web/tests/playground_digest.rs
 crates/desen-shell-web/tests/playground_scenario/mod.rs
 crates/desen-shell-web/tests/data/playground-every-kind.json

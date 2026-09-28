@@ -9,46 +9,23 @@
 
 mod playground_scenario;
 
-use playground_scenario::{CARD_AT, Session, write_every_kind};
+use playground_scenario::{Session, browse, thing};
 
-/// The scenario: the every-kind document written through the panel from an
-/// empty storage, then a relaunch from what was stored that opens both
-/// pages and edits a value and types it back. One line per load reply and
-/// per tick output, each naming the step it belongs to.
+/// The scenario: the viewer browsed from launch (`browse`). One line per
+/// load reply and per tick output, each naming the step it belongs to.
 fn scenario_digest() -> Vec<String> {
-    let mut first = Session::launch(Vec::new(), true);
-    write_every_kind(&mut first);
-    let storage: Vec<([u8; 32], Vec<u8>)> = first.stored.clone().into_iter().collect();
-    let mut again = Session::launch(storage, true);
-    again.at("relaunch settles");
-    again.settle();
-    again.at("open the second page");
-    let second = again.page_rows()[1];
-    again.select_row(second);
-    again.at("select its thing");
-    let row = again.layer_rows()[0];
-    again.select_row(row);
-    again.reassign("geometry.size.width", "81");
-    again.reassign("geometry.size.width", "80");
-    again.at("back to the first page");
-    let home = again.page_rows()[0];
-    again.select_row(home);
-    again.at("select Card");
-    let card = again.layer_rows()[0];
-    again.select_row(card);
-    again.at("scroll the panel");
-    again.wheel(1100.0, 400.0, 900.0);
-    again.wheel(1100.0, 400.0, -300.0);
-    let mut lines: Vec<String> = first.digest().iter().map(|l| format!("first {l}")).collect();
-    lines.extend(again.digest().iter().map(|l| format!("relaunch {l}")));
-    lines
+    let mut session = Session::launch(Vec::new(), true);
+    browse(&mut session);
+    assert!(session.stored.is_empty(), "the viewer stores nothing");
+    session.digest().to_vec()
 }
 
 /// Every `data.schema` entry as `entry <path> <class>`, then the playground's
 /// Properties rows in panel order as `row <path> <class> <type>`.
 fn schema_lines() -> Vec<String> {
     let mut session = Session::start();
-    session.add_thing(CARD_AT.0, CARD_AT.1);
+    let row = session.layer_row(&thing(""));
+    session.select_row(row);
     let rows = session.row_paths();
     assert!(rows.len() > 300, "the panel shows its rows: {}", rows.len());
     let entries = desen_core::schema::entries();

@@ -135,7 +135,10 @@ fn launch_opens_the_entry_page_and_lists_every_page() {
     assert!(diagnostics.is_empty(), "{diagnostics:#?}");
     assert!(h.launched.effects.is_empty(), "the launch writes nothing");
     assert!(h.rt.storage_snapshot().is_empty());
-    let rows = copies(&h, &pages_prefix());
+    let rows: Vec<ThingRef> = copies(&h, &pages_prefix())
+        .into_iter()
+        .map(|r| h.find(&format!("{}/.name", h.rt.identity(r).unwrap())))
+        .collect();
     let labels: Vec<Value> = rows.iter().map(|&r| h.leaf(r, "content.text.value")).collect();
     let files = [
         "templates/layer-row.dsn",
@@ -282,16 +285,16 @@ fn opening_a_page_clears_the_selection_and_draws_a_template_from_its_example() {
     for (template, child, path, value) in [
         ("layer-row", None, "content.text.value", text("thing-1")),
         ("node-view", None, "geometry.size.width", Value::Number(100.0)),
-        ("page-item", None, "content.text.value", text("screens/home.dsn")),
+        ("page-item", Some("name"), "content.text.value", text("screens/home.dsn")),
         ("property-row", Some("name"), "content.text.value", text("appearance.fill.color")),
         ("tool-button", None, "content.text.value", text("Select")),
     ] {
-        let row = h.find(&format!("{}[\"{template}\"]", pages_prefix()));
+        let row = h.find(&format!("{}[\"{template}\"]/.name", pages_prefix()));
         let result = press(&mut h, row);
         assert!(result.effects.is_empty(), "opening writes nothing");
         assert_eq!(selection(&mut h), Value::None, "{template}");
         assert!(h.rt.find(&format!("{ROOT}/properties-panel")).is_none());
-        let row = h.find(&format!("{}[\"{template}\"]", pages_prefix()));
+        let row = h.find(&format!("{}[\"{template}\"]/.name", pages_prefix()));
         assert_eq!(h.leaf(row, "accessibility.state.current"), Value::Boolean(true));
         let identity = format!("templates/{template}.dsn#{template}");
         let root = canvas_node(&mut h, &identity);
@@ -308,7 +311,7 @@ fn opening_a_page_clears_the_selection_and_draws_a_template_from_its_example() {
     }
     // The example has no children, so node-view's `child` has no canvas
     // node and is selected as a document thing.
-    let row = h.find(&format!("{}[\"node-view\"]", pages_prefix()));
+    let row = h.find(&format!("{}[\"node-view\"]/.name", pages_prefix()));
     press(&mut h, row);
     let child = "templates/node-view.dsn#node-view/child";
     let row = layer(&h, child);

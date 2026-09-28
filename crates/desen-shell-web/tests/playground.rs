@@ -1,22 +1,25 @@
 //! The MVP playground (docs/mvp.md) end to end and headless: its archive
 //! loads into the engine behind the web shell, launches, and scripted
 //! inputs drive it; every frame is rendered by the CPU renderer. The
+//! playground is a read-only viewer of its own package (08 §8.2, §9). The
 //! frames are written to `target/engine-tests/` for looking at.
 
 // Test helpers outside `#[test]` functions may unwrap.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+mod playground_scenario;
 mod support;
+
+use playground_scenario::{drawn_identity, key, thing};
 
 use desen_core::engine::Engine;
 use desen_frame::{
-    EnvironmentValues, Input, InputKind, KeyInput, KeyPhase, Launch, Message, MessageBody, Modifiers, Point,
-    PointerButton, PointerInput, PointerPhase, PointerType, SemanticsDiff, SemanticsNode, TextEvent,
-    Viewport,
+    EnvironmentValues, Input, InputKind, Launch, Message, MessageBody, Modifiers, Point, PointerButton,
+    PointerInput, PointerPhase, PointerType, SemanticsDiff, SemanticsNode, Viewport,
 };
 use desen_render_cpu::Renderer;
 use desen_shell_web::shell::Shell;
-use desen_shell_web::wire::{Output, ShellRequest, TickReport, decode_output, encode_message};
+use desen_shell_web::wire::{Output, TickReport, decode_output, encode_message};
 
 const W: u32 = 1280;
 const H: u32 = 800;
@@ -291,49 +294,6 @@ impl Direct {
         self.tick()
     }
 
-    fn wheel(&mut self, x: f32, y: f32, dy: f32) -> desen_frame::TickOutput {
-        self.input(InputKind::Wheel(desen_frame::WheelInput {
-            position: Point { x, y },
-            delta: Point { x: 0.0, y: dy },
-            unit: desen_frame::WheelUnit::Px,
-            modifiers: Modifiers::default(),
-            source: desen_frame::WheelSource::Mouse,
-            phase: None,
-            momentum: false,
-        }));
-        self.tick()
-    }
-
-    fn key(&mut self, name: &str) {
-        self.key_with(name, Modifiers::default());
-    }
-
-    fn key_with(&mut self, name: &str, modifiers: Modifiers) {
-        for kind in [KeyPhase::Down, KeyPhase::Up] {
-            self.input(InputKind::Key(KeyInput {
-                kind,
-                key: name.into(),
-                physical: name.into(),
-                text: None,
-                repeat: false,
-                modifiers,
-                clipboard: None,
-            }));
-        }
-    }
-
-    /// A ctrl chord: the text-editing shortcuts of the default environment,
-    /// a Linux one (schema/03 I3).
-    fn ctrl(&mut self, name: &str) {
-        self.key_with(name, Modifiers { ctrl: true, ..Modifiers::default() });
-    }
-
-    /// The first listed thing whose identity passes `test`.
-    fn find(&self, test: impl Fn(&str) -> bool) -> Option<u64> {
-        let things: Vec<u64> = self.engine.pipeline().things().collect();
-        things.into_iter().find(|&t| self.engine.identity(t).is_some_and(|i| test(&i)))
-    }
-
     fn center(&self, thing: u64) -> (f32, f32) {
         let b = self.engine.bounds(thing).expect("laid out");
         ((b.x + b.width / 2.0) as f32, (b.y + b.height / 2.0) as f32)
@@ -345,54 +305,6 @@ impl Direct {
 
     fn tree(&self) -> &Tree {
         self.tree.as_ref().expect("the semantics tree is kept")
-    }
-
-    /// The Add tool, then a click on the canvas at a viewport point: a
-    /// newborn there, selected.
-    fn add_thing(&mut self, x: f32, y: f32) {
-        let add = self.engine.find(&format!("{ROOT}/stage/toolbar/tool[add]")).expect("the Add tool");
-        let (ax, ay) = self.center(add);
-        self.click(ax, ay);
-        self.click(x, y);
-        self.tick();
-    }
-
-    /// The field of the Properties row whose path is `path`, scrolled into
-    /// the window.
-    fn row_field(&mut self, path: &str) -> u64 {
-        let suffix = format!("{path}\"]/.field");
-        let field_of = |p: &Direct| p.find(|i| i.contains("/properties-panel/row[") && i.ends_with(&suffix));
-        let mut field = field_of(self).unwrap_or_else(|| panic!("the {path} row"));
-        for _ in 0..40 {
-            let b = self.engine.bounds(field).unwrap();
-            if b.y > 100.0 && b.y + b.height < 700.0 {
-                break;
-            }
-            let step = (b.y - 300.0).clamp(-600.0, 600.0) as f32;
-            self.wheel(1100.0, 400.0, step);
-            field = field_of(self).expect("the row stays mounted");
-        }
-        field
-    }
-
-    /// Clicks the field of the `path` row and types `text` into it,
-    /// without committing.
-    fn type_into(&mut self, path: &str, text: &str) -> u64 {
-        let field = self.row_field(path);
-        let (x, y) = self.center(field);
-        self.click(x, y);
-        assert_eq!(self.engine.focused(), Some(field), "the {path} field has focus");
-        self.input(InputKind::Text(TextEvent::Insert { text: text.into() }));
-        self.tick();
-        field
-    }
-
-    /// Types `text` into the `path` row and commits it with Enter.
-    fn assign(&mut self, path: &str, text: &str) {
-        self.type_into(path, text);
-        self.key("Enter");
-        self.tick();
-        self.tick();
     }
 
     /// The Layers rows, in tree order.
@@ -408,22 +320,59 @@ impl Direct {
             .collect()
     }
 
-    /// Every thing of the Properties rows with its identity.
-    fn row_things(&self) -> Vec<(u64, String)> {
-        let things: Vec<u64> = self.engine.pipeline().things().collect();
-        things
-            .into_iter()
-            .filter_map(|t| {
-                let identity = self.engine.identity(t)?;
-                identity.contains("/properties-panel/row[").then(|| (t, identity.to_string()))
-            })
-            .collect()
+    /// The Layers row of a document thing of the open page.
+    fn layer_row(&self, identity: &str) -> u64 {
+        let row = format!("{ROOT}/sidebar/layers-panel/layer{}", key(identity));
+        self.engine.find(&row).unwrap_or_else(|| panic!("no Layers row for {identity}"))
+    }
+
+    /// The Pages row of a page, by its name.
+    fn page_row(&self, name: &str) -> u64 {
+        let row = format!("{ROOT}/sidebar/pages-panel/page{}", key(name));
+        self.engine.find(&row).unwrap_or_else(|| panic!("no Pages row for {name}"))
+    }
+
+    /// Clicks the center of a thing, then a frame.
+    fn press(&mut self, thing: u64) {
+        let (x, y) = self.center(thing);
+        self.click(x, y);
+        self.tick();
+    }
+
+    /// What the canvas draws for the canvas node `id` of the page whose
+    /// root is `root`.
+    fn drawn(&self, root: &str, id: &str) -> u64 {
+        let identity = drawn_identity(root, id);
+        self.engine.find(&identity).unwrap_or_else(|| panic!("nothing drawn at {identity}"))
     }
 
     /// The value the field of the `path` row shows, as the semantics tree
     /// reads it.
     fn field_value(&self, path: &str) -> Option<String> {
         self.tree().node(&format!("{ROOT}/properties-panel/row[\"{path}\"]/.field")).value.clone()
+    }
+
+    /// Whether the Layers row of a document thing is highlighted.
+    fn highlighted(&self, identity: &str) -> Option<String> {
+        let row = format!("{ROOT}/sidebar/layers-panel/layer{}", key(identity));
+        state(self.tree().node(&row), "selected").map(str::to_string)
+    }
+
+    /// The selection mark's box in the viewport, when it shows: its 1 px
+    /// blue border is drawn at the top and left edges of the box.
+    fn mark(&self) -> Option<desen_core::layout::Rect> {
+        let mark = self.engine.find(&format!("{ROOT}/stage/overlay/selection-mark"))?;
+        let b = self.engine.bounds(mark).filter(|b| b.width > 2.0 && b.height > 2.0)?;
+        // An edge between pixels is spread over the two it touches.
+        let blue = |x: u32, y: u32| {
+            let [r, g, b, _] = pixel(&self.pixels, x, y);
+            b > 0xC0 && r < 0xA0 && g < 0xD0
+        };
+        let (x, y) = (b.x.max(0.0) as u32, b.y.max(0.0) as u32);
+        let middle = ((b.x + b.width / 2.0) as u32, (b.y + b.height / 2.0) as u32);
+        let top = blue(middle.0, y) || blue(middle.0, y + 1);
+        let left = blue(x, middle.1) || blue(x + 1, middle.1);
+        (top && left).then_some(b)
     }
 
     /// Ticks until the frame no longer changes: scrollbars have faded and
@@ -439,299 +388,257 @@ impl Direct {
     }
 }
 
-/// Two newborns labelled through their Properties rows, the second one
-/// selected; the centers of their Layers rows.
-fn two_labelled_things(p: &mut Direct) -> [(f32, f32); 2] {
-    p.add_thing(500.0, 300.0);
-    p.assign("identity.metadata", "{ label: \"First\" }");
-    p.add_thing(700.0, 500.0);
-    p.assign("identity.metadata", "{ label: \"Second\" }");
-    let rows = p.layer_rows();
-    assert_eq!(rows.len(), 2, "two Layers rows");
-    [p.center(rows[0]), p.center(rows[1])]
-}
+/// The inner editor's things, as the canvas draws them from the
+/// playground's own page: (canvas node, its text).
+const DRAWN_TEXTS: &[(&str, &str)] = &[
+    ("sidebar/pages-panel/title", "Pages"),
+    ("sidebar/layers-panel/title", "Layers"),
+    ("stage/toolbar/select", "Select"),
+];
 
-/// The Properties rows are keyed by their path: a new selection keeps them
-/// mounted, and the panel then draws, and reads in the semantics tree,
-/// exactly as it does when it opens on that thing.
+/// 08 §8.2 items 1–2: at launch the entry screen is open, the six pages are
+/// listed by name with their files, and the canvas draws the editor's own
+/// design from `expand`: its titles and its toolbar show in the frame, in
+/// the drawn things' own boxes. Nothing is selected or stored.
 #[test]
-fn a_new_selection_keeps_the_rows_and_draws_like_a_fresh_panel() {
+fn launch_opens_the_entry_page_and_draws_the_editors_own_design() {
     let mut p = Direct::start();
-    let [first, _] = two_labelled_things(&mut p);
-    let rows = p.row_things();
-    assert!(rows.len() > 300, "{}", rows.len());
-    assert_eq!(p.field_value("identity.metadata").as_deref(), Some("{ label: \"Second\" }"));
-    // A pointer move after the click is a task of its own: it lets the
-    // inputs catch up with values written from outside (schema/03 I6).
-    p.click(first.0, first.1);
-    p.pointer(PointerPhase::Move, first.0, first.1);
     p.settle();
-    assert_eq!(p.row_things(), rows, "no row remounted");
-    assert_eq!(p.field_value("identity.metadata").as_deref(), Some("{ label: \"First\" }"));
-    p.save("playground-switched");
-    // The same document at a new launch, where the click opens the panel.
-    let mut opened = Direct::start_with(p.stored.clone().into_iter().collect());
-    opened.click(first.0, first.1);
-    opened.pointer(PointerPhase::Move, first.0, first.1);
-    opened.settle();
-    opened.save("playground-opened");
-    assert!(p.pixels == opened.pixels, "the switched panel draws as an opened one");
-    assert_eq!(p.tree().nodes, opened.tree().nodes);
-    assert_eq!(p.tree().focus, opened.tree().focus);
-}
-
-/// Text typed on one thing and not committed goes to that thing when a
-/// click selects another, because the commit comes before the press
-/// (06 §9.3 item 4). The row keeps nothing of it on the other thing: undo
-/// there cannot bring it back.
-#[test]
-fn typed_text_goes_to_its_own_thing_when_another_is_selected() {
-    let mut p = Direct::start();
-    let [first, second] = two_labelled_things(&mut p);
-    p.click(first.0, first.1);
-    p.type_into("content.text.value", "\"Typed\"");
-    p.click(second.0, second.1);
-    p.tick();
-    assert_eq!(p.field_value("content.text.value").as_deref(), Some(""), "the second thing has no text");
-    let field = p.row_field("content.text.value");
-    let (x, y) = p.center(field);
-    p.click(x, y);
-    assert_eq!(p.engine.focused(), Some(field));
-    p.ctrl("z");
-    p.ctrl("z");
-    p.tick();
-    assert_eq!(p.field_value("content.text.value").as_deref(), Some(""), "no history of the first thing");
-    p.key("Enter");
-    p.tick();
-    p.click(first.0, first.1);
-    p.tick();
-    p.save("playground-typed-first");
-    assert_eq!(p.field_value("content.text.value").as_deref(), Some("\"Typed\""));
-    assert!(ink(&p.pixels, 490, 290, 570, 330, 0x60) > 30, "Typed on the canvas");
-    p.click(second.0, second.1);
-    p.tick();
-    assert_eq!(p.field_value("content.text.value").as_deref(), Some(""), "the second thing still has none");
-}
-
-/// An error belongs to the thing whose value was rejected: another
-/// selection shows none, and nothing was assigned to bring it back.
-#[test]
-fn an_error_stays_with_the_thing_it_was_made_on() {
-    let mut p = Direct::start();
-    let [first, second] = two_labelled_things(&mut p);
-    // Unquoted `Hello` is an error (docs/mvp.md).
-    p.assign("content.text.value", "Hello");
-    let error = |p: &Direct| p.find(|i| i.ends_with("/properties-panel/row[\"content.text.value\"]/.error"));
-    assert!(error(&p).is_some(), "the row shows an error");
-    p.click(first.0, first.1);
-    p.tick();
-    assert!(error(&p).is_none(), "none on the first thing");
-    assert_eq!(p.field_value("content.text.value").as_deref(), Some(""));
-    p.click(second.0, second.1);
-    p.tick();
-    assert!(error(&p).is_none(), "none back on the second thing");
-    assert_eq!(p.field_value("content.text.value").as_deref(), Some(""));
-}
-
-/// A row's field keeps its own undo only while the value stays: a
-/// selection that shows another value in between clears it (schema/03 I6),
-/// so undo cannot bring back one thing's text on another thing that shows
-/// the same value.
-#[test]
-fn undo_in_a_row_never_reaches_another_things_text() {
-    let mut p = Direct::start();
-    p.add_thing(500.0, 300.0);
-    p.assign("content.text.value", "\"Same\"");
-    p.add_thing(600.0, 400.0);
-    p.assign("identity.metadata", "{ label: \"Between\" }");
-    // The edited thing's text goes from "Old" to "Same" in the field.
-    p.add_thing(700.0, 500.0);
-    p.assign("content.text.value", "\"Old\"");
-    p.ctrl("a");
-    p.input(InputKind::Text(TextEvent::Insert { text: "\"Same\"".into() }));
-    p.key("Enter");
-    p.tick();
-    assert_eq!(p.field_value("content.text.value").as_deref(), Some("\"Same\""));
-    // The field's own undo works while the value stays.
-    p.ctrl("z");
-    p.tick();
-    assert_eq!(p.field_value("content.text.value").as_deref(), Some("\"Old\""));
-    p.ctrl("y");
-    p.key("Enter");
-    p.tick();
-    assert_eq!(p.field_value("content.text.value").as_deref(), Some("\"Same\""));
-    let rows = p.layer_rows();
-    assert_eq!(rows.len(), 3, "three Layers rows");
-    let [same, between] = [p.center(rows[0]), p.center(rows[1])];
-    p.click(between.0, between.1);
-    p.click(same.0, same.1);
-    p.tick();
-    assert_eq!(p.field_value("content.text.value").as_deref(), Some("\"Same\""));
-    let field = p.row_field("content.text.value");
-    let (x, y) = p.center(field);
-    p.click(x, y);
-    assert_eq!(p.engine.focused(), Some(field));
-    p.ctrl("z");
-    p.tick();
-    assert_eq!(p.field_value("content.text.value").as_deref(), Some("\"Same\""), "no history to undo");
-}
-
-#[test]
-fn add_a_thing_and_give_it_text_from_the_properties_panel() {
-    let mut p = Direct::start();
-    // The Add tool, then a click on the canvas drops a newborn there.
-    let add = p.engine.find(&format!("{ROOT}/stage/toolbar/tool[add]")).expect("the Add tool");
-    let (x, y) = p.center(add);
-    p.click(x, y);
-    p.save("playground-add-tool");
-    assert_eq!(pixel(&p.pixels, x as u32 - 12, y as u32), [0x0D, 0x99, 0xFF, 255], "Add is active");
-    // A point between pixels: the birth point is written in whole px.
-    p.click(500.4, 300.6);
-    p.tick();
-    p.save("playground-newborn");
-    let panel = p.engine.find(&format!("{ROOT}/properties-panel")).expect("the Properties panel opened");
-    let panel_box = p.engine.bounds(panel).unwrap();
-    assert_eq!((panel_box.x, panel_box.width), (960.0, 320.0));
-    // The rows are copies of one `each` under a virtualizing panel: the
-    // ones far below the window are culled (S7).
-    let rows: Vec<u64> = p.engine.pipeline().things().collect();
-    let culled = rows
+    p.save("playground-launch");
+    let names = ["layer-row", "node-view", "page-item", "playground", "property-row", "tool-button"];
+    let rows: Vec<(String, Option<String>)> = names
         .iter()
-        .filter(|&&t| {
-            p.engine.identity(t).is_some_and(|i| i.contains("/properties-panel/row[") && !i.contains("/."))
+        .map(|name| {
+            let row = p.engine.identity(p.page_row(name)).unwrap();
+            let n = p.tree().node(&format!("{row}/.name"));
+            (n.name.clone(), state(n, "current").map(str::to_string))
         })
-        .filter(|&&t| {
-            let pipeline = p.engine.pipeline();
-            pipeline.node_of(t).and_then(|n| pipeline.layout().node(n)).is_some_and(|n| n.culled)
-        })
-        .count();
-    assert!(culled > 100, "most rows are culled: {culled}");
-    // Scroll the panel to the `content.text.value` row, then click its field.
-    let field = p.row_field("content.text.value");
-    p.save("playground-panel-scrolled");
-    let (fx, fy) = p.center(field);
-    p.click(fx, fy);
-    assert_eq!(p.engine.focused(), Some(field), "the field has focus");
-    p.input(InputKind::Text(TextEvent::Insert { text: "\"Hello\"".into() }));
-    p.tick();
-    p.save("playground-typed");
-    p.key("Enter");
-    p.tick();
-    p.tick();
-    p.save("playground-committed");
-    // The canvas shows the text where the newborn was dropped.
-    assert!(ink(&p.pixels, 490, 290, 560, 330, 0x60) > 30, "Hello on the canvas");
-    // The document went to storage; the next launch starts from it
-    // (04 §3, 09 §5.5).
-    assert!(!p.stored.is_empty(), "the document is stored");
-    let blob: String = p.stored.values().map(|v| String::from_utf8_lossy(v).into_owned()).collect();
-    for key in ["geometry.position.x", "geometry.position.y"] {
-        let pair = format!("[\"{key}\",");
-        let at = blob.find(&pair).unwrap_or_else(|| panic!("{key} is stored: {blob}")) + pair.len();
-        let number: f64 = blob[at..].split(']').next().and_then(|n| n.parse().ok()).expect("a number");
-        assert_eq!(number.fract(), 0.0, "{key} is a whole px: {number}");
+        .collect();
+    let expected: Vec<(String, Option<String>)> = [
+        ("templates/layer-row.dsn", "false"),
+        ("templates/node-view.dsn", "false"),
+        ("templates/page-item.dsn", "false"),
+        ("screens/playground.dsn", "true"),
+        ("templates/property-row.dsn", "false"),
+        ("templates/tool-button.dsn", "false"),
+    ]
+    .iter()
+    .map(|(name, current)| (name.to_string(), Some(current.to_string())))
+    .collect();
+    assert_eq!(rows, expected);
+    assert!(p.engine.find(&format!("{ROOT}/properties-panel")).is_none(), "nothing is selected");
+    assert_eq!(p.mark(), None);
+    for (id, text) in DRAWN_TEXTS {
+        let drawn = p.drawn(ROOT, &thing(id));
+        let b = p.engine.bounds(drawn).expect("laid out");
+        assert!(b.x >= 240.0, "{id} is on the canvas: {b:?}");
+        let (x0, y0) = (b.x as u32, b.y as u32);
+        let (x1, y1) = ((b.x + b.width) as u32, (b.y + b.height) as u32);
+        // Dark glyphs on the panels; the Select tool's are white on blue.
+        let glyphs = if *text == "Select" {
+            (y0..y1)
+                .flat_map(|y| (x0..x1).map(move |x| (x, y)))
+                .filter(|&(x, y)| pixel(&p.pixels, x, y) == [255; 4])
+                .count()
+        } else {
+            ink(&p.pixels, x0, y0, x1, y1, 0xB0)
+        };
+        assert!(glyphs > 20, "{text} is drawn in {b:?}: {glyphs} glyph pixels");
     }
-    let again = Direct::start_with(p.stored.clone().into_iter().collect());
-    again.save("playground-relaunched");
-    assert!(ink(&again.pixels, 490, 290, 560, 330, 0x60) > 30, "Hello after a relaunch");
-    assert!(again.engine.find(&format!("{ROOT}/properties-panel")).is_none(), "nothing is selected");
+    // The drawn editor is the design itself: its sidebar starts where the
+    // canvas does, and its own canvas draws the editor once more.
+    assert_eq!(pixel(&p.pixels, 300, 700), [0xF7, 0xF7, 0xF7, 255], "the drawn sidebar");
+    assert_eq!(pixel(&p.pixels, 479, 700), [0xE3, 0xE3, 0xE3, 255], "its end border");
+    let inner = format!("{}{}/.child{}", thing("stage/workspace/board"), key(ROOT), key(&thing("sidebar")));
+    let b = p.engine.bounds(p.drawn(ROOT, &inner)).expect("the editor drawn by the drawn editor");
+    assert_eq!((b.x, b.width), (480.0, 240.0));
+    assert!(p.stored.is_empty(), "nothing is stored");
 }
 
-/// The semantics tree of the playground (09 §5.9; schema/05 A1–A4): the
-/// toolbar and its tool buttons from the first frame, and the Properties
-/// panel's heading and fields once a thing is selected.
+/// 08 §9.4, §8.2 item 4, §8.9: a click on the canvas selects the drawn
+/// node; the overlay frames it, Layers highlights its source and Properties
+/// shows the source's lines, read-only. A click on an instance selects its
+/// root and the next one enters it; a click outside the entered scope goes
+/// back to level 0.
+#[test]
+fn clicks_on_the_canvas_select_by_levels_and_show_the_lines() {
+    let mut p = Direct::start();
+    let title = thing("sidebar/pages-panel/title");
+    let drawn = p.drawn(ROOT, &title);
+    p.press(drawn);
+    p.save("playground-select-title");
+    assert_eq!(p.mark(), p.engine.bounds(drawn), "the overlay frames the drawn title");
+    assert_eq!(p.highlighted(&title).as_deref(), Some("true"));
+    assert_eq!(p.highlighted(&thing("sidebar")).as_deref(), Some("false"));
+    assert_eq!(p.field_value("content.text.value").as_deref(), Some("\"Pages\""));
+    assert_eq!(p.field_value("content.text.size").as_deref(), Some("11"));
+    let field = p.tree().node(&format!("{ROOT}/properties-panel/row[\"content.text.value\"]/.field"));
+    assert_eq!(state(field, "readonly"), Some("true"));
+
+    // A drawn page row is an instance of page-item: the first click selects
+    // its root, whose lines are the `page` thing's; the second enters it.
+    let page = thing("sidebar/pages-panel/page[\"node-view\"]");
+    let root = p.drawn(ROOT, &page);
+    let name = p.drawn(ROOT, &format!("{page}/.name"));
+    p.press(name);
+    assert_eq!(p.mark(), p.engine.bounds(root), "the instance's root");
+    assert_eq!(p.highlighted(&thing("sidebar/pages-panel/page")).as_deref(), Some("true"));
+    assert_eq!(p.field_value("structure.instance").as_deref(), Some("page-item"));
+    assert_eq!(p.field_value("structure.each").as_deref(), Some("$pages as $item key $item.name"));
+    p.press(name);
+    assert_eq!(p.mark(), p.engine.bounds(name), "the second click entered it");
+    // The edited node is the template's `name`, in another page's file.
+    assert_eq!(p.field_value("content.text.value").as_deref(), Some("$label"));
+    assert_eq!(p.field_value("interaction.pointer.click").as_deref(), Some("emit press"));
+    assert_eq!(p.highlighted(&thing("sidebar/pages-panel/page")).as_deref(), Some("false"));
+    // Another instance's `name` is outside the entered scope: the click is
+    // back at level 0 and selects that instance's root.
+    let other = thing("sidebar/pages-panel/page[\"layer-row\"]");
+    p.press(p.drawn(ROOT, &format!("{other}/.name")));
+    assert_eq!(p.mark(), p.engine.bounds(p.drawn(ROOT, &other)));
+    // A plain thing outside the instance: level 0 too.
+    let layers = p.drawn(ROOT, &thing("sidebar/layers-panel/title"));
+    p.press(layers);
+    assert_eq!(p.mark(), p.engine.bounds(layers));
+    assert_eq!(p.field_value("content.text.value").as_deref(), Some("\"Layers\""));
+    // The design's overlay covers its stage and comes after the canvas in
+    // tree order, so a click inside the drawn editor's canvas hits it: 08
+    // §9.4 item 1 takes the topmost box, whatever the design's own
+    // passthrough says.
+    let (x, y) = p.center(p.drawn(ROOT, &thing("stage/workspace")));
+    p.click(x, y - 100.0);
+    p.tick();
+    assert_eq!(p.highlighted(&thing("stage/overlay")).as_deref(), Some("true"));
+    assert_eq!(p.field_value("interaction.pointer.passthrough").as_deref(), Some("true"));
+    assert!(p.stored.is_empty(), "selecting stores nothing");
+}
+
+/// 08 §8.2 item 3, §9.4 item 4: Layers lists the page file's tree as it is,
+/// the design's own canvas included, and selects from it; a thing without a
+/// canvas node is selected as a document thing and has no frame.
+#[test]
+fn layers_select_every_thing_of_the_page() {
+    let mut p = Direct::start();
+    let names: Vec<String> = p
+        .layer_rows()
+        .into_iter()
+        .map(|r| {
+            let identity = p.engine.identity(r).unwrap().to_string();
+            p.tree().node(&identity).name.clone()
+        })
+        .collect();
+    assert_eq!(names.first().map(String::as_str), Some("playground"), "the page's root thing first");
+    for name in ["stage", "workspace", "board", "overlay", "selection-mark", "toolbar"] {
+        assert!(names.iter().any(|n| n == name), "{name} is listed: {names:?}");
+    }
+    let workspace = thing("stage/workspace");
+    let row = p.layer_row(&workspace);
+    p.press(row);
+    assert_eq!(p.highlighted(&workspace).as_deref(), Some("true"));
+    assert_eq!(p.field_value("scroll.pan.bounds").as_deref(), Some("unbounded"));
+    let drawn = p.drawn(ROOT, &workspace);
+    assert_eq!(p.mark(), p.engine.bounds(drawn), "the design's workspace is framed like any thing");
+    let hidden = thing("properties-panel/row");
+    let row = p.layer_row(&hidden);
+    p.press(row);
+    assert_eq!(p.highlighted(&hidden).as_deref(), Some("true"));
+    assert_eq!(p.field_value("structure.instance").as_deref(), Some("property-row"));
+    assert_eq!(p.mark(), None, "a document thing has no frame");
+}
+
+/// 08 §8.3 open: a page row opens its page and clears the selection; a
+/// template page draws the template alone from its example.
+#[test]
+fn opening_a_page_clears_the_selection_and_draws_its_example() {
+    let mut p = Direct::start();
+    let row = p.layer_row(&thing("sidebar"));
+    p.press(row);
+    assert!(p.engine.find(&format!("{ROOT}/properties-panel")).is_some());
+    let row = p.page_row("tool-button");
+    p.press(row);
+    p.save("playground-tool-button-page");
+    assert!(p.engine.find(&format!("{ROOT}/properties-panel")).is_none(), "open clears the selection");
+    assert_eq!(p.mark(), None);
+    let root = "templates/tool-button.dsn#tool-button";
+    let b = p.engine.bounds(p.drawn(root, root)).unwrap();
+    assert_eq!(b.height, 32.0, "the tool button's own height");
+    let (x0, y0) = (b.x as u32, b.y as u32);
+    let glyphs = ink(&p.pixels, x0, y0, x0 + b.width as u32, y0 + b.height as u32, 0x60);
+    assert!(glyphs > 20, "the example's \"Select\", not active: dark on the canvas");
+    let names: Vec<String> = p
+        .layer_rows()
+        .into_iter()
+        .map(|r| p.tree().node(&p.engine.identity(r).unwrap()).name.clone())
+        .collect();
+    assert_eq!(names, ["tool-button"]);
+    let row = p.page_row("playground");
+    p.press(row);
+    assert!(p.engine.find(&format!("{ROOT}/properties-panel")).is_none());
+    assert!(p.stored.is_empty());
+}
+
+/// The semantics tree of the viewer (09 §5.9; schema/05 A1–A4): the
+/// toolbar's Select tool, the Pages heading, and the Properties heading
+/// and its read-only fields once something is selected.
 #[test]
 fn the_semantics_tree_names_the_toolbar_and_the_properties_panel() {
     let mut p = Direct::start();
     let toolbar_id = format!("{ROOT}/stage/toolbar");
     let toolbar = p.tree().node(&toolbar_id);
-    assert_eq!(
-        (toolbar.role.as_str(), toolbar.name.as_str(), toolbar.parent.as_deref()),
-        ("toolbar", "", None)
-    );
-    let tools: Vec<(&str, &str, &str, Option<&str>)> = p
+    assert_eq!((toolbar.role.as_str(), toolbar.parent.as_deref()), ("toolbar", None));
+    let tools: Vec<(&str, &str, Option<&str>)> = p
         .tree()
         .children(&toolbar_id)
         .into_iter()
-        .map(|n| (n.id.as_str(), n.role.as_str(), n.name.as_str(), state(n, "pressed")))
+        .map(|n| (n.role.as_str(), n.name.as_str(), state(n, "pressed")))
         .collect();
-    let add_id = format!("{toolbar_id}/tool[add]");
-    let select_id = format!("{toolbar_id}/tool[select]");
-    assert_eq!(
-        tools,
-        [
-            (add_id.as_str(), "button", "Add", Some("false")),
-            (select_id.as_str(), "button", "Select", Some("true")),
-        ]
-    );
-    let add = p.tree().node(&add_id);
-    assert_eq!(add.actions, ["activate"]);
-    let thing = p.engine.find(&add_id).expect("the Add tool");
-    let b = p.engine.bounds(thing).unwrap();
-    assert_eq!(add.bounds, desen_frame::Rect::new(b.x as f32, b.y as f32, b.width as f32, b.height as f32));
+    assert_eq!(tools, [("button", "Select", Some("true"))]);
     let pages = p.tree().node(&format!("{ROOT}/sidebar/pages-panel/title"));
     assert_eq!((pages.role.as_str(), pages.name.as_str()), ("heading", "Pages"));
     // A frame without changes sends no diff.
     assert_eq!(p.tick().semantics, None);
-    // The Add tool: one diff presses it and releases Select.
-    let (x, y) = p.center(thing);
-    let out = p.click(x, y);
-    let diff = out.semantics.expect("the tools changed");
-    let updated: Vec<&str> = diff.update.iter().map(|n| n.id.as_str()).collect();
-    assert!(updated.contains(&add_id.as_str()) && updated.contains(&select_id.as_str()), "{updated:?}");
-    assert_eq!(state(p.tree().node(&add_id), "pressed"), Some("true"));
-    assert_eq!(state(p.tree().node(&select_id), "pressed"), Some("false"));
-    // A newborn on the canvas opens the Properties panel.
-    p.click(500.0, 300.0);
-    p.tick();
+    let row = p.layer_row(&thing("sidebar/pages-panel/title"));
+    p.press(row);
     let heading = p.tree().node(&format!("{ROOT}/properties-panel/title"));
-    assert_eq!(
-        (heading.role.as_str(), heading.name.as_str(), heading.parent.as_deref()),
-        ("heading", "Properties", None)
-    );
-    let fields: Vec<&SemanticsNode> =
-        p.tree().nodes.values().filter(|n| n.id.ends_with("content.text.value\"]/.field")).collect();
-    assert_eq!(fields.len(), 1, "one content.text.value field");
-    let field = fields[0];
+    assert_eq!((heading.role.as_str(), heading.name.as_str()), ("heading", "Properties"));
+    let field = p.tree().node(&format!("{ROOT}/properties-panel/row[\"content.text.value\"]/.field"));
     assert_eq!(
         (field.role.as_str(), field.name.as_str(), field.value.as_deref()),
-        ("textbox", "content.text.value", Some(""))
+        ("textbox", "content.text.value", Some("\"Pages\""))
     );
-    assert_eq!(state(field, "readonly"), Some("false"));
-    let names =
-        p.tree().nodes.values().filter(|n| n.role == "static-text" && n.name == "content.text.value").count();
-    assert_eq!(names, 1, "the row's path is a static text");
-    // Adding went back to the Select tool.
-    assert_eq!(state(p.tree().node(&select_id), "pressed"), Some("true"));
-    // Typing into a field shown in the window changes its node's value, and
-    // the focus is on it. At density 1 its bounds are in logical px.
-    let field = p
-        .tree()
-        .nodes
-        .values()
-        .find(|n| n.role == "textbox" && n.bounds.y > 100.0 && n.bounds.y + n.bounds.height < 700.0)
-        .expect("a field in the window")
-        .clone();
-    let (fx, fy) = (field.bounds.x + field.bounds.width / 2.0, field.bounds.y + field.bounds.height / 2.0);
-    p.click(fx, fy);
-    assert_eq!(p.tree().focus.as_deref(), Some(field.id.as_str()));
-    p.input(InputKind::Text(TextEvent::Insert { text: "12".into() }));
-    p.tick();
-    assert_eq!(p.tree().node(&field.id).value.as_deref(), Some("12"), "{}", field.id);
+    assert_eq!(state(field, "readonly"), Some("true"));
 }
 
-/// Frame times of the real playground with a thing selected (every
-/// assignable row mounted under the virtualizing panel), and of switching
-/// the selection between two things. Run in release mode with
-/// `--release -p desen-shell-web --test playground playground_times --
-/// --ignored --nocapture`.
+/// Through the web shell's wire format: a click on a Layers row opens the
+/// Properties panel.
+#[test]
+fn clicks_through_the_web_shell_open_the_properties_panel() {
+    let mut session = Session::start();
+    session.save("playground-shell-launch");
+    // The innermost drawn canvas, empty (07 §16 EMBED_DEPTH), shows at the
+    // right edge until the panel takes that place.
+    assert_eq!(pixel(session.pixels(), 1270, 400), [0xED, 0xED, 0xED, 255], "no panel yet");
+    assert!(ink(session.pixels(), 16, 8, 80, 30, 0xB0) > 20, "the Pages title");
+    // The Layers row of the root thing, first under the Layers title.
+    let report = session.click(60.0, 231.0);
+    assert!(report.inputs.iter().any(|i| i.consumed), "the press reached the row: {:?}", report.inputs);
+    session.tick();
+    session.save("playground-shell-panel");
+    assert_eq!(pixel(session.pixels(), 964, 400), [0xF7, 0xF7, 0xF7, 255], "the Properties panel");
+    assert_eq!(pixel(session.pixels(), 960, 400), [0xE3, 0xE3, 0xE3, 255], "its start border");
+    assert!(ink(session.pixels(), 968, 8, 1100, 30, 0xB0) > 20, "the Properties title");
+}
+
+/// Frame times of the viewer: launch, a quiet frame, selecting through
+/// Layers and on the canvas, opening a page and scrolling the panel. Run in
+/// release mode with `--release -p desen-shell-web --test playground
+/// playground_times -- --ignored --nocapture`.
 #[test]
 #[ignore]
 fn playground_times() {
     let started = std::time::Instant::now();
     let mut p = Direct::start();
     println!("load, launch and first frame {:8.2} ms", started.elapsed().as_secs_f64() * 1000.0);
-    // The core's frames only: keeping the semantics tree is the shell's.
     p.tree = None;
     let time = |p: &mut Direct, label: &str| {
         let start = std::time::Instant::now();
@@ -741,26 +648,21 @@ fn playground_times() {
         println!("{label:<32} {ms:8.2} ms  {things} things  frame: {}", out.frame.is_some());
     };
     time(&mut p, "quiet frame");
-    let add = p.engine.find(&format!("{ROOT}/stage/toolbar/tool[add]")).expect("the Add tool");
-    let (x, y) = p.center(add);
-    p.pointer(PointerPhase::Move, x, y);
-    p.pointer(PointerPhase::Down, x, y);
-    p.pointer(PointerPhase::Up, x, y);
-    time(&mut p, "click Add");
-    p.pointer(PointerPhase::Move, 500.0, 300.0);
-    p.pointer(PointerPhase::Down, 500.0, 300.0);
-    p.pointer(PointerPhase::Up, 500.0, 300.0);
-    time(&mut p, "click the canvas (panel opens)");
+    let click = |p: &mut Direct, thing: u64| {
+        let (x, y) = p.center(thing);
+        p.pointer(PointerPhase::Move, x, y);
+        p.pointer(PointerPhase::Down, x, y);
+        p.pointer(PointerPhase::Up, x, y);
+    };
+    let row = p.layer_row(&thing("sidebar/pages-panel/title"));
+    click(&mut p, row);
+    time(&mut p, "select in Layers (panel opens)");
     time(&mut p, "next frame");
-    time(&mut p, "quiet frame");
+    let drawn = p.drawn(ROOT, &thing("sidebar/layers-panel/title"));
+    click(&mut p, drawn);
+    time(&mut p, "select on the canvas");
     p.pointer(PointerPhase::Move, 700.0, 400.0);
     time(&mut p, "pointer move over the canvas");
-    p.pointer(PointerPhase::Move, 710.0, 410.0);
-    time(&mut p, "pointer move over the canvas");
-    p.pointer(PointerPhase::Move, 720.0, 420.0);
-    time(&mut p, "pointer move over the canvas");
-    p.pointer(PointerPhase::Move, 1100.0, 200.0);
-    time(&mut p, "pointer move into the panel");
     p.input(InputKind::Wheel(desen_frame::WheelInput {
         position: Point { x: 1100.0, y: 400.0 },
         delta: Point { x: 0.0, y: 300.0 },
@@ -771,102 +673,28 @@ fn playground_times() {
         momentum: false,
     }));
     time(&mut p, "wheel 300 px in the panel");
-    let fields: Vec<u64> = p.engine.pipeline().things().collect();
-    let field = fields
-        .into_iter()
-        .filter(|&t| {
-            p.engine
-                .identity(t)
-                .is_some_and(|i| i.contains("/properties-panel/row[") && i.ends_with("/.field"))
-        })
-        .find(|&t| p.engine.bounds(t).is_some_and(|b| b.y > 200.0 && b.y < 600.0))
-        .expect("a visible field");
-    let (fx, fy) = p.center(field);
-    p.pointer(PointerPhase::Down, fx, fy);
-    p.pointer(PointerPhase::Up, fx, fy);
-    time(&mut p, "click a field");
-    p.input(InputKind::Text(TextEvent::Insert { text: "1".into() }));
-    time(&mut p, "type a character");
-    p.input(InputKind::Text(TextEvent::Insert { text: "2".into() }));
-    time(&mut p, "type a character");
-    p.key("Enter");
-    time(&mut p, "Enter (commit)");
-    // Two things with text, then the selection switches between them
-    // through their Layers rows; the first frame after each click is timed.
-    p.assign("content.text.value", "\"Hello\"");
-    p.add_thing(700.0, 500.0);
-    p.assign("content.text.value", "\"World\"");
-    let mut switches = Vec::new();
-    for i in 0..10 {
-        let rows = p.layer_rows();
-        assert_eq!(rows.len(), 2, "two Layers rows");
-        let (x, y) = p.center(rows[i % 2]);
-        p.pointer(PointerPhase::Move, x, y);
-        p.pointer(PointerPhase::Down, x, y);
-        p.pointer(PointerPhase::Up, x, y);
-        let start = std::time::Instant::now();
-        p.tick();
-        switches.push(start.elapsed().as_secs_f64() * 1000.0);
-        p.tick();
-    }
-    switches.sort_by(f64::total_cmp);
-    let things = p.engine.pipeline().things().count();
-    println!(
-        "{:<32} {:8.2} ms  {things} things  (min {:.2}, max {:.2} of {})",
-        "switch the selection (median)",
-        switches[switches.len() / 2],
-        switches[0],
-        switches[switches.len() - 1],
-        switches.len()
-    );
+    let row = p.page_row("property-row");
+    click(&mut p, row);
+    time(&mut p, "open a template page");
+    let row = p.page_row("playground");
+    click(&mut p, row);
+    time(&mut p, "open the playground again");
 }
 
 /// Frame times of selection switches between two things through their
-/// Layers rows: each switch re-keys every Properties row, so the panel's
-/// ~1,200 row things unmount and mount again. Run in release mode with
-/// `--release -p desen-shell-web --test playground playground_switch_times
-/// -- --ignored --nocapture`.
+/// Layers rows: each switch gives every Properties row its new text, with
+/// the panel's ~1,200 row things mounted and the canvas drawing four
+/// nested editors. Run in release mode with `--release
+/// -p desen-shell-web --test playground playground_switch_times --
+/// --ignored --nocapture`.
 #[test]
 #[ignore]
 fn playground_switch_times() {
     let mut p = Direct::start();
     p.tree = None;
-    let add = p.engine.find(&format!("{ROOT}/stage/toolbar/tool[add]")).expect("the Add tool");
-    // Two things, each with a property: a thing without one lives only
-    // while it is selected.
-    for (x, y) in [(500.0, 300.0), (620.0, 450.0)] {
-        let (ax, ay) = p.center(add);
-        p.click(ax, ay);
-        p.click(x, y);
-        p.tick();
-        p.wheel(1100.0, 400.0, 300.0);
-        let field = p
-            .engine
-            .pipeline()
-            .things()
-            .filter(|&t| {
-                p.engine
-                    .identity(t)
-                    .is_some_and(|i| i.contains("/properties-panel/row[") && i.ends_with("/.field"))
-            })
-            .find(|&t| p.engine.bounds(t).is_some_and(|b| b.y > 200.0 && b.y < 600.0))
-            .expect("a visible field");
-        let (fx, fy) = p.center(field);
-        p.click(fx, fy);
-        p.input(InputKind::Text(TextEvent::Insert { text: "1".into() }));
-        p.tick();
-        p.key("Enter");
-        p.tick();
-    }
-    let rows: Vec<u64> = p
-        .engine
-        .pipeline()
-        .things()
-        .filter(|&t| {
-            p.engine.identity(t).is_some_and(|i| i.contains("/layers-panel/layer[") && i.ends_with(']'))
-        })
-        .collect();
-    assert_eq!(rows.len(), 2, "a Layers row per thing");
+    // Two small things whose lines differ in the rows the panel shows first,
+    // the toolbar's position among them.
+    let rows = [p.layer_row(&thing("sidebar/pages-panel/title")), p.layer_row(&thing("stage/toolbar"))];
     let points: Vec<(f32, f32)> = rows.iter().map(|&row| p.center(row)).collect();
     let mut times = Vec::new();
     for switch in 0..20 {
@@ -887,40 +715,4 @@ fn playground_switch_times() {
         times[0],
         times[times.len() - 1],
     );
-}
-
-#[test]
-fn the_playground_launches_and_draws_its_panels() {
-    let session = Session::start();
-    session.save("playground-launch");
-    let pixels = session.pixels();
-    assert_eq!(pixel(pixels, 200, 600), [0xF7, 0xF7, 0xF7, 255], "the sidebar");
-    assert_eq!(pixel(pixels, 239, 600), [0xE3, 0xE3, 0xE3, 255], "the sidebar's end border");
-    assert_eq!(pixel(pixels, 700, 300), [0xED, 0xED, 0xED, 255], "the canvas");
-    assert!(ink(pixels, 16, 8, 80, 30, 0xB0) > 20, "the Pages title");
-    assert!(ink(pixels, 16, 30, 80, 55, 0x60) > 20, "the Page 1 row");
-}
-
-/// Through the web shell's wire format: the Add tool (bottom center of the
-/// canvas), then a click on the canvas opens the Properties panel.
-#[test]
-fn clicks_through_the_web_shell_open_the_properties_panel() {
-    let mut session = Session::start();
-    assert_eq!(pixel(session.pixels(), 964, 400), [0xED, 0xED, 0xED, 255], "no panel yet");
-    let report = session.click(727.0, 763.0);
-    assert!(report.inputs.iter().any(|i| i.consumed), "the press reached the tool: {:?}", report.inputs);
-    assert!(
-        report
-            .requests
-            .iter()
-            .any(|r| matches!(r, ShellRequest::Cursor { kind: desen_frame::Cursor::Pointer, .. })),
-        "the tool shows the pointer cursor: {:?}",
-        report.requests
-    );
-    let report = session.click(500.0, 300.0);
-    assert!(report.frame.is_some());
-    session.tick();
-    session.save("playground-shell-panel");
-    assert_eq!(pixel(session.pixels(), 964, 400), [0xF7, 0xF7, 0xF7, 255], "the Properties panel");
-    assert!(ink(session.pixels(), 16, 120, 80, 142, 0x60) > 20, "the Layers row of the newborn");
 }

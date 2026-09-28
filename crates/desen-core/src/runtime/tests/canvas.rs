@@ -188,12 +188,14 @@ fn the_playground_screen_expands() {
     // A page row per screen and template of its own document, by name, the
     // entry screen open.
     let pages = copies(&root, &format!("{PLAYGROUND}/sidebar/pages-panel/page["));
-    let labels: Vec<Option<Value>> = pages.iter().map(|n| property(n, "content.text.value")).collect();
+    let names: Vec<Value> = pages.iter().map(|n| node(&root, &format!("{}/.name", id(n)))).collect();
+    let labels: Vec<Option<Value>> = names.iter().map(|n| property(n, "content.text.value")).collect();
     assert_eq!(labels.len(), 6);
     assert_eq!(labels[3], Some(text("screens/playground.dsn")));
     assert_eq!(field(&pages[3], "source"), text(&format!("{PLAYGROUND}/sidebar/pages-panel/page")));
-    assert_eq!(property(&pages[3], "accessibility.state.current"), Some(Value::Boolean(true)));
-    assert_eq!(property(&pages[0], "accessibility.state.current"), Some(Value::Boolean(false)));
+    assert_eq!(field(&names[3], "source"), text("templates/page-item.dsn#page-item/name"));
+    assert_eq!(property(&names[3], "accessibility.state.current"), Some(Value::Boolean(true)));
+    assert_eq!(property(&names[0], "accessibility.state.current"), Some(Value::Boolean(false)));
     // Nothing is selected: the Properties panel is not mounted and has
     // neither properties nor children.
     let panel = node(&root, &format!("{PLAYGROUND}/properties-panel"));
@@ -218,7 +220,7 @@ fn the_playground_screen_expands() {
 fn each_playground_template_expands_from_its_example() {
     let document = playground();
     for (template, child, path, value) in [
-        ("page-item", None, "content.text.value", text("screens/home.dsn")),
+        ("page-item", Some("name"), "content.text.value", text("screens/home.dsn")),
         ("layer-row", None, "content.text.value", text("thing-1")),
         ("property-row", Some("name"), "content.text.value", text("appearance.fill.color")),
         ("tool-button", None, "content.text.value", text("Select")),
@@ -393,7 +395,8 @@ fn sources_take_their_samples() {
 fn scope_arguments_come_before_the_example() {
     let arguments = Scope { arguments: vec![("label", text("Drafts"))], ..scope() };
     let root = expand(&playground(), "page-item", &arguments);
-    assert_eq!(property(&root, "content.text.value"), Some(text("Drafts")));
+    let name = node(&root, "templates/page-item.dsn#page-item/name");
+    assert_eq!(property(&name, "content.text.value"), Some(text("Drafts")));
 }
 
 /// 08 §9.1 item 1, 03 §6 item 6: a required parameter with no value leaves
@@ -427,7 +430,7 @@ fn scope_states_give_locals_their_values() {
     };
     let root = expand(&playground(), "playground", &states);
     assert_eq!(every_diagnostic(&root), Vec::<String>::new());
-    let page = node(&root, &format!("{PLAYGROUND}/sidebar/pages-panel/page[\"tool-button\"]"));
+    let page = node(&root, &format!("{PLAYGROUND}/sidebar/pages-panel/page[\"tool-button\"]/.name"));
     assert_eq!(property(&page, "accessibility.state.current"), Some(Value::Boolean(true)));
     let board = node(
         &root,
@@ -444,7 +447,7 @@ fn scope_states_give_locals_their_values() {
         Scope { states: vec![(format!("{PLAYGROUND}@state.local:$page"), Value::Number(3.0))], ..scope() };
     let root = expand(&playground(), "playground", &wrong);
     assert!(diagnostics(&root).iter().any(|d| d.starts_with("R7006")), "{:?}", diagnostics(&root));
-    let page = node(&root, &format!("{PLAYGROUND}/sidebar/pages-panel/page[\"playground\"]"));
+    let page = node(&root, &format!("{PLAYGROUND}/sidebar/pages-panel/page[\"playground\"]/.name"));
     assert_eq!(property(&page, "accessibility.state.current"), Some(Value::Boolean(true)));
 }
 
