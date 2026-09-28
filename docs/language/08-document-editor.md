@@ -601,7 +601,7 @@ Mount edilmiş bir thing'in runtime identity'si belge identity'sini genişletir.
 
 ### 6.3 Line map
 
-`format-package`'ın döndürdüğü `lines`, her belge identity'sini `path:line`'a eşler. Line, node'un ilk satırının 1'den başlayan numarasıdır; `before` yorumları hariçtir. Bir declaration entry'si, değer kırılmışsa (§4.5) kendi satırını, değilse üyesinin satırını alır. Diagnostic'ler ve PR notları bu eşlemeyi kullanır ([10](10-diagnostics.md)).
+`format-package`'ın döndürdüğü `lines`, her belge identity'sini `path:line`'a eşler. Line, node'un ilk satırının 1'den başlayan numarasıdır; `before` yorumları hariçtir. Bir declaration entry'si, değer kırılmışsa (§4.5) kendi satırını, değilse üyesinin satırını alır. Asset'lerin ve vendor edilmiş dosyaların satırı yoktur. `contract.dsn#file` ve `types.dsn#file` dosyanın ilk satırıdır; `renames` bölümünün identity'si `#manifest/renames`'tir. Diagnostic'ler ve PR notları bu eşlemeyi kullanır ([10](10-diagnostics.md)).
 
 ---
 
@@ -1004,7 +1004,7 @@ thing node-view
 
 2. Bir metin kaynağı `embedded/`'a vendor edilir ([02](02-package.md) §6.5) ve runtime'da hiç fetch edilmez.
 3. Template entry'sinin her parameter'ı değerini önce `.parameters`'tan, sonra [03](03-things.md) §6'nın sırasıyla alır. Screen entry'sinin parameter'ları `.parameters`'tan gelir.
-4. Bir belge kaynağı check hataları olsa da çalışır: §11.1'deki gibi derlenir ve diagnostic'leri `.diagnostics`'tedir.
+4. Bir belge kaynağı check hataları olsa da çalışır: §11.1'deki gibi derlenir ve diagnostic'leri `.diagnostics`'tedir. Belge kaynağıyla çalışan embedded package'ın dosyaları `format-package(source).files`'tır.
 5. **Hot reload.** `.source` değişince embedded package yeniden derlenir. Identity'si ve declared type'ı değişmeyen her state cell'i değerini korur; navigation stack, screen'leri var olduğu sürece korunur. Diğer her şey baştan başlar.
 
 **Yalıtım**
