@@ -64,7 +64,7 @@ UX'e odaklanılmaz; önce çalıştığı görülür, UX sonra iyileştirilir.
 - Canvas düzenleme modunda çizer: thing'ler property'lerine göre görünür, ifadeleri değerlendirilir ama hiçbir davranışları çalışmaz. Tasarımın property'leri editor'ün kendi arayüzünü etkilemez.
 - **Add.** Add seçiliyken canvas'a tıklamak bir thing doğurur (`add`): tıklanan node'un thing'i açık page'in dosyasında yazılmışsa onun içine (`inside`), değilse page'in root'una (`area`). `add` tek komuttur ve satır yazmaz: yeni thing'in konumu, boyutu ya da başka bir satırı yoktur ([language/08](language/08-document-editor.md) §8.3 `add`). Yeni thing Layers'taki gibi seçilir ve tool Select'e döner. Reddedilen bir `add` hiçbir şey yapmaz.
 - Scope açık page'in kendi değerleridir: state'lerin default'ları, sample'lar, default environment ([language/07](language/07-runtime.md) §17), editor'ün açıldığı an ve seed 0. Başka bir değer uydurulmaz.
-- Bir template page'i template'i tek başına, `structure.example` ile çizer.
+- Page'in root'u ana örneğiyle çizilir (`structure.example`, [language/03](language/03-things.md) §6). Bir page'in bütün örneklerini yan yana çizmek ([language/08](language/08-document-editor.md) §9.5) henüz yoktur.
 - Trackpad'de pan iki parmakla, zoom pinch ile yapılır. Mouse'ta wheel dikey, shift+wheel yatay pan yapar; ctrl+wheel zoom yapar.
 - Canvas editor'ün kendi yüzeyidir, tasarımın bir parçası değildir. Ama açılan package editor'ün kendisi olduğunda, tasarımdaki canvas (`stage`, `workspace`, `board`) sıradan thing'lerdir: Layers'ta listelenir, seçilir ve Properties'te gerçek satırlarını gösterir.
 

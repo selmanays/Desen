@@ -304,6 +304,89 @@ pub(crate) fn rename_thing(
     changed
 }
 
+/// Rewrites the keys of the page root's examples whose path names the thing
+/// at `old` or one under it, so that they name it at `new`: a rename, a
+/// move or a `-<n>` suffix changed its path (08 §8.10 item 5, 03 §6 item
+/// 6). Paths are thing names from the root. A step keeps its copy key,
+/// except the step of an ancestor the move gave it, whose key is not known.
+/// Returns the identity of the line it changed, as it was.
+pub(crate) fn rewrite_example_paths(
+    tree: &mut ThingTree,
+    page: &Page,
+    old: &[String],
+    new: &[String],
+) -> Option<String> {
+    let root = tree.things.get_mut(tree.root.0 as usize)?;
+    let identity = format!("{}#{}", page.file(), root.name);
+    let (_, member) = root.properties.iter_mut().find(|(key, _)| key == "structure.example")?;
+    let mut keys = |key: &Rc<str>, value: &Value| -> (Rc<str>, Value) {
+        (example_path(key, old, new).map_or_else(|| key.clone(), Rc::from), value.clone())
+    };
+    let value = map_items(&member.value, |example| {
+        map_fields(example, |field, value| match &**field {
+            "states" | "forced" => (field.clone(), map_fields(value, &mut keys)),
+            _ => (field.clone(), value.clone()),
+        })
+    });
+    if value == member.value {
+        return None;
+    }
+    member.value = value;
+    Some(member_identity(&identity, "structure.example"))
+}
+
+/// An example key (`"<path>"`, `"<path>@state.local:$x"`) with its path
+/// moved from `old` to `new`; `None` when it does not change.
+fn example_path(key: &str, old: &[String], new: &[String]) -> Option<String> {
+    let (path, rest) = key.find('@').map_or((key, ""), |at| key.split_at(at));
+    let steps: Vec<&str> = path.split('/').collect();
+    let name = |step: &str| step.find('[').map_or(step, |at| &step[..at]).to_string();
+    let copy_key = |step: &str| step.find('[').map_or("", |at| &step[at..]).to_string();
+    if steps.len() < old.len() || steps.iter().zip(old).any(|(step, old)| name(step) != *old) {
+        return None;
+    }
+    let shared = old.iter().zip(new).take_while(|(a, b)| a == b).count();
+    let own = steps.get(old.len().checked_sub(1)?).copied().unwrap_or("");
+    let mut out: Vec<String> = new
+        .iter()
+        .enumerate()
+        .map(|(i, name)| match steps.get(i) {
+            Some(step) if i < shared => step.to_string(),
+            _ if i + 1 == new.len() => format!("{name}{}", copy_key(own)),
+            _ => name.clone(),
+        })
+        .collect();
+    out.extend(steps.iter().skip(old.len()).map(|step| step.to_string()));
+    let moved = format!("{}{rest}", out.join("/"));
+    (moved != key).then_some(moved)
+}
+
+/// A list value, plain or a literal, with each item replaced by `f`'s.
+fn map_items(value: &Value, mut f: impl FnMut(&Value) -> Value) -> Value {
+    match value {
+        Value::List(items) => Value::list(items.iter().map(&mut f).collect()),
+        Value::Expr(_) => match value.as_node() {
+            Some(Node::List { items }) => expr(Node::List { items: items.iter().map(f).collect() }),
+            _ => value.clone(),
+        },
+        _ => value.clone(),
+    }
+}
+
+/// A record value, plain or a literal, with each field replaced by `f`'s.
+fn map_fields(value: &Value, mut f: impl FnMut(&Rc<str>, &Value) -> (Rc<str>, Value)) -> Value {
+    match value {
+        Value::Record(fields) => Value::record(fields.iter().map(|(k, v)| f(k, v)).collect()),
+        Value::Expr(_) => match value.as_node() {
+            Some(Node::Record { entries }) => {
+                expr(Node::Record { entries: entries.iter().map(|(k, v)| f(k, v)).collect() })
+            }
+            _ => value.clone(),
+        },
+        _ => value.clone(),
+    }
+}
+
 /// Every line of every page, with its identity, for rewrites across files.
 fn each_line(document: &mut Package, f: &mut dyn FnMut(&str, &mut Value) -> bool) -> Vec<String> {
     let mut changed = Vec::new();

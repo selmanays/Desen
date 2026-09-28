@@ -85,13 +85,10 @@ fn record(fields: Vec<(&str, Value)>) -> Value {
 pub(crate) fn expand(document: &Value, root: &str, scope: &Value) -> EvalResult<(Value, u64)> {
     let _nested = Nested::enter()?;
     let scope = read_scope(scope)?;
-    // Drawing a named example is not in this build (mvp-subset.md).
-    if !field(&scope, "example").is_none() {
-        return Err(EvalError::not_implemented("Drawing a named example (`scope.example`)"));
-    }
     let (compiled, bytes) = compile(document)?;
     let program = compiled.program.clone();
     let def = root_def(&program, root)?;
+    let example = example(&program, def, root, &field(&scope, "example"))?;
     let axes = program.axes();
     let modes = as_record(&field(&scope, "modes"))
         .map(|modes| {
@@ -110,6 +107,7 @@ pub(crate) fn expand(document: &Value, root: &str, scope: &Value) -> EvalResult<
         statuses: map("statuses"),
         forced: map("forced"),
         modes,
+        example,
         missing: false,
     };
     let now = match field(&scope, "now") {
@@ -155,6 +153,76 @@ pub(crate) fn examples(document: &Value, root: &str) -> EvalResult<(Value, u64)>
         _ => vec![Value::None],
     };
     Ok((Value::list(names), bytes))
+}
+
+/// The example of `def` that `scope.example` names (08 §9.1 item 1): `none`
+/// is the main one, the first written, if the root has examples; a name
+/// the root has no example for is R7005.
+fn example(
+    program: &Program,
+    def: crate::compile::DefId,
+    root: &str,
+    name: &Value,
+) -> EvalResult<Option<crate::compile::Example>> {
+    let examples = program.def(def).map_or(&[][..], |d| d.examples.as_slice());
+    match name {
+        Value::Symbol(name) => examples
+            .iter()
+            .find(|e| e.name.as_deref() == Some(&**name))
+            .cloned()
+            .map(Some)
+            .ok_or_else(|| EvalError::new("R7005", format!("`{root}` has no example `{name}`."))),
+        _ => Ok(examples.first().cloned()),
+    }
+}
+
+/// Puts the drawn example's `states` and `forced` under the scope's own
+/// (08 §9.1 item 1): a key the scope gives, in `forced` an (id, path)
+/// pair, wins. The example's paths (03 §6 item 6) become full runtime
+/// identities under `root`, the root's identity with its example step; a
+/// path that does not start at the root's name names nothing drawn and is
+/// left out. The values are constants and are evaluated at the root's
+/// copy, `site`.
+pub(crate) fn example_scope(cx: &mut Cx<'_>, g: &mut G, site: Site, name: &str, root: &str) {
+    let Some(example) = cx.w.canvas.as_ref().and_then(|c| c.example.clone()) else { return };
+    let origin = cx.w.site_origin(site);
+    let absolute = |path: &str| -> Option<String> {
+        let rest = path.strip_prefix(name)?;
+        (rest.is_empty() || rest.starts_with('/') || rest.starts_with('@')).then(|| format!("{root}{rest}"))
+    };
+    let mut evaluated = |cx: &mut Cx<'_>, field: &str, value: &Option<Value>| -> Option<Rc<Record>> {
+        match props::eval_at(cx, g, site, value.as_ref()?) {
+            Ok(Value::Record(record)) => Some(record),
+            Ok(_) => None,
+            Err(error) => {
+                let message = format!("The example's `{field}` failed: {}", error.message);
+                cx.w.report(error.code, message, Some(origin.clone()));
+                None
+            }
+        }
+    };
+    let states = evaluated(cx, "states", &example.states);
+    let forced = evaluated(cx, "forced", &example.forced);
+    let Some(canvas) = cx.w.canvas.as_mut() else { return };
+    for (key, value) in states.iter().flat_map(|r| r.iter()) {
+        if let Some(key) = absolute(key)
+            && canvas.states.get(&key).is_none()
+        {
+            canvas.states.insert(Rc::from(key), value.clone());
+        }
+    }
+    for (key, readouts) in forced.iter().flat_map(|r| r.iter()) {
+        let Some(key) = (if &**key == "*" { Some(key.to_string()) } else { absolute(key) }) else { continue };
+        let Value::Record(readouts) = readouts else { continue };
+        let mut entry =
+            as_record(canvas.forced.get(&key).unwrap_or(&Value::None)).cloned().unwrap_or_else(Record::new);
+        for (path, value) in readouts.iter() {
+            if entry.get(path).is_none() {
+                entry.insert(path.clone(), value.clone());
+            }
+        }
+        canvas.forced.insert(Rc::from(key), Value::record(entry));
+    }
 }
 
 /// The screen or template `root` names; R7005 when there is none.

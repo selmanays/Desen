@@ -4,6 +4,12 @@ MVP'nin inşası sırasında yapılanların kısa kaydı. En yeni kayıt en üst
 
 ## 2026-09-28
 
+**22:15 — MVP 1, aşama 7b: `expand` adlı örnekleri çiziyor.**
+- `scope.example` root'un bir örneğini adıyla seçiyor; `none` ana örnek, bilinmeyen bir ad R7005. Adlı bir örnek root'un adımına ekleniyor (`#tab[active]`), bu yüzden altındaki her node'un id'si onu taşıyor; `source` taşımıyor ([08](language/08-document-editor.md) §6.2 madde 2, §9.1 madde 1).
+- Örneğin argument'ları `scope.arguments`'ın, `states` ve `forced`'u scope'unkilerin altına giriyor; yollar tam runtime identity'ye çevriliyor. Check hatalı bir `structure.example` satırı bütünüyle yok sayılıyor. `none` olmayan `scope.example` için R7403 kalktı.
+- Editor'de yeni bir instance'ın argument'ları ana örnekten geliyor. Bir thing'in ya da page'in rename'i ve bir thing'in move'u (`-<n>` ekiyle) örnek yollarını yeniden yazıyor; copy key'leri korunuyor. State ve parameter rename'i bu engine'de olmadığı için onların yeniden yazımı da yok.
+- Playground değişmedi; örnekleri 8a'da çizecek. Testler: yeni on test temel commit'te başarısız (biri "pin"), dalda geçiyor. Seçim değişimi medyanı bu container'da temelde 5,2–5,3 ms, dalda 5,2–5,5 ms.
+
 **21:35 — MVP 1, aşama 7a: adlı örnekler (dil, checker, saklanan biçim).**
 - `structure.example` record biçimini koruyor ve adlı örneklerin list biçimini kazandı: her örnek bir `desen::Example` (`name`, `arguments`, `states`, `forced`). İlk örnek ana örnek; spec'te yeni bir instance'ın required argument'ları ondan gelir ([03](language/03-things.md) §6), engine'de 7b'de. `arguments`, `states` ve `forced` `none` olabilir. Mevcut dosyaların hiçbiri değişmedi; schema'daki satır type'ı değiştiği için schema digest'i değişti.
 - Checker list biçimini bir scope gibi kontrol ediyor: argument'lar parameter'lara, `states` page dosyasındaki `state.local` entry'lerine, `forced` readout'ların type'larına göre. Yeni kodlar: D3805 (aynı adlı iki örnek) ve D3806 uyarısı (page'in uygulayamadığı bir key); D3804 her örnek için ayrı; `none` bir değer sayılmıyor.

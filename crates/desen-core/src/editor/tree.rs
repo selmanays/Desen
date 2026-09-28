@@ -311,8 +311,8 @@ impl Edit {
     }
 
     /// `set(structure.instance, T)` also writes an argument for each
-    /// required parameter of T that has none (08 §8.3 item 8): T's
-    /// `structure.example` field, or the type's zero value when there is no
+    /// required parameter of T that has none (08 §8.3 item 8): the field of
+    /// T's main example's arguments, or the type's zero value when there is no
     /// field or the instance is recursive. A `bind` parameter, even one the
     /// example has a field for, and one with neither need the value builder
     /// to make their arguments together with the command's value (item
@@ -325,10 +325,8 @@ impl Edit {
             return Ok(());
         };
         let parameters = parameters(root);
-        let example = match root.property("structure.example").map(|m| &m.value) {
-            Some(Value::Record(record)) => Some(record.clone()),
-            _ => None,
-        };
+        let example =
+            root.property("structure.example").map(|m| main_arguments(&m.value)).unwrap_or_default();
         let recursive = thing.page.kind == PageKind::Template
             && names::reaches(&self.document, template, &thing.page.name);
         let types = crate::check::package_types(&self.document);
@@ -341,7 +339,11 @@ impl Edit {
                 if host.arguments.contains_key(&name) || !required(&entry) {
                     continue;
                 }
-                let field = example.as_ref().filter(|_| !recursive).and_then(|r| r.get(&name)).cloned();
+                let field = example
+                    .iter()
+                    .filter(|_| !recursive)
+                    .find(|(field, value)| **field == *name && !value.is_none())
+                    .map(|(_, value)| value.clone());
                 // A `bind` argument is an lvalue, never the example's field
                 // or a zero value (item 8.2).
                 let value = if bind(&entry) {
@@ -415,11 +417,13 @@ impl Edit {
             if siblings.contains(&old_name) { names::suffixed(&old_name, &siblings) } else { old_name };
         let template = page.kind == PageKind::Template;
         let tree = tree_mut(&mut self.document, &page).ok_or_else(|| missing("such page"))?;
-        let rewritten = if name == target.name() {
+        let mut rewritten = if name == target.name() {
             Vec::new()
         } else {
             refs::rename_thing(tree, &page, template, id, &name)
         };
+        let moved = parent.child(&name);
+        rewritten.extend(refs::rewrite_example_paths(tree, &page, &target.path, &moved.path));
         if let Some(thing) = tree.things.get_mut(id.0 as usize) {
             thing.name = name.clone();
         }
@@ -429,7 +433,6 @@ impl Edit {
         if let Some(p) = tree.things.get_mut(to_id.0 as usize) {
             p.children.insert(index.min(p.children.len()), id);
         }
-        let moved = parent.child(&name);
         self.map.add(target.identity(), Some(moved.identity()));
         self.written.push(moved.identity());
         self.written
@@ -475,11 +478,12 @@ impl Edit {
         if target.name() == name {
             return Ok(());
         }
-        let rewritten = refs::rename_thing(tree, &page, template, id, name);
+        let renamed = parent.child(name);
+        let mut rewritten = refs::rename_thing(tree, &page, template, id, name);
+        rewritten.extend(refs::rewrite_example_paths(tree, &page, &target.path, &renamed.path));
         if let Some(thing) = tree.things.get_mut(id.0 as usize) {
             thing.name = name.to_string();
         }
-        let renamed = parent.child(name);
         self.map.add(target.identity(), Some(renamed.identity()));
         self.written.push(renamed.identity());
         self.written
@@ -523,6 +527,9 @@ impl Edit {
         if let Some(tree) = tree_mut(&mut self.document, page) {
             let root = tree.root;
             rewritten = refs::rename_thing(tree, page, page.kind == PageKind::Template, root, name);
+            // The first step of every example path is the root's name.
+            let old = tree.get(root).map(|t| t.name.clone()).unwrap_or_default();
+            rewritten.extend(refs::rewrite_example_paths(tree, page, &[old], &[name.to_string()]));
             if let Some(thing) = tree.things.get_mut(root.0 as usize) {
                 thing.name = name.to_string();
             }
@@ -573,6 +580,19 @@ impl Edit {
         self.opened = Some(page);
         Ok(())
     }
+}
+
+/// The arguments of a root's main example (03 §6 item 1, 3): the record
+/// form's fields, or the `arguments` of a list's first example.
+fn main_arguments(value: &Value) -> Vec<(Rc<str>, Value)> {
+    use crate::check::{list_items, record_entries};
+    let arguments = match list_items(value) {
+        Some(items) => items.first().and_then(record_entries).and_then(|fields| {
+            fields.into_iter().find(|(field, _)| &**field == "arguments").map(|(_, value)| value)
+        }),
+        None => Some(value.clone()),
+    };
+    arguments.as_ref().and_then(record_entries).unwrap_or_default()
 }
 
 /// The entries of a template root's `structure.parameters`.

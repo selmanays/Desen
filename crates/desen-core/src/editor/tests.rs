@@ -388,6 +388,17 @@ fn a_recursive_instance_takes_zero_values() {
 }
 
 #[test]
+fn set_instance_seeds_arguments_from_the_main_example() {
+    // The main example is the list's first (03 §6 item 1, 08 §8.3 item 8.1).
+    let chip = "thing chip\n  structure.template: true\n  structure.parameters: { $label: text }\n  \
+                structure.example: [\n    { name: main, arguments: { label: \"Main\" } },\n    \
+                { name: other, arguments: { label: \"Other\" } },\n  ]\n";
+    let e = editor(&[("screens/home.dsn", "thing home\n\n  thing a\n"), ("templates/chip.dsn", chip)]);
+    let e = set(&e, &at("home/a"), "structure.instance", "chip");
+    assert_eq!(home_text(&e), "thing home\n  thing a\n    label: \"Main\"\n    structure.instance: chip\n");
+}
+
+#[test]
 fn a_fill_thing_is_offered_its_templates_slots() {
     let card = "thing card\n  structure.template: true\n\n  thing top\n    structure.slot: header\n\n  thing body\n    structure.slot: default\n";
     let e = editor(&[
@@ -733,6 +744,120 @@ fn a_renamed_page_is_renamed_where_it_is_named() {
     );
     let tag = file_text(&e, "templates/tag.dsn");
     assert!(tag.starts_with("thing tag\n") && tag.contains("labelled-by: @tag\n"), "{tag}");
+    assert!(e.errors().is_empty(), "{:#?}", e.errors());
+}
+
+// ---- example paths (08 §8.10 item 5, 03 §6 item 6) ---------------------------------
+
+/// A template whose examples name its things by path: `mark`, a copy of
+/// `row` and, by a longer name, `mark-2`.
+const TAB: &str = "thing tab\n  structure.template: true\n  structure.example: [\n    {\n      name: on,\n      \
+     states: { \"tab/mark@state.local:$on\": true },\n      \
+     forced: {\n        \"*\": { interaction.pointer.hovered: true },\n        \
+     \"tab/mark\": { interaction.pointer.pressed: true },\n        \
+     \"tab/mark-2\": { interaction.pointer.pressed: true },\n        \
+     \"tab/row[\\\"a\\\"]/label\": { interaction.pointer.pressed: true },\n      },\n    },\n  ]\n\n  \
+     thing box\n    thing mark\n\n  thing mark\n    state.local: { $on = false }\n\n  thing mark-2\n\n  \
+     thing row\n    structure.each: [\"a\"]\n\n    thing label\n";
+
+fn tab() -> Page {
+    Page::template("tab")
+}
+
+fn in_tab(path: &str) -> ThingRef {
+    ThingRef { page: tab(), path: path.split('/').map(String::from).collect() }
+}
+
+/// The text keys written in a file, in order: every string literal
+/// followed by `:`.
+fn example_keys(e: &Editor, file: &str) -> Vec<String> {
+    let text = file_text(e, file);
+    let mut keys = Vec::new();
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c != '"' {
+            continue;
+        }
+        let mut key = String::new();
+        while let Some(c) = chars.next() {
+            match c {
+                '\\' => key.extend(chars.next()),
+                '"' => break,
+                c => key.push(c),
+            }
+        }
+        if chars.peek() == Some(&':') {
+            keys.push(key);
+        }
+    }
+    keys.sort();
+    keys
+}
+
+fn tab_editor() -> Editor {
+    tab_editor_of(TAB)
+}
+
+/// `TAB` with a constant call in its example, which makes the stored value
+/// an expression node rather than a plain list.
+fn tab_with_a_call() -> String {
+    TAB.replacen(
+        "  structure.template: true\n",
+        "  structure.parameters: { $at: time? }\n  structure.template: true\n",
+        1,
+    )
+    .replacen("name: on,\n", "name: on,\n      arguments: { at: time(\"2026-01-01T00:00:00Z\") },\n", 1)
+}
+
+fn tab_editor_of(text: &str) -> Editor {
+    let e = editor(&[("screens/home.dsn", "thing home\n"), ("templates/tab.dsn", text)]);
+    assert!(e.errors().is_empty(), "{:#?}", e.errors());
+    apply(&e, Command::Open(tab()))
+}
+
+#[test]
+fn renaming_a_thing_rewrites_example_paths() {
+    let e = tab_editor();
+    assert_eq!(
+        example_keys(&e, "templates/tab.dsn"),
+        ["*", "tab/mark", "tab/mark-2", "tab/mark@state.local:$on", "tab/row[\"a\"]/label"]
+    );
+    let e = apply(&e, Command::Rename(Target::Thing(in_tab("tab/mark")), "dot".into()));
+    assert_eq!(
+        example_keys(&e, "templates/tab.dsn"),
+        ["*", "tab/dot", "tab/dot@state.local:$on", "tab/mark-2", "tab/row[\"a\"]/label"]
+    );
+    // A step keeps its copy key.
+    let e = apply(&e, Command::Rename(Target::Thing(in_tab("tab/row")), "line".into()));
+    assert_eq!(
+        example_keys(&e, "templates/tab.dsn"),
+        ["*", "tab/dot", "tab/dot@state.local:$on", "tab/line[\"a\"]/label", "tab/mark-2"]
+    );
+    assert!(e.errors().is_empty(), "{:#?}", e.errors());
+}
+
+#[test]
+fn moving_a_thing_rewrites_example_paths_with_its_new_name() {
+    // `mark` moves into `box`, which has a `mark`: it becomes `mark-2`, the
+    // smallest free `-n` there (08 §8.3 item 7), and its keys follow; the
+    // key of the other `mark-2` stays. The example here is an expression.
+    let e = tab_editor_of(&tab_with_a_call());
+    let e = apply(&e, Command::Move(in_tab("tab/mark"), Placement::Inside(in_tab("tab/box"))));
+    assert_eq!(
+        example_keys(&e, "templates/tab.dsn"),
+        ["*", "tab/box/mark-2", "tab/box/mark-2@state.local:$on", "tab/mark-2", "tab/row[\"a\"]/label"]
+    );
+    assert!(e.errors().is_empty(), "{:#?}", e.errors());
+}
+
+#[test]
+fn renaming_a_page_rewrites_the_first_step_of_example_paths() {
+    let e = tab_editor();
+    let e = apply(&e, Command::Rename(Target::Page(tab()), "tag".into()));
+    assert_eq!(
+        example_keys(&e, "templates/tag.dsn"),
+        ["*", "tag/mark", "tag/mark-2", "tag/mark@state.local:$on", "tag/row[\"a\"]/label"]
+    );
     assert!(e.errors().is_empty(), "{:#?}", e.errors());
 }
 

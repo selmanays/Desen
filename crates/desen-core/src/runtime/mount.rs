@@ -98,8 +98,13 @@ pub(crate) fn add_slot(
     {
         t.lexical.push(slot);
     }
-    let entries =
-        if repeat { source_entries(cx, g, slot, true).items } else { vec![(Value::None, None, None)] };
+    // A canvas root drawing a named example is keyed by its name (08 §6.2
+    // item 2).
+    let key = match cx.w.canvas.as_ref().and_then(|c| c.example.as_ref()).and_then(|e| e.name.clone()) {
+        Some(name) if parent.is_none() && lexical.is_none() => Value::Symbol(name),
+        _ => Value::None,
+    };
+    let entries = if repeat { source_entries(cx, g, slot, true).items } else { vec![(key, None, None)] };
     for (key, item, index) in entries {
         let copy = add_copy(cx, g, slot, key, item, index);
         if let Some(s) = cx.w.slot_mut(slot) {
@@ -233,8 +238,14 @@ fn add_copy(
         c.params = params.clone();
     }
     if canvas_root && let Some(def) = def {
+        let key = cx.w.copy(copy).map_or(Value::None, |c| c.key.clone());
+        let root = cx.w.slot(slot).map(|s| identity_of(cx, s, &key, def));
+        let name = program.def(def).map(|d| d.name.clone());
+        if let (Some(root), Some(name)) = (root, name) {
+            super::canvas::example_scope(cx, g, Site::Copy(copy, LayerKind::Own), &name, &root);
+        }
         for (param, cell) in declared.iter().zip(params) {
-            let value = root_argument(cx, g, copy, def, param);
+            let value = root_argument(cx, g, copy, param);
             g.write(cell, value);
         }
     }
@@ -242,18 +253,16 @@ fn add_copy(
 }
 
 /// A root parameter's value on the canvas (08 §9.1 item 1): `scope.arguments`,
-/// then 03 §6's order: the `structure.example` field, the default, `none`
-/// for an optional parameter, the type's zero value. A required parameter
-/// with none of them leaves the root without children (D3804). This build
-/// draws a record-form example only; a root with named examples is drawn
-/// as one without examples (mvp-subset.md).
-fn root_argument(cx: &mut Cx<'_>, g: &mut G, copy: CopyId, def: DefId, param: &ParamDecl) -> Value {
+/// then 03 §6 item 9's order: the drawn example's field, the default,
+/// `none` for an optional parameter, the type's zero value. A required
+/// parameter with none of them leaves the root without children (D3804).
+fn root_argument(cx: &mut Cx<'_>, g: &mut G, copy: CopyId, param: &ParamDecl) -> Value {
     let program = cx.w.program.clone();
     let site = Site::Copy(copy, LayerKind::Own);
     let origin = cx.w.site_origin(site);
     let given = cx.w.canvas.as_ref().and_then(|c| c.arguments.get(&param.name).cloned());
-    let record = program.def(def).and_then(|d| d.examples.first()).filter(|e| e.name.is_none());
-    let example = match record.and_then(|e| e.arguments.clone()) {
+    let arguments = cx.w.canvas.as_ref().and_then(|c| c.example.as_ref()).and_then(|e| e.arguments.clone());
+    let example = match arguments {
         Some(example) => match eval_at(cx, g, site, &example) {
             Ok(Value::Record(fields)) => fields.get(&param.name).cloned(),
             _ => None,
@@ -370,9 +379,12 @@ fn slot_step(cx: &Cx<'_>, slot: &Slot, def: DefId) -> String {
     }
 }
 
+/// A copy's runtime identity (08 §6.2): its slot's step, with its copy key
+/// under `structure.each` or, on a canvas root, its example's name.
 pub(crate) fn identity_of(cx: &Cx<'_>, slot: &Slot, key: &Value, def: DefId) -> Rc<str> {
     let mut text = slot_step(cx, slot, def);
-    if cx.w.program.def(def).is_some_and(|d| d.repeat.is_some()) {
+    let example = slot.parent.is_none() && slot.lexical.is_none() && !key.is_none();
+    if example || cx.w.program.def(def).is_some_and(|d| d.repeat.is_some()) {
         text.push('[');
         text.push_str(&escape(&key_text(key)));
         text.push(']');

@@ -429,24 +429,159 @@ fn scope_arguments_come_before_the_example() {
     assert_eq!(property(&name, "content.text.value"), Some(text("Drafts")));
 }
 
-/// This build does not draw named examples yet (mvp-subset.md): a root
-/// with a list-form `structure.example` is drawn as one without examples,
-/// and a scope that names an example is refused rather than drawn wrongly.
+/// A tab template with two named examples: `inactive`, the main one, and
+/// `active`, which sets parameters, a state and readouts of its child.
+const TAB: &str = "thing tab\n  content.text.value: $active ? \"{$label} *\" : $label\n  \
+     state.local: { $open: boolean = false }\n  structure.template: true\n  \
+     structure.parameters: { $label: text = \"Tab\", $active: boolean = false }\n  \
+     structure.example: [\n    { name: inactive },\n    {\n      name: active,\n      \
+     arguments: { active: true, label: \"Active\" },\n      \
+     states: { \"tab@state.local:$open\": true },\n      \
+     forced: { \"tab/mark\": { interaction.pointer.hovered: true, interaction.pointer.pressed: true } },\n    },\n  ]\n\n  \
+     thing mark\n    content.text.value: join([$open ? \"open\" : \"shut\", \
+     self.interaction.pointer.hovered ? \"hovered\" : \"rest\", \
+     self.interaction.pointer.pressed ? \"pressed\" : \"up\"], \" \")\n";
+
+fn tab() -> Value {
+    texts(&[("templates/tab.dsn", TAB)])
+}
+
+/// 08 §9.1 item 1, §6.2 item 2: `scope.example` draws the named example.
+/// Its name is the root's identity step, which every node under it
+/// carries and `source` never does; its arguments give the parameters,
+/// under `scope.arguments`.
 #[test]
-fn a_named_example_is_not_drawn_by_this_build() {
+fn expand_draws_the_named_example_under_its_identity_step() {
+    let document = tab();
+    let active = Scope { example: Some("active"), ..scope() };
+    let root = expand(&document, "tab", &active);
+    assert_eq!(id(&root), "templates/tab.dsn#tab[active]");
+    assert_eq!(field(&root, "source"), text("templates/tab.dsn#tab"));
+    assert_eq!(property(&root, "content.text.value"), Some(text("Active *")));
+    let mark = node(&root, "templates/tab.dsn#tab[active]/mark");
+    assert_eq!(field(&mark, "source"), text("templates/tab.dsn#tab/mark"));
+    assert!(every_diagnostic(&root).is_empty(), "{:?}", every_diagnostic(&root));
+    let given = Scope { example: Some("active"), arguments: vec![("label", text("Given"))], ..scope() };
+    assert_eq!(property(&expand(&document, "tab", &given), "content.text.value"), Some(text("Given *")));
+}
+
+/// 08 §9.1 item 1: `none` draws the main example, the first written, under
+/// its name; its missing fields take the defaults.
+#[test]
+fn none_draws_the_main_example() {
+    let root = expand(&tab(), "tab", &scope());
+    assert_eq!(id(&root), "templates/tab.dsn#tab[inactive]");
+    assert_eq!(property(&root, "content.text.value"), Some(text("Tab")));
+    let mark = node(&root, "templates/tab.dsn#tab[inactive]/mark");
+    assert_eq!(property(&mark, "content.text.value"), Some(text("shut rest up")));
+}
+
+/// 08 §9.1 item 1: the example's `states` and `forced` come under the
+/// scope's own. Its paths become runtime identities under the drawn root;
+/// a key the scope gives, in `forced` an (id, path) pair, wins.
+#[test]
+fn an_examples_states_and_forced_readouts_apply_under_the_scopes_own() {
+    let document = tab();
+    let active = Scope { example: Some("active"), ..scope() };
+    let root = expand(&document, "tab", &active);
+    let mark = node(&root, "templates/tab.dsn#tab[active]/mark");
+    assert_eq!(property(&mark, "content.text.value"), Some(text("open hovered pressed")));
+    // The scope's state and its (id, `pressed`) pair win; the example's
+    // `hovered` for the same id stays.
+    let overridden = Scope {
+        example: Some("active"),
+        states: vec![("templates/tab.dsn#tab[active]@state.local:$open".to_string(), Value::Boolean(false))],
+        forced: vec![(
+            "templates/tab.dsn#tab[active]/mark".to_string(),
+            record(&[("interaction.pointer.pressed", Value::Boolean(false))]),
+        )],
+        ..scope()
+    };
+    let root = expand(&document, "tab", &overridden);
+    let mark = node(&root, "templates/tab.dsn#tab[active]/mark");
+    assert_eq!(property(&mark, "content.text.value"), Some(text("shut hovered up")));
+    // The scope's keys name the drawn identities: one without the example
+    // step names nothing drawn.
+    let unstepped = Scope {
+        example: Some("active"),
+        states: vec![("templates/tab.dsn#tab@state.local:$open".to_string(), Value::Boolean(false))],
+        ..scope()
+    };
+    let root = expand(&document, "tab", &unstepped);
+    let mark = node(&root, "templates/tab.dsn#tab[active]/mark");
+    assert_eq!(property(&mark, "content.text.value"), Some(text("open hovered pressed")));
+}
+
+/// 08 §9.1 item 1, 03 §6 items 4, 6: an example's `"*"` reaches every
+/// drawn node, a copy's path reaches only that copy, a path that does not
+/// start at the root names nothing, and a constant call is evaluated.
+#[test]
+fn an_examples_keys_reach_every_node_a_copy_or_nothing() {
+    let document = texts(&[(
+        "screens/list.dsn",
+        "thing list\n  content.text.value: $at == none ? \"none\" : \"set\"\n  state.local: { $at: time? }\n  \
+         structure.example: [\n    {\n      name: a,\n      \
+         states: { \"list@state.local:$at\": time(\"2026-01-01T00:00:00Z\") },\n      \
+         forced: {\n        \"*\": { interaction.pointer.hovered: true },\n        \
+         \"list/row[\\\"x\\\"]\": { interaction.pointer.pressed: true },\n        \
+         \"other/row[\\\"y\\\"]\": { interaction.pointer.pressed: true },\n      },\n    },\n  ]\n\n  \
+         thing row\n    content.text.value: join([self.interaction.pointer.hovered ? \"hovered\" : \"rest\", \
+         self.interaction.pointer.pressed ? \"pressed\" : \"up\"], \" \")\n    structure.each: [\"x\", \"y\"]\n",
+    )]);
+    let root = expand(&document, "list", &scope());
+    assert_eq!(id(&root), "screens/list.dsn#list[a]");
+    assert_eq!(property(&root, "content.text.value"), Some(text("set")));
+    let row = |key: &str| {
+        property(&node(&root, &format!("screens/list.dsn#list[a]/row[\"{key}\"]")), "content.text.value")
+    };
+    assert_eq!(row("x"), Some(text("hovered pressed")));
+    assert_eq!(row("y"), Some(text("hovered up")));
+}
+
+/// 08 §9.1 item 1: a name the root has no example for fails the call.
+#[test]
+fn an_unknown_example_fails_with_r7005() {
+    let named = Scope { example: Some("hovered"), ..scope() };
+    let failed = crate::runtime::expand(&tab(), "tab", &named.value()).map_err(|e| e.code);
+    assert_eq!(failed, Err("R7005"));
+}
+
+/// Pin. 08 §6.2 item 2: a record-form example, or none at all, adds no
+/// step; the record gives the parameters.
+#[test]
+fn a_record_example_adds_no_identity_step() {
+    let document = texts(&[
+        (
+            "templates/chip.dsn",
+            "thing chip\n  content.text.value: $label\n  structure.template: true\n  \
+             structure.parameters: { $label: text = \"Chip\" }\n  structure.example: { label: \"Record\" }\n",
+        ),
+        ("screens/home.dsn", "thing home\n"),
+    ]);
+    let root = expand(&document, "chip", &scope());
+    assert_eq!(id(&root), "templates/chip.dsn#chip");
+    assert_eq!(property(&root, "content.text.value"), Some(text("Record")));
+    assert_eq!(id(&expand(&document, "home", &scope())), "screens/home.dsn#home");
+}
+
+/// 08 §11.1 item 1: a `structure.example` line with a check error is left
+/// out whole: the root is drawn once, without examples, and a name finds
+/// no example.
+#[test]
+fn an_example_line_with_a_check_error_is_ignored_whole() {
     let document = texts(&[(
         "templates/tab.dsn",
         "thing tab\n  content.text.value: $label\n  structure.template: true\n  \
          structure.parameters: { $label: text = \"Tab\" }\n  \
-         structure.example: [{ name: active, arguments: { label: \"Active\" } }]\n",
+         structure.example: [{ name: a, arguments: { label: \"A\" } }, { name: a }]\n",
     )]);
     let root = expand(&document, "tab", &scope());
     assert_eq!(id(&root), "templates/tab.dsn#tab");
     assert_eq!(property(&root, "content.text.value"), Some(text("Tab")));
-    assert!(every_diagnostic(&root).is_empty(), "{:?}", every_diagnostic(&root));
-    let named = Scope { example: Some("active"), ..scope() };
-    let refused = crate::runtime::expand(&document, "tab", &named.value()).map_err(|e| e.code);
-    assert_eq!(refused, Err("R7403"));
+    assert!(diagnostics(&root).iter().any(|d| d.starts_with("D3805")), "{:?}", diagnostics(&root));
+    let named = Scope { example: Some("a"), ..scope() };
+    let failed = crate::runtime::expand(&document, "tab", &named.value()).map_err(|e| e.code);
+    assert_eq!(failed, Err("R7005"));
 }
 
 /// 08 §9.1 item 1, 03 §6 item 9: a required parameter with no value leaves
