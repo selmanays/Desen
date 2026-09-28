@@ -51,11 +51,12 @@ pub fn run_command(
     let Value::Record(original) = document else {
         return Err(EvalError::new("R7006", "The document does not fit `desen::Package`."));
     };
+    let editor = Editor::new(&written.package);
+    let mut bytes = editor.canonical_bytes().ok_or_else(unprintable)?;
     let command = command_record(command)?;
     let selection = optional_text(selection, "selection")?;
     let page = optional_text(page, "page")?;
-    let editor = selected(opened(Editor::new(&written.package), page), selection);
-    let mut bytes = editor.canonical_bytes().ok_or_else(unprintable)?;
+    let editor = selected(opened(editor, page), selection);
     let applied =
         read(&command, editor.document()).and_then(|command| Ok((editor.apply(&command)?, command)));
     let (document, page, selection, refusal) = match applied {

@@ -1219,7 +1219,7 @@ Bu function'lar package belgelerini ve tek değerleri işler. Editor, playground
   - **Reddedilen komut** hiçbir şeyi değiştirmez: `document`, `page` ve `selection` verilenlerdir. `refusal` nedenini söyler, `diagnostics` komutun yazdığı node'lardaki yeni hatalardır ([08-document-editor](08-document-editor.md) §8.4 madde 1).
   - Engine'in gerçeklemediği bir komut ya da hedef türü de reddedilir; `refusal` bunu söyler.
   - Belgeye uymayan bir `document` ya da `desen::Command`'a uymayan bir `command` R7006, normal biçimi olmayan bir node taşıyan belge R7005'tir.
-  - `run-command`'ın maliyeti kontrol ettiği canonical metnin baytlarıdır (§14.8); engine'in önbellekleri maliyeti değiştirmez.
+  - `run-command`'ın maliyetindeki byte'lar kontrol ettiği canonical metnindir (§14.8); engine'in önbellekleri bunu değiştirmez.
 - `escape-identity(part: text) → text`: bir identity parçasını, yani bir key metnini, bir entry adını ya da bir copy key'inin metnini, [08-document-editor](08-document-editor.md) §6.1 madde 3'ün kaçışıyla yazar. Bir satırın identity'si `"{thing}@{escape-identity(key)}"`'dir; `run-command` hedefleri böyle okur.
 - `parse-expr(source: text) → { value: any, diagnostics: list<desen::Diagnostic> }`: tek bir `expr`'yi ([01-syntax](01-syntax.md) §6.10) belge biçimine çevirir. Parse edilemeyen text'te `value` `none`'dır.
 - `format-expr(value: any) → text`: bir plain değeri ya da bir ifade node'unu canonical tek satırlık metne çevirir; satır kırma uygulanmaz ([08-document-editor](08-document-editor.md) §4.5). Text biçimi olmayan bir değer (thing, handle, source, file, time, image verisi) ya da ifade dışı bir node R7005'tir.

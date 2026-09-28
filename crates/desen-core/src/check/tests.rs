@@ -1336,6 +1336,12 @@ fn the_check_cache_tells_documents_apart() {
     let first = home("thing home\n  identity.tags: { b: 1, a: 2 }\n  content.text.value: nope(1)\n");
     let second = home("thing home\n  identity.tags: { a: 2, b: 1 }\n  content.text.value: nope(1)\n");
     assert_eq!(first, second, "records compare in any order");
+    // What checking costs is the canonical text, also for a document that
+    // is not in normal form (05 §14.8 item 1).
+    let printed = crate::syntax::lines::print_package(&written).unwrap();
+    let bytes = printed.files.iter().map(|(_, text)| text.len() as u64).sum::<u64>();
+    assert_eq!(crate::check::checked(&written).1, Some(bytes));
+    assert_eq!(crate::editor::Editor::new(&written).canonical_bytes(), Some(bytes));
     for pair in [[&normal, &written], [&first, &second]] {
         assert_ne!(check_package(pair[0]), check_package(pair[1]));
         crate::check::clear_cache();

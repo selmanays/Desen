@@ -5,10 +5,10 @@ MVP'nin inşası sırasında yapılanların kısa kaydı. En yeni kayıt en üst
 ## 2026-09-28
 
 **MVP 1, aşama 2: checker önbelleği ve commit süresi.**
-- Her `run-command` belgenin tamamını iki kez kontrol ediyordu, canvas yeni belgeyi bir kez daha. Checker artık son dört belgenin sonucunu thread başına tutuyor; bir commit yeni belgeyi bir kez kontrol ediyor ([08](language/08-document-editor.md) §8.1 madde 3). Anahtar canonical metin ve yazıldığı haliyle belgenin kendisi: yalnız metin, normal formda olmayan belgeyi (D6202) normal formuyla karıştırırdı; yalnız belge, anahtarları başka sırada yazılmış bir record'u. Canvas'ın derleme önbelleği de artık böyle.
+- Her `run-command` belgenin tamamını iki kez kontrol ediyordu, canvas yeni belgeyi bir kez daha. Checker artık son dört belgenin sonucunu thread başına tutuyor; bir commit yeni belgeyi bir kez kontrol ediyor. 08 §8.1 madde 3'ün dosya başına önbelleği sonra gelecek. Anahtar canonical metin ve yazıldığı haliyle belgenin kendisi: yalnız metin, normal formda olmayan belgeyi (D6202) normal formuyla karıştırırdı; yalnız belge, anahtarları başka sırada yazılmış bir record'u. Canvas'ın derleme önbelleği de artık böyle.
 - `run-command`'ın maliyeti önbellekten bağımsız, kontrol edilen canonical metnin byte'ları ([05](language/05-expressions-types-functions.md) §15.9, §14.8).
-- Yeni `playground_commit_times`: açık page'in root'una 20 yeni renk commit ediliyor, kapı medyan ≤ 50 ms. Bu container'da (Mac'ten 2–3 kat yavaş) medyan temel commit'te 54–65 ms, dalda 36–47 ms; seçim değişimi ikisinde de 5–8 ms.
-- Testler: dört yeni core testi; üçü temel commit'te başarısız, maliyet testi bir pin.
+- Yeni `playground_commit_times`: açık page'in root'una 20 yeni renk commit ediliyor, kapı medyan ≤ 50 ms. Bulut container'ında medyan temel commit'te 48–65 ms, dalda 34–47 ms; seçim değişimi ikisinde de 5–8 ms (Mac'te 2,9 ms).
+- Testler: dört core testi ve bir playground testi. Temel commit'te önbelleği olmayan bir sayaçla üç core testi ve `playground_commit_times` başarısız; `the_check_cache_tells_documents_apart` önbelleğin anahtarını koruyor ve orada `checked` olmadığı için derlenmiyor.
 
 **MVP 1, aşama 1: E1'in komut yüzeyi düzeltildi.**
 - `run-command` artık açık page'in dosyasını alıyor (`page`) ve komuttan sonra açık olan page'i döndürüyor. `create` ve `rename` adsız verilirse engine'in adını alıyor ([05](language/05-expressions-types-functions.md) §15.9, [08](language/08-document-editor.md) §8.7 madde 2). Yeni `escape-identity` bir identity parçasını 08 §6.1 madde 3'ün kaçışıyla yazıyor.
