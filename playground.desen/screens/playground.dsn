@@ -48,9 +48,10 @@ thing playground
   // arguments' and lines' canonical texts by key, and $taken its written keys and pending ones. $slots are the
   // panel's rows that data.schema gives, in its order (schema/00 §17): a fixed row for every assignable entry, where an
   // event stands alone only when none of its filter arguments is required, and a key row, by path and key form, for
-  // every keyed path: a keyed handler or an event with filter arguments. $parameters are the parameters of the edited
-  // instance's template. $rows are the rows shown: one argument row per parameter, then the slots, each key row after
-  // its path's written members and pending rows. A row's id is its key text; a key row's is its path and key form.
+  // every keyed path: a keyed handler or an event with filter arguments. The written keys with no fixed row are the
+  // members of keyed paths. $parameters are the parameters of the edited instance's template. $rows are the rows shown:
+  // one argument row per parameter, then the slots, each key row after its path's written members and pending rows. A
+  // row's id is its key text; a key row's is its path and key form.
   state.derived: {
     $viewport = { width: 1280, height: 800 },
     $pages = sort(concat(map(entries($document.screens), $e -> { name: $e.key, file: "screens/{$e.key}.dsn", root: $e.value }), map(entries($document.templates), $e -> { name: $e.key, file: "templates/{$e.key}.dsn", root: $e.value })), $p -> $p.name),
@@ -83,9 +84,11 @@ thing playground
       construct: $e.path == structure.each,
       alternative | readout | value | function | request: false,
     }), $e -> concat($e.class != handler or $e.key == none and not some($e.arguments, $a -> $a.required) ? [{ id: "{$e.path}", key: "{$e.path}", form: "", kind: line }] : [], $e.class == handler and ($e.key != none or count($e.arguments) > 0) ? map([$e.key ?? join(["(", join(map($e.arguments, $a -> "<{$a.name}>"), ", "), ")"])], $f -> { id: "{$e.path}{$f}", key: "{$e.path}", form: $f, kind: key }) : []))),
+    $fixed = to-map(filter($slots, $s -> $s.kind == line), $s -> $s.id, $s -> true),
+    $keyedWritten = filter($written, $k -> $fixed[$k] == none),
     $instance = get($edited, ["properties", "structure.instance", "value"]),
     $parameters: list<any> = get($document.templates, ["{$instance}", "properties", "structure.parameters", "value", "entries"]) ?? [],
-    $rows: list<{ id: text, key: text, form: text, kind: key | line }> = concat(map($parameters, $p -> { id: $p.name, key: $p.name, form: "", kind: line }), flatten(map($slots, $s -> $s.kind == key ? concat(map(filter($written, $k -> starts-with($k, "{$s.key}.") or starts-with($k, "{$s.key}(")), $k -> { id: $k, key: $k, form: "", kind: line }), map(filter($pending, $k -> starts-with($k, "{$s.key}.") or starts-with($k, "{$s.key}(")), $k -> { id: $k, key: $k, form: "", kind: line }), [$s]) : [$s]))),
+    $rows = concat(map($parameters, $p -> { id: $p.name, key: $p.name, form: "", kind: line }), flatten(map($slots, $s -> $s.kind == key ? concat(map(filter($keyedWritten, $k -> starts-with($k, "{$s.key}.") or starts-with($k, "{$s.key}(")), $k -> { id: $k, key: $k, form: "", kind: line }), map(filter($pending, $k -> starts-with($k, "{$s.key}.") or starts-with($k, "{$s.key}(")), $k -> { id: $k, key: $k, form: "", kind: line }), [$s]) : [$s]))),
   }
   // a refusal belongs to the edited node it was made on, and pending rows to the thing they were asked for on
   logic.when($source, changes): [
