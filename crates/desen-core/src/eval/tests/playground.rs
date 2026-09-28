@@ -1,5 +1,5 @@
 //! The MVP playground's own expressions (docs/mvp.md), read from the
-//! package files and evaluated against a fake running package: the viewer
+//! package files and evaluated against a fake running package: the editor
 //! of its own package (08 §8.2, §9).
 
 use super::*;
@@ -160,7 +160,7 @@ fn files(entries: &[(&str, &str)]) -> Value {
     record(&entries.iter().map(|(path, source)| (*path, text(source))).collect::<Vec<_>>())
 }
 
-/// Opens the project in the fake package's files as the running viewer does
+/// Opens the project in the fake package's files as the running editor does
 /// when it mounts: `$document` takes the value its `lifecycle.mount` sets.
 fn open_project(env: &mut FakeEnv, playground: &Thing) {
     let mount = property(playground, "lifecycle.mount");
@@ -231,7 +231,7 @@ fn pages_open_the_entry_and_things_have_their_identities() {
 }
 
 /// 08 §9.2 Scope.environment, §9.3 item 6: the canvas previews the open
-/// page in the viewer's one `$viewport`, so a drawn screen reads the size
+/// page in the editor's one `$viewport`, so a drawn screen reads the size
 /// its root is drawn at; here a phone's instead of DEFAULT_ENVIRONMENT's.
 #[test]
 fn the_canvas_previews_the_open_page_in_the_viewers_viewport() {
@@ -342,15 +342,36 @@ fn click_on(canvas: Value, ids: &[&str], selected: Option<&str>, hit: &[&str]) -
         let value = eval(&mut env, &mut Locals::new(), &declaration(derived, name));
         env.vars.insert(name.into(), value);
     }
+    // The Select tool's click: the lets before the tools' `if`, then those
+    // of its Select branch.
     let action = property(thing(&screen, "workspace"), "interaction.pointer.click");
+    let items = match action.as_node() {
+        Some(Node::List { items }) => items.clone(),
+        _ => match action {
+            Value::List(items) => items.to_vec(),
+            other => panic!("not a list: {other:?}"),
+        },
+    };
     let mut found = Vec::new();
-    lets(action, &mut found);
+    for item in &items {
+        if matches!(item.as_node(), Some(Node::Let { .. })) {
+            lets(item, &mut found);
+        }
+    }
+    let select = items
+        .iter()
+        .find_map(|item| match item.as_node() {
+            Some(Node::If { test, then, .. }) if *test == parse("$tool == select") => Some(then.clone()),
+            _ => None,
+        })
+        .expect("the Select tool's branch");
+    lets(&select, &mut found);
     let mut locals = Locals::new();
     for (name, value) in found {
         let result = eval(&mut env, &mut locals, &value);
         locals.bind(name.into(), result);
     }
-    let selection = eval(&mut env, &mut locals, &set_value(action, "selection"));
+    let selection = eval(&mut env, &mut locals, &set_value(&select, "selection"));
     match selection {
         Value::None => Value::None,
         other => get_field(&other, "id"),

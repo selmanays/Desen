@@ -764,6 +764,30 @@ fn holes_and_normal_form() {
     assert_eq!(d.fixes.len(), 1);
 }
 
+/// 10 §2.2 items 3–4: a rule about a line points at the line and names it,
+/// so an editor command that writes the line sees the error as its own
+/// (08 §8.4 item 1); a rule about a thing names the thing.
+#[test]
+fn a_rule_about_a_line_names_the_line() {
+    let diagnostics = run(&[
+        (
+            "screens/home.dsn",
+            "thing home\n  existence.mounted: true\n  structure.each: [a]\n\n  thing c\n    \
+             structure.example: { x: 1 }\n    structure.template: true\n",
+        ),
+        ("templates/card.dsn", "thing card\n  content.text.value: \"a\"\n"),
+    ]);
+    let named = |code: &str, message: &str| {
+        let d = diagnostics.iter().find(|d| d.code == code && d.message.starts_with(message));
+        d.unwrap_or_else(|| panic!("{code}: {}", show(&diagnostics))).identity.clone().unwrap_or_default()
+    };
+    assert_eq!(named("D3012", "A screen root"), "screens/home.dsn#home@existence.mounted");
+    assert_eq!(named("D3302", "The root"), "screens/home.dsn#home@structure.each");
+    assert_eq!(named("D3801", "Only the root"), "screens/home.dsn#home/c@structure.example");
+    assert_eq!(named("D3013", "Only the root"), "screens/home.dsn#home/c@structure.template");
+    assert_eq!(named("D3013", "The root"), "templates/card.dsn#card");
+}
+
 #[test]
 fn locations_are_on_canonical_text() {
     let diagnostics = run(&[("screens/home.dsn", "thing home\n  geometry.size.width: \"wide\"\n")]);

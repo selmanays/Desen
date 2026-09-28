@@ -566,10 +566,29 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// Reports a rule about the thing's `key` line: the line is where the
+    /// diagnostic points and the node it names (10 §2.2 items 3–4), so a
+    /// command that writes the line sees the error as its own (08 §8.4
+    /// item 1). A thing without the line is named itself.
+    fn report_line(
+        &mut self,
+        code: &'static str,
+        message: impl Into<String>,
+        info: &ThingInfo<'_>,
+        key: &str,
+    ) {
+        match info.thing.property(key) {
+            Some(member) => {
+                let identity = member_identity(&info.identity, key);
+                self.report_id(code, message, At::Key(member), &identity);
+            }
+            None => self.report(code, message, At::Thing(info.thing)),
+        }
+    }
+
     fn roles(&mut self, site: Site, info: &ThingInfo<'_>, kind: FileKind, is_root: bool) {
         let thing = info.thing;
         let has = |key: &str| thing.property(key);
-        let key_at = |key: &str| has(key).map(At::Key).unwrap_or(At::Thing(thing));
         let template_flag = matches!(has("structure.template").map(|m| &m.value), Some(Value::Boolean(true)));
         let instance = has("structure.instance").is_some();
         let is_template_root = is_root && kind == FileKind::Template;
@@ -581,85 +600,95 @@ impl<'a> Checker<'a> {
             );
         }
         if !is_template_root && template_flag {
-            self.report(
+            self.report_line(
                 "D3013",
                 "Only the root of a `templates/` file is a template.",
-                key_at("structure.template"),
+                info,
+                "structure.template",
             );
         }
         if is_root && instance {
-            self.report(
+            self.report_line(
                 "D3014",
                 "The root of a screen or template file cannot be an instance.",
-                key_at("structure.instance"),
+                info,
+                "structure.instance",
             );
         }
         if is_root && has("structure.each").is_some() {
-            self.report(
+            self.report_line(
                 "D3302",
                 "The root of a screen or template file is never repeated.",
-                key_at("structure.each"),
+                info,
+                "structure.each",
             );
         }
         if is_root && kind == FileKind::Screen && has("existence.mounted").is_some() {
-            self.report(
+            self.report_line(
                 "D3012",
                 "A screen root is mounted by navigation, not by `existence.mounted`.",
-                key_at("existence.mounted"),
+                info,
+                "existence.mounted",
             );
         }
         if has("structure.parameters").is_some() {
             if instance {
-                self.report(
+                self.report_line(
                     "D3008",
                     "An instance takes arguments; it does not declare parameters.",
-                    key_at("structure.parameters"),
+                    info,
+                    "structure.parameters",
                 );
             } else if !is_root {
-                self.report(
+                self.report_line(
                     "D3015",
                     "Only the root of a template or screen declares parameters.",
-                    key_at("structure.parameters"),
+                    info,
+                    "structure.parameters",
                 );
             }
         }
         if instance && has("events.custom").is_some() {
-            self.report(
+            self.report_line(
                 "D3008",
                 "An instance cannot declare custom events; its template declares them.",
-                key_at("events.custom"),
+                info,
+                "events.custom",
             );
         }
         if !is_root && has("structure.example").is_some() {
-            self.report(
+            self.report_line(
                 "D3801",
                 "Only the root of a template or screen has a `structure.example`.",
-                key_at("structure.example"),
+                info,
+                "structure.example",
             );
         }
         if kind != FileKind::Screen {
             if has("state.persistence").is_some() {
-                self.report(
+                self.report_line(
                     "D3007",
                     "Only screens persist state; a template takes it through a `bind` parameter.",
-                    key_at("state.persistence"),
+                    info,
+                    "state.persistence",
                 );
             }
             if has("data.binding").is_some() {
-                self.report("D3006", "Only screens bind data sources.", key_at("data.binding"));
+                self.report_line("D3006", "Only screens bind data sources.", info, "data.binding");
             }
         }
         for key in ["navigation.route", "navigation.transition", "system.window.title"] {
             if has(key).is_some() && !(is_root && kind == FileKind::Screen) {
-                self.report("D3401", format!("`{key}` is written only on a screen root."), key_at(key));
+                self.report_line("D3401", format!("`{key}` is written only on a screen root."), info, key);
             }
         }
-        let placeholder = has("structure.slot").or(has("structure.slot.placeholder"));
-        if let Some(member) = placeholder {
+        let placeholder =
+            ["structure.slot", "structure.slot.placeholder"].into_iter().find(|key| has(key).is_some());
+        if let Some(key) = placeholder {
             if kind != FileKind::Template {
-                self.report("D3301", "A slot placeholder stands only in a template file.", At::Key(member));
+                self.report_line("D3301", "A slot placeholder stands only in a template file.", info, key);
             } else if instance {
-                self.report("D3307", "An instance root cannot be a slot placeholder.", At::Key(member));
+                self.report_line("D3307", "An instance root cannot be a slot placeholder.", info, key);
             }
         }
         let _ = site;

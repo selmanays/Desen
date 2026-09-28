@@ -631,11 +631,11 @@ Mount edilmiş bir thing'in runtime identity'si belge identity'sini genişletir.
 
 ### 8.1 İlkeler
 
-1. Editor Desen'le yazılmış bir app'tir ([decisions.md](../decisions.md) #9). Bir package'ın belgesini state'te tutar, onu sadece komutlarla (§8.3) değiştirir ve diske `format-package` ile yazar.
+1. Editor Desen'le yazılmış bir app'tir ([decisions.md](../decisions.md) #9). Bir package'ın belgesini state'te tutar, onu sadece komutlarla (§8.3) değiştirir ve diske `format-package` ile yazar. Bir komutu `run-command` ile çalıştırır ([05](05-expressions-types-functions.md) §15.9): komutu bir `desen::Command` değeri olarak verir; komuttan sonraki belgeyi, komutun bıraktığı seçimi ve reddedilen bir komutun nedenini alır, ve state'indeki belgenin yerine dönen belgeyi yazar. Belgenin bir parçasını doğrudan yazmak, örneğin bir `set` action'ıyla ya da `put` ile, komutların geçerliliğini (§8.4), yerini ve normal formunu (§5) atlardı.
 2. İnsan tasarımcının arayüzü ve AI agent aynı komutları ve aynı option set'lerini kullanır. Agent'ın arayüzü "typed soru, typed cevap"tır ve modelden bağımsızdır; sağlayıcılar değişse de komutlar ve option set'ler değişmez ([agent.md](../agent.md)).
 3. Her komuttan sonra checker çalışır. Checker dosya başına, bir interface graph'ının arkasında önbellekler; bir tuş vuruşu hiçbir zaman yeniden parse'a yol açmaz.
 4. Editor vendor edilmiş içeriği salt okunur gösterir ve hiç değiştirmez.
-5. MVP playground kendi `Document` verisini düzenler, `desen::Package`'ı değil. Yaşam kuralı, doğum noktası ve işareti, salt okunur satırlar gibi kuralları sadece playground'a aittir ve dil kuralı değildir ([mvp.md](../mvp.md)). Bu bölüm Desen Editor'ün modelidir.
+5. MVP playground açtığı package'ın belgesini bu bölümün komutlarıyla düzenler ve komut setinin bir kısmını kullanır ([mvp.md](../mvp.md)). Tıklanan noktaya yerleştirmek gibi arayüz kuralları sadece playground'a aittir ve dil kuralı değildir. Bu bölüm Desen Editor'ün modelidir.
 6. **Normatif ve geçici kurallar.** Komut seti (§8.3), option set'leri (§8.5, §8.6), geçerlilik (§8.4), history (§8.8) ve canvas yalıtımı (§9.1–§9.3) normatiftir. Desen Editor'ün UX davranışları Desen Editor tasarlanana kadar geçicidir (provisional): screen ve template başına bir page ve açılış page'i (§8.2), etiket slug'ları (§8.7 madde 3), canvas'ta isabet ve ikinci tıklamayla instance'ın içine girme (§9.4) ve benzerleri. Geçici kurallar `> Geçici` notuyla işaretlidir.
 7. **Açık satırlar.** Editor tasarımcının açıkça yazdığı bir satırı hiçbir zaman kendiliğinden silmez; özellikle bir instance override'ını ([03](03-things.md) §11). Bu kural normatiftir; ayrıntısı §8.10 madde 3'tedir.
 
@@ -673,6 +673,26 @@ Her editor işlemi aşağıdaki komutlardan biridir. Komutlar hedeflerini identi
 | `rename(target, name)` | adı olan bir node; yeni ad | yeniden adlandırır ve referansları yeniden yazar (§8.10) |
 | `fix(diagnostic, index)` | bir diagnostic; fix-it'lerinden birinin sırası | fix-it'in edit'lerini uygular ([10](10-diagnostics.md)) |
 | `undo()`, `redo()` | — | §8.8 |
+
+**`desen::Command`.** Bir komut değer olarak bir `desen::Command`'dır; `run-command` onu uygular ([05](05-expressions-types-functions.md) §15.9). `op` komutun adıdır. Diğer alanlar tablodaki parametrelerdir; komutun kullanmadığı alanlar `none`'dır. Hedefler identity'leriyle (§6), page'ler dosyalarıyla adlandırılır: `screens/home.dsn`.
+
+```
+type Command
+  op: open | select | add | set | remove | duplicate | move | delete | create | add-asset | rename | fix | undo | redo
+  target: text? // the node the command names; select's none selects nothing
+  placement: { at: area | inside | before | after, target: text }? // add, move; area names a page, the others a thing
+  value: any // set
+  kind: (screen | template | type | contract-type | data-member | action-member | collection)? // create
+  name: text? // create, add-asset, rename
+  type: any // create: a type node
+  folder: (images | vectors | fonts)? // add-asset
+  variant: text? // add-asset
+  file: file? // add-asset
+  diagnostic: Diagnostic? // fix
+  index: number? // fix
+```
+
+Örnekler: `{ op: set, target: "screens/home.dsn#home/save@label", value: "Save" }`, `{ op: add, placement: { at: inside, target: "screens/home.dsn#home/list" } }`, `{ op: open, target: "templates/chip.dsn" }`.
 
 **Değer tutan node'lar**, yani `set` ve `remove`'un hedefleri. Hedef, node'un §6.1'deki identity'sidir; S düzenlenen thing'dir:
 

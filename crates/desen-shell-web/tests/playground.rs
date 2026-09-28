@@ -1,8 +1,9 @@
 //! The MVP playground (docs/mvp.md) end to end and headless: its archive
 //! loads into the engine behind the web shell, launches, and scripted
 //! inputs drive it; every frame is rendered by the CPU renderer. The
-//! playground is a read-only viewer of its own package (08 §8.2, §9). The
-//! frames are written to `target/engine-tests/` for looking at.
+//! playground is an editor of its own package: it edits the open project
+//! through the editor's commands (08 §8, §9). The frames are written to
+//! `target/engine-tests/` for looking at.
 
 // Test helpers outside `#[test]` functions may unwrap.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
@@ -14,8 +15,9 @@ use playground_scenario::{drawn_identity, key, thing};
 
 use desen_core::engine::Engine;
 use desen_frame::{
-    EnvironmentValues, Input, InputKind, Launch, Message, MessageBody, Modifiers, Point, PointerButton,
-    PointerInput, PointerPhase, PointerType, SemanticsDiff, SemanticsNode, Viewport,
+    EnvironmentValues, Input, InputKind, KeyInput, KeyPhase, Launch, Message, MessageBody, Modifiers, Point,
+    PointerButton, PointerInput, PointerPhase, PointerType, SemanticsDiff, SemanticsNode, TextEvent,
+    Viewport,
 };
 use desen_render_cpu::Renderer;
 use desen_shell_web::shell::Shell;
@@ -28,7 +30,7 @@ fn archive() -> Vec<u8> {
     archive_with(&[])
 }
 
-/// The playground's archive with more files. The viewer opens the package
+/// The playground's archive with more files. The editor opens the package
 /// it runs as, so a test package that extends the playground shows its
 /// extra pages too.
 fn archive_with(extra: &[(&str, &str)]) -> Vec<u8> {
@@ -54,6 +56,19 @@ const PROBE: (&str, &str) = (
 );
 
 const PROBE_ROOT: &str = "screens/probe.dsn#probe";
+
+/// A screen of a test package that lays out freely: 600 × 400 px, white,
+/// with a free gray `frame` at (300, 100), 200 × 200 px with 10 px of
+/// padding.
+const SKETCH: (&str, &str) = (
+    "screens/sketch.dsn",
+    "thing sketch\n  geometry.size.width: 600\n  geometry.size.height: 400\n  layout.flow: free\n  \
+     appearance.fill.color: #FFFFFF\n\n  thing frame\n    geometry.position.x: 300\n    geometry.position.y: 100\n    \
+     geometry.size.width: 200\n    geometry.size.height: 200\n    layout.flow: free\n    \
+     layout.distribution.padding: 10\n    appearance.fill.color: #DDDDDD\n",
+);
+
+const SKETCH_ROOT: &str = "screens/sketch.dsn#sketch";
 
 fn environment() -> EnvironmentValues {
     let mut env = desen_core::engine::default_environment();
@@ -245,6 +260,16 @@ impl Direct {
 
     /// A launch of a package's archive with an empty storage.
     fn start_with(archive: Vec<u8>) -> Direct {
+        Direct::launch(archive, Vec::new())
+    }
+
+    /// A new launch of the same package: a new engine, whose storage
+    /// snapshot is what this one asked the shell to store (09 §4.3 item 3).
+    fn relaunch(&self, archive: Vec<u8>) -> Direct {
+        Direct::launch(archive, self.stored.clone().into_iter().collect())
+    }
+
+    fn launch(archive: Vec<u8>, storage: Vec<([u8; 32], Vec<u8>)>) -> Direct {
         let mut engine = Engine::new();
         let load = desen_frame::Load { archive, hash: None, bindings: None };
         let reply = engine.send(Message { t: 1.0, body: MessageBody::Load(load) });
@@ -252,7 +277,7 @@ impl Direct {
         let launch = Launch {
             seed: 0x5eed,
             environment: environment(),
-            storage: Vec::new(),
+            storage,
             deep_link: None,
             cursors: Vec::new(),
         };
@@ -401,6 +426,82 @@ impl Direct {
         self.tree().node(&format!("{ROOT}/properties-panel/row[\"{path}\"]/.field")).value.clone()
     }
 
+    /// The text under the `path` row, when it shows one: why its value was
+    /// not written.
+    fn row_error(&self, path: &str) -> Option<String> {
+        let error = format!("{ROOT}/properties-panel/row[\"{path}\"]/.error");
+        self.engine.find(&error).map(|_| self.tree().node(&error).name.clone())
+    }
+
+    fn key_with(&mut self, name: &str, modifiers: Modifiers) {
+        for kind in [KeyPhase::Down, KeyPhase::Up] {
+            self.input(InputKind::Key(KeyInput {
+                kind,
+                key: name.into(),
+                physical: name.into(),
+                text: None,
+                repeat: false,
+                modifiers,
+                clipboard: None,
+            }));
+        }
+    }
+
+    /// The Add tool, then a click on the canvas at a viewport point.
+    fn add_at(&mut self, x: f32, y: f32) {
+        let add = self.engine.find(&format!("{ROOT}/stage/toolbar/add")).expect("the Add tool");
+        self.press(add);
+        self.click(x, y);
+        self.tick();
+    }
+
+    /// The field of the Properties row whose path is `path`, scrolled into
+    /// the window. A focused field's caret keeps frames coming, so the
+    /// scroll takes two frames rather than waiting to settle.
+    fn row_field(&mut self, path: &str) -> u64 {
+        let identity = format!("{ROOT}/properties-panel/row[\"{path}\"]/.field");
+        let mut field = self.engine.find(&identity).unwrap_or_else(|| panic!("the {path} row"));
+        for _ in 0..60 {
+            let b = self.engine.bounds(field).unwrap();
+            if b.y > 100.0 && b.y + b.height < 700.0 {
+                break;
+            }
+            self.input(InputKind::Wheel(desen_frame::WheelInput {
+                position: Point { x: 1100.0, y: 400.0 },
+                delta: Point { x: 0.0, y: (b.y - 300.0).clamp(-600.0, 600.0) as f32 },
+                unit: desen_frame::WheelUnit::Px,
+                modifiers: Modifiers::default(),
+                source: desen_frame::WheelSource::Mouse,
+                phase: None,
+                momentum: false,
+            }));
+            self.tick();
+            self.tick();
+            field = self.engine.find(&identity).expect("the row stays mounted");
+        }
+        field
+    }
+
+    /// Replaces the text of the `path` row with `text` and commits it with
+    /// Enter; an empty text clears the row.
+    fn assign(&mut self, path: &str, text: &str) {
+        let field = self.row_field(path);
+        let (x, y) = self.center(field);
+        self.click(x, y);
+        assert_eq!(self.engine.focused(), Some(field), "the {path} field has focus");
+        // Select all: a ctrl chord in the default environment, a Linux one
+        // (schema/03 I3).
+        self.key_with("a", Modifiers { ctrl: true, ..Modifiers::default() });
+        if text.is_empty() {
+            self.key_with("Backspace", Modifiers::default());
+        } else {
+            self.input(InputKind::Text(TextEvent::Insert { text: text.into() }));
+        }
+        self.key_with("Enter", Modifiers::default());
+        self.tick();
+        self.tick();
+    }
+
     /// Whether the Layers row of a document thing is highlighted.
     fn highlighted(&self, identity: &str) -> Option<String> {
         let row = format!("{ROOT}/sidebar/layers-panel/layer{}", key(identity));
@@ -440,15 +541,16 @@ impl Direct {
 }
 
 /// Glyph pixels of a drawn text in the part of its box inside the window:
-/// dark ones on the panels, white ones on the Select tool's blue.
+/// dark ones on the panels, light ones on the active Select tool's blue,
+/// whose red channel is 0x0D, inside its rounded corners.
 fn glyphs(p: &Direct, drawn: u64, text: &str) -> usize {
     let b = p.engine.bounds(drawn).expect("laid out");
     let (x0, y0) = (b.x as u32, b.y as u32);
     let (x1, y1) = (((b.x + b.width) as u32).min(W), ((b.y + b.height) as u32).min(H));
     if text == "Select" {
-        (y0..y1)
-            .flat_map(|y| (x0..x1).map(move |x| (x, y)))
-            .filter(|&(x, y)| pixel(&p.pixels, x, y) == [255; 4])
+        (y0 + 6..y1.saturating_sub(6))
+            .flat_map(|y| (x0 + 6..x1.saturating_sub(6)).map(move |x| (x, y)))
+            .filter(|&(x, y)| pixel(&p.pixels, x, y)[0] > 0xC0)
             .count()
     } else {
         ink(&p.pixels, x0, y0, x1, y1, 0xB0)
@@ -507,7 +609,7 @@ fn launch_opens_the_entry_page_and_draws_the_editors_own_design() {
 }
 
 /// Opening a project is an act of the running editor (docs/mvp.md): the
-/// viewer opens its own package at launch, but nothing runs on the canvas
+/// editor opens its own package at launch, but nothing runs on the canvas
 /// (08 §9.1 item 3), so the editor drawn there opens none. Its Pages and
 /// Layers are empty and its canvas draws nothing, so no drawn thing comes
 /// from a canvas nested in it, and no R7213 (07 §16 EMBED_DEPTH) is
@@ -517,18 +619,26 @@ fn the_drawn_editor_opens_no_project() {
     let mut p = Direct::start();
     p.settle();
     p.save("playground-drawn-editor");
-    // The running viewer opened its package: its six pages and the entry
-    // page's 18 things are listed.
-    let rows = |p: &Direct, of: &str| {
-        let things: Vec<u64> = p.engine.pipeline().things().collect();
-        let prefix = format!("{ROOT}/sidebar/{of}[");
-        let row = |i: &str| i.strip_prefix(&prefix).is_some_and(|rest| !rest.contains("]/"));
-        things.into_iter().filter(|&t| p.engine.identity(t).is_some_and(|i| row(&i))).count()
-    };
-    assert_eq!(rows(&p, "pages-panel/page"), 6);
-    assert_eq!(rows(&p, "layers-panel/layer"), 18);
-    // The drawn editor has none: the only thing in each drawn panel is its
-    // title, and nothing is drawn in its canvas.
+    // The running editor opened its package: its six pages and the entry
+    // page's 19 things are listed.
+    assert_eq!(sidebar_rows(&p, "pages-panel/page"), 6);
+    assert_eq!(sidebar_rows(&p, "layers-panel/layer"), 19);
+    assert_drawn_editor_opens_no_project(&p);
+    // No tick reported a runtime error, R7213 among them (`Direct::tick`).
+    assert!(p.stored.is_empty());
+}
+
+/// The rows of a sidebar list: `pages-panel/page` or `layers-panel/layer`.
+fn sidebar_rows(p: &Direct, of: &str) -> usize {
+    let things: Vec<u64> = p.engine.pipeline().things().collect();
+    let prefix = format!("{ROOT}/sidebar/{of}[");
+    let row = |i: &str| i.strip_prefix(&prefix).is_some_and(|rest| !rest.contains("]/"));
+    things.into_iter().filter(|&t| p.engine.identity(t).is_some_and(|i| row(&i))).count()
+}
+
+/// The editor drawn on the canvas has no project open: the only thing in
+/// each drawn panel is its title, and nothing is drawn in its canvas.
+fn assert_drawn_editor_opens_no_project(p: &Direct) {
     let identities: Vec<String> =
         p.engine.pipeline().things().filter_map(|t| p.engine.identity(t).map(|i| i.to_string())).collect();
     let drawn_in = |id: &str| {
@@ -540,23 +650,24 @@ fn the_drawn_editor_opens_no_project() {
         assert_eq!(drawn_in(&format!("sidebar/{panel}")), [title], "the drawn {panel}");
     }
     assert_eq!(drawn_in("stage/workspace"), Vec::<String>::new(), "the drawn canvas draws nothing");
+    // Its surface up to the window's edge, or to the Properties panel.
     let canvas = p.engine.bounds(p.drawn(ROOT, &thing("stage/workspace"))).unwrap();
+    let panel = p.engine.find(&format!("{ROOT}/properties-panel"));
+    let x1 = panel.and_then(|t| p.engine.bounds(t)).map_or(W, |b| b.x as u32);
     let (x0, y0) = (canvas.x as u32 + 1, canvas.y as u32 + 1);
     let marks = (y0..y0 + 600)
-        .flat_map(|y| (x0..W).map(move |x| (x, y)))
+        .flat_map(|y| (x0..x1).map(move |x| (x, y)))
         .filter(|&(x, y)| pixel(&p.pixels, x, y) != [0xED, 0xED, 0xED, 255])
         .count();
     assert_eq!(marks, 0, "the drawn canvas is its plain surface");
-    // No tick reported a runtime error, R7213 among them (`Direct::tick`).
-    assert!(p.stored.is_empty());
 }
 
 /// 08 §9.4, §8.2 item 4, §8.9: a click on the canvas selects the drawn
 /// node; the overlay frames it, Layers highlights its source and Properties
-/// shows the source's lines, read-only. A click on an instance selects its
-/// root and the next one enters it; a click outside the entered scope goes
-/// back to level 0. The drawn editor has no instance with a thing inside,
-/// so the probe page of a test package holds two.
+/// shows the source's lines in writable rows. A click on an instance
+/// selects its root and the next one enters it; a click outside the entered
+/// scope goes back to level 0. The drawn editor has no instance with a
+/// thing inside, so the probe page of a test package holds two.
 #[test]
 fn clicks_on_the_canvas_select_by_levels_and_show_the_lines() {
     let mut p = Direct::start_with(archive_with(&[PROBE]));
@@ -570,7 +681,7 @@ fn clicks_on_the_canvas_select_by_levels_and_show_the_lines() {
     assert_eq!(p.field_value("content.text.value").as_deref(), Some("\"Pages\""));
     assert_eq!(p.field_value("content.text.size").as_deref(), Some("11"));
     let field = p.tree().node(&format!("{ROOT}/properties-panel/row[\"content.text.value\"]/.field"));
-    assert_eq!(state(field, "readonly"), Some("true"));
+    assert_eq!(state(field, "readonly"), Some("false"));
 
     // The probe's `first` is an instance of page-item: the first click
     // selects its root, whose lines are the `first` thing's; the second
@@ -760,22 +871,223 @@ fn opening_a_page_clears_the_selection_and_draws_its_example() {
     assert!(p.stored.is_empty());
 }
 
-/// The semantics tree of the viewer (09 §5.9; schema/05 A1–A4): the
-/// toolbar's Select tool, the Pages heading, and the Properties heading
-/// and its read-only fields once something is selected.
+/// The names of the Layers rows, in tree order.
+fn layer_names(p: &Direct) -> Vec<String> {
+    p.layer_rows().into_iter().map(|r| p.tree().node(&p.engine.identity(r).unwrap()).name.clone()).collect()
+}
+
+/// 08 §8.3 add: Add on the canvas beside the page bears a thing as the page
+/// root's last child. The root lays out freely, so the thing stands where
+/// the click was, in the root's own space and in whole px, through `set` on
+/// its position. It is selected, marked where it stands and listed in
+/// Layers, and Select comes back. Its size and fill set through Properties
+/// draw it; clearing a row removes its line (08 §8.9 item 3).
+#[test]
+fn add_bears_a_thing_where_the_canvas_is_clicked_and_properties_draw_it() {
+    let mut p = Direct::start_with(archive_with(&[SKETCH]));
+    let row = p.page_row("sketch");
+    p.press(row);
+    let root = p.engine.bounds(p.drawn(SKETCH_ROOT, SKETCH_ROOT)).unwrap();
+    // Below the root, where no drawn node is, and between pixels.
+    p.add_at((root.x + 120.4) as f32, (root.y + 460.6) as f32);
+    p.save("playground-add-beside-the-page");
+    let born = format!("{SKETCH_ROOT}/thing-1");
+    assert_eq!(layer_names(&p), ["sketch", "frame", "thing-1"], "the root's last child");
+    assert_eq!(p.highlighted(&born).as_deref(), Some("true"), "selected");
+    assert_eq!(p.field_value("geometry.position.x").as_deref(), Some("120"));
+    assert_eq!(p.field_value("geometry.position.y").as_deref(), Some("461"));
+    let (x, y) = (root.x + 120.0, root.y + 461.0);
+    let mark = p.mark().map(|b| (b.x, b.y, b.width, b.height));
+    assert_eq!(mark, Some((x - 4.0, y - 4.0, 8.0, 8.0)), "a thing without a size is marked where it stands");
+    let select = p.tree().node(&format!("{ROOT}/stage/toolbar/select"));
+    assert_eq!(state(select, "pressed"), Some("true"), "Select comes back");
+
+    p.assign("geometry.size.width", "80");
+    p.assign("geometry.size.height", "60");
+    p.assign("appearance.fill.color", "#FF0000");
+    p.save("playground-add-drawn");
+    let drawn = p.drawn(SKETCH_ROOT, &born);
+    assert_eq!(p.engine.bounds(drawn).map(|b| (b.x, b.y, b.width, b.height)), Some((x, y, 80.0, 60.0)));
+    let inside = ((x + 40.0) as u32, (y + 30.0) as u32);
+    assert_eq!(pixel(&p.pixels, inside.0, inside.1), [0xFF, 0x00, 0x00, 255], "drawn in its fill");
+    assert_eq!(p.mark(), p.engine.bounds(drawn), "and framed");
+
+    // Clearing the row runs remove: the line is gone and the canvas shows
+    // through.
+    p.assign("appearance.fill.color", "");
+    assert_eq!(p.field_value("appearance.fill.color").as_deref(), Some(""));
+    assert_eq!(pixel(&p.pixels, inside.0, inside.1), [0xED, 0xED, 0xED, 255]);
+    assert_eq!(p.field_value("geometry.size.width").as_deref(), Some("80"), "the other lines stay");
+    assert!(p.stored.is_empty(), "nothing is stored");
+}
+
+/// 08 §8.3 add, placement `inside`: Add on a drawn thing of the open page
+/// that lays out freely bears the new thing as that thing's last child,
+/// where the click was in its own space: from its content box, past its
+/// padding.
+#[test]
+fn add_on_a_free_thing_bears_it_inside() {
+    let mut p = Direct::start_with(archive_with(&[SKETCH]));
+    let row = p.page_row("sketch");
+    p.press(row);
+    let frame_id = format!("{SKETCH_ROOT}/frame");
+    let frame = p.engine.bounds(p.drawn(SKETCH_ROOT, &frame_id)).unwrap();
+    p.add_at((frame.x + 50.3) as f32, (frame.y + 70.7) as f32);
+    let born = format!("{frame_id}/thing-1");
+    assert_eq!(layer_names(&p), ["sketch", "frame", "thing-1"]);
+    assert_eq!(p.highlighted(&born).as_deref(), Some("true"), "the frame's child is selected");
+    // The frame's padding is 10 px: its content box starts there.
+    assert_eq!(p.field_value("geometry.position.x").as_deref(), Some("40"));
+    assert_eq!(p.field_value("geometry.position.y").as_deref(), Some("61"));
+    p.assign("geometry.size.width", "30");
+    p.assign("geometry.size.height", "20");
+    p.assign("appearance.fill.color", "#0000FF");
+    p.save("playground-add-inside");
+    let drawn = p.engine.bounds(p.drawn(SKETCH_ROOT, &born)).unwrap();
+    assert_eq!((drawn.x, drawn.y, drawn.width, drawn.height), (frame.x + 50.0, frame.y + 71.0, 30.0, 20.0));
+    assert_eq!(pixel(&p.pixels, (drawn.x + 15.0) as u32, (drawn.y + 10.0) as u32), [0x00, 0x00, 0xFF, 255]);
+}
+
+/// 08 §8.3 add: a click on a node drawn from a template, whose thing is
+/// written in the template's file and not in the open page's, bears the
+/// new thing at the page's root. The probe's root lays out in a column, so
+/// the thing gets no position.
+#[test]
+fn add_on_a_template_node_bears_the_thing_at_the_page_root() {
+    let mut p = Direct::start_with(archive_with(&[PROBE]));
+    let row = p.page_row("probe");
+    p.press(row);
+    let name = p.engine.bounds(p.drawn(PROBE_ROOT, &format!("{PROBE_ROOT}/first/.name"))).unwrap();
+    p.add_at((name.x + name.width / 2.0) as f32, (name.y + name.height / 2.0) as f32);
+    assert_eq!(layer_names(&p), ["probe", "size", "first", "second", "thing-1"]);
+    assert_eq!(p.highlighted(&format!("{PROBE_ROOT}/thing-1")).as_deref(), Some("true"));
+    assert_eq!(p.field_value("geometry.position.x").as_deref(), Some(""));
+}
+
+/// 08 §8.4 item 1, §8.9 item 3: a value the command model refuses changes
+/// nothing, and the reason shows under its row while the refused text
+/// stays in the field; the reason belongs to the thing it was made on. The
+/// value checks alone, but a thing that is not the root of a template file
+/// cannot be a template (D3013).
+#[test]
+fn a_refused_command_shows_its_reason_under_the_row() {
+    let mut p = Direct::start_with(archive_with(&[SKETCH]));
+    let row = p.page_row("sketch");
+    p.press(row);
+    let frame_id = format!("{SKETCH_ROOT}/frame");
+    let layer = p.layer_row(&frame_id);
+    p.press(layer);
+    p.assign("structure.template", "true");
+    p.save("playground-refused");
+    let reason = "Only the root of a `templates/` file is a template.";
+    assert_eq!(p.row_error("structure.template").as_deref(), Some(reason));
+    assert_eq!(p.field_value("structure.template").as_deref(), Some("true"), "the refused text stays");
+    // Nothing was written: the root, then the frame again, show no line.
+    let layer = p.layer_row(SKETCH_ROOT);
+    p.press(layer);
+    assert_eq!(p.row_error("structure.template"), None, "the reason belongs to the frame");
+    let layer = p.layer_row(&frame_id);
+    p.press(layer);
+    assert_eq!(p.field_value("structure.template").as_deref(), Some(""));
+    assert_eq!(p.row_error("structure.template"), None);
+    // An accepted command is written.
+    p.assign("geometry.size.width", "250");
+    assert_eq!(p.field_value("geometry.size.width").as_deref(), Some("250"));
+    let frame = p.engine.bounds(p.drawn(SKETCH_ROOT, &frame_id)).unwrap();
+    assert_eq!(frame.width, 250.0);
+}
+
+/// 08 §8.2 item 4: a thing inside an instance is edited in its template's
+/// file, so every instance of the template changes. The probe page holds
+/// two instances of page-item; a fill set on the entered first one's
+/// `name` draws in both. The running editor's own Pages rows are
+/// page-items too, but they run the program the editor loaded
+/// (decisions #9): the document's template is data to them.
+#[test]
+fn a_thing_inside_an_instance_is_edited_in_its_template() {
+    let mut p = Direct::start_with(archive_with(&[PROBE]));
+    let row = p.page_row("probe");
+    p.press(row);
+    let name = p.drawn(PROBE_ROOT, &format!("{PROBE_ROOT}/first/.name"));
+    p.press(name);
+    p.press(name);
+    assert_eq!(p.field_value("content.text.value").as_deref(), Some("$label"), "the template's line");
+    p.assign("appearance.fill.color", "#00FF00");
+    p.save("playground-template-edited");
+    assert_eq!(p.field_value("appearance.fill.color").as_deref(), Some("#00FF00"));
+    for instance in ["first", "second"] {
+        let b = p.engine.bounds(p.drawn(PROBE_ROOT, &format!("{PROBE_ROOT}/{instance}/.name"))).unwrap();
+        let at = ((b.x + 2.0) as u32, (b.y + b.height / 2.0) as u32);
+        assert_eq!(pixel(&p.pixels, at.0, at.1), [0x00, 0xFF, 0x00, 255], "{instance}");
+    }
+    let own = p.engine.bounds(p.page_row("layer-row")).unwrap();
+    let at = ((own.x + 2.0) as u32, (own.y + own.height / 2.0) as u32);
+    assert_ne!(pixel(&p.pixels, at.0, at.1), [0x00, 0xFF, 0x00, 255], "the editor's own row is as it was");
+}
+
+/// Editing the open project changes the document the editor holds, never
+/// the running editor, which runs the program it loaded (decisions #9); the
+/// editor drawn on the canvas still has no project open (08 §9.1 item 3).
+/// A thing added to the editor's own page, whose root lays out in a row,
+/// gets no position. The document is ordinary state that nothing stores:
+/// a new launch shows the package as it was.
+#[test]
+fn edits_live_in_the_running_editor_and_a_relaunch_shows_the_package_as_it_was() {
+    let mut p = Direct::start_with(archive_with(&[SKETCH]));
+    // Beside the drawn root of the editor's own page.
+    p.add_at(260.0, 20.0);
+    let born = thing("thing-1");
+    assert_eq!(p.highlighted(&born).as_deref(), Some("true"));
+    assert_eq!(sidebar_rows(&p, "layers-panel/layer"), 20);
+    assert!(p.engine.find(&drawn_identity(ROOT, &born)).is_some(), "the canvas draws the edited page");
+    assert_eq!(p.field_value("geometry.position.x").as_deref(), Some(""), "its row places it, not the click");
+    assert_drawn_editor_opens_no_project(&p);
+    let row = p.page_row("sketch");
+    p.press(row);
+    let root = p.engine.bounds(p.drawn(SKETCH_ROOT, SKETCH_ROOT)).unwrap();
+    p.add_at((root.x + 20.0) as f32, (root.y + 20.0) as f32);
+    p.assign("geometry.size.width", "50");
+    p.assign("geometry.size.height", "50");
+    p.assign("appearance.fill.color", "#FF0000");
+    let spot = ((root.x + 45.0) as u32, (root.y + 45.0) as u32);
+    assert_eq!(pixel(&p.pixels, spot.0, spot.1), [0xFF, 0x00, 0x00, 255]);
+    assert!(p.stored.is_empty(), "nothing is stored");
+
+    let mut again = p.relaunch(archive_with(&[SKETCH]));
+    again.settle();
+    again.save("playground-relaunched");
+    assert_eq!(sidebar_rows(&again, "layers-panel/layer"), 19, "the editor's own page as it was");
+    let row = again.page_row("sketch");
+    again.press(row);
+    assert_eq!(layer_names(&again), ["sketch", "frame"]);
+    assert_eq!(pixel(&again.pixels, spot.0, spot.1), [0xFF, 0xFF, 0xFF, 255], "the root's own white");
+}
+
+/// The semantics tree of the editor (09 §5.9; schema/05 A1–A4): the
+/// toolbar's Add and Select tools, the Pages heading, and the Properties
+/// heading and its writable fields once something is selected.
 #[test]
 fn the_semantics_tree_names_the_toolbar_and_the_properties_panel() {
     let mut p = Direct::start();
     let toolbar_id = format!("{ROOT}/stage/toolbar");
     let toolbar = p.tree().node(&toolbar_id);
     assert_eq!((toolbar.role.as_str(), toolbar.parent.as_deref()), ("toolbar", None));
-    let tools: Vec<(&str, &str, Option<&str>)> = p
-        .tree()
-        .children(&toolbar_id)
-        .into_iter()
-        .map(|n| (n.role.as_str(), n.name.as_str(), state(n, "pressed")))
-        .collect();
-    assert_eq!(tools, [("button", "Select", Some("true"))]);
+    let tools = |p: &Direct| -> Vec<(String, String, Option<String>)> {
+        p.tree()
+            .children(&toolbar_id)
+            .into_iter()
+            .map(|n| (n.role.clone(), n.name.clone(), state(n, "pressed").map(str::to_string)))
+            .collect()
+    };
+    let tool =
+        |name: &str, pressed: &str| ("button".to_string(), name.to_string(), Some(pressed.to_string()));
+    assert_eq!(tools(&p), [tool("Add", "false"), tool("Select", "true")]);
+    let add = p.engine.find(&format!("{ROOT}/stage/toolbar/add")).unwrap();
+    p.press(add);
+    assert_eq!(tools(&p), [tool("Add", "true"), tool("Select", "false")]);
+    let select = p.engine.find(&format!("{ROOT}/stage/toolbar/select")).unwrap();
+    p.press(select);
+    assert_eq!(tools(&p), [tool("Add", "false"), tool("Select", "true")]);
     let pages = p.tree().node(&format!("{ROOT}/sidebar/pages-panel/title"));
     assert_eq!((pages.role.as_str(), pages.name.as_str()), ("heading", "Pages"));
     // A frame without changes sends no diff.
@@ -789,7 +1101,7 @@ fn the_semantics_tree_names_the_toolbar_and_the_properties_panel() {
         (field.role.as_str(), field.name.as_str(), field.value.as_deref()),
         ("textbox", "content.text.value", Some("\"Pages\""))
     );
-    assert_eq!(state(field, "readonly"), Some("true"));
+    assert_eq!(state(field, "readonly"), Some("false"));
 }
 
 /// Through the web shell's wire format: a click on a Layers row opens the
@@ -812,7 +1124,7 @@ fn clicks_through_the_web_shell_open_the_properties_panel() {
     assert!(ink(session.pixels(), 968, 8, 1100, 30, 0xB0) > 20, "the Properties title");
 }
 
-/// Frame times of the viewer: launch, a quiet frame, selecting through
+/// Frame times of the editor: launch, a quiet frame, selecting through
 /// Layers and on the canvas, opening a page and scrolling the panel. Run in
 /// release mode with `--release -p desen-shell-web --test playground
 /// playground_times -- --ignored --nocapture`.
@@ -862,6 +1174,30 @@ fn playground_times() {
     let row = p.page_row("playground");
     click(&mut p, row);
     time(&mut p, "open the playground again");
+    // Editing: Add beside the drawn root runs `add`, and a committed value
+    // runs `set`; each new document is drawn again.
+    let add = p.engine.find(&format!("{ROOT}/stage/toolbar/add")).unwrap();
+    click(&mut p, add);
+    time(&mut p, "choose the Add tool");
+    p.pointer(PointerPhase::Move, 260.0, 20.0);
+    p.pointer(PointerPhase::Down, 260.0, 20.0);
+    p.pointer(PointerPhase::Up, 260.0, 20.0);
+    time(&mut p, "add on the canvas");
+    time(&mut p, "next frame");
+    // A new wheel sequence: the one that scrolled the panel before it closed
+    // ends after WHEEL_SEQUENCE_GAP (schema/03 S8, 07 §17).
+    for _ in 0..10 {
+        p.tick();
+    }
+    let field = p.row_field("appearance.fill.color");
+    click(&mut p, field);
+    time(&mut p, "focus a Properties field");
+    assert_eq!(p.engine.focused(), Some(field));
+    p.input(InputKind::Text(TextEvent::Insert { text: "#FF0000".into() }));
+    time(&mut p, "type a value");
+    p.key_with("Enter", Modifiers::default());
+    time(&mut p, "commit it");
+    time(&mut p, "next frame");
 }
 
 /// Frame times of selection switches between two things through their

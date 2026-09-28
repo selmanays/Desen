@@ -163,6 +163,16 @@ pub trait Env {
     /// implements it.
     fn expand(&mut self, document: &Value, root: &str, scope: &Value) -> EvalResult<(Value, u64)>;
 
+    /// `run-command(document, command, selection)` (05 §15.9, 08 §8.1
+    /// item 1): the result record and the bytes of canonical text it
+    /// checked (05 §14.8 item 1). The editor implements it.
+    fn run_command(
+        &mut self,
+        document: &Value,
+        command: &Value,
+        selection: Option<&Value>,
+    ) -> EvalResult<(Value, u64)>;
+
     /// Charges `cost` VM steps (05 §13.4, 07 §4.4); fails with R7201 when
     /// the budget is spent.
     fn step(&mut self, cost: u64) -> EvalResult<()>;

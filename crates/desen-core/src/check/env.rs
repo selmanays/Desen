@@ -9,9 +9,9 @@ use crate::types::lower::{NameContext, lower_text};
 use crate::types::{NamedType, Type, TypeEnv, TypeName};
 
 /// Engine types defined outside 05 §4 itself, as the chapters that own them
-/// write them (schema/00 §2, §18; schema/01, schema/02; 05 §16.1; 08 §1;
-/// 10 §2.1, §3.2). Bare uppercase names are engine names; fields are in the
-/// chapters' order.
+/// write them (schema/00 §2, §18; schema/01, schema/02; 05 §16.1; 08 §1,
+/// §8.3, §9.2; 10 §2.1, §3.2). Bare uppercase names are engine names; fields
+/// are in the chapters' order.
 const ENGINE_TYPE_TEXTS: &[(&str, &str)] = &[
     ("Edge", "top | bottom | start | end | left | right"),
     (
@@ -146,6 +146,15 @@ const ENGINE_TYPE_TEXTS: &[(&str, &str)] = &[
     ("FileNote", "{ head: list<text>, tail: list<text> }"),
     ("LineNote", "{ before: list<text>, after: text? }"),
     ("Note", "{ before: list<text>, after: text?, end: list<text> }"),
+    // The editor's commands (08 §8.3).
+    (
+        "Command",
+        "{ op: open | select | add | set | remove | duplicate | move | delete | create | add-asset | rename \
+         | fix | undo | redo, target: text?, placement: { at: area | inside | before | after, target: text }?, \
+         value: any, kind: (screen | template | type | contract-type | data-member | action-member \
+         | collection)?, name: text?, type: any, folder: (images | vectors | fonts)?, variant: text?, \
+         file: file?, diagnostic: Diagnostic?, index: number? }",
+    ),
     // The canvas (08 §9.2); `CanvasNode` is keyed by `id` (`KEYED_ENGINE_TYPES`).
     (
         "CanvasNode",
@@ -248,6 +257,7 @@ mod tests {
             "Thing",
             "CanvasNode",
             "Scope",
+            "Command",
         ] {
             assert!(types.get(name).is_some(), "{name}");
         }

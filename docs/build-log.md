@@ -4,6 +4,14 @@ MVP'nin inşası sırasında yapılanların kısa kaydı. En yeni kayıt en üst
 
 ## 2026-09-28
 
+**18:40 — E1: açık projede Add ve yazılabilir Properties, sadece bellekte.**
+- Dilde yeni bir document function var: `run-command(document, command, selection)` bir editor komutunu belgeye uygular ve sonraki belgeyi, komutun bıraktığı seçimi ya da reddin nedenini döndürür ([05](language/05-expressions-types-functions.md) §15.9). Komut yeni `desen::Command` değeridir ([08](language/08-document-editor.md) §8.3). Core'un B1a komut modeli üstünde çalışır; ikinci bir komut gerçeklemesi yok. Engine'in taşımadığı komutlar reddediliyor, yok sayılmıyor.
+- Playground belgeyi sadece bununla değiştiriyor. Add tıklanan thing'in içine ya da page'in root'una bir thing doğuruyor; `free` bir parent'ta tıklanan noktaya konuyor. Properties satırları `set` ve `remove` çalıştırıyor, reddin nedeni satırın altında görünüyor. Instance içindeki bir thing template dosyasında düzenleniyor.
+- Hiçbir şey saklanmıyor ve sayfa yenilenince değişiklikler kayboluyor; bunun için kod yok: belge `state.persistence`'ı olmayan sıradan bir state. Çalışan editor yüklediği programı çalıştırdığı için düzenleme onu etkilemiyor. Çizilen editor hâlâ proje açmıyor.
+- Checker'da bir satırı ilgilendiren kurallar (D3013, D3302, D3012, D3801 …) artık satırın identity'sini taşıyor ([10](language/10-diagnostics.md) §2.2 madde 4). Önce thing'inkini taşıdıkları için bir `set` bu hataları kendi hatası saymıyordu.
+- Seçim değişimi medyanı yaklaşık 2,9 ms. Bir commit release'te yaklaşık 26 ms, Add yaklaşık 38 ms: her komut belgenin tamamını iki kez kontrol ediyor, canvas yeni belgeyi bir kez daha derliyor.
+- Bu adımda yok: "+ Page" (`create`), silme, undo ve redo, kaydetme ve publish.
+
 **17:00 — S1c düzeltmeleri: çizilen editor proje açmıyor.**
 - Kurucunun kararı: proje açmak çalışan editor'ün işi. Playground kendi package'ını açılışta, `lifecycle.mount`'ta açıyor. `$document` artık `desen::Package` tipli bir `state.local`; default'u tipin zero value'su, yani boş package. Canvas'ta hiçbir şey çalışmadığı için çizilen editor proje açmıyor: iç içe editor'ler ve R7213 kalktı.
 - Kurucunun kararıyla page'in root'u canvas'a doğrudan, 40 px içeride çiziliyor; etrafında editor'e ait bir kutu yok. Root'un `fill` boyutu önizleme viewport'unu (1280×800) dolduruyor; aynı değer `expand`'e de gidiyor ([08](language/08-document-editor.md) §9.3 madde 6).

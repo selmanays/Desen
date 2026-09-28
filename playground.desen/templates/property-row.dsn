@@ -1,6 +1,7 @@
 // One row of the Properties panel: the full path, and the value as canonical one-line Desen text.
-// The row parses and type-checks what the designer commits and tells the host what to write.
-// The subject is whose property the row shows; the row stays mounted when another subject is shown.
+// The row parses and type-checks what the designer commits and asks the host to run the editor command that writes it:
+// set for a value, remove for an empty text or none (08 §8.9 item 3). The subject is whose line the row shows, by its
+// document identity; the row stays mounted when another subject is shown.
 
 thing property-row
   layout.distribution.gap: 2
@@ -14,11 +15,21 @@ thing property-row
     set $heldFor = none,
     set $text = $shown,
   ]
-  // the text follows the stored value: another subject's, or one the host writes, like a newborn's position
-  logic.when($shown, changes): set $text = $shown
-  events.custom: [assign: { value: any }, clear]
+  // the text follows the stored value: another subject's, or the one a command just wrote
+  logic.when($shown, changes): [
+    set $heldFor = none,
+    set $text = $shown,
+  ]
+  events.custom: [run: { command: desen::Command }]
   structure.template: true
-  structure.parameters: { $path: path, $readonly: boolean = false, $shown: text = "", $subject: text? }
+  // $refusal is why the host refused the row's last command; the text it was refused for stays in the input
+  structure.parameters: {
+    $path: path,
+    $readonly: boolean = false,
+    $refusal: text?,
+    $shown: text = "",
+    $subject: text?,
+  }
   structure.example: { path: appearance.fill.color, shown: "#0D99FF" }
 
   thing name
@@ -31,7 +42,7 @@ thing property-row
     layout.distribution.padding.vertical: 4
     appearance.fill.color: $readonly ? #F0F0F0 : #FFFFFF
     appearance.border.width: 1
-    appearance.border.color: $error == none ? #D0D0D0 : #F24822
+    appearance.border.color: $error == none and $refusal == none ? #D0D0D0 : #F24822
     appearance.border.radius: 4
     content.text.font: mono
     content.text.size: 12
@@ -40,7 +51,8 @@ thing property-row
     input.type: line
     input.readonly: $readonly
     // Enter and leaving the input both commit; this is the engine's line input, not a shortcut. Every session commits
-    // before a press elsewhere can show another subject, so what the row holds is known here.
+    // before a press elsewhere can show another subject, so what the row holds is known here. An empty row has nothing
+    // to remove.
     input.commit: if not $readonly then [
       let $source = trim(event.value),
       let $checked = check-value("{$path}", $source),
@@ -51,7 +63,10 @@ thing property-row
         $source == $shown: if event.value != $shown then set $heldFor = $subject,
         $source in ["", "none"]: [
           set $text = "",
-          emit clear,
+          if $shown != "" then [
+            set $heldFor = $subject,
+            emit run { command: { op: remove, target: "{$subject}@{$path}" } },
+          ],
         ],
         count($errors) > 0: [
           set $error = first($errors).message,
@@ -59,14 +74,15 @@ thing property-row
         ],
         _: [
           set $text = format-value("{$path}", $checked.value, true),
-          emit assign { value: $checked.value },
+          set $heldFor = $subject,
+          emit run { command: { op: set, target: "{$subject}@{$path}", value: $checked.value } },
         ],
       },
     ]
     accessibility.label: "{$path}"
 
   thing error
-    existence.mounted: $error != none
-    content.text.value: $error ?? ""
+    existence.mounted: $error != none or $refusal != none
+    content.text.value: $error ?? $refusal ?? ""
     content.text.size: 11
     content.text.fill: #F24822

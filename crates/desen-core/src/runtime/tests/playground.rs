@@ -1,6 +1,6 @@
-//! The playground package (docs/mvp.md) running headless: a read-only viewer
-//! of its own package (08 §8.2, §9). Layout is left out, so what needs
-//! bounds, the canvas's hit testing, is in the web shell's tests.
+//! The playground package (docs/mvp.md) running headless: an editor of its
+//! own package (08 §8.2, §9). Layout is left out, so what needs bounds, the
+//! canvas's hit testing and its Add tool, is in the web shell's tests.
 
 use std::path::Path;
 
@@ -23,7 +23,7 @@ fn launch() -> Harness {
 }
 
 /// A test package that extends the playground with more files, launched
-/// the same way: the viewer opens it, extra pages included.
+/// the same way: the editor opens it, extra pages included.
 fn launch_with(extra: &[(&str, &str)]) -> Harness {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../playground.desen");
     let mut files: Vec<(String, Vec<u8>)> =
@@ -38,7 +38,7 @@ fn launch_with(extra: &[(&str, &str)]) -> Harness {
     Harness { rt, host, time: 1_000.0, launched }
 }
 
-/// The canvas nodes of the viewer's `$canvas`, in pre-order.
+/// The canvas nodes of the editor's `$canvas`, in pre-order.
 fn drawn_nodes(h: &mut Harness) -> Vec<Value> {
     let root = h.find(ROOT);
     let Value::List(nodes) = h.state(root, "nodes") else { panic!("no canvas nodes") };
@@ -124,7 +124,7 @@ fn shown(h: &mut Harness, path: &str) -> Value {
     h.state(row, "text")
 }
 
-/// The canvas node with an id, from the viewer's `$nodes`.
+/// The canvas node with an id, from the editor's `$nodes`.
 fn canvas_node(h: &mut Harness, id: &str) -> Value {
     let root = h.find(ROOT);
     let Value::List(nodes) = h.state(root, "nodes") else { panic!("no canvas nodes") };
@@ -199,7 +199,7 @@ fn launch_opens_the_entry_page_and_lists_every_page() {
 }
 
 /// Opening a project is an act of the running editor (docs/mvp.md): the
-/// viewer opens its own package when it mounts, and nothing runs on the
+/// editor opens its own package when it mounts, and nothing runs on the
 /// canvas (08 §9.1 item 3), so the editor drawn there has none open. Its
 /// Pages and Layers list nothing and its board draws nothing: no canvas
 /// node comes from a canvas nested in it, and no node reports R7213
@@ -212,7 +212,7 @@ fn the_drawn_editor_opens_no_project() {
     assert_eq!(
         field(&field(&document, "manifest"), "name"),
         text("playground"),
-        "the running viewer's project"
+        "the running editor's project"
     );
     assert_eq!(copies(&h, &pages_prefix()).len(), 6);
     let nodes = drawn_nodes(&mut h);
@@ -251,7 +251,7 @@ const FILLING: (&str, &str) = (
      content.text.value: \"{self.responsive.viewport.width}x{self.responsive.viewport.height}\"\n",
 );
 
-/// 08 §9.2, §9.3 item 6: the canvas previews the open page in the viewer's
+/// 08 §9.2, §9.3 item 6: the canvas previews the open page in the editor's
 /// one `$viewport`, DEFAULT_ENVIRONMENT's 1280 × 800 (07 §17). The scope
 /// passes it on, and the drawn root takes its size where the root's own is
 /// `fill`, so a drawn screen reads the size it is drawn at; a root size
@@ -302,6 +302,7 @@ fn layers_show_the_open_page_tree_root_first() {
         "overlay",
         "selection-mark",
         "toolbar",
+        "add",
         "select",
         "properties-panel",
         "title",
@@ -318,7 +319,7 @@ fn layers_show_the_open_page_tree_root_first() {
 
 /// 08 §8.2 items 4–5, §8.9: a Layers row selects the thing's first canvas
 /// node; Properties shows the lines of its source as canonical text,
-/// expressions included, and every row is read-only.
+/// expressions included, and every row is writable.
 #[test]
 fn a_layer_row_selects_the_first_canvas_node_and_shows_its_lines() {
     let mut h = launch();
@@ -333,7 +334,7 @@ fn a_layer_row_selects_the_first_canvas_node_and_shows_its_lines() {
     assert_eq!(shown(&mut h, "content.text.weight"), text("600"));
     assert_eq!(shown(&mut h, "appearance.fill.color"), text(""), "an unwritten line is empty");
     let field = h.find(&format!("{ROOT}/properties-panel/row[\"content.text.value\"]/.field"));
-    assert_eq!(h.leaf(field, "input.readonly"), Value::Boolean(true));
+    assert_eq!(h.leaf(field, "input.readonly"), Value::Boolean(false));
     // The pages list: the drawn editor opens no project, so the thing that
     // defines every page row has no canvas node and is selected as a
     // document thing, with its own lines (08 §8.2 items 3 and 5).
@@ -421,5 +422,5 @@ fn opening_a_page_clears_the_selection_and_draws_a_template_from_its_example() {
     press(&mut h, row);
     assert_eq!(selection(&mut h), record(&[("id", text(child)), ("canvas", Value::Boolean(false))]));
     assert_eq!(shown(&mut h, "structure.each"), text("$node.children as $child"));
-    assert!(h.rt.storage_snapshot().is_empty(), "nothing in the viewer writes storage");
+    assert!(h.rt.storage_snapshot().is_empty(), "nothing in the editor writes storage");
 }
