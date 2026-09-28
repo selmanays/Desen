@@ -816,6 +816,98 @@ fn expand_in_an_engine_takes_its_environment_where_the_scope_gives_none() {
     assert_eq!(h.state(home, "sized"), text("300x200 light"));
 }
 
+/// A running package whose `home` draws `probe` with `expand` in its
+/// `$drawn`, with `environment` as the scope's, launched in `env`.
+fn drawing_in_an_engine(probe: &str, environment: &str, env: EnvironmentValues) -> Harness {
+    let home = format!(
+        "thing home\n  state.local: {{ $opened: time = now() }}\n  state.derived: {{\n    $drawn = \
+         expand(parse-package(self.data.package.files).document, \"probe\", {{ environment: {environment}, \
+         modes: {{}}, arguments: {{}}, states: {{}}, data: {{}}, statuses: {{}}, forced: {{}}, now: $opened, seed: 0 }})\
+         .properties[\"content.text.value\"],\n  }}\n"
+    );
+    let sources = [("screens/home.dsn", home.as_str()), ("screens/probe.dsn", probe)];
+    let package = crate::runtime::tests::package("home", &sources);
+    let mut files: Vec<(String, Vec<u8>)> = vec![("package.dsn".to_string(), MANIFEST.as_bytes().to_vec())];
+    files.extend(sources.iter().map(|(path, text)| (path.to_string(), text.as_bytes().to_vec())));
+    let mut rt = Runtime::new(&package).unwrap();
+    rt.set_package_files(files);
+    let mut host: Box<dyn Host> = Box::new(NoHost);
+    let launched =
+        rt.launch(&mut *host, LaunchOptions { environment: env, ..LaunchOptions::headless(7, 1_000.0) });
+    Harness { rt, host, time: 1_000.0, launched }
+}
+
+/// 08 §9.1 item 3, §10 item 8: a viewport given for a box brings no
+/// safe-area insets unless it gives them, as a box has none of its own; a
+/// drawing whose scope gives no viewport has the device's.
+#[test]
+fn a_viewport_given_for_a_box_has_no_safe_area_unless_it_gives_one() {
+    let probe = "thing probe\n  content.text.value: \"{self.responsive.viewport.safe-area.top} \
+                 {self.responsive.viewport.safe-area.bottom}\"\n";
+    let mut env = globals::default_environment();
+    env.viewport.safe_area = desen_frame::message::Insets { top: 47.0, right: 0.0, bottom: 34.0, left: 0.0 };
+    let drawn = |environment: &str| {
+        let mut h = drawing_in_an_engine(probe, environment, env.clone());
+        let home = h.find("screens/home.dsn#home");
+        h.state(home, "drawn")
+    };
+    assert_eq!(drawn("{ viewport: { width: 300, height: 200 } }"), text("0 0"));
+    assert_eq!(
+        drawn(
+            "{ viewport: { width: 300, height: 200, safe-area: { top: 5, right: 0, bottom: 6, left: 0 } } }"
+        ),
+        text("5 6")
+    );
+    assert_eq!(drawn("{}"), text("47 34"));
+}
+
+/// 08 §9.1 item 3: a drawing depends only on the environment fields it
+/// reads. A change of another field, such as the input modality when the
+/// designer starts typing, does not open the tree again; a drawing that
+/// reads the field follows it.
+#[test]
+fn expand_draws_again_only_for_the_environment_fields_its_drawing_reads() {
+    let expands = || crate::runtime::canvas::EXPANDS.with(std::cell::Cell::get);
+    let keyboard =
+        EnvironmentUpdate { modality: Some(desen_frame::message::Modality::Keyboard), ..Default::default() };
+    let sized = "thing probe\n  content.text.value: \"{self.responsive.viewport.width}\"\n";
+    let mut h = drawing_in_an_engine(sized, "{}", globals::default_environment());
+    let home = h.find("screens/home.dsn#home");
+    assert_eq!(h.state(home, "drawn"), text("1280"));
+    let before = expands();
+    h.rt.environment_task(&mut *h.host, 2_000.0, &keyboard);
+    assert_eq!(h.state(home, "drawn"), text("1280"));
+    assert_eq!(expands(), before, "the modality is not read");
+    // A field the scope gives is not the engine's to follow either.
+    let mut h = drawing_in_an_engine(
+        sized,
+        "{ viewport: { width: 300, height: 200 } }",
+        globals::default_environment(),
+    );
+    let home = h.find("screens/home.dsn#home");
+    assert_eq!(h.state(home, "drawn"), text("300"));
+    let before = expands();
+    let wider = EnvironmentUpdate {
+        viewport: Some(desen_frame::message::Viewport {
+            width: 900.0,
+            ..globals::default_environment().viewport
+        }),
+        ..Default::default()
+    };
+    h.rt.environment_task(&mut *h.host, 2_000.0, &wider);
+    assert_eq!(h.state(home, "drawn"), text("300"));
+    assert_eq!(expands(), before, "the viewport is the scope's");
+    // A drawing that reads the modality follows it.
+    let reading = "thing probe\n  content.text.value: \"{self.responsive.input.modality}\"\n";
+    let mut h = drawing_in_an_engine(reading, "{}", globals::default_environment());
+    let home = h.find("screens/home.dsn#home");
+    assert_eq!(h.state(home, "drawn"), text("pointer"));
+    let before = expands();
+    h.rt.environment_task(&mut *h.host, 2_000.0, &keyboard);
+    assert_eq!(h.state(home, "drawn"), text("keyboard"));
+    assert_eq!(expands(), before + 1);
+}
+
 /// 08 §9.1 items 3 and 7: a canvas drawn on a canvas takes the outer
 /// drawing's environment where its own scope gives none.
 #[test]

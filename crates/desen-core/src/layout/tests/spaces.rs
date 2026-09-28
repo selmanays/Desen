@@ -171,3 +171,104 @@ fn state_of_a_removed_id_does_not_leak_into_its_reuse() {
     scene.run();
     assert!(!scene.layout.node(child).unwrap().seen);
 }
+
+/// `geometry.space.content` (schema/01 L1, G13): the border box inset by
+/// the four paddings, in every space; `start` is the right edge in `rtl`.
+#[test]
+fn the_content_box_in_every_space() {
+    let mut scene = Scene::new(800.0, 600.0);
+    scene.env.density = 2.0;
+    let root = scene.root(Style {
+        width: SizeValue::Fill,
+        height: SizeValue::Fill,
+        flow: Flow::Free,
+        ..Style::DEFAULT
+    });
+    let padding = Padding { top: 5.0, end: 20.0, bottom: 15.0, start: 10.0 };
+    let a = scene
+        .add(root, Style { x: Length::px(30.0), y: Length::px(40.0), padding, ..sized(px(100.0), px(50.0)) });
+    let b = scene.add(root, Style { x: Length::px(200.0), y: Length::px(10.0), ..sized(px(10.0), px(10.0)) });
+    let mirrored = scene.add(
+        root,
+        Style {
+            y: Length::px(200.0),
+            padding,
+            direction: Some(Direction::Rtl),
+            ..sized(px(100.0), px(50.0))
+        },
+    );
+    // Paddings that exceed the height leave it 0 at the top padding's edge.
+    let squeezed = scene
+        .add(root, Style { y: Length::px(300.0), padding: Padding::all(15.0), ..sized(px(100.0), px(20.0)) });
+    scene.run();
+    let tree = &scene.tree;
+    let layout = &scene.layout;
+    assert_rect(layout.content(tree, a, LOCAL).unwrap(), rect(10.0, 5.0, 70.0, 30.0));
+    assert_rect(layout.content(tree, a, VIEWPORT).unwrap(), rect(40.0, 45.0, 70.0, 30.0));
+    assert_rect(layout.content(tree, a, SCREEN).unwrap(), rect(80.0, 90.0, 140.0, 60.0));
+    // Without a scroller, world is the viewport.
+    assert_rect(layout.content(tree, a, WORLD).unwrap(), rect(40.0, 45.0, 70.0, 30.0));
+    assert_rect(layout.content(tree, a, SpaceRef::Thing(b)).unwrap(), rect(-160.0, 35.0, 70.0, 30.0));
+    assert_rect(layout.content(tree, mirrored, LOCAL).unwrap(), rect(20.0, 5.0, 70.0, 30.0));
+    assert_rect(layout.content(tree, squeezed, LOCAL).unwrap(), rect(15.0, 15.0, 70.0, 0.0));
+    // The border box is untouched.
+    assert_rect(layout.bounds(tree, a, LOCAL).unwrap(), rect(0.0, 0.0, 100.0, 50.0));
+}
+
+/// A scroller's content box is its own box's, which does not scroll
+/// (schema/03 S2); in its world space it is what the box shows of the
+/// content, offset and zoom applied.
+#[test]
+fn a_scrollers_content_box_does_not_scroll() {
+    let mut scene = Scene::new(800.0, 600.0);
+    let root = scene.root(Style {
+        align_children: Alignment::Start,
+        padding: Padding { start: 50.0, ..Padding::all(0.0) },
+        ..Style::DEFAULT
+    });
+    let scroller = scene.add(
+        root,
+        Style {
+            padding: Padding::all(20.0),
+            scroll: Some(Scroll {
+                offset: Some(Point::new(0.0, 100.0)),
+                zoom: 2.0,
+                zoom_max: 4.0,
+                ..Scroll::default()
+            }),
+            ..sized(px(300.0), px(200.0))
+        },
+    );
+    for _ in 0..10 {
+        scene.add(scroller, sized(px(100.0), px(50.0)));
+    }
+    scene.run();
+    let tree = &scene.tree;
+    let layout = &scene.layout;
+    assert_rect(layout.content(tree, scroller, LOCAL).unwrap(), rect(20.0, 20.0, 260.0, 160.0));
+    assert_rect(layout.content(tree, scroller, VIEWPORT).unwrap(), rect(70.0, 20.0, 260.0, 160.0));
+    assert_rect(layout.content(tree, scroller, WORLD).unwrap(), rect(10.0, 110.0, 130.0, 80.0));
+}
+
+/// A transformed thing's content box follows the settled transform: the
+/// bounding box of its corners (G12).
+#[test]
+fn a_transformed_content_box_is_the_bounding_box_of_its_corners() {
+    let mut scene = Scene::new(800.0, 600.0);
+    let root = scene.root(Style { align_children: Alignment::Start, ..Style::DEFAULT });
+    let scaled = scene.add(
+        root,
+        Style {
+            transform: Some(Transform { matrix: Matrix::scale(2.0, 2.0), ..Transform::default() }),
+            padding: Padding::all(10.0),
+            ..sized(px(100.0), px(50.0))
+        },
+    );
+    scene.run();
+    let tree = &scene.tree;
+    let layout = &scene.layout;
+    // Scaled around its center (50, 25): (10, 10)–(90, 40) becomes
+    // (-30, -5)–(130, 55).
+    assert_rect(layout.content(tree, scaled, VIEWPORT).unwrap(), rect(-30.0, -5.0, 160.0, 60.0));
+    assert_rect(layout.content(tree, scaled, LOCAL).unwrap(), rect(10.0, 10.0, 80.0, 30.0));
+}

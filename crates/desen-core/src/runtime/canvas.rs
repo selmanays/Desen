@@ -54,6 +54,12 @@ thread_local! {
     static DEPTH: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
+#[cfg(test)]
+thread_local! {
+    /// How many times `expand` opened a tree on this thread.
+    pub(crate) static EXPANDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// Counts one running `expand` for as long as it lives.
 struct Nested;
 
@@ -94,6 +100,8 @@ pub(crate) fn expand(
     engine: Option<&EnvironmentValues>,
 ) -> EvalResult<(Value, u64, Vec<&'static str>)> {
     let _nested = Nested::enter()?;
+    #[cfg(test)]
+    EXPANDS.with(|n| n.set(n.get() + 1));
     let scope = read_scope(scope)?;
     let (compiled, bytes) = compile(document)?;
     let program = compiled.program.clone();

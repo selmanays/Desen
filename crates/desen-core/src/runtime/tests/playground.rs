@@ -286,6 +286,39 @@ fn a_drawn_screen_reads_the_canvas_content_box() {
     assert_eq!(size(&mut h, board), (Value::symbol("fit"), Value::Number(32.0)));
 }
 
+/// 08 §9.1 item 3: the canvas depends only on the environment fields its
+/// drawing reads. The editor's own page reads none, so a switch of the
+/// input modality, as when the designer starts typing in a Properties row,
+/// does not draw it again; a drawn screen that reads the modality follows
+/// it.
+#[test]
+fn the_canvas_draws_again_for_the_modality_only_when_its_drawing_reads_it() {
+    let expands = || crate::runtime::canvas::EXPANDS.with(std::cell::Cell::get);
+    let modality = |h: &mut Harness, modality: desen_frame::message::Modality| {
+        h.time += 16.0;
+        let update = EnvironmentUpdate { modality: Some(modality), ..Default::default() };
+        h.rt.environment_task(&mut *h.host, h.time, &update);
+    };
+    let reading =
+        ("screens/probe.dsn", "thing probe\n  content.text.value: \"{self.responsive.input.modality}\"\n");
+    let mut h = launch_on(&[reading], Box::new(NoHost));
+    let root = h.find(ROOT);
+    let canvas = h.state(root, "canvas");
+    let before = expands();
+    modality(&mut h, desen_frame::message::Modality::Keyboard);
+    assert_eq!(h.state(root, "canvas"), canvas);
+    assert_eq!(expands(), before, "the editor's page reads no modality");
+    let row = h.find(&format!("{}[\"probe\"]/.name", pages_prefix()));
+    press(&mut h, row);
+    let probe = "screens/probe.dsn#probe";
+    let shown = |h: &mut Harness| field(&field(&canvas_node(h, probe), "properties"), "content.text.value");
+    assert_eq!(shown(&mut h), text("keyboard"));
+    let before = expands();
+    modality(&mut h, desen_frame::message::Modality::Pointer);
+    assert_eq!(shown(&mut h), text("pointer"));
+    assert_eq!(expands(), before + 1);
+}
+
 /// 08 §9.4 item 4: Layers shows the open page file's document tree as it
 /// is, the root thing first, one row per thing by its name; the design's
 /// stage, workspace and board are things like any other.

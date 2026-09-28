@@ -360,6 +360,18 @@ impl Direct {
         self.settle();
     }
 
+    /// The window resized to `width` × `height` px (07 §12), then one frame.
+    fn resize(&mut self, width: u32, height: u32) {
+        let mut viewport = environment().viewport;
+        viewport.width = f64::from(width);
+        viewport.height = f64::from(height);
+        self.t += 1.0;
+        let update = desen_frame::EnvironmentUpdate { viewport: Some(viewport), ..Default::default() };
+        self.engine.send(Message { t: self.t, body: MessageBody::Environment(update) });
+        self.pixels = vec![0; (width * height * 4) as usize];
+        self.tick();
+    }
+
     /// A viewport point `dx`, `dy` px into the canvas's space: the page is
     /// drawn in the canvas's own coordinates, the canvas unpanned.
     fn on_canvas(&self, dx: f64, dy: f64) -> (f32, f32) {
@@ -599,8 +611,8 @@ fn launch_opens_the_entry_page_and_draws_the_editors_own_design() {
     // its sidebar starts there.
     assert_eq!(pixel(&p.pixels, 300, 700), [0xF7, 0xF7, 0xF7, 255], "the drawn sidebar");
     assert_eq!(pixel(&p.pixels, 519, 700), [0xE3, 0xE3, 0xE3, 255], "its end border");
-    // Its toolbar sits at the bottom of its 800 px, past the window's own
-    // bottom until the canvas is panned up to it.
+    // Its toolbar sits at the bottom of the canvas's content box, past the
+    // window's own bottom until the canvas is panned up to it.
     let select = p.drawn(ROOT, &thing("stage/toolbar/select"));
     p.wheel(700.0, 400.0, 100.0);
     assert!(p.engine.bounds(select).unwrap().y + 32.0 < f64::from(H), "the canvas panned");
@@ -717,20 +729,22 @@ fn clicks_on_the_canvas_select_by_levels_and_show_the_lines() {
 /// 08 §9.3 item 6: the page's root is drawn on the canvas directly, 40 px
 /// into the canvas's space, with no editor thing around it; it is a thing
 /// like any other, which a click selects. A root that fills its window
-/// fills the preview environment's viewport, 1280 × 800 (07 §17), which
-/// the drawn screen reads too; any other size stays the root's own, and a
-/// template's root keeps its size. A click beside the root hits no drawn
-/// node and clears the selection.
+/// fills the canvas's content box, which the drawn screen reads as its
+/// viewport too; any other size stays the root's own, and a template's
+/// root keeps its size. A click beside the root hits no drawn node and
+/// clears the selection.
 #[test]
 fn the_page_root_is_drawn_on_the_canvas_directly() {
     let mut p = Direct::start_with(archive_with(&[PROBE]));
     let canvas = p.engine.bounds(p.engine.find(&format!("{ROOT}/stage/workspace")).unwrap()).unwrap();
     let in_canvas = |b: desen_core::layout::Rect| (b.x - canvas.x, b.y - canvas.y, b.width, b.height);
-    // The entry screen's root fills its window: the preview viewport.
+    // The entry screen's root fills its window: the canvas's content box,
+    // inside its 40 px of padding.
+    let (width, height) = (canvas.width - 80.0, canvas.height - 80.0);
     let board = format!("{ROOT}/stage/workspace/board{}", key(ROOT));
     let root = p.drawn(ROOT, ROOT);
     assert_eq!(p.engine.identity(root).as_deref(), Some(board.as_str()));
-    assert_eq!(in_canvas(p.engine.bounds(root).unwrap()), (40.0, 40.0, 1280.0, 800.0));
+    assert_eq!(in_canvas(p.engine.bounds(root).unwrap()), (40.0, 40.0, width, height));
     // Nothing of the editor's lies between the canvas and the drawn root.
     let under: Vec<String> = p
         .engine
@@ -746,14 +760,14 @@ fn the_page_root_is_drawn_on_the_canvas_directly() {
     assert_eq!(pixel(&p.pixels, x as u32, y as u32), [0xED, 0xED, 0xED, 255], "the canvas around the root");
 
     // The probe's root is a fixed 320 × 200 and stays so; its text reads the
-    // viewport it is previewed in.
+    // canvas's content box as its viewport.
     let row = p.page_row("probe");
     p.press(row);
     p.save("playground-probe-page");
     let root = p.drawn(PROBE_ROOT, PROBE_ROOT);
     assert_eq!(in_canvas(p.engine.bounds(root).unwrap()), (40.0, 40.0, 320.0, 200.0));
     let size = drawn_identity(PROBE_ROOT, &format!("{PROBE_ROOT}/size"));
-    assert_eq!(p.tree().node(&size).name, "1280x800");
+    assert_eq!(p.tree().node(&size).name, format!("{width}x{height}"));
     // A click on the root, below its things, selects it.
     let (x, y) = p.on_canvas(40.0 + 160.0, 40.0 + 190.0);
     p.click(x, y);
@@ -775,6 +789,47 @@ fn the_page_root_is_drawn_on_the_canvas_directly() {
     let b = in_canvas(p.engine.bounds(p.drawn(root, root)).unwrap());
     assert_eq!((b.0, b.1, b.3), (40.0, 40.0, 32.0));
     assert!(b.2 > 40.0 && b.2 < 120.0, "as wide as its label: {b:?}");
+}
+
+/// A screen of a test package whose root fills its window and shows the
+/// viewport it reads.
+const FILLING: (&str, &str) = (
+    "screens/filling.dsn",
+    "thing filling\n  geometry.size: fill\n  appearance.fill.color: #FFFFFF\n\n  thing size\n    \
+     content.text.value: \"{self.responsive.viewport.width}x{self.responsive.viewport.height}\"\n",
+);
+
+/// 08 §9.3 item 6, schema/03 S3: no screen size is invented. A root that
+/// fills its window fills the canvas's content box and reads it as its
+/// viewport, and both follow the editor's window when it is resized.
+#[test]
+fn a_filling_root_fills_the_canvas_and_follows_the_window() {
+    let mut p = Direct::start_with(archive_with(&[FILLING]));
+    let row = p.page_row("filling");
+    p.press(row);
+    let root = "screens/filling.dsn#filling";
+    let drawn = |p: &Direct| {
+        let workspace = p.engine.find(&format!("{ROOT}/stage/workspace")).unwrap();
+        let canvas = p.engine.bounds(workspace).unwrap();
+        let b = p.engine.bounds(p.drawn(root, root)).unwrap();
+        let size = drawn_identity(root, &format!("{root}/size"));
+        let text = p.tree().node(&size).name.clone();
+        (
+            (b.x - canvas.x, b.y - canvas.y, b.width, b.height),
+            (canvas.width - 80.0, canvas.height - 80.0),
+            text,
+        )
+    };
+    let (b, (width, height), text) = drawn(&p);
+    assert_eq!(b, (40.0, 40.0, width, height));
+    assert_eq!(text, format!("{width}x{height}"));
+    // A smaller window: the canvas's content box shrinks and the drawing
+    // follows it in the same frame.
+    p.resize(1000, 700);
+    let (b, (smaller, lower), text) = drawn(&p);
+    assert!(smaller < width && lower < height, "the canvas shrank: {smaller}x{lower}");
+    assert_eq!(b, (40.0, 40.0, smaller, lower));
+    assert_eq!(text, format!("{smaller}x{lower}"));
 }
 
 /// 08 §9.4 item 1: a node whose design passes the pointer through takes no

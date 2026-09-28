@@ -21,6 +21,7 @@ use crate::value::{Color, Value};
 
 mod depth;
 mod editing;
+mod geometry;
 mod package;
 mod semantics;
 
