@@ -112,6 +112,10 @@ impl Env for ConstEnv<'_> {
         Ok(super::check_value(key, source).to_value())
     }
 
+    fn expand(&mut self, _: &Value, _: &str, _: &Value) -> EvalResult<(Value, u64)> {
+        Err(not_constant())
+    }
+
     fn step(&mut self, cost: u64) -> EvalResult<()> {
         self.steps = self.steps.saturating_add(cost);
         if self.steps > STEP_BUDGET {

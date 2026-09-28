@@ -1,0 +1,491 @@
+//! `expand` (spec 08 §9.1–§9.2, 05 §15.9): a page's tree as the canvas draws
+//! it, opened by this runtime in its canvas mode.
+//!
+//! The document is compiled as 08 §11.1 says (`compile::faulty`) and mounted
+//! from its root like a running package, with the scope in place of an
+//! engine: the root's arguments, the local states, the data sources' values
+//! and statuses, forced readouts, the modes, the environment, the clock and
+//! the `uid()` seed (`world::Canvas`). No handler, trigger, handle delivery,
+//! timer, lifecycle event or motion runs. Node ids are the runtime
+//! identities the same mount gives (08 §6.2).
+//!
+//! Compiled documents are cached by the content of their canonical files,
+//! so `expand` stays pure: the same document, root and scope give the same
+//! node.
+
+use std::cell::RefCell;
+use std::collections::BTreeMap;
+use std::rc::Rc;
+
+use super::scope::{Cx, Scope};
+use super::world::{Canvas, G, Site, SlotId};
+use super::{NoHost, Runtime, apply_update, evaluate, globals, mount, props, write_environment};
+use crate::base::rng::SplitMix64;
+use crate::base::sha256::{Digest, Sha256};
+use crate::compile::Program;
+use crate::diag::Diagnostic;
+use crate::eval::diagnostic_value;
+use crate::eval::package_map::{Unfit, content_value, written_value};
+use crate::eval::{EvalError, EvalResult, Locals};
+use crate::types::{Type, TypeName};
+use crate::value::{Record, ThingRef, Value};
+
+/// How many compiled documents the cache keeps, the most recent first.
+const CACHE_SIZE: usize = 8;
+
+/// A document compiled for the canvas.
+struct Compiled {
+    program: Rc<Program>,
+    /// The check diagnostics of the document as written.
+    diagnostics: Vec<Diagnostic>,
+    /// Its canonical files, as `format-package` gives them.
+    files: Value,
+}
+
+thread_local! {
+    static CACHE: RefCell<Vec<(Digest, Rc<Compiled>)>> = const { RefCell::new(Vec::new()) };
+}
+
+fn record(fields: Vec<(&str, Value)>) -> Value {
+    Value::record(fields.into_iter().map(|(k, v)| (Rc::from(k), v)).collect::<Record>())
+}
+
+/// `expand(document, root, scope)`: the root's `desen::CanvasNode` and the
+/// bytes of canonical text compiled for it, 0 when the cache had it
+/// (05 §14.8 item 1).
+pub(crate) fn expand(document: &Value, root: &str, scope: &Value) -> EvalResult<(Value, u64)> {
+    let scope = read_scope(scope)?;
+    let (compiled, bytes) = compile(document)?;
+    let program = compiled.program.clone();
+    let def =
+        program.screens.get(root).or_else(|| program.templates.get(root)).copied().ok_or_else(|| {
+            EvalError::new("R7005", format!("`{root}` is no screen or template of the document."))
+        })?;
+    let axes: Vec<Rc<str>> =
+        program.variables.values().filter_map(|c| c.axis.as_ref().map(|(axis, _)| axis.clone())).collect();
+    let modes = as_record(&field(&scope, "modes"))
+        .map(|modes| {
+            modes
+                .iter()
+                .filter(|(axis, mode)| axes.contains(axis) && matches!(mode, Value::Symbol(_)))
+                .map(|(axis, mode)| (axis.clone(), mode.clone()))
+                .collect()
+        })
+        .unwrap_or_default();
+    let map = |name: &str| as_record(&field(&scope, name)).cloned().unwrap_or_default();
+    let canvas = Canvas {
+        arguments: map("arguments"),
+        states: map("states"),
+        data: map("data"),
+        statuses: map("statuses"),
+        forced: map("forced"),
+        modes,
+        files: compiled.files.clone(),
+        missing: false,
+    };
+    let now = match field(&scope, "now") {
+        Value::Time(t) => t,
+        _ => 0.0,
+    };
+    let seed = match field(&scope, "seed") {
+        Value::Number(x) if x >= 0.0 && x.fract() == 0.0 && x < 18_446_744_073_709_551_616.0 => x as u64,
+        _ => return Err(EvalError::new("R7005", "`scope.seed` must be a whole number from 0.")),
+    };
+    let mut environment = globals::default_environment();
+    let update = globals::environment_update(&field(&scope, "environment"), &environment);
+    apply_update(&mut environment, &update);
+
+    let mut rt = Runtime::with_program(program.clone());
+    rt.w.canvas = Some(Box::new(canvas));
+    rt.w.rng = SplitMix64::new(seed);
+    rt.w.last_time = now;
+    let mut host = NoHost;
+    let mut cx = Cx { w: &mut rt.w, host: &mut host };
+    let g = &mut rt.g;
+    write_environment(&mut cx, g, &environment);
+    let slot = mount::add_slot(&mut cx, g, None, None, def);
+    let node = tree(&mut cx, g, slot, &compiled.diagnostics);
+    Ok((node, bytes))
+}
+
+fn field(record: &Value, name: &str) -> Value {
+    match record {
+        Value::Record(r) => r.get(name).cloned().unwrap_or(Value::None),
+        _ => Value::None,
+    }
+}
+
+fn as_record(value: &Value) -> Option<&Record> {
+    match value {
+        Value::Record(r) => Some(r),
+        _ => None,
+    }
+}
+
+/// The scope as a `desen::Scope` (08 §9.2); one that does not fit is R7006,
+/// as a failed cast of the argument would be.
+fn read_scope(scope: &Value) -> EvalResult<Value> {
+    let types = crate::check::engine_types();
+    let ty = Type::Named(TypeName::engine("Scope"));
+    evaluate::convert(scope.clone(), &ty, &types)
+        .map_err(|_| EvalError::new("R7006", "The scope does not fit `desen::Scope`."))
+}
+
+/// The compiled document, from the cache when its canonical files were
+/// compiled before; the bytes of those files when they were not.
+fn compile(document: &Value) -> EvalResult<(Rc<Compiled>, u64)> {
+    let written = match written_value(document) {
+        Ok(written) => written,
+        Err(Unfit::Unprintable) => {
+            return Err(EvalError::new("R7005", "The document has a node with no normal form (D6204)."));
+        }
+        Err(Unfit::Type(place)) => {
+            return Err(EvalError::new(
+                "R7006",
+                format!("The document does not fit `desen::Package`: {place}."),
+            ));
+        }
+    };
+    let printed = crate::syntax::lines::print_package(&written.package)
+        .ok_or_else(|| EvalError::new("R7005", "The document has a node with no normal form (D6204)."))?;
+    let mut hash = Sha256::new();
+    let mut bytes = 0u64;
+    for (path, text) in &printed.files {
+        for part in [path.as_bytes(), &[0], text.as_bytes(), &[0]] {
+            hash.update(part);
+        }
+        bytes += text.len() as u64;
+    }
+    // Vendored files are part of what compiles (dependencies' templates).
+    for (path, content) in written.files.iter().filter(|(path, _)| path.starts_with("packages/")) {
+        let data: &[u8] = match content {
+            crate::syntax::document::Content::Text(text) => text.as_bytes(),
+            crate::syntax::document::Content::File(file) => file.bytes(),
+        };
+        for part in [path.as_bytes(), &[1], data, &[0]] {
+            hash.update(part);
+        }
+    }
+    let key = hash.finish();
+    if let Some(found) = CACHE.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        let at = cache.iter().position(|(k, _)| *k == key)?;
+        let entry = cache.remove(at);
+        let found = entry.1.clone();
+        cache.insert(0, entry);
+        Some(found)
+    }) {
+        return Ok((found, 0));
+    }
+    let diagnostics = crate::check::check_package(&written.package);
+    let sanitized = crate::compile::faulty::sanitize(&written.package, &diagnostics);
+    let program = Rc::new(Program::for_canvas(&sanitized));
+    let mut files: Vec<(Rc<str>, Value)> =
+        printed.files.iter().map(|(path, text)| (Rc::from(path.as_str()), Value::text(text))).collect();
+    files.extend(
+        written.files.iter().map(|(path, content)| (Rc::from(path.as_str()), content_value(content))),
+    );
+    files.sort_by(|a, b| a.0.cmp(&b.0));
+    let compiled =
+        Rc::new(Compiled { program, diagnostics, files: Value::record(files.into_iter().collect()) });
+    CACHE.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        cache.insert(0, (key, compiled.clone()));
+        cache.truncate(CACHE_SIZE);
+    });
+    Ok((compiled, bytes))
+}
+
+/// A node of the opened tree before it is a value.
+struct Entry {
+    id: Rc<str>,
+    def: crate::compile::DefId,
+    thing: Option<ThingRef>,
+    children: Vec<usize>,
+}
+
+/// The canvas tree of a root slot: every copy of every slot, mounted or
+/// not, in tree pre-order (08 §9.1 item 2).
+fn tree(cx: &mut Cx<'_>, g: &mut G, root: SlotId, checked: &[Diagnostic]) -> Value {
+    let program = cx.w.program.clone();
+    let mut entries: Vec<Entry> = Vec::new();
+    // (slot, copy index, parent entry): an explicit stack, as deep trees go.
+    let mut stack: Vec<(SlotId, usize, Option<usize>)> = Vec::new();
+    let copies_of = |cx: &Cx<'_>, slot: SlotId| cx.w.slot(slot).map(|s| s.copies.clone()).unwrap_or_default();
+    for (i, _) in copies_of(cx, root).iter().enumerate().rev() {
+        stack.push((root, i, None));
+    }
+    while let Some((slot_id, index, parent)) = stack.pop() {
+        let Some(slot) = cx.w.slot(slot_id).cloned() else { continue };
+        let Some(copy) = slot.copies.get(index).and_then(|c| cx.w.copy(*c)).cloned() else { continue };
+        let at = entries.len();
+        let (id, children) = match copy.thing.filter(|r| cx.w.is_mounted(*r)) {
+            Some(r) => {
+                let t = cx.w.thing(r).map(|t| (t.identity.clone(), t.children.clone()));
+                let (id, slots) = t.unwrap_or_else(|| (Rc::from(""), Vec::new()));
+                (id, slots)
+            }
+            None => (mount::identity_of(cx, &slot, &copy.key, slot.def), Vec::new()),
+        };
+        entries.push(Entry { id, def: slot.def, thing: copy.thing, children: Vec::new() });
+        if let Some(parent) = parent.and_then(|p| entries.get_mut(p)) {
+            parent.children.push(at);
+        }
+        for child in children.iter().rev() {
+            for (i, _) in copies_of(cx, *child).iter().enumerate().rev() {
+                stack.push((*child, i, Some(at)));
+            }
+        }
+    }
+    // Properties first: evaluating them reports the runtime diagnostics.
+    let properties: Vec<Value> = entries
+        .iter()
+        .map(|e| match e.thing.filter(|r| cx.w.is_mounted(*r)) {
+            Some(r) => properties(cx, g, r),
+            None => Value::record(Record::new()),
+        })
+        .collect();
+    let by_id: BTreeMap<Rc<str>, usize> =
+        entries.iter().enumerate().map(|(i, e)| (e.id.clone(), i)).collect();
+    let mut runtime: Vec<Vec<Diagnostic>> = entries.iter().map(|_| Vec::new()).collect();
+    for d in std::mem::take(&mut cx.w.diagnostics) {
+        let at = owner(&by_id, d.identity.as_deref().unwrap_or(""));
+        if let Some(list) = runtime.get_mut(at) {
+            list.push(d);
+        }
+    }
+    let mut values: Vec<Option<Value>> = entries.iter().map(|_| None).collect();
+    for (i, entry) in entries.iter().enumerate().rev() {
+        let def = program.def(entry.def);
+        let source = program.identity(entry.def);
+        let children: Vec<Value> =
+            entry.children.iter().filter_map(|c| values.get_mut(*c).and_then(Option::take)).collect();
+        let own = checked.iter().filter(|d| {
+            d.identity.as_deref().is_some_and(|id| {
+                id == source || id.strip_prefix(source.as_str()).is_some_and(|rest| rest.starts_with('@'))
+            })
+        });
+        let diagnostics: Vec<Value> =
+            own.chain(runtime.get(i).into_iter().flatten()).map(diagnostic_value).collect();
+        let mounted = entry.thing.is_some_and(|r| cx.w.is_mounted(r));
+        let node = record(vec![
+            ("id", Value::text(&entry.id)),
+            ("source", Value::text(&source)),
+            ("name", Value::text(def.map_or("", |d| &d.name))),
+            ("template", def.and_then(|d| d.instance.as_deref()).map_or(Value::None, Value::text)),
+            ("mounted", Value::Boolean(mounted)),
+            ("properties", properties.get(i).cloned().unwrap_or(Value::None)),
+            ("children", Value::list(children)),
+            ("diagnostics", Value::list(diagnostics)),
+        ]);
+        if let Some(slot) = values.get_mut(i) {
+            *slot = Some(node);
+        }
+    }
+    values.into_iter().next().flatten().unwrap_or(Value::None)
+}
+
+/// The node a runtime diagnostic belongs to: the one with its identity, or
+/// else the nearest one above it (a `structure.each` source reports at the
+/// thing's identity without a copy key), or else the root.
+fn owner(by_id: &BTreeMap<Rc<str>, usize>, identity: &str) -> usize {
+    let mut at = identity;
+    loop {
+        if let Some(i) = by_id.get(at) {
+            return *i;
+        }
+        match at.rfind('/') {
+            Some(cut) => at = &at[..cut],
+            None => return 0,
+        }
+    }
+}
+
+/// Paths whose effect reaches past the thing's own drawing and never enter
+/// `properties` (08 §9.2 item 2), with `existence.mounted`, which `mounted`
+/// carries, and the `structure.*` paths.
+fn canvas_inert(path: &str) -> bool {
+    const PREFIXES: [&str; 6] = [
+        "system.",
+        "navigation.",
+        "motion.",
+        "interaction.focus.",
+        "accessibility.live-region.",
+        "structure.",
+    ];
+    PREFIXES.iter().any(|p| path.starts_with(p))
+        || path == "content.embedded"
+        || path.starts_with("content.embedded.")
+        || matches!(
+            path,
+            "accessibility.semantics.modal"
+                | "content.video.playing"
+                | "content.audio.playing"
+                | "existence.mounted"
+        )
+}
+
+/// A mounted thing's `properties` (08 §9.2 item 1): every leaf and mode
+/// group a source writes, by path, with its resolved value.
+fn properties(cx: &mut Cx<'_>, g: &mut G, r: ThingRef) -> Value {
+    let program = cx.w.program.clone();
+    let Some(def) = cx.w.thing(r).and_then(|t| program.def(t.def)) else {
+        return Value::record(Record::new());
+    };
+    let origin = cx.w.thing_origin(r);
+    let mut out = Record::new();
+    for &leaf in def.leaves.leaves() {
+        if canvas_inert(leaf.path()) || def.leaves.of(leaf).is_empty() {
+            continue;
+        }
+        let Some(value) = props::assigned(cx, g, r, leaf, true) else { continue };
+        match plain(cx, &value) {
+            Some(value) => out.insert(Rc::from(leaf.path()), value),
+            None => cx.w.report(
+                "R7015",
+                format!("`{}` holds an `expr` value, which the canvas does not take.", leaf.path()),
+                origin.clone(),
+            ),
+        }
+    }
+    Value::record(out)
+}
+
+/// A value as `properties` holds it: a thing as its node's `id`; `None` for
+/// a value holding an `expr` (08 §9.1 item 4).
+fn plain(cx: &Cx<'_>, value: &Value) -> Option<Value> {
+    Some(match value {
+        Value::Expr(_) => return None,
+        Value::Thing(r) => cx.w.thing(*r).map_or(Value::None, |t| Value::text(&t.identity)),
+        Value::List(items) => {
+            Value::list(items.iter().map(|item| plain(cx, item)).collect::<Option<Vec<_>>>()?)
+        }
+        Value::Record(fields) => {
+            let mut out = Record::new();
+            for (key, item) in fields.iter() {
+                out.insert(key.clone(), plain(cx, item)?);
+            }
+            Value::record(out)
+        }
+        other => other.clone(),
+    })
+}
+
+/// A `data.binding` source on the canvas (08 §9.1 item 3): `value` from
+/// `scope.data`, else the sample's `value` or first page, else the empty
+/// value; `status` from `scope.statuses`, else `ready` or `empty` by the
+/// value; the sample's `error` while the status is `error`; `more`,
+/// `reloading` and `paging` false. The arguments are evaluated in the
+/// source's scope and sample expressions read them as `$arguments`
+/// (04 §9 item 5); delays are ignored.
+pub(crate) fn source(cx: &mut Cx<'_>, g: &mut G, site: Site, index: usize) -> EvalResult<Value> {
+    let program = cx.w.program.clone();
+    let decl =
+        cx.w.site_def(site)
+            .and_then(|d| program.def(d))
+            .and_then(|d| d.layer.sources.get(index))
+            .ok_or_else(|| EvalError::new("R7011", "The thing is not mounted."))?;
+    let name = decl.member.clone().unwrap_or_else(|| Rc::from(""));
+    let member = program.data.get(&name);
+    let result = member.map_or(Type::Any, |m| m.result.clone());
+    let unfolded = program.types.unfold(&result);
+    let empty = match unfolded {
+        Type::List(_) => Value::list(Vec::new()),
+        Type::Map(_) => Value::record(Record::new()),
+        _ => Value::None,
+    };
+    let fields = crate::eval::source_record(&unfolded);
+    let finish = |value: Value, status: &str, error: Value| {
+        let out = record(vec![
+            ("value", value),
+            ("status", Value::symbol(status)),
+            ("error", error),
+            ("more", Value::Boolean(false)),
+            ("reloading", Value::Boolean(false)),
+            ("paging", Value::Boolean(false)),
+        ]);
+        evaluate::convert(out, &fields, &program.types)
+    };
+    let Some(member) = member.filter(|_| !decl.unloaded) else {
+        return finish(empty, "empty", Value::None);
+    };
+    let mut arguments = Record::new();
+    for (param, _) in &member.params {
+        let value = match decl.args.iter().find(|(n, _)| n == param) {
+            Some((_, e)) => props::eval_at(cx, g, site, e)?,
+            None => Value::None,
+        };
+        arguments.insert(param.clone(), value);
+    }
+    let arguments = Value::record(arguments);
+    let origin = cx.w.site_origin(site);
+    let value_type = match &fields {
+        Type::Record(f) => f.first().map_or(Type::Any, |f| f.ty.clone()),
+        _ => Type::Any,
+    };
+    let canvas = cx.w.canvas.as_ref();
+    let given = canvas.and_then(|c| c.data.get(&name).cloned());
+    let status = canvas.and_then(|c| match c.statuses.get(&name) {
+        Some(Value::Symbol(s)) if matches!(&**s, "empty" | "loading" | "ready" | "error") => Some(s.clone()),
+        _ => None,
+    });
+    let sample = program.samples.get(&name).cloned().unwrap_or_default();
+    let option = |key: &str| sample.iter().find(|(k, _)| &**k == key).map(|(_, v)| v.clone());
+    let mut value = None;
+    if let Some(given) = given {
+        match evaluate::convert(given, &value_type, &program.types) {
+            Ok(v) => value = Some(v),
+            Err(error) => cx.w.report(
+                error.code,
+                format!("The `scope.data` value of `{name}` does not fit its source: {}", error.message),
+                Some(origin.clone()),
+            ),
+        }
+    }
+    if value.is_none() {
+        let from_sample = match (option("value"), option("pages")) {
+            (Some(v), _) => Some(sample_value(cx, g, site, &arguments, &v)?),
+            (None, Some(pages)) => match sample_value(cx, g, site, &arguments, &pages)? {
+                Value::List(pages) => pages.first().cloned(),
+                _ => None,
+            },
+            _ => None,
+        };
+        if let Some(v) = from_sample {
+            value = Some(evaluate::convert(v, &value_type, &program.types)?);
+        }
+    }
+    let value = value.unwrap_or(empty);
+    let status: Rc<str> = status.unwrap_or_else(|| {
+        let is_empty = match &value {
+            Value::None => true,
+            Value::List(items) => items.is_empty(),
+            Value::Record(fields) => fields.iter().next().is_none(),
+            _ => false,
+        };
+        Rc::from(if is_empty { "empty" } else { "ready" })
+    });
+    let error = if &*status == "error" {
+        match option("error") {
+            Some(e) => sample_value(cx, g, site, &arguments, &e)?,
+            None => record(vec![("kind", Value::symbol("unknown")), ("message", Value::text(""))]),
+        }
+    } else {
+        Value::None
+    };
+    finish(value, &status, error)
+}
+
+/// A sample option's value with `$arguments` bound (04 §9 item 5).
+fn sample_value(
+    cx: &mut Cx<'_>,
+    g: &mut G,
+    site: Site,
+    arguments: &Value,
+    value: &Value,
+) -> EvalResult<Value> {
+    let mut locals = Locals::new();
+    locals.bind(Rc::from("arguments"), arguments.clone());
+    let mut scope = Scope { cx, g, site, event: None };
+    evaluate::value(value, &mut locals, &mut scope)
+}

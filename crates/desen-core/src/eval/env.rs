@@ -157,6 +157,12 @@ pub trait Env {
     /// `check-value(key, source)` (05 §15.9); the checker implements it.
     fn check_value(&mut self, key: &str, source: &str) -> EvalResult<Value>;
 
+    /// `expand(document, root, scope)` (05 §15.9, 08 §9): the root's
+    /// `desen::CanvasNode` and the bytes of canonical text compiled for it,
+    /// 0 when the engine had them compiled (05 §14.8 item 1). The runtime
+    /// implements it.
+    fn expand(&mut self, document: &Value, root: &str, scope: &Value) -> EvalResult<(Value, u64)>;
+
     /// Charges `cost` VM steps (05 §13.4, 07 §4.4); fails with R7201 when
     /// the budget is spent.
     fn step(&mut self, cost: u64) -> EvalResult<()>;

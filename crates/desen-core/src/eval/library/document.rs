@@ -1,5 +1,5 @@
 //! `logic.functions.document` (spec 05 §15.9): package documents
-//! (`parse-package`, `format-package`) and single values (reading and
+//! (`parse-package`, `format-package`, `expand`) and single values (reading and
 //! writing expressions, values and keys, and `check-value`).
 
 use std::rc::Rc;
@@ -256,6 +256,13 @@ pub(super) fn call(ev: &mut Eval<'_>, a: &Args<'_, '_>) -> EvalResult<Value> {
         "check-value" => {
             a.arity(2, 2)?;
             ev.env.check_value(a.text(0)?, a.text(1)?)
+        }
+        "expand" => {
+            a.arity(3, 3)?;
+            let (node, bytes) = ev.env.expand(a.value(0)?, a.text(1)?, a.value(2)?)?;
+            ev.env.step(bytes.div_ceil(16))?;
+            limits::check_nesting(&node)?;
+            Ok(node)
         }
         _ => Err(EvalError::new("D2602", format!("There is no function `{}`.", a.name))),
     }

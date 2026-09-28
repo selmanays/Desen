@@ -124,8 +124,12 @@ impl Caster<'_> {
             Type::Expr => keep(matches!(value, Value::Expr(_))),
             Type::Image | Type::Vector | Type::Font => keep(matches!(value, Value::Symbol(_))),
             Type::File => keep(matches!(value, Value::File(_))),
+            // A source or handle value is the record of its fields (05 §3.5);
+            // only the canvas makes them (08 §9.1 item 3).
+            Type::Source(inner) => self.cast(value, &source_record(inner), depth + 1),
+            Type::Handle(inner) => self.cast(value, &handle_record(inner), depth + 1),
             // No runtime values of these kinds reach the evaluator.
-            Type::Action | Type::Source(_) | Type::Handle(_) | Type::Stream(_) => None,
+            Type::Action | Type::Stream(_) => None,
             Type::List(element) => match value {
                 Value::List(items) => self.each_item(value, items, element, depth),
                 _ => None,
@@ -184,6 +188,47 @@ impl Caster<'_> {
         }
         if self.mode == Mode::Fits { Some(value.clone()) } else { Some(Value::list(out)) }
     }
+}
+
+fn error_record() -> Type {
+    Type::record([
+        (Rc::from("kind"), Type::Symbol),
+        (Rc::from("message"), Type::Text),
+        (Rc::from("code"), Type::optional(Type::Number)),
+    ])
+}
+
+/// The fields of `source<R>` (05 §3.5): `value` is R for a list, map or
+/// optional R, else `R?`.
+pub fn source_record(result: &Type) -> Type {
+    let value = match result {
+        Type::List(_) | Type::Map(_) | Type::Optional(_) => result.clone(),
+        other => Type::optional(other.clone()),
+    };
+    Type::record([
+        (Rc::from("value"), value),
+        (Rc::from("status"), Type::symbols(["empty", "loading", "ready", "error"])),
+        (Rc::from("error"), Type::optional(error_record())),
+        (Rc::from("more"), Type::Boolean),
+        (Rc::from("reloading"), Type::Boolean),
+        (Rc::from("paging"), Type::Boolean),
+    ])
+}
+
+/// The fields of `handle<T>` (05 §3.5).
+fn handle_record(result: &Type) -> Type {
+    let (result, last) = match result {
+        Type::Stream(chunk) => (Type::None, Type::optional((**chunk).clone())),
+        other => (Type::optional(other.clone()), Type::None),
+    };
+    Type::record([
+        (Rc::from("id"), Type::Text),
+        (Rc::from("status"), Type::symbols(["pending", "streaming", "success", "error", "cancelled"])),
+        (Rc::from("progress"), Type::optional(Type::Number)),
+        (Rc::from("result"), result),
+        (Rc::from("last"), last),
+        (Rc::from("error"), Type::optional(error_record())),
+    ])
 }
 
 /// A type test pattern (05 §10 item 2): the value matches when the `any`

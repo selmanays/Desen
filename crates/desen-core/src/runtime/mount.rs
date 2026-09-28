@@ -209,9 +209,14 @@ fn add_copy(
     g.set_eager(mounted, true);
     let is_root = cx.w.slot(slot).is_some_and(|s| s.parent.is_none());
     let declared = def.map_or(&[][..], |d| declared_params(&program, d, is_root));
+    // On the canvas the root's parameters are cells its scope starts
+    // (08 §9.1 item 1).
+    let canvas_root = is_root && cx.w.canvas.is_some();
     let mut params = Vec::with_capacity(declared.len());
     for (index, param) in declared.iter().enumerate() {
-        let node = if def.is_some_and(|d| own_bind_cell(&program, d, param)) {
+        let node = if canvas_root {
+            g.cell(Value::None)
+        } else if def.is_some_and(|d| own_bind_cell(&program, d, param)) {
             // A `bind` parameter without an argument is the instance's own
             // cell, starting at its default (03 §4.3 item 7).
             let start = match &param.default {
@@ -225,9 +230,67 @@ fn add_copy(
         params.push(node);
     }
     if let Some(c) = cx.w.copy_mut(copy) {
-        c.params = params;
+        c.params = params.clone();
+    }
+    if canvas_root && let Some(def) = def {
+        for (param, cell) in declared.iter().zip(params) {
+            let value = root_argument(cx, g, copy, def, param);
+            g.write(cell, value);
+        }
     }
     copy
+}
+
+/// A root parameter's value on the canvas (08 §9.1 item 1): `scope.arguments`,
+/// then 03 §6's order: the `structure.example` field, the default, `none`
+/// for an optional parameter, the type's zero value. A required parameter
+/// with none of them leaves the root without children (D3804).
+fn root_argument(cx: &mut Cx<'_>, g: &mut G, copy: CopyId, def: DefId, param: &ParamDecl) -> Value {
+    let program = cx.w.program.clone();
+    let site = Site::Copy(copy, LayerKind::Own);
+    let origin = cx.w.site_origin(site);
+    let given = cx.w.canvas.as_ref().and_then(|c| c.arguments.get(&param.name).cloned());
+    let example = match program.def(def).and_then(|d| d.example.clone()) {
+        Some(example) => match eval_at(cx, g, site, &example) {
+            Ok(Value::Record(fields)) => fields.get(&param.name).cloned(),
+            _ => None,
+        },
+        None => None,
+    };
+    let default = match &param.default {
+        Some(default) => match eval_at(cx, g, site, default) {
+            Ok(value) => Some(value),
+            Err(error) => {
+                let message = format!("The default of `${}` failed: {}", param.name, error.message);
+                cx.w.report(error.code, message, Some(origin.clone()));
+                None
+            }
+        },
+        None => None,
+    };
+    for (from, value) in [("scope.arguments", given), ("structure.example", example), ("default", default)] {
+        let Some(value) = value.filter(|v| !v.is_none()) else { continue };
+        match evaluate::convert(value, &param.ty, &program.types) {
+            Ok(value) => return value,
+            Err(error) => cx.w.report(
+                error.code,
+                format!("The `{from}` value of `${}` does not fit its type: {}", param.name, error.message),
+                Some(origin.clone()),
+            ),
+        }
+    }
+    if param.ty.is_optional() {
+        return Value::None;
+    }
+    match props::zero_of(cx, &param.ty) {
+        Some(zero) => zero,
+        None => {
+            if let Some(canvas) = cx.w.canvas.as_mut() {
+                canvas.missing = true;
+            }
+            Value::None
+        }
+    }
 }
 
 /// The parameters a copy of `def` binds: its template's, or a screen
@@ -304,7 +367,7 @@ fn slot_step(cx: &Cx<'_>, slot: &Slot, def: DefId) -> String {
     }
 }
 
-fn identity_of(cx: &Cx<'_>, slot: &Slot, key: &Value, def: DefId) -> Rc<str> {
+pub(crate) fn identity_of(cx: &Cx<'_>, slot: &Slot, key: &Value, def: DefId) -> Rc<str> {
     let mut text = slot_step(cx, slot, def);
     if cx.w.program.def(def).is_some_and(|d| d.repeat.is_some()) {
         text.push('[');
@@ -416,6 +479,15 @@ pub(crate) fn mount(cx: &mut Cx<'_>, g: &mut G, copy: CopyId) -> Option<ThingRef
         let derived: Vec<_> = (0..derived_count)
             .map(|index| cx.derived(g, NodeKind::Derived { thing: r, layer: *layer, index }))
             .collect();
+        // Data sources exist on the canvas only (`compile::support`).
+        let source_count = if cx.w.canvas.is_some() {
+            program.def(*layer_def).map_or(0, |d| d.layer.sources.len())
+        } else {
+            0
+        };
+        let sources: Vec<_> = (0..source_count)
+            .map(|index| cx.derived(g, NodeKind::DataSource { thing: r, layer: *layer, index }))
+            .collect();
         if let Some(t) = cx.w.thing_mut(r) {
             let nodes = match layer {
                 LayerKind::Template => &mut t.template_decls,
@@ -423,6 +495,7 @@ pub(crate) fn mount(cx: &mut Cx<'_>, g: &mut G, copy: CopyId) -> Option<ThingRef
             };
             nodes.params = params;
             nodes.derived = derived;
+            nodes.sources = sources;
         }
         if !init_locals(cx, g, r, *layer, *layer_def) {
             discard(cx, g, r);
@@ -430,15 +503,24 @@ pub(crate) fn mount(cx: &mut Cx<'_>, g: &mut G, copy: CopyId) -> Option<ThingRef
         }
     }
     super::props::hold_binds(cx, g, r);
+    // The canvas runs no trigger and no lifecycle event (08 §9.1 item 3).
+    let canvas = cx.w.canvas.is_some();
     for (layer, layer_def) in &layers {
-        let Some(d) = program.def(*layer_def) else { continue };
+        let Some(d) = program.def(*layer_def).filter(|_| !canvas) else { continue };
         for (line, handler) in d.layer.handlers.iter().enumerate() {
             if let HandlerKind::When { changes, .. } = handler.kind {
                 super::watch::add(cx, g, r, *layer, line, changes);
             }
         }
     }
-    dispatch::lifecycle(cx, g, r, "lifecycle.create");
+    if !canvas {
+        dispatch::lifecycle(cx, g, r, "lifecycle.create");
+    }
+    // A canvas root whose required parameter found no value has no
+    // children (08 §9.1 item 1).
+    if canvas && slot.parent.is_none() && cx.w.canvas.as_ref().is_some_and(|c| c.missing) {
+        return Some(r);
+    }
 
     // Children: a template's children for an instance; the fill things
     // instead of a placeholder's own children when the instance has any.
@@ -453,7 +535,9 @@ pub(crate) fn mount(cx: &mut Cx<'_>, g: &mut G, copy: CopyId) -> Option<ThingRef
     for child in children {
         add_slot(cx, g, Some(r), Some(lexical), child);
     }
-    dispatch::lifecycle(cx, g, r, "lifecycle.mount");
+    if !canvas {
+        dispatch::lifecycle(cx, g, r, "lifecycle.mount");
+    }
     Some(r)
 }
 
@@ -491,7 +575,26 @@ fn init_locals(cx: &mut Cx<'_>, g: &mut G, r: ThingRef, layer: LayerKind, layer_
     for local in &d.layer.locals {
         let mut value = None;
         let mut address = None;
-        if let Some(key) = &local.persist {
+        // On the canvas a local starts from `scope.states`, else its default
+        // (08 §9.1 item 3); nothing is stored.
+        let given = cx.w.canvas.as_ref().and_then(|c| {
+            let key = format!("{}@state.local:${}", identity.identity, local.name);
+            c.states.get(key.as_str()).cloned()
+        });
+        if let Some(given) = given {
+            match evaluate::convert(given, &local.ty, &program.types) {
+                Ok(v) => value = Some(v),
+                Err(error) => cx.w.report(
+                    error.code,
+                    format!(
+                        "The `scope.states` value of `${}` does not fit its type: {}",
+                        local.name, error.message
+                    ),
+                    Some(identity.clone()),
+                ),
+            }
+        }
+        if let Some(key) = local.persist.as_ref().filter(|_| cx.w.canvas.is_none()) {
             let chain = key_chain(cx, r);
             let at = persist::address(&program.owner, &program.name, key, &chain);
             address = Some(at);
@@ -690,7 +793,9 @@ fn strip_thing(cx: &mut Cx<'_>, g: &mut G, t: &mut ThingRec) {
     let caches =
         t.leaves.values().chain(t.effective.values()).chain(t.lines.values()).chain(t.spreads.values());
     let holds = t.holds.values().map(|(id, _)| id);
-    for id in t.own.derived.iter().chain(&t.template_decls.derived).chain(caches).chain(holds) {
+    let sources = t.own.sources.iter().chain(&t.template_decls.sources);
+    for id in t.own.derived.iter().chain(&t.template_decls.derived).chain(sources).chain(caches).chain(holds)
+    {
         cx.remove_node(g, *id);
     }
     t.leaves.clear();
@@ -786,6 +891,9 @@ pub(crate) fn revive_thing(cx: &mut Cx<'_>, g: &mut G, r: ThingRef, mut rec: Thi
     for (layer, nodes) in [(LayerKind::Own, &mut rec.own), (LayerKind::Template, &mut rec.template_decls)] {
         for (index, node) in nodes.derived.iter_mut().enumerate() {
             *node = cx.derived(g, NodeKind::Derived { thing: r, layer, index });
+        }
+        for (index, node) in nodes.sources.iter_mut().enumerate() {
+            *node = cx.derived(g, NodeKind::DataSource { thing: r, layer, index });
         }
         if !nodes.params.is_empty() {
             nodes.params = params.clone();

@@ -124,8 +124,8 @@ impl Scope<'_, '_> {
     }
 
     /// `$name` along the lexical chain (05 §6.1 items 3–4). A data source
-    /// (`data.binding`) is not a name here: loading rejects a package that
-    /// declares one (`compile::support`).
+    /// (`data.binding`) is a name on the canvas only: loading rejects a
+    /// package that declares one (`compile::support`).
     pub fn lookup(&mut self, name: &str) -> EvalResult<Value> {
         match self.find_var(name) {
             Some(id) => self.read(id),
@@ -183,8 +183,16 @@ impl Scope<'_, '_> {
                 LayerKind::Own => match f.thing.and_then(|r| w.thing(r)) {
                     Some(t) => (t.def, Some(&t.own), false),
                     None => {
-                        frame = lexical_parent(w, &f);
-                        continue;
+                        // A root copy before its thing exists still has its
+                        // parameters (its `existence.mounted` reads them).
+                        let root = f.copy.and_then(|c| w.copy(c)).and_then(|c| w.slot(c.slot));
+                        match root.filter(|s| s.parent.is_none()) {
+                            Some(slot) => (slot.def, None, true),
+                            None => {
+                                frame = lexical_parent(w, &f);
+                                continue;
+                            }
+                        }
                     }
                 },
             };
@@ -218,6 +226,9 @@ impl Scope<'_, '_> {
                 if let Some(i) = layer.derived.iter().position(|d| &*d.name == name) {
                     return nodes.derived.get(i).copied().map(VarRef::Derived);
                 }
+                if let Some(i) = layer.sources.iter().position(|s| &*s.name == name) {
+                    return nodes.sources.get(i).copied().map(VarRef::Derived);
+                }
             }
             if file_boundary {
                 return None;
@@ -237,6 +248,23 @@ impl Scope<'_, '_> {
         }
     }
 
+    /// A global readout on the canvas (08 §9.1 item 3): `responsive.*` and
+    /// `system.window.*` come from the scope's environment like in a running
+    /// package; any other is forced, else `data.package.files` is the
+    /// document's files and the rest read as in a running package. `None`
+    /// outside the canvas, and for a per-thing readout, whose forced value
+    /// its cell starts with (`props::readout_cell`).
+    fn canvas_readout(&self, r: ThingRef, path: &'static str) -> Option<Value> {
+        let canvas = self.cx.w.canvas.as_ref()?;
+        if !is_global(path) || path.starts_with("responsive.") || path.starts_with("system.window.") {
+            return None;
+        }
+        let identity = self.cx.w.thing(r)?.identity.clone();
+        canvas
+            .forced(&identity, path)
+            .or_else(|| (path == "data.package.files").then(|| canvas.files.clone()))
+    }
+
     /// The thing `self` would be for identity comparisons (05 §6.5): the
     /// site's thing, or the parent a copy would mount under.
     fn reference_thing(&self) -> Option<ThingRef> {
@@ -253,6 +281,9 @@ fn decl_node(layer: &Layer, nodes: &super::world::DeclNodes, name: &str, params:
     }
     if let Some(i) = layer.derived.iter().position(|d| &*d.name == name) {
         return nodes.derived.get(i).copied();
+    }
+    if let Some(i) = layer.sources.iter().position(|s| &*s.name == name) {
+        return nodes.sources.get(i).copied();
     }
     None
 }
@@ -390,7 +421,9 @@ impl Env for Scope<'_, '_> {
                     if entry.ty.is_some_and(|t| t.starts_with('(')) {
                         return Err(EvalError::new("D2505", format!("`{path}` is read by calling it.")));
                     }
-                    if is_global(entry.path) {
+                    if let Some(value) = self.canvas_readout(r, entry.path) {
+                        value
+                    } else if is_global(entry.path) {
                         super::props::global(self.cx, self.g, entry.path)?
                     } else {
                         super::props::readout(self.cx, self.g, r, entry.path)?
@@ -422,6 +455,14 @@ impl Env for Scope<'_, '_> {
         if entry.layout {
             let epoch = self.cx.w.layout_epoch;
             self.read(epoch)?;
+        }
+        // The canvas runs before layout: a parameterized readout is forced
+        // or answered as without layout (08 §9.1 item 3).
+        let identity = self.cx.w.thing(r).map(|t| t.identity.clone());
+        if let Some(value) =
+            self.cx.w.canvas.as_ref().zip(identity).and_then(|(c, identity)| c.forced(&identity, entry.path))
+        {
+            return Ok(value);
         }
         match self.cx.host.readout_call(r, path, args) {
             Some(result) => result,
@@ -468,6 +509,10 @@ impl Env for Scope<'_, '_> {
 
     fn check_value(&mut self, key: &str, source: &str) -> EvalResult<Value> {
         Ok(crate::check::check_value(key, source).to_value())
+    }
+
+    fn expand(&mut self, document: &Value, root: &str, scope: &Value) -> EvalResult<(Value, u64)> {
+        super::canvas::expand(document, root, scope)
     }
 
     fn step(&mut self, cost: u64) -> EvalResult<()> {

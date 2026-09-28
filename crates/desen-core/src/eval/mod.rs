@@ -36,7 +36,7 @@ mod text;
 #[cfg(test)]
 mod tests;
 
-pub use cast::{convert, fits, type_test, zero};
+pub use cast::{convert, fits, source_record, type_test, zero};
 pub use env::{Env, EvalError, EvalResult, Locals};
 pub use library::{diagnostic_value, unimplemented_call};
 /// What the binding adapter's typed JSON shares with the library (04 §10).

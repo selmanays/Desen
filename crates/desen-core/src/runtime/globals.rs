@@ -7,8 +7,8 @@
 use std::rc::Rc;
 
 use desen_frame::message::{
-    ClipboardFormat, ColorScheme, Contrast, Direction, EnvironmentValues, Insets, Modality, Os, Permission,
-    Permissions, PointerKind, ShellKind, Viewport,
+    ClipboardFormat, ColorScheme, Contrast, Direction, EnvironmentUpdate, EnvironmentValues, Insets,
+    Modality, Os, Permission, Permissions, PointerKind, ShellKind, Viewport,
 };
 
 use super::world::PackageFiles;
@@ -316,6 +316,107 @@ pub fn navigation_history(screen: &str) -> Value {
         ("screen", Value::text(screen)),
         ("arguments", Value::record(Record::new())),
     ])])
+}
+
+/// The fields a partial `desen::Environment` record (05 §4) writes, as an
+/// update over another environment: a missing or `none` field follows the
+/// environment under it. The record fits the type (a cast made it so).
+pub fn environment_update(env: &Value, under: &EnvironmentValues) -> EnvironmentUpdate {
+    let field = |value: &Value, name: &str| -> Value {
+        match value {
+            Value::Record(r) => r.get(name).cloned().unwrap_or(Value::None),
+            _ => Value::None,
+        }
+    };
+    let number = |v: Value| match v {
+        Value::Number(x) => Some(x),
+        _ => None,
+    };
+    let boolean = |v: Value| match v {
+        Value::Boolean(b) => Some(b),
+        _ => None,
+    };
+    let symbol = |v: Value| match v {
+        Value::Symbol(s) => Some(s),
+        _ => None,
+    };
+    let mut out = EnvironmentUpdate::default();
+    let viewport = field(env, "viewport");
+    if let (Some(width), Some(height)) =
+        (number(field(&viewport, "width")), number(field(&viewport, "height")))
+    {
+        let insets = field(&viewport, "safe-area");
+        let safe_area = match insets {
+            Value::Record(_) => Insets {
+                top: number(field(&insets, "top")).unwrap_or(0.0),
+                right: number(field(&insets, "right")).unwrap_or(0.0),
+                bottom: number(field(&insets, "bottom")).unwrap_or(0.0),
+                left: number(field(&insets, "left")).unwrap_or(0.0),
+            },
+            _ => under.viewport.safe_area,
+        };
+        out.viewport = Some(Viewport { width, height, safe_area });
+    }
+    out.density = number(field(env, "density"));
+    out.pointer = symbol(field(env, "pointer")).and_then(|p| match &*p {
+        "coarse" => Some(PointerKind::Coarse),
+        "fine" => Some(PointerKind::Fine),
+        "no-pointer" => Some(PointerKind::NoPointer),
+        _ => None,
+    });
+    let input = field(env, "input");
+    out.touch = boolean(field(&input, "touch"));
+    out.hover = boolean(field(&input, "hover"));
+    out.keyboard = boolean(field(&input, "keyboard"));
+    out.modality = symbol(field(&input, "modality")).and_then(|m| match &*m {
+        "pointer" => Some(Modality::Pointer),
+        "touch" => Some(Modality::Touch),
+        "keyboard" => Some(Modality::Keyboard),
+        _ => None,
+    });
+    let platform = field(env, "platform");
+    out.os = symbol(field(&platform, "os")).and_then(|os| match &*os {
+        "macos" => Some(Os::Macos),
+        "windows" => Some(Os::Windows),
+        "linux" => Some(Os::Linux),
+        "ios" => Some(Os::Ios),
+        "android" => Some(Os::Android),
+        "other" => Some(Os::Other),
+        _ => None,
+    });
+    out.shell = symbol(field(&platform, "shell")).and_then(|s| match &*s {
+        "web" => Some(ShellKind::Web),
+        "native" => Some(ShellKind::Native),
+        _ => None,
+    });
+    let preference = field(env, "preference");
+    out.color_scheme = symbol(field(&preference, "color-scheme")).and_then(|c| match &*c {
+        "light" => Some(ColorScheme::Light),
+        "dark" => Some(ColorScheme::Dark),
+        _ => None,
+    });
+    out.locale = symbol(field(&preference, "locale")).map(|l| l.to_string());
+    out.direction = symbol(field(&preference, "direction")).and_then(|d| match &*d {
+        "ltr" => Some(Direction::Ltr),
+        "rtl" => Some(Direction::Rtl),
+        _ => None,
+    });
+    out.time_zone = match field(&preference, "time-zone") {
+        Value::Text(zone) => Some(zone.to_string()),
+        _ => None,
+    };
+    out.reduced_motion = boolean(field(&preference, "reduced-motion"));
+    out.reduced_transparency = boolean(field(&preference, "reduced-transparency"));
+    out.contrast = symbol(field(&preference, "contrast")).and_then(|c| match &*c {
+        "standard" => Some(Contrast::Standard),
+        "more" => Some(Contrast::More),
+        _ => None,
+    });
+    out.text_scale = number(field(&preference, "text-scale"));
+    let window = field(env, "window");
+    out.window_focused = boolean(field(&window, "focused"));
+    out.fullscreen = boolean(field(&window, "fullscreen"));
+    out
 }
 
 /// A `desen::Environment` record (05 §4) of the environment values.
