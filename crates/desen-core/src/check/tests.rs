@@ -1004,6 +1004,25 @@ fn check_value_accepts_panel_values() {
     }
 }
 
+/// 05 §15.9 check-value (pin): a one-segment key is an argument. Its value
+/// is read as an argument value and its kind is checked, but with no
+/// package the parameter's type is unknown, so it is `any`: every value
+/// fits and the key gets no D2102. A value that does not parse, or a whole
+/// `none`, is still an error.
+#[test]
+fn check_value_reads_an_argument_without_its_type() {
+    for source in ["\"Save\"", "12", "true", "$tool == select", "{ a: 1 }", "[1, 2]", "#0D99FF", "fill"] {
+        let checked = check_value("label", source);
+        assert!(checked.value.is_some(), "{source}");
+        assert!(checked.diagnostics.is_empty(), "{source}:\n{}", show(&checked.diagnostics));
+    }
+    for (source, code) in [("\"open", "D0014"), ("1 +", "D0102"), ("none", "D2112"), ("trim(1)", "D2601")] {
+        let checked = check_value("label", source);
+        let codes: Vec<&str> = checked.diagnostics.iter().map(|d| d.code).collect();
+        assert!(codes.contains(&code), "{source}: {codes:?}");
+    }
+}
+
 /// Every schema default is a valid value of its own row (schema/00 §6.2).
 #[test]
 fn every_schema_default_checks() {
