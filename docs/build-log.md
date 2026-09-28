@@ -4,6 +4,12 @@ MVP'nin inşası sırasında yapılanların kısa kaydı. En yeni kayıt en üst
 
 ## 2026-09-28
 
+**23:36 — MVP 1, aşama 3: page ve thing oluşturmak, yeniden adlandırmak, silmek.**
+- Pages başlığında + Screen ve + Template var: `create` engine'in adıyla bir page doğuruyor ve açıyor, seçim kalkıyor. Açık page'in satırındaki "×" eski playground'daki gibi bir kez daha soruyor ve page'i tek bir `delete` ile siliyor; sonra açılış page'i açılıyor. Son page silinmiyor. Kurucunun istediği bu özellik bir yeniden yazımda kaybolmuştu.
+- Properties'in başında Name satırı var: `rename`. Page'in root'unu yeniden adlandırmak page'i yeniden adlandırıyor; 08 §8.10 madde 5 bunu yazıyor. Toolbar'daki Delete düzenlenen thing'i siliyor, root'ta kapalı. `types.dsn` kalktı.
+- Spec: 08 §8.2 madde 2 ve 05 §15.9 aynı şeyi söylüyor: açık page silinince açılış page'i açılır ve seçim kalkar. Engine başka bir page'in seçili thing'ini tutuyordu; artık kaldırıyor. Başka bir page'in adına yeniden adlandırmak artık "harf büyüklüğü" hatası değil, "zaten var" diyor.
+- Testler: sekiz yeni playground testi ve iki genişleyen core testi temel commit'te başarısız, dalda geçiyor. Bu container'da seçim değişimi medyanı temelde 5,4, dalda 5,4–5,8 ms; commit temelde 34, dalda 38–41 ms. Engine aynı; fark playground'un büyüyen belgesinden.
+
 **23:20 — MVP 1, aşama V: uydurma ekran boyutu yok (engine kısmı; playground kısmı durdu).**
 - `expand` bir engine'den çağrılınca `scope.environment`'ın eksik alanları o engine'in environment'ını alıyor (editor'de cihazınki) ve environment değişince çizim yeniden hesaplanıyor; engine yoksa DEFAULT_ENVIRONMENT. İç içe canvas dıştaki çizimin environment'ını alıyor. `expand` artık *env* ([08](language/08-document-editor.md) §9.1 madde 3 ve 7, [05](language/05-expressions-types-functions.md) §14.5, [07](language/07-runtime.md) §17).
 - Canvas'ta global readout'lar sadece `"*"` ile zorlanıyor; schema/00 §10 madde 5 ve 9, 08 §9.1 madde 3 aynı şeyi söylüyor. Aşama 0'ın incelemesindeki atıf ve mvp.md boşlukları kapandı.

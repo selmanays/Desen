@@ -3,9 +3,9 @@ thing page-item
   layout.flow: horizontal
   appearance.fill.color: $current ? #DCEEFF : none
   appearance.border.radius: 4
-  events.custom: [press]
+  events.custom: [press, remove]
   structure.template: true
-  structure.parameters: { $current: boolean = false, $label: text }
+  structure.parameters: { $current: boolean = false, $label: text, $removable: boolean = false }
   structure.example: { label: "screens/home.dsn" }
 
   thing name
@@ -21,3 +21,18 @@ thing page-item
     interaction.cursor: pointer
     accessibility.role: button
     accessibility.state.current: $current
+
+  // deleting a page asks once more, since there is no undo; the question goes with the row when another page opens
+  thing remove
+    existence.mounted: $removable
+    layout.distribution.padding.horizontal: 8
+    layout.distribution.padding.vertical: 4
+    content.text.value: $asking ? "Delete" : "×"
+    content.text.size: 12
+    content.text.fill: $asking ? #F24822 : #6B6B6B
+    interaction.pointer.click: if $asking then emit remove else set $asking = true
+    interaction.focus.focusable: true
+    interaction.cursor: pointer
+    state.local: { $asking: boolean = false }
+    accessibility.role: button
+    accessibility.label: $asking ? "Confirm deleting {$label}" : "Delete {$label}"

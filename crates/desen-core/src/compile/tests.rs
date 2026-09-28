@@ -52,7 +52,7 @@ fn lowers_the_playground() {
     let def = program.def(page).unwrap();
     assert_eq!(program.identity(def.instance_of.unwrap()), "templates/page-item.dsn#page-item");
     let names: Vec<&str> = def.arguments.iter().map(|(n, _)| &**n).collect();
-    assert_eq!(names, ["current", "label"]);
+    assert_eq!(names, ["current", "label", "removable"]);
     let repeat = def.repeat.as_ref().unwrap();
     assert_eq!((&*repeat.item, repeat.index.as_deref()), ("item", Some("index")));
     assert!(repeat.key.is_some(), "a page is keyed by its name");
@@ -91,7 +91,7 @@ fn covers_leaves_through_groups_aliases_and_composites() {
     let size = playground.layer.props.iter().find(|l| &*l.key == "geometry.size").unwrap();
     assert_eq!(size.whole, [leaf!("geometry.size.width"), leaf!("geometry.size.height")]);
     assert_eq!(size.coverage, 2);
-    let title = find(&program, "screens/playground.dsn#playground/sidebar/pages-panel/title");
+    let title = find(&program, "screens/playground.dsn#playground/sidebar/pages-panel/header/title");
     let padding = program
         .def(title)
         .unwrap()

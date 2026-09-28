@@ -6,7 +6,8 @@ thing tool-button
   content.text.value: $label
   content.text.size: 13
   content.text.vertical-alignment: center
-  content.text.fill: $active ? #FFFFFF : #1E1E1E
+  // a disabled button reads so
+  content.text.fill: match { $active: #FFFFFF, self.existence.enabled: #1E1E1E, _: #B3B3B3 }
   interaction.pointer.click: emit press
   interaction.focus.focusable: true
   interaction.cursor: pointer

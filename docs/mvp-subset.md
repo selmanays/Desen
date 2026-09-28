@@ -39,10 +39,9 @@ Runtime, layout, text, renderer ve shell ise alt kümedir: playground'un kendi `
 | Dosya | Kullanılan |
 |---|---|
 | `package.dsn` | `desen 1` header'ı ([01](language/01-syntax.md) §7.14), `package`, `version`, `engine`, `entry` ([02](language/02-package.md) §5). `uses` ve `renames` yok. |
-| `types.dsn` | `type X` ve `type X key f`, record alanları. `type X = T` yok. |
 | `screens/*.dsn`, `templates/*.dsn` | `thing-file` ([01](language/01-syntax.md) §6.7). |
 
-`contract.dsn`, `variables/`, `samples/`, `assets/`, `packages/` ve `embedded/` yoktur. `.dsn` gramerleri tam parser'dadır; anlamları MVP dışıdır. MVP 2 `contract.dsn`'nin kontrollerini ekledi (Diagnostics).
+`contract.dsn`, `variables/`, `samples/`, `assets/`, `packages/` ve `embedded/` yoktur. Playground `types.dsn` de kullanmaz: type'larını kullandığı yerde satır içinde yazar. `.dsn` gramerleri tam parser'dadır; anlamları MVP dışıdır. MVP 2 `contract.dsn`'nin kontrollerini ekledi (Diagnostics).
 
 **Satırlar.** `thing` satırı ve child'lar, property satırları, sadece instance'larda argument satırları (D3009), yorumlar ve note'lara bağlanmaları ([01](language/01-syntax.md) §3, §6.7). Canonical sıra ve boş satırlar [08](language/08-document-editor.md) §3, §4.1'dedir.
 
@@ -57,7 +56,7 @@ Runtime, layout, text, renderer ve shell ise alt kümedir: playground'un kendi `
 - Runtime'a gerekmeyenler: `/`, `< <= >=`, tuple `match`, `var()`, `parent`, `.parent`, `.$x`, copy key'leri, `alias::`, hole, duration, angle, `%` length, `fr`.
 - `file` değerleri ([05](language/05-expressions-types-functions.md) §3.6): `name`, `type` ve `size` okunur. Bu engine image çözmez; PNG ya da JPEG imzalı bir dosyanın `image` alanını okumak runtime'da R7403'tür.
 
-**Type'lar** ([05](language/05-expressions-types-functions.md) §3–§5): `text`, `number`, `boolean`, `length`, `path`, `time`, `any`, `list<T>`, `map<T>`, `T?`, symbol union, inline record type; package record'ları; engine type'ları `desen::Point`, `desen::Rect`, `desen::SchemaEntry`, `desen::SchemaArgument`, `desen::Diagnostic`, `desen::Package`, `desen::Thing`, `desen::CanvasNode` (keyed, `key id`), `desen::Scope`, `desen::Example` ve `desen::Command` (§4; [08](language/08-document-editor.md) §1, §8.3, §9.2).
+**Type'lar** ([05](language/05-expressions-types-functions.md) §3–§5): `text`, `number`, `boolean`, `length`, `path`, `time`, `any`, `list<T>`, `map<T>`, `T?`, symbol union, inline record type; engine type'ları `desen::Point`, `desen::Rect`, `desen::SchemaEntry`, `desen::SchemaArgument`, `desen::Diagnostic`, `desen::Package`, `desen::Thing`, `desen::CanvasNode` (keyed, `key id`), `desen::Scope`, `desen::Example` ve `desen::Command` (§4; [08](language/08-document-editor.md) §1, §8.3, §9.2).
 
 **Action kelimeleri** ([06](language/06-behavior.md) §2):
 - Kullanılanlar: `set` (lvalue adımları `.f`, `[k]`, `[tree f: v]`; olmayan map key'ini yaratır), `let`, `add … to` (list), `remove … from` (map key'i), `emit N` ve `emit N { … }`, `if … then … else …`, action slot'unda guard `match`, action listeleri (boş `[]` kol değeri dahil).
@@ -79,7 +78,7 @@ Playground'un yazdığı ve okuduğu path'ler, domain'e göre:
 | Domain | Yazılan satırlar | Okunanlar | Kurallar |
 |---|---|---|---|
 | IDENTITY | `identity.id` | `@{…}` araması | [schema/01](language/schema/01-geometry-layout.md) I1 |
-| EXISTENCE | `existence.mounted` (ifade), `.visible` (ifade), `.enabled` | effective `existence.visible` | E1–E3 |
+| EXISTENCE | `existence.mounted` (ifade), `.visible` (ifade), `.enabled` (ifade) | effective `existence.visible`, `.enabled` | E1–E3 |
 | GEOMETRY | `geometry.size` (shorthand), `.width`, `.height` (px, `fill`); `geometry.position` (`relative`, `absolute`), `.x`, `.y`, `.alignment` | `geometry.space.bounds(space)`, `geometry.space.convert(p, from, to)` | G1, G3, G5, G13 |
 | LAYOUT | `layout.flow` (`horizontal`, `vertical`, `overlay`, `free`), `layout.distribution.gap`, `.padding` (group, `horizontal` ve `vertical` alias'ları, `start`, `end`) | `layout.flow`, effective `layout.direction`, `layout.distribution.padding.start`, `.end`, `.top` | L1–L6, L9–L11, L13–L15 |
 | APPEARANCE | `appearance.fill.color`, `appearance.border.width` (group, `top`, `start`, `end`), `.border.color`, `.border.radius`, `appearance.clipping` | — | [schema/02](language/schema/02-appearance-content.md) PA1, PA3, PA4, PA6, PA9, PA10 |

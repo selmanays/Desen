@@ -69,7 +69,7 @@ fn playground_files() -> Vec<(String, String)> {
 #[test]
 fn playground_is_canonical() {
     let files = playground_files();
-    assert!(files.len() >= 8);
+    assert!(files.len() >= 7);
     let failures: Vec<String> =
         files.iter().filter_map(|(path, text)| check_canonical(path, text).err()).collect();
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));

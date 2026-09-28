@@ -184,7 +184,7 @@ fn launch_opens_the_entry_page_and_lists_every_page() {
     assert_eq!(h.leaf(board, "identity.id"), text(ROOT));
     // The inner editor's panel titles and its toolbar, from the design.
     for (id, label) in [
-        ("sidebar/pages-panel/title", "Pages"),
+        ("sidebar/pages-panel/header/title", "Pages"),
         ("sidebar/layers-panel/title", "Layers"),
         ("stage/toolbar/select", "Select"),
     ] {
@@ -291,7 +291,10 @@ fn layers_show_the_open_page_tree_root_first() {
         "playground",
         "sidebar",
         "pages-panel",
+        "header",
         "title",
+        "screen",
+        "template",
         "page",
         "layers-panel",
         "title",
@@ -304,8 +307,10 @@ fn layers_show_the_open_page_tree_root_first() {
         "toolbar",
         "add",
         "select",
+        "delete",
         "properties-panel",
         "title",
+        "name",
         "row",
     ];
     assert_eq!(layer_labels(&mut h), names.map(text));
@@ -323,7 +328,7 @@ fn layers_show_the_open_page_tree_root_first() {
 #[test]
 fn a_layer_row_selects_the_first_canvas_node_and_shows_its_lines() {
     let mut h = launch();
-    let title = format!("{ROOT}/sidebar/pages-panel/title");
+    let title = format!("{ROOT}/sidebar/pages-panel/header/title");
     let row = layer(&h, &title);
     let result = press(&mut h, row);
     assert!(result.effects.is_empty(), "selecting writes nothing");
