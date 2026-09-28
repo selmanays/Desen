@@ -52,31 +52,29 @@ fn lowers_the_playground() {
     let def = program.def(page).unwrap();
     assert_eq!(program.identity(def.instance_of.unwrap()), "templates/page-item.dsn#page-item");
     let names: Vec<&str> = def.arguments.iter().map(|(n, _)| &**n).collect();
-    assert_eq!(names, ["current", "label", "removable"]);
+    assert_eq!(names, ["current", "label"]);
     let repeat = def.repeat.as_ref().unwrap();
-    assert_eq!((&*repeat.item, repeat.index.as_deref()), ("pageItem", Some("pageOrder")));
-    assert_eq!(repeat.default_key, DefaultKey::Field(Rc::from("id")));
+    assert_eq!((&*repeat.item, repeat.index.as_deref()), ("item", Some("index")));
+    assert!(repeat.key.is_some(), "a page is keyed by its name");
 
     // The instance's `events.on.press` resolves to the template's interface.
     let HandlerKind::On { name, event } = &def.layer.handlers[0].kind else { panic!() };
     assert_eq!(&**name, "press");
     let event = program.event(event.unwrap()).unwrap();
     assert_eq!(program.identity(event.def), "templates/page-item.dsn#page-item");
-    // So does its `events.on.remove`, which the row's own delete button emits.
-    let HandlerKind::On { name, event } = &def.layer.handlers[1].kind else { panic!() };
-    assert_eq!(&**name, "remove");
-    assert_eq!(
-        program.identity(program.event(event.unwrap()).unwrap().def),
-        "templates/page-item.dsn#page-item"
-    );
 
+    // The board draws the canvas's root, keyed by its id: `desen::CanvasNode`
+    // is `key id`.
+    let board = find(&program, "screens/playground.dsn#playground/stage/workspace/board");
+    let repeat = program.def(board).unwrap().repeat.as_ref().unwrap();
+    assert_eq!(repeat.default_key, DefaultKey::Field(Rc::from("id")));
+
+    // The viewer stores nothing and runs nothing at mount.
     let root = program.def(entry).unwrap();
     let locals: Vec<&str> = root.layer.locals.iter().map(|l| &*l.name).collect();
-    assert_eq!(locals, ["birth", "document", "pageId", "selection", "tool"]);
-    let document = &root.layer.locals[1];
-    assert_eq!(document.persist.as_deref(), Some("document"));
-    assert!(matches!(&root.layer.handlers[0].kind, HandlerKind::When { changes: true, .. }));
-    assert!(matches!(&root.layer.handlers[1].kind, HandlerKind::Event { path: "lifecycle.mount", .. }));
+    assert_eq!(locals, ["opened", "page", "selection"]);
+    assert!(root.layer.locals.iter().all(|l| l.persist.is_none()));
+    assert!(root.layer.handlers.is_empty());
 }
 
 #[test]

@@ -1,30 +1,25 @@
-//! The playground package (docs/mvp.md) running headless.
+//! The playground package (docs/mvp.md) running headless: a read-only viewer
+//! of its own package (08 §8.2, §9). Layout is left out, so what needs
+//! bounds, the canvas's hit testing, is in the web shell's tests.
+
+use std::path::Path;
 
 use super::*;
+use crate::base::archive::archive_folder;
 use crate::compile::tests::playground_package;
 
 const ROOT: &str = "screens/playground.dsn#playground";
 
+/// The playground launched as the engine launches it: its archive's
+/// entries are what `data.package.files` reads.
 fn launch() -> Harness {
-    prepare(Harness::launch(&playground_package()))
-}
-
-/// Every thing laid out as a size-less box at (240, 0) in the viewport, as
-/// newborns without a size are.
-fn prepare(mut h: Harness) -> Harness {
-    h.host = Box::new(BoxHost { x: 240.0, y: 0.0, width: 0.0, height: 0.0 });
-    h
-}
-
-fn relaunch(snapshot: Vec<([u8; 32], Vec<u8>)>) -> Harness {
-    prepare(Harness::launch_with(&playground_package(), snapshot))
-}
-
-fn document_pages(h: &mut Harness) -> Vec<Value> {
-    let root = h.find(ROOT);
-    let Value::Record(document) = h.state(root, "document") else { panic!("no document") };
-    let Some(Value::List(pages)) = document.get("children") else { panic!("no pages") };
-    pages.to_vec()
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../playground.desen");
+    let files = archive_folder(&dir).unwrap().into_entries().into_iter().map(|e| (e.path, e.bytes)).collect();
+    let mut rt = Runtime::new(&playground_package()).unwrap();
+    rt.set_package_files(files);
+    let mut host: Box<dyn Host> = Box::new(NoHost);
+    let launched = rt.launch(&mut *host, LaunchOptions::headless(7, 1_000.0));
+    Harness { rt, host, time: 1_000.0, launched }
 }
 
 fn field(value: &Value, name: &str) -> Value {
@@ -34,505 +29,285 @@ fn field(value: &Value, name: &str) -> Value {
     }
 }
 
-/// Clicks the toolbar's tool button for `mode`.
-fn choose_tool(h: &mut Harness, mode: &str) {
-    let tool = h.find(&format!("{ROOT}/stage/toolbar/tool[{mode}]"));
-    h.click(tool);
-    let root = h.find(ROOT);
-    assert_eq!(h.state(root, "tool"), Value::symbol(mode));
+fn text(value: &str) -> Value {
+    Value::text(value)
 }
 
-/// Clicks the canvas at a viewport point.
-fn click_canvas(h: &mut Harness, x: f64, y: f64) -> TaskResult {
-    let workspace = h.find(&format!("{ROOT}/stage/workspace"));
-    let payload = Payload {
-        fields: record(&[("type", Value::symbol("mouse")), ("count", Value::Number(1.0))]),
-        calls: vec![(Rc::from("position"), PayloadCall::Point { x, y })],
-    };
-    h.fire(workspace, "interaction.pointer.click", payload).1
+/// A copy key's text in a runtime identity (08 §6.1 item 3, §6.2 item 1).
+fn key(identity: &str) -> String {
+    let mut out = String::new();
+    for c in identity.chars() {
+        match c {
+            '%' => out.push_str("%25"),
+            '/' => out.push_str("%2F"),
+            '#' => out.push_str("%23"),
+            '@' => out.push_str("%40"),
+            ':' => out.push_str("%3A"),
+            '[' => out.push_str("%5B"),
+            ']' => out.push_str("%5D"),
+            c => out.push(c),
+        }
+    }
+    format!("[\"{out}\"]")
 }
 
-fn page_rows(h: &Harness) -> Vec<String> {
+/// The mounted things under `prefix` whose identity continues with a copy
+/// key and nothing more, in tree order.
+fn copies(h: &Harness, prefix: &str) -> Vec<ThingRef> {
     h.rt.things()
         .into_iter()
-        .map(|t| t.identity.to_string())
-        .filter(|i| i.starts_with(&format!("{ROOT}/sidebar/pages-panel/page[")) && !i.contains("/."))
+        .filter(|t| t.identity.strip_prefix(prefix).is_some_and(|rest| rest.starts_with('[') && !rest.contains("]/")))
+        .map(|t| t.thing)
         .collect()
 }
 
+fn pages_prefix() -> String {
+    format!("{ROOT}/sidebar/pages-panel/page")
+}
+
+fn layers_prefix() -> String {
+    format!("{ROOT}/sidebar/layers-panel/layer")
+}
+
+/// The Layers row of a document thing.
+fn layer(h: &Harness, identity: &str) -> ThingRef {
+    h.find(&format!("{}{}", layers_prefix(), key(identity)))
+}
+
+/// The labels of the Layers rows, in order.
+fn layer_labels(h: &mut Harness) -> Vec<Value> {
+    let rows = copies(h, &layers_prefix());
+    rows.into_iter().map(|r| h.leaf(r, "content.text.value")).collect()
+}
+
+/// Presses a row: its click emits `press` (layer-row, page-item).
+fn press(h: &mut Harness, row: ThingRef) -> TaskResult {
+    let (_, result) = h.click(row);
+    let diagnostics = h.diagnostics();
+    assert!(diagnostics.is_empty(), "{diagnostics:#?}");
+    result
+}
+
+fn selection(h: &mut Harness) -> Value {
+    let root = h.find(ROOT);
+    h.state(root, "selection")
+}
+
+/// The text the field of the Properties row for `path` shows.
+fn shown(h: &mut Harness, path: &str) -> Value {
+    let row = h.find(&format!("{ROOT}/properties-panel/row[\"{path}\"]"));
+    h.state(row, "text")
+}
+
+/// The canvas node with an id, from the viewer's `$nodes`.
+fn canvas_node(h: &mut Harness, id: &str) -> Value {
+    let root = h.find(ROOT);
+    let Value::List(nodes) = h.state(root, "nodes") else { panic!("no canvas nodes") };
+    nodes.iter().find(|n| field(n, "id") == text(id)).cloned().unwrap_or_else(|| panic!("no canvas node {id}"))
+}
+
+/// The drawn thing whose `identity.id` is a canvas node's id (08 §9.3
+/// item 2).
+fn drawn(h: &mut Harness, id: &str) -> ThingRef {
+    let under = format!("{ROOT}/stage/workspace/board");
+    let things: Vec<ThingRef> =
+        h.rt.things().into_iter().filter(|t| t.identity.starts_with(&under)).map(|t| t.thing).collect();
+    things
+        .into_iter()
+        .find(|&t| h.leaf(t, "identity.id") == text(id))
+        .unwrap_or_else(|| panic!("nothing drawn for {id}"))
+}
+
+/// 08 §8.2 items 1–2: at launch the entry screen is open and every screen
+/// and template is a page, listed by name and labelled by its file. The
+/// canvas draws the editor's own design from `expand`; nothing is selected
+/// and nothing is stored.
 #[test]
-fn launch_mounts_the_entry_screen_with_one_page() {
+fn launch_opens_the_entry_page_and_lists_every_page() {
     let mut h = launch();
     let diagnostics = h.diagnostics();
     assert!(diagnostics.is_empty(), "{diagnostics:#?}");
-    let root = h.find(ROOT);
-    assert_eq!(h.rt.root(), Some(root));
-    let Value::Record(document) = h.state(root, "document") else { panic!() };
-    let Some(Value::List(pages)) = document.get("children") else { panic!() };
-    assert_eq!(pages.len(), 1);
-    let rows = page_rows(&h);
-    assert_eq!(rows.len(), 1, "{rows:#?}");
-    // The first page is born with its name, as every page is (08 §8.3
-    // create); its row is an instance of page-item.
-    let first = &document_pages(&mut h)[0];
-    assert_eq!(
-        field(first, "properties"),
-        record(&[("identity.metadata", record(&[("label", Value::text("Page 1"))]))])
-    );
-    let name = h.find(&format!("{}/.name", rows[0]));
-    assert_eq!(h.leaf(name, "content.text.value"), Value::text("Page 1"));
-    assert_eq!(h.state(root, "selection"), Value::None);
+    assert!(h.launched.effects.is_empty(), "the launch writes nothing");
+    assert!(h.rt.storage_snapshot().is_empty());
+    let rows = copies(&h, &pages_prefix());
+    let labels: Vec<Value> = rows.iter().map(|&r| h.leaf(r, "content.text.value")).collect();
+    let files = [
+        "templates/layer-row.dsn",
+        "templates/node-view.dsn",
+        "templates/page-item.dsn",
+        "screens/playground.dsn",
+        "templates/property-row.dsn",
+        "templates/tool-button.dsn",
+    ];
+    assert_eq!(labels, files.map(text));
+    let current: Vec<Value> = rows.iter().map(|&r| h.leaf(r, "accessibility.state.current")).collect();
+    let open = [false, false, false, true, false, false].map(Value::Boolean);
+    assert_eq!(current, open, "the entry screen is open");
+    assert_eq!(selection(&mut h), Value::None);
     assert!(h.rt.find(&format!("{ROOT}/properties-panel")).is_none(), "nothing is selected at launch");
-    for tool in ["add", "select"] {
-        h.find(&format!("{ROOT}/stage/toolbar/tool[{tool}]"));
+    // The canvas's root is the page file's root thing, drawn on the board.
+    let root = canvas_node(&mut h, ROOT);
+    assert_eq!((field(&root, "source"), field(&root, "template")), (text(ROOT), Value::None));
+    let board = h.find(&format!("{ROOT}/stage/workspace/board{}", key(ROOT)));
+    assert_eq!(h.leaf(board, "identity.id"), text(ROOT));
+    // The inner editor's panel titles and its toolbar, from the design.
+    for (id, label) in [
+        ("sidebar/pages-panel/title", "Pages"),
+        ("sidebar/layers-panel/title", "Layers"),
+        ("stage/toolbar/select", "Select"),
+    ] {
+        let id = format!("{ROOT}/{id}");
+        let node = canvas_node(&mut h, &id);
+        let Value::Record(properties) = field(&node, "properties") else { panic!() };
+        assert_eq!(properties.get("content.text.value"), Some(&text(label)), "{id}");
+        let thing = drawn(&mut h, &id);
+        assert_eq!(h.leaf(thing, "content.text.value"), text(label), "{id} is drawn");
+        assert_eq!(h.leaf(thing, "existence.enabled"), Value::Boolean(false), "{id} is inert");
     }
+    // Its own page rows are the same six pages.
+    let inner = canvas_node(&mut h, &format!("{ROOT}/sidebar/pages-panel/page[\"layer-row\"]"));
+    assert_eq!(field(&inner, "template"), text("page-item"));
 }
 
+/// 08 §9.4 item 4: Layers shows the open page file's document tree as it
+/// is, the root thing first, one row per thing by its name; the design's
+/// stage, workspace and board are things like any other.
 #[test]
-fn the_add_tool_drops_a_newborn_where_the_canvas_was_clicked() {
+fn layers_show_the_open_page_tree_root_first() {
     let mut h = launch();
-    choose_tool(&mut h, "add");
-    let result = click_canvas(&mut h, 340.0, 50.0);
-    let diagnostics = h.diagnostics();
-    assert!(diagnostics.is_empty(), "{diagnostics:#?}");
-    assert_eq!(result.effects.len(), 1, "the document changed, so it is stored");
-    let root = h.find(ROOT);
-    let pages = document_pages(&mut h);
-    let Value::List(children) = field(&pages[0], "children") else { panic!() };
-    assert_eq!(children.len(), 1);
-    let id = field(&children[0], "id");
-    assert_eq!(h.state(root, "selection"), id);
-    assert_eq!(h.state(root, "tool"), Value::symbol("select"));
-    let birth = h.state(root, "birth");
-    assert_eq!(field(&birth, "id"), id);
-    // The board lays out freely, so the newborn keeps the clicked point in
-    // the board's local space.
-    let position = field(&birth, "position");
-    assert_eq!((field(&position, "x"), field(&position, "y")), (Value::Number(100.0), Value::Number(50.0)));
-    // The canvas draws the newborn and the properties panel opened.
-    let Value::Text(id) = id else { panic!() };
-    h.find(&format!("{ROOT}/stage/workspace/board/.child[\"{id}\"]"));
-    let rows = h.rt.things().iter().filter(|t| t.identity.contains("/properties-panel/row[")).count();
-    assert!(rows > 100, "one row per assignable entry: {rows}");
+    let names = [
+        "playground",
+        "sidebar",
+        "pages-panel",
+        "title",
+        "page",
+        "layers-panel",
+        "title",
+        "layer",
+        "stage",
+        "workspace",
+        "board",
+        "overlay",
+        "selection-mark",
+        "toolbar",
+        "select",
+        "properties-panel",
+        "title",
+        "row",
+    ];
+    assert_eq!(layer_labels(&mut h), names.map(text));
+    let depth = |h: &mut Harness, id: &str| {
+        let row = layer(h, id);
+        h.leaf(row, "layout.distribution.padding.start")
+    };
+    assert_eq!(depth(&mut h, ROOT), Value::Number(8.0));
+    assert_eq!(depth(&mut h, &format!("{ROOT}/stage/workspace/board")), Value::Number(8.0 + 3.0 * 12.0));
 }
 
-/// The newborn's id after an Add click at a viewport point.
-fn add_thing(h: &mut Harness, x: f64, y: f64) -> Rc<str> {
-    choose_tool(h, "add");
-    click_canvas(h, x, y);
-    let root = h.find(ROOT);
-    match h.state(root, "selection") {
-        Value::Text(id) => id,
-        other => panic!("nothing was selected: {other:?}"),
+/// 08 §8.2 items 4–5, §8.9: a Layers row selects the thing's first canvas
+/// node; Properties shows the lines of its source as canonical text,
+/// expressions included, and every row is read-only.
+#[test]
+fn a_layer_row_selects_the_first_canvas_node_and_shows_its_lines() {
+    let mut h = launch();
+    let title = format!("{ROOT}/sidebar/pages-panel/title");
+    let row = layer(&h, &title);
+    let result = press(&mut h, row);
+    assert!(result.effects.is_empty(), "selecting writes nothing");
+    assert_eq!(selection(&mut h), record(&[("id", text(&title)), ("canvas", Value::Boolean(true))]));
+    let row = layer(&h, &title);
+    assert_eq!(h.leaf(row, "accessibility.state.selected"), Value::Boolean(true), "Layers highlights it");
+    assert_eq!(shown(&mut h, "content.text.value"), text("\"Pages\""));
+    assert_eq!(shown(&mut h, "content.text.weight"), text("600"));
+    assert_eq!(shown(&mut h, "appearance.fill.color"), text(""), "an unwritten line is empty");
+    let field = h.find(&format!("{ROOT}/properties-panel/row[\"content.text.value\"]/.field"));
+    assert_eq!(h.leaf(field, "input.readonly"), Value::Boolean(true));
+    // The pages list: its first copy is selected, and the lines are those of
+    // the document thing that defines every copy.
+    let page = format!("{ROOT}/sidebar/pages-panel/page");
+    let row = layer(&h, &page);
+    press(&mut h, row);
+    let first = format!("{page}[\"layer-row\"]");
+    assert_eq!(selection(&mut h), record(&[("id", text(&first)), ("canvas", Value::Boolean(true))]));
+    assert_eq!(shown(&mut h, "structure.each"), text("$pages as $item key $item.name"));
+    assert_eq!(shown(&mut h, "structure.instance"), text("page-item"));
+    assert_eq!(shown(&mut h, "content.text.value"), text(""), "the copy's own line, not its template's");
+    // The design's canvas is an ordinary thing with its real lines.
+    let workspace = format!("{ROOT}/stage/workspace");
+    let row = layer(&h, &workspace);
+    press(&mut h, row);
+    assert_eq!(selection(&mut h), record(&[("id", text(&workspace)), ("canvas", Value::Boolean(true))]));
+    assert_eq!(shown(&mut h, "scroll.zoom.max"), text("8"));
+    let Value::Text(click) = shown(&mut h, "interaction.pointer.click") else { panic!() };
+    assert!(click.starts_with("[let $point = event.position(viewport), "), "{click}");
+    assert_eq!(h.diagnostics(), Vec::<String>::new());
+    assert!(h.rt.storage_snapshot().is_empty());
+}
+
+/// 08 §8.2 item 3: a thing with no canvas node, here under the design's
+/// unmounted Properties panel, is selected as a document thing.
+#[test]
+fn a_thing_without_a_canvas_node_is_selected_as_a_document_thing() {
+    let mut h = launch();
+    let title = format!("{ROOT}/properties-panel/title");
+    let row = layer(&h, &title);
+    press(&mut h, row);
+    assert_eq!(selection(&mut h), record(&[("id", text(&title)), ("canvas", Value::Boolean(false))]));
+    assert_eq!(shown(&mut h, "content.text.value"), text("\"Properties\""));
+    let row = layer(&h, &title);
+    assert_eq!(h.leaf(row, "accessibility.state.selected"), Value::Boolean(true));
+    // The panel itself has a canvas node that is not mounted.
+    let panel = canvas_node(&mut h, &format!("{ROOT}/properties-panel"));
+    assert_eq!(field(&panel, "mounted"), Value::Boolean(false));
+    let row = layer(&h, &format!("{ROOT}/properties-panel"));
+    press(&mut h, row);
+    assert_eq!(field(&selection(&mut h), "canvas"), Value::Boolean(true));
+    assert_eq!(shown(&mut h, "existence.mounted"), text("$selection != none"));
+}
+
+/// 08 §8.3 open, §8.2 item 1: a page row opens its page and clears the
+/// selection; a template page draws the template alone, from its example.
+#[test]
+fn opening_a_page_clears_the_selection_and_draws_a_template_from_its_example() {
+    let mut h = launch();
+    let row = layer(&h, &format!("{ROOT}/sidebar"));
+    press(&mut h, row);
+    assert!(h.rt.find(&format!("{ROOT}/properties-panel")).is_some());
+    for (template, child, path, value) in [
+        ("layer-row", None, "content.text.value", text("thing-1")),
+        ("node-view", None, "geometry.size.width", Value::Number(100.0)),
+        ("page-item", None, "content.text.value", text("screens/home.dsn")),
+        ("property-row", Some("name"), "content.text.value", text("appearance.fill.color")),
+        ("tool-button", None, "content.text.value", text("Select")),
+    ] {
+        let row = h.find(&format!("{}[\"{template}\"]", pages_prefix()));
+        let result = press(&mut h, row);
+        assert!(result.effects.is_empty(), "opening writes nothing");
+        assert_eq!(selection(&mut h), Value::None, "{template}");
+        assert!(h.rt.find(&format!("{ROOT}/properties-panel")).is_none());
+        let row = h.find(&format!("{}[\"{template}\"]", pages_prefix()));
+        assert_eq!(h.leaf(row, "accessibility.state.current"), Value::Boolean(true));
+        let identity = format!("templates/{template}.dsn#{template}");
+        let root = canvas_node(&mut h, &identity);
+        assert_eq!(field(&root, "mounted"), Value::Boolean(true), "{template}");
+        assert_eq!(field(&root, "diagnostics"), Value::list(Vec::new()), "{template}");
+        let at = match child {
+            Some(child) => canvas_node(&mut h, &format!("{identity}/{child}")),
+            None => root,
+        };
+        let Value::Record(properties) = field(&at, "properties") else { panic!() };
+        assert_eq!(properties.get(path), Some(&value), "{template}");
+        let labels = layer_labels(&mut h);
+        assert_eq!(labels.first(), Some(&text(template)), "the template's root is listed first");
     }
-}
-
-#[test]
-fn the_life_rule_removes_an_empty_newborn_when_the_selection_moves() {
-    let mut h = launch();
-    let id = add_thing(&mut h, 340.0, 50.0);
-    // With the Select tool, a click on empty canvas clears the selection.
-    click_canvas(&mut h, 900.0, 500.0);
-    let diagnostics = h.diagnostics();
-    assert!(diagnostics.is_empty(), "{diagnostics:#?}");
-    let root = h.find(ROOT);
-    assert_eq!(h.state(root, "selection"), Value::None);
-    assert_eq!(h.state(root, "birth"), Value::None);
-    let pages = document_pages(&mut h);
-    assert_eq!(pages.len(), 1, "the last page stays");
-    assert_eq!(field(&pages[0], "children"), Value::list(Vec::new()), "the empty newborn is gone");
-    assert!(h.rt.find(&format!("{ROOT}/stage/workspace/board/.child[\"{id}\"]")).is_none());
-    assert!(h.rt.find(&format!("{ROOT}/properties-panel")).is_none());
-}
-
-/// The properties row for `path`; it shows the selected thing's value.
-fn row(h: &Harness, path: &str) -> ThingRef {
-    h.find(&format!("{ROOT}/properties-panel/row[\"{path}\"]"))
-}
-
-/// The field of the properties row for `path`.
-fn row_field(h: &Harness, path: &str) -> ThingRef {
-    h.find(&format!("{ROOT}/properties-panel/row[\"{path}\"]/.field"))
-}
-
-fn commit(h: &mut Harness, field: ThingRef, text: &str) -> TaskResult {
-    let payload = Payload::record(record(&[
-        ("value", Value::text(text)),
-        ("cause", Value::symbol("enter")),
-        ("changed", Value::Boolean(true)),
-    ]));
-    h.fire(field, "input.commit", payload).1
-}
-
-#[test]
-fn a_property_row_commit_writes_the_document_and_persists_it() {
-    let mut h = launch();
-    let id = add_thing(&mut h, 340.0, 50.0);
-    let field_thing = row_field(&h, "appearance.fill.color");
-    let result = commit(&mut h, field_thing, "#FF0000");
-    let diagnostics = h.diagnostics();
-    assert!(diagnostics.is_empty(), "{diagnostics:#?}");
-    let pages = document_pages(&mut h);
-    let Value::List(children) = field(&pages[0], "children") else { panic!() };
-    let properties = field(&children[0], "properties");
-    let red = Value::Color(crate::value::Color { r: 255, g: 0, b: 0, a: 255 });
-    assert_eq!(field(&properties, "appearance.fill.color"), red);
-    // The newborn took the point where it was dropped with its first
-    // property.
-    assert_eq!(field(&properties, "geometry.position.x"), Value::Number(100.0));
-    assert_eq!(field(&properties, "geometry.position.y"), Value::Number(50.0));
-    let root = h.find(ROOT);
-    assert_eq!(h.state(root, "birth"), Value::None);
-    assert_eq!(result.effects.len(), 1, "one storage write");
-    // The row shows the stored value as canonical text.
-    let fill = row(&h, "appearance.fill.color");
-    assert_eq!(h.state(fill, "text"), Value::text("#FF0000"));
-    // The canvas draws it with the color.
-    let drawn = h.find(&format!("{ROOT}/stage/workspace/board/.child[\"{id}\"]"));
-    assert_eq!(h.leaf(drawn, "appearance.fill.color"), red);
-
-    // A relaunch from the storage snapshot restores the document; the
-    // cleanup keeps things with properties.
-    let snapshot = h.rt.storage_snapshot();
-    let mut again = relaunch(snapshot);
-    let diagnostics = again.diagnostics();
-    assert!(diagnostics.is_empty(), "{diagnostics:#?}");
-    let restored = document_pages(&mut again);
-    assert_eq!(restored, pages);
-    again.find(&format!("{ROOT}/stage/workspace/board/.child[\"{id}\"]"));
-}
-
-/// docs/mvp.md, "Yaşam kuralı": a newborn left selected when the app closed
-/// is cleaned up at the next launch, and the cleaned document is stored.
-#[test]
-fn a_relaunch_cleans_up_an_empty_newborn() {
-    let mut h = launch();
-    let id = add_thing(&mut h, 340.0, 50.0);
-    let snapshot = h.rt.storage_snapshot();
-    let mut again = relaunch(snapshot);
-    let pages = document_pages(&mut again);
-    assert_eq!(pages.len(), 1);
-    assert_eq!(field(&pages[0], "children"), Value::list(Vec::new()));
-    assert!(again.rt.find(&format!("{ROOT}/stage/workspace/board/.child[\"{id}\"]")).is_none());
-    assert_eq!(again.launched.effects.len(), 1, "the launch task stores the cleaned document");
-    assert!(again.diagnostics().is_empty());
-}
-
-/// Random clicks, commits and layout changes on the playground never panic
-/// and never leave the tree inconsistent.
-#[test]
-fn random_input_never_breaks_the_playground() {
-    let mut h = launch();
-    let mut rng = crate::base::rng::SplitMix64::new(0x5eed);
-    let texts = ["#FF0000", "12", "fill", "none", "\"Hi\"", "[", "set $x = 1", "{ $a = 1 }", "", "vertical"];
-    for step in 0..300u64 {
-        let things = h.rt.things();
-        let pick = (rng.next_u64() % things.len() as u64) as usize;
-        let thing = things[pick].thing;
-        let fields: Vec<ThingRef> =
-            things.iter().filter(|t| t.identity.ends_with("/.field")).map(|t| t.thing).collect();
-        match rng.next_u64() % 5 {
-            0 => {
-                let x = (rng.next_u64() % 1200) as f64;
-                let y = (rng.next_u64() % 800) as f64;
-                if rng.next_u64().is_multiple_of(3) {
-                    choose_tool(&mut h, "add");
-                }
-                click_canvas(&mut h, x, y);
-            }
-            1 => {
-                h.click(thing);
-            }
-            2 | 3 if !fields.is_empty() => {
-                let field = fields[(rng.next_u64() % fields.len() as u64) as usize];
-                let text = texts[(rng.next_u64() % texts.len() as u64) as usize];
-                commit(&mut h, field, text);
-            }
-            2 | 3 => {}
-            _ => {
-                let size = (rng.next_u64() % 50) as f64;
-                h.host = Box::new(BoxHost { x: 240.0, y: 0.0, width: size, height: size });
-                if h.rt.mark_layout_changed(&mut *h.host) {
-                    let host = &mut *h.host;
-                    h.rt.begin_task(host, TaskKind::Layout, 10_000.0 + step as f64);
-                    h.rt.end_task(host);
-                }
-            }
-        }
-        let _ = h.rt.take_diagnostics();
-        // Every listed thing is mounted and its parent is listed before it.
-        let listed = h.rt.things();
-        for (i, info) in listed.iter().enumerate() {
-            assert!(h.rt.is_mounted(info.thing));
-            if let Some(parent) = info.parent {
-                assert!(listed[..i].iter().any(|p| p.thing == parent), "{}", info.identity);
-            }
-        }
-    }
-    assert!(!document_pages(&mut h).is_empty(), "the last page always stays");
-}
-
-/// docs/mvp.md, "Engine önkoşulları": a selection change updates the
-/// hundreds of rows of the properties panel, which stay mounted.
-/// `cargo test --release -- --ignored` prints the cost.
-#[test]
-#[ignore = "measurement"]
-fn measure_a_selection_change() {
-    let mut h = launch();
-    let first = add_thing(&mut h, 340.0, 50.0);
-    let field_thing = row_field(&h, "appearance.fill.color");
-    commit(&mut h, field_thing, "#FF0000");
-    add_thing(&mut h, 440.0, 150.0);
-    let field_thing = row_field(&h, "appearance.fill.color");
-    commit(&mut h, field_thing, "#00FF00");
-    let layer_row =
-        h.rt.things()
-            .into_iter()
-            .find(|t| t.identity.ends_with(&format!("layer[\"{first}\"]")))
-            .map(|t| t.thing)
-            .unwrap();
-    let things = h.rt.things().len();
-    let start = std::time::Instant::now();
-    h.click(layer_row);
-    let elapsed = start.elapsed();
-    let root = h.find(ROOT);
-    assert_eq!(h.state(root, "selection"), Value::Text(first));
-    println!("selection change with {things} things mounted: {elapsed:?}");
-}
-
-/// Clicks "+ Page".
-fn add_page(h: &mut Harness) {
-    let new_page = h.find(&format!("{ROOT}/sidebar/pages-panel/new-page/.name"));
-    h.click(new_page);
-}
-
-/// 08 §8.3: "+ Page" creates a page with its name and opens it as `open`
-/// does, with nothing selected, and a page row opens its page and clears
-/// the selection. A page is a unit of the project, not a thing on the
-/// canvas, so an empty one stays.
-#[test]
-fn the_pages_panel_follows_the_document() {
-    let mut h = launch();
-    let root = h.find(ROOT);
-    let newborn = add_thing(&mut h, 340.0, 50.0);
-    add_page(&mut h);
-    let diagnostics = h.diagnostics();
-    assert!(diagnostics.is_empty(), "{diagnostics:#?}");
-    let rows = page_rows(&h);
-    assert_eq!(rows.len(), 2, "{rows:#?}");
-    let labels: Vec<Value> = rows
-        .iter()
-        .map(|r| {
-            let name = h.find(&format!("{r}/.name"));
-            h.leaf(name, "content.text.value")
-        })
-        .collect();
-    assert_eq!(labels, [Value::text("Page 1"), Value::text("Page 2")]);
-    let pages = document_pages(&mut h);
-    assert_eq!(
-        field(&pages[1], "properties"),
-        record(&[("identity.metadata", record(&[("label", Value::text("Page 2"))]))])
-    );
-    // The new page is open with nothing selected: no Properties panel and no
-    // mark on the canvas. The empty newborn left behind went, as things do.
-    assert_eq!(h.state(root, "pageId"), field(&pages[1], "id"));
-    assert_eq!(h.state(root, "selection"), Value::None);
-    assert!(h.rt.find(&format!("{ROOT}/properties-panel")).is_none());
-    let mark = h.find(&format!("{ROOT}/stage/overlay/selection-mark"));
-    assert_eq!(h.leaf(mark, "existence.visible"), Value::Boolean(false));
-    assert_eq!(field(&pages[0], "children"), Value::list(Vec::new()), "{newborn} went with the selection");
-    let current = h.find(&format!("{}/.name", rows[1]));
-    assert_eq!(h.leaf(current, "content.text.weight"), Value::Number(600.0));
-    // Opening the first page keeps the empty second one.
-    let first = h.find(&format!("{}/.name", rows[0]));
-    h.click(first);
-    assert_eq!(page_rows(&h).len(), 2, "an empty page stays");
-    assert_eq!(h.state(root, "pageId"), field(&pages[0], "id"));
-    assert_eq!(h.state(root, "selection"), Value::None);
-}
-
-/// 08 §8.3 delete: the open page's row deletes it on a second press, and the
-/// page before it opens. Only the open page's row has the button, and the
-/// last page has none.
-#[test]
-fn the_open_page_is_deleted_on_a_second_press() {
-    let mut h = launch();
-    let root = h.find(ROOT);
-    let only = page_rows(&h);
-    assert!(h.rt.find(&format!("{}/.remove", only[0])).is_none(), "the last page stays");
-    add_page(&mut h);
-    let rows = page_rows(&h);
-    let pages = document_pages(&mut h);
-    assert!(h.rt.find(&format!("{}/.remove", rows[0])).is_none(), "only the open page's row deletes");
-    let remove = h.find(&format!("{}/.remove", rows[1]));
-    assert_eq!(h.leaf(remove, "content.text.value"), Value::text("×"));
-    // The first press asks; opening another page takes the question back.
-    h.click(remove);
-    assert_eq!(h.leaf(remove, "content.text.value"), Value::text("Delete"));
-    assert_eq!(page_rows(&h).len(), 2);
-    let first = h.find(&format!("{}/.name", rows[0]));
-    h.click(first);
-    let second = h.find(&format!("{}/.name", rows[1]));
-    h.click(second);
-    let remove = h.find(&format!("{}/.remove", rows[1]));
-    assert_eq!(h.leaf(remove, "content.text.value"), Value::text("×"));
-    // Two presses delete it; the page before it opens.
-    h.click(remove);
-    h.click(remove);
-    let diagnostics = h.diagnostics();
-    assert!(diagnostics.is_empty(), "{diagnostics:#?}");
-    assert_eq!(document_pages(&mut h), vec![pages[0].clone()]);
-    assert_eq!(page_rows(&h).len(), 1);
-    assert_eq!(h.state(root, "pageId"), field(&pages[0], "id"));
-    assert_eq!(h.state(root, "selection"), Value::None);
-}
-
-/// The label of the Layers row of `id`.
-fn layer_label(h: &mut Harness, id: &str) -> Value {
-    let row = h.find(&format!("{ROOT}/sidebar/layers-panel/layer[\"{id}\"]"));
-    h.leaf(row, "content.text.value")
-}
-
-/// schema/01 I3: only a text `label` in `identity.metadata` is a label;
-/// any other value falls back to the row's place in the tree.
-#[test]
-fn only_a_text_label_names_a_layer() {
-    let mut h = launch();
-    let id = add_thing(&mut h, 340.0, 50.0);
-    let metadata = row_field(&h, "identity.metadata");
-    commit(&mut h, metadata, "{ label: \"Header\" }");
-    assert_eq!(layer_label(&mut h, &id), Value::text("Header"));
-    let metadata = row_field(&h, "identity.metadata");
-    commit(&mut h, metadata, "{ label: 5 }");
-    let diagnostics = h.diagnostics();
-    assert!(diagnostics.is_empty(), "{diagnostics:#?}");
-    assert_eq!(layer_label(&mut h, &id), Value::text("thing-1"));
-}
-
-/// Selects `id` through its Layers row.
-fn select(h: &mut Harness, id: &str) {
-    let layer = h.find(&format!("{ROOT}/sidebar/layers-panel/layer[\"{id}\"]"));
-    h.click(layer);
-    let root = h.find(ROOT);
-    assert_eq!(h.state(root, "selection"), Value::text(id));
-}
-
-/// Text the designer typed into a field: the engine's two-way write of
-/// `input.value` (schema/03 I5), with no commit.
-fn type_into(h: &mut Harness, field: ThingRef, text: &str) {
-    h.time += 16.0;
-    let host = &mut *h.host;
-    h.rt.begin_task(host, TaskKind::Input { activation: true }, h.time);
-    assert!(matches!(
-        h.rt.builtin_write(host, field, crate::leaf!("input.value"), Value::text(text)),
-        Ok(true)
-    ));
-    h.rt.end_task(host);
-}
-
-/// Every thing of the properties rows with its mount order number.
-fn row_things(h: &Harness) -> Vec<(Rc<str>, ThingRef, u64)> {
-    h.rt.things()
-        .into_iter()
-        .filter(|t| t.identity.contains("/properties-panel/row["))
-        .map(|t| (t.identity, t.thing, t.mount_seq))
-        .collect()
-}
-
-/// The rows are keyed by their path: a new selection keeps every row
-/// mounted, and each shows the new thing's value.
-#[test]
-fn a_new_selection_keeps_the_rows_and_shows_its_values() {
-    let mut h = launch();
-    let first = add_thing(&mut h, 340.0, 50.0);
-    let fill = row_field(&h, "appearance.fill.color");
-    commit(&mut h, fill, "#FF0000");
-    let second = add_thing(&mut h, 440.0, 150.0);
-    assert_eq!(row_field(&h, "appearance.fill.color"), fill, "the row outlived the selection");
-    commit(&mut h, fill, "#00FF00");
-    let rows = row_things(&h);
-    assert!(rows.len() > 300, "{}", rows.len());
-    let fill_row = row(&h, "appearance.fill.color");
-    let x_row = row(&h, "geometry.position.x");
-    for (id, color, x) in
-        [(&first, "#FF0000", "100"), (&second, "#00FF00", "200"), (&first, "#FF0000", "100")]
-    {
-        select(&mut h, id);
-        assert_eq!(row_things(&h), rows, "no row remounted");
-        assert_eq!(h.state(fill_row, "text"), Value::text(color));
-        assert_eq!(h.leaf(fill, "input.value"), Value::text(color));
-        assert_eq!(h.state(x_row, "text"), Value::text(x));
-    }
-    let diagnostics = h.diagnostics();
-    assert!(diagnostics.is_empty(), "{diagnostics:#?}");
-}
-
-/// A row keeps nothing of the thing it showed before: an error, and text
-/// that is not the stored text, are gone on the next thing, also where both
-/// things show the same value. The engine commits typed text before the
-/// press that changes the selection (06 §9.3 item 4); so does this test.
-#[test]
-fn a_row_starts_over_on_a_new_selection() {
-    let mut h = launch();
-    let first = add_thing(&mut h, 340.0, 50.0);
-    let fill = row_field(&h, "appearance.fill.color");
-    commit(&mut h, fill, "#FF0000");
-    let second = add_thing(&mut h, 440.0, 150.0);
-    commit(&mut h, fill, "#00FF00");
-    // Neither thing has a text; unquoted `Hello` is an error (docs/mvp.md).
-    let text_row = row(&h, "content.text.value");
-    let text_field = row_field(&h, "content.text.value");
-    let error = format!("{ROOT}/properties-panel/row[\"content.text.value\"]/.error");
-    type_into(&mut h, text_field, "Hello");
-    commit(&mut h, text_field, "Hello");
-    assert!(matches!(h.state(text_row, "error"), Value::Text(_)), "an error");
-    h.find(&error);
-    assert_eq!(h.state(text_row, "text"), Value::text("Hello"));
-    select(&mut h, &first);
-    assert_eq!(h.state(text_row, "error"), Value::None);
-    assert!(h.rt.find(&error).is_none(), "the error line is gone");
-    assert_eq!(h.state(text_row, "text"), Value::text(""));
-    assert_eq!(h.leaf(text_field, "input.value"), Value::text(""));
-    // Spaces alone are the stored value, none, but not its text.
-    type_into(&mut h, text_field, "   ");
-    commit(&mut h, text_field, "   ");
-    assert_eq!(h.state(text_row, "text"), Value::text("   "));
-    select(&mut h, &second);
-    assert_eq!(h.state(text_row, "text"), Value::text(""), "the spaces stay behind");
-    assert_eq!(h.leaf(text_field, "input.value"), Value::text(""));
-    let pages = document_pages(&mut h);
-    let Value::List(children) = field(&pages[0], "children") else { panic!() };
-    for child in children.iter() {
-        assert_eq!(field(&field(child, "properties"), "content.text.value"), Value::None);
-    }
-    let diagnostics = h.diagnostics();
-    assert!(diagnostics.is_empty(), "{diagnostics:#?}");
-}
-
-/// Tabbing through the panel ends a session in every row, each with an
-/// unchanged commit. Those rows hold nothing, so a new selection runs no
-/// watcher for them and stays within the follow-up budget (07 §3.4).
-#[test]
-fn a_new_selection_runs_only_the_rows_that_change() {
-    let mut h = launch();
-    let first = add_thing(&mut h, 340.0, 50.0);
-    let fill = row_field(&h, "appearance.fill.color");
-    commit(&mut h, fill, "#FF0000");
-    add_thing(&mut h, 440.0, 150.0);
-    commit(&mut h, fill, "#00FF00");
-    let fields: Vec<ThingRef> =
-        h.rt.things()
-            .into_iter()
-            .filter(|t| t.identity.contains("/properties-panel/row[") && t.identity.ends_with("/.field"))
-            .map(|t| t.thing)
-            .collect();
-    assert!(fields.len() > 300, "{}", fields.len());
-    for field in fields {
-        let Value::Text(text) = h.leaf(field, "input.value") else { panic!("a text") };
-        commit(&mut h, field, &text);
-    }
-    select(&mut h, &first);
-    let diagnostics = h.diagnostics();
-    assert!(diagnostics.is_empty(), "{diagnostics:#?}");
-    assert_eq!(h.state(row(&h, "appearance.fill.color"), "text"), Value::text("#FF0000"));
+    // The example has no children, so node-view's `child` has no canvas
+    // node and is selected as a document thing.
+    let row = h.find(&format!("{}[\"node-view\"]", pages_prefix()));
+    press(&mut h, row);
+    let child = "templates/node-view.dsn#node-view/child";
+    let row = layer(&h, child);
+    press(&mut h, row);
+    assert_eq!(selection(&mut h), record(&[("id", text(child)), ("canvas", Value::Boolean(false))]));
+    assert_eq!(shown(&mut h, "structure.each"), text("$node.children as $child"));
+    assert!(h.rt.storage_snapshot().is_empty(), "nothing in the viewer writes storage");
 }

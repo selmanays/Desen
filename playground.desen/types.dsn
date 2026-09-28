@@ -1,18 +1,11 @@
-// Where the selected newborn was dropped. The editor keeps it until the newborn takes its first property.
-type Birth
-  id: text
-  // written as geometry.position.x and .y with the first property; none when the parent does not lay out freely
-  position: { x: length, y: length }?
-  // the clicked point in the canvas's world space, where the editor marks the newborn
-  mark: desen::Point
+// One page of the package: a screen or a template, named by its file (08 §8.2 item 1).
+type Page
+  name: text
+  file: text
+  root: desen::Thing
 
-// The designer's work: its pages, in list order.
-type Document
-  children: list<Node>
-
-// One thing of the design. A page is a Node at the top of the document.
-type Node key id
+// What is selected (08 §8.2 item 3): a canvas node of the open page by its runtime identity, or a document thing,
+// one with no canvas node, by its document identity.
+type Selection
   id: text
-  // canonical key text (a full ontology path) to a document value: a plain value or an expr node
-  properties: map<any>
-  children: list<Node>
+  canvas: boolean

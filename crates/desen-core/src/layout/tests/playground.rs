@@ -15,7 +15,7 @@ struct Playground {
     overlay: NodeId,
     mark: NodeId,
     toolbar: NodeId,
-    tools: [NodeId; 2],
+    tools: [NodeId; 1],
     properties: NodeId,
     rows: Vec<NodeId>,
 }
@@ -36,7 +36,14 @@ fn build(rows: usize) -> Playground {
     let sidebar = scene.add(playground, sized(px(240.0), SizeValue::Fill));
     let pages_panel = scene.add(sidebar, Style { gap: 2.0, padding: Padding::all(8.0), ..Style::DEFAULT });
     scene.text(pages_panel, label(Padding::axes(4.0, 8.0)), "Pages");
-    for name in ["Page 1", "Page 2", "+ Page"] {
+    for name in [
+        "templates/layer-row.dsn",
+        "templates/node-view.dsn",
+        "templates/page-item.dsn",
+        "screens/playground.dsn",
+        "templates/property-row.dsn",
+        "templates/tool-button.dsn",
+    ] {
         scene.text(pages_panel, Style { each_group: Some(1), ..label(Padding::axes(4.0, 8.0)) }, name);
     }
     let layers_panel = scene.add(
@@ -50,7 +57,7 @@ fn build(rows: usize) -> Playground {
         },
     );
     scene.text(layers_panel, label(Padding::axes(4.0, 8.0)), "Layers");
-    scene.text(layers_panel, Style { each_group: Some(2), ..label(Padding::axes(4.0, 8.0)) }, "thing-1");
+    scene.text(layers_panel, Style { each_group: Some(2), ..label(Padding::axes(4.0, 8.0)) }, "playground");
 
     let stage = scene.add(
         playground,
@@ -80,7 +87,7 @@ fn build(rows: usize) -> Playground {
             ..Style::DEFAULT
         },
     );
-    // node-view with `board: true`: a free board of the page's things.
+    // node-view drawing the open page's root, here a free root with one thing.
     let board = scene.add(workspace, Style { flow: Flow::Free, ..Style::DEFAULT });
     let drawn = scene.add(
         board,
@@ -95,7 +102,7 @@ fn build(rows: usize) -> Playground {
         stage,
         Style { width: SizeValue::Fill, height: SizeValue::Fill, flow: Flow::Free, ..Style::DEFAULT },
     );
-    // Its frame comes from `@{$selection}.geometry.space.bounds(self)`.
+    // Its frame comes from `@{$selection.id}.geometry.space.bounds(self)`.
     let mark = scene
         .add(overlay, Style { x: Length::px(300.0), y: Length::px(220.0), ..sized(px(200.0), px(200.0)) });
     let toolbar = scene.add(
@@ -121,7 +128,7 @@ fn build(rows: usize) -> Playground {
             name,
         )
     };
-    let tools = [tool(&mut scene, "Add"), tool(&mut scene, "Select")];
+    let tools = [tool(&mut scene, "Select")];
 
     let properties = scene.add(
         playground,
@@ -177,9 +184,9 @@ fn the_playground_columns_and_panels() {
     assert_rect(s.frame(p.sidebar), rect(0.0, 0.0, 240.0, 800.0));
     assert_rect(s.frame(p.stage), rect(240.0, 0.0, 720.0, 800.0));
     assert_rect(s.frame(p.properties), rect(960.0, 0.0, 320.0, 800.0));
-    // Four 28 px labels, three gaps of 2 and 8 px padding at each end.
-    assert_rect(s.frame(p.pages_panel), rect(0.0, 0.0, 240.0, 134.0));
-    assert_rect(s.frame(p.layers_panel), rect(0.0, 134.0, 240.0, 666.0));
+    // Seven 28 px labels, six gaps of 2 and 8 px padding at each end.
+    assert_rect(s.frame(p.pages_panel), rect(0.0, 0.0, 240.0, 224.0));
+    assert_rect(s.frame(p.layers_panel), rect(0.0, 224.0, 240.0, 576.0));
 }
 
 #[test]
@@ -188,10 +195,9 @@ fn the_toolbar_is_bottom_centered_16_px_above_the_edge() {
     p.scene.run();
     let s = &p.scene;
     // Tool buttons: 32 px tall, text plus 12 px padding on each side.
-    assert_rect(s.frame(p.tools[0]), rect(4.0, 4.0, 48.0, 32.0));
-    assert_rect(s.frame(p.tools[1]), rect(56.0, 4.0, 72.0, 32.0));
-    assert_rect(s.frame(p.toolbar), rect(294.0, 744.0, 132.0, 40.0));
-    assert_rect(s.viewport(p.toolbar), rect(534.0, 744.0, 132.0, 40.0));
+    assert_rect(s.frame(p.tools[0]), rect(4.0, 4.0, 72.0, 32.0));
+    assert_rect(s.frame(p.toolbar), rect(320.0, 744.0, 80.0, 40.0));
+    assert_rect(s.viewport(p.toolbar), rect(560.0, 744.0, 80.0, 40.0));
 }
 
 #[test]
@@ -214,25 +220,11 @@ fn the_canvas_pans_and_zooms_and_the_overlay_reads_bounds_through_it() {
     assert_rect(hit, rect(540.0, 220.0, 200.0, 200.0));
     assert!(hit.contains(Point::new(600.0, 300.0)));
 
-    // The selection frame: `@{$selection}.geometry.space.bounds(self)` in the overlay.
+    // The selection frame: `@{$selection.id}.geometry.space.bounds(self)` in the overlay.
     let frame = layout.bounds(tree, p.drawn, SpaceRef::Thing(p.overlay)).unwrap();
     assert_rect(frame, rect(300.0, 220.0, 200.0, 200.0));
     assert_rect(s.viewport(p.mark), hit);
 
-    // A newborn's mark: `@workspace.geometry.space.convert(mark, world, self)`.
-    let world = SpaceRef::Space(Space::World);
-    let mark =
-        layout.convert_point(tree, p.workspace, Point::new(50.0, 60.0), world, SpaceRef::Thing(p.overlay));
-    assert_eq!(mark, Ok(Point::new(300.0, 220.0)));
-
-    // A click: `$host.geometry.space.convert($point, viewport, local)`.
-    let viewport = SpaceRef::Space(Space::Viewport);
-    let local = SpaceRef::Space(Space::Local);
-    let at = layout.convert_point(tree, p.board, Point::new(540.0, 220.0), viewport, local);
-    assert_eq!(at, Ok(Point::new(50.0, 60.0)));
-    // `event.position(world)` in the workspace's click handler.
-    let clicked = layout.convert_point(tree, p.workspace, Point::new(540.0, 220.0), viewport, world);
-    assert_eq!(clicked, Ok(Point::new(50.0, 60.0)));
 }
 
 #[test]

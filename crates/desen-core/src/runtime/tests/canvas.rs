@@ -180,38 +180,32 @@ fn the_playground_screen_expands() {
     assert_eq!(every_diagnostic(&root), Vec::<String>::new());
     assert_eq!(field(&root, "source"), text(PLAYGROUND));
     assert_eq!(field(&root, "template"), Value::None);
-    // The toolbar's two `tool-button` instances, one per `each` item.
-    let tools = copies(&root, &format!("{PLAYGROUND}/stage/toolbar/tool["));
-    let labels: Vec<Option<Value>> = tools.iter().map(|n| property(n, "content.text.value")).collect();
-    assert_eq!(labels, [Some(text("Add")), Some(text("Select"))]);
-    for tool in &tools {
-        assert_eq!(field(tool, "template"), text("tool-button"));
-        assert_eq!(field(tool, "source"), text(&format!("{PLAYGROUND}/stage/toolbar/tool")));
-    }
-    // `$tool` starts at `select`.
-    assert_eq!(property(&tools[1], "accessibility.state.pressed"), Some(Value::Boolean(true)));
-    // One page row for the default document, drawn by its template.
+    // The toolbar's `tool-button` instance.
+    let select = node(&root, &format!("{PLAYGROUND}/stage/toolbar/select"));
+    assert_eq!(field(&select, "template"), text("tool-button"));
+    assert_eq!(property(&select, "content.text.value"), Some(text("Select")));
+    assert_eq!(property(&select, "accessibility.state.pressed"), Some(Value::Boolean(true)));
+    // A page row per screen and template of its own document, by name, the
+    // entry screen open.
     let pages = copies(&root, &format!("{PLAYGROUND}/sidebar/pages-panel/page["));
-    assert_eq!(pages.len(), 1);
-    let name = node(&root, &format!("{}/.name", id(&pages[0])));
-    assert_eq!(field(&name, "source"), text("templates/page-item.dsn#page-item/name"));
-    assert_eq!(property(&name, "content.text.value"), Some(text("Page 1")));
-    assert_eq!(property(&name, "accessibility.state.current"), Some(Value::Boolean(true)));
-    // The only page is not removable, so its "×" is not mounted.
-    let remove = node(&root, &format!("{}/.remove", id(&pages[0])));
-    assert_eq!(field(&remove, "mounted"), Value::Boolean(false));
+    let labels: Vec<Option<Value>> = pages.iter().map(|n| property(n, "content.text.value")).collect();
+    assert_eq!(labels.len(), 6);
+    assert_eq!(labels[3], Some(text("screens/playground.dsn")));
+    assert_eq!(field(&pages[3], "source"), text(&format!("{PLAYGROUND}/sidebar/pages-panel/page")));
+    assert_eq!(property(&pages[3], "accessibility.state.current"), Some(Value::Boolean(true)));
+    assert_eq!(property(&pages[0], "accessibility.state.current"), Some(Value::Boolean(false)));
     // Nothing is selected: the Properties panel is not mounted and has
     // neither properties nor children.
     let panel = node(&root, &format!("{PLAYGROUND}/properties-panel"));
     assert_eq!(field(&panel, "mounted"), Value::Boolean(false));
     assert!(children(&panel).is_empty());
     assert_eq!(field(&panel, "properties"), Value::record(Record::new()));
-    // The board draws the open page: its id is the page's `uid()`.
-    let board = node(&root, &format!("{PLAYGROUND}/stage/workspace/board"));
-    let page_id = id(&pages[0]);
-    let key = page_id.rsplit_once('[').map(|(_, k)| k.trim_end_matches(']').trim_matches('"')).unwrap();
-    assert_eq!(property(&board, "identity.id"), Some(text(key)));
-    assert_eq!(field(&board, "template"), text("node-view"));
+    // The board draws the open page, the playground again, from a nested
+    // `expand`: its id is that canvas's root.
+    let boards = copies(&root, &format!("{PLAYGROUND}/stage/workspace/board["));
+    assert_eq!(boards.len(), 1);
+    assert_eq!(property(&boards[0], "identity.id"), Some(text(PLAYGROUND)));
+    assert_eq!(field(&boards[0], "template"), text("node-view"));
     // Groups open into their leaves.
     let sidebar = node(&root, &format!("{PLAYGROUND}/sidebar/pages-panel"));
     assert_eq!(property(&sidebar, "layout.distribution.padding.start"), Some(Value::Number(8.0)));
@@ -224,7 +218,7 @@ fn the_playground_screen_expands() {
 fn each_playground_template_expands_from_its_example() {
     let document = playground();
     for (template, child, path, value) in [
-        ("page-item", Some("name"), "content.text.value", text("Page 1")),
+        ("page-item", None, "content.text.value", text("screens/home.dsn")),
         ("layer-row", None, "content.text.value", text("thing-1")),
         ("property-row", Some("name"), "content.text.value", text("appearance.fill.color")),
         ("tool-button", None, "content.text.value", text("Select")),
@@ -250,18 +244,24 @@ fn each_playground_template_expands_from_its_example() {
 }
 
 /// 08 §6.2, §9.2: node ids are the runtime identities the engine gives the
-/// same things when it runs the package.
+/// same things when it runs the package. The drawing on the playground's
+/// board is left out: the running playground's canvas nests one canvas more
+/// than this one's (07 §16 EMBED_DEPTH), so it draws one level deeper.
 #[test]
 fn node_ids_are_the_runtime_identities() {
-    let h = Harness::launch(&crate::compile::tests::playground_package());
-    let running: Vec<String> = h.rt.things().iter().map(|t| t.identity.to_string()).collect();
+    let dir = repo("playground.desen");
+    let files = archive_folder(&dir).unwrap().into_entries().into_iter().map(|e| (e.path, e.bytes)).collect();
+    let mut rt = Runtime::new(&crate::compile::tests::playground_package()).unwrap();
+    rt.set_package_files(files);
+    rt.launch(&mut NoHost, LaunchOptions::headless(7, 1_000.0));
+    let board = format!("{PLAYGROUND}/stage/workspace/board[\"screens%2Fplayground.dsn%23playground\"]/");
+    let outside = |id: &String| !id.starts_with(&board);
+    let running: Vec<String> = rt.things().iter().map(|t| t.identity.to_string()).filter(outside).collect();
     let root = expand(&playground(), "playground", &scope());
     let mounted: Vec<String> =
-        all(&root).iter().filter(|n| field(n, "mounted") == Value::Boolean(true)).map(id).collect();
+        all(&root).iter().filter(|n| field(n, "mounted") == Value::Boolean(true)).map(id).filter(outside).collect();
     assert_eq!(mounted, running);
-    // Another seed gives the page another `uid()`, in both.
-    let other = expand(&playground(), "playground", &Scope { seed: 8.0, ..scope() });
-    assert_ne!(all(&other).iter().map(id).collect::<Vec<_>>(), all(&root).iter().map(id).collect::<Vec<_>>());
+    assert!(mounted.len() > 30, "{mounted:#?}");
 }
 
 /// The same document, root and scope give the same node; the second call
@@ -389,8 +389,7 @@ fn sources_take_their_samples() {
 fn scope_arguments_come_before_the_example() {
     let arguments = Scope { arguments: vec![("label", text("Drafts"))], ..scope() };
     let root = expand(&playground(), "page-item", &arguments);
-    let name = node(&root, "templates/page-item.dsn#page-item/name");
-    assert_eq!(property(&name, "content.text.value"), Some(text("Drafts")));
+    assert_eq!(property(&root, "content.text.value"), Some(text("Drafts")));
 }
 
 /// 08 §9.1 item 1, 03 §6 item 6: a required parameter with no value leaves
@@ -413,30 +412,31 @@ fn a_required_parameter_without_a_value_leaves_the_root_empty() {
 /// identity; a Properties panel opens once something is selected.
 #[test]
 fn scope_states_give_locals_their_values() {
+    let selected = record(&[("id", text(&format!("{PLAYGROUND}/sidebar"))), ("canvas", Value::Boolean(false))]);
     let states = Scope {
         states: vec![
-            (format!("{PLAYGROUND}@state.local:$tool"), Value::symbol("add")),
-            (format!("{PLAYGROUND}@state.local:$selection"), text("thing-a")),
+            (format!("{PLAYGROUND}@state.local:$page"), text("tool-button")),
+            (format!("{PLAYGROUND}@state.local:$selection"), selected),
         ],
         ..scope()
     };
     let root = expand(&playground(), "playground", &states);
-    let add = node(&root, &format!("{PLAYGROUND}/stage/toolbar/tool[add]"));
-    assert_eq!(property(&add, "accessibility.state.pressed"), Some(Value::Boolean(true)));
-    let workspace = node(&root, &format!("{PLAYGROUND}/stage/workspace"));
-    assert_eq!(property(&workspace, "interaction.cursor"), Some(Value::symbol("crosshair")));
+    assert_eq!(every_diagnostic(&root), Vec::<String>::new());
+    let page = node(&root, &format!("{PLAYGROUND}/sidebar/pages-panel/page[\"tool-button\"]"));
+    assert_eq!(property(&page, "accessibility.state.current"), Some(Value::Boolean(true)));
+    let board = node(&root, &format!("{PLAYGROUND}/stage/workspace/board[\"templates%2Ftool-button.dsn%23tool-button\"]"));
+    assert_eq!(property(&board, "content.text.value"), Some(text("Select")));
     let panel = node(&root, &format!("{PLAYGROUND}/properties-panel"));
     assert_eq!(field(&panel, "mounted"), Value::Boolean(true));
     // One row per assignable entry of the engine's `data.schema`.
     assert!(copies(&root, &format!("{PLAYGROUND}/properties-panel/row[")).len() > 100);
     // A value that does not fit the local's type is reported and the
     // default is used.
-    let wrong =
-        Scope { states: vec![(format!("{PLAYGROUND}@state.local:$tool"), Value::symbol("draw"))], ..scope() };
+    let wrong = Scope { states: vec![(format!("{PLAYGROUND}@state.local:$page"), Value::Number(3.0))], ..scope() };
     let root = expand(&playground(), "playground", &wrong);
     assert!(diagnostics(&root).iter().any(|d| d.starts_with("R7006")), "{:?}", diagnostics(&root));
-    let select = node(&root, &format!("{PLAYGROUND}/stage/toolbar/tool[select]"));
-    assert_eq!(property(&select, "accessibility.state.pressed"), Some(Value::Boolean(true)));
+    let page = node(&root, &format!("{PLAYGROUND}/sidebar/pages-panel/page[\"playground\"]"));
+    assert_eq!(property(&page, "accessibility.state.current"), Some(Value::Boolean(true)));
 }
 
 /// 07 §16 EMBED_DEPTH: a canvas runs its page like a sub-engine, so an

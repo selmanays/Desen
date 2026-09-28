@@ -1,5 +1,6 @@
 //! The MVP playground's own expressions (docs/mvp.md), read from the
-//! package files and evaluated against a fake running package.
+//! package files and evaluated against a fake running package: the viewer
+//! of its own package (08 §8.2, §9).
 
 use super::*;
 use crate::eval::{select_match_arm, truthy_test};
@@ -9,8 +10,6 @@ use crate::syntax::node::Node;
 
 const SCREEN: &str = include_str!("../../../../../playground.desen/screens/playground.dsn");
 const PROPERTY_ROW: &str = include_str!("../../../../../playground.desen/templates/property-row.dsn");
-const LAYER_ROW: &str = include_str!("../../../../../playground.desen/templates/layer-row.dsn");
-const NODE_VIEW: &str = include_str!("../../../../../playground.desen/templates/node-view.dsn");
 
 fn tree(path: &str, source: &str) -> ThingTree {
     match crate::syntax::parse_file(path, source.as_bytes()) {
@@ -21,10 +20,6 @@ fn tree(path: &str, source: &str) -> ThingTree {
 
 fn thing<'t>(tree: &'t ThingTree, name: &str) -> &'t Thing {
     tree.things.iter().find(|t| t.name == name).unwrap_or_else(|| panic!("no thing `{name}`"))
-}
-
-fn argument(thing: &Thing, name: &str) -> Value {
-    thing.arguments.get(name).map(|m| m.value.clone()).unwrap_or_else(|| panic!("no argument `{name}`"))
 }
 
 fn property<'t>(thing: &'t Thing, key: &str) -> &'t Value {
@@ -67,12 +62,6 @@ fn lets(value: &Value, out: &mut Vec<(String, Value)>) {
         },
         _ => {}
     }
-}
-
-fn let_value(action: &Value, name: &str) -> Value {
-    let mut found = Vec::new();
-    lets(action, &mut found);
-    found.into_iter().find(|(n, _)| n == name).map(|(_, v)| v).unwrap_or_else(|| panic!("no `let ${name}`"))
 }
 
 /// The value of the first `set $target = …` in an action value.
@@ -134,62 +123,194 @@ fn schema_entries() -> Value {
     )
 }
 
-fn node(id: &str, properties: Value, children: Vec<Value>) -> Value {
-    record(&[("id", text(id)), ("properties", properties), ("children", list(children))])
+fn get_field(value: &Value, name: &str) -> Value {
+    match value {
+        Value::Record(r) => r.get(name).cloned().unwrap_or(Value::None),
+        other => panic!("not a record: {other:?}"),
+    }
 }
 
 fn empty() -> Value {
     record(&[])
 }
 
-fn document() -> Value {
-    record(&[(
-        "children",
-        list(vec![
-            node(
-                "p1",
-                record(&[("identity.metadata", record(&[("label", text("Home"))]))]),
-                vec![
-                    node(
-                        "a",
-                        record(&[(
-                            "appearance.fill.color",
-                            Value::Color(crate::value::Color { r: 255, g: 0, b: 0, a: 255 }),
-                        )]),
-                        vec![node("a1", empty(), vec![])],
-                    ),
-                    node("b", empty(), vec![]),
-                ],
-            ),
-            node("p2", empty(), vec![]),
-        ]),
-    )])
+fn screen_env() -> FakeEnv {
+    let mut env = FakeEnv::new().var("page", Value::None).var("selection", Value::None);
+    env.things[0].capabilities.insert("data.schema.entries".into(), schema_entries());
+    env
 }
 
-fn screen_env() -> FakeEnv {
-    let mut env = FakeEnv::new()
-        .var("document", document())
-        .var("pageId", Value::None)
-        .var("selection", Value::None)
-        .var("birth", Value::None)
-        .var("tool", sym("select"));
-    env.things[0].capabilities.insert("data.schema.entries".into(), schema_entries());
-    for (id, bounds) in [
-        ("a", rect(0.0, 0.0, 100.0, 100.0)),
-        ("a1", rect(0.0, 0.0, 50.0, 50.0)),
-        ("b", rect(100.0, 100.0, 10.0, 10.0)),
-    ] {
-        let mut thing = FakeThing {
-            id: Some(id.into()),
-            name: format!("node-{id}"),
-            bounds: Some(bounds),
-            ..FakeThing::default()
-        };
+/// Evaluates a thing's `state.derived` entries in order, up to and with
+/// `last`, into locals.
+fn derive(env: &mut FakeEnv, derived: &Value, last: &str) -> Locals {
+    let mut locals = Locals::new();
+    for (name, value) in declarations(derived) {
+        let result = eval(env, &mut locals, &value);
+        env.vars.insert(name.clone(), result.clone());
+        locals.bind(name.clone().into(), result);
+        if name == last {
+            break;
+        }
+    }
+    locals
+}
+
+/// A package's files, as `data.package.files` gives them.
+fn files(entries: &[(&str, &str)]) -> Value {
+    record(&entries.iter().map(|(path, source)| (*path, text(source))).collect::<Vec<_>>())
+}
+
+const MANIFEST: &str = "desen 1\n\npackage test/app\n  version: \"0.0.0\"\n  engine: \"1.0\"\n  entry: home\n";
+
+/// 08 §8.2 items 1–2, §6.1: every screen and template is a page, by name and
+/// named by its file; the entry screen opens at launch; every document thing
+/// has its document identity, the root first.
+#[test]
+fn pages_open_the_entry_and_things_have_their_identities() {
+    let screen = tree("screens/playground.dsn", SCREEN);
+    let derived = property(thing(&screen, "playground"), "state.derived");
+    let mut env = screen_env();
+    env.things[0].capabilities.insert(
+        "data.package.files".into(),
+        files(&[
+            ("package.dsn", MANIFEST),
+            ("screens/home.dsn", "thing home\n\n  thing list\n\n    thing row\n\n  thing footer\n"),
+            ("screens/about.dsn", "thing about\n"),
+            ("templates/card.dsn", "thing card\n  structure.template: true\n\n  thing title\n"),
+        ]),
+    );
+    let locals = derive(&mut env, derived, "things");
+    let names = |value: &Value, field: &str| -> Vec<Value> {
+        let Value::List(items) = value else { panic!("{value:?}") };
+        items.iter().map(|i| get_field(i, field)).collect()
+    };
+    let pages = locals.get("pages").unwrap();
+    assert_eq!(names(pages, "file"), ["screens/about.dsn", "templates/card.dsn", "screens/home.dsn"].map(text));
+    assert_eq!(get_field(locals.get("open").unwrap(), "name"), text("home"));
+    let things = locals.get("things").unwrap();
+    assert_eq!(
+        names(things, "id"),
+        [
+            "screens/about.dsn#about",
+            "templates/card.dsn#card",
+            "templates/card.dsn#card/title",
+            "screens/home.dsn#home",
+            "screens/home.dsn#home/list",
+            "screens/home.dsn#home/list/row",
+            "screens/home.dsn#home/footer",
+        ]
+        .map(text)
+    );
+    assert_eq!(names(things, "depth"), [0.0, 0.0, 1.0, 0.0, 1.0, 2.0, 1.0].map(num));
+    // A page the designer opened wins over the entry.
+    env.vars.insert("page".into(), text("card"));
+    let locals = derive(&mut env, derived, "open");
+    assert_eq!(get_field(locals.get("open").unwrap(), "name"), text("card"));
+}
+
+fn canvas_node(id: &str, template: Option<&str>, children: Vec<Value>) -> Value {
+    record(&[
+        ("id", text(id)),
+        ("source", text(id)),
+        ("name", text(id.rsplit('/').next().unwrap())),
+        ("template", template.map_or(Value::None, text)),
+        ("mounted", Value::Boolean(true)),
+        ("properties", empty()),
+        ("children", list(children)),
+        ("diagnostics", list(vec![])),
+    ])
+}
+
+const R: &str = "s.dsn#r";
+const A: &str = "s.dsn#r/a";
+const BODY: &str = "s.dsn#r/a/.body";
+const TEXT: &str = "s.dsn#r/a/.body/.text";
+const FILL: &str = "s.dsn#r/a/fill";
+const B: &str = "s.dsn#r/b";
+
+/// A canvas: `a` is an instance of `card`, whose `body` is an instance of
+/// `row` holding a `text`; `fill` is a fill thing of the page file placed
+/// in the card; `b` is a plain thing.
+fn canvas() -> Value {
+    let body = canvas_node(BODY, Some("row"), vec![canvas_node(TEXT, None, vec![]), canvas_node(FILL, None, vec![])]);
+    canvas_node(R, None, vec![canvas_node(A, Some("card"), vec![body]), canvas_node(B, None, vec![])])
+}
+
+/// The selection a canvas click at viewport (10, 20) makes, from the
+/// selection before it, with the nodes that contain the point.
+fn click(selected: Option<&str>, hit: &[&str]) -> Value {
+    let screen = tree("screens/playground.dsn", SCREEN);
+    let playground = thing(&screen, "playground");
+    let mut env = screen_env().var("canvas", canvas());
+    if let Some(id) = selected {
+        env.vars.insert("selection".into(), record(&[("id", text(id)), ("canvas", Value::Boolean(true))]));
+    }
+    for id in [R, A, BODY, TEXT, FILL, B] {
+        let bounds = if hit.contains(&id) { rect(0.0, 0.0, 100.0, 100.0) } else { rect(200.0, 200.0, 10.0, 10.0) };
+        let mut thing = FakeThing { id: Some(id.into()), name: id.into(), bounds: Some(bounds), ..FakeThing::default() };
         thing.capabilities.insert("existence.visible".into(), Value::Boolean(true));
         env.add_thing(thing);
     }
-    env.add_thing(FakeThing { name: "workspace".into(), ..FakeThing::default() });
-    env
+    let derived = property(playground, "state.derived");
+    for name in ["nodes", "levels", "scopes"] {
+        let value = eval(&mut env, &mut Locals::new(), &declaration(derived, name));
+        env.vars.insert(name.into(), value);
+    }
+    let action = property(thing(&screen, "workspace"), "interaction.pointer.click");
+    let mut found = Vec::new();
+    lets(action, &mut found);
+    let mut locals = Locals::new();
+    for (name, value) in found {
+        let result = eval(&mut env, &mut locals, &value);
+        locals.bind(name.into(), result);
+    }
+    let selection = eval(&mut env, &mut locals, &set_value(action, "selection"));
+    match selection {
+        Value::None => Value::None,
+        other => get_field(&other, "id"),
+    }
+}
+
+/// 08 §9.4 items 2–3: a click selects the hit node's ancestor-or-self at the
+/// selection's level and scope, else at level 0; a click on the selected
+/// instance root enters it; fill things are selected directly.
+#[test]
+fn a_canvas_click_selects_by_levels_and_scopes() {
+    let inside_text = [R, A, BODY, TEXT];
+    // Nothing selected: the instance root.
+    assert_eq!(click(None, &inside_text), text(A));
+    // The selected instance root: the click enters it, one level.
+    assert_eq!(click(Some(A), &inside_text), text(BODY));
+    // Again, inside the inner instance.
+    assert_eq!(click(Some(BODY), &inside_text), text(TEXT));
+    // A node that is no instance stays selected.
+    assert_eq!(click(Some(TEXT), &inside_text), text(TEXT));
+    // Outside the entered scope: back to level 0.
+    assert_eq!(click(Some(TEXT), &[R, B]), text(B));
+    // A fill thing is written in the page file: level 0, selected directly.
+    assert_eq!(click(None, &[R, A, BODY, FILL]), text(FILL));
+    // The page's root thing is a thing like any other.
+    assert_eq!(click(None, &[R]), text(R));
+    // Nothing hit: nothing selected.
+    assert_eq!(click(Some(A), &[]), Value::None);
+}
+
+/// The overlay frames the selected canvas node; a document thing has no
+/// frame, and a node without a size gets a small square.
+#[test]
+fn the_overlay_frames_the_selected_canvas_node() {
+    let screen = tree("screens/playground.dsn", SCREEN);
+    let derived = property(thing(&screen, "overlay"), "state.derived");
+    let mark = |env: &mut FakeEnv| derive(env, derived, "mark").get("mark").cloned().unwrap_or(Value::None);
+    let mut env = screen_env();
+    env.add_thing(FakeThing { id: Some("a".into()), bounds: Some(rect(0.0, 0.0, 50.0, 50.0)), ..FakeThing::default() });
+    assert_eq!(mark(&mut env), Value::None);
+    env.vars.insert("selection".into(), record(&[("id", text("a")), ("canvas", Value::Boolean(true))]));
+    assert_eq!(mark(&mut env), rect(0.0, 0.0, 50.0, 50.0));
+    env.things[1].bounds = Some(rect(20.0, 30.0, 0.0, 0.0));
+    assert_eq!(mark(&mut env), rect(16.0, 26.0, 8.0, 8.0));
+    env.vars.insert("selection".into(), record(&[("id", text("a")), ("canvas", Value::Boolean(false))]));
+    assert_eq!(mark(&mut env), Value::None);
 }
 
 #[test]
@@ -224,207 +345,6 @@ fn entries_keep_the_assignable_rows() {
     assert_eq!(got, expected);
     assert!(got.iter().any(|p| p == "geometry.size"));
     assert!(!got.iter().any(|p| p == "events.on"));
-}
-
-#[test]
-fn page_props_and_texts_follow_the_selection() {
-    let screen = tree("screens/playground.dsn", SCREEN);
-    let derived = property(thing(&screen, "playground"), "state.derived");
-    let mut env = screen_env();
-    let page = declaration(derived, "page");
-    let props = declaration(derived, "props");
-    let texts = declaration(derived, "texts");
-
-    // No page chosen: the first page.
-    let first = eval(&mut env, &mut Locals::new(), &page);
-    assert_eq!(select::read(&first, &select::Step::Field("id".into())), text("p1"));
-    env.vars.insert("pageId".into(), text("p2"));
-    let second = eval(&mut env, &mut Locals::new(), &page);
-    assert_eq!(select::read(&second, &select::Step::Field("id".into())), text("p2"));
-    // No pages at all: the empty stand-in.
-    env.vars.insert("document".into(), record(&[("children", list(vec![]))]));
-    assert_eq!(eval(&mut env, &mut Locals::new(), &page), node("", empty(), vec![]));
-    env.vars.insert("document".into(), document());
-
-    assert_eq!(eval(&mut env, &mut Locals::new(), &props), empty());
-    env.vars.insert("selection".into(), text("a"));
-    let selected = eval(&mut env, &mut Locals::new(), &props);
-    assert_eq!(
-        selected,
-        record(&[(
-            "appearance.fill.color",
-            Value::Color(crate::value::Color { r: 255, g: 0, b: 0, a: 255 })
-        )])
-    );
-    let mut locals = Locals::new();
-    locals.bind("props".into(), selected);
-    assert_eq!(eval(&mut env, &mut locals, &texts), record(&[("appearance.fill.color", text("#FF0000"))]));
-}
-
-use crate::eval::select;
-
-/// A page is a unit of the project, not a thing on the canvas (08 §8.2):
-/// the launch cleanup drops empty things and keeps every page.
-#[test]
-fn mount_drops_empty_things_and_keeps_every_page() {
-    let screen = tree("screens/playground.dsn", SCREEN);
-    let mount = property(thing(&screen, "playground"), "lifecycle.mount");
-    let mut env = screen_env();
-    let filtered = eval(&mut env, &mut Locals::new(), &set_value(mount, "document"));
-    let expected = record(&[(
-        "children",
-        list(vec![
-            node(
-                "p1",
-                record(&[("identity.metadata", record(&[("label", text("Home"))]))]),
-                vec![node(
-                    "a",
-                    record(&[(
-                        "appearance.fill.color",
-                        Value::Color(crate::value::Color { r: 255, g: 0, b: 0, a: 255 }),
-                    )]),
-                    vec![],
-                )],
-            ),
-            node("p2", empty(), vec![]),
-        ]),
-    )]);
-    assert_eq!(filtered, expected, "the empty page p2 stays");
-}
-
-#[test]
-fn layers_list_the_page_tree_with_depths() {
-    let screen = tree("screens/playground.dsn", SCREEN);
-    let each = property(thing(&screen, "layer"), "structure.each");
-    let Some(Node::Repeat { source, key, .. }) = each.as_node() else { panic!("not a repeat") };
-    let mut env = screen_env();
-    let mut locals = Locals::new();
-    let pages = select::read(&document(), &select::Step::Field("children".into()));
-    locals.bind("page".into(), select::read(&pages, &select::Step::Index(num(0.0))));
-    let entries = eval(&mut env, &mut locals, source);
-    let Value::List(rows) = &entries else { panic!() };
-    let summary: Vec<(Value, Value, Value)> = rows
-        .iter()
-        .map(|row| {
-            let node = select::read(row, &select::Step::Field("node".into()));
-            (
-                select::read(&node, &select::Step::Field("id".into())),
-                select::read(row, &select::Step::Field("depth".into())),
-                select::read(row, &select::Step::Field("path".into())),
-            )
-        })
-        .collect();
-    assert_eq!(
-        summary,
-        vec![
-            (text("a"), num(1.0), list(vec![text("children"), num(0.0)])),
-            (text("a1"), num(2.0), list(vec![text("children"), num(0.0), text("children"), num(0.0)])),
-            (text("b"), num(1.0), list(vec![text("children"), num(1.0)])),
-        ]
-    );
-    // The copy key is the node id.
-    locals.bind("layer".into(), rows[1].clone());
-    assert_eq!(eval(&mut env, &mut locals, key.as_ref().unwrap()), text("a1"));
-    // The row's label and indent.
-    let layer = thing(&screen, "layer");
-    locals.bind("layerOrder".into(), num(1.0));
-    assert_eq!(eval(&mut env, &mut locals, &argument(layer, "label")), text("thing-2"));
-    let row = tree("templates/layer-row.dsn", LAYER_ROW);
-    let mut row_env = FakeEnv::new().var("depth", num(3.0));
-    let padding = property(thing(&row, "layer-row"), "layout.distribution.padding.start");
-    assert_eq!(eval(&mut row_env, &mut Locals::new(), padding), num(32.0));
-}
-
-#[test]
-fn pages_are_labelled_from_their_metadata() {
-    let screen = tree("screens/playground.dsn", SCREEN);
-    let label = argument(thing(&screen, "page"), "label");
-    let mut env = screen_env();
-    let pages = select::read(&document(), &select::Step::Field("children".into()));
-    let mut locals = Locals::new();
-    locals.bind("pageItem".into(), select::read(&pages, &select::Step::Index(num(0.0))));
-    locals.bind("pageOrder".into(), num(0.0));
-    assert_eq!(eval(&mut env, &mut locals, &label), text("Home"));
-    locals.bind("pageItem".into(), select::read(&pages, &select::Step::Index(num(1.0))));
-    locals.bind("pageOrder".into(), num(1.0));
-    assert_eq!(eval(&mut env, &mut locals, &label), text("Page 2"));
-}
-
-/// 08 §8.3 create: a new page is born with the first free "Page N" from the
-/// page count on.
-#[test]
-fn a_new_page_takes_the_first_free_name() {
-    let screen = tree("screens/playground.dsn", SCREEN);
-    let press = property(thing(&screen, "new-page"), "events.on.press");
-    let names = let_value(press, "names");
-    let number = let_value(press, "number");
-    let name_of = |labels: &[Option<&str>]| {
-        let pages = labels
-            .iter()
-            .enumerate()
-            .map(|(i, label)| {
-                let properties = match label {
-                    Some(l) => record(&[("identity.metadata", record(&[("label", text(l))]))]),
-                    None => empty(),
-                };
-                node(&format!("p{i}"), properties, vec![])
-            })
-            .collect();
-        let mut env = screen_env();
-        env.vars.insert("document".into(), record(&[("children", list(pages))]));
-        let mut locals = Locals::new();
-        let value = eval(&mut env, &mut locals, &names);
-        locals.bind("names".into(), value);
-        eval(&mut env, &mut locals, &number)
-    };
-    assert_eq!(name_of(&[Some("Page 1")]), num(2.0));
-    assert_eq!(name_of(&[None, Some("Home")]), num(3.0));
-    assert_eq!(name_of(&[Some("Page 1"), Some("Page 3")]), num(4.0));
-    assert_eq!(name_of(&[Some("Page 3"), Some("Page 4")]), num(5.0));
-}
-
-#[test]
-fn the_canvas_hits_the_topmost_visible_thing() {
-    let screen = tree("screens/playground.dsn", SCREEN);
-    let click = property(thing(&screen, "workspace"), "interaction.pointer.click");
-    let mut env = screen_env();
-    let pages = select::read(&document(), &select::Step::Field("children".into()));
-    let mut locals = Locals::new();
-    locals.bind("page".into(), select::read(&pages, &select::Step::Index(num(0.0))));
-    let point = eval(&mut env, &mut locals, &let_value(click, "point"));
-    assert_eq!(point, super::point(10.0, 20.0));
-    locals.bind("point".into(), point);
-    let hit = eval(&mut env, &mut locals, &let_value(click, "hit"));
-    assert_eq!(select::read(&hit, &select::Step::Field("id".into())), text("a1"));
-    // A thing that is not visible is passed over.
-    env.things[2].capabilities.insert("existence.visible".into(), Value::Boolean(false));
-    let hit = eval(&mut env, &mut locals, &let_value(click, "hit"));
-    assert_eq!(select::read(&hit, &select::Step::Field("id".into())), text("a"));
-}
-
-#[test]
-fn the_overlay_marks_the_selection_or_the_newborn() {
-    let screen = tree("screens/playground.dsn", SCREEN);
-    let derived = property(thing(&screen, "overlay"), "state.derived");
-    let run_all = |env: &mut FakeEnv| {
-        let mut locals = Locals::new();
-        for (name, value) in declarations(derived) {
-            let result = eval(env, &mut locals, &value);
-            locals.bind(name.into(), result);
-        }
-        locals.get("mark").cloned().unwrap_or(Value::None)
-    };
-    let mut env = screen_env();
-    assert_eq!(run_all(&mut env), Value::None);
-    env.vars.insert("selection".into(), text("a1"));
-    assert_eq!(run_all(&mut env), rect(0.0, 0.0, 50.0, 50.0));
-    env.things[2].bounds = Some(rect(20.0, 30.0, 0.0, 0.0));
-    assert_eq!(run_all(&mut env), rect(16.0, 26.0, 8.0, 8.0));
-    env.vars.insert(
-        "birth".into(),
-        record(&[("id", text("a1")), ("position", Value::None), ("mark", super::point(5.0, 6.0))]),
-    );
-    assert_eq!(run_all(&mut env), rect(1001.0, 1002.0, 8.0, 8.0));
 }
 
 #[test]
@@ -470,121 +390,4 @@ fn the_property_row_checks_what_the_designer_commits() {
     let (arm, mut locals, mut env) = arm_for("#0D99FF +", "");
     assert_eq!(arm, Some(2));
     assert!(matches!(eval(&mut env, &mut locals, &parse("first($errors).message")), Value::Text(_)));
-}
-
-#[test]
-fn the_node_view_spreads_only_drawable_plain_values() {
-    let view = tree("templates/node-view.dsn", NODE_VIEW);
-    let root = thing(&view, "node-view");
-    let derived = property(root, "state.derived");
-    let properties = record(&[
-        ("geometry.size", num(100.0)),
-        ("system.window.title", text("x")),
-        ("content.text.value", parse("$x")),
-        ("appearance.fill.color", Value::Color(crate::value::Color { r: 0xD9, g: 0xD9, b: 0xD9, a: 255 })),
-    ]);
-    let mut env =
-        FakeEnv::new().var("node", node("n", properties, vec![])).var("board", Value::Boolean(true));
-    env.things[0].capabilities.insert("data.schema.entries".into(), schema_entries());
-    let mut locals = Locals::new();
-    for (name, value) in declarations(derived) {
-        let result = eval(&mut env, &mut locals, &value);
-        locals.bind(name.into(), result);
-    }
-    let props = locals.get("props").cloned().unwrap();
-    assert_eq!(
-        props,
-        record(&[
-            ("geometry.size", num(100.0)),
-            (
-                "appearance.fill.color",
-                Value::Color(crate::value::Color { r: 0xD9, g: 0xD9, b: 0xD9, a: 255 })
-            ),
-        ])
-    );
-    let flow = property(root, "layout.flow");
-    assert_eq!(eval(&mut env, &mut locals, flow), sym("free"));
-    let position = property(root, "geometry.position");
-    assert_eq!(eval(&mut env, &mut locals, position), Value::None);
-    let mounted = property(root, "existence.mounted");
-    assert_eq!(eval(&mut env, &mut locals, mounted), Value::Boolean(true));
-}
-
-const TYPES: &str = include_str!("../../../../../playground.desen/types.dsn");
-
-/// The playground's `types.dsn` as named types.
-fn package_types() -> Types {
-    let (Some(File::Types(file)), _) = crate::syntax::parse_file("types.dsn", TYPES.as_bytes()) else {
-        panic!("types.dsn does not parse")
-    };
-    let mut types = Types::new();
-    for decl in &file.types {
-        let definition = match &decl.alias {
-            Some(alias) => {
-                crate::types::lower::lower(alias, crate::types::lower::NameContext::Package).unwrap()
-            }
-            None => Type::record(decl.fields.iter().map(|f| {
-                (
-                    Rc::from(f.name.as_str()),
-                    crate::types::lower::lower(&f.ty, crate::types::lower::NameContext::Package).unwrap(),
-                )
-            })),
-        };
-        types = types.with(&decl.name, definition);
-    }
-    types
-}
-
-#[test]
-fn state_values_convert_to_the_package_types() {
-    use crate::eval::{convert, fits, zero};
-    use crate::types::{TypeName, zero_value};
-    let types = package_types();
-    let document_type = Type::Named(TypeName::local("Document"));
-    let birth_type = Type::Named(TypeName::local("Birth"));
-
-    // The `$document` default: one empty page with a fresh id.
-    let screen = tree("screens/playground.dsn", SCREEN);
-    let local = property(thing(&screen, "playground"), "state.local");
-    let default = match local.as_node() {
-        Some(Node::Declarations { entries }) => {
-            entries.iter().find(|e| &*e.name == "document").and_then(|e| e.value.clone())
-        }
-        _ => None,
-    }
-    .expect("a `$document` default");
-    let mut env = FakeEnv::new();
-    let value = eval(&mut env, &mut Locals::new(), &default);
-    let converted = convert(value, &document_type, &types).unwrap();
-    assert!(fits(&converted, &document_type, &types));
-    assert_eq!(select::descendants(&converted).len(), 1);
-
-    // A stored document with a field the type no longer has still fits and
-    // projects onto the type.
-    let stored = record(&[(
-        "children",
-        list(vec![record(&[
-            ("id", text("p")),
-            ("properties", empty()),
-            ("children", list(vec![])),
-            ("old", num(1.0)),
-        ])]),
-    )]);
-    assert!(fits(&stored, &document_type, &types));
-    assert_eq!(
-        convert(stored, &document_type, &types).unwrap(),
-        record(&[("children", list(vec![node("p", empty(), vec![])]))])
-    );
-    let broken = record(&[("children", list(vec![record(&[("id", num(1.0))])]))]);
-    assert!(!fits(&broken, &document_type, &types));
-
-    // `$birth`: a position of numbers becomes px lengths; none stays none.
-    let birth = record(&[("id", text("a")), ("position", Value::None), ("mark", super::point(1.0, 2.0))]);
-    assert_eq!(convert(birth.clone(), &birth_type, &types).unwrap(), birth);
-    let placed =
-        record(&[("id", text("a")), ("position", super::point(3.0, 4.0)), ("mark", super::point(1.0, 2.0))]);
-    assert!(fits(&placed, &birth_type, &types));
-
-    let zero_document = zero(&zero_value(&document_type, &types).unwrap());
-    assert_eq!(zero_document, record(&[("children", list(vec![]))]));
 }
