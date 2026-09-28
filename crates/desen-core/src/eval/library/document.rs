@@ -1,5 +1,5 @@
 //! `logic.functions.document` (spec 05 §15.9): package documents
-//! (`parse-package`, `format-package`, `expand`, `run-command`), single
+//! (`parse-package`, `format-package`, `check`, `expand`, `run-command`), single
 //! values (reading and writing expressions, values and keys, and
 //! `check-value`) and the parts of document identities
 //! (`escape-identity`).
@@ -195,6 +195,36 @@ fn format_package(document: &Value) -> EvalResult<Value> {
     Ok(record(vec![("files", Value::record(files.into_iter().collect())), ("lines", Value::record(lines))]))
 }
 
+/// `check(document, bindings)` (05 §15.9): the check's diagnostics and the
+/// computed required engine, and the bytes of the document's canonical text
+/// it checked. With a `bindings.json` text, the deploy check's diagnostics
+/// follow (04 §12).
+fn check(document: &Value, bindings: Option<&str>) -> EvalResult<(Value, u64)> {
+    let written = match written_value(document) {
+        Ok(written) => written,
+        Err(Unfit::Unprintable) => {
+            return Err(EvalError::new("R7005", "The document has a node with no normal form (D6204)."));
+        }
+        Err(Unfit::Type(place)) => {
+            return Err(EvalError::new(
+                "R7006",
+                format!("The document does not fit `desen::Package`: {place}."),
+            ));
+        }
+    };
+    let package = &written.package;
+    let (found, bytes) = crate::check::checked(package);
+    let mut found = found.to_vec();
+    if let Some(bindings) = bindings {
+        found.extend(crate::binding::deploy_check(bindings.as_bytes(), package));
+    }
+    let engine = crate::check::required_engine(package.language);
+    Ok((
+        record(vec![("diagnostics", diagnostics(&found)), ("engine", Value::text(&engine))]),
+        bytes.unwrap_or(0),
+    ))
+}
+
 pub(super) fn call(ev: &mut Eval<'_>, a: &Args<'_, '_>) -> EvalResult<Value> {
     match a.name {
         "parse-package" => {
@@ -254,6 +284,17 @@ pub(super) fn call(ev: &mut Eval<'_>, a: &Args<'_, '_>) -> EvalResult<Value> {
             let node = node_from_fields(op, fields).map(Value::expr).map_err(domain)?;
             limits::check_nesting(&node)?;
             Ok(node)
+        }
+        "check" => {
+            a.arity(1, 2)?;
+            let bindings = match a.optional(1)? {
+                None => None,
+                Some(Value::Text(text)) => Some(&**text),
+                Some(_) => return Err(EvalError::new("R7006", "`check` needs the bindings as a text.")),
+            };
+            let (result, bytes) = check(a.value(0)?, bindings)?;
+            ev.env.step(bytes.div_ceil(16))?;
+            Ok(result)
         }
         "check-value" => {
             a.arity(2, 2)?;

@@ -632,7 +632,7 @@ Mount edilmiş bir thing'in runtime identity'si belge identity'sini genişletir.
 
 ### 8.1 İlkeler
 
-1. Editor Desen'le yazılmış bir app'tir ([decisions.md](../decisions.md) #9). Bir package'ın belgesini state'te tutar, onu sadece komutlarla (§8.3) değiştirir ve diske `format-package` ile yazar. Bir komutu `run-command` ile çalıştırır ([05](05-expressions-types-functions.md) §15.9): komutu bir `desen::Command` değeri olarak verir; komuttan sonraki belgeyi, açık page'i, komutun bıraktığı seçimi ve reddedilen bir komutun nedenini alır, ve state'indeki belgenin yerine dönen belgeyi yazar. Belgenin bir parçasını doğrudan yazmak, örneğin bir `set` action'ıyla ya da `put` ile, komutların geçerliliğini (§8.4), yerini ve normal formunu (§5) atlardı.
+1. Editor Desen'le yazılmış bir app'tir ([decisions.md](../decisions.md) #9). Bir package'ın belgesini state'te tutar, onu açmak ve yeni proje başlatmak dışında (§8.11) sadece komutlarla (§8.3) değiştirir ve diske `format-package` ile yazar. Bir komutu `run-command` ile çalıştırır ([05](05-expressions-types-functions.md) §15.9): komutu bir `desen::Command` değeri olarak verir; komuttan sonraki belgeyi, açık page'i, komutun bıraktığı seçimi ve reddedilen bir komutun nedenini alır, ve state'indeki belgenin yerine dönen belgeyi yazar. Belgenin bir parçasını doğrudan yazmak, örneğin bir `set` action'ıyla ya da `put` ile, komutların geçerliliğini (§8.4), yerini ve normal formunu (§5) atlardı.
 2. İnsan tasarımcının arayüzü ve AI agent aynı komutları ve aynı option set'lerini kullanır. Agent'ın arayüzü "typed soru, typed cevap"tır ve modelden bağımsızdır; sağlayıcılar değişse de komutlar ve option set'ler değişmez ([agent.md](../agent.md)).
 3. Her komuttan sonra checker çalışır. Checker dosya başına, bir interface graph'ının arkasında önbellekler; bir tuş vuruşu hiçbir zaman yeniden parse'a yol açmaz.
 4. Editor vendor edilmiş içeriği salt okunur gösterir ve hiç değiştirmez.
@@ -659,7 +659,7 @@ Mount edilmiş bir thing'in runtime identity'si belge identity'sini genişletir.
 
 ### 8.3 Komutlar
 
-Her editor işlemi aşağıdaki komutlardan biridir. Komutlar hedeflerini identity'leriyle adlandırır (§6). Panel ve agent düzenlenen node S'ye (§8.2 madde 4) göre kısa yazımı kullanır: `set(p, v)`, `set(S@p, v)`'dir; `remove(p)`, `remove(S@p)`'dir. Düzenlenen node yokken, yani seçim `none` iken, hiçbir `set` ya da `remove` hiçbir option set'inde yoktur.
+Proje açmak ve yeni proje başlatmak (§8.11) dışında her editor işlemi aşağıdaki komutlardan biridir. Komutlar hedeflerini identity'leriyle adlandırır (§6). Panel ve agent düzenlenen node S'ye (§8.2 madde 4) göre kısa yazımı kullanır: `set(p, v)`, `set(S@p, v)`'dir; `remove(p)`, `remove(S@p)`'dir. Düzenlenen node yokken, yani seçim `none` iken, hiçbir `set` ya da `remove` hiçbir option set'inde yoktur.
 
 | Komut | Parametreler | Etki |
 |---|---|---|
@@ -921,6 +921,16 @@ Her komut parametresinin değeri, engine'in o anki belgeden ve `data.schema`'dan
 8. **Kayıt.** Her kayıtta editor `engine`'i yeniden hesaplar ([02](02-package.md) §5.3) ve sadece değişen dosyaları yazar. Kayıt bir history adımı değildir.
 9. **Dependency'ler.** Bir `uses` pin'i eklenince ya da değişince editor dependency'yi, bir `structure.package.source` metni eklenince ya da değişince embedded package'ı vendor eder ([02](02-package.md) §6). Bunun dışında `packages/` ve `embedded/`'a dokunmaz.
 10. **Sample'lar.** Bir contract üyesini silmek ya da yeniden adlandırmak sample'ını da siler ya da yeniden adlandırır.
+
+### 8.11 Proje açmak ve yeni proje
+
+1. Editor bir anda tek bir package'ın belgesini tutar. Bir projeyi açmak ya da yeni bir proje başlatmak çalışan editor'ün bir eylemidir; §8.3'ün bir komutu ve bir history adımı değildir. Eylem tuttuğu belgeyi değiştirir, history'yi boşaltır (§8.8), seçimi `none` yapar ve page'i §8.2 madde 2'ye göre açar. Önceki belgenin kaydedilmemiş değişiklikleri kaybolur.
+2. **Açmak.** Belge `parse-package(files).document`'tır ([05](05-expressions-types-functions.md) §15.9): `files` çalışan package'ın kendi dosyaları (`self.data.package.files`) ya da kullanıcının editor'e verdiği bir package'ın dosyalarıdır.
+3. **Yeni proje.** Yeni bir proje, tasarımcının verdiği kimlikle ([02](02-package.md) §5.2) kurulan en küçük app'tir: `package.dsn` (`version: "0.0.0"`, boş package'ın required engine'i ([09](09-engine-publish-security.md) §8.4) ve `entry: screen-1`) ve `create`'in iskeletiyle aynı olan `screens/screen-1.dsn` (`thing screen-1`, §8.3 madde 5). Entry'si olmayan bir package library'dir ve screen taşıyamaz (D6112); bu yüzden yeni proje entry screen'iyle doğar. Parse ya da check hatası veren bir kimlikle yeni proje başlatılmaz ve neden gösterilir.
+4. Canvas hiçbir eylemi çalıştırmadığı için (§9.1 madde 3) çizilen bir editor proje açmaz ve yeni proje başlatmaz.
+5. Agent'ta açmak ve yeni proje oturumu başlatan seçimlerdir; `done` gibi agent protokolüne aittir ([agent.md](../agent.md)).
+
+> Geçici: Bu eylemlerin arayüzü ve yeni projenin ilk screen'inin adı Desen Editor tasarlanana kadar geçicidir (§8.1 madde 6).
 
 ---
 

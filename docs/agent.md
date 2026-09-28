@@ -1,6 +1,6 @@
 # AI Agent
 
-Son güncelleme: 2026-09-27
+Son güncelleme: 2026-09-29
 
 Ürünün nihai halinde Desen Editor'ün içinde bir AI agent olacak. Agent Desen dilinde kod yazmaz. Tıpkı bir insan tasarımcı gibi editor'ün araçlarını kullanır: Select ve Add tool'ları ile properties panel'i. Kararlarını olabildiğince bir typed choice model ile verir; ilk hedef TypeSafe'in [Jev](https://docs.typesafe.ai/introduction) modelidir. Metin üretmesi gereken yerlerde, örneğin bir button'ın label'ı için, bir text model çağırmaya kendisi karar verir.
 
@@ -17,9 +17,11 @@ Agent tasarımı adım adım, her adımda bir seçim yaparak kurar:
 
 Her soru atomiktir, yani tek ve net bir şey sorar. Aynı adımın soruları paralel sorulur.
 
+Oturum bir projeyi açarak ya da yeni bir proje başlatarak başlar. Bunlar da `done` gibi editor komutu değil, agent'ın seçimleridir ([08](language/08-document-editor.md) §8.11).
+
 ## Mimariye getirdikleri
 
-1. **Editor işlemleri typed komutlardır.** Editor'deki her işlem tipleri belli bir komuttur; tam liste [08](language/08-document-editor.md) §8.3'tedir: `select`, `add`, `set`, `remove`, `duplicate`, `move`, `delete`, `rename`, page açmak için `open`, package seviyesindeki tanımlar (screen, template, type, contract üyesi, token collection) için `create` ve asset için `add-asset`. İnsan tasarımcının arayüzü ve agent aynı komutları kullanır. Undo ve history de bu komutlar üzerinden çalışır.
+1. **Editor işlemleri typed komutlardır.** Proje açmak ve yeni proje başlatmak dışında ([08](language/08-document-editor.md) §8.11) editor'deki her işlem tipleri belli bir komuttur; tam liste [08](language/08-document-editor.md) §8.3'tedir: `select`, `add`, `set`, `remove`, `duplicate`, `move`, `delete`, `rename`, page açmak için `open`, package seviyesindeki tanımlar (screen, template, type, contract üyesi, token collection) için `create` ve asset için `add-asset`. İnsan tasarımcının arayüzü ve agent aynı komutları kullanır. Undo ve history de bu komutlar üzerinden çalışır.
 2. **Her komutun parametresi sonlu bir seçenek kümesinden gelir.** Engine bu kümeyi o anki belgeden ve `data.schema`'dan üretir:
    - **Yerleştirme:** mevcut thing'ler ve boş alanlar.
    - **Property:** thing'in var olan satırları ya da ontology ağacı, kademe kademe ([schema/00](language/schema/00-model.md) §15.7).

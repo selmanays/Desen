@@ -4,6 +4,13 @@ MVP'nin inşası sırasında yapılanların kısa kaydı. En yeni kayıt en üst
 
 ## 2026-09-29
 
+**02:31 — MVP 1, aşama 5: yeni proje.**
+- Sidebar'ın başında Project paneli var: `Package` input'u (başlangıçta `desen/project-1`) ve New project butonu. Buton kutudaki kimlikle en küçük app'i kuruyor: `package.dsn` ve boş `screens/screen-1.dsn`. Dosyaları `parse-package` ile okuyup `check` ile kontrol ediyor; hata yoksa belgeyi değiştiriyor, açılış page'ini açıyor, seçimi kaldırıyor. Hata varsa, ya da metin başka bir kimlik olarak okunuyorsa (arkasında yorum olan bir kimlik gibi), hiçbir şey değişmiyor ve neden input'un altında görünüyor. Kayıt yok; yenilemek editor'ün kendi package'ını açıyor.
+- Spec: yeni 08 §8.11 proje açmayı ve yeni projeyi komut değil, çalışan editor'ün eylemi olarak tanımlıyor. 08 §8.1 madde 1, §8.3, 05 §15.9 `run-command`, agent.md ve mvp.md bu istisnayı söylüyor.
+- Engine: `check` function'ı bu build'de yoktu (R7403). Artık var: checker'ın diagnostic'leri, required engine ve `bindings` verilirse deploy check. Maliyeti canonical byte'lar ÷ 16.
+- Plandan sapma: el `$pending = []` yazmıyor. Seçimi `none` yapmak `$source`'u değiştiriyor ve `logic.when($source, changes)` bekleyen satırları zaten düşürüyor.
+- Testler: yedi yeni test (üç playground, bir core playground, üç `check`) ve `the_drawn_editor_starts_no_project` (pin) temel commit'te başarısız, dalda geçiyor. Project paneli Layers'ı aşağı ittiği için test yardımcısı Layers satırını görünene kadar kaydırıyor ve önce bir wheel dizisi kadar bekliyor (schema/03 S8); `lowers_the_playground` ve `layers_show_the_open_page_tree_root_first` yeniden yazıldı. Bu container'da seçim değişimi medyanı dalda 5,4–5,5, temelde 5,2–5,3 ms; commit dalda 39–43, temelde 35–36 ms (daha büyük playground belgesi).
+
 **01:09 — MVP 1, aşama 4: argument, key ve bekleyen satırlar.**
 - Properties artık schema/00 §17'nin bütün satırlarını gösteriyor. Name'den sonra instance'ın template'indeki her parameter için bir argument satırı var; parameter'ı olmayan yazılmış bir argument'ın da satırı var, silinebilsin diye. Keyed her path'in (`events.on`, `logic.when`, filter argument'ı olan event'ler) bir key satırı var: `events.on.<custom-event>` gibi etiketli, input'u sadece key kısmını alıyor.
 - Key satırı `parse-key` ile okuyor. Parse hatası, path'in key biçimi gibi başlamayan bir metin ve thing'de zaten bulunan bir key (D0106) satırın altında görünüyor; aksi halde canonical key'le boş bir bekleyen satır açılıyor. Bekleyen satır bir değer commit edince üyeyi `set` ediyor ve sıradan bir satır oluyor; seçim thing'den ayrılınca ya da thing yeniden adlandırılınca düşüyor. Satırlar key metinleriyle eşli, seçim değişince yerinde kalıyor.

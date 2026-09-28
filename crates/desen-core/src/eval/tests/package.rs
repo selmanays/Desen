@@ -831,16 +831,91 @@ fn format_package_refuses_what_it_cannot_write() {
     assert_eq!(eval(&[], "parse-package({ \"package.dsn\": 1 })").unwrap_err().code, "R7006");
 }
 
-/// `check` is not in this engine build (docs/mvp-subset.md); `expand` is.
+/// 05 §15.9 `check`: the diagnostics of every check this engine build
+/// makes (docs/mvp-subset.md) and the computed required engine (09 §8.4).
+/// The smallest app checks clean; a stale engine and an entry that names
+/// no screen are reported where they are written.
 #[test]
-fn check_stays_unimplemented() {
-    assert_eq!(eval(&[], "check({})").unwrap_err().code, "R7403");
-    assert!(crate::eval::unimplemented_call("check", &[]).is_some());
-    for name in ["parse-package", "format-package", "expand"] {
-        assert!(crate::eval::unimplemented_call(name, &[]).is_none(), "{name}");
-    }
+fn check_reports_the_diagnostics_and_the_required_engine() {
+    let app = text_files(&[
+        (
+            "package.dsn",
+            "desen 1\n\npackage acme/app\n  version: \"0.0.0\"\n  engine: \"1.0\"\n  entry: home\n",
+        ),
+        ("screens/home.dsn", "thing home\n"),
+    ]);
+    let checked = eval(&[("f", app)], "check(parse-package($f).document)").unwrap();
+    assert_eq!(field(&checked, "diagnostics"), Value::list(Vec::new()));
+    assert_eq!(field(&checked, "engine"), text("1.0"));
+    let broken = text_files(&[
+        (
+            "package.dsn",
+            "desen 1\n\npackage acme/app\n  version: \"0.0.0\"\n  engine: \"1.3\"\n  entry: away\n",
+        ),
+        ("screens/home.dsn", "thing home\n"),
+    ]);
+    let found = eval(
+        &[("f", broken)],
+        "map(check(parse-package($f).document).diagnostics, $d -> [$d.code, $d.file, $d.identity])",
+    )
+    .unwrap();
+    let row = |code: &str, identity: &str| Value::list(vec![text(code), text("package.dsn"), text(identity)]);
+    assert_eq!(
+        found,
+        Value::list(vec![
+            row("D6101", "package.dsn#manifest/option:engine"),
+            row("D6106", "package.dsn#manifest/option:entry"),
+        ])
+    );
+    assert!(crate::eval::unimplemented_call("check", &[]).is_none());
     // An argument that does not fit its type is the call's own failure.
+    assert_eq!(eval(&[], "check({})").unwrap_err().code, "R7006");
+    let document =
+        eval(&[("f", text_files(&[("screens/home.dsn", "thing home\n")]))], "parse-package($f).document");
+    assert_eq!(
+        eval(&[("d", document.unwrap())], "check($d, 1)").unwrap_err().code,
+        "R7006",
+        "bindings are a text"
+    );
     assert_eq!(eval(&[], "expand({}, \"home\", {})").unwrap_err().code, "R7006");
+}
+
+/// 05 §15.9 `check`: a `bindings.json` text adds the deploy check's
+/// diagnostics (04 §12); without one the D45 checks are skipped.
+#[test]
+fn check_with_bindings_adds_the_deploy_check() {
+    let files = text_files(&[
+        (
+            "package.dsn",
+            "desen 1\n\npackage acme/app\n  version: \"0.0.0\"\n  engine: \"1.0\"\n  entry: home\n",
+        ),
+        ("screens/home.dsn", "thing home\n"),
+    ]);
+    let codes = |bindings: &str| {
+        eval(
+            &[("f", files.clone())],
+            &format!("map(check(parse-package($f).document, {bindings}).diagnostics, $d -> $d.code)"),
+        )
+        .unwrap()
+    };
+    assert_eq!(codes("none"), Value::list(Vec::new()));
+    let Value::List(found) = codes("\"not json\"") else { panic!("a list") };
+    assert!(
+        !found.is_empty() && found.iter().all(|c| matches!(c, Value::Text(t) if t.starts_with("D45"))),
+        "{found:?}"
+    );
+}
+
+/// 05 §14.8 item 1: `check` steps once per 16 bytes of the canonical text
+/// it checks.
+#[test]
+fn check_costs_the_canonical_bytes() {
+    let manifest = "desen 1\n\npackage acme/drafts\n  version: \"0.0.0\"\n  engine: \"1.0\"\n";
+    let document = parse_package(&text_files(&[("package.dsn", manifest)]));
+    let document = field(&document, "document");
+    let mut env = FakeEnv::new().var("d", document);
+    run_in(&mut env, "check($d)").unwrap();
+    assert_eq!(env.steps, 2 + (manifest.len() as u64).div_ceil(16));
 }
 
 /// 05 §14.8 item 1: the call, its argument, and a step per 16 bytes read.

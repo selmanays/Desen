@@ -74,7 +74,10 @@ fn lowers_the_playground() {
     // node clears a refusal and the pending rows.
     let root = program.def(entry).unwrap();
     let locals: Vec<&str> = root.layer.locals.iter().map(|l| &*l.name).collect();
-    assert_eq!(locals, ["document", "opened", "page", "pending", "refusal", "selection", "tool"]);
+    assert_eq!(
+        locals,
+        ["document", "identity", "opened", "page", "pending", "projectError", "refusal", "selection", "tool"]
+    );
     assert!(root.layer.locals.iter().all(|l| l.persist.is_none()));
     let handlers: Vec<&HandlerKind> = root.layer.handlers.iter().map(|h| &h.kind).collect();
     let source = HandlerKind::When {

@@ -1,13 +1,13 @@
 # MVP: Playground
 
-Son güncelleme: 2026-09-28
+Son güncelleme: 2026-09-29
 
-İlk MVP, tamamen Desen diliyle yazılmış bir playground'dur: bir infinite canvas, bir toolbar, Pages ve Layers panelleri ve bir Properties paneli. Amaç gerçek bir ürün tasarlamak değil, mimarinin uçtan uca çalıştığını görmek:
+İlk MVP, tamamen Desen diliyle yazılmış bir playground'dur: bir infinite canvas, bir toolbar, Project, Pages ve Layers panelleri ve bir Properties paneli. Amaç gerçek bir ürün tasarlamak değil, mimarinin uçtan uca çalıştığını görmek:
 - thing'lerin sadece property'lerle her şeye dönüşebildiğini,
 - engine'in bunu çalıştırdığını,
 - editor'ün kendisinin de Desen'le yazıldığını.
 
-Bu aşamada playground kendi package'ını açan ve onu düzenleyen bir editördür: açılışta kendi tasarımını gösterir; Pages page ekler ve siler, Add tool'u thing ekler, Delete thing siler, Name satırı yeniden adlandırır, Properties satırları argument'ları ve satırları, key'li olanlar dahil, yazar ve siler. Gösterilen her şey gerçektir: engine onu package'ın kendi dosyalarından çizer; elle yapılmış bir kopya, ekran görüntüsü ya da özel durum yoktur. Her değişiklik bir editor komutudur ([language/08](language/08-document-editor.md) §8.3) ve dilin `run-command` function'ıyla çalışır. Kaydetme ve publish henüz yoktur: değişiklikler sadece çalışan editörün belleğindedir ve sayfa yenilenince kaybolur. Başka projeleri açmak ve yeni proje kurmak sonra gelir.
+Bu aşamada playground kendi package'ını açan ve onu düzenleyen bir editördür: açılışta kendi tasarımını gösterir; Pages page ekler ve siler, Add tool'u thing ekler, Delete thing siler, Name satırı yeniden adlandırır, Properties satırları argument'ları ve satırları, key'li olanlar dahil, yazar ve siler. Gösterilen her şey gerçektir: engine onu package'ın kendi dosyalarından çizer; elle yapılmış bir kopya, ekran görüntüsü ya da özel durum yoktur. Project paneli yeni bir proje başlatır. Bunun dışında her değişiklik bir editor komutudur ([language/08](language/08-document-editor.md) §8.3) ve dilin `run-command` function'ıyla çalışır. Kaydetme ve publish henüz yoktur: değişiklikler sadece çalışan editörün belleğindedir ve sayfa yenilenince kaybolur. Başka projeleri açmak sonra gelir.
 
 UX'e odaklanılmaz; önce çalıştığı görülür, UX sonra iyileştirilir.
 
@@ -40,17 +40,24 @@ UX'e odaklanılmaz; önce çalıştığı görülür, UX sonra iyileştirilir.
 
 **Açılış**
 - Proje açmak çalışan editor'ün yaptığı bir iştir, tasarımın bir özelliği değildir. Bugün çalışan playground açılışta kendi package'ını açar: `lifecycle.mount`'ta `$document`'a `parse-package(self.data.package.files).document`'ı yazar ([language/05](language/05-expressions-types-functions.md) §15.9). O ana kadar `$document` boş bir package'tır. Başka projeler ileride bir Open Project özelliğiyle açılacak.
-- Kurucu açılışta şunu görür: solda package'ın altı page'i ve açık page'in katmanları; ortada canvas'ta editor'ün kendi tasarımı, yani aynı sidebar, aynı paneller ve aynı toolbar; sağda henüz hiçbir şey, çünkü seçim yoktur.
+- New project, kutudaki kimlikle boş bir app başlatır: `package.dsn` ve boş `screens/screen-1.dsn` ([language/08](language/08-document-editor.md) §8.11). Kayıt yoktur; sayfayı yenilemek editor'ün kendi package'ını yeniden açar.
+- Kurucu açılışta şunu görür: solda Project paneli, package'ın altı page'i ve açık page'in katmanları; ortada canvas'ta editor'ün kendi tasarımı, yani aynı sidebar, aynı paneller ve aynı toolbar; sağda henüz hiçbir şey, çünkü seçim yoktur.
 - Açılışta manifest'in `entry` screen'i açıktır; entry yoksa ada göre ilk page, page yoksa hiçbiri ([language/08](language/08-document-editor.md) §8.2 madde 2).
 - Canvas'ta hiçbir şey çalışmaz ([language/08](language/08-document-editor.md) §9.1 madde 3), bu yüzden canvas'ta çizilen editor proje açmaz: Pages ve Layers panelleri de canvas'ı da boştur. Çizilen tasarım hiçbir package dosyası okumadığı için proje açan statik bir değer de canvas'ta proje açmaz. İçinde proje açabilecek tek şey canlı çalışan bir önizlemedir ([language/08](language/08-document-editor.md) §10); o bu aşamada yoktur.
 
 **Düzenleme** ([language/08](language/08-document-editor.md) §8.1 madde 1, §8.3–§8.4)
-- Editor belgeyi sadece komutlarla değiştirir: `run-command(document, command, selection, page)` komutu uygular ve sonraki belgeyi, açık page'i, komutun bıraktığı seçimi ya da reddin nedenini döndürür ([language/05](language/05-expressions-types-functions.md) §15.9). Belgeyi elle yazmak yoktur; geçerlilik, yer, canonical sıra ve normal form komutlarındır.
+- Editor belgeyi, proje açmak ve yeni proje başlatmak dışında ([language/08](language/08-document-editor.md) §8.11), sadece komutlarla değiştirir: `run-command(document, command, selection, page)` komutu uygular ve sonraki belgeyi, açık page'i, komutun bıraktığı seçimi ya da reddin nedenini döndürür ([language/05](language/05-expressions-types-functions.md) §15.9). Belgeyi elle yazmak yoktur; geçerlilik, yer, canonical sıra ve normal form komutlarındır.
 - Reddedilen bir komut hiçbir şeyi değiştirmez.
 - Her komuttan sonra canvas, Layers ve Properties yeni belgeyi gösterir. Seçili canvas node'u hâlâ düzenlenen thing'den çiziliyorsa seçili kalır; yoksa o thing'in ilk canvas node'u, o da yoksa thing'in kendisi seçilir (§8.2 madde 5).
 - Bu aşamada kullanılan komutlar `add`, `set`, `remove`, `create`, `rename` ve `delete`'tir. Taşımak, undo ve redo yoktur.
 
-**Pages panel (sol üst)**
+**Project panel (sol üst)**
+- Başlığın yanında **New project** butonu, altında `Package` adlı tek satırlık bir input vardır. Input'un başlangıç değeri `desen/project-1`'dir.
+- New project input'taki kimlikle ([language/02](language/02-package.md) §5.2) en küçük app'i kurar: `package.dsn` (`version: "0.0.0"`, `engine: "1.0"`, `entry: screen-1`) ve `thing screen-1` yazan `screens/screen-1.dsn`. Dosyalar `parse-package` ile okunur ve `check` ile kontrol edilir ([language/05](language/05-expressions-types-functions.md) §15.9).
+- Hata yoksa `$document` yeni belge olur; açılış page'i, yani `screen-1` açılır ve seçim kalkar. Açık projenin değişiklikleri kaybolur. Bu bir komut değil, çalışan editor'ün bir eylemidir ([language/08](language/08-document-editor.md) §8.11).
+- Parse ya da check hatası varsa hiçbir şey değişmez ve ilk hata input'un altında görünür; örneğin büyük harfli bir kimlikte D6103. Başka bir kimlik olarak okunan metin de, örneğin arkasında bir yorum olan, reddedilir.
+
+**Pages panel**
 - Package'ın her screen'i ve her template'i bir page'dir ve dosyasıyla adlandırılır: `screens/playground.dsn`, `templates/node-view.dsn`. Page'ler ada göre sıralanır ([language/08](language/08-document-editor.md) §8.2 madde 1, §8.5 `open.page`).
 - Açık page'in satırı vurgulanır.
 - Bir satıra tıklamak o page'i açar ve seçimi kaldırır (`open`, §8.3).
@@ -161,5 +168,5 @@ Diğer komutlar:
 - `cargo run -p desen-cli -- check playground.desen` package'ı kontrol eder.
 - `cargo run -p desen-cli -- fmt playground.desen` dosyaları canonical metne yazar.
 - `scripts/check.sh` yerel kapıdır: generator kontrolleri, fmt, clippy, bütün testler ve wasm build'i.
-- Playground'un ekransız senaryosu `cargo test -p desen-shell-web --test playground` ile çalışır. Açılış, page'ler, canvas'ın çizimi, seçim, Add, page eklemek ve silmek, yeniden adlandırmak, Delete, Properties'ten yazmak ve silmek, argument satırları, key satırları ve bekleyen satırlar, reddedilen komutlar ve yeniden açılış burada test edilir.
+- Playground'un ekransız senaryosu `cargo test -p desen-shell-web --test playground` ile çalışır. Açılış, yeni proje, page'ler, canvas'ın çizimi, seçim, Add, page eklemek ve silmek, yeniden adlandırmak, Delete, Properties'ten yazmak ve silmek, argument satırları, key satırları ve bekleyen satırlar, reddedilen komutlar ve yeniden açılış burada test edilir.
 - macOS'ta: `cargo run --release -p desen-shell-macos -- --package playground.desen`. `--release` olmadan derlenen sürüm çok daha yavaş çalışır. Uygulamanın verisi `~/Library/Application Support/desen-dev/` altındadır; `--data` başka bir klasör seçer. Pencere testi `DESEN_WINDOW=1 cargo test -p desen-shell-macos --test smoke` pencereyi kendisi açıp kapatır ve uygulamayı öne getirmez. Bu test yazma, IME, pano ve kayıt denediği için kendi package'ını kullanır: playground'un görüntüleyiciden önceki düzenleyen hali (`crates/desen-shell-macos/tests/smoke.desen/`).

@@ -198,7 +198,7 @@ fn launch_opens_the_entry_page_and_lists_every_page() {
     }
 }
 
-/// Opening a project is an act of the running editor (docs/mvp.md): the
+/// Opening a project is an act of the running editor (08 §8.11): the
 /// editor opens its own package when it mounts, and nothing runs on the
 /// canvas (08 §9.1 item 3), so the editor drawn there has none open. Its
 /// Pages and Layers list nothing and its board draws nothing: no canvas
@@ -241,6 +241,38 @@ fn the_drawn_editor_opens_no_project() {
         .collect();
     assert_eq!(reported, Vec::<Value>::new(), "no node reports a diagnostic, R7213 among them");
     assert_eq!(h.diagnostics(), Vec::<String>::new());
+}
+
+/// 08 §8.11 item 3: New project replaces the document with the smallest
+/// app under the identity in Package: exactly `package.dsn`, with version
+/// `0.0.0`, the required engine of the empty package, and `entry` naming
+/// the empty `screens/screen-1.dsn`, in canonical form. The launch page is
+/// open, nothing is selected, and no reason is shown.
+#[test]
+fn new_project_holds_only_the_manifest_and_its_empty_entry_screen() {
+    let mut h = launch();
+    let new = h.find(&format!("{ROOT}/sidebar/project-panel/header/new"));
+    press(&mut h, new);
+    let root = h.find(ROOT);
+    let document = h.state(root, "document");
+    let written = crate::eval::package_map::written_value(&document).unwrap_or_else(|_| panic!("a document"));
+    let printed = crate::syntax::lines::print_package(&written.package).expect("a normal form");
+    let manifest =
+        "desen 1\n\npackage desen/project-1\n  version: \"0.0.0\"\n  engine: \"1.0\"\n  entry: screen-1\n";
+    assert_eq!(
+        printed.files,
+        [
+            ("package.dsn".to_string(), manifest.to_string()),
+            ("screens/screen-1.dsn".to_string(), "thing screen-1\n".to_string()),
+        ]
+    );
+    assert!(written.files.is_empty(), "no asset or vendored file");
+    assert_eq!(crate::check::check_package(&written.package), Vec::new(), "it checks clean");
+    assert_eq!(h.state(root, "page"), Value::None);
+    assert_eq!(selection(&mut h), Value::None);
+    assert_eq!(h.state(root, "projectError"), Value::None);
+    assert_eq!(copies(&h, &pages_prefix()).len(), 1);
+    assert_eq!(layer_labels(&mut h), [text("screen-1")]);
 }
 
 /// A screen of a test package whose root fills its window and shows the
@@ -328,6 +360,12 @@ fn layers_show_the_open_page_tree_root_first() {
     let names = [
         "playground",
         "sidebar",
+        "project-panel",
+        "header",
+        "title",
+        "new",
+        "package",
+        "error",
         "pages-panel",
         "header",
         "title",

@@ -335,8 +335,29 @@ impl Session {
         self.find_all(|i| i.contains("/pages-panel/page[") && i.ends_with(']'))
     }
 
-    /// Selects a thing or page by clicking its row.
+    /// Selects a thing or page by clicking its row; a Layers row once the
+    /// Layers panel is scrolled to show it.
     pub fn select_row(&mut self, row: u64) {
+        let panel = self.find(|i| i == format!("{ROOT}/sidebar/layers-panel")).expect("the Layers panel");
+        let panel = self.engine.bounds(panel).expect("laid out");
+        let (top, bottom) = (panel.y, (panel.y + panel.height).min(f64::from(H)));
+        let in_layers = self.engine.identity(row).is_some_and(|i| i.contains("/layers-panel/"));
+        for i in 0..60 {
+            let b = self.engine.bounds(row).expect("laid out");
+            if !in_layers || b.y >= top && b.y + b.height <= bottom {
+                break;
+            }
+            if i == 0 {
+                // A pause before the first wheel, so it begins a new wheel
+                // sequence (schema/03 S8).
+                self.t += desen_core::interaction::constants::WHEEL_SEQUENCE_GAP_MS;
+            }
+            let middle = (top + bottom) / 2.0;
+            self.wheel(120.0, middle as f32, (b.y - middle).clamp(-600.0, 600.0) as f32);
+            self.settle();
+        }
+        let b = self.engine.bounds(row).expect("laid out");
+        assert!(!in_layers || b.y >= top && b.y + b.height <= bottom, "the Layers row is in view");
         let (x, y) = self.center(row);
         self.click(x, y);
         self.tick();

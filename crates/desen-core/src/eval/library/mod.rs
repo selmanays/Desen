@@ -207,18 +207,9 @@ impl<'c, 'n> Args<'c, 'n> {
 
 /// The functions of 05 §15 that this engine build does not carry: `lower`
 /// and `upper` need Unicode's full case mapping data, the formatting
-/// functions CLDR and tzdb, `highlight` its grammars and `check` every
-/// publish check over a document value.
-const UNIMPLEMENTED: [&str; 8] = [
-    "lower",
-    "upper",
-    "format-number",
-    "format-time",
-    "relative-day",
-    "format-relative",
-    "highlight",
-    "check",
-];
+/// functions CLDR and tzdb, and `highlight` its grammars.
+const UNIMPLEMENTED: [&str; 7] =
+    ["lower", "upper", "format-number", "format-time", "relative-day", "format-relative", "highlight"];
 
 fn function(name: &str) -> String {
     format!("The function `{name}`")
@@ -279,7 +270,7 @@ pub(crate) fn call(ev: &mut Eval<'_>, node: &Node, name: &str, args: &[Arg<'_>])
         "get" | "put" | "merge" | "delete-at" | "tree-find" | "tree-path" | "tree-flatten"
         | "tree-entries" | "tree-map" | "tree-filter" | "tree-insert" => data::call(ev, &a),
         "parse-package" | "format-package" | "parse-expr" | "format-expr" | "expr" | "parse-value"
-        | "format-value" | "parse-key" | "check-value" | "expand" | "examples" | "run-command"
+        | "format-value" | "parse-key" | "check" | "check-value" | "expand" | "examples" | "run-command"
         | "escape-identity" => document::call(ev, &a),
         _ if UNIMPLEMENTED.contains(&name) => return Err(EvalError::not_implemented(&function(name))),
         _ => return Err(EvalError::new("D2602", format!("There is no function `{name}`."))),
