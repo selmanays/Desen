@@ -4,6 +4,13 @@ MVP'nin inşası sırasında yapılanların kısa kaydı. En yeni kayıt en üst
 
 ## 2026-09-28
 
+**15:10 — S1c: playground kendi package'ını gösteriyor.** Editor'ün kendi package'ını açmasının üçüncü aşaması.
+- Açılışta boş bir sayfa yok: playground kendi belgesini `data.package.files`'tan okuyor, entry screen'ini açıyor ve canvas'ta kendi tasarımını `expand` ile çiziyor. Altı page dosyalarıyla listeleniyor; bir template page'i example'ıyla çiziliyor.
+- Seçim 08 §8.2 ve §9.4'teki gibi: instance'a ilk tıklama root'unu seçiyor, ikincisi içine giriyor. Layers page dosyasının ağacını olduğu gibi gösteriyor; tasarımın kendi canvas'ı da sıradan bir thing. Properties düzenlenen node'un satırlarını ifadeleriyle birlikte salt okunur gösteriyor.
+- Eski karalama modeli kalktı: `Document`, saklanan belge, Add, yaşam kuralı, "+ Page" ve page silme. Görüntüleyici hiçbir şey saklamıyor. Düzenleme sonraki aşama.
+- Engine: canvas'ta çağrılan `expand` bir canvas daha açıyor; kendini çizen editor sonsuza inmesin diye en çok EMBED_DEPTH (4) canvas iç içe açılıyor, sonraki R7213. Spec bunu söylemiyor; okuma lead'in onayında.
+- macOS'un pencere testi yazma, IME ve kayıt denediği için playground'un eski halini kendi package'ı olarak kullanıyor.
+
 **13:55 — S1b: `expand` geldi.** Editor'ün kendi package'ını açmasının ikinci aşaması.
 - `expand(document, root, scope)` bir screen'i ya da template'i canvas'ın çizeceği `desen::CanvasNode` ağacı olarak açıyor ([08](language/08-document-editor.md) §9.1–§9.2). İkinci bir evaluator yok: runtime canvas kipinde package'ı çalıştırır gibi mount ediyor; handler, trigger ve lifecycle event hiç çalışmıyor.
 - Node id'leri runtime identity'leri; headless bir koşunun identity'leriyle birebir aynı.

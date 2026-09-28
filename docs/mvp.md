@@ -1,124 +1,104 @@
 # MVP: Playground
 
-Son güncelleme: 2026-09-27
+Son güncelleme: 2026-09-28
 
-İlk MVP, tamamen Desen diliyle yazılmış bir playground'dur: bir infinite canvas, iki tool, bir properties panel'i ve bir pages panel'i. Amaç gerçek bir ürün tasarlamak değil, mimarinin uçtan uca çalıştığını görmek:
+İlk MVP, tamamen Desen diliyle yazılmış bir playground'dur: bir infinite canvas, bir toolbar, Pages ve Layers panelleri ve bir Properties paneli. Amaç gerçek bir ürün tasarlamak değil, mimarinin uçtan uca çalıştığını görmek:
 - thing'lerin sadece property'lerle her şeye dönüşebildiğini,
 - engine'in bunu çalıştırdığını,
-- arayüzün kendisinin de thing'lerden oluştuğunu.
+- editor'ün kendisinin de Desen'le yazıldığını.
+
+Bu aşamada playground kendi package'ını açan salt okunur bir görüntüleyicidir: açılışta boş bir sayfa yerine kendi tasarımını gösterir. Gösterilen her şey gerçektir: engine onu package'ın kendi dosyalarından çizer; elle yapılmış bir kopya, ekran görüntüsü ya da özel durum yoktur. Editor komutlarıyla düzenleme ([language/08](language/08-document-editor.md) §8.3) sonraki aşamadır; başka projeleri açmak ve yeni proje kurmak ondan sonra gelir.
 
 UX'e odaklanılmaz; önce çalıştığı görülür, UX sonra iyileştirilir.
 
 ## Ekran
 
 ```
-┌──────────┬──────────────────────────────────┬────────────────┐
-│ Pages    │                                  │ Properties     │
-│ Page 1   │                                  │ path   [value] │
-│ Page 2   │         infinite canvas          │ path   [value] │
-│ + Page   │                                  │ path   [value] │
-├──────────┤                                  │ …              │
-│ Layers   │                                  │                │
-│ thing-1  │        ┌──────────────┐          │                │
-│  thing-2 │        │ Add   Select │          │                │
-│          │        └──────────────┘          │                │
-└──────────┴──────────────────────────────────┴────────────────┘
+┌──────────────────────┬──────────────────────────────────┬────────────────┐
+│ Pages                │                                  │ Properties     │
+│ templates/layer-row… │                                  │ path   [value] │
+│ screens/playground…  │   canvas: açık page'in çizimi    │ path   [value] │
+│ …                    │                                  │ …              │
+├──────────────────────┤                                  │                │
+│ Layers               │                                  │                │
+│ playground           │          ┌────────┐              │                │
+│   sidebar            │          │ Select │              │                │
+│   …                  │          └────────┘              │                │
+└──────────────────────┴──────────────────────────────────┴────────────────┘
 ```
 
 ## Kurallar
 
 **Genel**
 - Her şey Desen diliyle yazılır. Toolbar, paneller ve input'lar dahil tüm arayüz thing'lerden oluşur.
-- Uygulamanın tanımladığı hiçbir keyboard shortcut yoktur; her işlem pointer ile yapılır. Engine'in evrensel davranışları shortcut sayılmaz: metin yazmak, IME, Enter ile onaylamak, Tab ile focus değiştirmek, input içinde kopyala, yapıştır ve tümünü seç, platformun scroll ve zoom gesture'ları ([decisions.md](decisions.md) #15).
-- Modal, dialog, ayrı pencere, toggle ve dropdown yoktur. Değerler sadece text input'la girilir.
-- Tasarımcının Desen dilini görmemesi ilkesi geçerlidir. MVP'de değerlerin Desen yazımıyla girilmesi geçicidir; tasarımcı dostu arayüz sonra gelecek.
-- Backend yoktur, contract boştur. Tasarım cihazda saklanır (`state.persistence`).
+- Uygulamanın tanımladığı hiçbir keyboard shortcut yoktur; her işlem pointer ile yapılır. Engine'in evrensel davranışları shortcut sayılmaz: metin seçmek, Tab ile focus değiştirmek, input içinde kopyalamak ve tümünü seçmek, platformun scroll ve zoom gesture'ları ([decisions.md](decisions.md) #15).
+- Modal, dialog, ayrı pencere, toggle ve dropdown yoktur.
+- Tasarımcının Desen dilini görmemesi ilkesi geçerlidir. MVP'de değerlerin Desen yazımıyla gösterilmesi geçicidir; tasarımcı dostu arayüz sonra gelecek.
+- Backend yoktur, contract boştur. Görüntüleyici hiçbir şey saklamaz.
+
+**Açılış**
+- Playground kendi package'ının dosyalarını okur ve belgesini kurar: `parse-package(self.data.package.files).document` ([language/05](language/05-expressions-types-functions.md) §15.9).
+- Kurucu açılışta şunu görür: solda package'ın altı page'i ve açık page'in katmanları; ortada canvas'ta editor'ün kendi tasarımı, yani aynı sidebar, aynı paneller ve aynı toolbar; sağda henüz hiçbir şey, çünkü seçim yoktur.
+- Açılışta manifest'in `entry` screen'i açıktır; entry yoksa ada göre ilk page, page yoksa hiçbiri ([language/08](language/08-document-editor.md) §8.2 madde 2).
+- Canvas'taki editor de kendi canvas'ında kendi tasarımını çizer. Canvas'lar en çok dört kat iç içe açılır; en içteki canvas boş kalır ([mvp-subset.md](mvp-subset.md)). Bu yüzden canvas'ta sağa doğru birkaç kez tekrarlanan bir editor görünür.
+
+**Pages panel (sol üst)**
+- Package'ın her screen'i ve her template'i bir page'dir ve dosyasıyla adlandırılır: `screens/playground.dsn`, `templates/node-view.dsn`. Page'ler ada göre sıralanır ([language/08](language/08-document-editor.md) §8.2 madde 1, §8.5 `open.page`).
+- Açık page'in satırı vurgulanır.
+- Bir satıra tıklamak o page'i açar ve seçimi kaldırır (`open`, §8.3).
+- Page projenin bir birimidir, bir thing değildir: seçilmez ve canvas'ta bir thing olarak görünmez.
+- Page eklemek, silmek ve yeniden adlandırmak sonraki aşamadadır.
 
 **Canvas**
-- Sonsuzdur ve aktif page'in thing'lerini çizer.
-- Trackpad'de pan iki parmakla, zoom pinch ile yapılır.
-- Mouse'ta wheel dikey, shift+wheel yatay pan yapar; ctrl+wheel zoom yapar. Bunlar platformun standart gesture'larıdır. Web'de trackpad pinch'i de tarayıcıdan ctrl+wheel olarak gelir.
-- Canvas düzenleme modunda çizer: thing'ler property'lerine göre görünür ama canlı çalışmaz. Örneğin `input.*` property'leri verilmiş bir thing input gibi görünür, ama tıklamak onu seçer, içine yazmaz.
-- Tasarımın property'leri editor'ün kendi arayüzünü etkileyemez. Örneğin canvas'taki bir thing'e `geometry.position: fixed`, `interaction.focus.autofocus` ya da `system.window` verilirse editor'ün paneli kapanmaz, focus çalınmaz, pencere başlığı değişmez.
+- Sonsuzdur ve açık page'i çizer: `expand(document, page, scope)` sayfanın ağacını hesaplar, 08 §9.3'teki `node-view` template'i onu çizer ([language/08](language/08-document-editor.md) §9).
+- Canvas düzenleme modunda çizer: thing'ler property'lerine göre görünür, ifadeleri değerlendirilir ama hiçbir davranışları çalışmaz. Tasarımın property'leri editor'ün kendi arayüzünü etkilemez.
+- Scope açık page'in kendi değerleridir: state'lerin default'ları, sample'lar, default environment ([language/07](language/07-runtime.md) §17), editor'ün açıldığı an ve seed 0. Başka bir değer uydurulmaz.
+- Bir template page'i template'i tek başına, `structure.example` ile çizer.
+- Trackpad'de pan iki parmakla, zoom pinch ile yapılır. Mouse'ta wheel dikey, shift+wheel yatay pan yapar; ctrl+wheel zoom yapar.
+- Canvas editor'ün kendi yüzeyidir, tasarımın bir parçası değildir. Ama açılan package editor'ün kendisi olduğunda, tasarımdaki canvas (`stage`, `workspace`, `board`) sıradan thing'lerdir: Layers'ta listelenir, seçilir ve Properties'te gerçek satırlarını gösterir.
 
-**Toolbar**
-- Canvas'ın orta altında durur ve sadece iki tool içerir: **Add** ve **Select**. Tool'a tıklayarak geçilir.
-
-**Add**
-- Canvas'ta bir yere tıklanınca oraya yeni doğmuş bir thing bırakır. Bu thing'in hiçbir property'si yoktur, sadece thing'dir.
-- Boş alana tıklanırsa yeni thing page'in child'ı olur. Bir thing'in üstüne tıklanırsa onun child'ı olur. Things (children'ı olan thing'ler) böyle oluşur.
-- Yeni thing hemen seçilir ve tool Select'e döner.
-- Doğum noktasını editor tutar. Thing ilk property'sini aldığında doğum noktası tam piksele yuvarlanıp `geometry.position.x` ve `.y` olarak yazılır. Böylece görünür olduğunda doğduğu yerde durur.
-- Page'ler, kendilerine `layout.flow` verilmedikçe serbest yerleşimli birer tahtadır, yani page'in child'ları tıklanan yerde durur. Bir thing'in içine eklenen child ise o thing'in layout'una uyar; `geometry.position` sadece parent'ın layout'u serbestse yazılır. Serbest olmayan bir layout'ta `x` ve `y` sadece görsel bir kaydırma olurdu ([language/schema/01](language/schema/01-geometry-layout.md) G3).
+**Seçim** ([language/08](language/08-document-editor.md) §8.2 madde 3–5, §9.4)
+- En çok bir şey seçilir: açık page'in bir canvas node'u ya da canvas node'u olmayan bir belge thing'i.
+- Canvas'ta tıklanan nokta, üstten başlayarak kutusu noktayı içeren ilk görünür node'u bulur. Kutu yaklaşıktır: z sırası, kırpma, dönüş ve tasarımın kendi `interaction.pointer.passthrough`'u hesaba girmez. Bu yüzden tasarımda üstte duran boş bir katman (editor'ün overlay'i gibi) altındakilerden önce seçilir; onlara Layers'tan ulaşılır.
+- Bir instance'a tıklamak onun root'unu seçer; seçili instance'a tekrar tıklamak içine bir kat girer. Girilen kapsamın dışına tıklamak en üst seviyeye döner. Fill thing'ler page dosyasında yazıldıkları için doğrudan seçilir.
+- Seçili bir canvas node'unun düzenlenen node'u onu tanımlayan belge thing'idir (`source`). Template içindeki bir node'un satırları template dosyasınındır.
+- Page'in root thing'i de seçilebilir bir thing'dir. Hiçbir node'a denk gelmeyen bir tıklama seçimi kaldırır; canvas'ın kendisi hiçbir zaman seçilmez.
 
 **Seçim işareti**
-- Seçili thing'in etrafında editor bir seçim çerçevesi çizer. Bu çerçeve thing'in kendisi değil, editor'ün overlay'indeki başka bir thing'dir.
-- Seçili thing'in henüz boyutu yoksa (örneğin yeni doğmuş, property'siz bir thing), bulunduğu noktada küçük bir kare çizilir.
-
-**Yaşam kuralı**
-- Yeni doğmuş thing seçili kaldığı sürece yaşar.
-- Seçim ondan ayrıldığında hiç property'si ve child'ı yoksa yok olur. Böylece canvas'ta görünmeyen boş thing'ler birikmez.
-- Kural her thing için geçerlidir. Bir thing'in bütün property'leri silinip seçim bırakılırsa o thing de yok olur; MVP'de silmenin tek yolu budur.
-- Bir input'u boşaltmak ya da içine `none` yazmak o property'yi siler.
-- Page'ler bu kurala uymaz. Page canvas'taki bir thing değil, projenin bir birimidir ([language/08](language/08-document-editor.md) §8.2); boş bir page de kalır ve sadece Pages panelinden silinir.
-- İlk açılışta "Page 1" adlı boş bir page vardır. Uygulama, yeni doğmuş bir thing seçiliyken kapanırsa bir sonraki açılışta o boş thing temizlenir.
-
-**Select**
-- Bir thing'e tıklamak onu seçer, boş alana tıklamak seçimi kaldırır. MVP'de tek seçim vardır.
-- Sürükleyerek taşıma, boyutlandırma ve marquee yoktur. Konum ve boyut properties panel'inden girilir.
-
-**Properties panel (sağ)**
-- Sadece bir thing seçiliyken görünür.
-- `data.schema`'da değer atanabilen her property'yi ontology sırasıyla listeler. Her satır property'nin tam path'ini ve bir text input'u gösterir. Liste uzundur ve kaydırılır.
-- Input, property'nin mevcut değerini canonical Desen metni olarak gösterir. Property atanmamışsa input boştur.
-- Görünüm, davranış ve state aynı satır biçimini kullanır, çünkü dilde bir thing'in her şeyi bir property satırıdır:
-
-  ```
-  manipulation.draggable           [move]
-  appearance.fill.color            [#0D99FF]
-  content.text.value               ["Hello"]
-  interaction.pointer.click        [toggle $open]
-  state.local                      [{ $count: number = 0 }]
-  ```
-- Metin değerleri tırnak içinde yazılır (`"Hello"`). Tırnaksız `hello` bir symbol olarak okunur; büyük harfle başlayan tırnaksız `Hello` bir hatadır.
-- Değer, Enter'a basınca ya da input'tan çıkınca atanır. Bu, tek satırlık input'un engine'deki evrensel davranışıdır; playground bir kısayol eklemez. Bir tıklama input'tan çıkmaya da sebep oluyorsa önce değer atanır, sonra tıklama işlenir. Böylece değer kaybolmaz ve doğru thing'e gider.
-- Atanan metin Desen diliyle parse edilir ve property'nin type'ına göre kontrol edilir:
-  - geçerliyse property atanır; değer sadece literal'lerden oluşuyorsa canvas hemen güncellenir (ifadeler için MVP dışı),
-  - boşsa ya da `none` ise property silinir,
-  - geçersizse satırın altında hata metni görünür, değer atanmaz.
-- `structure.template`, `structure.instance`, `structure.each` ve `structure.spread` satırları salt okunurdur. Template dosyaları ve package kuralları gerektirirler; playground'daki bir page'de anlam taşımazlar.
-- Satırlar sadece path'le durabilen key'lerdir ([language/schema/00](language/schema/00-model.md) §17 madde 2). Key'i ya da zorunlu bir filter argument'ı olan handler'ların (`events.on.*`, `logic.when(…)`, `interaction.keyboard.shortcut` gibi) satırı yoktur; MVP'de yazılamazlar.
-- Panel `data.schema`'dan üretildiği için ontology'ye eklenen her yeni capability panelde kendiliğinden görünür.
-
-**Pages panel (sol)**
-- Sol üstte "Pages" başlığı altında page'ler listelenir, altında bir "+ Page" satırı vardır. Açık page'in satırı vurgulanır.
-- "+ Page" editor'ün `create` komutudur ([language/08](language/08-document-editor.md) §8.3): yeni page'i adıyla doğurur (page sayısından başlayarak ilk boş "Page N") ve açar; hiçbir şey seçilmez. Bu yüzden yeni page canvas'a bir thing eklenmiş gibi görünmez: Properties paneli açılmaz, işaret çizilmez.
-- Bir page'e tıklamak onu açar ve seçimi kaldırır (`open`).
-- Açık page'in satırında bir "×" vardır (`delete`). İlk basış "Delete" diye sorar, ikincisi page'i siler ve listede bir önceki page'i, silinen ilk page ise bir sonrakini açar. MVP'de undo olmadığı için silme iki basış ister; başka bir page açılınca soru geri alınır. Son kalan page'in silme düğmesi yoktur.
-- Listede page'in adı, yani `identity.metadata`'nın `label` key'i görünür; etiketi olmayan eski bir page'de listedeki sırası ("Page 2") görünür.
-- Page canvas'ın kendisidir; tasarımcıya bir thing olarak görünmez, seçilmez ve Layers'ta yer almaz.
-- Page'in adı henüz değiştirilemez. Yerinde yeniden adlandırma ([language/08](language/08-document-editor.md) §8.3 `rename`) çift tıklama ve açılan alana odak gerektirir; ikisi de bu engine'in alt kümesinde yok ([mvp-subset.md](mvp-subset.md)). Ad (`identity.name`) bir property satırı değildir ve panelde yoktur ([language/schema/01](language/schema/01-geometry-layout.md) I2); etiketin davranışı [language/08](language/08-document-editor.md) §8.7 madde 3'tedir.
+- Seçili canvas node'unun etrafında editor bir çerçeve çizer. Çerçeve editor'ün overlay'indeki başka bir thing'dir. Boyutu olmayan bir node'da bulunduğu noktada küçük bir kare çizilir.
+- Belge thing'inin çizimi olmadığı için çerçevesi yoktur.
 
 **Layers panel (sol, Pages'in altında)**
-- Açık page'in thing'lerini katmanlı bir ağaç olarak gösterir: her thing bir satırdır, child'ları bir kademe içeride durur.
-- Bir satıra tıklamak o thing'i seçer. Canvas'ta görünmeyen thing'ler de (boyutu olmayan, gizlenmiş, canvas'ın dışında kalan ya da başka bir thing'in altında kalan) buradan seçilebilir. Böylece hiçbir thing ulaşılamaz hale gelmez; property'leri silinip yok edilebilir.
-- Satırda thing'in etiketi (`identity.metadata`'nın `label` key'i) görünür; etiket yoksa "thing-1", "thing-2" gibi açık page'in ağacındaki sırası (pre-order) görünür.
+- Açık page dosyasının belge ağacını olduğu gibi gösterir: önce page'in root thing'i (örneğin `screens/playground.dsn`'deki `thing playground`), sonra child'ları bir kademe içeride. Satırda thing'in adı görünür ([language/08](language/08-document-editor.md) §9.4 madde 4).
+- Page'in root thing'i tasarlanmış gerçek bir thing'dir: kendi layout'u, state'i ve mantığı vardır. Eski playground'daki gibi canvas'ın kendisi değildir ([lessons.md](lessons.md)).
+- Bir satıra tıklamak o thing'in açık page'deki ilk canvas node'unu, yoksa belge thing'ini seçer (§8.2 madde 5). Örneğin kapalı bir panelin içindekiler canvas'ta çizilmez; onlar buradan belge thing'i olarak seçilir.
+- Seçimin kaynağı olan satır vurgulanır.
+
+**Properties panel (sağ)**
+- Sadece bir şey seçiliyken görünür.
+- `data.schema`'da değer atanabilen her property'yi ontology sırasıyla listeler. Her satır property'nin tam path'ini ve düzenlenen node'da yazılmış satırın değerini canonical Desen metni olarak gösterir (`format-value`); ifadeler de metinleriyle görünür, örneğin `$pages as $item key $item.name`. Yazılmamış bir property'nin kutusu boştur.
+- Bu aşamada her satır salt okunurdur. Değer girmek editor komutlarıyla gelecek.
+- Satırlar sadece path'le durabilen key'lerdir ([language/schema/00](language/schema/00-model.md) §17 madde 2, 5). Key'li satırlar (`events.on.press`, `logic.when(…)`) ve instance argument'ları panelde görünmez.
+
+**Toolbar**
+- Canvas'ın orta altında durur ve tek bir tool içerir: **Select**. Düzenleme tool'ları editor komutlarıyla birlikte gelir.
 
 ## Neyi kanıtlar
 
 - Dil, checker, headless runtime, layout, text input, CPU renderer ve bir shell'in birlikte çalıştığını.
 - Bir thing'in sadece property'lerle her şeye dönüşebildiğini.
-- Editor'ün Desen'le yazılabileceğini. Playground, Desen Editor'ün ilk ve en küçük halidir.
+- Editor'ün Desen'le yazılabileceğini: playground kendi package'ını açar ve kendi tasarımını gerçek kaynağından çizer. Playground, Desen Editor'ün ilk ve en küçük halidir.
 - Panelin `data.schema`'dan kendini kurduğunu, yani ontology büyüdükçe editor'ün kendiliğinden büyüdüğünü.
 
 ## MVP dışı
 
+- Bu aşamada: düzenleme (editor komutları, [language/08](language/08-document-editor.md) §8.3), page eklemek ve silmek, başka projeleri açmak.
 - UX iyileştirmeleri: toggle, dropdown, renk seçici.
 - Sürükleyerek taşıma ve boyutlandırma, marquee, çoklu seçim.
 - Undo ve redo.
-- Template, instance, publish ve backend.
-- Canvas'ta editor'ün kullanmadığı görsel satırların çizimi: bu satırlar saklanır ama görsel etkisi yoktur ([mvp-subset.md](mvp-subset.md)).
-- Tasarımı canlı çalıştırma (preview). Bir sonraki MVP'nin konusu; bu MVP'nin önceliği statik tasarımı kanıtlamak. Davranış satırları yazılıp saklanır ama çalışmaz. Canvas hiçbir ifade değerini hesaplamaz: duruma bağlı olanlar (`self.interaction.pointer.hovered ? … : …` gibi) da sabit olanlar (`rgb(255, 0, 0)`, `8 * 2` gibi) da saklanır ama çizilmez; sadece literal'lerden oluşan plain değerler çizilir ([language/08](language/08-document-editor.md) §2).
+- Publish ve backend.
+- Canvas'ta editor'ün kullanmadığı görsel satırların çizimi: bu satırlar okunur ama görsel etkisi yoktur ([mvp-subset.md](mvp-subset.md)).
+- Tasarımı canlı çalıştırma (preview). Canvas ifadeleri değerlendirir ama hiçbir davranış çalıştırmaz.
 
 ## Ortam
 
@@ -129,22 +109,22 @@ UX'e odaklanılmaz; önce çalıştığı görülür, UX sonra iyileştirilir.
 - `data.schema` eksiksiz olmalı; panel ondan üretiliyor.
 - Desen'in function library'si şunları içermeli: bir değerin metnini parse etmek, bir değeri canonical metne çevirmek ve bir değeri bir property'nin type'ına göre kontrol etmek.
 - `uid()` her açılışta farklı bir başlangıç değeri almalı; yoksa yeni thing'ler kayıtlı thing'lerle aynı kimliği alabilir.
-- Cihazda saklama 1 MB'ı aşarsa kayıt sessizce başarısız olmamalı.
 - Sağ panelde yüzlerce satır var. Seçim değişince satırlar mount'lu kalır; seçim değişikliğinin süresi `playground_switch_times` ile ölçülür.
+- Tasarımın kendi belgesini okuması (`data.package.files`, `parse-package`) ve bir page'i hiç davranış çalıştırmadan açması (`expand`).
 - Sıfır dependency ile text input (caret, selection, IME) yazmak MVP'nin en büyük mühendislik parçası.
 
 ## Desen diliyle yazılmış hali
 
-Playground, [playground.desen/](../playground.desen/) klasöründe language 1 ile yazılmış gerçek bir package'tır ve engine'in ilk kabul testidir. Contract, `bindings.json`, variables ve asset yoktur; değerler literal'dir. İlk engine'in bu package için gerçeklemesi gereken language 1 alt kümesi [mvp-subset.md](mvp-subset.md)'dedir.
+Playground, [playground.desen/](../playground.desen/) klasöründe language 1 ile yazılmış gerçek bir package'tır ve engine'in ilk kabul testidir. Contract, `bindings.json`, variables ve asset yoktur. İlk engine'in bu package için gerçeklemesi gereken language 1 alt kümesi [mvp-subset.md](mvp-subset.md)'dedir.
 
 - [package.dsn](../playground.desen/package.dsn): manifest; app'in `entry`'si `playground` screen'idir.
-- [types.dsn](../playground.desen/types.dsn): tasarımın data ağacı `Document` ve `Node`, yeni doğmuş thing'in doğum noktası `Birth`.
-- [screens/playground.dsn](../playground.desen/screens/playground.dsn): editor'ün state'i, yaşam kuralı ve açılış temizliği; Pages ve Layers panelleri, canvas, overlay, toolbar ve Properties panel'i.
-- [templates/node-view.dsn](../playground.desen/templates/node-view.dsn): tasarımın bir thing'ini data'dan, düzenleme modunda ve canvas yalıtımıyla çizer (`structure.spread` ve recursion).
-- [templates/tool-button.dsn](../playground.desen/templates/tool-button.dsn): toolbar'daki Add ve Select.
-- [templates/page-item.dsn](../playground.desen/templates/page-item.dsn): Pages listesinin bir satırı ve "+ Page".
+- [types.dsn](../playground.desen/types.dsn): bir page (`Page`) ve seçim (`Selection`).
+- [screens/playground.dsn](../playground.desen/screens/playground.dsn): package'ın kendi belgesi, page'ler, canvas'ın ağacı, seçim ve isabet; Pages ve Layers panelleri, canvas, overlay, toolbar ve Properties panel'i.
+- [templates/node-view.dsn](../playground.desen/templates/node-view.dsn): bir canvas node'unu 08 §9.3'teki gibi düzenleme modunda çizer (`structure.spread` ve recursion); page'i için bir example'ı vardır.
+- [templates/tool-button.dsn](../playground.desen/templates/tool-button.dsn): toolbar'daki Select.
+- [templates/page-item.dsn](../playground.desen/templates/page-item.dsn): Pages listesinin bir satırı.
 - [templates/layer-row.dsn](../playground.desen/templates/layer-row.dsn): Layers ağacının bir satırı.
-- [templates/property-row.dsn](../playground.desen/templates/property-row.dsn): Properties panel'inin bir satırı: path, tek satırlık input ve hata metni.
+- [templates/property-row.dsn](../playground.desen/templates/property-row.dsn): Properties panel'inin bir satırı: path, tek satırlık input ve hata metni. Bu aşamada input salt okunurdur.
 
 ## Nasıl çalıştırılır
 
@@ -154,11 +134,11 @@ Gereken tek şey Rust toolchain'idir; sürümü `rust-toolchain.toml` sabitler v
 scripts/playground.sh
 ```
 
-Script web shell'i WebAssembly olarak build eder, `crates/desen-shell-web/web/`'e kopyalar ve `desen serve` ile [http://127.0.0.1:8000/](http://127.0.0.1:8000/) adresinde sunar. Tarayıcı package'ı `/app.dsnpkg`'den alır; bu archive `playground.desen/` klasöründen her istekte yeniden kurulur. Bir `.dsn` dosyası değişince sayfayı yenilemek yeter. Tasarım tarayıcının `localStorage`'ında saklanır.
+Script web shell'i WebAssembly olarak build eder, `crates/desen-shell-web/web/`'e kopyalar ve `desen serve` ile [http://127.0.0.1:8000/](http://127.0.0.1:8000/) adresinde sunar. Tarayıcı package'ı `/app.dsnpkg`'den alır; bu archive `playground.desen/` klasöründen her istekte yeniden kurulur. Bir `.dsn` dosyası değişince sayfayı yenilemek yeter; canvas da değişen dosyayı çizer.
 
 Diğer komutlar:
 - `cargo run -p desen-cli -- check playground.desen` package'ı kontrol eder.
 - `cargo run -p desen-cli -- fmt playground.desen` dosyaları canonical metne yazar.
 - `scripts/check.sh` yerel kapıdır: generator kontrolleri, fmt, clippy, bütün testler ve wasm build'i.
-- Playground'un ekransız senaryosu `cargo test -p desen-shell-web --test playground` ile çalışır. Açılış, Add, property yazma, commit ve yeniden açılış burada test edilir.
-- macOS'ta: `cargo run --release -p desen-shell-macos -- --package playground.desen`. `--release` olmadan derlenen sürüm çok daha yavaş çalışır. Tasarım `~/Library/Application Support/desen-dev/` altında saklanır; `--data` başka bir klasör seçer. Pencere testi `DESEN_WINDOW=1 cargo test -p desen-shell-macos --test smoke` pencereyi kendisi açıp kapatır ve uygulamayı öne getirmez.
+- Playground'un ekransız senaryosu `cargo test -p desen-shell-web --test playground` ile çalışır. Açılış, page'ler, canvas'ın çizimi, seçim ve Properties burada test edilir.
+- macOS'ta: `cargo run --release -p desen-shell-macos -- --package playground.desen`. `--release` olmadan derlenen sürüm çok daha yavaş çalışır. Uygulamanın verisi `~/Library/Application Support/desen-dev/` altındadır; `--data` başka bir klasör seçer. Pencere testi `DESEN_WINDOW=1 cargo test -p desen-shell-macos --test smoke` pencereyi kendisi açıp kapatır ve uygulamayı öne getirmez. Bu test yazma, IME, pano ve kayıt denediği için kendi package'ını kullanır: playground'un görüntüleyiciden önceki düzenleyen hali (`crates/desen-shell-macos/tests/smoke.desen/`).
