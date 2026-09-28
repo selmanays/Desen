@@ -29,6 +29,9 @@ impl Compute<Value, EvalError> for Cx<'_> {
         self.w.budgets.push(Budget::Evaluation(EVALUATION_STEPS));
         let result = match kind {
             NodeKind::Derived { thing, layer, index } => derived(self, g, thing, layer, index),
+            NodeKind::DataSource { thing, layer, index } => {
+                super::canvas::source(self, g, Site::Thing(thing, layer), index)
+            }
             NodeKind::Param { copy, index } => param(self, g, copy, index),
             NodeKind::Line { thing, layer, index } => line(self, g, thing, layer, index),
             NodeKind::Spread { thing, layer } => spread(self, g, thing, layer),
@@ -101,6 +104,16 @@ fn param(cx: &mut Cx<'_>, g: &mut G, copy: CopyId, index: usize) -> EvalResult<V
         (Value::None, Some(default)) => eval_at(cx, g, Site::Copy(copy, declaring), default)?,
         (value, _) => value,
     };
+    // On the canvas a missing required argument takes its type's zero value
+    // (08 §11.1 item 7); an instance without one is empty and has no copy
+    // parameters (`Program::for_canvas`).
+    if value.is_none()
+        && !decl.ty.is_optional()
+        && cx.w.canvas.is_some()
+        && let Some(zero) = zero_of(cx, &decl.ty)
+    {
+        return Ok(zero);
+    }
     if value.is_none() && !decl.ty.is_optional() {
         return Err(EvalError::new(
             "R7006",
@@ -291,7 +304,13 @@ fn resolve_leaf(cx: &mut Cx<'_>, g: &mut G, thing: ThingRef, leaf: Leaf) -> Valu
 /// The value the first source that assigns a leaf gives it (03 §11), after
 /// conversion and range; `None` when no source assigns it. A failing
 /// source gives the schema default, reported when `report` says so.
-fn assigned(cx: &mut Cx<'_>, g: &mut G, thing: ThingRef, leaf: Leaf, report: bool) -> Option<Value> {
+pub(crate) fn assigned(
+    cx: &mut Cx<'_>,
+    g: &mut G,
+    thing: ThingRef,
+    leaf: Leaf,
+    report: bool,
+) -> Option<Value> {
     let program = cx.w.program.clone();
     let info = leaf_info(cx, leaf);
     let (def, template) = cx.w.thing(thing).map(|t| (t.def, t.template))?;
@@ -666,15 +685,13 @@ fn compute_effective(cx: &mut Cx<'_>, g: &mut G, thing: ThingRef, leaf: Leaf) ->
             }
         }
         MODE => {
-            let axes: Vec<Rc<str>> =
-                cx.w.program
-                    .variables
-                    .values()
-                    .filter_map(|c| c.axis.as_ref().map(|(a, _)| a.clone()))
-                    .collect();
+            let axes = cx.w.program.axes();
+            // A canvas root inherits `scope.modes` (08 §9.1 item 3, 04 §7.3
+            // item 4).
             let mut merged = match inherited(cx, g)? {
                 Some(Value::Record(r)) => (*r).clone(),
-                _ => Record::new(),
+                Some(_) => Record::new(),
+                None => cx.w.canvas.as_ref().map(|c| c.modes.clone()).unwrap_or_default(),
             };
             if let Value::Record(own) = &own {
                 for (axis, mode) in own.iter() {
@@ -918,11 +935,17 @@ pub(crate) fn readout_cell(
     thing: ThingRef,
     path: &'static str,
 ) -> Option<NodeId> {
-    if let Some(id) = cx.w.thing(thing)?.readouts.get(path) {
+    let t = cx.w.thing(thing)?;
+    if let Some(id) = t.readouts.get(path) {
         return Some(*id);
     }
-    let default = schema::readout(path)
-        .map_or(Value::None, |e| crate::syntax::parse_expr(e.default).unwrap_or(Value::None));
+    // On the canvas a readout is forced or its schema default (08 §9.1
+    // item 3): the canvas has no engine to maintain it.
+    let forced = cx.w.canvas.as_ref().and_then(|c| c.forced(&t.identity, path));
+    let default = forced.unwrap_or_else(|| {
+        schema::readout(path)
+            .map_or(Value::None, |e| crate::syntax::parse_expr(e.default).unwrap_or(Value::None))
+    });
     let id = g.cell(default);
     cx.w.thing_mut(thing)?.readouts.insert(path, id);
     Some(id)
@@ -970,8 +993,12 @@ pub(crate) fn variable_value(
     entry: &str,
 ) -> EvalResult<Value> {
     let program = cx.w.program.clone();
-    let c = program
-        .variables
+    // A dependency's template reads its own collections (04 §7.1 item 2).
+    let collections = match cx.w.site_def(site) {
+        Some(def) => program.variables_of(def),
+        None => &program.variables,
+    };
+    let c = collections
         .get(collection)
         .ok_or_else(|| EvalError::new("D1104", format!("There is no variable collection `{collection}`.")))?;
     let value = c

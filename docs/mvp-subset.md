@@ -13,8 +13,9 @@ Properties panel `data.schema`'nın atanabilen her entry'sini listeler ve her sa
 - **`data.schema`.** Her entry, `SchemaEntry`'nin bütün alanlarıyla ([schema/00](language/schema/00-model.md) §2) ve bütün domain'lerin satırları; engine kurulurken schema lint (§19).
 - **Değer düzeyindeki checker.** `check-value` her key'in type'ını, aralığını ve action ya da declaration biçimini kontrol eder ([05](language/05-expressions-types-functions.md) §15.9). Function imza tablosu (§15) ve `desen::` type'ları (§4) da tamdır, çünkü bir değere her function çağrısı ve her satırın type'ı yazılabilir.
 - **Belge değerleri.** Plain değerler ve `expr` node'ları ([08](language/08-document-editor.md) §2) `any` içinde tutulur ve persistence'la kodlanır ([04](language/04-state-data-contract.md) §3.5).
-- **Package belgeleri.** `parse-package` ve `format-package` bir package'ın dosyalarını `desen::Package` değerine ve geri çevirir; `format-package` line map'i de verir ([05](language/05-expressions-types-functions.md) §15.9, [08](language/08-document-editor.md) §1–§6). Asset'ler path'lerinden okunur, içerikleri çözülmez; vendor edilmiş klasörler byte byte korunur. Parse edilmiş dosyaların cache'i yoktur, bu yüzden maliyet okunan ya da yazılan bütün byte'lardır. Checker `desen::Package`'ı ve belge node type'larını tanır; `desen::Scope` ve `desen::CanvasNode` `expand` ile gelecek.
+- **Package belgeleri.** `parse-package` ve `format-package` bir package'ın dosyalarını `desen::Package` değerine ve geri çevirir; `format-package` line map'i de verir ([05](language/05-expressions-types-functions.md) §15.9, [08](language/08-document-editor.md) §1–§6). Asset'ler path'lerinden okunur, içerikleri çözülmez; vendor edilmiş klasörler byte byte korunur. Parse edilmiş dosyaların cache'i yoktur, bu yüzden maliyet okunan ya da yazılan bütün byte'lardır. Checker `desen::Package`'ı, belge node type'larını, `desen::Scope`'u ve `desen::CanvasNode`'u tanır.
 - **`data.package.files`.** Çalışan package'ın yüklendiği archive'ın entry'leri ([schema/04](language/schema/04-state-logic-data.md)); `parse-package(self.data.package.files).document` package'ın kendi belgesidir. Embedded package'lar bu engine'de çalışmaz.
+- **Canvas: `expand`.** Bir screen'i ya da template'i hiç handler çalıştırmadan açar ([08](language/08-document-editor.md) §9.1–§9.2). Runtime'ı canvas kipinde kullanır; node id'leri çalışan package'ın runtime identity'leridir. Hatalı belgeler §11.1'deki gibi derlenir. Canvas'ta data source'lar, sample'lar ve dependency'lerin template'leri de açılır; çalışan bir package'ta bunlar hâlâ yoktur. Derlenen belgeler canonical dosyalarının içeriğine göre önbelleklenir.
 - **CLI.** `desen check` ve `desen fmt` ([09](language/09-engine-publish-security.md) §11); playground'da `desen check` error vermez.
 
 Runtime, layout, text, renderer ve shell ise alt kümedir: playground'un kendi `.dsn` dosyalarının kullandıklarını ve canvas'ın çizdiklerini gerçekler. Canvas düzenleme modundadır: tasarımın `expr` değerleri, handler'ları, declaration'ları ve `structure.*` satırları hiç çalışmaz (`templates/node-view.dsn`, [08](language/08-document-editor.md) §9.3). Runtime'ın action, event ve function kapsamı bu yüzden sadece editor'ün kendisidir.
@@ -106,7 +107,7 @@ Playground'un yazdığı ve okuduğu path'ler, domain'e göre:
 | geometry (§15.2) | `inside`, `rect` | canvas isabeti, seçim işareti |
 | identity (§15.7) | `uid` | yeni thing ve page'ler |
 | data (§15.8) | `get`, `tree-filter`, `tree-flatten`, `tree-entries` | etiketler, açılış temizliği, isabet, Layers |
-| document (§15.9) | `check-value`, `format-value`; `parse-package`, `format-package` | panel satırı; package'ın kendi belgesi (S1) |
+| document (§15.9) | `check-value`, `format-value`; `parse-package`, `format-package`, `expand` | panel satırı; package'ın kendi belgesi ve page'lerinin canvas'ı (S1) |
 
 - Function gibi çağrılan readout ve payload alanları: `geometry.space.bounds`, `geometry.space.convert` ([schema/01](language/schema/01-geometry-layout.md) G13) ve `event.position` ([06](language/06-behavior.md) §4.2).
 - Runtime'ın kütüphanesi bunlardan fazlasını taşır: Launch ve determinizm'deki R7403 listesinde olmayan her function'ı. Checker sabit çağrıları bu kütüphaneyle değerlendirir (Diagnostics › Bilinen sınırlar). Tasarımın ifadeleri canvas'ta hiç değerlendirilmez.
@@ -185,7 +186,7 @@ Playground'un yazdığı ve okuduğu path'ler, domain'e göre:
 - Bu engine'in gerçeklemediği bir yapıyı kendi kodunda kullanan package load'da reddedilir: her kullanım konumuyla R7403'tür, `load-result`'ın sebebi `engine`'dir ([09](language/09-engine-publish-security.md) §7.3). `desen check` aynı kullanımları bildirir. Bu yapılar:
   - `focus`, `scroll`, `navigate`, `open`, `close`, `copy`, `invoke`, `cancel`, `reload`, `undo`, `redo`, `after`, `every`, `debounce` ve `throttle` action'ları;
   - `data.binding` ve `state.history` key'leri ve manifest'in `uses` item'ı;
-  - `lower`, `upper`, `format-number`, `format-time`, `relative-day`, `format-relative`, `highlight`, `check` ve `expand` function'ları; `markdown`, `numeric` ve `url` biçiminde `parse`; zone'u literal `utc` olmayan `time-parts` ve `make-time`.
+  - `lower`, `upper`, `format-number`, `format-time`, `relative-day`, `format-relative`, `highlight` ve `check` function'ları; `markdown`, `numeric` ve `url` biçiminde `parse`; zone'u literal `utc` olmayan `time-parts` ve `make-time`.
 
   [samples](samples/)'taki örnekler bu yapıları kullandığı için bu engine'de yüklenmez.
 - `launch`: her açılışta yeni seed ([09](language/09-engine-publish-security.md) §4.3), environment, storage snapshot'ı. Entry screen mount olur ve `lifecycle.mount` temizliği çalışır ([07](language/07-runtime.md) §11).
@@ -280,7 +281,7 @@ Kodların anlamı ve seviyesi [10](language/10-diagnostics.md) §6'dadır.
 - Runtime'da: focus scope'ları, typeahead, `events.capture`, `events.listen`, slot'lar, `bind` parameter'ları, `.$x` ve copy key'leri.
 - Touch, pen, gesture input'u ve assistive action'lar ([06](language/06-behavior.md) §5.8, §8); semantics diff'in platforma bağlanması.
 - Locale'e bağlı formatlama, markdown ve `highlight` ([05](language/05-expressions-types-functions.md) §14.6, §15.3, §15.6, §16).
-- Editor altyapısı: `check` ve `expand` function'ları, editor komutları, option set'leri, history, merge ve preview ([08](language/08-document-editor.md) §7–§10). Playground belgeyi kendi `Document` type'ında tutar. MVP 2'nin B1a aşaması core'a yapısal komutları ve option set'lerini ekledi; playground onları kullanmaz ([mvp-2.md](mvp-2.md)).
+- Editor altyapısı: `check` function'ı, editor komutları, option set'leri, history, merge ve preview ([08](language/08-document-editor.md) §7–§10). Playground belgeyi kendi `Document` type'ında tutar. MVP 2'nin B1a aşaması core'a yapısal komutları ve option set'lerini ekledi; playground onları kullanmaz ([mvp-2.md](mvp-2.md)).
 - Publish, semver, release, app açılışı ve CLI'ın `check` ve `fmt` dışındaki komutları ([09](language/09-engine-publish-security.md) §7.4, §8–§11).
 - macOS shell ve GPU renderer ([decisions.md](decisions.md) #13).
 - Canvas'ta editor'ün kullanmadığı görsel satırların çizimi: gradient, gölge, effect, material, blur, blend, mask, opacity, transform, `wrap` ve `grid` flow'ları, `sticky`, anchor, min ve max, aspect ratio, text run'ları ve dekorasyonları, renkli glyph'ler.

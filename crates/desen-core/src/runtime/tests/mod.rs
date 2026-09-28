@@ -1,6 +1,7 @@
 //! Headless runtime tests on small packages and on the playground.
 
 mod basics;
+mod canvas;
 mod leaves;
 mod lists;
 mod package;

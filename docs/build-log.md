@@ -4,6 +4,14 @@ MVP'nin inşası sırasında yapılanların kısa kaydı. En yeni kayıt en üst
 
 ## 2026-09-28
 
+**13:55 — S1b: `expand` geldi.** Editor'ün kendi package'ını açmasının ikinci aşaması.
+- `expand(document, root, scope)` bir screen'i ya da template'i canvas'ın çizeceği `desen::CanvasNode` ağacı olarak açıyor ([08](language/08-document-editor.md) §9.1–§9.2). İkinci bir evaluator yok: runtime canvas kipinde package'ı çalıştırır gibi mount ediyor; handler, trigger ve lifecycle event hiç çalışmıyor.
+- Node id'leri runtime identity'leri; headless bir koşunun identity'leriyle birebir aynı.
+- Scope'un her alanı etkili: argument'lar, state'ler, data ve status'ler, zorlanmış readout'lar, mode'lar, environment, saat ve `uid` seed'i. Data source'lar ve sample'lar, dependency'lerin template'leri de canvas'ta açılıyor.
+- Hatalı belgeler §11.1'deki gibi derleniyor; derlenen belgeler içeriklerine göre önbelleğe alınıyor.
+- Playground'un bütün page'leri diagnostic'siz açılıyor; Tasks ekranının listesi `scope.statuses` ile dört durumu arasında geçiyor.
+- S1a'nın kabul edilen üç spec metni 05 §15.9, 08 §6.3 ve 08 §10'a girdi. `check` hâlâ R7403.
+
 **12:10 — S1a: package belgeleri değer oldu.** Editor'ün kendi package'ını açmasının üç aşamasından ilki.
 - `parse-package` bir package'ın dosyalarını `desen::Package` değerine, `format-package` belgeyi yeniden dosyalara çeviriyor ([05](language/05-expressions-types-functions.md) §15.9). Belge [08](language/08-document-editor.md) §1'in bütün alanlarını adıyla ve sırasıyla taşıyor: asset'ler, dependency'ler ve embedded klasörler dahil. `format-package` line map'i de veriyor (§6.3).
 - Yeni global readout `data.package.files` çalışan package'ın archive'ındaki dosyaları veriyor ([schema/04](language/schema/04-state-logic-data.md)). Bir tasarım kendi belgesini `parse-package(self.data.package.files).document` ile okuyor.

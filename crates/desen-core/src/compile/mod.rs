@@ -24,6 +24,7 @@
 //! than the schema default, and from which lines (`leaves`): a thing reads
 //! every other leaf as its default for its whole life.
 
+pub mod faulty;
 mod leaves;
 mod names;
 mod support;
@@ -79,6 +80,10 @@ pub struct FileDef {
     pub path: Rc<str>,
     pub kind: FileKind,
     pub root: DefId,
+    /// The dependency whose vendored template this is, by its alias path
+    /// (`ui`, or `ui/icons` for `ui`'s own dependency); `None` for the
+    /// package's own files.
+    pub package: Option<Rc<str>>,
 }
 
 /// Where one covered leaf takes its value from a line's value.
@@ -170,6 +175,27 @@ pub struct DerivedDecl {
     pub value: Value,
 }
 
+/// A `data.binding` entry (04 §5.1): `$name = member(arg: e, …)`. Only the
+/// canvas reads it (`Program::for_canvas`); a running package that
+/// declares one is refused (`support`).
+#[derive(Debug, Clone)]
+pub struct SourceDecl {
+    pub name: Rc<str>,
+    /// The contract data member; `None` when the entry is not a member call.
+    pub member: Option<Rc<str>>,
+    pub args: Vec<(Rc<str>, Value)>,
+    /// The entry holds a hole: a source that is `empty` and never loads
+    /// (08 §11.1 item 4).
+    pub unloaded: bool,
+}
+
+/// A contract data member (04 §8.3): its parameters and result type.
+#[derive(Debug, Clone)]
+pub struct DataMember {
+    pub params: Vec<(Rc<str>, Type)>,
+    pub result: Type,
+}
+
 /// The lines of one layer (06 §1): a template root's lines, or a thing's own.
 #[derive(Debug, Clone, Default)]
 pub struct Layer {
@@ -184,12 +210,17 @@ pub struct Layer {
     pub params: Vec<ParamDecl>,
     pub locals: Vec<LocalDecl>,
     pub derived: Vec<DerivedDecl>,
+    /// `data.binding` entries, in entry order.
+    pub sources: Vec<SourceDecl>,
     pub events: Vec<EventId>,
 }
 
 impl Layer {
     pub fn has_declarations(&self) -> bool {
-        !self.params.is_empty() || !self.locals.is_empty() || !self.derived.is_empty()
+        !self.params.is_empty()
+            || !self.locals.is_empty()
+            || !self.derived.is_empty()
+            || !self.sources.is_empty()
     }
 }
 
@@ -242,6 +273,8 @@ pub struct Def {
     pub placeholder: Option<Rc<str>>,
     /// `structure.slot.fill`.
     pub fill: Option<Rc<str>>,
+    /// A root's `structure.example` record (03 §6); only the canvas reads it.
+    pub example: Option<Value>,
     /// The leaves its things take a value for from a line, a spread or the
     /// engine, with its layer and its template root's.
     pub leaves: LeafSources,
@@ -280,11 +313,19 @@ pub struct Program {
     pub screens: BTreeMap<Rc<str>, DefId>,
     pub templates: BTreeMap<Rc<str>, DefId>,
     pub variables: BTreeMap<Rc<str>, VariableCollection>,
+    /// Each dependency's own collections, by alias path (04 §7.1 item 2).
+    pub vendored_variables: BTreeMap<Rc<str>, BTreeMap<Rc<str>, VariableCollection>>,
+    /// The contract's data members, by name.
+    pub data: BTreeMap<Rc<str>, DataMember>,
+    /// Each sample's options, by member name (04 §9).
+    pub samples: BTreeMap<Rc<str>, Vec<(Rc<str>, Value)>>,
     /// Some line is an `events.listen.*` key.
     pub listens: bool,
     names: names::NameCache,
     /// The checker's facts about the package's expression nodes.
     statics: Statics,
+    /// Each def's index in its file's tree, until `finish` uses them.
+    things: Vec<u32>,
 }
 
 /// Why a package cannot run at all.
@@ -305,9 +346,39 @@ impl Program {
         if !unimplemented.is_empty() {
             return Err(CompileError::Unimplemented(unimplemented));
         }
-        let types = ProgramTypes::new(package);
-        let mut builder =
-            Builder { files: Vec::new(), defs: Vec::new(), things: Vec::new(), events: Vec::new() };
+        let mut program = Program::lower(package, &[]);
+        if program.entry.is_none() {
+            return Err(CompileError::NoEntry);
+        }
+        program.finish(package, &[]);
+        Ok(program)
+    }
+
+    /// Lowers a package document for the canvas (08 §9.1): whatever this
+    /// engine build does not run, since the canvas runs no handler, and
+    /// without an entry screen. `package` is compiled as 08 §11.1 says
+    /// (`faulty`): an instance whose template is not found, or that lacks a
+    /// required argument whose type has no zero value, is an empty thing.
+    /// Instances open the templates of the package and of its dependencies,
+    /// given with their documents by alias path: `ui`, and `ui/icons` for a
+    /// dependency of `ui` (08 §9.1 item 2, 02 §6.2 item 1).
+    pub fn for_canvas(package: &Package, dependencies: &[(String, Package)]) -> Program {
+        let mut program = Program::lower(package, dependencies);
+        program.finish(package, dependencies);
+        program.empty_broken_instances();
+        program
+    }
+
+    /// The program of a package's files: definitions, names and types.
+    fn lower(package: &Package, dependencies: &[(String, Package)]) -> Program {
+        let mut types = ProgramTypes::new(package);
+        let mut builder = Builder {
+            files: Vec::new(),
+            defs: Vec::new(),
+            things: Vec::new(),
+            events: Vec::new(),
+            package: None,
+        };
         let mut screens = BTreeMap::new();
         let mut templates = BTreeMap::new();
         for (name, tree) in &package.screens {
@@ -318,9 +389,37 @@ impl Program {
             let root = builder.file(&format!("templates/{name}.dsn"), FileKind::Template, tree);
             templates.insert(Rc::from(name.as_str()), root);
         }
-        let Builder { files, mut defs, things, events } = builder;
+        // A dependency's templates are `alias::name` (02 §6.3); their names
+        // and types are the dependency's own.
+        let mut vendored_variables = BTreeMap::new();
+        for (alias, dependency) in dependencies {
+            let alias: Rc<str> = Rc::from(alias.as_str());
+            builder.package = Some(alias.clone());
+            let first = builder.defs.len();
+            for (name, tree) in &dependency.templates {
+                let path = format!("{}templates/{name}.dsn", folder(&alias));
+                let root = builder.file(&path, FileKind::Template, tree);
+                templates.insert(Rc::from(format!("{alias}::{name}").as_str()), root);
+            }
+            for def in builder.defs.iter_mut().skip(first) {
+                types::qualify_layer(&mut def.layer, &alias);
+            }
+            types.add_dependency(&alias, dependency);
+            vendored_variables.insert(alias, variables(dependency));
+        }
+        let Builder { files, mut defs, things, events, .. } = builder;
         for def in &mut defs {
-            def.instance_of = def.instance.as_ref().and_then(|name| templates.get(name).copied());
+            let package = files.get(def.file.0 as usize).and_then(|f| f.package.clone());
+            def.instance_of = def.instance.as_ref().and_then(|name| {
+                // In a dependency's file a bare name is its own template and
+                // `a::x` its own dependency's.
+                let key = match &package {
+                    Some(scope) if name.contains("::") => Rc::from(format!("{scope}/{name}").as_str()),
+                    Some(scope) => Rc::from(format!("{scope}::{name}").as_str()),
+                    None => name.clone(),
+                };
+                templates.get(&key).copied()
+            });
         }
         let sources: Vec<LeafSources> = defs
             .iter()
@@ -332,41 +431,131 @@ impl Program {
         for (def, leaves) in defs.iter_mut().zip(sources) {
             def.leaves = leaves;
         }
-        let entry = package
-            .manifest
-            .options
-            .iter()
-            .find(|(k, _)| k == "entry")
-            .and_then(|(_, m)| match &m.value {
+        let entry =
+            package.manifest.options.iter().find(|(k, _)| k == "entry").and_then(|(_, m)| match &m.value {
                 Value::Symbol(name) | Value::Text(name) => screens.get(name).copied(),
                 _ => None,
-            })
-            .ok_or(CompileError::NoEntry)?;
+            });
         let listens = defs
             .iter()
             .any(|d| d.layer.handlers.iter().any(|h| matches!(h.kind, HandlerKind::Listen { .. })));
-        let mut program = Program {
+        Program {
             owner: Rc::from(package.manifest.owner.as_str()),
             name: Rc::from(package.manifest.name.as_str()),
             files,
             defs,
             events,
             types,
-            entry: Some(entry),
+            entry,
             screens,
             templates,
             variables: variables(package),
+            vendored_variables,
+            data: data_members(package),
+            samples: samples(package),
             listens,
             names: names::NameCache::default(),
             statics: Statics::default(),
-        };
-        program.names = names::NameCache::build(&program);
-        program.resolve_events();
+            things,
+        }
+    }
+
+    /// Static name resolution and what depends on the checker's typing:
+    /// the package's own, and each dependency's for its templates.
+    fn finish(&mut self, package: &Package, dependencies: &[(String, Package)]) {
+        self.names = names::NameCache::build(self);
+        self.resolve_events();
+        let things = std::mem::take(&mut self.things);
         let typing = crate::check::type_package(package);
-        program.resolve_default_keys(&typing, &things);
-        program.resolve_conditions(&typing, &things);
-        program.statics = typing.into_statics();
-        Ok(program)
+        self.resolve_default_keys(&typing, &things, None);
+        self.resolve_conditions(&typing, &things, None);
+        let mut statics = typing.into_statics();
+        for (alias, dependency) in dependencies {
+            let typing = crate::check::type_package(dependency);
+            self.resolve_default_keys(&typing, &things, Some(alias));
+            self.resolve_conditions(&typing, &things, Some(alias));
+            statics.extend(typing.into_statics());
+        }
+        self.statics = statics;
+    }
+
+    /// The mode axes the package's and its dependencies' collections
+    /// declare (04 §7.3 item 2).
+    pub fn axes(&self) -> Vec<Rc<str>> {
+        let mut axes: Vec<Rc<str>> = Vec::new();
+        let all = self.variables.values().chain(self.vendored_variables.values().flat_map(|c| c.values()));
+        for axis in all.filter_map(|c| c.axis.as_ref().map(|(axis, _)| axis.clone())) {
+            if !axes.contains(&axis) {
+                axes.push(axis);
+            }
+        }
+        axes
+    }
+
+    /// The collections a def's `var()`s read: its package's own (04 §7.1
+    /// item 2).
+    pub fn variables_of(&self, def: DefId) -> &BTreeMap<Rc<str>, VariableCollection> {
+        let package = self.def(def).and_then(|d| self.file(d.file)).and_then(|f| f.package.as_ref());
+        match package.and_then(|alias| self.vendored_variables.get(alias)) {
+            Some(collections) => collections,
+            None => &self.variables,
+        }
+    }
+
+    /// The document identity of the thing that defines a def (08 §6.1): a
+    /// vendored file has only its path.
+    pub fn source_identity(&self, id: DefId) -> String {
+        match self.def(id).and_then(|d| self.file(d.file)) {
+            Some(file) if file.package.is_some() => file.path.to_string(),
+            _ => self.identity(id),
+        }
+    }
+
+    /// The path the checker's typing of a def's own package knows its file
+    /// by: a dependency's files are inside its folder.
+    fn typing_path(&self, def: &Def, package: Option<&str>) -> Option<String> {
+        let file = self.file(def.file)?;
+        if file.package.as_deref() != package {
+            return None;
+        }
+        Some(match package {
+            Some(scope) => file.path.strip_prefix(&folder(scope))?.to_string(),
+            None => file.path.to_string(),
+        })
+    }
+
+    /// 08 §11.1 items 5 and 7: an instance whose template is not found, or
+    /// that has no argument, no default and no zero value for a required
+    /// parameter, is an empty thing: no lines and no children.
+    fn empty_broken_instances(&mut self) {
+        let mut broken = Vec::new();
+        for def in &self.defs {
+            if def.instance.is_none() {
+                continue;
+            }
+            let missing = match def.instance_of.and_then(|t| self.def(t)) {
+                None => true,
+                Some(template) => template.layer.params.iter().any(|param| {
+                    !param.ty.is_optional()
+                        && param.default.is_none()
+                        && !def.arguments.iter().any(|(name, _)| *name == param.name)
+                        && crate::types::zero_value(&param.ty, &self.types).is_none()
+                }),
+            };
+            if missing {
+                broken.push(def.id);
+            }
+        }
+        for id in broken {
+            if let Some(def) = self.defs.get_mut(id.0 as usize) {
+                def.instance_of = None;
+                def.arguments.clear();
+                def.layer = Layer::default();
+                def.children.clear();
+                def.repeat = None;
+                def.leaves = LeafSources::default();
+            }
+        }
     }
 
     pub fn def(&self, id: DefId) -> Option<&Def> {
@@ -496,10 +685,10 @@ impl Program {
     /// The checker's parse of each `logic.when` key's condition, in place
     /// of the program's own: the checker's facts are about its nodes.
     /// `things` holds each def's index in its file's tree.
-    fn resolve_conditions(&mut self, typing: &Typing, things: &[u32]) {
+    fn resolve_conditions(&mut self, typing: &Typing, things: &[u32], package: Option<&str>) {
         let mut conditions = Vec::new();
         for (def, thing) in self.defs.iter().zip(things) {
-            let file = self.file_path(def.id);
+            let Some(file) = self.typing_path(def, package) else { continue };
             for (i, line) in def.layer.handlers.iter().enumerate() {
                 if let HandlerKind::When { .. } = &line.kind
                     && let Some(condition) = typing.condition(&file, *thing, &line.key)
@@ -519,11 +708,12 @@ impl Program {
     /// The default key of every `structure.each` from the checker's element
     /// type of its source (03 §8.3 item 1, 05 §3.3 item 4). `things` holds
     /// each def's index in its file's tree.
-    fn resolve_default_keys(&mut self, typing: &Typing, things: &[u32]) {
+    fn resolve_default_keys(&mut self, typing: &Typing, things: &[u32], package: Option<&str>) {
         let mut keys = Vec::new();
         for (def, thing) in self.defs.iter().zip(things) {
+            let Some(file) = self.typing_path(def, package) else { continue };
             if def.repeat.is_some() {
-                let key = match typing.each_key(&self.file_path(def.id), *thing) {
+                let key = match typing.each_key(&file, *thing) {
                     Some(EachKey::Field(field)) => DefaultKey::Field(field.clone()),
                     Some(EachKey::Item) => DefaultKey::Item,
                     Some(EachKey::None) | None => DefaultKey::Dynamic,
@@ -545,13 +735,15 @@ struct Builder {
     /// Each def's index in its file's tree.
     things: Vec<u32>,
     events: Vec<EventDecl>,
+    /// The dependency whose files are being lowered.
+    package: Option<Rc<str>>,
 }
 
 impl Builder {
     fn file(&mut self, path: &str, kind: FileKind, tree: &ThingTree) -> DefId {
         let file = FileId(self.files.len() as u32);
         let root = DefId(self.defs.len() as u32);
-        self.files.push(FileDef { path: Rc::from(path), kind, root });
+        self.files.push(FileDef { path: Rc::from(path), kind, root, package: self.package.clone() });
         // Things are visited in pre-order with an explicit stack so deep
         // documents cannot overflow; children are pushed reversed, so each
         // parent's `children` fills in source order.
@@ -583,6 +775,7 @@ impl Builder {
                 repeat: None,
                 placeholder: None,
                 fill: None,
+                example: None,
                 leaves: LeafSources::default(),
             };
             let mut persist: Vec<(Rc<str>, Rc<str>)> = Vec::new();
@@ -612,8 +805,14 @@ impl Builder {
             }
             "structure.instance" => {
                 // Linked to the template's root once every file is lowered.
-                if let Value::Symbol(name) | Value::Text(name) = value {
-                    def.instance = Some(name.clone());
+                match value {
+                    Value::Symbol(name) | Value::Text(name) => def.instance = Some(name.clone()),
+                    Value::Expr(node) => {
+                        if let Node::Qualified { package, name } = &**node {
+                            def.instance = Some(Rc::from(format!("{package}::{name}").as_str()));
+                        }
+                    }
+                    _ => {}
                 }
                 return;
             }
@@ -633,7 +832,10 @@ impl Builder {
                 }
                 return;
             }
-            "structure.example" => return,
+            "structure.example" => {
+                def.example = Some(value.clone());
+                return;
+            }
             "structure.parameters" => {
                 def.layer.params = declaration_entries(value)
                     .iter()
@@ -694,9 +896,14 @@ impl Builder {
                 }
                 return;
             }
-            // Data sources and history are not implemented by this build;
-            // `support` keeps a package that declares them from lowering.
-            "data.binding" | "state.history" => return,
+            // Data sources run only on the canvas; history is not
+            // implemented by this build. `support` keeps a package that
+            // declares either from running.
+            "data.binding" => {
+                def.layer.sources = declaration_entries(value).iter().map(source_decl).collect();
+                return;
+            }
+            "state.history" => return,
             _ => {}
         }
         if let Some(kind) = handler_kind(key) {
@@ -713,6 +920,49 @@ impl Builder {
             def.layer.props.push(line);
         }
     }
+}
+
+/// The vendored folder of a dependency by alias path, with its trailing
+/// `/`: `ui/icons` is `packages/ui/packages/icons/` (02 §6.2 item 1).
+fn folder(scope: &str) -> String {
+    scope.split('/').map(|alias| format!("packages/{alias}/")).collect()
+}
+
+/// A `data.binding` entry (04 §5.1).
+fn source_decl(entry: &DeclEntry) -> SourceDecl {
+    let (member, args) = match entry.value.as_ref().and_then(Value::as_node) {
+        Some(Node::MemberCall { member, args }) => (Some(member.clone()), args.clone()),
+        _ => (None, Vec::new()),
+    };
+    let unloaded = entry.value.as_ref().is_none_or(crate::syntax::normal::has_hole);
+    SourceDecl { name: entry.name.clone(), member, args, unloaded }
+}
+
+/// The contract's data members with their lowered types; a type that does
+/// not lower is `any`.
+fn data_members(package: &Package) -> BTreeMap<Rc<str>, DataMember> {
+    let lowered = |ty: &Value| lower(ty, NameContext::Package).unwrap_or(Type::Any);
+    package
+        .contract
+        .iter()
+        .flat_map(|c| c.data.iter())
+        .map(|m| {
+            let params = m.params.iter().map(|p| (Rc::from(p.name.as_str()), lowered(&p.ty))).collect();
+            (Rc::from(m.name.as_str()), DataMember { params, result: lowered(&m.result) })
+        })
+        .collect()
+}
+
+fn samples(package: &Package) -> BTreeMap<Rc<str>, Vec<(Rc<str>, Value)>> {
+    package
+        .samples
+        .iter()
+        .map(|(name, sample)| {
+            let options =
+                sample.options.iter().map(|(key, m)| (Rc::from(key.as_str()), m.value.clone())).collect();
+            (Rc::from(name.as_str()), options)
+        })
+        .collect()
 }
 
 fn declaration_entries(value: &Value) -> &[DeclEntry] {

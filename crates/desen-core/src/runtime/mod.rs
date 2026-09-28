@@ -73,6 +73,7 @@ pub mod globals;
 pub mod persist;
 
 mod actions;
+mod canvas;
 mod dispatch;
 mod evaluate;
 mod mount;
@@ -180,7 +181,11 @@ pub struct Runtime {
 impl Runtime {
     /// Lowers a package that passed `check` into a runtime ready to launch.
     pub fn new(package: &Package) -> Result<Runtime, CompileError> {
-        let program = Rc::new(Program::new(package)?);
+        Ok(Runtime::with_program(Rc::new(Program::new(package)?)))
+    }
+
+    /// A runtime of a lowered program, not launched.
+    fn with_program(program: Rc<Program>) -> Runtime {
         let mut g = G::new();
         let structure = g.cell(Value::Number(0.0));
         let layout_epoch = g.cell(Value::Number(0.0));
@@ -233,8 +238,9 @@ impl Runtime {
             leaf_info: vec![None; crate::schema::entries().len()],
             launched: false,
             environment_values: None,
+            canvas: None,
         };
-        Ok(Runtime { g, w })
+        Runtime { g, w }
     }
 
     /// Gives the running package the files of the archive it was loaded
@@ -691,6 +697,13 @@ impl Runtime {
             )
         })
     }
+}
+
+/// `expand(document, root, scope)` (05 §15.9, 08 §9.1): the root's
+/// `desen::CanvasNode` value and the bytes of canonical text compiled for it,
+/// 0 when a cache had the document compiled.
+pub fn expand(document: &Value, root: &str, scope: &Value) -> EvalResult<(Value, u64)> {
+    canvas::expand(document, root, scope)
 }
 
 /// A computation stand-in for reading cells outside any evaluation.

@@ -831,18 +831,16 @@ fn format_package_refuses_what_it_cannot_write() {
     assert_eq!(eval(&[], "parse-package({ \"package.dsn\": 1 })").unwrap_err().code, "R7006");
 }
 
-/// `check` and `expand` are not in this engine build (docs/mvp-subset.md).
+/// `check` is not in this engine build (docs/mvp-subset.md); `expand` is.
 #[test]
-fn check_and_expand_stay_unimplemented() {
-    for source in ["check({})", "expand({}, \"home\", {})"] {
-        assert_eq!(eval(&[], source).unwrap_err().code, "R7403", "{source}");
-    }
-    for name in ["check", "expand"] {
-        assert!(crate::eval::unimplemented_call(name, &[]).is_some(), "{name}");
-    }
-    for name in ["parse-package", "format-package"] {
+fn check_stays_unimplemented() {
+    assert_eq!(eval(&[], "check({})").unwrap_err().code, "R7403");
+    assert!(crate::eval::unimplemented_call("check", &[]).is_some());
+    for name in ["parse-package", "format-package", "expand"] {
         assert!(crate::eval::unimplemented_call(name, &[]).is_none(), "{name}");
     }
+    // An argument that does not fit its type is the call's own failure.
+    assert_eq!(eval(&[], "expand({}, \"home\", {})").unwrap_err().code, "R7006");
 }
 
 /// 05 §14.8 item 1: the call, its argument, and a step per 16 bytes read.

@@ -217,6 +217,10 @@ impl Env for FakeEnv {
         Ok(Value::text(&self.rng.next_uid()))
     }
 
+    fn expand(&mut self, document: &Value, root: &str, scope: &Value) -> EvalResult<(Value, u64)> {
+        crate::runtime::expand(document, root, scope)
+    }
+
     fn check_value(&mut self, key: &str, source: &str) -> EvalResult<Value> {
         let (value, diagnostics) = match crate::syntax::parse_value(key, source) {
             Ok(value) => (value, Vec::new()),

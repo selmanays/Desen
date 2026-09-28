@@ -15,7 +15,7 @@ use crate::eval::EvalError;
 use crate::reactive::{Graph, NodeId};
 use crate::schema::Leaf;
 use crate::types::Type;
-use crate::value::{ThingRef, Value};
+use crate::value::{Record, ThingRef, Value};
 
 pub use crate::compile::LayerKind;
 
@@ -46,6 +46,8 @@ pub(crate) struct DeclNodes {
     pub params: Vec<NodeId>,
     pub locals: Vec<NodeId>,
     pub derived: Vec<NodeId>,
+    /// `data.binding` sources, on the canvas only.
+    pub sources: Vec<NodeId>,
 }
 
 #[derive(Debug, Clone)]
@@ -230,6 +232,12 @@ impl NodeKinds {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum NodeKind {
     Derived {
+        thing: ThingRef,
+        layer: LayerKind,
+        index: usize,
+    },
+    /// A `data.binding` source on the canvas (08 §9.1 item 3).
+    DataSource {
         thing: ThingRef,
         layer: LayerKind,
         index: usize,
@@ -572,6 +580,41 @@ pub(crate) struct World {
     pub launched: bool,
     /// The environment as the shell last described it.
     pub environment_values: Option<desen_frame::message::EnvironmentValues>,
+    /// The canvas `expand` opens the tree for (08 §9.1); `None` in a running
+    /// package.
+    pub canvas: Option<Box<Canvas>>,
+}
+
+/// What `expand`'s scope gives the tree it opens (08 §9.1–§9.2). The canvas
+/// runs no handler, trigger, timer, lifecycle event or motion.
+#[derive(Debug, Clone)]
+pub(crate) struct Canvas {
+    /// Root parameters by name, without `$`.
+    pub arguments: Record,
+    /// `"<runtime identity>@state.local:$x"` → value.
+    pub states: Record,
+    /// Data member → value.
+    pub data: Record,
+    /// Contract member → status.
+    pub statuses: Record,
+    /// Runtime identity or `"*"` → readout path → value.
+    pub forced: Record,
+    /// The modes the root inherits, by axis.
+    pub modes: Record,
+    /// `data.package.files`: the document's canonical files.
+    pub files: Value,
+    /// A required root parameter found no value: the root has no children.
+    pub missing: bool,
+}
+
+impl Canvas {
+    /// A forced readout of a thing: its own entry, then `"*"`'s.
+    pub fn forced(&self, identity: &str, path: &str) -> Option<Value> {
+        [identity, "*"].into_iter().find_map(|at| match self.forced.get(at) {
+            Some(Value::Record(paths)) => paths.get(path).cloned(),
+            _ => None,
+        })
+    }
 }
 
 impl World {

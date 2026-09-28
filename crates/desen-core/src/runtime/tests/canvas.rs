@@ -1,0 +1,784 @@
+//! `expand` (spec 08 §9.1–§9.2): the canvas tree of the playground's and
+//! the Tasks trial's pages, and what each field of the scope changes.
+
+use std::path::{Path, PathBuf};
+
+use super::*;
+use crate::base::archive::archive_folder;
+use crate::eval::package_map::package_value;
+use crate::syntax::document::Content;
+use crate::value::Record;
+
+fn repo(path: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").join(path)
+}
+
+/// The `desen::Package` of a package folder, as `parse-package` reads it.
+fn document(path: &str) -> Value {
+    let archive = archive_folder(&repo(path)).unwrap_or_else(|e| panic!("{path}: {e}"));
+    let files: Vec<(String, Content)> = archive
+        .into_entries()
+        .into_iter()
+        .map(|entry| {
+            let content = Content::from_bytes(&entry.path, entry.bytes);
+            (entry.path, content)
+        })
+        .collect();
+    let folder = crate::syntax::read_folder(files, &[]);
+    assert!(folder.diagnostics.is_empty(), "{:?}", folder.diagnostics);
+    package_value(&folder)
+}
+
+/// The document of `.dsn` texts by path.
+fn texts(files: &[(&str, &str)]) -> Value {
+    let manifest = "desen 1\n\npackage test/app\n  version: \"0.0.0\"\n  engine: \"1.0\"\n  entry: home\n";
+    let mut all: Vec<(String, Content)> =
+        vec![("package.dsn".to_string(), Content::Text(Rc::from(manifest)))];
+    all.extend(files.iter().map(|(path, text)| (path.to_string(), Content::Text(Rc::from(*text)))));
+    let folder = crate::syntax::read_folder(all, &[]);
+    assert!(folder.diagnostics.is_empty(), "{:?}", folder.diagnostics);
+    package_value(&folder)
+}
+
+fn playground() -> Value {
+    document("playground.desen")
+}
+
+fn tasks() -> Value {
+    document("trials/tasks/tasks.desen")
+}
+
+/// A scope with every field empty, the clock at 1000 and the seed 7: the
+/// headless launch's (`Harness`).
+fn scope() -> Scope {
+    Scope { now: 1_000.0, seed: 7.0, ..Scope::default() }
+}
+
+#[derive(Default)]
+struct Scope {
+    environment: Vec<(&'static str, Value)>,
+    modes: Vec<(&'static str, Value)>,
+    arguments: Vec<(&'static str, Value)>,
+    states: Vec<(String, Value)>,
+    data: Vec<(&'static str, Value)>,
+    statuses: Vec<(&'static str, Value)>,
+    forced: Vec<(String, Value)>,
+    now: f64,
+    seed: f64,
+}
+
+fn map<K: AsRef<str>>(entries: &[(K, Value)]) -> Value {
+    Value::record(entries.iter().map(|(k, v)| (Rc::from(k.as_ref()), v.clone())).collect())
+}
+
+impl Scope {
+    fn value(&self) -> Value {
+        record(&[
+            ("environment", map(&self.environment)),
+            ("modes", map(&self.modes)),
+            ("arguments", map(&self.arguments)),
+            ("states", map(&self.states)),
+            ("data", map(&self.data)),
+            ("statuses", map(&self.statuses)),
+            ("forced", map(&self.forced)),
+            ("now", Value::Time(self.now)),
+            ("seed", Value::Number(self.seed)),
+        ])
+    }
+}
+
+fn expand(document: &Value, root: &str, scope: &Scope) -> Value {
+    crate::runtime::expand(document, root, &scope.value()).unwrap_or_else(|e| panic!("{e:?}")).0
+}
+
+fn field(value: &Value, name: &str) -> Value {
+    match value {
+        Value::Record(r) => r.get(name).cloned().unwrap_or_else(|| panic!("no field `{name}` in {value:?}")),
+        other => panic!("not a record: {other:?}"),
+    }
+}
+
+fn items(value: &Value) -> Vec<Value> {
+    match value {
+        Value::List(items) => items.to_vec(),
+        other => panic!("not a list: {other:?}"),
+    }
+}
+
+fn children(node: &Value) -> Vec<Value> {
+    items(&field(node, "children"))
+}
+
+fn id(node: &Value) -> String {
+    match field(node, "id") {
+        Value::Text(t) => t.to_string(),
+        other => panic!("{other:?}"),
+    }
+}
+
+/// Every node in pre-order.
+fn all(root: &Value) -> Vec<Value> {
+    let mut out = Vec::new();
+    let mut stack = vec![root.clone()];
+    while let Some(node) = stack.pop() {
+        stack.extend(children(&node).into_iter().rev());
+        out.push(node);
+    }
+    out
+}
+
+/// The node with an id.
+fn node(root: &Value, identity: &str) -> Value {
+    all(root).into_iter().find(|n| id(n) == identity).unwrap_or_else(|| {
+        let ids: Vec<String> = all(root).iter().map(id).collect();
+        panic!("no node {identity}; nodes: {ids:#?}")
+    })
+}
+
+fn property(node: &Value, path: &str) -> Option<Value> {
+    match field(node, "properties") {
+        Value::Record(r) => r.get(path).cloned(),
+        other => panic!("{other:?}"),
+    }
+}
+
+fn diagnostics(node: &Value) -> Vec<String> {
+    items(&field(node, "diagnostics"))
+        .iter()
+        .map(|d| match (field(d, "code"), field(d, "message")) {
+            (Value::Text(code), Value::Text(message)) => format!("{code}: {message}"),
+            other => panic!("{other:?}"),
+        })
+        .collect()
+}
+
+/// The diagnostics of every node.
+fn every_diagnostic(root: &Value) -> Vec<String> {
+    all(root).iter().flat_map(|n| diagnostics(n).into_iter().map(move |d| format!("{} {d}", id(n)))).collect()
+}
+
+const PLAYGROUND: &str = "screens/playground.dsn#playground";
+
+fn text(value: &str) -> Value {
+    Value::text(value)
+}
+
+/// The nodes whose id starts with `prefix` and has no further `/`.
+fn copies(root: &Value, prefix: &str) -> Vec<Value> {
+    all(root)
+        .into_iter()
+        .filter(|n| id(n).strip_prefix(prefix).is_some_and(|rest| !rest.contains('/')))
+        .collect()
+}
+
+/// 08 §8.2 item 1: the playground screen, opened with an empty scope, has
+/// every value its expressions, instances and `each` lines give, and no
+/// diagnostic.
+#[test]
+fn the_playground_screen_expands() {
+    let root = expand(&playground(), "playground", &scope());
+    assert_eq!(every_diagnostic(&root), Vec::<String>::new());
+    assert_eq!(field(&root, "source"), text(PLAYGROUND));
+    assert_eq!(field(&root, "template"), Value::None);
+    // The toolbar's two `tool-button` instances, one per `each` item.
+    let tools = copies(&root, &format!("{PLAYGROUND}/stage/toolbar/tool["));
+    let labels: Vec<Option<Value>> = tools.iter().map(|n| property(n, "content.text.value")).collect();
+    assert_eq!(labels, [Some(text("Add")), Some(text("Select"))]);
+    for tool in &tools {
+        assert_eq!(field(tool, "template"), text("tool-button"));
+        assert_eq!(field(tool, "source"), text(&format!("{PLAYGROUND}/stage/toolbar/tool")));
+    }
+    // `$tool` starts at `select`.
+    assert_eq!(property(&tools[1], "accessibility.state.pressed"), Some(Value::Boolean(true)));
+    // One page row for the default document, drawn by its template.
+    let pages = copies(&root, &format!("{PLAYGROUND}/sidebar/pages-panel/page["));
+    assert_eq!(pages.len(), 1);
+    let name = node(&root, &format!("{}/.name", id(&pages[0])));
+    assert_eq!(field(&name, "source"), text("templates/page-item.dsn#page-item/name"));
+    assert_eq!(property(&name, "content.text.value"), Some(text("Page 1")));
+    assert_eq!(property(&name, "accessibility.state.current"), Some(Value::Boolean(true)));
+    // The only page is not removable, so its "×" is not mounted.
+    let remove = node(&root, &format!("{}/.remove", id(&pages[0])));
+    assert_eq!(field(&remove, "mounted"), Value::Boolean(false));
+    // Nothing is selected: the Properties panel is not mounted and has
+    // neither properties nor children.
+    let panel = node(&root, &format!("{PLAYGROUND}/properties-panel"));
+    assert_eq!(field(&panel, "mounted"), Value::Boolean(false));
+    assert!(children(&panel).is_empty());
+    assert_eq!(field(&panel, "properties"), Value::record(Record::new()));
+    // The board draws the open page: its id is the page's `uid()`.
+    let board = node(&root, &format!("{PLAYGROUND}/stage/workspace/board"));
+    let page_id = id(&pages[0]);
+    let key = page_id.rsplit_once('[').map(|(_, k)| k.trim_end_matches(']').trim_matches('"')).unwrap();
+    assert_eq!(property(&board, "identity.id"), Some(text(key)));
+    assert_eq!(field(&board, "template"), text("node-view"));
+    // Groups open into their leaves.
+    let sidebar = node(&root, &format!("{PLAYGROUND}/sidebar/pages-panel"));
+    assert_eq!(property(&sidebar, "layout.distribution.padding.start"), Some(Value::Number(8.0)));
+    assert_eq!(property(&sidebar, "layout.distribution.padding"), None);
+}
+
+/// 08 §8.2 item 1, 03 §6: each template opens alone, from its
+/// `structure.example`.
+#[test]
+fn each_playground_template_expands_from_its_example() {
+    let document = playground();
+    for (template, child, path, value) in [
+        ("page-item", Some("name"), "content.text.value", text("Page 1")),
+        ("layer-row", None, "content.text.value", text("thing-1")),
+        ("property-row", Some("name"), "content.text.value", text("appearance.fill.color")),
+        ("tool-button", None, "content.text.value", text("Select")),
+        ("node-view", None, "identity.id", text("example")),
+    ] {
+        let root = expand(&document, template, &scope());
+        assert_eq!(every_diagnostic(&root), Vec::<String>::new(), "{template}");
+        let identity = format!("templates/{template}.dsn#{template}");
+        assert_eq!(id(&root), identity);
+        assert_eq!(field(&root, "mounted"), Value::Boolean(true), "{template}");
+        let at = match child {
+            Some(child) => node(&root, &format!("{identity}/{child}")),
+            None => root.clone(),
+        };
+        assert_eq!(property(&at, path), Some(value), "{template}");
+    }
+    let view = expand(&document, "node-view", &scope());
+    assert_eq!(property(&view, "geometry.size.width"), Some(Value::Number(100.0)));
+    assert_eq!(
+        property(&view, "appearance.fill.color"),
+        Some(Value::Color(crate::value::Color { r: 0xD9, g: 0xD9, b: 0xD9, a: 255 }))
+    );
+}
+
+/// 08 §6.2, §9.2: node ids are the runtime identities the engine gives the
+/// same things when it runs the package.
+#[test]
+fn node_ids_are_the_runtime_identities() {
+    let h = Harness::launch(&crate::compile::tests::playground_package());
+    let running: Vec<String> = h.rt.things().iter().map(|t| t.identity.to_string()).collect();
+    let root = expand(&playground(), "playground", &scope());
+    let mounted: Vec<String> =
+        all(&root).iter().filter(|n| field(n, "mounted") == Value::Boolean(true)).map(id).collect();
+    assert_eq!(mounted, running);
+    // Another seed gives the page another `uid()`, in both.
+    let other = expand(&playground(), "playground", &Scope { seed: 8.0, ..scope() });
+    assert_ne!(all(&other).iter().map(id).collect::<Vec<_>>(), all(&root).iter().map(id).collect::<Vec<_>>());
+}
+
+/// The same document, root and scope give the same node; the second call
+/// compiles nothing (05 §14.8 item 1).
+#[test]
+fn expand_is_pure_and_caches_what_it_compiled() {
+    let document = texts(&[("screens/home.dsn", "thing home\n  content.text.value: \"cached\"\n")]);
+    let first = crate::runtime::expand(&document, "home", &scope().value()).unwrap();
+    let second = crate::runtime::expand(&document, "home", &scope().value()).unwrap();
+    assert_eq!(first.0, second.0);
+    assert!(first.1 > 0);
+    assert_eq!(second.1, 0);
+}
+
+const TASKS: &str = "screens/tasks-app.dsn#tasks-app";
+
+fn mounted_state(root: &Value) -> Vec<(&'static str, bool)> {
+    ["loading", "empty", "failed", "list"]
+        .into_iter()
+        .map(|name| (name, field(&node(root, &format!("{TASKS}/{name}")), "mounted") == Value::Boolean(true)))
+        .collect()
+}
+
+fn task(id: &str, title: &str) -> Value {
+    record(&[("id", text(id)), ("title", text(title))])
+}
+
+/// 08 §9.1 item 3: a data source's value and status come from the scope,
+/// and `scope.statuses` switches the Tasks list between its four states.
+#[test]
+fn scope_statuses_switch_the_tasks_list() {
+    let document = tasks();
+    let only = |name: &str, root: &Value| {
+        mounted_state(root).into_iter().filter(|(_, m)| *m).map(|(n, _)| n).collect::<Vec<_>>() == [name]
+    };
+    // No sample and no data: the empty value, so `empty`.
+    let root = expand(&document, "tasks-app", &scope());
+    assert_eq!(every_diagnostic(&root), Vec::<String>::new());
+    assert!(only("empty", &root), "{:?}", mounted_state(&root));
+    let status = |s: &str| Scope { statuses: vec![("tasks", Value::symbol(s))], ..scope() };
+    assert!(only("loading", &expand(&document, "tasks-app", &status("loading"))));
+    let failed = expand(&document, "tasks-app", &status("error"));
+    assert!(only("failed", &failed));
+    // Without a sample the error is the sample's default, kind `unknown`.
+    let reason = node(&failed, &format!("{TASKS}/failed/reason"));
+    assert_eq!(property(&reason, "content.text.value"), Some(text("Tasks could not be loaded.")));
+    // Data makes the source `ready`; each task is a row.
+    let data = Scope {
+        data: vec![("tasks", Value::list(vec![task("t1", "Milk"), task("t2", "Bread")]))],
+        ..scope()
+    };
+    let ready = expand(&document, "tasks-app", &data);
+    assert!(only("list", &ready));
+    let rows = copies(&ready, &format!("{TASKS}/list/row["));
+    let titles: Vec<Option<Value>> = rows.iter().map(|n| property(n, "content.text.value")).collect();
+    assert_eq!(titles, [Some(text("Milk")), Some(text("Bread"))]);
+    assert_eq!(id(&rows[0]), format!("{TASKS}/list/row[\"t1\"]"));
+    // A forced status wins over the value.
+    let forced = Scope { statuses: vec![("tasks", Value::symbol("empty"))], ..data };
+    assert!(only("empty", &expand(&document, "tasks-app", &forced)));
+    // Handle states are `none`: the Add button reads "Add".
+    let add = node(&ready, &format!("{TASKS}/form/add"));
+    assert_eq!(property(&add, "content.text.value"), Some(text("Add")));
+}
+
+const SOURCED: &[(&str, &str)] = &[
+    (
+        "contract.dsn",
+        "type Item key id\n  id: text\n  name: text\n\ndata items(folder: text): list<Item>\n\ndata pages(): list<Item>\n",
+    ),
+    (
+        "samples/items.dsn",
+        "sample items\n  value: [{ id: \"a\", name: $arguments.folder }]\n  delay: 300ms\n  error: { kind: network, message: \"Offline\" }\n",
+    ),
+    (
+        "samples/pages.dsn",
+        "sample pages\n  pages: [[{ id: \"p1\", name: \"first\" }], [{ id: \"p2\", name: \"second\" }]]\n",
+    ),
+    (
+        "screens/home.dsn",
+        "thing home\n  state.local: { $folder = \"inbox\" }\n  data.binding: { $items = items(folder: $folder), $pages = pages() }\n\n  \
+         thing first\n    content.text.value: $items.value[0].name ?? \"none\"\n\n  \
+         thing status\n    content.text.value: \"{$items.status}\"\n\n  \
+         thing error\n    content.text.value: $items.error.message ?? \"no error\"\n\n  \
+         thing page\n    content.text.value: $pages.value[0].name ?? \"none\"\n    \
+         accessibility.label: \"{count($pages.value)}\"\n",
+    ),
+];
+
+/// 08 §9.1 item 3, 04 §9: sample values read `$arguments`, a paginated
+/// sample gives its first page, a forced `error` gives the sample's error,
+/// and `scope.data` replaces the sample.
+#[test]
+fn sources_take_their_samples() {
+    let document = texts(SOURCED);
+    let root = expand(&document, "home", &scope());
+    assert_eq!(every_diagnostic(&root), Vec::<String>::new());
+    let value = |root: &Value, name: &str, path: &str| {
+        property(&node(root, &format!("screens/home.dsn#home/{name}")), path)
+    };
+    assert_eq!(value(&root, "first", "content.text.value"), Some(text("inbox")));
+    assert_eq!(value(&root, "status", "content.text.value"), Some(text("ready")));
+    assert_eq!(value(&root, "error", "content.text.value"), Some(text("no error")));
+    assert_eq!(value(&root, "page", "content.text.value"), Some(text("first")));
+    assert_eq!(value(&root, "page", "accessibility.label"), Some(text("1")));
+    // The argument follows the local state it reads.
+    let states = Scope {
+        states: vec![("screens/home.dsn#home@state.local:$folder".to_string(), text("sent"))],
+        ..scope()
+    };
+    assert_eq!(value(&expand(&document, "home", &states), "first", "content.text.value"), Some(text("sent")));
+    let failed = Scope { statuses: vec![("items", Value::symbol("error"))], ..scope() };
+    let root = expand(&document, "home", &failed);
+    assert_eq!(value(&root, "status", "content.text.value"), Some(text("error")));
+    assert_eq!(value(&root, "error", "content.text.value"), Some(text("Offline")));
+    let data = Scope { data: vec![("items", Value::list(Vec::new()))], ..scope() };
+    let root = expand(&document, "home", &data);
+    assert_eq!(value(&root, "first", "content.text.value"), Some(text("none")));
+    assert_eq!(value(&root, "status", "content.text.value"), Some(text("empty")));
+}
+
+/// 08 §9.1 item 1: `scope.arguments` gives the root's parameters before
+/// `structure.example`.
+#[test]
+fn scope_arguments_come_before_the_example() {
+    let arguments = Scope { arguments: vec![("label", text("Drafts"))], ..scope() };
+    let root = expand(&playground(), "page-item", &arguments);
+    let name = node(&root, "templates/page-item.dsn#page-item/name");
+    assert_eq!(property(&name, "content.text.value"), Some(text("Drafts")));
+}
+
+/// 08 §9.1 item 1, 03 §6 item 6: a required parameter with no value leaves
+/// the root without children, and check's D3804 is on the root.
+#[test]
+fn a_required_parameter_without_a_value_leaves_the_root_empty() {
+    let document = texts(&[(
+        "templates/card.dsn",
+        "thing card\n  structure.template: true\n  structure.parameters: { $picture: file, $title: text = \"Card\" }\n  \
+         content.text.value: $title\n\n  thing body\n    content.text.value: \"body\"\n",
+    )]);
+    let root = expand(&document, "card", &scope());
+    assert!(children(&root).is_empty());
+    assert!(diagnostics(&root).iter().any(|d| d.starts_with("D3804")), "{:?}", diagnostics(&root));
+    // The default still gives `$title`.
+    assert_eq!(property(&root, "content.text.value"), Some(text("Card")));
+}
+
+/// 08 §9.1 item 3: `scope.states` gives a local its value by runtime
+/// identity; a Properties panel opens once something is selected.
+#[test]
+fn scope_states_give_locals_their_values() {
+    let states = Scope {
+        states: vec![
+            (format!("{PLAYGROUND}@state.local:$tool"), Value::symbol("add")),
+            (format!("{PLAYGROUND}@state.local:$selection"), text("thing-a")),
+        ],
+        ..scope()
+    };
+    let root = expand(&playground(), "playground", &states);
+    let add = node(&root, &format!("{PLAYGROUND}/stage/toolbar/tool[add]"));
+    assert_eq!(property(&add, "accessibility.state.pressed"), Some(Value::Boolean(true)));
+    let workspace = node(&root, &format!("{PLAYGROUND}/stage/workspace"));
+    assert_eq!(property(&workspace, "interaction.cursor"), Some(Value::symbol("crosshair")));
+    let panel = node(&root, &format!("{PLAYGROUND}/properties-panel"));
+    assert_eq!(field(&panel, "mounted"), Value::Boolean(true));
+    // One row per assignable entry of the engine's `data.schema`.
+    assert!(copies(&root, &format!("{PLAYGROUND}/properties-panel/row[")).len() > 100);
+    // A value that does not fit the local's type is reported and the
+    // default is used.
+    let wrong =
+        Scope { states: vec![(format!("{PLAYGROUND}@state.local:$tool"), Value::symbol("draw"))], ..scope() };
+    let root = expand(&playground(), "playground", &wrong);
+    assert!(diagnostics(&root).iter().any(|d| d.starts_with("R7006")), "{:?}", diagnostics(&root));
+    let select = node(&root, &format!("{PLAYGROUND}/stage/toolbar/tool[select]"));
+    assert_eq!(property(&select, "accessibility.state.pressed"), Some(Value::Boolean(true)));
+}
+
+/// 08 §9.1 item 3: readouts are forced by id, then by `"*"`, else their
+/// schema default; layout readouts come the same way.
+#[test]
+fn scope_forced_gives_readouts() {
+    let document = texts(&[(
+        "screens/home.dsn",
+        "thing home\n\n  thing a\n    content.text.value: self.interaction.pointer.hovered ? \"hovered\" : \"rest\"\n    \
+         accessibility.label: \"{self.geometry.space.bounds(viewport).width}\"\n\n  \
+         thing b\n    content.text.value: self.interaction.pointer.hovered ? \"hovered\" : \"rest\"\n",
+    )]);
+    let value = |root: &Value, name: &str, path: &str| {
+        property(&node(root, &format!("screens/home.dsn#home/{name}")), path)
+    };
+    let root = expand(&document, "home", &scope());
+    assert_eq!(value(&root, "a", "content.text.value"), Some(text("rest")));
+    assert_eq!(value(&root, "a", "accessibility.label"), Some(text("0")));
+    let hovered = record(&[("interaction.pointer.hovered", Value::Boolean(true))]);
+    let bounds = record(&[(
+        "geometry.space.bounds",
+        record(&[
+            ("x", Value::Number(0.0)),
+            ("y", Value::Number(0.0)),
+            ("width", Value::Number(40.0)),
+            ("height", Value::Number(10.0)),
+        ]),
+    )]);
+    let forced = Scope { forced: vec![("screens/home.dsn#home/a".to_string(), hovered.clone())], ..scope() };
+    let root = expand(&document, "home", &forced);
+    assert_eq!(value(&root, "a", "content.text.value"), Some(text("hovered")));
+    assert_eq!(value(&root, "b", "content.text.value"), Some(text("rest")));
+    let everywhere = Scope {
+        forced: vec![("*".to_string(), hovered), ("screens/home.dsn#home/a".to_string(), bounds)],
+        ..scope()
+    };
+    let root = expand(&document, "home", &everywhere);
+    // `a`'s own entry has no `hovered`, so `"*"`'s gives it.
+    assert_eq!(value(&root, "a", "content.text.value"), Some(text("hovered")));
+    assert_eq!(value(&root, "b", "content.text.value"), Some(text("hovered")));
+    assert_eq!(value(&root, "a", "accessibility.label"), Some(text("40")));
+}
+
+/// 08 §9.1 item 3, 04 §7: `var()` resolves in `scope.modes` at the root and
+/// in the `state.mode` rows along the tree.
+#[test]
+fn scope_modes_choose_token_values() {
+    let document = texts(&[
+        (
+            "variables/color.dsn",
+            "variables color: color\n  mode scheme: light | dark\n  primary\n    light: #0D99FF\n    dark: #0C8CE9\n",
+        ),
+        (
+            "screens/home.dsn",
+            "thing home\n  appearance.fill.color: var(color.primary)\n\n  thing light\n    state.mode: { scheme: light }\n    \
+             appearance.fill.color: var(color.primary)\n",
+        ),
+    ]);
+    let color = |hex: u32| {
+        Value::Color(crate::value::Color { r: (hex >> 16) as u8, g: (hex >> 8) as u8, b: hex as u8, a: 255 })
+    };
+    let root = expand(&document, "home", &scope());
+    assert_eq!(every_diagnostic(&root), Vec::<String>::new());
+    assert_eq!(property(&root, "appearance.fill.color"), Some(color(0x0D99FF)));
+    let dark = Scope { modes: vec![("scheme", Value::symbol("dark"))], ..scope() };
+    let root = expand(&document, "home", &dark);
+    assert_eq!(property(&root, "appearance.fill.color"), Some(color(0x0C8CE9)));
+    let light = node(&root, "screens/home.dsn#home/light");
+    assert_eq!(property(&light, "appearance.fill.color"), Some(color(0x0D99FF)));
+}
+
+/// 08 §9.1 item 3, 07 §17: `responsive.*` reads `scope.environment` over
+/// DEFAULT_ENVIRONMENT; `now()` is `scope.now`.
+#[test]
+fn scope_environment_and_now_reach_readouts_and_the_clock() {
+    let document = texts(&[(
+        "screens/home.dsn",
+        "thing home\n  content.text.value: \"{self.responsive.viewport.width}x{self.responsive.viewport.height}\"\n  \
+         accessibility.label: \"{self.responsive.preference.color-scheme}\"\n\n  \
+         thing clock\n    state.local: { $t: time = now() }\n    content.text.value: \"{time-parts($t, utc).year}\"\n",
+    )]);
+    let root = expand(&document, "home", &scope());
+    assert_eq!(every_diagnostic(&root), Vec::<String>::new());
+    assert_eq!(property(&root, "content.text.value"), Some(text("1280x800")));
+    assert_eq!(property(&root, "accessibility.label"), Some(text("light")));
+    let clock = node(&root, "screens/home.dsn#home/clock");
+    assert_eq!(property(&clock, "content.text.value"), Some(text("1970")));
+    let environment = Scope {
+        environment: vec![
+            ("viewport", record(&[("width", Value::Number(390.0)), ("height", Value::Number(844.0))])),
+            ("preference", record(&[("color-scheme", Value::symbol("dark"))])),
+        ],
+        now: 1_790_000_000_000.0,
+        ..scope()
+    };
+    let root = expand(&document, "home", &environment);
+    assert_eq!(property(&root, "content.text.value"), Some(text("390x844")));
+    assert_eq!(property(&root, "accessibility.label"), Some(text("dark")));
+    let clock = node(&root, "screens/home.dsn#home/clock");
+    assert_eq!(property(&clock, "content.text.value"), Some(text("2026")));
+}
+
+/// 08 §9.1 item 3: `uid()` is a sequence from `scope.seed` in opening order.
+#[test]
+fn scope_seed_starts_the_uid_sequence() {
+    let document = texts(&[(
+        "screens/home.dsn",
+        "thing home\n  state.local: { $a: text = uid(), $b: text = uid() }\n  content.text.value: $a\n  accessibility.label: $b\n",
+    )]);
+    let uids = |seed: f64| {
+        let root = expand(&document, "home", &Scope { seed, ..scope() });
+        (property(&root, "content.text.value"), property(&root, "accessibility.label"))
+    };
+    let mut rng = crate::base::rng::SplitMix64::new(3);
+    let first = rng.next_uid();
+    let second = rng.next_uid();
+    assert_eq!(uids(3.0), (Some(text(&first)), Some(text(&second))));
+    assert_ne!(uids(4.0), uids(3.0));
+    let error =
+        crate::runtime::expand(&document, "home", &Scope { seed: -1.0, ..scope() }.value()).unwrap_err();
+    assert_eq!(error.code, "R7005");
+}
+
+/// 08 §9.1 item 3: no handler, trigger or lifecycle event runs.
+#[test]
+fn handlers_never_run() {
+    let source = "thing home\n  state.local: { $n = 0 }\n  content.text.value: \"{$n}\"\n  lifecycle.mount: set $n = 1\n  \
+                  logic.when($n, changes): set $n = 2\n";
+    let root = expand(&texts(&[("screens/home.dsn", source)]), "home", &scope());
+    assert_eq!(property(&root, "content.text.value"), Some(text("0")));
+    // A running package runs `lifecycle.mount`.
+    let package = crate::runtime::tests::package("home", &[("screens/home.dsn", source)]);
+    let mut h = Harness::launch(&package);
+    let home = h.find("screens/home.dsn#home");
+    assert_eq!(h.leaf(home, "content.text.value"), text("1"));
+}
+
+/// 08 §9.2: canvas-inert paths never enter `properties`, a thing value is
+/// the target node's id, and an `expr` value stays out with R7015.
+#[test]
+fn properties_hold_only_what_the_canvas_draws() {
+    let source = "thing home\n  content.text.value: \"x\"\n  interaction.focus.focusable: true\n  \
+                  accessibility.semantics.modal: true\n  accessibility.relations.labelled-by: @caption\n  \
+                  identity.metadata: { formula: parse-expr(\"1 + 2\").value }\n  existence.mounted: true\n\n  \
+                  thing caption\n    content.text.value: \"Caption\"\n";
+    let root = expand(&texts(&[("screens/home.dsn", source)]), "home", &scope());
+    let keys: Vec<String> = match field(&root, "properties") {
+        Value::Record(r) => r.iter().map(|(k, _)| k.to_string()).collect(),
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(keys, ["content.text.value", "accessibility.relations.labelled-by"]);
+    assert_eq!(
+        property(&root, "accessibility.relations.labelled-by"),
+        Some(text("screens/home.dsn#home/caption"))
+    );
+    assert!(diagnostics(&root).iter().any(|d| d.starts_with("R7015")), "{:?}", diagnostics(&root));
+}
+
+/// 08 §9.1 items 4–5: a failing expression leaves its leaf at the schema
+/// default and reports its runtime diagnostic on its node.
+#[test]
+fn a_failing_expression_leaves_the_schema_default() {
+    let source = "thing home\n  state.local: { $zero = 0 }\n\n  thing text\n    content.text.value: \"a\"\n    \
+                  content.text.size: 10 / $zero\n";
+    let root = expand(&texts(&[("screens/home.dsn", source)]), "home", &scope());
+    let text_node = node(&root, "screens/home.dsn#home/text");
+    assert_eq!(property(&text_node, "content.text.size"), Some(Value::Number(14.0)));
+    assert!(diagnostics(&text_node).iter().any(|d| d.starts_with("R7004")), "{:?}", diagnostics(&text_node));
+    assert!(diagnostics(&root).is_empty());
+}
+
+/// 08 §11.1: a document with check errors still opens. A faulty line falls
+/// to the next source, a hole is D6203 on its node, a faulty state entry is
+/// `none`, and an instance whose template is not found is empty.
+#[test]
+fn faulty_documents_compile_as_11_1_says() {
+    let source = "thing home\n  state.local: { $n: number = \"x\" }\n  content.text.value: \"{$n ?? 5}\"\n  \
+                  content.text.size: \"big\"\n  accessibility.label: ?\n\n  \
+                  thing missing\n    content.text.value: \"lost\"\n    structure.instance: nowhere\n\n    \
+                  thing fill\n      content.text.value: \"fill\"\n";
+    let root = expand(&texts(&[("screens/home.dsn", source)]), "home", &scope());
+    let codes = diagnostics(&root);
+    assert!(codes.iter().any(|d| d.starts_with("D6203")), "{codes:?}");
+    assert_eq!(property(&root, "content.text.value"), Some(text("5")));
+    assert_eq!(property(&root, "content.text.size"), None);
+    assert_eq!(property(&root, "accessibility.label"), None);
+    let missing = node(&root, "screens/home.dsn#home/missing");
+    assert_eq!(field(&missing, "mounted"), Value::Boolean(true));
+    assert_eq!(field(&missing, "template"), text("nowhere"));
+    assert_eq!(field(&missing, "properties"), Value::record(Record::new()));
+    assert!(children(&missing).is_empty());
+    assert!(diagnostics(&missing).iter().any(|d| d.starts_with("D3014")), "{:?}", diagnostics(&missing));
+}
+
+/// 05 §15.9: a root that names no screen or template, and a scope that
+/// does not fit `desen::Scope`.
+#[test]
+fn a_wrong_root_or_scope_fails_the_call() {
+    let document = texts(&[("screens/home.dsn", "thing home\n")]);
+    assert_eq!(crate::runtime::expand(&document, "away", &scope().value()).unwrap_err().code, "R7005");
+    assert_eq!(
+        crate::runtime::expand(&document, "home", &Value::record(Record::new())).unwrap_err().code,
+        "R7006"
+    );
+}
+
+/// 08 §9.1 item 2, 02 §6: an instance opens a dependency's template, and a
+/// dependency's template its own dependency's; each reads its own types
+/// and collections.
+#[test]
+fn instances_open_dependency_templates() {
+    let files: Vec<(String, Content)> = [
+        (
+            "package.dsn",
+            "desen 1\n\npackage test/app\n  version: \"0.0.0\"\n  engine: \"1.0\"\n  entry: home\n  uses\n    ui: \"acme/ui@1.0.0\"\n",
+        ),
+        ("screens/home.dsn", "thing home\n\n  thing badge\n    label: \"New\"\n    structure.instance: ui::badge\n"),
+        (
+            "packages/ui/package.dsn",
+            "desen 1\n\npackage acme/ui\n  version: \"1.0.0\"\n  engine: \"1.0\"\n  uses\n    icons: \"acme/icons@1.0.0\"\n",
+        ),
+        ("packages/ui/types.dsn", "type Tone = calm | loud\n"),
+        ("packages/ui/variables/color.dsn", "variables color: color\n  accent: #FF0000\n"),
+        (
+            "packages/ui/templates/badge.dsn",
+            "thing badge\n  structure.template: true\n  structure.parameters: { $label: text, $tone: Tone = loud }\n  \
+             appearance.fill.color: var(color.accent)\n  content.text.value: \"{$label} {$tone}\"\n\n  \
+             thing mark\n    structure.instance: icons::dot\n",
+        ),
+        (
+            "packages/ui/packages/icons/package.dsn",
+            "desen 1\n\npackage acme/icons\n  version: \"1.0.0\"\n  engine: \"1.0\"\n",
+        ),
+        (
+            "packages/ui/packages/icons/templates/dot.dsn",
+            "thing dot\n  structure.template: true\n  geometry.size: 4\n",
+        ),
+    ]
+    .into_iter()
+    .map(|(path, text)| (path.to_string(), Content::Text(Rc::from(text))))
+    .collect();
+    let folder = crate::syntax::read_folder(files, &[]);
+    assert!(folder.diagnostics.is_empty(), "{:?}", folder.diagnostics);
+    let root = expand(&package_value(&folder), "home", &scope());
+    let badge = node(&root, "screens/home.dsn#home/badge");
+    assert_eq!(field(&badge, "template"), text("ui::badge"));
+    assert_eq!(property(&badge, "content.text.value"), Some(text("New loud")));
+    assert_eq!(
+        property(&badge, "appearance.fill.color"),
+        Some(Value::Color(crate::value::Color { r: 255, g: 0, b: 0, a: 255 }))
+    );
+    let mark = node(&root, "screens/home.dsn#home/badge/.mark");
+    // A vendored file's only identity is its path (08 §6.1).
+    assert_eq!(field(&mark, "source"), text("packages/ui/templates/badge.dsn"));
+    assert_eq!(field(&mark, "template"), text("icons::dot"));
+    assert_eq!(property(&mark, "geometry.size.width"), Some(Value::Number(4.0)));
+    assert_eq!(every_diagnostic(&root), Vec::<String>::new());
+}
+
+/// 08 §11.1 item 7: a required parameter without an argument takes its
+/// type's zero value; without one, the instance is an empty thing.
+#[test]
+fn a_missing_argument_takes_the_zero_value() {
+    let document = texts(&[
+        (
+            "screens/home.dsn",
+            "thing home\n\n  thing count\n    structure.instance: counter\n\n  thing photo\n    structure.instance: picture\n",
+        ),
+        (
+            "templates/counter.dsn",
+            "thing counter\n  structure.template: true\n  structure.parameters: { $n: number }\n  content.text.value: \"{$n}\"\n",
+        ),
+        (
+            "templates/picture.dsn",
+            "thing picture\n  structure.template: true\n  structure.parameters: { $f: file }\n  content.text.value: \"picture\"\n\n  \
+             thing frame\n    content.text.value: \"frame\"\n",
+        ),
+    ]);
+    let root = expand(&document, "home", &scope());
+    let count = node(&root, "screens/home.dsn#home/count");
+    assert_eq!(property(&count, "content.text.value"), Some(text("0")));
+    let photo = node(&root, "screens/home.dsn#home/photo");
+    assert_eq!(field(&photo, "properties"), Value::record(Record::new()));
+    assert!(children(&photo).is_empty());
+    assert_eq!(field(&photo, "template"), text("picture"));
+}
+
+/// 08 §9.1 item 3, 05 §3.5: a handle state comes from `scope.states`, and a
+/// source reaches a template through a `source<T>` parameter.
+#[test]
+fn handles_and_sources_are_values_of_their_fields() {
+    let pending = record(&[
+        ("id", text("h1")),
+        ("status", Value::symbol("pending")),
+        ("progress", Value::None),
+        ("result", Value::None),
+        ("last", Value::None),
+        ("error", Value::None),
+    ]);
+    let states = Scope { states: vec![(format!("{TASKS}@state.local:$saving"), pending)], ..scope() };
+    let root = expand(&tasks(), "tasks-app", &states);
+    assert_eq!(every_diagnostic(&root), Vec::<String>::new());
+    let add = node(&root, &format!("{TASKS}/form/add"));
+    assert_eq!(property(&add, "content.text.value"), Some(text("Adding…")));
+    assert_eq!(property(&add, "existence.enabled"), Some(Value::Boolean(false)));
+
+    let mut files = SOURCED.to_vec();
+    files.push((
+        "templates/list-count.dsn",
+        "thing list-count\n  structure.template: true\n  structure.parameters: { $items: source<list<Item>> }\n  \
+         content.text.value: \"{count($items.value)} {$items.status}\"\n",
+    ));
+    files.retain(|(path, _)| *path != "screens/home.dsn");
+    files.push((
+        "screens/home.dsn",
+        "thing home\n  data.binding: { $items = items(folder: \"x\") }\n\n  thing count\n    items: $items\n    \
+         structure.instance: list-count\n",
+    ));
+    let root = expand(&texts(&files), "home", &scope());
+    assert_eq!(every_diagnostic(&root), Vec::<String>::new());
+    let count = node(&root, "screens/home.dsn#home/count");
+    assert_eq!(property(&count, "content.text.value"), Some(text("1 ready")));
+}
+
+/// 08 §9.1 item 3: a global readout other than the environment's is forced,
+/// else `data.package.files` gives the document's canonical files and
+/// `data.schema.*` the engine's schema.
+#[test]
+fn global_readouts_on_the_canvas() {
+    let document = texts(&[(
+        "screens/home.dsn",
+        "thing home\n  content.text.value: \"{count(self.data.package.files)}\"\n  \
+         accessibility.label: count(self.data.schema.entries) > 100 ? \"many\" : \"few\"\n",
+    )]);
+    let root = expand(&document, "home", &scope());
+    assert_eq!(property(&root, "content.text.value"), Some(text("2")));
+    assert_eq!(property(&root, "accessibility.label"), Some(text("many")));
+    let files = record(&[(
+        "data.package.files",
+        record(&[("a.dsn", text("")), ("b.dsn", text("")), ("c.dsn", text(""))]),
+    )]);
+    let forced = Scope { forced: vec![("*".to_string(), files)], ..scope() };
+    let root = expand(&document, "home", &forced);
+    assert_eq!(property(&root, "content.text.value"), Some(text("3")));
+}

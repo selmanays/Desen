@@ -136,6 +136,23 @@ pub(crate) fn make_optional(ty: Value) -> Value {
     make_union(vec![ty, expr(Node::TBuiltin { name: Rc::from("none"), args: Vec::new() })])
 }
 
+/// Whether a value holds a hole `?` anywhere (01 §7.15).
+pub(crate) fn has_hole(value: &Value) -> bool {
+    match value {
+        Value::List(items) => items.iter().any(has_hole),
+        Value::Record(record) => record.iter().any(|(_, item)| has_hole(item)),
+        Value::Expr(node) => {
+            if matches!(&**node, Node::Hole) {
+                return true;
+            }
+            let mut found = false;
+            for_each_child(node, &mut |child| found = found || has_hole(child));
+            found
+        }
+        _ => false,
+    }
+}
+
 /// Calls `f` on every value directly inside `node`.
 pub(crate) fn for_each_child(node: &Node, f: &mut dyn FnMut(&Value)) {
     match node {
