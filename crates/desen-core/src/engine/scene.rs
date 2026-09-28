@@ -223,11 +223,11 @@ impl<'a> Geometry<'a> {
 
     /// `geometry.space.bounds(space)` read on `thing`. A mounted thing that
     /// was never laid out is a zero-size rect at its parent's content box
-    /// origin (schema/00 §10.7).
+    /// origin, or at the viewport origin when it is `fixed` (schema/00
+    /// §10.7): the layout places it so when it is in the layout tree, and
+    /// its nearest listed ancestor with a layout does when it is not.
     pub fn bounds(&self, thing: ThingId, space: Space) -> Result<Rect, GeometryError> {
-        if let Ok(node) = self.node(thing)
-            && self.layout.has_geometry(self.tree, node)
-        {
+        if let Ok(node) = self.node(thing) {
             let space_ref = self.space(space)?;
             return self
                 .layout
@@ -292,9 +292,7 @@ impl<'a> Geometry<'a> {
     /// what `bounds` reports. A mounted thing that was never laid out has
     /// the zero-size rect `bounds` gives (schema/00 §10.7).
     pub fn content(&self, thing: ThingId, space: Space) -> Result<Rect, GeometryError> {
-        if let Ok(node) = self.node(thing)
-            && self.layout.has_geometry(self.tree, node)
-        {
+        if let Ok(node) = self.node(thing) {
             let space_ref = self.space(space)?;
             return self
                 .layout

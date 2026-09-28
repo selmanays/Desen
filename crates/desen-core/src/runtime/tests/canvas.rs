@@ -908,6 +908,66 @@ fn expand_draws_again_only_for_the_environment_fields_its_drawing_reads() {
     assert_eq!(expands(), before + 1);
 }
 
+/// 08 §9.1 items 3 and 7: in a nested canvas the safe-area rule and the
+/// per-field reads hold at every level. The middle drawing's scope gives a
+/// viewport without insets, so the inner drawing has none, whatever the
+/// device's; the modality the inner drawing reads is the engine's, through
+/// the middle drawing, and a switch draws the outer canvas again once.
+#[test]
+fn a_nested_canvas_reads_the_environment_field_by_field() {
+    let expands = || crate::runtime::canvas::EXPANDS.with(std::cell::Cell::get);
+    let middle = |environment: &str| {
+        format!(
+            "thing middle\n  content.text.value: expand(parse-package(self.data.package.files).document, \"inner\", \
+             {{ environment: {environment}, modes: {{}}, arguments: {{}}, states: {{}}, data: {{}}, statuses: {{}}, \
+             forced: {{}}, now: time(\"2026-01-01T00:00:00Z\"), seed: 0 }}).properties[\"content.text.value\"] ?? \"\"\n"
+        )
+    };
+    let inner = "thing inner\n  content.text.value: \"{self.responsive.input.modality} \
+                 {self.responsive.viewport.safe-area.top}\"\n";
+    let home = "thing home\n  state.local: { $opened: time = now() }\n  state.derived: {\n    $drawn = \
+                expand(parse-package(self.data.package.files).document, \"middle\", { environment: {}, modes: {}, \
+                arguments: {}, states: {}, data: {}, statuses: {}, forced: { \"*\": { data.package.files: \
+                self.data.package.files } }, now: $opened, seed: 0 }).properties[\"content.text.value\"],\n  }\n";
+    let launch = |middle: &str| {
+        let sources =
+            [("screens/home.dsn", home), ("screens/middle.dsn", middle), ("screens/inner.dsn", inner)];
+        let package = crate::runtime::tests::package("home", &sources);
+        let mut files: Vec<(String, Vec<u8>)> =
+            vec![("package.dsn".to_string(), MANIFEST.as_bytes().to_vec())];
+        files.extend(sources.iter().map(|(path, text)| (path.to_string(), text.as_bytes().to_vec())));
+        let mut rt = Runtime::new(&package).unwrap();
+        rt.set_package_files(files);
+        let mut env = globals::default_environment();
+        env.viewport.safe_area =
+            desen_frame::message::Insets { top: 47.0, right: 0.0, bottom: 34.0, left: 0.0 };
+        let mut host: Box<dyn Host> = Box::new(NoHost);
+        let launched =
+            rt.launch(&mut *host, LaunchOptions { environment: env, ..LaunchOptions::headless(7, 1_000.0) });
+        Harness { rt, host, time: 1_000.0, launched }
+    };
+    let mut h = launch(&middle("{ viewport: { width: 300, height: 200 } }"));
+    let home = h.find("screens/home.dsn#home");
+    assert_eq!(h.state(home, "drawn"), text("pointer 0"));
+    let mut h = launch(&middle("{}"));
+    let home = h.find("screens/home.dsn#home");
+    assert_eq!(h.state(home, "drawn"), text("pointer 47"));
+    let before = expands();
+    let keyboard =
+        EnvironmentUpdate { modality: Some(desen_frame::message::Modality::Keyboard), ..Default::default() };
+    h.rt.environment_task(&mut *h.host, 2_000.0, &keyboard);
+    assert_eq!(h.state(home, "drawn"), text("keyboard 47"));
+    assert_eq!(expands(), before + 2, "the outer canvas and the one nested in it");
+    // A field no level reads draws nothing again.
+    let before = expands();
+    let dark = EnvironmentUpdate {
+        color_scheme: Some(desen_frame::message::ColorScheme::Dark),
+        ..Default::default()
+    };
+    h.rt.environment_task(&mut *h.host, 3_000.0, &dark);
+    assert_eq!(expands(), before);
+}
+
 /// 08 §9.1 items 3 and 7: a canvas drawn on a canvas takes the outer
 /// drawing's environment where its own scope gives none.
 #[test]

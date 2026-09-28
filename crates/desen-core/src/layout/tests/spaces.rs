@@ -213,6 +213,18 @@ fn the_content_box_in_every_space() {
     assert_rect(layout.content(tree, squeezed, LOCAL).unwrap(), rect(15.0, 15.0, 70.0, 0.0));
     // The border box is untouched.
     assert_rect(layout.bounds(tree, a, LOCAL).unwrap(), rect(0.0, 0.0, 100.0, 50.0));
+    // Things added after the layout were never laid out (schema/00 §10.7):
+    // a zero-size rect at the parent's content box origin, where the
+    // parent's own paddings place it when the parent has no layout either,
+    // and at the viewport origin for a `fixed` thing.
+    let late = scene.add(a, Style { padding: Padding::all(3.0), ..sized(px(20.0), px(20.0)) });
+    let inner = scene.add(late, sized(px(5.0), px(5.0)));
+    let fixed = scene.add(a, Style { position: PositionMode::Fixed, padding, ..sized(px(20.0), px(20.0)) });
+    let tree = &scene.tree;
+    let layout = &scene.layout;
+    assert_rect(layout.content(tree, late, VIEWPORT).unwrap(), rect(40.0, 45.0, 0.0, 0.0));
+    assert_rect(layout.content(tree, inner, VIEWPORT).unwrap(), rect(43.0, 48.0, 0.0, 0.0));
+    assert_rect(layout.content(tree, fixed, VIEWPORT).unwrap(), rect(0.0, 0.0, 0.0, 0.0));
 }
 
 /// A scroller's content box is its own box's, which does not scroll
@@ -264,6 +276,18 @@ fn a_transformed_content_box_is_the_bounding_box_of_its_corners() {
             ..sized(px(100.0), px(50.0))
         },
     );
+    // A quarter turn: x' = -y, y' = x.
+    let turned = scene.add(
+        root,
+        Style {
+            transform: Some(Transform {
+                matrix: Matrix([0.0, -1.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0]),
+                ..Transform::default()
+            }),
+            padding: Padding::all(10.0),
+            ..sized(px(100.0), px(50.0))
+        },
+    );
     scene.run();
     let tree = &scene.tree;
     let layout = &scene.layout;
@@ -271,4 +295,7 @@ fn a_transformed_content_box_is_the_bounding_box_of_its_corners() {
     // (-30, -5)–(130, 55).
     assert_rect(layout.content(tree, scaled, VIEWPORT).unwrap(), rect(-30.0, -5.0, 160.0, 60.0));
     assert_rect(layout.content(tree, scaled, LOCAL).unwrap(), rect(10.0, 10.0, 80.0, 30.0));
+    // Turned around its center (50, 25) below `scaled`: (10, 10)–(90, 40)
+    // has corners at x 35 and 65, y -15 and 65, then 50 px down.
+    assert_rect(layout.content(tree, turned, VIEWPORT).unwrap(), rect(35.0, 35.0, 30.0, 80.0));
 }
