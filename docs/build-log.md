@@ -4,6 +4,13 @@ MVP'nin inşası sırasında yapılanların kısa kaydı. En yeni kayıt en üst
 
 ## 2026-09-28
 
+**12:10 — S1a: package belgeleri değer oldu.** Editor'ün kendi package'ını açmasının üç aşamasından ilki.
+- `parse-package` bir package'ın dosyalarını `desen::Package` değerine, `format-package` belgeyi yeniden dosyalara çeviriyor ([05](language/05-expressions-types-functions.md) §15.9). Belge [08](language/08-document-editor.md) §1'in bütün alanlarını adıyla ve sırasıyla taşıyor: asset'ler, dependency'ler ve embedded klasörler dahil. `format-package` line map'i de veriyor (§6.3).
+- Yeni global readout `data.package.files` çalışan package'ın archive'ındaki dosyaları veriyor ([schema/04](language/schema/04-state-logic-data.md)). Bir tasarım kendi belgesini `parse-package(self.data.package.files).document` ile okuyor.
+- Runtime'da `file` değerleri var; `name`, `type` ve `size` okunuyor.
+- Playground ve tasks package'ları kendi belgelerinden byte byte geri yazılıyor. Loader, `desen check` ve `parse-package` artık aynı okuyucuyu kullanıyor; asset ve vendor path'leri de D6001 ve D6005 alıyor.
+- `check` ve `expand` hâlâ R7403; `expand` S1b'de geliyor.
+
 **10:50 — Page eklemek artık bir thing eklemek değil.** Kurucu "+ Page"in yeni bir thing eklenmiş gibi hissettirdiğini fark etti. Playground page'i bir thing gibi seçiyor ve yaşam kuralını page'e de uyguluyordu; editör spec'i ise page'i projenin bir birimi sayar ([08](language/08-document-editor.md) §8.2–§8.3). Artık:
 - "+ Page" page'i adıyla ("Page 2") doğuruyor ve hiçbir şey seçmeden açıyor; bir page'e tıklamak onu açıp seçimi kaldırıyor.
 - Boş page kalıyor; açık page'in satırındaki "×" onu iki basışta siliyor, son page silinmiyor.
