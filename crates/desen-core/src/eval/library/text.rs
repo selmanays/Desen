@@ -202,7 +202,11 @@ fn to_json(value: &Value, depth: usize) -> EvalResult<Json> {
                 .map(|(k, v)| Ok((k.to_string(), to_json(v, depth + 1)?)))
                 .collect::<EvalResult<_>>()?,
         ),
-        Value::Length { .. } | Value::Flex(_) | Value::Expr(_) | Value::Thing(_) => return Err(fail()),
+        // The `any` row writes no references, `expr` values, `%` lengths
+        // or `desen::Flex` values; a `file` is a reference (05 §2.1).
+        Value::Length { .. } | Value::Flex(_) | Value::Expr(_) | Value::Thing(_) | Value::File(_) => {
+            return Err(fail());
+        }
     })
 }
 

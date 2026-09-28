@@ -398,7 +398,7 @@ impl Printer {
             Value::Record(record) => self.record(record.entries(), ctx, container_breaks(value))?,
             Value::Expr(node) => self.node(value, node, min, ctx)?,
             // Runtime kinds have no literal form (08 §5.2 item 1).
-            Value::Thing(_) | Value::Time(_) => return Err(Unprintable),
+            Value::Thing(_) | Value::Time(_) | Value::File(_) => return Err(Unprintable),
         }
         Ok(())
     }

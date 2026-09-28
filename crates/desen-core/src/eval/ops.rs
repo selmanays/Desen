@@ -110,6 +110,7 @@ pub fn kind_name(value: &Value) -> &'static str {
         Value::Expr(_) => "expr",
         Value::Thing(_) => "thing",
         Value::Time(_) => "time",
+        Value::File(_) => "file",
     }
 }
 
@@ -383,6 +384,9 @@ fn key_into(value: &Value, strict: bool, out: &mut Vec<u8>) {
             out.extend_from_slice(&r.index.to_le_bytes());
             out.extend_from_slice(&r.generation.to_le_bytes());
         }
+        // Files are equal only to themselves; they share one key and
+        // `equal` tells them apart.
+        Value::File(_) => out.push(16),
     }
 }
 

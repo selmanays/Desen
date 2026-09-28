@@ -16,7 +16,7 @@ use super::select::{self, Step};
 use super::text::text_of;
 use crate::syntax::node::{BinaryOp, MatchArm, MatchSubject, Node, UnaryOp};
 use crate::types::Type;
-use crate::value::{Record, Value};
+use crate::value::{FileRef, Record, Value};
 
 pub(crate) struct Eval<'a> {
     pub(crate) locals: &'a mut Locals,
@@ -295,6 +295,10 @@ impl<'a> Eval<'a> {
                     current = value;
                     i += used.clamp(1, rest.len());
                 }
+                Value::File(file) => {
+                    current = file_field(file, name)?;
+                    i += 1;
+                }
                 other => {
                     current = select::read(other, &Step::Field(name.clone()));
                     i += 1;
@@ -442,6 +446,24 @@ impl<'a> Eval<'a> {
             }
             (None, Subject::Tuple(_)) => Ok(false),
         }
+    }
+}
+
+/// A field of a `file` (05 §3.6 item 1): its name, MIME type, size in bytes
+/// and decoded image. This engine build decodes no images, so `image` on a
+/// file with a PNG or JPEG signature (09 §5.6 item 3) is R7403; any other
+/// file has no image. Other names read `none`, as reads never fail (05 §9).
+fn file_field(file: &FileRef, name: &str) -> EvalResult<Value> {
+    const PNG: &[u8] = b"\x89PNG\r\n\x1a\n";
+    const JPEG: &[u8] = &[0xFF, 0xD8, 0xFF];
+    match name {
+        "name" => Ok(Value::text(file.name())),
+        "type" => Ok(Value::text(file.mime_type())),
+        "size" => Ok(Value::Number(file.bytes().len() as f64)),
+        "image" if file.bytes().starts_with(PNG) || file.bytes().starts_with(JPEG) => {
+            Err(EvalError::not_implemented("Decoding the image of a file"))
+        }
+        _ => Ok(Value::None),
     }
 }
 

@@ -135,6 +135,7 @@ impl Checker<'_> {
             Value::Record(record) => (self.record_literal(value, record.entries(), expected, cx), true),
             Value::Thing(_) => (Type::Thing, false),
             Value::Time(_) => (Type::Time, false),
+            Value::File(_) => (Type::File, false),
             Value::Expr(node) => self.node(value, node, expected, cx),
         }
     }

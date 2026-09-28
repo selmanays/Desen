@@ -123,8 +123,9 @@ impl Caster<'_> {
             Type::Thing => keep(matches!(value, Value::Thing(_))),
             Type::Expr => keep(matches!(value, Value::Expr(_))),
             Type::Image | Type::Vector | Type::Font => keep(matches!(value, Value::Symbol(_))),
+            Type::File => keep(matches!(value, Value::File(_))),
             // No runtime values of these kinds reach the evaluator.
-            Type::File | Type::Action | Type::Source(_) | Type::Handle(_) | Type::Stream(_) => None,
+            Type::Action | Type::Source(_) | Type::Handle(_) | Type::Stream(_) => None,
             Type::List(element) => match value {
                 Value::List(items) => self.each_item(value, items, element, depth),
                 _ => None,

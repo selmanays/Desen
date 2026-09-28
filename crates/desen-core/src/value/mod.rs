@@ -2,9 +2,10 @@
 //!
 //! A `Value` is immutable and shares its parts through `Rc`. The variants here
 //! are the plain document values (08 §2.2) and `Expr`, a document node
-//! (05 §3.6). Later stages add the runtime-only kinds (thing references,
-//! handles, sources, files, time, functions) as further variants; code that
-//! must work on every value matches them with a final `_` arm.
+//! (05 §3.6), and the runtime-only kinds this engine has: thing references,
+//! `time` and `file`. Later stages add the others (handles, sources,
+//! functions) as further variants; code that must work on every value
+//! matches them with a final `_` arm.
 
 use std::cell::Cell;
 use std::collections::hash_map::Entry;
@@ -32,6 +33,61 @@ pub struct Color {
 pub struct ThingRef {
     pub index: u32,
     pub generation: u32,
+}
+
+/// A `file` (05 §3.6 item 1): bytes with a name and a MIME type, shared
+/// through `Rc`. A file is a reference: two files are equal only when they
+/// are the same file, so a copy of its bytes is another file.
+#[derive(Clone)]
+pub struct FileRef(Rc<FileData>);
+
+struct FileData {
+    name: Rc<str>,
+    mime_type: Rc<str>,
+    bytes: Vec<u8>,
+}
+
+impl FileRef {
+    /// A new file; `mime_type` is `""` when the type is not known.
+    pub fn new(name: &str, mime_type: &str, bytes: Vec<u8>) -> FileRef {
+        FileRef(Rc::new(FileData { name: Rc::from(name), mime_type: Rc::from(mime_type), bytes }))
+    }
+
+    /// The file's name, like `logo@2x.png`.
+    pub fn name(&self) -> &str {
+        &self.0.name
+    }
+
+    /// The MIME type, or `""` when it is not known.
+    pub fn mime_type(&self) -> &str {
+        &self.0.mime_type
+    }
+
+    pub fn bytes(&self) -> &[u8] {
+        &self.0.bytes
+    }
+
+    /// Whether both are the same file.
+    pub fn ptr_eq(a: &FileRef, b: &FileRef) -> bool {
+        Rc::ptr_eq(&a.0, &b.0)
+    }
+}
+
+impl PartialEq for FileRef {
+    fn eq(&self, other: &Self) -> bool {
+        FileRef::ptr_eq(self, other)
+    }
+}
+
+/// The bytes are not listed: a file is named by what it is, not by its data.
+impl std::fmt::Debug for FileRef {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("File")
+            .field("name", &self.name())
+            .field("type", &self.mime_type())
+            .field("size", &self.bytes().len())
+            .finish()
+    }
 }
 
 /// Text keys to values in insertion order; also the representation of a
@@ -240,6 +296,9 @@ pub enum Value {
     /// `time`: whole milliseconds since 1970-01-01T00:00:00Z, within
     /// ±8.64e15 (05 §2.1). Never a document value.
     Time(f64),
+    /// A `file`, compared by identity (05 §3.6 item 1). Never a document
+    /// value: it has no literal form.
+    File(FileRef),
 }
 
 fn no_negative_zero(x: f64) -> f64 {
@@ -422,6 +481,9 @@ impl Value {
                 state.write_u8(14);
                 hash_number(*ms, state);
             }
+            // Files compare by identity; like `expr` nodes they hash only as
+            // their kind, so the hash stays deterministic.
+            Value::File(_) => state.write_u8(15),
         }
     }
 }
@@ -511,6 +573,7 @@ impl PartialEq for Value {
             (Value::Expr(a), Value::Expr(b)) => a == b,
             (Value::Thing(a), Value::Thing(b)) => a == b,
             (Value::Time(a), Value::Time(b)) => a == b,
+            (Value::File(a), Value::File(b)) => a == b,
             _ => false,
         }
     }
@@ -680,6 +743,19 @@ mod tests {
             assert_eq!(shared, shared.clone());
             assert_ne!(shared, copy);
         }
+    }
+
+    #[test]
+    fn files_are_equal_only_to_themselves() {
+        let file = FileRef::new("logo.png", "image/png", vec![1, 2, 3]);
+        let copy = FileRef::new("logo.png", "image/png", vec![1, 2, 3]);
+        let shared = Value::File(file.clone());
+        assert_eq!(shared, Value::File(file.clone()));
+        assert_eq!(deep_hash(&shared), deep_hash(&Value::File(file.clone())));
+        assert_ne!(shared, Value::File(copy), "the same bytes are another file");
+        assert_ne!(shared, Value::text("logo.png"));
+        assert_eq!((file.name(), file.mime_type(), file.bytes()), ("logo.png", "image/png", &[1, 2, 3][..]));
+        assert_eq!(shared.nesting(), 0);
     }
 
     #[test]

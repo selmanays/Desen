@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::eval::{select_match_arm, truthy_test};
-use crate::value::Color;
+use crate::value::{Color, FileRef};
 
 fn length(px: f64, pct: f64) -> Value {
     Value::Length { px, pct }
@@ -355,4 +355,26 @@ fn wrapping_a_large_value_costs_the_same_as_a_small_one() {
 #[test]
 fn colors_are_plain_values() {
     assert_eq!(ok("#FF000080"), Value::Color(Color { r: 255, g: 0, b: 0, a: 128 }));
+}
+
+/// 05 §3.6 item 1: a file reads its name, MIME type and size, and is equal
+/// only to itself; this build decodes no images, so `image` on a PNG is
+/// R7403. A file is a reference: not JSON (05 §15.3) and not storable.
+#[test]
+fn file_values_read_their_fields() {
+    let vector = Value::File(FileRef::new("dot.svg", "image/svg+xml", b"<svg/>".to_vec()));
+    let image = Value::File(FileRef::new("logo.png", "image/png", b"\x89PNG\r\n\x1a\nrest".to_vec()));
+    let mut env = FakeEnv::new().var("v", vector.clone()).var("i", image);
+    let mut run = |source: &str| run_in(&mut env, source).map_err(|e| e.code);
+    assert_eq!(run("$v.name"), Ok(text("dot.svg")));
+    assert_eq!(run("$v.type"), Ok(text("image/svg+xml")));
+    assert_eq!(run("$v.size"), Ok(num(6.0)));
+    assert_eq!(run("$v.image"), Ok(Value::None));
+    assert_eq!(run("$i.image"), Err("R7403"));
+    assert_eq!(run("$i.size > $v.size"), Ok(Value::Boolean(true)));
+    assert_eq!(run("$v == $v"), Ok(Value::Boolean(true)));
+    assert_eq!(run("$v == $i"), Ok(Value::Boolean(false)));
+    assert_eq!(run("match $v { file: 1, _: 2 }"), Ok(num(1.0)));
+    assert_eq!(run("format-json($v)"), Err("R7006"));
+    assert!(crate::runtime::persist::encode(&vector).is_err());
 }
