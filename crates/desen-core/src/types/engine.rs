@@ -238,8 +238,13 @@ impl EngineTypes {
 
     /// Registers (or replaces) an engine type.
     pub fn insert(&mut self, name: &str, definition: Type) {
+        self.insert_keyed(name, None, definition);
+    }
+
+    /// Registers (or replaces) an engine type declared with `key f`.
+    pub fn insert_keyed(&mut self, name: &str, key: Option<Rc<str>>, definition: Type) {
         let type_name = TypeName::engine(name);
-        self.types.insert(name.into(), NamedType { name: type_name, key: None, definition });
+        self.types.insert(name.into(), NamedType { name: type_name, key, definition });
     }
 
     pub fn get(&self, name: &str) -> Option<&NamedType> {

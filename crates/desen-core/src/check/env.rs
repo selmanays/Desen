@@ -146,17 +146,30 @@ const ENGINE_TYPE_TEXTS: &[(&str, &str)] = &[
     ("FileNote", "{ head: list<text>, tail: list<text> }"),
     ("LineNote", "{ before: list<text>, after: text? }"),
     ("Note", "{ before: list<text>, after: text?, end: list<text> }"),
+    // The canvas (08 §9.2); `CanvasNode` is keyed by `id` (`KEYED_ENGINE_TYPES`).
+    (
+        "CanvasNode",
+        "{ id: text, source: text, name: text, template: text?, mounted: boolean, properties: map<any>, \
+         children: list<CanvasNode>, diagnostics: list<Diagnostic> }",
+    ),
+    (
+        "Scope",
+        "{ environment: Environment, modes: map<symbol>, arguments: map<any>, states: map<any>, \
+         data: map<any>, statuses: map<symbol>, forced: map<map<any>>, now: time, seed: number }",
+    ),
 ];
 
+/// The engine types declared with a key (05 §3.3 item 4): name and key field.
+const KEYED_ENGINE_TYPES: &[(&str, &str)] = &[("CanvasNode", "id")];
+
 /// Every engine type of language 1 that has a definition in the spec.
-/// `desen::Scope` and `desen::CanvasNode` (08 §9.2) are not registered
-/// yet: only `expand`, which this engine build does not carry, uses them.
 pub fn engine_types() -> EngineTypes {
     let mut types = EngineTypes::new();
     for (name, text) in ENGINE_TYPE_TEXTS {
         // The texts are fixed engine data; a failure is a bug the tests catch.
         if let Ok(ty) = lower_text(text, NameContext::Schema) {
-            types.insert(name, ty);
+            let key = KEYED_ENGINE_TYPES.iter().find(|(n, _)| n == name).map(|(_, k)| Rc::from(*k));
+            types.insert_keyed(name, key, ty);
         }
     }
     types
@@ -233,6 +246,8 @@ mod tests {
             "Block",
             "Package",
             "Thing",
+            "CanvasNode",
+            "Scope",
         ] {
             assert!(types.get(name).is_some(), "{name}");
         }
