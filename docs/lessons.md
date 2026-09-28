@@ -2,13 +2,25 @@
 
 Yaptığım hatalardan çıkan dersler: neyi neden yanlış anladığım ve doğrusunu söyleyen kaynak. En yeni ders en üsttedir.
 
+## 2026-09-28 — Spec'teki bir varsayılan, tasarımın gerçeği sanıldı
+
+**Ne oldu.** Canvas'ta `fill` boyutlu bir kökü 1280×800'lük bir "önizleme ortamı"na göre çizdim; macOS penceresi de hep 1280×800 açılıyordu. Kurucu bunun mimariye aykırı olduğunu söyledi: çalışan bir tasarım açıldığı ekrana göre davranır, kökün boyutu kendi özelliklerinden gelir, uydurma bir ekran boyutu olmaz.
+
+**Neden saptım.** Spec'te (07 §17) "canvas DEFAULT_ENVIRONMENT'ı kullanır" yazıyordu. Bir varsayılanı, bir tasarım kuralı gibi kabul ettim ve "bu değer gerçekte neyi temsil ediyor?" diye sormadım.
+
+**Doğrusunu söyleyen kural vardı.** 08 §10 madde 8: gömülü bir tasarım, onu gösteren thing'in içeriğini kendi ekranı sayar. Canvas da aynıdır: `fill` bir kök canvas alanını sıradan scroller kuralıyla doldurur, sabit boyutlu bir kök kendi boyutunda kalır, çizilen ekran da çizildiği boyutu okur. Pencere ise açıldığı ekranın kullanılabilir alanıyla açılır.
+
+**Ders.**
+- Spec'teki bir varsayılan, bir kararın gerekçesi değildir. Gerçek bir değerin yerine duruyorsa (ekran, pencere, veri), o gerçek değer aranır.
+- Aynı soruyu başka bir yerde çözen bir kural varsa (gömülü paketin ekranı), yeni bir değer uydurmadan önce o kural uygulanır.
+
 ## 2026-09-28 — Sunum sorunu editöre ait kutularla çözülmeye çalışıldı
 
 **Ne oldu.** Çizilen ekranın canvas'ta sınırı görünmüyordu. Önce ekranın etrafına kenarlıklı bir "çerçeve" önerdim, sonra görünmez ve seçilemeyen bir "önizleme penceresi". Kurucu ikisini de reddetti: canvas'ta sadece tasarımcının thing'leri vardır; kök de onlardan biridir, seçilir ve özellikleri görünür.
 
 **Neden saptım.** Görsel bir sorunu, tasarımcının thing'inin kendi özelliklerinin canvas'ta ne anlama geldiğini sormak yerine, editöre yeni bir kavram ekleyerek çözmeye çalıştım.
 
-**Doğrusu.** Kök doğrudan canvas'a çizilir. `fill` boyutu penceresini doldurur ve canvas'ta pencere, önizleme ortamının viewport'udur ([language/08](language/08-document-editor.md) §9.2, [language/07](language/07-runtime.md) §17). Bu, kökün kendi boyutu olarak çözülür.
+**Doğrusu.** Kök doğrudan canvas'a çizilir ve kendi boyutuyla yerleşir; `fill` ise onu gösteren canvas alanını doldurur (bir üstteki ders).
 
 **Ders.** Canvas'ta bir sorun çıktığında önce tasarımcının thing'ine ve onun kendi özelliklerine bakılır. Editöre kutu, çerçeve ya da tasarımcının seçemeyeceği bir katman eklemek çözüm değildir.
 
