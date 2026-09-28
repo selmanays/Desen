@@ -404,12 +404,12 @@ Seçimin diğer mode'unun leaf'inin etkisi yoktur; mode literal ise D2105'tir.
    - `structure.template`: `true` ya da `false`;
    - `structure.instance`: bir template referansı, `NAME` ya da `NAME::NAME`;
    - `structure.slot`, `structure.slot.placeholder`, `structure.slot.fill`: bir symbol literal'i;
-   - `structure.example`: alanları sabit olan bir record literal'i ([05-expressions-types-functions](../05-expressions-types-functions.md) §5.9): literal'ler, bare adlar, path değerleri, `var()` referansları, sabitlerden oluşan list ve record literal'leri ve sabit argument'lı saf function çağrıları (sabit çağrılar), örneğin `time("2026-01-01T00:00:00Z")` ([03-things](../03-things.md) §6);
+   - `structure.example`: alanları sabit olan bir record literal'i ya da her biri böyle bir record literal'i olan örneklerin list literal'i ([03-things](../03-things.md) §6); sabitler: literal'ler, bare adlar, path değerleri, `var()` referansları, sabitlerden oluşan list ve record literal'leri ve sabit argument'lı saf function çağrıları (sabit çağrılar), örneğin `time("2026-01-01T00:00:00Z")`;
    - `navigation.route`: interpolation içermeyen bir text literal'i.
 3. Başka her değer (bir koşul, bir `$`, `@`, `self` ya da `event` okuması, `structure.example` dışında bir `var()` ya da çağrı, `structure.example`'da sabit çağrı olmayan bir çağrı, örneğin `now()`) D2110'dur; `navigation.route` için D3404'tür. Static bir leaf için bir spread girişi D2110'dur; runtime'da oluşan bir map'te atlanır (R7015).
-4. Bu yüzden template'lik, instance'lık, slot işaretleri, standalone örnekler ve route'lar hiçbir zaman koşullu değildir.
+4. Bu yüzden template'lik, instance'lık, slot işaretleri, örnekler ve route'lar hiçbir zaman koşullu değildir.
 5. Static leaf'ler animatable, bind ya da token alan leaf'ler değildir ve ifade türleri sunmaz (§15.5). `structure.example`'ın alanları parameter type'larının sabit seçeneklerini, token'lar ve sabit çağrılar dahil, alır (§15.5).
-6. `structure.example`'ın satır type'ı `map<any>`'dir; checker değeri root'un parameter'larından türetilen record type'ına karşı kontrol eder ([03-things](../03-things.md) §6 madde 3). §4.3 madde 6'nın tek istisnası budur.
+6. `structure.example`'ın satır type'ı `map<any> | list<desen::Example>`'dır; checker record biçimini ve her örneğin `arguments`'ını root'un parameter'larından türetilen record type'ına karşı kontrol eder ([03-things](../03-things.md) §6 madde 3). §4.3 madde 6'nın tek istisnası budur.
 
 ---
 
@@ -467,7 +467,7 @@ Leaf aralıkları satırlarındadır.
 
 1. Her entry bir `options` facet'i taşır: değerlerinin editor'e ve agent'a nasıl listeleneceği. Ontology'ye eklenen her capability böylece kendiliğinden bir seçenek olur ([agent.md](../../agent.md)).
 2. Engine her seçenek kümesini o anki belgeden, satırın site'ından ve `data.schema`'dan hesaplar. İnsan arayüzü ve agent aynı kümeleri kullanır; editor komutları ve seçenek sorgusu [08-document-editor](../08-document-editor.md)'dadır.
-3. **Geçerlilik.** Sunulan her seçenek o site'ta geçerlidir: değeri beklenen type'a atanabilir, aralığın içindedir ve yazıldığında bir check hatası doğurmaz. Uyarı doğuran seçenekler dışarıda bırakılmaz. Checker her komuttan sonra çalışır. Geçerlilik komutun bütün sonucuna göre değerlendirilir: `set(structure.instance, T)` T'nin her required parameter'ı için bir argument satırı da yazar, değerini T'nin `structure.example`'ındaki alandan, alan yoksa ya da instance recursive'se parameter type'ının zero value'sundan alarak; `bind` parameter'larının argument'larını ve ne alanı ne zero value'su olan parameter'larınkini değer kurmayla kurar. Required parameter'lı bir template de, bu argument'lar tamamlanabildiğinde ve sonuç bu satırlarla birlikte yeni bir hata taşımadığında seçenektir ([03-things](../03-things.md) §4.2 madde 9, [08-document-editor](../08-document-editor.md) §8.3 madde 8).
+3. **Geçerlilik.** Sunulan her seçenek o site'ta geçerlidir: değeri beklenen type'a atanabilir, aralığın içindedir ve yazıldığında bir check hatası doğurmaz. Uyarı doğuran seçenekler dışarıda bırakılmaz. Checker her komuttan sonra çalışır. Geçerlilik komutun bütün sonucuna göre değerlendirilir: `set(structure.instance, T)` T'nin her required parameter'ı için bir argument satırı da yazar, değerini T'nin ana örneğinin argument'larındaki alandan, alan yoksa ya da instance recursive'se parameter type'ının zero value'sundan alarak; `bind` parameter'larının argument'larını ve ne alanı ne zero value'su olan parameter'larınkini değer kurmayla kurar. Required parameter'lı bir template de, bu argument'lar tamamlanabildiğinde ve sonuç bu satırlarla birlikte yeni bir hata taşımadığında seçenektir ([03-things](../03-things.md) §4.2 madde 9, [08-document-editor](../08-document-editor.md) §8.3 madde 8).
 4. Kümeler sonludur. Bir kaynak hiyerarşikse (token'lar collection → entry, path'ler domain → group → entry) seçim kademe kademe yapılır.
 
 ### 15.2 Notasyon

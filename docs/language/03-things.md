@@ -50,7 +50,7 @@ Roller birbirini dışlamaz. Bir fill thing aynı zamanda instance olabilir; bir
 1. Template, `structure.template: true` taşıyan thing'dir. `structure.template` bir `boolean` leaf'tir, default'u `false`'tur.
 2. `structure.template: true` sadece bir `templates/` dosyasının root thing'inde olur; her `templates/` root'u da onu taşır. İki yöndeki ihlal de D3013'tür.
 3. `structure.template` static bir leaf'tir: değeri `true` ya da `false` literal'idir. Başka bir değer ve `structure.spread` girişi D2110'dur ([schema/00](schema/00-model.md)).
-4. Template tanımlandığı yerde mount edilmez ve çizilmez; sadece instance'ları aracılığıyla var olur. Editor onu tek başına, `structure.example` ile çizer (§6). Bu çizimin kendi page'inde gösterilmesi Desen Editor tasarlanana kadar geçici bir UX davranışıdır ([08](08-document-editor.md) §8.2).
+4. Template tanımlandığı yerde mount edilmez ve çizilmez; sadece instance'ları aracılığıyla var olur. Editor onu page'inde örnekleriyle çizer (§6). Bu çizimin kendi page'inde gösterilmesi Desen Editor tasarlanana kadar geçici bir UX davranışıdır ([08](08-document-editor.md) §8.2).
 5. Template root `structure.instance` taşımaz (D3014): template'ler template'ten türemez. Template'in gövdesindeki thing'ler instance olabilir.
 6. Template root `structure.each` taşımaz (D3302). Çoğaltma instance'ın satırıdır (§8.4).
 7. Template root `existence.mounted` taşıyabilir. Bu satır her instance için, o instance'ın argument'ları bağlandıktan sonra, template scope'unda değerlendirilir ([07](07-runtime.md)).
@@ -208,7 +208,7 @@ thing save
 6. Değer instance'ın site'ında, host scope'unda değerlendirilir. Instance'tan önce değerlendirildiği için ([07](07-runtime.md) §8.2) instance'ın kendi `state.local`, `state.derived` ve `data.binding` declaration'larını okuyamaz (D3004). Instance `structure.each` taşıyorsa her copy için ayrı değerlendirilir. Değer reaktiftir: okuduğu değerler değişince parameter'ın değeri de değişir ([07](07-runtime.md)).
 7. Değer `none` olursa parameter atanmamış sayılır: default'lu parameter default'unu, optional parameter `none`'ı alır. Required bir parameter `none` almaz: optional bir değer D2301'dir (madde 5), `any` bir değerden runtime'da gelen `none` cast'te başarısız olur (R7006, [05](05-expressions-types-functions.md) §12 madde 2) ve argument başarısız sayılır ([07](07-runtime.md)). `none`'ı satırın bütün değeri olarak yazmak D2112'dir.
 8. Runtime'da başarısız olan argument'ın sonucu [07](07-runtime.md)'dedir. Error-tolerant editing'de eksik bir required argument [08](08-document-editor.md)'dedir.
-9. **Editor.** `set(structure.instance, T)` komutu T'nin her required parameter'ı için bir argument satırı da yazar. Değer T'nin `structure.example`'ındaki alandır (§6); alan yoksa, ya da instance recursive'se (§10), parameter type'ının zero value'sudur ([05](05-expressions-types-functions.md) §2.3). `bind` parameter'larının argument'ları (bir lvalue, §4.3) ve ne alanı ne zero value'su olan parameter'larınki komutun değeriyle birlikte değer kurmayla kurulur; seçenek bu argument'lar tamamlanabildiğinde sunulur ([08](08-document-editor.md) §8.3 madde 8, §8.6). Komutun geçerliliği bu satırlarla birlikte bütün sonucuna göre değerlendirilir ([08](08-document-editor.md) §8.4).
+9. **Editor.** `set(structure.instance, T)` komutu T'nin her required parameter'ı için bir argument satırı da yazar. Değer T'nin ana örneğinin argument'larındaki alandır (§6 madde 1, 3); alan yoksa, ya da instance recursive'se (§10), parameter type'ının zero value'sudur ([05](05-expressions-types-functions.md) §2.3). `bind` parameter'larının argument'ları (bir lvalue, §4.3) ve ne alanı ne zero value'su olan parameter'larınki komutun değeriyle birlikte değer kurmayla kurulur; seçenek bu argument'lar tamamlanabildiğinde sunulur ([08](08-document-editor.md) §8.3 madde 8, §8.6). Komutun geçerliliği bu satırlarla birlikte bütün sonucuna göre değerlendirilir ([08](08-document-editor.md) §8.4).
 
 ### 4.3 `bind`
 
@@ -294,20 +294,51 @@ Bir tıklamada önce template'in `interaction.pointer.click: emit press` satır�
 
 ## 6. `structure.example`
 
-1. Bir template ya da screen root'u `structure.example` taşıyabilir. Değeri, root'un parameter'ları için sabit argument değerlerinden oluşan bir record'dur: `structure.example: { label: "Save", variant: primary }`.
+1. Bir template ya da screen root'u `structure.example` taşıyabilir. Değeri root'un **örnekleri**dir: editor'ün root'un page'inde yan yana çizdiği adlı durumlar. İki biçimi vardır:
+   - **Record biçimi.** Root'un parameter'ları için sabit argument değerlerinden oluşan bir record: `structure.example: { label: "Save", variant: primary }`. Adı olmayan tek bir örnektir.
+   - **List biçimi.** Her biri bir `desen::Example` record'u olan örneklerin listesi ([08](08-document-editor.md) §9.2), yazıldığı sırayla:
+
+     ```
+     structure.example: [
+       { name: inactive, arguments: { label: "Select" } },
+       { name: active, arguments: { active: true, label: "Select" } },
+       {
+         name: hovered,
+         arguments: { label: "Select" },
+         forced: { tool-button: { interaction.pointer.hovered: true } },
+       },
+     ]
+     ```
+
+   Listenin ilk örneği root'un **ana örneği**dir; record biçimi tek bir ana örnektir. Boş bir list, örneği olmayan bir root gibidir.
 2. `structure.example` sadece bir template ya da screen dosyasının root'unda olur (D3801).
-3. Record'un alanları parameter adlarıdır, `$` olmadan. Beklenen type, her parameter için bir alanı olan ve her alanı yazılmayabilen record type'ıdır; bir alanın type'ı parameter'ın `bind`'sız type'ıdır. Parameter olmayan alan D2401, uymayan değer D2406'dır.
-4. Alan değerleri sabittir ([05](05-expressions-types-functions.md) §5.9). Sabit argument'lı saf bir function çağrısı da sabittir; literal'i olmayan bir değer böyle yazılır: `time("2026-01-01T00:00:00Z")`. `structure.example` static bir leaf'tir: sabitlerden oluşmayan bir değer ya da `structure.spread` girişi D2110'dur.
-5. Anlamı sadece editor'dedir: tek başına çizim ([08](08-document-editor.md)) ve yeni bir instance'ın required argument'larına başlangıç değeri (§4.2 madde 9). Runtime'da ve instance'larda hiçbir etkisi yoktur; yazılmış bir argument satırı `structure.example` sonra değişse de değişmez. Argument satırları sadece instance'larda yazılır.
-6. Tek başına çizimde her parameter değerini bu sırayla alır:
-   1. `structure.example`'daki alanı;
+3. **Argument'lar.** Record biçiminin ve bir örneğin `arguments`'ının alanları parameter adlarıdır, `$` olmadan. Beklenen type, her parameter için bir alanı olan ve her alanı yazılmayabilen record type'ıdır; bir alanın type'ı parameter'ın `bind`'sız type'ıdır. Parameter olmayan alan D2401, uymayan değer D2406'dır.
+4. **Sabitler.** Bütün değerler sabittir ([05](05-expressions-types-functions.md) §5.9). Sabit argument'lı saf bir function çağrısı da sabittir; literal'i olmayan bir değer böyle yazılır: `time("2026-01-01T00:00:00Z")`. `structure.example` static bir leaf'tir: sabitlerden oluşmayan bir değer ya da `structure.spread` girişi D2110'dur.
+5. **Bir örneğin alanları.** `name` dışındakiler yazılmayabilir.
+
+   | Alan | Değeri | Page'in çiziminde |
+   |---|---|---|
+   | `name` | bir NAME | örneğin adı ve identity adımı ([08](08-document-editor.md) §6.2) |
+   | `arguments` | madde 3 | root'un parameter değerleri |
+   | `states` | `"<yol>@state.local:$x"` → değer | `state.local` entry'lerinin başlangıç değerleri |
+   | `forced` | `"<yol>"` ya da `"*"` → readout path'i → değer | readout'lar: hover, press, focus, seçim, layout ([08](08-document-editor.md) §9.1 madde 3) |
+
+6. **Yol.** Bir `states` ya da `forced` key'inin yolu, page dosyasında yazılmış bir thing'in identity'sinin `#`'ten sonraki kısmıdır ([08](08-document-editor.md) §6.1): root'un adı (`tool-button`), child'lar için `/` ile devamı (`"property-row/field"`), `structure.each` altındaki bir copy için adımına eklenen copy key'i (`"list/row[\"a\"]"`, [08](08-document-editor.md) §6.2). Örnek sadece page dosyasının thing'lerini adlandırır; yerleştirdiği template'lerin içi kapalıdır (§3.5). `forced`'daki `"*"` çizilen her node'dur.
+7. **Kontroller.**
+   - Bir root'un iki örneği aynı adı taşımaz (D3805). Bir örneğin bilinmeyen bir alanı D2401, `name`'i olmayan bir örnek D2406'dır.
+   - `states`'teki bir değerin beklenen type'ı entry'nin type'ı, `forced`'dakinin readout'un type'ıdır; uymayan değer D2406'dır. `forced`'da readout olmayan bir path D2104, bilinmeyen bir path D2102'dir.
+   - Page dosyasında yazılmış bir thing'i ya da o thing'de yazılmış bir `state.local` entry'sini adlandırmayan bir key D3806 uyarısıdır ve çizimde etkisizdir. Copy key'leri data'ya bağlı olduğundan kontrol edilmez.
+8. **Anlamı sadece editor'dedir:** page'in canvas'ı ([08](08-document-editor.md) §8.2, §9) ve yeni bir instance'ın required argument'larına başlangıç değeri (§4.2 madde 9). Runtime'da ve instance'larda hiçbir etkisi yoktur; yazılmış bir argument satırı `structure.example` sonra değişse de değişmez. Argument satırları sadece instance'larda yazılır. Bir örneğin state'i bir sunumdur, bir eylem değildir: hiçbir şey çalıştırmaz ve hiçbir şey açmaz.
+9. **Parameter değerleri.** Bir örneğin çiziminde her parameter değerini bu sırayla alır:
+   1. örneğin `arguments`'ındaki, record biçiminde record'daki alanı;
    2. default'u;
    3. optional ise `none`;
    4. type'ının zero value'su ([05](05-expressions-types-functions.md)).
 
-   Zero value'su olmayan bir required parameter'a değer bulunamazsa root child'sız çizilir ve check D3804 uyarısını verir.
-7. Bir `bind` parameter'ı tek başına çizimde özel bir cell'dir; cell bu sırayla bulunan değerle başlar.
-8. Slot'lar tek başına çizimde fallback'lerini gösterir (§7.4).
+   Zero value'su olmayan bir required parameter'a bir örnekte değer bulunamazsa o örneğin root'u child'sız çizilir ve check D3804 uyarısını verir.
+10. Bir `bind` parameter'ı çizimde özel bir cell'dir; cell bu sırayla bulunan değerle başlar.
+11. Slot'lar çizimde fallback'lerini gösterir (§7.4).
+12. **Editor.** Örnekler bir satırın değeridir: `set(S@structure.example, …)` bütün değeri yazar. Yeni bir örneğin adı `example-<n>`'dir ([08](08-document-editor.md) §8.7). Her örneğin ayrı çizilmesi, identity'si ve yerleşimi [08](08-document-editor.md) §6.2, §9.1 ve §9.5'tedir.
 
 ## 7. Slot'lar
 
@@ -589,7 +620,7 @@ thing tag
 3. Screen parameter'ları `structure.parameters` ile tanımlanır ve şunlardan dolar:
    - `navigate NAME { … }` ve `open NAME { … }` record'u ([06](06-behavior.md));
    - route segment'leri ve query parameter'ları (§14);
-   - editor'deki tek başına çizimde `structure.example` (§6).
+   - editor'ün çiziminde örneklerin argument'ları (§6).
 4. `navigate` ve `open` record'u screen'in argument'larıdır ve argument gibi check edilir: eksik required parameter D3001, parameter olmayan alan D3009, uymayan değer D2406'dır. Record'da `none` olan alan parameter'ı atanmamış bırakır (§4.2 madde 7).
 5. Screen parameter'ı `bind` olamaz (D3011).
 6. Şunlar sadece screen dosyalarında olur: `data.binding`, bir contract üyesine `invoke`, `navigate NAME`, `open NAME` (D3006) ve `state.persistence` (D3007).

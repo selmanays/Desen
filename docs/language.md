@@ -161,7 +161,7 @@ thing save
 - Nokta içermeyen satırlar (`label`, `variant`) template'in parameter'larına giden argument'lardır.
 - Template dışarıdaki `$` değerlerini göremez. Dışarıdan değerler parameter ile, thing'ler `structure.slot` ile gelir.
 - Instance, template'in davranışına ekleme yapar ama onu değiştiremez. İkisi aynı event'e tepki veriyorsa önce template'inki, sonra instance'ınki çalışır.
-- Editor bir template'i tek başına gösterirken `structure.example` property'sindeki örnek argument'ları kullanır: `structure.example: { label: "Save", variant: primary }`.
+- Editor bir template'i page'inde `structure.example`'daki örnekleriyle gösterir. Tek bir örnek argument'lardan oluşan bir record'dur: `structure.example: { label: "Save", variant: primary }`. Adlı örneklerin listesi durumları yan yana gösterir: `structure.example: [{ name: inactive, arguments: { label: "Add" } }, { name: active, arguments: { active: true, label: "Select" } }]`.
 - Listeden çoğaltmak için `structure.each` kullanılır:
 
   ```
