@@ -4,6 +4,19 @@ Kurucunun sorgulamasıyla ortaya çıkan önemli konular. Her soru neyi açığa
 
 Durumlar: **açık** (karar bekliyor), **karara bağlandı** (uygulanmadı), **uygulanıyor**, **kapandı**.
 
+## 2026-09-28 — Desen'le bir işletim sistemi tasarlanabilir mi?
+
+**Soru.** Bir yapay zekâ ajanı ya da bir insan Desen'le sıfırdan bir işletim sistemini görsel olarak kurabilir mi; "her ortamda çalışır" ilkesine bunun için bir shell mi eklenmeli?
+
+**Açığa çıkardığı.**
+- İşletim sisteminin kullanıcının gördüğü katmanı (masaüstü, pencereler, başlatıcı, ayarlar, bildirimler, kilit ekranı) bir arayüzdür ve Desen'le tasarlanabilir. Çekirdek (sürücüler, süreçler, dosya sistemi, ağ) arayüz değildir; Desen'in işi değildir.
+- Bunun için yeni bir shell türü gerekir: ekranın tamamını alan bir sistem shell'i. Pikselleri doğrudan ekrana (Linux'ta DRM/KMS), girdiyi doğrudan cihazlardan (evdev) alır; sıfır bağımlılıkla yazılır (#6). Kiosk, araç ekranı, TV ve ödeme terminali gibi cihazların bütün arayüzü böyle Desen olabilir.
+- Tam bir masaüstü için başka uygulamaların pencerelerini göstermek (Wayland compositor rolü) gerekir; bu dile dış bir yüzeyi gömen evrensel bir yetenek ister.
+- Ajan editörü tipli komutlar ve sonlu seçeneklerle kullanır (#16); checker geçersiz tasarımı engeller, evrensel davranışlar hazır gelir (#15).
+- Core ekransız ve platformdan bağımsız olduğu için mimaride engel yoktur; bu yeni bir shell türüdür, core değişikliği değildir.
+
+**Durum.** Açık; MVP 2, mobil shell'ler ve GPU renderer'dan sonra.
+
 ## 2026-09-28 — Ekranı taşıyan bir editör çerçevesi olabilir mi?
 
 **Soru.** Canvas'ta ekranın etrafına editörün kendi çerçevesi mi konmalı, yoksa ekranı taşıyan kutu tasarımcının eklediği bir thing mi olmalı?
