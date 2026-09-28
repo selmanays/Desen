@@ -37,10 +37,10 @@ UX'e odaklanılmaz; önce çalıştığı görülür, UX sonra iyileştirilir.
 - Backend yoktur, contract boştur. Görüntüleyici hiçbir şey saklamaz.
 
 **Açılış**
-- Playground kendi package'ının dosyalarını okur ve belgesini kurar: `parse-package(self.data.package.files).document` ([language/05](language/05-expressions-types-functions.md) §15.9).
+- Proje açmak çalışan editor'ün yaptığı bir iştir, tasarımın bir özelliği değildir. Bugün çalışan playground açılışta kendi package'ını açar: `lifecycle.mount`'ta `$document`'a `parse-package(self.data.package.files).document`'ı yazar ([language/05](language/05-expressions-types-functions.md) §15.9). O ana kadar `$document` boş bir package'tır. Başka projeler ileride bir Open Project özelliğiyle açılacak.
 - Kurucu açılışta şunu görür: solda package'ın altı page'i ve açık page'in katmanları; ortada canvas'ta editor'ün kendi tasarımı, yani aynı sidebar, aynı paneller ve aynı toolbar; sağda henüz hiçbir şey, çünkü seçim yoktur.
 - Açılışta manifest'in `entry` screen'i açıktır; entry yoksa ada göre ilk page, page yoksa hiçbiri ([language/08](language/08-document-editor.md) §8.2 madde 2).
-- Canvas'taki editor de kendi canvas'ında kendi tasarımını çizer. Canvas'lar en çok dört kat iç içe açılır; en içteki canvas boş kalır ([mvp-subset.md](mvp-subset.md)). Bu yüzden canvas'ta sağa doğru birkaç kez tekrarlanan bir editor görünür.
+- Canvas'ta hiçbir şey çalışmaz ([language/08](language/08-document-editor.md) §9.1 madde 3), bu yüzden canvas'ta çizilen editor proje açmaz: Pages ve Layers panelleri de canvas'ı da boştur. İçinde proje açabilecek tek şey canlı çalışan bir önizlemedir ([language/08](language/08-document-editor.md) §10); o bu aşamada yoktur.
 
 **Pages panel (sol üst)**
 - Package'ın her screen'i ve her template'i bir page'dir ve dosyasıyla adlandırılır: `screens/playground.dsn`, `templates/node-view.dsn`. Page'ler ada göre sıralanır ([language/08](language/08-document-editor.md) §8.2 madde 1, §8.5 `open.page`).
@@ -51,6 +51,8 @@ UX'e odaklanılmaz; önce çalıştığı görülür, UX sonra iyileştirilir.
 
 **Canvas**
 - Sonsuzdur ve açık page'i çizer: `expand(document, page, scope)` sayfanın ağacını hesaplar, 08 §9.3'teki `node-view` template'i onu çizer ([language/08](language/08-document-editor.md) §9).
+- Page'in root'u canvas'a doğrudan, canvas'ın başından 40 px içeride çizilir; etrafında editor'e ait bir kutu yoktur. Root da bir thing'dir: tıklanarak ya da Layers'tan seçilir ve Properties'te satırlarını gösterir.
+- Root'un `fill` boyutu penceresini doldurur; canvas'ta pencere önizleme ortamının viewport'udur: 1280×800, default environment'ınki ([language/07](language/07-runtime.md) §17). Editor aynı değeri `expand`'e de verir, böylece çizilen screen çizildiği boyutu okur. Root'un kendi boyutu `fill` değilse olduğu gibi kalır; bir template'in root'u kendi boyutundadır ([language/08](language/08-document-editor.md) §9.3 madde 6).
 - Canvas düzenleme modunda çizer: thing'ler property'lerine göre görünür, ifadeleri değerlendirilir ama hiçbir davranışları çalışmaz. Tasarımın property'leri editor'ün kendi arayüzünü etkilemez.
 - Scope açık page'in kendi değerleridir: state'lerin default'ları, sample'lar, default environment ([language/07](language/07-runtime.md) §17), editor'ün açıldığı an ve seed 0. Başka bir değer uydurulmaz.
 - Bir template page'i template'i tek başına, `structure.example` ile çizer.
@@ -59,7 +61,7 @@ UX'e odaklanılmaz; önce çalıştığı görülür, UX sonra iyileştirilir.
 
 **Seçim** ([language/08](language/08-document-editor.md) §8.2 madde 3–5, §9.4)
 - En çok bir şey seçilir: açık page'in bir canvas node'u ya da canvas node'u olmayan bir belge thing'i.
-- Canvas'ta tıklanan nokta, üstten başlayarak kutusu noktayı içeren ilk görünür node'u bulur. Kutu yaklaşıktır: z sırası, kırpma, dönüş ve tasarımın kendi `interaction.pointer.passthrough`'u hesaba girmez. Bu yüzden tasarımda üstte duran boş bir katman (editor'ün overlay'i gibi) altındakilerden önce seçilir; onlara Layers'tan ulaşılır.
+- Canvas'ta tıklanan nokta, üstten başlayarak kutusu noktayı içeren ilk görünür node'u bulur. Tasarımın kendi `interaction.pointer.passthrough`'u true olan node'lar atlanır, çünkü çalışan uygulamada da girdiyi altlarına geçirirler; child'ları yine seçilir. Bu yüzden çizilen editor'ün overlay'i altındaki canvas'ı örtmez. Kutu yaklaşıktır: z sırası, kırpma ve dönüş hesaba girmez.
 - Bir instance'a tıklamak onun root'unu seçer; seçili instance'a tekrar tıklamak içine bir kat girer. Girilen kapsamın dışına tıklamak en üst seviyeye döner. Fill thing'ler page dosyasında yazıldıkları için doğrudan seçilir.
 - Seçili bir canvas node'unun düzenlenen node'u onu tanımlayan belge thing'idir (`source`). Template içindeki bir node'un satırları template dosyasınındır.
 - Page'in root thing'i de seçilebilir bir thing'dir. Hiçbir node'a denk gelmeyen bir tıklama seçimi kaldırır; canvas'ın kendisi hiçbir zaman seçilmez.
@@ -119,7 +121,7 @@ Playground, [playground.desen/](../playground.desen/) klasöründe language 1 il
 
 - [package.dsn](../playground.desen/package.dsn): manifest; app'in `entry`'si `playground` screen'idir.
 - [types.dsn](../playground.desen/types.dsn): bir page (`Page`) ve seçim (`Selection`).
-- [screens/playground.dsn](../playground.desen/screens/playground.dsn): package'ın kendi belgesi, page'ler, canvas'ın ağacı, seçim ve isabet; Pages ve Layers panelleri, canvas, overlay, toolbar ve Properties panel'i.
+- [screens/playground.dsn](../playground.desen/screens/playground.dsn): açılışta açtığı kendi belgesi, page'ler, canvas'ın ağacı, seçim ve isabet; Pages ve Layers panelleri, canvas, overlay, toolbar ve Properties panel'i.
 - [templates/node-view.dsn](../playground.desen/templates/node-view.dsn): bir canvas node'unu 08 §9.3'teki gibi düzenleme modunda çizer (`structure.spread` ve recursion); page'i için bir example'ı vardır.
 - [templates/tool-button.dsn](../playground.desen/templates/tool-button.dsn): toolbar'daki Select.
 - [templates/page-item.dsn](../playground.desen/templates/page-item.dsn): Pages listesinin bir satırı.
