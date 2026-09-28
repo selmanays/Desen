@@ -9,8 +9,10 @@ thing playground
   // package with no pages, and stays so until the editor opens a project; the editor changes it only by running its
   // commands (run-command, 08 §8.1 item 1). $opened is the canvas's clock (08 §9.2), the time the editor opened. $page
   // is the open page's file, as the designer opened it or a command left it; none shows the launch page (08 §8.2 item
-  // 2). $refusal is why the last command of a Properties row was refused, for that row's key. $tool is the toolbar's
-  // tool.
+  // 2). $refusal is why the last command of a Properties row was refused, for that row's key; the Name row's key is
+  // `name`, which no line key is. $selection is what is selected (08 §8.2 item 3): a canvas node of the open page by
+  // its runtime identity, or a document thing, one with no canvas node, by its document identity. $tool is the
+  // toolbar's tool.
   state.local: {
     $document: desen::Package = {
       language: 0,
@@ -28,26 +30,26 @@ thing playground
     $opened: time = now(),
     $page: text?,
     $refusal: { key: text, message: text }?,
-    $selection: Selection?,
+    $selection: { id: text, canvas: boolean }?,
     $tool: add | select = select,
   }
   // $viewport is the viewport of the environment the canvas previews the open page in, DEFAULT_ENVIRONMENT's (07 §17):
   // the canvas's scope passes it on and a root that fills its window takes its size (08 §9.3 item 6), so a drawn screen
   // reads the size it is drawn at. Every screen and every template is a page, named by its file and listed by name
   // (08 §8.2 item 1, §8.5 open.page); at launch the entry screen is open, else the first page (08 §8.2 item 2). $things
-  // holds every document thing of every page with its document identity (08 §6.1). $canvas is the open page's tree as
-  // the canvas draws it, with the page's own defaults and samples, the preview environment and the editor's clock
-  // (08 §9.1–§9.2); a template page draws from its example. $nodes holds every canvas node in pre-order, the root first
-  // (08 §8.5 select.target); a runtime identity's level is its count of "/." and its scope what comes before the last
-  // one (08 §9.4 item 2). $source is the edited node: a canvas node's source, or the selected document thing itself
-  // (08 §8.2 item 4). $entries are the assignable rows; an event stands alone only when none of its filter arguments is
-  // required.
+  // holds every document thing of every page with its document identity (08 §6.1), its page's file and its depth, 0 for
+  // the page's root. $canvas is the open page's tree as the canvas draws it, with the page's own defaults and samples,
+  // the preview environment and the editor's clock (08 §9.1–§9.2); a template page draws from its example. $nodes holds
+  // every canvas node in pre-order, the root first (08 §8.5 select.target); a runtime identity's level is its count of
+  // "/." and its scope what comes before the last one (08 §9.4 item 2). $source is the edited node: a canvas node's
+  // source, or the selected document thing itself (08 §8.2 item 4), and $picked its $things entry. $entries are the
+  // assignable rows; an event stands alone only when none of its filter arguments is required.
   state.derived: {
     $viewport = { width: 1280, height: 800 },
     $pages = sort(concat(map(entries($document.screens), $e -> { name: $e.key, file: "screens/{$e.key}.dsn", root: $e.value }), map(entries($document.templates), $e -> { name: $e.key, file: "templates/{$e.key}.dsn", root: $e.value })), $p -> $p.name),
     $launch = get($document.manifest.options, ["entry", "value"]),
     $open = first(concat(filter($pages, $p -> $p.file == $page), filter($pages, $p -> $launch != none and $p.name == "{$launch}" and starts-with($p.file, "screens/")), $pages)),
-    $things = flatten(map($pages, $p -> concat([{ id: "{$p.file}#{$p.name}", page: $p.name, depth: 0, node: $p.root }], map(tree-entries($p.root), $e -> { id: join(concat(["{$p.file}#{$p.name}"], map(range(1, $e.depth + 1), $m -> get($p.root, slice($e.path, 0, 2 * $m)).name ?? "")), "/"), page: $p.name, depth: $e.depth, node: $e.node })))),
+    $things = flatten(map($pages, $p -> concat([{ id: "{$p.file}#{$p.name}", file: $p.file, depth: 0, node: $p.root }], map(tree-entries($p.root), $e -> { id: join(concat(["{$p.file}#{$p.name}"], map(range(1, $e.depth + 1), $m -> get($p.root, slice($e.path, 0, 2 * $m)).name ?? "")), "/"), file: $p.file, depth: $e.depth, node: $e.node })))),
     $canvas = $open == none ? none : expand($document, $open.name, {
       environment: { viewport: $viewport },
       modes: {},
@@ -63,7 +65,8 @@ thing playground
     $levels = to-map($nodes, $n -> $n.id, $n -> count(split($n.id, "/.")) - 1),
     $scopes = to-map($nodes, $n -> $n.id, $n -> join(slice(split($n.id, "/."), 0, -1), "/.")),
     $source = $selection == none ? none : $selection.canvas ? find($nodes, $n -> $n.id == $selection.id).source : $selection.id,
-    $edited = find($things, $t -> $t.id == $source).node,
+    $picked = find($things, $t -> $t.id == $source),
+    $edited = $picked.node,
     $texts = to-map(entries($edited.properties ?? {}), $e -> $e.key, $e -> format-value($e.key, $e.value.value, true)),
     $entries = filter(self.data.schema.entries, $e -> match $e.class {
       leaf | alias | mode-group | declaration: true,
@@ -91,22 +94,64 @@ thing playground
       layout.distribution.gap: 2
       layout.distribution.padding: 8
 
-      thing title
-        layout.distribution.padding.horizontal: 8
-        layout.distribution.padding.vertical: 4
-        content.text.value: "Pages"
-        content.text.weight: 600
-        content.text.size: 11
-        content.text.fill: #6B6B6B
-        accessibility.role: heading
+      // + Screen and + Template bear a new page with the engine's name and open it, which clears the selection (08
+      // §8.3 create, §8.7)
+      thing header
+        layout.flow: horizontal
+        layout.distribution.alignment: center
 
-      // a page shows its file; pressing it opens it, which clears the selection (08 §8.3 open)
+        thing title
+          geometry.size.width: fill
+          layout.distribution.padding.horizontal: 8
+          layout.distribution.padding.vertical: 4
+          content.text.value: "Pages"
+          content.text.weight: 600
+          content.text.size: 11
+          content.text.fill: #6B6B6B
+          accessibility.role: heading
+
+        thing screen
+          label: "+ Screen"
+          events.on.press: [
+            let $created = run-command($document, { op: create, kind: screen }, none, $open.file),
+            if $created.refusal == none then [
+              set $document = $created.document,
+              set $page = $created.page,
+              set $selection = none,
+            ],
+          ]
+          structure.instance: tool-button
+
+        thing template
+          label: "+ Template"
+          events.on.press: [
+            let $created = run-command($document, { op: create, kind: template }, none, $open.file),
+            if $created.refusal == none then [
+              set $document = $created.document,
+              set $page = $created.page,
+              set $selection = none,
+            ],
+          ]
+          structure.instance: tool-button
+
+      // a page shows its file; pressing it opens it, which clears the selection (08 §8.3 open). The open page's row
+      // deletes it, unless it is the last one; the page open after the command opens, the launch page when it was the
+      // deleted one, and nothing is selected (05 §15.9 run-command, 08 §8.2 item 2).
       thing page
         current: $open != none and $item.file == $open.file
         label: $item.file
+        removable: $open != none and $item.file == $open.file and count($pages) > 1
         events.on.press: [
           set $page = $item.file,
           set $selection = none,
+        ]
+        events.on.remove: [
+          let $deleted = run-command($document, { op: delete, target: $item.file }, none, $open.file),
+          if $deleted.refusal == none then [
+            set $document = $deleted.document,
+            set $page = $deleted.page,
+            set $selection = none,
+          ],
         ]
         structure.instance: page-item
         structure.each: $pages as $item key $item.name
@@ -150,7 +195,7 @@ thing playground
           set $selection = $node != none ? { id: $node.id, canvas: true } : { id: $layer.id, canvas: false },
         ]
         structure.instance: layer-row
-        structure.each: filter($things, $t -> $open != none and $t.page == $open.name) as $layer key $layer.id
+        structure.each: filter($things, $t -> $open != none and $t.file == $open.file) as $layer key $layer.id
 
   thing stage
     geometry.size: fill
@@ -233,7 +278,9 @@ thing playground
         appearance.border.color: #0D99FF
         interaction.pointer.passthrough: true
 
-    // Add bears a thing inside what is clicked on the canvas or pressed in Layers, Select selects what is clicked
+    // Add bears a thing inside what is clicked on the canvas or pressed in Layers, Select selects what is clicked.
+    // Delete is no tool: it deletes the edited thing, and with it the selection (08 §8.3 delete, §8.2 item 5). A page's
+    // root is deleted with its page, in Pages.
     thing toolbar
       geometry.position.y: -16
       geometry.position.alignment: bottom
@@ -258,6 +305,19 @@ thing playground
         events.on.press: set $tool = select
         structure.instance: tool-button
 
+      thing delete
+        label: "Delete"
+        existence.enabled: $picked != none and $picked.depth > 0
+        events.on.press: [
+          let $deleted = run-command($document, { op: delete, target: $source }, $source, $open.file),
+          if $deleted.refusal == none then [
+            set $document = $deleted.document,
+            set $page = $deleted.page,
+            set $selection = none,
+          ],
+        ]
+        structure.instance: tool-button
+
   thing properties-panel
     existence.mounted: $selection != none
     geometry.size.width: 320
@@ -277,6 +337,27 @@ thing playground
       content.text.size: 11
       content.text.fill: #6B6B6B
       accessibility.role: heading
+
+    // the edited thing's name. Renaming a page's root renames its page, whose file is the root's name (08 §8.10 item
+    // 5): the row's subject is then the page, by its file. After the command the selection follows the renamed thing
+    // (08 §8.2 item 5).
+    thing name
+      key: "Name"
+      kind: name
+      refusal: $refusal != none and $refusal.key == "name" ? $refusal.message : none
+      shown: $edited.name ?? ""
+      subject: $picked.depth == 0 ? $picked.file : $source
+      events.on.run: [
+        let $done = run-command($document, event.command, $source, $open.file),
+        if $done.refusal != none then set $refusal = { key: "name", message: first($done.diagnostics).message ?? $done.refusal } else [
+          set $refusal = none,
+          set $document = $done.document,
+          set $page = $done.page,
+          let $node = find($nodes, $n -> $n.source == $done.selection),
+          set $selection = match { $node != none: { id: $node.id, canvas: true }, $done.selection != none: { id: $done.selection, canvas: false }, _: none },
+        ],
+      ]
+      structure.instance: property-row
 
     // one row per assignable data.schema entry, in ontology order, showing the edited node's written line as canonical
     // text; keyed by the canonical key text (08 §3.2), so a new selection keeps the rows. A row asks for set or remove

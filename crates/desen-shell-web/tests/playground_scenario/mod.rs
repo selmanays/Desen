@@ -377,7 +377,7 @@ pub fn browse(session: &mut Session) {
     session.at("launch settles");
     session.settle();
     session.at("select the Pages title in Layers");
-    let row = session.layer_row(&thing("sidebar/pages-panel/title"));
+    let row = session.layer_row(&thing("sidebar/pages-panel/header/title"));
     session.select_row(row);
     session.at("scroll the panel");
     session.wheel(1100.0, 400.0, 900.0);
