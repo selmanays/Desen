@@ -341,29 +341,6 @@ fn rename_target(editor: &Editor, want: Want) -> Vec<Choice> {
     })
 }
 
-/// The engine's name for a node (08 §8.7), its own name ignored: `<T>-<n>`
-/// for an instance of T, `thing-<n>` for another thing, `screen-<n>` and
-/// `template-<n>` for a page.
-fn engine_name(editor: &Editor, target: &Target) -> Option<String> {
-    let document = editor.document();
-    match target {
-        Target::Thing(thing_ref) => {
-            let tree = tree::tree(document, &thing_ref.page)?;
-            let id = tree::find(tree, &thing_ref.path)?;
-            let prefix = match tree.get(id).and_then(|t| t.property("structure.instance")).map(|m| &m.value) {
-                Some(Value::Symbol(template)) => template.to_string(),
-                Some(value) => match value.as_node() {
-                    Some(crate::syntax::node::Node::Qualified { name, .. }) => name.to_string(),
-                    _ => "thing".to_string(),
-                },
-                None => "thing".to_string(),
-            };
-            Some(names::thing_name(tree, Some(id), &prefix))
-        }
-        Target::Page(page) => Some(names::page_name(document, page.kind, Some(&page.name))),
-    }
-}
-
 fn current_name(target: &Target) -> &str {
     match target {
         Target::Thing(thing) => thing.name(),
@@ -376,7 +353,7 @@ fn current_name(target: &Target) -> &str {
 /// completes the rename.
 fn rename_name(editor: &Editor, target: &Target, want: Want) -> Vec<Choice> {
     let current = current_name(target).to_string();
-    let engine = engine_name(editor, target);
+    let engine = names::engine_name(editor.document(), target);
     let valid =
         |name: &str| name != current && editor.offered(&Command::Rename(target.clone(), name.to_string()));
     let mut candidates: Vec<Pick> = Vec::new();

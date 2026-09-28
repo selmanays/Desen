@@ -3,7 +3,7 @@
 
 use std::collections::BTreeSet;
 
-use super::PageKind;
+use super::{PageKind, Target};
 use crate::syntax::document::{Package, ThingId, ThingTree};
 use crate::value::Value;
 
@@ -33,6 +33,29 @@ pub(crate) fn page_name(document: &Package, kind: PageKind, ignore: Option<&str>
         PageKind::Template => "template",
     };
     numbered(prefix, 1, |name| taken.contains(name))
+}
+
+/// The engine's name for a thing or a page (08 §8.7), its own name
+/// ignored (§8.7 item 2): `<T>-<n>` for an instance of T, `thing-<n>` for
+/// another thing, `screen-<n>` and `template-<n>` for a page. `None` when
+/// the document has no such node.
+pub(crate) fn engine_name(document: &Package, target: &Target) -> Option<String> {
+    match target {
+        Target::Thing(thing_ref) => {
+            let tree = super::tree::tree(document, &thing_ref.page)?;
+            let id = super::tree::find(tree, &thing_ref.path)?;
+            let prefix = match tree.get(id).and_then(|t| t.property("structure.instance")).map(|m| &m.value) {
+                Some(Value::Symbol(template)) => template.to_string(),
+                Some(value) => match value.as_node() {
+                    Some(crate::syntax::node::Node::Qualified { name, .. }) => name.to_string(),
+                    _ => "thing".to_string(),
+                },
+                None => "thing".to_string(),
+            };
+            Some(thing_name(tree, Some(id), &prefix))
+        }
+        Target::Page(page) => Some(page_name(document, page.kind, Some(&page.name))),
+    }
 }
 
 /// `symbol-<n>`, free among `used`.

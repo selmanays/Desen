@@ -22,6 +22,8 @@ Properties panel `data.schema`'nın atanabilen her entry'sini listeler ve her sa
   - `set` ve `remove`, bir thing'in argument ve property satırlarında;
   - `move` (thing'ler), `delete` ve `rename` (thing'ler ve page'ler), `create` (`screen` ve `template`).
 
+  `page` açık page'in dosyasıdır; sonuç komuttan sonra açık olan page'i verir. `create` ve `rename` adsız verilirse engine'in adını alır ([08](language/08-document-editor.md) §8.7 madde 2).
+
   `duplicate`, `add-asset`, `fix`, `undo` ve `redo`; `create`'in diğer kind'ları; declaration entry'lerinin, type'ların, contract üyelerinin, collection'ların, sample'ların ve manifest option'larının satırları; canvas node'u ve declaration node'u seçmek reddedilir ve `refusal` bunu söyler. Her komut belgenin tamamını komuttan önce ve sonra kontrol eder; checker'ın dosya başına önbelleği ([08](language/08-document-editor.md) §8.1 madde 3) yoktur.
 - **İç içe canvas'lar.** Canvas'ta değerlendirilen bir `expand` bir canvas daha açar. En çok EMBED_DEPTH (4) canvas iç içe açılır; daha derin bir `expand` R7213 ile başarısız olur ve o canvas hiçbir şey göstermez ([08](language/08-document-editor.md) §9.1 madde 7, [07](language/07-runtime.md) §16). Playground bu sınıra hiç varmaz: canvas'ta çizilen editor proje açmaz, bu yüzden kendi canvas'ı boştur.
 - **CLI.** `desen check` ve `desen fmt` ([09](language/09-engine-publish-security.md) §11); playground'da `desen check` error vermez.
@@ -115,7 +117,7 @@ Playground'un yazdığı ve okuduğu path'ler, domain'e göre:
 | geometry (§15.2) | `inside`, `rect` | canvas isabeti, seçim işareti |
 | time (§15.7) | `now` | canvas'ın saati (`state.local` default'u) |
 | data (§15.8) | `get`, `tree-path`, `tree-flatten`, `tree-entries` | belge identity'leri, isabet, Layers |
-| document (§15.9) | `check-value`, `format-value`, `parse-package`, `expand`, `run-command`; `format-package` | panel satırı; package'ın kendi belgesi ve page'lerinin canvas'ı; Add ve Properties'in komutları; belgeyi dosyalara yazmak |
+| document (§15.9) | `check-value`, `format-value`, `parse-package`, `expand`, `run-command`, `escape-identity`; `format-package` | panel satırı; package'ın kendi belgesi ve page'lerinin canvas'ı; Add ve Properties'in komutları ve hedefleri; belgeyi dosyalara yazmak |
 
 - Function gibi çağrılan readout ve payload alanları: `geometry.space.bounds`, `geometry.space.convert` ([schema/01](language/schema/01-geometry-layout.md) G13) ve `event.position` ([06](language/06-behavior.md) §4.2).
 - Runtime'ın kütüphanesi bunlardan fazlasını taşır: Launch ve determinizm'deki R7403 listesinde olmayan her function'ı. Checker sabit çağrıları bu kütüphaneyle değerlendirir (Diagnostics › Bilinen sınırlar). Canvas'ta tasarımın ifadeleri de bu kütüphaneyle değerlendirilir.

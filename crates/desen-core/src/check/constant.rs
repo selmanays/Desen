@@ -116,7 +116,13 @@ impl Env for ConstEnv<'_> {
         Err(not_constant())
     }
 
-    fn run_command(&mut self, _: &Value, _: &Value, _: Option<&Value>) -> EvalResult<(Value, u64)> {
+    fn run_command(
+        &mut self,
+        _: &Value,
+        _: &Value,
+        _: Option<&Value>,
+        _: Option<&Value>,
+    ) -> EvalResult<(Value, u64)> {
         Err(not_constant())
     }
 

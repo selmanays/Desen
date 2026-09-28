@@ -227,8 +227,9 @@ impl Env for FakeEnv {
         document: &Value,
         command: &Value,
         selection: Option<&Value>,
+        page: Option<&Value>,
     ) -> EvalResult<(Value, u64)> {
-        crate::editor::run_command(document, command, selection)
+        crate::editor::run_command(document, command, selection, page)
     }
 
     fn check_value(&mut self, key: &str, source: &str) -> EvalResult<Value> {
