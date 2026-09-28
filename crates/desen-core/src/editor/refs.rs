@@ -322,8 +322,8 @@ pub(crate) fn rewrite_example_paths(
     let mut keys = |key: &Rc<str>, value: &Value| -> (Rc<str>, Value) {
         (example_path(key, old, new).map_or_else(|| key.clone(), Rc::from), value.clone())
     };
-    let value = map_items(&member.value, &mut |example| {
-        map_fields(example, &mut |field, value| match &**field {
+    let value = map_items(&member.value, |example| {
+        map_fields(example, |field, value| match &**field {
             "states" | "forced" => (field.clone(), map_fields(value, &mut keys)),
             _ => (field.clone(), value.clone()),
         })
@@ -362,12 +362,12 @@ fn example_path(key: &str, old: &[String], new: &[String]) -> Option<String> {
 }
 
 /// A list value, plain or a literal, with each item replaced by `f`'s.
-fn map_items(value: &Value, f: &mut dyn FnMut(&Value) -> Value) -> Value {
+fn map_items(value: &Value, mut f: impl FnMut(&Value) -> Value) -> Value {
     match value {
-        Value::List(items) => Value::list(items.iter().map(|item| f(item)).collect()),
+        Value::List(items) => Value::list(items.iter().map(&mut f).collect()),
         Value::Expr(_) => match value.as_node() {
             Some(Node::List { items }) => {
-                expr(Node::List { items: items.iter().map(|item| f(item)).collect() })
+                expr(Node::List { items: items.iter().map(f).collect() })
             }
             _ => value.clone(),
         },
@@ -376,7 +376,7 @@ fn map_items(value: &Value, f: &mut dyn FnMut(&Value) -> Value) -> Value {
 }
 
 /// A record value, plain or a literal, with each field replaced by `f`'s.
-fn map_fields(value: &Value, f: &mut dyn FnMut(&Rc<str>, &Value) -> (Rc<str>, Value)) -> Value {
+fn map_fields(value: &Value, mut f: impl FnMut(&Rc<str>, &Value) -> (Rc<str>, Value)) -> Value {
     match value {
         Value::Record(fields) => Value::record(fields.iter().map(|(k, v)| f(k, v)).collect()),
         Value::Expr(_) => match value.as_node() {
