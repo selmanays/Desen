@@ -1,7 +1,8 @@
-// One row of the Properties panel: the full path, and the value as canonical one-line Desen text.
+// One row of the Properties panel: the canonical key text, and the value as canonical one-line Desen text.
 // The row parses and type-checks what the designer commits and asks the host to run the editor command that writes it:
 // set for a value, remove for an empty text or none (08 §8.9 item 3). The subject is whose line the row shows, by its
-// document identity; the row stays mounted when another subject is shown.
+// document identity; the row stays mounted when another subject is shown. The line's identity is the subject's, `@`
+// and the escaped key (08 §6.1).
 
 thing property-row
   layout.distribution.gap: 2
@@ -24,16 +25,16 @@ thing property-row
   structure.template: true
   // $refusal is why the host refused the row's last command; the text it was refused for stays in the input
   structure.parameters: {
-    $path: path,
+    $key: text,
     $readonly: boolean = false,
     $refusal: text?,
     $shown: text = "",
     $subject: text?,
   }
-  structure.example: { path: appearance.fill.color, shown: "#0D99FF" }
+  structure.example: { key: "appearance.fill.color", shown: "#0D99FF" }
 
   thing name
-    content.text.value: "{$path}"
+    content.text.value: $key
     content.text.size: 11
     content.text.fill: #6B6B6B
 
@@ -55,7 +56,7 @@ thing property-row
     // to remove.
     input.commit: if not $readonly then [
       let $source = trim(event.value),
-      let $checked = check-value("{$path}", $source),
+      let $checked = check-value($key, $source),
       let $errors = filter($checked.diagnostics, $d -> $d.severity == error),
       set $error = none,
       set $heldFor = none,
@@ -65,7 +66,7 @@ thing property-row
           set $text = "",
           if $shown != "" then [
             set $heldFor = $subject,
-            emit run { command: { op: remove, target: "{$subject}@{$path}" } },
+            emit run { command: { op: remove, target: "{$subject}@{escape-identity($key)}" } },
           ],
         ],
         count($errors) > 0: [
@@ -73,13 +74,13 @@ thing property-row
           set $heldFor = $subject,
         ],
         _: [
-          set $text = format-value("{$path}", $checked.value, true),
+          set $text = format-value($key, $checked.value, true),
           set $heldFor = $subject,
-          emit run { command: { op: set, target: "{$subject}@{$path}", value: $checked.value } },
+          emit run { command: { op: set, target: "{$subject}@{escape-identity($key)}", value: $checked.value } },
         ],
       },
     ]
-    accessibility.label: "{$path}"
+    accessibility.label: $key
 
   thing error
     existence.mounted: $error != none or $refusal != none

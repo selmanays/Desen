@@ -45,7 +45,7 @@ UX'e odaklanılmaz; önce çalıştığı görülür, UX sonra iyileştirilir.
 - Canvas'ta hiçbir şey çalışmaz ([language/08](language/08-document-editor.md) §9.1 madde 3), bu yüzden canvas'ta çizilen editor proje açmaz: Pages ve Layers panelleri de canvas'ı da boştur. İçinde proje açabilecek tek şey canlı çalışan bir önizlemedir ([language/08](language/08-document-editor.md) §10); o bu aşamada yoktur.
 
 **Düzenleme** ([language/08](language/08-document-editor.md) §8.1 madde 1, §8.3–§8.4)
-- Editor belgeyi sadece komutlarla değiştirir: `run-command(document, command, selection)` komutu uygular ve sonraki belgeyi, komutun bıraktığı seçimi ya da reddin nedenini döndürür ([language/05](language/05-expressions-types-functions.md) §15.9). Belgeyi elle yazmak yoktur; geçerlilik, yer, canonical sıra ve normal form komutlarındır.
+- Editor belgeyi sadece komutlarla değiştirir: `run-command(document, command, selection, page)` komutu uygular ve sonraki belgeyi, açık page'i, komutun bıraktığı seçimi ya da reddin nedenini döndürür ([language/05](language/05-expressions-types-functions.md) §15.9). Belgeyi elle yazmak yoktur; geçerlilik, yer, canonical sıra ve normal form komutlarındır.
 - Reddedilen bir komut hiçbir şeyi değiştirmez.
 - Her komuttan sonra canvas, Layers ve Properties yeni belgeyi gösterir. Seçili canvas node'u hâlâ düzenlenen thing'den çiziliyorsa seçili kalır; yoksa o thing'in ilk canvas node'u, o da yoksa thing'in kendisi seçilir (§8.2 madde 5).
 - Bu aşamada kullanılan komutlar `add`, `set` ve `remove`'dur. "+ Page" (`create`), thing silmek, taşımak, yeniden adlandırmak, undo ve redo yoktur.
@@ -62,7 +62,7 @@ UX'e odaklanılmaz; önce çalıştığı görülür, UX sonra iyileştirilir.
 - Page'in root'u canvas'a doğrudan, canvas'ın başından 40 px içeride çizilir; etrafında editor'e ait bir kutu yoktur. Root da bir thing'dir: tıklanarak ya da Layers'tan seçilir ve Properties'te satırlarını gösterir.
 - Root'un `fill` boyutu penceresini doldurur; canvas'ta pencere önizleme ortamının viewport'udur: 1280×800, default environment'ınki ([language/07](language/07-runtime.md) §17). Editor aynı değeri `expand`'e de verir, böylece çizilen screen çizildiği boyutu okur. Root'un kendi boyutu `fill` değilse olduğu gibi kalır; bir template'in root'u kendi boyutundadır ([language/08](language/08-document-editor.md) §9.3 madde 6).
 - Canvas düzenleme modunda çizer: thing'ler property'lerine göre görünür, ifadeleri değerlendirilir ama hiçbir davranışları çalışmaz. Tasarımın property'leri editor'ün kendi arayüzünü etkilemez.
-- **Add.** Add seçiliyken canvas'a tıklamak bir thing doğurur (`add`): tıklanan node'un thing'i açık page'in dosyasında yazılmışsa onun içine (`inside`), değilse page'in root'una (`area`). Yeni thing'in parent'ı `free` yerleşiyorsa thing tıklanan noktaya, parent'ın kendi content box'ına göre tam px olarak konur (`geometry.position.x` ve `.y` için `set`). Yeni thing Layers'taki gibi seçilir ve tool Select'e döner. Reddedilen bir `add` hiçbir şey yapmaz.
+- **Add.** Add seçiliyken canvas'a tıklamak bir thing doğurur (`add`): tıklanan node'un thing'i açık page'in dosyasında yazılmışsa onun içine (`inside`), değilse page'in root'una (`area`). `add` tek komuttur ve satır yazmaz: yeni thing'in konumu, boyutu ya da başka bir satırı yoktur ([language/08](language/08-document-editor.md) §8.3 `add`). Yeni thing Layers'taki gibi seçilir ve tool Select'e döner. Reddedilen bir `add` hiçbir şey yapmaz.
 - Scope açık page'in kendi değerleridir: state'lerin default'ları, sample'lar, default environment ([language/07](language/07-runtime.md) §17), editor'ün açıldığı an ve seed 0. Başka bir değer uydurulmaz.
 - Bir template page'i template'i tek başına, `structure.example` ile çizer.
 - Trackpad'de pan iki parmakla, zoom pinch ile yapılır. Mouse'ta wheel dikey, shift+wheel yatay pan yapar; ctrl+wheel zoom yapar.
@@ -84,16 +84,18 @@ UX'e odaklanılmaz; önce çalıştığı görülür, UX sonra iyileştirilir.
 - Page'in root thing'i tasarlanmış gerçek bir thing'dir: kendi layout'u, state'i ve mantığı vardır. Eski playground'daki gibi canvas'ın kendisi değildir ([lessons.md](lessons.md)).
 - Bir satıra tıklamak o thing'in açık page'deki ilk canvas node'unu, yoksa belge thing'ini seçer (§8.2 madde 5). Örneğin kapalı bir panelin içindekiler canvas'ta çizilmez; onlar buradan belge thing'i olarak seçilir.
 - Seçimin kaynağı olan satır vurgulanır.
+- Add seçiliyken bir satıra basmak o satırın thing'inin içine bir thing doğurur (`add`, `inside`). Canvas'ta çizilmeyen thing'lere, örneğin kapalı bir panelin içine, böyle eklenir. Yeni thing seçilir ve tool Select'e döner.
 
 **Properties panel (sağ)**
 - Sadece bir şey seçiliyken görünür.
-- `data.schema`'da değer atanabilen her property'yi ontology sırasıyla listeler. Her satır property'nin tam path'ini ve düzenlenen node'da yazılmış satırın değerini canonical Desen metni olarak gösterir (`format-value`); ifadeler de metinleriyle görünür, örneğin `$pages as $item key $item.name`. Yazılmamış bir property'nin kutusu boştur.
-- Satırlar yazılabilir ([language/08](language/08-document-editor.md) §8.9 madde 3). Enter ya da input'tan çıkmak değeri commit eder: metin `check-value` ile kontrol edilir ve düzenlenen node'un satırına `set` edilir; boş metin ya da `none` satırı `remove` eder. `check-value`'nun hatası ya da reddedilen komutun nedeni satırın altında görünür ve hiçbir şey yazılmaz; metin, başka bir thing gösterilene kadar input'ta kalır.
+- `data.schema`'da değer atanabilen her property'yi ontology sırasıyla listeler. Her satır property'nin canonical key metnini ve düzenlenen node'da yazılmış satırın değerini canonical Desen metni olarak gösterir (`format-value`); ifadeler de metinleriyle görünür, örneğin `$pages as $item key $item.name`. Yazılmamış bir property'nin kutusu boştur.
+- Satırlar yazılabilir ([language/08](language/08-document-editor.md) §8.9 madde 3). Enter ya da input'tan çıkmak değeri commit eder: metin `check-value` ile kontrol edilir ve düzenlenen node'un satırına `set` edilir; boş metin ya da `none` satırı `remove` eder. Satırın hedefi düzenlenen thing'in identity'si, `@` ve `escape-identity` ile yazılmış key metnidir ([language/08](language/08-document-editor.md) §6.1). `check-value`'nun hatası ya da reddedilen komutun nedeni satırın altında görünür ve hiçbir şey yazılmaz; metin, başka bir thing gösterilene kadar input'ta kalır.
 - Bir instance'ın içindeki thing'in satırları template dosyasınındır; onu düzenlemek template'in bütün instance'larını değiştirir (§8.2 madde 4).
 - Satırlar sadece path'le durabilen key'lerdir ([language/schema/00](language/schema/00-model.md) §17 madde 2, 5). Key'li satırlar (`events.on.press`, `logic.when(…)`) ve instance argument'ları panelde görünmez.
 
 **Toolbar**
 - Canvas'ın orta altında durur ve iki tool içerir: **Add** ve **Select**. Açılışta Select seçilidir.
+- Add, tıklanan thing'in ya da Layers'ta basılan satırın içine, yoksa page'in root'una bir thing ekler ve hiçbir satır yazmaz. Select tıklananı seçer.
 
 ## Neyi kanıtlar
 
@@ -136,7 +138,7 @@ Playground, [playground.desen/](../playground.desen/) klasöründe language 1 il
 - [templates/tool-button.dsn](../playground.desen/templates/tool-button.dsn): toolbar'daki Add ve Select.
 - [templates/page-item.dsn](../playground.desen/templates/page-item.dsn): Pages listesinin bir satırı.
 - [templates/layer-row.dsn](../playground.desen/templates/layer-row.dsn): Layers ağacının bir satırı.
-- [templates/property-row.dsn](../playground.desen/templates/property-row.dsn): Properties panel'inin bir satırı: path, tek satırlık input ve hata metni. Commit edilen değeri kontrol eder ve yazacak `set` ya da `remove` komutunu ister.
+- [templates/property-row.dsn](../playground.desen/templates/property-row.dsn): Properties panel'inin bir satırı: key metni, tek satırlık input ve hata metni. Commit edilen değeri kontrol eder ve yazacak `set` ya da `remove` komutunu ister.
 
 ## Nasıl çalıştırılır
 

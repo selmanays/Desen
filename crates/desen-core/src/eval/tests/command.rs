@@ -323,3 +323,107 @@ fn run_command_checks_its_arguments_and_costs_what_it_checks() {
     assert!(selecting >= bytes / 16, "{selecting} steps for {bytes} bytes");
     assert!(env.steps >= 2 * (bytes / 16), "the result is checked too: {} steps", env.steps);
 }
+
+/// `run-command($document, <command>, <selection>, <page>)`: the page open
+/// after the command.
+fn page_after(document: &Value, command: &str, page: &str) -> (Value, Value) {
+    let source = format!("run-command($document, {command}, none, {page})");
+    let result =
+        eval(&[("document", document.clone())], &source).unwrap_or_else(|e| panic!("{source}: {e:?}"));
+    (field(&result, "document"), field(&result, "page"))
+}
+
+/// 05 §15.9: `page` is the open page's file, `none` the launch page; the
+/// result's `page` is the page open after the command. `open` and `create`
+/// open their page, a `rename` of the open page gives its new file, a
+/// `delete` of it leaves none, and a `set` or a refusal keeps it.
+#[test]
+fn run_command_gives_the_page_open_after_the_command() {
+    let start = document();
+    let chip = "\"templates/chip.dsn\"";
+    let (_, page) = page_after(&start, "{ op: open, target: \"templates/chip.dsn\" }", "none");
+    assert_eq!(page, text("templates/chip.dsn"));
+    let (_, page) = page_after(&start, &format!("{{ op: select, target: \"{FRAME}\" }}"), "none");
+    assert_eq!(page, text("screens/home.dsn"), "none is the launch page, the entry screen");
+    let (_, page) = page_after(&start, "{ op: select }", "\"screens/nowhere.dsn\"");
+    assert_eq!(page, text("screens/home.dsn"), "a page the document lacks is the launch page");
+    let (_, page) = page_after(&start, "{ op: create, kind: template }", chip);
+    assert_eq!(page, text("templates/template-1.dsn"));
+    let (_, page) = page_after(&start, "{ op: rename, target: \"templates/chip.dsn\", name: \"tag\" }", chip);
+    assert_eq!(page, text("templates/tag.dsn"));
+    let (_, page) =
+        page_after(&start, "{ op: rename, target: \"templates/chip.dsn\", name: \"tag\" }", "none");
+    assert_eq!(page, text("screens/home.dsn"), "renaming another page keeps the open one");
+    let (_, page) = page_after(&start, "{ op: delete, target: \"templates/chip.dsn\" }", chip);
+    assert_eq!(page, Value::None);
+    let set = format!("{{ op: set, target: \"{FRAME}@geometry.size.width\", value: 1 }}");
+    let (d, page) = page_after(&start, &set, chip);
+    assert_ne!(d, start);
+    assert_eq!(page, text("templates/chip.dsn"));
+    let refused = format!("{{ op: set, target: \"{FRAME}@geometry.size.width\", value: \"wide\" }}");
+    let (d, page) = page_after(&start, &refused, chip);
+    assert_eq!((d, page), (start.clone(), text("templates/chip.dsn")));
+    let not_a_text =
+        eval(&[("document", start)], "run-command($document, { op: select }, none, 1)").map_err(|e| e.code);
+    assert_eq!(not_a_text, Err("R7006"));
+}
+
+/// 05 §15.9, 08 §8.7 item 2: `create` and `rename` with no name take the
+/// engine's name, the thing's or page's own name ignored.
+#[test]
+fn create_and_rename_take_the_engines_name_without_one() {
+    let start = document();
+    let (d, _) = accepted(&start, "{ op: create, kind: screen }", None);
+    assert_eq!(file(&d, "screens/screen-1.dsn"), "thing screen-1\n");
+    let (d, _) = accepted(&d, "{ op: create, kind: template }", None);
+    assert_eq!(file(&d, "templates/template-1.dsn"), "thing template-1\n  structure.template: true\n");
+    let (d, selection) =
+        accepted(&d, &format!("{{ op: rename, target: \"{FRAME}\" }}"), Some(&format!("{FRAME}/label")));
+    assert_eq!(selection, text("screens/home.dsn#home/thing-1/label"));
+    let (d, _) = accepted(&d, "{ op: rename, target: \"templates/chip.dsn\" }", None);
+    assert!(file(&d, "templates/template-2.dsn").starts_with("thing template-2\n"));
+    // An instance is named after its template.
+    let (d, _) = accepted(
+        &d,
+        "{ op: set, target: \"screens/home.dsn#home/thing-1/label@structure.instance\", value: template-1 }",
+        None,
+    );
+    let (d, selection) =
+        accepted(&d, "{ op: rename, target: \"screens/home.dsn#home/thing-1/label\" }", None);
+    assert_eq!(selection, Value::None);
+    assert!(file(&d, "screens/home.dsn").contains("thing template-1-1\n"));
+    assert_canonical(&d);
+    // A missing target has no engine's name: the rename is refused.
+    let (refusal, _) = refused(&start, "{ op: rename, target: \"screens/home.dsn#home/nowhere\" }", None);
+    assert_eq!(refusal, "There is no `screens/home.dsn#home/nowhere`.");
+}
+
+/// 05 §15.9: `escape-identity` writes one identity part with the escapes
+/// of 08 §6.1 item 3, and `run-command` reads a target written with it.
+#[test]
+fn escape_identity_writes_the_escapes_of_08_6_1() {
+    let key = "logic.when($a ? 1 : 2, changes)";
+    let escaped = eval(&[], &format!("escape-identity(\"{key}\")")).unwrap();
+    assert_eq!(escaped, text("logic.when($a ? 1 %3A 2, changes)"));
+    let escaped = eval(&[], "escape-identity(\"a/b:c[d]#e@f%\")").unwrap();
+    assert_eq!(escaped, text("a%2Fb%3Ac%5Bd%5D%23e%40f%25"));
+    let start = document();
+    let vars =
+        |document: &Value| [("document", document.clone()), ("frame", text(FRAME)), ("key", text(key))];
+    let declared = eval(
+        &vars(&start),
+        "run-command($document, { op: set, target: \"{$frame}@state.local\", value: parse-value(\"state.local\", \"\\{ $a: boolean = true \\}\").value })",
+    )
+    .unwrap();
+    assert_eq!(field(&declared, "refusal"), Value::None, "{declared:?}");
+    let d = field(&declared, "document");
+    let written = eval(
+        &vars(&d),
+        "run-command($document, { op: set, target: \"{$frame}@{escape-identity($key)}\", value: parse-value($key, \"set $a = false\").value })",
+    )
+    .unwrap();
+    assert_eq!(field(&written, "refusal"), Value::None, "{written:?}");
+    let d = field(&written, "document");
+    assert!(file(&d, "screens/home.dsn").contains("    logic.when($a ? 1 : 2, changes): set $a = false\n"));
+    assert_canonical(&d);
+}

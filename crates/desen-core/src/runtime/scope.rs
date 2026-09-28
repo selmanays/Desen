@@ -519,8 +519,9 @@ impl Env for Scope<'_, '_> {
         document: &Value,
         command: &Value,
         selection: Option<&Value>,
+        page: Option<&Value>,
     ) -> EvalResult<(Value, u64)> {
-        crate::editor::run_command(document, command, selection)
+        crate::editor::run_command(document, command, selection, page)
     }
 
     fn step(&mut self, cost: u64) -> EvalResult<()> {

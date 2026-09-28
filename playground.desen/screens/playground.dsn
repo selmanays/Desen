@@ -8,8 +8,9 @@ thing playground
   // $document is the open project's document (05 §15.9). It starts as its type's zero value (05 §2.3), an empty
   // package with no pages, and stays so until the editor opens a project; the editor changes it only by running its
   // commands (run-command, 08 §8.1 item 1). $opened is the canvas's clock (08 §9.2), the time the editor opened. $page
-  // is the page the designer opened; none shows the launch page (08 §8.2 item 2). $refusal is why the last command of a
-  // Properties row was refused, for that row. $tool is the toolbar's tool.
+  // is the open page's file, as the designer opened it or a command left it; none shows the launch page (08 §8.2 item
+  // 2). $refusal is why the last command of a Properties row was refused, for that row's key. $tool is the toolbar's
+  // tool.
   state.local: {
     $document: desen::Package = {
       language: 0,
@@ -26,7 +27,7 @@ thing playground
     },
     $opened: time = now(),
     $page: text?,
-    $refusal: { path: path, message: text }?,
+    $refusal: { key: text, message: text }?,
     $selection: Selection?,
     $tool: add | select = select,
   }
@@ -45,7 +46,7 @@ thing playground
     $viewport = { width: 1280, height: 800 },
     $pages = sort(concat(map(entries($document.screens), $e -> { name: $e.key, file: "screens/{$e.key}.dsn", root: $e.value }), map(entries($document.templates), $e -> { name: $e.key, file: "templates/{$e.key}.dsn", root: $e.value })), $p -> $p.name),
     $launch = get($document.manifest.options, ["entry", "value"]),
-    $open = first(concat(filter($pages, $p -> $p.name == $page), filter($pages, $p -> $launch != none and $p.name == "{$launch}" and starts-with($p.file, "screens/")), $pages)),
+    $open = first(concat(filter($pages, $p -> $p.file == $page), filter($pages, $p -> $launch != none and $p.name == "{$launch}" and starts-with($p.file, "screens/")), $pages)),
     $things = flatten(map($pages, $p -> concat([{ id: "{$p.file}#{$p.name}", page: $p.name, depth: 0, node: $p.root }], map(tree-entries($p.root), $e -> { id: join(concat(["{$p.file}#{$p.name}"], map(range(1, $e.depth + 1), $m -> get($p.root, slice($e.path, 0, 2 * $m)).name ?? "")), "/"), page: $p.name, depth: $e.depth, node: $e.node })))),
     $canvas = $open == none ? none : expand($document, $open.name, {
       environment: { viewport: $viewport },
@@ -101,10 +102,10 @@ thing playground
 
       // a page shows its file; pressing it opens it, which clears the selection (08 §8.3 open)
       thing page
-        current: $open != none and $item.name == $open.name
+        current: $open != none and $item.file == $open.file
         label: $item.file
         events.on.press: [
-          set $page = $item.name,
+          set $page = $item.file,
           set $selection = none,
         ]
         structure.instance: page-item
@@ -128,12 +129,23 @@ thing playground
         accessibility.role: heading
 
       // the open page file's document tree, its root first, one row per thing by its name (08 §9.4 item 4). Pressing a
-      // row selects its first canvas node, or the document thing when it has none (08 §8.2 items 3 and 5).
+      // row selects its first canvas node, or the document thing when it has none (08 §8.2 items 3 and 5). With Add,
+      // pressing a row bears a thing inside that row's thing (08 §8.3 add), which reaches things the canvas does not
+      // draw; the new thing is selected the same way, and Select comes back.
       thing layer
         depth: $layer.depth + 1
         label: $layer.node.name
         selected: $layer.id == $source
-        events.on.press: [
+        events.on.press: if $tool == add then [
+          let $added = run-command($document, { op: add, placement: { at: inside, target: $layer.id } }, none, $open.file),
+          if $added.refusal == none then [
+            set $document = $added.document,
+            set $page = $added.page,
+            let $node = find($nodes, $n -> $n.source == $added.selection),
+            set $selection = match { $node != none: { id: $node.id, canvas: true }, $added.selection != none: { id: $added.selection, canvas: false }, _: none },
+            set $tool = select,
+          ],
+        ] else [
           let $node = find($nodes, $n -> $n.source == $layer.id),
           set $selection = $node != none ? { id: $node.id, canvas: true } : { id: $layer.id, canvas: false },
         ]
@@ -159,9 +171,9 @@ thing playground
       // Select selects by levels and scopes (08 §9.4): a click on an instance selects its root, a second click enters
       // it. $chain is the hit node and its ancestors, the deepest first. Only an instance root has its template's nodes
       // under it, so a second click on any other node keeps it selected.
-      // Add bears a thing (08 §8.3 add): inside the hit node when its thing is written in the open page's file, else at
-      // the page's root. A parent that lays out freely gets it where the click was, in whole px of its own space. The
-      // new thing is selected, as a thing is selected from Layers, and Select comes back.
+      // Add bears a thing without lines (08 §8.3 add): inside the hit node's thing when it is written in the open page's
+      // file, else at the page's root. The new thing is selected, as a thing is selected from Layers, and Select comes
+      // back.
       interaction.pointer.click: [
         let $point = event.position(viewport),
         let $hit = find(reverse($nodes), $n -> $n.mounted and $n.properties["interaction.pointer.passthrough"] != true and inside($point, @{$n.id}.geometry.space.bounds(viewport)) and @{$n.id}.existence.visible ?? false),
@@ -176,15 +188,10 @@ thing playground
           set $selection = $hit == none or $next == none ? none : { id: $next, canvas: true },
         ] else if $open != none then [
           let $inside = $hit != none and starts-with($hit.source, "{$open.file}#"),
-          let $added = run-command($document, { op: add, placement: $hit != none and $inside ? { at: inside, target: $hit.source } : { at: area, target: $open.file } }),
-          let $host = @{$inside ? $hit.id : $canvas.id},
-          let $local = $host.geometry.space.convert($point, viewport, local),
-          let $start = $host.layout.direction == rtl ? $host.layout.distribution.padding.end : $host.layout.distribution.padding.start,
-          let $free = $added.refusal == none and $host.layout.flow == free,
-          let $x = $free and $local != none ? run-command($added.document, { op: set, target: "{$added.selection}@geometry.position.x", value: round($local.x - ($start ?? 0)) }) : $added,
-          let $placed = $free and $local != none and $x.refusal == none ? run-command($x.document, { op: set, target: "{$added.selection}@geometry.position.y", value: round($local.y - ($host.layout.distribution.padding.top ?? 0)) }) : $x,
-          if $placed.refusal == none then [
-            set $document = $placed.document,
+          let $added = run-command($document, { op: add, placement: $hit != none and $inside ? { at: inside, target: $hit.source } : { at: area, target: $open.file } }, none, $open.file),
+          if $added.refusal == none then [
+            set $document = $added.document,
+            set $page = $added.page,
             let $node = find($nodes, $n -> $n.source == $added.selection),
             set $selection = match { $node != none: { id: $node.id, canvas: true }, $added.selection != none: { id: $added.selection, canvas: false }, _: none },
             set $tool = select,
@@ -226,7 +233,7 @@ thing playground
         appearance.border.color: #0D99FF
         interaction.pointer.passthrough: true
 
-    // Add bears a thing where the canvas is clicked, Select selects what is clicked
+    // Add bears a thing inside what is clicked on the canvas or pressed in Layers, Select selects what is clicked
     thing toolbar
       geometry.position.y: -16
       geometry.position.alignment: bottom
@@ -272,21 +279,22 @@ thing playground
       accessibility.role: heading
 
     // one row per assignable data.schema entry, in ontology order, showing the edited node's written line as canonical
-    // text; keyed by the path, so a new selection keeps the rows. A row asks for set or remove on the edited node's
-    // line (08 §8.9 item 3); a thing inside an instance is edited in its template's file (08 §8.2 item 4). A refused
-    // command changes nothing and its reason shows under the row. After a command the selected canvas node stays
-    // while it is drawn from the edited thing; otherwise that thing's first canvas node, or the thing itself, is
-    // selected (08 §8.2 item 5).
+    // text; keyed by the canonical key text (08 §3.2), so a new selection keeps the rows. A row asks for set or remove
+    // on the edited node's line (08 §8.9 item 3); a thing inside an instance is edited in its template's file (08 §8.2
+    // item 4). A refused command changes nothing and its reason shows under the row. After a command the selected
+    // canvas node stays while it is drawn from the edited thing; otherwise that thing's first canvas node, or the thing
+    // itself, is selected (08 §8.2 item 5).
     thing row
-      path: $entry.path
-      refusal: $refusal != none and $refusal.path == $entry.path ? $refusal.message : none
+      key: "{$entry.path}"
+      refusal: $refusal != none and $refusal.key == "{$entry.path}" ? $refusal.message : none
       shown: $texts["{$entry.path}"] ?? ""
       subject: $source
       events.on.run: [
-        let $done = run-command($document, event.command, $source),
-        if $done.refusal != none then set $refusal = { path: $entry.path, message: first($done.diagnostics).message ?? $done.refusal } else [
+        let $done = run-command($document, event.command, $source, $open.file),
+        if $done.refusal != none then set $refusal = { key: "{$entry.path}", message: first($done.diagnostics).message ?? $done.refusal } else [
           set $refusal = none,
           set $document = $done.document,
+          set $page = $done.page,
           let $kept = $selection != none and $selection.canvas and some($nodes, $n -> $n.id == $selection.id and $n.source == $done.selection),
           let $node = find($nodes, $n -> $n.source == $done.selection),
           set $selection = match { $kept: $selection, $node != none: { id: $node.id, canvas: true }, $done.selection != none: { id: $done.selection, canvas: false }, _: none },
