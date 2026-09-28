@@ -876,76 +876,97 @@ fn layer_names(p: &Direct) -> Vec<String> {
     p.layer_rows().into_iter().map(|r| p.tree().node(&p.engine.identity(r).unwrap()).name.clone()).collect()
 }
 
-/// 08 §8.3 add: Add on the canvas beside the page bears a thing as the page
-/// root's last child. The root lays out freely, so the thing stands where
-/// the click was, in the root's own space and in whole px, through `set` on
-/// its position. It is selected, marked where it stands and listed in
-/// Layers, and Select comes back. Its size and fill set through Properties
-/// draw it; clearing a row removes its line (08 §8.9 item 3).
+/// 08 §8.3 add: Add is one command, and it writes no lines. A click on the
+/// drawn root bears `thing thing-1` as the root's last child; the root lays
+/// out freely, yet the thing gets no position, so it stands at the root's
+/// origin and is marked there as a thing without a size. It is selected
+/// and listed in Layers, and Select comes back. A click beside the page,
+/// on no drawn node, bears the next thing at the page's root. Properties
+/// then draw it; clearing a row removes its line (08 §8.9 item 3).
 #[test]
-fn add_bears_a_thing_where_the_canvas_is_clicked_and_properties_draw_it() {
+fn add_bears_one_thing_without_lines_and_selects_it() {
     let mut p = Direct::start_with(archive_with(&[SKETCH]));
     let row = p.page_row("sketch");
     p.press(row);
     let root = p.engine.bounds(p.drawn(SKETCH_ROOT, SKETCH_ROOT)).unwrap();
-    // Below the root, where no drawn node is, and between pixels.
-    p.add_at((root.x + 120.4) as f32, (root.y + 460.6) as f32);
-    p.save("playground-add-beside-the-page");
+    // On the root, away from its frame.
+    p.add_at((root.x + 120.4) as f32, (root.y + 260.6) as f32);
+    p.save("playground-add-on-the-root");
     let born = format!("{SKETCH_ROOT}/thing-1");
     assert_eq!(layer_names(&p), ["sketch", "frame", "thing-1"], "the root's last child");
     assert_eq!(p.highlighted(&born).as_deref(), Some("true"), "selected");
-    assert_eq!(p.field_value("geometry.position.x").as_deref(), Some("120"));
-    assert_eq!(p.field_value("geometry.position.y").as_deref(), Some("461"));
-    let (x, y) = (root.x + 120.0, root.y + 461.0);
+    for path in ["geometry.position.x", "geometry.position.y", "geometry.size.width", "appearance.fill.color"]
+    {
+        assert_eq!(p.field_value(path).as_deref(), Some(""), "no {path} line");
+    }
     let mark = p.mark().map(|b| (b.x, b.y, b.width, b.height));
-    assert_eq!(mark, Some((x - 4.0, y - 4.0, 8.0, 8.0)), "a thing without a size is marked where it stands");
+    assert_eq!(
+        mark,
+        Some((root.x - 4.0, root.y - 4.0, 8.0, 8.0)),
+        "a thing without lines, at the root's origin"
+    );
     let select = p.tree().node(&format!("{ROOT}/stage/toolbar/select"));
     assert_eq!(state(select, "pressed"), Some("true"), "Select comes back");
 
+    // Below the root, where no drawn node is: the page's root takes it.
+    p.add_at((root.x + 120.0) as f32, (root.y + 460.0) as f32);
+    assert_eq!(layer_names(&p), ["sketch", "frame", "thing-1", "thing-2"]);
+    assert_eq!(p.highlighted(&format!("{SKETCH_ROOT}/thing-2")).as_deref(), Some("true"));
+    assert_eq!(p.field_value("geometry.position.x").as_deref(), Some(""));
+
+    let layer = p.layer_row(&born);
+    p.press(layer);
     p.assign("geometry.size.width", "80");
     p.assign("geometry.size.height", "60");
     p.assign("appearance.fill.color", "#FF0000");
     p.save("playground-add-drawn");
     let drawn = p.drawn(SKETCH_ROOT, &born);
-    assert_eq!(p.engine.bounds(drawn).map(|b| (b.x, b.y, b.width, b.height)), Some((x, y, 80.0, 60.0)));
-    let inside = ((x + 40.0) as u32, (y + 30.0) as u32);
+    assert_eq!(
+        p.engine.bounds(drawn).map(|b| (b.x, b.y, b.width, b.height)),
+        Some((root.x, root.y, 80.0, 60.0))
+    );
+    let inside = ((root.x + 40.0) as u32, (root.y + 30.0) as u32);
     assert_eq!(pixel(&p.pixels, inside.0, inside.1), [0xFF, 0x00, 0x00, 255], "drawn in its fill");
     assert_eq!(p.mark(), p.engine.bounds(drawn), "and framed");
 
-    // Clearing the row runs remove: the line is gone and the canvas shows
-    // through.
+    // Clearing the row runs remove: the line is gone and the root's white
+    // shows through.
     p.assign("appearance.fill.color", "");
     assert_eq!(p.field_value("appearance.fill.color").as_deref(), Some(""));
-    assert_eq!(pixel(&p.pixels, inside.0, inside.1), [0xED, 0xED, 0xED, 255]);
+    assert_eq!(pixel(&p.pixels, inside.0, inside.1), [0xFF, 0xFF, 0xFF, 255]);
     assert_eq!(p.field_value("geometry.size.width").as_deref(), Some("80"), "the other lines stay");
     assert!(p.stored.is_empty(), "nothing is stored");
 }
 
-/// 08 §8.3 add, placement `inside`: Add on a drawn thing of the open page
-/// that lays out freely bears the new thing as that thing's last child,
-/// where the click was in its own space: from its content box, past its
-/// padding.
+/// 08 §8.3 add, placement `inside`: with Add, pressing a Layers row bears
+/// the thing inside that row's thing. The drawn editor's Properties panel
+/// is unmounted, so it has no drawn node to click and Layers is the only
+/// way to reach it; the new thing has no canvas node either and is
+/// selected as a document thing (08 §8.2 items 3 and 5), with no frame.
 #[test]
-fn add_on_a_free_thing_bears_it_inside() {
-    let mut p = Direct::start_with(archive_with(&[SKETCH]));
-    let row = p.page_row("sketch");
-    p.press(row);
-    let frame_id = format!("{SKETCH_ROOT}/frame");
-    let frame = p.engine.bounds(p.drawn(SKETCH_ROOT, &frame_id)).unwrap();
-    p.add_at((frame.x + 50.3) as f32, (frame.y + 70.7) as f32);
-    let born = format!("{frame_id}/thing-1");
-    assert_eq!(layer_names(&p), ["sketch", "frame", "thing-1"]);
-    assert_eq!(p.highlighted(&born).as_deref(), Some("true"), "the frame's child is selected");
-    // The frame's padding is 10 px: its content box starts there.
-    assert_eq!(p.field_value("geometry.position.x").as_deref(), Some("40"));
-    assert_eq!(p.field_value("geometry.position.y").as_deref(), Some("61"));
-    p.assign("geometry.size.width", "30");
-    p.assign("geometry.size.height", "20");
-    p.assign("appearance.fill.color", "#0000FF");
-    p.save("playground-add-inside");
-    let drawn = p.engine.bounds(p.drawn(SKETCH_ROOT, &born)).unwrap();
-    assert_eq!((drawn.x, drawn.y, drawn.width, drawn.height), (frame.x + 50.0, frame.y + 71.0, 30.0, 20.0));
-    assert_eq!(pixel(&p.pixels, (drawn.x + 15.0) as u32, (drawn.y + 10.0) as u32), [0x00, 0x00, 0xFF, 255]);
+fn add_on_a_layers_row_bears_the_thing_inside_that_thing() {
+    let mut p = Direct::start();
+    let add = p.engine.find(&format!("{ROOT}/stage/toolbar/add")).expect("the Add tool");
+    p.press(add);
+    let panel = thing("properties-panel");
+    let layer = p.layer_row(&panel);
+    p.press(layer);
+    p.save("playground-add-on-a-layers-row");
+    let born = thing("properties-panel/thing-1");
+    let names = layer_names(&p);
+    let at = names.iter().position(|n| n == "properties-panel").unwrap();
+    assert_eq!(&names[at..], ["properties-panel", "title", "row", "thing-1"], "the panel's last child");
+    assert_eq!(p.highlighted(&born).as_deref(), Some("true"), "selected");
+    assert_eq!(p.highlighted(&panel).as_deref(), Some("false"));
+    assert_eq!(p.mark(), None, "a document thing has no frame");
+    assert_eq!(p.field_value("geometry.size.width").as_deref(), Some(""), "a thing without lines");
+    let select = p.tree().node(&format!("{ROOT}/stage/toolbar/select"));
+    assert_eq!(state(select, "pressed"), Some("true"), "Select comes back");
+    // Select is back: a press on a row selects again.
+    p.press(layer);
+    assert_eq!(p.highlighted(&panel).as_deref(), Some("true"));
+    assert_eq!(layer_names(&p).iter().filter(|n| *n == "thing-1").count(), 1, "nothing more is added");
+    assert!(p.stored.is_empty());
 }
 
 /// 08 §8.3 add: a click on a node drawn from a template, whose thing is
