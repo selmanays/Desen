@@ -44,6 +44,13 @@ pub(crate) fn check(package: &Package) -> Vec<Diagnostic> {
     check_with(package, &[])
 }
 
+/// The required engine of a `desen N` package (09 §8.4 item 1): `"N.m"`,
+/// m the highest `since` minor it uses. Every construct of this engine
+/// build is in minor 0, so it is `"N.0"`.
+pub(crate) fn required_engine(language: u32) -> String {
+    format!("{language}.0")
+}
+
 /// The named types of a package (its `types.dsn` and `contract.dsn` types
 /// and the engine types), for the runtime's casts and type tests. Types
 /// that do not resolve are `any`; `check_package` reports them.
@@ -375,7 +382,7 @@ impl<'a> Checker<'a> {
                             At::Value(&member.value),
                         );
                     } else {
-                        let required = format!("{}.0", language.unwrap_or(0));
+                        let required = required_engine(language.unwrap_or(0));
                         if **v != *required {
                             let fix = Fix {
                                 label: format!("Write `engine: \"{required}\"`"),

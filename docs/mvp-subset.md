@@ -118,10 +118,11 @@ Playground'un yazdığı ve okuduğu path'ler, domain'e göre:
 | geometry (§15.2) | `inside`, `rect` | canvas isabeti, seçim işareti |
 | time (§15.7) | `now` | canvas'ın saati (`state.local` default'u) |
 | data (§15.8) | `get`, `tree-path`, `tree-flatten`, `tree-entries` | belge identity'leri, isabet, Layers |
-| document (§15.9) | `check-value`, `format-value`, `parse-key`, `parse-package`, `expand`, `run-command`, `escape-identity`; `format-package` | panel satırı ve key satırı; package'ın kendi belgesi ve page'lerinin canvas'ı; Add ve Properties'in komutları ve hedefleri; belgeyi dosyalara yazmak |
+| document (§15.9) | `check-value`, `format-value`, `parse-key`, `parse-package`, `check`, `expand`, `run-command`, `escape-identity`; `format-package` | panel satırı ve key satırı; package'ın kendi belgesi ve page'lerinin canvas'ı; Add ve Properties'in komutları ve hedefleri; belgeyi dosyalara yazmak |
 
 - Function gibi çağrılan readout ve payload alanları: `geometry.space.bounds`, `geometry.space.content`, `geometry.space.convert` ([schema/01](language/schema/01-geometry-layout.md) G13) ve `event.position` ([06](language/06-behavior.md) §4.2).
 - Runtime'ın kütüphanesi bunlardan fazlasını taşır: Launch ve determinizm'deki R7403 listesinde olmayan her function'ı. Checker sabit çağrıları bu kütüphaneyle değerlendirir (Diagnostics › Bilinen sınırlar). Canvas'ta tasarımın ifadeleri de bu kütüphaneyle değerlendirilir.
+- `check` bu engine'in checker'ının bildirdiği kodları (Diagnostics) ve required engine'i (`"N.0"`, bu build'in her yapısı minor 0'dadır) verir; `bindings` verilirse deploy check'in D45 kodlarını da ekler. Normal biçimi olmayan bir node taşıyan belge, `run-command` ve `expand`'deki gibi R7005'tir.
 - `check-value` `parse-value`'yu içerir. `format-value(key, value, true)` tek satırdır; dosya yazdırma aynı printer'ı kırarak kullanır ([08](language/08-document-editor.md) §4.5).
 - *env* function'ları ve CLDR ile tzdb verisi gerekmez ([05](language/05-expressions-types-functions.md) §14.6); number interpolation'ı locale'den bağımsızdır (§11).
 
@@ -196,7 +197,7 @@ Playground'un yazdığı ve okuduğu path'ler, domain'e göre:
 - Bu engine'in gerçeklemediği bir yapıyı kendi kodunda kullanan package load'da reddedilir: her kullanım konumuyla R7403'tür, `load-result`'ın sebebi `engine`'dir ([09](language/09-engine-publish-security.md) §7.3). `desen check` aynı kullanımları bildirir. Bu yapılar:
   - `focus`, `scroll`, `navigate`, `open`, `close`, `copy`, `invoke`, `cancel`, `reload`, `undo`, `redo`, `after`, `every`, `debounce` ve `throttle` action'ları;
   - `data.binding` ve `state.history` key'leri ve manifest'in `uses` item'ı;
-  - `lower`, `upper`, `format-number`, `format-time`, `relative-day`, `format-relative`, `highlight` ve `check` function'ları; `markdown`, `numeric` ve `url` biçiminde `parse`; zone'u literal `utc` olmayan `time-parts` ve `make-time`.
+  - `lower`, `upper`, `format-number`, `format-time`, `relative-day`, `format-relative` ve `highlight` function'ları; `markdown`, `numeric` ve `url` biçiminde `parse`; zone'u literal `utc` olmayan `time-parts` ve `make-time`.
 
   [samples](samples/)'taki örnekler bu yapıları kullandığı için bu engine'de yüklenmez.
 - `launch`: her açılışta yeni seed ([09](language/09-engine-publish-security.md) §4.3), environment, storage snapshot'ı. Entry screen mount olur ([07](language/07-runtime.md) §11).
@@ -291,7 +292,7 @@ Kodların anlamı ve seviyesi [10](language/10-diagnostics.md) §6'dadır.
 - Runtime'da: focus scope'ları, typeahead, `events.capture`, `events.listen`, slot'lar, `bind` parameter'ları, `.$x` ve copy key'leri.
 - Touch, pen, gesture input'u ve assistive action'lar ([06](language/06-behavior.md) §5.8, §8); semantics diff'in platforma bağlanması.
 - Locale'e bağlı formatlama, markdown ve `highlight` ([05](language/05-expressions-types-functions.md) §14.6, §15.3, §15.6, §16).
-- Editor altyapısı: `check` function'ı, option set'leri, history, merge ve preview ([08](language/08-document-editor.md) §7–§10). Playground kendi belgesini `parse-package` ile okur ve `run-command` ile düzenler; option set'lerini henüz kullanmaz ([mvp-2.md](mvp-2.md)). Kaydetme ve publish yoktur.
+- Editor altyapısı: option set'leri, history, merge ve preview ([08](language/08-document-editor.md) §7–§10). Playground kendi belgesini `parse-package` ile okur ve `run-command` ile düzenler; option set'lerini henüz kullanmaz ([mvp-2.md](mvp-2.md)). Kaydetme ve publish yoktur.
 - Publish, semver, release, app açılışı ve CLI'ın `check` ve `fmt` dışındaki komutları ([09](language/09-engine-publish-security.md) §7.4, §8–§11).
 - macOS shell ve GPU renderer ([decisions.md](decisions.md) #13).
 - Canvas'ta editor'ün kullanmadığı görsel satırların çizimi: gradient, gölge, effect, material, blur, blend, mask, opacity, transform, `wrap` ve `grid` flow'ları, `sticky`, anchor, min ve max, aspect ratio, text run'ları ve dekorasyonları, renkli glyph'ler.
