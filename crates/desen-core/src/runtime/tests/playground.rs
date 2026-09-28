@@ -387,36 +387,6 @@ fn the_open_page_is_deleted_on_a_second_press() {
     assert_eq!(h.state(root, "selection"), Value::None);
 }
 
-/// 08 §9.4 item 4: the page's own properties belong to its root, which the
-/// Layers panel lists first. The root is the canvas itself: selecting it
-/// draws no small square, and a frame once it has a size of its own.
-#[test]
-fn the_page_root_is_selected_from_the_layers_panel() {
-    let mut h = launch();
-    let root = h.find(ROOT);
-    let row = h.find(&format!("{ROOT}/sidebar/layers-panel/page-root"));
-    assert_eq!(h.leaf(row, "content.text.value"), Value::text("Page 1"));
-    h.click(row);
-    let pages = document_pages(&mut h);
-    assert_eq!(h.state(root, "selection"), field(&pages[0], "id"));
-    assert!(h.rt.find(&format!("{ROOT}/properties-panel")).is_some());
-    let mark = h.find(&format!("{ROOT}/stage/overlay/selection-mark"));
-    assert_eq!(h.leaf(mark, "existence.visible"), Value::Boolean(false), "no small square for a page");
-    let width = row_field(&h, "geometry.size.width");
-    commit(&mut h, width, "390");
-    let height = row_field(&h, "geometry.size.height");
-    commit(&mut h, height, "844");
-    assert_eq!(h.leaf(mark, "existence.visible"), Value::Boolean(true), "a page with a size is framed");
-    // Its name is its label, in both panels.
-    let metadata = row_field(&h, "identity.metadata");
-    commit(&mut h, metadata, "{ label: \"Home\" }");
-    assert_eq!(h.leaf(row, "content.text.value"), Value::text("Home"));
-    let name = h.find(&format!("{}/.name", page_rows(&h)[0]));
-    assert_eq!(h.leaf(name, "content.text.value"), Value::text("Home"));
-    let diagnostics = h.diagnostics();
-    assert!(diagnostics.is_empty(), "{diagnostics:#?}");
-}
-
 /// The label of the Layers row of `id`.
 fn layer_label(h: &mut Harness, id: &str) -> Value {
     let row = h.find(&format!("{ROOT}/sidebar/layers-panel/layer[\"{id}\"]"));

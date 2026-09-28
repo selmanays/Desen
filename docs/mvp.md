@@ -54,7 +54,6 @@ UX'e odaklanılmaz; önce çalıştığı görülür, UX sonra iyileştirilir.
 **Seçim işareti**
 - Seçili thing'in etrafında editor bir seçim çerçevesi çizer. Bu çerçeve thing'in kendisi değil, editor'ün overlay'indeki başka bir thing'dir.
 - Seçili thing'in henüz boyutu yoksa (örneğin yeni doğmuş, property'siz bir thing), bulunduğu noktada küçük bir kare çizilir.
-- Açık page'in root'u canvas'ın kendisidir: seçilince küçük kare çizilmez, kendi boyutu verilmişse (örneğin bir telefon ekranı) çerçevesi çizilir.
 
 **Yaşam kuralı**
 - Yeni doğmuş thing seçili kaldığı sürece yaşar.
@@ -96,11 +95,12 @@ UX'e odaklanılmaz; önce çalıştığı görülür, UX sonra iyileştirilir.
 - "+ Page" editor'ün `create` komutudur ([language/08](language/08-document-editor.md) §8.3): yeni page'i adıyla doğurur (page sayısından başlayarak ilk boş "Page N") ve açar; hiçbir şey seçilmez. Bu yüzden yeni page canvas'a bir thing eklenmiş gibi görünmez: Properties paneli açılmaz, işaret çizilmez.
 - Bir page'e tıklamak onu açar ve seçimi kaldırır (`open`).
 - Açık page'in satırında bir "×" vardır (`delete`). İlk basış "Delete" diye sorar, ikincisi page'i siler ve listede bir önceki page'i, silinen ilk page ise bir sonrakini açar. MVP'de undo olmadığı için silme iki basış ister; başka bir page açılınca soru geri alınır. Son kalan page'in silme düğmesi yoktur.
-- Listede page'in adı, yani `identity.metadata`'nın `label` key'i görünür (`identity.metadata: { label: "Home" }`); etiketi olmayan eski bir page'de listedeki sırası ("Page 2") görünür. Page'in kendi property'leri, adı dahil, Layers'taki root satırından düzenlenir. Ad (`identity.name`) bir property satırı değildir ve panelde yoktur ([language/schema/01](language/schema/01-geometry-layout.md) I2); etiketin davranışı [language/08](language/08-document-editor.md) §8.7 madde 3'tedir.
+- Listede page'in adı, yani `identity.metadata`'nın `label` key'i görünür; etiketi olmayan eski bir page'de listedeki sırası ("Page 2") görünür.
+- Page canvas'ın kendisidir; tasarımcıya bir thing olarak görünmez, seçilmez ve Layers'ta yer almaz.
+- Page'in adı henüz değiştirilemez. Yerinde yeniden adlandırma ([language/08](language/08-document-editor.md) §8.3 `rename`) çift tıklama ve açılan alana odak gerektirir; ikisi de bu engine'in alt kümesinde yok ([mvp-subset.md](mvp-subset.md)). Ad (`identity.name`) bir property satırı değildir ve panelde yoktur ([language/schema/01](language/schema/01-geometry-layout.md) I2); etiketin davranışı [language/08](language/08-document-editor.md) §8.7 madde 3'tedir.
 
 **Layers panel (sol, Pages'in altında)**
-- Açık page'in ağacını gösterir ([language/08](language/08-document-editor.md) §9.4 madde 4). En üstte page'in root satırı durur; onu seçmek page'in kendi property'lerini sağ panelde açar.
-- Page'in thing'leri root'un bir kademe içindedir: her thing bir satırdır, child'ları bir kademe daha içeride durur.
+- Açık page'in thing'lerini katmanlı bir ağaç olarak gösterir: her thing bir satırdır, child'ları bir kademe içeride durur.
 - Bir satıra tıklamak o thing'i seçer. Canvas'ta görünmeyen thing'ler de (boyutu olmayan, gizlenmiş, canvas'ın dışında kalan ya da başka bir thing'in altında kalan) buradan seçilebilir. Böylece hiçbir thing ulaşılamaz hale gelmez; property'leri silinip yok edilebilir.
 - Satırda thing'in etiketi (`identity.metadata`'nın `label` key'i) görünür; etiket yoksa "thing-1", "thing-2" gibi açık page'in ağacındaki sırası (pre-order) görünür.
 

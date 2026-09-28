@@ -20,8 +20,7 @@ thing playground
     $selection: text?,
     $tool: add | select = select,
   }
-  // the assignable rows; an event stands alone only when none of its filter arguments is required. The open page's
-  // name is its text label (schema/01 I3), or its place in the list.
+  // the assignable rows; an event stands alone only when none of its filter arguments is required
   state.derived: {
     $entries = filter(self.data.schema.entries, $e -> match $e.class {
       leaf | alias | mode-group | declaration: true,
@@ -31,7 +30,6 @@ thing playground
       alternative | readout | value | function | request: false,
     }),
     $page = find($document.children, $n -> $n.id == $pageId) ?? first($document.children) ?? { id: "", properties: {}, children: [] },
-    $pageLabel = match get($page.properties, ["identity.metadata", "label"]) { text: get($page.properties, ["identity.metadata", "label"]) ?? "", _: "Page {(find-index($document.children, $n -> $n.id == $page.id) ?? 0) + 1}" },
     $props = $document[tree id: $selection].properties ?? {},
     $texts = to-map(entries($props), $e -> $e.key, $e -> format-value($e.key, $e.value, true)),
   }
@@ -120,14 +118,6 @@ thing playground
         content.text.fill: #6B6B6B
         accessibility.role: heading
 
-      // the open page's root: selecting it shows the page's own properties (08 §9.4 item 4)
-      thing page-root
-        depth: 0
-        label: $pageLabel
-        selected: $page.id == $selection
-        events.on.press: set $selection = $page.id
-        structure.instance: layer-row
-
       // every thing of the open page, one row each in tree order; a thing shows its identity.metadata label, or its place
       thing layer
         depth: $layer.depth
@@ -181,20 +171,8 @@ thing playground
       geometry.size: fill
       layout.flow: free
       interaction.pointer.passthrough: true
-      // a frame around the selected thing; a small square where a thing has no size yet, and where a newborn was dropped.
-      // The open page's root is the canvas itself: it is framed only when it has a size of its own, as a screen does.
-      state.derived: {
-        $box = @{$selection}.geometry.space.bounds(self),
-        $born = $birth != none and $birth.id == $selection ? @workspace.geometry.space.convert($birth.mark, world, self) : none,
-        $sized = some(["geometry.size", "geometry.size.width", "geometry.size.height"], $k -> $k in $page.properties),
-        $mark = match {
-          $born != none: rect($born.x - 4, $born.y - 4, 8, 8),
-          $box == none: none,
-          $selection == $page.id: $sized ? $box : none,
-          $box.width == 0 and $box.height == 0: rect($box.x - 4, $box.y - 4, 8, 8),
-          _: $box,
-        },
-      }
+      // a frame around the selected thing; a small square where a thing has no size yet, and where a newborn was dropped
+      state.derived: { $box = @{$selection}.geometry.space.bounds(self), $born = $birth != none and $birth.id == $selection ? @workspace.geometry.space.convert($birth.mark, world, self) : none, $mark = match { $born != none: rect($born.x - 4, $born.y - 4, 8, 8), $box == none: none, $box.width == 0 and $box.height == 0: rect($box.x - 4, $box.y - 4, 8, 8), _: $box } }
 
       thing selection-mark
         existence.visible: $mark != none

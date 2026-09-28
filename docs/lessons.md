@@ -15,9 +15,12 @@ Yaptığım hatalardan çıkan dersler: neyi neden yanlış anladığım ve doğ
 
 Page'in bir root thing'i vardır, ama page o thing değildir. Bu komut seti normatiftir. mvp.md'nin kısa yolu onunla çelişiyordu ve çelişki hiçbir yerde işaretlenmemişti. 08'e ancak kurucu itiraz edince baktım.
 
+**Aynı gün ikinci hata: sayfanın root satırı.** Düzeltirken 08'in "Layers page dosyasının belge ağacını gösterir" cümlesini mekanik uyguladım ve page'in root'unu Layers'ın en üstüne koydum. Kurucu her sayfanın içinde sayfa adında bir thing çıktığını ve onu seçince bütün ayarların boş göründüğünü fark etti. 08'de page bir screen dosyasıdır ve root'u tasarımcının tasarladığı ekrandır. Playground'da ise page'in root'u sonsuz canvas'ın kendisidir; tasarımcının koyduğu bir şey değildir. Spec'in bir cümlesini, anlattığı kavramın bu editörde karşılığı olup olmadığını sormadan uyguladım.
+
 **Ders.**
 - Bir davranışa "bilinçli" demeden önce normatif spec'e bakılır: editör için language/08, dil için language/, engine için language/09. Kod ile uygulama dokümanı (mvp.md gibi) birbirini doğruluyor diye doğru sayılmaz; ikisi aynı kısa yoldan türemiş olabilir.
+- Spec'e bakmak yetmez: bir kuralın bu editördeki karşılığı sorulur. Tasarımcıya sadece tasarımcının tasarladığı şeyler gösterilir; editörün kendi altyapısı (canvas, sayfanın taşıyıcısı) gösterilmez.
 - Bir uygulama dokümanı spec'ten bilerek ayrılıyorsa, ayrıldığı yerde bunu ve nedenini yazar.
 - Bir şeyin bir thing'den oluşması, onun canvas'a eklenen bir thing gibi davranacağı anlamına gelmez.
 
-**Düzeltme.** "+ Page" artık 08'deki `create` gibi çalışıyor: page adıyla doğuyor, açılıyor ve hiçbir şey seçilmiyor. Page yaşam kuralına uymuyor, açık bir komutla siliniyor; kendi property'leri Layers'taki root satırından düzenleniyor ([mvp.md](mvp.md), Pages panel).
+**Düzeltme.** "+ Page" artık 08'deki `create` gibi çalışıyor: page adıyla doğuyor, açılıyor ve hiçbir şey seçilmiyor. Page yaşam kuralına uymuyor ve açık bir komutla siliniyor. Page canvas'ın kendisi: seçilmiyor ve Layers'ta görünmüyor ([mvp.md](mvp.md), Pages panel).

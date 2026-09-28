@@ -7,9 +7,9 @@ MVP'nin inşası sırasında yapılanların kısa kaydı. En yeni kayıt en üst
 **10:50 — Page eklemek artık bir thing eklemek değil.** Kurucu "+ Page"in yeni bir thing eklenmiş gibi hissettirdiğini fark etti. Playground page'i bir thing gibi seçiyor ve yaşam kuralını page'e de uyguluyordu; editör spec'i ise page'i projenin bir birimi sayar ([08](language/08-document-editor.md) §8.2–§8.3). Artık:
 - "+ Page" page'i adıyla ("Page 2") doğuruyor ve hiçbir şey seçmeden açıyor; bir page'e tıklamak onu açıp seçimi kaldırıyor.
 - Boş page kalıyor; açık page'in satırındaki "×" onu iki basışta siliyor, son page silinmiyor.
-- Page'in kendi property'leri Layers'ın en üstündeki root satırından düzenleniyor; root'a küçük kare çizilmiyor.
+- Page canvas'ın kendisi: seçilmiyor ve Layers'ta görünmüyor. İlk denemede page'in root'unu Layers'a koymuştum; kurucu yakaladı, kaldırıldı.
 
-Kapı yeşil, 1.291 test geçiyor. Hatanın dersi [lessons.md](lessons.md)'de.
+Kapı yeşil. Hataların dersi [lessons.md](lessons.md)'de.
 
 **10:34 — Isınma.**
 - Mac gece macOS 27 ve Xcode 27'ye güncellendi; lisans onaylanınca bütün kapı yeni sistemde geçti.
@@ -238,6 +238,7 @@ Spec'e göre engine'in henüz yapmadığı ya da geç yaptığı şeyler. Her bi
 - **Bind leaf'ler.** Bir satırın bıraktığı `scroll.offset`'e scroll tuşları (S9), pinch'in başladığı andaki scroller seçimi ve sürükleyerek kaydırma hâlâ son layout'taki kaynağa göre davranıyor; wheel doğru. Engine tasarımın offset yazımını değerin değişmesinden anlıyor: offset'i ve zoom'u ayrı task'larda ama aynı layout'tan önce yazmak "aynı task'ta" sayılıyor, offset'i aynı değere yazmak ise görülmüyor (S6). Hiçbiri playground'da oluşmuyor.
 - **macOS IME.** Tek bir tuş basışında yazma, composition ve yeniden yazma arka arkaya gelirse shell hem bir `key` hem bir `insert` gönderebiliyor (09 §6.3 madde 1). Nadir.
 - **Gösterme.** Bir layout task'ının içinde yapılan bir focus hareketi bir frame geç gösterilir (06 §7.8). Bugün bunu yapan bir kod yolu yok.
+- **Page adı.** Page'ler doğdukları adla kalıyor. Yerinde yeniden adlandırma (08 §8.3 `rename`) çift tıklama ve açılan alana odak ister; ikisi de bu engine'in alt kümesinde yok.
 - **Optional'ı adlandıran type'lar.** `type Maybe = text?` ile yazılan bir alan ya da parameter contract'ta ve binding adapter'da optional. Record literal'lerinin checker'ı, runtime cast'i ve template parameter'ları onu henüz required sayıyor (05 §3.3 madde 1).
 
 ## Açık kararlar (sabah onayın gereken)

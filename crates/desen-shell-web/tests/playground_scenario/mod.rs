@@ -338,11 +338,6 @@ impl Session {
         self.find_all(|i| i.contains("/layers-panel/layer[") && i.ends_with(']'))
     }
 
-    /// The open page's root row, first in the Layers panel.
-    pub fn page_root_row(&self) -> u64 {
-        self.find(|i| i.ends_with("/layers-panel/page-root")).expect("the page's root row")
-    }
-
     /// The rows of the Pages panel, in order.
     pub fn page_rows(&self) -> Vec<u64> {
         self.find_all(|i| i.contains("/pages-panel/page[") && i.ends_with(']'))
@@ -403,8 +398,6 @@ pub const LOGIC: &[(&str, &str)] = &[
 pub const NESTED: &[(&str, &str)] =
     &[("identity.metadata", "{ label: \"Nested\" }"), ("content.text.value", "\"Inside\"")];
 
-pub const HOME: &[(&str, &str)] = &[("identity.metadata", "{ label: \"Home\" }")];
-
 pub const SECOND: &[(&str, &str)] = &[
     ("identity.metadata", "{ label: \"Second page thing\" }"),
     ("appearance.fill.color", "#F24822"),
@@ -426,8 +419,7 @@ fn assign_all(session: &mut Session, rows: &[(&str, &str)]) {
 }
 
 /// Builds the every-kind document from an empty playground: the first page
-/// labelled Home, with Card (and Nested inside it) and Logic; a second page
-/// with one thing.
+/// with Card (and Nested inside it) and Logic; a second page with one thing.
 pub fn write_every_kind(session: &mut Session) {
     session.at("add Card");
     session.add_thing(CARD_AT.0, CARD_AT.1);
@@ -438,13 +430,6 @@ pub fn write_every_kind(session: &mut Session) {
     session.at("add Logic");
     session.add_thing(LOGIC_AT.0, LOGIC_AT.1);
     assign_all(session, LOGIC);
-    session.at("select the first page's root");
-    let root = session.page_root_row();
-    session.select_row(root);
-    // The page was born named "Page 1"; Home replaces that name.
-    for (path, text) in HOME {
-        session.reassign(path, text);
-    }
     session.at("new page");
     let new_page = session.find(|i| i.ends_with("/pages-panel/new-page")).expect("the + Page row");
     session.select_row(new_page);
