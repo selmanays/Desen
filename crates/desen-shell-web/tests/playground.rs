@@ -1259,7 +1259,8 @@ fn playground_switch_times() {
 
 /// Frame times of committed values: each commit of a fill color on the
 /// root of the open playground page runs `set` through `run-command`, and
-/// the frame draws the new document on the canvas and in the panel. Run in
+/// the frame draws the new document on the canvas and in the panel. The
+/// semantics tree is kept, to see that every commit is written. Run in
 /// release mode with `--release -p desen-shell-web --test playground
 /// playground_commit_times -- --ignored --nocapture`.
 #[test]
@@ -1270,7 +1271,6 @@ fn playground_commit_times() {
     p.press(row);
     p.assign("appearance.fill.color", "#0000FF");
     assert_eq!(p.field_value("appearance.fill.color").as_deref(), Some("#0000FF"), "a commit is written");
-    p.tree = None;
     let mut times = Vec::new();
     // A new color each time: every commit gives a document not seen before.
     for commit in 0..20 {
@@ -1280,13 +1280,15 @@ fn playground_commit_times() {
         p.click(x, y);
         assert_eq!(p.engine.focused(), Some(field));
         p.key_with("a", Modifiers { ctrl: true, ..Modifiers::default() });
-        p.input(InputKind::Text(TextEvent::Insert { text: color }));
+        p.input(InputKind::Text(TextEvent::Insert { text: color.clone() }));
         p.tick();
         let start = std::time::Instant::now();
         p.key_with("Enter", Modifiers::default());
         p.tick();
         times.push(start.elapsed().as_secs_f64() * 1000.0);
         p.tick();
+        assert_eq!(p.field_value("appearance.fill.color"), Some(color), "the commit is written");
+        assert_eq!(p.row_error("appearance.fill.color"), None);
     }
     times.sort_by(f64::total_cmp);
     let median = times[times.len() / 2];
