@@ -2,6 +2,16 @@
 
 MVP'nin inşası sırasında yapılanların kısa kaydı. En yeni kayıt en üsttedir.
 
+## 2026-09-29
+
+**00:20 — MVP 1, aşama V2: canvas'ın content box'ı.**
+- Yeni readout `geometry.space.content(space)`: bir thing'in settled content box'ı, yani bounds'un padding'lerle içeri çekilmiş hali, istenen space'te; border onu değiştirmez, scroller'ınki kaymaz ([schema/01](language/schema/01-geometry-layout.md) G13, L1). Her thing için var.
+- Mount sırasında, ilk layout'undan önce okunan bir thing'in `bounds`'u ve `content`'i artık R7011 değil, schema/00 §10.7'deki sıfır boyutlu rect; `fixed` bir thing için viewport origin'inde. Değer aynı karenin layout pass'lerinde oturuyor.
+- Playground'da `$viewport` (1280×800) ve board'un iki boyut satırı kalktı. Editor canvas'ın content box'ını `@workspace.geometry.space.content(local)` ile okuyup `expand`'e viewport olarak veriyor. `fill` bir root canvas'ı sıradan scroller kuralıyla dolduruyor (1280×800 pencerede 960×720). Pencere değişince root ve çizim aynı karede izliyor.
+- Safe area: bir kutu için verilen viewport, `safe-area` vermezse inset taşımaz; canvas ve embedded package'lar aynı kurala uyuyor ([08](language/08-document-editor.md) §9.1 madde 3, §10 madde 8).
+- `expand` artık engine'in bütün environment'ına değil, sadece çiziminin okuduğu readout'lara ayrı ayrı bağlı. Properties'te yazmaya başlamak (modality değişimi) canvas'ı yeniden açmıyor; modality okuyan bir çizim onu izliyor. İç içe canvas'larda da böyle.
+- Testler: yeni testler temel commit'te başarısız ya da derlenmiyor (`Layout::content` yok), dalda geçiyor. Bu container'da seçim değişimi medyanı dalda 5,1–7,8 ms, temelde 5,2–5,3 ms; commit medyanı dalda 33–36 ms, temelde 35–37 ms.
+
 ## 2026-09-28
 
 **23:20 — MVP 1, aşama V: uydurma ekran boyutu yok (engine kısmı; playground kısmı durdu).**
