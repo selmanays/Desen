@@ -29,11 +29,13 @@ fn document(path: &str) -> Value {
     package_value(&folder)
 }
 
+const MANIFEST: &str =
+    "desen 1\n\npackage test/app\n  version: \"0.0.0\"\n  engine: \"1.0\"\n  entry: home\n";
+
 /// The document of `.dsn` texts by path.
 fn texts(files: &[(&str, &str)]) -> Value {
-    let manifest = "desen 1\n\npackage test/app\n  version: \"0.0.0\"\n  engine: \"1.0\"\n  entry: home\n";
     let mut all: Vec<(String, Content)> =
-        vec![("package.dsn".to_string(), Content::Text(Rc::from(manifest)))];
+        vec![("package.dsn".to_string(), Content::Text(Rc::from(MANIFEST)))];
     all.extend(files.iter().map(|(path, text)| (path.to_string(), Content::Text(Rc::from(*text)))));
     let folder = crate::syntax::read_folder(all, &[]);
     assert!(folder.diagnostics.is_empty(), "{:?}", folder.diagnostics);
@@ -478,18 +480,24 @@ fn scope_states_give_locals_their_values() {
 /// 08 §9.1 item 7, 07 §16 EMBED_DEPTH: an `expand` evaluated on a canvas
 /// opens one canvas more. A page that draws itself nests EMBED_DEPTH
 /// canvases; the next `expand` fails with R7213 and that canvas shows
-/// nothing.
+/// nothing. A canvas reads no package files unless its scope forces them
+/// (08 §9.1 item 3), so the outer scope forces the page's own files and
+/// each canvas passes them on through the scope of the one it draws.
 #[test]
 fn canvases_nest_at_most_embed_depth_deep() {
-    let document = texts(&[(
-        "screens/home.dsn",
-        "thing home\n  content.text.value: \"+{$inner}\"\n  accessibility.label: join($codes, \",\")\n  \
+    let home = "thing home\n  content.text.value: \"+{$inner}\"\n  accessibility.label: join($codes, \",\")\n  \
          state.derived: {\n    $canvas = expand(parse-package(self.data.package.files).document, \"home\", \
-         { environment: {}, modes: {}, arguments: {}, states: {}, data: {}, statuses: {}, forced: {}, now: now(1s), seed: 0 }),\n    \
+         { environment: {}, modes: {}, arguments: {}, states: {}, data: {}, statuses: {}, \
+         forced: { \"*\": { data.package.files: self.data.package.files } }, now: now(1s), seed: 0 }),\n    \
          $inner = $canvas.properties[\"content.text.value\"] ?? \"\",\n    \
-         $codes = concat(map($canvas.diagnostics ?? [], $d -> $d.code), compact([$canvas.properties[\"accessibility.label\"]])),\n  }\n",
-    )]);
-    let root = expand(&document, "home", &scope());
+         $codes = concat(map($canvas.diagnostics ?? [], $d -> $d.code), compact([$canvas.properties[\"accessibility.label\"]])),\n  }\n";
+    let document = texts(&[("screens/home.dsn", home)]);
+    let files = map(&[("package.dsn", text(MANIFEST)), ("screens/home.dsn", text(home))]);
+    let forced = || Scope {
+        forced: vec![("*".to_string(), record(&[("data.package.files", files.clone())]))],
+        ..scope()
+    };
+    let root = expand(&document, "home", &forced());
     // This canvas nests three more. The fourth's `expand` fails, so its text,
     // which reads the failed value, takes the schema default ""; each outer
     // canvas adds a "+".
@@ -497,7 +505,7 @@ fn canvases_nest_at_most_embed_depth_deep() {
     let Some(Value::Text(codes)) = property(&root, "accessibility.label") else { panic!("{root:?}") };
     assert!(codes.contains("R7213"), "{codes}");
     // The limit counts the canvases running now: the next call starts over.
-    assert_eq!(property(&expand(&document, "home", &scope()), "content.text.value"), Some(text("+++")));
+    assert_eq!(property(&expand(&document, "home", &forced()), "content.text.value"), Some(text("+++")));
 }
 
 /// 08 §9.1 item 3: readouts are forced by id, then by `"*"`, else their
@@ -823,8 +831,9 @@ fn handles_and_sources_are_values_of_their_fields() {
 }
 
 /// 08 §9.1 item 3: a global readout other than the environment's is forced,
-/// else `data.package.files` gives the document's canonical files and
-/// `data.schema.*` the engine's schema.
+/// else `data.schema.*` is the schema of the engine drawing the canvas and
+/// `data.package.files` its schema default `{}`: a drawn design is no
+/// loaded package.
 #[test]
 fn global_readouts_on_the_canvas() {
     let document = texts(&[(
@@ -833,7 +842,7 @@ fn global_readouts_on_the_canvas() {
          accessibility.label: count(self.data.schema.entries) > 100 ? \"many\" : \"few\"\n",
     )]);
     let root = expand(&document, "home", &scope());
-    assert_eq!(property(&root, "content.text.value"), Some(text("2")));
+    assert_eq!(property(&root, "content.text.value"), Some(text("0")));
     assert_eq!(property(&root, "accessibility.label"), Some(text("many")));
     let files = record(&[(
         "data.package.files",
@@ -842,4 +851,20 @@ fn global_readouts_on_the_canvas() {
     let forced = Scope { forced: vec![("*".to_string(), files)], ..scope() };
     let root = expand(&document, "home", &forced);
     assert_eq!(property(&root, "content.text.value"), Some(text("3")));
+    assert_eq!(property(&root, "accessibility.label"), Some(text("many")));
+}
+
+/// 08 §9.1 item 3: opening a project is an act of a running editor, and a
+/// drawn design reaches no package files. A design that opens its own
+/// files through a static value therefore opens nothing on the canvas.
+#[test]
+fn a_drawn_design_that_opens_its_own_files_opens_nothing() {
+    let document = texts(&[(
+        "screens/home.dsn",
+        "thing home\n  content.text.value: \"{$count}\"\n  \
+         state.derived: { $count = count(entries(parse-package(self.data.package.files).document.screens)) }\n",
+    )]);
+    let root = expand(&document, "home", &scope());
+    assert_eq!(every_diagnostic(&root), Vec::<String>::new());
+    assert_eq!(property(&root, "content.text.value"), Some(text("0")));
 }
