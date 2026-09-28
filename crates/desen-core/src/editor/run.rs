@@ -51,11 +51,11 @@ pub fn run_command(
     let Value::Record(original) = document else {
         return Err(EvalError::new("R7006", "The document does not fit `desen::Package`."));
     };
-    let mut bytes = canonical_bytes(&written.package).ok_or_else(unprintable)?;
     let command = command_record(command)?;
     let selection = optional_text(selection, "selection")?;
     let page = optional_text(page, "page")?;
     let editor = selected(opened(Editor::new(&written.package), page), selection);
+    let mut bytes = editor.canonical_bytes().ok_or_else(unprintable)?;
     let applied =
         read(&command, editor.document()).and_then(|command| Ok((editor.apply(&command)?, command)));
     let (document, page, selection, refusal) = match applied {
@@ -64,7 +64,7 @@ pub fn run_command(
                 document.clone()
             } else {
                 // The editor writes only nodes with a normal form (08 §8.4).
-                bytes += canonical_bytes(next.document()).unwrap_or(0);
+                bytes += next.canonical_bytes().unwrap_or(0);
                 with_package(original, next.document())
             };
             (document, next.page().cloned(), next.selection().cloned(), None)
@@ -125,13 +125,6 @@ fn selected(editor: Editor, selection: Option<&str>) -> Editor {
         Ok(selected) => selected,
         Err(_) => editor,
     }
-}
-
-/// The bytes of the document's canonical text; `None` when a node has no
-/// normal form (08 §5.2).
-fn canonical_bytes(document: &Package) -> Option<u64> {
-    crate::syntax::lines::print_package(document)
-        .map(|printed| printed.files.iter().map(|(_, text)| text.len() as u64).sum())
 }
 
 fn text(command: &Record, field: &str) -> Option<String> {

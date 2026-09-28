@@ -59,10 +59,12 @@ pub use package::{check_files, check_folder, package_types, type_package};
 pub use typing::{EachKey, Typing};
 pub use value::{CheckedValue, check_value, diagnostic_json, diagnostics_value};
 
+use crate::base::sha256::{Digest, Sha256};
 use crate::diag::{Diagnostic, Location, Severity, code_info};
 use crate::eval::Statics;
 use crate::syntax::SpanKind;
 use crate::syntax::document::{Field, Member, Package, Thing, TypeDecl};
+use crate::syntax::lines::Printed;
 use crate::syntax::node::{DeclEntry, EventDecl};
 use crate::types::Type;
 use crate::value::Value;
@@ -80,12 +82,18 @@ pub fn check_package(package: &Package) -> Vec<Diagnostic> {
 /// How many checked documents the cache keeps, the most recent first.
 const CACHE_SIZE: usize = 4;
 
+/// A checked document: the digest of its canonical files, the document and
+/// its diagnostics.
+type Entry = (Digest, Package, Rc<[Diagnostic]>);
+
 thread_local! {
-    /// The last documents checked by `checked` and their diagnostics. A
-    /// document is its own key: the check reads the document as written
-    /// (D6202 compares it with its normal form), so two documents with
-    /// the same canonical text may check differently.
-    static CACHE: RefCell<Vec<(Package, Rc<[Diagnostic]>)>> = const { RefCell::new(Vec::new()) };
+    /// The last documents checked by `checked`. An entry is found by the
+    /// canonical text and by the document as written, since the check
+    /// reads both: two documents with the same canonical text can differ
+    /// where it compares them with their normal form (D6202), and two
+    /// equal documents can print differently (records compare in any
+    /// order but print in theirs).
+    static CACHE: RefCell<Vec<Entry>> = const { RefCell::new(Vec::new()) };
 }
 
 #[cfg(test)]
@@ -100,14 +108,34 @@ pub(crate) fn clear_cache() {
     CACHE.with(|cache| cache.borrow_mut().clear());
 }
 
-/// `check_package(package)`, from the cache when this thread checked an
-/// equal document among the last ones.
-pub(crate) fn checked(package: &Package) -> Rc<[Diagnostic]> {
+/// `check_package(package)`, from the cache when this thread checked the
+/// same document among the last ones, and the bytes of the document's
+/// canonical text. A document with a node that has no normal form has no
+/// canonical text to find it by: it is checked again and has no bytes.
+pub(crate) fn checked(package: &Package) -> (Rc<[Diagnostic]>, Option<u64>) {
+    match crate::syntax::lines::print_package(package) {
+        Some(printed) => {
+            let bytes = printed.files.iter().map(|(_, text)| text.len() as u64).sum();
+            (checked_printed(package, &printed), Some(bytes))
+        }
+        None => (check_package(package).into(), None),
+    }
+}
+
+/// `checked` of a document whose canonical text is `printed`.
+pub(crate) fn checked_printed(package: &Package, printed: &Printed) -> Rc<[Diagnostic]> {
+    let mut hash = Sha256::new();
+    for (path, text) in &printed.files {
+        for part in [path.as_bytes(), &[0], text.as_bytes(), &[0]] {
+            hash.update(part);
+        }
+    }
+    let digest = hash.finish();
     let found = CACHE.with(|cache| {
         let mut cache = cache.borrow_mut();
-        let at = cache.iter().position(|(key, _)| key == package)?;
+        let at = cache.iter().position(|(d, document, _)| *d == digest && document == package)?;
         let entry = cache.remove(at);
-        let found = entry.1.clone();
+        let found = entry.2.clone();
         cache.insert(0, entry);
         Some(found)
     });
@@ -117,7 +145,7 @@ pub(crate) fn checked(package: &Package) -> Rc<[Diagnostic]> {
     let diagnostics: Rc<[Diagnostic]> = check_package(package).into();
     CACHE.with(|cache| {
         let mut cache = cache.borrow_mut();
-        cache.insert(0, (package.clone(), diagnostics.clone()));
+        cache.insert(0, (digest, package.clone(), diagnostics.clone()));
         cache.truncate(CACHE_SIZE);
     });
     diagnostics

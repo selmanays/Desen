@@ -1312,3 +1312,35 @@ fn a_contract_the_design_uses_checks_clean() {
          content.text.value: \"{count($tasks.value)}\"\n",
     );
 }
+
+/// `checked` gives what `check_package` gives, for the document as written
+/// and as printed: a document that is not in normal form is not taken for
+/// its normal form, which prints the same, and a document equal to another
+/// but printed in another order is not taken for it.
+#[test]
+fn the_check_cache_tells_documents_apart() {
+    let home = |source: &str| {
+        let (package, _) = crate::syntax::parse_package(&[
+            ("package.dsn".to_string(), MANIFEST.as_bytes().to_vec()),
+            ("screens/home.dsn".to_string(), source.as_bytes().to_vec()),
+        ]);
+        package.unwrap()
+    };
+    let normal = home("thing home\n  identity.tags: [a, b]\n");
+    let mut written = normal.clone();
+    let tree = written.screens.get_mut("home").unwrap();
+    let root = tree.root.0 as usize;
+    tree.things[root].properties[0].1.value = crate::value::Value::expr(crate::syntax::node::Node::List {
+        items: vec![crate::value::Value::symbol("a"), crate::value::Value::symbol("b")],
+    });
+    let first = home("thing home\n  identity.tags: { b: 1, a: 2 }\n  content.text.value: nope(1)\n");
+    let second = home("thing home\n  identity.tags: { a: 2, b: 1 }\n  content.text.value: nope(1)\n");
+    assert_eq!(first, second, "records compare in any order");
+    for pair in [[&normal, &written], [&first, &second]] {
+        assert_ne!(check_package(pair[0]), check_package(pair[1]));
+        crate::check::clear_cache();
+        for package in [pair[0], pair[1], pair[0]] {
+            assert_eq!(&*crate::check::checked(package).0, check_package(package).as_slice());
+        }
+    }
+}

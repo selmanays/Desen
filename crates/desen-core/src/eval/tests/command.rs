@@ -326,7 +326,8 @@ fn run_command_checks_its_arguments_and_costs_what_it_checks() {
 
 /// 05 §15.9: what `run-command` costs does not depend on the engine's
 /// caches. Three commands in a row cost the same steps each on a cold
-/// cache and on one that has checked every document before.
+/// cache and on one that has checked every document before. A pin: the
+/// cost was the canonical bytes before there was a cache.
 #[test]
 fn run_command_costs_do_not_depend_on_the_cache() {
     let commands = [
@@ -346,9 +347,12 @@ fn run_command_costs_do_not_depend_on_the_cache() {
         }
         steps
     };
+    let checks = || crate::check::CHECKS.with(std::cell::Cell::get);
     crate::check::clear_cache();
     let cold = steps();
+    let before = checks();
     let warm = steps();
+    assert_eq!(checks(), before, "every document was checked before");
     assert_eq!(cold, warm);
 }
 

@@ -9,9 +9,9 @@
 //! timer, lifecycle event or motion runs. Node ids are the runtime
 //! identities the same mount gives (08 §6.2).
 //!
-//! Compiled documents are cached by the content of their canonical files,
-//! so `expand` stays pure: the same document, root and scope give the same
-//! node.
+//! Compiled documents are cached by the content of their canonical files
+//! and by the document as written, whose check they carry, so `expand`
+//! stays pure: the same document, root and scope give the same node.
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -27,6 +27,7 @@ use crate::diag::Diagnostic;
 use crate::eval::diagnostic_value;
 use crate::eval::package_map::{Unfit, written_value};
 use crate::eval::{EvalError, EvalResult, Locals};
+use crate::syntax::document::Package;
 use crate::types::{Type, TypeName};
 use crate::value::{Record, ThingRef, Value};
 
@@ -47,7 +48,7 @@ struct Compiled {
 pub(crate) const EMBED_DEPTH: usize = 4;
 
 thread_local! {
-    static CACHE: RefCell<Vec<(Digest, Rc<Compiled>)>> = const { RefCell::new(Vec::new()) };
+    static CACHE: RefCell<Vec<(Digest, Package, Rc<Compiled>)>> = const { RefCell::new(Vec::new()) };
     /// How many `expand` calls are running on this thread, the outermost first.
     static DEPTH: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
@@ -159,8 +160,8 @@ fn read_scope(scope: &Value) -> EvalResult<Value> {
         .map_err(|_| EvalError::new("R7006", "The scope does not fit `desen::Scope`."))
 }
 
-/// The compiled document, from the cache when its canonical files were
-/// compiled before; the bytes of those files when they were not.
+/// The compiled document, from the cache when the same document was
+/// compiled before; the bytes of its canonical files when it was not.
 fn compile(document: &Value) -> EvalResult<(Rc<Compiled>, u64)> {
     let written = match written_value(document) {
         Ok(written) => written,
@@ -197,21 +198,21 @@ fn compile(document: &Value) -> EvalResult<(Rc<Compiled>, u64)> {
     let key = hash.finish();
     if let Some(found) = CACHE.with(|cache| {
         let mut cache = cache.borrow_mut();
-        let at = cache.iter().position(|(k, _)| *k == key)?;
+        let at = cache.iter().position(|(k, document, _)| *k == key && *document == written.package)?;
         let entry = cache.remove(at);
-        let found = entry.1.clone();
+        let found = entry.2.clone();
         cache.insert(0, entry);
         Some(found)
     }) {
         return Ok((found, 0));
     }
-    let diagnostics = crate::check::checked(&written.package);
+    let diagnostics = crate::check::checked_printed(&written.package, &printed);
     let sanitized = crate::compile::faulty::sanitize(&written.package, &diagnostics);
     let program = Rc::new(Program::for_canvas(&sanitized, &dependencies(document)));
     let compiled = Rc::new(Compiled { program, diagnostics });
     CACHE.with(|cache| {
         let mut cache = cache.borrow_mut();
-        cache.insert(0, (key, compiled.clone()));
+        cache.insert(0, (key, written.package.clone(), compiled.clone()));
         cache.truncate(CACHE_SIZE);
     });
     Ok((compiled, bytes))

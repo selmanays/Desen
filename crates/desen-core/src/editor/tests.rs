@@ -8,6 +8,7 @@ use std::rc::Rc;
 use super::*;
 use crate::syntax::document::Content;
 use crate::syntax::{format_package, parse_package};
+use crate::value::Record;
 
 const MANIFEST: &str =
     "desen 1\n\npackage acme/test\n  version: \"0.0.0\"\n  engine: \"1.0\"\n  entry: home\n";
@@ -1016,7 +1017,8 @@ fn commanded(document: &Value, width: f64) -> Value {
 
 /// 08 §8.1 item 3: every command is checked, but a document is checked
 /// once. Each `run-command` checks the document it is given and the one it
-/// gives back; the next command is given that one, whose check is cached.
+/// gives back; the next command is given that one, whose check is cached,
+/// and so is the canvas that draws it.
 #[test]
 fn a_document_is_checked_once_per_content() {
     let home = "thing home\n  layout.flow: free\n  geometry.size.width: 7\n";
@@ -1027,9 +1029,20 @@ fn a_document_is_checked_once_per_content() {
     let folder = crate::syntax::folder::read_folder(files, &[]);
     let mut document = crate::eval::package_map::package_value(&folder);
     let checks = || crate::check::CHECKS.with(std::cell::Cell::get);
+    crate::check::clear_cache();
     let before = checks();
     for width in [11.0, 12.0, 13.0] {
         document = commanded(&document, width);
     }
     assert_eq!(checks() - before, 4, "three commands check four documents");
+    let empty = || Value::record(Record::default());
+    let scope = Value::record(
+        ["environment", "modes", "arguments", "states", "data", "statuses", "forced"]
+            .into_iter()
+            .map(|name| (Rc::from(name), empty()))
+            .chain([(Rc::from("now"), Value::Time(0.0)), (Rc::from("seed"), Value::Number(0.0))])
+            .collect(),
+    );
+    crate::runtime::expand(&document, "home", &scope).unwrap();
+    assert_eq!(checks() - before, 4, "the canvas draws the last document as checked");
 }
