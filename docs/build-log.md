@@ -4,6 +4,13 @@ MVP'nin inşası sırasında yapılanların kısa kaydı. En yeni kayıt en üst
 
 ## 2026-09-28
 
+**17:00 — S1c düzeltmeleri: çizilen editor proje açmıyor.**
+- Kurucunun kararı: proje açmak çalışan editor'ün işi. Playground kendi package'ını açılışta, `lifecycle.mount`'ta açıyor. `$document` artık `desen::Package` tipli bir `state.local`; default'u tipin zero value'su, yani boş package. Canvas'ta hiçbir şey çalışmadığı için çizilen editor proje açmıyor: iç içe editor'ler ve R7213 kalktı.
+- Kurucunun kararıyla page'in root'u canvas'a doğrudan, 40 px içeride çiziliyor; etrafında editor'e ait bir kutu yok. Root'un `fill` boyutu önizleme viewport'unu (1280×800) dolduruyor; aynı değer `expand`'e de gidiyor ([08](language/08-document-editor.md) §9.3 madde 6).
+- İsabet, tasarımın `interaction.pointer.passthrough`'u true olan node'ları atlıyor; çizilen editor'ün overlay'i artık canvas'ını örtmüyor (08 §9.4 madde 1).
+- 08 §9.1 madde 7 iç içe canvas'ları tanımlıyor; 07 §16'daki EMBED_DEPTH onları da sınırlıyor.
+- Çizilen editor'de page satırı kalmadığı için instance'ın içine girmek, playground'a bir screen ekleyen bir test package'ında deneniyor.
+
 **15:10 — S1c: playground kendi package'ını gösteriyor.** Editor'ün kendi package'ını açmasının üçüncü aşaması.
 - Açılışta boş bir sayfa yok: playground kendi belgesini `data.package.files`'tan okuyor, entry screen'ini açıyor ve canvas'ta kendi tasarımını `expand` ile çiziyor. Altı page dosyalarıyla listeleniyor; bir template page'i example'ıyla çiziliyor.
 - Seçim 08 §8.2 ve §9.4'teki gibi: instance'a ilk tıklama root'unu seçiyor, ikincisi içine giriyor. Layers page dosyasının ağacını olduğu gibi gösteriyor; tasarımın kendi canvas'ı da sıradan bir thing. Properties düzenlenen node'un satırlarını ifadeleriyle birlikte salt okunur gösteriyor.

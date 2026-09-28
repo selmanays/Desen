@@ -5,26 +5,46 @@ thing playground
   geometry.size: fill
   layout.flow: horizontal
   appearance.fill.color: #FFFFFF
-  // $opened is the canvas's clock (08 §9.2), the time the editor opened. $page is the page the designer opened; none
-  // shows the launch page (08 §8.2 item 2).
-  state.local: { $opened: time = now(), $page: text?, $selection: Selection? }
-  // $document is the package's own document (05 §15.9). Every screen and every template is a page, named by its file
-  // and listed by name (08 §8.2 item 1, §8.5 open.page); at launch the entry screen is open, else the first page
-  // (08 §8.2 item 2). $things holds every document thing of every page with its document identity (08 §6.1). $canvas
-  // is the open page's tree as the canvas draws it, with the page's own defaults and samples, the default environment
-  // and the editor's clock (08 §9.1–§9.2); a template page draws from its example. $nodes holds every canvas node in
-  // pre-order, the root first (08 §8.5 select.target); a runtime identity's level is its count of "/." and its scope
-  // what comes before the last one (08 §9.4 item 2). $source is the edited node: a canvas node's source, or the
-  // selected document thing itself (08 §8.2 item 4). $entries are the assignable rows; an event stands alone only when
-  // none of its filter arguments is required.
+  // $document is the open project's document (05 §15.9). It starts as its type's zero value (05 §2.3), an empty
+  // package with no pages, and stays so until the editor opens a project. $opened is the canvas's clock (08 §9.2), the
+  // time the editor opened. $page is the page the designer opened; none shows the launch page (08 §8.2 item 2).
+  state.local: {
+    $document: desen::Package = {
+      language: 0,
+      manifest: { owner: "", name: "", options: {} },
+      variables: {},
+      screens: {},
+      templates: {},
+      samples: {},
+      images: [],
+      vectors: [],
+      fonts: [],
+      dependencies: {},
+      embedded: {},
+    },
+    $opened: time = now(),
+    $page: text?,
+    $selection: Selection?,
+  }
+  // $viewport is the viewport of the environment the canvas previews the open page in, DEFAULT_ENVIRONMENT's (07 §17):
+  // the canvas's scope passes it on and a root that fills its window takes its size (08 §9.3 item 6), so a drawn screen
+  // reads the size it is drawn at. Every screen and every template is a page, named by its file and listed by name
+  // (08 §8.2 item 1, §8.5 open.page); at launch the entry screen is open, else the first page (08 §8.2 item 2). $things
+  // holds every document thing of every page with its document identity (08 §6.1). $canvas is the open page's tree as
+  // the canvas draws it, with the page's own defaults and samples, the preview environment and the editor's clock
+  // (08 §9.1–§9.2); a template page draws from its example. $nodes holds every canvas node in pre-order, the root first
+  // (08 §8.5 select.target); a runtime identity's level is its count of "/." and its scope what comes before the last
+  // one (08 §9.4 item 2). $source is the edited node: a canvas node's source, or the selected document thing itself
+  // (08 §8.2 item 4). $entries are the assignable rows; an event stands alone only when none of its filter arguments is
+  // required.
   state.derived: {
-    $document = parse-package(self.data.package.files).document,
+    $viewport = { width: 1280, height: 800 },
     $pages = sort(concat(map(entries($document.screens), $e -> { name: $e.key, file: "screens/{$e.key}.dsn", root: $e.value }), map(entries($document.templates), $e -> { name: $e.key, file: "templates/{$e.key}.dsn", root: $e.value })), $p -> $p.name),
     $launch = get($document.manifest.options, ["entry", "value"]),
     $open = first(concat(filter($pages, $p -> $p.name == $page), filter($pages, $p -> $launch != none and $p.name == "{$launch}" and starts-with($p.file, "screens/")), $pages)),
     $things = flatten(map($pages, $p -> concat([{ id: "{$p.file}#{$p.name}", page: $p.name, depth: 0, node: $p.root }], map(tree-entries($p.root), $e -> { id: join(concat(["{$p.file}#{$p.name}"], map(range(1, $e.depth + 1), $m -> get($p.root, slice($e.path, 0, 2 * $m)).name ?? "")), "/"), page: $p.name, depth: $e.depth, node: $e.node })))),
     $canvas = $open == none ? none : expand($document, $open.name, {
-      environment: {},
+      environment: { viewport: $viewport },
       modes: {},
       arguments: {},
       states: {},
@@ -48,6 +68,10 @@ thing playground
       alternative | readout | value | function | request: false,
     }),
   }
+  // Opening a project is an act of the running editor, not a property of its design: at launch the editor opens its
+  // own package. Nothing runs on a canvas (08 §9.1 item 3), so a drawn editor has no project open and its canvas is
+  // empty.
+  lifecycle.mount: set $document = parse-package(self.data.package.files).document
 
   thing sidebar
     geometry.size.width: 240
@@ -116,18 +140,21 @@ thing playground
     appearance.clipping: true
 
     // the infinite canvas: wheel, shift+wheel and two-finger scroll pan it, ctrl+wheel and pinch zoom it; all of them
-    // are the scroller's own. It is the editor's own surface, never a thing of the design.
+    // are the scroller's own. It is the editor's own surface, never a thing of the design; the page's root is drawn on
+    // it directly, 40 px in.
     thing workspace
       geometry.size: fill
       layout.flow: free
+      layout.distribution.padding: 40
       appearance.fill.color: #EDEDED
       // every drawn node is passthrough, so the canvas finds the node under the pointer itself, topmost first, and
-      // selects by levels and scopes (08 §9.4): a click on an instance selects its root, a second click enters it.
-      // $chain is the hit node and its ancestors, the deepest first. Only an instance root has its template's nodes under
-      // it, so a second click on any other node keeps it selected.
+      // selects by levels and scopes (08 §9.4): a click on an instance selects its root, a second click enters it. A
+      // node whose own passthrough is true is never hit, as it passes input through in the running app; its children
+      // still are. $chain is the hit node and its ancestors, the deepest first. Only an instance root has its
+      // template's nodes under it, so a second click on any other node keeps it selected.
       interaction.pointer.click: [
         let $point = event.position(viewport),
-        let $hit = find(reverse($nodes), $n -> $n.mounted and inside($point, @{$n.id}.geometry.space.bounds(viewport)) and @{$n.id}.existence.visible ?? false),
+        let $hit = find(reverse($nodes), $n -> $n.mounted and $n.properties["interaction.pointer.passthrough"] != true and inside($point, @{$n.id}.geometry.space.bounds(viewport)) and @{$n.id}.existence.visible ?? false),
         let $selected = $selection != none and $selection.canvas ? $selection.id : none,
         let $level = $levels["{$selected}"] ?? 0,
         let $scope = $scopes["{$selected}"] ?? "",
@@ -143,8 +170,13 @@ thing playground
       scroll.zoom.max: 8
       scroll.pan.bounds: unbounded
 
+      // the page's root, drawn on the canvas directly, a thing like any other (08 §9.3 item 6). A root's fill fills its
+      // window, and on the canvas the window is the preview environment's viewport. A size that is not fill stays the
+      // root's own: a none line falls back to the spread. The root's children are drawn as they are.
       thing board
         node: $root
+        geometry.size.width: $root.properties["geometry.size.width"] == fill ? $viewport.width : none
+        geometry.size.height: $root.properties["geometry.size.height"] == fill ? $viewport.height : none
         structure.instance: node-view
         structure.each: compact([$canvas]) as $root
 

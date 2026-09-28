@@ -387,14 +387,31 @@ pub fn browse(session: &mut Session) {
     session.select_row(row);
     session.at("click the drawn Layers title");
     session.click_drawn(ROOT, &thing("sidebar/layers-panel/title"));
-    session.at("click a drawn page row twice");
-    session.click_drawn(ROOT, &thing("sidebar/pages-panel/page[\"node-view\"]"));
-    session.click_drawn(ROOT, &thing("sidebar/pages-panel/page[\"node-view\"]"));
-    session.at("click into the drawn canvas three times");
-    let inner = format!("{}{}/.child{}", thing("stage/workspace/board"), key(ROOT), key(&thing("sidebar")));
+    session.at("click the drawn canvas three times");
+    // Its empty area, clear of the Properties panel: the drawn overlay passes
+    // the clicks on to the drawn workspace under it.
+    let drawn = session.engine.bounds(session.drawn(ROOT, &thing("stage/workspace"))).unwrap();
     for _ in 0..3 {
-        session.click_drawn(ROOT, &inner);
+        session.click((drawn.x + 100.0) as f32, (drawn.y + 100.0) as f32);
+        session.tick();
     }
+    session.at("click beside the page");
+    let canvas = session.engine.bounds(session.engine.find(&thing("stage/workspace")).unwrap()).unwrap();
+    session.click((canvas.x + 20.0) as f32, (canvas.y + 20.0) as f32);
+    session.tick();
+    session.at("pan to the drawn toolbar and click its Select tool twice");
+    session.input(InputKind::Wheel(WheelInput {
+        position: Point { x: 600.0, y: 400.0 },
+        delta: Point { x: 300.0, y: 100.0 },
+        unit: WheelUnit::Px,
+        modifiers: Modifiers::default(),
+        source: WheelSource::Mouse,
+        phase: None,
+        momentum: false,
+    }));
+    session.settle();
+    session.click_drawn(ROOT, &thing("stage/toolbar/select"));
+    session.click_drawn(ROOT, &thing("stage/toolbar/select"));
     session.at("the document thing under the unmounted panel");
     let row = session.layer_row(&thing("properties-panel/title"));
     session.select_row(row);

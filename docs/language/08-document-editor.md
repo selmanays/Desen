@@ -923,6 +923,7 @@ Her komut parametresinin değeri, engine'in o anki belgeden ve `data.schema`'dan
 4. **Başarısızlık.** Runtime'da başarısız olan bir ifadenin leaf'i schema default'unu alır. `expr`, handle, source ya da function olan bir değer `properties`'e girmez (R7015).
 5. **Diagnostic'ler.** Bir node'un `diagnostics`'i kaynak node'unun check diagnostic'lerini (D6203 ve D3804 dahil) ve o node değerlendirilirken oluşan runtime diagnostic'lerini tutar ([10](10-diagnostics.md) §4).
 6. **Hatalı belgeler** §11.1'deki gibi derlenir.
+7. **İç içe canvas'lar.** Bir canvas'ta değerlendirilen `expand` bir canvas daha açar. En çok EMBED_DEPTH canvas iç içe açılır; daha derin bir `expand` R7213 ile başarısız olur ve o canvas hiçbir şey göstermez ([07](07-runtime.md) §16).
 
 ### 9.2 `Scope` ve `CanvasNode`
 
@@ -978,13 +979,14 @@ thing node-view
 3. `existence.enabled: false` node'ları focus alamaz, düzenlenemez, seçilemez ve sürüklenemez yapar ([06](06-behavior.md) §4.11). Tasarımın input'ları, scroller'ları ve convention'ları canvas'ta çalışmaz.
 4. `interaction.pointer.passthrough: true` pointer girdisini, hover'ı ve cursor'ı node'ların altındaki canvas yüzeyine bırakır ([schema/03](schema/03-interaction-input.md)).
 5. `fixed` bir node canvas'ta `absolute` çizilir; editor'ün panellerini örtmez. `sticky` bir node `relative` çizilir; en yakın scroller'ı editor'ün canvas'ı olabileceği için ona yapışmaz ([schema/01](schema/01-geometry-layout.md) G9).
-6. Canvas böylece düzenleme modundadır: thing'ler property'lerine göre görünür ama hiçbir davranışları çalışmaz, ve tasarımın property'leri editor'ün kendi arayüzünü etkilemez.
+6. Page'in root'u canvas'a doğrudan çizilir; etrafında editöre ait bir kutu yoktur ve seçilebilir bir thing'dir. Root'un `fill` boyutu penceresini doldurur; canvas'ta pencere önizleme ortamının viewport'udur (`scope.environment`, varsayılanı [07](07-runtime.md) §17'deki DEFAULT_ENVIRONMENT). Root'un kendi boyutu `fill` değilse olduğu gibi kalır.
+7. Canvas böylece düzenleme modundadır: thing'ler property'lerine göre görünür ama hiçbir davranışları çalışmaz, ve tasarımın property'leri editor'ün kendi arayüzünü etkilemez.
 
 ### 9.4 Canvas'ta seçim
 
 > Geçici: Bu bölüm, ikinci tıklamayla instance'ın içine girme ve layers panel dahil, Desen Editor tasarlanana kadar geçicidir (§8.1 madde 6).
 
-1. **İsabet.** Pointer girdisi canvas yüzeyine gelir; çizilen node'lar passthrough'tur (§9.3). Editor isabet eden node H'yi kendisi bulur. Dilde nokta isabeti readout'u yoktur; geometry readout'ları paint sırasını ve boyanmış geometriyi değil, settled kutuyu bildirir ([schema/00](schema/00-model.md) §10 madde 6). Bu yüzden H, MVP playground'unda da, yaklaşıktır: editor mount edilmiş ve effectively görünür node'ları belge ağacının ters pre-order'ında gezer ve `geometry.space.bounds(viewport)`'u noktayı içeren ilk node'u alır. `geometry.position.z`, clip eden ancestor'lar, rotate ve skew (sadece bounding box) ve yuvarlatılmış köşeler hesaba girmez ([mvp-subset.md](../mvp-subset.md)).
+1. **İsabet.** Pointer girdisi canvas yüzeyine gelir; çizilen node'lar passthrough'tur (§9.3). Editor isabet eden node H'yi kendisi bulur. Dilde nokta isabeti readout'u yoktur; geometry readout'ları paint sırasını ve boyanmış geometriyi değil, settled kutuyu bildirir ([schema/00](schema/00-model.md) §10 madde 6). Bu yüzden H, MVP playground'unda da, yaklaşıktır: editor mount edilmiş ve effectively görünür node'ları belge ağacının ters pre-order'ında gezer ve `geometry.space.bounds(viewport)`'u noktayı içeren ilk node'u alır. Tasarımın kendi `interaction.pointer.passthrough`'u true olan node'lar isabet almaz; çalışan uygulamada da girdiyi altlarına geçirirler. `geometry.position.z`, clip eden ancestor'lar, rotate ve skew (sadece bounding box) ve yuvarlatılmış köşeler hesaba girmez ([mvp-subset.md](../mvp-subset.md)).
 2. **Seviye ve kapsam.** Bir runtime identity'nin seviyesi içindeki `/.` sayısıdır; kapsamı, son `/.` adımından önceki kısmıdır. Seviye 0'daki node'lar page dosyasında yazılmış thing'lerdir ve kapsamları yoktur. Ancestor'lar runtime ağacındaki ancestor'lardır.
 3. **Seçim.** S seçili node olsun; S yoksa ya da bir belge thing'iyse (§8.2 madde 3) L = 0, aksi halde L S'nin seviyesidir.
    1. D, H'nin seviyesi L olan ve kapsamı S'ninkiyle aynı olan en derin ancestor-or-self'idir. Böyle bir node yoksa L = 0 olur ve D, H'nin seviyesi 0 olan en derin ancestor-or-self'idir.

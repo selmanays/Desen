@@ -160,6 +160,14 @@ fn files(entries: &[(&str, &str)]) -> Value {
     record(&entries.iter().map(|(path, source)| (*path, text(source))).collect::<Vec<_>>())
 }
 
+/// Opens the project in the fake package's files as the running viewer does
+/// when it mounts: `$document` takes the value its `lifecycle.mount` sets.
+fn open_project(env: &mut FakeEnv, playground: &Thing) {
+    let mount = property(playground, "lifecycle.mount");
+    let document = eval(env, &mut Locals::new(), &set_value(mount, "document"));
+    env.vars.insert("document".into(), document);
+}
+
 const MANIFEST: &str =
     "desen 1\n\npackage test/app\n  version: \"0.0.0\"\n  engine: \"1.0\"\n  entry: home\n";
 
@@ -169,7 +177,8 @@ const MANIFEST: &str =
 #[test]
 fn pages_open_the_entry_and_things_have_their_identities() {
     let screen = tree("screens/playground.dsn", SCREEN);
-    let derived = property(thing(&screen, "playground"), "state.derived");
+    let playground = thing(&screen, "playground");
+    let derived = property(playground, "state.derived");
     let mut env = screen_env();
     env.things[0].capabilities.insert(
         "data.package.files".into(),
@@ -180,6 +189,7 @@ fn pages_open_the_entry_and_things_have_their_identities() {
             ("templates/card.dsn", "thing card\n  structure.template: true\n\n  thing title\n"),
         ]),
     );
+    open_project(&mut env, playground);
     let locals = derive(&mut env, derived, "things");
     let names = |value: &Value, field: &str| -> Vec<Value> {
         let Value::List(items) = value else { panic!("{value:?}") };
@@ -210,6 +220,67 @@ fn pages_open_the_entry_and_things_have_their_identities() {
     env.vars.insert("page".into(), text("card"));
     let locals = derive(&mut env, derived, "open");
     assert_eq!(get_field(locals.get("open").unwrap(), "name"), text("card"));
+    // With no project open, as on a canvas, the document is the empty
+    // package its default gives: no page and nothing to draw.
+    let default = declaration(property(playground, "state.local"), "document");
+    let empty = eval(&mut screen_env(), &mut Locals::new(), &default);
+    let mut env = screen_env().var("document", empty);
+    let locals = derive(&mut env, derived, "canvas");
+    assert_eq!(locals.get("pages"), Some(&list(vec![])));
+    assert_eq!(locals.get("canvas"), Some(&Value::None));
+}
+
+/// 08 §9.2 Scope.environment, §9.3 item 6: the canvas previews the open
+/// page in the viewer's one `$viewport`, so a drawn screen reads the size
+/// its root is drawn at; here a phone's instead of DEFAULT_ENVIRONMENT's.
+#[test]
+fn the_canvas_previews_the_open_page_in_the_viewers_viewport() {
+    let screen = tree("screens/playground.dsn", SCREEN);
+    let playground = thing(&screen, "playground");
+    let derived = property(playground, "state.derived");
+    let mut env = screen_env().var("opened", Value::Time(0.0));
+    let home = "thing home\n  content.text.value: \"{self.responsive.viewport.width}x{self.responsive.viewport.height}\"\n";
+    env.things[0]
+        .capabilities
+        .insert("data.package.files".into(), files(&[("package.dsn", MANIFEST), ("screens/home.dsn", home)]));
+    open_project(&mut env, playground);
+    let locals = derive(&mut env, derived, "open");
+    assert_eq!(locals.get("viewport"), Some(&record(&[("width", num(1280.0)), ("height", num(800.0))])));
+    let shown = |env: &mut FakeEnv| {
+        let canvas = eval(env, &mut Locals::new(), &declaration(derived, "canvas"));
+        get_field(&get_field(&canvas, "properties"), "content.text.value")
+    };
+    assert_eq!(shown(&mut env), text("1280x800"));
+    env.vars.insert("viewport".into(), record(&[("width", num(390.0)), ("height", num(844.0))]));
+    assert_eq!(shown(&mut env), text("390x844"));
+}
+
+/// 08 §9.3 item 6: the board that draws the page's root gives it the
+/// preview viewport's size where the root's own is `fill`, the window it
+/// fills; any other size, or none, is left to the root.
+#[test]
+fn a_filling_root_takes_the_preview_viewport() {
+    let screen = tree("screens/playground.dsn", SCREEN);
+    let board = thing(&screen, "board");
+    let size = |own: &[(&str, Value)]| {
+        let root = record(&[("properties", record(own))]);
+        let viewport = record(&[("width", num(390.0)), ("height", num(844.0))]);
+        let mut env = screen_env().var("root", root).var("viewport", viewport);
+        let mut locals = Locals::new();
+        let width = eval(&mut env, &mut locals, property(board, "geometry.size.width"));
+        let height = eval(&mut env, &mut locals, property(board, "geometry.size.height"));
+        (width, height)
+    };
+    let fill = sym("fill");
+    assert_eq!(
+        size(&[("geometry.size.width", fill.clone()), ("geometry.size.height", fill.clone())]),
+        (num(390.0), num(844.0))
+    );
+    assert_eq!(
+        size(&[("geometry.size.width", num(320.0)), ("geometry.size.height", fill)]),
+        (Value::None, num(844.0))
+    );
+    assert_eq!(size(&[]), (Value::None, Value::None));
 }
 
 fn canvas_node(id: &str, template: Option<&str>, children: Vec<Value>) -> Value {
@@ -247,13 +318,18 @@ fn canvas() -> Value {
 /// The selection a canvas click at viewport (10, 20) makes, from the
 /// selection before it, with the nodes that contain the point.
 fn click(selected: Option<&str>, hit: &[&str]) -> Value {
+    click_on(canvas(), &[R, A, BODY, TEXT, FILL, B], selected, hit)
+}
+
+/// As `click`, on a canvas whose nodes are `ids`.
+fn click_on(canvas: Value, ids: &[&str], selected: Option<&str>, hit: &[&str]) -> Value {
     let screen = tree("screens/playground.dsn", SCREEN);
     let playground = thing(&screen, "playground");
-    let mut env = screen_env().var("canvas", canvas());
+    let mut env = screen_env().var("canvas", canvas);
     if let Some(id) = selected {
         env.vars.insert("selection".into(), record(&[("id", text(id)), ("canvas", Value::Boolean(true))]));
     }
-    for id in [R, A, BODY, TEXT, FILL, B] {
+    for &id in ids {
         let bounds =
             if hit.contains(&id) { rect(0.0, 0.0, 100.0, 100.0) } else { rect(200.0, 200.0, 10.0, 10.0) };
         let mut thing =
@@ -303,6 +379,33 @@ fn a_canvas_click_selects_by_levels_and_scopes() {
     assert_eq!(click(None, &[R]), text(R));
     // Nothing hit: nothing selected.
     assert_eq!(click(Some(A), &[]), Value::None);
+}
+
+const O: &str = "s.dsn#r/o";
+const M: &str = "s.dsn#r/o/m";
+
+/// The node, its design passing the pointer through.
+fn passing(node: Value) -> Value {
+    let Value::Record(fields) = node else { panic!("not a node") };
+    let mut fields = (*fields).clone();
+    fields.insert("properties".into(), record(&[("interaction.pointer.passthrough", Value::Boolean(true))]));
+    Value::record(fields)
+}
+
+/// 08 §9.4 item 1: a node whose own passthrough is true takes no hit, as
+/// in the running app; its children still do. `o` covers `b` like the
+/// playground's overlay covers its canvas; `m` is a thing inside it.
+#[test]
+fn a_canvas_click_skips_what_the_design_passes_through() {
+    let overlay = passing(canvas_node(O, None, vec![canvas_node(M, None, vec![])]));
+    let canvas = canvas_node(R, None, vec![canvas_node(B, None, vec![]), overlay]);
+    let click = |hit: &[&str]| click_on(canvas.clone(), &[R, B, O, M], None, hit);
+    assert_eq!(click(&[R, B, O]), text(B), "the click passes through `o` to `b`");
+    assert_eq!(click(&[R, O]), text(R));
+    assert_eq!(click(&[R, B, O, M]), text(M), "a child of `o` is hit");
+    // A node that does not pass the pointer through is hit as before.
+    let plain = canvas_node(R, None, vec![canvas_node(B, None, vec![]), canvas_node(O, None, vec![])]);
+    assert_eq!(click_on(plain, &[R, B, O], None, &[R, B, O]), text(O));
 }
 
 /// The overlay frames the selected canvas node; a document thing has no
