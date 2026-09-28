@@ -248,20 +248,20 @@ impl Scope<'_, '_> {
         }
     }
 
-    /// A forced global readout on the canvas (08 §9.1 item 3). `None` when
-    /// it is not forced: it then reads as in a running package, so
-    /// `data.schema.*` is this engine's schema and `data.package.files` its
-    /// default `{}`, as the canvas's runtime was loaded from no archive.
-    /// `responsive.*` and `system.window.*` always come from the scope's
-    /// environment, and a per-thing readout's forced value is what its cell
-    /// starts with (`props::readout_cell`).
-    fn canvas_readout(&self, r: ThingRef, path: &'static str) -> Option<Value> {
+    /// A forced global readout on the canvas (08 §9.1 item 3), forced only
+    /// through `"*"`: a global readout has one value for the whole drawing
+    /// (schema/00 §10 item 9). `None` when it is not forced: it then reads
+    /// as in a running package, so `data.schema.*` is this engine's schema
+    /// and `data.package.files` its default `{}`, as the canvas's runtime
+    /// was loaded from no archive. `responsive.*` and `system.window.*`
+    /// always come from the scope's environment, and a per-thing readout's
+    /// forced value is what its cell starts with (`props::readout_cell`).
+    fn canvas_readout(&self, path: &'static str) -> Option<Value> {
         let canvas = self.cx.w.canvas.as_ref()?;
         if !is_global(path) || path.starts_with("responsive.") || path.starts_with("system.window.") {
             return None;
         }
-        let identity = self.cx.w.thing(r)?.identity.clone();
-        canvas.forced(&identity, path)
+        canvas.forced_global(path)
     }
 
     /// The thing `self` would be for identity comparisons (05 §6.5): the
@@ -420,7 +420,7 @@ impl Env for Scope<'_, '_> {
                     if entry.ty.is_some_and(|t| t.starts_with('(')) {
                         return Err(EvalError::new("D2505", format!("`{path}` is read by calling it.")));
                     }
-                    if let Some(value) = self.canvas_readout(r, entry.path) {
+                    if let Some(value) = self.canvas_readout(entry.path) {
                         value
                     } else if is_global(entry.path) {
                         super::props::global(self.cx, self.g, entry.path)?
@@ -511,7 +511,11 @@ impl Env for Scope<'_, '_> {
     }
 
     fn expand(&mut self, document: &Value, root: &str, scope: &Value) -> EvalResult<(Value, u64)> {
-        super::canvas::expand(document, root, scope)
+        // Missing `scope.environment` fields take this engine's environment
+        // (08 §9.1 item 3), so the call reads it and draws again when it
+        // changes.
+        self.read(self.cx.w.environment)?;
+        super::canvas::expand(document, root, scope, self.cx.w.environment_values.as_ref())
     }
 
     fn examples(&mut self, document: &Value, root: &str) -> EvalResult<(Value, u64)> {

@@ -30,6 +30,7 @@ use crate::eval::{EvalError, EvalResult, Locals};
 use crate::syntax::document::Package;
 use crate::types::{Type, TypeName};
 use crate::value::{Record, ThingRef, Value};
+use desen_frame::message::EnvironmentValues;
 
 /// How many compiled documents the cache keeps, the most recent first.
 const CACHE_SIZE: usize = 8;
@@ -82,8 +83,15 @@ fn record(fields: Vec<(&str, Value)>) -> Value {
 
 /// `expand(document, root, scope)`: the root's `desen::CanvasNode` and the
 /// bytes of canonical text compiled for it, 0 when the cache had it
-/// (05 §14.8 item 1).
-pub(crate) fn expand(document: &Value, root: &str, scope: &Value) -> EvalResult<(Value, u64)> {
+/// (05 §14.8 item 1). `engine` is the environment of the engine that calls
+/// it, which the scope's `environment` fields override one by one; without
+/// one, DEFAULT_ENVIRONMENT (08 §9.1 item 3, 07 §17).
+pub(crate) fn expand(
+    document: &Value,
+    root: &str,
+    scope: &Value,
+    engine: Option<&EnvironmentValues>,
+) -> EvalResult<(Value, u64)> {
     let _nested = Nested::enter()?;
     let scope = read_scope(scope)?;
     let (compiled, bytes) = compile(document)?;
@@ -119,7 +127,7 @@ pub(crate) fn expand(document: &Value, root: &str, scope: &Value) -> EvalResult<
         Value::Number(x) if x >= 0.0 && x.fract() == 0.0 && x < 18_446_744_073_709_551_616.0 => x as u64,
         _ => return Err(EvalError::new("R7005", "`scope.seed` must be a whole number from 0.")),
     };
-    let mut environment = globals::default_environment();
+    let mut environment = engine.cloned().unwrap_or_else(globals::default_environment);
     let update = globals::environment_update(&field(&scope, "environment"), &environment);
     apply_update(&mut environment, &update);
 

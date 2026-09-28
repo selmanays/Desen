@@ -166,7 +166,7 @@ Bu dosya ontology'nin 11 STATE, 12 LOGIC, 13 EVENTS, 14 ACTIONS, 15 DATA, 16 NET
 | `logic.functions.document.parse-package` | function | → [L05] | — | call | Parses package files into a document. |
 | `logic.functions.document.format-package` | function | → [L05] | — | call | The canonical files and line map of a document. |
 | `logic.functions.document.check` | function | → [L05] | — | call | Every publish check and the required engine. |
-| `logic.functions.document.expand` | function | → [L05] | — | call | The canvas tree of a root. |
+| `logic.functions.document.expand` | function | → [L05] | — | call | `env`. The canvas tree of a root. |
 | `logic.functions.document.examples` | function | → [L05] | — | call | The names of a root's examples. |
 | `logic.functions.document.run-command` | function | → [L05] | — | call | Runs one editor command on a document: the resulting document, open page and selection, or why the command was refused. |
 | `logic.functions.document.escape-identity` | function | → [L05] | — | call | Escapes one part of a document identity. |

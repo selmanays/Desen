@@ -612,10 +612,20 @@ pub(crate) struct Canvas {
 impl Canvas {
     /// A forced readout of a thing: its own entry, then `"*"`'s.
     pub fn forced(&self, identity: &str, path: &str) -> Option<Value> {
-        [identity, "*"].into_iter().find_map(|at| match self.forced.get(at) {
+        [identity, "*"].into_iter().find_map(|at| self.forced_at(at, path))
+    }
+
+    /// A forced global readout: only `"*"`'s entry, as a global readout
+    /// has one value for the whole drawing (schema/00 §10 item 9).
+    pub fn forced_global(&self, path: &str) -> Option<Value> {
+        self.forced_at("*", path)
+    }
+
+    fn forced_at(&self, at: &str, path: &str) -> Option<Value> {
+        match self.forced.get(at) {
             Some(Value::Record(paths)) => paths.get(path).cloned(),
             _ => None,
-        })
+        }
     }
 }
 

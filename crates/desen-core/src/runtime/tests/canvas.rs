@@ -765,6 +765,82 @@ fn scope_environment_and_now_reach_readouts_and_the_clock() {
     assert_eq!(property(&clock, "content.text.value"), Some(text("2026")));
 }
 
+/// 08 §9.1 item 3: in a running engine, missing `scope.environment` fields
+/// take that engine's own environment, the device the editor runs on, not
+/// DEFAULT_ENVIRONMENT, and the drawing follows it when it changes; the
+/// scope's fields override it one by one.
+#[test]
+fn expand_in_an_engine_takes_its_environment_where_the_scope_gives_none() {
+    let call = |environment: &str| {
+        format!(
+            "expand(parse-package(self.data.package.files).document, \"probe\", {{ environment: {environment}, \
+             modes: {{}}, arguments: {{}}, states: {{}}, data: {{}}, statuses: {{}}, forced: {{}}, now: $opened, seed: 0 }})\
+             .properties[\"content.text.value\"]"
+        )
+    };
+    let home = format!(
+        "thing home\n  state.local: {{ $opened: time = now() }}\n  state.derived: {{\n    $own = {},\n    $sized = {},\n  }}\n",
+        call("{}"),
+        call("{ viewport: { width: 300, height: 200 } }")
+    );
+    let probe = "thing probe\n  content.text.value: \"{self.responsive.viewport.width}x{self.responsive.viewport.height} \
+                 {self.responsive.preference.color-scheme}\"\n";
+    let sources = [("screens/home.dsn", home.as_str()), ("screens/probe.dsn", probe)];
+    let package = crate::runtime::tests::package("home", &sources);
+    let mut files: Vec<(String, Vec<u8>)> = vec![("package.dsn".to_string(), MANIFEST.as_bytes().to_vec())];
+    files.extend(sources.iter().map(|(path, text)| (path.to_string(), text.as_bytes().to_vec())));
+    let mut rt = Runtime::new(&package).unwrap();
+    rt.set_package_files(files);
+    let mut env = globals::default_environment();
+    env.viewport.width = 390.0;
+    env.viewport.height = 844.0;
+    env.color_scheme = desen_frame::message::ColorScheme::Dark;
+    let mut host: Box<dyn Host> = Box::new(NoHost);
+    let launched =
+        rt.launch(&mut *host, LaunchOptions { environment: env, ..LaunchOptions::headless(7, 1_000.0) });
+    let mut h = Harness { rt, host, time: 1_000.0, launched };
+    let home = h.find("screens/home.dsn#home");
+    assert_eq!(h.state(home, "own"), text("390x844 dark"));
+    assert_eq!(h.state(home, "sized"), text("300x200 dark"));
+    // The device changes: the drawings follow it where the scope is silent.
+    let update = EnvironmentUpdate {
+        color_scheme: Some(desen_frame::message::ColorScheme::Light),
+        viewport: Some(desen_frame::message::Viewport {
+            width: 600.0,
+            ..globals::default_environment().viewport
+        }),
+        ..Default::default()
+    };
+    h.rt.environment_task(&mut *h.host, 2_000.0, &update);
+    assert_eq!(h.state(home, "own"), text("600x800 light"));
+    assert_eq!(h.state(home, "sized"), text("300x200 light"));
+}
+
+/// 08 §9.1 items 3 and 7: a canvas drawn on a canvas takes the outer
+/// drawing's environment where its own scope gives none.
+#[test]
+fn a_nested_canvas_takes_the_outer_drawings_environment() {
+    let home = "thing home\n  content.text.value: $inner\n  state.derived: {\n    $inner = expand(parse-package(\
+         self.data.package.files).document, \"probe\", { environment: {}, modes: {}, arguments: {}, states: {}, \
+         data: {}, statuses: {}, forced: {}, now: now(1s), seed: 0 }).properties[\"content.text.value\"] ?? \"\",\n  }\n";
+    let probe = "thing probe\n  content.text.value: \"{self.responsive.viewport.width}x{self.responsive.viewport.height}\"\n";
+    let document = texts(&[("screens/home.dsn", home), ("screens/probe.dsn", probe)]);
+    let files = map(&[
+        ("package.dsn", text(MANIFEST)),
+        ("screens/home.dsn", text(home)),
+        ("screens/probe.dsn", text(probe)),
+    ]);
+    let outer = Scope {
+        environment: vec![(
+            "viewport",
+            record(&[("width", Value::Number(300.0)), ("height", Value::Number(200.0))]),
+        )],
+        forced: vec![("*".to_string(), record(&[("data.package.files", files)]))],
+        ..scope()
+    };
+    assert_eq!(property(&expand(&document, "home", &outer), "content.text.value"), Some(text("300x200")));
+}
+
 /// 08 §9.1 item 3: `uid()` is a sequence from `scope.seed` in opening order.
 #[test]
 fn scope_seed_starts_the_uid_sequence() {
@@ -1011,9 +1087,34 @@ fn global_readouts_on_the_canvas() {
     assert_eq!(property(&root, "accessibility.label"), Some(text("many")));
 }
 
-/// 08 §9.1 item 3: opening a project is an act of a running editor, and a
-/// drawn design reaches no package files. A design that opens its own
-/// files through a static value therefore opens nothing on the canvas.
+/// schema/00 §10 item 9, 08 §9.1 item 3: a global readout has one value
+/// for the whole drawing, so it is forced only through `"*"`; an entry of
+/// one runtime identity forces nothing global, even on that node.
+#[test]
+fn a_global_readout_is_forced_only_through_the_star() {
+    let document = texts(&[(
+        "screens/home.dsn",
+        "thing home\n  content.text.value: \"{count(self.data.package.files)}\"\n\n  \
+         thing inner\n    content.text.value: \"{count(self.data.package.files)}\"\n",
+    )]);
+    let files = |n: usize| {
+        let names: Vec<String> = (0..n).map(|i| format!("{i}.dsn")).collect();
+        let entries: Vec<(&str, Value)> = names.iter().map(|name| (name.as_str(), text(""))).collect();
+        record(&[("data.package.files", record(&entries))])
+    };
+    let inner = "screens/home.dsn#home/inner";
+    let by_id = Scope { forced: vec![(inner.to_string(), files(2))], ..scope() };
+    let root = expand(&document, "home", &by_id);
+    assert_eq!(property(&node(&root, inner), "content.text.value"), Some(text("0")));
+    let both = Scope { forced: vec![("*".to_string(), files(3)), (inner.to_string(), files(2))], ..scope() };
+    let root = expand(&document, "home", &both);
+    assert_eq!(property(&root, "content.text.value"), Some(text("3")));
+    assert_eq!(property(&node(&root, inner), "content.text.value"), Some(text("3")));
+}
+
+/// 08 §9.1 item 3: a drawn design is no loaded package and reads no files,
+/// so a design that opens its own files through a static value opens no
+/// project on the canvas.
 #[test]
 fn a_drawn_design_that_opens_its_own_files_opens_nothing() {
     let document = texts(&[(
