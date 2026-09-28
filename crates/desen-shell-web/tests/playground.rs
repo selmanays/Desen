@@ -1484,10 +1484,6 @@ fn clicks_through_the_web_shell_open_the_properties_panel() {
     assert!(ink(session.pixels(), 968, 8, 1100, 30, 0xB0) > 20, "the Properties title");
 }
 
-/// Frame times of the editor: launch, a quiet frame, selecting through
-/// Layers and on the canvas, opening a page and scrolling the panel. Run in
-/// release mode with `--release -p desen-shell-web --test playground
-/// playground_times -- --ignored --nocapture`.
 /// A Properties row by its id: a row's key text, a key row's path and key
 /// form (schema/00 §17), escaped as a copy key (08 §6.2 item 1).
 fn properties_row(id: &str) -> String {
@@ -1561,6 +1557,15 @@ fn an_instance_shows_an_argument_row_for_each_parameter() {
         ["Name", "form", "key", "kind", "readonly", "refusal", "shown", "subject", "taken"]
     );
     assert_eq!(p.row_value("kind").as_deref(), Some("$row.kind"));
+    // A written argument that is no parameter of the template (D3009) has
+    // its row after the parameters', so it can be removed.
+    p.select(&thing("stage/toolbar/add"));
+    p.enter("structure.instance", "page-item");
+    assert_eq!(p.error_under("structure.instance"), None);
+    assert_eq!(&row_ids(&p)[..5], ["Name", "current", "label", "removable", "active"]);
+    assert_eq!(p.row_value("active").as_deref(), Some("$tool == add"));
+    p.enter("active", "");
+    assert_eq!(p.row_value("active"), None, "removed, and no parameter keeps a row");
     // A thing that is no instance has no argument rows.
     p.select(&thing("sidebar"));
     assert_eq!(p.row_value("label"), None);
@@ -1708,6 +1713,10 @@ fn a_pending_row_is_dropped_when_the_selection_moves() {
     let mounted = p.engine.find(&properties_row(key_row)).unwrap();
     p.enter(key_row, "($open == none)");
     assert_eq!(p.row_value("logic.when($open == none)").as_deref(), Some(""));
+    // A command on another row of the thing keeps it.
+    p.enter("layout.distribution.gap", "3");
+    assert_eq!(p.row_value("layout.distribution.gap").as_deref(), Some("3"));
+    assert_eq!(p.row_value("logic.when($open == none)").as_deref(), Some(""), "still pending");
     p.select(&thing("stage"));
     assert_eq!(p.row_value("logic.when($open == none)"), None, "dropped");
     assert_eq!(p.engine.find(&properties_row(key_row)), Some(mounted), "the key row stays mounted");
@@ -1720,6 +1729,11 @@ fn a_pending_row_is_dropped_when_the_selection_moves() {
     assert_eq!(p.row_value("interaction.keyboard.key(<name>, <phase>)").as_deref(), Some(""));
     assert_eq!(p.row_value("interaction.keyboard.shortcut"), None);
     assert_eq!(p.row_value("interaction.keyboard.shortcut(<chord>)").as_deref(), Some(""));
+    // A rename gives the thing another identity, and its pending rows drop.
+    p.enter(key_row, "($open == none)");
+    assert_eq!(p.row_value("logic.when($open == none)").as_deref(), Some(""));
+    p.rename("side");
+    assert_eq!(p.row_value("logic.when($open == none)"), None);
 }
 
 /// 08 §6.1 item 3: a key's `:` is escaped in the line's identity
@@ -1761,6 +1775,10 @@ fn written_keyed_members_show_as_rows() {
     );
 }
 
+/// Frame times of the editor: launch, a quiet frame, selecting through
+/// Layers and on the canvas, opening a page and scrolling the panel. Run in
+/// release mode with `--release -p desen-shell-web --test playground
+/// playground_times -- --ignored --nocapture`.
 #[test]
 #[ignore]
 fn playground_times() {

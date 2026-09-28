@@ -49,9 +49,10 @@ thing playground
   // assignable data.schema entries and $slots the rows they give, in ontology order (schema/00 §17): a fixed row for
   // every entry, where an event stands alone only when none of its filter arguments is required, and a key row, by
   // path and key form, for every keyed path: a keyed handler or an event with filter arguments. The written keys with
-  // no fixed row are the members of keyed paths. $parameters are the parameters of the edited instance's template.
-  // $rows are the rows shown: one argument row per parameter, then the slots, each key row after its path's written
-  // members and pending rows. A row's id is its key text; a key row's is its path and key form.
+  // no fixed row are the members of keyed paths. $parameters are the parameters of the edited instance's template,
+  // $named their names. $rows are the rows shown: one argument row per parameter and one per other written argument,
+  // then the slots, each key row after its path's written members and pending rows. A row's id is its key text; a key
+  // row's is its path and key form.
   state.derived: {
     $viewport = { width: 1280, height: 800 },
     $pages = sort(concat(map(entries($document.screens), $e -> { name: $e.key, file: "screens/{$e.key}.dsn", root: $e.value }), map(entries($document.templates), $e -> { name: $e.key, file: "templates/{$e.key}.dsn", root: $e.value })), $p -> $p.name),
@@ -90,7 +91,8 @@ thing playground
       "value",
       "entries",
     ]) ?? [],
-    $rows = concat(map($parameters, $p -> { id: $p.name, key: $p.name, form: "", kind: line }), flatten(map($slots, $s -> $s.kind == key ? concat(map(filter($keyedWritten, $k -> starts-with($k, "{$s.key}.") or starts-with($k, "{$s.key}(")), $k -> { id: $k, key: $k, form: "", kind: line }), map(filter($pending, $k -> starts-with($k, "{$s.key}.") or starts-with($k, "{$s.key}(")), $k -> { id: $k, key: $k, form: "", kind: line }), [$s]) : [$s]))),
+    $named = map($parameters, $p -> $p.name),
+    $rows = concat(map(concat($named, filter(keys($edited.arguments ?? {}), $a -> not $a in $named)), $a -> { id: $a, key: $a, form: "", kind: line }), flatten(map($slots, $s -> $s.kind == key ? concat(map(filter($keyedWritten, $k -> starts-with($k, "{$s.key}.") or starts-with($k, "{$s.key}(")), $k -> { id: $k, key: $k, form: "", kind: line }), map(filter($pending, $k -> starts-with($k, "{$s.key}.") or starts-with($k, "{$s.key}(")), $k -> { id: $k, key: $k, form: "", kind: line }), [$s]) : [$s]))),
   }
   // a refusal belongs to the edited node it was made on, and pending rows to the thing they were asked for on
   logic.when($source, changes): [
