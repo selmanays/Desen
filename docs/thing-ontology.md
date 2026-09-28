@@ -310,7 +310,8 @@ THING
 │   ├── async source
 │   ├── path
 │   ├── tree
-│   └── schema
+│   ├── schema
+│   └── package
 │
 ├── 16 · NETWORK / EXTERNAL
 │   ├── request
@@ -427,4 +428,5 @@ Sample senaryolarından çıkan eksikler için 2026-09-26'da eklendi. Hiçbiri t
 | `logic.functions` | Standart function'lar: math, geometry, text, collection, color, time, identity. |
 | `data.path`, `tree` | İç içe data'da bir path'i okuma ve yazma; tree'de bulma, gezme ve düzleştirme. |
 | `data.schema` | Ontology'nin kendisini data olarak okuma. Property panelleri kendini ontology'den kurar; ontology'ye eklenen her capability editor'de kendiliğinden düzenlenebilir olur. |
+| `data.package` | Çalışan package'ın kendi dosyalarını data olarak okuma. `parse-package(self.data.package.files)` package'ın kendi belgesini verir; Desen'le yazılmış editor kendi package'ını böyle açar. 2026-09-28'de eklendi. |
 | `accessibility.relations` | Thing'ler arası ilişkiler: `controls`, `labelled-by`, `described-by`, `owns`, `popup`. |

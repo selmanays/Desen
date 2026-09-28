@@ -896,6 +896,7 @@ pub(crate) fn global(cx: &mut Cx<'_>, g: &mut G, path: &'static str) -> EvalResu
             let codes = cx.w.schema_diagnostics.get_or_insert_with(super::globals::schema_diagnostics);
             Ok(codes.clone())
         }
+        "data.package.files" => Ok(super::globals::package_files(&mut cx.w.package_files)),
         _ => match cx.w.globals.get(path).copied() {
             Some(cell) => cx.read(g, cell),
             None => Ok(schema::readout(path)

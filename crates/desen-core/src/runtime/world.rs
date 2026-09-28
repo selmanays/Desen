@@ -501,6 +501,16 @@ pub(crate) struct Task {
     pub steps: u64,
 }
 
+/// The files `data.package.files` reads (schema/04): none until the engine
+/// gives the archive's entries, which become their value on the first read.
+#[derive(Debug, Default)]
+pub(crate) enum PackageFiles {
+    #[default]
+    None,
+    Entries(Vec<(String, Vec<u8>)>),
+    Value(Value),
+}
+
 pub(crate) struct World {
     pub program: Rc<Program>,
     pub things: Vec<ThingEntry>,
@@ -524,6 +534,9 @@ pub(crate) struct World {
     pub environment: NodeId,
     pub schema_entries: Option<Value>,
     pub schema_diagnostics: Option<Value>,
+    /// `data.package.files`: the archive's entries until first read, then
+    /// their value.
+    pub package_files: PackageFiles,
     pub store: BTreeMap<[u8; 32], Vec<u8>>,
     pub stored_bytes: usize,
     pub persisted: Vec<Persisted>,

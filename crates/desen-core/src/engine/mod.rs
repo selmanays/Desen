@@ -261,7 +261,7 @@ impl Engine {
             reason: Some(error.reason),
             diagnostics: error.diagnostics.iter().map(load_diagnostic).collect(),
         };
-        let document = match load_document(load) {
+        let mut document = match load_document(load) {
             Ok(document) => document,
             Err(error) => return failed(error),
         };
@@ -270,7 +270,7 @@ impl Engine {
         if found.iter().any(Diagnostic::is_error) {
             return failed(LoadError::new(document.hash, LoadFailure::Check, "it has check errors", found));
         }
-        let running = match running::Running::new(&document.package) {
+        let mut running = match running::Running::new(&document.package) {
             Ok(running) => running,
             // D6106 of the check rules this out.
             Err(CompileError::NoEntry) => {
@@ -289,6 +289,7 @@ impl Engine {
             reason: None,
             diagnostics: found.iter().map(load_diagnostic).collect(),
         };
+        running.runtime_mut().set_package_files(std::mem::take(&mut document.files));
         self.program = Box::new(running);
         self.document = Some(document);
         self.phase = Phase::Loaded;

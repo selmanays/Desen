@@ -208,6 +208,7 @@ impl Runtime {
             environment,
             schema_entries: None,
             schema_diagnostics: None,
+            package_files: world::PackageFiles::None,
             store: BTreeMap::new(),
             stored_bytes: 0,
             persisted: Vec::new(),
@@ -234,6 +235,14 @@ impl Runtime {
             environment_values: None,
         };
         Ok(Runtime { g, w })
+    }
+
+    /// Gives the running package the files of the archive it was loaded
+    /// from, by path (09 §7.1), for `data.package.files` (schema/04). A
+    /// runtime that was not loaded from an archive reads the readout's
+    /// default, `{}`.
+    pub fn set_package_files(&mut self, files: Vec<(String, Vec<u8>)>) {
+        self.w.package_files = world::PackageFiles::Entries(files);
     }
 
     fn cx<'a>(w: &'a mut World, host: &'a mut dyn Host) -> Cx<'a> {

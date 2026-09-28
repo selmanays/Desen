@@ -260,6 +260,7 @@ fn decl_node(layer: &Layer, nodes: &super::world::DeclNodes, name: &str, params:
 /// Global readouts: one value for the whole package (schema/00 §10.9).
 fn is_global(path: &str) -> bool {
     path.starts_with("data.schema.")
+        || path.starts_with("data.package.")
         || path.starts_with("system.window.")
         || path.starts_with("system.permissions.")
         || path == "system.clipboard.formats"

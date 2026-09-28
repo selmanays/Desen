@@ -1,7 +1,8 @@
-//! Global readouts (schema/00 §10.9): `data.schema.*` as values, and the
-//! environment readouts `responsive.*`, `system.window.*`, `system.permissions.*`
-//! and `system.clipboard.formats` from the
-//! shell's environment values (07 §11–§12, §17).
+//! Global readouts (schema/00 §10.9): `data.schema.*` and
+//! `data.package.files` as values, and the environment readouts
+//! `responsive.*`, `system.window.*`, `system.permissions.*` and
+//! `system.clipboard.formats` from the shell's environment values
+//! (07 §11–§12, §17).
 
 use std::rc::Rc;
 
@@ -10,8 +11,11 @@ use desen_frame::message::{
     Permissions, PointerKind, ShellKind, Viewport,
 };
 
+use super::world::PackageFiles;
 use crate::diag::{self, Severity};
+use crate::eval::package_map::files_value;
 use crate::schema::{self, SchemaEntry};
+use crate::syntax::document::Content;
 use crate::value::{Record, Value};
 
 fn record(fields: Vec<(&str, Value)>) -> Value {
@@ -113,6 +117,25 @@ pub fn schema_diagnostics() -> Value {
             })
             .collect(),
     )
+}
+
+/// `data.package.files` (schema/04): the running package's archive
+/// entries as a `map<text | file>`, built on the first read.
+pub(crate) fn package_files(files: &mut PackageFiles) -> Value {
+    if let PackageFiles::Entries(entries) = files {
+        let contents: Vec<(String, Content)> = std::mem::take(entries)
+            .into_iter()
+            .map(|(path, bytes)| {
+                let content = Content::from_bytes(&path, bytes);
+                (path, content)
+            })
+            .collect();
+        *files = PackageFiles::Value(files_value(&contents));
+    }
+    match files {
+        PackageFiles::Value(value) => value.clone(),
+        _ => Value::record(Record::new()),
+    }
 }
 
 /// DEFAULT_ENVIRONMENT (07 §17): the environment of headless runs.

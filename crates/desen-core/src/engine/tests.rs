@@ -21,6 +21,7 @@ use crate::value::{Color, Value};
 
 mod depth;
 mod editing;
+mod package;
 mod semantics;
 
 type Rule = Box<dyn Fn(&Geometry<'_>) -> Value>;

@@ -26,6 +26,9 @@ pub struct LoadedDocument {
     pub package: Package,
     /// Parse warnings, if any; a parse error fails the load instead.
     pub diagnostics: Vec<Diagnostic>,
+    /// The archive's entries by path (09 §7.1), which the running package
+    /// reads as `data.package.files`. The engine moves them into it.
+    pub files: Vec<(String, Vec<u8>)>,
 }
 
 /// Why a load failed (09 §7.3): the reason and the diagnostics that
@@ -122,7 +125,7 @@ pub fn load_document(load: &Load) -> Result<LoadedDocument, LoadError> {
     if diagnostics.iter().any(Diagnostic::is_error) {
         return fail(LoadFailure::Check, DOES_NOT_PARSE, diagnostics);
     }
-    Ok(LoadedDocument { hash, package, diagnostics })
+    Ok(LoadedDocument { hash, package, diagnostics, files })
 }
 
 const DOES_NOT_PARSE: &str = "some of its files do not parse";

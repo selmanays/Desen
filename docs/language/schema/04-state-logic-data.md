@@ -243,6 +243,8 @@ Action'lar handler, trigger ve handle satırlarının değeridir; action slot'la
 | `data.schema.entries` | readout | `list<SchemaEntry>` | `[]` | read | Every entry of the running engine, in canonical order ([S00]). |
 | `data.schema.language` | readout | `list<LanguageNode>` | `[]` | read | Document node types and ops (each op with its path), action words, action symbols and key-directed keys ([S00] §18). The `data.schema.language.*` paths of [L01] §8 name the language nodes inside this value; they are not schema entries. |
 | `data.schema.diagnostics` | readout | `list<{ code: text, severity: error \| warning, message: text, since: text }>` | `[]` | read | The code registry of the running engine ([L10]). |
+| `data.package` | group | — | — | — | The running package's own files, as data. Its readouts are global: every thing reads the same value ([S00] §10). No shorthand. |
+| `data.package.files` | readout | `map<text \| file>` | `{}` | read | Exactly the entries of the archive the running package was loaded from ([L09] §7.1), in its order: by path relative to the package folder, `packages/` and `embedded/` included. A `.dsn` file whose bytes are NFC UTF-8 is that text; every other file is a `file` named by the path's last segment. Reading it has no effect. An embedded package reads its own files, never its host's. `parse-package(self.data.package.files).document` is the running package's document ([L05] §15.9). |
 
 ### Kurallar
 
@@ -332,6 +334,7 @@ Bu alanların capability'leri aşağıdaki evrensel davranışları getirir; kat
 [L06]: ../06-behavior.md
 [L07]: ../07-runtime.md
 [L08]: ../08-document-editor.md
+[L09]: ../09-engine-publish-security.md
 [L10]: ../10-diagnostics.md
 [S00]: 00-model.md
 [S03]: 03-interaction-input.md
