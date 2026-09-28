@@ -993,7 +993,7 @@ Text function'ları NFC code point dizileri üzerinde çalışır. Index'ler gra
    - tree function'larında her tree argument'ının node sayısı;
    - her text argument'ı ve bir text sonucu için ⌈code point ÷ 64⌉. `parse`, `highlight`, `format-json`, `parse-expr`, `format-expr`, `parse-value`, `format-value`, `parse-key` ve `check-value` bunun yerine ⌈code point ÷ 16⌉ kullanır;
    - `sort` için ayrıca n·⌈log2(n + 1)⌉;
-   - `parse-package`, `format-package`, `check`, `expand` ve `run-command` için ayrıca okunan ya da üretilen dosyaların toplam byte'ı ÷ 16'nın tavanı. Engine'in dosya başına içerik hash'iyle tuttuğu cache'ten gelen dosyalar sayılmaz. `check`, `expand` ve `run-command` için byte'lar incelenen dosyaların canonical metnidir: `run-command`'da verilen belgeninki, belgeye dokunan kabul edilmiş bir komutta sonuç belgeninki de.
+   - `parse-package`, `format-package`, `check`, `expand` ve `run-command` için ayrıca okunan ya da üretilen dosyaların toplam byte'ı ÷ 16'nın tavanı. Engine'in dosya başına içerik hash'iyle tuttuğu cache'ten gelen dosyalar sayılmaz; `run-command` bunun dışındadır (§15.9). `check`, `expand` ve `run-command` için byte'lar incelenen dosyaların canonical metnidir: `run-command`'da verilen belgeninki, belgeye dokunan kabul edilmiş bir komutta sonuç belgeninki de.
 2. **Hatalar.** Başarısız olan bir function aşağıda verilen R kodunu bildirir ve onu içeren ifade başarısız olur (§13.3).
 3. Argument'larının hepsi sabit olan ve bu yüzden her çalışmada başarısız olacağı derleme anında bilinen bir çağrı D2605'tir: kötü bir kısayol metni, aralık dışı `decimals`, 16ms'nin altında bir `now` adımı gibi.
 
@@ -1219,6 +1219,7 @@ Bu function'lar package belgelerini ve tek değerleri işler. Editor, playground
   - **Reddedilen komut** hiçbir şeyi değiştirmez: `document`, `page` ve `selection` verilenlerdir. `refusal` nedenini söyler, `diagnostics` komutun yazdığı node'lardaki yeni hatalardır ([08-document-editor](08-document-editor.md) §8.4 madde 1).
   - Engine'in gerçeklemediği bir komut ya da hedef türü de reddedilir; `refusal` bunu söyler.
   - Belgeye uymayan bir `document` ya da `desen::Command`'a uymayan bir `command` R7006, normal biçimi olmayan bir node taşıyan belge R7005'tir.
+  - `run-command`'ın maliyeti kontrol ettiği canonical metnin baytlarıdır (§14.8); engine'in önbellekleri maliyeti değiştirmez.
 - `escape-identity(part: text) → text`: bir identity parçasını, yani bir key metnini, bir entry adını ya da bir copy key'inin metnini, [08-document-editor](08-document-editor.md) §6.1 madde 3'ün kaçışıyla yazar. Bir satırın identity'si `"{thing}@{escape-identity(key)}"`'dir; `run-command` hedefleri böyle okur.
 - `parse-expr(source: text) → { value: any, diagnostics: list<desen::Diagnostic> }`: tek bir `expr`'yi ([01-syntax](01-syntax.md) §6.10) belge biçimine çevirir. Parse edilemeyen text'te `value` `none`'dır.
 - `format-expr(value: any) → text`: bir plain değeri ya da bir ifade node'unu canonical tek satırlık metne çevirir; satır kırma uygulanmaz ([08-document-editor](08-document-editor.md) §4.5). Text biçimi olmayan bir değer (thing, handle, source, file, time, image verisi) ya da ifade dışı bir node R7005'tir.
