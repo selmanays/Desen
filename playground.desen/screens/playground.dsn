@@ -31,25 +31,25 @@ thing playground
     $selection: Selection?,
     $tool: add | select = select,
   }
-  // $viewport is the viewport of the environment the canvas previews the open page in, the editor's own 1280 × 800:
-  // the canvas's scope passes it on and a root that fills its window takes its size (08 §9.3 item 6), so a drawn screen
-  // reads the size it is drawn at. Every screen and every template is a page, named by its file and listed by name
+  // $area is the canvas's content box, where the open page's root is drawn: a root that fills its window fills it
+  // (08 §9.3 item 6), and the canvas's scope gives its size as the viewport, so a drawn screen reads the size it is
+  // drawn at. Every screen and every template is a page, named by its file and listed by name
   // (08 §8.2 item 1, §8.5 open.page); at launch the entry screen is open, else the first page (08 §8.2 item 2). $things
   // holds every document thing of every page with its document identity (08 §6.1). $canvas is the open page's tree as
-  // the canvas draws it, with the page's own defaults and samples, the preview environment and the editor's clock
+  // the canvas draws it, with the page's own defaults and samples, the canvas's viewport and the editor's clock
   // (08 §9.1–§9.2); a template page draws from its example. $nodes holds every canvas node in pre-order, the root first
   // (08 §8.5 select.target); a runtime identity's level is its count of "/." and its scope what comes before the last
   // one (08 §9.4 item 2). $source is the edited node: a canvas node's source, or the selected document thing itself
   // (08 §8.2 item 4). $entries are the assignable rows; an event stands alone only when none of its filter arguments is
   // required.
   state.derived: {
-    $viewport = { width: 1280, height: 800 },
+    $area = @workspace.geometry.space.content(local),
     $pages = sort(concat(map(entries($document.screens), $e -> { name: $e.key, file: "screens/{$e.key}.dsn", root: $e.value }), map(entries($document.templates), $e -> { name: $e.key, file: "templates/{$e.key}.dsn", root: $e.value })), $p -> $p.name),
     $launch = get($document.manifest.options, ["entry", "value"]),
     $open = first(concat(filter($pages, $p -> $p.file == $page), filter($pages, $p -> $launch != none and $p.name == "{$launch}" and starts-with($p.file, "screens/")), $pages)),
     $things = flatten(map($pages, $p -> concat([{ id: "{$p.file}#{$p.name}", page: $p.name, depth: 0, node: $p.root }], map(tree-entries($p.root), $e -> { id: join(concat(["{$p.file}#{$p.name}"], map(range(1, $e.depth + 1), $m -> get($p.root, slice($e.path, 0, 2 * $m)).name ?? "")), "/"), page: $p.name, depth: $e.depth, node: $e.node })))),
     $canvas = $open == none ? none : expand($document, $open.name, {
-      environment: { viewport: $viewport },
+      environment: { viewport: { width: $area.width, height: $area.height } },
       modes: {},
       arguments: {},
       states: {},
@@ -205,13 +205,11 @@ thing playground
       scroll.zoom.max: 8
       scroll.pan.bounds: unbounded
 
-      // the page's root, drawn on the canvas directly, a thing like any other (08 §9.3 item 6). A root's fill fills its
-      // window, and on the canvas the window is the preview environment's viewport. A size that is not fill stays the
-      // root's own: a none line falls back to the spread. The root's children are drawn as they are.
+      // the page's root, drawn on the canvas directly, a thing like any other (08 §9.3 item 6): its own size lines
+      // apply, so a fill root fills the canvas's content box (schema/03 S3) and any other size stays the root's own.
+      // The root's children are drawn as they are.
       thing board
         node: $root
-        geometry.size.width: $root.properties["geometry.size.width"] == fill ? $viewport.width : none
-        geometry.size.height: $root.properties["geometry.size.height"] == fill ? $viewport.height : none
         structure.instance: node-view
         structure.each: compact([$canvas]) as $root
 

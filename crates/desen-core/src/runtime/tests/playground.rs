@@ -23,8 +23,9 @@ fn launch() -> Harness {
 }
 
 /// A test package that extends the playground with more files, launched
-/// the same way: the editor opens it, extra pages included.
-fn launch_with(extra: &[(&str, &str)]) -> Harness {
+/// the same way on `host`, which answers the geometry readouts: the editor
+/// opens it, extra pages included.
+fn launch_on(extra: &[(&str, &str)], mut host: Box<dyn Host>) -> Harness {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../playground.desen");
     let mut files: Vec<(String, Vec<u8>)> =
         archive_folder(&dir).unwrap().into_entries().into_iter().map(|e| (e.path, e.bytes)).collect();
@@ -33,7 +34,6 @@ fn launch_with(extra: &[(&str, &str)]) -> Harness {
     assert!(diagnostics.is_empty(), "{diagnostics:#?}");
     let mut rt = Runtime::new(&package.unwrap()).unwrap();
     rt.set_package_files(files);
-    let mut host: Box<dyn Host> = Box::new(NoHost);
     let launched = rt.launch(&mut *host, LaunchOptions::headless(7, 1_000.0));
     Harness { rt, host, time: 1_000.0, launched }
 }
@@ -251,29 +251,34 @@ const FILLING: (&str, &str) = (
      content.text.value: \"{self.responsive.viewport.width}x{self.responsive.viewport.height}\"\n",
 );
 
-/// 08 §9.2, §9.3 item 6: the canvas previews the open page in the editor's
-/// one `$viewport`, its own 1280 × 800. The scope
-/// passes it on, and the drawn root takes its size where the root's own is
-/// `fill`, so a drawn screen reads the size it is drawn at; a root size
-/// that is not `fill` is left to the root.
+/// 08 §9.2, §9.3 item 6: the canvas gives its content box, as the layout
+/// reports it, to the drawn screen as its viewport, and a new box after a
+/// layout draws again at the new size. The board writes no size: the
+/// drawn root keeps its own `fill`, which fills the canvas's content box in
+/// layout, and a template's root its own size.
 #[test]
-fn a_drawn_screen_fills_and_reads_the_preview_viewport() {
-    let mut h = launch_with(&[FILLING]);
-    let root = h.find(ROOT);
-    let viewport = record(&[("width", Value::Number(1280.0)), ("height", Value::Number(800.0))]);
-    assert_eq!(h.state(root, "viewport"), viewport);
+fn a_drawn_screen_reads_the_canvas_content_box() {
+    let content =
+        |width: f64, height: f64| -> Box<dyn Host> { Box::new(BoxHost { x: 40.0, y: 40.0, width, height }) };
+    let mut h = launch_on(&[FILLING], content(960.0, 720.0));
     let row = h.find(&format!("{}[\"probe\"]/.name", pages_prefix()));
     press(&mut h, row);
     let probe = "screens/probe.dsn#probe";
-    let node = canvas_node(&mut h, probe);
-    let Value::Record(properties) = field(&node, "properties") else { panic!() };
-    assert_eq!(properties.get("content.text.value"), Some(&text("1280x800")));
-    assert_eq!(properties.get("geometry.size.width"), Some(&Value::symbol("fill")), "the root's own size");
+    let shown = |h: &mut Harness| {
+        let node = canvas_node(h, probe);
+        let Value::Record(properties) = field(&node, "properties") else { panic!() };
+        (properties.get("content.text.value").cloned(), properties.get("geometry.size.width").cloned())
+    };
+    assert_eq!(shown(&mut h), (Some(text("960x720")), Some(Value::symbol("fill"))));
     let board = drawn(&mut h, probe);
     let size = |h: &mut Harness, board: ThingRef| {
         (h.leaf(board, "geometry.size.width"), h.leaf(board, "geometry.size.height"))
     };
-    assert_eq!(size(&mut h, board), (Value::Number(1280.0), Value::Number(800.0)));
+    assert_eq!(size(&mut h, board), (Value::symbol("fill"), Value::symbol("fill")));
+    // The window grew: the layout reports a larger canvas.
+    h.host = content(1400.0, 900.0);
+    h.rt.mark_layout_changed(&mut *h.host);
+    assert_eq!(shown(&mut h).0, Some(text("1400x900")));
     // The tool button's own height stays, and its width fits its label.
     let row = h.find(&format!("{}[\"tool-button\"]/.name", pages_prefix()));
     press(&mut h, row);

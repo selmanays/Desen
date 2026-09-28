@@ -230,14 +230,14 @@ fn the_playground_screen_expands() {
     assert!(children(&panel).is_empty());
     assert_eq!(field(&panel, "properties"), Value::record(Record::new()));
     // The board draws the open page, the playground again, from a nested
-    // `expand`: its id is that canvas's root, whose `fill` fills the
-    // preview viewport (08 §9.3 item 6).
+    // `expand`: its id is that canvas's root, whose own `fill` fills the
+    // drawn canvas's content box (08 §9.3 item 6).
     let boards = copies(&root, &format!("{PLAYGROUND}/stage/workspace/board["));
     assert_eq!(boards.len(), 1);
     assert_eq!(property(&boards[0], "identity.id"), Some(text(PLAYGROUND)));
     assert_eq!(field(&boards[0], "template"), text("node-view"));
-    assert_eq!(property(&boards[0], "geometry.size.width"), Some(Value::Number(1280.0)));
-    assert_eq!(property(&boards[0], "geometry.size.height"), Some(Value::Number(800.0)));
+    assert_eq!(property(&boards[0], "geometry.size.width"), Some(Value::symbol("fill")));
+    assert_eq!(property(&boards[0], "geometry.size.height"), Some(Value::symbol("fill")));
     // Groups open into their leaves.
     let sidebar = node(&root, &format!("{PLAYGROUND}/sidebar/pages-panel"));
     assert_eq!(property(&sidebar, "layout.distribution.padding.start"), Some(Value::Number(8.0)));
