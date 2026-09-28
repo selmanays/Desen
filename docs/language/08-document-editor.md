@@ -642,7 +642,7 @@ Mount edilmiş bir thing'in runtime identity'si belge identity'sini genişletir.
 
 ### 8.2 Page'ler ve seçim
 
-1. **Page.** Her screen ve her template kendi page'idir. Bir page'in canvas'ı root'unun açılmış ağacını her örneği için bir kez çizer (§9.5, [03](03-things.md) §6); örneği olmayan bir root parameter'larının default'larıyla bir kez çizilir.
+1. **Page.** Her screen ve her template kendi page'idir. Bir page'in canvas'ı root'unun açılmış ağacını her örneği için bir kez çizer (§9.5, [03](03-things.md) §6); örneği olmayan bir root, parameter değerlerini [03](03-things.md) §6 madde 9'un sırasıyla alarak bir kez çizilir.
 2. Açılışta entry screen açılır; entry yoksa ada göre ilk page; page yoksa hiçbiri. Açık page silinirse hiçbir page açık kalmaz ve seçim `none` olur.
 
    > Geçici: Madde 1 ve 2, Desen Editor tasarlanana kadar geçici UX davranışlarıdır (§8.1 madde 6).
@@ -910,6 +910,8 @@ Her komut parametresinin değeri, engine'in o anki belgeden ve `data.schema`'dan
    | page | dosya adı (D6004); örnek yollarının ilk adımı |
 
    Son yayınlanan version'da var olan bir item'ı yeniden adlandırmak ayrıca bir rename satırı yazar ([02](02-package.md) §5.5).
+
+   **Örnek yolları.** Bir thing'in page dosyasındaki yolu `move` ile ya da bir `-<n>` ekiyle (§8.3 madde 7) değiştiğinde örneklerin `states` ve `forced` key'lerindeki yolu da yeni yola yeniden yazılır ([03](03-things.md) §6 madde 6). Silinen bir thing'in key'leri kalır ve D3806 olur.
 
    **`structure.each` alias'ları.** Bir alias `rename`'in hedefi olarak satırının hedefi, `:` ve adıyla adlandırılır: `S@structure.each:$item`. `as`'sız yazımın örtük `$item` ve `$index`'i de böyle adlandırılır ve yeniden adlandırılabilir; önce `as` yazmak gerekmez. Örtük bir alias'ı yeniden adlandırmak `as`'ı yazar ve öteki alias'ın adını korur: `$item` → `$x` `as $x, $index`, `$index` → `$i` `as $item, $i` yazar. `$index` thing'de ve descendant'larında hiç okunmuyorsa `$item`'ın rename'i onu yazmaz: `as $x`. Sonuç örtük yazıma eşitse `as` yazılmaz (madde 3).
 6. **Canonical key'ler.** Yeni key'ler canonical key metniyle yazılır.

@@ -445,7 +445,7 @@ Registry'nin "Aşama" sütunu her D kodunu hangi aşamanın verdiğini gösterir
 | D3706 | W | check | A trailing key argument equal to its declared default. |
 | D3707 | E | check | Two handler keys of one layer of a thing that select the same event with the same filters once defaults are filled in. |
 | D3801 | E | check | `structure.example` on a thing that is not the root of a template or screen file. |
-| D3804 | W | check | A template or screen root with a required parameter that one of its examples gives no value and whose type has no zero value; that example's drawing shows the root without children. |
+| D3804 | W | check | A template or screen root with a required parameter that one of its examples, or the single drawing of a root without examples, gives no value and whose type has no zero value; that drawing shows the root without children. |
 | D3805 | E | check | Two examples of one root with the same name. |
 | D3806 | W | check | An example key the page cannot apply: a path that names no thing written in the page file, or a state that is not a `state.local` entry written on that thing; the canvas ignores it. |
 | D4001 | E | check | An unreachable type in `contract.dsn`. |

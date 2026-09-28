@@ -261,7 +261,7 @@ Değer beklenen tipe atanabilir değilse D2406'dır. Optional bir değer optiona
    - function argument'ları ve sonuçları;
    - `emit` payload'ları;
    - `invoke` ve contract çağrısı argument'ları;
-   - sample değerleri, `structure.example` alanları.
+   - sample değerleri, `structure.example` değerleri.
 4. Bu yüzden bir runtime değeri her zaman onu tutan cell'in ya da konumun tipinin tam biçimindedir. Derin eşitlik, persistence, history ve JSON sadece bildirilmiş alanları görür.
 
 ### 3.9 Token'lar
@@ -369,7 +369,7 @@ Bir ifade, konumu bir **beklenen tip** verdiğinde ona karşı kontrol edilir; v
 - ifadenin tamamının beklenen tipi varken `? :`'nin her dalı ve `match`'in her kolu;
 - `==`, `!=` ve `in`'in diğer tarafı (§7.2, §7.4);
 - `??`'nin sağ tarafı: sol tarafın `?`'siz tipi;
-- sample alanları, variables değerleri ve `structure.example` alanları ([04-state-data-contract](04-state-data-contract.md), [02-package](02-package.md), [03-things](03-things.md)).
+- sample alanları, variables değerleri ve `structure.example` değerleri ([04-state-data-contract](04-state-data-contract.md), [02-package](02-package.md), [03-things](03-things.md)).
 
 **`each` source'u.** `structure.each`'in ve action `each`'in source'u bir beklenen tip almaz: tipi sentezlenir, sonra `list<…>` ya da `map<…>` ya da bunların optional'ı olduğu kontrol edilir (D2406, [03-things](03-things.md) §8.2). Bu yüzden symbol'lerden oluşan bir list literal'i source'un tipi, member'larının union'ının list'idir (§5.5): `structure.each: [sm, md, lg]`'de `$item` `sm | md | lg` tiplidir ve onun üzerindeki üç kollu bir `match` kapsayıcıdır; `_` gerekmez (§10).
 
