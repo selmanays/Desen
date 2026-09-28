@@ -3,10 +3,12 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use desen_core::diag::Diagnostic;
+use desen_core::syntax::document::Content;
 use desen_core::syntax::document::{File, LineNote, Note, Thing};
 use desen_core::syntax::node::{BinaryOp, MatchSubject, NameOrHole, Node, UnaryOp};
 use desen_core::syntax::{
     format_file, format_value, parse_expr, parse_file, parse_folder, parse_key, parse_package, parse_value,
+    read_folder,
 };
 use desen_core::value::{Color, Value};
 
@@ -1129,4 +1131,60 @@ fn parse_folder_reports_entries_that_are_not_regular_files() {
     assert!(package.is_none());
     let codes: Vec<(&str, &str)> = diagnostics.iter().map(|d| (d.file.as_str(), d.code)).collect();
     assert_eq!(codes, [("package.dsn", "D6001")]);
+}
+
+/// 02 §1–§2, 10 §4 item 2: assets are read by their paths and vendored
+/// folders as packages of their own, whose parse diagnostics name their
+/// files, fixes included, by their full paths. A file a diagnostic names,
+/// itself or through its folder, adds nothing and is unparsed.
+#[test]
+fn a_folder_reads_assets_and_vendored_folders_by_path() {
+    let file = |path: &str, bytes: &[u8]| (path.to_string(), Content::from_bytes(path, bytes.to_vec()));
+    let files = vec![
+        file("package.dsn", b"desen 1\n\npackage a/b\n"),
+        file("assets/images/logo@2x.png", b"png"),
+        file("assets/images/logo.png", b"png"),
+        file("assets/fonts/inter/700-italic.ttf", b"ttf"),
+        file("assets/vectors/logo.svg", b"<svg/>"),
+        file("assets/images/clip.gif", b"gif"),
+        file("packages/ui/package.dsn", b"desen 1\n\npackage a/ui\n"),
+        file("packages/ui/templates/chip.dsn", b"thing tag\n"),
+        file("embedded/a/chat@1.0.0/package.dsn", b"desen 1\n\npackage a/chat\n"),
+        file("embedded/a/chat/package.dsn", b"desen 1\n"),
+    ];
+    let folder = read_folder(files.clone(), &[]);
+    let assets = |list: &[desen_core::syntax::document::Asset]| {
+        list.iter().map(|a| (a.name.clone(), a.variant.clone(), a.format.name())).collect::<Vec<_>>()
+    };
+    let named = |n: &str, v: Option<&str>, f: &'static str| (n.to_string(), v.map(str::to_string), f);
+    assert_eq!(assets(&folder.images), [named("logo", None, "png"), named("logo", Some("2x"), "png")]);
+    assert_eq!(assets(&folder.vectors), [named("logo", None, "svg")]);
+    assert_eq!(assets(&folder.fonts), [named("inter", Some("700-italic"), "ttf")]);
+    let found: Vec<(&str, &str)> = folder.diagnostics.iter().map(|d| (d.file.as_str(), d.code)).collect();
+    assert_eq!(
+        found,
+        [
+            ("assets/images/clip.gif", "D6001"),
+            ("embedded/a/chat", "D6001"),
+            ("packages/ui/templates/chip.dsn", "D6004"),
+        ]
+    );
+    let rename = &folder.diagnostics[2].fixes[0].edits[0];
+    assert_eq!(rename.target, "packages/ui/templates/chip.dsn");
+    assert_eq!(rename.name.as_deref(), Some("packages/ui/templates/tag.dsn"));
+    assert_eq!(
+        folder.unparsed,
+        ["assets/images/clip.gif", "embedded/a/chat/package.dsn", "packages/ui/templates/chip.dsn"]
+    );
+    let ui = &folder.dependencies["ui"];
+    assert_eq!(ui.folder.unparsed, ["templates/chip.dsn"]);
+    assert_eq!(ui.folder.package.manifest.name, "ui");
+    let kept: Vec<&str> = ui.files.iter().map(|(path, _)| path.as_str()).collect();
+    assert_eq!(kept, ["package.dsn", "templates/chip.dsn"], "a vendored folder keeps every file");
+    assert_eq!(folder.embedded.keys().collect::<Vec<_>>(), ["a/chat@1.0.0"]);
+    // The loader and `desen check` read a folder the same way.
+    let bytes: Vec<(String, Vec<u8>)> = files.iter().map(|(p, c)| (p.clone(), c.bytes().to_vec())).collect();
+    let (package, diagnostics) = parse_package(&bytes);
+    assert_eq!(package.map(|p| p.manifest.name), Some("b".to_string()));
+    assert_eq!(diagnostics, folder.diagnostics);
 }

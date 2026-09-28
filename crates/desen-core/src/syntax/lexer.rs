@@ -1227,6 +1227,22 @@ pub(crate) fn is_package_part(part: &str) -> bool {
         })
 }
 
+/// `MAJOR.MINOR.PATCH` (or `MAJOR.MINOR` with `parts` 2): decimal, no
+/// leading zeros, nothing else (02 §5.3).
+pub(crate) fn is_version(text: &str, parts: usize) -> bool {
+    let pieces: Vec<&str> = text.split('.').collect();
+    pieces.len() == parts
+        && pieces.iter().all(|p| {
+            !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()) && (*p == "0" || !p.starts_with('0'))
+        })
+}
+
+/// A pin `owner/name@x.y.z` (02 §6.1).
+pub(crate) fn is_pin(pin: &str) -> bool {
+    let Some((id, version)) = pin.split_once('@') else { return false };
+    is_pkgref(id) && is_version(version, 3)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

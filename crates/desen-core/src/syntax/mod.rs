@@ -2,6 +2,7 @@
 //! attachment, normal form and the canonical printer (spec 01, 08 §1–§5).
 
 pub mod document;
+pub mod folder;
 pub(crate) mod lexer;
 pub mod node;
 pub mod normal;
@@ -10,11 +11,11 @@ pub(crate) mod order;
 pub(crate) mod parser;
 pub mod printer;
 
-use std::collections::BTreeMap;
-
-use crate::diag::{Diagnostic, Edit, Fix, Location, Related, sort_and_dedup};
+use crate::diag::{Diagnostic, Edit, Fix, Location, Related};
 use crate::value::Value;
-use document::{File, FileKind, Package, ThingTree};
+use document::{File, FileKind, Package};
+pub(crate) use folder::stem_error;
+pub use folder::{parse_folder, parse_package, read_folder};
 pub use printer::{
     Span, SpanKind, format_file, format_file_spans, format_value, format_value_spans, span_addr,
 };
@@ -187,128 +188,6 @@ fn declaration_name(file: &File) -> Option<String> {
         File::Sample(s) => Some(s.name.clone()),
         File::Thing(tree) => tree.root().map(|t| t.name.clone()),
         _ => None,
-    }
-}
-
-fn is_hidden(path: &str) -> bool {
-    path.split('/').any(|part| part.starts_with('.'))
-}
-
-const WINDOWS_DEVICES: [&str; 22] = [
-    "con", "prn", "aux", "nul", "com1", "com2", "com3", "com4", "com5", "com6", "com7", "com8", "com9",
-    "lpt1", "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9",
-];
-
-/// What is wrong with `stem` as the name of a declaration file at `path`,
-/// apart from a letter-case clash with another file (02 §2): D6001 for a
-/// stem that is not a NAME, D6005 for one no file system can hold.
-pub(crate) fn stem_error(path: &str, stem: &str) -> Option<Diagnostic> {
-    if !lexer::is_name(stem) {
-        return Some(Diagnostic::new("D6001", format!("`{stem}` is not a name.")).in_file(path));
-    }
-    let folded = stem.to_ascii_lowercase();
-    if stem.len() > 64 || WINDOWS_DEVICES.contains(&folded.as_str()) {
-        return Some(Diagnostic::new("D6005", format!("`{stem}` cannot be a file name.")).in_file(path));
-    }
-    None
-}
-
-/// `parse-package` (08 §1.1): parses a package's files into its document.
-/// Files under `assets/`, `packages/` and `embedded/` are not read by this
-/// front end. A file that fails to parse is left out of the document; the
-/// document is `None` only when `package.dsn` is missing or does not parse.
-pub fn parse_package(files: &[(String, Vec<u8>)]) -> (Option<Package>, Vec<Diagnostic>) {
-    parse_folder(files, &[])
-}
-
-/// `parse_package` for a package folder that also holds `not_regular`
-/// entries (symbolic links, devices), which no reader follows or reads.
-/// Each is D6001 wherever it is (02 §2.2) and, like a file that does not
-/// parse, is left out of the document; a non-regular `package.dsn` is not
-/// also reported missing (10 §2.5 item 4).
-pub fn parse_folder(
-    files: &[(String, Vec<u8>)],
-    not_regular: &[String],
-) -> (Option<Package>, Vec<Diagnostic>) {
-    let mut diagnostics: Vec<Diagnostic> =
-        not_regular.iter().filter(|path| !is_hidden(path)).map(|path| not_regular_entry(path)).collect();
-    let mut parsed: BTreeMap<String, File> = BTreeMap::new();
-    let mut stems: BTreeMap<(u8, String), String> = BTreeMap::new();
-    let mut sorted: Vec<&(String, Vec<u8>)> = files.iter().collect();
-    sorted.sort_by(|a, b| a.0.cmp(&b.0));
-    for (path, bytes) in sorted {
-        if is_hidden(path) || ["assets/", "packages/", "embedded/"].iter().any(|p| path.starts_with(p)) {
-            continue;
-        }
-        if let Some((kind, stem)) = FileKind::of_path(path)
-            && !matches!(kind, FileKind::Package | FileKind::Contract | FileKind::Types)
-        {
-            if let Some(d) = stem_error(path, stem) {
-                diagnostics.push(d);
-                continue;
-            }
-            let group = match kind {
-                FileKind::Screen | FileKind::Template => 0,
-                FileKind::Variables => 1,
-                _ => 2,
-            };
-            let folded = stem.to_ascii_lowercase();
-            if let Some(first) = stems.get(&(group, folded.clone())) {
-                diagnostics.push(
-                    Diagnostic::new("D6005", format!("`{stem}` differs from `{first}` only in letter case."))
-                        .in_file(path.as_str()),
-                );
-                continue;
-            }
-            stems.insert((group, folded), stem.to_string());
-        }
-        let (file, mut found) = parse_file(path, bytes);
-        diagnostics.append(&mut found);
-        if let Some(file) = file {
-            parsed.insert(path.clone(), file);
-        }
-    }
-    if !files.iter().any(|(path, _)| path == "package.dsn") && !not_regular.iter().any(|p| p == "package.dsn")
-    {
-        diagnostics
-            .push(Diagnostic::new("D6007", "The package has no `package.dsn`.").in_file("package.dsn"));
-    }
-    sort_and_dedup(&mut diagnostics);
-    let Some(File::Package { language, manifest }) = parsed.remove("package.dsn") else {
-        return (None, diagnostics);
-    };
-    let mut package = Package {
-        language,
-        manifest,
-        contract: None,
-        types: None,
-        variables: BTreeMap::new(),
-        screens: BTreeMap::new(),
-        templates: BTreeMap::new(),
-        samples: BTreeMap::new(),
-    };
-    for (path, file) in parsed {
-        let kind = FileKind::of_path(&path).map(|(kind, _)| kind);
-        match (kind, file) {
-            (_, File::Contract(contract)) => package.contract = Some(contract),
-            (_, File::Types(types)) => package.types = Some(types),
-            (_, File::Variables(collection)) => {
-                package.variables.insert(collection.name.clone(), collection);
-            }
-            (_, File::Sample(sample)) => {
-                package.samples.insert(sample.name.clone(), sample);
-            }
-            (Some(FileKind::Screen), File::Thing(tree)) => insert_tree(&mut package.screens, tree),
-            (_, File::Thing(tree)) => insert_tree(&mut package.templates, tree),
-            (_, File::Package { .. }) => {}
-        }
-    }
-    (Some(package), diagnostics)
-}
-
-fn insert_tree(map: &mut BTreeMap<String, ThingTree>, tree: ThingTree) {
-    if let Some(name) = tree.root().map(|t| t.name.clone()) {
-        map.insert(name, tree);
     }
 }
 

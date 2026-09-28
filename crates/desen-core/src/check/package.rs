@@ -349,7 +349,7 @@ impl<'a> Checker<'a> {
             self.line = self.text.find(crate::syntax::SpanKind::Key, member);
             match (key.as_str(), &member.value) {
                 ("version", Value::Text(v)) => {
-                    if !version_ok(v, 3) {
+                    if !crate::syntax::lexer::is_version(v, 3) {
                         self.report(
                             "D6104",
                             format!("`{v}` is not a version: write `MAJOR.MINOR.PATCH`, like `1.4.0`."),
@@ -359,7 +359,7 @@ impl<'a> Checker<'a> {
                 }
                 ("engine", Value::Text(v)) => {
                     let major = v.split('.').next().and_then(|m| m.parse::<u32>().ok());
-                    if !version_ok(v, 2) {
+                    if !crate::syntax::lexer::is_version(v, 2) {
                         self.report(
                             "D6101",
                             format!("`{v}` is not an engine requirement `MAJOR.MINOR`."),
@@ -417,7 +417,7 @@ impl<'a> Checker<'a> {
                 self.identity = Some(format!("{root}/uses:{}", u.alias));
                 if u.alias == "desen" {
                     self.report("D6107", "`desen` cannot be a `uses` alias.", At::Line);
-                } else if !pin_ok(&u.pin) {
+                } else if !crate::syntax::lexer::is_pin(&u.pin) {
                     self.report("D6107", format!("`{}` is not a pin `owner/name@x.y.z`.", u.pin), At::Line);
                 }
             }
@@ -1208,27 +1208,4 @@ fn reaches(edges: &BTreeMap<usize, Vec<(usize, u32)>>, from: usize, to: usize) -
         }
     }
     false
-}
-
-/// `MAJOR.MINOR.PATCH` (or `MAJOR.MINOR` with `parts` 2): decimal, no
-/// leading zeros, nothing else (02 §5.3).
-fn version_ok(text: &str, parts: usize) -> bool {
-    let pieces: Vec<&str> = text.split('.').collect();
-    pieces.len() == parts
-        && pieces.iter().all(|p| {
-            !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()) && (*p == "0" || !p.starts_with('0'))
-        })
-}
-
-/// `owner/name@x.y.z` (02 §6.1).
-fn pin_ok(pin: &str) -> bool {
-    let Some((id, version)) = pin.split_once('@') else { return false };
-    let Some((owner, name)) = id.split_once('/') else { return false };
-    let part = |s: &str| {
-        !s.is_empty()
-            && s.len() <= 64
-            && s.split('-')
-                .all(|w| !w.is_empty() && w.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit()))
-    };
-    part(owner) && part(name) && version_ok(version, 3)
 }

@@ -5,8 +5,10 @@
 //! order is not byte order are vectors kept in canonical order (08 §3).
 
 use std::collections::BTreeMap;
+use std::rc::Rc;
 
-use crate::value::Value;
+use crate::unicode::normalize::nfc;
+use crate::value::{FileRef, Value};
 
 /// Comments of a whole file (08 §1.5).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -240,8 +242,115 @@ pub struct Sample {
     pub file: Option<FileNote>,
 }
 
-/// A package's document (08 §1.2). Assets and vendored packages are not
-/// part of this front end.
+/// The format of an asset file (08 §1.2 `Asset.format`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum AssetFormat {
+    Png,
+    Jpeg,
+    Svg,
+    Ttf,
+}
+
+impl AssetFormat {
+    /// The symbol that names the format in the document.
+    pub fn name(self) -> &'static str {
+        match self {
+            AssetFormat::Png => "png",
+            AssetFormat::Jpeg => "jpeg",
+            AssetFormat::Svg => "svg",
+            AssetFormat::Ttf => "ttf",
+        }
+    }
+
+    pub fn of_name(name: &str) -> Option<AssetFormat> {
+        match name {
+            "png" => Some(AssetFormat::Png),
+            "jpeg" => Some(AssetFormat::Jpeg),
+            "svg" => Some(AssetFormat::Svg),
+            "ttf" => Some(AssetFormat::Ttf),
+            _ => None,
+        }
+    }
+
+    /// The format a file extension names (02 §1).
+    pub fn of_extension(extension: &str) -> Option<AssetFormat> {
+        match extension {
+            "png" => Some(AssetFormat::Png),
+            "jpg" => Some(AssetFormat::Jpeg),
+            "svg" => Some(AssetFormat::Svg),
+            "ttf" => Some(AssetFormat::Ttf),
+            _ => None,
+        }
+    }
+
+    /// The file extension: `jpg` for `jpeg` (02 §1).
+    pub fn extension(self) -> &'static str {
+        match self {
+            AssetFormat::Png => "png",
+            AssetFormat::Jpeg => "jpg",
+            AssetFormat::Svg => "svg",
+            AssetFormat::Ttf => "ttf",
+        }
+    }
+
+    /// The MIME type of files of this format.
+    pub fn mime_type(self) -> &'static str {
+        match self {
+            AssetFormat::Png => "image/png",
+            AssetFormat::Jpeg => "image/jpeg",
+            AssetFormat::Svg => "image/svg+xml",
+            AssetFormat::Ttf => "font/ttf",
+        }
+    }
+}
+
+/// An image, a vector or a font face (08 §1.2 `Asset`). The document holds
+/// no path: the path is built from these fields (08 §1.2 item 3).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Asset {
+    /// The image or vector stem, or the font family.
+    pub name: String,
+    /// `2x` or `3x` for an image, the face (`400`, `700-italic`) for a font.
+    pub variant: Option<String>,
+    pub format: AssetFormat,
+    pub data: FileRef,
+}
+
+/// The content of one file of a package, as `map<text | file>` holds it
+/// (05 §15.9): a text or a `file`.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Content {
+    Text(Rc<str>),
+    File(FileRef),
+}
+
+impl Content {
+    /// A file of a package from its bytes: a `.dsn` file whose bytes are NFC
+    /// UTF-8 is that text, any other file a `file` named by the path's last
+    /// segment. Either way the bytes are kept exactly.
+    pub fn from_bytes(path: &str, bytes: Vec<u8>) -> Content {
+        if path.ends_with(".dsn")
+            && let Ok(text) = std::str::from_utf8(&bytes)
+            && nfc(text) == text
+        {
+            return Content::Text(Rc::from(text));
+        }
+        let name = path.rsplit('/').next().unwrap_or(path);
+        let format = path.rsplit_once('.').and_then(|(_, extension)| AssetFormat::of_extension(extension));
+        let mime_type = format.map_or("", AssetFormat::mime_type);
+        Content::File(FileRef::new(name, mime_type, bytes))
+    }
+
+    pub fn bytes(&self) -> &[u8] {
+        match self {
+            Content::Text(text) => text.as_bytes(),
+            Content::File(file) => file.bytes(),
+        }
+    }
+}
+
+/// A package's `.dsn` document (08 §1.2). The assets and the vendored
+/// folders come with it from `folder::read_folder`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Package {
     /// The N of `desen N`.
