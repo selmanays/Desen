@@ -746,13 +746,12 @@ impl Checker<'_> {
 
     /// `structure.example` (03 §6): a record of the root's parameter values,
     /// or a list of named `desen::Example` records.
+    ///
+    /// Without a site (`check_value`) the checks that need the root's
+    /// parameters and page file are left out.
     fn example(&mut self, value: &Value, site: Option<Site>) {
         let cx = Cx::new(site, EventTy::Missing);
-        let Some(site) = site.filter(|_| !self.loose) else {
-            let stored = schema::entry("structure.example").and_then(|e| e.ty).and_then(sig::plain_type);
-            self.expr(value, stored.as_ref(), &cx);
-            return;
-        };
+        let site = site.filter(|_| !self.loose);
         let Some(items) = list_items(value) else {
             match record_entries(value) {
                 Some(entries) => self.example_arguments(&entries, site, &cx),
@@ -784,6 +783,7 @@ impl Checker<'_> {
                         Value::Symbol(name) => names.push(name.clone()),
                         _ => self.report("D2406", "An example's `name` is a name.", At::Value(v)),
                     },
+                    "arguments" if v.is_none() => {}
                     "arguments" => match record_entries(v) {
                         Some(entries) => self.example_arguments(&entries, site, &cx),
                         None => self.report(
@@ -792,12 +792,14 @@ impl Checker<'_> {
                             At::Value(v),
                         ),
                     },
+                    "states" if v.is_none() => {}
                     "states" => match record_entries(v) {
                         Some(entries) => self.example_states(&entries, site, &cx),
                         None => {
                             self.report("D2406", "An example's `states` is a map of states.", At::Value(v))
                         }
                     },
+                    "forced" if v.is_none() => {}
                     "forced" => match record_entries(v) {
                         Some(entries) => self.example_forced(&entries, site, &cx),
                         None => {
@@ -819,8 +821,15 @@ impl Checker<'_> {
 
     /// The fields of a record-form example or of an example's `arguments`
     /// against the root's parameters (03 §6 item 3).
-    fn example_arguments(&mut self, entries: &[(Rc<str>, Value)], site: Site, cx: &Cx) {
-        let Some(info) = self.model.and_then(|m| m.thing(site.tree, site.thing)) else { return };
+    fn example_arguments(&mut self, entries: &[(Rc<str>, Value)], site: Option<Site>, cx: &Cx) {
+        let Some((site, info)) =
+            site.and_then(|site| Some((site, self.model?.thing(site.tree, site.thing)?)))
+        else {
+            for (_, v) in entries {
+                self.expr(v, None, cx);
+            }
+            return;
+        };
         let mut fields: Vec<(Rc<str>, Type)> = Vec::new();
         for (index, decl) in info.decls.iter().enumerate() {
             if decl.kind == DeclKind::Parameter {
@@ -844,8 +853,12 @@ impl Checker<'_> {
     /// An example's `states`: `"<path>@state.local:$x"` keys, each value of
     /// its entry's type (03 §6 items 6–7). A key naming no `state.local`
     /// entry written on a thing of the page file is D3806.
-    fn example_states(&mut self, entries: &[(Rc<str>, Value)], site: Site, cx: &Cx) {
+    fn example_states(&mut self, entries: &[(Rc<str>, Value)], site: Option<Site>, cx: &Cx) {
         for (key, v) in entries {
+            let Some(site) = site else {
+                self.expr(v, None, cx);
+                continue;
+            };
             let local = key.split_once('@').and_then(|(path, member)| {
                 let name = crate::syntax::identity::unescape(member.strip_prefix("state.local:$")?)?;
                 let thing = self.example_thing(site, path)?;
@@ -872,9 +885,12 @@ impl Checker<'_> {
 
     /// An example's `forced`: `"<path>"` or `"*"` keys, each a map of
     /// readout paths to values of the readout's type (03 §6 items 6–7).
-    fn example_forced(&mut self, entries: &[(Rc<str>, Value)], site: Site, cx: &Cx) {
+    fn example_forced(&mut self, entries: &[(Rc<str>, Value)], site: Option<Site>, cx: &Cx) {
         for (key, readouts) in entries {
-            if &**key != "*" && self.example_thing(site, key).is_none() {
+            if let Some(site) = site
+                && &**key != "*"
+                && self.example_thing(site, key).is_none()
+            {
                 self.report(
                     "D3806",
                     format!("`{key}` names no thing written in this page; the canvas ignores it."),
@@ -914,24 +930,25 @@ impl Checker<'_> {
     }
 
     /// The thing of the page file an example path names (03 §6 item 6):
-    /// the root's name, then child names; a copy key after a step is not
-    /// checked, since it depends on data.
+    /// the root's name, then child names. A step carries a copy key exactly
+    /// when its thing has `structure.each`; the key itself depends on data
+    /// and is not checked.
     fn example_thing(&self, site: Site, path: &str) -> Option<u32> {
         let tree = self.model?.trees.get(site.tree)?;
-        let mut steps = path.split('/').map(|step| step.split_once('[').map_or(step, |(name, _)| name));
-        let mut at = site.thing;
-        if steps.next()? != tree.info(at)?.thing.name {
-            return None;
+        let mut at: Option<u32> = None;
+        for step in path.split('/') {
+            let (name, keyed) = step.split_once('[').map_or((step, false), |(name, _)| (name, true));
+            let named = |id: &u32| tree.info(*id).is_some_and(|i| i.thing.name == name);
+            let found = match at {
+                None => Some(site.thing).filter(named)?,
+                Some(parent) => tree.info(parent)?.thing.children.iter().map(|c| c.0).find(named)?,
+            };
+            if tree.info(found)?.each.is_some() != keyed {
+                return None;
+            }
+            at = Some(found);
         }
-        for step in steps {
-            let thing = tree.info(at)?.thing;
-            at = thing
-                .children
-                .iter()
-                .map(|c| c.0)
-                .find(|c| tree.info(*c).is_some_and(|i| i.thing.name == step))?;
-        }
-        Some(at)
+        at
     }
 
     // ---- Declarations ------------------------------------------------------

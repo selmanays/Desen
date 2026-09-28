@@ -605,15 +605,17 @@ fn tab_example(example: &str) -> Vec<Diagnostic> {
     let tab = format!(
         "thing tab\n  state.local: {{ $text = \"\" }}\n  structure.template: true\n  \
          structure.parameters: {{ $label: text, $active: boolean = false }}\n  structure.example: {example}\n\n  \
-         thing field\n    state.local: {{ $error: text? }}\n"
+         thing field\n    state.local: {{ $error: text? }}\n\n  \
+         thing list\n    state.local: {{ $n = 0 }}\n    structure.each: [\"a\", \"b\"]\n"
     );
     run(&[("screens/home.dsn", "thing home\n"), ("templates/tab.dsn", &tab)])
 }
 
+/// The example gives exactly one diagnostic, `code`.
 fn expect_tab_example(code: &str, example: &str) {
     let found = tab_example(example);
-    assert!(found.iter().any(|d| d.code == code), "expected {code} for {example}, got:\n{}", show(&found));
-    assert!(!found.iter().any(|d| d.code.starts_with("D0")), "parse error:\n{}", show(&found));
+    let codes: Vec<&str> = found.iter().map(|d| d.code).collect();
+    assert_eq!(codes, [code], "for {example}:\n{}", show(&found));
 }
 
 #[test]
@@ -623,7 +625,9 @@ fn a_list_example_is_checked_like_a_scope() {
                 \"Bad\" }, forced: { tab: { interaction.pointer.hovered: true }, \"tab/field\": { \
                 geometry.space.bounds: { x: 0, y: 0, width: 10, height: 10 } }, \"*\": { \
                 interaction.pointer.pressed: false } } }, { name: at, arguments: { label: \"At\" }, \
-                states: { \"tab/field[\\\"a\\\"]@state.local:$error\": none } }]";
+                states: { \"tab/list[\\\"a\\\"]@state.local:$n\": 1 }, forced: { \
+                \"tab/list[\\\"b\\\"]\": { interaction.pointer.hovered: true } } }, { name: plain, \
+                arguments: none, states: none, forced: none }]";
     let found = tab_example(good);
     assert!(found.is_empty(), "{}", show(&found));
     let args = "arguments: { label: \"A\" }";
@@ -662,6 +666,16 @@ fn a_list_example_is_checked_like_a_scope() {
         &format!("[{{ name: a, {args}, states: {{ \"tab@state.local:$error\": none }} }}]"),
     );
     expect_tab_example("D3806", &format!("[{{ name: a, {args}, states: {{ \"tab\": 1 }} }}]"));
+    // A step carries a copy key exactly when its thing is repeated.
+    expect_tab_example(
+        "D3806",
+        &format!("[{{ name: a, {args}, states: {{ \"tab/list@state.local:$n\": 1 }} }}]"),
+    );
+    expect_tab_example(
+        "D3806",
+        &format!("[{{ name: a, {args}, states: {{ \"tab/field[\\\"q\\\"]@state.local:$error\": none }} }}]"),
+    );
+    expect_tab_example("D3806", &format!("[{{ name: a, {args}, forced: {{ \"tab[\\\"k\\\"]\": {{}} }} }}]"));
     expect_tab_example("D2110", "[{ name: a, arguments: { label: $text } }]");
     expect_tab_example("D2110", "[{ name: a, arguments: { label: format-time(now(), \"yyyy\") } }]");
     // D3806 is a warning: the canvas ignores the key.
@@ -675,6 +689,17 @@ fn a_list_example_is_checked_like_a_scope() {
     // An error names the line, so the canvas drops it whole (08 §11.1 item 1).
     let named = tab_example("[{ name: a, arguments: { label: 1 } }]");
     assert!(named.iter().any(|d| d.identity.as_deref() == Some("templates/tab.dsn#tab@structure.example")));
+    // Without a site (`check-value`) the checks that need no page are the
+    // same.
+    let codes = |source: &str| -> Vec<&str> {
+        check_value("structure.example", source).diagnostics.iter().map(|d| d.code).collect()
+    };
+    assert_eq!(codes("[{ name: a }, { name: a }]"), ["D3805"]);
+    assert_eq!(codes("[{ arguments: {} }]"), ["D2406"]);
+    assert_eq!(codes("[{ name: a, forced: { x: { appearance.fill.color: #FFFFFF } } }]"), ["D2104"]);
+    assert_eq!(codes("[{ name: a, forced: { x: { interaction.pointer.hovered: 1 } } }]"), ["D2406"]);
+    assert_eq!(codes("[{ name: a, arguments: none, states: none, forced: none }]"), Vec::<&str>::new());
+    assert_eq!(codes("{ label: \"A\" }"), Vec::<&str>::new());
     // Only a template or screen root has examples, in either form.
     expect_card("D3801", "  thing c\n    structure.example: [{ name: a }]\n");
     // A screen root's examples.
@@ -703,7 +728,7 @@ fn d3804_is_reported_per_example() {
             (
                 "templates/card.dsn",
                 &format!(
-                    "thing card\n  structure.template: true\n  structure.parameters: {{ $t: thing, $u: thing }}\n  \
+                    "thing card\n  structure.template: true\n  structure.parameters: {{ $t: symbol, $u: symbol }}\n  \
                      structure.example: {example}\n"
                 ),
             ),
@@ -712,17 +737,23 @@ fn d3804_is_reported_per_example() {
     let messages = |found: &[Diagnostic]| -> Vec<String> {
         found.iter().filter(|d| d.code == "D3804").map(|d| d.message.clone()).collect()
     };
-    // `a` gives no value to either parameter, `b` to one: three drawings
-    // without children, each reported.
+    // An open `symbol` has no zero value. `a` gives neither parameter a
+    // value, `b` gives `$t` one, and `none` gives none, so `c` gives
+    // neither: each drawing without children is reported.
     let found = template(
-        "[{ name: a }, { name: b, arguments: { t: none } }, { name: c, arguments: { t: none, u: none } }]",
+        "[{ name: a }, { name: b, arguments: { t: x } }, { name: c, arguments: { t: none, u: none } }]",
     );
     let found = messages(&found);
-    assert_eq!(found.len(), 3, "{found:?}");
-    assert!(found.iter().filter(|m| m.contains("example `a`")).count() == 2, "{found:?}");
+    assert_eq!(found.len(), 5, "{found:?}");
+    assert_eq!(found.iter().filter(|m| m.contains("example `a`")).count(), 2, "{found:?}");
+    assert_eq!(found.iter().filter(|m| m.contains("example `b`")).count(), 1, "{found:?}");
     assert!(found.iter().any(|m| m.contains("`$u`") && m.contains("example `b`")), "{found:?}");
-    // No examples: the root is drawn once.
+    assert_eq!(found.iter().filter(|m| m.contains("example `c`")).count(), 2, "{found:?}");
+    // No examples, or a record that gives only `none`: the root is drawn
+    // once.
     assert_eq!(messages(&template("[]")).len(), 2);
+    assert_eq!(messages(&template("{ t: none }")).len(), 2);
+    assert_eq!(messages(&template("{ t: x, u: y }")).len(), 0);
 }
 
 /// A parameter type that is `any` only because a name in it does not

@@ -327,10 +327,10 @@ Bir tıklamada önce template'in `interaction.pointer.click: emit press` satır�
 7. **Kontroller.**
    - Bir root'un iki örneği aynı adı taşımaz (D3805). Bir örneğin bilinmeyen bir alanı D2401, `name`'i olmayan bir örnek D2406'dır.
    - `states`'teki bir değerin beklenen type'ı entry'nin type'ı, `forced`'dakinin readout'un type'ıdır; uymayan değer D2406'dır. `forced`'da readout olmayan bir path D2104, bilinmeyen bir path D2102'dir.
-   - Page dosyasında yazılmış bir thing'i ya da o thing'de yazılmış bir `state.local` entry'sini adlandırmayan bir key D3806 uyarısıdır ve çizimde etkisizdir. Copy key'leri data'ya bağlı olduğundan kontrol edilmez.
+   - Page dosyasında yazılmış bir thing'i ya da o thing'de yazılmış bir `state.local` entry'sini adlandırmayan bir key D3806 uyarısıdır ve çizimde etkisizdir. Bir adım copy key'ini tam olarak thing'i `structure.each` taşıdığında taşır; taşımayan ya da gereksiz taşıyan bir yol da D3806'dır. Copy key'lerinin değeri data'ya bağlı olduğundan kontrol edilmez.
 8. **Anlamı sadece editor'dedir:** page'in canvas'ı ([08](08-document-editor.md) §8.2, §9) ve yeni bir instance'ın required argument'larına başlangıç değeri (§4.2 madde 9). Runtime'da ve instance'larda hiçbir etkisi yoktur; yazılmış bir argument satırı `structure.example` sonra değişse de değişmez. Argument satırları sadece instance'larda yazılır. Bir örneğin state'i bir sunumdur, bir eylem değildir: hiçbir şey çalıştırmaz ve hiçbir şey açmaz.
 9. **Parameter değerleri.** Bir örneğin çiziminde her parameter değerini bu sırayla alır:
-   1. örneğin `arguments`'ındaki, record biçiminde record'daki alanı;
+   1. örneğin `arguments`'ındaki, record biçiminde record'daki, `none` olmayan alanı;
    2. default'u;
    3. optional ise `none`;
    4. type'ının zero value'su ([05](05-expressions-types-functions.md)).

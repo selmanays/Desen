@@ -879,7 +879,8 @@ impl<'a> Checker<'a> {
         }
     }
 
-    /// D3804: a required parameter that an example gives no value and whose
+    /// D3804: a required parameter that an example gives no value (`none`
+    /// gives none, 03 §6 item 9) and whose
     /// type has no zero value (03 §6 item 9), once for each example; a root
     /// without examples is drawn once without arguments.
     fn example_coverage(&mut self, site: Site, info: &ThingInfo<'_>) {
@@ -889,7 +890,7 @@ impl<'a> Checker<'a> {
         type Given = (Option<Rc<str>>, Vec<Rc<str>>);
         let examples: Vec<Given> = if items.is_empty() {
             let given = line.and_then(record_entries).unwrap_or_default();
-            vec![(None, given.into_iter().map(|(k, _)| k).collect())]
+            vec![(None, given_values(given))]
         } else {
             items
                 .iter()
@@ -901,7 +902,7 @@ impl<'a> Checker<'a> {
                         _ => None,
                     };
                     let given = get("arguments").and_then(record_entries).unwrap_or_default();
-                    (name, given.into_iter().map(|(k, _)| k).collect())
+                    (name, given_values(given))
                 })
                 .collect()
         };
@@ -1269,4 +1270,10 @@ fn reaches(edges: &BTreeMap<usize, Vec<(usize, u32)>>, from: usize, to: usize) -
         }
     }
     false
+}
+
+/// The fields of an example's arguments that give a value: `none` is no
+/// value (03 §6 item 9).
+fn given_values(fields: Vec<(Rc<str>, Value)>) -> Vec<Rc<str>> {
+    fields.into_iter().filter(|(_, v)| !v.is_none()).map(|(k, _)| k).collect()
 }

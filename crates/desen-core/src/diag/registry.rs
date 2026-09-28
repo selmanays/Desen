@@ -169,7 +169,7 @@ pub(super) static REGISTRY: &[CodeInfo] = &[
     CodeInfo { code: "D3801", severity: Severity::Error, stage: Stage::Check, meaning: "`structure.example` on a thing that is not the root of a template or screen file." },
     CodeInfo { code: "D3804", severity: Severity::Warning, stage: Stage::Check, meaning: "A template or screen root with a required parameter that one of its examples, or the single drawing of a root without examples, gives no value and whose type has no zero value; that drawing shows the root without children." },
     CodeInfo { code: "D3805", severity: Severity::Error, stage: Stage::Check, meaning: "Two examples of one root with the same name." },
-    CodeInfo { code: "D3806", severity: Severity::Warning, stage: Stage::Check, meaning: "An example key the page cannot apply: a path that names no thing written in the page file, or a state that is not a `state.local` entry written on that thing; the canvas ignores it." },
+    CodeInfo { code: "D3806", severity: Severity::Warning, stage: Stage::Check, meaning: "An example key the page cannot apply: a path that names no thing written in the page file (a step with a copy key on a thing without `structure.each`, or without one on a thing with it, included), or a state that is not a `state.local` entry written on that thing; the canvas ignores it." },
     CodeInfo { code: "D4001", severity: Severity::Error, stage: Stage::Check, meaning: "An unreachable type in `contract.dsn`." },
     CodeInfo { code: "D4002", severity: Severity::Error, stage: Stage::Check, meaning: "A contract member that uses a type from `types.dsn`." },
     CodeInfo { code: "D4003", severity: Severity::Error, stage: Stage::Check, meaning: "A duplicate contract parameter." },
