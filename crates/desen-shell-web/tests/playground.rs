@@ -567,13 +567,17 @@ impl Direct {
         state(self.tree().node(&row), "selected").map(str::to_string)
     }
 
-    /// The selection mark's box in the viewport, when it shows: its 1 px
-    /// blue border is drawn at the top and left edges of the box. They are
-    /// looked at near the top-left corner, which stays in sight when the
-    /// box reaches past the canvas.
+    /// The selection mark's box in the viewport, when it shows.
     fn mark(&self) -> Option<desen_core::layout::Rect> {
         let mark = self.engine.find(&format!("{ROOT}/stage/overlay/selection"))?;
         let b = self.engine.bounds(mark).filter(|b| b.width > 2.0 && b.height > 2.0)?;
+        self.outlined(b).then_some(b)
+    }
+
+    /// Whether a 1 px blue border is drawn at the top and left edges of a
+    /// viewport box. They are looked at near the top-left corner, which
+    /// stays in sight when the box reaches past the canvas.
+    fn outlined(&self, b: desen_core::layout::Rect) -> bool {
         // An edge between pixels is spread over the two it touches.
         let blue = |x: u32, y: u32| {
             let [r, g, b, _] = pixel(&self.pixels, x, y);
@@ -583,7 +587,7 @@ impl Direct {
         let along = ((b.x + (b.width / 2.0).min(8.0)) as u32, (b.y + (b.height / 2.0).min(8.0)) as u32);
         let top = blue(along.0, y) || blue(along.0, y + 1);
         let left = blue(x, along.1) || blue(x + 1, along.1);
-        (top && left).then_some(b)
+        top && left
     }
 
     /// Ticks until the frame no longer changes: scrollbars have faded and
@@ -890,6 +894,180 @@ fn a_filling_root_fills_the_canvas_and_follows_the_window() {
     assert!(smaller < width && lower < height, "the canvas shrank: {smaller}x{lower}");
     assert_eq!(b, (40.0, 40.0, smaller, lower));
     assert_eq!(text, format!("{smaller}x{lower}"));
+}
+
+/// The identities of the things the canvas holds directly: the boards that
+/// draw the open page's roots, one for each example.
+fn boards(p: &Direct) -> Vec<String> {
+    let under = format!("{ROOT}/stage/workspace/");
+    p.engine
+        .pipeline()
+        .things()
+        .filter_map(|t| p.engine.identity(t).map(|i| i.to_string()))
+        .filter(|i| i.strip_prefix(&under).is_some_and(|rest| !rest.contains('/')))
+        .collect()
+}
+
+const SELECTION_MARK: &str = "templates/selection-mark.dsn#selection-mark";
+
+/// 08 §9.5 items 1–2, §6.2 item 2: a page draws its root once for each
+/// example, in example order, left to right, 80 px apart and their tops
+/// aligned, with nothing of the editor's between or around them. Each
+/// root's identity carries its example's name. The selection frame's own
+/// page shows its `frame`, a 160 × 96 blue outline, and its `point`, an
+/// 8 × 8 square; Layers lists the page's tree once.
+#[test]
+fn a_page_draws_each_example_side_by_side() {
+    let mut p = Direct::start();
+    let row = p.page_row("selection-mark");
+    p.press(row);
+    p.settle();
+    p.save("playground-selection-mark-page");
+    let (frame, point) = (format!("{SELECTION_MARK}[frame]"), format!("{SELECTION_MARK}[point]"));
+    let board = |root: &str| format!("{ROOT}/stage/workspace/board{}", key(root));
+    assert_eq!(boards(&p), [board(&frame), board(&point)]);
+    let canvas = p.engine.bounds(p.engine.find(&format!("{ROOT}/stage/workspace")).unwrap()).unwrap();
+    let in_canvas = |b: desen_core::layout::Rect| (b.x - canvas.x, b.y - canvas.y, b.width, b.height);
+    let f = p.engine.bounds(p.drawn(&frame, &frame)).unwrap();
+    let q = p.engine.bounds(p.drawn(&point, &point)).unwrap();
+    assert_eq!(in_canvas(f), (40.0, 40.0, 160.0, 96.0));
+    assert_eq!(in_canvas(q), (40.0 + 160.0 + 80.0, 40.0, 8.0, 8.0));
+    assert!(p.outlined(f) && p.outlined(q), "both examples are drawn");
+    // Between the roots and inside the frame, the plain canvas.
+    for (x, y) in [(f.x + 80.0, f.y + 48.0), (f.x + f.width + 40.0, f.y + 4.0)] {
+        assert_eq!(pixel(&p.pixels, x as u32, y as u32), [0xED, 0xED, 0xED, 255], "the canvas at ({x}, {y})");
+    }
+    assert_eq!(layer_names(&p), ["selection-mark"]);
+    assert_eq!(p.mark(), None, "nothing is selected");
+}
+
+/// A template of a test package with two examples: `off`, white, and `on`,
+/// yellow; each holds a `label`.
+const CHIP: (&str, &str) = (
+    "templates/chip.dsn",
+    "thing chip\n  layout.distribution.padding: 8\n  appearance.fill.color: $on ? #FFD600 : #FFFFFF\n  \
+     structure.template: true\n  structure.parameters: { $on: boolean = false }\n  \
+     structure.example: [{ name: off }, { name: on, arguments: { on: true } }]\n\n  \
+     thing label\n    content.text.value: \"chip\"\n",
+);
+
+const CHIP_ROOT: &str = "templates/chip.dsn#chip";
+
+/// 08 §9.5 item 4, §9.4: a click selects the node in the example it hits,
+/// and the frame is around that node alone. Both examples are drawn from
+/// the same document things, so the edited node is the same (08 §8.2 item
+/// 4); a click beside the roots selects nothing.
+#[test]
+fn a_click_selects_the_node_in_the_example_clicked() {
+    let mut p = Direct::start_with(archive_with(&[CHIP]));
+    let row = p.page_row("chip");
+    p.press(row);
+    let (off, on) = (format!("{CHIP_ROOT}[off]"), format!("{CHIP_ROOT}[on]"));
+    let label_on = p.drawn(&on, &format!("{on}/label"));
+    let label_off = p.drawn(&off, &format!("{off}/label"));
+    let root_on = p.engine.bounds(p.drawn(&on, &on)).unwrap();
+    assert_eq!(
+        pixel(&p.pixels, root_on.x as u32 + 2, root_on.y as u32 + 2),
+        [0xFF, 0xD6, 0x00, 255],
+        "`on` is yellow"
+    );
+    p.press(label_on);
+    p.save("playground-chip-on-label");
+    assert_eq!(p.mark(), p.engine.bounds(label_on), "the frame is around the label of `on`");
+    assert!(!p.outlined(p.engine.bounds(label_off).unwrap()), "and not around the label of `off`");
+    assert_eq!(p.highlighted(&format!("{CHIP_ROOT}/label")).as_deref(), Some("true"));
+    assert_eq!(p.field_value("content.text.value").as_deref(), Some("\"chip\""));
+    // The root of `off`, beside its label.
+    let root_off = p.drawn(&off, &off);
+    let b = p.engine.bounds(root_off).unwrap();
+    p.click((b.x + 3.0) as f32, (b.y + 3.0) as f32);
+    p.tick();
+    assert_eq!(p.mark(), p.engine.bounds(root_off), "the root of `off`");
+    assert_eq!(p.highlighted(CHIP_ROOT).as_deref(), Some("true"));
+    // Beside both roots: nothing.
+    p.click((root_on.x + root_on.width + 40.0) as f32, (root_on.y + 3.0) as f32);
+    p.tick();
+    assert_eq!(p.mark(), None);
+    assert!(p.engine.find(&format!("{ROOT}/properties-panel")).is_none(), "the selection is cleared");
+}
+
+/// 08 §9.5 item 4, §8.2 item 5: Layers shows the page's tree once, and its
+/// row selects the thing's canvas node in the first example; the frame
+/// follows the node, in that example alone.
+#[test]
+fn a_layers_row_selects_the_thing_in_the_first_example() {
+    let mut p = Direct::start_with(archive_with(&[CHIP]));
+    let row = p.page_row("chip");
+    p.press(row);
+    assert_eq!(layer_names(&p), ["chip", "label"]);
+    let (off, on) = (format!("{CHIP_ROOT}[off]"), format!("{CHIP_ROOT}[on]"));
+    p.select(&format!("{CHIP_ROOT}/label"));
+    let first = p.drawn(&off, &format!("{off}/label"));
+    let second = p.drawn(&on, &format!("{on}/label"));
+    assert_eq!(p.mark(), p.engine.bounds(first), "the label of the first example");
+    assert!(!p.outlined(p.engine.bounds(second).unwrap()), "and not the second's");
+    p.select(CHIP_ROOT);
+    assert_eq!(p.mark(), p.engine.bounds(p.drawn(&off, &off)), "the root of the first example");
+}
+
+/// 08 §9.4, criterion (d) of the MVP 1 plan: the selection frame is an
+/// ordinary instance of the `selection-mark` template, whose own page shows
+/// its examples. It is there only while a canvas node is selected, and its
+/// pixels follow that node's box.
+#[test]
+fn the_selection_frame_is_an_instance_of_selection_mark() {
+    let mut p = Direct::start();
+    let frame = format!("{ROOT}/stage/overlay/selection");
+    assert!(p.engine.find(&frame).is_none(), "no frame while nothing is selected");
+    let title = thing("sidebar/pages-panel/header/title");
+    let drawn = p.drawn(ROOT, &title);
+    p.press(drawn);
+    let b = p.engine.bounds(drawn).unwrap();
+    assert_eq!(p.mark(), Some(b));
+    assert_eq!(p.engine.bounds(p.engine.find(&frame).unwrap()), Some(b), "the frame is the node's box");
+    // Another node: the frame follows it.
+    let layers = p.drawn(ROOT, &thing("sidebar/layers-panel/title"));
+    p.press(layers);
+    assert_eq!(p.mark(), p.engine.bounds(layers));
+    assert!(!p.outlined(b), "the old box is no longer framed");
+    // The document's `overlay/selection` is the template's instance, and
+    // its box is its argument.
+    p.select(&thing("stage/overlay/selection"));
+    assert_eq!(p.field_value("structure.instance").as_deref(), Some("selection-mark"));
+    assert_eq!(p.row_value("box").as_deref(), Some("$box ?? rect(0, 0, 0, 0)"));
+    assert!(p.engine.find(&frame).is_none(), "a document thing has no frame");
+}
+
+/// A screen of a test package whose root fills its window, with two
+/// examples.
+const FILLING_TWICE: (&str, &str) = (
+    "screens/filling-twice.dsn",
+    "thing filling-twice\n  geometry.size: fill\n  appearance.fill.color: #FFFFFF\n  \
+     structure.example: [{ name: first }, { name: second }]\n\n  thing size\n    \
+     content.text.value: \"{self.responsive.viewport.width}x{self.responsive.viewport.height}\"\n",
+);
+
+/// 08 §9.3 item 6, §9.5 item 2, schema/03 S3: the canvas scrolls on both
+/// axes, so a `fill` root takes the canvas's content box on both, in every
+/// example: the roots stand side by side, each as wide as the content box,
+/// and the second begins past the window's edge, where panning reaches it.
+/// Each reads the content box as its viewport.
+#[test]
+fn a_filling_root_fills_the_canvas_in_each_example() {
+    let mut p = Direct::start_with(archive_with(&[FILLING_TWICE]));
+    let row = p.page_row("filling-twice");
+    p.press(row);
+    let root = "screens/filling-twice.dsn#filling-twice";
+    let canvas = p.engine.bounds(p.engine.find(&format!("{ROOT}/stage/workspace")).unwrap()).unwrap();
+    let (width, height) = (canvas.width - 80.0, canvas.height - 80.0);
+    for (i, name) in ["first", "second"].iter().enumerate() {
+        let example = format!("{root}[{name}]");
+        let b = p.engine.bounds(p.drawn(&example, &example)).unwrap();
+        let x = 40.0 + i as f64 * (width + 80.0);
+        assert_eq!((b.x - canvas.x, b.y - canvas.y, b.width, b.height), (x, 40.0, width, height), "{name}");
+        let size = drawn_identity(&example, &format!("{example}/size"));
+        assert_eq!(p.tree().node(&size).name, format!("{width}x{height}"), "{name} reads the content box");
+    }
 }
 
 /// 08 §9.4 item 1: a node whose design passes the pointer through takes no
