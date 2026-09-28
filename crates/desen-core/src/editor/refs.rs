@@ -366,9 +366,7 @@ fn map_items(value: &Value, mut f: impl FnMut(&Value) -> Value) -> Value {
     match value {
         Value::List(items) => Value::list(items.iter().map(&mut f).collect()),
         Value::Expr(_) => match value.as_node() {
-            Some(Node::List { items }) => {
-                expr(Node::List { items: items.iter().map(f).collect() })
-            }
+            Some(Node::List { items }) => expr(Node::List { items: items.iter().map(f).collect() }),
             _ => value.clone(),
         },
         _ => value.clone(),
