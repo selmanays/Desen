@@ -320,8 +320,10 @@ pub fn navigation_history(screen: &str) -> Value {
 
 /// The fields a partial `desen::Environment` record (05 §4) writes, as an
 /// update over another environment: a missing or `none` field follows the
-/// environment under it. The record fits the type (a cast made it so).
-pub fn environment_update(env: &Value, under: &EnvironmentValues) -> EnvironmentUpdate {
+/// environment under it. A viewport is given for a box, which has no
+/// safe-area of its own: its insets are 0 unless the record gives them
+/// (08 §9.1 item 3). The record fits the type (a cast made it so).
+pub fn environment_update(env: &Value) -> EnvironmentUpdate {
     let field = |value: &Value, name: &str| -> Value {
         match value {
             Value::Record(r) => r.get(name).cloned().unwrap_or(Value::None),
@@ -353,7 +355,7 @@ pub fn environment_update(env: &Value, under: &EnvironmentValues) -> Environment
                 bottom: number(field(&insets, "bottom")).unwrap_or(0.0),
                 left: number(field(&insets, "left")).unwrap_or(0.0),
             },
-            _ => under.viewport.safe_area,
+            _ => Insets { top: 0.0, right: 0.0, bottom: 0.0, left: 0.0 },
         };
         out.viewport = Some(Viewport { width, height, safe_area });
     }
@@ -419,56 +421,41 @@ pub fn environment_update(env: &Value, under: &EnvironmentValues) -> Environment
     out
 }
 
-/// A `desen::Environment` record (05 §4) of the environment values.
-pub fn environment_record(env: &EnvironmentValues) -> Value {
-    let readouts = environment_readouts(env);
-    let get =
-        |path: &str| readouts.iter().find(|(p, _)| *p == path).map(|(_, v)| v.clone()).unwrap_or(Value::None);
-    record(vec![
-        (
-            "viewport",
-            record(vec![
-                ("width", get("responsive.viewport.width")),
-                ("height", get("responsive.viewport.height")),
-                ("safe-area", get("responsive.viewport.safe-area")),
-            ]),
-        ),
-        ("density", get("responsive.density")),
-        ("pointer", get("responsive.pointer")),
-        (
-            "input",
-            record(vec![
-                ("touch", get("responsive.input.touch")),
-                ("hover", get("responsive.input.hover")),
-                ("keyboard", get("responsive.input.keyboard")),
-                ("modality", get("responsive.input.modality")),
-            ]),
-        ),
-        (
-            "platform",
-            record(vec![("os", get("responsive.platform.os")), ("shell", get("responsive.platform.shell"))]),
-        ),
-        (
-            "preference",
-            record(vec![
-                ("color-scheme", get("responsive.preference.color-scheme")),
-                ("locale", get("responsive.preference.locale")),
-                ("direction", get("responsive.preference.direction")),
-                ("time-zone", get("responsive.preference.time-zone")),
-                ("reduced-motion", get("responsive.preference.reduced-motion")),
-                ("reduced-transparency", get("responsive.preference.reduced-transparency")),
-                ("contrast", get("responsive.preference.contrast")),
-                ("text-scale", get("responsive.preference.text-scale")),
-            ]),
-        ),
-        (
-            "window",
-            record(vec![
-                ("focused", get("system.window.focused")),
-                ("fullscreen", get("system.window.fullscreen")),
-            ]),
-        ),
-    ])
+/// Whether an environment readout of a drawing comes from the engine's
+/// environment under `update` rather than from `update` itself: every
+/// environment readout (`environment_readouts`) whose field the update
+/// does not give.
+pub fn from_engine(path: &str, update: &EnvironmentUpdate) -> bool {
+    let given = match path {
+        "responsive.viewport.width"
+        | "responsive.viewport.height"
+        | "responsive.viewport.safe-area"
+        | "responsive.orientation" => update.viewport.is_some(),
+        "responsive.density" => update.density.is_some(),
+        "responsive.pointer" => update.pointer.is_some(),
+        "responsive.input.touch" => update.touch.is_some(),
+        "responsive.input.hover" => update.hover.is_some(),
+        "responsive.input.keyboard" => update.keyboard.is_some(),
+        "responsive.input.modality" => update.modality.is_some(),
+        "responsive.platform.os" => update.os.is_some(),
+        "responsive.platform.shell" => update.shell.is_some(),
+        "responsive.preference.color-scheme" => update.color_scheme.is_some(),
+        "responsive.preference.locale" => update.locale.is_some(),
+        "responsive.preference.direction" => update.direction.is_some(),
+        "responsive.preference.time-zone" => update.time_zone.is_some(),
+        "responsive.preference.reduced-motion" => update.reduced_motion.is_some(),
+        "responsive.preference.reduced-transparency" => update.reduced_transparency.is_some(),
+        "responsive.preference.contrast" => update.contrast.is_some(),
+        "responsive.preference.text-scale" => update.text_scale.is_some(),
+        "system.window.focused" => update.window_focused.is_some(),
+        "system.window.fullscreen" => update.fullscreen.is_some(),
+        "system.permissions.camera"
+        | "system.permissions.microphone"
+        | "system.permissions.notifications"
+        | "system.clipboard.formats" => false,
+        _ => return false,
+    };
+    !given
 }
 
 #[cfg(test)]
@@ -510,7 +497,5 @@ mod tests {
         for (path, _) in &readouts {
             assert!(schema::readout(path).is_some(), "{path}");
         }
-        let Value::Record(env) = environment_record(&default_environment()) else { panic!() };
-        assert_eq!(env.len(), 7);
     }
 }

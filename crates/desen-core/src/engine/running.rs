@@ -15,7 +15,7 @@ use crate::compile::{CompileError, DefId};
 use crate::diag::Diagnostic;
 use crate::eval::{EvalError, EvalResult};
 use crate::layout;
-use crate::runtime::{self, BindSource, Effect, Host, LaunchOptions, Runtime, TaskResult};
+use crate::runtime::{self, BindSource, Effect, Host, LaunchOptions, Parents, Runtime, TaskResult};
 use crate::schema::Leaf;
 use crate::syntax::document::Package;
 use crate::value::{ThingRef, Value};
@@ -125,15 +125,57 @@ fn rect_value(r: layout::Rect) -> Value {
     record(&[("x", n(r.x)), ("y", n(r.y)), ("width", n(r.width)), ("height", n(r.height))])
 }
 
+impl Readouts<'_> {
+    /// A readout of a mounted thing the engine has not listed yet, so never
+    /// laid out (schema/00 §10.7): its `bounds` and `content` are a
+    /// zero-size rect at the content box origin of its nearest listed
+    /// ancestor, or at the viewport origin when it has none; its other
+    /// readouts have nothing to report.
+    fn unlisted(
+        &self,
+        thing: ThingRef,
+        path: &str,
+        args: &[Value],
+        parents: &Parents<'_>,
+    ) -> Option<EvalResult<Value>> {
+        if !matches!(path, "geometry.space.bounds" | "geometry.space.content") {
+            return None;
+        }
+        let mut ancestor = parents.parent(thing);
+        while let Some(at) = ancestor
+            && !self.names.ids.contains_key(&at)
+        {
+            ancestor = parents.parent(at);
+        }
+        let listed = ancestor.and_then(|at| self.names.ids.get(&at).copied());
+        let result = self
+            .space(args.first().unwrap_or(&Value::None))
+            .and_then(|space| self.geometry.unlisted(listed, space).map(rect_value).map_err(Readouts::error));
+        Some(result)
+    }
+}
+
 impl Host for Readouts<'_> {
-    fn readout_call(&mut self, thing: ThingRef, path: &str, args: &[Value]) -> Option<EvalResult<Value>> {
+    fn readout_call(
+        &mut self,
+        thing: ThingRef,
+        path: &str,
+        args: &[Value],
+        parents: &Parents<'_>,
+    ) -> Option<EvalResult<Value>> {
         let Some(&id) = self.names.ids.get(&thing) else {
-            return Some(Err(not_laid_out("A geometry readout")));
+            return self.unlisted(thing, path, args, parents);
         };
         match path {
             "geometry.space.bounds" => {
                 let result = self.space(args.first().unwrap_or(&Value::None)).and_then(|space| {
                     self.geometry.bounds(id, space).map(rect_value).map_err(Readouts::error)
+                });
+                Some(result)
+            }
+            "geometry.space.content" => {
+                let result = self.space(args.first().unwrap_or(&Value::None)).and_then(|space| {
+                    self.geometry.content(id, space).map(rect_value).map_err(Readouts::error)
                 });
                 Some(result)
             }

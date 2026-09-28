@@ -85,8 +85,8 @@ impl Harness {
     }
 }
 
-/// A layout stand-in: every thing's border box is the same rectangle, and
-/// space conversions shift by its origin.
+/// A layout stand-in: every thing's border box and content box are the same
+/// rectangle, and space conversions shift by its origin.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct BoxHost {
     pub x: f64,
@@ -110,9 +110,15 @@ pub(crate) fn record(fields: &[(&str, Value)]) -> Value {
 }
 
 impl Host for BoxHost {
-    fn readout_call(&mut self, _thing: ThingRef, path: &str, args: &[Value]) -> Option<EvalResult<Value>> {
+    fn readout_call(
+        &mut self,
+        _thing: ThingRef,
+        path: &str,
+        args: &[Value],
+        _parents: &crate::runtime::Parents<'_>,
+    ) -> Option<EvalResult<Value>> {
         match path {
-            "geometry.space.bounds" => Some(Ok(record(&[
+            "geometry.space.bounds" | "geometry.space.content" => Some(Ok(record(&[
                 ("x", Value::Number(self.x)),
                 ("y", Value::Number(self.y)),
                 ("width", Value::Number(self.width)),

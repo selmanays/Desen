@@ -5,7 +5,7 @@
 //! fakes. Each layout pass the pipeline lists the top layer's mounted
 //! things in tree pre-order, reads their resolved leaves, lays them out and
 //! writes the layout readouts back. Reads can evaluate expressions that call
-//! parameterized readouts (`geometry.space.bounds(s)`,
+//! parameterized readouts (`geometry.space.bounds(s)`, `content(s)`,
 //! `geometry.space.convert(p, a, b)`), so every call that may evaluate gets
 //! the [`Geometry`] of the last layout pass to answer them from (07 §7.2).
 
@@ -235,6 +235,37 @@ impl<'a> Geometry<'a> {
                 .map_err(|e| self.error(e, thing, &[space]));
         }
         let parent = *self.parents.get(&thing).ok_or(GeometryError::NotLaidOut(thing))?;
+        self.at_child_origin(thing, parent, space)
+    }
+
+    /// The `bounds` of a mounted thing that is not listed yet, never laid
+    /// out (schema/00 §10.7): a zero-size rect at the content box origin of
+    /// `parent`, its nearest listed ancestor, or at the viewport origin
+    /// for a thing with none, which is in a new tree's root.
+    pub fn unlisted(&self, parent: Option<ThingId>, space: Space) -> Result<Rect, GeometryError> {
+        let Some(parent) = parent else {
+            return match space {
+                Space::Thing(thing) => {
+                    let node = self.node(thing)?;
+                    let to = self.space(space)?;
+                    let from = SpaceRef::Space(layout::Space::Viewport);
+                    let p = self
+                        .layout
+                        .convert_point(self.tree, node, Point::ZERO, from, to)
+                        .map_err(|e| self.error(e, thing, &[space]))?;
+                    Ok(Rect::new(p.x, p.y, 0.0, 0.0))
+                }
+                // The viewport origin is the origin of every other space:
+                // a new tree has no scroller for `world`.
+                _ => Ok(Rect::ZERO),
+            };
+        };
+        self.at_child_origin(parent, parent, space)
+    }
+
+    /// A zero-size rect where `parent` places a child that has no layout
+    /// yet, in `space`; `thing` is the reader.
+    fn at_child_origin(&self, thing: ThingId, parent: ThingId, space: Space) -> Result<Rect, GeometryError> {
         let (reader, origin, from) = self.child_origin(parent)?;
         if space == Space::Local {
             return Ok(Rect::new(0.0, 0.0, 0.0, 0.0));
@@ -245,6 +276,22 @@ impl<'a> Geometry<'a> {
             .convert_point(self.tree, reader, origin, from, to)
             .map_err(|e| self.error(e, thing, &[space]))?;
         Ok(Rect::new(p.x, p.y, 0.0, 0.0))
+    }
+
+    /// `geometry.space.content(space)` read on `thing`: the content box of
+    /// what `bounds` reports. A mounted thing that was never laid out has
+    /// the zero-size rect `bounds` gives (schema/00 §10.7).
+    pub fn content(&self, thing: ThingId, space: Space) -> Result<Rect, GeometryError> {
+        if let Ok(node) = self.node(thing)
+            && self.layout.has_geometry(self.tree, node)
+        {
+            let space_ref = self.space(space)?;
+            return self
+                .layout
+                .content(self.tree, node, space_ref)
+                .map_err(|e| self.error(e, thing, &[space]));
+        }
+        self.bounds(thing, space)
     }
 
     /// Where `parent` places a child that has no layout yet: its content box

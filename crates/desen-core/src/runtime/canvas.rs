@@ -81,17 +81,18 @@ fn record(fields: Vec<(&str, Value)>) -> Value {
     Value::record(fields.into_iter().map(|(k, v)| (Rc::from(k), v)).collect::<Record>())
 }
 
-/// `expand(document, root, scope)`: the root's `desen::CanvasNode` and the
+/// `expand(document, root, scope)`: the root's `desen::CanvasNode`, the
 /// bytes of canonical text compiled for it, 0 when the cache had it
-/// (05 §14.8 item 1). `engine` is the environment of the engine that calls
-/// it, which the scope's `environment` fields override one by one; without
-/// one, DEFAULT_ENVIRONMENT (08 §9.1 item 3, 07 §17).
+/// (05 §14.8 item 1), and the environment readouts the drawing read from
+/// `engine`. `engine` is the environment of the engine that calls it, which
+/// the scope's `environment` fields override one by one; without one,
+/// DEFAULT_ENVIRONMENT (08 §9.1 item 3, 07 §17).
 pub(crate) fn expand(
     document: &Value,
     root: &str,
     scope: &Value,
     engine: Option<&EnvironmentValues>,
-) -> EvalResult<(Value, u64)> {
+) -> EvalResult<(Value, u64, Vec<&'static str>)> {
     let _nested = Nested::enter()?;
     let scope = read_scope(scope)?;
     let (compiled, bytes) = compile(document)?;
@@ -128,7 +129,7 @@ pub(crate) fn expand(
         _ => return Err(EvalError::new("R7005", "`scope.seed` must be a whole number from 0.")),
     };
     let mut environment = engine.cloned().unwrap_or_else(globals::default_environment);
-    let update = globals::environment_update(&field(&scope, "environment"), &environment);
+    let update = globals::environment_update(&field(&scope, "environment"));
     apply_update(&mut environment, &update);
 
     let mut rt = Runtime::with_program(program.clone());
@@ -141,7 +142,9 @@ pub(crate) fn expand(
     write_environment(&mut cx, g, &environment);
     let slot = mount::add_slot(&mut cx, g, None, None, def);
     let node = tree(&mut cx, g, slot, &compiled.diagnostics);
-    Ok((node, bytes))
+    let reads =
+        rt.w.environment_reads.iter().copied().filter(|path| globals::from_engine(path, &update)).collect();
+    Ok((node, bytes, reads))
 }
 
 /// `examples(document, root)` (05 §15.9): the names of the root's examples

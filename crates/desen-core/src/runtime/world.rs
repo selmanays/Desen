@@ -539,7 +539,11 @@ pub(crate) struct World {
     pub id_index: NodeId,
     /// Global readouts (environment, `system.window.*`), by path.
     pub globals: BTreeMap<&'static str, NodeId>,
-    pub environment: NodeId,
+    /// On the canvas, the global readouts its drawing read so far: the
+    /// environment readouts among them that the scope does not give are
+    /// what `expand` depends on in the engine that called it (08 §9.1
+    /// item 3).
+    pub environment_reads: BTreeSet<&'static str>,
     pub schema_entries: Option<Value>,
     pub schema_diagnostics: Option<Value>,
     /// `data.package.files`: the archive's entries until first read, then

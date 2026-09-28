@@ -31,6 +31,8 @@ pub(super) struct FakeThing {
     pub state: BTreeMap<String, Value>,
     /// `geometry.space.bounds` of this thing.
     pub bounds: Option<Value>,
+    /// `geometry.space.content` of this thing.
+    pub content: Option<Value>,
 }
 
 pub(super) struct Types {
@@ -179,6 +181,7 @@ impl Env for FakeEnv {
         let thing = self.thing(thing)?;
         match path {
             "geometry.space.bounds" => Ok(thing.bounds.clone().unwrap_or(Value::None)),
+            "geometry.space.content" => Ok(thing.content.clone().unwrap_or(Value::None)),
             // Converting moves points by 1000 per call, enough to see it ran.
             "geometry.space.convert" => match args.first() {
                 Some(Value::Record(p)) => {
