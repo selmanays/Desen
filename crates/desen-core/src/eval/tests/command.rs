@@ -324,6 +324,34 @@ fn run_command_checks_its_arguments_and_costs_what_it_checks() {
     assert!(env.steps >= 2 * (bytes / 16), "the result is checked too: {} steps", env.steps);
 }
 
+/// 05 §15.9: what `run-command` costs does not depend on the engine's
+/// caches. Three commands in a row cost the same steps each on a cold
+/// cache and on one that has checked every document before.
+#[test]
+fn run_command_costs_do_not_depend_on_the_cache() {
+    let commands = [
+        format!("{{ op: set, target: \"{FRAME}@geometry.size.width\", value: 11 }}"),
+        format!("{{ op: set, target: \"{FRAME}@geometry.size.width\", value: 12 }}"),
+        format!("{{ op: remove, target: \"{FRAME}@geometry.size.width\" }}"),
+    ];
+    let steps = || {
+        let mut document = document();
+        let mut steps = Vec::new();
+        for command in &commands {
+            let mut env = FakeEnv::new().var("document", document.clone());
+            let result = run_in(&mut env, &format!("run-command($document, {command})")).unwrap();
+            assert_eq!(field(&result, "refusal"), Value::None, "{command}");
+            steps.push(env.steps);
+            document = field(&result, "document");
+        }
+        steps
+    };
+    crate::check::clear_cache();
+    let cold = steps();
+    let warm = steps();
+    assert_eq!(cold, warm);
+}
+
 /// `run-command($document, <command>, <selection>, <page>)`: the page open
 /// after the command.
 fn page_after(document: &Value, command: &str, page: &str) -> (Value, Value) {

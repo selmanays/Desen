@@ -22,9 +22,7 @@ fn place(d: &Diagnostic) -> &str {
 
 impl Errors {
     pub fn of(document: &Package) -> Self {
-        Errors {
-            list: crate::check::check_package(document).into_iter().filter(Diagnostic::is_error).collect(),
-        }
+        Errors { list: crate::check::checked(document).iter().filter(|d| d.is_error()).cloned().collect() }
     }
 
     pub fn list(&self) -> &[Diagnostic] {

@@ -10,6 +10,10 @@
 //! key, checked without a package, so names are `any`; `CheckedValue::
 //! to_value` is the `{ value, diagnostics }` record the language sees.
 //! `package_types` gives a package's named types for the runtime's casts.
+//! `checked` is `check_package` through a small cache of the last
+//! documents checked on this thread, for callers that check the same
+//! document again (the editor after every command, 08 §8.1 item 3, and the
+//! canvas).
 //!
 //! The checker works on the normal form N(d) of the document (08 §5): it
 //! reports D6202 where the document differs from it and checks N(d), whose
@@ -45,6 +49,7 @@ mod value;
 #[cfg(test)]
 mod tests;
 
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
@@ -67,7 +72,55 @@ use sig::PayloadField;
 
 /// Checks a package document (`check` of 05 §15.9 without bindings).
 pub fn check_package(package: &Package) -> Vec<Diagnostic> {
+    #[cfg(test)]
+    CHECKS.with(|n| n.set(n.get() + 1));
     package::check(package)
+}
+
+/// How many checked documents the cache keeps, the most recent first.
+const CACHE_SIZE: usize = 4;
+
+thread_local! {
+    /// The last documents checked by `checked` and their diagnostics. A
+    /// document is its own key: the check reads the document as written
+    /// (D6202 compares it with its normal form), so two documents with
+    /// the same canonical text may check differently.
+    static CACHE: RefCell<Vec<(Package, Rc<[Diagnostic]>)>> = const { RefCell::new(Vec::new()) };
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many times `check_package` ran on this thread.
+    pub(crate) static CHECKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Empties this thread's cache of checked documents.
+#[cfg(test)]
+pub(crate) fn clear_cache() {
+    CACHE.with(|cache| cache.borrow_mut().clear());
+}
+
+/// `check_package(package)`, from the cache when this thread checked an
+/// equal document among the last ones.
+pub(crate) fn checked(package: &Package) -> Rc<[Diagnostic]> {
+    let found = CACHE.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        let at = cache.iter().position(|(key, _)| key == package)?;
+        let entry = cache.remove(at);
+        let found = entry.1.clone();
+        cache.insert(0, entry);
+        Some(found)
+    });
+    if let Some(found) = found {
+        return found;
+    }
+    let diagnostics: Rc<[Diagnostic]> = check_package(package).into();
+    CACHE.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        cache.insert(0, (package.clone(), diagnostics.clone()));
+        cache.truncate(CACHE_SIZE);
+    });
+    diagnostics
 }
 
 /// Where a diagnostic points.

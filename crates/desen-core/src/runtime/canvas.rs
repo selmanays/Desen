@@ -37,7 +37,7 @@ const CACHE_SIZE: usize = 8;
 struct Compiled {
     program: Rc<Program>,
     /// The check diagnostics of the document as written.
-    diagnostics: Vec<Diagnostic>,
+    diagnostics: Rc<[Diagnostic]>,
 }
 
 /// EMBED_DEPTH (07 §16, 08 §9.1 item 7): how many canvases may nest. An
@@ -205,7 +205,7 @@ fn compile(document: &Value) -> EvalResult<(Rc<Compiled>, u64)> {
     }) {
         return Ok((found, 0));
     }
-    let diagnostics = crate::check::check_package(&written.package);
+    let diagnostics = crate::check::checked(&written.package);
     let sanitized = crate::compile::faulty::sanitize(&written.package, &diagnostics);
     let program = Rc::new(Program::for_canvas(&sanitized, &dependencies(document)));
     let compiled = Rc::new(Compiled { program, diagnostics });

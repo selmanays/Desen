@@ -3,7 +3,10 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+use std::rc::Rc;
+
 use super::*;
+use crate::syntax::document::Content;
 use crate::syntax::{format_package, parse_package};
 
 const MANIFEST: &str =
@@ -991,4 +994,42 @@ fn options_and_walks_are_deterministic() {
     assert_eq!(first.sizes, second.sizes);
     assert_eq!(end.document(), again.document());
     assert_eq!(end.selection(), again.selection());
+}
+
+/// `run-command` on the document the previous command returned: its value
+/// and a `set` command of `home`'s width.
+fn commanded(document: &Value, width: f64) -> Value {
+    let command = Value::record(
+        [
+            (Rc::from("op"), Value::Symbol(Rc::from("set"))),
+            (Rc::from("target"), Value::text("screens/home.dsn#home@geometry.size.width")),
+            (Rc::from("value"), Value::Number(width)),
+        ]
+        .into_iter()
+        .collect(),
+    );
+    let (result, _) = run_command(document, &command, None, None).unwrap();
+    let Value::Record(result) = result else { panic!("a record") };
+    assert_eq!(result.get("refusal"), Some(&Value::None), "{result:?}");
+    result.get("document").cloned().unwrap()
+}
+
+/// 08 §8.1 item 3: every command is checked, but a document is checked
+/// once. Each `run-command` checks the document it is given and the one it
+/// gives back; the next command is given that one, whose check is cached.
+#[test]
+fn a_document_is_checked_once_per_content() {
+    let home = "thing home\n  layout.flow: free\n  geometry.size.width: 7\n";
+    let files = vec![
+        ("package.dsn".to_string(), Content::Text(Rc::from(MANIFEST))),
+        ("screens/home.dsn".to_string(), Content::Text(Rc::from(home))),
+    ];
+    let folder = crate::syntax::folder::read_folder(files, &[]);
+    let mut document = crate::eval::package_map::package_value(&folder);
+    let checks = || crate::check::CHECKS.with(std::cell::Cell::get);
+    let before = checks();
+    for width in [11.0, 12.0, 13.0] {
+        document = commanded(&document, width);
+    }
+    assert_eq!(checks() - before, 4, "three commands check four documents");
 }
