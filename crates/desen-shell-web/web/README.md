@@ -22,6 +22,9 @@ cargo run -p desen-cli -- serve crates/desen-shell-web/web   # http://127.0.0.1:
 
 `index.html` takes `?wasm=<url>` (default `desen_shell_web.wasm`), `?package=<url>`
 (default `app.dsnpkg`) and `?bindings=<url>`, the app's `bindings.json` (none by default).
+Anyone can write a page's query string by sending a link, so these three may only name the
+page's own origin: an address on another origin, or one without an origin (`data:`), stops
+the start with a note. Addresses the page's own code passes to `start()` are not checked.
 The module imports nothing and is instantiated with `WebAssembly.instantiateStreaming`.
 
 Without `?bindings=` the archive goes in through `desen_load`, which sends `load` with no

@@ -1,17 +1,18 @@
 // The last-good archive fallback of web/desen.js (spec 09 §7.3), the
 // development option that turns it off (`?fallback=0`) and the app's
-// bindings that go with a load (`?bindings=`), with a fake engine, panel and
-// Cache Storage, and a fake module for the load's two ways in.
+// bindings that go with a load (`?bindings=`), the query string's own-origin
+// rule, with a fake engine, panel and Cache Storage, and a fake module for the
+// load's two ways in.
 // Run: node crates/desen-shell-web/web/tests/fallback.test.mjs
 
-import { deepStrictEqual, strictEqual } from 'node:assert/strict';
+import { deepStrictEqual, strictEqual, throws } from 'node:assert/strict';
 
 import { decodeMessage, encodeOutput } from '../wire.js';
 
 // desen.js reads Cache Storage through the page's globals.
 globalThis.window = globalThis;
 
-const { Engine, bindingsAddress, fallbackEnabled, loadPackage } = await import('../desen.js');
+const { Engine, bindingsAddress, fallbackEnabled, loadPackage, queryAddress } = await import('../desen.js');
 
 const GOOD = Uint8Array.of(1, 2, 3);
 const OLD = Uint8Array.of(7, 7);
@@ -161,14 +162,37 @@ await test('the app bindings go with the load and with the last good archive', a
   deepStrictEqual(again.bindings, [BINDINGS, BINDINGS]);
 });
 
+const PAGE = 'http://127.0.0.1:8001/?fallback=0';
+const query = (search) => new URLSearchParams(search);
+
 await test('?bindings= names the bindings; an explicit option wins; empty is none', () => {
-  const query = (search) => new URLSearchParams(search);
-  strictEqual(bindingsAddress({}, query('')), null);
-  strictEqual(bindingsAddress({}, query('?package=app.dsnpkg')), null);
-  strictEqual(bindingsAddress({}, query('?bindings=')), null);
-  strictEqual(bindingsAddress({}, query('?fallback=0&bindings=bindings.json')), 'bindings.json');
-  strictEqual(bindingsAddress({}, query('?bindings=%2Fapi%2Fb.json')), '/api/b.json');
-  strictEqual(bindingsAddress({ bindings: 'alt.json' }, query('?bindings=bindings.json')), 'alt.json');
+  strictEqual(bindingsAddress({}, query(''), PAGE), null);
+  strictEqual(bindingsAddress({}, query('?package=app.dsnpkg'), PAGE), null);
+  strictEqual(bindingsAddress({}, query('?bindings='), PAGE), null);
+  strictEqual(bindingsAddress({}, query('?fallback=0&bindings=bindings.json'), PAGE), 'bindings.json');
+  strictEqual(bindingsAddress({}, query('?bindings=%2Fapi%2Fb.json'), PAGE), '/api/b.json');
+  strictEqual(bindingsAddress({ bindings: 'alt.json' }, query('?bindings=bindings.json'), PAGE), 'alt.json');
+});
+
+await test("the query string may only name the page's own origin", () => {
+  // Anyone can write the query string by sending a link: an address elsewhere
+  // could hand the app another backend, design or engine.
+  strictEqual(queryAddress(query('?bindings=http%3A%2F%2F127.0.0.1%3A8001%2Fb.json'), 'bindings', PAGE), 'http://127.0.0.1:8001/b.json');
+  strictEqual(queryAddress(query('?package=nested%2Fapp.dsnpkg'), 'package', PAGE), 'nested/app.dsnpkg');
+  for (const [name, value] of [
+    ['bindings', 'https://attacker.example/b.json'],
+    ['bindings', '//attacker.example/b.json'],
+    ['bindings', 'http://127.0.0.1:8787/b.json'],
+    ['bindings', 'data:application/json,{}'],
+    ['package', 'https://attacker.example/app.dsnpkg'],
+    ['wasm', 'https://attacker.example/engine.wasm'],
+  ]) {
+    const params = new URLSearchParams();
+    params.set(name, value);
+    throws(() => queryAddress(params, name, PAGE), new RegExp(`\\?${name}= may only name this page's origin`));
+  }
+  // The page's own code chooses freely.
+  strictEqual(bindingsAddress({ bindings: 'https://cdn.example/b.json' }, query(''), PAGE), 'https://cdn.example/b.json');
 });
 
 /** A module that records the ABI calls a load makes and answers load-ok. */

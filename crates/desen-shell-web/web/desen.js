@@ -1151,11 +1151,29 @@ export function fallbackEnabled(options, params) {
 }
 
 /**
+ * The address the query string gives for `name`; null when it gives none, and an
+ * empty value is none. Anyone can write a page's query string by sending a link,
+ * so it may only name the page's own origin: an address on another origin, or one
+ * without an origin (`data:`), throws, and the start stops. Addresses the page's
+ * own code passes to `start()` are the page's choice and are not checked.
+ */
+export function queryAddress(params, name, page) {
+  const value = params.get(name);
+  if (!value) return null;
+  const origin = new URL(page).origin;
+  const target = new URL(value, page).origin;
+  if (target !== origin) {
+    throw new Error(`?${name}= may only name this page's origin (${origin}), not ${target === 'null' ? value : target}`);
+  }
+  return value;
+}
+
+/**
  * The address of the app's `bindings.json` (spec 09 §4.2 item 3): `?bindings=<url>`
  * or `start({ bindings })`, like the package's; null when the page names none.
  */
-export function bindingsAddress(options, params) {
-  return options.bindings ?? (params.get('bindings') || null);
+export function bindingsAddress(options, params, page) {
+  return options.bindings ?? queryAddress(params, 'bindings', page);
 }
 
 // Spec 09 §7.3: when the archive cannot be fetched or does not load, the
@@ -1191,17 +1209,21 @@ export async function loadPackage(shell, archive, { fallback = true, bindings = 
  * bindings.json; none by default, see `bindingsAddress`) and `?fallback=0`
  * (no fallback to the last-good archive; see `fallbackEnabled`). Bindings
  * the page names but the shell cannot read stop the start: the app would
- * run without the backend the page asked for.
+ * run without the backend the page asked for. The query string may only
+ * name the page's own origin (see `queryAddress`).
  */
 export async function start(options = {}) {
+  const page = location.href;
   const params = new URLSearchParams(location.search);
   const canvas = options.canvas ?? document.getElementById('desen-canvas');
   const panel = new Panel(options.panel ?? document.getElementById('desen-diagnostics'));
   try {
-    const bindingsUrl = bindingsAddress(options, params);
+    const bindingsUrl = bindingsAddress(options, params, page);
+    const wasmUrl = options.wasm ?? queryAddress(params, 'wasm', page) ?? 'desen_shell_web.wasm';
+    const packageUrl = options.package ?? queryAddress(params, 'package', page) ?? 'app.dsnpkg';
     const [instance, archive, bindings] = await Promise.all([
-      instantiate(options.wasm ?? params.get('wasm') ?? 'desen_shell_web.wasm'),
-      fetchBytes(options.package ?? params.get('package') ?? 'app.dsnpkg').catch((error) => {
+      instantiate(wasmUrl),
+      fetchBytes(packageUrl).catch((error) => {
         panel.note(String(error));
         return null;
       }),
