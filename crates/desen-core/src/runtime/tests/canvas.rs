@@ -760,3 +760,25 @@ fn handles_and_sources_are_values_of_their_fields() {
     let count = node(&root, "screens/home.dsn#home/count");
     assert_eq!(property(&count, "content.text.value"), Some(text("1 ready")));
 }
+
+/// 08 §9.1 item 3: a global readout other than the environment's is forced,
+/// else `data.package.files` gives the document's canonical files and
+/// `data.schema.*` the engine's schema.
+#[test]
+fn global_readouts_on_the_canvas() {
+    let document = texts(&[(
+        "screens/home.dsn",
+        "thing home\n  content.text.value: \"{count(self.data.package.files)}\"\n  \
+         accessibility.label: count(self.data.schema.entries) > 100 ? \"many\" : \"few\"\n",
+    )]);
+    let root = expand(&document, "home", &scope());
+    assert_eq!(property(&root, "content.text.value"), Some(text("2")));
+    assert_eq!(property(&root, "accessibility.label"), Some(text("many")));
+    let files = record(&[(
+        "data.package.files",
+        record(&[("a.dsn", text("")), ("b.dsn", text("")), ("c.dsn", text(""))]),
+    )]);
+    let forced = Scope { forced: vec![("*".to_string(), files)], ..scope() };
+    let root = expand(&document, "home", &forced);
+    assert_eq!(property(&root, "content.text.value"), Some(text("3")));
+}
