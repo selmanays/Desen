@@ -1151,10 +1151,11 @@ fn plus_template_creates_opens_and_lists_a_new_page() {
 
 /// 08 §8.3 rename, §8.2 item 5: the Name row heads Properties and shows the
 /// edited thing's name; a commit renames it, and the selection follows the
-/// thing to its new identity, on the canvas and in Layers.
+/// thing to its new identity, on the canvas and in Layers. A thing inside
+/// an instance stays selected in the instance it was selected in.
 #[test]
 fn the_name_row_renames_the_selected_thing_and_the_selection_follows() {
-    let mut p = Direct::start();
+    let mut p = Direct::start_with(archive_with(&[PROBE]));
     let select = thing("stage/toolbar/select");
     let row = p.layer_row(&select);
     p.press(row);
@@ -1162,16 +1163,38 @@ fn the_name_row_renames_the_selected_thing_and_the_selection_follows() {
     assert_eq!(name.name, "Name");
     assert_eq!(p.tree().node(NAME_FIELD).value.as_deref(), Some("select"));
     p.rename("pick");
-    p.save("playground-renamed");
     let pick = thing("stage/toolbar/pick");
     assert_eq!(p.tree().node(NAME_FIELD).value.as_deref(), Some("pick"));
     assert_eq!(p.highlighted(&pick).as_deref(), Some("true"), "the Layers row pick is selected");
     let names = layer_names(&p);
     assert!(names.iter().any(|n| n == "pick") && !names.iter().any(|n| n == "select"), "{names:?}");
-    // The selection is the renamed thing's canvas node.
-    assert!(p.engine.find(&drawn_identity(ROOT, &pick)).is_some());
     assert_eq!(p.engine.find(&drawn_identity(ROOT, &select)), None);
     assert_eq!(p.field_value("structure.instance").as_deref(), Some("tool-button"));
+
+    // A thing selected on the canvas, where its frame shows: the frame
+    // follows the renamed node.
+    let title = thing("sidebar/pages-panel/header/title");
+    p.press(p.drawn(ROOT, &title));
+    assert_eq!(p.mark(), p.engine.bounds(p.drawn(ROOT, &title)));
+    p.rename("heading");
+    p.save("playground-renamed");
+    let heading = thing("sidebar/pages-panel/header/heading");
+    assert_eq!(p.mark(), p.engine.bounds(p.drawn(ROOT, &heading)), "the renamed node is framed");
+    assert_eq!(p.highlighted(&heading).as_deref(), Some("true"));
+
+    // The probe's second instance of page-item, entered: its `name` is the
+    // template's thing, and after the rename the second instance's node is
+    // still the selected one, not the first's.
+    let row = p.page_row("probe");
+    p.press(row);
+    let second = p.drawn(PROBE_ROOT, &format!("{PROBE_ROOT}/second/.name"));
+    p.press(second);
+    p.press(second);
+    assert_eq!(p.mark(), p.engine.bounds(second));
+    p.rename("title");
+    let second = p.drawn(PROBE_ROOT, &format!("{PROBE_ROOT}/second/.title"));
+    assert_eq!(p.mark(), p.engine.bounds(second), "the second instance's node stays selected");
+    assert_eq!(p.tree().node(NAME_FIELD).value.as_deref(), Some("title"));
     assert!(p.stored.is_empty());
 }
 
@@ -1192,7 +1215,14 @@ fn a_refused_rename_shows_its_reason_under_the_name_row() {
     assert_eq!(p.highlighted(&select).as_deref(), Some("true"), "nothing was renamed");
     p.rename("");
     assert_eq!(p.tree().node(NAME_FIELD).value.as_deref(), Some("select"));
+    assert_eq!(p.engine.find(&error), None, "the reason goes with the refused text");
     assert!(layer_names(&p).iter().any(|n| n == "select"));
+    // A sibling's name is refused too; the name as it was runs nothing.
+    p.rename("add");
+    assert_eq!(p.tree().node(&error).name, "`toolbar` has another child named `add`.");
+    p.rename("select");
+    assert_eq!(p.engine.find(&error), None);
+    assert_eq!(p.highlighted(&select).as_deref(), Some("true"));
     // The reason belongs to the thing it was made on.
     let row = p.layer_row(&thing("stage/toolbar/add"));
     p.press(row);
@@ -1212,12 +1242,19 @@ fn renaming_a_page_root_renames_the_page_and_keeps_it_open() {
     let row = p.layer_row("templates/tool-button.dsn#tool-button");
     p.press(row);
     assert_eq!(p.tree().node(NAME_FIELD).value.as_deref(), Some("tool-button"));
+    // Another page's name is taken (D6005).
+    p.rename("layer-row");
+    let error = format!("{ROOT}/properties-panel/name/.error");
+    assert_eq!(p.tree().node(&error).name, "There is already a page `layer-row`.");
+    assert_eq!(open_page(&p), "templates/tool-button.dsn");
     p.rename("tool-key");
     p.save("playground-page-renamed");
     assert_eq!(open_page(&p), "templates/tool-key.dsn");
     assert!(!page_rows(&p).iter().any(|(file, _)| file == "templates/tool-button.dsn"));
     assert_eq!(layer_names(&p), ["tool-key"]);
     assert_eq!(p.highlighted("templates/tool-key.dsn#tool-key").as_deref(), Some("true"));
+    let root = "templates/tool-key.dsn#tool-key";
+    assert_eq!(p.mark(), p.engine.bounds(p.drawn(root, root)), "the root stays selected on the canvas");
     assert_eq!(p.tree().node(NAME_FIELD).value.as_deref(), Some("tool-key"));
     let row = p.page_row("playground");
     p.press(row);
@@ -1275,7 +1312,8 @@ fn delete_removes_the_selected_thing_and_clears_the_selection() {
 
 /// 08 §8.3 delete takes a non-root thing: a page's root is deleted with its
 /// page. Delete is disabled while nothing is selected or the selection is
-/// a page's root, and pressing it then changes nothing.
+/// a page's root; a press on it then changes nothing (the engine would
+/// refuse both commands anyway, so the disabled state is what is tested).
 #[test]
 fn delete_is_not_offered_for_a_page_root() {
     let mut p = Direct::start();

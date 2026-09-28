@@ -503,11 +503,12 @@ impl Edit {
             .into_iter()
             .find(|other| Some(other.name.as_str()) != except && other.name.to_ascii_lowercase() == folded);
         if let Some(other) = clash {
-            let d = crate::diag::Diagnostic::new(
-                "D6005",
-                format!("`{name}` differs from `{}` only in letter case.", other.name),
-            )
-            .in_file(page.file());
+            let message = if other.name == name {
+                format!("There is already a page `{name}`.")
+            } else {
+                format!("`{name}` differs from `{}` only in letter case.", other.name)
+            };
+            let d = crate::diag::Diagnostic::new("D6005", message).in_file(page.file());
             return Err(Rejection { message: d.message.clone(), diagnostics: vec![d] });
         }
         Ok(())

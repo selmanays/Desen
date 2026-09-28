@@ -595,9 +595,12 @@ fn delete_offers_what_nothing_needs() {
     let e = select(&e, &at("home/b"));
     let e = apply(&e, Command::Delete(Target::Thing(at("home/b"))));
     assert_eq!(e.selection(), None);
+    // Deleting the open page opens the launch page, with nothing selected,
+    // even a thing of another page (08 §8.2 item 2).
     let e = apply(&e, Command::Open(Page::screen("about")));
+    let e = select(&e, &at("home/a"));
     let e = apply(&e, Command::Delete(Target::Page(Page::screen("about"))));
-    assert_eq!(e.page(), None);
+    assert_eq!((e.page(), e.selection()), (None, None));
     assert!(e.apply(&Command::Delete(Target::Thing(home()))).is_err());
 }
 
@@ -749,6 +752,11 @@ fn a_renamed_page_is_renamed_where_it_is_named() {
     let tag = file_text(&e, "templates/tag.dsn");
     assert!(tag.starts_with("thing tag\n") && tag.contains("labelled-by: @tag\n"), "{tag}");
     assert!(e.errors().is_empty(), "{:#?}", e.errors());
+    // Another page's name, as it is or in other letter case, is refused
+    // (D6005).
+    let refused = |name: &str| e.apply(&Command::Rename(Target::Page(Page::template("tag")), name.into()));
+    assert_eq!(refused("about").unwrap_err().message, "There is already a page `about`.");
+    assert_eq!(refused("About").unwrap_err().message, "`About` differs from `about` only in letter case.");
 }
 
 // ---- example paths (08 §8.10 item 5, 03 §6 item 6) ---------------------------------

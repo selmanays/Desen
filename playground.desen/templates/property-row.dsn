@@ -24,7 +24,8 @@ thing property-row
   ]
   events.custom: [run: { command: desen::Command }]
   structure.template: true
-  // $refusal is why the host refused the row's last command; the text it was refused for stays in the input
+  // $refusal is why the host refused the row's last command; the text it was refused for stays in the input, and the
+  // reason shows while it does. For a name row, $key is the row's label.
   structure.parameters: {
     $key: text,
     $kind: line | name = line,
@@ -45,7 +46,7 @@ thing property-row
     layout.distribution.padding.vertical: 4
     appearance.fill.color: $readonly ? #F0F0F0 : #FFFFFF
     appearance.border.width: 1
-    appearance.border.color: $error == none and $refusal == none ? #D0D0D0 : #F24822
+    appearance.border.color: $error == none and ($refusal == none or $heldFor == none) ? #D0D0D0 : #F24822
     appearance.border.radius: 4
     content.text.font: mono
     content.text.size: 12
@@ -97,7 +98,7 @@ thing property-row
     accessibility.label: $key
 
   thing error
-    existence.mounted: $error != none or $refusal != none
+    existence.mounted: $error != none or $refusal != none and $heldFor != none
     content.text.value: $error ?? $refusal ?? ""
     content.text.size: 11
     content.text.fill: #F24822

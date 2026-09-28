@@ -643,7 +643,7 @@ Mount edilmiş bir thing'in runtime identity'si belge identity'sini genişletir.
 ### 8.2 Page'ler ve seçim
 
 1. **Page.** Her screen ve her template kendi page'idir. Bir page'in canvas'ı root'unun açılmış ağacını her örneği için bir kez çizer (§9.5, [03](03-things.md) §6); örneği olmayan bir root, parameter değerlerini [03](03-things.md) §6 madde 9'un sırasıyla alarak bir kez çizilir.
-2. Açılışta entry screen açılır; entry yoksa ada göre ilk page; page yoksa hiçbiri. Bu açılış page'idir. Açık page silinirse açılış page'i açılır ve seçim `none` olur; `run-command` bunu `page: none` olarak verir ([05](05-expressions-types-functions.md) §15.9).
+2. Açılışta entry screen açılır; entry yoksa ada göre ilk page; page yoksa hiçbiri. Bu açılış page'idir. Açık page silinirse açılış page'i açılır ve seçim `none` olur, başka bir page'in thing'i seçili olsa da. `run-command` açılış page'ini `page: none` olarak alır ve verir ([05](05-expressions-types-functions.md) §15.9).
 
    > Geçici: Madde 1 ve 2, Desen Editor tasarlanana kadar geçici UX davranışlarıdır (§8.1 madde 6).
 3. **Seçim** en çok bir node'dur: açık page'in bir canvas node'u (runtime identity'siyle, §6.2), bir belge thing'i (belge identity'siyle, §6.1), bir declaration node'u (bir type, bir contract üyesi, bir collection, bir sample ya da manifest) veya `none`. Belge thing'i seçimi canvas node'u olmayan thing'ler içindir: kaynağı editor'de boş olan bir `structure.each`'in, mount edilmemiş bir ancestor'ın ya da çözülmeyen bir instance'ın altındakiler (§9.1).
@@ -769,7 +769,7 @@ Her komut parametresinin değeri, engine'in o anki belgeden ve `data.schema`'dan
 | `create.kind` | yedi kind; bir library'de `screen`, `contract-type`, `data-member` ve `action-member` hariç (D6112) |
 | `create.type`, type değerleri | type kurucusu: built-in type'lar, package ve dependency type'ları, symbol union'ları, record'lar, `list`, `map` ve optional. Handle ve source type'ları parça parça kurulmaz; her biri tek bir seçenektir: "M contract action'ının result'unun handle'ı" (`handle<R>`, R M'nin yazıldığı gibi result type'ı, örneğin `stream<Chunk>`), "S system request'inin result'unun handle'ı", timer'lar için `handle<none>`, ve "M data üyesinin source'u" (`source<R>`). Böylece type `handle<S> ≤ handle<T>`'nin istediği eşdeğerliği kendiliğinden taşır ([05](05-expressions-types-functions.md) §3.5). Bir contract konumunda sadece data type'ları sunulur. |
 | `events.custom` entry'sinin payload'ı | "payload yok"; package'ın ve dependency'lerin record type'ları; yeni bir record type, alan alan: alan adı §8.7'den, alan type'ı type kurucusundan. Payload bir record'dur (D3601, [05](05-expressions-types-functions.md) §3.4). |
-| `rename.target` | adı olan node'lar: düzenlenen dosyanın thing'leri, declaration entry'leri ve `structure.each` alias'ları (§8.10 madde 5); page'ler, type'lar ve alanları, contract üyeleri, collection'lar ve entry'leri, asset'ler |
+| `rename.target` | adı olan node'lar: düzenlenen dosyanın root olmayan thing'leri (root page'iyle yeniden adlandırılır, §8.10 madde 5), declaration entry'leri ve `structure.each` alias'ları (§8.10 madde 5); page'ler, type'lar ve alanları, contract üyeleri, collection'lar ve entry'leri, asset'ler |
 | `create.name`, `rename.name` | engine'in adı (§8.7), hiçbir model çağrısı olmadan; agent anlamlı bir ad isterse text model'in ürettiği, ad kurallarına uyan bir ad. `rename`'de engine'in adı, node'un kendi adı yok sayılarak hesaplanır ve şimdiki addan farklıysa sunulur (§8.7 madde 2) |
 | `add-asset.file` | kullanıcının editor'e verdiği dosyalar |
 | `fix` | var olan diagnostic'lerin fix-it'leri |
@@ -909,7 +909,7 @@ Her komut parametresinin değeri, engine'in o anki belgeden ve `data.schema`'dan
    | asset | bare adlar |
    | page | dosya adı (D6004); örnek yollarının ilk adımı |
 
-   **Page root'u.** Bir page'in root thing'ini yeniden adlandırmak page'i yeniden adlandırmaktır: root'un adı dosyanın adıdır (D6004). Bu yüzden `rename`'in hedefi page'dir ve tablonun page ve screen satırları uygulanır.
+   **Page root'u.** Bir page'in root thing'ini yeniden adlandırmak page'i yeniden adlandırmaktır: root'un adı dosyanın adıdır (D6004). Bu yüzden `rename`'in hedefi page'dir; tablonun thing ve page satırları, ve page'in türüne göre screen ya da template satırı uygulanır.
 
    Son yayınlanan version'da var olan bir item'ı yeniden adlandırmak ayrıca bir rename satırı yazar ([02](02-package.md) §5.5).
 

@@ -9,9 +9,9 @@ thing playground
   // package with no pages, and stays so until the editor opens a project; the editor changes it only by running its
   // commands (run-command, 08 §8.1 item 1). $opened is the canvas's clock (08 §9.2), the time the editor opened. $page
   // is the open page's file, as the designer opened it or a command left it; none shows the launch page (08 §8.2 item
-  // 2). $refusal is why the last command of a Properties row was refused, for that row's key; the Name row's key is
-  // `name`, which no line key is. $selection is what is selected (08 §8.2 item 3): a canvas node of the open page by
-  // its runtime identity, or a document thing, one with no canvas node, by its document identity. $tool is the
+  // 2). $refusal is why the last command of a row was refused, for that row's key: a Properties row's key text, or `name`
+  // for the Name row, which no key text is. $selection is what is selected (08 §8.2 item 3): a canvas node of the open
+  // page by its runtime identity, or a document thing, one with no canvas node, by its document identity. $tool is the
   // toolbar's tool.
   state.local: {
     $document: desen::Package = {
@@ -136,7 +136,8 @@ thing playground
 
       // a page shows its file; pressing it opens it, which clears the selection (08 §8.3 open). The open page's row
       // deletes it, unless it is the last one; the page open after the command opens, the launch page when it was the
-      // deleted one, and nothing is selected (05 §15.9 run-command, 08 §8.2 item 2).
+      // deleted one, and nothing is selected (05 §15.9 run-command, 08 §8.2 item 2). A delete writes no node, so no new
+      // error refuses it (08 §8.4 item 1); only a page that is not there is refused, and it has no row.
       thing page
         current: $open != none and $item.file == $open.file
         label: $item.file
@@ -339,8 +340,9 @@ thing playground
       accessibility.role: heading
 
     // the edited thing's name. Renaming a page's root renames its page, whose file is the root's name (08 §8.10 item
-    // 5): the row's subject is then the page, by its file. After the command the selection follows the renamed thing
-    // (08 §8.2 item 5).
+    // 5): the row's subject is then the page, by its file. After the command the renamed thing is selected (08 §8.2
+    // item 5): its canvas node in the selected node's scope, so a thing inside an instance stays selected in that
+    // instance; else its first canvas node, or the thing itself.
     thing name
       key: "Name"
       kind: name
@@ -353,7 +355,8 @@ thing playground
           set $refusal = none,
           set $document = $done.document,
           set $page = $done.page,
-          let $node = find($nodes, $n -> $n.source == $done.selection),
+          let $scope = $selection != none and $selection.canvas ? join(slice(split($selection.id, "/."), 0, -1), "/.") : none,
+          let $node = first(compact([find($nodes, $n -> $n.source == $done.selection and $scopes[$n.id] == $scope), find($nodes, $n -> $n.source == $done.selection)])),
           set $selection = match { $node != none: { id: $node.id, canvas: true }, $done.selection != none: { id: $done.selection, canvas: false }, _: none },
         ],
       ]

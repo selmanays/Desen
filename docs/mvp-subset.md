@@ -41,7 +41,7 @@ Runtime, layout, text, renderer ve shell ise alt kümedir: playground'un kendi `
 | `package.dsn` | `desen 1` header'ı ([01](language/01-syntax.md) §7.14), `package`, `version`, `engine`, `entry` ([02](language/02-package.md) §5). `uses` ve `renames` yok. |
 | `screens/*.dsn`, `templates/*.dsn` | `thing-file` ([01](language/01-syntax.md) §6.7). |
 
-`types.dsn`, `contract.dsn`, `variables/`, `samples/`, `assets/`, `packages/` ve `embedded/` yoktur; playground'un type'ları kullanıldıkları yerde satır içinde yazılır. `.dsn` gramerleri tam parser'dadır; anlamları MVP dışıdır. MVP 2 `contract.dsn`'nin kontrollerini ekledi (Diagnostics).
+`contract.dsn`, `variables/`, `samples/`, `assets/`, `packages/` ve `embedded/` yoktur. Playground `types.dsn` de kullanmaz: type'larını kullandığı yerde satır içinde yazar. `.dsn` gramerleri tam parser'dadır; anlamları MVP dışıdır. MVP 2 `contract.dsn`'nin kontrollerini ekledi (Diagnostics).
 
 **Satırlar.** `thing` satırı ve child'lar, property satırları, sadece instance'larda argument satırları (D3009), yorumlar ve note'lara bağlanmaları ([01](language/01-syntax.md) §3, §6.7). Canonical sıra ve boş satırlar [08](language/08-document-editor.md) §3, §4.1'dedir.
 

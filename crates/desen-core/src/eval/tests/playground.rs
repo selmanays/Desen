@@ -489,7 +489,9 @@ fn entries_keep_the_assignable_rows() {
 fn the_property_row_checks_what_the_designer_commits() {
     let row = tree("templates/property-row.dsn", PROPERTY_ROW);
     let commit = property(thing(&row, "field"), "input.commit");
-    let Some(Node::If { test, then, .. }) = commit.as_node() else { panic!("not an if") };
+    // A name row renames; a line row's commit is the `else` branch.
+    let Some(Node::If { otherwise: Some(line), .. }) = commit.as_node() else { panic!("not an if") };
+    let Some(Node::If { test, then, .. }) = line.as_node() else { panic!("not an if") };
     let items = match then.as_node() {
         Some(Node::List { items }) => items.clone(),
         other => panic!("{other:?}"),
@@ -497,6 +499,7 @@ fn the_property_row_checks_what_the_designer_commits() {
     let arm_for = |source: &str, shown: &str| {
         let mut env = FakeEnv::new()
             .var("readonly", Value::Boolean(false))
+            .var("kind", Value::Symbol("line".into()))
             .var("key", text("appearance.fill.color"))
             .var("shown", text(shown));
         env.event = record(&[("value", text(source))]);

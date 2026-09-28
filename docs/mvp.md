@@ -56,7 +56,7 @@ UX'e odaklanılmaz; önce çalıştığı görülür, UX sonra iyileştirilir.
 - Bir satıra tıklamak o page'i açar ve seçimi kaldırır (`open`, §8.3).
 - Page projenin bir birimidir, bir thing değildir: seçilmez ve canvas'ta bir thing olarak görünmez.
 - Başlık satırındaki + Screen ve + Template yeni bir page'i engine'in adıyla doğurur ve açar (`create`); seçim kalkar. Page'i yeniden adlandırmak root'unu Name satırından yeniden adlandırmaktır.
-- Açık page'in satırında bir "×" vardır. Geri alma olmadığı için ilk tıklama onu kırmızı bir "Delete"e çevirir ve bir kez daha sorar; ikinci tıklama page'i siler (`delete`, page'in dosyasıyla). Sonra `run-command`'ın bıraktığı page açılır: açık page silindiği için açılış page'i ([language/08](language/08-document-editor.md) §8.2 madde 2). Seçim kalkar. Başka bir page açmak soruyu düşürür. Son page silinemez.
+- Açık page'in satırında bir "×" vardır. Geri alma olmadığı için ilk tıklama onu kırmızı bir "Delete"e çevirir ve bir kez daha sorar; ikinci tıklama page'i siler (`delete`, page'in dosyasıyla). Sonra `run-command`'ın bıraktığı page açılır: açık page silindiği için açılış page'i ([language/08](language/08-document-editor.md) §8.2 madde 2). Seçim kalkar. Başka bir page açmak soruyu düşürür. Son page silinemez. Entry screen de silinebilir; o zaman `entry` hiçbir screen'i adlandırmaz, bu bir belge hatasıdır ve açılış page'i ada göre ilk page olur.
 
 **Canvas**
 - Sonsuzdur ve açık page'i çizer: `expand(document, page, scope)` sayfanın ağacını hesaplar, 08 §9.3'teki `node-view` template'i onu çizer ([language/08](language/08-document-editor.md) §9).
@@ -98,7 +98,7 @@ UX'e odaklanılmaz; önce çalıştığı görülür, UX sonra iyileştirilir.
 **Toolbar**
 - Canvas'ın orta altında durur. İki tool içerir, **Add** ve **Select**, ve bir **Delete** butonu. Açılışta Select seçilidir.
 - Add, tıklanan thing'in ya da Layers'ta basılan satırın içine, yoksa page'in root'una bir thing ekler ve hiçbir satır yazmaz. Select tıklananı seçer.
-- Delete bir tool değildir: düzenlenen thing'i siler (`delete`) ve seçim kalkar. Hiçbir şey seçili değilken ya da seçim bir page'in root'uyken kapalıdır; root page'iyle birlikte Pages'ten silinir.
+- Delete bir tool değildir: düzenlenen thing'i siler (`delete`) ve seçim kalkar. Hiçbir şey seçili değilken ya da seçim bir page'in root'uyken kapalıdır; root page'iyle birlikte Pages'ten silinir. `delete` hiçbir node yazmadığı için yeni bir hatayla reddedilmez ([language/08](language/08-document-editor.md) §8.4 madde 1); `create` engine'in adıyla hep geçerli bir page doğurur.
 
 ## Neyi kanıtlar
 

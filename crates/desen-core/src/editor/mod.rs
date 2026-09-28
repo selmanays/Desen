@@ -579,7 +579,10 @@ impl Editor {
             let root = map.map(&page.root().identity())?;
             tree::thing_at(&document, &root).map(|thing| thing.page)
         };
-        let reopened = opened.is_some();
+        // A new page opens, and so does the launch page when the open page
+        // is deleted (08 §8.2 item 2); a page opens with nothing selected.
+        let reopened =
+            opened.is_some() || (self.page.is_some() && self.page.as_ref().and_then(follow).is_none());
         let page = match opened {
             Some(page) => Some(page),
             None => self.page.as_ref().and_then(follow),
