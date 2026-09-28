@@ -1,6 +1,6 @@
 # AI Agent
 
-Son güncelleme: 2026-09-27
+Son güncelleme: 2026-09-29
 
 Ürünün nihai halinde Desen Editor'ün içinde bir AI agent olacak. Agent Desen dilinde kod yazmaz. Tıpkı bir insan tasarımcı gibi editor'ün araçlarını kullanır: Select ve Add tool'ları ile properties panel'i. Kararlarını olabildiğince bir typed choice model ile verir; ilk hedef TypeSafe'in [Jev](https://docs.typesafe.ai/introduction) modelidir. Metin üretmesi gereken yerlerde, örneğin bir button'ın label'ı için, bir text model çağırmaya kendisi karar verir.
 
@@ -16,6 +16,8 @@ Agent tasarımı adım adım, her adımda bir seçim yaparak kurar:
 6. **Bitti mi?** Agent tasarımın isteği karşılayıp karşılamadığını Score ya da Noul sorularıyla değerlendirir. Örneğin: "bu page'de bir password input'u var".
 
 Her soru atomiktir, yani tek ve net bir şey sorar. Aynı adımın soruları paralel sorulur.
+
+Oturum bir projeyi açarak ya da yeni bir proje başlatarak başlar. Bunlar da `done` gibi editor komutu değil, agent'ın seçimleridir ([08](language/08-document-editor.md) §8.11).
 
 ## Mimariye getirdikleri
 

@@ -6,8 +6,10 @@ thing playground
   layout.flow: horizontal
   appearance.fill.color: #FFFFFF
   // $document is the open project's document (05 §15.9). It starts as its type's zero value (05 §2.3), an empty
-  // package with no pages, and stays so until the editor opens a project; the editor changes it only by running its
-  // commands (run-command, 08 §8.1 item 1). $opened is the canvas's clock (08 §9.2), the time the editor opened. $page
+  // package with no pages, and stays so until the editor opens a project or starts a new one (08 §8.11); otherwise the
+  // editor changes it only by running its commands (run-command, 08 §8.1 item 1). $identity is the package identity a
+  // new project is started with, and $projectError why the last one was not started. $opened is the canvas's clock
+  // (08 §9.2), the time the editor opened. $page
   // is the open page's file, as the designer opened it or a command left it; none shows the launch page (08 §8.2 item
   // 2). $pending holds the canonical keys of the edited thing's pending rows, in the order they were asked for
   // (schema/00 §17 item 3). $refusal is why the last command of a row was refused, for that row's key text, none for
@@ -28,9 +30,11 @@ thing playground
       dependencies: {},
       embedded: {},
     },
+    $identity: text = "desen/project-1",
     $opened: time = now(),
     $page: text?,
     $pending: list<text> = [],
+    $projectError: text?,
     $refusal: { key: text?, message: text }?,
     $selection: { id: text, canvas: boolean }?,
     $tool: add | select = select,
@@ -100,8 +104,8 @@ thing playground
     set $refusal = none,
   ]
   // Opening a project is an act of the running editor, not a property of its design: at launch the editor opens its
-  // own package. Nothing runs on a canvas (08 §9.1 item 3), so a drawn editor has no project open and its canvas is
-  // empty.
+  // own package (08 §8.11 item 2). Nothing runs on a canvas (08 §9.1 item 3), so a drawn editor has no project open and
+  // its canvas is empty.
   lifecycle.mount: set $document = parse-package(self.data.package.files).document
 
   thing sidebar
@@ -110,6 +114,65 @@ thing playground
     appearance.fill.color: #F7F7F7
     appearance.border.width.end: 1
     appearance.border.color: #E3E3E3
+
+    // New project starts the smallest app with the identity in Package (08 §8.11 item 3): its package.dsn and an empty
+    // entry screen, screen-1. Like opening a project it is an act of the running editor, not a command: it replaces the
+    // document, opens the launch page and clears the selection, which drops the pending rows; the open project's edits
+    // are lost, as nothing is saved. An identity whose files do not parse or check starts nothing, and the first error
+    // shows under Package.
+    thing project-panel
+      layout.distribution.gap: 4
+      layout.distribution.padding: 8
+      appearance.border.width.bottom: 1
+      appearance.border.color: #E3E3E3
+
+      thing header
+        layout.flow: horizontal
+        layout.distribution.alignment: center
+
+        thing title
+          geometry.size.width: fill
+          layout.distribution.padding.horizontal: 8
+          layout.distribution.padding.vertical: 4
+          content.text.value: "Project"
+          content.text.weight: 600
+          content.text.size: 11
+          content.text.fill: #6B6B6B
+          accessibility.role: heading
+
+        thing new
+          label: "New project"
+          events.on.press: [
+            let $started = parse-package({ package.dsn: "desen 1\n\npackage {$identity}\n  version: \"0.0.0\"\n  engine: \"1.0\"\n  entry: screen-1\n", "screens/screen-1.dsn": "thing screen-1\n" }),
+            let $errors = filter(concat($started.diagnostics, check($started.document).diagnostics), $d -> $d.severity == error),
+            if count($errors) == 0 then [
+              set $document = $started.document,
+              set $page = none,
+              set $selection = none,
+              set $projectError = none,
+            ] else set $projectError = first($errors).message,
+          ]
+          structure.instance: tool-button
+
+      thing package
+        layout.distribution.padding.horizontal: 6
+        layout.distribution.padding.vertical: 4
+        appearance.fill.color: #FFFFFF
+        appearance.border.width: 1
+        appearance.border.color: #D0D0D0
+        appearance.border.radius: 4
+        content.text.size: 12
+        content.text.fill: #1E1E1E
+        input.value: $identity
+        input.type: line
+        accessibility.label: "Package"
+
+      thing error
+        existence.mounted: $projectError != none
+        layout.distribution.padding.horizontal: 8
+        content.text.value: $projectError ?? ""
+        content.text.size: 11
+        content.text.fill: #F24822
 
     thing pages-panel
       layout.distribution.gap: 2

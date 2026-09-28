@@ -181,7 +181,7 @@ fn opened() -> Scope {
     Scope { states: vec![(format!("{PLAYGROUND}@state.local:$document"), playground())], ..scope() }
 }
 
-/// Opening a project is an act of the running editor (docs/mvp.md), and
+/// Opening a project is an act of the running editor (08 §8.11), and
 /// nothing runs on a canvas (08 §9.1 item 3): the playground screen opened
 /// with its defaults, as the viewer's canvas opens it, has the empty
 /// document. Its Pages and Layers list nothing and its board draws

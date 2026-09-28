@@ -409,10 +409,28 @@ impl Direct {
             .collect()
     }
 
-    /// The Layers row of a document thing of the open page.
-    fn layer_row(&self, identity: &str) -> u64 {
+    /// The Layers row of a document thing of the open page, with the
+    /// Layers panel scrolled to show it, as a person scrolls to a row.
+    fn layer_row(&mut self, identity: &str) -> u64 {
         let row = format!("{ROOT}/sidebar/layers-panel/layer{}", key(identity));
-        self.engine.find(&row).unwrap_or_else(|| panic!("no Layers row for {identity}"))
+        let row = self.engine.find(&row).unwrap_or_else(|| panic!("no Layers row for {identity}"));
+        let panel = self.engine.bounds(part(self, "sidebar/layers-panel")).expect("laid out");
+        let (top, bottom) = (panel.y, (panel.y + panel.height).min(f64::from(H)));
+        for i in 0..60 {
+            let b = self.engine.bounds(row).expect("laid out");
+            if b.y >= top && b.y + b.height <= bottom {
+                break;
+            }
+            if i == 0 {
+                // A pause before the first wheel, so it begins a new wheel
+                // sequence rather than joining one latched to another
+                // scroller (schema/03 S8).
+                self.t += desen_core::interaction::constants::WHEEL_SEQUENCE_GAP_MS;
+            }
+            let middle = (top + bottom) / 2.0;
+            self.wheel(120.0, middle as f32, (b.y - middle).clamp(-600.0, 600.0) as f32);
+        }
+        row
     }
 
     /// The Pages row of a page, by its name.
@@ -478,13 +496,20 @@ impl Direct {
 
     /// A Properties field by its identity, scrolled into the window. A
     /// focused field's caret keeps frames coming, so the scroll takes two
-    /// frames rather than waiting to settle.
+    /// frames rather than waiting to settle. A field laid out inside the
+    /// window, the Name field at the panel's top among them, takes no
+    /// wheel.
     fn field(&mut self, identity: &str) -> u64 {
         let mut field = self.engine.find(identity).unwrap_or_else(|| panic!("the field {identity}"));
-        for _ in 0..60 {
+        for i in 0..60 {
             let b = self.engine.bounds(field).unwrap();
-            if b.y > 100.0 && b.y + b.height < 700.0 {
+            if b.height > 0.0 && b.y >= 0.0 && b.y + b.height <= f64::from(H) - 100.0 {
                 break;
+            }
+            if i == 0 {
+                // A pause before the first wheel, so it begins a new wheel
+                // sequence (schema/03 S8).
+                self.t += desen_core::interaction::constants::WHEEL_SEQUENCE_GAP_MS;
             }
             self.input(InputKind::Wheel(desen_frame::WheelInput {
                 position: Point { x: 1100.0, y: 400.0 },
@@ -642,7 +667,7 @@ fn launch_opens_the_entry_page_and_draws_the_editors_own_design() {
     assert!(p.stored.is_empty(), "nothing is stored");
 }
 
-/// Opening a project is an act of the running editor (docs/mvp.md): the
+/// Opening a project is an act of the running editor (08 §8.11): the
 /// editor opens its own package at launch, but nothing runs on the canvas
 /// (08 §9.1 item 3), so the editor drawn there opens none. Its Pages and
 /// Layers are empty and its canvas draws nothing, so no drawn thing comes
@@ -654,9 +679,9 @@ fn the_drawn_editor_opens_no_project() {
     p.settle();
     p.save("playground-drawn-editor");
     // The running editor opened its package: its six pages and the entry
-    // page's 24 things are listed.
+    // page's 30 things are listed.
     assert_eq!(sidebar_rows(&p, "pages-panel/page"), 6);
-    assert_eq!(sidebar_rows(&p, "layers-panel/layer"), 24);
+    assert_eq!(sidebar_rows(&p, "layers-panel/layer"), 30);
     assert_drawn_editor_opens_no_project(&p);
     // No tick reported a runtime error, R7213 among them (`Direct::tick`).
     assert!(p.stored.is_empty());
@@ -1376,12 +1401,12 @@ fn delete_is_not_offered_for_a_page_root() {
     let delete = part(&p, "stage/toolbar/delete");
     assert_eq!(state(p.tree().node(&id), "disabled"), Some("true"), "nothing is selected");
     p.press(delete);
-    assert_eq!(sidebar_rows(&p, "layers-panel/layer"), 24);
+    assert_eq!(sidebar_rows(&p, "layers-panel/layer"), 30);
     let row = p.layer_row(ROOT);
     p.press(row);
     assert_eq!(state(p.tree().node(&id), "disabled"), Some("true"), "the page's root");
     p.press(delete);
-    assert_eq!(sidebar_rows(&p, "layers-panel/layer"), 24);
+    assert_eq!(sidebar_rows(&p, "layers-panel/layer"), 30);
     assert_eq!(p.highlighted(ROOT).as_deref(), Some("true"), "the root stays selected");
     let row = p.layer_row(&thing("sidebar"));
     p.press(row);
@@ -1453,7 +1478,7 @@ fn edits_live_in_the_running_editor_and_a_relaunch_shows_the_package_as_it_was()
     p.add_at(260.0, 20.0);
     let born = thing("thing-1");
     assert_eq!(p.highlighted(&born).as_deref(), Some("true"));
-    assert_eq!(sidebar_rows(&p, "layers-panel/layer"), 25);
+    assert_eq!(sidebar_rows(&p, "layers-panel/layer"), 31);
     assert!(p.engine.find(&drawn_identity(ROOT, &born)).is_some(), "the canvas draws the edited page");
     assert_eq!(p.field_value("geometry.position.x").as_deref(), Some(""), "its row places it, not the click");
     assert_drawn_editor_opens_no_project(&p);
@@ -1471,7 +1496,7 @@ fn edits_live_in_the_running_editor_and_a_relaunch_shows_the_package_as_it_was()
     let mut again = p.relaunch(archive_with(&[SKETCH]));
     again.settle();
     again.save("playground-relaunched");
-    assert_eq!(sidebar_rows(&again, "layers-panel/layer"), 24, "the editor's own page as it was");
+    assert_eq!(sidebar_rows(&again, "layers-panel/layer"), 30, "the editor's own page as it was");
     let row = again.page_row("sketch");
     again.press(row);
     assert_eq!(layer_names(&again), ["sketch", "frame"]);
@@ -1528,9 +1553,9 @@ fn clicks_through_the_web_shell_open_the_properties_panel() {
     // The drawn editor's empty canvas shows at the right edge until the
     // panel takes that place.
     assert_eq!(pixel(session.pixels(), 1270, 400), [0xED, 0xED, 0xED, 255], "no panel yet");
-    assert!(ink(session.pixels(), 16, 8, 80, 30, 0xB0) > 20, "the Pages title");
+    assert!(ink(session.pixels(), 16, 8, 80, 30, 0xB0) > 20, "the Project title");
     // The Layers row of the root thing, first under the Layers title.
-    let report = session.click(60.0, 231.0);
+    let report = session.click(60.0, 317.0);
     assert!(report.inputs.iter().any(|i| i.consumed), "the press reached the row: {:?}", report.inputs);
     session.tick();
     session.save("playground-shell-panel");
@@ -1828,6 +1853,145 @@ fn written_keyed_members_show_as_rows() {
         p.row_value("logic.when($source, changes)").as_deref(),
         Some("[set $pending = [], set $refusal = none]")
     );
+}
+
+/// The Project panel's Package input and New project button.
+const PACKAGE_FIELD: &str = "screens/playground.dsn#playground/sidebar/project-panel/package";
+const NEW_PROJECT: &str = "screens/playground.dsn#playground/sidebar/project-panel/header/new";
+const PROJECT_ERROR: &str = "screens/playground.dsn#playground/sidebar/project-panel/error";
+
+impl Direct {
+    /// Types `identity` into Package and presses New project (08 §8.11).
+    fn new_project(&mut self, identity: &str) {
+        let field = self.engine.find(PACKAGE_FIELD).expect("the Package input");
+        self.commit(field, identity);
+        let new = self.engine.find(NEW_PROJECT).expect("the New project button");
+        self.press(new);
+    }
+
+    /// The text under Package: why the last project was not started.
+    fn project_error(&self) -> Option<String> {
+        self.engine.find(PROJECT_ERROR).map(|_| self.tree().node(PROJECT_ERROR).name.clone())
+    }
+}
+
+/// 08 §8.11 item 3: New project starts the smallest app under the typed
+/// identity: one page, its empty entry screen `screen-1`, open as the
+/// launch page and drawn on the canvas, with nothing selected. The act
+/// replaces the document as it is, so the edited thing's pending row goes
+/// with the selection, and nothing is stored.
+#[test]
+fn new_project_opens_an_app_with_one_empty_entry_screen() {
+    let mut p = Direct::start();
+    let key_row = "events.on.<custom-event>";
+    p.select(&thing("properties-panel/name"));
+    p.enter(key_row, ".pend");
+    assert_eq!(p.row_value("events.on.pend").as_deref(), Some(""), "a pending row");
+    p.new_project("desen/demo");
+    p.save("playground-new-project");
+    assert_eq!(page_rows(&p), [("screens/screen-1.dsn".to_string(), true)]);
+    assert_eq!(layer_names(&p), ["screen-1"]);
+    assert!(p.engine.find(&format!("{ROOT}/properties-panel")).is_none(), "nothing is selected");
+    assert_eq!(p.mark(), None);
+    assert_eq!(p.project_error(), None);
+    let root = "screens/screen-1.dsn#screen-1";
+    assert!(p.engine.bounds(p.drawn(root, root)).is_some(), "the canvas draws the new screen");
+    // Its root has no lines, and no pending row came along.
+    p.select(root);
+    assert_eq!(p.tree().node(NAME_FIELD).value.as_deref(), Some("screen-1"));
+    assert_eq!(p.row_value("events.on.pend"), None);
+    assert_eq!(p.row_value(key_row).as_deref(), Some(""));
+    assert!(p.stored.is_empty(), "nothing is stored");
+}
+
+/// 08 §8.11 item 3: an identity whose `package.dsn` does not parse, here an
+/// owner in capitals (D6103, 02 §5.2), starts nothing: the open project,
+/// its page and its selection stay, and the reason shows under Package.
+/// A good identity then starts the project and the reason goes.
+#[test]
+fn a_malformed_package_name_starts_nothing_and_says_why() {
+    let mut p = Direct::start();
+    let title = thing("sidebar/pages-panel/header/title");
+    p.select(&title);
+    p.new_project("Desen/Demo");
+    p.save("playground-new-project-refused");
+    assert_eq!(p.project_error().as_deref(), Some("The `package` line names the package as `owner/name`."));
+    assert_eq!(page_rows(&p).len(), 6, "the editor's own pages");
+    assert_eq!(open_page(&p), "screens/playground.dsn");
+    assert_eq!(sidebar_rows(&p, "layers-panel/layer"), 30);
+    assert_eq!(p.highlighted(&title).as_deref(), Some("true"), "the selection stays");
+    assert_eq!(p.row_value("content.text.value").as_deref(), Some("\"Pages\""));
+    p.new_project("desen/demo");
+    assert_eq!(p.project_error(), None);
+    assert_eq!(open_page(&p), "screens/screen-1.dsn");
+}
+
+/// The founder's MVP 1 bar starts here: a new project is built with the
+/// editor's own commands (08 §8.3). A template is created and renamed, a
+/// thing is added in it and given a name and a text, and the entry screen
+/// holds an instance of it; the canvas draws the instance's text. Renaming
+/// the entry screen rewrites the manifest's `entry`: after deleting a later
+/// page the launch page is that screen, not the first page by name
+/// (08 §8.2 item 2).
+#[test]
+fn a_new_project_is_built_with_the_editors_commands() {
+    let mut p = Direct::start();
+    p.new_project("desen/demo");
+    p.press(part(&p, "sidebar/pages-panel/header/template"));
+    assert_eq!(open_page(&p), "templates/template-1.dsn");
+    p.select("templates/template-1.dsn#template-1");
+    p.rename("card");
+    assert_eq!(open_page(&p), "templates/card.dsn");
+    let card = "templates/card.dsn#card";
+    let root = p.engine.bounds(p.drawn(card, card)).unwrap();
+    p.add_at((root.x + 4.0) as f32, (root.y + 4.0) as f32);
+    assert_eq!(layer_names(&p), ["card", "thing-1"]);
+    p.rename("title");
+    p.assign("content.text.value", "\"Hello\"");
+    assert_eq!(layer_names(&p), ["card", "title"]);
+
+    let row = p.page_row("screen-1");
+    p.press(row);
+    let screen = "screens/screen-1.dsn#screen-1";
+    let root = p.engine.bounds(p.drawn(screen, screen)).unwrap();
+    p.add_at((root.x + 4.0) as f32, (root.y + 4.0) as f32);
+    p.assign("structure.instance", "card");
+    assert_eq!(p.error_under("structure.instance"), None);
+    p.save("playground-new-project-built");
+    let text = p.drawn(screen, &format!("{screen}/thing-1/.title"));
+    assert!(glyphs(&p, text, "Hello") > 20, "the instance's text is drawn");
+
+    p.select(screen);
+    p.rename("zeta");
+    assert_eq!(open_page(&p), "screens/zeta.dsn");
+    p.press(part(&p, "sidebar/pages-panel/header/template"));
+    assert_eq!(open_page(&p), "templates/template-1.dsn");
+    let row = p.page_row("template-1");
+    let remove = p.engine.find(&format!("{}/.remove", p.engine.identity(row).unwrap())).unwrap();
+    p.press(remove);
+    p.press(remove);
+    assert_eq!(open_page(&p), "screens/zeta.dsn", "the entry screen, not templates/card.dsn");
+    assert!(p.stored.is_empty(), "nothing is stored");
+}
+
+/// 08 §8.11 item 4 (pin): nothing runs on the canvas, so the drawn editor
+/// starts no project: its Project panel draws the title, the New project
+/// button and the Package input with its starting identity, and no error,
+/// as no act of it ran; its Pages list is empty.
+#[test]
+fn the_drawn_editor_starts_no_project() {
+    let mut p = Direct::start();
+    p.settle();
+    let identities: Vec<String> =
+        p.engine.pipeline().things().filter_map(|t| p.engine.identity(t).map(|i| i.to_string())).collect();
+    let at = format!("{}/", drawn_identity(ROOT, &thing("sidebar/project-panel")));
+    let drawn: Vec<&String> = identities.iter().filter(|i| i.starts_with(&at)).collect();
+    let expected = ["header", "header/title", "header/new", "package"]
+        .map(|id| drawn_identity(ROOT, &thing(&format!("sidebar/project-panel/{id}"))));
+    assert_eq!(drawn, expected.iter().collect::<Vec<_>>());
+    let package = p.drawn(ROOT, &thing("sidebar/project-panel/package"));
+    assert!(glyphs(&p, package, "desen/project-1") > 20, "the starting identity is drawn");
+    assert_drawn_editor_opens_no_project(&p);
 }
 
 /// Frame times of the editor: launch, a quiet frame, selecting through
