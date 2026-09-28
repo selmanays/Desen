@@ -4,6 +4,18 @@ Kurucunun sorgulamasıyla ortaya çıkan önemli konular. Her soru neyi açığa
 
 Durumlar: **açık** (karar bekliyor), **karara bağlandı** (uygulanmadı), **uygulanıyor**, **kapandı**.
 
+## 2026-09-28 — Linux shell'i bulutta geliştirilip test edilebilir mi?
+
+**Soru.** Bulut oturumları Linux makinelerde çalışıyor; Linux shell'inin testlerini bulutta yaptırabilir miyiz?
+
+**Açığa çıkardığı.**
+- Bulut makinesi ekransız bir Linux'tur. Shell'in ekrandan bağımsız kısımları orada test edilir: core, CPU renderer'ın pikselleri (web ve macOS'la byte byte karşılaştırılabilir), tuş tabloları, metin girişi, diskte saklama.
+- Gerçek pencere de bulutta sınanabilir: makineye sanal bir ekran (X11 için Xvfb ya da ekransız Wayland) kurulur, testler sahte girdi gönderip ekran görüntüsü alır.
+- Linux shell'i de sıfır bağımlılıkla yazılır (#6): X11 ya da Wayland protokolü doğrudan konuşulur. İş baştan sona bulutta yürüyebilir.
+- Bulutta sınanamayan: gerçek masaüstü (ekran kartı, HiDPI, klavye düzenleri ve ibus/fcitx, pano, ekran okuyucu). Son elle test gerçek bir Linux masaüstünde ya da Mac'teki bir Linux sanal makinesinde yapılır.
+
+**Durum.** Açık; S1'den sonra planlanabilir.
+
 ## 2026-09-28 — Kademeli yayını tasarımcı da kurabilmeli
 
 **Soru.** Deneyimi tasarlayan kişi, tasarımını kademeli yayınlayıp farklı ortamlarda nasıl çalıştığını gözlemlemek isteyebilir. Kademeli yayını tasarımcı da Desen'de kurabilmeli mi?
