@@ -428,6 +428,12 @@ impl Editor {
         self.errors.list()
     }
 
+    /// The bytes of the document's canonical text, what checking it costs
+    /// (05 §14.8 item 1); `None` when a node has no normal form.
+    pub fn canonical_bytes(&self) -> Option<u64> {
+        self.errors.bytes()
+    }
+
     /// The edited node S (08 §8.2 item 4): the selected thing.
     pub fn edited(&self) -> Option<&ThingRef> {
         self.selection.as_ref()

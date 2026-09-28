@@ -10,6 +10,10 @@
 //! key, checked without a package, so names are `any`; `CheckedValue::
 //! to_value` is the `{ value, diagnostics }` record the language sees.
 //! `package_types` gives a package's named types for the runtime's casts.
+//! `checked` is `check_package` through a small cache of the last
+//! documents checked on this thread, for callers that check the same
+//! document again (the editor after every command, 08 §8.1 item 3, and the
+//! canvas).
 //!
 //! The checker works on the normal form N(d) of the document (08 §5): it
 //! reports D6202 where the document differs from it and checks N(d), whose
@@ -45,6 +49,7 @@ mod value;
 #[cfg(test)]
 mod tests;
 
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
@@ -55,10 +60,12 @@ pub use package::{check_files, check_folder, package_types, type_package};
 pub use typing::{EachKey, Typing};
 pub use value::{CheckedValue, check_value, diagnostic_json, diagnostics_value};
 
+use crate::base::sha256::{Digest, Sha256};
 use crate::diag::{Diagnostic, Location, Severity, code_info};
 use crate::eval::Statics;
 use crate::syntax::SpanKind;
 use crate::syntax::document::{Field, Member, Package, Thing, TypeDecl};
+use crate::syntax::lines::Printed;
 use crate::syntax::node::{DeclEntry, EventDecl};
 use crate::types::Type;
 use crate::value::Value;
@@ -68,7 +75,81 @@ use sig::PayloadField;
 
 /// Checks a package document (`check` of 05 §15.9 without bindings).
 pub fn check_package(package: &Package) -> Vec<Diagnostic> {
+    #[cfg(test)]
+    CHECKS.with(|n| n.set(n.get() + 1));
     package::check(package)
+}
+
+/// How many checked documents the cache keeps, the most recent first.
+const CACHE_SIZE: usize = 4;
+
+/// A checked document: the digest of its canonical files, the document and
+/// its diagnostics.
+type Entry = (Digest, Package, Rc<[Diagnostic]>);
+
+thread_local! {
+    /// The last documents checked by `checked`. An entry is found by the
+    /// canonical text and by the document as written, since the check
+    /// reads both: two documents with the same canonical text can differ
+    /// where it compares them with their normal form (D6202), and two
+    /// equal documents can print differently (records compare in any
+    /// order but print in theirs).
+    static CACHE: RefCell<Vec<Entry>> = const { RefCell::new(Vec::new()) };
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many times `check_package` ran on this thread.
+    pub(crate) static CHECKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Empties this thread's cache of checked documents.
+#[cfg(test)]
+pub(crate) fn clear_cache() {
+    CACHE.with(|cache| cache.borrow_mut().clear());
+}
+
+/// `check_package(package)`, from the cache when this thread checked the
+/// same document among the last ones, and the bytes of the document's
+/// canonical text. A document with a node that has no normal form has no
+/// canonical text to find it by: it is checked again and has no bytes.
+pub(crate) fn checked(package: &Package) -> (Rc<[Diagnostic]>, Option<u64>) {
+    match crate::syntax::lines::print_package(package) {
+        Some(printed) => {
+            let bytes = printed.files.iter().map(|(_, text)| text.len() as u64).sum();
+            (checked_printed(package, &printed), Some(bytes))
+        }
+        None => (check_package(package).into(), None),
+    }
+}
+
+/// `checked` of a document whose canonical text is `printed`.
+pub(crate) fn checked_printed(package: &Package, printed: &Printed) -> Rc<[Diagnostic]> {
+    let mut hash = Sha256::new();
+    for (path, text) in &printed.files {
+        for part in [path.as_bytes(), &[0], text.as_bytes(), &[0]] {
+            hash.update(part);
+        }
+    }
+    let digest = hash.finish();
+    let found = CACHE.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        let at = cache.iter().position(|(d, document, _)| *d == digest && document == package)?;
+        let entry = cache.remove(at);
+        let found = entry.2.clone();
+        cache.insert(0, entry);
+        Some(found)
+    });
+    if let Some(found) = found {
+        return found;
+    }
+    let diagnostics: Rc<[Diagnostic]> = check_package(package).into();
+    CACHE.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        cache.insert(0, (digest, package.clone(), diagnostics.clone()));
+        cache.truncate(CACHE_SIZE);
+    });
+    diagnostics
 }
 
 /// Where a diagnostic points.

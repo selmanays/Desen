@@ -8,10 +8,12 @@ use std::collections::BTreeSet;
 use crate::diag::Diagnostic;
 use crate::syntax::document::Package;
 
-/// The error diagnostics of a document.
+/// The error diagnostics of a document, and the bytes of its canonical
+/// text, `None` when a node has no normal form.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Errors {
     list: Vec<Diagnostic>,
+    bytes: Option<u64>,
 }
 
 /// Where a diagnostic points: its target identity, or its file when it has
@@ -22,13 +24,16 @@ fn place(d: &Diagnostic) -> &str {
 
 impl Errors {
     pub fn of(document: &Package) -> Self {
-        Errors {
-            list: crate::check::check_package(document).into_iter().filter(Diagnostic::is_error).collect(),
-        }
+        let (diagnostics, bytes) = crate::check::checked(document);
+        Errors { list: diagnostics.iter().filter(|d| d.is_error()).cloned().collect(), bytes }
     }
 
     pub fn list(&self) -> &[Diagnostic] {
         &self.list
+    }
+
+    pub fn bytes(&self) -> Option<u64> {
+        self.bytes
     }
 
     /// The errors whose (code, place) pair `before` does not have, once

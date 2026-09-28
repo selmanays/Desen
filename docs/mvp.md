@@ -123,7 +123,7 @@ UX'e odaklanılmaz; önce çalıştığı görülür, UX sonra iyileştirilir.
 - `data.schema` eksiksiz olmalı; panel ondan üretiliyor.
 - Desen'in function library'si şunları içermeli: bir değerin metnini parse etmek, bir değeri canonical metne çevirmek ve bir değeri bir property'nin type'ına göre kontrol etmek.
 - `uid()` her açılışta farklı bir başlangıç değeri almalı; yoksa yeni thing'ler kayıtlı thing'lerle aynı kimliği alabilir.
-- Sağ panelde yüzlerce satır var. Seçim değişince satırlar mount'lu kalır; seçim değişikliğinin süresi `playground_switch_times` ile ölçülür.
+- Sağ panelde yüzlerce satır var. Seçim değişince satırlar mount'lu kalır; seçim değişikliğinin süresi `playground_switch_times`, bir değeri commit etmenin süresi `playground_commit_times` ile ölçülür.
 - Tasarımın kendi belgesini okuması (`data.package.files`, `parse-package`), bir page'i hiç davranış çalıştırmadan açması (`expand`) ve belgeyi editor komutlarıyla düzenlemesi (`run-command`).
 - Sıfır dependency ile text input (caret, selection, IME) yazmak MVP'nin en büyük mühendislik parçası.
 

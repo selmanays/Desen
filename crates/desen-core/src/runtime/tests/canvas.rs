@@ -1025,3 +1025,32 @@ fn a_drawn_design_that_opens_its_own_files_opens_nothing() {
     assert_eq!(every_diagnostic(&root), Vec::<String>::new());
     assert_eq!(property(&root, "content.text.value"), Some(text("0")));
 }
+
+/// `expand` is pure (08 §9.1): a document built with a node that is not in
+/// normal form prints as its normal form does, but only it has D6202 on
+/// its canvas node, whichever of the two was drawn first.
+#[test]
+fn a_document_not_in_normal_form_is_not_drawn_as_its_normal_form() {
+    let normal = texts(&[("screens/home.dsn", "thing home\n  identity.tags: [a, b]\n")]);
+    let Value::Record(original) = &normal else { panic!("a record") };
+    let Ok(written) = crate::eval::package_map::written_value(&normal) else { panic!("a document") };
+    let mut package = written.package;
+    let tree = package.screens.get_mut("home").unwrap();
+    let root = tree.root.0 as usize;
+    tree.things[root].properties[0].1.value =
+        Value::expr(crate::syntax::node::Node::List { items: vec![Value::symbol("a"), Value::symbol("b")] });
+    let built = crate::eval::package_map::with_package(original, &package);
+    let codes = |document: &Value| -> Vec<Value> {
+        items(&field(&expand(document, "home", &scope()), "diagnostics"))
+            .iter()
+            .map(|d| field(d, "code"))
+            .collect()
+    };
+    for order in [[&normal, &built], [&built, &normal]] {
+        let first = codes(order[0]);
+        let second = codes(order[1]);
+        let d6202 = Value::text("D6202");
+        assert_eq!(first.contains(&d6202), std::ptr::eq(order[0], &built), "{first:?}");
+        assert_eq!(second.contains(&d6202), std::ptr::eq(order[1], &built), "{second:?}");
+    }
+}
