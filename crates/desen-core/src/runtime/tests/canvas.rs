@@ -429,8 +429,8 @@ fn scope_arguments_come_before_the_example() {
     assert_eq!(property(&name, "content.text.value"), Some(text("Drafts")));
 }
 
-/// A tab template with two named examples; `active` is the main one's
-/// successor and sets a parameter, a state and a readout of its child.
+/// A tab template with two named examples: `inactive`, the main one, and
+/// `active`, which sets parameters, a state and readouts of its child.
 const TAB: &str = "thing tab\n  content.text.value: $active ? \"{$label} *\" : $label\n  \
      state.local: { $open: boolean = false }\n  structure.template: true\n  \
      structure.parameters: { $label: text = \"Tab\", $active: boolean = false }\n  \
@@ -510,6 +510,32 @@ fn an_examples_states_and_forced_readouts_apply_under_the_scopes_own() {
     let root = expand(&document, "tab", &unstepped);
     let mark = node(&root, "templates/tab.dsn#tab[active]/mark");
     assert_eq!(property(&mark, "content.text.value"), Some(text("open hovered pressed")));
+}
+
+/// 08 §9.1 item 1, 03 §6 items 4, 6: an example's `"*"` reaches every
+/// drawn node, a copy's path reaches only that copy, a path that does not
+/// start at the root names nothing, and a constant call is evaluated.
+#[test]
+fn an_examples_keys_reach_every_node_a_copy_or_nothing() {
+    let document = texts(&[(
+        "screens/list.dsn",
+        "thing list\n  content.text.value: $at == none ? \"none\" : \"set\"\n  state.local: { $at: time? }\n  \
+         structure.example: [\n    {\n      name: a,\n      \
+         states: { \"list@state.local:$at\": time(\"2026-01-01T00:00:00Z\") },\n      \
+         forced: {\n        \"*\": { interaction.pointer.hovered: true },\n        \
+         \"list/row[\\\"x\\\"]\": { interaction.pointer.pressed: true },\n        \
+         \"other/row[\\\"y\\\"]\": { interaction.pointer.pressed: true },\n      },\n    },\n  ]\n\n  \
+         thing row\n    content.text.value: join([self.interaction.pointer.hovered ? \"hovered\" : \"rest\", \
+         self.interaction.pointer.pressed ? \"pressed\" : \"up\"], \" \")\n    structure.each: [\"x\", \"y\"]\n",
+    )]);
+    let root = expand(&document, "list", &scope());
+    assert_eq!(id(&root), "screens/list.dsn#list[a]");
+    assert_eq!(property(&root, "content.text.value"), Some(text("set")));
+    let row = |key: &str| {
+        property(&node(&root, &format!("screens/list.dsn#list[a]/row[\"{key}\"]")), "content.text.value")
+    };
+    assert_eq!(row("x"), Some(text("hovered pressed")));
+    assert_eq!(row("y"), Some(text("hovered up")));
 }
 
 /// 08 §9.1 item 1: a name the root has no example for fails the call.

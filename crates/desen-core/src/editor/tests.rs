@@ -795,7 +795,22 @@ fn example_keys(e: &Editor, file: &str) -> Vec<String> {
 }
 
 fn tab_editor() -> Editor {
-    let e = editor(&[("screens/home.dsn", "thing home\n"), ("templates/tab.dsn", TAB)]);
+    tab_editor_of(TAB)
+}
+
+/// `TAB` with a constant call in its example, which makes the stored value
+/// an expression node rather than a plain list.
+fn tab_with_a_call() -> String {
+    TAB.replacen(
+        "  structure.template: true\n",
+        "  structure.parameters: { $at: time? }\n  structure.template: true\n",
+        1,
+    )
+    .replacen("name: on,\n", "name: on,\n      arguments: { at: time(\"2026-01-01T00:00:00Z\") },\n", 1)
+}
+
+fn tab_editor_of(text: &str) -> Editor {
+    let e = editor(&[("screens/home.dsn", "thing home\n"), ("templates/tab.dsn", text)]);
     assert!(e.errors().is_empty(), "{:#?}", e.errors());
     apply(&e, Command::Open(tab()))
 }
@@ -825,8 +840,8 @@ fn renaming_a_thing_rewrites_example_paths() {
 fn moving_a_thing_rewrites_example_paths_with_its_new_name() {
     // `mark` moves into `box`, which has a `mark`: it becomes `mark-2`, the
     // smallest free `-n` there (08 §8.3 item 7), and its keys follow; the
-    // key of the other `mark-2` stays.
-    let e = tab_editor();
+    // key of the other `mark-2` stays. The example here is an expression.
+    let e = tab_editor_of(&tab_with_a_call());
     let e = apply(&e, Command::Move(in_tab("tab/mark"), Placement::Inside(in_tab("tab/box"))));
     assert_eq!(
         example_keys(&e, "templates/tab.dsn"),
