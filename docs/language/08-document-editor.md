@@ -659,7 +659,7 @@ Mount edilmiş bir thing'in runtime identity'si belge identity'sini genişletir.
 
 ### 8.3 Komutlar
 
-Her editor işlemi aşağıdaki komutlardan biridir. Komutlar hedeflerini identity'leriyle adlandırır (§6). Panel ve agent düzenlenen node S'ye (§8.2 madde 4) göre kısa yazımı kullanır: `set(p, v)`, `set(S@p, v)`'dir; `remove(p)`, `remove(S@p)`'dir. Düzenlenen node yokken, yani seçim `none` iken, hiçbir `set` ya da `remove` hiçbir option set'inde yoktur.
+Proje açmak ve yeni proje başlatmak (§8.11) dışında her editor işlemi aşağıdaki komutlardan biridir. Komutlar hedeflerini identity'leriyle adlandırır (§6). Panel ve agent düzenlenen node S'ye (§8.2 madde 4) göre kısa yazımı kullanır: `set(p, v)`, `set(S@p, v)`'dir; `remove(p)`, `remove(S@p)`'dir. Düzenlenen node yokken, yani seçim `none` iken, hiçbir `set` ya da `remove` hiçbir option set'inde yoktur.
 
 | Komut | Parametreler | Etki |
 |---|---|---|

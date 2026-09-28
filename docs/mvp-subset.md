@@ -122,7 +122,7 @@ Playground'un yazdığı ve okuduğu path'ler, domain'e göre:
 
 - Function gibi çağrılan readout ve payload alanları: `geometry.space.bounds`, `geometry.space.content`, `geometry.space.convert` ([schema/01](language/schema/01-geometry-layout.md) G13) ve `event.position` ([06](language/06-behavior.md) §4.2).
 - Runtime'ın kütüphanesi bunlardan fazlasını taşır: Launch ve determinizm'deki R7403 listesinde olmayan her function'ı. Checker sabit çağrıları bu kütüphaneyle değerlendirir (Diagnostics › Bilinen sınırlar). Canvas'ta tasarımın ifadeleri de bu kütüphaneyle değerlendirilir.
-- `check` bu engine'in checker'ının bildirdiği kodları (Diagnostics) ve required engine'i (`"N.0"`, bu build'in her yapısı minor 0'dadır) verir; `bindings` verilirse deploy check'in D45 kodlarını da ekler. Normal biçimi olmayan bir node taşıyan belge, `run-command` ve `expand`'deki gibi R7005'tir.
+- `check` bu engine'in checker'ının bildirdiği kodları (Diagnostics) ve required engine'i (`"N.0"`, bu build'in her yapısı minor 0'dadır) verir; `bindings` verilirse deploy check'in D45 kodlarını da ekler.
 - `check-value` `parse-value`'yu içerir. `format-value(key, value, true)` tek satırdır; dosya yazdırma aynı printer'ı kırarak kullanır ([08](language/08-document-editor.md) §4.5).
 - *env* function'ları ve CLDR ile tzdb verisi gerekmez ([05](language/05-expressions-types-functions.md) §14.6); number interpolation'ı locale'den bağımsızdır (§11).
 
@@ -234,6 +234,8 @@ Kodların anlamı ve seviyesi [10](language/10-diagnostics.md) §6'dadır.
 | belge | D6202, D6203 |
 
 **MVP 2.** Checker contract'ın kodlarını da bildirir: D4001–D4006, D4008–D4010. Deploy check D4501–D4513'ü core'da bildirir (`binding::deploy_check`); CLI'da henüz yoktur.
+
+**Bilinen sınır.** `check` function'ı ([05](language/05-expressions-types-functions.md) §15.9), `desen::Package`'a uyan ama dosyalara yazılamayan bir belgede (tam sayı olmayan `language`, klasörüne uymayan bir asset, aynı dosyaya düşen iki node, geçersiz bir vendored yol) D6204 bildirmez; `run-command` ve `expand` gibi R7005 ile başarısız olur.
 
 **Check, tek değer için (`check-value`)** ([05](language/05-expressions-types-functions.md) §15.9):
 - Panel sadece error'ları gösterir. Adlar ve package'tan gelen adaylar çözülmez ([05](language/05-expressions-types-functions.md) §15.9: okumalar, custom event'ler, asset, screen ve template adları, `alias::`, TYPENAME'ler, contract üyeleri), bu yüzden D10xx, D11xx, D16xx ve D40xx oluşmaz.

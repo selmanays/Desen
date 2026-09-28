@@ -2,12 +2,12 @@
 
 Son güncelleme: 2026-09-29
 
-İlk MVP, tamamen Desen diliyle yazılmış bir playground'dur: bir infinite canvas, bir toolbar, Pages ve Layers panelleri ve bir Properties paneli. Amaç gerçek bir ürün tasarlamak değil, mimarinin uçtan uca çalıştığını görmek:
+İlk MVP, tamamen Desen diliyle yazılmış bir playground'dur: bir infinite canvas, bir toolbar, Project, Pages ve Layers panelleri ve bir Properties paneli. Amaç gerçek bir ürün tasarlamak değil, mimarinin uçtan uca çalıştığını görmek:
 - thing'lerin sadece property'lerle her şeye dönüşebildiğini,
 - engine'in bunu çalıştırdığını,
 - editor'ün kendisinin de Desen'le yazıldığını.
 
-Bu aşamada playground kendi package'ını açan ve onu düzenleyen bir editördür: açılışta kendi tasarımını gösterir; Pages page ekler ve siler, Add tool'u thing ekler, Delete thing siler, Name satırı yeniden adlandırır, Properties satırları argument'ları ve satırları, key'li olanlar dahil, yazar ve siler. Gösterilen her şey gerçektir: engine onu package'ın kendi dosyalarından çizer; elle yapılmış bir kopya, ekran görüntüsü ya da özel durum yoktur. Her değişiklik bir editor komutudur ([language/08](language/08-document-editor.md) §8.3) ve dilin `run-command` function'ıyla çalışır. Project paneli yeni bir proje başlatır. Kaydetme ve publish henüz yoktur: değişiklikler sadece çalışan editörün belleğindedir ve sayfa yenilenince kaybolur. Başka projeleri açmak sonra gelir.
+Bu aşamada playground kendi package'ını açan ve onu düzenleyen bir editördür: açılışta kendi tasarımını gösterir; Pages page ekler ve siler, Add tool'u thing ekler, Delete thing siler, Name satırı yeniden adlandırır, Properties satırları argument'ları ve satırları, key'li olanlar dahil, yazar ve siler. Gösterilen her şey gerçektir: engine onu package'ın kendi dosyalarından çizer; elle yapılmış bir kopya, ekran görüntüsü ya da özel durum yoktur. Project paneli yeni bir proje başlatır. Bunun dışında her değişiklik bir editor komutudur ([language/08](language/08-document-editor.md) §8.3) ve dilin `run-command` function'ıyla çalışır. Kaydetme ve publish henüz yoktur: değişiklikler sadece çalışan editörün belleğindedir ve sayfa yenilenince kaybolur. Başka projeleri açmak sonra gelir.
 
 UX'e odaklanılmaz; önce çalıştığı görülür, UX sonra iyileştirilir.
 
@@ -121,7 +121,7 @@ UX'e odaklanılmaz; önce çalıştığı görülür, UX sonra iyileştirilir.
 
 ## MVP dışı
 
-- Bu aşamada: kaydetme ve publish; thing taşımak; başka projeleri açmak. Yeni proje başlatmak MVP'ye girdi.
+- Bu aşamada: kaydetme ve publish; thing taşımak; başka projeleri açmak.
 - UX iyileştirmeleri: toggle, dropdown, renk seçici.
 - Sürükleyerek taşıma ve boyutlandırma, marquee, çoklu seçim.
 - Undo ve redo.
