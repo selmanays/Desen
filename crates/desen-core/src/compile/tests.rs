@@ -69,14 +69,19 @@ fn lowers_the_playground() {
     let repeat = program.def(board).unwrap().repeat.as_ref().unwrap();
     assert_eq!(repeat.default_key, DefaultKey::Field(Rc::from("id")));
 
-    // The viewer stores nothing; its only handler at the root opens its own
-    // package when it mounts.
+    // The editor's state is ordinary local state, none of it persisted. At
+    // the root it opens its own package when it mounts, and a new edited
+    // node clears a refusal.
     let root = program.def(entry).unwrap();
     let locals: Vec<&str> = root.layer.locals.iter().map(|l| &*l.name).collect();
-    assert_eq!(locals, ["document", "opened", "page", "selection"]);
+    assert_eq!(locals, ["document", "opened", "page", "refusal", "selection", "tool"]);
     assert!(root.layer.locals.iter().all(|l| l.persist.is_none()));
     let handlers: Vec<&HandlerKind> = root.layer.handlers.iter().map(|h| &h.kind).collect();
-    assert_eq!(handlers, [&HandlerKind::Event { path: "lifecycle.mount", filters: Vec::new() }]);
+    let source = HandlerKind::When {
+        test: crate::syntax::node::expr(Node::Var { name: Rc::from("source") }),
+        changes: true,
+    };
+    assert_eq!(handlers, [&source, &HandlerKind::Event { path: "lifecycle.mount", filters: Vec::new() }]);
 }
 
 #[test]

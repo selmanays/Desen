@@ -11,12 +11,12 @@ mod playground_scenario;
 
 use playground_scenario::{Session, browse, thing};
 
-/// The scenario: the viewer browsed from launch (`browse`). One line per
+/// The scenario: the editor browsed from launch (`browse`). One line per
 /// load reply and per tick output, each naming the step it belongs to.
 fn scenario_digest() -> Vec<String> {
     let mut session = Session::launch(Vec::new(), true);
     browse(&mut session);
-    assert!(session.stored.is_empty(), "the viewer stores nothing");
+    assert!(session.stored.is_empty(), "the editor stores nothing");
     session.digest().to_vec()
 }
 

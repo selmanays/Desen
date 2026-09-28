@@ -1,7 +1,7 @@
 //! A scripted playground session (docs/mvp.md), shared by the playground
 //! tests and the trial guard (scripts/trial-guard.sh).
 //!
-//! `browse` walks the viewer of the playground's own package: it selects
+//! `browse` walks the editor of the playground's own package: it selects
 //! through Layers and on the canvas, enters instances, scrolls the
 //! Properties panel, opens template pages and pans and zooms the canvas.
 //! The session keeps what the engine asks the shell to store, which must
@@ -371,7 +371,7 @@ pub fn thing(path: &str) -> String {
     if path.is_empty() { ROOT.to_string() } else { format!("{ROOT}/{path}") }
 }
 
-/// The viewer of the playground's own package, browsed as the founder
+/// The editor of the playground's own package, browsed as the founder
 /// would: every step is named for the digest.
 pub fn browse(session: &mut Session) {
     session.at("launch settles");
