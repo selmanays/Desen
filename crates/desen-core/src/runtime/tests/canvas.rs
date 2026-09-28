@@ -451,7 +451,7 @@ fn scope_states_give_locals_their_values() {
         record(&[("id", text(&format!("{PLAYGROUND}/sidebar"))), ("canvas", Value::Boolean(false))]);
     let mut states = opened();
     states.states.extend([
-        (format!("{PLAYGROUND}@state.local:$page"), text("tool-button")),
+        (format!("{PLAYGROUND}@state.local:$page"), text("templates/tool-button.dsn")),
         (format!("{PLAYGROUND}@state.local:$selection"), selected),
     ]);
     let root = expand(&playground(), "playground", &states);

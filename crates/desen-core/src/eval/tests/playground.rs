@@ -217,7 +217,7 @@ fn pages_open_the_entry_and_things_have_their_identities() {
     );
     assert_eq!(names(things, "depth"), [0.0, 0.0, 1.0, 0.0, 1.0, 2.0, 1.0].map(num));
     // A page the designer opened wins over the entry.
-    env.vars.insert("page".into(), text("card"));
+    env.vars.insert("page".into(), text("templates/card.dsn"));
     let locals = derive(&mut env, derived, "open");
     assert_eq!(get_field(locals.get("open").unwrap(), "name"), text("card"));
     // With no project open, as on a canvas, the document is the empty
@@ -497,7 +497,7 @@ fn the_property_row_checks_what_the_designer_commits() {
     let arm_for = |source: &str, shown: &str| {
         let mut env = FakeEnv::new()
             .var("readonly", Value::Boolean(false))
-            .var("path", Value::path("appearance.fill.color"))
+            .var("key", text("appearance.fill.color"))
             .var("shown", text(shown));
         env.event = record(&[("value", text(source))]);
         let mut locals = Locals::new();
@@ -520,7 +520,7 @@ fn the_property_row_checks_what_the_designer_commits() {
     let (arm, mut locals, mut env) = arm_for("  #0d99ff ", "");
     assert_eq!(arm, Some(3));
     assert_eq!(
-        eval(&mut env, &mut locals, &parse("format-value(\"{$path}\", $checked.value, true)")),
+        eval(&mut env, &mut locals, &parse("format-value($key, $checked.value, true)")),
         text("#0D99FF")
     );
     assert_eq!(arm_for("#0D99FF", "#0D99FF").0, Some(0));
