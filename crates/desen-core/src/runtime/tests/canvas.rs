@@ -439,6 +439,31 @@ fn scope_states_give_locals_their_values() {
     assert_eq!(property(&select, "accessibility.state.pressed"), Some(Value::Boolean(true)));
 }
 
+/// 07 §16 EMBED_DEPTH: a canvas runs its page like a sub-engine, so an
+/// `expand` inside a canvas nests one canvas more. A page that draws itself
+/// nests EMBED_DEPTH canvases; the next `expand` fails with R7213 and that
+/// canvas shows nothing.
+#[test]
+fn canvases_nest_at_most_embed_depth_deep() {
+    let document = texts(&[(
+        "screens/home.dsn",
+        "thing home\n  content.text.value: \"+{$inner}\"\n  accessibility.label: join($codes, \",\")\n  \
+         state.derived: {\n    $canvas = expand(parse-package(self.data.package.files).document, \"home\", \
+         { environment: {}, modes: {}, arguments: {}, states: {}, data: {}, statuses: {}, forced: {}, now: now(1s), seed: 0 }),\n    \
+         $inner = $canvas.properties[\"content.text.value\"] ?? \"\",\n    \
+         $codes = concat(map($canvas.diagnostics ?? [], $d -> $d.code), compact([$canvas.properties[\"accessibility.label\"]])),\n  }\n",
+    )]);
+    let root = expand(&document, "home", &scope());
+    // This canvas nests three more. The fourth's `expand` fails, so its text,
+    // which reads the failed value, takes the schema default ""; each outer
+    // canvas adds a "+".
+    assert_eq!(property(&root, "content.text.value"), Some(text("+++")));
+    let Some(Value::Text(codes)) = property(&root, "accessibility.label") else { panic!("{root:?}") };
+    assert!(codes.contains("R7213"), "{codes}");
+    // The limit counts the canvases running now: the next call starts over.
+    assert_eq!(property(&expand(&document, "home", &scope()), "content.text.value"), Some(text("+++")));
+}
+
 /// 08 §9.1 item 3: readouts are forced by id, then by `"*"`, else their
 /// schema default; layout readouts come the same way.
 #[test]

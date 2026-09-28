@@ -42,8 +42,39 @@ struct Compiled {
     files: Value,
 }
 
+/// EMBED_DEPTH (07 §16): how many canvases may nest. A canvas runs its
+/// page like a sub-engine, so an `expand` evaluated inside a canvas, like an
+/// editor drawing its own editor, nests one more; past this the nested
+/// `expand` fails with R7213 and its canvas shows nothing.
+pub(crate) const EMBED_DEPTH: usize = 4;
+
 thread_local! {
     static CACHE: RefCell<Vec<(Digest, Rc<Compiled>)>> = const { RefCell::new(Vec::new()) };
+    /// How many `expand` calls are running on this thread, the outermost first.
+    static DEPTH: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Counts one running `expand` for as long as it lives.
+struct Nested;
+
+impl Nested {
+    fn enter() -> EvalResult<Nested> {
+        let depth = DEPTH.with(std::cell::Cell::get);
+        if depth >= EMBED_DEPTH {
+            return Err(EvalError::new(
+                "R7213",
+                format!("A canvas would nest more than {EMBED_DEPTH} canvases; this one shows nothing."),
+            ));
+        }
+        DEPTH.with(|d| d.set(depth + 1));
+        Ok(Nested)
+    }
+}
+
+impl Drop for Nested {
+    fn drop(&mut self) {
+        DEPTH.with(|d| d.set(d.get().saturating_sub(1)));
+    }
 }
 
 fn record(fields: Vec<(&str, Value)>) -> Value {
@@ -54,6 +85,7 @@ fn record(fields: Vec<(&str, Value)>) -> Value {
 /// bytes of canonical text compiled for it, 0 when the cache had it
 /// (05 §14.8 item 1).
 pub(crate) fn expand(document: &Value, root: &str, scope: &Value) -> EvalResult<(Value, u64)> {
+    let _nested = Nested::enter()?;
     let scope = read_scope(scope)?;
     let (compiled, bytes) = compile(document)?;
     let program = compiled.program.clone();
