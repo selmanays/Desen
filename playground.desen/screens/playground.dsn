@@ -31,7 +31,7 @@ thing playground
     $selection: Selection?,
     $tool: add | select = select,
   }
-  // $viewport is the viewport of the environment the canvas previews the open page in, DEFAULT_ENVIRONMENT's (07 §17):
+  // $viewport is the viewport of the environment the canvas previews the open page in, the editor's own 1280 × 800:
   // the canvas's scope passes it on and a root that fills its window takes its size (08 §9.3 item 6), so a drawn screen
   // reads the size it is drawn at. Every screen and every template is a page, named by its file and listed by name
   // (08 §8.2 item 1, §8.5 open.page); at launch the entry screen is open, else the first page (08 §8.2 item 2). $things

@@ -252,7 +252,7 @@ const FILLING: (&str, &str) = (
 );
 
 /// 08 §9.2, §9.3 item 6: the canvas previews the open page in the editor's
-/// one `$viewport`, DEFAULT_ENVIRONMENT's 1280 × 800 (07 §17). The scope
+/// one `$viewport`, its own 1280 × 800. The scope
 /// passes it on, and the drawn root takes its size where the root's own is
 /// `fill`, so a drawn screen reads the size it is drawn at; a root size
 /// that is not `fill` is left to the root.

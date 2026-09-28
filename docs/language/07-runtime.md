@@ -798,7 +798,7 @@ Bu sınırlar engine sabitleridir (§17); language major 1 içinde değişmez. H
 - `emoji`, engine'in sabitlediği Unicode version'ının (§14 madde 10) her RGI emoji dizisini kapsar.
 - Başka hiçbir yazı sistemi bundle edilmez.
 
-**DEFAULT_ENVIRONMENT.** Ekranı olmayan koşular (headless koşular, testler) ve oradaki eksik environment alanları bu değeri kullanır. Canvas onu kullanmaz: `expand`'in eksik environment alanları onu çağıran engine'in environment'ını alır ([08](08-document-editor.md) §9.1 madde 3). `responsive.*` readout'larının default'ları da buradan gelir ([schema/05](schema/05-motion-responsive-system-structure.md)). Type'ı `desen::Environment`'tır ([05](05-expressions-types-functions.md)).
+**DEFAULT_ENVIRONMENT.** Ekranı olmayan koşular (headless koşular, testler) ve oradaki eksik environment alanları bu değeri kullanır. Canvas onu doğrudan kullanmaz: `expand`'in eksik environment alanları onu çağıran engine'in environment'ını alır ([08](08-document-editor.md) §9.1 madde 3). `responsive.*` readout'larının default'ları da buradan gelir ([schema/05](schema/05-motion-responsive-system-structure.md)). Type'ı `desen::Environment`'tır ([05](05-expressions-types-functions.md)).
 
 ```
 {

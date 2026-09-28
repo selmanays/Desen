@@ -18051,7 +18051,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         conventions: &[],
         gesture: false,
         permission: None,
-        env: false,
+        env: true,
         syntax: None,
         options: "call",
         tokens: false,
