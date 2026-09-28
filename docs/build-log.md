@@ -4,7 +4,7 @@ MVP'nin inşası sırasında yapılanların kısa kaydı. En yeni kayıt en üst
 
 ## 2026-09-28
 
-**22:30 — MVP 1, aşama 7b: `expand` adlı örnekleri çiziyor.**
+**22:15 — MVP 1, aşama 7b: `expand` adlı örnekleri çiziyor.**
 - `scope.example` root'un bir örneğini adıyla seçiyor; `none` ana örnek, bilinmeyen bir ad R7005. Adlı bir örnek root'un adımına ekleniyor (`#tab[active]`), bu yüzden altındaki her node'un id'si onu taşıyor; `source` taşımıyor ([08](language/08-document-editor.md) §6.2 madde 2, §9.1 madde 1).
 - Örneğin argument'ları `scope.arguments`'ın, `states` ve `forced`'u scope'unkilerin altına giriyor; yollar tam runtime identity'ye çevriliyor. Check hatalı bir `structure.example` satırı bütünüyle yok sayılıyor. `none` olmayan `scope.example` için R7403 kalktı.
 - Editor'de yeni bir instance'ın argument'ları ana örnekten geliyor. Bir thing'in ya da page'in rename'i ve bir thing'in move'u (`-<n>` ekiyle) örnek yollarını yeniden yazıyor; copy key'leri korunuyor. State ve parameter rename'i bu engine'de olmadığı için onların yeniden yazımı da yok.
