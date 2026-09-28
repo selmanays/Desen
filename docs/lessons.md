@@ -1,0 +1,23 @@
+# Lessons
+
+Yaptığım hatalardan çıkan dersler: neyi neden yanlış anladığım ve doğrusunu söyleyen kaynak. En yeni ders en üsttedir.
+
+## 2026-09-28 — Page eklemek, bir thing eklemek sanıldı
+
+**Ne oldu.** Kurucu, playground'da "+ Page"e basınca yeni bir thing eklenmiş gibi hissedildiğini fark etti: yeni page seçiliyor, Properties paneli açılıyor ve köşede yeni thing'lere çizilen küçük kare çıkıyordu. İlk açıklamamda bunların çoğunu "bilinçli" saydım ve sadece kareyi gizlemeyi önerdim. Kurucu öneriyi doğru bulmadı.
+
+**Neyi neden yanlış anladım.** Page'i bir thing sandım. Playground page'i belgenin en üstündeki bir thing olarak saklıyor; [mvp.md](mvp.md) de "Page'ler de thing'dir ve aynı kurala uyar" diyordu. Davranışı açıklarken sadece bu ikisine baktım. İkisi aynı kısa yolu tarif ettiği için birbirini doğruladı ve ben de davranışı tasarımın gereği sandım.
+
+**Doğrusunu söyleyen doküman vardı.** Editör spec'i ([language/08](language/08-document-editor.md) §8.2–§8.3) page'i bir thing olarak değil, projenin bir birimi olarak tanımlar:
+- her screen ve template kendi page'idir;
+- page'i `create` ekler ve `open` gibi açar; `open` seçimi kaldırır;
+- page `delete` ile silinir.
+
+Page'in bir root thing'i vardır, ama page o thing değildir. Bu komut seti normatiftir. mvp.md'nin kısa yolu onunla çelişiyordu ve çelişki hiçbir yerde işaretlenmemişti. 08'e ancak kurucu itiraz edince baktım.
+
+**Ders.**
+- Bir davranışa "bilinçli" demeden önce normatif spec'e bakılır: editör için language/08, dil için language/, engine için language/09. Kod ile uygulama dokümanı (mvp.md gibi) birbirini doğruluyor diye doğru sayılmaz; ikisi aynı kısa yoldan türemiş olabilir.
+- Bir uygulama dokümanı spec'ten bilerek ayrılıyorsa, ayrıldığı yerde bunu ve nedenini yazar.
+- Bir şeyin bir thing'den oluşması, onun canvas'a eklenen bir thing gibi davranacağı anlamına gelmez.
+
+**Düzeltme.** "+ Page" artık 08'deki `create` gibi çalışıyor: page adıyla doğuyor, açılıyor ve hiçbir şey seçilmiyor. Page yaşam kuralına uymuyor, açık bir komutla siliniyor; kendi property'leri Layers'taki root satırından düzenleniyor ([mvp.md](mvp.md), Pages panel).

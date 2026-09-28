@@ -2,6 +2,20 @@
 
 MVP'nin inşası sırasında yapılanların kısa kaydı. En yeni kayıt en üsttedir.
 
+## 2026-09-28
+
+**10:50 — Page eklemek artık bir thing eklemek değil.** Kurucu "+ Page"in yeni bir thing eklenmiş gibi hissettirdiğini fark etti. Playground page'i bir thing gibi seçiyor ve yaşam kuralını page'e de uyguluyordu; editör spec'i ise page'i projenin bir birimi sayar ([08](language/08-document-editor.md) §8.2–§8.3). Artık:
+- "+ Page" page'i adıyla ("Page 2") doğuruyor ve hiçbir şey seçmeden açıyor; bir page'e tıklamak onu açıp seçimi kaldırıyor.
+- Boş page kalıyor; açık page'in satırındaki "×" onu iki basışta siliyor, son page silinmiyor.
+- Page'in kendi property'leri Layers'ın en üstündeki root satırından düzenleniyor; root'a küçük kare çizilmiyor.
+
+Kapı yeşil, 1.291 test geçiyor. Hatanın dersi [lessons.md](lessons.md)'de.
+
+**10:34 — Isınma.**
+- Mac gece macOS 27 ve Xcode 27'ye güncellendi; lisans onaylanınca bütün kapı yeni sistemde geçti.
+- `web/` klasörü `crates/desen-shell-web/web/`'e taşındı; her platformun shell'i artık kendi crate'inde.
+- Sayfa adresindeki `?bindings=`, `?package=` ve `?wasm=` sadece sayfanın kendi origin'ini gösterebiliyor. Bir link'le uygulamaya başka bir backend, tasarım ya da engine verilemez.
+
 ## 2026-09-27
 
 **22:39 — Gecenin dört dalı birleşti.**
@@ -212,10 +226,8 @@ Bu dalganın ortak arayüzleri önce yazıldı:
 ## Sıradaki işler
 
 Bir sonraki oturumda ilk bakılacaklar. Yapılanlar buradan silinir.
-- **`web/` klasörünü taşı.** Web shell'in JS katmanı ve testleri `crates/desen-shell-web/web/` altına geçer, çünkü her platformun shell'i kendi crate'inde durmalı. `scripts/playground.sh`, `scripts/trial.sh`, `scripts/check.sh`'taki node test yolları, `desen serve` kullanımı ve dokümanlardaki yollar güncellenir.
 - **React karşılaştırması.** Aynı playground React'le yazılır ve aynı ölçümlerle karşılaştırılır ([founder-questions.md](founder-questions.md), 2026-09-28).
 - **iOS planı.** Önce core'a dokunmatik girdi, sonra iOS shell'i. Rust'ın iOS target'larını indirmek onay ister.
-- **`?bindings=` sadece aynı origin'den.** Credential store'dan önce yapılmalı; yoksa hazırlanmış bir link, kullanıcının token'ını başka bir host'a gönderen bir `bindings.json` yükletebilir.
 - **"Devam" denince:** MVP 2'de A4 ve sonrası ([mvp-2.md](mvp-2.md)), performans yol haritasının 0. ve 2–6. adımları ([performance.md](performance.md)).
 - **İndirme onayları:** font'lar ve Unicode `LineBreak.txt` (aşağıda, Açık kararlar).
 
