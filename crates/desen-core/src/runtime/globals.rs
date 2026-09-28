@@ -449,10 +449,12 @@ pub fn from_engine(path: &str, update: &EnvironmentUpdate) -> bool {
         "responsive.preference.text-scale" => update.text_scale.is_some(),
         "system.window.focused" => update.window_focused.is_some(),
         "system.window.fullscreen" => update.fullscreen.is_some(),
+        // `desen::Environment` has no field for these.
         "system.permissions.camera"
         | "system.permissions.microphone"
         | "system.permissions.notifications"
         | "system.clipboard.formats" => false,
+        // Not an environment readout.
         _ => return false,
     };
     !given
@@ -487,6 +489,42 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// Every environment readout comes from the engine under an empty
+    /// update, and every one a `desen::Environment` field gives comes from
+    /// an update that gives every field.
+    #[test]
+    fn from_engine_knows_every_environment_readout() {
+        let env = default_environment();
+        let full = EnvironmentUpdate {
+            viewport: Some(env.viewport),
+            density: Some(env.density),
+            pointer: Some(env.pointer),
+            touch: Some(env.touch),
+            hover: Some(env.hover),
+            keyboard: Some(env.keyboard),
+            modality: Some(env.modality),
+            os: Some(env.os),
+            shell: Some(env.shell),
+            color_scheme: Some(env.color_scheme),
+            locale: Some(env.locale.clone()),
+            direction: Some(env.direction),
+            time_zone: Some(env.time_zone.clone()),
+            reduced_motion: Some(env.reduced_motion),
+            reduced_transparency: Some(env.reduced_transparency),
+            contrast: Some(env.contrast),
+            text_scale: Some(env.text_scale),
+            window_focused: Some(env.window_focused),
+            fullscreen: Some(env.fullscreen),
+            ..EnvironmentUpdate::default()
+        };
+        for (path, _) in environment_readouts(&env) {
+            assert!(from_engine(path, &EnvironmentUpdate::default()), "{path}");
+            let field = path.starts_with("responsive.") || path.starts_with("system.window.");
+            assert_eq!(from_engine(path, &full), !field, "{path}");
+        }
+        assert!(!from_engine("navigation.history", &EnvironmentUpdate::default()));
     }
 
     #[test]

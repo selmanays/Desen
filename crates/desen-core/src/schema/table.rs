@@ -2485,7 +2485,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 7,
-        meaning: "The settled content box (L1) in that space, or its bounding box when transformed: the border box inset by the four paddings; borders never change it. A scroller's is its own box's, which does not scroll (S2).",
+        meaning: "The settled content box (L1) in that space, or its bounding box when transformed: the border box inset by the four paddings; borders never change it. For a scroller it is the content box of its own box, which does not scroll (S2).",
     },
     SchemaEntry {
         path: "layout",
