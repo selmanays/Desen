@@ -1,0 +1,253 @@
+//! `run-command(document, command, selection)` (spec 05 §15.9, 08 §8.1
+//! item 1): how an editor written in Desen runs one editor command. The
+//! editor keeps the document in its state and changes it only through this
+//! function, so every change is a command of 08 §8.3 with its validity
+//! (§8.4), placement, canonical position and normal form. It is [`Editor`]
+//! on a document value: nothing here implements a command again.
+//!
+//! `selection` is the selected document thing, by its identity (08 §8.2
+//! item 3); one that names no thing of the document counts as `none`. The
+//! result is `{ document, selection, refusal, diagnostics }`: the document
+//! after the command, the selection the command leaves (08 §8.2 item 5),
+//! and for a refused command, which changes nothing (08 §8.4 item 1), why
+//! and with which diagnostics. A command, or a kind of target, that this
+//! engine build does not implement is refused, and the refusal says so.
+
+use std::rc::Rc;
+
+use super::{Command, CreateKind, Editor, LineRef, Page, Placement, Rejection, Target, ThingRef};
+use crate::eval::package_map::{Unfit, with_package, written_value};
+use crate::eval::{EvalError, EvalResult, diagnostic_value};
+use crate::syntax::document::Package;
+use crate::types::{Type, TypeName};
+use crate::value::{Record, Value};
+
+/// `run-command`'s result and the bytes of canonical text it checked: the
+/// given document's, and the resulting one's when the command changed the
+/// document (05 §14.8 item 1).
+pub fn run_command(document: &Value, command: &Value, selection: Option<&Value>) -> EvalResult<(Value, u64)> {
+    let unprintable = || EvalError::new("R7005", "The document has a node with no normal form (D6204).");
+    let written = match written_value(document) {
+        Ok(written) => written,
+        Err(Unfit::Unprintable) => return Err(unprintable()),
+        Err(Unfit::Type(place)) => {
+            return Err(EvalError::new(
+                "R7006",
+                format!("The document does not fit `desen::Package`: {place}."),
+            ));
+        }
+    };
+    let Value::Record(original) = document else {
+        return Err(EvalError::new("R7006", "The document does not fit `desen::Package`."));
+    };
+    let mut bytes = canonical_bytes(&written.package).ok_or_else(unprintable)?;
+    let command = command_record(command)?;
+    let selection = match selection {
+        None => None,
+        Some(Value::Text(identity)) => Some(&**identity),
+        Some(_) => return Err(EvalError::new("R7006", "`run-command` needs the selection as a text.")),
+    };
+    let editor = selected(Editor::new(&written.package), selection);
+    let applied = read(&command).and_then(|command| Ok((editor.apply(&command)?, command)));
+    let (document, selection, refusal) = match applied {
+        Ok((next, command)) => {
+            let document = if matches!(command, Command::Open(_) | Command::Select(_)) {
+                document.clone()
+            } else {
+                // The editor writes only nodes with a normal form (08 §8.4).
+                bytes += canonical_bytes(next.document()).unwrap_or(0);
+                with_package(original, next.document())
+            };
+            (document, next.selection().cloned(), None)
+        }
+        Err(refusal) => (document.clone(), editor.selection().cloned(), Some(refusal)),
+    };
+    let (message, diagnostics) = match refusal {
+        Some(Rejection { message, diagnostics }) => (Value::text(&message), diagnostics),
+        None => (Value::None, Vec::new()),
+    };
+    let fields = [
+        ("document", document),
+        ("selection", selection.map_or(Value::None, |thing| Value::text(&thing.identity()))),
+        ("refusal", message),
+        ("diagnostics", Value::list(diagnostics.iter().map(diagnostic_value).collect())),
+    ];
+    Ok((Value::record(fields.into_iter().map(|(k, v)| (Rc::from(k), v)).collect::<Record>()), bytes))
+}
+
+/// The command as a `desen::Command`: a record with every field the type
+/// declares, the ones left out `none` (05 §3.8 item 2).
+fn command_record(command: &Value) -> EvalResult<Rc<Record>> {
+    let types = crate::check::engine_types();
+    let ty = Type::Named(TypeName::engine("Command"));
+    match crate::eval::convert(command.clone(), &ty, &types) {
+        Ok(Value::Record(record)) => Ok(record),
+        _ => Err(EvalError::new("R7006", "The command does not fit `desen::Command`.")),
+    }
+}
+
+/// The editor with `selection` selected, when it names a thing of the
+/// document; otherwise with nothing selected.
+fn selected(editor: Editor, selection: Option<&str>) -> Editor {
+    let Some(thing) = selection.and_then(ThingRef::from_identity) else { return editor };
+    match editor.apply(&Command::Select(Some(thing))) {
+        Ok(selected) => selected,
+        Err(_) => editor,
+    }
+}
+
+/// The bytes of the document's canonical text; `None` when a node has no
+/// normal form (08 §5.2).
+fn canonical_bytes(document: &Package) -> Option<u64> {
+    crate::syntax::lines::print_package(document)
+        .map(|printed| printed.files.iter().map(|(_, text)| text.len() as u64).sum())
+}
+
+fn text(command: &Record, field: &str) -> Option<String> {
+    match command.get(field) {
+        Some(Value::Text(text)) => Some(text.to_string()),
+        _ => None,
+    }
+}
+
+fn symbol(record: &Record, field: &str) -> Option<Rc<str>> {
+    match record.get(field) {
+        Some(Value::Symbol(name)) => Some(name.clone()),
+        _ => None,
+    }
+}
+
+fn needs(op: &str, what: &str) -> Rejection {
+    Rejection::new(format!("`{op}` needs {what}."))
+}
+
+fn not_implemented(construct: &str) -> Rejection {
+    Rejection::new(format!("{construct} is not implemented by this engine build."))
+}
+
+/// The nodes only tools write (08 §8.3 item 3): the manifest's `version`,
+/// `engine` and `renames`, and every vendored node.
+fn read_only(identity: &str) -> bool {
+    let manifest =
+        |rest: &str| identity.strip_prefix("package.dsn#manifest/").is_some_and(|r| r.starts_with(rest));
+    manifest("option:version")
+        || manifest("option:engine")
+        || manifest("renames")
+        || identity.starts_with("packages/")
+        || identity.starts_with("embedded/")
+}
+
+/// Whether `text` is written as an identity of 08 §6.1: a node's file, `#`
+/// and its path in the file, or a file's own path.
+fn is_identity(text: &str) -> bool {
+    match text.split_once('#') {
+        Some((file, path)) => file.contains('.') && !path.is_empty(),
+        None => text.contains('/') && text.contains('.'),
+    }
+}
+
+/// Why `op` does not take `target`: a read-only node, a kind of node this
+/// engine build does not edit, or no identity at all.
+fn unsupported(op: &str, target: &str) -> Rejection {
+    if read_only(target) {
+        Rejection::new(format!("`{target}` is read-only."))
+    } else if is_identity(target) {
+        not_implemented(&format!("`{op}` on `{target}`"))
+    } else {
+        Rejection::new(format!("`{target}` is not the identity of a node."))
+    }
+}
+
+fn target(command: &Record, op: &str) -> Result<String, Rejection> {
+    text(command, "target").ok_or_else(|| needs(op, "a target"))
+}
+
+/// A thing's argument or property line, the target of `set` and `remove`.
+fn line(command: &Record, op: &str) -> Result<LineRef, Rejection> {
+    let target = target(command, op)?;
+    LineRef::from_identity(&target).ok_or_else(|| unsupported(op, &target))
+}
+
+/// A thing or a page, the target of `delete` and `rename`.
+fn thing_or_page(command: &Record, op: &str) -> Result<Target, Rejection> {
+    let target = target(command, op)?;
+    if let Some(page) = Page::from_file(&target) {
+        return Ok(Target::Page(page));
+    }
+    ThingRef::from_identity(&target).map(Target::Thing).ok_or_else(|| unsupported(op, &target))
+}
+
+/// `area(page)`, `inside(T)`, `before(S)` or `after(S)` (08 §8.3 item 4).
+fn placement(command: &Record, op: &str) -> Result<Placement, Rejection> {
+    let Some(Value::Record(placement)) = command.get("placement") else {
+        return Err(needs(op, "a placement"));
+    };
+    let at = symbol(placement, "at").unwrap_or_else(|| Rc::from(""));
+    let target = text(placement, "target").unwrap_or_default();
+    let thing = || ThingRef::from_identity(&target).ok_or_else(|| unsupported(op, &target));
+    match &*at {
+        "area" => Page::from_file(&target).map(Placement::Area).ok_or_else(|| {
+            Rejection::new(format!(
+                "`{target}` is not a page; `area` names a screen or a template by its file."
+            ))
+        }),
+        "inside" => Ok(Placement::Inside(thing()?)),
+        "before" => Ok(Placement::Before(thing()?)),
+        "after" => Ok(Placement::After(thing()?)),
+        _ => Err(needs(op, "a placement")),
+    }
+}
+
+/// `create(kind, name, type)`: this build makes screens and templates.
+fn create(command: &Record) -> Result<Command, Rejection> {
+    let kind = match symbol(command, "kind").as_deref() {
+        Some("screen") => CreateKind::Screen,
+        Some("template") => CreateKind::Template,
+        Some(other) => return Err(not_implemented(&format!("`create` of a `{other}`"))),
+        None => return Err(needs("create", "a kind")),
+    };
+    let name = text(command, "name").ok_or_else(|| needs("create", "a name"))?;
+    if command.get("type").is_some_and(|ty| !ty.is_none()) {
+        return Err(Rejection::new(format!("A `{}` is created without a type.", kind.label())));
+    }
+    Ok(Command::Create(kind, name))
+}
+
+/// The editor command a `desen::Command` names (08 §8.3).
+fn read(command: &Record) -> Result<Command, Rejection> {
+    let op = symbol(command, "op").unwrap_or_else(|| Rc::from(""));
+    match &*op {
+        "open" => {
+            let target = target(command, "open")?;
+            Page::from_file(&target).map(Command::Open).ok_or_else(|| {
+                Rejection::new(format!(
+                    "`{target}` is not a page; `open` names a screen or a template by its file."
+                ))
+            })
+        }
+        "select" => match text(command, "target") {
+            None => Ok(Command::Select(None)),
+            Some(target) => ThingRef::from_identity(&target)
+                .map(|thing| Command::Select(Some(thing)))
+                .ok_or_else(|| unsupported("select", &target)),
+        },
+        "add" => Ok(Command::Add(placement(command, "add")?)),
+        "set" => {
+            Ok(Command::Set(line(command, "set")?, command.get("value").cloned().unwrap_or(Value::None)))
+        }
+        "remove" => Ok(Command::Remove(line(command, "remove")?)),
+        "move" => {
+            let target = target(command, "move")?;
+            let thing = ThingRef::from_identity(&target).ok_or_else(|| unsupported("move", &target))?;
+            Ok(Command::Move(thing, placement(command, "move")?))
+        }
+        "delete" => Ok(Command::Delete(thing_or_page(command, "delete")?)),
+        "rename" => {
+            let target = thing_or_page(command, "rename")?;
+            Ok(Command::Rename(target, text(command, "name").ok_or_else(|| needs("rename", "a name"))?))
+        }
+        "create" => create(command),
+        // duplicate, add-asset, fix, undo and redo
+        other => Err(not_implemented(&format!("The command `{other}`"))),
+    }
+}

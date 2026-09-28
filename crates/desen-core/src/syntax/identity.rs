@@ -21,6 +21,36 @@ pub fn escape(text: &str) -> String {
     out
 }
 
+/// The text `escape` wrote: `None` when a `%` starts no escape of 08 §6.1
+/// item 3, or when a character the escapes stand for appears bare.
+pub fn unescape(text: &str) -> Option<String> {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(c) = rest.chars().next() {
+        if c == '%' {
+            let decoded = match rest.get(1..3)? {
+                "25" => '%',
+                "2F" => '/',
+                "23" => '#',
+                "40" => '@',
+                "3A" => ':',
+                "5B" => '[',
+                "5D" => ']',
+                _ => return None,
+            };
+            out.push(decoded);
+            rest = rest.get(3..)?;
+            continue;
+        }
+        if matches!(c, '/' | '#' | '@' | ':' | '[' | ']') {
+            return None;
+        }
+        out.push(c);
+        rest = rest.get(c.len_utf8()..)?;
+    }
+    Some(out)
+}
+
 /// `file#a/b/c`, the identity of a thing.
 pub fn thing_identity(file: &str, path: &[&str]) -> String {
     format!("{file}#{}", path.join("/"))
@@ -52,5 +82,15 @@ mod tests {
         assert_eq!(member_identity("f#a", "logic.when($a, changes)"), "f#a@logic.when($a, changes)");
         assert_eq!(entry_identity("f#a@state.local", "title", true), "f#a@state.local:$title");
         assert_eq!(escape("a/b:c[d]#e@f%"), "a%2Fb%3Ac%5Bd%5D%23e%40f%25");
+    }
+
+    #[test]
+    fn unescape_reads_back_what_escape_wrote() {
+        for text in ["a/b:c[d]#e@f%", "interaction.keyboard.shortcut(\"mod+s\")", "é%", ""] {
+            assert_eq!(unescape(&escape(text)).as_deref(), Some(text));
+        }
+        assert_eq!(unescape("a%2"), None, "a cut escape");
+        assert_eq!(unescape("a%41"), None, "no escape of the set");
+        assert_eq!(unescape("a:b"), None, "a bare separator");
     }
 }

@@ -69,8 +69,36 @@ pub fn files_value(files: &[(String, Content)]) -> Value {
 
 /// The `desen::Package` of a folder read (08 §1.2).
 pub fn package_value(folder: &Folder) -> Value {
-    let p = &folder.package;
-    record(vec![
+    record(document_fields(
+        &folder.package,
+        [
+            list(&folder.images, asset),
+            list(&folder.vectors, asset),
+            list(&folder.fonts, asset),
+            map(folder.dependencies.iter(), vendored),
+            map(folder.embedded.iter(), vendored),
+        ],
+    ))
+}
+
+/// The document value `original` with `package` as its `.dsn` document:
+/// its assets and vendored folders are `original`'s (what `run-command`
+/// gives back, 05 §15.9).
+pub fn with_package(original: &Record, package: &Package) -> Value {
+    let kept = |name: &str| original.get(name).cloned().unwrap_or(Value::None);
+    record(document_fields(
+        package,
+        [kept("images"), kept("vectors"), kept("fonts"), kept("dependencies"), kept("embedded")],
+    ))
+}
+
+/// A `desen::Package`'s fields in 08 §1.2's order: the `.dsn` document's,
+/// then `images`, `vectors`, `fonts`, `dependencies` and `embedded`.
+fn document_fields(
+    p: &Package,
+    [images, vectors, fonts, dependencies, embedded]: [Value; 5],
+) -> Vec<(&'static str, Value)> {
+    vec![
         ("language", Value::Number(f64::from(p.language))),
         ("manifest", manifest(&p.manifest)),
         ("contract", p.contract.as_ref().map_or(Value::None, contract)),
@@ -79,12 +107,12 @@ pub fn package_value(folder: &Folder) -> Value {
         ("screens", map(p.screens.iter(), tree)),
         ("templates", map(p.templates.iter(), tree)),
         ("samples", map(p.samples.iter(), sample)),
-        ("images", list(&folder.images, asset)),
-        ("vectors", list(&folder.vectors, asset)),
-        ("fonts", list(&folder.fonts, asset)),
-        ("dependencies", map(folder.dependencies.iter(), vendored)),
-        ("embedded", map(folder.embedded.iter(), vendored)),
-    ])
+        ("images", images),
+        ("vectors", vectors),
+        ("fonts", fonts),
+        ("dependencies", dependencies),
+        ("embedded", embedded),
+    ]
 }
 
 fn asset(asset: &Asset) -> Value {

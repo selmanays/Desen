@@ -63,15 +63,7 @@ pub(crate) fn thing<'d>(document: &'d Package, thing: &ThingRef) -> Option<&'d T
 
 /// The thing a document identity names, when it exists.
 pub(crate) fn thing_at(document: &Package, identity: &str) -> Option<ThingRef> {
-    let (file, path) = identity.split_once('#')?;
-    let (folder, rest) = file.split_once('/')?;
-    let name = rest.strip_suffix(".dsn")?;
-    let page = match folder {
-        "screens" => Page::screen(name),
-        "templates" => Page::template(name),
-        _ => return None,
-    };
-    let thing = ThingRef { page, path: path.split('/').map(str::to_string).collect() };
+    let thing = ThingRef::from_identity(identity)?;
     self::thing(document, &thing).map(|_| thing)
 }
 

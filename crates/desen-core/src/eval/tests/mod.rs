@@ -1,6 +1,7 @@
 //! Tests of expression semantics and the function library, run against a
 //! fake environment.
 
+mod command;
 mod expressions;
 mod library;
 mod package;
@@ -219,6 +220,15 @@ impl Env for FakeEnv {
 
     fn expand(&mut self, document: &Value, root: &str, scope: &Value) -> EvalResult<(Value, u64)> {
         crate::runtime::expand(document, root, scope)
+    }
+
+    fn run_command(
+        &mut self,
+        document: &Value,
+        command: &Value,
+        selection: Option<&Value>,
+    ) -> EvalResult<(Value, u64)> {
+        crate::editor::run_command(document, command, selection)
     }
 
     fn check_value(&mut self, key: &str, source: &str) -> EvalResult<Value> {

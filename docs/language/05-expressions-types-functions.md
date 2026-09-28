@@ -347,7 +347,7 @@ Değer beklenen tipe atanabilir değilse D2406'dır. Optional bir değer optiona
 | `desen::Edge`, `desen::Align`, `desen::Placement` | [schema/01-geometry-layout](schema/01-geometry-layout.md) |
 | `desen::Paint`, `desen::Gradient`, `desen::Stop`, `desen::Shadow`, `desen::Filter`, `desen::Blend`, `desen::Border`, `desen::Typography`, `desen::Run`, `desen::RunStyle`, `desen::TextRange`, `desen::TextMetrics`, `desen::Shape`, `desen::MediaStatus` | [schema/02-appearance-content](schema/02-appearance-content.md) |
 | `desen::Package` ve alanlarında geçen bütün belge node tipleri | [08-document-editor](08-document-editor.md) |
-| `desen::Scope`, `desen::CanvasNode` | [08-document-editor](08-document-editor.md) |
+| `desen::Scope`, `desen::CanvasNode`, `desen::Command` | [08-document-editor](08-document-editor.md) |
 | `desen::Diagnostic`, `desen::Edit` | [10-diagnostics](10-diagnostics.md) |
 | `desen::SchemaEntry`, `desen::SchemaArgument`, `desen::LanguageNode` | [schema/00-model](schema/00-model.md) |
 
@@ -993,7 +993,7 @@ Text function'ları NFC code point dizileri üzerinde çalışır. Index'ler gra
    - tree function'larında her tree argument'ının node sayısı;
    - her text argument'ı ve bir text sonucu için ⌈code point ÷ 64⌉. `parse`, `highlight`, `format-json`, `parse-expr`, `format-expr`, `parse-value`, `format-value`, `parse-key` ve `check-value` bunun yerine ⌈code point ÷ 16⌉ kullanır;
    - `sort` için ayrıca n·⌈log2(n + 1)⌉;
-   - `parse-package`, `format-package`, `check` ve `expand` için ayrıca okunan ya da üretilen dosyaların toplam byte'ı ÷ 16'nın tavanı. Engine'in dosya başına içerik hash'iyle tuttuğu cache'ten gelen dosyalar sayılmaz. `check` ve `expand` için byte'lar incelenen dosyaların canonical metnidir.
+   - `parse-package`, `format-package`, `check`, `expand` ve `run-command` için ayrıca okunan ya da üretilen dosyaların toplam byte'ı ÷ 16'nın tavanı. Engine'in dosya başına içerik hash'iyle tuttuğu cache'ten gelen dosyalar sayılmaz. `check`, `expand` ve `run-command` için byte'lar incelenen dosyaların canonical metnidir: `run-command`'da verilen belgeninki, belgeye dokunan kabul edilmiş bir komutta sonuç belgeninki de.
 2. **Hatalar.** Başarısız olan bir function aşağıda verilen R kodunu bildirir ve onu içeren ifade başarısız olur (§13.3).
 3. Argument'larının hepsi sabit olan ve bu yüzden her çalışmada başarısız olacağı derleme anında bilinen bir çağrı D2605'tir: kötü bir kısayol metni, aralık dışı `decimals`, 16ms'nin altında bir `now` adımı gibi.
 
@@ -1212,6 +1212,12 @@ Bu function'lar package belgelerini ve tek değerleri işler. Editor, playground
 - `format-package(document: desen::Package) → { files: map<text | file>, lines: map<text> }`: belgenin normal biçimini yazar ([08-document-editor](08-document-editor.md)). `.dsn` dosyaları text, asset'ler `file` verisi olarak çıkar; vendor edilmiş klasörler byte byte yazılır. `lines` node identity'sinden `file:line`'a eşlemedir. Normal biçimi olmayan bir node taşıyan belge için boş `files` ve `lines` döndürür; o node'u `check` D6204 olarak bildirir ([08-document-editor](08-document-editor.md) §5.2).
 - `check(document: desen::Package, bindings: text? = none) → { diagnostics: list<desen::Diagnostic>, engine: text }`: publish'in bütün kontrolleri ve hesaplanan required engine ([09-engine-publish-security](09-engine-publish-security.md)). `bindings` bir `bindings.json`'ın metnidir; verilirse deploy check'in diagnostic'leri de eklenir ([04-state-data-contract](04-state-data-contract.md)), `none` ise D45 kontrolleri atlanır.
 - `expand(document: desen::Package, root: text, scope: desen::Scope) → desen::CanvasNode`: bir screen'i ya da template'i hiç handler çalıştırmadan açar. Anlamı [08-document-editor](08-document-editor.md)'dedir.
+- `run-command(document: desen::Package, command: desen::Command, selection: text? = none) → { document: desen::Package, selection: text?, refusal: text?, diagnostics: list<desen::Diagnostic> }`: bir editor komutunu belgeye uygular ([08-document-editor](08-document-editor.md) §8.3–§8.4). Desen'le yazılmış bir editor belgeyi sadece bununla değiştirir ([08-document-editor](08-document-editor.md) §8.1 madde 1). Saftır.
+  - `selection` seçili belge thing'inin identity'sidir; seçim bir canvas node'uysa onun `source`'udur. Belgenin hiçbir thing'ini adlandırmayan bir `selection` `none` sayılır.
+  - **Kabul edilen komut.** `document` komuttan sonraki belgedir ve normal formdadır ([08-document-editor](08-document-editor.md) §5.4 madde 2); belgeye dokunmayan `open` ve `select` verilen belgeyi döndürür. `selection` komutun bıraktığı seçimdir: `add` yeni thing'i, `select` hedefini seçer, `open` ve `create` seçimi kaldırır, diğerleri seçimi [08-document-editor](08-document-editor.md) §8.2 madde 5'teki gibi izler. `refusal` `none`'dır, `diagnostics` boştur.
+  - **Reddedilen komut** hiçbir şeyi değiştirmez: `document` verilen belge, `selection` verilen seçimdir. `refusal` nedenini söyler, `diagnostics` reddin diagnostic'leridir; örneğin komutun yazdığı node'lardaki yeni hatalar ([08-document-editor](08-document-editor.md) §8.4 madde 1).
+  - Engine'in gerçeklemediği bir komut ya da hedef türü de reddedilir; `refusal` bunu söyler.
+  - `desen::Package`'a uymayan bir `document` ya da `desen::Command`'a uymayan bir `command` R7006'dır; normal biçimi olmayan bir node taşıyan belge R7005'tir.
 - `parse-expr(source: text) → { value: any, diagnostics: list<desen::Diagnostic> }`: tek bir `expr`'yi ([01-syntax](01-syntax.md) §6.10) belge biçimine çevirir. Parse edilemeyen text'te `value` `none`'dır.
 - `format-expr(value: any) → text`: bir plain değeri ya da bir ifade node'unu canonical tek satırlık metne çevirir; satır kırma uygulanmaz ([08-document-editor](08-document-editor.md) §4.5). Text biçimi olmayan bir değer (thing, handle, source, file, time, image verisi) ya da ifade dışı bir node R7005'tir.
 - `expr(op: text, fields: map<any>) → expr`: tek bir node kurar. Bilinmeyen bir `op` ya da op'un satırına uymayan alanlar R7005'tir. Op tablosu [08-document-editor](08-document-editor.md)'dedir.

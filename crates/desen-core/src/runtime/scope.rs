@@ -515,6 +515,15 @@ impl Env for Scope<'_, '_> {
         super::canvas::expand(document, root, scope)
     }
 
+    fn run_command(
+        &mut self,
+        document: &Value,
+        command: &Value,
+        selection: Option<&Value>,
+    ) -> EvalResult<(Value, u64)> {
+        crate::editor::run_command(document, command, selection)
+    }
+
     fn step(&mut self, cost: u64) -> EvalResult<()> {
         self.cx.w.step(cost)
     }

@@ -19,12 +19,16 @@
 //! has no complete option yet, so it is not offered; the value builder adds
 //! those options. The selection is a document thing: canvas nodes come with
 //! `expand` (08 §9).
+//!
+//! A design that is an editor runs these commands through the language's
+//! `run-command` ([`run_command`], 05 §15.9, 08 §8.1 item 1).
 
 mod cover;
 mod facet;
 mod names;
 mod options;
 mod refs;
+mod run;
 mod tree;
 mod validity;
 
@@ -37,6 +41,7 @@ use crate::syntax::normal::normalize_package;
 use crate::value::Value;
 
 pub use facet::{Input, InputKind};
+pub use run::run_command;
 
 use validity::{Errors, IdentityMap};
 
@@ -72,6 +77,18 @@ impl Page {
         format!("{folder}/{}.dsn", self.name)
     }
 
+    /// The page a file names, `screens/home.dsn` or `templates/chip.dsn`;
+    /// whether the document has it is not asked.
+    pub fn from_file(file: &str) -> Option<Page> {
+        let (folder, rest) = file.split_once('/')?;
+        let name = rest.strip_suffix(".dsn").filter(|name| crate::syntax::lexer::is_name(name))?;
+        match folder {
+            "screens" => Some(Page::screen(name)),
+            "templates" => Some(Page::template(name)),
+            _ => None,
+        }
+    }
+
     /// Its root thing.
     pub fn root(&self) -> ThingRef {
         ThingRef { page: self.clone(), path: vec![self.name.clone()] }
@@ -90,6 +107,16 @@ impl ThingRef {
     /// Its document identity: `screens/home.dsn#home/list/row`.
     pub fn identity(&self) -> String {
         format!("{}#{}", self.page.file(), self.path.join("/"))
+    }
+
+    /// The thing a document identity names (08 §6.1); `None` for any other
+    /// text, a runtime identity (08 §6.2) among them. Whether the document
+    /// has the thing is not asked.
+    pub fn from_identity(identity: &str) -> Option<ThingRef> {
+        let (file, path) = identity.split_once('#')?;
+        let page = Page::from_file(file)?;
+        let path: Vec<String> = path.split('/').map(str::to_string).collect();
+        path.iter().all(|name| crate::syntax::lexer::is_name(name)).then_some(ThingRef { page, path })
     }
 
     pub fn name(&self) -> &str {
@@ -138,6 +165,15 @@ impl LineRef {
     /// `screens/home.dsn#home/save@label` (08 §6.1).
     pub fn identity(&self) -> String {
         crate::check::locate::member_identity(&self.thing.identity(), &self.key)
+    }
+
+    /// The argument or property a document identity names, its key
+    /// unescaped (08 §6.1 item 3); `None` for a declaration entry
+    /// (`…@state.local:$x`) and for any other text.
+    pub fn from_identity(identity: &str) -> Option<LineRef> {
+        let (thing, key) = identity.split_once('@')?;
+        let key = crate::syntax::identity::unescape(key).filter(|key| !key.is_empty())?;
+        Some(LineRef { thing: ThingRef::from_identity(thing)?, key })
     }
 
     pub fn is_argument(&self) -> bool {
