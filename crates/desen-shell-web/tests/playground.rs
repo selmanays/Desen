@@ -1665,7 +1665,7 @@ fn a_key_the_thing_already_has_is_refused_under_the_key_row() {
     let key_row = "events.on.<custom-event>";
     assert!(p.row_value("events.on.press").is_some_and(|v| v.starts_with('[')), "a written member");
     p.enter(key_row, ".press");
-    assert_eq!(p.error_under(key_row).as_deref(), Some("The property `events.on.press` is written twice."));
+    assert_eq!(p.error_under(key_row).as_deref(), Some("`events.on.press` is already a row of this thing."));
     assert_eq!(p.row_value(key_row).as_deref(), Some(".press"), "the text stays");
     assert_eq!(row_ids(&p).iter().filter(|i| *i == "events.on.press").count(), 1, "no second row");
     // A pending key is taken too.
@@ -1673,7 +1673,7 @@ fn a_key_the_thing_already_has_is_refused_under_the_key_row() {
     assert_eq!(p.error_under(key_row), None);
     assert_eq!(p.row_value("events.on.remove").as_deref(), Some(""));
     p.enter(key_row, ".remove");
-    assert_eq!(p.error_under(key_row).as_deref(), Some("The property `events.on.remove` is written twice."));
+    assert_eq!(p.error_under(key_row).as_deref(), Some("`events.on.remove` is already a row of this thing."));
     // A parse error, and a key that is not the key part.
     p.enter(key_row, ". press");
     assert_eq!(p.error_under(key_row).as_deref(), Some("Write a path without spaces next to `.`."));
@@ -1682,6 +1682,14 @@ fn a_key_the_thing_already_has_is_refused_under_the_key_row() {
         p.error_under(key_row).as_deref(),
         Some("Write only the key after `events.on`: `.<custom-event>`.")
     );
+    // A key part of another path's form is not this path's.
+    let when = "logic.when(<condition>[, changes])";
+    p.enter(when, ".press");
+    assert_eq!(
+        p.error_under(when).as_deref(),
+        Some("Write only the key after `logic.when`: `(<condition>[, changes])`.")
+    );
+    assert_eq!(p.row_value("logic.when.press"), None);
     // An empty text runs nothing and clears the reason.
     p.enter(key_row, "");
     assert_eq!(p.error_under(key_row), None);

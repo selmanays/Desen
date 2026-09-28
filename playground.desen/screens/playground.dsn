@@ -11,7 +11,7 @@ thing playground
   // is the open page's file, as the designer opened it or a command left it; none shows the launch page (08 §8.2 item
   // 2). $pending holds the canonical keys of the edited thing's pending rows, in the order they were asked for
   // (schema/00 §17 item 3). $refusal is why the last command of a row was refused, for that row's key text, none for
-  // the Name row, which has no key. $selection is what is selected (08 §8.2 item 3): a canvas node of the open page by
+  // the Name row, which edits no line. $selection is what is selected (08 §8.2 item 3): a canvas node of the open page by
   // its runtime identity, or a document thing, one with no canvas node, by its document identity. $tool is the
   // toolbar's tool.
   state.local: {

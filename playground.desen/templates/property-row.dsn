@@ -61,8 +61,8 @@ thing property-row
     // Enter and leaving the input both commit; this is the engine's line input, not a shortcut. Every session commits
     // before a press elsewhere can show another subject, so what the row holds is known here. An empty row has nothing
     // to remove.
-    // A key row reads the path and the key part as one key (parse-key); a key that is not one of the path's, or one the
-    // subject already has (D0106), shows under it and nothing is asked for.
+    // A key row reads the path and the key part as one key (parse-key); a key whose key part does not begin as the
+    // path's key form does, or one the subject already has (D0106), shows under it and nothing is asked for.
     input.commit: if not $readonly and $kind == key then [
       let $source = trim(event.value),
       let $parsed = parse-key("{$key}{$source}"),
@@ -75,12 +75,12 @@ thing property-row
           set $error = first($errors).message,
           set $heldFor = $subject,
         ],
-        not starts-with($parsed.key, "{$key}.") and not starts-with($parsed.key, "{$key}("): [
+        not starts-with($parsed.key, "{$key}{slice($form, 0, 1)}"): [
           set $error = "Write only the key after `{$key}`: `{$form}`.",
           set $heldFor = $subject,
         ],
         $parsed.key in $taken: [
-          set $error = "The property `{$parsed.key}` is written twice.",
+          set $error = "`{$parsed.key}` is already a row of this thing.",
           set $heldFor = $subject,
         ],
         _: [
