@@ -1539,6 +1539,297 @@ fn clicks_through_the_web_shell_open_the_properties_panel() {
     assert!(ink(session.pixels(), 968, 8, 1100, 30, 0xB0) > 20, "the Properties title");
 }
 
+/// A Properties row by its id: a row's key text, a key row's path and key
+/// form (schema/00 §17), escaped as a copy key (08 §6.2 item 1).
+fn properties_row(id: &str) -> String {
+    format!("{ROOT}/properties-panel/row{}", key(id))
+}
+
+impl Direct {
+    /// The value the field of the row `id` shows, as the semantics tree
+    /// reads it; `None` when there is no such row.
+    fn row_value(&self, id: &str) -> Option<String> {
+        let field = format!("{}/.field", properties_row(id));
+        self.engine.find(&field)?;
+        self.tree().node(&field).value.clone()
+    }
+
+    /// The text under the row `id`, when it shows one.
+    fn error_under(&self, id: &str) -> Option<String> {
+        let error = format!("{}/.error", properties_row(id));
+        self.engine.find(&error).map(|_| self.tree().node(&error).name.clone())
+    }
+
+    /// Replaces the text of the row `id` and commits it with Enter.
+    fn enter(&mut self, id: &str, text: &str) {
+        let field = self.field(&format!("{}/.field", properties_row(id)));
+        self.commit(field, text);
+    }
+
+    /// Selects a document thing of the open page through its Layers row.
+    fn select(&mut self, identity: &str) {
+        let row = self.layer_row(identity);
+        self.press(row);
+    }
+}
+
+/// The labels of the Properties rows in the panel's order, the Name row
+/// first.
+fn row_ids(p: &Direct) -> Vec<String> {
+    let prefix = format!("{ROOT}/properties-panel/");
+    p.engine
+        .pipeline()
+        .things()
+        .filter_map(|t| p.engine.identity(t).map(|i| i.to_string()))
+        .filter(|i| i.strip_prefix(&prefix).is_some_and(|rest| !rest.contains('/')))
+        .filter_map(|row| p.tree().nodes.get(&format!("{row}/.name")).map(|n| n.name.clone()))
+        .collect()
+}
+
+/// schema/00 §17 item 2: an instance shows an argument row for each
+/// parameter of its template, in parameter order, right after the Name
+/// row; each shows the written argument as canonical text
+/// (`format-value`), and an argument not written shows an empty field.
+#[test]
+fn an_instance_shows_an_argument_row_for_each_parameter() {
+    let mut p = Direct::start();
+    p.select(&thing("stage/toolbar/select"));
+    assert_eq!(p.row_value("active").as_deref(), Some("$tool == select"));
+    assert_eq!(p.row_value("label").as_deref(), Some("\"Select\""));
+    let ids = row_ids(&p);
+    assert_eq!(&ids[..4], ["Name", "active", "label", "identity.id"], "{ids:?}");
+    // The delete button gives no `active`: its row is empty.
+    p.select(&thing("stage/toolbar/delete"));
+    assert_eq!(p.row_value("active").as_deref(), Some(""));
+    assert_eq!(p.row_value("label").as_deref(), Some("\"Delete\""));
+    // A Properties row is a property-row, with its eight parameters; its
+    // Layers row is below the window's edge until Layers scrolls to it.
+    p.wheel(120.0, 600.0, 200.0);
+    p.select(&thing("properties-panel/row"));
+    let ids = row_ids(&p);
+    assert_eq!(
+        &ids[..9],
+        ["Name", "form", "key", "kind", "readonly", "refusal", "shown", "subject", "taken"]
+    );
+    assert_eq!(p.row_value("kind").as_deref(), Some("$row.kind"));
+    // A written argument that is no parameter of the template (D3009) has
+    // its row after the parameters', so it can be removed.
+    p.select(&thing("stage/toolbar/add"));
+    p.enter("structure.instance", "page-item");
+    assert_eq!(p.error_under("structure.instance"), None);
+    assert_eq!(&row_ids(&p)[..5], ["Name", "current", "label", "removable", "active"]);
+    assert_eq!(p.row_value("active").as_deref(), Some("$tool == add"));
+    p.enter("active", "");
+    assert_eq!(p.row_value("active"), None, "removed, and no parameter keeps a row");
+    // A thing that is no instance has no argument rows.
+    p.select(&thing("sidebar"));
+    assert_eq!(p.row_value("label"), None);
+    assert_eq!(row_ids(&p)[1], "identity.id");
+}
+
+/// 08 §8.9 item 3 for an argument: a committed argument is checked as an
+/// argument value (`check-value` with its one-segment name) and `set` on
+/// `S@label`; the canvas draws the instance with it. A value that does
+/// not check shows under its row and writes nothing.
+#[test]
+fn an_argument_row_writes_the_argument_and_the_canvas_follows() {
+    let mut p = Direct::start();
+    let select = thing("stage/toolbar/select");
+    p.select(&select);
+    let before = p.engine.bounds(p.drawn(ROOT, &select)).unwrap();
+    p.enter("label", "\"Select every thing\"");
+    p.save("playground-argument-written");
+    assert_eq!(p.row_value("label").as_deref(), Some("\"Select every thing\""));
+    assert_eq!(p.error_under("label"), None);
+    let after = p.engine.bounds(p.drawn(ROOT, &select)).unwrap();
+    assert!(
+        after.width > before.width + 40.0,
+        "the drawn button holds the longer label: {before:?} {after:?}"
+    );
+    // Written: it shows again after another selection.
+    p.select(&thing("stage/toolbar/add"));
+    assert_eq!(p.row_value("label").as_deref(), Some("\"Add\""));
+    p.select(&select);
+    assert_eq!(p.row_value("label").as_deref(), Some("\"Select every thing\""));
+    // An argument that does not parse is not written.
+    p.enter("label", "\"open");
+    assert!(p.error_under("label").is_some(), "the parse error shows under the row");
+    assert_eq!(p.row_value("label").as_deref(), Some("\"open"), "the text stays");
+    // Clearing an argument removes it.
+    p.enter("active", "");
+    assert_eq!(p.row_value("active").as_deref(), Some(""));
+    p.select(&thing("stage/toolbar/add"));
+    p.select(&select);
+    assert_eq!(p.row_value("active").as_deref(), Some(""), "the argument was removed");
+    assert!(p.stored.is_empty());
+}
+
+/// schema/00 §17 item 3: a key row takes the key part after its path; its
+/// commit opens a pending row labelled by the canonical key, and its
+/// input clears. Nothing is written until the pending row commits a
+/// value, which `set`s the member; the member then stays as an ordinary
+/// row.
+#[test]
+fn a_key_row_opens_a_pending_row_whose_value_writes_the_member() {
+    let mut p = Direct::start();
+    let key_row = "events.on.<custom-event>";
+    // The Name row, a property-row, declares `pend` and handles only `run`.
+    p.wheel(120.0, 600.0, 200.0);
+    let name = thing("properties-panel/name");
+    p.select(&name);
+    assert_eq!(p.row_value(key_row).as_deref(), Some(""));
+    assert_eq!(p.row_value("events.on.pend"), None);
+    p.enter(key_row, " .pend ");
+    assert_eq!(p.row_value("events.on.pend").as_deref(), Some(""), "a pending row");
+    assert_eq!(p.row_value(key_row).as_deref(), Some(""), "the key row's input is cleared");
+    assert_eq!(p.error_under(key_row), None);
+    // The pending row sits after the written members and before its key row.
+    let ids = row_ids(&p);
+    let at = ids.iter().position(|i| i == "events.on.run").unwrap();
+    assert_eq!(ids[at + 1..at + 3], ["events.on.pend", key_row]);
+    // An empty value writes nothing and the row stays pending.
+    p.enter("events.on.pend", "");
+    assert_eq!(p.row_value("events.on.pend").as_deref(), Some(""));
+    p.enter("events.on.pend", "set $pending = []");
+    p.save("playground-keyed-written");
+    assert_eq!(p.error_under("events.on.pend"), None);
+    assert_eq!(p.row_value("events.on.pend").as_deref(), Some("set $pending = []"));
+    // Written: after another selection it is an ordinary row of the member.
+    p.select(&thing("properties-panel/title"));
+    assert_eq!(p.row_value("events.on.pend"), None);
+    p.select(&name);
+    assert_eq!(p.row_value("events.on.pend").as_deref(), Some("set $pending = []"));
+    assert_eq!(row_ids(&p).iter().filter(|i| *i == "events.on.pend").count(), 1);
+
+    // A member the command model refuses stays pending with its text, and
+    // the reason shows under it: the sidebar holds more than one `press`.
+    p.select(&thing("sidebar"));
+    p.enter(key_row, ".press");
+    p.enter("events.on.press", "set $page = none");
+    assert_eq!(
+        p.error_under("events.on.press").as_deref(),
+        Some("`press` is declared by more than one descendant; the handler cannot tell which.")
+    );
+    assert_eq!(p.row_value("events.on.press").as_deref(), Some("set $page = none"));
+    assert!(p.stored.is_empty());
+}
+
+/// schema/00 §17 item 3.1: a key the thing already has, written or
+/// pending, is D0106 under the key row; so is a text that is no key, or
+/// not only the key part after the path. The text stays and nothing is
+/// created.
+#[test]
+fn a_key_the_thing_already_has_is_refused_under_the_key_row() {
+    let mut p = Direct::start();
+    p.select(&thing("sidebar/pages-panel/header/screen"));
+    let key_row = "events.on.<custom-event>";
+    assert!(p.row_value("events.on.press").is_some_and(|v| v.starts_with('[')), "a written member");
+    p.enter(key_row, ".press");
+    assert_eq!(p.error_under(key_row).as_deref(), Some("`events.on.press` is already a row of this thing."));
+    assert_eq!(p.row_value(key_row).as_deref(), Some(".press"), "the text stays");
+    assert_eq!(row_ids(&p).iter().filter(|i| *i == "events.on.press").count(), 1, "no second row");
+    // A pending key is taken too.
+    p.enter(key_row, ".remove");
+    assert_eq!(p.error_under(key_row), None);
+    assert_eq!(p.row_value("events.on.remove").as_deref(), Some(""));
+    p.enter(key_row, ".remove");
+    assert_eq!(p.error_under(key_row).as_deref(), Some("`events.on.remove` is already a row of this thing."));
+    // A parse error, and a key that is not the key part.
+    p.enter(key_row, ". press");
+    assert_eq!(p.error_under(key_row).as_deref(), Some("Write a path without spaces next to `.`."));
+    p.enter(key_row, "press");
+    assert_eq!(
+        p.error_under(key_row).as_deref(),
+        Some("Write only the key after `events.on`: `.<custom-event>`.")
+    );
+    // A key part of another path's form is not this path's.
+    let when = "logic.when(<condition>[, changes])";
+    p.enter(when, ".press");
+    assert_eq!(
+        p.error_under(when).as_deref(),
+        Some("Write only the key after `logic.when`: `(<condition>[, changes])`.")
+    );
+    assert_eq!(p.row_value("logic.when.press"), None);
+    // An empty text runs nothing and clears the reason.
+    p.enter(key_row, "");
+    assert_eq!(p.error_under(key_row), None);
+    assert_eq!(p.row_value(key_row).as_deref(), Some(""));
+}
+
+/// schema/00 §17 item 3.3: a pending row is dropped when the selection
+/// leaves the thing; the rows, keyed by key text, stay mounted across
+/// selections.
+#[test]
+fn a_pending_row_is_dropped_when_the_selection_moves() {
+    let mut p = Direct::start();
+    let sidebar = thing("sidebar");
+    p.select(&sidebar);
+    let key_row = "logic.when(<condition>[, changes])";
+    let mounted = p.engine.find(&properties_row(key_row)).unwrap();
+    p.enter(key_row, "($open == none)");
+    assert_eq!(p.row_value("logic.when($open == none)").as_deref(), Some(""));
+    // A command on another row of the thing keeps it.
+    p.enter("layout.distribution.gap", "3");
+    assert_eq!(p.row_value("layout.distribution.gap").as_deref(), Some("3"));
+    assert_eq!(p.row_value("logic.when($open == none)").as_deref(), Some(""), "still pending");
+    p.select(&thing("stage"));
+    assert_eq!(p.row_value("logic.when($open == none)"), None, "dropped");
+    assert_eq!(p.engine.find(&properties_row(key_row)), Some(mounted), "the key row stays mounted");
+    p.select(&sidebar);
+    assert_eq!(p.row_value("logic.when($open == none)"), None, "not back");
+    assert_eq!(p.engine.find(&properties_row(key_row)), Some(mounted));
+    // An event with filter arguments has a key row, and its fixed row where
+    // no filter is required.
+    assert_eq!(p.row_value("interaction.keyboard.key").as_deref(), Some(""));
+    assert_eq!(p.row_value("interaction.keyboard.key(<name>, <phase>)").as_deref(), Some(""));
+    assert_eq!(p.row_value("interaction.keyboard.shortcut"), None);
+    assert_eq!(p.row_value("interaction.keyboard.shortcut(<chord>)").as_deref(), Some(""));
+    // A rename gives the thing another identity, and its pending rows drop.
+    p.enter(key_row, "($open == none)");
+    assert_eq!(p.row_value("logic.when($open == none)").as_deref(), Some(""));
+    p.rename("side");
+    assert_eq!(p.row_value("logic.when($open == none)"), None);
+}
+
+/// 08 §6.1 item 3: a key's `:` is escaped in the line's identity
+/// (`escape-identity`), so a `logic.when` whose condition holds `? :` is
+/// written like any member.
+#[test]
+fn a_keyed_member_whose_key_needs_escaping_is_written() {
+    let mut p = Direct::start();
+    let sidebar = thing("sidebar");
+    p.select(&sidebar);
+    let member = "logic.when($open != none ? true : false, changes)";
+    p.enter("logic.when(<condition>[, changes])", "($open != none ? true : false, changes)");
+    assert_eq!(p.row_value(member).as_deref(), Some(""));
+    p.enter(member, "set $selection = none");
+    assert_eq!(p.error_under(member), None);
+    p.select(&thing("stage"));
+    p.select(&sidebar);
+    assert_eq!(p.row_value(member).as_deref(), Some("set $selection = none"));
+}
+
+/// schema/00 §17 item 3.4: a written member of a keyed path is an ordinary
+/// row labelled by its canonical key, before its path's key row.
+#[test]
+fn written_keyed_members_show_as_rows() {
+    let mut p = Direct::start();
+    p.select(&thing("sidebar/pages-panel/page"));
+    assert_eq!(
+        p.row_value("events.on.press").as_deref(),
+        Some("[set $page = $item.file, set $selection = none]")
+    );
+    assert!(p.row_value("events.on.remove").is_some_and(|v| v.starts_with("[let $deleted = run-command(")));
+    let ids = row_ids(&p);
+    let at = ids.iter().position(|i| i == "events.on.press").unwrap();
+    assert_eq!(ids[at + 1..at + 3], ["events.on.remove", "events.on.<custom-event>"]);
+    p.select(ROOT);
+    assert_eq!(
+        p.row_value("logic.when($source, changes)").as_deref(),
+        Some("[set $pending = [], set $refusal = none]")
+    );
+}
+
 /// Frame times of the editor: launch, a quiet frame, selecting through
 /// Layers and on the canvas, opening a page and scrolling the panel. Run in
 /// release mode with `--release -p desen-shell-web --test playground

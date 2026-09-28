@@ -4,6 +4,13 @@ MVP'nin inşası sırasında yapılanların kısa kaydı. En yeni kayıt en üst
 
 ## 2026-09-29
 
+**01:09 — MVP 1, aşama 4: argument, key ve bekleyen satırlar.**
+- Properties artık schema/00 §17'nin bütün satırlarını gösteriyor. Name'den sonra instance'ın template'indeki her parameter için bir argument satırı var; parameter'ı olmayan yazılmış bir argument'ın da satırı var, silinebilsin diye. Keyed her path'in (`events.on`, `logic.when`, filter argument'ı olan event'ler) bir key satırı var: `events.on.<custom-event>` gibi etiketli, input'u sadece key kısmını alıyor.
+- Key satırı `parse-key` ile okuyor. Parse hatası, path'in key biçimi gibi başlamayan bir metin ve thing'de zaten bulunan bir key (D0106) satırın altında görünüyor; aksi halde canonical key'le boş bir bekleyen satır açılıyor. Bekleyen satır bir değer commit edince üyeyi `set` ediyor ve sıradan bir satır oluyor; seçim thing'den ayrılınca ya da thing yeniden adlandırılınca düşüyor. Satırlar key metinleriyle eşli, seçim değişince yerinde kalıyor.
+- Spec: schema/00 §17 madde 5 playground'un bütün satırları gösterdiğini, madde 3 keyed path'leri ve key kısmı kuralını söylüyor; 05 §15.9 `check-value`'nun tek segmentli bir key'i `any` type'lı bir argument olarak okuduğunu yazıyor. mvp.md ve mvp-subset.md güncel.
+- İlk sürüm seçim değişimini bu container'da yaklaşık 0,8 ms büyüttü: yazılmış her key keyed her path için ayrı ayrı süzülüyordu. Sabit satırların key'leri bir map'te; keyed üyeler seçim başına bir kez bulunuyor. Seçim değişimi medyanı dalda yaklaşık 5,9, temelde 5,5 ms (gürültü içinde); commit dalda 41, temelde 38 ms. Commit farkı satırlardan değil, her commit'te kontrol edilen ve çizilen daha büyük playground belgesinden.
+- Testler: yedi yeni playground testi temel commit'te başarısız, dalda geçiyor; `check_value_reads_an_argument_without_its_type` pin. Üç core testi (`lowers_the_playground`, `entries_keep_the_assignable_rows`, `the_property_row_checks_what_the_designer_commits`) aşamaya göre yeniden yazıldı.
+
 **00:20 — MVP 1, aşama V2: canvas'ın content box'ı.**
 - Yeni readout `geometry.space.content(space)`: bir thing'in settled content box'ı, yani bounds'un padding'lerle içeri çekilmiş hali, istenen space'te; border onu değiştirmez, scroller'ınki kaymaz ([schema/01](language/schema/01-geometry-layout.md) G13, L1). Her thing için var.
 - Mount sırasında, ilk layout'undan önce okunan bir thing'in `bounds`'u ve `content`'i artık R7011 değil, schema/00 §10.7'deki sıfır boyutlu rect; `fixed` bir thing için viewport origin'inde. Değer aynı karenin layout pass'lerinde oturuyor.

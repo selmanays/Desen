@@ -3,7 +3,8 @@
 // set for a value, remove for an empty text or none (08 §8.9 item 3). The subject is whose line the row shows, by its
 // document identity; the row stays mounted when another subject is shown. The line's identity is the subject's, `@`
 // and the escaped key (08 §6.1). A name row shows the subject's name as it is and asks for rename; an empty text runs
-// nothing.
+// nothing. A key row takes only the key part after its path and asks for a pending row of the key it reads
+// (schema/00 §17 item 3); it writes nothing.
 
 thing property-row
   layout.distribution.gap: 2
@@ -22,22 +23,25 @@ thing property-row
     set $heldFor = none,
     set $text = $shown,
   ]
-  events.custom: [run: { command: desen::Command }]
+  events.custom: [pend: { key: text }, run: { command: desen::Command }]
   structure.template: true
   // $refusal is why the host refused the row's last command; the text it was refused for stays in the input, and the
-  // reason shows while it does. For a name row, $key is the row's label.
+  // reason shows while it does. For a name row, $key is the row's label. For a key row, $key is the path, $form the
+  // key form its input takes and $taken the keys the subject already has, written or pending.
   structure.parameters: {
+    $form: text = "",
     $key: text,
-    $kind: line | name = line,
+    $kind: key | line | name = line,
     $readonly: boolean = false,
     $refusal: text?,
     $shown: text = "",
     $subject: text?,
+    $taken: list<text> = [],
   }
   structure.example: { key: "appearance.fill.color", shown: "#0D99FF" }
 
   thing name
-    content.text.value: $key
+    content.text.value: $kind == key ? "{$key}{$form}" : $key
     content.text.size: 11
     content.text.fill: #6B6B6B
 
@@ -57,7 +61,34 @@ thing property-row
     // Enter and leaving the input both commit; this is the engine's line input, not a shortcut. Every session commits
     // before a press elsewhere can show another subject, so what the row holds is known here. An empty row has nothing
     // to remove.
-    input.commit: if not $readonly and $kind == name then [
+    // A key row reads the path and the key part as one key (parse-key); a key whose key part does not begin as the
+    // path's key form does, or one the subject already has (D0106), shows under it and nothing is asked for.
+    input.commit: if not $readonly and $kind == key then [
+      let $source = trim(event.value),
+      let $parsed = parse-key("{$key}{$source}"),
+      let $errors = filter($parsed.diagnostics, $d -> $d.severity == error),
+      set $error = none,
+      set $heldFor = none,
+      match {
+        $source == "": set $text = "",
+        count($errors) > 0: [
+          set $error = first($errors).message,
+          set $heldFor = $subject,
+        ],
+        not starts-with($parsed.key, "{$key}{slice($form, 0, 1)}"): [
+          set $error = "Write only the key after `{$key}`: `{$form}`.",
+          set $heldFor = $subject,
+        ],
+        $parsed.key in $taken: [
+          set $error = "`{$parsed.key}` is already a row of this thing.",
+          set $heldFor = $subject,
+        ],
+        _: [
+          set $text = "",
+          emit pend { key: $parsed.key },
+        ],
+      },
+    ] else if not $readonly and $kind == name then [
       let $source = trim(event.value),
       set $error = none,
       set $heldFor = none,
@@ -95,7 +126,7 @@ thing property-row
         ],
       },
     ]
-    accessibility.label: $key
+    accessibility.label: $kind == key ? "{$key}{$form}" : $key
 
   thing error
     existence.mounted: $error != none or $refusal != none and $heldFor != none

@@ -42,7 +42,10 @@ pub fn environment() -> EnvironmentValues {
 /// A copy key in a runtime identity: the key's canonical text with 08
 /// §6.1 item 3's escapes, in brackets (08 §6.2 item 1).
 pub fn key(text: &str) -> String {
-    let quoted = format!("\"{}\"", text.replace('\\', "\\\\").replace('"', "\\\""));
+    let quoted = format!(
+        "\"{}\"",
+        text.replace('\\', "\\\\").replace('"', "\\\"").replace('{', "\\{").replace('}', "\\}")
+    );
     let mut out = String::from("[");
     for c in quoted.chars() {
         match c {

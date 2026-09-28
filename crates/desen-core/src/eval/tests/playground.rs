@@ -445,41 +445,66 @@ fn entries_keep_the_assignable_rows() {
     let screen = tree("screens/playground.dsn", SCREEN);
     let derived = property(thing(&screen, "playground"), "state.derived");
     let mut env = screen_env();
-    let value = eval(&mut env, &mut Locals::new(), &declaration(derived, "entries"));
-    let Value::List(rows) = value else { panic!("not a list") };
-    let got: Vec<String> = rows
-        .iter()
-        .map(|row| match row {
-            Value::Record(r) => match r.get("path") {
-                Some(Value::Path(p) | Value::Symbol(p)) => p.to_string(),
-                other => panic!("{other:?}"),
-            },
+    let field = |row: &Value, name: &str| match row {
+        Value::Record(r) => match r.get(name) {
+            Some(Value::Path(p) | Value::Symbol(p) | Value::Text(p)) => p.to_string(),
             other => panic!("{other:?}"),
-        })
-        .collect();
-    let expected: Vec<String> = schema::entries()
-        .iter()
-        .filter(|e| match e.class {
-            Class::Leaf | Class::Alias | Class::ModeGroup | Class::Declaration => true,
-            Class::Group => e.shorthand.is_some() || !e.composite.is_empty(),
-            Class::Handler => e.key.is_none() && !e.arguments.iter().any(|a| a.required),
-            Class::Construct => e.path == "structure.each",
-            _ => false,
-        })
-        .map(|e| e.path.to_string())
-        .collect();
+        },
+        other => panic!("{other:?}"),
+    };
+    let value = eval(&mut env, &mut Locals::new(), &declaration(derived, "entries"));
+    let Value::List(rows) = value.clone() else { panic!("not a list") };
+    let got: Vec<String> = rows.iter().map(|row| field(row, "path")).collect();
+    let assignable = |e: &&schema::SchemaEntry| match e.class {
+        Class::Leaf | Class::Alias | Class::ModeGroup | Class::Declaration | Class::Handler => true,
+        Class::Group => e.shorthand.is_some() || !e.composite.is_empty(),
+        Class::Construct => e.path == "structure.each",
+        _ => false,
+    };
+    let expected: Vec<String> =
+        schema::entries().iter().filter(assignable).map(|e| e.path.to_string()).collect();
     assert!(expected.len() > 100);
     assert_eq!(got, expected);
     assert!(got.iter().any(|p| p == "geometry.size"));
-    assert!(!got.iter().any(|p| p == "events.on"));
+
+    // schema/00 §17 items 2–3: a fixed row for every entry but a handler
+    // with a key or a required filter argument, and a key row, after it,
+    // for every keyed path: its path and key form.
+    env.vars.insert("entries".into(), value);
+    let slots = eval(&mut env, &mut Locals::new(), &declaration(derived, "slots"));
+    let Value::List(slots) = slots else { panic!("not a list") };
+    let got: Vec<(String, String, String)> =
+        slots.iter().map(|s| (field(s, "kind"), field(s, "id"), field(s, "form"))).collect();
+    let mut expected = Vec::new();
+    for e in schema::entries().iter().filter(assignable) {
+        let handler = e.class == Class::Handler;
+        if !handler || e.key.is_none() && !e.arguments.iter().any(|a| a.required) {
+            expected.push(("line".to_string(), e.path.to_string(), String::new()));
+        }
+        if handler && (e.key.is_some() || !e.arguments.is_empty()) {
+            let names: Vec<String> = e.arguments.iter().map(|a| format!("<{}>", a.name)).collect();
+            let form = e.key.map_or_else(|| format!("({})", names.join(", ")), str::to_string);
+            expected.push(("key".to_string(), format!("{}{form}", e.path), form));
+        }
+    }
+    assert_eq!(got, expected);
+    let id = |kind: &str, id: &str| got.iter().any(|(k, i, _)| k == kind && i == id);
+    assert!(id("key", "events.on.<custom-event>") && !id("line", "events.on"));
+    assert!(id("key", "logic.when(<condition>[, changes])"));
+    assert!(id("line", "interaction.keyboard.key") && id("key", "interaction.keyboard.key(<name>, <phase>)"));
+    assert!(
+        !id("line", "interaction.keyboard.shortcut") && id("key", "interaction.keyboard.shortcut(<chord>)")
+    );
 }
 
 #[test]
 fn the_property_row_checks_what_the_designer_commits() {
     let row = tree("templates/property-row.dsn", PROPERTY_ROW);
     let commit = property(thing(&row, "field"), "input.commit");
-    // A name row renames; a line row's commit is the `else` branch.
-    let Some(Node::If { otherwise: Some(line), .. }) = commit.as_node() else { panic!("not an if") };
+    // A key row asks for a pending row and a name row renames; a line row's
+    // commit is the last branch.
+    let Some(Node::If { otherwise: Some(rest), .. }) = commit.as_node() else { panic!("not an if") };
+    let Some(Node::If { otherwise: Some(line), .. }) = rest.as_node() else { panic!("not an if") };
     let Some(Node::If { test, then, .. }) = line.as_node() else { panic!("not an if") };
     let items = match then.as_node() {
         Some(Node::List { items }) => items.clone(),
