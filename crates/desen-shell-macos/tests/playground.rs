@@ -1,8 +1,7 @@
 //! The MVP playground behind the macOS shell's session, without AppKit:
 //! it loads from its folder, launches with a macOS environment, draws its
-//! first frame, keeps what it stores in the data folder, and a second
-//! session on that folder starts from the last archive that loaded and the
-//! stored document.
+//! first frame, stores nothing, and a second session on that folder starts
+//! from the last archive that loaded.
 
 // Test helpers outside `#[test]` functions may unwrap.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
@@ -13,9 +12,8 @@ use std::rc::Rc;
 
 use desen_core::engine::{Engine, Reply};
 use desen_frame::{
-    ColorScheme, Contrast, Direction, InputKind, Insets, KeyInput, KeyPhase, Message, Modifiers, Point,
-    PointerButton, PointerInput, PointerPhase, PointerType, Severity, Size, TextEvent, Viewport, WheelInput,
-    WheelSource, WheelUnit,
+    ColorScheme, Contrast, Direction, InputKind, Insets, Message, Modifiers, Point, PointerButton,
+    PointerInput, PointerPhase, PointerType, Severity, Size, Viewport, WheelInput, WheelSource, WheelUnit,
 };
 use desen_render_cpu::Renderer;
 use desen_shell::host::{Core, Host};
@@ -142,33 +140,6 @@ impl Mac {
         self.tick();
     }
 
-    fn wheel(&mut self, x: f32, y: f32, dy: f32) {
-        self.input(InputKind::Wheel(WheelInput {
-            position: Point { x, y },
-            delta: Point { x: 0.0, y: dy },
-            unit: WheelUnit::Px,
-            modifiers: Modifiers::default(),
-            source: WheelSource::Mouse,
-            phase: None,
-            momentum: false,
-        }));
-        self.tick();
-    }
-
-    fn key(&mut self, name: &str) {
-        for kind in [KeyPhase::Down, KeyPhase::Up] {
-            self.input(InputKind::Key(KeyInput {
-                kind,
-                key: name.into(),
-                physical: name.into(),
-                text: None,
-                repeat: false,
-                modifiers: Modifiers::default(),
-                clipboard: None,
-            }));
-        }
-    }
-
     fn find(&self, identity: &str) -> Option<u64> {
         self.engine.borrow().find(identity)
     }
@@ -176,32 +147,6 @@ impl Mac {
     fn center(&self, thing: u64) -> (f32, f32) {
         let b = self.engine.borrow().bounds(thing).expect("laid out");
         ((b.x + b.width / 2.0) as f32, (b.y + b.height / 2.0) as f32)
-    }
-
-    /// The field of the Properties row whose path is `path`, scrolled into
-    /// the window.
-    fn row_field(&mut self, path: &str) -> u64 {
-        let suffix = format!("{path}\"]/.field");
-        let field_of = |mac: &Mac| {
-            let engine = mac.engine.borrow();
-            let things: Vec<u64> = engine.pipeline().things().collect();
-            things.into_iter().find(|&t| {
-                engine
-                    .identity(t)
-                    .is_some_and(|i| i.contains("/properties-panel/row[") && i.ends_with(&suffix))
-            })
-        };
-        let mut field = field_of(self).unwrap_or_else(|| panic!("the {path} row"));
-        for _ in 0..40 {
-            let b = self.engine.borrow().bounds(field).unwrap();
-            if b.y > 100.0 && b.y + b.height < 700.0 {
-                break;
-            }
-            let step = (b.y - 300.0).clamp(-600.0, 600.0) as f32;
-            self.wheel(1100.0, 400.0, step);
-            field = field_of(self).expect("the row stays mounted");
-        }
-        field
     }
 
     /// Pixels in a box darker than `threshold` on every channel. Opaque
@@ -239,40 +184,37 @@ fn the_playground_loads_from_its_folder_launches_and_draws() {
     assert!(data.0.join("storage").is_dir());
 }
 
+/// The viewer's selection through the session: a Layers row selects the
+/// design's Pages title, which the canvas frames and Properties shows.
+/// Nothing is stored; a relaunch runs the last archive that loaded.
 #[test]
-fn the_document_survives_a_relaunch_from_the_data_folder() {
-    // The web shell's add-a-thing scenario (desen-shell-web
-    // tests/playground.rs), replayed through the session.
+fn the_viewer_selects_stores_nothing_and_relaunches_from_the_data_folder() {
     let data = TempDir::new("relaunch");
     let (mut mac, _) = Mac::open(&data.0, Archives { given: Some(archive()), bundled: None });
-    let add = mac.find(&format!("{ROOT}/stage/toolbar/tool[add]")).expect("the Add tool");
-    let (x, y) = mac.center(add);
+    let title = "screens%2Fplayground.dsn%23playground%2Fsidebar%2Fpages-panel%2Ftitle";
+    let row =
+        mac.find(&format!("{ROOT}/sidebar/layers-panel/layer[\"{title}\"]")).expect("the title's Layers row");
+    let (x, y) = mac.center(row);
     mac.click(x, y);
-    mac.click(500.4, 300.6);
     mac.tick();
     assert!(mac.find(&format!("{ROOT}/properties-panel")).is_some(), "the Properties panel opened");
-    let field = mac.row_field("content.text.value");
-    let (fx, fy) = mac.center(field);
-    mac.click(fx, fy);
-    assert_eq!(mac.engine.borrow().focused(), Some(field), "the field has focus");
-    mac.input(InputKind::Text(TextEvent::Insert { text: "\"Hello\"".into() }));
-    mac.tick();
-    mac.key("Enter");
-    mac.tick();
-    mac.tick();
-    assert!(mac.ink(490, 290, 560, 330, 0x60) > 30, "Hello on the canvas");
+    let field = mac.find(&format!("{ROOT}/properties-panel/row[\"content.text.value\"]/.field")).unwrap();
+    let b = mac.engine.borrow().bounds(field).unwrap();
+    assert!(b.x > 960.0, "the panel is on the right: {b:?}");
+    let mark = mac.find(&format!("{ROOT}/stage/overlay/selection-mark")).unwrap();
+    let m = mac.engine.borrow().bounds(mark).unwrap();
+    assert!(m.x >= 240.0 && m.width > 20.0 && m.height > 10.0, "the canvas frames the title: {m:?}");
     let stored: Vec<_> =
         std::fs::read_dir(data.0.join("storage")).unwrap().map(|e| e.unwrap().path()).collect();
-    assert!(!stored.is_empty(), "the document is stored on disk");
+    assert!(stored.is_empty(), "the viewer stores nothing: {stored:?}");
     drop(mac);
 
-    // No archive given: the last one that loaded runs, with the stored
-    // document.
+    // No archive given: the last one that loaded runs, nothing selected.
     let (again, first) = Mac::open(&data.0, Archives::default());
     assert_eq!(again.session.source(), Some(Source::LastGood));
     assert!(first.frame.is_some());
-    assert!(again.ink(490, 290, 560, 330, 0x60) > 30, "Hello after a relaunch");
     assert!(again.find(&format!("{ROOT}/properties-panel")).is_none(), "nothing is selected");
+    assert!(again.ink(16, 8, 80, 30, 0xB0) > 20, "the Pages title");
 }
 
 #[test]

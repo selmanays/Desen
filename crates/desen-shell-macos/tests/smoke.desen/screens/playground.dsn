@@ -1,0 +1,246 @@
+// The playground: an infinite canvas with the Add and Select tools, the Pages and Layers panels on the left
+// and the Properties panel on the right. Every part of it is a thing.
+
+thing playground
+  geometry.size: fill
+  layout.flow: horizontal
+  appearance.fill.color: #FFFFFF
+  state.local: {
+    $birth: Birth?,
+    $document: Document = {
+      children: [
+        {
+          id: uid(),
+          properties: { identity.metadata: { label: "Page 1" } },
+          children: [],
+        },
+      ],
+    },
+    $pageId: text?,
+    $selection: text?,
+    $tool: add | select = select,
+  }
+  // the assignable rows; an event stands alone only when none of its filter arguments is required
+  state.derived: {
+    $entries = filter(self.data.schema.entries, $e -> match $e.class {
+      leaf | alias | mode-group | declaration: true,
+      group: $e.shorthand != none or count($e.composite) > 0,
+      handler: $e.key == none and not some($e.arguments, $a -> $a.required),
+      construct: $e.path == structure.each,
+      alternative | readout | value | function | request: false,
+    }),
+    $page = find($document.children, $n -> $n.id == $pageId) ?? first($document.children) ?? { id: "", properties: {}, children: [] },
+    $props = $document[tree id: $selection].properties ?? {},
+    $texts = to-map(entries($props), $e -> $e.key, $e -> format-value($e.key, $e.value, true)),
+  }
+  state.persistence: { $document key "document" }
+  // the life rule: a thing with no properties and no children lives only while it is selected. A page is not a thing
+  // on the canvas but a unit of the project (08 §8.2): it stays until it is deleted.
+  logic.when($selection, changes): if event.previous != none then [
+    let $gone = $document[tree id: event.previous],
+    if $birth != none and $birth.id != event.value then set $birth = none,
+    if $gone != none and not some($document.children, $n -> $n.id == $gone.id) and count($gone.properties) + count($gone.children) == 0 then set $document = tree-filter($document, $n -> $n.id != $gone.id),
+  ]
+  // nothing is selected at launch, so empty things left by the last session go now; pages stay
+  lifecycle.mount: set $document = tree-filter($document, ($n, $depth) -> $depth == 1 or count($n.properties) + count($n.children) > 0)
+
+  thing sidebar
+    geometry.size.width: 240
+    geometry.size.height: fill
+    appearance.fill.color: #F7F7F7
+    appearance.border.width.end: 1
+    appearance.border.color: #E3E3E3
+
+    thing pages-panel
+      layout.distribution.gap: 2
+      layout.distribution.padding: 8
+
+      thing title
+        layout.distribution.padding.horizontal: 8
+        layout.distribution.padding.vertical: 4
+        content.text.value: "Pages"
+        content.text.weight: 600
+        content.text.size: 11
+        content.text.fill: #6B6B6B
+        accessibility.role: heading
+
+      // a page shows its identity.metadata label, or its place in the list. Pressing it opens it, which clears the
+      // selection (08 §8.3 open); the open page's row can delete it, unless it is the last one.
+      thing page
+        current: $pageItem.id == $page.id
+        // only a text label is a label (schema/01 I3); anything else falls back to the order
+        label: match get($pageItem.properties, ["identity.metadata", "label"]) { text: get($pageItem.properties, ["identity.metadata", "label"]) ?? "", _: "Page {$pageOrder + 1}" }
+        removable: $pageItem.id == $page.id and count($document.children) > 1
+        events.on.press: [
+          set $pageId = $pageItem.id,
+          set $selection = none,
+        ]
+        events.on.remove: [
+          set $pageId = ($pageOrder > 0 ? $document.children[$pageOrder - 1] : $document.children[1]).id,
+          set $selection = none,
+          set $document.children = filter($document.children, $n -> $n.id != $pageItem.id),
+        ]
+        structure.instance: page-item
+        structure.each: $document.children as $pageItem, $pageOrder
+
+      // a new page is born with its name, the first free "Page N" from the page count on, and opens with nothing
+      // selected (08 §8.3 create): it is a new part of the project, not a thing on the canvas
+      thing new-page
+        label: "+ Page"
+        events.on.press: [
+          let $id = uid(),
+          let $names = map($document.children, $n -> get($n.properties, ["identity.metadata", "label"])),
+          let $number = find(range(count($document.children) + 1, 2 * count($document.children) + 2), $k -> not "Page {$k}" in $names) ?? count($document.children) + 1,
+          add {
+            id: $id,
+            properties: { identity.metadata: { label: "Page {$number}" } },
+            children: [],
+          } to $document.children,
+          set $pageId = $id,
+          set $selection = none,
+        ]
+        structure.instance: page-item
+
+    thing layers-panel
+      geometry.size.height: fill
+      layout.distribution.gap: 2
+      layout.distribution.padding: 8
+      appearance.border.width.top: 1
+      appearance.border.color: #E3E3E3
+      scroll.scrollable: true
+
+      thing title
+        layout.distribution.padding.horizontal: 8
+        layout.distribution.padding.vertical: 4
+        content.text.value: "Layers"
+        content.text.weight: 600
+        content.text.size: 11
+        content.text.fill: #6B6B6B
+        accessibility.role: heading
+
+      // every thing of the open page, one row each in tree order; a thing shows its identity.metadata label, or its place
+      thing layer
+        depth: $layer.depth
+        label: match get($layer.node.properties, ["identity.metadata", "label"]) { text: get($layer.node.properties, ["identity.metadata", "label"]) ?? "", _: "thing-{$layerOrder + 1}" }
+        selected: $layer.node.id == $selection
+        events.on.press: set $selection = $layer.node.id
+        structure.instance: layer-row
+        structure.each: tree-entries($page) as $layer, $layerOrder key $layer.node.id
+
+  thing stage
+    geometry.size: fill
+    layout.flow: overlay
+    appearance.clipping: true
+
+    // the infinite canvas: wheel, shift+wheel and two-finger scroll pan it, ctrl+wheel and pinch zoom it; all of them are the scroller's own
+    thing workspace
+      geometry.size: fill
+      layout.flow: free
+      appearance.fill.color: #EDEDED
+      // every drawn thing is passthrough, so the canvas finds the thing under the pointer itself, topmost first
+      interaction.pointer.click: [
+        let $point = event.position(viewport),
+        let $hit = find(reverse(tree-flatten($page)), $n -> inside($point, @{$n.id}.geometry.space.bounds(viewport)) and @{$n.id}.existence.visible ?? false),
+        if $tool == select then set $selection = $hit.id else [
+          let $id = uid(),
+          let $parent = $hit ?? $page,
+          let $host = @{$parent.id},
+          let $local = $host.geometry.space.convert($point, viewport, local),
+          let $start = $host.layout.direction == rtl ? $host.layout.distribution.padding.end : $host.layout.distribution.padding.start,
+          let $position = $host.layout.flow == free and $local != none ? { x: round($local.x - ($start ?? 0)), y: round($local.y - ($host.layout.distribution.padding.top ?? 0)) } : none,
+          add { id: $id, properties: {}, children: [] } to $document[tree id: $parent.id].children,
+          set $birth = { id: $id, position: $position, mark: event.position(world) },
+          set $selection = $id,
+          set $tool = select,
+        ],
+      ]
+      interaction.cursor: $tool == add ? crosshair : default
+      scroll.scrollable: true
+      scroll.axis: both
+      scroll.zoom.min: 0.1
+      scroll.zoom.max: 8
+      scroll.pan.bounds: unbounded
+
+      thing board
+        board: true
+        node: $page
+        structure.instance: node-view
+
+    // the editor's own marks, above the canvas and never hit
+    thing overlay
+      geometry.size: fill
+      layout.flow: free
+      interaction.pointer.passthrough: true
+      // a frame around the selected thing; a small square where a thing has no size yet, and where a newborn was dropped
+      state.derived: { $box = @{$selection}.geometry.space.bounds(self), $born = $birth != none and $birth.id == $selection ? @workspace.geometry.space.convert($birth.mark, world, self) : none, $mark = match { $born != none: rect($born.x - 4, $born.y - 4, 8, 8), $box == none: none, $box.width == 0 and $box.height == 0: rect($box.x - 4, $box.y - 4, 8, 8), _: $box } }
+
+      thing selection-mark
+        existence.visible: $mark != none
+        geometry.position.x: $mark.x ?? 0
+        geometry.position.y: $mark.y ?? 0
+        geometry.size.width: $mark.width ?? 0
+        geometry.size.height: $mark.height ?? 0
+        appearance.border.width: 1
+        appearance.border.color: #0D99FF
+        interaction.pointer.passthrough: true
+
+    thing toolbar
+      geometry.position.y: -16
+      geometry.position.alignment: bottom
+      layout.flow: horizontal
+      layout.distribution.gap: 4
+      layout.distribution.padding: 4
+      appearance.fill.color: #FFFFFF
+      appearance.border.width: 1
+      appearance.border.color: #D9D9D9
+      appearance.border.radius: 8
+      accessibility.role: toolbar
+
+      thing tool
+        active: $tool == $mode
+        label: match $mode { add: "Add", select: "Select" }
+        events.on.press: set $tool = $mode
+        structure.instance: tool-button
+        structure.each: [add, select] as $mode
+
+  thing properties-panel
+    existence.mounted: $selection != none
+    geometry.size.width: 320
+    geometry.size.height: fill
+    layout.distribution.gap: 4
+    layout.distribution.padding: 8
+    appearance.fill.color: #F7F7F7
+    appearance.border.width.start: 1
+    appearance.border.color: #E3E3E3
+    scroll.scrollable: true
+    scroll.virtualization: true
+
+    thing title
+      layout.distribution.padding.vertical: 4
+      content.text.value: "Properties"
+      content.text.weight: 600
+      content.text.size: 11
+      content.text.fill: #6B6B6B
+      accessibility.role: heading
+
+    // one row per assignable data.schema entry, in ontology order; keyed by the path, so a new selection keeps the rows
+    thing row
+      path: $entry.path
+      // these four need template files and package rules, so a page shows them read-only
+      readonly: $entry.path in [structure.template, structure.instance, structure.each, structure.spread]
+      shown: $texts["{$entry.path}"] ?? ""
+      subject: $selection
+      // a newborn takes the point where it was dropped together with its first property
+      events.on.assign: [
+        if $birth != none and $birth.id == $selection then [
+          if $birth.position != none then [
+            set $document[tree id: $selection].properties["geometry.position.x"] = $birth.position.x,
+            set $document[tree id: $selection].properties["geometry.position.y"] = $birth.position.y,
+          ],
+          set $birth = none,
+        ],
+        set $document[tree id: $selection].properties["{$entry.path}"] = event.value,
+      ]
+      events.on.clear: remove "{$entry.path}" from $document[tree id: $selection].properties
+      structure.instance: property-row
+      structure.each: $entries as $entry key "{$entry.path}"

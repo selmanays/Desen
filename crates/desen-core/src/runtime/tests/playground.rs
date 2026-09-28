@@ -56,7 +56,9 @@ fn key(identity: &str) -> String {
 fn copies(h: &Harness, prefix: &str) -> Vec<ThingRef> {
     h.rt.things()
         .into_iter()
-        .filter(|t| t.identity.strip_prefix(prefix).is_some_and(|rest| rest.starts_with('[') && !rest.contains("]/")))
+        .filter(|t| {
+            t.identity.strip_prefix(prefix).is_some_and(|rest| rest.starts_with('[') && !rest.contains("]/"))
+        })
         .map(|t| t.thing)
         .collect()
 }
@@ -103,7 +105,11 @@ fn shown(h: &mut Harness, path: &str) -> Value {
 fn canvas_node(h: &mut Harness, id: &str) -> Value {
     let root = h.find(ROOT);
     let Value::List(nodes) = h.state(root, "nodes") else { panic!("no canvas nodes") };
-    nodes.iter().find(|n| field(n, "id") == text(id)).cloned().unwrap_or_else(|| panic!("no canvas node {id}"))
+    nodes
+        .iter()
+        .find(|n| field(n, "id") == text(id))
+        .cloned()
+        .unwrap_or_else(|| panic!("no canvas node {id}"))
 }
 
 /// The drawn thing whose `identity.id` is a canvas node's id (08 §9.3

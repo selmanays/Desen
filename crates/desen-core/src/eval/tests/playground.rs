@@ -160,7 +160,8 @@ fn files(entries: &[(&str, &str)]) -> Value {
     record(&entries.iter().map(|(path, source)| (*path, text(source))).collect::<Vec<_>>())
 }
 
-const MANIFEST: &str = "desen 1\n\npackage test/app\n  version: \"0.0.0\"\n  engine: \"1.0\"\n  entry: home\n";
+const MANIFEST: &str =
+    "desen 1\n\npackage test/app\n  version: \"0.0.0\"\n  engine: \"1.0\"\n  entry: home\n";
 
 /// 08 §8.2 items 1–2, §6.1: every screen and template is a page, by name and
 /// named by its file; the entry screen opens at launch; every document thing
@@ -185,7 +186,10 @@ fn pages_open_the_entry_and_things_have_their_identities() {
         items.iter().map(|i| get_field(i, field)).collect()
     };
     let pages = locals.get("pages").unwrap();
-    assert_eq!(names(pages, "file"), ["screens/about.dsn", "templates/card.dsn", "screens/home.dsn"].map(text));
+    assert_eq!(
+        names(pages, "file"),
+        ["screens/about.dsn", "templates/card.dsn", "screens/home.dsn"].map(text)
+    );
     assert_eq!(get_field(locals.get("open").unwrap(), "name"), text("home"));
     let things = locals.get("things").unwrap();
     assert_eq!(
@@ -232,7 +236,11 @@ const B: &str = "s.dsn#r/b";
 /// `row` holding a `text`; `fill` is a fill thing of the page file placed
 /// in the card; `b` is a plain thing.
 fn canvas() -> Value {
-    let body = canvas_node(BODY, Some("row"), vec![canvas_node(TEXT, None, vec![]), canvas_node(FILL, None, vec![])]);
+    let body = canvas_node(
+        BODY,
+        Some("row"),
+        vec![canvas_node(TEXT, None, vec![]), canvas_node(FILL, None, vec![])],
+    );
     canvas_node(R, None, vec![canvas_node(A, Some("card"), vec![body]), canvas_node(B, None, vec![])])
 }
 
@@ -246,8 +254,10 @@ fn click(selected: Option<&str>, hit: &[&str]) -> Value {
         env.vars.insert("selection".into(), record(&[("id", text(id)), ("canvas", Value::Boolean(true))]));
     }
     for id in [R, A, BODY, TEXT, FILL, B] {
-        let bounds = if hit.contains(&id) { rect(0.0, 0.0, 100.0, 100.0) } else { rect(200.0, 200.0, 10.0, 10.0) };
-        let mut thing = FakeThing { id: Some(id.into()), name: id.into(), bounds: Some(bounds), ..FakeThing::default() };
+        let bounds =
+            if hit.contains(&id) { rect(0.0, 0.0, 100.0, 100.0) } else { rect(200.0, 200.0, 10.0, 10.0) };
+        let mut thing =
+            FakeThing { id: Some(id.into()), name: id.into(), bounds: Some(bounds), ..FakeThing::default() };
         thing.capabilities.insert("existence.visible".into(), Value::Boolean(true));
         env.add_thing(thing);
     }
@@ -303,7 +313,11 @@ fn the_overlay_frames_the_selected_canvas_node() {
     let derived = property(thing(&screen, "overlay"), "state.derived");
     let mark = |env: &mut FakeEnv| derive(env, derived, "mark").get("mark").cloned().unwrap_or(Value::None);
     let mut env = screen_env();
-    env.add_thing(FakeThing { id: Some("a".into()), bounds: Some(rect(0.0, 0.0, 50.0, 50.0)), ..FakeThing::default() });
+    env.add_thing(FakeThing {
+        id: Some("a".into()),
+        bounds: Some(rect(0.0, 0.0, 50.0, 50.0)),
+        ..FakeThing::default()
+    });
     assert_eq!(mark(&mut env), Value::None);
     env.vars.insert("selection".into(), record(&[("id", text("a")), ("canvas", Value::Boolean(true))]));
     assert_eq!(mark(&mut env), rect(0.0, 0.0, 50.0, 50.0));

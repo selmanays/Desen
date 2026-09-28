@@ -1,0 +1,19 @@
+thing layer-row
+  layout.distribution.padding.vertical: 4
+  layout.distribution.padding.end: 8
+  // one step in for each level of the tree
+  layout.distribution.padding.start: 8 + ($depth - 1) * 12
+  appearance.fill.color: $selected ? #DCEEFF : none
+  appearance.border.radius: 4
+  content.text.value: $label
+  content.text.size: 12
+  content.text.fill: #1E1E1E
+  interaction.pointer.click: emit press
+  interaction.focus.focusable: true
+  interaction.cursor: pointer
+  events.custom: [press]
+  accessibility.role: button
+  accessibility.state.selected: $selected
+  structure.template: true
+  structure.parameters: { $depth: number = 1, $label: text, $selected: boolean = false }
+  structure.example: { label: "thing-1" }

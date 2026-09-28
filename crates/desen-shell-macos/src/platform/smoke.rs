@@ -6,8 +6,10 @@
 //! steps; a step waits, passes or fails. A failure, or a step still
 //! waiting [`DEADLINE_S`] after it started, reports on stderr and exits
 //! with 1. The last step closes the window (or quits), and `main` then
-//! checks that the view's state was freed. The checks expect the
-//! repository's playground package.
+//! checks that the view's state was freed. The checks expect the smoke
+//! package, `tests/smoke.desen`: an editor with a toolbar, a canvas, Pages
+//! and Layers panels and a Properties panel of text inputs, which stores
+//! what it makes.
 //!
 //! In order: the first frame is shown without activating the app; launch
 //! carried the window's environment and the user's settings; the layer
@@ -627,7 +629,7 @@ const MOUSE_MOVED: usize = 5;
 const LEFT_MOUSE_DRAGGED: usize = 6;
 const MOUSE_EXITED: usize = 9;
 
-/// The Add tool's centre and box in the playground at 1280 × 800 points
+/// The Add tool's centre and box in the smoke package at 1280 × 800 points
 /// (its toolbar sits at the bottom of the canvas).
 const ADD_TOOL: Point = Point { x: 728.0, y: 764.0 };
 const ADD_TOOL_BOX: (f64, f64, f64, f64) = (703.7, 748.0, 48.3, 32.0);

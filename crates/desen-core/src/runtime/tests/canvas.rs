@@ -258,8 +258,12 @@ fn node_ids_are_the_runtime_identities() {
     let outside = |id: &String| !id.starts_with(&board);
     let running: Vec<String> = rt.things().iter().map(|t| t.identity.to_string()).filter(outside).collect();
     let root = expand(&playground(), "playground", &scope());
-    let mounted: Vec<String> =
-        all(&root).iter().filter(|n| field(n, "mounted") == Value::Boolean(true)).map(id).filter(outside).collect();
+    let mounted: Vec<String> = all(&root)
+        .iter()
+        .filter(|n| field(n, "mounted") == Value::Boolean(true))
+        .map(id)
+        .filter(outside)
+        .collect();
     assert_eq!(mounted, running);
     assert!(mounted.len() > 30, "{mounted:#?}");
 }
@@ -412,7 +416,8 @@ fn a_required_parameter_without_a_value_leaves_the_root_empty() {
 /// identity; a Properties panel opens once something is selected.
 #[test]
 fn scope_states_give_locals_their_values() {
-    let selected = record(&[("id", text(&format!("{PLAYGROUND}/sidebar"))), ("canvas", Value::Boolean(false))]);
+    let selected =
+        record(&[("id", text(&format!("{PLAYGROUND}/sidebar"))), ("canvas", Value::Boolean(false))]);
     let states = Scope {
         states: vec![
             (format!("{PLAYGROUND}@state.local:$page"), text("tool-button")),
@@ -424,7 +429,10 @@ fn scope_states_give_locals_their_values() {
     assert_eq!(every_diagnostic(&root), Vec::<String>::new());
     let page = node(&root, &format!("{PLAYGROUND}/sidebar/pages-panel/page[\"tool-button\"]"));
     assert_eq!(property(&page, "accessibility.state.current"), Some(Value::Boolean(true)));
-    let board = node(&root, &format!("{PLAYGROUND}/stage/workspace/board[\"templates%2Ftool-button.dsn%23tool-button\"]"));
+    let board = node(
+        &root,
+        &format!("{PLAYGROUND}/stage/workspace/board[\"templates%2Ftool-button.dsn%23tool-button\"]"),
+    );
     assert_eq!(property(&board, "content.text.value"), Some(text("Select")));
     let panel = node(&root, &format!("{PLAYGROUND}/properties-panel"));
     assert_eq!(field(&panel, "mounted"), Value::Boolean(true));
@@ -432,7 +440,8 @@ fn scope_states_give_locals_their_values() {
     assert!(copies(&root, &format!("{PLAYGROUND}/properties-panel/row[")).len() > 100);
     // A value that does not fit the local's type is reported and the
     // default is used.
-    let wrong = Scope { states: vec![(format!("{PLAYGROUND}@state.local:$page"), Value::Number(3.0))], ..scope() };
+    let wrong =
+        Scope { states: vec![(format!("{PLAYGROUND}@state.local:$page"), Value::Number(3.0))], ..scope() };
     let root = expand(&playground(), "playground", &wrong);
     assert!(diagnostics(&root).iter().any(|d| d.starts_with("R7006")), "{:?}", diagnostics(&root));
     let page = node(&root, &format!("{PLAYGROUND}/sidebar/pages-panel/page[\"playground\"]"));

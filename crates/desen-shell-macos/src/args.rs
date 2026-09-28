@@ -21,7 +21,7 @@ usage: desen-shell-macos [--package <dir> | --archive <file>] [--data <dir>]
   --size WxH         the window's content size in points (default 1280x800,
                      or the size the package's window had last time)
   --smoke [quit]     check the window of the package given with --package
-                     (the checks expect the repository's playground.desen)
+                     (the checks expect crates/desen-shell-macos/tests/smoke.desen)
                      and end by itself, without taking focus; `quit` ends
                      through the app's Quit instead of closing the window
   --seed <u64>       the launch seed of a smoke run (a normal run draws one)";

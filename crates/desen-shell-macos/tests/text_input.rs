@@ -1,15 +1,16 @@
 //! The keyboard and the input methods against the real core, without
 //! AppKit: presses named by the keys module and what the text input
-//! client makes of an input method's calls reach a text input of the
-//! playground, and the core's sessions come back into the client.
+//! client makes of an input method's calls reach a line input, and the
+//! core's sessions come back into the client.
 
 // Test helpers outside `#[test]` functions may unwrap.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use std::cell::RefCell;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::rc::Rc;
 
+use desen_core::base::archive::{Archive, Entry};
 use desen_core::engine::{Engine, Reply};
 use desen_frame::{
     ColorScheme, Contrast, Direction, InputKind, Insets, KeyPhase, Message, Modifiers, Point, PointerButton,
@@ -24,8 +25,15 @@ use desen_shell_macos::runtime::session::Session;
 use desen_shell_macos::runtime::storage::DataDir;
 use desen_shell_macos::text_input::{Range16, TextInputClient};
 
-/// The dropped thing's `identity.role` field in the Properties panel.
-const FIELD: (f32, f32) = (1120.0, 114.0);
+/// A package with one line input at the top left of the window.
+const MANIFEST: &str =
+    "desen 1\n\npackage test/field\n  version: \"0.0.0\"\n  engine: \"1.0\"\n  entry: home\n";
+const HOME: &str = "thing home\n  geometry.size: fill\n\n  thing field\n    geometry.size.width: 300\n    \
+                    layout.distribution.padding: 4\n    content.text.size: 14\n    input.type: line\n    \
+                    input.value: $text\n    state.local: { $text: text = \"\" }\n";
+
+/// Inside the field.
+const FIELD: (f32, f32) = (100.0, 12.0);
 
 struct TempDir(PathBuf);
 
@@ -52,8 +60,8 @@ impl Core for Shared {
     }
 }
 
-/// The playground in a 1280 × 800 point window behind a session, with the
-/// text input client the view keeps.
+/// The one-field package in a 1280 × 800 point window behind a session,
+/// with the text input client the view keeps.
 struct App {
     session: Session,
     client: TextInputClient,
@@ -66,12 +74,12 @@ struct App {
 }
 
 impl App {
-    /// Launches, drops a thing with the Add tool and focuses its
-    /// `identity.role` field.
+    /// Launches and focuses the field.
     fn with_focused_field(name: &str) -> App {
         let data = TempDir::new(name);
-        let package = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../playground.desen");
-        let archive = desen_core::base::archive::archive_folder(&package).unwrap().to_bytes();
+        let entries = [("package.dsn", MANIFEST), ("screens/home.dsn", HOME)]
+            .map(|(path, text)| Entry { path: path.into(), bytes: text.as_bytes().to_vec() });
+        let archive = Archive::from_entries(entries.to_vec()).unwrap().to_bytes();
         let engine = Rc::new(RefCell::new(Engine::new()));
         let host = Host::new(Box::new(Shared(engine)), Box::new(Renderer::new()), Box::new(Renderer::new()));
         let archives = Archives { given: Some(archive), bundled: None };
@@ -108,8 +116,6 @@ impl App {
             _data: data,
         };
         app.tick();
-        app.click(728.0, 764.0);
-        app.click(500.0, 300.0);
         app.click(FIELD.0, FIELD.1);
         assert!(app.client.uses_input_method(), "the field's session is open: {:?}", app.client.session());
         app

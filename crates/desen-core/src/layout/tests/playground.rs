@@ -224,7 +224,6 @@ fn the_canvas_pans_and_zooms_and_the_overlay_reads_bounds_through_it() {
     let frame = layout.bounds(tree, p.drawn, SpaceRef::Thing(p.overlay)).unwrap();
     assert_rect(frame, rect(300.0, 220.0, 200.0, 200.0));
     assert_rect(s.viewport(p.mark), hit);
-
 }
 
 #[test]
