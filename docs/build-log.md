@@ -4,6 +4,12 @@ MVP'nin inşası sırasında yapılanların kısa kaydı. En yeni kayıt en üst
 
 ## 2026-09-28
 
+**22:55 — MVP 1, aşama V: uydurma ekran boyutu yok (engine kısmı; playground kısmı durdu).**
+- `expand` bir engine'den çağrılınca `scope.environment`'ın eksik alanları o engine'in environment'ını alıyor (editor'de cihazınki) ve environment değişince çizim yeniden hesaplanıyor; engine yoksa DEFAULT_ENVIRONMENT. İç içe canvas dıştaki çizimin environment'ını alıyor. `expand` artık *env* ([08](language/08-document-editor.md) §9.1 madde 3 ve 7, [05](language/05-expressions-types-functions.md) §14.5, [07](language/07-runtime.md) §17).
+- Canvas'ta global readout'lar sadece `"*"` ile zorlanıyor; schema/00 §10 madde 5 ve 9, 08 §9.1 madde 3 aynı şeyi söylüyor. Aşama 0'ın incelemesindeki atıf ve mvp.md boşlukları kapandı.
+- Durdu: playground canvas'ın content box'ını sayı olarak okuyamıyor. `bounds` border box'ı veriyor; padding leaf'leri `length` okunuyor ve length'ten number'a dönüşüm yok; `responsive.container` sadece canvas'ın child'ı olan board üzerinden okunabiliyor, o da `$canvas`'tan doğuyor. Bu yüzden `$viewport` ve board'un iki satırı yerinde; bir content-box readout'u ya da px length → number dönüşümü kurucunun kararı. Satırlar silinince `fill` bir root'un canvas'ın content box'ını zaten doldurduğu denendi (1280×800 pencerede 960×720).
+- Testler: yeni üç test temel commit'te başarısız, dalda geçiyor. Seçim değişimi medyanı bu container'da dalda 5,7–6,6 ms, temelde 5,8–5,9 ms.
+
 **22:15 — MVP 1, aşama 7b: `expand` adlı örnekleri çiziyor.**
 - `scope.example` root'un bir örneğini adıyla seçiyor; `none` ana örnek, bilinmeyen bir ad R7005. Adlı bir örnek root'un adımına ekleniyor (`#tab[active]`), bu yüzden altındaki her node'un id'si onu taşıyor; `source` taşımıyor ([08](language/08-document-editor.md) §6.2 madde 2, §9.1 madde 1).
 - Örneğin argument'ları `scope.arguments`'ın, `states` ve `forced`'u scope'unkilerin altına giriyor; yollar tam runtime identity'ye çevriliyor. Check hatalı bir `structure.example` satırı bütünüyle yok sayılıyor. `none` olmayan `scope.example` için R7403 kalktı.

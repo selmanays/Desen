@@ -952,7 +952,7 @@ Her komut parametresinin değeri, engine'in o anki belgeden ve `data.schema`'dan
 4. **Başarısızlık.** Runtime'da başarısız olan bir ifadenin leaf'i schema default'unu alır. `expr`, handle, source ya da function olan bir değer `properties`'e girmez (R7015).
 5. **Diagnostic'ler.** Bir node'un `diagnostics`'i kaynak node'unun check diagnostic'lerini (D6203 ve D3804 dahil) ve o node değerlendirilirken oluşan runtime diagnostic'lerini tutar ([10](10-diagnostics.md) §4).
 6. **Hatalı belgeler** §11.1'deki gibi derlenir.
-7. **İç içe canvas'lar.** Bir canvas'ta değerlendirilen `expand` bir canvas daha açar. En çok EMBED_DEPTH canvas iç içe açılır; daha derin bir `expand` R7213 ile başarısız olur ve o canvas hiçbir şey göstermez ([07](07-runtime.md) §16).
+7. **İç içe canvas'lar.** Bir canvas'ta değerlendirilen `expand` bir canvas daha açar; onu çağıran engine dıştaki çizimdir, bu yüzden eksik environment alanları dıştaki çizimin environment'ını alır (madde 3). En çok EMBED_DEPTH canvas iç içe açılır; daha derin bir `expand` R7213 ile başarısız olur ve o canvas hiçbir şey göstermez ([07](07-runtime.md) §16).
 
 ### 9.2 `Scope` ve `CanvasNode`
 

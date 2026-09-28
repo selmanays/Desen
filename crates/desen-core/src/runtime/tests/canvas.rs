@@ -774,12 +774,12 @@ fn expand_in_an_engine_takes_its_environment_where_the_scope_gives_none() {
     let call = |environment: &str| {
         format!(
             "expand(parse-package(self.data.package.files).document, \"probe\", {{ environment: {environment}, \
-             modes: {{}}, arguments: {{}}, states: {{}}, data: {{}}, statuses: {{}}, forced: {{}}, now: now(), seed: 0 }})\
+             modes: {{}}, arguments: {{}}, states: {{}}, data: {{}}, statuses: {{}}, forced: {{}}, now: $opened, seed: 0 }})\
              .properties[\"content.text.value\"]"
         )
     };
     let home = format!(
-        "thing home\n  state.derived: {{\n    $own = {},\n    $sized = {},\n  }}\n",
+        "thing home\n  state.local: {{ $opened: time = now() }}\n  state.derived: {{\n    $own = {},\n    $sized = {},\n  }}\n",
         call("{}"),
         call("{ viewport: { width: 300, height: 200 } }")
     );
@@ -814,6 +814,31 @@ fn expand_in_an_engine_takes_its_environment_where_the_scope_gives_none() {
     h.rt.environment_task(&mut *h.host, 2_000.0, &update);
     assert_eq!(h.state(home, "own"), text("600x800 light"));
     assert_eq!(h.state(home, "sized"), text("300x200 light"));
+}
+
+/// 08 §9.1 items 3 and 7: a canvas drawn on a canvas takes the outer
+/// drawing's environment where its own scope gives none.
+#[test]
+fn a_nested_canvas_takes_the_outer_drawings_environment() {
+    let home = "thing home\n  content.text.value: $inner\n  state.derived: {\n    $inner = expand(parse-package(\
+         self.data.package.files).document, \"probe\", { environment: {}, modes: {}, arguments: {}, states: {}, \
+         data: {}, statuses: {}, forced: {}, now: now(1s), seed: 0 }).properties[\"content.text.value\"] ?? \"\",\n  }\n";
+    let probe = "thing probe\n  content.text.value: \"{self.responsive.viewport.width}x{self.responsive.viewport.height}\"\n";
+    let document = texts(&[("screens/home.dsn", home), ("screens/probe.dsn", probe)]);
+    let files = map(&[
+        ("package.dsn", text(MANIFEST)),
+        ("screens/home.dsn", text(home)),
+        ("screens/probe.dsn", text(probe)),
+    ]);
+    let outer = Scope {
+        environment: vec![(
+            "viewport",
+            record(&[("width", Value::Number(300.0)), ("height", Value::Number(200.0))]),
+        )],
+        forced: vec![("*".to_string(), record(&[("data.package.files", files)]))],
+        ..scope()
+    };
+    assert_eq!(property(&expand(&document, "home", &outer), "content.text.value"), Some(text("300x200")));
 }
 
 /// 08 §9.1 item 3: `uid()` is a sequence from `scope.seed` in opening order.
