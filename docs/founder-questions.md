@@ -4,6 +4,26 @@ Kurucunun sorgulamasıyla ortaya çıkan önemli konular. Her soru neyi açığa
 
 Durumlar: **açık** (karar bekliyor), **karara bağlandı** (uygulanmadı), **uygulanıyor**, **kapandı**.
 
+## 2026-09-29 — Araç çubuğundaki Delete düğmesi nereden çıktı?
+
+**Soru.** Toolbar'a Add ve Select'in yanına bir Delete düğmesi geldi; neden?
+
+**Açığa çıkardığı.**
+- Düğme MVP 1 planının 3. aşamasındandı: editörü boş bir projeden sadece arayüzle kurmak için bir thing'i silebilmek gerekiyor (08 §8.3 `delete`). Yerleşimi kurucuya ayrıca gösterilmemişti.
+- Figma'da seçili şey Delete ya da Backspace tuşuyla silinir. Bunun için motora, her tasarımın kullanabileceği genel klavye kısayolları gerekir; bu engine'de henüz yok.
+
+**Durum.** Açık, şimdilik kalsın: MVP 1'de düğme kalır. Sezgisel arayüz aşamasında silme Delete/Backspace tuşuna taşınır.
+
+## 2026-09-28 — Varsayılan bir ekran boyutu mimariye aykırı değil mi?
+
+**Soru.** Canvas'ta ve macOS penceresinde 1280×800 gibi sabit bir ekran boyutu var. Çalışan bir tasarım açıldığı ekrana göre doğal davranmamalı mı; kök ekranın boyutu kendi özelliklerinden gelmiyor mu?
+
+**Açığa çıkardığı.**
+- Kurucu haklıydı. Çalışırken zaten öyleydi; uydurma değer canvas'a (önizleme ortamı) ve macOS penceresinin ilk açılışına girmişti. Spec'teki bir varsayılan tasarım kuralı sanılmıştı ([lessons.md](lessons.md)).
+- Doğru kural 08'de gömülü paketler için zaten vardı: bir tasarım, onu gösteren kutuyu kendi ekranı sayar.
+
+**Durum.** Kapandı. `fill` bir kök canvas'ın iç kutusunu sıradan scroller kuralıyla dolduruyor; çizilen ekran bu ölçüyü genel `geometry.space.content` okumasıyla alıyor; kutunun güvenli alanı yok. macOS penceresi açıldığı ekranın kullanılabilir alanıyla açılıyor. 1280×800 sadece ekranı olmayan koşularda (testler) kaldı.
+
 ## 2026-09-28 — Desen arayüzü Desen editöründe kurulabiliyor mu?
 
 **Soru.** Tasarımcı (ya da bir ajan) editörü açıp Desen'in kendi arayüzünü kurabilmeli. Bugün girinti gibi davranışlar formül yazmayı gerektiriyor; `tool-button`'un aktif hâli ya da `property-row`'un hata hâli template sayfasında görünmüyor. Bu vizyondan sapma değil mi?
