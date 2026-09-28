@@ -4,6 +4,19 @@ Kurucunun sorgulamasıyla ortaya çıkan önemli konular. Her soru neyi açığa
 
 Durumlar: **açık** (karar bekliyor), **karara bağlandı** (uygulanmadı), **uygulanıyor**, **kapandı**.
 
+## 2026-09-28 — Desen arayüzü Desen editöründe kurulabiliyor mu?
+
+**Soru.** Tasarımcı (ya da bir ajan) editörü açıp Desen'in kendi arayüzünü kurabilmeli. Bugün girinti gibi davranışlar formül yazmayı gerektiriyor; `tool-button`'un aktif hâli ya da `property-row`'un hata hâli template sayfasında görünmüyor. Bu vizyondan sapma değil mi?
+
+**Açığa çıkardığı.**
+- Kanıt, arayüzü `.dsn` kodu yazıp editörde göstermekle karşılanıyordu. Gerçek ölçüt, arayüzün editörün içinden kurulabilmesidir (#16).
+- Tasarımcı formül yazmaz; değerleri, state'i ve olayları seçerek kurar (MVP 2 B iddiası). Bunu sağlayacak değer kurucu B1b'dir.
+- Template'ler durumlarını ve çeşitlerini gösteremiyor: 03 §6 tek bir `structure.example` tanır ve o sadece parametre verir. İç state'ler (hata) ve etkileşim hâlleri (hover, odak) gösterilemez.
+- Öneri: template isimli örneklerden oluşan bir liste tanımlar; her örnek parametre değerleri, iç state değerleri ve etkileşim hâlleri verir; template sayfası hepsini isimleriyle yan yana çizer (Figma varyantları gibi). `expand`'in scope'u bunları zaten alır (arguments, states, forced).
+- Önerilen sıra: bellekte düzenleme (E1, sürüyor) → `create` (sayfa ve template) → template örnekleri → B1b. Kabul testi: bir ajan editörün kendi ekranını dosyalara dokunmadan, sadece komutlar ve seçeneklerle yeniden kurar.
+
+**Durum.** Açık; varyant önerisi ve kabul testi kurucunun onayında.
+
 ## 2026-09-28 — Canvas'a eklenenlerin durağan olduğunu sistem nereden biliyor?
 
 **Soru.** Editörün sonsuz canvas'ına hangi ontology satırı tanımlanıyor da sistem, üzerindeki thing'lerin çalışmayan, durağan thing'ler olduğunu biliyor?
