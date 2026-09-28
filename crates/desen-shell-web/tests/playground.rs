@@ -572,7 +572,7 @@ impl Direct {
     /// looked at near the top-left corner, which stays in sight when the
     /// box reaches past the canvas.
     fn mark(&self) -> Option<desen_core::layout::Rect> {
-        let mark = self.engine.find(&format!("{ROOT}/stage/overlay/selection-mark"))?;
+        let mark = self.engine.find(&format!("{ROOT}/stage/overlay/selection"))?;
         let b = self.engine.bounds(mark).filter(|b| b.width > 2.0 && b.height > 2.0)?;
         // An edge between pixels is spread over the two it touches.
         let blue = |x: u32, y: u32| {
@@ -616,7 +616,7 @@ fn glyphs(p: &Direct, drawn: u64, text: &str) -> usize {
     }
 }
 
-/// 08 §8.2 items 1–2: at launch the entry screen is open, the six pages are
+/// 08 §8.2 items 1–2: at launch the entry screen is open, the seven pages are
 /// listed by name with their files, and the canvas draws the editor's own
 /// design from `expand`: its titles, and its toolbar once the canvas is
 /// panned to it, show in the drawn things' own boxes. Nothing is selected
@@ -626,7 +626,15 @@ fn launch_opens_the_entry_page_and_draws_the_editors_own_design() {
     let mut p = Direct::start();
     p.settle();
     p.save("playground-launch");
-    let names = ["layer-row", "node-view", "page-item", "playground", "property-row", "tool-button"];
+    let names = [
+        "layer-row",
+        "node-view",
+        "page-item",
+        "playground",
+        "property-row",
+        "selection-mark",
+        "tool-button",
+    ];
     let rows: Vec<(String, Option<String>)> = names
         .iter()
         .map(|name| {
@@ -641,6 +649,7 @@ fn launch_opens_the_entry_page_and_draws_the_editors_own_design() {
         ("templates/page-item.dsn", "false"),
         ("screens/playground.dsn", "true"),
         ("templates/property-row.dsn", "false"),
+        ("templates/selection-mark.dsn", "false"),
         ("templates/tool-button.dsn", "false"),
     ]
     .iter()
@@ -680,9 +689,9 @@ fn the_drawn_editor_opens_no_project() {
     let mut p = Direct::start();
     p.settle();
     p.save("playground-drawn-editor");
-    // The running editor opened its package: its six pages and the entry
+    // The running editor opened its package: its seven pages and the entry
     // page's 30 things are listed.
-    assert_eq!(sidebar_rows(&p, "pages-panel/page"), 6);
+    assert_eq!(sidebar_rows(&p, "pages-panel/page"), 7);
     assert_eq!(sidebar_rows(&p, "layers-panel/layer"), 30);
     assert_drawn_editor_opens_no_project(&p);
     // No tick reported a runtime error, R7213 among them (`Direct::tick`).
@@ -928,7 +937,7 @@ fn layers_select_every_thing_of_the_page() {
         })
         .collect();
     assert_eq!(names.first().map(String::as_str), Some("playground"), "the page's root thing first");
-    for name in ["stage", "workspace", "board", "overlay", "selection-mark", "toolbar"] {
+    for name in ["stage", "workspace", "board", "overlay", "selection", "toolbar"] {
         assert!(names.iter().any(|n| n == name), "{name} is listed: {names:?}");
     }
     let workspace = thing("stage/workspace");
@@ -1202,7 +1211,7 @@ fn plus_template_creates_opens_and_lists_a_new_page() {
     p.press(part(&p, "sidebar/pages-panel/header/template"));
     p.save("playground-plus-template");
     assert_eq!(open_page(&p), "templates/template-1.dsn");
-    assert_eq!(page_rows(&p).len(), 7);
+    assert_eq!(page_rows(&p).len(), 8);
     assert_eq!(layer_names(&p), ["template-1"]);
     assert!(p.engine.find(&format!("{ROOT}/properties-panel")).is_none(), "nothing is selected");
     assert_eq!(p.mark(), None);
@@ -1222,6 +1231,7 @@ fn plus_template_creates_opens_and_lists_a_new_page() {
             "screens/playground.dsn",
             "templates/property-row.dsn",
             "screens/screen-1.dsn",
+            "templates/selection-mark.dsn",
             "templates/template-1.dsn",
             "templates/tool-button.dsn",
         ]
@@ -1450,12 +1460,12 @@ fn deleting_a_page_asks_once_more_and_opens_another() {
     p.press(p.engine.find(&x).unwrap());
     p.press(p.engine.find(&x).unwrap());
     p.save("playground-page-deleted");
-    assert_eq!(page_rows(&p).len(), 5);
+    assert_eq!(page_rows(&p).len(), 6);
     assert!(!page_rows(&p).iter().any(|(file, _)| file == "templates/tool-button.dsn"));
     assert_eq!(open_page(&p), "screens/playground.dsn", "the launch page");
     assert!(p.engine.find(&format!("{ROOT}/properties-panel")).is_none(), "nothing is selected");
     // The last page has no "×".
-    for name in ["layer-row", "node-view", "page-item", "property-row"] {
+    for name in ["layer-row", "node-view", "page-item", "property-row", "selection-mark"] {
         let row = p.page_row(name);
         p.press(row);
         let x = remove(&p, name);
@@ -1557,7 +1567,7 @@ fn clicks_through_the_web_shell_open_the_properties_panel() {
     assert_eq!(pixel(session.pixels(), 1270, 400), [0xED, 0xED, 0xED, 255], "no panel yet");
     assert!(ink(session.pixels(), 16, 8, 80, 30, 0xB0) > 20, "the Project title");
     // The Layers row of the root thing, first under the Layers title.
-    let report = session.click(60.0, 317.0);
+    let report = session.click(60.0, 343.0);
     assert!(report.inputs.iter().any(|i| i.consumed), "the press reached the row: {:?}", report.inputs);
     session.tick();
     session.save("playground-shell-panel");
@@ -1919,7 +1929,7 @@ fn a_malformed_package_name_starts_nothing_and_says_why() {
     p.new_project("Desen/Demo");
     p.save("playground-new-project-refused");
     assert_eq!(p.project_error().as_deref(), Some("The `package` line names the package as `owner/name`."));
-    assert_eq!(page_rows(&p).len(), 6, "the editor's own pages");
+    assert_eq!(page_rows(&p).len(), 7, "the editor's own pages");
     assert_eq!(open_page(&p), "screens/playground.dsn");
     assert_eq!(sidebar_rows(&p, "layers-panel/layer"), 30);
     assert_eq!(p.highlighted(&title).as_deref(), Some("true"), "the selection stays");

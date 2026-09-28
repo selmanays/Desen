@@ -10,6 +10,7 @@ use crate::syntax::node::Node;
 
 const SCREEN: &str = include_str!("../../../../../playground.desen/screens/playground.dsn");
 const PROPERTY_ROW: &str = include_str!("../../../../../playground.desen/templates/property-row.dsn");
+const SELECTION_MARK: &str = include_str!("../../../../../playground.desen/templates/selection-mark.dsn");
 
 fn tree(path: &str, source: &str) -> ThingTree {
     match crate::syntax::parse_file(path, source.as_bytes()) {
@@ -225,9 +226,9 @@ fn pages_open_the_entry_and_things_have_their_identities() {
     let default = declaration(property(playground, "state.local"), "document");
     let empty = eval(&mut screen_env(), &mut Locals::new(), &default);
     let mut env = screen_env().var("document", empty);
-    let locals = derive(&mut env, derived, "canvas");
+    let locals = derive(&mut env, derived, "canvases");
     assert_eq!(locals.get("pages"), Some(&list(vec![])));
-    assert_eq!(locals.get("canvas"), Some(&Value::None));
+    assert_eq!(locals.get("canvases"), Some(&list(vec![])));
 }
 
 /// 08 §9.2 Scope.environment, §9.3 item 6: the canvas gives its content box
@@ -252,8 +253,10 @@ fn the_canvas_gives_its_content_box_as_the_viewport() {
         .insert("data.package.files".into(), files(&[("package.dsn", MANIFEST), ("screens/home.dsn", home)]));
     open_project(&mut env, playground);
     let shown = |env: &mut FakeEnv| {
-        let locals = derive(env, derived, "canvas");
-        get_field(&get_field(locals.get("canvas").unwrap(), "properties"), "content.text.value")
+        let locals = derive(env, derived, "canvases");
+        let Some(Value::List(canvases)) = locals.get("canvases") else { panic!("the canvases") };
+        assert_eq!(canvases.len(), 1, "a root without examples is drawn once");
+        get_field(&get_field(&canvases[0], "properties"), "content.text.value")
     };
     assert_eq!(shown(&mut env), text("390x844"));
     env.things[1].content = Some(rect(40.0, 40.0, 960.0, 720.0));
@@ -312,9 +315,15 @@ fn click(selected: Option<&str>, hit: &[&str]) -> Value {
 
 /// As `click`, on a canvas whose nodes are `ids`.
 fn click_on(canvas: Value, ids: &[&str], selected: Option<&str>, hit: &[&str]) -> Value {
+    click_on_examples(vec![canvas], ids, selected, hit)
+}
+
+/// As `click`, on a page drawn once for each example, each drawing's nodes
+/// among `ids`.
+fn click_on_examples(canvases: Vec<Value>, ids: &[&str], selected: Option<&str>, hit: &[&str]) -> Value {
     let screen = tree("screens/playground.dsn", SCREEN);
     let playground = thing(&screen, "playground");
-    let mut env = screen_env().var("canvas", canvas);
+    let mut env = screen_env().var("canvases", list(canvases));
     if let Some(id) = selected {
         env.vars.insert("selection".into(), record(&[("id", text(id)), ("canvas", Value::Boolean(true))]));
     }
@@ -391,6 +400,33 @@ fn a_canvas_click_selects_by_levels_and_scopes() {
     assert_eq!(click(Some(A), &[]), Value::None);
 }
 
+const R2: &str = "s.dsn#r[second]";
+const A2: &str = "s.dsn#r[second]/a";
+const BODY2: &str = "s.dsn#r[second]/a/.body";
+
+/// The page's second example: its root and an instance `a` of `card`
+/// holding `body`, under the example's identity step (08 §6.2 item 2).
+fn second() -> Value {
+    let body = canvas_node(BODY2, Some("row"), vec![]);
+    canvas_node(R2, None, vec![canvas_node(A2, Some("card"), vec![body])])
+}
+
+/// 08 §9.5 item 4: a click selects the node in the example it hits, by the
+/// same levels and scopes; an example step is no level (08 §6.2 item 2), so
+/// a click on the selected instance root of the second example enters it
+/// there, and a click back in the first example selects at level 0 there.
+#[test]
+fn a_canvas_click_selects_in_the_example_it_hits() {
+    let ids = [R, A, BODY, TEXT, FILL, B, R2, A2, BODY2];
+    let click = |selected: Option<&str>, hit: &[&str]| {
+        click_on_examples(vec![canvas(), second()], &ids, selected, hit)
+    };
+    assert_eq!(click(None, &[R2]), text(R2), "the second example's root");
+    assert_eq!(click(None, &[R2, A2, BODY2]), text(A2), "its instance root");
+    assert_eq!(click(Some(A2), &[R2, A2, BODY2]), text(BODY2), "entered in that example");
+    assert_eq!(click(Some(BODY2), &[R, A, BODY]), text(A), "back at level 0 in the first");
+}
+
 const O: &str = "s.dsn#r/o";
 const M: &str = "s.dsn#r/o/m";
 
@@ -418,26 +454,53 @@ fn a_canvas_click_skips_what_the_design_passes_through() {
     assert_eq!(click_on(plain, &[R, B, O], None, &[R, B, O]), text(O));
 }
 
-/// The overlay frames the selected canvas node; a document thing has no
-/// frame, and a node without a size gets a small square.
+/// The overlay gives the selected canvas node's box to its `selection`, an
+/// instance of `selection-mark`, which frames it; a document thing has no
+/// box and no frame. The mark is a small square where the node has no
+/// size.
 #[test]
 fn the_overlay_frames_the_selected_canvas_node() {
     let screen = tree("screens/playground.dsn", SCREEN);
+    let selection = thing(&screen, "selection");
+    assert_eq!(property(selection, "structure.instance"), &parse("selection-mark"));
     let derived = property(thing(&screen, "overlay"), "state.derived");
-    let mark = |env: &mut FakeEnv| derive(env, derived, "mark").get("mark").cloned().unwrap_or(Value::None);
+    let boxed = |env: &mut FakeEnv| derive(env, derived, "box").get("box").cloned().unwrap_or(Value::None);
     let mut env = screen_env();
     env.add_thing(FakeThing {
         id: Some("a".into()),
         bounds: Some(rect(0.0, 0.0, 50.0, 50.0)),
         ..FakeThing::default()
     });
-    assert_eq!(mark(&mut env), Value::None);
+    assert_eq!(boxed(&mut env), Value::None);
     env.vars.insert("selection".into(), record(&[("id", text("a")), ("canvas", Value::Boolean(true))]));
-    assert_eq!(mark(&mut env), rect(0.0, 0.0, 50.0, 50.0));
-    env.things[1].bounds = Some(rect(20.0, 30.0, 0.0, 0.0));
-    assert_eq!(mark(&mut env), rect(16.0, 26.0, 8.0, 8.0));
+    assert_eq!(boxed(&mut env), rect(0.0, 0.0, 50.0, 50.0));
     env.vars.insert("selection".into(), record(&[("id", text("a")), ("canvas", Value::Boolean(false))]));
-    assert_eq!(mark(&mut env), Value::None);
+    assert_eq!(boxed(&mut env), Value::None);
+
+    // The template's own lines: the box as it is, or a small square.
+    let template = tree("templates/selection-mark.dsn", SELECTION_MARK);
+    let mark = thing(&template, "selection-mark");
+    let drawn = |b: Value| {
+        let mut env = screen_env().var("box", b);
+        let mut locals = derive(&mut env, property(mark, "state.derived"), "point");
+        let at = |path: &str, env: &mut FakeEnv, locals: &mut Locals| match eval(
+            env,
+            locals,
+            property(mark, path),
+        ) {
+            Value::Number(n) => n,
+            other => panic!("{path}: {other:?}"),
+        };
+        [
+            at("geometry.position.x", &mut env, &mut locals),
+            at("geometry.position.y", &mut env, &mut locals),
+            at("geometry.size.width", &mut env, &mut locals),
+            at("geometry.size.height", &mut env, &mut locals),
+        ]
+    };
+    assert_eq!(drawn(rect(10.0, 20.0, 50.0, 40.0)), [10.0, 20.0, 50.0, 40.0]);
+    assert_eq!(drawn(rect(20.0, 30.0, 0.0, 0.0)), [16.0, 26.0, 8.0, 8.0]);
+    assert_eq!(property(mark, "interaction.pointer.passthrough"), &Value::Boolean(true));
 }
 
 #[test]
