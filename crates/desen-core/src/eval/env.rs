@@ -163,6 +163,12 @@ pub trait Env {
     /// implements it.
     fn expand(&mut self, document: &Value, root: &str, scope: &Value) -> EvalResult<(Value, u64)>;
 
+    /// `examples(document, root)` (05 §15.9): the names of the root's
+    /// examples and the bytes of canonical text compiled for them, 0 when
+    /// the engine had them compiled (05 §14.8 item 1). The runtime
+    /// implements it.
+    fn examples(&mut self, document: &Value, root: &str) -> EvalResult<(Value, u64)>;
+
     /// `run-command(document, command, selection, page)` (05 §15.9, 08
     /// §8.1 item 1): the result record and the bytes of canonical text it
     /// checked (05 §14.8 item 1). The editor implements it.

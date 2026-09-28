@@ -33,7 +33,7 @@ mod types;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
-use crate::check::{EachKey, Typing};
+use crate::check::{EachKey, Typing, list_items, record_entries};
 use crate::diag::Diagnostic;
 use crate::eval::{NodeStatics, Statics};
 use crate::schema::{self, Class, Leaf};
@@ -273,11 +273,47 @@ pub struct Def {
     pub placeholder: Option<Rc<str>>,
     /// `structure.slot.fill`.
     pub fill: Option<Rc<str>>,
-    /// A root's `structure.example` record (03 §6); only the canvas reads it.
-    pub example: Option<Value>,
+    /// A root's `structure.example` (03 §6), in the order written; only
+    /// the canvas reads them.
+    pub examples: Vec<Example>,
     /// The leaves its things take a value for from a line, a spread or the
     /// engine, with its layer and its template root's.
     pub leaves: LeafSources,
+}
+
+/// One of a root's examples (03 §6, 08 §9.2 `desen::Example`). The record
+/// form is one example without a name whose arguments are the record.
+#[derive(Debug, Clone)]
+pub struct Example {
+    pub name: Option<Rc<str>>,
+    pub arguments: Option<Value>,
+    pub states: Option<Value>,
+    pub forced: Option<Value>,
+}
+
+/// The examples a `structure.example` value holds: none for an empty list.
+/// The checker has typed the line; a line it found an error in never
+/// reaches here (08 §11.1 item 1).
+fn examples(value: &Value) -> Vec<Example> {
+    let Some(items) = list_items(value) else {
+        return vec![Example { name: None, arguments: Some(value.clone()), states: None, forced: None }];
+    };
+    items
+        .iter()
+        .filter_map(record_entries)
+        .map(|fields| {
+            let get = |name: &str| fields.iter().find(|(k, _)| &**k == name).map(|(_, v)| v.clone());
+            Example {
+                name: match get("name") {
+                    Some(Value::Symbol(name)) => Some(name),
+                    _ => None,
+                },
+                arguments: get("arguments"),
+                states: get("states"),
+                forced: get("forced"),
+            }
+        })
+        .collect()
 }
 
 #[derive(Debug, Clone)]
@@ -775,7 +811,7 @@ impl Builder {
                 repeat: None,
                 placeholder: None,
                 fill: None,
-                example: None,
+                examples: Vec::new(),
                 leaves: LeafSources::default(),
             };
             let mut persist: Vec<(Rc<str>, Rc<str>)> = Vec::new();
@@ -833,7 +869,7 @@ impl Builder {
                 return;
             }
             "structure.example" => {
-                def.example = Some(value.clone());
+                def.examples = examples(value);
                 return;
             }
             "structure.parameters" => {

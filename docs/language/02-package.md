@@ -24,7 +24,7 @@ Bu bölüm bir design package'ın diskteki biçimini tanımlar: klasör düzeni 
 
 3. `bindings.json` package'ın parçası değildir. Geliştiricinin reposunda, package klasörünün dışında durur ([04](04-state-data-contract.md)). Package klasöründeki bir `bindings.json` D6001'dir.
 4. Language 1'de `examples/` ve `tests/` klasörleri yoktur (D6001).
-   - Bir template'in ya da screen'in editor'deki tek başına görünümü root'undaki `structure.example` property'sinden gelir ([03](03-things.md)).
+   - Bir template'in ya da screen'in editor'deki örnekleri root'undaki `structure.example` property'sinden gelir ([03](03-things.md) §6).
    - Package test dosyaları language 1'in dışındadır. Engine testleri Rust test suite'indedir.
 
 ## 2. Dosya kuralları

@@ -4,12 +4,18 @@ MVP'nin inşası sırasında yapılanların kısa kaydı. En yeni kayıt en üst
 
 ## 2026-09-28
 
-**MVP 1, aşama 1: E1'in komut yüzeyi düzeltildi.**
+**21:35 — MVP 1, aşama 7a: adlı örnekler (dil, checker, saklanan biçim).**
+- `structure.example` record biçimini koruyor ve adlı örneklerin list biçimini kazandı: her örnek bir `desen::Example` (`name`, `arguments`, `states`, `forced`). İlk örnek ana örnek; spec'te yeni bir instance'ın required argument'ları ondan gelir ([03](language/03-things.md) §6), engine'de 7b'de. `arguments`, `states` ve `forced` `none` olabilir. Mevcut dosyaların hiçbiri değişmedi; schema'daki satır type'ı değiştiği için schema digest'i değişti.
+- Checker list biçimini bir scope gibi kontrol ediyor: argument'lar parameter'lara, `states` page dosyasındaki `state.local` entry'lerine, `forced` readout'ların type'larına göre. Yeni kodlar: D3805 (aynı adlı iki örnek) ve D3806 uyarısı (page'in uygulayamadığı bir key); D3804 her örnek için ayrı; `none` bir değer sayılmıyor.
+- Yeni document function `examples(document, root)` örneklerin adlarını yazıldığı sırayla veriyor; record, örneksiz root ve check hatalı satır için `[none]` ([05](language/05-expressions-types-functions.md) §15.9). Örneklerin çizimi, identity adımı (`#tool-button[active]`) ve canvas'taki yerleşimi 08 §6.2, §9.1 ve §9.5'e yazıldı; `expand` onları 7b'de çizecek. O zamana kadar `none` olmayan bir `scope.example` R7403.
+- 08 §9.1'deki örnek scope'u yeni bir madde değil, madde 1'in paragrafı: böylece §9.1 madde 2–7'ye verilen onlarca referans aynı kaldı.
+
+**21:20 — MVP 1, aşama 1: E1'in komut yüzeyi düzeltildi.**
 - `run-command` artık açık page'in dosyasını alıyor (`page`) ve komuttan sonra açık olan page'i döndürüyor. `create` ve `rename` adsız verilirse engine'in adını alıyor ([05](language/05-expressions-types-functions.md) §15.9, [08](language/08-document-editor.md) §8.7 madde 2). Yeni `escape-identity` bir identity parçasını 08 §6.1 madde 3'ün kaçışıyla yazıyor.
 - `desen::Command` 08 §8.3'te "Komut değeri" olarak yazıldı; 08 §8.1 madde 5 yenilendi.
 - Add tek komut ve satır yazmıyor: tıklanan thing'in içine ya da page'in root'una bir thing ekliyor; konum satırları kalktı. Add seçiliyken Layers'ta bir satıra basmak o thing'in içine ekliyor; canvas'ta çizilmeyen thing'lere de böyle ulaşılıyor.
 - `$page` açık page'in dosyasını tutuyor ve her komut onu alıp güncelliyor. Properties satırları canonical key metnini (`$key`) alıyor ve hedefi `escape-identity` ile yazıyor.
-- Testler: yeni beş test temel commit'te başarısız, dalda geçiyor. Seçim değişimi medyanı yaklaşık 5,5 ms (Linux).
+- Testler: yeni beş test temel commit'te başarısız, dalda geçiyor. Seçim değişimi medyanı Mac'te yaklaşık 2,9 ms.
 
 **20:20 — MVP 1, aşama 0: canvas paket dosyalarını okumuyor.**
 - Canvas'ta forced olmayan `data.package.files` artık boş (`{}`); çizilen bir tasarım, çalışan editor'ün dosyalarını okuyup kendini açamıyor. `data.schema.*` canvas'ı çizen engine'in schema'sı ([08](language/08-document-editor.md) §9.1 madde 3, [schema/00](language/schema/00-model.md) §10 madde 5).

@@ -706,6 +706,13 @@ pub fn expand(document: &Value, root: &str, scope: &Value) -> EvalResult<(Value,
     canvas::expand(document, root, scope)
 }
 
+/// `examples(document, root)` (05 §15.9, 08 §9.5 item 1): the names of the
+/// root's examples and the bytes of canonical text compiled for them, 0
+/// when a cache had the document compiled.
+pub fn examples(document: &Value, root: &str) -> EvalResult<(Value, u64)> {
+    canvas::examples(document, root)
+}
+
 /// A computation stand-in for reading cells outside any evaluation.
 struct NoCompute;
 

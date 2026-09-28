@@ -61,6 +61,7 @@ struct Scope {
     environment: Vec<(&'static str, Value)>,
     modes: Vec<(&'static str, Value)>,
     arguments: Vec<(&'static str, Value)>,
+    example: Option<&'static str>,
     states: Vec<(String, Value)>,
     data: Vec<(&'static str, Value)>,
     statuses: Vec<(&'static str, Value)>,
@@ -79,6 +80,7 @@ impl Scope {
             ("environment", map(&self.environment)),
             ("modes", map(&self.modes)),
             ("arguments", map(&self.arguments)),
+            ("example", self.example.map_or(Value::None, Value::symbol)),
             ("states", map(&self.states)),
             ("data", map(&self.data)),
             ("statuses", map(&self.statuses)),
@@ -427,7 +429,27 @@ fn scope_arguments_come_before_the_example() {
     assert_eq!(property(&name, "content.text.value"), Some(text("Drafts")));
 }
 
-/// 08 §9.1 item 1, 03 §6 item 6: a required parameter with no value leaves
+/// This build does not draw named examples yet (mvp-subset.md): a root
+/// with a list-form `structure.example` is drawn as one without examples,
+/// and a scope that names an example is refused rather than drawn wrongly.
+#[test]
+fn a_named_example_is_not_drawn_by_this_build() {
+    let document = texts(&[(
+        "templates/tab.dsn",
+        "thing tab\n  content.text.value: $label\n  structure.template: true\n  \
+         structure.parameters: { $label: text = \"Tab\" }\n  \
+         structure.example: [{ name: active, arguments: { label: \"Active\" } }]\n",
+    )]);
+    let root = expand(&document, "tab", &scope());
+    assert_eq!(id(&root), "templates/tab.dsn#tab");
+    assert_eq!(property(&root, "content.text.value"), Some(text("Tab")));
+    assert!(every_diagnostic(&root).is_empty(), "{:?}", every_diagnostic(&root));
+    let named = Scope { example: Some("active"), ..scope() };
+    let refused = crate::runtime::expand(&document, "tab", &named.value()).map_err(|e| e.code);
+    assert_eq!(refused, Err("R7403"));
+}
+
+/// 08 §9.1 item 1, 03 §6 item 9: a required parameter with no value leaves
 /// the root without children, and check's D3804 is on the root.
 #[test]
 fn a_required_parameter_without_a_value_leaves_the_root_empty() {

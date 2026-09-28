@@ -2,6 +2,7 @@
 //! fake environment.
 
 mod command;
+mod examples;
 mod expressions;
 mod library;
 mod package;
@@ -220,6 +221,10 @@ impl Env for FakeEnv {
 
     fn expand(&mut self, document: &Value, root: &str, scope: &Value) -> EvalResult<(Value, u64)> {
         crate::runtime::expand(document, root, scope)
+    }
+
+    fn examples(&mut self, document: &Value, root: &str) -> EvalResult<(Value, u64)> {
+        crate::runtime::examples(document, root)
     }
 
     fn run_command(

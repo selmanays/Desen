@@ -346,7 +346,10 @@ fn request_row() {
 #[test]
 fn structure_rows() {
     let example = get("structure.example");
-    assert_eq!((example.is_static, example.runtime, example.ty), (true, Runtime::No, Some("map<any>")));
+    assert_eq!(
+        (example.is_static, example.runtime, example.ty),
+        (true, Runtime::No, Some("map<any> | list<desen::Example>"))
+    );
     let each = get("structure.each");
     assert_eq!((each.class, each.ty, each.order), (Class::Construct, Some("repeat"), 7));
     let children = get("structure.children");

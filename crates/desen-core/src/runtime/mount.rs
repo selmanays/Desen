@@ -244,13 +244,16 @@ fn add_copy(
 /// A root parameter's value on the canvas (08 §9.1 item 1): `scope.arguments`,
 /// then 03 §6's order: the `structure.example` field, the default, `none`
 /// for an optional parameter, the type's zero value. A required parameter
-/// with none of them leaves the root without children (D3804).
+/// with none of them leaves the root without children (D3804). This build
+/// draws a record-form example only; a root with named examples is drawn
+/// as one without examples (mvp-subset.md).
 fn root_argument(cx: &mut Cx<'_>, g: &mut G, copy: CopyId, def: DefId, param: &ParamDecl) -> Value {
     let program = cx.w.program.clone();
     let site = Site::Copy(copy, LayerKind::Own);
     let origin = cx.w.site_origin(site);
     let given = cx.w.canvas.as_ref().and_then(|c| c.arguments.get(&param.name).cloned());
-    let example = match program.def(def).and_then(|d| d.example.clone()) {
+    let record = program.def(def).and_then(|d| d.examples.first()).filter(|e| e.name.is_none());
+    let example = match record.and_then(|e| e.arguments.clone()) {
         Some(example) => match eval_at(cx, g, site, &example) {
             Ok(Value::Record(fields)) => fields.get(&param.name).cloned(),
             _ => None,
