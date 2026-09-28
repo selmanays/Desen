@@ -13,6 +13,8 @@ use crate::types::{NamedType, Type, TypeEnv, TypeName};
 #[derive(Debug, Clone)]
 pub struct ProgramTypes {
     package: BTreeMap<Rc<str>, NamedType>,
+    /// Each dependency's types, qualified with its alias: `ui::Size`.
+    vendored: BTreeMap<(Rc<str>, Rc<str>), NamedType>,
     engine: EngineTypes,
 }
 
@@ -31,7 +33,24 @@ impl ProgramTypes {
         }
         let mut engine = crate::check::engine_types();
         register_schema_types(&mut engine);
-        ProgramTypes { package: types, engine }
+        ProgramTypes { package: types, vendored: BTreeMap::new(), engine }
+    }
+
+    /// Adds a dependency's `types.dsn` and `contract.dsn` types as
+    /// `alias::Name`; the names inside them are the dependency's own.
+    pub fn add_dependency(&mut self, alias: &Rc<str>, package: &Package) {
+        let decls = package
+            .types
+            .iter()
+            .flat_map(|t| t.types.iter())
+            .chain(package.contract.iter().flat_map(|c| c.types.iter()));
+        for decl in decls {
+            if let Some(mut named) = named_type(decl) {
+                named.name = TypeName { package: Some(alias.clone()), name: named.name.name.clone() };
+                named.definition = qualify(&named.definition, alias);
+                self.vendored.insert((alias.clone(), Rc::from(decl.name.as_str())), named);
+            }
+        }
     }
 
     /// The definition of a named type, following nothing else.
@@ -65,11 +84,55 @@ impl TypeEnv for ProgramTypes {
     fn named(&self, name: &TypeName) -> Option<&NamedType> {
         if name.is_engine() {
             self.engine.named(name)
-        } else if name.package.is_none() {
-            self.package.get(&name.name)
         } else {
-            None
+            match &name.package {
+                None => self.package.get(&name.name),
+                Some(alias) => self.vendored.get(&(alias.clone(), name.name.clone())),
+            }
         }
+    }
+}
+
+/// A dependency's type as the program names it, by the dependency's alias
+/// path: its own bare names become `ui::Name`, and its own dependency's
+/// `icons::Name` becomes `ui/icons::Name`.
+pub(super) fn qualify(ty: &Type, alias: &Rc<str>) -> Type {
+    let inner = |t: &Type| Box::new(qualify(t, alias));
+    match ty {
+        Type::Named(TypeName { package: None, name }) => {
+            Type::Named(TypeName { package: Some(alias.clone()), name: name.clone() })
+        }
+        Type::Named(named @ TypeName { package: Some(package), name }) if !named.is_engine() => {
+            let package = Rc::from(format!("{alias}/{package}").as_str());
+            Type::Named(TypeName { package: Some(package), name: name.clone() })
+        }
+        Type::List(t) => Type::List(inner(t)),
+        Type::Map(t) => Type::Map(inner(t)),
+        Type::Source(t) => Type::Source(inner(t)),
+        Type::Handle(t) => Type::Handle(inner(t)),
+        Type::Stream(t) => Type::Stream(inner(t)),
+        Type::Optional(t) => Type::Optional(inner(t)),
+        Type::Record(fields) => Type::Record(
+            fields
+                .iter()
+                .map(|f| crate::types::Field { name: f.name.clone(), ty: qualify(&f.ty, alias) })
+                .collect(),
+        ),
+        Type::Union(members) => Type::Union(members.iter().map(|m| qualify(m, alias)).collect()),
+        other => other.clone(),
+    }
+}
+
+/// Qualifies the declared types of a dependency's layer.
+pub(super) fn qualify_layer(layer: &mut super::Layer, alias: &Rc<str>) {
+    for param in &mut layer.params {
+        param.ty = qualify(&param.ty, alias);
+    }
+    for local in &mut layer.locals {
+        local.ty = qualify(&local.ty, alias);
+    }
+    for derived in &mut layer.derived {
+        derived.ty = derived.ty.as_ref().map(|ty| qualify(ty, alias));
     }
 }
 

@@ -61,8 +61,7 @@ pub(crate) fn expand(document: &Value, root: &str, scope: &Value) -> EvalResult<
         program.screens.get(root).or_else(|| program.templates.get(root)).copied().ok_or_else(|| {
             EvalError::new("R7005", format!("`{root}` is no screen or template of the document."))
         })?;
-    let axes: Vec<Rc<str>> =
-        program.variables.values().filter_map(|c| c.axis.as_ref().map(|(axis, _)| axis.clone())).collect();
+    let axes = program.axes();
     let modes = as_record(&field(&scope, "modes"))
         .map(|modes| {
             modes
@@ -179,7 +178,7 @@ fn compile(document: &Value) -> EvalResult<(Rc<Compiled>, u64)> {
     }
     let diagnostics = crate::check::check_package(&written.package);
     let sanitized = crate::compile::faulty::sanitize(&written.package, &diagnostics);
-    let program = Rc::new(Program::for_canvas(&sanitized));
+    let program = Rc::new(Program::for_canvas(&sanitized, &dependencies(document)));
     let mut files: Vec<(Rc<str>, Value)> =
         printed.files.iter().map(|(path, text)| (Rc::from(path.as_str()), Value::text(text))).collect();
     files.extend(
@@ -194,6 +193,33 @@ fn compile(document: &Value) -> EvalResult<(Rc<Compiled>, u64)> {
         cache.truncate(CACHE_SIZE);
     });
     Ok((compiled, bytes))
+}
+
+/// The documents of the document's dependencies and of theirs, by alias
+/// path (`ui`, `ui/icons`; 08 §1.2 `Vendored.document`), at most 8 levels
+/// deep (02 §6.2 item 4). One that does not read as a document gives no
+/// templates: its instances are not found (08 §11.1 item 5).
+fn dependencies(document: &Value) -> Vec<(String, crate::syntax::document::Package)> {
+    let mut out = Vec::new();
+    let mut stack: Vec<(Option<String>, Value, usize)> = vec![(None, document.clone(), 0)];
+    while let Some((scope, document, depth)) = stack.pop() {
+        if depth >= 8 {
+            continue;
+        }
+        let Some(vendored) = as_record(&field(&document, "dependencies")).cloned() else { continue };
+        for (alias, v) in vendored.iter() {
+            let inner = field(v, "document");
+            let Ok(written) = written_value(&inner) else { continue };
+            let path = match &scope {
+                Some(scope) => format!("{scope}/{alias}"),
+                None => alias.to_string(),
+            };
+            out.push((path.clone(), written.package));
+            stack.push((Some(path), inner, depth + 1));
+        }
+    }
+    out.sort_by(|a, b| a.0.cmp(&b.0));
+    out
 }
 
 /// A node of the opened tree before it is a value.
@@ -257,7 +283,7 @@ fn tree(cx: &mut Cx<'_>, g: &mut G, root: SlotId, checked: &[Diagnostic]) -> Val
     let mut values: Vec<Option<Value>> = entries.iter().map(|_| None).collect();
     for (i, entry) in entries.iter().enumerate().rev() {
         let def = program.def(entry.def);
-        let source = program.identity(entry.def);
+        let source = program.source_identity(entry.def);
         let children: Vec<Value> =
             entry.children.iter().filter_map(|c| values.get_mut(*c).and_then(Option::take)).collect();
         let own = checked.iter().filter(|d| {

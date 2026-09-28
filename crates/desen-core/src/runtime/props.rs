@@ -685,12 +685,7 @@ fn compute_effective(cx: &mut Cx<'_>, g: &mut G, thing: ThingRef, leaf: Leaf) ->
             }
         }
         MODE => {
-            let axes: Vec<Rc<str>> =
-                cx.w.program
-                    .variables
-                    .values()
-                    .filter_map(|c| c.axis.as_ref().map(|(a, _)| a.clone()))
-                    .collect();
+            let axes = cx.w.program.axes();
             // A canvas root inherits `scope.modes` (08 §9.1 item 3, 04 §7.3
             // item 4).
             let mut merged = match inherited(cx, g)? {
@@ -998,8 +993,12 @@ pub(crate) fn variable_value(
     entry: &str,
 ) -> EvalResult<Value> {
     let program = cx.w.program.clone();
-    let c = program
-        .variables
+    // A dependency's template reads its own collections (04 §7.1 item 2).
+    let collections = match cx.w.site_def(site) {
+        Some(def) => program.variables_of(def),
+        None => &program.variables,
+    };
+    let c = collections
         .get(collection)
         .ok_or_else(|| EvalError::new("D1104", format!("There is no variable collection `{collection}`.")))?;
     let value = c

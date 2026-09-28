@@ -642,3 +642,56 @@ fn a_wrong_root_or_scope_fails_the_call() {
         "R7006"
     );
 }
+
+/// 08 §9.1 item 2, 02 §6: an instance opens a dependency's template, and a
+/// dependency's template its own dependency's; each reads its own types
+/// and collections.
+#[test]
+fn instances_open_dependency_templates() {
+    let files: Vec<(String, Content)> = [
+        (
+            "package.dsn",
+            "desen 1\n\npackage test/app\n  version: \"0.0.0\"\n  engine: \"1.0\"\n  entry: home\n  uses\n    ui: \"acme/ui@1.0.0\"\n",
+        ),
+        ("screens/home.dsn", "thing home\n\n  thing badge\n    label: \"New\"\n    structure.instance: ui::badge\n"),
+        (
+            "packages/ui/package.dsn",
+            "desen 1\n\npackage acme/ui\n  version: \"1.0.0\"\n  engine: \"1.0\"\n  uses\n    icons: \"acme/icons@1.0.0\"\n",
+        ),
+        ("packages/ui/types.dsn", "type Tone = calm | loud\n"),
+        ("packages/ui/variables/color.dsn", "variables color: color\n  accent: #FF0000\n"),
+        (
+            "packages/ui/templates/badge.dsn",
+            "thing badge\n  structure.template: true\n  structure.parameters: { $label: text, $tone: Tone = loud }\n  \
+             appearance.fill.color: var(color.accent)\n  content.text.value: \"{$label} {$tone}\"\n\n  \
+             thing mark\n    structure.instance: icons::dot\n",
+        ),
+        (
+            "packages/ui/packages/icons/package.dsn",
+            "desen 1\n\npackage acme/icons\n  version: \"1.0.0\"\n  engine: \"1.0\"\n",
+        ),
+        (
+            "packages/ui/packages/icons/templates/dot.dsn",
+            "thing dot\n  structure.template: true\n  geometry.size: 4\n",
+        ),
+    ]
+    .into_iter()
+    .map(|(path, text)| (path.to_string(), Content::Text(Rc::from(text))))
+    .collect();
+    let folder = crate::syntax::read_folder(files, &[]);
+    assert!(folder.diagnostics.is_empty(), "{:?}", folder.diagnostics);
+    let root = expand(&package_value(&folder), "home", &scope());
+    let badge = node(&root, "screens/home.dsn#home/badge");
+    assert_eq!(field(&badge, "template"), text("ui::badge"));
+    assert_eq!(property(&badge, "content.text.value"), Some(text("New loud")));
+    assert_eq!(
+        property(&badge, "appearance.fill.color"),
+        Some(Value::Color(crate::value::Color { r: 255, g: 0, b: 0, a: 255 }))
+    );
+    let mark = node(&root, "screens/home.dsn#home/badge/.mark");
+    // A vendored file's only identity is its path (08 §6.1).
+    assert_eq!(field(&mark, "source"), text("packages/ui/templates/badge.dsn"));
+    assert_eq!(field(&mark, "template"), text("icons::dot"));
+    assert_eq!(property(&mark, "geometry.size.width"), Some(Value::Number(4.0)));
+    assert_eq!(every_diagnostic(&root), Vec::<String>::new());
+}

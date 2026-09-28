@@ -69,6 +69,11 @@ impl Statics {
         Some(statics)
     }
 
+    /// Adds another table's facts: those of another package's nodes.
+    pub fn extend(&mut self, other: Statics) {
+        self.nodes.extend(other.nodes);
+    }
+
     /// The facts already recorded for the node `value` holds.
     pub fn recorded(&mut self, value: &Value) -> Option<&mut NodeStatics> {
         let node = value.as_node()?;
