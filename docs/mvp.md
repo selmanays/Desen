@@ -7,7 +7,7 @@ Son güncelleme: 2026-09-28
 - engine'in bunu çalıştırdığını,
 - editor'ün kendisinin de Desen'le yazıldığını.
 
-Bu aşamada playground kendi package'ını açan ve onu düzenleyen bir editördür: açılışta kendi tasarımını gösterir; Pages page ekler ve siler, Add tool'u thing ekler, Delete thing siler, Name satırı yeniden adlandırır, Properties satırları değer yazar ve siler. Gösterilen her şey gerçektir: engine onu package'ın kendi dosyalarından çizer; elle yapılmış bir kopya, ekran görüntüsü ya da özel durum yoktur. Her değişiklik bir editor komutudur ([language/08](language/08-document-editor.md) §8.3) ve dilin `run-command` function'ıyla çalışır. Kaydetme ve publish henüz yoktur: değişiklikler sadece çalışan editörün belleğindedir ve sayfa yenilenince kaybolur. Başka projeleri açmak ve yeni proje kurmak sonra gelir.
+Bu aşamada playground kendi package'ını açan ve onu düzenleyen bir editördür: açılışta kendi tasarımını gösterir; Pages page ekler ve siler, Add tool'u thing ekler, Delete thing siler, Name satırı yeniden adlandırır, Properties satırları argument'ları ve satırları, key'li olanlar dahil, yazar ve siler. Gösterilen her şey gerçektir: engine onu package'ın kendi dosyalarından çizer; elle yapılmış bir kopya, ekran görüntüsü ya da özel durum yoktur. Her değişiklik bir editor komutudur ([language/08](language/08-document-editor.md) §8.3) ve dilin `run-command` function'ıyla çalışır. Kaydetme ve publish henüz yoktur: değişiklikler sadece çalışan editörün belleğindedir ve sayfa yenilenince kaybolur. Başka projeleri açmak ve yeni proje kurmak sonra gelir.
 
 UX'e odaklanılmaz; önce çalıştığı görülür, UX sonra iyileştirilir.
 
@@ -90,10 +90,13 @@ UX'e odaklanılmaz; önce çalıştığı görülür, UX sonra iyileştirilir.
 **Properties panel (sağ)**
 - Sadece bir şey seçiliyken görünür.
 - İlk satır Name'dir: düzenlenen thing'in adını olduğu gibi gösterir. Commit edilen ad `rename` olur ve seçim thing'i yeni adıyla izler. Page'in root'unu yeniden adlandırmak page'i yeniden adlandırır, çünkü root'un adı dosyanın adıdır ([language/08](language/08-document-editor.md) §8.10 madde 5); page açık kalır. Entry screen'i yeniden adlandırmak manifest'in `entry`'sini de yazar. Boş metin hiçbir şey çalıştırmaz. Reddedilen bir adın nedeni satırın altında görünür.
-- `data.schema`'da değer atanabilen her property'yi ontology sırasıyla listeler. Her satır property'nin canonical key metnini ve düzenlenen node'da yazılmış satırın değerini canonical Desen metni olarak gösterir (`format-value`); ifadeler de metinleriyle görünür, örneğin `$pages as $item key $item.name`. Yazılmamış bir property'nin kutusu boştur.
+- Name'den sonra, düzenlenen thing bir instance'sa template'inin her parameter'ı için, parameter sırasıyla bir argument satırı gelir. Etiketi parameter'ın adıdır ve yazılmış argument'ı gösterir; yazılmamış bir argument'ın kutusu boştur.
+- Sonra `data.schema`'da değer atanabilen her property'yi ontology sırasıyla listeler. Her satır property'nin canonical key metnini ve düzenlenen node'da yazılmış satırın değerini canonical Desen metni olarak gösterir (`format-value`); ifadeler de metinleriyle görünür, örneğin `$pages as $item key $item.name`. Yazılmamış bir property'nin kutusu boştur.
 - Satırlar yazılabilir ([language/08](language/08-document-editor.md) §8.9 madde 3). Enter ya da input'tan çıkmak değeri commit eder: metin `check-value` ile kontrol edilir ve düzenlenen node'un satırına `set` edilir; boş metin ya da `none` satırı `remove` eder. Satırın hedefi düzenlenen thing'in identity'si, `@` ve `escape-identity` ile yazılmış key metnidir ([language/08](language/08-document-editor.md) §6.1). `check-value`'nun hatası ya da reddedilen komutun nedeni satırın altında görünür ve hiçbir şey yazılmaz; metin, başka bir thing gösterilene kadar input'ta kalır.
 - Bir instance'ın içindeki thing'in satırları template dosyasınındır; onu düzenlemek template'in bütün instance'larını değiştirir (§8.2 madde 4).
-- Satırlar sadece path'le durabilen key'lerdir ([language/schema/00](language/schema/00-model.md) §17 madde 2, 5). Key'li satırlar (`events.on.press`, `logic.when(…)`) ve instance argument'ları panelde görünmez.
+- Keyed her path'in (`events.on`, `logic.when`, filter argument'ı olan event'ler) bir key satırı vardır: etiketi path ve key biçimidir, örneğin `events.on.<custom-event>`, ve input'u sadece key kısmını alır, örneğin `.press` ya da `($open, changes)` ([language/schema/00](language/schema/00-model.md) §17 madde 3). Key satırının commit'i `parse-key` ile okunur. Parse hatası, key kısmı olmayan bir metin ya da thing'de zaten bulunan bir key (D0106) key satırının altında görünür; aksi halde key satırının input'u temizlenir ve canonical key'le etiketli, boş bir bekleyen satır açılır. Bekleyen satır belgeye yazılmaz; bir değer commit ettiğinde üyeyi `set` eder ve sıradan bir satır olur. Seçim thing'den ayrılınca bekleyen satırlar düşer.
+- Bir keyed path'in yazılmış üyeleri canonical key'leriyle etiketli sıradan satırlardır (`events.on.press`, `logic.when($source, changes)`); path'in bekleyen satırlarından ve key satırından önce gelirler. Bir üyenin key'i düzenlenmez: onu temizleyip yeni key'i key satırından eklemek gerekir.
+- Bütün satırlar key metinleriyle eşlenir; seçim değişince aynı key'in satırı yerinde kalır.
 
 **Toolbar**
 - Canvas'ın orta altında durur. İki tool içerir, **Add** ve **Select**, ve bir **Delete** butonu. Açılışta Select seçilidir.
@@ -140,7 +143,7 @@ Playground, [playground.desen/](../playground.desen/) klasöründe language 1 il
 - [templates/tool-button.dsn](../playground.desen/templates/tool-button.dsn): toolbar'daki Add, Select ve Delete; Pages'teki + Screen ve + Template.
 - [templates/page-item.dsn](../playground.desen/templates/page-item.dsn): Pages listesinin bir satırı ve açık page'i silen "×".
 - [templates/layer-row.dsn](../playground.desen/templates/layer-row.dsn): Layers ağacının bir satırı.
-- [templates/property-row.dsn](../playground.desen/templates/property-row.dsn): Properties panel'inin bir satırı: key metni, tek satırlık input ve hata metni. Commit edilen değeri kontrol eder ve yazacak `set` ya da `remove` komutunu ister. Name satırı da bu template'tir ve `rename` ister.
+- [templates/property-row.dsn](../playground.desen/templates/property-row.dsn): Properties panel'inin bir satırı: key metni, tek satırlık input ve hata metni. Commit edilen değeri kontrol eder ve yazacak `set` ya da `remove` komutunu ister. Name satırı da bu template'tir ve `rename` ister; key satırı da bu template'tir ve bir bekleyen satır ister.
 
 ## Nasıl çalıştırılır
 
@@ -156,5 +159,5 @@ Diğer komutlar:
 - `cargo run -p desen-cli -- check playground.desen` package'ı kontrol eder.
 - `cargo run -p desen-cli -- fmt playground.desen` dosyaları canonical metne yazar.
 - `scripts/check.sh` yerel kapıdır: generator kontrolleri, fmt, clippy, bütün testler ve wasm build'i.
-- Playground'un ekransız senaryosu `cargo test -p desen-shell-web --test playground` ile çalışır. Açılış, page'ler, canvas'ın çizimi, seçim, Add, page eklemek ve silmek, yeniden adlandırmak, Delete, Properties'ten yazmak ve silmek, reddedilen komutlar ve yeniden açılış burada test edilir.
+- Playground'un ekransız senaryosu `cargo test -p desen-shell-web --test playground` ile çalışır. Açılış, page'ler, canvas'ın çizimi, seçim, Add, page eklemek ve silmek, yeniden adlandırmak, Delete, Properties'ten yazmak ve silmek, argument satırları, key satırları ve bekleyen satırlar, reddedilen komutlar ve yeniden açılış burada test edilir.
 - macOS'ta: `cargo run --release -p desen-shell-macos -- --package playground.desen`. `--release` olmadan derlenen sürüm çok daha yavaş çalışır. Uygulamanın verisi `~/Library/Application Support/desen-dev/` altındadır; `--data` başka bir klasör seçer. Pencere testi `DESEN_WINDOW=1 cargo test -p desen-shell-macos --test smoke` pencereyi kendisi açıp kapatır ve uygulamayı öne getirmez. Bu test yazma, IME, pano ve kayıt denediği için kendi package'ını kullanır: playground'un görüntüleyiciden önceki düzenleyen hali (`crates/desen-shell-macos/tests/smoke.desen/`).

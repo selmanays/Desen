@@ -1230,6 +1230,7 @@ Bu function'lar package belgelerini ve tek değerleri işler. Editor, playground
 - `parse-key(source: text) → { key: text, diagnostics: list<desen::Diagnostic> }`: bir key'i okur ve canonical key metnini döndürür ([01-syntax](01-syntax.md) §7.13). Key'i `data.schema`'ya karşı kontrol etmez.
 - `check-value(key: text, source: text) → { value: any, diagnostics: list<desen::Diagnostic> }`: `parse-value` gibi okur, sonra değeri tek başına, bir package olmadan kontrol eder. Playground'un paneli bir değeri bununla property'nin tipine göre kontrol eder ([../mvp.md](../mvp.md)).
   - Key'in biçimini ve class'ını `check` gibi kontrol eder: D2102, D2104, D2101, D2701.
+  - Tek segmentli bir key bir argument'tır: değer bir argument değeri olarak okunur ve türü kontrol edilir; argument'ın type'ı bir package olmadan bilinmediği için type'ı `any` sayılır ve key için D2102 verilmez. Type'ı `check`, editor'de `run-command` kontrol eder.
   - Değerin türünü (ifade, action değeri, declaration değeri) ve tipini key'in tipine karşı `check` gibi kontrol eder: literal'ler, symbol member'ları, operatörler, function çağrıları, `self` üzerinden capability okumaları ve atanabilirlik.
   - Adları ve package'tan gelen adayları çözmez:
     - her `$x`, `@name`, `@{…}`, `.$x`, `event` ve `var()` okumasının tipi `any`'dir;

@@ -620,13 +620,13 @@ Bu bölümün satırları MVP'nin geçici metin yüzeyidir: değerler ve key'ler
 
 1. `data.schema`'dan kurulan bir panel, seçili thing'in her key'i için bir satır gösterir. Her satır bir etiket ve tek bir değer girdisidir.
 2. **Sabit satırlar.** Leaf'lerin, mode group'ların, alias'ların, shorthand'li ve composite group'ların, declaration key'lerinin, `structure.each`'in ve argümansız durabilen her handler'ın, yani `key`'i `none` olan ve `arguments`'ında `required` bir argument'ı olmayan handler'ın (`interaction.pointer.click`, `interaction.keyboard.key`, `lifecycle.mount`), birer sabit satırı vardır. Bir instance, template'inin her parameter'ı için bir argument satırı gösterir.
-3. **Key satırları.** Keyed her path'in ayrıca bir sabit key satırı vardır. Etiketi path ve key biçimidir; girdisi sadece key kısmını alır: `("Enter")`, `.press`, `.list.interaction.pointer.press`, `($count > 9)`, `($generation)`.
-   1. Key satırının commit'i path ile girdiye `parse-key` uygular ([01-syntax](../01-syntax.md)). Bir parse hatası, ya da thing'in bir üyesinde veya bekleyen satırında zaten bulunan bir key (D0106) key satırının altında gösterilir ve hiçbir şey yaratılmaz.
+3. **Key satırları.** Keyed her path'in ayrıca bir sabit key satırı vardır. Keyed path'ler `key`'i `none` olmayan handler'lar ve filter argument'ı olan ontology event'leridir (§15.6); required filter argument'ı olmayan bir event'in sabit satırı da vardır. Etiketi path ve key biçimidir; girdisi sadece key kısmını alır: `("Enter")`, `.press`, `.list.interaction.pointer.press`, `($count > 9)`, `($generation)`.
+   1. Key satırının commit'i path ile girdiye `parse-key` uygular ([01-syntax](../01-syntax.md)). Bir parse hatası, path'i bir key kısmıyla (`.` ya da `(` ile) sürdürmeyen bir girdi, ya da thing'in bir üyesinde veya bekleyen satırında zaten bulunan bir key (D0106) key satırının altında gösterilir ve hiçbir şey yaratılmaz. Boş girdi hiçbir şey yaratmaz.
    2. Aksi halde editor bir **bekleyen satır** yaratır. Belgeye yazılmaz; canonical key metniyle etiketlidir ve boş bir değer girdisi vardır. Key satırının girdisi temizlenir.
    3. Üye ancak bekleyen satırın değeri boş ya da `none` olmayan bir değer commit ettiğinde yazılır. Seçim thing'den ayrılınca bekleyen satır düşer.
    4. Keyed bir path'in var olan bir üyesi canonical key'iyle etiketli sıradan bir satırdır. Key'i düzenlenemez: argument'larını değiştirmek o satırı temizleyip yeni key'i key satırından eklemektir.
 4. **Değerler ve template katmanı.** Bir değerin commit'i ve instance satırında template katmanının gösterilmesi [08-document-editor](../08-document-editor.md) §8.9 madde 3–4'tedir. Bir instance satırı template'in değerine eşit olsa bile override olarak kalır; editor onu kendiliğinden silmez (§6.2).
-5. **Playground.** Playground'un paneli sadece bir thing'in sabit satırlarını gösterir; key satırı, bekleyen satır ve argument satırı yoktur. Hangi satırların salt okunur olduğu [mvp.md](../../mvp.md)'nin kararıdır.
+5. **Playground.** Playground'un paneli bu bölümün bütün satırlarını gösterir: sabit satırlar, argument satırları, key satırları ve bekleyen satırlar. Panelin başındaki ad satırı ve hangi satırların salt okunur olduğu [mvp.md](../../mvp.md)'nin kararıdır.
 
 ---
 
