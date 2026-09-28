@@ -10,10 +10,11 @@ Durumlar: **açık** (karar bekliyor), **karara bağlandı** (uygulanmadı), **u
 
 **Açığa çıkardığı.**
 - Editöre ait bir çerçeve (kenarlığı ve dolgusuyla) tasarımcının ekranını editörün bir kavramıyla sarar; #1'e ve "editörde özel thing yok" ilkesine aykırıdır. Ekran, tasarımcının kök thing'idir; görünen sınırı kökün kendi görünüşüdür.
-- Kalan tek şey önizleme penceresidir: `fill` bir kök uygulamada penceresini doldurur; canvas'ta o pencere, ekranın önizlendiği ortamdır (08 §9.2 `scope.environment`, varsayılanı 1280×800). Görünmezdir, seçilmez, tasarımın parçası değildir.
-- Kurucunun modeli: tasarımcı canvas'ta bir thing ekler ve ayarından onu kök ekran yapar. Bu dilin dosya modeline uyar: bir screen kök thing'i ekran olan bir dosyadır ve onu editörün `create` komutu yazar (08 §8.3). "Bu thing'i ekran yap", düzenleme aşamasında bu komutun arayüzü olabilir; önizleme penceresinin boyutu da o zaman ekranın bir önizleme ayarı olabilir.
+- Ardından önerdiğim görünmez "önizleme penceresi" de aynı hataydı. Canvas'ta sadece tasarımcının thing'leri vardır: kök doğrudan canvas'a çizilir, seçilir, özellikleri görünür; ileride taşınır. Kökün `fill` boyutu penceresini doldurur ve canvas'ta pencere, ekranın önizlendiği ortamın viewport'udur (08 §9.2 `scope.environment`, varsayılanı 1280×800); bu kökün kendi boyutu olarak çözülür, etrafına kutu konmaz.
+- Kurucunun modeli: tasarımcı canvas'ta bir thing ekler ve ayarından onu kök ekran yapar. Bu dilin dosya modeline uyar: bir screen, kök thing'i ekran olan bir dosyadır ve onu editörün `create` komutu yazar (08 §8.3). "Bu thing'i ekran yap", düzenleme aşamasında bu komutun arayüzü olabilir.
+- Açık bir model sorusu: kurucu ekranın yanına deneme tasarımları koymak istiyor. Bugün bir screen dosyasında tek bir kök vardır (02); bir sayfanın birden çok üst düzey thing taşıyabilmesi dil ve belge modelinde bir karardır.
 
-**Durum.** Açık; çerçeve kaldırıldı, önizleme penceresi kaldı. Ekran kurma akışı düzenleme aşamasında ele alınacak.
+**Durum.** Açık; çerçeve ve önizleme penceresi kaldırıldı, kök doğrudan çiziliyor. Ekran kurma akışı ve sayfada birden çok üst düzey thing düzenleme aşamasında ele alınacak.
 
 ## 2026-09-28 — Desen tvOS'ta, watchOS'ta, hatta saatte çalışabilir mi?
 
