@@ -538,6 +538,32 @@ impl NSWindow {
         Some(ffi::CGPoint { x: screen.x, y: primary.size.height - screen.y })
     }
 
+    /// The visible frame (without the menu bar and the Dock) of the main
+    /// screen, the one a new window opens on; `None` without a screen.
+    pub fn main_screen_visible_frame(_mt: MainThread) -> Option<NSRect> {
+        // SAFETY: `+mainScreen` returns a +0 NSScreen or nil; `-visibleFrame`
+        // returns NSRect.
+        unsafe {
+            let cls = ClassRef::get(c"NSScreen").ok()?;
+            let screen: *mut Object = send(cls.as_object(), sel!(c"mainScreen"), ());
+            if screen.is_null() {
+                return None;
+            }
+            Some(send(screen, sel!(c"visibleFrame"), ()))
+        }
+    }
+
+    /// The content rect of a window made by [`NSWindow::new`] whose frame
+    /// is `frame`.
+    pub fn content_rect_for_frame(frame: NSRect) -> Result<NSRect, Error> {
+        let cls = ClassRef::get(c"NSWindow")?;
+        // SAFETY: `+contentRectForFrameRect:styleMask:` takes (NSRect,
+        // NSWindowStyleMask) and returns NSRect.
+        Ok(unsafe {
+            send(cls.as_object(), sel!(c"contentRectForFrameRect:styleMask:"), (frame, WINDOW_STYLE))
+        })
+    }
+
     /// The visible frame (without the menu bar and the Dock) of the
     /// window's screen, else of the main screen.
     pub fn visible_screen_frame(&self) -> Option<NSRect> {

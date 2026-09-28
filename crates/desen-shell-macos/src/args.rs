@@ -18,19 +18,18 @@ usage: desen-shell-macos [--package <dir> | --archive <file>] [--data <dir>]
   --package <dir>    run a package folder (archived on start)
   --archive <file>   run a package archive (.dsnpkg)
   --data <dir>       the data folder (default: ~/Library/Application Support/<app>)
-  --size WxH         the window's content size in points (default 1280x800,
-                     or the size the package's window had last time)
+  --size WxH         the window's content size in points (default: the usable
+                     area of the screen it opens on, or the size the package's
+                     window had last time)
   --smoke [quit]     check the window of the package given with --package
-                     (the checks expect crates/desen-shell-macos/tests/smoke.desen)
-                     and end by itself, without taking focus; `quit` ends
-                     through the app's Quit instead of closing the window
+                     (the checks expect crates/desen-shell-macos/tests/smoke.desen
+                     in a window given with --size 1280x800) and end by itself,
+                     without taking focus; `quit` ends through the app's Quit
+                     instead of closing the window
   --seed <u64>       the launch seed of a smoke run (a normal run draws one)";
 
 /// The largest content side accepted, in points.
 const MAX_SIDE: f64 = 16384.0;
-
-/// The content size without `--size`, in points.
-pub const DEFAULT_SIZE: (f64, f64) = (1280.0, 800.0);
 
 /// What the app runs.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -153,6 +152,11 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, ArgErr
     if options.seed.is_some() && options.smoke.is_none() {
         return Err(ArgError("--seed is only for --smoke; a normal launch draws a fresh seed".into()));
     }
+    // A smoke run's checks are laid out for one window; without --size the
+    // window would take the screen's size.
+    if options.smoke.is_some() && options.size.is_none() {
+        return Err(ArgError("--smoke needs --size: its checks are laid out for one window size".into()));
+    }
     Ok(Command::Run(options))
 }
 
@@ -183,7 +187,6 @@ mod tests {
     fn defaults() {
         assert_eq!(run(&[]).unwrap(), Options::default());
         assert_eq!(Options::default().size, None);
-        assert_eq!(DEFAULT_SIZE, (1280.0, 800.0));
         assert_eq!(parse([OsString::from("--help")]).unwrap(), Command::Help);
     }
 
@@ -195,10 +198,11 @@ mod tests {
         assert_eq!(options.data, Some(PathBuf::from("/tmp/d")));
         assert_eq!(options.size, Some((900.0, 560.5)));
         assert_eq!(options.smoke, None);
-        let options = run(&["--archive", "a.dsnpkg", "--smoke", "--seed", "42"]).unwrap();
+        let options =
+            run(&["--archive", "a.dsnpkg", "--smoke", "--seed", "42", "--size", "1280x800"]).unwrap();
         assert_eq!(options.source, Some(SourceArg::Archive("a.dsnpkg".into())));
         assert_eq!((options.smoke, options.seed), (Some(SmokeEnd::Close), Some(42)));
-        let options = run(&["--smoke", "quit", "--seed", "7"]).unwrap();
+        let options = run(&["--smoke", "quit", "--seed", "7", "--size", "1280x800"]).unwrap();
         assert_eq!((options.smoke, options.seed), (Some(SmokeEnd::Quit), Some(7)));
         assert_eq!(options.source.map(|s| s.path().to_path_buf()), None);
     }
@@ -207,8 +211,14 @@ mod tests {
     fn only_a_normal_run_takes_focus() {
         assert!(run(&[]).unwrap().takes_focus());
         assert!(run(&["--package", "p.desen", "--size", "900x560"]).unwrap().takes_focus());
-        assert!(!run(&["--smoke"]).unwrap().takes_focus());
-        assert!(!run(&["--smoke", "quit", "--seed", "7"]).unwrap().takes_focus());
+        assert!(!run(&["--smoke", "--size", "1280x800"]).unwrap().takes_focus());
+        assert!(!run(&["--smoke", "quit", "--seed", "7", "--size", "1280x800"]).unwrap().takes_focus());
+    }
+
+    #[test]
+    fn a_smoke_run_needs_a_size() {
+        assert!(run(&["--package", "p.desen", "--smoke"]).is_err());
+        assert!(run(&["--package", "p.desen", "--smoke", "--size", "1280x800"]).is_ok());
     }
 
     #[test]

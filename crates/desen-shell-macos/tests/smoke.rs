@@ -74,14 +74,25 @@ fn main() {
     let package = package.to_str().unwrap();
     let data_arg = data.to_str().unwrap();
 
-    let (status, took, _) = run(&["--package", package, "--data", data_arg, "--smoke", "--seed", "7"]);
+    let (status, took, _) =
+        run(&["--package", package, "--data", data_arg, "--size", "1280x800", "--smoke", "--seed", "7"]);
     println!("smoke close: {status} in {took:?}");
     assert!(status.success(), "the close run failed: {status}");
     let archive = desen_core::base::archive::archive_folder(Path::new(package)).unwrap().to_bytes();
     assert_eq!(std::fs::read(data.join("last-good.dsnpkg")).unwrap(), archive, "last-good is the package");
 
-    let (status, took, reported) =
-        run(&["--package", package, "--data", data_arg, "--smoke", "quit", "--seed", "8"]);
+    let (status, took, reported) = run(&[
+        "--package",
+        package,
+        "--data",
+        data_arg,
+        "--size",
+        "1280x800",
+        "--smoke",
+        "quit",
+        "--seed",
+        "8",
+    ]);
     println!("smoke quit: {status} in {took:?}");
     assert!(status.success(), "the quit run failed: {status}");
     // Quitting ends with `exit`: the stored values queued for the writer

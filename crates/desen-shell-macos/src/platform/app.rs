@@ -22,7 +22,7 @@ use super::objc::{
 use super::pasteboard::Pasteboard;
 use super::view::{DesenView, Trace, ViewState};
 use super::{menu, smoke};
-use crate::args::{self, Command, DEFAULT_SIZE, Options, USAGE};
+use crate::args::{self, Command, Options, USAGE};
 use crate::events::is_command_key_up;
 use crate::runtime::clock::Clock;
 use crate::runtime::load::Archives;
@@ -235,8 +235,16 @@ fn start(mt: MainThread, options: &Options) -> Result<(ExitCode, Option<Weak<Tra
     let name = title(options);
     app.set_main_menu(&*menu::main_menu(mt, &app, "Desen")?);
 
-    let (width, height) = options.size.unwrap_or(DEFAULT_SIZE);
-    let size = NSSize { width, height };
+    // Without --size the window's frame is the usable area of the screen it
+    // opens on; a frame saved from an earlier run then replaces it.
+    let (size, screen) = match options.size {
+        Some((width, height)) => (NSSize { width, height }, None),
+        None => {
+            let frame =
+                NSWindow::main_screen_visible_frame(mt).ok_or(Error::Nil("+[NSScreen mainScreen]"))?;
+            (NSWindow::content_rect_for_frame(frame)?.size, Some(frame))
+        }
+    };
     let window = NSWindow::new(mt, size, MIN_SIZE, &name)?;
     let trace = smoke.map(|_| Rc::new(Trace::default()));
     // A smoke run never touches the user's clipboard.
@@ -246,14 +254,17 @@ fn start(mt: MainThread, options: &Options) -> Result<(ExitCode, Option<Weak<Tra
     if smoke.is_some() {
         state = state.without_pointer_tracking();
     }
-    let view = DesenView::new(mt, NSRect::new(0.0, 0.0, width, height), state)?;
+    let view = DesenView::new(mt, NSRect::new(0.0, 0.0, size.width, size.height), state)?;
     // The display link comes autoreleased: its pool ends before the run.
     autoreleasepool(|| view.attach(&window))?;
     match smoke {
         // A smoke run's window keeps no frame between runs.
         Some(_) => smoke::place(&window),
         None => {
-            window.center();
+            match screen {
+                Some(frame) => window.set_frame_origin(frame.origin),
+                None => window.center(),
+            }
             if options.size.is_none() {
                 window.set_frame_autosave_name(&frame_name)?;
             }
