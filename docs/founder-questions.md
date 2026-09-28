@@ -4,6 +4,17 @@ Kurucunun sorgulamasıyla ortaya çıkan önemli konular. Her soru neyi açığa
 
 Durumlar: **açık** (karar bekliyor), **karara bağlandı** (uygulanmadı), **uygulanıyor**, **kapandı**.
 
+## 2026-09-28 — Canvas'a eklenenlerin durağan olduğunu sistem nereden biliyor?
+
+**Soru.** Editörün sonsuz canvas'ına hangi ontology satırı tanımlanıyor da sistem, üzerindeki thing'lerin çalışmayan, durağan thing'ler olduğunu biliyor?
+
+**Açığa çıkardığı.**
+- Böyle bir satır yok ve gerekmiyor: tasarımın thing'leri canvas'a hiç canlı eklenmiyor. Editör `expand` ile tasarımı çalıştırmadan veriye çeviriyor (08 §9.1: handler, trigger, lifecycle, timer, motion yok) ve bu veriyi kendi `node-view` template'iyle çiziyor (08 §9.3): `existence.enabled: false`, `interaction.pointer.passthrough: true`, `structure.spread: $node.properties`. Canvas'taki şeyler tasarımın devre dışı kopyalarıdır; asıl thing'e `source` ile ulaşılır. `workspace` sıradan bir kaydırıcıdır.
+- Bu tam yalıtım sağlar (çizilen tasarım kod çalıştıramaz, istek gönderemez, editörü etkileyemez) ve genel parçalarla yapılır; canvas'a özel yetenek yoktur. Canlı önizleme ayrı ve açık bir araçtır: `structure.package` (08 §10).
+- Tasarımcı için kolaylaştırmanın iki yolu: (a) "bu package'ı donmuş göster" diyen evrensel bir satır (engine o zaman kimlikleri ve kaynakları ayrıca dışarı açmalı); (b) bugünkü yol kalır, `node-view` ileride Desen'in standart template kütüphanesinde hazır sunulur. Öneri: (b).
+
+**Durum.** Açık; ürün kararı kurucunun.
+
 ## 2026-09-28 — Desen'le bir işletim sistemi tasarlanabilir mi?
 
 **Soru.** Bir yapay zekâ ajanı ya da bir insan Desen'le sıfırdan bir işletim sistemini görsel olarak kurabilir mi; "her ortamda çalışır" ilkesine bunun için bir shell mi eklenmeli?
