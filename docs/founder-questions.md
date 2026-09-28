@@ -4,6 +4,17 @@ Kurucunun sorgulamasıyla ortaya çıkan önemli konular. Her soru neyi açığa
 
 Durumlar: **açık** (karar bekliyor), **karara bağlandı** (uygulanmadı), **uygulanıyor**, **kapandı**.
 
+## 2026-09-28 — Desen tvOS'ta, watchOS'ta, hatta saatte çalışabilir mi?
+
+**Soru.** Apple'ın diğer sistemleri için ayrı shell'ler mi gerekir; bir Desen uygulaması, hatta Desen editörü Apple saatinde açılabilir mi?
+
+**Açığa çıkardığı.**
+- Her sistem ince bir shell ister; core ve renderer aynı kalır. iOS ile iPadOS tek shell'dir; tvOS onun büyük kısmını kullanır (fark kumandayla odak gezme); visionOS da UIKit ailesindendir. watchOS en farklısıdır: UIKit ve Metal yoktur, ekran küçüktür; küçük ekranda CPU renderer yeterli olabilir, "sadece değişeni çiz" pil için doğrudur.
+- Teknik olarak her Desen tasarımı, editör dahil, saatte çalışabilir. Pratikte saat ekranları ayrıca tasarlanır; editörün saatte anlamlı hâli bir görüntüleyicidir. Bu, taşınabilirliğin iyi bir gösterisi olur.
+- Risk: Apple, uygulamanın indirdiği yorumlanan kodun uygulamanın ana amacını değiştirmemesini ister. "Tasarımcı yayınlar, uygulama sonraki açılışta alır" modeli (#12) iOS ailesinde bu kurala uygun kalmalı; ayrıca incelenmeli.
+
+**Durum.** Açık; iOS'tan sonra ele alınacak. App Store kuralı ürün kararı olarak incelenmeli.
+
 ## 2026-09-28 — Linux shell'i bulutta geliştirilip test edilebilir mi?
 
 **Soru.** Bulut oturumları Linux makinelerde çalışıyor; Linux shell'inin testlerini bulutta yaptırabilir miyiz?
