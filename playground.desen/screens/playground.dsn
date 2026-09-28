@@ -148,12 +148,13 @@ thing playground
       layout.distribution.padding: 40
       appearance.fill.color: #EDEDED
       // every drawn node is passthrough, so the canvas finds the node under the pointer itself, topmost first, and
-      // selects by levels and scopes (08 §9.4): a click on an instance selects its root, a second click enters it.
-      // $chain is the hit node and its ancestors, the deepest first. Only an instance root has its template's nodes under
-      // it, so a second click on any other node keeps it selected.
+      // selects by levels and scopes (08 §9.4): a click on an instance selects its root, a second click enters it. A
+      // node whose own passthrough is true is never hit, as it passes input through in the running app; its children
+      // still are. $chain is the hit node and its ancestors, the deepest first. Only an instance root has its
+      // template's nodes under it, so a second click on any other node keeps it selected.
       interaction.pointer.click: [
         let $point = event.position(viewport),
-        let $hit = find(reverse($nodes), $n -> $n.mounted and inside($point, @{$n.id}.geometry.space.bounds(viewport)) and @{$n.id}.existence.visible ?? false),
+        let $hit = find(reverse($nodes), $n -> $n.mounted and $n.properties["interaction.pointer.passthrough"] != true and inside($point, @{$n.id}.geometry.space.bounds(viewport)) and @{$n.id}.existence.visible ?? false),
         let $selected = $selection != none and $selection.canvas ? $selection.id : none,
         let $level = $levels["{$selected}"] ?? 0,
         let $scope = $scopes["{$selected}"] ?? "",

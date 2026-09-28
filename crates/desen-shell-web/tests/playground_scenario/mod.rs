@@ -388,7 +388,8 @@ pub fn browse(session: &mut Session) {
     session.at("click the drawn Layers title");
     session.click_drawn(ROOT, &thing("sidebar/layers-panel/title"));
     session.at("click the drawn canvas three times");
-    // Its empty area, clear of the Properties panel.
+    // Its empty area, clear of the Properties panel: the drawn overlay passes
+    // the clicks on to the drawn workspace under it.
     let drawn = session.engine.bounds(session.drawn(ROOT, &thing("stage/workspace"))).unwrap();
     for _ in 0..3 {
         session.click((drawn.x + 100.0) as f32, (drawn.y + 100.0) as f32);

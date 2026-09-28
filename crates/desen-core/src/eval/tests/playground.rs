@@ -318,13 +318,18 @@ fn canvas() -> Value {
 /// The selection a canvas click at viewport (10, 20) makes, from the
 /// selection before it, with the nodes that contain the point.
 fn click(selected: Option<&str>, hit: &[&str]) -> Value {
+    click_on(canvas(), &[R, A, BODY, TEXT, FILL, B], selected, hit)
+}
+
+/// As `click`, on a canvas whose nodes are `ids`.
+fn click_on(canvas: Value, ids: &[&str], selected: Option<&str>, hit: &[&str]) -> Value {
     let screen = tree("screens/playground.dsn", SCREEN);
     let playground = thing(&screen, "playground");
-    let mut env = screen_env().var("canvas", canvas());
+    let mut env = screen_env().var("canvas", canvas);
     if let Some(id) = selected {
         env.vars.insert("selection".into(), record(&[("id", text(id)), ("canvas", Value::Boolean(true))]));
     }
-    for id in [R, A, BODY, TEXT, FILL, B] {
+    for &id in ids {
         let bounds =
             if hit.contains(&id) { rect(0.0, 0.0, 100.0, 100.0) } else { rect(200.0, 200.0, 10.0, 10.0) };
         let mut thing =
@@ -374,6 +379,33 @@ fn a_canvas_click_selects_by_levels_and_scopes() {
     assert_eq!(click(None, &[R]), text(R));
     // Nothing hit: nothing selected.
     assert_eq!(click(Some(A), &[]), Value::None);
+}
+
+const O: &str = "s.dsn#r/o";
+const M: &str = "s.dsn#r/o/m";
+
+/// The node, its design passing the pointer through.
+fn passing(node: Value) -> Value {
+    let Value::Record(fields) = node else { panic!("not a node") };
+    let mut fields = (*fields).clone();
+    fields.insert("properties".into(), record(&[("interaction.pointer.passthrough", Value::Boolean(true))]));
+    Value::record(fields)
+}
+
+/// 08 §9.4 item 1: a node whose own passthrough is true takes no hit, as
+/// in the running app; its children still do. `o` covers `b` like the
+/// playground's overlay covers its canvas; `m` is a thing inside it.
+#[test]
+fn a_canvas_click_skips_what_the_design_passes_through() {
+    let overlay = passing(canvas_node(O, None, vec![canvas_node(M, None, vec![])]));
+    let canvas = canvas_node(R, None, vec![canvas_node(B, None, vec![]), overlay]);
+    let click = |hit: &[&str]| click_on(canvas.clone(), &[R, B, O, M], None, hit);
+    assert_eq!(click(&[R, B, O]), text(B), "the click passes through `o` to `b`");
+    assert_eq!(click(&[R, O]), text(R));
+    assert_eq!(click(&[R, B, O, M]), text(M), "a child of `o` is hit");
+    // A node that does not pass the pointer through is hit as before.
+    let plain = canvas_node(R, None, vec![canvas_node(B, None, vec![]), canvas_node(O, None, vec![])]);
+    assert_eq!(click_on(plain, &[R, B, O], None, &[R, B, O]), text(O));
 }
 
 /// The overlay frames the selected canvas node; a document thing has no

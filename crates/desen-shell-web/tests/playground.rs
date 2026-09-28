@@ -666,6 +666,36 @@ fn the_page_root_is_drawn_on_the_canvas_directly() {
     assert!(b.2 > 40.0 && b.2 < 120.0, "as wide as its label: {b:?}");
 }
 
+/// 08 §9.4 item 1: a node whose design passes the pointer through takes no
+/// hit, as in the running app; its children still do. The drawn editor's
+/// overlay covers its stage above its canvas and passes clicks through, so
+/// a click on the drawn stage's empty area selects the drawn workspace
+/// under it, and a click on the drawn toolbar above it still selects the
+/// toolbar.
+#[test]
+fn a_click_passes_through_what_the_design_passes_through() {
+    let mut p = Direct::start();
+    // The drawn toolbar's top padding, above the canvas's own bottom edge.
+    let toolbar = p.drawn(ROOT, &thing("stage/toolbar"));
+    let t = p.engine.bounds(toolbar).unwrap();
+    assert!(t.y + 3.0 < f64::from(H), "the drawn toolbar's top is in sight: {t:?}");
+    p.click((t.x + t.width / 2.0) as f32, (t.y + 2.0) as f32);
+    p.tick();
+    assert_eq!(p.highlighted(&thing("stage/toolbar")).as_deref(), Some("true"));
+    assert_eq!(p.field_value("accessibility.role").as_deref(), Some("toolbar"));
+    // The drawn stage's empty area: the overlay is over it, the workspace
+    // under it.
+    let workspace = p.drawn(ROOT, &thing("stage/workspace"));
+    let w = p.engine.bounds(workspace).unwrap();
+    p.click((w.x + 100.0) as f32, (w.y + 100.0) as f32);
+    p.tick();
+    p.save("playground-select-drawn-canvas");
+    assert_eq!(p.highlighted(&thing("stage/workspace")).as_deref(), Some("true"));
+    assert_eq!(p.highlighted(&thing("stage/overlay")).as_deref(), Some("false"));
+    assert_eq!(p.mark(), Some(w));
+    assert_eq!(p.field_value("scroll.pan.bounds").as_deref(), Some("unbounded"));
+}
+
 /// 08 §8.2 item 3, §9.4 item 4: Layers lists the page file's tree as it is,
 /// the design's own canvas included, and selects from it; a thing without a
 /// canvas node is selected as a document thing and has no frame.
