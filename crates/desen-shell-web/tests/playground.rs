@@ -430,6 +430,8 @@ impl Direct {
             let middle = (top + bottom) / 2.0;
             self.wheel(120.0, middle as f32, (b.y - middle).clamp(-600.0, 600.0) as f32);
         }
+        let b = self.engine.bounds(row).expect("laid out");
+        assert!(b.y >= top && b.y + b.height <= bottom, "the Layers row of {identity} is in view");
         row
     }
 
@@ -1907,7 +1909,8 @@ fn new_project_opens_an_app_with_one_empty_entry_screen() {
 /// 08 §8.11 item 3: an identity whose `package.dsn` does not parse, here an
 /// owner in capitals (D6103, 02 §5.2), starts nothing: the open project,
 /// its page and its selection stay, and the reason shows under Package.
-/// A good identity then starts the project and the reason goes.
+/// Text that parses as another identity is refused too. A good identity
+/// then starts the project and the reason goes.
 #[test]
 fn a_malformed_package_name_starts_nothing_and_says_why() {
     let mut p = Direct::start();
@@ -1921,6 +1924,11 @@ fn a_malformed_package_name_starts_nothing_and_says_why() {
     assert_eq!(sidebar_rows(&p, "layers-panel/layer"), 30);
     assert_eq!(p.highlighted(&title).as_deref(), Some("true"), "the selection stays");
     assert_eq!(p.row_value("content.text.value").as_deref(), Some("\"Pages\""));
+    // Text that parses as another identity, here with a comment after it,
+    // starts nothing either.
+    p.new_project("desen/demo // mine");
+    assert_eq!(p.project_error().as_deref(), Some("Write the package as `owner/name` and nothing else."));
+    assert_eq!(open_page(&p), "screens/playground.dsn");
     p.new_project("desen/demo");
     assert_eq!(p.project_error(), None);
     assert_eq!(open_page(&p), "screens/screen-1.dsn");

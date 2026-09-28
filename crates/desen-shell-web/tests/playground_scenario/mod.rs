@@ -356,6 +356,8 @@ impl Session {
             self.wheel(120.0, middle as f32, (b.y - middle).clamp(-600.0, 600.0) as f32);
             self.settle();
         }
+        let b = self.engine.bounds(row).expect("laid out");
+        assert!(!in_layers || b.y >= top && b.y + b.height <= bottom, "the Layers row is in view");
         let (x, y) = self.center(row);
         self.click(x, y);
         self.tick();

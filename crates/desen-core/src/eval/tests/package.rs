@@ -870,6 +870,13 @@ fn check_reports_the_diagnostics_and_the_required_engine() {
     assert!(crate::eval::unimplemented_call("check", &[]).is_none());
     // An argument that does not fit its type is the call's own failure.
     assert_eq!(eval(&[], "check({})").unwrap_err().code, "R7006");
+    let document =
+        eval(&[("f", text_files(&[("screens/home.dsn", "thing home\n")]))], "parse-package($f).document");
+    assert_eq!(
+        eval(&[("d", document.unwrap())], "check($d, 1)").unwrap_err().code,
+        "R7006",
+        "bindings are a text"
+    );
     assert_eq!(eval(&[], "expand({}, \"home\", {})").unwrap_err().code, "R7006");
 }
 

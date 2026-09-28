@@ -55,7 +55,7 @@ UX'e odaklanılmaz; önce çalıştığı görülür, UX sonra iyileştirilir.
 - Başlığın yanında **New project** butonu, altında `Package` adlı tek satırlık bir input vardır. Input'un başlangıç değeri `desen/project-1`'dir.
 - New project input'taki kimlikle ([language/02](language/02-package.md) §5.2) en küçük app'i kurar: `package.dsn` (`version: "0.0.0"`, `engine: "1.0"`, `entry: screen-1`) ve `thing screen-1` yazan `screens/screen-1.dsn`. Dosyalar `parse-package` ile okunur ve `check` ile kontrol edilir ([language/05](language/05-expressions-types-functions.md) §15.9).
 - Hata yoksa `$document` yeni belge olur; açılış page'i, yani `screen-1` açılır ve seçim kalkar. Açık projenin değişiklikleri kaybolur. Bu bir komut değil, çalışan editor'ün bir eylemidir ([language/08](language/08-document-editor.md) §8.11).
-- Parse ya da check hatası varsa hiçbir şey değişmez ve ilk hata input'un altında görünür; örneğin büyük harfli bir kimlikte D6103.
+- Parse ya da check hatası varsa hiçbir şey değişmez ve ilk hata input'un altında görünür; örneğin büyük harfli bir kimlikte D6103. Başka bir kimlik olarak okunan metin de, örneğin arkasında bir yorum olan, reddedilir.
 
 **Pages panel**
 - Package'ın her screen'i ve her template'i bir page'dir ve dosyasıyla adlandırılır: `screens/playground.dsn`, `templates/node-view.dsn`. Page'ler ada göre sıralanır ([language/08](language/08-document-editor.md) §8.2 madde 1, §8.5 `open.page`).

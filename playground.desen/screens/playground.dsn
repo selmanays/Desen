@@ -10,8 +10,8 @@ thing playground
   // editor changes it only by running its commands (run-command, 08 §8.1 item 1). $identity is the package identity a
   // new project is started with, and $projectError why the last one was not started. $opened is the canvas's clock
   // (08 §9.2), the time the editor opened. $page is the open page's file, as the designer opened it or a command left
-  // it; none shows the launch page (08 §8.2 item 2). $pending holds the canonical keys of the edited thing's pending rows, in the order they were asked for
-  // (schema/00 §17 item 3). $refusal is why the last command of a row was refused, for that row's key text, none for
+  // it; none shows the launch page (08 §8.2 item 2). $pending holds the canonical keys of the edited thing's pending
+  // rows, in the order they were asked for (schema/00 §17 item 3). $refusal is why the last command of a row was refused, for that row's key text, none for
   // the Name row, which edits no line. $selection is what is selected (08 §8.2 item 3): a canvas node of the open page by
   // its runtime identity, or a document thing, one with no canvas node, by its document identity. $tool is the
   // toolbar's tool.
@@ -117,8 +117,9 @@ thing playground
     // New project starts the smallest app with the identity in Package (08 §8.11 item 3): its package.dsn and an empty
     // entry screen, screen-1. Like opening a project it is an act of the running editor, not a command: it replaces the
     // document, opens the launch page, as no file of the old project is open in the new one, and clears the selection,
-    // which drops the pending rows; the open project's edits are lost, as nothing is saved. An identity whose files do not parse or check starts nothing, and the first error
-    // shows under Package.
+    // which drops the pending rows; the open project's edits are lost, as nothing is saved. An identity whose files do
+    // not parse or check starts nothing, and the first error shows under Package; so does text that parses as another
+    // identity, such as one with a comment after it.
     thing project-panel
       layout.distribution.gap: 4
       layout.distribution.padding: 8
@@ -144,12 +145,13 @@ thing playground
           events.on.press: [
             let $started = parse-package({ package.dsn: "desen 1\n\npackage {$identity}\n  version: \"0.0.0\"\n  engine: \"1.0\"\n  entry: screen-1\n", "screens/screen-1.dsn": "thing screen-1\n" }),
             let $errors = filter(concat($started.diagnostics, check($started.document).diagnostics), $d -> $d.severity == error),
-            if count($errors) == 0 then [
+            let $read = "{$started.document.manifest.owner}/{$started.document.manifest.name}",
+            if count($errors) == 0 and $read == $identity then [
               set $document = $started.document,
               set $page = none,
               set $selection = none,
               set $projectError = none,
-            ] else set $projectError = first($errors).message,
+            ] else set $projectError = first($errors).message ?? "Write the package as `owner/name` and nothing else.",
           ]
           structure.instance: tool-button
 
