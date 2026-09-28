@@ -1,7 +1,7 @@
 // The web shell's HTTP transport (web/http.js; spec 09 §5.4, §4.6) with a
 // fake fetch, a fake WebSocket and fake timers: what goes out, the head
 // timeout, http-cancel, and the response parts in stream order.
-// Run: node web/tests/http.test.mjs
+// Run: node crates/desen-shell-web/web/tests/http.test.mjs
 
 import { deepStrictEqual, ok, strictEqual } from 'node:assert/strict';
 

@@ -248,13 +248,13 @@ fn fixtures_json() -> String {
 /// `DESEN_UPDATE_FIXTURES=1` to rewrite it after a deliberate change.
 #[test]
 fn web_fixtures_match_the_rust_encoding() {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../web/tests/fixtures.json");
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("web/tests/fixtures.json");
     let expected = fixtures_json();
     let update = std::env::var_os("DESEN_UPDATE_FIXTURES").is_some();
     match std::fs::read_to_string(&path) {
         Ok(current) if current == expected => {}
         Ok(_) if !update => panic!(
-            "{} is stale; rerun with DESEN_UPDATE_FIXTURES=1 and `node web/tests/wire.test.mjs`",
+            "{} is stale; rerun with DESEN_UPDATE_FIXTURES=1 and `node crates/desen-shell-web/web/tests/wire.test.mjs`",
             path.display()
         ),
         _ => std::fs::write(&path, expected).unwrap(),

@@ -1,6 +1,6 @@
 // Checks web/wire.js against the byte fixtures the Rust tests write
 // (crates/desen-shell-web/src/wire/samples.rs has the same values).
-// Run: node web/tests/wire.test.mjs
+// Run: node crates/desen-shell-web/web/tests/wire.test.mjs
 
 import { readFileSync } from 'node:fs';
 import { deepStrictEqual, strictEqual, throws } from 'node:assert/strict';

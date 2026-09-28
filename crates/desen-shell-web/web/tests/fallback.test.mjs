@@ -2,7 +2,7 @@
 // development option that turns it off (`?fallback=0`) and the app's
 // bindings that go with a load (`?bindings=`), with a fake engine, panel and
 // Cache Storage, and a fake module for the load's two ways in.
-// Run: node web/tests/fallback.test.mjs
+// Run: node crates/desen-shell-web/web/tests/fallback.test.mjs
 
 import { deepStrictEqual, strictEqual } from 'node:assert/strict';
 

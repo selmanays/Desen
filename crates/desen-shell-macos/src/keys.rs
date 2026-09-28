@@ -3,7 +3,7 @@
 //! chords the system keeps, modifier keys and which presses were sent.
 //!
 //! The platform copies the fields it needs out of each `NSEvent`; this is
-//! plain data, so the table the web shell's `web/keys.js` keeps for
+//! plain data, so the table the web shell's `keys.js` keeps for
 //! `KeyboardEvent.code` is here for AppKit's virtual key codes and tested
 //! with recorded field values.
 
@@ -128,7 +128,7 @@ fn code(key_code: u16) -> Code {
 
 /// The US-QWERTY name of the key at `key_code` (09 §4.4 item 5), or
 /// `None` for a key US-QWERTY lacks: the ISO key left of Z and the JIS
-/// Yen and underscore keys. The same table as `web/keys.js`'s.
+/// Yen and underscore keys. The same table as the web shell's `keys.js`.
 pub fn physical_name(key_code: u16) -> Option<&'static str> {
     if let Code::Named(name) = code(key_code) {
         return Some(name);

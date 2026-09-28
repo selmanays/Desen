@@ -150,7 +150,7 @@ Gereken tek şey Rust toolchain'idir; sürümü `rust-toolchain.toml` sabitler v
 scripts/playground.sh
 ```
 
-Script web shell'i WebAssembly olarak build eder, `web/`'e kopyalar ve `desen serve` ile [http://127.0.0.1:8000/](http://127.0.0.1:8000/) adresinde sunar. Tarayıcı package'ı `/app.dsnpkg`'den alır; bu archive `playground.desen/` klasöründen her istekte yeniden kurulur. Bir `.dsn` dosyası değişince sayfayı yenilemek yeter. Tasarım tarayıcının `localStorage`'ında saklanır.
+Script web shell'i WebAssembly olarak build eder, `crates/desen-shell-web/web/`'e kopyalar ve `desen serve` ile [http://127.0.0.1:8000/](http://127.0.0.1:8000/) adresinde sunar. Tarayıcı package'ı `/app.dsnpkg`'den alır; bu archive `playground.desen/` klasöründen her istekte yeniden kurulur. Bir `.dsn` dosyası değişince sayfayı yenilemek yeter. Tasarım tarayıcının `localStorage`'ında saklanır.
 
 Diğer komutlar:
 - `cargo run -p desen-cli -- check playground.desen` package'ı kontrol eder.

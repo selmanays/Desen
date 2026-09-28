@@ -40,7 +40,7 @@ Playground'a, testlerine ve kayıtlı tasarımınıza hiçbir aşamada dokunulma
 | Alan | Kural |
 |---|---|
 | Kayıtlı tasarım | İlk iş, :8000'deki kayıtlı tasarımın yedeği `.work/backup/`'a alınır (zorunlu). Web denemeleri :8000'de değil, yedekten yüklenen ayrı bir portta yapılır. :8000 ancak ekransız uyumluluk testi geçtikten sonra açılır. |
-| Klasörler | Deneme `trials/` altında durur: cevap anahtarı olan package, `bindings.json`'lar, yerel API. Tasarımcının çıktıları `.work/` ya da `target/` altına yazılır. `playground.desen/` ve `docs/samples/` değişmez. Deneme build çıktılarını `web/`'e değil `target/trial-web/`'e yazar; web shell'in kodu (`web/*.js`) sadece genel ve geriye uyumlu eklemelerle değişir. |
+| Klasörler | Deneme `trials/` altında durur: cevap anahtarı olan package, `bindings.json`'lar, yerel API. Tasarımcının çıktıları `.work/` ya da `target/` altına yazılır. `playground.desen/` ve `docs/samples/` değişmez. Deneme build çıktılarını `crates/desen-shell-web/web/`'e değil `target/trial-web/`'e yazar; web shell'in kodu (`crates/desen-shell-web/web/*.js`) sadece genel ve geriye uyumlu eklemelerle değişir. |
 | Package'lar | Kimlikler `desen/tasks-trial` ve `desen/editor-trial`; saklama adresleri playground'unkiyle çakışamaz. `desen/playground` kimliğini kullanan bir deneme package'ı kapıda reddedilir. |
 | Portlar | Uygulama 8001, deneme editörü 8002, tasarımcının uygulaması 8003, API 8787. Her port ayrı bir origin olduğu için tarayıcı depolaması, kota ve son başarılı arşiv önbelleği ayrışır. Script 8000'i reddeder. Geliştirme sayfaları, önbellekteki eski arşive sessizce düşmeyi kapatan bir seçenekle açılır; böylece yanlış bir "geçti" oluşamaz. API sadece `127.0.0.1:8787` Host'unu ve 8001 ile 8003 origin'lerini kabul eder; başka bir origin 403, başka bir Host 421, JSON olmayan bir POST 415 alır. |
 | `bindings.json` | Sayfa adresindeki bir parametreyle verilir (`?bindings=`), mevcut `?package=` gibi. Verilmezse playground'un yükleme yolu birebir aynı kalır. Sayfanın adını verdiği dosya okunamazsa shell başlamaz ve nedeni panelde görünür; son başarılı arşiv aynı bindings'le yüklenir. |
@@ -51,7 +51,7 @@ Playground'a, testlerine ve kayıtlı tasarımınıza hiçbir aşamada dokunulma
 - `scripts/check.sh` yeşildir.
 - Deneme kapısı (`scripts/trial-guard.sh DAL`) main'in checkout'undan çalıştırılır ve dalı yargılar; dalın kendi kopyası yargıç olamaz, çünkü aday dal onu zayıflatabilir. Dalın kapıya ve `check.sh`'a yaptığı değişiklikler gözden geçirilmek üzere gösterilir. Şunları doğrular:
   - playground dosyalarında ve testlerinde fark yoktur; birleşme tabanında çalışan, yolunda ya da adında `playground` geçen her test dalda da çalışır;
-  - kayıtlı tasarımın `localStorage` anahtarı (`desen:<hex adres>`) ve kodlaması değişmemiştir (`web/tests/storage.test.mjs`); `web/` altındaki her fark gözden geçirilmek üzere listelenir;
+  - kayıtlı tasarımın `localStorage` anahtarı (`desen:<hex adres>`) ve kodlaması değişmemiştir (`crates/desen-shell-web/web/tests/storage.test.mjs`); `crates/desen-shell-web/web/` altındaki her fark gözden geçirilmek üzere listelenir;
   - playground senaryosunun bütün çıktıları birebir aynıdır: kareler, request'ler, kayıt baytları, diagnostic'ler ve semantics;
   - atanabilen `data.schema` entry'leri değişmemiştir, çünkü paneli onlar kurar.
 - Uyumluluk testi: her tür değeri içeren bir playground belgesi kayıttan hatasız yüklenir ve baytı baytına aynı geri yazılır.

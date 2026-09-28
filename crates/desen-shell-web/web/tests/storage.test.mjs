@@ -5,7 +5,7 @@
 // http://127.0.0.1:8000 lives under that key; a different key or encoding
 // would lose track of it, so both are pinned here against a fake
 // localStorage. scripts/trial-guard.sh protects this file.
-// Run: node web/tests/storage.test.mjs
+// Run: node crates/desen-shell-web/web/tests/storage.test.mjs
 
 import { deepStrictEqual, strictEqual } from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -148,7 +148,7 @@ test('a storage-delete removes only its key', () => {
 });
 
 test('a stored playground document of every kind is written and read back byte for byte', () => {
-  const fixture = new URL('../../crates/desen-shell-web/tests/data/playground-every-kind.json', import.meta.url);
+  const fixture = new URL('../../tests/data/playground-every-kind.json', import.meta.url);
   const blob = new Uint8Array(readFileSync(fileURLToPath(fixture)));
   // Over 32 KiB, the base64 is built in chunks.
   const large = Uint8Array.from({ length: 0x10000 + 5 }, (_, i) => (i * 7) & 0xff);

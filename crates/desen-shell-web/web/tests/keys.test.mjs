@@ -1,4 +1,4 @@
-// Run: node web/tests/keys.test.mjs
+// Run: node crates/desen-shell-web/web/tests/keys.test.mjs
 
 import { strictEqual } from 'node:assert/strict';
 

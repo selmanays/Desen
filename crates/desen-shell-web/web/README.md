@@ -8,17 +8,16 @@ Plain ES modules, no build step and no external scripts:
   `response` parts.
 - `keys.js`: key names (spec 06 §6.2) and US-QWERTY physical names.
 - `wire.js`: the wire format, mirroring `crates/desen-shell-web/src/wire`.
-- `tests/`: `node web/tests/wire.test.mjs`, `node web/tests/keys.test.mjs`,
-  `node web/tests/fallback.test.mjs`, `node web/tests/storage.test.mjs` and
-  `node web/tests/http.test.mjs`.
+- `tests/`: the wire, keys, fallback, storage and http suites; from the repo root,
+  `node crates/desen-shell-web/web/tests/<suite>.test.mjs`.
 
 ## Running
 
 ```sh
 cargo build -p desen-shell-web --target wasm32-unknown-unknown --release
-cp target/wasm32-unknown-unknown/release/desen_shell_web.wasm web/
-cp path/to/app.dsnpkg web/            # a DSNPKG1 archive (spec 09 §7.1)
-cargo run -p desen-cli -- serve web   # http://127.0.0.1:8000/
+cp target/wasm32-unknown-unknown/release/desen_shell_web.wasm crates/desen-shell-web/web/
+cp path/to/app.dsnpkg crates/desen-shell-web/web/   # a DSNPKG1 archive (spec 09 §7.1)
+cargo run -p desen-cli -- serve crates/desen-shell-web/web   # http://127.0.0.1:8000/
 ```
 
 `index.html` takes `?wasm=<url>` (default `desen_shell_web.wasm`), `?package=<url>`

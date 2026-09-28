@@ -7,7 +7,7 @@
 #   scripts/trial.sh editor        :8002, the trial editor (reserved, stage H3)
 #   scripts/trial.sh designed      :8003, the designer's app (reserved, stage H4)
 #
-# The web shell is built into target/trial-web/ and never into web/, so the
+# The web shell is built into target/trial-web/ and never into crates/desen-shell-web/web/, so the
 # playground's files stay as they are. Each port is its own origin: its own
 # localStorage and its own last-good archive cache. Port 8000 (the
 # playground, with the founder's stored design) is refused, also through
@@ -45,7 +45,7 @@ build_web() {
   cargo build -p desen-cli --release
   rm -rf target/trial-web
   mkdir -p target/trial-web
-  cp web/*.js web/index.html target/trial-web/
+  cp crates/desen-shell-web/web/*.js crates/desen-shell-web/web/index.html target/trial-web/
   cp target/wasm32-unknown-unknown/release/desen_shell_web.wasm target/trial-web/
   cp trials/tasks/bindings.json trials/tasks/bindings-alt.json target/trial-web/
 }

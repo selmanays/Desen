@@ -12,7 +12,7 @@
 # 1. Nothing changed in playground.desen/, scripts/playground.sh,
 #    docs/samples/ or the playground test files. A playground test file the
 #    merge base does not have yet is being introduced, not changed. The web
-#    shell's storage test passes, and a diff in web/ is shown for review.
+#    shell's storage test passes, and a diff in crates/desen-shell-web/web/ is shown for review.
 # 2. No package under trials/ declares the id desen/playground. Every test
 #    that runs at the merge base and has "playground" in its test source's
 #    path or its name still runs at HEAD: shared files such as
@@ -63,12 +63,12 @@ crates/desen-shell-web/tests/playground_persistence.rs
 crates/desen-shell-web/tests/playground_digest.rs
 crates/desen-shell-web/tests/playground_scenario/mod.rs
 crates/desen-shell-web/tests/data/playground-every-kind.json
-web/tests/storage.test.mjs"
+crates/desen-shell-web/web/tests/storage.test.mjs"
 # What the guard builds in both trees: HEAD's copy is used in each.
 DRIVER="crates/desen-shell-web/tests/playground_digest.rs
 crates/desen-shell-web/tests/playground_scenario/mod.rs"
 # The protected tests the guard runs at HEAD.
-GUARD_TESTS="web/tests/storage.test.mjs"
+GUARD_TESTS="crates/desen-shell-web/web/tests/storage.test.mjs"
 # 5: an absolute budget, generous next to today's median of about 2.5 ms,
 # so a loaded machine still passes.
 SWITCH_BUDGET_MS=16
@@ -177,16 +177,16 @@ done
 # The web shell's page code may change only by general, backward-compatible
 # additions (docs/mvp-2.md), which takes a reader: a diff is shown, not
 # failed. What must not change, the storage key and encoding the stored
-# design is found by, is pinned by web/tests/storage.test.mjs, run here.
-web_changed=$(git diff --name-status "$base" "$head" -- web)
+# design is found by, is pinned by crates/desen-shell-web/web/tests/storage.test.mjs, run here.
+web_changed=$(git diff --name-status "$base" "$head" -- crates/desen-shell-web/web)
 if [ -n "$web_changed" ]; then
-  echo "review: web/ differs from the merge base; only general, backward-compatible additions belong there:"
+  echo "review: crates/desen-shell-web/web/ differs from the merge base; only general, backward-compatible additions belong there:"
   echo "$web_changed" | sed 's/^/  /'
-  git diff "$base" "$head" -- web ':(exclude)web/tests' | sed 's/^/  | /'
+  git diff "$base" "$head" -- crates/desen-shell-web/web ':(exclude)crates/desen-shell-web/web/tests' | sed 's/^/  | /'
 fi
-if ! node "$work/head/web/tests/storage.test.mjs" >"$work/storage.log" 2>&1; then
+if ! node "$work/head/crates/desen-shell-web/web/tests/storage.test.mjs" >"$work/storage.log" 2>&1; then
   sed 's/^/  /' "$work/storage.log" | head -n 20
-  fail "web/tests/storage.test.mjs failed: the web shell no longer stores or reads values as the stored design needs"
+  fail "crates/desen-shell-web/web/tests/storage.test.mjs failed: the web shell no longer stores or reads values as the stored design needs"
 fi
 
 # 2. No trial package takes the playground's id. The id may be followed by

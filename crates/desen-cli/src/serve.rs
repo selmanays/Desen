@@ -30,7 +30,7 @@ pub struct Options {
 
 pub const USAGE: &str = "desen serve [--port N] [--package DIR] [dir]";
 
-/// Where the page loads the package from by default (web/desen.js).
+/// Where the page loads the package from by default (the web shell's desen.js).
 pub const PACKAGE_TARGET: &str = "/app.dsnpkg";
 
 /// Parses the arguments after `serve`.
