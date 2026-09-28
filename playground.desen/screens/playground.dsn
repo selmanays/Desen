@@ -9,14 +9,19 @@ thing playground
     $birth: Birth?,
     $document: Document = {
       children: [
-        { id: uid(), properties: {}, children: [] },
+        {
+          id: uid(),
+          properties: { identity.metadata: { label: "Page 1" } },
+          children: [],
+        },
       ],
     },
     $pageId: text?,
     $selection: text?,
     $tool: add | select = select,
   }
-  // the assignable rows; an event stands alone only when none of its filter arguments is required
+  // the assignable rows; an event stands alone only when none of its filter arguments is required. The open page's
+  // name is its text label (schema/01 I3), or its place in the list.
   state.derived: {
     $entries = filter(self.data.schema.entries, $e -> match $e.class {
       leaf | alias | mode-group | declaration: true,
@@ -26,28 +31,20 @@ thing playground
       alternative | readout | value | function | request: false,
     }),
     $page = find($document.children, $n -> $n.id == $pageId) ?? first($document.children) ?? { id: "", properties: {}, children: [] },
+    $pageLabel = match get($page.properties, ["identity.metadata", "label"]) { text: get($page.properties, ["identity.metadata", "label"]) ?? "", _: "Page {(find-index($document.children, $n -> $n.id == $page.id) ?? 0) + 1}" },
     $props = $document[tree id: $selection].properties ?? {},
     $texts = to-map(entries($props), $e -> $e.key, $e -> format-value($e.key, $e.value, true)),
   }
   state.persistence: { $document key "document" }
-  // the life rule: a thing with no properties and no children lives only while it is selected; the last page stays
+  // the life rule: a thing with no properties and no children lives only while it is selected. A page is not a thing
+  // on the canvas but a unit of the project (08 §8.2): it stays until it is deleted.
   logic.when($selection, changes): if event.previous != none then [
     let $gone = $document[tree id: event.previous],
     if $birth != none and $birth.id != event.value then set $birth = none,
-    if $gone != none and count($gone.properties) + count($gone.children) == 0 then [
-      let $pageIndex = find-index($document.children, $n -> $n.id == $gone.id),
-      if $pageIndex == none then set $document = tree-filter($document, $n -> $n.id != $gone.id) else if count($document.children) > 1 then [
-        if $gone.id == $page.id then set $pageId = ($pageIndex > 0 ? $document.children[$pageIndex - 1] : $document.children[1]).id,
-        set $document.children = filter($document.children, $n -> $n.id != $gone.id),
-      ],
-    ],
+    if $gone != none and not some($document.children, $n -> $n.id == $gone.id) and count($gone.properties) + count($gone.children) == 0 then set $document = tree-filter($document, $n -> $n.id != $gone.id),
   ]
-  // nothing is selected at launch, so empty things and pages left by the last session go now; one page always stays
-  lifecycle.mount: [
-    set $document = tree-filter($document, ($n, $depth) -> $depth == 1 or count($n.properties) + count($n.children) > 0),
-    let $kept = filter($document.children, $n -> count($n.properties) + count($n.children) > 0),
-    set $document.children = count($kept) > 0 ? $kept : slice($document.children, 0, 1),
-  ]
+  // nothing is selected at launch, so empty things left by the last session go now; pages stay
+  lifecycle.mount: set $document = tree-filter($document, ($n, $depth) -> $depth == 1 or count($n.properties) + count($n.children) > 0)
 
   thing sidebar
     geometry.size.width: 240
@@ -69,26 +66,40 @@ thing playground
         content.text.fill: #6B6B6B
         accessibility.role: heading
 
-      // a page shows its identity.metadata label, or its place in the list
+      // a page shows its identity.metadata label, or its place in the list. Pressing it opens it, which clears the
+      // selection (08 §8.3 open); the open page's row can delete it, unless it is the last one.
       thing page
         current: $pageItem.id == $page.id
         // only a text label is a label (schema/01 I3); anything else falls back to the order
         label: match get($pageItem.properties, ["identity.metadata", "label"]) { text: get($pageItem.properties, ["identity.metadata", "label"]) ?? "", _: "Page {$pageOrder + 1}" }
-        selected: $pageItem.id == $selection
+        removable: $pageItem.id == $page.id and count($document.children) > 1
         events.on.press: [
           set $pageId = $pageItem.id,
-          set $selection = $pageItem.id,
+          set $selection = none,
+        ]
+        events.on.remove: [
+          set $pageId = ($pageOrder > 0 ? $document.children[$pageOrder - 1] : $document.children[1]).id,
+          set $selection = none,
+          set $document.children = filter($document.children, $n -> $n.id != $pageItem.id),
         ]
         structure.instance: page-item
         structure.each: $document.children as $pageItem, $pageOrder
 
+      // a new page is born with its name, the first free "Page N" from the page count on, and opens with nothing
+      // selected (08 §8.3 create): it is a new part of the project, not a thing on the canvas
       thing new-page
         label: "+ Page"
         events.on.press: [
           let $id = uid(),
-          add { id: $id, properties: {}, children: [] } to $document.children,
+          let $names = map($document.children, $n -> get($n.properties, ["identity.metadata", "label"])),
+          let $number = find(range(count($document.children) + 1, 2 * count($document.children) + 2), $k -> not "Page {$k}" in $names) ?? count($document.children) + 1,
+          add {
+            id: $id,
+            properties: { identity.metadata: { label: "Page {$number}" } },
+            children: [],
+          } to $document.children,
           set $pageId = $id,
-          set $selection = $id,
+          set $selection = none,
         ]
         structure.instance: page-item
 
@@ -108,6 +119,14 @@ thing playground
         content.text.size: 11
         content.text.fill: #6B6B6B
         accessibility.role: heading
+
+      // the open page's root: selecting it shows the page's own properties (08 §9.4 item 4)
+      thing page-root
+        depth: 0
+        label: $pageLabel
+        selected: $page.id == $selection
+        events.on.press: set $selection = $page.id
+        structure.instance: layer-row
 
       // every thing of the open page, one row each in tree order; a thing shows its identity.metadata label, or its place
       thing layer
@@ -162,8 +181,20 @@ thing playground
       geometry.size: fill
       layout.flow: free
       interaction.pointer.passthrough: true
-      // a frame around the selected thing; a small square where a thing has no size yet, and where a newborn was dropped
-      state.derived: { $box = @{$selection}.geometry.space.bounds(self), $born = $birth != none and $birth.id == $selection ? @workspace.geometry.space.convert($birth.mark, world, self) : none, $mark = match { $born != none: rect($born.x - 4, $born.y - 4, 8, 8), $box == none: none, $box.width == 0 and $box.height == 0: rect($box.x - 4, $box.y - 4, 8, 8), _: $box } }
+      // a frame around the selected thing; a small square where a thing has no size yet, and where a newborn was dropped.
+      // The open page's root is the canvas itself: it is framed only when it has a size of its own, as a screen does.
+      state.derived: {
+        $box = @{$selection}.geometry.space.bounds(self),
+        $born = $birth != none and $birth.id == $selection ? @workspace.geometry.space.convert($birth.mark, world, self) : none,
+        $sized = some(["geometry.size", "geometry.size.width", "geometry.size.height"], $k -> $k in $page.properties),
+        $mark = match {
+          $born != none: rect($born.x - 4, $born.y - 4, 8, 8),
+          $box == none: none,
+          $selection == $page.id: $sized ? $box : none,
+          $box.width == 0 and $box.height == 0: rect($box.x - 4, $box.y - 4, 8, 8),
+          _: $box,
+        },
+      }
 
       thing selection-mark
         existence.visible: $mark != none

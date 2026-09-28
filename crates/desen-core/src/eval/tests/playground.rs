@@ -169,6 +169,13 @@ fn document() -> Value {
 fn screen_env() -> FakeEnv {
     let mut env = FakeEnv::new()
         .var("document", document())
+        .var(
+            "page",
+            select::read(
+                &select::read(&document(), &select::Step::Field("children".into())),
+                &select::Step::Index(num(0.0)),
+            ),
+        )
         .var("pageId", Value::None)
         .var("selection", Value::None)
         .var("birth", Value::None)
@@ -263,8 +270,10 @@ fn page_props_and_texts_follow_the_selection() {
 
 use crate::eval::select;
 
+/// A page is a unit of the project, not a thing on the canvas (08 §8.2):
+/// the launch cleanup drops empty things and keeps every page.
 #[test]
-fn mount_drops_empty_things_but_keeps_pages() {
+fn mount_drops_empty_things_and_keeps_every_page() {
     let screen = tree("screens/playground.dsn", SCREEN);
     let mount = property(thing(&screen, "playground"), "lifecycle.mount");
     let mut env = screen_env();
@@ -287,11 +296,7 @@ fn mount_drops_empty_things_but_keeps_pages() {
             node("p2", empty(), vec![]),
         ]),
     )]);
-    assert_eq!(filtered, expected);
-    // Of the pages only the first has properties or children.
-    let kept = eval(&mut env, &mut Locals::new(), &let_value(mount, "kept"));
-    let Value::List(kept) = kept else { panic!("not a list") };
-    assert_eq!(kept.len(), 1);
+    assert_eq!(filtered, expected, "the empty page p2 stays");
 }
 
 #[test]
@@ -332,9 +337,12 @@ fn layers_list_the_page_tree_with_depths() {
     locals.bind("layerOrder".into(), num(1.0));
     assert_eq!(eval(&mut env, &mut locals, &argument(layer, "label")), text("thing-2"));
     let row = tree("templates/layer-row.dsn", LAYER_ROW);
+    // The page's root is level 0, so a thing at depth 3 is three steps in.
     let mut row_env = FakeEnv::new().var("depth", num(3.0));
     let padding = property(thing(&row, "layer-row"), "layout.distribution.padding.start");
-    assert_eq!(eval(&mut row_env, &mut Locals::new(), padding), num(32.0));
+    assert_eq!(eval(&mut row_env, &mut Locals::new(), padding), num(44.0));
+    let mut root_env = FakeEnv::new().var("depth", num(0.0));
+    assert_eq!(eval(&mut root_env, &mut Locals::new(), padding), num(8.0));
 }
 
 #[test]
@@ -350,6 +358,45 @@ fn pages_are_labelled_from_their_metadata() {
     locals.bind("pageItem".into(), select::read(&pages, &select::Step::Index(num(1.0))));
     locals.bind("pageOrder".into(), num(1.0));
     assert_eq!(eval(&mut env, &mut locals, &label), text("Page 2"));
+    // The open page's Layers row reads the same name.
+    let derived = property(thing(&screen, "playground"), "state.derived");
+    let page_label = declaration(derived, "pageLabel");
+    assert_eq!(eval(&mut env, &mut Locals::new(), &page_label), text("Home"));
+    env.vars.insert("page".into(), select::read(&pages, &select::Step::Index(num(1.0))));
+    assert_eq!(eval(&mut env, &mut Locals::new(), &page_label), text("Page 2"));
+}
+
+/// 08 §8.3 create: a new page is born with the first free "Page N" from the
+/// page count on.
+#[test]
+fn a_new_page_takes_the_first_free_name() {
+    let screen = tree("screens/playground.dsn", SCREEN);
+    let press = property(thing(&screen, "new-page"), "events.on.press");
+    let names = let_value(press, "names");
+    let number = let_value(press, "number");
+    let name_of = |labels: &[Option<&str>]| {
+        let pages = labels
+            .iter()
+            .enumerate()
+            .map(|(i, label)| {
+                let properties = match label {
+                    Some(l) => record(&[("identity.metadata", record(&[("label", text(l))]))]),
+                    None => empty(),
+                };
+                node(&format!("p{i}"), properties, vec![])
+            })
+            .collect();
+        let mut env = screen_env();
+        env.vars.insert("document".into(), record(&[("children", list(pages))]));
+        let mut locals = Locals::new();
+        let value = eval(&mut env, &mut locals, &names);
+        locals.bind("names".into(), value);
+        eval(&mut env, &mut locals, &number)
+    };
+    assert_eq!(name_of(&[Some("Page 1")]), num(2.0));
+    assert_eq!(name_of(&[None, Some("Home")]), num(3.0));
+    assert_eq!(name_of(&[Some("Page 1"), Some("Page 3")]), num(4.0));
+    assert_eq!(name_of(&[Some("Page 3"), Some("Page 4")]), num(5.0));
 }
 
 #[test]
@@ -394,6 +441,26 @@ fn the_overlay_marks_the_selection_or_the_newborn() {
         record(&[("id", text("a1")), ("position", Value::None), ("mark", super::point(5.0, 6.0))]),
     );
     assert_eq!(run_all(&mut env), rect(1001.0, 1002.0, 8.0, 8.0));
+    // The open page's root is the canvas itself: no small square when it has
+    // no size, and a frame only once it has a size of its own.
+    env.vars.insert("birth".into(), Value::None);
+    env.vars.insert("selection".into(), text("p1"));
+    env.add_thing(FakeThing {
+        id: Some("p1".into()),
+        name: "board".into(),
+        bounds: Some(rect(0.0, 0.0, 0.0, 0.0)),
+        ..FakeThing::default()
+    });
+    assert_eq!(run_all(&mut env), Value::None);
+    let sized = node(
+        "p1",
+        record(&[("geometry.size.width", num(390.0)), ("geometry.size.height", num(844.0))]),
+        vec![],
+    );
+    env.vars.insert("page".into(), sized);
+    let index = env.things.len() - 1;
+    env.things[index].bounds = Some(rect(0.0, 0.0, 390.0, 844.0));
+    assert_eq!(run_all(&mut env), rect(0.0, 0.0, 390.0, 844.0));
 }
 
 #[test]

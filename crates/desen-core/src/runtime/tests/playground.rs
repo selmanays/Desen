@@ -72,10 +72,15 @@ fn launch_mounts_the_entry_screen_with_one_page() {
     assert_eq!(pages.len(), 1);
     let rows = page_rows(&h);
     assert_eq!(rows.len(), 1, "{rows:#?}");
-    // The page row is an instance of page-item: its label comes from its
-    // place in the list.
-    let row = h.find(&rows[0]);
-    assert_eq!(h.leaf(row, "content.text.value"), Value::text("Page 1"));
+    // The first page is born with its name, as every page is (08 §8.3
+    // create); its row is an instance of page-item.
+    let first = &document_pages(&mut h)[0];
+    assert_eq!(
+        field(first, "properties"),
+        record(&[("identity.metadata", record(&[("label", Value::text("Page 1"))]))])
+    );
+    let name = h.find(&format!("{}/.name", rows[0]));
+    assert_eq!(h.leaf(name, "content.text.value"), Value::text("Page 1"));
     assert_eq!(h.state(root, "selection"), Value::None);
     assert!(h.rt.find(&format!("{ROOT}/properties-panel")).is_none(), "nothing is selected at launch");
     for tool in ["add", "select"] {
@@ -295,11 +300,22 @@ fn measure_a_selection_change() {
     println!("selection change with {things} things mounted: {elapsed:?}");
 }
 
+/// Clicks "+ Page".
+fn add_page(h: &mut Harness) {
+    let new_page = h.find(&format!("{ROOT}/sidebar/pages-panel/new-page/.name"));
+    h.click(new_page);
+}
+
+/// 08 §8.3: "+ Page" creates a page with its name and opens it as `open`
+/// does, with nothing selected, and a page row opens its page and clears
+/// the selection. A page is a unit of the project, not a thing on the
+/// canvas, so an empty one stays.
 #[test]
 fn the_pages_panel_follows_the_document() {
     let mut h = launch();
-    let new_page = h.find(&format!("{ROOT}/sidebar/pages-panel/new-page"));
-    h.click(new_page);
+    let root = h.find(ROOT);
+    let newborn = add_thing(&mut h, 340.0, 50.0);
+    add_page(&mut h);
     let diagnostics = h.diagnostics();
     assert!(diagnostics.is_empty(), "{diagnostics:#?}");
     let rows = page_rows(&h);
@@ -307,24 +323,98 @@ fn the_pages_panel_follows_the_document() {
     let labels: Vec<Value> = rows
         .iter()
         .map(|r| {
-            let row = h.find(r);
-            h.leaf(row, "content.text.value")
+            let name = h.find(&format!("{r}/.name"));
+            h.leaf(name, "content.text.value")
         })
         .collect();
     assert_eq!(labels, [Value::text("Page 1"), Value::text("Page 2")]);
-    // The new page is open and selected.
-    let root = h.find(ROOT);
     let pages = document_pages(&mut h);
+    assert_eq!(
+        field(&pages[1], "properties"),
+        record(&[("identity.metadata", record(&[("label", Value::text("Page 2"))]))])
+    );
+    // The new page is open with nothing selected: no Properties panel and no
+    // mark on the canvas. The empty newborn left behind went, as things do.
     assert_eq!(h.state(root, "pageId"), field(&pages[1], "id"));
-    assert_eq!(h.state(root, "selection"), field(&pages[1], "id"));
-    let current = h.find(&rows[1]);
+    assert_eq!(h.state(root, "selection"), Value::None);
+    assert!(h.rt.find(&format!("{ROOT}/properties-panel")).is_none());
+    let mark = h.find(&format!("{ROOT}/stage/overlay/selection-mark"));
+    assert_eq!(h.leaf(mark, "existence.visible"), Value::Boolean(false));
+    assert_eq!(field(&pages[0], "children"), Value::list(Vec::new()), "{newborn} went with the selection");
+    let current = h.find(&format!("{}/.name", rows[1]));
     assert_eq!(h.leaf(current, "content.text.weight"), Value::Number(600.0));
-    // Selecting the first page moves the selection off the empty second
-    // page, which the life rule removes; the first page opens.
-    let first = h.find(&rows[0]);
+    // Opening the first page keeps the empty second one.
+    let first = h.find(&format!("{}/.name", rows[0]));
     h.click(first);
+    assert_eq!(page_rows(&h).len(), 2, "an empty page stays");
+    assert_eq!(h.state(root, "pageId"), field(&pages[0], "id"));
+    assert_eq!(h.state(root, "selection"), Value::None);
+}
+
+/// 08 §8.3 delete: the open page's row deletes it on a second press, and the
+/// page before it opens. Only the open page's row has the button, and the
+/// last page has none.
+#[test]
+fn the_open_page_is_deleted_on_a_second_press() {
+    let mut h = launch();
+    let root = h.find(ROOT);
+    let only = page_rows(&h);
+    assert!(h.rt.find(&format!("{}/.remove", only[0])).is_none(), "the last page stays");
+    add_page(&mut h);
+    let rows = page_rows(&h);
+    let pages = document_pages(&mut h);
+    assert!(h.rt.find(&format!("{}/.remove", rows[0])).is_none(), "only the open page's row deletes");
+    let remove = h.find(&format!("{}/.remove", rows[1]));
+    assert_eq!(h.leaf(remove, "content.text.value"), Value::text("×"));
+    // The first press asks; opening another page takes the question back.
+    h.click(remove);
+    assert_eq!(h.leaf(remove, "content.text.value"), Value::text("Delete"));
+    assert_eq!(page_rows(&h).len(), 2);
+    let first = h.find(&format!("{}/.name", rows[0]));
+    h.click(first);
+    let second = h.find(&format!("{}/.name", rows[1]));
+    h.click(second);
+    let remove = h.find(&format!("{}/.remove", rows[1]));
+    assert_eq!(h.leaf(remove, "content.text.value"), Value::text("×"));
+    // Two presses delete it; the page before it opens.
+    h.click(remove);
+    h.click(remove);
+    let diagnostics = h.diagnostics();
+    assert!(diagnostics.is_empty(), "{diagnostics:#?}");
+    assert_eq!(document_pages(&mut h), vec![pages[0].clone()]);
     assert_eq!(page_rows(&h).len(), 1);
     assert_eq!(h.state(root, "pageId"), field(&pages[0], "id"));
+    assert_eq!(h.state(root, "selection"), Value::None);
+}
+
+/// 08 §9.4 item 4: the page's own properties belong to its root, which the
+/// Layers panel lists first. The root is the canvas itself: selecting it
+/// draws no small square, and a frame once it has a size of its own.
+#[test]
+fn the_page_root_is_selected_from_the_layers_panel() {
+    let mut h = launch();
+    let root = h.find(ROOT);
+    let row = h.find(&format!("{ROOT}/sidebar/layers-panel/page-root"));
+    assert_eq!(h.leaf(row, "content.text.value"), Value::text("Page 1"));
+    h.click(row);
+    let pages = document_pages(&mut h);
+    assert_eq!(h.state(root, "selection"), field(&pages[0], "id"));
+    assert!(h.rt.find(&format!("{ROOT}/properties-panel")).is_some());
+    let mark = h.find(&format!("{ROOT}/stage/overlay/selection-mark"));
+    assert_eq!(h.leaf(mark, "existence.visible"), Value::Boolean(false), "no small square for a page");
+    let width = row_field(&h, "geometry.size.width");
+    commit(&mut h, width, "390");
+    let height = row_field(&h, "geometry.size.height");
+    commit(&mut h, height, "844");
+    assert_eq!(h.leaf(mark, "existence.visible"), Value::Boolean(true), "a page with a size is framed");
+    // Its name is its label, in both panels.
+    let metadata = row_field(&h, "identity.metadata");
+    commit(&mut h, metadata, "{ label: \"Home\" }");
+    assert_eq!(h.leaf(row, "content.text.value"), Value::text("Home"));
+    let name = h.find(&format!("{}/.name", page_rows(&h)[0]));
+    assert_eq!(h.leaf(name, "content.text.value"), Value::text("Home"));
+    let diagnostics = h.diagnostics();
+    assert!(diagnostics.is_empty(), "{diagnostics:#?}");
 }
 
 /// The label of the Layers row of `id`.

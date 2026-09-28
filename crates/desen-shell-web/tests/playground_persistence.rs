@@ -2,9 +2,9 @@
 //! document written by an earlier engine must still load. A document that
 //! no longer fits `Document` loads as the default with R7009, and the next
 //! write replaces the stored blob, which would lose the designer's work
-//! (04 §3.3). The committed fixture is the blob the playground stored after
-//! `write_every_kind`: every kind of value the Properties panel stores, on
-//! two pages.
+//! (04 §3.3). The committed fixture is the blob the playground of
+//! 2026-09-27 stored after `write_every_kind`: every kind of value the
+//! Properties panel stores, on two pages, the second without a name.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
@@ -216,20 +216,21 @@ fn a_stored_document_of_every_kind_loads_renders_and_writes_back_the_same_bytes(
 }
 
 /// Writes the fixture from today's playground when
-/// `DESEN_WRITE_PLAYGROUND_FIXTURE=1`; otherwise checks that today's
-/// playground still stores the same bytes. The fixture is meant to stay
-/// as it was written: rewrite it only for a deliberate format change.
-/// `cargo test -p desen-shell-web --test playground_persistence -- --ignored`
+/// `DESEN_WRITE_PLAYGROUND_FIXTURE=1`. The committed fixture is what the
+/// playground of 2026-09-27 stored, before pages were born with their
+/// names: it stays so, as the document an earlier engine left behind.
+/// Rewrite it only for a deliberate format change.
+/// `DESEN_WRITE_PLAYGROUND_FIXTURE=1 cargo test -p desen-shell-web --test playground_persistence -- --ignored`
 #[test]
-#[ignore = "writes or compares the fixture"]
+#[ignore = "writes the fixture"]
 fn write_the_every_kind_fixture() {
+    if std::env::var("DESEN_WRITE_PLAYGROUND_FIXTURE").as_deref() != Ok("1") {
+        eprintln!("set DESEN_WRITE_PLAYGROUND_FIXTURE=1 to write the fixture");
+        return;
+    }
     let mut s = Session::start();
     write_every_kind(&mut s);
     let blob = s.stored.get(&document_address()).expect("the document is stored").clone();
-    if std::env::var("DESEN_WRITE_PLAYGROUND_FIXTURE").as_deref() == Ok("1") {
-        std::fs::create_dir_all(fixture_path().parent().unwrap()).unwrap();
-        std::fs::write(fixture_path(), &blob).unwrap();
-    } else {
-        assert_same_blob(&blob, &fixture(), "today's playground's every-kind document");
-    }
+    std::fs::create_dir_all(fixture_path().parent().unwrap()).unwrap();
+    std::fs::write(fixture_path(), &blob).unwrap();
 }

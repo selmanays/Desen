@@ -338,6 +338,11 @@ impl Session {
         self.find_all(|i| i.contains("/layers-panel/layer[") && i.ends_with(']'))
     }
 
+    /// The open page's root row, first in the Layers panel.
+    pub fn page_root_row(&self) -> u64 {
+        self.find(|i| i.ends_with("/layers-panel/page-root")).expect("the page's root row")
+    }
+
     /// The rows of the Pages panel, in order.
     pub fn page_rows(&self) -> Vec<u64> {
         self.find_all(|i| i.contains("/pages-panel/page[") && i.ends_with(']'))
@@ -433,10 +438,13 @@ pub fn write_every_kind(session: &mut Session) {
     session.at("add Logic");
     session.add_thing(LOGIC_AT.0, LOGIC_AT.1);
     assign_all(session, LOGIC);
-    session.at("select the first page");
-    let first = session.page_rows()[0];
-    session.select_row(first);
-    assign_all(session, HOME);
+    session.at("select the first page's root");
+    let root = session.page_root_row();
+    session.select_row(root);
+    // The page was born named "Page 1"; Home replaces that name.
+    for (path, text) in HOME {
+        session.reassign(path, text);
+    }
     session.at("new page");
     let new_page = session.find(|i| i.ends_with("/pages-panel/new-page")).expect("the + Page row");
     session.select_row(new_page);

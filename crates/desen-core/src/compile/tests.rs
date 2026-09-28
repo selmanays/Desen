@@ -52,7 +52,7 @@ fn lowers_the_playground() {
     let def = program.def(page).unwrap();
     assert_eq!(program.identity(def.instance_of.unwrap()), "templates/page-item.dsn#page-item");
     let names: Vec<&str> = def.arguments.iter().map(|(n, _)| &**n).collect();
-    assert_eq!(names, ["current", "label", "selected"]);
+    assert_eq!(names, ["current", "label", "removable"]);
     let repeat = def.repeat.as_ref().unwrap();
     assert_eq!((&*repeat.item, repeat.index.as_deref()), ("pageItem", Some("pageOrder")));
     assert_eq!(repeat.default_key, DefaultKey::Field(Rc::from("id")));
@@ -62,6 +62,13 @@ fn lowers_the_playground() {
     assert_eq!(&**name, "press");
     let event = program.event(event.unwrap()).unwrap();
     assert_eq!(program.identity(event.def), "templates/page-item.dsn#page-item");
+    // So does its `events.on.remove`, which the row's own delete button emits.
+    let HandlerKind::On { name, event } = &def.layer.handlers[1].kind else { panic!() };
+    assert_eq!(&**name, "remove");
+    assert_eq!(
+        program.identity(program.event(event.unwrap()).unwrap().def),
+        "templates/page-item.dsn#page-item"
+    );
 
     let root = program.def(entry).unwrap();
     let locals: Vec<&str> = root.layer.locals.iter().map(|l| &*l.name).collect();

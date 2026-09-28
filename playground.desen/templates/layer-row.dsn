@@ -1,8 +1,8 @@
 thing layer-row
   layout.distribution.padding.vertical: 4
   layout.distribution.padding.end: 8
-  // one step in for each level of the tree
-  layout.distribution.padding.start: 8 + ($depth - 1) * 12
+  // one step in for each level of the tree; the page's root is level 0
+  layout.distribution.padding.start: 8 + $depth * 12
   appearance.fill.color: $selected ? #DCEEFF : none
   appearance.border.radius: 4
   content.text.value: $label
