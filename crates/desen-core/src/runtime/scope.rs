@@ -248,21 +248,20 @@ impl Scope<'_, '_> {
         }
     }
 
-    /// A global readout on the canvas (08 §9.1 item 3): `responsive.*` and
-    /// `system.window.*` come from the scope's environment like in a running
-    /// package; any other is forced, else `data.package.files` is the
-    /// document's files and the rest read as in a running package. `None`
-    /// outside the canvas, and for a per-thing readout, whose forced value
-    /// its cell starts with (`props::readout_cell`).
+    /// A forced global readout on the canvas (08 §9.1 item 3). `None` when
+    /// it is not forced: it then reads as in a running package, so
+    /// `data.schema.*` is this engine's schema and `data.package.files` its
+    /// default `{}`, as the canvas's runtime was loaded from no archive.
+    /// `responsive.*` and `system.window.*` always come from the scope's
+    /// environment, and a per-thing readout's forced value is what its cell
+    /// starts with (`props::readout_cell`).
     fn canvas_readout(&self, r: ThingRef, path: &'static str) -> Option<Value> {
         let canvas = self.cx.w.canvas.as_ref()?;
         if !is_global(path) || path.starts_with("responsive.") || path.starts_with("system.window.") {
             return None;
         }
         let identity = self.cx.w.thing(r)?.identity.clone();
-        canvas
-            .forced(&identity, path)
-            .or_else(|| (path == "data.package.files").then(|| canvas.files.clone()))
+        canvas.forced(&identity, path)
     }
 
     /// The thing `self` would be for identity comparisons (05 §6.5): the

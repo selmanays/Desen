@@ -25,7 +25,7 @@ use crate::base::sha256::{Digest, Sha256};
 use crate::compile::Program;
 use crate::diag::Diagnostic;
 use crate::eval::diagnostic_value;
-use crate::eval::package_map::{Unfit, content_value, written_value};
+use crate::eval::package_map::{Unfit, written_value};
 use crate::eval::{EvalError, EvalResult, Locals};
 use crate::types::{Type, TypeName};
 use crate::value::{Record, ThingRef, Value};
@@ -38,8 +38,6 @@ struct Compiled {
     program: Rc<Program>,
     /// The check diagnostics of the document as written.
     diagnostics: Vec<Diagnostic>,
-    /// Its canonical files, as `format-package` gives them.
-    files: Value,
 }
 
 /// EMBED_DEPTH (07 §16, 08 §9.1 item 7): how many canvases may nest. An
@@ -111,7 +109,6 @@ pub(crate) fn expand(document: &Value, root: &str, scope: &Value) -> EvalResult<
         statuses: map("statuses"),
         forced: map("forced"),
         modes,
-        files: compiled.files.clone(),
         missing: false,
     };
     let now = match field(&scope, "now") {
@@ -211,14 +208,7 @@ fn compile(document: &Value) -> EvalResult<(Rc<Compiled>, u64)> {
     let diagnostics = crate::check::check_package(&written.package);
     let sanitized = crate::compile::faulty::sanitize(&written.package, &diagnostics);
     let program = Rc::new(Program::for_canvas(&sanitized, &dependencies(document)));
-    let mut files: Vec<(Rc<str>, Value)> =
-        printed.files.iter().map(|(path, text)| (Rc::from(path.as_str()), Value::text(text))).collect();
-    files.extend(
-        written.files.iter().map(|(path, content)| (Rc::from(path.as_str()), content_value(content))),
-    );
-    files.sort_by(|a, b| a.0.cmp(&b.0));
-    let compiled =
-        Rc::new(Compiled { program, diagnostics, files: Value::record(files.into_iter().collect()) });
+    let compiled = Rc::new(Compiled { program, diagnostics });
     CACHE.with(|cache| {
         let mut cache = cache.borrow_mut();
         cache.insert(0, (key, compiled.clone()));

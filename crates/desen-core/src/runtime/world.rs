@@ -601,8 +601,6 @@ pub(crate) struct Canvas {
     pub forced: Record,
     /// The modes the root inherits, by axis.
     pub modes: Record,
-    /// `data.package.files`: the document's canonical files.
-    pub files: Value,
     /// A required root parameter found no value: the root has no children.
     pub missing: bool,
 }
