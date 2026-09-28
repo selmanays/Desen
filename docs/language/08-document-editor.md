@@ -948,7 +948,8 @@ Her komut parametresinin değeri, engine'in o anki belgeden ve `data.schema`'dan
    - Uncontrolled bir bind leaf default'unu, controlled bir bind leaf ifadesinin değerini alır ([schema/00](schema/00-model.md) §9.4).
    - `@name` ve `@{e}` açılan ağacın node'larına çözülür; `.$x` bir node'un state'ini aynı kurallarla okur.
    - `var()` root'ta `scope.modes` ile, ağaç boyunca değerlendirilen `state.mode` satırlarıyla çözülür ([04](04-state-data-contract.md) §7).
-   - `responsive.*` ve `system.window.*` readout'ları `scope.environment`'ı, `expand`'i çağıran engine'in kendi environment'ı üzerine, alan alan birleştirip okur: editor'de bu, editor'ün çalıştığı cihazın environment'ıdır. Çağıran bir engine yoksa (headless çağrılar, testler) `DEFAULT_ENVIRONMENT` üzerine birleştirir ([07](07-runtime.md) §17). Environment değişince çizim de değişir.
+   - `responsive.*` ve `system.window.*` readout'ları `scope.environment`'ı, `expand`'i çağıran engine'in kendi environment'ı üzerine, alan alan birleştirip okur: editor'de bu, editor'ün çalıştığı cihazın environment'ıdır. Çağıran bir engine yoksa (headless çağrılar, testler) `DEFAULT_ENVIRONMENT` üzerine birleştirir ([07](07-runtime.md) §17). Çizim, engine'in environment'ından sadece okuduğu alanlara bağlıdır: onlardan biri değişince çizim de değişir; okumadığı bir alanın değişmesi, örneğin tasarımcı yazmaya başlayınca `responsive.input.modality`, onu yeniden açmaz.
+   - `scope.environment.viewport` bir kutu için verilir ve kutunun kendi safe-area'sı yoktur: `safe-area`'sını vermeyen bir viewport'un inset'leri sıfırdır, cihazınkiler gelmez. Viewport vermeyen bir scope'ta çizim `expand`'i çağıran engine'in viewport'unu ve inset'lerini okur (editor'de cihazınki). Embedded package'lar da aynı kuralla okur (§10 madde 8).
    - `now()` `scope.now`'dur. `uid()`, `scope.seed`'den, açılış sırasıyla ilerleyen deterministik bir dizidir.
    - Handler'lar, trigger'lar, handle teslimleri, timer'lar, lifecycle event'leri ve motion hiç çalışmaz.
 4. **Başarısızlık.** Runtime'da başarısız olan bir ifadenin leaf'i schema default'unu alır. `expr`, handle, source ya da function olan bir değer `properties`'e girmez (R7015).
@@ -1017,7 +1018,7 @@ thing node-view
 3. `existence.enabled: false` node'ları focus alamaz, düzenlenemez, seçilemez ve sürüklenemez yapar ([06](06-behavior.md) §4.11). Tasarımın input'ları, scroller'ları ve convention'ları canvas'ta çalışmaz.
 4. `interaction.pointer.passthrough: true` pointer girdisini, hover'ı ve cursor'ı node'ların altındaki canvas yüzeyine bırakır ([schema/03](schema/03-interaction-input.md)).
 5. `fixed` bir node canvas'ta `absolute` çizilir; editor'ün panellerini örtmez. `sticky` bir node `relative` çizilir; en yakın scroller'ı editor'ün canvas'ı olabileceği için ona yapışmaz ([schema/01](schema/01-geometry-layout.md) G9).
-6. Page'in root'u, her örneği için, canvas'a doğrudan çizilir; etrafında editöre ait bir kutu yoktur ve seçilebilir bir thing'dir. Root'un `fill` boyutu penceresini doldurur; canvas'ta pencere önizleme ortamının viewport'udur (`scope.environment`; eksik alanları `expand`'i çağıran engine'inkidir, §9.1 madde 3). Root'un kendi boyutu `fill` değilse olduğu gibi kalır.
+6. Page'in root'u, her örneği için, canvas'a doğrudan çizilir; etrafında editöre ait bir kutu yoktur ve seçilebilir bir thing'dir. Root'un kendi boyut satırları olduğu gibi uygulanır: `fill` bir root penceresini doldurur ve canvas'ta pencere, root'u gösteren canvas thing'inin content box'ıdır. Bu, sıradan scroller kuralıdır: kaydırılan bir eksende içeriğin `fill`'i scroller'ın content box'ına göre çözülür ([schema/03](schema/03-interaction-input.md) S3). Editor aynı kutunun boyutunu `scope.environment.viewport` olarak verir ve onu bir geometry readout'uyla okur (`geometry.space.content`, [schema/01](schema/01-geometry-layout.md)); böylece çizilen ekran çizildiği boyutu okur ve kutu değişince onu izler. Root'un kendi boyutu `fill` değilse olduğu gibi kalır.
 7. Canvas böylece düzenleme modundadır: thing'ler property'lerine göre görünür ama hiçbir davranışları çalışmaz, ve tasarımın property'leri editor'ün kendi arayüzünü etkilemez.
 
 ### 9.4 Canvas'ta seçim
@@ -1060,7 +1061,7 @@ thing node-view
 
 6. **Contract.** Üyelere sadece sample'lar, `.data` ve `.statuses` cevap verir ([04](04-state-data-contract.md) §9). `structure.package.invoked` sample cevap verdikten sonra host thing'de çalışır. Embedded package network'e hiç çıkmaz.
 7. **System request'leri ve effect'ler** (system request'leri, `copy`, `open url` ve clipboard okumaları) `.system`'a göre çalışır; iki durumda da host thing'de `structure.package.requested` çalışır. Embedded stack'in dibindeki bir `navigate back` sadece `structure.package.requested { request: navigation.back }` üretir.
-8. **Environment ve mode'lar.** Embedded package host'un environment'ını görür; `viewport` host thing'in content box'ıdır ve `.environment` alanları tek tek override eder. Mode'lar sadece `.modes`'tan gelir.
+8. **Environment ve mode'lar.** Embedded package host'un environment'ını görür; `viewport` host thing'in content box'ıdır ve bir kutunun kendi safe-area'sı olmadığı için inset'leri sıfırdır (§9.1 madde 3). `.environment` alanları tek tek override eder; `safe-area`'sını vermeyen bir `.environment.viewport`'un inset'leri de sıfırdır. Mode'lar sadece `.modes`'tan gelir.
 9. **Okuma.** Host embedded package'ı sadece `.diagnostics` ve event'leri üzerinden okur. Embedded package host'un hiçbir değerini okumaz.
 
 **Girdi, focus ve semantics**

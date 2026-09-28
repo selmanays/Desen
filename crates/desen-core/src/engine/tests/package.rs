@@ -4,7 +4,8 @@
 use super::*;
 use crate::base::archive::{Archive, Entry};
 
-const MANIFEST: &str = "desen 1\n\npackage test/app\n  version: \"0.0.0\"\n  engine: \"1.0\"\n  entry: app\n";
+pub(super) const MANIFEST: &str =
+    "desen 1\n\npackage test/app\n  version: \"0.0.0\"\n  engine: \"1.0\"\n  entry: app\n";
 
 /// Canonical, so the files its document writes are its own.
 const APP: &str = "thing app
@@ -22,7 +23,7 @@ const APP: &str = "thing app
 ";
 
 /// An engine that loaded and launched the archive of `files`.
-fn loaded(files: &[(&str, &[u8])]) -> Engine {
+pub(super) fn loaded(files: &[(&str, &[u8])]) -> Engine {
     let entries =
         files.iter().map(|(path, bytes)| Entry { path: path.to_string(), bytes: bytes.to_vec() }).collect();
     let archive = Archive::from_entries(entries).unwrap().to_bytes();
@@ -43,7 +44,7 @@ fn loaded(files: &[(&str, &[u8])]) -> Engine {
     engine
 }
 
-fn shown(engine: &mut Engine, path: &str) -> Value {
+pub(super) fn shown(engine: &mut Engine, path: &str) -> Value {
     let thing = engine.find(&format!("screens/app.dsn#app/{path}")).unwrap();
     let geometry = engine.pipeline.geometry();
     engine.program.leaf(&geometry, thing, crate::leaf!("content.text.value"))

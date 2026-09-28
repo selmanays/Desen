@@ -1,5 +1,6 @@
-//! Coordinate spaces (G13; spec 06 §4.2) and the `geometry.space.bounds`
-//! and `geometry.space.convert` readouts over settled geometry.
+//! Coordinate spaces (G13; spec 06 §4.2) and the `geometry.space.bounds`,
+//! `geometry.space.content` and `geometry.space.convert` readouts over
+//! settled geometry.
 //!
 //! - `viewport`: logical px of the window, origin top-left (G1).
 //! - `screen`: device px of the window: viewport coordinates × density.
@@ -11,7 +12,7 @@
 //!   shows world point `offset + p ÷ zoom`. With no scroller it is the
 //!   viewport.
 
-use super::engine::{FALLBACK_STYLE, Layout, physical_pads};
+use super::engine::{FALLBACK_STYLE, Layout, content_box, physical_pads};
 use super::geom::{Matrix, Point, Rect};
 use super::style::{Direction, PositionMode};
 use super::tree::{LayoutTree, NodeId};
@@ -51,6 +52,14 @@ impl Layout {
         into.then_apply(&to_viewport)
             .apply_rect(&Rect::from_origin_size(Point::ZERO, size))
             .ok_or(SpaceError::Singular)
+    }
+
+    /// `geometry.space.content(space)` read on `id`: its settled content box
+    /// (L1) in `space`, or the bounding box of its corners when transformed.
+    pub fn content(&self, tree: &LayoutTree, id: NodeId, space: SpaceRef) -> Result<Rect, SpaceError> {
+        let to_viewport = self.local_to_viewport(tree, id)?;
+        let into = self.space_to_viewport(tree, id, space)?.inverse().ok_or(SpaceError::Singular)?;
+        into.then_apply(&to_viewport).apply_rect(&self.content_of(tree, id)).ok_or(SpaceError::Singular)
     }
 
     /// `geometry.space.convert(value, from, to)` read on `reader`, for a
@@ -211,6 +220,22 @@ impl Layout {
             }
         };
         Rect::from_origin_size(origin, Default::default())
+    }
+
+    /// The content box of `id` in its local space: as its latest layout
+    /// arranged it; for a culled virtual item, its placed box's (S7 step 6);
+    /// for a thing never laid out, the zero-size rect of its frame
+    /// (schema/00 §10.7).
+    fn content_of(&self, tree: &LayoutTree, id: NodeId) -> Rect {
+        match self.state(tree, id).filter(|n| n.seen) {
+            Some(node) if !node.culled => node.content_box,
+            Some(node) => {
+                let style = tree.style(id).unwrap_or(&FALLBACK_STYLE);
+                let direction = self.effective_direction(tree, id);
+                content_box(node.frame.size(), physical_pads(style, direction), direction)
+            }
+            None => Rect::ZERO,
+        }
     }
 
     fn effective_direction(&self, tree: &LayoutTree, id: NodeId) -> Direction {

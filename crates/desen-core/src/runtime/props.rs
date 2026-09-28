@@ -915,7 +915,12 @@ pub(crate) fn global(cx: &mut Cx<'_>, g: &mut G, path: &'static str) -> EvalResu
         }
         "data.package.files" => Ok(super::globals::package_files(&mut cx.w.package_files)),
         _ => match cx.w.globals.get(path).copied() {
-            Some(cell) => cx.read(g, cell),
+            Some(cell) => {
+                if cx.w.canvas.is_some() {
+                    cx.w.environment_reads.insert(path);
+                }
+                cx.read(g, cell)
+            }
             None => Ok(schema::readout(path)
                 .map_or(Value::None, |e| crate::syntax::parse_expr(e.default).unwrap_or(Value::None))),
         },

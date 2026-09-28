@@ -463,7 +463,8 @@ impl Env for Scope<'_, '_> {
         {
             return Ok(value);
         }
-        match self.cx.host.readout_call(r, path, args) {
+        let parents = super::Parents(self.cx.w);
+        match self.cx.host.readout_call(r, path, args, &parents) {
             Some(result) => result,
             None if path == "geometry.space.convert" => Ok(args.first().cloned().unwrap_or(Value::None)),
             None => Ok(crate::syntax::parse_expr(entry.default).unwrap_or(Value::None)),
@@ -512,10 +513,15 @@ impl Env for Scope<'_, '_> {
 
     fn expand(&mut self, document: &Value, root: &str, scope: &Value) -> EvalResult<(Value, u64)> {
         // Missing `scope.environment` fields take this engine's environment
-        // (08 §9.1 item 3), so the call reads it and draws again when it
-        // changes.
-        self.read(self.cx.w.environment)?;
-        super::canvas::expand(document, root, scope, self.cx.w.environment_values.as_ref())
+        // (08 §9.1 item 3). The call reads the readouts of the fields its
+        // drawing read, each in its own cell, so it draws again when one of
+        // them changes and never for a field the drawing does not read.
+        let (node, bytes, reads) =
+            super::canvas::expand(document, root, scope, self.cx.w.environment_values.as_ref())?;
+        for path in reads {
+            super::props::global(self.cx, self.g, path)?;
+        }
+        Ok((node, bytes))
     }
 
     fn examples(&mut self, document: &Value, root: &str) -> EvalResult<(Value, u64)> {

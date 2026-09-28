@@ -290,7 +290,7 @@ Değer beklenen tipe atanabilir değilse D2406'dır. Optional bir değer optiona
 | `desen::Size` | `{ width: number, height: number }` | px |
 | `desen::Rect` | `{ x: number, y: number, width: number, height: number }` | px. Engine'in ve `rect()`'in ürettiği bir Rect'in genişliği ve yüksekliği negatif değildir; bir literal negatif olabilir. |
 | `desen::Space` | `screen \| viewport \| world \| local` | |
-| `desen::SpaceRef` | `desen::Space \| thing` | Bir thing o thing'in local space'idir. Her space parametresinin tipidir: `bounds(space)`, `convert(…)`, `position(space)`, `delta(space)`. `thing?` bir argument da kabul edilir (§8.3). `local` ve `world`'ün hangi thing'e göre olduğu [schema/01-geometry-layout](schema/01-geometry-layout.md) G13'tedir. |
+| `desen::SpaceRef` | `desen::Space \| thing` | Bir thing o thing'in local space'idir. Her space parametresinin tipidir: `bounds(space)`, `content(space)`, `convert(…)`, `position(space)`, `delta(space)`. `thing?` bir argument da kabul edilir (§8.3). `local` ve `world`'ün hangi thing'e göre olduğu [schema/01-geometry-layout](schema/01-geometry-layout.md) G13'tedir. |
 | `desen::Flex` | — | `fr` literal'lerinin skaler tipi. Kendi kind class'ıdır; record değildir. |
 | `desen::Track` | `length \| fit \| desen::Flex` | Bir grid track'i. |
 
@@ -337,7 +337,7 @@ Değer beklenen tipe atanabilir değilse D2406'dır. Optional bir değer optiona
 
 - Her alan optional'dır. `none` ya da yazılmamış bir alan, onu taşıyan yerde "üsttekini ya da varsayılanı izle" anlamına gelir. Bu yüzden işaret aygıtı olmaması `pointer: no-pointer` diye yazılır; o zaman `responsive.pointer` readout'u `no-pointer` okur.
 - `locale`, canonical BCP 47 etiketini tutan bir symbol'dür.
-- Shell'in environment mesajları her alanı taşır ([09-engine-publish-security](09-engine-publish-security.md)). `structure.package.environment` ve `desen::Scope.environment` kısmi record taşır: ilkinin eksik alanları host'unkidir, ikincininki `expand`'i çağıran engine'inki ([08-document-editor](08-document-editor.md) §10 madde 8, §9.1 madde 3). Engine yoksa eksik alanlar `DEFAULT_ENVIRONMENT` sabitidir ([07-runtime](07-runtime.md)). Yukarıdaki record'un her alanı `responsive.*` ya da `system.window.*` altındaki aynı adlı readout'un kaynağıdır ([schema/05-motion-responsive-system-structure](schema/05-motion-responsive-system-structure.md)).
+- Shell'in environment mesajları her alanı taşır ([09-engine-publish-security](09-engine-publish-security.md)). `structure.package.environment` ve `desen::Scope.environment` kısmi record taşır: ilkinin eksik alanları host thing'inkidir (viewport'u onun content box'ı), ikincininki `expand`'i çağıran engine'inki ([08-document-editor](08-document-editor.md) §10 madde 8, §9.1 madde 3). İkisinde de `viewport` bir kutu içindir: `safe-area`'sı verilmezse inset'leri sıfırdır. Engine yoksa eksik alanlar `DEFAULT_ENVIRONMENT` sabitidir ([07-runtime](07-runtime.md)). Yukarıdaki record'un her alanı `responsive.*` ya da `system.window.*` altındaki aynı adlı readout'un kaynağıdır ([schema/05-motion-responsive-system-structure](schema/05-motion-responsive-system-structure.md)).
 - Environment mesajı `desen::Environment`'ın dışında işletim sisteminin kullanıcı ayarlarını da taşır: double-click aralığı, key repeat, caret blink, scroll satır boyu gibi ([09-engine-publish-security](09-engine-publish-security.md) §4.5). Bu ayarlar ve eksik olduklarında kullanılan fallback sabitleri [07-runtime](07-runtime.md) §17'dedir.
 
 **Başka bölümlerde tanımlanan engine tipleri**
@@ -969,7 +969,7 @@ thing cart
 ### 14.5 Saflık, `env` ve reaktif konumlar
 
 1. Sonuçlar sadece argument'lara bağlıdır. İki istisna vardır:
-   - *env* işaretli function'lar ayrıca formatlama locale'ini, time zone'u, platformu, owner'ın yazı yönünü ya da (`expand`) engine'in environment'ını okur. Bunlar sürümlü ortam kaynaklarıdır; reaktif okuyucular değiştiklerinde yeniden hesaplanır ([07-runtime](07-runtime.md)). Satırlarda `env: true`'dur.
+   - *env* işaretli function'lar ayrıca formatlama locale'ini, time zone'u, platformu, owner'ın yazı yönünü ya da (`expand`) engine'in environment'ını okur. Bunlar sürümlü ortam kaynaklarıdır; reaktif okuyucular okudukları alanlar değişince yeniden hesaplanır; `expand` çiziminin okuduğu alanlara bağlıdır ([08-document-editor](08-document-editor.md) §9.1 madde 3) ([07-runtime](07-runtime.md)). Satırlarda `env: true`'dur.
    - `now` ve `uid` enjekte edilen saati ve seed'i okur.
 2. `uid()` ve adımsız `now()` reaktif bir konumda (§13.2) D2508'dir. Action slot'larında, `state.local` default'larında ve sample'larda kullanılabilirler. `now(step)` her yerde kullanılabilir.
 

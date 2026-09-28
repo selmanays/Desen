@@ -47,7 +47,7 @@ Durumlar: **açık** (karar bekliyor), **karara bağlandı** (uygulanmadı), **u
 
 **Açığa çıkardığı.**
 - Editöre ait bir çerçeve (kenarlığı ve dolgusuyla) tasarımcının ekranını editörün bir kavramıyla sarar; #1'e ve "editörde özel thing yok" ilkesine aykırıdır. Ekran, tasarımcının kök thing'idir; görünen sınırı kökün kendi görünüşüdür.
-- Ardından önerdiğim görünmez "önizleme penceresi" de aynı hataydı. Canvas'ta sadece tasarımcının thing'leri vardır: kök doğrudan canvas'a çizilir, seçilir, özellikleri görünür; ileride taşınır. Kökün `fill` boyutu penceresini doldurur ve canvas'ta pencere, ekranın önizlendiği ortamın viewport'udur (08 §9.2 `scope.environment`; eksik alanları editor'ün çalıştığı cihazınkidir); bu kökün kendi boyutu olarak çözülür, etrafına kutu konmaz.
+- Ardından önerdiğim görünmez "önizleme penceresi" de aynı hataydı. Canvas'ta sadece tasarımcının thing'leri vardır: kök doğrudan canvas'a çizilir, seçilir, özellikleri görünür; ileride taşınır. Kökün `fill` boyutu penceresini doldurur ve canvas'ta pencere canvas'ın content box'ıdır; editor aynı kutuyu `expand`'e viewport olarak verir (08 §9.3 madde 6). Uydurma bir ekran boyutu yoktur ve etrafına kutu konmaz.
 - Kurucunun modeli: tasarımcı canvas'ta bir thing ekler ve ayarından onu kök ekran yapar. Bu dilin dosya modeline uyar: bir screen, kök thing'i ekran olan bir dosyadır ve onu editörün `create` komutu yazar (08 §8.3). "Bu thing'i ekran yap", düzenleme aşamasında bu komutun arayüzü olabilir.
 - Açık bir model sorusu: kurucu ekranın yanına deneme tasarımları koymak istiyor. Bugün bir screen dosyasında tek bir kök vardır (02); bir sayfanın birden çok üst düzey thing taşıyabilmesi dil ve belge modelinde bir karardır.
 

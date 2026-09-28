@@ -112,7 +112,26 @@ pub trait Host {
     /// `geometry.space.convert`, …) from the last layout. `None` when the
     /// engine has nothing to report: the readout then gives its schema
     /// default, and `convert` its value unchanged (schema/00 §10.5).
-    fn readout_call(&mut self, thing: ThingRef, path: &str, args: &[Value]) -> Option<EvalResult<Value>>;
+    /// `parents` names the parents of mounted things, for one the engine
+    /// has not laid out or listed yet (schema/00 §10.7).
+    fn readout_call(
+        &mut self,
+        thing: ThingRef,
+        path: &str,
+        args: &[Value],
+        parents: &Parents<'_>,
+    ) -> Option<EvalResult<Value>>;
+}
+
+/// The parents of the mounted things, as the runtime holds them.
+pub struct Parents<'a>(&'a World);
+
+impl Parents<'_> {
+    /// The parent of a mounted thing; `None` for a root or a thing that is
+    /// not mounted.
+    pub fn parent(&self, thing: ThingRef) -> Option<ThingRef> {
+        self.0.thing(thing).and_then(|t| t.parent)
+    }
 }
 
 /// A host without layout: every readout call gives its default.
@@ -120,7 +139,13 @@ pub trait Host {
 pub struct NoHost;
 
 impl Host for NoHost {
-    fn readout_call(&mut self, _thing: ThingRef, _path: &str, _args: &[Value]) -> Option<EvalResult<Value>> {
+    fn readout_call(
+        &mut self,
+        _thing: ThingRef,
+        _path: &str,
+        _args: &[Value],
+        _parents: &Parents<'_>,
+    ) -> Option<EvalResult<Value>> {
         None
     }
 }
@@ -190,7 +215,6 @@ impl Runtime {
         let structure = g.cell(Value::Number(0.0));
         let layout_epoch = g.cell(Value::Number(0.0));
         let id_index = g.derived();
-        let environment = g.cell(Value::None);
         let mut nodes = world::NodeKinds::default();
         nodes.insert(id_index, world::NodeKind::IdIndex);
         let w = World {
@@ -210,7 +234,7 @@ impl Runtime {
             layout_epoch,
             id_index,
             globals: BTreeMap::new(),
-            environment,
+            environment_reads: BTreeSet::new(),
             schema_entries: None,
             schema_diagnostics: None,
             package_files: world::PackageFiles::None,
@@ -704,7 +728,7 @@ impl Runtime {
 /// 0 when a cache had the document compiled. No engine calls it, so missing
 /// `scope.environment` fields take DEFAULT_ENVIRONMENT (07 §17).
 pub fn expand(document: &Value, root: &str, scope: &Value) -> EvalResult<(Value, u64)> {
-    canvas::expand(document, root, scope, None)
+    canvas::expand(document, root, scope, None).map(|(node, bytes, _)| (node, bytes))
 }
 
 /// `examples(document, root)` (05 §15.9, 08 §9.5 item 1): the names of the
@@ -727,7 +751,8 @@ impl crate::reactive::Compute<Value, EvalError> for NoCompute {
     }
 }
 
-/// Writes the environment readouts and `desen::Environment`.
+/// Writes the environment readouts, each in its own cell: a value that
+/// reads one field does not recompute when another changes.
 fn write_environment(cx: &mut Cx<'_>, g: &mut G, env: &EnvironmentValues) {
     for (path, value) in globals::environment_readouts(env) {
         match cx.w.globals.get(path).copied() {
@@ -740,8 +765,6 @@ fn write_environment(cx: &mut Cx<'_>, g: &mut G, env: &EnvironmentValues) {
             }
         }
     }
-    let environment = cx.w.environment;
-    transaction::write_kept(cx.w, g, environment, globals::environment_record(env));
     cx.w.environment_values = Some(env.clone());
 }
 
