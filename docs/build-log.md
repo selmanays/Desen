@@ -4,6 +4,10 @@ MVP'nin inşası sırasında yapılanların kısa kaydı. En yeni kayıt en üst
 
 ## 2026-09-28
 
+**20:20 — MVP 1, aşama 0: canvas paket dosyalarını okumuyor.**
+- Canvas'ta forced olmayan `data.package.files` artık boş (`{}`); çizilen bir tasarım, çalışan editor'ün dosyalarını okuyup kendini açamıyor. `data.schema.*` canvas'ı çizen engine'in schema'sı ([08](language/08-document-editor.md) §9.1 madde 3, [schema/00](language/schema/00-model.md) §10 madde 5).
+- Testler: 1342 test geçti; seçim değişimi medyanı yaklaşık 2,9 ms.
+
 **18:40 — E1: açık projede Add ve yazılabilir Properties, sadece bellekte.**
 - Dilde yeni bir document function var: `run-command(document, command, selection)` bir editor komutunu belgeye uygular ve sonraki belgeyi, komutun bıraktığı seçimi ya da reddin nedenini döndürür ([05](language/05-expressions-types-functions.md) §15.9). Komut yeni `desen::Command` değeridir ([08](language/08-document-editor.md) §8.3). Core'un B1a komut modeli üstünde çalışır; ikinci bir komut gerçeklemesi yok. Engine'in taşımadığı komutlar reddediliyor, yok sayılmıyor.
 - Playground belgeyi sadece bununla değiştiriyor. Add tıklanan thing'in içine ya da page'in root'una bir thing doğuruyor; `free` bir parent'ta tıklanan noktaya konuyor. Properties satırları `set` ve `remove` çalıştırıyor, reddin nedeni satırın altında görünüyor. Instance içindeki bir thing template dosyasında düzenleniyor.
