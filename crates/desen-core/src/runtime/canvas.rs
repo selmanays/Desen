@@ -85,12 +85,13 @@ fn record(fields: Vec<(&str, Value)>) -> Value {
 pub(crate) fn expand(document: &Value, root: &str, scope: &Value) -> EvalResult<(Value, u64)> {
     let _nested = Nested::enter()?;
     let scope = read_scope(scope)?;
+    // Drawing a named example is not in this build (mvp-subset.md).
+    if !field(&scope, "example").is_none() {
+        return Err(EvalError::not_implemented("Drawing a named example (`scope.example`)"));
+    }
     let (compiled, bytes) = compile(document)?;
     let program = compiled.program.clone();
-    let def =
-        program.screens.get(root).or_else(|| program.templates.get(root)).copied().ok_or_else(|| {
-            EvalError::new("R7005", format!("`{root}` is no screen or template of the document."))
-        })?;
+    let def = root_def(&program, root)?;
     let axes = program.axes();
     let modes = as_record(&field(&scope, "modes"))
         .map(|modes| {
@@ -134,6 +135,36 @@ pub(crate) fn expand(document: &Value, root: &str, scope: &Value) -> EvalResult<
     let slot = mount::add_slot(&mut cx, g, None, None, def);
     let node = tree(&mut cx, g, slot, &compiled.diagnostics);
     Ok((node, bytes))
+}
+
+/// `examples(document, root)` (05 §15.9): the names of the root's examples
+/// in the order written, `none` for an unnamed one, and the bytes of
+/// canonical text compiled for them as `expand` counts them. A root without
+/// examples, or whose `structure.example` line has a check error and so
+/// drops out of the compiled program (08 §11.1 item 1), has one unnamed
+/// example.
+pub(crate) fn examples(document: &Value, root: &str) -> EvalResult<(Value, u64)> {
+    let (compiled, bytes) = compile(document)?;
+    let program = &compiled.program;
+    let def = root_def(program, root)?;
+    let names: Vec<Value> = match program.def(def).map(|d| d.examples.as_slice()) {
+        Some(examples) if !examples.is_empty() => examples
+            .iter()
+            .map(|e| e.name.as_ref().map_or(Value::None, |name| Value::Symbol(name.clone())))
+            .collect(),
+        _ => vec![Value::None],
+    };
+    Ok((Value::list(names), bytes))
+}
+
+/// The screen or template `root` names; R7005 when there is none.
+fn root_def(program: &Program, root: &str) -> EvalResult<crate::compile::DefId> {
+    program
+        .screens
+        .get(root)
+        .or_else(|| program.templates.get(root))
+        .copied()
+        .ok_or_else(|| EvalError::new("R7005", format!("`{root}` is no screen or template of the document.")))
 }
 
 fn field(record: &Value, name: &str) -> Value {

@@ -163,9 +163,12 @@ const ENGINE_TYPE_TEXTS: &[(&str, &str)] = &[
     ),
     (
         "Scope",
-        "{ environment: Environment, modes: map<symbol>, arguments: map<any>, states: map<any>, \
-         data: map<any>, statuses: map<symbol>, forced: map<map<any>>, now: time, seed: number }",
+        "{ environment: Environment, modes: map<symbol>, arguments: map<any>, example: symbol?, \
+         states: map<any>, data: map<any>, statuses: map<symbol>, forced: map<map<any>>, now: time, \
+         seed: number }",
     ),
+    // A root's named example (08 §9.2, 03 §6).
+    ("Example", "{ name: symbol, arguments: map<any>?, states: map<any>?, forced: map<map<any>>? }"),
 ];
 
 /// The engine types declared with a key (05 §3.3 item 4): name and key field.
@@ -257,6 +260,7 @@ mod tests {
             "Thing",
             "CanvasNode",
             "Scope",
+            "Example",
             "Command",
         ] {
             assert!(types.get(name).is_some(), "{name}");

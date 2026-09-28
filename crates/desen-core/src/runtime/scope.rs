@@ -514,6 +514,10 @@ impl Env for Scope<'_, '_> {
         super::canvas::expand(document, root, scope)
     }
 
+    fn examples(&mut self, document: &Value, root: &str) -> EvalResult<(Value, u64)> {
+        super::canvas::examples(document, root)
+    }
+
     fn run_command(
         &mut self,
         document: &Value,

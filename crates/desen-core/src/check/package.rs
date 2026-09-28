@@ -10,7 +10,7 @@ use super::locate::{TextMap, entry_identity, member_identity};
 use super::model::{DeclKind, FileDoc, Model, ThingInfo, file_docs, member_id, unprinted_file_docs};
 use super::types::Place;
 use super::typing::Typing;
-use super::{At, Checker, Cx, EventTy, Site};
+use super::{At, Checker, Cx, EventTy, Site, list_items, record_entries};
 use crate::diag::{Diagnostic, Edit, EditOp, Fix, sort_and_dedup};
 use crate::syntax::document::{File, FileKind, Member, Package, ThingTree, TypeDecl};
 use crate::syntax::node::Node;
@@ -879,30 +879,62 @@ impl<'a> Checker<'a> {
         }
     }
 
-    /// D3804: a required parameter with no example value and no zero value.
+    /// D3804: a required parameter that an example gives no value and whose
+    /// type has no zero value (03 §6 item 9), once for each example; a root
+    /// without examples is drawn once without arguments.
     fn example_coverage(&mut self, site: Site, info: &ThingInfo<'_>) {
-        let example: Vec<Rc<str>> = match info.thing.property("structure.example").map(|m| &m.value) {
-            Some(Value::Record(r)) => r.iter().map(|(k, _)| k.clone()).collect(),
-            Some(Value::Expr(n)) => match &**n {
-                Node::Record { entries } => entries.iter().map(|(k, _)| k.clone()).collect(),
-                _ => Vec::new(),
-            },
-            _ => Vec::new(),
+        let line = info.thing.property("structure.example").map(|m| &m.value);
+        let items = line.and_then(list_items).unwrap_or_default();
+        // Each example's name and the parameters it gives values.
+        type Given = (Option<Rc<str>>, Vec<Rc<str>>);
+        let examples: Vec<Given> = if items.is_empty() {
+            let given = line.and_then(record_entries).unwrap_or_default();
+            vec![(None, given.into_iter().map(|(k, _)| k).collect())]
+        } else {
+            items
+                .iter()
+                .filter_map(record_entries)
+                .map(|example| {
+                    let get = |name: &str| example.iter().find(|(k, _)| &**k == name).map(|(_, v)| v);
+                    let name = match get("name") {
+                        Some(Value::Symbol(name)) => Some(name.clone()),
+                        _ => None,
+                    };
+                    let given = get("arguments").and_then(record_entries).unwrap_or_default();
+                    (name, given.into_iter().map(|(k, _)| k).collect())
+                })
+                .collect()
         };
         for (index, decl) in info.decls.iter().enumerate() {
-            if decl.kind != DeclKind::Parameter || decl.entry.value.is_some() || example.contains(&decl.name)
-            {
+            if decl.kind != DeclKind::Parameter || decl.entry.value.is_some() {
+                continue;
+            }
+            let missing: Vec<&Option<Rc<str>>> = examples
+                .iter()
+                .filter(|(_, given)| !given.contains(&decl.name))
+                .map(|(name, _)| name)
+                .collect();
+            if missing.is_empty() {
                 continue;
             }
             let ty = self.decl_type(site, index);
             if ty.is_optional() || crate::types::zero_value(&ty, self.types).is_some() {
                 continue;
             }
-            self.report(
-                "D3804",
-                format!("`${}` has no example value and no zero value, so the standalone drawing shows no children.", decl.name),
-                At::Entry(decl.entry),
-            );
+            for name in missing {
+                let drawing = match name {
+                    Some(name) => format!("the example `{name}`"),
+                    None => "the drawing".to_string(),
+                };
+                self.report(
+                    "D3804",
+                    format!(
+                        "`${}` has no example value and no zero value, so {drawing} shows no children.",
+                        decl.name
+                    ),
+                    At::Entry(decl.entry),
+                );
+            }
         }
     }
 

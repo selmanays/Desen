@@ -199,3 +199,38 @@ fn sample_blocks_are_canonical() {
         failures.join("\n\n")
     );
 }
+
+/// A list-form `structure.example` (03 §6) breaks one example per line and
+/// keeps its fields in the order written; the text checks clean.
+#[test]
+fn a_list_example_prints_canonically() {
+    let template = "thing tool-button
+  content.text.value: $label
+  state.local: { $text = \"\" }
+  structure.template: true
+  structure.parameters: { $active: boolean = false, $label: text }
+  structure.example: [
+    { name: inactive, arguments: { label: \"Select\" } },
+    { name: active, arguments: { active: true, label: \"Select\" } },
+    {
+      name: hovered,
+      arguments: { label: \"Select\" },
+      states: { \"tool-button@state.local:$text\": \"x\" },
+      forced: { tool-button: { interaction.pointer.hovered: true } },
+    },
+  ]
+";
+    check_canonical("templates/tool-button.dsn", template).unwrap();
+    let files = [
+        (
+            "package.dsn",
+            "desen 1\n\npackage acme/test\n  version: \"0.0.0\"\n  engine: \"1.0\"\n  entry: home\n",
+        ),
+        ("screens/home.dsn", "thing home\n"),
+        ("templates/tool-button.dsn", template),
+    ];
+    let files: Vec<(String, Vec<u8>)> =
+        files.iter().map(|(p, t)| (p.to_string(), t.as_bytes().to_vec())).collect();
+    let diagnostics = desen_core::check::check_files(&files).1;
+    assert!(diagnostics.is_empty(), "{diagnostics:#?}");
+}

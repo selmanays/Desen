@@ -265,6 +265,12 @@ pub(super) fn call(ev: &mut Eval<'_>, a: &Args<'_, '_>) -> EvalResult<Value> {
             limits::check_nesting(&node)?;
             Ok(node)
         }
+        "examples" => {
+            a.arity(2, 2)?;
+            let (names, bytes) = ev.env.examples(a.value(0)?, a.text(1)?)?;
+            ev.env.step(bytes.div_ceil(16))?;
+            Ok(names)
+        }
         "run-command" => {
             a.arity(2, 3)?;
             let (result, bytes) = ev.env.run_command(a.value(0)?, a.value(1)?, a.optional(2)?)?;
