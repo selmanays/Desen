@@ -601,6 +601,10 @@ pub(crate) struct Canvas {
     pub forced: Record,
     /// The modes the root inherits, by axis.
     pub modes: Record,
+    /// The root's example being drawn (03 §6): its name keys the root's
+    /// copy and its arguments, states and forced readouts come under the
+    /// scope's own (08 §9.1 item 1).
+    pub example: Option<crate::compile::Example>,
     /// A required root parameter found no value: the root has no children.
     pub missing: bool,
 }
