@@ -4,6 +4,17 @@ Kurucunun sorgulamasıyla ortaya çıkan önemli konular. Her soru neyi açığa
 
 Durumlar: **açık** (karar bekliyor), **karara bağlandı** (uygulanmadı), **uygulanıyor**, **kapandı**.
 
+## 2026-09-28 — Ekranı taşıyan bir editör çerçevesi olabilir mi?
+
+**Soru.** Canvas'ta ekranın etrafına editörün kendi çerçevesi mi konmalı, yoksa ekranı taşıyan kutu tasarımcının eklediği bir thing mi olmalı?
+
+**Açığa çıkardığı.**
+- Editöre ait bir çerçeve (kenarlığı ve dolgusuyla) tasarımcının ekranını editörün bir kavramıyla sarar; #1'e ve "editörde özel thing yok" ilkesine aykırıdır. Ekran, tasarımcının kök thing'idir; görünen sınırı kökün kendi görünüşüdür.
+- Kalan tek şey önizleme penceresidir: `fill` bir kök uygulamada penceresini doldurur; canvas'ta o pencere, ekranın önizlendiği ortamdır (08 §9.2 `scope.environment`, varsayılanı 1280×800). Görünmezdir, seçilmez, tasarımın parçası değildir.
+- Kurucunun modeli: tasarımcı canvas'ta bir thing ekler ve ayarından onu kök ekran yapar. Bu dilin dosya modeline uyar: bir screen kök thing'i ekran olan bir dosyadır ve onu editörün `create` komutu yazar (08 §8.3). "Bu thing'i ekran yap", düzenleme aşamasında bu komutun arayüzü olabilir; önizleme penceresinin boyutu da o zaman ekranın bir önizleme ayarı olabilir.
+
+**Durum.** Açık; çerçeve kaldırıldı, önizleme penceresi kaldı. Ekran kurma akışı düzenleme aşamasında ele alınacak.
+
 ## 2026-09-28 — Desen tvOS'ta, watchOS'ta, hatta saatte çalışabilir mi?
 
 **Soru.** Apple'ın diğer sistemleri için ayrı shell'ler mi gerekir; bir Desen uygulaması, hatta Desen editörü Apple saatinde açılabilir mi?
