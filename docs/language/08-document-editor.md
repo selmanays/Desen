@@ -643,7 +643,7 @@ Mount edilmiş bir thing'in runtime identity'si belge identity'sini genişletir.
 ### 8.2 Page'ler ve seçim
 
 1. **Page.** Her screen ve her template kendi page'idir. Bir page'in canvas'ı root'unun açılmış ağacını her örneği için bir kez çizer (§9.5, [03](03-things.md) §6); örneği olmayan bir root, parameter değerlerini [03](03-things.md) §6 madde 9'un sırasıyla alarak bir kez çizilir.
-2. Açılışta entry screen açılır; entry yoksa ada göre ilk page; page yoksa hiçbiri. Açık page silinirse hiçbir page açık kalmaz ve seçim `none` olur.
+2. Açılışta entry screen açılır; entry yoksa ada göre ilk page; page yoksa hiçbiri. Bu açılış page'idir. Açık page silinirse açılış page'i açılır ve seçim `none` olur; `run-command` bunu `page: none` olarak verir ([05](05-expressions-types-functions.md) §15.9).
 
    > Geçici: Madde 1 ve 2, Desen Editor tasarlanana kadar geçici UX davranışlarıdır (§8.1 madde 6).
 3. **Seçim** en çok bir node'dur: açık page'in bir canvas node'u (runtime identity'siyle, §6.2), bir belge thing'i (belge identity'siyle, §6.1), bir declaration node'u (bir type, bir contract üyesi, bir collection, bir sample ya da manifest) veya `none`. Belge thing'i seçimi canvas node'u olmayan thing'ler içindir: kaynağı editor'de boş olan bir `structure.each`'in, mount edilmemiş bir ancestor'ın ya da çözülmeyen bir instance'ın altındakiler (§9.1).
@@ -908,6 +908,8 @@ Her komut parametresinin değeri, engine'in o anki belgeden ve `data.schema`'dan
    | collection, entry | `var(c.e)` referansları |
    | asset | bare adlar |
    | page | dosya adı (D6004); örnek yollarının ilk adımı |
+
+   **Page root'u.** Bir page'in root thing'ini yeniden adlandırmak page'i yeniden adlandırmaktır: root'un adı dosyanın adıdır (D6004). Bu yüzden `rename`'in hedefi page'dir ve tablonun page ve screen satırları uygulanır.
 
    Son yayınlanan version'da var olan bir item'ı yeniden adlandırmak ayrıca bir rename satırı yazar ([02](02-package.md) §5.5).
 
