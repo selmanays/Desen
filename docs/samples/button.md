@@ -35,14 +35,14 @@ thing button
   appearance.border.color: var(color.border)
   appearance.border.radius: $metrics.radius
   // focus ring: two spread shadows outside the layout; focus-visible is keyboard-only
-  appearance.effect.shadow: self.interaction.focus.focus-visible ? [{ spread: 2, color: var(color.surface) }, { spread: 4, color: var(color.focus) }] : none
+  appearance.effect.shadow: self.interaction.focus.focus-visible == true ? [{ spread: 2, color: var(color.surface) }, { spread: 4, color: var(color.focus) }] : none
   // Enter and Space arrive here as a keyboard click (C1); a disabled button gets no click
   interaction.pointer.click: if not $loading then emit press
   interaction.focus.focusable: $enabled
   interaction.cursor: not $enabled ? default : $loading ? progress : pointer
   // status priority: disabled > loading > pressed > hover > default
   state.derived: {
-    $status = not $enabled ? disabled : $loading ? loading : self.interaction.pointer.pressed ? pressed : self.interaction.pointer.hovered ? hover : default,
+    $status = not $enabled ? disabled : $loading ? loading : self.interaction.pointer.pressed == true ? pressed : self.interaction.pointer.hovered == true ? hover : default,
     $metrics = match $size {
       sm: {
         height: 28,
@@ -449,7 +449,7 @@ Bu tabloya özel:
 | 17 | Sonraki entry? (Choice) → state adı (text model) | `add entry`, `finish` | `add entry` → `status` | — |
 | 18 | Değerin türü? (Choice) | `constant`, `design variable`, `state or parameter`, `runtime value`, `thing reference`, `operator`, `function`, `condition`, `match`, `text template`, `new list`, `new record` | `condition` | — |
 | 19 | Status değerleri (text model) | — | `disabled`, `loading`, `pressed`, `hover`, `default` | — |
-| 20 | 4 koşul ve 5 dal (Choice) | conditions: boolean parameters, runtime values, `operator` (`not`, `and`, `or`); branches: the 5 new symbols, `condition` | `not $enabled ? disabled : $loading ? loading : self.interaction.pointer.pressed ? pressed : self.interaction.pointer.hovered ? hover : default` | — |
+| 20 | 4 koşul ve 5 dal (Choice) | conditions: boolean parameters, runtime values, `operator` (`not`, `and`, `or`, `==`); branches: the 5 new symbols, `condition` | `not $enabled ? disabled : $loading ? loading : self.interaction.pointer.pressed == true ? pressed : self.interaction.pointer.hovered == true ? hover : default` | — |
 | 21 | Sonraki entry? → state adı (text model); tür → konu (Choice ×2) | `add entry`, `finish`; kinds as #18; `$size`, `$variant`, `$content`, `$loading`, `$enabled`, `$status` | `add entry` → `metrics`; `match` → `$size` | — |
 | 22 | Sonraki kol? → desen → değerin türü (Choice ×3) | `add arm`, `finish`; `sm`, `md`, `lg`; kinds as #18 | `add arm` → `sm` → `new record` | — |
 | 23 | Record alanları (text model) | — | `height`, `padding-x`, `icon`, `font-size`, `gap`, `radius` | — |
@@ -480,7 +480,7 @@ Bu tabloya özel:
 | 48 | Property (Choice ×3); koşul (Choice) | same as #29–39; border width `1` | `appearance` → `border` → `width`; `$variant == secondary`; `1` : `none` | `set(appearance.border.width, $variant == secondary ? 1 : none)` |
 | 49 | Property (Choice ×3); değer (Choice ×2) | 16 color variables | `appearance` → `border` → `color`; `design variable` → `var(color.border)` | `set(appearance.border.color, var(color.border))` |
 | 50 | Property (Choice ×3); değer (Choice ×2) | same as #29–39 | `appearance` → `border` → `radius`; `$metrics.radius` | `set(appearance.border.radius, $metrics.radius)` |
-| 51 | Property (Choice ×3); koşul, liste ve 2 record (Choice) | runtime values; `new list`; `new record` with the `Shadow` fields of `data.schema`; space steps; color variables | `appearance` → `effect` → `shadow`; `self.interaction.focus.focus-visible`; `[{ spread: 2, color: var(color.surface) }, { spread: 4, color: var(color.focus) }]` : `none` | `set(appearance.effect.shadow, self.interaction.focus.focus-visible ? [{…}, {…}] : none)` |
+| 51 | Property (Choice ×3); koşul, liste ve 2 record (Choice) | runtime values; `new list`; `new record` with the `Shadow` fields of `data.schema`; space steps; color variables | `appearance` → `effect` → `shadow`; `self.interaction.focus.focus-visible == true`; `[{ spread: 2, color: var(color.surface) }, { spread: 4, color: var(color.focus) }]` : `none` | `set(appearance.effect.shadow, self.interaction.focus.focus-visible == true ? [{…}, {…}] : none)` |
 | 52 | Property (Choice ×2); koşul (Choice) | opacity `0`, `0.4`, `1` | `existence` → `opacity`; `$enabled ? 1 : 0.4` | `set(existence.opacity, $enabled ? 1 : 0.4)` |
 | 53 | Property (Choice ×2); değer (Choice ×2) | boolean parameters | `existence` → `enabled`; `$enabled` | `set(existence.enabled, $enabled)` |
 | 54 | Property (Choice ×3); değer (Choice ×2) | boolean parameters and states | `interaction` → `focus` → `focusable`; `$enabled` | `set(interaction.focus.focusable, $enabled)` |

@@ -147,6 +147,21 @@ fn every_line_of_a_valid_package_passes_check_value() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
+#[test]
+fn all_documented_sample_packages_pass_the_checker() {
+    let mut samples = sample_packages(&repo().join("docs/samples"));
+    complete(&mut samples);
+    assert!(!samples.is_empty());
+    let mut failures = Vec::new();
+    for (name, files) in samples {
+        let (_, diagnostics) = check_files(&files);
+        if diagnostics.iter().any(Diagnostic::is_error) {
+            failures.push(format!("{name}:\n{}", show(&diagnostics)));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
 /// The `.dsn` blocks of each sample page with the files they name (the
 /// block conventions of tests/roundtrip.rs); a later block of a path wins.
 fn sample_packages(dir: &Path) -> Vec<Sample> {

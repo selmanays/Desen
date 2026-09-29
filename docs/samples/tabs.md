@@ -97,13 +97,13 @@ thing tab
   identity.id: $id
   layout.distribution.padding.horizontal: 12
   layout.distribution.padding.vertical: 8
-  appearance.fill.color: self.interaction.pointer.hovered and self.existence.enabled != false and not self.manipulation.selected ? #F5F5F5 : none
+  appearance.fill.color: self.interaction.pointer.hovered == true and self.existence.enabled != false and self.manipulation.selected == false ? #F5F5F5 : none
   appearance.border.radius: 6
-  appearance.effect.shadow: self.interaction.focus.focus-visible ? [{ color: #0D99FF, spread: 2 }] : none
+  appearance.effect.shadow: self.interaction.focus.focus-visible == true ? [{ color: #0D99FF, spread: 2 }] : none
   content.text.value: $label
-  content.text.weight: self.manipulation.selected ? 600 : 400
+  content.text.weight: self.manipulation.selected == true ? 600 : 400
   content.text.size: 14
-  content.text.fill: match { self.existence.enabled == false: #B3B3B3, self.manipulation.selected: #111111, _: #666666 }
+  content.text.fill: match { self.existence.enabled == false: #B3B3B3, self.manipulation.selected == true: #111111, _: #666666 }
   interaction.focus.focusable: true
   interaction.cursor: self.existence.enabled != false ? pointer : default
   manipulation.selectable: true
@@ -232,7 +232,7 @@ Bu tabloya özel:
 | 14 | Yol (Choice ×3) → tür → hangisi (Choice ×2) | `constant`, `state or parameter`, `runtime value`, `condition`, `match`, …; `$id`, `$label` | `set` → `identity` → `id`; `state or parameter` → `$id` | `set(identity.id, $id)` |
 | 15 | Yol (Choice ×3) → tür → değer (Choice ×2) | `constant`, `runtime value`, `condition`, …; `true`, `false` | `set` → `manipulation` → `selectable`; `constant` → `true` | `set(manipulation.selectable, true)` |
 | 16 | Yol (Choice ×4) → tür → değer (Choice ×2) | `focusable`, `autofocus`, `focus-order`, `focus-scope`, `focused`; `true`, `false` | `set` → `interaction` → `focus` → `focusable`; `constant` → `true` | `set(interaction.focus.focusable, true)` |
-| 17 | Yol (Choice ×3) → tür (Choice) → koşul (Choice ×4) | `pointer`, `gesture`, `keyboard`, `focus`, `cursor`; `constant`, `runtime value`, `condition`, `match`; boolean values only | `set` → `interaction` → `cursor`; `condition`; `runtime value` → `self` → `existence` → `enabled` | — |
+| 17 | Yol (Choice ×3) → tür (Choice) → koşul (Choice ×4) | `pointer`, `gesture`, `keyboard`, `focus`, `cursor`; `constant`, `runtime value`, `condition`, `match`; boolean values only | `set` → `interaction` → `cursor`; `condition`; `runtime value` → `self` → `existence` → `enabled`; `!= false` | — |
 | 18 | true dalı ∥ false dalı: tür → değer (Choice ×2 ∥ Choice ×2) | `constant`, …; `default`, `pointer`, … | `constant` → `pointer` ∥ `constant` → `default` | `set(interaction.cursor, self.existence.enabled != false ? pointer : default)` |
 | 19 | Yol (Choice ×5) → tür → değer (Choice ×2) | `gap`, `padding`, `alignment`, `justification`, `distribution`; `padding`'in kendisi, `horizontal`, `vertical`, `top`, `end`, `bottom`, `start`; `constant`, …; spacing scale: `0`, `4`, `8`, `12`, `16`, `24`, … | `set` → `layout` → `distribution` → `padding` → `horizontal`; `constant` → `12` | `set(layout.distribution.padding.horizontal, 12)` |
 | 20 | 19'un aynısı | as in 19 | `set` → `layout` → `distribution` → `padding` → `vertical`; `constant` → `8` | `set(layout.distribution.padding.vertical, 8)` |
@@ -244,26 +244,26 @@ Bu tabloya özel:
 | 26 | Değerin türü? (Choice) | `constant`, `design variable`, `state or parameter`, `runtime value`, `condition`, `match`, `operator`, `function` | `condition` | — |
 | 27 | Koşulun türü → operatör (Choice ×2) | `runtime value`, `state or parameter`, `operator`; `and`, `or`, `not`, `==`, `!=`, … | `operator` → `and` | — |
 | 28 | 1. operand: tür → thing (Choice ×2) | `runtime value`, `state or parameter`, `operator`; `self` | `runtime value` → `self` | — |
-| 29 | 1. operand: alan → grup → property (Choice ×3) | boolean values only: `existence`, `interaction`, `manipulation`; `pointer`, `focus`; `hovered`, `pressed` | `interaction` → `pointer` → `hovered` | — |
+| 29 | 1. operand: alan → grup → property (Choice ×3) | boolean values only: `existence`, `interaction`, `manipulation`; `pointer`, `focus`; `hovered`, `pressed` | `interaction` → `pointer` → `hovered`; `== true` | — |
 | 30 | Sonraki operand? (Choice) | `add operand`, `finish` | `add operand` | — |
-| 31 | 2. operand (Choice ×4) | as in 28–29 | `runtime value` → `self` → `existence` → `enabled` | — |
+| 31 | 2. operand (Choice ×4) | as in 28–29 | `runtime value` → `self` → `existence` → `enabled`; `!= false` | — |
 | 32 | Sonraki operand? (Choice) | as in 30 | `add operand` | — |
-| 33 | 3. operand: tür → operatör (Choice ×2) | `runtime value`, `state or parameter`, `operator`; `not`, … | `operator` → `not` | — |
-| 34 | `not`'un operand'ı (Choice ×4) | as in 28–29 | `runtime value` → `self` → `manipulation` → `selected` | — |
+| 33 | 3. operand: tür → operatör (Choice ×2) | `runtime value`, `state or parameter`, `operator`; `not`, … | `operator` → `==` | — |
+| 34 | Karşılaştırmanın iki operand'ı (Choice ×5) | as in 28–29 | `runtime value` → `self` → `manipulation` → `selected`; `false` | — |
 | 35 | Sonraki operand? (Choice) | as in 30 | `finish` | — |
-| 36 | true dalı ∥ false dalı: tür → değer (Choice ×2 ∥ Choice ×2) | `constant`, `design variable`, …; color variables: `color.hover`, `color.accent`, `color.border-subtle`, …; `none` | `design variable` → `color.hover` ∥ `constant` → `none` | `set(appearance.fill.color, self.interaction.pointer.hovered and self.existence.enabled != false and not self.manipulation.selected ? var(color.hover) : none)` |
-| 37 | Yol (Choice ×4) → tür (Choice) → koşul (Choice ×5) | `shadow`, `blur`, `backdrop-blur`, …; `constant`, `condition`, …; boolean values only | `set` → `appearance` → `effect` → `shadow`; `condition`; `runtime value` → `self` → `interaction` → `focus` → `focus-visible` | — |
+| 36 | true dalı ∥ false dalı: tür → değer (Choice ×2 ∥ Choice ×2) | `constant`, `design variable`, …; color variables: `color.hover`, `color.accent`, `color.border-subtle`, …; `none` | `design variable` → `color.hover` ∥ `constant` → `none` | `set(appearance.fill.color, self.interaction.pointer.hovered == true and self.existence.enabled != false and self.manipulation.selected == false ? var(color.hover) : none)` |
+| 37 | Yol (Choice ×4) → tür (Choice) → koşul (Choice ×5) | `shadow`, `blur`, `backdrop-blur`, …; `constant`, `condition`, …; boolean values only | `set` → `appearance` → `effect` → `shadow`; `condition`; `runtime value` → `self` → `interaction` → `focus` → `focus-visible`; `== true` | — |
 | 38 | true dalı ∥ false dalı: tür (Choice ∥ Choice) | `new list`, `constant` (`none`), … | `new list` ∥ `constant` → `none` | — |
-| 39 | 1. item: `new record` → alanlar (`add field` / `finish`) → `color` ∥ `spread` (Choice ∥ Choice) → Sonraki item? (Choice) | shadow fields: `color`, `x`, `y`, `blur`, `spread`, `inset`; color variables ∥ spread scale: `0`, `1`, `2`, `4`, …; `add item`, `finish` | `color`, `spread`; `color.accent` ∥ `2`; `finish` | `set(appearance.effect.shadow, self.interaction.focus.focus-visible ? [{ color: var(color.accent), spread: 2 }] : none)` |
+| 39 | 1. item: `new record` → alanlar (`add field` / `finish`) → `color` ∥ `spread` (Choice ∥ Choice) → Sonraki item? (Choice) | shadow fields: `color`, `x`, `y`, `blur`, `spread`, `inset`; color variables ∥ spread scale: `0`, `1`, `2`, `4`, …; `add item`, `finish` | `color`, `spread`; `color.accent` ∥ `2`; `finish` | `set(appearance.effect.shadow, self.interaction.focus.focus-visible == true ? [{ color: var(color.accent), spread: 2 }] : none)` |
 | 40 | Yol (Choice ×4) → tür → hangisi (Choice ×2) | `value`, `font`, `weight`, `size`, `fill`, …; `constant`, `state or parameter`, …; `$id`, `$label` | `set` → `content` → `text` → `value`; `state or parameter` → `$label` | `set(content.text.value, $label)` |
 | 41 | Yol (Choice ×4) → tür → değer (Choice ×2) | font size scale: `12`, `14`, `16`, `20`, … | `set` → `content` → `text` → `size`; `constant` → `14` | `set(content.text.size, 14)` |
-| 42 | Yol (Choice ×4) → tür (Choice) → koşul (Choice ×4) | `constant`, `condition`, …; boolean values only | `set` → `content` → `text` → `weight`; `condition`; `runtime value` → `self` → `manipulation` → `selected` | — |
-| 43 | true dalı ∥ false dalı (Choice ∥ Choice) | weight scale: `400`, `500`, `600`, `700` | `600` ∥ `400` | `set(content.text.weight, self.manipulation.selected ? 600 : 400)` |
+| 42 | Yol (Choice ×4) → tür (Choice) → koşul (Choice ×4) | `constant`, `condition`, …; boolean values only | `set` → `content` → `text` → `weight`; `condition`; `runtime value` → `self` → `manipulation` → `selected`; `== true` | — |
+| 43 | true dalı ∥ false dalı (Choice ∥ Choice) | weight scale: `400`, `500`, `600`, `700` | `600` ∥ `400` | `set(content.text.weight, self.manipulation.selected == true ? 600 : 400)` |
 | 44 | Yol (Choice ×4) → tür → konu (Choice ×2) | `design variable`, `condition`, `match`, …; `no subject`, `state or parameter`, `runtime value` | `set` → `content` → `text` → `fill`; `match` → `no subject` | — |
-| 45 | 1. kol: koşul (Choice ×6) | boolean values only, `operator` | `operator` → `not` → `runtime value` → `self` → `existence` → `enabled` | — |
+| 45 | 1. kol: koşul (Choice ×6) | boolean values only, `operator` | `operator` → `==` → `runtime value` → `self` → `existence` → `enabled`; `false` | — |
 | 46 | 1. kol: değer (Choice) → Sonraki kol? (Choice) | color variables; `add arm`, `finish` | `color.text-disabled` → `add arm` | — |
-| 47 | 2. kol: koşul (Choice ×4) → değer (Choice) → Sonraki kol? (Choice) | as in 45–46 | `runtime value` → `self` → `manipulation` → `selected`; `color.text`; `finish` | — |
-| 48 | `_` kolu: değer (Choice) | color variables | `color.text-secondary` | `set(content.text.fill, match { self.existence.enabled == false: var(color.text-disabled), self.manipulation.selected: var(color.text), _: var(color.text-secondary) })` |
+| 47 | 2. kol: koşul (Choice ×4) → değer (Choice) → Sonraki kol? (Choice) | as in 45–46 | `runtime value` → `self` → `manipulation` → `selected`; `== true`; `color.text`; `finish` | — |
+| 48 | `_` kolu: değer (Choice) | color variables | `color.text-secondary` | `set(content.text.fill, match { self.existence.enabled == false: var(color.text-disabled), self.manipulation.selected == true: var(color.text), _: var(color.text-secondary) })` |
 | 49 | Yol (Choice ×3) → tür → değer (Choice ×2) | `role`, `label`, `state`, `relations`, …; `button`, `tab`, `tablist`, `tabpanel`, … | `set` → `accessibility` → `role`; `constant` → `tab` | `set(accessibility.role, tab)` |
 | 50 | Yol (Choice ×4) → tür → id türü (Choice ×2) → 1. parça ∥ 2. parça (Choice ∥ Choice) | `controls`, `labelled-by`, `described-by`, `owns`; `constant`, `thing reference`; `text template`, `state or parameter`; `$id`, `$label`, `constant` | `set` → `accessibility` → `relations` → `controls`; `thing reference` → `text template`; `$id` ∥ `constant` | — |
 | 51 | 2. parça: değer (Choice) → text model | `generate with text model`, package texts | `generate with text model` → `"-panel"` | `set(accessibility.relations.controls, @{"{$id}-panel"})` |

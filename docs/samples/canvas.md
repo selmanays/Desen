@@ -203,7 +203,7 @@ thing canvas
           // a press on a handle never starts a marquee
           interaction.pointer.press(primary): stop
           // moves this edge of the node by the delta and keeps the node at least 1 × 1
-          interaction.pointer.move: if self.interaction.pointer.captured then [
+          interaction.pointer.move: if self.interaction.pointer.captured == true then [
             let $node = $document[tree id: $nodeId],
             let $delta = event.delta(@{$nodeId}.parent ?? @world),
             if $node != none then [
@@ -477,7 +477,7 @@ Bu tabloya özel:
 | 82 | `<node>`: `new record` → `Node` field'ları, sonra ×5 `properties` key'i: ontology ağacı (#7–8 gibi) → değer | fields of `Node`: `id`, `properties`, `children`; keys from the property tree; `event.moved` | `id: $id`, `children: []`, `geometry.position.x: $draft.x`, `geometry.position.y: $draft.y`, `geometry.size.width: event.moved ? $draft.width : 100`, `geometry.size.height: event.moved ? $draft.height : 100`, `appearance.fill.color: #D9D9D9` | part of #81 |
 | 83 | Hangi page?, sonra `events.custom` (event adı ve payload alanları text model), sonra press → `if` → `action list` | pages; custom events: `pick`; `emit`, `stop`, … | `node-view`; `[pick: { id: text, shift: boolean }]`; `if $pickable then [emit pick { id: $node.id, shift: event.modifiers.shift }, stop]` | `open(node-view)`, `select(node-view)`, `set(events.custom, [pick: { id: text, shift: boolean }])`, `set(interaction.pointer.press(primary), if $pickable then [emit pick { … }, stop])` |
 | 84 | Hangi page?, Hangi thing? (belge thing'i: `$document` boşken canvas node'u yok), sonra `events.on.pick`: `action list` | pages; things; `event` fields: `id`, `shift` | `canvas`, `node`; `[if event.shift then toggle event.id in $selection else if event.id not in $selection then set $selection = [event.id], set $moving = true]` | `open(canvas)`, `select(node)`, `set(events.on.pick, […])` |
-| 85 | Hangi thing? (belge thing'i), sonra `interaction.pointer.press(primary)` → `stop`; `interaction.pointer.move`: `if` → `runtime value` koşulu → `let`'li bir `action list` | things; `self.interaction.pointer.captured`; members of `$edge`; functions `min`, `max`, `merge` | `handle`; `stop`; `if self.interaction.pointer.captured then [let $node = $document[tree id: $nodeId], let $delta = event.delta(@{$nodeId}.parent ?? @world), if $node != none then […]]` (moves that edge of the node by `$delta`, at least `1` × `1`) | `select(handle)`, `set(interaction.pointer.press(primary), stop)`, `set(interaction.pointer.move, if self.interaction.pointer.captured then […])` |
+| 85 | Hangi thing? (belge thing'i), sonra `interaction.pointer.press(primary)` → `stop`; `interaction.pointer.move`: `if` → `runtime value` koşulu → `let`'li bir `action list` | things; `self.interaction.pointer.captured`; members of `$edge`; functions `min`, `max`, `merge` | `handle`; `stop`; `if self.interaction.pointer.captured == true then [let $node = $document[tree id: $nodeId], let $delta = event.delta(@{$nodeId}.parent ?? @world), if $node != none then […]]` (moves that edge of the node by `$delta`, at least `1` × `1`) | `select(handle)`, `set(interaction.pointer.press(primary), stop)`, `set(interaction.pointer.move, if self.interaction.pointer.captured == true then […])` |
 | 86 | Bitti mi? (Noul ×12 ∥ Score) | — | all above the threshold | — |
 | 87 | Hangi işlem? (Choice) | same as #10 | `done` | — |
 

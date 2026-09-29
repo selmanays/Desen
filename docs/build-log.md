@@ -4,20 +4,24 @@ MVP'nin inşası sırasında yapılanların kısa kaydı. En yeni kayıt en üst
 
 ## 2026-09-30
 
-**02:53 — Spec örneklerinin gerçek checker kapısı.**
+**02:52 — Bütün örnek package'ları için zorunlu geçerlilik.**
+- Optional boolean gözlemleri örnek kaynaklarda ve replay tablolarında açık karşılaştırılır. Eski satır kapsam testi hatalı package'ı atlayabiliyordu; yeni test bütün örnek package'larının checker'dan hatasız geçmesini zorunlu tutar. Mevcut satır sayısı eşiği değiştirilmedi.
+- Architecture ajanı sekiz hata türünü bağımsız inceledi. Yeni assertion 1955400 tabanında D2303 ile kırıldı; güncel kaynaklarla geçti. İlk örnek düzeltmesi toplu kapıdan geçti; son bütün örnek package testi ikinci toplu kapıda da geçti, metin ayıklamasının son kapısı ayrı sürüyor.
+
+**02:52 — Spec örneklerinin gerçek checker kapısı.**
 - Normatif dil ve genel dil belgesindeki 99 kod örneği gerçek checker'dan geçer; tam dosya, type ve kapsam gerektiren parçaların bağlamı açık fixture kayıtlarında tutulur. Bilinmeyen fence türü ve girintili örnek sessizce atlanmaz.
 - Eski key("Enter") örnekleri açık press ile düzeltildi; düzenleme/drop izinleri ve approaching açıklaması güncel yokluk kuralıyla eşzamanlı hale getirildi. Bütün değişen cümleler commit gövdesinde listelenir.
 - Root ajanının bağımsız incelemesi ilk tarayıcıda atlanan girintili örnekleri buldu; bu açık kapanınca sekiz hata türü onaylandı. Eski Enter ve girintili key örneği mutation testinde D2701 ile kırıldı; 99 örnek geçti. Toplu kapı `/tmp/desen-gate-review-fixes-final.log` içinde geçti.
 
-**02:52 — Kurucu kararlarının ve kaçırılan kuralların kaydı.**
+**02:50 — Kurucu kararlarının ve kaçırılan kuralların kaydı.**
 - Üç kararın kurucuya ait olduğu founder-questions'ta açık yazılır. Sekiz olay filtresinin örtük seçimi ve fill→fit dönüşümünün gözden kaçması lessons'a eklenir; mvp'nin eski ölçüm ve ayıklama durumu güncellenir.
 - Root ajanı sekiz hata türünü bağımsız inceledi. Belge aşaması ürün davranışı değiştirmez; toplu kapı `/tmp/desen-gate-review-fixes-final.log` içinde geçti.
 
-**02:51 — Sticky kenarlarının tasarımdan okunması.**
+**02:50 — Sticky kenarlarının tasarımdan okunması.**
 - Sticky için üst kenar seçen motor kararı kaldırıldı. Altı edge ve offset açık property'lerden gelir; edge eksikse ortak R7019 ilişki uyarısı verilir ve sticky yer değiştirmesi yapılmaz. Yazılmamış sayısal offset sıfır etki taşır, ham değer yazılmaz.
 - Root ajanı sekiz hata türünü bağımsız inceledi ve onayladı. Beş regresyon eski tabanda kırıldı; schema/katalog, layout ve engine testleri geçti. Toplu kapı `/tmp/desen-gate-review-fixes-final.log` içinde geçti; hız bütçeleri son aşamada ölçülecek.
 
-**02:51 — Yazılmamış focusable kararının kaldırılması.**
+**02:50 — Yazılmamış focusable kararının kaldırılması.**
 - `focusable` yoksa ham ve etkili değer atanmamış kalır; yalnız tasarımın açık `auto` seçimi editable text koşuluna göre çözülür. Statik erişilebilirlik denetimi dinamik bir input türünü uydurmaz.
 - Root ajanı sekiz hata türünü bağımsız inceledi; üç regresyon önceki tabanda kırıldı, güncel core ve örnek kontrolleri geçti. Toplu kapı `/tmp/desen-gate-review-fixes-final.log` içinde geçti; genel süre ölçümleri son toplu aşamada.
 

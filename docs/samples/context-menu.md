@@ -104,7 +104,7 @@ thing menu
       state.derived: { $highlighted = self.interaction.focus.focused == true or $openPath[$level] == $item.id }
       // hover intent: the highlight follows the pointer at once, the submenu 150ms later;
       // rows crossed on the way to the open submenu are skipped
-      logic.when(self.interaction.pointer.hovered and not $aiming): [
+      logic.when(self.interaction.pointer.hovered == true and not $aiming): [
         focus self,
         cancel $hoverTimer,
         set $hoverTimer = after 150ms do set $openPath = slice($openPath, 0, $level) + ($item.children ? [$item.id] : []),
@@ -505,7 +505,7 @@ Bu tabloya özel:
 | 91 | `key("Escape", press)`: `if` → `$level == 0` → `if` → `function` `count` → `== 0` → `emit` → `dismiss`; `else` → list: `focus` → `thing reference` `@{…}` → `function` `last`; `set $openPath` → `function` `slice` | — | `if $level == 0 then if count($openPath) == 0 then emit dismiss else [focus @{last($openPath)}, set $openPath = slice($openPath, 0, count($openPath) - 1)]` | `set(interaction.keyboard.key("Escape", press), …)` |
 | | **row**'un handler'ları ve popup ilişkisi | | | |
 | 92 | `select`; `accessibility` → `relations` → `controls` (thing) | canvas nodes; `@submenu`, `@icon`, … | `entry["cut"]/row`; `@submenu` | `select(entry["cut"]/row)`, `set(accessibility.relations.controls, @submenu)` |
-| 93 | `logic` → `when`: koşul `and` → `self.interaction.pointer.hovered` → `not` → `$aiming`; değer: `focus` → `self`, `cancel` → `$hoverTimer`, `set $hoverTimer` → `after` → duration → `set $openPath` → `function` `slice` + `operator` `+` → `condition` | duration `100ms`, `150ms`, `200ms` | `[focus self, cancel $hoverTimer, set $hoverTimer = after 150ms do set $openPath = slice($openPath, 0, $level) + ($item.children ? [$item.id] : [])]` | `set(logic.when(self.interaction.pointer.hovered and not $aiming), …)` |
+| 93 | `logic` → `when`: koşul `and` → `self.interaction.pointer.hovered == true` → `not` → `$aiming`; değer: `focus` → `self`, `cancel` → `$hoverTimer`, `set $hoverTimer` → `after` → duration → `set $openPath` → `function` `slice` + `operator` `+` → `condition` | duration `100ms`, `150ms`, `200ms` | `[focus self, cancel $hoverTimer, set $hoverTimer = after 150ms do set $openPath = slice($openPath, 0, $level) + ($item.children ? [$item.id] : [])]` | `set(logic.when(self.interaction.pointer.hovered == true and not $aiming), …)` |
 | 94 | `interaction` → `keyboard` → `key`: tuş → `if` → `$item.children != none` → list: `set $openPath`, `focus` → `@submenu` | `ArrowUp`, `ArrowDown`, `ArrowStart`, `ArrowEnd`, `ArrowLeft`, `ArrowRight`, `Enter`, `Escape`, … | `"ArrowEnd"`: `if $item.children != none then [set $openPath = slice($openPath, 0, $level) + [$item.id], focus @submenu]` | `set(interaction.keyboard.key("ArrowEnd", press), …)` |
 | 95 | 94 gibi; focus hedefi `thing reference` `@{…}` | — | `"ArrowStart"`: `if $level > 0 then [focus @{$openPath[$level - 1]}, set $openPath = slice($openPath, 0, $level - 1)]` | `set(interaction.keyboard.key("ArrowStart", press), …)` |
 | 96 | `interaction.pointer.click`: 94'ün `if`'i, `else` → `emit` → `choose` → payload `id` → `$item.id` | custom events in scope: `choose`, `dismiss` | `if $item.children != none then [ … ] else emit choose { id: $item.id }` | `set(interaction.pointer.click, …)` |

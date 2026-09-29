@@ -29,3 +29,5 @@ Renderer:
 - Dili ve token'ları görmez. Core'dan sadece Frame alır ve sadece beş draw part çizer: rect, text, image, path, layer.
 - Core sadece bir şey değiştiğinde Frame üretir; renderer sadece Frame'in `damage` bölgesini yeniden boyayabilir.
 - Opacity, clip, mask, blur, filter'lar, backdrop blur ve blend layer düzeyinde uygulanır.
+
+Optional boolean okumaları koşulda açıkça karşılaştırılır: olumlu gözlem `== true`, olumsuz gözlem `== false`. Yazılmamış `existence.enabled` bir kısıt getirmediği için bu kontrol `!= false` kullanır. Serbest `none` için engine değer seçmez. Kaynak blokları ve seçim tabloları aynı ifadeyi gösterir.
