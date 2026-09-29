@@ -5,8 +5,8 @@
 use std::rc::Rc;
 
 use super::{
-    Choice, Command, CreateKind, Editor, Level, LineRef, Page, Pick, Placement, Query, Rejection, Target,
-    ThingRef, ValueDraft, ValueForm,
+    ActionForm, Choice, Command, CreateKind, Editor, Level, LineRef, Page, Pick, Placement, Query, Rejection,
+    Target, ThingRef, ValueDraft, ValueForm,
 };
 use crate::eval::package_map::{Unfit, written_value};
 use crate::eval::{EvalError, EvalResult, diagnostic_value};
@@ -213,6 +213,9 @@ fn choice_value(choice: &Choice) -> Value {
                     ValueForm::Conditional => "conditional",
                     ValueForm::List => "list",
                     ValueForm::Record => "record",
+                    ValueForm::Action(ActionForm::Set) => "set",
+                    ValueForm::Action(ActionForm::Toggle) => "toggle",
+                    ValueForm::Action(ActionForm::Increment) => "increment",
                 }),
             )]);
             "form"
