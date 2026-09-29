@@ -1147,9 +1147,10 @@ fn a_click_passes_through_what_the_design_passes_through() {
     assert_eq!(p.field_value("scroll.pan.bounds").as_deref(), Some("unbounded"));
 }
 
-/// 08 §8.2 item 3, §9.4 item 4: Layers lists the page file's tree as it is,
-/// the design's own canvas included, and selects from it; a thing without a
-/// canvas node is selected as a document thing and has no frame.
+/// 08 §8.2 items 3 and 5, §9.4 item 4: Layers lists the page file's tree as
+/// it is, the design's own canvas included, and selects from it: a thing's
+/// first canvas node, in the first example that draws it; a thing without
+/// a canvas node is selected as a document thing and has no frame.
 #[test]
 fn layers_select_every_thing_of_the_page() {
     let mut p = Direct::start();
@@ -1172,14 +1173,52 @@ fn layers_select_every_thing_of_the_page() {
     assert_eq!(p.field_value("scroll.pan.bounds").as_deref(), Some("unbounded"));
     let drawn = p.drawn(EMPTY, &node_of(&workspace));
     assert_eq!(p.mark(), p.engine.bounds(drawn), "the design's workspace is framed like any thing");
-    // The row is below the window's edge until Layers scrolls to it.
-    let hidden = thing("properties-panel/row");
+    // The row is below the window's edge until Layers scrolls to it. Only
+    // the editor in use draws the Properties rows: its first row is framed
+    // there, past the window's right edge.
+    let rows = thing("properties-panel/row");
     p.wheel(120.0, 600.0, 200.0);
-    let row = p.layer_row(&hidden);
+    let row = p.layer_row(&rows);
     p.press(row);
-    assert_eq!(p.highlighted(&hidden).as_deref(), Some("true"));
+    assert_eq!(p.highlighted(&rows).as_deref(), Some("true"));
     assert_eq!(p.field_value("structure.instance").as_deref(), Some("property-row"));
-    assert_eq!(p.mark(), None, "a document thing has no frame");
+    let first = p.drawn(IN_USE, &format!("{IN_USE}/properties-panel/row[\"title\"]"));
+    let frame = p.engine.find(&format!("{ROOT}/stage/overlay/selection")).expect("the frame");
+    assert_eq!(p.engine.bounds(frame), p.engine.bounds(first), "the frame is around it");
+    // A thing inside a closed panel has no canvas node.
+    let mut p = Direct::start_with(archive_with(&[CLOSED]));
+    let row = p.page_row("closed");
+    p.press(row);
+    let title = "screens/closed.dsn#closed/panel/title";
+    p.select(title);
+    assert_eq!(p.highlighted(title).as_deref(), Some("true"));
+    assert_eq!(p.field_value("content.text.value").as_deref(), Some("\"Hidden\""));
+    assert!(
+        p.engine.find(&format!("{ROOT}/stage/overlay/selection")).is_none(),
+        "a document thing has no frame"
+    );
+}
+
+/// 08 §8.3 add, §8.2 items 3 and 5: with Add, a Layers row of a closed
+/// thing bears the new thing inside it, where nothing is drawn: the new
+/// thing is selected as a document thing, with no frame, and Select comes
+/// back (pin).
+#[test]
+fn add_inside_a_closed_thing_selects_the_new_document_thing() {
+    let mut p = Direct::start_with(archive_with(&[CLOSED]));
+    let row = p.page_row("closed");
+    p.press(row);
+    let add = p.engine.find(&format!("{ROOT}/stage/toolbar/add")).expect("the Add tool");
+    p.press(add);
+    let panel = p.layer_row("screens/closed.dsn#closed/panel");
+    p.press(panel);
+    let born = "screens/closed.dsn#closed/panel/thing-1";
+    assert_eq!(layer_names(&p), ["closed", "panel", "title", "thing-1"]);
+    assert_eq!(p.highlighted(born).as_deref(), Some("true"));
+    assert!(p.engine.find(&format!("{ROOT}/stage/overlay/selection")).is_none(), "no frame");
+    assert_eq!(p.tree().node(NAME_FIELD).value.as_deref(), Some("thing-1"));
+    let select = p.tree().node(&format!("{ROOT}/stage/toolbar/select"));
+    assert_eq!(state(select, "pressed"), Some("true"), "Select comes back");
 }
 
 /// 08 §8.3 open: a page row opens its page and clears the selection; a
@@ -2276,6 +2315,10 @@ fn darkest(p: &Direct, drawn: u64) -> u8 {
         .unwrap()
 }
 
+/// What `darkest` finds in a dimmed or muted text (#9A9A9A on the panels or
+/// the canvas): no darker ink, and some ink.
+const MUTED: std::ops::Range<u8> = 0x81..0xC0;
+
 /// Pixels of the editor's red (#F24822) in a drawn thing's box, its
 /// antialiased edges included.
 fn red(p: &Direct, drawn: u64) -> usize {
@@ -2378,8 +2421,7 @@ fn layer_row_page_shows_selected_nested_instance_and_undrawn() {
     // A button's texts are its name, not nodes of their own: the template's
     // name is seen in its pixels.
     let template = drawn_in(&p, "layer-row", "instance", "template");
-    assert!(darkest(&p, template) < 0xC0, "the template's name is drawn");
-    assert!(darkest(&p, template) > 0x80, "muted");
+    assert!(MUTED.contains(&darkest(&p, template)), "the template's name is drawn, muted");
     assert!(darkest(&p, name("instance")) < 0x50, "the thing's name is not");
     let untemplated = drawn_identity(
         &example("layer-row", "thing"),
@@ -2390,7 +2432,7 @@ fn layer_row_page_shows_selected_nested_instance_and_undrawn() {
         "a thing that is no instance shows none"
     );
     assert!(darkest(&p, name("thing")) < 0x50);
-    assert!(darkest(&p, name("undrawn")) > 0x80, "a thing no example draws is dimmed");
+    assert!(MUTED.contains(&darkest(&p, name("undrawn"))), "a thing no example draws is dimmed");
 }
 
 /// 03 §6: the property-row page shows a `written` row, an `empty` one, a
@@ -2468,7 +2510,7 @@ fn layers_name_the_template_of_an_instance() {
             let b = p.engine.bounds(template).unwrap();
             let name = p.engine.bounds(p.engine.find(&format!("{identity}/.name")).unwrap()).unwrap();
             assert_eq!(b.x, name.x + name.width + 6.0, "{path}: beside the name");
-            assert!((0x81..0xC0).contains(&darkest(&p, template)), "{path}: muted");
+            assert!(MUTED.contains(&darkest(&p, template)), "{path}: muted");
         }
     }
 }
@@ -2494,7 +2536,7 @@ fn layers_dim_a_thing_with_no_drawn_node() {
         ("properties-panel/row", false),
     ] {
         let at = name(&mut p, path);
-        assert_eq!(darkest(&p, at) > 0x80, dimmed, "{path}");
+        assert_eq!(MUTED.contains(&darkest(&p, at)), dimmed, "{path}");
     }
     // A test page with a closed panel: the panel is drawn, not mounted,
     // and what is inside it has no canvas node.
@@ -2507,7 +2549,7 @@ fn layers_dim_a_thing_with_no_drawn_node() {
         .into_iter()
         .map(|r| {
             let at = p.engine.find(&format!("{}/.name", p.engine.identity(r).unwrap())).unwrap();
-            (p.tree().node(&p.engine.identity(r).unwrap()).name.clone(), darkest(&p, at) > 0x80)
+            (p.tree().node(&p.engine.identity(r).unwrap()).name.clone(), MUTED.contains(&darkest(&p, at)))
         })
         .collect();
     let expected = [("closed", false), ("panel", true), ("title", true)].map(|(n, d)| (n.to_string(), d));
@@ -2524,10 +2566,11 @@ const CLOSED: (&str, &str) = (
 /// The MVP 1 plan's §12, 03 §6 item 8: the playground page shows the
 /// editor `in-use` beside `empty`: its state holds a small sample project,
 /// not this package, and a selection of one of its things. The drawn
-/// editor lists the sample's pages and its home screen's layers, the
-/// archived card selected and dimmed, as it is not mounted; its canvas
-/// draws the home screen, and its Properties show the card's Name,
-/// argument and instance rows. The running editor's own project is
+/// editor lists the sample's pages and its home screen's layers, the draft
+/// card selected and dimmed with its closed group, as nothing draws them;
+/// the card has no canvas node, so no frame. Its canvas draws the home
+/// screen, and its Properties show the card's Name, argument and instance
+/// rows. The running editor's own project is
 /// unchanged, and nothing runs or is stored.
 #[test]
 fn the_playground_page_draws_the_editor_in_use_with_a_sample_project() {
@@ -2565,17 +2608,22 @@ fn the_playground_page_draws_the_editor_in_use_with_a_sample_project() {
     assert_eq!(pages, [page("templates/card.dsn", "false"), page("screens/home.dsn", "true")]);
     let home = "screens/home.dsn#home";
     let layer = |thing: &str| format!("sidebar/layers-panel/layer{}", key(&format!("{home}{thing}")));
-    let labels: Vec<String> =
-        ["", "/title", "/featured", "/archived"].iter().map(|t| named(&layer(t)).name).collect();
-    assert_eq!(labels, ["home", "title", "featured", "archived"]);
-    assert!(darkest(&p, at(&p, &format!("{}/.template", layer("/featured")))) > 0x80, "its template, muted");
-    assert_eq!(state(&named(&layer("/archived")), "selected"), Some("true"));
-    assert_eq!(state(&named(&layer("/featured")), "selected"), Some("false"));
-    assert!(
-        darkest(&p, at(&p, &format!("{}/.name", layer("/archived")))) > 0x80,
-        "the archived card is dimmed"
-    );
-    assert!(darkest(&p, at(&p, &format!("{}/.name", layer("/featured")))) < 0x50);
+    let things = ["", "/title", "/featured", "/drafts", "/drafts/draft"];
+    let labels: Vec<String> = things.iter().map(|t| named(&layer(t)).name).collect();
+    assert_eq!(labels, ["home", "title", "featured", "drafts", "draft"]);
+    for t in ["/featured", "/drafts/draft"] {
+        let template = darkest(&p, at(&p, &format!("{}/.template", layer(t))));
+        assert!(MUTED.contains(&template), "{t}: its template, muted");
+    }
+    let selected: Vec<Option<String>> =
+        things.iter().map(|t| state(&named(&layer(t)), "selected").map(str::to_string)).collect();
+    let no = Some("false".to_string());
+    assert_eq!(selected, [no.clone(), no.clone(), no.clone(), no, Some("true".to_string())]);
+    let dimmed: Vec<bool> =
+        things.iter().map(|t| MUTED.contains(&darkest(&p, at(&p, &format!("{}/.name", layer(t)))))).collect();
+    assert_eq!(dimmed, [false, false, false, true, true], "what nothing draws is dimmed");
+    let frame = drawn_identity(IN_USE, &format!("{IN_USE}/stage/overlay/selection"));
+    assert!(p.engine.find(&frame).is_none(), "a document thing has no frame");
     // Its canvas draws the sample's home screen: a canvas nested in the
     // drawn editor.
     let board = format!("stage/workspace/board{}", key(home));
@@ -2589,10 +2637,9 @@ fn the_playground_page_draws_the_editor_in_use_with_a_sample_project() {
     assert_eq!(named(&heading).name, "Featured");
     assert!(glyphs(&p, at(&p, &title), "Home") > 20, "drawn in its box");
     // Its Properties show the selected card.
-    assert_eq!(named("properties-panel/name/.field").value.as_deref(), Some("archived"));
-    assert_eq!(named("properties-panel/row[\"title\"]/.field").value.as_deref(), Some("\"Archived\""));
+    assert_eq!(named("properties-panel/name/.field").value.as_deref(), Some("draft"));
+    assert_eq!(named("properties-panel/row[\"title\"]/.field").value.as_deref(), Some("\"Draft\""));
     assert_eq!(named("properties-panel/row[\"structure.instance\"]/.field").value.as_deref(), Some("card"));
-    assert_eq!(named("properties-panel/row[\"existence.mounted\"]/.field").value.as_deref(), Some("false"));
     // The running editor still edits its own package.
     assert_eq!(sidebar_rows(&p, "pages-panel/page"), 7);
     assert_eq!(page_rows(&p).iter().filter(|(_, open)| *open).count(), 1);

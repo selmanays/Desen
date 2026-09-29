@@ -446,14 +446,17 @@ pub fn browse(session: &mut Session) {
     session.settle();
     session.click_drawn(EMPTY, &node("stage/toolbar/select"));
     session.click_drawn(EMPTY, &node("stage/toolbar/select"));
-    session.at("the document thing under the unmounted panel");
+    session.at("a thing only the editor in use draws");
     let row = session.layer_row(&thing("properties-panel/title"));
     session.select_row(row);
     session.at("open tool-button");
     let row = session.page_row("tool-button");
     session.select_row(row);
     session.at("select its root on the canvas");
-    session.click_drawn("templates/tool-button.dsn#tool-button", "templates/tool-button.dsn#tool-button");
+    session.click_drawn(
+        "templates/tool-button.dsn#tool-button[inactive]",
+        "templates/tool-button.dsn#tool-button[inactive]",
+    );
     session.at("open node-view and select its child");
     let row = session.page_row("node-view");
     session.select_row(row);

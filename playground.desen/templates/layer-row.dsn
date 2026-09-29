@@ -30,7 +30,7 @@ thing layer-row
     { name: selected, arguments: { label: "sidebar", selected: true } },
     { name: nested, arguments: { depth: 3, label: "title" } },
     { name: instance, arguments: { depth: 3, label: "select", template: "tool-button" } },
-    { name: undrawn, arguments: { depth: 2, drawn: false, label: "properties-panel" } },
+    { name: undrawn, arguments: { depth: 3, drawn: false, label: "error" } },
   ]
 
   thing name
