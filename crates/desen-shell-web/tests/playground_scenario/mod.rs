@@ -92,7 +92,7 @@ impl std::fmt::Write for DebugHash {
     }
 }
 
-fn debug_hash(value: &dyn std::fmt::Debug) -> String {
+pub fn debug_hash(value: &dyn std::fmt::Debug) -> String {
     let mut hash = DebugHash(Sha256::new());
     write!(hash, "{value:?}").unwrap();
     to_hex(&hash.0.finish())
@@ -128,6 +128,12 @@ impl Session {
     /// A launch with a storage snapshot (09 §4.3 item 3); `digest` keeps a
     /// line per output.
     pub fn launch(storage: Vec<([u8; 32], Vec<u8>)>, digest: bool) -> Session {
+        Session::launch_archive(archive(), storage, digest)
+    }
+
+    /// As [`Session::launch`], with another package's archive: the playground
+    /// rebuilt through its own UI, for one.
+    pub fn launch_archive(archive: Vec<u8>, storage: Vec<([u8; 32], Vec<u8>)>, digest: bool) -> Session {
         let mut session = Session {
             engine: Engine::new(),
             renderer: Renderer::new(),
@@ -141,7 +147,7 @@ impl Session {
             step: "load".into(),
             ticks: 0,
         };
-        let load = Load { archive: archive(), hash: None, bindings: None };
+        let load = Load { archive, hash: None, bindings: None };
         let reply = session.engine.send(Message { t: session.t, body: MessageBody::Load(load) });
         let Reply::Load(result) = &reply else { panic!("a load answers with a load result: {reply:?}") };
         assert!(result.ok, "the playground loads: {:#?}", result.diagnostics);

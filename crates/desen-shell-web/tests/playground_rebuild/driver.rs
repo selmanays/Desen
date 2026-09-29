@@ -32,7 +32,10 @@ use desen_frame::{
     WheelInput, WheelSource, WheelUnit,
 };
 
-use super::playground_scenario::{H, ROOT, W, environment, key};
+use desen_core::base::sha256::{Sha256, to_hex};
+use desen_render_cpu::Renderer;
+
+use super::playground_scenario::{H, ROOT, W, debug_hash, environment, key};
 use super::script::{Act, Mistake, Step};
 use super::ui;
 
@@ -123,12 +126,32 @@ pub struct Driver {
     pub inputs: usize,
     /// Runtime errors and storage requests: the editor stores nothing.
     pub faults: Vec<String>,
+    trace: Option<Trace>,
+}
+
+/// A line per tick output, each naming the step it belongs to: its frame,
+/// the pixels the CPU renderer draws from it, its semantics diff, its
+/// requests, its input results, its schedule and its diagnostics.
+struct Trace {
+    renderer: Renderer,
+    pixels: Vec<u8>,
+    step: String,
+    lines: Vec<String>,
 }
 
 impl Driver {
     /// Loads and launches a package's archive, then lets the first frames
     /// settle.
     pub fn launch(archive: Vec<u8>) -> Driver {
+        Driver::start(archive, false)
+    }
+
+    /// As [`Driver::launch`], keeping a line per tick output.
+    pub fn launch_traced(archive: Vec<u8>) -> Driver {
+        Driver::start(archive, true)
+    }
+
+    fn start(archive: Vec<u8>, traced: bool) -> Driver {
         let mut driver = Driver {
             engine: Engine::new(),
             t: 1.0,
@@ -140,6 +163,12 @@ impl Driver {
             ticks: 0,
             inputs: 0,
             faults: Vec::new(),
+            trace: traced.then(|| Trace {
+                renderer: Renderer::new(),
+                pixels: vec![0; (W * H * 4) as usize],
+                step: "launch".into(),
+                lines: Vec::new(),
+            }),
         };
         let load = Load { archive, hash: None, bindings: None };
         let reply = driver.engine.send(Message { t: driver.t, body: MessageBody::Load(load) });
@@ -164,6 +193,18 @@ impl Driver {
         self.engine.state(ROOT, "document").expect("the editor holds `$document`")
     }
 
+    /// Names the step the following ticks belong to, in the trace.
+    pub fn at(&mut self, step: &str) {
+        if let Some(trace) = &mut self.trace {
+            trace.step = step.to_string();
+        }
+    }
+
+    /// The trace's lines so far: none unless launched traced.
+    pub fn trace(&self) -> &[String] {
+        self.trace.as_ref().map_or(&[], |t| &t.lines)
+    }
+
     /// One frame; whether it changed no semantics and asks for no next
     /// frame.
     fn tick(&mut self) -> bool {
@@ -172,6 +213,28 @@ impl Driver {
             panic!("a tick answers with a tick")
         };
         self.ticks += 1;
+        if let Some(trace) = &mut self.trace {
+            let pixels = match &out.frame {
+                Some(frame) => {
+                    trace.renderer.render(frame, &mut trace.pixels).expect("the frame renders");
+                    let mut hash = Sha256::new();
+                    hash.update(&trace.pixels);
+                    to_hex(&hash.finish())
+                }
+                None => "-".into(),
+            };
+            trace.lines.push(format!(
+                "{} {}: frame {} pixels {pixels} semantics {} requests {} inputs {} schedule {} diagnostics {}",
+                self.ticks,
+                trace.step,
+                debug_hash(&out.frame),
+                debug_hash(&out.semantics),
+                debug_hash(&out.requests),
+                debug_hash(&out.inputs),
+                debug_hash(&out.schedule),
+                debug_hash(&out.diagnostics),
+            ));
+        }
         if let Some(diff) = &out.semantics {
             for node in diff.add.iter().chain(&diff.update) {
                 self.nodes.insert(node.id.clone(), node.clone());

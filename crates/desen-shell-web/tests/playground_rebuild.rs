@@ -11,7 +11,9 @@
 //!
 //! The same script is then played through the running playground's own UI
 //! (`driver`): presses, wheels and typing in, the protocol's tick output
-//! out, and the document it leaves must be K too (`compare`).
+//! out, and the document it leaves must be K too (`compare`). The package
+//! X it leaves browses like K (B1) and, launched, rebuilds itself (B2):
+//! X2 = X, with the same tick outputs as the build on K.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::print_stdout)]
 
@@ -28,8 +30,13 @@ mod notes;
 mod oracle;
 #[path = "playground_rebuild/script.rs"]
 mod script;
+#[path = "playground_rebuild/short_run.rs"]
+mod short_run;
 #[path = "playground_rebuild/ui.rs"]
 mod ui;
+
+#[path = "support/png.rs"]
+mod png;
 
 use std::rc::Rc;
 use std::sync::OnceLock;
@@ -415,45 +422,321 @@ fn commit(session: &mut playground_scenario::Session, row: &str, text: &str) {
     session.tick();
 }
 
-/// C1' through the UI: the script played in the running playground by
-/// presses, wheels and typing alone, reading only what each tick gives
-/// back, checking after every act what a person sees, then every page's
-/// Layers and a few drawn nodes on its canvas. The editor's `$document`,
-/// read once at the end, is K byte for byte, notes aside. It takes over a
-/// minute in dev, so scripts/check.sh runs it in release:
-/// `cargo test --release -p desen-shell-web --test playground_rebuild
-/// the_playground_rebuilds_itself_through_its_own_ui -- --ignored`.
+/// The human short run, cut from S once for the tests of this file.
+fn short() -> &'static short_run::ShortRun {
+    static SHORT: OnceLock<short_run::ShortRun> = OnceLock::new();
+    SHORT.get_or_init(|| short_run::cut(steps(), answer_key()))
+}
+
+const HUMAN_RUN: &str = "docs/mvp1-human-run.md";
+const OPEN: &str = "<!-- short-run: generated, do not edit -->\n";
+const CLOSE: &str = "<!-- /short-run -->\n";
+
+/// The short run is cut from S and does what the checklist says, from the
+/// editor at launch: every step is done; `tool-button.dsn` is K's, notes
+/// aside; each thing of the toolbar has K's lines but the ones left out;
+/// and the checklist in docs/mvp1-human-run.md is this run's. Set
+/// `DESEN_WRITE_HUMAN_RUN=1` to write the checklist there.
 #[test]
-#[ignore]
-fn the_playground_rebuilds_itself_through_its_own_ui() {
+fn the_human_short_run_is_cut_from_the_script() {
+    let run = short();
+    let mut ui = Ui::launch(answer_key());
+    for (i, step) in run.steps.iter().enumerate() {
+        let outcome = step.act.perform(&mut ui);
+        assert_eq!(outcome, Outcome::Done, "step {}. {}", i + 1, step.act.describe());
+    }
+    assert!((40..=80).contains(&run.steps.len()), "{} steps", run.steps.len());
+    check_short_run(&ui.document, run);
+    assert!(!run.left_out.is_empty());
+    let block = short_run::checklist(run);
+    let doc_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").join(HUMAN_RUN);
+    let doc = std::fs::read_to_string(&doc_path).unwrap();
+    let start = doc.find(OPEN).expect("the checklist's opening marker") + OPEN.len();
+    let end = doc.find(CLOSE).expect("the checklist's closing marker");
+    let written = format!("\n{block}\n");
+    if std::env::var_os("DESEN_WRITE_HUMAN_RUN").is_some() {
+        std::fs::write(&doc_path, format!("{}{written}{}", &doc[..start], &doc[end..])).unwrap();
+    } else {
+        assert!(
+            doc[start..end] == written,
+            "{HUMAN_RUN} is not the short run's checklist; write it with DESEN_WRITE_HUMAN_RUN=1"
+        );
+    }
+}
+
+/// What the short run leaves, from its document: K's `tool-button.dsn`,
+/// notes aside, and each thing of the toolbar with K's lines but the ones
+/// left out.
+fn check_short_run(document: &desen_core::value::Value, run: &short_run::ShortRun) {
+    let (expected, _) = oracle::expected(answer_key());
+    let files = oracle::format_package(document);
+    let path = "templates/tool-button.dsn";
+    assert!(files[path] == expected[path], "{path} is K's");
+    let key = AnswerKey::new(answer_key());
+    let (_, folder) =
+        ui::parsed(files.iter().map(|(p, b)| (p.clone(), Content::from_bytes(p, b.clone()))).collect());
+    let built = &folder.package;
+    let file = "screens/playground.dsn";
+    let (ours, theirs) = (ui::tree_of(built, file).unwrap(), ui::tree_of(key.package(), file).unwrap());
+    let ours = ui::things(ours, file);
+    let mut toolbar = 0;
+    for (id, _, thing) in ui::things(theirs, file).into_iter().filter(|(id, ..)| short_run::builds(id)) {
+        toolbar += 1;
+        let (_, _, rebuilt) = ours.iter().find(|(i, ..)| *i == id).unwrap_or_else(|| panic!("{id} is built"));
+        let lines = |t: &desen_core::syntax::document::Thing, skip: bool| -> Vec<String> {
+            t.properties
+                .iter()
+                .map(|(k, m)| format!("{id}@{k}: {}", ui::shown(k, &m.value)))
+                .filter(|l| !skip || !run.left_out.iter().any(|(out, _)| out == l))
+                .collect()
+        };
+        assert_eq!(lines(rebuilt, false), lines(thing, true), "the lines of {id}");
+    }
+    assert_eq!(toolbar, 4, "the toolbar and its three buttons");
+}
+
+/// The short run through the running playground's UI, as the founder does
+/// it: every step shows what it should, and it leaves what the short run
+/// says (`check_short_run`).
+#[test]
+fn the_human_short_run_plays_through_the_ui() {
+    let started = std::time::Instant::now();
+    let mut driver = driver::Driver::launch(playground_scenario::archive());
+    for (i, step) in short().steps.iter().enumerate() {
+        if let Err(why) = driver.perform(step) {
+            panic!("step {}. {}\n  {why}", i + 1, step.act.describe());
+        }
+    }
+    check_short_run(&driver.document(), short());
+    println!("{} steps through the UI in {:.2} s", short().steps.len(), started.elapsed().as_secs_f64());
+}
+
+/// One play of the script S through the running playground's UI.
+struct UiRun {
+    /// `format-package($document).files`, `$document` read once at the end.
+    files: Files,
+    /// A line per tick output (`driver::Trace`).
+    trace: Vec<String>,
+    /// The things clicked on the canvas, by page.
+    clicked: Vec<(String, Vec<String>)>,
+    inputs: usize,
+    ticks: usize,
+    took: std::time::Duration,
+}
+
+/// Plays S in the playground launched on `archive`, as
+/// `the_playground_rebuilds_itself_through_its_own_ui` says, keeping a
+/// trace of every tick output.
+fn run_ui(archive: Vec<u8>) -> Result<UiRun, String> {
     let steps = steps();
     let started = std::time::Instant::now();
     let key = AnswerKey::new(answer_key());
-    let mut driver = driver::Driver::launch(playground_scenario::archive());
+    let mut driver = driver::Driver::launch_traced(archive);
     for (i, step) in steps.iter().enumerate() {
+        driver.at(&format!("step {}", i + 1));
         let leaves = matches!(
             step.act,
             script::Act::NewProject { .. } | script::Act::Create { .. } | script::Act::Open { .. }
         );
         let done = if leaves { driver.check_layers_so_far(key.package()) } else { Ok(()) };
         if let Err(why) = done.and_then(|()| driver.perform(step)) {
-            panic!("step {}. {}\n  {why}", i + 1, step.act.describe());
+            return Err(format!("step {}. {}\n  {why}", i + 1, step.act.describe()));
         }
     }
-    driver.check_layers_so_far(key.package()).unwrap_or_else(|why| panic!("{why}"));
-    let clicked = driver.check_pages(key.package()).unwrap_or_else(|why| panic!("{why}"));
-    let (ticks, inputs) = (driver.ticks, driver.inputs);
-    let document = driver.document();
-    let (c1, _) = compare::c1(&document, answer_key());
+    driver.check_layers_so_far(key.package())?;
+    driver.at("pages");
+    let clicked = driver.check_pages(key.package())?;
+    let (trace, inputs, ticks) = (driver.trace().to_vec(), driver.inputs, driver.ticks);
+    let files = oracle::format_package(&driver.document());
+    Ok(UiRun { files, trace, clicked, inputs, ticks, took: started.elapsed() })
+}
+
+/// S played through the UI of the playground launched on K, once for the
+/// tests of this file, failed or not.
+fn run_on_k() -> &'static UiRun {
+    static RUN: OnceLock<Result<UiRun, String>> = OnceLock::new();
+    match RUN.get_or_init(|| run_ui(playground_scenario::archive())) {
+        Ok(run) => run,
+        Err(why) => panic!("the run on K: {why}"),
+    }
+}
+
+/// A package's archive, as the shell loads it.
+fn archive_of(files: &Files) -> Vec<u8> {
+    let entries = files
+        .iter()
+        .map(|(path, bytes)| desen_core::base::archive::Entry { path: path.clone(), bytes: bytes.clone() })
+        .collect();
+    desen_core::base::archive::Archive::from_entries(entries).unwrap().to_bytes()
+}
+
+/// C1' through the UI: the script played in the running playground by
+/// presses, wheels and typing alone, reading only what each tick gives
+/// back, checking after every act what a person sees, then every page's
+/// Layers and a few drawn nodes on its canvas. The editor's `$document`,
+/// read once at the end, is K byte for byte, notes aside. It takes minutes,
+/// so scripts/check.sh runs it in release, with B1 and B2, which reuse its
+/// run: `cargo test --release -p desen-shell-web --test playground_rebuild
+/// -- --ignored`.
+#[test]
+#[ignore]
+fn the_playground_rebuilds_itself_through_its_own_ui() {
+    let run = run_on_k();
     println!(
-        "{} steps through the UI in {:.2} s: {inputs} inputs, {ticks} ticks",
-        steps.len(),
-        started.elapsed().as_secs_f64()
+        "{} steps through the UI in {:.2} s: {} inputs, {} ticks",
+        steps().len(),
+        run.took.as_secs_f64(),
+        run.inputs,
+        run.ticks
     );
-    for (file, things) in &clicked {
+    for (file, things) in &run.clicked {
         println!("  {file}: clicked on the canvas {things:?}");
     }
+    let (c1, _) = compare::c1(&run.files, answer_key());
     if let Err(why) = c1 {
         panic!("{why}");
     }
+}
+
+/// B1: the playground X rebuilt through its own UI browses like K. The
+/// `browse` scenario launched on X's archive and on K's gives the same
+/// line for every tick output (frame, pixels, semantics, requests, input
+/// results, schedule and diagnostics); only the load line differs, as the
+/// archives do. Then writes the frames of the §3.2 visual review.
+#[test]
+#[ignore]
+fn the_rebuilt_playground_browses_like_the_original() {
+    let started = std::time::Instant::now();
+    let x = archive_of(&run_on_k().files);
+    let rebuilt = std::time::Instant::now();
+    let browsed = |archive: Vec<u8>| -> Vec<String> {
+        let mut session = playground_scenario::Session::launch_archive(archive, Vec::new(), true);
+        playground_scenario::browse(&mut session);
+        assert!(session.stored.is_empty(), "the editor stores nothing");
+        session.digest().iter().filter(|l| !l.starts_with("load: ")).cloned().collect()
+    };
+    let (on_k, on_x) = (browsed(playground_scenario::archive()), browsed(x.clone()));
+    assert!(on_k.len() > 100, "{} lines", on_k.len());
+    assert_same_lines("browsing K", &on_k, "browsing X", &on_x);
+    review_frames(x);
+    println!(
+        "B1: {} tick outputs the same, browsed and framed in {:.2} s (after the run on K, {:.2} s in all)",
+        on_k.len(),
+        rebuilt.elapsed().as_secs_f64(),
+        started.elapsed().as_secs_f64()
+    );
+}
+
+/// B2, the fixpoint: S played through the UI of the playground launched on
+/// X rebuilds X, byte for byte, and the build sessions on K and on X give
+/// the same frames, pixels, semantics, requests, input results, schedules
+/// and diagnostics, tick for tick (`driver::Trace`).
+///
+/// X is known before the run on K ends: C1' says that run leaves K with
+/// its notes stripped. So the build on X starts from that package, beside
+/// the run on K when the tests run together, and the test checks at the
+/// end that the run on K left exactly the package the build started from.
+#[test]
+#[ignore]
+fn the_rebuilt_playground_rebuilds_itself() {
+    let started = std::time::Instant::now();
+    let (x, _) = oracle::expected(answer_key());
+    let on_x = run_ui(archive_of(&x)).unwrap_or_else(|why| panic!("the build on X: {why}"));
+    let on_k = run_on_k();
+    if let Err(why) = compare::same(&on_k.files, &x) {
+        panic!("the build on X did not start from the package the run on K left: {why}");
+    }
+    assert_same(&on_x.files, &x);
+    assert!(on_k.trace.len() > 1000, "{} lines", on_k.trace.len());
+    assert_same_lines("the build on K", &on_k.trace, "the build on X", &on_x.trace);
+    println!(
+        "B2: X2 = X, {} tick outputs the same; the build on X took {:.2} s ({:.2} s in all)",
+        on_k.trace.len(),
+        on_x.took.as_secs_f64(),
+        started.elapsed().as_secs_f64()
+    );
+}
+
+/// Two traces line for line, else the first line where they part.
+fn assert_same_lines(a_name: &str, a: &[String], b_name: &str, b: &[String]) {
+    if let Some(at) = a.iter().zip(b).position(|(a, b)| a != b) {
+        panic!("tick output {} differs:\n  {a_name}: {}\n  {b_name}: {}", at + 1, a[at], b[at]);
+    }
+    assert_eq!(a.len(), b.len(), "{a_name} has {} tick outputs, {b_name} {}", a.len(), b.len());
+}
+
+/// The frames of the §3.2 visual review, of the playground X launched on
+/// its own archive, in `target/engine-tests/`: `rebuild-launch.png`;
+/// `rebuild-page-<name>.png` for every page opened from Pages, each once
+/// Layers shows that page's root; `rebuild-selected-selection.png`, the
+/// selection frame on the drawn toolbar's `select` tool, selected from
+/// Layers (the plan's `selected` example is gone, docs/mvp.md); and
+/// `rebuild-entered-instance.png`, the frame on the `name` inside a Pages
+/// row of the drawn `in-use` editor, which the second click enters.
+fn review_frames(x: Vec<u8>) {
+    use desen_frame::{InputKind, Modifiers, Point, WheelInput, WheelSource, WheelUnit};
+    use playground_scenario::{EMPTY, H, ROOT, Session, W, node, thing};
+    let save = |session: &Session, name: &str| png::write(name, W, H, &session.pixels);
+    // The selection frame the overlay draws, where it is.
+    let mark = |session: &Session| {
+        let selection = format!("{ROOT}/stage/overlay/selection");
+        session.find(|i| i == selection).and_then(|t| session.engine.bounds(t))
+    };
+    let mut session = Session::launch_archive(x, Vec::new(), false);
+    session.settle();
+    save(&session, "rebuild-launch");
+    let k = AnswerKey::new(answer_key());
+    for (name, file) in ui::pages(k.package()) {
+        let row = session.page_row(&name);
+        session.select_row(row);
+        session.settle();
+        session.layer_row(&format!("{file}#{name}"));
+        save(&session, &format!("rebuild-page-{name}"));
+    }
+    session.select_row(session.page_row("playground"));
+    session.settle();
+    let row = session.layer_row(&thing("stage/toolbar/select"));
+    session.select_row(row);
+    session.settle();
+    let drawn = session.engine.bounds(session.drawn(EMPTY, &node("stage/toolbar/select")));
+    assert_eq!(mark(&session), drawn, "the frame is on the drawn `select`");
+    let b = drawn.unwrap();
+    assert!(b.x >= 0.0 && b.y >= 0.0 && b.x + b.width <= f64::from(W) && b.y + b.height <= f64::from(H));
+    save(&session, "rebuild-selected-selection");
+
+    // Clear the selection, then pan the `in-use` example left of where the
+    // Properties panel opens.
+    let canvas = session.engine.bounds(session.engine.find(&thing("stage/workspace")).unwrap()).unwrap();
+    session.click((canvas.x + 20.0) as f32, (canvas.y + 20.0) as f32);
+    session.settle();
+    let in_use = format!("{ROOT}[in-use]");
+    let page = format!("{in_use}/sidebar/pages-panel/page[\"home\"]");
+    let name = format!("{page}/.name");
+    for _ in 0..20 {
+        let b = session.engine.bounds(session.drawn(&in_use, &name)).unwrap();
+        if b.x + b.width < f64::from(W) - 360.0 {
+            break;
+        }
+        session.input(InputKind::Wheel(WheelInput {
+            position: Point { x: 600.0, y: 400.0 },
+            delta: Point { x: 100.0, y: 0.0 },
+            unit: WheelUnit::Px,
+            modifiers: Modifiers::default(),
+            source: WheelSource::Mouse,
+            phase: None,
+            momentum: false,
+        }));
+        session.settle();
+    }
+    session.click_drawn(&in_use, &name);
+    session.settle();
+    assert_eq!(mark(&session), session.engine.bounds(session.drawn(&in_use, &page)), "the instance's root");
+    session.click_drawn(&in_use, &name);
+    session.settle();
+    assert_eq!(
+        mark(&session),
+        session.engine.bounds(session.drawn(&in_use, &name)),
+        "the second click entered it"
+    );
+    save(&session, "rebuild-entered-instance");
 }

@@ -297,5 +297,5 @@ Kodların anlamı ve seviyesi [10](language/10-diagnostics.md) §6'dadır.
 - Locale'e bağlı formatlama, markdown ve `highlight` ([05](language/05-expressions-types-functions.md) §14.6, §15.3, §15.6, §16).
 - Editor altyapısı: option set'leri, history, merge ve preview ([08](language/08-document-editor.md) §7–§10). Playground kendi belgesini `parse-package` ile okur ve `run-command` ile düzenler; option set'lerini henüz kullanmaz ([mvp-2.md](mvp-2.md)). Kaydetme ve publish yoktur.
 - Publish, semver, release, app açılışı ve CLI'ın `check` ve `fmt` dışındaki komutları ([09](language/09-engine-publish-security.md) §7.4, §8–§11).
-- macOS shell ve GPU renderer ([decisions.md](decisions.md) #13).
+- GPU renderer ([decisions.md](decisions.md) #13).
 - Canvas'ta editor'ün kullanmadığı görsel satırların çizimi: gradient, gölge, effect, material, blur, blend, mask, opacity, transform, `wrap` ve `grid` flow'ları, `sticky`, anchor, min ve max, aspect ratio, text run'ları ve dekorasyonları, renkli glyph'ler.

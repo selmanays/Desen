@@ -12,7 +12,7 @@ Durumlar: **açık** (karar bekliyor), **karara bağlandı** (uygulanmadı), **u
 - Düğme MVP 1 planının 3. aşamasındandı: editörü boş bir projeden sadece arayüzle kurmak için bir thing'i silebilmek gerekiyor (08 §8.3 `delete`). Yerleşimi kurucuya ayrıca gösterilmemişti.
 - Figma'da seçili şey Delete ya da Backspace tuşuyla silinir. Bunun için motora, her tasarımın kullanabileceği genel klavye kısayolları gerekir; bu engine'de henüz yok.
 
-**Durum.** Açık, şimdilik kalsın: MVP 1'de düğme kalır. Sezgisel arayüz aşamasında silme Delete/Backspace tuşuna taşınır.
+**Durum.** Karara bağlandı: MVP 1'de düğme kalır ([mvp.md](mvp.md), Toolbar). Sezgisel arayüz aşamasında silme Delete/Backspace tuşuna taşınır.
 
 ## 2026-09-28 — Varsayılan bir ekran boyutu mimariye aykırı değil mi?
 
@@ -35,7 +35,9 @@ Durumlar: **açık** (karar bekliyor), **karara bağlandı** (uygulanmadı), **u
 - Öneri: template isimli örneklerden oluşan bir liste tanımlar; her örnek parametre değerleri, iç state değerleri ve etkileşim hâlleri verir; template sayfası hepsini isimleriyle yan yana çizer (Figma varyantları gibi). `expand`'in scope'u bunları zaten alır (arguments, states, forced).
 - Önerilen sıra: bellekte düzenleme (E1, sürüyor) → `create` (sayfa ve template) → template örnekleri → B1b. Kabul testi: bir ajan editörün kendi ekranını dosyalara dokunmadan, sadece komutlar ve seçeneklerle yeniden kurar.
 
-**Durum.** Açık; varyant önerisi ve kabul testi kurucunun onayında.
+**Durum.** Uygulanıyor; kalanlar kurucuyla yapılacak: canlı ajan koşusu, insan kısa koşusu ve görsel gözden geçirme. Soru MVP 1'in iki başarı ölçütü oldu ([mvp.md](mvp.md), Başarı ölçütü).
+- (a) Kendini kurma, zamanlama kapıları dışında, testle kanıtlandı ([mvp.md](mvp.md), Başarı ölçütü): betik yeni bir projeden, çalışan playground'da sadece girdilerle, editor'ün kendi package'ını yorumlar hariç byte byte kuruyor; kurulan editor aynı gezinip kendini aynı karelerle yeniden kuruyor. Değerler Desen metni olarak yazılıyor; seçerek kurma (B1b) MVP 2'de.
+- (b) Template'ler isimli örneklerini yan yana gösteriyor, seçim çerçevesi bir template, Layers template'leri adlandırıyor ve çizilmeyeni soluk gösteriyor. Görsel liste [mvp1-human-run.md](mvp1-human-run.md)'dedir.
 
 ## 2026-09-28 — Canvas'a eklenenlerin durağan olduğunu sistem nereden biliyor?
 
