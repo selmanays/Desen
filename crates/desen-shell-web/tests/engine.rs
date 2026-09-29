@@ -2,8 +2,12 @@
 //! → Frames → the CPU renderer → pixels, through the web shell. The frames
 //! are written to `target/engine-tests/` for looking at.
 
-// Test helpers outside `#[test]` functions may unwrap.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+#[path = "../../desen-core/tests/support/environment.rs"]
+mod test_host;
+
+// Test helpers outside `#[test]` functions may unwrap.
 
 mod support;
 
@@ -22,7 +26,7 @@ use desen_shell_web::wire::{Output, ShellRequest, TickReport, decode_output};
 use support::scene::{Fixed, Shared, playground, point};
 
 fn environment(width: f64, height: f64, density: f64) -> EnvironmentValues {
-    let mut env = desen_core::engine::default_environment();
+    let mut env = test_host::environment();
     env.viewport = Viewport { width, height, safe_area: env.viewport.safe_area };
     env.density = density;
     env

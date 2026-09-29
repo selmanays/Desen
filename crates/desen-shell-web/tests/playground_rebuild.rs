@@ -263,11 +263,11 @@ fn other_packages_are_rebuilt_too() {
             ),
             (
                 "templates/ping.dsn",
-                "thing ping\n  structure.template: true\n  structure.parameters: { $items: list<number> }\n\n  thing child\n    items: $items\n    structure.each: $items as $i\n    structure.instance: pong\n",
+                "thing ping\n  structure.template: true\n  structure.parameters: { $items: list<number> }\n  structure.example: [{ name: main, arguments: { items: [] } }]\n\n  thing child\n    items: $items\n    structure.each: $items as $i\n    structure.instance: pong\n",
             ),
             (
                 "templates/pong.dsn",
-                "thing pong\n  structure.template: true\n  structure.parameters: { $items: list<number> }\n\n  thing child\n    items: $items\n    structure.each: $items as $i\n    structure.instance: ping\n",
+                "thing pong\n  structure.template: true\n  structure.parameters: { $items: list<number> }\n  structure.example: [{ name: main, arguments: { items: [] } }]\n\n  thing child\n    items: $items\n    structure.each: $items as $i\n    structure.instance: ping\n",
             ),
         ]),
     ];

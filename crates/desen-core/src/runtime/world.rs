@@ -103,7 +103,7 @@ pub(crate) struct ThingRec {
 /// The nodes of a thing's resolved leaves (03 §11), made on first read:
 /// one per leaf its definition's lines, spreads or the engine can give a
 /// value, in that leaf's slot of `Def::leaves`. Every other leaf is its
-/// schema default for as long as the thing stays mounted and needs no
+/// `Value::None` for as long as the thing stays mounted and needs no
 /// node; the presence cell stands in for them.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct LeafNodes {
@@ -580,12 +580,13 @@ pub(crate) struct World {
     pub reported: BTreeSet<(&'static str, Rc<str>)>,
     /// The step budgets of the evaluations in progress, innermost last.
     pub budgets: Vec<Budget>,
-    /// Parsed schema defaults, types and ranges, by `Leaf::index`, each
+    /// Parsed schema types and ranges, by `Leaf::index`, each
     /// parsed on first use.
     pub leaf_info: Vec<Option<Rc<LeafInfo>>>,
     pub launched: bool,
     /// The environment as the shell last described it.
     pub environment_values: Option<desen_frame::message::EnvironmentValues>,
+    pub environment_fields: BTreeMap<&'static str, Value>,
     /// The canvas `expand` opens the tree for (08 §9.1); `None` in a running
     /// package.
     pub canvas: Option<Box<Canvas>>,
@@ -987,7 +988,18 @@ impl World {
     /// a task.
     pub fn report(&mut self, code: &'static str, message: String, origin: Option<Origin>) {
         let key = (code, origin.as_ref().map_or_else(|| Rc::from(""), |o| o.identity.clone()));
-        if !self.reported.insert(key) {
+        if !self.reported.insert(key.clone()) {
+            if code == "R7019"
+                && let Some(existing) = self
+                    .diagnostics
+                    .iter_mut()
+                    .rev()
+                    .find(|d| d.code == code && d.identity.as_deref().unwrap_or("") == &*key.1)
+                && !existing.message.split("\n").any(|line| line == message)
+            {
+                existing.message.push('\n');
+                existing.message.push_str(&message);
+            }
             return;
         }
         let mut diagnostic = Diagnostic::new(code, message);
@@ -1014,7 +1026,6 @@ pub(crate) struct Origin {
 /// What the runtime needs of a leaf's schema row, parsed once.
 #[derive(Debug, Clone)]
 pub(crate) struct LeafInfo {
-    pub default: Value,
     pub ty: Option<crate::types::Type>,
     pub range: Option<super::props::Range>,
 }

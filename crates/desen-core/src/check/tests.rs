@@ -630,7 +630,7 @@ fn a_list_example_is_checked_like_a_scope() {
                 interaction.pointer.pressed: false } } }, { name: at, arguments: { label: \"At\" }, \
                 states: { \"tab/list[\\\"a\\\"]@state.local:$n\": 1 }, forced: { \
                 \"tab/list[\\\"b\\\"]\": { interaction.pointer.hovered: true } } }, { name: plain, \
-                arguments: none, states: none, forced: none }]";
+                arguments: { label: \"Plain\" }, states: none, forced: none }]";
     let found = tab_example(good);
     assert!(found.is_empty(), "{}", show(&found));
     let args = "arguments: { label: \"A\" }";
@@ -721,7 +721,7 @@ fn a_list_example_is_checked_like_a_scope() {
 #[test]
 fn a_record_example_checks_as_before() {
     assert!(tab_example("{ label: \"Select\" }").is_empty());
-    assert!(tab_example("{}").is_empty());
+    expect_tab_example("D3804", "{}");
     assert!(tab_example("[]").iter().all(|d| d.code != "D2406"));
     expect_tab_example("D2401", "{ size: 1 }");
     expect_tab_example("D2406", "{ label: 1 }");

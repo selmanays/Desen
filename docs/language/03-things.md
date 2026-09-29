@@ -208,7 +208,7 @@ thing save
 6. Değer instance'ın site'ında, host scope'unda değerlendirilir. Instance'tan önce değerlendirildiği için ([07](07-runtime.md) §8.2) instance'ın kendi `state.local`, `state.derived` ve `data.binding` declaration'larını okuyamaz (D3004). Instance `structure.each` taşıyorsa her copy için ayrı değerlendirilir. Değer reaktiftir: okuduğu değerler değişince parameter'ın değeri de değişir ([07](07-runtime.md)).
 7. Değer `none` olursa parameter atanmamış sayılır: default'lu parameter default'unu, optional parameter `none`'ı alır. Required bir parameter `none` almaz: optional bir değer D2301'dir (madde 5), `any` bir değerden runtime'da gelen `none` cast'te başarısız olur (R7006, [05](05-expressions-types-functions.md) §12 madde 2) ve argument başarısız sayılır ([07](07-runtime.md)). `none`'ı satırın bütün değeri olarak yazmak D2112'dir.
 8. Runtime'da başarısız olan argument'ın sonucu [07](07-runtime.md)'dedir. Error-tolerant editing'de eksik bir required argument [08](08-document-editor.md)'dedir.
-9. **Editor.** `set(structure.instance, T)` komutu T'nin her required parameter'ı için bir argument satırı da yazar. Değer T'nin ana örneğinin argument'larındaki alandır (§6 madde 1, 3); alan yoksa, ya da instance recursive'se (§10), parameter type'ının zero value'sudur ([05](05-expressions-types-functions.md) §2.3). `bind` parameter'larının argument'ları (bir lvalue, §4.3) ve ne alanı ne zero value'su olan parameter'larınki komutun değeriyle birlikte değer kurmayla kurulur; seçenek bu argument'lar tamamlanabildiğinde sunulur ([08](08-document-editor.md) §8.3 madde 8, §8.6). Komutun geçerliliği bu satırlarla birlikte bütün sonucuna göre değerlendirilir ([08](08-document-editor.md) §8.4).
+9. **Editor.** `set(structure.instance, T)` komutu T'nin her required parameter'ı için bir argument satırı da yazar. Değer T'nin ana örneğinin argument'larındaki alandır (§6 madde 1, 3); alan yoksa engine değer üretmez; argument açıkça tamamlanmalıdır. Recursive instance aynı kuralı izler. `bind` parameter'larının argument'ları (bir lvalue, §4.3) ve örnek değeri olmayan parameter'larınki komutun değeriyle birlikte değer kurmayla kurulur; seçenek bu argument'lar tamamlanabildiğinde sunulur ([08](08-document-editor.md) §8.3 madde 8, §8.6). Komutun geçerliliği bu satırlarla birlikte bütün sonucuna göre değerlendirilir ([08](08-document-editor.md) §8.4).
 
 ### 4.3 `bind`
 
@@ -339,10 +339,11 @@ Bir tıklamada önce template'in `interaction.pointer.click: emit press` satır�
 9. **Parameter değerleri.** Bir örneğin çiziminde her parameter değerini bu sırayla alır:
    1. örneğin `arguments`'ındaki, record biçiminde record'daki, `none` olmayan alanı;
    2. default'u;
-   3. optional ise `none`;
-   4. type'ının zero value'su ([05](05-expressions-types-functions.md)).
+   3. optional ise `none`.
 
-   Zero value'su olmayan bir required parameter'a bir örnekte değer bulunamazsa o örneğin root'u child'sız çizilir ve check D3804 uyarısını verir.
+   Engine gerekli parameter için sıfır değer üretmez.
+
+   Bir required parameter'a bir örnekte değer bulunamazsa o örneğin root'u child'sız çizilir ve check D3804 uyarısını verir.
 10. Bir `bind` parameter'ı çizimde özel bir cell'dir; cell bu sırayla bulunan değerle başlar.
 11. Slot'lar çizimde fallback'lerini gösterir (§7.4).
 12. **Ekran ortamı.** Her örnek kendi `environment` değerini taşır. Aynı Screen masaüstü ve telefon örneklerinde farklı `viewport` ölçülerine sahip olabilir. Ölçüler tasarımcının yazdığı örnek verisidir; çalışan Screen’in geometry’sini ya da gerçek pencereye uyumunu değiştirmez. Ortam, Properties’te aynı `structure.example` değeri içinde düzenlenir.
@@ -571,7 +572,7 @@ Bir thing T'nin bir leaf'i L için **kaynak**, L'yi doğrudan ya da bir group ve
 
 | Rank | Kaynak |
 |---|---|
-| 1 | `data.schema` default'u |
+| 1 | Atanmamış (`none`); engine kaynağı yok |
 | 2 | template root'un `structure.spread` girişleri |
 | 3 | template root'un property satırları |
 | 4 | T'nin kendi `structure.spread` girişleri |
@@ -582,9 +583,9 @@ Rank 2 ve 3 sadece bir instance root'ta vardır. Instance olmayan bir thing'in k
 ### 11.2 Bir leaf'in çözümü
 
 1. Aday kaynaklar rank'e göre güçlüden zayıfa sıralanır. Aynı rank içinde coverage'ı küçük olan önce gelir ([schema/00](schema/00-model.md)).
-2. Değeri `none` olmayan ilk aday L'yi belirler. [language.md](../language.md)'nin "atanmamış" property'si katmanlarla böyle çalışır: `none` veren ya da hiç yazılmamış bir satır L'yi atamaz, L bir sonraki kaynağı (template root'un satırı, `structure.spread`) alır; `data.schema` default'u sadece hiçbir kaynak kalmadığında geçerlidir (madde 4).
-3. İfadesi runtime'da başarısız olan aday L'yi schema default'una ayarlar. Daha zayıf bir kaynağa düşülmez.
-4. Hiçbir aday L'yi belirlemezse L schema default'unu alır.
+2. Değeri `none` olmayan ilk aday L'yi belirler. [language.md](../language.md)'nin "atanmamış" property'si katmanlarla böyle çalışır: `none` veren ya da hiç yazılmamış bir satır L'yi atamaz, L bir sonraki kaynağı (template root'un satırı, `structure.spread`) alır; hiçbir kaynak kalmadığında leaf atanmamış kalır (madde 4).
+3. İfadesi runtime'da başarısız olan aday L'yi bu değerlendirme için `none` bırakır. Daha zayıf bir kaynağa düşülmez.
+4. Hiçbir aday L'yi belirlemezse L `none` okunur.
 5. Bir mode group bir leaf gibi çözülür. Bir alternative'in configuration leaf'leri de leaf gibi çözülür ve sadece o alternative seçiliyken etkilidir.
 6. Aynı rank'te, eşit coverage'la ortak bir leaf'i yazan iki kaynak D2103'tür. Bu kontrol property satırlarına ve tek bir literal spread map'ine uygulanır.
 

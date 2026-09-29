@@ -980,10 +980,13 @@ impl<'a> Checker<'a> {
     }
 
     /// D3804: a required parameter that an example gives no value (`none`
-    /// gives none, 03 §6 item 9) and whose
-    /// type has no zero value (03 §6 item 9), once for each example; a root
+    /// gives none, 03 §6 item 9), once for each example; a root
     /// without examples is drawn once without arguments.
     fn example_coverage(&mut self, site: Site, info: &ThingInfo<'_>) {
+        let identity = member_identity(&info.identity, "structure.example");
+        if self.out.iter().any(|d| d.is_error() && d.identity.as_deref() == Some(&identity)) {
+            return;
+        }
         let line = info.thing.property("structure.example").map(|m| &m.value);
         let items = line.and_then(list_items).unwrap_or_default();
         // Each example's name and the parameters it gives values.
@@ -1019,7 +1022,7 @@ impl<'a> Checker<'a> {
                 continue;
             }
             let ty = self.decl_type(site, index);
-            if ty.is_optional() || crate::types::zero_value(&ty, self.types).is_some() {
+            if ty.is_optional() {
                 continue;
             }
             for name in missing {
@@ -1029,10 +1032,7 @@ impl<'a> Checker<'a> {
                 };
                 self.report(
                     "D3804",
-                    format!(
-                        "`${}` has no example value and no zero value, so {drawing} shows no children.",
-                        decl.name
-                    ),
+                    format!("`${}` has no example value, so {drawing} shows no children.", decl.name),
                     At::Entry(decl.entry),
                 );
             }

@@ -7,6 +7,9 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+#[path = "support/environment.rs"]
+mod test_host;
+
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -122,7 +125,15 @@ fn every_sample_package_runs_or_is_refused_without_a_panic() {
             }
         };
         let mut host = NoHost;
-        runtime.launch(&mut host, LaunchOptions::headless(42, 1_000.0));
+        runtime.launch(
+            &mut host,
+            LaunchOptions {
+                seed: 42,
+                time: 1_000.0,
+                environment: test_host::environment(),
+                storage: Vec::new(),
+            },
+        );
         let mut time = 1_000.0;
         for info in runtime.things() {
             for path in EVENTS {

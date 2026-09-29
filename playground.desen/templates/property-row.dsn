@@ -7,8 +7,15 @@
 // (schema/00 §17 item 3); it writes nothing.
 
 thing property-row
+  geometry.position: relative
+  geometry.size: fit
+  layout.flow: vertical
   layout.distribution.gap: 2
   layout.distribution.padding.vertical: 4
+  layout.distribution.alignment: stretch
+  layout.distribution.justification: start
+  layout.distribution.distribution: packed
+  layout.child.shrink: 1
   // $heldFor is the subject whose error or unstored text the row holds; none while it shows only the stored text. A row
   // given a refusal when it mounts holds it, as a panel drawn with a refused row shows it.
   state.local: { $error: text?, $heldFor: text? = $refusal == none ? none : $subject, $text: text = $shown }
@@ -52,23 +59,49 @@ thing property-row
   ]
 
   thing name
+    geometry.position: relative
+    geometry.size: fit
+    layout.child.shrink: 1
     content.text.value: $kind == key ? "{$key}{$form}" : $key
+    content.text.font: sans
+    content.text.weight: 400
     content.text.size: 11
+    content.text.alignment: start
+    content.text.vertical-alignment: top
     content.text.fill: #6B6B6B
+    content.text.wrapping: words
+    content.text.overflow: visible
 
   thing field
+    geometry.position: relative
+    geometry.size: fit
     layout.distribution.padding.horizontal: 6
     layout.distribution.padding.vertical: 4
+    layout.child.shrink: 1
     appearance.fill.color: $readonly ? #F0F0F0 : #FFFFFF
     appearance.border.width: 1
     appearance.border.color: $error == none and ($refusal == none or $heldFor == none) ? #D0D0D0 : #F24822
+    appearance.border.style: solid
+    appearance.border.alignment: inside
     appearance.border.radius: 4
     content.text.font: mono
+    content.text.weight: 400
     content.text.size: 12
+    content.text.alignment: start
+    content.text.vertical-alignment: top
     content.text.fill: #1E1E1E
+    content.text.wrapping: words
+    content.text.overflow: visible
+    content.text.selection.color: #0D99FF40
+    interaction.focus.focusable: auto
     input.value: $text
     input.type: line
+    input.placeholder-fill: #00000080
+    input.editable: true
     input.readonly: $readonly
+    input.caret.color: #1E1E1E
+    input.caret.width: 2
+    input.keyboard-type: default
     // Enter and leaving the input both commit; this is the engine's line input, not a shortcut. Every session commits
     // before a press elsewhere can show another subject, so what the row holds is known here. An empty row has nothing
     // to remove.
@@ -156,6 +189,15 @@ thing property-row
 
   thing error
     existence.mounted: $error != none or $refusal != none and $heldFor != none
+    geometry.position: relative
+    geometry.size: fit
+    layout.child.shrink: 1
     content.text.value: $error ?? $refusal ?? ""
+    content.text.font: sans
+    content.text.weight: 400
     content.text.size: 11
+    content.text.alignment: start
+    content.text.vertical-alignment: top
     content.text.fill: #F24822
+    content.text.wrapping: words
+    content.text.overflow: visible

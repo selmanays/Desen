@@ -87,6 +87,7 @@ struct Read {
     /// The direction it inherited then (its own `layout.direction` may be
     /// unset).
     inherited: Direction,
+    children: bool,
     visible: bool,
     position: PositionMode,
     direction: Direction,
@@ -111,7 +112,7 @@ struct Written {
 }
 
 impl Written {
-    /// The schema defaults: a thing's readouts before its first layout.
+    /// Initial comparison values; the first layout writes measured readouts.
     const DEFAULTS: Written = Written {
         extent: (0.0, 0.0),
         metrics: TextMetrics { lines: 0, width: 0.0, height: 0.0, baseline: 0.0 },
@@ -267,6 +268,14 @@ pub(super) struct SceneLeaves<'s, 'g> {
 impl Leaves for SceneLeaves<'_, '_> {
     fn leaf(&mut self, leaf: Leaf) -> Value {
         self.scene.leaf(self.geometry, self.thing, leaf)
+    }
+
+    fn missing(&mut self, capability: &str, paths: &[&str]) {
+        self.scene.missing(self.thing, capability, paths);
+    }
+
+    fn unsupported(&mut self, feature: &str) {
+        self.scene.unsupported(self.thing, feature);
     }
 }
 
@@ -505,7 +514,7 @@ impl Pipeline {
                     self.sync.push((entry.thing, leaf!("scroll.offset"), value));
                 }
             }
-            if !sources.zoom_one_way() {
+            if !sources.zoom_one_way() && hold.seen_zoom.as_ref().is_some_and(|v| !v.is_none()) {
                 hold.zoom = Some(state.zoom);
                 if let Some(scroll) = style.as_mut() {
                     scroll.zoom = state.zoom;
@@ -559,7 +568,7 @@ impl Pipeline {
         let mut changed = false;
         let list = std::mem::take(&mut self.list);
         let refused_before = std::mem::take(&mut self.too_deep);
-        for thing in &list {
+        for (list_index, thing) in list.iter().enumerate() {
             let parent = match thing.parent {
                 None => None,
                 // A thing whose parent was not listed first is not shown.
@@ -594,12 +603,13 @@ impl Pipeline {
             let parent_facts = parent.and_then(|p| self.entries.get(p)).map(|e| e.facts.clone());
             // A thing whose leaves read as before keeps its last read; the
             // focused input's text comes from the engine, not its leaves.
+            let children = list.get(list_index + 1).is_some_and(|next| next.parent == Some(thing.id));
             let edited = editing.is_some_and(|e| e.thing == thing.id);
             let kept = if !edited && scene.unchanged(thing.id) {
                 self.slots
                     .get(node as usize)
                     .and_then(|s| s.read.as_deref())
-                    .filter(|r| r.inherited == inherited)
+                    .filter(|r| r.inherited == inherited && r.children == children)
                     .cloned()
             } else {
                 None
@@ -640,6 +650,11 @@ impl Pipeline {
                 }
                 None => (ScrollState::default(), false),
             };
+            for (capability, paths) in
+                crate::schema::relationships::validate(&mut |leaf| leaves.leaf(leaf), children)
+            {
+                leaves.missing(capability, &paths);
+            }
             let kind = paragraph_kind(&mut leaves);
             let (text, placeholder) = if kind.is_input() {
                 // A focused input shows its editing text: the value with any
@@ -657,7 +672,8 @@ impl Pipeline {
                 (text_of(leaves.leaf(leaf!("content.text.value"))), false)
             };
             let shows_text = kind.is_input() || !text.is_empty();
-            let mut style = layout_style(&mut leaves, scroll_state, shows_text);
+            let mut style = layout_style(&mut leaves, scroll_state, shows_text, children)
+                .unwrap_or(Style { visible: false, ..Style::DEFAULT });
             style.each_group = thing.each;
             if let Some(scroll) = style.scroll.as_mut()
                 && let Some(hold) = self.scroll.get_mut(&thing.id)
@@ -673,8 +689,10 @@ impl Pipeline {
             let resolved = facts::read(&mut leaves, kind, sources, style.visible);
             let mut facts = resolved.clone();
             facts.derive(parent_facts.as_ref());
-            let shown = if shows_text && style.visible {
-                let text_style = text_style(&mut leaves, direction);
+            let shown = if shows_text
+                && style.visible
+                && let Some(text_style) = text_style(&mut leaves, direction)
+            {
                 if let Some(measurer) = self.measurer.as_mut() {
                     changed |= measurer.set(node, &text, &text_style, kind);
                 }
@@ -689,6 +707,7 @@ impl Pipeline {
                 slot.read = (!scroller && !edited).then(|| {
                     Box::new(Read {
                         inherited,
+                        children,
                         visible: style.visible,
                         position: style.position,
                         direction,

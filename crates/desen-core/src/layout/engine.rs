@@ -12,7 +12,7 @@ use super::tree::{LayoutTree, NodeId};
 /// a virtual item's measurement moved its siblings.
 const MEASURE_EPSILON: f64 = 1e-9;
 
-/// What layout needs from the environment (spec 07 §17 DEFAULT_ENVIRONMENT).
+/// What layout needs from the environment (spec 07 §11).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Environment {
     /// The viewport in logical px (G1).
@@ -881,7 +881,7 @@ impl<'a> Solver<'a> {
         let style = self.style(root);
         let frame = match style.position {
             PositionMode::Absolute | PositionMode::Fixed => self.out_of_flow_frame(root, vp),
-            PositionMode::Relative | PositionMode::Sticky => {
+            PositionMode::Unspecified | PositionMode::Relative | PositionMode::Sticky => {
                 // L13: the viewport is the available size and the % and fill
                 // reference; a root is never stretched and sits at the
                 // viewport's start.

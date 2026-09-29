@@ -12,6 +12,9 @@
 
 #![allow(dead_code)]
 
+#[path = "../../../desen-core/tests/support/environment.rs"]
+mod test_host;
+
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
@@ -39,7 +42,7 @@ pub fn archive() -> Vec<u8> {
 }
 
 pub fn environment() -> EnvironmentValues {
-    let mut env = desen_core::engine::default_environment();
+    let mut env = test_host::environment();
     env.viewport = Viewport { width: f64::from(W), height: f64::from(H), safe_area: env.viewport.safe_area };
     env
 }

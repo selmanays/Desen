@@ -1,10 +1,19 @@
 // The name the editor shows just above the top-left corner of a named example's root on the canvas, as a frame's
 // title (08 §9.5 item 3). An editor mark: it passes every input through.
 thing example-name
+  geometry.position: relative
+  geometry.size: fit
   layout.distribution.padding.bottom: 4
+  layout.child.shrink: 1
   content.text.value: $label
+  content.text.font: sans
+  content.text.weight: 400
   content.text.size: 11
+  content.text.alignment: start
+  content.text.vertical-alignment: top
   content.text.fill: #6B6B6B
+  content.text.wrapping: words
+  content.text.overflow: visible
   interaction.pointer.passthrough: true
   structure.template: true
   structure.parameters: { $label: text }

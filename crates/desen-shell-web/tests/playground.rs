@@ -5,8 +5,9 @@
 //! through the editor's commands (08 §8, §9). The frames are written to
 //! `target/engine-tests/` for looking at.
 
-// Test helpers outside `#[test]` functions may unwrap.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+// Test helpers outside `#[test]` functions may unwrap.
 
 mod playground_scenario;
 mod support;
@@ -48,11 +49,7 @@ fn archive_with(extra: &[(&str, &str)]) -> Vec<u8> {
 /// `page-item`, a template with a thing inside.
 const PROBE: (&str, &str) = (
     "pages/probe.dsn",
-    "page probe\n  placements: { probe: { x: 40, y: 40 } }\n\nthing probe\n  structure.screen: true\n  structure.example: [{ name: desktop, environment: { viewport: { width: 640, height: 480 } } }]\n  geometry.size.width: 320\n  geometry.size.height: 200\n  layout.distribution.gap: 8\n  \
-     layout.distribution.padding: 8\n  appearance.fill.color: #FFFFFF\n\n  thing size\n    \
-     content.text.value: \"{self.responsive.viewport.width}x{self.responsive.viewport.height}\"\n\n  \
-     thing first\n    current: true\n    label: \"first\"\n    structure.instance: page-item\n\n  \
-     thing second\n    label: \"second\"\n    structure.instance: page-item\n",
+    "page probe\n  placements: { probe: { x: 40, y: 40 } }\n\nthing probe\n  geometry.position: relative\n  layout.child.shrink: 1\n  layout.flow: vertical\n  layout.distribution.alignment: stretch\n  layout.distribution.justification: start\n  layout.distribution.distribution: packed\n  structure.screen: true\n  structure.example: [{ name: desktop, environment: { viewport: { width: 640, height: 480 } } }]\n  geometry.size.width: 320\n  geometry.size.height: 200\n  layout.distribution.gap: 8\n  layout.distribution.padding: 8\n  appearance.fill.color: #FFFFFF\n\n  thing size\n    geometry.position: relative\n    geometry.size.width: fit\n    geometry.size.height: fit\n    layout.child.shrink: 1\n    content.text.font: sans\n    content.text.weight: 400\n    content.text.size: 14\n    content.text.alignment: start\n    content.text.vertical-alignment: top\n    content.text.wrapping: words\n    content.text.overflow: visible\n    content.text.fill: #1E1E1E\n    content.text.value: \"{self.responsive.viewport.width}x{self.responsive.viewport.height}\"\n\n  thing first\n    current: true\n    label: \"first\"\n    structure.instance: page-item\n\n  thing second\n    label: \"second\"\n    structure.instance: page-item\n",
 );
 
 const PROBE_ROOT: &str = "pages/probe.dsn#probe[desktop]";
@@ -62,16 +59,13 @@ const PROBE_ROOT: &str = "pages/probe.dsn#probe[desktop]";
 /// padding.
 const SKETCH: (&str, &str) = (
     "pages/sketch.dsn",
-    "page sketch\n  placements: { sketch: { x: 40, y: 40 } }\n\nthing sketch\n  structure.screen: true\n  geometry.size.width: 600\n  geometry.size.height: 400\n  layout.flow: free\n  \
-     appearance.fill.color: #FFFFFF\n\n  thing frame\n    geometry.position.x: 300\n    geometry.position.y: 100\n    \
-     geometry.size.width: 200\n    geometry.size.height: 200\n    layout.flow: free\n    \
-     layout.distribution.padding: 10\n    appearance.fill.color: #DDDDDD\n",
+    "page sketch\n  placements: { sketch: { x: 40, y: 40 } }\n\nthing sketch\n  geometry.position: relative\n  layout.child.shrink: 1\n  layout.distribution.alignment: stretch\n  layout.distribution.justification: start\n  layout.distribution.distribution: packed\n  structure.screen: true\n  geometry.size.width: 600\n  geometry.size.height: 400\n  layout.flow: free\n  appearance.fill.color: #FFFFFF\n\n  thing frame\n    geometry.position: relative\n    layout.child.shrink: 1\n    geometry.position.x: 300\n    geometry.position.y: 100\n    geometry.size.width: 200\n    geometry.size.height: 200\n    layout.flow: free\n    layout.distribution.padding: 10\n    appearance.fill.color: #DDDDDD\n",
 );
 
 const SKETCH_ROOT: &str = "pages/sketch.dsn#sketch";
 
 fn environment() -> EnvironmentValues {
-    let mut env = desen_core::engine::default_environment();
+    let mut env = playground_scenario::environment();
     env.viewport = Viewport { width: f64::from(W), height: f64::from(H), safe_area: env.viewport.safe_area };
     env
 }
@@ -946,8 +940,7 @@ fn resizing_the_editor_and_opening_properties_preserve_the_drawn_screen() {
 /// viewport it reads.
 const FILLING: (&str, &str) = (
     "pages/filling.dsn",
-    "page filling\n  placements: { filling: { x: 40, y: 40 } }\n\nthing filling\n  structure.screen: true\n  structure.example: [{ name: desktop, environment: { viewport: { width: 900, height: 600 } } }]\n  geometry.size: fill\n  appearance.fill.color: #FFFFFF\n\n  thing size\n    \
-     content.text.value: \"{self.responsive.viewport.width}x{self.responsive.viewport.height}\"\n",
+    "page filling\n  placements: { filling: { x: 40, y: 40 } }\n\nthing filling\n  geometry.position: relative\n  layout.child.shrink: 1\n  layout.flow: vertical\n  layout.distribution.alignment: stretch\n  layout.distribution.justification: start\n  layout.distribution.distribution: packed\n  structure.screen: true\n  structure.example: [{ name: desktop, environment: { viewport: { width: 900, height: 600 } } }]\n  geometry.size: fill\n  appearance.fill.color: #FFFFFF\n\n  thing size\n    geometry.position: relative\n    geometry.size.width: fit\n    geometry.size.height: fit\n    layout.child.shrink: 1\n    content.text.font: sans\n    content.text.weight: 400\n    content.text.size: 14\n    content.text.alignment: start\n    content.text.vertical-alignment: top\n    content.text.wrapping: words\n    content.text.overflow: visible\n    content.text.fill: #1E1E1E\n    content.text.value: \"{self.responsive.viewport.width}x{self.responsive.viewport.height}\"\n",
 );
 
 /// Filling roots keep their own example viewport when the editor resizes.
@@ -1026,10 +1019,7 @@ fn a_page_draws_each_example_side_by_side() {
 /// yellow; each holds a `label`.
 const CHIP: (&str, &str) = (
     "templates/chip.dsn",
-    "thing chip\n  layout.distribution.padding: 8\n  appearance.fill.color: $on ? #FFD600 : #FFFFFF\n  \
-     structure.template: true\n  structure.parameters: { $on: boolean = false }\n  \
-     structure.example: [{ name: off }, { name: on, arguments: { on: true } }]\n\n  \
-     thing label\n    content.text.value: \"chip\"\n",
+    "thing chip\n  geometry.position: relative\n  geometry.size.width: fit\n  geometry.size.height: fit\n  layout.child.shrink: 1\n  layout.flow: vertical\n  layout.distribution.alignment: stretch\n  layout.distribution.justification: start\n  layout.distribution.distribution: packed\n  layout.distribution.padding: 8\n  appearance.fill.color: $on ? #FFD600 : #FFFFFF\n  structure.template: true\n  structure.parameters: { $on: boolean = false }\n  structure.example: [{ name: off }, { name: on, arguments: { on: true } }]\n\n  thing label\n    geometry.position: relative\n    geometry.size.width: fit\n    geometry.size.height: fit\n    layout.child.shrink: 1\n    content.text.font: sans\n    content.text.weight: 400\n    content.text.size: 14\n    content.text.alignment: start\n    content.text.vertical-alignment: top\n    content.text.wrapping: words\n    content.text.overflow: visible\n    content.text.fill: #1E1E1E\n    content.text.value: \"chip\"\n",
 );
 
 const CHIP_ROOT: &str = "templates/chip.dsn#chip";
@@ -1154,9 +1144,7 @@ fn above(name: desen_core::layout::Rect, root: desen_core::layout::Rect) -> bool
 /// form (03 §6).
 const PLAIN: (&str, &str) = (
     "templates/plain.dsn",
-    "thing plain\n  layout.distribution.padding: 8\n  appearance.fill.color: #FFFFFF\n  \
-     structure.template: true\n  structure.parameters: { $on: boolean = false }\n  \
-     structure.example: { on: true }\n\n  thing label\n    content.text.value: \"plain\"\n",
+    "thing plain\n  geometry.position: relative\n  geometry.size.width: fit\n  geometry.size.height: fit\n  layout.child.shrink: 1\n  layout.flow: vertical\n  layout.distribution.alignment: stretch\n  layout.distribution.justification: start\n  layout.distribution.distribution: packed\n  layout.distribution.padding: 8\n  appearance.fill.color: #FFFFFF\n  structure.template: true\n  structure.parameters: { $on: boolean = false }\n  structure.example: { on: true }\n\n  thing label\n    geometry.position: relative\n    geometry.size.width: fit\n    geometry.size.height: fit\n    layout.child.shrink: 1\n    content.text.font: sans\n    content.text.weight: 400\n    content.text.size: 14\n    content.text.alignment: start\n    content.text.vertical-alignment: top\n    content.text.wrapping: words\n    content.text.overflow: visible\n    content.text.fill: #1E1E1E\n    content.text.value: \"plain\"\n",
 );
 
 /// 08 §9.5 item 3: each named example's name shows
@@ -1269,9 +1257,7 @@ fn each_named_example_shows_its_name_above_its_root() {
 /// root's top, where the name of its `raised` example shows.
 const FLAG: (&str, &str) = (
     "templates/flag.dsn",
-    "thing flag\n  structure.template: true\n  structure.example: [{ name: raised }]\n\n  \
-     thing pole\n    geometry.size.width: 120\n    geometry.size.height: 40\n    \
-     geometry.position.y: -30\n    appearance.fill.color: #FFD600\n",
+    "thing flag\n  geometry.position: relative\n  geometry.size.width: fit\n  geometry.size.height: fit\n  layout.child.shrink: 1\n  layout.flow: vertical\n  layout.distribution.alignment: stretch\n  layout.distribution.justification: start\n  layout.distribution.distribution: packed\n  structure.template: true\n  structure.example: [{ name: raised }]\n\n  thing pole\n    geometry.position: relative\n    layout.child.shrink: 1\n    geometry.size.width: 120\n    geometry.size.height: 40\n    geometry.position.y: -30\n    appearance.fill.color: #FFD600\n",
 );
 
 /// The title selects its root directly, even when a child lies below it.
@@ -1348,9 +1334,7 @@ fn the_selection_frame_is_an_instance_of_selection_mark() {
 /// examples.
 const FILLING_TWICE: (&str, &str) = (
     "pages/filling-twice.dsn",
-    "page filling-twice\n  placements: { filling-twice: { x: 40, y: 40 } }\n\nthing filling-twice\n  structure.screen: true\n  geometry.size: fill\n  appearance.fill.color: #FFFFFF\n  \
-     structure.example: [{ name: first, environment: { viewport: { width: 900, height: 600 } } }, { name: second, environment: { viewport: { width: 390, height: 844 } } }]\n\n  thing size\n    \
-     content.text.value: \"{self.responsive.viewport.width}x{self.responsive.viewport.height}\"\n",
+    "page filling-twice\n  placements: { filling-twice: { x: 40, y: 40 } }\n\nthing filling-twice\n  geometry.position: relative\n  layout.child.shrink: 1\n  layout.flow: vertical\n  layout.distribution.alignment: stretch\n  layout.distribution.justification: start\n  layout.distribution.distribution: packed\n  structure.screen: true\n  geometry.size: fill\n  appearance.fill.color: #FFFFFF\n  structure.example: [{ name: first, environment: { viewport: { width: 900, height: 600 } } }, { name: second, environment: { viewport: { width: 390, height: 844 } } }]\n\n  thing size\n    geometry.position: relative\n    geometry.size.width: fit\n    geometry.size.height: fit\n    layout.child.shrink: 1\n    content.text.font: sans\n    content.text.weight: 400\n    content.text.size: 14\n    content.text.alignment: start\n    content.text.vertical-alignment: top\n    content.text.wrapping: words\n    content.text.overflow: visible\n    content.text.fill: #1E1E1E\n    content.text.value: \"{self.responsive.viewport.width}x{self.responsive.viewport.height}\"\n",
 );
 
 /// Separate examples own separate viewport sizes, side by side on the canvas.
@@ -2493,12 +2477,34 @@ fn a_new_project_is_built_with_the_editors_commands() {
     p.rename("card");
     assert_eq!(open_page(&p), "templates/card.dsn");
     p.assign("content.text.value", "\"Hello\"");
+    for (path, value) in [
+        ("geometry.size", "fit"),
+        ("content.text.font", "sans"),
+        ("content.text.weight", "400"),
+        ("content.text.size", "14"),
+        ("content.text.alignment", "start"),
+        ("content.text.vertical-alignment", "top"),
+        ("content.text.wrapping", "words"),
+        ("content.text.overflow", "visible"),
+        ("content.text.fill", "#1E1E1E"),
+    ] {
+        p.assign(path, value);
+    }
     assert_eq!(layer_names(&p), ["card"]);
     assert!(p.engine.find(&format!("{ROOT}/properties-panel/.canvas-x")).is_none());
     p.press(p.page_row("page-1"));
     p.page_name("work");
     p.add_root("home");
     p.assign("structure.screen", "true");
+    for (path, value) in [
+        ("geometry.size", "fit"),
+        ("layout.flow", "vertical"),
+        ("layout.distribution.alignment", "stretch"),
+        ("layout.distribution.justification", "start"),
+        ("layout.distribution.distribution", "packed"),
+    ] {
+        p.assign(path, value);
+    }
     p.entry("home");
     let screen = "pages/work.dsn#home";
     let add = part(&p, "stage/toolbar/add");
@@ -2639,19 +2645,11 @@ fn tool_button_page_shows_inactive_active_and_disabled() {
 const SAMPLE: [(&str, &str); 2] = [
     (
         "pages/home.dsn",
-        "page home\n  placements: { home: { x: 40, y: 40 } }\n\nthing home\n  structure.screen: true\n  geometry.size.width: 320\n  layout.distribution.gap: 12\n  layout.distribution.padding: 16\n  \
-         appearance.fill.color: #FFFFFF\n\n  thing title\n    content.text.value: \"Home\"\n    content.text.size: 20\n    \
-         content.text.weight: 600\n\n  thing featured\n    title: \"Featured\"\n    structure.instance: card\n\n  \
-         thing drafts\n    existence.mounted: false\n\n    thing draft\n      title: \"Draft\"\n      \
-         structure.instance: card\n",
+        "page home\n  placements: { home: { x: 40, y: 40 } }\n\nthing home\n  geometry.position: relative\n  geometry.size.height: fit\n  layout.child.shrink: 1\n  layout.flow: vertical\n  layout.distribution.alignment: stretch\n  layout.distribution.justification: start\n  layout.distribution.distribution: packed\n  structure.screen: true\n  geometry.size.width: 320\n  layout.distribution.gap: 12\n  layout.distribution.padding: 16\n  appearance.fill.color: #FFFFFF\n\n  thing title\n    geometry.position: relative\n    geometry.size.width: fit\n    geometry.size.height: fit\n    layout.child.shrink: 1\n    content.text.font: sans\n    content.text.alignment: start\n    content.text.vertical-alignment: top\n    content.text.wrapping: words\n    content.text.overflow: visible\n    content.text.fill: #1E1E1E\n    content.text.value: \"Home\"\n    content.text.size: 20\n    content.text.weight: 600\n\n  thing featured\n    title: \"Featured\"\n    structure.instance: card\n\n  thing drafts\n    geometry.position: relative\n    geometry.size.width: fit\n    geometry.size.height: fit\n    layout.child.shrink: 1\n    layout.flow: vertical\n    layout.distribution.alignment: stretch\n    layout.distribution.justification: start\n    layout.distribution.distribution: packed\n    existence.mounted: false\n\n    thing draft\n      title: \"Draft\"\n      structure.instance: card\n",
     ),
     (
         "templates/card.dsn",
-        "thing card\n  layout.distribution.gap: 4\n  layout.distribution.padding: 12\n  appearance.fill.color: #F2F2F2\n  \
-         appearance.border.radius: 8\n  structure.template: true\n  structure.parameters: { $title: text }\n\n  \
-         thing heading\n    content.text.value: $title\n    content.text.size: 14\n    content.text.weight: 600\n\n  \
-         thing body\n    content.text.value: \"A card of the sample.\"\n    content.text.size: 12\n    \
-         content.text.fill: #6B6B6B\n",
+        "thing card\n  geometry.position: relative\n  geometry.size.width: fit\n  geometry.size.height: fit\n  layout.child.shrink: 1\n  layout.flow: vertical\n  layout.distribution.alignment: stretch\n  layout.distribution.justification: start\n  layout.distribution.distribution: packed\n  layout.distribution.gap: 4\n  layout.distribution.padding: 12\n  appearance.fill.color: #F2F2F2\n  appearance.border.radius: 8\n  structure.template: true\n  structure.parameters: { $title: text }\n\n  thing heading\n    geometry.position: relative\n    geometry.size.width: fit\n    geometry.size.height: fit\n    layout.child.shrink: 1\n    content.text.font: sans\n    content.text.alignment: start\n    content.text.vertical-alignment: top\n    content.text.wrapping: words\n    content.text.overflow: visible\n    content.text.fill: #1E1E1E\n    content.text.value: $title\n    content.text.size: 14\n    content.text.weight: 600\n\n  thing body\n    geometry.position: relative\n    geometry.size.width: fit\n    geometry.size.height: fit\n    layout.child.shrink: 1\n    content.text.font: sans\n    content.text.weight: 400\n    content.text.alignment: start\n    content.text.vertical-alignment: top\n    content.text.wrapping: words\n    content.text.overflow: visible\n    content.text.value: \"A card of the sample.\"\n    content.text.size: 12\n    content.text.fill: #6B6B6B\n",
     ),
 ];
 
@@ -2965,8 +2963,7 @@ fn layers_dim_a_thing_with_no_drawn_node() {
 /// A screen of a test package with a closed panel.
 const CLOSED: (&str, &str) = (
     "pages/closed.dsn",
-    "page closed\n  placements: { closed: { x: 40, y: 40 } }\n\nthing closed\n  structure.screen: true\n  geometry.size.width: 200\n  geometry.size.height: 100\n  appearance.fill.color: #FFFFFF\n\n  \
-     thing panel\n    existence.mounted: false\n\n    thing title\n      content.text.value: \"Hidden\"\n",
+    "page closed\n  placements: { closed: { x: 40, y: 40 } }\n\nthing closed\n  geometry.position: relative\n  layout.child.shrink: 1\n  layout.flow: vertical\n  layout.distribution.alignment: stretch\n  layout.distribution.justification: start\n  layout.distribution.distribution: packed\n  structure.screen: true\n  geometry.size.width: 200\n  geometry.size.height: 100\n  appearance.fill.color: #FFFFFF\n\n  thing panel\n    geometry.position: relative\n    geometry.size.width: fit\n    geometry.size.height: fit\n    layout.child.shrink: 1\n    layout.flow: vertical\n    layout.distribution.alignment: stretch\n    layout.distribution.justification: start\n    layout.distribution.distribution: packed\n    existence.mounted: false\n\n    thing title\n      geometry.position: relative\n      geometry.size.width: fit\n      geometry.size.height: fit\n      layout.child.shrink: 1\n      content.text.font: sans\n      content.text.weight: 400\n      content.text.size: 14\n      content.text.alignment: start\n      content.text.vertical-alignment: top\n      content.text.wrapping: words\n      content.text.overflow: visible\n      content.text.fill: #1E1E1E\n      content.text.value: \"Hidden\"\n",
 );
 
 /// The MVP 1 plan's §12, 03 §6 item 8: the playground page shows the

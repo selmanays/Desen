@@ -51,10 +51,6 @@ use self::scene::{Geometry, Scene, SceneThing, ThingId};
 use self::semantics::Semantics;
 use self::stream::{Queued, Stream};
 
-/// DEFAULT_ENVIRONMENT (07 §17): what an engine lays out with until
-/// `launch` brings the shell's values.
-pub use crate::runtime::globals::default_environment;
-
 /// DIAGNOSTICS_PER_FRAME (07 §16): runtime diagnostics one frame reports.
 pub const DIAGNOSTICS_PER_FRAME: usize = 100;
 
@@ -118,7 +114,7 @@ pub struct Engine {
     /// The document of the last successful `load`.
     document: Option<LoadedDocument>,
     program: Box<dyn Program>,
-    environment: EnvironmentValues,
+    environment: Option<EnvironmentValues>,
     /// The shell's own cursors (09 §4.3 item 5).
     cursors: Vec<Cursor>,
     pipeline: Pipeline,
@@ -146,14 +142,13 @@ impl Default for Engine {
 
 impl Engine {
     pub fn new() -> Self {
-        let environment = default_environment();
         Engine {
             phase: Phase::Empty,
             stream: Stream::new(),
             document: None,
             program: Box::new(Inert(Nothing)),
-            input: InputState::new(&environment),
-            environment,
+            input: InputState::new(),
+            environment: None,
             cursors: Vec::new(),
             pipeline: Pipeline::new(),
             semantics: Semantics::new(),
@@ -184,8 +179,8 @@ impl Engine {
     }
 
     /// The environment as the last `launch` and `environment` messages set it.
-    pub fn environment(&self) -> &EnvironmentValues {
-        &self.environment
+    pub fn environment(&self) -> Option<&EnvironmentValues> {
+        self.environment.as_ref()
     }
 
     /// The frame pipeline: the settled layout and the last paint.
@@ -322,16 +317,14 @@ impl Engine {
 
     /// Steps 5–8 of a frame: layout, paint and the outputs.
     fn frame(&mut self, t: f64, out: &mut TickOutput) {
+        let Some(env) = self.environment.as_ref() else { return };
+        let view = view_of(env);
+        let blink = env.caret_blink;
         // The core gesture timer of text drag-selection (07 §3.5).
         let mut task = TaskOut::default();
         let scrolled = {
-            let mut cx = Cx {
-                program: &mut *self.program,
-                pipeline: &self.pipeline,
-                env: &self.environment,
-                t,
-                out: &mut task,
-            };
+            let Some(env) = self.environment.as_ref() else { return };
+            let mut cx = Cx { program: &mut *self.program, pipeline: &self.pipeline, env, t, out: &mut task };
             self.input.autoscroll(&mut cx)
         };
         self.finish_task(task, t, out);
@@ -339,8 +332,6 @@ impl Engine {
             self.dirty = true;
             out.schedule.vsync = true;
         }
-        let view = view_of(&self.environment);
-        let blink = self.environment.caret_blink;
         let editing = self.input.editing(&self.pipeline, t, blink);
         // A focus move shows its thing (06 §7.8): the first layout of the
         // phase lays it out and computes the reveal from its own positions.
@@ -396,13 +387,8 @@ impl Engine {
         // (07 §7.3), on the geometry just painted.
         let mut task = TaskOut::default();
         let ran = {
-            let mut cx = Cx {
-                program: &mut *self.program,
-                pipeline: &self.pipeline,
-                env: &self.environment,
-                t,
-                out: &mut task,
-            };
+            let Some(env) = self.environment.as_ref() else { return };
+            let mut cx = Cx { program: &mut *self.program, pipeline: &self.pipeline, env, t, out: &mut task };
             self.input.after_paint(&mut cx)
         };
         self.finish_task(task, t, out);
@@ -466,9 +452,9 @@ impl Engine {
         let t = message.t;
         match message.body {
             MessageBody::Launch(launch) => {
-                self.environment = launch.environment.clone();
+                self.environment = Some(launch.environment.clone());
                 self.cursors = launch.cursors.clone();
-                self.input.environment(&self.environment);
+                self.input.environment(&launch.environment);
                 self.phase = Phase::Launched;
                 let effects = self.program.launch(&self.pipeline.geometry(), &launch, t);
                 out.requests.extend(
@@ -482,16 +468,13 @@ impl Engine {
                 if self.apply_environment(&update) {
                     self.pipeline.invalidate();
                 }
-                self.input.environment(&self.environment);
+                let Some(env) = self.environment.as_ref() else { return };
+                self.input.environment(env);
                 let mut task = TaskOut::default();
                 {
-                    let mut cx = Cx {
-                        program: &mut *self.program,
-                        pipeline: &self.pipeline,
-                        env: &self.environment,
-                        t,
-                        out: &mut task,
-                    };
+                    let Some(env) = self.environment.as_ref() else { return };
+                    let mut cx =
+                        Cx { program: &mut *self.program, pipeline: &self.pipeline, env, t, out: &mut task };
                     self.input.environment_task(&mut cx, &update);
                 }
                 self.finish_task(task, t, out);
@@ -502,10 +485,11 @@ impl Engine {
                 if update.window_focused == Some(false) {
                     let mut task = TaskOut::default();
                     {
+                        let Some(env) = self.environment.as_ref() else { return };
                         let mut cx = Cx {
                             program: &mut *self.program,
                             pipeline: &self.pipeline,
-                            env: &self.environment,
+                            env,
                             t,
                             out: &mut task,
                         };
@@ -518,13 +502,9 @@ impl Engine {
                 self.dirty = true;
                 let mut task = TaskOut::default();
                 {
-                    let mut cx = Cx {
-                        program: &mut *self.program,
-                        pipeline: &self.pipeline,
-                        env: &self.environment,
-                        t,
-                        out: &mut task,
-                    };
+                    let Some(env) = self.environment.as_ref() else { return };
+                    let mut cx =
+                        Cx { program: &mut *self.program, pipeline: &self.pipeline, env, t, out: &mut task };
                     match &input.kind {
                         InputKind::Pointer(pointer) => self.input.pointer_input(&mut cx, pointer),
                         InputKind::Wheel(wheel) => self.input.wheel_input(&mut cx, wheel),
@@ -578,9 +558,10 @@ impl Engine {
     /// Applies an `environment` message; returns whether layout depends on
     /// what changed (viewport, density, direction).
     fn apply_environment(&mut self, update: &EnvironmentUpdate) -> bool {
-        let before = view_of(&self.environment);
-        apply_update(&mut self.environment, update);
-        view_of(&self.environment) != before
+        let Some(env) = self.environment.as_mut() else { return false };
+        let before = view_of(env);
+        apply_update(env, update);
+        view_of(env) != before
     }
 
     /// The effective cursor (schema/03 P3–P5), requested when it differs
@@ -634,7 +615,9 @@ impl Engine {
 
     /// The window size in device px for the current environment.
     pub fn frame_size(&self) -> desen_frame::Size {
-        device_size(&view_of(&self.environment))
+        self.environment.as_ref().map_or(desen_frame::Size { width: 0, height: 0 }, |environment| {
+            device_size(&view_of(environment))
+        })
     }
 }
 

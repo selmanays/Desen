@@ -8,6 +8,7 @@
 
 #[rustfmt::skip]
 mod table;
+pub mod relationships;
 
 #[cfg(test)]
 mod lint;
@@ -140,6 +141,8 @@ pub struct SchemaEntry {
     pub covers: &'static [&'static str],
     /// The composite token's fields: child segments.
     pub composite: &'static [&'static str],
+    /// Values required when this capability is evaluated. Absence is a diagnostic, never a default.
+    pub requires: &'static [&'static str],
     pub activators: &'static [&'static str],
     pub alternatives: &'static [&'static str],
     pub runtime: Runtime,

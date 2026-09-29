@@ -223,8 +223,7 @@ fn lines(program: &dyn Program, thing: ThingId) -> Lines {
 }
 
 /// A thing's leaves, where an `accessibility` leaf no line of the thing can
-/// set reads unset: it is its schema default, `none`, `false` or `0`,
-/// which is what an unset value stands for here.
+/// set reads `Value::None`. Only the thing's own design sources count here.
 struct Own<'s, 'g, 'l> {
     leaves: SceneLeaves<'s, 'g>,
     assigned: Option<&'l [Leaf]>,
@@ -292,8 +291,8 @@ fn detail(
         value: optional_text(leaves.leaf(leaf!("accessibility.value.text"))),
         input_value,
         placeholder,
-        // A3's derivation of `required` reads it on every node; where no
-        // line can set it, it is its default, false.
+        // A3 derives `required` from an explicit true; an absent input
+        // requirement adds no constraint.
         required: lines.required && flag(leaves, leaf!("input.required")) == Some(true),
         selected: flag(leaves, leaf!("accessibility.state.selected")),
         checked: tristate(leaves, leaf!("accessibility.state.checked")),

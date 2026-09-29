@@ -826,8 +826,8 @@ fn canvases_nest_at_most_embed_depth_deep() {
     };
     let root = expand(&document, "home", &forced());
     // This canvas nests three more. The fourth's `expand` fails, so its text,
-    // which reads the failed value, takes the schema default ""; each outer
-    // canvas adds a "+".
+    // which reads the failed value, stays absent; each outer canvas uses
+    // its authored empty-text coalesce and adds a "+".
     assert_eq!(property(&root, "content.text.value"), Some(text("+++")));
     let Some(Value::Text(codes)) = property(&root, "accessibility.label") else { panic!("{root:?}") };
     assert!(codes.contains("R7213"), "{codes}");
@@ -835,8 +835,8 @@ fn canvases_nest_at_most_embed_depth_deep() {
     assert_eq!(property(&expand(&document, "home", &forced()), "content.text.value"), Some(text("+++")));
 }
 
-/// 08 §9.1 item 3: readouts are forced by id, then by `"*"`, else their
-/// schema default; layout readouts come the same way.
+/// 08 §9.1 item 3: readouts are forced by id, then by `"*"`, and otherwise
+/// stay absent; layout readouts follow the same rule.
 #[test]
 fn scope_forced_gives_readouts() {
     let document = texts(&[(
@@ -850,7 +850,7 @@ fn scope_forced_gives_readouts() {
     };
     let root = expand(&document, "home", &scope());
     assert_eq!(value(&root, "a", "content.text.value"), Some(text("rest")));
-    assert_eq!(value(&root, "a", "accessibility.label"), Some(text("0")));
+    assert_eq!(value(&root, "a", "accessibility.label"), Some(text("")));
     let hovered = record(&[("interaction.pointer.hovered", Value::Boolean(true))]);
     let bounds = record(&[(
         "geometry.space.bounds",
@@ -916,8 +916,8 @@ fn scope_environment_and_now_reach_readouts_and_the_clock() {
     )]);
     let root = expand(&document, "home", &scope());
     assert!(every_diagnostic(&root).iter().any(|d| d.contains("R7005")));
-    assert_eq!(property(&root, "content.text.value"), Some(text("")));
-    assert_eq!(property(&root, "accessibility.label"), Some(text("light")));
+    assert_eq!(property(&root, "content.text.value"), Some(Value::None));
+    assert_eq!(property(&root, "accessibility.label"), Some(Value::None));
     let clock = node(&root, "pages/home.dsn#home/clock");
     assert_eq!(property(&clock, "content.text.value"), Some(text("1970")));
     let environment = Scope {
@@ -960,7 +960,7 @@ fn expand_in_an_engine_takes_its_environment_where_the_scope_gives_none() {
     files.extend(sources.iter().map(|(path, text)| (path.to_string(), text.as_bytes().to_vec())));
     let mut rt = Runtime::new(&package).unwrap();
     rt.set_package_files(files);
-    let mut env = globals::default_environment();
+    let mut env = crate::test_design::environment();
     env.viewport.width = 390.0;
     env.viewport.height = 844.0;
     env.color_scheme = desen_frame::message::ColorScheme::Dark;
@@ -969,19 +969,19 @@ fn expand_in_an_engine_takes_its_environment_where_the_scope_gives_none() {
         rt.launch(&mut *host, LaunchOptions { environment: env, ..LaunchOptions::headless(7, 1_000.0) });
     let mut h = Harness { rt, host, time: 1_000.0, launched };
     let home = h.find("screens/home.dsn#home");
-    assert_eq!(h.state(home, "own"), text(""));
+    assert_eq!(h.state(home, "own"), Value::None);
     assert_eq!(h.state(home, "sized"), text("300x200 dark"));
     // The device changes: the drawings follow it where the scope is silent.
     let update = EnvironmentUpdate {
         color_scheme: Some(desen_frame::message::ColorScheme::Light),
         viewport: Some(desen_frame::message::Viewport {
             width: 600.0,
-            ..globals::default_environment().viewport
+            ..crate::test_design::environment().viewport
         }),
         ..Default::default()
     };
     h.rt.environment_task(&mut *h.host, 2_000.0, &update);
-    assert_eq!(h.state(home, "own"), text(""));
+    assert_eq!(h.state(home, "own"), Value::None);
     assert_eq!(h.state(home, "sized"), text("300x200 light"));
 }
 
@@ -1013,7 +1013,7 @@ fn drawing_in_an_engine(probe: &str, environment: &str, env: EnvironmentValues) 
 fn a_viewport_given_for_a_box_has_no_safe_area_unless_it_gives_one() {
     let probe = "thing probe\n  content.text.value: \"{self.responsive.viewport.safe-area.top} \
                  {self.responsive.viewport.safe-area.bottom}\"\n";
-    let mut env = globals::default_environment();
+    let mut env = crate::test_design::environment();
     env.viewport.safe_area = desen_frame::message::Insets { top: 47.0, right: 0.0, bottom: 34.0, left: 0.0 };
     let drawn = |environment: &str| {
         let mut h = drawing_in_an_engine(probe, environment, env.clone());
@@ -1027,7 +1027,7 @@ fn a_viewport_given_for_a_box_has_no_safe_area_unless_it_gives_one() {
         ),
         text("5 6")
     );
-    assert_eq!(drawn("{}"), text(""));
+    assert_eq!(drawn("{}"), Value::None);
 }
 
 /// 08 §9.1 item 3: a drawing depends only on the environment fields it
@@ -1040,18 +1040,18 @@ fn expand_draws_again_only_for_the_environment_fields_its_drawing_reads() {
     let keyboard =
         EnvironmentUpdate { modality: Some(desen_frame::message::Modality::Keyboard), ..Default::default() };
     let sized = "thing probe\n  content.text.value: \"{self.responsive.viewport.width}\"\n";
-    let mut h = drawing_in_an_engine(sized, "{}", globals::default_environment());
+    let mut h = drawing_in_an_engine(sized, "{}", crate::test_design::environment());
     let home = h.find("screens/home.dsn#home");
-    assert_eq!(h.state(home, "drawn"), text(""));
+    assert_eq!(h.state(home, "drawn"), Value::None);
     let before = expands();
     h.rt.environment_task(&mut *h.host, 2_000.0, &keyboard);
-    assert_eq!(h.state(home, "drawn"), text(""));
+    assert_eq!(h.state(home, "drawn"), Value::None);
     assert_eq!(expands(), before, "the modality is not read");
     // A field the scope gives is not the engine's to follow either.
     let mut h = drawing_in_an_engine(
         sized,
         "{ viewport: { width: 300, height: 200 } }",
-        globals::default_environment(),
+        crate::test_design::environment(),
     );
     let home = h.find("screens/home.dsn#home");
     assert_eq!(h.state(home, "drawn"), text("300"));
@@ -1059,7 +1059,7 @@ fn expand_draws_again_only_for_the_environment_fields_its_drawing_reads() {
     let wider = EnvironmentUpdate {
         viewport: Some(desen_frame::message::Viewport {
             width: 900.0,
-            ..globals::default_environment().viewport
+            ..crate::test_design::environment().viewport
         }),
         ..Default::default()
     };
@@ -1068,7 +1068,7 @@ fn expand_draws_again_only_for_the_environment_fields_its_drawing_reads() {
     assert_eq!(expands(), before, "the viewport is the scope's");
     // A drawing that reads the modality follows it.
     let reading = "thing probe\n  content.text.value: \"{self.responsive.input.modality}\"\n";
-    let mut h = drawing_in_an_engine(reading, "{}", globals::default_environment());
+    let mut h = drawing_in_an_engine(reading, "{}", crate::test_design::environment());
     let home = h.find("screens/home.dsn#home");
     assert_eq!(h.state(home, "drawn"), text("pointer"));
     let before = expands();
@@ -1107,7 +1107,7 @@ fn a_nested_canvas_reads_the_environment_field_by_field() {
         files.extend(sources.iter().map(|(path, text)| (path.to_string(), text.as_bytes().to_vec())));
         let mut rt = Runtime::new(&package).unwrap();
         rt.set_package_files(files);
-        let mut env = globals::default_environment();
+        let mut env = crate::test_design::environment();
         env.viewport.safe_area =
             desen_frame::message::Insets { top: 47.0, right: 0.0, bottom: 34.0, left: 0.0 };
         let mut host: Box<dyn Host> = Box::new(NoHost);
@@ -1221,15 +1221,15 @@ fn properties_hold_only_what_the_canvas_draws() {
     assert!(diagnostics(&root).iter().any(|d| d.starts_with("R7015")), "{:?}", diagnostics(&root));
 }
 
-/// 08 §9.1 items 4–5: a failing expression leaves its leaf at the schema
-/// default and reports its runtime diagnostic on its node.
+/// 08 §9.1 items 4–5: a failing expression leaves its leaf absent and
+/// reports its runtime diagnostic on its node.
 #[test]
-fn a_failing_expression_leaves_the_schema_default() {
+fn a_failing_expression_stays_absent() {
     let source = "thing home\n  state.local: { $zero = 0 }\n\n  thing text\n    content.text.value: \"a\"\n    \
                   content.text.size: 10 / $zero\n";
     let root = expand(&texts(&[("screens/home.dsn", source)]), "home", &scope());
     let text_node = node(&root, "pages/home.dsn#home/text");
-    assert_eq!(property(&text_node, "content.text.size"), Some(Value::Number(14.0)));
+    assert_eq!(property(&text_node, "content.text.size"), Some(Value::None));
     assert!(diagnostics(&text_node).iter().any(|d| d.starts_with("R7004")), "{:?}", diagnostics(&text_node));
     assert!(diagnostics(&root).is_empty());
 }
@@ -1327,10 +1327,10 @@ fn instances_open_dependency_templates() {
     assert_eq!(every_diagnostic(&root), Vec::<String>::new());
 }
 
-/// 08 §11.1 item 7: a required parameter without an argument takes its
-/// type's zero value; without one, the instance is an empty thing.
+/// 08 §11.1 item 7: a required parameter without an argument or authored
+/// initializer leaves the instance empty.
 #[test]
-fn a_missing_argument_takes_the_zero_value() {
+fn a_missing_required_argument_remains_incomplete() {
     let document = texts(&[
         (
             "screens/home.dsn",
@@ -1348,7 +1348,7 @@ fn a_missing_argument_takes_the_zero_value() {
     ]);
     let root = expand(&document, "home", &scope());
     let count = node(&root, "pages/home.dsn#home/count");
-    assert_eq!(property(&count, "content.text.value"), Some(text("0")));
+    assert_eq!(property(&count, "content.text.value"), None);
     let photo = node(&root, "pages/home.dsn#home/photo");
     assert_eq!(field(&photo, "properties"), Value::record(Record::new()));
     assert!(children(&photo).is_empty());
@@ -1394,8 +1394,7 @@ fn handles_and_sources_are_values_of_their_fields() {
 
 /// 08 §9.1 item 3: a global readout other than the environment's is forced,
 /// else `data.schema.*` is the schema of the engine drawing the canvas and
-/// `data.package.files` its schema default `{}`: a drawn design is no
-/// loaded package.
+/// `data.package.files` is `{}`: a drawn design has no loaded archive.
 #[test]
 fn global_readouts_on_the_canvas() {
     let document = texts(&[(

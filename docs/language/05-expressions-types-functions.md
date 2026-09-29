@@ -56,10 +56,7 @@ Bu bölüm Desen ifadelerinin anlamını tanımlar: değerler, tip sistemi ve at
 
 ### 2.3 Zero value'lar
 
-Bir tipin zero value'su, başka değer bulunamadığında kullanılan değerdir:
-- başarısız olan bir `state.local` default'unun yerine ([07-runtime](07-runtime.md));
-- bir parameter'a başka değer bulunamadığında: page'in canvas'ındaki örnekler ([03-things](03-things.md) §6, [08-document-editor](08-document-editor.md) §9.1), argument'ı eksik bir instance ([08-document-editor](08-document-editor.md) §11.1);
-- editor'ün kendi yazdığı değerlerde: `set(structure.instance, T)` required her argument'ı T'nin ana örneğinde değer yoksa ya da instance recursive'se zero value'yla yazar; yeni bir collection'ın ilk entry'si de zero value alır ([08-document-editor](08-document-editor.md) §8.3).
+Zero value, tipli boş veri yapıları ve `sum` gibi açıkça tarif edilmiş matematik işlemleri için kullanılan değerdir. Eksik tasarım property’sini, parametreyi, örnek argümanını veya başarısız state başlangıcını tamamlamak için kullanılmaz. Editor yalnız tasarımda açıkça bulunan veya komutta verilen değerleri yazar ([08-document-editor](08-document-editor.md) §8.3).
 
 | Tip | Zero value |
 |---|---|
@@ -335,9 +332,9 @@ Değer beklenen tipe atanabilir değilse D2406'dır. Optional bir değer optiona
 { viewport: { width: number, height: number, safe-area: { top: number, right: number, bottom: number, left: number }? }?, density: number?, pointer: (coarse | fine | no-pointer)?, input: { touch: boolean?, hover: boolean?, keyboard: boolean?, modality: desen::Modality? }?, platform: { os: (macos | windows | linux | ios | android | other)?, shell: (web | native)? }?, preference: { color-scheme: (light | dark)?, locale: symbol?, direction: (ltr | rtl)?, time-zone: text?, reduced-motion: boolean?, reduced-transparency: boolean?, contrast: (standard | more)?, text-scale: number? }?, window: { focused: boolean?, fullscreen: boolean? }? }
 ```
 
-- Her alan optional'dır. `none` ya da yazılmamış bir alan, onu taşıyan yerde "üsttekini ya da varsayılanı izle" anlamına gelir. Bu yüzden işaret aygıtı olmaması `pointer: no-pointer` diye yazılır; o zaman `responsive.pointer` readout'u `no-pointer` okur.
+- Her alan optional'dır. `none` ya da yazılmamış bir alan, onu taşıyan yerin ortam birleştirme kuralını izler. Mevcut çağıran ortamdan alınamayan alan atanmamış kalır; canvas viewport’u yalnız açık örnek/scope verisinden gelir ([08](08-document-editor.md) §9.1). Bu yüzden işaret aygıtı olmaması `pointer: no-pointer` diye yazılır; o zaman `responsive.pointer` readout'u `no-pointer` okur.
 - `locale`, canonical BCP 47 etiketini tutan bir symbol'dür.
-- Shell’in environment mesajları her alanı taşır ([09-engine-publish-security](09-engine-publish-security.md)). `structure.package.environment`, `desen::Example.environment` ve `desen::Scope.environment` kısmi record taşır. Gömülü package viewport’unu host thing’in content box’ından alır. Canvas’ta örnek ortamının üzerine scope uygulanır; viewport sadece bu iki açık kaynaktan gelir, dış pencereden devralınmaz. Diğer eksik alanlar çağıran engine’den, engine yoksa `DEFAULT_ENVIRONMENT`’tan gelir ([08-document-editor](08-document-editor.md) §9.1, §10 madde 8). Açık viewport’ta `safe-area` verilmezse inset’ler sıfırdır. Alanlar aynı adlı `responsive.*` ve `system.window.*` readout’larını sağlar.
+- Shell’in environment mesajları her alanı taşır ([09-engine-publish-security](09-engine-publish-security.md)). `structure.package.environment`, `desen::Example.environment` ve `desen::Scope.environment` kısmi record taşır. Gömülü package viewport’unu host thing’in content box’ından alır. Canvas’ta örnek ortamının üzerine scope uygulanır; viewport sadece bu iki açık kaynaktan gelir, dış pencereden devralınmaz. Diğer eksik alanlar çağıran engine’den, engine yoksa atanmamış kalır ve okunduğunda R7005 verir ([08-document-editor](08-document-editor.md) §9.1, §10 madde 8). Açık viewport’ta `safe-area` verilmezse inset’ler sıfırdır. Alanlar aynı adlı `responsive.*` ve `system.window.*` readout’larını sağlar.
 - Environment mesajı `desen::Environment`'ın dışında işletim sisteminin kullanıcı ayarlarını da taşır: double-click aralığı, key repeat, caret blink, scroll satır boyu gibi ([09-engine-publish-security](09-engine-publish-security.md) §4.5). Bu ayarlar ve eksik olduklarında kullanılan fallback sabitleri [07-runtime](07-runtime.md) §17'dedir.
 
 **Başka bölümlerde tanımlanan engine tipleri**
@@ -590,13 +587,13 @@ Bir hole (`?`) bulunduğu konumun beklenen tipini alır; beklenen tip yoksa tipi
 1. Mount'tan çıkmış bir thing'e referans veren bir thing değeri **detached**'tir. Detached bir değer sadece kendine eşittir.
 2. `@name`, `@name[k…]` ve `@{}` hiçbir zaman detached bir thing vermez; `none` verir.
 3. `thing?` tipli bir cell'den (state, parameter, derived state) okunan detached bir thing `none` okunur. Sadece `state.local` optional olmayan `thing` taşıyamaz (§3.4). Optional olmayan `thing` tipli bir parameter ya da derived state detached değeri tutar; onun üzerinden okumalar madde 4'teki gibi R7011 ile başarısız olur.
-4. Detached bir thing üzerinden bir capability okuması, bir `.parent` ya da bir space argument'ı R7011 ile başarısız olur. Hiç layout görmemiş bir thing'i space argument'ı olarak kullanmak da R7011'dir; sanallaştırmada cull edilmiş bir item bunun dışındadır ([schema/03-interaction-input](schema/03-interaction-input.md)). Layout readout'ları ise ilk layout'a kadar sıfır değerlerini verir ([07-runtime](07-runtime.md)).
+4. Detached bir thing üzerinden bir capability okuması, bir `.parent` ya da bir space argument'ı R7011 ile başarısız olur. Hiç layout görmemiş bir thing'i space argument'ı olarak kullanmak da R7011'dir; sanallaştırmada cull edilmiş bir item bunun dışındadır ([schema/03-interaction-input](schema/03-interaction-input.md)). Layout readout’ları ilk ölçüme kadar `none` verir ([schema/00-model](schema/00-model.md) §10).
 5. Detached bir action hedefinin davranışı [06-behavior](06-behavior.md)'dadır.
 
 ### 6.11 Döngüler
 
 1. Değeri kendisine bağlı olan bir property D2503'tür. Buna bir property'nin kendi leaf'ini `self` üzerinden okuması ve derived state'ler ile statik `@name` capability okumaları üzerinden kurulan döngüler dahildir.
-2. Sadece runtime'da, `@{}` ya da `.parent` üzerinden oluşan bir döngü R7010'dur. Döngüdeki her property o yeniden hesaplama için schema default'unu alır.
+2. Sadece runtime'da, `@{}` ya da `.parent` üzerinden oluşan bir döngü R7010'dur. Döngüdeki her property o yeniden hesaplama için `none` olur; diagnostic korunur.
 
 ## 7. Operatörler
 

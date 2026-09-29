@@ -6,6 +6,8 @@ Son güncelleme: 2026-09-29
 
 29 Eylül düzeltmesi: mevcut S7 ayıklaması bütün scroller’larda otomatik çalışır; `scroll.virtualization` şemadan kaldırıldı. Bu değişiklik aşağıdaki boyut ağacını, tembel mount önbelleğini veya yeni semantics biçimini tamamlamaz. Mevcut `each` kapsamı ve mount yaşamı korunur. Boş ölçüden sonra büyüyen içerik yeniden ölçülür; görünen bir kopyanın gerçek ölçümü aynı kapsamdaki iç içe kopyaları da içerir. Böylece her ağaç seviyesi için yeni layout pass’i gerekmez.
 
+Aynı günkü varsayılan düzeltmesinde açık property sayısı artınca commit ölçümü 52 ms ile 50 ms sınırını aştı. Profil, sabit schema tipleri ve fonksiyon imzalarının her kontrolde yeniden ayrıştırıldığını gösterdi. Checker artık bu değişmeyen metinlerin ayrıştırılmış biçimini thread başına saklar; tasarımın kendi tipleri bu önbelleğe girmez. Bütçe ve test senaryosu korundu; commit medyanı 46,98 ms oldu.
+
 ## Neden
 
 Ölçümler [build-log.md](build-log.md)'dedir (27 Eylül, 11:24). Bugünkü engine her mount edilmiş thing için iş yapar. Sanallaştırma sadece yerleşimi ve çizimi atlar, öğeleri kurmayı atlamaz. Bu yüzden 10.000 öğelik bir listede açılış 3,8 sn, bir kaydırma karesi 371 ms, bellek 1,2 GB'tır.

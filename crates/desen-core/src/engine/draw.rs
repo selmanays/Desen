@@ -19,7 +19,7 @@ use super::cursor::{CursorFacts, from_symbol};
 use super::hit::HitNode;
 use super::pipeline::{Pipeline, SceneLeaves, View};
 use super::scene::{Geometry, Scene, ThingId};
-use super::style::{Leaves, color, solid_paint, visuals};
+use super::style::{Leaves, color, visuals};
 
 /// A focused text input's editing state, which the engine holds (schema/03
 /// I1–I3, I9): the pipeline shows `display` instead of the input's value
@@ -228,27 +228,24 @@ impl Pipeline {
         let mut spans: Vec<DecorationSpan> = Vec::new();
         let mut caret = None;
         let mut text_clip = None;
-        let mut ink = Rgba8::new(0, 0, 0, 255);
+        let mut ink = Rgba8::new(0, 0, 0, 0);
         let mut run_paint = Paint::Solid(ink);
         let mut size = 0.0;
         let mut text_origin = Point64::default();
-        let mut selection_color = Rgba8::new(13, 153, 255, 64);
+        let mut selection_color = Rgba8::new(0, 0, 0, 0);
         let mut cursor_text = false;
-        if let (Some(shown), Some(measurer)) = (shown, self.measurer.as_mut())
+        let text_fill = color(&leaves.leaf(leaf!("content.text.fill")));
+        let run_fill = match shown {
+            Some(shown) if shown.placeholder => color(&leaves.leaf(leaf!("input.placeholder-fill"))),
+            _ => text_fill,
+        };
+        if let (Some(shown), Some(measurer), Some(fill), Some(paint)) =
+            (shown, self.measurer.as_mut(), text_fill, run_fill)
             && let Some(paragraph) =
                 measurer.place(node_id, TextBox::new(Some(content.width), Some(content.height)))
         {
-            let fill = leaves.leaf(leaf!("content.text.fill"));
-            ink = color(&fill).unwrap_or(ink);
-            run_paint = if shown.placeholder {
-                match color(&leaves.leaf(leaf!("input.placeholder-fill"))) {
-                    Some(c) => Paint::Solid(c),
-                    // `none`: the text fill at 50% alpha.
-                    None => Paint::Solid(Rgba8 { a: ink.a / 2, ..ink }),
-                }
-            } else {
-                solid_paint(&fill).unwrap_or(Paint::Solid(ink))
-            };
+            ink = fill;
+            run_paint = Paint::Solid(paint);
             if let Some(c) = color(&leaves.leaf(leaf!("content.text.selection.color"))) {
                 selection_color = c;
             }
@@ -256,7 +253,7 @@ impl Pipeline {
             let origin = Point64::new(content.x, content.y);
             let mine = editing.filter(|e| e.thing == thing);
             let scroll = mine.map_or(Point64::default(), |e| e.scroll);
-            let caret_width = length_px(&leaves.leaf(leaf!("input.caret.width")), 2.0).max(0.0);
+            let caret_width = length_px(&leaves.leaf(leaf!("input.caret.width")), 0.0).max(0.0);
             let input = InputGeometry::new(paragraph, origin, scroll, caret_width);
             text_origin = input.text_origin();
             paragraph.write_glyphs(text_origin, &mut glyphs, &mut lines);
@@ -265,15 +262,21 @@ impl Pipeline {
             }
             if let Some(e) = mine {
                 let (start, end) = e.selection;
-                paragraph.selection_rects(start, end, &mut selection);
+                if color(&leaves.leaf(leaf!("content.text.selection.color"))).is_some() {
+                    paragraph.selection_rects(start, end, &mut selection);
+                } else if start != end {
+                    leaves.missing("content.text.selection", &["content.text.selection.color"]);
+                }
                 for r in &mut selection {
                     r.x += text_origin.x;
                     r.y += text_origin.y;
                 }
                 let rect = input.caret_bounds(e.caret, Affinity::Downstream);
                 self.live.caret = Some((thing, layout::Rect::new(rect.x, rect.y, rect.width, rect.height)));
-                if e.caret_lit {
-                    let caret_color = color(&leaves.leaf(leaf!("input.caret.color"))).unwrap_or(ink);
+                if e.caret_lit
+                    && super::style::required(&mut leaves, "input.caret")
+                    && let Some(caret_color) = color(&leaves.leaf(leaf!("input.caret.color")))
+                {
                     caret = Some(Highlight { rect, color: caret_color });
                 }
                 if let Some((start, end)) = e.preedit {
@@ -379,7 +382,8 @@ fn scrollbars(
     let opacity = match symbol(&visibility) {
         Some("hidden") => return None,
         Some("visible") => 1.0,
-        _ => fade,
+        Some("auto") => fade,
+        _ => return None,
     };
     if symbol(&leaves.leaf(leaf!("scroll.pan.bounds"))) == Some("unbounded") {
         return None;
@@ -387,9 +391,13 @@ fn scrollbars(
     let (horizontal, vertical) = match symbol(&leaves.leaf(leaf!("scroll.axis"))) {
         Some("horizontal") => (true, false),
         Some("both") => (true, true),
-        _ => (false, true),
+        Some("vertical") => (false, true),
+        _ => return None,
     };
-    let zoom = if scroll.zoom > 0.0 { scroll.zoom } else { 1.0 };
+    if !super::style::required(leaves, "scroll.scrollbar") {
+        return None;
+    }
+    let zoom = scroll.zoom;
     let axis = |content: f64, box_len: f64, offset: f64| ScrollbarAxis {
         content,
         visible: box_len / zoom,
@@ -399,9 +407,8 @@ fn scrollbars(
     Some(Scrollbars {
         vertical: vertical.then(|| axis(scroll.content_size.height, frame.height, scroll.offset.y)),
         horizontal: horizontal.then(|| axis(scroll.content_size.width, frame.width, scroll.offset.x)),
-        thickness: length_px(&leaves.leaf(leaf!("scroll.scrollbar.thickness")), 6.0).max(0.0),
-        color: color(&leaves.leaf(leaf!("scroll.scrollbar.color")))
-            .unwrap_or(Rgba8::new(0x80, 0x80, 0x80, 0x99)),
+        thickness: super::style::length(&leaves.leaf(leaf!("scroll.scrollbar.thickness")))?.px.max(0.0),
+        color: color(&leaves.leaf(leaf!("scroll.scrollbar.color")))?,
         vertical_on_left: rtl,
     })
 }

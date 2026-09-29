@@ -518,7 +518,7 @@ fn a_long_list_reorders_by_key() {
 }
 
 #[test]
-fn a_failing_default_without_a_zero_value_does_not_mount() {
+fn a_failing_initializer_does_not_invent_a_state_value() {
     let package = package(
         "s",
         &[(
@@ -529,8 +529,7 @@ fn a_failing_default_without_a_zero_value_does_not_mount() {
     );
     let mut h = Harness::launch(&package);
     assert!(h.rt.find("screens/s.dsn#s/broken").is_none());
-    let fine = h.find("screens/s.dsn#s/fine");
-    assert_eq!(h.state(fine, "t"), Value::text(""), "a zero value replaces a failed default");
+    assert!(h.rt.find("screens/s.dsn#s/fine").is_none(), "text also requires a valid initializer");
     let codes = codes(&mut h);
     assert!(codes.contains(&"R7013".to_string()), "{codes:?}");
 }
@@ -593,7 +592,7 @@ fn a_two_way_input_value_takes_built_in_writes() {
         &[(
             "screens/s.dsn",
             "thing s\n  state.local: { $text = \"a\" }\n\n  thing two\n    input.value: $text\n    input.type: line\n\n  \
-             thing one\n    input.value: \"fixed\"\n    input.type: line\n\n  thing free\n    input.type: line\n",
+             thing one\n    input.value: \"fixed\"\n    input.type: line\n\n  thing free\n    input.type: line\n    input.editable: true\n    interaction.cursor: auto\n",
         )],
     );
     let mut h = Harness::launch(&package);
@@ -609,7 +608,7 @@ fn a_two_way_input_value_takes_built_in_writes() {
     assert_eq!(h.leaf(two, "input.value"), Value::text("ab"));
     assert_eq!(h.leaf(free, "input.value"), Value::text("typed"));
     assert_eq!(h.leaf(one, "input.value"), Value::text("fixed"));
-    assert_eq!(h.leaf(free, "interaction.focus.focusable"), Value::symbol("auto"));
+    assert_eq!(h.leaf(free, "interaction.focus.focusable"), Value::None);
     assert_eq!(
         h.rt.effective(&mut *h.host, free, leaf!("interaction.focus.focusable")),
         Value::Boolean(true)
@@ -760,9 +759,9 @@ fn a_rolled_back_line_value_does_not_reach_an_uncontrolled_leaf() {
 
 /// schema/00 §9.3 item 5: the value a bind leaf's line gives it only
 /// inside the transaction its thing mounts in never commits, so a leaf
-/// that transaction releases starts from the schema default.
+/// that transaction releases stays absent.
 #[test]
-fn a_leaf_released_in_the_transaction_it_mounts_in_starts_from_the_default() {
+fn a_leaf_released_in_the_transaction_it_mounts_in_stays_absent() {
     let package = package(
         "s",
         &[(
@@ -775,7 +774,7 @@ fn a_leaf_released_in_the_transaction_it_mounts_in_starts_from_the_default() {
     let s = h.find("screens/s.dsn#s");
     let field = h.find("screens/s.dsn#s/field");
     assert_eq!(h.state(s, "held"), Value::Boolean(false), "lifecycle.mount released it");
-    assert_eq!(h.leaf(field, "input.value"), Value::text(""));
+    assert_eq!(h.leaf(field, "input.value"), Value::None);
     assert!(h.diagnostics().is_empty());
 }
 
@@ -962,8 +961,8 @@ fn effective_leaves_inherit() {
         "s",
         &[(
             "screens/s.dsn",
-            "thing s\n  interaction.cursor: pointer\n\n  thing a\n    existence.visible: false\n    \
-             layout.direction: rtl\n\n    thing b\n      existence.visible: true\n",
+            "thing s\n  interaction.cursor: pointer\n\n  thing a\n    existence.visible: false\n    interaction.cursor: auto\n    \
+             layout.direction: rtl\n\n    thing b\n      existence.visible: true\n      interaction.cursor: auto\n",
         )],
     );
     let mut h = Harness::launch(&package);
@@ -979,7 +978,7 @@ fn effective_leaves_inherit() {
         "from the environment"
     );
     assert_eq!(h.rt.effective(host, b, leaf!("interaction.cursor")), Value::symbol("pointer"));
-    assert_eq!(h.rt.effective(host, b, leaf!("existence.enabled")), Value::Boolean(true));
+    assert_eq!(h.rt.effective(host, b, leaf!("existence.enabled")), Value::None);
 }
 
 #[test]
@@ -1274,13 +1273,13 @@ fn an_any_test_is_cast_to_boolean() {
         let thing = h.find(&format!("screens/s.dsn#s/{name}"));
         h.leaf(thing, "content.text.value")
     };
-    assert_eq!(text(&mut h, "cond"), Value::text(""), "the leaf falls back to its default");
-    assert_eq!(text(&mut h, "guard"), Value::text(""));
-    assert_eq!(text(&mut h, "none"), Value::text(""));
+    assert_eq!(text(&mut h, "cond"), Value::None, "failed evaluation stays absent");
+    assert_eq!(text(&mut h, "guard"), Value::None);
+    assert_eq!(text(&mut h, "none"), Value::None);
     assert_eq!(text(&mut h, "boolean"), Value::text("y"));
     assert_eq!(text(&mut h, "presence"), Value::text("y"));
-    assert_eq!(text(&mut h, "derived"), Value::text(""));
-    assert_eq!(text(&mut h, "lambda"), Value::text(""));
+    assert_eq!(text(&mut h, "derived"), Value::None);
+    assert_eq!(text(&mut h, "lambda"), Value::None);
     assert_eq!(h.state(s, "fired"), Value::Boolean(false));
     assert_eq!(h.state(s, "also"), Value::Boolean(true));
     let failed = |h: &mut Harness| -> Vec<String> {
@@ -1351,7 +1350,7 @@ fn an_any_coalesce_casts_to_the_right_side() {
         h.leaf(thing, "content.text.value")
     };
     assert_eq!(text(&mut h, "number"), Value::text("5"));
-    assert_eq!(text(&mut h, "failed"), Value::text(""), "the leaf falls back to its default");
+    assert_eq!(text(&mut h, "failed"), Value::None, "failed evaluation stays absent");
     assert_eq!(text(&mut h, "projected"), Value::text("{\"x\":1,\"y\":2}"), "the record is projected");
     assert_eq!(text(&mut h, "kept"), Value::text("x"), "an `any` right side casts nothing");
     let failed: Vec<String> = h.diagnostics().into_iter().filter(|d| d.starts_with("R7006")).collect();
@@ -1393,7 +1392,7 @@ fn a_call_runs_the_overload_the_checker_chose() {
     assert_eq!(text(&mut h, "literal"), Value::text("y"));
     assert_eq!(text(&mut h, "typed"), Value::text("1"));
     for name in ["counted", "indexed", "sliced", "cornered"] {
-        assert_eq!(text(&mut h, name), Value::text(""), "{name}: the leaf falls back to its default");
+        assert_eq!(text(&mut h, name), Value::None, "{name}: failed evaluation stays absent");
     }
     let mut failed: Vec<String> = h
         .diagnostics()
@@ -1463,15 +1462,15 @@ fn data_paths_follow_the_value_type() {
         let thing = h.find(&format!("screens/s.dsn#s/{name}"));
         h.leaf(thing, "content.text.value")
     };
-    assert_eq!(text("added"), Value::text(""), "a record names no field `c`");
-    assert_eq!(text("retyped"), Value::text(""), "`a` is a number");
+    assert_eq!(text("added"), Value::None, "a record names no field `c`");
+    assert_eq!(text("retyped"), Value::None, "`a` is a number");
     assert_eq!(text("set"), Value::text("{\"a\":2,\"b\":\"x\"}"));
     assert_eq!(text("keyed"), Value::text("{\"a\":1,\"c\":2}"));
     assert_eq!(text("loose"), Value::text("{\"a\":1,\"c\":2}"));
-    assert_eq!(text("merged"), Value::text(""), "a record has no field `c` to merge");
+    assert_eq!(text("merged"), Value::None, "a record has no field `c` to merge");
     assert_eq!(text("mapped"), Value::text("{\"a\":1,\"c\":1}"));
     assert_eq!(text("cleared"), Value::text("{\"a\":1,\"b\":null}"));
-    assert_eq!(text("kept"), Value::text(""), "`a` is required");
+    assert_eq!(text("kept"), Value::None, "`a` is required");
     let mut failed: Vec<String> = h
         .diagnostics()
         .into_iter()
@@ -1486,7 +1485,7 @@ fn data_paths_follow_the_value_type() {
 
 /// schema/00 §13.1–§13.2: a bound carries its unit and an `every` range
 /// holds for each item or field, so duration, angle, list and record leaves
-/// out of their ranges are clamped, or take their default for `> a`.
+/// out of their ranges are clamped, or stay absent for `> a`.
 #[test]
 fn ranges_with_units_and_every_apply_at_runtime() {
     for entry in crate::schema::entries() {
@@ -1510,7 +1509,7 @@ fn ranges_with_units_and_every_apply_at_runtime() {
     let a = h.find("screens/s.dsn#s/a");
     let b = h.find("screens/s.dsn#s/b");
     assert_eq!(h.leaf(a, "motion.transition.duration"), Value::Duration(0.0), "`≥ 0ms` clamps");
-    assert_eq!(h.leaf(a, "manipulation.rotatable.step"), Value::None, "`> 0deg` gives the default");
+    assert_eq!(h.leaf(a, "manipulation.rotatable.step"), Value::None, "`> 0deg` leaves the value absent");
     assert_eq!(h.leaf(b, "manipulation.rotatable.step"), Value::Angle(15.0));
     assert_eq!(
         h.leaf(a, "content.vector.stroke.dash"),
@@ -1606,7 +1605,7 @@ fn environment_tasks_update_environment_readouts() {
     let mut h = Harness::launch(&package);
     let s = h.find("screens/s.dsn#s");
     assert_eq!(h.leaf(s, "geometry.size.width"), Value::Number(640.0));
-    let mut env = globals::default_environment();
+    let mut env = crate::test_design::environment();
     env.viewport.width = 1000.0;
     let update = EnvironmentUpdate { viewport: Some(env.viewport), ..Default::default() };
     h.rt.environment_task(&mut *h.host, 2_000.0, &update);
@@ -1630,7 +1629,7 @@ fn show_and_hide_override_visibility_until_remount() {
     h.click(s);
     assert_eq!(h.rt.effective(&mut *h.host, inside, leaf!("existence.visible")), Value::Boolean(false));
     h.fire(s, "interaction.pointer.double-click", Payload::none());
-    assert_eq!(h.rt.effective(&mut *h.host, inside, leaf!("existence.visible")), Value::Boolean(true));
+    assert_eq!(h.rt.effective(&mut *h.host, inside, leaf!("existence.visible")), Value::None);
     h.fire(s, "interaction.pointer.context", Payload::none());
     assert_eq!(codes(&mut h), ["R7106"]);
 }
@@ -1690,12 +1689,8 @@ fn spread_maps_and_composites_assign_leaves() {
     assert_eq!(h.leaf(a, "layout.distribution.padding.bottom"), Value::Number(8.0));
     assert_eq!(h.leaf(a, "geometry.size.width"), Value::Number(20.0));
     assert_eq!(h.leaf(a, "geometry.size.height"), Value::Number(10.0));
-    assert_eq!(
-        h.leaf(a, "structure.template"),
-        Value::Boolean(false),
-        "static leaves never come from a spread"
-    );
-    assert_eq!(h.leaf(a, "content.text.value"), Value::text(""), "a value that does not fit is skipped");
+    assert_eq!(h.leaf(a, "structure.template"), Value::None, "static leaves never come from a spread");
+    assert_eq!(h.leaf(a, "content.text.value"), Value::None, "a value that does not fit is skipped");
     assert_eq!(
         h.leaf(a, "appearance.border.radius.top-start"),
         Value::Number(6.0),
@@ -1914,7 +1909,7 @@ fn layout_readouts_drive_values_and_watchers() {
     );
     let mut h = Harness::launch(&package);
     let s = h.find("screens/s.dsn#s");
-    assert_eq!(h.leaf(s, "content.text.value"), Value::text("0"), "never laid out");
+    assert_eq!(h.leaf(s, "content.text.value"), Value::text(""), "no measurement exists");
     h.host = Box::new(BoxHost { x: 0.0, y: 0.0, width: 200.0, height: 50.0 });
     assert!(h.rt.mark_layout_changed(&mut *h.host));
     assert_eq!(h.leaf(s, "content.text.value"), Value::text("200"));
@@ -1922,7 +1917,7 @@ fn layout_readouts_drive_values_and_watchers() {
     h.rt.begin_task(host, TaskKind::Layout, 2_000.0);
     h.rt.end_task(host);
     assert_eq!(h.state(s, "wide"), Value::Boolean(true));
-    assert_eq!(h.leaf(s, "appearance.border.radius.top-start"), Value::Number(0.0));
+    assert_eq!(h.leaf(s, "appearance.border.radius.top-start"), Value::None);
     assert!(h.rt.set_readout(&mut *h.host, s, "interaction.pointer.hovered", Value::Boolean(true)));
     assert_eq!(h.leaf(s, "appearance.border.radius.top-start"), Value::Number(12.0));
 }

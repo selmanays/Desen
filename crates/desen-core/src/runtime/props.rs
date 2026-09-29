@@ -2,9 +2,9 @@
 //!
 //! Property leaves resolve by precedence (03 §11): the thing's own lines,
 //! its own `structure.spread`, the template root's lines, the template
-//! root's spread, then the `data.schema` default. Inside a rank a smaller
+//! root's spread, then absence. Inside a rank a smaller
 //! coverage comes first. The first candidate whose value is not `none`
-//! decides; a candidate that fails gives the schema default and is reported
+//! decides; a candidate that fails gives the unassigned value and is reported
 //! (07 §15). Effective leaves then inherit along the logical parents
 //! (schema/00 §10.2).
 
@@ -20,7 +20,6 @@ use crate::leaf;
 use crate::reactive::{Compute, NodeId, ReadError};
 use crate::schema::{self, Class, Leaf};
 use crate::types::lower::{NameContext, lower_text};
-use crate::types::zero_value;
 use crate::value::{Record, ThingRef, Value};
 
 impl Compute<Value, EvalError> for Cx<'_> {
@@ -104,16 +103,6 @@ fn param(cx: &mut Cx<'_>, g: &mut G, copy: CopyId, index: usize) -> EvalResult<V
         (Value::None, Some(default)) => eval_at(cx, g, Site::Copy(copy, declaring), default)?,
         (value, _) => value,
     };
-    // On the canvas a missing required argument takes its type's zero value
-    // (08 §11.1 item 7); an instance without one is empty and has no copy
-    // parameters (`Program::for_canvas`).
-    if value.is_none()
-        && !decl.ty.is_optional()
-        && cx.w.canvas.is_some()
-        && let Some(zero) = zero_of(cx, &decl.ty)
-    {
-        return Ok(zero);
-    }
     if value.is_none() && !decl.ty.is_optional() {
         return Err(EvalError::new(
             "R7006",
@@ -137,7 +126,6 @@ pub(crate) fn leaf_info(cx: &mut Cx<'_>, leaf: Leaf) -> Rc<LeafInfo> {
     }
     let entry = leaf.entry();
     let info = Rc::new(LeafInfo {
-        default: entry.map_or(Value::None, |e| crate::syntax::parse_expr(e.default).unwrap_or(Value::None)),
         ty: entry.and_then(|e| e.ty).and_then(|t| lower_text(t, NameContext::Schema).ok()),
         range: entry.and_then(|e| e.range).and_then(Range::parse),
     });
@@ -291,19 +279,18 @@ fn resolve_leaf(cx: &mut Cx<'_>, g: &mut G, thing: ThingRef, leaf: Leaf) -> Valu
         }
         return value;
     }
-    let info = leaf_info(cx, leaf);
     // An unassigned bind leaf is uncontrolled: the engine holds its value.
     if leaf.is_bind()
         && let Some(cell) = bind_cell(cx, g, thing, leaf)
     {
-        return cx.read(g, cell).unwrap_or_else(|_| info.default.clone());
+        return cx.read(g, cell).unwrap_or(Value::None);
     }
-    info.default.clone()
+    Value::None
 }
 
 /// The value the first source that assigns a leaf gives it (03 §11), after
 /// conversion and range; `None` when no source assigns it. A failing
-/// source gives the schema default, reported when `report` says so.
+/// source gives the unassigned value, reported when `report` says so.
 pub(crate) fn assigned(
     cx: &mut Cx<'_>,
     g: &mut G,
@@ -344,7 +331,7 @@ pub(crate) fn assigned(
                 let identity = cx.w.thing_origin(thing);
                 cx.w.report(error.code, format!("`{}`: {}", leaf.path(), error.message), identity);
             }
-            info.default.clone()
+            Value::None
         }));
     }
     None
@@ -412,7 +399,7 @@ fn finish(cx: &Cx<'_>, info: &LeafInfo, value: Value) -> EvalResult<Value> {
         None => Ok(value),
     };
     converted.and_then(|v| match &info.range {
-        Some(range) => range.apply(v, &info.default),
+        Some(range) => range.apply(v, &Value::None),
         None => Ok(v),
     })
 }
@@ -420,7 +407,7 @@ fn finish(cx: &Cx<'_>, info: &LeafInfo, value: Value) -> EvalResult<Value> {
 /// The resolved value of a leaf of a mounted thing.
 ///
 /// A leaf that no line or spread of the thing can assign and that is not a
-/// bind leaf reads its schema default for as long as the thing stays
+/// bind leaf reads its unassigned value for as long as the thing stays
 /// mounted (03 §11.2 item 4): it gets no node. Its readers depend on the
 /// thing's presence cell instead, which goes when the thing's leaf nodes
 /// go, so they recompute as they would through the leaf's own node. Any
@@ -441,7 +428,7 @@ pub(crate) fn leaf(cx: &mut Cx<'_>, g: &mut G, thing: ThingRef, leaf: Leaf) -> E
     };
     let Some((slot, slots)) = slot else {
         cx.read(g, presence)?;
-        return Ok(leaf_info(cx, leaf).default.clone());
+        return Ok(Value::None);
     };
     let node = match node {
         Some(id) => id,
@@ -629,14 +616,14 @@ fn compute_effective(cx: &mut Cx<'_>, g: &mut G, thing: ThingRef, leaf: Leaf) ->
             match cx.read(g, cell)? {
                 Value::Boolean(b) => Value::Boolean(b),
                 _ => {
-                    let up = inherited(cx, g)?.is_none_or(|v| truthy(&v));
-                    Value::Boolean(truthy(&own) && up)
+                    let up = inherited(cx, g)?.is_none_or(|v| !matches!(v, Value::Boolean(false)));
+                    if !up || own == Value::Boolean(false) { Value::Boolean(false) } else { own }
                 }
             }
         }
         ENABLED | EDITABLE => {
-            let up = inherited(cx, g)?.is_none_or(|v| truthy(&v));
-            Value::Boolean(truthy(&own) && up)
+            let up = inherited(cx, g)?.is_none_or(|v| !matches!(v, Value::Boolean(false)));
+            if !up || own == Value::Boolean(false) { Value::Boolean(false) } else { own }
         }
         HIDDEN => {
             let up = inherited(cx, g)?.is_some_and(|v| truthy(&v));
@@ -664,8 +651,8 @@ fn compute_effective(cx: &mut Cx<'_>, g: &mut G, thing: ThingRef, leaf: Leaf) ->
             Value::Boolean(truthy(&own) || scroller)
         }
         FOCUSABLE => {
-            let enabled = truthy(&effective(cx, g, thing, ENABLED)?);
-            let visible = truthy(&effective(cx, g, thing, VISIBLE)?);
+            let enabled = effective(cx, g, thing, ENABLED)? != Value::Boolean(false);
+            let visible = effective(cx, g, thing, VISIBLE)? != Value::Boolean(false);
             Value::Boolean(
                 enabled
                     && visible
@@ -926,14 +913,20 @@ pub(crate) fn global(cx: &mut Cx<'_>, g: &mut G, path: &'static str) -> EvalResu
                 }
                 cx.read(g, cell)
             }
-            None => Ok(schema::readout(path)
-                .map_or(Value::None, |e| crate::syntax::parse_expr(e.default).unwrap_or(Value::None))),
+            None if super::globals::from_engine(
+                path,
+                &desen_frame::message::EnvironmentUpdate::default(),
+            ) =>
+            {
+                Err(EvalError::new("R7005", format!("`{path}` needs an explicit environment value.")))
+            }
+            None => Ok(Value::None),
         },
     }
 }
 
 /// A per-thing readout the engine stage maintains; unset readouts read
-/// their schema default (schema/00 §10.5).
+/// their unassigned value (schema/00 §10.5).
 pub(crate) fn readout(cx: &mut Cx<'_>, g: &mut G, thing: ThingRef, path: &'static str) -> EvalResult<Value> {
     let cell = readout_cell(cx, g, thing, path).ok_or_else(missing)?;
     cx.read(g, cell)
@@ -949,14 +942,10 @@ pub(crate) fn readout_cell(
     if let Some(id) = t.readouts.get(path) {
         return Some(*id);
     }
-    // On the canvas a readout is forced or its schema default (08 §9.1
+    // On the canvas a readout is forced or its unassigned value (08 §9.1
     // item 3): the canvas has no engine to maintain it.
     let forced = cx.w.canvas.as_ref().and_then(|c| c.forced(&t.identity, path));
-    let default = forced.unwrap_or_else(|| {
-        schema::readout(path)
-            .map_or(Value::None, |e| crate::syntax::parse_expr(e.default).unwrap_or(Value::None))
-    });
-    let id = g.cell(default);
+    let id = g.cell(forced.unwrap_or(Value::None));
     cx.w.thing_mut(thing)?.readouts.insert(path, id);
     Some(id)
 }
@@ -977,8 +966,7 @@ pub(crate) fn bind_cell(cx: &mut Cx<'_>, g: &mut G, thing: ThingRef, leaf: Leaf)
     if let Some(id) = cx.w.thing(thing)?.binds.get(&leaf) {
         return Some(*id);
     }
-    let info = leaf_info(cx, leaf);
-    let id = g.cell(info.default.clone());
+    let id = g.cell(Value::None);
     cx.w.thing_mut(thing)?.binds.insert(leaf, id);
     Some(id)
 }
@@ -1039,11 +1027,6 @@ pub(crate) fn variable_value(
             chosen.ok_or_else(|| EvalError::new("D1104", format!("`{collection}.{entry}` has no value.")))
         }
     }
-}
-
-/// The zero value of a type, if it has one.
-pub(crate) fn zero_of(cx: &Cx<'_>, ty: &crate::types::Type) -> Option<Value> {
-    zero_value(ty, &cx.w.program.types).map(|z| evaluate::zero(&z))
 }
 
 /// A value range (schema/00 §13.1).

@@ -5,8 +5,12 @@
 //! release mode with `--release -p desen-shell-web --test lists list_times
 //! -- --ignored --nocapture`.
 
-// Test helpers outside `#[test]` functions may unwrap.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::print_stdout)]
+
+#[path = "../../desen-core/tests/support/environment.rs"]
+mod test_host;
+
+// Test helpers outside `#[test]` functions may unwrap.
 
 use std::time::Instant;
 
@@ -29,53 +33,15 @@ const REPS: usize = 5;
 fn package(n: usize) -> Vec<u8> {
     let manifest = "desen 1\n\npackage bench/shop\n  version: \"0.0.0\"\n  engine: \"1.0\"\n  entry: shop\n";
     let types = "type Product key id\n  id: text\n  title: text\n  brand: text\n  price: number\n";
-    let card = "page product-card\n\nthing product-card\n  \
-                layout.distribution.gap: 4\n  layout.distribution.padding: 12\n  \
-                appearance.fill.color: #FFFFFF\n  appearance.border.width: 1\n  \
-                appearance.border.color: #E3E3E3\n  appearance.border.radius: 8\n  \
-                structure.template: true\n  \
-                structure.parameters: { $brand: text = \"\", $price: number = 0, $title: text = \"\" }\n  \
-                structure.example: { title: \"Phone\", brand: \"Acme\", price: 10 }\n\n  \
-                thing title\n    content.text.value: $title\n    content.text.size: 14\n    \
-                content.text.weight: 600\n    content.text.fill: #1E1E1E\n\n  \
-                thing brand\n    content.text.value: $brand\n    content.text.size: 12\n    \
-                content.text.fill: #6B6B6B\n\n  \
-                thing price\n    content.text.value: \"{$price} TL\"\n    content.text.size: 14\n    \
-                content.text.fill: #F27A1A\n";
+    let card = "thing product-card\n  geometry.position: relative\n  geometry.size.width: fit\n  geometry.size.height: fit\n  layout.child.shrink: 1\n  layout.flow: vertical\n  layout.distribution.alignment: stretch\n  layout.distribution.justification: start\n  layout.distribution.distribution: packed\n  appearance.border.style: solid\n  appearance.border.alignment: inside\n  layout.distribution.gap: 4\n  layout.distribution.padding: 12\n  appearance.fill.color: #FFFFFF\n  appearance.border.width: 1\n  appearance.border.color: #E3E3E3\n  appearance.border.radius: 8\n  structure.template: true\n  structure.parameters: { $brand: text = \"\", $price: number = 0, $title: text = \"\" }\n  structure.example: { title: \"Phone\", brand: \"Acme\", price: 10 }\n\n  thing title\n    geometry.position: relative\n    geometry.size.width: fit\n    geometry.size.height: fit\n    layout.child.shrink: 1\n    content.text.font: sans\n    content.text.alignment: start\n    content.text.vertical-alignment: top\n    content.text.wrapping: words\n    content.text.overflow: visible\n    content.text.value: $title\n    content.text.size: 14\n    content.text.weight: 600\n    content.text.fill: #1E1E1E\n\n  thing brand\n    geometry.position: relative\n    geometry.size.width: fit\n    geometry.size.height: fit\n    layout.child.shrink: 1\n    content.text.font: sans\n    content.text.weight: 400\n    content.text.alignment: start\n    content.text.vertical-alignment: top\n    content.text.wrapping: words\n    content.text.overflow: visible\n    content.text.value: $brand\n    content.text.size: 12\n    content.text.fill: #6B6B6B\n\n  thing price\n    geometry.position: relative\n    geometry.size.width: fit\n    geometry.size.height: fit\n    layout.child.shrink: 1\n    content.text.font: sans\n    content.text.weight: 400\n    content.text.alignment: start\n    content.text.vertical-alignment: top\n    content.text.wrapping: words\n    content.text.overflow: visible\n    content.text.value: \"{$price} TL\"\n    content.text.size: 14\n    content.text.fill: #F27A1A\n";
     let last = n - 1;
     let screen = format!(
-        "page shop\n\nthing shop\n  structure.screen: true\n  geometry.size: fill\n  appearance.fill.color: #F5F5F5\n  state.local: {{\n    \
-         $gen: number = 0,\n    \
-         $items: list<Product> = map(range({n}), $i -> {{ id: \"p{{$i}}\", title: \"Product {{$i}}\", \
-         brand: \"Brand {{$i}}\", price: $i * 3 + 9 }}),\n  }}\n\n  \
-         thing controls\n    layout.flow: horizontal\n    layout.distribution.gap: 8\n    \
-         layout.distribution.padding: 8\n\n    \
-         thing edit\n      layout.distribution.padding: 4\n      content.text.value: \"edit\"\n      \
-         interaction.pointer.click: [\n        set $items[{last}].title = \"Edited {{$gen}}\",\n        \
-         set $gen = $gen + 1,\n      ]\n\n    \
-         thing append\n      layout.distribution.padding: 4\n      content.text.value: \"append\"\n      \
-         interaction.pointer.click: [\n        \
-         add {{ id: \"a{{$gen}}\", title: \"Added {{$gen}}\", brand: \"New\", price: 1 }} to $items,\n        \
-         set $gen = $gen + 1,\n      ]\n\n    \
-         thing replace-values\n      layout.distribution.padding: 4\n      \
-         content.text.value: \"replace values\"\n      interaction.pointer.click: [\n        \
-         set $gen = $gen + 1,\n        \
-         set $items = map(range({n}), $i -> {{ id: \"p{{$i}}\", title: \"Round {{$gen}} {{$i}}\", \
-         brand: \"Brand {{$i}}\", price: $i + $gen }}),\n      ]\n\n    \
-         thing replace-keys\n      layout.distribution.padding: 4\n      \
-         content.text.value: \"replace keys\"\n      interaction.pointer.click: [\n        \
-         set $gen = $gen + 1,\n        \
-         set $items = map(range({n}), $i -> {{ id: \"g{{$gen}}-{{$i}}\", title: \"Fresh {{$gen}} {{$i}}\", \
-         brand: \"Brand {{$i}}\", price: $i }}),\n      ]\n\n  \
-         thing list\n    geometry.size: fill\n    layout.distribution.gap: 8\n    \
-         layout.distribution.padding: 16\n    scroll.scrollable: true\n\n    \
-         thing card\n      brand: $item.brand\n      price: $item.price\n      title: $item.title\n      \
-         structure.instance: product-card\n      structure.each: $items as $item key $item.id\n"
+        "page shop\n\nthing shop\n  geometry.position: relative\n  layout.child.shrink: 1\n  layout.flow: vertical\n  layout.distribution.alignment: stretch\n  layout.distribution.justification: start\n  layout.distribution.distribution: packed\n  structure.screen: true\n  geometry.size: fill\n  appearance.fill.color: #F5F5F5\n  state.local: {{\n    $gen: number = 0,\n    $items: list<Product> = map(range({n}), $i -> {{ id: \"p{{$i}}\", title: \"Product {{$i}}\", brand: \"Brand {{$i}}\", price: $i * 3 + 9 }}),\n  }}\n\n  thing controls\n    geometry.position: relative\n    geometry.size.width: fit\n    geometry.size.height: fit\n    layout.child.shrink: 1\n    layout.distribution.alignment: stretch\n    layout.distribution.justification: start\n    layout.distribution.distribution: packed\n    layout.flow: horizontal\n    layout.distribution.gap: 8\n    layout.distribution.padding: 8\n\n    thing edit\n      geometry.position: relative\n      geometry.size.width: fit\n      geometry.size.height: fit\n      layout.child.shrink: 1\n      content.text.font: sans\n      content.text.weight: 400\n      content.text.size: 14\n      content.text.alignment: start\n      content.text.vertical-alignment: top\n      content.text.wrapping: words\n      content.text.overflow: visible\n      content.text.fill: #1E1E1E\n      layout.distribution.padding: 4\n      content.text.value: \"edit\"\n      interaction.pointer.click: [\n        set $items[{last}].title = \"Edited {{$gen}}\",\n        set $gen = $gen + 1,\n      ]\n\n    thing append\n      geometry.position: relative\n      geometry.size.width: fit\n      geometry.size.height: fit\n      layout.child.shrink: 1\n      content.text.font: sans\n      content.text.weight: 400\n      content.text.size: 14\n      content.text.alignment: start\n      content.text.vertical-alignment: top\n      content.text.wrapping: words\n      content.text.overflow: visible\n      content.text.fill: #1E1E1E\n      layout.distribution.padding: 4\n      content.text.value: \"append\"\n      interaction.pointer.click: [\n        add {{ id: \"a{{$gen}}\", title: \"Added {{$gen}}\", brand: \"New\", price: 1 }} to $items,\n        set $gen = $gen + 1,\n      ]\n\n    thing replace-values\n      geometry.position: relative\n      geometry.size.width: fit\n      geometry.size.height: fit\n      layout.child.shrink: 1\n      content.text.font: sans\n      content.text.weight: 400\n      content.text.size: 14\n      content.text.alignment: start\n      content.text.vertical-alignment: top\n      content.text.wrapping: words\n      content.text.overflow: visible\n      content.text.fill: #1E1E1E\n      layout.distribution.padding: 4\n      content.text.value: \"replace values\"\n      interaction.pointer.click: [\n        set $gen = $gen + 1,\n        set $items = map(range({n}), $i -> {{ id: \"p{{$i}}\", title: \"Round {{$gen}} {{$i}}\", brand: \"Brand {{$i}}\", price: $i + $gen }}),\n      ]\n\n    thing replace-keys\n      geometry.position: relative\n      geometry.size.width: fit\n      geometry.size.height: fit\n      layout.child.shrink: 1\n      content.text.font: sans\n      content.text.weight: 400\n      content.text.size: 14\n      content.text.alignment: start\n      content.text.vertical-alignment: top\n      content.text.wrapping: words\n      content.text.overflow: visible\n      content.text.fill: #1E1E1E\n      layout.distribution.padding: 4\n      content.text.value: \"replace keys\"\n      interaction.pointer.click: [\n        set $gen = $gen + 1,\n        set $items = map(range({n}), $i -> {{ id: \"g{{$gen}}-{{$i}}\", title: \"Fresh {{$gen}} {{$i}}\", brand: \"Brand {{$i}}\", price: $i }}),\n      ]\n\n  thing list\n    geometry.position: relative\n    layout.child.shrink: 1\n    layout.flow: vertical\n    layout.distribution.alignment: stretch\n    layout.distribution.justification: start\n    layout.distribution.distribution: packed\n    scroll.axis: vertical\n    scroll.pan.bounds: content\n    scroll.overscroll.chain: true\n    scroll.scrollbar.visibility: auto\n    scroll.scrollbar.thickness: 6\n    scroll.scrollbar.color: #80808099\n    geometry.size: fill\n    layout.distribution.gap: 8\n    layout.distribution.padding: 16\n    scroll.scrollable: true\n\n    thing card\n      brand: $item.brand\n      price: $item.price\n      title: $item.title\n      structure.instance: product-card\n      structure.each: $items as $item key $item.id\n"
     );
     let files = [
         ("package.dsn", manifest.to_string()),
         ("types.dsn", types.to_string()),
-        ("pages/product-card.dsn", card.to_string()),
+        ("templates/product-card.dsn", card.to_string()),
         ("pages/shop.dsn", screen),
     ];
     let entries = files.into_iter().map(|(path, text)| Entry { path: path.into(), bytes: text.into_bytes() });
@@ -97,7 +63,7 @@ impl Shop {
         let load = desen_frame::Load { archive: package(n), hash: None, bindings: None };
         let reply = engine.send(Message { t: 1.0, body: MessageBody::Load(load) });
         assert!(matches!(reply, Reply::Load(ref r) if r.ok), "{reply:?}");
-        let mut environment = desen_core::engine::default_environment();
+        let mut environment = test_host::environment();
         environment.viewport =
             Viewport { width: f64::from(W), height: f64::from(H), safe_area: environment.viewport.safe_area };
         let launch =

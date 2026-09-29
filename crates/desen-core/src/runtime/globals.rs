@@ -8,7 +8,7 @@ use std::rc::Rc;
 
 use desen_frame::message::{
     ClipboardFormat, ColorScheme, Contrast, Direction, EnvironmentUpdate, EnvironmentValues, Insets,
-    Modality, Os, Permission, Permissions, PointerKind, ShellKind, Viewport,
+    Modality, Os, Permission, PointerKind, ShellKind, Viewport,
 };
 
 use super::world::PackageFiles;
@@ -36,7 +36,7 @@ pub fn path_value(path: &str) -> Value {
     if path.contains('.') { Value::path(path) } else { Value::symbol(path) }
 }
 
-/// A schema default or argument default written as source text.
+/// An authored argument value written as source text.
 fn constant(text: &str) -> Value {
     crate::syntax::parse_expr(text).unwrap_or(Value::None)
 }
@@ -66,6 +66,7 @@ pub fn schema_entry(entry: &SchemaEntry) -> Value {
         ("covers", Value::list(entry.covers.iter().map(|p| path_value(p)).collect())),
         ("composite", texts(entry.composite)),
         ("activators", Value::list(entry.activators.iter().map(|p| path_value(p)).collect())),
+        ("requires", Value::list(entry.requires.iter().map(|p| path_value(p)).collect())),
         ("alternatives", Value::list(entry.alternatives.iter().map(|s| Value::symbol(s)).collect())),
         ("runtime", Value::symbol(entry.runtime.as_str())),
         ("animatable", Value::Boolean(entry.animatable)),
@@ -138,46 +139,6 @@ pub(crate) fn package_files(files: &mut PackageFiles) -> Value {
     }
 }
 
-/// DEFAULT_ENVIRONMENT (07 §17): the environment of headless runs.
-pub fn default_environment() -> EnvironmentValues {
-    EnvironmentValues {
-        viewport: Viewport {
-            width: 1280.0,
-            height: 800.0,
-            safe_area: Insets { top: 0.0, right: 0.0, bottom: 0.0, left: 0.0 },
-        },
-        density: 1.0,
-        pointer: PointerKind::Fine,
-        touch: false,
-        hover: true,
-        keyboard: true,
-        modality: Modality::Pointer,
-        os: Os::Linux,
-        shell: ShellKind::Web,
-        color_scheme: ColorScheme::Light,
-        locale: "en".to_string(),
-        direction: Direction::Ltr,
-        time_zone: "UTC".to_string(),
-        reduced_motion: false,
-        reduced_transparency: false,
-        contrast: Contrast::Standard,
-        text_scale: 1.0,
-        window_focused: true,
-        fullscreen: false,
-        multi_click: None,
-        key_repeat: None,
-        caret_blink: None,
-        scroll_line: None,
-        suspended: false,
-        clipboard_formats: None,
-        permissions: Permissions {
-            camera: Permission::Prompt,
-            microphone: Permission::Prompt,
-            notifications: Permission::Prompt,
-        },
-    }
-}
-
 fn number(x: f64) -> Value {
     Value::number(x).unwrap_or(Value::Number(0.0))
 }
@@ -212,7 +173,7 @@ fn os(os: Os) -> Value {
 /// The locale as a symbol: the BCP 47 tag with `_` read as `-`.
 fn locale(tag: &str) -> Value {
     let tag = tag.trim().replace('_', "-");
-    Value::symbol(if tag.is_empty() { "en" } else { &tag })
+    if tag.is_empty() { Value::None } else { Value::symbol(&tag) }
 }
 
 fn safe_area(insets: &Insets) -> Value {
@@ -421,6 +382,55 @@ pub fn environment_update(env: &Value) -> EnvironmentUpdate {
     out
 }
 
+/// Read only the fields explicitly supplied by an example or scope.
+pub fn scope_readouts(value: &Value) -> Vec<(&'static str, Value)> {
+    fn at(value: &Value, path: &str) -> Value {
+        path.split('.').fold(value.clone(), |value, key| match value {
+            Value::Record(record) => record.get(key).cloned().unwrap_or(Value::None),
+            _ => Value::None,
+        })
+    }
+    let fields = [
+        ("density", "responsive.density"),
+        ("pointer", "responsive.pointer"),
+        ("input.touch", "responsive.input.touch"),
+        ("input.hover", "responsive.input.hover"),
+        ("input.keyboard", "responsive.input.keyboard"),
+        ("input.modality", "responsive.input.modality"),
+        ("platform.os", "responsive.platform.os"),
+        ("platform.shell", "responsive.platform.shell"),
+        ("preference.color-scheme", "responsive.preference.color-scheme"),
+        ("preference.locale", "responsive.preference.locale"),
+        ("preference.direction", "responsive.preference.direction"),
+        ("preference.time-zone", "responsive.preference.time-zone"),
+        ("preference.reduced-motion", "responsive.preference.reduced-motion"),
+        ("preference.reduced-transparency", "responsive.preference.reduced-transparency"),
+        ("preference.contrast", "responsive.preference.contrast"),
+        ("preference.text-scale", "responsive.preference.text-scale"),
+        ("window.focused", "system.window.focused"),
+        ("window.fullscreen", "system.window.fullscreen"),
+    ];
+    let mut out: Vec<_> = fields
+        .into_iter()
+        .filter_map(|(field, path)| {
+            let value = at(value, field);
+            (!value.is_none()).then_some((path, value))
+        })
+        .collect();
+    if let Some(viewport) = environment_update(value).viewport {
+        out.extend([
+            ("responsive.viewport.width", number(viewport.width)),
+            ("responsive.viewport.height", number(viewport.height)),
+            ("responsive.viewport.safe-area", safe_area(&viewport.safe_area)),
+            (
+                "responsive.orientation",
+                Value::symbol(if viewport.width > viewport.height { "landscape" } else { "portrait" }),
+            ),
+        ]);
+    }
+    out
+}
+
 /// Whether an environment readout of a drawing comes from the engine's
 /// environment under `update` rather than from `update` itself: every
 /// environment readout (`environment_readouts`) whose field the update
@@ -469,7 +479,7 @@ mod tests {
         let Value::List(entries) = schema_entries() else { panic!() };
         assert_eq!(entries.len(), schema::entries().len());
         let Value::Record(first) = &entries[0] else { panic!() };
-        assert_eq!(first.len(), 32);
+        assert_eq!(first.len(), 33);
         assert_eq!(first.get("path"), Some(&Value::symbol("identity")));
         let key = schema::entries().iter().position(|e| e.path == "interaction.keyboard.key").unwrap();
         let Value::Record(key) = &entries[key] else { panic!() };
@@ -496,7 +506,7 @@ mod tests {
     /// an update that gives every field.
     #[test]
     fn from_engine_knows_every_environment_readout() {
-        let env = default_environment();
+        let env = crate::test_design::environment();
         let full = EnvironmentUpdate {
             viewport: Some(env.viewport),
             density: Some(env.density),
@@ -529,7 +539,7 @@ mod tests {
 
     #[test]
     fn default_environment_readouts() {
-        let readouts = environment_readouts(&default_environment());
+        let readouts = environment_readouts(&crate::test_design::environment());
         assert!(readouts.contains(&("responsive.preference.direction", Value::symbol("ltr"))));
         assert!(readouts.contains(&("responsive.viewport.width", Value::Number(1280.0))));
         for (path, _) in &readouts {

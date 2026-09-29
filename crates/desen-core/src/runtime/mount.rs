@@ -13,7 +13,7 @@ use std::rc::Rc;
 use super::dispatch;
 use super::evaluate;
 use super::persist;
-use super::props::{self, eval_at};
+use super::props::eval_at;
 use super::scope::{Cx, EVALUATION_STEPS};
 use super::world::{
     Budget, Buried, Copy, CopyId, DeclNodes, G, LayerKind, NodeKind, Origin, Persisted, Site, Slot, SlotId,
@@ -254,7 +254,7 @@ fn add_copy(
 
 /// A root parameter's value on the canvas (08 §9.1 item 1): `scope.arguments`,
 /// then 03 §6 item 9's order: the drawn example's field, the default,
-/// `none` for an optional parameter, the type's zero value. A required
+/// `none` for an optional parameter; no invented value for a required one. A required
 /// parameter with none of them leaves the root without children (D3804).
 fn root_argument(cx: &mut Cx<'_>, g: &mut G, copy: CopyId, param: &ParamDecl) -> Value {
     let program = cx.w.program.clone();
@@ -294,15 +294,10 @@ fn root_argument(cx: &mut Cx<'_>, g: &mut G, copy: CopyId, param: &ParamDecl) ->
     if param.ty.is_optional() {
         return Value::None;
     }
-    match props::zero_of(cx, &param.ty) {
-        Some(zero) => zero,
-        None => {
-            if let Some(canvas) = cx.w.canvas.as_mut() {
-                canvas.missing = true;
-            }
-            Value::None
-        }
+    if let Some(canvas) = cx.w.canvas.as_mut() {
+        canvas.missing = true;
     }
+    Value::None
 }
 
 /// The parameters a copy of `def` binds: its template's, or a screen
@@ -582,7 +577,7 @@ fn fills(cx: &Cx<'_>, placeholder: ThingRef, name: &str) -> Option<(ThingRef, Ve
 }
 
 /// Starts a layer's `state.local` cells in entry order (07 §8.3 item 3).
-/// False when a default failed without a zero value (R7013).
+/// False when an authored initializer failed (R7013).
 fn init_locals(cx: &mut Cx<'_>, g: &mut G, r: ThingRef, layer: LayerKind, layer_def: DefId) -> bool {
     let program = cx.w.program.clone();
     let Some(d) = program.def(layer_def) else { return true };
@@ -644,20 +639,15 @@ fn init_locals(cx: &mut Cx<'_>, g: &mut G, r: ThingRef, layer: LayerKind, layer_
                                 format!("The default of `${}` failed: {}", local.name, error.message),
                                 Some(identity.clone()),
                             );
-                            match props::zero_of(cx, &local.ty) {
-                                Some(zero) => zero,
-                                None => {
-                                    cx.w.report(
-                                        "R7013",
-                                        format!(
-                                            "`${}` has no zero value; the thing was not mounted.",
-                                            local.name
-                                        ),
-                                        Some(identity.clone()),
-                                    );
-                                    return false;
-                                }
-                            }
+                            cx.w.report(
+                                "R7013",
+                                format!(
+                                    "`${}` has no valid initial value; the thing was not mounted.",
+                                    local.name
+                                ),
+                                Some(identity.clone()),
+                            );
+                            return false;
                         }
                     }
                 }

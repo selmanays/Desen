@@ -1,6 +1,8 @@
 // One row of the Layers panel: the thing's name and, for an instance, its template's name, muted. A thing no example
 // draws on the canvas is dimmed, as Figma dims a hidden layer.
 thing layer-row
+  geometry.position: relative
+  geometry.size: fit
   layout.flow: horizontal
   layout.distribution.gap: 6
   layout.distribution.padding.vertical: 4
@@ -8,6 +10,9 @@ thing layer-row
   // one step in for each level of the tree
   layout.distribution.padding.start: 8 + ($depth - 1) * 12
   layout.distribution.alignment: center
+  layout.distribution.justification: start
+  layout.distribution.distribution: packed
+  layout.child.shrink: 1
   appearance.fill.color: $selected ? #DCEEFF : none
   appearance.border.radius: 4
   interaction.pointer.click: emit press
@@ -34,12 +39,30 @@ thing layer-row
   ]
 
   thing name
+    geometry.position: relative
+    geometry.size: fit
+    layout.child.shrink: 1
     content.text.value: $label
+    content.text.font: sans
+    content.text.weight: 400
     content.text.size: 12
+    content.text.alignment: start
+    content.text.vertical-alignment: top
     content.text.fill: $drawn ? #1E1E1E : #9A9A9A
+    content.text.wrapping: words
+    content.text.overflow: visible
 
   thing template
     existence.mounted: $template != none
+    geometry.position: relative
+    geometry.size: fit
+    layout.child.shrink: 1
     content.text.value: $template ?? ""
+    content.text.font: sans
+    content.text.weight: 400
     content.text.size: 11
+    content.text.alignment: start
+    content.text.vertical-alignment: top
     content.text.fill: #9A9A9A
+    content.text.wrapping: words
+    content.text.overflow: visible

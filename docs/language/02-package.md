@@ -330,7 +330,7 @@ thing welcome
 1. Her engine üç family taşır: `sans`, `mono` ve `emoji`. Face'leri ve kapsadıkları karakterler engine sabiti `BUNDLED_FONTS`'tur ([07](07-runtime.md)). Byte'ları her engine version'ı için sabittir; değiştirmek yeni bir engine minor'ü gerektirir.
 2. `sans`, `mono` ve `emoji` package font klasörü adı olamaz (D6003).
 3. `BUNDLED_FONTS`'un kapsamadığı bir yazı sistemine (CJK, Arapça, İbranice, Hint ve Tay yazıları gibi) ihtiyaç duyan bir package o yazı sistemi için bir font taşır. Platform font'ları hiçbir zaman kullanılmaz.
-4. `content.text.font`'un varsayılanı `sans`'tır ([schema/02](schema/02-appearance-content.md)). Bir `font` collection'ı örneği §8.7'dedir.
+4. `content.text.font` tasarımda açıkça seçilir; tanımsızsa engine bir family seçmez ([schema/02](schema/02-appearance-content.md)). Bir `font` collection'ı örneği §8.7'dedir.
 
 ### 7.7 Kullanılmayan asset'ler
 

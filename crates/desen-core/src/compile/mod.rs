@@ -20,9 +20,8 @@
 //! A package that uses a construct this engine build does not implement is
 //! not lowered at all (`support`).
 //!
-//! Each def also knows which leaves its things can take a value for other
-//! than the schema default, and from which lines (`leaves`): a thing reads
-//! every other leaf as its default for its whole life.
+//! Each def also knows which leaves can receive values and from which
+//! lines (`leaves`). Every other leaf stays absent for the thing’s life.
 
 pub mod faulty;
 mod leaves;
@@ -403,7 +402,7 @@ impl Program {
     /// engine build does not run, since the canvas runs no handler, and
     /// without an entry screen. `package` is compiled as 08 §11.1 says
     /// (`faulty`): an instance whose template is not found, or that lacks a
-    /// required argument whose type has no zero value, is an empty thing.
+    /// required argument without an authored initializer, is an empty thing.
     /// Instances open the templates of the package and of its dependencies,
     /// given with their documents by alias path: `ui`, and `ui/icons` for a
     /// dependency of `ui` (08 §9.1 item 2, 02 §6.2 item 1).
@@ -574,7 +573,7 @@ impl Program {
     }
 
     /// 08 §11.1 items 5 and 7: an instance whose template is not found, or
-    /// that has no argument, no default and no zero value for a required
+    /// that lacks both an argument and an authored initializer for a required
     /// parameter, is an empty thing: no lines and no children.
     fn empty_broken_instances(&mut self) {
         let mut broken = Vec::new();
@@ -588,7 +587,6 @@ impl Program {
                     !param.ty.is_optional()
                         && param.default.is_none()
                         && !def.arguments.iter().any(|(name, _)| *name == param.name)
-                        && crate::types::zero_value(&param.ty, &self.types).is_none()
                 }),
             };
             if missing {

@@ -107,7 +107,7 @@ fn keyed_each_keeps_state_across_reorders() {
 
 /// 03 §11: own lines beat own spread, which beats template lines, which
 /// beat the template's spread; `none` falls through; a failing line gives
-/// the schema default without falling through.
+/// an absent value without falling through.
 #[test]
 fn leaves_resolve_by_precedence() {
     let package = package(

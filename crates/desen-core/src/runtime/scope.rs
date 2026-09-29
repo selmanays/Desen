@@ -467,8 +467,7 @@ impl Env for Scope<'_, '_> {
         let parents = super::Parents(self.cx.w);
         match self.cx.host.readout_call(r, path, args, &parents) {
             Some(result) => result,
-            None if path == "geometry.space.convert" => Ok(args.first().cloned().unwrap_or(Value::None)),
-            None => Ok(crate::syntax::parse_expr(entry.default).unwrap_or(Value::None)),
+            None => Ok(Value::None),
         }
     }
 
@@ -518,7 +517,7 @@ impl Env for Scope<'_, '_> {
         // drawing read, each in its own cell, so it draws again when one of
         // them changes and never for a field the drawing does not read.
         let (node, bytes, reads) =
-            super::canvas::expand(document, root, scope, self.cx.w.environment_values.as_ref())?;
+            super::canvas::expand(document, root, scope, &self.cx.w.environment_fields)?;
         for path in reads {
             super::props::global(self.cx, self.g, path)?;
         }

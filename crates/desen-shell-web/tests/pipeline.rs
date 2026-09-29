@@ -30,13 +30,16 @@ struct Thing {
 }
 
 fn leaves_of(values: &[(&'static str, Value)]) -> impl FnMut(Leaf) -> Value + use<> {
-    let map: BTreeMap<String, Value> = values.iter().map(|(k, v)| (k.to_string(), v.clone())).collect();
-    move |leaf: Leaf| {
-        map.get(leaf.path()).cloned().unwrap_or_else(|| {
-            let default = leaf.entry().map_or("none", |e| e.default);
-            desen_core::syntax::parse_expr(default).unwrap_or(Value::None)
-        })
-    }
+    let authored = [
+        ("layout.distribution.alignment", sym("stretch")),
+        ("layout.distribution.justification", sym("start")),
+        ("layout.distribution.distribution", sym("packed")),
+        ("appearance.border.style", sym("solid")),
+        ("appearance.border.alignment", sym("inside")),
+    ];
+    let map: BTreeMap<String, Value> =
+        authored.iter().chain(values).map(|(k, v)| (k.to_string(), v.clone())).collect();
+    move |leaf: Leaf| map.get(leaf.path()).cloned().unwrap_or(Value::None)
 }
 
 struct NoGlyphs;
@@ -128,7 +131,9 @@ fn playground() -> Vec<Thing> {
 fn render(things: &[Thing], width: u32, height: u32, density: f64) -> Vec<u8> {
     let mut tree = LayoutTree::new();
     for (id, thing) in things.iter().enumerate() {
-        let style = layout_style(&mut leaves_of(&thing.leaves), ScrollState::default(), false);
+        let children = things.iter().any(|t| t.parent == Some(id as u32));
+        let style =
+            layout_style(&mut leaves_of(&thing.leaves), ScrollState::default(), false, children).unwrap();
         match thing.parent {
             None => tree.insert_root(id as u32, style).unwrap(),
             Some(parent) => tree.insert_child(parent, id as u32, style).unwrap(),

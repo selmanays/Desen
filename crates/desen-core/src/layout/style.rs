@@ -66,6 +66,8 @@ impl SizeValue {
 /// `geometry.position`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum PositionMode {
+    /// No position mode was authored; the parent places this node.
+    Unspecified,
     #[default]
     Relative,
     Absolute,
@@ -75,7 +77,7 @@ pub enum PositionMode {
 
 impl PositionMode {
     pub fn in_flow(self) -> bool {
-        matches!(self, PositionMode::Relative | PositionMode::Sticky)
+        matches!(self, PositionMode::Unspecified | PositionMode::Relative | PositionMode::Sticky)
     }
 }
 
@@ -210,6 +212,8 @@ pub enum Track {
 /// `layout.flow` with the configuration of its alternative.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub enum Flow {
+    /// No arrangement operation was authored or its configuration is incomplete.
+    Unspecified,
     Horizontal,
     #[default]
     Vertical,

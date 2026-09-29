@@ -336,6 +336,18 @@ fn outcome(outcome: runtime::DispatchOutcome) -> Outcome {
 }
 
 impl Scene for Running {
+    fn unsupported(&mut self, thing: ThingId, feature: &str) {
+        if let Some(thing) = self.ref_of(thing) {
+            self.runtime.unsupported(thing, feature);
+        }
+    }
+
+    fn missing(&mut self, thing: ThingId, capability: &str, paths: &[&str]) {
+        if let Some(thing) = self.ref_of(thing) {
+            self.runtime.missing(thing, capability, paths);
+        }
+    }
+
     fn things(&mut self, out: &mut Vec<SceneThing>) {
         out.clear();
         let things = self.runtime.things();
@@ -372,8 +384,7 @@ impl Scene for Running {
 
     fn leaf(&mut self, geometry: &Geometry<'_>, thing: ThingId, leaf: Leaf) -> Value {
         let Some(r) = self.ref_of(thing) else {
-            let default = leaf.entry().map_or("none", |e| e.default);
-            return crate::syntax::parse_expr(default).unwrap_or(Value::None);
+            return Value::None;
         };
         let mut host = Readouts { geometry, names: &self.names };
         self.runtime.leaf(&mut host, r, leaf)

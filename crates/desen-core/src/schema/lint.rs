@@ -541,33 +541,18 @@ fn columns_fit_class() {
 
 #[test]
 fn none_rule_and_defaults() {
-    let mut none_rule = Rule::new("none-rule");
-    let mut constant = Rule::new("default-constant");
-    let mut range = Rule::new("default-range");
-    for e in entries().iter().filter(|e| matches!(e.class, Class::Leaf | Class::Readout | Class::ModeGroup)) {
-        let ty = e.ty.unwrap_or("");
-        let result = ty.rsplit_once(") → ").map_or(ty, |(_, result)| result).trim();
-        // `any` includes `none` (spec 05 §3.1), so it counts as optional.
-        let optional = result.ends_with('?') || result == "any";
-        // A parametric readout that falls back to its argument stores
-        // `default: none` whatever its result type (§19.5, §10.5).
-        let falls_back = e.class == Class::Readout && ty.contains('→') && e.default == "none";
-        none_rule.check(falls_back || optional == (e.default == "none"), e, || {
-            format!("type `{ty}` with default `{}`", e.default)
-        });
-        constant.check(falls_back || is_constant_of(ty, e.default), e, || {
-            format!("`{}` is not a constant of `{ty}`", e.default)
-        });
-        if let Some(bounds) = e.range {
-            range.check(in_range(bounds, e.default), e, || format!("`{}` outside `{bounds}`", e.default));
-        }
-        if e.class == Class::ModeGroup {
-            constant.check(e.alternatives.contains(&e.default), e, || "default is not an alternative".into());
+    for entry in entries() {
+        assert_eq!(entry.default, "none", "{} must not supply a design value", entry.path);
+        for path in entry.requires {
+            assert!(
+                crate::schema::entry(path).is_some_and(
+                    |required| required.class == Class::Leaf || required.class == Class::ModeGroup
+                ),
+                "{} requires unknown value {path}",
+                entry.path
+            );
         }
     }
-    none_rule.finish();
-    constant.finish();
-    range.finish();
 }
 
 // ------------------------------------------------ §19.6 shorthand and composite

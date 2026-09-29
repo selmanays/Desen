@@ -234,7 +234,7 @@ impl Solver<'_> {
             Flow::Wrap { line_gap, line_alignment } => self.wrap(id, fb, place, *line_gap, *line_alignment),
             Flow::Grid { .. } => self.grid(id, fb, place),
             Flow::Overlay => self.overlay(id, fb, place),
-            Flow::Free => self.free(id, fb, place),
+            Flow::Unspecified | Flow::Free => self.free(id, fb, place),
         }
     }
 
@@ -857,7 +857,7 @@ impl Solver<'_> {
             return 0.0;
         }
         let style = self.style(id);
-        let free = matches!(style.flow, Flow::Free);
+        let free = matches!(style.flow, Flow::Unspecified | Flow::Free);
         let (mut sum, mut max) = (0.0, 0.0f64);
         for i in 0..len {
             let child = self.flow_child(info.flow_start as usize + i);

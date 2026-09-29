@@ -352,7 +352,7 @@ Bir frame'in layout phase'i en çok LAYOUT_PASSES pass'tir (§17). Her pass sır
 
 1. Layout readout'ları (`data.schema`'da layout readout'u olarak işaretli olanlar, [schema/00](schema/00-model.md)) son layout pass'inin değerlerini tutar: bounds, extent'ler, clamp edilmiş scroll offset'leri, text metrikleri ve on-screen durumu.
 2. Bir thing şu dördü tuttuğunda **on screen**'dir: mount'ludur; effectively görünürdür; covered bir destination'da değildir; clip edilmiş bounds'u pencereyle pozitif bir alanda kesişir. Opacity önemli değildir.
-3. Bir thing'in ilk layout'undan önce readout'ları [schema/00](schema/00-model.md)'daki default'larını verir. Layout edilmeyen bir thing'in geometry readout'ları [schema/01](schema/01-geometry-layout.md)'dedir.
+3. Bir thing'in ilk layout'undan önce readout'ları ölçülmemiştir ve `none` verir. Layout edilmeyen bir thing'in geometry readout'ları [schema/01](schema/01-geometry-layout.md)'dedir.
 4. Değişen bir layout readout'u, onu okuyan node'ları kirletir. Kirlenen property'ler sıradaki pass'in layout girdisidir.
 
 ### 7.3 Layout task
@@ -422,7 +422,7 @@ X'i mount etmek, running package'ın bir sonraki mount sıra numarasını alır 
 3. **State'ler.** `state.local` entry'leri entry sırasıyla başlar:
    1. persistence'ı olan bir state, core'un persistence store'undaki değeri decode olur ve type'ına uyarsa onu alır ([04](04-state-data-contract.md) §3.3; store launch snapshot'ıyla başlar ve core'un yazımlarıyla güncellenir). Uymazsa default kullanılır ve R7009 verilir.
    2. Diğerlerinde default şimdi değerlendirilir. Parameter'ları, source'ları ve önceki state'leri okuyabilir.
-   3. Default değerlendirilemezse state type'ının zero value'sunu alır ([05](05-expressions-types-functions.md)). Zero value yoksa X mount edilmez, oluşturduğu cell'ler atılır ve R7013 verilir.
+   3. Yazılmış başlangıç değeri değerlendirilemezse X mount edilmez, oluşturduğu cell'ler atılır ve R7013 verilir. Type'ın zero value'su hatayı örtmez.
 
    `state.history` stack'leri boş başlar ([04](04-state-data-contract.md)). Derived state'ler ve property'ler lazy'dir (§5.3).
 4. **`lifecycle.create`** değerleri çalışır.
@@ -680,9 +680,9 @@ thing confirm-clear
 
    | Hata nerede | Etki |
    |---|---|
-   | bir property değeri | Leaf bu değerlendirme için schema default'unu alır ve daha zayıf bir kaynağa düşmez ([03](03-things.md) §11.2). Girdileri değişince yeniden değerlendirilir. |
-   | bir instance argument'ı, bir derived state | Değer başarısızdır: onu okuyan her şey aynı nedenle başarısız olur. Okuyan bir property default'unu alır, okuyan bir savepoint geri alınır. Bir yeniden hesaplama başarılı olana kadar sürer. |
-   | bir `state.local` default'u | Zero value; zero value yoksa thing mount edilmez (§8.3, R7013). |
+   | bir property değeri | Leaf bu değerlendirme için `none` olur ve daha zayıf bir kaynağa düşmez ([03](03-things.md) §11.2). Girdileri değişince yeniden değerlendirilir. |
+   | bir instance argument'ı, bir derived state | Değer başarısızdır: onu okuyan her şey aynı nedenle başarısız olur. Okuyan bir property atanmamış kalır, okuyan bir savepoint geri alınır. Bir yeniden hesaplama başarılı olana kadar sürer. |
+   | bir `state.local` default'u | Başlangıç değeri üretilmez; thing mount edilmez (§8.3, R7013). |
    | `existence.mounted`, bir `structure.each` source'u | Yapı olduğu gibi kalır (§8.2). |
    | bir `logic.when` test'i | Watcher tetiklenmez; baseline değişmez (§6.3). |
    | bir `data.binding` argument'ı | Source mevcut isteğini ve değerini korur. |
@@ -737,7 +737,7 @@ Bu sınırlar engine sabitleridir (§17); language major 1 içinde değişmez. H
 
 1. Aşağıdaki `Sabit | Değer` tablosu language major 1'in tek sabit tablosudur; §16'daki sınırlar da ona dahildir. Diğer bölümler sabitleri adıyla anar.
 2. Sabitler major içinde değişmez. Madde 3'teki fallback'ler dışında hiçbir sabitin yerini bir shell ya da platform ayarı almaz.
-3. **Fallback'ler.** MULTI_CLICK'in süresi, CARET_BLINK ve WHEEL_LINE, işletim sisteminin kullanıcı ayarlarının sadece fallback'idir. Environment bir ayarı taşıyorsa engine onu, taşımıyorsa sabiti kullanır. Diğer bölümlerde bu sabitlerin adı, ayar geldiyse ayarın değeri demektir.
+3. **Ortak etkileşim kuralları.** Bu sabitler, eksik tasarım property'lerini tamamlamaz. MULTI_CLICK'in süresi, CARET_BLINK ve WHEEL_LINE, işletim sisteminin kullanıcı ayarlarının sadece fallback'idir. Environment bir ayarı taşıyorsa engine onu, taşımıyorsa sabiti kullanır. Diğer bölümlerde bu sabitlerin adı, ayar geldiyse ayarın değeri demektir.
 4. **Platform ayarları.** Environment message'ı `desen::Environment`'ın alanlarına ek olarak şu alanları taşır ([09](09-engine-publish-security.md) §4.5). Web shell tarayıcının, native shell'ler işletim sisteminin açtığı değerleri gönderir; shell'in okuyamadığı bir ayar `none`'dır.
 
    ```text
@@ -800,7 +800,6 @@ Bu sınırlar engine sabitleridir (§17); language major 1 içinde değişmez. H
 | LAYOUT_PASSES | frame başına 3 layout pass'i (§7) |
 | TEST_FRAME | 16 ms: vsync'i olmayan bir host'un tick aralığı (§2.3) |
 | BUNDLED_FONTS | aşağıda |
-| DEFAULT_ENVIRONMENT | aşağıda |
 
 **BUNDLED_FONTS.** Her engine üç family taşır. Byte'ları her engine version'ı için sabittir; değişmeleri bir engine minor'ü gerektirir ([02](02-package.md) §7.6).
 - `sans`: 400, 500, 600 ve 700 weight'leri, her biri upright ve italic.
@@ -810,27 +809,4 @@ Bu sınırlar engine sabitleridir (§17); language major 1 içinde değişmez. H
 - `emoji`, engine'in sabitlediği Unicode version'ının (§14 madde 10) her RGI emoji dizisini kapsar.
 - Başka hiçbir yazı sistemi bundle edilmez.
 
-**DEFAULT_ENVIRONMENT.** Ekranı olmayan koşular (headless koşular, testler) ve oradaki eksik environment alanları bu değeri kullanır. Canvas onu doğrudan kullanmaz: `expand`’in viewport dışındaki eksik environment alanları onu çağıran engine’den gelir; viewport yalnız örnek veya scope’ta açıkça belirtilir ([08](08-document-editor.md) §9.1 madde 3). `responsive.*` readout'larının default'ları da buradan gelir ([schema/05](schema/05-motion-responsive-system-structure.md)). Type'ı `desen::Environment`'tır ([05](05-expressions-types-functions.md)).
-
-```
-{
-  viewport: { width: 1280, height: 800, safe-area: { top: 0, right: 0, bottom: 0, left: 0 } },
-  density: 1,
-  pointer: fine,
-  input: { touch: false, hover: true, keyboard: true, modality: pointer },
-  platform: { os: linux, shell: web },
-  preference: {
-    color-scheme: light,
-    locale: en,
-    direction: ltr,
-    time-zone: "UTC",
-    reduced-motion: false,
-    reduced-transparency: false,
-    contrast: standard,
-    text-scale: 1,
-  },
-  window: { focused: true, fullscreen: false },
-}
-```
-
-Değer canonical biçimde, yapıya göre kırılarak yazılmıştır ([08](08-document-editor.md) §4.5).
+**Ortam kaynağı.** Engine hazır ortam üretmez. Çalışan uygulama shell'in Launch mesajındaki gerçek ortamı kullanır; headless çağrı ve test kendi ortamını açıkça sağlar. Canvas'ta viewport örnek/scope'a aittir. Diğer alanlar açık örnek/scope'tan, eksikse varsa çağıran engine'in gerçek ortamından alınır. Bir ortam okumasının hiçbir kaynağı yoksa R7005 verilir; 1280×800, light, en veya başka hazır değer kullanılmaz.

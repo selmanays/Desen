@@ -310,12 +310,20 @@ Tasarım [performance.md](performance.md)'dedir.
 
 **Sınır.** Doğrulama genel property ilişkisine dayanır; mevcut diagnostic akışı kullanılır. Eksik tasarım değeri otomatik tamamlanmaz. MVP2 öncesi düzeltmelerden sonra web ve macOS MVP1 doğrulanır; devam için kurucunun onayı beklenir. Git/GitHub çalışma dalında senkron tutulur.
 
-### Yerleşimde tanımsız etki ile zorunlu değer ayrımı — yanıt bekliyor
+### Sayısal etkide sıfır — kurucunun kararı
 
-Padding hiç yazılmadığında padding etkisi uygulanmayacak mı, yoksa Thing’in yerleşebilmesi için açıkça `padding: 0` da mı gerekecek? Öneri: atanmamış değer atanmamış kalır; yalnız etkin özelliğin zorunlu ilişkisi eksikse uyarı verir. Bu seçim her Thing’in gerekli alanlarını etkilediği için kurucuya soruldu. Henüz kabul edilmiş bir karar değildir. Varsayılan kaldırma taslağı ayrı tutuluyor; çalışan branch’e tamamlanmış düzeltme olarak eklenmedi.
+Kurucu padding verilmediğinde sıfır olmasının mantıksal sayısal başlangıç olduğunu, tasarım adına keyfî bir seçim sayılmadığını netleştirdi. Atanmamış property kayıtta atanmamış kalır; padding, boşluk ve kaydırma gibi miktarlar hesaplamaya sıfır katkı yapabilir. Bu karar eksik renk, font, akış türü veya gerekli parametreyi seçme izni değildir. Tanımsız etkiler eklenmez; etkin özelliğin gerekli eşlikçisi eksikse mevcut engine diagnostic akışı uyarır. Bu ayrımı tekrar onaya sunmak için çalışma durdurulmaz.
 
 ### Border girişinin altında görünen hata
 
 **Soru.** Kurucu boş bir Thing'de `appearance.border` alanına `1` yazınca hata metninin Properties panelinde görünmesini diagnostic penceresi kararıyla karşılaştırdı.
 
-**Tespit.** Bu giriş D2406 tip hatasıdır: `appearance.border` bir kayıt alır; sayısal genişlik `appearance.border.width: 1` veya `appearance.border: { width: 1 }` ile yazılır. Engine'in `check-value` fonksiyonu diagnostic'i sonuç değeri olarak döndürür; mevcut `property-row.dsn` bunu alanın altında gösterir ve hatalı girişi belgeye yazmaz ([mvp.md](mvp.md) §8). Bu sonuç runtime diagnostic çıkışına gönderilmez. Geçerli bir genişliğin yanında boyanın eksik kalmasını bildirecek genel ilişki uyarısı henüz çalışan sürümde uygulanmamıştır. Bu tespit ürün davranışını değiştirmez; eksik ilişki için yukarıdaki engine uyarısı kararı geçerlidir.
+**Tespit.** Bu giriş D2406 tip hatasıdır: `appearance.border` bir kayıt alır; sayısal genişlik `appearance.border.width: 1` ile yazılır. Composite group’a doğrudan record literal yazmak ayrıca D2101 kuralına tabidir. Engine'in `check-value` fonksiyonu diagnostic'i sonuç değeri olarak döndürür; mevcut `property-row.dsn` bunu alanın altında gösterir ve hatalı girişi belgeye yazmaz ([mvp.md](mvp.md) §8). Bu sonuç runtime diagnostic çıkışına gönderilmez. Geçerli bir genişliğin yanında boyanın eksik kalmasını bildirecek genel ilişki uyarısı henüz çalışan sürümde uygulanmamıştır. Bu tespit ürün davranışını değiştirmez; eksik ilişki için yukarıdaki engine uyarısı kararı geçerlidir.
+
+**Güncelleme.** Çalışma dalındaki düzeltmeyle geçerli border genişliğinin eksik eşlikçileri R7019 uyarısı üretir. Web’in mevcut Diagnostics paneli ve macOS’un diagnostic çıktısı canlı kontrolde doğrulandı.
+
+## 29 Eylül 2026 — Ortak etkileşim sabitleri
+
+**Soru.** Platform çift tıklama, caret yanıp sönme veya wheel satırı ayarını açıklamıyorsa engine ne yapmalı?
+
+**Karar.** Kurucu ortak etkileşim kurallarının korunmasını seçti. Gerçek platform ayarı varsa o kullanılır; yoksa dilin ortak sabiti geçerlidir. Bu karar eksik tasarım property'lerinin renk, font, boyut veya mode ile tamamlanmasına izin vermez. Padding gibi sayısal etkilerin sıfır katkı kuralı da ham property'ye otomatik değer yazmaz.

@@ -1,12 +1,16 @@
 // The frame the editor draws around the selected canvas node, and the small square it draws where the node has no
 // size (08 §9.4). An editor mark: it passes every input through.
 thing selection-mark
+  geometry.position: relative
   geometry.position.x: $point ? $box.x - 4 : $box.x
   geometry.position.y: $point ? $box.y - 4 : $box.y
   geometry.size.width: $point ? 8 : $box.width
   geometry.size.height: $point ? 8 : $box.height
+  layout.child.shrink: 1
   appearance.border.width: 1
   appearance.border.color: #0D99FF
+  appearance.border.style: solid
+  appearance.border.alignment: inside
   interaction.pointer.passthrough: true
   state.derived: { $point = $box.width == 0 and $box.height == 0 }
   structure.template: true

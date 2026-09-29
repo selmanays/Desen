@@ -36,11 +36,10 @@ impl Solver<'_> {
         let len = info.flow_len as usize;
         let style = self.style(id);
         let Flow::Grid { columns, rows, row_gap } = &style.flow else { return Size::ZERO };
-        let column_tracks: Vec<Track> = if columns.is_empty() {
-            vec![Track::Fr(1.0)]
-        } else {
-            columns.iter().copied().take(GRID_TRACK_LIMIT).collect()
-        };
+        if columns.is_empty() {
+            return Size::ZERO;
+        }
+        let column_tracks: Vec<Track> = columns.iter().copied().take(GRID_TRACK_LIMIT).collect();
         let declared_rows: Vec<Track> = rows.iter().copied().take(GRID_TRACK_LIMIT).collect();
         let ncols = column_tracks.len();
         let col_gap = finite(style.gap);

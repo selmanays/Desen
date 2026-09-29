@@ -97,7 +97,8 @@ pub struct TextStyle {
 }
 
 impl Default for TextStyle {
-    /// The schema defaults.
+    /// Convenience style for paragraph tests and direct low-level callers.
+    /// The engine supplies a complete style from resolved design properties.
     fn default() -> Self {
         TextStyle {
             family: BundledFamily::Sans,

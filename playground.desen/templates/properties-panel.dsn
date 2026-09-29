@@ -4,13 +4,28 @@
 // key as pending.
 
 thing properties-panel
+  geometry.position: relative
   geometry.size.width: 320
+  geometry.size.height: fit
+  layout.flow: vertical
   layout.distribution.gap: 4
   layout.distribution.padding: 8
+  layout.distribution.alignment: stretch
+  layout.distribution.justification: start
+  layout.distribution.distribution: packed
+  layout.child.shrink: 1
   appearance.fill.color: #F7F7F7
   appearance.border.width.start: 1
   appearance.border.color: #E3E3E3
+  appearance.border.style: solid
+  appearance.border.alignment: inside
   scroll.scrollable: true
+  scroll.axis: vertical
+  scroll.overscroll.chain: true
+  scroll.scrollbar: auto
+  scroll.scrollbar.color: #80808099
+  scroll.scrollbar.thickness: 6
+  scroll.pan.bounds: content
   events.custom: [edit: { command: desen::Command, row: text }, pending: { key: text }, rename: { command: desen::Command }]
   structure.template: true
   // $name is the edited thing's name and $renamed what the Name row renames: the thing, or its page by its file. $rows
@@ -54,11 +69,19 @@ thing properties-panel
   ]
 
   thing title
+    geometry.position: relative
+    geometry.size: fit
     layout.distribution.padding.vertical: 4
+    layout.child.shrink: 1
     content.text.value: "Properties"
+    content.text.font: sans
     content.text.weight: 600
     content.text.size: 11
+    content.text.alignment: start
+    content.text.vertical-alignment: top
     content.text.fill: #6B6B6B
+    content.text.wrapping: words
+    content.text.overflow: visible
     accessibility.role: heading
 
   thing name

@@ -44,3 +44,6 @@ pub mod text;
 pub mod types;
 pub mod unicode;
 pub mod value;
+
+#[cfg(test)]
+mod test_design;

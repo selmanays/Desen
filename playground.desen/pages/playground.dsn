@@ -5,8 +5,13 @@ page playground
   placements: { playground: { x: 40, y: 40 } }
 
 thing playground
+  geometry.position: relative
   geometry.size: fill
   layout.flow: horizontal
+  layout.distribution.alignment: stretch
+  layout.distribution.justification: start
+  layout.distribution.distribution: packed
+  layout.child.shrink: 1
   appearance.fill.color: #FFFFFF
   // $document is the open project's document (05 §15.9). It starts as its type's zero value (05 §2.3), an empty
   // package with no pages, and stays so until the editor opens a project or starts a new one (08 §8.11); otherwise the
@@ -140,16 +145,24 @@ thing playground
     {
       name: in-use,
       environment: { viewport: { width: 1200, height: 800 } },
-      states: { "playground@state.local:$document": get(parse-package({ package.dsn: "desen 1\n\npackage desen/sample\n  version: \"0.0.0\"\n  engine: \"1.0\"\n  entry: home\n", "pages/home.dsn": "page home\n\nthing home\n  structure.screen: true\n  geometry.size.width: 320\n  layout.distribution.gap: 12\n  layout.distribution.padding: 16\n  appearance.fill.color: #FFFFFF\n\n  thing title\n    content.text.value: \"Home\"\n    content.text.size: 20\n    content.text.weight: 600\n\n  thing featured\n    title: \"Featured\"\n    structure.instance: card\n\n  thing drafts\n    existence.mounted: false\n\n    thing draft\n      title: \"Draft\"\n      structure.instance: card\n", "templates/card.dsn": "thing card\n  layout.distribution.gap: 4\n  layout.distribution.padding: 12\n  appearance.fill.color: #F2F2F2\n  appearance.border.radius: 8\n  structure.template: true\n  structure.parameters: \{ $title: text \}\n\n  thing heading\n    content.text.value: $title\n    content.text.size: 14\n    content.text.weight: 600\n\n  thing body\n    content.text.value: \"A card of the sample.\"\n    content.text.size: 12\n    content.text.fill: #6B6B6B\n" }), ["document"]) },
+      states: { "playground@state.local:$document": get(parse-package({ package.dsn: "desen 1\n\npackage desen/sample\n  version: \"0.0.0\"\n  engine: \"1.0\"\n  entry: home\n", "pages/home.dsn": "page home\n\nthing home\n  geometry.position: relative\n  geometry.size.height: fit\n  layout.child.shrink: 1\n  layout.flow: vertical\n  layout.distribution.alignment: stretch\n  layout.distribution.justification: start\n  layout.distribution.distribution: packed\n  structure.screen: true\n  geometry.size.width: 320\n  layout.distribution.gap: 12\n  layout.distribution.padding: 16\n  appearance.fill.color: #FFFFFF\n\n  thing title\n    geometry.position: relative\n    geometry.size.width: fit\n    geometry.size.height: fit\n    layout.child.shrink: 1\n    content.text.font: sans\n    content.text.alignment: start\n    content.text.vertical-alignment: top\n    content.text.wrapping: words\n    content.text.overflow: visible\n    content.text.fill: #1E1E1E\n    content.text.value: \"Home\"\n    content.text.size: 20\n    content.text.weight: 600\n\n  thing featured\n    title: \"Featured\"\n    structure.instance: card\n\n  thing drafts\n    geometry.position: relative\n    geometry.size.width: fit\n    geometry.size.height: fit\n    layout.child.shrink: 1\n    layout.flow: vertical\n    layout.distribution.alignment: stretch\n    layout.distribution.justification: start\n    layout.distribution.distribution: packed\n    existence.mounted: false\n\n    thing draft\n      title: \"Draft\"\n      structure.instance: card\n", "templates/card.dsn": "thing card\n  geometry.position: relative\n  geometry.size.width: fit\n  geometry.size.height: fit\n  layout.child.shrink: 1\n  layout.flow: vertical\n  layout.distribution.alignment: stretch\n  layout.distribution.justification: start\n  layout.distribution.distribution: packed\n  layout.distribution.gap: 4\n  layout.distribution.padding: 12\n  appearance.fill.color: #F2F2F2\n  appearance.border.radius: 8\n  structure.template: true\n  structure.parameters: \{ $title: text \}\n\n  thing heading\n    geometry.position: relative\n    geometry.size.width: fit\n    geometry.size.height: fit\n    layout.child.shrink: 1\n    content.text.font: sans\n    content.text.alignment: start\n    content.text.vertical-alignment: top\n    content.text.wrapping: words\n    content.text.overflow: visible\n    content.text.fill: #1E1E1E\n    content.text.value: $title\n    content.text.size: 14\n    content.text.weight: 600\n\n  thing body\n    geometry.position: relative\n    geometry.size.width: fit\n    geometry.size.height: fit\n    layout.child.shrink: 1\n    content.text.font: sans\n    content.text.weight: 400\n    content.text.alignment: start\n    content.text.vertical-alignment: top\n    content.text.wrapping: words\n    content.text.overflow: visible\n    content.text.value: \"A card of the sample.\"\n    content.text.size: 12\n    content.text.fill: #6B6B6B\n" }), ["document"]) },
     },
   ]
 
   thing sidebar
+    geometry.position: relative
     geometry.size.width: 240
     geometry.size.height: fill
+    layout.flow: vertical
+    layout.distribution.alignment: stretch
+    layout.distribution.justification: start
+    layout.distribution.distribution: packed
+    layout.child.shrink: 1
     appearance.fill.color: #F7F7F7
     appearance.border.width.end: 1
     appearance.border.color: #E3E3E3
+    appearance.border.style: solid
+    appearance.border.alignment: inside
 
     // New project starts an editable draft with the identity in Package: its manifest and an empty page-1.
     // It creates no thing or entry screen. Like opening a project it replaces the
@@ -158,23 +171,45 @@ thing playground
     // not parse or check starts nothing, and the first error shows under Package; so does text that parses as another
     // identity, such as one with a comment after it.
     thing project-panel
+      geometry.position: relative
+      geometry.size: fit
+      layout.flow: vertical
       layout.distribution.gap: 4
       layout.distribution.padding: 8
+      layout.distribution.alignment: stretch
+      layout.distribution.justification: start
+      layout.distribution.distribution: packed
+      layout.child.shrink: 1
       appearance.border.width.bottom: 1
       appearance.border.color: #E3E3E3
+      appearance.border.style: solid
+      appearance.border.alignment: inside
 
       thing header
+        geometry.position: relative
+        geometry.size: fit
         layout.flow: horizontal
         layout.distribution.alignment: center
+        layout.distribution.justification: start
+        layout.distribution.distribution: packed
+        layout.child.shrink: 1
 
         thing title
+          geometry.position: relative
           geometry.size.width: fill
+          geometry.size.height: fit
           layout.distribution.padding.horizontal: 8
           layout.distribution.padding.vertical: 4
+          layout.child.shrink: 1
           content.text.value: "Project"
+          content.text.font: sans
           content.text.weight: 600
           content.text.size: 11
+          content.text.alignment: start
+          content.text.vertical-alignment: top
           content.text.fill: #6B6B6B
+          content.text.wrapping: words
+          content.text.overflow: visible
           accessibility.role: heading
 
         thing new
@@ -193,16 +228,34 @@ thing playground
           structure.instance: tool-button
 
       thing package
+        geometry.position: relative
+        geometry.size: fit
         layout.distribution.padding.horizontal: 6
         layout.distribution.padding.vertical: 4
+        layout.child.shrink: 1
         appearance.fill.color: #FFFFFF
         appearance.border.width: 1
         appearance.border.color: #D0D0D0
+        appearance.border.style: solid
+        appearance.border.alignment: inside
         appearance.border.radius: 4
+        content.text.font: sans
+        content.text.weight: 400
         content.text.size: 12
+        content.text.alignment: start
+        content.text.vertical-alignment: top
         content.text.fill: #1E1E1E
+        content.text.wrapping: words
+        content.text.overflow: visible
+        content.text.selection.color: #0D99FF40
+        interaction.focus.focusable: auto
         input.value: $identity
         input.type: line
+        input.placeholder-fill: #00000080
+        input.editable: true
+        input.caret.color: #1E1E1E
+        input.caret.width: 2
+        input.keyboard-type: default
         accessibility.label: "Package"
 
       thing entry
@@ -223,28 +276,57 @@ thing playground
 
       thing error
         existence.mounted: $projectError != none
+        geometry.position: relative
+        geometry.size: fit
         layout.distribution.padding.horizontal: 8
+        layout.child.shrink: 1
         content.text.value: $projectError ?? ""
+        content.text.font: sans
+        content.text.weight: 400
         content.text.size: 11
+        content.text.alignment: start
+        content.text.vertical-alignment: top
         content.text.fill: #F24822
+        content.text.wrapping: words
+        content.text.overflow: visible
 
     thing pages-panel
+      geometry.position: relative
+      geometry.size: fit
+      layout.flow: vertical
       layout.distribution.gap: 2
       layout.distribution.padding: 8
+      layout.distribution.alignment: stretch
+      layout.distribution.justification: start
+      layout.distribution.distribution: packed
+      layout.child.shrink: 1
 
       // + Page opens a new empty workspace. Reusable definitions belong to Templates.
       thing header
+        geometry.position: relative
+        geometry.size: fit
         layout.flow: horizontal
         layout.distribution.alignment: center
+        layout.distribution.justification: start
+        layout.distribution.distribution: packed
+        layout.child.shrink: 1
 
         thing title
+          geometry.position: relative
           geometry.size.width: fill
+          geometry.size.height: fit
           layout.distribution.padding.horizontal: 8
           layout.distribution.padding.vertical: 4
+          layout.child.shrink: 1
           content.text.value: "Pages"
+          content.text.font: sans
           content.text.weight: 600
           content.text.size: 11
+          content.text.alignment: start
+          content.text.vertical-alignment: top
           content.text.fill: #6B6B6B
+          content.text.wrapping: words
+          content.text.overflow: visible
           accessibility.role: heading
 
         thing create-page
@@ -301,27 +383,55 @@ thing playground
         structure.instance: property-row
 
     thing templates-panel
+      geometry.position: relative
+      geometry.size: fit
       geometry.size.max.height: 220
+      layout.flow: vertical
       layout.distribution.gap: 2
       layout.distribution.padding: 8
+      layout.distribution.alignment: stretch
+      layout.distribution.justification: start
+      layout.distribution.distribution: packed
+      layout.child.shrink: 1
       appearance.border.width.top: 1
       appearance.border.color: #E3E3E3
+      appearance.border.style: solid
+      appearance.border.alignment: inside
       scroll.scrollable: true
+      scroll.axis: vertical
+      scroll.overscroll.chain: true
+      scroll.scrollbar: auto
+      scroll.scrollbar.color: #80808099
+      scroll.scrollbar.thickness: 6
+      scroll.pan.bounds: content
       accessibility.role: group
       accessibility.label: "Templates"
 
       thing header
+        geometry.position: relative
+        geometry.size: fit
         layout.flow: horizontal
         layout.distribution.alignment: center
+        layout.distribution.justification: start
+        layout.distribution.distribution: packed
+        layout.child.shrink: 1
 
         thing title
+          geometry.position: relative
           geometry.size.width: fill
+          geometry.size.height: fit
           layout.distribution.padding.horizontal: 8
           layout.distribution.padding.vertical: 4
+          layout.child.shrink: 1
           content.text.value: "Templates"
+          content.text.font: sans
           content.text.weight: 600
           content.text.size: 11
+          content.text.alignment: start
+          content.text.vertical-alignment: top
           content.text.fill: #6B6B6B
+          content.text.wrapping: words
+          content.text.overflow: visible
           accessibility.role: heading
 
         thing create-template
@@ -356,20 +466,43 @@ thing playground
         structure.each: $templates as $definition key $definition.name
 
     thing layers-panel
+      geometry.position: relative
+      geometry.size.width: fit
       geometry.size.height: fill
+      layout.flow: vertical
       layout.distribution.gap: 2
       layout.distribution.padding: 8
+      layout.distribution.alignment: stretch
+      layout.distribution.justification: start
+      layout.distribution.distribution: packed
+      layout.child.shrink: 1
       appearance.border.width.top: 1
       appearance.border.color: #E3E3E3
+      appearance.border.style: solid
+      appearance.border.alignment: inside
       scroll.scrollable: true
+      scroll.axis: vertical
+      scroll.overscroll.chain: true
+      scroll.scrollbar: auto
+      scroll.scrollbar.color: #80808099
+      scroll.scrollbar.thickness: 6
+      scroll.pan.bounds: content
 
       thing title
+        geometry.position: relative
+        geometry.size: fit
         layout.distribution.padding.horizontal: 8
         layout.distribution.padding.vertical: 4
+        layout.child.shrink: 1
         content.text.value: "Layers"
+        content.text.font: sans
         content.text.weight: 600
         content.text.size: 11
+        content.text.alignment: start
+        content.text.vertical-alignment: top
         content.text.fill: #6B6B6B
+        content.text.wrapping: words
+        content.text.overflow: visible
         accessibility.role: heading
 
       thing add-root
@@ -415,8 +548,13 @@ thing playground
         structure.each: filter($things, $t -> $open != none and $t.file == $open.file) as $layer key $layer.id
 
   thing stage
+    geometry.position: relative
     geometry.size: fill
     layout.flow: overlay
+    layout.distribution.alignment: stretch
+    layout.distribution.justification: start
+    layout.distribution.distribution: packed
+    layout.child.shrink: 1
     appearance.clipping: true
 
     // the infinite canvas: wheel, shift+wheel and two-finger scroll pan it, ctrl+wheel and pinch zoom it; all of them
@@ -424,8 +562,13 @@ thing playground
     // Each independent root uses its authored page position; its examples stand left to right, 80 px apart.
     // These presentation positions do not alter the root's runtime geometry.
     thing workspace
+      geometry.position: relative
       geometry.size: fill
       layout.flow: free
+      layout.distribution.alignment: stretch
+      layout.distribution.justification: start
+      layout.distribution.distribution: packed
+      layout.child.shrink: 1
       appearance.fill.color: #EDEDED
       // every drawn node is passthrough, so the canvas finds the node under the pointer itself, topmost first (08 §9.4
       // item 1). A node whose own passthrough is true is never hit, as it passes input through in the running app; its
@@ -438,7 +581,7 @@ thing playground
       // back.
       interaction.pointer.click: [
         let $point = event.position(viewport),
-        let $hit = find(reverse($nodes), $n -> $n.mounted and $n.properties["interaction.pointer.passthrough"] != true and inside($point, @{$n.id}.geometry.space.bounds(viewport)) and @{$n.id}.existence.visible ?? false),
+        let $hit = find(reverse($nodes), $n -> $n.mounted and $n.properties["interaction.pointer.passthrough"] != true and inside($point, @{$n.id}.geometry.space.bounds(viewport)) and @{$n.id}.existence.visible != false),
         if $tool == select then [
           let $selected = $selection != none and $selection.canvas ? $selection.id : none,
           let $level = $levels["{$selected}"] ?? 0,
@@ -465,9 +608,16 @@ thing playground
       interaction.cursor: $tool == add ? crosshair : default
       scroll.scrollable: true
       scroll.axis: both
+      scroll.overscroll.chain: true
+      scroll.scrollbar: auto
+      scroll.scrollbar.color: #80808099
+      scroll.scrollbar.thickness: 6
+      scroll.zoom.value: $zoom
       scroll.zoom.min: 0.1
       scroll.zoom.max: 8
+      scroll.zoom.origin: pointer
       scroll.pan.bounds: unbounded
+      state.local: { $zoom: number = 1 }
 
       // Each independent root is drawn directly once per example:
       // expand resolves each root's relative sizes against its own example environment.
@@ -483,8 +633,13 @@ thing playground
 
     // The editor's selection marks and selectable root labels, above the canvas.
     thing overlay
+      geometry.position: relative
       geometry.size: fill
       layout.flow: free
+      layout.distribution.alignment: stretch
+      layout.distribution.justification: start
+      layout.distribution.distribution: packed
+      layout.child.shrink: 1
       interaction.pointer.passthrough: true
       // $box is the selected canvas node's box, in the example it is selected in. $examples are the open page's
       // examples by name, in the order the canvas draws them (08 §9.5 item 1), and $titled the named ones whose root is
@@ -517,14 +672,22 @@ thing playground
     // Add bears a thing inside what is clicked on the canvas or pressed in Layers, Select selects what is clicked.
     // Delete removes the selected thing and its descendants. Deleting a top-level thing leaves its page intact.
     thing toolbar
+      geometry.position: relative
       geometry.position.y: -16
       geometry.position.alignment: bottom
+      geometry.size: fit
       layout.flow: horizontal
       layout.distribution.gap: 4
       layout.distribution.padding: 4
+      layout.distribution.alignment: stretch
+      layout.distribution.justification: start
+      layout.distribution.distribution: packed
+      layout.child.shrink: 1
       appearance.fill.color: #FFFFFF
       appearance.border.width: 1
       appearance.border.color: #D9D9D9
+      appearance.border.style: solid
+      appearance.border.alignment: inside
       appearance.border.radius: 8
       accessibility.role: toolbar
 

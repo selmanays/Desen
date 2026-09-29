@@ -16,7 +16,7 @@ Bu bölüm engine'in bir package, tek bir değer ya da çalışan bir tasarım h
    |---|---|---|
    | D, D45xx hariç | Package geçersizdir ve publish edilemez. Editor düzenlemeye ve preview'a devam eder ([08](08-document-editor.md)). | Package geçerlidir. Hiçbir şeyi engellemez. |
    | D45xx | Deploy check'i başarısız kılar: package o `bindings.json`'ı kullanan app'e release edilmez ([04](04-state-data-contract.md), [09](09-engine-publish-security.md)). Publish'i engellemez. | — |
-   | R | Tipik anlamı: bir işlem başarısız oldu ve [07](07-runtime.md)'deki başarısızlık kuralı uygulandı: rollback, schema default'u, mount edilmeme ya da `error` status'ü. Hiçbir şeyi engellemez. | Tipik anlamı: engine bir şeyi yok saydı, atladı ya da ayarladı ve devam etti. Hiçbir şeyi engellemez. |
+   | R | Tipik anlamı: bir işlem başarısız oldu ve [07](07-runtime.md)'deki başarısızlık kuralı uygulandı: rollback, atanmamış değer, mount edilmeme ya da `error` status'ü. Hiçbir şeyi engellemez. | Tipik anlamı: engine bir şeyi yok saydı, atladı ya da ayarladı ve devam etti. Hiçbir şeyi engellemez. |
 
    R satırı tanım değildir: bir R kodunun etkisi, seviyesinden bağımsız olarak kuralın sahibi olan bölümdedir (§5.4 madde 2). Örneğin R7203 (E) event'i düşürür ve değer sürer; R7208 (W) handle'ı başarısız kılar.
 
@@ -341,7 +341,7 @@ Registry'nin "Aşama" sütunu her D kodunu hangi aşamanın verdiğini gösterir
 | D2102 | E | check | An unknown path, including `<leaf>.<field>` forms, removed paths, physical sides, symbol entries used as paths and unknown request paths. |
 | D2103 | E | check | Two lines of one layer, or two keys of one literal map, with equal coverage that set the same leaf. |
 | D2104 | E | check | A path used where its class does not allow it. |
-| D2105 | W | check | A line or action that provably has no effect, including a `let` whose name is never read; a line or argument whose value is a constant equal to the default it replaces (the schema default, a lower layer's value or the parameter's default) is never one, because explicit pinning is intentional. |
+| D2105 | W | check | A line or action that provably has no effect, including a `let` whose name is never read; a line or argument whose value is a constant equal to the default it replaces (a lower layer's value or the parameter's default) is never one, because explicit pinning is intentional. |
 | D2106 | E | check | A key of a literal path map or `structure.spread` map, a keyframe key or a `motion.transition.properties` entry that is not allowed, or a literal value in such a map that does not fit its key. |
 | D2107 | E | check | A bind leaf given an lvalue whose type is not exactly the leaf's type. |
 | D2108 | E | check | A constant that breaks a schema format or range: a key name, chord, input mask, SVG path data or non-`https` URL; a stop or keyframe `at`; unsorted literal keyframes; an easing `x1` or `x2`; a `%` part on a `px only` row; any literal, or `var()` in some mode, outside a row's range. |
@@ -446,7 +446,7 @@ Registry'nin "Aşama" sütunu her D kodunu hangi aşamanın verdiğini gösterir
 | D3706 | W | check | A trailing key argument equal to its declared default. |
 | D3707 | E | check | Two handler keys of one layer of a thing that select the same event with the same filters once defaults are filled in. |
 | D3801 | E | check | `structure.example` on a thing that is not the root of a template or screen file. |
-| D3804 | W | check | A template or screen root with a required parameter that one of its examples, or the single drawing of a root without examples, gives no value and whose type has no zero value; that drawing shows the root without children. |
+| D3804 | W | check | A template or screen root with a required parameter that one of its examples, or the single drawing of a root without examples, gives no value; that drawing shows the root without children. |
 | D3805 | E | check | Two examples of one root with the same name. |
 | D3806 | W | check | An example key the page cannot apply: a path that names no thing written in the page file (a step with a copy key on a thing without `structure.each`, or without one on a thing with it, included), or a state that is not a `state.local` entry written on that thing; the canvas ignores it. |
 | D4001 | E | check | An unreachable type in `contract.dsn`. |
@@ -531,10 +531,11 @@ Bütün R kodlarının aşaması `runtime`'dır.
 | R7010 | E | An evaluation depends on its own value. |
 | R7011 | E | A capability read, `.parent` or space argument went through a detached, missing or never laid out thing. |
 | R7012 | E | A `bind` parameter's lvalue does not resolve on read and the type is not optional. |
-| R7013 | E | A local default failed and its type has no zero value; the thing was not mounted. |
+| R7013 | E | A local initializer failed; the thing was not mounted. |
 | R7014 | W | A persistence write held a value that cannot be stored; it was not written. |
 | R7015 | W | A runtime path-map, spread or `expand` entry was skipped: an unknown or disallowed key, a value that does not fit, or an `expr` or function value. |
 | R7016 | W | Two runtime map keys of equal coverage set the same leaf; the later key won. |
+| R7019 | W | An active capability is missing required design values; its incomplete operation is not performed. |
 | R7017 | W | An anchor cycle; the things in it were placed unanchored. |
 | R7101 | W | A deep link matched no route. |
 | R7102 | W | A gesture-gated effect ran outside a gesture chain, an `open url` scheme is not allowed, an embedded package's system request was denied, or `system.file.save` was given a URL outside the `media` origins. |

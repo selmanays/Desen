@@ -12,7 +12,7 @@ use crate::runtime::BindSource;
 use crate::text::paragraph::ParagraphKind;
 use crate::value::Value;
 
-use super::style::Leaves;
+use super::style::{Leaves, required};
 
 /// A text input's rows (schema/03 I1–I9).
 #[derive(Debug, Clone, PartialEq)]
@@ -125,15 +125,18 @@ fn symbol(value: &Value) -> Option<&str> {
 
 /// The resolved `manipulation.editable` (M1).
 pub fn manipulation_editable(leaves: &mut dyn Leaves) -> bool {
-    boolean(&leaves.leaf(leaf!("manipulation.editable")), true)
+    !matches!(leaves.leaf(leaf!("manipulation.editable")), Value::Boolean(false))
 }
 
 /// A text input's rows (I1–I9) when `kind` is an input; `manipulation` is
 /// its resolved `manipulation.editable`.
 pub fn input(leaves: &mut dyn Leaves, kind: ParagraphKind, manipulation: bool) -> Option<InputFacts> {
-    kind.is_input().then(|| InputFacts {
+    if !kind.is_input() || !required(leaves, "input") {
+        return None;
+    }
+    Some(InputFacts {
         kind: if kind == ParagraphKind::MultilineInput { InputKind::Multiline } else { InputKind::Line },
-        editable: boolean(&leaves.leaf(leaf!("input.editable")), true),
+        editable: matches!(leaves.leaf(leaf!("input.editable")), Value::Boolean(true)),
         readonly: boolean(&leaves.leaf(leaf!("input.readonly")), false),
         manipulation_editable: manipulation,
         secure: boolean(&leaves.leaf(leaf!("input.secure-entry")), false),
@@ -146,13 +149,13 @@ pub fn input(leaves: &mut dyn Leaves, kind: ParagraphKind, manipulation: bool) -
             .map(|n| if n >= f64::from(u32::MAX) { u32::MAX } else { n.max(0.0).floor() as u32 }),
         keyboard_type: match leaves.leaf(leaf!("input.keyboard-type")) {
             Value::Symbol(name) => name,
-            _ => Rc::from("default"),
+            _ => return None,
         },
         autocomplete: match leaves.leaf(leaf!("input.autocomplete")) {
             Value::Symbol(name) => Some(name),
             _ => None,
         },
-        caret_width: number(&leaves.leaf(leaf!("input.caret.width"))).unwrap_or(2.0).max(0.0),
+        caret_width: number(&leaves.leaf(leaf!("input.caret.width"))).unwrap_or(0.0).max(0.0),
     })
 }
 
@@ -166,14 +169,17 @@ pub fn read(
     scroller: Option<ScrollSources>,
     visible: bool,
 ) -> Facts {
-    let enabled = boolean(&leaves.leaf(leaf!("existence.enabled")), true);
+    let enabled = !matches!(leaves.leaf(leaf!("existence.enabled")), Value::Boolean(false));
     let focusable = match leaves.leaf(leaf!("interaction.focus.focusable")) {
         Value::Boolean(b) => Some(b),
         _ => None,
     };
     let manipulation_editable = manipulation_editable(leaves);
     let input = input(leaves, kind, manipulation_editable);
-    let scroll = scroller.map(|sources| {
+    let scroll = scroller.and_then(|sources| {
+        if !required(leaves, "scroll") {
+            return None;
+        }
         let pan = match leaves.leaf(leaf!("scroll.pan.drag")) {
             Value::List(items) => PanDrag {
                 primary: items.iter().any(|v| symbol(v) == Some("primary")),
@@ -182,22 +188,27 @@ pub fn read(
             },
             _ => PanDrag::default(),
         };
-        ScrollFacts {
+        let zoom = !leaves.leaf(leaf!("scroll.zoom.value")).is_none() && required(leaves, "scroll.zoom");
+        Some(ScrollFacts {
             axis: match symbol(&leaves.leaf(leaf!("scroll.axis"))) {
                 Some("horizontal") => ScrollAxis::Horizontal,
                 Some("both") => ScrollAxis::Both,
-                _ => ScrollAxis::Vertical,
+                Some("vertical") => ScrollAxis::Vertical,
+                _ => return None,
             },
-            zoom_min: number(&leaves.leaf(leaf!("scroll.zoom.min"))).unwrap_or(1.0),
-            zoom_max: number(&leaves.leaf(leaf!("scroll.zoom.max"))).unwrap_or(1.0),
+            zoom_min: if zoom { number(&leaves.leaf(leaf!("scroll.zoom.min")))? } else { 1.0 },
+            zoom_max: if zoom { number(&leaves.leaf(leaf!("scroll.zoom.max")))? } else { 1.0 },
             zoom_origin_center: symbol(&leaves.leaf(leaf!("scroll.zoom.origin"))) == Some("center"),
             unbounded: symbol(&leaves.leaf(leaf!("scroll.pan.bounds"))) == Some("unbounded"),
-            chain: boolean(&leaves.leaf(leaf!("scroll.overscroll.chain")), true),
+            chain: matches!(leaves.leaf(leaf!("scroll.overscroll.chain")), Value::Boolean(true)),
             pan,
-            thickness: number(&leaves.leaf(leaf!("scroll.scrollbar.thickness"))).unwrap_or(6.0).max(0.0),
-            bars: symbol(&leaves.leaf(leaf!("scroll.scrollbar.visibility"))) != Some("hidden"),
+            thickness: number(&leaves.leaf(leaf!("scroll.scrollbar.thickness"))).unwrap_or(0.0).max(0.0),
+            bars: matches!(
+                symbol(&leaves.leaf(leaf!("scroll.scrollbar.visibility"))),
+                Some("visible" | "auto")
+            ),
             sources,
-        }
+        })
     });
     Facts {
         enabled,

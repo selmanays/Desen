@@ -1,23 +1,23 @@
 # Property girişleri: sınıflandırma ve tasarım kararları
 
-> Envanter sayıları ilk inceleme anına aittir. Sonraki tek kaldırma, kurucunun onayladığı `scroll.virtualization` oldu; güncel şemada 791 kayıt var. Varsayılan düzeltmesi tamamlandığında katalog yeniden sayılacak.
-Tarih: 2026-09-29 · Durum: uygulama öncesi inceleme ve öneri
+> Güncel sayılar çalışma dalındaki 791 şema kaydına aittir. Tek kaldırma, kurucunun onayladığı `scroll.virtualization` oldu.
+Tarih: 2026-09-29 · Durum: güncel envanter ve MVP2 kontrol önerileri
 
 Amaç, tasarımcının her property’yi hangi kontrolle düzenleyebileceğini belirlemek. **Değerin tipi, nereden geldiği ve başka property’lerle ilişkisi ayrı bilgilerdir.** Bir boolean alan da koşulla hesaplanabilir; doğru tipte bir değer de eksik bir yapılandırmanın parçası olabilir.
 
-- [Tam katalog](property-catalog.md): 23 domain, parent–child sırasıyla bütün 792 şema kaydı; tip, kontrol, seçenek, aralık ve bağlam kısıtları.
+- [Tam katalog](property-catalog.md): 23 domain, parent–child sırasıyla bütün 791 şema kaydı; tip, kontrol, seçenek, aralık ve bağlam kısıtları.
 - [Property ilişkileri](property-relationships.md): etkinleşme, birlikte gereken alanlar, çakışmalar, değer kaynağı ve engine kontrolü. Border örneği burada.
 - [Engine varsayılanları raporu](engine-default-audit.md): mevcut default/fallback yolları ve MVP2 öncesi düzeltme kapsamı.
 
-Tipler ve kurallar [normatif şemadan](language/schema/00-model.md) alınmıştır. **Kontroller ve yeni eksiklik kontrolleri öneridir; henüz uygulanmadı.** Bu çalışma ontology’yi değiştirmez. Şemada bulunmak mevcut engine’de çalışmak anlamına gelmez; uygulama kapsamı [MVP alt kümesindedir](mvp-subset.md).
+Tipler ve kurallar [normatif şemadan](language/schema/00-model.md) alınmıştır. **MVP2 kontrolleri öneridir; henüz uygulanmadı.** Desteklenen capability’lerin `requires` ilişkileri ve R7019 eksiklik uyarısı engine’de uygulanmıştır. Şemada bulunmak mevcut engine’de çalışmak anlamına gelmez; uygulama kapsamı [MVP alt kümesindedir](mvp-subset.md).
 
-**Kesin mimari sınır:** Engine hiçbir eksik tasarım değerini varsayılanla tamamlayamaz; bu yalnız renklerle sınırlı değildir. Mevcut şemada 197 leaf/mode alanının none dışı default’u var; bunlar uygun tasarım önerileri değil, [düzeltilecek uyumsuzluklardır](engine-default-audit.md). İlerideki backend oluşturma fonksiyonları bir işlemin property’lerini açıkça tanımlayarak kullanımı kolaylaştıracak; engine değer seçmeyecek.
+**Kesin mimari sınır:** Engine hiçbir eksik tasarım değerini varsayılanla tamamlayamaz; bu yalnız renklerle sınırlı değildir. İlk incelemede 197 leaf/mode alanında bulunan hazır değerler çalışma dalında kaldırıldı. Padding gibi sayısal etkilerin sıfır katkısı ham property ataması değildir. [Düzeltme durumu](engine-default-audit.md). İlerideki backend oluşturma fonksiyonları bir işlemin property’lerini açıkça tanımlayarak kullanımı kolaylaştıracak; engine değer seçmeyecek.
 
 ## 1. Önce neyi sınıflandırıyoruz?
 
 | Şema sınıfı | Sayı | Tasarımcıya nasıl sunulmalı? |
 |---|---:|---|
-| `leaf` | 289 | Kendi tipine uygun değer kontrolü; bağlam izin veriyorsa atanır. |
+| `leaf` | 288 | Kendi tipine uygun değer kontrolü; bağlam izin veriyorsa atanır. |
 | `mode-group` | 5 | Tek mod seçimi; seçilen modun ayarları altında açılır. |
 | `group` | 115 | 29’u shorthand, 2’si composite kabul eder; kalanları bölüm başlığıdır. |
 | `alias` | 8 | Birden fazla leaf’i birlikte düzenleyen kısayol. Ayrı saklanan değer değildir. |
@@ -29,17 +29,17 @@ Tipler ve kurallar [normatif şemadan](language/schema/00-model.md) alınmışt�
 | `value` | 6 | Uygun değer alanındaki sabit seçenek; bağımsız property değildir. |
 | `function` | 100 | İfade kurucusunda fonksiyon ve tipli argümanları. |
 | `request` | 11 | Eylem kurucusunda sistem isteği ve tipli parametreleri. |
-| **Toplam** | **792** | **400 kayıt satırla atanabilir; bu sayı kısayol, olay ve bildirimleri de içerir.** |
+| **Toplam** | **791** | **399 kayıt satırla atanabilir; bu sayı kısayol, olay ve bildirimleri de içerir.** |
 
 Örnek: `geometry.position` bir tek seçim alanıdır. `relative`, `absolute`, `fixed`, `sticky` onun değerleridir. `geometry.position.sticky.edges` ise sticky seçiminin altındaki gerçek yapılandırma alanıdır.
 
 ## 2. Değer kategorileri
 
-Sayılar yalnız **289 leaf + 5 mode-group = 294 değer alanını** sayar. Alias, shorthand, readout ve record içindeki alanlar tekrar sayılmamıştır. Birleşik tip tek kategoride sayılır; örneğin `boolean | auto`, saf boolean toplamına girmez.
+Sayılar yalnız **288 leaf + 5 mode-group = 293 değer alanını** sayar. Alias, shorthand, readout ve record içindeki alanlar tekrar sayılmamıştır. Birleşik tip tek kategoride sayılır; örneğin `boolean | auto`, saf boolean toplamına girmez.
 
 | Kategori | Sayı | Örnek | Önerilen kontrol |
 |---|---:|---|---|
-| Boolean | 52 | `existence.visible`, `input.readonly` | Aç/kapat. Atama bulunmaması ayrıca gösterilir. |
+| Boolean | 51 | `existence.visible`, `input.readonly` | Aç/kapat. Atama bulunmaması ayrıca gösterilir. |
 | Tek seçim | 58 | `layout.flow`, `appearance.border.style` | Az seçenek için düğme grubu; uzun listede aranabilir seçici. |
 | Çoklu seçim | 3 | `geometry.position.sticky.edges`, `manipulation.droppable.accepts`, `scroll.pan.drag` | Birden çok işaret; sonuç bir listedir. |
 | Sayı | 35 | `existence.opacity`, `content.text.weight` | Sayısal giriş; yalnız anlamlı ve tanımlı sınır varsa ek kaydırıcı. |
@@ -66,7 +66,7 @@ Sayılar yalnız **289 leaf + 5 mode-group = 294 değer alanını** sayar. Alias
 |---|---|
 | `accessibility.state.selected: boolean?` | `false` ile hiç atanmamış olmak farklıdır; atanmamış değer başka capability’den türeyebilir. |
 | `accessibility.state.checked`, `.pressed` | `true`, `false`, `mixed`; ayrıca atamayı kaldırma. İki durumlu switch yetmez. |
-| `interaction.focus.focusable` | `auto`, `true`, `false`. `auto`, atanmamış değerin de schema default’udur. |
+| `interaction.focus.focusable` | `auto`, `true`, `false`. Atanmamış değer `none` kalır; gerçek input capability’si focus uygunluğunu türetebilir. |
 | `interaction.pointer.hovered` | Boolean **readout**; tasarımcı hover durumunu property olarak açıp kapatmaz. Bir örnekte zorlamak ayrı önizleme verisidir. |
 | `interaction.focus.focused` | Boolean **bind leaf**; yazılabilir hedefle gerçek focus değişimlerini iki yönlü takip edebilir. |
 | `structure.screen` | Boolean, sabit ve yalnız page kökünde geçerli. Açılması geometri veya entry yaratmaz. |
@@ -80,7 +80,7 @@ Sayılar yalnız **289 leaf + 5 mode-group = 294 değer alanını** sayar. Alias
 
 ## 3. Her kontrolün ortak davranışı
 
-1. **Saklanan değer ile sonuç ayrı görünmeli.** “Açıkça verildi”, “template/token’dan geliyor”, “ifade hesaplıyor”, “eksik” bilgisi ayırt edilmeli. Mevcut schema default’una düşme ayrı bir mimari sorun olarak görünmeli; geçerli tasarım kaynağı gibi sunulmamalı.
+1. **Saklanan değer ile sonuç ayrı görünmeli.** “Açıkça verildi”, “template/token’dan geliyor”, “ifade hesaplıyor”, “eksik” bilgisi ayırt edilmeli. Engine default’u geçerli bir tasarım kaynağı değildir.
 2. **Temizlemek başka, kapatmak başka.** Temizleme `remove` komutudur. `false`, `0`, `[]`, `""` gerçek değerlerdir. Property satırının tüm değerine `none` yazılmaz; izin verilen ifade dalları ve optional record alanları ayrı kurallardır.
 3. **Değer kaynağı tipten bağımsızdır.** Uygun yerde sabit, token, parametre/state okuması, readout, koşul veya fonksiyon seçilebilir. Sonucun beklenen tipe uyması gerekir. `static` alanlara bu menünün tamamı sunulmaz.
 4. **Binding ayrı bir anlam taşır.** `bind` leaf’te tam tipe uyan yazılabilir hedef seçimi iki yönlüdür. Aynı değeri döndüren sıradan ifade tek yönlüdür. UI bu farkı açıklamalı.
@@ -98,7 +98,7 @@ Bu bölümdeki `Gradient.stops` gibi adlar **tipin record alanlarıdır**; yeni 
 | Tip | Alt alanların sınıflandırılması |
 |---|---|
 | `Paint` | Renk **veya** `Gradient`. |
-| `Gradient` | `kind`: linear/radial/angular; `stops`: zorunlu Stop listesi; `angle`: açı; `center.x/y`: ölçü; `radius`: ölçü; `offset`: sayı. Son dört alan optional; hangi geometrinin kullandığı gösterilir. |
+| `Gradient` | `kind`: linear/radial/angular; `stops`: zorunlu Stop listesi; `angle`: açı; `center.x/y`: ölçü; `radius`: ölçü; `offset`: sayı. Son dört alan record tipinde optional; seçilen gradient türünün gerektirdiği alanlar zorunludur ve formda gösterilir. |
 | `Stop` | `at`: zorunlu 0..1 sayı; `color`: zorunlu renk. |
 | `Shadow` | `color`: zorunlu renk; `x/y/blur/spread`: optional sayı, px anlamında; `inset`: optional boolean. Blur ≥ 0; offset ve spread negatif olabilir. |
 | `Filter` | `kind`: tür seçimi; `amount`: türüne göre sayı/çarpan/oran/derece. Grayscale/sepia/invert 0..1; brightness/contrast/saturate ≥ 0; hue-rotate serbest derece anlamlı sayı. |
@@ -173,19 +173,19 @@ Ortam record’u kısmi olabilir. Canvas viewport’u yalnız örnek veya açık
 1. **Önce basit değer kontrolü**, yanında mevcut değer kaynağı. Koşul/ifade/binding kurucu ihtiyaç olduğunda açılır.
 2. **Parent başlığı altında ilgili child’lar.** Modu seçmek diğer modların ayarlarını otomatik silmez. Bağlam dışındaki açık ayar neden etkisiz olduğunu gösterebilir.
 3. **Eksik ilişki aynı yerde görünür.** “Border kalınlığı var; boya tanımlanmamış” mesajından boya alanına gidilir. Editör renk seçmez.
-4. **Aynı görünüm farklı kaynağı saklamaz.** Varsayılan siyah, açık siyah ve token’dan gelen siyah ayrı kaynak bilgisi taşır.
-5. **Değer oluşturma sırasında geçici eksiklik gösterilebilir.** Renk seçmeden kalınlık giren tasarımcı engellenmemeli. Eksik yapının kaydedilmesi, doğrulanması ve çizilmesi için [ilişki belgesindeki öneri](property-relationships.md) ayrıca karara bağlanmalı.
+4. **Aynı görünüm farklı kaynağı saklamaz.** Atanmamış boya, açık siyah ve token’dan gelen siyah ayrı kaynak bilgisi taşır.
+5. **Değer oluşturma sırasında geçici eksiklik gösterilebilir.** Renk seçmeden kalınlık giren tasarımcı engellenmemeli. Engine eksik işlemi uygulamaz ve mevcut diagnostic kanalında uyarır. MVP2’de bunun kontrol içindeki sunumu ayrıca tasarlanır.
 
 ## 6. Uygulamadan önce açık kalan noktalar
 
 | Konu | Bulgu / öneri |
 |---|---|
 | Bağımlı alan eksikliği | Tasarım kaynağı olmayan renk üretmek mimariye aykırı. Border, text, seçim ve scrollbar renklerinde mevcut bulgular [ilişki modeline](property-relationships.md) işlendi. Kurucunun kararı: genel engine uyarısı ve mevcut diagnostic akışı; bu aşamada ek editör kontrolü yok. |
-| Varsayılanlar | Karar kesin: engine tasarım değeri tamamlayan hiçbir default kullanmayacak. Nötr görünmek istisna değil. Tipler, etkinleşme, eksiklik ve fallback yolları [MVP2 öncesi raporda](engine-default-audit.md) birlikte ele alınır. |
+| Varsayılanlar | Karar kesin: engine tasarım değeri tamamlayan hiçbir default kullanmayacak. Padding gibi sayısal etkilerin sıfır katkısı kaynak değerinden ayrıdır. Tipler, etkinleşme, eksiklik ve fallback yolları [MVP2 öncesi raporda](engine-default-audit.md) birlikte ele alınır. |
 | `scroll.virtualization` | Kurucunun onayıyla kaldırıldı. Mevcut S7 ayıklaması her scroller’da otomatik; tasarımcı kontrolü değil. |
 | `input.placeholder-fill` | Tipi Paint?; options yalnız color. Katalog bu dar seçenek kümesini korur. Gradient arayüzü istenirse genel seçenek sözleşmesi de ele alınmalı. |
 | Token’sız değerler | Şemadaki hazır adımlar geçici. Sayı/renk girişi ve token seçimini birlikte öneriyorum; hazır palet ve adım setleri henüz karar değil. |
 | Renk gösterimi | Renk seçici + hex + alfa önerisi. Dil 3/4/6/8 haneli hex kabul eder; canonical yazım alfa durumuna göre 6/8 hanelidir. |
 | Uygulama sırası | Önce varsayılanların ve ilişki/eksiklik modelinin MVP2 öncesi düzeltmesi; sonra genel typed seçenek modeli, Desen ile kontrol template’leri ve insan denemesi. |
 
-Bu dokümanlar için ürün kodu değiştirilmedi. İnceleme, katalogdaki her path’in normatif tablolarda bir kez bulunması ve sınıflandırmanın bütün domain’leri kapsaması üzerinden doğrulanır; yeni kontrollerin çalıştığını kanıtlamaz.
+Katalog normatif şemayla senkrondur. MVP2 öncesi engine düzeltmesi [varsayılanlar raporunda](engine-default-audit.md) kaydedilir; bu doğrulama yeni MVP2 kontrollerinin tamamlandığı anlamına gelmez.

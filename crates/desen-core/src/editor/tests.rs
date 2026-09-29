@@ -347,7 +347,7 @@ fn a_value_without_canonical_text_is_refused() {
 
 // ---- set: instances, arguments and slots (08 §8.3 item 8) ------------------------
 
-const CHIP: &str = "thing chip\n  structure.template: true\n  structure.parameters: { $label: text, $size: sm | md = md, $on: boolean }\n  structure.example: { label: \"Chip\" }\n";
+const CHIP: &str = "thing chip\n  structure.template: true\n  structure.parameters: { $label: text, $size: sm | md = md, $on: boolean }\n  structure.example: { label: \"Chip\", on: false }\n";
 
 #[test]
 fn an_instance_gets_its_required_arguments() {
@@ -356,8 +356,7 @@ fn an_instance_gets_its_required_arguments() {
     let e = select(&e, &a);
     assert_eq!(value_labels(&e, &a, "structure.instance"), ["chip"]);
     let e = set(&e, &a, "structure.instance", "chip");
-    // `label` from the example, `on` its type's zero value; `size` has a
-    // default.
+    // Both required arguments come from the authored example; `size` has an authored default.
     assert_eq!(
         home_text(&e),
         page_source(
@@ -409,7 +408,7 @@ fn a_bind_argument_is_left_to_the_value_builder_even_with_an_example() {
 }
 
 #[test]
-fn a_recursive_instance_takes_zero_values() {
+fn a_recursive_instance_uses_its_authored_example() {
     let node = "thing node\n  structure.template: true\n  structure.parameters: { $depth: number }\n  structure.example: { depth: 3 }\n\n  thing inner\n    existence.mounted: $depth > 0\n";
     let e = editor(&[("pages/home.dsn", "thing home\n"), ("templates/node.dsn", node)]);
     let inner = ThingRef { page: Page::template("node"), path: vec!["node".into(), "inner".into()] };
@@ -418,7 +417,7 @@ fn a_recursive_instance_takes_zero_values() {
     assert_eq!(value_labels(&e, &inner, "structure.instance"), ["node"]);
     let next = e.apply(&Command::Set(LineRef::new(&inner, "structure.instance"), Value::symbol("node")));
     let text = next.as_ref().map(|n| file_text(n, "templates/node.dsn"));
-    assert!(text.as_ref().is_ok_and(|t| t.contains("depth: 0")), "{text:#?}");
+    assert!(text.as_ref().is_ok_and(|t| t.contains("depth: 3")), "{text:#?}");
 }
 
 #[test]

@@ -1,5 +1,7 @@
 # MVP 1: insan koşusu ve görsel kontrol
 
+> Önceki [X] işaretleri kurucunun tamamladığı MVP1 koşusudur. Varsayılanların kaldırılmasıyla eklenen açık tasarım adımları [ ] kalır; eski onay bu yeni adımları kapsamıyor.
+
 Son güncelleme: 2026-09-29
 
 Kurucunun MVP 1'i elle denemesi için iki liste: kısa koşu ve görsel kontrol ([mvp.md](mvp.md), Başarı ölçütü).
@@ -36,47 +38,63 @@ Sonunda:
 15. [X] Layers: `playground` satırına bas.
 16. [X] Properties, `structure.screen`: `true` yaz, Enter.
 17. [X] Layers: `playground/stage/toolbar` satırına bas.
-18. [X] Properties, `geometry.position.y`: `-16` yaz, Enter.
-19. [X] Properties, `geometry.position.alignment`: `bottom` yaz, Enter.
-20. [X] Properties, `layout.flow`: `horizontal` yaz, Enter.
-21. [X] Properties, `layout.distribution.gap`: `4` yaz, Enter.
-22. [X] Properties, `layout.distribution.padding`: `4` yaz, Enter.
-23. [X] Properties, `appearance.fill.color`: `#FFFFFF` yaz, Enter.
-24. [X] Properties, `appearance.border.width`: `1` yaz, Enter.
-25. [X] Properties, `appearance.border.color`: `#D9D9D9` yaz, Enter.
-26. [X] Properties, `appearance.border.radius`: `8` yaz, Enter.
-27. [X] Properties, `accessibility.role`: `toolbar` yaz, Enter.
-28. [X] Templates: + Template'e bas.
-29. [X] Layers: `template-1` satırına bas.
-30. [X] Properties, Name: `tool-button` yaz, Enter.
-31. [X] Properties, `events.custom`: `[press]` yaz, Enter.
-32. [X] Properties, `structure.parameters`: `{ $active: boolean = false, $enabled: boolean = true, $label: text }` yaz, Enter.
-33. [X] Properties, `existence.enabled`: `$enabled` yaz, Enter.
-34. [X] Properties, `appearance.fill.color`: `$active ? #0D99FF : none` yaz, Enter.
-35. [X] Properties, `content.text.value`: `$label` yaz, Enter.
-36. [X] Properties, `content.text.fill`: `match { $active: #FFFFFF, $enabled: #1E1E1E, _: #B3B3B3 }` yaz, Enter.
-37. [X] Properties, `interaction.pointer.click`: `emit press` yaz, Enter.
-38. [X] Properties, `accessibility.state.pressed`: `$active` yaz, Enter.
-39. [X] Properties, `geometry.size.height`: `32` yaz, Enter.
-40. [X] Properties, `layout.distribution.padding.horizontal`: `12` yaz, Enter.
-41. [X] Properties, `appearance.border.radius`: `6` yaz, Enter.
-42. [X] Properties, `content.text.size`: `13` yaz, Enter.
-43. [X] Properties, `content.text.vertical-alignment`: `center` yaz, Enter.
-44. [X] Properties, `interaction.focus.focusable`: `true` yaz, Enter.
-45. [X] Properties, `interaction.cursor`: `pointer` yaz, Enter.
-46. [X] Properties, `accessibility.role`: `button` yaz, Enter.
-47. [X] Properties, `structure.example`: `[{ name: inactive, arguments: { label: "Add" } }, { name: active, arguments: { active: true, label: "Select" } }, { name: disabled, arguments: { enabled: false, label: "Delete" } }]` yaz, Enter.
-48. [X] Pages: `pages/playground.dsn` satırına bas.
-49. [X] Layers: `playground/stage/toolbar/add` satırına bas.
-50. [X] Properties, `structure.instance`: `tool-button` yaz, Enter.
-51. [X] Layers: `playground/stage/toolbar/select` satırına bas.
-52. [X] Properties, `structure.instance`: `tool-button` yaz, Enter.
-53. [x] Properties, `label`: `"Select"` yaz, Enter.
-54. [X] Layers: `playground/stage/toolbar/delete` satırına bas.
-55. [X] Properties, `structure.instance`: `tool-button` yaz, Enter.
-56. [X] Properties, `label`: `"Delete"` yaz, Enter.
-57. [X] Pages: `pages/playground.dsn` satırına bas.
-58. [X] Project, Entry: `playground` yaz, Enter.
+18. [ ] Properties, `geometry.position`: `relative` yaz, Enter.
+19. [X] Properties, `geometry.position.y`: `-16` yaz, Enter.
+20. [X] Properties, `geometry.position.alignment`: `bottom` yaz, Enter.
+21. [ ] Properties, `geometry.size`: `fit` yaz, Enter.
+22. [X] Properties, `layout.flow`: `horizontal` yaz, Enter.
+23. [X] Properties, `layout.distribution.gap`: `4` yaz, Enter.
+24. [X] Properties, `layout.distribution.padding`: `4` yaz, Enter.
+25. [ ] Properties, `layout.distribution.alignment`: `stretch` yaz, Enter.
+26. [ ] Properties, `layout.distribution.justification`: `start` yaz, Enter.
+27. [ ] Properties, `layout.distribution.distribution`: `packed` yaz, Enter.
+28. [ ] Properties, `layout.child.shrink`: `1` yaz, Enter.
+29. [X] Properties, `appearance.fill.color`: `#FFFFFF` yaz, Enter.
+30. [X] Properties, `appearance.border.width`: `1` yaz, Enter.
+31. [X] Properties, `appearance.border.color`: `#D9D9D9` yaz, Enter.
+32. [ ] Properties, `appearance.border.style`: `solid` yaz, Enter.
+33. [ ] Properties, `appearance.border.alignment`: `inside` yaz, Enter.
+34. [X] Properties, `appearance.border.radius`: `8` yaz, Enter.
+35. [X] Properties, `accessibility.role`: `toolbar` yaz, Enter.
+36. [X] Templates: + Template'e bas.
+37. [X] Layers: `template-1` satırına bas.
+38. [X] Properties, Name: `tool-button` yaz, Enter.
+39. [X] Properties, `events.custom`: `[press]` yaz, Enter.
+40. [X] Properties, `structure.parameters`: `{ $active: boolean = false, $enabled: boolean = true, $label: text }` yaz, Enter.
+41. [X] Properties, `existence.enabled`: `$enabled` yaz, Enter.
+42. [X] Properties, `appearance.fill.color`: `$active ? #0D99FF : none` yaz, Enter.
+43. [X] Properties, `content.text.value`: `$label` yaz, Enter.
+44. [X] Properties, `content.text.fill`: `match { $active: #FFFFFF, $enabled: #1E1E1E, _: #B3B3B3 }` yaz, Enter.
+45. [X] Properties, `interaction.pointer.click`: `emit press` yaz, Enter.
+46. [X] Properties, `accessibility.state.pressed`: `$active` yaz, Enter.
+47. [ ] Properties, `geometry.position`: `relative` yaz, Enter.
+48. [ ] Properties, `geometry.size.width`: `fit` yaz, Enter.
+49. [X] Properties, `geometry.size.height`: `32` yaz, Enter.
+50. [X] Properties, `layout.distribution.padding.horizontal`: `12` yaz, Enter.
+51. [ ] Properties, `layout.child.shrink`: `1` yaz, Enter.
+52. [X] Properties, `appearance.border.radius`: `6` yaz, Enter.
+53. [ ] Properties, `content.text.font`: `sans` yaz, Enter.
+54. [ ] Properties, `content.text.weight`: `400` yaz, Enter.
+55. [X] Properties, `content.text.size`: `13` yaz, Enter.
+56. [ ] Properties, `content.text.alignment`: `start` yaz, Enter.
+57. [X] Properties, `content.text.vertical-alignment`: `center` yaz, Enter.
+58. [ ] Properties, `content.text.wrapping`: `words` yaz, Enter.
+59. [ ] Properties, `content.text.overflow`: `visible` yaz, Enter.
+60. [X] Properties, `interaction.focus.focusable`: `true` yaz, Enter.
+61. [X] Properties, `interaction.cursor`: `pointer` yaz, Enter.
+62. [X] Properties, `accessibility.role`: `button` yaz, Enter.
+63. [X] Properties, `structure.example`: `[{ name: inactive, arguments: { label: "Add" } }, { name: active, arguments: { active: true, label: "Select" } }, { name: disabled, arguments: { enabled: false, label: "Delete" } }]` yaz, Enter.
+64. [X] Pages: `pages/playground.dsn` satırına bas.
+65. [X] Layers: `playground/stage/toolbar/add` satırına bas.
+66. [X] Properties, `structure.instance`: `tool-button` yaz, Enter.
+67. [X] Layers: `playground/stage/toolbar/select` satırına bas.
+68. [X] Properties, `structure.instance`: `tool-button` yaz, Enter.
+69. [X] Properties, `label`: `"Select"` yaz, Enter.
+70. [X] Layers: `playground/stage/toolbar/delete` satırına bas.
+71. [X] Properties, `structure.instance`: `tool-button` yaz, Enter.
+72. [X] Properties, `label`: `"Delete"` yaz, Enter.
+73. [X] Pages: `pages/playground.dsn` satırına bas.
+74. [X] Project, Entry: `playground` yaz, Enter.
 
 Kısa koşunun yazmadığı satırlar (editor'ün kendi state'ini okurlar; tam kurulumda vardır):
 - `playground/stage/toolbar/add@active: $tool == add`

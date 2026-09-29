@@ -39,7 +39,7 @@
 //!   event.
 //! - **Readouts.** Per-thing readouts that the engine maintains (hovered,
 //!   pressed, focused, text-editing, scroll offset…) are written with
-//!   `set_readout`; unset readouts read their schema default. Parameterized
+//!   `set_readout`; unset readouts read their unassigned value. Parameterized
 //!   readouts (`geometry.space.bounds(s)`, `geometry.space.convert(p, a,
 //!   b)`) and payload positions go to `Host::readout_call`; after a layout
 //!   pass that changed geometry call `mark_layout_changed`, so every value
@@ -111,7 +111,7 @@ pub trait Host {
     /// A parameterized readout of a thing (`geometry.space.bounds`,
     /// `geometry.space.convert`, …) from the last layout. `None` when the
     /// engine has nothing to report: the readout then gives its schema
-    /// default, and `convert` its value unchanged (schema/00 §10.5).
+    /// unassigned value (schema/00 §10.5).
     /// `parents` names the parents of mounted things, for one the engine
     /// has not laid out or listed yet (schema/00 §10.7).
     fn readout_call(
@@ -162,9 +162,10 @@ pub struct LaunchOptions {
 }
 
 impl LaunchOptions {
-    /// A headless launch: the default environment and no storage.
+    /// A test launch with explicitly chosen host data.
+    #[cfg(test)]
     pub fn headless(seed: u64, time: f64) -> LaunchOptions {
-        LaunchOptions { seed, time, environment: globals::default_environment(), storage: Vec::new() }
+        LaunchOptions { seed, time, environment: crate::test_design::environment(), storage: Vec::new() }
     }
 }
 
@@ -262,6 +263,7 @@ impl Runtime {
             leaf_info: vec![None; crate::schema::entries().len()],
             launched: false,
             environment_values: None,
+            environment_fields: BTreeMap::new(),
             canvas: None,
         };
         Runtime { g, w }
@@ -439,7 +441,7 @@ impl Runtime {
     pub fn environment_writes(&mut self, host: &mut dyn Host, update: &EnvironmentUpdate) {
         let mut cx = Self::cx(&mut self.w, host);
         let g = &mut self.g;
-        let mut env = current_environment(&mut cx, g);
+        let Some(mut env) = cx.w.environment_values.clone() else { return };
         let was_suspended = env.suspended;
         apply_update(&mut env, update);
         write_environment(&mut cx, g, &env);
@@ -662,6 +664,22 @@ impl Runtime {
     }
 
     /// Runtime diagnostics since the last call, in the order they occurred.
+    pub fn unsupported(&mut self, thing: ThingRef, feature: &str) {
+        let origin = self.w.thing_origin(thing);
+        self.w.report("R7403", format!("This engine build does not support {feature}."), origin);
+    }
+
+    /// Report missing design values without supplying replacements.
+    pub fn missing(&mut self, thing: ThingRef, capability: &str, paths: &[&str]) {
+        let origin = self.w.thing_origin(thing);
+        self.w.report(
+            "R7019",
+            format!("`{capability}` requires design values for: {}.", paths.join(", ")),
+            origin,
+        );
+    }
+
+    /// Runtime diagnostics since the last call, in the order they occurred.
     pub fn take_diagnostics(&mut self) -> Vec<Diagnostic> {
         std::mem::take(&mut self.w.diagnostics)
     }
@@ -688,7 +706,7 @@ impl Runtime {
 
     /// The leaves whose path starts with `prefix` that a property line of
     /// a thing can assign, in its template or its own layer; each other such
-    /// leaf that is not a bind leaf reads its schema default. `None` when a
+    /// leaf that is not a bind leaf reads its unassigned value. `None` when a
     /// spread can assign any of them, or the thing is not mounted.
     pub fn assigned(&self, thing: ThingRef, prefix: &str) -> Option<Vec<Leaf>> {
         let t = self.w.thing(thing)?;
@@ -726,10 +744,10 @@ impl Runtime {
 /// `expand(document, root, scope)` (05 §15.9, 08 §9.1): the root's
 /// list of `desen::CanvasNode` copies and the bytes of canonical text compiled for it,
 /// 0 when a cache had the document compiled. No engine calls it, so missing
-/// non-viewport environment fields take DEFAULT_ENVIRONMENT (07 §17).
+/// non-viewport environment fields remain absent (07 §17).
 /// A viewport must be supplied by the example or scope (08 §9.1).
 pub fn expand(document: &Value, root: &str, scope: &Value) -> EvalResult<(Value, u64)> {
-    canvas::expand(document, root, scope, None).map(|(node, bytes, _)| (node, bytes))
+    canvas::expand(document, root, scope, &BTreeMap::new()).map(|(node, bytes, _)| (node, bytes))
 }
 
 /// `examples(document, root)` (05 §15.9, 08 §9.5 item 1): the names of the
@@ -766,11 +784,8 @@ fn write_environment(cx: &mut Cx<'_>, g: &mut G, env: &EnvironmentValues) {
             }
         }
     }
+    cx.w.environment_fields = globals::environment_readouts(env).into_iter().collect();
     cx.w.environment_values = Some(env.clone());
-}
-
-fn current_environment(cx: &mut Cx<'_>, _g: &mut G) -> EnvironmentValues {
-    cx.w.environment_values.clone().unwrap_or_else(globals::default_environment)
 }
 
 fn apply_update(env: &mut EnvironmentValues, update: &EnvironmentUpdate) {

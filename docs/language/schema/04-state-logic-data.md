@@ -30,10 +30,10 @@ Bu dosya ontology'nin 11 STATE, 12 LOGIC, 13 EVENTS, 14 ACTIONS, 15 DATA, 16 NET
 | `state.history` | declaration | `declarations` | — | entries name: refs states | syntax: `$n`. A single undo stack for the listed states of the same thing (D3101). Steps, merging, limits and lifetime → [L04]. The entry is also the parent of the four rows below. conventions C19: the undo keys (Rule B1). |
 | `state.history.undo` | construct | — | — | operands state: refs states | syntax: the `undo $n` action; `op undo`. A state in no block: D3112 → [L04]. |
 | `state.history.redo` | construct | — | — | operands state: refs states | syntax: the `redo $n` action; `op redo` → [L04]. |
-| `state.history.can-undo` | readout | `boolean` | `false` | read | True while the thing's own `state.history` block has a step to undo; false on a thing without a block. Read through its owner: `@canvas.state.history.can-undo`. |
-| `state.history.can-redo` | readout | `boolean` | `false` | read | True while the thing's own `state.history` block has a step to redo. |
+| `state.history.can-undo` | readout | `boolean` | `none` | read | True while the thing's own `state.history` block has a step to undo; false on a thing without a block. Read through its owner: `@canvas.state.history.can-undo`. |
+| `state.history.can-redo` | readout | `boolean` | `none` | read | True while the thing's own `state.history` block has a step to redo. |
 | `state.variables` | construct | — | — | — | syntax: the collections of `variables/*.dsn` → [L02]; the `var(c.e)` expression → [L05]. Design variables (tokens); storage and resolution by mode → [L04]; model → [tokens.md][tokens]. They reach other rows as `token T` options. |
-| `state.mode` | leaf | `map<symbol>` | `{}` | modes | `eff`. Selects modes for the thing's subtree: `{ scheme: dark, locale: tr }`. Effective value: every axis that has an effective mode on the thing, with that mode; an axis without a mode is absent. A key that names no declared axis: D2207. A literal mode the axis does not declare: D2208. Effective mode, layer inheritance and fallback → [L04]. |
+| `state.mode` | leaf | `map<symbol>` | `none` | modes | `eff`. Selects modes for the thing's subtree: `{ scheme: dark, locale: tr }`. Effective value: every axis that has an effective mode on the thing, with that mode; an axis without a mode is absent. A key that names no declared axis: D2207. A literal mode the axis does not declare: D2208. Effective mode, layer inheritance and fallback → [L04]. |
 
 ---
 
@@ -236,18 +236,18 @@ Action'lar handler, trigger ve handle satırlarının değeridir; action slot'la
 | `data.aggregate` | construct | — | — | — | syntax: the `count`, `sum`, `min`, `max`, `all`, `some`, `group-by` functions. |
 | `data.pagination` | group | — | — | — | `activators: source`. Loads the next pages of a paged source as the user scrolls. Rules D1–D5. No shorthand. |
 | `data.pagination.source` | leaf | `source<list<any>>?` | `none` | refs sources | A static reference: the `$name` of such an entry. Anything else: D3501; for a parameter the check runs at every instance whose argument is a `data.binding` entry. Every `source<list<T>>` is assignable to this type ([L05] §3.7 item 9). |
-| `data.pagination.threshold` | leaf | `length` | `400` | token length | `range ≥ 0`. How close to the loading edge a page is requested (Rule D2). `%` is a percentage of the scroller's visible size on the paging axis. |
-| `data.pagination.edge` | leaf | `start \| end` | `end` | enum end, start | The edge that loads more: `end` appends, `start` prepends. Prepended content keeps its place through scroll anchoring ([S03]). |
+| `data.pagination.threshold` | leaf | `length` | `none` | token length | `range ≥ 0`. How close to the loading edge a page is requested (Rule D2). `%` is a percentage of the scroller's visible size on the paging axis. |
+| `data.pagination.edge` | leaf | `start \| end` | `none` | enum end, start | The edge that loads more: `end` appends, `start` prepends. Prepended content keeps its place through scroll anchoring ([S03]). |
 | `data.async` | construct | — | — | — | syntax: the `source<T>` of a `data.binding` entry; its fields are `value`, `status` (`loading`, `empty`, `error`, `ready`), `error`, `more`, `reloading`, `paging`. States and transitions → [L04]; type → [L05]. |
 | `data.async.reload` | construct | — | — | operands source: refs sources | syntax: the `reload $s` action; `op reload` → [L04], [L06]. |
 | `data.path` | construct | — | — | — | syntax: the `datapath` type, the `.f`, `[i]`, `[f: v]` lvalue steps and the `get`, `put`, `merge`, `delete-at` functions → [L05]. |
 | `data.tree` | construct | — | — | — | syntax: the `[tree f: v]` selector and the `tree-*` functions; a tree is a record whose `children` hold records of the same shape → [L05]. |
 | `data.schema` | group | — | — | — | The ontology and the language, as data. Its readouts are global: every thing reads the same value ([S00] §10). No shorthand. |
-| `data.schema.entries` | readout | `list<SchemaEntry>` | `[]` | read | Every entry of the running engine, in canonical order ([S00]). |
-| `data.schema.language` | readout | `list<LanguageNode>` | `[]` | read | Document node types and ops (each op with its path), action words, action symbols and key-directed keys ([S00] §18). The `data.schema.language.*` paths of [L01] §8 name the language nodes inside this value; they are not schema entries. |
-| `data.schema.diagnostics` | readout | `list<{ code: text, severity: error \| warning, message: text, since: text }>` | `[]` | read | The code registry of the running engine ([L10]). |
+| `data.schema.entries` | readout | `list<SchemaEntry>` | `none` | read | Every entry of the running engine, in canonical order ([S00]). |
+| `data.schema.language` | readout | `list<LanguageNode>` | `none` | read | Document node types and ops (each op with its path), action words, action symbols and key-directed keys ([S00] §18). The `data.schema.language.*` paths of [L01] §8 name the language nodes inside this value; they are not schema entries. |
+| `data.schema.diagnostics` | readout | `list<{ code: text, severity: error \| warning, message: text, since: text }>` | `none` | read | The code registry of the running engine ([L10]). |
 | `data.package` | group | — | — | — | The running package's own files, as data. Its readouts are global: every thing reads the same value ([S00] §10). No shorthand. |
-| `data.package.files` | readout | `map<text \| file>` | `{}` | read | Exactly the entries of the archive the running package was loaded from ([L09] §7.1), in its order: by path relative to the package folder, `packages/` and `embedded/` included. A `.dsn` file whose bytes are NFC UTF-8 is that text; every other file is a `file` named by the path's last segment. Reading it has no effect. An embedded package reads its own files, never its host's. `parse-package(self.data.package.files).document` is the running package's document ([L05] §15.9). |
+| `data.package.files` | readout | `map<text \| file>` | `none` | read | Exactly the entries of the archive the running package was loaded from ([L09] §7.1), in its order: by path relative to the package folder, `packages/` and `embedded/` included. A `.dsn` file whose bytes are NFC UTF-8 is that text; every other file is a `file` named by the path's last segment. Reading it has no effect. An embedded package reads its own files, never its host's. `parse-package(self.data.package.files).document` is the running package's document ([L05] §15.9). |
 
 ### Kurallar
 
@@ -287,17 +287,17 @@ Action'lar handler, trigger ve handle satırlarının değeridir; action slot'la
 | `navigation` | group | — | — | — | Domain: screens as destinations, the destination stack, back requests, deep links and screen transitions. No shorthand. |
 | `navigation.route` | leaf | `text?` | `none` | text | `static`. A screen's URL pattern: a route built from `/`, literal segments and `:name` segments from the screen's parameters that the route can name; or `"*"`. Pattern, parameters, only on screen roots (D3401), literal only (D3404) → [L03] §14. Matching and the web address: Rules N1–N3. conventions C22 (Rule B4). |
 | `navigation.destination` | construct | — | — | — | syntax: a screen named by `navigate` or `open`, whose record fills its `structure.parameters` → [L03]; the destination stack → [L07]. |
-| `navigation.current` | readout | `{ screen: text, arguments: map<any>, overlay: boolean }` | `{ screen: "", arguments: {}, overlay: false }` | read | The destination or overlay layer that contains the thing: the screen's name, its arguments by parameter name without `$`, and whether the layer is an overlay layer. |
-| `navigation.history` | readout | `list<{ screen: text, arguments: map<any> }>` | `[]` | read | The destination stack, bottom first; overlay layers are not in it. Global within a running package; an embedded package has its own stack. |
+| `navigation.current` | readout | `{ screen: text, arguments: map<any>, overlay: boolean }` | `none` | read | The destination or overlay layer that contains the thing: the screen's name, its arguments by parameter name without `$`, and whether the layer is an overlay layer. |
+| `navigation.history` | readout | `list<{ screen: text, arguments: map<any> }>` | `none` | read | The destination stack, bottom first; overlay layers are not in it. Global within a running package; an embedded package has its own stack. |
 | `navigation.back` | handler | `action \| list<action>` | — | actions | `key —`. The platform's back request; its sources are in Rule B3. payload none. bubbles yes: from the focused thing, or from the top layer's root if nothing is focused. builtins: closing the top overlay layer; otherwise popping the top destination; otherwise handing the request back to the platform, which leaves the page or the app. activation no → [L06]. conventions C21. |
 | `navigation.deep-link` | construct | — | — | — | syntax: none of its own. Opening the app at a URL; the URL is matched against the `navigation.route` values: Rules N1–N3. The launch stack → [L03] §13, [L07]. |
-| `navigation.transition` | mode-group | `push \| fade \| instant` | `push` | enum push, fade, instant | `alternatives: push, fade, instant`. How a destination screen enters and leaves: Rules N4–N6. Only on screen roots (D3401). |
+| `navigation.transition` | mode-group | `push \| fade \| instant` | `none` | enum push, fade, instant | `alternatives: push, fade, instant`. How a destination screen enters and leaves: Rules N4–N6. Only on screen roots (D3401). |
 | `navigation.transition.push` | alternative | — | — | — | The screen enters sliding from the `from` edge and leaves sliding back to it. |
-| `navigation.transition.push.from` | leaf | `end \| bottom` | `end` | enum end, bottom | `end`: the end edge, mirrored in right-to-left layouts. `bottom`: a sheet. |
+| `navigation.transition.push.from` | leaf | `end \| bottom` | `none` | enum end, bottom | `end`: the end edge, mirrored in right-to-left layouts. `bottom`: a sheet. |
 | `navigation.transition.fade` | alternative | — | — | — | The incoming screen's opacity goes from 0 to 1 above the outgoing one; a popped screen's from 1 to 0. |
 | `navigation.transition.instant` | alternative | — | — | — | No motion. `duration` and `easing` have no effect (D2105 if `instant` is a literal). |
-| `navigation.transition.duration` | leaf | `duration` | `300ms` | steps 150ms, 200ms, 250ms, 300ms, 400ms, 500ms; token duration | `range ≥ 0ms`. The duration of `push` and `fade`. `steps` are provisional. |
-| `navigation.transition.easing` | leaf | `Easing` | `ease-in-out` | enum of Easing; record | The easing of `push` and `fade`. `spring` uses the destination root's `motion.spring` ([S05]). |
+| `navigation.transition.duration` | leaf | `duration` | `none` | steps 150ms, 200ms, 250ms, 300ms, 400ms, 500ms; token duration | `range ≥ 0ms`. The duration of `push` and `fade`. `steps` are provisional. |
+| `navigation.transition.easing` | leaf | `Easing` | `none` | enum of Easing; record | The easing of `push` and `fade`. `spring` uses the destination root's `motion.spring` ([S05]). |
 
 ### Kurallar
 

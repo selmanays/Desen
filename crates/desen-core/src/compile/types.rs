@@ -186,6 +186,7 @@ fn register_schema_types(engine: &mut EngineTypes) {
             field("covers", "list<path>"),
             field("composite", "list<text>"),
             field("activators", "list<path>"),
+            field("requires", "list<path>"),
             field("alternatives", "list<symbol>"),
             field("runtime", "no | resolved | effective"),
             field("animatable", "boolean"),

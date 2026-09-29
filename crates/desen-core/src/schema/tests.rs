@@ -18,6 +18,7 @@ fn empty(path: &'static str, class: Class, order: u16) -> SchemaEntry {
         shorthand: None,
         covers: &[],
         composite: &[],
+        requires: &[],
         activators: &[],
         alternatives: &[],
         runtime: Runtime::No,
@@ -53,7 +54,7 @@ fn mode_group_row() {
         *e,
         SchemaEntry {
             ty: Some("relative | absolute | fixed | sticky"),
-            default: "relative",
+
             alternatives: &["relative", "absolute", "fixed", "sticky"],
             runtime: Runtime::Resolved,
             options: "enum relative, absolute, fixed, sticky",
@@ -88,7 +89,7 @@ fn parameterized_readout_row() {
         *e,
         SchemaEntry {
             ty: Some("(space: SpaceRef) → Rect"),
-            default: "{ x: 0, y: 0, width: 0, height: 0 }",
+
             runtime: Runtime::Resolved,
             layout: true,
             options: "read; space: enum screen, viewport, world, local or things",
@@ -108,7 +109,7 @@ fn parameterized_readout_row() {
 #[test]
 fn leaf_rows() {
     let visible = get("existence.visible");
-    assert_eq!((visible.runtime, visible.animatable, visible.default), (Runtime::Effective, false, "true"));
+    assert_eq!((visible.runtime, visible.animatable, visible.default), (Runtime::Effective, false, "none"));
     let x = get("geometry.position.x");
     assert!(x.frame && x.animatable && x.tokens);
     assert_eq!((x.options, x.order), ("token ±length", 1));
@@ -144,6 +145,7 @@ fn composite_group_row() {
                 "appearance.border.style",
             ],
             composite: &["width", "color", "style"],
+            requires: &["appearance.border.color", "appearance.border.style", "appearance.border.alignment"],
             options: "token",
             tokens: true,
             meaning: "A stroke along the box edge (PA4).",
@@ -179,7 +181,7 @@ fn bind_leaf_row() {
         *e,
         SchemaEntry {
             ty: Some("duration"),
-            default: "0ms",
+
             bind: Bind::Edge,
             runtime: Runtime::Resolved,
             options: "token duration; lvalue duration",
@@ -248,7 +250,7 @@ fn event_with_filter_arguments() {
 #[test]
 fn held_bind_leaf_and_behavior_group_rows() {
     let zoom = get("scroll.zoom.value");
-    assert_eq!((zoom.bind, zoom.animatable, zoom.default), (Bind::Held, false, "1"));
+    assert_eq!((zoom.bind, zoom.animatable, zoom.default), (Bind::Held, false, "none"));
     assert_eq!(zoom.options, "steps 0.25, 0.5, 1, 2, 4; lvalue number; token number");
     let draggable = get("manipulation.draggable");
     assert_eq!(
@@ -256,6 +258,7 @@ fn held_bind_leaf_and_behavior_group_rows() {
         SchemaEntry {
             shorthand: Some("(move | copy | link)?"),
             covers: &["manipulation.draggable.effect"],
+            requires: &[],
             activators: &["manipulation.draggable.effect"],
             conventions: &["C10"],
             options: "enum move, copy, link",
@@ -348,7 +351,7 @@ fn structure_rows() {
     let screen = get("structure.screen");
     assert_eq!(
         (screen.is_static, screen.runtime, screen.ty, screen.default),
-        (true, Runtime::Resolved, Some("boolean"), "false")
+        (true, Runtime::Resolved, Some("boolean"), "none")
     );
     let example = get("structure.example");
     assert_eq!(
@@ -382,8 +385,8 @@ fn motion_and_lifecycle_rows() {
         [SchemaArgument { name: "phase", ty: "start | end", default: "start", required: false }]
     );
     assert_eq!((suspend.payload, suspend.activation), (None, Activation::Inherit));
-    assert_eq!(get("responsive.viewport.width").default, "1280");
-    assert_eq!(get("responsive.preference.time-zone").default, "\"UTC\"");
+    assert_eq!(get("responsive.viewport.width").default, "none");
+    assert_eq!(get("responsive.preference.time-zone").default, "none");
 }
 
 // ------------------------------------------------------------------ lookups

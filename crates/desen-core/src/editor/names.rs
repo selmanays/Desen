@@ -115,29 +115,6 @@ fn numbered(prefix: &str, from: usize, taken: impl Fn(&str) -> bool) -> String {
     }
 }
 
-/// Whether template `to` is `from` or is reached from `from`'s body through
-/// instances (03 §10): an instance of `from` inside `to` is recursive.
-pub(crate) fn reaches(document: &Package, from: &str, to: &str) -> bool {
-    let mut seen: BTreeSet<String> = BTreeSet::new();
-    let mut stack = vec![from.to_string()];
-    while let Some(name) = stack.pop() {
-        if name == to {
-            return true;
-        }
-        if !seen.insert(name.clone()) {
-            continue;
-        }
-        let Some(tree) = document.template(&name) else { continue };
-        for (id, _) in super::tree::preorder(tree) {
-            let instance = tree.get(id).and_then(|t| t.property("structure.instance"));
-            if let Some(Value::Symbol(target)) = instance.map(|m| &m.value) {
-                stack.push(target.to_string());
-            }
-        }
-    }
-    false
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

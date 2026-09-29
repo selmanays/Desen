@@ -19,6 +19,7 @@ use crate::runtime::BindSource;
 use crate::schema::Leaf;
 use crate::value::{Color, Value};
 
+mod absence;
 mod depth;
 mod editing;
 mod geometry;
@@ -54,7 +55,7 @@ impl Fake {
             id,
             parent,
             each: None,
-            leaves: leaves.iter().cloned().collect(),
+            leaves: crate::test_design::presentation().into_iter().chain(leaves.iter().cloned()).collect(),
             rules: BTreeMap::new(),
         });
     }
@@ -336,7 +337,7 @@ fn rgba(rgb: u32) -> Rgba8 {
 }
 
 fn environment(width: f64, height: f64, density: f64) -> desen_frame::EnvironmentValues {
-    let mut env = default_environment();
+    let mut env = crate::test_design::environment();
     env.viewport = Viewport { width, height, safe_area: env.viewport.safe_area };
     env.density = density;
     env
@@ -519,7 +520,7 @@ fn environment_changes_resize_the_frame() {
     let fake = small_scene();
     let (mut engine, _) = started(&fake, 400.0, 300.0);
     let update = EnvironmentUpdate {
-        viewport: Some(Viewport { width: 200.0, height: 100.0, ..engine.environment().viewport }),
+        viewport: Some(Viewport { width: 200.0, height: 100.0, ..engine.environment().unwrap().viewport }),
         density: Some(2.0),
         ..EnvironmentUpdate::default()
     };
@@ -2037,6 +2038,9 @@ fn a_running_package_reads_the_anchored_offset() {
         ));
     }
     let files = [("package.dsn", manifest), ("screens/app.dsn", app.as_str())];
+    let authored: Vec<_> =
+        files.iter().map(|(path, source)| (*path, crate::test_design::source(path, source))).collect();
+    let files: Vec<_> = authored.iter().map(|(path, source)| (*path, source.as_str())).collect();
     let package = crate::compile::tests::package_of(&files);
     let mut engine = Engine::with_program(Box::new(running::Running::new(&package).unwrap()));
     engine.send(launch(1.0, 400.0, 300.0));
@@ -2059,7 +2063,8 @@ fn a_running_package_reads_the_anchored_offset() {
 /// `app`, written in `screens/app.dsn`.
 fn running_app(app: &str) -> Engine {
     let manifest = "desen 1\n\npackage test/app\n  version: \"0.0.0\"\n  engine: \"1.0\"\n  entry: app\n";
-    let package = crate::compile::tests::package_of(&[("package.dsn", manifest), ("screens/app.dsn", app)]);
+    let app = crate::test_design::source("screens/app.dsn", app);
+    let package = crate::compile::tests::package_of(&[("package.dsn", manifest), ("screens/app.dsn", &app)]);
     let errors: Vec<Diagnostic> =
         crate::check::check_package(&package).into_iter().filter(Diagnostic::is_error).collect();
     assert!(errors.is_empty(), "{errors:#?}");

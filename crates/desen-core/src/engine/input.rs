@@ -157,9 +157,10 @@ pub(super) struct InputState {
 }
 
 impl InputState {
-    pub fn new(env: &EnvironmentValues) -> Self {
+    pub fn new() -> Self {
         InputState {
-            pointer: PointerMachine::new(env.density, env.multi_click),
+            // No inputs run before launch replaces these internal machine parameters.
+            pointer: PointerMachine::new(1.0, None),
             hover: HoverTracker::new(),
             keys: KeyTracker::new(),
             focus: Focus::new(),

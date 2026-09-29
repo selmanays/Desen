@@ -2,6 +2,9 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+#[path = "support/environment.rs"]
+mod test_host;
+
 use std::rc::Rc;
 
 use desen_core::check::check_package;
@@ -150,7 +153,10 @@ fn page_names_and_authoring_placement_do_not_change_running_identity_or_state() 
         .insert("home".into(), CanvasPlacement { x: -470.0, y: 912.0 });
     for package in [&first, &second] {
         let mut runtime = Runtime::new(package).unwrap();
-        runtime.launch(&mut NoHost, LaunchOptions::headless(7, 0.0));
+        runtime.launch(
+            &mut NoHost,
+            LaunchOptions { seed: 7, time: 0.0, environment: test_host::environment(), storage: Vec::new() },
+        );
         let root = runtime.root().unwrap();
         assert_eq!(runtime.identity(root).as_deref(), Some("screens/home.dsn#home"));
         assert_eq!(runtime.state(&mut NoHost, root, "value"), Some(Value::Number(42.0)));

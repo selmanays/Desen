@@ -1,12 +1,12 @@
 # Property ilişkileri ve eksik yapılandırma
 
-Tarih: 2026-09-29 · Durum: mimari inceleme; yeni kurallar uygulama önerisi
+Tarih: 2026-09-29 · Durum: ilişki incelemesi ve çalışma dalında doğrulanan MVP projection kuralları
 
-[Giriş türleri](property-controls.md) · [792 kayıtlık katalog](property-catalog.md)
+[Giriş türleri](property-controls.md) · [791 kayıtlık katalog](property-catalog.md)
 
 **Kullanıcının ilkesi:** Bir property eklemek, ilişkili tasarım değerlerini kendiliğinden seçip belgeye yazmak değildir. Örneğin border kalınlığı verilmiş ama boyası tanımlanmamışsa engine bu eksikliği fark etmelidir. Bu ilke bütün property’lerin ilişki incelemesine uygulanır.
 
-**Kurucunun son ve kesin düzeltmesi:** Engine’de hiçbir tasarım tamamlayıcı varsayılan olmayacak. İlke yalnız renk için değildir; nötr görünen sayı, boolean ve diğer değerler de kapsamda. İlerideki backend fonksiyonları kolay oluşturma işlemlerinin değerlerini açıkça tanımlayacak; engine eksik olanı seçmeyecek. [Varsayılanlar raporu](engine-default-audit.md) bütün kapsamı ve kod bulgularını toplar. İlke için yeniden onay gerekmiyor; eksikliğin raporlanması ve çizim sonucu ayrıca tasarlanacak.
+**Kurucunun son ve kesin düzeltmesi:** Engine’de hiçbir tasarım tamamlayıcı varsayılan olmayacak. İlke yalnız renk için değildir; padding gibi tanımlanmamış sayısal etkilerin sıfır katkısı ham property ataması değildir. İlerideki backend fonksiyonları kolay oluşturma işlemlerinin değerlerini açıkça tanımlayacak; engine eksik olanı seçmeyecek. [Varsayılanlar raporu](engine-default-audit.md) bütün kapsamı ve kod bulgularını toplar. Eksiklik genel engine diagnostic akışında R7019 uyarısıdır; eksik işlem uygulanmaz, Thing’in geçerli özellikleri korunur. Editör için yeni popup davranışı eklenmez.
 
 Burada **Mevcut** denilen, normatif dilde yazan kuraldır; mevcut MVP engine’inin bütün bu kuralları uyguladığı iddiası değildir. **Yeni öneri** henüz dile veya koda eklenmemiştir. Runtime desteği [MVP alt kümesi](mvp-subset.md) ile ayrıca doğrulanır.
 
@@ -32,9 +32,9 @@ Aynı parent altında olmak zorunlu bağımlılık demek değildir. Bir parent d
 
 ## 2. Border: mevcut durum ve istenen fark
 
-### Mevcut dil
+### İnceleme başlangıcındaki dil
 
-[Appearance şemasında](language/schema/02-appearance-content.md) border genişlikleri `0`, boya `#000000`, stil `solid`, hizalama `inside` varsayılır. Yalnız `appearance.border.width: 1` yazılması bu nedenle varsayılan siyah border üretir. Renk satırı yokluğu bugünkü tip kontrolünde hata değildir.
+[Appearance şemasında](language/schema/02-appearance-content.md) border genişlikleri `0`, boya `#000000`, stil `solid`, hizalama `inside` varsayılıyordu. İnceleme başlangıcında yalnız `appearance.border.width: 1` siyah border üretiyordu. Çalışma dalında eksik boya/style/alignment R7019 üretir ve border çizilmez. Renk satırı yokluğu bugünkü tip kontrolünde hata değildir.
 
 İki otomatik davranış ayrıdır:
 
@@ -55,7 +55,7 @@ Kullanıcının örneği ikinci durumu da ele almamızı gerektirir. Yalnız edi
 | [Text ve scrollbar çizimi](../crates/desen-core/src/engine/draw.rs) | Siyah text ve mavi seçim rengi başlangıç değerleri ayrıca kodda yazılı. Scrollbar renginde de sabit gri fallback var. Yalnız schema default’unu değiştirmek bu yolları düzeltmez. |
 | [Appearance/content şeması](language/schema/02-appearance-content.md) | Vector source’un `currentColor` eksikliği ve Shape label boyası için de siyah fallback tarif ediliyor. Bunlar normatif metin bulgusu; bu inceleme ilgili bütün renderer yollarının uygulandığını iddia etmiyor. |
 
-Bu liste doğrulanmış örneklerdir; bütün renderer ve platform kodlarında başka hiçbir gizli renk olmadığının kanıtı değildir. **Mimari ihlal yalnız dokümanda değil, runtime–çizim zincirinde de mevcut.**
+Bu liste doğrulanmış örneklerdir; bütün renderer ve platform kodlarında başka hiçbir gizli renk olmadığının kanıtı değildir. **İlk incelemede ihlal runtime–çizim zincirinde de vardı; bu yollar çalışma dalında düzeltildi.**
 
 ### İstenen yeterlilik kontrolü
 
@@ -101,7 +101,7 @@ Bu bilgiler tasarım dosyasına yeni property satırları olarak yazılmaz. Mevc
 
 ### 3.2 İlişkilerin tek kaynağı
 
-**Yeni öneri:** Gerekli ilişki tanımları normatif schema ile birlikte tutulmalı ve genel schema sorgusuyla editör ile ajana açılmalı. Adlandırma ve kayıt biçimi uygulama öncesi teknik tasarımın konusu; bugün var olan bir `requires` API’si varsayılmıyor.
+**Uygulama:** Gerekli eşlikçi leaf path’leri normatif schema’da `requires` listesidir ve `data.schema.entries` ile tasarıma/ajana açılır. Runtime projection bu listeyi çözülen değerlerle denetler. Desteklenmeyen domain’lerin ilişki incelemesi aşağıda gelecekteki uygulama için korunur; bütün ontology’nin çizim desteği olduğu anlamına gelmez.
 
 Bir ilişki tanımı şu bilgileri ifade edebilmeli:
 
@@ -368,21 +368,21 @@ Yeni ilkeyi tek border kontrolüyle kapatamayız. **Her atanabilir alan** ve rea
 
 | Durum | Örnek | Yaklaşım |
 |---|---|---|
-| Engine’in verdiği nötr başlangıç | Border width 0, shadow [], rotation 0 | Nötr görünmesi istisna değil. Engine atanmamış alanı bu değerlerle tamamlamayacak; tasarımda açıkça verilmiş aynı değerler korunacak. |
+| Sayısal etkinin yokluğu | Padding, border width veya rotation atanmamış | Ham değer `none` kalır; hesaplamaya sıfır katkı yapar. Açık sıfır ve boş liste ayrı tasarım değerleridir. |
 | Tasarımdan gelen seçim | Template boyası, token rengi, parametreyle gelen değer | Yerel satır olmasa da geçerli tanım olabilir. Kaynağın gerçekten ilgili alanı sağlaması gerekir. |
 | Başka capability’den türeyen anlam | Input’tan erişilebilir required/disabled; scroller’dan clipping | Yeniden aynı değeri yazdırmak yerine türetmenin kaynağını göster. |
 | Tasarımdan gelmeyen sabit renk | Border/text siyahı, seçim mavisi, scrollbar grisi | Kurucunun ilkesine aykırı; genel kaynak/yeterlilik çözümünde kaldırılmalı. Rengi başka bir sabitle değiştirmek çözüm değildir. |
 | Diğer görsel/işlevsel default’lar | Font, size, custom cursor fallback’i | Engine tasarım adına seçmeyecek. Tanımlı gerçek kaynak veya eksik tanım durumu kullanılmalı. |
 | Mevcut otomatik yapı değerleri | Fit ölçü, relative position, text wrapping | Aynı düzeltme kapsamındadır. Kolay oluşturma işi ilerideki açık tanım üreten fonksiyonlara aittir; kullanılabilirlik gerekçesi engine default’una izin vermez. |
-| Mevcut komutun başlangıç değeri üretmesi | `set(structure.instance, T)` gerekli argümanları ana örnekten veya sıfır değerden başlatabilir | Güncel [structure.instance sözleşmesi](language/schema/05-motion-responsive-system-structure.md) böyle. Bu işlem ile tasarımcının tamamlanmış argüman seçimi ayrılmalı; otomatik değer politikasına uygunluğu uygulamadan önce gözden geçirilmeli. |
+| Instance argümanlarının kaynağı | `set(structure.instance, T)` ana örnekte açıkça tanımlanmış argümanları kullanır | Engine sıfır değer üretmez. Eksik zorunlu argüman eksik kalır; örnek D3804 ile bildirilir. [Sözleşme](language/schema/05-motion-responsive-system-structure.md). |
 
-**Şema–karar farkları:** Tasarım kaynağı olmadan kullanılan bütün property default’ları mimariye aykırı. `scroll.virtualization`, kurucunun onayıyla kaldırıldı; mevcut S7 ayıklaması her scroller’da otomatik. Varsayılanlara ilişkin kalan uyumsuzluklar MVP2 öncesi düzeltme kapsamındadır.
+**Şema–karar farkları:** Tasarım kaynağı olmadan kullanılan bütün property default’ları mimariye aykırı. `scroll.virtualization`, kurucunun onayıyla kaldırıldı; mevcut S7 ayıklaması her scroller’da otomatik. Şema default’ları `none` oldu; desteklenen projection yolları eksik tasarım değeri üretmeden çalışır.
 
 **Uyumluluk:** Genişlik verip default siyaha güvenen mevcut tasarımlar yeni kuraldan etkilenir. Yeni davranışın dil sürümü ve geçiş politikası belirlenmeli; “uyumluluk” gerekçesiyle bütün belgelere otomatik siyah satırı yazmak kullanıcı ilkesini ihlal eder. Normatif schema, checker, resolver, diagnostic, editor options ve testler uygulamada birlikte güncellenmelidir. [Şema sürüm sözleşmesi](language/schema/00-model.md) dikkate alınır.
 
-## 6. Uygulama öncesi kabul örnekleri
+## 6. Kabul örnekleri
 
-Bu liste gelecek uygulamanın ölçütüdür; çalıştırılmış test sonucu değildir.
+Bu liste bütün dil için hedef ölçütleri içerir. Desteklenen MVP yollarının gerçekleşen doğrulaması [varsayılanlar raporundadır](engine-default-audit.md); desteklenmeyen domain’lerin tamamı test edilmiş sayılmaz.
 
 1. Border genişliği verildiğinde belgeye boya satırı eklenmez; yalnız default boyası kalan durum eksik gösterilir.
 2. Aynı eksiklik `.dsn`, typed komut, ajan ve alternatif Desen editöründen gelince aynı sonuç alınır.
@@ -394,4 +394,4 @@ Bu liste gelecek uygulamanın ölçütüdür; çalıştırılmış test sonucu d
 8. Bir düzeltme önerisini göstermek tasarım adına değer seçmez. Başka bir geçerli kaynaktan gelen değer veya bilinçli `false`/sıfır silinmez.
 9. Editörün panelleri ve mesaj sunumu Desen tasarımıyla kurulur; ilişkilerin geçerliliği genel engine modelinden gelir.
 
-**Bu aşamadaki sonuç:** Bütün şema kayıtları sınıflandırıldı ve her domain ilişkiler açısından incelendi. Engine’in eksik tasarım değerini herhangi bir default’la tamamlaması yasak; mevcut ihlaller raporlandı. İlişki metadata’sı, diagnostic düzeyi ve eksik özelliğin çizimi, MVP2 öncesi düzeltmenin tasarım konularıdır. Kod değişmedi.
+**Güncel sonuç:** Bütün şema kayıtları sınıflandırıldı ve her domain ilişkiler açısından incelendi. Desteklenen capability’lerin `requires` metadata’sı, R7019 uyarısı ve eksik işlemin uygulanmaması engine’de doğrulandı. Mesajlar mevcut diagnostic kanalından gelir. Yeni property kontrolleri ve desteklenmeyen domain’lerin runtime uygulaması bu aşamanın dışındadır.

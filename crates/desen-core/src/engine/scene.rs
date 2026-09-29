@@ -42,9 +42,14 @@ pub trait Scene: AsScene {
     /// leaves out a deeper one with its subtree and reports it (R7214).
     fn things(&mut self, out: &mut Vec<SceneThing>);
 
-    /// A thing's resolved leaf (03 §11): the schema default when nothing
+    /// A thing's resolved leaf (03 §11): None when nothing
     /// sets it or when the thing is not mounted.
     fn leaf(&mut self, geometry: &Geometry<'_>, thing: ThingId, leaf: Leaf) -> Value;
+
+    /// Report an incomplete capability through the program's diagnostics.
+    fn missing(&mut self, _thing: ThingId, _capability: &str, _paths: &[&str]) {}
+
+    fn unsupported(&mut self, _thing: ThingId, _feature: &str) {}
 
     /// Writes an engine-maintained readout of a thing (07 §7.2); returns
     /// whether its value changed.
@@ -82,7 +87,7 @@ pub trait Scene: AsScene {
 
     /// The leaves whose path starts with `prefix` that some line of
     /// `thing` may set; each other such leaf that is not a bind leaf reads
-    /// its schema default. `None` when the scene cannot tell.
+    /// `Value::None`. `None` when the scene cannot tell.
     fn assigned(&self, _thing: ThingId, _prefix: &str) -> Option<Vec<Leaf>> {
         None
     }

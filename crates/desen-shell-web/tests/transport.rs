@@ -4,8 +4,12 @@
 //! core never made change nothing (spec 09 §4.6 item 2). Both shells run
 //! the real engine and renderer.
 
-// Test helpers outside `#[test]` functions may unwrap.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+#[path = "../../desen-core/tests/support/environment.rs"]
+mod test_host;
+
+// Test helpers outside `#[test]` functions may unwrap.
 
 use desen_core::base::archive::{Archive, Entry};
 use desen_core::engine::Engine;
@@ -58,7 +62,7 @@ fn load_result(bytes: &[u8]) -> LoadResult {
 }
 
 fn launch(shell: &mut Shell) {
-    let mut environment = desen_core::engine::default_environment();
+    let mut environment = test_host::environment();
     environment.viewport.width = 320.0;
     environment.viewport.height = 200.0;
     let launch = Launch { seed: 1, environment, storage: Vec::new(), deep_link: None, cursors: Vec::new() };

@@ -8,6 +8,8 @@
 //! name is an engine type; the single letters of 05 §14.3 are type
 //! variables.
 
+use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use crate::types::lower::{NameContext, lower_text};
@@ -134,12 +136,27 @@ fn split_top<'t>(text: &'t str, sep: &str) -> Vec<&'t str> {
     parts
 }
 
-/// Reads a plain type text in the schema's name context.
-pub(crate) fn plain_type(text: &str) -> Option<Type> {
-    lower_text(text.trim(), NameContext::Schema).ok()
+thread_local! {
+    // Schema text is immutable and finite. Parsed types and signatures are
+    // independent of the package being checked; authored types do not enter here.
+    static TYPES: RefCell<BTreeMap<&'static str, Option<Type>>> = const { RefCell::new(BTreeMap::new()) };
+    static SIGNATURES: RefCell<BTreeMap<&'static str, Option<Vec<Overload>>>> = const { RefCell::new(BTreeMap::new()) };
 }
 
-fn param_type(text: &str) -> Option<SigType> {
+/// Reads a plain type text in the schema's name context.
+pub(crate) fn plain_type(text: &'static str) -> Option<Type> {
+    let text = text.trim();
+    TYPES.with(|cache| {
+        if let Some(ty) = cache.borrow().get(text) {
+            return ty.clone();
+        }
+        let ty = lower_text(text, NameContext::Schema).ok();
+        cache.borrow_mut().insert(text, ty.clone());
+        ty
+    })
+}
+
+fn param_type(text: &'static str) -> Option<SigType> {
     let text = text.trim();
     if let Some(name) = text.strip_prefix("lit ") {
         return Some(SigType::Lit(Rc::from(name.trim())));
@@ -158,7 +175,7 @@ fn param_type(text: &str) -> Option<SigType> {
 }
 
 /// Parses one `(params) → result` overload.
-fn overload(text: &str) -> Option<Overload> {
+fn overload(text: &'static str) -> Option<Overload> {
     let text = text.trim();
     let arrow = split_top(text, "→");
     let [params, result] = arrow.as_slice() else { return None };
@@ -184,8 +201,16 @@ fn overload(text: &str) -> Option<Overload> {
 }
 
 /// Parses a signature column: overloads joined by `;`.
-pub(crate) fn signatures(text: &str) -> Option<Vec<Overload>> {
-    split_top(text, ";").into_iter().map(overload).collect()
+pub(crate) fn signatures(text: &'static str) -> Option<Vec<Overload>> {
+    let text = text.trim();
+    SIGNATURES.with(|cache| {
+        if let Some(overloads) = cache.borrow().get(text) {
+            return overloads.clone();
+        }
+        let overloads: Option<Vec<_>> = split_top(text, ";").into_iter().map(overload).collect();
+        cache.borrow_mut().insert(text, overloads.clone());
+        overloads
+    })
 }
 
 /// Whether a type column holds a signature rather than a type.
@@ -205,7 +230,7 @@ pub(crate) enum PayloadField {
 /// `{ value: text, position: (space: SpaceRef) → Point }`; the older names
 /// form (`value cause changed`, `position(space)`) takes its field types
 /// from the event payload tables of spec 06 and schema/03.
-pub(crate) fn payload(event: &str, text: &str) -> Option<Vec<(Rc<str>, PayloadField)>> {
+pub(crate) fn payload(event: &str, text: &'static str) -> Option<Vec<(Rc<str>, PayloadField)>> {
     let text = text.trim();
     if let Some(inner) = text.strip_prefix('{').and_then(|t| t.strip_suffix('}')) {
         let mut fields = Vec::new();

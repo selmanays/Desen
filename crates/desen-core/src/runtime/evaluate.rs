@@ -2,7 +2,7 @@
 
 use crate::eval::{self, Env, EvalResult, Locals};
 use crate::syntax::node::Node;
-use crate::types::{Type, TypeEnv, Zero};
+use crate::types::{Type, TypeEnv};
 use crate::value::Value;
 
 pub(crate) use crate::eval::select::Step;
@@ -30,11 +30,6 @@ pub(crate) fn convert(value: Value, ty: &Type, types: &dyn TypeEnv) -> EvalResul
 /// Whether a value already is a value of the type.
 pub(crate) fn fits(value: &Value, ty: &Type, types: &dyn TypeEnv) -> bool {
     eval::fits(value, ty, types)
-}
-
-/// A zero value as a value (05 §2.3).
-pub(crate) fn zero(zero: &Zero) -> Value {
-    eval::zero(zero)
 }
 
 /// Writes through `steps` below `root` and returns the new root (06 §2.4).

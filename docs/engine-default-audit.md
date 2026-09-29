@@ -1,18 +1,18 @@
 # MVP2 öncesi: engine varsayılanları incelemesi
 
-Tarih: 2026-09-29 · Durum: mimari hata raporu; varsayılan düzeltmesi henüz tamamlanmadı
+Tarih: 2026-09-29 · Durum: inceleme envanteri ve çalışma dalındaki düzeltme
 
-Sayım ilk inceleme anını kaydeder. Sonraki otomatik ayıklama düzeltmesinde yalnız `scroll.virtualization` kaldırıldı; bu, aşağıdaki varsayılanların giderildiği anlamına gelmez.
+Bölüm 2–3 ilk incelemenin bulgularını korur; güncel kodun tarifi değildir. Çalışma dalında 791 şema kaydının default’u `none` oldu. Tek kaldırma, kurucunun onayladığı `scroll.virtualization` oldu. Tamamlanan düzeltme ve doğrulama aşağıdadır.
 
 ## 1. Kesin mimari karar
 
-**Engine’de tasarım değerlerini tamamlayan hiçbir varsayılan olmayacak.** Renk, font, boyut, konum, akış, davranış veya başka bir property için eksik tanımı engine’in seçtiği değerle tamamlamak mimari hatadır. `0`, `false`, `[]` gibi bir değerin “nötr” görünmesi kendiliğinden istisna yaratmaz.
+**Engine’de tasarım değerlerini tamamlayan hiçbir varsayılan olmayacak.** Renk, font, boyut, konum, akış, davranış veya başka bir property için eksik tanımı engine’in seçtiği değerle tamamlamak mimari hatadır. Kurucunun sonraki açıklaması: padding gibi tanımlanmamış sayısal etkiler hesaplamaya sıfır katkı yapar; ham property atanmamış kalır. Ayrıca platformun açıklamadığı ayarlar için çift tıklama/caret/wheel ortak etkileşim sabitlerinin korunması onaylandı. Bunlar renk, font veya mode seçmek için istisna değildir.
 
 Tasarımcıya her seferinde bütün metin property’lerini tek tek ayarlatmak da hedef değil. Kurucunun tarif ettiği ilerideki backend fonksiyonları, metin gibi bir yapı oluşturma işlemini kolaylaştıracak ve değerleri açıkça tanımlayacak. Engine bu tanımları çalıştıracak. Bu kolaylaştırıcı işlevler bu turda geliştirilmiyor.
 
 Template, token, parametre veya başka bir tasarım kaynağında **tasarımcının tanımladığı** değeri çözmek, engine’in kendiliğinden değer seçmesi değildir. Kaynağın gerçekten o alanı sağlaması şarttır. Eksik değer, `false`, sıfır veya boş metinle eşitlenmez.
 
-Bu karar önceki “renk default’ları yanlış, nötr default’lar kalabilir” yorumunun yerini alır. Mevcut spec ve kod bu kararın karşısında doğruluk gerekçesi sayılamaz.
+Tasarım kaynaklarında yazılmış değer, atanmamışlık ve hesaplamadaki sıfır katkı ayrı durumlardır. Mevcut spec ve kod bu kararın karşısında doğruluk gerekçesi sayılamaz.
 
 ## 2. Ölçülen envanter
 
@@ -94,7 +94,7 @@ Bunlar önerilen değerler değildir; kaldırılması veya açık tanım/kaynak 
 | [Scope okumaları](../crates/desen-core/src/runtime/scope.rs) | Readout zorlanmamışsa schema default’una dönülebilen yol var. | “Ölçülmedi/bilinmiyor” durumunu gerçek gözlem gibi sunmama sözleşmesi kurulmalı. |
 | [Instance oluşturma](../crates/desen-core/src/editor/tree.rs) | `instance_arguments`, ana örnek argümanı yoksa `zero_value` ile gerekli argüman başlatabiliyor. | Tasarımdaki değeri kullanma ile engine’in sıfır değer uydurması ayrılmalı; ikincisi eksikliği kapatmamalı. |
 | [Mount](../crates/desen-core/src/runtime/mount.rs) | Parametre/state başlangıcı, tanımlı default ve zero-value yolları. | Tasarımcının açık başlangıç değeri korunmalı; bulunmayan veya başarısız değeri engine tamamlamamalı. Ayrıntılı yollar düzeltmede test edilmeli. |
-| [Runtime spec §17](language/07-runtime.md) | Shell’den gelmeyen kullanıcı ayarları için caret blink, multi-click, scroll-line gibi fallback sabitleri tarifli. | Rapor dışında bırakılmadı. Gerçek platform girdisi yokken ne raporlanacağı ele alınmalı; “platform hissi” adıyla otomatik istisna kabul edilmemeli. |
+| [Runtime spec §17](language/07-runtime.md) | Shell’den gelmeyen kullanıcı ayarları için caret blink, multi-click, scroll-line gibi fallback sabitleri tarifli. | Rapor dışında bırakılmadı. Gerçek platform girdisi yokken ne raporlanacağı ele alınmalı; Kurucu bu alanların ortak etkileşim sabitlerini korumayı ayrıca onayladı; gerçek platform verisi geldiyse o kullanılır. |
 
 Bu kaynaklar ve değerler mevcut kod/metinde görüldü. Her yol için çalışma zamanı senaryosu bu dokümantasyon turunda çalıştırılmadı. **Bütün repo’da başka fallback kalmadığı iddia edilmiyor.** Düzeltmenin ilk kapısı kalan kullanımları çağrı yollarıyla tamamlamak olacak; salt `Default` veya `unwrap_or` metin araması tek başına semantik kanıt değildir.
 
@@ -113,7 +113,7 @@ Birbirine bağlı alanlar [ilişki raporunda](property-relationships.md) 23 doma
 5. **Eksikliği göster:** Engine değer seçmeden tipli diagnostic vermeli. Editör ve ajan aynı sonuca ulaşmalı.
 6. **Çizimi açıkça belirle:** Eksik grubun çizilmemesi veya çalıştırmanın engellenmesi gibi sonuçlar uygulama öncesi netleştirilmeli; sessiz fallback çözüm olarak kullanılamaz.
 
-`none` yazıp sonra başka katmanda onu siyaha, sıfıra, fit’e veya varsayılan fonta çevirmek düzeltme değildir. Eksik tanımın görünür sonucu ve veri modeli katmanlar boyunca korunmalı.
+`none` yazıp sonra başka katmanda onu siyaha, fit’e veya varsayılan fonta çevirmek düzeltme değildir. Eksik tanımın görünür sonucu ve veri modeli katmanlar boyunca korunmalı.
 
 ## 5. MVP2 öncesi düzeltme sırası
 
@@ -138,4 +138,14 @@ Birbirine bağlı alanlar [ilişki raporunda](property-relationships.md) 23 doma
 - Bütün yollar `.dsn`, typed komut, ajan, web/native ve canvas örneklerinde aynı genel kuralları izler.
 - Mevcut otomatik testlerin geçmesi bu mimari kararın karşılandığı şeklinde sunulmaz; ilgili testlerin varsayımları da denetlenir.
 
-**Bu turdaki çıktı yalnız rapordur.** Ürün kodu, schema davranışı, açık uygulamalar ve portlar değiştirilmedi. Bu mimari uyumsuzluklar giderilmeden MVP2’nin property kontrollerini mevcut default modeline göre kurmak yanlış temeli kalıcılaştırır.
+## 7. Tamamlanan düzeltme ve doğrulama
+
+- Schema, resolver, ortam, instance argümanları ve desteklenen çizim yolları eksik tasarım değeri üretmez. Başarısız kazanan ifade daha zayıf kaynakla örtülmez. Gerçek platform veya açık örnek ortamı kullanılır; ürünün hazır headless ortamı kaldırıldı.
+- Gerekli eşlikçiler normatif `requires` metadata’sından okunur; eksiklik R7019 uyarısıdır. İlgili işlem uygulanmaz, diğer geçerli özellikler çalışır. Desteklenmeyen font R7403 verir; sans ile değiştirilmez.
+- Editörün `.dsn` tanımları gereken görünüm ve davranış değerlerini açıkça taşır. Ürün kodunda otomatik property doldurma veya yeni diagnostic arayüzü yoktur.
+- `sh scripts/check.sh` geçti: workspace testleri, üç tam UI yeniden kurma testi, WASM derlemesi ve shell JavaScript kontrolleri. Dört yeni projection regresyonu güncel kodda geçti ve taban commit’te başarısız oldu; ham yokluk ve başarısız kaynak regresyonları da aynı şekilde doğrulandı.
+- Web’de port 8000 üzerinde ve macOS shell’de yeni page/Thing, ad değiştirme, yalnız border genişliği verme ve açık boya/style/alignment ile tamamlama canlı denendi. Web’in mevcut Diagnostics paneli R7019 gösterdi; macOS’un mevcut diagnostic çıktısı aynı uyarıyı verdi. Eksik renk tasarıma yazılmadı.
+- Release ölçümleri: seçim değişimi medyan 5,82 ms (sınır 16), property commit medyan 46,98 ms (sınır 50), editörü yeniden açma 24,95 ms (sınır 100). İlk 52 ms commit ölçümü sonrasında sabit schema tipleri/imzaları için genel checker önbelleği eklendi; bütçe değiştirilmedi.
+- Kurucunun eski 58 adım ve 18 görsel kontrol işareti korundu. Açık değer girişleriyle eklenen yeni insan adımları işaretlenmedi.
+
+Bu sonuç desteklenen MVP alt kümesine aittir. MVP2 kontrolleri ve henüz desteklenmeyen dil özellikleri tamamlanmış sayılmaz. Birleştirme ve MVP2 kurucunun onayını bekler.

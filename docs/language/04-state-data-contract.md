@@ -74,7 +74,7 @@ thing inbox
    - thing'in parent'ından görünen her ad.
 
    Aynı değerde kendisinden sonra gelen bir entry'yi doğrudan ya da bir derived state üzerinden okumak D3113'tür.
-6. **Başarısız default.** Cell type'ının zero value'suyla başlar. Type'ın zero value'su yoksa thing mount edilmez (R7013). Zero value'lar [05](05-expressions-types-functions.md)'te, hata yönetimi [07](07-runtime.md)'dedir.
+6. **Başarısız başlangıç değeri.** Thing mount edilmez ve R7013 verilir; engine type’ın sıfır değerini onun yerine koymaz. Hata yönetimi [07](07-runtime.md)’dedir.
 7. **Yazma.** Cell'e action'lar ([06](06-behavior.md)), iki yönlü bind leaf'leri ve `bind` parameter'ları ([03](03-things.md)) yazar. Satırın thing'indeki ya da lexical bir ancestor'ındaki bir `state.local`'e `$x` ile yazılır ([06](06-behavior.md) §2.4). Başka bir thing'in state'i sadece `@x.$n` ile okunur; `@x.$n` hiçbir zaman lvalue değildir ve onu hedef almak bir parse hatasıdır ([01](01-syntax.md) §6.9, [05](05-expressions-types-functions.md) §6.6).
 8. **`var()` okuyan default.** Default mount anındaki çözülmüş değeri verir. Mode sonradan değişse de cell değişmez (§7.2).
 

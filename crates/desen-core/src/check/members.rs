@@ -1445,7 +1445,7 @@ pub(crate) fn record_entries(value: &Value) -> Option<Vec<(Rc<str>, Value)>> {
 
 /// The value type of a readout: its type, or the result of a
 /// parameterized readout's only signature.
-fn readout_type(text: &str) -> Option<Type> {
+fn readout_type(text: &'static str) -> Option<Type> {
     if !sig::is_signature(text) {
         return sig::plain_type(text);
     }

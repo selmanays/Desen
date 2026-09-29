@@ -78,7 +78,7 @@ const ENGINE_TYPE_TEXTS: &[(&str, &str)] = &[
         "{ path: path, class: leaf | group | alias | mode-group | alternative | readout | handler \
          | declaration | construct | value | function | request, type: text?, default: any, static: boolean, \
          bind: no | held | edge, shorthand: text?, covers: list<path>, composite: list<text>, \
-         activators: list<path>, alternatives: list<symbol>, runtime: no | resolved | effective, \
+         activators: list<path>, requires: list<path>, alternatives: list<symbol>, runtime: no | resolved | effective, \
          animatable: boolean, frame: boolean, layout: boolean, range: text?, key: text?, \
          arguments: list<SchemaArgument>, payload: text?, bubbles: boolean, builtins: list<text>, \
          activation: yes | no | matching-press | inherit, conventions: list<text>, gesture: boolean, \

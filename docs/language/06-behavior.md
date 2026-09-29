@@ -924,7 +924,7 @@ Watcher transaction'ları ve kuyruktaki emit'ler task'larının modality'sini de
 
 ### 7.10 Focus scope'lar
 
-1. **Scope olmak.** `interaction.focus.focus-scope`'un `trap`, `navigation`, `typeahead`, `entry` ya da `restore` leaf'lerinden biri default'undan farklı olan thing bir focus scope'tur. `wrap` sadece ayar yapar, tek başına scope yaratmaz.
+1. **Scope olmak.** `interaction.focus.focus-scope`'un `trap`, `navigation`, `typeahead`, `entry` ya da `restore` leaf’lerinden birinin etkinleşme koşulunu sağlayan thing bir focus scope’tur. Boolean etkinleştirici `true`, mod veya hedef ise açık bir değer ister. `wrap` sadece ayar yapar, tek başına scope yaratmaz.
 2. **Member'lar.** Bir scope'un member'ları, kendileri hariç en yakın focus-scope atası o scope olan focusable thing'lerdir. Üyelik template ve slot sınırlarını geçerek mount'lu ağacı izler. İç içe bir scope'un içindekiler o scope'un member'larıdır; iç scope thing'inin kendisi, focusable ise, dış scope'un member'ıdır.
 3. **Tuşun sunulması.** Navigation tuşları (oklar, Home, End ve typeahead tuşları) önce odaklı thing'i içeren en içteki scope'a sunulur. Bir scope tuşu şu ikisi tutunca kullanır: `navigation`'ı ya da `typeahead`'i o tuşu kapsar; ve member'larından biri odaklı thing ya da onun atasıdır (scope'un o anki konumu). Kullanmazsa tuş bir dıştaki scope'a gider. Arama `trap`'i true olan bir scope'u hiç geçmez.
 4. **Navigation.**

@@ -28,9 +28,7 @@ use desen_shell_macos::text_input::{Range16, TextInputClient};
 /// A package with one line input at the top left of the window.
 const MANIFEST: &str =
     "desen 1\n\npackage test/field\n  version: \"0.0.0\"\n  engine: \"1.0\"\n  entry: home\n";
-const HOME: &str = "thing home\n  geometry.size: fill\n\n  thing field\n    geometry.size.width: 300\n    \
-                    layout.distribution.padding: 4\n    content.text.size: 14\n    input.type: line\n    \
-                    input.value: $text\n    state.local: { $text: text = \"\" }\n";
+const HOME: &str = "thing home\n  geometry.position: relative\n  layout.child.shrink: 1\n  layout.flow: vertical\n  layout.distribution.alignment: stretch\n  layout.distribution.justification: start\n  layout.distribution.distribution: packed\n  geometry.size: fill\n\n  thing field\n    geometry.position: relative\n    geometry.size.height: fit\n    layout.child.shrink: 1\n    content.text.font: sans\n    content.text.weight: 400\n    content.text.alignment: start\n    content.text.vertical-alignment: top\n    content.text.wrapping: words\n    content.text.overflow: visible\n    content.text.fill: #1E1E1E\n    input.editable: true\n    input.keyboard-type: default\n    input.caret.width: 2\n    input.caret.color: #1E1E1E\n    input.placeholder-fill: #00000080\n    content.text.selection.color: #0D99FF40\n    interaction.focus.focusable: auto\n    geometry.size.width: 300\n    layout.distribution.padding: 4\n    content.text.size: 14\n    input.type: line\n    input.value: $text\n    state.local: { $text: text = \"\" }\n";
 
 /// Inside the field.
 const FIELD: (f32, f32) = (100.0, 12.0);

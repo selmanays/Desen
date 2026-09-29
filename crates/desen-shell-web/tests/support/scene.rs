@@ -39,12 +39,11 @@ struct Thing {
     leaves: BTreeMap<&'static str, Value>,
 }
 
-/// Things with fixed leaves; everything else reads its schema default.
+/// Things with explicitly authored test presentation; other leaves read None.
 /// Thing `i` has id `i + 1`.
 #[derive(Default)]
 pub struct Fixed {
     things: Vec<Thing>,
-    defaults: RefCell<BTreeMap<String, Value>>,
     /// Leaf reads so far.
     pub reads: usize,
 }
@@ -61,7 +60,16 @@ impl Fixed {
         each: Option<u32>,
         leaves: &[(&'static str, Value)],
     ) -> ThingId {
-        self.things.push(Thing { parent, each, leaves: leaves.iter().cloned().collect() });
+        let presentation = include_str!("../../../desen-core/tests/fixtures/presentation.properties")
+            .lines()
+            .filter(|line| !line.starts_with('#'))
+            .filter_map(|line| line.split_once(": "))
+            .map(|(path, value)| (path, desen_core::syntax::parse_expr(value).expect("test presentation")));
+        self.things.push(Thing {
+            parent,
+            each,
+            leaves: presentation.chain(leaves.iter().cloned()).collect(),
+        });
         self.things.len() as ThingId
     }
 
@@ -73,16 +81,6 @@ impl Fixed {
 
     pub fn len(&self) -> usize {
         self.things.len()
-    }
-
-    fn default_of(&self, path: &str) -> Value {
-        if let Some(value) = self.defaults.borrow().get(path) {
-            return value.clone();
-        }
-        let default = desen_core::schema::entry(path).map_or("none", |e| e.default);
-        let value = desen_core::syntax::parse_expr(default).unwrap_or(Value::None);
-        self.defaults.borrow_mut().insert(path.to_string(), value.clone());
-        value
     }
 }
 
@@ -100,7 +98,7 @@ impl Scene for Fixed {
         self.reads += 1;
         let path = leaf.path();
         let found = self.things.get(thing as usize - 1).and_then(|t| t.leaves.get(path)).cloned();
-        found.unwrap_or_else(|| self.default_of(path))
+        found.unwrap_or(Value::None)
     }
 
     fn set_readout(&mut self, _geometry: &Geometry<'_>, _thing: ThingId, _path: &str, _value: Value) -> bool {

@@ -11,6 +11,43 @@ fn default_of(leaf: Leaf) -> Value {
 }
 
 #[test]
+fn missing_design_values_stay_absent() {
+    let package = package("s", &[("screens/s.dsn", "thing s\n")]);
+    let mut h = Harness::launch(&package);
+    let s = h.find("screens/s.dsn#s");
+    for path in [
+        "appearance.border.color",
+        "content.text.font",
+        "content.text.size",
+        "geometry.size.width",
+        "layout.flow",
+        "geometry.position.x",
+        "input.readonly",
+        "identity.tags",
+    ] {
+        assert_eq!(h.leaf(s, path), Value::None, "{path} must not be invented");
+    }
+}
+
+#[test]
+fn failed_winning_values_stay_absent_without_falling_through() {
+    let package = package(
+        "s",
+        &[
+            (
+                "screens/s.dsn",
+                "thing s\n\n  thing a\n    structure.instance: base\n    content.text.size: 1 / 0\n",
+            ),
+            ("templates/base.dsn", "thing base\n  structure.template: true\n  content.text.size: 20\n"),
+        ],
+    );
+    let mut h = Harness::launch(&package);
+    let a = h.find("screens/s.dsn#s/a");
+    assert_eq!(h.leaf(a, "content.text.size"), Value::None);
+    assert!(h.diagnostics().iter().any(|d| d.starts_with("R7004")));
+}
+
+#[test]
 fn only_leaves_a_thing_can_assign_get_a_node() {
     let package = package(
         "s",
@@ -71,11 +108,11 @@ fn a_default_read_goes_stale_when_its_thing_unmounts() {
     let s = h.find("screens/s.dsn#s");
     assert_eq!(h.leaf(s, "content.text.value"), Value::text("none"));
     h.click(s);
-    assert_eq!(h.leaf(s, "content.text.value"), Value::text("1"));
+    assert_eq!(h.leaf(s, "content.text.value"), Value::text(""));
     assert!(h.diagnostics().is_empty());
     h.fire(s, "interaction.pointer.double-click", Payload::none());
     assert!(h.rt.find("screens/s.dsn#s/other").is_none());
-    assert_eq!(h.leaf(s, "content.text.value"), Value::text(""), "the failing line gives the default");
+    assert_eq!(h.leaf(s, "content.text.value"), Value::None, "the failing line stays absent");
     let diagnostics = h.diagnostics();
     assert!(diagnostics.iter().any(|d| d.starts_with("R7011")), "{diagnostics:?}");
 }

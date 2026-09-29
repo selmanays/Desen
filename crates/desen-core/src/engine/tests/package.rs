@@ -27,8 +27,17 @@ thing app
 
 /// An engine that loaded and launched the archive of `files`.
 pub(super) fn loaded(files: &[(&str, &[u8])]) -> Engine {
-    let entries =
-        files.iter().map(|(path, bytes)| Entry { path: path.to_string(), bytes: bytes.to_vec() }).collect();
+    let entries = files
+        .iter()
+        .map(|(path, bytes)| Entry {
+            path: path.to_string(),
+            bytes: if path.ends_with(".dsn") {
+                crate::test_design::source(path, std::str::from_utf8(bytes).unwrap()).into_bytes()
+            } else {
+                bytes.to_vec()
+            },
+        })
+        .collect();
     let archive = Archive::from_entries(entries).unwrap().to_bytes();
     let mut engine = Engine::new();
     let load = Load { archive, hash: None, bindings: None };

@@ -19,7 +19,7 @@ use std::rc::Rc;
 
 use super::scope::{Cx, Scope};
 use super::world::{Canvas, G, Site, SlotId};
-use super::{NoHost, Runtime, apply_update, evaluate, globals, mount, props, write_environment};
+use super::{NoHost, Runtime, evaluate, globals, mount, props};
 use crate::base::rng::SplitMix64;
 use crate::base::sha256::{Digest, Sha256};
 use crate::compile::Program;
@@ -30,7 +30,6 @@ use crate::eval::{EvalError, EvalResult, Locals};
 use crate::syntax::document::Package;
 use crate::types::{Type, TypeName};
 use crate::value::{Record, ThingRef, Value};
-use desen_frame::message::EnvironmentValues;
 
 /// How many compiled documents the cache keeps, the most recent first.
 const CACHE_SIZE: usize = 8;
@@ -93,12 +92,12 @@ fn record(fields: Vec<(&str, Value)>) -> Value {
 /// `engine`. Example fields override ambient fields, and scope fields override
 /// the example. The viewport is explicit: it never inherits the calling
 /// engine's window (08 §9.1 item 3). Other missing fields use the calling
-/// engine, or DEFAULT_ENVIRONMENT in a headless call (07 §17).
+/// engine when present; a headless call supplies its own fields (07 §17).
 pub(crate) fn expand(
     document: &Value,
     root: &str,
     scope: &Value,
-    engine: Option<&EnvironmentValues>,
+    engine: &BTreeMap<&'static str, Value>,
 ) -> EvalResult<(Value, u64, Vec<&'static str>)> {
     let _nested = Nested::enter()?;
     #[cfg(test)]
@@ -164,10 +163,21 @@ pub(crate) fn expand(
     if let Some(canvas) = cx.w.canvas.as_mut() {
         canvas.viewport = viewport;
     }
-    let mut environment = engine.cloned().unwrap_or_else(globals::default_environment);
-    apply_update(&mut environment, &example_update);
-    apply_update(&mut environment, &update);
-    write_environment(&mut cx, g, &environment);
+    let mut environment = engine.clone();
+    environment.extend(globals::scope_readouts(&example_environment));
+    environment.extend(globals::scope_readouts(&field(&scope, "environment")));
+    cx.w.environment_fields = environment.clone();
+    for (path, value) in environment {
+        match cx.w.globals.get(path).copied() {
+            Some(cell) => {
+                super::transaction::write_kept(cx.w, g, cell, value);
+            }
+            None => {
+                let cell = g.cell(value);
+                cx.w.globals.insert(path, cell);
+            }
+        }
+    }
     let slot = mount::add_slot(&mut cx, g, None, None, def);
     let node = tree(&mut cx, g, slot, &compiled.diagnostics);
     let reads =

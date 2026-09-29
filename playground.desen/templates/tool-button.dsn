@@ -1,14 +1,22 @@
 thing tool-button
   existence.enabled: $enabled
+  geometry.position: relative
+  geometry.size.width: fit
   geometry.size.height: 32
   layout.distribution.padding.horizontal: 12
+  layout.child.shrink: 1
   appearance.fill.color: $active ? #0D99FF : none
   appearance.border.radius: 6
   content.text.value: $label
+  content.text.font: sans
+  content.text.weight: 400
   content.text.size: 13
+  content.text.alignment: start
   content.text.vertical-alignment: center
   // a disabled button reads so
   content.text.fill: match { $active: #FFFFFF, $enabled: #1E1E1E, _: #B3B3B3 }
+  content.text.wrapping: words
+  content.text.overflow: visible
   interaction.pointer.click: emit press
   interaction.focus.focusable: true
   interaction.cursor: pointer

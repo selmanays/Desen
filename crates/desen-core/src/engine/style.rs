@@ -1,10 +1,10 @@
 //! Resolved property values to the layout and paint input models.
 //!
-//! The runtime resolves every leaf (precedence, spread, defaults, effective
+//! The runtime resolves every leaf (precedence, spread, effective
 //! inheritance); this module only maps those values to the layout `Style`
 //! (schema/01 GEOMETRY, LAYOUT; schema/03 SCROLL) and to paint visuals
 //! (schema/02 APPEARANCE). A leaf is read through `Leaves`, which returns
-//! the resolved value, the schema default when nothing sets it.
+//! the resolved value, or None when no design source sets it.
 
 use desen_frame::Rgba8;
 
@@ -20,6 +20,22 @@ use crate::value::Value;
 /// Reads a thing's resolved leaves.
 pub trait Leaves {
     fn leaf(&mut self, leaf: Leaf) -> Value;
+
+    fn missing(&mut self, _capability: &str, _paths: &[&str]) {}
+
+    fn unsupported(&mut self, _feature: &str) {}
+}
+
+/// Check the schema's requirements against resolved design sources. This
+/// neither writes properties nor chooses replacements for missing values.
+pub fn required(leaves: &mut dyn Leaves, capability: &str) -> bool {
+    let missing = crate::schema::relationships::missing(capability, &mut |leaf| leaves.leaf(leaf));
+    if missing.is_empty() {
+        true
+    } else {
+        leaves.missing(capability, &missing);
+        false
+    }
 }
 
 impl<F: FnMut(Leaf) -> Value> Leaves for F {
@@ -35,17 +51,10 @@ fn symbol(value: &Value) -> Option<&str> {
     }
 }
 
-fn boolean(value: &Value, default: bool) -> bool {
+fn number(value: &Value) -> Option<f64> {
     match value {
-        Value::Boolean(b) => *b,
-        _ => default,
-    }
-}
-
-fn number(value: &Value, default: f64) -> f64 {
-    match value {
-        Value::Number(x) if x.is_finite() => *x,
-        _ => default,
+        Value::Number(value) if value.is_finite() => Some(*value),
+        _ => None,
     }
 }
 
@@ -58,11 +67,11 @@ pub fn length(value: &Value) -> Option<Length> {
     }
 }
 
-fn size(value: &Value) -> SizeValue {
+fn size(value: &Value) -> Option<SizeValue> {
     match value {
-        Value::Symbol(name) if &**name == "fill" => SizeValue::Fill,
-        Value::Symbol(name) if &**name == "fit" => SizeValue::Fit,
-        other => length(other).map_or(SizeValue::Fit, SizeValue::Length),
+        Value::Symbol(name) if &**name == "fill" => Some(SizeValue::Fill),
+        Value::Symbol(name) if &**name == "fit" => Some(SizeValue::Fit),
+        other => length(other).map(SizeValue::Length),
     }
 }
 
@@ -108,26 +117,28 @@ fn tracks(value: &Value) -> Vec<Track> {
     }
 }
 
-fn flow(leaves: &mut dyn Leaves) -> Flow {
-    match symbol(&leaves.leaf(leaf!("layout.flow"))) {
+fn flow(leaves: &mut dyn Leaves) -> Option<Flow> {
+    Some(match symbol(&leaves.leaf(leaf!("layout.flow"))) {
         Some("horizontal") => Flow::Horizontal,
-        Some("wrap") => Flow::Wrap {
+        Some("wrap") if required(leaves, "layout.flow.wrap") => Flow::Wrap {
             line_gap: length(&leaves.leaf(leaf!("layout.flow.wrap.line-gap"))).map(|l| l.px),
             line_alignment: match symbol(&leaves.leaf(leaf!("layout.flow.wrap.line-alignment"))) {
                 Some("center") => LineAlignment::Center,
                 Some("end") => LineAlignment::End,
-                _ => LineAlignment::Start,
+                Some("start") => LineAlignment::Start,
+                _ => return None,
             },
         },
-        Some("grid") => Flow::Grid {
+        Some("grid") if required(leaves, "layout.flow.grid") => Flow::Grid {
             columns: tracks(&leaves.leaf(leaf!("layout.flow.grid.columns"))),
             rows: tracks(&leaves.leaf(leaf!("layout.flow.grid.rows"))),
             row_gap: length(&leaves.leaf(leaf!("layout.flow.grid.row-gap"))).map(|l| l.px),
         },
         Some("overlay") => Flow::Overlay,
         Some("free") => Flow::Free,
-        _ => Flow::Vertical,
-    }
+        Some("vertical") => Flow::Vertical,
+        _ => return None,
+    })
 }
 
 fn direction(value: &Value) -> Option<Direction> {
@@ -148,20 +159,28 @@ pub struct ScrollState {
 
 /// The layout input of one thing. `text` says whether the thing shows text
 /// (its `content.text.value` or a text input), which layout measures.
-pub fn layout_style(leaves: &mut dyn Leaves, scroll_state: ScrollState, text: bool) -> Style {
+pub fn layout_style(
+    leaves: &mut dyn Leaves,
+    scroll_state: ScrollState,
+    text: bool,
+    children: bool,
+) -> Option<Style> {
+    let layout = !children || required(leaves, "layout");
     let mut style = Style::DEFAULT;
-    style.visible = boolean(&leaves.leaf(leaf!("existence.visible")), true);
+    style.visible = !matches!(leaves.leaf(leaf!("existence.visible")), Value::Boolean(false));
     style.position = match symbol(&leaves.leaf(leaf!("geometry.position"))) {
         Some("absolute") => PositionMode::Absolute,
         Some("fixed") => PositionMode::Fixed,
         Some("sticky") => PositionMode::Sticky,
-        _ => PositionMode::Relative,
+        Some("relative") => PositionMode::Relative,
+        None => PositionMode::Unspecified,
+        _ => return None,
     };
     style.x = length(&leaves.leaf(leaf!("geometry.position.x"))).unwrap_or(Length::ZERO);
     style.y = length(&leaves.leaf(leaf!("geometry.position.y"))).unwrap_or(Length::ZERO);
     style.alignment = symbol(&leaves.leaf(leaf!("geometry.position.alignment"))).and_then(align);
-    style.width = size(&leaves.leaf(leaf!("geometry.size.width")));
-    style.height = size(&leaves.leaf(leaf!("geometry.size.height")));
+    style.width = size(&leaves.leaf(leaf!("geometry.size.width"))).unwrap_or(SizeValue::px(0.0));
+    style.height = size(&leaves.leaf(leaf!("geometry.size.height"))).unwrap_or(SizeValue::px(0.0));
     style.min_width = length(&leaves.leaf(leaf!("geometry.size.min.width")));
     style.min_height = length(&leaves.leaf(leaf!("geometry.size.min.height")));
     style.max_width = length(&leaves.leaf(leaf!("geometry.size.max.width")));
@@ -170,7 +189,8 @@ pub fn layout_style(leaves: &mut dyn Leaves, scroll_state: ScrollState, text: bo
         Value::Number(ratio) if ratio.is_finite() && ratio > 0.0 => Some(ratio),
         _ => None,
     };
-    style.flow = flow(leaves);
+    style.flow =
+        if children && layout { flow(leaves).unwrap_or(Flow::Unspecified) } else { Flow::Unspecified };
     style.direction = direction(&leaves.leaf(leaf!("layout.direction")));
     let pad = |leaves: &mut dyn Leaves, edge: Leaf| length(&leaves.leaf(edge)).map_or(0.0, |l| l.px);
     style.padding = Padding {
@@ -180,56 +200,76 @@ pub fn layout_style(leaves: &mut dyn Leaves, scroll_state: ScrollState, text: bo
         start: pad(leaves, leaf!("layout.distribution.padding.start")),
     };
     style.gap = length(&leaves.leaf(leaf!("layout.distribution.gap"))).map_or(0.0, |l| l.px);
-    style.align_children = match symbol(&leaves.leaf(leaf!("layout.distribution.alignment"))) {
-        Some("start") => Alignment::Start,
-        Some("center") => Alignment::Center,
-        Some("end") => Alignment::End,
-        Some("baseline") => Alignment::Baseline,
-        _ => Alignment::Stretch,
-    };
-    style.justification = match symbol(&leaves.leaf(leaf!("layout.distribution.justification"))) {
-        Some("center") => Justification::Center,
-        Some("end") => Justification::End,
-        _ => Justification::Start,
-    };
-    style.distribution = match symbol(&leaves.leaf(leaf!("layout.distribution.distribution"))) {
-        Some("space-between") => Distribution::SpaceBetween,
-        Some("space-around") => Distribution::SpaceAround,
-        Some("space-evenly") => Distribution::SpaceEvenly,
-        _ => Distribution::Packed,
-    };
-    style.grow = number(&leaves.leaf(leaf!("layout.child.grow")), 0.0);
-    style.shrink = number(&leaves.leaf(leaf!("layout.child.shrink")), 1.0);
+    let arranged = !matches!(style.flow, Flow::Unspecified | Flow::Free);
+    if arranged && !required(leaves, "layout.distribution") {
+        style.flow = Flow::Unspecified;
+    } else if arranged {
+        style.align_children = match symbol(&leaves.leaf(leaf!("layout.distribution.alignment"))) {
+            Some("start") => Alignment::Start,
+            Some("center") => Alignment::Center,
+            Some("end") => Alignment::End,
+            Some("baseline") => Alignment::Baseline,
+            Some("stretch") => Alignment::Stretch,
+            _ => return None,
+        };
+        style.justification = match symbol(&leaves.leaf(leaf!("layout.distribution.justification"))) {
+            Some("center") => Justification::Center,
+            Some("end") => Justification::End,
+            Some("start") => Justification::Start,
+            _ => return None,
+        };
+        style.distribution = match symbol(&leaves.leaf(leaf!("layout.distribution.distribution"))) {
+            Some("space-between") => Distribution::SpaceBetween,
+            Some("space-around") => Distribution::SpaceAround,
+            Some("space-evenly") => Distribution::SpaceEvenly,
+            Some("packed") => Distribution::Packed,
+            _ => return None,
+        };
+    }
+    style.grow = number(&leaves.leaf(leaf!("layout.child.grow"))).unwrap_or(0.0);
+    style.shrink = number(&leaves.leaf(leaf!("layout.child.shrink"))).unwrap_or(0.0);
     style.basis = length(&leaves.leaf(leaf!("layout.child.basis")));
     style.span_columns =
-        number(&leaves.leaf(leaf!("layout.child.span.columns")), 1.0).clamp(1.0, 1000.0) as u32;
-    style.span_rows = number(&leaves.leaf(leaf!("layout.child.span.rows")), 1.0).clamp(1.0, 1000.0) as u32;
-    style.order = number(&leaves.leaf(leaf!("layout.child.order")), 0.0);
-    let scrollable = boolean(&leaves.leaf(leaf!("scroll.scrollable")), false);
+        number(&leaves.leaf(leaf!("layout.child.span.columns"))).unwrap_or(0.0).clamp(1.0, 1000.0) as u32;
+    style.span_rows =
+        number(&leaves.leaf(leaf!("layout.child.span.rows"))).unwrap_or(0.0).clamp(1.0, 1000.0) as u32;
+    style.order = number(&leaves.leaf(leaf!("layout.child.order"))).unwrap_or(0.0);
+    let scrollable = matches!(leaves.leaf(leaf!("scroll.scrollable")), Value::Boolean(true));
     // A scroller always clips (S5).
-    style.clipping = scrollable || boolean(&leaves.leaf(leaf!("appearance.clipping")), false);
-    if scrollable {
-        let zoom_min = number(&leaves.leaf(leaf!("scroll.zoom.min")), 1.0);
-        let zoom_max = number(&leaves.leaf(leaf!("scroll.zoom.max")), 1.0);
+    style.clipping = scrollable || matches!(leaves.leaf(leaf!("appearance.clipping")), Value::Boolean(true));
+    if scrollable && required(leaves, "scroll") {
+        let zoom_value = number(&leaves.leaf(leaf!("scroll.zoom.value")));
+        let min = number(&leaves.leaf(leaf!("scroll.zoom.min")));
+        let max = number(&leaves.leaf(leaf!("scroll.zoom.max")));
+        let zooming = zoom_value.is_some() || min.is_some() || max.is_some();
+        let complete = !zooming || required(leaves, "scroll.zoom");
+        let (zoom, zoom_min, zoom_max) = if zooming && complete {
+            (scroll_state.zoom.or(zoom_value)?, min?, max?)
+        } else {
+            // No zoom operation: coordinates retain their scale.
+            (1.0, 1.0, 1.0)
+        };
         style.scroll = Some(Scroll {
             axis: match symbol(&leaves.leaf(leaf!("scroll.axis"))) {
                 Some("horizontal") => ScrollAxis::Horizontal,
                 Some("both") => ScrollAxis::Both,
-                _ => ScrollAxis::Vertical,
+                Some("vertical") => ScrollAxis::Vertical,
+                _ => return None,
             },
             offset: scroll_state.offset,
-            zoom: scroll_state.zoom.unwrap_or_else(|| number(&leaves.leaf(leaf!("scroll.zoom.value")), 1.0)),
+            zoom,
             zoom_min,
             zoom_max,
             pan_bounds: match symbol(&leaves.leaf(leaf!("scroll.pan.bounds"))) {
                 Some("unbounded") => PanBounds::Unbounded,
-                _ => PanBounds::Content,
+                Some("content") => PanBounds::Content,
+                _ => return None,
             },
         });
     }
     style.text_input = matches!(symbol(&leaves.leaf(leaf!("input.type"))), Some("line" | "multiline"));
     style.content = if text || style.text_input { Content::Text } else { Content::None };
-    style
+    Some(style)
 }
 
 /// An RGBA8 from a `color` value.
@@ -285,20 +325,26 @@ pub fn visuals(leaves: &mut dyn Leaves, rtl: bool, width: f64, height: f64) -> V
     } else {
         Sides { top, right: end, bottom, left: start }
     };
-    let border = if widths.top > 0.0 || widths.right > 0.0 || widths.bottom > 0.0 || widths.left > 0.0 {
-        solid_paint(&leaves.leaf(leaf!("appearance.border.color"))).map(|paint| Border {
-            widths,
-            paint,
-            style: match symbol(&leaves.leaf(leaf!("appearance.border.style"))) {
-                Some("dashed") => desen_frame::BorderStyle::Dashed,
-                Some("dotted") => desen_frame::BorderStyle::Dotted,
-                _ => desen_frame::BorderStyle::Solid,
-            },
-            placement: match symbol(&leaves.leaf(leaf!("appearance.border.alignment"))) {
-                Some("center") => BorderPlacement::Center,
-                Some("outside") => BorderPlacement::Outside,
-                _ => BorderPlacement::Inside,
-            },
+    let border = if (widths.top > 0.0 || widths.right > 0.0 || widths.bottom > 0.0 || widths.left > 0.0)
+        && required(leaves, "appearance.border")
+    {
+        solid_paint(&leaves.leaf(leaf!("appearance.border.color"))).and_then(|paint| {
+            Some(Border {
+                widths,
+                paint,
+                style: match symbol(&leaves.leaf(leaf!("appearance.border.style"))) {
+                    Some("dashed") => desen_frame::BorderStyle::Dashed,
+                    Some("dotted") => desen_frame::BorderStyle::Dotted,
+                    Some("solid") => desen_frame::BorderStyle::Solid,
+                    _ => return None,
+                },
+                placement: match symbol(&leaves.leaf(leaf!("appearance.border.alignment"))) {
+                    Some("center") => BorderPlacement::Center,
+                    Some("outside") => BorderPlacement::Outside,
+                    Some("inside") => BorderPlacement::Inside,
+                    _ => return None,
+                },
+            })
         })
     } else {
         None
@@ -307,9 +353,9 @@ pub fn visuals(leaves: &mut dyn Leaves, rtl: bool, width: f64, height: f64) -> V
         fill_color: color(&leaves.leaf(leaf!("appearance.fill.color"))),
         radii,
         border,
-        clipping: boolean(&leaves.leaf(leaf!("appearance.clipping")), false)
-            || boolean(&leaves.leaf(leaf!("scroll.scrollable")), false),
-        opacity: number(&leaves.leaf(leaf!("existence.opacity")), 1.0).clamp(0.0, 1.0),
+        clipping: matches!(leaves.leaf(leaf!("appearance.clipping")), Value::Boolean(true))
+            || matches!(leaves.leaf(leaf!("scroll.scrollable")), Value::Boolean(true)),
+        opacity: number(&leaves.leaf(leaf!("existence.opacity"))).map_or(1.0, |v| v.clamp(0.0, 1.0)),
     }
 }
 
@@ -321,15 +367,14 @@ mod tests {
 
     use crate::value::Color;
 
-    /// Leaves from a map, with the schema defaults for everything else.
+    /// Leaves from an explicitly authored test presentation.
     fn leaves(values: &[(&str, Value)]) -> impl FnMut(Leaf) -> Value + use<> {
-        let map: BTreeMap<String, Value> = values.iter().map(|(k, v)| (k.to_string(), v.clone())).collect();
-        move |leaf: Leaf| {
-            map.get(leaf.path()).cloned().unwrap_or_else(|| {
-                let default = leaf.entry().map_or("none", |e| e.default);
-                crate::syntax::parse_expr(default).unwrap_or(Value::None)
-            })
-        }
+        let map: BTreeMap<String, Value> = crate::test_design::presentation()
+            .into_iter()
+            .map(|(k, v)| (k.to_string(), v))
+            .chain(values.iter().map(|(k, v)| (k.to_string(), v.clone())))
+            .collect();
+        move |leaf: Leaf| map.get(leaf.path()).cloned().unwrap_or(Value::None)
     }
 
     fn sym(name: &str) -> Value {
@@ -337,9 +382,13 @@ mod tests {
     }
 
     #[test]
-    fn defaults_give_the_default_style() {
-        let style = layout_style(&mut leaves(&[]), ScrollState::default(), false);
-        assert_eq!(style, Style::DEFAULT);
+    fn absent_properties_add_no_size_or_arrangement() {
+        let style = layout_style(&mut |_: Leaf| Value::None, ScrollState::default(), false, true);
+        let style = style.unwrap();
+        assert_eq!((style.width, style.height), (SizeValue::px(0.0), SizeValue::px(0.0)));
+        assert_eq!(style.position, PositionMode::Unspecified);
+        assert_eq!(style.flow, Flow::Unspecified);
+        assert_eq!(style.padding, Padding::all(0.0));
     }
 
     #[test]
@@ -354,7 +403,7 @@ mod tests {
             ("layout.distribution.padding.bottom", Value::Number(4.0)),
             ("layout.distribution.padding.start", Value::Number(4.0)),
         ]);
-        let style = layout_style(&mut toolbar, ScrollState::default(), false);
+        let style = layout_style(&mut toolbar, ScrollState::default(), false, true).unwrap();
         assert_eq!(style.y, Length::px(-16.0));
         assert_eq!(style.alignment, Some(Align::Bottom));
         assert_eq!(style.flow, Flow::Horizontal);
@@ -374,7 +423,8 @@ mod tests {
             ("scroll.zoom.max", Value::Number(8.0)),
             ("scroll.pan.bounds", sym("unbounded")),
         ]);
-        let style = layout_style(&mut workspace, ScrollState { offset: None, zoom: Some(2.0) }, false);
+        let style =
+            layout_style(&mut workspace, ScrollState { offset: None, zoom: Some(2.0) }, false, true).unwrap();
         assert_eq!(style.width, SizeValue::Fill);
         assert_eq!(style.height, SizeValue::Length(Length { px: -16.0, percent: 100.0 }));
         assert_eq!(style.flow, Flow::Free);
@@ -389,10 +439,12 @@ mod tests {
 
     #[test]
     fn text_and_inputs_are_measured() {
-        let style = layout_style(&mut leaves(&[("input.type", sym("line"))]), ScrollState::default(), false);
+        let style =
+            layout_style(&mut leaves(&[("input.type", sym("line"))]), ScrollState::default(), false, true)
+                .unwrap();
         assert!(style.text_input);
         assert_eq!(style.content, Content::Text);
-        let label = layout_style(&mut leaves(&[]), ScrollState::default(), true);
+        let label = layout_style(&mut leaves(&[]), ScrollState::default(), true, true).unwrap();
         assert_eq!(label.content, Content::Text);
     }
 

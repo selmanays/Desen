@@ -13,8 +13,7 @@ use super::{
 use crate::check::locate::member_identity;
 use crate::syntax::document::{DesignPage, Member, Package, Thing, ThingId, ThingTree};
 use crate::syntax::node::{DeclEntry, Node};
-use crate::types::{Zero, zero_value};
-use crate::value::{Color, Record, Value};
+use crate::value::Value;
 
 pub(crate) fn page<'d>(document: &'d Package, page: &Page) -> Option<&'d DesignPage> {
     (page.kind == PageKind::Page).then(|| document.pages.get(&page.name)).flatten()
@@ -417,9 +416,9 @@ impl Edit {
 
     /// `set(structure.instance, T)` also writes an argument for each
     /// required parameter of T that has none (08 §8.3 item 8): the field of
-    /// T's main example's arguments, or the type's zero value when there is no
-    /// field or the instance is recursive. A `bind` parameter, even one the
-    /// example has a field for, and one with neither need the value builder
+    /// T's main example's explicit argument field. Recursive instances use
+    /// the same rule. A `bind` parameter, or one without an example value,
+    /// needs the value builder
     /// to make their arguments together with the command's value (item
     /// 8.2). A single value cannot carry them, so the command is refused
     /// rather than leaving the instance without them (D3001, 08 §8.4 item
@@ -432,9 +431,6 @@ impl Edit {
         let parameters = parameters(root);
         let example =
             root.property("structure.example").map(|m| main_arguments(&m.value)).unwrap_or_default();
-        let recursive = tree(&self.document, thing).is_some_and(|tree| role(tree, "template"))
-            && names::reaches(&self.document, template, &thing.path[0]);
-        let types = crate::check::package_types(&self.document);
         let mut written = Vec::new();
         let mut unbuilt = Vec::new();
         {
@@ -446,25 +442,11 @@ impl Edit {
                 }
                 let field = example
                     .iter()
-                    .filter(|_| !recursive)
                     .find(|(field, value)| **field == *name && !value.is_none())
                     .map(|(_, value)| value.clone());
                 // A `bind` argument is an lvalue, never the example's field
-                // or a zero value (item 8.2).
-                let value = if bind(&entry) {
-                    None
-                } else {
-                    field.or_else(|| {
-                        entry
-                            .ty
-                            .as_ref()
-                            .and_then(|ty| {
-                                crate::types::lower::lower(ty, crate::types::lower::NameContext::Package).ok()
-                            })
-                            .and_then(|ty| zero_value(&ty, &types))
-                            .and_then(|zero| zero_value_of(&zero))
-                    })
-                };
+                // value (item 8.2).
+                let value = if bind(&entry) { None } else { field };
                 match value {
                     Some(value) => {
                         host.arguments.insert(name.clone(), Member::new(value));
@@ -806,33 +788,4 @@ pub(crate) fn required(entry: &DeclEntry) -> bool {
     }
     !matches!(ty.and_then(Value::as_node), Some(Node::TOptional { .. }))
         && !matches!(ty.and_then(Value::as_node), Some(Node::TBuiltin { name, .. }) if &**name == "none")
-}
-
-/// A zero value as a document value (05 §2.3); a `time` is the constant
-/// call that makes it (08 §2.2 item 3). `none` is never a whole argument.
-fn zero_value_of(zero: &Zero) -> Option<Value> {
-    Some(match zero {
-        Zero::False => Value::Boolean(false),
-        Zero::Zero => Value::Number(0.0),
-        Zero::Duration => Value::Duration(0.0),
-        Zero::Angle => Value::Angle(0.0),
-        Zero::Flex => Value::Flex(0.0),
-        Zero::Color => Value::Color(Color { r: 0, g: 0, b: 0, a: 0 }),
-        Zero::Time => crate::syntax::node::expr(Node::Call {
-            function: Rc::from("time"),
-            args: vec![Value::text("1970-01-01T00:00:00Z")],
-        }),
-        Zero::EmptyText => Value::text(""),
-        Zero::EmptyList => Value::list(Vec::new()),
-        Zero::EmptyMap => Value::record(Record::new()),
-        Zero::None => return None,
-        Zero::Symbol(name) => Value::Symbol(name.clone()),
-        Zero::Record(fields) => {
-            let mut record = Record::new();
-            for (name, field) in fields {
-                record.insert(name.clone(), zero_value_of(field).unwrap_or(Value::None));
-            }
-            Value::record(record)
-        }
-    })
 }

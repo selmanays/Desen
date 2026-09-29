@@ -404,6 +404,8 @@ def parse_tags(row):
             tags.take("since", inner[len("since "):].strip(), start, end)
         elif inner.startswith("shorthand "):
             tags.take("shorthand", inner[len("shorthand "):], start, end)
+        elif inner.startswith("requires: "):
+            tags.take("requires", inner[len("requires: "):], start, end)
         elif inner.startswith("activators: "):
             tags.take("activators", inner[len("activators: "):], start, end)
         elif inner.startswith("alternatives: "):
@@ -432,6 +434,9 @@ def parse_tags(row):
         elif rest.startswith("composite: "):
             end = clause_end(text, start, top)
             tags.take("composite", text[start + len("composite: "):end], start, end)
+        elif rest.startswith("requires: "):
+            end = clause_end(text, start, top)
+            tags.take("requires", text[start + len("requires: "):end], start, end)
         elif rest.startswith("activators: "):
             end = clause_end(text, start, top)
             tags.take("activators", text[start + len("activators: "):end], start, end)
@@ -577,7 +582,7 @@ def map_rows(rows, functions, conventions):
             "static": "static" in tags.flags,
             "bind": tags.values.get("bind", "no"),
             "shorthand": None, "covers_names": [], "covers": [],
-            "composite": [], "activators_names": [], "activators": [],
+            "composite": [], "activators_names": [], "activators": [], "requires": [],
             "alternatives": [],
             "runtime": "resolved" if cls in ("leaf", "mode-group", "readout") else "no",
             "animatable": None,
@@ -628,6 +633,8 @@ def map_rows(rows, functions, conventions):
                 e["covers_names"] = names_list(parts[1])
         if "composite" in tags.values:
             e["composite"] = names_list(tags.values["composite"])
+        if "requires" in tags.values:
+            e["requires"] = names_list(tags.values["requires"])
         if "activators" in tags.values:
             e["activators_names"] = names_list(tags.values["activators"])
         if "alternatives" in tags.values:
@@ -826,6 +833,7 @@ def render(entries):
             ("covers", rs_list(e["covers"])),
             ("composite", rs_list(e["composite"])),
             ("activators", rs_list(e["activators"])),
+            ("requires", rs_list(e["requires"])),
             ("alternatives", rs_list(e["alternatives"])),
             ("runtime", {"no": "Runtime::No", "resolved": "Runtime::Resolved", "effective": "Runtime::Effective"}[
                 e["runtime"]]),

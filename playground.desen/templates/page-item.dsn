@@ -1,6 +1,12 @@
 // One row of the Pages panel. A page is open or not; it is never selected like a thing (08 §8.2).
 thing page-item
+  geometry.position: relative
+  geometry.size: fit
   layout.flow: horizontal
+  layout.distribution.alignment: stretch
+  layout.distribution.justification: start
+  layout.distribution.distribution: packed
+  layout.child.shrink: 1
   appearance.fill.color: $current ? #DCEEFF : none
   appearance.border.radius: 4
   events.custom: [press, remove]
@@ -14,13 +20,21 @@ thing page-item
   ]
 
   thing name
+    geometry.position: relative
     geometry.size.width: fill
+    geometry.size.height: fit
     layout.distribution.padding.horizontal: 8
     layout.distribution.padding.vertical: 4
+    layout.child.shrink: 1
     content.text.value: $label
+    content.text.font: sans
     content.text.weight: $current ? 600 : 400
     content.text.size: 12
+    content.text.alignment: start
+    content.text.vertical-alignment: top
     content.text.fill: #1E1E1E
+    content.text.wrapping: words
+    content.text.overflow: visible
     interaction.pointer.click: emit press
     interaction.focus.focusable: true
     interaction.cursor: pointer
@@ -30,11 +44,20 @@ thing page-item
   // deleting a page asks once more, since there is no undo; the question goes with the row when another page opens
   thing remove
     existence.mounted: $removable
+    geometry.position: relative
+    geometry.size: fit
     layout.distribution.padding.horizontal: 8
     layout.distribution.padding.vertical: 4
+    layout.child.shrink: 1
     content.text.value: $asking ? "Delete" : "×"
+    content.text.font: sans
+    content.text.weight: 400
     content.text.size: 12
+    content.text.alignment: start
+    content.text.vertical-alignment: top
     content.text.fill: $asking ? #F24822 : #6B6B6B
+    content.text.wrapping: words
+    content.text.overflow: visible
     interaction.pointer.click: if $asking then emit remove else set $asking = true
     interaction.focus.focusable: true
     interaction.cursor: pointer

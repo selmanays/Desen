@@ -243,7 +243,7 @@ EnvironmentValues = the fields of desen::Environment
 ```
 
 1. `launch` bu değerlerin tamamını taşır. Sonraki `environment` mesajları sadece değişen alanları taşır.
-2. `desen::Environment`'ın alanları [05](05-expressions-types-functions.md)'te, onları okuyan readout'lar [schema/05](schema/05-motion-responsive-system-structure.md)'te, varsayılan değerleri DEFAULT_ENVIRONMENT olarak [07](07-runtime.md)'dedir.
+2. `desen::Environment`'ın alanları [05](05-expressions-types-functions.md)'te, onları okuyan readout'lar [schema/05](schema/05-motion-responsive-system-structure.md)'te, eksik alan ve açık ortam kuralları [07](07-runtime.md)'dedir.
 3. `preference.locale`'i shell bir BCP 47 metni olarak gönderir. Core onu canonical bir tag'e çevirir; parse edilemeyen bir değer `en` olur. Formatlama locale'i her zaman bu değerdir; ayrılmış bir `locale` mode axis'i yoktur ve mode'lar onu değiştirmez ([04](04-state-data-contract.md) §7).
 4. **Platform ayarları.** Environment işletim sisteminin kullanıcı ayarlarını da taşır: double-click aralığı, key repeat, caret blink ve scroll satır boyu gibi. Web shell tarayıcının, native shell'ler işletim sisteminin açtığı değerleri gönderir. Shell'in okuyamadığı bir ayarın değeri yoktur; core onun yerine engine sabitini kullanır. Alanlar ve fallback sabitleri [07](07-runtime.md) §17'dedir. Ayarlar mesaj akışında taşındığı için replay'ler deterministik kalır ([07](07-runtime.md) §14).
    - **macOS.** `multi-click` `NSEvent.doubleClickInterval`'dan, `key-repeat` `keyRepeatDelay` ve `keyRepeatInterval`'dan gelir (ms). `caret-blink` kullanıcının ayarladığı `NSTextInsertionPointBlinkPeriodOn` ve `…Off`'tan gelir: biri varsa o, ikisi varsa ortalamaları; `Off` 0 ise 0'dır, hiçbiri yoksa `none`. `scroll-line` `none`'dır.

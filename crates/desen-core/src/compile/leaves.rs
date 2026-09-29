@@ -18,12 +18,11 @@ pub enum Source {
     Spread(LayerKind),
 }
 
-/// The leaves a thing of a definition takes a value for from somewhere
-/// other than the schema default, each with its sources strongest first
+/// The leaves that can receive values, each with its sources strongest first
 /// (03 §11.1–§11.2): the thing's own lines by coverage, its own spread,
 /// then the template root's lines and spread. A bind leaf is among them
 /// even without a source, as the engine may hold its value (schema/00
-/// §9.2). Every other leaf reads its schema default for as long as the
+/// §9.2). Every other leaf reads `Value::None` for as long as the
 /// thing stays mounted.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct LeafSources {
@@ -81,7 +80,7 @@ impl LeafSources {
     }
 
     /// The leaf's place among these leaves: `None` for a leaf that reads
-    /// its schema default.
+    /// `Value::None`.
     pub fn slot(&self, leaf: Leaf) -> Option<usize> {
         self.leaves.binary_search(&leaf).ok()
     }
@@ -94,7 +93,7 @@ impl LeafSources {
     }
 
     /// The sources of a leaf, strongest first; none for a leaf that reads
-    /// its schema default and for an unassigned bind leaf.
+    /// `Value::None` and for an unassigned bind leaf.
     pub fn of(&self, leaf: Leaf) -> &[Source] {
         self.slot(leaf).map_or(&[], |slot| self.sources(slot))
     }

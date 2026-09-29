@@ -107,8 +107,12 @@ fn nest_template() -> String {
     let mut text = String::from("thing nest\n  structure.template: true\n");
     let mut indent = String::from("  ");
     for child in ["a", "b", "c", "d", "inner"] {
-        for line in ["layout.flow: wrap", "layout.distribution.padding: 1", "appearance.fill.color: #FFFFFF"]
-        {
+        for line in [
+            "layout.flow: wrap",
+            "layout.flow.wrap.line-alignment: start",
+            "layout.distribution.padding: 1",
+            "appearance.fill.color: #FFFFFF",
+        ] {
             text += &format!("{indent}{line}\n");
         }
         text += &format!("\n{indent}thing {child}\n");
@@ -129,9 +133,10 @@ fn a_package_that_reaches_the_depth_limit_runs_on_the_web_stack() {
             ("templates/nest.dsn", template.as_str()),
             ("screens/home.dsn", "thing home\n  thing top\n    structure.instance: nest\n"),
         ];
-        let entries = files
-            .iter()
-            .map(|(path, text)| Entry { path: path.to_string(), bytes: text.as_bytes().to_vec() });
+        let entries = files.iter().map(|(path, text)| Entry {
+            path: path.to_string(),
+            bytes: crate::test_design::source(path, text).into_bytes(),
+        });
         let archive = Archive::from_entries(entries.collect()).unwrap().to_bytes();
         let mut engine = Engine::new();
         let load = Load { archive, hash: None, bindings: None };
