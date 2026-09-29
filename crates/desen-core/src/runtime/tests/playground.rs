@@ -220,7 +220,7 @@ fn launch_opens_the_entry_page_and_lists_every_page() {
 /// main example, `empty`, its Pages and Layers list nothing and its board
 /// draws nothing. Its `in-use` example shows a sample project held in its
 /// state, a presentation that opens nothing (03 §6 item 8): its Pages list
-/// the sample's two pages, not the editor's seven, and its board draws the
+/// the sample's two pages, not the editor's nine, and its board draws the
 /// sample's screen. No node reports a diagnostic, R7213 (07 §16
 /// EMBED_DEPTH) among them.
 #[test]

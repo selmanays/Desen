@@ -369,11 +369,11 @@ fn the_scripts_rows_are_the_running_playgrounds() {
         .expect("the entry screen has an instance");
     let shown = |session: &Session| -> Vec<String> {
         session
-            .find_all(|i| i.contains("/properties-panel/row[") && i.ends_with(']'))
+            .find_all(|i| i.contains("/properties-panel/.row[") && i.ends_with(']'))
             .into_iter()
             .map(|t| {
                 let identity = session.engine.identity(t).unwrap().to_string();
-                let at = identity.rfind("/properties-panel/row").unwrap() + "/properties-panel/row".len();
+                let at = identity.rfind("/properties-panel/.row").unwrap() + "/properties-panel/.row".len();
                 identity[at..].to_string()
             })
             .collect()

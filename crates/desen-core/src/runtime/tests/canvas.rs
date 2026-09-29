@@ -387,8 +387,10 @@ fn the_properties_panel_example_shows_a_selected_things_rows() {
     let name = node(&root, &format!("{panel}/name/.field"));
     assert_eq!(property(&name, "input.value"), Some(text("featured")));
     let rows = copies(&root, &format!("{panel}/row["));
-    let labels: Vec<Option<Value>> =
-        rows.iter().map(|r| property(&node(&root, &format!("{}/.name", id(r))), "content.text.value")).collect();
+    let labels: Vec<Option<Value>> = rows
+        .iter()
+        .map(|r| property(&node(&root, &format!("{}/.name", id(r))), "content.text.value"))
+        .collect();
     let expected = [
         "title",
         "geometry.size.width",
