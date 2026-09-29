@@ -862,8 +862,8 @@ Her komut parametresinin değeri, engine'in o anki belgeden ve `data.schema`'dan
 2. **Seçiciler.** Tasarımcı Desen dilini görmez. Desen Editor'de bir satırın değeri §8.5–§8.6'nın option set'lerinden kurulan seçicilerle girilir ([agent.md](../agent.md) madde 10).
 3. **Geçici text input.** Canonical Desen metni gösteren text input'lar sadece geçici MVP yüzeyidir ([mvp.md](../mvp.md)). Orada satırın input'u değerin tek satırlık canonical metnini gösterir: `format-value(key, value, true)`. Atanmamış bir satırın input'u boştur. Satır, input'un `input.commit` event'iyle değer atar ([06](06-behavior.md) §9.3):
    - boş metin ya da `none`: `remove`;
-   - aksi halde metin `parse-value(key, text)` ile okunur ve `set` edilir;
-   - reddedilen bir komutun diagnostic'leri satırın altında görünür ve hiçbir şey yazılmaz.
+   - aksi halde metin `check-value(key, text)` ile okunur ve kontrol edilir ([05](05-expressions-types-functions.md) §15.9); hata yoksa `set` edilir;
+   - `check-value`'nun hataları ya da reddedilen komutun diagnostic'leri (§8.4 madde 1) satırın altında görünür ve hiçbir şey yazılmaz.
 
    | Satır | Input |
    |---|---|
