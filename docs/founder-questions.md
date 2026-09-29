@@ -313,3 +313,9 @@ Tasarım [performance.md](performance.md)'dedir.
 ### Yerleşimde tanımsız etki ile zorunlu değer ayrımı — yanıt bekliyor
 
 Padding hiç yazılmadığında padding etkisi uygulanmayacak mı, yoksa Thing’in yerleşebilmesi için açıkça `padding: 0` da mı gerekecek? Öneri: atanmamış değer atanmamış kalır; yalnız etkin özelliğin zorunlu ilişkisi eksikse uyarı verir. Bu seçim her Thing’in gerekli alanlarını etkilediği için kurucuya soruldu. Henüz kabul edilmiş bir karar değildir. Varsayılan kaldırma taslağı ayrı tutuluyor; çalışan branch’e tamamlanmış düzeltme olarak eklenmedi.
+
+### Border girişinin altında görünen hata
+
+**Soru.** Kurucu boş bir Thing'de `appearance.border` alanına `1` yazınca hata metninin Properties panelinde görünmesini diagnostic penceresi kararıyla karşılaştırdı.
+
+**Tespit.** Bu giriş D2406 tip hatasıdır: `appearance.border` bir kayıt alır; sayısal genişlik `appearance.border.width: 1` veya `appearance.border: { width: 1 }` ile yazılır. Engine'in `check-value` fonksiyonu diagnostic'i sonuç değeri olarak döndürür; mevcut `property-row.dsn` bunu alanın altında gösterir ve hatalı girişi belgeye yazmaz ([mvp.md](mvp.md) §8). Bu sonuç runtime diagnostic çıkışına gönderilmez. Geçerli bir genişliğin yanında boyanın eksik kalmasını bildirecek genel ilişki uyarısı henüz çalışan sürümde uygulanmamıştır. Bu tespit ürün davranışını değiştirmez; eksik ilişki için yukarıdaki engine uyarısı kararı geçerlidir.
