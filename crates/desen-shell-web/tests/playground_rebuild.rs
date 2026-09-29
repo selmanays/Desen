@@ -85,14 +85,15 @@ fn steps() -> &'static [Step] {
 /// P1–P3: K is canonical (as `roundtrip.rs::playground_is_canonical` also
 /// holds), `desen check` finds nothing in it, and each thing's lines of a
 /// shorthand group are already their minimal cover (08 §8.10 item 4): the
-/// editor, writing any of them again, writes the thing's lines as they are.
+/// editor, writing any of them again with K's notes stripped, as the
+/// rebuild writes them, writes the thing's lines as they are.
 #[test]
 fn the_answer_key_is_canonical_checked_and_minimally_covered() {
     let files = answer_key();
     let bytes: Vec<(String, Vec<u8>)> = files.iter().map(|(p, c)| (p.clone(), c.bytes().to_vec())).collect();
     let (package, diagnostics) = desen_core::check::check_files(&bytes);
     assert!(diagnostics.is_empty(), "P2: `desen check` finds nothing: {diagnostics:#?}");
-    let package = package.unwrap();
+    let mut package = package.unwrap();
     let printed = desen_core::syntax::format_package(&package);
     let dsn: Vec<&(String, Vec<u8>)> = bytes.iter().filter(|(p, _)| p.ends_with(".dsn")).collect();
     assert_eq!(printed.len(), dsn.len(), "P1: every .dsn file is printed");
@@ -116,6 +117,9 @@ fn the_answer_key_is_canonical_checked_and_minimally_covered() {
             );
         }
     }
+    // A line with a note keeps its group as written (08 §8.10 item 4); the
+    // rebuild writes no notes.
+    notes::strip_notes(&mut package);
     let editor = Editor::new(&package);
     let mut failures = Vec::new();
     for (file, tree) in package
@@ -164,29 +168,96 @@ fn every_node_of_the_answer_key_has_a_step() {
     assert!(!steps().is_empty());
 }
 
-/// The guard's self-test: a package with a construct no act of the UI
-/// builds, a collection of variables, is not given a script; the guard
-/// names the collection and nothing else.
+const PACKAGE: &str =
+    "desen 1\n\npackage acme/probe\n  version: \"0.0.0\"\n  engine: \"1.0\"\n  entry: home\n";
+
+fn package(files: &[(&str, &str)]) -> Vec<(String, Content)> {
+    files.iter().map(|(path, t)| (path.to_string(), text(t))).collect()
+}
+
+/// The guard's self-test: constructs no act of the UI builds are named and
+/// get no script. A collection of variables and a file that is no package
+/// file have no act at all; on a thing,
+/// an argument of a thing that is no instance has no row, a key the schema
+/// does not know has no row, and a value `check-value` refuses cannot be
+/// entered in its row. The same package without them has a script.
 #[test]
 fn the_coverage_guard_names_a_construct_with_no_step() {
-    let files = vec![
+    let files = package(&[
+        ("package.dsn", PACKAGE),
         (
-            "package.dsn".to_string(),
-            text("desen 1\n\npackage desen/probe\n  version: \"0.0.0\"\n  engine: \"1.0\"\n  entry: home\n"),
+            "screens/home.dsn",
+            "thing home\n  label: \"x\"\n  appearance.fill.color: var(color.primary)\n  content.text.value: 12\n  unknown.key: 1\n",
         ),
-        ("screens/home.dsn".to_string(), text("thing home\n  appearance.fill.color: var(color.primary)\n")),
-        ("variables/color.dsn".to_string(), text("variables color: color\n  primary: #0D99FF\n")),
+        ("variables/color.dsn", "variables color: color\n  primary: #0D99FF\n"),
+        ("README.txt", "Not a package file."),
+    ]);
+    let key = AnswerKey::new(files);
+    let uncovered = script::uncovered(&key);
+    let named = [
+        "variables/color.dsn#color",
+        "README.txt: ",
+        "screens/home.dsn#home@label: no argument row",
+        "screens/home.dsn#home@content.text.value: `check-value` refuses `12`",
+        "screens/home.dsn#home@unknown.key: no row",
     ];
-    let key = AnswerKey::new(files.clone());
-    assert!(key.folder.diagnostics.is_empty(), "{:#?}", key.folder.diagnostics);
-    assert_eq!(script::uncovered(&key), ["variables/color.dsn#color"]);
-    assert_eq!(script::generate(&key).err().unwrap(), ["variables/color.dsn#color"]);
-    // Without it, the same package has a script.
-    let without = vec![
-        files[0].clone(),
-        ("screens/home.dsn".to_string(), text("thing home\n  appearance.fill.color: #0D99FF\n")),
-    ];
+    assert_eq!(uncovered.len(), named.len(), "{uncovered:#?}");
+    for (found, expected) in uncovered.iter().zip(named) {
+        assert!(found.starts_with(expected), "{found} names {expected}");
+    }
+    assert_eq!(script::generate(&key).err().unwrap(), uncovered);
+    let without = package(&[
+        ("package.dsn", PACKAGE),
+        ("screens/home.dsn", "thing home\n  appearance.fill.color: #0D99FF\n"),
+    ]);
     assert!(script::generate(&AnswerKey::new(without)).is_ok());
+}
+
+/// The generator reads no fact of today's K: packages with other
+/// constructs the UI builds are rebuilt byte for byte too. One has a
+/// template with a `desen::Rect` parameter and a list-form
+/// `structure.example`, things and pages named as the engine names new
+/// ones, a second screen and a comment; in the other, two templates make
+/// instances of each other.
+#[test]
+fn other_packages_are_rebuilt_too() {
+    let others = [
+        package(&[
+            ("package.dsn", PACKAGE),
+            (
+                "screens/home.dsn",
+                "thing home\n  layout.flow: vertical\n\n  thing thing-2\n\n  // a note\n  thing thing-1\n    content.text.value: \"x\"\n\n  thing card\n    box: rect(1, 2, 3, 4)\n    title: \"Hi\"\n    structure.instance: card\n",
+            ),
+            ("screens/screen-1.dsn", "thing screen-1\n"),
+            (
+                "templates/card.dsn",
+                "thing card\n  content.text.value: $title\n  structure.template: true\n  structure.parameters: { $box: desen::Rect, $title: text }\n  structure.example: [\n    { name: main, arguments: { box: rect(0, 0, 10, 10), title: \"A\" } },\n    { name: other, arguments: { box: rect(0, 0, 20, 20), title: \"B\" } },\n  ]\n",
+            ),
+            ("templates/template-1.dsn", "thing template-1\n  structure.template: true\n"),
+        ]),
+        package(&[
+            ("package.dsn", PACKAGE),
+            ("screens/home.dsn", "thing home\n\n  thing p\n    items: []\n    structure.instance: ping\n"),
+            (
+                "templates/ping.dsn",
+                "thing ping\n  structure.template: true\n  structure.parameters: { $items: list<number> }\n\n  thing child\n    items: $items\n    structure.each: $items as $i\n    structure.instance: pong\n",
+            ),
+            (
+                "templates/pong.dsn",
+                "thing pong\n  structure.template: true\n  structure.parameters: { $items: list<number> }\n\n  thing child\n    items: $items\n    structure.each: $items as $i\n    structure.instance: ping\n",
+            ),
+        ]),
+    ];
+    for files in others {
+        let bytes: Vec<(String, Vec<u8>)> =
+            files.iter().map(|(p, c)| (p.clone(), c.bytes().to_vec())).collect();
+        let (_, diagnostics) = desen_core::check::check_files(&bytes);
+        assert!(diagnostics.is_empty(), "{diagnostics:#?}");
+        let steps = script::generate(&AnswerKey::new(files.clone())).unwrap();
+        let replayed = oracle::replay(files.clone(), &steps);
+        assert!(replayed.failures.is_empty(), "{:#?}", replayed.failures);
+        assert_same(&replayed.files, &oracle::expected(files).0);
+    }
 }
 
 /// C1': the script, replayed through `run-command` from a new project,
@@ -222,6 +293,7 @@ fn the_script_rebuilds_the_playground_through_run_command() {
 }
 
 fn assert_same(actual: &Files, expected: &Files) {
+    assert!(expected.contains_key("package.dsn"), "K is written");
     let paths = |f: &Files| f.keys().cloned().collect::<Vec<_>>();
     assert_eq!(paths(actual), paths(expected), "the same set of files");
     for (path, bytes) in expected {
@@ -250,11 +322,18 @@ fn the_scripts_mistakes_are_refused_and_change_nothing() {
     assert_eq!(kinds, [Mistake::Parse, Mistake::Type, Mistake::Unknown]);
     for m in &replayed.mistakes {
         assert!(m.unchanged, "step {}: {:?} changed the editor's state", m.step, m.mistake);
-        let refused_by_row = matches!(m.outcome, Outcome::Error(_));
-        let refused_by_command = matches!(m.outcome, Outcome::Refused(_));
-        match m.mistake {
-            Mistake::Parse | Mistake::Type => assert!(refused_by_row, "step {}: {:?}", m.step, m.outcome),
-            Mistake::Unknown => assert!(refused_by_command, "step {}: {:?}", m.step, m.outcome),
+        let script::Act::Set { text: mistaken_text, .. } = &steps[m.step - 1].act else {
+            panic!("a mistake is a line row's commit");
+        };
+        match (&m.mistake, &m.outcome) {
+            // The row reads the text and runs no command.
+            (Mistake::Parse | Mistake::Type, Outcome::Error(_)) => assert_eq!(m.commands, 0),
+            // The command runs and is refused for the name it reads.
+            (Mistake::Unknown, Outcome::Refused(why)) => {
+                assert_eq!(m.commands, 1);
+                assert!(why.contains(mistaken_text.as_str()), "step {}: {why}", m.step);
+            }
+            _ => panic!("step {}: {:?} gave {:?}", m.step, m.mistake, m.outcome),
         }
         // Its line's own act follows it.
         let next = steps.iter().skip(m.step).find(|s| s.mistake.is_none()).unwrap();
@@ -268,36 +347,75 @@ fn the_scripts_mistakes_are_refused_and_change_nothing() {
 }
 
 /// The acts are the playground's own: the rows the script writes through
-/// are the rows the running playground shows, for its entry screen's root
-/// and for an instance on that page.
+/// are the rows the running playground shows, for its entry screen's root,
+/// for an instance on that page, and with a pending row a key row asked
+/// for.
 #[test]
 fn the_scripts_rows_are_the_running_playgrounds() {
     use playground_scenario::{Session, key};
-    let files = answer_key();
     let mut session = Session::start();
-    let mut model = Ui::launch(files);
+    let mut model = Ui::launch(answer_key());
     let package = model.package();
     let things = model.layers(&package);
-    let instance = things.iter().find(|id| {
-        let tree = ui::tree_of(&package, id.split_once('#').unwrap().0).unwrap();
-        ui::things(tree, id.split_once('#').unwrap().0)
-            .iter()
-            .any(|(i, _, t)| i == *id && t.property("structure.instance").is_some())
-    });
-    for thing in std::iter::once(&things[0]).chain(instance) {
-        let row = session.layer_row(thing);
-        session.select_row(row);
-        assert_eq!(model.select(thing), Outcome::Done);
-        let shown: Vec<String> = session
+    let root = things[0].clone();
+    let file = root.split_once('#').unwrap().0.to_string();
+    let tree = ui::tree_of(&package, &file).unwrap();
+    let instance = ui::things(tree, &file)
+        .into_iter()
+        .find(|(_, _, t)| t.property("structure.instance").is_some())
+        .map(|(id, _, _)| id)
+        .expect("the entry screen has an instance");
+    let shown = |session: &Session| -> Vec<String> {
+        session
             .find_all(|i| i.contains("/properties-panel/row[") && i.ends_with(']'))
             .into_iter()
             .map(|t| {
                 let identity = session.engine.identity(t).unwrap().to_string();
-                identity[identity.rfind("/properties-panel/row").unwrap() + "/properties-panel/row".len()..]
-                    .to_string()
+                let at = identity.rfind("/properties-panel/row").unwrap() + "/properties-panel/row".len();
+                identity[at..].to_string()
             })
-            .collect();
-        let rows: Vec<String> = model.rows(&model.package()).iter().map(|r| key(&r.id)).collect();
-        assert_eq!(shown, rows, "the rows of {thing}");
+            .collect()
+    };
+    let rows =
+        |model: &Ui| -> Vec<String> { model.rows(&model.package()).iter().map(|r| key(&r.id)).collect() };
+    for thing in [&root, &instance] {
+        let row = session.layer_row(thing);
+        session.select_row(row);
+        assert_eq!(model.select(thing), Outcome::Done);
+        assert_eq!(shown(&session), rows(&model), "the rows of {thing}");
     }
+    // A key row's commit asks for a pending row, in both.
+    let slot = ui::slots().into_iter().find(|s| s.is_key && s.form.starts_with('.')).unwrap();
+    let part = ".rebuilt";
+    assert_eq!(model.key(&slot.key, &slot.form, part), Outcome::Done);
+    commit(&mut session, &slot.id, part);
+    assert_eq!(shown(&session), rows(&model), "the rows with a pending row");
+}
+
+/// Replaces the text of a Properties row and commits it with Enter.
+fn commit(session: &mut playground_scenario::Session, row: &str, text: &str) {
+    use desen_frame::{InputKind, KeyInput, KeyPhase, Modifiers, TextEvent};
+    let field = session.row_field(row);
+    let (x, y) = session.center(field);
+    session.click(x, y);
+    assert_eq!(session.engine.focused(), Some(field), "the field has focus");
+    let key = |session: &mut playground_scenario::Session, name: &str, modifiers: Modifiers| {
+        for kind in [KeyPhase::Down, KeyPhase::Up] {
+            session.input(InputKind::Key(KeyInput {
+                kind,
+                key: name.into(),
+                physical: name.into(),
+                text: None,
+                repeat: false,
+                modifiers,
+                clipboard: None,
+            }));
+        }
+    };
+    // Select all: a ctrl chord in the default environment (schema/03 I3).
+    key(session, "a", Modifiers { ctrl: true, ..Modifiers::default() });
+    session.input(InputKind::Text(TextEvent::Insert { text: text.into() }));
+    key(session, "Enter", Modifiers::default());
+    session.tick();
+    session.tick();
 }

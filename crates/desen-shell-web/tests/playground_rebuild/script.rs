@@ -16,15 +16,17 @@
 //! 2. The templates in instance-dependency order, each created, then its
 //!    root renamed; then the entry screen renamed, which rewrites `entry`;
 //!    then any other screen created and renamed.
-//! 3. Per page, in that order: every thing in pre-order, added inside its
+//! 3. Per page, in that order, every thing in pre-order, added inside its
 //!    parent from Layers and named; then per thing, in pre-order, its lines
-//!    in phases: declarations and `existence.mounted`, `structure.each`,
-//!    `structure.instance`, argument rows, the other fixed rows (a line
-//!    that is not a constant before the constants, so the minimal cover of
-//!    08 §8.10 item 4 sees the thing's lines as K has them), then keyed
-//!    members, each through its key row and its pending row. A line the
-//!    editor refuses, because it reads a name a later line of the thing
-//!    declares, waits until a later line has been written.
+//!    after selecting it from Layers, in phases: declarations, then
+//!    `existence.mounted`, `structure.each`, `structure.instance`, argument
+//!    rows, the other fixed rows (a line that is not a constant before the
+//!    constants, so the minimal cover of 08 §8.10 item 4 sees the thing's
+//!    lines as K has them), then keyed members, each through its key row
+//!    and its pending row. A line the editor refuses, because it reads a
+//!    name a later line of the thing declares, is tried again after the
+//!    next line written; a line whose row is not there yet waits for a
+//!    later round over every thing.
 //! 4. Three deliberate mistakes before the first line of a leaf: a parse
 //!    error, a `check-value` type error and a `set` that reads a name
 //!    nothing declares. Each is refused and the line's own act follows.
@@ -32,10 +34,10 @@
 use std::collections::BTreeSet;
 
 use desen_core::check::check_value;
+use desen_core::editor::cover_constant;
 use desen_core::schema::{self, Class};
 use desen_core::syntax::document::{Content, Package, ThingTree};
 use desen_core::syntax::folder::Folder;
-use desen_core::syntax::node::{Node, UnaryOp};
 use desen_core::syntax::parse_key;
 use desen_core::value::Value;
 
@@ -151,19 +153,6 @@ impl AnswerKey {
     }
 }
 
-/// Whether a line's value is a constant, as the minimal cover counts one:
-/// a literal, a token or a negated token.
-fn constant(value: &Value) -> bool {
-    match value.as_node() {
-        None => value.is_plain(),
-        Some(Node::Variable { .. }) => true,
-        Some(Node::Unary { operator: UnaryOp::Minus, operand }) => {
-            matches!(operand.as_node(), Some(Node::Variable { .. }))
-        }
-        Some(_) => false,
-    }
-}
-
 /// Whether `text` is the canonical text of a value the row can take:
 /// `check-value` reads it without an error, as the same value.
 fn enterable(key: &str, value: &Value) -> Result<String, String> {
@@ -199,6 +188,9 @@ pub fn uncovered(key: &AnswerKey) -> Vec<String> {
         out.push("package.dsn#manifest".into());
     } else {
         let started = fresh.package();
+        if k.language != started.language {
+            out.push("package.dsn#language".into());
+        }
         for (option, member) in &k.manifest.options {
             let offered = started.manifest.options.iter().find(|(o, _)| o == option).map(|(_, m)| &m.value);
             let built = match option.as_str() {
@@ -235,6 +227,9 @@ pub fn uncovered(key: &AnswerKey) -> Vec<String> {
         let variant = asset.variant.as_ref().map_or(String::new(), |v| format!("@{v}"));
         out.push(format!("asset {}{variant}.{}", asset.name, asset.format.extension()));
     }
+    out.extend(
+        folder.diagnostics.iter().filter(|d| d.is_error()).map(|d| format!("{}: {}", d.file, d.message)),
+    );
     out.extend(folder.dependencies.keys().map(|a| format!("packages/{a}/")));
     out.extend(folder.embedded.keys().map(|e| format!("embedded/{e}/")));
     // Things: every thing is added and named, every page's root created and
@@ -346,10 +341,11 @@ fn lines(k: &Package, thing: &desen_core::syntax::document::Thing, slots: &[ui::
             Some(at) => {
                 let class = schema::entry(key).map(|e| e.class);
                 let phase = match key.as_str() {
-                    _ if class == Some(Class::Declaration) || key == "existence.mounted" => (1, 0),
+                    _ if class == Some(Class::Declaration) => (1, 0),
+                    "existence.mounted" => (1, 1),
                     "structure.each" => (2, 0),
                     "structure.instance" => (3, 0),
-                    _ => (5, u8::from(constant(&member.value))),
+                    _ => (5, u8::from(cover_constant(&member.value))),
                 };
                 Line { key: key.clone(), text, slot: None, order: (phase.0, phase.1, at) }
             }
@@ -382,6 +378,15 @@ impl Generator {
             Outcome::Unchanged => Ok(()),
             Outcome::Error(why) | Outcome::Refused(why) => Err(format!("{}: {why}", act.describe())),
         }
+    }
+
+    /// Opens the page of `file` when another page is open.
+    fn open(&mut self, file: &str) -> Result<(), String> {
+        let package = self.ui.package();
+        if self.ui.open(&package).as_deref() != Some(file) {
+            self.act(Act::Open { file: file.to_string() })?;
+        }
+        Ok(())
     }
 
     /// The open page's root, renamed to `name` when it has another name.
@@ -421,29 +426,54 @@ impl Generator {
         Ok(steps)
     }
 
-    /// Writes a thing's lines in phase order. A line the editor refuses is
-    /// tried again after the next line it takes; lines it never takes are
-    /// named with why.
-    fn lines(&mut self, id: &str, mut todo: Vec<Line>) -> Result<(), Vec<String>> {
+    /// Writes what it can of a thing's lines, in phase order, after opening
+    /// its page and selecting it: a line the editor refuses, or whose row is
+    /// not there yet, is tried again after the next line it takes. The
+    /// lines left wait for a later round; the result is whether one was
+    /// written and why the others were not.
+    fn lines(&mut self, file: &str, id: &str, todo: &mut Vec<Line>) -> (bool, Vec<String>) {
+        let mut ui = self.ui.clone();
+        let mut steps = Vec::new();
+        let package = ui.package();
+        let mut reach = vec![Act::Select { thing: id.to_string() }];
+        if ui.open(&package).as_deref() != Some(file) {
+            reach.insert(0, Act::Open { file: file.to_string() });
+        }
+        for act in reach {
+            match act.perform(&mut ui) {
+                Outcome::Done => steps.push(Step { act, mistake: None }),
+                Outcome::Unchanged => {}
+                Outcome::Error(why) | Outcome::Refused(why) => return (false, vec![format!("{id}: {why}")]),
+            }
+        }
+        let reached = steps.len();
+        let before = todo.len();
+        let mut refusals = Vec::new();
         while !todo.is_empty() {
-            let mut refusals = Vec::new();
+            refusals.clear();
             let mut taken = None;
             for (i, line) in todo.iter().enumerate() {
-                let mut trial = self.ui.clone();
+                let mut trial = ui.clone();
                 match Self::attempt(&mut trial, line) {
-                    Ok(steps) => {
-                        taken = Some((i, trial, steps));
+                    Ok(written) => {
+                        taken = Some((i, trial, written));
                         break;
                     }
                     Err(why) => refusals.push(format!("{id}@{}: {why}", line.key)),
                 }
             }
-            let Some((i, ui, steps)) = taken else { return Err(refusals) };
-            self.ui = ui;
-            self.steps.extend(steps);
+            let Some((i, next, written)) = taken else { break };
+            ui = next;
+            steps.extend(written);
             todo.remove(i);
         }
-        Ok(())
+        // Opening and selecting are written only for a line that needs an
+        // act; a line the row already holds needs none.
+        if steps.len() > reached {
+            self.ui = ui;
+            self.steps.extend(steps);
+        }
+        (todo.len() < before, refusals)
     }
 }
 
@@ -466,7 +496,7 @@ pub fn generate(key: &AnswerKey) -> Result<Vec<Step>, Vec<String>> {
         one(g.name_root(name))?;
     }
     let entry = ui::launch(k).unwrap_or_default();
-    one(g.act(Act::Open { file: started }))?;
+    one(g.open(&started))?;
     one(g.name_root(&entry))?;
     let screens: Vec<&String> =
         std::iter::once(&entry).chain(k.screens.keys().filter(|n| **n != entry)).collect();
@@ -479,17 +509,35 @@ pub fn generate(key: &AnswerKey) -> Result<Vec<Step>, Vec<String>> {
         .iter()
         .map(|n| (format!("templates/{n}.dsn"), &k.templates[n]))
         .chain(screens.iter().map(|n| (format!("screens/{n}.dsn"), &k.screens[*n])));
+    let mut todo: Vec<(String, String, Vec<Line>)> = Vec::new();
     for (file, tree) in pages {
-        one(g.act(Act::Open { file: file.clone() }))?;
         let things = ui::things(tree, &file);
         for (id, _, thing) in things.iter().skip(1) {
             let parent = id.rsplit_once('/').map_or(id.as_str(), |(p, _)| p).to_string();
+            one(g.open(&file))?;
             one(g.act(Act::Add { inside: parent }))?;
             one(g.act(Act::Name { text: thing.name.clone() }))?;
         }
         for (id, _, thing) in &things {
-            one(g.act(Act::Select { thing: id.clone() }))?;
-            g.lines(id, lines(k, thing, &slots))?;
+            let mut lines = lines(k, thing, &slots);
+            g.lines(&file, id, &mut lines);
+            todo.push((file.clone(), id.clone(), lines));
+        }
+    }
+    // Then rounds over every thing, in page order: a line waits for a later
+    // round while its row is not there or the editor refuses it, for
+    // example an argument of an instance whose template, made later, has
+    // no parameters yet.
+    while todo.iter().any(|(_, _, lines)| !lines.is_empty()) {
+        let mut progress = false;
+        let mut refusals = Vec::new();
+        for (file, id, lines) in todo.iter_mut().filter(|(_, _, lines)| !lines.is_empty()) {
+            let (wrote, why) = g.lines(file, id, lines);
+            progress |= wrote;
+            refusals.extend(why);
+        }
+        if !progress {
+            return Err(refusals);
         }
     }
     let mut steps = g.steps;

@@ -5,6 +5,7 @@
 //! are listed.
 
 use desen_core::syntax::document::{FileNote, LineNote, Member, Note, Package, Section, Thing};
+use desen_core::syntax::identity::escape;
 
 /// One stripped note: the node it was on and its comment lines.
 pub struct Stripped {
@@ -160,7 +161,7 @@ impl Out {
             self.line(&mut member.note, &format!("{identity}@{name}"));
         }
         for (key, member) in &mut thing.properties {
-            self.line(&mut member.note, &format!("{identity}@{key}"));
+            self.line(&mut member.note, &format!("{identity}@{}", escape(key)));
         }
     }
 }

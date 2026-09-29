@@ -49,6 +49,8 @@ pub struct MistakeOutcome {
     /// Whether the document, the open page, the selection and the pending
     /// rows are as they were before it.
     pub unchanged: bool,
+    /// How many commands it ran through `run-command`.
+    pub commands: usize,
 }
 
 pub struct Replay {
@@ -73,7 +75,8 @@ pub fn replay(key: Vec<(String, Content)>, steps: &[Step]) -> Replay {
                     && ui.page == before.page
                     && ui.selection == before.selection
                     && ui.pending == before.pending;
-                mistakes.push(MistakeOutcome { step: i + 1, mistake, outcome, unchanged });
+                let commands = ui.commands - before.commands;
+                mistakes.push(MistakeOutcome { step: i + 1, mistake, outcome, unchanged, commands });
             }
             None if outcome == Outcome::Done => {}
             None => failures.push(format!("{}. {}: {outcome:?}", i + 1, step.act.describe())),

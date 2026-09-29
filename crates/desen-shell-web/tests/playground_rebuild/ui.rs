@@ -6,8 +6,10 @@
 //! `parse-key` and `format-value` as property-row.dsn reads it.
 //!
 //! The selection is the edited thing's document identity, the `$source`
-//! the playground gives `run-command`; which canvas node shows it does not
-//! change what the commands write.
+//! the playground's Name and Properties rows give `run-command`; which
+//! canvas node shows it does not change what the commands write. Opening a
+//! page and selecting from Layers set the page and the selection, as the
+//! playground does, and run no command.
 
 use std::rc::Rc;
 
@@ -59,6 +61,8 @@ pub struct Ui {
     pub selection: Option<String>,
     /// `$pending`: the edited thing's pending rows, in the order asked for.
     pub pending: Vec<String>,
+    /// How many commands have run through `run-command`.
+    pub commands: usize,
 }
 
 fn field(fields: Vec<(&str, Value)>) -> Value {
@@ -205,7 +209,7 @@ impl Ui {
     pub fn launch(files: Vec<(String, Content)>) -> Ui {
         let (document, _) = parsed(files);
         let package = Rc::new(written(&document).package);
-        Ui { document, package, page: None, selection: None, pending: Vec::new() }
+        Ui { document, package, page: None, selection: None, pending: Vec::new(), commands: 0 }
     }
 
     pub fn package(&self) -> Rc<Package> {
@@ -307,10 +311,11 @@ impl Ui {
         self.selection = selection;
     }
 
-    /// `run-command(document, command, $source, $open.file)`: the result, or
-    /// why it was refused.
-    fn run(&self, package: &Package, command: Value) -> Result<Value, String> {
-        let selection = self.selection.as_deref().map(Value::text);
+    /// `run-command(document, command, selection, $open.file)`: the result,
+    /// or why it was refused.
+    fn run(&mut self, package: &Package, command: Value, selection: Option<&str>) -> Result<Value, String> {
+        self.commands += 1;
+        let selection = selection.map(Value::text);
         let page = self.open(package).map(|file| Value::text(&file));
         let (result, _) =
             desen_core::editor::run_command(&self.document, &command, selection.as_ref(), page.as_ref())
@@ -368,8 +373,8 @@ impl Ui {
     /// the new page opens with nothing selected.
     pub fn create(&mut self, kind: &str) -> Outcome {
         let package = self.package();
-        match self.run(&package, field(vec![("op", Value::symbol("create")), ("kind", Value::symbol(kind))]))
-        {
+        let command = field(vec![("op", Value::symbol("create")), ("kind", Value::symbol(kind))]);
+        match self.run(&package, command, None) {
             Ok(result) => {
                 self.take(&result);
                 self.select_thing(None);
@@ -426,7 +431,7 @@ impl Ui {
             return Outcome::Error(format!("Layers has no row `{inside}`."));
         }
         let placement = field(vec![("at", Value::symbol("inside")), ("target", Value::text(inside))]);
-        match self.run(&package, field(vec![("op", Value::symbol("add")), ("placement", placement)])) {
+        match self.run(&package, field(vec![("op", Value::symbol("add")), ("placement", placement)]), None) {
             Ok(result) => {
                 self.take(&result);
                 self.select_thing(text_of(get(&result, "selection")));
@@ -453,7 +458,8 @@ impl Ui {
             ("target", Value::text(&subject)),
             ("name", Value::text(source)),
         ]);
-        match self.run(&package, command) {
+        let edited = self.selection.clone();
+        match self.run(&package, command, edited.as_deref()) {
             Ok(result) => {
                 self.take(&result);
                 self.select_thing(text_of(get(&result, "selection")));
@@ -491,7 +497,8 @@ impl Ui {
             let value = checked.value.unwrap_or(Value::None);
             field(vec![("op", Value::symbol("set")), ("target", target), ("value", value)])
         };
-        match self.run(&package, command) {
+        let edited = self.selection.clone();
+        match self.run(&package, command, edited.as_deref()) {
             Ok(result) => {
                 self.pending.retain(|k| k != key);
                 self.take(&result);
