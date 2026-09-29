@@ -242,7 +242,11 @@ fn the_drawn_editor_opens_no_project() {
         .collect();
     let under = |root: &str, path: &str| -> Vec<String> {
         let prefix = format!("{root}/{path}[");
-        ids.iter().filter_map(|id| id.strip_prefix(&prefix)).filter(|k| !k.contains('/')).map(String::from).collect()
+        ids.iter()
+            .filter_map(|id| id.strip_prefix(&prefix))
+            .filter(|k| !k.contains('/'))
+            .map(String::from)
+            .collect()
     };
     for (path, what) in [
         ("sidebar/pages-panel/page", "the drawn editor lists no page"),
@@ -418,6 +422,44 @@ fn layers_show_the_open_page_tree_root_first() {
     };
     assert_eq!(depth(&mut h, ROOT), Value::Number(8.0));
     assert_eq!(depth(&mut h, &format!("{ROOT}/stage/workspace/board")), Value::Number(8.0 + 3.0 * 12.0));
+}
+
+/// 08 §9.4 item 4: a Layers row shows an instance's template by its name,
+/// as `format-value` writes it, beside the thing's name; a thing that is
+/// no instance shows none. A row whose thing no example of the page draws
+/// a mounted node of is dimmed: Project's error line is mounted in none,
+/// while the Pages rows are drawn by `in-use` alone.
+#[test]
+fn layers_name_templates_and_dim_what_no_example_draws() {
+    let mut h = launch();
+    let part = |h: &mut Harness, path: &str, part: &str| {
+        let row = layer(h, &format!("{ROOT}/{path}"));
+        let identity = h.rt.identity(row).unwrap();
+        h.rt.find(&format!("{identity}/.{part}"))
+    };
+    for (path, template) in [
+        ("sidebar/project-panel/header/new", Some("tool-button")),
+        ("sidebar/pages-panel/page", Some("page-item")),
+        ("sidebar/layers-panel/layer", Some("layer-row")),
+        ("stage/workspace/board", Some("node-view")),
+        ("stage/overlay/selection", Some("selection-mark")),
+        ("properties-panel/row", Some("property-row")),
+        ("sidebar", None),
+        ("stage/toolbar", None),
+    ] {
+        let shown = part(&mut h, path, "template").map(|t| h.leaf(t, "content.text.value"));
+        assert_eq!(shown, template.map(text), "{path}");
+    }
+    let color = |r: u8, g: u8, b: u8| Value::Color(crate::value::Color { r, g, b, a: 255 });
+    for (path, fill) in [
+        ("sidebar/project-panel/error", color(0x9A, 0x9A, 0x9A)),
+        ("sidebar/project-panel/package", color(0x1E, 0x1E, 0x1E)),
+        ("sidebar/pages-panel/page", color(0x1E, 0x1E, 0x1E)),
+        ("properties-panel/title", color(0x1E, 0x1E, 0x1E)),
+    ] {
+        let name = part(&mut h, path, "name").unwrap();
+        assert_eq!(h.leaf(name, "content.text.fill"), fill, "{path}");
+    }
 }
 
 /// 08 §8.2 items 4–5, §8.9: a Layers row selects the thing's first canvas

@@ -28,6 +28,10 @@ pub const W: u32 = 1280;
 pub const H: u32 = 800;
 pub const ROOT: &str = "screens/playground.dsn#playground";
 
+/// The playground's root as the canvas draws its main example, `empty`: the
+/// example's name is a step of its identity (08 §6.2 item 2).
+pub const EMPTY: &str = "screens/playground.dsn#playground[empty]";
+
 pub fn archive() -> Vec<u8> {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../playground.desen");
     desen_core::base::archive::archive_folder(&dir).unwrap().to_bytes()
@@ -395,6 +399,12 @@ pub fn thing(path: &str) -> String {
     if path.is_empty() { ROOT.to_string() } else { format!("{ROOT}/{path}") }
 }
 
+/// The canvas node of the playground's thing at `path` in the main example
+/// of the playground's page.
+pub fn node(path: &str) -> String {
+    if path.is_empty() { EMPTY.to_string() } else { format!("{EMPTY}/{path}") }
+}
+
 /// The editor of the playground's own package, browsed as the founder
 /// would: every step is named for the digest.
 pub fn browse(session: &mut Session) {
@@ -410,11 +420,11 @@ pub fn browse(session: &mut Session) {
     let row = session.layer_row(&thing("stage/workspace"));
     session.select_row(row);
     session.at("click the drawn Layers title");
-    session.click_drawn(ROOT, &thing("sidebar/layers-panel/title"));
+    session.click_drawn(EMPTY, &node("sidebar/layers-panel/title"));
     session.at("click the drawn canvas three times");
     // Its empty area, clear of the Properties panel: the drawn overlay passes
     // the clicks on to the drawn workspace under it.
-    let drawn = session.engine.bounds(session.drawn(ROOT, &thing("stage/workspace"))).unwrap();
+    let drawn = session.engine.bounds(session.drawn(EMPTY, &node("stage/workspace"))).unwrap();
     for _ in 0..3 {
         session.click((drawn.x + 100.0) as f32, (drawn.y + 100.0) as f32);
         session.tick();
@@ -434,8 +444,8 @@ pub fn browse(session: &mut Session) {
         momentum: false,
     }));
     session.settle();
-    session.click_drawn(ROOT, &thing("stage/toolbar/select"));
-    session.click_drawn(ROOT, &thing("stage/toolbar/select"));
+    session.click_drawn(EMPTY, &node("stage/toolbar/select"));
+    session.click_drawn(EMPTY, &node("stage/toolbar/select"));
     session.at("the document thing under the unmounted panel");
     let row = session.layer_row(&thing("properties-panel/title"));
     session.select_row(row);

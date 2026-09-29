@@ -282,6 +282,68 @@ fn each_playground_template_expands_from_its_example() {
     );
 }
 
+/// 03 §6, 08 §9.5: every page of the playground names the states a
+/// designer needs to see as examples, in this order, and each one draws
+/// without a diagnostic. The node-view keeps its one unnamed example: its
+/// recursive instance draws each node once.
+#[test]
+fn every_playground_page_draws_each_of_its_examples() {
+    let document = playground();
+    for (page, names) in [
+        ("layer-row", &["thing", "selected", "nested", "instance", "undrawn"][..]),
+        ("node-view", &[][..]),
+        ("page-item", &["page", "current", "deleting"][..]),
+        ("playground", &["empty", "in-use"][..]),
+        ("property-row", &["written", "empty", "read-only", "invalid", "refused", "name", "key"][..]),
+        ("selection-mark", &["frame", "point"][..]),
+        ("tool-button", &["inactive", "active"][..]),
+    ] {
+        let (examples, _) = crate::runtime::canvas::examples(&document, page).unwrap();
+        let expected: Vec<Value> = if names.is_empty() {
+            vec![Value::None]
+        } else {
+            names.iter().map(|n| Value::symbol(n)).collect()
+        };
+        assert_eq!(examples, Value::list(expected), "{page}");
+        for name in names {
+            let root = expand(&document, page, &Scope { example: Some(name), ..scope() });
+            assert_eq!(every_diagnostic(&root), Vec::<String>::new(), "{page}[{name}]");
+            assert!(id(&root).ends_with(&format!("#{page}[{name}]")), "{}", id(&root));
+        }
+    }
+}
+
+/// 03 §6 item 5: the property-row page shows what the editor says, not
+/// made-up text. `invalid` holds its text and the first error `check-value`
+/// gives for it; `refused` holds its text and the reason `run-command`
+/// gives for it on a thing that is not a template file's root, as the
+/// playground shows it (its first diagnostic's message). Both show it in
+/// red under a red field.
+#[test]
+fn the_property_row_examples_hold_the_editors_own_messages() {
+    let document = playground();
+    let checked = crate::check::check_value("appearance.fill.color", "#0D99FZ");
+    let error = checked.diagnostics.iter().find(|d| d.is_error()).unwrap().message.clone();
+    let command = record(&[
+        ("op", Value::symbol("set")),
+        ("target", text(&format!("{PLAYGROUND}/sidebar@structure.template"))),
+        ("value", Value::Boolean(true)),
+    ]);
+    let (done, _) = crate::editor::run_command(&document, &command, None, None).unwrap();
+    assert_ne!(field(&done, "refusal"), Value::None);
+    let refusal = field(&items(&field(&done, "diagnostics"))[0], "message");
+    let red = Value::Color(crate::value::Color { r: 0xF2, g: 0x48, b: 0x22, a: 255 });
+    for (name, shown, message) in [("invalid", "#0D99FZ", text(&error)), ("refused", "true", refusal)] {
+        let root = expand(&document, "property-row", &Scope { example: Some(name), ..scope() });
+        let at =
+            |child: &str| node(&root, &format!("templates/property-row.dsn#property-row[{name}]/{child}"));
+        assert_eq!(property(&at("field"), "input.value"), Some(text(shown)), "{name}");
+        assert_eq!(property(&at("field"), "appearance.border.color"), Some(red.clone()), "{name}");
+        assert_eq!(field(&at("error"), "mounted"), Value::Boolean(true), "{name}");
+        assert_eq!(property(&at("error"), "content.text.value"), Some(message), "{name}");
+    }
+}
+
 /// 08 §6.2, §9.2: node ids are the runtime identities the engine gives the
 /// same things when it runs the package, the drawn root's example step
 /// aside. The running playground opens its own package when it mounts,
@@ -632,7 +694,9 @@ fn scope_states_give_locals_their_values() {
     assert_eq!(property(&page, "accessibility.state.current"), Some(Value::Boolean(true)));
     let board = node(
         &root,
-        &format!("{EMPTY}/stage/workspace/board[\"templates%2Ftool-button.dsn%23tool-button%5Binactive%5D\"]"),
+        &format!(
+            "{EMPTY}/stage/workspace/board[\"templates%2Ftool-button.dsn%23tool-button%5Binactive%5D\"]"
+        ),
     );
     assert_eq!(property(&board, "content.text.value"), Some(text("Add")));
     let panel = node(&root, &format!("{EMPTY}/properties-panel"));
