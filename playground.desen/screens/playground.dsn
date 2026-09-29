@@ -46,9 +46,10 @@ thing playground
   // the page's root. $canvases are the open page's trees as the canvas draws them, one for each of the root's examples
   // in their order, the main one first, with the page's own defaults and samples, the canvas's viewport and the
   // editor's clock (08 §9.1–§9.2, §9.5). $nodes holds every canvas node in pre-order, each example's root first and the
-  // first example's first (08 §8.5 select.target); a runtime identity's level is its count of
-  // "/." and its scope what comes before the last one (08 §9.4 item 2). $source is the edited node: a canvas node's
-  // source, or the selected document thing itself (08 §8.2 item 4), and $picked its $things entry. $texts are its
+  // first example's first (08 §8.5 select.target); $sources are the document things some example draws a mounted node
+  // of. A runtime identity's level is its count of "/." and its scope what comes before the last one (08 §9.4 item 2).
+  // $source is the edited node: a canvas node's source, or the selected document thing itself (08 §8.2 item 4), and
+  // $picked its $things entry. $texts are its
   // arguments' and lines' canonical texts by key, and $taken its written keys and pending ones. $entries are the
   // assignable data.schema entries and $slots the rows they give, in ontology order (schema/00 §17): a fixed row for
   // every entry, where an event stands alone only when none of its filter arguments is required, and a key row, by
@@ -76,9 +77,12 @@ thing playground
       seed: 0,
     })),
     $nodes = flatten(map($canvases, $c -> concat([$c], tree-flatten($c)))),
+    $sources = to-map(filter($nodes, $n -> $n.mounted), $n -> $n.source, $n -> true),
+    $origins = to-map($nodes, $n -> $n.id, $n -> $n.source),
+    $firsts = to-map(reverse($nodes), $n -> $n.source, $n -> $n.id),
     $levels = to-map($nodes, $n -> $n.id, $n -> count(split($n.id, "/.")) - 1),
     $scopes = to-map($nodes, $n -> $n.id, $n -> join(slice(split($n.id, "/."), 0, -1), "/.")),
-    $source = $selection == none ? none : $selection.canvas ? find($nodes, $n -> $n.id == $selection.id).source : $selection.id,
+    $source = $selection == none ? none : $selection.canvas ? $origins[$selection.id] : $selection.id,
     $picked = find($things, $t -> $t.id == $source),
     $edited = $picked.node,
     $texts = to-map(concat(entries($edited.arguments ?? {}), entries($edited.properties ?? {})), $e -> $e.key, $e -> format-value($e.key, $e.value.value, true)),
@@ -108,6 +112,17 @@ thing playground
   // own package (08 §8.11 item 2). Nothing runs on a canvas (08 §9.1 item 3), so a drawn editor has no project open and
   // its canvas is empty.
   lifecycle.mount: set $document = parse-package(self.data.package.files).document
+  // The editor as the canvas draws it: with no project open; with the Properties panel of a selection; and in use, with
+  // a small sample project, not this package, open and one of its things selected. The sample's archived card is not
+  // mounted, so it has no canvas node and is selected as a document thing. An example's state is a presentation: it
+  // opens nothing and runs nothing (03 §6 item 8).
+  structure.example: [
+    { name: empty },
+    {
+      name: in-use,
+      states: { "playground@state.local:$document": get(parse-package({ package.dsn: "desen 1\n\npackage desen/sample\n  version: \"0.0.0\"\n  engine: \"1.0\"\n  entry: home\n", "screens/home.dsn": "thing home\n  geometry.size.width: 320\n  layout.distribution.gap: 12\n  layout.distribution.padding: 16\n  appearance.fill.color: #FFFFFF\n\n  thing title\n    content.text.value: \"Home\"\n    content.text.size: 20\n    content.text.weight: 600\n\n  thing featured\n    title: \"Featured\"\n    structure.instance: card\n\n  thing archived\n    existence.mounted: false\n    title: \"Archived\"\n    structure.instance: card\n", "templates/card.dsn": "thing card\n  layout.distribution.gap: 4\n  layout.distribution.padding: 12\n  appearance.fill.color: #F2F2F2\n  appearance.border.radius: 8\n  structure.template: true\n  structure.parameters: \{ $title: text \}\n\n  thing heading\n    content.text.value: $title\n    content.text.size: 14\n    content.text.weight: 600\n\n  thing body\n    content.text.value: \"A card of the sample.\"\n    content.text.size: 12\n    content.text.fill: #6B6B6B\n" }), ["document"]), "playground@state.local:$selection": { id: "screens/home.dsn#home/archived", canvas: false } },
+    },
+  ]
 
   thing sidebar
     geometry.size.width: 240
@@ -261,26 +276,29 @@ thing playground
         content.text.fill: #6B6B6B
         accessibility.role: heading
 
-      // the open page file's document tree, its root first, one row per thing by its name (08 §9.4 item 4). Pressing a
-      // row selects its first canvas node, or the document thing when it has none (08 §8.2 items 3 and 5). With Add,
-      // pressing a row bears a thing inside that row's thing (08 §8.3 add), which reaches things the canvas does not
-      // draw; the new thing is selected the same way, and Select comes back.
+      // the open page file's document tree, its root first, one row per thing by its name, with an instance's template
+      // beside it; a thing no example draws is dimmed (08 §9.4 item 4). Pressing a row selects its first canvas node, or
+      // the document thing when it has none (08 §8.2 items 3 and 5). With Add, pressing a row bears a thing inside that
+      // row's thing (08 §8.3 add), which reaches things the canvas does not draw; the new thing is selected the same
+      // way, and Select comes back.
       thing layer
         depth: $layer.depth + 1
+        drawn: $sources[$layer.id] ?? false
         label: $layer.node.name
         selected: $layer.id == $source
+        template: $layer.node.properties["structure.instance"] == none ? none : format-value("structure.instance", $layer.node.properties["structure.instance"].value, true)
         events.on.press: if $tool == add then [
           let $added = run-command($document, { op: add, placement: { at: inside, target: $layer.id } }, none, $open.file),
           if $added.refusal == none then [
             set $document = $added.document,
             set $page = $added.page,
-            let $node = find($nodes, $n -> $n.source == $added.selection),
-            set $selection = match { $node != none: { id: $node.id, canvas: true }, $added.selection != none: { id: $added.selection, canvas: false }, _: none },
+            let $node = $firsts["{$added.selection}"],
+            set $selection = match { $node != none: { id: $node, canvas: true }, $added.selection != none: { id: $added.selection, canvas: false }, _: none },
             set $tool = select,
           ],
         ] else [
-          let $node = find($nodes, $n -> $n.source == $layer.id),
-          set $selection = $node != none ? { id: $node.id, canvas: true } : { id: $layer.id, canvas: false },
+          let $node = $firsts[$layer.id],
+          set $selection = $node != none ? { id: $node, canvas: true } : { id: $layer.id, canvas: false },
         ]
         structure.instance: layer-row
         structure.each: filter($things, $t -> $open != none and $t.file == $open.file) as $layer key $layer.id
@@ -329,8 +347,8 @@ thing playground
           if $added.refusal == none then [
             set $document = $added.document,
             set $page = $added.page,
-            let $node = find($nodes, $n -> $n.source == $added.selection),
-            set $selection = match { $node != none: { id: $node.id, canvas: true }, $added.selection != none: { id: $added.selection, canvas: false }, _: none },
+            let $node = $firsts["{$added.selection}"],
+            set $selection = match { $node != none: { id: $node, canvas: true }, $added.selection != none: { id: $added.selection, canvas: false }, _: none },
             set $tool = select,
           ],
         ],
@@ -445,8 +463,8 @@ thing playground
           let $scope = $selection != none and $selection.canvas ? join(slice(split($selection.id, "/."), 0, -1), "/.") : none,
           let $drawing = $example == none ? none : get($canvases, [$example]),
           let $there = $drawing == none ? [] : concat([$drawing], tree-flatten($drawing)),
-          let $node = first(compact([find($there, $n -> $n.source == $done.selection and $scopes[$n.id] == $scope), find($nodes, $n -> $n.source == $done.selection)])),
-          set $selection = match { $node != none: { id: $node.id, canvas: true }, $done.selection != none: { id: $done.selection, canvas: false }, _: none },
+          let $node = find($there, $n -> $n.source == $done.selection and $scopes[$n.id] == $scope).id ?? $firsts["{$done.selection}"],
+          set $selection = match { $node != none: { id: $node, canvas: true }, $done.selection != none: { id: $done.selection, canvas: false }, _: none },
         ],
       ]
       structure.instance: property-row
@@ -474,9 +492,9 @@ thing playground
           set $pending = filter($pending, $k -> $k != $row.id),
           set $document = $done.document,
           set $page = $done.page,
-          let $kept = $selection != none and $selection.canvas and some($nodes, $n -> $n.id == $selection.id and $n.source == $done.selection),
-          let $node = find($nodes, $n -> $n.source == $done.selection),
-          set $selection = match { $kept: $selection, $node != none: { id: $node.id, canvas: true }, $done.selection != none: { id: $done.selection, canvas: false }, _: none },
+          let $kept = $selection != none and $selection.canvas and $origins[$selection.id] == $done.selection,
+          let $node = $firsts["{$done.selection}"],
+          set $selection = match { $kept: $selection, $node != none: { id: $node, canvas: true }, $done.selection != none: { id: $done.selection, canvas: false }, _: none },
         ],
       ]
       structure.instance: property-row
