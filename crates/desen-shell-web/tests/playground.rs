@@ -1082,9 +1082,10 @@ fn example_name(p: &Direct, root: &str) -> (String, desen_core::layout::Rect) {
 }
 
 /// Whether a name's box sits just above the top-left corner of a root's
-/// box: its left edge on the root's, its bottom 4 px above the root's top.
+/// box: its left edge on the root's, its bottom on the root's top. The
+/// template's bottom padding keeps its text 4 px above.
 fn above(name: desen_core::layout::Rect, root: desen_core::layout::Rect) -> bool {
-    (name.x - root.x).abs() < 0.01 && (name.y + name.height + 4.0 - root.y).abs() < 0.01 && name.height > 0.0
+    (name.x - root.x).abs() < 0.01 && (name.y + name.height - root.y).abs() < 0.01 && name.height > 4.0
 }
 
 /// A template of a test package whose one example is not named: the record
@@ -1096,12 +1097,13 @@ const PLAIN: (&str, &str) = (
      structure.example: { on: true }\n\n  thing label\n    content.text.value: \"plain\"\n",
 );
 
-/// 08 §9.5 item 3, Q3 of the MVP 1 plan: each named example's name shows
+/// 08 §9.5 item 3: each named example's name shows
 /// just above its root's top-left corner, as a frame's title does, in the
 /// muted gray of the `example-name` template. It is the editor's mark in
 /// the overlay, not a thing of the page: Layers lists the page's things
 /// alone and nothing is selected. It follows its root when the canvas pans
-/// and zooms, at its own size. An example without a name, the record form
+/// and zooms, in the same frame, at its own size, and a rename of the
+/// page's root. An example without a name, the record form
 /// or a root with no examples, shows none.
 #[test]
 fn each_named_example_shows_its_name_above_its_root() {
@@ -1132,32 +1134,52 @@ fn each_named_example_shows_its_name_above_its_root() {
     // The canvas pans down and zooms in: each name follows its root, at its
     // own size.
     let height = example_name(&p, &on).1.height;
-    let follows = |p: &Direct, when: &str| {
-        for root in [&off, &on] {
+    let follows = |p: &Direct, roots: [&String; 2], when: &str| {
+        for root in roots {
             let (_, b) = example_name(p, root);
             assert!(above(b, p.engine.bounds(p.drawn(root, root)).unwrap()), "{root} {when}: {b:?}");
             assert!((b.height - height).abs() < 0.01, "the name keeps its size {when}");
         }
     };
+
+    let wheel = |p: &mut Direct, x: f32, y: f32, dy: f32, ctrl: bool| {
+        p.input(InputKind::Wheel(desen_frame::WheelInput {
+            position: Point { x, y },
+            delta: Point { x: 0.0, y: dy },
+            unit: desen_frame::WheelUnit::Px,
+            modifiers: Modifiers { ctrl, ..Modifiers::default() },
+            source: desen_frame::WheelSource::Mouse,
+            phase: None,
+            momentum: false,
+        }));
+        p.tick();
+    };
     let before = p.engine.bounds(p.drawn(&on, &on)).unwrap();
-    p.wheel(700.0, 400.0, -60.0);
+    wheel(&mut p, 700.0, 400.0, -60.0, false);
     let panned = p.engine.bounds(p.drawn(&on, &on)).unwrap();
     assert_eq!(panned.y, before.y + 60.0, "the canvas panned down");
-    follows(&p, "after the pan");
-    p.input(InputKind::Wheel(desen_frame::WheelInput {
-        position: Point { x: 300.0, y: 100.0 },
-        delta: Point { x: 0.0, y: -50.0 },
-        unit: desen_frame::WheelUnit::Px,
-        modifiers: Modifiers { ctrl: true, ..Modifiers::default() },
-        source: desen_frame::WheelSource::Mouse,
-        phase: None,
-        momentum: false,
-    }));
+    follows(&p, [&off, &on], "in the pan's frame");
     p.settle();
-    p.save("playground-chip-names-zoomed");
+    follows(&p, [&off, &on], "after the pan");
+    // A pause, so the zoom begins a new wheel sequence (schema/03 S8).
+    p.t += desen_core::interaction::constants::WHEEL_SEQUENCE_GAP_MS;
+    wheel(&mut p, 300.0, 100.0, -50.0, true);
     let zoomed = p.engine.bounds(p.drawn(&on, &on)).unwrap();
     assert!(zoomed.width > panned.width * 1.2, "the canvas zoomed in: {panned:?} → {zoomed:?}");
-    follows(&p, "after the zoom");
+    follows(&p, [&off, &on], "in the zoom's frame");
+    p.settle();
+    p.save("playground-chip-names-zoomed");
+    follows(&p, [&off, &on], "after the zoom");
+    // The page's root renamed: its examples' names title the renamed roots.
+    let b = p.engine.bounds(p.drawn(&on, &on)).unwrap();
+    p.click((b.x + 3.0) as f32, (b.y + 3.0) as f32);
+    p.tick();
+    p.rename("badge");
+    let (off, on) =
+        ("templates/badge.dsn#badge[off]".to_string(), "templates/badge.dsn#badge[on]".to_string());
+    let names: Vec<String> = example_names(&p).into_iter().map(|(n, _)| n).collect();
+    assert_eq!(names, [name(&off), name(&on)]);
+    follows(&p, [&off, &on], "after the rename");
     // A record-form example has no name, nor has the launch page's root,
     // which has no examples: no name shows.
     let row = p.page_row("plain");
@@ -1167,6 +1189,16 @@ fn each_named_example_shows_its_name_above_its_root() {
     let row = p.page_row("playground");
     p.press(row);
     assert_eq!(example_names(&p), []);
+    // Nor does the editor drawn on the canvas, which opens no project.
+    let drawn_overlay = format!("{}/", drawn_identity(ROOT, &thing("stage/overlay")));
+    let drawn_names = p
+        .engine
+        .pipeline()
+        .things()
+        .filter_map(|t| p.engine.identity(t))
+        .filter(|i| i.starts_with(&drawn_overlay))
+        .count();
+    assert_eq!(drawn_names, 0, "the drawn overlay holds nothing");
 }
 
 /// A template of a test package whose `pole` stands 30 px above its
