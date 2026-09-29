@@ -1,13 +1,13 @@
 # MVP 2: İlk uygulama denemesi
 
-Son güncelleme: 2026-09-29 · Durum: S0, A1 (web), A2, A3 ve B1a tamam; macOS'un HTTP gönderimi ayrı bir adım. MVP 1 tamamlanana kadar MVP 2'nin aşamaları bekler ([mvp.md](mvp.md), Başarı ölçütü).
+Son güncelleme: 2026-09-29 · Durum: S0, A1 (web), A2, A3 ve B1a tamam; macOS'un HTTP gönderimi ayrı bir adım. Kurucu 2026-09-29'da MVP2'ye başlamayı onayladı. İlk uygulama adımı B1b'nin genel tipli değer kurucusudur; arayüz kontrolleri bu modelden beslenecek.
 
 İlk MVP'de Desen diliyle yazılmış bir editörün çalıştığı gösterildi; kendini kurma ölçütü [mvp.md](mvp.md)'dedir. MVP 2 vizyonun henüz kanıtlanmamış iki iddiasını ayrı ayrı ölçer ([founder-questions.md](founder-questions.md)):
 
 - **(A)** Uygulama backend'e sadece `bindings.json` ile bağlanır.
 - **(B)** Davranış kod yazmadan kurulur.
 
-**MVP2 öncesi düzeltme:** [Property giriş sınıflandırması](property-controls.md), [tam katalog](property-catalog.md), [property ilişkileri](property-relationships.md) ve [engine varsayılanları raporu](engine-default-audit.md) hazırlandı. Kurucunun kesin ilkesi: engine hiçbir eksik tasarım değerini varsayılanla tamamlayamaz; kapsam yalnız renk değildir. Mevcut schema/runtime/çizim yolları bu ilkeye uymuyor. Bunlar MVP2 kontrollerini uygulamadan önce düzeltilecek. İlerideki backend oluşturma fonksiyonları değerleri açıkça tanımlayarak tasarımcı işini kolaylaştıracak; bu kolaylık engine default’uyla sağlanmayacak. Bu tur yalnız rapordur; ürün kodu değişmedi.
+**MVP2 öncesi düzeltme:** [Property giriş sınıflandırması](property-controls.md), [tam katalog](property-catalog.md), [property ilişkileri](property-relationships.md) ve [engine varsayılanları raporu](engine-default-audit.md) hazırlandı. Kurucunun kesin ilkesi: engine hiçbir eksik tasarım değerini varsayılanla tamamlayamaz; kapsam yalnız renk değildir. Desteklenen schema/runtime/çizim yolları düzeltildi; R7019 eksik ilişkiyi mevcut engine diagnostic kanalında bildiriyor. İlerideki backend oluşturma fonksiyonları değerleri açıkça tanımlayarak tasarımcı işini kolaylaştıracak; bu kolaylık engine default’uyla sağlanmayacak. Tam kapı, üç arayüzden yeniden kurma testi, performans sınırları ve canlı web/macOS kontrolleri geçti; ayrıntılar varsayılanlar raporundadır.
 
 Ayrıntılı İngilizce plan ve inceleme yerel `.work/trial-*.md` dosyalarındadır.
 
@@ -36,6 +36,8 @@ Contract MVP 2'de hazır verilir; editörün contract'a üye ekleme adımı ([fl
 Playground'un kendi belge modeli üstüne dar bir seçici yazılmaz. Bu, insan arayüzüyle ajanın aynı seçenekleri kullanması kuralına aykırı ikinci bir seçenek modeli olurdu ve mimari hakkında hiçbir şey kanıtlamazdı.
 
 ## İzolasyon
+
+**Güncel çalışma sırası:** Önce genel değer kurucu çekirdeği ekransız doğrulanır. Kurucunun bu oturumda yalnız 8000 kullanma talimatı geçerlidir; aşağıdaki eski çoklu port planı bu oturumda uygulanmaz. Canlı backend denemesinin çalıştırma düzeni o aşamada belirlenir. Mevcut tarayıcı projesi ve insan kontrol işaretleri korunur.
 
 MVP 2'nin hiçbir aşaması playground'a, testlerine ve kayıtlı tasarımınıza dokunmaz.
 

@@ -4,6 +4,12 @@ MVP'nin inşası sırasında yapılanların kısa kaydı. En yeni kayıt en üst
 
 ## 2026-09-29
 
+**22:10 — MVP1 düzeltmelerinin kabulü ve MVP2 başlangıcı.**
+- Kurucu MVP2'ye başlamayı onayladı. Boş/çok köklü Page, bağımsız Template ve örnek başına ekran ortamı düzeltmeleri MVP2 tabanına alındı.
+- Engine eksik tasarım değerini tamamlamıyor; gerekli eşlikçiler `requires` metadata'sından R7019 ile bildiriliyor. Padding gibi sayısal etkilerin sıfır katkısı ve onaylanan ortak etkileşim süreleri korunuyor. `scroll.virtualization` yerine mevcut S7 ayıklaması bütün scroller'larda otomatik.
+- Son tam kapı geçti; üç arayüzden kendini kurma testi 480,26 saniyede tamamlandı. Release ölçümleri: seçim 5,82 ms, commit 46,98 ms, yeniden açma 24,95 ms. Yeni yokluk regresyonları taban commit'te kırıldı. Web 8000 ve macOS'ta border eksikliği/tamamlama canlı doğrulandı.
+- Kurucunun 58 kısa adım ve 18 görsel kontrol işareti korundu; sonradan eklenen insan adımları açık bırakıldı. MVP2'nin ilk işi genel tipli değer kurucu; kontroller Desen tasarımıyla bu modeli kullanacak.
+
 **15:59 — MVP 1: çizilen ekranın ortamı örneğe ait.**
 - Kurucu örnek başına ekran ortamını seçti. `desen::Example.environment` type’ı, checker ve compiler desteği eklendi. `expand` önce örneğin, sonra scope’un ortamını uygular; viewport dış pencereden veya dıştaki çizimden devralınmaz.
 - `expand` kökteki `fill`, yüzdeli boyut ve min/max boyutlarını örneğin viewport’unda çözer. Child’lar kendi parent’larına göre yerleşir, kaynak geometry korunur. Viewport yokken kök `fill` `fit` olur; viewport okumaları ve yüzdeli kök boyutları R7005 bildirir. Gizli ekran boyutu veya çizimin etrafında ek katman yoktur.
