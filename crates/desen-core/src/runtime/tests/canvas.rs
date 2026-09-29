@@ -217,7 +217,7 @@ fn the_playground_screen_expands() {
     let pages = copies(&root, &format!("{PLAYGROUND}/sidebar/pages-panel/page["));
     let names: Vec<Value> = pages.iter().map(|n| node(&root, &format!("{}/.name", id(n)))).collect();
     let labels: Vec<Option<Value>> = names.iter().map(|n| property(n, "content.text.value")).collect();
-    assert_eq!(labels.len(), 6);
+    assert_eq!(labels.len(), 7);
     assert_eq!(labels[3], Some(text("screens/playground.dsn")));
     assert_eq!(field(&pages[3], "source"), text(&format!("{PLAYGROUND}/sidebar/pages-panel/page")));
     assert_eq!(field(&names[3], "source"), text("templates/page-item.dsn#page-item/name"));

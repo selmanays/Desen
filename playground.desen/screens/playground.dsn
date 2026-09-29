@@ -38,14 +38,15 @@ thing playground
     $selection: { id: text, canvas: boolean }?,
     $tool: add | select = select,
   }
-  // $area is the canvas's content box, where the open page's root is drawn: a root that fills its window fills it
+  // $area is the canvas's content box, where the open page's roots are drawn: a root that fills its window fills it
   // (08 §9.3 item 6), and the canvas's scope gives its size as the viewport, so a drawn screen reads the size it is
   // drawn at. Every screen and every template is a page, named by its file and listed by name
   // (08 §8.2 item 1, §8.5 open.page); at launch the entry screen is open, else the first page (08 §8.2 item 2). $things
   // holds every document thing of every page with its document identity (08 §6.1), its page's file and its depth, 0 for
-  // the page's root. $canvas is the open page's tree as the canvas draws it, with the page's own defaults and samples,
-  // the canvas's viewport and the editor's clock (08 §9.1–§9.2); a template page draws from its example. $nodes holds
-  // every canvas node in pre-order, the root first (08 §8.5 select.target); a runtime identity's level is its count of
+  // the page's root. $canvases are the open page's trees as the canvas draws them, one for each of the root's examples
+  // in their order, the main one first, with the page's own defaults and samples, the canvas's viewport and the
+  // editor's clock (08 §9.1–§9.2, §9.5). $nodes holds every canvas node in pre-order, each example's root first and the
+  // first example's first (08 §8.5 select.target); a runtime identity's level is its count of
   // "/." and its scope what comes before the last one (08 §9.4 item 2). $source is the edited node: a canvas node's
   // source, or the selected document thing itself (08 §8.2 item 4), and $picked its $things entry. $texts are its
   // arguments' and lines' canonical texts by key, and $taken its written keys and pending ones. $entries are the
@@ -62,18 +63,19 @@ thing playground
     $launch = get($document.manifest.options, ["entry", "value"]),
     $open = first(concat(filter($pages, $p -> $p.file == $page), filter($pages, $p -> $launch != none and $p.name == "{$launch}" and starts-with($p.file, "screens/")), $pages)),
     $things = flatten(map($pages, $p -> concat([{ id: "{$p.file}#{$p.name}", file: $p.file, depth: 0, node: $p.root }], map(tree-entries($p.root), $e -> { id: join(concat(["{$p.file}#{$p.name}"], map(range(1, $e.depth + 1), $m -> get($p.root, slice($e.path, 0, 2 * $m)).name ?? "")), "/"), file: $p.file, depth: $e.depth, node: $e.node })))),
-    $canvas = $open == none ? none : expand($document, $open.name, {
+    $canvases = $open == none ? [] : map(examples($document, $open.name), $e -> expand($document, $open.name, {
       environment: { viewport: { width: $area.width, height: $area.height } },
       modes: {},
       arguments: {},
+      example: $e,
       states: {},
       data: {},
       statuses: {},
       forced: {},
       now: $opened,
       seed: 0,
-    }),
-    $nodes = concat(compact([$canvas]), flatten(map(compact([$canvas]), $c -> tree-flatten($c)))),
+    })),
+    $nodes = flatten(map($canvases, $c -> concat([$c], tree-flatten($c)))),
     $levels = to-map($nodes, $n -> $n.id, $n -> count(split($n.id, "/.")) - 1),
     $scopes = to-map($nodes, $n -> $n.id, $n -> join(slice(split($n.id, "/."), 0, -1), "/.")),
     $source = $selection == none ? none : $selection.canvas ? find($nodes, $n -> $n.id == $selection.id).source : $selection.id,
@@ -289,19 +291,22 @@ thing playground
     appearance.clipping: true
 
     // the infinite canvas: wheel, shift+wheel and two-finger scroll pan it, ctrl+wheel and pinch zoom it; all of them
-    // are the scroller's own. It is the editor's own surface, never a thing of the design; the page's root is drawn on
-    // it directly, 40 px in.
+    // are the scroller's own. It is the editor's own surface, never a thing of the design; the page's roots are drawn
+    // on it directly, 40 px in. Provisional (08 §9.5): the roots stand left to right in example order, 80 px apart,
+    // their tops aligned; until roots can be moved, this layout is the surface's own.
     thing workspace
       geometry.size: fill
-      layout.flow: free
+      layout.flow: horizontal
+      layout.distribution.gap: 80
       layout.distribution.padding: 40
+      layout.distribution.alignment: start
       appearance.fill.color: #EDEDED
       // every drawn node is passthrough, so the canvas finds the node under the pointer itself, topmost first (08 §9.4
       // item 1). A node whose own passthrough is true is never hit, as it passes input through in the running app; its
-      // children still are.
+      // children still are. A node is hit in the example it is drawn in (08 §9.5 item 4).
       // Select selects by levels and scopes (08 §9.4): a click on an instance selects its root, a second click enters
-      // it. $chain is the hit node and its ancestors, the deepest first. Only an instance root has its template's nodes
-      // under it, so a second click on any other node keeps it selected.
+      // it. $chain is the hit node and its ancestors in the example it is drawn in, the deepest first. Only an instance
+      // root has its template's nodes under it, so a second click on any other node keeps it selected.
       // Add bears a thing without lines (08 §8.3 add): inside the hit node's thing when it is written in the open page's
       // file, else at the page's root. The new thing is selected, as a thing is selected from Layers, and Select comes
       // back.
@@ -312,8 +317,9 @@ thing playground
           let $selected = $selection != none and $selection.canvas ? $selection.id : none,
           let $level = $levels["{$selected}"] ?? 0,
           let $scope = $scopes["{$selected}"] ?? "",
-          let $path = tree-path($canvas, $n -> $n.id == $hit.id) ?? [],
-          let $chain = reverse(map(range(0, count($path) / 2 + 1), $m -> get($canvas, slice($path, 0, 2 * $m)).id ?? "")),
+          let $drawing = find($canvases, $c -> $c.id == $hit.id or tree-path($c, $n -> $n.id == $hit.id) != none),
+          let $path = $drawing == none ? [] : tree-path($drawing, $n -> $n.id == $hit.id) ?? [],
+          let $chain = $drawing == none ? [] : reverse(map(range(0, count($path) / 2 + 1), $m -> get($drawing, slice($path, 0, 2 * $m)).id ?? "")),
           let $deepest = first(compact([find($chain, $i -> $levels[$i] == $level and $scopes[$i] == $scope), find($chain, $i -> $levels[$i] == 0)])),
           let $next = $deepest == $selected ? first(compact([find($chain, $i -> starts-with($i, "{$selected}/.") and $levels[$i] == $level + 1), $selected])) : $deepest,
           set $selection = $hit == none or $next == none ? none : { id: $next, canvas: true },
@@ -336,31 +342,27 @@ thing playground
       scroll.zoom.max: 8
       scroll.pan.bounds: unbounded
 
-      // the page's root, drawn on the canvas directly, a thing like any other (08 §9.3 item 6): its own size lines
-      // apply, so a fill root fills the canvas's content box (schema/03 S3) and any other size stays the root's own.
-      // The root's children are drawn as they are.
+      // the page's root, drawn on the canvas directly once for each example, a thing like any other (08 §9.3 item 6):
+      // its own size lines apply, so a fill root fills the canvas's content box on both axes, as the canvas scrolls on
+      // both (schema/03 S3), and any other size stays the root's own. The root's children are drawn as they are.
       thing board
         node: $root
         structure.instance: node-view
-        structure.each: compact([$canvas]) as $root
+        structure.each: $canvases as $root
 
     // the editor's own marks, above the canvas and never hit
     thing overlay
       geometry.size: fill
       layout.flow: free
       interaction.pointer.passthrough: true
-      // a frame around the selected canvas node; a small square where it has no size
-      state.derived: { $box = $selection != none and $selection.canvas ? @{$selection.id}.geometry.space.bounds(self) : none, $mark = match { $box == none: none, $box.width == 0 and $box.height == 0: rect($box.x - 4, $box.y - 4, 8, 8), _: $box } }
+      // $box is the selected canvas node's box, in the example it is selected in
+      state.derived: { $box = $selection != none and $selection.canvas ? @{$selection.id}.geometry.space.bounds(self) : none }
 
-      thing selection-mark
-        existence.visible: $mark != none
-        geometry.position.x: $mark.x ?? 0
-        geometry.position.y: $mark.y ?? 0
-        geometry.size.width: $mark.width ?? 0
-        geometry.size.height: $mark.height ?? 0
-        appearance.border.width: 1
-        appearance.border.color: #0D99FF
-        interaction.pointer.passthrough: true
+      // the frame around the selected canvas node; it is there only while one is selected
+      thing selection
+        box: $box ?? rect(0, 0, 0, 0)
+        existence.mounted: $box != none
+        structure.instance: selection-mark
 
     // Add bears a thing inside what is clicked on the canvas or pressed in Layers, Select selects what is clicked.
     // Delete is no tool: it deletes the edited thing, and with it the selection (08 §8.3 delete, §8.2 item 5). A page's
@@ -424,8 +426,9 @@ thing playground
 
     // the edited thing's name. Renaming a page's root renames its page, whose file is the root's name (08 §8.10 item
     // 5): the row's subject is then the page, by its file. After the command the renamed thing is selected (08 §8.2
-    // item 5): its canvas node in the selected node's scope, so a thing inside an instance stays selected in that
-    // instance; else its first canvas node, or the thing itself.
+    // item 5): its canvas node in the selected node's example and scope, so a thing stays selected in the example and
+    // the instance it was selected in; else its first canvas node, or the thing itself. $example is the index of the
+    // drawing that holds the selected node.
     thing name
       key: "Name"
       kind: name
@@ -433,13 +436,16 @@ thing playground
       shown: $edited.name ?? ""
       subject: $picked.depth == 0 ? $picked.file : $source
       events.on.run: [
+        let $example = $selection != none and $selection.canvas ? find-index($canvases, $c -> $c.id == $selection.id or tree-path($c, $n -> $n.id == $selection.id) != none) : none,
         let $done = run-command($document, event.command, $source, $open.file),
         if $done.refusal != none then set $refusal = { key: none, message: first($done.diagnostics).message ?? $done.refusal } else [
           set $refusal = none,
           set $document = $done.document,
           set $page = $done.page,
           let $scope = $selection != none and $selection.canvas ? join(slice(split($selection.id, "/."), 0, -1), "/.") : none,
-          let $node = first(compact([find($nodes, $n -> $n.source == $done.selection and $scopes[$n.id] == $scope), find($nodes, $n -> $n.source == $done.selection)])),
+          let $drawing = $example == none ? none : get($canvases, [$example]),
+          let $there = $drawing == none ? [] : concat([$drawing], tree-flatten($drawing)),
+          let $node = first(compact([find($there, $n -> $n.source == $done.selection and $scopes[$n.id] == $scope), find($nodes, $n -> $n.source == $done.selection)])),
           set $selection = match { $node != none: { id: $node.id, canvas: true }, $done.selection != none: { id: $done.selection, canvas: false }, _: none },
         ],
       ]

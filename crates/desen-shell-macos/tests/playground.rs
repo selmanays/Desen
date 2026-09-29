@@ -201,7 +201,7 @@ fn the_viewer_selects_stores_nothing_and_relaunches_from_the_data_folder() {
     let field = mac.find(&format!("{ROOT}/properties-panel/row[\"content.text.value\"]/.field")).unwrap();
     let b = mac.engine.borrow().bounds(field).unwrap();
     assert!(b.x > 960.0, "the panel is on the right: {b:?}");
-    let mark = mac.find(&format!("{ROOT}/stage/overlay/selection-mark")).unwrap();
+    let mark = mac.find(&format!("{ROOT}/stage/overlay/selection")).unwrap();
     let m = mac.engine.borrow().bounds(mark).unwrap();
     assert!(m.x >= 240.0 && m.width > 20.0 && m.height > 10.0, "the canvas frames the title: {m:?}");
     let stored: Vec<_> =

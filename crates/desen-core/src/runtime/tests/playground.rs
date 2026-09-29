@@ -169,11 +169,12 @@ fn launch_opens_the_entry_page_and_lists_every_page() {
         "templates/page-item.dsn",
         "screens/playground.dsn",
         "templates/property-row.dsn",
+        "templates/selection-mark.dsn",
         "templates/tool-button.dsn",
     ];
     assert_eq!(labels, files.map(text));
     let current: Vec<Value> = rows.iter().map(|&r| h.leaf(r, "accessibility.state.current")).collect();
-    let open = [false, false, false, true, false, false].map(Value::Boolean);
+    let open = [false, false, false, true, false, false, false].map(Value::Boolean);
     assert_eq!(current, open, "the entry screen is open");
     assert_eq!(selection(&mut h), Value::None);
     assert!(h.rt.find(&format!("{ROOT}/properties-panel")).is_none(), "nothing is selected at launch");
@@ -214,7 +215,7 @@ fn the_drawn_editor_opens_no_project() {
         text("playground"),
         "the running editor's project"
     );
-    assert_eq!(copies(&h, &pages_prefix()).len(), 6);
+    assert_eq!(copies(&h, &pages_prefix()).len(), 7);
     let nodes = drawn_nodes(&mut h);
     let ids: Vec<String> = nodes
         .iter()
@@ -335,10 +336,10 @@ fn the_canvas_draws_again_for_the_modality_only_when_its_drawing_reads_it() {
         ("screens/probe.dsn", "thing probe\n  content.text.value: \"{self.responsive.input.modality}\"\n");
     let mut h = launch_on(&[reading], Box::new(NoHost));
     let root = h.find(ROOT);
-    let canvas = h.state(root, "canvas");
+    let canvas = h.state(root, "canvases");
     let before = expands();
     modality(&mut h, desen_frame::message::Modality::Keyboard);
-    assert_eq!(h.state(root, "canvas"), canvas);
+    assert_eq!(h.state(root, "canvases"), canvas);
     assert_eq!(expands(), before, "the editor's page reads no modality");
     let row = h.find(&format!("{}[\"probe\"]/.name", pages_prefix()));
     press(&mut h, row);
@@ -379,7 +380,7 @@ fn layers_show_the_open_page_tree_root_first() {
         "workspace",
         "board",
         "overlay",
-        "selection-mark",
+        "selection",
         "toolbar",
         "add",
         "select",
