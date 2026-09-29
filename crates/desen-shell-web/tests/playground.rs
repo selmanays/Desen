@@ -1174,13 +1174,22 @@ fn layers_select_every_thing_of_the_page() {
     assert_eq!(p.field_value("scroll.pan.bounds").as_deref(), Some("unbounded"));
     let drawn = p.drawn(EMPTY, &node_of(&workspace));
     assert_eq!(p.mark(), p.engine.bounds(drawn), "the design's workspace is framed like any thing");
+    // Only the editor in use draws the Pages rows: its first row is framed
+    // there, past the window's right edge.
+    let pages = thing("sidebar/pages-panel/page");
+    let row = p.layer_row(&pages);
+    p.press(row);
+    assert_eq!(p.highlighted(&pages).as_deref(), Some("true"));
+    let first = p.drawn(IN_USE, &format!("{IN_USE}/sidebar/pages-panel/page[\"card\"]"));
+    let frame = p.engine.find(&format!("{ROOT}/stage/overlay/selection")).expect("the frame");
+    assert_eq!(p.engine.bounds(frame), p.engine.bounds(first), "the frame is around it");
     // The row is below the window's edge until Layers scrolls to it. No
     // example selects a thing, so none draws the Properties rows.
     let rows = thing("properties-panel/row");
     p.wheel(120.0, 600.0, 200.0);
     let row = p.layer_row(&rows);
-    let name = p.engine.find(&format!("{}/.name", p.engine.identity(row).unwrap())).unwrap();
-    assert!(MUTED.contains(&darkest(&p, name)), "dimmed");
+    let row_name = p.engine.find(&format!("{}/.name", p.engine.identity(row).unwrap())).unwrap();
+    assert!(MUTED.contains(&darkest(&p, row_name)), "dimmed");
     p.press(row);
     assert_eq!(p.highlighted(&rows).as_deref(), Some("true"));
     assert_eq!(p.field_value("structure.instance").as_deref(), Some("property-row"));
