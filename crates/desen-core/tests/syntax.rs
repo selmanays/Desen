@@ -1093,6 +1093,7 @@ fn packages() {
         ("screens/home.dsn".to_string(), b"thing home\n".to_vec()),
         ("screens/bad.dsn".to_string(), b"thing bad\n  x: [\n".to_vec()),
         ("templates/Home.dsn".to_string(), b"thing Home\n".to_vec()),
+        ("templates/home.dsn".to_string(), b"thing home\n".to_vec()),
         ("templates/con.dsn".to_string(), b"thing con\n".to_vec()),
         (".DS_Store".to_string(), b"\x00\x01".to_vec()),
         ("assets/vectors/x.svg".to_string(), b"<svg/>".to_vec()),
@@ -1106,8 +1107,8 @@ fn packages() {
         [
             ("notes.txt", "D6001"),
             ("screens/bad.dsn", "D0007"),
-            ("templates/Home.dsn", "D6005"),
-            ("templates/con.dsn", "D6005")
+            ("templates/con.dsn", "D6005"),
+            ("templates/home.dsn", "D6005")
         ]
     );
     assert_eq!(package.screens().map(|(name, _)| name).collect::<Vec<_>>(), ["home"]);
@@ -1230,21 +1231,65 @@ fn page_placement_coordinates_are_finite_numeric_metadata() {
 }
 
 #[test]
-fn packages_store_only_pages_and_derive_their_exported_roots() {
+fn template_files_stay_separate_from_page_workspaces() {
+    let template =
+        "// Reusable definition.\n\nthing card\n  structure.template: true\n\n// Template file tail.\n";
     let files = [
         ("package.dsn".to_string(), b"desen 1\n\npackage a/b\n".to_vec()),
-        ("pages/work.dsn".to_string(), b"page work\n\nthing home\n  structure.screen: true\n\nthing button\n  structure.template: true\n\nthing study\n".to_vec()),
+        ("pages/work.dsn".to_string(), b"page work\n".to_vec()),
+        ("templates/card.dsn".to_string(), template.as_bytes().to_vec()),
+    ];
+    let (package, diagnostics) = parse_package(&files);
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    let package = package.unwrap();
+    assert_eq!(package.pages.keys().map(String::as_str).collect::<Vec<_>>(), ["work"]);
+    let printed = desen_core::syntax::format_package(&package);
+    assert!(printed.iter().any(|(path, text)| path == "templates/card.dsn" && text == template));
+    assert!(!printed.iter().any(|(path, _)| path == "pages/card.dsn"));
+}
+
+#[test]
+fn page_and_template_file_names_have_separate_namespaces() {
+    let files = [
+        ("package.dsn".to_string(), b"desen 1\n\npackage a/b\n".to_vec()),
+        ("pages/card.dsn".to_string(), b"page card\n\nthing card\n".to_vec()),
+        ("templates/card.dsn".to_string(), b"thing card\n  structure.template: true\n".to_vec()),
+    ];
+    let (package, diagnostics) = parse_package(&files);
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    let package = package.unwrap();
+    assert_eq!(package.pages.len(), 1);
+    assert_eq!(package.templates.len(), 1);
+    assert_eq!(
+        package.source_trees().map(|(path, _)| path).collect::<Vec<_>>(),
+        ["pages/card.dsn", "templates/card.dsn"]
+    );
+}
+
+#[test]
+fn packages_keep_templates_separate_and_derive_screens_from_pages() {
+    let files = [
+        ("package.dsn".to_string(), b"desen 1\n\npackage a/b\n".to_vec()),
+        (
+            "pages/work.dsn".to_string(),
+            b"page work\n\nthing home\n  structure.screen: true\n\nthing study\n".to_vec(),
+        ),
+        ("templates/button.dsn".to_string(), b"thing button\n  structure.template: true\n".to_vec()),
         ("pages/empty.dsn".to_string(), b"page empty\n".to_vec()),
     ];
     let (package, diagnostics) = parse_package(&files);
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
     let package = package.unwrap();
     assert!(package.pages["empty"].trees.is_empty());
-    assert_eq!(package.pages["work"].trees.len(), 3);
+    assert_eq!(package.pages["work"].trees.len(), 2);
     assert_eq!(package.screens().map(|(name, _)| name.as_str()).collect::<Vec<_>>(), ["home"]);
     assert_eq!(package.templates().map(|(name, _)| name.as_str()).collect::<Vec<_>>(), ["button"]);
-    assert_eq!(package.trees().count(), 3);
+    assert_eq!(package.trees().count(), 2);
+    assert_eq!(package.source_trees().count(), 3);
     assert!(package.pages["work"].trees.iter().all(|tree| tree.root().unwrap().file.is_none()));
     let printed = desen_core::syntax::format_package(&package);
-    assert!(printed.iter().all(|(path, _)| path == "package.dsn" || path.starts_with("pages/")));
+    assert_eq!(
+        printed.iter().map(|(path, _)| path.as_str()).collect::<Vec<_>>(),
+        ["package.dsn", "pages/empty.dsn", "pages/work.dsn", "templates/button.dsn"]
+    );
 }

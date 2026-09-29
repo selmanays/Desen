@@ -50,7 +50,7 @@ fn lowers_the_playground() {
 
     let page = find(&program, "pages/playground.dsn#playground/sidebar/pages-panel/page");
     let def = program.def(page).unwrap();
-    assert_eq!(program.identity(def.instance_of.unwrap()), "pages/page-item.dsn#page-item");
+    assert_eq!(program.identity(def.instance_of.unwrap()), "templates/page-item.dsn#page-item");
     let names: Vec<&str> = def.arguments.iter().map(|(n, _)| &**n).collect();
     assert_eq!(names, ["current", "label", "removable"]);
     let repeat = def.repeat.as_ref().unwrap();
@@ -61,7 +61,7 @@ fn lowers_the_playground() {
     let HandlerKind::On { name, event } = &def.layer.handlers[0].kind else { panic!() };
     assert_eq!(&**name, "press");
     let event = program.event(event.unwrap()).unwrap();
-    assert_eq!(program.identity(event.def), "pages/page-item.dsn#page-item");
+    assert_eq!(program.identity(event.def), "templates/page-item.dsn#page-item");
 
     // The board draws each independent canvas root, explicitly keyed by its node id.
     let board = find(&program, "pages/playground.dsn#playground/stage/workspace/board");

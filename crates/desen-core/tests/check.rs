@@ -125,7 +125,7 @@ fn every_line_of_a_valid_package_passes_check_value() {
         // The playground and the trial check clean; a sample may not.
         assert!(index > 1 || clean, "{name}:\n{}", show(&diagnostics));
         let Some(package) = package.filter(|_| clean) else { continue };
-        for (file, tree) in package.trees() {
+        for (file, tree) in package.source_trees() {
             for thing in &tree.things {
                 let members = thing.arguments.iter().map(|(k, m)| (k.as_str(), m));
                 for (key, member) in members.chain(thing.properties.iter().map(|(k, m)| (k.as_str(), m))) {
@@ -243,10 +243,10 @@ fn complete(samples: &mut [Sample]) {
         .collect();
     let templates: std::collections::BTreeMap<String, String> = all
         .iter()
+        .filter(|(path, _)| path.starts_with("templates/"))
         .flat_map(|(path, bytes)| {
             let (file, _) = desen_core::syntax::parse_file(path, bytes);
             let trees = match file {
-                Some(desen_core::syntax::document::File::Page(page)) => page.trees,
                 Some(desen_core::syntax::document::File::Thing(tree)) => vec![tree],
                 _ => Vec::new(),
             };

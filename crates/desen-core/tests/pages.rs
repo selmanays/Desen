@@ -12,15 +12,18 @@ use desen_core::syntax::document::{CanvasPlacement, Content, Package};
 use desen_core::value::Value;
 
 fn document(page: &str, body: &str, entry: Option<&str>) -> Value {
+    document_with_files(page, body, entry, &[])
+}
+
+fn document_with_files(page: &str, body: &str, entry: Option<&str>, extra: &[(&str, &str)]) -> Value {
     let entry = entry.map(|name| format!("  entry: {name}\n")).unwrap_or_default();
     let manifest = format!("desen 1\n\npackage test/pages\n  version: \"0.0.0\"\n  engine: \"1.0\"\n{entry}");
-    let folder = desen_core::syntax::read_folder(
-        vec![
-            ("package.dsn".into(), Content::Text(Rc::from(manifest))),
-            (format!("pages/{page}.dsn"), Content::Text(Rc::from(format!("page {page}\n{body}")))),
-        ],
-        &[],
-    );
+    let mut files = vec![
+        ("package.dsn".into(), Content::Text(Rc::from(manifest))),
+        (format!("pages/{page}.dsn"), Content::Text(Rc::from(format!("page {page}\n{body}")))),
+    ];
+    files.extend(extra.iter().map(|(path, text)| (path.to_string(), Content::Text(Rc::from(*text)))));
+    let folder = desen_core::syntax::read_folder(files, &[]);
     assert!(folder.diagnostics.is_empty(), "{:?}", folder.diagnostics);
     package_value(&folder)
 }
@@ -120,6 +123,7 @@ fn an_ordinary_independent_root_has_an_optional_parent_and_no_runtime_parent() {
 #[test]
 fn roles_are_explicit_exclusive_and_only_on_top_level_things() {
     for body in [
+        "\nthing one\n  structure.template: true\n",
         "\nthing one\n  structure.screen: true\n  structure.template: true\n",
         "\nthing one\n\n  thing nested\n    structure.screen: true\n",
         "\nthing one\n\n  thing nested\n    structure.template: true\n",
@@ -198,10 +202,14 @@ fn typing_facts_do_not_collide_between_same_page_root_arenas() {
 
 #[test]
 fn an_ordinary_root_instance_reads_its_arguments_including_repeat_aliases() {
-    let doc = document(
+    let doc = document_with_files(
         "work",
-        "\nthing chip\n  content.text.value: $label\n  structure.template: true\n  structure.parameters: { $label: text = \"Default\" }\n\nthing copies\n  label: $item\n  structure.instance: chip\n  structure.each: [\"One\", \"Two\"] as $item\n",
+        "\nthing copies\n  label: $item\n  structure.instance: chip\n  structure.each: [\"One\", \"Two\"] as $item\n",
         None,
+        &[(
+            "templates/chip.dsn",
+            "thing chip\n  content.text.value: $label\n  structure.template: true\n  structure.parameters: { $label: text = \"Default\" }\n",
+        )],
     );
     let diagnostics = check_package(&package(&doc));
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
@@ -209,6 +217,55 @@ fn an_ordinary_root_instance_reads_its_arguments_including_repeat_aliases() {
     assert_eq!(copies.len(), 2);
     assert_eq!(field(&field(&copies[0], "properties"), "content.text.value"), Value::text("One"));
     assert_eq!(field(&field(&copies[1], "properties"), "content.text.value"), Value::text("Two"));
+}
+
+#[test]
+fn an_independent_template_definition_updates_instances_on_multiple_pages() {
+    for label in ["Before", "After"] {
+        let template = format!(
+            "thing card\n  structure.template: true\n\n  thing title\n    content.text.value: \"{label}\"\n"
+        );
+        let doc = document_with_files(
+            "one",
+            "\nthing first\n  structure.instance: card\n\nthing second\n  structure.instance: card\n\nthing card\n",
+            None,
+            &[
+                ("templates/card.dsn", &template),
+                ("pages/two.dsn", "page two\n\nthing third\n  structure.instance: card\n"),
+            ],
+        );
+        let parsed = package(&doc);
+        assert_eq!(parsed.pages.len(), 2);
+        assert!(!parsed.pages.contains_key("card"));
+        assert_eq!(parsed.templates.len(), 1);
+        let diagnostics = check_package(&parsed);
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        let program = Program::for_canvas(&parsed, &[]);
+        let definition = program.templates["card"];
+        assert_eq!(program.identity(definition), "templates/card.dsn#card");
+        assert!(program.roots.contains_key("pages/one.dsn#card"));
+        for target in
+            ["pages/one.dsn#first", "pages/one.dsn#second", "pages/two.dsn#third", "templates/card.dsn#card"]
+        {
+            let node = nodes(&doc, target).remove(0);
+            let Value::List(children) = field(&node, "children") else { panic!("children") };
+            assert_eq!(children.len(), 1);
+            assert_eq!(field(&children[0], "source"), Value::text("templates/card.dsn#card/title"));
+            assert_eq!(field(&field(&children[0], "properties"), "content.text.value"), Value::text(label));
+        }
+    }
+}
+
+#[test]
+fn template_definitions_require_their_own_root_role() {
+    for template in [
+        "thing card\n",
+        "thing card\n  structure.template: false\n",
+        "thing card\n  structure.screen: true\n  structure.template: true\n",
+    ] {
+        let doc = document_with_files("work", "", None, &[("templates/card.dsn", template)]);
+        assert!(check_package(&package(&doc)).iter().any(|d| d.code == "D3013"));
+    }
 }
 
 #[test]
@@ -240,10 +297,11 @@ fn duplicate_roles_report_both_sites_and_placements_name_real_top_level_things()
 
 #[test]
 fn exported_names_are_case_sensitive_and_independent_of_page_filenames() {
-    let doc = document(
+    let doc = document_with_files(
         "work",
-        "\nthing home\n  structure.screen: true\n\nthing hOme\n  structure.screen: true\n\nthing foo\n  content.text.value: \"lower\"\n  structure.template: true\n\nthing fOo\n  content.text.value: \"mixed\"\n  structure.template: true\n\nthing sample\n  structure.instance: fOo\n",
+        "\nthing home\n  structure.screen: true\n\nthing hOme\n  structure.screen: true\n\nthing sample\n  structure.instance: foo\n",
         Some("hOme"),
+        &[("templates/foo.dsn", "thing foo\n  content.text.value: \"mixed\"\n  structure.template: true\n")],
     );
     let parsed = package(&doc);
     let diagnostics = check_package(&parsed);
@@ -251,10 +309,11 @@ fn exported_names_are_case_sensitive_and_independent_of_page_filenames() {
     assert_eq!(Program::new(&parsed).unwrap().screens.len(), 2);
     let node = nodes(&doc, "pages/work.dsn#sample").remove(0);
     assert_eq!(field(&field(&node, "properties"), "content.text.value"), Value::text("mixed"));
-    let wrong_case = document(
+    let wrong_case = document_with_files(
         "work",
-        "\nthing foo\n  structure.template: true\n\nthing sample\n  structure.instance: FOO\n",
+        "\nthing sample\n  structure.instance: FOO\n",
         None,
+        &[("templates/foo.dsn", "thing foo\n  structure.template: true\n")],
     );
     assert!(check_package(&package(&wrong_case)).iter().any(|d| d.code == "D3014"));
 }
@@ -270,7 +329,7 @@ fn a_broken_page_defers_unknown_exports_but_checks_known_roles() {
     assert!(diagnostics.iter().any(|d| d.file == "pages/sketch.dsn"));
     assert!(!diagnostics.iter().any(|d| d.code == "D6106"));
     assert!(!diagnostics.iter().any(|d| d.code == "D2406" && d.message.contains("home")));
-    assert!(!diagnostics.iter().any(|d| d.code == "D3014" && d.message.contains("card")));
+    assert!(diagnostics.iter().any(|d| d.code == "D3014" && d.message.contains("card")));
     assert!(diagnostics.iter().any(|d| d.code == "D3014" && d.message.contains("trigger")));
 }
 

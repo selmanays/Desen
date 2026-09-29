@@ -260,7 +260,7 @@ fn text_tokens(document: &Package) -> Vec<Value> {
 /// things in pre-order, arguments then properties.
 fn lines(document: &Package) -> Vec<(&str, &Value)> {
     let mut out = Vec::new();
-    for (_, tree) in document.trees() {
+    for (_, tree) in document.source_trees() {
         for (id, _) in tree::preorder(tree) {
             let Some(thing) = tree.get(id) else { continue };
             out.extend(thing.arguments.iter().map(|(k, m)| (k.as_str(), &m.value)));

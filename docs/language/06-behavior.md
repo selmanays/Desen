@@ -1027,11 +1027,9 @@ Top layer bir overlay layer'ı iken, hiçbir önceki adımın tüketmediği bir 
 
 ### 10.1 Button ve kullanımı
 
-`pages/button.dsn`
+`templates/button.dsn`
 
 ```
-page button
-
 thing button
   appearance.fill.color: $variant == primary ? var(color.primary) : var(color.surface)
   interaction.pointer.click: emit press
@@ -1097,11 +1095,9 @@ thing message
 
 ### 10.4 Commit ile değer atamak
 
-`pages/property-row.dsn`
+`templates/property-row.dsn`
 
 ```
-page property-row
-
 thing property-row
   layout.flow: horizontal
   layout.distribution.gap: 8

@@ -7,7 +7,9 @@ use std::rc::Rc;
 use super::names;
 use super::refs;
 use super::validity::IdentityMap;
-use super::{CanvasPlacement, Command, CreateKind, LineRef, Page, Placement, Rejection, Target, ThingRef};
+use super::{
+    CanvasPlacement, Command, CreateKind, LineRef, Page, PageKind, Placement, Rejection, Target, ThingRef,
+};
 use crate::check::locate::member_identity;
 use crate::syntax::document::{DesignPage, Member, Package, Thing, ThingId, ThingTree};
 use crate::syntax::node::{DeclEntry, Node};
@@ -15,16 +17,29 @@ use crate::types::{Zero, zero_value};
 use crate::value::{Color, Record, Value};
 
 pub(crate) fn page<'d>(document: &'d Package, page: &Page) -> Option<&'d DesignPage> {
-    document.pages.get(&page.name)
+    (page.kind == PageKind::Page).then(|| document.pages.get(&page.name)).flatten()
+}
+
+pub(crate) fn exists(document: &Package, source: &Page) -> bool {
+    match source.kind {
+        PageKind::Page => document.pages.contains_key(&source.name),
+        PageKind::Template => document.templates.contains_key(&source.name),
+    }
 }
 
 /// Each root has its own arena and scope, even when it shares a page.
 pub(crate) fn tree<'d>(document: &'d Package, thing: &ThingRef) -> Option<&'d ThingTree> {
-    page(document, &thing.page)?.tree(thing.path.first()?)
+    match thing.page.kind {
+        PageKind::Page => page(document, &thing.page)?.tree(thing.path.first()?),
+        PageKind::Template => document.templates.get(&thing.page.name),
+    }
 }
 
 fn tree_mut<'d>(document: &'d mut Package, thing: &ThingRef) -> Option<&'d mut ThingTree> {
-    document.pages.get_mut(&thing.page.name)?.tree_mut(thing.path.first()?)
+    match thing.page.kind {
+        PageKind::Page => document.pages.get_mut(&thing.page.name)?.tree_mut(thing.path.first()?),
+        PageKind::Template => document.templates.get_mut(&thing.page.name),
+    }
 }
 
 pub(crate) fn role(tree: &ThingTree, role: &str) -> bool {
@@ -41,7 +56,12 @@ pub(crate) fn position(document: &Package, thing: &ThingRef) -> CanvasPlacement 
 }
 
 pub(crate) fn pages(document: &Package) -> Vec<Page> {
-    document.pages.keys().map(|name| Page::new(name)).collect()
+    document
+        .pages
+        .keys()
+        .map(|name| Page::new(name))
+        .chain(document.templates.keys().map(|name| Page::template(name)))
+        .collect()
 }
 
 /// The thing at `path` from the root, by names.
@@ -113,9 +133,10 @@ pub(crate) fn preorder(tree: &ThingTree) -> Vec<(ThingId, Vec<String>)> {
 
 /// The page's things in document order.
 pub(crate) fn things_of(document: &Package, page_ref: &Page) -> Vec<ThingRef> {
-    page(document, page_ref)
-        .into_iter()
-        .flat_map(|page| page.trees.iter())
+    document
+        .source_trees()
+        .filter(|(file, _)| *file == page_ref.file())
+        .map(|(_, tree)| tree)
         .flat_map(|tree| {
             preorder(tree).into_iter().map(|(_, path)| ThingRef { page: page_ref.clone(), path })
         })
@@ -154,6 +175,9 @@ pub(crate) fn compact_package(document: &Package) -> Package {
         for tree in &mut page.trees {
             *tree = compact(tree);
         }
+    }
+    for tree in out.templates.values_mut() {
+        *tree = compact(tree);
     }
     out
 }
@@ -236,6 +260,16 @@ impl Edit {
     /// A destination page, optional parent, and sibling index.
     fn destination(&self, placement: &Placement) -> Result<(Page, Option<ThingRef>, usize), Rejection> {
         match placement {
+            Placement::Area(page_ref) if page_ref.kind == PageKind::Template => {
+                let tree =
+                    self.document.templates.get(&page_ref.name).ok_or_else(|| missing("such template"))?;
+                let root = tree.root().ok_or_else(|| missing("the template root"))?;
+                Ok((
+                    page_ref.clone(),
+                    Some(ThingRef { page: page_ref.clone(), path: vec![root.name.clone()] }),
+                    root.children.len(),
+                ))
+            }
             Placement::Area(page_ref) => {
                 let p = page(&self.document, page_ref).ok_or_else(|| missing("such page"))?;
                 Ok((page_ref.clone(), None, p.trees.len()))
@@ -245,6 +279,9 @@ impl Edit {
                 Ok((parent.page.clone(), Some(parent.clone()), p.children.len()))
             }
             Placement::Before(target) | Placement::After(target) => {
+                if target.page.kind == PageKind::Template && target.is_root() {
+                    return Err(Rejection::new("A template has one definition root."));
+                }
                 let siblings = self.siblings(&target.page, target.parent().as_ref())?;
                 let at = siblings
                     .iter()
@@ -264,6 +301,13 @@ impl Edit {
             let t = tree(&self.document, parent).ok_or_else(|| missing("such thing"))?;
             let p = find(t, &parent.path).and_then(|id| t.get(id)).ok_or_else(|| missing("such thing"))?;
             Ok(p.children.iter().filter_map(|&id| t.get(id).map(|t| t.name.clone())).collect())
+        } else if page_ref.kind == PageKind::Template {
+            self.document
+                .templates
+                .get(&page_ref.name)
+                .and_then(ThingTree::root)
+                .map(|r| vec![r.name.clone()])
+                .ok_or_else(|| missing("such template"))
         } else {
             Ok(page(&self.document, page_ref)
                 .ok_or_else(|| missing("such page"))?
@@ -441,6 +485,11 @@ impl Edit {
     }
 
     fn move_thing(&mut self, target: &ThingRef, placement: &Placement) -> Result<(), Rejection> {
+        if target.page.kind == PageKind::Template && target.is_root() {
+            return Err(Rejection::new(
+                "A template definition cannot move; place an instance of it instead.",
+            ));
+        }
         let (destination_page, parent, mut index) = self.destination(placement)?;
         if parent.as_ref().is_some_and(|parent| parent.is_within(target)) {
             return Err(Rejection::new("A thing cannot move into itself."));
@@ -530,6 +579,12 @@ impl Edit {
     }
 
     fn delete_thing(&mut self, target: &ThingRef) -> Result<(), Rejection> {
+        if thing(&self.document, target).is_none() {
+            return Err(missing("such thing"));
+        }
+        if target.page.kind == PageKind::Template && target.is_root() {
+            return self.delete_page(&target.page);
+        }
         if let Some(parent) = target.parent() {
             let t = tree_mut(&mut self.document, target).ok_or_else(|| missing("such thing"))?;
             let id = find(t, &target.path).ok_or_else(|| missing("such thing"))?;
@@ -550,7 +605,11 @@ impl Edit {
     }
 
     fn delete_page(&mut self, page: &Page) -> Result<(), Rejection> {
-        if self.document.pages.remove(&page.name).is_none() {
+        let removed = match page.kind {
+            PageKind::Page => self.document.pages.remove(&page.name).is_some(),
+            PageKind::Template => self.document.templates.remove(&page.name).is_some(),
+        };
+        if !removed {
             return Err(missing(&format!("page `{}`", page.file())));
         }
         self.map.add(page.file(), None);
@@ -558,6 +617,12 @@ impl Edit {
     }
 
     fn rename_thing(&mut self, target: &ThingRef, name: &str) -> Result<(), Rejection> {
+        if thing(&self.document, target).is_none() {
+            return Err(missing("such thing"));
+        }
+        if target.page.kind == PageKind::Template && target.is_root() {
+            return self.rename_page(&target.page, name);
+        }
         if !crate::syntax::lexer::is_name(name) {
             return Err(Rejection::new(format!("`{name}` is not a name.")));
         }
@@ -598,18 +663,20 @@ impl Edit {
         Ok(())
     }
 
-    fn page_name(&self, name: &str, except: Option<&str>) -> Result<(), Rejection> {
-        let page = Page::new(name);
+    fn page_name(&self, kind: PageKind, name: &str, except: Option<&str>) -> Result<(), Rejection> {
+        let page = Page { kind, name: name.to_string() };
         if let Some(d) = crate::syntax::stem_error(&page.file(), name) {
             return Err(Rejection { message: d.message.clone(), diagnostics: vec![d] });
         }
         let folded = name.to_ascii_lowercase();
-        if let Some(other) = pages(&self.document)
-            .into_iter()
-            .find(|other| Some(other.name.as_str()) != except && other.name.to_ascii_lowercase() == folded)
-        {
+        if let Some(other) = pages(&self.document).into_iter().find(|other| {
+            other.kind == kind
+                && Some(other.name.as_str()) != except
+                && other.name.to_ascii_lowercase() == folded
+        }) {
             return Err(Rejection::new(format!(
-                "There is already a page named `{}` (case insensitive).",
+                "There is already a {} named `{}` (case insensitive).",
+                if kind == PageKind::Template { "template" } else { "page" },
                 other.name
             )));
         }
@@ -617,7 +684,25 @@ impl Edit {
     }
 
     fn rename_page(&mut self, page: &Page, name: &str) -> Result<(), Rejection> {
-        self.page_name(name, Some(&page.name))?;
+        self.page_name(page.kind, name, Some(&page.name))?;
+        if page.kind == PageKind::Template {
+            let mut moved =
+                self.document.templates.remove(&page.name).ok_or_else(|| missing("such template"))?;
+            let old = ThingRef { page: page.clone(), path: vec![page.name.clone()] };
+            let next = Page::template(name);
+            let new = ThingRef { page: next.clone(), path: vec![name.to_string()] };
+            let root = moved.root;
+            let mut rewritten = refs::rename_thing(&mut moved, page, true, root, name);
+            rewritten.extend(refs::rewrite_example_paths(&mut moved, page, &old.path, &new.path));
+            moved.things[root.0 as usize].name = name.to_string();
+            self.document.templates.insert(name.to_string(), moved);
+            rewritten.extend(refs::rename_template(&mut self.document, &page.name, name));
+            self.map.add(old.identity(), Some(new.identity()));
+            self.map.add(page.file(), Some(next.file()));
+            self.written.push(new.identity());
+            self.written.extend(rewritten.into_iter().map(|id| self.map.map(&id).unwrap_or(id)));
+            return Ok(());
+        }
         let mut moved = self.document.pages.remove(&page.name).ok_or_else(|| missing("such page"))?;
         moved.name = name.to_string();
         self.document.pages.insert(name.to_string(), moved);
@@ -626,8 +711,20 @@ impl Edit {
         Ok(())
     }
 
-    fn create(&mut self, _: CreateKind, name: &str) -> Result<(), Rejection> {
-        self.page_name(name, None)?;
+    fn create(&mut self, kind: CreateKind, name: &str) -> Result<(), Rejection> {
+        if kind == CreateKind::Template {
+            self.page_name(PageKind::Template, name, None)?;
+            let mut root = Thing::new(name);
+            root.properties.push(("structure.template".to_string(), Member::new(Value::Boolean(true))));
+            self.document
+                .templates
+                .insert(name.to_string(), ThingTree { root: ThingId(0), things: vec![root] });
+            let source = Page::template(name);
+            self.written.push(source.file());
+            self.opened = Some(source);
+            return Ok(());
+        }
+        self.page_name(PageKind::Page, name, None)?;
         self.document.pages.insert(name.to_string(), DesignPage::new(name));
         let page = Page::new(name);
         self.written.push(page.file());
@@ -636,8 +733,8 @@ impl Edit {
     }
 
     fn place_root(&mut self, target: &ThingRef, position: CanvasPlacement) -> Result<(), Rejection> {
-        if !target.is_root() {
-            return Err(Rejection::new("Only independent top-level things have page positions."));
+        if !target.is_root() || target.page.kind != PageKind::Page {
+            return Err(Rejection::new("Only independent top-level page things have canvas positions."));
         }
         if !position.x.is_finite() || !position.y.is_finite() {
             return Err(Rejection::new("Page coordinates must be finite numbers."));

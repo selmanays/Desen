@@ -109,10 +109,12 @@ pub(crate) struct Model<'d> {
     /// `contract.dsn` did not parse: every member name is assumed to exist
     /// and takes any arguments (10 §2.5 item 4).
     pub contract_unparsed: bool,
-    /// Screen and template files that did not parse, by name: references
-    /// to them are assumed to resolve.
+    /// Legacy screen files that did not parse, by name: references to them
+    /// are assumed to resolve.
     pub unparsed_roots: Vec<String>,
-    /// A broken authoring page may contain any exported screen or template name.
+    /// Independent template files that did not parse, by definition name.
+    pub unparsed_templates: Vec<String>,
+    /// A broken authoring page may contain any screen name.
     pub unparsed_pages: bool,
 }
 
@@ -129,7 +131,7 @@ pub(crate) fn unprinted_file_docs(package: Package) -> Vec<FileDoc> {
 
 fn split_files(package: Package, print: bool) -> Vec<FileDoc> {
     let mut files = Vec::new();
-    let Package { language, manifest, contract, types, variables, pages, samples } = package;
+    let Package { language, manifest, contract, types, variables, pages, templates, samples } = package;
     files.push(("package.dsn".to_string(), File::Package { language, manifest }));
     if let Some(contract) = contract {
         files.push(("contract.dsn".to_string(), File::Contract(contract)));
@@ -142,6 +144,9 @@ fn split_files(package: Package, print: bool) -> Vec<FileDoc> {
     }
     for (name, page) in pages {
         files.push((format!("pages/{name}.dsn"), File::Page(page)));
+    }
+    for (name, tree) in templates {
+        files.push((format!("templates/{name}.dsn"), File::Thing(tree)));
     }
     for (name, sample) in samples {
         files.push((format!("samples/{name}.dsn"), File::Sample(sample)));
@@ -279,6 +284,7 @@ impl<'d> Model<'d> {
             types_unparsed: false,
             contract_unparsed: false,
             unparsed_roots: Vec::new(),
+            unparsed_templates: Vec::new(),
             unparsed_pages: false,
         };
         for (index, doc) in files.iter().enumerate() {
@@ -288,17 +294,16 @@ impl<'d> Model<'d> {
                         let kind = root_kind(tree);
                         let tree_doc = tree_doc(index, &doc.path, kind, tree);
                         let at = model.trees.len();
-                        match kind {
-                            FileKind::Screen => {
-                                model.screens.insert(tree_doc.name.clone(), at);
-                            }
-                            FileKind::Template => {
-                                model.templates.insert(tree_doc.name.clone(), at);
-                            }
-                            _ => {}
+                        if kind == FileKind::Screen {
+                            model.screens.insert(tree_doc.name.clone(), at);
                         }
                         model.trees.push(tree_doc);
                     }
+                }
+                File::Thing(tree) => {
+                    let tree_doc = tree_doc(index, &doc.path, FileKind::Template, tree);
+                    model.templates.insert(tree_doc.name.clone(), model.trees.len());
+                    model.trees.push(tree_doc);
                 }
                 File::Package { manifest, .. } => model.manifest = Some((index, manifest)),
                 File::Types(_) => model.types_file = Some(index),
@@ -329,8 +334,12 @@ impl<'d> Model<'d> {
         self.tree(tree).and_then(|t| t.info(id))
     }
 
-    pub fn root_may_be_unparsed(&self, name: &str) -> bool {
+    pub fn screen_may_be_unparsed(&self, name: &str) -> bool {
         self.unparsed_pages || self.unparsed_roots.iter().any(|root| root == name)
+    }
+
+    pub fn template_may_be_unparsed(&self, name: &str) -> bool {
+        self.unparsed_templates.iter().any(|root| root == name)
     }
 
     pub fn template(&self, name: &str) -> Option<(usize, &TreeDoc<'d>)> {
@@ -344,20 +353,14 @@ impl<'d> Model<'d> {
     }
 }
 
-/// Roles come from the definition's own static flags, never its page.
+/// A page root can mark itself as a screen; reusable templates have their own files.
 fn root_kind(tree: &ThingTree) -> FileKind {
     let marked = |key| {
         tree.root()
             .and_then(|root| root.property(key))
             .is_some_and(|member| matches!(member.value, Value::Boolean(true)))
     };
-    if marked("structure.template") {
-        FileKind::Template
-    } else if marked("structure.screen") {
-        FileKind::Screen
-    } else {
-        FileKind::Page
-    }
+    if marked("structure.screen") { FileKind::Screen } else { FileKind::Page }
 }
 
 /// The identity of a member of a thing.

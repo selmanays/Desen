@@ -76,7 +76,7 @@ pub struct Thing {
     /// Source order.
     pub children: Vec<ThingId>,
     pub note: Option<Note>,
-    /// Legacy single-tree file comments; canonical pages own file comments.
+    /// File comments on a template definition or a legacy screen root.
     pub file: Option<FileNote>,
 }
 
@@ -399,6 +399,7 @@ pub struct Package {
     pub types: Option<TypeFile>,
     pub variables: BTreeMap<String, Collection>,
     pub pages: BTreeMap<String, DesignPage>,
+    pub templates: BTreeMap<String, ThingTree>,
     pub samples: BTreeMap<String, Sample>,
 }
 
@@ -408,12 +409,19 @@ impl Package {
         self.pages.iter().flat_map(|(name, page)| page.trees.iter().map(move |tree| (name, tree)))
     }
 
+    /// Every authored definition with its real source file, without a page wrapper.
+    pub fn source_trees(&self) -> impl Iterator<Item = (String, &ThingTree)> {
+        self.trees()
+            .map(|(page, tree)| (format!("pages/{page}.dsn"), tree))
+            .chain(self.templates.iter().map(|(name, tree)| (format!("templates/{name}.dsn"), tree)))
+    }
+
     pub fn screens(&self) -> impl Iterator<Item = (&String, &ThingTree)> {
         self.roots_with("structure.screen")
     }
 
     pub fn templates(&self) -> impl Iterator<Item = (&String, &ThingTree)> {
-        self.roots_with("structure.template")
+        self.templates.iter()
     }
 
     fn roots_with<'a>(&'a self, property: &'a str) -> impl Iterator<Item = (&'a String, &'a ThingTree)> {
@@ -429,7 +437,7 @@ impl Package {
     }
 
     pub fn template(&self, name: &str) -> Option<&ThingTree> {
-        self.templates().find(|(root, _)| root.as_str() == name).map(|(_, tree)| tree)
+        self.templates.get(name)
     }
 }
 
@@ -445,7 +453,7 @@ pub enum File {
     Variables(Collection),
     Sample(Sample),
     Page(DesignPage),
-    /// Legacy input only; package formatting always writes pages.
+    /// A canonical template definition, or a legacy screen input.
     Thing(ThingTree),
 }
 

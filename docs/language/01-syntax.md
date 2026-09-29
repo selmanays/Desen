@@ -421,11 +421,9 @@ thing drafts
     structure.instance: button
 ```
 
-`pages/button.dsn`:
+`templates/button.dsn`:
 
 ```
-page button
-
 thing button
   appearance.fill.color: $variant == primary ? var(color.primary) : var(color.surface)
   interaction.pointer.click: emit press

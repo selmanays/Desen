@@ -18,7 +18,7 @@ use super::ui::{self, Outcome, Ui};
 
 /// What the short run builds: these things, with everything inside them.
 pub const SCOPE: [&str; 2] =
-    ["pages/tool-button.dsn#tool-button", "pages/playground.dsn#playground/stage/toolbar"];
+    ["templates/tool-button.dsn#tool-button", "pages/playground.dsn#playground/stage/toolbar"];
 
 /// Whether `thing` is a scope thing or inside one: its lines are built.
 pub fn builds(thing: &str) -> bool {
@@ -104,6 +104,7 @@ fn step_stays(script: &[Step], keep: &[bool], i: usize, subject: &str) -> bool {
         Act::Set { key, .. } if key == "structure.screen" => in_scope(subject),
         Act::Select { .. } => {
             builds(subject)
+                || (next && matches!(script.get(i + 1).map(|s| &s.act), Some(Act::Name { .. })))
                 || (i + 1..script.len())
                     .take_while(|&j| matches!(script[j].act, Act::Set { .. } | Act::Key { .. }))
                     .any(|j| keep[j])
@@ -130,12 +131,16 @@ pub fn describe(act: &Act) -> String {
         Act::NewProject { identity } => {
             format!("Project: `Package` kutusuna `{identity}` yaz, New project'e bas.")
         }
+        Act::Create { kind } if kind == "template" => "Templates: + Template'e bas.".into(),
         Act::Create { .. } => "Pages: + Page'e bas.".into(),
         Act::PageName { text } => format!("Pages, Page name: `{text}` yaz, Enter."),
         Act::AddRoot => "Layers: + Thing'e bas.".into(),
         Act::Entry { text } => format!("Project, Entry: `{text}` yaz, Enter."),
         Act::Place { x, y } => format!("Canvas X'e `{x}`, Canvas Y'ye `{y}` yaz; her birinde Enter."),
-        Act::Open { file } => format!("Pages: `{file}` satırına bas."),
+        Act::Open { file } => format!(
+            "{}: `{file}` satırına bas.",
+            if file.starts_with("templates/") { "Templates" } else { "Pages" }
+        ),
 
         Act::Select { thing } => format!("Layers: `{}` satırına bas.", path(thing)),
         Act::Add { inside } => format!("Toolbar: Add'e bas. Layers: `{}` satırına bas.", path(inside)),

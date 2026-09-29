@@ -105,6 +105,7 @@ impl Act {
             Act::NewProject { identity } => {
                 format!("Project: write `{identity}` in Package, then press New project.")
             }
+            Act::Create { kind } if kind == "template" => "Templates: press + Template.".into(),
             Act::Create { .. } => "Pages: press + Page.".into(),
             Act::PageName { text } => format!("Pages, Page name: write `{text}`, Enter."),
             Act::AddRoot => "Layers: press + Thing.".into(),
@@ -274,7 +275,7 @@ pub fn uncovered(key: &AnswerKey) -> Vec<String> {
 
 /// Every independent tree, in page and authored order.
 fn trees(k: &Package) -> Vec<(String, &ThingTree)> {
-    k.trees().map(|(name, tree)| (format!("pages/{name}.dsn"), tree)).collect()
+    k.source_trees().collect()
 }
 
 /// One argument or line of a thing, with the text its row takes.
@@ -474,7 +475,30 @@ pub fn generate(key: &AnswerKey) -> Result<Vec<Step>, Vec<String>> {
             }
         }
     }
-    // Then rounds over every thing, in page order: a line waits for a later
+    for (name, tree) in &k.templates {
+        one(g.act(Act::Create { kind: "template".into() }))?;
+        let created = g.ui.open(&g.ui.package()).ok_or_else(|| vec!["no new template workspace".into()])?;
+        let root = ui::page_things(&g.ui.package(), &created)
+            .first()
+            .map(|(id, _, _)| id.clone())
+            .ok_or_else(|| vec!["the new template has no root".into()])?;
+        one(g.act(Act::Select { thing: root }))?;
+        one(g.act(Act::Name { text: name.clone() }))?;
+        let file = format!("templates/{name}.dsn");
+        for (id, depth, thing) in ui::things(tree, &file) {
+            if depth > 0 {
+                let parent = id.rsplit_once('/').map_or(id.as_str(), |(p, _)| p).to_string();
+                one(g.act(Act::Add { inside: parent }))?;
+                one(g.act(Act::Name { text: thing.name.clone() }))?;
+            }
+        }
+        for (id, _, thing) in ui::things(tree, &file) {
+            let mut lines = lines(k, thing, &slots);
+            g.lines(&file, &id, &mut lines);
+            todo.push((file.clone(), id, lines));
+        }
+    }
+    // Then rounds over every thing, in workspace order: a line waits for a later
     // round while its row is not there or the editor refuses it, for
     // example an argument of an instance whose template, made later, has
     // no parameters yet.

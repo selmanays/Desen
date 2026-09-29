@@ -90,11 +90,9 @@ thing settings
         structure.instance: panel
 ```
 
-### `pages/tab.dsn`
+### `templates/tab.dsn`
 
 ```
-page tab
-
 thing tab
   identity.id: $id
   layout.distribution.padding.horizontal: 12
@@ -116,11 +114,9 @@ thing tab
   structure.example: { id: "general", label: "General" }
 ```
 
-### `pages/panel.dsn`
+### `templates/panel.dsn`
 
 ```
-page panel
-
 thing panel
   identity.id: "{$id}-panel"
   layout.distribution.padding: 16
@@ -191,7 +187,7 @@ Page kuran satırlar sırasıyla boş page yaratma, sıradan üst düzey thing e
 
   "Package hazır mı?" gibi evet/hayır soruları Noul'dur. Bitti kontrolünde Noul önermeleri ve Score rubric'i aynı istekte paralel sorulur (`Noul ×n ∥ Score`); checker temizse ve hepsi eşiğin üstündeyse agent `done` seçer. Tek seçenekli bir soru Jev'e gitmez; engine o seçeneği doğrudan uygular. Text model çağrısı bir Jev sorusu değildir, ayrı bir sağlayıcıdır; tabloda "(text model)" diye yazılır.
 - **İşlem.** Her komuttan önce "Hangi işlem?" Choice'u sorulur. Seçenekleri [08](../language/08-document-editor.md) §8.3'ün komutları (`open`, `select`, `add`, `place`, `set-entry`, `set`, `remove`, `duplicate`, `move`, `delete`, `create`, `add-asset`, `rename`, `fix`, `undo`, `redo`) ve agent protokolünün `done` seçimidir; `done` bir editor komutu değildir. Sadece o an en az bir global geçerli seçeneği olan komutlar sunulur; tabloda `…` geri kalanları gösterir. Tablolar bu soruyu çoğu satırda yazmaz; nerede kısaltıldığını "Bu tabloya özel" söyler.
-- **Seçim ve page'ler.** `set` ve `remove` düzenlenen node S'ye uygulanır: seçili canvas node'unu tanımlayan belge thing'i, ya da seçili belge thing'inin kendisi ([08](../language/08-document-editor.md) §8.2 madde 4). Template içi bir node’u düzenlemek tanımının bulunduğu page dosyasını değiştirir. Seçim yokken hiçbir `set` ya da `remove` sunulmaz. `select`'in seçenekleri açık page'in canvas node'ları, canvas node'u olmayan thing'leri (belge thing'i olarak; örneğin kaynağı editor'de boş bir `structure.each`'in ya da mount edilmemiş bir thing'in altındakiler), declaration node'ları ve `none`'dır. Bir thing'i seçmek ilk canvas node'unu, yoksa belge thing'ini seçmektir; seçili canvas node'u bir komuttan sonra kaybolursa thing'i böyle yeniden seçilir ([08](../language/08-document-editor.md) §8.2 madde 3, 5). `open(page)` bağımsız bir page’i açar ve seçimi kaldırır. `create(page, …)` boş page yaratır ve açar. `add(area(page))` sıradan bir üst düzey thing yaratır ve seçer; rolü sonra `structure.screen` ya da `structure.template` ile verilir. Entry ayrı `set-entry` komutudur.
+- **Seçim ve page'ler.** `set` ve `remove` düzenlenen node S'ye uygulanır: seçili canvas node'unu tanımlayan belge thing'i, ya da seçili belge thing'inin kendisi ([08](../language/08-document-editor.md) §8.2 madde 4). Template içi bir node’u düzenlemek bağımsız template dosyasını değiştirir. Seçim yokken hiçbir `set` ya da `remove` sunulmaz. `select`'in seçenekleri açık page'in canvas node'ları, canvas node'u olmayan thing'leri (belge thing'i olarak; örneğin kaynağı editor'de boş bir `structure.each`'in ya da mount edilmemiş bir thing'in altındakiler), declaration node'ları ve `none`'dır. Bir thing'i seçmek ilk canvas node'unu, yoksa belge thing'ini seçmektir; seçili canvas node'u bir komuttan sonra kaybolursa thing'i böyle yeniden seçilir ([08](../language/08-document-editor.md) §8.2 madde 3, 5). `open(page)` bağımsız bir page’i açar ve seçimi kaldırır. `create(page, …)` boş page yaratır ve açar. `add(area(page))` sıradan bir üst düzey thing yaratır ve seçer; screen rolü sonra `structure.screen` ile verilir. `create(template, …)` ayrı bir tekrar kullanılabilir template tanımı yaratır ve açar. Entry ayrı `set-entry` komutudur.
 - **Yerleştirme.** `add` ve `move`'un placement seçenekleri: `area(page)` (açık page’in yeni bağımsız üst düzey thing’i), düzenlenen dosyadaki her thing x için `inside(x)` (x'in son child'ı), her thing için kendi kardeşleri arasında `before(x)` ve `after(x)`. `add` satırsız bir thing doğurur ve onu seçer: ilk canvas node'unu, yoksa belge thing'ini. Tablolar thing'leri kısa adıyla, ad tek değilse parent'larıyla yazar (`world/node-view`); komutlar hedeflerini identity'leriyle adlandırır ([08](../language/08-document-editor.md) §6.1).
 - **Property.** `set`'in hedefi iki gruptan seçilir; ilk kademe ikisini birlikte sunar ([schema/00](../language/schema/00-model.md) §15.7):
   - **`existing lines`** (var olan satırlar): thing'in argument'ları, satırları ve declaration entry'leri. `set` birini yeniden yazar; `remove` sadece bu gruptan seçer. Bir satır ancak şimdiki değerinden farklı, geçerli bir değer alabiliyorsa sunulur: belgeyi değiştirmeyen bir komut hiçbir zaman seçenek değildir.
@@ -221,8 +217,8 @@ Bu tabloya özel:
 |---|---|---|---|---|
 | | **Template `tab` (tam ayrıntı)** | | | |
 | 1 | Hangi işlem? (Choice; seçim yok, `set` ve `remove` sunulmaz) | `open`, `select`, `add`, `duplicate`, `move`, `delete`, `create`, `rename`, `done` | `create` | — |
-| 2 | Ne oluşturulsun? (Choice) | `page`, `type`, `contract-type`, `data-member`, `action-member`, `collection` | `template` | — |
-| 3 | Ad (Choice) → text model | `page-1`, `generate with text model` | `generate with text model` → `tab` | `create(page, tab, none)`, `add(area(tab))`, `rename(thing-1, tab)`, `set(structure.template, true)` |
+| 2 | Ne oluşturulsun? (Choice) | `page`, `template`, `type`, `contract-type`, `data-member`, `action-member`, `collection` | `template` | — |
+| 3 | Ad (Choice) → text model | `template-1`, `generate with text model` | `generate with text model` → `tab` | `create(template, tab, none)` |
 | 4 | Hangi işlem → hangi page (Choice ×2) | `open`, `select`, `add`, `delete`, `create`, `rename`, `done`; `settings`, `tab` | `open` → `tab` | `open(tab)` |
 | 5 | Hangi işlem → hangi node (Choice ×2) | as in 4; `tab`, `manifest`, `none` | `select` → `tab` | `select(tab)` |
 | 6 | Hangi işlem? (Choice; `tab`’ın template rolü açıkça yazıldı) | `open`, `select`, `add`, `set`, `delete`, `create`, `rename`, `done` | `set` | — |
@@ -273,7 +269,7 @@ Bu tabloya özel:
 | 51 | 2. parça: değer (Choice) → text model | `generate with text model`, package texts | `generate with text model` → `"-panel"` | `set(accessibility.relations.controls, @{"{$id}-panel"})` |
 | 52 | Yol (Choice ×3) → alanlar (`add field` / `finish`) → `id` ∥ `label`: değer (Choice ∥ Choice) → text model ∥ text model | `slot`, `example`, `spread`, `package`; example fields: `id`, `label`; `generate with text model`, package texts | `set` → `structure` → `example`; `id`, `label`; `generate with text model` → `"general"` ∥ `generate with text model` → `"General"` | `set(structure.example, { id: "general", label: "General" })` |
 | | **Template `panel`** | | | |
-| 53 | 1–5'in aynısı; ad text model'den | as in 22; `page`, …; `page-1`, `generate with text model`; `settings`, `tab`, `panel`; `panel`, `manifest`, `none` | `create` → `page` → `panel`; `open` → `panel`; `select` → `panel` | `create(page, panel, none)`, `add(area(panel))`, `rename(thing-1, panel)`, `set(structure.template, true)`, `open(panel)`, `select(panel)` |
+| 53 | 1–5'in aynısı; ad text model'den | as in 22; `template`, …; `template-1`, `generate with text model`; `settings`, `tab`, `panel`; `panel`, `manifest`, `none` | `create` → `template` → `panel`; `open` → `panel`; `select` → `panel` | `create(template, panel, none)`, `open(panel)`, `select(panel)` |
 | 54 | 6–13'ün aynısı, tek entry; ad yine text model'den, çünkü belgedeki `id` adı bir ad seçeneği değildir | `add entry`, `finish`; `$param1`, `generate with text model`; `text`, … | `add entry` → `generate with text model` → `id` → `text` → `finish` | `set(structure.parameters, { $id: text })` |
 | 55 | Yol (Choice ×3) → tür → 1. parça ∥ 2. parça → değer | `text template`, `state or parameter`; `$id`; package texts | `set` → `identity` → `id`; `text template`; `$id` ∥ `"-panel"` | `set(identity.id, "{$id}-panel")` |
 | 56 | 19, 16 ve 49'un aynısı; padding'de group'un kendisi | `constant`, …; spacing scale; `true`, `false`; roles | `padding` → `constant` → `16`; `true`; `tabpanel` | `set(layout.distribution.padding, 16)`, `set(interaction.focus.focusable, true)`, `set(accessibility.role, tabpanel)` |
@@ -308,7 +304,7 @@ Toplam 28 çağrı. Her çağrıya istek, belge ve değerin yeri (thing ve prope
 
 | Değer | Adet | Neden |
 |---|---|---|
-| Thing adları: `tab`, `panel` (`create`), `content`, `tabs`, `tab-list`, `indicator`, `panels` (`rename`) | 7 | Engine'in adı (`page-1`) anlamsız, `rename(thing-1, …)`'da hiç sunulmaz; ad package'ta hazır değil. |
+| Thing adları: `tab`, `panel` (`create`), `content`, `tabs`, `tab-list`, `indicator`, `panels` (`rename`) | 7 | Engine'in adı (`template-1`) anlamsız, `rename(thing-1, …)`'da hiç sunulmaz; ad package'ta hazır değil. |
 | Instance adları: `general`, `profile`, `notifications`, `billing`, `general-panel`, `profile-panel`, `notifications-panel`, `billing-panel` | 8 | Engine'in adı (`tab-1`, `panel-1`) anlamsız. |
 | Parameter ve state adları: `id`, `label` (`tab`), `id` (`panel`), `active` | 4 | Aynı sebep. Belgedeki `id` adı `panel`'in parameter'ı için bir seçenek olmaz (54). |
 | Tab label'ları: `"General"` (`structure.example`'da), `"Profile"`, `"Notifications"`, `"Billing"` | 4 | Görünen metin; text model istekten alır. |

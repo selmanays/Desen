@@ -4,7 +4,20 @@ MVP'nin inşası sırasında yapılanların kısa kaydı. En yeni kayıt en üst
 
 ## 2026-09-29
 
+**15:02 — MVP 1: bağımsız Template tanımı geri getirildi.**
+- Kurucu, Template'in page'den bağımsız tekrar kullanılabilir thing veya bileşim olduğunu hatırlattı. Önceki uygulamada onu page rolüne çevirmek ajanın eklediği yanlış ürün kararıydı; kurucunun talebi değildi.
+- `Package.pages` boş veya çok root'lu çalışma alanlarını, `Package.templates` ayrı `templates/<name>.dsn` tanımlarını tutuyor. Aynı adlı Page ve Template bağımsızdır. Template `structure.instance` ile kullanılır; tanımın düzenlenmesi bütün instance'larına yansır. Tanımı yeniden adlandırmak dosyayı, root'u ve instance referanslarını birlikte günceller.
+- Pages ve Templates ayrı listeler; + Template yalnız root ve template işaretini yaratır. Template içinde + Thing root'a child ekler. Önizlemenin (40, 40) sunum konumu dosyaya geometry veya placement olarak yazılmaz. Boş Page, bağımsız root'lar, Screen ve ayrı Entry korunur. Arayüz yine sıradan `.dsn` tasarımıdır.
+- Kontrollerin tüm adımları tamamlandı: üreticiler, fmt, clippy, workspace testleri, WASM derlemesi, macOS shell'in WASM kontrolü ve 171 JavaScript testi geçti. Ayrı tanımın iki sayfadaki instance'ları, editör komutuyla değişiklik yayılımı, aynı adlı Page/Template, yeniden adlandırma ve hayali root silme/yeniden adlandırma reddi regression'larla doğrulandı.
+- Uzun arayüz testleri 614 adımda editörü kaynakla yorumlar dışında byte byte aynı kurdu; kurulan editör kendini tekrar kurdu. İki kurulumun 18.693 tick çıktısı ve gezinmenin 410 çıktısı aynı. Üç uzun test 362,61 saniyede geçti. İnsan kısa koşusu 58 adımdır.
+- Son test sürücüsü düzeltmeleri ayrı doğrulandı: kaydırılmış başlıklar görünür alan sınırı sayılmıyor. Templates gerçek erişilebilir grup sınırından, Layers bu sabit grubun alt kenarından bulunuyor. 51. adımın ekleme hatası hızlı testte önce üretildi, sonra geçti; ardından üç uzun test yeniden çalıştırıldı. Tıklama, seçim, kaynak eşitliği ve çizim kontrolleri korunuyor.
+- Release performans kapıları geçti: seçim medyanı 4,31 ms (sınır 16), commit medyanı 40,25 ms (sınır 50), playground'u yeniden açma 19,23 ms (sınır 100). Ölçümler sırayla alındı; bütçeler değişmedi. Tarayıcıda ayrı Templates listesi ve `layer-row` tanımının örnekleri doğrulandı.
+- Düzeltme yerel `codex/page-workspaces` dalındadır; önizleme 8004 portundadır. Kurucunun görsel kabulü ve kısa insan koşusu ayrı kabul adımlarıdır.
+
 **14:19 — MVP 1: page, thing ve screen birbirinden ayrıldı.**
+
+> Tarihsel kayıt: bu uygulamanın Template kısmı aynı gün kurucu tarafından düzeltildi. Aşağıdaki ilk maddede kurucuya atfedilen Template kararı ajanın yanlış yorumudur; tek `pages` kaynak modeli ve eski `templates/` içe alma yaklaşımı güncel değildir. Güncel ayrım yukarıdaki düzeltmedir.
+
 - Kurucunun kararı: page boş bir çalışma alanıdır; otomatik thing üretmez. Tasarımcı üst düzey bir thing'e `structure.screen: true` yazar; `structure.template: true` diğer bağımsız roldür. Aynı thing iki rolü taşıyamaz. Entry ayrıca seçilir. Bu çalışma editör backend'i kurmaz; arayüz `.dsn`, parser/checker/compiler/runtime ve typed komutlar genel Desen engine altyapısıdır.
 - Kaynak modelinin tek doğrusu `pages/<ad>.dsn`: `page <ad>`, optional `placements`, ardından sıfır veya daha çok bağımsız thing ağacı. Her root'un kendi scope'u vardır; page lexical veya runtime parent değildir. Screen/template indeksleri kaynaklardan türetilir. `expand` canonical root identity'sini alır ve ordinary root'un `each` kopyaları dahil bir liste döndürür. Page'e bağlı olmayan runtime screen identity'si korunur.
 - `create page` ve New project boş page açar; `add area` sıradan root ekler. Page ve thing yeniden adlandırması ayrıdır. `place` sadece canvas metadata'sını, `set-entry` sadece manifest'i değiştirir. Root'lar page'ler arasında taşınabilir; taşınan root'un placement'ı ve referansları korunur. Kendi root'unun örneklerince kullanılan bir alt ağacı başka scope'a taşımak sessiz veri kaybı yerine açıkça reddedilir.

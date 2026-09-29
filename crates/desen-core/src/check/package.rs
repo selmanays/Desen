@@ -89,9 +89,12 @@ pub(crate) fn check_with(package: &Package, unparsed: &[String]) -> Vec<Diagnost
         unparsed.iter().any(|path| matches!(FileKind::of_path(path), Some((FileKind::Page, _))));
     model.unparsed_roots = unparsed
         .iter()
-        .filter_map(|f| {
-            FileKind::of_path(f).filter(|(k, _)| matches!(k, FileKind::Screen | FileKind::Template))
-        })
+        .filter_map(|f| FileKind::of_path(f).filter(|(k, _)| *k == FileKind::Screen))
+        .map(|(_, stem)| stem.to_string())
+        .collect();
+    model.unparsed_templates = unparsed
+        .iter()
+        .filter_map(|f| FileKind::of_path(f).filter(|(k, _)| *k == FileKind::Template))
         .map(|(_, stem)| stem.to_string())
         .collect();
     let empty = TextMap::empty();
@@ -131,6 +134,11 @@ fn normal_form_marks(original: &Package, normal: &Package) -> Vec<Mark> {
         let Some(after) = normal.pages.get(name) else { continue };
         for (tree, norm) in before.trees.iter().zip(&after.trees) {
             tree_marks(&format!("pages/{name}.dsn"), tree, norm, &mut marks);
+        }
+    }
+    for (name, before) in &original.templates {
+        if let Some(after) = normal.templates.get(name) {
+            tree_marks(&format!("templates/{name}.dsn"), before, after, &mut marks);
         }
     }
     marks
@@ -438,7 +446,7 @@ impl<'a> Checker<'a> {
     fn entry_screen(&mut self, name: &str, at: &Value) {
         let Some(model) = self.model else { return };
         let Some((index, tree)) = model.screen(name) else {
-            if model.template(name).is_some() || !model.root_may_be_unparsed(name) {
+            if model.template(name).is_some() || !model.screen_may_be_unparsed(name) {
                 self.report("D6106", format!("`{name}` is not a screen of this package."), At::Value(at));
             }
             return;
@@ -674,15 +682,24 @@ impl<'a> Checker<'a> {
         let screen_flag = matches!(has("structure.screen").map(|m| &m.value), Some(Value::Boolean(true)));
         let instance = has("structure.instance").is_some();
         let definition_root = is_root && matches!(kind, FileKind::Screen | FileKind::Template);
-        if template_flag && (!is_root || screen_flag) {
+        let template_root = is_root && kind == FileKind::Template;
+        if template_root && !template_flag {
             self.report_line(
                 "D3013",
-                "A template must be a top-level page thing and cannot also be a screen.",
+                "The root of a `templates/` file carries `structure.template: true`.",
                 info,
                 "structure.template",
             );
         }
-        if screen_flag && (!is_root || template_flag) {
+        if template_flag && !template_root {
+            self.report_line(
+                "D3013",
+                "Only the root of a `templates/` file is a template.",
+                info,
+                "structure.template",
+            );
+        }
+        if screen_flag && (!is_root || kind == FileKind::Template || template_flag) {
             self.report_line(
                 "D3013",
                 "A screen must be a top-level page thing and cannot also be a template.",

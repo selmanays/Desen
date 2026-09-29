@@ -44,7 +44,8 @@ pub(crate) fn unimplemented(package: &Package) -> Vec<Diagnostic> {
     }
     if !found.is_empty() {
         // Locate the uses on the normal form, as `check` does.
-        for (name, page) in normalize_package(package).pages {
+        let normal = normalize_package(package);
+        for (name, page) in normal.pages {
             let path = format!("pages/{name}.dsn");
             let file = File::Page(page);
             let File::Page(page) = &file else { continue };
@@ -53,6 +54,14 @@ pub(crate) fn unimplemented(package: &Package) -> Vec<Diagnostic> {
             for tree in &page.trees {
                 things(&path, tree, &text, &mut out);
             }
+        }
+        for (name, tree) in normal.templates {
+            let path = format!("templates/{name}.dsn");
+            let file = File::Thing(tree);
+            let File::Thing(tree) = &file else { continue };
+            let text = format_file_spans(&file)
+                .map_or_else(TextMap::empty, |(text, spans)| TextMap::new(text, spans));
+            things(&path, tree, &text, &mut out);
         }
     }
     sort_and_dedup(&mut out);
@@ -75,7 +84,7 @@ fn diagnostic(construct: &str) -> Diagnostic {
 }
 
 fn thing_files(package: &Package) -> impl Iterator<Item = (String, &ThingTree)> {
-    package.trees().map(|(page, tree)| (format!("pages/{page}.dsn"), tree))
+    package.source_trees()
 }
 
 /// The uses in every argument and property line of a file's things.

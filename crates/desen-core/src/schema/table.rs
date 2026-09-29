@@ -26319,7 +26319,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 4,
-        meaning: "`true`: this top-level thing of a page is a template and is never mounted where it is declared. On a child or together with `structure.screen: true`: D3013. It writes no geometry or canvas placement.",
+        meaning: "`true`: the root definition in `templates/<name>.dsn`; required there. A template is independent of pages and is never mounted where declared. On a page thing, on a child, absent from a template root, or together with `structure.screen: true`: D3013. It writes no geometry or canvas placement.",
     },
     SchemaEntry {
         path: "structure.parameters",
@@ -26387,7 +26387,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 6,
-        meaning: "The root's examples: the named states the editor draws side by side on its page ([03-things](../03-things.md) §6). A record is one unnamed example of parameter values; a list holds named examples, the first being the main one. The checker types the record, and each example's `arguments`, as the per-parameter record of [03-things](../03-things.md) §6 item 3; the union is only the stored form. Every value is constant ([05-expressions-types-functions](../05-expressions-types-functions.md) §5.9): a value without a literal is written as a pure call with constant arguments, like `time(\"2026-01-01T00:00:00Z\")`. An example's `states` and `forced` are those of `desen::Scope`, keyed relative to the definition root ([08-document-editor](../08-document-editor.md) §9.1–§9.2). Slots show their fallbacks. It has no runtime effect and cannot be read with `self.` (D2104). If not on a template or screen root: D3801. A field that names no parameter: D2401; a value that does not fit or an example without a name: D2406; a forced path that is no readout: D2104, an unknown one: D2102; two examples with one name: D3805; a key the definition cannot apply: D3806.",
+        meaning: "The root's examples: the named states the editor draws side by side in its editing workspace ([03-things](../03-things.md) §6). A record is one unnamed example of parameter values; a list holds named examples, the first being the main one. The checker types the record, and each example's `arguments`, as the per-parameter record of [03-things](../03-things.md) §6 item 3; the union is only the stored form. Every value is constant ([05-expressions-types-functions](../05-expressions-types-functions.md) §5.9): a value without a literal is written as a pure call with constant arguments, like `time(\"2026-01-01T00:00:00Z\")`. An example's `states` and `forced` are those of `desen::Scope`, keyed relative to the definition root ([08-document-editor](../08-document-editor.md) §9.1–§9.2). Slots show their fallbacks. It has no runtime effect and cannot be read with `self.` (D2104). If not on a template or screen root: D3801. A field that names no parameter: D2401; a value that does not fit or an example without a name: D2406; a forced path that is no readout: D2104, an unknown one: D2102; two examples with one name: D3805; a key the definition cannot apply: D3806.",
     },
     SchemaEntry {
         path: "structure.instance",

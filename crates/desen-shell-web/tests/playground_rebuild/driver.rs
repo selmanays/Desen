@@ -316,7 +316,35 @@ impl Driver {
 
     /// Presses a control at its center.
     fn press(&mut self, node: &SemanticsNode) -> Result<(), String> {
-        let (x, y) = center(node);
+        let mut node = node.clone();
+        if node.id.starts_with(&format!("{ROOT}/sidebar/templates-panel/")) {
+            let mut last = None;
+            for i in 0..30 {
+                // The named group reports the actual viewport; a
+                // neighboring panel's heading can itself be scrolled.
+                let panel = self.control("group", "Templates")?.bounds;
+                let top = panel.y;
+                let bottom = panel.y + panel.height;
+                let (x, y) = center(&node);
+                if node.bounds.y >= top && node.bounds.y + node.bounds.height <= bottom {
+                    break;
+                }
+                if last == Some(y) {
+                    return Err(format!(
+                        "Templates does not scroll to `{}`: bounds {:?}, viewport {top}..{bottom}",
+                        node.name, node.bounds
+                    ));
+                }
+                last = Some(y);
+                if i == 0 {
+                    self.t += WHEEL_PAUSE_MS;
+                }
+                let middle = (top + bottom) / 2.0;
+                self.wheel(x, middle, y - middle);
+                node = self.nodes.get(&node.id).cloned().ok_or("the template control disappeared")?;
+            }
+        }
+        let (x, y) = center(&node);
         self.click(x, y).map_err(|why| format!("`{}` cannot be pressed: {why}", node.name))
     }
 
@@ -402,9 +430,11 @@ impl Driver {
             .editor()
             .filter(|n| {
                 n.role == "button"
-                    && n.id
-                        .strip_suffix("/.name")
-                        .is_some_and(|row| row.rsplit('/').next().is_some_and(|s| s.starts_with("page[")))
+                    && n.id.strip_suffix("/.name").is_some_and(|row| {
+                        row.rsplit('/')
+                            .next()
+                            .is_some_and(|s| s.starts_with("page[") || s.starts_with("template["))
+                    })
             })
             .cloned()
             .collect();
@@ -430,9 +460,11 @@ impl Driver {
             .ok_or_else(|| format!("Layers has no row `{identity}`"))
     }
 
-    /// Where the Layers panel starts: below the Pages panel.
-    fn layers_top(&self) -> f32 {
-        self.page_rows().iter().map(|n| n.bounds.y + n.bounds.height).fold(0.0, f32::max)
+    /// Layers follows the Templates viewport. Its own heading and Add
+    /// button scroll with the rows, so neither marks its visible top.
+    fn layers_top(&self) -> Result<f32, String> {
+        let templates = self.control("group", "Templates")?.bounds;
+        Ok(templates.y + templates.height)
     }
 
     /// The Layers row of a thing, with the panel wheeled until the row is in
@@ -441,7 +473,7 @@ impl Driver {
         let mut last = None;
         for i in 0..80 {
             let row = self.layer_row(identity)?;
-            let top = self.layers_top();
+            let top = self.layers_top()?;
             let (x, y) = center(&row);
             let middle = (top + H as f32) / 2.0;
             if row.bounds.y > top && row.bounds.y + row.bounds.height <= H as f32 {
@@ -673,18 +705,29 @@ impl Driver {
     }
 
     fn create(&mut self, kind: &str) -> Result<(), String> {
-        if kind != "page" {
+        if kind != "page" && kind != "template" {
             return Err(format!("unknown page kind `{kind}`"));
         }
         let before: Vec<String> = self.page_rows().into_iter().map(|n| n.name).collect();
-        let button = self.control("button", "+ Page")?;
+        let label = if kind == "template" { "+ Template" } else { "+ Page" };
+        let button = self.control("button", label)?;
         self.press(&button)?;
         self.edited = None;
         let added: Vec<String> =
             self.page_rows().into_iter().map(|n| n.name).filter(|n| !before.contains(n)).collect();
-        let [file] = added.as_slice() else { return Err(format!("+ Page adds the pages {added:?}")) };
-        if !self.layer_rows().is_empty() {
+        let [file] = added.as_slice() else { return Err(format!("{label} adds the workspaces {added:?}")) };
+        if kind == "page" && !self.layer_rows().is_empty() {
             return Err(format!("the new page `{file}` is not empty"));
+        }
+        if kind == "template" {
+            let name = file
+                .strip_prefix("templates/")
+                .and_then(|f| f.strip_suffix(".dsn"))
+                .ok_or("new template file")?;
+            let layers: Vec<String> = self.layer_rows().into_iter().map(|(id, _)| id).collect();
+            if layers != [format!("{file}#{name}")] {
+                return Err(format!("the new template `{file}` has the layers {layers:?}"));
+            }
         }
         self.check_opened(file)
     }
@@ -799,6 +842,7 @@ impl Driver {
         let (file, path) = edited.split_once('#').ok_or("an identity has a file")?;
         let renamed = match path.rsplit_once('/') {
             Some((parent, _)) => format!("{file}#{parent}/{text}"),
+            None if file.starts_with("templates/") => format!("templates/{text}.dsn#{text}"),
             None => format!("{file}#{text}"),
         };
         self.edited = Some(renamed.clone());

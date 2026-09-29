@@ -267,7 +267,7 @@ fn node_of(identity: &str) -> String {
 
 /// The root of the Properties panel's template page, by its document
 /// identity.
-const PANEL: &str = "pages/properties-panel.dsn#properties-panel";
+const PANEL: &str = "templates/properties-panel.dsn#properties-panel";
 
 /// The field of the Properties panel's Name row.
 const NAME_FIELD: &str = "screens/playground.dsn#playground/properties-panel/.name/.field";
@@ -479,11 +479,35 @@ impl Direct {
     /// The Pages row of a page, by its name.
     fn page_row(&self, name: &str) -> u64 {
         let row = format!("{ROOT}/sidebar/pages-panel/page{}", key(name));
-        self.engine.find(&row).unwrap_or_else(|| panic!("no Pages row for {name}"))
+        self.engine
+            .find(&row)
+            .or_else(|| self.engine.find(&format!("{ROOT}/sidebar/templates-panel/template{}", key(name))))
+            .unwrap_or_else(|| panic!("no workspace row for {name}"))
     }
 
     /// Clicks the center of a thing, then a frame.
     fn press(&mut self, thing: u64) {
+        let templates = format!("{ROOT}/sidebar/templates-panel");
+        if self.engine.identity(thing).is_some_and(|i| i.starts_with(&format!("{templates}/"))) {
+            let panel = self.engine.bounds(self.engine.find(&templates).unwrap()).unwrap();
+            for i in 0..30 {
+                let b = self.engine.bounds(thing).unwrap();
+                if b.y >= panel.y + 2.0 && b.y + b.height <= panel.y + panel.height - 2.0 {
+                    break;
+                }
+                if i == 0 {
+                    self.t += desen_core::interaction::constants::WHEEL_SEQUENCE_GAP_MS + 1.0;
+                }
+                let x = (panel.x + panel.width / 2.0) as f32;
+                let middle = (panel.y + panel.height / 2.0) as f32;
+                self.scroll(x, middle, (b.y + b.height / 2.0) as f32 - middle);
+            }
+            let b = self.engine.bounds(thing).unwrap();
+            assert!(
+                b.y >= panel.y && b.y + b.height <= panel.y + panel.height,
+                "the template control is in view: {b:?}"
+            );
+        }
         let (x, y) = self.center(thing);
         self.click(x, y);
         self.tick();
@@ -695,15 +719,15 @@ fn launch_opens_the_entry_page_and_draws_the_editors_own_design() {
         })
         .collect();
     let expected: Vec<(String, Option<String>)> = [
-        ("pages/example-name.dsn", "false"),
-        ("pages/layer-row.dsn", "false"),
-        ("pages/node-view.dsn", "false"),
-        ("pages/page-item.dsn", "false"),
+        ("templates/example-name.dsn", "false"),
+        ("templates/layer-row.dsn", "false"),
+        ("templates/node-view.dsn", "false"),
+        ("templates/page-item.dsn", "false"),
         ("pages/playground.dsn", "true"),
-        ("pages/properties-panel.dsn", "false"),
-        ("pages/property-row.dsn", "false"),
-        ("pages/selection-mark.dsn", "false"),
-        ("pages/tool-button.dsn", "false"),
+        ("templates/properties-panel.dsn", "false"),
+        ("templates/property-row.dsn", "false"),
+        ("templates/selection-mark.dsn", "false"),
+        ("templates/tool-button.dsn", "false"),
     ]
     .iter()
     .map(|(name, current)| (name.to_string(), Some(current.to_string())))
@@ -744,8 +768,9 @@ fn the_drawn_editor_opens_no_project() {
     p.save("playground-drawn-editor");
     // The running editor opened its package: its nine pages and the entry
     // page's 28 things are listed.
-    assert_eq!(sidebar_rows(&p, "pages-panel/page"), 9);
-    assert_eq!(sidebar_rows(&p, "layers-panel/layer"), 30);
+    assert_eq!(sidebar_rows(&p, "pages-panel/page"), 1);
+    assert_eq!(sidebar_rows(&p, "templates-panel/template"), 8);
+    assert_eq!(sidebar_rows(&p, "layers-panel/layer"), 35);
     assert_drawn_editor_opens_no_project(&p);
     // No tick reported a runtime error, R7213 among them (`Direct::tick`).
     assert!(p.stored.is_empty());
@@ -900,7 +925,7 @@ fn the_page_root_is_drawn_on_the_canvas_directly() {
     // A template's root keeps its own size.
     let row = p.page_row("tool-button");
     p.press(row);
-    let root = "pages/tool-button.dsn#tool-button[inactive]";
+    let root = "templates/tool-button.dsn#tool-button[inactive]";
     let b = in_canvas(p.engine.bounds(p.drawn(root, root)).unwrap());
     assert_eq!((b.0, b.1, b.3), (40.0, 40.0, 32.0));
     assert!(b.2 > 40.0 && b.2 < 120.0, "as wide as its label: {b:?}");
@@ -955,7 +980,7 @@ fn boards(p: &Direct) -> Vec<String> {
         .collect()
 }
 
-const SELECTION_MARK: &str = "pages/selection-mark.dsn#selection-mark";
+const SELECTION_MARK: &str = "templates/selection-mark.dsn#selection-mark";
 
 /// 08 §9.5 items 1–2, §6.2 item 2: a page draws its root once for each
 /// example, in example order, left to right, 80 px apart and their tops
@@ -991,14 +1016,14 @@ fn a_page_draws_each_example_side_by_side() {
 /// A template of a test package with two examples: `off`, white, and `on`,
 /// yellow; each holds a `label`.
 const CHIP: (&str, &str) = (
-    "pages/chip.dsn",
-    "page chip\n  placements: { chip: { x: 40, y: 40 } }\n\nthing chip\n  layout.distribution.padding: 8\n  appearance.fill.color: $on ? #FFD600 : #FFFFFF\n  \
+    "templates/chip.dsn",
+    "thing chip\n  layout.distribution.padding: 8\n  appearance.fill.color: $on ? #FFD600 : #FFFFFF\n  \
      structure.template: true\n  structure.parameters: { $on: boolean = false }\n  \
      structure.example: [{ name: off }, { name: on, arguments: { on: true } }]\n\n  \
      thing label\n    content.text.value: \"chip\"\n",
 );
 
-const CHIP_ROOT: &str = "pages/chip.dsn#chip";
+const CHIP_ROOT: &str = "templates/chip.dsn#chip";
 
 /// 08 §9.5 item 4, §9.4: a click selects the node in the example it hits,
 /// and the frame is around that node alone. Both examples are drawn from
@@ -1083,7 +1108,7 @@ fn a_command_keeps_the_selection_in_its_example() {
     p.tick();
     assert_eq!(p.mark(), p.engine.bounds(root));
     p.rename("badge");
-    let badge = "pages/chip.dsn#badge[on]";
+    let badge = "templates/badge.dsn#badge[on]";
     assert_eq!(p.mark(), p.engine.bounds(p.drawn(badge, badge)), "the renamed root, still `on`");
 }
 
@@ -1119,8 +1144,8 @@ fn above(name: desen_core::layout::Rect, root: desen_core::layout::Rect) -> bool
 /// A template of a test package whose one example is not named: the record
 /// form (03 §6).
 const PLAIN: (&str, &str) = (
-    "pages/plain.dsn",
-    "page plain\n  placements: { plain: { x: 40, y: 40 } }\n\nthing plain\n  layout.distribution.padding: 8\n  appearance.fill.color: #FFFFFF\n  \
+    "templates/plain.dsn",
+    "thing plain\n  layout.distribution.padding: 8\n  appearance.fill.color: #FFFFFF\n  \
      structure.template: true\n  structure.parameters: { $on: boolean = false }\n  \
      structure.example: { on: true }\n\n  thing label\n    content.text.value: \"plain\"\n",
 );
@@ -1203,7 +1228,8 @@ fn each_named_example_shows_its_name_above_its_root() {
     p.click((b.x + 3.0) as f32, (b.y + 3.0) as f32);
     p.tick();
     p.rename("badge");
-    let (off, on) = ("pages/chip.dsn#badge[off]".to_string(), "pages/chip.dsn#badge[on]".to_string());
+    let (off, on) =
+        ("templates/badge.dsn#badge[off]".to_string(), "templates/badge.dsn#badge[on]".to_string());
     let names: Vec<String> = example_names(&p).into_iter().map(|(n, _)| n).collect();
     assert_eq!(names, [name(&off), name(&on)]);
     follows(&p, [&off, &on], "after the rename");
@@ -1211,7 +1237,7 @@ fn each_named_example_shows_its_name_above_its_root() {
     let row = p.page_row("plain");
     p.press(row);
     assert_eq!(boards(&p).len(), 1);
-    assert_eq!(example_name(&p, "pages/plain.dsn#plain").0, "plain");
+    assert_eq!(example_name(&p, "templates/plain.dsn#plain").0, "plain");
     // The launch page's root has two named examples, `empty` and
     // `in-use`: both are titled.
     let row = p.page_row("playground");
@@ -1233,8 +1259,8 @@ fn each_named_example_shows_its_name_above_its_root() {
 /// A template of a test package whose `pole` stands 30 px above its
 /// root's top, where the name of its `raised` example shows.
 const FLAG: (&str, &str) = (
-    "pages/flag.dsn",
-    "page flag\n  placements: { flag: { x: 40, y: 40 } }\n\nthing flag\n  structure.template: true\n  structure.example: [{ name: raised }]\n\n  \
+    "templates/flag.dsn",
+    "thing flag\n  structure.template: true\n  structure.example: [{ name: raised }]\n\n  \
      thing pole\n    geometry.size.width: 120\n    geometry.size.height: 40\n    \
      geometry.position.y: -30\n    appearance.fill.color: #FFD600\n",
 );
@@ -1244,11 +1270,11 @@ const FLAG: (&str, &str) = (
 fn a_root_title_selects_the_root_in_its_example() {
     let mut p = Direct::start_with(archive_with(&[CHIP, FLAG]));
     p.press(p.page_row("flag"));
-    let raised = "pages/flag.dsn#flag[raised]";
+    let raised = "templates/flag.dsn#flag[raised]";
     let (shown, b) = example_name(&p, raised);
     assert_eq!(shown, "flag · raised");
     p.click((b.x + b.width / 2.0) as f32, (b.y + b.height / 2.0) as f32);
-    assert_eq!(p.highlighted("pages/flag.dsn#flag").as_deref(), Some("true"));
+    assert_eq!(p.highlighted("templates/flag.dsn#flag").as_deref(), Some("true"));
     p.press(p.page_row("chip"));
     let on = format!("{CHIP_ROOT}[on]");
     p.press(p.drawn(&on, &format!("{on}/label")));
@@ -1404,7 +1430,7 @@ fn layers_select_every_thing_of_the_page() {
     let row = p.layer_row(&pages);
     p.press(row);
     assert_eq!(p.highlighted(&pages).as_deref(), Some("true"));
-    let first = p.drawn(IN_USE, &format!("{IN_USE}/sidebar/pages-panel/page[\"card\"]"));
+    let first = p.drawn(IN_USE, &format!("{IN_USE}/sidebar/pages-panel/page[\"home\"]"));
     let frame = p.engine.find(&format!("{ROOT}/stage/overlay/selection")).expect("the frame");
     assert_eq!(p.engine.bounds(frame), p.engine.bounds(first), "the frame is around it");
     // The row is below the window's edge until Layers scrolls to it. No
@@ -1470,7 +1496,7 @@ fn opening_a_page_clears_the_selection_and_draws_its_example() {
     p.save("playground-tool-button-page");
     assert!(p.engine.find(&format!("{ROOT}/properties-panel")).is_none(), "open clears the selection");
     assert_eq!(p.mark(), None);
-    let root = "pages/tool-button.dsn#tool-button[inactive]";
+    let root = "templates/tool-button.dsn#tool-button[inactive]";
     let b = p.engine.bounds(p.drawn(root, root)).unwrap();
     assert_eq!(b.height, 32.0, "the tool button's own height");
     let (x0, y0) = (b.x as u32, b.y as u32);
@@ -1619,7 +1645,7 @@ fn a_refused_command_shows_its_reason_under_the_row() {
     p.press(layer);
     p.assign("structure.template", "true");
     p.save("playground-refused");
-    let reason = "A template must be a top-level page thing and cannot also be a screen.";
+    let reason = "Only the root of a `templates/` file is a template.";
     assert_eq!(p.row_error("structure.template").as_deref(), Some(reason));
     assert_eq!(p.field_value("structure.template").as_deref(), Some("true"), "the refused text stays");
     // Nothing was written: the root, then the frame again, show no line.
@@ -1668,12 +1694,17 @@ fn a_thing_inside_an_instance_is_edited_in_its_template() {
 /// The Pages rows in order: each page's file, and whether it is open.
 fn page_rows(p: &Direct) -> Vec<(String, bool)> {
     let prefix = format!("{ROOT}/sidebar/pages-panel/page[");
+    let templates = format!("{ROOT}/sidebar/templates-panel/template[");
     let rows: Vec<String> = p
         .engine
         .pipeline()
         .things()
         .filter_map(|t| p.engine.identity(t).map(|i| i.to_string()))
-        .filter(|i| i.strip_prefix(&prefix).is_some_and(|rest| !rest.contains("]/")))
+        .filter(|i| {
+            i.strip_prefix(&prefix)
+                .or_else(|| i.strip_prefix(&templates))
+                .is_some_and(|rest| !rest.contains("]/"))
+        })
         .collect();
     rows.iter()
         .map(|row| {
@@ -1804,35 +1835,36 @@ fn a_refused_rename_shows_its_reason_under_the_name_row() {
     assert_eq!(p.tree().node(NAME_FIELD).value.as_deref(), Some("add"));
 }
 
-/// Root rename updates template references without renaming the page.
-/// Page rename moves the source file while preserving its root names.
+/// A template rename changes its standalone definition and instance
+/// references. Renaming a page still leaves its independent thing names alone.
 #[test]
-fn root_and_page_names_are_independent_and_template_references_follow() {
+fn page_and_template_names_follow_their_own_document_kinds() {
     let mut p = Direct::start();
     p.press(p.page_row("tool-button"));
-    p.select("pages/tool-button.dsn#tool-button");
+    p.select("templates/tool-button.dsn#tool-button");
     p.rename("tool-key");
-    assert_eq!(open_page(&p), "pages/tool-button.dsn");
+    assert_eq!(open_page(&p), "templates/tool-key.dsn");
     assert_eq!(layer_names(&p), ["tool-key"]);
-    assert_eq!(p.highlighted("pages/tool-button.dsn#tool-key").as_deref(), Some("true"));
-    let root = "pages/tool-button.dsn#tool-key[inactive]";
+    assert_eq!(p.highlighted("templates/tool-key.dsn#tool-key").as_deref(), Some("true"));
+    let root = "templates/tool-key.dsn#tool-key[inactive]";
     assert_eq!(p.mark(), p.engine.bounds(p.drawn(root, root)));
-    p.page_name("controls");
-    assert_eq!(open_page(&p), "pages/controls.dsn");
-    assert_eq!(layer_names(&p), ["tool-key"]);
-    assert!(!page_rows(&p).iter().any(|(file, _)| file == "pages/tool-button.dsn"));
+    assert!(p.engine.find(&format!("{ROOT}/sidebar/pages-panel/page-name")).is_none());
+    assert!(!page_rows(&p).iter().any(|(file, _)| file == "templates/tool-button.dsn"));
     p.press(p.page_row("playground"));
     for tool in ["add", "select", "delete"] {
         p.select(&thing(&format!("stage/toolbar/{tool}")));
         assert_eq!(p.field_value("structure.instance").as_deref(), Some("tool-key"));
     }
+    p.page_name("controls");
+    assert_eq!(open_page(&p), "pages/controls.dsn");
+    assert_eq!(layer_names(&p).first().map(String::as_str), Some("playground"));
 }
 
 /// 08 §8.10 item 5: renaming the entry screen rewrites the manifest's
 /// `entry`. The launch page is the entry screen (08 §8.2 item 2), and it is
 /// what opens once the open page is deleted: `pages/workbench.dsn`,
 /// where an entry left naming `playground` would open the first page by
-/// name, `pages/layer-row.dsn`.
+/// name, `templates/layer-row.dsn`.
 #[test]
 fn renaming_the_entry_screen_rewrites_the_entry() {
     let mut p = Direct::start();
@@ -1900,32 +1932,32 @@ fn deleting_a_page_asks_once_more_and_opens_another() {
     let mut p = Direct::start();
     let remove = |p: &Direct, name: &str| format!("{}/.remove", p.engine.identity(p.page_row(name)).unwrap());
     // Only the open page's row can delete it.
-    assert!(p.engine.find(&remove(&p, "playground")).is_some());
+    assert!(p.engine.find(&remove(&p, "playground")).is_none(), "the last ordinary page remains");
     assert_eq!(p.engine.find(&remove(&p, "tool-button")), None);
     let row = p.page_row("tool-button");
     p.press(row);
     assert_eq!(p.engine.find(&remove(&p, "playground")), None);
     let x = remove(&p, "tool-button");
-    assert_eq!(p.tree().node(&x).name, "Delete pages/tool-button.dsn");
+    assert_eq!(p.tree().node(&x).name, "Delete templates/tool-button.dsn");
     p.press(p.engine.find(&x).unwrap());
     p.save("playground-page-delete-asks");
-    assert_eq!(p.tree().node(&x).name, "Confirm deleting pages/tool-button.dsn");
-    assert_eq!(open_page(&p), "pages/tool-button.dsn", "nothing is deleted yet");
+    assert_eq!(p.tree().node(&x).name, "Confirm deleting templates/tool-button.dsn");
+    assert_eq!(open_page(&p), "templates/tool-button.dsn", "nothing is deleted yet");
     // Another page drops the question.
     let row = p.page_row("layer-row");
     p.press(row);
     let row = p.page_row("tool-button");
     p.press(row);
-    assert_eq!(p.tree().node(&x).name, "Delete pages/tool-button.dsn");
+    assert_eq!(p.tree().node(&x).name, "Delete templates/tool-button.dsn");
     // Select a thing of the page, then delete it with two presses.
-    let row = p.layer_row("pages/tool-button.dsn#tool-button");
+    let row = p.layer_row("templates/tool-button.dsn#tool-button");
     p.press(row);
     assert!(p.engine.find(&format!("{ROOT}/properties-panel")).is_some());
     p.press(p.engine.find(&x).unwrap());
     p.press(p.engine.find(&x).unwrap());
     p.save("playground-page-deleted");
     assert_eq!(page_rows(&p).len(), 8);
-    assert!(!page_rows(&p).iter().any(|(file, _)| file == "pages/tool-button.dsn"));
+    assert!(!page_rows(&p).iter().any(|(file, _)| file == "templates/tool-button.dsn"));
     assert_eq!(open_page(&p), "pages/playground.dsn", "the launch page");
     assert!(p.engine.find(&format!("{ROOT}/properties-panel")).is_none(), "nothing is selected");
     // The last page has no "×".
@@ -1962,7 +1994,7 @@ fn edits_live_in_the_running_editor_and_a_relaunch_shows_the_package_as_it_was()
     p.add_at(260.0, 20.0);
     let born = "pages/playground.dsn#thing-1".to_string();
     assert_eq!(p.highlighted(&born).as_deref(), Some("true"));
-    assert_eq!(sidebar_rows(&p, "layers-panel/layer"), 31);
+    assert_eq!(sidebar_rows(&p, "layers-panel/layer"), 36);
     assert!(p.engine.find(&drawn_identity(&born, &born)).is_some(), "the canvas draws the edited page");
     assert_eq!(p.field_value("geometry.position.x").as_deref(), Some(""), "its row places it, not the click");
     assert_drawn_editor_opens_no_project(&p);
@@ -1980,7 +2012,7 @@ fn edits_live_in_the_running_editor_and_a_relaunch_shows_the_package_as_it_was()
     let mut again = p.relaunch(archive_with(&[SKETCH]));
     again.settle();
     again.save("playground-relaunched");
-    assert_eq!(sidebar_rows(&again, "layers-panel/layer"), 30, "the editor's own page as it was");
+    assert_eq!(sidebar_rows(&again, "layers-panel/layer"), 35, "the editor's own page as it was");
     let row = again.page_row("sketch");
     again.press(row);
     assert_eq!(layer_names(&again), ["sketch", "frame"]);
@@ -2429,7 +2461,7 @@ fn a_malformed_package_name_starts_nothing_and_says_why() {
     assert_eq!(p.project_error().as_deref(), Some("The `package` line names the package as `owner/name`."));
     assert_eq!(page_rows(&p).len(), 9, "the editor's own pages");
     assert_eq!(open_page(&p), "pages/playground.dsn");
-    assert_eq!(sidebar_rows(&p, "layers-panel/layer"), 30);
+    assert_eq!(sidebar_rows(&p, "layers-panel/layer"), 35);
     assert_eq!(p.highlighted(&title).as_deref(), Some("true"), "the selection stays");
     assert_eq!(p.row_value("content.text.value").as_deref(), Some("\"Pages\""));
     // Text that parses as another identity, here with a comment after it,
@@ -2448,12 +2480,17 @@ fn a_malformed_package_name_starts_nothing_and_says_why() {
 fn a_new_project_is_built_with_the_editors_commands() {
     let mut p = Direct::start();
     p.new_project("desen/demo");
-    p.page_name("components");
-    p.add_root("card");
-    p.assign("structure.template", "true");
+    p.press(part(&p, "sidebar/templates-panel/header/create-template"));
+    assert_eq!(open_page(&p), "templates/template-1.dsn");
+    assert_eq!(layer_names(&p), ["template-1"]);
+    p.select("templates/template-1.dsn#template-1");
+    assert_eq!(p.field_value("structure.template").as_deref(), Some("true"));
+    p.rename("card");
+    assert_eq!(open_page(&p), "templates/card.dsn");
     p.assign("content.text.value", "\"Hello\"");
     assert_eq!(layer_names(&p), ["card"]);
-    p.press(part(&p, "sidebar/pages-panel/header/create-page"));
+    assert!(p.engine.find(&format!("{ROOT}/properties-panel/.canvas-x")).is_none());
+    p.press(p.page_row("page-1"));
     p.page_name("work");
     p.add_root("home");
     p.assign("structure.screen", "true");
@@ -2510,7 +2547,7 @@ fn the_drawn_editor_starts_no_project() {
 /// The root of a template page's example, by the example's name (08 §6.2
 /// item 2).
 fn example(template: &str, name: &str) -> String {
-    format!("pages/{template}.dsn#{template}[{name}]")
+    format!("templates/{template}.dsn#{template}[{name}]")
 }
 
 /// What the canvas draws for the thing at `path` of a template page's
@@ -2604,8 +2641,8 @@ const SAMPLE: [(&str, &str); 2] = [
          structure.instance: card\n",
     ),
     (
-        "pages/card.dsn",
-        "page card\n  placements: { card: { x: 40, y: 40 } }\n\nthing card\n  layout.distribution.gap: 4\n  layout.distribution.padding: 12\n  appearance.fill.color: #F2F2F2\n  \
+        "templates/card.dsn",
+        "thing card\n  layout.distribution.gap: 4\n  layout.distribution.padding: 12\n  appearance.fill.color: #F2F2F2\n  \
          appearance.border.radius: 8\n  structure.template: true\n  structure.parameters: { $title: text }\n\n  \
          thing heading\n    content.text.value: $title\n    content.text.size: 14\n    content.text.weight: 600\n\n  \
          thing body\n    content.text.value: \"A card of the sample.\"\n    content.text.size: 12\n    \
@@ -2665,7 +2702,7 @@ fn properties_panel_page_draws_the_selected_example_with_its_rows() {
     .iter()
     .map(|path| drawn_row(&p, path))
     .collect();
-    let refusal = "A template must be a top-level page thing and cannot also be a screen.";
+    let refusal = "Only the root of a `templates/` file is a template.";
     let row = |name: &str, value: &str, error: Option<&str>| {
         (name.to_string(), Some(value.to_string()), error.map(str::to_string))
     };
@@ -2826,7 +2863,7 @@ fn property_row_page_shows_the_invalid_and_refused_examples() {
     );
     for (name, text, message) in [
         ("invalid", "#0D99FZ", "A color is `#` and 3, 4, 6 or 8 hex digits."),
-        ("refused", "true", "A template must be a top-level page thing and cannot also be a screen."),
+        ("refused", "true", "Only the root of a `templates/` file is a template."),
     ] {
         assert_eq!(field(name).value.as_deref(), Some(text), "{name}");
         assert_eq!(node(name, "error").name, message, "{name}");
@@ -2960,7 +2997,7 @@ fn the_playground_page_draws_the_editor_in_use_with_a_sample_project() {
     p.save("playground-in-use");
     let tree = p.tree();
     let named = |id: &str| tree.node(&p.engine.identity(at(&p, id)).unwrap()).clone();
-    let pages: Vec<(String, Option<String>)> = ["card", "home"]
+    let pages: Vec<(String, Option<String>)> = ["home"]
         .iter()
         .map(|page| {
             let n = named(&format!("sidebar/pages-panel/page{}/.name", key(page)));
@@ -2968,7 +3005,9 @@ fn the_playground_page_draws_the_editor_in_use_with_a_sample_project() {
         })
         .collect();
     let page = |file: &str, current: &str| (file.to_string(), Some(current.to_string()));
-    assert_eq!(pages, [page("pages/card.dsn", "false"), page("pages/home.dsn", "true")]);
+    assert_eq!(pages, [page("pages/home.dsn", "true")]);
+    let template = named(&format!("sidebar/templates-panel/template{}/.name", key("card")));
+    assert_eq!((template.name.as_str(), state(&template, "current")), ("templates/card.dsn", Some("false")));
     let home = "pages/home.dsn#home";
     let layer = |thing: &str| format!("sidebar/layers-panel/layer{}", key(&format!("{home}{thing}")));
     let things = ["", "/title", "/featured", "/drafts", "/drafts/draft"];
@@ -3002,7 +3041,8 @@ fn the_playground_page_draws_the_editor_in_use_with_a_sample_project() {
     let panel = drawn_identity(IN_USE, &format!("{IN_USE}/properties-panel"));
     assert!(p.engine.find(&panel).is_none(), "no Properties");
     // The running editor still edits its own package.
-    assert_eq!(sidebar_rows(&p, "pages-panel/page"), 9);
+    assert_eq!(sidebar_rows(&p, "pages-panel/page"), 1);
+    assert_eq!(sidebar_rows(&p, "templates-panel/template"), 8);
     assert_eq!(page_rows(&p).iter().filter(|(_, open)| *open).count(), 1);
     assert!(p.stored.is_empty());
 }

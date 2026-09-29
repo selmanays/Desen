@@ -91,8 +91,14 @@ impl Scope {
     }
 }
 
+fn target(document: &Value, root: &str) -> String {
+    let written = crate::eval::package_map::written_value(document).unwrap();
+    let folder = if written.package.templates.contains_key(root) { "templates" } else { "pages" };
+    format!("{folder}/{root}.dsn#{root}")
+}
+
 fn expand(document: &Value, root: &str, scope: &Scope) -> Value {
-    let target = format!("pages/{root}.dsn#{root}");
+    let target = target(document, root);
     let values =
         crate::runtime::expand(document, &target, &scope.value()).unwrap_or_else(|e| panic!("{e:?}")).0;
     let roots = items(&values);
@@ -221,17 +227,21 @@ fn the_playground_screen_expands() {
     assert_eq!(field(&select, "template"), text("tool-button"));
     assert_eq!(property(&select, "content.text.value"), Some(text("Select")));
     assert_eq!(property(&select, "accessibility.state.pressed"), Some(Value::Boolean(true)));
-    // A page row per screen and template of its own document, by name, the
-    // entry screen open.
+    // Authoring pages and reusable definitions have separate lists; the
+    // entry screen's page is open.
     let pages = copies(&root, &format!("{EMPTY}/sidebar/pages-panel/page["));
     let names: Vec<Value> = pages.iter().map(|n| node(&root, &format!("{}/.name", id(n)))).collect();
     let labels: Vec<Option<Value>> = names.iter().map(|n| property(n, "content.text.value")).collect();
-    assert_eq!(labels.len(), 9);
-    assert_eq!(labels[4], Some(text("pages/playground.dsn")));
-    assert_eq!(field(&pages[4], "source"), text(&format!("{PLAYGROUND}/sidebar/pages-panel/page")));
-    assert_eq!(field(&names[4], "source"), text("pages/page-item.dsn#page-item/name"));
-    assert_eq!(property(&names[4], "accessibility.state.current"), Some(Value::Boolean(true)));
-    assert_eq!(property(&names[0], "accessibility.state.current"), Some(Value::Boolean(false)));
+    assert_eq!(labels, [Some(text("pages/playground.dsn"))]);
+    assert_eq!(field(&pages[0], "source"), text(&format!("{PLAYGROUND}/sidebar/pages-panel/page")));
+    assert_eq!(field(&names[0], "source"), text("templates/page-item.dsn#page-item/name"));
+    assert_eq!(property(&names[0], "accessibility.state.current"), Some(Value::Boolean(true)));
+    let templates = copies(&root, &format!("{EMPTY}/sidebar/templates-panel/template["));
+    assert_eq!(templates.len(), 8);
+    for template in templates {
+        let name = node(&root, &format!("{}/.name", id(&template)));
+        assert_eq!(property(&name, "accessibility.state.current"), Some(Value::Boolean(false)));
+    }
     // Nothing is selected: the Properties panel is not mounted and has
     // neither properties nor children.
     let panel = node(&root, &format!("{EMPTY}/properties-panel"));
@@ -271,7 +281,7 @@ fn each_playground_template_expands_from_its_example() {
     ] {
         let root = expand(&document, template, &scope());
         assert_eq!(every_diagnostic(&root), Vec::<String>::new(), "{template}");
-        let identity = format!("pages/{template}.dsn#{template}{step}");
+        let identity = format!("templates/{template}.dsn#{template}{step}");
         assert_eq!(id(&root), identity);
         assert_eq!(field(&root, "mounted"), Value::Boolean(true), "{template}");
         let at = match child {
@@ -305,8 +315,7 @@ fn every_playground_page_draws_each_of_its_examples() {
         ("selection-mark", &["frame", "point"][..]),
         ("tool-button", &["inactive", "active", "disabled"][..]),
     ] {
-        let (examples, _) =
-            crate::runtime::canvas::examples(&document, &format!("pages/{page}.dsn#{page}")).unwrap();
+        let (examples, _) = crate::runtime::canvas::examples(&document, &target(&document, page)).unwrap();
         let expected: Vec<Value> = if names.is_empty() {
             vec![Value::None]
         } else {
@@ -343,7 +352,8 @@ fn the_property_row_examples_hold_the_editors_own_messages() {
     let red = Value::Color(crate::value::Color { r: 0xF2, g: 0x48, b: 0x22, a: 255 });
     for (name, shown, message) in [("invalid", "#0D99FZ", text(&error)), ("refused", "true", refusal)] {
         let root = expand(&document, "property-row", &Scope { example: Some(name), ..scope() });
-        let at = |child: &str| node(&root, &format!("pages/property-row.dsn#property-row[{name}]/{child}"));
+        let at =
+            |child: &str| node(&root, &format!("templates/property-row.dsn#property-row[{name}]/{child}"));
         assert_eq!(property(&at("field"), "input.value"), Some(text(shown)), "{name}");
         assert_eq!(property(&at("field"), "appearance.border.color"), Some(red.clone()), "{name}");
         assert_eq!(field(&at("error"), "mounted"), Value::Boolean(true), "{name}");
@@ -387,7 +397,7 @@ fn the_properties_panel_example_shows_a_selected_things_rows() {
     let refusal = field(&items(&field(&done, "diagnostics"))[0], "message");
     let root = expand(&document, "properties-panel", &Scope { example: Some("selected"), ..scope() });
     assert_eq!(every_diagnostic(&root), Vec::<String>::new());
-    let panel = "pages/properties-panel.dsn#properties-panel[selected]";
+    let panel = "templates/properties-panel.dsn#properties-panel[selected]";
     assert_eq!(property(&root, "geometry.size.width"), Some(Value::Number(320.0)));
     let name = node(&root, &format!("{panel}/name/.field"));
     assert_eq!(property(&name, "input.value"), Some(text("featured")));
@@ -582,7 +592,7 @@ fn sources_take_their_samples() {
 fn scope_arguments_come_before_the_example() {
     let arguments = Scope { arguments: vec![("label", text("Drafts"))], ..scope() };
     let root = expand(&playground(), "page-item", &arguments);
-    let name = node(&root, "pages/page-item.dsn#page-item[page]/name");
+    let name = node(&root, "templates/page-item.dsn#page-item[page]/name");
     assert_eq!(property(&name, "content.text.value"), Some(text("Drafts")));
 }
 
@@ -612,11 +622,11 @@ fn expand_draws_the_named_example_under_its_identity_step() {
     let document = tab();
     let active = Scope { example: Some("active"), ..scope() };
     let root = expand(&document, "tab", &active);
-    assert_eq!(id(&root), "pages/tab.dsn#tab[active]");
-    assert_eq!(field(&root, "source"), text("pages/tab.dsn#tab"));
+    assert_eq!(id(&root), "templates/tab.dsn#tab[active]");
+    assert_eq!(field(&root, "source"), text("templates/tab.dsn#tab"));
     assert_eq!(property(&root, "content.text.value"), Some(text("Active *")));
-    let mark = node(&root, "pages/tab.dsn#tab[active]/mark");
-    assert_eq!(field(&mark, "source"), text("pages/tab.dsn#tab/mark"));
+    let mark = node(&root, "templates/tab.dsn#tab[active]/mark");
+    assert_eq!(field(&mark, "source"), text("templates/tab.dsn#tab/mark"));
     assert!(every_diagnostic(&root).is_empty(), "{:?}", every_diagnostic(&root));
     let given = Scope { example: Some("active"), arguments: vec![("label", text("Given"))], ..scope() };
     assert_eq!(property(&expand(&document, "tab", &given), "content.text.value"), Some(text("Given *")));
@@ -627,9 +637,9 @@ fn expand_draws_the_named_example_under_its_identity_step() {
 #[test]
 fn none_draws_the_main_example() {
     let root = expand(&tab(), "tab", &scope());
-    assert_eq!(id(&root), "pages/tab.dsn#tab[inactive]");
+    assert_eq!(id(&root), "templates/tab.dsn#tab[inactive]");
     assert_eq!(property(&root, "content.text.value"), Some(text("Tab")));
-    let mark = node(&root, "pages/tab.dsn#tab[inactive]/mark");
+    let mark = node(&root, "templates/tab.dsn#tab[inactive]/mark");
     assert_eq!(property(&mark, "content.text.value"), Some(text("shut rest up")));
 }
 
@@ -641,31 +651,31 @@ fn an_examples_states_and_forced_readouts_apply_under_the_scopes_own() {
     let document = tab();
     let active = Scope { example: Some("active"), ..scope() };
     let root = expand(&document, "tab", &active);
-    let mark = node(&root, "pages/tab.dsn#tab[active]/mark");
+    let mark = node(&root, "templates/tab.dsn#tab[active]/mark");
     assert_eq!(property(&mark, "content.text.value"), Some(text("open hovered pressed")));
     // The scope's state and its (id, `pressed`) pair win; the example's
     // `hovered` for the same id stays.
     let overridden = Scope {
         example: Some("active"),
-        states: vec![("pages/tab.dsn#tab[active]@state.local:$open".to_string(), Value::Boolean(false))],
+        states: vec![("templates/tab.dsn#tab[active]@state.local:$open".to_string(), Value::Boolean(false))],
         forced: vec![(
-            "pages/tab.dsn#tab[active]/mark".to_string(),
+            "templates/tab.dsn#tab[active]/mark".to_string(),
             record(&[("interaction.pointer.pressed", Value::Boolean(false))]),
         )],
         ..scope()
     };
     let root = expand(&document, "tab", &overridden);
-    let mark = node(&root, "pages/tab.dsn#tab[active]/mark");
+    let mark = node(&root, "templates/tab.dsn#tab[active]/mark");
     assert_eq!(property(&mark, "content.text.value"), Some(text("shut hovered up")));
     // The scope's keys name the drawn identities: one without the example
     // step names nothing drawn.
     let unstepped = Scope {
         example: Some("active"),
-        states: vec![("pages/tab.dsn#tab@state.local:$open".to_string(), Value::Boolean(false))],
+        states: vec![("templates/tab.dsn#tab@state.local:$open".to_string(), Value::Boolean(false))],
         ..scope()
     };
     let root = expand(&document, "tab", &unstepped);
-    let mark = node(&root, "pages/tab.dsn#tab[active]/mark");
+    let mark = node(&root, "templates/tab.dsn#tab[active]/mark");
     assert_eq!(property(&mark, "content.text.value"), Some(text("open hovered pressed")));
 }
 
@@ -699,7 +709,7 @@ fn an_examples_keys_reach_every_node_a_copy_or_nothing() {
 #[test]
 fn an_unknown_example_fails_with_r7005() {
     let named = Scope { example: Some("hovered"), ..scope() };
-    let failed = crate::runtime::expand(&tab(), "pages/tab.dsn#tab", &named.value()).map_err(|e| e.code);
+    let failed = crate::runtime::expand(&tab(), "templates/tab.dsn#tab", &named.value()).map_err(|e| e.code);
     assert_eq!(failed, Err("R7005"));
 }
 
@@ -716,7 +726,7 @@ fn a_record_example_adds_no_identity_step() {
         ("screens/home.dsn", "thing home\n"),
     ]);
     let root = expand(&document, "chip", &scope());
-    assert_eq!(id(&root), "pages/chip.dsn#chip");
+    assert_eq!(id(&root), "templates/chip.dsn#chip");
     assert_eq!(property(&root, "content.text.value"), Some(text("Record")));
     assert_eq!(id(&expand(&document, "home", &scope())), "pages/home.dsn#home");
 }
@@ -733,11 +743,12 @@ fn an_example_line_with_a_check_error_is_ignored_whole() {
          structure.example: [{ name: a, arguments: { label: \"A\" } }, { name: a }]\n",
     )]);
     let root = expand(&document, "tab", &scope());
-    assert_eq!(id(&root), "pages/tab.dsn#tab");
+    assert_eq!(id(&root), "templates/tab.dsn#tab");
     assert_eq!(property(&root, "content.text.value"), Some(text("Tab")));
     assert!(diagnostics(&root).iter().any(|d| d.starts_with("D3805")), "{:?}", diagnostics(&root));
     let named = Scope { example: Some("a"), ..scope() };
-    let failed = crate::runtime::expand(&document, "pages/tab.dsn#tab", &named.value()).map_err(|e| e.code);
+    let failed =
+        crate::runtime::expand(&document, "templates/tab.dsn#tab", &named.value()).map_err(|e| e.code);
     assert_eq!(failed, Err("R7005"));
 }
 
@@ -765,16 +776,18 @@ fn scope_states_give_locals_their_values() {
         record(&[("id", text(&format!("{PLAYGROUND}/sidebar"))), ("canvas", Value::Boolean(false))]);
     let mut states = opened();
     states.states.extend([
-        (format!("{EMPTY}@state.local:$page"), text("pages/tool-button.dsn")),
+        (format!("{EMPTY}@state.local:$page"), text("templates/tool-button.dsn")),
         (format!("{EMPTY}@state.local:$selection"), selected),
     ]);
     let root = expand(&playground(), "playground", &states);
     assert_eq!(every_diagnostic(&root), Vec::<String>::new());
-    let page = node(&root, &format!("{EMPTY}/sidebar/pages-panel/page[\"tool-button\"]/.name"));
+    let page = node(&root, &format!("{EMPTY}/sidebar/templates-panel/template[\"tool-button\"]/.name"));
     assert_eq!(property(&page, "accessibility.state.current"), Some(Value::Boolean(true)));
     let board = node(
         &root,
-        &format!("{EMPTY}/stage/workspace/board[\"pages%2Ftool-button.dsn%23tool-button%5Binactive%5D\"]"),
+        &format!(
+            "{EMPTY}/stage/workspace/board[\"templates%2Ftool-button.dsn%23tool-button%5Binactive%5D\"]"
+        ),
     );
     assert_eq!(property(&board, "content.text.value"), Some(text("Add")));
     let panel = node(&root, &format!("{EMPTY}/properties-panel"));
@@ -1307,7 +1320,7 @@ fn instances_open_dependency_templates() {
     );
     let mark = node(&root, "pages/home.dsn#home/badge/.mark");
     // A vendored file's only identity is its path (08 §6.1).
-    assert_eq!(field(&mark, "source"), text("packages/ui/pages/badge.dsn"));
+    assert_eq!(field(&mark, "source"), text("packages/ui/templates/badge.dsn"));
     assert_eq!(field(&mark, "template"), text("icons::dot"));
     assert_eq!(property(&mark, "geometry.size.width"), Some(Value::Number(4.0)));
     assert_eq!(every_diagnostic(&root), Vec::<String>::new());

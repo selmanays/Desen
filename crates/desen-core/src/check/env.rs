@@ -107,7 +107,7 @@ const ENGINE_TYPE_TEXTS: &[(&str, &str)] = &[
     (
         "Package",
         "{ language: number, manifest: Manifest, contract: Contract?, types: TypeFile?, \
-         variables: map<Collection>, pages: map<Page>, samples: map<Sample>, \
+         variables: map<Collection>, pages: map<Page>, templates: map<Thing>, samples: map<Sample>, \
          images: list<Asset>, vectors: list<Asset>, fonts: list<Asset>, dependencies: map<Vendored>, \
          embedded: map<Vendored> }",
     ),
@@ -155,7 +155,7 @@ const ENGINE_TYPE_TEXTS: &[(&str, &str)] = &[
         "Command",
         "{ op: open | select | add | set | remove | duplicate | move | delete | create | add-asset | rename \
          | fix | undo | redo | place | set-entry, target: text?, placement: { at: area | inside | before | after, target: text }?, \
-         value: any, kind: (page | type | contract-type | data-member | action-member \
+         value: any, kind: (page | template | type | contract-type | data-member | action-member \
          | collection)?, name: text?, type: any, folder: (images | vectors | fonts)?, variant: text?, \
          file: file?, diagnostic: Diagnostic?, index: number?, x: number?, y: number? }",
     ),

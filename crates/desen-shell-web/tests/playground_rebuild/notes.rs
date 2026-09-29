@@ -78,6 +78,13 @@ pub fn strip_notes(package: &mut Package) -> Vec<Stripped> {
             }
         }
     }
+    for (name, tree) in &mut package.templates {
+        let file = format!("templates/{name}.dsn");
+        let paths = paths(&tree.things, tree.root.0 as usize);
+        for (thing, path) in tree.things.iter_mut().zip(paths) {
+            out.thing(thing, &format!("{file}#{path}"));
+        }
+    }
     for (name, sample) in &mut package.samples {
         let at = format!("samples/{name}.dsn#{name}");
         out.note(&mut sample.note, &at);

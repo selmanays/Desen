@@ -3,9 +3,6 @@
 // panel passes the Name row's command up as rename, another row's as edit with the row's id, and a key row's pending
 // key as pending.
 
-page properties-panel
-  placements: { properties-panel: { x: 40, y: 40 } }
-
 thing properties-panel
   geometry.size.width: 320
   layout.distribution.gap: 4
@@ -40,7 +37,7 @@ thing properties-panel
       name: selected,
       arguments: {
         name: "featured",
-        refusal: { key: "structure.template", message: "A template must be a top-level page thing and cannot also be a screen." },
+        refusal: { key: "structure.template", message: "Only the root of a `templates/` file is a template." },
         renamed: "pages/home.dsn#home/featured",
         rows: [
           { form: "", id: "title", key: "title", kind: line },

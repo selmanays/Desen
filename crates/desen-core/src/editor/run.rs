@@ -229,10 +229,11 @@ fn placement(command: &Record, op: &str) -> Result<Placement, Rejection> {
 fn create(command: &Record, document: &Package) -> Result<Command, Rejection> {
     let kind = match symbol(command, "kind").as_deref() {
         Some("page") => CreateKind::Page,
+        Some("template") => CreateKind::Template,
         Some(other) => return Err(not_implemented(&format!("`create` of a `{other}`"))),
         None => return Err(needs("create", "a kind")),
     };
-    let name = text(command, "name").unwrap_or_else(|| names::page_name(document, None));
+    let name = text(command, "name").unwrap_or_else(|| names::create_name(document, kind, None));
     if command.get("type").is_some_and(|ty| !ty.is_none()) {
         return Err(Rejection::new(format!("A `{}` is created without a type.", kind.label())));
     }

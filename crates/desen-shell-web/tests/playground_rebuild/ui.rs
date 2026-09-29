@@ -107,6 +107,9 @@ pub fn tree_of<'p>(package: &'p Package, identity: &str) -> Option<&'p ThingTree
     let (file, root) = identity
         .split_once('#')
         .map_or((identity, None), |(f, r)| (f, Some(r.split('/').next().unwrap_or(r))));
+    if let Some(name) = file.strip_prefix("templates/").and_then(|f| f.strip_suffix(".dsn")) {
+        return package.templates.get(name);
+    }
     let name = file.strip_prefix("pages/")?.strip_suffix(".dsn")?;
     let page = package.pages.get(name)?;
     match root {
@@ -115,13 +118,21 @@ pub fn tree_of<'p>(package: &'p Package, identity: &str) -> Option<&'p ThingTree
     }
 }
 
-/// The pages by name, each named by its canonical file.
+/// Pages, then independent template workspaces, by name within each list.
 pub fn pages(package: &Package) -> Vec<(String, String)> {
-    package.pages.keys().map(|n| (n.clone(), format!("pages/{n}.dsn"))).collect()
+    package
+        .pages
+        .keys()
+        .map(|n| (n.clone(), format!("pages/{n}.dsn")))
+        .chain(package.templates.keys().map(|n| (n.clone(), format!("templates/{n}.dsn"))))
+        .collect()
 }
 
 /// All authored roots and descendants of a page, in source order.
 pub fn page_things<'p>(package: &'p Package, file: &str) -> Vec<(String, usize, &'p Thing)> {
+    if file.starts_with("templates/") {
+        return tree_of(package, file).map(|tree| things(tree, file)).unwrap_or_default();
+    }
     let Some(name) = file.strip_prefix("pages/").and_then(|f| f.strip_suffix(".dsn")) else {
         return Vec::new();
     };

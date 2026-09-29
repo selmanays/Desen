@@ -69,8 +69,9 @@ enum Vendoring {
 /// The groups whose names are file or folder names (02 §2.5, §4).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Group {
-    /// Screens and templates are one group.
+    /// Pages and imported legacy screens share the page file namespace.
     Page,
+    Template,
     Collection,
     Sample,
     Image,
@@ -250,7 +251,8 @@ fn read_dsn(
         && !matches!(kind, FileKind::Package | FileKind::Contract | FileKind::Types)
     {
         let group = match kind {
-            FileKind::Page | FileKind::Screen | FileKind::Template => Group::Page,
+            FileKind::Page | FileKind::Screen => Group::Page,
+            FileKind::Template => Group::Template,
             FileKind::Variables => Group::Collection,
             _ => Group::Sample,
         };
@@ -406,6 +408,7 @@ fn package_of(mut parsed: BTreeMap<String, File>) -> (Package, bool) {
         types: None,
         variables: BTreeMap::new(),
         pages: BTreeMap::new(),
+        templates: BTreeMap::new(),
         samples: BTreeMap::new(),
     };
     for (path, file) in parsed {
@@ -422,21 +425,24 @@ fn package_of(mut parsed: BTreeMap<String, File>) -> (Package, bool) {
             (_, File::Page(page)) => {
                 package.pages.insert(page.name.clone(), page);
             }
-            (kind, File::Thing(tree)) => {
-                import_tree(&mut package.pages, tree, kind == Some(FileKind::Screen))
+            (Some(FileKind::Template), File::Thing(tree)) => {
+                if let Some(root) = tree.root() {
+                    package.templates.insert(root.name.clone(), tree);
+                }
             }
+            (_, File::Thing(tree)) => import_screen(&mut package.pages, tree),
             (_, File::Package { .. }) => {}
         }
     }
     (package, has_manifest)
 }
 
-/// One-way import of the former screen/template source files.
-fn import_tree(pages: &mut BTreeMap<String, DesignPage>, mut tree: ThingTree, screen: bool) {
+/// One-way import of the former screen source files.
+fn import_screen(pages: &mut BTreeMap<String, DesignPage>, mut tree: ThingTree) {
     let Some(root) = tree.things.get_mut(tree.root.0 as usize) else { return };
     let mut page = DesignPage::new(&root.name);
     page.file = root.file.take();
-    if screen && root.property("structure.screen").is_none() {
+    if root.property("structure.screen").is_none() {
         root.properties.push(("structure.screen".to_string(), Member::new(Value::Boolean(true))));
         super::order::sort_properties(&mut root.properties);
     }

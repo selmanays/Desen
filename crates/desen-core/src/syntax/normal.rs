@@ -711,6 +711,7 @@ pub fn normalize_package(package: &Package) -> Package {
         types: package.types.as_ref().map(normalize_types),
         variables: package.variables.iter().map(|(k, c)| (k.clone(), normalize_collection(c))).collect(),
         pages: package.pages.iter().map(|(k, p)| (k.clone(), normalize_page(p))).collect(),
+        templates: package.templates.iter().map(|(k, t)| (k.clone(), normalize_tree(t))).collect(),
         samples: package.samples.iter().map(|(k, s)| (k.clone(), normalize_sample(s))).collect(),
     }
 }

@@ -1,7 +1,4 @@
-// One row of the Pages panel. A page is open or not; it is never selected like a thing (08 §8.2).
-page page-item
-  placements: { page-item: { x: 40, y: 40 } }
-
+// One row of the Pages panel, or its "+ Page" row. A page is open or not; it is never selected like a thing.
 thing page-item
   layout.flow: horizontal
   appearance.fill.color: $current ? #DCEEFF : none
@@ -9,12 +6,7 @@ thing page-item
   events.custom: [press, remove]
   structure.template: true
   structure.parameters: { $current: boolean = false, $label: text, $removable: boolean = false }
-  // a page, the open one, and the open one asking once more before it is deleted
-  structure.example: [
-    { name: page, arguments: { label: "pages/home.dsn" } },
-    { name: current, arguments: { current: true, label: "pages/card.dsn", removable: true } },
-    { name: deleting, arguments: { current: true, label: "pages/card.dsn", removable: true }, states: { "page-item/remove@state.local:$asking": true } },
-  ]
+  structure.example: { label: "Page 1" }
 
   thing name
     geometry.size.width: fill

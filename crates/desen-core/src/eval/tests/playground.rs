@@ -9,8 +9,8 @@ use crate::syntax::document::{File, Thing, ThingTree};
 use crate::syntax::node::Node;
 
 const SCREEN: &str = include_str!("../../../../../playground.desen/pages/playground.dsn");
-const PROPERTY_ROW: &str = include_str!("../../../../../playground.desen/pages/property-row.dsn");
-const SELECTION_MARK: &str = include_str!("../../../../../playground.desen/pages/selection-mark.dsn");
+const PROPERTY_ROW: &str = include_str!("../../../../../playground.desen/templates/property-row.dsn");
+const SELECTION_MARK: &str = include_str!("../../../../../playground.desen/templates/selection-mark.dsn");
 
 fn tree(path: &str, source: &str) -> ThingTree {
     match crate::syntax::parse_file(path, source.as_bytes()) {
@@ -167,12 +167,8 @@ fn files(entries: &[(&str, &str)]) -> Value {
                     path.strip_prefix("pages/").and_then(|path| path.strip_suffix(".dsn"))
                 {
                     if source.starts_with("thing ") {
-                        let body = if source.contains("  structure.template: true") {
-                            source.to_string()
-                        } else {
-                            let (head, rest) = source.split_once('\n').unwrap_or((source, ""));
-                            format!("{head}\n  structure.screen: true\n{rest}")
-                        };
+                        let (head, rest) = source.split_once('\n').unwrap_or((source, ""));
+                        let body = format!("{head}\n  structure.screen: true\n{rest}");
                         format!("page {name}\n\n{body}")
                     } else {
                         source.to_string()
@@ -211,7 +207,7 @@ fn pages_open_the_entry_and_things_have_their_identities() {
             ("package.dsn", MANIFEST),
             ("pages/home.dsn", "thing home\n\n  thing list\n\n    thing row\n\n  thing footer\n"),
             ("pages/about.dsn", "thing about\n"),
-            ("pages/card.dsn", "thing card\n  structure.template: true\n\n  thing title\n"),
+            ("templates/card.dsn", "thing card\n  structure.template: true\n\n  thing title\n"),
         ]),
     );
     open_project(&mut env, playground);
@@ -221,25 +217,26 @@ fn pages_open_the_entry_and_things_have_their_identities() {
         items.iter().map(|i| get_field(i, field)).collect()
     };
     let pages = locals.get("pages").unwrap();
-    assert_eq!(names(pages, "file"), ["pages/about.dsn", "pages/card.dsn", "pages/home.dsn"].map(text));
+    assert_eq!(names(pages, "file"), ["pages/about.dsn", "pages/home.dsn"].map(text));
+    assert_eq!(names(locals.get("templates").unwrap(), "file"), [text("templates/card.dsn")]);
     assert_eq!(get_field(locals.get("open").unwrap(), "name"), text("home"));
     let things = locals.get("things").unwrap();
     assert_eq!(
         names(things, "id"),
         [
             "pages/about.dsn#about",
-            "pages/card.dsn#card",
-            "pages/card.dsn#card/title",
             "pages/home.dsn#home",
             "pages/home.dsn#home/list",
             "pages/home.dsn#home/list/row",
             "pages/home.dsn#home/footer",
+            "templates/card.dsn#card",
+            "templates/card.dsn#card/title",
         ]
         .map(text)
     );
-    assert_eq!(names(things, "depth"), [0.0, 0.0, 1.0, 0.0, 1.0, 2.0, 1.0].map(num));
-    // A page the designer opened wins over the entry.
-    env.vars.insert("page".into(), text("pages/card.dsn"));
+    assert_eq!(names(things, "depth"), [0.0, 0.0, 1.0, 2.0, 1.0, 0.0, 1.0].map(num));
+    // An independently opened template definition wins over the entry page.
+    env.vars.insert("page".into(), text("templates/card.dsn"));
     let locals = derive(&mut env, derived, "open");
     assert_eq!(get_field(locals.get("open").unwrap(), "name"), text("card"));
     // With no project open, as on a canvas, the document is the empty
@@ -499,7 +496,7 @@ fn the_overlay_frames_the_selected_canvas_node() {
     assert_eq!(boxed(&mut env), Value::None);
 
     // The template's own lines: the box as it is, or a small square.
-    let template = tree("pages/selection-mark.dsn", SELECTION_MARK);
+    let template = tree("templates/selection-mark.dsn", SELECTION_MARK);
     let mark = thing(&template, "selection-mark");
     let drawn = |b: Value| {
         let mut env = screen_env().var("box", b);
@@ -583,7 +580,7 @@ fn entries_keep_the_assignable_rows() {
 
 #[test]
 fn the_property_row_checks_what_the_designer_commits() {
-    let row = tree("pages/property-row.dsn", PROPERTY_ROW);
+    let row = tree("templates/property-row.dsn", PROPERTY_ROW);
     let commit = property(thing(&row, "field"), "input.commit");
     // The final branch commits an ordinary property line. Earlier branches
     // handle names, pending keys, entry and authoring coordinates.

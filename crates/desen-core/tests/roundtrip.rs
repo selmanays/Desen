@@ -83,6 +83,8 @@ fn playground_parses_as_a_package() {
     assert!(diagnostics.is_empty(), "{diagnostics:#?}");
     let package = package.unwrap();
     assert_eq!(package.manifest.owner, "desen");
+    assert_eq!(package.pages.len(), 1);
+    assert_eq!(package.templates.len(), 8);
     assert_eq!(package.screens().count(), 1);
     assert_eq!(package.templates().count(), 8);
     let printed = desen_core::syntax::format_package(&package);

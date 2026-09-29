@@ -1,5 +1,3 @@
-page property-row
-
 // One row of the Properties panel: the full path, and the value as canonical one-line Desen text.
 // The row parses and type-checks what the designer commits and tells the host what to write.
 // The subject is whose property the row shows; the row stays mounted when another subject is shown.

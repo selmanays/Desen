@@ -105,6 +105,7 @@ fn document_fields(
         ("types", p.types.as_ref().map_or(Value::None, type_file)),
         ("variables", map(p.variables.iter(), collection)),
         ("pages", map(p.pages.iter(), page)),
+        ("templates", map(p.templates.iter(), tree)),
         ("samples", map(p.samples.iter(), sample)),
         ("images", images),
         ("vectors", vectors),
@@ -465,6 +466,7 @@ pub fn written_value(document: &Value) -> Read<Written> {
         types: optional(r, "types").map(|v| read_type_file(v, at.field("types"))).transpose()?,
         variables: map_field(r, "variables", at, read_collection)?.into_iter().collect(),
         pages: map_field(r, "pages", at, read_page)?.into_iter().collect(),
+        templates: map_field(r, "templates", at, read_tree)?.into_iter().collect(),
         samples: map_field(r, "samples", at, read_sample)?.into_iter().collect(),
     };
     let mut files: BTreeMap<String, Content> = BTreeMap::new();

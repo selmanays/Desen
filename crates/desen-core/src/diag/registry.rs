@@ -129,7 +129,7 @@ pub(super) static REGISTRY: &[CodeInfo] = &[
     CodeInfo { code: "D3010", severity: Severity::Error, stage: Stage::Check, meaning: "A parameter without a type, with a default that is not a constant, or with an optional type and a default." },
     CodeInfo { code: "D3011", severity: Severity::Error, stage: Stage::Check, meaning: "`bind` on a screen parameter." },
     CodeInfo { code: "D3012", severity: Severity::Error, stage: Stage::Check, meaning: "`existence.mounted` on a screen root." },
-    CodeInfo { code: "D3013", severity: Severity::Error, stage: Stage::Check, meaning: "`structure.screen: true` or `structure.template: true` on a child thing, or both roles on one thing." },
+    CodeInfo { code: "D3013", severity: Severity::Error, stage: Stage::Check, meaning: "`structure.screen: true` outside a page root; `structure.template: true` outside a template file root, a template root without that flag, or both roles on one thing." },
     CodeInfo { code: "D3014", severity: Severity::Error, stage: Stage::Check, meaning: "`structure.instance` that names no template, or that sits on a thing marked as a screen or template." },
     CodeInfo { code: "D3015", severity: Severity::Error, stage: Stage::Check, meaning: "`structure.parameters` on a thing that is neither a marked template or screen nor an instance." },
     CodeInfo { code: "D3101", severity: Severity::Error, stage: Stage::Check, meaning: "A `state.history` entry that is not a `state.local` of the same thing." },

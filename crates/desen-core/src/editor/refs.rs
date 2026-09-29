@@ -407,22 +407,24 @@ fn map_fields(value: &Value, mut f: impl FnMut(&Rc<str>, &Value) -> (Rc<str>, Va
     }
 }
 
-/// Every line of every page, with its identity, for rewrites across files.
+/// Every line of every editable source, with its identity, for rewrites across files.
 fn each_line(document: &mut Package, f: &mut dyn FnMut(&str, &mut Value) -> bool) -> Vec<String> {
     let mut changed = Vec::new();
-    for (name, design_page) in &mut document.pages {
-        for tree in &mut design_page.trees {
-            let page = Page::new(name);
-            let order = preorder(tree);
-            for (id, path) in order {
-                let identity = format!("{}#{}", page.file(), path.join("/"));
-                let Some(thing) = tree.things.get_mut(id.0 as usize) else { continue };
-                for (key, member) in
-                    thing.arguments.iter_mut().chain(thing.properties.iter_mut().map(|(k, m)| (&*k, m)))
-                {
-                    if f(key, &mut member.value) {
-                        changed.push(member_identity(&identity, key));
-                    }
+    let sources = document
+        .pages
+        .iter_mut()
+        .flat_map(|(name, page)| page.trees.iter_mut().map(move |tree| (Page::new(name), tree)))
+        .chain(document.templates.iter_mut().map(|(name, tree)| (Page::template(name), tree)));
+    for (page, tree) in sources {
+        let order = preorder(tree);
+        for (id, path) in order {
+            let identity = format!("{}#{}", page.file(), path.join("/"));
+            let Some(thing) = tree.things.get_mut(id.0 as usize) else { continue };
+            for (key, member) in
+                thing.arguments.iter_mut().chain(thing.properties.iter_mut().map(|(k, m)| (&*k, m)))
+            {
+                if f(key, &mut member.value) {
+                    changed.push(member_identity(&identity, key));
                 }
             }
         }
@@ -481,43 +483,41 @@ pub(crate) fn rename_template(document: &mut Package, old: &str, new: &str) -> V
 /// the thing it is written on, the identity of the thing it names).
 fn pairs(document: &Package) -> BTreeSet<(String, String)> {
     let mut out = BTreeSet::new();
-    for (name, design_page) in &document.pages {
-        for tree in &design_page.trees {
-            let page = Page::new(name);
-            let template = super::tree::role(tree, "template");
-            let up = parents(tree);
-            let order = preorder(tree);
-            let identities: Vec<(ThingId, String)> =
-                order.iter().map(|(id, path)| (*id, format!("{}#{}", page.file(), path.join("/")))).collect();
-            let identity_of = |id: ThingId| identities.iter().find(|(i, _)| *i == id).map(|(_, s)| s.clone());
-            for (site, site_identity) in &identities {
-                let Some(thing) = tree.get(*site) else { continue };
-                let mut names: Vec<Rc<str>> = Vec::new();
-                let mut values: Vec<&Value> = thing.arguments.values().map(|m| &m.value).collect();
-                let mut keyed: Vec<Value> = Vec::new();
-                for (key, member) in &thing.properties {
-                    values.push(&member.value);
-                    if let Some((_, args)) = key_arguments(key) {
-                        keyed.extend(args);
-                    }
-                    if let Some(segment) = listened(key) {
-                        names.push(Rc::from(segment));
-                    }
+    for (file, tree) in document.source_trees() {
+        let Some(page) = Page::from_file(&file) else { continue };
+        let template = super::tree::role(tree, "template");
+        let up = parents(tree);
+        let order = preorder(tree);
+        let identities: Vec<(ThingId, String)> =
+            order.iter().map(|(id, path)| (*id, format!("{}#{}", page.file(), path.join("/")))).collect();
+        let identity_of = |id: ThingId| identities.iter().find(|(i, _)| *i == id).map(|(_, s)| s.clone());
+        for (site, site_identity) in &identities {
+            let Some(thing) = tree.get(*site) else { continue };
+            let mut names: Vec<Rc<str>> = Vec::new();
+            let mut values: Vec<&Value> = thing.arguments.values().map(|m| &m.value).collect();
+            let mut keyed: Vec<Value> = Vec::new();
+            for (key, member) in &thing.properties {
+                values.push(&member.value);
+                if let Some((_, args)) = key_arguments(key) {
+                    keyed.extend(args);
                 }
-                let mut collect = |node: &Node| {
-                    if let Node::Thing { name, .. } = node {
-                        names.push(name.clone());
-                    }
-                };
-                for value in values.into_iter().chain(keyed.iter()) {
-                    visit(value, &mut collect);
+                if let Some(segment) = listened(key) {
+                    names.push(Rc::from(segment));
                 }
-                for name in names {
-                    if let Found::One(target) = resolve(tree, &up, template, *site, &name)
-                        && let Some(target) = identity_of(target)
-                    {
-                        out.insert((site_identity.clone(), target));
-                    }
+            }
+            let mut collect = |node: &Node| {
+                if let Node::Thing { name, .. } = node {
+                    names.push(name.clone());
+                }
+            };
+            for value in values.into_iter().chain(keyed.iter()) {
+                visit(value, &mut collect);
+            }
+            for name in names {
+                if let Found::One(target) = resolve(tree, &up, template, *site, &name)
+                    && let Some(target) = identity_of(target)
+                {
+                    out.insert((site_identity.clone(), target));
                 }
             }
         }

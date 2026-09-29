@@ -1,6 +1,3 @@
-page tool-button
-  placements: { tool-button: { x: 40, y: 40 } }
-
 thing tool-button
   existence.enabled: $enabled
   geometry.size.height: 32

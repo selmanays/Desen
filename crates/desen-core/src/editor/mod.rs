@@ -47,28 +47,52 @@ pub use run::run_command;
 
 use validity::{Errors, IdentityMap};
 
-/// An authoring workspace, independent of the things it contains.
+/// The kind of source open for editing; a template is not a page document.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum PageKind {
+    Page,
+    Template,
+}
+
+/// An open editor source: an authoring page or a reusable template definition.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Page {
+    pub kind: PageKind,
     pub name: String,
 }
 
 impl Page {
     pub fn new(name: &str) -> Self {
-        Self { name: name.to_string() }
+        Self { kind: PageKind::Page, name: name.to_string() }
+    }
+
+    pub fn template(name: &str) -> Self {
+        Self { kind: PageKind::Template, name: name.to_string() }
     }
 
     pub fn file(&self) -> String {
-        format!("pages/{}.dsn", self.name)
+        let folder = match self.kind {
+            PageKind::Page => "pages",
+            PageKind::Template => "templates",
+        };
+        format!("{folder}/{}.dsn", self.name)
     }
 
     pub fn from_file(file: &str) -> Option<Page> {
-        let name = file.strip_prefix("pages/")?.strip_suffix(".dsn")?;
-        crate::syntax::lexer::is_name(name).then(|| Page::new(name))
+        let (folder, name) = file.split_once('/')?;
+        let name = name.strip_suffix(".dsn")?;
+        if !crate::syntax::lexer::is_name(name) {
+            return None;
+        }
+        match folder {
+            "pages" => Some(Page::new(name)),
+            "templates" => Some(Page::template(name)),
+            _ => None,
+        }
     }
 }
 
-/// A thing of a page, by the names from the root down (08 §6.1).
+/// A thing of an editable source, by the names from the root down (08 §6.1).
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ThingRef {
     pub page: Page,
@@ -197,12 +221,14 @@ impl Target {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum CreateKind {
     Page,
+    Template,
 }
 
 impl CreateKind {
     pub fn label(self) -> &'static str {
         match self {
             CreateKind::Page => "page",
+            CreateKind::Template => "template",
         }
     }
 }
@@ -555,7 +581,7 @@ impl Editor {
         };
         match command {
             Command::Open(page) => {
-                if tree::page(&self.document, page).is_none() {
+                if !tree::exists(&self.document, page) {
                     return Err(Rejection::new(format!("There is no page `{}`.", page.file())));
                 }
                 Ok(unchanged(Some(page.clone()), None))
@@ -583,7 +609,7 @@ impl Editor {
         let follow = |page: &Page| -> Option<Page> {
             let file = map.map(&page.file())?;
             let next = Page::from_file(&file)?;
-            tree::page(&document, &next).map(|_| next)
+            tree::exists(&document, &next).then_some(next)
         };
         // A new page opens, and so does the launch page when the open page
         // is deleted (08 §8.2 item 2); a page opens with nothing selected.

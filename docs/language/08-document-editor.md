@@ -24,6 +24,7 @@ type Package
   types: TypeFile? // types.dsn; none when the file is absent
   variables: map<Collection> // by collection name
   pages: map<Page> // by page name
+  templates: map<Thing> // by template root name; independent definitions
   samples: map<Sample> // by member name
   images: list<Asset>
   vectors: list<Asset>
@@ -54,7 +55,7 @@ type Vendored
   files: map<text | file> // the exact vendored bytes, by path inside the folder
 ```
 
-1. `variables`, `pages` ve `samples` map'lerinin key'i node'un adıdır. Page adı, içindeki thing adlarından bağımsızdır.
+1. `variables`, `pages`, `templates` ve `samples` map'lerinin key'i node'un adıdır. Page adı, içindeki thing adlarından bağımsızdır.
 2. `contract` ve `types` dosya yokken `none`'dır. Var olan bir `Contract` ya da `TypeFile` en az bir declaration tutar, çünkü boş bir dosya D6006'dır.
 3. Bir asset'in path'i alanlarından kurulur ([02](02-package.md) §1): `assets/images/<name>[@<variant>].png` ya da `.jpg` (`jpeg` için), `assets/vectors/<name>.svg`, `assets/fonts/<name>/<variant>.ttf`.
 4. `dependencies` ve `embedded` salt okunurdur. `Vendored.files` yayınlanmış byte'ları tutar; `document` onların parse edilmiş hâlidir. `format-package` `files`'ı byte byte yazar, `document`'ı hiç yazdırmaz ([02](02-package.md) §6.2).
@@ -151,7 +152,7 @@ type Thing
   properties: map<Member> // canonical key text → member, in key order (§3.2)
   children: list<Thing> // source order; fill things included
   note: Note?
-  file: FileNote? // reserved; none on page things
+  file: FileNote? // only a template definition root; none on page things and template children
 ```
 
 1. Thing'in ayrı bir türü yoktur. Template, instance, placeholder, fill thing ve `structure.each` birer property'dir ([03](03-things.md)).
@@ -175,7 +176,7 @@ type Note = { before: list<text>, after: text?, end: list<text> }
    |---|---|
    | `Note` | gövde sahibi olabilen construct'lar: `Page`, `Thing`, `Manifest`, manifest bölümleri, `TypeDecl`, `MemberDecl`, `Collection`, `VarEntry`, `Sample` |
    | `LineNote` | gövde açamayan satırlar: `Member` (argument, property ve option), `Use`, `Rename`, `Field`, `Axis`, `ModeValue` |
-   | `FileNote` | page için `Page`; diğer dosyaların declaration'ı (`Manifest`, `Collection`, `Sample`), `Contract` ve `TypeFile` |
+   | `FileNote` | page için `Page`, template dosyası için root `Thing`; diğer dosyaların declaration'ı (`Manifest`, `Collection`, `Sample`), `Contract` ve `TypeFile` |
 
 2. Yorum metni `//`'sız, baştaki tek boşluğu ve sondaki boşlukları atılmış, NFC olarak saklanır ([01](01-syntax.md) §3.1). Sadece `//` olan bir yorum `after: ""` saklar ve korunur.
 3. **Boş note.** Bir `LineNote`, `before = []` ve `after = none` iken; bir `Note` ayrıca `end = []` iken; bir `FileNote`, `head = []` ve `tail = []` iken `none`'dır.
@@ -555,7 +556,7 @@ N(d) şunları değiştirmez:
 1. literal biçimi olmayan bir türün plain değeri (§2.2), ya da sonlu olmayan bir sayı;
 2. adı kendi token'ına uymayan bir node: NAME olmayan bir thing, alan, parametre, option, entry, mode ya da symbol adı; TYPENAME olmayan bir type adı; VAR gövdesine uymayan saklanan bir değer adı; `key` olarak parse edilmeyen bir property key metni;
 3. key'i adına eşit olmayan bir map üyesi (§1.2), ya da canonical key metinleri aynı olan iki property;
-4. satır sonu, CR, tab ya da E'nin bir karakterini içeren bir yorum metni; gövde açamayan bir node'da boş olmayan bir `end` (§1.5); bir page thing'inde `file`; boş olmayan bir `Manifest.file.head`;
+4. satır sonu, CR, tab ya da E'nin bir karakterini içeren bir yorum metni; gövde açamayan bir node'da boş olmayan bir `end` (§1.5); bir page thing'inde veya template'in child thing'inde `file`; boş olmayan bir `Manifest.file.head`;
 5. gramerin o konumda kabul etmediği bir node: item konumu dışında bir action; kendi key'inin bütün değeri olmayan bir `declarations`, `event-declarations` ya da `repeat`; `data.binding` entry'si dışında bir `member-call`; lvalue biçiminde olmayan bir yazma hedefi;
 6. declaration'ı olmayan bir `Contract` ya da `TypeFile`;
 7. [01](01-syntax.md) §2'nin iç içelik sınırını aşan bir node.
@@ -588,15 +589,15 @@ Package içindeki her node'un tek bir identity'si vardır: dosyası, `#` ve dosy
 |---|---|
 | page | `pages/drafts.dsn#page:drafts` |
 | canvas placement | `pages/drafts.dsn#page:drafts@placements:card` |
-| thing | `pages/drafts.dsn#drafts/save`, `pages/button.dsn#button/label` |
+| thing | `pages/drafts.dsn#drafts/save`, `templates/button.dsn#button/label` |
 | argument, property | `pages/drafts.dsn#drafts/save@label`, `…#drafts/save@events.on.press`, `…#drafts@interaction.keyboard.shortcut("mod+s")`, `…#drafts@logic.when($title, changes)` |
-| declaration entry | `…#drafts@state.local:$title`, `…@data.binding:$drafts`, `…@events.custom:press`, `pages/button.dsn#button@structure.parameters:$label` |
+| declaration entry | `…#drafts@state.local:$title`, `…@data.binding:$drafts`, `…@events.custom:press`, `templates/button.dsn#button@structure.parameters:$label` |
 | manifest | `package.dsn#manifest`, `#manifest/option:version`, `#manifest/uses`, `#manifest/uses:ui`, `#manifest/renames:template:chip` |
 | contract ve types | `contract.dsn#type:Draft`, `#type:Draft/field:title`, `#type:Draft/key`, `types.dsn#type:Size/alias`, `contract.dsn#data:drafts`, `#action:saveDraft/param:id`, `#action:saveDraft/result`, `#action:saveDraft/option:errors`, `contract.dsn#file`, `types.dsn#file` |
 | variables | `variables/color.dsn#color`, `#color/type`, `#color/axis`, `#color/entry:primary`, `#color/entry:primary/mode:dark` |
 | sample | `samples/drafts.dsn#drafts`, `#drafts/option:value` |
 | asset | dosyanın path'i: `assets/images/logo@2x.png` |
-| vendor edilmiş dosya | dosyanın path'i: `packages/ui/pages/button.dsn` |
+| vendor edilmiş dosya | dosyanın path'i: `packages/ui/templates/button.dsn` |
 
 1. Bir thing'in yolu root'un adıyla başlar ve her child için `/` ve adını ekler. Fill thing'ler sıradan child'lardır.
 2. Bir argument ya da property, thing'in identity'si, `@` ve canonical key metnidir. Bir declaration entry'si, üyesinin identity'si, `:` ve entry'nin adıdır; VAR adları `$` ile yazılır.
@@ -605,12 +606,12 @@ Package içindeki her node'un tek bir identity'si vardır: dosyası, `#` ve dosy
 
 ### 6.2 Runtime identity'leri
 
-Çalışan screen'in runtime kimliği kaynak page'den bağımsızdır: `screens/<screen>.dsn#<screen>` sanal bir runtime adresidir, bir kaynak dosya yolu değildir. Böylece page'i yeniden adlandırmak çalışan screen'in kimliğini değiştirmez. Canvas kimlikleri ve her node'un `source` kimliği gerçek belge konumundan, `pages/<page>.dsn#<thing>` biçiminden başlar. Aşağıdaki copy, örnek, template içi ve embedded adımları uygun başlangıca eklenir.
+Çalışan screen'in runtime kimliği kaynak page'den bağımsızdır: `screens/<screen>.dsn#<screen>` sanal bir runtime adresidir, bir kaynak dosya yolu değildir. Böylece page'i yeniden adlandırmak çalışan screen'in kimliğini değiştirmez. Canvas kimlikleri ve her node'un `source` kimliği gerçek belge konumundan, `pages/<page>.dsn#<thing>` veya `templates/<name>.dsn#<name>` biçiminden başlar. Aşağıdaki copy, örnek, template içi ve embedded adımları uygun başlangıca eklenir.
 
 Mount edilmiş bir thing'in runtime identity'si belge identity'sini genişletir. `CanvasNode.id` (§9) ve semantics node id'leri ([09](09-engine-publish-security.md) §5.9) bu identity'dir.
 
 1. **Copy'ler.** `structure.each` taşıyan bir thing'in adımına `[`, copy key'inin tek satırlık canonical metni (§4.4, §6.1'in kaçışıyla) ve `]` eklenir: `pages/drafts.dsn#drafts/row["d1"]/title`.
-2. **Örnekler.** Adı olan bir örnek çizildiğinde ([03](03-things.md) §6, §9.1 madde 1) root'un adımına, bir copy'deki gibi, `[`, örneğin adının tek satırlık canonical metni ve `]` eklenir: `pages/tool-button.dsn#tool-button[active]`, `pages/property-row.dsn#property-row[invalid]/field`. Record biçimindeki ya da örneği olmayan bir root'un adımına bir şey eklenmez. Örnek adımı bir copy key'i gibidir: seviyeyi ve kapsamı değiştirmez (§9.4 madde 2) ve `source`'a girmez.
+2. **Örnekler.** Adı olan bir örnek çizildiğinde ([03](03-things.md) §6, §9.1 madde 1) root'un adımına, bir copy'deki gibi, `[`, örneğin adının tek satırlık canonical metni ve `]` eklenir: `templates/tool-button.dsn#tool-button[active]`, `templates/property-row.dsn#property-row[invalid]/field`. Record biçimindeki ya da örneği olmayan bir root'un adımına bir şey eklenmez. Örnek adımı bir copy key'i gibidir: seviyeyi ve kapsamı değiştirmez (§9.4 madde 2) ve `source`'a girmez.
 3. **Template içi.** Bir instance aracılığıyla mount edilen template içi bir thing, instance'ın runtime identity'sine `/.` ve template tanımındaki adını ekler: `pages/drafts.dsn#drafts/save/.label`. İç içe instance'lar ve recursion aynı kuralla devam eder: `…/panel/.frame/.header`, `…/menu/.entry["a"]/.row/.submenu/.entry["b"]`.
 4. **Fill thing'ler** host dosyada yazıldıkları için, placeholder'ın altında mount edilseler de belge identity'lerini korur: `pages/prefs.dsn#prefs/panel/save`.
 5. **Embedded package'lar.** Bir sub-engine'deki runtime identity'lerinin önünde host thing'in runtime identity'si ve `/+` bulunur: `pages/editor.dsn#editor/preview/+pages/home.dsn#home/list`.
@@ -656,14 +657,14 @@ Mount edilmiş bir thing'in runtime identity'si belge identity'sini genişletir.
 6. **Normatif ve geçici kurallar.** Komut seti (§8.3), option set'leri (§8.5, §8.6), geçerlilik (§8.4), history (§8.8) ve canvas yalıtımı (§9.1–§9.3) normatiftir. Desen Editor'ün UX davranışları Desen Editor tasarlanana kadar geçicidir (provisional): açılış page'i (§8.2), etiket slug'ları (§8.7 madde 3), canvas'ta isabet ve ikinci tıklamayla instance'ın içine girme (§9.4) ve benzerleri. Geçici kurallar `> Geçici` notuyla işaretlidir.
 7. **Açık satırlar.** Editor tasarımcının açıkça yazdığı bir satırı hiçbir zaman kendiliğinden silmez; özellikle bir instance override'ını ([03](03-things.md) §11). Bu kural normatiftir; ayrıntısı §8.10 madde 3'tedir.
 
-### 8.2 Page'ler ve seçim
+### 8.2 Page, template çalışma alanı ve seçim
 
-1. **Page.** Page, sıfır ya da daha çok bağımsız üst düzey thing taşıyan çalışma alanıdır. Screen veya template değildir; otomatik thing doğurmaz. Canvas her üst düzey thing'i ve onun örneklerini çizer (§9.5). Screen ve template, thing'in property'leriyle belirlenen rollerdir ([03](03-things.md)).
-2. Açılışta entry screen'in bulunduğu page açılır; entry yoksa ada göre ilk page; page yoksa hiçbiri. Bu açılış page'idir. Açık page silinirse açılış page'i açılır ve seçim `none` olur, başka bir page'in thing'i seçili olsa da. `run-command` girişte `page: none` değerini açılış page’i olarak yorumlar; sonuçta açık page’in gerçek dosya yolunu verir. Sonuç `page` yalnız hiç page kalmadıysa `none`’dır ([05](05-expressions-types-functions.md) §15.9).
+1. **Page.** Page, sıfır ya da daha çok bağımsız üst düzey thing taşıyan çalışma alanıdır. Screen veya template değildir; otomatik thing doğurmaz. Canvas her üst düzey thing'i ve onun örneklerini çizer (§9.5). Screen page'deki bir thing'in rolüdür. Template page'den bağımsız, `templates/` altında saklanan tekrar kullanım tanımıdır; kendi çalışma alanında açılır ([03](03-things.md)).
+2. Komutların `page` alanı açık çalışma alanını adlandırır: page veya bağımsız template dosyası. Template çalışma alanı bir `Page` belgesi değildir. Açılışta entry screen'in bulunduğu page açılır; entry yoksa ada göre ilk page, page yoksa ada göre ilk template; ikisi de yoksa hiçbiri. Bu açılış page'idir. Açık page silinirse açılış page'i açılır ve seçim `none` olur, başka bir page'in thing'i seçili olsa da. `run-command` girişte `page: none` değerini açılış page’i olarak yorumlar; sonuçta açık page’in gerçek dosya yolunu verir. Sonuç `page` yalnız hiç page veya template kalmadıysa `none`’dır ([05](05-expressions-types-functions.md) §15.9).
 
    > Geçici: Madde 2, Desen Editor tasarlanana kadar geçici UX davranışlarıdır (§8.1 madde 6).
 3. **Seçim** en çok bir node'dur: açık page'in bir canvas node'u (runtime identity'siyle, §6.2), bir belge thing'i (belge identity'siyle, §6.1), bir declaration node'u (bir type, bir contract üyesi, bir collection, bir sample ya da manifest) veya `none`. Belge thing'i seçimi canvas node'u olmayan thing'ler içindir: kaynağı editor'de boş olan bir `structure.each`'in, mount edilmemiş bir ancestor'ın ya da çözülmeyen bir instance'ın altındakiler (§9.1).
-4. **Düzenlenen node ve dosya.** Seçili bir canvas node'unun düzenlenen node'u `source`'udur: onu tanımlayan belge thing'i. Seçili bir belge thing'inin düzenlenen node'u kendisidir. Düzenlenen dosya, düzenlenen node'un dosyasıdır; seçim yokken açık page'in dosyasıdır. Template içi bir node'u düzenlemek template'i içeren page dosyasını değiştirir ve değişiklik o template'in bütün instance'larına yansır.
+4. **Düzenlenen node ve dosya.** Seçili bir canvas node'unun düzenlenen node'u `source`'udur: onu tanımlayan belge thing'i. Seçili bir belge thing'inin düzenlenen node'u kendisidir. Düzenlenen dosya, düzenlenen node'un dosyasıdır; seçim yokken açık page'in dosyasıdır. Template içi bir node'u düzenlemek bağımsız template dosyasını değiştirir ve değişiklik o template'in bütün instance'larına yansır.
 
    Bir page'in bütün örnekleri aynı belge thing'lerinden çizilir; bir canvas node'unun `source`'u örneği taşımaz. Bu yüzden hangi örnekte seçilirse seçilsin düzenlenen node aynıdır ve bir satırı değiştirmek her örneğe yansır. Örneklerin kendisi root'un `structure.example` satırının değeridir ve o satırla düzenlenir.
 5. **Seçimin korunması.** Bir thing'i seçmek, onun açık page'deki ilk canvas node'unu (§8.5 `select.target` sırasıyla, yani onu çizen ilk örnekte), yoksa belge thing'ini seçmektir. Seçim her komuttan sonra şöyle güncellenir:
@@ -679,16 +680,16 @@ Proje açmak ve yeni proje başlatmak (§8.11) dışında her editor işlemi aş
 
 | Komut | Parametreler | Etki |
 |---|---|---|
-| `open(page)` | bir page dosyası | page'i açar ve seçimi kaldırır |
+| `open(page)` | bir page veya template dosyası | çalışma alanını açar ve seçimi kaldırır |
 | `select(target)` | bir canvas node'u, bir belge thing'i, bir declaration node'u ya da `none` | seçimi değiştirir |
 | `add(placement)` | bir placement | satırsız bir `thing <ad>` doğurur ve onu seçer (§8.2 madde 5) |
 | `set(target, value)` | değer tutan bir node; bir değer | değeri yazar; node yoksa oluşturur |
 | `remove(target)` | değer tutan, var olan bir node | node'u siler |
 | `duplicate(target)` | bir thing | alt ağacının kopyasını onun hemen arkasına kardeş olarak ekler |
 | `move(target, placement)` | bir thing, ya da sıralı bir eleman | taşır |
-| `delete(target)` | bir thing, bir page, bir type, bir contract üyesi, bir collection ya da bir asset | siler |
-| `create(kind, name, type)` | `page`, `type`, `contract-type`, `data-member`, `action-member` ya da `collection`; bir ad; `data-member`, `action-member` ve `collection` için bir type, diğerlerinde `none` | bir declaration ve dosyasını oluşturur; `page` için boş page'i `open` gibi açar |
-| `place(target, x, y)` | üst düzey thing identity'si; sonlu iki number | page'in canvas placement'ını yazar; geometry'ye dokunmaz |
+| `delete(target)` | bir thing, bir page veya template dosyası, bir type, bir contract üyesi, bir collection ya da bir asset | siler |
+| `create(kind, name, type)` | `page`, `template`, `type`, `contract-type`, `data-member`, `action-member` ya da `collection`; bir ad; `data-member`, `action-member` ve `collection` için bir type, diğerlerinde `none` | bir declaration ve dosyasını oluşturur; `page` için boş page'i, `template` için bağımsız tanımı `open` gibi açar |
+| `place(target, x, y)` | page'deki üst düzey thing identity'si; sonlu iki number | page'in canvas placement'ını yazar; geometry'ye dokunmaz |
 | `set-entry(target)` | bir screen adı ya da `none` | manifest entry'yi yazar ya da kaldırır; seçim ve açık page korunur |
 | `add-asset(folder, name, variant, file)` | `images`, `vectors` ya da `fonts`; bir ad; bir variant ya da `none`; bir dosya | bir asset ekler |
 | `rename(target, name)` | adı olan bir node; yeni ad | yeniden adlandırır ve referansları yeniden yazar (§8.10) |
@@ -717,7 +718,7 @@ type Command
   target: text? // the target's identity (§6.1); a page by its file
   placement: { at: area | inside | before | after, target: text }? // item 4; area names a page by its file
   value: any // set's value, a document value (§2)
-  kind: (page | type | contract-type | data-member | action-member | collection)?
+  kind: (page | template | type | contract-type | data-member | action-member | collection)?
   name: text? // create's and rename's name; none: the engine's name (§8.7)
   type: any // create's type node (§2.6)
   folder: (images | vectors | fonts)?
@@ -734,12 +735,13 @@ type Command
 1. **Yer.** `set` yeni bir node'u canonical yerine koyar: canonical sıralı map'lerde sırasına (§3), yazıldığı sırayı koruyan listelerde sona. Yeni bir mode değeri axis sırasındaki yerine girer.
 2. **Biçim değişimleri.** Bir collection entry'sine tek değer yazmak onu tek değer biçimine çevirir. Bir mode değeri yazmak onu mode başına biçime çevirir; diğer mode'lar önceki tek değeri alır. Bir type'a `alias` yazmak alanlarını, bir alan yazmak `alias`'ını siler.
 3. **Salt okunur hedefler.** `version`, `engine`, `renames` ve vendor edilmiş her node'u sadece araçlar yazar ([02](02-package.md) §5.3, §5.5, §6.2). Bunlardan birini ya da var olmayan bir hedefi adlandıran bir komut hiçbir option set'inde yoktur; verilirse reddedilir ve belge değişmez.
-4. **Placement'lar.** `inside(T)`: T'nin son child'ı. `before(S)`, `after(S)`: S'nin hemen önü ya da arkası. `area(page)`: page'in üst düzey thing listesinin sonu. Page parent değildir. Üst düzey thing'ler `before` ve `after` ile birbirlerinin yanına yerleştirilebilir. Thing başka bir page’e taşınabilir; page bir scope oluşturmaz. Bağımsız bir root başka page’e taşındığında rolü, alt ağacı ve yazılmış canvas placement’ı korunur. Bir child alt ağacı başka bağımsız ağaca taşınacaksa, kaynak root’un `structure.example` değeri bu alt ağacına state veya forced override ile başvuruyorsa taşıma açıkça reddedilir; örnek kendi kapsamının dışına başvuramaz. Aynı ağaç içindeki taşımada örnek yolları yeniden yazılır. Sıralı elemanlar (type alanları, parametreler, collection entry'leri) sadece kendi container'larının içinde `before` ve `after` ile taşınır.
+4. **Placement'lar.** `inside(T)`: T'nin son child'ı. `before(S)`, `after(S)`: S'nin hemen önü ya da arkası. `area(page)`: page'in üst düzey thing listesinin sonu; template çalışma alanında `area` gerçek template root'unun son child'ıdır ve yeni root yaratmaz. Page parent değildir. Page'deki üst düzey thing'ler `before` ve `after` ile birbirlerinin yanına yerleştirilebilir. Template root'u tek tanımdır; taşınmaz, yanına root eklenmez. Template içine child eklemek veya taşımak `inside` ile yapılır. Thing başka bir page’e taşınabilir; page bir scope oluşturmaz. Bağımsız bir root başka page’e taşındığında rolü, alt ağacı ve yazılmış canvas placement’ı korunur. Bir child alt ağacı başka bağımsız ağaca taşınacaksa, kaynak root’un `structure.example` değeri bu alt ağacına state veya forced override ile başvuruyorsa taşıma açıkça reddedilir; örnek kendi kapsamının dışına başvuramaz. Aynı ağaç içindeki taşımada örnek yolları yeniden yazılır. Sıralı elemanlar (type alanları, parametreler, collection entry'leri) sadece kendi container'larının içinde `before` ve `after` ile taşınır.
 5. **İskeletler.** `create` şunları yazar:
 
    | kind | Yazılan |
    |---|---|
    | `page` | `pages/<name>.dsn`: `page <name>`; thing yoktur |
+   | `template` | `templates/<name>.dsn`: `thing <name>` ve `structure.template: true`; geometry yoktur |
    | `type`, `contract-type` | `types.dsn`'e ya da `contract.dsn`'e `type <Name>`, alansız bir record |
    | `data-member`, `action-member` | `contract.dsn`'e `data <name>(): <type>` ya da `action <name>(): <type>`, ve `samples/<name>.dsn`: `sample <name>` |
    | `collection` | `variables/<name>.dsn`: `variables <name>: <type>` ve tek entry'si `entry-1`, değeri type'ın zero value'su ([05](05-expressions-types-functions.md) §2.3) |
@@ -750,7 +752,7 @@ type Command
 8. **Instance kurmak.** Required parameter'ları olan bir T template'i için de `set(S@structure.instance, T)` sunulur. Komut, S'de argument'ı olmayan her required parameter için bir argument da yazar:
    1. değeri T'nin ana örneğinin argument'larındaki alanıdır ([03](03-things.md) §6 madde 1, 3); alan yoksa, ya da instance recursive'se (alt madde 3), parameter type'ının zero value'sudur ([05](05-expressions-types-functions.md) §2.3). Literal biçimi olmayan bir zero value onu üreten sabit çağrıyla yazılır (§2.2 madde 3): `time("1970-01-01T00:00:00Z")`;
    2. bir `bind` parameter'ının argument'ı bir sabit değil, bir lvalue'dur ([03](03-things.md) §4.3). Bu argument'lar ve ne alanı ne zero value'su olan parameter'larınki, komutun değeriyle birlikte değer kurmayla (§8.6) kurulur; seçenek bu argument'lar tamamlanabildiğinde sunulur (§8.6 madde 4). Değer kurucu bu argument'ları komuta katmadıysa komut yerel geçerli değildir ve reddedilir; argument'sız instance D3001 doğururdu (§8.4 madde 6);
-   3. **Recursive instance.** Komut bir recursion kuruyorsa, yani S'nin bulunduğu template T'nin kendisi ya da T'nin gövdesinden instance'larla ulaşılan bir template'se ([03](03-things.md) §10), `structure.example` kullanılmaz ve değer zero value'dur. Örnekler page'in çizimi içindir; her seviyede tekrarlansaydı template page'i data'dan bağımsız olarak derinlik sınırına (R7204) kadar iç içe çizilebilirdi. `[]` gibi bir zero value recursion'ı ilk seviyede bitirir.
+   3. **Recursive instance.** Komut bir recursion kuruyorsa, yani S'nin bulunduğu template T'nin kendisi ya da T'nin gövdesinden instance'larla ulaşılan bir template'se ([03](03-things.md) §10), `structure.example` kullanılmaz ve değer zero value'dur. Örnekler tanımın editörde çizimi içindir; her seviyede tekrarlansaydı template çalışma alanı data'dan bağımsız olarak derinlik sınırına (R7204) kadar iç içe çizilebilirdi. `[]` gibi bir zero value recursion'ı ilk seviyede bitirir.
 
    Komut S'nin var olan argument'larına dokunmaz ve hiçbirini silmez (§8.1 madde 7). Geçerliliği satırın ve argument'ların birlikte oluşturduğu sonuca göre değerlendirilir (§8.4 madde 6); argument'lar da aynı history adımındadır.
 9. Agent'ın `done` seçimi bir editor komutu değildir; agent protokolüne aittir ([agent.md](../agent.md)).
@@ -839,6 +841,7 @@ Her komut parametresinin değeri, engine'in o anki belgeden ve `data.schema`'dan
    | thing | `thing-<n>` |
    | T template'inin instance'ı | `<T>-<n>`; T alias'sız |
    | page | `page-<n>` |
+   | template | `template-<n>` |
    | type | `Type-<n>` |
    | data ve action üyesi | `data-<n>`, `action-<n>` |
    | collection, collection entry'si | `collection-<n>`, `entry-<n>` |
@@ -922,15 +925,15 @@ Her komut parametresinin değeri, engine'in o anki belgeden ve `data.schema`'dan
    | custom event | `events.on.N`, `events.capture.N` ve `events.listen.T.N` key'leri; `emit N` |
    | state, derived state, binding, `each` alias'ı, `let` | değerlerde ve key argument'larında `$x`; örneklerin `states` key'lerindeki `$x` |
    | parameter | template'teki `$x`; her instance'taki argument'ın adı; record biçimindeki `structure.example`'ın ve her örneğin `arguments`'ının alanı |
-   | template | `structure.instance` değerleri |
+   | template | root adı, `templates/<name>.dsn` dosyası, belge/canvas identity'leri ve `structure.instance` değerleri |
    | screen | `navigate` ve `open` hedefleri; manifest'in `entry`'si |
    | type, type alanı | type referansları; static type'ı o type olan alan erişimleri ve record literal key'leri |
    | contract üyesi | `data.binding` ve `invoke` çağrıları; sample dosyası |
    | collection, entry | `var(c.e)` referansları |
    | asset | bare adlar |
-   | page | page adı, dosya yolu ve bu dosyayı içeren belge/canvas identity'leri; thing ve screen/template adları aynı kalır |
+   | page | page adı, dosya yolu ve bu dosyayı içeren belge/canvas identity'leri; thing ve screen adları aynı kalır |
 
-   **Üst düzey thing.** Yeniden adlandırılması page'i yeniden adlandırmaz. Placement key'i ve ilgili örnek yolları yeni thing adına geçer. Thing screen ya da template ise tablonun o rol için verdiği referanslar da güncellenir.
+   **Üst düzey thing.** Yeniden adlandırılması page'i yeniden adlandırmaz. Placement key'i ve ilgili örnek yolları yeni thing adına geçer. Thing screen ise screen referansları da güncellenir. Template root'unun adı tanım ve dosya adıyla birlikte değişir.
 
    Son yayınlanan version'da var olan bir item'ı yeniden adlandırmak ayrıca bir rename satırı yazar ([02](02-package.md) §5.5).
 
@@ -961,7 +964,7 @@ Her komut parametresinin değeri, engine'in o anki belgeden ve `data.schema`'dan
 
 `expand(document, root, scope)` ([05](05-expressions-types-functions.md) §15.9) bir üst düzey thing'in canvas'ta çizilecek ağaçlarını `list<desen::CanvasNode>` olarak hesaplar. Saftır; derlediği ifadeleri içeriğe göre önbellekler.
 
-1. **Root ve örnek.** Sonuç listedir: sıradan bir `structure.each` her copy için bir root üretir; boş source boş liste üretir. Root, bir page'in üst düzey thing'inin canonical identity'sidir (`pages/home.dsn#card`); sıradan thing, screen veya template olabilir. Page root değildir ve scope vermez. `scope.example` root'un çizilecek örneğini adıyla seçer; `none` ana örnektir ([03](03-things.md) §6 madde 1). Root'un öyle adlı bir örneği yoksa `expand` R7005 ile başarısız olur. Çizilen örneğin adı varsa root'un adımına eklenir (§6.2 madde 2). Root'un her parameter'ı değerini önce `scope.arguments`'tan, sonra [03](03-things.md) §6 madde 9'un sırasıyla alır. Değer bulunamayan required bir parameter root'u child'sız bırakır (D3804).
+1. **Root ve örnek.** Sonuç listedir: sıradan bir `structure.each` her copy için bir root üretir; boş source boş liste üretir. Root, bir page'in üst düzey thing'inin (`pages/home.dsn#card`) veya bağımsız template tanımının (`templates/card.dsn#card`) canonical identity'sidir; sıradan thing, screen veya template olabilir. Page root değildir ve scope vermez. `scope.example` root'un çizilecek örneğini adıyla seçer; `none` ana örnektir ([03](03-things.md) §6 madde 1). Root'un öyle adlı bir örneği yoksa `expand` R7005 ile başarısız olur. Çizilen örneğin adı varsa root'un adımına eklenir (§6.2 madde 2). Root'un her parameter'ı değerini önce `scope.arguments`'tan, sonra [03](03-things.md) §6 madde 9'un sırasıyla alır. Değer bulunamayan required bir parameter root'u child'sız bırakır (D3804).
 
    **Örneğin scope'u.** Örneğin `states` ve `forced` map'leri scope'un aynı alanlarının altına birleşir: scope'un verdiği bir key, `forced`'da bir (id, path) çifti, kazanır. Örneğin yolları tam runtime identity'ye çevrilir: page dosyası, `#`, root'un adı ve örnek adımı (§6.2 madde 2), yolun geri kalanı. Çizilen hiçbir node'a denk gelmeyen bir key etkisizdir.
 2. **Ağaç.**
@@ -1067,6 +1070,8 @@ thing node-view
 4. Layers panel page dosyasının belge ağacını gösterir. Canvas node'u olmayan bir thing oradan belge thing'i olarak seçilir (§8.2 madde 3).
 
 ### 9.5 Örneklerin çizimi
+
+Template çalışma alanı yalnız kendi bağımsız tanımını ve örneklerini gösterir. İlk örnek editörün seçtiği sunum konumundadır; diğerleri aynı örnek aralığıyla yan yana çizilir. Bu sunum template belgesine geometry veya placement eklemez.
 
 > Geçici: Örneklerin canvas'taki yerleşimi ve adlarının gösterilmesi Desen Editor tasarlanana kadar geçicidir (§8.1 madde 6). Her örneğin ayrı çizilmesi, identity'si ve scope'u (§6.2, §9.1) normatiftir.
 

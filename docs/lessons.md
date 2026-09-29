@@ -2,6 +2,14 @@
 
 Yaptığım hatalardan çıkan dersler: neyi neden yanlış anladığım ve doğrusunu söyleyen kaynak. En yeni ders en üsttedir.
 
+## 2026-09-29 — Page düzeltmesi bağımsız Template'i yanlışlıkla kaldırdı
+
+**Ne oldu.** Page ile Screen'i ayırırken template tanımlarını da page içindeki bir role çevirdim. Kurucu yalnız Page/Screen eşlemesini düzeltiyordu; bağımsız tekrar kullanılabilir Template kavramını kaldırmayı istemedi. Genel bir plan onayını bu ek ürün kararı için onay saydım.
+
+**Doğrusu.** Page, sıradan thing ve screen'lerin çalışma alanıdır. Template, bağımsız bir thing veya bileşim tanımıdır; page onu instance olarak kullanır. Ayrı template dosyası ve çalışma alanı bu ayrımı korur.
+
+**Ders.** Bir kavramdaki hatayı düzeltirken komşu kavramı sessizce yeniden tanımlama. Teknik ortaklık ürün kavramlarının aynı olduğunu göstermez. Testlerin geçmesi de yanlış ürün kararını doğrulamaz.
+
 ## 2026-09-29 — Page ayrımı ve canvas koordinatları
 
 **Page.** Önceki düzeltme yeni page'in otomatik root'unu yalnız seçimden çıkarıyordu. Kurucu daha temel ayrımı açıkladı: page boş bir çalışma alanıdır; içine thing'leri tasarımcı ekler ve istediği root'a Screen rolünü Properties'ten verir. Page adı, thing adı ve açılış ekranı ayrı kararlardır. Önceki günün aşağıdaki kaydı o zamanki düzeltmeyi anlatır; güncel kural [08](language/08-document-editor.md) ve [02](language/02-package.md)'dedir.

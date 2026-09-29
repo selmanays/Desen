@@ -9,9 +9,7 @@ const MANIFEST: &str =
 /// A template whose `structure.example` line is `line`, or has none.
 fn tab(line: Option<&str>) -> String {
     let example = line.map_or(String::new(), |line| format!("  structure.example: {line}\n"));
-    format!(
-        "page tab\n\nthing tab\n  structure.template: true\n  structure.parameters: {{ $label: text }}\n{example}"
-    )
+    format!("thing tab\n  structure.template: true\n  structure.parameters: {{ $label: text }}\n{example}")
 }
 
 fn field(value: &Value, name: &str) -> Value {
@@ -26,7 +24,7 @@ fn document(line: Option<&str>) -> Value {
     let files = record(&[
         ("package.dsn", text(MANIFEST)),
         ("pages/home.dsn", text("page home\n\nthing home\n  structure.screen: true\n")),
-        ("pages/tab.dsn", text(&tab(line))),
+        ("templates/tab.dsn", text(&tab(line))),
     ]);
     let mut env = FakeEnv::new();
     env.vars.insert("files".to_string(), files);
@@ -37,7 +35,8 @@ fn document(line: Option<&str>) -> Value {
 fn examples(document: &Value, root: &str) -> EvalResult<Value> {
     let mut env = FakeEnv::new();
     env.vars.insert("document".to_string(), document.clone());
-    run_in(&mut env, &format!("examples($document, \"pages/{root}.dsn#{root}\")"))
+    let folder = if root == "tab" { "templates" } else { "pages" };
+    run_in(&mut env, &format!("examples($document, \"{folder}/{root}.dsn#{root}\")"))
 }
 
 #[test]
@@ -73,7 +72,7 @@ fn examples_names_a_roots_examples() {
     // item 1).
     let line = "[{ name: cost, arguments: { label: \"C\" } }]";
     let mut env = FakeEnv::new().var("document", document(Some(line)));
-    run_in(&mut env, "examples($document, \"pages/tab.dsn#tab\")").unwrap();
+    run_in(&mut env, "examples($document, \"templates/tab.dsn#tab\")").unwrap();
     let bytes = (MANIFEST.len()
         + "page home\n\nthing home\n  structure.screen: true\n".len()
         + tab(Some(line)).len()) as u64;

@@ -25,13 +25,13 @@ Bir thing'in rolü property'lerinden ve yerinden çıkar:
 | Rol | Nasıl olur | Nerede olabilir |
 |---|---|---|
 | screen | `structure.screen: true` | page'in üst düzey thing'i (§12) |
-| template | `structure.template: true` | page'in üst düzey thing'i (D3013) |
+| template | `structure.template: true` | `templates/<name>.dsn` dosyasının root'u (D3013) |
 | instance | `structure.instance: T` | screen ya da template olarak işaretlenmemiş her thing; sıradan üst düzey thing dahil (D3014) |
 | placeholder | `structure.slot: N` | bir template tanımında, instance root olmayan bir thing (§7.2) |
 | fill thing | bir instance'ın gövdesine doğrudan yazılmış child | instance'ların child'ları (§7.3) |
 | sıradan thing | yukarıdakilerin hiçbiri | her yer |
 
-Screen ve template birbirini dışlar; child thing bu iki rolü taşıyamaz (D3013). İşaretlemek geometry, yerleşim veya entry yazmaz. Diğer roller birbirini dışlamaz. Bir fill thing aynı zamanda instance olabilir; bir placeholder aynı zamanda fill thing olabilir (§7.6).
+Screen ve template birbirini dışlar; child thing bu iki rolü taşıyamaz. Page içindeki thing template tanımı olamaz; template dosyasının root'u bu rolü taşır (D3013). İşaretlemek geometry, yerleşim veya entry yazmaz. Diğer roller birbirini dışlamaz. Bir fill thing aynı zamanda instance olabilir; bir placeholder aynı zamanda fill thing olabilir (§7.6).
 
 ### 1.4 Site
 
@@ -48,9 +48,9 @@ Screen ve template birbirini dışlar; child thing bu iki rolü taşıyamaz (D30
 ### 2.1 Tanım
 
 1. Template, `structure.template: true` taşıyan thing'dir. `structure.template` bir `boolean` leaf'tir, default'u `false`'tur.
-2. `structure.template: true` sadece bir page'in üst düzey thing'inde olur; aynı thing `structure.screen: true` taşımaz (D3013). Page başka bağımsız tanımlar da tutabilir.
+2. Template bağımsız bir thing veya thing bileşimidir. `templates/<name>.dsn` tam bir root taşır; root'un adı dosya adıdır ve `structure.template: true` zorunludur (D3013). Tanım page'e ait değildir; page veya başka bir template onu `structure.instance` ile tekrar kullanır. Aynı thing `structure.screen: true` taşımaz.
 3. `structure.template` static bir leaf'tir: değeri `true` ya da `false` literal'idir. Başka bir değer ve `structure.spread` girişi D2110'dur ([schema/00](schema/00-model.md)).
-4. Template tanımlandığı yerde mount edilmez ve çizilmez; sadece instance'ları aracılığıyla var olur. Editor onu page'inde örnekleriyle çizer (§6). Bu çizimin kendi page'inde gösterilmesi Desen Editor tasarlanana kadar geçici bir UX davranışıdır ([08](08-document-editor.md) §8.2).
+4. Template tanımlandığı yerde mount edilmez ve çizilmez; sadece instance'ları aracılığıyla var olur. Editor onu ayrı template çalışma alanında örnekleriyle çizer (§6). Bu çalışma alanı belgeye bir page veya root eklemez ([08](08-document-editor.md) §8.2).
 5. Template root `structure.instance` taşımaz (D3014): template'ler template'ten türemez. Template'in gövdesindeki thing'ler instance olabilir.
 6. Template root `structure.each` taşımaz (D3302). Çoğaltma instance'ın satırıdır (§8.4).
 7. Template root `existence.mounted` taşıyabilir. Bu satır her instance için, o instance'ın argument'ları bağlandıktan sonra, template scope'unda değerlendirilir ([07](07-runtime.md)).
@@ -96,11 +96,9 @@ Sonuçlar:
 
 ### 2.4 Örnek
 
-`pages/button.dsn`:
+`templates/button.dsn`:
 
 ```
-page button
-
 thing button
   appearance.fill.color: $variant == primary ? var(color.primary) : var(color.surface)
   interaction.pointer.click: emit press
@@ -236,11 +234,9 @@ Library template'leri ve spec örnekleri tek bir geleneği izler; checker bunu z
 
 ### 4.5 Örnek
 
-`pages/switch.dsn`:
+`templates/switch.dsn`:
 
 ```
-page switch
-
 thing switch
   geometry.size.width: 40
   geometry.size.height: 24
@@ -304,7 +300,7 @@ Bir tıklamada önce template'in `interaction.pointer.click: emit press` satır�
 
 ## 6. `structure.example`
 
-1. Bir template ya da screen root'u `structure.example` taşıyabilir. Değeri root'un **örnekleri**dir: editor'ün root'un page'inde yan yana çizdiği adlı durumlar. İki biçimi vardır:
+1. Bir template ya da screen root'u `structure.example` taşıyabilir. Değeri root'un **örnekleri**dir: editor'ün tanımın çalışma alanında yan yana çizdiği adlı durumlar. İki biçimi vardır:
    - **Record biçimi.** Root'un parameter'ları için sabit argument değerlerinden oluşan bir record: `structure.example: { label: "Save", variant: primary }`. Adı olmayan tek bir örnektir.
    - **List biçimi.** Her biri bir `desen::Example` record'u olan örneklerin listesi ([08](08-document-editor.md) §9.2), yazıldığı sırayla:
 
@@ -545,7 +541,7 @@ thing tool
 4. Derinliği data belirler. Engine'in recursion sınırı aşılınca instance mount edilmez ve R7204 verilir ([07](07-runtime.md)).
 5. Recursive bir template'in alt seviyeleri instance satırlarıyla değiştirilemez (§3.5). Onları parameter'lar ya da `var()` değiştirir.
 
-`pages/node-view.dsn`; `Node`, `types.dsn`'de `key id` ile declare edilmiş ve `id: text`, `properties: map<any>`, `children: list<Node>` alanları olan bir type'tır:
+`templates/node-view.dsn`; `Node`, `types.dsn`'de `key id` ile declare edilmiş ve `id: text`, `properties: map<any>`, `children: list<Node>` alanları olan bir type'tır:
 
 ```
 page node-view

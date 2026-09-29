@@ -149,6 +149,27 @@ impl Mac {
         ((b.x + b.width / 2.0) as f32, (b.y + b.height / 2.0) as f32)
     }
 
+    fn reveal(&mut self, thing: u64, scroller: u64) {
+        let bounds = self.engine.borrow().bounds(scroller).expect("laid out");
+        let (_, y) = self.center(thing);
+        if f64::from(y) >= bounds.y && f64::from(y) < bounds.y + bounds.height {
+            return;
+        }
+        let (x, middle) = self.center(scroller);
+        self.input(InputKind::Wheel(WheelInput {
+            position: Point { x, y: middle },
+            delta: Point { x: 0.0, y: y - middle },
+            unit: WheelUnit::Px,
+            modifiers: Modifiers::default(),
+            source: WheelSource::Trackpad,
+            phase: Some(desen_frame::GesturePhase::Begin),
+            momentum: false,
+        }));
+        self.tick();
+        let (_, y) = self.center(thing);
+        assert!(f64::from(y) >= bounds.y && f64::from(y) < bounds.y + bounds.height, "row is visible");
+    }
+
     /// Pixels in a box darker than `threshold` on every channel. Opaque
     /// pixels read the same premultiplied or not.
     fn ink(&self, x0: u32, y0: u32, x1: u32, y1: u32, threshold: u8) -> usize {
@@ -194,6 +215,8 @@ fn the_viewer_selects_stores_nothing_and_relaunches_from_the_data_folder() {
     let title = "pages%2Fplayground.dsn%23playground%2Fsidebar%2Fpages-panel%2Fheader%2Ftitle";
     let row =
         mac.find(&format!("{ROOT}/sidebar/layers-panel/layer[\"{title}\"]")).expect("the title's Layers row");
+    let layers = mac.find(&format!("{ROOT}/sidebar/layers-panel")).unwrap();
+    mac.reveal(row, layers);
     let (x, y) = mac.center(row);
     mac.click(x, y);
     mac.tick();

@@ -1949,7 +1949,7 @@ fn diagnostics_carry_runtime_identities_and_source_files() {
     assert_eq!(diagnostics.len(), 1, "{diagnostics:#?}");
     let d = &diagnostics[0];
     assert_eq!(d.code, "R7004");
-    assert_eq!(d.file, "pages/t.dsn");
+    assert_eq!(d.file, "templates/t.dsn");
     assert_eq!(d.identity.as_deref(), Some("screens/s.dsn#s/x[2]/.inner"));
     assert_eq!(d.task, None, "a read outside a task");
 }

@@ -263,7 +263,7 @@ thing drafts
     // more actions come here
 ";
 
-const BUTTON: &str = "page button\n\nthing button\n  content.text.value: $label\n  events.custom: [press]\n  \
+const BUTTON: &str = "thing button\n  content.text.value: $label\n  events.custom: [press]\n  \
                       structure.template: true\n  structure.parameters: { $label: text }\n  \
                       structure.example: { label: \"OK\" }\n";
 
@@ -273,7 +273,7 @@ fn drafts_files() -> Value {
         ("package.dsn", MANIFEST),
         ("samples/drafts.dsn", SAMPLE),
         ("pages/drafts.dsn", DRAFTS),
-        ("pages/button.dsn", BUTTON),
+        ("templates/button.dsn", BUTTON),
         ("types.dsn", TYPES),
         ("variables/color.dsn", COLOR),
     ])
@@ -549,13 +549,8 @@ fn drafts_document() -> Value {
         ("contract", contract),
         ("types", types),
         ("variables", record(&[("color", collection)])),
-        (
-            "pages",
-            record(&[
-                ("button", page("button", button, none())),
-                ("drafts", page("drafts", drafts, drafts_file)),
-            ]),
-        ),
+        ("pages", record(&[("drafts", page("drafts", drafts, drafts_file))])),
+        ("templates", record(&[("button", button)])),
         ("samples", record(&[("drafts", sample)])),
         ("images", list(vec![])),
         ("vectors", list(vec![])),
@@ -641,8 +636,8 @@ fn the_line_map_names_every_node_of_the_drafts_package() {
         ("pages/drafts.dsn#drafts/save", "pages/drafts.dsn:22"),
         ("pages/drafts.dsn#drafts/save@label", "pages/drafts.dsn:23"),
         ("pages/drafts.dsn#drafts/save@events.on.press", "pages/drafts.dsn:24"),
-        ("pages/button.dsn#button@events.custom:press", "pages/button.dsn:5"),
-        ("pages/button.dsn#button@structure.parameters:$label", "pages/button.dsn:7"),
+        ("templates/button.dsn#button@events.custom:press", "templates/button.dsn:3"),
+        ("templates/button.dsn#button@structure.parameters:$label", "templates/button.dsn:5"),
     ];
     for (identity, place) in expected {
         assert_eq!(field(&lines, identity), text(place), "{identity}");
@@ -781,7 +776,7 @@ fn assets_and_vendored_folders_come_back_as_given() {
         &field(&ui, "files"),
         &record(&[("package.dsn", text("desen 1\n\npackage acme/ui\n")), ("templates/chip.dsn", text(chip))]),
     );
-    assert_eq!(keys(&field(&field(&ui, "document"), "pages")), ["chip"]);
+    assert_eq!(keys(&field(&field(&ui, "document"), "templates")), ["chip"]);
     assert_eq!(keys(&field(&document, "embedded")), ["acme/chat@1.0.0"]);
     // Everything is written back as given: the same texts and the same files.
     let formatted = format_package(&document);
@@ -980,7 +975,8 @@ fn empty_and_multi_root_pages_survive_the_document_value_round_trip() {
     let parsed = parse_package(&files);
     assert_eq!(field(&parsed, "diagnostics"), list(vec![]));
     let document = field(&parsed, "document");
-    assert!(!keys(&document).iter().any(|name| name == "screens" || name == "templates"));
+    assert!(!keys(&document).iter().any(|name| name == "screens"));
+    assert_eq!(field(&document, "templates"), record(&[]));
     let pages = field(&document, "pages");
     assert_eq!(field(&field(&pages, "empty"), "things"), list(vec![]));
     let work = field(&pages, "work");
@@ -991,5 +987,30 @@ fn empty_and_multi_root_pages_survive_the_document_value_round_trip() {
     assert_eq!(field(&field(&field(&work, "placements"), "study"), "x"), num(-20.0));
     let formatted = format_package(&document);
     assert_eq!(field(&formatted, "files"), files);
+    assert_same(&field(&parse_package(&field(&formatted, "files")), "document"), &document);
+}
+
+#[test]
+fn template_values_keep_their_source_and_file_comments_beside_same_named_pages() {
+    let template = "// Reusable composition.\n\nthing card\n  structure.template: true\n\n  thing label\n    content.text.value: \"Card\"\n\n// Definition tail.\n";
+    let files = text_files(&[
+        ("package.dsn", "desen 1\n\npackage acme/study\n  version: \"0.0.0\"\n  engine: \"1.0\"\n"),
+        ("pages/card.dsn", "page card\n\nthing card\n"),
+        ("templates/card.dsn", template),
+    ]);
+    let parsed = parse_package(&files);
+    assert_eq!(field(&parsed, "diagnostics"), list(vec![]));
+    let document = field(&parsed, "document");
+    assert_eq!(keys(&field(&document, "pages")), ["card"]);
+    let definition = field(&field(&document, "templates"), "card");
+    assert_eq!(field(&definition, "name"), text("card"));
+    assert_eq!(field(&field(&definition, "file"), "head"), texts(&["Reusable composition."]));
+    assert_eq!(field(&field(&definition, "file"), "tail"), texts(&["Definition tail."]));
+    let formatted = format_package(&document);
+    assert_eq!(field(&formatted, "files"), files);
+    assert_eq!(
+        field(&field(&formatted, "lines"), "templates/card.dsn#card/label"),
+        text("templates/card.dsn:6")
+    );
     assert_same(&field(&parse_package(&field(&formatted, "files")), "document"), &document);
 }

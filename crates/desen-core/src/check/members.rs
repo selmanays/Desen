@@ -676,7 +676,7 @@ impl Checker<'_> {
             "structure.instance" => match value {
                 Value::Symbol(name) => {
                     if !self.loose && site.is_some() && self.model.and_then(|m| m.template(name)).is_none() {
-                        let unparsed = self.model.is_some_and(|m| m.root_may_be_unparsed(name));
+                        let unparsed = self.model.is_some_and(|m| m.template_may_be_unparsed(name));
                         let screen = self.model.and_then(|m| m.screen(name)).is_some();
                         if screen {
                             self.report(

@@ -10,7 +10,7 @@ const MANIFEST: &str =
 /// `home` is free and holds a free `frame`, which holds a `label`.
 const HOME: &str = "page home\n\nthing home\n  layout.flow: free\n  structure.screen: true\n\n  thing frame\n    layout.flow: free\n\n    thing label\n      content.text.value: \"Hi\"\n";
 
-const CHIP: &str = "page chip\n\nthing chip\n  structure.template: true\n";
+const CHIP: &str = "thing chip\n  structure.template: true\n";
 
 /// Evaluates `source` with `$name` bound to each value.
 fn eval(vars: &[(&str, Value)], source: &str) -> EvalResult<Value> {
@@ -33,7 +33,8 @@ fn document() -> Value {
     let files = record(&[
         ("package.dsn", text(MANIFEST)),
         ("pages/home.dsn", text(HOME)),
-        ("pages/chip.dsn", text(CHIP)),
+        ("pages/chip.dsn", text("page chip\n\nthing chip\n")),
+        ("templates/chip.dsn", text(CHIP)),
     ]);
     let parsed = eval(&[("files", files)], "parse-package($files)").unwrap();
     assert_eq!(field(&parsed, "diagnostics"), list(vec![]));
@@ -97,6 +98,29 @@ fn assert_canonical(document: &Value) {
 const HOME_ROOT: &str = "pages/home.dsn#home";
 const FRAME: &str = "pages/home.dsn#home/frame";
 
+#[test]
+fn template_commands_keep_definitions_separate_and_rewrite_their_instances() {
+    let start = document();
+    let (d, _) = accepted(&start, "{ op: create, kind: template }", None);
+    assert_eq!(file(&d, "templates/template-1.dsn"), "thing template-1\n  structure.template: true\n");
+    assert_eq!(file(&d, "pages/chip.dsn"), "page chip\n\nthing chip\n");
+    let (d, _) = accepted(
+        &d,
+        &format!("{{ op: set, target: \"{FRAME}/label@structure.instance\", value: chip }}"),
+        None,
+    );
+    let (d, selection) = accepted(
+        &d,
+        "{ op: rename, target: \"templates/chip.dsn\", name: \"tag\" }",
+        Some("templates/chip.dsn#chip"),
+    );
+    assert_eq!(selection, text("templates/tag.dsn#tag"));
+    assert_eq!(file(&d, "templates/tag.dsn"), "thing tag\n  structure.template: true\n");
+    assert!(file(&d, "pages/home.dsn").contains("structure.instance: tag"));
+    assert_eq!(file(&d, "pages/chip.dsn"), "page chip\n\nthing chip\n");
+    assert_canonical(&d);
+}
+
 /// 08 §8.3 item 4: `area(page)` adds an independent root; `inside(T)` adds
 /// its last child; `before(S)` and `after(S)` put it beside S; `add` names it by
 /// 08 §8.7 and selects it (08 §8.2 item 5).
@@ -124,7 +148,7 @@ fn add_bears_a_thing_at_each_placement_and_selects_it() {
          thing label\n      content.text.value: \"Hi\"\n\n    thing thing-1\n\n  thing thing-3\n\nthing thing-1\n"
     );
     assert_canonical(&d);
-    // A page containing a template also accepts independent ordinary things.
+    // A page can share a name with a template and hold independent ordinary things.
     let (d, selection) =
         accepted(&d, "{ op: add, placement: { at: area, target: \"pages/chip.dsn\" } }", None);
     assert_eq!(selection, text("pages/chip.dsn#thing-1"));

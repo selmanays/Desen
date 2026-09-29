@@ -49,6 +49,12 @@ fn files_of(package: &Package) -> Option<Vec<(String, File)>> {
         }
         files.push((format!("pages/{name}.dsn"), File::Page(page.clone())));
     }
+    for (name, tree) in &package.templates {
+        if tree.root().is_none_or(|root| root.name != *name) {
+            return None;
+        }
+        files.push((format!("templates/{name}.dsn"), File::Thing(tree.clone())));
+    }
     for (name, sample) in &package.samples {
         if sample.name != *name {
             return None;

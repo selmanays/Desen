@@ -137,7 +137,7 @@ fn the_answer_key_is_canonical_checked_and_minimally_covered() {
     notes::strip_notes(&mut package);
     let editor = Editor::new(&package);
     let mut failures = Vec::new();
-    for (file, tree) in package.trees().map(|(name, tree)| (format!("pages/{name}.dsn"), tree)) {
+    for (file, tree) in package.source_trees() {
         for (id, _, thing) in ui::things(tree, &file) {
             let at = ThingRef::from_identity(&id).unwrap();
             for (key, member) in thing.properties.iter().filter(|(k, _)| covered.contains(&k.as_str())) {
@@ -233,9 +233,10 @@ fn other_packages_are_rebuilt_too() {
             ("package.dsn", PACKAGE),
             (
                 "pages/work.dsn",
-                "page work\n  placements: { home: { x: -12, y: 25 }, sketch: { x: 220, y: 0 } }\n\nthing home\n  structure.screen: true\n\nthing sketch\n  content.text.value: \"Independent\"\n\nthing card\n  structure.template: true\n",
+                "page work\n  placements: { home: { x: -12, y: 25 }, sketch: { x: 220, y: 0 } }\n\nthing home\n  structure.screen: true\n\nthing sketch\n  content.text.value: \"Independent\"\n",
             ),
             ("pages/empty.dsn", "page empty\n"),
+            ("templates/card.dsn", "thing card\n  structure.template: true\n"),
         ]),
         package(&[
             ("package.dsn", "desen 1\n\npackage acme/probe\n  version: \"0.0.0\"\n  engine: \"1.0\"\n"),
@@ -249,10 +250,10 @@ fn other_packages_are_rebuilt_too() {
             ),
             ("pages/screen-1.dsn", "page screen-1\n\nthing screen-1\n  structure.screen: true\n"),
             (
-                "pages/card.dsn",
-                "page card\n\nthing card\n  content.text.value: $title\n  structure.template: true\n  structure.parameters: { $box: desen::Rect, $title: text }\n  structure.example: [\n    { name: main, arguments: { box: rect(0, 0, 10, 10), title: \"A\" } },\n    { name: other, arguments: { box: rect(0, 0, 20, 20), title: \"B\" } },\n  ]\n",
+                "templates/card.dsn",
+                "thing card\n  content.text.value: $title\n  structure.template: true\n  structure.parameters: { $box: desen::Rect, $title: text }\n  structure.example: [\n    { name: main, arguments: { box: rect(0, 0, 10, 10), title: \"A\" } },\n    { name: other, arguments: { box: rect(0, 0, 20, 20), title: \"B\" } },\n  ]\n",
             ),
-            ("pages/template-1.dsn", "page template-1\n\nthing template-1\n  structure.template: true\n"),
+            ("templates/template-1.dsn", "thing template-1\n  structure.template: true\n"),
         ]),
         package(&[
             ("package.dsn", PACKAGE),
@@ -261,12 +262,12 @@ fn other_packages_are_rebuilt_too() {
                 "page home\n\nthing home\n  structure.screen: true\n\n  thing p\n    items: []\n    structure.instance: ping\n",
             ),
             (
-                "pages/ping.dsn",
-                "page ping\n\nthing ping\n  structure.template: true\n  structure.parameters: { $items: list<number> }\n\n  thing child\n    items: $items\n    structure.each: $items as $i\n    structure.instance: pong\n",
+                "templates/ping.dsn",
+                "thing ping\n  structure.template: true\n  structure.parameters: { $items: list<number> }\n\n  thing child\n    items: $items\n    structure.each: $items as $i\n    structure.instance: pong\n",
             ),
             (
-                "pages/pong.dsn",
-                "page pong\n\nthing pong\n  structure.template: true\n  structure.parameters: { $items: list<number> }\n\n  thing child\n    items: $items\n    structure.each: $items as $i\n    structure.instance: ping\n",
+                "templates/pong.dsn",
+                "thing pong\n  structure.template: true\n  structure.parameters: { $items: list<number> }\n\n  thing child\n    items: $items\n    structure.each: $items as $i\n    structure.instance: ping\n",
             ),
         ]),
     ];
@@ -477,7 +478,7 @@ fn the_human_short_run_is_cut_from_the_script() {
 fn check_short_run(document: &desen_core::value::Value, run: &short_run::ShortRun) {
     let (expected, _) = oracle::expected(answer_key());
     let files = oracle::format_package(document);
-    let path = "pages/tool-button.dsn";
+    let path = "templates/tool-button.dsn";
     assert!(files[path] == expected[path], "{path} is K's");
     let key = AnswerKey::new(answer_key());
     let (_, folder) =
@@ -516,6 +517,26 @@ fn the_human_short_run_plays_through_the_ui() {
     }
     check_short_run(&driver.document(), short());
     println!("{} steps through the UI in {:.2} s", short().steps.len(), started.elapsed().as_secs_f64());
+}
+
+/// Returning to the root after building the first nested branch must
+/// reveal its Layers row inside the panel's actual scroll viewport.
+#[test]
+fn the_rebuild_adds_after_its_first_nested_branch() {
+    let mut driver = driver::Driver::launch(playground_scenario::archive());
+    let mut root_adds = 0;
+    for (i, step) in steps().iter().enumerate() {
+        if let Err(why) = driver.perform(step) {
+            panic!("step {}. {}\n  {why}", i + 1, step.act.describe());
+        }
+        if matches!(&step.act, script::Act::Add { inside } if inside == playground_scenario::SOURCE) {
+            root_adds += 1;
+            if root_adds == 2 {
+                return;
+            }
+        }
+    }
+    panic!("the script never returns to the root after its first branch");
 }
 
 /// One play of the script S through the running playground's UI.
@@ -680,7 +701,7 @@ fn the_page_review_clicks_the_originals_roots_and_examples() {
     let mut driver = driver::Driver::launch(playground_scenario::archive());
     driver.pan_canvas(desen_frame::Point { x: 320.0, y: 160.0 });
     let pages = driver.check_pages(k.package()).unwrap();
-    assert_eq!(pages.len(), k.package().pages.len());
+    assert_eq!(pages.len(), k.package().pages.len() + k.package().templates.len());
     for (file, clicked) in pages {
         for (identity, depth, _) in ui::page_things(k.package(), &file) {
             if depth == 0 {

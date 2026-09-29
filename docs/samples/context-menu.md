@@ -6,7 +6,7 @@ Kod Desen language 1'dir ve canonical formatter'ın yazdığı biçimdedir ([lan
 
 | Dosya | İçerik |
 |---|---|
-| `pages/menu.dsn` | bir menu seviyesi; kendini bir row'un submenu'sü olarak yerleştirir |
+| `templates/menu.dsn` | bir menu seviyesi; kendini bir row'un submenu'sü olarak yerleştirir |
 | `pages/target-area.dsn` | entry screen: sağ tıklanan alan (ör. canvas), menu data'sı, backdrop, root menu ve seçilen komutun çalıştırılması |
 | `types.dsn` | `MenuItem` |
 | `contract.dsn` | menu komutlarının dokuz action'ı |
@@ -15,11 +15,9 @@ Kod Desen language 1'dir ve canonical formatter'ın yazdığı biçimdedir ([lan
 
 Gösterilmeyenler: `assets/vectors/chevron-right.svg` ve `create(action-member, …)`'ın her action için yazdığı gövdesiz `samples/<ad>.dsn` dosyaları (`sample cut` gibi). Action'ların result'u `none` olduğu için editor bu sample'larla hemen başarılı cevap verir.
 
-## `pages/menu.dsn`
+## `templates/menu.dsn`
 
 ```
-page menu
-
 thing menu
   geometry.size.min.width: 200
   layout.distribution.padding: 4
@@ -153,7 +151,7 @@ thing menu
 
 - Bütün seviyeler `$openPath`'in tek bir cell'ini paylaşır: parameter `bind`'dır ve her seviye onu `openPath: $openPath` ile bir sonrakine geçirir. Argument vermeyen bir host'ta template `[]` ile başlayan kendi cell'ini tutar.
 - `identity.id: $item.id` row'ları `@{…}` ile bulunur yapar. Escape ve ArrowStart bir üst seviyenin açık row'una focus'u böyle geri verir.
-- Template page'i menu'yü `structure.example`'daki dört item'la çizer: disabled bir Paste, bir separator ve submenu ok'u olan bir Arrange. `openPath` boş olduğu için submenu açık değildir.
+- Template'in bağımsız çalışma alanı menu'yü `structure.example`'daki dört item'la çizer: disabled bir Paste, bir separator ve submenu ok'u olan bir Arrange. `openPath` boş olduğu için submenu açık değildir.
 
 ## `pages/target-area.dsn`
 
@@ -372,7 +370,7 @@ Page kuran satırlar sırasıyla boş page yaratma, sıradan üst düzey thing e
 
   "Package hazır mı?" gibi evet/hayır soruları Noul'dur. Bitti kontrolünde Noul önermeleri ve Score rubric'i aynı istekte paralel sorulur (`Noul ×n ∥ Score`); checker temizse ve hepsi eşiğin üstündeyse agent `done` seçer. Tek seçenekli bir soru Jev'e gitmez; engine o seçeneği doğrudan uygular. Text model çağrısı bir Jev sorusu değildir, ayrı bir sağlayıcıdır; tabloda "(text model)" diye yazılır.
 - **İşlem.** Her komuttan önce "Hangi işlem?" Choice'u sorulur. Seçenekleri [08](../language/08-document-editor.md) §8.3'ün komutları (`open`, `select`, `add`, `place`, `set-entry`, `set`, `remove`, `duplicate`, `move`, `delete`, `create`, `add-asset`, `rename`, `fix`, `undo`, `redo`) ve agent protokolünün `done` seçimidir; `done` bir editor komutu değildir. Sadece o an en az bir global geçerli seçeneği olan komutlar sunulur; tabloda `…` geri kalanları gösterir. Tablolar bu soruyu çoğu satırda yazmaz; nerede kısaltıldığını "Bu tabloya özel" söyler.
-- **Seçim ve page'ler.** `set` ve `remove` düzenlenen node S'ye uygulanır: seçili canvas node'unu tanımlayan belge thing'i, ya da seçili belge thing'inin kendisi ([08](../language/08-document-editor.md) §8.2 madde 4). Template içi bir node’u düzenlemek tanımının bulunduğu page dosyasını değiştirir. Seçim yokken hiçbir `set` ya da `remove` sunulmaz. `select`'in seçenekleri açık page'in canvas node'ları, canvas node'u olmayan thing'leri (belge thing'i olarak; örneğin kaynağı editor'de boş bir `structure.each`'in ya da mount edilmemiş bir thing'in altındakiler), declaration node'ları ve `none`'dır. Bir thing'i seçmek ilk canvas node'unu, yoksa belge thing'ini seçmektir; seçili canvas node'u bir komuttan sonra kaybolursa thing'i böyle yeniden seçilir ([08](../language/08-document-editor.md) §8.2 madde 3, 5). `open(page)` bağımsız bir page’i açar ve seçimi kaldırır. `create(page, …)` boş page yaratır ve açar. `add(area(page))` sıradan bir üst düzey thing yaratır ve seçer; rolü sonra `structure.screen` ya da `structure.template` ile verilir. Entry ayrı `set-entry` komutudur.
+- **Seçim ve page'ler.** `set` ve `remove` düzenlenen node S'ye uygulanır: seçili canvas node'unu tanımlayan belge thing'i, ya da seçili belge thing'inin kendisi ([08](../language/08-document-editor.md) §8.2 madde 4). Template içi bir node’u düzenlemek bağımsız template dosyasını değiştirir. Seçim yokken hiçbir `set` ya da `remove` sunulmaz. `select`'in seçenekleri açık page'in canvas node'ları, canvas node'u olmayan thing'leri (belge thing'i olarak; örneğin kaynağı editor'de boş bir `structure.each`'in ya da mount edilmemiş bir thing'in altındakiler), declaration node'ları ve `none`'dır. Bir thing'i seçmek ilk canvas node'unu, yoksa belge thing'ini seçmektir; seçili canvas node'u bir komuttan sonra kaybolursa thing'i böyle yeniden seçilir ([08](../language/08-document-editor.md) §8.2 madde 3, 5). `open(page)` bağımsız bir page’i açar ve seçimi kaldırır. `create(page, …)` boş page yaratır ve açar. `add(area(page))` sıradan bir üst düzey thing yaratır ve seçer; screen rolü sonra `structure.screen` ile verilir. `create(template, …)` ayrı bir tekrar kullanılabilir template tanımı yaratır ve açar. Entry ayrı `set-entry` komutudur.
 - **Yerleştirme.** `add` ve `move`'un placement seçenekleri: `area(page)` (açık page’in yeni bağımsız üst düzey thing’i), düzenlenen dosyadaki her thing x için `inside(x)` (x'in son child'ı), her thing için kendi kardeşleri arasında `before(x)` ve `after(x)`. `add` satırsız bir thing doğurur ve onu seçer: ilk canvas node'unu, yoksa belge thing'ini. Tablolar thing'leri kısa adıyla, ad tek değilse parent'larıyla yazar (`world/node-view`); komutlar hedeflerini identity'leriyle adlandırır ([08](../language/08-document-editor.md) §6.1).
 - **Property.** `set`'in hedefi iki gruptan seçilir; ilk kademe ikisini birlikte sunar ([schema/00](../language/schema/00-model.md) §15.7):
   - **`existing lines`** (var olan satırlar): thing'in argument'ları, satırları ve declaration entry'leri. `set` birini yeniden yazar; `remove` sadece bu gruptan seçer. Bir satır ancak şimdiki değerinden farklı, geçerli bir değer alabiliyorsa sunulur: belgeyi değiştirmeyen bir komut hiçbir zaman seçenek değildir.
@@ -395,7 +393,7 @@ Page kuran satırlar sırasıyla boş page yaratma, sıradan üst düzey thing e
 
 Bu tabloya özel:
 - "Hangi işlem?" tabloda satır 2 ve 104'te görünür; diğer satırlarda seçim `set`'tir ya da hücrede yazılıdır (`create`, `open`, `select`, `add`, `rename`).
-- Her text model çağrısından önce bir Choice sorulur ve tabloda yazılmaz: bir ad için "Ad nereden?" (engine'in adı, örneğin `$state1`, `event-1`, `page-1`, ya da `generate with text model`), görünen bir metin için "Değer nereden?" (`generate with text model` ya da package'taki metinler). Bu sample'da agent her yeni adı text model'den alır; tek istisna 73'teki `structure.each` alias'ıdır, orada engine'in adı, yani `as`'sız örtük `$item` seçilir.
+- Her text model çağrısından önce bir Choice sorulur ve tabloda yazılmaz: bir ad için "Ad nereden?" (engine'in adı, örneğin `$state1`, `event-1`, `template-1`, ya da `generate with text model`), görünen bir metin için "Değer nereden?" (`generate with text model` ya da package'taki metinler). Bu sample'da agent her yeni adı text model'den alır; tek istisna 73'teki `structure.each` alias'ıdır, orada engine'in adı, yani `as`'sız örtük `$item` seçilir.
 - 1–60 arası satırlar, 29 ve 41–47 dışında, tek bir Jev isteği ya da text model çağrısıdır; harfli satırlar aynı istekte paralel sorulur. 29, 41–47 ve 61–103 arası satırlar birden çok soruyu gruplar.
 - 51, 56 ve 60'ta action listesinin `add item` / `finish` Choice'u ile eklenecek action'ın seçimi tek satırda yazıldı: `finish` dışındaki seçenekler `add item`'dan sonra sorulan sorunundur.
 - **add + ad** = `add(…)`, `rename(thing-1, …)`, ad text model'den. `rename(thing-1, …)`'nın ad sorusu tek seçeneklidir ve Jev'e gitmez: engine'in adı `thing-1` şimdiki addır ve sunulmaz ([08](../language/08-document-editor.md) §8.7 madde 2).
@@ -472,7 +470,7 @@ Bu tabloya özel:
 | 63 | `geometry` → `position` (mode group); `geometry` → `size` | `relative`, `absolute`, `fixed`, `sticky`; `fill`, `fit`, size steps | `fixed`; `fill` | `set(geometry.position, fixed)`, `set(geometry.size, fill)` |
 | 64 | Handler'lar: `interaction` → `pointer` → `press`; `logic` → `when`, koşul `operator` → `not` → `runtime value` → `self` → `system` → `window` → `focused`. Action: `set` → `$menu` → `none` | — | `set $menu = none` | `set(interaction.pointer.press, set $menu = none)`, `set(logic.when(not self.system.window.focused), set $menu = none)` |
 | | **menu** (template) | | | |
-| 65 | `create` → kind → ad (text model); `select`. page yaratılır, root ayrıca eklenir ve template rolü verilir | `page`, `type`, …; canvas nodes of `menu` | `page`, `menu`; `menu` | `create(page, menu, none)`, `add(area(menu))`, `rename(thing-1, menu)`, `set(structure.template, true)`, `select(menu)` |
+| 65 | `create` → kind → ad (text model); `select`. bağımsız template tanımı yaratılır | `page`, `template`, `type`, …; canvas nodes of `menu` | `template`, `menu`; `menu` | `create(template, menu, none)`, `select(menu)` |
 | 66 | `structure` → `parameters`: ×3 Sonraki entry? → ad (text model) → type → default, sonra `finish` | `add entry`, `finish`; `number`, `text`, `list<MenuItem>`, `bind …`, …; `no default`, constants | `$items: list<MenuItem>`; `$level: number = 0`; `$openPath: bind list<text> = []` | `set(structure.parameters, { $items: list<MenuItem>, $level: number = 0, $openPath: bind list<text> = [] })` |
 | 67 | `structure` → `example`: `items` alanı → `new list` → 4 item, 35–46'daki gibi; metinler belgede var | fields: `items`, `level`, `openPath`; existing texts | Cut; Paste, `enabled: false`; `sep-1`; Arrange ve bir child | `set(structure.example, { items: [{ id: "cut", label: "Cut", shortcut: "mod+x" }, …] })` |
 | 68 | `events` → `custom`: ×2 Sonraki entry? → ad (text model) → payload (`no payload` ya da type kurucusundan bir record: `add field` → alan adı (text model) → alan type'ı (Choice), `finish`), sonra `finish` | `add entry`, `finish`; `no payload`, `MenuItem`, `new record`; `text`, `number`, … | `choose: { id: text }`; `dismiss` | `set(events.custom, [choose: { id: text }, dismiss])` |

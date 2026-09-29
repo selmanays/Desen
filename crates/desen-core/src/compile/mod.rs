@@ -413,10 +413,9 @@ impl Program {
         let mut screens = BTreeMap::new();
         let mut templates = BTreeMap::new();
         let mut roots = BTreeMap::new();
-        for (page, tree) in package.trees() {
+        for (path, tree) in package.source_trees() {
             let Some(thing) = tree.root() else { continue };
-            let kind = root_kind(tree);
-            let path = format!("pages/{page}.dsn");
+            let kind = if path.starts_with("templates/") { FileKind::Template } else { root_kind(tree) };
             let root = builder.file(&path, kind, tree);
             roots.insert(Rc::from(format!("{path}#{}", thing.name)), root);
             match kind {
@@ -436,10 +435,10 @@ impl Program {
             let alias: Rc<str> = Rc::from(alias.as_str());
             builder.package = Some(alias.clone());
             let first = builder.defs.len();
-            for (page, tree) in dependency.trees().filter(|(_, tree)| root_kind(tree) == FileKind::Template) {
+            for (template, tree) in dependency.templates() {
                 let Some(thing) = tree.root() else { continue };
                 let name = &thing.name;
-                let path = format!("{}pages/{page}.dsn", folder(&alias));
+                let path = format!("{}templates/{template}.dsn", folder(&alias));
                 let root = builder.file(&path, FileKind::Template, tree);
                 templates.insert(Rc::from(format!("{alias}::{name}").as_str()), root);
             }
@@ -791,13 +790,7 @@ fn root_kind(tree: &ThingTree) -> FileKind {
             .and_then(|root| root.property(key))
             .is_some_and(|member| matches!(member.value, Value::Boolean(true)))
     };
-    if marked("structure.template") {
-        FileKind::Template
-    } else if marked("structure.screen") {
-        FileKind::Screen
-    } else {
-        FileKind::Ordinary
-    }
+    if marked("structure.screen") { FileKind::Screen } else { FileKind::Ordinary }
 }
 
 struct Builder {

@@ -358,16 +358,21 @@ impl Session {
 
     /// The rows of the Pages panel, in order.
     pub fn page_rows(&self) -> Vec<u64> {
-        self.find_all(|i| i.contains("/pages-panel/page[") && i.ends_with(']'))
+        self.find_all(|i| {
+            (i.contains("/pages-panel/page[") || i.contains("/templates-panel/template[")) && i.ends_with(']')
+        })
     }
 
     /// Selects a thing or page by clicking its row; a Layers row once the
     /// Layers panel is scrolled to show it.
     pub fn select_row(&mut self, row: u64) {
-        let panel = self.find(|i| i == format!("{ROOT}/sidebar/layers-panel")).expect("the Layers panel");
+        let is_template = self.engine.identity(row).is_some_and(|i| i.contains("/templates-panel/"));
+        let panel_name = if is_template { "templates-panel" } else { "layers-panel" };
+        let panel = self.find(|i| i == format!("{ROOT}/sidebar/{panel_name}")).expect("the sidebar panel");
         let panel = self.engine.bounds(panel).expect("laid out");
         let (top, bottom) = (panel.y, (panel.y + panel.height).min(f64::from(H)));
-        let in_layers = self.engine.identity(row).is_some_and(|i| i.contains("/layers-panel/"));
+        let in_layers =
+            is_template || self.engine.identity(row).is_some_and(|i| i.contains("/layers-panel/"));
         for i in 0..60 {
             let b = self.engine.bounds(row).expect("laid out");
             if !in_layers || b.y >= top && b.y + b.height <= bottom {
@@ -398,7 +403,10 @@ impl Session {
     /// The Pages row of a page, by its name.
     pub fn page_row(&self, name: &str) -> u64 {
         let row = format!("{ROOT}/sidebar/pages-panel/page{}", key(name));
-        self.engine.find(&row).unwrap_or_else(|| panic!("no Pages row for {name}"))
+        self.engine
+            .find(&row)
+            .or_else(|| self.engine.find(&format!("{ROOT}/sidebar/templates-panel/template{}", key(name))))
+            .unwrap_or_else(|| panic!("no workspace row for {name}"))
     }
 
     /// The thing drawn for the canvas node `id` of the open page, whose root
@@ -477,13 +485,13 @@ pub fn browse(session: &mut Session) {
     session.select_row(row);
     session.at("select its root on the canvas");
     session.click_drawn(
-        "pages/tool-button.dsn#tool-button[inactive]",
-        "pages/tool-button.dsn#tool-button[inactive]",
+        "templates/tool-button.dsn#tool-button[inactive]",
+        "templates/tool-button.dsn#tool-button[inactive]",
     );
     session.at("open node-view and select its child");
     let row = session.page_row("node-view");
     session.select_row(row);
-    let row = session.layer_row("pages/node-view.dsn#node-view/child");
+    let row = session.layer_row("templates/node-view.dsn#node-view/child");
     session.select_row(row);
     session.at("back to the playground");
     let row = session.page_row("playground");

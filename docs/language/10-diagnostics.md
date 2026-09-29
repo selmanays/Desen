@@ -121,7 +121,7 @@ Bu bölüm engine'in bir package, tek bir değer ya da çalışan bir tasarım h
    - Key'i bilinmeyen (D2102) ya da key olarak izin verilmeyen (D2101, D2104) bir satırın değeri kontrol edilmez.
    - Parse edilemeyen bir dosyanın bildireceği adlar var sayılır. Tek declaration'lı bir dosyada bu ad dosyanın stem'idir. `contract.dsn` ya da `types.dsn` parse edilemediyse o dosyanın namespace grubundaki ([02](02-package.md)) her ad var sayılır. Bu adlara yapılan referanslar diagnostic üretmez ve `any` type'ındadır.
 5. **Bağımlılıklar.**
-   - Vendor edilmiş ve embedded package'lar kendi major'leriyle parse edilir ve kontrol edilir ([09](09-engine-publish-security.md)). Diagnostic'lerinin `file` alanı host package'ın köküne göredir: `packages/ui/pages/button.dsn`.
+   - Vendor edilmiş ve embedded package'lar kendi major'leriyle parse edilir ve kontrol edilir ([09](09-engine-publish-security.md)). Diagnostic'lerinin `file` alanı host package'ın köküne göredir: `packages/ui/templates/button.dsn`.
    - Bir dependency'nin kullanımıyla ilgili kodlar (D3405, D6107, D6108 gibi) host'un satırında verilir.
    - Çalışan embedded bir package'ın diagnostic'leri host thing'in `structure.package.diagnostics` readout'una gider (§5.2).
 
@@ -408,7 +408,7 @@ Registry'nin "Aşama" sütunu her D kodunu hangi aşamanın verdiğini gösterir
 | D3010 | E | check | A parameter without a type, with a default that is not a constant, or with an optional type and a default. |
 | D3011 | E | check | `bind` on a screen parameter. |
 | D3012 | E | check | `existence.mounted` on a screen root. |
-| D3013 | E | check | `structure.screen: true` or `structure.template: true` on a child thing, or both roles on one thing. |
+| D3013 | E | check | `structure.screen: true` outside a page root; `structure.template: true` outside a template file root, a template root without that flag, or both roles on one thing. |
 | D3014 | E | check | `structure.instance` that names no template, or that sits on a thing marked as a screen or template. |
 | D3015 | E | check | `structure.parameters` on a thing that is neither a marked template or screen nor an instance. |
 | D3101 | E | check | A `state.history` entry that is not a `state.local` of the same thing. |

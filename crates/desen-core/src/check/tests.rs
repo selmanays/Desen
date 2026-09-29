@@ -691,7 +691,7 @@ fn a_list_example_is_checked_like_a_scope() {
     );
     // An error names the line, so the canvas drops it whole (08 §11.1 item 1).
     let named = tab_example("[{ name: a, arguments: { label: 1 } }]");
-    assert!(named.iter().any(|d| d.identity.as_deref() == Some("pages/tab.dsn#tab@structure.example")));
+    assert!(named.iter().any(|d| d.identity.as_deref() == Some("templates/tab.dsn#tab@structure.example")));
     // Without a site (`check-value`) the checks that need no page are the
     // same.
     let codes = |source: &str| -> Vec<&str> {
@@ -952,7 +952,10 @@ fn a_rule_about_a_line_names_the_line() {
     assert_eq!(named("D3012", "A screen root"), "pages/home.dsn#home@existence.mounted");
     assert_eq!(named("D3302", "A screen or template"), "pages/home.dsn#home@structure.each");
     assert_eq!(named("D3801", "Only the root"), "pages/home.dsn#home/c@structure.example");
-    assert_eq!(named("D3013", "A template"), "pages/home.dsn#home/c@structure.template");
+    assert_eq!(
+        named("D3013", "Only the root of a `templates/` file"),
+        "pages/home.dsn#home/c@structure.template"
+    );
     assert_eq!(named("D3013", "A screen"), "pages/card.dsn#card@structure.screen");
 }
 

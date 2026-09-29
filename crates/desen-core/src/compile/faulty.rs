@@ -43,6 +43,9 @@ pub fn sanitize(package: &Package, diagnostics: &[Diagnostic]) -> Package {
             tree_lines(&format!("pages/{name}.dsn"), tree, &errors);
         }
     }
+    for (name, tree) in &mut out.templates {
+        tree_lines(&format!("templates/{name}.dsn"), tree, &errors);
+    }
     out
 }
 

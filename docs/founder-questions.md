@@ -4,11 +4,19 @@ Kurucunun sorgulamasıyla ortaya çıkan önemli konular. Her soru neyi açığa
 
 Durumlar: **açık** (karar bekliyor), **karara bağlandı** (uygulanmadı), **uygulanıyor**, **kapandı**.
 
+## 2026-09-29 — Template neden page'in içine taşındı?
+
+**Soru.** Template bağımsız, tekrar kullanılabilir bir thing veya thing bileşimidir. Page ile Screen'i ayırırken neden template'ler de page'lerin içine taşındı?
+
+**Düzeltme.** Template'leri page root rolüne indirgemek kurucunun istediği bir değişiklik değildi; bunu önceki plan ve uygulamaya biz ekledik. Aşağıdaki önceki kararın bu cümlesi yanlıştı. Page boş çalışma alanı olarak kalır. Template ayrı `templates/<name>.dsn` tanımıdır, kendi çalışma alanında düzenlenir ve `structure.instance` ile kullanılır. Pages ve Templates arayüzde ayrı listelenir. Template önizlemesi editörde (40, 40) sunum konumundan başlar; bunun için tanıma geometry veya page placement yazılmaz.
+
+**Durum.** Uygulanıyor; önceki değişikliğin üstüne düzeltme yapılıyor. Önceki test sonuçları bu yeni düzeltmenin kanıtı sayılmaz.
+
 ## 2026-09-29 — Page neden otomatik bir screen yaratıyor?
 
 **Soru.** Yeni page boş bir çalışma alanı olmalı. Tasarımcı sıradan thing'ler ekleyip istediğini property ile screen yapabilmeli; page bir screen değildir. Bu çalışma ayrı bir editör backend'i ya da sunucusu kurmaya mı dönüşüyor?
 
-**Karar.** Page boş olabilen, bağımsız üst düzey thing'ler taşıyan belge birimidir. Otomatik root yoktur. `structure.screen: true` bir thing'i screen yapar; entry ayrı seçilir. Canvas konumu page'in editör verisidir, çalışan thing'in geometry'si değildir. Page adı ile thing adı bağımsızdır. Template de üst düzey thing'in rolüdür; aynı page sıradan thing'ler, screen'ler ve template'ler taşıyabilir.
+**Karar.** Page boş olabilen, bağımsız üst düzey thing'ler taşıyan belge birimidir. Otomatik root yoktur. `structure.screen: true` bir thing'i screen yapar; entry ayrı seçilir. Canvas konumu page'in editör verisidir, çalışan thing'in geometry'si değildir. Page adı ile thing adı bağımsızdır. O sırada template'leri de page içine taşıdık; bu, kurucunun isteğinden çıkardığımız yanlış bir karardı. Aynı gün yukarıdaki Template düzeltmesi bu kısmın yerini aldı.
 
 Editörün bütün arayüzü ve etkileşimi `.dsn` tasarımıyla kurulur. Ayrı bir editör backend'i veya sunucusu yapılmıyor. Parser, checker, runtime, schema ve bütün Desen editörlerinin kullanabildiği typed komutlar genel engine altyapısıdır. Playground'a özel Rust/JavaScript arayüz veya iş akışı eklenmez.
 

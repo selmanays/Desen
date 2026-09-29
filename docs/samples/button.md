@@ -6,7 +6,7 @@ Kod Desen language 1'dir ve canonical formatter'ın yazdığı biçimdedir ([lan
 
 | Dosya | İçerik |
 |---|---|
-| `pages/button.dsn` | template |
+| `templates/button.dsn` | template |
 | `variables/color.dsn` | 16 renk; `scheme` axis'inde `light` ve `dark` |
 | `pages/home.dsn` | entry screen: mode'u seçer; bir `save` demo'su ve bütün variant'ların gallery'si |
 | `contract.dsn`, `samples/saveChanges.dsn` | demo'nun çağırdığı `saveChanges` action'ı ve editor'de backend'in yerine cevap veren sample'ı |
@@ -14,11 +14,9 @@ Kod Desen language 1'dir ve canonical formatter'ın yazdığı biçimdedir ([lan
 
 Gösterilmeyen üç vector asset'i gerekir: `assets/vectors/spinner.svg`, `plus.svg` ve `check.svg`.
 
-## `pages/button.dsn`
+## `templates/button.dsn`
 
 ```
-page button
-
 thing button
   existence.enabled: $enabled
   existence.opacity: $enabled ? 1 : 0.4
@@ -358,7 +356,7 @@ package acme/button
 9. **Design variables:** `var(...)` değerleri en yakın ancestor'daki `state.mode`'a göre çözülür; mode değişince sadece o variable'a bağlı property'ler yeniden hesaplanır.
 10. **Accessible name:** Button'ın adı `$label`'dır. Adı olmayan focusable bir thing D5002 uyarısı alır; tipik durum sadece icon'lu bir button'dır.
 11. **Touch:** Pointer coarse (touch) iken button en az 44 yüksekliğindedir; değilken satır `none` verir ve min height atanmamış kalır.
-12. **Tek başına çizim:** Template page'i button'ı `structure.example`'daki `label: "Button"` ve parameter default'larıyla çizer.
+12. **Tek başına çizim:** Template'in bağımsız çalışma alanı button'ı `structure.example`'daki `label: "Button"` ve parameter default'larıyla çizer.
 13. **Reduced motion:** Kullanıcı daha az hareket istediyse transition süresi 0'dır; scale ve renk geçişsiz değişir. Scale hareket eden bir motion olduğu için bu satır olmasa package D5005 uyarısını alırdı ([schema/05](../language/schema/05-motion-responsive-system-structure.md) A7). Spinner'ın dönmesi uyarıyı tetiklemez.
 
 ## Renderer ilkeleri
@@ -404,7 +402,7 @@ Page kuran satırlar sırasıyla boş page yaratma, sıradan üst düzey thing e
 
   "Package hazır mı?" gibi evet/hayır soruları Noul'dur. Bitti kontrolünde Noul önermeleri ve Score rubric'i aynı istekte paralel sorulur (`Noul ×n ∥ Score`); checker temizse ve hepsi eşiğin üstündeyse agent `done` seçer. Tek seçenekli bir soru Jev'e gitmez; engine o seçeneği doğrudan uygular. Text model çağrısı bir Jev sorusu değildir, ayrı bir sağlayıcıdır; tabloda "(text model)" diye yazılır.
 - **İşlem.** Her komuttan önce "Hangi işlem?" Choice'u sorulur. Seçenekleri [08](../language/08-document-editor.md) §8.3'ün komutları (`open`, `select`, `add`, `place`, `set-entry`, `set`, `remove`, `duplicate`, `move`, `delete`, `create`, `add-asset`, `rename`, `fix`, `undo`, `redo`) ve agent protokolünün `done` seçimidir; `done` bir editor komutu değildir. Sadece o an en az bir global geçerli seçeneği olan komutlar sunulur; tabloda `…` geri kalanları gösterir. Tablolar bu soruyu çoğu satırda yazmaz; nerede kısaltıldığını "Bu tabloya özel" söyler.
-- **Seçim ve page'ler.** `set` ve `remove` düzenlenen node S'ye uygulanır: seçili canvas node'unu tanımlayan belge thing'i, ya da seçili belge thing'inin kendisi ([08](../language/08-document-editor.md) §8.2 madde 4). Template içi bir node’u düzenlemek tanımının bulunduğu page dosyasını değiştirir. Seçim yokken hiçbir `set` ya da `remove` sunulmaz. `select`'in seçenekleri açık page'in canvas node'ları, canvas node'u olmayan thing'leri (belge thing'i olarak; örneğin kaynağı editor'de boş bir `structure.each`'in ya da mount edilmemiş bir thing'in altındakiler), declaration node'ları ve `none`'dır. Bir thing'i seçmek ilk canvas node'unu, yoksa belge thing'ini seçmektir; seçili canvas node'u bir komuttan sonra kaybolursa thing'i böyle yeniden seçilir ([08](../language/08-document-editor.md) §8.2 madde 3, 5). `open(page)` bağımsız bir page’i açar ve seçimi kaldırır. `create(page, …)` boş page yaratır ve açar. `add(area(page))` sıradan bir üst düzey thing yaratır ve seçer; rolü sonra `structure.screen` ya da `structure.template` ile verilir. Entry ayrı `set-entry` komutudur.
+- **Seçim ve page'ler.** `set` ve `remove` düzenlenen node S'ye uygulanır: seçili canvas node'unu tanımlayan belge thing'i, ya da seçili belge thing'inin kendisi ([08](../language/08-document-editor.md) §8.2 madde 4). Template içi bir node’u düzenlemek bağımsız template dosyasını değiştirir. Seçim yokken hiçbir `set` ya da `remove` sunulmaz. `select`'in seçenekleri açık page'in canvas node'ları, canvas node'u olmayan thing'leri (belge thing'i olarak; örneğin kaynağı editor'de boş bir `structure.each`'in ya da mount edilmemiş bir thing'in altındakiler), declaration node'ları ve `none`'dır. Bir thing'i seçmek ilk canvas node'unu, yoksa belge thing'ini seçmektir; seçili canvas node'u bir komuttan sonra kaybolursa thing'i böyle yeniden seçilir ([08](../language/08-document-editor.md) §8.2 madde 3, 5). `open(page)` bağımsız bir page’i açar ve seçimi kaldırır. `create(page, …)` boş page yaratır ve açar. `add(area(page))` sıradan bir üst düzey thing yaratır ve seçer; screen rolü sonra `structure.screen` ile verilir. `create(template, …)` ayrı bir tekrar kullanılabilir template tanımı yaratır ve açar. Entry ayrı `set-entry` komutudur.
 - **Yerleştirme.** `add` ve `move`'un placement seçenekleri: `area(page)` (açık page’in yeni bağımsız üst düzey thing’i), düzenlenen dosyadaki her thing x için `inside(x)` (x'in son child'ı), her thing için kendi kardeşleri arasında `before(x)` ve `after(x)`. `add` satırsız bir thing doğurur ve onu seçer: ilk canvas node'unu, yoksa belge thing'ini. Tablolar thing'leri kısa adıyla, ad tek değilse parent'larıyla yazar (`world/node-view`); komutlar hedeflerini identity'leriyle adlandırır ([08](../language/08-document-editor.md) §6.1).
 - **Property.** `set`'in hedefi iki gruptan seçilir; ilk kademe ikisini birlikte sunar ([schema/00](../language/schema/00-model.md) §15.7):
   - **`existing lines`** (var olan satırlar): thing'in argument'ları, satırları ve declaration entry'leri. `set` birini yeniden yazar; `remove` sadece bu gruptan seçer. Bir satır ancak şimdiki değerinden farklı, geçerli bir değer alabiliyorsa sunulur: belgeyi değiştirmeyen bir komut hiçbir zaman seçenek değildir.
@@ -426,8 +424,8 @@ Page kuran satırlar sırasıyla boş page yaratma, sıradan üst düzey thing e
 - **Geçerlilik.** Her komuttan sonra checker çalışır. Sunulan her seçenek global geçerlidir: uygulandığında belgeye yeni bir hata eklemez; uyarılar engellemez ([08](../language/08-document-editor.md) §8.4). Birden çok node yazan bir komut (iskeletler, `set(structure.instance, T)`'nin argument'ları, bir rename'in referansları) bütün sonucuyla değerlendirilir. Agent hole'lu bir değer yazmaz; değeri bütün parçaları dolunca tek bir `set` ile yazar. Bu yüzden geçersiz bir package üretemez ve olmayan bir property uyduramaz.
 
 Bu tabloya özel:
-- "Hangi işlem?" tabloda satır 2, 6 ve 8'de, sonra seçimin `set` olmadığı yerlerde görünür; diğer satırlarda seçim `set`'tir. Başta açık page `home`'dur ve seçim yoktur; bu yüzden satır 2 ve 6'da `set` ve `remove` sunulmaz. `create` `button` page'ini kendisi açtığı için ayrı bir `open` yoktur; thing’i `add(area)` seçer; satır 6–7 aynı seçimi açıkça gösterir.
-- Her text model çağrısından önce "Değer nereden?" ya da "Ad nereden?" Choice'u sorulur; tabloda sadece satır 4'te yazılır. Seçenekleri engine'in adı (ör. `page-1`, `$param1`, `$derived1`, `symbol-1`, `field-1`, `event-1`) ve `generate with text model`'dir. `rename(thing-1, …)`'da engine'in adı şimdiki addır ve sunulmaz; soru tek seçeneklidir ve Jev'e gitmez (satır 63, 65, 67, 68).
+- "Hangi işlem?" tabloda satır 2, 6 ve 8'de, sonra seçimin `set` olmadığı yerlerde görünür; diğer satırlarda seçim `set`'tir. Başta açık page `home`'dur ve seçim yoktur; bu yüzden satır 2 ve 6'da `set` ve `remove` sunulmaz. `create(template)` bağımsız `button` tanımını açtığı için ayrı bir `open` yoktur; satır 6–7 root'u seçer.
+- Her text model çağrısından önce "Değer nereden?" ya da "Ad nereden?" Choice'u sorulur; tabloda sadece satır 4'te yazılır. Seçenekleri engine'in adı (ör. `template-1`, `$param1`, `$derived1`, `symbol-1`, `field-1`, `event-1`) ve `generate with text model`'dir. `rename(thing-1, …)`'da engine'in adı şimdiki addır ve sunulmaz; soru tek seçeneklidir ve Jev'e gitmez (satır 63, 65, 67, 68).
 
 | # | Soru (tür) | Seçenekler | Seçilen | Komut |
 |---|---|---|---|---|
@@ -435,8 +433,8 @@ Bu tabloya özel:
 | 1 | Package hazır mı? (Noul) | `The package defines every color variable this request needs, in light and dark modes.` | ≈ 1 | — |
 | 2 | Hangi işlem? (Choice) | `open`, `select`, `add`, `create`, `rename`, …, `done` | `create` | — |
 | 3 | Ne yaratılsın? (Choice) | `page`, `type`, `contract-type`, `data-member`, `action-member`, `collection` | `page` | — |
-| 4 | Ad nereden? (Choice) | `page-1` (engine), `generate with text model` | `generate with text model` | — |
-| 5 | Template adı (text model) | — | `button` | `create(page, button, none)`, `add(area(button))`, `rename(thing-1, button)`, `set(structure.template, true)` |
+| 4 | Ad nereden? (Choice) | `template-1` (engine), `generate with text model` | `generate with text model` | — |
+| 5 | Template adı (text model) | — | `button` | `create(template, button, none)` |
 | 6 | Hangi işlem? (Choice) | same as #2 | `select` | — |
 | 7 | Hangi node? (Choice) | `button` (canvas), `color` collection, manifest, `none` | `button` | `select(button)` |
 | 8 | Hangi işlem? (Choice; `button`’ın rolü açıkça yazıldı) | `open`, `select`, `add`, `set`, `create`, `rename`, …, `done` | `set` | — |
@@ -524,12 +522,12 @@ Text model burada neredeyse sadece ad üretir. Adlar açık metindir; `data.sche
 | `status` değerleri | 1 | Yeni symbol'ler (#19). |
 | `metrics` alan adları | 1 | Yeni alan adları; `md` ve `lg` kolları bunları `sm`'den alır (#23). |
 | Event adı: `press` | 1 | Yeni ad (#60). |
-| Örnek label: `"Button"` | 1 | Template page'indeki tek başına çizimin metni (#62). |
+| Örnek label: `"Button"` | 1 | Template'in bağımsız çalışma alanındaki tek başına çizimin metni (#62). |
 | Child adları: `leading-icon`, `label`, `trailing-icon`, `spinner` | 4 | Yeni ad (#63, #65, #67, #68). `rename(thing-1, …)`'nın ad sorusunun tek seçeneği text model'dir; `label`'ın parameter adı olarak belgede geçmesi onu seçenek yapmaz ([08](../language/08-document-editor.md) §8.5, §8.7). |
 | **Toplam** | **23** | |
 
 - Üyeler istekte geçse bile değer olarak text model'den gelir; örneğin "solda icon" `icon-label` olur.
-- Üretilen tek görünen metin `structure.example`'ın `"Button"`'ıdır (#62) ve sadece template page'inde görünür. Button'ın metni `label` parameter'ıdır; `content.text.value` ve `accessibility.label` için `$label` Choice ile seçilir (satır 58, 66). Metni instance verir: `set(structure.instance, button)` önce `structure.example`'daki `"Button"`'ı yazar, `"Save"` için text model instance'ta çağrılır.
+- Üretilen tek görünen metin `structure.example`'ın `"Button"`'ıdır (#62) ve sadece template'in bağımsız çalışma alanında görünür. Button'ın metni `label` parameter'ıdır; `content.text.value` ve `accessibility.label` için `$label` Choice ile seçilir (satır 58, 66). Metni instance verir: `set(structure.instance, button)` önce `structure.example`'daki `"Button"`'ı yazar, `"Save"` için text model instance'ta çağrılır.
 
 ### Bitti kontrolü
 
@@ -563,10 +561,10 @@ Her Noul eşiğin (ör. 0.9) üstündeyse ve Score yüksekse agent `done` seçer
 
 ### Zorlanılan yerler
 
-1. **Type'lar ve package dosyaları.** 16 renk ve light/dark hex değerleri package'ta var sayıldı (satır 1). [08](../language/08-document-editor.md) collection'lar için `create` ve `set`, asset'ler için `add-asset` komutlarını tanımlar; ama hex değerleri sonlu bir seçenek değildir ve vector dosyaları kullanıcıdan gelir. `create(page, button, none)`, `add(area(button))`, `rename(thing-1, button)`, `set(structure.template, true)` `pages/button.dsn`'i `structure.template: true` ile yazar ve `button` page'ini açar; `spinner` vector'ünün `assets/`'te olduğu varsayıldı.
+1. **Type'lar ve package dosyaları.** 16 renk ve light/dark hex değerleri package'ta var sayıldı (satır 1). [08](../language/08-document-editor.md) collection'lar için `create` ve `set`, asset'ler için `add-asset` komutlarını tanımlar; ama hex değerleri sonlu bir seçenek değildir ve vector dosyaları kullanıcıdan gelir. `create(template, button, none)` `templates/button.dsn`'i `structure.template: true` ile yazar ve bağımsız `button` çalışma alanını açar; `spinner` vector'ünün `assets/`'te olduğu varsayıldı.
 2. **Sıra.** `$metrics` gibi state'ler tanımlanmadan seçenek olmaz; parameter → derived state → property sırası gerekir. Jev her adımda sadece bir sonraki işlemi seçerken bu sıranın bulunması, agent.md'deki "Büyük isteklerin planlanması" açık noktasına bağlıdır.
 3. **Type'ı olmayan değerler.** `state.derived` entry'lerinin type'ı yok. Engine'in `status` için "new symbol" seçeneği, `metrics` alanları için Bağlam'daki bütün adım kümelerini sunduğu varsayıldı; kümeyi agent seçer (satır 24). `md` ve `lg` kollarında alan adları `sm`'in alanlarından seçenek olarak gelir (satır 25): type'ı olmayan bir record literal'inde aynı değerde önce kurulan record'ların alanları sunulur ([08](../language/08-document-editor.md) §8.6 madde 11).
 4. **`background`'da disabled ve loading.** Sample bu status'lere renk vermez. `(variant, _)` kolunun default rengi verdiği varsayıldı. Ghost'un `transparent`'ı `none` olarak seçildi.
 5. **Leaf olmayan değerler ve record alanları.** Eski gösterimin çevirisi: `appearance.border: cond ? {…} : none` koşullu `width` ve sabit `color` oldu; `responsive.pointer: coarse → …` `self.responsive.pointer == coarse ? 44 : none` oldu; `geometry.position: { absolute, … }` mode group ile leaf'e (`geometry.position: absolute`, `geometry.position.alignment: center`) bölündü; `[fill, scale]` property path'lerine, `rotate: 0 → 360` `motion.animation.from` ve `.to` path map'lerine çevrildi. Shorthand'i olmayan group'lar (`motion.transition`, `motion.animation`, `accessibility.state`) ve record alan padding leaf satırlarıyla yazıldı. `fit` `width`'in değeridir.
-6. **Adlar.** Anlamlı adlar (template, parameter, state, union üyesi, record alanı, event, child) sonlu bir kümeden gelmez. [08](../language/08-document-editor.md) §8.5 ve §8.7'ye göre bir ad ya engine'in hemen yazdığı addır (`page-1`, `$param1`, `$derived1`, `symbol-1`, `field-1`, `event-1`) ya da text model'den gelir; anlamlı ad için agent text model'i seçer. Yeni union üyelerinin engine adı `symbol-<n>`, type'ı olmayan bir record literal'inin alanlarınınki `field-<n>`'dir; bu sample onları text model'den alır (satır 12, 19, 23). agent.md text model'i asıl görünen metinler için anar.
+6. **Adlar.** Anlamlı adlar (template, parameter, state, union üyesi, record alanı, event, child) sonlu bir kümeden gelmez. [08](../language/08-document-editor.md) §8.5 ve §8.7'ye göre bir ad ya engine'in hemen yazdığı addır (`template-1`, `$param1`, `$derived1`, `symbol-1`, `field-1`, `event-1`) ya da text model'den gelir; anlamlı ad için agent text model'i seçer. Yeni union üyelerinin engine adı `symbol-<n>`, type'ı olmayan bir record literal'inin alanlarınınki `field-<n>`'dir; bu sample onları text model'den alır (satır 12, 19, 23). agent.md text model'i asıl görünen metinler için anar.
 7. **Seçenek sayısı.** Alan sorusunda 20'ye yakın, `background` kollarında 20'den fazla desen seçeneği var. Jev'in bu sayılarda ne kadar iyi seçtiği ölçülmeli (agent.md açık nokta).
