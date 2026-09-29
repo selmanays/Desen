@@ -1195,15 +1195,17 @@ fn each_named_example_shows_its_name_above_its_root() {
     let names: Vec<String> = example_names(&p).into_iter().map(|(n, _)| n).collect();
     assert_eq!(names, [name(&off), name(&on)]);
     follows(&p, [&off, &on], "after the rename");
-    // A record-form example has no name, nor has the launch page's root,
-    // which has no examples: no name shows.
+    // A record-form example has no name: no name shows.
     let row = p.page_row("plain");
     p.press(row);
     assert_eq!(boards(&p).len(), 1);
     assert_eq!(example_names(&p), []);
+    // The launch page's root has two named examples, `empty` and
+    // `in-use`: both are titled.
     let row = p.page_row("playground");
     p.press(row);
-    assert_eq!(example_names(&p), []);
+    let names: Vec<String> = example_names(&p).into_iter().map(|(n, _)| n).collect();
+    assert_eq!(names, [name(&format!("{ROOT}[empty]")), name(IN_USE)]);
     // Nor does the editor drawn on the canvas, which opens no project.
     let drawn_overlay = format!("{}/", drawn_identity(ROOT, &thing("stage/overlay")));
     let drawn_names = p
@@ -2854,7 +2856,7 @@ fn the_playground_page_draws_the_editor_in_use_with_a_sample_project() {
     let panel = drawn_identity(IN_USE, &format!("{IN_USE}/properties-panel"));
     assert!(p.engine.find(&panel).is_none(), "no Properties");
     // The running editor still edits its own package.
-    assert_eq!(sidebar_rows(&p, "pages-panel/page"), 7);
+    assert_eq!(sidebar_rows(&p, "pages-panel/page"), 8);
     assert_eq!(page_rows(&p).iter().filter(|(_, open)| *open).count(), 1);
     assert!(p.stored.is_empty());
 }
