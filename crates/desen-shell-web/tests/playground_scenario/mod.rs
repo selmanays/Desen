@@ -308,11 +308,11 @@ impl Session {
 
     /// The Properties rows' paths, in the panel's order.
     pub fn row_paths(&self) -> Vec<String> {
-        self.find_all(|i| i.contains("/properties-panel/row[\"") && i.ends_with("\"]"))
+        self.find_all(|i| i.contains("/properties-panel/.row[\"") && i.ends_with("\"]"))
             .into_iter()
             .filter_map(|t| {
                 let identity = self.engine.identity(t)?;
-                let start = identity.rfind("row[\"")? + 5;
+                let start = identity.rfind(".row[\"")? + 6;
                 Some(identity[start..identity.len() - 2].to_string())
             })
             .collect()
@@ -320,7 +320,7 @@ impl Session {
 
     /// The field of the Properties row of `path`, scrolled into the window.
     pub fn row_field(&mut self, path: &str) -> u64 {
-        let suffix = format!("/properties-panel/row[\"{path}\"]/.field");
+        let suffix = format!("/properties-panel/.row[\"{path}\"]/.field");
         let field_of = |s: &Session| s.find(|i| i.ends_with(&suffix));
         let mut field = field_of(self).unwrap_or_else(|| panic!("the {path} row"));
         for _ in 0..60 {
@@ -452,8 +452,8 @@ pub fn browse(session: &mut Session) {
     session.settle();
     session.click_drawn(EMPTY, &node("stage/toolbar/select"));
     session.click_drawn(EMPTY, &node("stage/toolbar/select"));
-    session.at("the document thing under the unmounted panel");
-    let row = session.layer_row(&thing("properties-panel/title"));
+    session.at("a document thing no example draws a node of");
+    let row = session.layer_row(&thing("stage/overlay/name"));
     session.select_row(row);
     session.at("open tool-button");
     let row = session.page_row("tool-button");

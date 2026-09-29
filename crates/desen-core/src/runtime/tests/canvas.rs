@@ -221,7 +221,7 @@ fn the_playground_screen_expands() {
     let pages = copies(&root, &format!("{EMPTY}/sidebar/pages-panel/page["));
     let names: Vec<Value> = pages.iter().map(|n| node(&root, &format!("{}/.name", id(n)))).collect();
     let labels: Vec<Option<Value>> = names.iter().map(|n| property(n, "content.text.value")).collect();
-    assert_eq!(labels.len(), 8);
+    assert_eq!(labels.len(), 9);
     assert_eq!(labels[4], Some(text("screens/playground.dsn")));
     assert_eq!(field(&pages[4], "source"), text(&format!("{PLAYGROUND}/sidebar/pages-panel/page")));
     assert_eq!(field(&names[4], "source"), text("templates/page-item.dsn#page-item/name"));
@@ -260,6 +260,7 @@ fn each_playground_template_expands_from_its_example() {
         ("page-item", "[page]", Some("name"), "content.text.value", text("screens/home.dsn")),
         ("layer-row", "[thing]", Some("name"), "content.text.value", text("sidebar")),
         ("property-row", "[written]", Some("name"), "content.text.value", text("appearance.fill.color")),
+        ("properties-panel", "[selected]", Some("title"), "content.text.value", text("Properties")),
         ("tool-button", "[inactive]", None, "content.text.value", text("Add")),
         ("node-view", "", None, "identity.id", text("example")),
     ] {
@@ -294,9 +295,10 @@ fn every_playground_page_draws_each_of_its_examples() {
         ("node-view", &[][..]),
         ("page-item", &["page", "current", "deleting"][..]),
         ("playground", &["empty", "in-use"][..]),
+        ("properties-panel", &["selected"][..]),
         ("property-row", &["written", "empty", "read-only", "invalid", "refused", "name", "key"][..]),
         ("selection-mark", &["frame", "point"][..]),
-        ("tool-button", &["inactive", "active"][..]),
+        ("tool-button", &["inactive", "active", "disabled"][..]),
     ] {
         let (examples, _) = crate::runtime::canvas::examples(&document, page).unwrap();
         let expected: Vec<Value> = if names.is_empty() {
@@ -341,6 +343,77 @@ fn the_property_row_examples_hold_the_editors_own_messages() {
         assert_eq!(property(&at("field"), "appearance.border.color"), Some(red.clone()), "{name}");
         assert_eq!(field(&at("error"), "mounted"), Value::Boolean(true), "{name}");
         assert_eq!(property(&at("error"), "content.text.value"), Some(message), "{name}");
+    }
+}
+
+/// 03 §6: the tool-button page shows a disabled button as the toolbar's
+/// Delete is with nothing to delete: not enabled, and its text muted,
+/// beside the dark text of an enabled one.
+#[test]
+fn the_disabled_tool_button_example_is_muted() {
+    let document = playground();
+    let color = |r: u8, g: u8, b: u8| Value::Color(crate::value::Color { r, g, b, a: 255 });
+    for (name, label, enabled, fill) in [
+        ("inactive", "Add", true, color(0x1E, 0x1E, 0x1E)),
+        ("active", "Select", true, color(0xFF, 0xFF, 0xFF)),
+        ("disabled", "Delete", false, color(0xB3, 0xB3, 0xB3)),
+    ] {
+        let root = expand(&document, "tool-button", &Scope { example: Some(name), ..scope() });
+        assert_eq!(property(&root, "content.text.value"), Some(text(label)), "{name}");
+        assert_eq!(property(&root, "existence.enabled"), Some(Value::Boolean(enabled)), "{name}");
+        assert_eq!(property(&root, "content.text.fill"), Some(fill), "{name}");
+    }
+}
+
+/// 03 §6: the properties-panel page draws its one example, `selected`: the
+/// title, the Name row with the thing's name, then its rows in order, each
+/// a property-row showing its text; the refused row shows the reason
+/// `run-command` gives for making a thing that is not a template file's
+/// root a template, in red under a red field, and no other row shows one.
+#[test]
+fn the_properties_panel_example_shows_a_selected_things_rows() {
+    let document = playground();
+    let command = record(&[
+        ("op", Value::symbol("set")),
+        ("target", text(&format!("{PLAYGROUND}/sidebar@structure.template"))),
+        ("value", Value::Boolean(true)),
+    ]);
+    let (done, _) = crate::editor::run_command(&document, &command, None, None).unwrap();
+    let refusal = field(&items(&field(&done, "diagnostics"))[0], "message");
+    let root = expand(&document, "properties-panel", &Scope { example: Some("selected"), ..scope() });
+    assert_eq!(every_diagnostic(&root), Vec::<String>::new());
+    let panel = "templates/properties-panel.dsn#properties-panel[selected]";
+    assert_eq!(property(&root, "geometry.size.width"), Some(Value::Number(320.0)));
+    let name = node(&root, &format!("{panel}/name/.field"));
+    assert_eq!(property(&name, "input.value"), Some(text("featured")));
+    let rows = copies(&root, &format!("{panel}/row["));
+    let labels: Vec<Option<Value>> = rows
+        .iter()
+        .map(|r| property(&node(&root, &format!("{}/.name", id(r))), "content.text.value"))
+        .collect();
+    let expected = [
+        "title",
+        "geometry.size.width",
+        "appearance.fill.color",
+        "events.on.<custom-event>",
+        "structure.template",
+        "structure.instance",
+    ];
+    assert_eq!(labels, expected.map(|l| Some(text(l))));
+    let shown: Vec<Option<Value>> =
+        rows.iter().map(|r| property(&node(&root, &format!("{}/.field", id(r))), "input.value")).collect();
+    let values = ["\"Featured\"", "", "", "", "true", "card"];
+    assert_eq!(shown, values.map(|v| Some(text(v))));
+    let red = Value::Color(crate::value::Color { r: 0xF2, g: 0x48, b: 0x22, a: 255 });
+    for row in &rows {
+        let refused = id(row).ends_with("[\"structure.template\"]");
+        let error = node(&root, &format!("{}/.error", id(row)));
+        assert_eq!(field(&error, "mounted"), Value::Boolean(refused), "{}", id(row));
+        let border = property(&node(&root, &format!("{}/.field", id(row))), "appearance.border.color");
+        assert_eq!(border == Some(red.clone()), refused, "{}", id(row));
+        if refused {
+            assert_eq!(property(&error, "content.text.value"), Some(refusal.clone()));
+        }
     }
 }
 
@@ -702,7 +775,7 @@ fn scope_states_give_locals_their_values() {
     let panel = node(&root, &format!("{EMPTY}/properties-panel"));
     assert_eq!(field(&panel, "mounted"), Value::Boolean(true));
     // One row per assignable entry of the engine's `data.schema`.
-    assert!(copies(&root, &format!("{EMPTY}/properties-panel/row[")).len() > 100);
+    assert!(copies(&root, &format!("{EMPTY}/properties-panel/.row[")).len() > 100);
     // A value that does not fit the local's type is reported and the
     // default is used.
     let mut wrong = opened();

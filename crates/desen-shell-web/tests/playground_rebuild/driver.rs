@@ -438,15 +438,15 @@ impl Driver {
     /// The field of a Properties row: the Name row's for `None`.
     fn field_suffix(row: Option<&str>) -> String {
         match row {
-            Some(id) => format!("/properties-panel/row{}/.field", key(id)),
-            None => "/properties-panel/name/.field".into(),
+            Some(id) => format!("/properties-panel/.row{}/.field", key(id)),
+            None => "/properties-panel/.name/.field".into(),
         }
     }
 
     fn error_suffix(row: Option<&str>) -> String {
         match row {
-            Some(id) => format!("/properties-panel/row{}/.error", key(id)),
-            None => "/properties-panel/name/.error".into(),
+            Some(id) => format!("/properties-panel/.row{}/.error", key(id)),
+            None => "/properties-panel/.name/.error".into(),
         }
     }
 
@@ -459,7 +459,8 @@ impl Driver {
             .filter(|n| n.bounds.y >= 0.0 && n.bounds.y + n.bounds.height <= H as f32)
             .map(|n| {
                 let row = n.id.strip_suffix("/.field").unwrap_or(&n.id);
-                let id = row.rsplit('/').next().filter(|s| s.starts_with("row[")).and_then(|_| last_key(row));
+                let id =
+                    row.rsplit('/').next().filter(|s| s.starts_with(".row[")).and_then(|_| last_key(row));
                 (id, n.clone())
             })
             .collect()

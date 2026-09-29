@@ -263,8 +263,12 @@ fn node_of(identity: &str) -> String {
     format!("{EMPTY}{}", identity.strip_prefix(ROOT).expect("a thing of the playground's page"))
 }
 
+/// The root of the Properties panel's template page, by its document
+/// identity.
+const PANEL: &str = "templates/properties-panel.dsn#properties-panel";
+
 /// The field of the Properties panel's Name row.
-const NAME_FIELD: &str = "screens/playground.dsn#playground/properties-panel/name/.field";
+const NAME_FIELD: &str = "screens/playground.dsn#playground/properties-panel/.name/.field";
 
 impl Direct {
     fn start() -> Direct {
@@ -485,13 +489,13 @@ impl Direct {
     /// The value the field of the `path` row shows, as the semantics tree
     /// reads it.
     fn field_value(&self, path: &str) -> Option<String> {
-        self.tree().node(&format!("{ROOT}/properties-panel/row[\"{path}\"]/.field")).value.clone()
+        self.tree().node(&format!("{ROOT}/properties-panel/.row[\"{path}\"]/.field")).value.clone()
     }
 
     /// The text under the `path` row, when it shows one: why its value was
     /// not written.
     fn row_error(&self, path: &str) -> Option<String> {
-        let error = format!("{ROOT}/properties-panel/row[\"{path}\"]/.error");
+        let error = format!("{ROOT}/properties-panel/.row[\"{path}\"]/.error");
         self.engine.find(&error).map(|_| self.tree().node(&error).name.clone())
     }
 
@@ -520,7 +524,7 @@ impl Direct {
     /// The field of the Properties row whose path is `path`, scrolled into
     /// the window.
     fn row_field(&mut self, path: &str) -> u64 {
-        self.field(&format!("{ROOT}/properties-panel/row[\"{path}\"]/.field"))
+        self.field(&format!("{ROOT}/properties-panel/.row[\"{path}\"]/.field"))
     }
 
     /// A Properties field by its identity, scrolled into the window. A
@@ -651,7 +655,7 @@ fn glyphs(p: &Direct, drawn: u64, text: &str) -> usize {
     }
 }
 
-/// 08 §8.2 items 1–2: at launch the entry screen is open, the eight pages are
+/// 08 §8.2 items 1–2: at launch the entry screen is open, the nine pages are
 /// listed by name with their files, and the canvas draws the editor's own
 /// design from `expand`: its titles, and its toolbar once the canvas is
 /// panned to it, show in the drawn things' own boxes. Nothing is selected
@@ -667,6 +671,7 @@ fn launch_opens_the_entry_page_and_draws_the_editors_own_design() {
         "node-view",
         "page-item",
         "playground",
+        "properties-panel",
         "property-row",
         "selection-mark",
         "tool-button",
@@ -685,6 +690,7 @@ fn launch_opens_the_entry_page_and_draws_the_editors_own_design() {
         ("templates/node-view.dsn", "false"),
         ("templates/page-item.dsn", "false"),
         ("screens/playground.dsn", "true"),
+        ("templates/properties-panel.dsn", "false"),
         ("templates/property-row.dsn", "false"),
         ("templates/selection-mark.dsn", "false"),
         ("templates/tool-button.dsn", "false"),
@@ -726,10 +732,10 @@ fn the_drawn_editor_opens_no_project() {
     let mut p = Direct::start();
     p.settle();
     p.save("playground-drawn-editor");
-    // The running editor opened its package: its eight pages and the entry
-    // page's 31 things are listed.
-    assert_eq!(sidebar_rows(&p, "pages-panel/page"), 8);
-    assert_eq!(sidebar_rows(&p, "layers-panel/layer"), 31);
+    // The running editor opened its package: its nine pages and the entry
+    // page's 28 things are listed.
+    assert_eq!(sidebar_rows(&p, "pages-panel/page"), 9);
+    assert_eq!(sidebar_rows(&p, "layers-panel/layer"), 28);
     assert_drawn_editor_opens_no_project(&p);
     // No tick reported a runtime error, R7213 among them (`Direct::tick`).
     assert!(p.stored.is_empty());
@@ -789,7 +795,7 @@ fn clicks_on_the_canvas_select_by_levels_and_show_the_lines() {
     assert_eq!(p.highlighted(&thing("sidebar")).as_deref(), Some("false"));
     assert_eq!(p.field_value("content.text.value").as_deref(), Some("\"Pages\""));
     assert_eq!(p.field_value("content.text.size").as_deref(), Some("11"));
-    let field = p.tree().node(&format!("{ROOT}/properties-panel/row[\"content.text.value\"]/.field"));
+    let field = p.tree().node(&format!("{ROOT}/properties-panel/.row[\"content.text.value\"]/.field"));
     assert_eq!(state(field, "readonly"), Some("false"));
 
     // The probe's `first` is an instance of page-item: the first click
@@ -1389,15 +1395,15 @@ fn layers_select_every_thing_of_the_page() {
     let frame = p.engine.find(&format!("{ROOT}/stage/overlay/selection")).expect("the frame");
     assert_eq!(p.engine.bounds(frame), p.engine.bounds(first), "the frame is around it");
     // The row is below the window's edge until Layers scrolls to it. No
-    // example selects a thing, so none draws the Properties rows.
-    let rows = thing("properties-panel/row");
+    // example selects a thing, so none draws the Properties panel.
+    let panel = thing("properties-panel");
     p.wheel(120.0, 600.0, 200.0);
-    let row = p.layer_row(&rows);
+    let row = p.layer_row(&panel);
     let row_name = p.engine.find(&format!("{}/.name", p.engine.identity(row).unwrap())).unwrap();
     assert!(MUTED.contains(&darkest(&p, row_name)), "dimmed");
     p.press(row);
-    assert_eq!(p.highlighted(&rows).as_deref(), Some("true"));
-    assert_eq!(p.field_value("structure.instance").as_deref(), Some("property-row"));
+    assert_eq!(p.highlighted(&panel).as_deref(), Some("true"));
+    assert_eq!(p.field_value("structure.instance").as_deref(), Some("properties-panel"));
     assert!(
         p.engine.find(&format!("{ROOT}/stage/overlay/selection")).is_none(),
         "a document thing has no frame"
@@ -1554,11 +1560,7 @@ fn add_on_a_layers_row_bears_the_thing_inside_that_thing() {
     let born = thing("properties-panel/thing-1");
     let names = layer_names(&p);
     let at = names.iter().position(|n| n == "properties-panel").unwrap();
-    assert_eq!(
-        &names[at..],
-        ["properties-panel", "title", "name", "row", "thing-1"],
-        "the panel's last child"
-    );
+    assert_eq!(&names[at..], ["properties-panel", "thing-1"], "the panel's last child");
     assert_eq!(p.highlighted(&born).as_deref(), Some("true"), "selected");
     assert_eq!(p.highlighted(&panel).as_deref(), Some("false"));
     assert!(
@@ -1696,7 +1698,7 @@ fn plus_template_creates_opens_and_lists_a_new_page() {
     p.press(part(&p, "sidebar/pages-panel/header/template"));
     p.save("playground-plus-template");
     assert_eq!(open_page(&p), "templates/template-1.dsn");
-    assert_eq!(page_rows(&p).len(), 9);
+    assert_eq!(page_rows(&p).len(), 10);
     assert_eq!(layer_names(&p), ["template-1"]);
     assert!(p.engine.find(&format!("{ROOT}/properties-panel")).is_none(), "nothing is selected");
     assert_eq!(p.mark(), None);
@@ -1715,6 +1717,7 @@ fn plus_template_creates_opens_and_lists_a_new_page() {
             "templates/node-view.dsn",
             "templates/page-item.dsn",
             "screens/playground.dsn",
+            "templates/properties-panel.dsn",
             "templates/property-row.dsn",
             "screens/screen-1.dsn",
             "templates/selection-mark.dsn",
@@ -1737,7 +1740,7 @@ fn the_name_row_renames_the_selected_thing_and_the_selection_follows() {
     let select = thing("stage/toolbar/select");
     let row = p.layer_row(&select);
     p.press(row);
-    let name = p.tree().node(&format!("{ROOT}/properties-panel/name/.name"));
+    let name = p.tree().node(&format!("{ROOT}/properties-panel/.name/.name"));
     assert_eq!(name.name, "Name");
     assert_eq!(p.tree().node(NAME_FIELD).value.as_deref(), Some("select"));
     p.rename("pick");
@@ -1785,7 +1788,7 @@ fn a_refused_rename_shows_its_reason_under_the_name_row() {
     let select = thing("stage/toolbar/select");
     let row = p.layer_row(&select);
     p.press(row);
-    let error = format!("{ROOT}/properties-panel/name/.error");
+    let error = format!("{ROOT}/properties-panel/.name/.error");
     p.rename("Not a name");
     p.save("playground-rename-refused");
     assert_eq!(p.tree().node(&error).name, "`Not a name` is not a name.");
@@ -1822,7 +1825,7 @@ fn renaming_a_page_root_renames_the_page_and_keeps_it_open() {
     assert_eq!(p.tree().node(NAME_FIELD).value.as_deref(), Some("tool-button"));
     // Another page's name is taken (D6005).
     p.rename("layer-row");
-    let error = format!("{ROOT}/properties-panel/name/.error");
+    let error = format!("{ROOT}/properties-panel/.name/.error");
     assert_eq!(p.tree().node(&error).name, "There is already a page `layer-row`.");
     assert_eq!(open_page(&p), "templates/tool-button.dsn");
     p.rename("tool-key");
@@ -1892,23 +1895,27 @@ fn delete_removes_the_selected_thing_and_clears_the_selection() {
 /// page. Delete is disabled while nothing is selected or the selection is
 /// a page's root; a press on it then changes nothing (the engine would
 /// refuse both commands anyway, so the disabled state is what is tested).
+/// The toolbar passes this as Delete's `enabled` argument, and the button
+/// reads so: muted while disabled, dark once enabled.
 #[test]
 fn delete_is_not_offered_for_a_page_root() {
     let mut p = Direct::start();
     let id = format!("{ROOT}/stage/toolbar/delete");
     let delete = part(&p, "stage/toolbar/delete");
     assert_eq!(state(p.tree().node(&id), "disabled"), Some("true"), "nothing is selected");
+    assert!(MUTED.contains(&darkest(&p, delete)), "a disabled Delete is muted");
     p.press(delete);
-    assert_eq!(sidebar_rows(&p, "layers-panel/layer"), 31);
+    assert_eq!(sidebar_rows(&p, "layers-panel/layer"), 28);
     let row = p.layer_row(ROOT);
     p.press(row);
     assert_eq!(state(p.tree().node(&id), "disabled"), Some("true"), "the page's root");
     p.press(delete);
-    assert_eq!(sidebar_rows(&p, "layers-panel/layer"), 31);
+    assert_eq!(sidebar_rows(&p, "layers-panel/layer"), 28);
     assert_eq!(p.highlighted(ROOT).as_deref(), Some("true"), "the root stays selected");
     let row = p.layer_row(&thing("sidebar"));
     p.press(row);
     assert_eq!(state(p.tree().node(&id), "disabled"), Some("false"), "a thing under the root");
+    assert!(darkest(&p, delete) < 0x50, "an enabled Delete is dark");
 }
 
 /// 08 §8.3 delete of a page: the open page's row shows "×"; the first press
@@ -1946,12 +1953,20 @@ fn deleting_a_page_asks_once_more_and_opens_another() {
     p.press(p.engine.find(&x).unwrap());
     p.press(p.engine.find(&x).unwrap());
     p.save("playground-page-deleted");
-    assert_eq!(page_rows(&p).len(), 7);
+    assert_eq!(page_rows(&p).len(), 8);
     assert!(!page_rows(&p).iter().any(|(file, _)| file == "templates/tool-button.dsn"));
     assert_eq!(open_page(&p), "screens/playground.dsn", "the launch page");
     assert!(p.engine.find(&format!("{ROOT}/properties-panel")).is_none(), "nothing is selected");
     // The last page has no "×".
-    for name in ["example-name", "layer-row", "node-view", "page-item", "property-row", "selection-mark"] {
+    for name in [
+        "example-name",
+        "layer-row",
+        "node-view",
+        "page-item",
+        "properties-panel",
+        "property-row",
+        "selection-mark",
+    ] {
         let row = p.page_row(name);
         p.press(row);
         let x = remove(&p, name);
@@ -1976,7 +1991,7 @@ fn edits_live_in_the_running_editor_and_a_relaunch_shows_the_package_as_it_was()
     p.add_at(260.0, 20.0);
     let born = thing("thing-1");
     assert_eq!(p.highlighted(&born).as_deref(), Some("true"));
-    assert_eq!(sidebar_rows(&p, "layers-panel/layer"), 32);
+    assert_eq!(sidebar_rows(&p, "layers-panel/layer"), 29);
     assert!(
         p.engine.find(&drawn_identity(EMPTY, &node_of(&born))).is_some(),
         "the canvas draws the edited page"
@@ -1997,7 +2012,7 @@ fn edits_live_in_the_running_editor_and_a_relaunch_shows_the_package_as_it_was()
     let mut again = p.relaunch(archive_with(&[SKETCH]));
     again.settle();
     again.save("playground-relaunched");
-    assert_eq!(sidebar_rows(&again, "layers-panel/layer"), 31, "the editor's own page as it was");
+    assert_eq!(sidebar_rows(&again, "layers-panel/layer"), 28, "the editor's own page as it was");
     let row = again.page_row("sketch");
     again.press(row);
     assert_eq!(layer_names(&again), ["sketch", "frame"]);
@@ -2035,9 +2050,9 @@ fn the_semantics_tree_names_the_toolbar_and_the_properties_panel() {
     assert_eq!(p.tick().semantics, None);
     let row = p.layer_row(&thing("sidebar/pages-panel/header/title"));
     p.press(row);
-    let heading = p.tree().node(&format!("{ROOT}/properties-panel/title"));
+    let heading = p.tree().node(&format!("{ROOT}/properties-panel/.title"));
     assert_eq!((heading.role.as_str(), heading.name.as_str()), ("heading", "Properties"));
-    let field = p.tree().node(&format!("{ROOT}/properties-panel/row[\"content.text.value\"]/.field"));
+    let field = p.tree().node(&format!("{ROOT}/properties-panel/.row[\"content.text.value\"]/.field"));
     assert_eq!(
         (field.role.as_str(), field.name.as_str(), field.value.as_deref()),
         ("textbox", "content.text.value", Some("\"Pages\""))
@@ -2056,7 +2071,7 @@ fn clicks_through_the_web_shell_open_the_properties_panel() {
     assert_eq!(pixel(session.pixels(), 1270, 400), [0xED, 0xED, 0xED, 255], "no panel yet");
     assert!(ink(session.pixels(), 16, 8, 80, 30, 0xB0) > 20, "the Project title");
     // The Layers row of the root thing, first under the Layers title.
-    let report = session.click(60.0, 369.0);
+    let report = session.click(60.0, 394.0);
     assert!(report.inputs.iter().any(|i| i.consumed), "the press reached the row: {:?}", report.inputs);
     session.tick();
     session.save("playground-shell-panel");
@@ -2068,7 +2083,7 @@ fn clicks_through_the_web_shell_open_the_properties_panel() {
 /// A Properties row by its id: a row's key text, a key row's path and key
 /// form (schema/00 §17), escaped as a copy key (08 §6.2 item 1).
 fn properties_row(id: &str) -> String {
-    format!("{ROOT}/properties-panel/row{}", key(id))
+    format!("{ROOT}/properties-panel/.row{}", key(id))
 }
 
 impl Direct {
@@ -2123,15 +2138,17 @@ fn an_instance_shows_an_argument_row_for_each_parameter() {
     assert_eq!(p.row_value("active").as_deref(), Some("$tool == select"));
     assert_eq!(p.row_value("label").as_deref(), Some("\"Select\""));
     let ids = row_ids(&p);
-    assert_eq!(&ids[..4], ["Name", "active", "label", "identity.id"], "{ids:?}");
+    assert_eq!(&ids[..5], ["Name", "active", "enabled", "label", "identity.id"], "{ids:?}");
+    assert_eq!(p.row_value("enabled").as_deref(), Some(""));
     // The delete button gives no `active`: its row is empty.
     p.select(&thing("stage/toolbar/delete"));
     assert_eq!(p.row_value("active").as_deref(), Some(""));
+    assert_eq!(p.row_value("enabled").as_deref(), Some("$picked != none and $picked.depth > 0"));
     assert_eq!(p.row_value("label").as_deref(), Some("\"Delete\""));
-    // A Properties row is a property-row, with its eight parameters; its
-    // Layers row is below the window's edge until Layers scrolls to it.
-    p.wheel(120.0, 600.0, 200.0);
-    p.select(&thing("properties-panel/row"));
+    // A Properties row is a property-row, with its eight parameters.
+    let row = p.page_row("properties-panel");
+    p.press(row);
+    p.select(&format!("{PANEL}/row"));
     let ids = row_ids(&p);
     assert_eq!(
         &ids[..9],
@@ -2140,6 +2157,8 @@ fn an_instance_shows_an_argument_row_for_each_parameter() {
     assert_eq!(p.row_value("kind").as_deref(), Some("$row.kind"));
     // A written argument that is no parameter of the template (D3009) has
     // its row after the parameters', so it can be removed.
+    let row = p.page_row("playground");
+    p.press(row);
     p.select(&thing("stage/toolbar/add"));
     p.enter("structure.instance", "page-item");
     assert_eq!(p.error_under("structure.instance"), None);
@@ -2199,9 +2218,11 @@ fn an_argument_row_writes_the_argument_and_the_canvas_follows() {
 fn a_key_row_opens_a_pending_row_whose_value_writes_the_member() {
     let mut p = Direct::start();
     let key_row = "events.on.<custom-event>";
-    // The Name row, a property-row, declares `pend` and handles only `run`.
-    p.wheel(120.0, 600.0, 200.0);
-    let name = thing("properties-panel/name");
+    // The panel's Name row, a property-row, declares `pend` and handles
+    // only `run`.
+    let row = p.page_row("properties-panel");
+    p.press(row);
+    let name = format!("{PANEL}/name");
     p.select(&name);
     assert_eq!(p.row_value(key_row).as_deref(), Some(""));
     assert_eq!(p.row_value("events.on.pend"), None);
@@ -2216,19 +2237,21 @@ fn a_key_row_opens_a_pending_row_whose_value_writes_the_member() {
     // An empty value writes nothing and the row stays pending.
     p.enter("events.on.pend", "");
     assert_eq!(p.row_value("events.on.pend").as_deref(), Some(""));
-    p.enter("events.on.pend", "set $pending = []");
+    p.enter("events.on.pend", "emit pending { key: event.key }");
     p.save("playground-keyed-written");
     assert_eq!(p.error_under("events.on.pend"), None);
-    assert_eq!(p.row_value("events.on.pend").as_deref(), Some("set $pending = []"));
+    assert_eq!(p.row_value("events.on.pend").as_deref(), Some("emit pending { key: event.key }"));
     // Written: after another selection it is an ordinary row of the member.
-    p.select(&thing("properties-panel/title"));
+    p.select(&format!("{PANEL}/title"));
     assert_eq!(p.row_value("events.on.pend"), None);
     p.select(&name);
-    assert_eq!(p.row_value("events.on.pend").as_deref(), Some("set $pending = []"));
+    assert_eq!(p.row_value("events.on.pend").as_deref(), Some("emit pending { key: event.key }"));
     assert_eq!(row_ids(&p).iter().filter(|i| *i == "events.on.pend").count(), 1);
 
     // A member the command model refuses stays pending with its text, and
     // the reason shows under it: the sidebar holds more than one `press`.
+    let row = p.page_row("playground");
+    p.press(row);
     p.select(&thing("sidebar"));
     p.enter(key_row, ".press");
     p.enter("events.on.press", "set $page = none");
@@ -2385,9 +2408,9 @@ impl Direct {
 fn new_project_opens_an_app_with_one_empty_entry_screen() {
     let mut p = Direct::start();
     let key_row = "events.on.<custom-event>";
-    p.select(&thing("properties-panel/name"));
-    p.enter(key_row, ".pend");
-    assert_eq!(p.row_value("events.on.pend").as_deref(), Some(""), "a pending row");
+    p.select(&thing("sidebar"));
+    p.enter(key_row, ".press");
+    assert_eq!(p.row_value("events.on.press").as_deref(), Some(""), "a pending row");
     p.new_project("desen/demo");
     p.save("playground-new-project");
     assert_eq!(page_rows(&p), [("screens/screen-1.dsn".to_string(), true)]);
@@ -2400,7 +2423,7 @@ fn new_project_opens_an_app_with_one_empty_entry_screen() {
     // Its root has no lines, and no pending row came along.
     p.select(root);
     assert_eq!(p.tree().node(NAME_FIELD).value.as_deref(), Some("screen-1"));
-    assert_eq!(p.row_value("events.on.pend"), None);
+    assert_eq!(p.row_value("events.on.press"), None);
     assert_eq!(p.row_value(key_row).as_deref(), Some(""));
     assert!(p.stored.is_empty(), "nothing is stored");
 }
@@ -2418,9 +2441,9 @@ fn a_malformed_package_name_starts_nothing_and_says_why() {
     p.new_project("Desen/Demo");
     p.save("playground-new-project-refused");
     assert_eq!(p.project_error().as_deref(), Some("The `package` line names the package as `owner/name`."));
-    assert_eq!(page_rows(&p).len(), 8, "the editor's own pages");
+    assert_eq!(page_rows(&p).len(), 9, "the editor's own pages");
     assert_eq!(open_page(&p), "screens/playground.dsn");
-    assert_eq!(sidebar_rows(&p, "layers-panel/layer"), 31);
+    assert_eq!(sidebar_rows(&p, "layers-panel/layer"), 28);
     assert_eq!(p.highlighted(&title).as_deref(), Some("true"), "the selection stays");
     assert_eq!(p.row_value("content.text.value").as_deref(), Some("\"Pages\""));
     // Text that parses as another identity, here with a comment after it,
@@ -2552,19 +2575,26 @@ fn red(p: &Direct, drawn: u64) -> usize {
         .count()
 }
 
-/// 03 §6, 08 §9.5: the tool-button page shows its two examples side by
-/// side: `inactive`, "Add" in dark text on the plain canvas, and `active`,
-/// "Select" in white on blue.
+/// 03 §6, 08 §9.5: the tool-button page shows its three examples side by
+/// side: `inactive`, "Add" in dark text on the plain canvas, `active`,
+/// "Select" in white on blue, and `disabled`, "Delete" in muted text.
 #[test]
-fn tool_button_page_shows_inactive_and_active() {
+fn tool_button_page_shows_inactive_active_and_disabled() {
     let mut p = Direct::start();
     let row = p.page_row("tool-button");
     p.press(row);
     p.save("playground-tool-button-examples");
-    let (inactive, active) =
-        (drawn_in(&p, "tool-button", "inactive", ""), drawn_in(&p, "tool-button", "active", ""));
+    let (inactive, active, disabled) = (
+        drawn_in(&p, "tool-button", "inactive", ""),
+        drawn_in(&p, "tool-button", "active", ""),
+        drawn_in(&p, "tool-button", "disabled", ""),
+    );
     let (a, b) = (p.engine.bounds(inactive).unwrap(), p.engine.bounds(active).unwrap());
     assert_eq!((b.x - (a.x + a.width), b.y), (80.0, a.y), "side by side");
+    let c = p.engine.bounds(disabled).unwrap();
+    assert!((c.x - (b.x + b.width) - 80.0).abs() < 0.01 && c.y == b.y, "side by side: {b:?} {c:?}");
+    assert!(MUTED.contains(&darkest(&p, disabled)), "`disabled` is muted");
+    assert!(darkest(&p, inactive) < 0x50, "`inactive` is not");
     let middle = |r: desen_core::layout::Rect| ((r.x + 4.0) as u32, (r.y + r.height / 2.0) as u32);
     let (x, y) = middle(a);
     assert_eq!(pixel(&p.pixels, x, y), [0xED, 0xED, 0xED, 255], "`inactive` has no fill");
@@ -2579,6 +2609,138 @@ fn tool_button_page_shows_inactive_and_active() {
     };
     assert_eq!(label(inactive), ("Add".to_string(), Some("false".to_string())));
     assert_eq!(label(active), ("Select".to_string(), Some("true".to_string())));
+    assert_eq!(label(disabled), ("Delete".to_string(), Some("false".to_string())));
+}
+
+/// A screen and a template of a test package: the sample project the
+/// playground's `in-use` example holds, whose featured card the
+/// properties-panel page shows selected.
+const SAMPLE: [(&str, &str); 2] = [
+    (
+        "screens/home.dsn",
+        "thing home\n  geometry.size.width: 320\n  layout.distribution.gap: 12\n  layout.distribution.padding: 16\n  \
+         appearance.fill.color: #FFFFFF\n\n  thing title\n    content.text.value: \"Home\"\n    content.text.size: 20\n    \
+         content.text.weight: 600\n\n  thing featured\n    title: \"Featured\"\n    structure.instance: card\n\n  \
+         thing drafts\n    existence.mounted: false\n\n    thing draft\n      title: \"Draft\"\n      \
+         structure.instance: card\n",
+    ),
+    (
+        "templates/card.dsn",
+        "thing card\n  layout.distribution.gap: 4\n  layout.distribution.padding: 12\n  appearance.fill.color: #F2F2F2\n  \
+         appearance.border.radius: 8\n  structure.template: true\n  structure.parameters: { $title: text }\n\n  \
+         thing heading\n    content.text.value: $title\n    content.text.size: 14\n    content.text.weight: 600\n\n  \
+         thing body\n    content.text.value: \"A card of the sample.\"\n    content.text.size: 12\n    \
+         content.text.fill: #6B6B6B\n",
+    ),
+];
+
+/// A row of the properties-panel page's `selected` example, drawn: its
+/// label, its field's text and the text under it, if any.
+fn drawn_row(p: &Direct, path: &str) -> (String, Option<String>, Option<String>) {
+    let tree = p.tree();
+    let root = example("properties-panel", "selected");
+    let at = |part: &str| drawn_identity(&root, &format!("{root}/{path}/.{part}"));
+    let error = p
+        .engine
+        .find(&at("error"))
+        .filter(|&t| p.engine.bounds(t).is_some_and(|b| b.height > 0.0))
+        .map(|t| tree.node(&p.engine.identity(t).unwrap()).name.clone());
+    let field = tree.node(&p.engine.identity(p.engine.find(&at("field")).unwrap()).unwrap());
+    let name = tree.node(&p.engine.identity(p.engine.find(&at("name")).unwrap()).unwrap());
+    (name.name.clone(), field.value.clone(), error)
+}
+
+/// 03 §6: the properties-panel page draws its one example, `selected`: a
+/// small panel in the Properties panel's gray, its title, the Name row and
+/// then its rows, one of them with the reason its command was refused in
+/// red under a red field, and no other row in red.
+#[test]
+fn properties_panel_page_draws_the_selected_example_with_its_rows() {
+    let mut p = Direct::start();
+    let row = p.page_row("properties-panel");
+    p.press(row);
+    p.save("playground-properties-panel-example");
+    assert_eq!(example_names(&p).len(), 1, "one example");
+    assert_eq!(example_name(&p, &example("properties-panel", "selected")).0, "selected");
+    let panel = drawn_in(&p, "properties-panel", "selected", "");
+    let b = p.engine.bounds(panel).unwrap();
+    assert_eq!(b.width, 320.0);
+    assert!(b.height < 400.0, "a small panel: {b:?}");
+    assert_eq!(pixel(&p.pixels, (b.x + 4.0) as u32, (b.y + 4.0) as u32), [0xF7, 0xF7, 0xF7, 255]);
+    let title = drawn_in(&p, "properties-panel", "selected", "title");
+    assert!(glyphs(&p, title, "Properties") > 20, "its title");
+    let rows: Vec<_> = [
+        "name",
+        "row[\"title\"]",
+        "row[\"geometry.size.width\"]",
+        "row[\"appearance.fill.color\"]",
+        "row[\"events.on.<custom-event>\"]",
+        "row[\"structure.template\"]",
+        "row[\"structure.instance\"]",
+    ]
+    .iter()
+    .map(|path| drawn_row(&p, path))
+    .collect();
+    let refusal = "Only the root of a `templates/` file is a template.";
+    let row = |name: &str, value: &str, error: Option<&str>| {
+        (name.to_string(), Some(value.to_string()), error.map(str::to_string))
+    };
+    assert_eq!(
+        rows,
+        [
+            row("Name", "featured", None),
+            row("title", "\"Featured\"", None),
+            row("geometry.size.width", "", None),
+            row("appearance.fill.color", "", None),
+            row("events.on.<custom-event>", "", None),
+            row("structure.template", "true", Some(refusal)),
+            row("structure.instance", "card", None),
+        ]
+    );
+    for path in ["name", "row[\"title\"]", "row[\"structure.instance\"]"] {
+        assert_eq!(
+            red(&p, drawn_in(&p, "properties-panel", "selected", &format!("{path}/.field"))),
+            0,
+            "{path}"
+        );
+    }
+    let refused = "row[\"structure.template\"]";
+    assert!(red(&p, drawn_in(&p, "properties-panel", "selected", &format!("{refused}/.field"))) > 20);
+    assert!(red(&p, drawn_in(&p, "properties-panel", "selected", &format!("{refused}/.error"))) > 20);
+}
+
+/// The properties-panel page's `selected` example is what the running
+/// editor shows for the sample's featured card: its name, its rows in the
+/// panel's order with their texts, and, once `true` is committed in its
+/// `structure.template` row, that text and the reason `run-command` gives
+/// under it.
+#[test]
+fn the_properties_panel_example_is_what_the_editor_shows() {
+    let mut p = Direct::start_with(archive_with(&SAMPLE));
+    let row = p.page_row("home");
+    p.press(row);
+    p.select("screens/home.dsn#home/featured");
+    p.enter("structure.template", "true");
+    let ids = row_ids(&p);
+    let mut real = Vec::new();
+    for id in ["title", "geometry.size.width", "appearance.fill.color", "events.on.<custom-event>"] {
+        real.push((id.to_string(), p.row_value(id), p.error_under(id)));
+    }
+    for id in ["structure.template", "structure.instance"] {
+        real.push((id.to_string(), p.row_value(id), p.error_under(id)));
+    }
+    let name = p.tree().node(NAME_FIELD).value.clone();
+    let order: Vec<&String> = ids.iter().filter(|i| real.iter().any(|(r, ..)| r == *i)).collect();
+    let labels: Vec<&String> = real.iter().map(|(r, ..)| r).collect();
+    assert_eq!(order, labels, "the example keeps the panel's order");
+    assert_eq!(ids[..2], ["Name", "title"], "the argument row first");
+    let row = p.page_row("properties-panel");
+    p.press(row);
+    assert_eq!(drawn_row(&p, "name").1, name);
+    for (id, value, error) in real {
+        assert_eq!(drawn_row(&p, &format!("row{}", key(&id))), (id.clone(), value, error), "{id}");
+    }
+    assert!(p.stored.is_empty());
 }
 
 /// 03 §6: the page-item page shows a `page`, the `current` one,
@@ -2751,7 +2913,7 @@ fn layers_dim_a_thing_with_no_drawn_node() {
         ("sidebar/project-panel/error", true),
         ("sidebar/project-panel/package", false),
         ("sidebar/pages-panel/page", false),
-        ("properties-panel/row", true),
+        ("properties-panel", true),
     ] {
         let at = name(&mut p, path);
         assert_eq!(MUTED.contains(&darkest(&p, at)), dimmed, "{path}");
@@ -2856,7 +3018,7 @@ fn the_playground_page_draws_the_editor_in_use_with_a_sample_project() {
     let panel = drawn_identity(IN_USE, &format!("{IN_USE}/properties-panel"));
     assert!(p.engine.find(&panel).is_none(), "no Properties");
     // The running editor still edits its own package.
-    assert_eq!(sidebar_rows(&p, "pages-panel/page"), 8);
+    assert_eq!(sidebar_rows(&p, "pages-panel/page"), 9);
     assert_eq!(page_rows(&p).iter().filter(|(_, open)| *open).count(), 1);
     assert!(p.stored.is_empty());
 }

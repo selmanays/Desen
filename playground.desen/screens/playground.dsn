@@ -424,8 +424,8 @@ thing playground
         structure.instance: tool-button
 
       thing delete
+        enabled: $picked != none and $picked.depth > 0
         label: "Delete"
-        existence.enabled: $picked != none and $picked.depth > 0
         events.on.press: [
           let $deleted = run-command($document, { op: delete, target: $source }, $source, $open.file),
           if $deleted.refusal == none then [
@@ -436,80 +436,53 @@ thing playground
         ]
         structure.instance: tool-button
 
+  // The Properties panel, shown while something is selected: the edited node's Name row and its rows (schema/00 §17),
+  // with the edited node's arguments and lines as canonical text. The rows' work is the editor's. A row asks for set or
+  // remove on the edited node's argument or line (08 §8.9 item 3); a thing inside an instance is edited in its
+  // template's file (08 §8.2 item 4). A refused command changes nothing and its reason shows under the row. After a
+  // command the selected canvas node stays while it is drawn from the edited thing; otherwise that thing's first canvas
+  // node, or the thing itself, is selected (08 §8.2 item 5). A key row asks for a pending row, which writes its member
+  // once it commits a value.
+  // Renaming a page's root renames its page, whose file is the root's name (08 §8.10 item 5): the Name row's subject
+  // is then the page, by its file. After a rename the renamed thing is selected (08 §8.2 item 5): its canvas node in
+  // the selected node's example and scope, so a thing stays selected in the example and the instance it was selected
+  // in; else its first canvas node, or the thing itself. $example is the index of the drawing that holds the selected
+  // node.
   thing properties-panel
+    name: $edited.name ?? ""
+    refusal: $refusal
+    renamed: $picked.depth == 0 ? $picked.file : $source
+    rows: $rows
+    subject: $source
+    taken: $taken
+    texts: $texts
     existence.mounted: $selection != none
-    geometry.size.width: 320
     geometry.size.height: fill
-    layout.distribution.gap: 4
-    layout.distribution.padding: 8
-    appearance.fill.color: #F7F7F7
-    appearance.border.width.start: 1
-    appearance.border.color: #E3E3E3
-    scroll.scrollable: true
-    scroll.virtualization: true
-
-    thing title
-      layout.distribution.padding.vertical: 4
-      content.text.value: "Properties"
-      content.text.weight: 600
-      content.text.size: 11
-      content.text.fill: #6B6B6B
-      accessibility.role: heading
-
-    // the edited thing's name. Renaming a page's root renames its page, whose file is the root's name (08 §8.10 item
-    // 5): the row's subject is then the page, by its file. After the command the renamed thing is selected (08 §8.2
-    // item 5): its canvas node in the selected node's example and scope, so a thing stays selected in the example and
-    // the instance it was selected in; else its first canvas node, or the thing itself. $example is the index of the
-    // drawing that holds the selected node.
-    thing name
-      key: "Name"
-      kind: name
-      refusal: $refusal != none and $refusal.key == none ? $refusal.message : none
-      shown: $edited.name ?? ""
-      subject: $picked.depth == 0 ? $picked.file : $source
-      events.on.run: [
-        let $example = $selection != none and $selection.canvas ? find-index($canvases, $c -> $c.id == $selection.id or tree-path($c, $n -> $n.id == $selection.id) != none) : none,
-        let $done = run-command($document, event.command, $source, $open.file),
-        if $done.refusal != none then set $refusal = { key: none, message: first($done.diagnostics).message ?? $done.refusal } else [
-          set $refusal = none,
-          set $document = $done.document,
-          set $page = $done.page,
-          let $scope = $selection != none and $selection.canvas ? join(slice(split($selection.id, "/."), 0, -1), "/.") : none,
-          let $drawing = $example == none ? none : get($canvases, [$example]),
-          let $there = $drawing == none ? [] : concat([$drawing], tree-flatten($drawing)),
-          let $node = find($there, $n -> $n.source == $done.selection and $scopes[$n.id] == $scope).id ?? $firsts["{$done.selection}"],
-          set $selection = match { $node != none: { id: $node, canvas: true }, $done.selection != none: { id: $done.selection, canvas: false }, _: none },
-        ],
-      ]
-      structure.instance: property-row
-
-    // the rows of schema/00 §17: the edited instance's argument rows, then the data.schema rows in ontology order,
-    // showing the edited node's written arguments and lines as canonical text; keyed by key text (08 §3.2), so a new
-    // selection keeps the rows. A row asks for set or remove on the edited node's argument or line (08 §8.9 item 3); a
-    // thing inside an instance is edited in its template's file (08 §8.2 item 4). A refused command changes nothing
-    // and its reason shows under the row. After a command the selected canvas node stays while it is drawn from the
-    // edited thing; otherwise that thing's first canvas node, or the thing itself, is selected (08 §8.2 item 5). A key
-    // row asks for a pending row, which writes its member once it commits a value.
-    thing row
-      form: $row.form
-      key: $row.key
-      kind: $row.kind
-      refusal: $refusal != none and $refusal.key == $row.id ? $refusal.message : none
-      shown: $texts[$row.id] ?? ""
-      subject: $source
-      taken: $row.kind == key ? $taken : []
-      events.on.pend: set $pending = concat($pending, [event.key])
-      events.on.run: [
-        let $done = run-command($document, event.command, $source, $open.file),
-        if $done.refusal != none then set $refusal = { key: $row.id, message: first($done.diagnostics).message ?? $done.refusal } else [
-          set $refusal = none,
-          set $pending = filter($pending, $k -> $k != $row.id),
-          set $document = $done.document,
-          set $page = $done.page,
-          let $kept = $selection != none and $selection.canvas and $done.selection != none and $origins[$selection.id] == $done.selection,
-          let $node = $firsts["{$done.selection}"],
-          set $selection = match { $kept: $selection, $node != none: { id: $node, canvas: true }, $done.selection != none: { id: $done.selection, canvas: false }, _: none },
-        ],
-      ]
-      structure.instance: property-row
-      structure.each: $rows as $row key $row.id
+    events.on.edit: [
+      let $done = run-command($document, event.command, $source, $open.file),
+      if $done.refusal != none then set $refusal = { key: event.row, message: first($done.diagnostics).message ?? $done.refusal } else [
+        set $refusal = none,
+        set $pending = filter($pending, $k -> $k != event.row),
+        set $document = $done.document,
+        set $page = $done.page,
+        let $kept = $selection != none and $selection.canvas and $done.selection != none and $origins[$selection.id] == $done.selection,
+        let $node = $firsts["{$done.selection}"],
+        set $selection = match { $kept: $selection, $node != none: { id: $node, canvas: true }, $done.selection != none: { id: $done.selection, canvas: false }, _: none },
+      ],
+    ]
+    events.on.pending: set $pending = concat($pending, [event.key])
+    events.on.rename: [
+      let $example = $selection != none and $selection.canvas ? find-index($canvases, $c -> $c.id == $selection.id or tree-path($c, $n -> $n.id == $selection.id) != none) : none,
+      let $done = run-command($document, event.command, $source, $open.file),
+      if $done.refusal != none then set $refusal = { key: none, message: first($done.diagnostics).message ?? $done.refusal } else [
+        set $refusal = none,
+        set $document = $done.document,
+        set $page = $done.page,
+        let $scope = $selection != none and $selection.canvas ? join(slice(split($selection.id, "/."), 0, -1), "/.") : none,
+        let $drawing = $example == none ? none : get($canvases, [$example]),
+        let $there = $drawing == none ? [] : concat([$drawing], tree-flatten($drawing)),
+        let $node = find($there, $n -> $n.source == $done.selection and $scopes[$n.id] == $scope).id ?? $firsts["{$done.selection}"],
+        set $selection = match { $node != none: { id: $node, canvas: true }, $done.selection != none: { id: $done.selection, canvas: false }, _: none },
+      ],
+    ]
+    structure.instance: properties-panel
