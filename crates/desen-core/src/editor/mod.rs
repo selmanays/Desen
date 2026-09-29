@@ -16,13 +16,15 @@
 //! tokens and free literals. The first value-builder stage adds scoped
 //! reads and typed conditional, list and record drafts (08 §8.6).
 //! Draft choices do not write the document; [`Editor::finish_value`]
-//! returns its completed `set` command. Actions, declarations, lambdas
-//! and other expression forms remain later stages. The selection is a
+//! returns its completed `set` command. Handler drafts also build state
+//! writes and action lists. Other actions, declarations, lambdas and
+//! other expression forms remain later stages. The selection is a
 //! document thing: canvas nodes come with `expand` (08 §9).
 //!
 //! A design that is an editor runs these commands through the language's
 //! `run-command` ([`run_command`], 05 §15.9, 08 §8.1 item 1).
 
+mod actions;
 mod builder;
 mod cover;
 mod facet;
@@ -42,6 +44,7 @@ use crate::syntax::document::Package;
 use crate::syntax::normal::normalize_package;
 use crate::value::Value;
 
+pub use actions::ActionForm;
 pub use builder::{ValueDraft, ValueForm};
 pub use cover::constant as cover_constant;
 pub use facet::{Input, InputKind};

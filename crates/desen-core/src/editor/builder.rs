@@ -4,6 +4,7 @@
 
 use std::rc::Rc;
 
+use super::actions::{self, ActionForm};
 use super::facet::{self, Candidate};
 use super::{Choice, Command, Editor, Input, LineRef, Pick, Rejection};
 use crate::check::{EditorRead, PackageTypes};
@@ -13,13 +14,14 @@ use crate::types::lower::{NameContext, lower_param};
 use crate::types::{Field, Type, TypeEnv, TypeName, assignable};
 use crate::value::Value;
 
-/// The first supported composite value forms. Other expression and
-/// action forms are added to the same option model in later stages.
+/// Structured expressions and actions share one value option model.
+/// Further forms extend this model in later stages.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ValueForm {
     Conditional,
     List,
     Record,
+    Action(ActionForm),
 }
 
 impl ValueForm {
@@ -28,6 +30,7 @@ impl ValueForm {
             Self::Conditional => "<conditional>",
             Self::List => "<list>",
             Self::Record => "<record>",
+            Self::Action(action) => action.label(),
         }
     }
 }
@@ -38,12 +41,15 @@ struct Hole {
     constant: bool,
     test: bool,
     whole: bool,
+    action_item: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 enum Part {
     Hole(Hole),
     Value(Value),
+    ActionTarget(ActionForm),
+    Action { form: ActionForm, target: Value, operand: Box<Part> },
     Conditional { condition: Box<Part>, then: Box<Part>, otherwise: Box<Part> },
     List { item: Hole, items: Vec<Part>, closed: bool },
     Record { fields: Rc<[Field]>, context: Hole, entries: Vec<(Rc<str>, Part)>, closed: bool },
@@ -52,7 +58,8 @@ enum Part {
 impl Part {
     fn complete(&self) -> bool {
         match self {
-            Self::Hole(_) => false,
+            Self::Hole(_) | Self::ActionTarget(_) => false,
+            Self::Action { operand, .. } => operand.complete(),
             Self::Value(_) => true,
             Self::Conditional { condition, then, otherwise } => {
                 condition.complete() && then.complete() && otherwise.complete()
@@ -64,7 +71,8 @@ impl Part {
 
     fn active(&self) -> Option<&Part> {
         match self {
-            Self::Hole(_) => Some(self),
+            Self::Hole(_) | Self::ActionTarget(_) => Some(self),
+            Self::Action { operand, .. } => operand.active(),
             Self::Value(_) => None,
             Self::Conditional { condition, then, otherwise } => {
                 condition.active().or_else(|| then.active()).or_else(|| otherwise.active())
@@ -88,7 +96,8 @@ impl Part {
             return Some(self);
         }
         match self {
-            Self::Hole(_) => Some(self),
+            Self::Hole(_) | Self::ActionTarget(_) => Some(self),
+            Self::Action { operand, .. } => operand.active_mut(),
             Self::Value(_) => None,
             Self::Conditional { condition, then, otherwise } => {
                 if !condition.complete() {
@@ -110,11 +119,13 @@ impl Part {
         match self {
             Self::Hole(_) => hole(),
             Self::Value(value) => value.clone(),
+            Self::ActionTarget(form) => form.value(hole(), hole()),
+            Self::Action { form, target, operand } => form.value(target.clone(), operand.value()),
             Self::Conditional { condition, then, otherwise } => {
                 expr(Node::Cond { test: condition.value(), then: then.value(), otherwise: otherwise.value() })
             }
-            Self::List { items, .. } => {
-                crate::syntax::normal::list_value(items.iter().map(Self::value).collect())
+            Self::List { item, items, .. } => {
+                actions::list(&item.ty, items.iter().map(Self::value).collect())
             }
             Self::Record { entries, .. } => record(entries.iter().map(|(name, p)| (name.clone(), p.value()))),
         }
@@ -184,6 +195,8 @@ impl Editor {
                 parameter.ty
             };
             (ty, false)
+        } else if crate::schema::handler_for_key(&line.key).is_some() {
+            (Type::Action, false)
         } else {
             let (entry, _) = facet::property_entry(&line.key)
                 .ok_or_else(|| Rejection::new("This line needs a later value-builder form."))?;
@@ -202,7 +215,7 @@ impl Editor {
                     crate::check::editor_reads(self.document(), &line.thing.identity())
                 },
                 root_candidates: facet::candidates(self, line),
-                root: Part::Hole(Hole { ty, constant, test: false, whole: true }),
+                root: Part::Hole(Hole { ty, constant, test: false, whole: true, action_item: false }),
             }),
         })
     }
@@ -217,7 +230,7 @@ impl Editor {
         }
         let mut next = draft.clone();
         let types = crate::check::package_types(self.document());
-        apply_pick(&mut Rc::make_mut(&mut next.state).root, pick, &types)?;
+        apply_pick(&mut Rc::make_mut(&mut next.state).root, pick, &types, &draft.state.reads)?;
         Ok(next)
     }
 
@@ -234,7 +247,7 @@ impl Editor {
         let pick = input.read(text)?;
         let mut next = draft.clone();
         let types = crate::check::package_types(self.document());
-        apply_pick(&mut Rc::make_mut(&mut next.state).root, &pick, &types)?;
+        apply_pick(&mut Rc::make_mut(&mut next.state).root, &pick, &types, &draft.state.reads)?;
         if !has_completion(self, &next, &types) {
             return Err(Rejection::new("The literal leaves no valid completion of the draft."));
         }
@@ -299,12 +312,19 @@ fn structural(ty: &Type, types: &PackageTypes) -> Vec<Type> {
 fn form_part(form: ValueForm, hole: &Hole, types: &PackageTypes) -> Option<Part> {
     let child = Hole { whole: false, ..hole.clone() };
     match form {
-        ValueForm::Conditional if !hole.constant => Some(Part::Conditional {
+        ValueForm::Action(form) if hole.ty == Type::Action => Some(Part::ActionTarget(form)),
+        ValueForm::List if hole.ty == Type::Action && !hole.action_item => Some(Part::List {
+            item: Hole { action_item: true, ..child.clone() },
+            items: Vec::new(),
+            closed: false,
+        }),
+        ValueForm::Conditional if !hole.constant && hole.ty != Type::Action => Some(Part::Conditional {
             condition: Box::new(Part::Hole(Hole {
                 ty: Type::Boolean,
                 constant: false,
                 test: true,
                 whole: false,
+                action_item: false,
             })),
             then: Box::new(Part::Hole(child.clone())),
             otherwise: Box::new(Part::Hole(child)),
@@ -331,9 +351,22 @@ fn form_part(form: ValueForm, hole: &Hole, types: &PackageTypes) -> Option<Part>
     }
 }
 
-fn apply_pick(root: &mut Part, pick: &Pick, types: &PackageTypes) -> Result<(), Rejection> {
+fn apply_pick(
+    root: &mut Part,
+    pick: &Pick,
+    types: &PackageTypes,
+    reads: &[EditorRead],
+) -> Result<(), Rejection> {
     let part = root.active_mut().ok_or_else(|| Rejection::new("The draft is already complete."))?;
     match (&mut *part, pick) {
+        (Part::ActionTarget(form), Pick::Value(target)) => {
+            let read = reads
+                .iter()
+                .find(|read| read.value == *target)
+                .ok_or_else(|| Rejection::new("The target is not available in this scope."))?;
+            *part = action_target(*form, read, types)
+                .ok_or_else(|| Rejection::new("The action does not accept this target type."))?;
+        }
         (Part::Hole(_), Pick::Value(value)) => *part = Part::Value(value.clone()),
         (Part::Hole(hole), Pick::Form(form)) => {
             *part = form_part(*form, hole, types)
@@ -350,7 +383,12 @@ fn apply_pick(root: &mut Part, pick: &Pick, types: &PackageTypes) -> Result<(), 
                 .ok_or_else(|| Rejection::new("The record field is unavailable."))?;
             entries.push((field.name.clone(), Part::Hole(Hole { ty: field.ty.clone(), ..context.clone() })));
         }
-        (Part::List { closed, .. }, Pick::Finish) => *closed = true,
+        (Part::List { item, items, closed }, Pick::Finish) => {
+            if item.ty == Type::Action && items.is_empty() {
+                return Err(Rejection::new("Add an action before finishing the list."));
+            }
+            *closed = true;
+        }
         (Part::Record { fields, entries, closed, .. }, Pick::Finish) => {
             if fields.iter().any(|field| {
                 !assignable(&Type::None, &field.ty, types)
@@ -366,6 +404,9 @@ fn apply_pick(root: &mut Part, pick: &Pick, types: &PackageTypes) -> Result<(), 
 }
 
 fn literals(draft: &ValueDraft, hole: &Hole, types: &PackageTypes) -> Vec<Candidate> {
+    if hole.ty == Type::Action {
+        return Vec::new();
+    }
     let mut candidates = if hole.whole {
         draft.state.root_candidates.clone()
     } else {
@@ -378,7 +419,7 @@ fn literals(draft: &ValueDraft, hole: &Hole, types: &PackageTypes) -> Vec<Candid
 }
 
 fn reads(draft: &ValueDraft, hole: &Hole, types: &PackageTypes) -> Vec<Value> {
-    if hole.constant {
+    if hole.constant || hole.ty == Type::Action {
         return Vec::new();
     }
     let mut out = Vec::new();
@@ -406,11 +447,24 @@ fn choices(draft: &ValueDraft, types: &PackageTypes) -> Vec<Choice> {
             out.extend(
                 reads(draft, hole, types).into_iter().map(|value| value_choice(&draft.state.line.key, value)),
             );
-            for form in [ValueForm::Conditional, ValueForm::List, ValueForm::Record] {
+            for form in [ValueForm::Conditional, ValueForm::List, ValueForm::Record]
+                .into_iter()
+                .chain(ActionForm::ALL.map(ValueForm::Action))
+            {
                 if form_part(form, hole, types).is_some() {
                     out.push(Choice { label: form.label().to_string(), pick: Pick::Form(form) });
                 }
             }
+        }
+        Some(Part::ActionTarget(form)) => {
+            out.extend(
+                draft
+                    .state
+                    .reads
+                    .iter()
+                    .filter(|read| form.operand(&read.ty, types).is_some())
+                    .map(|read| value_choice(&draft.state.line.key, read.value.clone())),
+            );
         }
         Some(Part::List { .. }) => {
             out.push(Choice { label: "add item".to_string(), pick: Pick::AddItem });
@@ -460,12 +514,18 @@ fn offered_choices(
         let possible = match &choice.pick {
             Pick::Input(input) => facet::samples(input).into_iter().any(|value| {
                 let mut next = draft.clone();
-                apply_pick(&mut Rc::make_mut(&mut next.state).root, &Pick::Value(value), types).is_ok()
+                apply_pick(
+                    &mut Rc::make_mut(&mut next.state).root,
+                    &Pick::Value(value),
+                    types,
+                    &draft.state.reads,
+                )
+                .is_ok()
                     && has_completion(editor, &next, types)
             }),
             pick => {
                 let mut next = draft.clone();
-                apply_pick(&mut Rc::make_mut(&mut next.state).root, pick, types).is_ok()
+                apply_pick(&mut Rc::make_mut(&mut next.state).root, pick, types, &draft.state.reads).is_ok()
                     && has_completion(editor, &next, types)
             }
         };
@@ -504,6 +564,16 @@ fn completions(
 ) -> bool {
     match part {
         Part::Value(value) => accept(value.clone()),
+        Part::Hole(hole) if hole.ty == Type::Action => ActionForm::ALL
+            .into_iter()
+            .any(|form| completions(draft, &Part::ActionTarget(form), types, seen, accept)),
+        Part::ActionTarget(form) => draft.state.reads.iter().any(|read| {
+            action_target(*form, read, types)
+                .is_some_and(|part| completions(draft, &part, types, seen, accept))
+        }),
+        Part::Action { form, target, operand } => {
+            completions(draft, operand, types, seen, &mut |value| accept(form.value(target.clone(), value)))
+        }
         Part::Hole(hole) => {
             for candidate in literals(draft, hole, types) {
                 let values = match candidate {
@@ -551,16 +621,18 @@ fn completions(
             },
         ),
         Part::List { item, items, closed } => {
-            if parts(draft, items, types, seen, &mut Vec::new(), &mut |values| {
-                accept(crate::syntax::normal::list_value(values))
-            }) {
+            if (item.ty != Type::Action || !items.is_empty())
+                && parts(draft, items, types, seen, &mut Vec::new(), &mut |values| {
+                    accept(actions::list(&item.ty, values))
+                })
+            {
                 return true;
             }
             if !closed {
                 let mut next = items.clone();
                 next.push(Part::Hole(item.clone()));
                 return parts(draft, &next, types, seen, &mut Vec::new(), &mut |values| {
-                    accept(crate::syntax::normal::list_value(values))
+                    accept(actions::list(&item.ty, values))
                 });
             }
             false
@@ -618,4 +690,21 @@ pub(crate) fn additional(editor: &Editor, line: &LineRef) -> Vec<Choice> {
         })
         .collect();
     offered_choices(editor, &draft, &types, choices)
+}
+
+fn action_target(form: ActionForm, read: &EditorRead, types: &PackageTypes) -> Option<Part> {
+    Some(match form.operand(&read.ty, types)? {
+        Some(ty) => Part::Action {
+            form,
+            target: read.value.clone(),
+            operand: Box::new(Part::Hole(Hole {
+                ty,
+                constant: false,
+                test: false,
+                whole: false,
+                action_item: false,
+            })),
+        },
+        None => Part::Value(form.value(read.value.clone(), Value::None)),
+    })
 }

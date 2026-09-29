@@ -75,6 +75,8 @@ Runtime, layout, text, renderer ve shell ise alt kümedir: playground'un kendi `
 
 Genel Rust editor API'si mevcut komut ve seçenek modelini genişletir: `begin_value`, `Query::ValuePart`, `choose_value`, literal giriş için `complete_value_input` ve son `finish_value`. Record, liste ve koşul taslakları tipli parçalarla kurulur; gerekli alanlar açıkça doldurulur ve belge yalnız tamamlanmış `Command::Set` uygulanınca değişir. Seçenekleri tamamlanabilirlik tanıklarıyla kontrol etmek taslağa değer yazmaz. Lexical okumalar mevcut checker kapsamından gelir; static ve `none` kuralları korunur.
 
+Handler değerleri aynı API ile `set`, boolean `toggle`, açık miktarlı `increment` ve action listesi olarak kurulur. Tasarımcı lexical yazma hedefini seçer; operand hedefin tipine göre aynı değer kurucusuyla sorulur. Readonly hedefler ve geçersiz tamamlamalar gerçek checker ile elenir. Tek action bare yazılır; boş veya doğrudan iç içe action listesi sunulmaz. Event payload erişimi, diğer action’lar, declaration ve key kurma sonraki dilimlerdir.
+
 Bu başlangıç Desen arayüz köprüsünü veya bütün §8.6 ifade/action/declaration türlerini tamamlamaz. Mevcut playground ve kendini kurma testleri referans olarak korunur. Aşamaların durumu [MVP2 planındadır](mvp-2.md).
 
 ## Property'ler
