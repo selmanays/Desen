@@ -3203,13 +3203,13 @@ fn the_editors_layout_settles_in_every_frame() {
         // The frames of the step, until nothing is due; a layout carried
         // over asks for the next frame, so one that never settles asks for
         // every frame.
-        let settled = (0..60).any(|_| {
+        let settled = (0..200).any(|_| {
             let out = p.tick();
             out.frame.is_none() && out.schedule.due.is_none() && !out.schedule.vsync
         });
         let count = p.reported.iter().filter(|code| *code == "R7205").count();
-        if count > 0 {
-            let settled = if settled { "" } else { ", and still carrying over" };
+        if count > 0 || !settled {
+            let settled = if settled { "" } else { ", and still not settled" };
             carried.push(format!("{label}: {count} frames{settled}"));
         }
         p.reported.clear();
@@ -3292,5 +3292,9 @@ fn the_editors_layout_settles_in_every_frame() {
         step(&mut p, format!("open {page}"));
         gestures(&mut p, &mut step, &page);
     }
-    assert!(carried.is_empty(), "frames carried layout over (R7205):\n{}", carried.join("\n"));
+    assert!(
+        carried.is_empty(),
+        "frames carried layout over (R7205) or never settled:\n{}",
+        carried.join("\n")
+    );
 }
