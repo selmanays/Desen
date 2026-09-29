@@ -206,10 +206,15 @@ fn choice_value(choice: &Choice) -> Value {
             value = v.clone();
             "value"
         }
+        Pick::Read(v) => {
+            value = v.clone();
+            "read"
+        }
         Pick::Form(f) => {
             form = record([(
                 "kind",
                 Value::text(match f {
+                    ValueForm::Read => "read",
                     ValueForm::Conditional => "conditional",
                     ValueForm::List => "list",
                     ValueForm::Record => "record",

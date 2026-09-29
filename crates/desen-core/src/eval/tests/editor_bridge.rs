@@ -373,3 +373,60 @@ fn an_authored_consumer_constructs_state_actions_that_execute_as_a_list() {
     assert_eq!(runtime.state(&mut host, root, "flag"), Some(Value::Boolean(true)));
     assert!(runtime.take_diagnostics().is_empty());
 }
+
+#[test]
+fn an_authored_consumer_replays_scoped_reads_events_and_branch_guards() {
+    let files = vec![
+        ("package.dsn".into(), b"desen 1\n\npackage test/reads-consumer\n  version: \"0.0.0\"\n  engine: \"1.0\"\n  entry: consumer\n".to_vec()),
+        ("pages/consumer.dsn".into(), include_bytes!("fixtures/editor-reads.dsn").to_vec()),
+    ];
+    let (package, diagnostics) = crate::check::check_files(&files);
+    assert!(!diagnostics.iter().any(|d| d.is_error()), "{diagnostics:#?}");
+    use crate::runtime::{Event, LaunchOptions, NoHost, Payload, Runtime, TaskKind};
+    let mut consumer = Runtime::new(&package.unwrap()).unwrap();
+    let mut host = NoHost;
+    consumer.launch(&mut host, LaunchOptions::headless(7, 0.0));
+    assert!(consumer.take_diagnostics().is_empty());
+    let root = consumer.find("screens/consumer.dsn#consumer").unwrap();
+    assert_eq!(consumer.state(&mut host, root, "refusal"), Some(Value::None));
+    let edited = consumer.state(&mut host, root, "edited").unwrap();
+    let written = written_value(&edited).unwrap();
+    let target = &written.package.pages["home"].trees[0].things[1];
+    for (key, source) in [
+        ("lifecycle.mount", "set $read = $prefs.title"),
+        ("interaction.keyboard.key(\"Enter\", press)", "set $label = event.key"),
+        ("interaction.pointer.click", "set $label = $maybe ? $maybe.title : \"missing\""),
+    ] {
+        assert_eq!(
+            crate::syntax::format_value(key, &target.property(key).unwrap().value, true).unwrap(),
+            source
+        );
+    }
+    let mut runtime = Runtime::new(&written.package).unwrap();
+    runtime.launch(&mut host, LaunchOptions::headless(7, 0.0));
+    let root = runtime.find("screens/home.dsn#home").unwrap();
+    let target = runtime.find("screens/home.dsn#home/target").unwrap();
+    assert_eq!(runtime.state(&mut host, root, "read"), Some(text("hello")));
+    runtime.dispatch_event(
+        &mut host,
+        TaskKind::Input { activation: true },
+        1.0,
+        target,
+        &Event::Ontology {
+            path: "interaction.keyboard.key",
+            filters: vec![(Rc::from("name"), text("Enter")), (Rc::from("phase"), Value::symbol("press"))],
+        },
+        &Payload::record(record(&[("key", text("Enter")), ("phase", Value::symbol("press"))])),
+    );
+    assert_eq!(runtime.state(&mut host, root, "label"), Some(text("Enter")));
+    runtime.dispatch_event(
+        &mut host,
+        TaskKind::Input { activation: true },
+        2.0,
+        target,
+        &Event::ontology("interaction.pointer.click").unwrap(),
+        &Payload::none(),
+    );
+    assert_eq!(runtime.state(&mut host, root, "label"), Some(text("present")));
+    assert!(runtime.take_diagnostics().is_empty());
+}
