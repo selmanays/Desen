@@ -465,8 +465,10 @@ fn the_human_short_run_is_cut_from_the_script() {
     if std::env::var_os("DESEN_WRITE_HUMAN_RUN").is_some() {
         std::fs::write(&doc_path, format!("{}{written}{}", &doc[..start], &doc[end..])).unwrap();
     } else {
+        // Completion marks belong to the human run; the steps must still match exactly.
+        let unchecked = doc[start..end].replace(". [X] ", ". [ ] ").replace(". [x] ", ". [ ] ");
         assert!(
-            doc[start..end] == written,
+            unchecked == written,
             "{HUMAN_RUN} is not the short run's checklist; write it with DESEN_WRITE_HUMAN_RUN=1"
         );
     }

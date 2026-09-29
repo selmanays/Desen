@@ -2,7 +2,7 @@
 
 Son güncelleme: 2026-09-29
 
-İlk MVP, tamamen Desen diliyle yazılmış bir playground'dur: bir infinite canvas, bir toolbar, Project, Pages ve Layers panelleri ve bir Properties paneli. Amaç gerçek bir ürün tasarlamak değil, mimarinin uçtan uca çalıştığını görmek:
+İlk MVP, tamamen Desen diliyle yazılmış bir playground'dur: bir infinite canvas, bir toolbar, Project, Pages, Templates ve Layers panelleri ve bir Properties paneli. Bir tasarımcı veya ajan, bu editörün tasarlanabilir arayüzünü ve davranışlarını editörün içinde yeniden kurabilmelidir. Böylece mimarinin uçtan uca çalıştığı görülür:
 - thing'lerin sadece property'lerle her şeye dönüşebildiğini,
 - engine'in bunu çalıştırdığını,
 - editor'ün kendisinin de Desen'le yazıldığını.
@@ -13,19 +13,7 @@ UX'e odaklanılmaz; önce çalıştığı görülür, UX sonra iyileştirilir.
 
 ## Ekran
 
-```
-┌──────────────────────┬──────────────────────────────────┬────────────────┐
-│ Pages  +Screen +Tem… │                                  │ Properties     │
-│ pages/layer-row… │                                  │ Name   [name]  │
-│ pages/playground… ×│   canvas: açık page'in çizimi    │ path   [value] │
-│ …                    │                                  │ …              │
-├──────────────────────┤                                  │                │
-│ Layers               │                                  │                │
-│ playground           │    ┌─────────────────────┐       │                │
-│   sidebar            │    │ Add  Select  Delete │       │                │
-│   …                  │    └─────────────────────┘       │                │
-└──────────────────────┴──────────────────────────────────┴────────────────┘
-```
+Solda Project, Pages, Templates ve Layers bulunur. Pages bağımsız page'leri, Templates tekrar kullanılabilir tanımları, Layers açık çalışma alanının Thing ağacını listeler. Ortada sonsuz canvas ve altında Add, Select, Delete toolbar'ı vardır. Bir Thing seçilince sağda Properties açılır.
 
 ## Kurallar
 
@@ -34,14 +22,14 @@ UX'e odaklanılmaz; önce çalıştığı görülür, UX sonra iyileştirilir.
 - Uygulamanın tanımladığı hiçbir keyboard shortcut yoktur; her işlem pointer ile yapılır. Engine'in evrensel davranışları shortcut sayılmaz: metin seçmek, Tab ile focus değiştirmek, input içinde kopyalamak ve tümünü seçmek, platformun scroll ve zoom gesture'ları ([decisions.md](decisions.md) #15).
 - Modal, dialog, ayrı pencere, toggle ve dropdown yoktur.
 - Tasarımcının Desen dilini görmemesi ilkesi geçerlidir. MVP'de değerlerin Desen yazımıyla gösterilmesi geçicidir; tasarımcı dostu arayüz sonra gelecek.
-- Backend yoktur, contract boştur.
+- Editörün backend'i, yayınlama ve binding kurulum arayüzü bu aşamada yoktur; contract boştur. Engine ve Desen mimarisinin temel mekanizmaları editörü çalıştırır.
 - Editor hiçbir şey saklamaz. Belge (`$document`) sıradan bir `state.local`'dır ve `state.persistence`'ı yoktur; yeniden açılış package'ı dosyalarından yeniden açar. Bunun için ayrı bir kod yoktur. Kaydetme ve publish sonraki aşamalardır.
 - Çalışan editor yüklediği programı çalıştırır. Açık projeyi düzenlemek onun verisini değiştirir, kendisini değiştirmez ([decisions.md](decisions.md) #9); kendi package'ı açıkken de böyledir.
 
 **Açılış**
 - Proje açmak çalışan editor'ün yaptığı bir iştir, tasarımın bir özelliği değildir. Bugün çalışan playground açılışta kendi package'ını açar: `lifecycle.mount`'ta `$document`'a `parse-package(self.data.package.files).document`'ı yazar ([language/05](language/05-expressions-types-functions.md) §15.9). O ana kadar `$document` boş bir package'tır. Başka projeler ileride bir Open Project özelliğiyle açılacak.
 - New project, kutudaki kimlikle boş bir taslak başlatır: `package.dsn` ve yalnızca `page page-1` taşıyan `pages/page-1.dsn`. Screen, entry ve otomatik root yoktur. Yenilemek editor'ün kendi package'ını yeniden açar.
-- Kurucu açılışta şunu görür: solda Project paneli, package'ın dokuz page'i ve açık page'in katmanları; ortada canvas'ta editor'ün kendi tasarımı, yani aynı sidebar, aynı paneller ve aynı toolbar, iki örneğiyle: `empty` ve yanında `in-use`; sağda henüz hiçbir şey, çünkü seçim yoktur.
+- Kurucu açılışta şunu görür: solda Project paneli, Pages'te `playground` page'i, Templates'te sekiz bağımsız tanım ve Layers'ta açık page'in katmanları; ortada canvas'ta editor'ün kendi tasarımı, yani aynı sidebar, aynı paneller ve aynı toolbar, iki örneğiyle: `empty` ve yanında `in-use`; sağda henüz hiçbir şey, çünkü seçim yoktur.
 - Açılışta manifest'in `entry` screen'inin bulunduğu page açıktır; entry yoksa ada göre ilk page, page yoksa hiçbiri ([language/08](language/08-document-editor.md) §8.2 madde 2).
 - Canvas'ta hiçbir şey çalışmaz ([language/08](language/08-document-editor.md) §9.1 madde 3), bu yüzden canvas'ta çizilen editor proje açmaz: `empty` örneğinde Pages ve Layers panelleri de canvas'ı da boştur. `in-use` örneğinin state'i küçük bir örnek proje (bir `home` screen'i ve bir `card` template'i) tutar; çizilen editor Pages'te ve Layers'ta onu, canvas'ında `home`'u gösterir. Şimdilik hiçbir şey seçili değildir ve Properties paneli çizilmez, çünkü seçimle çizilen panel editörü zamanlama kapılarının ötesine yavaşlatıyordu; seçili hal, her scroller ekran dışını ayıklayınca ([performance.md](performance.md) yol haritası, adım 4) geri gelir. Panelin tasarımı kendi template çalışma alanında, `properties-panel`'in `selected` örneğinde görünür. Bu bir sunumdur, bir eylem değildir: hiçbir şey çalışmaz ve hiçbir şey açılmaz ([language/03](language/03-things.md) §6 madde 8). Örnek proje editor'ün kendi package'ı değildir, bu yüzden çizim kendini tekrar etmez. Çizilen tasarım hiçbir package dosyası okumadığı için proje açan statik bir değer de canvas'ta proje açmaz. İçinde proje açabilecek tek şey canlı çalışan bir önizlemedir ([language/08](language/08-document-editor.md) §10); o bu aşamada yoktur.
 
@@ -137,9 +125,9 @@ MVP 1 iki koşulla başarılıdır:
 
 Durum:
 - (1)'in arayüzle kurulumu testle kanıtlandı. `the_playground_rebuilds_itself_through_its_own_ui` betiği çalışan playground'da sadece girdilerle oynatır; `the_rebuilt_playground_browses_like_the_original` kurulan editor'ün aynı gezindiğini, `the_rebuilt_playground_rebuilds_itself` kendini aynı karelerle yeniden kurduğunu gösterir.
-- Zamanlama kapıları `scripts/check.sh`'ta değildir. Hedefler: seçim değişimi ≤ 16 ms, commit ≤ 50 ms, playground'u yeniden açmak ≤ 100 ms. Linux container'da (release) seçim değişimi 8,7 ms, yeniden açmak 29 ms, commit 62 ms'dir; commit hedefin üstündedir.
-- Çizilen editor'ün seçili hali (Properties'i çizilmiş bir örnek) zamanlama yüzünden şimdilik yoktur; scroller'lar ekran dışını ayıklayınca ([performance.md](performance.md) yol haritası, adım 4) geri gelir. Bu, lead'in kararıdır ve kurucunun onayını bekler.
-- Canlı ajan koşusu, insan koşusu ve (2) kurucunun gözden geçirmesini bekler: [mvp1-human-run.md](mvp1-human-run.md).
+- Zamanlama kapıları `scripts/check.sh`'ta değildir. Hedefler: seçim değişimi ≤ 16 ms, commit ≤ 50 ms, playground'u yeniden açmak ≤ 100 ms. Son ekran ortamı düzeltmesinden sonra Mac'te release ölçümleri sırasıyla 5,24 ms, 42,19 ms ve 21,99 ms'dir; üç kapı da geçti.
+- Çizilen editor'ün seçili hali (Properties'i çizilmiş bir örnek) zamanlama yüzünden şimdilik yoktur; scroller'lar ekran dışını ayıklayınca ([performance.md](performance.md) yol haritası, adım 4) geri gelir. Kurucu bu mevcut hali 29 Eylül görsel kontrolünde doğruladı.
+- 29 Eylül 2026: kurucu 58 adımlık kısa koşuyu ve 18 görsel kontrolü tamamladı, hata bildirmedi. Canlı ajan da 8000'de boş projeden `tool-button`'ı üç örneğiyle ve toolbar'ı üç instance'ıyla arayüzden kurdu; canvas seçimini ve instance parametresi değişikliğini doğruladı. Canlı denemenin kapsamı kısa kurulumdur; tam editörün yeniden kurulması yukarıdaki otomatik testlerle kanıtlanır. Kayıt: [mvp1-human-run.md](mvp1-human-run.md).
 
 ## Neyi kanıtlar
 
