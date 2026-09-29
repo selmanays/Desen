@@ -309,3 +309,7 @@ Tasarım [performance.md](performance.md)'dedir.
 **Soru/karar.** Eksik property ilişkisi engine tarafından uyarı olarak bildirilmeli. Diagnostic penceresini açtırmak için özel yama veya editöre ek özellik istenmiyor.
 
 **Sınır.** Doğrulama genel property ilişkisine dayanır; mevcut diagnostic akışı kullanılır. Eksik tasarım değeri otomatik tamamlanmaz. MVP2 öncesi düzeltmelerden sonra web ve macOS MVP1 doğrulanır; devam için kurucunun onayı beklenir. Git/GitHub çalışma dalında senkron tutulur.
+
+### Yerleşimde tanımsız etki ile zorunlu değer ayrımı — yanıt bekliyor
+
+Padding hiç yazılmadığında padding etkisi uygulanmayacak mı, yoksa Thing’in yerleşebilmesi için açıkça `padding: 0` da mı gerekecek? Öneri: atanmamış değer atanmamış kalır; yalnız etkin özelliğin zorunlu ilişkisi eksikse uyarı verir. Bu seçim her Thing’in gerekli alanlarını etkilediği için kurucuya soruldu. Henüz kabul edilmiş bir karar değildir. Varsayılan kaldırma taslağı ayrı tutuluyor; çalışan branch’e tamamlanmış düzeltme olarak eklenmedi.

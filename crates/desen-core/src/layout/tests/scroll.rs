@@ -282,6 +282,42 @@ fn virtual_list(scene: &mut Scene, count: usize, offset: f64) -> (NodeId, Vec<No
 }
 
 #[test]
+fn measuring_a_visible_virtual_item_measures_its_nested_copies() {
+    let mut scene = Scene::new(800.0, 600.0);
+    let root = scene.root(Style::DEFAULT);
+    let scroller = scene.add(root, Style { scroll: Some(Scroll::default()), ..sized(px(300.0), px(200.0)) });
+    let mut parent = scroller;
+    let mut nested = Vec::new();
+    for _ in 0..6 {
+        let first = scene.add(parent, Style { each_group: Some(7), ..Style::DEFAULT });
+        scene.add(first, sized(px(20.0), px(10.0)));
+        parent = scene.add(parent, Style { each_group: Some(7), ..Style::DEFAULT });
+        nested.push(parent);
+    }
+    scene.add(parent, sized(px(20.0), px(10.0)));
+    let settled = (0..3).any(|_| !scene.run().unsettled);
+    assert!(settled, "nested estimates must not consume a pass per tree level");
+    assert_close(scene.frame(nested[0]).height, 60.0);
+}
+
+#[test]
+fn an_empty_virtual_item_can_grow_after_its_content_changes() {
+    let mut scene = Scene::new(800.0, 600.0);
+    let (scroller, rows, inners) = virtual_list(&mut scene, 2, 0.0);
+    scene.style(scroller).align_children = Alignment::Start;
+    scene.style(inners[1]).width = px(0.0);
+    scene.run();
+    scene.run();
+    assert_close(scene.frame(rows[1]).width, 0.0);
+    scene.style(inners[1]).width = px(10.0);
+    scene.run();
+    scene.run();
+    assert!(!scene.layout.node(rows[1]).unwrap().culled);
+    assert_close(scene.frame(rows[1]).height, 50.0);
+    assert!(scene.layout.laid_out_last(&scene.tree, inners[1]));
+}
+
+#[test]
 fn scrollers_cull_each_copies_without_a_design_setting() {
     let mut scene = Scene::new(800.0, 600.0);
     let (scroller, rows, inners) = virtual_list(&mut scene, 1000, 0.0);

@@ -782,11 +782,32 @@ impl<'a> Solver<'a> {
         if !self.is_virtual_item(id) || self.info(id).live {
             return None;
         }
-        if let Some(measured) = self.nodes.get(id as usize).and_then(|n| n.measured) {
-            return Some(measured);
+        // A real measurement must include real sizes throughout that item's
+        // domain. Otherwise nested estimates need one pass per tree level.
+        // An inner scroller starts a new domain and keeps its own estimates.
+        let domain = self.info(id).virt;
+        let mut parent = self.tree.parent(id);
+        let mut within_live = false;
+        while let Some(node) = parent {
+            if self.info(node).virt != domain {
+                break;
+            }
+            if self.is_virtual_item(node) && self.info(node).live {
+                within_live = true;
+                break;
+            }
+            parent = self.tree.parent(node);
         }
-        if let Some(average) = self.group_average(id) {
-            return Some(average);
+        if !within_live {
+            // An empty estimate cannot establish that content is outside
+            // the window: after an edit that content may have grown.
+            let usable = |size: &Size| size.width > 0.0 && size.height > 0.0;
+            if let Some(measured) = self.nodes.get(id as usize).and_then(|n| n.measured).filter(usable) {
+                return Some(measured);
+            }
+            if let Some(average) = self.group_average(id).filter(usable) {
+                return Some(average);
+            }
         }
         if let Some(info) = self.info_mut(id) {
             info.live = true;

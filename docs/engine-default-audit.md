@@ -1,6 +1,8 @@
 # MVP2 öncesi: engine varsayılanları incelemesi
 
-Tarih: 2026-09-29 · Durum: mimari hata raporu; düzeltme uygulanmadı
+Tarih: 2026-09-29 · Durum: mimari hata raporu; varsayılan düzeltmesi henüz tamamlanmadı
+
+Sayım ilk inceleme anını kaydeder. Sonraki otomatik ayıklama düzeltmesinde yalnız `scroll.virtualization` kaldırıldı; bu, aşağıdaki varsayılanların giderildiği anlamına gelmez.
 
 ## 1. Kesin mimari karar
 

@@ -1,5 +1,6 @@
 # Property girişleri: sınıflandırma ve tasarım kararları
 
+> Envanter sayıları ilk inceleme anına aittir. Sonraki tek kaldırma, kurucunun onayladığı `scroll.virtualization` oldu; güncel şemada 791 kayıt var. Varsayılan düzeltmesi tamamlandığında katalog yeniden sayılacak.
 Tarih: 2026-09-29 · Durum: uygulama öncesi inceleme ve öneri
 
 Amaç, tasarımcının her property’yi hangi kontrolle düzenleyebileceğini belirlemek. **Değerin tipi, nereden geldiği ve başka property’lerle ilişkisi ayrı bilgilerdir.** Bir boolean alan da koşulla hesaplanabilir; doğru tipte bir değer de eksik bir yapılandırmanın parçası olabilir.

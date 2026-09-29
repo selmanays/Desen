@@ -314,7 +314,7 @@ package acme/canvas
 6. **Hit-test:** Event, pointer'ın altındaki en üstteki thing'e gider; transform, clipping ve `interaction.pointer.passthrough` hesaba katılır. Event `stop` edilmedikçe ancestor'lara yükselir.
 7. **Keyed identity:** `structure.each` ile üretilen thing'ler item'ın key'ine (`type Node key id`) bağlıdır. Collection değişince var olan thing'ler yeniden yaratılmaz, state'leri kaybolmaz.
 8. **Undo:** `state.history` bir kullanıcı eylemini tek adım olarak kaydeder; press'ten release'e bir drag'in tamamı tek adımdır. mod+z ve mod+shift+z `state.history`'nin kendi tuşlarıdır (C19); tasarım onlar için satır yazmaz.
-9. **Culling:** Her scroller’da viewport'un dışındaki node'lar layout'a ve çizime girmez; mount'lu kalırlar.
+9. **Culling:** Her scroller’da S7 kapsamındaki `each` kopyalarından pencere dışında kalanlar layout'a ve çizime girmez; mount'lu kalırlar.
 10. **Headless test:** Press, drag, release → `$document`'te yeni node var mı; marquee → `$selection` doğru mu; undo → önceki hal geldi mi. Package test dosyaları language 1'in dışındadır; senaryolar kaydedilmiş message stream'ler olarak engine'in Rust test suite'inde oynatılır.
 
 ## Renderer ilkeleri

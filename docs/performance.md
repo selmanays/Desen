@@ -4,7 +4,7 @@ Son güncelleme: 2026-09-29
 
 İlke [decisions.md](decisions.md) #18'dedir: engine sadece görüneni ve değişeni hesaplar, tasarımcı hiçbir performans ayarı yapmaz. Bu doküman ilkenin nasıl gerçekleneceğini söyler. Kabul edilmiş bir tasarımdır; spec değişiklikleri engine'le birlikte, yol haritasının adımlarında girer. O zamana kadar geçerli kurallar spec'tekilerdir.
 
-29 Eylül düzeltmesi: mevcut S7 ayıklaması bütün scroller’larda otomatik çalışır; `scroll.virtualization` şemadan kaldırıldı. Bu değişiklik aşağıdaki boyut ağacını, tembel mount önbelleğini veya yeni semantics biçimini tamamlamaz. Mevcut `each` kapsamı ve mount yaşamı korunur.
+29 Eylül düzeltmesi: mevcut S7 ayıklaması bütün scroller’larda otomatik çalışır; `scroll.virtualization` şemadan kaldırıldı. Bu değişiklik aşağıdaki boyut ağacını, tembel mount önbelleğini veya yeni semantics biçimini tamamlamaz. Mevcut `each` kapsamı ve mount yaşamı korunur. Boş ölçüden sonra büyüyen içerik yeniden ölçülür; görünen bir kopyanın gerçek ölçümü aynı kapsamdaki iç içe kopyaları da içerir. Böylece her ağaç seviyesi için yeni layout pass’i gerekmez.
 
 ## Neden
 
