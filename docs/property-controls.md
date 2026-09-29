@@ -1,11 +1,11 @@
 # Property girişleri: sınıflandırma ve tasarım kararları
 
-> Güncel sayılar çalışma dalındaki 791 şema kaydına aittir. Tek kaldırma, kurucunun onayladığı `scroll.virtualization` oldu.
+> Güncel sayılar çalışma dalındaki 797 şema kaydına aittir. Tek kaldırma, kurucunun onayladığı `scroll.virtualization` oldu.
 Tarih: 2026-09-29 · Durum: güncel envanter ve MVP2 kontrol önerileri
 
 Amaç, tasarımcının her property’yi hangi kontrolle düzenleyebileceğini belirlemek. **Değerin tipi, nereden geldiği ve başka property’lerle ilişkisi ayrı bilgilerdir.** Bir boolean alan da koşulla hesaplanabilir; doğru tipte bir değer de eksik bir yapılandırmanın parçası olabilir.
 
-- [Tam katalog](property-catalog.md): 23 domain, parent–child sırasıyla bütün 791 şema kaydı; tip, kontrol, seçenek, aralık ve bağlam kısıtları.
+- [Tam katalog](property-catalog.md): 23 domain, parent–child sırasıyla bütün 797 şema kaydı; tip, kontrol, seçenek, aralık ve bağlam kısıtları.
 - [Property ilişkileri](property-relationships.md): etkinleşme, birlikte gereken alanlar, çakışmalar, değer kaynağı ve engine kontrolü. Border örneği burada.
 - [Engine varsayılanları raporu](engine-default-audit.md): mevcut default/fallback yolları ve MVP2 öncesi düzeltme kapsamı.
 
@@ -27,9 +27,9 @@ Tipler ve kurallar [normatif şemadan](language/schema/00-model.md) alınmışt�
 | `declaration` | 7 | State, parametre, özel event ve veri bağlantısı bildirim formları. |
 | `construct` | 71 | Dil/yapı işlemleri. Yalnız `structure.each` property satırı olarak yazılır. |
 | `value` | 6 | Uygun değer alanındaki sabit seçenek; bağımsız property değildir. |
-| `function` | 100 | İfade kurucusunda fonksiyon ve tipli argümanları. |
+| `function` | 106 | İfade kurucusunda fonksiyon ve tipli argümanları. |
 | `request` | 11 | Eylem kurucusunda sistem isteği ve tipli parametreleri. |
-| **Toplam** | **791** | **399 kayıt satırla atanabilir; bu sayı kısayol, olay ve bildirimleri de içerir.** |
+| **Toplam** | **797** | **399 kayıt satırla atanabilir; bu sayı kısayol, olay ve bildirimleri de içerir.** |
 
 Örnek: `geometry.position` bir tek seçim alanıdır. `relative`, `absolute`, `fixed`, `sticky` onun değerleridir. `geometry.position.sticky.edges` ise sticky seçiminin altındaki gerçek yapılandırma alanıdır.
 

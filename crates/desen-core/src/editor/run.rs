@@ -111,7 +111,7 @@ fn optional_text<'v>(value: Option<&'v Value>, what: &str) -> EvalResult<Option<
 
 /// The editor with `page` open, when it names a page of the document;
 /// otherwise with the launch page open (08 §8.2 item 2).
-fn opened(editor: Editor, page: Option<&str>) -> Editor {
+pub(super) fn opened(editor: Editor, page: Option<&str>) -> Editor {
     let Some(page) = page.and_then(Page::from_file) else { return editor };
     match editor.apply(&Command::Open(page)) {
         Ok(opened) => opened,
@@ -121,7 +121,7 @@ fn opened(editor: Editor, page: Option<&str>) -> Editor {
 
 /// The editor with `selection` selected, when it names a thing of the
 /// document; otherwise with nothing selected.
-fn selected(editor: Editor, selection: Option<&str>) -> Editor {
+pub(super) fn selected(editor: Editor, selection: Option<&str>) -> Editor {
     let Some(thing) = selection.and_then(ThingRef::from_identity) else { return editor };
     match editor.apply(&Command::Select(Some(thing))) {
         Ok(selected) => selected,

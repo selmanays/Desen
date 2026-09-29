@@ -1,0 +1,329 @@
+//! The same typed editor choices reached through ordinary Desen functions.
+
+use super::*;
+use crate::editor::{Editor, LineRef, Page, Query, ThingRef as DocumentThing};
+use crate::eval::package_map::written_value;
+
+fn eval(vars: &[(&str, Value)], source: &str) -> Value {
+    let mut env = FakeEnv::new();
+    for (name, value) in vars {
+        env.vars.insert(name.to_string(), value.clone());
+    }
+    run_in(&mut env, source).unwrap_or_else(|e| panic!("{source}: {e:?}"))
+}
+
+fn field(value: &Value, name: &str) -> Value {
+    let Value::Record(record) = value else { panic!("not a record: {value:?}") };
+    record.get(name).unwrap_or_else(|| panic!("no {name}: {value:?}")).clone()
+}
+
+fn document() -> Value {
+    let files = record(&[
+        ("package.dsn", text("desen 1\n\npackage test/bridge\n  version: \"0.0.0\"\n  engine: \"1.0\"\n")),
+        (
+            "pages/home.dsn",
+            text("page home\n\nthing home\n  state.local: { $shown = true }\n\n  thing target\n"),
+        ),
+    ]);
+    field(&eval(&[("files", files)], "parse-package($files)"), "document")
+}
+
+fn target(key: &str) -> String {
+    format!("pages/home.dsn#home/target@{key}")
+}
+
+fn begin(document: &Value, key: &str) -> Value {
+    let result =
+        eval(&[("doc", document.clone()), ("target", text(&target(key)))], "begin-value($doc, $target)");
+    assert_eq!(field(&result, "refusal"), Value::None, "{result:?}");
+    field(&result, "draft")
+}
+
+fn choose(document: &Value, draft: &Value, label: &str, input: Option<&str>) -> Value {
+    let result = eval(
+        &[
+            ("doc", document.clone()),
+            ("draft", draft.clone()),
+            ("label", text(label)),
+            ("input", input.map_or(Value::None, text)),
+        ],
+        "choose-value($doc, $draft, first(filter(value-options($doc, $draft).choices, $c -> $c.label == $label)), $input)",
+    );
+    assert_eq!(field(&result, "refusal"), Value::None, "{label}: {result:?}");
+    field(&result, "draft")
+}
+
+#[test]
+fn language_options_are_the_core_options() {
+    let document = document();
+    let result = eval(
+        &[("doc", document.clone()), ("target", text(&target("scroll.offset")))],
+        "editor-options($doc, { kind: set-value, target: $target })",
+    );
+    assert_eq!(field(&result, "refusal"), Value::None);
+    let Value::List(choices) = field(&result, "choices") else { panic!() };
+    let editor = Editor::new(&written_value(&document).unwrap().package);
+    let thing = DocumentThing { page: Page::new("home"), path: vec!["home".into(), "target".into()] };
+    let expected: Vec<_> = editor
+        .options(&Query::SetValue(LineRef::new(&thing, "scroll.offset")))
+        .into_iter()
+        .map(|choice| text(&choice.label))
+        .collect();
+    assert_eq!(choices.iter().map(|choice| field(choice, "label")).collect::<Vec<_>>(), expected);
+    assert!(choices.iter().any(|choice| field(choice, "label") == text("<record>")));
+}
+
+#[test]
+fn a_language_record_draft_only_changes_the_document_on_run_command() {
+    let document = document();
+    let before = eval(&[("doc", document.clone())], "format-package($doc)");
+    let mut draft = begin(&document, "scroll.offset");
+    for (label, input) in [
+        ("<record>", None),
+        ("x", None),
+        ("<number>", Some("12")),
+        ("y", None),
+        ("<number>", Some("-3")),
+        ("finish", None),
+    ] {
+        draft = choose(&document, &draft, label, input);
+        assert_eq!(eval(&[("doc", document.clone())], "format-package($doc)"), before);
+    }
+    let finished = eval(&[("doc", document.clone()), ("draft", draft.clone())], "finish-value($doc, $draft)");
+    assert_eq!(field(&finished, "refusal"), Value::None, "{finished:?}");
+    let changed = eval(
+        &[("doc", document.clone()), ("command", field(&finished, "command"))],
+        "run-command($doc, $command).document",
+    );
+    assert_ne!(changed, document);
+    let result = eval(&[("doc", changed), ("draft", draft)], "finish-value($doc, $draft)");
+    assert_ne!(field(&result, "refusal"), Value::None, "stale draft must fail");
+}
+
+#[test]
+fn a_designed_consumer_gets_real_choices_at_mount() {
+    let files = vec![
+        (
+            "package.dsn".into(),
+            b"desen 1\n\npackage test/consumer\n  version: \"0.0.0\"\n  engine: \"1.0\"\n  entry: consumer\n"
+                .to_vec(),
+        ),
+        ("pages/consumer.dsn".into(), include_bytes!("fixtures/editor-options.dsn").to_vec()),
+    ];
+    let (package, diagnostics) = crate::check::check_files(&files);
+    assert!(!diagnostics.iter().any(|d| d.is_error()), "{diagnostics:#?}");
+    let mut runtime = crate::runtime::Runtime::new(&package.unwrap()).unwrap();
+    let mut host = crate::runtime::NoHost;
+    runtime.launch(&mut host, crate::runtime::LaunchOptions::headless(7, 0.0));
+    let diagnostics = runtime.take_diagnostics();
+    assert!(!diagnostics.iter().any(|d| d.is_error()), "{diagnostics:?}");
+    let root = runtime.find("screens/consumer.dsn#consumer").unwrap();
+    let Value::List(choices) = runtime.state(&mut host, root, "choices").unwrap() else { panic!() };
+    assert!(choices.iter().any(|choice| field(choice, "label") == text("<record>")), "{choices:?}");
+    let edited = runtime.state(&mut host, root, "edited").unwrap();
+    let written = written_value(&edited).unwrap();
+    assert_eq!(
+        written.package.pages["work"].trees[0].root().unwrap().property("existence.visible").unwrap().value,
+        Value::Boolean(true)
+    );
+}
+
+fn replace(mut value: Value, name: &str, replacement: Value) -> Value {
+    let Value::Record(fields) = &mut value else { panic!("not a record") };
+    Rc::make_mut(fields).insert(Rc::from(name), replacement);
+    value
+}
+
+fn pick(document: &Value, draft: &Value, label: &str) -> Value {
+    eval(
+        &[("doc", document.clone()), ("draft", draft.clone()), ("label", text(label))],
+        "first(filter(value-options($doc, $draft).choices, $c -> $c.label == $label))",
+    )
+}
+
+fn refused(result: &Value, output: &str) {
+    assert_ne!(field(result, "refusal"), Value::None, "{result:?}");
+    assert_eq!(field(result, output), Value::None, "{result:?}");
+}
+
+#[test]
+fn replay_rejects_incomplete_forged_and_changed_source_drafts() {
+    let document = document();
+    let draft = begin(&document, "existence.visible");
+    refused(
+        &eval(&[("doc", document.clone()), ("draft", draft.clone())], "finish-value($doc, $draft)"),
+        "command",
+    );
+    let choice = pick(&document, &draft, "true");
+    let forged = replace(choice.clone(), "value", text("not a boolean"));
+    refused(
+        &eval(
+            &[("doc", document.clone()), ("draft", draft.clone()), ("choice", forged)],
+            "choose-value($doc, $draft, $choice)",
+        ),
+        "draft",
+    );
+    let next = choose(&document, &draft, "true", None);
+    let forged_source = replace(next.clone(), "source", Value::Boolean(false));
+    refused(
+        &eval(&[("doc", document.clone()), ("draft", forged_source)], "finish-value($doc, $draft)"),
+        "command",
+    );
+    let forged_step = replace(
+        next,
+        "steps",
+        Value::list(vec![record(&[
+            ("choice", replace(choice, "kind", Value::symbol("form"))),
+            ("input", Value::None),
+        ])]),
+    );
+    refused(
+        &eval(&[("doc", document.clone()), ("draft", forged_step)], "finish-value($doc, $draft)"),
+        "command",
+    );
+    assert_eq!(document, self::document());
+}
+
+#[test]
+fn literal_input_requires_the_offered_kind_and_rejects_expression_source() {
+    let document = document();
+    let draft = begin(&document, "existence.opacity");
+    let choice = pick(&document, &draft, "<number>");
+    for input in [None, Some("1 + 2"), Some("$shown")] {
+        let result = eval(
+            &[
+                ("doc", document.clone()),
+                ("draft", draft.clone()),
+                ("choice", choice.clone()),
+                ("input", input.map_or(Value::None, text)),
+            ],
+            "choose-value($doc, $draft, $choice, $input)",
+        );
+        refused(&result, "draft");
+    }
+    let forged = replace(
+        choice.clone(),
+        "input",
+        record(&[("kind", text("number")), ("key", text("different.key")), ("range", Value::None)]),
+    );
+    refused(
+        &eval(
+            &[("doc", document.clone()), ("draft", draft.clone()), ("choice", forged)],
+            "choose-value($doc, $draft, $choice, \"0.5\")",
+        ),
+        "draft",
+    );
+    let completed = choose(&document, &draft, "<number>", Some("0.5"));
+    assert_eq!(field(&completed, "source"), Value::Number(0.5));
+}
+
+#[test]
+fn list_and_conditional_forms_round_trip_through_language_values() {
+    let document = document();
+    let mut draft = begin(&document, "appearance.effect.shadow");
+    for (label, input) in [
+        ("<list>", None),
+        ("add item", None),
+        ("<record>", None),
+        ("color", None),
+        ("<color>", Some("#102030")),
+        ("finish", None),
+        ("finish", None),
+    ] {
+        draft = choose(&document, &draft, label, input);
+    }
+    let Value::List(items) = field(&draft, "source") else { panic!() };
+    let Value::Record(shadow) = &items[0] else { panic!() };
+    assert_eq!(shadow.len(), 1, "unselected optional fields stay absent");
+    assert_eq!(
+        eval(&[("doc", document.clone()), ("draft", draft)], "finish-value($doc, $draft).refusal"),
+        Value::None
+    );
+
+    let mut draft = begin(&document, "existence.visible");
+    draft = choose(&document, &draft, "<conditional>", None);
+    assert_eq!(
+        eval(&[("doc", document.clone()), ("draft", draft.clone())], "value-options($doc, $draft).test"),
+        Value::Boolean(true)
+    );
+    for label in ["$shown", "true", "false"] {
+        draft = choose(&document, &draft, label, None);
+    }
+    assert_eq!(
+        eval(&[("doc", document.clone()), ("draft", draft.clone())], "value-options($doc, $draft).complete"),
+        Value::Boolean(true)
+    );
+    assert_eq!(
+        eval(&[("doc", document), ("draft", draft)], "format-expr(finish-value($doc, $draft).command.value)"),
+        text("$shown ? true : false")
+    );
+}
+
+#[test]
+fn input_completion_and_property_navigation_use_the_same_questions() {
+    let document = document();
+    let choices = eval(
+        &[("doc", document.clone())],
+        "editor-options($doc, {kind: set-target}, \"pages/home.dsn#home/target\").choices",
+    );
+    let Value::List(items) = choices else { panic!() };
+    let level = items.iter().find(|v| field(v, "label") == text("geometry.*")).unwrap();
+    let result = eval(
+        &[("doc", document.clone()), ("level", field(level, "level"))],
+        "editor-options($doc, {kind: set-target, level: $level}, \"pages/home.dsn#home/target\")",
+    );
+    assert_eq!(field(&result, "refusal"), Value::None, "{result:?}");
+    assert!(matches!(field(&result, "choices"), Value::List(items) if !items.is_empty()));
+
+    let query = record(&[("kind", Value::symbol("create-name")), ("create", Value::symbol("page"))]);
+    let choice = eval(
+        &[("doc", document.clone()), ("query", query.clone())],
+        "first(filter(editor-options($doc, $query).choices, $c -> $c.kind == input))",
+    );
+    let result = eval(
+        &[("doc", document.clone()), ("query", query.clone()), ("choice", choice.clone())],
+        "complete-editor-input($doc, $query, $choice, \"new-work\")",
+    );
+    assert_eq!(field(&result, "refusal"), Value::None, "{result:?}");
+    assert_eq!(field(&field(&result, "command"), "name"), text("new-work"));
+    let edited = eval(
+        &[("doc", document.clone()), ("command", field(&result, "command"))],
+        "run-command($doc, $command).document",
+    );
+    assert_ne!(edited, document);
+    refused(
+        &eval(
+            &[("doc", document), ("query", query), ("choice", replace(choice, "label", text("forged")))],
+            "complete-editor-input($doc, $query, $choice, \"new-work\")",
+        ),
+        "command",
+    );
+}
+
+#[test]
+fn malformed_questions_and_unknown_choice_tags_are_not_silently_accepted() {
+    let document = document();
+    let result =
+        eval(&[("doc", document.clone())], "editor-options($doc, {kind: command, target: \"ignored\"})");
+    assert_ne!(field(&result, "refusal"), Value::None);
+    assert_eq!(field(&result, "choices"), Value::list(Vec::new()));
+    let mut env = FakeEnv::new();
+    env.vars.insert("doc".into(), document.clone());
+    assert_eq!(run_in(&mut env, "editor-options($doc, {kind: unknown-question})").unwrap_err().code, "R7006");
+    let draft = begin(&document, "existence.visible");
+    env.vars.insert("draft".into(), draft.clone());
+    env.vars.insert(
+        "choice".into(),
+        replace(pick(&document, &draft, "true"), "kind", Value::symbol("unknown-choice")),
+    );
+    assert_eq!(run_in(&mut env, "choose-value($doc, $draft, $choice)").unwrap_err().code, "R7006");
+    let form = pick(&document, &draft, "<conditional>");
+    let form = replace(form, "form", record(&[("kind", text("unknown-form"))]));
+    refused(
+        &eval(
+            &[("doc", document), ("draft", draft), ("choice", form)],
+            "choose-value($doc, $draft, $choice)",
+        ),
+        "draft",
+    );
+}

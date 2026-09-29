@@ -169,6 +169,12 @@ Bu dosya ontology'nin 11 STATE, 12 LOGIC, 13 EVENTS, 14 ACTIONS, 15 DATA, 16 NET
 | `logic.functions.document.expand` | function | → [L05] | — | call | `env`. The canvas trees of a top-level thing named by its canonical source identity; returns a list, including every repeated root. |
 | `logic.functions.document.examples` | function | → [L05] | — | call | The names of a root's examples. |
 | `logic.functions.document.run-command` | function | → [L05] | — | call | Runs one editor command on a document: the resulting document, open page and selection, or why the command was refused. |
+| `logic.functions.document.editor-options` | function | → [L05] | — | call | The typed choices of one editor question. |
+| `logic.functions.document.complete-editor-input` | function | → [L05] | — | call | Completes an offered literal input to a command without applying it. |
+| `logic.functions.document.begin-value` | function | → [L05] | — | call | Begins a line-bound value draft outside the document. |
+| `logic.functions.document.value-options` | function | → [L05] | — | call | The typed choices and expected type of a value draft part. |
+| `logic.functions.document.choose-value` | function | → [L05] | — | call | Applies one offered choice to a value draft. |
+| `logic.functions.document.finish-value` | function | → [L05] | — | call | Returns the one set command of a completed value draft. |
 | `logic.functions.document.escape-identity` | function | → [L05] | — | call | Escapes one part of a document identity. |
 | `logic.functions.document.parse-expr` | function | → [L05] | — | call | Parses a single expression. |
 | `logic.functions.document.format-expr` | function | → [L05] | — | call | Writes a single expression. |

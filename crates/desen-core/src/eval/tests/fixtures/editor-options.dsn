@@ -1,0 +1,29 @@
+page consumer
+
+thing consumer
+  state.local: { $choices: list<desen::EditorChoice> = [], $edited: desen::Package? }
+  lifecycle.mount: [
+    let $document = parse-package({
+      "package.dsn": "desen 1\n\npackage test/edited\n  version: \"0.0.0\"\n  engine: \"1.0\"\n",
+      "pages/work.dsn": "page work\n\nthing root\n",
+    }).document,
+    set $choices = editor-options($document, { kind: set-value, target: "pages/work.dsn#root@scroll.offset" }).choices,
+    let $opened = begin-value($document, "pages/work.dsn#root@existence.visible"),
+    if $opened.draft != none then [
+      let $choice = first(filter(value-options($document, $opened.draft).choices, $c -> $c.label == "true")),
+      if $choice != none then [
+        let $chosen = choose-value($document, $opened.draft, $choice),
+        if $chosen.draft != none then [
+          let $finished = finish-value($document, $chosen.draft),
+          if $finished.command != none then [
+            set $edited = run-command($document, $finished.command).document,
+          ],
+        ],
+      ],
+    ],
+  ]
+  structure.screen: true
+
+  thing option
+    content.text.value: $choice.label
+    structure.each: $choices as $choice key $choice.label

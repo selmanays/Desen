@@ -321,6 +321,50 @@ pub(super) fn call(ev: &mut Eval<'_>, a: &Args<'_, '_>) -> EvalResult<Value> {
             limits::check_nesting(&result)?;
             Ok(result)
         }
+        "editor-options"
+        | "complete-editor-input"
+        | "begin-value"
+        | "value-options"
+        | "choose-value"
+        | "finish-value" => {
+            let (result, bytes) = match a.name {
+                "editor-options" => {
+                    a.arity(2, 4)?;
+                    crate::editor::editor_options(a.value(0)?, a.value(1)?, a.optional(2)?, a.optional(3)?)?
+                }
+                "complete-editor-input" => {
+                    a.arity(4, 6)?;
+                    crate::editor::complete_editor_input(
+                        a.value(0)?,
+                        a.value(1)?,
+                        a.value(2)?,
+                        a.text(3)?,
+                        a.optional(4)?,
+                        a.optional(5)?,
+                    )?
+                }
+                "begin-value" => {
+                    a.arity(2, 2)?;
+                    crate::editor::begin_value(a.value(0)?, a.text(1)?)?
+                }
+                "value-options" => {
+                    a.arity(2, 2)?;
+                    crate::editor::value_options(a.value(0)?, a.value(1)?)?
+                }
+                "choose-value" => {
+                    a.arity(3, 4)?;
+                    crate::editor::choose_value(a.value(0)?, a.value(1)?, a.value(2)?, a.optional(3)?)?
+                }
+                "finish-value" => {
+                    a.arity(2, 2)?;
+                    crate::editor::finish_value(a.value(0)?, a.value(1)?)?
+                }
+                _ => unreachable!(),
+            };
+            ev.env.step(bytes.div_ceil(16))?;
+            limits::check_nesting(&result)?;
+            Ok(result)
+        }
         "escape-identity" => {
             a.arity(1, 1)?;
             Ok(Value::text(&syntax::identity::escape(a.text(0)?)))

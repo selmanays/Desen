@@ -25,6 +25,7 @@
 //! `run-command` ([`run_command`], 05 §15.9, 08 §8.1 item 1).
 
 mod actions;
+mod bridge;
 mod builder;
 mod cover;
 mod facet;
@@ -45,6 +46,9 @@ use crate::syntax::normal::normalize_package;
 use crate::value::Value;
 
 pub use actions::ActionForm;
+pub use bridge::{
+    begin_value, choose_value, complete_editor_input, editor_options, finish_value, value_options,
+};
 pub use builder::{ValueDraft, ValueForm};
 pub use cover::constant as cover_constant;
 pub use facet::{Input, InputKind};

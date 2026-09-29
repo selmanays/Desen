@@ -2,6 +2,7 @@
 //! fake environment.
 
 mod command;
+mod editor_bridge;
 mod examples;
 mod expressions;
 mod library;

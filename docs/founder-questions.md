@@ -26,7 +26,7 @@ Bu kararlarla tip tutarlılığı için ham `none` okumalarının tipi checker�
 
 **Bulgu.** Mevcut schema tablosunda border/text/text stroke siyahı, seçim mavisi ve scrollbar grisi var. `runtime/props.rs` atanmamış leaf’i schema default’una çözüyor; `engine/style.rs` bu boyayla border kuruyor. `engine/draw.rs` içinde ayrıca sabit text/seçim/scrollbar renkleri var. Kodda bulunmaları mimariye uygun oldukları anlamına gelmiyor.
 
-**Durum.** Dokümanlar hazır: [giriş türleri](property-controls.md), [791 kaydın güncel kataloğu](property-catalog.md), [ilişkiler](property-relationships.md), [engine varsayılanları raporu](engine-default-audit.md). İlk raporun ardından kod düzeltildi, kapı ve canlı web/macOS kontrolleri geçti. Sonraki bağımsız inceleme yukarıdaki açık kusurları buldu; ilk doğrulama bütün mimari yolların tamamlandığı anlamına gelmiyor.
+**Durum.** Dokümanlar hazır: [giriş türleri](property-controls.md), [güncel katalog](property-catalog.md), [ilişkiler](property-relationships.md), [engine varsayılanları raporu](engine-default-audit.md). İlk raporun ardından kod düzeltildi, kapı ve canlı web/macOS kontrolleri geçti. Sonraki bağımsız inceleme yukarıdaki açık kusurları buldu; ilk doğrulama bütün mimari yolların tamamlandığı anlamına gelmiyor.
 
 ## 2026-09-29 — Dış pencere neden içerideki Screen’in ölçüsünü değiştiriyor?
 

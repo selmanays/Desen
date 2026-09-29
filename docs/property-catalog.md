@@ -2,10 +2,10 @@
 
 # Property kataloğu: parent–child ağacı
 
-> Güncel şema 791 kayıt içerir. Kurucunun onayladığı tek kaldırma `scroll.virtualization` oldu; ayıklama engine davranışıdır.
+> Güncel şema 797 kayıt içerir. Kurucunun onayladığı tek kaldırma `scroll.virtualization` oldu; ayıklama engine davranışıdır.
 Tarih: 2026-09-29 · Şema: normatif tablolar · [Karar rehberi](property-controls.md)
 
-Bu katalog, beş normatif schema tablosundaki **791 kaydın tamamını** kendi domain ve parent–child sırasıyla sınıflandırır. Kontroller tasarım önerisidir; şema sınıfı, tip, aralık ve seçenekler mevcut dilin bilgisidir. MVP desteği veya tamamlanmış arayüz anlamına gelmez.
+Bu katalog, beş normatif schema tablosundaki **797 kaydın tamamını** kendi domain ve parent–child sırasıyla sınıflandırır. Kontroller tasarım önerisidir; şema sınıfı, tip, aralık ve seçenekler mevcut dilin bilgisidir. MVP desteği veya tamamlanmış arayüz anlamına gelmez.
 
 **Okuma:** Tam path’in son noktadan önceki kısmı parent’ıdır; girinti derinliği child seviyesini gösterir. Grup satırı da kayıt sayılır. `?` optional tipi, `|` alternatif tipleri belirtir. Kökteki domain’in parent’ı yoktur. `group`, `alternative`, `value`, `construct`, `readout` ve fonksiyonları sırf ağaçta yer alıyor diye ayarlanabilir alan saymayın.
 
@@ -29,7 +29,7 @@ Bu katalog, beş normatif schema tablosundaki **791 kaydın tamamını** kendi d
 | [09 · scroll](#domain-scroll) — Kaydırma ve görünüm alanı | 24 | 18 | 2 |
 | [10 · input](#domain-input) — Metin girişi | 26 | 18 | 4 |
 | [11 · state](#domain-state) — Durum | 15 | 5 | 2 |
-| [12 · logic](#domain-logic) — Mantık ve fonksiyonlar | 127 | 1 | 0 |
+| [12 · logic](#domain-logic) — Mantık ve fonksiyonlar | 133 | 1 | 0 |
 | [13 · events](#domain-events) — Olaylar | 8 | 4 | 0 |
 | [14 · actions](#domain-actions) — Eylemler | 16 | 0 | 0 |
 | [15 · data](#domain-data) — Veri | 24 | 4 | 4 |
@@ -42,7 +42,7 @@ Bu katalog, beş normatif schema tablosundaki **791 kaydın tamamını** kendi d
 | [22 · lifecycle](#domain-lifecycle) — Yaşam döngüsü | 8 | 7 | 0 |
 | [23 · structure](#domain-structure) — Yapı | 25 | 21 | 1 |
 
-**Toplam:** 791 kayıt; 399 tanesi şemada satırla atanabilir. Bu sayı kısayolları, handler ve declaration satırlarını içerir; benzersiz scalar property sayısı değildir. Seçili Thing bağlamı uygun seçenekleri daha da daraltır.
+**Toplam:** 797 kayıt; 399 tanesi şemada satırla atanabilir. Bu sayı kısayolları, handler ve declaration satırlarını içerir; benzersiz scalar property sayısı değildir. Seçili Thing bağlamı uygun seçenekleri daha da daraltır.
 
 <a id="domain-identity"></a>
 
@@ -684,6 +684,12 @@ Kaynak: [Şema 04](language/schema/04-state-logic-data.md). Bu dalın bütün ka
 | &emsp;&emsp;&emsp;`logic.functions.document.expand` | `function`<br>`(document: desen::Package, root: text, scope: desen::Scope) → list<desen::CanvasNode>` | Fonksiyon — İfade kurucusu; tipli argüman alanları | Seçenek: `call` |
 | &emsp;&emsp;&emsp;`logic.functions.document.examples` | `function`<br>`(document: desen::Package, root: text) → list<symbol?>` | Fonksiyon — İfade kurucusu; tipli argüman alanları | Seçenek: `call` |
 | &emsp;&emsp;&emsp;`logic.functions.document.run-command` | `function`<br>`(document: desen::Package, command: desen::Command, selection: text? = none, page: text? = none) → { document: desen::Package, page: text?, selection: text?, refusal: text?, diagnostics: list<desen::Diagnostic> }` | Fonksiyon — İfade kurucusu; tipli argüman alanları | Seçenek: `call` |
+| &emsp;&emsp;&emsp;`logic.functions.document.editor-options` | `function`<br>`(document: desen::Package, query: desen::EditorQuery, selection: text? = none, page: text? = none) → { choices: list<desen::EditorChoice>, refusal: text?, diagnostics: list<desen::Diagnostic> }` | Fonksiyon — İfade kurucusu; tipli argüman alanları | Seçenek: `call` |
+| &emsp;&emsp;&emsp;`logic.functions.document.complete-editor-input` | `function`<br>`(document: desen::Package, query: desen::EditorQuery, choice: desen::EditorChoice, input: text, selection: text? = none, page: text? = none) → { command: desen::Command?, refusal: text?, diagnostics: list<desen::Diagnostic> }` | Fonksiyon — İfade kurucusu; tipli argüman alanları | Seçenek: `call` |
+| &emsp;&emsp;&emsp;`logic.functions.document.begin-value` | `function`<br>`(document: desen::Package, target: text) → { draft: desen::ValueDraft?, refusal: text?, diagnostics: list<desen::Diagnostic> }` | Fonksiyon — İfade kurucusu; tipli argüman alanları | Seçenek: `call` |
+| &emsp;&emsp;&emsp;`logic.functions.document.value-options` | `function`<br>`(document: desen::Package, draft: desen::ValueDraft) → { choices: list<desen::EditorChoice>, expected: text?, test: boolean, complete: boolean, refusal: text?, diagnostics: list<desen::Diagnostic> }` | Fonksiyon — İfade kurucusu; tipli argüman alanları | Seçenek: `call` |
+| &emsp;&emsp;&emsp;`logic.functions.document.choose-value` | `function`<br>`(document: desen::Package, draft: desen::ValueDraft, choice: desen::EditorChoice, input: text? = none) → { draft: desen::ValueDraft?, refusal: text?, diagnostics: list<desen::Diagnostic> }` | Fonksiyon — İfade kurucusu; tipli argüman alanları | Seçenek: `call` |
+| &emsp;&emsp;&emsp;`logic.functions.document.finish-value` | `function`<br>`(document: desen::Package, draft: desen::ValueDraft) → { command: desen::Command?, refusal: text?, diagnostics: list<desen::Diagnostic> }` | Fonksiyon — İfade kurucusu; tipli argüman alanları | Seçenek: `call` |
 | &emsp;&emsp;&emsp;`logic.functions.document.escape-identity` | `function`<br>`(part: text) → text` | Fonksiyon — İfade kurucusu; tipli argüman alanları | Seçenek: `call` |
 | &emsp;&emsp;&emsp;`logic.functions.document.parse-expr` | `function`<br>`(source: text) → { value: any, diagnostics: list<desen::Diagnostic> }` | Fonksiyon — İfade kurucusu; tipli argüman alanları | Seçenek: `call` |
 | &emsp;&emsp;&emsp;`logic.functions.document.format-expr` | `function`<br>`(value: any) → text` | Fonksiyon — İfade kurucusu; tipli argüman alanları | Seçenek: `call` |

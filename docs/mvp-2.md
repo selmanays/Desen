@@ -1,6 +1,6 @@
 # MVP 2: İlk uygulama denemesi
 
-Son güncelleme: 2026-09-30 · Durum: S0, A1 (web), A2, A3 ve B1a tamam. B1b'nin record, list ve koşul kuran ilk çekirdeği hazır; diğer ifade/action türleri ve Desen arayüz köprüsü sırada. macOS'un HTTP gönderimi ayrı bir adım. Arayüz kontrolleri aynı genel seçenek modelinden beslenecek.
+Son güncelleme: 2026-09-30 · Durum: S0, A1 (web), A2, A3 ve B1a tamam. B1b'nin record, list ve koşul kuran ilk çekirdeği hazır; Desen function köprüsü aynı seçenek/taslak API’sini açıyor. Diğer ifade/action türleri ve insan arayüzü sırada. macOS'un HTTP gönderimi ayrı bir adım. Arayüz kontrolleri aynı genel seçenek modelinden beslenecek.
 
 İlk MVP'de Desen diliyle yazılmış bir editörün çalıştığı gösterildi; kendini kurma ölçütü [mvp.md](mvp.md)'dedir. MVP 2 vizyonun henüz kanıtlanmamış iki iddiasını ayrı ayrı ölçer ([founder-questions.md](founder-questions.md)):
 

@@ -835,6 +835,34 @@ Her komut parametresinin değeri, engine'in o anki belgeden ve `data.schema`'dan
     - text model'in ürettiği bir ad.
 12. **Serbest girişin tamamlanması.** Serbest bir giriş seçeneği (`<text>`, `<number>` … `<name>`, §8.5) girilen metinle tamamlanır. Metin girişin türüne göre okunur. Çıkan komut seçeneklerin ölçütüne tabidir (§8.4 madde 3 ve 7): belgeyi değiştirir, yeni hata eklemez ve var olan her `@name`'in adlandırdığı thing'i korur. Bunları karşılamayan metin reddedilir ve belge değişmez; nedeni gösterilir.
 
+### 8.6.1 Seçenek ve taslak değerleri
+
+Editor'ün Desen ile yazılmış arayüzü ve bir replay tüketicisi aynı çekirdek sorularını [05](05-expressions-types-functions.md) §15.9'daki document function'larıyla sorar. Bu köprü ayrı bir seçenek modeli, kontrol görünümü veya mutasyon yolu tanımlamaz. Aşağıdaki `desen::` tipleri soruyu, sunulan seçimi ve belge dışında tutulan taslağı taşır:
+
+```dsn id=08-editor-bridge file=types.dsn
+type EditorChoice = { label: text, kind: command | page | selection | placement | level | line | value | form | field | add-item | finish | input | target | name | create-kind | entry, command: (open | select | add | set | remove | move | delete | create | rename | place | set-entry)?, target: text?, placement: { at: area | inside | before | after, target: text }?, level: EditorLevel?, value: any, form: EditorForm?, input: EditorInput?, name: text?, create: (page | template)? }
+
+type EditorForm = { kind: text }
+
+type EditorInput = { kind: text, key: text, range: text? }
+
+type EditorLevel = { kind: property-path | arguments, path: text? }
+
+type EditorQuery = { kind: command | open-page | select-target | add-placement | set-target | set-value | value-part | remove-target | move-target | move-placement | delete-target | rename-target | rename-name | create-kind | create-name | place-target | place-x | place-y | set-entry-target, target: text?, level: EditorLevel?, create: (page | template)?, draft: ValueDraft? }
+
+type ValueDraft = { baseline: desen::Package, target: text, source: any, steps: list<ValueStep> }
+
+type ValueStep = { choice: EditorChoice, input: text? }
+```
+
+1. **Soru.** `set-value` bir satır `target`'ı; `move-placement`, `place-x` ve `place-y` bir thing `target`'ı; `rename-name` thing veya dosya `target`'ı; `create-name` bir `create` türü; `value-part` bir `draft` ister. `set-target`'ın isteğe bağlı `level`'ı property ağacındaki adımı belirtir; `property-path` schema'da bulunan `path`'ı, `arguments` ise eksik instance argument'larını açar. Diğer sorular bu alanları istemez; sorunun kullanmadığı bir alanın `none` dışında verilmesi reddedilir. Source identity'leri §2'ye uyar; page/template dosyaları dosya yolu ile adlandırılır.
+2. **Seçim.** `label` gösterim metnidir. `kind` hangi alanın çekirdek seçimini taşıdığını söyler: komut `command`, dosya/seçim/satır/hedef/entry `target`, yer `placement`, property düzeyi `level`, değer `value`, kurucu `form`, giriş `input`, alan/ad `name`, oluşturma türü `create` alanındadır. `add-item` ve `finish` veri taşımaz. Diğer alanlar `none`'dır; seçimsiz `selection` ve girişsiz `entry` de `target: none` taşır. Bir choice'a yalnız etiketiyle güvenilmez: bütün seçim o belge ve sorunun yeniden üretilmiş seçeneklerinden biriyle eşit olmalıdır.
+3. **Kurucu ve giriş.** `EditorForm.kind` çekirdeğin kurucu etiketidir (`conditional`, `list`, `record`); `EditorInput.kind` çekirdeğin literal/ad türünün adıdır, `key` kaynağın key'i ve `range` varsa schema aralığıdır. Tür adları metindir; tüketici bunları çalıştırmaz. Bilinmeyen veya o konumda sunulmayan bir kurucu/giriş reddedilir. Metin yalnız sunulan `input` seçimine verilir ve §8.6 madde 12'ye göre okunur; ifade veya action kaynak metni kabul edilmez.
+4. **Taslak.** `baseline` başlanan belge, `target` satır identity'si, `source` hole'lar dahil o anda kurulmuş gerçek belge değeri, `steps` ise sıralı seçimler ve verilmiş literal/ad girdileridir. `source` ve `EditorChoice.value` farklı belge değerleri veya `expr` node'ları taşıdığından `any`'dir (§2); özel engine durumu taşımaz. Tür/okuma cache'leri ve tamamlanabilirlik tanıkları bu kayıtlara girmez.
+5. **Geri yükleme.** Taslak kullanılan belgeyle aynı baseline'a sahip olmalıdır. Engine `steps`'i yeniden `begin-value` ile başlayan aynı core API'lerinde oynatır; her seçim hâlâ sunulmalıdır. Son kaynak değeri `source` ile eşit olmalıdır. Değişmiş baseline, oynatılamayan adım veya kaynak uyuşmazlığı reddedilir. Eksik hole ve açık container `finish-value` ile komuta dönüşmez.
+6. **Uygulama.** Başlama, seçim ve bitirme belgeyi değiştirmez. `finish-value` yalnız tamamlanmış ve global geçerli değerin `set` komutunu verir; bunu uygulayan `run-command`'dır. İptal, tüketicinin taslak state'ini bırakmasıdır. Bir property'yi temizlemek taslakta `none` yazmak değil, §8.6 madde 8'deki `remove` komutudur.
+7. **Uygulama kapsamı.** Bu tipler mevcut çekirdek API'sinin dildeki biçimidir; §8.6'nın bütün ifade/action/declaration biçimlerinin bu engine sürümünde tamamlandığı anlamına gelmez. Uygulanmış dil altkümesi [mvp-subset](../mvp-subset.md), sonraki replay ve insan arayüzü kabulü [MVP2](../mvp-2.md) ile izlenir. Yeni çekirdek biçimi aynı seçim/taslak modeline eklenir.
+
 ### 8.7 Adlar
 
 1. Editor yeni bir node'a ya da yeni bir ada kendiliğinden, hiçbir model çağrısı olmadan ad verir:

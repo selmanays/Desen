@@ -159,6 +159,27 @@ const ENGINE_TYPE_TEXTS: &[(&str, &str)] = &[
          | collection)?, name: text?, type: any, folder: (images | vectors | fonts)?, variant: text?, \
          file: file?, diagnostic: Diagnostic?, index: number?, x: number?, y: number? }",
     ),
+    // Questions and authored value drafts (08 §8.6, 05 §15.9).
+    ("EditorLevel", "{ kind: property-path | arguments, path: text? }"),
+    ("EditorInput", "{ kind: text, key: text, range: text? }"),
+    ("EditorForm", "{ kind: text }"),
+    (
+        "EditorChoice",
+        "{ label: text, kind: command | page | selection | placement | level | line | value | form | field \
+         | add-item | finish | input | target | name | create-kind | entry, \
+         command: (open | select | add | set | remove | move | delete | create | rename | place | set-entry)?, \
+         target: text?, placement: { at: area | inside | before | after, target: text }?, level: EditorLevel?, \
+         value: any, form: EditorForm?, input: EditorInput?, name: text?, create: (page | template)? }",
+    ),
+    ("ValueStep", "{ choice: EditorChoice, input: text? }"),
+    ("ValueDraft", "{ baseline: Package, target: text, source: any, steps: list<ValueStep> }"),
+    (
+        "EditorQuery",
+        "{ kind: command | open-page | select-target | add-placement | set-target | set-value | value-part \
+         | remove-target | move-target | move-placement | delete-target | rename-target | rename-name \
+         | create-kind | create-name | place-target | place-x | place-y | set-entry-target, \
+         target: text?, level: EditorLevel?, create: (page | template)?, draft: ValueDraft? }",
+    ),
     // The canvas (08 §9.2); `CanvasNode` is keyed by `id` (`KEYED_ENGINE_TYPES`).
     (
         "CanvasNode",

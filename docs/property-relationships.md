@@ -2,7 +2,7 @@
 
 Tarih: 2026-09-29 · Durum: ilişki incelemesi ve çalışma dalında doğrulanan MVP projection kuralları
 
-[Giriş türleri](property-controls.md) · [791 kayıtlık katalog](property-catalog.md)
+[Giriş türleri](property-controls.md) · [797 kayıtlık katalog](property-catalog.md)
 
 **Kullanıcının ilkesi:** Bir property eklemek, ilişkili tasarım değerlerini kendiliğinden seçip belgeye yazmak değildir. Örneğin border kalınlığı verilmiş ama boyası tanımlanmamışsa engine bu eksikliği fark etmelidir. Bu ilke bütün property’lerin ilişki incelemesine uygulanır.
 
@@ -266,7 +266,7 @@ Local ve derived bildirimlerinin ad, tip, başlangıç/ifade ve scope ilişkiler
 
 ### 12 · logic
 
-Koşulun beklenen tipi, dalların ortak sonuç tipi, match kapsamı ve operand’lar birlikte belirlenir. `logic.when` tetiklediği eylemlerle ayrı bir handler’dır; fonksiyonlar property değildir. Timer’lar duration, handle ve iptal/yaşam süresiyle ilişkilidir. 100 fonksiyonun argüman kontrolü mevcut imzadan ve fonksiyon sözleşmesinden gelir; hepsi için serbest metin veya tek bir “çalıştır” boolean’ı oluşturulmaz.
+Koşulun beklenen tipi, dalların ortak sonuç tipi, match kapsamı ve operand’lar birlikte belirlenir. `logic.when` tetiklediği eylemlerle ayrı bir handler’dır; fonksiyonlar property değildir. Timer’lar duration, handle ve iptal/yaşam süresiyle ilişkilidir. 106 fonksiyonun argüman kontrolü mevcut imzadan ve fonksiyon sözleşmesinden gelir; hepsi için serbest metin veya tek bir “çalıştır” boolean’ı oluşturulmaz.
 
 <a id="rel-events"></a>
 
