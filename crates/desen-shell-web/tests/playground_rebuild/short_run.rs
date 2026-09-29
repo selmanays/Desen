@@ -21,7 +21,7 @@ pub const SCOPE: [&str; 2] =
     ["templates/tool-button.dsn#tool-button", "screens/playground.dsn#playground/stage/toolbar"];
 
 /// Whether `thing` is a scope thing or inside one: its lines are built.
-fn builds(thing: &str) -> bool {
+pub fn builds(thing: &str) -> bool {
     SCOPE.iter().any(|s| thing == *s || thing.starts_with(&format!("{s}/")))
 }
 
@@ -72,9 +72,11 @@ pub fn cut(script: &[Step], key: Vec<(String, Content)>) -> ShortRun {
         }
         // A key row whose pending row's line is left out asks for nothing.
         if let Act::Key { path, .. } = &step.act {
+            // Its pending row's line follows while the thing stays selected.
             let member = kept[i + 1..]
                 .iter()
                 .zip(&refused[i + 1..])
+                .take_while(|(s, _)| matches!(s.act, Act::Set { .. } | Act::Key { .. }))
                 .find(|(s, _)| matches!(&s.act, Act::Set { key, .. } if ui::member_of(key, path)));
             if matches!(member, Some((_, Some(_)))) {
                 continue;

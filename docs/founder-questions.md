@@ -36,7 +36,7 @@ Durumlar: **açık** (karar bekliyor), **karara bağlandı** (uygulanmadı), **u
 - Önerilen sıra: bellekte düzenleme (E1, sürüyor) → `create` (sayfa ve template) → template örnekleri → B1b. Kabul testi: bir ajan editörün kendi ekranını dosyalara dokunmadan, sadece komutlar ve seçeneklerle yeniden kurar.
 
 **Durum.** Uygulanıyor; kalanlar kurucuyla yapılacak: canlı ajan koşusu, insan kısa koşusu ve görsel gözden geçirme. Soru MVP 1'in iki başarı ölçütü oldu ([mvp.md](mvp.md), Başarı ölçütü).
-- (a) Kendini kurma testle kanıtlandı: betik (478 adım) yeni bir projeden, çalışan playground'da sadece girdilerle, editor'ün kendi package'ını yorumlar hariç byte byte kuruyor; kurulan editor aynı gezinip kendini aynı karelerle yeniden kuruyor. Değerler Desen metni olarak yazılıyor; seçerek kurma (B1b) MVP 2'de.
+- (a) Kendini kurma, zamanlama kapıları dışında, testle kanıtlandı ([mvp.md](mvp.md), Başarı ölçütü): betik yeni bir projeden, çalışan playground'da sadece girdilerle, editor'ün kendi package'ını yorumlar hariç byte byte kuruyor; kurulan editor aynı gezinip kendini aynı karelerle yeniden kuruyor. Değerler Desen metni olarak yazılıyor; seçerek kurma (B1b) MVP 2'de.
 - (b) Template'ler isimli örneklerini yan yana gösteriyor, seçim çerçevesi bir template, Layers template'leri adlandırıyor ve çizilmeyeni soluk gösteriyor. Görsel liste [mvp1-human-run.md](mvp1-human-run.md)'dedir.
 
 ## 2026-09-28 — Canvas'a eklenenlerin durağan olduğunu sistem nereden biliyor?

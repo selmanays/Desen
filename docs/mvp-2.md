@@ -2,7 +2,7 @@
 
 Son güncelleme: 2026-09-29 · Durum: S0, A1 (web), A2, A3 ve B1a tamam; macOS'un HTTP gönderimi ayrı bir adım. MVP 1 tamamlanana kadar MVP 2'nin aşamaları bekler ([mvp.md](mvp.md), Başarı ölçütü).
 
-İlk MVP'de Desen diliyle yazılmış bir editörün çalıştığı kanıtlandı. MVP 2 vizyonun henüz kanıtlanmamış iki iddiasını ayrı ayrı ölçer ([founder-questions.md](founder-questions.md)):
+İlk MVP'de Desen diliyle yazılmış bir editörün çalıştığı gösterildi; kendini kurma ölçütü [mvp.md](mvp.md)'dedir. MVP 2 vizyonun henüz kanıtlanmamış iki iddiasını ayrı ayrı ölçer ([founder-questions.md](founder-questions.md)):
 
 - **(A)** Uygulama backend'e sadece `bindings.json` ile bağlanır.
 - **(B)** Davranış kod yazmadan kurulur.

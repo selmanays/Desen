@@ -113,6 +113,7 @@ UX'e odaklanılmaz; önce çalıştığı görülür, UX sonra iyileştirilir.
 - Keyed her path'in (`events.on`, `logic.when`, filter argument'ı olan event'ler) bir key satırı vardır: etiketi path ve key biçimidir, örneğin `events.on.<custom-event>`, ve input'u sadece key kısmını alır, örneğin `.press` ya da `($open, changes)` ([language/schema/00](language/schema/00-model.md) §17 madde 3). Key satırının commit'i `parse-key` ile okunur. Parse hatası, key biçimi gibi başlamayan bir metin ya da thing'de zaten bulunan bir key (D0106) key satırının altında görünür; aksi halde key satırının input'u temizlenir ve canonical key'le etiketli, boş bir bekleyen satır açılır. Key'in geri kalan biçimi (örneğin `events.on`'un tek bir event adı alması) bekleyen satırın değeri commit edilince `check-value` ile kontrol edilir. Bekleyen satır belgeye yazılmaz; bir değer commit ettiğinde üyeyi `set` eder ve sıradan bir satır olur. Seçim thing'den ayrılınca bekleyen satırlar düşer; thing'in identity'si değişince, örneğin yeniden adlandırılınca da düşerler.
 - Bir keyed path'in yazılmış üyeleri canonical key'leriyle etiketli sıradan satırlardır (`events.on.press`, `logic.when($source, changes)`); path'in bekleyen satırlarından ve key satırından önce gelirler. Bir üyenin key'i düzenlenmez: onu temizleyip yeni key'i key satırından eklemek gerekir.
 - Bütün satırlar key metinleriyle eşlenir; seçim değişince aynı key'in satırı yerinde kalır.
+- Bu aşamada salt okunur satır yoktur; `property-row`'un `read-only` örneği o hali gösterir.
 
 **Toolbar**
 - Canvas'ın orta altında durur. İki tool içerir, **Add** ve **Select**, ve bir **Delete** butonu. Açılışta Select seçilidir.
@@ -124,9 +125,13 @@ UX'e odaklanılmaz; önce çalıştığı görülür, UX sonra iyileştirilir.
 
 MVP 1 iki koşulla başarılıdır:
 1. **Kendini kurar.** Boş bir yeni projeden başlayan bir ajan, sadece playground'un arayüzünü kullanarak playground'u kurar. Sonuç, yorumlar hariç, playground'un kendi package'ıyla byte byte aynıdır; kurulan editor aynı kurulumu yeniden yapar. Bir insan aynı adımları kontrol listesiyle izler. Değerler bu aşamada Desen metni olarak yazılır; sezgisel seçiciler sonra gelir.
-2. **Okunur.** Editor'ün arayüzü editor'de açıldığında Figma canvas'ında çizilmiş bir tasarım kadar kolay okunur: her template page'i durumlarını adlarıyla yan yana gösterir, seçim çerçevesi dahil tekrar eden her parça bir template'tir ve Layers her instance'ın template'ini gösterir, hiçbir örneğin çizmediğini soluk gösterir.
+2. **Okunur.** Editor'ün arayüzü editor'de açıldığında Figma canvas'ında çizilmiş bir tasarım kadar kolay okunur: durumları olan her template page'i onları adlarıyla yan yana gösterir, seçim çerçevesi dahil tekrar eden her parça bir template'tir ve Layers her instance'ın template'ini gösterir, hiçbir örneğin çizmediğini soluk gösterir.
 
-Durum: (1)'in arayüzle kurulumu testle kanıtlandı. `the_playground_rebuilds_itself_through_its_own_ui` betiğin 478 adımını çalışan playground'da sadece girdilerle oynatır; `the_rebuilt_playground_browses_like_the_original` kurulan editor'ün aynı gezindiğini, `the_rebuilt_playground_rebuilds_itself` kendini aynı karelerle yeniden kurduğunu gösterir. Canlı ajan koşusu, insan koşusu ve (2) kurucunun gözden geçirmesini bekler: [mvp1-human-run.md](mvp1-human-run.md).
+Durum:
+- (1)'in arayüzle kurulumu testle kanıtlandı. `the_playground_rebuilds_itself_through_its_own_ui` betiği çalışan playground'da sadece girdilerle oynatır; `the_rebuilt_playground_browses_like_the_original` kurulan editor'ün aynı gezindiğini, `the_rebuilt_playground_rebuilds_itself` kendini aynı karelerle yeniden kurduğunu gösterir.
+- Zamanlama kapıları `scripts/check.sh`'ta değildir. Hedefler: seçim değişimi ≤ 16 ms, commit ≤ 50 ms, playground'u yeniden açmak ≤ 100 ms. Linux container'da (release) seçim değişimi 8,7 ms, yeniden açmak 29 ms, commit 62 ms'dir; commit hedefin üstündedir.
+- Çizilen editor'ün seçili hali (Properties'i çizilmiş bir örnek) zamanlama yüzünden şimdilik yoktur; scroller'lar ekran dışını ayıklayınca ([performance.md](performance.md) yol haritası, adım 4) geri gelir. Bu, lead'in kararıdır ve kurucunun onayını bekler.
+- Canlı ajan koşusu, insan koşusu ve (2) kurucunun gözden geçirmesini bekler: [mvp1-human-run.md](mvp1-human-run.md).
 
 ## Neyi kanıtlar
 
@@ -144,7 +149,6 @@ Durum: (1)'in arayüzle kurulumu testle kanıtlandı. `the_playground_rebuilds_i
 - Seçiciler (toggle, dropdown, renk seçici) ve klavye kısayolları.
 - Publish ve backend.
 - Canvas'ta açılışta sığdırma.
-- Çizilen editor'ün seçili hali: scroller'lar ekran dışını ayıklayınca gelir ([performance.md](performance.md) yol haritası, adım 4).
 - Canvas'ta editor'ün kullanmadığı görsel satırların çizimi: bu satırlar okunur ama görsel etkisi yoktur ([mvp-subset.md](mvp-subset.md)).
 - Tasarımı canlı çalıştırma (preview). Canvas ifadeleri değerlendirir ama hiçbir davranış çalıştırmaz.
 

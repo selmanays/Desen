@@ -11,13 +11,11 @@ Kurucunun MVP 1'i elle denemesi için iki liste: kısa koşu ve görsel kontrol 
 
 ## Kısa koşu
 
-Yeni bir projeden `tool-button` template'ini örnekleriyle ve `playground` screen'inin toolbar'ını düğmeleriyle kurar. Her adım bir tıklama ya da bir satıra yazıp Enter'dır; değerleri olduğu gibi yapıştır. Bir satır bir hata ya da ret gösterirse orada dur.
+Yeni bir projeden `tool-button` template'ini örnekleriyle ve `playground` screen'inin toolbar'ını düğmeleriyle kurar. Her adım bir tıklama ya da bir satıra yazıp Enter'dır. "Yaz" kutudaki metni tümüyle değiştirmek demektir; değerleri olduğu gibi yapıştır. Bir satır bir hata ya da ret gösterirse orada dur.
 
 Sonunda:
 - `templates/tool-button.dsn` page'i editor'ün kendi `tool-button` page'iyle aynı görünür: `inactive` ve mavi, beyaz yazılı `active`.
-- `screens/playground.dsn`'in canvas'ında toolbar Add, Select ve Delete düğmeleriyle görünür. Select mavi değildir ve Delete soluk değildir, çünkü bunu söyleyen satırlar editor'ün kendi state'ini okur (aşağıdaki liste).
-
-Liste elle yazılmaz: testlerin oynattığı tam kurulum betiğinden kesilir (`crates/desen-shell-web/tests/playground_rebuild/short_run.rs`). Kesilen adımlar ekransız editörde ve çalışan playground'un arayüzünde oynatılır; `tool-button.dsn` editor'ünkiyle byte byte aynı çıkar. Betik değişince test bu listeyi eskimiş bulur ve kırılır; `DESEN_WRITE_HUMAN_RUN=1 cargo test -p desen-shell-web --test playground_rebuild the_human_short_run` listeyi yeniden yazar. Tam kurulumun 478 adımı `DESEN_REBUILD_SCRIPT=<dosya>` ile İngilizce yazılır.
+- `screens/playground.dsn`'in canvas'ında toolbar Add, Select ve Delete düğmeleriyle görünür. Select mavi değildir ve Delete soluk değildir, çünkü bunları söyleyen satırlar editor'ün kendi state'ini okur (listenin sonunda). Toolbar'ın yeri de farklı olabilir: kısa koşu `stage`'in satırlarını yazmaz.
 
 <!-- short-run: generated, do not edit -->
 
@@ -89,20 +87,24 @@ Kısa koşunun yazmadığı satırlar (editor'ün kendi state'ini okurlar; tam k
 
 ## Görsel kontrol
 
-Açılışta ve page'leri açarak bak. Aynı kareler `cargo test --release -p desen-shell-web --test playground_rebuild -- --ignored` ile `target/engine-tests/rebuild-*.png` olarak yazılır: kendini kuran editörün açılışı, her page'i ve bir seçim çerçevesi.
+Açılışta ve page'leri açarak bak. Aynı kareler kendini kuran editörden `target/engine-tests/rebuild-*.png` olarak yazılır: açılış, her page, bir seçim çerçevesi ve içine girilmiş bir instance.
 
 - [ ] Açılışta canvas `playground`'un iki örneğini soldan sağa çizer: `empty` ve `in-use`. Her örneğin adı root'unun hemen üstündedir. İkincisini görmek için canvas'ı sağa kaydır.
 - [ ] `empty`'de çizilen editor'ün Pages'i, Layers'ı ve canvas'ı boştur. `in-use` küçük bir örnek projeyi gösterir: Pages'te ve Layers'ta onu, canvas'ında `home`'u. Hiçbir şey seçili değildir ve Properties çizilmez.
 - [ ] Pages sekiz page'i dosyasıyla listeler; `templates/selection-mark.dsn` ve `templates/example-name.dsn` dahil.
 - [ ] `tool-button`: `inactive` ve `active`; `active` mavi, yazısı beyaz.
-- [ ] `property-row`: `written`, `empty`, `read-only`, `invalid` (kırmızı kenar ve `check-value`'nun mesajı), `refused` (kırmızı kenar ve reddin nedeni), `name` ve `key`.
+- [ ] `property-row`: `written`, `empty`, `read-only`, `invalid` (kırmızı kenar ve `check-value`'nun mesajı), `refused` (kırmızı kenar ve reddin nedeni), `name` ve `key`; sonuncuları görmek için sağa kaydır.
 - [ ] `selection-mark`: `frame` (160×96 mavi çerçeve) ve `point` (8×8 kare).
 - [ ] `layer-row`: `thing`, vurgulu `selected`, içeride `nested`, template adı soluk `instance`, soluk `undrawn`. Satırlar kendi page'lerinde içerikleri kadar geniştir.
 - [ ] `page-item`: `page`, vurgulu ve kalın `current`, kırmızı "Delete" soran `deleting`.
 - [ ] Çizilen toolbar'daki Select'e tıklamak instance'ın root'unu seçer: Layers'ta `select tool-button` vurgulanır; Properties'te Name, `active` ve `label` argument satırları ve `structure.instance: tool-button` görünür.
-- [ ] İkinci tıklama instance'ın içine girer: çerçeve içteki node'u sarar ve Properties template dosyasının satırlarını gösterir.
-- [ ] Layers hiçbir örneğin çizmediğini soluk gösterir: `error`, overlay'deki `selection` ve `name`, `properties-panel` ve satırları. `page`, `layer` ve `board` soluk değildir, çünkü `in-use` onları çizer.
+- [ ] `in-use`'da çizilen Pages'in `screens/home.dsn` satırına iki kez tıkla: ilki instance'ın root'unu, ikincisi içindeki `name`'i seçer. Çerçeve önce satırı, sonra adı sarar; Properties `templates/page-item.dsn`'in satırlarını gösterir.
+- [ ] Layers hiçbir örneğin çizmediğini soluk gösterir: `error`, overlay'deki `selection` ve `name`, `properties-panel` ve içindekiler. `page`, `layer` ve `board` soluk değildir, çünkü `in-use` onları çizer.
 - [ ] Layers'ta `overlay/selection`'ı seçmek yanında `selection-mark`'ı gösterir; Properties'te `box` bir argument satırıdır.
 - [ ] Hiçbir root'un etrafında editor'e ait bir kutu, çerçeve ya da etiket yoktur. Tek işaretler seçim çerçevesi ve örnek adlarıdır.
 - [ ] Pan ve zoom çalışır; zoom-out'la iki örnek birlikte görünür.
 - [ ] Canvas'ta çizilen hiçbir şey çalışmaz: çizilen düğmelere basmak sadece seçer.
+
+## Nasıl üretilir
+
+Kısa koşu elle yazılmaz: testlerin oynattığı tam kurulum betiğinden kesilir (`crates/desen-shell-web/tests/playground_rebuild/short_run.rs`). Kesilen adımlar ekransız editörde ve çalışan playground'un arayüzünde oynatılır; `tool-button.dsn` editor'ünkiyle, yorumlar hariç, byte byte aynı çıkar. Betik değişince test bu listeyi eskimiş bulur ve kırılır; `DESEN_WRITE_HUMAN_RUN=1 cargo test -p desen-shell-web --test playground_rebuild the_human_short_run` listeyi yeniden yazar. Tam kurulumun adımlarını `DESEN_REBUILD_SCRIPT=<dosya>` İngilizce yazar. Kareleri `cargo test --release -p desen-shell-web --test playground_rebuild -- --ignored` yazar.

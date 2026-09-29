@@ -446,31 +446,7 @@ fn the_human_short_run_is_cut_from_the_script() {
         assert_eq!(outcome, Outcome::Done, "step {}. {}", i + 1, step.act.describe());
     }
     assert!((40..=80).contains(&run.steps.len()), "{} steps", run.steps.len());
-    let (expected, _) = oracle::expected(answer_key());
-    let files = oracle::format_package(&ui.document);
-    let path = "templates/tool-button.dsn";
-    assert!(files[path] == expected[path], "{path} is K's");
-    let key = AnswerKey::new(answer_key());
-    let built = ui.package();
-    let file = "screens/playground.dsn";
-    let (ours, theirs) = (ui::tree_of(&built, file).unwrap(), ui::tree_of(key.package(), file).unwrap());
-    let ours = ui::things(ours, file);
-    let mut toolbar = 0;
-    for (id, _, thing) in
-        ui::things(theirs, file).into_iter().filter(|(id, ..)| id.starts_with(short_run::SCOPE[1]))
-    {
-        toolbar += 1;
-        let (_, _, rebuilt) = ours.iter().find(|(i, ..)| *i == id).unwrap_or_else(|| panic!("{id} is built"));
-        let lines = |t: &desen_core::syntax::document::Thing, skip: bool| -> Vec<String> {
-            t.properties
-                .iter()
-                .map(|(k, m)| format!("{id}@{k}: {}", ui::shown(k, &m.value)))
-                .filter(|l| !skip || !run.left_out.iter().any(|(out, _)| out == l))
-                .collect()
-        };
-        assert_eq!(lines(rebuilt, false), lines(thing, true), "the lines of {id}");
-    }
-    assert_eq!(toolbar, 4, "the toolbar and its three buttons");
+    check_short_run(&ui.document, run);
     assert!(!run.left_out.is_empty());
     let block = short_run::checklist(run);
     let doc_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").join(HUMAN_RUN);
@@ -488,9 +464,40 @@ fn the_human_short_run_is_cut_from_the_script() {
     }
 }
 
+/// What the short run leaves, from its document: K's `tool-button.dsn`,
+/// notes aside, and each thing of the toolbar with K's lines but the ones
+/// left out.
+fn check_short_run(document: &desen_core::value::Value, run: &short_run::ShortRun) {
+    let (expected, _) = oracle::expected(answer_key());
+    let files = oracle::format_package(document);
+    let path = "templates/tool-button.dsn";
+    assert!(files[path] == expected[path], "{path} is K's");
+    let key = AnswerKey::new(answer_key());
+    let (_, folder) =
+        ui::parsed(files.iter().map(|(p, b)| (p.clone(), Content::from_bytes(p, b.clone()))).collect());
+    let built = &folder.package;
+    let file = "screens/playground.dsn";
+    let (ours, theirs) = (ui::tree_of(built, file).unwrap(), ui::tree_of(key.package(), file).unwrap());
+    let ours = ui::things(ours, file);
+    let mut toolbar = 0;
+    for (id, _, thing) in ui::things(theirs, file).into_iter().filter(|(id, ..)| short_run::builds(id)) {
+        toolbar += 1;
+        let (_, _, rebuilt) = ours.iter().find(|(i, ..)| *i == id).unwrap_or_else(|| panic!("{id} is built"));
+        let lines = |t: &desen_core::syntax::document::Thing, skip: bool| -> Vec<String> {
+            t.properties
+                .iter()
+                .map(|(k, m)| format!("{id}@{k}: {}", ui::shown(k, &m.value)))
+                .filter(|l| !skip || !run.left_out.iter().any(|(out, _)| out == l))
+                .collect()
+        };
+        assert_eq!(lines(rebuilt, false), lines(thing, true), "the lines of {id}");
+    }
+    assert_eq!(toolbar, 4, "the toolbar and its three buttons");
+}
+
 /// The short run through the running playground's UI, as the founder does
-/// it: every step shows what it should, and the package it leaves has
-/// K's `tool-button.dsn`, notes aside.
+/// it: every step shows what it should, and it leaves what the short run
+/// says (`check_short_run`).
 #[test]
 fn the_human_short_run_plays_through_the_ui() {
     let started = std::time::Instant::now();
@@ -500,10 +507,7 @@ fn the_human_short_run_plays_through_the_ui() {
             panic!("step {}. {}\n  {why}", i + 1, step.act.describe());
         }
     }
-    let files = oracle::format_package(&driver.document());
-    let (expected, _) = oracle::expected(answer_key());
-    let path = "templates/tool-button.dsn";
-    assert!(files[path] == expected[path], "{path} is K's");
+    check_short_run(&driver.document(), short());
     println!("{} steps through the UI in {:.2} s", short().steps.len(), started.elapsed().as_secs_f64());
 }
 
@@ -523,7 +527,7 @@ struct UiRun {
 /// Plays S in the playground launched on `archive`, as
 /// `the_playground_rebuilds_itself_through_its_own_ui` says, keeping a
 /// trace of every tick output.
-fn run_ui(archive: Vec<u8>) -> UiRun {
+fn run_ui(archive: Vec<u8>) -> Result<UiRun, String> {
     let steps = steps();
     let started = std::time::Instant::now();
     let key = AnswerKey::new(answer_key());
@@ -536,28 +540,25 @@ fn run_ui(archive: Vec<u8>) -> UiRun {
         );
         let done = if leaves { driver.check_layers_so_far(key.package()) } else { Ok(()) };
         if let Err(why) = done.and_then(|()| driver.perform(step)) {
-            panic!("step {}. {}\n  {why}", i + 1, step.act.describe());
+            return Err(format!("step {}. {}\n  {why}", i + 1, step.act.describe()));
         }
     }
-    driver.check_layers_so_far(key.package()).unwrap_or_else(|why| panic!("{why}"));
+    driver.check_layers_so_far(key.package())?;
     driver.at("pages");
-    let clicked = driver.check_pages(key.package()).unwrap_or_else(|why| panic!("{why}"));
+    let clicked = driver.check_pages(key.package())?;
+    let (trace, inputs, ticks) = (driver.trace().to_vec(), driver.inputs, driver.ticks);
     let files = oracle::format_package(&driver.document());
-    UiRun {
-        files,
-        trace: driver.trace().to_vec(),
-        clicked,
-        inputs: driver.inputs,
-        ticks: driver.ticks,
-        took: started.elapsed(),
-    }
+    Ok(UiRun { files, trace, clicked, inputs, ticks, took: started.elapsed() })
 }
 
 /// S played through the UI of the playground launched on K, once for the
-/// tests of this file.
+/// tests of this file, failed or not.
 fn run_on_k() -> &'static UiRun {
-    static RUN: OnceLock<UiRun> = OnceLock::new();
-    RUN.get_or_init(|| run_ui(playground_scenario::archive()))
+    static RUN: OnceLock<Result<UiRun, String>> = OnceLock::new();
+    match RUN.get_or_init(|| run_ui(playground_scenario::archive())) {
+        Ok(run) => run,
+        Err(why) => panic!("the run on K: {why}"),
+    }
 }
 
 /// A package's archive, as the shell loads it.
@@ -628,8 +629,8 @@ fn the_rebuilt_playground_browses_like_the_original() {
 
 /// B2, the fixpoint: S played through the UI of the playground launched on
 /// X rebuilds X, byte for byte, and the build sessions on K and on X give
-/// the same frames, pixels, semantics, requests and input results, tick
-/// for tick. Schedules and diagnostics are left out (`driver::Trace`).
+/// the same frames, pixels, semantics, requests, input results, schedules
+/// and diagnostics, tick for tick (`driver::Trace`).
 ///
 /// X is known before the run on K ends: C1' says that run leaves K with
 /// its notes stripped. So the build on X starts from that package, beside
@@ -640,7 +641,7 @@ fn the_rebuilt_playground_browses_like_the_original() {
 fn the_rebuilt_playground_rebuilds_itself() {
     let started = std::time::Instant::now();
     let (x, _) = oracle::expected(answer_key());
-    let on_x = run_ui(archive_of(&x));
+    let on_x = run_ui(archive_of(&x)).unwrap_or_else(|why| panic!("the build on X: {why}"));
     let on_k = run_on_k();
     if let Err(why) = compare::same(&on_k.files, &x) {
         panic!("the build on X did not start from the package the run on K left: {why}");
@@ -665,21 +666,31 @@ fn assert_same_lines(a_name: &str, a: &[String], b_name: &str, b: &[String]) {
 }
 
 /// The frames of the §3.2 visual review, of the playground X launched on
-/// its own archive, in `target/engine-tests/`: `rebuild-launch.png`,
-/// `rebuild-page-<name>.png` for every page opened from Pages, and
-/// `rebuild-selected-selection.png`, the selection frame on the drawn
-/// toolbar's `select` tool, selected from Layers.
+/// its own archive, in `target/engine-tests/`: `rebuild-launch.png`;
+/// `rebuild-page-<name>.png` for every page opened from Pages, each once
+/// Layers shows that page's root; `rebuild-selected-selection.png`, the
+/// selection frame on the drawn toolbar's `select` tool, selected from
+/// Layers (the plan's `selected` example is gone, docs/mvp.md); and
+/// `rebuild-entered-instance.png`, the frame on the `name` inside a Pages
+/// row of the drawn `in-use` editor, which the second click enters.
 fn review_frames(x: Vec<u8>) {
-    use playground_scenario::{H, Session, W, thing};
+    use desen_frame::{InputKind, Modifiers, Point, WheelInput, WheelSource, WheelUnit};
+    use playground_scenario::{EMPTY, H, ROOT, Session, W, node, thing};
     let save = |session: &Session, name: &str| png::write(name, W, H, &session.pixels);
+    // The selection frame the overlay draws, where it is.
+    let mark = |session: &Session| {
+        let selection = format!("{ROOT}/stage/overlay/selection");
+        session.find(|i| i == selection).and_then(|t| session.engine.bounds(t))
+    };
     let mut session = Session::launch_archive(x, Vec::new(), false);
     session.settle();
     save(&session, "rebuild-launch");
     let k = AnswerKey::new(answer_key());
-    for (name, _) in ui::pages(k.package()) {
+    for (name, file) in ui::pages(k.package()) {
         let row = session.page_row(&name);
         session.select_row(row);
         session.settle();
+        session.layer_row(&format!("{file}#{name}"));
         save(&session, &format!("rebuild-page-{name}"));
     }
     session.select_row(session.page_row("playground"));
@@ -687,5 +698,45 @@ fn review_frames(x: Vec<u8>) {
     let row = session.layer_row(&thing("stage/toolbar/select"));
     session.select_row(row);
     session.settle();
+    let drawn = session.engine.bounds(session.drawn(EMPTY, &node("stage/toolbar/select")));
+    assert_eq!(mark(&session), drawn, "the frame is on the drawn `select`");
+    let b = drawn.unwrap();
+    assert!(b.x >= 0.0 && b.y >= 0.0 && b.x + b.width <= f64::from(W) && b.y + b.height <= f64::from(H));
     save(&session, "rebuild-selected-selection");
+
+    // Clear the selection, then pan the `in-use` example left of where the
+    // Properties panel opens.
+    let canvas = session.engine.bounds(session.engine.find(&thing("stage/workspace")).unwrap()).unwrap();
+    session.click((canvas.x + 20.0) as f32, (canvas.y + 20.0) as f32);
+    session.settle();
+    let in_use = format!("{ROOT}[in-use]");
+    let page = format!("{in_use}/sidebar/pages-panel/page[\"home\"]");
+    let name = format!("{page}/.name");
+    for _ in 0..20 {
+        let b = session.engine.bounds(session.drawn(&in_use, &name)).unwrap();
+        if b.x + b.width < f64::from(W) - 360.0 {
+            break;
+        }
+        session.input(InputKind::Wheel(WheelInput {
+            position: Point { x: 600.0, y: 400.0 },
+            delta: Point { x: 100.0, y: 0.0 },
+            unit: WheelUnit::Px,
+            modifiers: Modifiers::default(),
+            source: WheelSource::Mouse,
+            phase: None,
+            momentum: false,
+        }));
+        session.settle();
+    }
+    session.click_drawn(&in_use, &name);
+    session.settle();
+    assert_eq!(mark(&session), session.engine.bounds(session.drawn(&in_use, &page)), "the instance's root");
+    session.click_drawn(&in_use, &name);
+    session.settle();
+    assert_eq!(
+        mark(&session),
+        session.engine.bounds(session.drawn(&in_use, &name)),
+        "the second click entered it"
+    );
+    save(&session, "rebuild-entered-instance");
 }

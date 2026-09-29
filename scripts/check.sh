@@ -11,8 +11,8 @@ python3 -B tools/unicode/gen_text_tables.py --check
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace --quiet
-# The playground rebuilt through its own UI, then browsing (B1) and
-# rebuilding itself (B2) from what it rebuilt, take minutes even in release.
+# The playground rebuilt through its own UI, and what it rebuilt browsing
+# and rebuilding itself, take minutes even in release.
 cargo test --release --quiet -p desen-shell-web --test playground_rebuild -- --ignored --exact \
   the_playground_rebuilds_itself_through_its_own_ui \
   the_rebuilt_playground_browses_like_the_original \

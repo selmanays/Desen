@@ -131,10 +131,7 @@ pub struct Driver {
 
 /// A line per tick output, each naming the step it belongs to: its frame,
 /// the pixels the CPU renderer draws from it, its semantics diff, its
-/// requests and its input results. Schedules and diagnostics are left out:
-/// `parse-package` and `run-command` charge by bytes, and K keeps its
-/// comments, so their costs differ between packages that differ only in
-/// notes (runtime errors fail the run anyway, see `faults`).
+/// requests, its input results, its schedule and its diagnostics.
 struct Trace {
     renderer: Renderer,
     pixels: Vec<u8>,
@@ -192,7 +189,7 @@ impl Driver {
 
     /// The one read of the engine's state: the running editor's `$document`,
     /// after the run.
-    pub fn document(&mut self) -> Value {
+    pub fn document(mut self) -> Value {
         self.engine.state(ROOT, "document").expect("the editor holds `$document`")
     }
 
@@ -227,13 +224,15 @@ impl Driver {
                 None => "-".into(),
             };
             trace.lines.push(format!(
-                "{} {}: frame {} pixels {pixels} semantics {} requests {} inputs {}",
+                "{} {}: frame {} pixels {pixels} semantics {} requests {} inputs {} schedule {} diagnostics {}",
                 self.ticks,
                 trace.step,
                 debug_hash(&out.frame),
                 debug_hash(&out.semantics),
                 debug_hash(&out.requests),
                 debug_hash(&out.inputs),
+                debug_hash(&out.schedule),
+                debug_hash(&out.diagnostics),
             ));
         }
         if let Some(diff) = &out.semantics {

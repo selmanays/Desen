@@ -39,7 +39,7 @@ Bu klasör Desen dilinin ilk major'ünü, yani language 1'i (`desen 1`) ayrınt�
    - `> Açık soru:` kullanıcının bilerek açık bıraktığı bir soruyu işaretler. Spec onu karara bağlamaz; yanındaki değerler, örneğin options'taki `steps …` listeleri, geçici yer tutuculardır ve normatif değildir.
    - `> Geçici:` Desen Editor tasarlanana kadar geçici olan bir editor UX kuralını işaretler ([08](08-document-editor.md) §8.1 madde 6).
 6. **Version.** Language 1'in her şeyi `since: "1.0"`'dır. Bir major içinde dil sadece büyür ([01](01-syntax.md) §9, [09](09-engine-publish-security.md) §8).
-7. **Playground.** MVP playground'a ait kurallar (doğum noktası, yaşam kuralı, salt okunur satırlar) dil kuralı değildir; [mvp.md](../mvp.md)'dedir.
+7. **Playground.** MVP playground'a ait kurallar (açılış, komutlar, Properties satırları) dil kuralı değildir; [mvp.md](../mvp.md)'dedir.
 
 ## Sözlük
 
