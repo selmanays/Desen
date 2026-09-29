@@ -12,6 +12,8 @@ Bağımsız inceleme düzeltmesinde mevcut S7 için tam yerleşim referansı ekl
 
 30 Eylül ölçümleri seçim 7,58 ms, commit 48,24 ms, yeniden açma 23,66 ms ile sınırların içinde. Açık taşan metnin gerçek boya sınırı bilinmediğinde S7 güvenli olarak alt ağacı korur. İleride gerçek glyph çizgisinden elde edilip önbelleğe alınan boya sınırları bu maliyeti azaltabilir; metin advance/line ölçüsü tek başına yeterli değildir. Bu iyileştirme bu turda uygulanmadı.
 
+Sticky ancestor altında ilk akış konumuyla ayıklamak görünür `each` torunlarını kaybettiriyordu. Dünya dönüşümü sticky kaydırması kesinleşene kadar bilinmeyen tutulur; torunlar ölçülüp yerleşir. Tam yerleşim ve CPU piksel/hit-test referansı bu davranışı doğrular. Pencere dışındaki bazı torunların da yerleşmesi kalan otomatik performans işidir; [karar gerekçesi](decisions/sticky-culling-proof.md) bu tercihi kaydeder.
+
 ## Neden
 
 Ölçümler [build-log.md](build-log.md)'dedir (27 Eylül, 11:24). Bugünkü engine her mount edilmiş thing için iş yapar. Sanallaştırma sadece yerleşimi ve çizimi atlar, öğeleri kurmayı atlamaz. Bu yüzden 10.000 öğelik bir listede açılış 3,8 sn, bir kaydırma karesi 371 ms, bellek 1,2 GB'tır.

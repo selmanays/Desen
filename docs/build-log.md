@@ -4,6 +4,11 @@ MVP'nin inşası sırasında yapılanların kısa kaydı. En yeni kayıt en üst
 
 ## 2026-09-30
 
+**02:11 — Sticky altında ayıklama doğruluğu.**
+- Sticky ancestor'ın henüz bilinmeyen son yerleşimi, görünür child'ın ekran dışı sayılmasına neden oluyordu. S7'nin genel kuralı uygulandı: dışarıda olduğu kanıtlanamayan alt ağaç korunur; iç scroller kendi koordinatını kullanır.
+- İlke dengesi ve maliyeti [ayrı karar belgesinde](decisions/sticky-culling-proof.md) kayıtlıdır. Root ajanı sekiz hata türünü bağımsız inceledi; engel bulmadı. Yeni layout ve CPU/hit regresyonları eski tabanda assertion ile kırıldı.
+- Tam kapı geçti: workspace, üç arayüzden yeniden kurma testi (634,78 sn), WASM/macOS kontrolü ve 171 JavaScript testi. Kanıt `/tmp/desen-gate-sticky.log` içinde; hız bütçeleri ayrı, son toplu doğrulamadan sonra ölçülecek.
+
 **01:42 — Kısa ajan kuralları ve bağımsız aşama incelemesi.**
 - `AGENTS.md` standart adıyla korundu; tarihçe ve durum ayrıntıları kaynak belgelere bırakıldı. Desen'in amacı genel arayüz tasarımıdır; editörün kendini kurması bunun kanıtıdır.
 - İlke çatışmasını vizyon belgelerinden çözme ve gerekçeyi ayrı karar belgesine yazma; kural değişince eski spec cümlelerini commit gövdesinde listeleme kuralları eklendi. Her aşama tek konu olacak ve birleşmeden önce ayrı ajan sekiz hata türünü inceleyecek.

@@ -305,7 +305,9 @@ struct GroupAvg {
 #[derive(Debug, Clone, Copy)]
 pub(super) struct VirtCtx {
     window: Rect,
-    to_world: Matrix,
+    /// A sticky ancestor's shift is settled after arrangement. Until then
+    /// its descendants have no proven position in the scroller's world.
+    to_world: Option<Matrix>,
 }
 
 #[derive(Debug, Default)]
@@ -1038,8 +1040,9 @@ impl<'a> Solver<'a> {
         let mut rect = placed.rect;
         let virtual_item = vctx.is_some() && self.is_virtual_item(child);
         if let Some(ctx) = vctx.filter(|_| virtual_item) {
-            let placed_to_world = ctx.to_world.then_apply(&Matrix::translate(rect.x, rect.y));
-            let world = placed_to_world.apply_rect(&Rect::from_origin_size(Point::ZERO, rect.size()));
+            let placed_to_world = ctx.to_world.map(|m| m.then_apply(&Matrix::translate(rect.x, rect.y)));
+            let world =
+                placed_to_world.and_then(|m| m.apply_rect(&Rect::from_origin_size(Point::ZERO, rect.size())));
             // The anchor's item stays when anchoring brings it back into the
             // window: when it would intersect it at its previous place. An
             // item around a thing the layout must lay out stays too.
@@ -1049,7 +1052,10 @@ impl<'a> Solver<'a> {
                     Rect::new(was.x, was.y, rect.width, rect.height).intersects(&ctx.window)
                 });
             let outside = world.is_some_and(|world| !world.intersects(&ctx.window));
-            if outside && !keep && self.proven_outside(placed, &placed_to_world, &ctx.window) {
+            if outside
+                && !keep
+                && placed_to_world.is_some_and(|m| self.proven_outside(placed, &m, &ctx.window))
+            {
                 let size = rect.size();
                 let cb = content_box(size, self.pads(child), self.dir(child));
                 let transform = resolve_transform(self.style(child).transform.as_ref(), size);
@@ -1089,10 +1095,10 @@ impl<'a> Solver<'a> {
             vctx.filter(|_| cs.position.in_flow() && cs.scroll.is_none() && !cs.text_input).map(|ctx| {
                 VirtCtx {
                     window: ctx.window,
-                    to_world: ctx
-                        .to_world
-                        .then_apply(&Matrix::translate(rect.x, rect.y))
-                        .then_apply(&resolve_transform(cs.transform.as_ref(), rect.size())),
+                    to_world: ctx.to_world.filter(|_| cs.position != PositionMode::Sticky).map(|m| {
+                        m.then_apply(&Matrix::translate(rect.x, rect.y))
+                            .then_apply(&resolve_transform(cs.transform.as_ref(), rect.size()))
+                    }),
                 }
             });
         self.arrange(child, rect.size(), child_ctx);
@@ -1259,7 +1265,7 @@ impl<'a> Solver<'a> {
                     view.width + 2.0 * mx,
                     view.height + 2.0 * my,
                 ),
-                to_world: Matrix::IDENTITY,
+                to_world: Some(Matrix::IDENTITY),
             }
         });
         (fb, vctx, requested)

@@ -15,6 +15,7 @@ enum Case {
     Fixed,
     Border,
     Text,
+    StickyAncestor,
 }
 
 fn fixture(case: Case, full: bool) -> Rc<RefCell<Fake>> {
@@ -152,6 +153,10 @@ struct Run {
 impl Run {
     fn new(case: Case, full: bool) -> Self {
         let fake = fixture(case, full);
+        Self::from_fake(fake)
+    }
+
+    fn from_fake(fake: Rc<RefCell<Fake>>) -> Self {
         let live = Live::new(&fake);
         let mut engine = Engine::with_program(Box::new(live.clone()));
         engine.send(launch(1.0, 200.0, 150.0));
@@ -178,6 +183,99 @@ impl Run {
             ),
         );
         fake.set(2, "scroll.zoom.value", n(zoom));
+    }
+}
+
+fn sticky_fixture(full: bool) -> Rc<RefCell<Fake>> {
+    let mut fake = Fake::default();
+    fake.add(
+        1,
+        None,
+        &[
+            ("geometry.size.width", sym("fill")),
+            ("geometry.size.height", sym("fill")),
+            ("appearance.fill.color", hex(0xFFFFFF)),
+        ],
+    );
+    fake.add(
+        2,
+        Some(1),
+        &[
+            ("geometry.size.width", n(160.0)),
+            ("geometry.size.height", n(100.0)),
+            ("scroll.scrollable", Value::Boolean(true)),
+            ("scroll.axis", sym("vertical")),
+            ("scroll.zoom.min", n(0.5)),
+            ("scroll.zoom.max", n(2.0)),
+            ("scroll.scrollbar.visibility", sym("hidden")),
+            ("appearance.fill.color", hex(0xEEEEEE)),
+        ],
+    );
+    fake.add(
+        3,
+        Some(2),
+        &[
+            ("geometry.position", sym("sticky")),
+            ("geometry.position.z", n(1.0)),
+            ("geometry.position.sticky.edges", Value::list(vec![sym("top")])),
+            ("geometry.size.width", n(100.0)),
+            ("geometry.size.height", n(80.0)),
+        ],
+    );
+    fake.add(
+        4,
+        Some(3),
+        &[
+            ("geometry.size.width", n(50.0)),
+            ("geometry.size.height", n(40.0)),
+            ("appearance.fill.color", hex(0xFF0000)),
+        ],
+    );
+    fake.each(4, 7);
+    for index in 0..30 {
+        let id = 10 + index;
+        fake.add(
+            id,
+            Some(2),
+            &[
+                ("geometry.size.width", n(100.0)),
+                ("geometry.size.height", n(30.0)),
+                ("appearance.fill.color", hex(0x2277CC)),
+            ],
+        );
+        fake.each(id, 8);
+    }
+    if full {
+        for thing in &mut fake.things {
+            thing.each = None;
+        }
+    }
+    Rc::new(RefCell::new(fake))
+}
+
+#[test]
+fn sticky_ancestors_keep_visible_virtual_descendants_in_pixels_and_hits() {
+    let mut normal = Run::from_fake(sticky_fixture(false));
+    let mut full = Run::from_fake(sticky_fixture(true));
+    for (step, (offset, zoom)) in
+        [(400.0, 1.0), (700.0, 2.0), (0.0, 0.5), (350.0, 1.0)].into_iter().enumerate()
+    {
+        let time = 10.0 + step as f64 * 10.0;
+        for run in [&mut normal, &mut full] {
+            run.scroll(false, offset, zoom);
+        }
+        let out = normal.tick(time);
+        let expected = full.tick(time);
+        assert_eq!(out.diagnostics, expected.diagnostics);
+        assert_eq!(out.requests, expected.requests);
+        assert!(full.pixels.chunks_exact(4).any(|p| p[0] > 200 && p[1] < 50 && p[2] < 50));
+        compare(&normal, &full, Case::StickyAncestor);
+        let item = normal.engine.pipeline.node_of(4).unwrap();
+        assert!(!normal.engine.pipeline.layout.node(item).unwrap().culled);
+        assert!(normal.engine.pipeline.things().any(|thing| {
+            let node = normal.engine.pipeline.node_of(thing).unwrap();
+            normal.engine.pipeline.layout.node(node).unwrap().culled
+        }));
     }
 }
 

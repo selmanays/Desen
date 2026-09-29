@@ -245,3 +245,31 @@ fn clips_prove_containment_except_for_fixed_and_unknown_paint() {
     assert!(scene.layout.node(clipped).unwrap().culled, "an ordinary child cannot escape its clip");
     assert!(!scene.layout.laid_out_last(&scene.tree, inside_clip));
 }
+
+#[test]
+fn virtual_descendants_follow_their_sticky_ancestors() {
+    for clipped in [false, true] {
+        let mut scene = Scene::new(800.0, 600.0);
+        let scroller = scroller(&mut scene, ScrollAxis::Vertical);
+        let sticky = scene.add(
+            scroller,
+            Style {
+                position: PositionMode::Sticky,
+                sticky_edges: EdgeSet::of(&[Edge::Top]),
+                clipping: clipped,
+                ..sized(px(100.0), px(100.0))
+            },
+        );
+        let item = scene.add(sticky, Style { each_group: Some(7), ..sized(px(50.0), px(40.0)) });
+        let child = scene.add(item, sized(px(20.0), px(20.0)));
+        scene.add(scroller, sized(px(100.0), px(1000.0)));
+        let mut full = FullLayout::new();
+        for offset in [600.0, 300.0, 0.0, 700.0] {
+            scene.style(scroller).scroll.as_mut().unwrap().offset = Some(Point::new(0.0, offset));
+            scene.run();
+            let tree = full.run(&mut scene);
+            full.assert_visible(&scene, &tree, child, scroller);
+            assert!(!scene.layout.node(item).unwrap().culled);
+        }
+    }
+}
