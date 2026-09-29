@@ -91,7 +91,7 @@ UX'e odaklanılmaz; önce çalıştığı görülür, UX sonra iyileştirilir.
 - Belge thing'inin çizimi olmadığı için çerçevesi yoktur.
 
 **Örnek adları**
-- Adı olan her örneğin adı, Figma'daki frame başlıkları gibi, root'unun sol üst köşesinin hemen üstünde, soluk gri ve 11 px görünür ([language/08](language/08-document-editor.md) §9.5 madde 3). Ad `example-name` template'inin bir instance'ıdır: overlay'deki `name`, adı olan her örnek için bir tane. Template adın altında 4 px boşluk bırakır; yeri root'un çizildiği kutudan ve adın kendi yüksekliğinden geometry readout'larıyla okunur; canvas kaydırılınca ve zoom yapılınca root'u izler, kendi boyutu değişmez.
+- Adı olan her örneğin adı, Figma'daki frame başlıkları gibi, root'unun sol üst köşesinin hemen üstünde, soluk gri ve 11 px görünür ([language/08](language/08-document-editor.md) §9.5 madde 3). Ad `example-name` template'inin bir instance'ıdır: overlay'deki `name`, adı olan her örnek için bir tane. Template adın altında 4 px boşluk bırakır; yeri root'un çizildiği kutudan ve overlay'in content box'ından geometry readout'larıyla okunur; ad overlay'in sol altına hizalı olduğu için alt kenarıyla yerleşir, kendi yüksekliğini okumaz; canvas kaydırılınca ve zoom yapılınca root'u izler, kendi boyutu değişmez.
 - Seçim çerçevesi gibi editor'ün bir işaretidir: girdiyi altına geçirir, bu yüzden ona tıklamak altında çizilen node'u seçer, altında bir şey yoksa seçimi kaldırır. Açık page'in bir thing'i değildir; o page'in Layers'ında ve Properties'inde görünmez, root'un yerleşimini ve boyutunu değiştirmez.
 - Record biçimindeki bir örneğin ve örneği olmayan bir root'un adı görünmez.
 

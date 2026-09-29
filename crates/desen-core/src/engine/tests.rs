@@ -668,6 +668,36 @@ fn layout_feedback_settles_within_the_passes() {
     assert_eq!(bounds(&engine, 4).x, label.x + label.width);
 }
 
+/// A thing placed by its own size reads the same size wherever it is
+/// placed, so the placement settles: its bottom sits at 139.162, and
+/// its height, 29.14, is not rounded differently at each y it moves to
+/// (G13: the settled border box in the space).
+#[test]
+fn a_thing_placed_by_its_own_height_settles() {
+    let fake = small_scene();
+    fake.borrow_mut().add(
+        4,
+        Some(1),
+        &[
+            ("geometry.position", sym("absolute")),
+            ("geometry.size.width", n(4.0)),
+            ("geometry.size.height", n(29.14)),
+        ],
+    );
+    fake.borrow_mut().rule(
+        4,
+        "geometry.position.y",
+        Box::new(|g| g.bounds(4, Space::Viewport).map_or(n(0.0), |b| n(139.162 - b.height))),
+    );
+    let (mut engine, out) = started(&fake, 400.0, 300.0);
+    assert!(out.diagnostics.is_empty(), "{:?}", out.diagnostics);
+    assert!(!out.schedule.vsync, "nothing is carried over");
+    let b = bounds(&engine, 4);
+    assert_eq!((b.y, b.height), (139.162 - 29.14, 29.14));
+    let next = tick(&mut engine, 3.0);
+    assert!(next.frame.is_none() && next.diagnostics.is_empty(), "{:?}", next.diagnostics);
+}
+
 #[test]
 fn feedback_that_never_settles_waits_for_the_next_frame() {
     let fake = small_scene();

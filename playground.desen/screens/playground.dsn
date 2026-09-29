@@ -388,11 +388,13 @@ thing playground
         existence.mounted: $box != none
         structure.instance: selection-mark
 
-      // a named example's name, its bottom on its root's top-left corner, where the root is drawn now
+      // a named example's name, its bottom on its root's top-left corner, where the root is drawn now. Aligned to the
+      // overlay's bottom left, the name is placed by its bottom edge (schema/01 G5), so it never reads its own height.
       thing name
         label: "{$title.name}"
-        geometry.position.x: $title.box.x - parent.geometry.space.bounds(viewport).x
-        geometry.position.y: $title.box.y - parent.geometry.space.bounds(viewport).y - self.geometry.space.bounds(viewport).height
+        geometry.position.x: $title.box.x - parent.geometry.space.content(viewport).x
+        geometry.position.y: $title.box.y - parent.geometry.space.content(viewport).y - parent.geometry.space.content(viewport).height
+        geometry.position.alignment: bottom-left
         structure.instance: example-name
         structure.each: $titled as $title key $title.root
 
