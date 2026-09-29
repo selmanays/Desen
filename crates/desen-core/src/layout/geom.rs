@@ -213,8 +213,19 @@ impl Matrix {
         inv.iter().all(|v| v.is_finite()).then_some(Matrix(inv))
     }
 
-    /// The bounding box of the mapped corners of `rect`.
+    /// The bounding box of the mapped corners of `rect`. A matrix that only
+    /// scales and translates maps the origin and scales the size, so a box
+    /// that moves keeps its size exactly: subtracting mapped corners would
+    /// round its size differently at each place it is mapped to.
     pub fn apply_rect(&self, rect: &Rect) -> Option<Rect> {
+        let m = &self.0;
+        if m[1] == 0.0 && m[3] == 0.0 && m[6] == 0.0 && m[7] == 0.0 && m[8] == 1.0 {
+            let (x, width) = (m[0] * rect.x + m[2], m[0] * rect.width);
+            let (y, height) = (m[4] * rect.y + m[5], m[4] * rect.height);
+            let out = Rect::new(x.min(x + width), y.min(y + height), width.abs(), height.abs());
+            let finite = [out.x, out.y, out.width, out.height].iter().all(|v| v.is_finite());
+            return finite.then_some(out);
+        }
         let mut out = [Point::ZERO; 4];
         for (slot, corner) in out.iter_mut().zip(rect.corners()) {
             *slot = self.apply(corner)?;
@@ -231,6 +242,19 @@ mod tests {
     fn matrix_composition_applies_right_first() {
         let m = Matrix::translate(10.0, 0.0).then_apply(&Matrix::scale(2.0, 2.0));
         assert_eq!(m.apply(Point::new(1.0, 1.0)), Some(Point::new(12.0, 2.0)));
+    }
+
+    #[test]
+    fn a_translated_box_keeps_its_size() {
+        // (0.1 + 0.2) - 0.1 is not 0.2 in binary floating point.
+        let rect = Rect::new(0.0, 0.0, 0.2, 29.14);
+        for (x, y) in [(0.1, 139.162 - 29.14), (-83.70600529986957, 1e6 + 0.3)] {
+            let out = Matrix::translate(x, y).apply_rect(&rect).unwrap();
+            assert_eq!(out, Rect::new(x, y, 0.2, 29.14));
+        }
+        let out =
+            Matrix::translate(3.0, 5.0).then_apply(&Matrix::scale(-2.0, 0.5)).apply_rect(&rect).unwrap();
+        assert_eq!(out, Rect::new(3.0 - 0.4, 5.0, 0.4, 14.57));
     }
 
     #[test]
