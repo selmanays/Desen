@@ -4,6 +4,16 @@ Kurucunun sorgulamasıyla ortaya çıkan önemli konular. Her soru neyi açığa
 
 Durumlar: **açık** (karar bekliyor), **karara bağlandı** (uygulanmadı), **uygulanıyor**, **kapandı**.
 
+## 2026-09-29 — Page neden otomatik bir screen yaratıyor?
+
+**Soru.** Yeni page boş bir çalışma alanı olmalı. Tasarımcı sıradan thing'ler ekleyip istediğini property ile screen yapabilmeli; page bir screen değildir. Bu çalışma ayrı bir editör backend'i ya da sunucusu kurmaya mı dönüşüyor?
+
+**Karar.** Page boş olabilen, bağımsız üst düzey thing'ler taşıyan belge birimidir. Otomatik root yoktur. `structure.screen: true` bir thing'i screen yapar; entry ayrı seçilir. Canvas konumu page'in editör verisidir, çalışan thing'in geometry'si değildir. Page adı ile thing adı bağımsızdır. Template de üst düzey thing'in rolüdür; aynı page sıradan thing'ler, screen'ler ve template'ler taşıyabilir.
+
+Editörün bütün arayüzü ve etkileşimi `.dsn` tasarımıyla kurulur. Ayrı bir editör backend'i veya sunucusu yapılmıyor. Parser, checker, runtime, schema ve bütün Desen editörlerinin kullanabildiği typed komutlar genel engine altyapısıdır. Playground'a özel Rust/JavaScript arayüz veya iş akışı eklenmez.
+
+**Durum.** Uygulanıyor; kurucu planı ve uygulamayı onayladı. Dil/belge modeli, komutlar, canvas, playground ve kendini kurma kanıtı birlikte güncelleniyor.
+
 ## 2026-09-29 — Araç çubuğundaki Delete düğmesi nereden çıktı?
 
 **Soru.** Toolbar'a Add ve Select'in yanına bir Delete düğmesi geldi; neden?

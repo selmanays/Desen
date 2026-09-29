@@ -1,3 +1,5 @@
+page tasks-app
+
 thing tasks-app
   geometry.size: fill
   layout.flow: vertical
@@ -18,6 +20,7 @@ thing tasks-app
     },
     set $saving = none,
   ]
+  structure.screen: true
 
   thing heading
     content.text.value: "Tasks"

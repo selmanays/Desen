@@ -345,13 +345,18 @@ fn request_row() {
 
 #[test]
 fn structure_rows() {
+    let screen = get("structure.screen");
+    assert_eq!(
+        (screen.is_static, screen.runtime, screen.ty, screen.default),
+        (true, Runtime::Resolved, Some("boolean"), "false")
+    );
     let example = get("structure.example");
     assert_eq!(
         (example.is_static, example.runtime, example.ty),
         (true, Runtime::No, Some("map<any> | list<desen::Example>"))
     );
     let each = get("structure.each");
-    assert_eq!((each.class, each.ty, each.order), (Class::Construct, Some("repeat"), 7));
+    assert_eq!((each.class, each.ty, each.order), (Class::Construct, Some("repeat"), 8));
     let children = get("structure.children");
     assert_eq!((children.ty, children.runtime), (Some("list<thing>"), Runtime::Resolved));
     let slot = get("structure.slot");

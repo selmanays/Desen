@@ -588,16 +588,13 @@ const MANIFEST: &str =
 fn a_failed_load_reports_r7401_once_then_its_causes() {
     let parse = load_files(&[("package.dsn", MANIFEST), ("screens/home.dsn", "thing home\n  a: (((\n")]);
     let check = load_files(&[("package.dsn", MANIFEST), ("screens/home.dsn", "thing home\n  a: 1\n")]);
-    for result in [parse, check] {
+    for (result, source) in [(parse, "screens/home.dsn:2:"), (check, "pages/home.dsn:4:")] {
         assert_eq!(result.reason, Some(LoadFailure::Check));
         let codes: Vec<&str> = result.diagnostics.iter().map(|d| d.code.as_str()).collect();
         assert_eq!(codes.first(), Some(&"R7401"), "{codes:?}");
         assert_eq!(codes.iter().filter(|c| **c == "R7401").count(), 1, "{codes:?}");
         // The cause is located in its file.
-        assert!(
-            result.diagnostics.iter().any(|d| d.message.starts_with("screens/home.dsn:2:")),
-            "{result:?}"
-        );
+        assert!(result.diagnostics.iter().any(|d| d.message.starts_with(source)), "{result:?}");
     }
 }
 
@@ -620,11 +617,8 @@ fn a_package_that_uses_what_this_build_lacks_does_not_load() {
         found,
         [
             ("R7401", "The package failed to load: it uses constructs this engine build does not implement."),
-            ("R7403", "screens/home.dsn:2:23: The function `upper` is not implemented by this engine build."),
-            (
-                "R7403",
-                "screens/home.dsn:3:30: The action `navigate` is not implemented by this engine build."
-            ),
+            ("R7403", "pages/home.dsn:4:23: The function `upper` is not implemented by this engine build."),
+            ("R7403", "pages/home.dsn:5:30: The action `navigate` is not implemented by this engine build."),
         ]
     );
 }

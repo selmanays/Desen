@@ -278,13 +278,14 @@ impl<'a> Checker<'a> {
 
     // ---- Things --------------------------------------------------------------
 
-    /// `parent` (05 §6.2): `thing?` on a screen root.
+    /// `parent` (05 §6.2): `thing?` on an independent ordinary or screen root.
+    /// A template root reads its instance's parent.
     pub fn parent_type(&self, cx: &Cx) -> Type {
-        let root_of_screen = cx.site.and_then(|s| {
+        let independent = cx.site.and_then(|s| {
             let tree = self.model?.tree(s.tree)?;
-            Some(tree.kind == FileKind::Screen && tree.root() == s.thing)
+            Some(tree.kind != FileKind::Template && tree.root() == s.thing)
         });
-        if root_of_screen == Some(true) { Type::optional(Type::Thing) } else { Type::Thing }
+        if independent == Some(true) { Type::optional(Type::Thing) } else { Type::Thing }
     }
 
     /// `@name[k…]` (05 §6.3, §6.4).

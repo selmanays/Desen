@@ -1,5 +1,8 @@
 // One row of the Layers panel: the thing's name and, for an instance, its template's name, muted. A thing no example
 // draws on the canvas is dimmed, as Figma dims a hidden layer.
+page layer-row
+  placements: { layer-row: { x: 40, y: 40 } }
+
 thing layer-row
   layout.flow: horizontal
   layout.distribution.gap: 6

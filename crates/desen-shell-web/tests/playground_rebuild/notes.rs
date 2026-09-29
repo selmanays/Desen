@@ -65,9 +65,13 @@ pub fn strip_notes(package: &mut Package) -> Vec<Stripped> {
             }
         }
     }
-    for (folder, trees) in [("screens", &mut package.screens), ("templates", &mut package.templates)] {
-        for (name, tree) in trees.iter_mut() {
-            let file = format!("{folder}/{name}.dsn");
+    for (name, page) in &mut package.pages {
+        let file = format!("pages/{name}.dsn");
+        let at = format!("{file}#page:{name}");
+        out.note(&mut page.note, &at);
+        out.file(&mut page.file, &at);
+        out.line(&mut page.placements_note, &format!("{at}@placements"));
+        for tree in &mut page.trees {
             let paths = paths(&tree.things, tree.root.0 as usize);
             for (thing, path) in tree.things.iter_mut().zip(paths) {
                 out.thing(thing, &format!("{file}#{path}"));

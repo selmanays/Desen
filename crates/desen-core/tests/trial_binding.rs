@@ -22,7 +22,7 @@ fn tasks_dir() -> PathBuf {
 fn answer_key() -> Package {
     let root = tasks_dir().join("tasks.desen");
     let mut files = Vec::new();
-    for path in ["package.dsn", "contract.dsn", "screens/tasks-app.dsn"] {
+    for path in ["package.dsn", "contract.dsn", "pages/tasks-app.dsn"] {
         files.push((path.to_string(), std::fs::read(root.join(path)).unwrap()));
     }
     let (package, diagnostics) = parse_package(&files);

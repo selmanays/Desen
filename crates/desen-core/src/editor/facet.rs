@@ -112,10 +112,6 @@ enum Form<'a> {
     Other,
 }
 
-/// The note that limits a form to a `templates/` root (schema/05
-/// `structure.template`).
-const TEMPLATE_ROOT_ONLY: &str = "offered only on a templates/ root";
-
 /// The forms of an options column, in order (schema/00 §15.2): `;`
 /// separates forms, ` or ` alternatives of one position; a trailing
 /// parenthesized remark is a note, returned with its form. A part (`f: X`)
@@ -264,7 +260,7 @@ fn text_tokens(document: &Package) -> Vec<Value> {
 /// things in pre-order, arguments then properties.
 fn lines(document: &Package) -> Vec<(&str, &Value)> {
     let mut out = Vec::new();
-    for tree in document.screens.values().chain(document.templates.values()) {
+    for (_, tree) in document.trees() {
         for (id, _) in tree::preorder(tree) {
             let Some(thing) = tree.get(id) else { continue };
             out.extend(thing.arguments.iter().map(|(k, m)| (k.as_str(), &m.value)));
@@ -345,7 +341,7 @@ fn used_symbols(document: &Package, path: &str) -> Vec<Value> {
 fn slots(document: &Package, line: &LineRef) -> Vec<Value> {
     let parent = line.thing.parent().and_then(|p| tree::thing(document, &p).cloned());
     let template = match parent.as_ref().and_then(|p| p.property("structure.instance")).map(|m| &m.value) {
-        Some(Value::Symbol(name)) => document.templates.get(&**name),
+        Some(Value::Symbol(name)) => document.template(name),
         _ => None,
     };
     let mut out = Vec::new();
@@ -383,7 +379,7 @@ fn parameter(document: &Package, thing: &Thing, name: &str) -> Option<DeclEntry>
     let Some(Value::Symbol(template)) = thing.property("structure.instance").map(|m| &m.value) else {
         return None;
     };
-    let root = document.templates.get(&**template)?.root()?;
+    let root = document.template(template)?.root()?;
     parameters(root).into_iter().find(|p| &*p.name == name)
 }
 
@@ -410,11 +406,7 @@ pub(crate) fn candidates(editor: &Editor, line: &LineRef) -> Vec<Candidate> {
     }
     let Some((entry, ty)) = property_entry(&line.key) else { return Vec::new() };
     let ty = ty.and_then(|t| lower_text(t, NameContext::Schema).ok());
-    let template_root = line.thing.is_root() && line.thing.page.kind == super::PageKind::Template;
-    for (form, note) in forms(entry.options) {
-        if note == Some(TEMPLATE_ROOT_ONLY) && !template_root {
-            continue;
-        }
+    for (form, _) in forms(entry.options) {
         match form {
             Form::Enum(members) => out.values(members.into_iter().map(Value::symbol)),
             Form::EnumOf(name) => {
@@ -450,7 +442,7 @@ pub(crate) fn candidates(editor: &Editor, line: &LineRef) -> Vec<Candidate> {
                 out.values(text_tokens(document));
             }
             Form::Symbols(path) => out.values(used_symbols(document, path)),
-            Form::Templates => out.values(document.templates.keys().map(|name| Value::symbol(name))),
+            Form::Templates => out.values(document.templates().map(|(name, _)| Value::symbol(name))),
             Form::Slots => out.values(slots(document, line)),
             Form::Other => {}
         }

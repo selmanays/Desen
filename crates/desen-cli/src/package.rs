@@ -241,7 +241,7 @@ mod tests {
     fn scratch(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("desen-cli-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(dir.join("screens")).unwrap();
+        fs::create_dir_all(dir.join("pages")).unwrap();
         dir
     }
 
@@ -263,16 +263,28 @@ mod tests {
     fn checks_a_package_and_sets_the_exit() {
         let dir = scratch("check");
         fs::write(dir.join("package.dsn"), MANIFEST).unwrap();
-        fs::write(dir.join("screens/home.dsn"), "thing home\n  geometry.size.width: \"wide\"\n").unwrap();
+        fs::write(
+            dir.join("pages/home.dsn"),
+            "page home\n\nthing home\n  structure.screen: true\n  geometry.size.width: \"wide\"\n",
+        )
+        .unwrap();
         let options = Options { package: Some(dir.clone()), format: Format::Text };
         let (out, exit) = check(&options, &dir);
         assert_eq!(exit, Exit::Failed);
-        assert_eq!(out, "screens/home.dsn:2:24: E D2406 Expected `(length | fill | fit)?`, found `text`.\n");
-        fs::write(dir.join("screens/home.dsn"), "thing home\n  geometry.size.width: 12\n").unwrap();
+        assert_eq!(out, "pages/home.dsn:4:24: E D2406 Expected `(length | fill | fit)?`, found `text`.\n");
+        fs::write(
+            dir.join("pages/home.dsn"),
+            "page home\n\nthing home\n  structure.screen: true\n  geometry.size.width: 12\n",
+        )
+        .unwrap();
         let (out, exit) = check(&options, &dir);
         assert_eq!((out.as_str(), exit), ("", Exit::Ok));
         let json = Options { format: Format::Json, ..options };
-        fs::write(dir.join("screens/home.dsn"), "thing home\n  geometry.sizes: 1\n").unwrap();
+        fs::write(
+            dir.join("pages/home.dsn"),
+            "page home\n\nthing home\n  structure.screen: true\n  geometry.sizes: 1\n",
+        )
+        .unwrap();
         let (out, exit) = check(&json, &dir);
         assert_eq!(exit, Exit::Failed);
         assert!(out.starts_with("[{\"code\":\"D2102\",\"severity\":\"error\""), "{out}");
@@ -286,30 +298,34 @@ mod tests {
     fn reports_what_this_engine_build_does_not_implement() {
         let dir = scratch("unimplemented");
         fs::write(dir.join("package.dsn"), MANIFEST).unwrap();
-        let home = "thing home\n  geometry.size.width: 12\n  content.text.value: upper($a)\n  \
+        let home = "page home\n\nthing home\n  structure.screen: true\n  geometry.size.width: 12\n  content.text.value: upper($a)\n  \
                     interaction.pointer.click: navigate home\n  state.local: { $a = \"a\" }\n";
-        fs::write(dir.join("screens/home.dsn"), home).unwrap();
+        fs::write(dir.join("pages/home.dsn"), home).unwrap();
         let options = Options { package: Some(dir.clone()), format: Format::Text };
-        let press = "screens/home.dsn:1:7: W D5006 `home` reacts to a press but no keyboard can reach it; \
+        let press = "pages/home.dsn:3:7: W D5006 `home` reacts to a press but no keyboard can reach it; \
                      make it focusable or give it an interactive role.\n";
         let upper =
-            "screens/home.dsn:3:23: E R7403 The function `upper` is not implemented by this engine build.\n";
+            "pages/home.dsn:5:23: E R7403 The function `upper` is not implemented by this engine build.\n";
         let navigate =
-            "screens/home.dsn:4:30: E R7403 The action `navigate` is not implemented by this engine build.\n";
+            "pages/home.dsn:6:30: E R7403 The action `navigate` is not implemented by this engine build.\n";
         let (out, exit) = check(&options, &dir);
         assert_eq!(exit, Exit::Failed);
         assert_eq!(out, format!("{press}{upper}{navigate}"));
         // A check error comes in its place among them.
-        fs::write(dir.join("screens/home.dsn"), home.replace("12", "\"wide\"")).unwrap();
+        fs::write(dir.join("pages/home.dsn"), home.replace("12", "\"wide\"")).unwrap();
         let (out, exit) = check(&options, &dir);
         assert_eq!(exit, Exit::Failed);
-        let wide = "screens/home.dsn:2:24: E D2406 Expected `(length | fill | fit)?`, found `text`.\n";
+        let wide = "pages/home.dsn:4:24: E D2406 Expected `(length | fill | fit)?`, found `text`.\n";
         assert_eq!(out, format!("{press}{wide}{upper}{navigate}"));
         let json = Options { format: Format::Json, ..options.clone() };
         let (out, _) = check(&json, &dir);
         assert_eq!(out.matches("\"code\":\"R7403\"").count(), 2, "{out}");
         // Without them the package checks clean.
-        fs::write(dir.join("screens/home.dsn"), "thing home\n  content.text.value: trim(\" a \")\n").unwrap();
+        fs::write(
+            dir.join("pages/home.dsn"),
+            "page home\n\nthing home\n  structure.screen: true\n  content.text.value: trim(\" a \")\n",
+        )
+        .unwrap();
         assert_eq!(check(&options, &dir), (String::new(), Exit::Ok));
         let _ = fs::remove_dir_all(&dir);
     }
@@ -332,21 +348,28 @@ mod tests {
         let dir = scratch("fmt");
         fs::write(dir.join("package.dsn"), MANIFEST).unwrap();
         fs::write(
-            dir.join("screens/home.dsn"),
-            "thing home\n  content.text.value:   \"a\"\n  geometry.size: 1\n",
+            dir.join("pages/home.dsn"),
+            "page home\n\nthing home\n  structure.screen: true\n  content.text.value:   \"a\"\n  geometry.size: 1\n",
         )
         .unwrap();
-        fs::write(dir.join("screens/broken.dsn"), "thing broken\n  geometry.size: (\n").unwrap();
+        fs::write(
+            dir.join("pages/broken.dsn"),
+            "page broken\n\nthing broken\n  structure.screen: true\n  geometry.size: (\n",
+        )
+        .unwrap();
         let options = Options { package: Some(dir.clone()), format: Format::Text };
         let (out, exit) = fmt(&options, &dir);
         assert_eq!(exit, Exit::Failed);
-        assert!(out.contains("screens/home.dsn\n"), "{out}");
-        assert!(out.contains("screens/broken.dsn:"), "{out}");
-        let home = fs::read_to_string(dir.join("screens/home.dsn")).unwrap();
-        assert_eq!(home, "thing home\n  geometry.size: 1\n  content.text.value: \"a\"\n");
-        let broken = fs::read_to_string(dir.join("screens/broken.dsn")).unwrap();
-        assert_eq!(broken, "thing broken\n  geometry.size: (\n");
-        fs::remove_file(dir.join("screens/broken.dsn")).unwrap();
+        assert!(out.contains("pages/home.dsn\n"), "{out}");
+        assert!(out.contains("pages/broken.dsn:"), "{out}");
+        let home = fs::read_to_string(dir.join("pages/home.dsn")).unwrap();
+        assert_eq!(
+            home,
+            "page home\n\nthing home\n  geometry.size: 1\n  content.text.value: \"a\"\n  structure.screen: true\n"
+        );
+        let broken = fs::read_to_string(dir.join("pages/broken.dsn")).unwrap();
+        assert_eq!(broken, "page broken\n\nthing broken\n  structure.screen: true\n  geometry.size: (\n");
+        fs::remove_file(dir.join("pages/broken.dsn")).unwrap();
         let (out, exit) = fmt(&options, &dir);
         assert_eq!((out.as_str(), exit), ("", Exit::Ok));
         let _ = fs::remove_dir_all(&dir);
@@ -356,16 +379,16 @@ mod tests {
     fn ignores_hidden_entries() {
         let dir = scratch("hidden");
         fs::write(dir.join("package.dsn"), MANIFEST).unwrap();
-        fs::write(dir.join("screens/home.dsn"), "thing home\n").unwrap();
+        fs::write(dir.join("pages/home.dsn"), "page home\n\nthing home\n  structure.screen: true\n").unwrap();
         fs::create_dir_all(dir.join(".git")).unwrap();
         fs::write(dir.join(".git/HEAD"), "not a package file").unwrap();
-        fs::write(dir.join("screens/.draft.dsn"), "thing   draft\n").unwrap();
+        fs::write(dir.join("pages/.draft.dsn"), "thing   draft\n").unwrap();
         #[cfg(unix)]
         std::os::unix::fs::symlink("/nonexistent/desen", dir.join(".dangling")).unwrap();
         let options = Options { package: Some(dir.clone()), format: Format::Text };
         assert_eq!(check(&options, &dir), (String::new(), Exit::Ok));
         assert_eq!(fmt(&options, &dir), (String::new(), Exit::Ok));
-        assert_eq!(fs::read_to_string(dir.join("screens/.draft.dsn")).unwrap(), "thing   draft\n");
+        assert_eq!(fs::read_to_string(dir.join("pages/.draft.dsn")).unwrap(), "thing   draft\n");
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -376,29 +399,39 @@ mod tests {
         let outside = dir.with_file_name(format!("desen-cli-symlink-outside-{}", std::process::id()));
         let _ = fs::remove_dir_all(&outside);
         fs::create_dir_all(&outside).unwrap();
-        fs::write(outside.join("home.dsn"), "thing home\n  geometry.size.width:    12\n").unwrap();
+        fs::write(
+            outside.join("home.dsn"),
+            "page home\n\nthing home\n  structure.screen: true\n  geometry.size.width:    12\n",
+        )
+        .unwrap();
         fs::write(dir.join("package.dsn"), MANIFEST).unwrap();
-        std::os::unix::fs::symlink(outside.join("home.dsn"), dir.join("screens/home.dsn")).unwrap();
+        std::os::unix::fs::symlink(outside.join("home.dsn"), dir.join("pages/home.dsn")).unwrap();
         let options = Options { package: Some(dir.clone()), format: Format::Text };
         // The link is D6001, and the entry `home` it would declare is not
         // also reported missing (10 §2.5 item 4).
         let (out, exit) = check(&options, &dir);
         assert_eq!(exit, Exit::Failed);
-        assert_eq!(out, "screens/home.dsn: E D6001 `screens/home.dsn` is not a regular file.\n");
+        assert_eq!(out, "pages/home.dsn: E D6001 `pages/home.dsn` is not a regular file.\n");
         let (out, exit) = fmt(&options, &dir);
         assert_eq!(exit, Exit::Failed);
-        assert_eq!(out, "screens/home.dsn: E D6001 `screens/home.dsn` is not a regular file.\n");
+        assert_eq!(out, "pages/home.dsn: E D6001 `pages/home.dsn` is not a regular file.\n");
         let outside_text = fs::read_to_string(outside.join("home.dsn")).unwrap();
-        assert_eq!(outside_text, "thing home\n  geometry.size.width:    12\n");
+        assert_eq!(
+            outside_text,
+            "page home\n\nthing home\n  structure.screen: true\n  geometry.size.width:    12\n"
+        );
         // A linked folder is not followed either.
-        fs::remove_file(dir.join("screens/home.dsn")).unwrap();
-        fs::remove_dir(dir.join("screens")).unwrap();
-        std::os::unix::fs::symlink(&outside, dir.join("screens")).unwrap();
+        fs::remove_file(dir.join("pages/home.dsn")).unwrap();
+        fs::remove_dir(dir.join("pages")).unwrap();
+        std::os::unix::fs::symlink(&outside, dir.join("pages")).unwrap();
         let (out, exit) = fmt(&options, &dir);
         assert_eq!(exit, Exit::Failed);
-        assert_eq!(out, "screens: E D6001 `screens` is not a regular file.\n");
+        assert_eq!(out, "pages: E D6001 `pages` is not a regular file.\n");
         let outside_text = fs::read_to_string(outside.join("home.dsn")).unwrap();
-        assert_eq!(outside_text, "thing home\n  geometry.size.width:    12\n");
+        assert_eq!(
+            outside_text,
+            "page home\n\nthing home\n  structure.screen: true\n  geometry.size.width:    12\n"
+        );
         let _ = fs::remove_dir_all(&dir);
         let _ = fs::remove_dir_all(&outside);
     }

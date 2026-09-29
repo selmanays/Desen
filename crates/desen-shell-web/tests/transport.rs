@@ -20,7 +20,10 @@ use desen_shell_web::wire::{Output, decode_output, encode_message};
 const MANIFEST: &str =
     "desen 1\n\npackage acme/app\n  version: \"1.0.0\"\n  engine: \"1.0\"\n  entry: home\n";
 
-const HOME: &str = "thing home
+const HOME: &str = "page home
+
+thing home
+  structure.screen: true
   geometry.size.width: fill
   geometry.size.height: fill
   layout.flow: vertical
@@ -36,7 +39,7 @@ const BINDINGS: &[u8] =
     br#"{ "desen": 1, "package": "acme/app", "api": "http://127.0.0.1:8787/api", "data": {} }"#;
 
 fn archive() -> Vec<u8> {
-    let entries = [("package.dsn", MANIFEST), ("screens/home.dsn", HOME)]
+    let entries = [("package.dsn", MANIFEST), ("pages/home.dsn", HOME)]
         .into_iter()
         .map(|(path, text)| Entry { path: path.into(), bytes: text.as_bytes().to_vec() })
         .collect();

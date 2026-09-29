@@ -20,7 +20,8 @@
 use std::rc::Rc;
 
 use super::{
-    Command, CreateKind, Editor, LineRef, Page, PageKind, Placement, Rejection, Target, ThingRef, names,
+    CanvasPlacement, Command, CreateKind, Editor, LineRef, Page, Placement, Rejection, Target, ThingRef,
+    names,
 };
 use crate::eval::package_map::{Unfit, with_package, written_value};
 use crate::eval::{EvalError, EvalResult, diagnostic_value};
@@ -213,7 +214,7 @@ fn placement(command: &Record, op: &str) -> Result<Placement, Rejection> {
     match &*at {
         "area" => Page::from_file(&target).map(Placement::Area).ok_or_else(|| {
             Rejection::new(format!(
-                "`{target}` is not a page; `area` names a screen or a template by its file."
+                "`{target}` is not a page; `area` names an authoring workspace by its file."
             ))
         }),
         "inside" => Ok(Placement::Inside(thing()?)),
@@ -223,20 +224,15 @@ fn placement(command: &Record, op: &str) -> Result<Placement, Rejection> {
     }
 }
 
-/// `create(kind, name, type)`: this build makes screens and templates. With
+/// `create(kind, name, type)`: this build makes empty authoring pages. With
 /// no name the page takes the engine's (08 §8.7 item 2).
 fn create(command: &Record, document: &Package) -> Result<Command, Rejection> {
     let kind = match symbol(command, "kind").as_deref() {
-        Some("screen") => CreateKind::Screen,
-        Some("template") => CreateKind::Template,
+        Some("page") => CreateKind::Page,
         Some(other) => return Err(not_implemented(&format!("`create` of a `{other}`"))),
         None => return Err(needs("create", "a kind")),
     };
-    let page_kind = match kind {
-        CreateKind::Screen => PageKind::Screen,
-        CreateKind::Template => PageKind::Template,
-    };
-    let name = text(command, "name").unwrap_or_else(|| names::page_name(document, page_kind, None));
+    let name = text(command, "name").unwrap_or_else(|| names::page_name(document, None));
     if command.get("type").is_some_and(|ty| !ty.is_none()) {
         return Err(Rejection::new(format!("A `{}` is created without a type.", kind.label())));
     }
@@ -251,7 +247,7 @@ fn read(command: &Record, document: &Package) -> Result<Command, Rejection> {
             let target = target(command, "open")?;
             Page::from_file(&target).map(Command::Open).ok_or_else(|| {
                 Rejection::new(format!(
-                    "`{target}` is not a page; `open` names a screen or a template by its file."
+                    "`{target}` is not a page; `open` names an authoring workspace by its file."
                 ))
             })
         }
@@ -282,6 +278,16 @@ fn read(command: &Record, document: &Package) -> Result<Command, Rejection> {
             Ok(Command::Rename(target, name))
         }
         "create" => create(command, document),
+        "set-entry" => Ok(Command::SetEntry(text(command, "target"))),
+        "place" => {
+            let target = target(command, "place")?;
+            let thing = ThingRef::from_identity(&target).ok_or_else(|| unsupported("place", &target))?;
+            let number = |field: &str| match command.get(field) {
+                Some(Value::Number(value)) if value.is_finite() => Ok(*value),
+                _ => Err(needs("place", &format!("a finite `{field}` coordinate"))),
+            };
+            Ok(Command::Place(thing, CanvasPlacement { x: number("x")?, y: number("y")? }))
+        }
         // duplicate, add-asset, fix, undo and redo
         other => Err(not_implemented(&format!("The command `{other}`"))),
     }

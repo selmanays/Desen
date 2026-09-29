@@ -11,13 +11,21 @@ Designers design in the Desen editor; a design is a package of `.dsn` files in t
 
 ## State (2026-09-29)
 
-MVP 1 is built and merged on `main`. Its bar, set by the founder:
-- (a) Starting from a new empty project, only the playground's UI rebuilds the whole editor. Proven by `crates/desen-shell-web/tests/playground_rebuild*`: the playground rebuilds itself through its own UI (478 steps), byte for byte with `playground.desen/` apart from comments, and the rebuilt editor rebuilds itself again.
-- (b) The editor opened in itself reads like a design on a Figma canvas: every template page shows its named examples side by side with their names above them (`structure.example`, 03 §6), the selection frame and the Properties panel are templates, Layers names an instance's template and dims what no example draws.
+MVP 1 and its Stage 12 layout correction are merged on `main`. The page workspace correction has passed the full local gate on `codex/page-workspaces`; it awaits the founder's review before merging. Its bar, set by the founder:
+- (a) Starting from a new empty project, only the playground's UI rebuilds the whole editor. Proven by `crates/desen-shell-web/tests/playground_rebuild*`: the playground rebuilds itself through its own UI (the current step count is printed by the test), byte for byte with `playground.desen/` apart from comments, and the rebuilt editor rebuilds itself again.
+- (b) The editor opened in itself reads like a design on a Figma canvas: every independent root shows its named examples side by side, with a selectable thing/example title (`structure.example`, 03 §6), the selection frame and the Properties panel are templates, Layers names an instance's template and dims what no example draws.
 
 Waiting for the founder: the visual review of (b) and the short manual run in `docs/mvp1-human-run.md`. Not done yet: a live agent run (an agent building part of the editor in the web playground from screenshots only). After the founder approves, delete the `mvp1-plan` branch (the MVP 1 plan; a local copy is `.work/mvp1-self-build-plan.md`, not in git). MVP 2 is described in `docs/mvp-2.md`.
 
-Known limits, each with its reason in the docs: the `in-use` example has no selection until scrollers cull off-screen content (performance.md roadmap step 4); the toolbar's Delete button moves to the Delete/Backspace key in the intuitive-UI phase (needs keyboard shortcuts in this engine); a page has one root thing (several top-level things is an open question); no save, no opening other projects.
+Known limits, each with its reason in the docs: the `in-use` example has no selection until scrollers cull off-screen content (performance.md roadmap step 4); the toolbar's Delete button moves to the Delete/Backspace key in the intuitive-UI phase (needs keyboard shortcuts in this engine); no save, no opening other projects.
+
+## Page workspaces
+
+- `pages/<name>.dsn` starts with `page <name>`, optional `placements`, then zero or more independent top-level `thing` trees. A page is not a thing, scope, runtime parent or launch screen.
+- New project and + Page create an empty page. + Thing adds a plain root. `structure.screen: true` and `structure.template: true` mark root roles; they are mutually exclusive and write no geometry or entry. `set-entry` chooses a launch screen separately.
+- `place` writes finite canvas x/y coordinates in page metadata. It does not change runtime geometry. Each root has its own scope; root names are independent of page names. Root and page rename are separate operations.
+- `expand` takes the canonical root identity `pages/<page>.dsn#<thing>` and returns a list of canvas roots, including every ordinary top-level `each` copy. A launched screen keeps its virtual runtime identity `screens/<screen>.dsn#<screen>`; that is not a source file path.
+- The package reader imports legacy `screens/` and `templates/` files into pages; `format-package` emits canonical pages. CLI `fmt` formats files in place and does not move legacy directories. The editor's entire interface remains authored in `.dsn`; there is no editor-specific UI backend or new server.
 
 ## The founder's principles (non-negotiable)
 
@@ -53,7 +61,7 @@ Before merging anything, check it against the mistakes already made (details in 
 ## Checks
 
 - Gate: `sh scripts/check.sh` (about 6 minutes on the Mac; the rebuild tests run in release on their own line).
-- Timing budgets, in release: `cargo test --release -p desen-shell-web --test playground <name> -- --ignored --nocapture` for `playground_switch_times` (≤ 16 ms), `playground_commit_times` (≤ 50 ms) and `playground_times` (reopening the playground ≤ 100 ms). The Mac measures about 4.2, 37 and 18 ms today.
+- Timing budgets, in release: `cargo test --release -p desen-shell-web --test playground <name> -- --ignored --nocapture` for `playground_switch_times` (≤ 16 ms), `playground_commit_times` (≤ 50 ms) and `playground_times` (reopening the playground ≤ 100 ms). The Mac measures about 4.3, 38.5 and 18 ms today.
 - macOS app: `cargo run --release -p desen-shell-macos -- --package playground.desen`.
 
 ## Shell pitfalls seen here

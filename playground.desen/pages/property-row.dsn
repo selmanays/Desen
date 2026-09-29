@@ -6,6 +6,9 @@
 // nothing. A key row takes only the key part after its path and asks for a pending row of the key it reads
 // (schema/00 §17 item 3); it writes nothing.
 
+page property-row
+  placements: { property-row: { x: 40, y: 40 } }
+
 thing property-row
   layout.distribution.gap: 2
   layout.distribution.padding.vertical: 4
@@ -32,7 +35,8 @@ thing property-row
   structure.parameters: {
     $form: text = "",
     $key: text,
-    $kind: key | line | name = line,
+    $kind: key | line | name | entry | x | y = line,
+    $position: { x: number, y: number } = { x: 0, y: 0 },
     $readonly: boolean = false,
     $refusal: text?,
     $shown: text = "",
@@ -45,7 +49,7 @@ thing property-row
     { name: empty, arguments: { key: "appearance.fill.color" } },
     { name: read-only, arguments: { key: "structure.template", readonly: true, shown: "true" } },
     { name: invalid, arguments: { key: "appearance.fill.color", shown: "#0D99FF" }, states: { "property-row@state.local:$error": "A color is `#` and 3, 4, 6 or 8 hex digits.", "property-row@state.local:$text": "#0D99FZ" } },
-    { name: refused, arguments: { key: "structure.template", refusal: "Only the root of a `templates/` file is a template.", subject: "screens/home.dsn#home/title" }, states: { "property-row@state.local:$text": "true" } },
+    { name: refused, arguments: { key: "structure.template", refusal: "A template must be a top-level page thing and cannot also be a screen.", subject: "pages/home.dsn#home/title" }, states: { "property-row@state.local:$text": "true" } },
     { name: name, arguments: { key: "Name", kind: name, shown: "title" } },
     { name: key, arguments: { form: ".<custom-event>", key: "events.on", kind: key } },
   ]
@@ -109,6 +113,21 @@ thing property-row
           set $heldFor = $subject,
           emit run { command: { op: rename, target: $subject, name: $source } },
         ],
+      },
+    ] else if not $readonly and $kind == entry then [
+      let $source = trim(event.value),
+      set $error = none,
+      set $heldFor = $subject,
+      emit run { command: { op: set-entry, target: $source == "" ? none : $source } },
+    ] else if not $readonly and $kind in [x, y] then [
+      let $value = parse(event.value, json),
+      set $heldFor = $subject,
+      match $value {
+        number: [
+          set $error = none,
+          emit run { command: { op: place, target: $subject, x: $kind == x ? $value : $position.x, y: $kind == y ? $value : $position.y } },
+        ],
+        _: set $error = "Write a finite number.",
       },
     ] else if not $readonly then [
       let $source = trim(event.value),

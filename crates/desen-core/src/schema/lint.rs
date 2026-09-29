@@ -664,6 +664,7 @@ fn activators_bind_and_static_lists() {
             "navigation.route",
             "structure.slot.placeholder",
             "structure.slot.fill",
+            "structure.screen",
             "structure.template",
             "structure.example",
             "structure.instance",

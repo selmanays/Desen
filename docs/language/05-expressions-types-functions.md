@@ -489,8 +489,8 @@ Bir hole (`?`) bulunduğu konumun beklenen tipini alır; beklenen tip yoksa tipi
    1. içinde bulunulan lambda'ların parametreleri, içten dışa;
    2. içinde bulunulan action listelerinin `let`'leri ve action `each` alias'ları, içten dışa. Bir `let`'in nerede göründüğü [06-behavior](06-behavior.md)'dadır;
    3. site thing'in ve lexical ancestor'larının `structure.each` alias'ları, içten dışa;
-   4. site thing'in declaration'ları, sonra dosyanın root'una kadar her lexical ancestor'ın declaration'ları. Declaration'lar `structure.parameters`, `state.local`, `state.derived` ve `data.binding` entry'leridir. `state.persistence` ve `state.history` entry'leri ad tanımlamaz; var olan bir `state.local`'i adlandırır.
-2. **Dosya sınırı.** Bir template dosyasının satırları o dosyanın dışındaki hiçbir adı görmez. Bir template'in declaration'ları bir instance'ın site'ında görünmez. Bir instance'ın host tarafındaki declaration'ları template'in içinde görünmez ([03-things](03-things.md) §2.3, §3.4).
+   4. site thing'in declaration'ları, sonra bağımsız üst düzey thing'in köküne kadar her lexical ancestor'ın declaration'ları. Declaration'lar `structure.parameters`, `state.local`, `state.derived` ve `data.binding` entry'leridir. `state.persistence` ve `state.history` entry'leri ad tanımlamaz; var olan bir `state.local`'i adlandırır.
+2. **Kapsam sınırı.** Bir üst düzey thing'in satırları aynı page'deki diğer üst düzey thing'lerin lexical adlarını görmez. Page kapsam kurmaz. Bir template tanımının satırları o tanımın dışındaki hiçbir lexical adı görmez. Bir template'in declaration'ları bir instance'ın site'ında görünmez. Bir instance'ın host tarafındaki declaration'ları template'in içinde görünmez ([03-things](03-things.md) §2.3, §3.4).
 3. **Bulunamayan ad.** Hiçbir yere çözülmeyen bir `$x` D1006'dır.
 4. **Gölgeleme yok.** Yazıldığı yerde görünen bir adı yeniden kullanan bir declaration, `let`, action `each` alias'ı, `structure.each` alias'ı ya da lambda parametresi D1001'dir. Kardeş listeler ve kardeş lambda'lar aynı adı kullanabilir.
 5. **`$item` ve `$index`**, `as` yazılmamış bir `structure.each`'in örtük alias'larıdır; thing'de ve descendant'larında görünürler. `as $item` ve `as $item, $index` geçerlidir ve `as`'sız yazıma eşdeğerdir. Başka her `as` sadece yazdığı adları tanımlar: `as $x` index'e ad vermez, `as $x, $i` ikisini de adlandırır; o zaman `$item` ve `$index` yoktur. Onları başka bir rolde ya da başka bir yerde (declaration, `let`, action `each`, lambda parametresi) declare etmek D1005'tir ([01-syntax](01-syntax.md) §4.3, [03-things](03-things.md) §8.2).
@@ -504,16 +504,16 @@ Bir hole (`?`) bulunduğu konumun beklenen tipini alır; beklenen tip yoksa tipi
 ### 6.2 `self`, `parent` ve `.parent`
 
 1. **`self`** tipi `thing`'dir: satırın runtime thing'i ([03-things](03-things.md) §1.4).
-2. **`parent`** tipi `thing`'dir; bir screen root'unda `thing?`'dir ve orada `none`'dır. Mantıksal parent'tır: bir fill thing için placeholder, fixed bir thing için ağaçtaki parent'ı. Bir template root'unda `parent`, instance'ın parent'ıdır: capability'leri okunur ve bir thingref olarak kullanılır.
+2. **`parent`** tipi `thing`'dir; bağımsız bir root’ta `thing?`’dir ve orada `none`’dır. Mantıksal parent'tır: bir fill thing için placeholder, fixed bir thing için ağaçtaki parent'ı. Bir template root'unda `parent`, instance'ın parent'ıdır: capability'leri okunur ve bir thingref olarak kullanılır.
 3. **`.parent`** herhangi bir thing değerinde `thing?`'dir: parent ilişkisi. Hiçbir zaman bir schema path'i değildir.
 
 ### 6.3 `@name`
 
-1. **Statik çözüm.** `@name` satırın site'ından bir thing declaration'ına çözülür. Arama site thing'den dosyanın root'una doğru yürür. Her ancestor A'da önce A'nın kendisi, sonra A'nın subtree'si breadth-first denenir. En yakın eşleşme kazanır: önce ancestor uzaklığı, sonra derinlik.
+1. **Statik çözüm.** `@name` satırın site'ından bir thing declaration'ına çözülür. Arama site thing'den bağımsız üst düzey thing'in köküne doğru yürür. Her ancestor A'da önce A'nın kendisi, sonra A'nın subtree'si breadth-first denenir. En yakın eşleşme kazanır: önce ancestor uzaklığı, sonra derinlik.
 2. **Sonuçlar:**
    - aynı uzaklıkta iki eşleşme D1002'dir; fix-it `@{id}`'dir;
    - eşleşme yoksa D1007'dir; bir `accessibility.relations.*` değerinde de.
-3. **Sınırlar.** Arama başka bir template'in içine hiçbir zaman girmez; aynı dosyada yazılmış fill thing'lere girer. Bir template'in içinde template'in kendi adı root'unu gösterir: `button` template'inde `@button`.
+3. **Sınırlar.** Arama bağımsız üst düzey thing’in dışına ya da başka bir template’in içine hiçbir zaman girmez; aynı tanım alt ağacında yazılmış fill thing’lere girer. Bir template'in içinde template'in kendi adı root'unu gösterir: `button` template'inde `@button`.
 4. **Copy'ler.** Bir `each` copy'sinin içinden, aynı tekrarlanan subtree'deki bir thing'e yapılan `@name` aynı copy'yi bulur. Tekrarlanan bir thing'e onun dışından yapılan referans copy key'leri ister (§6.4); key'siz D1003'tür. Bir `events.listen` key'i için de aynısı geçerlidir.
 5. **Tip.** Checker, referans veren thing mount'luyken hedefin de her zaman mount'lu olduğunu ispatlayabildiğinde `@name`'in tipi `thing`'dir, aksi halde `thing?`'dir. İspat şudur: referans veren ile hedefin en alçak ortak ancestor'ının kesin olarak altında, hedef dahil ona kadar hiçbir thing'in `existence.mounted`'i, template katmanı dahil hiçbir kaynakta, literal `true` dışında bir değerle yazılmamıştır.
 6. **Runtime.** `thing?` bir referans, hedef mount'lu değilken, exit transition'ı oynarken de, `none`'dır. Hedef, `existence.mounted`'i false olduğu anda ad çözümünden çıkar ([07-runtime](07-runtime.md)).
@@ -539,7 +539,7 @@ Bir hole (`?`) bulunduğu konumun beklenen tipini alır; beklenen tip yoksa tipi
 
 ### 6.6 `.$x` okumaları
 
-1. **Receiver.** Receiver, aynı dosyada statik olarak çözülen bir `@name` ya da `@name[k…]`'dir. Başka her receiver D1101'dir: `self`, `parent`, `@{…}`, `event.target`, bir thing değeri ve `.parent` zincirleri dahil.
+1. **Receiver.** Receiver, aynı bağımsız thing alt ağacında statik olarak çözülen bir `@name` ya da `@name[k…]`'dir. Başka her receiver D1101'dir: `self`, `parent`, `@{…}`, `event.target`, bir thing değeri ve `.parent` zincirleri dahil.
 2. **Ad.** `$x`, o thing'e o dosyada yazılmış bir declaration'dır. Yerleştirilmiş bir template'in içindeki bir declaration hiçbir zaman okunamaz. Aksi D1102'dir.
 3. **Erişim.** Okuma salt okunurdur ve reaktiftir. `.$x` hiçbir zaman lvalue değildir: lvalue bir `$x` ile başlar, bu yüzden onu hedef almak bir parse hatasıdır ([01-syntax](01-syntax.md) §6.9).
 4. **Tip.** Declaration'ın tipidir; receiver `thing?` ise optional olur.
@@ -753,11 +753,14 @@ Sadece şu konumlar T tipinde bir yere `T?` kabul eder:
 5. **Hiç narrow edilmeyenler.** Capability okumaları (`self.x`, `@x.path`) ve thing üzerinden state okumaları (`@x.$s`). Fix-it `let $v = …` ile değeri almak ve `$v`'yi test etmektir.
 6. **Aliasing.** Bir instance'ın iki `bind` argument'ı aynı lvalue ya da biri diğerinin prefix'i olamaz (D1103, [03-things](03-things.md) §4.3). Bu yüzden bir template içinde bir `bind` parameter'ına yazmak başkasının olgusunu bozmaz.
 
-`User`, `types.dsn`'de `{ name: text, city: text? }` alanlı bir record olsun. `screens/profile.dsn`:
+`User`, `types.dsn`'de `{ name: text, city: text? }` alanlı bir record olsun. `pages/profile.dsn`:
 
 ```
+page profile
+
 thing profile
   state.local: { $user: User? }
+  structure.screen: true
 
   thing name
     content.text.value: $user != none ? "Hello {$user.name}" : "Hello"
@@ -824,9 +827,11 @@ thing profile
    - Kol değerleri §7.7'deki gibi beklenen tipe karşı kontrol edilir ya da join'lenir.
    - Bir kolda narrow edilebilen bir subject daraltılır: bir type test onu test edilen tipe daraltır ve bir `any` subject'i ona cast eder; `none`'ı dışlayan bir pattern onu optional olmayan tipe daraltır (§8.5).
 
-`templates/pill.dsn`:
+`pages/pill.dsn`:
 
 ```
+page pill
+
 thing pill
   geometry.size.height: match $size { sm: 24, md: 32, lg: 40 }
   appearance.fill.color: match { not self.existence.enabled: #F5F5F5, $selected: #0D99FF, _: #FFFFFF }
@@ -958,12 +963,15 @@ VM step'leri tam ve deterministik sayılır. Görev başına bütçe [07-runtime
 3. Bir lambda saftır ve hiçbir şey yazamaz; gövdesi bir `expr`'dir.
 4. Bir lambda her eleman için tam olarak bir kez, list sırasıyla, tree function'larında pre-order'la değerlendirilir. `sort`, `unique`, `group-by` ve `to-map` key'leri karşılaştırmadan önce her eleman için key'i bir kez hesaplar.
 
-`screens/cart.dsn`, `Item` `price: number` alanlı bir record iken:
+`pages/cart.dsn`, `Item` `price: number` alanlı bir record iken:
 
 ```
+page cart
+
 thing cart
   content.text.value: "{count($items)} items, {format-number(sum($items, $i -> $i.price), 2)}"
   state.local: { $items: list<Item> = [] }
+  structure.screen: true
 ```
 
 ### 14.5 Saflık, `env` ve reaktif konumlar
@@ -1211,11 +1219,11 @@ Bu function'lar package belgelerini ve tek değerleri işler. Editor, playground
   - çalışan package kendi dosyalarını bu biçimde `self.data.package.files`'tan okur ([schema/04-state-logic-data](schema/04-state-logic-data.md)).
 - `format-package(document: desen::Package) → { files: map<text | file>, lines: map<text> }`: belgenin normal biçimini yazar ([08-document-editor](08-document-editor.md)). `.dsn` dosyaları text, asset'ler `file` verisi olarak çıkar; vendor edilmiş klasörler byte byte yazılır. `lines` node identity'sinden `file:line`'a eşlemedir. Normal biçimi olmayan bir node taşıyan belge için boş `files` ve `lines` döndürür; o node'u `check` D6204 olarak bildirir ([08-document-editor](08-document-editor.md) §5.2).
 - `check(document: desen::Package, bindings: text? = none) → { diagnostics: list<desen::Diagnostic>, engine: text }`: publish'in bütün kontrolleri ve hesaplanan required engine ([09-engine-publish-security](09-engine-publish-security.md)). `bindings` bir `bindings.json`'ın metnidir; verilirse deploy check'in diagnostic'leri de eklenir ([04-state-data-contract](04-state-data-contract.md)), `none` ise D45 kontrolleri atlanır.
-- `expand(document: desen::Package, root: text, scope: desen::Scope) → desen::CanvasNode`, *env* (çağıran engine'in environment'ı): bir screen'i ya da template'i hiç handler çalıştırmadan açar. Anlamı [08-document-editor](08-document-editor.md)'dedir. `scope.example` root'un hangi örneğini açtığını seçer ([08-document-editor](08-document-editor.md) §9.1 madde 1).
-- `examples(document: desen::Package, root: text) → list<symbol?>`: root'un örneklerinin adları, yazıldığı sırayla ([03-things](03-things.md) §6). Record biçimindeki, örneği olmayan, boş list'li ya da satırı check hatası taşıyan ([08-document-editor](08-document-editor.md) §11.1) bir root için `[none]`'dır: tek, adsız örneği. Screen ya da template olmayan bir root R7005'tir. Canvas her elemanı `scope.example` olarak `expand`'e verir ([08-document-editor](08-document-editor.md) §9.5).
+- `expand(document: desen::Package, root: text, scope: desen::Scope) → list<desen::CanvasNode>`, *env* (çağıran engine'in environment'ı): canonical `pages/<page>.dsn#<thing>` identity'siyle bir üst düzey thing'i hiç handler çalıştırmadan açar. Sıradan thing, screen ve template kabul edilir; page bir thing değildir. Sonuç o üst düzey thing'in açılan root'larının listesidir: sıradan bir `structure.each` sıfır ya da daha çok root verebilir; screen/template genellikle tek root verir. Anlamı [08-document-editor](08-document-editor.md)'dedir. `scope.example` root'un hangi örneğini açtığını seçer ([08-document-editor](08-document-editor.md) §9.1 madde 1).
+- `examples(document: desen::Package, root: text) → list<symbol?>`: root'un örneklerinin adları, yazıldığı sırayla ([03-things](03-things.md) §6). Record biçimindeki, örneği olmayan, boş list'li ya da satırı check hatası taşıyan ([08-document-editor](08-document-editor.md) §11.1) bir root için `[none]`'dır: tek, adsız örneği. Var olmayan ya da üst düzey thing olmayan bir root R7005'tir. Canvas her elemanı `scope.example` olarak `expand`'e verir ([08-document-editor](08-document-editor.md) §9.5).
 - `run-command(document: desen::Package, command: desen::Command, selection: text? = none, page: text? = none) → { document: desen::Package, page: text?, selection: text?, refusal: text?, diagnostics: list<desen::Diagnostic> }`: bir editor komutunu belgeye uygular ([08-document-editor](08-document-editor.md) §8.3–§8.4). Desen'le yazılmış bir editor, bir projeyi açmak ve yeni proje başlatmak dışında belgeyi sadece bununla değiştirir ([08-document-editor](08-document-editor.md) §8.1 madde 1, §8.11). Saftır.
-  - `selection` seçili belge thing'inin identity'sidir; seçim bir canvas node'uysa onun `source`'udur. `page` açık page'in dosyasıdır, örneğin `screens/home.dsn`. Belgede olmayan bir thing'i adlandıran `selection` `none` sayılır; `none` olan ya da belgede olmayan bir page'i adlandıran `page` açılış page'idir ([08-document-editor](08-document-editor.md) §8.2 madde 2).
-  - **Kabul edilen komut.** `document` komuttan sonraki belgedir ve normal formdadır ([08-document-editor](08-document-editor.md) §5.4 madde 2); belgeye dokunmayan `open` ve `select` verilen belgeyi döndürür. `page` komuttan sonra açık olan page'dir: `open` hedefini, `create` yeni page'i açar; açık page'i yeniden adlandıran bir `rename` yeni dosyasını verir; açık page silindiyse `none`, yani açılış page'idir ([08-document-editor](08-document-editor.md) §8.2 madde 2). `selection` komutun bıraktığı seçimdir: `add` yeni thing'i, `select` hedefini seçer, `open`, `create` ve açık page'i silen bir `delete` seçimi kaldırır, diğerleri seçimi [08-document-editor](08-document-editor.md) §8.2 madde 5'teki gibi izler. `refusal` `none`'dır, `diagnostics` boştur.
+  - `selection` seçili belge thing'inin identity'sidir; seçim bir canvas node'uysa onun `source`'udur. `page` açık page'in dosyasıdır, örneğin `pages/home.dsn`. Belgede olmayan bir thing'i adlandıran `selection` `none` sayılır; `none` olan ya da belgede olmayan bir page'i adlandıran `page` açılış page'idir ([08-document-editor](08-document-editor.md) §8.2 madde 2).
+  - **Kabul edilen komut.** `document` komuttan sonraki belgedir ve normal formdadır ([08-document-editor](08-document-editor.md) §5.4 madde 2); belgeye dokunmayan `open` ve `select` verilen belgeyi döndürür. `page` komuttan sonra açık olan page'dir: `open` hedefini, `create` yeni page'i açar; açık page'i yeniden adlandıran bir `rename` yeni dosyasını verir; açık page silindiyse açılış page’inin gerçek dosya yoludur; yalnız hiç page yoksa `none` olur ([08-document-editor](08-document-editor.md) §8.2 madde 2). `selection` komutun bıraktığı seçimdir: `add` yeni thing'i, `select` hedefini seçer, `open`, `create` ve açık page'i silen bir `delete` seçimi kaldırır, diğerleri seçimi [08-document-editor](08-document-editor.md) §8.2 madde 5'teki gibi izler. `refusal` `none`'dır, `diagnostics` boştur.
   - `create`'te ve `rename`'de `name` `none` ise ad engine'in adıdır ([08-document-editor](08-document-editor.md) §8.7 madde 2).
   - **Reddedilen komut** hiçbir şeyi değiştirmez: `document`, `page` ve `selection` verilenlerdir. `refusal` nedenini söyler, `diagnostics` komutun yazdığı node'lardaki yeni hatalardır ([08-document-editor](08-document-editor.md) §8.4 madde 1).
   - Engine'in gerçeklemediği bir komut ya da hedef türü de reddedilir; `refusal` bunu söyler.

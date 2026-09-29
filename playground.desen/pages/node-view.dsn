@@ -1,6 +1,9 @@
 // Draws one canvas node of the open page, in edit mode (08 §9.3): it looks as its properties say, but nothing in it
 // runs and nothing in it reaches the editor around the canvas. Every line but the example is 08 §9.3's rule.
 
+page node-view
+  placements: { node-view: { x: 40, y: 40 } }
+
 thing node-view
   identity.id: $node.id
   existence.enabled: false

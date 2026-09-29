@@ -144,7 +144,7 @@ Bir `thingref` şunlardan biridir: `@name`, `@name[k…]`, `@{e}`, `self`, `pare
 1. Destination stack'ini commit'te değiştirir. Her `navigate` önce açık overlay layer'larının hepsini kapatır.
 2. `navigate NAME r` bu package'ın bir screen'ini push eder; `replace` ile top destination'ın yerine koyar. `navigate back` top destination'ı pop eder; tek destination kaldıysa hiçbir şey yapmaz.
 3. `r` screen'in argument'larıdır ve argument gibi check edilir ([03](03-things.md)).
-4. `NAME` bu package'ın bir screen'ini adlandırır (D2406). Screen adlandırmak sadece screen dosyalarında olur (D3006). `back` ya da `url` adlı screen D1005'tir.
+4. `NAME` bu package'ın bir screen'ini adlandırır (D2406). Screen adlandırmak sadece screen tanımının alt ağacında olur (D3006). `back` ya da `url` adlı screen D1005'tir.
 5. Stack'in mount ve unmount sırası, transition ve limit [07](07-runtime.md)'dedir; focus §7.6'dadır.
 
 **`open NAME [r]`, `open url e`**
@@ -166,7 +166,7 @@ Bir `thingref` şunlardan biridir: `@name`, `@name[k…]`, `@{e}`, `self`, `pare
 
 **`invoke`**
 1. İki biçimi vardır:
-   - `invoke member(name: e, …)`: bir contract action'ı. Sadece screen dosyalarında yazılır (D3006);
+   - `invoke member(name: e, …)`: bir contract action'ı. Sadece screen alt ağaçlarında yazılır (D3006);
    - `invoke system.<group>.<request>(name: e, …)`: bir system request'i. Her yerde yazılır. Katalog `data.schema`'nın `request` sınıfıdır ([schema/05](schema/05-motion-responsive-system-structure.md)); bilinmeyen path D2102'dir.
 2. Argument'lar adlıdır. Bir contract action'ının argument'ları [04](04-state-data-contract.md) §8.5'e göre eşleşir (D4009, D4010; tekrar eden ad D0106). Bir system request'inde eksik required argument D3001, parameter olmayan ad D3009, uymayan değer D2406'dır. Encode edilemeyen bir argument request göndermez; handle `shape` kind'ıyla `error` olur ([04](04-state-data-contract.md)).
 3. Handle hemen, `pending` status'üyle vardır. Request commit'te gider. Savepoint geri alınırsa effect düşer ve handle atılır.
@@ -1027,9 +1027,11 @@ Top layer bir overlay layer'ı iken, hiçbir önceki adımın tüketmediği bir 
 
 ### 10.1 Button ve kullanımı
 
-`templates/button.dsn`
+`pages/button.dsn`
 
 ```
+page button
+
 thing button
   appearance.fill.color: $variant == primary ? var(color.primary) : var(color.surface)
   interaction.pointer.click: emit press
@@ -1043,12 +1045,15 @@ thing button
     content.text.value: $label
 ```
 
-`screens/drafts.dsn`
+`pages/drafts.dsn`
 
 ```
+page drafts
+
 thing drafts
   // an app shortcut; activation keys never need a handler
   interaction.keyboard.shortcut("mod+s"): invoke saveDraft()
+  structure.screen: true
 
   thing save
     label: "Save"
@@ -1092,9 +1097,11 @@ thing message
 
 ### 10.4 Commit ile değer atamak
 
-`templates/property-row.dsn`
+`pages/property-row.dsn`
 
 ```
+page property-row
+
 thing property-row
   layout.flow: horizontal
   layout.distribution.gap: 8
@@ -1134,15 +1141,18 @@ Bekleyen timer her yeni hover'da iptal edilir ve yenisi kurulur (§2.8).
 action saveDraft(): Draft
 ```
 
-`screens/editor.dsn`
+`pages/editor.dsn`
 
 ```
+page editor
+
 thing editor
   state.local: { $error: text?, $saving: handle<Draft>? }
   network.response($saving): [
     if event.status == error then set $error = event.error.message,
     set $saving = none,
   ]
+  structure.screen: true
 
   thing save
     content.text.value: "Save"

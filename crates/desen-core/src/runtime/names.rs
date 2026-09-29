@@ -27,6 +27,7 @@ fn named(w: &World, site: Site, name: &str, keys: &[Value]) -> Option<ThingRef> 
     // The frame the walk starts from: the site's thing, or for a copy the
     // lexical parent it would mount under (one level already climbed).
     let (mut at, mut layer, mut up) = match site {
+        Site::Definition(_) => return None,
         Site::Thing(r, layer) => (r, layer, path.up),
         Site::Copy(c, _) => {
             if path.up == 0 {

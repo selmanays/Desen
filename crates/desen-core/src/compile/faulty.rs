@@ -38,11 +38,10 @@ pub fn sanitize(package: &Package, diagnostics: &[Diagnostic]) -> Package {
         .filter_map(|d| d.identity.as_deref())
         .collect();
     let mut out = package.clone();
-    for (name, tree) in out.screens.iter_mut() {
-        tree_lines(&format!("screens/{name}.dsn"), tree, &errors);
-    }
-    for (name, tree) in out.templates.iter_mut() {
-        tree_lines(&format!("templates/{name}.dsn"), tree, &errors);
+    for (name, page) in &mut out.pages {
+        for tree in &mut page.trees {
+            tree_lines(&format!("pages/{name}.dsn"), tree, &errors);
+        }
     }
     out
 }

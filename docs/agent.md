@@ -21,7 +21,7 @@ Oturum bir projeyi açarak ya da yeni bir proje başlatarak başlar. Bunlar da `
 
 ## Mimariye getirdikleri
 
-1. **Editor işlemleri typed komutlardır.** Proje açmak ve yeni proje başlatmak dışında ([08](language/08-document-editor.md) §8.11) editor'deki her işlem tipleri belli bir komuttur; tam liste [08](language/08-document-editor.md) §8.3'tedir: `select`, `add`, `set`, `remove`, `duplicate`, `move`, `delete`, `rename`, page açmak için `open`, package seviyesindeki tanımlar (screen, template, type, contract üyesi, token collection) için `create` ve asset için `add-asset`. İnsan tasarımcının arayüzü ve agent aynı komutları kullanır. Undo ve history de bu komutlar üzerinden çalışır.
+1. **Editor işlemleri typed komutlardır.** Proje açmak ve yeni proje başlatmak dışında ([08](language/08-document-editor.md) §8.11) editor'deki her işlem tipleri belli bir komuttur; tam liste [08](language/08-document-editor.md) §8.3'tedir: `select`, `add`, `set`, `remove`, `duplicate`, `move`, `delete`, `rename`, page açmak için `open`, page ve package seviyesindeki tanımlar (type, contract üyesi, token collection) için `create`, canvas yerleşimi için `place`, başlangıç screen’i için `set-entry` ve asset için `add-asset`. İnsan tasarımcının arayüzü ve agent aynı komutları kullanır. Undo ve history de bu komutlar üzerinden çalışır.
 2. **Her komutun parametresi sonlu bir seçenek kümesinden gelir.** Engine bu kümeyi o anki belgeden ve `data.schema`'dan üretir:
    - **Yerleştirme:** mevcut thing'ler ve boş alanlar.
    - **Property:** thing'in var olan satırları ya da ontology ağacı, kademe kademe ([schema/00](language/schema/00-model.md) §15.7).

@@ -1,6 +1,7 @@
+page playground
+
 // The playground: an infinite canvas with the Add and Select tools, the Pages and Layers panels on the left
 // and the Properties panel on the right. Every part of it is a thing.
-
 thing playground
   geometry.size: fill
   layout.flow: horizontal
@@ -43,6 +44,7 @@ thing playground
   ]
   // nothing is selected at launch, so empty things left by the last session go now; pages stay
   lifecycle.mount: set $document = tree-filter($document, ($n, $depth) -> $depth == 1 or count($n.properties) + count($n.children) > 0)
+  structure.screen: true
 
   thing sidebar
     geometry.size.width: 240

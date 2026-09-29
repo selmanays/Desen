@@ -27,10 +27,11 @@ use desen_render_cpu::Renderer;
 pub const W: u32 = 1280;
 pub const H: u32 = 800;
 pub const ROOT: &str = "screens/playground.dsn#playground";
+pub const SOURCE: &str = "pages/playground.dsn#playground";
 
 /// The playground's root as the canvas draws its main example, `empty`: the
 /// example's name is a step of its identity (08 §6.2 item 2).
-pub const EMPTY: &str = "screens/playground.dsn#playground[empty]";
+pub const EMPTY: &str = "pages/playground.dsn#playground[empty]";
 
 pub fn archive() -> Vec<u8> {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../playground.desen");
@@ -265,6 +266,21 @@ impl Session {
         self.tick()
     }
 
+    /// A fresh two-axis wheel sequence over the intended scroller.
+    pub fn pan(&mut self, position: Point, delta: Point) {
+        self.t += desen_core::interaction::constants::WHEEL_SEQUENCE_GAP_MS + 1.0;
+        self.input(InputKind::Wheel(WheelInput {
+            position,
+            delta,
+            unit: WheelUnit::Px,
+            modifiers: Modifiers::default(),
+            source: WheelSource::Mouse,
+            phase: None,
+            momentum: false,
+        }));
+        self.settle();
+    }
+
     pub fn key(&mut self, name: &str) {
         for kind in [KeyPhase::Down, KeyPhase::Up] {
             self.input(InputKind::Key(KeyInput {
@@ -402,7 +418,7 @@ impl Session {
 
 /// The document identity of a thing of the playground's own page.
 pub fn thing(path: &str) -> String {
-    if path.is_empty() { ROOT.to_string() } else { format!("{ROOT}/{path}") }
+    if path.is_empty() { SOURCE.to_string() } else { format!("{SOURCE}/{path}") }
 }
 
 /// The canvas node of the playground's thing at `path` in the main example
@@ -436,7 +452,8 @@ pub fn browse(session: &mut Session) {
         session.tick();
     }
     session.at("click beside the page");
-    let canvas = session.engine.bounds(session.engine.find(&thing("stage/workspace")).unwrap()).unwrap();
+    let canvas =
+        session.engine.bounds(session.engine.find(&format!("{ROOT}/stage/workspace")).unwrap()).unwrap();
     session.click((canvas.x + 20.0) as f32, (canvas.y + 20.0) as f32);
     session.tick();
     session.at("pan to the drawn toolbar and click its Select tool twice");
@@ -460,13 +477,13 @@ pub fn browse(session: &mut Session) {
     session.select_row(row);
     session.at("select its root on the canvas");
     session.click_drawn(
-        "templates/tool-button.dsn#tool-button[inactive]",
-        "templates/tool-button.dsn#tool-button[inactive]",
+        "pages/tool-button.dsn#tool-button[inactive]",
+        "pages/tool-button.dsn#tool-button[inactive]",
     );
     session.at("open node-view and select its child");
     let row = session.page_row("node-view");
     session.select_row(row);
-    let row = session.layer_row("templates/node-view.dsn#node-view/child");
+    let row = session.layer_row("pages/node-view.dsn#node-view/child");
     session.select_row(row);
     session.at("back to the playground");
     let row = session.page_row("playground");

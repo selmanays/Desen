@@ -3,6 +3,9 @@
 // panel passes the Name row's command up as rename, another row's as edit with the row's id, and a key row's pending
 // key as pending.
 
+page properties-panel
+  placements: { properties-panel: { x: 40, y: 40 } }
+
 thing properties-panel
   geometry.size.width: 320
   layout.distribution.gap: 4
@@ -20,6 +23,8 @@ thing properties-panel
   // host refused a row's last command, with that row's id as its key; the Name row's key is none.
   structure.parameters: {
     $name: text = "",
+    $root: boolean = false,
+    $position: { x: number, y: number } = { x: 0, y: 0 },
     $refusal: { key: text?, message: text }?,
     $renamed: text?,
     $rows: list<{ form: text, id: text, key: text, kind: key | line }> = [],
@@ -35,8 +40,8 @@ thing properties-panel
       name: selected,
       arguments: {
         name: "featured",
-        refusal: { key: "structure.template", message: "Only the root of a `templates/` file is a template." },
-        renamed: "screens/home.dsn#home/featured",
+        refusal: { key: "structure.template", message: "A template must be a top-level page thing and cannot also be a screen." },
+        renamed: "pages/home.dsn#home/featured",
         rows: [
           { form: "", id: "title", key: "title", kind: line },
           { form: "", id: "geometry.size.width", key: "geometry.size.width", kind: line },
@@ -45,7 +50,7 @@ thing properties-panel
           { form: "", id: "structure.template", key: "structure.template", kind: line },
           { form: "", id: "structure.instance", key: "structure.instance", kind: line },
         ],
-        subject: "screens/home.dsn#home/featured",
+        subject: "pages/home.dsn#home/featured",
         taken: ["structure.instance"],
         texts: { structure.instance: "card", structure.template: "true", title: "\"Featured\"" },
       },
@@ -67,6 +72,28 @@ thing properties-panel
     shown: $name
     subject: $renamed
     events.on.run: emit rename { command: event.command }
+    structure.instance: property-row
+
+  thing canvas-x
+    key: "Canvas X"
+    kind: x
+    position: $position
+    refusal: $refusal.key == "Canvas X" ? $refusal.message : none
+    shown: "{$position.x}"
+    subject: $subject
+    existence.mounted: $root
+    events.on.run: emit edit { command: event.command, row: "Canvas X" }
+    structure.instance: property-row
+
+  thing canvas-y
+    key: "Canvas Y"
+    kind: y
+    position: $position
+    refusal: $refusal.key == "Canvas Y" ? $refusal.message : none
+    shown: "{$position.y}"
+    subject: $subject
+    existence.mounted: $root
+    events.on.run: emit edit { command: event.command, row: "Canvas Y" }
     structure.instance: property-row
 
   thing row

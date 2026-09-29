@@ -5,9 +5,9 @@
 use std::collections::BTreeSet;
 use std::rc::Rc;
 
+use super::Page;
 use super::tree::{parents, preorder};
 use super::validity::IdentityMap;
-use super::{Page, PageKind};
 use crate::check::locate::member_identity;
 use crate::syntax::document::{Member, Package, ThingId, ThingTree};
 use crate::syntax::node::{MatchArm, MatchSubject, NameOrHole, Node, expr};
@@ -304,6 +304,26 @@ pub(crate) fn rename_thing(
     changed
 }
 
+/// Whether an example of this independent tree presents the moved subtree.
+/// Example state and forced properties belong to this tree's scope.
+pub(crate) fn has_example_for(tree: &ThingTree, path: &[String]) -> bool {
+    let Some(member) = tree.root().and_then(|root| root.property("structure.example")) else { return false };
+    crate::check::list_items(&member.value).unwrap_or_default().iter().any(|example| {
+        crate::check::record_entries(example).unwrap_or_default().iter().any(|(field, value)| {
+            matches!(&**field, "states" | "forced")
+                && crate::check::record_entries(value).unwrap_or_default().iter().any(|(key, _)| {
+                    let target = key.split('@').next().unwrap_or(key);
+                    let steps: Vec<&str> = target.split('/').collect();
+                    steps.len() >= path.len()
+                        && steps
+                            .iter()
+                            .zip(path)
+                            .all(|(step, name)| step.split('[').next() == Some(name.as_str()))
+                })
+        })
+    })
+}
+
 /// Rewrites the keys of the page root's examples whose path names the thing
 /// at `old` or one under it, so that they name it at `new`: a rename, a
 /// move or a `-<n>` suffix changed its path (08 §8.10 item 5, 03 §6 item
@@ -390,11 +410,9 @@ fn map_fields(value: &Value, mut f: impl FnMut(&Rc<str>, &Value) -> (Rc<str>, Va
 /// Every line of every page, with its identity, for rewrites across files.
 fn each_line(document: &mut Package, f: &mut dyn FnMut(&str, &mut Value) -> bool) -> Vec<String> {
     let mut changed = Vec::new();
-    for (kind, trees) in
-        [(PageKind::Screen, &mut document.screens), (PageKind::Template, &mut document.templates)]
-    {
-        for (name, tree) in trees.iter_mut() {
-            let page = Page { kind, name: name.clone() };
+    for (name, design_page) in &mut document.pages {
+        for tree in &mut design_page.trees {
+            let page = Page::new(name);
             let order = preorder(tree);
             for (id, path) in order {
                 let identity = format!("{}#{}", page.file(), path.join("/"));
@@ -463,10 +481,10 @@ pub(crate) fn rename_template(document: &mut Package, old: &str, new: &str) -> V
 /// the thing it is written on, the identity of the thing it names).
 fn pairs(document: &Package) -> BTreeSet<(String, String)> {
     let mut out = BTreeSet::new();
-    for (kind, trees) in [(PageKind::Screen, &document.screens), (PageKind::Template, &document.templates)] {
-        for (name, tree) in trees {
-            let page = Page { kind, name: name.clone() };
-            let template = kind == PageKind::Template;
+    for (name, design_page) in &document.pages {
+        for tree in &design_page.trees {
+            let page = Page::new(name);
+            let template = super::tree::role(tree, "template");
             let up = parents(tree);
             let order = preorder(tree);
             let identities: Vec<(ThingId, String)> =

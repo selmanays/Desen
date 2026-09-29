@@ -139,6 +139,14 @@ struct Trace {
     lines: Vec<String>,
 }
 
+/// A source thing and the exact canvas copy (or its title) to click.
+/// Several examples can draw the same source at different positions.
+struct CanvasTarget<'k> {
+    source: String,
+    node: String,
+    thing: &'k Thing,
+}
+
 impl Driver {
     /// Loads and launches a package's archive, then lets the first frames
     /// settle.
@@ -316,6 +324,22 @@ impl Driver {
         self.input(InputKind::Wheel(WheelInput {
             position: Point { x, y },
             delta: Point { x: 0.0, y: dy },
+            unit: WheelUnit::Px,
+            modifiers: Modifiers::default(),
+            source: WheelSource::Mouse,
+            phase: None,
+            momentum: false,
+        }));
+        self.settle();
+    }
+
+    /// Pan the unselected canvas with a fresh wheel sequence. Opening a
+    /// page preserves this view, including after the reconstruction.
+    pub fn pan_canvas(&mut self, delta: Point) {
+        self.t += WHEEL_PAUSE_MS;
+        self.input(InputKind::Wheel(WheelInput {
+            position: Point { x: W as f32 / 2.0, y: H as f32 / 2.0 },
+            delta,
             unit: WheelUnit::Px,
             modifiers: Modifiers::default(),
             source: WheelSource::Mouse,
@@ -599,14 +623,11 @@ impl Driver {
         let result = match &step.act {
             Act::NewProject { identity } => self.new_project(identity),
             Act::Create { kind } => self.create(kind),
+            Act::PageName { text } => self.page_name(text),
+            Act::AddRoot => self.add_root(),
+            Act::Entry { text } => self.entry(text),
+            Act::Place { x, y } => self.place(x, y),
             Act::Open { file } => self.open(file),
-            Act::SelectRoot => {
-                let root = self.layer_rows().into_iter().next().map(|(i, _)| i);
-                match root {
-                    Some(root) => self.select(&root),
-                    None => Err("Layers has no rows".into()),
-                }
-            }
             Act::Select { thing } => self.select(thing),
             Act::Add { inside } => self.add(inside),
             Act::Name { text } => self.name(text),
@@ -645,29 +666,87 @@ impl Driver {
         self.edited = None;
         let pages: Vec<String> = self.page_rows().into_iter().map(|n| n.name).collect();
         let layers: Vec<String> = self.layer_rows().into_iter().map(|(_, n)| n.name).collect();
-        if pages != ["screens/screen-1.dsn"] || layers != ["screen-1"] {
+        if pages != ["pages/page-1.dsn"] || !layers.is_empty() {
             return Err(format!("the new project shows the pages {pages:?} and the layers {layers:?}"));
         }
-        self.check_opened("screens/screen-1.dsn")
+        self.check_opened("pages/page-1.dsn")
     }
 
     fn create(&mut self, kind: &str) -> Result<(), String> {
-        let label = if kind == "screen" { "+ Screen" } else { "+ Template" };
+        if kind != "page" {
+            return Err(format!("unknown page kind `{kind}`"));
+        }
         let before: Vec<String> = self.page_rows().into_iter().map(|n| n.name).collect();
-        let button = self.control("button", label)?;
+        let button = self.control("button", "+ Page")?;
         self.press(&button)?;
         self.edited = None;
         let added: Vec<String> =
             self.page_rows().into_iter().map(|n| n.name).filter(|n| !before.contains(n)).collect();
-        let [file] = added.as_slice() else { return Err(format!("{label} adds the pages {added:?}")) };
-        let folder = if kind == "screen" { "screens/" } else { "templates/" };
-        let name =
-            file.strip_prefix(folder).and_then(|f| f.strip_suffix(".dsn")).unwrap_or_default().to_string();
-        let layers: Vec<String> = self.layer_rows().into_iter().map(|(_, n)| n.name).collect();
-        if layers != [name.clone()] {
-            return Err(format!("the new page `{file}` shows the layers {layers:?}"));
+        let [file] = added.as_slice() else { return Err(format!("+ Page adds the pages {added:?}")) };
+        if !self.layer_rows().is_empty() {
+            return Err(format!("the new page `{file}` is not empty"));
         }
         self.check_opened(file)
+    }
+
+    fn page_name(&mut self, name: &str) -> Result<(), String> {
+        let selected = self.edited.clone();
+        let before = self.current_page();
+        let field = self.control("textbox", "Page name")?;
+        self.write(&field, name)?;
+        let file = format!("pages/{name}.dsn");
+        if self.current_page().as_deref() != Some(file.as_str()) {
+            return Err(format!("page rename did not open `{file}`"));
+        }
+        if let Some(selected) = selected {
+            let after = match selected.split_once('#') {
+                Some((old, path)) if Some(old) == before.as_deref() => format!("{file}#{path}"),
+                _ => selected,
+            };
+            self.edited = Some(after.clone());
+            self.check_selected(&after)
+        } else {
+            self.edited = None;
+            self.check_opened(&file)
+        }
+    }
+
+    fn add_root(&mut self) -> Result<(), String> {
+        let before: Vec<String> = self.layer_rows().into_iter().map(|(i, _)| i).collect();
+        let button = self.control("button", "+ Thing")?;
+        self.press(&button)?;
+        let added: Vec<String> =
+            self.layer_rows().into_iter().map(|(i, _)| i).filter(|i| !before.contains(i)).collect();
+        let [new] = added.as_slice() else { return Err(format!("+ Thing adds {added:?}")) };
+        let path = new.split_once('#').map(|(_, path)| path).ok_or("new thing has no source identity")?;
+        if path.contains('/') || !path.starts_with("thing-") {
+            return Err(format!("+ Thing did not add an independent plain thing: `{new}`"));
+        }
+        self.edited = Some(new.clone());
+        self.check_selected(new)
+    }
+
+    fn entry(&mut self, name: &str) -> Result<(), String> {
+        let field = self.control("textbox", "Entry")?;
+        self.write(&field, name)?;
+        let shown = self.control("textbox", "Entry")?.value.unwrap_or_default();
+        if shown != name {
+            return Err(format!("Entry shows `{shown}` instead of `{name}`"));
+        }
+        Ok(())
+    }
+
+    fn place(&mut self, x: &str, y: &str) -> Result<(), String> {
+        for (label, value) in [("Canvas X", x), ("Canvas Y", y)] {
+            let field = self.control("textbox", label)?;
+            self.write(&field, value)?;
+            let shown = self.control("textbox", label)?.value.unwrap_or_default();
+            if shown != value {
+                return Err(format!("{label} shows `{shown}` instead of `{value}`"));
+            }
+        }
+        let selected = self.edited.as_ref().ok_or("nothing is selected after placement")?;
+        self.check_selected(selected)
     }
 
     fn open(&mut self, file: &str) -> Result<(), String> {
@@ -720,10 +799,7 @@ impl Driver {
         let (file, path) = edited.split_once('#').ok_or("an identity has a file")?;
         let renamed = match path.rsplit_once('/') {
             Some((parent, _)) => format!("{file}#{parent}/{text}"),
-            None => {
-                let folder = file.split_once('/').map_or("", |(f, _)| f);
-                format!("{folder}/{text}.dsn#{text}")
-            }
+            None => format!("{file}#{text}"),
         };
         self.edited = Some(renamed.clone());
         if !path.contains('/') {
@@ -793,9 +869,8 @@ impl Driver {
     /// things are added in pre-order).
     pub fn check_layers_so_far(&self, k: &Package) -> Result<(), String> {
         let Some(file) = self.current_page() else { return Ok(()) };
-        let Some(tree) = ui::tree_of(k, &file) else { return Ok(()) };
         let names: Vec<String> =
-            ui::things(tree, &file).into_iter().map(|(_, _, t)| t.name.clone()).collect();
+            ui::page_things(k, &file).into_iter().map(|(_, _, t)| t.name.clone()).collect();
         let shown = self.layer_names();
         let mut left = names.iter();
         if shown.iter().all(|n| left.any(|k| k == n)) {
@@ -819,8 +894,7 @@ impl Driver {
         let mut clicked = Vec::new();
         for (_, file) in ui::pages(k) {
             self.open(&file).map_err(|why| format!("opening `{file}`: {why}"))?;
-            let tree = ui::tree_of(k, &file).ok_or("K has the page")?;
-            let things = ui::things(tree, &file);
+            let things = ui::page_things(k, &file);
             let names: Vec<String> = things.iter().map(|(_, _, t)| t.name.clone()).collect();
             let shown = self.layer_names();
             if shown != names {
@@ -837,30 +911,49 @@ impl Driver {
                 self.select(identity).map_err(|why| format!("selecting `{identity}`: {why}"))?;
                 self.check_properties(identity, thing)?;
             }
+            self.open(&file)?;
+            // A page change keeps the canvas view. Reveal its first root
+            // before choosing the nearby text and other drawn targets.
+            let title = format!("{ROOT}/stage/overlay/name[");
+            let first = self.editor().find(|n| n.id.starts_with(&title)).map(|n| n.id.clone());
+            if let Some(first) = first {
+                self.reveal_canvas(&first)?;
+            }
             let mut done = Vec::new();
-            for (identity, thing) in self.targets(&things).map_err(|why| format!("`{file}`: {why}"))? {
+            for target in self.targets(&things).map_err(|why| format!("`{file}`: {why}"))? {
                 // Nothing selected: the canvas has the window's width, as
                 // when the targets were found.
                 self.open(&file)?;
-                let (x, y) = self
-                    .drawn()
-                    .filter(|n| self.source(n).as_deref() == Some(identity.as_str()))
-                    .find_map(|n| self.spot(n))
-                    .ok_or_else(|| format!("`{identity}` is no longer drawn in the window"))?;
+                let (x, y) = self.reveal_canvas(&target.node)?;
                 self.click(x, y)?;
-                self.check_selected(&identity)
-                    .map_err(|why| format!("clicking the drawn `{identity}`: {why}"))?;
-                self.check_properties(&identity, thing)?;
+                self.check_selected(&target.source)
+                    .map_err(|why| format!("clicking `{}` of `{}`: {why}", target.node, target.source))?;
+                self.check_properties(&target.source, target.thing)?;
                 let errors = self.errors();
                 if !errors.is_empty() {
-                    return Err(format!("clicking the drawn `{identity}` shows the errors {errors:?}"));
+                    return Err(format!("clicking `{}` shows the errors {errors:?}", target.source));
                 }
                 self.check_faults()?;
-                done.push(identity);
+                done.push(target.source);
             }
             clicked.push((file, done));
         }
         Ok(clicked)
+    }
+
+    /// Bring the chosen example copy into view through the canvas's own
+    /// scroller. Authored roots can be anywhere, and a previous operation
+    /// may have left the canvas panned.
+    fn reveal_canvas(&mut self, identity: &str) -> Result<(f32, f32), String> {
+        for _ in 0..20 {
+            let node = self.nodes.get(identity).ok_or_else(|| format!("no canvas node `{identity}`"))?;
+            if let Some(point) = self.spot(node) {
+                return Ok(point);
+            }
+            let (x, y) = center(node);
+            self.pan_canvas(Point { x: x - W as f32 / 2.0, y: y - H as f32 / 2.0 });
+        }
+        Err(format!("the canvas did not pan `{identity}` to a clickable point"))
     }
 
     /// Where a person clicks a drawn node: just inside its top-left corner,
@@ -870,7 +963,8 @@ impl Driver {
         let x = node.bounds.x + (node.bounds.width / 2.0).min(4.0);
         let y = node.bounds.y + (node.bounds.height / 2.0).min(4.0);
         let covered = self.editor().any(|n| {
-            x >= n.bounds.x
+            n.id != node.id
+                && x >= n.bounds.x
                 && x < n.bounds.x + n.bounds.width
                 && y >= n.bounds.y
                 && y < n.bounds.y + n.bounds.height
@@ -892,49 +986,58 @@ impl Driver {
 
     /// The things of a page the canvas phase clicks, of those the
     /// semantics tree shows drawn and that take pointer input (08 §9.4 item
-    /// 1): the root when it is one of them, then three more, texts first,
-    /// each clicked where a person can click it. A drawn node
+    /// 1): each root through its selectable title, then three more, texts
+    /// first, each clicked where a person can click it. A drawn node
     /// inside an instance is none of them: no thing of the page has its
     /// path. A page that draws none of them gives none.
-    fn targets<'k>(&self, things: &[(String, usize, &'k Thing)]) -> Result<Vec<(String, &'k Thing)>, String> {
-        // Each such thing, and whether one of its drawn nodes can be clicked.
-        let mut drawn: Vec<(u8, String, &'k Thing, bool)> = Vec::new();
-        for node in self.drawn() {
+    fn targets<'k>(&self, things: &[(String, usize, &'k Thing)]) -> Result<Vec<CanvasTarget<'k>>, String> {
+        let title = format!("{ROOT}/stage/overlay/name[");
+        // Titles also select zero-size and passthrough roots. Keep the
+        // chosen copy's semantics identity rather than merging examples
+        // into a source identity and choosing a different copy at replay.
+        let titles = self.editor().filter(|n| n.id.starts_with(&title));
+        let mut drawn: Vec<(u8, CanvasTarget<'k>, bool)> = Vec::new();
+        for node in titles.chain(self.drawn()) {
             let Some(source) = self.source(node) else { continue };
             let Some((_, depth, thing)) = things.iter().find(|(id, _, _)| *id == source) else { continue };
             let passthrough = thing
                 .property("interaction.pointer.passthrough")
                 .is_some_and(|m| m.value == Value::Boolean(true));
-            if passthrough {
+            if passthrough && !node.id.starts_with(&title) {
                 continue;
             }
             let clickable = self.spot(node).is_some();
-            match drawn.iter_mut().find(|(_, id, _, _)| *id == source) {
-                Some(seen) => seen.3 |= clickable,
+            match drawn.iter_mut().find(|(_, target, _)| target.source == source) {
+                Some((_, target, seen)) => {
+                    if !*seen && clickable {
+                        target.node = node.id.clone();
+                        *seen = true;
+                    }
+                }
                 None => {
                     let rank = match (*depth, node.role.as_str()) {
                         (0, _) => 0,
                         (_, "static-text" | "heading") => 1,
                         _ => 2,
                     };
-                    drawn.push((rank, source, *thing, clickable));
+                    drawn.push((rank, CanvasTarget { source, node: node.id.clone(), thing }, clickable));
                 }
             }
         }
-        drawn.sort_by_key(|(rank, _, _, _)| *rank);
-        if let Some((0, root, _, false)) = drawn.first() {
-            return Err(format!("the drawn root `{root}` cannot be clicked in the window"));
-        }
-        let clickable: Vec<(String, &'k Thing)> =
-            drawn.iter().filter(|d| d.3).map(|(_, id, t, _)| (id.clone(), *t)).collect();
-        if clickable.is_empty() && !drawn.is_empty() {
+        drawn.sort_by_key(|(rank, _, _)| *rank);
+        if !drawn.is_empty() && drawn.iter().all(|(rank, _, clickable)| *rank != 0 && !clickable) {
             return Err(format!(
                 "no drawn thing can be clicked in the window: {:?}",
-                drawn.iter().map(|d| &d.1).collect::<Vec<_>>()
+                drawn.iter().map(|(_, target, _)| &target.source).collect::<Vec<_>>()
             ));
         }
-        let others = usize::from(drawn.first().is_some_and(|d| d.0 == 0));
-        Ok(clickable.into_iter().take(3 + others).collect())
+        let roots = drawn.iter().filter(|(rank, _, _)| *rank == 0).count();
+        Ok(drawn
+            .into_iter()
+            .filter(|(rank, _, clickable)| *rank == 0 || *clickable)
+            .take(roots + 3)
+            .map(|(_, target, _)| target)
+            .collect())
     }
 
     /// The Properties rows of a selected thing show K's text of its every

@@ -1110,7 +1110,7 @@ fn packages() {
             ("templates/con.dsn", "D6005")
         ]
     );
-    assert_eq!(package.screens.keys().collect::<Vec<_>>(), ["home"]);
+    assert_eq!(package.screens().map(|(name, _)| name).collect::<Vec<_>>(), ["home"]);
     let (package, diagnostics) = parse_package(&[("screens/a.dsn".to_string(), b"thing a\n".to_vec())]);
     assert!(package.is_none());
     assert_eq!(diagnostics[0].code, "D6007");
@@ -1187,4 +1187,64 @@ fn a_folder_reads_assets_and_vendored_folders_by_path() {
     let (package, diagnostics) = parse_package(&bytes);
     assert_eq!(package.map(|p| p.manifest.name), Some("b".to_string()));
     assert_eq!(diagnostics, folder.diagnostics);
+}
+
+#[test]
+fn an_empty_page_is_a_canonical_document_without_a_thing() {
+    let (file, diagnostics) = parse_file("pages/sketch.dsn", b"page sketch\n");
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    assert_eq!(format_file(&file.unwrap()).as_deref(), Some("page sketch\n"));
+}
+
+#[test]
+fn a_page_preserves_independent_roots_and_canvas_placements() {
+    let source = "page sketch\n  placements: { home: { x: 40, y: -20 }, note: { x: 720, y: 40 } }\n\nthing home\n  structure.screen: true\n\nthing note\n  content.text.value: \"Study\"\n";
+    let (file, diagnostics) = parse_file("pages/sketch.dsn", source.as_bytes());
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    assert_eq!(format_file(&file.unwrap()).as_deref(), Some(source));
+}
+
+#[test]
+fn page_comments_and_placement_comments_round_trip() {
+    let source = "// Workspace file.\n\n// A study.\npage study // independent roots\n  // Authoring coordinates.\n  placements: { card: { x: -12.5, y: 0 } } // keep the offset\n  // Page metadata ends.\n\n// A plain thing.\nthing card // no runtime role\n  content.text.value: \"Card\"\n\nthing other\n  // Still an independent tree.\n\n// File tail.\n";
+    let (file, diagnostics) = parse_file("pages/study.dsn", source.as_bytes());
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    let file = file.unwrap();
+    let printed = format_file(&file).unwrap();
+    assert_eq!(printed, source);
+    let (again, diagnostics) = parse_file("pages/study.dsn", printed.as_bytes());
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    assert_eq!(again, Some(file));
+}
+
+#[test]
+fn page_placement_coordinates_are_finite_numeric_metadata() {
+    for value in
+        ["{ card: { x: 2 } }", "{ card: { x: 1, y: \"up\" } }", "{ card: { x: 1, y: 2, z: 3 } }", "$position"]
+    {
+        let source = format!("page study\n  placements: {value}\n\nthing card\n");
+        let (file, diagnostics) = parse_file("pages/study.dsn", source.as_bytes());
+        assert!(file.is_none());
+        assert_eq!(diagnostics[0].code, "D2406", "{value}: {diagnostics:?}");
+    }
+}
+
+#[test]
+fn packages_store_only_pages_and_derive_their_exported_roots() {
+    let files = [
+        ("package.dsn".to_string(), b"desen 1\n\npackage a/b\n".to_vec()),
+        ("pages/work.dsn".to_string(), b"page work\n\nthing home\n  structure.screen: true\n\nthing button\n  structure.template: true\n\nthing study\n".to_vec()),
+        ("pages/empty.dsn".to_string(), b"page empty\n".to_vec()),
+    ];
+    let (package, diagnostics) = parse_package(&files);
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    let package = package.unwrap();
+    assert!(package.pages["empty"].trees.is_empty());
+    assert_eq!(package.pages["work"].trees.len(), 3);
+    assert_eq!(package.screens().map(|(name, _)| name.as_str()).collect::<Vec<_>>(), ["home"]);
+    assert_eq!(package.templates().map(|(name, _)| name.as_str()).collect::<Vec<_>>(), ["button"]);
+    assert_eq!(package.trees().count(), 3);
+    assert!(package.pages["work"].trees.iter().all(|tree| tree.root().unwrap().file.is_none()));
+    let printed = desen_core::syntax::format_package(&package);
+    assert!(printed.iter().all(|(path, _)| path == "package.dsn" || path.starts_with("pages/")));
 }

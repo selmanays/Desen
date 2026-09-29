@@ -24,8 +24,7 @@ store.desen/
   contract.dsn       data and actions the design expects from the backend
   types.dsn          types used by the package
   variables/*.dsn    design variables and modes
-  screens/*.dsn      one screen per file
-  templates/*.dsn    one template per file
+  pages/*.dsn      one page with zero or more independent top-level things
   samples/*.dsn      sample content for contract members
   assets/            images, vectors, fonts
 ```
@@ -132,9 +131,11 @@ Action'lar:
 
 ## Template ve instance
 
-`templates/button.dsn`:
+`pages/button.dsn`:
 
 ```
+page button
+
 thing button
   appearance.fill.color: $variant == primary ? var(color.primary) : var(color.surface)
   interaction.pointer.click: emit press

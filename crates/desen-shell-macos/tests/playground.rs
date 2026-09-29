@@ -191,7 +191,7 @@ fn the_playground_loads_from_its_folder_launches_and_draws() {
 fn the_viewer_selects_stores_nothing_and_relaunches_from_the_data_folder() {
     let data = TempDir::new("relaunch");
     let (mut mac, _) = Mac::open(&data.0, Archives { given: Some(archive()), bundled: None });
-    let title = "screens%2Fplayground.dsn%23playground%2Fsidebar%2Fpages-panel%2Fheader%2Ftitle";
+    let title = "pages%2Fplayground.dsn%23playground%2Fsidebar%2Fpages-panel%2Fheader%2Ftitle";
     let row =
         mac.find(&format!("{ROOT}/sidebar/layers-panel/layer[\"{title}\"]")).expect("the title's Layers row");
     let (x, y) = mac.center(row);

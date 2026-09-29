@@ -1,6 +1,7 @@
+page node-view
+
 // Draws one thing of the design from data, in edit mode: it looks as its properties say, but nothing in it runs
 // and nothing in it reaches the editor around the canvas.
-
 thing node-view
   identity.id: $node.id
   // nothing drawn can be focused, typed into, scrolled or dragged

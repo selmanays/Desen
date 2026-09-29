@@ -3,7 +3,8 @@
 //! of K no act can build.
 //!
 //! Each act is one thing the playground's UI offers (docs/mvp.md): New
-//! project, + Screen and + Template, a Pages row, a Layers row with Select
+//! project, + Page, + Thing, Page name, Entry, canvas placement fields,
+//! a Pages row, a Layers row with Select
 //! or with Add, the Name row, a line row (a fixed, argument or pending row)
 //! and a key row. The generator walks K and the playground's state
 //! together ([`Ui`]): it writes an act only where the UI shows something
@@ -12,26 +13,14 @@
 //! reads which package K is.
 //!
 //! Order:
-//! 1. New project with K's identity.
-//! 2. The templates in instance-dependency order, each created, then its
-//!    root renamed; then the entry screen renamed, which rewrites `entry`;
-//!    then any other screen created and renamed.
-//! 3. Per page, in that order, every thing in pre-order, added inside its
-//!    parent from Layers and named; then per thing, in pre-order, its lines
-//!    after selecting it from Layers, in phases: declarations, then
-//!    `existence.mounted`, `structure.each`, `structure.instance`, argument
-//!    rows, the other fixed rows (a line that is not a constant before the
-//!    constants, so the minimal cover of 08 §8.10 item 4 sees the thing's
-//!    lines as K has them), then keyed members, each through its key row
-//!    and its pending row. A line the editor refuses, because it reads a
-//!    name a later line of the thing declares, is tried again after the
-//!    next line written; a line whose row is not there yet waits for a
-//!    later round over every thing.
-//! 4. Three deliberate mistakes before the first line of a leaf: a parse
-//!    error, a `check-value` type error and a `set` that reads a name
-//!    nothing declares. Each is refused and the line's own act follows.
-
-use std::collections::BTreeSet;
+//! 1. New project with K's identity, then its independent pages.
+//! 2. On each page, add every root explicitly and every child in pre-order.
+//!    Write names and lines through the same controls as the designer.
+//!    A refused forward reference waits until the named declaration exists;
+//!    remaining lines are retried after all trees have been built.
+//! 3. Write each authored canvas placement, then explicitly choose entry.
+//! 4. Insert three refused mistakes before valid leaf commits: a parse
+//!    error, a type error and a reference to an undeclared name.
 
 use desen_core::check::check_value;
 use desen_core::editor::cover_constant;
@@ -48,12 +37,18 @@ use super::ui::{self, Outcome, Ui};
 pub enum Act {
     /// Project: the identity in Package, then New project.
     NewProject { identity: String },
-    /// Pages: + Screen or + Template.
+    /// Pages: the page name field.
+    PageName { text: String },
+    /// Layers: add a plain top-level thing.
+    AddRoot,
+    /// Project: explicitly choose the launch screen.
+    Entry { text: String },
+    /// Properties: the selected root's canvas coordinates.
+    Place { x: String, y: String },
+    /// Pages: + Page.
     Create { kind: String },
     /// Pages: a page's row.
     Open { file: String },
-    /// Layers, with Select: the first row, the open page's root.
-    SelectRoot,
     /// Layers, with Select: a thing's row.
     Select { thing: String },
     /// Toolbar: Add, then Layers: a thing's row.
@@ -90,8 +85,11 @@ impl Act {
         match self {
             Act::NewProject { identity } => ui.new_project(identity),
             Act::Create { kind } => ui.create(kind),
+            Act::PageName { text } => ui.page_name(text),
+            Act::AddRoot => ui.add_root(),
+            Act::Entry { text } => ui.entry(text),
+            Act::Place { x, y } => ui.place(x, y),
             Act::Open { file } => ui.open_page(file),
-            Act::SelectRoot => ui.select_root(),
             Act::Select { thing } => ui.select(thing),
             Act::Add { inside } => ui.add(inside),
             Act::Name { text } => ui.name(text),
@@ -107,10 +105,15 @@ impl Act {
             Act::NewProject { identity } => {
                 format!("Project: write `{identity}` in Package, then press New project.")
             }
-            Act::Create { kind } if kind == "screen" => "Pages: press + Screen.".into(),
-            Act::Create { .. } => "Pages: press + Template.".into(),
+            Act::Create { .. } => "Pages: press + Page.".into(),
+            Act::PageName { text } => format!("Pages, Page name: write `{text}`, Enter."),
+            Act::AddRoot => "Layers: press + Thing.".into(),
+            Act::Entry { text } => format!("Project, Entry: write `{text}`, Enter."),
+            Act::Place { x, y } => {
+                format!("Properties: write `{x}` in Canvas X and `{y}` in Canvas Y, Enter in each.")
+            }
             Act::Open { file } => format!("Pages: press `{file}`."),
-            Act::SelectRoot => "Layers: press the first row, the page's root.".into(),
+
             Act::Select { thing } => format!("Layers: press `{}`.", path(thing)),
             Act::Add { inside } => format!("Toolbar: press Add. Layers: press `{}`.", path(inside)),
             Act::Name { text } => format!("Properties, Name: write `{text}`, Enter."),
@@ -180,7 +183,7 @@ pub fn uncovered(key: &AnswerKey) -> Vec<String> {
     let mut out = Vec::new();
     let k = key.package();
     let folder = &key.folder;
-    // The manifest is New project's with the entry screen renamed.
+    // The manifest starts from New project and receives an explicit entry.
     let identity = format!("{}/{}", k.manifest.owner, k.manifest.name);
     let mut fresh = Ui::launch(Vec::new());
     let started = fresh.new_project(&identity);
@@ -194,7 +197,7 @@ pub fn uncovered(key: &AnswerKey) -> Vec<String> {
         for (option, member) in &k.manifest.options {
             let offered = started.manifest.options.iter().find(|(o, _)| o == option).map(|(_, m)| &m.value);
             let built = match option.as_str() {
-                "entry" => matches!(&member.value, Value::Symbol(name) if k.screens.contains_key(&**name)),
+                "entry" => matches!(&member.value, Value::Symbol(name) if k.screen(name).is_some()),
                 _ => offered == Some(&member.value),
             };
             if !built {
@@ -232,13 +235,13 @@ pub fn uncovered(key: &AnswerKey) -> Vec<String> {
     );
     out.extend(folder.dependencies.keys().map(|a| format!("packages/{a}/")));
     out.extend(folder.embedded.keys().map(|e| format!("embedded/{e}/")));
-    // Things: every thing is added and named, every page's root created and
-    // renamed. Their arguments and lines need a row that takes their text.
+    // Every thing is explicitly added and named. Arguments and lines need
+    // a row that accepts their text.
     let slots = ui::slots();
     for (file, tree) in trees(k) {
         for (id, _, thing) in ui::things(tree, &file) {
             let named = match thing.property("structure.instance").map(|m| &m.value) {
-                Some(Value::Symbol(t)) => k.templates.get(&**t).and_then(ThingTree::root).map(ui::parameters),
+                Some(Value::Symbol(t)) => k.template(t).and_then(ThingTree::root).map(ui::parameters),
                 _ => None,
             }
             .unwrap_or_default();
@@ -269,41 +272,9 @@ pub fn uncovered(key: &AnswerKey) -> Vec<String> {
     out
 }
 
-/// Every page's file and tree: screens, then templates.
+/// Every independent tree, in page and authored order.
 fn trees(k: &Package) -> Vec<(String, &ThingTree)> {
-    k.screens
-        .iter()
-        .map(|(n, t)| (format!("screens/{n}.dsn"), t))
-        .chain(k.templates.iter().map(|(n, t)| (format!("templates/{n}.dsn"), t)))
-        .collect()
-}
-
-/// The templates, each after every other template it makes instances of;
-/// by name otherwise.
-fn template_order(k: &Package) -> Vec<String> {
-    let uses = |name: &str| -> BTreeSet<String> {
-        let file = format!("templates/{name}.dsn");
-        k.templates
-            .get(name)
-            .map(|tree| ui::things(tree, &file))
-            .unwrap_or_default()
-            .into_iter()
-            .filter_map(|(_, _, t)| match t.property("structure.instance").map(|m| &m.value) {
-                Some(Value::Symbol(used)) if &**used != name && k.templates.contains_key(&**used) => {
-                    Some(used.to_string())
-                }
-                _ => None,
-            })
-            .collect()
-    };
-    let mut left: Vec<String> = k.templates.keys().cloned().collect();
-    let mut order: Vec<String> = Vec::new();
-    while !left.is_empty() {
-        // A cycle of templates takes the first by name.
-        let next = left.iter().position(|n| uses(n).iter().all(|u| order.contains(u))).unwrap_or(0);
-        order.push(left.remove(next));
-    }
-    order
+    k.trees().map(|(name, tree)| (format!("pages/{name}.dsn"), tree)).collect()
 }
 
 /// One argument or line of a thing, with the text its row takes.
@@ -320,7 +291,7 @@ struct Line {
 /// A thing's arguments and lines in phase order.
 fn lines(k: &Package, thing: &desen_core::syntax::document::Thing, slots: &[ui::Row]) -> Vec<Line> {
     let named = match thing.property("structure.instance").map(|m| &m.value) {
-        Some(Value::Symbol(t)) => k.templates.get(&**t).and_then(ThingTree::root).map(ui::parameters),
+        Some(Value::Symbol(t)) => k.template(t).and_then(ThingTree::root).map(ui::parameters),
         _ => None,
     }
     .unwrap_or_default();
@@ -385,18 +356,6 @@ impl Generator {
         let package = self.ui.package();
         if self.ui.open(&package).as_deref() != Some(file) {
             self.act(Act::Open { file: file.to_string() })?;
-        }
-        Ok(())
-    }
-
-    /// The open page's root, renamed to `name` when it has another name.
-    fn name_root(&mut self, name: &str) -> Result<(), String> {
-        let package = self.ui.package();
-        let root = self.ui.layers(&package).into_iter().next();
-        let current = root.as_deref().and_then(|r| r.split_once('#')).map(|(_, n)| n.to_string());
-        if current.as_deref() != Some(name) {
-            self.act(Act::SelectRoot)?;
-            self.act(Act::Name { text: name.to_string() })?;
         }
         Ok(())
     }
@@ -488,40 +447,31 @@ pub fn generate(key: &AnswerKey) -> Result<Vec<Step>, Vec<String>> {
     let one = |r: Result<(), String>| r.map_err(|why| vec![why]);
     let mut g = Generator { ui: Ui::launch(key.files.clone()), steps: Vec::new() };
     one(g.act(Act::NewProject { identity: format!("{}/{}", k.manifest.owner, k.manifest.name) }))?;
-    // The new project's entry screen, as New project named it.
-    let started = ui::launch(&g.ui.package()).map(|n| format!("screens/{n}.dsn")).unwrap_or_default();
-    let templates = template_order(k);
-    for name in &templates {
-        one(g.act(Act::Create { kind: "template".into() }))?;
-        one(g.name_root(name))?;
-    }
-    let entry = ui::launch(k).unwrap_or_default();
-    one(g.open(&started))?;
-    one(g.name_root(&entry))?;
-    let screens: Vec<&String> =
-        std::iter::once(&entry).chain(k.screens.keys().filter(|n| **n != entry)).collect();
-    for name in screens.iter().skip(1) {
-        one(g.act(Act::Create { kind: "screen".into() }))?;
-        one(g.name_root(name))?;
-    }
     let slots = ui::slots();
-    let pages = templates
-        .iter()
-        .map(|n| (format!("templates/{n}.dsn"), &k.templates[n]))
-        .chain(screens.iter().map(|n| (format!("screens/{n}.dsn"), &k.screens[*n])));
     let mut todo: Vec<(String, String, Vec<Line>)> = Vec::new();
-    for (file, tree) in pages {
-        let things = ui::things(tree, &file);
-        for (id, _, thing) in things.iter().skip(1) {
-            let parent = id.rsplit_once('/').map_or(id.as_str(), |(p, _)| p).to_string();
-            one(g.open(&file))?;
-            one(g.act(Act::Add { inside: parent }))?;
-            one(g.act(Act::Name { text: thing.name.clone() }))?;
+    for (index, (name, page)) in k.pages.iter().enumerate() {
+        if index != 0 {
+            one(g.act(Act::Create { kind: "page".into() }))?;
         }
-        for (id, _, thing) in &things {
-            let mut lines = lines(k, thing, &slots);
-            g.lines(&file, id, &mut lines);
-            todo.push((file.clone(), id.clone(), lines));
+        let file = format!("pages/{name}.dsn");
+        if g.ui.open(&g.ui.package()).as_deref() != Some(file.as_str()) {
+            one(g.act(Act::PageName { text: name.clone() }))?;
+        }
+        for tree in &page.trees {
+            for (id, depth, thing) in ui::things(tree, &file) {
+                if depth == 0 {
+                    one(g.act(Act::AddRoot))?;
+                } else {
+                    let parent = id.rsplit_once('/').map_or(id.as_str(), |(p, _)| p).to_string();
+                    one(g.act(Act::Add { inside: parent }))?;
+                }
+                one(g.act(Act::Name { text: thing.name.clone() }))?;
+            }
+            for (id, _, thing) in ui::things(tree, &file) {
+                let mut lines = lines(k, thing, &slots);
+                g.lines(&file, &id, &mut lines);
+                todo.push((file.clone(), id, lines));
+            }
         }
     }
     // Then rounds over every thing, in page order: a line waits for a later
@@ -539,6 +489,20 @@ pub fn generate(key: &AnswerKey) -> Result<Vec<Step>, Vec<String>> {
         if !progress {
             return Err(refusals);
         }
+    }
+    for (name, page) in &k.pages {
+        let file = format!("pages/{name}.dsn");
+        for (root, position) in &page.placements {
+            one(g.open(&file))?;
+            one(g.act(Act::Select { thing: format!("{file}#{root}") }))?;
+            one(g.act(Act::Place {
+                x: ui::shown("geometry.position.x", &Value::Number(position.x)),
+                y: ui::shown("geometry.position.y", &Value::Number(position.y)),
+            }))?;
+        }
+    }
+    if let Some(entry) = ui::launch(k) {
+        one(g.act(Act::Entry { text: entry }))?;
     }
     let mut steps = g.steps;
     mistakes(&mut steps, &key.files);

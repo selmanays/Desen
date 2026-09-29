@@ -15,14 +15,37 @@ const MANIFEST: &str =
 
 /// A package from files; `package.dsn` is added when missing.
 fn package(files: &[(&str, &str)]) -> Package {
-    let mut all: Vec<(String, Vec<u8>)> =
-        files.iter().map(|(p, t)| (p.to_string(), t.as_bytes().to_vec())).collect();
+    let mut all: Vec<(String, Vec<u8>)> = files
+        .iter()
+        .map(|(path, text)| {
+            let text = if let Some(name) = path.strip_prefix("pages/").and_then(|p| p.strip_suffix(".dsn")) {
+                if text.starts_with("thing ") { page_source(name, text) } else { text.to_string() }
+            } else {
+                text.to_string()
+            };
+            (path.to_string(), text.into_bytes())
+        })
+        .collect();
     if !all.iter().any(|(p, _)| p == "package.dsn") {
         all.push(("package.dsn".to_string(), MANIFEST.as_bytes().to_vec()));
     }
     let (package, diagnostics) = parse_package(&all);
     assert!(diagnostics.is_empty(), "{diagnostics:#?}");
     package.unwrap()
+}
+
+/// Canonical page fixture for the existing screen/template command cases.
+fn page_source(name: &str, body: &str) -> String {
+    let body = if body.contains("  structure.template: true") {
+        body.to_string()
+    } else {
+        let (head, rest) = body.split_once('\n').unwrap_or((body, ""));
+        format!("{head}\n  structure.screen: true\n{rest}")
+    };
+    let source = format!("page {name}\n\n{body}");
+    let (file, diagnostics) = crate::syntax::parse_file(&format!("pages/{name}.dsn"), source.as_bytes());
+    assert!(diagnostics.is_empty(), "{diagnostics:#?}");
+    crate::syntax::printer::format_file(&file.unwrap()).unwrap()
 }
 
 /// An editor on an error-free package.
@@ -33,11 +56,11 @@ fn editor(files: &[(&str, &str)]) -> Editor {
 }
 
 fn home() -> ThingRef {
-    Page::screen("home").root()
+    at("home")
 }
 
 fn at(path: &str) -> ThingRef {
-    ThingRef { page: Page::screen("home"), path: path.split('/').map(str::to_string).collect() }
+    ThingRef { page: Page::new("home"), path: path.split('/').map(str::to_string).collect() }
 }
 
 fn labels(e: &Editor, q: &Query) -> Vec<String> {
@@ -65,7 +88,7 @@ fn select(e: &Editor, thing: &ThingRef) -> Editor {
 
 /// The canonical text of the `home` screen.
 fn home_text(e: &Editor) -> String {
-    file_text(e, "screens/home.dsn")
+    file_text(e, "pages/home.dsn")
 }
 
 fn file_text(e: &Editor, path: &str) -> String {
@@ -85,16 +108,16 @@ fn value_labels(e: &Editor, thing: &ThingRef, key: &str) -> Vec<String> {
 
 #[test]
 fn opens_the_entry_screen_or_the_first_page() {
-    let e = editor(&[("screens/home.dsn", "thing home\n"), ("screens/about.dsn", "thing about\n")]);
-    assert_eq!(e.page(), Some(&Page::screen("home")));
+    let e = editor(&[("pages/home.dsn", "thing home\n"), ("pages/about.dsn", "thing about\n")]);
+    assert_eq!(e.page(), Some(&Page::new("home")));
     assert_eq!(e.selection(), None);
     let manifest = "desen 1\n\npackage acme/test\n  version: \"0.0.0\"\n  engine: \"1.0\"\n";
     let e = Editor::new(&package(&[
         ("package.dsn", manifest),
-        ("screens/zeta.dsn", "thing zeta\n"),
-        ("templates/alpha.dsn", "thing alpha\n  structure.template: true\n"),
+        ("pages/zeta.dsn", "thing zeta\n"),
+        ("pages/alpha.dsn", "thing alpha\n  structure.template: true\n"),
     ]));
-    assert_eq!(e.page(), Some(&Page::template("alpha")));
+    assert_eq!(e.page(), Some(&Page::new("alpha")));
     let e = Editor::new(&package(&[("package.dsn", manifest)]));
     assert_eq!(e.page(), None);
     assert_eq!(labels(&e, &Query::Command), ["create"]);
@@ -103,37 +126,32 @@ fn opens_the_entry_screen_or_the_first_page() {
 #[test]
 fn open_offers_the_pages_by_name_that_change_the_view() {
     let e = editor(&[
-        ("screens/home.dsn", "thing home\n\n  thing a\n"),
-        ("screens/about.dsn", "thing about\n"),
-        ("templates/chip.dsn", "thing chip\n  structure.template: true\n"),
+        ("pages/home.dsn", "thing home\n\n  thing a\n"),
+        ("pages/about.dsn", "thing about\n"),
+        ("pages/chip.dsn", "thing chip\n  structure.template: true\n"),
     ]);
     // `home` is open with nothing selected: opening it changes nothing.
-    assert_eq!(labels(&e, &Query::OpenPage), ["screens/about.dsn", "templates/chip.dsn"]);
+    assert_eq!(labels(&e, &Query::OpenPage), ["pages/about.dsn", "pages/chip.dsn"]);
     let e = select(&e, &at("home/a"));
-    assert_eq!(labels(&e, &Query::OpenPage), ["screens/about.dsn", "templates/chip.dsn", "screens/home.dsn"]);
-    let e = apply(&e, Command::Open(Page::template("chip")));
-    assert_eq!(e.page(), Some(&Page::template("chip")));
+    assert_eq!(labels(&e, &Query::OpenPage), ["pages/about.dsn", "pages/chip.dsn", "pages/home.dsn"]);
+    let e = apply(&e, Command::Open(Page::new("chip")));
+    assert_eq!(e.page(), Some(&Page::new("chip")));
     assert_eq!(e.selection(), None);
-    assert!(e.apply(&Command::Open(Page::screen("nowhere"))).is_err());
+    assert!(e.apply(&Command::Open(Page::new("nowhere"))).is_err());
 }
 
 #[test]
 fn select_offers_the_open_page_in_document_order_then_none() {
-    let e = editor(&[("screens/home.dsn", "thing home\n\n  thing a\n\n    thing b\n\n  thing c\n")]);
+    let e = editor(&[("pages/home.dsn", "thing home\n\n  thing a\n\n    thing b\n\n  thing c\n")]);
     assert_eq!(
         labels(&e, &Query::SelectTarget),
-        [
-            "screens/home.dsn#home",
-            "screens/home.dsn#home/a",
-            "screens/home.dsn#home/a/b",
-            "screens/home.dsn#home/c"
-        ]
+        ["pages/home.dsn#home", "pages/home.dsn#home/a", "pages/home.dsn#home/a/b", "pages/home.dsn#home/c"]
     );
     let e = select(&e, &at("home/a/b"));
     assert_eq!(e.edited(), Some(&at("home/a/b")));
     assert_eq!(
         labels(&e, &Query::SelectTarget),
-        ["screens/home.dsn#home", "screens/home.dsn#home/a", "screens/home.dsn#home/c", "none"]
+        ["pages/home.dsn#home", "pages/home.dsn#home/a", "pages/home.dsn#home/c", "none"]
     );
     assert!(e.apply(&Command::Select(Some(at("home/x")))).is_err());
 }
@@ -142,38 +160,44 @@ fn select_offers_the_open_page_in_document_order_then_none() {
 
 #[test]
 fn add_places_a_numbered_thing_and_selects_it() {
-    let e = editor(&[("screens/home.dsn", "thing home\n\n  thing a\n\n    thing thing-1\n")]);
+    let e = editor(&[("pages/home.dsn", "thing home\n\n  thing a\n\n    thing thing-1\n")]);
     assert_eq!(
         labels(&e, &Query::AddPlacement),
         [
-            "area(screens/home.dsn)",
-            "inside(screens/home.dsn#home)",
-            "inside(screens/home.dsn#home/a)",
-            "before(screens/home.dsn#home/a)",
-            "after(screens/home.dsn#home/a)",
-            "inside(screens/home.dsn#home/a/thing-1)",
-            "before(screens/home.dsn#home/a/thing-1)",
-            "after(screens/home.dsn#home/a/thing-1)",
+            "area(pages/home.dsn)",
+            "inside(pages/home.dsn#home)",
+            "before(pages/home.dsn#home)",
+            "after(pages/home.dsn#home)",
+            "inside(pages/home.dsn#home/a)",
+            "before(pages/home.dsn#home/a)",
+            "after(pages/home.dsn#home/a)",
+            "inside(pages/home.dsn#home/a/thing-1)",
+            "before(pages/home.dsn#home/a/thing-1)",
+            "after(pages/home.dsn#home/a/thing-1)",
         ]
     );
     // The name is unique in the file, not only among siblings.
     let e = apply(&e, Command::Add(Placement::Before(at("home/a"))));
     assert_eq!(e.selection(), Some(&at("home/thing-2")));
-    let e = apply(&e, Command::Add(Placement::Area(Page::screen("home"))));
-    assert_eq!(e.selection(), Some(&at("home/thing-3")));
+    let e = apply(&e, Command::Add(Placement::Area(Page::new("home"))));
+    assert_eq!(e.selection(), Some(&at("thing-1")));
     let e = apply(&e, Command::Add(Placement::After(at("home/a/thing-1"))));
     assert_eq!(
         home_text(&e),
-        "thing home\n  thing thing-2\n\n  thing a\n    thing thing-1\n\n    thing thing-4\n\n  thing thing-3\n"
+        page_source(
+            "home",
+            "thing home\n  thing thing-2\n\n  thing a\n    thing thing-1\n\n    thing thing-3\n\nthing thing-1\n"
+        )
     );
-    assert!(e.apply(&Command::Add(Placement::Before(home()))).is_err());
+    let e = apply(&e, Command::Add(Placement::Before(home())));
+    assert_eq!(e.document().pages["home"].trees[0].root().unwrap().name, "thing-2");
 }
 
 // ---- set: the property tree (schema/00 §15.7) -------------------------------------
 
 #[test]
 fn set_target_offers_the_lines_then_the_tree() {
-    let e = editor(&[("screens/home.dsn", "thing home\n  layout.flow: vertical\n")]);
+    let e = editor(&[("pages/home.dsn", "thing home\n  layout.flow: vertical\n")]);
     // Nothing selected: nothing to set (08 §8.3).
     assert!(labels(&e, &Query::SetTarget(None)).is_empty());
     assert!(!labels(&e, &Query::Command).contains(&"set".to_string()));
@@ -207,7 +231,7 @@ fn set_target_offers_the_lines_then_the_tree() {
 
 #[test]
 fn an_alternatives_configuration_is_offered_only_under_its_literal_mode() {
-    let e = editor(&[("screens/home.dsn", "thing home\n")]);
+    let e = editor(&[("pages/home.dsn", "thing home\n")]);
     let e = select(&e, &home());
     let flow = Some(Level::Path("layout.flow".into()));
     assert!(
@@ -225,7 +249,7 @@ fn an_alternatives_configuration_is_offered_only_under_its_literal_mode() {
 
 #[test]
 fn values_come_from_the_facet_then_free_literals() {
-    let e = editor(&[("screens/home.dsn", "thing home\n\n  thing a\n    content.text.value: \"Hi\"\n")]);
+    let e = editor(&[("pages/home.dsn", "thing home\n\n  thing a\n    content.text.value: \"Hi\"\n")]);
     let e = select(&e, &home());
     // enum, and the current value is never offered.
     assert_eq!(
@@ -257,7 +281,7 @@ fn values_come_from_the_facet_then_free_literals() {
 #[test]
 fn tokens_are_offered_when_their_type_fits() {
     let e = editor(&[
-        ("screens/home.dsn", "thing home\n"),
+        ("pages/home.dsn", "thing home\n"),
         ("variables/space.dsn", "variables space: length\n  s: 4\n  m: 8\n"),
         ("variables/color.dsn", "variables color: color\n  primary: #0D99FF\n"),
     ]);
@@ -273,7 +297,7 @@ fn tokens_are_offered_when_their_type_fits() {
 
 #[test]
 fn free_inputs_read_literals_and_the_command_checks_the_range() {
-    let e = editor(&[("screens/home.dsn", "thing home\n")]);
+    let e = editor(&[("pages/home.dsn", "thing home\n")]);
     let e = select(&e, &home());
     let line = LineRef::new(&home(), "content.text.weight");
     let Pick::Input(input) = pick(&e, &Query::SetValue(line.clone()), "<number>") else { panic!() };
@@ -298,19 +322,22 @@ fn free_inputs_read_literals_and_the_command_checks_the_range() {
 }
 
 #[test]
-fn a_note_limits_structure_template_to_a_template_root() {
-    let e = editor(&[("screens/home.dsn", "thing home\n")]);
+fn a_screen_cannot_also_be_marked_as_a_template() {
+    let e = editor(&[("pages/home.dsn", "thing home\n")]);
     let e = select(&e, &home());
-    assert!(value_labels(&e, &home(), "structure.template").is_empty());
+    assert_eq!(value_labels(&e, &home(), "structure.template"), ["false"]);
+    assert!(
+        e.apply(&Command::Set(LineRef::new(&home(), "structure.template"), Value::Boolean(true))).is_err()
+    );
     let structure = labels(&e, &Query::SetTarget(Some(Level::Path("structure".into()))));
-    assert!(!structure.contains(&"structure.template".to_string()), "{structure:?}");
+    assert!(structure.contains(&"structure.template".to_string()), "{structure:?}");
 }
 
 #[test]
 fn a_value_without_canonical_text_is_refused() {
     // D6204 has no identity; it counts against a command that wrote into
     // its file (08 §8.4 item 1).
-    let e = editor(&[("screens/home.dsn", "thing home\n")]);
+    let e = editor(&[("pages/home.dsn", "thing home\n")]);
     let line = LineRef::new(&home(), "geometry.position.z");
     let refused = e.apply(&Command::Set(line, Value::Number(f64::INFINITY))).unwrap_err();
     let codes: Vec<(&str, Option<&str>)> =
@@ -324,7 +351,7 @@ const CHIP: &str = "thing chip\n  structure.template: true\n  structure.paramete
 
 #[test]
 fn an_instance_gets_its_required_arguments() {
-    let e = editor(&[("screens/home.dsn", "thing home\n\n  thing a\n"), ("templates/chip.dsn", CHIP)]);
+    let e = editor(&[("pages/home.dsn", "thing home\n\n  thing a\n"), ("pages/chip.dsn", CHIP)]);
     let a = at("home/a");
     let e = select(&e, &a);
     assert_eq!(value_labels(&e, &a, "structure.instance"), ["chip"]);
@@ -333,7 +360,10 @@ fn an_instance_gets_its_required_arguments() {
     // default.
     assert_eq!(
         home_text(&e),
-        "thing home\n  thing a\n    label: \"Chip\"\n    on: false\n    structure.instance: chip\n"
+        page_source(
+            "home",
+            "thing home\n  thing a\n    label: \"Chip\"\n    on: false\n    structure.instance: chip\n"
+        )
     );
     assert_eq!(labels(&e, &Query::SetTarget(Some(Level::Arguments))), ["size"]);
     assert_eq!(value_labels(&e, &a, "size"), ["sm", "md"]);
@@ -348,9 +378,9 @@ fn an_instance_gets_its_required_arguments() {
 fn an_instance_needing_the_value_builder_is_neither_offered_nor_applied() {
     let field = "thing field\n  structure.template: true\n  structure.parameters: { $value: bind text }\n";
     let e = editor(&[
-        ("screens/home.dsn", "thing home\n\n  thing a\n"),
-        ("templates/chip.dsn", CHIP),
-        ("templates/field.dsn", field),
+        ("pages/home.dsn", "thing home\n\n  thing a\n"),
+        ("pages/chip.dsn", CHIP),
+        ("pages/field.dsn", field),
     ]);
     let e = select(&e, &at("home/a"));
     assert_eq!(value_labels(&e, &at("home/a"), "structure.instance"), ["chip"]);
@@ -368,7 +398,7 @@ fn a_bind_argument_is_left_to_the_value_builder_even_with_an_example() {
     // The example's field is a constant; a `bind` argument is an lvalue
     // (08 §8.3 item 8.2).
     let field = "thing field\n  structure.template: true\n  structure.parameters: { $value: bind text }\n  structure.example: { value: \"x\" }\n";
-    let e = editor(&[("screens/home.dsn", "thing home\n\n  thing a\n"), ("templates/field.dsn", field)]);
+    let e = editor(&[("pages/home.dsn", "thing home\n\n  thing a\n"), ("pages/field.dsn", field)]);
     let line = LineRef::new(&at("home/a"), "structure.instance");
     let refused = e.apply(&Command::Set(line, Value::symbol("field"))).unwrap_err();
     assert_eq!(
@@ -381,13 +411,13 @@ fn a_bind_argument_is_left_to_the_value_builder_even_with_an_example() {
 #[test]
 fn a_recursive_instance_takes_zero_values() {
     let node = "thing node\n  structure.template: true\n  structure.parameters: { $depth: number }\n  structure.example: { depth: 3 }\n\n  thing inner\n    existence.mounted: $depth > 0\n";
-    let e = editor(&[("screens/home.dsn", "thing home\n"), ("templates/node.dsn", node)]);
-    let inner = ThingRef { page: Page::template("node"), path: vec!["node".into(), "inner".into()] };
-    let e = apply(&e, Command::Open(Page::template("node")));
+    let e = editor(&[("pages/home.dsn", "thing home\n"), ("pages/node.dsn", node)]);
+    let inner = ThingRef { page: Page::new("node"), path: vec!["node".into(), "inner".into()] };
+    let e = apply(&e, Command::Open(Page::new("node")));
     let e = select(&e, &inner);
     assert_eq!(value_labels(&e, &inner, "structure.instance"), ["node"]);
     let next = e.apply(&Command::Set(LineRef::new(&inner, "structure.instance"), Value::symbol("node")));
-    let text = next.as_ref().map(|n| file_text(n, "templates/node.dsn"));
+    let text = next.as_ref().map(|n| file_text(n, "pages/node.dsn"));
     assert!(text.as_ref().is_ok_and(|t| t.contains("depth: 0")), "{text:#?}");
 }
 
@@ -397,17 +427,20 @@ fn set_instance_seeds_arguments_from_the_main_example() {
     let chip = "thing chip\n  structure.template: true\n  structure.parameters: { $label: text }\n  \
                 structure.example: [\n    { name: main, arguments: { label: \"Main\" } },\n    \
                 { name: other, arguments: { label: \"Other\" } },\n  ]\n";
-    let e = editor(&[("screens/home.dsn", "thing home\n\n  thing a\n"), ("templates/chip.dsn", chip)]);
+    let e = editor(&[("pages/home.dsn", "thing home\n\n  thing a\n"), ("pages/chip.dsn", chip)]);
     let e = set(&e, &at("home/a"), "structure.instance", "chip");
-    assert_eq!(home_text(&e), "thing home\n  thing a\n    label: \"Main\"\n    structure.instance: chip\n");
+    assert_eq!(
+        home_text(&e),
+        page_source("home", "thing home\n  thing a\n    label: \"Main\"\n    structure.instance: chip\n")
+    );
 }
 
 #[test]
 fn a_fill_thing_is_offered_its_templates_slots() {
     let card = "thing card\n  structure.template: true\n\n  thing top\n    structure.slot: header\n\n  thing body\n    structure.slot: default\n";
     let e = editor(&[
-        ("screens/home.dsn", "thing home\n\n  thing c\n    structure.instance: card\n\n    thing f\n"),
-        ("templates/card.dsn", card),
+        ("pages/home.dsn", "thing home\n\n  thing c\n    structure.instance: card\n\n    thing f\n"),
+        ("pages/card.dsn", card),
     ]);
     let f = at("home/c/f");
     let e = select(&e, &f);
@@ -419,13 +452,9 @@ fn a_symbol_written_through_a_shorthand_is_offered_again() {
     // `structure.slot: header` gives `header` to the placeholder leaf.
     let card = "thing card\n  structure.template: true\n\n  thing top\n    structure.slot: header\n";
     let row = "thing row\n  structure.template: true\n\n  thing lead\n";
-    let e = editor(&[
-        ("screens/home.dsn", "thing home\n"),
-        ("templates/card.dsn", card),
-        ("templates/row.dsn", row),
-    ]);
-    let lead = ThingRef { page: Page::template("row"), path: vec!["row".into(), "lead".into()] };
-    let e = apply(&e, Command::Open(Page::template("row")));
+    let e = editor(&[("pages/home.dsn", "thing home\n"), ("pages/card.dsn", card), ("pages/row.dsn", row)]);
+    let lead = ThingRef { page: Page::new("row"), path: vec!["row".into(), "lead".into()] };
+    let e = apply(&e, Command::Open(Page::new("row")));
     let e = select(&e, &lead);
     assert_eq!(value_labels(&e, &lead, "structure.slot.placeholder"), ["default", "header", "symbol-1"]);
     assert_eq!(value_labels(&e, &lead, "structure.slot"), ["default", "header", "symbol-1"]);
@@ -436,7 +465,7 @@ fn a_symbol_written_through_a_shorthand_is_offered_again() {
 #[test]
 fn remove_offers_lines_whose_removal_adds_no_error() {
     let body = "thing home\n  layout.flow: horizontal\n  state.local: { $n = 1 }\n\n  thing a\n    content.text.value: \"{$n}\"\n";
-    let e = editor(&[("screens/home.dsn", body)]);
+    let e = editor(&[("pages/home.dsn", body)]);
     let e = select(&e, &home());
     assert_eq!(labels(&e, &Query::RemoveTarget), ["layout.flow"]);
     let e2 = apply(&e, Command::Remove(LineRef::new(&home(), "layout.flow")));
@@ -452,16 +481,19 @@ fn remove_offers_lines_whose_removal_adds_no_error() {
 
 #[test]
 fn a_shorthand_groups_lines_are_a_minimal_cover() {
-    let e = editor(&[("screens/home.dsn", "thing home\n")]);
+    let e = editor(&[("pages/home.dsn", "thing home\n")]);
     let e = select(&e, &home());
     let e = set(&e, &home(), "layout.distribution.padding.horizontal", "8");
     assert!(home_text(&e).contains("  layout.distribution.padding.horizontal: 8\n"));
     let e = set(&e, &home(), "layout.distribution.padding.vertical", "8");
-    assert_eq!(home_text(&e), "thing home\n  layout.distribution.padding: 8\n");
+    assert_eq!(home_text(&e), page_source("home", "thing home\n  layout.distribution.padding: 8\n"));
     let e = set(&e, &home(), "layout.distribution.padding.top", "4");
     assert_eq!(
         home_text(&e),
-        "thing home\n  layout.distribution.padding.horizontal: 8\n  layout.distribution.padding.top: 4\n  layout.distribution.padding.bottom: 8\n"
+        page_source(
+            "home",
+            "thing home\n  layout.distribution.padding.horizontal: 8\n  layout.distribution.padding.top: 4\n  layout.distribution.padding.bottom: 8\n"
+        )
     );
     // Radius: an alias per equal pair, and no two aliases share a corner.
     let e = set(&e, &home(), "appearance.border.radius.top", "1");
@@ -478,23 +510,29 @@ fn a_shorthand_groups_lines_are_a_minimal_cover() {
 
 #[test]
 fn a_cover_with_an_expression_is_left_alone() {
-    let e = editor(&[("screens/home.dsn", "thing home\n  layout.distribution.padding.top: 1 + 1\n")]);
+    let e = editor(&[("pages/home.dsn", "thing home\n  layout.distribution.padding.top: 1 + 1\n")]);
     let e = select(&e, &home());
     let e = set(&e, &home(), "layout.distribution.padding.bottom", "2");
     assert_eq!(
         home_text(&e),
-        "thing home\n  layout.distribution.padding.top: 1 + 1\n  layout.distribution.padding.bottom: 2\n"
+        page_source(
+            "home",
+            "thing home\n  layout.distribution.padding.top: 1 + 1\n  layout.distribution.padding.bottom: 2\n"
+        )
     );
 }
 
 #[test]
 fn a_cover_with_a_comment_is_left_alone() {
     let body = "thing home\n  // Wide.\n  layout.distribution.padding.horizontal: 8\n";
-    let e = editor(&[("screens/home.dsn", body)]);
+    let e = editor(&[("pages/home.dsn", body)]);
     let e = set(&e, &home(), "layout.distribution.padding.vertical", "8");
     assert_eq!(
         home_text(&e),
-        "thing home\n  // Wide.\n  layout.distribution.padding.horizontal: 8\n  layout.distribution.padding.vertical: 8\n"
+        page_source(
+            "home",
+            "thing home\n  // Wide.\n  layout.distribution.padding.horizontal: 8\n  layout.distribution.padding.vertical: 8\n"
+        )
     );
 }
 
@@ -503,13 +541,16 @@ fn a_cover_with_two_lines_on_one_leaf_is_left_alone() {
     // `top` and `start` both assign the top-start corner (D2103): the
     // corner has no value, so no cover is computed and no line is lost.
     let body = "thing home\n  appearance.border.radius.top: 1\n  appearance.border.radius.start: 2\n";
-    let e = Editor::new(&package(&[("screens/home.dsn", body)]));
+    let e = Editor::new(&package(&[("pages/home.dsn", body)]));
     let codes: Vec<&str> = e.errors().iter().map(|d| d.code).collect();
     assert_eq!(codes, ["D2103"]);
     let e = set(&e, &home(), "appearance.border.radius.bottom-end", "3");
     assert_eq!(
         home_text(&e),
-        "thing home\n  appearance.border.radius.top: 1\n  appearance.border.radius.start: 2\n  appearance.border.radius.bottom-end: 3\n"
+        page_source(
+            "home",
+            "thing home\n  appearance.border.radius.top: 1\n  appearance.border.radius.start: 2\n  appearance.border.radius.bottom-end: 3\n"
+        )
     );
 }
 
@@ -518,45 +559,47 @@ fn a_cover_with_two_lines_on_one_leaf_is_left_alone() {
 #[test]
 fn an_error_that_moves_with_its_node_is_not_new() {
     let body = "thing home\n\n  thing a\n    content.text.weight: 2000\n\n  thing b\n";
-    let e = Editor::new(&package(&[("screens/home.dsn", body)]));
+    let e = Editor::new(&package(&[("pages/home.dsn", body)]));
     let places: Vec<&str> = e.errors().iter().filter_map(|d| d.identity.as_deref()).collect();
-    assert_eq!(places, ["screens/home.dsn#home/a@content.text.weight"]);
+    assert_eq!(places, ["pages/home.dsn#home/a@content.text.weight"]);
     // The rename writes the renamed thing, which now holds the error, and
     // the move writes the moved one; the error only moved with it.
     let a = Target::Thing(at("home/a"));
     assert_eq!(labels(&e, &Query::RenameName(a.clone())), ["thing-1", "<name>"]);
     let renamed = apply(&e, Command::Rename(a, "c".into()));
     let places: Vec<&str> = renamed.errors().iter().filter_map(|d| d.identity.as_deref()).collect();
-    assert_eq!(places, ["screens/home.dsn#home/c@content.text.weight"]);
+    assert_eq!(places, ["pages/home.dsn#home/c@content.text.weight"]);
     let placement = Placement::Inside(at("home/b"));
     assert!(labels(&e, &Query::MovePlacement(at("home/a"))).contains(&placement.label()));
     let moved = apply(&e, Command::Move(at("home/a"), placement));
     let places: Vec<&str> = moved.errors().iter().filter_map(|d| d.identity.as_deref()).collect();
-    assert_eq!(places, ["screens/home.dsn#home/b/a@content.text.weight"]);
+    assert_eq!(places, ["pages/home.dsn#home/b/a@content.text.weight"]);
 }
 
 // ---- move (08 §8.3 items 4 and 7) -------------------------------------------------
 
 #[test]
 fn move_offers_placements_outside_itself_that_change_the_tree() {
-    let e = editor(&[("screens/home.dsn", "thing home\n\n  thing a\n\n    thing b\n\n  thing c\n")]);
+    let e = editor(&[("pages/home.dsn", "thing home\n\n  thing a\n\n    thing b\n\n  thing c\n")]);
     let e = select(&e, &home());
     assert_eq!(
         labels(&e, &Query::MovePlacement(at("home/a"))),
         [
-            "area(screens/home.dsn)",
-            "inside(screens/home.dsn#home)",
-            "inside(screens/home.dsn#home/c)",
-            "after(screens/home.dsn#home/c)"
+            "area(pages/home.dsn)",
+            "inside(pages/home.dsn#home)",
+            "before(pages/home.dsn#home)",
+            "after(pages/home.dsn#home)",
+            "inside(pages/home.dsn#home/c)",
+            "after(pages/home.dsn#home/c)"
         ]
     );
     // Before `c` is where `a` already is.
     assert!(
         !labels(&e, &Query::MovePlacement(at("home/a")))
-            .contains(&"before(screens/home.dsn#home/c)".to_string())
+            .contains(&"before(pages/home.dsn#home/c)".to_string())
     );
     let e = apply(&e, Command::Move(at("home/c"), Placement::Inside(at("home/a"))));
-    assert_eq!(home_text(&e), "thing home\n  thing a\n    thing b\n\n    thing c\n");
+    assert_eq!(home_text(&e), page_source("home", "thing home\n  thing a\n    thing b\n\n    thing c\n"));
     assert!(e.apply(&Command::Move(at("home/a"), Placement::Inside(at("home/a/b")))).is_err());
 }
 
@@ -564,24 +607,28 @@ fn move_offers_placements_outside_itself_that_change_the_tree() {
 fn a_moved_thing_takes_a_free_name_and_its_references_follow() {
     let body =
         "thing home\n  accessibility.relations.labelled-by: @x\n\n  thing a\n\n    thing x\n\n  thing x\n";
-    let e = editor(&[("screens/home.dsn", body)]);
+    let e = editor(&[("pages/home.dsn", body)]);
     let e = select(&e, &at("home/x"));
     let e = apply(&e, Command::Move(at("home/x"), Placement::Inside(at("home/a"))));
     assert_eq!(
         home_text(&e),
-        "thing home\n  accessibility.relations.labelled-by: @x-2\n\n  thing a\n    thing x\n\n    thing x-2\n"
+        page_source(
+            "home",
+            "thing home\n  accessibility.relations.labelled-by: @x-2\n\n  thing a\n    thing x\n\n    thing x-2\n"
+        )
     );
     assert_eq!(e.selection(), Some(&at("home/a/x-2")));
     assert!(e.errors().is_empty());
 }
 
 #[test]
-fn moves_stay_inside_their_file() {
-    let e =
-        editor(&[("screens/home.dsn", "thing home\n\n  thing a\n"), ("screens/about.dsn", "thing about\n")]);
-    let other = Page::screen("about").root();
-    let refused = e.apply(&Command::Move(at("home/a"), Placement::Inside(other))).unwrap_err();
-    assert_eq!(refused.message, "A thing moves only inside its own file.");
+fn an_unreferenced_subtree_can_move_to_another_page() {
+    let e = editor(&[("pages/home.dsn", "thing home\n\n  thing a\n"), ("pages/about.dsn", "thing about\n")]);
+    let other = ThingRef { page: Page::new("about"), path: vec!["about".into()] };
+    let e = apply(&e, Command::Move(at("home/a"), Placement::Inside(other.clone())));
+    assert!(!home_text(&e).contains("thing a"));
+    assert!(file_text(&e, "pages/about.dsn").contains("  thing a\n"));
+    assert!(tree::thing(e.document(), &other.child("a")).is_some());
 }
 
 // ---- delete ------------------------------------------------------------------------
@@ -589,30 +636,36 @@ fn moves_stay_inside_their_file() {
 #[test]
 fn delete_offers_what_nothing_needs() {
     let body = "thing home\n  accessibility.relations.labelled-by: @a\n\n  thing a\n\n  thing b\n";
-    let e = editor(&[("screens/home.dsn", body), ("screens/about.dsn", "thing about\n")]);
+    let e = editor(&[("pages/home.dsn", body), ("pages/about.dsn", "thing about\n")]);
     // `a` is named by `@a`; `home` is the entry.
-    assert_eq!(labels(&e, &Query::DeleteTarget), ["screens/home.dsn#home/b", "screens/about.dsn"]);
+    assert_eq!(labels(&e, &Query::DeleteTarget), ["pages/home.dsn#home/b", "pages/about.dsn"]);
     let e = select(&e, &at("home/b"));
     let e = apply(&e, Command::Delete(Target::Thing(at("home/b"))));
     assert_eq!(e.selection(), None);
-    // Deleting the open page opens the launch page, with nothing selected,
-    // even a thing of another page (08 §8.2 item 2).
-    let e = apply(&e, Command::Open(Page::screen("about")));
+    // Selecting another page's thing opens that page. Deleting the old
+    // page leaves the surviving page open and clears selection.
+    let e = apply(&e, Command::Open(Page::new("about")));
     let e = select(&e, &at("home/a"));
-    let e = apply(&e, Command::Delete(Target::Page(Page::screen("about"))));
-    assert_eq!((e.page(), e.selection()), (None, None));
-    assert!(e.apply(&Command::Delete(Target::Thing(home()))).is_err());
+    let e = apply(&e, Command::Delete(Target::Page(Page::new("about"))));
+    assert_eq!((e.page(), e.selection()), (Some(&Page::new("home")), None));
+    // Offered options must stay globally valid; an explicit deletion may
+    // leave an unresolved entry in the draft, without rewriting the entry.
+    assert!(!labels(&e, &Query::DeleteTarget).contains(&home().identity()));
+    let deleted = apply(&e, Command::Delete(Target::Thing(home())));
+    assert_eq!(file_text(&deleted, "pages/home.dsn"), "page home\n");
+    assert!(file_text(&deleted, "package.dsn").contains("entry: home"));
+    assert_eq!(deleted.errors().iter().map(|d| d.code).collect::<Vec<_>>(), ["D6106"]);
 }
 
 // ---- rename (08 §8.7, §8.10 item 5) ------------------------------------------------
 
 #[test]
 fn rename_offers_the_engines_name_and_a_free_name() {
-    let e = editor(&[("screens/home.dsn", "thing home\n\n  thing a\n\n  thing thing-1\n")]);
+    let e = editor(&[("pages/home.dsn", "thing home\n\n  thing a\n\n  thing thing-1\n")]);
     assert_eq!(labels(&e, &Query::RenameName(Target::Thing(at("home/a")))), ["thing-2", "<name>"]);
     // The engine's name is the current one: only a free name.
     assert_eq!(labels(&e, &Query::RenameName(Target::Thing(at("home/thing-1")))), ["<name>"]);
-    assert_eq!(labels(&e, &Query::RenameName(Target::Page(Page::screen("home")))), ["screen-1", "<name>"]);
+    assert_eq!(labels(&e, &Query::RenameName(Target::Page(Page::new("home")))), ["page-1", "<name>"]);
     assert!(e.apply(&Command::Rename(Target::Thing(at("home/a")), "thing-1".into())).is_err());
     let refused = e.apply(&Command::Rename(Target::Thing(at("home/a")), "Not a name".into())).unwrap_err();
     assert_eq!(refused.message, "`Not a name` is not a name.");
@@ -621,12 +674,15 @@ fn rename_offers_the_engines_name_and_a_free_name() {
 #[test]
 fn a_renamed_thing_is_renamed_where_it_is_named() {
     let body = "thing home\n  accessibility.relations.labelled-by: @a\n\n  thing a\n\n  thing b\n    accessibility.relations.described-by: @a\n";
-    let e = editor(&[("screens/home.dsn", body)]);
+    let e = editor(&[("pages/home.dsn", body)]);
     let e = select(&e, &at("home/a"));
     let e = apply(&e, Command::Rename(Target::Thing(at("home/a")), "title".into()));
     assert_eq!(
         home_text(&e),
-        "thing home\n  accessibility.relations.labelled-by: @title\n\n  thing title\n\n  thing b\n    accessibility.relations.described-by: @title\n"
+        page_source(
+            "home",
+            "thing home\n  accessibility.relations.labelled-by: @title\n\n  thing title\n\n  thing b\n    accessibility.relations.described-by: @title\n"
+        )
     );
     assert_eq!(e.selection(), Some(&at("home/title")));
 }
@@ -636,11 +692,14 @@ fn a_renamed_thing_is_renamed_in_keys() {
     // A key argument's `@a` and the thing segment of `events.listen.a.…`
     // (08 §8.10 item 5).
     let body = "thing home\n  state.local: { $n = 0 }\n  logic.when(@a.interaction.pointer.hovered): set $n = 1\n  events.listen.a.interaction.pointer.press: set $n = 2\n\n  thing a\n";
-    let e = editor(&[("screens/home.dsn", body)]);
+    let e = editor(&[("pages/home.dsn", body)]);
     let e = apply(&e, Command::Rename(Target::Thing(at("home/a")), "title".into()));
     assert_eq!(
         home_text(&e),
-        "thing home\n  state.local: { $n = 0 }\n  logic.when(@title.interaction.pointer.hovered): set $n = 1\n  events.listen.title.interaction.pointer.press: set $n = 2\n\n  thing title\n"
+        page_source(
+            "home",
+            "thing home\n  state.local: { $n = 0 }\n  logic.when(@title.interaction.pointer.hovered): set $n = 1\n  events.listen.title.interaction.pointer.press: set $n = 2\n\n  thing title\n"
+        )
     );
     assert!(e.errors().is_empty(), "{:#?}", e.errors());
 }
@@ -655,7 +714,7 @@ fn name_input(e: &Editor, thing: &str) -> (Query, Input) {
 #[test]
 fn a_typed_name_that_would_capture_a_reference_is_refused() {
     let body = "thing home\n\n  thing a\n    accessibility.relations.labelled-by: @y\n\n    thing x\n\n  thing b\n\n    thing y\n";
-    let e = editor(&[("screens/home.dsn", body)]);
+    let e = editor(&[("pages/home.dsn", body)]);
     let (query, input) = name_input(&e, "home/a/x");
     // `@y` on `a` names `b/y`; a child `y` of `a` would be nearer. The
     // command alone adds no error at all.
@@ -664,7 +723,7 @@ fn a_typed_name_that_would_capture_a_reference_is_refused() {
     let refused = e.complete(&query, &input, "y").unwrap_err();
     assert_eq!(
         refused.message,
-        "A reference on `screens/home.dsn#home/a` would stop naming `screens/home.dsn#home/b/y`."
+        "A reference on `pages/home.dsn#home/a` would stop naming `pages/home.dsn#home/b/y`."
     );
     assert_eq!(
         e.complete(&query, &input, "z"),
@@ -675,7 +734,7 @@ fn a_typed_name_that_would_capture_a_reference_is_refused() {
 #[test]
 fn a_typed_name_that_would_add_an_error_elsewhere_is_refused() {
     let body = "thing home\n\n  thing a\n    accessibility.relations.labelled-by: @y\n\n  thing b\n\n    thing y\n\n  thing c\n\n    thing x\n";
-    let e = editor(&[("screens/home.dsn", body)]);
+    let e = editor(&[("pages/home.dsn", body)]);
     let (query, input) = name_input(&e, "home/c/x");
     // A `y` under `c` is as near to `a` as `b/y` (D1002). The error is not
     // in what the rename writes, so the command alone is accepted.
@@ -693,7 +752,7 @@ fn a_line_that_names_a_thing_can_be_changed_and_removed() {
     // Taking a line out of the document changes what no `@name` names: its
     // own references leave with it and are not lost (08 §8.4 item 3, §8.5).
     let body = "thing home\n  existence.visible: @a.interaction.pointer.hovered\n\n  thing a\n    content.text.value: \"A\"\n\n  thing b\n    accessibility.label: \"{@a.content.text.value}\"\n\n  thing c\n    accessibility.relations.labelled-by: @a\n";
-    let e = editor(&[("screens/home.dsn", body)]);
+    let e = editor(&[("pages/home.dsn", body)]);
     let e = select(&e, &home());
     assert_eq!(value_labels(&e, &home(), "existence.visible"), ["true", "false"]);
     assert_eq!(labels(&e, &Query::RemoveTarget), ["existence.visible"]);
@@ -711,7 +770,7 @@ fn a_line_that_names_a_thing_can_be_changed_and_removed() {
 
 #[test]
 fn a_typed_value_is_read_as_its_input_and_must_change_the_line() {
-    let e = editor(&[("screens/home.dsn", "thing home\n  content.text.weight: 600\n")]);
+    let e = editor(&[("pages/home.dsn", "thing home\n  content.text.weight: 600\n")]);
     let line = LineRef::new(&home(), "content.text.weight");
     let query = Query::SetValue(line.clone());
     let e = select(&e, &home());
@@ -727,36 +786,47 @@ fn a_typed_value_is_read_as_its_input_and_must_change_the_line() {
 }
 
 #[test]
-fn a_renamed_page_is_renamed_where_it_is_named() {
+fn renamed_role_roots_rewrite_entry_navigation_instances_and_local_references() {
     let about = "thing about\n  interaction.pointer.click: navigate home\n\n  thing c\n    label: \"A\"\n    on: true\n    structure.instance: chip\n\n  thing d\n    interaction.pointer.click: open home\n";
     let home = "thing home\n\n  thing t\n    accessibility.relations.labelled-by: @home\n";
     let chip = format!("{CHIP}\n  thing inner\n    accessibility.relations.labelled-by: @chip\n");
-    let e =
-        editor(&[("screens/home.dsn", home), ("screens/about.dsn", about), ("templates/chip.dsn", &chip)]);
-    let e = apply(&e, Command::Rename(Target::Page(Page::screen("home")), "start".into()));
-    assert_eq!(e.page(), Some(&Page::screen("start")));
+    let e = editor(&[("pages/home.dsn", home), ("pages/about.dsn", about), ("pages/chip.dsn", &chip)]);
+    let e = apply(&e, Command::Rename(Target::Thing(at("home")), "start".into()));
+    assert_eq!(e.page(), Some(&Page::new("home")));
     assert!(file_text(&e, "package.dsn").contains("entry: start"));
-    let about = file_text(&e, "screens/about.dsn");
+    let about = file_text(&e, "pages/about.dsn");
     assert!(about.contains("navigate start") && about.contains("open start"), "{about}");
     // `@home` inside the page names its root.
     assert_eq!(
-        file_text(&e, "screens/start.dsn"),
-        "thing start\n  thing t\n    accessibility.relations.labelled-by: @start\n"
+        file_text(&e, "pages/home.dsn"),
+        page_source("home", "thing start\n  thing t\n    accessibility.relations.labelled-by: @start\n")
     );
-    let e = apply(&e, Command::Rename(Target::Page(Page::template("chip")), "tag".into()));
+    let e = apply(
+        &e,
+        Command::Rename(
+            Target::Thing(ThingRef { page: Page::new("chip"), path: vec!["chip".into()] }),
+            "tag".into(),
+        ),
+    );
     assert!(
-        file_text(&e, "screens/about.dsn").contains("structure.instance: tag"),
+        file_text(&e, "pages/about.dsn").contains("structure.instance: tag"),
         "{}",
-        file_text(&e, "screens/about.dsn")
+        file_text(&e, "pages/about.dsn")
     );
-    let tag = file_text(&e, "templates/tag.dsn");
-    assert!(tag.starts_with("thing tag\n") && tag.contains("labelled-by: @tag\n"), "{tag}");
+    let tag = file_text(&e, "pages/chip.dsn");
+    assert!(tag.starts_with("page chip\n\nthing tag\n") && tag.contains("labelled-by: @tag\n"), "{tag}");
     assert!(e.errors().is_empty(), "{:#?}", e.errors());
     // Another page's name, as it is or in other letter case, is refused
     // (D6005).
-    let refused = |name: &str| e.apply(&Command::Rename(Target::Page(Page::template("tag")), name.into()));
-    assert_eq!(refused("about").unwrap_err().message, "There is already a page `about`.");
-    assert_eq!(refused("About").unwrap_err().message, "`About` differs from `about` only in letter case.");
+    let refused = |name: &str| e.apply(&Command::Rename(Target::Page(Page::new("chip")), name.into()));
+    assert_eq!(
+        refused("about").unwrap_err().message,
+        "There is already a page named `about` (case insensitive)."
+    );
+    assert_eq!(
+        refused("About").unwrap_err().message,
+        "There is already a page named `about` (case insensitive)."
+    );
 }
 
 // ---- example paths (08 §8.10 item 5, 03 §6 item 6) ---------------------------------
@@ -773,7 +843,7 @@ const TAB: &str = "thing tab\n  structure.template: true\n  structure.example: [
      thing row\n    structure.each: [\"a\"]\n\n    thing label\n";
 
 fn tab() -> Page {
-    Page::template("tab")
+    Page::new("tab")
 }
 
 fn in_tab(path: &str) -> ThingRef {
@@ -822,7 +892,7 @@ fn tab_with_a_call() -> String {
 }
 
 fn tab_editor_of(text: &str) -> Editor {
-    let e = editor(&[("screens/home.dsn", "thing home\n"), ("templates/tab.dsn", text)]);
+    let e = editor(&[("pages/home.dsn", "thing home\n"), ("pages/tab.dsn", text)]);
     assert!(e.errors().is_empty(), "{:#?}", e.errors());
     apply(&e, Command::Open(tab()))
 }
@@ -831,18 +901,18 @@ fn tab_editor_of(text: &str) -> Editor {
 fn renaming_a_thing_rewrites_example_paths() {
     let e = tab_editor();
     assert_eq!(
-        example_keys(&e, "templates/tab.dsn"),
+        example_keys(&e, "pages/tab.dsn"),
         ["*", "tab/mark", "tab/mark-2", "tab/mark@state.local:$on", "tab/row[\"a\"]/label"]
     );
     let e = apply(&e, Command::Rename(Target::Thing(in_tab("tab/mark")), "dot".into()));
     assert_eq!(
-        example_keys(&e, "templates/tab.dsn"),
+        example_keys(&e, "pages/tab.dsn"),
         ["*", "tab/dot", "tab/dot@state.local:$on", "tab/mark-2", "tab/row[\"a\"]/label"]
     );
     // A step keeps its copy key.
     let e = apply(&e, Command::Rename(Target::Thing(in_tab("tab/row")), "line".into()));
     assert_eq!(
-        example_keys(&e, "templates/tab.dsn"),
+        example_keys(&e, "pages/tab.dsn"),
         ["*", "tab/dot", "tab/dot@state.local:$on", "tab/line[\"a\"]/label", "tab/mark-2"]
     );
     assert!(e.errors().is_empty(), "{:#?}", e.errors());
@@ -856,18 +926,18 @@ fn moving_a_thing_rewrites_example_paths_with_its_new_name() {
     let e = tab_editor_of(&tab_with_a_call());
     let e = apply(&e, Command::Move(in_tab("tab/mark"), Placement::Inside(in_tab("tab/box"))));
     assert_eq!(
-        example_keys(&e, "templates/tab.dsn"),
+        example_keys(&e, "pages/tab.dsn"),
         ["*", "tab/box/mark-2", "tab/box/mark-2@state.local:$on", "tab/mark-2", "tab/row[\"a\"]/label"]
     );
     assert!(e.errors().is_empty(), "{:#?}", e.errors());
 }
 
 #[test]
-fn renaming_a_page_rewrites_the_first_step_of_example_paths() {
+fn renaming_a_template_root_rewrites_the_first_step_of_example_paths() {
     let e = tab_editor();
-    let e = apply(&e, Command::Rename(Target::Page(tab()), "tag".into()));
+    let e = apply(&e, Command::Rename(Target::Thing(in_tab("tab")), "tag".into()));
     assert_eq!(
-        example_keys(&e, "templates/tag.dsn"),
+        example_keys(&e, "pages/tab.dsn"),
         ["*", "tag/mark", "tag/mark-2", "tag/mark@state.local:$on", "tag/row[\"a\"]/label"]
     );
     assert!(e.errors().is_empty(), "{:#?}", e.errors());
@@ -877,34 +947,42 @@ fn renaming_a_page_rewrites_the_first_step_of_example_paths() {
 
 #[test]
 fn create_makes_a_page_and_opens_it() {
-    let e = editor(&[("screens/home.dsn", "thing home\n")]);
-    assert_eq!(labels(&e, &Query::CreateKind), ["screen", "template"]);
-    assert_eq!(labels(&e, &Query::CreateName(CreateKind::Template)), ["template-1", "<name>"]);
-    let e = apply(&e, Command::Create(CreateKind::Template, "card".into()));
-    assert_eq!(e.page(), Some(&Page::template("card")));
-    assert_eq!(file_text(&e, "templates/card.dsn"), "thing card\n  structure.template: true\n");
+    let e = editor(&[("pages/home.dsn", "thing home\n")]);
+    assert_eq!(labels(&e, &Query::CreateKind), ["page"]);
+    assert_eq!(labels(&e, &Query::CreateName(CreateKind::Page)), ["page-1", "<name>"]);
+    let e = apply(&e, Command::Create(CreateKind::Page, "card".into()));
+    assert_eq!(e.page(), Some(&Page::new("card")));
+    assert_eq!(file_text(&e, "pages/card.dsn"), "page card\n");
+    assert!(e.document().pages["card"].trees.is_empty());
+    assert_eq!(e.selection(), None);
     for name in ["Home", "con", "1a", "card"] {
-        let refused = e.apply(&Command::Create(CreateKind::Screen, name.into())).unwrap_err();
-        assert!(!refused.diagnostics.is_empty(), "{name}");
+        let refused = e.apply(&Command::Create(CreateKind::Page, name.into())).unwrap_err();
+        assert!(!refused.message.is_empty(), "{name}");
     }
-    assert_eq!(labels(&e, &Query::CreateName(CreateKind::Screen)), ["screen-1", "<name>"]);
+    assert_eq!(labels(&e, &Query::CreateName(CreateKind::Page)), ["page-1", "<name>"]);
 }
 
 // ---- The command question ----------------------------------------------------------
 
 #[test]
 fn the_command_question_offers_what_can_be_completed() {
-    let e = editor(&[("screens/home.dsn", "thing home\n")]);
-    assert_eq!(labels(&e, &Query::Command), ["select", "add", "create", "rename"]);
+    let e = editor(&[("pages/home.dsn", "thing home\n")]);
+    assert_eq!(labels(&e, &Query::Command), ["select", "add", "create", "rename", "place", "set-entry"]);
     let e = select(&e, &home());
-    assert_eq!(labels(&e, &Query::Command), ["open", "select", "add", "set", "create", "rename"]);
+    assert_eq!(
+        labels(&e, &Query::Command),
+        ["open", "select", "add", "set", "create", "rename", "place", "set-entry"]
+    );
     let e = apply(&e, Command::Add(Placement::Inside(home())));
-    // One child cannot move anywhere else.
-    assert_eq!(labels(&e, &Query::Command), ["open", "select", "add", "set", "delete", "create", "rename"]);
+    // A child can move out to become an independent root.
+    assert_eq!(
+        labels(&e, &Query::Command),
+        ["open", "select", "add", "set", "move", "delete", "create", "rename", "place", "set-entry"]
+    );
     let e = apply(&e, Command::Add(Placement::Inside(home())));
     assert_eq!(
         labels(&e, &Query::Command),
-        ["open", "select", "add", "set", "move", "delete", "create", "rename"]
+        ["open", "select", "add", "set", "move", "delete", "create", "rename", "place", "set-entry"]
     );
     // A line of another thing is not the edited node's.
     let e = set(&e, &at("home/thing-1"), "layout.flow", "horizontal");
@@ -1033,6 +1111,18 @@ fn random_command(e: &Editor, rng: &mut Rng, trace: &mut Trace) -> Option<Comman
                 _ => return None,
             }
         }
+        CommandKind::Place => {
+            let Pick::Target(Target::Thing(thing)) = ask(e, &Query::PlaceTarget, rng, trace)? else {
+                return None;
+            };
+            let query = if rng.below(2) == 0 { Query::PlaceX(thing) } else { Query::PlaceY(thing) };
+            let Pick::Input(input) = ask(e, &query, rng, trace)? else { return None };
+            typed(e, &query, &input, rng)?
+        }
+        CommandKind::SetEntry => match ask(e, &Query::SetEntryTarget, rng, trace)? {
+            Pick::Entry(name) => Command::SetEntry(name),
+            _ => return None,
+        },
         CommandKind::Rename => {
             let Pick::Target(target) = ask(e, &Query::RenameTarget, rng, trace)? else { return None };
             let query = Query::RenameName(target.clone());
@@ -1074,11 +1164,11 @@ fn walk(start: &Editor, seed: u64, choices: usize) -> (Trace, Editor) {
 fn walk_start() -> Editor {
     editor(&[
         (
-            "screens/home.dsn",
+            "pages/home.dsn",
             "thing home\n\n  thing a\n\n    thing b\n\n  thing c\n    content.text.value: \"Hi\"\n",
         ),
-        ("screens/about.dsn", "thing about\n"),
-        ("templates/chip.dsn", CHIP),
+        ("pages/about.dsn", "thing about\n"),
+        ("pages/chip.dsn", CHIP),
         ("variables/space.dsn", "variables space: length\n  s: 4\n  m: 8\n"),
     ])
 }
@@ -1136,7 +1226,7 @@ fn commanded(document: &Value, width: f64) -> Value {
     let command = Value::record(
         [
             (Rc::from("op"), Value::Symbol(Rc::from("set"))),
-            (Rc::from("target"), Value::text("screens/home.dsn#home@geometry.size.width")),
+            (Rc::from("target"), Value::text("pages/home.dsn#home@geometry.size.width")),
             (Rc::from("value"), Value::Number(width)),
         ]
         .into_iter()
@@ -1154,10 +1244,10 @@ fn commanded(document: &Value, width: f64) -> Value {
 /// and so is the canvas that draws it.
 #[test]
 fn a_document_is_checked_once_per_content() {
-    let home = "thing home\n  layout.flow: free\n  geometry.size.width: 7\n";
+    let home = page_source("home", "thing home\n  layout.flow: free\n  geometry.size.width: 7\n");
     let files = vec![
         ("package.dsn".to_string(), Content::Text(Rc::from(MANIFEST))),
-        ("screens/home.dsn".to_string(), Content::Text(Rc::from(home))),
+        ("pages/home.dsn".to_string(), Content::Text(Rc::from(home))),
     ];
     let folder = crate::syntax::folder::read_folder(files, &[]);
     let mut document = crate::eval::package_map::package_value(&folder);
@@ -1176,6 +1266,147 @@ fn a_document_is_checked_once_per_content() {
             .chain([(Rc::from("now"), Value::Time(0.0)), (Rc::from("seed"), Value::Number(0.0))])
             .collect(),
     );
-    crate::runtime::expand(&document, "home", &scope).unwrap();
+    crate::runtime::expand(&document, "pages/home.dsn#home", &scope).unwrap();
     assert_eq!(checks() - before, 4, "the canvas draws the last document as checked");
+}
+
+// ---- Independent authoring pages ---------------------------------------------------
+
+fn workspace_thing(page: &str, path: &str) -> ThingRef {
+    ThingRef { page: Page::new(page), path: path.split('/').map(str::to_string).collect() }
+}
+
+fn empty_editor() -> Editor {
+    editor(&[("package.dsn", "desen 1\n\npackage acme/test\n  version: \"0.0.0\"\n  engine: \"1.0\"\n")])
+}
+
+#[test]
+fn creating_a_blank_page_adds_no_thing_role_geometry_or_entry() {
+    let before = empty_editor();
+    let e = apply(&before, Command::Create(CreateKind::Page, "work".into()));
+    assert_eq!(e.page(), Some(&Page::new("work")));
+    assert_eq!(e.selection(), None);
+    assert_eq!(file_text(&e, "pages/work.dsn"), "page work\n");
+    let page = &e.document().pages["work"];
+    assert!(page.trees.is_empty() && page.placements.is_empty());
+    assert_eq!(e.document().manifest, before.document().manifest);
+    assert_eq!(e.document().screens().count(), 0);
+    assert_eq!(e.document().templates().count(), 0);
+}
+
+#[test]
+fn adding_to_a_page_area_creates_ordered_independent_trees() {
+    let e = apply(&empty_editor(), Command::Create(CreateKind::Page, "work".into()));
+    let e = apply(&e, Command::Add(Placement::Area(Page::new("work"))));
+    let first = workspace_thing("work", "thing-1");
+    assert_eq!(e.selection(), Some(&first));
+    let e = apply(&e, Command::Add(Placement::Area(Page::new("work"))));
+    assert_eq!(e.selection(), Some(&workspace_thing("work", "thing-2")));
+    assert_eq!(file_text(&e, "pages/work.dsn"), "page work\n\nthing thing-1\n\nthing thing-2\n");
+    assert!(e.document().pages["work"].trees.iter().all(|tree| tree.things.len() == 1));
+    let e = apply(&e, Command::Add(Placement::Inside(first)));
+    assert_eq!(e.document().pages["work"].trees.len(), 2);
+    assert_eq!(e.document().pages["work"].trees[0].things.len(), 2);
+    assert_eq!(e.document().pages["work"].trees[1].things.len(), 1);
+}
+
+#[test]
+fn page_and_root_names_are_independent_and_entry_follows_only_the_screen() {
+    let e = editor(&[(
+        "pages/home.dsn",
+        "page home\n  placements: { home: { x: 17, y: -4 } }\n\nthing home\n  structure.screen: true\n",
+    )]);
+    let e = select(&e, &home());
+    let e = apply(&e, Command::Rename(Target::Page(Page::new("home")), "work".into()));
+    assert_eq!(e.page(), Some(&Page::new("work")));
+    assert_eq!(e.selection(), Some(&workspace_thing("work", "home")));
+    assert!(file_text(&e, "package.dsn").contains("entry: home"));
+    assert!(e.document().screen("home").is_some());
+    assert_eq!(e.document().pages["work"].placements["home"], CanvasPlacement { x: 17.0, y: -4.0 });
+    let e = apply(&e, Command::Rename(Target::Thing(workspace_thing("work", "home")), "start".into()));
+    assert!(e.document().pages.contains_key("work"));
+    assert!(file_text(&e, "package.dsn").contains("entry: start"));
+    assert_eq!(e.selection(), Some(&workspace_thing("work", "start")));
+    assert_eq!(e.document().pages["work"].placements["start"], CanvasPlacement { x: 17.0, y: -4.0 });
+    assert!(!e.document().pages["work"].placements.contains_key("home"));
+}
+
+#[test]
+fn placing_a_root_changes_authoring_coordinates_without_changing_its_geometry() {
+    let e = editor(&[(
+        "pages/home.dsn",
+        "page home\n\nthing home\n  structure.screen: true\n  geometry.position.x: 12\n  geometry.position.y: 8\n  geometry.size: 70\n\n  thing child\n",
+    )]);
+    let root = e.document().pages["home"].trees[0].clone();
+    let e = apply(&e, Command::Place(home(), CanvasPlacement { x: -80.5, y: 220.0 }));
+    assert_eq!(e.document().pages["home"].trees[0], root);
+    assert_eq!(e.document().pages["home"].placements["home"], CanvasPlacement { x: -80.5, y: 220.0 });
+    let query = Query::PlaceY(home());
+    let Pick::Input(input) = pick(&e, &query, "<number>") else { panic!() };
+    let command = e.complete(&query, &input, "-15").unwrap();
+    let e = apply(&e, command);
+    assert_eq!(e.document().pages["home"].placements["home"], CanvasPlacement { x: -80.5, y: -15.0 });
+    assert_eq!(e.document().pages["home"].trees[0], root);
+    assert!(e.options(&Query::PlaceX(at("home/child"))).is_empty());
+    assert!(e.apply(&Command::Place(at("home/child"), CanvasPlacement::default())).is_err());
+    assert!(e.apply(&Command::Place(home(), CanvasPlacement { x: f64::NAN, y: 0.0 })).is_err());
+}
+
+#[test]
+fn setting_a_screen_role_does_not_choose_entry_and_entry_is_explicitly_clearable() {
+    let e = apply(&empty_editor(), Command::Create(CreateKind::Page, "work".into()));
+    let e = apply(&e, Command::Add(Placement::Area(Page::new("work"))));
+    let root = workspace_thing("work", "thing-1");
+    let e = set(&e, &root, "structure.screen", "true");
+    assert!(!file_text(&e, "package.dsn").contains("entry:"));
+    assert_eq!(labels(&e, &Query::SetEntryTarget), ["thing-1"]);
+    let e = apply(&e, Command::SetEntry(Some("thing-1".into())));
+    assert!(file_text(&e, "package.dsn").contains("entry: thing-1"));
+    assert_eq!(labels(&e, &Query::SetEntryTarget), ["none"]);
+    assert!(e.apply(&Command::SetEntry(Some("work".into()))).is_err());
+    let e = apply(&e, Command::SetEntry(None));
+    assert!(!file_text(&e, "package.dsn").contains("entry:"));
+    assert!(e.document().screen("thing-1").is_some());
+}
+
+#[test]
+fn moving_role_roots_between_pages_preserves_roles_references_and_positions() {
+    let e = editor(&[
+        (
+            "pages/work.dsn",
+            "page work\n  placements: { home: { x: 50, y: 60 }, chip: { x: -2, y: 9 } }\n\nthing home\n  structure.screen: true\n\n  thing instance\n    structure.instance: chip\n\nthing chip\n  structure.template: true\n\n  thing label\n    accessibility.relations.labelled-by: @chip\n",
+        ),
+        (
+            "pages/destination.dsn",
+            "page destination\n\nthing link\n  structure.screen: true\n  interaction.pointer.click: navigate home\n",
+        ),
+    ]);
+    let e = select(&e, &workspace_thing("work", "home/instance"));
+    let e =
+        apply(&e, Command::Move(workspace_thing("work", "home"), Placement::Area(Page::new("destination"))));
+    assert_eq!(e.selection(), Some(&workspace_thing("destination", "home/instance")));
+    let e =
+        apply(&e, Command::Move(workspace_thing("work", "chip"), Placement::Area(Page::new("destination"))));
+    assert!(e.document().pages["work"].trees.is_empty());
+    assert!(e.document().pages["work"].placements.is_empty());
+    assert_eq!(
+        e.document().pages["destination"]
+            .trees
+            .iter()
+            .map(|tree| tree.root().unwrap().name.as_str())
+            .collect::<Vec<_>>(),
+        ["link", "home", "chip"]
+    );
+    assert_eq!(e.document().pages["destination"].placements["home"], CanvasPlacement { x: 50.0, y: 60.0 });
+    assert_eq!(e.document().pages["destination"].placements["chip"], CanvasPlacement { x: -2.0, y: 9.0 });
+    assert!(e.document().screen("home").is_some());
+    assert!(e.document().template("chip").is_some());
+    assert!(file_text(&e, "package.dsn").contains("entry: home"));
+    let text = file_text(&e, "pages/destination.dsn");
+    assert!(
+        text.contains("navigate home")
+            && text.contains("structure.instance: chip")
+            && text.contains("labelled-by: @chip")
+    );
+    assert!(e.errors().is_empty(), "{:#?}", e.errors());
 }

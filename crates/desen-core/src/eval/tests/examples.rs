@@ -9,7 +9,9 @@ const MANIFEST: &str =
 /// A template whose `structure.example` line is `line`, or has none.
 fn tab(line: Option<&str>) -> String {
     let example = line.map_or(String::new(), |line| format!("  structure.example: {line}\n"));
-    format!("thing tab\n  structure.template: true\n  structure.parameters: {{ $label: text }}\n{example}")
+    format!(
+        "page tab\n\nthing tab\n  structure.template: true\n  structure.parameters: {{ $label: text }}\n{example}"
+    )
 }
 
 fn field(value: &Value, name: &str) -> Value {
@@ -23,8 +25,8 @@ fn field(value: &Value, name: &str) -> Value {
 fn document(line: Option<&str>) -> Value {
     let files = record(&[
         ("package.dsn", text(MANIFEST)),
-        ("screens/home.dsn", text("thing home\n")),
-        ("templates/tab.dsn", text(&tab(line))),
+        ("pages/home.dsn", text("page home\n\nthing home\n  structure.screen: true\n")),
+        ("pages/tab.dsn", text(&tab(line))),
     ]);
     let mut env = FakeEnv::new();
     env.vars.insert("files".to_string(), files);
@@ -35,7 +37,7 @@ fn document(line: Option<&str>) -> Value {
 fn examples(document: &Value, root: &str) -> EvalResult<Value> {
     let mut env = FakeEnv::new();
     env.vars.insert("document".to_string(), document.clone());
-    run_in(&mut env, &format!("examples($document, \"{root}\")"))
+    run_in(&mut env, &format!("examples($document, \"pages/{root}.dsn#{root}\")"))
 }
 
 #[test]
@@ -65,13 +67,15 @@ fn examples_names_a_roots_examples() {
         "[{ name: a, arguments: { label: \"A\" }, states: { \"tab/nope@state.local:$x\": 1 } }]",
     ));
     assert_eq!(examples(&warned, "tab"), Ok(list(vec![sym("a")])));
-    // A root that is no screen or template.
+    // A source identity that names no root.
     assert_eq!(examples(&named, "nope").map_err(|e| e.code), Err("R7005"));
     // It costs the canonical bytes it compiles, as `expand` does (05 §14.8
     // item 1).
     let line = "[{ name: cost, arguments: { label: \"C\" } }]";
     let mut env = FakeEnv::new().var("document", document(Some(line)));
-    run_in(&mut env, "examples($document, \"tab\")").unwrap();
-    let bytes = (MANIFEST.len() + "thing home\n".len() + tab(Some(line)).len()) as u64;
+    run_in(&mut env, "examples($document, \"pages/tab.dsn#tab\")").unwrap();
+    let bytes = (MANIFEST.len()
+        + "page home\n\nthing home\n  structure.screen: true\n".len()
+        + tab(Some(line)).len()) as u64;
     assert!(env.steps >= bytes / 16 - 2, "{} steps for {bytes} bytes", env.steps);
 }

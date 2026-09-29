@@ -12,9 +12,9 @@ Kod Desen language 1'dir ve canonical formatter'ın yazdığı biçimdedir ([lan
 | `types.dsn` | chat'in type'ları; dropdown'ın `Option`'ı ve context menu'nün `MenuItem`'ı |
 | `variables/color.dsn` | button'ın 16 rengi, dropdown ve menu'nün ek renkleri ve chat'in renkleri; `scheme` axis'inde `light` ve `dark` |
 | `variables/gradient.dsn` | skeleton ve "Thinking…" shimmer'larının gradient'leri |
-| `screens/chat-app.dsn` | entry screen: sidebar, thread, composer, context menu ve backend'le bütün konuşma |
-| `templates/session-item.dsn`, `message.dsn`, `block.dsn`, `attachment-chip.dsn`, `slider.dsn` | chat'in template'leri |
-| `templates/button.dsn`, `dropdown.dsn`, `menu.dsn` | [button](button.md), [dropdown](dropdown.md) ve [context menu](context-menu.md) sample'larının dosyaları, değişmeden; burada tekrarlanmaz |
+| `pages/chat-app.dsn` | entry screen: sidebar, thread, composer, context menu ve backend'le bütün konuşma |
+| `pages/session-item.dsn`, `message.dsn`, `block.dsn`, `attachment-chip.dsn`, `slider.dsn` | chat'in template'leri |
+| `pages/button.dsn`, `dropdown.dsn`, `menu.dsn` | [button](button.md), [dropdown](dropdown.md) ve [context menu](context-menu.md) sample'larının dosyaları, değişmeden; burada tekrarlanmaz |
 | `samples/<üye>.dsn` | her contract üyesi için editor'ün canvas'ında ve preview'ında backend'in yerine geçen cevap |
 | `package.dsn` | manifest |
 
@@ -308,9 +308,11 @@ variables gradient: desen::Gradient
 
 Shimmer bir thing'in gradient'ini `motion.animation.to` ile `-end` token'ına götürür. İki token'ın `kind`'ı ve stop sayısı aynı olduğu için gradient alan alan ara değerlenir; hareket eden sadece `offset`'tir.
 
-## `screens/chat-app.dsn`
+## `pages/chat-app.dsn`
 
 ```
+page chat-app
+
 thing chat-app
   geometry.size.width: fill
   geometry.size.height: fill
@@ -391,6 +393,7 @@ thing chat-app
     add event.text to $messages.value[id: $replyId].text,
     set $messages.value[id: $replyId].status = streaming,
   ]
+  structure.screen: true
 
   thing sidebar
     existence.visible: self.responsive.viewport.width >= 768 or $sidebarOpen
@@ -731,11 +734,13 @@ thing chat-app
 - **Dosyalar:** Picker, drop ve paste aynı `add-file` event'ini emit eder; her dosya eklenir eklenmez yüklenmeye başlar.
 - **Context menu:** Bir session-item `menu` emit eder; `$menu` noktayı ve session'ı tutar. `menu` template'i seçilen row'u `choose` ile bildirir; screen rename'i başlatır ya da `deleteSession`'ı çağırır.
 
-## `templates/session-item.dsn`
+## `pages/session-item.dsn`
 
 Session listesindeki her satır. Rename sırasında title'ın yerine bir `line` input'u gelir.
 
 ```
+page session-item
+
 thing session-item
   identity.id: $session.id
   layout.flow: horizontal
@@ -791,11 +796,13 @@ thing session-item
     structure.instance: button
 ```
 
-## `templates/message.dsn`
+## `pages/message.dsn`
 
 Thread'deki her message.
 
 ```
+page message
+
 thing message
   identity.id: $message.id
   layout.flow: vertical
@@ -923,11 +930,13 @@ thing message
       structure.instance: button
 ```
 
-## `templates/block.dsn`
+## `pages/block.dsn`
 
 Markdown'ın her block'u. İç içe list'ler recursion ile çizilir.
 
 ```
+page block
+
 // one markdown block; quote, table and rule are added the same way
 thing block
   state.local: { $copied = false }
@@ -1018,11 +1027,13 @@ thing block
       scroll.axis: horizontal
 ```
 
-## `templates/attachment-chip.dsn`
+## `pages/attachment-chip.dsn`
 
 Composer'daki ve message'lardaki her dosya.
 
 ```
+page attachment-chip
+
 thing attachment-chip
   geometry.size.height: 44
   geometry.size.max.width: 220
@@ -1081,11 +1092,13 @@ thing attachment-chip
     structure.instance: button
 ```
 
-## `templates/slider.dsn`
+## `pages/slider.dsn`
 
 Effort için adımlı slider.
 
 ```
+page slider
+
 // a stepped slider; effort uses it with three steps
 thing slider
   geometry.size.width: 120
@@ -1336,6 +1349,8 @@ Seçenekleri engine üretir: `data.schema` + o anki belge. Jev her Choice için 
 
 ### Adımlar
 
+Page kuran satırlar sırasıyla boş page yaratma, sıradan üst düzey thing ekleme, adlandırma ve rol verme komutlarını birlikte gösterir. Bunlar ayrı komutlardır; screen’in entry seçimi de ayrıdır.
+
 **Tablonun okunuşu** (altı sample'da ortak):
 
 - **Sorular.** Bir satır bir ya da birkaç atomik sorudur: `→` sırayla, `∥` aynı istekte paralel sorulur; `×n` soru sayısıdır. Üç soru türü vardır ([agent.md](../agent.md)):
@@ -1344,9 +1359,9 @@ Seçenekleri engine üretir: `data.schema` + o anki belge. Jev her Choice için 
   - **Score:** bir rubric'e göre puan.
 
   "Package hazır mı?" gibi evet/hayır soruları Noul'dur. Bitti kontrolünde Noul önermeleri ve Score rubric'i aynı istekte paralel sorulur (`Noul ×n ∥ Score`); checker temizse ve hepsi eşiğin üstündeyse agent `done` seçer. Tek seçenekli bir soru Jev'e gitmez; engine o seçeneği doğrudan uygular. Text model çağrısı bir Jev sorusu değildir, ayrı bir sağlayıcıdır; tabloda "(text model)" diye yazılır.
-- **İşlem.** Her komuttan önce "Hangi işlem?" Choice'u sorulur. Seçenekleri [08](../language/08-document-editor.md) §8.3'ün komutları (`open`, `select`, `add`, `set`, `remove`, `duplicate`, `move`, `delete`, `create`, `add-asset`, `rename`, `fix`, `undo`, `redo`) ve agent protokolünün `done` seçimidir; `done` bir editor komutu değildir. Sadece o an en az bir global geçerli seçeneği olan komutlar sunulur; tabloda `…` geri kalanları gösterir. Tablolar bu soruyu çoğu satırda yazmaz; nerede kısaltıldığını "Bu tabloya özel" söyler.
-- **Seçim ve page'ler.** `set` ve `remove` düzenlenen node S'ye uygulanır: seçili canvas node'unu tanımlayan belge thing'i, ya da seçili belge thing'inin kendisi ([08](../language/08-document-editor.md) §8.2 madde 4). Template içi bir node'u düzenlemek template dosyasını değiştirir. Seçim yokken hiçbir `set` ya da `remove` sunulmaz. `select`'in seçenekleri açık page'in canvas node'ları, canvas node'u olmayan thing'leri (belge thing'i olarak; örneğin kaynağı editor'de boş bir `structure.each`'in ya da mount edilmemiş bir thing'in altındakiler), declaration node'ları ve `none`'dır. Bir thing'i seçmek ilk canvas node'unu, yoksa belge thing'ini seçmektir; seçili canvas node'u bir komuttan sonra kaybolursa thing'i böyle yeniden seçilir ([08](../language/08-document-editor.md) §8.2 madde 3, 5). `open(page)` bir screen ya da template page'ini açar ve seçimi kaldırır. `create(screen, …)` ve `create(template, …)` dosyayı iskeletiyle yazar (template'te `structure.template: true`) ve yeni page'i `open` gibi açar; root'a satır yazmadan önce `select` gelir.
-- **Yerleştirme.** `add` ve `move`'un placement seçenekleri: `area(page)` (açık page root'unun son child'ı), düzenlenen dosyadaki her thing x için `inside(x)` (x'in son child'ı), root olmayan her thing için `before(x)` ve `after(x)`. `add` satırsız bir thing doğurur ve onu seçer: ilk canvas node'unu, yoksa belge thing'ini. Tablolar thing'leri kısa adıyla, ad tek değilse parent'larıyla yazar (`world/node-view`); komutlar hedeflerini identity'leriyle adlandırır ([08](../language/08-document-editor.md) §6.1).
+- **İşlem.** Her komuttan önce "Hangi işlem?" Choice'u sorulur. Seçenekleri [08](../language/08-document-editor.md) §8.3'ün komutları (`open`, `select`, `add`, `place`, `set-entry`, `set`, `remove`, `duplicate`, `move`, `delete`, `create`, `add-asset`, `rename`, `fix`, `undo`, `redo`) ve agent protokolünün `done` seçimidir; `done` bir editor komutu değildir. Sadece o an en az bir global geçerli seçeneği olan komutlar sunulur; tabloda `…` geri kalanları gösterir. Tablolar bu soruyu çoğu satırda yazmaz; nerede kısaltıldığını "Bu tabloya özel" söyler.
+- **Seçim ve page'ler.** `set` ve `remove` düzenlenen node S'ye uygulanır: seçili canvas node'unu tanımlayan belge thing'i, ya da seçili belge thing'inin kendisi ([08](../language/08-document-editor.md) §8.2 madde 4). Template içi bir node’u düzenlemek tanımının bulunduğu page dosyasını değiştirir. Seçim yokken hiçbir `set` ya da `remove` sunulmaz. `select`'in seçenekleri açık page'in canvas node'ları, canvas node'u olmayan thing'leri (belge thing'i olarak; örneğin kaynağı editor'de boş bir `structure.each`'in ya da mount edilmemiş bir thing'in altındakiler), declaration node'ları ve `none`'dır. Bir thing'i seçmek ilk canvas node'unu, yoksa belge thing'ini seçmektir; seçili canvas node'u bir komuttan sonra kaybolursa thing'i böyle yeniden seçilir ([08](../language/08-document-editor.md) §8.2 madde 3, 5). `open(page)` bağımsız bir page’i açar ve seçimi kaldırır. `create(page, …)` boş page yaratır ve açar. `add(area(page))` sıradan bir üst düzey thing yaratır ve seçer; rolü sonra `structure.screen` ya da `structure.template` ile verilir. Entry ayrı `set-entry` komutudur.
+- **Yerleştirme.** `add` ve `move`'un placement seçenekleri: `area(page)` (açık page’in yeni bağımsız üst düzey thing’i), düzenlenen dosyadaki her thing x için `inside(x)` (x'in son child'ı), her thing için kendi kardeşleri arasında `before(x)` ve `after(x)`. `add` satırsız bir thing doğurur ve onu seçer: ilk canvas node'unu, yoksa belge thing'ini. Tablolar thing'leri kısa adıyla, ad tek değilse parent'larıyla yazar (`world/node-view`); komutlar hedeflerini identity'leriyle adlandırır ([08](../language/08-document-editor.md) §6.1).
 - **Property.** `set`'in hedefi iki gruptan seçilir; ilk kademe ikisini birlikte sunar ([schema/00](../language/schema/00-model.md) §15.7):
   - **`existing lines`** (var olan satırlar): thing'in argument'ları, satırları ve declaration entry'leri. `set` birini yeniden yazar; `remove` sadece bu gruptan seçer. Bir satır ancak şimdiki değerinden farklı, geçerli bir değer alabiliyorsa sunulur: belgeyi değiştirmeyen bir komut hiçbir zaman seçenek değildir.
   - **Yeni satırlar:** ontology ağacında kademe kademe, alan → grup(lar) → entry; grubu olmayan alanda alan → entry. Instance'ta alan listesinde `arguments` da vardır; seçilince template'in henüz verilmemiş parameter'ları sunulur.
@@ -1362,16 +1377,16 @@ Seçenekleri engine üretir: `data.schema` + o anki belge. Jev her Choice için 
   - **Record alanları.** Type'ı bilinen bir record'un alanları o type'tan seçilir. Type'ı olmayan bir record'da alan adı bir ad sorusudur: aynı değerde önce kurulan record'ların (önceki kollar, dallar, item'lar) henüz yazılmamış alanları, engine'in adı `field-<n>` ve `generate with text model` ([08](../language/08-document-editor.md) §8.6 madde 11).
   - **Sayılar ve renkler.** Type'ı uyan her token bir seçenektir; bir number ya da length collection'ının entry'leri o ölçeğin adımlarıdır. Engine'in ayrılmış ölçek kataloğu yoktur. Package'ta token yokken sunulacak değerler açık sorudur; her sample kullandığı değerleri Bağlam'da verir.
 - **Değişken uzunluk.** List item'ları, record alanları, declaration entry'leri, `match` kolları ve action listesi item'ları tek tek kurulur; her öğeden önce `add …` / `finish` Choice'u sorulur (`add item`, `add field`, `add entry`, `add arm`). Tablolar aynı döngüyü bir `and`/`or` zincirinin operand'ları ve bir tuple `match`'in konuları için de gösterir. `finish` sadece değer hatasız tamamlanabiliyorsa sunulur: required alanlar dolu, guard `match`'in son kolu `_`, konulu `match`'in kolları konunun type'ını kapsıyor. Bir kolun deseni bir ya da birkaç üyedir (`nw | w | sw`). Symbol'lerden oluşan bir list literal'inin alias'ı üyelerin union'ıdır: `structure.each: [sm, md, lg]` için üç kollu bir `match $item` `_` istemez. Bir declaration bütün olarak (`set(state.local, { … })`, entry'ler döngüyle) ya da entry entry (`set(state.local:$x, …)`) yazılır; yazılan entry'ler sonraki komutların seçeneklerinde görünür.
-- **Adlar ve text model.** Yeni bir thing, state, parameter, custom event, `let`, alias, collection entry'si, symbol, record alanı ya da persistence key'i adını engine'den hemen alır, model çağrısı olmadan: `thing-<n>`, `$state<n>`, `$param<n>`, `event-<n>`, `entry-<n>`, `symbol-<n>`, `field-<n>`, state'in adı ([08](../language/08-document-editor.md) §8.7). n, adın kapsamında (thing'ler ve `$` adları için dosyada) boş olan en küçük sayıdır; önceki `thing-1` yeniden adlandırıldıysa sonraki `add` yine `thing-1` doğurur. Agent anlamlı bir ad isterse text model'i çağırmaya karar verebilir ([agent.md](../agent.md) madde 5): bir ad sorusunun seçenekleri engine'in adı ve `generate with text model`'dir, başka değil. Bir thing'in anlamlı adını `rename(thing-1, …)` verir; bir değerin içindeki yeni adlar değer kurulurken seçilir. `rename`'de engine'in adı sadece şimdiki addan farklıysa sunulur: `thing-1`'in ad sorusunun tek seçeneği `generate with text model`'dir ve Jev'e gitmez, `button` instance'ı olan bir `thing-1`'inkinde `button-1` de vardır. Örtük `$item`'ı yeniden adlandırmak `as`'ı yazar ([08](../language/08-document-editor.md) §8.10 madde 5). Text model'in asıl işi görünen metinlerdir: text bir değerin seçenekleri `generate with text model`, package'ta zaten geçen text'ler ve text token'larıdır. Metin belgede varsa Choice ile seçilir ve text model çağrılmaz. `text template`'in sabit parçaları text'tir; `{…}` yuvaları ifade olarak kurulur.
+- **Adlar ve text model.** Yeni bir thing, state, parameter, custom event, `let`, alias, collection entry'si, symbol, record alanı ya da persistence key'i adını engine'den hemen alır, model çağrısı olmadan: `thing-<n>`, `$state<n>`, `$param<n>`, `event-<n>`, `entry-<n>`, `symbol-<n>`, `field-<n>`, state'in adı ([08](../language/08-document-editor.md) §8.7). n, adın kapsamında (üst düzey thing’ler için page’de, child ve `$` adları için bağımsız tanım alt ağacında) boş olan en küçük sayıdır; önceki `thing-1` yeniden adlandırıldıysa sonraki `add` yine `thing-1` doğurur. Agent anlamlı bir ad isterse text model'i çağırmaya karar verebilir ([agent.md](../agent.md) madde 5): bir ad sorusunun seçenekleri engine'in adı ve `generate with text model`'dir, başka değil. Bir thing'in anlamlı adını `rename(thing-1, …)` verir; bir değerin içindeki yeni adlar değer kurulurken seçilir. `rename`'de engine'in adı sadece şimdiki addan farklıysa sunulur: `thing-1`'in ad sorusunun tek seçeneği `generate with text model`'dir ve Jev'e gitmez, `button` instance'ı olan bir `thing-1`'inkinde `button-1` de vardır. Örtük `$item`'ı yeniden adlandırmak `as`'ı yazar ([08](../language/08-document-editor.md) §8.10 madde 5). Text model'in asıl işi görünen metinlerdir: text bir değerin seçenekleri `generate with text model`, package'ta zaten geçen text'ler ve text token'larıdır. Metin belgede varsa Choice ile seçilir ve text model çağrılmaz. `text template`'in sabit parçaları text'tir; `{…}` yuvaları ifade olarak kurulur.
 - **Komut sütunu.** Değerler okunsun diye [language.md](../language.md) yazımıyla, tek satır olarak gösterilir; agent metin yazmaz, engine değeri seçimlerden kurar. Kısa yazım S'ye göredir: `set(p, v)`, `set(S@p, v)`'dir. Dosyalarda aynı değer biçimine göre kırılır: en çok 4 elemanlı, kırılan elemanı olmayan ve derinliği en çok 2 olan list, record, declaration ve `match` tek satırdır; 2 ya da daha çok action'lı bir list her zaman kırılır ([08](../language/08-document-editor.md) §4.5).
 - **Geçerlilik.** Her komuttan sonra checker çalışır. Sunulan her seçenek global geçerlidir: uygulandığında belgeye yeni bir hata eklemez; uyarılar engellemez ([08](../language/08-document-editor.md) §8.4). Birden çok node yazan bir komut (iskeletler, `set(structure.instance, T)`'nin argument'ları, bir rename'in referansları) bütün sonucuyla değerlendirilir. Agent hole'lu bir değer yazmaz; değeri bütün parçaları dolunca tek bir `set` ile yazar. Bu yüzden geçersiz bir package üretemez ve olmayan bir property uyduramaz.
 
 Bu tabloya özel:
 - Bölümler: #1–38 `chat-app` (tam detay), #39–67 template'ler, #68–83 screen, #84–101 handler'lar, #102–103 bitiş.
 - "Hangi işlem?" Choice'u #8'den sonra, #84 dışında, tabloda yazılmadı; seçim `set`'tir ya da hücrede yazılıdır (`create`, `open`, `select`, `add`, `rename`, `duplicate`, `move`, `remove`).
-- **Adlar:** Bir ad sorusunun seçenekleri engine'in adı (`screen-1`, `template-1`, `$state1`, `$derived1`, `$source1`, `$param1`, `$let1`, `event-1`; `structure.each` için `as`'sız yazım ya da `$item<n>`, action `each` için `$item<n>`) ve `generate with text model`'dir. Bu sample her ada anlamlı bir ad verdiği için seçim hep `generate with text model`'dir. Tabloda bu Choice #4, #21 ve #39'da yazılı; başka yerlerde sadece text model'in ürettiği ad yazıldı. `rename`'de engine'in adı sadece şimdiki addan farklıysa sunulur: `rename(thing-1, …)`'nın ad sorusu tek seçeneklidir ve Jev'e gitmez (#46); önce instance yapılmış bir thing'de `button-1` gibi template'in adı da sunulur ([08](../language/08-document-editor.md) §8.7 madde 2). Bir adın belgede başka bir şeyin adı olarak geçmesi onu seçenek yapmaz: `remove` thing'inin adı #41'deki custom event'ten değil text model'den gelir (#46).
+- **Adlar:** Bir ad sorusunun seçenekleri engine'in adı (`page-1`, `page-1`, `$state1`, `$derived1`, `$source1`, `$param1`, `$let1`, `event-1`; `structure.each` için `as`'sız yazım ya da `$item<n>`, action `each` için `$item<n>`) ve `generate with text model`'dir. Bu sample her ada anlamlı bir ad verdiği için seçim hep `generate with text model`'dir. Tabloda bu Choice #4, #21 ve #39'da yazılı; başka yerlerde sadece text model'in ürettiği ad yazıldı. `rename`'de engine'in adı sadece şimdiki addan farklıysa sunulur: `rename(thing-1, …)`'nın ad sorusu tek seçeneklidir ve Jev'e gitmez (#46); önce instance yapılmış bir thing'de `button-1` gibi template'in adı da sunulur ([08](../language/08-document-editor.md) §8.7 madde 2). Bir adın belgede başka bir şeyin adı olarak geçmesi onu seçenek yapmaz: `remove` thing'inin adı #41'deki custom event'ten değil text model'den gelir (#46).
 - **add + ad:** `add(…)` satırsız bir `thing-1` doğurur ve onu seçer; `rename(thing-1, …)` ona anlamlı adı verir. Önceki `thing-1` yeniden adlandırıldığı için her `add` yine `thing-1` doğurur. Gruplu satırlarda `add` ve `rename` komutları her zaman yazılmadı; yerleştirme Seçilen sütunundadır.
-- **Page'ler:** `create(screen, …)` ve `create(template, …)` yeni page'i açar (#5, #39); root'a satır yazmadan önce `select` gelir (#7). Açık olmayan bir template'in satırlarından önce `open(<template>)` ve `select(<template>)` gelir. Editor'de mount edilmeyen bir thing'in child'larının canvas node'u yoktur: `messages-loading` mount edilmediği için #76'daki skeleton kopyası belge thing'i olarak seçilir ([08](../language/08-document-editor.md) §8.2 madde 3).
+- **Page'ler:** `create(page, …)` boş page’i açar; root ayrıca eklenir ve rolü yazılır (#5, #39). Açık olmayan bir template'in satırlarından önce `open(<template>)` ve `select(<template>)` gelir. Editor'de mount edilmeyen bir thing'in child'larının canvas node'u yoktur: `messages-loading` mount edilmediği için #76'daki skeleton kopyası belge thing'i olarak seçilir ([08](../language/08-document-editor.md) §8.2 madde 3).
 - **Instance'lar:** `set(structure.instance, T)` T'nin argument'ı olmayan required parameter'larının argument'larını da yazar ([08](../language/08-document-editor.md) §8.3 madde 8). Değerleri template'in `structure.example`'ındandır: `button`'a `label: "Button"`, `dropdown`'a `options` ve `placeholder`, `menu`'ye `items`, `attachment-chip`'e `file`, `block`'a `block`, `message`'a `message`, `session-item`'a `session`, `slider`'a `steps` ve `label`. Required `bind` parameter'larının argument'ları, session-item'ın `renameText`'i ve slider'ın `value`'su, lvalue'dur; komutla birlikte değer kurmayla seçilirler (#72, #82). Komut sütunu bu argument'ları sadece #47, #72 ve #82'de yazar; sonraki `set(label, …)` gibi komutlar onları `existing lines`'tan seçip değiştirir (#48–51). Değeri zaten istenen değer olan bir argument için komut yoktur: effort'un `steps` ve `label`'ı (#82).
 - **Alias'lar:** Bir `structure.each` alias'ını okuyan argument, alias tanımlanmadan seçenek olmaz; bu yüzden `structure.each` satırı o argument'lardan önce yazılır (#55, #58, #60, #72, #75, #77, #80). Lambda parametrelerini editor adlandırır; ad bir seçenek değildir ve text model çağrılmaz: `$x1 -> …` (#38, #72, #73, #96).
 - Gruplu satırlarda property ve değer soruları "zincir" diye kısaltıldı; her zincir #9–13 gibidir.
@@ -1381,9 +1396,9 @@ Bu tabloya özel:
 |---|---|---|---|---|
 | 1 | Package hazır mı? (Noul) | `The package defines every type, contract action, design variable, asset and template this request needs.` | ≈ 1 | – |
 | 2 | Hangi işlem? (Choice) | 08'in komutları ve `done` | `create` | – |
-| 3 | Hangi kind? (Choice) | `screen`, `template`, `type`, `contract-type`, `data-member`, `action-member`, `collection` | `screen` | – |
-| 4 | Ad nereden? (Choice) | `screen-1` (engine), `generate with text model` | `generate with text model` | – |
-| 5 | Ad (text model) | – | `chat-app` | `create(screen, chat-app, none)` |
+| 3 | Hangi kind? (Choice) | `page`, `type`, `contract-type`, `data-member`, `action-member`, `collection` | `screen` | – |
+| 4 | Ad nereden? (Choice) | `page-1` (engine), `generate with text model` | `generate with text model` | – |
+| 5 | Ad (text model) | – | `chat-app` | `create(page, chat-app, none)`, `add(area(chat-app))`, `rename(thing-1, chat-app)`, `set(structure.screen, true)`, `set-entry(chat-app)` |
 | 6 | – (`create` yeni page'i açar; `open` gerekmez) | – | – | – |
 | 7 | Hangi işlem? → hangi node? (Choice ×2) | 08'in komutları ve `done`; `chat-app` (canvas), contract'ın ve `types.dsn`'in type'ları, contract üyeleri, collection'lar, sample'lar, manifest, `none` | `select` → `chat-app` | `select(chat-app)` |
 | 8 | Hangi işlem? (Choice) | 08'in komutları ve `done` | `set` | – |
@@ -1417,7 +1432,7 @@ Bu tabloya özel:
 | 36 | Sağ tarafın türü? (Choice) | see #12 | `constant` | – |
 | 37 | Hangi üyeler? (Choice ×5, paralel) | `include`, `exclude` for `pending`, `streaming`, `success`, `error`, `cancelled` | `pending`, `streaming` | – |
 | 38 | #30–37 zinciri ×2 (text model + Choice ×~25), sonra Sonraki entry? → `finish` | same lists; `function` from `logic.functions`; lambda kurucusu (parametresini editor adlandırır) | `uploaded` → `compact` → `map` · `canSend` → `and` → `or` (`trim`, `!=`, `count`, `>`) → `all`; `finish` | `set(state.derived, { $generating = …, $uploaded = compact(map($draft.attachments, $x1 -> $x1.upload.result)), $canSend = (trim($draft.text) != "" or count($draft.attachments) > 0) and all($draft.attachments, $x1 -> $x1.upload.status == success) })` |
-| 39 | Template aç ×5: işlem, kind, ad nereden (Choice), ad (text model) | `create`; `template`; `template-1` (engine), `generate with text model` | `attachment-chip`, `block`, `message`, `session-item`, `slider` | her biri için `create(template, …, none)`; iskelet `structure.template: true` satırını da yazar ve page'i açar |
+| 39 | Template aç ×5: işlem, kind, ad nereden (Choice), ad (text model) | `create`; `page`; `page-1` (engine), `generate with text model` | `attachment-chip`, `block`, `message`, `session-item`, `slider` | her biri için `create(page, …, none)`, `add(area(page))`, `rename(thing-1, …)`, `set(structure.template, true)`; page boş açılır; `add` thing’i yaratır, `set` rolünü verir |
 | 40 | Parameter'lar ve örnekler: her template'te `open(…)`, `select(…)`, sonra her entry'de Sonraki entry?, ad, type, default (Choice; yeni adlar ve örnek metinler text model) | built-in type'lar, package, contract ve `desen::` type'ları, record, `list`, `map`, optional, `bind`, unions | `file`, `removable`, `block`, `message`, `session`, `renaming`, `renameText`, `value`, `steps`, `label` | attachment-chip: `set(structure.parameters, { $file: ChipFile, $removable: boolean = false })`, `set(structure.example, { file: { name: "diagram.png", type: "image/png" } })` · block: `set(structure.parameters, { $block: desen::Block })`, `set(structure.example, { block: { type: code, text: "fn main() \{\}", runs: [], language: "rust" } })` · message: `set(structure.parameters, { $message: Message })`, `set(structure.example, { message: { id: "m2", role: assistant, text: "…", attachments: [], status: done } })` · session-item: `set(structure.parameters, { $session: { id: text, title: text }, $renaming: boolean = false, $renameText: bind text })`, `set(structure.example, { session: { id: "s1", title: "Quarterly report outline" } })` · slider: `set(structure.parameters, { $value: bind symbol, $steps: list<symbol>, $label: text })`, `set(structure.example, { label: "Effort", steps: [low, medium, high], value: medium })` |
 | 41 | Local state ve custom event'ler (Choice; yeni adlar text model) | `$state1`, `event-1` (engine), `generate with text model`; payload: `no payload`, package record types, `new record` | `copied`, `remove`, `regenerate`, `edit`, `menu`, `rename`, `rename-cancel` | message, block: `set(state.local, { $copied = false })` · attachment-chip: `set(events.custom, [remove])` · message: `set(events.custom, [regenerate, edit])` · session-item: `set(events.custom, [menu: { at: desen::Point? }, rename, rename-cancel])` |
 | 42 | Hangi değer? (Choice; `open(attachment-chip)`, `select(attachment-chip)` ve `layout` → `distribution` → `gap` → `constant` zincirinden sonra) | spacing steps: `0`, `2`, `4`, `6`, `8`, `10`, `12`, `16`, `20`, `24`, `120` | `8` | `set(layout.distribution.gap, 8)` |

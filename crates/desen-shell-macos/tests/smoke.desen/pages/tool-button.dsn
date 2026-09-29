@@ -1,3 +1,5 @@
+page tool-button
+
 thing tool-button
   geometry.size.height: 32
   layout.distribution.padding.horizontal: 12

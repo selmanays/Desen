@@ -87,7 +87,7 @@ fn record(fields: Vec<(&str, Value)>) -> Value {
     Value::record(fields.into_iter().map(|(k, v)| (Rc::from(k), v)).collect::<Record>())
 }
 
-/// `expand(document, root, scope)`: the root's `desen::CanvasNode`, the
+/// `expand(document, root, scope)`: every root copy as a `desen::CanvasNode`, the
 /// bytes of canonical text compiled for it, 0 when the cache had it
 /// (05 §14.8 item 1), and the environment readouts the drawing read from
 /// `engine`. `engine` is the environment of the engine that calls it, which
@@ -245,14 +245,11 @@ pub(crate) fn example_scope(cx: &mut Cx<'_>, g: &mut G, site: Site, name: &str, 
     }
 }
 
-/// The screen or template `root` names; R7005 when there is none.
+/// An independent page thing by canonical source identity.
 fn root_def(program: &Program, root: &str) -> EvalResult<crate::compile::DefId> {
-    program
-        .screens
-        .get(root)
-        .or_else(|| program.templates.get(root))
-        .copied()
-        .ok_or_else(|| EvalError::new("R7005", format!("`{root}` is no screen or template of the document.")))
+    program.roots.get(root).copied().ok_or_else(|| {
+        EvalError::new("R7005", format!("`{root}` is not a top-level thing identity of the document."))
+    })
 }
 
 fn field(record: &Value, name: &str) -> Value {
@@ -376,6 +373,7 @@ struct Entry {
 fn tree(cx: &mut Cx<'_>, g: &mut G, root: SlotId, checked: &[Diagnostic]) -> Value {
     let program = cx.w.program.clone();
     let mut entries: Vec<Entry> = Vec::new();
+    let mut roots = Vec::new();
     // (slot, copy index, parent entry): an explicit stack, as deep trees go.
     let mut stack: Vec<(SlotId, usize, Option<usize>)> = Vec::new();
     let copies_of = |cx: &Cx<'_>, slot: SlotId| cx.w.slot(slot).map(|s| s.copies.clone()).unwrap_or_default();
@@ -397,6 +395,8 @@ fn tree(cx: &mut Cx<'_>, g: &mut G, root: SlotId, checked: &[Diagnostic]) -> Val
         entries.push(Entry { id, def: slot.def, thing: copy.thing, children: Vec::new() });
         if let Some(parent) = parent.and_then(|p| entries.get_mut(p)) {
             parent.children.push(at);
+        } else {
+            roots.push(at);
         }
         for child in children.iter().rev() {
             for (i, _) in copies_of(cx, *child).iter().enumerate().rev() {
@@ -449,7 +449,7 @@ fn tree(cx: &mut Cx<'_>, g: &mut G, root: SlotId, checked: &[Diagnostic]) -> Val
             *slot = Some(node);
         }
     }
-    values.into_iter().next().flatten().unwrap_or(Value::None)
+    Value::list(roots.into_iter().filter_map(|index| values.get_mut(index).and_then(Option::take)).collect())
 }
 
 /// The node a runtime diagnostic belongs to: the one with its identity, or

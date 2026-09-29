@@ -30,21 +30,22 @@ fn only_leaves_a_thing_can_assign_get_a_node() {
             "appearance.fill.color" => {
                 assert_eq!(value, Value::Color(crate::value::Color { r: 255, g: 0, b: 0, a: 255 }))
             }
+            "structure.screen" => assert_eq!(value, Value::Boolean(true)),
             path if path.starts_with("layout.distribution.padding.") => assert_eq!(value, Value::Number(8.0)),
             _ => assert_eq!(value, default_of(leaf), "{}", leaf.path()),
         }
     }
     let binds = Leaf::all().filter(|l| l.is_bind()).count();
-    // A node per assigned leaf (the fill and four paddings) and per bind
-    // leaf, the two lines, a cell per unassigned bind leaf's engine value,
+    // A node per assigned leaf (the fill, four paddings and screen role) and per bind
+    // leaf, the three lines, a cell per unassigned bind leaf's engine value,
     // and the presence cell.
-    assert_eq!(h.rt.g.len() - before, (5 + binds) + 2 + binds + 1);
+    assert_eq!(h.rt.g.len() - before, (6 + binds) + 3 + binds + 1);
     assert!(h.rt.leaves_current(s));
     assert!(h.diagnostics().is_empty());
     // Each of those leaves has its own slot of the definition's table.
     let t = h.rt.w.thing(s).unwrap();
     let slots = h.rt.w.program.def(t.def).unwrap().leaves.len();
-    assert_eq!(slots, 5 + binds);
+    assert_eq!(slots, 6 + binds);
     assert_eq!(t.leaves.values().count(), slots + 1, "every slot and the presence cell");
     let again = h.rt.leaf(&mut *h.host, s, leaf!("layout.distribution.padding.end"));
     assert_eq!((again, h.rt.w.thing(s).unwrap().leaves.values().count()), (Value::Number(8.0), slots + 1));

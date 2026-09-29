@@ -47,9 +47,9 @@ Bu klasör Desen dilinin ilk major'ünü, yani language 1'i (`desen 1`) ayrınt�
 |---|---|
 | thing | Desen'in tek node'u. Adı, argument'ları, property'leri, child'ları ve note'u vardır. Rolü property'lerinden ve dosyasının yerinden çıkar ([03](03-things.md) §1). |
 | things | Child'ı olan bir thing'e verilen ad; ayrı bir tür değildir ([thing-ontology.md](../thing-ontology.md)). schema/00'ın options notasyonunda satırın adlandırabildiği thing'lerin kümesidir (§15.2). |
-| template | `structure.template: true` taşıyan thing. Sadece bir `templates/` dosyasının root'u olabilir. Tanımlandığı yerde çizilmez, sadece instance'larıyla var olur ([03](03-things.md) §2). |
+| template | `structure.template: true` taşıyan thing. Sadece bir page’in üst düzey thing’i olabilir. Tanımlandığı yerde çizilmez, sadece instance'larıyla var olur ([03](03-things.md) §2). |
 | instance | `structure.instance: button` ya da `ui::button` taşıyan thing. Argument satırları sadece instance'ta yazılır. Template'in davranışına ekler, onu değiştiremez ([03](03-things.md) §3, §5). |
-| screen | Bir `screens/` dosyasının root thing'i. Instance edilemez; `navigate` ve `open` ile mount edilir. Bir app'in `entry`'si bir screen'dir ([03](03-things.md) §12–§14). |
+| screen | Bir page’in `structure.screen: true` taşıyan üst düzey thing’i. Instance edilemez; `navigate` ve `open` ile mount edilir. Bir app'in `entry`'si bir screen'dir ([03](03-things.md) §12–§14). |
 | package | Tasarımcının yayınladığı birim: `.dsn` dosyaları ve asset'lerden oluşan bir klasör. Manifest'teki `owner/name` ile tanımlanır. `entry`'si varsa app'tir ([02](02-package.md)). |
 | library | `entry`'si olmayan package. Screen, contract ve sample taşımaz; template, type, variable ve asset sunar. Başka package'lara `uses` dependency'si olarak girer ([02](02-package.md) §5.4). |
 | handler | Key'i bir event olan, değeri bir action ya da action listesi olan property satırı: `interaction.pointer.click: toggle $open`. Prefix key'leri `events.on.*`, `events.capture.*` ve `events.listen.*`'dır ([06](06-behavior.md) §3). |

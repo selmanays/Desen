@@ -2,6 +2,14 @@
 
 Yaptığım hatalardan çıkan dersler: neyi neden yanlış anladığım ve doğrusunu söyleyen kaynak. En yeni ders en üsttedir.
 
+## 2026-09-29 — Page ayrımı ve canvas koordinatları
+
+**Page.** Önceki düzeltme yeni page'in otomatik root'unu yalnız seçimden çıkarıyordu. Kurucu daha temel ayrımı açıkladı: page boş bir çalışma alanıdır; içine thing'leri tasarımcı ekler ve istediği root'a Screen rolünü Properties'ten verir. Page adı, thing adı ve açılış ekranı ayrı kararlardır. Önceki günün aşağıdaki kaydı o zamanki düzeltmeyi anlatır; güncel kural [08](language/08-document-editor.md) ve [02](language/02-package.md)'dedir.
+
+**Koordinatlar.** İlk uygulamada Add tıklamasını canvas'ın yerel koordinatıyla kaydettim ve çizimi `absolute` konumlandırdım. Pan ve zoom altında tıklama, sayfaya yazılan konum ve çizimin yeri ayrıştı. `event.position(world)` tasarım alanının konumunu verir; serbest akış içindeki `relative` çizim de scroller dönüşümünü izler. Bu ikisi birlikte doğrulandı; test hem yeni thing'in tıklanan yerde çıkmasını hem konumu düzenlerken runtime geometry'sinin değişmemesini kontrol ediyor.
+
+**Ders.** Bir kavramı yalnız görünümden gizlemek veri modelindeki yanlış eşlemeyi çözmez. Canvas konumu ile çalışan tasarımın geometry'si ayrı tutulur; koordinat davranışı pan ve zoom altında da denenir.
+
 ## 2026-09-28 — Spec'teki bir varsayılan, tasarımın gerçeği sanıldı
 
 **Ne oldu.** Canvas'ta `fill` boyutlu bir kökü 1280×800'lük bir "önizleme ortamı"na göre çizdim; macOS penceresi de hep 1280×800 açılıyordu. Kurucu bunun mimariye aykırı olduğunu söyledi: çalışan bir tasarım açıldığı ekrana göre davranır, kökün boyutu kendi özelliklerinden gelir, uydurma bir ekran boyutu olmaz.

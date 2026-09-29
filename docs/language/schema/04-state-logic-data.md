@@ -25,7 +25,7 @@ Bu dosya ontology'nin 11 STATE, 12 LOGIC, 13 EVENTS, 14 ACTIONS, 15 DATA, 16 NET
 | `state.external` | construct | — | — | — | syntax: a contract `data` member bound by a `data.binding` entry; read with `$n.value`. State owned outside the package → [L04]. |
 | `state.binding` | construct | — | — | — | syntax: the `bind T` parameter type → [L03]; an lvalue given to a bind leaf → [S00]. Two-way binding. |
 | `state.default` | construct | — | — | — | syntax: `= e` in `state.local` entries → [L04] and in `structure.parameters` entries → [L03]; the `default` of every schema entry → [S00]. Initial and fallback values. |
-| `state.persistence` | declaration | `declarations` | — | entries name: refs states; key: name | syntax: `$n key "k"`. Keeps a local state of the same thing on the device. Only in screen files (D3007); entry checks D3102, D3103. Addresses, encoding, reading, writing and quota → [L04]. |
+| `state.persistence` | declaration | `declarations` | — | entries name: refs states; key: name | syntax: `$n key "k"`. Keeps a local state of the same thing on the device. Only in screen subtrees (D3007); entry checks D3102, D3103. Addresses, encoding, reading, writing and quota → [L04]. |
 | `state.synchronization` | construct | — | — | — | syntax: every write whose lvalue starts at the `.value` of a `data.binding` source: `set`, `add`, `remove`, `toggle`, `increment` and key renames. Optimistic data → [L04]. |
 | `state.history` | declaration | `declarations` | — | entries name: refs states | syntax: `$n`. A single undo stack for the listed states of the same thing (D3101). Steps, merging, limits and lifetime → [L04]. The entry is also the parent of the four rows below. conventions C19: the undo keys (Rule B1). |
 | `state.history.undo` | construct | — | — | operands state: refs states | syntax: the `undo $n` action; `op undo`. A state in no block: D3112 → [L04]. |
@@ -166,7 +166,7 @@ Bu dosya ontology'nin 11 STATE, 12 LOGIC, 13 EVENTS, 14 ACTIONS, 15 DATA, 16 NET
 | `logic.functions.document.parse-package` | function | → [L05] | — | call | Parses package files into a document. |
 | `logic.functions.document.format-package` | function | → [L05] | — | call | The canonical files and line map of a document. |
 | `logic.functions.document.check` | function | → [L05] | — | call | Every publish check and the required engine. |
-| `logic.functions.document.expand` | function | → [L05] | — | call | `env`. The canvas tree of a root. |
+| `logic.functions.document.expand` | function | → [L05] | — | call | `env`. The canvas trees of a top-level thing named by its canonical source identity; returns a list, including every repeated root. |
 | `logic.functions.document.examples` | function | → [L05] | — | call | The names of a root's examples. |
 | `logic.functions.document.run-command` | function | → [L05] | — | call | Runs one editor command on a document: the resulting document, open page and selection, or why the command was refused. |
 | `logic.functions.document.escape-identity` | function | → [L05] | — | call | Escapes one part of a document identity. |
@@ -211,11 +211,11 @@ Action'lar handler, trigger ve handle satırlarının değeridir; action slot'la
 | `actions.hide` | construct | — | — | operands thing: things | syntax: `hide t`; `op hide` → [L06]. |
 | `actions.focus` | construct | — | — | operands thing: things focusable | syntax: `focus t`, `focus none`; `op focus` → [L06]. |
 | `actions.scroll` | construct | — | — | operands thing: things scrollable; to: enum start, end or things or record or token number; animated: bool | syntax: `scroll t to e [animated]`; `op scroll`. A target that is not statically a descendant: D3705 → [L06]. |
-| `actions.navigate` | construct | — | — | operands screen: refs screens; arguments: record; replace, back: bool | syntax: `navigate s [r] [replace]`, `navigate back`; `op navigate`. `navigate s` only in screen files (D3006); `navigate back` anywhere. `navigate back` realizes `navigation.back` without dispatching it → [L06]; stack → [L07]. |
-| `actions.open` | construct | — | — | operands url: bool; target: refs screens or text; arguments: record | syntax: `open s [r]`, `open url e`; `op open`. The screen form opens an overlay layer; the layer's root brings C20 (Rule B2). `open s` only in screen files (D3006); `open url` anywhere. `open url` is bound to a gesture (D3603) → [L06]. |
+| `actions.navigate` | construct | — | — | operands screen: refs screens; arguments: record; replace, back: bool | syntax: `navigate s [r] [replace]`, `navigate back`; `op navigate`. `navigate s` only in screen subtrees (D3006); `navigate back` anywhere. `navigate back` realizes `navigation.back` without dispatching it → [L06]; stack → [L07]. |
+| `actions.open` | construct | — | — | operands url: bool; target: refs screens or text; arguments: record | syntax: `open s [r]`, `open url e`; `op open`. The screen form opens an overlay layer; the layer's root brings C20 (Rule B2). `open s` only in screen subtrees (D3006); `open url` anywhere. `open url` is bound to a gesture (D3603) → [L06]. |
 | `actions.close` | construct | — | — | — | syntax: the `close` symbol in an action slot. Closes the overlay layer that contains `self` → [L06]. |
 | `actions.copy` | construct | — | — | operands value: values | syntax: `copy e`; `op copy`. Operand type: D2705. Bound to a gesture (D3603) → [L06]. |
-| `actions.invoke` | construct | — | — | operands target: refs contract-actions or refs requests | syntax: `invoke m(p: e, …)`, `invoke system.<group>.<request>(p: e, …)`; `op invoke`. Yields a `handle<T>` with the fields `id`, `status`, `progress`, `result`, `last`, `error`. A missing argument: D4010 on a contract member, D3001 on a system request; a contract member outside a screen file: D3006 → [L06]. |
+| `actions.invoke` | construct | — | — | operands target: refs contract-actions or refs requests | syntax: `invoke m(p: e, …)`, `invoke system.<group>.<request>(p: e, …)`; `op invoke`. Yields a `handle<T>` with the fields `id`, `status`, `progress`, `result`, `last`, `error`. A missing argument: D4010 on a contract member, D3001 on a system request; a contract member outside a screen subtree: D3006 → [L06]. |
 | `actions.cancel` | construct | — | — | operands handle: refs handles | syntax: `cancel h`; `op cancel` → [L06]. |
 
 ---
@@ -228,7 +228,7 @@ Action'lar handler, trigger ve handle satırlarının değeridir; action slot'la
 | `data.value` | construct | — | — | — | syntax: literals, symbols, texts and `$x` reads → [L05]. |
 | `data.object` | construct | — | — | — | syntax: record literals, record types and named types with `key` → [L05]. |
 | `data.collection` | construct | — | — | — | syntax: list literals, `list<T>`, `map<T>`, and index and select steps → [L05]. |
-| `data.binding` | declaration | `declarations` | — | entries value: refs contract-data | syntax: `{ $n = member(p: e, …) }`. Binds a contract `data` member; `$n` reads a `source<T>` (`data.async`). Only in screen files (D3006). Loading, gated arguments and reloads → [L04]. |
+| `data.binding` | declaration | `declarations` | — | entries value: refs contract-data | syntax: `{ $n = member(p: e, …) }`. Binds a contract `data` member; `$n` reads a `source<T>` (`data.async`). Only in screen subtrees (D3006). Loading, gated arguments and reloads → [L04]. |
 | `data.query` | construct | — | — | — | syntax: the named arguments of a `data.binding` call; `bindings.json` puts each into the path, the query or the body → [L04]. |
 | `data.filter` | construct | — | — | — | syntax: the `filter`, `find`, `find-index`, `compact`, `unique`, `tree-filter` functions. |
 | `data.sort` | construct | — | — | — | syntax: the `sort`, `reverse` functions. |

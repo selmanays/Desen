@@ -108,10 +108,10 @@ fn let_scopes_and_unread_lets() {
         "thing home\n  interaction.pointer.click: [\n    let $a = 1,\n    focus self,\n  ]\n",
     )]);
     let d = unread.iter().find(|d| d.code == "D2105").unwrap();
-    assert_eq!(d.location.map(|l| (l.line, l.column)), Some((3, 5)));
+    assert_eq!(d.location.map(|l| (l.line, l.column)), Some((5, 5)));
     let events = run(&[("screens/home.dsn", "thing home\n  events.custom: [else]\n")]);
     let d = events.iter().find(|d| d.code == "D1005").unwrap();
-    assert_eq!(d.identity.as_deref(), Some("screens/home.dsn#home@events.custom:else"));
+    assert_eq!(d.identity.as_deref(), Some("pages/home.dsn#home@events.custom:else"));
     clean_home(
         "  state.local: { $n = 0 }\n  interaction.pointer.click: [\n    let $a = 1,\n    set $n = $a,\n  ]\n",
     );
@@ -533,7 +533,10 @@ fn templates_and_instances() {
         "D3013",
         &[
             ("screens/home.dsn", "thing home\n"),
-            ("templates/card.dsn", "thing card\n  content.text.value: \"a\"\n"),
+            (
+                "pages/card.dsn",
+                "page card\n\nthing card\n  structure.screen: true\n  structure.template: true\n",
+            ),
         ],
     );
     expect(
@@ -688,7 +691,7 @@ fn a_list_example_is_checked_like_a_scope() {
     );
     // An error names the line, so the canvas drops it whole (08 §11.1 item 1).
     let named = tab_example("[{ name: a, arguments: { label: 1 } }]");
-    assert!(named.iter().any(|d| d.identity.as_deref() == Some("templates/tab.dsn#tab@structure.example")));
+    assert!(named.iter().any(|d| d.identity.as_deref() == Some("pages/tab.dsn#tab@structure.example")));
     // Without a site (`check-value`) the checks that need no page are the
     // same.
     let codes = |source: &str| -> Vec<&str> {
@@ -909,7 +912,7 @@ fn holes_and_normal_form() {
         ("screens/home.dsn".to_string(), b"thing home\n  identity.tags: [a, b]\n".to_vec()),
     ]);
     let mut package = package.unwrap();
-    let tree = package.screens.get_mut("home").unwrap();
+    let tree = package.pages.get_mut("home").unwrap().tree_mut("home").unwrap();
     let root = tree.root.0 as usize;
     let member = &mut tree.things[root].properties[0].1;
     member.value = crate::value::Value::expr(crate::syntax::node::Node::List {
@@ -919,7 +922,7 @@ fn holes_and_normal_form() {
     let d =
         diagnostics.iter().find(|d| d.code == "D6202").unwrap_or_else(|| panic!("{}", show(&diagnostics)));
     assert_eq!(d.severity, Severity::Warning);
-    assert_eq!(d.identity.as_deref(), Some("screens/home.dsn#home@identity.tags"));
+    assert_eq!(d.identity.as_deref(), Some("pages/home.dsn#home@identity.tags"));
     assert_eq!(d.fixes.len(), 1);
 }
 
@@ -934,17 +937,23 @@ fn a_rule_about_a_line_names_the_line() {
             "thing home\n  existence.mounted: true\n  structure.each: [a]\n\n  thing c\n    \
              structure.example: { x: 1 }\n    structure.template: true\n",
         ),
-        ("templates/card.dsn", "thing card\n  content.text.value: \"a\"\n"),
+        ("pages/card.dsn", "page card\n\nthing card\n  structure.screen: true\n  structure.template: true\n"),
     ]);
     let named = |code: &str, message: &str| {
-        let d = diagnostics.iter().find(|d| d.code == code && d.message.starts_with(message));
+        let d = diagnostics.iter().find(|d| {
+            d.code == code
+                && d.message.starts_with(message)
+                && (code != "D3013"
+                    || message == "A screen"
+                    || d.identity.as_deref().is_some_and(|id| id.contains("#home/")))
+        });
         d.unwrap_or_else(|| panic!("{code}: {}", show(&diagnostics))).identity.clone().unwrap_or_default()
     };
-    assert_eq!(named("D3012", "A screen root"), "screens/home.dsn#home@existence.mounted");
-    assert_eq!(named("D3302", "The root"), "screens/home.dsn#home@structure.each");
-    assert_eq!(named("D3801", "Only the root"), "screens/home.dsn#home/c@structure.example");
-    assert_eq!(named("D3013", "Only the root"), "screens/home.dsn#home/c@structure.template");
-    assert_eq!(named("D3013", "The root"), "templates/card.dsn#card");
+    assert_eq!(named("D3012", "A screen root"), "pages/home.dsn#home@existence.mounted");
+    assert_eq!(named("D3302", "A screen or template"), "pages/home.dsn#home@structure.each");
+    assert_eq!(named("D3801", "Only the root"), "pages/home.dsn#home/c@structure.example");
+    assert_eq!(named("D3013", "A template"), "pages/home.dsn#home/c@structure.template");
+    assert_eq!(named("D3013", "A screen"), "pages/card.dsn#card@structure.screen");
 }
 
 #[test]
@@ -952,13 +961,13 @@ fn locations_are_on_canonical_text() {
     let diagnostics = run(&[("screens/home.dsn", "thing home\n  geometry.size.width: \"wide\"\n")]);
     let d = diagnostics.iter().find(|d| d.code == "D2406").unwrap();
     let l = d.location.unwrap();
-    assert_eq!((l.line, l.column, l.end_line, l.end_column), (2, 24, 2, 30));
-    assert_eq!(d.identity.as_deref(), Some("screens/home.dsn#home@geometry.size.width"));
+    assert_eq!((l.line, l.column, l.end_line, l.end_column), (4, 24, 4, 30));
+    assert_eq!(d.identity.as_deref(), Some("pages/home.dsn#home@geometry.size.width"));
     let entry = run(&[("screens/home.dsn", "thing home\n  state.local: { $a: text }\n")]);
     let d = entry.iter().find(|d| d.code == "D3104").unwrap();
-    assert_eq!(d.identity.as_deref(), Some("screens/home.dsn#home@state.local:$a"));
+    assert_eq!(d.identity.as_deref(), Some("pages/home.dsn#home@state.local:$a"));
     let l = d.location.unwrap();
-    assert_eq!((l.line, l.column, l.end_column), (2, 18, 26));
+    assert_eq!((l.line, l.column, l.end_column), (4, 18, 26));
 }
 
 // ---- check-value --------------------------------------------------------------------------------
@@ -1370,17 +1379,17 @@ fn contract_call_diagnostics_name_the_call() {
             (
                 "D4010",
                 "`createTask` needs the argument `title`.",
-                "screens/home.dsn#home@interaction.pointer.click".to_string()
+                "pages/home.dsn#home@interaction.pointer.click".to_string()
             ),
             (
                 "D4010",
                 "`createTask` has no parameter `titel`.",
-                "screens/home.dsn#home@interaction.pointer.click".to_string()
+                "pages/home.dsn#home@interaction.pointer.click".to_string()
             ),
             (
                 "D4009",
                 "`createTask` is an `action` member; `data.binding` binds a `data` member.",
-                "screens/home.dsn#home@data.binding:$tasks".to_string()
+                "pages/home.dsn#home@data.binding:$tasks".to_string()
             ),
         ],
         "{}",
@@ -1521,7 +1530,7 @@ fn the_check_cache_tells_documents_apart() {
     };
     let normal = home("thing home\n  identity.tags: [a, b]\n");
     let mut written = normal.clone();
-    let tree = written.screens.get_mut("home").unwrap();
+    let tree = written.pages.get_mut("home").unwrap().tree_mut("home").unwrap();
     let root = tree.root.0 as usize;
     tree.things[root].properties[0].1.value = crate::value::Value::expr(crate::syntax::node::Node::List {
         items: vec![crate::value::Value::symbol("a"), crate::value::Value::symbol("b")],
@@ -1590,7 +1599,7 @@ fn a_form_an_unresolved_argument_leaves_open_is_not_chosen() {
     assert!(diagnostics.iter().any(|d| d.code == "D1006"), "{}", show(&diagnostics));
     let package = package.unwrap();
     let statics = super::type_package(&package).into_statics();
-    let root = package.screens["home"].root().unwrap();
+    let root = package.screen("home").unwrap().root().unwrap();
     let form = |key: &str| {
         let value = &root.property(key).unwrap().value;
         statics.get(value.as_node().unwrap()).and_then(|s| s.call.as_ref()).map(|c| c.form)

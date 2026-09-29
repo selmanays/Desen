@@ -576,14 +576,10 @@ impl Checker<'_> {
             .and_then(|s| self.model?.tree(s.tree))
             .is_some_and(|t| t.kind == crate::syntax::document::FileKind::Screen);
         if !in_screen {
-            self.report(
-                "D3006",
-                format!("Only screen files name screens; `{name}` is named in a template."),
-                At::Value(at),
-            );
+            self.report("D3006", format!("Only a screen subtree can name screen `{name}`."), At::Value(at));
         }
         let Some((index, _)) = self.model.and_then(|m| m.screen(name)) else {
-            if !self.model.is_some_and(|m| m.unparsed_roots.iter().any(|r| r == &**name)) {
+            if !self.model.is_some_and(|m| m.template(name).is_none() && m.root_may_be_unparsed(name)) {
                 self.report("D2406", format!("`{name}` is not a screen of this package."), At::Value(at));
             }
             if let Some(args) = arguments {
@@ -647,7 +643,7 @@ impl Checker<'_> {
         if !self.loose && !in_screen {
             self.report(
                 "D3006",
-                format!("Only screen files invoke contract members; `{name}` is invoked in a template."),
+                format!("Only a screen subtree can invoke contract member `{name}`."),
                 At::Value(at),
             );
         }

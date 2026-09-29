@@ -260,8 +260,7 @@ Parser bir dosyanın gramerini, dosyanın package içindeki yerine göre seçer.
 | `contract.dsn` | `contract-file` | `type`, `data`, `action` |
 | `types.dsn` | `types-file` | `type` |
 | `variables/<collection>.dsn` | `variables-file` | `variables` |
-| `screens/<screen>.dsn` | `thing-file` | `thing` |
-| `templates/<template>.dsn` | `thing-file` | `thing` |
+| `pages/<page>.dsn` | `page-file` | `page` |
 | `samples/<member>.dsn` | `sample-file` | `sample` |
 
 ```ebnf
@@ -270,12 +269,12 @@ contract-file  = { typedecl | datadecl | actiondecl } ;
 types-file     = { typedecl } ;
 variables-file = "variables" NAME ":" type NL [ INDENT [ axis ] { ventry } DEDENT ] ;
 sample-file    = "sample" NAME NL [ INDENT { option } DEDENT ] ;
-thing-file     = thing ;                                  (* screens/ ve templates/ *)
+page-file      = "page" NAME NL [ INDENT "placements" ":" item NL DEDENT ] { thing } ;
 option         = NAME ":" item NL ;                       (* contract üyesi ve sample option'ları *)
 plain-text     = TEXT ;                                   (* interpolation'lı text: D0111 *)
 ```
 
-1. Declaration içermeyen bir dosya (boş, ya da sadece yorum) D6006'dır.
+1. Declaration içermeyen bir dosya (boş, ya da sadece yorum) D6006'dır. `page NAME` tek başına geçerli, boş bir page dosyasıdır. `placements` sabit bir `{ thing-adı: { x: number, y: number } }` map'idir; sayılar sonludur ve key'ler page'in üst düzey thing'lerini adlandırır.
 2. Başka bir dosya türünün declaration başıyla başlayan bir declaration, ya da tek declaration'lı bir dosyada ikinci bir declaration D6002'dir.
 3. Declaration'ın adının dosya adıyla eşleşmesi ve package düzeninin diğer kuralları [02-package.md](02-package.md)'dedir.
 
@@ -393,9 +392,11 @@ path     = NAME "." NAME { "." NAME } ;
 3. Appearance, davranış, trigger, state, data ve structure'ın hepsi property satırıdır. Bir key argument listesiyle bitebilir: `interaction.keyboard.key("Enter")`, `logic.when($count > 9)`.
 4. Parser satırları her sırada kabul eder. Argument'lar, property'ler ve child'lar belgede ayrı yerlerde tutulur; canonical sıra [08-document-editor.md](08-document-editor.md)'dedir.
 
-`screens/drafts.dsn`:
+`pages/drafts.dsn`:
 
 ```
+page drafts
+
 thing drafts
   layout.flow: vertical
   layout.distribution.gap: 8
@@ -403,6 +404,7 @@ thing drafts
   state.local: { $id: text = "d1", $title: text = "" }
   // autosave half a second after the last keystroke
   logic.when($title, changes): debounce 500ms do invoke saveDraft(id: $id, title: $title)
+  structure.screen: true
 
   thing title
     input.value: $title
@@ -419,9 +421,11 @@ thing drafts
     structure.instance: button
 ```
 
-`templates/button.dsn`:
+`pages/button.dsn`:
 
 ```
+page button
+
 thing button
   appearance.fill.color: $variant == primary ? var(color.primary) : var(color.surface)
   interaction.pointer.click: emit press
@@ -824,7 +828,7 @@ Her construct'ın ve her belge node türünün bir ontology path'i vardır. Bir 
 | `sample m` | sample | `data.schema.language.sample` |
 | yorum | note | `data.schema.language.note` |
 | `thing n` | Thing | `identity.name` (adı); `structure.children` (child olarak) |
-| `screens/` içindeki bir dosya | kök Thing | `navigation.destination` |
+| `structure.screen: true` taşıyan thing | screen tanımının kökü | `navigation.destination` |
 | argument satırı `n: v` | `Thing.arguments` | `structure.parameters` |
 | `structure.template: true` | property | `structure.template` |
 | `structure.instance: t` | property; `t` bir symbol ya da `qualified` | `structure.instance` |

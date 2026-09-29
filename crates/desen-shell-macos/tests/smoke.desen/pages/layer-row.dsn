@@ -1,3 +1,5 @@
+page layer-row
+
 thing layer-row
   layout.distribution.padding.vertical: 4
   layout.distribution.padding.end: 8

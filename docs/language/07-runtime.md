@@ -317,15 +317,18 @@ Kurallar:
 
 ### 6.6 Örnek
 
-`screens/counter.dsn`:
+`pages/counter.dsn`:
 
 ```
+page counter
+
 thing counter
   content.text.value: "Count {$count}"
   interaction.pointer.click: increment $count
   state.local: { $count = 0, $peak = 0 }
   logic.when($count, changes): if event.value > $peak then set $peak = event.value
   logic.when($count > 9): set $count = 0
+  structure.screen: true
 ```
 
 `$count` 9 iken bir tıklama:
@@ -482,12 +485,15 @@ Bir screen ya da layer root'u 0 derinliğindedir, her child parent'ından bir de
 6. Source değerlendirilemezse copy'ler olduğu gibi kalır (§8.2).
 7. Kalan bir copy'nin item'ı değişince onu okuyan node'lar yeniden hesaplanır. Lifecycle event'i oluşmaz.
 
-`screens/todos.dsn`; `Todo`, `types.dsn`'de `key id` ile declare edilmiş ve `id: text`, `title: text` alanları olan bir type'tır:
+`pages/todos.dsn`; `Todo`, `types.dsn`'de `key id` ile declare edilmiş ve `id: text`, `title: text` alanları olan bir type'tır:
 
 ```
+page todos
+
 thing todos
   layout.flow: vertical
   state.local: { $items: list<Todo> = [] }
+  structure.screen: true
 
   thing row
     content.text.value: $todo.title
@@ -549,12 +555,15 @@ thing todos
 
 ### 10.6 Örnek
 
-`screens/drafts.dsn`:
+`pages/drafts.dsn`:
 
 ```
+page drafts
+
 thing drafts
   layout.flow: vertical
   navigation.route: "/drafts"
+  structure.screen: true
 
   thing clear
     label: "Delete all"
@@ -562,15 +571,18 @@ thing drafts
     structure.instance: button
 ```
 
-`screens/confirm-clear.dsn`; `deleteDrafts` contract'ta bir `action` üyesidir:
+`pages/confirm-clear.dsn`; `deleteDrafts` contract'ta bir `action` üyesidir:
 
 ```
+page confirm-clear
+
 thing confirm-clear
   layout.flow: vertical
   layout.distribution.gap: 12
   layout.distribution.padding: 24
   appearance.fill.color: #FFFFFF
   accessibility.role: dialog
+  structure.screen: true
 
   thing message
     content.text.value: "Delete every draft?"
