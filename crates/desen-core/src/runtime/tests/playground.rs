@@ -132,7 +132,7 @@ fn selection(h: &mut Harness) -> Value {
 
 /// The text the field of the Properties row for `path` shows.
 fn shown(h: &mut Harness, path: &str) -> Value {
-    let row = h.find(&format!("{ROOT}/properties-panel/row[\"{path}\"]"));
+    let row = h.find(&format!("{ROOT}/properties-panel/.row[\"{path}\"]"));
     h.state(row, "text")
 }
 
@@ -181,13 +181,14 @@ fn launch_opens_the_entry_page_and_lists_every_page() {
         "templates/node-view.dsn",
         "templates/page-item.dsn",
         "screens/playground.dsn",
+        "templates/properties-panel.dsn",
         "templates/property-row.dsn",
         "templates/selection-mark.dsn",
         "templates/tool-button.dsn",
     ];
     assert_eq!(labels, files.map(text));
     let current: Vec<Value> = rows.iter().map(|&r| h.leaf(r, "accessibility.state.current")).collect();
-    let open = [false, false, false, false, true, false, false, false].map(Value::Boolean);
+    let open = [false, false, false, false, true, false, false, false, false].map(Value::Boolean);
     assert_eq!(current, open, "the entry screen is open");
     assert_eq!(selection(&mut h), Value::None);
     assert!(h.rt.find(&format!("{ROOT}/properties-panel")).is_none(), "nothing is selected at launch");
@@ -232,7 +233,7 @@ fn the_drawn_editor_opens_no_project() {
         text("playground"),
         "the running editor's project"
     );
-    assert_eq!(copies(&h, &pages_prefix()).len(), 8);
+    assert_eq!(copies(&h, &pages_prefix()).len(), 9);
     let nodes = drawn_nodes(&mut h);
     let ids: Vec<String> = nodes
         .iter()
@@ -413,9 +414,6 @@ fn layers_show_the_open_page_tree_root_first() {
         "select",
         "delete",
         "properties-panel",
-        "title",
-        "name",
-        "row",
     ];
     assert_eq!(layer_labels(&mut h), names.map(text));
     let depth = |h: &mut Harness, id: &str| {
@@ -446,7 +444,7 @@ fn layers_name_templates_and_dim_what_no_example_draws() {
         ("sidebar/layers-panel/layer", Some("layer-row")),
         ("stage/workspace/board", Some("node-view")),
         ("stage/overlay/selection", Some("selection-mark")),
-        ("properties-panel/row", Some("property-row")),
+        ("properties-panel", Some("properties-panel")),
         ("sidebar", None),
         ("stage/toolbar", None),
     ] {
@@ -458,7 +456,7 @@ fn layers_name_templates_and_dim_what_no_example_draws() {
         ("sidebar/project-panel/error", color(0x9A, 0x9A, 0x9A)),
         ("sidebar/project-panel/package", color(0x1E, 0x1E, 0x1E)),
         ("sidebar/pages-panel/page", color(0x1E, 0x1E, 0x1E)),
-        ("properties-panel/title", color(0x9A, 0x9A, 0x9A)),
+        ("properties-panel", color(0x9A, 0x9A, 0x9A)),
     ] {
         let name = part(&mut h, path, "name").unwrap();
         assert_eq!(h.leaf(name, "content.text.fill"), fill, "{path}");
@@ -482,7 +480,7 @@ fn a_layer_row_selects_the_first_canvas_node_and_shows_its_lines() {
     assert_eq!(shown(&mut h, "content.text.value"), text("\"Pages\""));
     assert_eq!(shown(&mut h, "content.text.weight"), text("600"));
     assert_eq!(shown(&mut h, "appearance.fill.color"), text(""), "an unwritten line is empty");
-    let field = h.find(&format!("{ROOT}/properties-panel/row[\"content.text.value\"]/.field"));
+    let field = h.find(&format!("{ROOT}/properties-panel/.row[\"content.text.value\"]/.field"));
     assert_eq!(h.leaf(field, "input.readonly"), Value::Boolean(false));
     // The pages list: the drawn editor opens no project, so the thing that
     // defines every page row has no canvas node in the main example; its
