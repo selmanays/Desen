@@ -2,7 +2,7 @@
 //! separate; the enclosing draft checks the completed action in its slot.
 
 use crate::syntax::node::{Node, expr};
-use crate::types::{Type, TypeEnv, assignable, equivalent};
+use crate::types::{Type, TypeEnv, assignable};
 use crate::value::Value;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -30,10 +30,11 @@ impl ActionForm {
         match self {
             Self::Set => Some(Some(target.clone())),
             Self::Toggle if assignable(&Type::Boolean, target, types) => Some(None),
-            Self::Increment => [Type::Number, Type::Length, Type::Angle, Type::Duration, Type::Time]
-                .into_iter()
-                .find(|ty| equivalent(&target.non_optional(), ty, types))
-                .map(|ty| Some(if ty == Type::Time { Type::Duration } else { ty })),
+            Self::Increment => match target.non_optional_in(types)? {
+                ty @ (Type::Number | Type::Length | Type::Angle) => Some(Some(ty)),
+                Type::Duration | Type::Time => Some(Some(Type::Duration)),
+                _ => None,
+            },
             _ => None,
         }
     }

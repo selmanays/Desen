@@ -353,6 +353,20 @@ impl Type {
             other => other.clone(),
         }
     }
+
+    /// The non-optional type through transparent aliases. Unknown names
+    /// and alias cycles have no resolved type.
+    pub fn non_optional_in(&self, env: &dyn TypeEnv) -> Option<Type> {
+        let mut ty = self.clone();
+        let mut seen = Vec::new();
+        loop {
+            ty = match ty {
+                Type::Named(name) => definition(&name, env, &mut seen)?,
+                Type::Optional(inner) => *inner,
+                other => return Some(other.non_optional()),
+            };
+        }
+    }
 }
 
 /// The environment of `Type::union`: it resolves no name.

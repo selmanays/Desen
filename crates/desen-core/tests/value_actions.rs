@@ -239,3 +239,33 @@ fn increment_resolves_named_numeric_types_for_choices_and_execution() {
     }
     assert!(runtime.take_diagnostics().is_empty());
 }
+
+#[test]
+fn optional_numeric_aliases_offer_the_same_increment_as_their_definitions() {
+    for ty in ["number?", "Maybe", "Again"] {
+        let files = [
+            (
+                "package.dsn".into(),
+                b"desen 1\n\npackage acme/optional-actions\n  version: \"0.0.0\"\n  engine: \"1.0\"\n"
+                    .to_vec(),
+            ),
+            ("types.dsn".into(), b"type Count = number\ntype Maybe = Count?\ntype Again = Maybe?\n".to_vec()),
+            (
+                "pages/home.dsn".into(),
+                format!("page home\n\nthing home\n  state.local: {{ $count: {ty} = 1 }}\n\n  thing target\n")
+                    .into_bytes(),
+            ),
+        ];
+        let (package, diagnostics) = parse_package(&files);
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        let editor = Editor::new(&package.unwrap());
+        assert!(editor.errors().is_empty(), "{:?}", editor.errors());
+        let draft = editor.begin_value(&line()).unwrap();
+        assert!(labels(&editor, &draft).contains(&"<increment>".into()), "{ty}");
+        let draft = choose(&editor, &draft, "<increment>");
+        let draft = choose(&editor, &draft, "$count");
+        assert_eq!(draft.expected_type(), Some(&Type::Number));
+        let draft = input(&editor, &draft, "<number>", "2");
+        finish(&editor, &draft, "increment $count by 2");
+    }
+}
