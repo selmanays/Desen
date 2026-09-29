@@ -362,7 +362,7 @@ fn slots(document: &Package, line: &LineRef) -> Vec<Value> {
 
 /// The entry of a property key and the type its value has: a leaf's or mode
 /// group's type, a group's or alias's shorthand type.
-fn property_entry(key: &str) -> Option<(&'static SchemaEntry, Option<&'static str>)> {
+pub(crate) fn property_entry(key: &str) -> Option<(&'static SchemaEntry, Option<&'static str>)> {
     let entry = schema::entry(key)?;
     let ty = match entry.class {
         Class::Leaf | Class::ModeGroup => entry.ty,
@@ -375,7 +375,7 @@ fn property_entry(key: &str) -> Option<(&'static SchemaEntry, Option<&'static st
 }
 
 /// The instance's parameter an argument line names.
-fn parameter(document: &Package, thing: &Thing, name: &str) -> Option<DeclEntry> {
+pub(crate) fn parameter(document: &Package, thing: &Thing, name: &str) -> Option<DeclEntry> {
     let Some(Value::Symbol(template)) = thing.property("structure.instance").map(|m| &m.value) else {
         return None;
     };
@@ -500,6 +500,31 @@ fn argument_candidates(document: &Package, key: &str, ty: &Type, env: &dyn TypeE
     for kind in kinds {
         out.input(Input { kind, key: key.to_string(), range: None });
     }
+}
+
+/// A nested value uses its expected type's facet, independently of the
+/// enclosing property's range and literal shorthand choices.
+pub(crate) fn typed_candidates(
+    document: &Package,
+    key: &str,
+    ty: &Type,
+    types: &dyn TypeEnv,
+) -> Vec<Candidate> {
+    let mut out = Candidates::default();
+    argument_candidates(document, key, ty, types, &mut out);
+    out.values(tokens(document));
+    out.0.retain(|candidate| match candidate {
+        Candidate::Value(Value::Expr(node)) => match &**node {
+            Node::Variable { collection, .. } => document
+                .variables
+                .get(&**collection)
+                .and_then(|collection| lower(&collection.ty, NameContext::Package).ok())
+                .is_some_and(|source| crate::types::assignable(&source, ty, types)),
+            _ => true,
+        },
+        _ => true,
+    });
+    out.0
 }
 
 fn boolean(ty: &Type, env: &dyn TypeEnv, depth: u32) -> bool {

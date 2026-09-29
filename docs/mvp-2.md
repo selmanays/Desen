@@ -1,6 +1,6 @@
 # MVP 2: İlk uygulama denemesi
 
-Son güncelleme: 2026-09-30 · Durum: S0, A1 (web), A2, A3 ve B1a tamam; macOS'un HTTP gönderimi ayrı bir adım. Kurucu 2026-09-29'da MVP2'ye başlamayı onayladı. İlk uygulama adımı B1b'nin genel tipli değer kurucusudur; arayüz kontrolleri bu modelden beslenecek.
+Son güncelleme: 2026-09-30 · Durum: S0, A1 (web), A2, A3 ve B1a tamam. B1b'nin record, list ve koşul kuran ilk çekirdeği hazır; diğer ifade/action türleri ve Desen arayüz köprüsü sırada. macOS'un HTTP gönderimi ayrı bir adım. Arayüz kontrolleri aynı genel seçenek modelinden beslenecek.
 
 İlk MVP'de Desen diliyle yazılmış bir editörün çalıştığı gösterildi; kendini kurma ölçütü [mvp.md](mvp.md)'dedir. MVP 2 vizyonun henüz kanıtlanmamış iki iddiasını ayrı ayrı ölçer ([founder-questions.md](founder-questions.md)):
 
@@ -12,6 +12,8 @@ Son güncelleme: 2026-09-30 · Durum: S0, A1 (web), A2, A3 ve B1a tamam; macOS'u
 Ayrıntılı İngilizce plan ve inceleme yerel `.work/trial-*.md` dosyalarındadır.
 
 **Bağımsız inceleme sonrası sıra:** MVP2’nin ilk typed değer kurucu taslağı yerel çalışma commit’inde korundu. MVP1 tabanındaki readout, checker ve ayıklama kusurları düzeltildi; tam kapı, hız sınırları ve canlı web/macOS kontrolü geçti. Sıradaki iş, korunmuş taslağı bu tabana uyarlayıp B1b’nin kalan kontrollerini tamamlamaktır. Taslak henüz MVP2 kabulü değildir. Kurucu 30 Eylül’de sonradan eklenen 16 manuel adımı ayrıca onayladı; MVP1 tabanının güncel insan kabulü tamam.
+
+**B1b başlangıcı:** Taslak güncel tabana uyarlandı. Tipli record alanları, list elemanları, iç içe koşullar ve görünen lexical okumalar aynı komut modelinden seçilir. Tasarım hiçbir ara adımda değişmez; bütün parçalar tamamlandığında tek `set` uygulanır. Tamamlanabilirlik için kullanılan özel tanıklar tasarıma değer yazmaz. Bu aşama bütün B1b veya insan arayüzü kabulü değildir.
 
 ## Deneme uygulaması: Tasks
 

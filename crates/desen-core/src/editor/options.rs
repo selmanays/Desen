@@ -28,6 +28,7 @@ pub(crate) fn options(editor: &Editor, query: &Query) -> Vec<Choice> {
         Query::AddPlacement => placements(editor, None, all),
         Query::SetTarget(level) => set_target(editor, level.as_ref(), all),
         Query::SetValue(line) => set_value(editor, line, all),
+        Query::ValuePart(draft) => super::builder::options(editor, draft),
         Query::RemoveTarget => remove_target(editor, all),
         Query::MoveTarget => move_target(editor, all),
         Query::MovePlacement(thing) => placements(editor, Some(thing), all),
@@ -174,6 +175,7 @@ fn current<'d>(thing: &'d Thing, key: &str) -> Option<&'d Value> {
 fn has_value(editor: &Editor, thing: &Thing, line: &LineRef) -> bool {
     let current = current(thing, &line.key);
     facet::candidates(editor, line).iter().any(|c| value_ok(editor, line, current, c))
+        || !super::builder::additional(editor, line).is_empty()
 }
 
 fn value_label(line: &LineRef, value: &Value) -> String {
@@ -183,7 +185,7 @@ fn value_label(line: &LineRef, value: &Value) -> String {
 fn set_value(editor: &Editor, line: &LineRef, want: Want) -> Vec<Choice> {
     let Some(thing) = tree::thing(editor.document(), &line.thing) else { return Vec::new() };
     let current = current(thing, &line.key);
-    keep(facet::candidates(editor, line), want, |candidate| {
+    let mut out = keep(facet::candidates(editor, line), want, |candidate| {
         if !value_ok(editor, line, current, candidate) {
             return None;
         }
@@ -191,7 +193,14 @@ fn set_value(editor: &Editor, line: &LineRef, want: Want) -> Vec<Choice> {
             Candidate::Value(value) => choice(value_label(line, value), Pick::Value(value.clone())),
             Candidate::Input(input) => choice(input.kind.label(), Pick::Input(input.clone())),
         })
-    })
+    });
+    if !matches!(want, Want::Any) || out.is_empty() {
+        out.extend(super::builder::additional(editor, line));
+    }
+    if matches!(want, Want::Any) {
+        out.truncate(1);
+    }
+    out
 }
 
 /// A class that can stand on a line (schema/00 §15.7 item 2).

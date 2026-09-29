@@ -1,0 +1,621 @@
+//! Typed value drafts (08 §8.6). A draft lives outside the document. The
+//! private completion walk proves that a choice has a valid continuation;
+//! its witness values are never copied into the draft or the document.
+
+use std::rc::Rc;
+
+use super::facet::{self, Candidate};
+use super::{Choice, Command, Editor, Input, LineRef, Pick, Rejection};
+use crate::check::{EditorRead, PackageTypes};
+use crate::syntax::document::Package;
+use crate::syntax::node::{Node, UnaryOp, expr, hole};
+use crate::types::lower::{NameContext, lower_param};
+use crate::types::{Field, Type, TypeEnv, TypeName, assignable};
+use crate::value::{Record, Value};
+
+/// The first supported composite value forms. Other expression and
+/// action forms are added to the same option model in later stages.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ValueForm {
+    Conditional,
+    List,
+    Record,
+}
+
+impl ValueForm {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Conditional => "<conditional>",
+            Self::List => "<list>",
+            Self::Record => "<record>",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct Hole {
+    ty: Type,
+    constant: bool,
+    test: bool,
+    whole: bool,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+enum Part {
+    Hole(Hole),
+    Value(Value),
+    Conditional { condition: Box<Part>, then: Box<Part>, otherwise: Box<Part> },
+    List { item: Hole, items: Vec<Part>, closed: bool },
+    Record { fields: Rc<[Field]>, context: Hole, entries: Vec<(Rc<str>, Part)>, closed: bool },
+}
+
+impl Part {
+    fn complete(&self) -> bool {
+        match self {
+            Self::Hole(_) => false,
+            Self::Value(_) => true,
+            Self::Conditional { condition, then, otherwise } => {
+                condition.complete() && then.complete() && otherwise.complete()
+            }
+            Self::List { items, closed, .. } => *closed && items.iter().all(Self::complete),
+            Self::Record { entries, closed, .. } => *closed && entries.iter().all(|(_, p)| p.complete()),
+        }
+    }
+
+    fn active(&self) -> Option<&Part> {
+        match self {
+            Self::Hole(_) => Some(self),
+            Self::Value(_) => None,
+            Self::Conditional { condition, then, otherwise } => {
+                condition.active().or_else(|| then.active()).or_else(|| otherwise.active())
+            }
+            Self::List { items, closed, .. } => {
+                items.iter().find_map(Self::active).or_else(|| (!closed).then_some(self))
+            }
+            Self::Record { entries, closed, .. } => {
+                entries.iter().find_map(|(_, p)| p.active()).or_else(|| (!closed).then_some(self))
+            }
+        }
+    }
+
+    fn active_mut(&mut self) -> Option<&mut Part> {
+        let container = match &*self {
+            Self::List { items, closed, .. } => !closed && items.iter().all(Self::complete),
+            Self::Record { entries, closed, .. } => !closed && entries.iter().all(|(_, p)| p.complete()),
+            _ => false,
+        };
+        if container {
+            return Some(self);
+        }
+        match self {
+            Self::Hole(_) => Some(self),
+            Self::Value(_) => None,
+            Self::Conditional { condition, then, otherwise } => {
+                if !condition.complete() {
+                    condition.active_mut()
+                } else if !then.complete() {
+                    then.active_mut()
+                } else {
+                    otherwise.active_mut()
+                }
+            }
+            Self::List { items, .. } => items.iter_mut().find(|p| !p.complete()).and_then(Self::active_mut),
+            Self::Record { entries, .. } => {
+                entries.iter_mut().find(|(_, p)| !p.complete()).and_then(|(_, p)| p.active_mut())
+            }
+        }
+    }
+
+    fn value(&self) -> Value {
+        match self {
+            Self::Hole(_) => hole(),
+            Self::Value(value) => value.clone(),
+            Self::Conditional { condition, then, otherwise } => {
+                expr(Node::Cond { test: condition.value(), then: then.value(), otherwise: otherwise.value() })
+            }
+            Self::List { items, .. } => Value::list(items.iter().map(Self::value).collect()),
+            Self::Record { entries, .. } => record(entries.iter().map(|(name, p)| (name.clone(), p.value()))),
+        }
+    }
+}
+
+/// A line-bound draft. All mutations go through choices offered by the
+/// editor; the baseline prevents applying a draft to a changed document.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ValueDraft {
+    state: Rc<DraftState>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct DraftState {
+    line: LineRef,
+    baseline: Rc<Package>,
+    reads: Vec<EditorRead>,
+    root_candidates: Vec<Candidate>,
+    root: Part,
+}
+
+impl ValueDraft {
+    pub fn line(&self) -> &LineRef {
+        &self.state.line
+    }
+
+    /// The current structural value, including unfilled holes. Open
+    /// containers remain incomplete even when this value contains no hole.
+    pub fn value(&self) -> Value {
+        self.state.root.value()
+    }
+
+    pub fn is_complete(&self) -> bool {
+        self.state.root.complete()
+    }
+
+    /// The current hole's expected type; `None` at a container question or
+    /// when the draft is complete.
+    pub fn expected_type(&self) -> Option<&Type> {
+        match self.state.root.active()? {
+            Part::Hole(hole) => Some(&hole.ty),
+            _ => None,
+        }
+    }
+
+    pub fn is_test(&self) -> bool {
+        matches!(self.state.root.active(), Some(Part::Hole(Hole { test: true, .. })))
+    }
+}
+
+impl Editor {
+    pub fn begin_value(&self, line: &LineRef) -> Result<ValueDraft, Rejection> {
+        let thing = super::tree::thing(self.document(), &line.thing)
+            .ok_or_else(|| Rejection::new("The draft's thing does not exist."))?;
+        let (ty, constant) = if line.is_argument() {
+            let declaration = facet::parameter(self.document(), thing, &line.key)
+                .ok_or_else(|| Rejection::new("The argument has no declared parameter."))?;
+            let parameter = declaration
+                .ty
+                .as_ref()
+                .and_then(|ty| lower_param(ty, NameContext::Package).ok())
+                .ok_or_else(|| Rejection::new("The argument has no declared type."))?;
+            let ty = if declaration.value.is_some() && !parameter.bind {
+                Type::optional(parameter.ty)
+            } else {
+                parameter.ty
+            };
+            (ty, false)
+        } else {
+            let (entry, _) = facet::property_entry(&line.key)
+                .ok_or_else(|| Rejection::new("This line needs a later value-builder form."))?;
+            let ty = crate::check::property_type(entry)
+                .ok_or_else(|| Rejection::new("The property has no value type."))?;
+            let ty = if entry.is_static { ty } else { Type::optional(ty) };
+            (ty, entry.is_static)
+        };
+        Ok(ValueDraft {
+            state: Rc::new(DraftState {
+                line: line.clone(),
+                baseline: Rc::new(self.document().clone()),
+                reads: if constant {
+                    Vec::new()
+                } else {
+                    crate::check::editor_reads(self.document(), &line.thing.identity())
+                },
+                root_candidates: facet::candidates(self, line),
+                root: Part::Hole(Hole { ty, constant, test: false, whole: true }),
+            }),
+        })
+    }
+
+    pub fn choose_value(&self, draft: &ValueDraft, pick: &Pick) -> Result<ValueDraft, Rejection> {
+        self.check_draft(draft)?;
+        if !options(self, draft).iter().any(|choice| &choice.pick == pick) {
+            return Err(Rejection::new("The choice is not offered for this part of the draft."));
+        }
+        if matches!(pick, Pick::Input(_)) {
+            return Err(Rejection::new("Complete the literal input with its typed value."));
+        }
+        let mut next = draft.clone();
+        let types = crate::check::package_types(self.document());
+        apply_pick(&mut Rc::make_mut(&mut next.state).root, pick, &types)?;
+        Ok(next)
+    }
+
+    pub fn complete_value_input(
+        &self,
+        draft: &ValueDraft,
+        input: &Input,
+        text: &str,
+    ) -> Result<ValueDraft, Rejection> {
+        self.check_draft(draft)?;
+        if !options(self, draft).iter().any(|choice| choice.pick == Pick::Input(input.clone())) {
+            return Err(Rejection::new("The input is not offered for this part of the draft."));
+        }
+        let pick = input.read(text)?;
+        let mut next = draft.clone();
+        let types = crate::check::package_types(self.document());
+        apply_pick(&mut Rc::make_mut(&mut next.state).root, &pick, &types)?;
+        if !has_completion(self, &next, &types) {
+            return Err(Rejection::new("The literal leaves no valid completion of the draft."));
+        }
+        Ok(next)
+    }
+
+    pub fn finish_value(&self, draft: &ValueDraft) -> Result<Command, Rejection> {
+        self.check_draft(draft)?;
+        if !draft.is_complete() {
+            return Err(Rejection::new("Fill the holes and finish each container first."));
+        }
+        let value = crate::syntax::normal::normalize_value(&draft.value());
+        if !locally_valid(self, draft, &value) {
+            return Err(Rejection::new("The completed value does not fit its source line."));
+        }
+        let command = Command::Set(draft.state.line.clone(), value);
+        self.judge(&command)?;
+        Ok(command)
+    }
+
+    fn check_draft(&self, draft: &ValueDraft) -> Result<(), Rejection> {
+        if self.document() != draft.state.baseline.as_ref() {
+            return Err(Rejection::new("The document changed; begin a new value draft."));
+        }
+        Ok(())
+    }
+}
+
+fn record(entries: impl IntoIterator<Item = (Rc<str>, Value)>) -> Value {
+    let mut record = Record::new();
+    for (name, value) in entries {
+        record.insert(name, value);
+    }
+    Value::record(record)
+}
+
+/// Structural alternatives of a type, resolving names without following a
+/// recursive definition twice on the same path.
+fn alternatives(ty: &Type, types: &PackageTypes, seen: &mut Vec<TypeName>, out: &mut Vec<Type>) {
+    match ty {
+        Type::Optional(inner) => alternatives(inner, types, seen, out),
+        Type::Union(members) => {
+            for member in members.iter() {
+                alternatives(member, types, seen, out);
+            }
+        }
+        Type::Named(name) => {
+            if !seen.contains(name)
+                && let Some(named) = types.named(name)
+            {
+                seen.push(name.clone());
+                alternatives(&named.definition, types, seen, out);
+                seen.pop();
+            }
+        }
+        _ => out.push(ty.clone()),
+    }
+}
+
+fn structural(ty: &Type, types: &PackageTypes) -> Vec<Type> {
+    let mut out = Vec::new();
+    alternatives(ty, types, &mut Vec::new(), &mut out);
+    out
+}
+
+fn form_part(form: ValueForm, hole: &Hole, types: &PackageTypes) -> Option<Part> {
+    let child = Hole { whole: false, ..hole.clone() };
+    match form {
+        ValueForm::Conditional if !hole.constant => Some(Part::Conditional {
+            condition: Box::new(Part::Hole(Hole {
+                ty: Type::Boolean,
+                constant: false,
+                test: true,
+                whole: false,
+            })),
+            then: Box::new(Part::Hole(child.clone())),
+            otherwise: Box::new(Part::Hole(child)),
+        }),
+        ValueForm::List if !hole.test => structural(&hole.ty, types).into_iter().find_map(|ty| {
+            if let Type::List(item) = ty {
+                Some(Part::List {
+                    item: Hole { ty: *item, ..child.clone() },
+                    items: Vec::new(),
+                    closed: false,
+                })
+            } else {
+                None
+            }
+        }),
+        ValueForm::Record if !hole.test => structural(&hole.ty, types).into_iter().find_map(|ty| {
+            if let Type::Record(fields) = ty {
+                Some(Part::Record { fields, context: child.clone(), entries: Vec::new(), closed: false })
+            } else {
+                None
+            }
+        }),
+        _ => None,
+    }
+}
+
+fn apply_pick(root: &mut Part, pick: &Pick, types: &PackageTypes) -> Result<(), Rejection> {
+    let part = root.active_mut().ok_or_else(|| Rejection::new("The draft is already complete."))?;
+    match (&mut *part, pick) {
+        (Part::Hole(_), Pick::Value(value)) => *part = Part::Value(value.clone()),
+        (Part::Hole(hole), Pick::Form(form)) => {
+            *part = form_part(*form, hole, types)
+                .ok_or_else(|| Rejection::new("The form cannot fill this hole."))?;
+        }
+        (Part::List { item, items, closed: false }, Pick::AddItem) => {
+            items.push(Part::Hole(item.clone()));
+        }
+        (Part::Record { fields, context, entries, closed: false }, Pick::Field(name)) => {
+            let field = fields
+                .iter()
+                .find(|field| &*field.name == name)
+                .filter(|field| !entries.iter().any(|(name, _)| name == &field.name))
+                .ok_or_else(|| Rejection::new("The record field is unavailable."))?;
+            entries.push((field.name.clone(), Part::Hole(Hole { ty: field.ty.clone(), ..context.clone() })));
+        }
+        (Part::List { closed, .. }, Pick::Finish) => *closed = true,
+        (Part::Record { fields, entries, closed, .. }, Pick::Finish) => {
+            if fields.iter().any(|field| {
+                !assignable(&Type::None, &field.ty, types)
+                    && !entries.iter().any(|(name, _)| name == &field.name)
+            }) {
+                return Err(Rejection::new("Fill the required record fields before finishing."));
+            }
+            *closed = true;
+        }
+        _ => return Err(Rejection::new("The choice does not fill this part of the draft.")),
+    }
+    Ok(())
+}
+
+fn literals(draft: &ValueDraft, hole: &Hole, types: &PackageTypes) -> Vec<Candidate> {
+    let mut candidates = if hole.whole {
+        draft.state.root_candidates.clone()
+    } else {
+        facet::typed_candidates(&draft.state.baseline, &draft.state.line.key, &hole.ty, types)
+    };
+    if !hole.whole && assignable(&Type::None, &hole.ty, types) {
+        candidates.push(Candidate::Value(Value::None));
+    }
+    candidates
+}
+
+fn reads(draft: &ValueDraft, hole: &Hole, types: &PackageTypes) -> Vec<Value> {
+    if hole.constant {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    for read in &draft.state.reads {
+        if if hole.test { read.test } else { assignable(&read.ty, &hole.ty, types) } {
+            out.push(read.value.clone());
+            if hole.test {
+                out.push(expr(Node::Unary { operator: UnaryOp::Not, operand: read.value.clone() }));
+            }
+        }
+    }
+    out
+}
+
+fn choices(draft: &ValueDraft, types: &PackageTypes) -> Vec<Choice> {
+    let mut out = Vec::new();
+    match draft.state.root.active() {
+        Some(Part::Hole(hole)) => {
+            for candidate in literals(draft, hole, types) {
+                out.push(match candidate {
+                    Candidate::Value(value) => value_choice(&draft.state.line.key, value),
+                    Candidate::Input(input) => Choice { label: input.kind.label(), pick: Pick::Input(input) },
+                });
+            }
+            out.extend(
+                reads(draft, hole, types).into_iter().map(|value| value_choice(&draft.state.line.key, value)),
+            );
+            for form in [ValueForm::Conditional, ValueForm::List, ValueForm::Record] {
+                if form_part(form, hole, types).is_some() {
+                    out.push(Choice { label: form.label().to_string(), pick: Pick::Form(form) });
+                }
+            }
+        }
+        Some(Part::List { .. }) => {
+            out.push(Choice { label: "add item".to_string(), pick: Pick::AddItem });
+            out.push(Choice { label: "finish".to_string(), pick: Pick::Finish });
+        }
+        Some(Part::Record { fields, entries, .. }) => {
+            out.extend(
+                fields.iter().filter(|field| !entries.iter().any(|(name, _)| name == &field.name)).map(
+                    |field| Choice {
+                        label: if &*field.name == "finish" {
+                            "<field finish>".to_string()
+                        } else {
+                            field.name.to_string()
+                        },
+                        pick: Pick::Field(field.name.to_string()),
+                    },
+                ),
+            );
+            out.push(Choice { label: "finish".to_string(), pick: Pick::Finish });
+        }
+        _ => {}
+    }
+    out
+}
+
+fn value_choice(key: &str, value: Value) -> Choice {
+    let label = crate::syntax::format_value(key, &value, true).unwrap_or_else(|| format!("{value:?}"));
+    Choice { label, pick: Pick::Value(value) }
+}
+
+pub(crate) fn options(editor: &Editor, draft: &ValueDraft) -> Vec<Choice> {
+    if editor.check_draft(draft).is_err() {
+        return Vec::new();
+    }
+    let types = crate::check::package_types(editor.document());
+    offered_choices(editor, draft, &types, choices(draft, &types))
+}
+
+fn offered_choices(
+    editor: &Editor,
+    draft: &ValueDraft,
+    types: &PackageTypes,
+    choices: Vec<Choice>,
+) -> Vec<Choice> {
+    let mut out = Vec::new();
+    for choice in choices {
+        let possible = match &choice.pick {
+            Pick::Input(input) => facet::samples(input).into_iter().any(|value| {
+                let mut next = draft.clone();
+                apply_pick(&mut Rc::make_mut(&mut next.state).root, &Pick::Value(value), types).is_ok()
+                    && has_completion(editor, &next, types)
+            }),
+            pick => {
+                let mut next = draft.clone();
+                apply_pick(&mut Rc::make_mut(&mut next.state).root, pick, types).is_ok()
+                    && has_completion(editor, &next, types)
+            }
+        };
+        if possible && !out.iter().any(|old: &Choice| old.pick == choice.pick) {
+            out.push(choice);
+        }
+    }
+    out
+}
+
+fn has_completion(editor: &Editor, draft: &ValueDraft, types: &PackageTypes) -> bool {
+    completions(draft, &draft.state.root, types, &mut Vec::new(), &mut |value| {
+        let value = crate::syntax::normal::normalize_value(&value);
+        locally_valid(editor, draft, &value) && editor.offered(&Command::Set(draft.state.line.clone(), value))
+    })
+}
+
+fn locally_valid(editor: &Editor, draft: &ValueDraft, value: &Value) -> bool {
+    let Ok(outcome) = editor.run(&Command::Set(draft.state.line.clone(), value.clone())) else {
+        return false;
+    };
+    let Some(document) = &outcome.document else { return false };
+    let errors = super::validity::Errors::of(document);
+    !errors.list().iter().any(|diagnostic| super::validity::wrote(&outcome.written, diagnostic))
+}
+
+/// Visits finite witnesses until the caller accepts one. Recursive named
+/// types may use an existing readable value, but cannot invent an infinite
+/// required record. Lists can finish or add one witnessing item.
+fn completions(
+    draft: &ValueDraft,
+    part: &Part,
+    types: &PackageTypes,
+    seen: &mut Vec<Type>,
+    accept: &mut dyn FnMut(Value) -> bool,
+) -> bool {
+    match part {
+        Part::Value(value) => accept(value.clone()),
+        Part::Hole(hole) => {
+            for candidate in literals(draft, hole, types) {
+                let values = match candidate {
+                    Candidate::Value(value) => vec![value],
+                    Candidate::Input(input) => facet::samples(&input),
+                };
+                for value in values {
+                    if accept(value) {
+                        return true;
+                    }
+                }
+            }
+            for value in reads(draft, hole, types) {
+                if accept(value) {
+                    return true;
+                }
+            }
+            if seen.contains(&hole.ty) {
+                return false;
+            }
+            seen.push(hole.ty.clone());
+            for form in [ValueForm::List, ValueForm::Record] {
+                if let Some(part) = form_part(form, hole, types)
+                    && completions(draft, &part, types, seen, accept)
+                {
+                    seen.pop();
+                    return true;
+                }
+            }
+            seen.pop();
+            false
+        }
+        Part::Conditional { condition, then, otherwise } => parts(
+            draft,
+            &[condition.as_ref().clone(), then.as_ref().clone(), otherwise.as_ref().clone()],
+            types,
+            seen,
+            &mut Vec::new(),
+            &mut |values| {
+                accept(expr(Node::Cond {
+                    test: values[0].clone(),
+                    then: values[1].clone(),
+                    otherwise: values[2].clone(),
+                }))
+            },
+        ),
+        Part::List { item, items, closed } => {
+            if parts(draft, items, types, seen, &mut Vec::new(), &mut |values| accept(Value::list(values))) {
+                return true;
+            }
+            if !closed {
+                let mut next = items.clone();
+                next.push(Part::Hole(item.clone()));
+                return parts(draft, &next, types, seen, &mut Vec::new(), &mut |values| {
+                    accept(Value::list(values))
+                });
+            }
+            false
+        }
+        Part::Record { fields, context, entries, closed } => {
+            let mut entries = entries.clone();
+            if !closed {
+                for field in fields.iter().filter(|field| !assignable(&Type::None, &field.ty, types)) {
+                    if !entries.iter().any(|(name, _)| name == &field.name) {
+                        entries.push((
+                            field.name.clone(),
+                            Part::Hole(Hole { ty: field.ty.clone(), ..context.clone() }),
+                        ));
+                    }
+                }
+            }
+            let names: Vec<_> = entries.iter().map(|(name, _)| name.clone()).collect();
+            let entries: Vec<_> = entries.into_iter().map(|(_, part)| part).collect();
+            parts(draft, &entries, types, seen, &mut Vec::new(), &mut |values| {
+                accept(record(names.iter().cloned().zip(values)))
+            })
+        }
+    }
+}
+
+fn parts(
+    draft: &ValueDraft,
+    remaining: &[Part],
+    types: &PackageTypes,
+    seen: &mut Vec<Type>,
+    values: &mut Vec<Value>,
+    accept: &mut dyn FnMut(Vec<Value>) -> bool,
+) -> bool {
+    let Some((first, rest)) = remaining.split_first() else { return accept(values.clone()) };
+    let mut child_seen = seen.clone();
+    completions(draft, first, types, &mut child_seen, &mut |value| {
+        values.push(value);
+        let accepted = parts(draft, rest, types, seen, values, accept);
+        values.pop();
+        accepted
+    })
+}
+
+/// Adds the first stage's expression choices to the existing value
+/// question. The cascading property tree asks the same question.
+pub(crate) fn additional(editor: &Editor, line: &LineRef) -> Vec<Choice> {
+    let Ok(draft) = editor.begin_value(line) else { return Vec::new() };
+    let types = crate::check::package_types(editor.document());
+    let choices = choices(&draft, &types)
+        .into_iter()
+        .filter(|choice| match &choice.pick {
+            Pick::Form(_) => true,
+            Pick::Value(Value::Expr(node)) => matches!(&**node, Node::Var { .. }),
+            _ => false,
+        })
+        .collect();
+    offered_choices(editor, &draft, &types, choices)
+}

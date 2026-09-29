@@ -32,6 +32,7 @@ mod actions;
 mod calls;
 mod constant;
 mod contract;
+mod editor;
 mod env;
 mod expr;
 mod formats;
@@ -54,7 +55,9 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 
 pub use crate::eval::diagnostic_value;
+pub(crate) use editor::{EditorRead, editor_reads};
 pub use env::{PackageTypes, engine_types};
+pub(crate) use members::plain_type as property_type;
 pub(crate) use members::{list_items, record_entries, valid_filter_arguments};
 pub(crate) use package::required_engine;
 pub use package::{check_files, check_folder, package_types, type_package};

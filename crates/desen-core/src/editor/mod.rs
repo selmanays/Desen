@@ -12,17 +12,18 @@
 //! is completed with [`Editor::complete`], which holds the typed value to
 //! the same rule.
 //!
-//! This is the structural part of the model (MVP 2 stage B1a). A value is a
-//! single choice here: a constant, a symbol, a token or a free literal
-//! (text, number, length, color, …). A line whose value needs the value
-//! builder of 08 §8.6 (expressions, actions, declarations, `structure.each`)
-//! has no complete option yet, so it is not offered; the value builder adds
-//! those options. The selection is a document thing: canvas nodes come with
-//! `expand` (08 §9).
+//! The structural model (MVP 2 stage B1a) includes constants, symbols,
+//! tokens and free literals. The first value-builder stage adds scoped
+//! reads and typed conditional, list and record drafts (08 §8.6).
+//! Draft choices do not write the document; [`Editor::finish_value`]
+//! returns its completed `set` command. Actions, declarations, lambdas
+//! and other expression forms remain later stages. The selection is a
+//! document thing: canvas nodes come with `expand` (08 §9).
 //!
 //! A design that is an editor runs these commands through the language's
 //! `run-command` ([`run_command`], 05 §15.9, 08 §8.1 item 1).
 
+mod builder;
 mod cover;
 mod facet;
 mod names;
@@ -41,6 +42,7 @@ use crate::syntax::document::Package;
 use crate::syntax::normal::normalize_package;
 use crate::value::Value;
 
+pub use builder::{ValueDraft, ValueForm};
 pub use cover::constant as cover_constant;
 pub use facet::{Input, InputKind};
 pub use run::run_command;
@@ -329,6 +331,8 @@ pub enum Query {
     /// level: the edited thing's lines, the domains and `arguments`.
     SetTarget(Option<Level>),
     SetValue(LineRef),
+    /// The first unresolved structural part of a line-bound value draft.
+    ValuePart(ValueDraft),
     RemoveTarget,
     MoveTarget,
     MovePlacement(ThingRef),
@@ -354,6 +358,10 @@ pub enum Pick {
     Level(Level),
     Line(LineRef),
     Value(Value),
+    Form(ValueForm),
+    Field(String),
+    AddItem,
+    Finish,
     /// A free input: literal text, a number, a color, a name (docs/mvp-2.md).
     Input(Input),
     Target(Target),

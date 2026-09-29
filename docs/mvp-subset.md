@@ -71,6 +71,12 @@ Runtime, layout, text, renderer ve shell ise alt kümedir: playground'un kendi `
 - Tek screen, `entry`'dir (§12–§13).
 - Kullanılmayanlar: slot'lar, `bind` parameter'ları, route'lar, `structure.package`.
 
+## MVP2 değer kurucu başlangıcı
+
+Genel Rust editor API'si mevcut komut ve seçenek modelini genişletir: `begin_value`, `Query::ValuePart`, `choose_value`, literal giriş için `complete_value_input` ve son `finish_value`. Record, liste ve koşul taslakları tipli parçalarla kurulur; gerekli alanlar açıkça doldurulur ve belge yalnız tamamlanmış `Command::Set` uygulanınca değişir. Seçenekleri tamamlanabilirlik tanıklarıyla kontrol etmek taslağa değer yazmaz. Lexical okumalar mevcut checker kapsamından gelir; static ve `none` kuralları korunur.
+
+Bu başlangıç Desen arayüz köprüsünü veya bütün §8.6 ifade/action/declaration türlerini tamamlamaz. Mevcut playground ve kendini kurma testleri referans olarak korunur. Aşamaların durumu [MVP2 planındadır](mvp-2.md).
+
 ## Property'ler
 
 Playground'un yazdığı ve okuduğu path'ler, domain'e göre:
