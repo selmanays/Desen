@@ -119,11 +119,12 @@ fn every_line_of_a_valid_package_passes_check_value() {
     packages.extend(samples);
     let mut lines = 0;
     let mut failures = Vec::new();
-    for (name, files) in packages {
-        let (Some(package), diagnostics) = check_files(&files) else { continue };
-        if diagnostics.iter().any(Diagnostic::is_error) {
-            continue;
-        }
+    for (index, (name, files)) in packages.into_iter().enumerate() {
+        let (package, diagnostics) = check_files(&files);
+        let clean = !diagnostics.iter().any(Diagnostic::is_error);
+        // The playground and the trial check clean; a sample may not.
+        assert!(index > 1 || clean, "{name}:\n{}", show(&diagnostics));
+        let Some(package) = package.filter(|_| clean) else { continue };
         for (file, tree) in package.screens.iter().chain(package.templates.iter()) {
             for thing in &tree.things {
                 let members = thing.arguments.iter().map(|(k, m)| (k.as_str(), m));

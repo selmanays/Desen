@@ -1574,3 +1574,27 @@ fn check_value_reports_nothing_from_a_name_type() {
         assert!(codes.is_empty(), "{key}: {source}: {codes:?}");
     }
 }
+
+/// A call whose form an unresolved argument leaves open records no form,
+/// so the evaluator fits the values; a form no unresolved argument decides
+/// is still recorded.
+#[test]
+fn a_form_an_unresolved_argument_leaves_open_is_not_chosen() {
+    let body = "  geometry.size.width: count($nope ?? \"ab\")\n  geometry.size.height: count(\"ab\")\n";
+    let files: Vec<(String, Vec<u8>)> =
+        [("package.dsn", MANIFEST.to_string()), ("screens/home.dsn", home(body))]
+            .into_iter()
+            .map(|(p, t)| (p.to_string(), t.into_bytes()))
+            .collect();
+    let (package, diagnostics) = check_files(&files);
+    assert!(diagnostics.iter().any(|d| d.code == "D1006"), "{}", show(&diagnostics));
+    let package = package.unwrap();
+    let statics = super::type_package(&package).into_statics();
+    let root = package.screens["home"].root().unwrap();
+    let form = |key: &str| {
+        let value = &root.property(key).unwrap().value;
+        statics.get(value.as_node().unwrap()).and_then(|s| s.call.as_ref()).map(|c| c.form)
+    };
+    assert_eq!(form("geometry.size.width"), None);
+    assert!(form("geometry.size.height").is_some());
+}

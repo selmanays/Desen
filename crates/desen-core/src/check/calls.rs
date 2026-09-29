@@ -92,9 +92,9 @@ impl<'a> Checker<'a> {
     /// type depends on an argument whose `any` may stand for an unresolved
     /// node: another form with another result also takes the arguments,
     /// or the argument's parameter shares a bound type variable with the
-    /// result. Such a call
-    /// is typed by the chosen form for the evaluator, and is `any` to its
-    /// checks (10 §2.5 item 4).
+    /// result. Such a call is `any` to its checks (10 §2.5 item 4). When
+    /// another form also takes the arguments, no form is chosen: the
+    /// evaluator fits the values.
     #[allow(clippy::too_many_arguments)]
     fn overloads_with(
         &mut self,
@@ -152,16 +152,24 @@ impl<'a> Checker<'a> {
                     u && matches!(overload.param(i).map(|p| &p.ty), Some(SigType::Plain(p))
                         if shares_bound_var(p, &overload.result, &vars))
                 });
+                // Other forms that also take the arguments, by whether their
+                // result differs.
                 let result = subst(&overload.result, &vars);
-                let ambiguous = unknown.contains(&true)
-                    && overloads[form + 1..].iter().any(|other| {
-                        other.accepts_count(args.len())
-                            && self
-                                .try_overload(other, args, &arg_types, tree, &mut false, cx)
-                                .is_some_and(|v| subst(&other.result, &v) != result)
-                    });
+                let mut others: Vec<bool> = Vec::new();
+                if unknown.contains(&true) {
+                    for other in &overloads[form + 1..] {
+                        if !other.accepts_count(args.len()) {
+                            continue;
+                        }
+                        if let Some(v) = self.try_overload(other, args, &arg_types, tree, &mut false, cx) {
+                            others.push(subst(&other.result, &v) != result);
+                        }
+                    }
+                }
                 let ty = self.finish_call(at, overload, args, &arg_types, vars, args_unresolved, cx);
-                return (ty, Some(form), depends || ambiguous);
+                // The run chooses a form the unknown argument leaves open.
+                let chosen = others.is_empty().then_some(form);
+                return (ty, chosen, depends || others.contains(&true));
             }
         }
         if lit_error {
