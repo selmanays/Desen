@@ -165,10 +165,7 @@ pub(crate) fn editor_read_members(
         let path = segments.iter().map(|name| &**name).collect::<Vec<_>>().join(".");
         let base_read = read(checker, cx, base.clone());
         let capability = base_read.as_ref().is_some_and(|r| checker.is_thing(&r.ty))
-            && (path.is_empty()
-                || crate::schema::entry(&path).is_some_and(|e| {
-                    matches!(e.class, crate::schema::Class::Group | crate::schema::Class::Alternative)
-                }));
+            && (path.is_empty() || crate::schema::children(&path).next().is_some());
         if capability {
             return crate::schema::children(&path)
                 .map(|entry| {

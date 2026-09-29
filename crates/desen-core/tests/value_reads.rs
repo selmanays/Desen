@@ -133,3 +133,18 @@ fn conditional_presence_narrows_member_options_only_in_its_positive_branch() {
     let draft = editor.complete_value_input(&draft, input, "missing").unwrap();
     finish(&editor, &draft, "set $label = $maybe ? $maybe.title : \"missing\"");
 }
+
+#[test]
+fn mode_groups_keep_their_checker_valid_read_members() {
+    let editor = editor();
+    let line = line("geometry.size.width");
+    let source = "self.geometry.position.x";
+    let command = Command::Set(line.clone(), parse_value(&line.key, source).unwrap());
+    assert!(editor.apply(&command).unwrap().errors().is_empty());
+
+    let mut draft = editor.begin_value(&line).unwrap();
+    for label in ["<read>", "<self>", "<self.geometry>", "<self.geometry.position>", source] {
+        draft = choose(&editor, &draft, label);
+    }
+    finish(&editor, &draft, source);
+}
