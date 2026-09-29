@@ -250,15 +250,15 @@ fn the_playground_screen_expands() {
     assert_eq!(field(&panel, "properties"), Value::record(Record::new()));
     // The board draws the open page, the playground again, from a nested
     // `expand` for each of its examples: each id is that canvas's root,
-    // whose own `fill` fills the drawn canvas's content box (08 §9.3 item
+    // whose own `fill` uses the authored example viewport (08 §9.3 item
     // 6, §9.5).
     let boards = copies(&root, &format!("{EMPTY}/stage/workspace/board["));
     let ids: Vec<Option<Value>> = boards.iter().map(|b| property(b, "identity.id")).collect();
     assert_eq!(ids, [Some(text(EMPTY)), Some(text(&format!("{PLAYGROUND}[in-use]")))]);
     for board in &boards {
         assert_eq!(field(board, "template"), text("node-view"));
-        assert_eq!(property(board, "geometry.size.width"), Some(Value::symbol("fill")));
-        assert_eq!(property(board, "geometry.size.height"), Some(Value::symbol("fill")));
+        assert_eq!(property(board, "geometry.size.width"), Some(Value::Number(1200.0)));
+        assert_eq!(property(board, "geometry.size.height"), Some(Value::Number(800.0)));
     }
     // Groups open into their leaves.
     let sidebar = node(&root, &format!("{EMPTY}/sidebar/pages-panel"));
@@ -905,7 +905,7 @@ fn scope_modes_choose_token_values() {
 }
 
 /// 08 §9.1 item 3, 07 §17: `responsive.*` reads `scope.environment` over
-/// DEFAULT_ENVIRONMENT; `now()` is `scope.now`.
+/// the example environment; a missing viewport is diagnosed. `now()` is `scope.now`.
 #[test]
 fn scope_environment_and_now_reach_readouts_and_the_clock() {
     let document = texts(&[(
@@ -915,8 +915,8 @@ fn scope_environment_and_now_reach_readouts_and_the_clock() {
          thing clock\n    state.local: { $t: time = now() }\n    content.text.value: \"{time-parts($t, utc).year}\"\n",
     )]);
     let root = expand(&document, "home", &scope());
-    assert_eq!(every_diagnostic(&root), Vec::<String>::new());
-    assert_eq!(property(&root, "content.text.value"), Some(text("1280x800")));
+    assert!(every_diagnostic(&root).iter().any(|d| d.contains("R7005")));
+    assert_eq!(property(&root, "content.text.value"), Some(text("")));
     assert_eq!(property(&root, "accessibility.label"), Some(text("light")));
     let clock = node(&root, "pages/home.dsn#home/clock");
     assert_eq!(property(&clock, "content.text.value"), Some(text("1970")));
@@ -936,8 +936,7 @@ fn scope_environment_and_now_reach_readouts_and_the_clock() {
 }
 
 /// 08 §9.1 item 3: in a running engine, missing `scope.environment` fields
-/// take that engine's own environment, the device the editor runs on, not
-/// DEFAULT_ENVIRONMENT, and the drawing follows it when it changes; the
+/// other than viewport take that engine's environment and follow it; the
 /// scope's fields override it one by one.
 #[test]
 fn expand_in_an_engine_takes_its_environment_where_the_scope_gives_none() {
@@ -970,7 +969,7 @@ fn expand_in_an_engine_takes_its_environment_where_the_scope_gives_none() {
         rt.launch(&mut *host, LaunchOptions { environment: env, ..LaunchOptions::headless(7, 1_000.0) });
     let mut h = Harness { rt, host, time: 1_000.0, launched };
     let home = h.find("screens/home.dsn#home");
-    assert_eq!(h.state(home, "own"), text("390x844 dark"));
+    assert_eq!(h.state(home, "own"), text(""));
     assert_eq!(h.state(home, "sized"), text("300x200 dark"));
     // The device changes: the drawings follow it where the scope is silent.
     let update = EnvironmentUpdate {
@@ -982,7 +981,7 @@ fn expand_in_an_engine_takes_its_environment_where_the_scope_gives_none() {
         ..Default::default()
     };
     h.rt.environment_task(&mut *h.host, 2_000.0, &update);
-    assert_eq!(h.state(home, "own"), text("600x800 light"));
+    assert_eq!(h.state(home, "own"), text(""));
     assert_eq!(h.state(home, "sized"), text("300x200 light"));
 }
 
@@ -1009,7 +1008,7 @@ fn drawing_in_an_engine(probe: &str, environment: &str, env: EnvironmentValues) 
 
 /// 08 §9.1 item 3, §10 item 8: a viewport given for a box brings no
 /// safe-area insets unless it gives them, as a box has none of its own; a
-/// drawing whose scope gives no viewport has the device's.
+/// drawing with no explicit viewport reports a missing environment.
 #[test]
 fn a_viewport_given_for_a_box_has_no_safe_area_unless_it_gives_one() {
     let probe = "thing probe\n  content.text.value: \"{self.responsive.viewport.safe-area.top} \
@@ -1028,7 +1027,7 @@ fn a_viewport_given_for_a_box_has_no_safe_area_unless_it_gives_one() {
         ),
         text("5 6")
     );
-    assert_eq!(drawn("{}"), text("47 34"));
+    assert_eq!(drawn("{}"), text(""));
 }
 
 /// 08 §9.1 item 3: a drawing depends only on the environment fields it
@@ -1043,10 +1042,10 @@ fn expand_draws_again_only_for_the_environment_fields_its_drawing_reads() {
     let sized = "thing probe\n  content.text.value: \"{self.responsive.viewport.width}\"\n";
     let mut h = drawing_in_an_engine(sized, "{}", globals::default_environment());
     let home = h.find("screens/home.dsn#home");
-    assert_eq!(h.state(home, "drawn"), text("1280"));
+    assert_eq!(h.state(home, "drawn"), text(""));
     let before = expands();
     h.rt.environment_task(&mut *h.host, 2_000.0, &keyboard);
-    assert_eq!(h.state(home, "drawn"), text("1280"));
+    assert_eq!(h.state(home, "drawn"), text(""));
     assert_eq!(expands(), before, "the modality is not read");
     // A field the scope gives is not the engine's to follow either.
     let mut h = drawing_in_an_engine(
@@ -1119,14 +1118,16 @@ fn a_nested_canvas_reads_the_environment_field_by_field() {
     let mut h = launch(&middle("{ viewport: { width: 300, height: 200 } }"));
     let home = h.find("screens/home.dsn#home");
     assert_eq!(h.state(home, "drawn"), text("pointer 0"));
-    let mut h = launch(&middle("{}"));
+    let mut h = launch(&middle(
+        "{ viewport: { width: 300, height: 200, safe-area: { top: 9, right: 0, bottom: 0, left: 0 } } }",
+    ));
     let home = h.find("screens/home.dsn#home");
-    assert_eq!(h.state(home, "drawn"), text("pointer 47"));
+    assert_eq!(h.state(home, "drawn"), text("pointer 9"));
     let before = expands();
     let keyboard =
         EnvironmentUpdate { modality: Some(desen_frame::message::Modality::Keyboard), ..Default::default() };
     h.rt.environment_task(&mut *h.host, 2_000.0, &keyboard);
-    assert_eq!(h.state(home, "drawn"), text("keyboard 47"));
+    assert_eq!(h.state(home, "drawn"), text("keyboard 9"));
     assert_eq!(expands(), before + 2, "the outer canvas and the one nested in it");
     // A field no level reads draws nothing again.
     let before = expands();
@@ -1139,9 +1140,9 @@ fn a_nested_canvas_reads_the_environment_field_by_field() {
 }
 
 /// 08 §9.1 items 3 and 7: a canvas drawn on a canvas takes the outer
-/// drawing's environment where its own scope gives none.
+/// drawing's viewport only when the inner scope explicitly supplies it.
 #[test]
-fn a_nested_canvas_takes_the_outer_drawings_environment() {
+fn a_nested_canvas_does_not_borrow_the_outer_drawings_viewport() {
     let home = "thing home\n  content.text.value: $inner\n  state.derived: {\n    $inner = expand(parse-package(\
          self.data.package.files).document, \"pages/probe.dsn#probe\", { environment: {}, modes: {}, arguments: {}, states: {}, \
          data: {}, statuses: {}, forced: {}, now: now(1s), seed: 0 })[0].properties[\"content.text.value\"] ?? \"\",\n  }\n";
@@ -1160,7 +1161,7 @@ fn a_nested_canvas_takes_the_outer_drawings_environment() {
         forced: vec![("*".to_string(), record(&[("data.package.files", files)]))],
         ..scope()
     };
-    assert_eq!(property(&expand(&document, "home", &outer), "content.text.value"), Some(text("300x200")));
+    assert_eq!(property(&expand(&document, "home", &outer), "content.text.value"), Some(text("")));
 }
 
 /// 08 §9.1 item 3: `uid()` is a sequence from `scope.seed` in opening order.
@@ -1482,4 +1483,67 @@ fn a_document_not_in_normal_form_is_not_drawn_as_its_normal_form() {
         assert_eq!(first.contains(&d6202), std::ptr::eq(order[0], &built), "{first:?}");
         assert_eq!(second.contains(&d6202), std::ptr::eq(order[1], &built), "{second:?}");
     }
+}
+
+#[test]
+fn examples_own_their_viewport_and_scope_can_override_it() {
+    let document = texts(&[(
+        "pages/home.dsn",
+        "page home\n\nthing home\n  structure.screen: true\n  geometry.size: fill\n  structure.example: [\n    { name: desktop, environment: { viewport: { width: 1200, height: 800 } } },\n    { name: phone, environment: { viewport: { width: 390, height: 844 } } },\n  ]\n  content.text.value: \"{self.responsive.viewport.width}x{self.responsive.viewport.height}\"\n",
+    )]);
+    let check = |scope: &Scope, width, height| {
+        let root = expand(&document, "home", scope);
+        let props = field(&root, "properties");
+        assert_eq!(field(&props, "geometry.size.width"), Value::Number(width));
+        assert_eq!(field(&props, "geometry.size.height"), Value::Number(height));
+        assert_eq!(field(&props, "content.text.value"), text(&format!("{width}x{height}")));
+        assert!(items(&field(&root, "diagnostics")).is_empty());
+    };
+    check(&scope(), 1200.0, 800.0);
+    let mut phone = Scope { example: Some("phone"), ..scope() };
+    check(&phone, 390.0, 844.0);
+    phone.environment =
+        vec![("viewport", record(&[("width", Value::Number(600.0)), ("height", Value::Number(900.0))]))];
+    check(&phone, 600.0, 900.0);
+    phone.environment = vec![("preference", record(&[("color-scheme", Value::symbol("dark"))]))];
+    check(&phone, 390.0, 844.0);
+
+    // Resolve relative sizes only at the drawing root; descendants keep
+    // their own parent-relative layout. The document stays unchanged.
+    let source = "thing home\n  geometry.size.width: 50%\n  geometry.size.height: fill\n  geometry.size.min.width: 25%\n  geometry.size.max.height: 75%\n\n  thing child\n    geometry.size: fill\n";
+    let relative = texts(&[("screens/home.dsn", source)]);
+    let saved = relative.clone();
+    let sized = Scope {
+        environment: vec![(
+            "viewport",
+            record(&[("width", Value::Number(800.0)), ("height", Value::Number(600.0))]),
+        )],
+        ..scope()
+    };
+    let root = expand(&relative, "home", &sized);
+    for (path, value) in [
+        ("geometry.size.width", 400.0),
+        ("geometry.size.height", 600.0),
+        ("geometry.size.min.width", 200.0),
+        ("geometry.size.max.height", 450.0),
+    ] {
+        assert_eq!(property(&root, path), Some(Value::Number(value)));
+    }
+    assert_eq!(
+        property(&node(&root, "pages/home.dsn#home/child"), "geometry.size.width"),
+        Some(Value::symbol("fill"))
+    );
+    assert_eq!(relative, saved);
+    let unbounded = expand(&relative, "home", &scope());
+    assert_eq!(property(&unbounded, "geometry.size.height"), Some(Value::symbol("fit")));
+    assert!(every_diagnostic(&unbounded).iter().any(|d| d.contains("R7005")));
+    let invalid = Scope {
+        environment: vec![(
+            "viewport",
+            record(&[("width", Value::Number(0.0)), ("height", Value::Number(600.0))]),
+        )],
+        ..scope()
+    };
+    let error = crate::runtime::expand(&relative, "pages/home.dsn#home", &invalid.value()).unwrap_err();
+    assert_eq!(error.code, "R7005");
 }

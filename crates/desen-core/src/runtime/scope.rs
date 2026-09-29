@@ -513,7 +513,7 @@ impl Env for Scope<'_, '_> {
     }
 
     fn expand(&mut self, document: &Value, root: &str, scope: &Value) -> EvalResult<(Value, u64)> {
-        // Missing `scope.environment` fields take this engine's environment
+        // Missing non-viewport environment fields take this engine's environment
         // (08 §9.1 item 3). The call reads the readouts of the fields its
         // drawing read, each in its own cell, so it draws again when one of
         // them changes and never for a field the drawing does not read.

@@ -595,6 +595,8 @@ pub(crate) struct World {
 /// runs no handler, trigger, timer, lifecycle event or motion.
 #[derive(Debug, Clone)]
 pub(crate) struct Canvas {
+    /// Only an explicitly supplied example/scope viewport bounds a drawing.
+    pub viewport: Option<desen_frame::message::Viewport>,
     /// Root parameters by name, without `$`.
     pub arguments: Record,
     /// `"<runtime identity>@state.local:$x"` → value.

@@ -105,7 +105,7 @@ Playground'un yazdığı ve okuduğu path'ler, domain'e göre:
 
 ### Canvas'ta çizilen tasarım satırları
 
-- İlk kabul testinde bir tasarım thing'inde görünür etkisi olması gerekenler editor'ün kendi görsel satırlarıdır (yukarıdaki GEOMETRY, LAYOUT, APPEARANCE ve CONTENT satırları ve INPUT'un `input.value`, `input.type: line`, `input.readonly` satırları; böylece [mvp.md](mvp.md)'deki gibi `input.*` verilmiş bir thing input gibi görünür) ile canvas'ın `geometry.position` eşlemesidir (`fixed` → `absolute`, `sticky` → `relative`; [08](language/08-document-editor.md) §9.3 madde 5). Page root'unun `fill` boyutu canvas'ın content box'ını doldurur (§9.3 madde 6).
+- İlk kabul testinde bir tasarım thing'inde görünür etkisi olması gerekenler editor'ün kendi görsel satırlarıdır (yukarıdaki GEOMETRY, LAYOUT, APPEARANCE ve CONTENT satırları ve INPUT'un `input.value`, `input.type: line`, `input.readonly` satırları; böylece [mvp.md](mvp.md)'deki gibi `input.*` verilmiş bir thing input gibi görünür) ile canvas'ın `geometry.position` eşlemesidir (`fixed` → `absolute`, `sticky` → `relative`; [08](language/08-document-editor.md) §9.3 madde 5). Root’un `fill` ve yüzdeli boyutları örneğin açık viewport’unda çözülür; dış canvas boyutu tasarım ortamına aktarılmaz (§9.3 madde 6).
 - Diğer her spread edilebilir leaf kabul edilir, kontrol edilir, saklanır ve önceliğe girer; görsel etkisi MVP dışıdır.
 - Canvas'ta etkisiz path'leri ([08](language/08-document-editor.md) §9.2 madde 2) `expand` `properties`'e hiç koymaz; `node-view` 08 §9.3'teki gibidir.
 

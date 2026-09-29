@@ -92,6 +92,7 @@ Kısa koşunun yazmadığı satırlar (editor'ün kendi state'ini okurlar; tam k
 
 Açılışta, page’i ve bağımsız template’leri açarak bak. Aynı kareler kendini kuran editörden `target/engine-tests/rebuild-*.png` olarak yazılır: açılış, page ve her template, bir seçim çerçevesi ve içine girilmiş bir instance.
 
+- [ ] `playground` açıkken tarayıcıyı küçültüp büyüt ve bir Thing seçerek Properties panelini aç. Çalışan editör yerleşsin; canvas’taki `empty` ve `in-use` örneklerinin ekran ölçüsü değişmesin. Ölçü her örneğin `structure.example.environment.viewport` değeridir (bu tasarımda 1200×800).
 - [ ] Açılışta canvas `playground`'un iki örneğini soldan sağa çizer: `empty` ve `in-use`. Her root’un üstünde thing’in adı ve örnek adı görünür. İkincisini görmek için canvas'ı sağa kaydır.
 - [ ] `empty`'de çizilen editor'ün Pages, Templates ve Layers listeleri ile canvas'ı boştur. `in-use` küçük bir örnek projeyi gösterir: Pages'te `home`, Templates'te `card`, Layers ve canvas'ta `home`. Hiçbir şey seçili değildir ve Properties çizilmez.
 - [ ] Pages yalnızca `pages/playground.dsn`’i listeler. Templates sekiz bağımsız tanımı `templates/` dosyalarıyla listeler; `selection-mark` ve `example-name` dahil.

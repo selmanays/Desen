@@ -325,6 +325,7 @@ Bir tıklamada önce template'in `interaction.pointer.click: emit press` satır�
    | Alan | Değeri | Page'in çiziminde |
    |---|---|---|
    | `name` | bir NAME | örneğin adı ve identity adımı ([08](08-document-editor.md) §6.2) |
+   | `environment` | `desen::Environment` | örneğin ekran ortamı; `viewport` ölçüsü ve safe-area dahil ([08](08-document-editor.md) §9.1) |
    | `arguments` | madde 3 | root'un parameter değerleri |
    | `states` | `"<yol>@state.local:$x"` → değer | `state.local` entry'lerinin başlangıç değerleri |
    | `forced` | `"<yol>"` ya da `"*"` → readout path'i → değer | readout'lar: hover, press, focus, seçim, layout ([08](08-document-editor.md) §9.1 madde 3) |
@@ -344,7 +345,8 @@ Bir tıklamada önce template'in `interaction.pointer.click: emit press` satır�
    Zero value'su olmayan bir required parameter'a bir örnekte değer bulunamazsa o örneğin root'u child'sız çizilir ve check D3804 uyarısını verir.
 10. Bir `bind` parameter'ı çizimde özel bir cell'dir; cell bu sırayla bulunan değerle başlar.
 11. Slot'lar çizimde fallback'lerini gösterir (§7.4).
-12. **Editor.** Örnekler bir satırın değeridir: `set(S@structure.example, …)` bütün değeri yazar. Yeni bir örneğin adı `example-<n>`'dir ([08](08-document-editor.md) §8.7). Her örneğin ayrı çizilmesi, identity'si ve yerleşimi [08](08-document-editor.md) §6.2, §9.1 ve §9.5'tedir.
+12. **Ekran ortamı.** Her örnek kendi `environment` değerini taşır. Aynı Screen masaüstü ve telefon örneklerinde farklı `viewport` ölçülerine sahip olabilir. Ölçüler tasarımcının yazdığı örnek verisidir; çalışan Screen’in geometry’sini ya da gerçek pencereye uyumunu değiştirmez. Ortam, Properties’te aynı `structure.example` değeri içinde düzenlenir.
+13. **Editor.** Örnekler bir satırın değeridir: `set(S@structure.example, …)` bütün değeri yazar. Yeni bir örneğin adı `example-<n>`'dir ([08](08-document-editor.md) §8.7). Her örneğin ayrı çizilmesi, identity'si ve yerleşimi [08](08-document-editor.md) §6.2, §9.1 ve §9.5'tedir.
 
 ## 7. Slot'lar
 

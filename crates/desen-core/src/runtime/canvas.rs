@@ -90,9 +90,10 @@ fn record(fields: Vec<(&str, Value)>) -> Value {
 /// `expand(document, root, scope)`: every root copy as a `desen::CanvasNode`, the
 /// bytes of canonical text compiled for it, 0 when the cache had it
 /// (05 §14.8 item 1), and the environment readouts the drawing read from
-/// `engine`. `engine` is the environment of the engine that calls it, which
-/// the scope's `environment` fields override one by one; without one,
-/// DEFAULT_ENVIRONMENT (08 §9.1 item 3, 07 §17).
+/// `engine`. Example fields override ambient fields, and scope fields override
+/// the example. The viewport is explicit: it never inherits the calling
+/// engine's window (08 §9.1 item 3). Other missing fields use the calling
+/// engine, or DEFAULT_ENVIRONMENT in a headless call (07 §17).
 pub(crate) fn expand(
     document: &Value,
     root: &str,
@@ -118,7 +119,9 @@ pub(crate) fn expand(
         })
         .unwrap_or_default();
     let map = |name: &str| as_record(&field(&scope, name)).cloned().unwrap_or_default();
+    let example_environment = example.as_ref().and_then(|e| e.environment.clone());
     let canvas = Canvas {
+        viewport: None,
         arguments: map("arguments"),
         states: map("states"),
         data: map("data"),
@@ -136,10 +139,6 @@ pub(crate) fn expand(
         Value::Number(x) if x >= 0.0 && x.fract() == 0.0 && x < 18_446_744_073_709_551_616.0 => x as u64,
         _ => return Err(EvalError::new("R7005", "`scope.seed` must be a whole number from 0.")),
     };
-    let mut environment = engine.cloned().unwrap_or_else(globals::default_environment);
-    let update = globals::environment_update(&field(&scope, "environment"));
-    apply_update(&mut environment, &update);
-
     let mut rt = Runtime::with_program(program.clone());
     rt.w.canvas = Some(Box::new(canvas));
     rt.w.rng = SplitMix64::new(seed);
@@ -147,11 +146,40 @@ pub(crate) fn expand(
     let mut host = NoHost;
     let mut cx = Cx { w: &mut rt.w, host: &mut host };
     let g = &mut rt.g;
+    let example_environment = match example_environment {
+        Some(value) => props::eval_at(&mut cx, g, Site::Definition(def), &value)?,
+        None => Value::None,
+    };
+    let example_update = globals::environment_update(&example_environment);
+    let update = globals::environment_update(&field(&scope, "environment"));
+    let viewport = update.viewport.or(example_update.viewport);
+    if viewport
+        .is_some_and(|v| !v.width.is_finite() || !v.height.is_finite() || v.width <= 0.0 || v.height <= 0.0)
+    {
+        return Err(EvalError::new(
+            "R7005",
+            "A drawing's viewport width and height must be finite and positive.",
+        ));
+    }
+    if let Some(canvas) = cx.w.canvas.as_mut() {
+        canvas.viewport = viewport;
+    }
+    let mut environment = engine.cloned().unwrap_or_else(globals::default_environment);
+    apply_update(&mut environment, &example_update);
+    apply_update(&mut environment, &update);
     write_environment(&mut cx, g, &environment);
     let slot = mount::add_slot(&mut cx, g, None, None, def);
     let node = tree(&mut cx, g, slot, &compiled.diagnostics);
     let reads =
-        rt.w.environment_reads.iter().copied().filter(|path| globals::from_engine(path, &update)).collect();
+        rt.w.environment_reads
+            .iter()
+            .copied()
+            .filter(|path| {
+                globals::from_engine(path, &update)
+                    && globals::from_engine(path, &example_update)
+                    && !viewport_readout(path)
+            })
+            .collect();
     Ok((node, bytes, reads))
 }
 
@@ -407,8 +435,9 @@ fn tree(cx: &mut Cx<'_>, g: &mut G, root: SlotId, checked: &[Diagnostic]) -> Val
     // Properties first: evaluating them reports the runtime diagnostics.
     let properties: Vec<Value> = entries
         .iter()
-        .map(|e| match e.thing.filter(|r| cx.w.is_mounted(*r)) {
-            Some(r) => properties(cx, g, r),
+        .enumerate()
+        .map(|(i, e)| match e.thing.filter(|r| cx.w.is_mounted(*r)) {
+            Some(r) => properties(cx, g, r, roots.binary_search(&i).is_ok()),
             None => Value::record(Record::new()),
         })
         .collect();
@@ -494,7 +523,7 @@ fn canvas_inert(path: &str) -> bool {
 
 /// A mounted thing's `properties` (08 §9.2 item 1): every leaf and mode
 /// group a source writes, by path, with its resolved value.
-fn properties(cx: &mut Cx<'_>, g: &mut G, r: ThingRef) -> Value {
+fn properties(cx: &mut Cx<'_>, g: &mut G, r: ThingRef, root: bool) -> Value {
     let program = cx.w.program.clone();
     let Some(def) = cx.w.thing(r).and_then(|t| program.def(t.def)) else {
         return Value::record(Record::new());
@@ -505,7 +534,40 @@ fn properties(cx: &mut Cx<'_>, g: &mut G, r: ThingRef) -> Value {
         if canvas_inert(leaf.path()) || def.leaves.of(leaf).is_empty() {
             continue;
         }
-        let Some(value) = props::assigned(cx, g, r, leaf, true) else { continue };
+        let Some(mut value) = props::assigned(cx, g, r, leaf, true) else { continue };
+        if root {
+            let axis = match leaf.path() {
+                "geometry.size.width" | "geometry.size.min.width" | "geometry.size.max.width" => Some(true),
+                "geometry.size.height" | "geometry.size.min.height" | "geometry.size.max.height" => {
+                    Some(false)
+                }
+                _ => None,
+            };
+            if let Some(horizontal) = axis {
+                let extent =
+                    cx.w.canvas
+                        .as_ref()
+                        .and_then(|c| c.viewport)
+                        .map(|v| if horizontal { v.width } else { v.height });
+                value = match value {
+                    Value::Symbol(ref s) if &**s == "fill" => {
+                        extent.map_or_else(|| Value::symbol("fit"), Value::Number)
+                    }
+                    Value::Length { px, pct } if pct != 0.0 => match extent {
+                        Some(extent) => Value::Number(px + pct * extent / 100.0),
+                        None => {
+                            cx.w.report(
+                                "R7005",
+                                "A relative root size needs an example or scope viewport.".to_string(),
+                                origin.clone(),
+                            );
+                            continue;
+                        }
+                    },
+                    other => other,
+                };
+            }
+        }
         match plain(cx, &value) {
             Some(value) => out.insert(Rc::from(leaf.path()), value),
             None => cx.w.report(
@@ -655,4 +717,9 @@ fn sample_value(
     locals.bind(Rc::from("arguments"), arguments.clone());
     let mut scope = Scope { cx, g, site, event: None };
     evaluate::value(value, &mut locals, &mut scope)
+}
+
+/// Viewport readouts never borrow the window of the editor drawing them.
+pub(crate) fn viewport_readout(path: &str) -> bool {
+    path.starts_with("responsive.viewport.") || path == "responsive.orientation"
 }

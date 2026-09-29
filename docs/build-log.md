@@ -4,6 +4,15 @@ MVP'nin inşası sırasında yapılanların kısa kaydı. En yeni kayıt en üst
 
 ## 2026-09-29
 
+**15:59 — MVP 1: çizilen ekranın ortamı örneğe ait.**
+- Kurucu örnek başına ekran ortamını seçti. `desen::Example.environment` type’ı, checker ve compiler desteği eklendi. `expand` önce örneğin, sonra scope’un ortamını uygular; viewport dış pencereden veya dıştaki çizimden devralınmaz.
+- `expand` kökteki `fill`, yüzdeli boyut ve min/max boyutlarını örneğin viewport’unda çözer. Child’lar kendi parent’larına göre yerleşir, kaynak geometry korunur. Viewport yokken kök `fill` `fit` olur; viewport okumaları ve yüzdeli kök boyutları R7005 bildirir. Gizli ekran boyutu veya çizimin etrafında ek katman yoktur.
+- Playground workspace ölçüsünü çizime aktarmıyor. Mevcut `empty` ve `in-use` örnekleri kendi `structure.example` değerlerinde 1200×800 masaüstü ortamını taşıyor; aynı Properties satırında düzenlenir. Gerçek çalışan editör pencereyi izlemeye devam ediyor. Yeni backend veya sunucu eklenmedi.
+- Yeni resize testi önce eski kodda kırıldı: çizim 1040×800’den 760×700’e düşüyordu. Düzeltmeyle resize ve Properties paneli altında sabit kaldı. Ayrı örnekler, scope override’ı, yüzdeler, child fill, eksik/geçersiz ortam ve iç içe çizimlerin yalıtımı da doğrulandı.
+- `sh scripts/check.sh` bütünüyle geçti: core’da 1072, playground’da 57 normal test; üç uzun arayüzden kurma testi 363,09 saniyede; WASM, macOS çapraz kontrol ve 171 JavaScript testi temiz. Editör arayüzünden yeni örnek ortamıyla kendini kurma ve tekrar kurma kanıtı korundu.
+- Sıralı release ölçümleri: seçim 5,24 ms / 16 ms, commit 42,19 ms / 50 ms, yeniden açma 21,99 ms / 100 ms. Bütçeler aynı. Tarayıcıda 1600×1000 → 1400×900 resize, Properties açıkken sabit Screen çerçevesi ve hatasız konsol doğrulandı; test viewport override’ı kaldırıldı.
+- Dil belgeleri, MVP ve kapsamı, kararlar, hata dersleri, kurucu soruları, insan kontrol listesi ve ajan notları güncellendi. Önceki canvas/content-box kararı tarihsel hata olarak işaretlendi. Düzeltme yerel `codex/page-workspaces` dalında; güncel önizleme 8004 portunda.
+
 **15:02 — MVP 1: bağımsız Template tanımı geri getirildi.**
 - Kurucu, Template'in page'den bağımsız tekrar kullanılabilir thing veya bileşim olduğunu hatırlattı. Önceki uygulamada onu page rolüne çevirmek ajanın eklediği yanlış ürün kararıydı; kurucunun talebi değildi.
 - `Package.pages` boş veya çok root'lu çalışma alanlarını, `Package.templates` ayrı `templates/<name>.dsn` tanımlarını tutuyor. Aynı adlı Page ve Template bağımsızdır. Template `structure.instance` ile kullanılır; tanımın düzenlenmesi bütün instance'larına yansır. Tanımı yeniden adlandırmak dosyayı, root'u ve instance referanslarını birlikte günceller.

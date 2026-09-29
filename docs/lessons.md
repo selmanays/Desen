@@ -2,6 +2,14 @@
 
 Yaptığım hatalardan çıkan dersler: neyi neden yanlış anladığım ve doğrusunu söyleyen kaynak. En yeni ders en üsttedir.
 
+## 2026-09-29 — Çizilen Screen’in ortamı çalışan editöre bağlandı
+
+**Ne oldu.** Uydurma sabit boyutu kaldırırken canvas’ın kullanılabilir alanını çizilen Screen’in penceresi kabul ettim. Tarayıcı boyutu ve Properties paneli hem root `fill` ölçüsünü hem responsive koşullarını değiştiriyordu. Bunu doğrulayan testler de yanlış varsayımı koruyordu.
+
+**Doğrusu.** Çalışan uygulama gerçek penceresini izler. Düzenlenen tasarımın her örneği kendi açık ekran ortamını taşır. Kurucu `structure.example.environment` modelini seçti. Canvas kökü bu ortamda çözülür; belgedeki geometry korunur. Ortamı olmayan Thing için gizli ekran ölçüsü atanmaz.
+
+**Ders.** Canlı gömülü package ile düzenleme amaçlı çizimi aynı ortam kuralına bağlama. Bağımsızlığı hem responsive okumalarında hem gerçek yerleşimde; resize ve panel açma altında test et. Aşağıdaki 28 Eylül notlarının canvas/content-box yorumu bu kararla geçersizleşmiştir; sarmalayıcı eklememe ilkesi sürer.
+
 ## 2026-09-29 — Page düzeltmesi bağımsız Template'i yanlışlıkla kaldırdı
 
 **Ne oldu.** Page ile Screen'i ayırırken template tanımlarını da page içindeki bir role çevirdim. Kurucu yalnız Page/Screen eşlemesini düzeltiyordu; bağımsız tekrar kullanılabilir Template kavramını kaldırmayı istemedi. Genel bir plan onayını bu ek ürün kararı için onay saydım.
@@ -24,7 +32,7 @@ Yaptığım hatalardan çıkan dersler: neyi neden yanlış anladığım ve doğ
 
 **Neden saptım.** Spec'te (07 §17) "canvas DEFAULT_ENVIRONMENT'ı kullanır" yazıyordu. Bir varsayılanı, bir tasarım kuralı gibi kabul ettim ve "bu değer gerçekte neyi temsil ediyor?" diye sormadım.
 
-**Doğrusunu söyleyen kural vardı.** 08 §10 madde 8: gömülü bir tasarım, onu gösteren thing'in içeriğini kendi ekranı sayar. Canvas da aynıdır: `fill` bir kök canvas alanını sıradan scroller kuralıyla doldurur, sabit boyutlu bir kök kendi boyutunda kalır, çizilen ekran da çizildiği boyutu okur. Pencere ise açıldığı ekranın kullanılabilir alanıyla açılır.
+**Doğrusunu söyleyen kural vardı.** 08 §10 madde 8: gömülü bir tasarım, onu gösteren thing'in içeriğini kendi ekranı sayar. O gün canvas’ı da aynı kabul ettim; bu yorum 29 Eylül düzeltmesiyle geçersizdir: `fill` bir kök canvas alanını sıradan scroller kuralıyla doldurur, sabit boyutlu bir kök kendi boyutunda kalır, çizilen ekran da çizildiği boyutu okur. Pencere ise açıldığı ekranın kullanılabilir alanıyla açılır.
 
 **Ders.**
 - Spec'teki bir varsayılan, bir kararın gerekçesi değildir. Gerçek bir değerin yerine duruyorsa (ekran, pencere, veri), o gerçek değer aranır.
@@ -36,7 +44,7 @@ Yaptığım hatalardan çıkan dersler: neyi neden yanlış anladığım ve doğ
 
 **Neden saptım.** Görsel bir sorunu, tasarımcının thing'inin kendi özelliklerinin canvas'ta ne anlama geldiğini sormak yerine, editöre yeni bir kavram ekleyerek çözmeye çalıştım.
 
-**Doğrusu.** Kök doğrudan canvas'a çizilir ve kendi boyutuyla yerleşir; `fill` ise onu gösteren canvas alanını doldurur (bir üstteki ders).
+**Doğrusu.** Kök doğrudan canvas'a çizilir ve kendi boyutuyla yerleşir; `fill` için güncel kural, yukarıdaki 29 Eylül dersindeki açık örnek ortamıdır.
 
 **Ders.** Canvas'ta bir sorun çıktığında önce tasarımcının thing'ine ve onun kendi özelliklerine bakılır. Editöre kutu, çerçeve ya da tasarımcının seçemeyeceği bir katman eklemek çözüm değildir.
 

@@ -249,11 +249,9 @@ fn pages_open_the_entry_and_things_have_their_identities() {
     assert_eq!(locals.get("canvases"), Some(&list(vec![])));
 }
 
-/// 08 §9.2 Scope.environment, §9.3 item 6: the canvas gives its content box
-/// as the viewport, read from the workspace thing, so a drawn screen reads
-/// the size its root is drawn at, and a new box a new size.
+/// Each drawing uses its authored example environment, independently of workspace geometry.
 #[test]
-fn the_canvas_gives_its_content_box_as_the_viewport() {
+fn the_canvas_uses_the_examples_environment_independently_of_its_content_box() {
     let screen = tree("pages/playground.dsn", SCREEN);
     let playground = thing(&screen, "playground");
     let derived = property(playground, "state.derived");
@@ -265,7 +263,7 @@ fn the_canvas_gives_its_content_box_as_the_viewport() {
         ..FakeThing::default()
     };
     env.things.push(workspace);
-    let home = "thing home\n  content.text.value: \"{self.responsive.viewport.width}x{self.responsive.viewport.height}\"\n";
+    let home = "page home\n\nthing home\n  structure.screen: true\n  structure.example: [{ name: phone, environment: { viewport: { width: 390, height: 844 } } }]\n  content.text.value: \"{self.responsive.viewport.width}x{self.responsive.viewport.height}\"\n";
     env.things[0]
         .capabilities
         .insert("data.package.files".into(), files(&[("package.dsn", MANIFEST), ("pages/home.dsn", home)]));
@@ -273,17 +271,16 @@ fn the_canvas_gives_its_content_box_as_the_viewport() {
     let shown = |env: &mut FakeEnv| {
         let locals = derive(env, derived, "canvases");
         let Some(Value::List(canvases)) = locals.get("canvases") else { panic!("the canvases") };
-        assert_eq!(canvases.len(), 1, "a root without examples is drawn once");
+        assert_eq!(canvases.len(), 1, "the root has one example");
         get_field(&get_field(&canvases[0], "properties"), "content.text.value")
     };
     assert_eq!(shown(&mut env), text("390x844"));
     env.things[1].content = Some(rect(40.0, 40.0, 960.0, 720.0));
-    assert_eq!(shown(&mut env), text("960x720"));
+    assert_eq!(shown(&mut env), text("390x844"));
 }
 
 /// 08 §9.3 item 6: the board that draws the page's root writes no size of
-/// its own: the root's size lines apply as they are, so a `fill` root fills
-/// the canvas's content box (schema/03 S3).
+/// its own: expand resolves the root's sizes against its example viewport.
 #[test]
 fn the_board_leaves_the_roots_size_to_the_root() {
     let screen = tree("pages/playground.dsn", SCREEN);

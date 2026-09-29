@@ -699,6 +699,12 @@ fn a_list_example_is_checked_like_a_scope() {
     };
     assert_eq!(codes("[{ name: a }, { name: a }]"), ["D3805"]);
     assert_eq!(codes("[{ arguments: {} }]"), ["D2406"]);
+    assert_eq!(
+        codes("[{ name: a, environment: { viewport: { width: 390, height: 844 } } }]"),
+        Vec::<&str>::new()
+    );
+    assert_eq!(codes("[{ name: a, environment: { viewport: { width: false, height: 844 } } }]"), ["D2406"]);
+    assert_eq!(codes("[{ name: a, environment: { viewport: { width: 390 } } }]"), ["D2407"]);
     assert_eq!(codes("[{ name: a, forced: { x: { appearance.fill.color: #FFFFFF } } }]"), ["D2104"]);
     assert_eq!(codes("[{ name: a, forced: { x: { interaction.pointer.hovered: 1 } } }]"), ["D2406"]);
     assert_eq!(codes("[{ name: a, arguments: none, states: none, forced: none }]"), Vec::<&str>::new());

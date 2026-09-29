@@ -11,7 +11,7 @@ Designers design in the Desen editor; a design is a package of `.dsn` files in t
 
 ## State (2026-09-29)
 
-MVP 1 and its Stage 12 layout correction are merged on `main`. The page workspace correction passed a local gate, then the founder identified a wrong product decision: templates had been folded into pages. The independent-template correction is verified locally on `codex/page-workspaces`: all gate checks, the three full UI rebuild tests and the timing budgets pass. Templates remain separate reusable definitions; pages remain empty or multi-root workspaces. Its bar, set by the founder:
+MVP 1 and its Stage 12 layout correction are merged on `main`. The page workspace correction passed a local gate, then the founder identified a wrong product decision: templates had been folded into pages. The independent-template correction is verified locally on `codex/page-workspaces`: all gate checks, the three full UI rebuild tests and the timing budgets pass. Templates remain separate reusable definitions; pages remain empty or multi-root workspaces. The subsequent viewport correction is also verified locally: each example owns its screen environment, and the editor window no longer sizes the drawing. The complete gate, three UI rebuild tests, browser resize check and release timing budgets passed. Its bar, set by the founder:
 - (a) Starting from a new empty project, only the playground's UI rebuilds the whole editor. Proven by `crates/desen-shell-web/tests/playground_rebuild*`: the playground rebuilds itself through its own UI (the current step count is printed by the test), byte for byte with `playground.desen/` apart from comments, and the rebuilt editor rebuilds itself again.
 - (b) The editor opened in itself reads like a design on a Figma canvas: every independent root shows its named examples side by side, with a selectable thing/example title (`structure.example`, 03 §6), the selection frame and the Properties panel are templates, Layers names an instance's template and dims what no example draws.
 
@@ -25,6 +25,7 @@ Known limits, each with its reason in the docs: the `in-use` example has no sele
 - New project and + Page create an empty page. + Thing adds a plain root. `structure.screen: true` marks a page root as a screen and writes no geometry or entry. Templates remain independent reusable definitions in `templates/<name>.dsn`, whose single root has `structure.template: true`. + Template creates and opens that definition; an instance references it with `structure.instance`. `set-entry` chooses a launch screen separately.
 - `place` writes finite canvas x/y coordinates in page metadata. It does not change runtime geometry. Each root has its own scope; root names are independent of page names. Root and page rename are separate operations.
 - `expand` takes the canonical root identity `pages/<page>.dsn#<thing>` or `templates/<name>.dsn#<name>` and returns a list of canvas roots, including every ordinary top-level `each` copy. A launched screen keeps its virtual runtime identity `screens/<screen>.dsn#<screen>`; that is not a source file path.
+- Each `structure.example` can carry `environment: desen::Environment`. Its viewport belongs to that example; the scope can override it. `expand` resolves root fill/percentage sizes against that viewport without editing source geometry. Never derive an authored drawing's viewport from the editor window or workspace. With no explicit viewport, root fill is fit and viewport reads/percentage root sizes report R7005. Running applications still use their real window.
 - The package reader imports legacy `screens/` files into pages; `templates/` remains canonical and separate. `format-package` emits both pages and template definitions. Template previews start at the editor presentation offset (40, 40), without authored geometry or page placement. CLI `fmt` formats files in place and does not move legacy directories. The editor's entire interface remains authored in `.dsn`; there is no editor-specific UI backend or new server.
 
 ## The founder's principles (non-negotiable)
@@ -33,7 +34,7 @@ Known limits, each with its reason in the docs: the `in-use` example has no sele
 - No test of a thing's name or role and no special case for the canvas or any editor part, in the engine or in the playground. The editor is an ordinary design.
 - Opening a project is an act of the running editor, never a static value.
 - No code whose only job is a behavior the structure already gives (for example "nothing is saved" or "a reload loses edits").
-- No invented values standing in for real ones (a fixed 1280×800 screen size was one; it is gone).
+- No invented values standing in for real ones (a fixed 1280×800 screen size was one; it is gone). An explicitly authored example viewport is design data, not a fallback for an unspecified screen.
 - No hacks or patches, also not because time or resources are short. Common needs become general language features.
 - Performance comes from the architecture, generally and automatically, never from a per-component setting or a loosened budget.
 - Read the normative spec before calling a behavior intended. No spec text may contradict another.
@@ -61,7 +62,7 @@ Before merging anything, check it against the mistakes already made (details in 
 ## Checks
 
 - Gate: `sh scripts/check.sh` (about 6 minutes on the Mac; the rebuild tests run in release on their own line).
-- Timing budgets, in release: `cargo test --release -p desen-shell-web --test playground <name> -- --ignored --nocapture` for `playground_switch_times` (≤ 16 ms), `playground_commit_times` (≤ 50 ms) and `playground_times` (reopening the playground ≤ 100 ms). The Mac measures about 4.31, 40.25 and 19.23 ms today.
+- Timing budgets, in release: `cargo test --release -p desen-shell-web --test playground <name> -- --ignored --nocapture` for `playground_switch_times` (≤ 16 ms), `playground_commit_times` (≤ 50 ms) and `playground_times` (reopening the playground ≤ 100 ms). The Mac measures about 5.24, 42.19 and 21.99 ms today.
 - macOS app: `cargo run --release -p desen-shell-macos -- --package playground.desen`.
 
 ## Shell pitfalls seen here

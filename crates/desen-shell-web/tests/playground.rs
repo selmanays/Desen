@@ -48,14 +48,14 @@ fn archive_with(extra: &[(&str, &str)]) -> Vec<u8> {
 /// `page-item`, a template with a thing inside.
 const PROBE: (&str, &str) = (
     "pages/probe.dsn",
-    "page probe\n  placements: { probe: { x: 40, y: 40 } }\n\nthing probe\n  structure.screen: true\n  geometry.size.width: 320\n  geometry.size.height: 200\n  layout.distribution.gap: 8\n  \
+    "page probe\n  placements: { probe: { x: 40, y: 40 } }\n\nthing probe\n  structure.screen: true\n  structure.example: [{ name: desktop, environment: { viewport: { width: 640, height: 480 } } }]\n  geometry.size.width: 320\n  geometry.size.height: 200\n  layout.distribution.gap: 8\n  \
      layout.distribution.padding: 8\n  appearance.fill.color: #FFFFFF\n\n  thing size\n    \
      content.text.value: \"{self.responsive.viewport.width}x{self.responsive.viewport.height}\"\n\n  \
      thing first\n    current: true\n    label: \"first\"\n    structure.instance: page-item\n\n  \
      thing second\n    label: \"second\"\n    structure.instance: page-item\n",
 );
 
-const PROBE_ROOT: &str = "pages/probe.dsn#probe";
+const PROBE_ROOT: &str = "pages/probe.dsn#probe[desktop]";
 
 /// A screen of a test package that lays out freely: 600 × 400 px, white,
 /// with a free gray `frame` at (300, 100), 200 × 200 px with 10 px of
@@ -844,14 +844,14 @@ fn clicks_on_the_canvas_select_by_levels_and_show_the_lines() {
     let name = p.drawn(PROBE_ROOT, &format!("{first}/.name"));
     p.press(name);
     assert_eq!(p.mark(), p.engine.bounds(root), "the instance's root");
-    assert_eq!(p.highlighted(&first).as_deref(), Some("true"));
+    assert_eq!(p.highlighted("pages/probe.dsn#probe/first").as_deref(), Some("true"));
     assert_eq!(p.field_value("structure.instance").as_deref(), Some("page-item"));
     p.press(name);
     assert_eq!(p.mark(), p.engine.bounds(name), "the second click entered it");
     // The edited node is the template's `name`, in another page's file.
     assert_eq!(p.field_value("content.text.value").as_deref(), Some("$label"));
     assert_eq!(p.field_value("interaction.pointer.click").as_deref(), Some("emit press"));
-    assert_eq!(p.highlighted(&first).as_deref(), Some("false"));
+    assert_eq!(p.highlighted("pages/probe.dsn#probe/first").as_deref(), Some("false"));
     // Another instance's `name` is outside the entered scope: the click is
     // back at level 0 and selects that instance's root.
     let second = format!("{PROBE_ROOT}/second");
@@ -865,25 +865,18 @@ fn clicks_on_the_canvas_select_by_levels_and_show_the_lines() {
     assert!(p.stored.is_empty(), "selecting stores nothing");
 }
 
-/// 08 §9.3 item 6: the page's root is drawn on the canvas directly, 40 px
-/// into the canvas's space, with no editor thing around it; it is a thing
-/// like any other, which a click selects. A root that fills its window
-/// fills the canvas's content box, which the drawn screen reads as its
-/// viewport too; any other size stays the root's own, and a template's
-/// root keeps its size. A click beside the root hits no drawn node and
-/// clears the selection.
+/// Roots are drawn directly, without a wrapper, in their authored example
+/// environment. Selecting a root opens its source properties.
 #[test]
 fn the_page_root_is_drawn_on_the_canvas_directly() {
     let mut p = Direct::start_with(archive_with(&[PROBE]));
     let canvas = p.engine.bounds(p.engine.find(&format!("{ROOT}/stage/workspace")).unwrap()).unwrap();
     let in_canvas = |b: desen_core::layout::Rect| (b.x - canvas.x, b.y - canvas.y, b.width, b.height);
-    // The entry screen's root fills its window: the canvas's content box,
-    // inside its 40 px of padding.
-    let (width, height) = (canvas.width, canvas.height);
+    // The entry screen fills its authored example viewport.
     let board = format!("{ROOT}/stage/workspace/board{}", key(EMPTY));
     let root = p.drawn(EMPTY, EMPTY);
     assert_eq!(p.engine.identity(root).as_deref(), Some(board.as_str()));
-    assert_eq!(in_canvas(p.engine.bounds(root).unwrap()), (40.0, 40.0, width, height));
+    assert_eq!(in_canvas(p.engine.bounds(root).unwrap()), (40.0, 40.0, 1200.0, 800.0));
     // Nothing of the editor's lies between the canvas and the drawn root.
     let under: Vec<String> = p
         .engine
@@ -900,20 +893,20 @@ fn the_page_root_is_drawn_on_the_canvas_directly() {
     assert_eq!(pixel(&p.pixels, x as u32, y as u32), [0xED, 0xED, 0xED, 255], "the canvas around the root");
 
     // The probe's root is a fixed 320 × 200 and stays so; its text reads the
-    // canvas's content box as its viewport.
+    // explicitly authored viewport.
     let row = p.page_row("probe");
     p.press(row);
     p.save("playground-probe-page");
     let root = p.drawn(PROBE_ROOT, PROBE_ROOT);
     assert_eq!(in_canvas(p.engine.bounds(root).unwrap()), (40.0, 40.0, 320.0, 200.0));
     let size = drawn_identity(PROBE_ROOT, &format!("{PROBE_ROOT}/size"));
-    assert_eq!(p.tree().node(&size).name, format!("{width}x{height}"));
+    assert_eq!(p.tree().node(&size).name, "640x480");
     // A click on the root, below its things, selects it.
     let (x, y) = p.on_canvas(40.0 + 160.0, 40.0 + 190.0);
     p.click(x, y);
     p.tick();
     assert_eq!(p.mark(), p.engine.bounds(root), "the root is selected");
-    assert_eq!(p.highlighted(PROBE_ROOT).as_deref(), Some("true"));
+    assert_eq!(p.highlighted("pages/probe.dsn#probe").as_deref(), Some("true"));
     assert_eq!(p.field_value("geometry.size.width").as_deref(), Some("320"));
     // Beside it the click hits no drawn node.
     let (x, y) = p.on_canvas(40.0 + 400.0, 40.0 + 100.0);
@@ -931,23 +924,39 @@ fn the_page_root_is_drawn_on_the_canvas_directly() {
     assert!(b.2 > 40.0 && b.2 < 120.0, "as wide as its label: {b:?}");
 }
 
+/// The authored editor example has its own screen environment.
+#[test]
+fn resizing_the_editor_and_opening_properties_preserve_the_drawn_screen() {
+    let mut p = Direct::start();
+    let size = |p: &Direct, id| {
+        let b = p.engine.bounds(id).unwrap();
+        (b.width, b.height)
+    };
+    let before = size(&p, p.drawn(EMPTY, EMPTY));
+    p.resize(1000, 700);
+    assert_eq!(size(&p, p.engine.find(ROOT).unwrap()), (1000.0, 700.0));
+    assert_eq!(size(&p, p.drawn(EMPTY, EMPTY)), before);
+    let row = p.layer_row(&thing("sidebar/pages-panel/header/title"));
+    p.press(row);
+    assert!(p.engine.find(&format!("{ROOT}/properties-panel")).is_some());
+    assert_eq!(size(&p, p.drawn(EMPTY, EMPTY)), before);
+}
+
 /// A screen of a test package whose root fills its window and shows the
 /// viewport it reads.
 const FILLING: (&str, &str) = (
     "pages/filling.dsn",
-    "page filling\n  placements: { filling: { x: 40, y: 40 } }\n\nthing filling\n  structure.screen: true\n  geometry.size: fill\n  appearance.fill.color: #FFFFFF\n\n  thing size\n    \
+    "page filling\n  placements: { filling: { x: 40, y: 40 } }\n\nthing filling\n  structure.screen: true\n  structure.example: [{ name: desktop, environment: { viewport: { width: 900, height: 600 } } }]\n  geometry.size: fill\n  appearance.fill.color: #FFFFFF\n\n  thing size\n    \
      content.text.value: \"{self.responsive.viewport.width}x{self.responsive.viewport.height}\"\n",
 );
 
-/// 08 §9.3 item 6, schema/03 S3: no screen size is invented. A root that
-/// fills its window fills the canvas's content box and reads it as its
-/// viewport, and both follow the editor's window when it is resized.
+/// Filling roots keep their own example viewport when the editor resizes.
 #[test]
-fn a_filling_root_fills_the_canvas_and_follows_the_window() {
+fn a_filling_root_uses_its_example_viewport_across_window_sizes() {
     let mut p = Direct::start_with(archive_with(&[FILLING]));
     let row = p.page_row("filling");
     p.press(row);
-    let root = "pages/filling.dsn#filling";
+    let root = "pages/filling.dsn#filling[desktop]";
     let drawn = |p: &Direct| {
         let workspace = p.engine.find(&format!("{ROOT}/stage/workspace")).unwrap();
         let canvas = p.engine.bounds(workspace).unwrap();
@@ -957,15 +966,15 @@ fn a_filling_root_fills_the_canvas_and_follows_the_window() {
         ((b.x - canvas.x, b.y - canvas.y, b.width, b.height), (canvas.width, canvas.height), text)
     };
     let (b, (width, height), text) = drawn(&p);
-    assert_eq!(b, (40.0, 40.0, width, height));
-    assert_eq!(text, format!("{width}x{height}"));
+    assert_eq!(b, (40.0, 40.0, 900.0, 600.0));
+    assert_eq!(text, "900x600");
     // A smaller window: the canvas's content box shrinks and the drawing
-    // follows it in the same frame.
+    // keeps its authored viewport.
     p.resize(1000, 700);
     let (b, (smaller, lower), text) = drawn(&p);
     assert!(smaller < width && lower < height, "the canvas shrank: {smaller}x{lower}");
-    assert_eq!(b, (40.0, 40.0, smaller, lower));
-    assert_eq!(text, format!("{smaller}x{lower}"));
+    assert_eq!(b, (40.0, 40.0, 900.0, 600.0));
+    assert_eq!(text, "900x600");
 }
 
 /// The identities of the things the canvas holds directly: the boards that
@@ -1340,30 +1349,26 @@ fn the_selection_frame_is_an_instance_of_selection_mark() {
 const FILLING_TWICE: (&str, &str) = (
     "pages/filling-twice.dsn",
     "page filling-twice\n  placements: { filling-twice: { x: 40, y: 40 } }\n\nthing filling-twice\n  structure.screen: true\n  geometry.size: fill\n  appearance.fill.color: #FFFFFF\n  \
-     structure.example: [{ name: first }, { name: second }]\n\n  thing size\n    \
+     structure.example: [{ name: first, environment: { viewport: { width: 900, height: 600 } } }, { name: second, environment: { viewport: { width: 390, height: 844 } } }]\n\n  thing size\n    \
      content.text.value: \"{self.responsive.viewport.width}x{self.responsive.viewport.height}\"\n",
 );
 
-/// 08 §9.3 item 6, §9.5 item 2, schema/03 S3: the canvas scrolls on both
-/// axes, so a `fill` root takes the canvas's content box on both, in every
-/// example: the roots stand side by side, each as wide as the content box,
-/// and the second begins past the window's edge, where panning reaches it.
-/// Each reads the content box as its viewport.
+/// Separate examples own separate viewport sizes, side by side on the canvas.
 #[test]
-fn a_filling_root_fills_the_canvas_in_each_example() {
+fn a_filling_root_has_a_separate_viewport_in_each_example() {
     let mut p = Direct::start_with(archive_with(&[FILLING_TWICE]));
     let row = p.page_row("filling-twice");
     p.press(row);
     let root = "pages/filling-twice.dsn#filling-twice";
     let canvas = p.engine.bounds(p.engine.find(&format!("{ROOT}/stage/workspace")).unwrap()).unwrap();
-    let (width, height) = (canvas.width, canvas.height);
     for (i, name) in ["first", "second"].iter().enumerate() {
         let example = format!("{root}[{name}]");
         let b = p.engine.bounds(p.drawn(&example, &example)).unwrap();
-        let x = 40.0 + i as f64 * (width + 80.0);
+        let (width, height) = if i == 0 { (900.0, 600.0) } else { (390.0, 844.0) };
+        let x = 40.0 + i as f64 * (900.0 + 80.0);
         assert_eq!((b.x - canvas.x, b.y - canvas.y, b.width, b.height), (x, 40.0, width, height), "{name}");
         let size = drawn_identity(&example, &format!("{example}/size"));
-        assert_eq!(p.tree().node(&size).name, format!("{width}x{height}"), "{name} reads the content box");
+        assert_eq!(p.tree().node(&size).name, format!("{width}x{height}"), "{name} reads its own viewport");
     }
 }
 

@@ -4,13 +4,21 @@ Kurucunun sorgulamasıyla ortaya çıkan önemli konular. Her soru neyi açığa
 
 Durumlar: **açık** (karar bekliyor), **karara bağlandı** (uygulanmadı), **uygulanıyor**, **kapandı**.
 
+## 2026-09-29 — Dış pencere neden içerideki Screen’in ölçüsünü değiştiriyor?
+
+**Soru.** Tarayıcı yeniden boyutlandırılınca canvas’taki editör tasarımının Screen’i anlık değişiyor. Bu bir ortam sızıntısı değil mi? Düzeltmeler ilgili belgelerle eşzamanlı tutuluyor mu?
+
+**Karar.** Evet, iki bağlılık vardı: workspace ölçüsü `scope.environment.viewport` olarak veriliyordu ve kökteki `fill` aynı workspace’e göre yerleşiyordu. Kurucu **örnek başına ekran ortamı** modelini seçti. `structure.example.environment` örneğin ölçüsünü taşır; gerçek uygulama gerçek pencereye uyum sağlar. Page, Screen ve Template ayrımları korunur. Ortam Properties’te örnek değeriyle düzenlenir; backend veya ek canvas katmanı gerektirmez.
+
+**Durum.** Teknik düzeltme tamamlandı. Dil, MVP, kararlar, hata dersleri ve insan kontrol listesi eşzamanlı güncellendi. Tam test kapısı, üç arayüzden yeniden kurma testi ve performans sınırları geçti. Tarayıcıda resize ve Properties açıkken sabit örnek ölçüsü doğrulandı; kurucunun elle kabulü ayrıdır. Aşağıdaki 28 Eylül canvas/content-box kararı bu yeni kararla düzeltilmiştir; gömülü canlı package’ın host alanını izlemesi ayrı bir kuraldır.
+
 ## 2026-09-29 — Template neden page'in içine taşındı?
 
 **Soru.** Template bağımsız, tekrar kullanılabilir bir thing veya thing bileşimidir. Page ile Screen'i ayırırken neden template'ler de page'lerin içine taşındı?
 
 **Düzeltme.** Template'leri page root rolüne indirgemek kurucunun istediği bir değişiklik değildi; bunu önceki plan ve uygulamaya biz ekledik. Aşağıdaki önceki kararın bu cümlesi yanlıştı. Page boş çalışma alanı olarak kalır. Template ayrı `templates/<name>.dsn` tanımıdır, kendi çalışma alanında düzenlenir ve `structure.instance` ile kullanılır. Pages ve Templates arayüzde ayrı listelenir. Template önizlemesi editörde (40, 40) sunum konumundan başlar; bunun için tanıma geometry veya page placement yazılmaz.
 
-**Durum.** Uygulanıyor; önceki değişikliğin üstüne düzeltme yapılıyor. Önceki test sonuçları bu yeni düzeltmenin kanıtı sayılmaz.
+**Durum.** Bağımsız Template düzeltmesi yerelde tamamlandı; kapı testleri, üç tam arayüzden kurma testi ve performans sınırları geçti. Kurucu görünümün iyileştiğini doğruladı.
 
 ## 2026-09-29 — Page neden otomatik bir screen yaratıyor?
 
@@ -20,7 +28,7 @@ Durumlar: **açık** (karar bekliyor), **karara bağlandı** (uygulanmadı), **u
 
 Editörün bütün arayüzü ve etkileşimi `.dsn` tasarımıyla kurulur. Ayrı bir editör backend'i veya sunucusu yapılmıyor. Parser, checker, runtime, schema ve bütün Desen editörlerinin kullanabildiği typed komutlar genel engine altyapısıdır. Playground'a özel Rust/JavaScript arayüz veya iş akışı eklenmez.
 
-**Durum.** Uygulanıyor; kurucu planı ve uygulamayı onayladı. Dil/belge modeli, komutlar, canvas, playground ve kendini kurma kanıtı birlikte güncelleniyor.
+**Durum.** Page/Screen ayrımı yerelde uygulandı ve doğrulandı. Template’i page’e dönüştüren ek karar aynı gün geri alındı; yukarıdaki Template kaydı güncel durumu anlatır.
 
 ## 2026-09-29 — Araç çubuğundaki Delete düğmesi nereden çıktı?
 
@@ -40,7 +48,7 @@ Editörün bütün arayüzü ve etkileşimi `.dsn` tasarımıyla kurulur. Ayrı 
 - Kurucu haklıydı. Çalışırken zaten öyleydi; uydurma değer canvas'a (önizleme ortamı) ve macOS penceresinin ilk açılışına girmişti. Spec'teki bir varsayılan tasarım kuralı sanılmıştı ([lessons.md](lessons.md)).
 - Doğru kural 08'de gömülü paketler için zaten vardı: bir tasarım, onu gösteren kutuyu kendi ekranı sayar.
 
-**Durum.** Kapandı. `fill` bir kök canvas'ın iç kutusunu sıradan scroller kuralıyla dolduruyor; çizilen ekran bu ölçüyü genel `geometry.space.content` okumasıyla alıyor; kutunun güvenli alanı yok. macOS penceresi açıldığı ekranın kullanılabilir alanıyla açılıyor. 1280×800 sadece ekranı olmayan koşularda (testler) kaldı.
+**Eski durum; 29 Eylül kararıyla düzeltildi.** `fill` bir kök canvas'ın iç kutusunu sıradan scroller kuralıyla dolduruyor; çizilen ekran bu ölçüyü genel `geometry.space.content` okumasıyla alıyor; kutunun güvenli alanı yok. macOS penceresi açıldığı ekranın kullanılabilir alanıyla açılıyor. 1280×800 sadece ekranı olmayan koşularda (testler) kaldı.
 
 ## 2026-09-28 — Desen arayüzü Desen editöründe kurulabiliyor mu?
 

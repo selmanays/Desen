@@ -287,6 +287,7 @@ pub struct Def {
 #[derive(Debug, Clone)]
 pub struct Example {
     pub name: Option<Rc<str>>,
+    pub environment: Option<Value>,
     pub arguments: Option<Value>,
     pub states: Option<Value>,
     pub forced: Option<Value>,
@@ -297,7 +298,13 @@ pub struct Example {
 /// reaches here (08 §11.1 item 1).
 fn examples(value: &Value) -> Vec<Example> {
     let Some(items) = list_items(value) else {
-        return vec![Example { name: None, arguments: Some(value.clone()), states: None, forced: None }];
+        return vec![Example {
+            name: None,
+            environment: None,
+            arguments: Some(value.clone()),
+            states: None,
+            forced: None,
+        }];
     };
     items
         .iter()
@@ -309,6 +316,7 @@ fn examples(value: &Value) -> Vec<Example> {
                     Some(Value::Symbol(name)) => Some(name),
                     _ => None,
                 },
+                environment: get("environment"),
                 arguments: get("arguments"),
                 states: get("states"),
                 forced: get("forced"),

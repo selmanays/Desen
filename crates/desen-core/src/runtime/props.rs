@@ -903,6 +903,12 @@ fn id_index(cx: &mut Cx<'_>, g: &mut G) -> EvalResult<Value> {
 
 /// A global readout (schema/00 §10.9).
 pub(crate) fn global(cx: &mut Cx<'_>, g: &mut G, path: &'static str) -> EvalResult<Value> {
+    if super::canvas::viewport_readout(path) && cx.w.canvas.as_ref().is_some_and(|c| c.viewport.is_none()) {
+        return Err(crate::eval::EvalError::new(
+            "R7005",
+            "A viewport read needs an example or scope environment.viewport.",
+        ));
+    }
     match path {
         "data.schema.entries" => {
             let entries = cx.w.schema_entries.get_or_insert_with(super::globals::schema_entries);

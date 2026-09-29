@@ -982,14 +982,14 @@ Her komut parametresinin değeri, engine'in o anki belgeden ve `data.schema`'dan
    - Uncontrolled bir bind leaf default'unu, controlled bir bind leaf ifadesinin değerini alır ([schema/00](schema/00-model.md) §9.4).
    - `@name` ve `@{e}` açılan ağacın node'larına çözülür; `.$x` bir node'un state'ini aynı kurallarla okur.
    - `var()` root'ta `scope.modes` ile, ağaç boyunca değerlendirilen `state.mode` satırlarıyla çözülür ([04](04-state-data-contract.md) §7).
-   - `responsive.*` ve `system.window.*` readout'ları `scope.environment`'ı, `expand`'i çağıran engine'in kendi environment'ı üzerine, alan alan birleştirip okur: editor'de bu, editor'ün çalıştığı cihazın environment'ıdır. Çağıran bir engine yoksa (headless çağrılar, testler) `DEFAULT_ENVIRONMENT` üzerine birleştirir ([07](07-runtime.md) §17). Çizim, engine'in environment'ından sadece okuduğu alanlara bağlıdır: onlardan biri değişince çizim de değişir; okumadığı bir alanın değişmesi, örneğin tasarımcı yazmaya başlayınca `responsive.input.modality`, onu yeniden açmaz.
-   - `scope.environment.viewport` bir kutu için verilir ve kutunun kendi safe-area'sı yoktur: `safe-area`'sını vermeyen bir viewport'un inset'leri sıfırdır, cihazınkiler gelmez. Viewport vermeyen bir scope'ta çizim `expand`'i çağıran engine'in viewport'unu ve inset'lerini okur (editor'de cihazınki). Embedded package'lar da aynı kuralla okur (§10 madde 8).
+   - `responsive.*` ve `system.window.*` için önce örneğin `environment` alanı, sonra `scope.environment` uygulanır; scope’un verdiği alan kazanır. Viewport dışındaki eksik alanlar çağıran engine’den, engine yoksa `DEFAULT_ENVIRONMENT`’tan gelir ([07](07-runtime.md) §17). Çizim bu ortamın yalnız okuduğu ve açıkça ezilmemiş alanlarının değişimini izler.
+   - **Bağımsız ekran ortamı.** Viewport sadece örneğin `environment.viewport` alanından veya `scope.environment.viewport` override’ından gelir. Dış editörün penceresi, canvas alanı veya dıştaki çizim örtük viewport değildir. Genişlik ve yükseklik sonlu ve pozitif olmalıdır; aksi hâlde `expand` R7005 verir. `safe-area` verilmezse inset’ler sıfırdır. Viewport belirtilmemişken `responsive.viewport.*` veya `responsive.orientation` okumak R7005 verir; engine varsayılanından ekran ölçüsü üretilmez.
    - `now()` `scope.now`'dur. `uid()`, `scope.seed`'den, açılış sırasıyla ilerleyen deterministik bir dizidir.
    - Handler'lar, trigger'lar, handle teslimleri, timer'lar, lifecycle event'leri ve motion hiç çalışmaz.
 4. **Başarısızlık.** Runtime'da başarısız olan bir ifadenin leaf'i schema default'unu alır. `expr`, handle, source ya da function olan bir değer `properties`'e girmez (R7015).
 5. **Diagnostic'ler.** Bir node'un `diagnostics`'i kaynak node'unun check diagnostic'lerini (D6203 ve D3804 dahil) ve o node değerlendirilirken oluşan runtime diagnostic'lerini tutar ([10](10-diagnostics.md) §4).
 6. **Hatalı belgeler** §11.1'deki gibi derlenir.
-7. **İç içe canvas'lar.** Bir canvas'ta değerlendirilen `expand` bir canvas daha açar; onu çağıran engine dıştaki çizimdir, bu yüzden eksik environment alanları dıştaki çizimin environment'ını alır (madde 3). En çok EMBED_DEPTH canvas iç içe açılır; daha derin bir `expand` R7213 ile başarısız olur ve o canvas hiçbir şey göstermez ([07](07-runtime.md) §16).
+7. **İç içe canvas'lar.** Bir canvas'ta değerlendirilen `expand` bir canvas daha açar; onu çağıran engine dıştaki çizimdir, viewport dışındaki eksik environment alanları dıştaki çizimden gelir; her iç çizim kendi açık viewport’unu kullanır (madde 3). En çok EMBED_DEPTH canvas iç içe açılır; daha derin bir `expand` R7213 ile başarısız olur ve o canvas hiçbir şey göstermez ([07](07-runtime.md) §16).
 
 ### 9.2 `Scope` ve `CanvasNode`
 
@@ -1005,7 +1005,7 @@ type CanvasNode key id
   diagnostics: list<desen::Diagnostic>
 
 type Scope
-  environment: desen::Environment // partial; missing fields take the calling engine's environment (§9.1 item 3)
+  environment: desen::Environment // örnek ortamını ezer; viewport örtük olarak devralınmaz (§9.1 madde 3)
   modes: map<symbol>
   arguments: map<any> // root parameters by name, without $
   example: symbol? // the root's example to draw, by name; none: its main example (§9.1 item 1)
@@ -1018,6 +1018,7 @@ type Scope
 
 type Example
   name: symbol // unique among the root's examples (D3805)
+  environment: desen::Environment? // örneğin ekran ortamı
   arguments: map<any>? // the root's parameters by name, without $
   states: map<any>? // "<path>@state.local:$x" → value; the path as in 03 §6 item 6
   forced: map<map<any>>? // "<path>" or "*" → readout path → value
@@ -1052,7 +1053,7 @@ thing node-view
 3. `existence.enabled: false` node'ları focus alamaz, düzenlenemez, seçilemez ve sürüklenemez yapar ([06](06-behavior.md) §4.11). Tasarımın input'ları, scroller'ları ve convention'ları canvas'ta çalışmaz.
 4. `interaction.pointer.passthrough: true` pointer girdisini, hover'ı ve cursor'ı node'ların altındaki canvas yüzeyine bırakır ([schema/03](schema/03-interaction-input.md)).
 5. `fixed` bir node canvas'ta `absolute` çizilir; editor'ün panellerini örtmez. `sticky` bir node `relative` çizilir; en yakın scroller'ı editor'ün canvas'ı olabileceği için ona yapışmaz ([schema/01](schema/01-geometry-layout.md) G9).
-6. Page'in her üst düzey thing'i, her örneği için, canvas'a doğrudan çizilir; etrafında editöre ait bir kutu yoktur ve seçilebilir bir thing'dir. Root'un kendi boyut satırları olduğu gibi uygulanır: `fill` bir root penceresini doldurur ve canvas'ta pencere, root'u gösteren canvas thing'inin content box'ıdır. Bu, sıradan scroller kuralıdır: kaydırılan bir eksende içeriğin `fill`'i scroller'ın content box'ına göre çözülür ([schema/03](schema/03-interaction-input.md) S3). Editor aynı kutunun boyutunu `scope.environment.viewport` olarak verir ve onu bir geometry readout'uyla okur (`geometry.space.content`, [schema/01](schema/01-geometry-layout.md)); böylece çizilen ekran çizildiği boyutu okur ve kutu değişince onu izler. Root'un kendi boyutu `fill` değilse olduğu gibi kalır.
+6. Her üst düzey thing, her örneği için, canvas’a doğrudan çizilir; etrafında editöre ait bir kutu yoktur. `expand` kökün `geometry.size.width/height` değerlerindeki `fill`’i açık örnek/scope viewport’unun ilgili ölçüsüne çözer. Kök boyutunun ve min/max boyutlarının yüzdeli uzunlukları da aynı ortamda çözülür; sabit boyutlar korunur. Viewport yoksa kök `fill` sınırsız tasarım alanında `fit` olur; yüzdeli kök boyutu R7005 verir ve ilgili leaf varsayılanını alır. Child’ların `fill` ve yüzdeleri kendi parent’larına göre yerleşir. Kaynak geometry değiştirilmez; sadece `CanvasNode.properties` çizim için çözülür. Böylece tarayıcı boyutu, Properties paneli, pan veya zoom örneğin ekran ortamını değiştirmez. Çalışan uygulamanın kökü gerçek pencereye göre yerleşmeye devam eder.
 7. Canvas böylece düzenleme modundadır: thing'ler property'lerine göre görünür ama hiçbir davranışları çalışmaz, ve tasarımın property'leri editor'ün kendi arayüzünü etkilemez.
 
 ### 9.4 Canvas'ta seçim

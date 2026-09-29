@@ -782,6 +782,13 @@ impl Checker<'_> {
                         Value::Symbol(name) => names.push(name.clone()),
                         _ => self.report("D2406", "An example's `name` is a name.", At::Value(v)),
                     },
+                    "environment" => {
+                        self.expr(
+                            v,
+                            Some(&Type::optional(Type::Named(crate::types::TypeName::engine("Environment")))),
+                            &cx,
+                        );
+                    }
                     "arguments" if v.is_none() => {}
                     "arguments" => match record_entries(v) {
                         Some(entries) => self.example_arguments(&entries, site, &cx),

@@ -172,7 +172,10 @@ const ENGINE_TYPE_TEXTS: &[(&str, &str)] = &[
          seed: number }",
     ),
     // A root's named example (08 §9.2, 03 §6).
-    ("Example", "{ name: symbol, arguments: map<any>?, states: map<any>?, forced: map<map<any>>? }"),
+    (
+        "Example",
+        "{ name: symbol, environment: Environment?, arguments: map<any>?, states: map<any>?, forced: map<map<any>>? }",
+    ),
 ];
 
 /// The engine types declared with a key (05 §3.3 item 4): name and key field.
