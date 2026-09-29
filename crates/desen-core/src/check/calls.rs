@@ -61,8 +61,11 @@ impl<'a> Checker<'a> {
         let Some(overloads) = entry.ty.and_then(super::sig::signatures) else { return Type::Any };
         let tree = entry.path.starts_with("logic.functions.data.tree-");
         let errors = self.out.iter().filter(|d| d.is_error()).count();
-        let (ty, form) = self.overloads_with(at, function, &overloads, args, expected, cx, tree);
+        let (ty, form, unknown) = self.overloads_with(at, function, &overloads, args, expected, cx, tree);
         self.record_call(at, form.map(|form| CallStatics { form, result: ty.clone() }));
+        if unknown {
+            return Type::Any;
+        }
         // Only a well-typed call is evaluated.
         if self.quiet == 0 && self.out.iter().filter(|d| d.is_error()).count() > errors {
             return ty;
@@ -80,11 +83,18 @@ impl<'a> Checker<'a> {
         expected: Option<&Type>,
         cx: &Cx,
     ) -> Type {
-        self.overloads_with(at, what, overloads, args, expected, cx, false).0
+        let (ty, _, unknown) = self.overloads_with(at, what, overloads, args, expected, cx, false);
+        if unknown { Type::Any } else { ty }
     }
 
     /// Chooses the overload of a call (05 §14.2 item 3) and types the
-    /// call; returns its type and the chosen form's index.
+    /// call; returns its type, the chosen form's index and whether the
+    /// type depends on an argument whose `any` may stand for an unresolved
+    /// node: another form with another result also takes the arguments,
+    /// or the argument's parameter shares a bound type variable with the
+    /// result. Such a call
+    /// is typed by the chosen form for the evaluator, and is `any` to its
+    /// checks (10 §2.5 item 4).
     #[allow(clippy::too_many_arguments)]
     fn overloads_with(
         &mut self,
@@ -95,7 +105,7 @@ impl<'a> Checker<'a> {
         _expected: Option<&Type>,
         cx: &Cx,
         tree: bool,
-    ) -> (Type, Option<usize>) {
+    ) -> (Type, Option<usize>, bool) {
         // A lambda where no form takes a function is D2604 (05 §14.4).
         for (i, arg) in args.iter().enumerate() {
             let fits = overloads.iter().any(|o| {
@@ -113,21 +123,22 @@ impl<'a> Checker<'a> {
                         self.expr(arg, None, cx);
                     }
                 }
-                return (Type::Any, None);
+                return (Type::Any, None, false);
             }
         }
         // Plain arguments are typed once; lambdas after an overload is chosen.
         let before = self.unresolved;
-        let arg_types: Vec<Option<Type>> = args
-            .iter()
-            .map(|a| {
-                if is_lambda(a) || matches!(a, Value::Symbol(_)) {
-                    None
-                } else {
-                    Some(self.expr(a, None, cx))
-                }
-            })
-            .collect();
+        let mut unknown = vec![false; args.len()];
+        let mut arg_types: Vec<Option<Type>> = Vec::with_capacity(args.len());
+        for (i, a) in args.iter().enumerate() {
+            if is_lambda(a) || matches!(a, Value::Symbol(_)) {
+                arg_types.push(None);
+            } else {
+                let (ty, unresolved) = self.operand(a, cx);
+                unknown[i] = unresolved;
+                arg_types.push(Some(ty));
+            }
+        }
         // Lambda parameters typed from arguments that met an unresolved
         // node may stand for it.
         let args_unresolved = self.unresolved != before;
@@ -137,8 +148,20 @@ impl<'a> Checker<'a> {
                 continue;
             }
             if let Some(vars) = self.try_overload(overload, args, &arg_types, tree, &mut lit_error, cx) {
+                let depends = unknown.iter().enumerate().any(|(i, &u)| {
+                    u && matches!(overload.param(i).map(|p| &p.ty), Some(SigType::Plain(p))
+                        if shares_bound_var(p, &overload.result, &vars))
+                });
+                let result = subst(&overload.result, &vars);
+                let ambiguous = unknown.contains(&true)
+                    && overloads[form + 1..].iter().any(|other| {
+                        other.accepts_count(args.len())
+                            && self
+                                .try_overload(other, args, &arg_types, tree, &mut false, cx)
+                                .is_some_and(|v| subst(&other.result, &v) != result)
+                    });
                 let ty = self.finish_call(at, overload, args, &arg_types, vars, args_unresolved, cx);
-                return (ty, Some(form));
+                return (ty, Some(form), depends || ambiguous);
             }
         }
         if lit_error {
@@ -179,7 +202,7 @@ impl<'a> Checker<'a> {
                 self.lambda(arg, params, body, &[Type::Any, Type::Number], None, true, cx);
             }
         }
-        (Type::Any, None)
+        (Type::Any, None, false)
     }
 
     /// Whether `overload` accepts the arguments; binds type variables.
@@ -480,6 +503,33 @@ fn has_vars(ty: &Type) -> bool {
         Type::Record(fields) => fields.iter().any(|f| has_vars(&f.ty)),
         Type::Union(members) => members.iter().any(has_vars),
         _ => false,
+    }
+}
+
+/// Whether `param` and `result` share a type variable that `vars` binds.
+fn shares_bound_var(param: &Type, result: &Type, vars: &Vars) -> bool {
+    let mut names = Vec::new();
+    collect_vars(param, &mut names);
+    let mut in_result = Vec::new();
+    collect_vars(result, &mut in_result);
+    names.iter().any(|n| in_result.contains(n) && vars.map.contains_key(*n))
+}
+
+fn collect_vars<'t>(ty: &'t Type, out: &mut Vec<&'t str>) {
+    if let Some(var) = type_var(ty) {
+        out.push(var);
+        return;
+    }
+    match ty {
+        Type::List(i)
+        | Type::Map(i)
+        | Type::Optional(i)
+        | Type::Source(i)
+        | Type::Handle(i)
+        | Type::Stream(i) => collect_vars(i, out),
+        Type::Record(fields) => fields.iter().for_each(|f| collect_vars(&f.ty, out)),
+        Type::Union(members) => members.iter().for_each(|m| collect_vars(m, out)),
+        _ => {}
     }
 }
 

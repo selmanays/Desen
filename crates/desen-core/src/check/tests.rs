@@ -1068,6 +1068,9 @@ fn check_value_reports_panel_errors() {
     let cases = [
         ("appearance.fill.color", "12", "D2406"),
         ("appearance.fill.color", "red", "D2406"),
+        ("appearance.fill.color", "#0D99FZ", "D0013"),
+        ("content.text.value", "12", "D2406"),
+        ("geometry.position", "diagonal", "D2406"),
         ("geometry.size.width", "\"wide\"", "D2406"),
         ("layout.distribution.padding", "-5", "D2108"),
         ("existence.opacity", "2", "D2108"),
@@ -1097,6 +1100,15 @@ fn check_value_reports_panel_errors() {
         ("state.local", "{ $p: desen::Point = { x: 1 } }", "D2407"),
         ("state.local", "{ $a: list<none> = [] }", "D2402"),
         ("state.local", "{ $a: { b: none }? }", "D2402"),
+        // What holds whatever the names' types are (05 §15.9).
+        ("appearance.fill.color", "$a ?? 12", "D2406"),
+        ("geometry.position", "$a ?? diagonal", "D2406"),
+        ("content.text.value", "trim($a) + 1", "D2501"),
+        ("content.text.value", "slice($a, 0, \"x\")", "D2601"),
+        ("existence.visible", "count($a) > \"b\"", "D2501"),
+        ("geometry.size.width", "count($a ?? []) + \"b\"", "D2501"),
+        ("content.text.value", "$a ?? (1 + \"b\")", "D2501"),
+        ("interaction.pointer.click", "set $a = trim(1)", "D2601"),
     ];
     for (key, source, code) in cases {
         let codes = value_codes(key, source);
@@ -1526,5 +1538,34 @@ fn the_check_cache_tells_documents_apart() {
         for package in [pair[0], pair[1], pair[0]] {
             assert_eq!(&*crate::check::checked(package).0, check_package(package).as_slice());
         }
+    }
+}
+
+/// 05 §15.9: `check-value` reports no diagnostic that follows from a
+/// name's unknown type. A type computed from a name (`??`, an operator, a
+/// call whose form or type variable the name decides) is unknown too.
+#[test]
+fn check_value_reports_nothing_from_a_name_type() {
+    for (key, source) in [
+        // The playground's own lines.
+        (
+            "state.derived",
+            "{ $texts = to-map(concat(entries($edited.arguments ?? {}), entries($edited.properties ?? {})), $e -> $e.key, $e -> format-value($e.key, $e.value.value, true)) }",
+        ),
+        (
+            "input.commit",
+            "if not starts-with($parsed.key, \"{$key}{slice($form, 0, 1)}\") then set $open = true",
+        ),
+        ("content.text.value", "\"{$a ?? [1]}\""),
+        ("content.text.value", "\"{$a.b ?? []}\""),
+        ("content.text.value", "slice($a, 0, 1)"),
+        ("content.text.value", "\"{first(concat($a, [1]))}\""),
+        ("geometry.size.width", "count(entries(@x.state ?? {}))"),
+        ("motion.transition.duration", "$d * 2"),
+        ("motion.transition.duration", "max($d, 1) * 2"),
+        ("content.text.value", "event.value + 1"),
+    ] {
+        let codes = value_codes(key, source);
+        assert!(codes.is_empty(), "{key}: {source}: {codes:?}");
     }
 }

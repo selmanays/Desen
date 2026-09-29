@@ -1215,6 +1215,11 @@ impl Checker<'_> {
             }
             return expected.cloned().unwrap_or(Type::Any);
         }
+        // An operand that may stand for an unresolved node decides the
+        // result with its own type (10 §2.5 item 4).
+        if a_unresolved || b_unresolved {
+            return Type::Any;
+        }
         if a == Type::Any {
             return self.any_operand(op, &b);
         }
@@ -1406,13 +1411,18 @@ impl Checker<'_> {
         expected: Option<&Type>,
         cx: &Cx,
     ) -> (Type, bool) {
-        let a = self.expr(left, None, cx);
+        let (a, a_unresolved) = self.operand(left, cx);
         if a == Type::Any {
             let b = self.expr(right, expected, cx);
             // 05 §12 item 3: the result has `b`'s type, so a present `a` is
             // cast to it.
             let cast = (b != Type::Any).then(|| b.clone());
             self.record_coalesce(at, cast);
+            // An `a` that may stand for an unresolved node has a type of its
+            // own, which the result takes (10 §2.5 item 4).
+            if a_unresolved {
+                return (Type::Any, true);
+            }
             return (if b == Type::Any { expected.cloned().unwrap_or(Type::Any) } else { b }, true);
         }
         if !a.is_optional() {
