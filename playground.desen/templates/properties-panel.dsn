@@ -1,6 +1,7 @@
-// The Properties panel: the edited thing's Name row, then its rows (schema/00 §17), each a property-row keyed by its
-// key text (08 §3.2), so a new selection keeps the rows. What a row asks for is the host's work: the panel passes the
-// Name row's command up as rename, another row's as edit with the row's id, and a key row's pending key as pending.
+// The Properties panel: the edited thing's Name row, then its rows (schema/00 §17), each keyed by its key text (08
+// §3.2), so a new selection keeps the rows; all of them are property-rows. What a row asks for is the host's work: the
+// panel passes the Name row's command up as rename, another row's as edit with the row's id, and a key row's pending
+// key as pending.
 
 thing properties-panel
   geometry.size.width: 320
@@ -16,7 +17,7 @@ thing properties-panel
   // $name is the edited thing's name and $renamed what the Name row renames: the thing, or its page by its file. $rows
   // are the rows, each by its id: its key text, or a key row's path and key form. $subject is the edited thing, $texts
   // its arguments' and lines' canonical texts by key, and $taken its written keys and pending ones. $refusal is why the
-  // host refused a row's last command, for that row's id; none for the Name row.
+  // host refused a row's last command, with that row's id as its key; the Name row's key is none.
   structure.parameters: {
     $name: text = "",
     $refusal: { key: text?, message: text }?,
@@ -27,7 +28,8 @@ thing properties-panel
     $texts: map<text> = {},
   }
   // The sample project's featured card as the editor shows it selected, some of its rows left out: its argument, some
-  // lines, a key row, and a line whose command was refused with the text it was refused for.
+  // lines, a key row, and a line whose command was refused with the text it was refused for. That text is given as the
+  // row's shown text, as a row's input is closed to the panel's example; nothing stores it.
   structure.example: [
     {
       name: selected,

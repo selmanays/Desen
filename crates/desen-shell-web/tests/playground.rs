@@ -2408,7 +2408,7 @@ impl Direct {
 fn new_project_opens_an_app_with_one_empty_entry_screen() {
     let mut p = Direct::start();
     let key_row = "events.on.<custom-event>";
-    p.select(&thing("properties-panel"));
+    p.select(&thing("sidebar"));
     p.enter(key_row, ".press");
     assert_eq!(p.row_value("events.on.press").as_deref(), Some(""), "a pending row");
     p.new_project("desen/demo");

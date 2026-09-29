@@ -27,7 +27,7 @@ thing property-row
   events.custom: [pend: { key: text }, run: { command: desen::Command }]
   structure.template: true
   // $refusal is why the host refused the row's last command; the text it was refused for stays in the input, and the
-  // reason shows while it does. For a name row, $key is the row's label. For a key row, $key is the path, $form the
+  // reason shows while it does. A row mounted with a refusal shows it under its shown text. For a name row, $key is the row's label. For a key row, $key is the path, $form the
   // key form its input takes and $taken the keys the subject already has, written or pending.
   structure.parameters: {
     $form: text = "",
