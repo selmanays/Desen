@@ -1010,6 +1010,36 @@ fn a_layers_row_selects_the_thing_in_the_first_example() {
     assert_eq!(p.mark(), p.engine.bounds(p.drawn(&off, &off)), "the root of the first example");
 }
 
+/// 08 §8.2 item 5, §9.5 item 4: a command keeps the selection in the
+/// example it was made in. A row's command keeps the selected node; a
+/// rename follows it under its new identity there, not in the first
+/// example.
+#[test]
+fn a_command_keeps_the_selection_in_its_example() {
+    let mut p = Direct::start_with(archive_with(&[CHIP]));
+    let row = p.page_row("chip");
+    p.press(row);
+    let on = format!("{CHIP_ROOT}[on]");
+    let label = p.drawn(&on, &format!("{on}/label"));
+    p.press(label);
+    p.assign("content.text.size", "20");
+    let label = p.drawn(&on, &format!("{on}/label"));
+    assert_eq!(p.mark(), p.engine.bounds(label), "a row keeps the label of `on`");
+    p.rename("caption");
+    let caption = p.drawn(&on, &format!("{on}/caption"));
+    assert_eq!(p.mark(), p.engine.bounds(caption), "the renamed label, still in `on`");
+    assert_eq!(p.highlighted(&format!("{CHIP_ROOT}/caption")).as_deref(), Some("true"));
+    // The root of `on`, renamed with its page.
+    let root = p.drawn(&on, &on);
+    let b = p.engine.bounds(root).unwrap();
+    p.click((b.x + 3.0) as f32, (b.y + 3.0) as f32);
+    p.tick();
+    assert_eq!(p.mark(), p.engine.bounds(root));
+    p.rename("badge");
+    let badge = "templates/badge.dsn#badge[on]";
+    assert_eq!(p.mark(), p.engine.bounds(p.drawn(badge, badge)), "the renamed root, still `on`");
+}
+
 /// 08 §9.4, criterion (d) of the MVP 1 plan: the selection frame is an
 /// ordinary instance of the `selection-mark` template, whose own page shows
 /// its examples. It is there only while a canvas node is selected, and its
@@ -1035,7 +1065,9 @@ fn the_selection_frame_is_an_instance_of_selection_mark() {
     p.select(&thing("stage/overlay/selection"));
     assert_eq!(p.field_value("structure.instance").as_deref(), Some("selection-mark"));
     assert_eq!(p.row_value("box").as_deref(), Some("$box ?? rect(0, 0, 0, 0)"));
-    assert!(p.engine.find(&frame).is_none(), "a document thing has no frame");
+    assert_eq!(p.highlighted(&thing("stage/overlay/selection")).as_deref(), Some("true"));
+    assert!(p.engine.find(&frame).is_none(), "the drawn editor's `selection` is not mounted: no frame");
+    assert_eq!(p.mark(), None);
 }
 
 /// A screen of a test package whose root fills its window, with two
