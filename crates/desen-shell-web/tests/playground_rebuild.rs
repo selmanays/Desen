@@ -30,6 +30,8 @@ mod notes;
 mod oracle;
 #[path = "playground_rebuild/script.rs"]
 mod script;
+#[path = "playground_rebuild/short_run.rs"]
+mod short_run;
 #[path = "playground_rebuild/ui.rs"]
 mod ui;
 
@@ -420,6 +422,91 @@ fn commit(session: &mut playground_scenario::Session, row: &str, text: &str) {
     session.tick();
 }
 
+/// The human short run, cut from S once for the tests of this file.
+fn short() -> &'static short_run::ShortRun {
+    static SHORT: OnceLock<short_run::ShortRun> = OnceLock::new();
+    SHORT.get_or_init(|| short_run::cut(steps(), answer_key()))
+}
+
+const HUMAN_RUN: &str = "docs/mvp1-human-run.md";
+const OPEN: &str = "<!-- short-run: generated, do not edit -->\n";
+const CLOSE: &str = "<!-- /short-run -->\n";
+
+/// The short run is cut from S and does what the checklist says, from the
+/// editor at launch: every step is done; `tool-button.dsn` is K's, notes
+/// aside; each thing of the toolbar has K's lines but the ones left out;
+/// and the checklist in docs/mvp1-human-run.md is this run's. Set
+/// `DESEN_WRITE_HUMAN_RUN=1` to write the checklist there.
+#[test]
+fn the_human_short_run_is_cut_from_the_script() {
+    let run = short();
+    let mut ui = Ui::launch(answer_key());
+    for (i, step) in run.steps.iter().enumerate() {
+        let outcome = step.act.perform(&mut ui);
+        assert_eq!(outcome, Outcome::Done, "step {}. {}", i + 1, step.act.describe());
+    }
+    assert!((40..=80).contains(&run.steps.len()), "{} steps", run.steps.len());
+    let (expected, _) = oracle::expected(answer_key());
+    let files = oracle::format_package(&ui.document);
+    let path = "templates/tool-button.dsn";
+    assert!(files[path] == expected[path], "{path} is K's");
+    let key = AnswerKey::new(answer_key());
+    let built = ui.package();
+    let file = "screens/playground.dsn";
+    let (ours, theirs) = (ui::tree_of(&built, file).unwrap(), ui::tree_of(key.package(), file).unwrap());
+    let ours = ui::things(ours, file);
+    let mut toolbar = 0;
+    for (id, _, thing) in
+        ui::things(theirs, file).into_iter().filter(|(id, ..)| id.starts_with(short_run::SCOPE[1]))
+    {
+        toolbar += 1;
+        let (_, _, rebuilt) = ours.iter().find(|(i, ..)| *i == id).unwrap_or_else(|| panic!("{id} is built"));
+        let lines = |t: &desen_core::syntax::document::Thing, skip: bool| -> Vec<String> {
+            t.properties
+                .iter()
+                .map(|(k, m)| format!("{id}@{k}: {}", ui::shown(k, &m.value)))
+                .filter(|l| !skip || !run.left_out.iter().any(|(out, _)| out == l))
+                .collect()
+        };
+        assert_eq!(lines(rebuilt, false), lines(thing, true), "the lines of {id}");
+    }
+    assert_eq!(toolbar, 4, "the toolbar and its three buttons");
+    assert!(!run.left_out.is_empty());
+    let block = short_run::checklist(run);
+    let doc_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").join(HUMAN_RUN);
+    let doc = std::fs::read_to_string(&doc_path).unwrap();
+    let start = doc.find(OPEN).expect("the checklist's opening marker") + OPEN.len();
+    let end = doc.find(CLOSE).expect("the checklist's closing marker");
+    let written = format!("\n{block}\n");
+    if std::env::var_os("DESEN_WRITE_HUMAN_RUN").is_some() {
+        std::fs::write(&doc_path, format!("{}{written}{}", &doc[..start], &doc[end..])).unwrap();
+    } else {
+        assert!(
+            doc[start..end] == written,
+            "{HUMAN_RUN} is not the short run's checklist; write it with DESEN_WRITE_HUMAN_RUN=1"
+        );
+    }
+}
+
+/// The short run through the running playground's UI, as the founder does
+/// it: every step shows what it should, and the package it leaves has
+/// K's `tool-button.dsn`, notes aside.
+#[test]
+fn the_human_short_run_plays_through_the_ui() {
+    let started = std::time::Instant::now();
+    let mut driver = driver::Driver::launch(playground_scenario::archive());
+    for (i, step) in short().steps.iter().enumerate() {
+        if let Err(why) = driver.perform(step) {
+            panic!("step {}. {}\n  {why}", i + 1, step.act.describe());
+        }
+    }
+    let files = oracle::format_package(&driver.document());
+    let (expected, _) = oracle::expected(answer_key());
+    let path = "templates/tool-button.dsn";
+    assert!(files[path] == expected[path], "{path} is K's");
+    println!("{} steps through the UI in {:.2} s", short().steps.len(), started.elapsed().as_secs_f64());
+}
+
 /// One play of the script S through the running playground's UI.
 struct UiRun {
     /// `format-package($document).files`, `$document` read once at the end.
@@ -440,7 +527,7 @@ fn run_ui(archive: Vec<u8>) -> UiRun {
     let steps = steps();
     let started = std::time::Instant::now();
     let key = AnswerKey::new(answer_key());
-    let mut driver = driver::Driver::launch(archive);
+    let mut driver = driver::Driver::launch_traced(archive);
     for (i, step) in steps.iter().enumerate() {
         driver.at(&format!("step {}", i + 1));
         let leaves = matches!(

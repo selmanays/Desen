@@ -1,0 +1,145 @@
+//! The human short run (docs/mvp1-human-run.md): the steps of the rebuild
+//! script S that start a new project and build `tool-button` with its
+//! examples and the entry screen's toolbar with its buttons.
+//!
+//! The short run is cut from S, never written by hand. A step stays when
+//! the thing it acts on is in [`SCOPE`]: a scope thing, one inside it, or
+//! one on the way to it (created and named only, never selected for its
+//! lines). A Pages or + Screen/+ Template step stays when a step it opens
+//! the way for stays. The steps are then played from the editor at launch:
+//! a line the editor refuses there, because it reads the editor's own
+//! state that the short run does not build (such as `$tool`), is left out
+//! and named, with the key row that only asked for its pending row.
+
+use desen_core::syntax::document::Content;
+
+use super::script::{Act, Step};
+use super::ui::{self, Outcome, Ui};
+
+/// What the short run builds: these things, with everything inside them.
+pub const SCOPE: [&str; 2] =
+    ["templates/tool-button.dsn#tool-button", "screens/playground.dsn#playground/stage/toolbar"];
+
+/// Whether `thing` is a scope thing or inside one: its lines are built.
+fn builds(thing: &str) -> bool {
+    SCOPE.iter().any(|s| thing == *s || thing.starts_with(&format!("{s}/")))
+}
+
+/// Whether `thing` is built or on the way to a scope thing.
+fn in_scope(thing: &str) -> bool {
+    builds(thing) || SCOPE.iter().any(|s| s.starts_with(&format!("{thing}/")))
+}
+
+pub struct ShortRun {
+    pub steps: Vec<Step>,
+    /// The lines of the scope's things the short run leaves out, as
+    /// `<thing>@<key>: <text>`, with why the editor refused them.
+    pub left_out: Vec<(String, String)>,
+}
+
+/// Cuts the short run from S; `key` is K's files.
+pub fn cut(script: &[Step], key: Vec<(String, Content)>) -> ShortRun {
+    // The thing each step leaves selected, in the full run.
+    let mut full = Ui::launch(key.clone());
+    let selected: Vec<Option<String>> = script
+        .iter()
+        .map(|step| {
+            step.act.perform(&mut full);
+            full.selection.clone()
+        })
+        .collect();
+    let mut keep = vec![false; script.len()];
+    for i in (0..script.len()).rev() {
+        let subject = selected[i].as_deref().unwrap_or_default();
+        keep[i] = step_stays(script, &keep, i, subject);
+    }
+    let kept: Vec<Step> = script.iter().zip(&keep).filter(|(_, k)| **k).map(|(s, _)| s.clone()).collect();
+
+    // The lines the editor refuses when the short run is played alone.
+    let mut short = Ui::launch(key.clone());
+    let mut refused = vec![None; kept.len()];
+    for (i, step) in kept.iter().enumerate() {
+        if let Outcome::Refused(why) = step.act.perform(&mut short) {
+            refused[i] = Some((short.selection.clone().unwrap_or_default(), why));
+        }
+    }
+    let mut steps = Vec::new();
+    let mut left_out = Vec::new();
+    for (i, step) in kept.iter().enumerate() {
+        if let (Some((thing, why)), Act::Set { key, text }) = (&refused[i], &step.act) {
+            left_out.push((format!("{thing}@{key}: {text}"), why.clone()));
+            continue;
+        }
+        // A key row whose pending row's line is left out asks for nothing.
+        if let Act::Key { path, .. } = &step.act {
+            let member = kept[i + 1..]
+                .iter()
+                .zip(&refused[i + 1..])
+                .find(|(s, _)| matches!(&s.act, Act::Set { key, .. } if ui::member_of(key, path)));
+            if matches!(member, Some((_, Some(_)))) {
+                continue;
+            }
+        }
+        steps.push(step.clone());
+    }
+    ShortRun { steps, left_out }
+}
+
+fn step_stays(script: &[Step], keep: &[bool], i: usize, subject: &str) -> bool {
+    let step = &script[i];
+    if step.mistake.is_some() {
+        return false;
+    }
+    let next = keep.get(i + 1).copied().unwrap_or(false);
+    match &step.act {
+        Act::NewProject { .. } => true,
+        Act::Name { .. } => in_scope(subject),
+        Act::Select { .. } | Act::Set { .. } | Act::Key { .. } => builds(subject),
+        // The thing Add makes, and the root SelectRoot selects, is named by
+        // the step after it; + Screen and + Template open a page whose root
+        // that step selects.
+        Act::Add { .. } | Act::SelectRoot | Act::Create { .. } => next,
+        // A page stays open until the next page act: it stays when a step
+        // on it stays.
+        Act::Open { .. } => (i + 1..script.len())
+            .take_while(|&j| {
+                !matches!(script[j].act, Act::Open { .. } | Act::Create { .. } | Act::NewProject { .. })
+            })
+            .any(|j| keep[j]),
+    }
+}
+
+/// The act as the founder does it, in Turkish (docs are Turkish).
+pub fn describe(act: &Act) -> String {
+    let path = |identity: &str| identity.split_once('#').map_or(identity, |(_, p)| p).to_string();
+    match act {
+        Act::NewProject { identity } => {
+            format!("Project: `Package` kutusuna `{identity}` yaz, New project'e bas.")
+        }
+        Act::Create { kind } if kind == "screen" => "Pages: + Screen'e bas.".into(),
+        Act::Create { .. } => "Pages: + Template'e bas.".into(),
+        Act::Open { file } => format!("Pages: `{file}` satırına bas."),
+        Act::SelectRoot => "Layers: ilk satıra, page'in root'una bas.".into(),
+        Act::Select { thing } => format!("Layers: `{}` satırına bas.", path(thing)),
+        Act::Add { inside } => format!("Toolbar: Add'e bas. Layers: `{}` satırına bas.", path(inside)),
+        Act::Name { text } => format!("Properties, Name: `{text}` yaz, Enter."),
+        Act::Set { key, text } => format!("Properties, `{key}`: `{text}` yaz, Enter."),
+        Act::Key { path, form, part } => format!("Properties, `{path}{form}`: `{part}` yaz, Enter."),
+    }
+}
+
+/// The checklist block of docs/mvp1-human-run.md.
+pub fn checklist(run: &ShortRun) -> String {
+    let mut out = String::new();
+    for (i, step) in run.steps.iter().enumerate() {
+        out.push_str(&format!("{}. [ ] {}\n", i + 1, describe(&step.act)));
+    }
+    out.push_str(
+        "\nKısa koşunun yazmadığı satırlar (editor'ün kendi state'ini okurlar; tam kurulumda vardır):\n",
+    );
+    for (line, _) in &run.left_out {
+        let line = line.split_once('#').map_or(line.as_str(), |(_, p)| p);
+        out.push_str(&format!("- `{line}`\n"));
+    }
+    out
+}
