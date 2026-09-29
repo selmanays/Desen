@@ -41,7 +41,7 @@ UX'e odaklanılmaz; önce çalıştığı görülür, UX sonra iyileştirilir.
 **Açılış**
 - Proje açmak çalışan editor'ün yaptığı bir iştir, tasarımın bir özelliği değildir. Bugün çalışan playground açılışta kendi package'ını açar: `lifecycle.mount`'ta `$document`'a `parse-package(self.data.package.files).document`'ı yazar ([language/05](language/05-expressions-types-functions.md) §15.9). O ana kadar `$document` boş bir package'tır. Başka projeler ileride bir Open Project özelliğiyle açılacak.
 - New project, kutudaki kimlikle boş bir app başlatır: `package.dsn` ve boş `screens/screen-1.dsn` ([language/08](language/08-document-editor.md) §8.11). Kayıt yoktur; sayfayı yenilemek editor'ün kendi package'ını yeniden açar.
-- Kurucu açılışta şunu görür: solda Project paneli, package'ın yedi page'i ve açık page'in katmanları; ortada canvas'ta editor'ün kendi tasarımı, yani aynı sidebar, aynı paneller ve aynı toolbar; sağda henüz hiçbir şey, çünkü seçim yoktur.
+- Kurucu açılışta şunu görür: solda Project paneli, package'ın sekiz page'i ve açık page'in katmanları; ortada canvas'ta editor'ün kendi tasarımı, yani aynı sidebar, aynı paneller ve aynı toolbar; sağda henüz hiçbir şey, çünkü seçim yoktur.
 - Açılışta manifest'in `entry` screen'i açıktır; entry yoksa ada göre ilk page, page yoksa hiçbiri ([language/08](language/08-document-editor.md) §8.2 madde 2).
 - Canvas'ta hiçbir şey çalışmaz ([language/08](language/08-document-editor.md) §9.1 madde 3), bu yüzden canvas'ta çizilen editor proje açmaz: Pages ve Layers panelleri de canvas'ı da boştur. Çizilen tasarım hiçbir package dosyası okumadığı için proje açan statik bir değer de canvas'ta proje açmaz. İçinde proje açabilecek tek şey canlı çalışan bir önizlemedir ([language/08](language/08-document-editor.md) §10); o bu aşamada yoktur.
 
@@ -74,7 +74,7 @@ UX'e odaklanılmaz; önce çalıştığı görülür, UX sonra iyileştirilir.
 - Canvas düzenleme modunda çizer: thing'ler property'lerine göre görünür, ifadeleri değerlendirilir ama hiçbir davranışları çalışmaz. Tasarımın property'leri editor'ün kendi arayüzünü etkilemez.
 - **Add.** Add seçiliyken canvas'a tıklamak bir thing doğurur (`add`): tıklanan node'un thing'i açık page'in dosyasında yazılmışsa onun içine (`inside`), değilse page'in root'una (`area`). `add` tek komuttur ve satır yazmaz: yeni thing'in konumu, boyutu ya da başka bir satırı yoktur ([language/08](language/08-document-editor.md) §8.3 `add`). Yeni thing Layers'taki gibi seçilir ve tool Select'e döner. Reddedilen bir `add` hiçbir şey yapmaz.
 - Scope açık page'in kendi değerleridir: state'lerin default'ları, sample'lar, canvas'ın content box'ı viewport olarak, environment'ın geri kalanı için editor'ün çalıştığı cihazınki ([language/08](language/08-document-editor.md) §9.1 madde 3), editor'ün açıldığı an ve seed 0. Başka bir değer uydurulmaz.
-- Her örnek için bir `expand` çağrılır: `examples(document, page)`'in her elemanı `scope.example` olur, scope'un geri kalanı bütün örneklerde aynıdır ([language/08](language/08-document-editor.md) §9.5 madde 1). Adı olan bir örneğin root'unun identity'sine örneğin adı eklenir, örneğin `templates/selection-mark.dsn#selection-mark[frame]` ([language/08](language/08-document-editor.md) §6.2 madde 2). Örnek adlarının canvas'ta gösterilmesi henüz yoktur.
+- Her örnek için bir `expand` çağrılır: `examples(document, page)`'in her elemanı `scope.example` olur, scope'un geri kalanı bütün örneklerde aynıdır ([language/08](language/08-document-editor.md) §9.5 madde 1). Adı olan bir örneğin root'unun identity'sine örneğin adı eklenir, örneğin `templates/selection-mark.dsn#selection-mark[frame]` ([language/08](language/08-document-editor.md) §6.2 madde 2).
 - Trackpad'de pan iki parmakla, zoom pinch ile yapılır. Mouse'ta wheel dikey, shift+wheel yatay pan yapar; ctrl+wheel zoom yapar.
 - Canvas editor'ün kendi yüzeyidir, tasarımın bir parçası değildir. Ama açılan package editor'ün kendisi olduğunda, tasarımdaki canvas (`stage`, `workspace`, `board`) sıradan thing'lerdir: Layers'ta listelenir, seçilir ve Properties'te gerçek satırlarını gösterir.
 
@@ -89,6 +89,11 @@ UX'e odaklanılmaz; önce çalıştığı görülür, UX sonra iyileştirilir.
 **Seçim işareti**
 - Seçili canvas node'unun etrafında editor bir çerçeve çizer. Çerçeve `selection-mark` template'inin bir instance'ıdır: overlay'deki `selection`; sadece bir canvas node'u seçiliyken mount edilir ve girdiyi altına geçirir. Boyutu olmayan bir node'da bulunduğu noktada küçük bir kare çizilir. Template'in page'inde `frame` ve `point` örnekleri görünür.
 - Belge thing'inin çizimi olmadığı için çerçevesi yoktur.
+
+**Örnek adları**
+- Adı olan her örneğin adı, Figma'daki frame başlıkları gibi, root'unun sol üst köşesinin hemen üstünde, soluk gri ve 11 px görünür ([language/08](language/08-document-editor.md) §9.5 madde 3). Ad `example-name` template'inin bir instance'ıdır: overlay'deki `name`, adı olan her örnek için bir tane. Template adın altında 4 px boşluk bırakır; yeri root'un çizildiği kutudan ve adın kendi yüksekliğinden geometry readout'larıyla okunur; canvas kaydırılınca ve zoom yapılınca root'u izler, kendi boyutu değişmez.
+- Seçim çerçevesi gibi editor'ün bir işaretidir: girdiyi altına geçirir, bu yüzden ona tıklamak altında çizilen node'u seçer, altında bir şey yoksa seçimi kaldırır. Açık page'in bir thing'i değildir; o page'in Layers'ında ve Properties'inde görünmez, root'un yerleşimini ve boyutunu değiştirmez.
+- Record biçimindeki bir örneğin ve örneği olmayan bir root'un adı görünmez.
 
 **Layers panel (sol, Pages'in altında)**
 - Açık page dosyasının belge ağacını olduğu gibi gösterir: önce page'in root thing'i (örneğin `screens/playground.dsn`'deki `thing playground`), sonra child'ları bir kademe içeride. Satırda thing'in adı görünür ([language/08](language/08-document-editor.md) §9.4 madde 4).
@@ -154,6 +159,7 @@ Playground, [playground.desen/](../playground.desen/) klasöründe language 1 il
 - [templates/page-item.dsn](../playground.desen/templates/page-item.dsn): Pages listesinin bir satırı ve açık page'i silen "×".
 - [templates/layer-row.dsn](../playground.desen/templates/layer-row.dsn): Layers ağacının bir satırı.
 - [templates/selection-mark.dsn](../playground.desen/templates/selection-mark.dsn): canvas'taki seçim çerçevesi ve boyutu olmayan node'un küçük karesi; `frame` ve `point` örnekleri vardır.
+- [templates/example-name.dsn](../playground.desen/templates/example-name.dsn): canvas'ta adı olan bir örneğin root'unun üstündeki adı.
 - [templates/property-row.dsn](../playground.desen/templates/property-row.dsn): Properties panel'inin bir satırı: key metni, tek satırlık input ve hata metni. Commit edilen değeri kontrol eder ve yazacak `set` ya da `remove` komutunu ister. Name satırı da bu template'tir ve `rename` ister; key satırı da bu template'tir ve bir bekleyen satır ister.
 
 ## Nasıl çalıştırılır
@@ -170,5 +176,5 @@ Diğer komutlar:
 - `cargo run -p desen-cli -- check playground.desen` package'ı kontrol eder.
 - `cargo run -p desen-cli -- fmt playground.desen` dosyaları canonical metne yazar.
 - `scripts/check.sh` yerel kapıdır: generator kontrolleri, fmt, clippy, bütün testler ve wasm build'i.
-- Playground'un ekransız senaryosu `cargo test -p desen-shell-web --test playground` ile çalışır. Açılış, yeni proje, page'ler, canvas'ın çizimi, örneklerin yan yana çizimi, seçim, seçim çerçevesi, Add, page eklemek ve silmek, yeniden adlandırmak, Delete, Properties'ten yazmak ve silmek, argument satırları, key satırları ve bekleyen satırlar, reddedilen komutlar ve yeniden açılış burada test edilir.
+- Playground'un ekransız senaryosu `cargo test -p desen-shell-web --test playground` ile çalışır. Açılış, yeni proje, page'ler, canvas'ın çizimi, örneklerin yan yana çizimi ve adları, seçim, seçim çerçevesi, Add, page eklemek ve silmek, yeniden adlandırmak, Delete, Properties'ten yazmak ve silmek, argument satırları, key satırları ve bekleyen satırlar, reddedilen komutlar ve yeniden açılış burada test edilir.
 - macOS'ta: `cargo run --release -p desen-shell-macos -- --package playground.desen`. `--release` olmadan derlenen sürüm çok daha yavaş çalışır. Uygulamanın verisi `~/Library/Application Support/desen-dev/` altındadır; `--data` başka bir klasör seçer. Pencere testi `DESEN_WINDOW=1 cargo test -p desen-shell-macos --test smoke` pencereyi kendisi açıp kapatır ve uygulamayı öne getirmez. Bu test yazma, IME, pano ve kayıt denediği için kendi package'ını kullanır: playground'un görüntüleyiciden önceki düzenleyen hali (`crates/desen-shell-macos/tests/smoke.desen/`).

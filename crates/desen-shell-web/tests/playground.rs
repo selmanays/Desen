@@ -363,6 +363,23 @@ impl Direct {
         self.settle();
     }
 
+    /// A mouse wheel of `dy` px over a viewport point, then two frames: a
+    /// focused field's caret keeps frames coming, so the scroll does not
+    /// wait for them to settle.
+    fn scroll(&mut self, x: f32, y: f32, dy: f32) {
+        self.input(InputKind::Wheel(desen_frame::WheelInput {
+            position: Point { x, y },
+            delta: Point { x: 0.0, y: dy },
+            unit: desen_frame::WheelUnit::Px,
+            modifiers: Modifiers::default(),
+            source: desen_frame::WheelSource::Mouse,
+            phase: None,
+            momentum: false,
+        }));
+        self.tick();
+        self.tick();
+    }
+
     /// The window resized to `width` × `height` px (07 §12), then one frame.
     fn resize(&mut self, width: u32, height: u32) {
         let mut viewport = environment().viewport;
@@ -428,7 +445,7 @@ impl Direct {
                 self.t += desen_core::interaction::constants::WHEEL_SEQUENCE_GAP_MS;
             }
             let middle = (top + bottom) / 2.0;
-            self.wheel(120.0, middle as f32, (b.y - middle).clamp(-600.0, 600.0) as f32);
+            self.scroll(120.0, middle as f32, (b.y - middle).clamp(-600.0, 600.0) as f32);
         }
         let b = self.engine.bounds(row).expect("laid out");
         assert!(b.y >= top && b.y + b.height <= bottom, "the Layers row of {identity} is in view");
@@ -620,7 +637,7 @@ fn glyphs(p: &Direct, drawn: u64, text: &str) -> usize {
     }
 }
 
-/// 08 §8.2 items 1–2: at launch the entry screen is open, the seven pages are
+/// 08 §8.2 items 1–2: at launch the entry screen is open, the eight pages are
 /// listed by name with their files, and the canvas draws the editor's own
 /// design from `expand`: its titles, and its toolbar once the canvas is
 /// panned to it, show in the drawn things' own boxes. Nothing is selected
@@ -631,6 +648,7 @@ fn launch_opens_the_entry_page_and_draws_the_editors_own_design() {
     p.settle();
     p.save("playground-launch");
     let names = [
+        "example-name",
         "layer-row",
         "node-view",
         "page-item",
@@ -648,6 +666,7 @@ fn launch_opens_the_entry_page_and_draws_the_editors_own_design() {
         })
         .collect();
     let expected: Vec<(String, Option<String>)> = [
+        ("templates/example-name.dsn", "false"),
         ("templates/layer-row.dsn", "false"),
         ("templates/node-view.dsn", "false"),
         ("templates/page-item.dsn", "false"),
@@ -693,10 +712,10 @@ fn the_drawn_editor_opens_no_project() {
     let mut p = Direct::start();
     p.settle();
     p.save("playground-drawn-editor");
-    // The running editor opened its package: its seven pages and the entry
-    // page's 30 things are listed.
-    assert_eq!(sidebar_rows(&p, "pages-panel/page"), 7);
-    assert_eq!(sidebar_rows(&p, "layers-panel/layer"), 30);
+    // The running editor opened its package: its eight pages and the entry
+    // page's 31 things are listed.
+    assert_eq!(sidebar_rows(&p, "pages-panel/page"), 8);
+    assert_eq!(sidebar_rows(&p, "layers-panel/layer"), 31);
     assert_drawn_editor_opens_no_project(&p);
     // No tick reported a runtime error, R7213 among them (`Direct::tick`).
     assert!(p.stored.is_empty());
@@ -1038,6 +1057,190 @@ fn a_command_keeps_the_selection_in_its_example() {
     p.rename("badge");
     let badge = "templates/badge.dsn#badge[on]";
     assert_eq!(p.mark(), p.engine.bounds(p.drawn(badge, badge)), "the renamed root, still `on`");
+}
+
+/// The example names the overlay shows, by the runtime identity of the
+/// root each titles, with their boxes in the viewport.
+fn example_names(p: &Direct) -> Vec<(String, desen_core::layout::Rect)> {
+    let prefix = format!("{ROOT}/stage/overlay/name");
+    let things: Vec<u64> = p.engine.pipeline().things().collect();
+    let mut names = Vec::new();
+    for t in things {
+        let Some(identity) = p.engine.identity(t).map(|i| i.to_string()) else { continue };
+        if identity.strip_prefix(&prefix).is_some_and(|rest| rest.starts_with('[') && !rest.contains("]/")) {
+            names.push((identity, p.engine.bounds(t).expect("laid out")));
+        }
+    }
+    names
+}
+
+/// The overlay's name for the root `root`, and its box in the viewport.
+fn example_name(p: &Direct, root: &str) -> (String, desen_core::layout::Rect) {
+    let identity = format!("{ROOT}/stage/overlay/name{}", key(root));
+    let name = p.engine.find(&identity).unwrap_or_else(|| panic!("no name above {root}"));
+    (p.tree().node(&identity).name.clone(), p.engine.bounds(name).expect("laid out"))
+}
+
+/// Whether a name's box sits just above the top-left corner of a root's
+/// box: its left edge on the root's, its bottom on the root's top. The
+/// template's bottom padding keeps its text 4 px above.
+fn above(name: desen_core::layout::Rect, root: desen_core::layout::Rect) -> bool {
+    (name.x - root.x).abs() < 0.01 && (name.y + name.height - root.y).abs() < 0.01 && name.height > 4.0
+}
+
+/// A template of a test package whose one example is not named: the record
+/// form (03 §6).
+const PLAIN: (&str, &str) = (
+    "templates/plain.dsn",
+    "thing plain\n  layout.distribution.padding: 8\n  appearance.fill.color: #FFFFFF\n  \
+     structure.template: true\n  structure.parameters: { $on: boolean = false }\n  \
+     structure.example: { on: true }\n\n  thing label\n    content.text.value: \"plain\"\n",
+);
+
+/// 08 §9.5 item 3: each named example's name shows
+/// just above its root's top-left corner, as a frame's title does, in the
+/// muted gray of the `example-name` template. It is the editor's mark in
+/// the overlay, not a thing of the page: Layers lists the page's things
+/// alone and nothing is selected. It follows its root when the canvas pans
+/// and zooms, in the same frame, at its own size, and a rename of the
+/// page's root. An example without a name, the record form
+/// or a root with no examples, shows none.
+#[test]
+fn each_named_example_shows_its_name_above_its_root() {
+    let mut p = Direct::start_with(archive_with(&[CHIP, PLAIN]));
+    let row = p.page_row("chip");
+    p.press(row);
+    p.settle();
+    p.save("playground-chip-names");
+    let (off, on) = (format!("{CHIP_ROOT}[off]"), format!("{CHIP_ROOT}[on]"));
+    let name = |root: &str| format!("{ROOT}/stage/overlay/name{}", key(root));
+    let names: Vec<String> = example_names(&p).into_iter().map(|(n, _)| n).collect();
+    assert_eq!(names, [name(&off), name(&on)]);
+    for (root, text) in [(&off, "off"), (&on, "on")] {
+        let (shown, b) = example_name(&p, root);
+        assert_eq!(shown, text);
+        assert!(above(b, p.engine.bounds(p.drawn(root, root)).unwrap()), "{text} above its root: {b:?}");
+        let gray = (b.y as u32..(b.y + b.height) as u32)
+            .flat_map(|y| (b.x as u32..(b.x + b.width) as u32).map(move |x| (x, y)))
+            .filter(|&(x, y)| {
+                let [r, g, b, _] = pixel(&p.pixels, x, y);
+                r < 0xB0 && r == g && g == b
+            })
+            .count();
+        assert!(gray > 5, "{text} is drawn in gray: {gray}");
+    }
+    assert_eq!(layer_names(&p), ["chip", "label"], "the names are not things of the page");
+    assert!(p.engine.find(&format!("{ROOT}/properties-panel")).is_none(), "nothing is selected");
+    // The canvas pans down and zooms in: each name follows its root, at its
+    // own size.
+    let height = example_name(&p, &on).1.height;
+    let follows = |p: &Direct, roots: [&String; 2], when: &str| {
+        for root in roots {
+            let (_, b) = example_name(p, root);
+            assert!(above(b, p.engine.bounds(p.drawn(root, root)).unwrap()), "{root} {when}: {b:?}");
+            assert!((b.height - height).abs() < 0.01, "the name keeps its size {when}");
+        }
+    };
+
+    let wheel = |p: &mut Direct, x: f32, y: f32, dy: f32, ctrl: bool| {
+        p.input(InputKind::Wheel(desen_frame::WheelInput {
+            position: Point { x, y },
+            delta: Point { x: 0.0, y: dy },
+            unit: desen_frame::WheelUnit::Px,
+            modifiers: Modifiers { ctrl, ..Modifiers::default() },
+            source: desen_frame::WheelSource::Mouse,
+            phase: None,
+            momentum: false,
+        }));
+        p.tick();
+    };
+    let before = p.engine.bounds(p.drawn(&on, &on)).unwrap();
+    wheel(&mut p, 700.0, 400.0, -60.0, false);
+    let panned = p.engine.bounds(p.drawn(&on, &on)).unwrap();
+    assert_eq!(panned.y, before.y + 60.0, "the canvas panned down");
+    follows(&p, [&off, &on], "in the pan's frame");
+    p.settle();
+    follows(&p, [&off, &on], "after the pan");
+    // A pause, so the zoom begins a new wheel sequence (schema/03 S8).
+    p.t += desen_core::interaction::constants::WHEEL_SEQUENCE_GAP_MS;
+    wheel(&mut p, 300.0, 100.0, -50.0, true);
+    let zoomed = p.engine.bounds(p.drawn(&on, &on)).unwrap();
+    assert!(zoomed.width > panned.width * 1.2, "the canvas zoomed in: {panned:?} → {zoomed:?}");
+    follows(&p, [&off, &on], "in the zoom's frame");
+    p.settle();
+    p.save("playground-chip-names-zoomed");
+    follows(&p, [&off, &on], "after the zoom");
+    // The page's root renamed: its examples' names title the renamed roots.
+    let b = p.engine.bounds(p.drawn(&on, &on)).unwrap();
+    p.click((b.x + 3.0) as f32, (b.y + 3.0) as f32);
+    p.tick();
+    p.rename("badge");
+    let (off, on) =
+        ("templates/badge.dsn#badge[off]".to_string(), "templates/badge.dsn#badge[on]".to_string());
+    let names: Vec<String> = example_names(&p).into_iter().map(|(n, _)| n).collect();
+    assert_eq!(names, [name(&off), name(&on)]);
+    follows(&p, [&off, &on], "after the rename");
+    // A record-form example has no name, nor has the launch page's root,
+    // which has no examples: no name shows.
+    let row = p.page_row("plain");
+    p.press(row);
+    assert_eq!(boards(&p).len(), 1);
+    assert_eq!(example_names(&p), []);
+    let row = p.page_row("playground");
+    p.press(row);
+    assert_eq!(example_names(&p), []);
+    // Nor does the editor drawn on the canvas, which opens no project.
+    let drawn_overlay = format!("{}/", drawn_identity(ROOT, &thing("stage/overlay")));
+    let drawn_names = p
+        .engine
+        .pipeline()
+        .things()
+        .filter_map(|t| p.engine.identity(t))
+        .filter(|i| i.starts_with(&drawn_overlay))
+        .count();
+    assert_eq!(drawn_names, 0, "the drawn overlay holds nothing");
+}
+
+/// A template of a test package whose `pole` stands 30 px above its
+/// root's top, where the name of its `raised` example shows.
+const FLAG: (&str, &str) = (
+    "templates/flag.dsn",
+    "thing flag\n  structure.template: true\n  structure.example: [{ name: raised }]\n\n  \
+     thing pole\n    geometry.size.width: 120\n    geometry.size.height: 40\n    \
+     geometry.position.y: -30\n    appearance.fill.color: #FFD600\n",
+);
+
+/// 08 §9.5 item 3: an example's name is never hit. A click on it selects
+/// what is drawn under it, as if it were not there, or nothing where the
+/// canvas is bare.
+#[test]
+fn an_example_name_is_never_hit() {
+    let mut p = Direct::start_with(archive_with(&[CHIP, FLAG]));
+    let row = p.page_row("flag");
+    p.press(row);
+    let raised = "templates/flag.dsn#flag[raised]";
+    let pole = p.drawn(raised, &format!("{raised}/pole"));
+    let (shown, b) = example_name(&p, raised);
+    assert_eq!(shown, "raised");
+    assert!(p.engine.bounds(pole).unwrap().y < b.y, "the pole is under the name");
+    p.click((b.x + b.width / 2.0) as f32, (b.y + b.height / 2.0) as f32);
+    p.tick();
+    p.save("playground-click-on-a-name");
+    assert_eq!(p.mark(), p.engine.bounds(pole), "the pole under the name is selected");
+    assert_eq!(p.highlighted("templates/flag.dsn#flag/pole").as_deref(), Some("true"));
+    // On the chip page nothing is drawn under the names: a click on one
+    // clears the selection, as a click on the bare canvas does.
+    let row = p.page_row("chip");
+    p.press(row);
+    let on = format!("{CHIP_ROOT}[on]");
+    let label = p.drawn(&on, &format!("{on}/label"));
+    p.press(label);
+    assert_eq!(p.mark(), p.engine.bounds(label));
+    let (_, b) = example_name(&p, &on);
+    p.click((b.x + b.width / 2.0) as f32, (b.y + b.height / 2.0) as f32);
+    p.tick();
+    assert_eq!(p.mark(), None);
+    assert!(p.engine.find(&format!("{ROOT}/properties-panel")).is_none(), "the selection is cleared");
 }
 
 /// 08 §9.4, criterion (d) of the MVP 1 plan: the selection frame is an
@@ -1421,7 +1624,7 @@ fn plus_template_creates_opens_and_lists_a_new_page() {
     p.press(part(&p, "sidebar/pages-panel/header/template"));
     p.save("playground-plus-template");
     assert_eq!(open_page(&p), "templates/template-1.dsn");
-    assert_eq!(page_rows(&p).len(), 8);
+    assert_eq!(page_rows(&p).len(), 9);
     assert_eq!(layer_names(&p), ["template-1"]);
     assert!(p.engine.find(&format!("{ROOT}/properties-panel")).is_none(), "nothing is selected");
     assert_eq!(p.mark(), None);
@@ -1435,6 +1638,7 @@ fn plus_template_creates_opens_and_lists_a_new_page() {
     assert_eq!(
         files,
         [
+            "templates/example-name.dsn",
             "templates/layer-row.dsn",
             "templates/node-view.dsn",
             "templates/page-item.dsn",
@@ -1623,12 +1827,12 @@ fn delete_is_not_offered_for_a_page_root() {
     let delete = part(&p, "stage/toolbar/delete");
     assert_eq!(state(p.tree().node(&id), "disabled"), Some("true"), "nothing is selected");
     p.press(delete);
-    assert_eq!(sidebar_rows(&p, "layers-panel/layer"), 30);
+    assert_eq!(sidebar_rows(&p, "layers-panel/layer"), 31);
     let row = p.layer_row(ROOT);
     p.press(row);
     assert_eq!(state(p.tree().node(&id), "disabled"), Some("true"), "the page's root");
     p.press(delete);
-    assert_eq!(sidebar_rows(&p, "layers-panel/layer"), 30);
+    assert_eq!(sidebar_rows(&p, "layers-panel/layer"), 31);
     assert_eq!(p.highlighted(ROOT).as_deref(), Some("true"), "the root stays selected");
     let row = p.layer_row(&thing("sidebar"));
     p.press(row);
@@ -1670,12 +1874,12 @@ fn deleting_a_page_asks_once_more_and_opens_another() {
     p.press(p.engine.find(&x).unwrap());
     p.press(p.engine.find(&x).unwrap());
     p.save("playground-page-deleted");
-    assert_eq!(page_rows(&p).len(), 6);
+    assert_eq!(page_rows(&p).len(), 7);
     assert!(!page_rows(&p).iter().any(|(file, _)| file == "templates/tool-button.dsn"));
     assert_eq!(open_page(&p), "screens/playground.dsn", "the launch page");
     assert!(p.engine.find(&format!("{ROOT}/properties-panel")).is_none(), "nothing is selected");
     // The last page has no "×".
-    for name in ["layer-row", "node-view", "page-item", "property-row", "selection-mark"] {
+    for name in ["example-name", "layer-row", "node-view", "page-item", "property-row", "selection-mark"] {
         let row = p.page_row(name);
         p.press(row);
         let x = remove(&p, name);
@@ -1700,7 +1904,7 @@ fn edits_live_in_the_running_editor_and_a_relaunch_shows_the_package_as_it_was()
     p.add_at(260.0, 20.0);
     let born = thing("thing-1");
     assert_eq!(p.highlighted(&born).as_deref(), Some("true"));
-    assert_eq!(sidebar_rows(&p, "layers-panel/layer"), 31);
+    assert_eq!(sidebar_rows(&p, "layers-panel/layer"), 32);
     assert!(p.engine.find(&drawn_identity(ROOT, &born)).is_some(), "the canvas draws the edited page");
     assert_eq!(p.field_value("geometry.position.x").as_deref(), Some(""), "its row places it, not the click");
     assert_drawn_editor_opens_no_project(&p);
@@ -1718,7 +1922,7 @@ fn edits_live_in_the_running_editor_and_a_relaunch_shows_the_package_as_it_was()
     let mut again = p.relaunch(archive_with(&[SKETCH]));
     again.settle();
     again.save("playground-relaunched");
-    assert_eq!(sidebar_rows(&again, "layers-panel/layer"), 30, "the editor's own page as it was");
+    assert_eq!(sidebar_rows(&again, "layers-panel/layer"), 31, "the editor's own page as it was");
     let row = again.page_row("sketch");
     again.press(row);
     assert_eq!(layer_names(&again), ["sketch", "frame"]);
@@ -1777,7 +1981,7 @@ fn clicks_through_the_web_shell_open_the_properties_panel() {
     assert_eq!(pixel(session.pixels(), 1270, 400), [0xED, 0xED, 0xED, 255], "no panel yet");
     assert!(ink(session.pixels(), 16, 8, 80, 30, 0xB0) > 20, "the Project title");
     // The Layers row of the root thing, first under the Layers title.
-    let report = session.click(60.0, 343.0);
+    let report = session.click(60.0, 369.0);
     assert!(report.inputs.iter().any(|i| i.consumed), "the press reached the row: {:?}", report.inputs);
     session.tick();
     session.save("playground-shell-panel");
@@ -2139,9 +2343,9 @@ fn a_malformed_package_name_starts_nothing_and_says_why() {
     p.new_project("Desen/Demo");
     p.save("playground-new-project-refused");
     assert_eq!(p.project_error().as_deref(), Some("The `package` line names the package as `owner/name`."));
-    assert_eq!(page_rows(&p).len(), 7, "the editor's own pages");
+    assert_eq!(page_rows(&p).len(), 8, "the editor's own pages");
     assert_eq!(open_page(&p), "screens/playground.dsn");
-    assert_eq!(sidebar_rows(&p, "layers-panel/layer"), 30);
+    assert_eq!(sidebar_rows(&p, "layers-panel/layer"), 31);
     assert_eq!(p.highlighted(&title).as_deref(), Some("true"), "the selection stays");
     assert_eq!(p.row_value("content.text.value").as_deref(), Some("\"Pages\""));
     // Text that parses as another identity, here with a comment after it,
@@ -2310,13 +2514,13 @@ fn playground_switch_times() {
     let mut p = Direct::start();
     p.tree = None;
     // Two small things whose lines differ in the rows the panel shows first,
-    // the toolbar's position among them.
-    let rows =
-        [p.layer_row(&thing("sidebar/pages-panel/header/title")), p.layer_row(&thing("stage/toolbar"))];
-    let points: Vec<(f32, f32)> = rows.iter().map(|&row| p.center(row)).collect();
+    // the toolbar's position among them. Their Layers rows do not fit in the
+    // panel together, so each is scrolled into view before it is pressed.
+    let things = [thing("sidebar/pages-panel/header/title"), thing("stage/toolbar")];
     let mut times = Vec::new();
     for switch in 0..20 {
-        let (x, y) = points[switch % 2];
+        let row = p.layer_row(&things[switch % 2]);
+        let (x, y) = p.center(row);
         p.pointer(PointerPhase::Move, x, y);
         p.pointer(PointerPhase::Down, x, y);
         p.pointer(PointerPhase::Up, x, y);

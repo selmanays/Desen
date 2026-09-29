@@ -355,14 +355,30 @@ thing playground
       geometry.size: fill
       layout.flow: free
       interaction.pointer.passthrough: true
-      // $box is the selected canvas node's box, in the example it is selected in
-      state.derived: { $box = $selection != none and $selection.canvas ? @{$selection.id}.geometry.space.bounds(self) : none }
+      // $box is the selected canvas node's box, in the example it is selected in. $examples are the open page's
+      // examples by name, in the order the canvas draws them (08 §9.5 item 1), and $titled the named ones whose root is
+      // mounted, each with its root's runtime identity and box. That box is in the viewport's space, which is there
+      // before the overlay's first layout, when a page opens at launch. The checker does not narrow a filtered list's
+      // elements, so $titled is typed list<any> to read a box the filter has kept.
+      state.derived: {
+        $box = $selection != none and $selection.canvas ? @{$selection.id}.geometry.space.bounds(self) : none,
+        $examples = $open == none ? [] : examples($document, $open.name),
+        $titled: list<any> = filter(map(range(count($canvases)), $i -> { name: get($examples, [$i]), root: get($canvases, [$i]).id, box: @{get($canvases, [$i]).id}.geometry.space.bounds(viewport) }), $t -> $t.name != none and $t.box != none),
+      }
 
       // the frame around the selected canvas node; it is there only while one is selected
       thing selection
         box: $box ?? rect(0, 0, 0, 0)
         existence.mounted: $box != none
         structure.instance: selection-mark
+
+      // a named example's name, its bottom on its root's top-left corner, where the root is drawn now
+      thing name
+        label: "{$title.name}"
+        geometry.position.x: $title.box.x - parent.geometry.space.bounds(viewport).x
+        geometry.position.y: $title.box.y - parent.geometry.space.bounds(viewport).y - self.geometry.space.bounds(viewport).height
+        structure.instance: example-name
+        structure.each: $titled as $title key $title.root
 
     // Add bears a thing inside what is clicked on the canvas or pressed in Layers, Select selects what is clicked.
     // Delete is no tool: it deletes the edited thing, and with it the selection (08 §8.3 delete, §8.2 item 5). A page's

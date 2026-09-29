@@ -84,7 +84,7 @@ fn playground_parses_as_a_package() {
     let package = package.unwrap();
     assert_eq!(package.manifest.owner, "desen");
     assert_eq!(package.screens.len(), 1);
-    assert_eq!(package.templates.len(), 6);
+    assert_eq!(package.templates.len(), 7);
     let printed = desen_core::syntax::format_package(&package);
     assert_eq!(printed.len(), files.len());
     for ((path, text), (source_path, source)) in printed.iter().zip(&files) {

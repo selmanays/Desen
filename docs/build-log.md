@@ -4,6 +4,13 @@ MVP'nin inşası sırasında yapılanların kısa kaydı. En yeni kayıt en üst
 
 ## 2026-09-29
 
+**01:03 — MVP 1, aşama 9: örneklerin adları canvas'ta.**
+- Adı olan her örneğin adı, Figma'daki frame başlıkları gibi, root'unun sol üst köşesinin hemen üstünde görünüyor (08 §9.5 madde 3). Ad yeni `templates/example-name.dsn`'in bir instance'ı: overlay'deki `name`, adı olan her örnek için bir tane; 11 px, #6B6B6B, girdiyi altına geçiriyor, alt padding'i 4 px.
+- Yeri root'un çizildiği kutudan, overlay'in kutusundan ve adın kendi yüksekliğinden geometry readout'larıyla okunuyor; sabit bir konum yok. Kutular viewport space'inde okunuyor: overlay'i space olarak vermek, açılışta adı olan bir page açıldığında overlay'in ilk layout'undan önce R7011 veriyor (schema/00 §10 madde 8). Canvas kaydırılınca ve zoom yapılınca ad aynı karede root'u izliyor, kendi boyutu değişmiyor.
+- Ad açık page'in bir thing'i değil: o page'in Layers'ında ve Properties'inde yok, isabet almıyor; ona tıklamak altındaki node'u seçiyor, altında bir şey yoksa seçimi kaldırıyor. Record biçimindeki bir örneğin ve örneği olmayan bir root'un adı yok. Editor'ün kendi page'i açıkken `name` sıradan bir thing olarak Layers'ta görünüyor.
+- Plandan sapmalar: örnek adları `$canvases`'ı değiştirmeden overlay'de eşleniyor (`examples()` ikinci kez çağrılıyor, index'le eşleniyor), çünkü aşama 8b root'u aynı anda değiştiriyor. `$titled` `list<any>` tipli: checker filtrelenmiş bir list'in elemanlarını daraltmıyor. Plandaki `y - 18` yerine adın okunan yüksekliği ve template'in 4 px alt padding'i var.
+- Testler: iki yeni playground testi temel commit'te başarısız, dalda geçiyor. Yeni page ve overlay thing'i yüzünden page ve thing sayıları testlerde güncellendi; Layers paneli bir satır kısaldığı için `layer_row` odaklı bir alan varken beklemeden kaydırıyor ve seçim zamanlaması her satırı basmadan önce görünür yapıyor. Bu container'da seçim değişimi medyanı dalda 7,1–7,3, temelde 6,5–8,1 ms; commit dalda 51–53, temelde 47–50 ms (farkın bir kısmı yeni template dosyası).
+
 **03:08 — MVP 1, aşama 8a: canvas her örneği çiziyor; seçim işareti bir template.**
 - Canvas açık page'i `examples(document, page)`'in her elemanı için bir `expand` ile çiziyor; her çizimin scope'u aynı, sadece `example` değişiyor. Root'lar örnek sırasıyla soldan sağa, üstleri hizalı, aralarında 80 px, canvas'ın başından 40 px içeride diziliyor (workspace yatay flow, `alignment: start`; yerleşim geçici, 08 §9.5). Board'un boyut satırı yok, root'ların etrafında editöre ait kutu yok.
 - `fill` bir root: canvas iki eksende kaydırıldığı için her örnekte content box'ın hem genişliğini hem yüksekliğini alıyor (schema/03 S3); ikinci örnek pencerenin sağ kenarının ötesinde başlıyor ve kaydırınca görünüyor.

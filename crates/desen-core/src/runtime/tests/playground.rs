@@ -164,6 +164,7 @@ fn launch_opens_the_entry_page_and_lists_every_page() {
         .collect();
     let labels: Vec<Value> = rows.iter().map(|&r| h.leaf(r, "content.text.value")).collect();
     let files = [
+        "templates/example-name.dsn",
         "templates/layer-row.dsn",
         "templates/node-view.dsn",
         "templates/page-item.dsn",
@@ -174,7 +175,7 @@ fn launch_opens_the_entry_page_and_lists_every_page() {
     ];
     assert_eq!(labels, files.map(text));
     let current: Vec<Value> = rows.iter().map(|&r| h.leaf(r, "accessibility.state.current")).collect();
-    let open = [false, false, false, true, false, false, false].map(Value::Boolean);
+    let open = [false, false, false, false, true, false, false, false].map(Value::Boolean);
     assert_eq!(current, open, "the entry screen is open");
     assert_eq!(selection(&mut h), Value::None);
     assert!(h.rt.find(&format!("{ROOT}/properties-panel")).is_none(), "nothing is selected at launch");
@@ -215,7 +216,7 @@ fn the_drawn_editor_opens_no_project() {
         text("playground"),
         "the running editor's project"
     );
-    assert_eq!(copies(&h, &pages_prefix()).len(), 7);
+    assert_eq!(copies(&h, &pages_prefix()).len(), 8);
     let nodes = drawn_nodes(&mut h);
     let ids: Vec<String> = nodes
         .iter()
@@ -381,6 +382,7 @@ fn layers_show_the_open_page_tree_root_first() {
         "board",
         "overlay",
         "selection",
+        "name",
         "toolbar",
         "add",
         "select",
