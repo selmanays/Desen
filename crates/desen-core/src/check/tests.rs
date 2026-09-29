@@ -1108,6 +1108,9 @@ fn check_value_reports_panel_errors() {
         ("existence.visible", "count($a) > \"b\"", "D2501"),
         ("geometry.size.width", "count($a ?? []) + \"b\"", "D2501"),
         ("content.text.value", "$a ?? (1 + \"b\")", "D2501"),
+        ("geometry.size.width", "$a + true", "D2501"),
+        ("geometry.size.width", "\"x\" * $a", "D2501"),
+        ("geometry.size.width", "$a / $b.c - \"x\"", "D2501"),
         ("interaction.pointer.click", "set $a = trim(1)", "D2601"),
     ];
     for (key, source, code) in cases {
@@ -1564,6 +1567,8 @@ fn check_value_reports_nothing_from_a_name_type() {
         ("motion.transition.duration", "$d * 2"),
         ("motion.transition.duration", "max($d, 1) * 2"),
         ("content.text.value", "event.value + 1"),
+        ("content.text.value", "\"{$a + [1]}\""),
+        ("geometry.size.width", "$t - $a"),
     ] {
         let codes = value_codes(key, source);
         assert!(codes.is_empty(), "{key}: {source}: {codes:?}");

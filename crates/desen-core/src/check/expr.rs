@@ -1216,8 +1216,13 @@ impl Checker<'_> {
             return expected.cloned().unwrap_or(Type::Any);
         }
         // An operand that may stand for an unresolved node decides the
-        // result with its own type (10 §2.5 item 4).
+        // result with its own type (10 §2.5 item 4); the other one is still
+        // an error where no type takes it.
         if a_unresolved || b_unresolved {
+            let other = if a_unresolved { &b } else { &a };
+            if *other != Type::Any && !self.takes_part(op, other) {
+                self.report("D2501", format!("`{}` does not apply to `{other}`.", op.text()), At::Value(at));
+            }
             return Type::Any;
         }
         if a == Type::Any {
@@ -1273,6 +1278,18 @@ impl Checker<'_> {
                 );
                 Type::Any
             }
+        }
+    }
+
+    /// Whether some operand type makes `op` apply to an operand of `ty`.
+    fn takes_part(&self, op: BinaryOp, ty: &Type) -> bool {
+        match op {
+            BinaryOp::Add => {
+                is_numeric(ty) || matches!(ty, Type::Time | Type::Flex) || self.list_element(ty).is_some()
+            }
+            BinaryOp::Sub => is_numeric(ty) || matches!(ty, Type::Time | Type::Flex),
+            BinaryOp::Mul => is_numeric(ty) || *ty == Type::Flex,
+            _ => is_numeric(ty),
         }
     }
 
