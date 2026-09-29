@@ -55,7 +55,9 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 
 pub use crate::eval::diagnostic_value;
-pub(crate) use editor::{EditorRead, editor_reads};
+pub(crate) use editor::{
+    EditorMember, EditorRead, editor_infer, editor_read_members, editor_read_roots, editor_reads_for,
+};
 pub use env::{PackageTypes, engine_types};
 pub(crate) use members::plain_type as property_type;
 pub(crate) use members::{list_items, record_entries, valid_filter_arguments};

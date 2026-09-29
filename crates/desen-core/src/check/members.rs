@@ -137,18 +137,56 @@ impl Checker<'_> {
         if self.whole_none(value, "line") {
             return Some(form);
         }
-        match &form {
-            KeyForm::Plain(entry) => self.plain(entry, member, site),
+        if let KeyForm::Plain(entry) = &form {
+            self.plain(entry, member, site);
+        } else {
+            let (cx, slot) = self.action_context(key, &form, member, site);
+            self.action_value(value, slot, &cx);
+        }
+        Some(form)
+    }
+
+    /// The lexical and event context shared by checking a line and
+    /// constructing its value through the editor's choices.
+    pub fn value_context(&mut self, key: &str, site: Option<Site>) -> Option<Cx> {
+        let form = classify(key).ok()?;
+        Some(match &form {
+            KeyForm::Plain(entry) => Self::plain_context(entry, site),
+            _ => self.action_context(key, &form, &Member::new(Value::None), site).0,
+        })
+    }
+
+    fn plain_context(entry: &SchemaEntry, site: Option<Site>) -> Cx {
+        let mut cx = Cx::new(site, EventTy::Missing).reactive(true);
+        cx.limits.own_leaf = Some(entry.path);
+        if entry.path == "existence.mounted"
+            && let Some(site) = site
+        {
+            cx.limits.own = Some((site, "`existence.mounted`"));
+            cx.limits.mounted = true;
+        }
+        cx
+    }
+
+    fn action_context(
+        &mut self,
+        key: &str,
+        form: &KeyForm,
+        member: &Member,
+        site: Option<Site>,
+    ) -> (Cx, Slot) {
+        match form {
+            KeyForm::Plain(entry) => (Self::plain_context(entry, site), Slot::default()),
             KeyForm::Event { entry, args } => {
                 self.filters(entry, args, member);
                 let cx = Cx::new(site, if self.loose { EventTy::Any } else { payload_of(entry) });
                 let slot = Slot { stop: entry.bubbles, prevent: !entry.builtins.is_empty(), deferred: false };
-                self.action_value(value, slot, &cx);
+                (cx, slot)
             }
             KeyForm::On(name) => {
                 let event = self.custom_payload(site, name, member);
                 let cx = Cx::new(site, event);
-                self.action_value(value, Slot { stop: true, prevent: false, deferred: false }, &cx);
+                (cx, Slot { stop: true, prevent: false, deferred: false })
             }
             KeyForm::Capture(target) => {
                 let (event, slot) = match target {
@@ -169,7 +207,7 @@ impl Checker<'_> {
                         (event, Slot { stop: true, prevent: !entry.builtins.is_empty(), deferred: false })
                     }
                 };
-                self.action_value(value, slot, &Cx::new(site, event));
+                (Cx::new(site, event), slot)
             }
             KeyForm::Listen { thing, event } => {
                 let listened = self.listened(site, thing, member);
@@ -194,7 +232,7 @@ impl Checker<'_> {
                         )
                     }
                 };
-                self.action_value(value, slot, &Cx::new(site, event_ty));
+                (Cx::new(site, event_ty), slot)
             }
             KeyForm::When { condition, changes } => {
                 // The condition is parsed from the key; the program runs
@@ -214,14 +252,13 @@ impl Checker<'_> {
                     EventTy::Missing
                 };
                 let event = if self.loose && *changes { EventTy::Any } else { event };
-                self.action_value(value, Slot::default(), &Cx::new(site, event));
+                (Cx::new(site, event), Slot::default())
             }
             KeyForm::Handle { entry, var } => {
                 let event = self.handle_key(entry, var, site, member);
-                self.action_value(value, Slot::default(), &Cx::new(site, event));
+                (Cx::new(site, event), Slot::default())
             }
         }
-        Some(form)
     }
 
     /// D2112: `none` is never the whole value of a property or argument
@@ -455,14 +492,7 @@ impl Checker<'_> {
                 return;
             }
         }
-        let mut cx = Cx::new(site, EventTy::Missing).reactive(true);
-        cx.limits.own_leaf = Some(entry.path);
-        if entry.path == "existence.mounted"
-            && let Some(site) = site
-        {
-            cx.limits.own = Some((site, "`existence.mounted`"));
-            cx.limits.mounted = true;
-        }
+        let cx = Self::plain_context(entry, site);
         if entry.path == "structure.spread" {
             self.spread(value, &cx);
             return;

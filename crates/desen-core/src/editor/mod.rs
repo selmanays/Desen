@@ -361,6 +361,8 @@ pub enum Pick {
     Level(Level),
     Line(LineRef),
     Value(Value),
+    /// Descends through an expression receiver without writing it.
+    Read(Value),
     Form(ValueForm),
     Field(String),
     AddItem,
