@@ -1,0 +1,421 @@
+//! MVP 1 criterion (a) at the command level: a brand-new project rebuilt
+//! into the playground's own package K, one UI act at a time.
+//!
+//! The script is generated from K (`script`), replayed in the playground's
+//! state through `run-command` (`oracle`), and the result must be K byte for
+//! byte, notes aside (`notes`): no command writes a note (08 §8.3). The
+//! coverage guard names every node of K that no act of the UI builds, so a
+//! construct the UI cannot make turns these tests red. Set
+//! `DESEN_REBUILD_SCRIPT=<path>` to write the script as a checklist a human
+//! can follow.
+
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::print_stdout)]
+
+#[path = "playground_scenario/mod.rs"]
+mod playground_scenario;
+
+#[path = "playground_rebuild/notes.rs"]
+mod notes;
+#[path = "playground_rebuild/oracle.rs"]
+mod oracle;
+#[path = "playground_rebuild/script.rs"]
+mod script;
+#[path = "playground_rebuild/ui.rs"]
+mod ui;
+
+use std::rc::Rc;
+use std::sync::OnceLock;
+
+use desen_core::editor::{Command, Editor, LineRef, ThingRef};
+use desen_core::schema::{self, Class};
+use desen_core::syntax::document::Content;
+use oracle::Files;
+use script::{AnswerKey, Mistake, Step};
+use ui::{Outcome, Ui};
+
+/// K: the playground package's files, as `archive_folder` reads them
+/// (hidden files skipped).
+fn answer_key() -> Vec<(String, Content)> {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../playground.desen");
+    let archive = desen_core::base::archive::archive_folder(&dir).unwrap();
+    archive
+        .entries()
+        .iter()
+        .map(|e| (e.path.clone(), Content::from_bytes(&e.path, e.bytes.clone())))
+        .collect()
+}
+
+fn text(t: &str) -> Content {
+    Content::Text(Rc::from(t))
+}
+
+/// The script, or the nodes of K no act builds.
+type Script = Result<Vec<Step>, Vec<String>>;
+
+/// The script S, generated once for the tests of this file, and how long
+/// that took.
+fn script() -> &'static (Script, std::time::Duration) {
+    static SCRIPT: OnceLock<(Script, std::time::Duration)> = OnceLock::new();
+    SCRIPT.get_or_init(|| {
+        let started = std::time::Instant::now();
+        let script = script::generate(&AnswerKey::new(answer_key()));
+        (script, started.elapsed())
+    })
+}
+
+/// S replayed from the editor at launch, once for the tests of this file,
+/// and how long the replay took.
+fn replayed() -> &'static (oracle::Replay, std::time::Duration) {
+    static REPLAY: OnceLock<(oracle::Replay, std::time::Duration)> = OnceLock::new();
+    REPLAY.get_or_init(|| {
+        let steps = steps();
+        let started = std::time::Instant::now();
+        let replay = oracle::replay(answer_key(), steps);
+        (replay, started.elapsed())
+    })
+}
+
+fn steps() -> &'static [Step] {
+    match &script().0 {
+        Ok(steps) => steps,
+        Err(uncovered) => panic!("no act builds these nodes of K:\n{}", uncovered.join("\n")),
+    }
+}
+
+/// P1–P3: K is canonical (as `roundtrip.rs::playground_is_canonical` also
+/// holds), `desen check` finds nothing in it, and each thing's lines of a
+/// shorthand group are already their minimal cover (08 §8.10 item 4): the
+/// editor, writing any of them again with K's notes stripped, as the
+/// rebuild writes them, writes the thing's lines as they are.
+#[test]
+fn the_answer_key_is_canonical_checked_and_minimally_covered() {
+    let files = answer_key();
+    let bytes: Vec<(String, Vec<u8>)> = files.iter().map(|(p, c)| (p.clone(), c.bytes().to_vec())).collect();
+    let (package, diagnostics) = desen_core::check::check_files(&bytes);
+    assert!(diagnostics.is_empty(), "P2: `desen check` finds nothing: {diagnostics:#?}");
+    let mut package = package.unwrap();
+    let printed = desen_core::syntax::format_package(&package);
+    let dsn: Vec<&(String, Vec<u8>)> = bytes.iter().filter(|(p, _)| p.ends_with(".dsn")).collect();
+    assert_eq!(printed.len(), dsn.len(), "P1: every .dsn file is printed");
+    for ((path, text), (source_path, source)) in printed.iter().zip(dsn) {
+        assert_eq!(path, source_path);
+        assert!(text.as_bytes() == source.as_slice(), "P1: {path} is canonical");
+    }
+
+    // The keys the minimal cover rewrites: a shorthand group's, its aliases'
+    // and its leaves'.
+    let mut covered: Vec<&str> = Vec::new();
+    for g in schema::entries() {
+        if g.class == Class::Group && g.shorthand.is_some() && g.composite.is_empty() {
+            covered.push(g.path);
+            covered.extend(g.covers);
+            covered.extend(
+                schema::entries()
+                    .iter()
+                    .filter(|a| a.class == Class::Alias && a.parent() == Some(g.path))
+                    .map(|a| a.path),
+            );
+        }
+    }
+    // A line with a note keeps its group as written (08 §8.10 item 4); the
+    // rebuild writes no notes.
+    notes::strip_notes(&mut package);
+    let editor = Editor::new(&package);
+    let mut failures = Vec::new();
+    for (file, tree) in package
+        .screens
+        .iter()
+        .map(|(n, t)| (format!("screens/{n}.dsn"), t))
+        .chain(package.templates.iter().map(|(n, t)| (format!("templates/{n}.dsn"), t)))
+    {
+        for (id, _, thing) in ui::things(tree, &file) {
+            let at = ThingRef::from_identity(&id).unwrap();
+            for (key, member) in thing.properties.iter().filter(|(k, _)| covered.contains(&k.as_str())) {
+                let line = LineRef::new(&at, key);
+                let again = editor.apply(&Command::Set(line, member.value.clone())).unwrap();
+                let page = if file.starts_with("screens/") {
+                    &again.document().screens
+                } else {
+                    &again.document().templates
+                };
+                let tree = &page[&at.page.name];
+                let (_, _, rewritten) =
+                    ui::things(tree, &file).into_iter().find(|(i, _, _)| *i == id).unwrap();
+                let keys = |t: &desen_core::syntax::document::Thing| -> Vec<String> {
+                    t.properties.iter().map(|(k, m)| format!("{k}: {:?}", m.value)).collect()
+                };
+                if keys(rewritten) != keys(thing) {
+                    failures.push(format!("{id} (writing {key})"));
+                }
+            }
+        }
+    }
+    failures.dedup();
+    assert!(
+        failures.is_empty(),
+        "P3: these things' lines are not their minimal cover:\n{}",
+        failures.join("\n")
+    );
+}
+
+/// Every node of K maps to an act: the coverage guard names none, and the
+/// generator gives every thing, argument and line its acts.
+#[test]
+fn every_node_of_the_answer_key_has_a_step() {
+    let key = AnswerKey::new(answer_key());
+    let uncovered = script::uncovered(&key);
+    assert!(uncovered.is_empty(), "no act builds:\n{}", uncovered.join("\n"));
+    assert!(!steps().is_empty());
+}
+
+const PACKAGE: &str =
+    "desen 1\n\npackage acme/probe\n  version: \"0.0.0\"\n  engine: \"1.0\"\n  entry: home\n";
+
+fn package(files: &[(&str, &str)]) -> Vec<(String, Content)> {
+    files.iter().map(|(path, t)| (path.to_string(), text(t))).collect()
+}
+
+/// The guard's self-test: constructs no act of the UI builds are named and
+/// get no script. A collection of variables and a file that is no package
+/// file have no act at all; on a thing,
+/// an argument of a thing that is no instance has no row, a key the schema
+/// does not know has no row, and a value `check-value` refuses cannot be
+/// entered in its row. The same package without them has a script.
+#[test]
+fn the_coverage_guard_names_a_construct_with_no_step() {
+    let files = package(&[
+        ("package.dsn", PACKAGE),
+        (
+            "screens/home.dsn",
+            "thing home\n  label: \"x\"\n  appearance.fill.color: var(color.primary)\n  content.text.value: 12\n  unknown.key: 1\n",
+        ),
+        ("variables/color.dsn", "variables color: color\n  primary: #0D99FF\n"),
+        ("README.txt", "Not a package file."),
+    ]);
+    let key = AnswerKey::new(files);
+    let uncovered = script::uncovered(&key);
+    let named = [
+        "variables/color.dsn#color",
+        "README.txt: ",
+        "screens/home.dsn#home@label: no argument row",
+        "screens/home.dsn#home@content.text.value: `check-value` refuses `12`",
+        "screens/home.dsn#home@unknown.key: no row",
+    ];
+    assert_eq!(uncovered.len(), named.len(), "{uncovered:#?}");
+    for (found, expected) in uncovered.iter().zip(named) {
+        assert!(found.starts_with(expected), "{found} names {expected}");
+    }
+    assert_eq!(script::generate(&key).err().unwrap(), uncovered);
+    let without = package(&[
+        ("package.dsn", PACKAGE),
+        ("screens/home.dsn", "thing home\n  appearance.fill.color: #0D99FF\n"),
+    ]);
+    assert!(script::generate(&AnswerKey::new(without)).is_ok());
+}
+
+/// The generator reads no fact of today's K: packages with other
+/// constructs the UI builds are rebuilt byte for byte too. One has a
+/// template with a `desen::Rect` parameter and a list-form
+/// `structure.example`, things and pages named as the engine names new
+/// ones, a second screen and a comment; in the other, two templates make
+/// instances of each other.
+#[test]
+fn other_packages_are_rebuilt_too() {
+    let others = [
+        package(&[
+            ("package.dsn", PACKAGE),
+            (
+                "screens/home.dsn",
+                "thing home\n  layout.flow: vertical\n\n  thing thing-2\n\n  // a note\n  thing thing-1\n    content.text.value: \"x\"\n\n  thing card\n    box: rect(1, 2, 3, 4)\n    title: \"Hi\"\n    structure.instance: card\n",
+            ),
+            ("screens/screen-1.dsn", "thing screen-1\n"),
+            (
+                "templates/card.dsn",
+                "thing card\n  content.text.value: $title\n  structure.template: true\n  structure.parameters: { $box: desen::Rect, $title: text }\n  structure.example: [\n    { name: main, arguments: { box: rect(0, 0, 10, 10), title: \"A\" } },\n    { name: other, arguments: { box: rect(0, 0, 20, 20), title: \"B\" } },\n  ]\n",
+            ),
+            ("templates/template-1.dsn", "thing template-1\n  structure.template: true\n"),
+        ]),
+        package(&[
+            ("package.dsn", PACKAGE),
+            ("screens/home.dsn", "thing home\n\n  thing p\n    items: []\n    structure.instance: ping\n"),
+            (
+                "templates/ping.dsn",
+                "thing ping\n  structure.template: true\n  structure.parameters: { $items: list<number> }\n\n  thing child\n    items: $items\n    structure.each: $items as $i\n    structure.instance: pong\n",
+            ),
+            (
+                "templates/pong.dsn",
+                "thing pong\n  structure.template: true\n  structure.parameters: { $items: list<number> }\n\n  thing child\n    items: $items\n    structure.each: $items as $i\n    structure.instance: ping\n",
+            ),
+        ]),
+    ];
+    for files in others {
+        let bytes: Vec<(String, Vec<u8>)> =
+            files.iter().map(|(p, c)| (p.clone(), c.bytes().to_vec())).collect();
+        let (_, diagnostics) = desen_core::check::check_files(&bytes);
+        assert!(diagnostics.is_empty(), "{diagnostics:#?}");
+        let steps = script::generate(&AnswerKey::new(files.clone())).unwrap();
+        let replayed = oracle::replay(files.clone(), &steps);
+        assert!(replayed.failures.is_empty(), "{:#?}", replayed.failures);
+        assert_same(&replayed.files, &oracle::expected(files).0);
+    }
+}
+
+/// C1': the script, replayed through `run-command` from a new project,
+/// writes K byte for byte, notes aside.
+#[test]
+fn the_script_rebuilds_the_playground_through_run_command() {
+    let steps = steps();
+    if let Ok(path) = std::env::var("DESEN_REBUILD_SCRIPT") {
+        std::fs::write(&path, script::checklist(steps)).unwrap();
+    }
+    let (replayed, took) = replayed();
+    let (expected, stripped) = oracle::expected(answer_key());
+    println!(
+        "{} steps, generated in {:.2} s and replayed through run-command in {:.2} s",
+        steps.len(),
+        script().1.as_secs_f64(),
+        took.as_secs_f64()
+    );
+    println!(
+        "{} notes stripped, in {} comment lines:",
+        stripped.len(),
+        stripped.iter().map(|s| s.lines).sum::<usize>()
+    );
+    for note in &stripped {
+        println!("  {} ({} lines)", note.node, note.lines);
+    }
+    assert!(
+        replayed.failures.is_empty(),
+        "acts that did not do what the script says:\n{}",
+        replayed.failures.join("\n")
+    );
+    assert_same(&replayed.files, &expected);
+}
+
+fn assert_same(actual: &Files, expected: &Files) {
+    assert!(expected.contains_key("package.dsn"), "K is written");
+    let paths = |f: &Files| f.keys().cloned().collect::<Vec<_>>();
+    assert_eq!(paths(actual), paths(expected), "the same set of files");
+    for (path, bytes) in expected {
+        let got = &actual[path];
+        if got != bytes {
+            let (got, want) = (String::from_utf8_lossy(got), String::from_utf8_lossy(bytes));
+            let line = got.lines().zip(want.lines()).position(|(a, b)| a != b).unwrap_or(0);
+            panic!(
+                "{path} differs at line {}:\n  rebuilt: {:?}\n  K:       {:?}",
+                line + 1,
+                got.lines().nth(line),
+                want.lines().nth(line)
+            );
+        }
+    }
+}
+
+/// The script's three mistakes are refused and change nothing: a parse
+/// error and a type error under the row, where `check-value` reads the
+/// text, and a name nothing declares, which `run-command` refuses.
+#[test]
+fn the_scripts_mistakes_are_refused_and_change_nothing() {
+    let steps = steps();
+    let (replayed, _) = replayed();
+    let kinds: Vec<Mistake> = replayed.mistakes.iter().map(|m| m.mistake).collect();
+    assert_eq!(kinds, [Mistake::Parse, Mistake::Type, Mistake::Unknown]);
+    for m in &replayed.mistakes {
+        assert!(m.unchanged, "step {}: {:?} changed the editor's state", m.step, m.mistake);
+        let script::Act::Set { text: mistaken_text, .. } = &steps[m.step - 1].act else {
+            panic!("a mistake is a line row's commit");
+        };
+        match (&m.mistake, &m.outcome) {
+            // The row reads the text and runs no command.
+            (Mistake::Parse | Mistake::Type, Outcome::Error(_)) => assert_eq!(m.commands, 0),
+            // The command runs and is refused for the name it reads.
+            (Mistake::Unknown, Outcome::Refused(why)) => {
+                assert_eq!(m.commands, 1);
+                assert!(why.contains(mistaken_text.as_str()), "step {}: {why}", m.step);
+            }
+            _ => panic!("step {}: {:?} gave {:?}", m.step, m.mistake, m.outcome),
+        }
+        // Its line's own act follows it.
+        let next = steps.iter().skip(m.step).find(|s| s.mistake.is_none()).unwrap();
+        let (script::Act::Set { key, .. }, script::Act::Set { key: mistaken, .. }) =
+            (&next.act, &steps[m.step - 1].act)
+        else {
+            panic!("a mistake is a line row's commit");
+        };
+        assert_eq!(key, mistaken);
+    }
+}
+
+/// The acts are the playground's own: the rows the script writes through
+/// are the rows the running playground shows, for its entry screen's root,
+/// for an instance on that page, and with a pending row a key row asked
+/// for.
+#[test]
+fn the_scripts_rows_are_the_running_playgrounds() {
+    use playground_scenario::{Session, key};
+    let mut session = Session::start();
+    let mut model = Ui::launch(answer_key());
+    let package = model.package();
+    let things = model.layers(&package);
+    let root = things[0].clone();
+    let file = root.split_once('#').unwrap().0.to_string();
+    let tree = ui::tree_of(&package, &file).unwrap();
+    let instance = ui::things(tree, &file)
+        .into_iter()
+        .find(|(_, _, t)| t.property("structure.instance").is_some())
+        .map(|(id, _, _)| id)
+        .expect("the entry screen has an instance");
+    let shown = |session: &Session| -> Vec<String> {
+        session
+            .find_all(|i| i.contains("/properties-panel/row[") && i.ends_with(']'))
+            .into_iter()
+            .map(|t| {
+                let identity = session.engine.identity(t).unwrap().to_string();
+                let at = identity.rfind("/properties-panel/row").unwrap() + "/properties-panel/row".len();
+                identity[at..].to_string()
+            })
+            .collect()
+    };
+    let rows =
+        |model: &Ui| -> Vec<String> { model.rows(&model.package()).iter().map(|r| key(&r.id)).collect() };
+    for thing in [&root, &instance] {
+        let row = session.layer_row(thing);
+        session.select_row(row);
+        assert_eq!(model.select(thing), Outcome::Done);
+        assert_eq!(shown(&session), rows(&model), "the rows of {thing}");
+    }
+    // A key row's commit asks for a pending row, in both.
+    let slot = ui::slots().into_iter().find(|s| s.is_key && s.form.starts_with('.')).unwrap();
+    let part = ".rebuilt";
+    assert_eq!(model.key(&slot.key, &slot.form, part), Outcome::Done);
+    commit(&mut session, &slot.id, part);
+    assert_eq!(shown(&session), rows(&model), "the rows with a pending row");
+}
+
+/// Replaces the text of a Properties row and commits it with Enter.
+fn commit(session: &mut playground_scenario::Session, row: &str, text: &str) {
+    use desen_frame::{InputKind, KeyInput, KeyPhase, Modifiers, TextEvent};
+    let field = session.row_field(row);
+    let (x, y) = session.center(field);
+    session.click(x, y);
+    assert_eq!(session.engine.focused(), Some(field), "the field has focus");
+    let key = |session: &mut playground_scenario::Session, name: &str, modifiers: Modifiers| {
+        for kind in [KeyPhase::Down, KeyPhase::Up] {
+            session.input(InputKind::Key(KeyInput {
+                kind,
+                key: name.into(),
+                physical: name.into(),
+                text: None,
+                repeat: false,
+                modifiers,
+                clipboard: None,
+            }));
+        }
+    };
+    // Select all: a ctrl chord in the default environment (schema/03 I3).
+    key(session, "a", Modifiers { ctrl: true, ..Modifiers::default() });
+    session.input(InputKind::Text(TextEvent::Insert { text: text.into() }));
+    key(session, "Enter", Modifiers::default());
+    session.tick();
+    session.tick();
+}

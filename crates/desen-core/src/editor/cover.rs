@@ -33,8 +33,9 @@ fn group_of(key: &str) -> Option<&'static SchemaEntry> {
     None
 }
 
-/// A constant line value: a literal, a token or a negated token.
-fn constant(value: &Value) -> bool {
+/// A constant line value: a literal, a token or a negated token. The
+/// minimal cover rewrites a group's lines only when every one of them is.
+pub fn constant(value: &Value) -> bool {
     match value.as_node() {
         None => value.is_plain(),
         Some(Node::Variable { .. }) => true,

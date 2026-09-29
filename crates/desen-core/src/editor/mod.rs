@@ -40,6 +40,7 @@ use crate::syntax::document::Package;
 use crate::syntax::normal::normalize_package;
 use crate::value::Value;
 
+pub use cover::constant as cover_constant;
 pub use facet::{Input, InputKind};
 pub use run::run_command;
 

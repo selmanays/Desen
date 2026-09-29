@@ -105,6 +105,48 @@ fn odd_values_never_panic() {
     assert!(checked > 800, "{checked}");
 }
 
+/// `check-value` defers only what depends on a name (05 §15.9): every
+/// line of a package that checks without errors, the playground, the
+/// trial and every such sample, checks with no error as its own value.
+#[test]
+fn every_line_of_a_valid_package_passes_check_value() {
+    let mut packages = vec![
+        ("playground".to_string(), package_files(&repo().join("playground.desen"))),
+        ("tasks".to_string(), package_files(&repo().join("trials/tasks/tasks.desen"))),
+    ];
+    let mut samples = sample_packages(&repo().join("docs/samples"));
+    complete(&mut samples);
+    packages.extend(samples);
+    let mut lines = 0;
+    let mut failures = Vec::new();
+    for (index, (name, files)) in packages.into_iter().enumerate() {
+        let (package, diagnostics) = check_files(&files);
+        let clean = !diagnostics.iter().any(Diagnostic::is_error);
+        // The playground and the trial check clean; a sample may not.
+        assert!(index > 1 || clean, "{name}:\n{}", show(&diagnostics));
+        let Some(package) = package.filter(|_| clean) else { continue };
+        for (file, tree) in package.screens.iter().chain(package.templates.iter()) {
+            for thing in &tree.things {
+                let members = thing.arguments.iter().map(|(k, m)| (k.as_str(), m));
+                for (key, member) in members.chain(thing.properties.iter().map(|(k, m)| (k.as_str(), m))) {
+                    let text = desen_core::syntax::format_value(key, &member.value, true).unwrap();
+                    let checked = desen_core::check::check_value(key, &text);
+                    if checked.has_errors() {
+                        failures.push(format!(
+                            "{name} {file} {}@{key}: {text}\n{}",
+                            thing.name,
+                            show(&checked.diagnostics)
+                        ));
+                    }
+                    lines += 1;
+                }
+            }
+        }
+    }
+    assert!(lines > 1000, "{lines}");
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
 /// The `.dsn` blocks of each sample page with the files they name (the
 /// block conventions of tests/roundtrip.rs); a later block of a path wins.
 fn sample_packages(dir: &Path) -> Vec<Sample> {
