@@ -1,8 +1,8 @@
 # MVP 1: insan koşusu ve görsel kontrol
 
-> Önceki [X] işaretleri kurucunun tamamladığı MVP1 koşusudur. Varsayılanların kaldırılmasıyla eklenen açık tasarım adımları [ ] kalır; eski onay bu yeni adımları kapsamıyor.
+> Kurucu, 29 Eylül’deki ilk koşunun ardından 30 Eylül’de eklenen 16 açık tasarım adımını da onayladı. Kısa koşunun 74 adımı ve 18 görsel kontrol kabul edildi.
 
-Son güncelleme: 2026-09-29
+Son güncelleme: 2026-09-30
 
 Kurucunun MVP 1'i elle denemesi için iki liste: kısa koşu ve görsel kontrol ([mvp.md](mvp.md), Başarı ölçütü).
 
@@ -38,22 +38,22 @@ Sonunda:
 15. [X] Layers: `playground` satırına bas.
 16. [X] Properties, `structure.screen`: `true` yaz, Enter.
 17. [X] Layers: `playground/stage/toolbar` satırına bas.
-18. [ ] Properties, `geometry.position`: `relative` yaz, Enter.
+18. [X] Properties, `geometry.position`: `relative` yaz, Enter.
 19. [X] Properties, `geometry.position.y`: `-16` yaz, Enter.
 20. [X] Properties, `geometry.position.alignment`: `bottom` yaz, Enter.
-21. [ ] Properties, `geometry.size`: `fit` yaz, Enter.
+21. [X] Properties, `geometry.size`: `fit` yaz, Enter.
 22. [X] Properties, `layout.flow`: `horizontal` yaz, Enter.
 23. [X] Properties, `layout.distribution.gap`: `4` yaz, Enter.
 24. [X] Properties, `layout.distribution.padding`: `4` yaz, Enter.
-25. [ ] Properties, `layout.distribution.alignment`: `stretch` yaz, Enter.
-26. [ ] Properties, `layout.distribution.justification`: `start` yaz, Enter.
-27. [ ] Properties, `layout.distribution.distribution`: `packed` yaz, Enter.
-28. [ ] Properties, `layout.child.shrink`: `1` yaz, Enter.
+25. [X] Properties, `layout.distribution.alignment`: `stretch` yaz, Enter.
+26. [X] Properties, `layout.distribution.justification`: `start` yaz, Enter.
+27. [X] Properties, `layout.distribution.distribution`: `packed` yaz, Enter.
+28. [X] Properties, `layout.child.shrink`: `1` yaz, Enter.
 29. [X] Properties, `appearance.fill.color`: `#FFFFFF` yaz, Enter.
 30. [X] Properties, `appearance.border.width`: `1` yaz, Enter.
 31. [X] Properties, `appearance.border.color`: `#D9D9D9` yaz, Enter.
-32. [ ] Properties, `appearance.border.style`: `solid` yaz, Enter.
-33. [ ] Properties, `appearance.border.alignment`: `inside` yaz, Enter.
+32. [X] Properties, `appearance.border.style`: `solid` yaz, Enter.
+33. [X] Properties, `appearance.border.alignment`: `inside` yaz, Enter.
 34. [X] Properties, `appearance.border.radius`: `8` yaz, Enter.
 35. [X] Properties, `accessibility.role`: `toolbar` yaz, Enter.
 36. [X] Templates: + Template'e bas.
@@ -67,19 +67,19 @@ Sonunda:
 44. [X] Properties, `content.text.fill`: `match { $active: #FFFFFF, $enabled: #1E1E1E, _: #B3B3B3 }` yaz, Enter.
 45. [X] Properties, `interaction.pointer.click`: `emit press` yaz, Enter.
 46. [X] Properties, `accessibility.state.pressed`: `$active` yaz, Enter.
-47. [ ] Properties, `geometry.position`: `relative` yaz, Enter.
-48. [ ] Properties, `geometry.size.width`: `fit` yaz, Enter.
+47. [X] Properties, `geometry.position`: `relative` yaz, Enter.
+48. [X] Properties, `geometry.size.width`: `fit` yaz, Enter.
 49. [X] Properties, `geometry.size.height`: `32` yaz, Enter.
 50. [X] Properties, `layout.distribution.padding.horizontal`: `12` yaz, Enter.
-51. [ ] Properties, `layout.child.shrink`: `1` yaz, Enter.
+51. [X] Properties, `layout.child.shrink`: `1` yaz, Enter.
 52. [X] Properties, `appearance.border.radius`: `6` yaz, Enter.
-53. [ ] Properties, `content.text.font`: `sans` yaz, Enter.
-54. [ ] Properties, `content.text.weight`: `400` yaz, Enter.
+53. [X] Properties, `content.text.font`: `sans` yaz, Enter.
+54. [X] Properties, `content.text.weight`: `400` yaz, Enter.
 55. [X] Properties, `content.text.size`: `13` yaz, Enter.
-56. [ ] Properties, `content.text.alignment`: `start` yaz, Enter.
+56. [X] Properties, `content.text.alignment`: `start` yaz, Enter.
 57. [X] Properties, `content.text.vertical-alignment`: `center` yaz, Enter.
-58. [ ] Properties, `content.text.wrapping`: `words` yaz, Enter.
-59. [ ] Properties, `content.text.overflow`: `visible` yaz, Enter.
+58. [X] Properties, `content.text.wrapping`: `words` yaz, Enter.
+59. [X] Properties, `content.text.overflow`: `visible` yaz, Enter.
 60. [X] Properties, `interaction.focus.focusable`: `true` yaz, Enter.
 61. [X] Properties, `interaction.cursor`: `pointer` yaz, Enter.
 62. [X] Properties, `accessibility.role`: `button` yaz, Enter.
@@ -135,6 +135,10 @@ Açılışta, page’i ve bağımsız template’leri açarak bak. Aynı kareler
 - Canlı ajan, 8000 portundaki web editöründe yeni projeden `playground → stage → toolbar → add/select/delete` ağacını, Screen rolünü ve Entry'yi kurdu. Bağımsız `tool-button` template'ini parametreleri, `press` olayı, görünümü ve üç örneğiyle tanımladı; toolbar'daki üç Thing'i ona bağladı. Kurulum ekran görüntülerine bakarak tıklama, kaydırma, yazma ve yapıştırma ile yapıldı; proje dosyalarına veya uygulamanın iç durumuna doğrudan yazılmadı.
 - Template'in `inactive`, `active` ve `disabled` örnekleri beklendiği gibi çizildi. Canvas'ta Select'e tıklamak instance'ı seçti; `active: true` yalnız o instance'ı mavi yaptı. Değer kaldırılınca kısa koşunun görünümüne döndü. Sonuç tarayıcıda açık bırakıldı; yenilemek bu bellekteki çalışmayı siler.
 - İlk tarayıcı sekmesinde görüntü ile tıklama koordinatları uyuşmadı. Aynı sunucuda yeni sekme açılıp eskisi kapatıldı; canlı kurulum yeni sekmede baştan yapıldı. Kurulum sırasında ürünün bir hata veya ret mesajıyla karşılaşılmadı. Tam editörün byte byte yeniden kurulması ayrı otomatik testlerin kanıtıdır.
+
+## Ek adımların kabulü — 30 Eylül 2026
+
+Kurucu, eklenen 16 manuel adım için “manuel adım ok” onayını verdi. Bu adımlar önceki kabulden ayrı kaydedildi ve işaretlendi. Güncel kısa koşudaki 74 adımın tamamı kabul edildi.
 
 ## Nasıl üretilir
 

@@ -12,7 +12,7 @@ Durumlar: **açık** (karar bekliyor), **karara bağlandı** (uygulanmadı), **u
 
 **Kararlar.** Olay filtrelerindeki düğme/faz açık yazılacak; `click`in primary tanımı korunacak. Ortamsız kök `fill`, yüzde gibi eksiklik bildirip boyut üretmeyecek. Yazılmamış özellik işlem yapmayacak: görünürlük yokluğu gizlemez, `input.editable` yokluğu düzenleme açmaz. Ham `none` okumalarının tipi checker’da optional olmalı.
 
-**Durum: kapandı (kod ve ajan doğrulaması).** MVP2 taslağı yerel commit’te korundu. 30 Eylül düzeltmesi tam kapıyı, hız sınırlarını ve yeni derlemeyle canlı web/macOS kontrolünü geçti; ayrıntılar [varsayılanlar raporunda](engine-default-audit.md). Eski `screens/` içe alma normatif uyumluluk davranışıdır; yalnız temizlik gerekçesiyle kaldırılmaz. İnsan koşusunun yeni işaretsiz adımları açık kalır.
+**Durum: kapandı (kod, ajan ve kurucu doğrulaması).** MVP2 taslağı yerel commit’te korundu. 30 Eylül düzeltmesi tam kapıyı, hız sınırlarını ve yeni derlemeyle canlı web/macOS kontrolünü geçti; ayrıntılar [varsayılanlar raporunda](engine-default-audit.md). Eski `screens/` içe alma normatif uyumluluk davranışıdır; yalnız temizlik gerekçesiyle kaldırılmaz. Kurucu 30 Eylül’de eklenen 16 manuel adımı ayrıca onayladı; güncel kısa koşunun bütün işaretleri [insan koşusunda](mvp1-human-run.md) kayıtlıdır.
 
 **Şimdilik kalan konu.** Kurucu, `manipulation.editable` adının ileride “kilitli” anlamındaki bir adla değişmesini düşünebilir; `input.editable` ile ters yokluk etkisi kafa karıştırıyor. Şu an adlar ve property’ler korunur; bu yeniden adlandırma uygulama kararı değildir.
 

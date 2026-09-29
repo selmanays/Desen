@@ -11,13 +11,13 @@ Designers design in the Desen editor; a design is a package of `.dsn` files in t
 
 ## State (2026-09-30)
 
-MVP 1 and its page/template, example-environment, automatic-culling and no-default corrections are merged on `main`. The founder authorized MVP 2. The subsequent independent review’s readout and culling defects are corrected; the full gate, timing budgets and live web/macOS smoke checks passed. Current evidence and open acceptance steps live in `docs/build-log.md`, `docs/founder-questions.md`, `docs/engine-default-audit.md` and `docs/mvp1-human-run.md`, not in this handover.
+MVP 1 and its page/template, example-environment, automatic-culling and no-default corrections are merged on `main`. The founder authorized MVP 2. The subsequent independent review’s readout and culling defects are corrected; the full gate, timing budgets and live web/macOS smoke checks passed. Current evidence and acceptance records live in `docs/build-log.md`, `docs/founder-questions.md`, `docs/engine-default-audit.md` and `docs/mvp1-human-run.md`, not in this handover.
 
 The MVP 1 bar, set by the founder:
 - (a) A new empty project rebuilds the whole editor using only the playground UI, then the rebuilt editor rebuilds itself. `crates/desen-shell-web/tests/playground_rebuild*` verifies canonical source and execution.
 - (b) The editor opened in itself is an ordinary design: independent templates, named examples, authored selection/Properties templates, and Layers naming each instance's template.
 
-Preserve the founder's existing human-run `[X]` marks; later unchecked steps have separate acceptance. Keep unsupported features explicit in `docs/mvp-subset.md`. Missing property relationships use ordinary engine diagnostics; add no editor-specific control or popup behavior. Lazy mounting and the performance oracle remain the separate roadmap in `docs/performance.md`. The local MVP 1 plan is `.work/mvp1-self-build-plan.md` in the primary checkout, outside git.
+Preserve the founder's existing human-run `[X]` marks. Any newly added steps require separate acceptance. Keep unsupported features explicit in `docs/mvp-subset.md`. Missing property relationships use ordinary engine diagnostics; add no editor-specific control or popup behavior. Lazy mounting and the performance oracle remain the separate roadmap in `docs/performance.md`. The local MVP 1 plan is `.work/mvp1-self-build-plan.md` in the primary checkout, outside git.
 
 Known limits: the `in-use` example still omits selection because its Properties panel mounts a large tree; automatic layout culling alone does not finish lazy mounting. Keyboard shortcuts, saving and opening other projects remain later editor work.
 

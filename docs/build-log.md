@@ -4,6 +4,10 @@ MVP'nin inşası sırasında yapılanların kısa kaydı. En yeni kayıt en üst
 
 ## 2026-09-30
 
+**00:55 — Ek manuel adımların kurucu kabulü.**
+- Kurucu “manuel adım ok” diyerek önceki kabulün dışında kalan 16 yeni adımı ayrıca onayladı. Güncel kısa koşunun 74 adımı ve 18 görsel kontrol kabul kaydında işaretli.
+- İnsan koşusu ve güncel durum belgeleri eşzamanlı güncellendi. Ürün kodu değişmedi; MVP2 değer kurucu taslağı ayrı kalır.
+
 **00:49 — Bağımsız inceleme sonrası MVP1 tabanının düzeltmesi.**
 - İlk yerleşim öncesi geometri `none`; ham property tipi optional. Gerçek controller gözlemleri üretilir, pointer/caret okumaları ilgili değişimde yenilenir. Desteklenen 54 readout ve desteklenmeyen 25 readout sınırı açık tutulur; gerçeklemediğimiz transform atamaları R7403 bildirir.
 - S7 ayıklaması sıfır boyutlu öğenin taşan çocuklarını korur. Tam yerleşim referansıyla geometri, CPU pikselleri, input, bind, request ve diagnostic karşılaştırılır. Tembel mount ve üç modlu oracle bu aşamaya dahil değildir.
@@ -451,7 +455,6 @@ Bu dalganın ortak arayüzleri önce yazıldı:
 Bir sonraki oturumda ilk bakılacaklar. Yapılanlar buradan silinir.
 - **React karşılaştırması.** Aynı playground React'le yazılır ve aynı ölçümlerle karşılaştırılır ([founder-questions.md](founder-questions.md), 2026-09-28).
 - **iOS planı.** Önce core'a dokunmatik girdi, sonra iOS shell'i. Rust'ın iOS target'larını indirmek onay ister.
-- **Sonradan eklenen insan kontrolleri:** 16 yeni adım kurucunun önceki kabulünden ayrıdır ([mvp1-human-run.md](mvp1-human-run.md)).
 - **MVP2 B1b:** Kurucu başlangıcı onayladı. Korunmuş tipli değer kurucu taslağını doğrulanmış tabana uyarla; kalan kontrol, rastgele akış ve performans kanıtlarını tamamla ([mvp-2.md](mvp-2.md)). Performans yol haritasının 0. ve 2–6. adımları ayrı işlerdir ([performance.md](performance.md)).
 - **İndirme onayları:** font'lar ve Unicode `LineBreak.txt` (aşağıda, Açık kararlar).
 

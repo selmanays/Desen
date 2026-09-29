@@ -11,7 +11,7 @@ Son güncelleme: 2026-09-30 · Durum: S0, A1 (web), A2, A3 ve B1a tamam; macOS'u
 
 Ayrıntılı İngilizce plan ve inceleme yerel `.work/trial-*.md` dosyalarındadır.
 
-**Bağımsız inceleme sonrası sıra:** MVP2’nin ilk typed değer kurucu taslağı yerel çalışma commit’inde korundu. MVP1 tabanındaki readout, checker ve ayıklama kusurları düzeltildi; tam kapı, hız sınırları ve canlı web/macOS kontrolü geçti. Sıradaki iş, korunmuş taslağı bu tabana uyarlayıp B1b’nin kalan kontrollerini tamamlamaktır. Taslak henüz MVP2 kabulü değildir. Önceki insan kabulü sonradan eklenen işaretsiz adımları kapsamaz.
+**Bağımsız inceleme sonrası sıra:** MVP2’nin ilk typed değer kurucu taslağı yerel çalışma commit’inde korundu. MVP1 tabanındaki readout, checker ve ayıklama kusurları düzeltildi; tam kapı, hız sınırları ve canlı web/macOS kontrolü geçti. Sıradaki iş, korunmuş taslağı bu tabana uyarlayıp B1b’nin kalan kontrollerini tamamlamaktır. Taslak henüz MVP2 kabulü değildir. Kurucu 30 Eylül’de sonradan eklenen 16 manuel adımı ayrıca onayladı; MVP1 tabanının güncel insan kabulü tamam.
 
 ## Deneme uygulaması: Tasks
 

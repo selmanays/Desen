@@ -154,11 +154,11 @@ Bu sonuç desteklenen MVP alt kümesine aittir. Kurucu MVP2 başlangıcını ona
 
 30 Eylül düzeltmesi tam kapıyı geçti; üç arayüzden yeniden kurma testi 584,62 saniyede tamamlandı. Release medyanları: seçim 7,58 ms, commit 48,24 ms, yeniden açma 23,66 ms. Sınırlar değişmedi; commit 50 ms sınırına yakın. Yeni regresyonların taban commit’te kırıldığı doğrulandı.
 
-Yeni release derlemesi web 8000 ve macOS’ta canlı denendi: boş Page, Thing ekleme, ad/ölçü düzenleme, eksik border ve açık değerlerle tamamlama çalıştı. Web mevcut Diagnostics penceresinde, macOS mevcut stderr kanalında R7019 bildirdi; native için yeni pencere eklenmedi. Kurucunun 16 yeni insan adımı işaretsiz kalır.
+Yeni release derlemesi web 8000 ve macOS’ta canlı denendi: boş Page, Thing ekleme, ad/ölçü düzenleme, eksik border ve açık değerlerle tamamlama çalıştı. Web mevcut Diagnostics penceresinde, macOS mevcut stderr kanalında R7019 bildirdi; native için yeni pencere eklenmedi. Kurucu 30 Eylül’de 16 yeni insan adımını ayrıca onayladı; [kabul kaydı](mvp1-human-run.md) güncellendi.
 
 - İlk yerleşim öncesinde ve hiç ölçülmemiş alt ağaçlarda geometri `none`; hayali sıfır kutu veya ortam yok. Önceki gerçek ölçüm korunabilir.
 - Ham property okumaları checker’da optional. Hover/focus/keyboard gibi gerçek controller gözlemleri kendi üreticisinden gelir; ölçülmüş `false`/`0`, ölçülmemiş `none` ile karıştırılmaz. Pointer ve caret okuyucuları ilgili gözlem değişince yenilenir.
 - Ayıklama sıfır boyutlu bir öğenin taşan alt ağacını da hesaba katar. Tam yerleşim referansı geometri, CPU pikselleri, input hedefleri, bind, request ve diagnostic sonuçlarını karşılaştırır. Üç modlu maddeleşme oracle’ı ve tembel mount ayrı işlerdir.
 - Kurucunun kararları uygulandı: sekiz olay filtresinde düğme/phase açık yazılır; ortamsız kök `fill`/yüzde R7005 verir; yazılmamış aç/kapat alanı işlem yapmaz. `click` primary tanımıyla kalır. Sayısal sıfır katkısı, hazır renk/font/mode üretme izni değildir.
-- Katalog şemadan üretilir; farklı diagnostic ayrıntılarını birleştirme bütün kodlar için ortaktır. Yeni insan adımlarına eski `[X]` kabulü uygulanmaz. İki `editable` adı korunur; olası kilit adı yalnız kurucunun park ettiği bir sorudur.
+- Katalog şemadan üretilir; farklı diagnostic ayrıntılarını birleştirme bütün kodlar için ortaktır. Yeni insan adımları kurucunun 30 Eylül onayıyla ayrıca kabul edildi. İki `editable` adı korunur; olası kilit adı yalnız kurucunun park ettiği bir sorudur.
 - 79 readout’un 54’ü desteklenir; kalan 25 kullanım R7403 ile bildirilir. Desteklenmeyen bir özellik sessiz bir sonuç üretmemelidir; bu sınır [mvp-subset.md](mvp-subset.md)’de tutulur.
