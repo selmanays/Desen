@@ -716,7 +716,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         covers: &[],
         composite: &[],
         activators: &[],
-        requires: &[],
+        requires: &["geometry.position.sticky.edges"],
         alternatives: &[],
         runtime: Runtime::No,
         animatable: false,

@@ -208,13 +208,37 @@ fn content_moves_with_offset_and_zoom_but_absolute_children_do_not() {
 // --- G9 sticky ------------------------------------------------------------------------
 
 #[test]
+fn sticky_without_edges_does_not_choose_a_side() {
+    let mut scene = Scene::new(800.0, 600.0);
+    let root = scene.root(Style::DEFAULT);
+    let scroller = scene.add(
+        root,
+        Style {
+            scroll: Some(Scroll { offset: Some(Point::new(0.0, 50.0)), ..Scroll::default() }),
+            ..sized(px(300.0), px(200.0))
+        },
+    );
+    let header = scene.add(scroller, Style { position: PositionMode::Sticky, ..sized(px(100.0), px(40.0)) });
+    scene.add(scroller, sized(px(100.0), px(1000.0)));
+    scene.run();
+    assert_close(scene.viewport(header).y, -50.0);
+    assert!(!scene.layout.node(header).unwrap().sticky_stuck);
+}
+
+#[test]
 fn a_sticky_header_holds_to_the_top_of_the_visible_area() {
     let mut scene = Scene::new(800.0, 600.0);
     let config = Scroll { offset: Some(Point::new(0.0, 100.0)), ..scroll(ScrollAxis::Vertical) };
     let root = scene.root(Style::DEFAULT);
     let scroller = scene.add(root, Style { scroll: Some(config), ..sized(px(300.0), px(200.0)) });
-    let header =
-        scene.add(scroller, Style { position: PositionMode::Sticky, ..sized(SizeValue::Fit, px(30.0)) });
+    let header = scene.add(
+        scroller,
+        Style {
+            position: PositionMode::Sticky,
+            sticky_edges: EdgeSet::TOP,
+            ..sized(SizeValue::Fit, px(30.0))
+        },
+    );
     for _ in 0..10 {
         scene.add(scroller, sized(px(100.0), px(50.0)));
     }
@@ -247,7 +271,10 @@ fn a_sticky_thing_never_leaves_its_parents_content_box() {
     let root = scene.root(Style::DEFAULT);
     let scroller = scene.add(root, Style { scroll: Some(config), ..sized(px(300.0), px(200.0)) });
     let section = scene.add(scroller, Style::DEFAULT);
-    let header = scene.add(section, Style { position: PositionMode::Sticky, ..sized(px(50.0), px(30.0)) });
+    let header = scene.add(
+        section,
+        Style { position: PositionMode::Sticky, sticky_edges: EdgeSet::TOP, ..sized(px(50.0), px(30.0)) },
+    );
     scene.add(section, sized(px(50.0), px(50.0)));
     scene.add(scroller, sized(px(50.0), px(500.0)));
     let loose = scene.add(root, Style { position: PositionMode::Sticky, ..sized(px(5.0), px(5.0)) });
@@ -614,8 +641,14 @@ fn a_user_scroll_under_a_stuck_sticky_header_is_not_corrected() {
     let mut scene = Scene::new(800.0, 600.0);
     let root = scene.root(Style::DEFAULT);
     let scroller = scene.add(root, Style { scroll: Some(at(10.0)), ..sized(px(300.0), px(200.0)) });
-    let header =
-        scene.add(scroller, Style { position: PositionMode::Sticky, ..sized(SizeValue::Fit, px(30.0)) });
+    let header = scene.add(
+        scroller,
+        Style {
+            position: PositionMode::Sticky,
+            sticky_edges: EdgeSet::TOP,
+            ..sized(SizeValue::Fit, px(30.0))
+        },
+    );
     for _ in 0..10 {
         scene.add(scroller, sized(px(100.0), px(50.0)));
     }
@@ -807,8 +840,14 @@ fn a_stuck_sticky_thing_is_shown_where_it_is_stuck() {
     let mut scene = Scene::new(800.0, 600.0);
     let root = scene.root(Style::DEFAULT);
     let scroller = scene.add(root, Style { scroll: Some(at(300.0)), ..sized(px(300.0), px(200.0)) });
-    let header =
-        scene.add(scroller, Style { position: PositionMode::Sticky, ..sized(SizeValue::Fit, px(30.0)) });
+    let header = scene.add(
+        scroller,
+        Style {
+            position: PositionMode::Sticky,
+            sticky_edges: EdgeSet::TOP,
+            ..sized(SizeValue::Fit, px(30.0))
+        },
+    );
     let button = scene.add(header, sized(px(40.0), px(20.0)));
     for _ in 0..10 {
         scene.add(scroller, sized(px(100.0), px(50.0)));

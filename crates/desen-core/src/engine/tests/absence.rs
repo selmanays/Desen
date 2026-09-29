@@ -14,6 +14,26 @@ fn design(source: &str) -> (Engine, TickOutput) {
 }
 
 #[test]
+fn missing_sticky_edges_use_the_general_relationship_diagnostic() {
+    let (mut engine, out) = design(
+        "thing app\n  geometry.size: 80\n  geometry.position: sticky\n  appearance.fill.color: #FF0000\n",
+    );
+    let warnings: Vec<_> = out.diagnostics.iter().filter(|d| d.code == "R7019").collect();
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert!(warnings[0].message.contains("geometry.position.sticky.edges"));
+    let thing = engine.find("screens/app.dsn#app").unwrap();
+    let geometry = engine.pipeline.geometry();
+    assert_eq!(
+        engine.program.leaf(&geometry, thing, crate::leaf!("geometry.position.sticky.edges")),
+        Value::None
+    );
+    assert_eq!(
+        engine.program.leaf(&geometry, thing, crate::leaf!("geometry.position.sticky.offset")),
+        Value::None
+    );
+}
+
+#[test]
 fn an_incomplete_border_warns_even_without_area_and_does_not_invent_paint() {
     for dimensions in ["", "  geometry.size: 80\n  appearance.fill.color: #FF0000\n"] {
         let source = format!("thing app\n{dimensions}  appearance.border.width: 1\n");

@@ -100,7 +100,7 @@ Görünmez olurken aktif bir exit motion'ı varsa hemen inert olur ama layout ye
 | `geometry.position.relative` | alternative | — | — | — | In the parent's flow. No configuration. |
 | `geometry.position.absolute` | alternative | — | — | — | Out of flow, in the parent's bounds. No configuration. |
 | `geometry.position.fixed` | alternative | — | — | — | Out of flow, in the viewport, in the overlay stack. No configuration. Rule G2. |
-| `geometry.position.sticky` | alternative | — | — | — | In flow, held inside the nearest scroller. Rule G9. |
+| `geometry.position.sticky` | alternative | — | — | — | In flow, held inside the nearest scroller. Rule G9. `requires: geometry.position.sticky.edges`. |
 | `geometry.position.sticky.edges` | leaf | `list<Edge>` | `none` | list of enum of Edge | The edges of the scroller's visible area it sticks to. |
 | `geometry.position.sticky.offset` | leaf | `length` | `none` | token length | `px only`. The distance from those edges. |
 | `geometry.position.sticky.stuck` | readout | `boolean?` | `none` | read | `layout`. True while sticking displaces the thing from its flow position. |
@@ -188,7 +188,7 @@ Placement = top | top-start | top-end | top-left | top-right
 - `shift`: flip'ten sonra thing, sınırın içinde kalması için cross axis boyunca en kısa mesafe kadar kayar. Sınırdan büyükse start kenarı (dikey cross axis'te üst kenarı) sınırınkiyle hizalanır.
 - Boyut yerleşimden önce belirlenir: `match-width`, `match-height`, sonra min ve max.
 
-**G9. Sticky.** Sticky bir thing `relative` gibi yerleşir. En yakın ancestor scroller'ı görünür alanı tanımlar. O scroller scroll ettikçe thing, `edges`'teki her kenarın `offset` px içinde kalacak şekilde kaydırılır, ama parent'ının content box'ından hiçbir zaman çıkmaz. Ancestor scroller yoksa `relative` gibi davranır.
+**G9. Sticky.** Sticky bir thing `relative` gibi yerleşir. En yakın ancestor scroller'ı görünür alanı tanımlar. O scroller scroll ettikçe thing, `edges`'teki her kenarın `offset` px içinde kalacak şekilde kaydırılır, ama parent'ının content box'ından hiçbir zaman çıkmaz. `edges` eksikse genel eksik-capability diagnostic'i verilir ve sticky kaydırması yapılmaz; boş liste hiçbir kenara takılmaz. `offset` yoksa hesaplamaya sıfır katkı yapar; ham property `none` kalır. Ancestor scroller yoksa `relative` gibi davranır.
 
 ### Size
 

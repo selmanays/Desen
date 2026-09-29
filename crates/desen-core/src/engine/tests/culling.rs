@@ -279,6 +279,59 @@ fn sticky_ancestors_keep_visible_virtual_descendants_in_pixels_and_hits() {
     }
 }
 
+#[test]
+fn sticky_without_edges_keeps_flow_geometry() {
+    let mut run = Run::from_fake(sticky_fixture(false));
+    run.fake
+        .borrow_mut()
+        .things
+        .iter_mut()
+        .find(|thing| thing.id == 3)
+        .unwrap()
+        .leaves
+        .remove("geometry.position.sticky.edges");
+    run.scroll(false, 400.0, 1.0);
+    run.tick(2.0);
+    let bounds = run.engine.bounds(3).unwrap();
+    assert_eq!(bounds.y, -400.0);
+}
+
+#[test]
+fn authored_sticky_bottom_and_offset_place_the_real_content() {
+    let mut fake = Fake::default();
+    fake.add(1, None, &[("geometry.size.width", sym("fill")), ("geometry.size.height", sym("fill"))]);
+    fake.add(
+        2,
+        Some(1),
+        &[
+            ("geometry.size.width", n(160.0)),
+            ("geometry.size.height", n(100.0)),
+            ("scroll.scrollable", Value::Boolean(true)),
+            ("scroll.axis", sym("vertical")),
+            ("scroll.scrollbar.visibility", sym("hidden")),
+        ],
+    );
+    fake.add(5, Some(2), &[("geometry.size.width", n(100.0)), ("geometry.size.height", n(1000.0))]);
+    fake.add(
+        3,
+        Some(2),
+        &[
+            ("geometry.position", sym("sticky")),
+            ("geometry.position.sticky.edges", Value::list(vec![sym("bottom")])),
+            ("geometry.position.sticky.offset", n(7.0)),
+            ("geometry.size.width", n(100.0)),
+            ("geometry.size.height", n(40.0)),
+            ("appearance.fill.color", hex(0xFF0000)),
+        ],
+    );
+    let mut run = Run::from_fake(Rc::new(RefCell::new(fake)));
+    run.scroll(false, 400.0, 1.0);
+    let out = run.tick(2.0);
+    assert!(out.diagnostics.is_empty(), "{:?}", out.diagnostics);
+    assert_eq!(run.engine.bounds(3).unwrap().y, 53.0);
+    assert!(run.pixels.chunks_exact(4).any(|p| p[0] > 200 && p[1] < 50 && p[2] < 50));
+}
+
 #[track_caller]
 fn compare(normal: &Run, full: &Run, case: Case) {
     if let Some(index) =

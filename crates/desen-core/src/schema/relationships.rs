@@ -44,6 +44,7 @@ pub fn validate(
         input && matches!(read(leaf!("input.placeholder")), Value::Text(text) if !text.is_empty());
     let caret = input && positive(read(leaf!("input.caret.width")));
     let flow = read(leaf!("layout.flow"));
+    let sticky = read(leaf!("geometry.position")) == Value::symbol("sticky");
     let groups = [
         ("appearance.border", border),
         ("content.text", text),
@@ -59,6 +60,7 @@ pub fn validate(
         ("layout.distribution", children && matches!(&flow, Value::Symbol(s) if &**s != "free")),
         ("layout.flow.wrap", children && flow == Value::symbol("wrap")),
         ("layout.flow.grid", children && flow == Value::symbol("grid")),
+        ("geometry.position.sticky", sticky),
     ];
     groups
         .into_iter()

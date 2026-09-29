@@ -156,7 +156,7 @@ Aşağıdaki başlıklar [katalogdaki](property-catalog.md) 23 domain’in tamam
 |---|---|
 | `position`, `x/y`, `alignment` | Mode containing box’ı ve flow katılımını belirler; parent flow da x/y ve alignment’ın anlamını değiştirir. |
 | `position.anchor.*` | `to` etkinleştirir; relative/sticky’de etkisizdir. Aktif anchor x/y/alignment’ın önüne geçer. Kendine/descendant’a anchor ve döngüler kontrol edilir. Point hedefi boyut eşleme için Thing boyutu sağlamaz. |
-| `position.sticky.*` | Sticky mode ve ancestor scroller ile ilişkilidir; scroller yoksa relative gibi davranır. |
+| `position.sticky.*` | Sticky mode kenar listesini gerektirir; eksikse genel diagnostic verilir ve kaydırma yapılmaz. Boş liste hiçbir kenara takılmaz. Yazılmış `offset` uygulanır; eksik sayısal etki sıfırdır. Ancestor scroller yoksa relative gibi davranır. |
 | `size.*` | Width/height, min/max, fit/fill ve aspect-ratio birlikte çözülür. Min, max’a üstün gelir; min > max bugün otomatik olarak yeni bir hata değildir. Aspect-ratio en az bir fit ekseniyle etkili olur. |
 | `transform.*`, `space.*` | Translate/origin/ölçü yüzdelerinin referans kutusu; rotate/skew birimi; scale sayısı ayrıdır. Space referansı geçerli ve yerleşmiş Thing ister. |
 | Root ölçüsü | Örnek/scope viewport’una bağlı `fill` ve yüzdeler ortam yoksa R7005 verir; yerine boyut veya `fit` seçilmez. Root fit veya açık px değeri varsa sırf viewport yok diye eksik boyut istenmez. |

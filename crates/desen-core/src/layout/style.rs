@@ -97,6 +97,7 @@ pub enum Edge {
 pub struct EdgeSet(u8);
 
 impl EdgeSet {
+    pub const EMPTY: EdgeSet = EdgeSet(0);
     pub const TOP: EdgeSet = EdgeSet(1);
 
     fn bit(edge: Edge) -> u8 {
@@ -458,7 +459,7 @@ impl Style {
         x: Length::ZERO,
         y: Length::ZERO,
         alignment: None,
-        sticky_edges: EdgeSet::TOP,
+        sticky_edges: EdgeSet::EMPTY,
         sticky_offset: 0.0,
         width: SizeValue::Fit,
         height: SizeValue::Fit,

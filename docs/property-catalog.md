@@ -90,7 +90,7 @@ Kaynak: [Şema 01](language/schema/01-geometry-layout.md). Bu dalın bütün kay
 | &emsp;&emsp;`geometry.position.relative` | `alternative` | Mod seçeneği — Parent modunun seçeneği; bağımsız toggle yok | Seçenek: `—` |
 | &emsp;&emsp;`geometry.position.absolute` | `alternative` | Mod seçeneği — Parent modunun seçeneği; bağımsız toggle yok | Seçenek: `—` |
 | &emsp;&emsp;`geometry.position.fixed` | `alternative` | Mod seçeneği — Parent modunun seçeneği; bağımsız toggle yok | Seçenek: `—` |
-| &emsp;&emsp;`geometry.position.sticky` | `alternative` | Mod seçeneği — Parent modunun seçeneği; bağımsız toggle yok | Seçenek: `—` |
+| &emsp;&emsp;`geometry.position.sticky` | `alternative` | Mod seçeneği — Parent modunun seçeneği; bağımsız toggle yok | Gerekli eşlikçiler: `geometry.position.sticky.edges`<br>Seçenek: `—` |
 | &emsp;&emsp;&emsp;`geometry.position.sticky.edges` | `leaf`<br>`list<Edge>` | Çoklu seçim — Kenarları işaretle; değer list< Edge > | Atanmamış: `none`<br>Seçenek: `list of enum of Edge` |
 | &emsp;&emsp;&emsp;`geometry.position.sticky.offset` | `leaf`<br>`length` | Birimli ölçü — px ölçüsü | Atanmamış: `none`<br>Aralık `px`<br>Seçenek: `token length` |
 | &emsp;&emsp;&emsp;`geometry.position.sticky.stuck` | `readout`<br>`boolean?` | Salt okunur — Gösterge ve ifade kaynağı; atama yok | Atanmamış: `none`<br>Seçenek: `read` |

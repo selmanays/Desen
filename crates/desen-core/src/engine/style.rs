@@ -9,8 +9,8 @@
 use desen_frame::Rgba8;
 
 use crate::layout::{
-    Align, Alignment, Content, Direction, Distribution, Flow, Justification, Length, LineAlignment, Padding,
-    PanBounds, PositionMode, Scroll, ScrollAxis, SizeValue, Style, Track,
+    Align, Alignment, Content, Direction, Distribution, Edge, EdgeSet, Flow, Justification, Length,
+    LineAlignment, Padding, PanBounds, PositionMode, Scroll, ScrollAxis, SizeValue, Style, Track,
 };
 use crate::leaf;
 use crate::paint::{Border, BorderPlacement, Paint, Sides};
@@ -149,6 +149,18 @@ fn direction(value: &Value) -> Option<Direction> {
     }
 }
 
+fn edge(value: &Value) -> Option<Edge> {
+    Some(match symbol(value)? {
+        "top" => Edge::Top,
+        "bottom" => Edge::Bottom,
+        "start" => Edge::Start,
+        "end" => Edge::End,
+        "left" => Edge::Left,
+        "right" => Edge::Right,
+        _ => return None,
+    })
+}
+
 /// The engine-held scroll state a scroller lays out with (S4, S6): the
 /// offset and zoom the engine applies before layout's clamps.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -182,6 +194,16 @@ pub fn layout_style(
         None => PositionMode::Unspecified,
         _ => return None,
     };
+    if style.position == PositionMode::Sticky {
+        required(leaves, "geometry.position.sticky");
+        style.sticky_edges = match leaves.leaf(leaf!("geometry.position.sticky.edges")) {
+            Value::List(items) => EdgeSet::of(&items.iter().map(edge).collect::<Option<Vec<_>>>()?),
+            Value::None => EdgeSet::EMPTY,
+            _ => return None,
+        };
+        style.sticky_offset =
+            length(&leaves.leaf(leaf!("geometry.position.sticky.offset"))).map_or(0.0, |l| l.px);
+    }
     style.x = length(&leaves.leaf(leaf!("geometry.position.x"))).unwrap_or(Length::ZERO);
     style.y = length(&leaves.leaf(leaf!("geometry.position.y"))).unwrap_or(Length::ZERO);
     style.alignment = symbol(&leaves.leaf(leaf!("geometry.position.alignment"))).and_then(align);
@@ -411,6 +433,26 @@ mod tests {
         assert_eq!(style.position, PositionMode::Unspecified);
         assert_eq!(style.flow, Flow::Unspecified);
         assert_eq!(style.padding, Padding::all(0.0));
+    }
+
+    #[test]
+    fn sticky_projects_the_authored_edges_and_offset() {
+        let style = layout_style(
+            &mut leaves(&[
+                ("geometry.position", sym("sticky")),
+                ("geometry.position.sticky.edges", Value::list(vec![sym("bottom"), sym("start")])),
+                ("geometry.position.sticky.offset", Value::Number(7.0)),
+            ]),
+            ScrollState::default(),
+            false,
+            false,
+        )
+        .unwrap();
+        assert_eq!(
+            style.sticky_edges,
+            crate::layout::EdgeSet::of(&[crate::layout::Edge::Bottom, crate::layout::Edge::Start])
+        );
+        assert_eq!(style.sticky_offset, 7.0);
     }
 
     #[test]
