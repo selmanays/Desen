@@ -125,8 +125,8 @@ MVP 1 iki koşulla başarılıdır:
 
 Durum:
 - (1)'in arayüzle kurulumu testle kanıtlandı. `the_playground_rebuilds_itself_through_its_own_ui` betiği çalışan playground'da sadece girdilerle oynatır; `the_rebuilt_playground_browses_like_the_original` kurulan editor'ün aynı gezindiğini, `the_rebuilt_playground_rebuilds_itself` kendini aynı karelerle yeniden kurduğunu gösterir.
-- Zamanlama kapıları `scripts/check.sh`'ta değildir. Hedefler: seçim değişimi ≤ 16 ms, commit ≤ 50 ms, playground'u yeniden açmak ≤ 100 ms. Son ekran ortamı düzeltmesinden sonra Mac'te release ölçümleri sırasıyla 5,24 ms, 42,19 ms ve 21,99 ms'dir; üç kapı da geçti.
-- Çizilen editor'ün seçili hali (Properties'i çizilmiş bir örnek) zamanlama yüzünden şimdilik yoktur; scroller'lar ekran dışını ayıklayınca ([performance.md](performance.md) yol haritası, adım 4) geri gelir. Kurucu bu mevcut hali 29 Eylül görsel kontrolünde doğruladı.
+- Zamanlama kapıları `scripts/check.sh`'ta değildir. Hedefler: seçim değişimi ≤ 16 ms, commit ≤ 50 ms, playground'u yeniden açmak ≤ 100 ms. 30 Eylül düzeltmesinden sonra Mac'te release ölçümleri sırasıyla 7,58 ms, 48,24 ms ve 23,66 ms'dir; üç kapı da geçti.
+- Çizilen editor'ün seçili hali (Properties'i çizilmiş bir örnek), panelin büyük ağacı hâlâ mount edildiği için şimdilik yoktur. Otomatik layout ayıklaması bu işi tek başına tamamlamaz; tembel mount [performans yol haritasında](performance.md) ayrı iştir. Kurucu bu mevcut hali 29 Eylül görsel kontrolünde doğruladı.
 - 29 Eylül 2026: kurucu 58 adımlık kısa koşuyu ve 18 görsel kontrolü tamamladı, hata bildirmedi. Canlı ajan da 8000'de boş projeden `tool-button`'ı üç örneğiyle ve toolbar'ı üç instance'ıyla arayüzden kurdu; canvas seçimini ve instance parametresi değişikliğini doğruladı. Canlı denemenin kapsamı kısa kurulumdur; tam editörün yeniden kurulması yukarıdaki otomatik testlerle kanıtlanır. Kayıt: [mvp1-human-run.md](mvp1-human-run.md).
 
 ## Neyi kanıtlar

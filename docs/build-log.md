@@ -4,6 +4,10 @@ MVP'nin inşası sırasında yapılanların kısa kaydı. En yeni kayıt en üst
 
 ## 2026-09-30
 
+**02:52 — Kurucu kararlarının ve kaçırılan kuralların kaydı.**
+- Üç kararın kurucuya ait olduğu founder-questions'ta açık yazılır. Sekiz olay filtresinin örtük seçimi ve fill→fit dönüşümünün gözden kaçması lessons'a eklenir; mvp'nin eski ölçüm ve ayıklama durumu güncellenir.
+- Root ajanı sekiz hata türünü bağımsız inceledi. Belge aşaması ürün davranışı değiştirmez; toplu kapı `/tmp/desen-gate-review-fixes-final.log` içinde geçti.
+
 **02:51 — Sticky kenarlarının tasarımdan okunması.**
 - Sticky için üst kenar seçen motor kararı kaldırıldı. Altı edge ve offset açık property'lerden gelir; edge eksikse ortak R7019 ilişki uyarısı verilir ve sticky yer değiştirmesi yapılmaz. Yazılmamış sayısal offset sıfır etki taşır, ham değer yazılmaz.
 - Root ajanı sekiz hata türünü bağımsız inceledi ve onayladı. Beş regresyon eski tabanda kırıldı; schema/katalog, layout ve engine testleri geçti. Toplu kapı `/tmp/desen-gate-review-fixes-final.log` içinde geçti; hız bütçeleri son aşamada ölçülecek.

@@ -2,6 +2,12 @@
 
 Yaptığım hatalardan çıkan dersler: neyi neden yanlış anladığım ve doğrusunu söyleyen kaynak. En yeni ders en üsttedir.
 
+## 2026-09-30 — İlk varsayılan taraması bütün anlam yollarını kapsamıyordu
+
+**Atlananlar.** Sekiz olay filtresinin örtük düğme/faz değerleri ve örnek viewport’u yokken kök `fill`’in `fit`e dönüştürülmesi ilk taramada kaldı. Property default sütunlarını temizlemek bu ayrı kaynakları kaldırmadı.
+
+**Ders.** Bir ilke değişikliğini yalnız şema sütununda arama: filtre imzalarını, ortam çözümünü ve dönüşüm yollarını da aynı ilkeyle incele. Kuralı değiştiren bütün spec cümlelerini ve örnekleri birlikte bul; örnekleri gerçek checker ile denetle. Testin geçmesi incelemenin kapsamını genişletmez.
+
 ## 2026-09-30 — Derleme temizliği bitmeden kapı başlatıldı
 
 Test kopyalarının çıktıları diski doldurunca `cargo clean` çalıştırdım; bitmesini beklemeden yeni kapıyı başlattım. Temizlik derleyicinin yazdığı dizini kaldırdı ve koşu durdu. Aynı çıktı dizinindeki temizlik ve derleme sırayla, tamamlanmaları doğrulanarak çalıştırılır. Başarısız koşu doğrulama sayılmaz.

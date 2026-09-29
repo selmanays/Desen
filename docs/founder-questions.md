@@ -10,7 +10,9 @@ Durumlar: **açık** (karar bekliyor), **karara bağlandı** (uygulanmadı), **u
 
 **Doğrulananlar.** İlk yerleşimden önce geometry okumaları `none` yerine sıfır kutu üretiyor. Gerçek ilk `false`/`0` gözlemleri değişmedi sayıldığı için yayımlanmıyor. Ayıklama sıfır genişlikli öğenin görünen çocuklarını atlayabiliyor. Genel diagnostic kodunda R7019’e özel mesaj birleştirmesi var; katalog elle tutuluyor ve güncel durum notları eskimiş.
 
-**Kararlar.** Olay filtrelerindeki düğme/faz açık yazılacak; `click`in primary tanımı korunacak. Ortamsız kök `fill`, yüzde gibi eksiklik bildirip boyut üretmeyecek. Yazılmamış özellik işlem yapmayacak: görünürlük yokluğu gizlemez, `input.editable` yokluğu düzenleme açmaz. Ham `none` okumalarının tipi checker’da optional olmalı.
+**Kurucunun seçtiği kararlar.** Olay filtrelerindeki düğme/faz açık yazılacak; `click`in primary tanımı korunacak. Ortamsız kök `fill`, yüzde gibi eksiklik bildirip boyut üretmeyecek. Yazılmamış özellik işlem yapmayacak: görünürlük yokluğu gizlemez, `input.editable` yokluğu düzenleme açmaz.
+
+Bu kararlarla tip tutarlılığı için ham `none` okumalarının tipi checker’da optional olmalı.
 
 **Durum: kapandı (kod, ajan ve kurucu doğrulaması).** MVP2 taslağı yerel commit’te korundu. 30 Eylül düzeltmesi tam kapıyı, hız sınırlarını ve yeni derlemeyle canlı web/macOS kontrolünü geçti; ayrıntılar [varsayılanlar raporunda](engine-default-audit.md). Eski `screens/` içe alma normatif uyumluluk davranışıdır; yalnız temizlik gerekçesiyle kaldırılmaz. Kurucu 30 Eylül’de eklenen 16 manuel adımı ayrıca onayladı; güncel kısa koşunun bütün işaretleri [insan koşusunda](mvp1-human-run.md) kayıtlıdır.
 
