@@ -211,6 +211,12 @@ pub trait Program: Scene {
     fn handles(&self, _thing: ThingId, _path: &str) -> bool {
         false
     }
+
+    /// The value `$name` has as seen from a thing's own lines (05 §6.1); a
+    /// program without state answers `None`.
+    fn state(&mut self, _geometry: &Geometry<'_>, _thing: ThingId, _name: &str) -> Option<Value> {
+        None
+    }
 }
 
 /// A scene without behavior: no handlers run, no state changes, nothing is

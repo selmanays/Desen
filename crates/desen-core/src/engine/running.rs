@@ -527,4 +527,10 @@ impl Program for Running {
     fn handles(&self, thing: ThingId, path: &str) -> bool {
         self.ref_of(thing).is_some_and(|r| self.runtime.handles(r, path))
     }
+
+    fn state(&mut self, geometry: &Geometry<'_>, thing: ThingId, name: &str) -> Option<Value> {
+        let r = self.ref_of(thing)?;
+        let mut host = Readouts { geometry, names: &self.names };
+        self.runtime.state(&mut host, r, name)
+    }
 }

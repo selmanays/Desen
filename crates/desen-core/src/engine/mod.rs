@@ -213,6 +213,15 @@ impl Engine {
         self.pipeline.geometry().bounds(thing, scene::Space::Viewport).ok()
     }
 
+    /// The value `$name` has as seen from the listed thing with a runtime
+    /// identity (05 §6.1): a program's state, read outside the protocol, as
+    /// a test reads what a run left. A derived value not read since its
+    /// inputs changed is computed for the read.
+    pub fn state(&mut self, identity: &str, name: &str) -> Option<crate::value::Value> {
+        let thing = self.find(identity)?;
+        self.program.state(&self.pipeline.geometry(), thing, name)
+    }
+
     /// Takes one message (09 §4).
     pub fn send(&mut self, message: Message) -> Reply {
         match message.body {

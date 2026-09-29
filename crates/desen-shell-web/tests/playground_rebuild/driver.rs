@@ -1,0 +1,893 @@
+//! The UI driver: the rebuild script played in the running playground the
+//! way a person or an agent plays it, through the 09 core↔shell protocol
+//! alone.
+//!
+//! The driver sends Load, Launch, Tick and Input (pointer presses, wheels,
+//! select-all, inserted text and Enter) and reads only what each tick
+//! gives back: the semantics tree it builds from the diffs, the focus, the
+//! requests and the diagnostics. It finds a control by its role and
+//! accessible name, or by the end of its semantics id (a Layers row by
+//! `/layer[<escaped identity>]`, a Properties field by its row's key), and
+//! presses it at the center of the bounds the tree gives, after wheeling
+//! its panel until it is in the window. It leaves out what the canvas
+//! draws (the nodes under the board), except when it checks the canvas.
+//!
+//! After every act it checks what a person sees: the text in the field it
+//! wrote, no error under any row, the Layers row of the edited thing
+//! highlighted, the new `thing-<n>` selected after Add. After the script
+//! it opens every page, compares its Layers names with K's things, and
+//! clicks a few drawn nodes on the canvas, checking the Layers highlight
+//! and the Properties values each shows (08 §9.4).
+
+use std::collections::BTreeMap;
+
+use desen_core::check::check_value;
+use desen_core::engine::{Engine, Reply};
+use desen_core::syntax::document::{Package, Thing};
+use desen_core::syntax::parse_key;
+use desen_core::value::Value;
+use desen_frame::{
+    Input, InputKind, KeyInput, KeyPhase, Launch, Load, Message, MessageBody, Modifiers, Point,
+    PointerButton, PointerInput, PointerPhase, PointerType, Request, SemanticsNode, Severity, TextEvent,
+    WheelInput, WheelSource, WheelUnit,
+};
+
+use super::playground_scenario::{H, ROOT, W, environment, key};
+use super::script::{Act, Mistake, Step};
+use super::ui;
+
+/// Where the canvas draws the open page: the nodes under it are the design,
+/// not the editor.
+fn board() -> String {
+    format!("{ROOT}/stage/workspace/board[")
+}
+
+/// A pause that ends a wheel sequence, so the next wheel starts a new one
+/// over the scroller under it (schema/03 S8).
+const WHEEL_PAUSE_MS: f64 = desen_core::interaction::constants::WHEEL_SEQUENCE_GAP_MS + 1.0;
+
+/// The text of a copy key (08 §6.2 item 1), the inverse of
+/// [`key`]: `inner` is what stands between the brackets.
+pub fn unkey(inner: &str) -> Option<String> {
+    let mut bytes = Vec::new();
+    let mut rest = inner.as_bytes();
+    while let Some((&b, tail)) = rest.split_first() {
+        if b == b'%' {
+            let hex = tail.get(..2).filter(|h| h.iter().all(u8::is_ascii_hexdigit))?;
+            bytes.push(u8::from_str_radix(std::str::from_utf8(hex).ok()?, 16).ok()?);
+            rest = &tail[2..];
+        } else {
+            bytes.push(b);
+            rest = tail;
+        }
+    }
+    let decoded = String::from_utf8(bytes).ok()?;
+    let quoted = decoded.strip_prefix('"')?.strip_suffix('"')?;
+    let mut out = String::new();
+    let mut chars = quoted.chars();
+    while let Some(c) = chars.next() {
+        out.push(if c == '\\' { chars.next()? } else { c });
+    }
+    Some(out)
+}
+
+/// The key text of the last copy key of a semantics id, when it ends with
+/// one.
+fn last_key(id: &str) -> Option<String> {
+    let inner = id.strip_suffix(']')?;
+    let open = inner.rfind('[')?;
+    unkey(&inner[open + 1..])
+}
+
+fn state<'n>(node: &'n SemanticsNode, name: &str) -> Option<&'n str> {
+    node.states.iter().find(|(k, _)| k == name).map(|(_, v)| v.as_str())
+}
+
+fn center(node: &SemanticsNode) -> (f32, f32) {
+    (node.bounds.x + node.bounds.width / 2.0, node.bounds.y + node.bounds.height / 2.0)
+}
+
+/// A document identity's thing name: the last step of its path.
+fn name_of(identity: &str) -> &str {
+    let path = identity.split_once('#').map_or(identity, |(_, p)| p);
+    path.rsplit('/').next().unwrap_or(path)
+}
+
+/// Where a Properties row stands in the panel (schema/00 §17): the Name
+/// row, then argument rows, then the slots in `data.schema` order, each
+/// keyed member and pending row just before its path's key row.
+fn row_order(slots: &[ui::Row], id: Option<&str>) -> f64 {
+    let Some(id) = id else { return -2.0 };
+    if let Some(at) = slots.iter().position(|s| s.id == id) {
+        return at as f64;
+    }
+    match slots.iter().position(|s| s.is_key && ui::member_of(id, &s.key)) {
+        Some(at) => at as f64 - 0.5,
+        None => -1.0,
+    }
+}
+
+/// The playground's shell side: the protocol, the clock and the semantics
+/// tree as the diffs build it.
+pub struct Driver {
+    engine: Engine,
+    t: f64,
+    next_id: u64,
+    nodes: BTreeMap<String, SemanticsNode>,
+    focus: Option<String>,
+    slots: Vec<ui::Row>,
+    /// The document identity of the thing the script edits, as its acts
+    /// leave it.
+    edited: Option<String>,
+    pub ticks: usize,
+    pub inputs: usize,
+    /// Runtime errors and storage requests: the editor stores nothing.
+    pub faults: Vec<String>,
+}
+
+impl Driver {
+    /// Loads and launches a package's archive, then lets the first frames
+    /// settle.
+    pub fn launch(archive: Vec<u8>) -> Driver {
+        let mut driver = Driver {
+            engine: Engine::new(),
+            t: 1.0,
+            next_id: 1,
+            nodes: BTreeMap::new(),
+            focus: None,
+            slots: ui::slots(),
+            edited: None,
+            ticks: 0,
+            inputs: 0,
+            faults: Vec::new(),
+        };
+        let load = Load { archive, hash: None, bindings: None };
+        let reply = driver.engine.send(Message { t: driver.t, body: MessageBody::Load(load) });
+        assert!(matches!(&reply, Reply::Load(r) if r.ok), "the playground loads: {reply:?}");
+        let launch = Launch {
+            seed: 0x5eed,
+            environment: environment(),
+            storage: Vec::new(),
+            deep_link: None,
+            cursors: Vec::new(),
+        };
+        driver.t = 2.0;
+        let reply = driver.engine.send(Message { t: driver.t, body: MessageBody::Launch(launch) });
+        assert!(matches!(reply, Reply::None), "the playground launches: {reply:?}");
+        driver.settle();
+        driver
+    }
+
+    /// The one read of the engine's state: the running editor's `$document`,
+    /// after the run.
+    pub fn document(mut self) -> Value {
+        self.engine.state(ROOT, "document").expect("the editor holds `$document`")
+    }
+
+    /// One frame; whether it changed no semantics and asks for no next
+    /// frame.
+    fn tick(&mut self) -> bool {
+        self.t += 16.0;
+        let Reply::Tick(out) = self.engine.send(Message { t: self.t, body: MessageBody::Tick }) else {
+            panic!("a tick answers with a tick")
+        };
+        self.ticks += 1;
+        if let Some(diff) = &out.semantics {
+            for node in diff.add.iter().chain(&diff.update) {
+                self.nodes.insert(node.id.clone(), node.clone());
+            }
+            let mut gone = diff.remove.clone();
+            while let Some(id) = gone.pop() {
+                self.nodes.remove(&id);
+                gone.extend(
+                    self.nodes.values().filter(|n| n.parent.as_deref() == Some(&id)).map(|n| n.id.clone()),
+                );
+            }
+            self.focus = diff.focus.clone();
+        }
+        for d in out.diagnostics.iter().filter(|d| d.severity == Severity::Error) {
+            self.faults.push(format!("runtime error {}: {}", d.code, d.message));
+        }
+        for request in &out.requests {
+            if matches!(request, Request::StorageWrite { .. } | Request::StorageDelete { .. }) {
+                self.faults.push(format!("a storage request: {request:?}"));
+            }
+        }
+        out.semantics.is_none() && !out.schedule.vsync
+    }
+
+    /// Ticks until a frame changes no semantics and asks for no next frame.
+    fn settle(&mut self) {
+        for _ in 0..60 {
+            if self.tick() {
+                return;
+            }
+        }
+        panic!("the frames never settle");
+    }
+
+    fn input(&mut self, kind: InputKind) {
+        self.t += 1.0;
+        let id = self.next_id;
+        self.next_id += 1;
+        self.inputs += 1;
+        self.engine.send(Message { t: self.t, body: MessageBody::Input(Input { id, kind }) });
+    }
+
+    fn pointer(&mut self, phase: PointerPhase, x: f32, y: f32) {
+        let button = matches!(phase, PointerPhase::Down | PointerPhase::Up).then_some(PointerButton::Primary);
+        let buttons = if phase == PointerPhase::Down { vec![PointerButton::Primary] } else { Vec::new() };
+        self.input(InputKind::Pointer(PointerInput {
+            kind: phase,
+            pointer: 1,
+            pointer_type: PointerType::Mouse,
+            button,
+            buttons,
+            position: Point { x, y },
+            pressure: 0.0,
+            modifiers: Modifiers::default(),
+        }));
+    }
+
+    /// A press and release at a window point, then the frames settle.
+    fn click(&mut self, x: f32, y: f32) -> Result<(), String> {
+        if !(0.0..W as f32).contains(&x) || !(0.0..H as f32).contains(&y) {
+            return Err(format!("({x:.0}, {y:.0}) is outside the window"));
+        }
+        // A person's pause: two presses never make a double click.
+        self.t += 1000.0;
+        self.pointer(PointerPhase::Move, x, y);
+        self.pointer(PointerPhase::Down, x, y);
+        self.pointer(PointerPhase::Up, x, y);
+        self.settle();
+        Ok(())
+    }
+
+    /// Presses a control at its center.
+    fn press(&mut self, node: &SemanticsNode) -> Result<(), String> {
+        let (x, y) = center(node);
+        self.click(x, y).map_err(|why| format!("`{}` cannot be pressed: {why}", node.name))
+    }
+
+    fn wheel(&mut self, x: f32, y: f32, dy: f32) {
+        self.input(InputKind::Wheel(WheelInput {
+            position: Point { x, y },
+            delta: Point { x: 0.0, y: dy },
+            unit: WheelUnit::Px,
+            modifiers: Modifiers::default(),
+            source: WheelSource::Mouse,
+            phase: None,
+            momentum: false,
+        }));
+        self.settle();
+    }
+
+    fn key_press(&mut self, name: &str) {
+        for kind in [KeyPhase::Down, KeyPhase::Up] {
+            self.input(InputKind::Key(KeyInput {
+                kind,
+                key: name.into(),
+                physical: name.into(),
+                text: None,
+                repeat: false,
+                modifiers: Modifiers::default(),
+                clipboard: None,
+            }));
+        }
+    }
+
+    /// The editor's own nodes: everything but the design the canvas draws.
+    fn editor(&self) -> impl Iterator<Item = &SemanticsNode> {
+        let board = board();
+        self.nodes.values().filter(move |n| !n.id.starts_with(&board))
+    }
+
+    /// The design's nodes the canvas draws.
+    fn drawn(&self) -> impl Iterator<Item = &SemanticsNode> {
+        let board = board();
+        self.nodes.values().filter(move |n| n.id.starts_with(&board))
+    }
+
+    /// The editor's node whose semantics id ends with `suffix`.
+    fn by_suffix(&self, suffix: &str) -> Result<Option<SemanticsNode>, String> {
+        let found: Vec<&SemanticsNode> = self.editor().filter(|n| n.id.ends_with(suffix)).collect();
+        match found.as_slice() {
+            [] => Ok(None),
+            [one] => Ok(Some((*one).clone())),
+            _ => Err(format!("{} nodes end with {suffix}", found.len())),
+        }
+    }
+
+    /// The editor's control with a role and an accessible name.
+    fn control(&self, role: &str, name: &str) -> Result<SemanticsNode, String> {
+        let found: Vec<&SemanticsNode> = self.editor().filter(|n| n.role == role && n.name == name).collect();
+        match found.as_slice() {
+            [one] => Ok((*one).clone()),
+            [] => Err(format!("no {role} named `{name}`")),
+            _ => Err(format!("{} {role}s are named `{name}`", found.len())),
+        }
+    }
+
+    /// The Pages rows, top to bottom: each a button named by its page's
+    /// file.
+    fn page_rows(&self) -> Vec<SemanticsNode> {
+        let mut rows: Vec<SemanticsNode> = self
+            .editor()
+            .filter(|n| {
+                n.role == "button"
+                    && n.id
+                        .strip_suffix("/.name")
+                        .is_some_and(|row| row.rsplit('/').next().is_some_and(|s| s.starts_with("page[")))
+            })
+            .cloned()
+            .collect();
+        rows.sort_by(|a, b| a.bounds.y.total_cmp(&b.bounds.y));
+        rows
+    }
+
+    /// The Layers rows, top to bottom, each with its thing's document
+    /// identity.
+    fn layer_rows(&self) -> Vec<(String, SemanticsNode)> {
+        let mut rows: Vec<(String, SemanticsNode)> = self
+            .editor()
+            .filter(|n| n.id.rsplit('/').next().is_some_and(|s| s.starts_with("layer[")))
+            .filter_map(|n| Some((last_key(&n.id)?, n.clone())))
+            .collect();
+        rows.sort_by(|a, b| a.1.bounds.y.total_cmp(&b.1.bounds.y));
+        rows
+    }
+
+    /// The Layers row of a thing.
+    fn layer_row(&self, identity: &str) -> Result<SemanticsNode, String> {
+        self.by_suffix(&format!("/layer{}", key(identity)))?
+            .ok_or_else(|| format!("Layers has no row `{identity}`"))
+    }
+
+    /// Where the Layers panel starts: below the Pages panel.
+    fn layers_top(&self) -> f32 {
+        self.page_rows().iter().map(|n| n.bounds.y + n.bounds.height).fold(0.0, f32::max)
+    }
+
+    /// The Layers row of a thing, with the panel wheeled until the row is in
+    /// the window.
+    fn reveal_layer(&mut self, identity: &str) -> Result<SemanticsNode, String> {
+        let mut last = None;
+        for i in 0..80 {
+            let row = self.layer_row(identity)?;
+            let top = self.layers_top();
+            let (x, y) = center(&row);
+            let middle = (top + H as f32) / 2.0;
+            if row.bounds.y > top && row.bounds.y + row.bounds.height <= H as f32 {
+                return Ok(row);
+            }
+            if last == Some(y) {
+                return Err(format!("Layers does not scroll to the row `{identity}`"));
+            }
+            last = Some(y);
+            if i == 0 {
+                self.t += WHEEL_PAUSE_MS;
+            }
+            self.wheel(x, middle, (y - middle).clamp(-600.0, 600.0));
+        }
+        Err(format!("Layers does not scroll to the row `{identity}`"))
+    }
+
+    /// The field of a Properties row: the Name row's for `None`.
+    fn field_suffix(row: Option<&str>) -> String {
+        match row {
+            Some(id) => format!("/properties-panel/row{}/.field", key(id)),
+            None => "/properties-panel/name/.field".into(),
+        }
+    }
+
+    fn error_suffix(row: Option<&str>) -> String {
+        match row {
+            Some(id) => format!("/properties-panel/row{}/.error", key(id)),
+            None => "/properties-panel/name/.error".into(),
+        }
+    }
+
+    /// The Properties fields in the window, each with its row's id.
+    fn fields_in_view(&self) -> Vec<(Option<String>, SemanticsNode)> {
+        self.editor()
+            .filter(|n| {
+                n.role == "textbox" && n.id.contains("/properties-panel/") && n.id.ends_with("/.field")
+            })
+            .filter(|n| n.bounds.y >= 0.0 && n.bounds.y + n.bounds.height <= H as f32)
+            .map(|n| {
+                let row = n.id.strip_suffix("/.field").unwrap_or(&n.id);
+                let id = row.rsplit('/').next().filter(|s| s.starts_with("row[")).and_then(|_| last_key(row));
+                (id, n.clone())
+            })
+            .collect()
+    }
+
+    /// The field of a Properties row, with the panel wheeled toward it in
+    /// the panel's order until it is in the window.
+    fn reveal_field(&mut self, row: Option<&str>) -> Result<SemanticsNode, String> {
+        let suffix = Self::field_suffix(row);
+        let target = row_order(&self.slots, row);
+        let label = row.unwrap_or("Name");
+        // Down first when the rows in view do not say which way: rows of
+        // the same group (arguments, a path's members) share an order.
+        let mut down = true;
+        let mut turned = false;
+        let mut last: Option<Vec<(Option<String>, i32)>> = None;
+        for i in 0..200 {
+            let shown = self.fields_in_view();
+            let Some((_, any)) = shown.first().cloned() else {
+                return Err(format!("the Properties panel shows no row, so `{label}` cannot be reached"));
+            };
+            let x = center(&any).0;
+            let dy = match self.by_suffix(&suffix)? {
+                Some(field) if field.bounds.y >= 0.0 && field.bounds.y + field.bounds.height <= H as f32 => {
+                    return Ok(field);
+                }
+                Some(field) => center(&field).1 - H as f32 / 2.0,
+                None => {
+                    let orders: Vec<f64> =
+                        shown.iter().map(|(id, _)| row_order(&self.slots, id.as_deref())).collect();
+                    if orders.iter().all(|o| *o < target) {
+                        down = true;
+                    } else if orders.iter().all(|o| *o > target) {
+                        down = false;
+                    } else if !orders.contains(&target) {
+                        return Err(format!("Properties has no row `{label}`"));
+                    }
+                    if down { H as f32 * 0.6 } else { -(H as f32) * 0.6 }
+                }
+            };
+            // The rows in view and where they stand: unchanged after a wheel,
+            // the panel is at its end that way.
+            let now: Vec<(Option<String>, i32)> =
+                shown.iter().map(|(id, n)| (id.clone(), n.bounds.y.round() as i32)).collect();
+            if last.as_ref() == Some(&now) {
+                if turned {
+                    return Err(format!("Properties does not scroll to the row `{label}`"));
+                }
+                turned = true;
+                down = !down;
+            }
+            last = Some(now);
+            if i == 0 {
+                self.t += WHEEL_PAUSE_MS;
+            }
+            self.wheel(x, H as f32 / 2.0, dy.clamp(-600.0, 600.0));
+        }
+        Err(format!("Properties does not scroll to the row `{label}`"))
+    }
+
+    /// Writes `text` into a field as a person does: presses it, selects all
+    /// its text, types, and presses Enter.
+    fn write(&mut self, field: &SemanticsNode, text: &str) -> Result<(), String> {
+        self.press(field)?;
+        if self.focus.as_deref() != Some(field.id.as_str()) {
+            return Err(format!("pressing the field `{}` does not focus it", field.name));
+        }
+        self.input(InputKind::SelectAll);
+        self.input(InputKind::Text(TextEvent::Insert { text: text.into() }));
+        self.key_press("Enter");
+        self.settle();
+        Ok(())
+    }
+
+    /// The text a field shows.
+    fn value(&self, suffix: &str) -> Option<String> {
+        self.by_suffix(suffix).ok().flatten().map(|n| n.value.clone().unwrap_or_default())
+    }
+
+    /// The error texts the editor shows: under a Properties row or under
+    /// Package.
+    fn errors(&self) -> Vec<(String, String)> {
+        self.editor()
+            .filter(|n| n.id.ends_with("/.error") || n.id.ends_with("/error"))
+            .map(|n| (n.id.clone(), n.name.clone()))
+            .collect()
+    }
+
+    /// Whether the Properties panel shows a thing.
+    fn edits_something(&self) -> bool {
+        self.by_suffix(&Self::field_suffix(None)).ok().flatten().is_some()
+    }
+
+    /// The Layers rows highlighted.
+    fn highlighted(&self) -> Vec<String> {
+        self.layer_rows()
+            .into_iter()
+            .filter(|(_, n)| state(n, "selected") == Some("true"))
+            .map(|(i, _)| i)
+            .collect()
+    }
+
+    /// What a person sees of a selected thing: its Layers row alone
+    /// highlighted and its name in the Name row.
+    fn check_selected(&self, identity: &str) -> Result<(), String> {
+        let highlighted = self.highlighted();
+        if highlighted != [identity] {
+            return Err(format!("Layers highlights {highlighted:?}, not `{identity}`"));
+        }
+        let name = self.value(&Self::field_suffix(None));
+        if name.as_deref() != Some(name_of(identity)) {
+            return Err(format!("the Name row shows {name:?}, not `{}`", name_of(identity)));
+        }
+        Ok(())
+    }
+
+    /// The open page's file, as its Pages row shows it.
+    fn current_page(&self) -> Option<String> {
+        self.page_rows().into_iter().find(|n| state(n, "current") == Some("true")).map(|n| n.name)
+    }
+
+    /// Nothing selected, and `file` is the open page.
+    fn check_opened(&self, file: &str) -> Result<(), String> {
+        let current = self.current_page();
+        if current.as_deref() != Some(file) {
+            return Err(format!("Pages shows {current:?} open, not `{file}`"));
+        }
+        if self.edits_something() || !self.highlighted().is_empty() {
+            return Err("something is still selected".into());
+        }
+        Ok(())
+    }
+
+    /// Does one act of the script and checks what it shows.
+    pub fn perform(&mut self, step: &Step) -> Result<(), String> {
+        let result = match &step.act {
+            Act::NewProject { identity } => self.new_project(identity),
+            Act::Create { kind } => self.create(kind),
+            Act::Open { file } => self.open(file),
+            Act::SelectRoot => {
+                let root = self.layer_rows().into_iter().next().map(|(i, _)| i);
+                match root {
+                    Some(root) => self.select(&root),
+                    None => Err("Layers has no rows".into()),
+                }
+            }
+            Act::Select { thing } => self.select(thing),
+            Act::Add { inside } => self.add(inside),
+            Act::Name { text } => self.name(text),
+            Act::Set { key, text } => self.set(key, text, step.mistake),
+            Act::Key { path, form, part } => self.key(path, form, part),
+        };
+        result?;
+        // A mistake shows its one error under its row; any other act none.
+        let errors = self.errors();
+        let expected = match (&step.act, step.mistake) {
+            (Act::Set { key, .. }, Some(_)) => vec![Self::error_suffix(Some(key))],
+            _ => Vec::new(),
+        };
+        let matches = errors.len() == expected.len()
+            && errors.iter().zip(&expected).all(|((id, _), suffix)| id.ends_with(suffix.as_str()));
+        if !matches {
+            return Err(format!("the errors shown are {errors:?}"));
+        }
+        self.check_faults()
+    }
+
+    /// No runtime error and no storage request so far.
+    pub fn check_faults(&self) -> Result<(), String> {
+        if self.faults.is_empty() { Ok(()) } else { Err(self.faults.join("\n")) }
+    }
+
+    fn new_project(&mut self, identity: &str) -> Result<(), String> {
+        let package = self.control("textbox", "Package")?;
+        self.write(&package, identity)?;
+        let shown = self.control("textbox", "Package")?.value.unwrap_or_default();
+        if shown != identity {
+            return Err(format!("Package shows `{shown}`"));
+        }
+        let new = self.control("button", "New project")?;
+        self.press(&new)?;
+        self.edited = None;
+        let pages: Vec<String> = self.page_rows().into_iter().map(|n| n.name).collect();
+        let layers: Vec<String> = self.layer_rows().into_iter().map(|(_, n)| n.name).collect();
+        if pages != ["screens/screen-1.dsn"] || layers != ["screen-1"] {
+            return Err(format!("the new project shows the pages {pages:?} and the layers {layers:?}"));
+        }
+        self.check_opened("screens/screen-1.dsn")
+    }
+
+    fn create(&mut self, kind: &str) -> Result<(), String> {
+        let label = if kind == "screen" { "+ Screen" } else { "+ Template" };
+        let before: Vec<String> = self.page_rows().into_iter().map(|n| n.name).collect();
+        let button = self.control("button", label)?;
+        self.press(&button)?;
+        self.edited = None;
+        let added: Vec<String> =
+            self.page_rows().into_iter().map(|n| n.name).filter(|n| !before.contains(n)).collect();
+        let [file] = added.as_slice() else { return Err(format!("{label} adds the pages {added:?}")) };
+        let folder = if kind == "screen" { "screens/" } else { "templates/" };
+        let name =
+            file.strip_prefix(folder).and_then(|f| f.strip_suffix(".dsn")).unwrap_or_default().to_string();
+        let layers: Vec<String> = self.layer_rows().into_iter().map(|(_, n)| n.name).collect();
+        if layers != [name.clone()] {
+            return Err(format!("the new page `{file}` shows the layers {layers:?}"));
+        }
+        self.check_opened(file)
+    }
+
+    fn open(&mut self, file: &str) -> Result<(), String> {
+        let row = self
+            .page_rows()
+            .into_iter()
+            .find(|n| n.name == file)
+            .ok_or_else(|| format!("Pages has no row `{file}`"))?;
+        self.press(&row)?;
+        self.edited = None;
+        self.check_opened(file)
+    }
+
+    fn select(&mut self, thing: &str) -> Result<(), String> {
+        let row = self.reveal_layer(thing)?;
+        self.press(&row)?;
+        self.edited = Some(thing.to_string());
+        self.check_selected(thing)
+    }
+
+    fn add(&mut self, inside: &str) -> Result<(), String> {
+        let before: Vec<String> = self.layer_rows().into_iter().map(|(i, _)| i).collect();
+        let row = self.reveal_layer(inside)?;
+        let tool = self.control("button", "Add")?;
+        self.press(&tool)?;
+        if state(&self.control("button", "Add")?, "pressed") != Some("true") {
+            return Err("Add is not pressed".into());
+        }
+        self.press(&row)?;
+        let added: Vec<String> =
+            self.layer_rows().into_iter().map(|(i, _)| i).filter(|i| !before.contains(i)).collect();
+        let [new] = added.as_slice() else { return Err(format!("Add inside `{inside}` adds {added:?}")) };
+        let fresh = name_of(new)
+            .strip_prefix("thing-")
+            .is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()));
+        if !fresh || *new != format!("{inside}/{}", name_of(new)) {
+            return Err(format!("Add inside `{inside}` adds `{new}`, not a new `thing-<n>` inside it"));
+        }
+        if state(&self.control("button", "Select")?, "pressed") != Some("true") {
+            return Err("Select does not come back after Add".into());
+        }
+        self.edited = Some(new.clone());
+        self.check_selected(new)
+    }
+
+    fn name(&mut self, text: &str) -> Result<(), String> {
+        let edited = self.edited.clone().ok_or("nothing is selected to name")?;
+        let field = self.reveal_field(None)?;
+        self.write(&field, text)?;
+        let (file, path) = edited.split_once('#').ok_or("an identity has a file")?;
+        let renamed = match path.rsplit_once('/') {
+            Some((parent, _)) => format!("{file}#{parent}/{text}"),
+            None => {
+                let folder = file.split_once('/').map_or("", |(f, _)| f);
+                format!("{folder}/{text}.dsn#{text}")
+            }
+        };
+        self.edited = Some(renamed.clone());
+        if !path.contains('/') {
+            let file = renamed.split_once('#').map_or("", |(f, _)| f);
+            if self.current_page().as_deref() != Some(file) {
+                return Err(format!("the renamed page `{file}` is not open"));
+            }
+        }
+        self.check_selected(&renamed)
+    }
+
+    fn set(&mut self, key: &str, text: &str, mistake: Option<Mistake>) -> Result<(), String> {
+        let edited = self.edited.clone().ok_or("nothing is selected to write")?;
+        let layers: Vec<String> = self.layer_rows().into_iter().map(|(i, _)| i).collect();
+        let field = self.reveal_field(Some(key))?;
+        self.write(&field, text)?;
+        let shown = self.value(&Self::field_suffix(Some(key)));
+        if shown.as_deref() != Some(text) {
+            return Err(format!("the row `{key}` shows {shown:?}"));
+        }
+        let error = self.by_suffix(&Self::error_suffix(Some(key)))?.map(|n| n.name);
+        match (mistake, error) {
+            (None, None) => {}
+            (None, Some(error)) => return Err(format!("the row `{key}` shows the error `{error}`")),
+            (Some(_), None) => return Err(format!("the mistake `{text}` shows no error under `{key}`")),
+            (Some(Mistake::Unknown), Some(error)) if !error.contains(text) => {
+                return Err(format!("the refusal `{error}` does not name `{text}`"));
+            }
+            // The row's own check: `check-value`'s first error on the text.
+            (Some(Mistake::Parse | Mistake::Type), Some(error)) => {
+                let checked = check_value(key, text);
+                let first = checked.diagnostics.iter().find(|d| d.is_error()).map(|d| d.message.as_str());
+                if first != Some(error.as_str()) {
+                    return Err(format!("the row `{key}` shows `{error}`, `check-value` says {first:?}"));
+                }
+            }
+            (Some(Mistake::Unknown), Some(_)) => {}
+        }
+        if mistake.is_some() {
+            let now: Vec<String> = self.layer_rows().into_iter().map(|(i, _)| i).collect();
+            if now != layers {
+                return Err(format!("the mistake `{text}` changes Layers to {now:?}"));
+            }
+        }
+        self.check_selected(&edited)
+    }
+
+    fn key(&mut self, path: &str, form: &str, part: &str) -> Result<(), String> {
+        let edited = self.edited.clone().ok_or("nothing is selected to write")?;
+        let row = format!("{path}{form}");
+        let field = self.reveal_field(Some(&row))?;
+        self.write(&field, part)?;
+        let cleared = self.value(&Self::field_suffix(Some(&row)));
+        if cleared.as_deref() != Some("") {
+            return Err(format!("the key row `{row}` keeps {cleared:?}"));
+        }
+        let pending = parse_key(&format!("{path}{part}")).map_err(|_| format!("`{path}{part}` is no key"))?;
+        let shown = self.value(&Self::field_suffix(Some(&pending)));
+        if shown.as_deref() != Some("") {
+            return Err(format!("no empty pending row `{pending}`: {shown:?}"));
+        }
+        self.check_selected(&edited)
+    }
+
+    /// When the script leaves a page of K: its Layers names so far are K's
+    /// names of the page in their order, some perhaps still to come (the
+    /// things are added in pre-order).
+    pub fn check_layers_so_far(&self, k: &Package) -> Result<(), String> {
+        let Some(file) = self.current_page() else { return Ok(()) };
+        let Some(tree) = ui::tree_of(k, &file) else { return Ok(()) };
+        let names: Vec<String> =
+            ui::things(tree, &file).into_iter().map(|(_, _, t)| t.name.clone()).collect();
+        let shown = self.layer_names();
+        let mut left = names.iter();
+        if shown.iter().all(|n| left.any(|k| k == n)) {
+            Ok(())
+        } else {
+            Err(format!("leaving `{file}`: Layers shows {shown:?}, K has {names:?}"))
+        }
+    }
+
+    /// The open page's Layers names, top to bottom.
+    fn layer_names(&self) -> Vec<String> {
+        self.layer_rows().into_iter().map(|(_, n)| n.name).collect()
+    }
+
+    /// Opens every page of K and checks its Layers names, then clicks a
+    /// few of the nodes the canvas draws of it: the root and texts first.
+    /// Each click must select the node's thing, highlight its Layers row,
+    /// and show the thing's name and K's text of its every argument and
+    /// line. Returns the things clicked on each page.
+    pub fn check_pages(&mut self, k: &Package) -> Result<Vec<(String, Vec<String>)>, String> {
+        let mut clicked = Vec::new();
+        for (_, file) in ui::pages(k) {
+            self.open(&file).map_err(|why| format!("opening `{file}`: {why}"))?;
+            let tree = ui::tree_of(k, &file).ok_or("K has the page")?;
+            let things = ui::things(tree, &file);
+            let names: Vec<String> = things.iter().map(|(_, _, t)| t.name.clone()).collect();
+            let shown = self.layer_names();
+            if shown != names {
+                return Err(format!("`{file}`: Layers shows {shown:?}, K has {names:?}"));
+            }
+            let ids: Vec<&String> = things.iter().map(|(id, _, _)| id).collect();
+            let rows: Vec<String> = self.layer_rows().into_iter().map(|(id, _)| id).collect();
+            if rows.iter().ne(ids.iter().copied()) {
+                return Err(format!("`{file}`: Layers shows the things {rows:?}, K has {ids:?}"));
+            }
+            // Every thing, selected from Layers, shows what the document
+            // holds: selecting rebuilds its rows from the document.
+            for (identity, _, thing) in &things {
+                self.select(identity).map_err(|why| format!("selecting `{identity}`: {why}"))?;
+                self.check_properties(identity, thing)?;
+            }
+            let mut done = Vec::new();
+            for (identity, thing) in self.targets(&things).map_err(|why| format!("`{file}`: {why}"))? {
+                // Nothing selected: the canvas has the window's width, as
+                // when the targets were found.
+                self.open(&file)?;
+                let (x, y) = self
+                    .drawn()
+                    .filter(|n| self.source(n).as_deref() == Some(identity.as_str()))
+                    .find_map(|n| self.spot(n))
+                    .ok_or_else(|| format!("`{identity}` is no longer drawn in the window"))?;
+                self.click(x, y)?;
+                self.check_selected(&identity)
+                    .map_err(|why| format!("clicking the drawn `{identity}`: {why}"))?;
+                self.check_properties(&identity, thing)?;
+                let errors = self.errors();
+                if !errors.is_empty() {
+                    return Err(format!("clicking the drawn `{identity}` shows the errors {errors:?}"));
+                }
+                self.check_faults()?;
+                done.push(identity);
+            }
+            clicked.push((file, done));
+        }
+        Ok(clicked)
+    }
+
+    /// Where a person clicks a drawn node: just inside its top-left corner,
+    /// when that point is in the window and under none of the editor's own
+    /// controls.
+    fn spot(&self, node: &SemanticsNode) -> Option<(f32, f32)> {
+        let x = node.bounds.x + (node.bounds.width / 2.0).min(4.0);
+        let y = node.bounds.y + (node.bounds.height / 2.0).min(4.0);
+        let covered = self.editor().any(|n| {
+            x >= n.bounds.x
+                && x < n.bounds.x + n.bounds.width
+                && y >= n.bounds.y
+                && y < n.bounds.y + n.bounds.height
+        });
+        let inside = (0.0..W as f32).contains(&x) && (0.0..H as f32).contains(&y);
+        (inside && !covered).then_some((x, y))
+    }
+
+    /// The document thing a drawn node is drawn from, when the node is not
+    /// inside an instance: its canvas node with the example step dropped.
+    fn source(&self, node: &SemanticsNode) -> Option<String> {
+        let canvas = last_key(&node.id)?;
+        let (file, path) = canvas.split_once('#')?;
+        let (root, rest) = path.split_once('/').map_or((path, ""), |(r, s)| (r, s));
+        let root = root.split_once('[').map_or(root, |(r, _)| r);
+        let rest = if rest.is_empty() { String::new() } else { format!("/{rest}") };
+        Some(format!("{file}#{root}{rest}"))
+    }
+
+    /// The things of a page the canvas phase clicks, of those the
+    /// semantics tree shows drawn and that take pointer input (08 §9.4 item
+    /// 1): the root when it is one of them, then three more, texts first,
+    /// each clicked where a person can click it. A drawn node
+    /// inside an instance is none of them: no thing of the page has its
+    /// path. A page that draws none of them gives none.
+    fn targets<'k>(&self, things: &[(String, usize, &'k Thing)]) -> Result<Vec<(String, &'k Thing)>, String> {
+        // Each such thing, and whether one of its drawn nodes can be clicked.
+        let mut drawn: Vec<(u8, String, &'k Thing, bool)> = Vec::new();
+        for node in self.drawn() {
+            let Some(source) = self.source(node) else { continue };
+            let Some((_, depth, thing)) = things.iter().find(|(id, _, _)| *id == source) else { continue };
+            let passthrough = thing
+                .property("interaction.pointer.passthrough")
+                .is_some_and(|m| m.value == Value::Boolean(true));
+            if passthrough {
+                continue;
+            }
+            let clickable = self.spot(node).is_some();
+            match drawn.iter_mut().find(|(_, id, _, _)| *id == source) {
+                Some(seen) => seen.3 |= clickable,
+                None => {
+                    let rank = match (*depth, node.role.as_str()) {
+                        (0, _) => 0,
+                        (_, "static-text" | "heading") => 1,
+                        _ => 2,
+                    };
+                    drawn.push((rank, source, *thing, clickable));
+                }
+            }
+        }
+        drawn.sort_by_key(|(rank, _, _, _)| *rank);
+        if let Some((0, root, _, false)) = drawn.first() {
+            return Err(format!("the drawn root `{root}` cannot be clicked in the window"));
+        }
+        let clickable: Vec<(String, &'k Thing)> =
+            drawn.iter().filter(|d| d.3).map(|(_, id, t, _)| (id.clone(), *t)).collect();
+        if clickable.is_empty() && !drawn.is_empty() {
+            return Err(format!(
+                "no drawn thing can be clicked in the window: {:?}",
+                drawn.iter().map(|d| &d.1).collect::<Vec<_>>()
+            ));
+        }
+        let others = usize::from(drawn.first().is_some_and(|d| d.0 == 0));
+        Ok(clickable.into_iter().take(3 + others).collect())
+    }
+
+    /// The Properties rows of a selected thing show K's text of its every
+    /// argument and line.
+    fn check_properties(&mut self, identity: &str, thing: &Thing) -> Result<(), String> {
+        let lines = thing
+            .arguments
+            .iter()
+            .map(|(k, m)| (k.clone(), m.value.clone()))
+            .chain(thing.properties.iter().map(|(k, m)| (k.clone(), m.value.clone())));
+        for (key, value) in lines {
+            let field = self.reveal_field(Some(&key)).map_err(|why| format!("`{identity}`: {why}"))?;
+            let want = ui::shown(&key, &value);
+            if field.value.as_deref().unwrap_or_default() != want {
+                return Err(format!("`{identity}`: the row `{key}` shows {:?}, K has `{want}`", field.value));
+            }
+        }
+        Ok(())
+    }
+}

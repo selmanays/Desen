@@ -8,12 +8,20 @@
 //! construct the UI cannot make turns these tests red. Set
 //! `DESEN_REBUILD_SCRIPT=<path>` to write the script as a checklist a human
 //! can follow.
+//!
+//! The same script is then played through the running playground's own UI
+//! (`driver`): presses, wheels and typing in, the protocol's tick output
+//! out, and the document it leaves must be K too (`compare`).
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::print_stdout)]
 
 #[path = "playground_scenario/mod.rs"]
 mod playground_scenario;
 
+#[path = "playground_rebuild/compare.rs"]
+mod compare;
+#[path = "playground_rebuild/driver.rs"]
+mod driver;
 #[path = "playground_rebuild/notes.rs"]
 mod notes;
 #[path = "playground_rebuild/oracle.rs"]
@@ -293,21 +301,8 @@ fn the_script_rebuilds_the_playground_through_run_command() {
 }
 
 fn assert_same(actual: &Files, expected: &Files) {
-    assert!(expected.contains_key("package.dsn"), "K is written");
-    let paths = |f: &Files| f.keys().cloned().collect::<Vec<_>>();
-    assert_eq!(paths(actual), paths(expected), "the same set of files");
-    for (path, bytes) in expected {
-        let got = &actual[path];
-        if got != bytes {
-            let (got, want) = (String::from_utf8_lossy(got), String::from_utf8_lossy(bytes));
-            let line = got.lines().zip(want.lines()).position(|(a, b)| a != b).unwrap_or(0);
-            panic!(
-                "{path} differs at line {}:\n  rebuilt: {:?}\n  K:       {:?}",
-                line + 1,
-                got.lines().nth(line),
-                want.lines().nth(line)
-            );
-        }
+    if let Err(why) = compare::same(actual, expected) {
+        panic!("{why}");
     }
 }
 
@@ -418,4 +413,47 @@ fn commit(session: &mut playground_scenario::Session, row: &str, text: &str) {
     key(session, "Enter", Modifiers::default());
     session.tick();
     session.tick();
+}
+
+/// C1' through the UI: the script played in the running playground by
+/// presses, wheels and typing alone, reading only what each tick gives
+/// back, checking after every act what a person sees, then every page's
+/// Layers and a few drawn nodes on its canvas. The editor's `$document`,
+/// read once at the end, is K byte for byte, notes aside. It takes over a
+/// minute in dev, so scripts/check.sh runs it in release:
+/// `cargo test --release -p desen-shell-web --test playground_rebuild
+/// the_playground_rebuilds_itself_through_its_own_ui -- --ignored`.
+#[test]
+#[ignore]
+fn the_playground_rebuilds_itself_through_its_own_ui() {
+    let steps = steps();
+    let started = std::time::Instant::now();
+    let key = AnswerKey::new(answer_key());
+    let mut driver = driver::Driver::launch(playground_scenario::archive());
+    for (i, step) in steps.iter().enumerate() {
+        let leaves = matches!(
+            step.act,
+            script::Act::NewProject { .. } | script::Act::Create { .. } | script::Act::Open { .. }
+        );
+        let done = if leaves { driver.check_layers_so_far(key.package()) } else { Ok(()) };
+        if let Err(why) = done.and_then(|()| driver.perform(step)) {
+            panic!("step {}. {}\n  {why}", i + 1, step.act.describe());
+        }
+    }
+    driver.check_layers_so_far(key.package()).unwrap_or_else(|why| panic!("{why}"));
+    let clicked = driver.check_pages(key.package()).unwrap_or_else(|why| panic!("{why}"));
+    let (ticks, inputs) = (driver.ticks, driver.inputs);
+    let document = driver.document();
+    let (c1, _) = compare::c1(&document, answer_key());
+    println!(
+        "{} steps through the UI in {:.2} s: {inputs} inputs, {ticks} ticks",
+        steps.len(),
+        started.elapsed().as_secs_f64()
+    );
+    for (file, things) in &clicked {
+        println!("  {file}: clicked on the canvas {things:?}");
+    }
+    if let Err(why) = c1 {
+        panic!("{why}");
+    }
 }
