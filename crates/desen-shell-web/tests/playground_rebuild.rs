@@ -428,13 +428,19 @@ fn commit(session: &mut playground_scenario::Session, row: &str, text: &str) {
 fn the_playground_rebuilds_itself_through_its_own_ui() {
     let steps = steps();
     let started = std::time::Instant::now();
+    let key = AnswerKey::new(answer_key());
     let mut driver = driver::Driver::launch(playground_scenario::archive());
     for (i, step) in steps.iter().enumerate() {
-        if let Err(why) = driver.perform(step) {
+        let leaves = matches!(
+            step.act,
+            script::Act::NewProject { .. } | script::Act::Create { .. } | script::Act::Open { .. }
+        );
+        let done = if leaves { driver.check_layers_so_far(key.package()) } else { Ok(()) };
+        if let Err(why) = done.and_then(|()| driver.perform(step)) {
             panic!("step {}. {}\n  {why}", i + 1, step.act.describe());
         }
     }
-    let key = AnswerKey::new(answer_key());
+    driver.check_layers_so_far(key.package()).unwrap_or_else(|why| panic!("{why}"));
     let clicked = driver.check_pages(key.package()).unwrap_or_else(|why| panic!("{why}"));
     let (ticks, inputs) = (driver.ticks, driver.inputs);
     let document = driver.document();

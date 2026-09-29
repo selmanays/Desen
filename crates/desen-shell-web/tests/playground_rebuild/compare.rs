@@ -27,7 +27,12 @@ pub fn same(actual: &Files, expected: &Files) -> Result<(), String> {
         let got = &actual[path];
         if got != bytes {
             let (got, want) = (String::from_utf8_lossy(got), String::from_utf8_lossy(bytes));
-            let line = got.lines().zip(want.lines()).position(|(a, b)| a != b).unwrap_or(0);
+            // The first line that differs, or the first past the shorter.
+            let line = got
+                .lines()
+                .zip(want.lines())
+                .position(|(a, b)| a != b)
+                .unwrap_or(got.lines().count().min(want.lines().count()));
             return Err(format!(
                 "{path} differs at line {}:\n  rebuilt: {:?}\n  K:       {:?}",
                 line + 1,

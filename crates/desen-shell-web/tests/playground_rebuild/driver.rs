@@ -21,8 +21,10 @@
 
 use std::collections::BTreeMap;
 
+use desen_core::check::check_value;
 use desen_core::engine::{Engine, Reply};
 use desen_core::syntax::document::{Package, Thing};
+use desen_core::syntax::parse_key;
 use desen_core::value::Value;
 use desen_frame::{
     Input, InputKind, KeyInput, KeyPhase, Launch, Load, Message, MessageBody, Modifiers, Point,
@@ -30,12 +32,9 @@ use desen_frame::{
     WheelInput, WheelSource, WheelUnit,
 };
 
-use super::playground_scenario::{H, W, environment, key};
+use super::playground_scenario::{H, ROOT, W, environment, key};
 use super::script::{Act, Mistake, Step};
 use super::ui;
-
-/// The running playground's root, whose `$document` the comparison reads.
-pub const ROOT: &str = "screens/playground.dsn#playground";
 
 /// Where the canvas draws the open page: the nodes under it are the design,
 /// not the editor.
@@ -50,16 +49,19 @@ const WHEEL_PAUSE_MS: f64 = desen_core::interaction::constants::WHEEL_SEQUENCE_G
 /// The text of a copy key (08 §6.2 item 1), the inverse of
 /// [`key`]: `inner` is what stands between the brackets.
 pub fn unkey(inner: &str) -> Option<String> {
-    let mut decoded = String::new();
-    let mut chars = inner.chars();
-    while let Some(c) = chars.next() {
-        if c == '%' {
-            let hex: String = chars.by_ref().take(2).collect();
-            decoded.push(char::from(u8::from_str_radix(&hex, 16).ok()?));
+    let mut bytes = Vec::new();
+    let mut rest = inner.as_bytes();
+    while let Some((&b, tail)) = rest.split_first() {
+        if b == b'%' {
+            let hex = tail.get(..2).filter(|h| h.iter().all(u8::is_ascii_hexdigit))?;
+            bytes.push(u8::from_str_radix(std::str::from_utf8(hex).ok()?, 16).ok()?);
+            rest = &tail[2..];
         } else {
-            decoded.push(c);
+            bytes.push(b);
+            rest = tail;
         }
     }
+    let decoded = String::from_utf8(bytes).ok()?;
     let quoted = decoded.strip_prefix('"')?.strip_suffix('"')?;
     let mut out = String::new();
     let mut chars = quoted.chars();
@@ -150,7 +152,8 @@ impl Driver {
             cursors: Vec::new(),
         };
         driver.t = 2.0;
-        driver.engine.send(Message { t: driver.t, body: MessageBody::Launch(launch) });
+        let reply = driver.engine.send(Message { t: driver.t, body: MessageBody::Launch(launch) });
+        assert!(matches!(reply, Reply::None), "the playground launches: {reply:?}");
         driver.settle();
         driver
     }
@@ -231,6 +234,8 @@ impl Driver {
         if !(0.0..W as f32).contains(&x) || !(0.0..H as f32).contains(&y) {
             return Err(format!("({x:.0}, {y:.0}) is outside the window"));
         }
+        // A person's pause: two presses never make a double click.
+        self.t += 1000.0;
         self.pointer(PointerPhase::Move, x, y);
         self.pointer(PointerPhase::Down, x, y);
         self.pointer(PointerPhase::Up, x, y);
@@ -284,11 +289,13 @@ impl Driver {
     }
 
     /// The editor's node whose semantics id ends with `suffix`.
-    fn by_suffix(&self, suffix: &str) -> Option<SemanticsNode> {
-        let mut found = self.editor().filter(|n| n.id.ends_with(suffix));
-        let first = found.next().cloned();
-        assert!(found.next().is_none(), "one node ends with {suffix}");
-        first
+    fn by_suffix(&self, suffix: &str) -> Result<Option<SemanticsNode>, String> {
+        let found: Vec<&SemanticsNode> = self.editor().filter(|n| n.id.ends_with(suffix)).collect();
+        match found.as_slice() {
+            [] => Ok(None),
+            [one] => Ok(Some((*one).clone())),
+            _ => Err(format!("{} nodes end with {suffix}", found.len())),
+        }
     }
 
     /// The editor's control with a role and an accessible name.
@@ -332,7 +339,7 @@ impl Driver {
 
     /// The Layers row of a thing.
     fn layer_row(&self, identity: &str) -> Result<SemanticsNode, String> {
-        self.by_suffix(&format!("/layer{}", key(identity)))
+        self.by_suffix(&format!("/layer{}", key(identity)))?
             .ok_or_else(|| format!("Layers has no row `{identity}`"))
     }
 
@@ -401,38 +408,47 @@ impl Driver {
         let suffix = Self::field_suffix(row);
         let target = row_order(&self.slots, row);
         let label = row.unwrap_or("Name");
-        let mut last = None;
+        // Down first when the rows in view do not say which way: rows of
+        // the same group (arguments, a path's members) share an order.
+        let mut down = true;
+        let mut turned = false;
+        let mut last: Option<Vec<(Option<String>, i32)>> = None;
         for i in 0..200 {
             let shown = self.fields_in_view();
             let Some((_, any)) = shown.first().cloned() else {
                 return Err(format!("the Properties panel shows no row, so `{label}` cannot be reached"));
             };
             let x = center(&any).0;
-            let dy = match self.by_suffix(&suffix) {
-                Some(field) => {
-                    let (_, y) = center(&field);
-                    if y > field.bounds.height && y < H as f32 - 2.0 * field.bounds.height {
-                        return Ok(field);
-                    }
-                    y - H as f32 / 2.0
+            let dy = match self.by_suffix(&suffix)? {
+                Some(field) if field.bounds.y >= 0.0 && field.bounds.y + field.bounds.height <= H as f32 => {
+                    return Ok(field);
                 }
+                Some(field) => center(&field).1 - H as f32 / 2.0,
                 None => {
                     let orders: Vec<f64> =
                         shown.iter().map(|(id, _)| row_order(&self.slots, id.as_deref())).collect();
-                    let below = orders.iter().all(|o| *o < target);
-                    let above = orders.iter().all(|o| *o > target);
-                    match (below, above) {
-                        (true, _) => H as f32 * 0.6,
-                        (_, true) => -(H as f32) * 0.6,
-                        _ => return Err(format!("Properties has no row `{label}`")),
+                    if orders.iter().all(|o| *o < target) {
+                        down = true;
+                    } else if orders.iter().all(|o| *o > target) {
+                        down = false;
+                    } else if !orders.contains(&target) {
+                        return Err(format!("Properties has no row `{label}`"));
                     }
+                    if down { H as f32 * 0.6 } else { -(H as f32) * 0.6 }
                 }
             };
-            let at = shown.iter().map(|(_, n)| n.bounds.y).fold(f32::MAX, f32::min);
-            if last == Some((at, dy.signum())) {
-                return Err(format!("Properties does not scroll to the row `{label}`"));
+            // The rows in view and where they stand: unchanged after a wheel,
+            // the panel is at its end that way.
+            let now: Vec<(Option<String>, i32)> =
+                shown.iter().map(|(id, n)| (id.clone(), n.bounds.y.round() as i32)).collect();
+            if last.as_ref() == Some(&now) {
+                if turned {
+                    return Err(format!("Properties does not scroll to the row `{label}`"));
+                }
+                turned = true;
+                down = !down;
             }
-            last = Some((at, dy.signum()));
+            last = Some(now);
             if i == 0 {
                 self.t += WHEEL_PAUSE_MS;
             }
@@ -457,21 +473,21 @@ impl Driver {
 
     /// The text a field shows.
     fn value(&self, suffix: &str) -> Option<String> {
-        self.by_suffix(suffix).map(|n| n.value.clone().unwrap_or_default())
+        self.by_suffix(suffix).ok().flatten().map(|n| n.value.clone().unwrap_or_default())
     }
 
     /// The error texts the editor shows: under a Properties row or under
     /// Package.
-    fn errors(&self) -> Vec<String> {
+    fn errors(&self) -> Vec<(String, String)> {
         self.editor()
             .filter(|n| n.id.ends_with("/.error") || n.id.ends_with("/error"))
-            .map(|n| format!("{}: {}", n.id, n.name))
+            .map(|n| (n.id.clone(), n.name.clone()))
             .collect()
     }
 
     /// Whether the Properties panel shows a thing.
     fn edits_something(&self) -> bool {
-        self.by_suffix(&Self::field_suffix(None)).is_some()
+        self.by_suffix(&Self::field_suffix(None)).ok().flatten().is_some()
     }
 
     /// The Layers rows highlighted.
@@ -534,16 +550,23 @@ impl Driver {
             Act::Key { path, form, part } => self.key(path, form, part),
         };
         result?;
-        if step.mistake.is_none() {
-            let errors = self.errors();
-            if !errors.is_empty() {
-                return Err(format!("an error shows: {errors:?}"));
-            }
+        // A mistake shows its one error under its row; any other act none.
+        let errors = self.errors();
+        let expected = match (&step.act, step.mistake) {
+            (Act::Set { key, .. }, Some(_)) => vec![Self::error_suffix(Some(key))],
+            _ => Vec::new(),
+        };
+        let matches = errors.len() == expected.len()
+            && errors.iter().zip(&expected).all(|((id, _), suffix)| id.ends_with(suffix.as_str()));
+        if !matches {
+            return Err(format!("the errors shown are {errors:?}"));
         }
-        if !self.faults.is_empty() {
-            return Err(self.faults.join("\n"));
-        }
-        Ok(())
+        self.check_faults()
+    }
+
+    /// No runtime error and no storage request so far.
+    pub fn check_faults(&self) -> Result<(), String> {
+        if self.faults.is_empty() { Ok(()) } else { Err(self.faults.join("\n")) }
     }
 
     fn new_project(&mut self, identity: &str) -> Result<(), String> {
@@ -650,13 +673,14 @@ impl Driver {
 
     fn set(&mut self, key: &str, text: &str, mistake: Option<Mistake>) -> Result<(), String> {
         let edited = self.edited.clone().ok_or("nothing is selected to write")?;
+        let layers: Vec<String> = self.layer_rows().into_iter().map(|(i, _)| i).collect();
         let field = self.reveal_field(Some(key))?;
         self.write(&field, text)?;
         let shown = self.value(&Self::field_suffix(Some(key)));
         if shown.as_deref() != Some(text) {
             return Err(format!("the row `{key}` shows {shown:?}"));
         }
-        let error = self.by_suffix(&Self::error_suffix(Some(key))).map(|n| n.name);
+        let error = self.by_suffix(&Self::error_suffix(Some(key)))?.map(|n| n.name);
         match (mistake, error) {
             (None, None) => {}
             (None, Some(error)) => return Err(format!("the row `{key}` shows the error `{error}`")),
@@ -664,7 +688,21 @@ impl Driver {
             (Some(Mistake::Unknown), Some(error)) if !error.contains(text) => {
                 return Err(format!("the refusal `{error}` does not name `{text}`"));
             }
-            (Some(_), Some(_)) => {}
+            // The row's own check: `check-value`'s first error on the text.
+            (Some(Mistake::Parse | Mistake::Type), Some(error)) => {
+                let checked = check_value(key, text);
+                let first = checked.diagnostics.iter().find(|d| d.is_error()).map(|d| d.message.as_str());
+                if first != Some(error.as_str()) {
+                    return Err(format!("the row `{key}` shows `{error}`, `check-value` says {first:?}"));
+                }
+            }
+            (Some(Mistake::Unknown), Some(_)) => {}
+        }
+        if mistake.is_some() {
+            let now: Vec<String> = self.layer_rows().into_iter().map(|(i, _)| i).collect();
+            if now != layers {
+                return Err(format!("the mistake `{text}` changes Layers to {now:?}"));
+            }
         }
         self.check_selected(&edited)
     }
@@ -678,12 +716,29 @@ impl Driver {
         if cleared.as_deref() != Some("") {
             return Err(format!("the key row `{row}` keeps {cleared:?}"));
         }
-        let pending = format!("{path}{part}");
+        let pending = parse_key(&format!("{path}{part}")).map_err(|_| format!("`{path}{part}` is no key"))?;
         let shown = self.value(&Self::field_suffix(Some(&pending)));
         if shown.as_deref() != Some("") {
             return Err(format!("no empty pending row `{pending}`: {shown:?}"));
         }
         self.check_selected(&edited)
+    }
+
+    /// When the script leaves a page of K: its Layers names so far are K's
+    /// names of the page in their order, some perhaps still to come (the
+    /// things are added in pre-order).
+    pub fn check_layers_so_far(&self, k: &Package) -> Result<(), String> {
+        let Some(file) = self.current_page() else { return Ok(()) };
+        let Some(tree) = ui::tree_of(k, &file) else { return Ok(()) };
+        let names: Vec<String> =
+            ui::things(tree, &file).into_iter().map(|(_, _, t)| t.name.clone()).collect();
+        let shown = self.layer_names();
+        let mut left = names.iter();
+        if shown.iter().all(|n| left.any(|k| k == n)) {
+            Ok(())
+        } else {
+            Err(format!("leaving `{file}`: Layers shows {shown:?}, K has {names:?}"))
+        }
     }
 
     /// The open page's Layers names, top to bottom.
@@ -707,8 +762,19 @@ impl Driver {
             if shown != names {
                 return Err(format!("`{file}`: Layers shows {shown:?}, K has {names:?}"));
             }
+            let ids: Vec<&String> = things.iter().map(|(id, _, _)| id).collect();
+            let rows: Vec<String> = self.layer_rows().into_iter().map(|(id, _)| id).collect();
+            if rows.iter().ne(ids.iter().copied()) {
+                return Err(format!("`{file}`: Layers shows the things {rows:?}, K has {ids:?}"));
+            }
+            // Every thing, selected from Layers, shows what the document
+            // holds: selecting rebuilds its rows from the document.
+            for (identity, _, thing) in &things {
+                self.select(identity).map_err(|why| format!("selecting `{identity}`: {why}"))?;
+                self.check_properties(identity, thing)?;
+            }
             let mut done = Vec::new();
-            for (identity, thing) in self.targets(&things) {
+            for (identity, thing) in self.targets(&things).map_err(|why| format!("`{file}`: {why}"))? {
                 // Nothing selected: the canvas has the window's width, as
                 // when the targets were found.
                 self.open(&file)?;
@@ -721,6 +787,11 @@ impl Driver {
                 self.check_selected(&identity)
                     .map_err(|why| format!("clicking the drawn `{identity}`: {why}"))?;
                 self.check_properties(&identity, thing)?;
+                let errors = self.errors();
+                if !errors.is_empty() {
+                    return Err(format!("clicking the drawn `{identity}` shows the errors {errors:?}"));
+                }
+                self.check_faults()?;
                 done.push(identity);
             }
             clicked.push((file, done));
@@ -755,30 +826,51 @@ impl Driver {
         Some(format!("{file}#{root}{rest}"))
     }
 
-    /// The things of a page the canvas phase clicks: at most three that the
-    /// semantics tree shows drawn in the window and that take pointer input
-    /// (08 §9.4 item 1), the root first, then texts, then the others, each
-    /// once.
-    fn targets<'k>(&self, things: &[(String, usize, &'k Thing)]) -> Vec<(String, &'k Thing)> {
-        let mut drawn: Vec<(u8, String, &'k Thing)> = Vec::new();
+    /// The things of a page the canvas phase clicks, of those the
+    /// semantics tree shows drawn and that take pointer input (08 §9.4 item
+    /// 1): the root when it is one of them, then three more, texts first,
+    /// each clicked where a person can click it. A drawn node
+    /// inside an instance is none of them: no thing of the page has its
+    /// path. A page that draws none of them gives none.
+    fn targets<'k>(&self, things: &[(String, usize, &'k Thing)]) -> Result<Vec<(String, &'k Thing)>, String> {
+        // Each such thing, and whether one of its drawn nodes can be clicked.
+        let mut drawn: Vec<(u8, String, &'k Thing, bool)> = Vec::new();
         for node in self.drawn() {
             let Some(source) = self.source(node) else { continue };
             let Some((_, depth, thing)) = things.iter().find(|(id, _, _)| *id == source) else { continue };
             let passthrough = thing
                 .property("interaction.pointer.passthrough")
                 .is_some_and(|m| m.value == Value::Boolean(true));
-            if passthrough || self.spot(node).is_none() || drawn.iter().any(|(_, id, _)| *id == source) {
+            if passthrough {
                 continue;
             }
-            let rank = match (*depth, node.role.as_str()) {
-                (0, _) => 0,
-                (_, "static-text" | "heading") => 1,
-                _ => 2,
-            };
-            drawn.push((rank, source, *thing));
+            let clickable = self.spot(node).is_some();
+            match drawn.iter_mut().find(|(_, id, _, _)| *id == source) {
+                Some(seen) => seen.3 |= clickable,
+                None => {
+                    let rank = match (*depth, node.role.as_str()) {
+                        (0, _) => 0,
+                        (_, "static-text" | "heading") => 1,
+                        _ => 2,
+                    };
+                    drawn.push((rank, source, *thing, clickable));
+                }
+            }
         }
-        drawn.sort_by_key(|(rank, _, _)| *rank);
-        drawn.into_iter().take(3).map(|(_, id, t)| (id, t)).collect()
+        drawn.sort_by_key(|(rank, _, _, _)| *rank);
+        if let Some((0, root, _, false)) = drawn.first() {
+            return Err(format!("the drawn root `{root}` cannot be clicked in the window"));
+        }
+        let clickable: Vec<(String, &'k Thing)> =
+            drawn.iter().filter(|d| d.3).map(|(_, id, t, _)| (id.clone(), *t)).collect();
+        if clickable.is_empty() && !drawn.is_empty() {
+            return Err(format!(
+                "no drawn thing can be clicked in the window: {:?}",
+                drawn.iter().map(|d| &d.1).collect::<Vec<_>>()
+            ));
+        }
+        let others = usize::from(drawn.first().is_some_and(|d| d.0 == 0));
+        Ok(clickable.into_iter().take(3 + others).collect())
     }
 
     /// The Properties rows of a selected thing show K's text of its every
