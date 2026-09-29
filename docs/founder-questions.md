@@ -303,3 +303,9 @@ Yerelleştirmeye bağlı URL biçimi, yerelleştirme kararıyla birlikte açık 
 Tasarım [performance.md](performance.md)'dedir.
 
 **Durum.** Uygulanıyor. Yol haritasının 1. adımından sonra panel açılışı 31 ms, seçim değişimi 2,5 ms; 10.000 öğede kaydırma hâlâ O(N) ve sonraki adımları bekliyor.
+
+## 29 Eylül 2026 — Eksik property nasıl bildirilir?
+
+**Soru/karar.** Eksik property ilişkisi engine tarafından uyarı olarak bildirilmeli. Diagnostic penceresini açtırmak için özel yama veya editöre ek özellik istenmiyor.
+
+**Sınır.** Doğrulama genel property ilişkisine dayanır; mevcut diagnostic akışı kullanılır. Eksik tasarım değeri otomatik tamamlanmaz. MVP2 öncesi düzeltmelerden sonra web ve macOS MVP1 doğrulanır; devam için kurucunun onayı beklenir. Git/GitHub çalışma dalında senkron tutulur.

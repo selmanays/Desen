@@ -340,7 +340,6 @@ pub fn playground(rows: usize) -> Playground {
                 ("appearance.border.width.start", n(1.0)),
                 ("appearance.border.color", hex(0xE3E3E3)),
                 ("scroll.scrollable", Value::Boolean(true)),
-                ("scroll.virtualization", Value::Boolean(true)),
             ],
             &[padding(8.0)],
         ),

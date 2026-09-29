@@ -179,9 +179,9 @@ Ortam record’u kısmi olabilir. Canvas viewport’u yalnız örnek veya açık
 
 | Konu | Bulgu / öneri |
 |---|---|
-| Bağımlı alan eksikliği | Tasarım kaynağı olmayan renk üretmek mimariye aykırı. Border, text, seçim ve scrollbar renklerinde mevcut bulgular [ilişki modeline](property-relationships.md) işlendi. Hata düzeyi ve eksik grubun çizimi henüz öneri. |
+| Bağımlı alan eksikliği | Tasarım kaynağı olmayan renk üretmek mimariye aykırı. Border, text, seçim ve scrollbar renklerinde mevcut bulgular [ilişki modeline](property-relationships.md) işlendi. Kurucunun kararı: genel engine uyarısı ve mevcut diagnostic akışı; bu aşamada ek editör kontrolü yok. |
 | Varsayılanlar | Karar kesin: engine tasarım değeri tamamlayan hiçbir default kullanmayacak. Nötr görünmek istisna değil. Tipler, etkinleşme, eksiklik ve fallback yolları [MVP2 öncesi raporda](engine-default-audit.md) birlikte ele alınır. |
-| `scroll.virtualization` | Şemada boolean olarak hâlâ var; [performans kararı](performance.md) kaldırılmasını istiyor. Envanterde korundu, yeni tasarımcı kontrolü olarak önerilmiyor. Bu uyumsuzluk uygulamadan önce giderilmeli. |
+| `scroll.virtualization` | Kurucunun onayıyla kaldırıldı. Mevcut S7 ayıklaması her scroller’da otomatik; tasarımcı kontrolü değil. |
 | `input.placeholder-fill` | Tipi Paint?; options yalnız color. Katalog bu dar seçenek kümesini korur. Gradient arayüzü istenirse genel seçenek sözleşmesi de ele alınmalı. |
 | Token’sız değerler | Şemadaki hazır adımlar geçici. Sayı/renk girişi ve token seçimini birlikte öneriyorum; hazır palet ve adım setleri henüz karar değil. |
 | Renk gösterimi | Renk seçici + hex + alfa önerisi. Dil 3/4/6/8 haneli hex kabul eder; canonical yazım alfa durumuna göre 6/8 hanelidir. |

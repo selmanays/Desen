@@ -215,7 +215,6 @@ thing playground
     appearance.border.width.start: 1
     appearance.border.color: #E3E3E3
     scroll.scrollable: true
-    scroll.virtualization: true
 
     thing title
       layout.distribution.padding.vertical: 4

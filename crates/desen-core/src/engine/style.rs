@@ -225,7 +225,6 @@ pub fn layout_style(leaves: &mut dyn Leaves, scroll_state: ScrollState, text: bo
                 Some("unbounded") => PanBounds::Unbounded,
                 _ => PanBounds::Content,
             },
-            virtualization: boolean(&leaves.leaf(leaf!("scroll.virtualization")), false),
         });
     }
     style.text_input = matches!(symbol(&leaves.leaf(leaf!("input.type"))), Some("line" | "multiline"));

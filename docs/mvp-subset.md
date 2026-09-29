@@ -84,7 +84,7 @@ Playground'un yazdığı ve okuduğu path'ler, domain'e göre:
 | APPEARANCE | `appearance.fill.color`, `appearance.border.width` (group, `top`, `start`, `end`), `.border.color`, `.border.radius`, `appearance.clipping` | — | [schema/02](language/schema/02-appearance-content.md) PA1, PA3, PA4, PA6, PA9, PA10 |
 | CONTENT | `content.text.value`, `.size`, `.weight` (400, 600), `.fill`, `.font` (`mono`), `.vertical-alignment` | — | TX1–TX5, TX8, TX9, TX11, TX14 |
 | INTERACTION | `interaction.pointer.click`, `.pointer.passthrough`, `interaction.cursor` (`pointer`, `crosshair`, `default`), `interaction.focus.focusable` | `event.position(space)` | [schema/03](language/schema/03-interaction-input.md) P1, P3–P5, P7 |
-| SCROLL | `scroll.scrollable`, `scroll.axis`, `scroll.zoom.min`, `.max`, `scroll.pan.bounds`, `scroll.virtualization` | — | S1–S9, S12, S13 |
+| SCROLL | `scroll.scrollable`, `scroll.axis`, `scroll.zoom.min`, `.max`, `scroll.pan.bounds` | — | S1–S9, S12, S13 |
 | INPUT | `input.value`, `input.type: line`, `input.readonly`, `input.commit` | `event.value` | I1–I7, I9, I10 |
 | STATE | `state.local`, `state.derived` | `$x` | [04](language/04-state-data-contract.md) §1–§2 |
 | LOGIC | `logic.when(e, changes)` | `event.value`, `event.previous` | [07](language/07-runtime.md) §6 |
@@ -137,7 +137,7 @@ Playground'un yazdığı ve okuduğu path'ler, domain'e göre:
 - Versiyonlu cell'ler, dinamik bağımlılık, lazy pull, derin eşitlik (§5).
 - `changes` watcher'ları: baseline, pending, round sırası (§6). `property-row`'un `$shown` izleyicisi ve başka bir seçimin hatasını ya da saklanmamış metnini tutan satırı sıfırlayan izleyicisi bunlardır.
 - Maintenance: `existence.mounted`, keyed `structure.each` reconciliation, mount ve unmount sırası, `lifecycle.mount`, recursion sınırı (§8–§9).
-- Performans: satırlar canonical key metniyle key'lenir ve seçim değişince mount'lu kalır; sadece gösterdikleri değer değişir. `scroll.virtualization` sadece layout ve paint'i keser ([schema/03](language/schema/03-interaction-input.md) S7). Ölçüm ve 16 ms hedefi [engineering.md](engineering.md) Performans'tadır.
+- Performans: satırlar canonical key metniyle key'lenir ve seçim değişince mount'lu kalır; sadece gösterdikleri değer değişir. Her scroller’ın otomatik ayıklaması sadece layout ve paint’i keser ([schema/03](language/schema/03-interaction-input.md) S7). Ölçüm ve 16 ms hedefi [engineering.md](engineering.md) Performans'tadır.
 
 **Dispatch** ([06](language/06-behavior.md) §4):
 - Bubble sırası, built-in'ler, emit kuyruğu (§4.4, §4.5, §4.8); template layer önce ([03](language/03-things.md) §5).

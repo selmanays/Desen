@@ -101,7 +101,6 @@ fn random_style(rng: &mut Rng) -> Style {
             axis: ScrollAxis::Both,
             offset: Some(Point::new(rng.number(), rng.number())),
             zoom: rng.number(),
-            virtualization: rng.below(2) == 0,
             ..Scroll::default()
         }),
         content: match rng.below(4) {

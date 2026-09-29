@@ -145,7 +145,6 @@ thing canvas
     scroll.zoom.max: 8
     scroll.pan.bounds: unbounded
     scroll.pan.drag: [middle, space]
-    scroll.virtualization: true
 
     // the content that pans and zooms
     thing world
@@ -315,7 +314,7 @@ package acme/canvas
 6. **Hit-test:** Event, pointer'ın altındaki en üstteki thing'e gider; transform, clipping ve `interaction.pointer.passthrough` hesaba katılır. Event `stop` edilmedikçe ancestor'lara yükselir.
 7. **Keyed identity:** `structure.each` ile üretilen thing'ler item'ın key'ine (`type Node key id`) bağlıdır. Collection değişince var olan thing'ler yeniden yaratılmaz, state'leri kaybolmaz.
 8. **Undo:** `state.history` bir kullanıcı eylemini tek adım olarak kaydeder; press'ten release'e bir drag'in tamamı tek adımdır. mod+z ve mod+shift+z `state.history`'nin kendi tuşlarıdır (C19); tasarım onlar için satır yazmaz.
-9. **Culling:** `scroll.virtualization` ile viewport'un dışındaki node'lar layout'a ve çizime girmez; mount'lu kalırlar.
+9. **Culling:** Her scroller’da viewport'un dışındaki node'lar layout'a ve çizime girmez; mount'lu kalırlar.
 10. **Headless test:** Press, drag, release → `$document`'te yeni node var mı; marquee → `$selection` doğru mu; undo → önceki hal geldi mi. Package test dosyaları language 1'in dışındadır; senaryolar kaydedilmiş message stream'ler olarak engine'in Rust test suite'inde oynatılır.
 
 ## Renderer ilkeleri
@@ -328,7 +327,7 @@ package acme/canvas
 
 ## Ontology'ye katkısı
 
-`structure` (`template`, `instance`, `parameters`, `example`, `each`, `spread`, `recursion`), `events.custom`, `manipulation.selection`, `interaction.pointer.passthrough`, `interaction.pointer.captured`, `interaction.keyboard.shortcut`, `interaction.keyboard.modifiers`, `interaction.gesture`, `scroll.zoom`, `scroll.pan`, `scroll.virtualization`, `geometry.space.bounds`, `state.history`, `data.tree`, `data.path`, `logic.functions`.
+`structure` (`template`, `instance`, `parameters`, `example`, `each`, `spread`, `recursion`), `events.custom`, `manipulation.selection`, `interaction.pointer.passthrough`, `interaction.pointer.captured`, `interaction.keyboard.shortcut`, `interaction.keyboard.modifiers`, `interaction.gesture`, `scroll.zoom`, `scroll.pan`, `geometry.space.bounds`, `state.history`, `data.tree`, `data.path`, `logic.functions`.
 
 ## Agent ile kurulum
 
@@ -445,7 +444,7 @@ Bu tabloya özel:
 | 49 | Alan → grup → property → değerin türü → değer | `constant`, `design variable`, …; literal colors; the `color` tokens | `constant` → `#F5F5F5` | `set(appearance.fill.color, #F5F5F5)` |
 | 50 | `appearance.clipping` | `true`, `false` | `true` | `set(appearance.clipping, true)` |
 | 51 | `scroll.scrollable`, `scroll.axis`, sonra `scroll.zoom`'un leaf'leri (Choice) | `true`, `false`; `horizontal`, `vertical`, `both`; value: `lvalue number`: number states; min, max: literal numbers; origin: `pointer`, `center` | `true`, `both`, `$zoom`, `0.1`, `8`; origin default'unda kalır | `set(scroll.scrollable, true)`, `set(scroll.axis, both)`, `set(scroll.zoom.value, $zoom)`, `set(scroll.zoom.min, 0.1)`, `set(scroll.zoom.max, 8)` |
-| 52 | `scroll.pan`'ın leaf'leri, `scroll.virtualization` | bounds: `content`, `unbounded`; drag: `new list` of `primary`, `middle`, `space`; `true`, `false` | `unbounded`, `[middle, space]`, `true` | `set(scroll.pan.bounds, unbounded)`, `set(scroll.pan.drag, [middle, space])`, `set(scroll.virtualization, true)` |
+| 52 | `scroll.pan`'ın leaf'leri | bounds: `content`, `unbounded`; drag: `new list` of `primary`, `middle`, `space` | `unbounded`, `[middle, space]` | `set(scroll.pan.bounds, unbounded)`, `set(scroll.pan.drag, [middle, space])` |
 | 53 | `interaction.cursor`: Değerin türü? (Choice) | `constant`, `state or parameter`, `condition`, `match`, `operator` | `condition` | — |
 | 54 | Koşul: tür → operatör → sol → sağ (Choice ×4) | kinds: `state or parameter`, `runtime value`, `operator`; `==`, `!=`, `in`, …; left: states; right: existing texts `"select"`, `"add"`, … | `operator` → `==` → `$tool` → `"add"` | — |
 | 55 | ×2 Dal değeri? (Choice) | cursor union: `default`, `pointer`, `crosshair`, `i-beam`, `grab`, `resize-horizontal`, …; `none` | `crosshair`, `default` | `set(interaction.cursor, $tool == "add" ? crosshair : default)` |

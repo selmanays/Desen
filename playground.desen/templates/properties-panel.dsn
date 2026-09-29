@@ -11,7 +11,6 @@ thing properties-panel
   appearance.border.width.start: 1
   appearance.border.color: #E3E3E3
   scroll.scrollable: true
-  scroll.virtualization: true
   events.custom: [edit: { command: desen::Command, row: text }, pending: { key: text }, rename: { command: desen::Command }]
   structure.template: true
   // $name is the edited thing's name and $renamed what the Name row renames: the thing, or its page by its file. $rows

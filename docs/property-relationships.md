@@ -82,7 +82,7 @@ Yalnız schema default’una düşmek bu yeni yeterlilik koşulunu karşılamaz.
 | Renk ifadesi başarısız | Geçerli tanım sayılmaz; ifade hatası ve onun etkisi görünür kalmalı. |
 | Renk var, genişlik sıfır | Tek başına eksiklik değil; başka bir durum için hazırlanmış olabilir. |
 
-**Yeni öneri:** Düzenleme sırasında bu eksikliği yerinde bir diagnostic ile gösterelim; tasarımcı kalınlığı önce, rengi sonra girebilsin. Eksik border’ı sessizce siyaha boyamak yerine o border’ın çizimini tamamlanana kadar bekletmeyi öneriyorum. Thing’in diğer geçerli özellikleri çalışmaya devam edebilir. Diagnostic’in hata/uyarı düzeyi ve çalıştırma/yayınlama engeli ayrıca kararlaştırılmalı; bu belgede uygulanmış karar değildir.
+**Kurucunun kararı (29 Eylül):** Eksiklik genel engine doğrulamasının uyarısıdır ve mevcut diagnostic akışında görünür. Editöre yeni kontrol veya pencere davranışı eklenmez. Engine eksik alanı değer uydurarak tamamlamaz.
 
 ## 3. Genel engine modeli önerisi
 
@@ -376,7 +376,7 @@ Yeni ilkeyi tek border kontrolüyle kapatamayız. **Her atanabilir alan** ve rea
 | Mevcut otomatik yapı değerleri | Fit ölçü, relative position, text wrapping | Aynı düzeltme kapsamındadır. Kolay oluşturma işi ilerideki açık tanım üreten fonksiyonlara aittir; kullanılabilirlik gerekçesi engine default’una izin vermez. |
 | Mevcut komutun başlangıç değeri üretmesi | `set(structure.instance, T)` gerekli argümanları ana örnekten veya sıfır değerden başlatabilir | Güncel [structure.instance sözleşmesi](language/schema/05-motion-responsive-system-structure.md) böyle. Bu işlem ile tasarımcının tamamlanmış argüman seçimi ayrılmalı; otomatik değer politikasına uygunluğu uygulamadan önce gözden geçirilmeli. |
 
-**Şema–karar farkları:** Tasarım kaynağı olmadan kullanılan bütün property default’ları mimariye aykırı. `scroll.virtualization` mevcut şemada duruyor ama mimari karar kaldırılmasını istiyor. Bu turdaki iş dokümantasyon olduğu için ürün davranışı değiştirilmedi; uyumsuzluklar MVP2 öncesi düzeltme kapsamı olarak kaydedildi.
+**Şema–karar farkları:** Tasarım kaynağı olmadan kullanılan bütün property default’ları mimariye aykırı. `scroll.virtualization`, kurucunun onayıyla kaldırıldı; mevcut S7 ayıklaması her scroller’da otomatik. Varsayılanlara ilişkin kalan uyumsuzluklar MVP2 öncesi düzeltme kapsamındadır.
 
 **Uyumluluk:** Genişlik verip default siyaha güvenen mevcut tasarımlar yeni kuraldan etkilenir. Yeni davranışın dil sürümü ve geçiş politikası belirlenmeli; “uyumluluk” gerekçesiyle bütün belgelere otomatik siyah satırı yazmak kullanıcı ilkesini ihlal eder. Normatif schema, checker, resolver, diagnostic, editor options ve testler uygulamada birlikte güncellenmelidir. [Şema sürüm sözleşmesi](language/schema/00-model.md) dikkate alınır.
 

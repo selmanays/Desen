@@ -1806,7 +1806,6 @@ fn anchoring_a_virtual_list_holds_through_the_passes_that_measure_it() {
     let fake = rows_scene(100);
     {
         let mut f = fake.borrow_mut();
-        f.set(2, "scroll.virtualization", Value::Boolean(true));
         f.set(2, "scroll.offset", pipeline::point_value(0.0, 1000.0));
         for id in 3..103 {
             f.each(id, 1);
@@ -1831,7 +1830,6 @@ fn culled_virtual_items_shape_their_text_when_they_enter_the_window() {
     let fake = rows_scene(100);
     {
         let mut f = fake.borrow_mut();
-        f.set(2, "scroll.virtualization", Value::Boolean(true));
         for id in 3..103 {
             f.each(id, 1);
             f.set(id, "content.text.value", text(&format!("Row {id}")));
@@ -1880,7 +1878,6 @@ fn virtual_rows_scene(rows: u64) -> Rc<RefCell<Fake>> {
     let fake = rows_scene(0);
     {
         let mut f = fake.borrow_mut();
-        f.set(2, "scroll.virtualization", Value::Boolean(true));
         for id in 3..3 + rows {
             f.add(id, Some(2), &[]);
             f.each(id, 1);

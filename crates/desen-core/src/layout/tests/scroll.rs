@@ -267,11 +267,7 @@ fn virtual_list(scene: &mut Scene, count: usize, offset: f64) -> (NodeId, Vec<No
     let scroller = scene.add(
         root,
         Style {
-            scroll: Some(Scroll {
-                offset: Some(Point::new(0.0, offset)),
-                virtualization: true,
-                ..Scroll::default()
-            }),
+            scroll: Some(Scroll { offset: Some(Point::new(0.0, offset)), ..Scroll::default() }),
             ..sized(px(300.0), px(200.0))
         },
     );
@@ -283,6 +279,24 @@ fn virtual_list(scene: &mut Scene, count: usize, offset: f64) -> (NodeId, Vec<No
         rows.push(row);
     }
     (scroller, rows, inners)
+}
+
+#[test]
+fn scrollers_cull_each_copies_without_a_design_setting() {
+    let mut scene = Scene::new(800.0, 600.0);
+    let (scroller, rows, inners) = virtual_list(&mut scene, 1000, 0.0);
+    scene.style(scroller).scroll = Some(Scroll::default());
+    let report = scene.run();
+    assert!(!report.unsettled);
+    assert_close(state(&scene, scroller).content_size.height, 50_000.0);
+    assert!(!scene.layout.node(rows[7]).unwrap().culled);
+    assert!(scene.layout.node(rows[8]).unwrap().culled);
+    assert!(!scene.layout.node(inners[8]).unwrap().seen);
+    scene.style(scroller).scroll.as_mut().unwrap().offset = Some(Point::new(0.0, 10_000.0));
+    scene.run();
+    assert!(scene.layout.node(rows[0]).unwrap().culled);
+    assert!(!scene.layout.node(rows[200]).unwrap().culled);
+    assert!(scene.layout.laid_out_last(&scene.tree, inners[200]));
 }
 
 #[test]
@@ -309,8 +323,7 @@ fn virtual_items_outside_the_window_are_culled() {
         rect(0.0, 0.0, 0.0, 0.0),
     );
 
-    let config =
-        Scroll { offset: Some(Point::new(0.0, 10_000.0)), virtualization: true, ..Scroll::default() };
+    let config = Scroll { offset: Some(Point::new(0.0, 10_000.0)), ..Scroll::default() };
     scene.style(scroller).scroll = Some(config);
     scene.run();
     assert!(scene.layout.node(rows[0]).unwrap().culled);

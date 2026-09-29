@@ -108,7 +108,6 @@ fn style(rng: &mut Rng) -> Style {
         zoom: [1.0, 2.0, 0.5][rng.below(3) as usize],
         zoom_max: 4.0,
         zoom_min: 0.25,
-        virtualization: rng.below(2) == 0,
         ..Scroll::default()
     });
     Style {

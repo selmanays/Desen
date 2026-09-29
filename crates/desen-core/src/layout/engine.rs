@@ -675,7 +675,7 @@ impl<'a> Solver<'a> {
         while let Some(id) = stack.pop() {
             let info = self.info(id);
             let style = self.style(id);
-            let virtualizing = style.scroll.is_some_and(|s| s.virtualization);
+            let virtualizing = style.scroll.is_some();
             let continues_domain = info.virt.is_some()
                 && style.position.in_flow()
                 && style.scroll.is_none()
@@ -945,9 +945,7 @@ impl<'a> Solver<'a> {
         let (fb, child_vctx, requested) = match style.scroll {
             Some(scroll) => {
                 let (fb, child_vctx, requested) = self.arrange_scroller(id, size, cb, pads, scroll);
-                if scroll.virtualization {
-                    self.mark_anchor_path(id);
-                }
+                self.mark_anchor_path(id);
                 (fb, child_vctx, Some(requested))
             }
             None => (FlowBox::plain(inner).at(cb.origin()), vctx, None),
@@ -1102,7 +1100,7 @@ impl<'a> Solver<'a> {
         if let Some(node) = self.node_mut(id) {
             node.scroll = Some(ScrollState { content_size, extent, offset, zoom });
         }
-        let vctx = scroll.virtualization.then(|| {
+        let vctx = self.virtualize.then(|| {
             // VIRTUALIZATION_MARGIN: one viewport length (in world px) on
             // each side of every scrolled axis.
             let mx = if scrolled[0] { view.width } else { 0.0 };
@@ -1159,7 +1157,7 @@ impl<'a> Solver<'a> {
         }
         let moved = (offset.x - state.offset.x).abs() > MEASURE_EPSILON
             || (offset.y - state.offset.y).abs() > MEASURE_EPSILON;
-        if moved && scroll.virtualization {
+        if moved && self.virtualize {
             // The window was built with the offset before the shift.
             self.unsettled = true;
         }

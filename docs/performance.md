@@ -1,8 +1,10 @@
 # Performans mimarisi
 
-Son güncelleme: 2026-09-27
+Son güncelleme: 2026-09-29
 
 İlke [decisions.md](decisions.md) #18'dedir: engine sadece görüneni ve değişeni hesaplar, tasarımcı hiçbir performans ayarı yapmaz. Bu doküman ilkenin nasıl gerçekleneceğini söyler. Kabul edilmiş bir tasarımdır; spec değişiklikleri engine'le birlikte, yol haritasının adımlarında girer. O zamana kadar geçerli kurallar spec'tekilerdir.
+
+29 Eylül düzeltmesi: mevcut S7 ayıklaması bütün scroller’larda otomatik çalışır; `scroll.virtualization` şemadan kaldırıldı. Bu değişiklik aşağıdaki boyut ağacını, tembel mount önbelleğini veya yeni semantics biçimini tamamlamaz. Mevcut `each` kapsamı ve mount yaşamı korunur.
 
 ## Neden
 
@@ -26,7 +28,7 @@ Son güncelleme: 2026-09-27
 
 ## Spec değişiklikleri
 
-Yol haritasının 3. adımında girer.
+İlk satır uygulandı; kalanlar ilgili engine değişiklikleriyle girer.
 
 | | Değişiklik | Yer |
 |---|---|---|
@@ -48,7 +50,7 @@ Yol haritasının 3. adımında girer.
 | 0 | 10.000 ve 100.000 öğelik liste ölçümleri, native ve WebAssembly'de. Bugünün rakamları kaydedilir. |
 | 1 | Ölçülen düzeltmeler: atanmamış property'ler için node yok, property kimlikleri, metni ancak gerekince şekillendirmek, karesel algoritmaların giderilmesi. (Tamam: seçim değişimi 80 ms'den 2,5 ms'ye, 10.000 öğede bir düzenleme 1,8 sn'den 88 ms'ye indi.) |
 | 2 | Oracle: üç modda aynı akışı çalıştıran test düzeneği. |
-| 3 | Spec değişiklikleri ve `scroll.virtualization`'ın kaldırılması. |
+| 3 | Otomatik S7 ayıklaması ve `scroll.virtualization` kaldırılması tamamlandı; diğer spec değişiklikleri bekliyor. |
 | 4 | Her scroller'da ayıklama, boyut ağacı, tutulan öğeler, kenar bütçesi. |
 | 5 | Sadece yerleşen ve görünen thing'ler için sunum (layout, metin, çizim, semantics). |
 | 6 | Semantics diff'inin yeni biçimi: görünen node'lar, ekran dışı içerik alanları ([web.md](web.md)) ve sıra değişince kaymayan bir kardeş referansı. |

@@ -82,7 +82,6 @@ fn build(rows: usize) -> Playground {
                 zoom_min: 0.1,
                 zoom_max: 8.0,
                 pan_bounds: PanBounds::Unbounded,
-                virtualization: false,
             }),
             ..Style::DEFAULT
         },
@@ -137,7 +136,7 @@ fn build(rows: usize) -> Playground {
             height: SizeValue::Fill,
             gap: 4.0,
             padding: Padding::all(8.0),
-            scroll: Some(Scroll { virtualization: true, ..Scroll::default() }),
+            scroll: Some(Scroll::default()),
             ..Style::DEFAULT
         },
     );

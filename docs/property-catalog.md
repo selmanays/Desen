@@ -1,5 +1,6 @@
 # Property kataloğu: parent–child ağacı
 
+> 29 Eylül uygulama notu: aşağıdaki 792 kayıt inceleme anının envanteridir. `scroll.virtualization` kurucunun onayıyla kaldırıldı; güncel şema 791 kayıt içerir. Bu satır tarihsel karşılaştırma için korunur, tasarımcıya sunulan bir property değildir.
 Tarih: 2026-09-29 · Şema anlık görüntüsü: `e4c9c80` · [Karar rehberi](property-controls.md)
 
 Bu katalog, beş normatif schema tablosundaki **792 kaydın tamamını** kendi domain ve parent–child sırasıyla sınıflandırır. Kontroller tasarım önerisidir; şema sınıfı, tip, aralık ve seçenekler mevcut dilin bilgisidir. MVP desteği veya tamamlanmış arayüz anlamına gelmez.

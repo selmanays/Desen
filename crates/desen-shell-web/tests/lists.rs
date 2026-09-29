@@ -68,7 +68,7 @@ fn package(n: usize) -> Vec<u8> {
          set $items = map(range({n}), $i -> {{ id: \"g{{$gen}}-{{$i}}\", title: \"Fresh {{$gen}} {{$i}}\", \
          brand: \"Brand {{$i}}\", price: $i }}),\n      ]\n\n  \
          thing list\n    geometry.size: fill\n    layout.distribution.gap: 8\n    \
-         layout.distribution.padding: 16\n    scroll.scrollable: true\n    scroll.virtualization: true\n\n    \
+         layout.distribution.padding: 16\n    scroll.scrollable: true\n\n    \
          thing card\n      brand: $item.brand\n      price: $item.price\n      title: $item.title\n      \
          structure.instance: product-card\n      structure.each: $items as $item key $item.id\n"
     );

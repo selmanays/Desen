@@ -327,7 +327,6 @@ pub struct Scroll {
     pub zoom_min: f64,
     pub zoom_max: f64,
     pub pan_bounds: PanBounds,
-    pub virtualization: bool,
 }
 
 impl Default for Scroll {
@@ -339,7 +338,6 @@ impl Default for Scroll {
             zoom_min: 1.0,
             zoom_max: 1.0,
             pan_bounds: PanBounds::Content,
-            virtualization: false,
         }
     }
 }

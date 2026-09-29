@@ -395,7 +395,6 @@ Readout reaktif bir kaynaktır: her pointer move'da ve `t + APPROACH_REST` anın
 | `scroll.pan` | group | — | — | — | No shorthand. `activators: drag, bounds`. Moving a scroller's content by dragging, and its limits; no effect on a thing that is not a scroller (D2105). |
 | `scroll.pan.bounds` | leaf | `content \| unbounded` | `content` | enum content, unbounded | `no-anim`. `content` keeps the offset within `0..extent`. `unbounded` frees it on the scrolled axes, as on an infinite canvas. |
 | `scroll.pan.drag` | leaf | `list<primary \| middle \| space>` | `[]` | list of enum primary, middle, space | `no-anim`. The mouse and pen drags that pan: a primary drag, a middle drag, or a primary drag while Space is armed. Touch drags always pan and need no entry. Claims are in [06-behavior](../06-behavior.md) §5.6. conventions C16. |
-| `scroll.virtualization` | leaf | `boolean` | `false` | bool | `no-anim`. Virtual items outside the window are not laid out, painted or hit-tested; they stay mounted (S7). |
 
 ### Scroll kuralları
 
@@ -433,7 +432,7 @@ Readout reaktif bir kaynaktır: her pointer move'da ve `t + APPROACH_REST` anın
   - **İstisna:** tasarım aynı task'ta offset'i de yazarsa ya da tek yönlü offset ifadesi yeni bir değer verirse, offset olduğu gibi uygulanır ve düzeltilmez. Böylece bir handler kesin bir görünümü tek seferde kurar.
 
 **S7. Virtualization.**
-1. **Virtual item'lar.** `scroll.virtualization: true` olan bir scroller S'nin virtual item'ı, `structure.each`'in ürettiği ve şu iki koşulu sağlayan her kopyadır: S'den ona sadece position'ı `relative` ya da `sticky` olan thing'ler üzerinden ulaşılır; yolda `absolute` ya da `fixed` bir thing, başka bir scroller ya da bir text input yoktur. Torunlar da sayılır.
+1. **Virtual item'lar.** Her scroller için otomatik ayıklama uygulanır. Bir scroller S'nin virtual item'ı, `structure.each`'in ürettiği ve şu iki koşulu sağlayan her kopyadır: S'den ona sadece position'ı `relative` ya da `sticky` olan thing'ler üzerinden ulaşılır; yolda `absolute` ya da `fixed` bir thing, başka bir scroller ya da bir text input yoktur. Torunlar da sayılır.
 2. **Boyutlar.** Layout görmüş bir item'ın ölçülmüş boyutu tutulur ve her layout'unda güncellenir. Ölçülmemiş bir item, aynı parent altındaki aynı `each`'in diğer kopyalarının ölçülmüş boyutlarının ortalamasını tahmini boyut olarak alır. Hiçbir kopya ölçülmemişse item dizilir; ilk kopya bu yüzden hep ölçülür.
 3. **Pencere.** S'nin world space'teki viewport'u, kaydırılan her eksende iki yana VIRTUALIZATION_MARGIN kadar genişletilmiş hâlidir.
 4. **Culling.** S'nin içeriğinin her layout'unda virtual item'lar ölçülmüş ya da tahmini boyutlarıyla yerleştirilir. Kutusu pencereyle kesişmeyen item culled olur: kendisi ve subtree'si dizilmez, boyanmaz ve hit-test edilmez. Diğer item'lar dizilir ve ölçülür. Ölçüm item'ları pencereye sokar ya da çıkarırsa layout, frame başına pass sınırı içinde tekrarlanır ([07-runtime](../07-runtime.md) §7).
