@@ -66,3 +66,17 @@ fn a_loaded_package_reads_and_parses_its_own_archive() {
     assert_eq!(shown(&mut engine, "counts"), Value::text("0 diagnostics, 0 unparsed"));
     assert_eq!(shown(&mut engine, "same"), Value::text("same"));
 }
+
+/// `Engine::state` reads a state of a listed thing as its own lines see
+/// it, `$` dropped: a local one and a derived one of its ancestor; none
+/// for a name nothing declares or an identity nothing is listed at.
+#[test]
+fn a_state_is_read_by_the_things_runtime_identity() {
+    let app = "thing app\n  state.local: { $count: number = 2 }\n\n  thing child\n    state.derived: { $twice = $count * 2 }\n    content.text.value: \"{$twice}\"\n";
+    let mut engine = loaded(&[("package.dsn", MANIFEST.as_bytes()), ("screens/app.dsn", app.as_bytes())]);
+    assert_eq!(engine.state("screens/app.dsn#app", "count"), Some(Value::Number(2.0)));
+    assert_eq!(engine.state("screens/app.dsn#app/child", "count"), Some(Value::Number(2.0)));
+    assert_eq!(engine.state("screens/app.dsn#app/child", "twice"), Some(Value::Number(4.0)));
+    assert_eq!(engine.state("screens/app.dsn#app", "twice"), None);
+    assert_eq!(engine.state("screens/app.dsn#app/none", "count"), None);
+}

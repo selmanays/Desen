@@ -419,8 +419,12 @@ fn commit(session: &mut playground_scenario::Session, row: &str, text: &str) {
 /// presses, wheels and typing alone, reading only what each tick gives
 /// back, checking after every act what a person sees, then every page's
 /// Layers and a few drawn nodes on its canvas. The editor's `$document`,
-/// read once at the end, is K byte for byte, notes aside.
+/// read once at the end, is K byte for byte, notes aside. It takes over a
+/// minute in dev, so scripts/check.sh runs it in release:
+/// `cargo test --release -p desen-shell-web --test playground_rebuild
+/// the_playground_rebuilds_itself_through_its_own_ui -- --ignored`.
 #[test]
+#[ignore]
 fn the_playground_rebuilds_itself_through_its_own_ui() {
     let steps = steps();
     let started = std::time::Instant::now();
@@ -440,8 +444,8 @@ fn the_playground_rebuilds_itself_through_its_own_ui() {
         steps.len(),
         started.elapsed().as_secs_f64()
     );
-    for (file, count) in &clicked {
-        println!("  {file}: {count} drawn nodes clicked");
+    for (file, things) in &clicked {
+        println!("  {file}: clicked on the canvas {things:?}");
     }
     if let Err(why) = c1 {
         panic!("{why}");

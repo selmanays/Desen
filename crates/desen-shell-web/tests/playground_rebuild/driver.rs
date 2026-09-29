@@ -338,10 +338,7 @@ impl Driver {
 
     /// Where the Layers panel starts: below the Pages panel.
     fn layers_top(&self) -> f32 {
-        self.editor()
-            .filter(|n| n.id.contains("/pages-panel/"))
-            .map(|n| n.bounds.y + n.bounds.height)
-            .fold(0.0, f32::max)
+        self.page_rows().iter().map(|n| n.bounds.y + n.bounds.height).fold(0.0, f32::max)
     }
 
     /// The Layers row of a thing, with the panel wheeled until the row is in
@@ -698,10 +695,10 @@ impl Driver {
     /// few of the nodes the canvas draws of it: the root and texts first.
     /// Each click must select the node's thing, highlight its Layers row,
     /// and show the thing's name and K's text of its every argument and
-    /// line. Returns how many drawn nodes were clicked on each page.
-    pub fn check_pages(&mut self, k: &Package) -> Result<Vec<(String, usize)>, String> {
+    /// line. Returns the things clicked on each page.
+    pub fn check_pages(&mut self, k: &Package) -> Result<Vec<(String, Vec<String>)>, String> {
         let mut clicked = Vec::new();
-        for (name, file) in ui::pages(k) {
+        for (_, file) in ui::pages(k) {
             self.open(&file).map_err(|why| format!("opening `{file}`: {why}"))?;
             let tree = ui::tree_of(k, &file).ok_or("K has the page")?;
             let things = ui::things(tree, &file);
@@ -710,36 +707,41 @@ impl Driver {
             if shown != names {
                 return Err(format!("`{file}`: Layers shows {shown:?}, K has {names:?}"));
             }
-            let _ = name;
-            let mut count = 0;
+            let mut done = Vec::new();
             for (identity, thing) in self.targets(&things) {
-                // Nothing selected, so the canvas takes the window's width.
+                // Nothing selected: the canvas has the window's width, as
+                // when the targets were found.
                 self.open(&file)?;
-                let Some(node) =
-                    self.drawn().find(|n| self.source(n).as_deref() == Some(identity.as_str())).cloned()
-                else {
-                    continue;
-                };
-                let x = node.bounds.x + (node.bounds.width / 2.0).min(4.0);
-                let y = node.bounds.y + (node.bounds.height / 2.0).min(4.0);
-                let covered = self.editor().any(|n| {
-                    x >= n.bounds.x
-                        && x < n.bounds.x + n.bounds.width
-                        && y >= n.bounds.y
-                        && y < n.bounds.y + n.bounds.height
-                });
-                if covered || x >= W as f32 || y >= H as f32 {
-                    continue;
-                }
+                let (x, y) = self
+                    .drawn()
+                    .filter(|n| self.source(n).as_deref() == Some(identity.as_str()))
+                    .find_map(|n| self.spot(n))
+                    .ok_or_else(|| format!("`{identity}` is no longer drawn in the window"))?;
                 self.click(x, y)?;
                 self.check_selected(&identity)
                     .map_err(|why| format!("clicking the drawn `{identity}`: {why}"))?;
                 self.check_properties(&identity, thing)?;
-                count += 1;
+                done.push(identity);
             }
-            clicked.push((file, count));
+            clicked.push((file, done));
         }
         Ok(clicked)
+    }
+
+    /// Where a person clicks a drawn node: just inside its top-left corner,
+    /// when that point is in the window and under none of the editor's own
+    /// controls.
+    fn spot(&self, node: &SemanticsNode) -> Option<(f32, f32)> {
+        let x = node.bounds.x + (node.bounds.width / 2.0).min(4.0);
+        let y = node.bounds.y + (node.bounds.height / 2.0).min(4.0);
+        let covered = self.editor().any(|n| {
+            x >= n.bounds.x
+                && x < n.bounds.x + n.bounds.width
+                && y >= n.bounds.y
+                && y < n.bounds.y + n.bounds.height
+        });
+        let inside = (0.0..W as f32).contains(&x) && (0.0..H as f32).contains(&y);
+        (inside && !covered).then_some((x, y))
     }
 
     /// The document thing a drawn node is drawn from, when the node is not
@@ -753,9 +755,10 @@ impl Driver {
         Some(format!("{file}#{root}{rest}"))
     }
 
-    /// The things of a page the canvas phase clicks: at most three drawn
-    /// ones that take pointer input (08 §9.4 item 1), the root first, then
-    /// texts, then the others, each once.
+    /// The things of a page the canvas phase clicks: at most three that the
+    /// semantics tree shows drawn in the window and that take pointer input
+    /// (08 §9.4 item 1), the root first, then texts, then the others, each
+    /// once.
     fn targets<'k>(&self, things: &[(String, usize, &'k Thing)]) -> Vec<(String, &'k Thing)> {
         let mut drawn: Vec<(u8, String, &'k Thing)> = Vec::new();
         for node in self.drawn() {
@@ -764,7 +767,7 @@ impl Driver {
             let passthrough = thing
                 .property("interaction.pointer.passthrough")
                 .is_some_and(|m| m.value == Value::Boolean(true));
-            if passthrough || drawn.iter().any(|(_, id, _)| *id == source) {
+            if passthrough || self.spot(node).is_none() || drawn.iter().any(|(_, id, _)| *id == source) {
                 continue;
             }
             let rank = match (*depth, node.role.as_str()) {
