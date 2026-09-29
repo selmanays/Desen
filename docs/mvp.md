@@ -41,7 +41,7 @@ UX'e odaklanılmaz; önce çalıştığı görülür, UX sonra iyileştirilir.
 **Açılış**
 - Proje açmak çalışan editor'ün yaptığı bir iştir, tasarımın bir özelliği değildir. Bugün çalışan playground açılışta kendi package'ını açar: `lifecycle.mount`'ta `$document`'a `parse-package(self.data.package.files).document`'ı yazar ([language/05](language/05-expressions-types-functions.md) §15.9). O ana kadar `$document` boş bir package'tır. Başka projeler ileride bir Open Project özelliğiyle açılacak.
 - New project, kutudaki kimlikle boş bir app başlatır: `package.dsn` ve boş `screens/screen-1.dsn` ([language/08](language/08-document-editor.md) §8.11). Kayıt yoktur; sayfayı yenilemek editor'ün kendi package'ını yeniden açar.
-- Kurucu açılışta şunu görür: solda Project paneli, package'ın yedi page'i ve açık page'in katmanları; ortada canvas'ta editor'ün kendi tasarımı, yani aynı sidebar, aynı paneller ve aynı toolbar; sağda henüz hiçbir şey, çünkü seçim yoktur.
+- Kurucu açılışta şunu görür: solda Project paneli, package'ın sekiz page'i ve açık page'in katmanları; ortada canvas'ta editor'ün kendi tasarımı, yani aynı sidebar, aynı paneller ve aynı toolbar; sağda henüz hiçbir şey, çünkü seçim yoktur.
 - Açılışta manifest'in `entry` screen'i açıktır; entry yoksa ada göre ilk page, page yoksa hiçbiri ([language/08](language/08-document-editor.md) §8.2 madde 2).
 - Canvas'ta hiçbir şey çalışmaz ([language/08](language/08-document-editor.md) §9.1 madde 3), bu yüzden canvas'ta çizilen editor proje açmaz: Pages ve Layers panelleri de canvas'ı da boştur. Çizilen tasarım hiçbir package dosyası okumadığı için proje açan statik bir değer de canvas'ta proje açmaz. İçinde proje açabilecek tek şey canlı çalışan bir önizlemedir ([language/08](language/08-document-editor.md) §10); o bu aşamada yoktur.
 
@@ -91,9 +91,9 @@ UX'e odaklanılmaz; önce çalıştığı görülür, UX sonra iyileştirilir.
 - Belge thing'inin çizimi olmadığı için çerçevesi yoktur.
 
 **Örnek adları**
-- Adı olan her örneğin adı, Figma'daki frame başlıkları gibi, root'unun sol üst köşesinin 4 px üstünde, soluk gri ve 11 px görünür ([language/08](language/08-document-editor.md) §9.5 madde 3). Ad `example-name` template'inin bir instance'ıdır: overlay'deki `name`, adı olan her örnek için bir tane. Yeri root'un çizildiği kutudan geometry readout'larıyla okunur; canvas kaydırılınca ve zoom yapılınca root'u izler, kendi boyutu değişmez.
-- Seçim çerçevesi gibi editörün bir işaretidir: girdiyi altına geçirir, bu yüzden ona tıklamak altında çizilen node'u seçer, altında bir şey yoksa seçimi kaldırır. Açık page'in bir thing'i değildir; o page'in Layers'ında ve Properties'inde görünmez, root'un yerleşimini ve boyutunu değiştirmez.
-- Adı olmayan bir örneğin, yani record biçimindeki ya da hiç örneği olmayan bir root'un, adı görünmez. Mount edilmemiş bir root'un da adı yoktur.
+- Adı olan her örneğin adı, Figma'daki frame başlıkları gibi, root'unun sol üst köşesinin hemen üstünde, soluk gri ve 11 px görünür ([language/08](language/08-document-editor.md) §9.5 madde 3). Ad `example-name` template'inin bir instance'ıdır: overlay'deki `name`, adı olan her örnek için bir tane. Template adın altında 4 px boşluk bırakır; yeri root'un çizildiği kutudan ve adın kendi yüksekliğinden geometry readout'larıyla okunur; canvas kaydırılınca ve zoom yapılınca root'u izler, kendi boyutu değişmez.
+- Seçim çerçevesi gibi editor'ün bir işaretidir: girdiyi altına geçirir, bu yüzden ona tıklamak altında çizilen node'u seçer, altında bir şey yoksa seçimi kaldırır. Açık page'in bir thing'i değildir; o page'in Layers'ında ve Properties'inde görünmez, root'un yerleşimini ve boyutunu değiştirmez.
+- Record biçimindeki bir örneğin ve örneği olmayan bir root'un adı görünmez.
 
 **Layers panel (sol, Pages'in altında)**
 - Açık page dosyasının belge ağacını olduğu gibi gösterir: önce page'in root thing'i (örneğin `screens/playground.dsn`'deki `thing playground`), sonra child'ları bir kademe içeride. Satırda thing'in adı görünür ([language/08](language/08-document-editor.md) §9.4 madde 4).

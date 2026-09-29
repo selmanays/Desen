@@ -358,7 +358,8 @@ thing playground
       // $box is the selected canvas node's box, in the example it is selected in. $examples are the open page's
       // examples by name, in the order the canvas draws them (08 §9.5 item 1), and $titled the named ones whose root is
       // mounted, each with its root's runtime identity and box. That box is in the viewport's space, which is there
-      // before the overlay's first layout, when a page opens at launch.
+      // before the overlay's first layout, when a page opens at launch. The checker does not narrow a filtered list's
+      // elements, so $titled is typed list<any> to read a box the filter has kept.
       state.derived: {
         $box = $selection != none and $selection.canvas ? @{$selection.id}.geometry.space.bounds(self) : none,
         $examples = $open == none ? [] : examples($document, $open.name),
@@ -371,11 +372,11 @@ thing playground
         existence.mounted: $box != none
         structure.instance: selection-mark
 
-      // a named example's name, just above its root's top-left corner, where the root is drawn now
+      // a named example's name, its bottom on its root's top-left corner, where the root is drawn now
       thing name
         label: "{$title.name}"
         geometry.position.x: $title.box.x - parent.geometry.space.bounds(viewport).x
-        geometry.position.y: $title.box.y - parent.geometry.space.bounds(viewport).y - self.geometry.space.bounds(viewport).height - 4
+        geometry.position.y: $title.box.y - parent.geometry.space.bounds(viewport).y - self.geometry.space.bounds(viewport).height
         structure.instance: example-name
         structure.each: $titled as $title key $title.root
 

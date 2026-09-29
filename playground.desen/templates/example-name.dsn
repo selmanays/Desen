@@ -1,6 +1,7 @@
 // The name the editor shows just above the top-left corner of a named example's root on the canvas, as a frame's
 // title (08 §9.5 item 3). An editor mark: it passes every input through.
 thing example-name
+  layout.distribution.padding.bottom: 4
   content.text.value: $label
   content.text.size: 11
   content.text.fill: #6B6B6B
