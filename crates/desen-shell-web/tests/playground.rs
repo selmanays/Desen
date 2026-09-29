@@ -2482,13 +2482,13 @@ fn playground_switch_times() {
     let mut p = Direct::start();
     p.tree = None;
     // Two small things whose lines differ in the rows the panel shows first,
-    // the toolbar's position among them.
-    let rows =
-        [p.layer_row(&thing("sidebar/pages-panel/header/title")), p.layer_row(&thing("stage/toolbar"))];
-    let points: Vec<(f32, f32)> = rows.iter().map(|&row| p.center(row)).collect();
+    // the toolbar's position among them. Their Layers rows do not fit in the
+    // panel together, so each is scrolled into view before it is pressed.
+    let things = [thing("sidebar/pages-panel/header/title"), thing("stage/toolbar")];
     let mut times = Vec::new();
     for switch in 0..20 {
-        let (x, y) = points[switch % 2];
+        let row = p.layer_row(&things[switch % 2]);
+        let (x, y) = p.center(row);
         p.pointer(PointerPhase::Move, x, y);
         p.pointer(PointerPhase::Down, x, y);
         p.pointer(PointerPhase::Up, x, y);
