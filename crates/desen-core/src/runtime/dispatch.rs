@@ -59,7 +59,7 @@ impl Event {
 /// of the same name; an optional filter left `none` matches anything.
 fn filters_match(key: &[(Rc<str>, Value)], event: &[(Rc<str>, Value)]) -> bool {
     key.iter().all(|(name, value)| {
-        value.is_none() || event.iter().find(|(n, _)| n == name).is_none_or(|(_, v)| v == value)
+        value.is_none() || event.iter().find(|(n, _)| n == name).is_some_and(|(_, v)| v == value)
     })
 }
 

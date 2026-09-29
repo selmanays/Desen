@@ -14,6 +14,7 @@ name = "desen-core"
 version = "0.1.0"
 dependencies = [
  "desen-frame",
+ "desen-render-cpu",
 ]
 
 [[package]]

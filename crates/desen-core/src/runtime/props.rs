@@ -908,7 +908,9 @@ pub(crate) fn global(cx: &mut Cx<'_>, g: &mut G, path: &'static str) -> EvalResu
         "data.package.files" => Ok(super::globals::package_files(&mut cx.w.package_files)),
         _ => match cx.w.globals.get(path).copied() {
             Some(cell) => {
-                if cx.w.canvas.is_some() {
+                if cx.w.canvas.is_some()
+                    && super::globals::from_engine(path, &desen_frame::message::EnvironmentUpdate::default())
+                {
                     cx.w.environment_reads.insert(path);
                 }
                 cx.read(g, cell)
@@ -920,9 +922,37 @@ pub(crate) fn global(cx: &mut Cx<'_>, g: &mut G, path: &'static str) -> EvalResu
             {
                 Err(EvalError::new("R7005", format!("`{path}` needs an explicit environment value.")))
             }
-            None => Ok(Value::None),
+            None => {
+                let cell = global_cell(cx, g, path);
+                cx.read(g, cell)
+            }
         },
     }
+}
+
+/// A package-wide observation cell; its first read uses the host's current
+/// controller state, while a canvas drawing uses only its forced scope.
+pub(crate) fn global_cell(cx: &mut Cx<'_>, g: &mut G, path: &'static str) -> NodeId {
+    if let Some(cell) = cx.w.globals.get(path) {
+        return *cell;
+    }
+    let value = match &cx.w.canvas {
+        Some(canvas) => canvas.forced_global(path),
+        None => cx.host.global_readout(path),
+    };
+    let cell = g.cell(value.unwrap_or(Value::None));
+    cx.w.globals.insert(path, cell);
+    cell
+}
+
+/// A shared dependency for a host-maintained parameterized observation.
+pub(crate) fn observation_cell(w: &mut super::World, g: &mut G, path: &'static str) -> NodeId {
+    if let Some(cell) = w.observations.get(path) {
+        return *cell;
+    }
+    let cell = g.cell(Value::Number(0.0));
+    w.observations.insert(path, cell);
+    cell
 }
 
 /// A per-thing readout the engine stage maintains; unset readouts read
@@ -945,7 +975,8 @@ pub(crate) fn readout_cell(
     // On the canvas a readout is forced or its unassigned value (08 §9.1
     // item 3): the canvas has no engine to maintain it.
     let forced = cx.w.canvas.as_ref().and_then(|c| c.forced(&t.identity, path));
-    let id = g.cell(forced.unwrap_or(Value::None));
+    let observed = if cx.w.canvas.is_none() { cx.host.readout(thing, path) } else { None };
+    let id = g.cell(forced.or(observed).unwrap_or(Value::None));
     cx.w.thing_mut(thing)?.readouts.insert(path, id);
     Some(id)
 }

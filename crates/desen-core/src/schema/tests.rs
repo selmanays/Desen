@@ -88,7 +88,7 @@ fn parameterized_readout_row() {
     assert_eq!(
         *e,
         SchemaEntry {
-            ty: Some("(space: SpaceRef) → Rect"),
+            ty: Some("(space: SpaceRef) → Rect?"),
 
             runtime: Runtime::Resolved,
             layout: true,
@@ -101,7 +101,7 @@ fn parameterized_readout_row() {
     assert_eq!(
         get("geometry.space.convert").ty,
         Some(
-            "(value: Point, from: SpaceRef, to: SpaceRef) → Point; (value: Rect, from: SpaceRef, to: SpaceRef) → Rect"
+            "(value: Point, from: SpaceRef, to: SpaceRef) → Point?; (value: Rect, from: SpaceRef, to: SpaceRef) → Rect?"
         )
     );
 }
@@ -214,7 +214,7 @@ fn event_with_filter_arguments() {
     let e = get("interaction.pointer.press");
     assert_eq!(
         e.arguments,
-        [SchemaArgument { name: "button", ty: "PointerButton?", default: "primary", required: false }]
+        [SchemaArgument { name: "button", ty: "PointerButton?", default: "none", required: true }]
     );
     assert_eq!(
         e.payload,
@@ -230,8 +230,8 @@ fn event_with_filter_arguments() {
     assert_eq!(
         key.arguments,
         [
-            SchemaArgument { name: "name", ty: "text?", default: "none", required: false },
-            SchemaArgument { name: "phase", ty: "press | release", default: "press", required: false },
+            SchemaArgument { name: "name", ty: "text?", default: "none", required: true },
+            SchemaArgument { name: "phase", ty: "press | release", default: "none", required: true },
         ]
     );
     // The activation clause differs by phase; it stays in the meaning.
@@ -382,7 +382,7 @@ fn motion_and_lifecycle_rows() {
     assert_eq!(suspend.key, None);
     assert_eq!(
         suspend.arguments,
-        [SchemaArgument { name: "phase", ty: "start | end", default: "start", required: false }]
+        [SchemaArgument { name: "phase", ty: "start | end", default: "none", required: true }]
     );
     assert_eq!((suspend.payload, suspend.activation), (None, Activation::Inherit));
     assert_eq!(get("responsive.viewport.width").default, "none");

@@ -94,6 +94,7 @@ impl Readouts<'_> {
                 .names
                 .ids
                 .get(r)
+                .filter(|&&id| self.geometry.laid_out(id))
                 .map(|&id| Space::Thing(id))
                 .ok_or_else(|| not_laid_out("A space argument")),
             _ => Err(not_laid_out("A space argument")),
@@ -125,47 +126,50 @@ fn rect_value(r: layout::Rect) -> Value {
     record(&[("x", n(r.x)), ("y", n(r.y)), ("width", n(r.width)), ("height", n(r.height))])
 }
 
-impl Readouts<'_> {
-    /// A readout of a mounted thing the engine has not listed yet, so never
-    /// laid out (schema/00 §10.7): its `bounds` and `content` are a
-    /// zero-size rect at the content box origin of its nearest listed
-    /// ancestor, or at the viewport origin when it has none; its other
-    /// readouts have nothing to report.
-    fn unlisted(
-        &self,
-        thing: ThingRef,
-        path: &str,
-        args: &[Value],
-        parents: &Parents<'_>,
-    ) -> Option<EvalResult<Value>> {
-        if !matches!(path, "geometry.space.bounds" | "geometry.space.content") {
-            return None;
-        }
-        let mut ancestor = parents.parent(thing);
-        while let Some(at) = ancestor
-            && !self.names.ids.contains_key(&at)
-        {
-            ancestor = parents.parent(at);
-        }
-        let listed = ancestor.and_then(|at| self.names.ids.get(&at).copied());
-        let result = self
-            .space(args.first().unwrap_or(&Value::None))
-            .and_then(|space| self.geometry.unlisted(listed, space).map(rect_value).map_err(Readouts::error));
-        Some(result)
-    }
-}
-
 impl Host for Readouts<'_> {
+    fn global_readout(&mut self, path: &str) -> Option<Value> {
+        self.geometry.global_readout(path)
+    }
+
+    fn readout(&mut self, thing: ThingRef, path: &str) -> Option<Value> {
+        self.geometry.readout(self.names.ids.get(&thing).copied(), path)
+    }
+
     fn readout_call(
         &mut self,
         thing: ThingRef,
         path: &str,
         args: &[Value],
-        parents: &Parents<'_>,
+        _parents: &Parents<'_>,
     ) -> Option<EvalResult<Value>> {
-        let Some(&id) = self.names.ids.get(&thing) else {
-            return self.unlisted(thing, path, args, parents);
-        };
+        let id = self.names.ids.get(&thing).copied();
+        if matches!(path, "interaction.pointer.position" | "interaction.pointer.delta") {
+            let result = self.space(args.first().unwrap_or(&Value::None)).and_then(|space| {
+                let point = if path == "interaction.pointer.position" {
+                    self.geometry.pointer_position(id, space)
+                } else {
+                    self.geometry.pointer_delta(id, space)
+                };
+                match point {
+                    None => Ok(Value::None),
+                    Some(point) => point.map(|p| point_value(p.x, p.y)).map_err(Readouts::error),
+                }
+            });
+            return Some(result);
+        }
+        if matches!(path, "geometry.space.bounds" | "geometry.space.content" | "geometry.space.convert") {
+            let spaces: &[Value] =
+                if path == "geometry.space.convert" { args.get(1..).unwrap_or_default() } else { args };
+            for value in spaces {
+                if let Err(error) = self.space(value) {
+                    return Some(Err(error));
+                }
+            }
+            if id.is_none_or(|id| !self.geometry.laid_out(id)) {
+                return Some(Ok(Value::None));
+            }
+        }
+        let id = id?;
         match path {
             "geometry.space.bounds" => {
                 let result = self.space(args.first().unwrap_or(&Value::None)).and_then(|space| {
@@ -176,24 +180,6 @@ impl Host for Readouts<'_> {
             "geometry.space.content" => {
                 let result = self.space(args.first().unwrap_or(&Value::None)).and_then(|space| {
                     self.geometry.content(id, space).map(rect_value).map_err(Readouts::error)
-                });
-                Some(result)
-            }
-            "interaction.pointer.position" => {
-                let result = self.space(args.first().unwrap_or(&Value::None)).and_then(|space| {
-                    match self.geometry.pointer_position(id, space) {
-                        None => Ok(Value::None),
-                        Some(point) => point.map(|p| point_value(p.x, p.y)).map_err(Readouts::error),
-                    }
-                });
-                Some(result)
-            }
-            "interaction.pointer.delta" => {
-                let result = self.space(args.first().unwrap_or(&Value::None)).and_then(|space| {
-                    self.geometry
-                        .pointer_delta(id, space)
-                        .map(|p| point_value(p.x, p.y))
-                        .map_err(Readouts::error)
                 });
                 Some(result)
             }
@@ -429,6 +415,15 @@ impl Scene for Running {
 }
 
 impl Program for Running {
+    fn mark_readout_changed(&mut self, path: &str) -> bool {
+        self.runtime.mark_readout_changed(path)
+    }
+
+    fn set_global_readout(&mut self, geometry: &Geometry<'_>, path: &str, value: Value) -> bool {
+        let mut host = Readouts { geometry, names: &self.names };
+        self.runtime.set_global_readout(&mut host, path, value)
+    }
+
     fn launch(&mut self, geometry: &Geometry<'_>, launch: &Launch, t: f64) -> Effects {
         self.modality = Some(launch.environment.modality);
         let options = LaunchOptions {

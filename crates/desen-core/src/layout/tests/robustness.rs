@@ -188,7 +188,7 @@ fn a_tree_at_the_depth_limit_lays_out_on_a_small_stack() {
             }
             let mut layout = Layout::new();
             layout.compute(&tree, &Environment::default(), &mut FakeText::default());
-            let intrinsic = layout.intrinsic_size(&tree, 0, &mut FakeText::default());
+            let intrinsic = layout.intrinsic_size(&tree, 0, &mut FakeText::default()).unwrap();
             (layout.node(0).unwrap().frame, layout.node(MAX_DEPTH).unwrap().seen, intrinsic)
         })
         .unwrap();

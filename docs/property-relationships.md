@@ -159,7 +159,7 @@ Aşağıdaki başlıklar [katalogdaki](property-catalog.md) 23 domain’in tamam
 | `position.sticky.*` | Sticky mode ve ancestor scroller ile ilişkilidir; scroller yoksa relative gibi davranır. |
 | `size.*` | Width/height, min/max, fit/fill ve aspect-ratio birlikte çözülür. Min, max’a üstün gelir; min > max bugün otomatik olarak yeni bir hata değildir. Aspect-ratio en az bir fit ekseniyle etkili olur. |
 | `transform.*`, `space.*` | Translate/origin/ölçü yüzdelerinin referans kutusu; rotate/skew birimi; scale sayısı ayrıdır. Space referansı geçerli ve yerleşmiş Thing ister. |
-| Root ölçüsü | Örnek/scope viewport’una bağlı yüzdeler eksik ortamdan uydurulmaz. Root fit veya açık px değeri varsa sırf viewport yok diye eksik boyut istenmez. |
+| Root ölçüsü | Örnek/scope viewport’una bağlı `fill` ve yüzdeler ortam yoksa R7005 verir; yerine boyut veya `fit` seçilmez. Root fit veya açık px değeri varsa sırf viewport yok diye eksik boyut istenmez. |
 
 <a id="rel-layout"></a>
 

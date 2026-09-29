@@ -1,5 +1,6 @@
 //! Layout scenarios, one or more per spec rule.
 
+mod culling;
 mod depth;
 mod flows;
 mod perf;
@@ -12,6 +13,13 @@ mod spaces;
 use super::engine::Reference;
 use super::*;
 use std::collections::BTreeMap;
+
+// Explicit test data; production layout has no environment before compute.
+impl Default for Environment {
+    fn default() -> Self {
+        Environment { viewport: Size::new(1280.0, 800.0), density: 1.0, direction: Direction::Ltr }
+    }
+}
 
 /// Every character is `CHAR` px wide, every line `LINE` px tall and the first
 /// baseline sits at `BASELINE`. Lines break greedily between words.

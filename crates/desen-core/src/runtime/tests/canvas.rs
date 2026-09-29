@@ -56,6 +56,16 @@ fn scope() -> Scope {
     Scope { now: 1_000.0, seed: 7.0, ..Scope::default() }
 }
 
+fn viewport_scope(width: f64, height: f64) -> Scope {
+    Scope {
+        environment: vec![(
+            "viewport",
+            record(&[("width", Value::Number(width)), ("height", Value::Number(height))]),
+        )],
+        ..scope()
+    }
+}
+
 #[derive(Default)]
 struct Scope {
     environment: Vec<(&'static str, Value)>,
@@ -501,10 +511,11 @@ fn scope_statuses_switch_the_tasks_list() {
         mounted_state(root).into_iter().filter(|(_, m)| *m).map(|(n, _)| n).collect::<Vec<_>>() == [name]
     };
     // No sample and no data: the empty value, so `empty`.
-    let root = expand(&document, "tasks-app", &scope());
+    let root = expand(&document, "tasks-app", &viewport_scope(390.0, 844.0));
     assert_eq!(every_diagnostic(&root), Vec::<String>::new());
     assert!(only("empty", &root), "{:?}", mounted_state(&root));
-    let status = |s: &str| Scope { statuses: vec![("tasks", Value::symbol(s))], ..scope() };
+    let status =
+        |s: &str| Scope { statuses: vec![("tasks", Value::symbol(s))], ..viewport_scope(390.0, 844.0) };
     assert!(only("loading", &expand(&document, "tasks-app", &status("loading"))));
     let failed = expand(&document, "tasks-app", &status("error"));
     assert!(only("failed", &failed));
@@ -514,7 +525,7 @@ fn scope_statuses_switch_the_tasks_list() {
     // Data makes the source `ready`; each task is a row.
     let data = Scope {
         data: vec![("tasks", Value::list(vec![task("t1", "Milk"), task("t2", "Bread")]))],
-        ..scope()
+        ..viewport_scope(390.0, 844.0)
     };
     let ready = expand(&document, "tasks-app", &data);
     assert!(only("list", &ready));
@@ -1367,7 +1378,10 @@ fn handles_and_sources_are_values_of_their_fields() {
         ("last", Value::None),
         ("error", Value::None),
     ]);
-    let states = Scope { states: vec![(format!("{TASKS}@state.local:$saving"), pending)], ..scope() };
+    let states = Scope {
+        states: vec![(format!("{TASKS}@state.local:$saving"), pending)],
+        ..viewport_scope(390.0, 844.0)
+    };
     let root = expand(&tasks(), "tasks-app", &states);
     assert_eq!(every_diagnostic(&root), Vec::<String>::new());
     let add = node(&root, &format!("{TASKS}/form/add"));
@@ -1534,7 +1548,7 @@ fn examples_own_their_viewport_and_scope_can_override_it() {
     );
     assert_eq!(relative, saved);
     let unbounded = expand(&relative, "home", &scope());
-    assert_eq!(property(&unbounded, "geometry.size.height"), Some(Value::symbol("fit")));
+    assert_eq!(property(&unbounded, "geometry.size.height"), None);
     assert!(every_diagnostic(&unbounded).iter().any(|d| d.contains("R7005")));
     let invalid = Scope {
         environment: vec![(
@@ -1545,4 +1559,18 @@ fn examples_own_their_viewport_and_scope_can_override_it() {
     };
     let error = crate::runtime::expand(&relative, "pages/home.dsn#home", &invalid.value()).unwrap_err();
     assert_eq!(error.code, "R7005");
+}
+
+#[test]
+fn relative_root_sizes_require_an_explicit_viewport() {
+    for size in ["fill", "50%"] {
+        let source = format!("thing home\n  geometry.size.width: {size}\n  geometry.size.height: fit\n");
+        let document = texts(&[("screens/home.dsn", &source)]);
+        let saved = document.clone();
+        let result = expand(&document, "home", &scope());
+        assert_eq!(property(&result, "geometry.size.width"), None, "{size}");
+        assert_eq!(property(&result, "geometry.size.height"), Some(Value::symbol("fit")));
+        assert!(every_diagnostic(&result).iter().any(|message| message.contains("R7005")), "{size}");
+        assert_eq!(document, saved);
+    }
 }

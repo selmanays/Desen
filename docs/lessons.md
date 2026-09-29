@@ -2,6 +2,16 @@
 
 Yaptığım hatalardan çıkan dersler: neyi neden yanlış anladığım ve doğrusunu söyleyen kaynak. En yeni ders en üsttedir.
 
+## 2026-09-30 — Derleme temizliği bitmeden kapı başlatıldı
+
+Test kopyalarının çıktıları diski doldurunca `cargo clean` çalıştırdım; bitmesini beklemeden yeni kapıyı başlattım. Temizlik derleyicinin yazdığı dizini kaldırdı ve koşu durdu. Aynı çıktı dizinindeki temizlik ve derleme sırayla, tamamlanmaları doğrulanarak çalıştırılır. Başarısız koşu doğrulama sayılmaz.
+
+## 2026-09-29 — Test kapısı mimari tutarlılık yerine kondu
+
+**Ne oldu.** Varsayılanlar düzeltmesinin kapısı geçtiği için kapsamı tamamlanmış sundum. Sonraki bağımsız inceleme, ölçülmemiş geometry için üretilen sıfır kutuyu, gerçek `false`/`0` gözlemlerinin yayımlanmamasını ve sıfır boyutlu bir öğenin görünen çocuklarını kaybettiren ayıklamayı buldu.
+
+**Ders.** Atanmamış tasarım değeri, henüz ölçülmemiş sonuç ve ölçülmüş sıfır/false ayrı durumlardır. Şema default’unu kaldırmak gözlem başlangıcını kaldırmak değildir. Ayıklama, bütün öğeleri yerleştiren bir referansla karşılaştırılmalı; mevcut testlerin geçmesi bu karşılaştırmanın yerini tutmaz. Eski insan kabulü sonradan eklenen işaretsiz adımların kabulü sayılamaz.
+
 ## 2026-09-29 — Tamamlanmayan düzeltmede duruldu
 
 **Ne oldu.** Property girişindeki tip hatasını açıkladıktan sonra, engine ilişkileri ve varsayılanlar düzeltmesi henüz bitmemişken durdum. Kurucu çalışmanın sürmesini istedi.

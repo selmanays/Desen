@@ -1,12 +1,16 @@
 # Performans mimarisi
 
-Son güncelleme: 2026-09-29
+Son güncelleme: 2026-09-30
 
 İlke [decisions.md](decisions.md) #18'dedir: engine sadece görüneni ve değişeni hesaplar, tasarımcı hiçbir performans ayarı yapmaz. Bu doküman ilkenin nasıl gerçekleneceğini söyler. Kabul edilmiş bir tasarımdır; spec değişiklikleri engine'le birlikte, yol haritasının adımlarında girer. O zamana kadar geçerli kurallar spec'tekilerdir.
 
 29 Eylül düzeltmesi: mevcut S7 ayıklaması bütün scroller’larda otomatik çalışır; `scroll.virtualization` şemadan kaldırıldı. Bu değişiklik aşağıdaki boyut ağacını, tembel mount önbelleğini veya yeni semantics biçimini tamamlamaz. Mevcut `each` kapsamı ve mount yaşamı korunur. Boş ölçüden sonra büyüyen içerik yeniden ölçülür; görünen bir kopyanın gerçek ölçümü aynı kapsamdaki iç içe kopyaları da içerir. Böylece her ağaç seviyesi için yeni layout pass’i gerekmez.
 
 Aynı günkü varsayılan düzeltmesinde açık property sayısı artınca commit ölçümü 52 ms ile 50 ms sınırını aştı. Profil, sabit schema tipleri ve fonksiyon imzalarının her kontrolde yeniden ayrıştırıldığını gösterdi. Checker artık bu değişmeyen metinlerin ayrıştırılmış biçimini thread başına saklar; tasarımın kendi tipleri bu önbelleğe girmez. Bütçe ve test senaryosu korundu; commit medyanı 46,98 ms oldu.
+
+Bağımsız inceleme düzeltmesinde mevcut S7 için tam yerleşim referansı eklendi. Layout testleri subtree geometrisini; engine testleri aynı input akışında CPU piksellerini, tıklama hedeflerini, bind sonuçlarını, request ve diagnostic’leri karşılaştırır. Sıfır boyut, taşan çocuklar, clip, fixed içerik, border ve metin taşması kapsanır. Bu testler aşağıdaki üç modlu maddeleşme oracle’ını tamamlamaz; ayıklanan öğelerin layout/lifecycle sonuçları S7’ye göre farklı kalır.
+
+30 Eylül ölçümleri seçim 7,58 ms, commit 48,24 ms, yeniden açma 23,66 ms ile sınırların içinde. Açık taşan metnin gerçek boya sınırı bilinmediğinde S7 güvenli olarak alt ağacı korur. İleride gerçek glyph çizgisinden elde edilip önbelleğe alınan boya sınırları bu maliyeti azaltabilir; metin advance/line ölçüsü tek başına yeterli değildir. Bu iyileştirme bu turda uygulanmadı.
 
 ## Neden
 

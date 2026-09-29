@@ -258,9 +258,9 @@ fn keys_filters_and_triggers() {
         ("package.dsn", "desen 1\n\npackage a/b\n  version: \"0.0.0\"\n  engine: \"1.0\"\n  entry: s\n"),
         (
             "screens/s.dsn",
-            "thing s\n  interaction.keyboard.key(\"Enter\"): set $n = 1\n  state.local: { $n = 0 }\n  \
+            "thing s\n  interaction.keyboard.key(\"Enter\", press): set $n = 1\n  state.local: { $n = 0 }\n  \
              logic.when($n > 9): set $n = 0\n  logic.when($n, changes): set $n = 2\n  \
-             events.capture.interaction.pointer.press: set $n = 3\n",
+             events.capture.interaction.pointer.press(primary): set $n = 3\n",
         ),
     ]);
     let program = Program::new(&package).unwrap();

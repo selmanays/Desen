@@ -2,6 +2,16 @@
 
 MVP'nin inşası sırasında yapılanların kısa kaydı. En yeni kayıt en üsttedir.
 
+## 2026-09-30
+
+**00:49 — Bağımsız inceleme sonrası MVP1 tabanının düzeltmesi.**
+- İlk yerleşim öncesi geometri `none`; ham property tipi optional. Gerçek controller gözlemleri üretilir, pointer/caret okumaları ilgili değişimde yenilenir. Desteklenen 54 readout ve desteklenmeyen 25 readout sınırı açık tutulur; gerçeklemediğimiz transform atamaları R7403 bildirir.
+- S7 ayıklaması sıfır boyutlu öğenin taşan çocuklarını korur. Tam yerleşim referansıyla geometri, CPU pikselleri, input, bind, request ve diagnostic karşılaştırılır. Tembel mount ve üç modlu oracle bu aşamaya dahil değildir.
+- Kurucunun kararları uygulanır: sekiz olay filtresinde düğme/phase açık yazılır; ortamsız kök fill/yüzde R7005 verir; yazılmamış özellik işlem yapmaz. Katalog şemadan üretilir ve diagnostic ayrıntısı birleştirmesi geneldir. Property adları korunur.
+- `sh scripts/check.sh` geçti: workspace, üç tam arayüzden yeniden kurma testi (584,62 sn), WASM, macOS çapraz kontrol ve 171 JavaScript testi. Yeni regresyonların taban commit’te kırılması doğrulandı. Sıralı release medyanları seçim 7,58 ms / 16, commit 48,24 ms / 50, yeniden açma 23,66 ms / 100; commit sınırına yakın, bütçeler değişmedi.
+- Yeni derleme web 8000 ve macOS’ta canlı denendi: boş Page, Thing ekleme, ad/ölçü düzenleme ve border eksikliği/tamamlama. Web’in mevcut Diagnostics penceresi ve macOS’un stderr kanalı aynı R7019 uyarısını verdi; açık kırmızı/solid/inside değerleriyle border çizildi.
+- Kurucunun eski insan işaretleri korundu; 16 yeni adım işaretsizdir. MVP2 değer kurucu taslağı ayrı yerel commit’te korunur; bu düzeltme MVP2’nin tamamlandığı anlamına gelmez. Belgeler gerçek doğrulama kapsamıyla güncellendi.
+
 ## 2026-09-29
 
 **22:10 — MVP1 düzeltmelerinin kabulü ve MVP2 başlangıcı.**
@@ -441,8 +451,8 @@ Bu dalganın ortak arayüzleri önce yazıldı:
 Bir sonraki oturumda ilk bakılacaklar. Yapılanlar buradan silinir.
 - **React karşılaştırması.** Aynı playground React'le yazılır ve aynı ölçümlerle karşılaştırılır ([founder-questions.md](founder-questions.md), 2026-09-28).
 - **iOS planı.** Önce core'a dokunmatik girdi, sonra iOS shell'i. Rust'ın iOS target'larını indirmek onay ister.
-- **MVP 1'in kapanışı:** canlı ajan koşusu, kurucunun kısa koşusu ve görsel kontrolü ([mvp1-human-run.md](mvp1-human-run.md)).
-- **"Devam" denince, MVP 1 kapandıktan sonra:** MVP 2'de A4 ve sonrası ([mvp-2.md](mvp-2.md)), performans yol haritasının 0. ve 2–6. adımları ([performance.md](performance.md)).
+- **Sonradan eklenen insan kontrolleri:** 16 yeni adım kurucunun önceki kabulünden ayrıdır ([mvp1-human-run.md](mvp1-human-run.md)).
+- **MVP2 B1b:** Kurucu başlangıcı onayladı. Korunmuş tipli değer kurucu taslağını doğrulanmış tabana uyarla; kalan kontrol, rastgele akış ve performans kanıtlarını tamamla ([mvp-2.md](mvp-2.md)). Performans yol haritasının 0. ve 2–6. adımları ayrı işlerdir ([performance.md](performance.md)).
 - **İndirme onayları:** font'lar ve Unicode `LineBreak.txt` (aşağıda, Açık kararlar).
 
 ## Bilinen eksikler
@@ -471,7 +481,7 @@ Spec'e göre engine'in henüz yapmadığı ya da geç yaptığı şeyler. Her bi
 - **mvp.md örneği.** Properties panel örneğindeki `manipulation.draggable [true]` satırı `[move]` oldu. Bu satırın type'ı `move | copy | link` olduğu için `true` geçersizdi.
 - **language.md'de iki netleştirme.** Anlam değişmedi, onaylanmış metin daha kesin hale geldi:
   - Satır kırma eşikleri açıkça yazıldı: 4'ten fazla eleman ya da 2 seviyeden derin iç içelik. U10'daki kuralın aynısı.
-  - `none` bir satırı atanmamış bıraktığında önce daha zayıf kaynağın (template satırı ya da spread), o da yoksa schema default'unun geçerli olduğu yazıldı. 03 §11 ile uyum için.
+  - Tarihsel `none`/schema default açıklaması, 29–30 Eylül yokluk kararıyla değişti: açık `none` daha zayıf tasarım kaynağını kullanabilir; kaynak yoksa ham değer `none` kalır, başarısız kazanan ifade ise daha zayıf kaynakla örtülmez.
 
 - **Font'lar.** İnternetten indirmeden, diskteki açık lisanslı dosyalar kullanıldı. `sans` için Google Sans variable font'ları seçildi (SIL OFL 1.1): ağırlıklar 400–700, düz ve italic. `mono` için Liberation Mono 1.04 kullanıldı; lisansı Liberation 1.x lisansıdır ve 700 ağırlığı yoktur. Tam OFL metni ve daha iyi bir mono font için indirme onayı gerekiyor.
 - **Unicode verisi.** Spec Unicode 16.0.0'ı sabitliyor. Resmî UCD dosyaları diskte yok, bu yüzden veriler şöyle toplandı:

@@ -10,3 +10,6 @@ workspace = true
 
 [dependencies]
 desen-frame.workspace = true
+
+[dev-dependencies]
+desen-render-cpu.workspace = true

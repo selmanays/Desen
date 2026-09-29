@@ -14,6 +14,55 @@ fn assert_point(actual: Point, x: f64, y: f64) {
 }
 
 #[test]
+fn space_queries_wait_for_an_explicit_environment() {
+    let mut tree = LayoutTree::new();
+    tree.insert_root(0, sized(px(40.0), px(30.0))).unwrap();
+    let mut layout = Layout::new();
+    for space in [SCREEN, WORLD, LOCAL] {
+        assert_eq!(layout.space_to_viewport(&tree, 0, space), Err(SpaceError::NotLaidOut(0)));
+    }
+    assert_eq!(layout.bounds(&tree, 0, VIEWPORT), Err(SpaceError::NotLaidOut(0)));
+    // The viewport basis is an identity independently of device density.
+    assert_eq!(
+        layout.convert_point(&tree, 0, Point::new(5.0, 7.0), VIEWPORT, VIEWPORT),
+        Ok(Point::new(5.0, 7.0))
+    );
+
+    let mut env = Environment { viewport: Size::new(300.0, 200.0), density: 2.0, direction: Direction::Rtl };
+    layout.compute(&tree, &env, &mut NoText);
+    assert_point(layout.convert_point(&tree, 0, Point::new(5.0, 7.0), VIEWPORT, SCREEN).unwrap(), 10.0, 14.0);
+    assert_rect(layout.bounds(&tree, 0, SCREEN).unwrap(), rect(520.0, 0.0, 80.0, 60.0));
+
+    env.density = 3.0;
+    layout.compute(&tree, &env, &mut NoText);
+    assert_point(layout.convert_point(&tree, 0, Point::new(5.0, 7.0), VIEWPORT, SCREEN).unwrap(), 15.0, 21.0);
+}
+
+#[test]
+fn intrinsic_measurement_waits_for_an_explicit_environment() {
+    // This conversion lets the behavior regression run against the former
+    // nonoptional public result as well as the optional one.
+    fn optional<T>(value: impl Into<Option<T>>) -> Option<T> {
+        value.into()
+    }
+
+    let mut tree = LayoutTree::new();
+    tree.insert_root(0, sized(px(40.0), px(30.0))).unwrap();
+    let mut layout = Layout::new();
+    let measured: Option<Size> = optional(layout.intrinsic_size(&tree, 0, &mut NoText));
+    assert_eq!(measured, None);
+    let env: Option<&Environment> = optional(layout.environment());
+    assert_eq!(env, None);
+
+    let env = Environment { viewport: Size::new(300.0, 200.0), density: 2.0, direction: Direction::Rtl };
+    layout.compute(&tree, &env, &mut NoText);
+    let measured: Option<Size> = optional(layout.intrinsic_size(&tree, 0, &mut NoText));
+    assert_eq!(measured, Some(Size::ZERO));
+    let observed: Option<&Environment> = optional(layout.environment());
+    assert_eq!(observed, Some(&env));
+}
+
+#[test]
 fn screen_is_the_viewport_times_density() {
     let mut scene = Scene::new(800.0, 600.0);
     scene.env.density = 2.0;
@@ -145,8 +194,9 @@ fn things_that_never_saw_layout() {
     scene.run();
     let layout = &scene.layout;
     let tree = &scene.tree;
-    // Readouts on it: a zero rect at the parent's content box origin.
-    assert_rect(layout.bounds(tree, hidden, VIEWPORT).unwrap(), rect(5.0, 5.0, 0.0, 0.0));
+    // No actual frame exists for it.
+    assert_eq!(layout.bounds(tree, hidden, VIEWPORT), Err(SpaceError::NotLaidOut(hidden)));
+    assert_eq!(layout.content(tree, hidden, VIEWPORT), Err(SpaceError::NotLaidOut(hidden)));
     // As a space argument it is R7011.
     assert_eq!(
         layout.convert_point(tree, root, Point::ZERO, VIEWPORT, SpaceRef::Thing(hidden)),
@@ -213,18 +263,16 @@ fn the_content_box_in_every_space() {
     assert_rect(layout.content(tree, squeezed, LOCAL).unwrap(), rect(15.0, 15.0, 70.0, 0.0));
     // The border box is untouched.
     assert_rect(layout.bounds(tree, a, LOCAL).unwrap(), rect(0.0, 0.0, 100.0, 50.0));
-    // Things added after the layout were never laid out (schema/00 §10.7):
-    // a zero-size rect at the parent's content box origin, where the
-    // parent's own paddings place it when the parent has no layout either,
-    // and at the viewport origin for a `fixed` thing.
+    // Things added after the layout have no measured geometry (schema/00
+    // §10.7), including descendants and fixed things.
     let late = scene.add(a, Style { padding: Padding::all(3.0), ..sized(px(20.0), px(20.0)) });
     let inner = scene.add(late, sized(px(5.0), px(5.0)));
     let fixed = scene.add(a, Style { position: PositionMode::Fixed, padding, ..sized(px(20.0), px(20.0)) });
     let tree = &scene.tree;
     let layout = &scene.layout;
-    assert_rect(layout.content(tree, late, VIEWPORT).unwrap(), rect(40.0, 45.0, 0.0, 0.0));
-    assert_rect(layout.content(tree, inner, VIEWPORT).unwrap(), rect(43.0, 48.0, 0.0, 0.0));
-    assert_rect(layout.content(tree, fixed, VIEWPORT).unwrap(), rect(0.0, 0.0, 0.0, 0.0));
+    for id in [late, inner, fixed] {
+        assert_eq!(layout.content(tree, id, VIEWPORT), Err(SpaceError::NotLaidOut(id)));
+    }
 }
 
 /// A scroller's content box is its own box's, which does not scroll

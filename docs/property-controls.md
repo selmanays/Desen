@@ -164,7 +164,7 @@ Bu bölümdeki `Gradient.stops` gibi adlar **tipin record alanlarıdır**; yeni 
 | `preference.reduced-motion`, `.reduced-transparency` | Boolean. |
 | `window.focused/fullscreen` | Boolean. |
 
-Ortam record’u kısmi olabilir. Canvas viewport’u yalnız örnek veya açık scope verisinden gelir; editör penceresinden alınmaz. Viewport olmadan `fill` kökte fit davranır; viewport okumaları ve yüzde kök boyutları eksik ortamı bildirir. Diğer atlanmış ortam alanları mevcut dil kuralına göre çağıran ortamı izler. Çalışan Screen gerçek pencereyi kullanır.
+Ortam record’u kısmi olabilir. Canvas viewport’u yalnız örnek veya açık scope verisinden gelir; editör penceresinden alınmaz. Viewport olmadan kök `fill`, yüzde kök boyutları ve viewport okumaları R7005 ile eksik ortamı bildirir; engine başka bir boyut veya `fit` seçmez. Diğer atlanmış ortam alanları mevcut dil kuralına göre çağıran ortamı izler. Çalışan Screen gerçek pencereyi kullanır.
 
 Örnek değerleri sabittir; uyumlu token’lar ve izin verilen sabit saf çağrılar kullanılabilir. Bu alanlara canlı state/event okumaları eklenmez. [Kaynak: ortam ve örnek modeli](language/08-document-editor.md).
 

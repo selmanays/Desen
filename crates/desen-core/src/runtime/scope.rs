@@ -253,7 +253,7 @@ impl Scope<'_, '_> {
     /// through `"*"`: a global readout has one value for the whole drawing
     /// (schema/00 §10 item 9). `None` when it is not forced: it then reads
     /// as in a running package, so `data.schema.*` is this engine's schema
-    /// and `data.package.files` its default `{}`, as the canvas's runtime
+    /// and `data.package.files` is `{}`, as the canvas's runtime
     /// was loaded from no archive. `responsive.*` and `system.window.*`
     /// always come from the scope's environment, and a per-thing readout's
     /// forced value is what its cell starts with (`props::readout_cell`).
@@ -290,13 +290,7 @@ fn decl_node(layer: &Layer, nodes: &super::world::DeclNodes, name: &str, params:
 
 /// Global readouts: one value for the whole package (schema/00 §10.9).
 fn is_global(path: &str) -> bool {
-    path.starts_with("data.schema.")
-        || path.starts_with("data.package.")
-        || path.starts_with("system.window.")
-        || path.starts_with("system.permissions.")
-        || path == "system.clipboard.formats"
-        || path == "navigation.history"
-        || (path.starts_with("responsive.") && !path.starts_with("responsive.container."))
+    schema::is_global_readout(path)
 }
 
 impl Env for Scope<'_, '_> {
@@ -418,6 +412,9 @@ impl Env for Scope<'_, '_> {
                     }
                 }
                 Class::Readout => {
+                    if self.cx.w.canvas.is_none() && !crate::compile::supports_readout(entry.path) {
+                        return Err(EvalError::not_implemented(&format!("The readout `{}`", entry.path)));
+                    }
                     if entry.ty.is_some_and(|t| t.starts_with('(')) {
                         return Err(EvalError::new("D2505", format!("`{path}` is read by calling it.")));
                     }
@@ -452,6 +449,11 @@ impl Env for Scope<'_, '_> {
         let r = self.thing_ref(thing)?;
         let entry = schema::readout(path)
             .ok_or_else(|| EvalError::new("D2505", format!("`{path}` is not a parameterized readout.")))?;
+        if self.cx.w.canvas.is_none() && !crate::compile::supports_readout(entry.path) {
+            return Err(EvalError::not_implemented(&format!("The readout `{}`", entry.path)));
+        }
+        let observation = super::props::observation_cell(self.cx.w, self.g, entry.path);
+        self.read(observation)?;
         if entry.layout {
             let epoch = self.cx.w.layout_epoch;
             self.read(epoch)?;

@@ -1,15 +1,17 @@
 # MVP 2: İlk uygulama denemesi
 
-Son güncelleme: 2026-09-29 · Durum: S0, A1 (web), A2, A3 ve B1a tamam; macOS'un HTTP gönderimi ayrı bir adım. Kurucu 2026-09-29'da MVP2'ye başlamayı onayladı. İlk uygulama adımı B1b'nin genel tipli değer kurucusudur; arayüz kontrolleri bu modelden beslenecek.
+Son güncelleme: 2026-09-30 · Durum: S0, A1 (web), A2, A3 ve B1a tamam; macOS'un HTTP gönderimi ayrı bir adım. Kurucu 2026-09-29'da MVP2'ye başlamayı onayladı. İlk uygulama adımı B1b'nin genel tipli değer kurucusudur; arayüz kontrolleri bu modelden beslenecek.
 
 İlk MVP'de Desen diliyle yazılmış bir editörün çalıştığı gösterildi; kendini kurma ölçütü [mvp.md](mvp.md)'dedir. MVP 2 vizyonun henüz kanıtlanmamış iki iddiasını ayrı ayrı ölçer ([founder-questions.md](founder-questions.md)):
 
 - **(A)** Uygulama backend'e sadece `bindings.json` ile bağlanır.
 - **(B)** Davranış kod yazmadan kurulur.
 
-**MVP2 öncesi düzeltme:** [Property giriş sınıflandırması](property-controls.md), [tam katalog](property-catalog.md), [property ilişkileri](property-relationships.md) ve [engine varsayılanları raporu](engine-default-audit.md) hazırlandı. Kurucunun kesin ilkesi: engine hiçbir eksik tasarım değerini varsayılanla tamamlayamaz; kapsam yalnız renk değildir. Desteklenen schema/runtime/çizim yolları düzeltildi; R7019 eksik ilişkiyi mevcut engine diagnostic kanalında bildiriyor. İlerideki backend oluşturma fonksiyonları değerleri açıkça tanımlayarak tasarımcı işini kolaylaştıracak; bu kolaylık engine default’uyla sağlanmayacak. Tam kapı, üç arayüzden yeniden kurma testi, performans sınırları ve canlı web/macOS kontrolleri geçti; ayrıntılar varsayılanlar raporundadır.
+**MVP2 öncesi düzeltme:** [Property giriş sınıflandırması](property-controls.md), [tam katalog](property-catalog.md), [property ilişkileri](property-relationships.md) ve [engine varsayılanları raporu](engine-default-audit.md) hazırlandı. Kurucunun kesin ilkesi: engine hiçbir eksik tasarım değerini varsayılanla tamamlayamaz; kapsam yalnız renk değildir. Desteklenen schema/runtime/çizim yolları düzeltildi; R7019 eksik ilişkiyi mevcut engine diagnostic kanalında bildiriyor. İlerideki backend oluşturma fonksiyonları değerleri açıkça tanımlayarak tasarımcı işini kolaylaştıracak; bu kolaylık engine default’uyla sağlanmayacak. İlk düzeltmenin tam kapısı, üç arayüzden yeniden kurma testi, performans sınırları ve canlı web/macOS kontrolleri geçti; sonraki inceleme ve düzeltmenin kanıtı aynı raporun 8. bölümündedir.
 
 Ayrıntılı İngilizce plan ve inceleme yerel `.work/trial-*.md` dosyalarındadır.
+
+**Bağımsız inceleme sonrası sıra:** MVP2’nin ilk typed değer kurucu taslağı yerel çalışma commit’inde korundu. MVP1 tabanındaki readout, checker ve ayıklama kusurları düzeltildi; tam kapı, hız sınırları ve canlı web/macOS kontrolü geçti. Sıradaki iş, korunmuş taslağı bu tabana uyarlayıp B1b’nin kalan kontrollerini tamamlamaktır. Taslak henüz MVP2 kabulü değildir. Önceki insan kabulü sonradan eklenen işaretsiz adımları kapsamaz.
 
 ## Deneme uygulaması: Tasks
 
@@ -60,7 +62,7 @@ MVP 2'nin hiçbir aşaması playground'a, testlerine ve kayıtlı tasarımınız
   - playground senaryosunun bütün çıktıları birebir aynıdır: kareler, request'ler, kayıt baytları, diagnostic'ler ve semantics;
   - atanabilen `data.schema` entry'leri değişmemiştir, çünkü paneli onlar kurar.
 - Uyumluluk testi: her tür değeri içeren bir playground belgesi kayıttan hatasız yüklenir ve baytı baytına aynı geri yazılır.
-- Playground'un seçim karesi ölçüm kapısı geçer: release build'de 20 seçim değişiminin medyanı en çok 16 ms'dir (bugün yaklaşık 2,5 ms).
+- Playground'un seçim karesi ölçüm kapısı geçer: release build'de 20 seçim değişiminin medyanı en çok 16 ms'dir (30 Eylül medyanı 7,58 ms).
 
 ## Aşamalar
 

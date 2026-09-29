@@ -134,10 +134,40 @@ pub enum GeometryError {
 pub struct Live {
     /// The pointer in viewport px while it is in the window.
     pub pointer: Option<Point>,
-    /// Its movement at the last move, in viewport px.
-    pub pointer_delta: Point,
+    /// The endpoints of its last dispatched move, in viewport px.
+    pub pointer_delta: Option<(Point, Point)>,
     /// The focused input's caret box in its local px.
     pub caret: Option<(ThingId, Rect)>,
+}
+
+/// Membership in the input controller's current observed state. Empty
+/// membership means false, including for a newly mounted thing.
+#[derive(Debug, Clone, Default)]
+pub(super) struct Observed {
+    pub globals: BTreeMap<&'static str, Value>,
+    pub hovered: Vec<ThingId>,
+    pub captured: Vec<ThingId>,
+    pub pressed: Vec<ThingId>,
+    pub focus_within: Vec<ThingId>,
+    pub focus_visible: Option<ThingId>,
+    pub editing: Option<ThingId>,
+}
+
+impl Observed {
+    fn readout(&self, thing: Option<ThingId>, path: &str) -> Option<Value> {
+        let member = |members: &[ThingId]| thing.is_some_and(|t| members.contains(&t));
+        let active = |target: Option<ThingId>| thing.is_some() && target == thing;
+        let value = match path {
+            "interaction.pointer.hovered" => member(&self.hovered),
+            "interaction.pointer.captured" => member(&self.captured),
+            "interaction.pointer.pressed" => member(&self.pressed),
+            "interaction.focus.focus-within" => member(&self.focus_within),
+            "interaction.focus.focus-visible" => active(self.focus_visible),
+            "content.text.editing" => active(self.editing),
+            _ => return None,
+        };
+        Some(Value::Boolean(value))
+    }
 }
 
 /// The settled geometry of the last layout pass (07 §7.2).
@@ -146,38 +176,65 @@ pub struct Geometry<'a> {
     tree: &'a LayoutTree,
     layout: &'a Layout,
     nodes: &'a BTreeMap<ThingId, NodeId>,
-    /// The parents of the listed things, laid out or not.
-    parents: &'a BTreeMap<ThingId, ThingId>,
+    observed: &'a Observed,
     live: Live,
 }
 
 impl<'a> Geometry<'a> {
-    pub(crate) fn new(
+    pub(super) fn new(
         tree: &'a LayoutTree,
         layout: &'a Layout,
         nodes: &'a BTreeMap<ThingId, NodeId>,
-        parents: &'a BTreeMap<ThingId, ThingId>,
+        observed: &'a Observed,
         live: Live,
     ) -> Self {
-        Geometry { tree, layout, nodes, parents, live }
+        Geometry { tree, layout, nodes, observed, live }
+    }
+
+    pub(super) fn readout(&self, thing: Option<ThingId>, path: &str) -> Option<Value> {
+        self.observed.readout(thing, path)
+    }
+
+    pub(super) fn global_readout(&self, path: &str) -> Option<Value> {
+        self.observed.globals.get(path).cloned()
+    }
+
+    pub(super) fn with_live(self, live: Live) -> Self {
+        Self { live, ..self }
     }
 
     /// `interaction.pointer.position(space)` read on `reader`: `None` while
     /// the pointer is outside the window (06 §4.13 item 5).
-    pub fn pointer_position(&self, reader: ThingId, space: Space) -> Option<Result<Point, GeometryError>> {
+    pub fn pointer_position(
+        &self,
+        reader: Option<ThingId>,
+        space: Space,
+    ) -> Option<Result<Point, GeometryError>> {
         let p = self.live.pointer?;
+        if space == Space::Viewport {
+            return Some(Ok(p));
+        }
+        let reader = reader.filter(|&id| self.laid_out(id))?;
         Some(self.convert_point(reader, p, Space::Viewport, space))
     }
 
     /// `interaction.pointer.delta(space)` read on `reader`: the last move
     /// as a vector in `space` (06 §4.2 item 5).
-    pub fn pointer_delta(&self, reader: ThingId, space: Space) -> Result<Point, GeometryError> {
-        let Some(to) = self.live.pointer else { return Ok(Point::ZERO) };
-        let d = self.live.pointer_delta;
-        let from = Point::new(to.x - d.x, to.y - d.y);
-        let a = self.convert_point(reader, from, Space::Viewport, space)?;
-        let b = self.convert_point(reader, to, Space::Viewport, space)?;
-        Ok(Point::new(b.x - a.x, b.y - a.y))
+    pub fn pointer_delta(
+        &self,
+        reader: Option<ThingId>,
+        space: Space,
+    ) -> Option<Result<Point, GeometryError>> {
+        let Some((from, to)) = self.live.pointer_delta else { return Some(Ok(Point::ZERO)) };
+        let d = Point::new(to.x - from.x, to.y - from.y);
+        if from == to || space == Space::Viewport {
+            return Some(Ok(d));
+        }
+        let reader = reader.filter(|&id| self.laid_out(id))?;
+        let result = self.convert_point(reader, from, Space::Viewport, space).and_then(|a| {
+            self.convert_point(reader, to, Space::Viewport, space).map(|b| Point::new(b.x - a.x, b.y - a.y))
+        });
+        Some(result)
     }
 
     /// `input.caret.bounds(space)` read on `thing`: `None` unless it is the
@@ -226,108 +283,25 @@ impl<'a> Geometry<'a> {
         self.node(thing).is_ok_and(|node| self.layout.has_geometry(self.tree, node))
     }
 
-    /// `geometry.space.bounds(space)` read on `thing`. A mounted thing that
-    /// was never laid out is a zero-size rect at its parent's content box
-    /// origin, or at the viewport origin when it is `fixed` (schema/00
-    /// §10.7): the layout places it so when it is in the layout tree, and
-    /// its nearest listed ancestor with a layout does when it is not.
+    /// The settled border box. The caller must distinguish an unmeasured
+    /// reader from an invalid thing used as a space argument.
     pub fn bounds(&self, thing: ThingId, space: Space) -> Result<Rect, GeometryError> {
-        if let Ok(node) = self.node(thing) {
-            let space_ref = self.space(space)?;
-            return self
-                .layout
-                .bounds(self.tree, node, space_ref)
-                .map_err(|e| self.error(e, thing, &[space]));
+        if !self.laid_out(thing) {
+            return Err(GeometryError::NotLaidOut(thing));
         }
-        match self.parents.get(&thing) {
-            Some(&parent) => self.at_child_origin(thing, parent, space),
-            None => self.at_viewport_origin(space),
-        }
+        let node = self.node(thing)?;
+        let space_ref = self.space(space)?;
+        self.layout.bounds(self.tree, node, space_ref).map_err(|e| self.error(e, thing, &[space]))
     }
 
-    /// The `bounds` of a mounted thing that is not listed yet, never laid
-    /// out (schema/00 §10.7): a zero-size rect at the content box origin of
-    /// `parent`, its nearest listed ancestor, or at the viewport origin
-    /// for a thing with none, which is in a new tree's root.
-    pub fn unlisted(&self, parent: Option<ThingId>, space: Space) -> Result<Rect, GeometryError> {
-        match parent {
-            Some(parent) => self.at_child_origin(parent, parent, space),
-            None => self.at_viewport_origin(space),
-        }
-    }
-
-    /// A zero-size rect at the viewport origin, in `space`: the `bounds` of
-    /// a new tree's root that was never laid out.
-    fn at_viewport_origin(&self, space: Space) -> Result<Rect, GeometryError> {
-        match space {
-            Space::Thing(thing) => {
-                let node = self.node(thing)?;
-                let to = self.space(space)?;
-                let from = SpaceRef::Space(layout::Space::Viewport);
-                let p = self
-                    .layout
-                    .convert_point(self.tree, node, Point::ZERO, from, to)
-                    .map_err(|e| self.error(e, thing, &[space]))?;
-                Ok(Rect::new(p.x, p.y, 0.0, 0.0))
-            }
-            // The viewport origin is the origin of every other space: a new
-            // tree has no scroller for `world`.
-            _ => Ok(Rect::ZERO),
-        }
-    }
-
-    /// A zero-size rect where `parent` places a child that has no layout
-    /// yet, in `space`; `thing` is the reader.
-    fn at_child_origin(&self, thing: ThingId, parent: ThingId, space: Space) -> Result<Rect, GeometryError> {
-        let Some((reader, origin, from)) = self.child_origin(parent)? else {
-            return self.at_viewport_origin(space);
-        };
-        if space == Space::Local {
-            return Ok(Rect::new(0.0, 0.0, 0.0, 0.0));
-        }
-        let to = self.space(space)?;
-        let p = self
-            .layout
-            .convert_point(self.tree, reader, origin, from, to)
-            .map_err(|e| self.error(e, thing, &[space]))?;
-        Ok(Rect::new(p.x, p.y, 0.0, 0.0))
-    }
-
-    /// `geometry.space.content(space)` read on `thing`: the content box of
-    /// what `bounds` reports. A mounted thing that was never laid out has
-    /// the zero-size rect `bounds` gives (schema/00 §10.7).
+    /// The settled content box of a measured thing.
     pub fn content(&self, thing: ThingId, space: Space) -> Result<Rect, GeometryError> {
-        if let Ok(node) = self.node(thing) {
-            let space_ref = self.space(space)?;
-            return self
-                .layout
-                .content(self.tree, node, space_ref)
-                .map_err(|e| self.error(e, thing, &[space]));
+        if !self.laid_out(thing) {
+            return Err(GeometryError::NotLaidOut(thing));
         }
-        self.bounds(thing, space)
-    }
-
-    /// Where `parent` places a child that has no layout yet: its content box
-    /// origin, in the space its children are placed in; for a parent that
-    /// has no layout either, where its own parent would place it. `None`
-    /// when no ancestor has a layout yet: the tree is new and its root is
-    /// at the viewport origin (schema/00 §10.7).
-    fn child_origin(&self, parent: ThingId) -> Result<Option<(NodeId, Point, SpaceRef)>, GeometryError> {
-        let mut at = parent;
-        for _ in 0..=self.nodes.len() {
-            if let Ok(node) = self.node(at)
-                && self.layout.has_geometry(self.tree, node)
-                && let Some(laid) = self.layout.node(node)
-            {
-                // A scroller places its children in its world space (S2).
-                let from = if laid.scroll.is_some() { layout::Space::World } else { layout::Space::Local };
-                let origin = Point::new(laid.content_box.x, laid.content_box.y);
-                return Ok(Some((node, origin, SpaceRef::Space(from))));
-            }
-            let Some(&up) = self.parents.get(&at) else { return Ok(None) };
-            at = up;
-        }
-        Err(GeometryError::NotLaidOut(parent))
+        let node = self.node(thing)?;
+        let space_ref = self.space(space)?;
+        self.layout.content(self.tree, node, space_ref).map_err(|e| self.error(e, thing, &[space]))
     }
 
     /// `geometry.space.convert(point, from, to)` read on `reader`.

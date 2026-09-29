@@ -1,8 +1,8 @@
 # MVP2 öncesi: engine varsayılanları incelemesi
 
-Tarih: 2026-09-29 · Durum: inceleme envanteri ve çalışma dalındaki düzeltme
+Tarih: 2026-09-30 · Durum: bağımsız incelemenin bulduğu kusurlar düzeltildi ve doğrulandı
 
-Bölüm 2–3 ilk incelemenin bulgularını korur; güncel kodun tarifi değildir. Çalışma dalında 791 şema kaydının default’u `none` oldu. Tek kaldırma, kurucunun onayladığı `scroll.virtualization` oldu. Tamamlanan düzeltme ve doğrulama aşağıdadır.
+Bölüm 2–3 ilk incelemenin bulgularını korur; güncel kodun tarifi değildir. 791 şema kaydının default’u `none` oldu. Tek kaldırma, kurucunun onayladığı `scroll.virtualization` oldu. Bölüm 7 ilk kapının kanıtını, bölüm 8 sonradan bulunan açıkları kaydeder.
 
 ## 1. Kesin mimari karar
 
@@ -148,4 +148,17 @@ Birbirine bağlı alanlar [ilişki raporunda](property-relationships.md) 23 doma
 - Release ölçümleri: seçim değişimi medyan 5,82 ms (sınır 16), property commit medyan 46,98 ms (sınır 50), editörü yeniden açma 24,95 ms (sınır 100). İlk 52 ms commit ölçümü sonrasında sabit schema tipleri/imzaları için genel checker önbelleği eklendi; bütçe değiştirilmedi.
 - Kurucunun eski 58 adım ve 18 görsel kontrol işareti korundu. Açık değer girişleriyle eklenen yeni insan adımları işaretlenmedi.
 
-Bu sonuç desteklenen MVP alt kümesine aittir. MVP2 kontrolleri ve henüz desteklenmeyen dil özellikleri tamamlanmış sayılmaz. Birleştirme ve MVP2 kurucunun onayını bekler.
+Bu sonuç desteklenen MVP alt kümesine aittir. Kurucu MVP2 başlangıcını onayladı ve düzeltme main’e birleşti. Sonradan bulunan aşağıdaki açıklar bu ilk doğrulamanın sınırıdır. MVP2 kontrolleri ve henüz desteklenmeyen dil özellikleri tamamlanmış sayılmaz.
+
+## 8. Bağımsız incelemenin bulduğu açıklar
+
+30 Eylül düzeltmesi tam kapıyı geçti; üç arayüzden yeniden kurma testi 584,62 saniyede tamamlandı. Release medyanları: seçim 7,58 ms, commit 48,24 ms, yeniden açma 23,66 ms. Sınırlar değişmedi; commit 50 ms sınırına yakın. Yeni regresyonların taban commit’te kırıldığı doğrulandı.
+
+Yeni release derlemesi web 8000 ve macOS’ta canlı denendi: boş Page, Thing ekleme, ad/ölçü düzenleme, eksik border ve açık değerlerle tamamlama çalıştı. Web mevcut Diagnostics penceresinde, macOS mevcut stderr kanalında R7019 bildirdi; native için yeni pencere eklenmedi. Kurucunun 16 yeni insan adımı işaretsiz kalır.
+
+- İlk yerleşim öncesinde ve hiç ölçülmemiş alt ağaçlarda geometri `none`; hayali sıfır kutu veya ortam yok. Önceki gerçek ölçüm korunabilir.
+- Ham property okumaları checker’da optional. Hover/focus/keyboard gibi gerçek controller gözlemleri kendi üreticisinden gelir; ölçülmüş `false`/`0`, ölçülmemiş `none` ile karıştırılmaz. Pointer ve caret okuyucuları ilgili gözlem değişince yenilenir.
+- Ayıklama sıfır boyutlu bir öğenin taşan alt ağacını da hesaba katar. Tam yerleşim referansı geometri, CPU pikselleri, input hedefleri, bind, request ve diagnostic sonuçlarını karşılaştırır. Üç modlu maddeleşme oracle’ı ve tembel mount ayrı işlerdir.
+- Kurucunun kararları uygulandı: sekiz olay filtresinde düğme/phase açık yazılır; ortamsız kök `fill`/yüzde R7005 verir; yazılmamış aç/kapat alanı işlem yapmaz. `click` primary tanımıyla kalır. Sayısal sıfır katkısı, hazır renk/font/mode üretme izni değildir.
+- Katalog şemadan üretilir; farklı diagnostic ayrıntılarını birleştirme bütün kodlar için ortaktır. Yeni insan adımlarına eski `[X]` kabulü uygulanmaz. İki `editable` adı korunur; olası kilit adı yalnız kurucunun park ettiği bir sorudur.
+- 79 readout’un 54’ü desteklenir; kalan 25 kullanım R7403 ile bildirilir. Desteklenmeyen bir özellik sessiz bir sonuç üretmemelidir; bu sınır [mvp-subset.md](mvp-subset.md)’de tutulur.

@@ -246,8 +246,8 @@ Kaynaklar versiyonlu cell'lerdir:
 
 1. Bir transaction içindeki okuma o ana kadarki bütün yazımları görür. Handler değerleri her zaman güncel değerleri okur.
 2. Eager tüketiciler sadece check point'lerde çalışır. Hiçbir tüketici yarım uygulanmış bir transaction görmez.
-3. Built-in'ler event'lerinin handler'larından sonra çalışır ([06](06-behavior.md)). Handler değerleri bind leaf'leri ve interaction readout'larını event'ten önceki halleriyle görür.
-4. Layout readout'ları son layout pass'inin değerlerini tutar (§7.2).
+3. Built-in'ler event'lerinin handler'larından sonra çalışır ([06](06-behavior.md)). Handler, built-in'in değiştireceği bind leaf ve mantıksal etkileşim durumunu event'ten önceki haliyle görür. Fiziksel input gözlemleri (`interaction.keyboard.held`, `.modifiers`, `interaction.pointer.type`, `.pressure`, `.position(…)`, `.delta(…)`) ise dispatch'ten önce güncellenir; handler o input'un gerçek verisini okur. Pencere odağı kaybolduğunda held/modifier controller'ı ortam handler'larından önce temizlenir.
+4. Layout'un ürettiği readout'lar son layout pass'inin değerlerini tutar (§7.2). Layout'a bağımlı pointer/caret çağrıları ayrıca kendi gözlem üreticilerinin güncel sonucunu kullanır.
 
 ### 5.6 Clock
 
@@ -350,9 +350,9 @@ Bir frame'in layout phase'i en çok LAYOUT_PASSES pass'tir (§17). Her pass sır
 
 ### 7.2 Layout readout'ları
 
-1. Layout readout'ları (`data.schema`'da layout readout'u olarak işaretli olanlar, [schema/00](schema/00-model.md)) son layout pass'inin değerlerini tutar: bounds, extent'ler, clamp edilmiş scroll offset'leri, text metrikleri ve on-screen durumu.
+1. Yerleşimin ürettiği readout'lar son layout pass'inin değerlerini tutar: bounds, extent'ler, clamp edilmiş scroll offset'leri, text metrikleri ve on-screen durumu. `data.schema`'nın `layout` işareti koordinat dönüşümü gibi yerleşime bağımlı başka okumaları da kapsar ([schema/00](schema/00-model.md)); pointer/caret gözlemlerinin kendi üreticileri vardır.
 2. Bir thing şu dördü tuttuğunda **on screen**'dir: mount'ludur; effectively görünürdür; covered bir destination'da değildir; clip edilmiş bounds'u pencereyle pozitif bir alanda kesişir. Opacity önemli değildir.
-3. Bir thing'in ilk layout'undan önce readout'ları ölçülmemiştir ve `none` verir. Layout edilmeyen bir thing'in geometry readout'ları [schema/01](schema/01-geometry-layout.md)'dedir.
+3. Bir thing’in ilk layout’undan önce yerleşimin ürettiği geometry/metin/extent sonuçları ölçülmemiştir ve `none` verir. Fiziksel pointer gözlemleri koordinat temelini ayrıca gerektirir; hiç hareket olmamasının sıfır vektörü bu ölçümden bağımsızdır. Etkileşim readout’ları mevcut input controller’ının gerçek durumunu bildirir; örneğin hiçbir şey hovered değilken `false`, bir schema default’u değildir. Layout edilmeyen bir thing’in geometry readout’ları [schema/01](schema/01-geometry-layout.md)'dedir.
 4. Değişen bir layout readout'u, onu okuyan node'ları kirletir. Kirlenen property'ler sıradaki pass'in layout girdisidir.
 
 ### 7.3 Layout task

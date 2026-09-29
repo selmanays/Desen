@@ -20,6 +20,8 @@ use crate::schema::Leaf;
 use crate::value::{Color, Value};
 
 mod absence;
+mod controller_readouts;
+mod culling;
 mod depth;
 mod editing;
 mod geometry;
@@ -930,7 +932,11 @@ fn overflow_and_container_readouts() {
         (overflow.get("x"), overflow.get("y")),
         (Some(&Value::Boolean(true)), Some(&Value::Boolean(false)))
     );
-    assert_eq!(fake.readout(2, "appearance.overflow"), None, "the panel keeps its default");
+    assert_eq!(
+        fake.readout(2, "appearance.overflow"),
+        Some(pipeline::record(&[("x", Value::Boolean(false)), ("y", Value::Boolean(false))])),
+        "the measured panel does not overflow"
+    );
     // The root's content box: 400 minus 10 start padding, 300 minus 10 top padding.
     assert_eq!(fake.readout(3, "responsive.container.width"), Some(n(390.0)));
     assert_eq!(fake.readout(3, "responsive.container.height"), Some(n(290.0)));
@@ -1527,9 +1533,9 @@ fn canvas_app() -> (Engine, ThingId) {
     let engine = running_app(
         "thing app\n  geometry.size: fill\n  \
          state.local: { $offset: desen::Point = { x: 100, y: 100 }, $zoom = 1 }\n  \
-         interaction.keyboard.key(\"F2\"): [\n    set $zoom = 2,\n    set $offset = { x: 300, y: 300 },\n  ]\n  \
-         interaction.keyboard.key(\"F3\"): [\n    set $offset = { x: 100, y: 100 },\n    set $zoom = 1,\n  ]\n  \
-         interaction.keyboard.key(\"F4\"): set $zoom = 2\n\n  \
+         interaction.keyboard.key(\"F2\", press): [\n    set $zoom = 2,\n    set $offset = { x: 300, y: 300 },\n  ]\n  \
+         interaction.keyboard.key(\"F3\", press): [\n    set $offset = { x: 100, y: 100 },\n    set $zoom = 1,\n  ]\n  \
+         interaction.keyboard.key(\"F4\", press): set $zoom = 2\n\n  \
          thing canvas\n    geometry.size.width: 200\n    geometry.size.height: 200\n    \
          scroll.scrollable: true\n    scroll.axis: both\n    scroll.zoom.min: 0.25\n    scroll.zoom.max: 8\n    \
          scroll.offset: $offset\n    scroll.zoom.value: $zoom\n\n    \
@@ -1834,6 +1840,7 @@ fn culled_virtual_items_shape_their_text_when_they_enter_the_window() {
         for id in 3..103 {
             f.each(id, 1);
             f.set(id, "content.text.value", text(&format!("Row {id}")));
+            f.set(id, "appearance.clipping", Value::Boolean(true));
         }
     }
     let mut engine = running(&fake);
@@ -2106,7 +2113,7 @@ fn an_enter_commit_is_queued_behind_the_keys_emits() {
         "thing app\n  geometry.size: fill\n  events.custom: [note, ping]\n  \
          events.on.note: add \"note\" to $log\n  events.on.ping: [\n    increment $n,\n    emit ping,\n  ]\n  \
          state.local: { $log: list<text> = [], $n = 0 }\n\n  thing field\n    geometry.size.width: 200\n    \
-         input.type: line\n    interaction.keyboard.key(\"Enter\"): emit note\n    input.commit: [\n      \
+         input.type: line\n    interaction.keyboard.key(\"Enter\", press): emit note\n    input.commit: [\n      \
          add \"commit\" to $log,\n      emit ping,\n    ]\n\n  thing log\n    \
          content.text.value: join($log, \" \")\n\n  thing count\n    content.text.value: \"{$n}\"\n",
     );
@@ -2128,7 +2135,7 @@ fn a_leave_commit_is_queued_behind_the_keys_emits() {
     let mut engine = running_app(
         "thing app\n  geometry.size: fill\n  events.custom: [note]\n  events.on.note: add \"note\" to $log\n  \
          state.local: { $log: list<text> = [] }\n\n  thing field\n    geometry.size.width: 200\n    \
-         input.type: line\n    interaction.keyboard.key(\"Tab\"): emit note\n    \
+         input.type: line\n    interaction.keyboard.key(\"Tab\", press): emit note\n    \
          input.commit: add \"commit {event.cause}\" to $log\n\n  thing other\n    \
          geometry.size.width: 200\n    input.type: line\n\n  thing log\n    \
          content.text.value: join($log, \" \")\n",
@@ -2149,7 +2156,7 @@ fn a_press_that_takes_focus_drains_the_commits_emits_first() {
          state.local: { $log: list<text> = [] }\n\n  thing field\n    geometry.size.width: 200\n    \
          input.type: line\n    input.commit: [\n      add \"commit\" to $log,\n      emit note,\n    ]\n\n  \
          thing panel\n    geometry.size.width: 100\n    geometry.size.height: 40\n    \
-         interaction.pointer.press: add \"press\" to $log\n\n  thing log\n    \
+         interaction.pointer.press(none): add \"press\" to $log\n\n  thing log\n    \
          content.text.value: join($log, \" \")\n",
     );
     engine.send(key(3.0, 1, "Tab", false));
@@ -2170,7 +2177,7 @@ fn a_clipboard_chord_is_queued_and_its_default_follows_its_dispatch() {
         "thing app\n  geometry.size: fill\n  events.custom: [note]\n  events.on.note: add \"note\" to $log\n  \
          state.local: { $log: list<text> = [], $value = \"abc\", $locked = \"abc\" }\n\n  thing field\n    \
          geometry.size.width: 200\n    input.type: line\n    input.value: $value\n    \
-         interaction.keyboard.key(\"v\"): emit note\n    \
+         interaction.keyboard.key(\"v\", press): emit note\n    \
          manipulation.clipboard.paste: add \"paste {$value}\" to $log\n\n  thing locked\n    \
          geometry.size.width: 200\n    input.type: line\n    input.value: $locked\n    \
          manipulation.clipboard.paste: prevent\n\n  thing log\n    content.text.value: join($log, \" \")\n\n  \
@@ -2224,8 +2231,8 @@ fn focus_and_the_caret_move_one_way_edge_leaves() {
         "thing app\n  geometry.size: fill\n  state.local: { $at = 1 }\n\n  thing field\n    \
          geometry.size.width: 200\n    input.type: line\n    input.value: \"abcd\"\n    \
          interaction.focus.focused: $at < 0\n    input.selection: { start: $at, end: $at }\n    \
-         interaction.keyboard.key(\"Enter\"): set $at = 2\n\n  \
-         thing focused\n    content.text.value: @field.interaction.focus.focused ? \"yes\" : \"no\"\n\n  \
+         interaction.keyboard.key(\"Enter\", press): set $at = 2\n\n  \
+         thing focused\n    content.text.value: @field.interaction.focus.focused == true ? \"yes\" : \"no\"\n\n  \
          thing caret\n    content.text.value: \"{@field.input.selection.start}\"\n",
     );
     assert_eq!(shown(&mut engine, "focused"), text("no"));
@@ -2315,8 +2322,8 @@ fn a_press_that_releases_focus_and_the_caret_keeps_its_own_moves() {
          geometry.size.width: 200\n    input.type: line\n    input.value: \"abcd\"\n    \
          interaction.focus.focused: $pin ? false : none\n    \
          input.selection: $pin ? { start: 1, end: 1 } : none\n    \
-         interaction.pointer.press: set $pin = false\n\n  \
-         thing focused\n    content.text.value: @field.interaction.focus.focused ? \"yes\" : \"no\"\n\n  \
+         interaction.pointer.press(none): set $pin = false\n\n  \
+         thing focused\n    content.text.value: @field.interaction.focus.focused == true ? \"yes\" : \"no\"\n\n  \
          thing caret\n    content.text.value: \"{@field.input.selection.start}\"\n",
     );
     assert_eq!(shown(&mut engine, "focused"), text("no"));

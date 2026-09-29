@@ -81,8 +81,7 @@ fn a_running_package_reads_its_own_files() {
     assert!(h.diagnostics().is_empty());
 }
 
-/// A runtime that was not loaded from an archive has no files to read: the
-/// readout's default.
+/// A runtime not loaded from an archive reports its empty file collection.
 #[test]
 fn a_runtime_without_an_archive_reads_no_files() {
     let package = package(

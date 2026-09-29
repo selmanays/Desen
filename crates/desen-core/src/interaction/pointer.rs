@@ -335,7 +335,7 @@ impl<I: Copy + PartialEq> PointerMachine<I> {
         slop * slop
     }
 
-    fn pressure(input: &PointerInput) -> f32 {
+    pub(crate) fn pressure(input: &PointerInput) -> f32 {
         match input.pointer_type {
             PointerType::Mouse => {
                 if input.buttons.is_empty() {

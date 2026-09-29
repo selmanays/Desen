@@ -569,7 +569,9 @@ fn entries_keep_the_assignable_rows() {
     let id = |kind: &str, id: &str| got.iter().any(|(k, i, _)| k == kind && i == id);
     assert!(id("key", "events.on.<custom-event>") && !id("line", "events.on"));
     assert!(id("key", "logic.when(<condition>[, changes])"));
-    assert!(id("line", "interaction.keyboard.key") && id("key", "interaction.keyboard.key(<name>, <phase>)"));
+    assert!(
+        !id("line", "interaction.keyboard.key") && id("key", "interaction.keyboard.key(<name>, <phase>)")
+    );
     assert!(
         !id("line", "interaction.keyboard.shortcut") && id("key", "interaction.keyboard.shortcut(<chord>)")
     );

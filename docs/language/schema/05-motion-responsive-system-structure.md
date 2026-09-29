@@ -165,8 +165,8 @@ Bu alan shell'in verdiği ortamın readout'larıdır ve herhangi bir thing üzer
 | `responsive.viewport.height` | readout | `number` | `none` | read | `global`. The viewport's height. |
 | `responsive.viewport.safe-area` | readout | `{ top: number, right: number, bottom: number, left: number }` | `none` | read | `global`. The insets covered by system UI: a notch, a status bar, a home indicator. The edges are physical. |
 | `responsive.container` | group | — | — | — | The space the parent offers: the parent's content box, or the viewport for a screen or layer root. Reading it in a line that affects layout can cause layout feedback ([07-runtime](../07-runtime.md) §7.5). |
-| `responsive.container.width` | readout | `number` | `none` | read | `layout`. The container's width. |
-| `responsive.container.height` | readout | `number` | `none` | read | `layout`. The container's height. |
+| `responsive.container.width` | readout | `number?` | `none` | read | `layout`. The container's width. |
+| `responsive.container.height` | readout | `number?` | `none` | read | `layout`. The container's height. |
 | `responsive.orientation` | readout | `portrait \| landscape` | `none` | read | `global`. `portrait` if the viewport is at least as tall as it is wide. |
 | `responsive.density` | readout | `number` | `none` | read | `global`. Device pixels per px; like 1, 2 or 3. |
 | `responsive.pointer` | readout | `coarse \| fine \| no-pointer` | `none` | read | `global`. The accuracy of the primary pointing device, like the CSS `pointer` feature: `coarse` for a touchscreen; `fine` for a mouse, trackpad or pen; `no-pointer` if there is none. |
@@ -421,7 +421,7 @@ thing attach
 | `lifecycle.appear` | handler | `action \| list<action>` | — | actions | payload none; bubbles no; builtins —; activation inherit. After a layout in which the thing comes on screen: it is mounted, effectively visible, not in a covered destination, and its clipped bounds intersect the window in a positive area; opacity does not matter. |
 | `lifecycle.disappear` | handler | `action \| list<action>` | — | actions | payload none; bubbles no; builtins —; activation inherit. When a thing that has appeared stops being on screen: right before `destroy` if it unmounts while on screen, in the task where its exit starts if it is hidden (M4). |
 | `lifecycle.update` | handler | `action \| list<action>` | — | actions | payload none; bubbles no; builtins —; activation inherit. After a layout that changes the thing's border-box size or its position in its parent's space; never after the first layout, at most once per frame. The new geometry is read with `self.geometry.space.bounds(…)`. |
-| `lifecycle.suspend` | handler | `action \| list<action>` | — | key `end`; actions | arguments `(phase: start \| end = start)`; payload none; bubbles no; builtins —; activation inherit. `start` when the app goes to the background or its window is hidden, `end` when it comes back; broadcast in tree pre-order to every mounted thing whose key matches. While suspended, timers keep their schedules and missed ticks are not replayed. |
+| `lifecycle.suspend` | handler | `action \| list<action>` | — | key enum start, end; actions | arguments `(phase: start \| end)`; payload none; bubbles no; builtins —; activation inherit. `start` when the app goes to the background or its window is hidden, `end` when it comes back; broadcast in tree pre-order to every mounted thing whose key matches. While suspended, timers keep their schedules and missed ticks are not replayed. |
 | `lifecycle.destroy` | handler | `action \| list<action>` | — | actions | payload none; bubbles no; builtins —; activation inherit. When the thing leaves the tree: its `existence.mounted` becomes false, its `each` element goes away, its parent is destroyed or its layer closes. Children run before parents; after the thing's timers have stopped, its data sources have been cancelled and its handle subscriptions have been detached. Writes to the states of things destroyed in the same pass are discarded; other writes and effects apply, and `emit` reaches the ancestors that stay mounted. Then an exit plays on a ghost (M4). |
 
 ### Kurallar
@@ -430,7 +430,7 @@ thing attach
 - Bubble etmezler ve capture phase'leri yoktur: `events.capture.lifecycle.*` D3703'tür. `events.listen.x.lifecycle.*` listener'ları x'in event'ini x'in kendi key'lerinden hemen sonra alır.
 - Değerlerinde `stop` D3701, `prevent` D3702'dir; `event` okumak D2309'dur.
 - Çalıştıkları task'ın gesture chain'ine aittirler. Bir input'un mount ya da unmount ettiği thing'in `create`, `mount`, unmount sırasındaki `disappear` ve `destroy` handler'ları o input'un chain'indedir. Layout task'larında çalışan `appear`, `update` ve `disappear` ile ortam task'ında çalışan `suspend` bir chain'de değildir.
-- `lifecycle.suspend(start)` yazmak D3706 uyarısıdır; editor `lifecycle.suspend` yazar.
+- `lifecycle.suspend` phase'i zorunludur: `lifecycle.suspend(start)` veya `lifecycle.suspend(end)` açık yazılır; bu argument silinmez.
 - Bir instance root'unda template layer'ının key'i önce, instance layer'ınınki sonra çalışır ([03-things](../03-things.md) §5).
 - Mount ve unmount adımları, sıraları ve zamanlamaları [07-runtime](../07-runtime.md)'dedir.
 
@@ -499,7 +499,7 @@ Kodların tanımı [10-diagnostics](../10-diagnostics.md)'tedir. Bu alanlarda ş
 | D3701 | Bir lifecycle ya da assistive action key'inin değerinde `stop`. |
 | D3702 | Bir lifecycle key'inin, `accessibility.actions.invoke`'un, `structure.package.invoked`'un ya da `structure.package.requested`'ın değerinde `prevent`. |
 | D3703 | Bir lifecycle ya da assistive action event'iyle `events.capture.`. |
-| D3706 | `lifecycle.suspend(start)` (uyarı). |
+| D2701 | `lifecycle.suspend` phase argument'ının yazılmaması. |
 | D5001 | Sabit bir relation `@{}`'sinin id'sini package'ta hiçbir thing taşımıyor (A6, uyarı). |
 | D5002 | Accessible name'i olmayan focusable ya da interactive bir thing (A7). |
 | D5003 | `accessibility.relations.controls`'u olmayan bir `tab`. |

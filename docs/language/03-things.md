@@ -47,7 +47,7 @@ Screen ve template birbirini dışlar; child thing bu iki rolü taşıyamaz. Pag
 
 ### 2.1 Tanım
 
-1. Template, `structure.template: true` taşıyan thing'dir. `structure.template` bir `boolean` leaf'tir, default'u `false`'tur.
+1. Template, `structure.template: true` taşıyan thing'dir. `structure.template` bir `boolean` leaf’tir; yokken ham değeri `none` kalır ve template rolü vermez.
 2. Template bağımsız bir thing veya thing bileşimidir. `templates/<name>.dsn` tam bir root taşır; root'un adı dosya adıdır ve `structure.template: true` zorunludur (D3013). Tanım page'e ait değildir; page veya başka bir template onu `structure.instance` ile tekrar kullanır. Aynı thing `structure.screen: true` taşımaz.
 3. `structure.template` static bir leaf'tir: değeri `true` ya da `false` literal'idir. Başka bir değer ve `structure.spread` girişi D2110'dur ([schema/00](schema/00-model.md)).
 4. Template tanımlandığı yerde mount edilmez ve çizilmez; sadece instance'ları aracılığıyla var olur. Editor onu ayrı template çalışma alanında örnekleriyle çizer (§6). Bu çalışma alanı belgeye bir page veya root eklemez ([08](08-document-editor.md) §8.2).
@@ -519,7 +519,7 @@ thing tool
 
 ## 9. `structure.spread`
 
-1. `structure.spread` bir `map<any>` leaf'idir, default'u `{}`'dir. Key'leri tam, noktalı path'lerdir; değerleri bu path'lere uygulanır. Editor'ün canvas'ı bir belgeyi bununla çizer.
+1. `structure.spread` bir `map<any>` leaf’idir; yokken `none` kalır ve hiçbir property uygulamaz. Key'leri tam, noktalı path'lerdir; değerleri bu path'lere uygulanır. Editor'ün canvas'ı bir belgeyi bununla çizer.
 2. Uygulanan key'ler: leaf, mode group, alias ve shorthand'i olan group path'leri. Group ve alias key'leri kapsadıkları leaf'lere açılır ve coverage kuralı geçerlidir ([schema/00](schema/00-model.md)).
 3. Uygulanmayan key'ler ve değerler:
    - bilinmeyen path'ler, `structure.*`, `existence.mounted`, readout'lar, handler ve declaration key'leri, construct'lar, alternative'ler ve shorthand'siz group'lar;
@@ -638,7 +638,7 @@ thing tag
 
 ## 12. Screen'ler
 
-1. Screen, bir page'in `structure.screen: true` taşıyan üst düzey thing'idir. Property static bir boolean'dır, default'u false'tur. Screen'in adı page'in adından bağımsızdır. `navigate` ile navigation stack'ine bir destination olarak, `open` ile bir overlay layer'ı olarak mount edilir. Stack'te ya da layer'ında kaldığı sürece mount'lu kalır ([07](07-runtime.md)).
+1. Screen, bir page'in `structure.screen: true` taşıyan üst düzey thing'idir. Property static bir boolean’dır; yokken `none` kalır ve screen rolü vermez. Screen'in adı page'in adından bağımsızdır. `navigate` ile navigation stack'ine bir destination olarak, `open` ile bir overlay layer'ı olarak mount edilir. Stack'te ya da layer'ında kaldığı sürece mount'lu kalır ([07](07-runtime.md)).
 2. Screen instance edilemez (D3014). Sadece screen'ler navigation destination'ı olur; template'ler olmaz.
 3. Screen parameter'ları `structure.parameters` ile tanımlanır ve şunlardan dolar:
    - `navigate NAME { … }` ve `open NAME { … }` record'u ([06](06-behavior.md));

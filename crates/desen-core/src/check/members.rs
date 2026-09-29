@@ -25,6 +25,16 @@ pub(crate) fn payload_of(entry: &SchemaEntry) -> EventTy {
     }
 }
 
+/// The compiler shares the checker's literal, arity, type and format rules
+/// before attaching an event key from an editable document (08 §11.1).
+pub(crate) fn valid_filter_arguments(entry: &SchemaEntry, args: &[Value]) -> bool {
+    let types = super::env::PackageTypes::new();
+    let text = super::locate::TextMap::empty();
+    let mut checker = Checker::new(None, &types, &text);
+    checker.filters(entry, args, &Member::new(Value::None));
+    !checker.out.iter().any(crate::diag::Diagnostic::is_error)
+}
+
 /// Whether a value is a constant (05 §5.9): literals, names, `var()`,
 /// constant lists and records, and calls of constants.
 pub(crate) fn is_constant(value: &Value, calls: bool) -> bool {

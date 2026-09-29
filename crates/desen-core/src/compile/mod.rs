@@ -44,6 +44,7 @@ use crate::value::Value;
 
 pub use leaves::{LeafSources, Source, spread_reaches};
 pub use names::NamePath;
+pub(crate) use support::{UNSUPPORTED_TRANSFORM_LEAVES, supports_readout};
 pub use types::ProgramTypes;
 
 /// A definition: one `thing` of one file.
@@ -386,15 +387,17 @@ impl Program {
     /// Lowers a package document. A construct this engine build does not
     /// implement or a missing entry screen stops it.
     pub fn new(package: &Package) -> Result<Program, CompileError> {
-        let unimplemented = support::unimplemented(package);
+        let package = crate::syntax::normal::normalize_package(package);
+        let typing = crate::check::type_package(&package);
+        let unimplemented = support::unimplemented(&package, &typing);
         if !unimplemented.is_empty() {
             return Err(CompileError::Unimplemented(unimplemented));
         }
-        let mut program = Program::lower(package, &[]);
+        let mut program = Program::lower(&package, &[]);
         if program.entry.is_none() {
             return Err(CompileError::NoEntry);
         }
-        program.finish(package, &[]);
+        program.finish(&[], typing);
         Ok(program)
     }
 
@@ -408,7 +411,7 @@ impl Program {
     /// dependency of `ui` (08 §9.1 item 2, 02 §6.2 item 1).
     pub fn for_canvas(package: &Package, dependencies: &[(String, Package)]) -> Program {
         let mut program = Program::lower(package, dependencies);
-        program.finish(package, dependencies);
+        program.finish(dependencies, crate::check::type_package(package));
         program.empty_broken_instances();
         program
     }
@@ -510,10 +513,9 @@ impl Program {
 
     /// Static name resolution and what depends on the checker's typing:
     /// the package's own, and each dependency's for its templates.
-    fn finish(&mut self, package: &Package, dependencies: &[(String, Package)]) {
+    fn finish(&mut self, dependencies: &[(String, Package)], typing: Typing) {
         self.names = names::NameCache::build(self);
         self.resolve_events();
-        let typing = crate::check::type_package(package);
         self.resolve_default_keys(&typing, None);
         self.resolve_conditions(&typing, None);
         let mut statics = typing.into_statics();
@@ -1103,23 +1105,24 @@ fn key_arguments(text: &str) -> Option<Vec<Value>> {
     }
 }
 
-/// An event key's filters: the written arguments, then the defaults of the
-/// rest (06 §3.2 item 3).
-fn filters(entry: &schema::SchemaEntry, args: &str) -> Vec<(Rc<str>, Value)> {
-    let written = match args.strip_prefix('(').and_then(|a| a.strip_suffix(')')) {
-        Some(inner) => key_arguments(inner).unwrap_or_default(),
-        None => Vec::new(),
-    };
+/// Only valid authored filters attach to a handler (06 §3.2, 08 §11.1).
+fn filters(entry: &schema::SchemaEntry, args: &str) -> Option<Vec<(Rc<str>, Value)>> {
+    let written =
+        if args.is_empty() { Vec::new() } else { key_arguments(args.strip_prefix('(')?.strip_suffix(')')?)? };
+    if !crate::check::valid_filter_arguments(entry, &written) {
+        return None;
+    }
     entry
         .arguments
         .iter()
         .enumerate()
         .map(|(i, arg)| {
-            let value = written
-                .get(i)
-                .cloned()
-                .unwrap_or_else(|| crate::syntax::parse_expr(arg.default).unwrap_or(Value::None));
-            (Rc::from(arg.name), value)
+            let value = match written.get(i) {
+                Some(value) => value.clone(),
+                None if !arg.required => crate::syntax::parse_expr(arg.default).ok()?,
+                None => return None,
+            };
+            Some((Rc::from(arg.name), value))
         })
         .collect()
 }
@@ -1132,7 +1135,7 @@ fn capture_target(rest: &str) -> Option<CaptureTarget> {
     if !entry.is_event() {
         return None;
     }
-    Some(CaptureTarget::Event { path: entry.path, filters: filters(entry, args) })
+    Some(CaptureTarget::Event { path: entry.path, filters: filters(entry, args)? })
 }
 
 /// Parses a handler key (06 §3.1, 01 §6.12).
@@ -1158,7 +1161,9 @@ fn handler_kind(key: &str) -> Option<HandlerKind> {
             Some(HandlerKind::When { test, changes })
         }
         "network.stream" | "network.response" => Some(HandlerKind::Handle { path: entry.path }),
-        _ if entry.is_event() => Some(HandlerKind::Event { path: entry.path, filters: filters(entry, rest) }),
+        _ if entry.is_event() => {
+            Some(HandlerKind::Event { path: entry.path, filters: filters(entry, rest)? })
+        }
         _ => None,
     }
 }

@@ -56,7 +56,7 @@ fn relationships_follow_resolved_design_sources_and_clear_after_a_state_change()
   appearance.border.color: $paint
   structure.spread: { appearance.border.style: solid, appearance.border.alignment: inside }
   state.local: { $paint: color? }
-  interaction.keyboard.key("Enter"): set $paint = #FF0000
+  interaction.keyboard.key("Enter", press): set $paint = #FF0000
 "##,
     );
     assert!(

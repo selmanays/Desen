@@ -389,7 +389,7 @@ path     = NAME "." NAME { "." NAME } ;
 
 1. Bir thing gövdesinde sadece üç tür satır vardır: argument satırları, property satırları ve child `thing` satırları. Blok, `if`, `else`, `when`, `on` ya da `slot` yoktur (§7.3).
 2. Argument satırı sadece `structure.instance` taşıyan bir thing'de geçerlidir. Bu bir checker kuralıdır (D3009); argument'ların anlamı [03-things.md](03-things.md)'dedir.
-3. Appearance, davranış, trigger, state, data ve structure'ın hepsi property satırıdır. Bir key argument listesiyle bitebilir: `interaction.keyboard.key("Enter")`, `logic.when($count > 9)`.
+3. Appearance, davranış, trigger, state, data ve structure'ın hepsi property satırıdır. Bir key argument listesiyle bitebilir: `interaction.keyboard.key("Enter", press)`, `logic.when($count > 9)`.
 4. Parser satırları her sırada kabul eder. Argument'lar, property'ler ve child'lar belgede ayrı yerlerde tutulur; canonical sıra [08-document-editor.md](08-document-editor.md)'dedir.
 
 `pages/drafts.dsn`:
@@ -638,8 +638,8 @@ handle-key  = ( "network.stream" | "network.response" ) "(" VAR ")" ;
 ```
 interaction.keyboard.key("Space", release): set $held = false
 logic.when($count > 9): set $count = 0
-events.listen.list.interaction.pointer.press: set $moving = true
-events.capture.interaction.pointer.press: if $locked then stop
+events.listen.list.interaction.pointer.press(primary): set $moving = true
+events.capture.interaction.pointer.press(primary): if $locked then stop
 network.response($generation): set $generation = none
 ```
 
@@ -756,7 +756,7 @@ Parser `toggle`'dan sonra bir `sum` okur. Arkasından `in` gelirse bir lvalue ok
 ### 7.13 Key metni ve tekrar eden key'ler
 
 1. **Canonical key metni.** Parser her property key'ini canonical key metni olarak saklar: path; key'in argument'ları varsa `(`, her argument'ın, şekli ne olursa olsun tek satırlık canonical metni `, ` ile birleşmiş olarak, ve `)`. `logic.when($x>5)` `logic.when($x > 5)` olarak saklanır ve yazılır. Bir ifadenin canonical metni [08-document-editor.md](08-document-editor.md)'dedir.
-2. **Kimlik.** Bir thing içinde bir key canonical metnidir. Farklı argument'lar farklı key'ler yapar: `interaction.keyboard.key("Enter")` ve `interaction.keyboard.key("Space", release)` iki key'dir.
+2. **Kimlik.** Bir thing içinde bir key canonical metnidir. Farklı argument'lar farklı key'ler yapar: `interaction.keyboard.key("Enter", press)` ve `interaction.keyboard.key("Space", release)` iki key'dir.
 3. **Key'de hole yok.** Bir key argument'ında herhangi bir yerde `?` D0102'dir. Boş bir argument listesi `()` de D0102'dir.
 4. **Tekrar eden key'ler.** Belge bir map'te aynı key'i iki kez tutamaz, bu yüzden şunlar D0106'dır:
    - bir thing'de aynı argument adı ya da aynı canonical property key'i iki kez;

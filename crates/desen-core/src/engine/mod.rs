@@ -324,7 +324,14 @@ impl Engine {
         let mut task = TaskOut::default();
         let scrolled = {
             let Some(env) = self.environment.as_ref() else { return };
-            let mut cx = Cx { program: &mut *self.program, pipeline: &self.pipeline, env, t, out: &mut task };
+            let mut cx = Cx {
+                program: &mut *self.program,
+                pipeline: &self.pipeline,
+                live: self.pipeline.live,
+                env,
+                t,
+                out: &mut task,
+            };
             self.input.autoscroll(&mut cx)
         };
         self.finish_task(task, t, out);
@@ -366,9 +373,14 @@ impl Engine {
         let same = version.is_some() && self.drawn == Some((version, editing.clone()));
         let paint =
             report.passes > 0 || animating || self.repaint || (self.dirty || caret_due.is_some()) && !same;
+        let mut observation_changed = false;
         if paint {
             self.repaint = false;
+            let caret = self.pipeline.live.caret;
             out.frame = self.pipeline.draw(&mut *self.program, &view, t, editing.as_ref());
+            if caret != self.pipeline.live.caret {
+                observation_changed = self.program.mark_readout_changed("input.caret.bounds");
+            }
         }
         // The semantics diff of the same layout (09 §5.9). It reads leaves,
         // so the paint is remembered with the scene version after it.
@@ -388,8 +400,15 @@ impl Engine {
         let mut task = TaskOut::default();
         let ran = {
             let Some(env) = self.environment.as_ref() else { return };
-            let mut cx = Cx { program: &mut *self.program, pipeline: &self.pipeline, env, t, out: &mut task };
-            self.input.after_paint(&mut cx)
+            let mut cx = Cx {
+                program: &mut *self.program,
+                pipeline: &self.pipeline,
+                live: self.pipeline.live,
+                env,
+                t,
+                out: &mut task,
+            };
+            self.input.after_paint(&mut cx, observation_changed)
         };
         self.finish_task(task, t, out);
         if ran {
@@ -455,6 +474,7 @@ impl Engine {
                 self.environment = Some(launch.environment.clone());
                 self.cursors = launch.cursors.clone();
                 self.input.environment(&launch.environment);
+                self.input.observe(&mut self.pipeline.observed, Some(launch.environment.os));
                 self.phase = Phase::Launched;
                 let effects = self.program.launch(&self.pipeline.geometry(), &launch, t);
                 out.requests.extend(
@@ -473,8 +493,14 @@ impl Engine {
                 let mut task = TaskOut::default();
                 {
                     let Some(env) = self.environment.as_ref() else { return };
-                    let mut cx =
-                        Cx { program: &mut *self.program, pipeline: &self.pipeline, env, t, out: &mut task };
+                    let mut cx = Cx {
+                        program: &mut *self.program,
+                        pipeline: &self.pipeline,
+                        live: self.pipeline.live,
+                        env,
+                        t,
+                        out: &mut task,
+                    };
                     self.input.environment_task(&mut cx, &update);
                 }
                 self.finish_task(task, t, out);
@@ -489,6 +515,7 @@ impl Engine {
                         let mut cx = Cx {
                             program: &mut *self.program,
                             pipeline: &self.pipeline,
+                            live: self.pipeline.live,
                             env,
                             t,
                             out: &mut task,
@@ -503,8 +530,14 @@ impl Engine {
                 let mut task = TaskOut::default();
                 {
                     let Some(env) = self.environment.as_ref() else { return };
-                    let mut cx =
-                        Cx { program: &mut *self.program, pipeline: &self.pipeline, env, t, out: &mut task };
+                    let mut cx = Cx {
+                        program: &mut *self.program,
+                        pipeline: &self.pipeline,
+                        live: self.pipeline.live,
+                        env,
+                        t,
+                        out: &mut task,
+                    };
                     match &input.kind {
                         InputKind::Pointer(pointer) => self.input.pointer_input(&mut cx, pointer),
                         InputKind::Wheel(wheel) => self.input.wheel_input(&mut cx, wheel),
@@ -535,9 +568,10 @@ impl Engine {
 
     /// Takes a task's requests, diagnostics and scroll changes.
     fn finish_task(&mut self, task: TaskOut, t: f64, out: &mut TickOutput) {
+        self.input.observe(&mut self.pipeline.observed, self.environment.as_ref().map(|env| env.os));
         let (pointer, delta) = self.input.pointer_state();
         self.pipeline.live.pointer = pointer.map(|p| Point::new(f64::from(p.x), f64::from(p.y)));
-        self.pipeline.live.pointer_delta = Point::new(f64::from(delta.x), f64::from(delta.y));
+        self.pipeline.live.pointer_delta = delta;
         out.requests.extend(task.requests);
         self.diagnostics.extend(task.diagnostics);
         if let Some(strip) = task.strip {

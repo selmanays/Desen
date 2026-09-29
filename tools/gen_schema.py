@@ -588,6 +588,7 @@ def map_rows(rows, functions, conventions):
             "animatable": None,
             "frame": "frame" in tags.flags,
             "layout": "layout" in tags.flags,
+            "global": "global" in tags.flags,
             "range": None,
             "key": None, "arguments": [], "payload": None, "bubbles": False, "builtins": [],
             "activation": "no",
@@ -601,6 +602,8 @@ def map_rows(rows, functions, conventions):
             "meaning": tags.meaning(),
             "tags": tags,
         }
+        if e["global"] and cls != "readout":
+            fail(row.where, "the `global` tag is only valid on a readout")
         if "eff" in tags.flags:
             e["runtime"] = "effective"
         if "no-read" in tags.flags:
@@ -877,14 +880,15 @@ def render(entries):
     ]
     lines += [f"    ({rs(e['path'])}, {e['index']})," for e in sorted(entries, key=lambda e: e["path"].encode())]
     lines += ["];", ""]
+    lines += ["/// Package-wide readouts marked `global` in the schema.", "pub(super) static GLOBAL_READOUTS: &[&str] = &["]
+    lines += [f"    {rs(e['path'])}," for e in sorted(entries, key=lambda e: e["path"].encode()) if e["global"]]
+    lines += ["];", ""]
     return "\n".join(lines)
 
 
-def main():
-    args = sys.argv[1:]
-    docs = os.path.join(ROOT, "docs")
-    if "--docs" in args:
-        docs = args[args.index("--docs") + 1]
+def load_schema(docs):
+    """The validated ontology model, shared by generated code and documentation."""
+    errors.clear()
     model = read(os.path.join(docs, "language/schema/00-model.md"))
     interaction = read(os.path.join(docs, "language/schema/03-interaction-input.md"))
     l05 = read(os.path.join(docs, "language/05-expressions-types-functions.md"))
@@ -900,6 +904,15 @@ def main():
         sys.exit("gen_schema: cannot map the spec:\n  " + "\n  ".join(errors))
     if len(entries) > 0xFFFF:
         sys.exit("gen_schema: too many entries for u16 indices")
+    return entries, by_path
+
+
+def main():
+    args = sys.argv[1:]
+    docs = os.path.join(ROOT, "docs")
+    if "--docs" in args:
+        docs = args[args.index("--docs") + 1]
+    entries, _ = load_schema(docs)
     text = render(entries)
     if "--check" in args:
         current = read(OUT) if os.path.exists(OUT) else ""

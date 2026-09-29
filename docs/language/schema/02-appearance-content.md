@@ -118,7 +118,7 @@ Kenarlar ve köşeler mantıksaldır ([00-model](00-model.md) §7.6): `start` ve
 
 | path | class | type | default | options | notes |
 |---|---|---|---|---|---|
-| `appearance.overflow` | readout | `{ x: boolean, y: boolean }` | `none` | read | `layout`. Whether the content or any in-flow or absolute child reaches beyond the content box on each axis, clipped or not (PA6). |
+| `appearance.overflow` | readout | `({ x: boolean, y: boolean })?` | `none` | read | `layout`. Whether the content or any in-flow or absolute child reaches beyond the content box on each axis, clipped or not (PA6). |
 
 ### Appearance alanları
 
@@ -273,8 +273,8 @@ Embedded content her core katmanının üstünde shell tarafından birleştirili
 | `content.text.wrapping` | leaf | `words \| characters \| off` | `none` | enum words, characters, off | TX9. |
 | `content.text.max-lines` | leaf | `number?` | `none` | steps 1, 2, 3, 4, 5, 6, 8, 10; token number | `range integer ≥ 1`. At most this many lines are visible (TX10). |
 | `content.text.overflow` | leaf | `visible \| clip \| ellipsis \| middle-ellipsis` | `none` | enum visible, clip, ellipsis, middle-ellipsis | TX10. |
-| `content.text.truncated` | readout | `boolean` | `none` | read | `layout`. True while `overflow` cuts or shortens the text. |
-| `content.text.metrics` | readout | `TextMetrics` | `none` | read | `layout`. The visible lines (TX11). |
+| `content.text.truncated` | readout | `boolean?` | `none` | read | `layout`. True while `overflow` cuts or shortens the text. |
+| `content.text.metrics` | readout | `TextMetrics?` | `none` | read | `layout`. The visible lines (TX11). |
 | `content.text.selection` | group | — | — | bool | shorthand `boolean` → `enabled`. End-user selection of displayed text (TX13). Not a behavior group: `scope` acts on containers and `color` on text inputs, whatever `enabled` is. |
 | `content.text.selection.enabled` | leaf | `boolean` | `none` | bool | `no-anim`. conventions C18. The thing's displayed text can be selected and copied. |
 | `content.text.selection.color` | leaf | `color` | `none` | token color | The highlight behind the thing's selected graphemes: its part of the window selection, and its own selection when it is a text input (TX13, TX14). |

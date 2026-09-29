@@ -165,6 +165,12 @@ pub fn layout_style(
     text: bool,
     children: bool,
 ) -> Option<Style> {
+    for leaf in crate::compile::UNSUPPORTED_TRANSFORM_LEAVES {
+        if !matches!(leaves.leaf(leaf), Value::None) {
+            leaves.unsupported(&format!("the authored {}", leaf.path()));
+            return None;
+        }
+    }
     let layout = !children || required(leaves, "layout");
     let mut style = Style::DEFAULT;
     style.visible = !matches!(leaves.leaf(leaf!("existence.visible")), Value::Boolean(false));
@@ -269,6 +275,22 @@ pub fn layout_style(
     }
     style.text_input = matches!(symbol(&leaves.leaf(leaf!("input.type"))), Some("line" | "multiline"));
     style.content = if text || style.text_input { Content::Text } else { Content::None };
+    // Culling needs a bound on actual paint, including ink outside the
+    // layout box. Unbounded ink keeps the item until an ancestor clips it.
+    let clipped_ink = style.clipping
+        || style.text_input
+        || matches!(symbol(&leaves.leaf(leaf!("content.text.overflow"))), Some("clip" | "ellipsis"));
+    let outside_border =
+        matches!(symbol(&leaves.leaf(leaf!("appearance.border.alignment"))), Some("center" | "outside"))
+            && [
+                leaf!("appearance.border.width.top"),
+                leaf!("appearance.border.width.end"),
+                leaf!("appearance.border.width.bottom"),
+                leaf!("appearance.border.width.start"),
+            ]
+            .iter()
+            .any(|&leaf| length(&leaves.leaf(leaf)).is_some_and(|width| width.px > 0.0));
+    style.paint_contained = (!text || clipped_ink) && !outside_border;
     Some(style)
 }
 

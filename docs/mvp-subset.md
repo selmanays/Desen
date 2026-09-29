@@ -168,7 +168,7 @@ Playground'un yazdığı ve okuduğu path'ler, domain'e göre:
 **Scroll ve zoom** ([schema/03](language/schema/03-interaction-input.md) S1–S9, S12, S13):
 - Scroller, offset, clip, wheel yönlendirme, shift+wheel, scrollbar; `unbounded` pan ve bir nokta etrafında zoom (S6); virtualization (S7); scroll tuşları (S9); anchoring (S13).
 - Canvas'ta wheel ve iki parmak pan, ctrl+wheel zoom; web'de pinch ctrl+wheel olarak gelir ([09](language/09-engine-publish-security.md) §4.4). Trackpad momentum'u tarayıcının sıradan wheel input'ları olarak gelir ve wheel scroll'u kenarda durur ([09](language/09-engine-publish-security.md) §4.4 madde 3; C14, Platform hissi).
-- Bilinen sınır: virtualization (S7) ekran dışındaki öğelerin yerleşimini ve çizimini atlar ama onları kurmayı atlamaz; mount edilen her thing iş yapar ([performance.md](performance.md) Neden). Bu yüzden playground'un `in-use` örneğinde seçim yoktur: seçimle çizilen Properties paneli yaklaşık 1.230 thing mount ediyor, seçim değişimi ve commit zamanlama kapılarını aşıyordu ([mvp.md](mvp.md), Açılış). Mimari çözüm her scroller'da ayıklamadır ([performance.md](performance.md) yol haritası, adım 4); o gelince seçili hal geri gelir.
+- Bilinen sınır: virtualization (S7) ekran dışındaki öğelerin yerleşimini ve çizimini atlar ama onları kurmayı atlamaz; mount edilen her thing iş yapar ([performance.md](performance.md) Neden). Bu yüzden playground'un `in-use` örneğinde seçim yoktur: seçimle çizilen Properties paneli yaklaşık 1.230 thing mount ediyor, seçim değişimi ve commit zamanlama kapılarını aşıyordu ([mvp.md](mvp.md), Açılış). Her scroller artık otomatik ayıklar; büyük Properties ağacının mount maliyeti sürer. Seçili hal, [performance.md](performance.md)’deki tembel mount çalışması ve zamanlama kapıları tamamlanınca geri gelir.
 
 **Canvas'ta isabet ve seçim:**
 - Playground isabeti kendisi bulur ([08](language/08-document-editor.md) §9.4): canvas node'larının pre-order'ının tersi, `geometry.space.bounds(viewport)` ve effective `existence.visible`; tasarımın kendi `interaction.pointer.passthrough`'u true olan node'lar atlanır, child'ları atlanmaz; sonra seviye ve kapsam (madde 2–3). Engine scroll offset'i ve zoom'dan geçen settled geometry'yi ([schema/00](language/schema/00-model.md) §10 madde 6–7) ve `@{}` id index'ini ([05](language/05-expressions-types-functions.md) §6.5) sağlar.
@@ -200,9 +200,22 @@ Seçilen font ailesi bu build'in desteklediği `sans` veya `mono` değilse çizi
 - Bu engine'in gerçeklemediği bir yapıyı kendi kodunda kullanan package load'da reddedilir: her kullanım konumuyla R7403'tür, `load-result`'ın sebebi `engine`'dir ([09](language/09-engine-publish-security.md) §7.3). `desen check` aynı kullanımları bildirir. Bu yapılar:
   - `focus`, `scroll`, `navigate`, `open`, `close`, `copy`, `invoke`, `cancel`, `reload`, `undo`, `redo`, `after`, `every`, `debounce` ve `throttle` action'ları;
   - `data.binding` ve `state.history` key'leri ve manifest'in `uses` item'ı;
+  - `geometry.transform` leaf'leri ve bunları kapsayan shorthand key'leri; açık `none` satırı da bu build'de desteklenmeyen key kullanımıdır. Spread ile runtime'da gelen `none` dışındaki transform değerleri mevcut R7403 diagnostic kanalından bildirilir; thing'in projection'ı üretilmez. Property'ler ve editor belgesindeki değerleri korunur; `for_canvas` derlemesi load kısıtını uygulamaz.
   - `lower`, `upper`, `format-number`, `format-time`, `relative-day`, `format-relative` ve `highlight` function'ları; `markdown`, `numeric` ve `url` biçiminde `parse`; zone'u literal `utc` olmayan `time-parts` ve `make-time`.
 
-  [samples](samples/)'taki örnekler bu yapıları kullandığı için bu engine'de yüklenmez.
+  - Aşağıdaki 25 readout'un henüz üreticisi yoktur. Thing üzerinden okuma, checker'ın çözümlediği capability kimliğiyle reddedilir; aynı adları taşıyan sıradan record alanları etkilenmez. `any` üzerinden ancak runtime'da çözülen okuma da R7403 verir. Property'ler ontology'de ve düzenlenebilir belgede korunur; canvas'ın açık forced örnekleri bu load kısıtından bağımsızdır.
+
+  | Alan | Desteklenmeyen okumalar |
+  |---|---|
+  | Geometry / text | `geometry.size.intrinsic`, `content.text.selection.range`, `content.text.focused-run` |
+  | Media | `content.image.status`, `.natural-size`; `content.video.status`, `.duration`, `.natural-size`; `content.audio.status`, `.duration`; `content.embedded.status` |
+  | Pointer / manipulation / scroll | `interaction.pointer.button`, `.approaching`; `manipulation.selected`, `.dragging`, `.drag-over`; `scroll.momentum` |
+  | Validation / history | `input.validation.valid`, `.touched`; `state.history.can-undo`, `.can-redo` |
+  | Diğer | `data.schema.language`, `navigation.current`, `accessibility.focus`, `structure.package.diagnostics` |
+
+  79 readout'tan 54'ünün bu build'de üreticisi vardır. Layout gözlemleri ilk ölçüme kadar `none` kalır; hover/focus gibi controller durumları gerçek başlangıç durumunu, keyboard readout'ları ortak controller verisini yayımlar. Pointer type/pressure ilk gözleme kadar `none` kalır. Bu destek sayısı touch/pen/gesture davranışlarının tamamlandığı anlamına gelmez.
+
+  [samples](samples/)'taki örnekler yukarıdaki runtime dışı yapıları kullandığı için bu engine'de yüklenmez.
 - `launch`: her açılışta yeni seed ([09](language/09-engine-publish-security.md) §4.3), environment, storage snapshot'ı. Entry screen mount olur ([07](language/07-runtime.md) §11).
 - Determinizm: sayılar, SplitMix64, sıralı map'ler ([07](language/07-runtime.md) §14). Headless testler kaydedilmiş message akışını yeniden oynatır ([09](language/09-engine-publish-security.md) §4.1).
 - Runtime hatalarının konuma göre etkisi ve sınırlar [07](language/07-runtime.md) §15–§16'dadır.

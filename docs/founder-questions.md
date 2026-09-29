@@ -4,6 +4,18 @@ Kurucunun sorgulamasıyla ortaya çıkan önemli konular. Her soru neyi açığa
 
 Durumlar: **açık** (karar bekliyor), **karara bağlandı** (uygulanmadı), **uygulanıyor**, **kapandı**.
 
+## 2026-09-29 — Birleştirilen düzeltmenin bağımsız incelemesi
+
+**İtiraz.** Kurucunun Claude’ye incelettiği değişiklikler bütün testleri geçmesine rağmen spec/runtime ve ayıklama boşlukları taşıyor. Ajan önceki doğrulamayı fazla kesin sundu.
+
+**Doğrulananlar.** İlk yerleşimden önce geometry okumaları `none` yerine sıfır kutu üretiyor. Gerçek ilk `false`/`0` gözlemleri değişmedi sayıldığı için yayımlanmıyor. Ayıklama sıfır genişlikli öğenin görünen çocuklarını atlayabiliyor. Genel diagnostic kodunda R7019’e özel mesaj birleştirmesi var; katalog elle tutuluyor ve güncel durum notları eskimiş.
+
+**Kararlar.** Olay filtrelerindeki düğme/faz açık yazılacak; `click`in primary tanımı korunacak. Ortamsız kök `fill`, yüzde gibi eksiklik bildirip boyut üretmeyecek. Yazılmamış özellik işlem yapmayacak: görünürlük yokluğu gizlemez, `input.editable` yokluğu düzenleme açmaz. Ham `none` okumalarının tipi checker’da optional olmalı.
+
+**Durum: kapandı (kod ve ajan doğrulaması).** MVP2 taslağı yerel commit’te korundu. 30 Eylül düzeltmesi tam kapıyı, hız sınırlarını ve yeni derlemeyle canlı web/macOS kontrolünü geçti; ayrıntılar [varsayılanlar raporunda](engine-default-audit.md). Eski `screens/` içe alma normatif uyumluluk davranışıdır; yalnız temizlik gerekçesiyle kaldırılmaz. İnsan koşusunun yeni işaretsiz adımları açık kalır.
+
+**Şimdilik kalan konu.** Kurucu, `manipulation.editable` adının ileride “kilitli” anlamındaki bir adla değişmesini düşünebilir; `input.editable` ile ters yokluk etkisi kafa karıştırıyor. Şu an adlar ve property’ler korunur; bu yeniden adlandırma uygulama kararı değildir.
+
 ## 2026-09-29 — Property tipleri, ilişkileri ve engine’in seçtiği renkler
 
 **İstek.** Kod değişmeden bütün property’ler boolean, tek/çoklu seçim, sayı, ölçü, renk ve diğer giriş türlerine ayrılmalı; parent–child grupları korunmalı. Birbirine bağlı alanlar da incelenmeli: border genişliği verilip boya tanımlanmadığında engine bunu yakalamalı, renk üretmemeli.
@@ -12,7 +24,7 @@ Durumlar: **açık** (karar bekliyor), **karara bağlandı** (uygulanmadı), **u
 
 **Bulgu.** Mevcut schema tablosunda border/text/text stroke siyahı, seçim mavisi ve scrollbar grisi var. `runtime/props.rs` atanmamış leaf’i schema default’una çözüyor; `engine/style.rs` bu boyayla border kuruyor. `engine/draw.rs` içinde ayrıca sabit text/seçim/scrollbar renkleri var. Kodda bulunmaları mimariye uygun oldukları anlamına gelmiyor.
 
-**Durum.** Dokümanlar hazır: [giriş türleri](property-controls.md), [792 kaydın kataloğu](property-catalog.md), [ilişkiler](property-relationships.md), [engine varsayılanları raporu](engine-default-audit.md). 197 leaf/mode alanının ve ayrıca 68 readout’un none dışı default’u bulundu; kod içindeki ek fallback yolları da raporlandı. Kurucu bu hataların MVP2 öncesi düzeltilmesini istedi. Bu turda yalnız rapor hazırlandı; ürün kodu değiştirilmedi.
+**Durum.** Dokümanlar hazır: [giriş türleri](property-controls.md), [791 kaydın güncel kataloğu](property-catalog.md), [ilişkiler](property-relationships.md), [engine varsayılanları raporu](engine-default-audit.md). İlk raporun ardından kod düzeltildi, kapı ve canlı web/macOS kontrolleri geçti. Sonraki bağımsız inceleme yukarıdaki açık kusurları buldu; ilk doğrulama bütün mimari yolların tamamlandığı anlamına gelmiyor.
 
 ## 2026-09-29 — Dış pencere neden içerideki Screen’in ölçüsünü değiştiriyor?
 
@@ -109,7 +121,7 @@ Editörün bütün arayüzü ve etkileşimi `.dsn` tasarımıyla kurulur. Ayrı 
 - Kurucunun modeli: tasarımcı canvas'ta bir thing ekler ve ayarından onu kök ekran yapar. Bu dilin dosya modeline uyar: bir screen, kök thing'i ekran olan bir dosyadır ve onu editörün `create` komutu yazar (08 §8.3). "Bu thing'i ekran yap", düzenleme aşamasında bu komutun arayüzü olabilir.
 - Açık bir model sorusu: kurucu ekranın yanına deneme tasarımları koymak istiyor. Bugün bir screen dosyasında tek bir kök vardır (02); bir sayfanın birden çok üst düzey thing taşıyabilmesi dil ve belge modelinde bir karardır.
 
-**Durum.** Açık; çerçeve ve önizleme penceresi kaldırıldı, kök doğrudan çiziliyor. Ekran kurma akışı ve sayfada birden çok üst düzey thing düzenleme aşamasında ele alınacak.
+**Durum: kapandı.** Yukarıdaki 29 Eylül Page/Template ve örnek ekran ortamı kararları bu eski modelin yerini aldı. Page boş veya çok köklü; Screen rolü açık atanır, örnek kendi viewport’unu taşır.
 
 ## 2026-09-28 — Desen tvOS'ta, watchOS'ta, hatta saatte çalışabilir mi?
 
@@ -308,7 +320,7 @@ Tasarım [performance.md](performance.md)'dedir.
 
 **Soru/karar.** Eksik property ilişkisi engine tarafından uyarı olarak bildirilmeli. Diagnostic penceresini açtırmak için özel yama veya editöre ek özellik istenmiyor.
 
-**Sınır.** Doğrulama genel property ilişkisine dayanır; mevcut diagnostic akışı kullanılır. Eksik tasarım değeri otomatik tamamlanmaz. MVP2 öncesi düzeltmelerden sonra web ve macOS MVP1 doğrulanır; devam için kurucunun onayı beklenir. Git/GitHub çalışma dalında senkron tutulur.
+**Sınır.** Doğrulama genel property ilişkisine dayanır; mevcut diagnostic akışı kullanılır. Eksik tasarım değeri otomatik tamamlanmaz. İlk düzeltmeler kabul edildi ve kurucu 29 Eylül’de MVP2’ye başlamayı onayladı; sonraki incelemenin doğrulaması yukarıdaki kayıttadır. Git/GitHub senkronizasyonu kurucunun verdiği izin kapsamında yapılır.
 
 ### Sayısal etkide sıfır — kurucunun kararı
 

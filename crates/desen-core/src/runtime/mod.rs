@@ -108,6 +108,18 @@ use world::{Flags, G, Site, World};
 
 /// What the runtime needs from the engine stage while it evaluates.
 pub trait Host {
+    /// A current controller observation shared by the running package.
+    /// A canvas drawing receives global readouts from its explicit scope.
+    fn global_readout(&mut self, _path: &str) -> Option<Value> {
+        None
+    }
+
+    /// A current controller observation for a plain per-thing readout.
+    /// Unavailable producers return `None`; canvas scopes remain explicit.
+    fn readout(&mut self, _thing: ThingRef, _path: &str) -> Option<Value> {
+        None
+    }
+
     /// A parameterized readout of a thing (`geometry.space.bounds`,
     /// `geometry.space.convert`, …) from the last layout. `None` when the
     /// engine has nothing to report: the readout then gives its schema
@@ -134,7 +146,7 @@ impl Parents<'_> {
     }
 }
 
-/// A host without layout: every readout call gives its default.
+/// A host without observations: unforced readouts remain unassigned.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct NoHost;
 
@@ -235,6 +247,7 @@ impl Runtime {
             layout_epoch,
             id_index,
             globals: BTreeMap::new(),
+            observations: BTreeMap::new(),
             environment_reads: BTreeSet::new(),
             schema_entries: None,
             schema_diagnostics: None,
@@ -565,6 +578,38 @@ impl Runtime {
             Some(cell) => transaction::write_kept(cx.w, &mut self.g, cell, value),
             None => false,
         }
+    }
+
+    /// Writes a global controller readout (schema/00 §10.9). One cell
+    /// reaches all readers, including things mounted after the observation.
+    pub fn set_global_readout(&mut self, host: &mut dyn Host, path: &str, value: Value) -> bool {
+        let Some(path) = crate::schema::readout(path)
+            .filter(|entry| crate::schema::is_global_readout(entry.path))
+            .map(|entry| entry.path)
+        else {
+            return false;
+        };
+        let mut cx = Self::cx(&mut self.w, host);
+        let cell = props::global_cell(&mut cx, &mut self.g, path);
+        transaction::write_kept(cx.w, &mut self.g, cell, value)
+    }
+
+    /// A host observation changed. Only expressions that read this
+    /// parameterized readout compute again; the revision is not a value
+    /// of a design property.
+    pub fn mark_readout_changed(&mut self, path: &str) -> bool {
+        let Some(path) = crate::schema::readout(path)
+            .filter(|entry| entry.ty.is_some_and(|ty| ty.starts_with('(')))
+            .map(|entry| entry.path)
+        else {
+            return false;
+        };
+        let Some(&cell) = self.w.observations.get(path) else { return false };
+        let next = match self.g.read(cell, &mut NoCompute) {
+            Ok(Value::Number(n)) => n + 1.0,
+            _ => 1.0,
+        };
+        transaction::write_kept(&mut self.w, &mut self.g, cell, Value::Number(next))
     }
 
     /// Tells the runtime laid-out geometry changed: everything that read a

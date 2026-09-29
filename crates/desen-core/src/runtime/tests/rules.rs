@@ -388,7 +388,7 @@ fn child_identities(h: &Harness, parent: ThingRef) -> Vec<String> {
 
 /// 07 §9 items 1–2: keys compare deeply, so records with the same entries
 /// in another order are one key, and every later item with a key already
-/// seen stays unmounted; R7003 names the first repeat as it is written.
+/// seen stays unmounted; one R7003 keeps each distinct repeated-key detail.
 #[test]
 fn keys_that_are_deeply_equal_mount_the_first_item_only() {
     let package = package(
@@ -419,7 +419,8 @@ fn keys_that_are_deeply_equal_mount_the_first_item_only() {
     assert_eq!(
         repeated,
         [
-            "R7003 screens/s.dsn#s/row: The `each` key 3 appears twice; later items are not mounted.",
+            "R7003 screens/s.dsn#s/row: The `each` key 3 appears twice; later items are not mounted.\n\
+             The `each` key 1 appears twice; later items are not mounted.",
             "R7003 screens/s.dsn#s/bare: The `each` key { y: 2, x: 1 } appears twice; later items are \
              not mounted.",
         ]
@@ -664,7 +665,7 @@ fn a_released_bind_leaf_starts_from_its_last_value() {
             "thing s\n  interaction.pointer.click: set $text = \"xyz\"\n  \
              interaction.pointer.double-click: set $held = false\n  \
              interaction.pointer.context: [\n    set $late = \"two\",\n    set $both = false,\n  ]\n  \
-             interaction.pointer.press: set $held = true\n  \
+             interaction.pointer.press(none): set $held = true\n  \
              state.local: {\n    $held = true,\n    $text = \"abc\",\n    $both = true,\n    \
              $late = \"one\",\n    $spread: any = { input.value: \"s\" },\n  }\n\n  \
              thing field\n    input.value: $held ? $text : none\n\n  \
@@ -1708,7 +1709,7 @@ fn suspension_runs_lifecycle_suspend_with_its_phase() {
         "s",
         &[(
             "screens/s.dsn",
-            "thing s\n  lifecycle.suspend: add \"start\" to $log\n  lifecycle.suspend(end): add \"end\" to $log\n  \
+            "thing s\n  lifecycle.suspend(start): add \"start\" to $log\n  lifecycle.suspend(end): add \"end\" to $log\n  \
              state.local: { $log: list<text> = [] }\n",
         )],
     );
@@ -1821,7 +1822,7 @@ fn built_in_events_share_the_emit_queue() {
              events.on.ping: [\n    increment $n,\n    emit ping,\n  ]\n  \
              state.local: { $log: list<text> = [], $n = 0 }\n\n  thing field\n    input.type: line\n    \
              input.commit: [\n      add \"commit\" to $log,\n      emit ping,\n    ]\n    \
-             interaction.keyboard.key: emit note\n    manipulation.clipboard.copy: prevent\n    \
+             interaction.keyboard.key(none, press): emit note\n    manipulation.clipboard.copy: prevent\n    \
              manipulation.clipboard.paste: add \"paste\" to $log\n",
         )],
     );
@@ -1836,7 +1837,15 @@ fn built_in_events_share_the_emit_queue() {
     ]));
     let host = &mut *h.host;
     h.rt.begin_task(host, TaskKind::Input { activation: true }, 2_000.0);
-    h.rt.dispatch(host, field, &Event::ontology("interaction.keyboard.key").unwrap(), &Payload::none());
+    h.rt.dispatch(
+        host,
+        field,
+        &Event::Ontology {
+            path: "interaction.keyboard.key",
+            filters: vec![(Rc::from("phase"), Value::symbol("press"))],
+        },
+        &Payload::none(),
+    );
     // Enter's built-in commits after the press's own emits.
     h.rt.enqueue(field, &commit, &fields);
     let queued = h.rt.drain_emits(host).unwrap();

@@ -74,7 +74,7 @@ impl Solver<'_> {
         if let (AxisIn::Exact(a), AxisIn::Exact(b)) = (w, h) {
             return Size::new(nonneg(a), nonneg(b));
         }
-        let key = CacheKey::new(w, h, &ctx, self.style(id));
+        let key = CacheKey::new(w, h, &ctx, self.style(id)).for_bounds(self.s.proving_bounds);
         if let Some(size) = self.s.sizes.get(id, key) {
             return size;
         }
@@ -120,7 +120,8 @@ impl Solver<'_> {
         match (w, h) {
             (AxisIn::Fit(cap), AxisIn::Fit(_)) if !self.measures_eagerly(id) => {
                 // Keyed with an open height, which the width never reads.
-                let key = CacheKey::new(w, AxisIn::Fit(None), &ctx, self.style(id));
+                let key = CacheKey::new(w, AxisIn::Fit(None), &ctx, self.style(id))
+                    .for_bounds(self.s.proving_bounds);
                 if let Some(width) = self.s.fit_widths.get(id, key) {
                     return width;
                 }
@@ -897,7 +898,7 @@ impl Solver<'_> {
     /// sizes in its subtree change only when its virtual items are arranged
     /// (S7).
     fn baseline_of(&mut self, id: NodeId, size: Size) -> Option<f64> {
-        let key = [size.width.to_bits(), size.height.to_bits()];
+        let key = [size.width.to_bits(), size.height.to_bits(), u64::from(self.s.proving_bounds)];
         if let Some(baseline) = self.s.baselines.get(id, key) {
             return baseline;
         }

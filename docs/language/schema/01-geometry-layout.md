@@ -103,7 +103,7 @@ Görünmez olurken aktif bir exit motion'ı varsa hemen inert olur ama layout ye
 | `geometry.position.sticky` | alternative | — | — | — | In flow, held inside the nearest scroller. Rule G9. |
 | `geometry.position.sticky.edges` | leaf | `list<Edge>` | `none` | list of enum of Edge | The edges of the scroller's visible area it sticks to. |
 | `geometry.position.sticky.offset` | leaf | `length` | `none` | token length | `px only`. The distance from those edges. |
-| `geometry.position.sticky.stuck` | readout | `boolean` | `none` | read | `layout`. True while sticking displaces the thing from its flow position. |
+| `geometry.position.sticky.stuck` | readout | `boolean?` | `none` | read | `layout`. True while sticking displaces the thing from its flow position. |
 | `geometry.position.anchor` | group | — | — | — | activators: `to`. No shorthand. Rule G6. |
 | `geometry.position.anchor.to` | leaf | `(thing \| Point)?` | `none` | things; record (a `Point`) | `no-anim`. A thing (its settled border box), or a `Point` in the containing box's space for `absolute` and in viewport space for `fixed`. |
 | `geometry.position.anchor.placement` | leaf | `Placement` | `none` | enum of Placement | Side of the anchor and aligned edge. Rule G7. |
@@ -203,7 +203,7 @@ Placement = top | top-start | top-end | top-left | top-right
 | `geometry.size.max` | group | — | — | token length | shorthand `length?` → `max.width`, `max.height`. Upper bounds. |
 | `geometry.size.max.width` | leaf | `length?` | `none` | token length | `none`: no limit. Rule G10. |
 | `geometry.size.max.height` | leaf | `length?` | `none` | token length | `none`: no limit. Rule G10. |
-| `geometry.size.intrinsic` | readout | `Size` | `none` | read | `layout`. The natural size with no constraint: single-line text, an image's natural size, a vector's viewBox, the children's unconstrained flow, plus padding. |
+| `geometry.size.intrinsic` | readout | `Size?` | `none` | read | `layout`. The natural size with no constraint: single-line text, an image's natural size, a vector's viewBox, the children's unconstrained flow, plus padding. |
 | `geometry.size.fill` | value | `length \| fill \| fit` | — | — | A value, never a path (D2102). Take the available space (L3). |
 | `geometry.size.fit` | value | `length \| fill \| fit` | — | — | A value, never a path (D2102). Hug the content and children (L4). |
 | `geometry.size.aspect-ratio` | leaf | `number?` | `none` | steps 0.5625, 0.75, 1, 1.3333, 1.5, 1.7778, 2; token number | Width ÷ height. `range > 0`; otherwise treated as `none`. Rule G11. |
@@ -254,15 +254,15 @@ Placement = top | top-start | top-end | top-left | top-right
 | `geometry.space.viewport` | value | `Space` | — | — | Logical px of the window (G1), origin top-left. |
 | `geometry.space.world` | value | `Space` | — | — | The content space of the nearest ancestor-or-self scroller; the viewport when there is none. |
 | `geometry.space.local` | value | `Space` | — | — | The thing's own border box, inside its own transform, origin top-left. |
-| `geometry.space.convert` | readout | `(value: Point, from: SpaceRef, to: SpaceRef) → Point`; `(value: Rect, from: SpaceRef, to: SpaceRef) → Rect` | `none` | read; from, to: enum screen, viewport, world, local or things | `layout`. Converts through the settled transform chain. The overload is chosen by the static type of `value`; a `Rect` becomes the bounding box of its converted corners. With nothing to report, it returns `value` unchanged ([00-model](00-model.md) §10 item 5). |
-| `geometry.space.bounds` | readout | `(space: SpaceRef) → Rect` | `none` | read; space: enum screen, viewport, world, local or things | `layout`. The settled border box in that space, or its bounding box when transformed. It excludes shadows, outside borders and overflowing children. |
-| `geometry.space.content` | readout | `(space: SpaceRef) → Rect` | `none` | read; space: enum screen, viewport, world, local or things | `layout`. The settled content box (L1) in that space, or its bounding box when transformed: the border box inset by the four paddings; borders never change it. For a scroller it is the content box of its own box, which does not scroll (S2). |
+| `geometry.space.convert` | readout | `(value: Point, from: SpaceRef, to: SpaceRef) → Point?`; `(value: Rect, from: SpaceRef, to: SpaceRef) → Rect?` | `none` | read; from, to: enum screen, viewport, world, local or things | `layout`. Converts through the settled transform chain. The overload is chosen by the static type of `value`; a `Rect` becomes the bounding box of its converted corners. Before measurement it returns `none` ([00-model](00-model.md) §10 item 5). |
+| `geometry.space.bounds` | readout | `(space: SpaceRef) → Rect?` | `none` | read; space: enum screen, viewport, world, local or things | `layout`. The settled border box in that space, or its bounding box when transformed. It excludes shadows, outside borders and overflowing children. |
+| `geometry.space.content` | readout | `(space: SpaceRef) → Rect?` | `none` | read; space: enum screen, viewport, world, local or things | `layout`. The settled content box (L1) in that space, or its bounding box when transformed: the border box inset by the four paddings; borders never change it. For a scroller it is the content box of its own box, which does not scroll (S2). |
 
 **G13. Space'ler.**
 - Bir `SpaceRef` parametresi bir `Space` üyesini ya da bir thing'i kabul eder; thing, o thing'in `local` space'i demektir. Bir readout'ta `local` ve `world` readout'un okunduğu thing'e göredir: `local` onun local space'i, `world` onun ancestor-or-self'i olan en yakın scroller'ın content space'idir (event payload'larında handler'ı çalışan thing'e göredir, [06-behavior](../06-behavior.md) §4.2). Örnek: `@{$nodeId}.geometry.space.bounds(@overlay)`.
 - `world` ve scroller'ın content space'i [03-interaction-input](03-interaction-input.md)'tadır. Input event payload'larındaki `position(space)` ve `delta(space)` da `SpaceRef` alır ve boyanan geometry'yi kullanır ([03-interaction-input](03-interaction-input.md)).
 - Geometry readout'ları settled geometry'yi bildirir; layout görmemiş thing'lerde ne bildirdikleri [00-model](00-model.md)'dedir.
-- Bir space parametresi `@{id}` gibi `thing?` bir değeri doğrudan kabul eder ([05-expressions-types-functions](../05-expressions-types-functions.md) §8.3 madde 5). `SpaceRef` olarak verilen thing `none`, detached ya da hiç layout görmemişse ifade başarısız olur (R7011).
+- Bir space parametresi `@{id}` gibi `thing?` bir değeri doğrudan kabul eder ([05-expressions-types-functions](../05-expressions-types-functions.md) §8.3 madde 5). `SpaceRef` olarak verilen thing `none`, detached ya da gerçek settled koordinat temeli bulunmuyorsa ifade başarısız olur (R7011). S7.6'daki yerleştirilmiş culled item'ın koordinat temeli vardır.
 
 ---
 
@@ -454,5 +454,5 @@ Kodların tanımı [10-diagnostics](../10-diagnostics.md)'tadır. Bu alanlarda �
 | D3201 | `existence.visible`'ı bir ifade olduğu statik olarak bilinen bir thing'e `show` ya da `hide`. |
 | R7001 | `@{}` aynı mesafede iki aday buldu (I1). |
 | R7004 | `px only` bir satırda `%` kısmı olan bir runtime değeri; satır başarısız olur. |
-| R7011 | Kopmuş, eksik ya da hiç layout görmemiş bir thing olan `SpaceRef` argument'ı (G13). |
+| R7011 | Kopmuş, eksik ya da gerçek settled koordinat temeli bulunmayan bir thing olan `SpaceRef` argument'ı (G13). |
 | R7017 | Layout'ta bir anchor döngüsü; döngüdeki thing'ler anchor'sız yerleşti (G6). |

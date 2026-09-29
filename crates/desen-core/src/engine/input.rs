@@ -50,7 +50,7 @@ use super::facts;
 use super::hit::hit_test;
 use super::pipeline::{Pipeline, Scrolled, number, point_value, record};
 use super::program::{Event, Field, Outcome, Payload, PayloadCall, Program, QueuedEvent, TaskKind};
-use super::scene::ThingId;
+use super::scene::{Geometry, Live, Observed, ThingId};
 use super::text::paragraph_kind;
 use super::tree::{Sourced, Tree};
 
@@ -132,8 +132,8 @@ pub(super) struct InputState {
     /// Its last known position, which stays when it leaves the window;
     /// `None` until it first has one (a paste's position, M4).
     last_position: Option<Point>,
-    /// Its movement at the last pointer input.
-    delta: Point,
+    /// The endpoints of its last dispatched move, in viewport px.
+    delta: Option<(layout::Point, layout::Point)>,
     /// The deepest thing hit at the pointer after the last hover update.
     hit: Option<ThingId>,
     queue: VecDeque<Next>,
@@ -145,6 +145,9 @@ pub(super) struct InputState {
     reveal: Option<ThingId>,
     /// The last pointer input, for synthetic moves.
     pointer_input: Option<PointerInput>,
+    /// The last observed pointer kind and pressure, including synthesized
+    /// activation. No input has observed either value at startup.
+    pointer_observation: Option<(&'static str, f32)>,
     /// When the text autoscroll last ran.
     autoscroll_at: Option<f64>,
     /// The input whose edit menu the shell shows (09 §5.10).
@@ -171,13 +174,14 @@ impl InputState {
             space_armed: None,
             position: None,
             last_position: None,
-            delta: Point { x: 0.0, y: 0.0 },
+            delta: None,
             hit: None,
             queue: VecDeque::new(),
             committed: None,
             bar_drag: None,
             reveal: None,
             pointer_input: None,
+            pointer_observation: None,
             autoscroll_at: None,
             menu: None,
             focused_at_menu: None,
@@ -197,6 +201,7 @@ impl InputState {
 pub(super) struct Cx<'a> {
     pub program: &'a mut dyn Program,
     pub pipeline: &'a Pipeline,
+    pub live: Live,
     pub env: &'a EnvironmentValues,
     pub t: f64,
     pub out: &'a mut TaskOut,
@@ -208,34 +213,46 @@ impl Cx<'_> {
     }
 
     fn dispatch(&mut self, target: ThingId, event: &Event, payload: &Payload) -> Outcome {
-        let outcome = self.program.dispatch(&self.pipeline.geometry(), target, event, payload);
+        let geometry = self.geometry();
+        let outcome = self.program.dispatch(&geometry, target, event, payload);
         self.out.consumed |= outcome.consumed;
         outcome
     }
 
     /// Queues an ontology event a built-in raises (06 §4.8 item 2).
     fn enqueue(&mut self, target: ThingId, event: &Event, payload: &Payload, ended: bool) {
-        self.program.enqueue(&self.pipeline.geometry(), target, event, payload, ended);
+        let geometry = self.geometry();
+        self.program.enqueue(&geometry, target, event, payload, ended);
     }
 
     fn leaf(&mut self, thing: ThingId, leaf: Leaf) -> Value {
-        self.program.leaf(&self.pipeline.geometry(), thing, leaf)
+        let geometry = self.geometry();
+        self.program.leaf(&geometry, thing, leaf)
     }
 
     fn readout(&mut self, thing: ThingId, path: &str, value: Value) {
-        self.program.set_readout(&self.pipeline.geometry(), thing, path, value);
+        let geometry = self.geometry();
+        self.program.set_readout(&geometry, thing, path, value);
+    }
+
+    fn global_readout(&mut self, path: &str, value: Value) {
+        let geometry = self.geometry();
+        self.program.set_global_readout(&geometry, path, value);
     }
 
     fn bind(&mut self, thing: ThingId, leaf: Leaf, value: Value) {
-        self.program.write_bind(&self.pipeline.geometry(), thing, leaf, value);
+        let geometry = self.geometry();
+        self.program.write_bind(&geometry, thing, leaf, value);
     }
 
     fn begin(&mut self, kind: TaskKind) {
-        self.program.begin_task(&self.pipeline.geometry(), kind, self.t);
+        let geometry = self.geometry();
+        self.program.begin_task(&geometry, kind, self.t);
     }
 
     fn end(&mut self) {
-        let effects = self.program.end_task(&self.pipeline.geometry());
+        let geometry = self.geometry();
+        let effects = self.program.end_task(&geometry);
         for (key, value) in effects.storage {
             self.out.requests.push(Request::StorageWrite { key, value });
         }
@@ -244,7 +261,8 @@ impl Cx<'_> {
     }
 
     fn modality(&mut self, modality: Modality) {
-        let effects = self.program.set_modality(&self.pipeline.geometry(), modality, self.t);
+        let geometry = self.geometry();
+        let effects = self.program.set_modality(&geometry, modality, self.t);
         for (key, value) in effects.storage {
             self.out.requests.push(Request::StorageWrite { key, value });
         }
@@ -256,6 +274,25 @@ impl Cx<'_> {
 }
 
 impl<'a> Cx<'a> {
+    fn geometry(&self) -> Geometry<'a> {
+        self.pipeline.geometry().with_live(self.live)
+    }
+
+    fn pointer_position(&mut self, position: Option<Point>) {
+        let position = position.map(|p| layout::Point::new(f64::from(p.x), f64::from(p.y)));
+        if self.live.pointer != position {
+            self.live.pointer = position;
+            self.program.mark_readout_changed("interaction.pointer.position");
+        }
+    }
+
+    fn pointer_delta(&mut self, delta: Option<(layout::Point, layout::Point)>) {
+        if self.live.pointer_delta != delta {
+            self.live.pointer_delta = delta;
+            self.program.mark_readout_changed("interaction.pointer.delta");
+        }
+    }
+
     /// The scroll tree the built-ins after a dispatch route on: each
     /// scroller from one of `from` outward with the sources it has now.
     fn sourced(&mut self, from: &[ThingId]) -> Sourced<'a> {
@@ -281,7 +318,8 @@ impl<'a> Cx<'a> {
 
     /// Where a bind leaf takes its value from now (schema/00 §9.2).
     fn bind_source(&mut self, thing: ThingId, leaf: Leaf) -> BindSource {
-        self.program.bind_source(&self.pipeline.geometry(), thing, leaf)
+        let geometry = self.geometry();
+        self.program.bind_source(&geometry, thing, leaf)
     }
 }
 
@@ -374,23 +412,24 @@ impl InputState {
         if input.pointer_type == PointerType::Touch {
             return;
         }
-        let previous = self.position;
         self.pointer_input = Some(input.clone());
         self.position = match input.kind {
             PointerPhase::Leave => None,
             _ => Some(input.position),
         };
         self.last_position = self.position.or(self.last_position);
-        self.delta = match (previous, self.position) {
-            (Some(a), Some(b)) => Point { x: b.x - a.x, y: b.y - a.y },
-            _ => Point { x: 0.0, y: 0.0 },
-        };
+        cx.pointer_position(self.position);
         let hit = self.position.and_then(|p| hit_at(cx.pipeline, p));
         let bar = self.position.and_then(|p| scrollbar_at(cx, hit, p));
         cx.out.strip = Some(bar.map(|b| b.scroller));
         let activation = matches!(input.kind, PointerPhase::Down | PointerPhase::Up);
         cx.modality(Modality::Pointer);
         cx.begin(TaskKind::Input { activation });
+        self.keys.set_modifiers(input.modifiers);
+        self.pointer_observation =
+            Some((type_name(input.pointer_type), PointerMachine::<ThingId>::pressure(input)));
+        self.publish_keyboard(cx);
+        self.publish_pointer(cx);
         self.focus.modality_changed(false);
         let primary_down = input.kind == PointerPhase::Down
             && input.button.unwrap_or(PointerButton::Primary) == PointerButton::Primary;
@@ -449,6 +488,15 @@ impl InputState {
             index += 1;
             match step {
                 PointerStep::Dispatch(event) => {
+                    if event.kind == PointerEventKind::Move {
+                        let to = layout::Point::new(f64::from(event.position.x), f64::from(event.position.y));
+                        let from = layout::Point::new(
+                            to.x - f64::from(event.delta.x),
+                            to.y - f64::from(event.delta.y),
+                        );
+                        self.delta = Some((from, to));
+                        cx.pointer_delta(self.delta);
+                    }
                     let (name, payload) = pointer_event(&event, cx.os());
                     let outcome = cx.dispatch(event.target, &name, &payload);
                     if event.kind == PointerEventKind::Press {
@@ -559,9 +607,12 @@ impl InputState {
     pub fn wheel_input(&mut self, cx: &mut Cx<'_>, input: &WheelInput) {
         self.position = Some(input.position);
         self.last_position = self.position;
+        cx.pointer_position(self.position);
         let hit = hit_at(cx.pipeline, input.position);
         cx.modality(Modality::Pointer);
         cx.begin(TaskKind::Input { activation: false });
+        self.keys.set_modifiers(input.modifiers);
+        self.publish_keyboard(cx);
         let target = hit.and_then(|h| cx.tree().chain(h).find(|&t| cx.tree().active(t)));
         let mut prevented = false;
         if let Some(target) = target {
@@ -605,6 +656,7 @@ impl InputState {
         }
         self.position = Some(input.position);
         self.last_position = self.position;
+        cx.pointer_position(self.position);
         let hit = hit_at(cx.pipeline, input.position);
         cx.modality(Modality::Pointer);
         cx.begin(TaskKind::Input { activation: false });
@@ -642,19 +694,30 @@ impl InputState {
     pub fn key_input(&mut self, cx: &mut Cx<'_>, input: &KeyInput) {
         let press = input.kind == KeyPhase::Down;
         let activation = press && !matches!(input.key.as_str(), "Escape" | "Shift" | "Ctrl" | "Alt" | "Cmd");
-        let Some(root) = cx.tree().root_thing() else { return };
+        let root = cx.tree().root_thing();
         if sets_keyboard_modality(input) {
             cx.modality(Modality::Keyboard);
             self.focus.modality_changed(true);
         }
         cx.begin(TaskKind::Input { activation });
         self.keys.set_modifiers(input.modifiers);
+        let Some(root) = root else {
+            if press {
+                self.keys.key_down(input, None);
+            } else {
+                self.keys.key_up(input);
+            }
+            self.publish_keyboard(cx);
+            self.end_task(cx);
+            return;
+        };
         let focused = self.focused(cx);
         // Escape during a claimed gesture ends the gesture and reaches no
         // key (06 §5.6 item 7).
         let mut steps = Vec::new();
         if press && input.key == "Escape" && self.pointer.escape(&mut steps) {
             self.keys.key_down(input, None);
+            self.publish_keyboard(cx);
             self.run_steps(cx, &mut steps, false);
             cx.out.consumed = true;
             self.end_task(cx);
@@ -670,6 +733,7 @@ impl InputState {
                 // Its press was never dispatched: neither is the release
                 // (06 §6.1 item 1).
                 None => {
+                    self.publish_keyboard(cx);
                     self.end_task(cx);
                     return;
                 }
@@ -678,6 +742,7 @@ impl InputState {
         if press {
             self.keys.key_down(input, Some(target));
         }
+        self.publish_keyboard(cx);
         let event = Event::new("interaction.keyboard.key")
             .with("name", text(&input.key))
             .with("phase", sym(if press { "press" } else { "release" }));
@@ -891,7 +956,12 @@ impl InputState {
     /// like any other, the focused input catching up with what it wrote.
     pub fn environment_task(&mut self, cx: &mut Cx<'_>, update: &EnvironmentUpdate) {
         cx.begin(TaskKind::Environment);
-        cx.program.environment(&cx.pipeline.geometry(), update);
+        if update.window_focused == Some(false) {
+            self.keys.window_blur();
+        }
+        self.publish_keyboard(cx);
+        let geometry = cx.geometry();
+        cx.program.environment(&geometry, update);
         self.end_task(cx);
     }
 
@@ -909,7 +979,8 @@ impl InputState {
     /// ontology event a built-in queued runs its own built-ins, unless it
     /// was prevented, before the rest of the queue (item 2).
     fn drain(&mut self, cx: &mut Cx<'_>) {
-        while let Some(queued) = cx.program.drain_emits(&cx.pipeline.geometry()) {
+        let geometry = cx.geometry();
+        while let Some(queued) = cx.program.drain_emits(&geometry) {
             cx.out.consumed |= queued.outcome.consumed;
             if !queued.outcome.prevented {
                 self.queued_builtins(cx, &queued);
@@ -983,6 +1054,8 @@ impl InputState {
                     }
                     // P1: a click sent to the thing without hit-testing.
                     cx.begin(TaskKind::FollowUp { activation: true });
+                    self.pointer_observation = Some(("keyboard", 0.0));
+                    self.publish_pointer(cx);
                     let payload = Payload::default()
                         .call("position", self.center_of(cx, target))
                         .call("delta", PayloadCall::Delta { from: (0.0, 0.0), to: (0.0, 0.0) })
@@ -1244,16 +1317,16 @@ impl InputState {
             let value = text(model.value());
             cx.bind(input, leaf!("input.value"), value);
         }
+        let caret = model.caret_position(&UNICODE);
         if outcome.selection_changed {
             let TextRange { start, end } = model.selection_graphemes(&UNICODE);
-            let caret = model.caret_position(&UNICODE);
             cx.bind(
                 input,
                 leaf!("input.selection"),
                 record(&[("start", number(f64::from(start))), ("end", number(f64::from(end)))]),
             );
-            cx.readout(input, "input.caret.position", number(f64::from(caret)));
         }
+        cx.readout(input, "input.caret.position", number(f64::from(caret)));
         if let Some(copy) = outcome.copy {
             cx.out.requests.push(Request::ClipboardWrite { text: copy });
         }
@@ -1343,10 +1416,10 @@ impl InputState {
     /// painted: when the thing under a resting pointer changed or the
     /// focused thing can no longer hold focus, hover, `pressed` and focus
     /// follow in a layout task. Returns whether one ran.
-    pub fn after_paint(&mut self, cx: &mut Cx<'_>) -> bool {
+    pub fn after_paint(&mut self, cx: &mut Cx<'_>, observation_changed: bool) -> bool {
         let hit = self.position.and_then(|p| hit_at(cx.pipeline, p));
         let lost = self.focus.focused_thing().filter(|&f| !cx.tree().focusable(f));
-        if hit == self.hit && lost.is_none() {
+        if hit == self.hit && lost.is_none() && !observation_changed {
             return false;
         }
         cx.begin(TaskKind::Layout);
@@ -1388,6 +1461,8 @@ impl InputState {
     /// sequences end and Space activation disarms. Focus stays.
     pub fn window_blur(&mut self, cx: &mut Cx<'_>) {
         cx.begin(TaskKind::FollowUp { activation: false });
+        self.keys.window_blur();
+        self.publish_keyboard(cx);
         let mut steps = Vec::new();
         {
             let tree = cx.tree();
@@ -1395,7 +1470,6 @@ impl InputState {
         }
         self.run_steps(cx, &mut steps, false);
         self.bar_drag = None;
-        self.keys.window_blur();
         self.wheel.end();
         self.pinch.end();
         self.space_armed = None;
@@ -1405,8 +1479,48 @@ impl InputState {
     }
 
     /// The pointer's position and its last movement, in viewport px.
-    pub fn pointer_state(&self) -> (Option<Point>, Point) {
+    pub fn pointer_state(&self) -> (Option<Point>, Option<(layout::Point, layout::Point)>) {
         (self.position, self.delta)
+    }
+
+    /// Current controller facts, including the absence of an active
+    /// hover, capture, focus or editing session. New things can read them
+    /// during mount, before they have a layout node.
+    pub fn observe(&self, observed: &mut Observed, os: Option<Os>) {
+        observed.globals.insert("interaction.keyboard.held", self.held_value());
+        observed.globals.insert(
+            "interaction.keyboard.modifiers",
+            os.map_or(Value::None, |os| modifiers_value(self.keys.modifiers(), os)),
+        );
+        observed.globals.insert(
+            "interaction.pointer.type",
+            self.pointer_observation.map_or(Value::None, |(kind, _)| sym(kind)),
+        );
+        observed.globals.insert(
+            "interaction.pointer.pressure",
+            self.pointer_observation.map_or(Value::None, |(_, pressure)| number(f64::from(pressure))),
+        );
+        observed.hovered.clone_from(&self.written.hovered);
+        observed.captured.clone_from(&self.written.captured);
+        observed.pressed.clone_from(&self.written.pressed);
+        observed.focus_within.clone_from(&self.written.focus_within);
+        observed.focus_visible = self.written.focus_visible;
+        observed.editing = self.written.editing;
+    }
+
+    fn held_value(&self) -> Value {
+        Value::list(self.keys.held().map(text).collect())
+    }
+
+    fn publish_keyboard(&self, cx: &mut Cx<'_>) {
+        cx.global_readout("interaction.keyboard.held", self.held_value());
+        cx.global_readout("interaction.keyboard.modifiers", modifiers_value(self.keys.modifiers(), cx.os()));
+    }
+
+    fn publish_pointer(&self, cx: &mut Cx<'_>) {
+        let Some((kind, pressure)) = self.pointer_observation else { return };
+        cx.global_readout("interaction.pointer.type", sym(kind));
+        cx.global_readout("interaction.pointer.pressure", number(f64::from(pressure)));
     }
 
     /// The built-in of `context` on a text input: the platform's edit menu

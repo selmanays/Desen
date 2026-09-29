@@ -25,7 +25,7 @@ use crate::value::{Record, Value};
 use super::draw::{Editing, Painted};
 use super::facts::{self, Facts, ScrollSources};
 use super::hit::HitNode;
-use super::scene::{Geometry, Live, Scene, SceneThing, ThingId};
+use super::scene::{Geometry, Live, Observed, Scene, SceneThing, ThingId};
 use super::style::{Leaves, ScrollState, layout_style};
 use super::text::{paragraph_kind, text_style};
 
@@ -104,23 +104,11 @@ struct Read {
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Written {
     extent: (f64, f64),
-    metrics: TextMetrics,
-    truncated: bool,
+    metrics: Option<TextMetrics>,
+    truncated: Option<bool>,
     stuck: bool,
     overflow: (bool, bool),
     container: (f64, f64),
-}
-
-impl Written {
-    /// Initial comparison values; the first layout writes measured readouts.
-    const DEFAULTS: Written = Written {
-        extent: (0.0, 0.0),
-        metrics: TextMetrics { lines: 0, width: 0.0, height: 0.0, baseline: 0.0 },
-        truncated: false,
-        stuck: false,
-        overflow: (false, false),
-        container: (0.0, 0.0),
-    };
 }
 
 /// Sizes closer than this count as equal for `appearance.overflow`: layout
@@ -149,12 +137,11 @@ struct Slot {
     /// Its index in the entries of that pass.
     index: usize,
     text: bool,
-    written: Written,
+    written: Option<Written>,
 }
 
 impl Slot {
-    const FREE: Slot =
-        Slot { thing: None, read: None, pass: 0, index: 0, text: false, written: Written::DEFAULTS };
+    const FREE: Slot = Slot { thing: None, read: None, pass: 0, index: 0, text: false, written: None };
 }
 
 /// What a layout readout reader could see of a node: when any of it
@@ -313,11 +300,9 @@ pub struct Pipeline {
     pub(super) tree: LayoutTree,
     pub(super) layout: Layout,
     pub(super) nodes: BTreeMap<ThingId, NodeId>,
-    /// The parent of every listed thing, for readouts of things not laid
-    /// out yet.
-    pub(super) parents: BTreeMap<ThingId, ThingId>,
     /// The engine's pointer and caret for their readouts.
     pub(super) live: Live,
+    pub(super) observed: Observed,
     slots: Vec<Slot>,
     free: Vec<NodeId>,
     pass: u64,
@@ -368,8 +353,8 @@ impl Pipeline {
             tree: LayoutTree::new(),
             layout: Layout::new(),
             nodes: BTreeMap::new(),
-            parents: BTreeMap::new(),
             live: Live::default(),
+            observed: Observed::default(),
             slots: Vec::new(),
             free: Vec::new(),
             pass: 0,
@@ -395,7 +380,7 @@ impl Pipeline {
 
     /// The geometry of the last layout pass.
     pub fn geometry(&self) -> Geometry<'_> {
-        Geometry::new(&self.tree, &self.layout, &self.nodes, &self.parents, self.live)
+        Geometry::new(&self.tree, &self.layout, &self.nodes, &self.observed, self.live)
     }
 
     /// The layout results (settled geometry of the last pass).
@@ -591,9 +576,6 @@ impl Pipeline {
                 continue;
             }
             let Some(node) = self.node_for(thing.id) else { continue };
-            if let Some(parent) = thing.parent {
-                self.parents.insert(thing.id, parent);
-            }
             let index = self.entries.len();
             if let Some(slot) = self.slots.get_mut(node as usize) {
                 slot.pass = self.pass;
@@ -633,7 +615,7 @@ impl Pipeline {
                 });
                 continue;
             }
-            let geometry = Geometry::new(&self.tree, &self.layout, &self.nodes, &self.parents, self.live);
+            let geometry = Geometry::new(&self.tree, &self.layout, &self.nodes, &self.observed, self.live);
             let mut leaves = SceneLeaves { scene: &mut *scene, geometry: &geometry, thing: thing.id };
             let scroller = matches!(leaves.leaf(leaf!("scroll.scrollable")), Value::Boolean(true));
             let sources = scroller.then(|| ScrollSources {
@@ -759,7 +741,6 @@ impl Pipeline {
             }
             self.free.push(node);
             self.nodes.remove(&thing);
-            self.parents.remove(&thing);
             self.scroll.remove(&thing);
             if let Some(measurer) = self.measurer.as_mut() {
                 measurer.remove(node);
@@ -902,7 +883,7 @@ impl Pipeline {
                 &self.tree,
                 &self.layout,
                 &self.nodes,
-                &self.parents,
+                &self.observed,
                 self.live,
             ));
         (changed, report.unsettled, pending)
@@ -934,7 +915,7 @@ impl Pipeline {
                 flags.1 |= y;
             }
         }
-        let geometry = Geometry::new(&self.tree, &self.layout, &self.nodes, &self.parents, self.live);
+        let geometry = Geometry::new(&self.tree, &self.layout, &self.nodes, &self.observed, self.live);
         let mut changed = false;
         for (index, entry) in self.entries.iter().enumerate() {
             if !self.layout.laid_out_last(&self.tree, entry.node) {
@@ -942,22 +923,27 @@ impl Pipeline {
             }
             let Some(node) = self.layout.node(entry.node) else { continue };
             let Some(slot) = self.slots.get_mut(entry.node as usize) else { continue };
-            let mut next = slot.written;
-            if let Some(scroll) = node.scroll {
-                next.extent = (scroll.extent.x, scroll.extent.y);
-            }
-            next.stuck = node.sticky_stuck;
-            next.metrics = Written::DEFAULTS.metrics;
-            next.truncated = false;
-            next.overflow = overflow.get(index).copied().unwrap_or_default();
+            let mut next = Written {
+                extent: node.scroll.map_or((0.0, 0.0), |scroll| (scroll.extent.x, scroll.extent.y)),
+                metrics: entry.text.is_none().then_some(TextMetrics {
+                    lines: 0,
+                    width: 0.0,
+                    height: 0.0,
+                    baseline: 0.0,
+                }),
+                truncated: entry.text.is_none().then_some(false),
+                stuck: node.sticky_stuck,
+                overflow: overflow.get(index).copied().unwrap_or_default(),
+                container: (0.0, 0.0),
+            };
             let content = node.content_box;
             if entry.text.is_some()
                 && let Some(measurer) = self.measurer.as_mut()
                 && let Some(paragraph) =
                     measurer.place(entry.node, TextBox::new(Some(content.width), Some(content.height)))
             {
-                next.metrics = paragraph.metrics();
-                next.truncated = paragraph.truncated();
+                next.metrics = Some(paragraph.metrics());
+                next.truncated = Some(paragraph.truncated());
                 let (width, height) = paragraph.content_size();
                 let text = Rect::new(content.x, content.y, width, height);
                 let (x, y) = beyond(text, content);
@@ -973,39 +959,40 @@ impl Pipeline {
                 None => (view.viewport.width, view.viewport.height),
             };
             let written = slot.written;
-            slot.written = next;
+            slot.written = Some(next);
             let mut set = |path: &str, value: Value| {
                 changed |= scene.set_readout(&geometry, entry.thing, path, value);
             };
-            if next.extent != written.extent {
+            if written.is_none_or(|old| next.extent != old.extent) {
                 set("scroll.extent", point_value(next.extent.0, next.extent.1));
             }
-            if next.metrics != written.metrics {
-                let m = next.metrics;
+            if written.is_none_or(|old| next.metrics != old.metrics) {
                 set(
                     "content.text.metrics",
-                    record(&[
-                        ("lines", number(m.lines as f64)),
-                        ("width", number(m.width)),
-                        ("height", number(m.height)),
-                        ("baseline", number(m.baseline)),
-                    ]),
+                    next.metrics.map_or(Value::None, |m| {
+                        record(&[
+                            ("lines", number(m.lines as f64)),
+                            ("width", number(m.width)),
+                            ("height", number(m.height)),
+                            ("baseline", number(m.baseline)),
+                        ])
+                    }),
                 );
             }
-            if next.truncated != written.truncated {
-                set("content.text.truncated", Value::Boolean(next.truncated));
+            if written.is_none_or(|old| next.truncated != old.truncated) {
+                set("content.text.truncated", next.truncated.map_or(Value::None, Value::Boolean));
             }
-            if next.stuck != written.stuck {
+            if written.is_none_or(|old| next.stuck != old.stuck) {
                 set("geometry.position.sticky.stuck", Value::Boolean(next.stuck));
             }
-            if next.overflow != written.overflow {
+            if written.is_none_or(|old| next.overflow != old.overflow) {
                 let (x, y) = next.overflow;
                 set("appearance.overflow", record(&[("x", Value::Boolean(x)), ("y", Value::Boolean(y))]));
             }
-            if next.container.0 != written.container.0 {
+            if written.is_none_or(|old| next.container.0 != old.container.0) {
                 set("responsive.container.width", number(next.container.0));
             }
-            if next.container.1 != written.container.1 {
+            if written.is_none_or(|old| next.container.1 != old.container.1) {
                 set("responsive.container.height", number(next.container.1));
             }
         }

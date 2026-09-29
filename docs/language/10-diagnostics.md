@@ -225,7 +225,7 @@ Registry'nin "Aşama" sütunu her D kodunu hangi aşamanın verdiğini gösterir
 ### 5.3 Sıra, tekrar ve limit
 
 1. Runtime diagnostic'leri oluştukları sırayla teslim edilir.
-2. Aynı `code` ve aynı `identity`'li bir runtime diagnostic'i bir task içinde en çok bir kez bildirilir.
+2. Aynı `code` ve aynı `identity`'li bir runtime diagnostic'i bir task içinde en çok bir kez bildirilir. Farklı mesaj satırları bu tek kayıtta oluşma sırasıyla korunur; birebir aynı satır tekrar eklenmez. Ayrı task'ların mesajları birleşmez. Bu kural bütün runtime kodlarında aynıdır.
 3. Bir frame'de bildirilen runtime diagnostic'lerinin sayısı DIAGNOSTICS_PER_FRAME'i ([07](07-runtime.md)) aşmaz. Limite ulaşıldığında R7211 bir kez bildirilir ve o frame'in geri kalan runtime diagnostic'leri atılır.
 4. Bu limit `expand`'ın `diagnostics` listelerine uygulanmaz.
 

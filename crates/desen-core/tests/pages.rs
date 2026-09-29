@@ -356,7 +356,7 @@ fn screen_role_is_a_literal_boolean_and_has_no_implicit_entry() {
 fn a_screen_role_resolves_as_its_written_property() {
     let doc = document(
         "work",
-        "\nthing home\n  content.text.value: self.structure.screen ? \"screen\" : \"plain\"\n  structure.screen: true\n",
+        "\nthing home\n  content.text.value: self.structure.screen == true ? \"screen\" : \"plain\"\n  structure.screen: true\n",
         None,
     );
     assert!(check_package(&package(&doc)).is_empty());

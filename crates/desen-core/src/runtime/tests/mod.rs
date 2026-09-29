@@ -2,6 +2,8 @@
 
 mod basics;
 mod canvas;
+mod diagnostics;
+mod filters;
 mod leaves;
 mod lists;
 mod package;

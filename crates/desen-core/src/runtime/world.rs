@@ -541,6 +541,8 @@ pub(crate) struct World {
     pub id_index: NodeId,
     /// Global readouts (environment, `system.window.*`), by path.
     pub globals: BTreeMap<&'static str, NodeId>,
+    /// Revisions of host-maintained parameterized observations, by path.
+    pub observations: BTreeMap<&'static str, NodeId>,
     /// On the canvas, the global readouts its drawing read so far: the
     /// environment readouts among them that the scope does not give are
     /// what `expand` depends on in the engine that called it (08 §9.1
@@ -984,21 +986,23 @@ impl World {
         self.task.as_ref().map_or(self.last_time, |t| t.time)
     }
 
-    /// Reports a runtime diagnostic (10 §5): once per code and identity in
-    /// a task.
+    /// Reports one diagnostic per code and identity in a task, retaining
+    /// distinct detail lines in their first-occurrence order (10 §5.3).
     pub fn report(&mut self, code: &'static str, message: String, origin: Option<Origin>) {
         let key = (code, origin.as_ref().map_or_else(|| Rc::from(""), |o| o.identity.clone()));
         if !self.reported.insert(key.clone()) {
-            if code == "R7019"
-                && let Some(existing) = self
-                    .diagnostics
-                    .iter_mut()
-                    .rev()
-                    .find(|d| d.code == code && d.identity.as_deref().unwrap_or("") == &*key.1)
-                && !existing.message.split("\n").any(|line| line == message)
+            let task = self.task.as_ref().map(|task| task.seq);
+            if let Some(existing) =
+                self.diagnostics.iter_mut().rev().find(|d| {
+                    d.code == code && d.identity.as_deref().unwrap_or("") == &*key.1 && d.task == task
+                })
             {
-                existing.message.push('\n');
-                existing.message.push_str(&message);
+                for line in message.lines() {
+                    if !existing.message.lines().any(|existing| existing == line) {
+                        existing.message.push('\n');
+                        existing.message.push_str(line);
+                    }
+                }
             }
             return;
         }

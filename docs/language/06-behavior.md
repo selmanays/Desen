@@ -256,10 +256,10 @@ Parser bir key'i path ve isteğe bağlı bir argument list'i olarak okur. Checke
 
 | Biçim | Ne zaman çalışır | Örnek |
 |---|---|---|
-| event key | Ontology event'i thing'de ya da bubble ederken (§4.4) | `interaction.pointer.click`, `interaction.keyboard.key("Enter")` |
+| event key | Ontology event'i thing'de ya da bubble ederken (§4.4) | `interaction.pointer.click`, `interaction.keyboard.key("Enter", press)` |
 | `events.on.N` | `N` custom event'i thing'de ya da bubble ederken | `events.on.press` |
-| `events.capture.E` | `E` capture phase'inde thing'den geçerken | `events.capture.interaction.pointer.press` |
-| `events.listen.T.E` | `E`, `T` adlı thing'de dispatch edilirken (§4.7) | `events.listen.list.interaction.pointer.press` |
+| `events.capture.E` | `E` capture phase'inde thing'den geçerken | `events.capture.interaction.pointer.press(primary)` |
+| `events.listen.T.E` | `E`, `T` adlı thing'de dispatch edilirken (§4.7) | `events.listen.list.interaction.pointer.press(primary)` |
 | `logic.when(c)`, `logic.when(e, changes)` | Koşul true olduğunda ya da değer değiştiğinde (§3.5) | `logic.when($count > 9)` |
 | `network.stream($h)`, `network.response($h)` | `$h`'nin handle'ı chunk ya da son verdiğinde (§3.6) | `network.response($saving)` |
 
@@ -272,21 +272,21 @@ Parser bir key'i path ve isteğe bağlı bir argument list'i olarak okur. Checke
 
 ### 3.2 Filtre argument'ları
 
-1. Bir event'in filtre imzası row'unun `arguments` kolonundadır ([schema/00](schema/00-model.md)). Örnekler: `interaction.keyboard.key(name: text? = none, phase: press | release = press)`, `interaction.pointer.press(button: desen::PointerButton? = primary)`.
+1. Bir event'in filtre imzası row'unun `arguments` kolonundadır ([schema/00](schema/00-model.md)). Örnekler: `interaction.keyboard.key(name: text?, phase: press | release)`, `interaction.pointer.press(button: desen::PointerButton?)`.
 2. Filtre argument'ları bildirilen type'ın literal sabitleridir: text, symbol, number ya da `none`, yani [01](01-syntax.md) §6.10'daki `constant` biçimi. Sabit argument'lı saf bir function çağrısı sabit bir ifade olsa da ([05](05-expressions-types-functions.md) §5.9) filtre argument'ı değildir, çünkü key'in kimliği canonical metnidir (§3.3). Başka bir ifade, bildirilenden fazla argument ve argument almayan bir key'e verilen argument D2701'dir. Biçimi bozuk bir literal (bir key adı, bir chord) D2108'dir.
-3. Yazılmayan argument default'unu alır. Bir phase argument'ının default'u listelenen ilk phase'dir.
-4. Bir key bir event'le, default'lar doldurulduktan sonra her filtresi event'in karşılık gelen değerine eşitse eşleşir. İsteğe bağlı bir filtrede `none` her değerle eşleşir.
+3. Filtredeki düğme ve phase tasarımda açık yazılır; engine bunları seçmez. `none` kabul eden bir filtrede bütün değerleri seçmek için de `none` açık yazılır. Zorunlu argument’ın yokluğu D2701’dir. Yalnız imzada açık bir default varsa argument atlanabilir; mevcut sekiz filtreli event’in hiçbirinde default yoktur.
+4. Bir key bir event’le, seçilmiş her filtresi event’in karşılık gelen değerine eşitse eşleşir. Optional type’lı bir filtrede açık `none` her değerle eşleşir. Somut bir filtre, karşılık gelen değeri olmayan event’le eşleşmez.
 5. `logic.when` herhangi bir koşul ifadesi ve isteğe bağlı olarak ikinci argument olarak çıplak `changes` alır; başka bir ikinci argument D2701'dir. `network.*` tam olarak bir VAR alır (D3602, D3704).
 6. Key'ler hole içermez ([01](01-syntax.md) §7.13). Editor'ün `set` komutu satırı key'i argument'larıyla tam seçilmiş olarak yaratır ([08](08-document-editor.md)).
-7. Default'una eşit olan sondaki bir argument D3706'dır (uyarı); fix-it onu siler. Sadece sondaki argument'lar silinir: `interaction.keyboard.key(none, release)` olduğu gibi kalır.
+7. İmzada bir default tanımlıysa, ona eşit olan sondaki argument D3706’dır (uyarı); fix-it onu siler. Required argument silinmez. Mevcut sekiz filtreli event’te bu uyarı üretilmez.
 
 ### 3.3 Key kimliği ve tekrarlar
 
-1. Bir thing içinde bir key'in kimliği canonical key text'idir ([01](01-syntax.md), [08](08-document-editor.md)). Farklı argument'lar farklı key'lerdir: `interaction.keyboard.key("Enter")` ile `interaction.keyboard.key("Space", release)` iki key'dir.
+1. Bir thing içinde bir key'in kimliği canonical key text'idir ([01](01-syntax.md), [08](08-document-editor.md)). Farklı argument'lar farklı key'lerdir: `interaction.keyboard.key("Enter", press)` ile `interaction.keyboard.key("Space", release)` iki key'dir.
 2. **Sözdizimsel tekrar.** Bir thing gövdesinde aynı canonical key text'i iki kez D0106'dır. Action değerlerini tek bir list'te birleştiren fix-it [01](01-syntax.md) §7.13'tedir. Birleşen değerler tek bir savepoint olarak çalışır.
-3. **Anlamsal tekrar.** Bir layer'da, default'lar doldurulduktan sonra aynı event'i aynı filtrelerle seçen iki farklı key D3707'dir. Örnekler: `interaction.keyboard.key("Enter")` ile `interaction.keyboard.key("Enter", press)`; `interaction.keyboard.key` ile `interaction.keyboard.key(none)`.
+3. **Anlamsal tekrar.** Bir layer’da, imzadaki argument kuralları uygulandıktan sonra aynı event’i aynı filtrelerle seçen iki farklı canonical key D3707’dir. Required argument’ı eksik key, geçerli bir seçim veya tekrar sayılmaz; D2701’dir.
 4. **Tek layer.** Teklik bir layer içindedir. Template root ile bir instance'ı aynı key'i tutabilir; ikisi de çalışır, önce template'inki ([03](03-things.md)).
-5. Tek bir input'la birden çok key eşleşebilir. Örneğin `interaction.keyboard.key("Enter")`, `interaction.keyboard.key` ve `interaction.keyboard.shortcut("mod+Enter")` aynı dispatch'te çalışabilir.
+5. Tek bir input'la birden çok key eşleşebilir. Örneğin `interaction.keyboard.key("Enter", press)`, `interaction.keyboard.key(none, press)` ve `interaction.keyboard.shortcut("mod+Enter")` aynı dispatch'te çalışabilir.
 
 ### 3.4 Değer ve yer
 
@@ -510,7 +510,7 @@ Her ontology event'in bubble edip etmediği, `prevent`'in iptal ettiği built-in
 | `lifecycle.destroy` | Unmount'ta, timer'lar durduktan, source'lar iptal edildikten ve subscription'lar ayrıldıktan sonra ([07](07-runtime.md)) | child'lar parent'lardan önce |
 | `lifecycle.update` | Layout task'ında, thing'in border-box boyutunu ya da parent'ının space'indeki konumunu değiştiren bir pass'ten sonra. İlk layout'ta çalışmaz; frame başına en çok bir kez. | tree pre-order |
 | `lifecycle.disappear`, `lifecycle.appear` | Layout task'ında, ekranda olma durumunu değiştiren bir pass'ten sonra. Ekranda olmak: mount'lu, etkin olarak görünür, örtülmüş bir destination'da değil ve kırpılmış bounds'u pencereyle pozitif alanda kesişiyor. Ekrandayken unmount olan thing `destroy`'dan hemen önce `disappear` alır. Cull edilen bir virtual item `appear` almaz; göründükten sonra cull edilirse `disappear` alır. | önce bütün `disappear`'lar, sonra bütün `appear`'lar, her biri tree pre-order |
-| `lifecycle.suspend(phase)` | App arka plana geçtiğinde ya da döndüğünde, environment task'ında. Filtre `start \| end`, default `start`. | tree pre-order'da yayın |
+| `lifecycle.suspend(phase)` | App arka plana geçtiğinde ya da döndüğünde, environment task'ında. Filtre `start \| end`; phase açık yazılır. | tree pre-order'da yayın |
 
 1. Lifecycle event'leri bubble etmez ve capture phase'leri yoktur: `events.capture.lifecycle.…` D3703'tür.
 2. Değerlerindeki `stop` ve `prevent` D3701 ve D3702'dir. Payload'ları yoktur (D2309).
@@ -551,7 +551,7 @@ Layer stack, top layer, örtülmüş (covered) destination'lar, layer'ların pai
 
 1. `hovered`, hit target'ta ve package içindeki bütün atalarında, sadece mouse ya da havada duran pen için true'dur. Disabled thing'lerde her zaman false'tur. Passthrough bir thing, descendant'larından biri hit olduğunda hovered'dır.
 2. Hover her pointer move'unda yeniden hesaplanır. Her layout'tan sonra da, pointer'ın son konumunda, layout task'ında yeniden hesaplanır; çünkü duran bir pointer'ın altında içerik kayabilir ([07](07-runtime.md)).
-3. `interaction.pointer.hover` event'leri bubble etmez: `hovered`'ı değişen her thing kendi event'ini alır. Önce `leave`'ler en derinden başlayarak, sonra `enter`'lar en dıştan başlayarak dispatch edilir. Argument'sız `hover`, `enter` demektir.
+3. `interaction.pointer.hover` event'leri bubble etmez: `hovered`'ı değişen her thing kendi event'ini alır. Önce `leave`'ler en derinden başlayarak, sonra `enter`'lar en dıştan başlayarak dispatch edilir. `hover(enter)` ve `hover(leave)` ayrı, açık filtrelerdir; argument’sız `hover` D2701’dir.
 4. Touch hiçbir zaman hover etmez; havada duran bir pen eder.
 5. Pointer pencereden çıkınca her thing'in hover'ı biter ve `interaction.pointer.position` `none` olur. Capture sürerken konumlar gelmeye devam eder (§5.3).
 
@@ -560,7 +560,7 @@ Layer stack, top layer, örtülmüş (covered) destination'lar, layer'ların pai
 ### 5.1 Primary pointer ve button'lar
 
 1. Primary pointer mouse, pen ya da bir touch sequence'inin ilk temasıdır. Diğer touch temasları sadece `interaction.gesture`'ı besler (§5.8).
-2. `interaction.pointer.press` ve `.release` `(button: desen::PointerButton? = primary)` filtresini alır. Argument'sız sadece primary button'la, `none` ile her button'la eşleşir. `click` ve `double-click` sadece primary'dir. `move`, `wheel` ve `hover` button filtresi almaz.
+2. `interaction.pointer.press` ve `.release` `(button: desen::PointerButton?)` filtresini alır. `primary` açık yazılır; açık `none` her button’la eşleşir. Argument’sız key D2701’dir. `click` ve `double-click` sadece primary'dir. `move`, `wheel` ve `hover` button filtresi almaz.
 3. Touch temasları ve pen ucu `primary`'dir; pen'in yan button'ı `secondary`'dir.
 4. Built-in'ler sadece primary press'lerde çalışır: focus, caret, text seçimi, item seçimi ve gesture claim'leri. Tek istisna: `middle` press bir `middle` scroll pan'ı claim edebilir (§5.6).
 5. **Secondary.** Secondary press `press(secondary)` olarak dispatch edilir. Arkasından `interaction.pointer.context` bir follow-up task olarak gelir ve press task'ı oturduktan sonra yeniden hit-test edilir. Böylece bir backdrop'u unmount eden press, `context`'in altındaki thing'e ulaşmasını sağlar. Bu follow-up bir built-in değildir; `prevent` onu durdurmaz. Secondary release `release(secondary)` olarak dispatch edilir ve hiçbir zaman click üretmez.
@@ -805,7 +805,7 @@ Bir key press'inin built-in'leri handler'lardan sonra, hiçbir handler `prevent`
 
 7. **Platforma göre.** Activation tuşları platformu ve shell'i izler: web shell tarayıcıyı, native shell'ler işletim sistemini (§9.1).
    - `responsive.platform.shell` `web` iken madde 2–3 uygulanır. Bu, tarayıcıların kuralıdır ve her `responsive.platform.os` değerinde, donanım klavyeli touch platformları dahil, aynıdır.
-   - `native` iken işletim sisteminin kuralı uygulanır. Language 1'in native shell'i macOS shell'idir ([09](09-engine-publish-security.md) §1.2). macOS'ta Space madde 3'teki gibi aktive eder. Enter bir activation tuşu değildir: macOS'ta Return odaklı control'ü değil pencerenin default button'ını aktive eder ve Desen'de default button yoktur. Enter'a tepki veren bir tasarım bunu bir `interaction.keyboard.key("Enter")` satırıyla yazar.
+   - `native` iken işletim sisteminin kuralı uygulanır. Language 1'in native shell'i macOS shell'idir ([09](09-engine-publish-security.md) §1.2). macOS'ta Space madde 3'teki gibi aktive eder. Enter bir activation tuşu değildir: macOS'ta Return odaklı control'ü değil pencerenin default button'ını aktive eder ve Desen'de default button yoktur. Enter'a tepki veren bir tasarım bunu bir `interaction.keyboard.key("Enter", press)` satırıyla yazar.
 
 ### 6.8 Composition
 
@@ -1007,7 +1007,7 @@ Düzenleme oturumu, `input.commit`'in row'u ve payload'ı (`value`, `cause`, `ch
 5. **Disabled ya da görünmez input.** Oturumu, input disabled ya da görünmez olduğu için biten bir input'un `input.commit` key'leri çalışır; §4.11'in disabled ve görünmez kurallarının istisnasıdır. Unmount olan ya da exit eden bir input hiçbir şey dispatch etmez.
 6. **Pencere.** Pencerenin system focus'unu kaybetmesi thing focus'unu değiştirmez (§5.11); oturum sürer ve commit olmaz.
 7. **IME.** Composition sırasında Enter sadece composition'ı onaylar; commit olmaz. Composition sürerken oturum biterse preedit önce input pipeline'ından geçerek değere eklenir, sonra ayrılma commit'i gelir.
-8. **`multiline`.** Enter ve shift+Enter yeni satır ekler; ayrılma yine commit eder. Enter ile gönderen bir tasarım `interaction.keyboard.key("Enter")` değerinde `prevent` yazar (§10.3).
+8. **`multiline`.** Enter ve shift+Enter yeni satır ekler; ayrılma yine commit eder. Enter ile gönderen bir tasarım `interaction.keyboard.key("Enter", press)` değerinde `prevent` yazar (§10.3).
 9. Commit bir built-in'dir; playground ya da bir tasarım kısayol eklemez.
 
 ### 9.4 Overlay'de Escape
@@ -1083,7 +1083,7 @@ Bir chat composer'ından alıntı; `$draft` ve `submit` bir atada bildirilmişti
 
 ```
 thing message
-  interaction.keyboard.key("Enter"): if not event.modifiers.shift then [
+  interaction.keyboard.key("Enter", press): if not event.modifiers.shift then [
     prevent,
     emit submit,
   ]
@@ -1168,8 +1168,8 @@ Subscription `$saving` cell'ini izler; `set $saving = none` onu bir sonraki `inv
 ```
 thing board
   state.local: { $locked: boolean = false, $moving: boolean = false }
-  events.listen.toolbar.interaction.pointer.press: set $moving = false
-  events.capture.interaction.pointer.press: if $locked then stop
+  events.listen.toolbar.interaction.pointer.press(primary): set $moving = false
+  events.capture.interaction.pointer.press(primary): if $locked then stop
 
   thing toolbar
     layout.flow: horizontal

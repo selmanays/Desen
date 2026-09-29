@@ -560,9 +560,17 @@ fn properties(cx: &mut Cx<'_>, g: &mut G, r: ThingRef, root: bool) -> Value {
                         .and_then(|c| c.viewport)
                         .map(|v| if horizontal { v.width } else { v.height });
                 value = match value {
-                    Value::Symbol(ref s) if &**s == "fill" => {
-                        extent.map_or_else(|| Value::symbol("fit"), Value::Number)
-                    }
+                    Value::Symbol(ref s) if &**s == "fill" => match extent {
+                        Some(extent) => Value::Number(extent),
+                        None => {
+                            cx.w.report(
+                                "R7005",
+                                "A relative root size needs an example or scope viewport.".to_string(),
+                                origin.clone(),
+                            );
+                            continue;
+                        }
+                    },
                     Value::Length { px, pct } if pct != 0.0 => match extent {
                         Some(extent) => Value::Number(px + pct * extent / 100.0),
                         None => {

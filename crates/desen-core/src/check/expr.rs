@@ -604,6 +604,9 @@ impl Checker<'_> {
                     );
                 }
                 on_self = false;
+                if entry.class == Class::Readout {
+                    self.record_readout(value, entry.path);
+                }
                 let read = self.capability(entry, value);
                 match read {
                     Read::Call { overloads, what, .. } => {
@@ -651,7 +654,12 @@ impl Checker<'_> {
                 None => Read::Value(Type::Any),
             };
         }
-        Read::Value(super::sig::plain_type(text).unwrap_or(Type::Any))
+        let ty = super::sig::plain_type(text).unwrap_or(Type::Any);
+        Read::Value(if matches!(entry.class, Class::Leaf | Class::ModeGroup) {
+            Type::optional(ty)
+        } else {
+            ty
+        })
     }
 
     /// `.name` on a value of type `ty` (05 §9).

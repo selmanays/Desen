@@ -130,22 +130,21 @@ fn keys_and_classes() {
     expect_home("D2104", "  geometry.space.bounds: 1\n");
     expect_home("D2701", "  state.local: { $n = 0 }\n  interaction.keyboard.shortcut: set $n = 1\n");
     expect_home("D2701", "  state.local: { $n = 0 }\n  interaction.pointer.click(primary): set $n = 1\n");
-    expect_home("D2108", "  state.local: { $n = 0 }\n  interaction.keyboard.key(\"Return\"): set $n = 1\n");
+    expect_home(
+        "D2108",
+        "  state.local: { $n = 0 }\n  interaction.keyboard.key(\"Return\", press): set $n = 1\n",
+    );
     expect_home(
         "D2108",
         "  state.local: { $n = 0 }\n  interaction.keyboard.shortcut(\"mod+cmd+s\"): set $n = 1\n",
     );
-    expect_home(
-        "D3706",
-        "  state.local: { $n = 0 }\n  interaction.keyboard.key(\"Enter\", press): set $n = 1\n",
-    );
-    expect_home(
-        "D3707",
-        "  state.local: { $n = 0 }\n  interaction.keyboard.key(\"Enter\"): set $n = 1\n  interaction.keyboard.key(\"Enter\", release): set $n = 2\n  interaction.keyboard.key(\"Enter\", press): set $n = 3\n",
+    expect_home("D2701", "  state.local: { $n = 0 }\n  interaction.keyboard.key(\"Enter\"): set $n = 1\n");
+    clean_home(
+        "  state.local: { $n = 0 }\n  interaction.keyboard.key(\"Enter\", press): set $n = 1\n  interaction.keyboard.key(\"Enter\", release): set $n = 2\n",
     );
     expect_home(
         "D3703",
-        "  state.local: { $n = 0 }\n  events.capture.interaction.pointer.hover: set $n = 1\n",
+        "  state.local: { $n = 0 }\n  events.capture.interaction.pointer.hover(enter): set $n = 1\n",
     );
 }
 

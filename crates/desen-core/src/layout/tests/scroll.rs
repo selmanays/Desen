@@ -352,11 +352,11 @@ fn virtual_items_outside_the_window_are_culled() {
     }
     assert!(scene.layout.laid_out_last(&scene.tree, inners[7]));
     assert!(!scene.layout.node(inners[8]).unwrap().seen);
-    // A never-laid-out descendant of a culled item sits at the item's origin.
-    assert!(scene.layout.has_geometry(&scene.tree, inners[8]));
-    assert_rect(
-        scene.layout.bounds(&scene.tree, inners[8], SpaceRef::Thing(rows[8])).unwrap(),
-        rect(0.0, 0.0, 0.0, 0.0),
+    // A culled item's placement does not measure its descendants.
+    assert!(!scene.layout.has_geometry(&scene.tree, inners[8]));
+    assert_eq!(
+        scene.layout.bounds(&scene.tree, inners[8], SpaceRef::Thing(rows[8])),
+        Err(SpaceError::NotLaidOut(inners[8])),
     );
 
     let config = Scroll { offset: Some(Point::new(0.0, 10_000.0)), ..Scroll::default() };
@@ -367,6 +367,67 @@ fn virtual_items_outside_the_window_are_culled() {
     assert!(!scene.layout.node(rows[196]).unwrap().culled);
     assert!(!scene.layout.node(rows[207]).unwrap().culled);
     assert!(scene.layout.node(rows[208]).unwrap().culled);
+}
+
+#[test]
+fn culled_placements_do_not_create_descendant_geometry() {
+    let mut scene = Scene::new(800.0, 600.0);
+    let (scroller, rows, inners) = virtual_list(&mut scene, 1000, 0.0);
+    let hidden = scene.add(scroller, Style { visible: false, ..sized(px(10.0), px(10.0)) });
+    scene.run();
+    let space = SpaceRef::Space(Space::Viewport);
+    let unmeasured = inners[8];
+    assert!(scene.layout.node(rows[8]).unwrap().culled);
+    assert!(scene.layout.has_geometry(&scene.tree, rows[8]));
+    assert_rect(scene.layout.bounds(&scene.tree, rows[8], space).unwrap(), rect(0.0, 400.0, 300.0, 50.0));
+    for id in [unmeasured, hidden] {
+        assert!(!scene.layout.has_geometry(&scene.tree, id));
+        assert_eq!(scene.layout.bounds(&scene.tree, id, space), Err(SpaceError::NotLaidOut(id)));
+        assert_eq!(scene.layout.content(&scene.tree, id, space), Err(SpaceError::NotLaidOut(id)));
+        assert_eq!(scene.layout.local_to_viewport(&scene.tree, id), Err(SpaceError::NotLaidOut(id)));
+    }
+
+    scene.style(scroller).scroll.as_mut().unwrap().offset = Some(Point::new(0.0, 10_000.0));
+    scene.run();
+    assert!(scene.layout.has_geometry(&scene.tree, inners[200]));
+    scene.style(scroller).scroll.as_mut().unwrap().offset = Some(Point::ZERO);
+    scene.run();
+    // Previously measured geometry remains available after later culling.
+    assert!(scene.layout.node(rows[200]).unwrap().culled);
+    assert!(scene.layout.has_geometry(&scene.tree, inners[200]));
+    assert_rect(
+        scene.layout.bounds(&scene.tree, inners[200], space).unwrap(),
+        rect(0.0, 10_000.0, 10.0, 50.0),
+    );
+}
+
+#[test]
+fn culled_placements_resolve_their_current_transform() {
+    let mut scene = Scene::new(800.0, 600.0);
+    let (_, rows, _) = virtual_list(&mut scene, 1000, 0.0);
+    let row = rows[20];
+    scene.style(row).padding = Padding::all(2.0);
+    scene.style(row).transform = Some(Transform {
+        origin: [Length::ZERO; 2],
+        translate: [Length::px(30.0), Length::px(40.0)],
+        matrix: Matrix::scale(1.5, 2.0),
+    });
+    scene.run();
+    assert!(scene.layout.node(row).unwrap().culled);
+    assert_eq!(scene.layout.node(row).unwrap().measured, None);
+    assert_rect(scene.viewport(row), rect(30.0, 1040.0, 450.0, 100.0));
+    assert_rect(scene.layout.node(row).unwrap().content_box, rect(2.0, 2.0, 296.0, 46.0));
+    assert_rect(
+        scene.layout.content(&scene.tree, row, SpaceRef::Space(Space::Local)).unwrap(),
+        rect(2.0, 2.0, 296.0, 46.0),
+    );
+
+    scene.style(row).transform.as_mut().unwrap().translate[0] = Length::px(60.0);
+    scene.style(row).padding = Padding::all(8.0);
+    scene.run();
+    assert!(scene.layout.node(row).unwrap().culled);
+    assert_rect(scene.viewport(row), rect(60.0, 1040.0, 450.0, 100.0));
+    assert_rect(scene.layout.node(row).unwrap().content_box, rect(8.0, 8.0, 284.0, 34.0));
 }
 
 #[test]
@@ -821,6 +882,6 @@ fn intrinsic_size_is_the_unconstrained_natural_size() {
     scene.text(card, Style::DEFAULT, "hello world");
     scene.run();
     assert_close(scene.frame(card).width, 50.0);
-    let intrinsic = scene.layout.intrinsic_size(&scene.tree, card, &mut scene.text);
+    let intrinsic = scene.layout.intrinsic_size(&scene.tree, card, &mut scene.text).unwrap();
     assert_eq!(intrinsic, Size::new(92.0, 24.0));
 }

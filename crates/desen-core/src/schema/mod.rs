@@ -17,6 +17,11 @@ mod tests;
 
 use table::{BY_NAME, ENTRIES, PATHS, SORT_KEYS};
 
+/// Whether a readout has one value for the whole package (schema/00 §10.9).
+pub fn is_global_readout(path: &str) -> bool {
+    table::GLOBAL_READOUTS.binary_search(&path).is_ok()
+}
+
 /// The class of an entry (schema/00 §3).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Class {

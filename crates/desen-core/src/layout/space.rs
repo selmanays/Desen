@@ -12,9 +12,9 @@
 //!   shows world point `offset + p ÷ zoom`. With no scroller it is the
 //!   viewport.
 
-use super::engine::{FALLBACK_STYLE, Layout, content_box, physical_pads};
+use super::engine::Layout;
 use super::geom::{Matrix, Point, Rect};
-use super::style::{Direction, PositionMode};
+use super::style::PositionMode;
 use super::tree::{LayoutTree, NodeId};
 
 /// `desen::Space`.
@@ -48,7 +48,7 @@ impl Layout {
     pub fn bounds(&self, tree: &LayoutTree, id: NodeId, space: SpaceRef) -> Result<Rect, SpaceError> {
         let to_viewport = self.local_to_viewport(tree, id)?;
         let into = self.space_to_viewport(tree, id, space)?.inverse().ok_or(SpaceError::Singular)?;
-        let size = self.frame_of(tree, id).size();
+        let size = self.frame_of(tree, id)?.size();
         into.then_apply(&to_viewport)
             .apply_rect(&Rect::from_origin_size(Point::ZERO, size))
             .ok_or(SpaceError::Singular)
@@ -59,7 +59,7 @@ impl Layout {
     pub fn content(&self, tree: &LayoutTree, id: NodeId, space: SpaceRef) -> Result<Rect, SpaceError> {
         let to_viewport = self.local_to_viewport(tree, id)?;
         let into = self.space_to_viewport(tree, id, space)?.inverse().ok_or(SpaceError::Singular)?;
-        into.then_apply(&to_viewport).apply_rect(&self.content_of(tree, id)).ok_or(SpaceError::Singular)
+        into.then_apply(&to_viewport).apply_rect(&self.content_of(tree, id)?).ok_or(SpaceError::Singular)
     }
 
     /// `geometry.space.convert(value, from, to)` read on `reader`, for a
@@ -111,12 +111,12 @@ impl Layout {
         match space {
             SpaceRef::Space(Space::Viewport) => Ok(Matrix::IDENTITY),
             SpaceRef::Space(Space::Screen) => {
-                let d = self.env.density;
+                let d = self.env.ok_or(SpaceError::NotLaidOut(reader))?.density;
                 Ok(Matrix::scale(1.0 / d, 1.0 / d))
             }
             SpaceRef::Space(Space::Local) => self.local_to_viewport(tree, reader),
             SpaceRef::Space(Space::World) => {
-                if !tree.contains(reader) {
+                if self.env.is_none() || !tree.contains(reader) {
                     return Err(SpaceError::NotLaidOut(reader));
                 }
                 let mut cur = Some(reader);
@@ -145,13 +145,13 @@ impl Layout {
     /// and offset for its in-flow content), stopping at a root or at a
     /// `fixed` thing, which ancestors never transform (G2).
     pub fn local_to_viewport(&self, tree: &LayoutTree, id: NodeId) -> Result<Matrix, SpaceError> {
-        if !tree.contains(id) {
+        if self.env.is_none() || !self.has_geometry(tree, id) {
             return Err(SpaceError::NotLaidOut(id));
         }
         let mut m = Matrix::IDENTITY;
         let mut cur = id;
         loop {
-            let frame = self.frame_of(tree, cur);
+            let frame = self.frame_of(tree, cur)?;
             let transform =
                 self.state(tree, cur).filter(|n| n.seen).map_or(Matrix::IDENTITY, |n| n.transform);
             m = Matrix::translate(frame.x, frame.y).then_apply(&transform).then_apply(&m);
@@ -173,13 +173,13 @@ impl Layout {
     }
 
     /// Whether `id` names a usable space: laid out at least once, or placed
-    /// (a culled virtual item, or a descendant of one, which sits at the
-    /// item's origin, S7 step 6).
+    /// as a culled virtual item (S7 step 6). Unmeasured descendants do not
+    /// inherit their ancestor's placement.
     pub fn has_geometry(&self, tree: &LayoutTree, id: NodeId) -> bool {
         if !tree.contains(id) {
             return false;
         }
-        self.state(tree, id).is_some_and(|n| n.seen) || self.inside_culled(tree, id)
+        self.state(tree, id).is_some_and(|n| n.seen)
     }
 
     /// Whether the node was laid out (not culled) by the latest layout.
@@ -187,65 +187,16 @@ impl Layout {
         self.state(tree, id).is_some_and(|n| n.seen && !n.culled && n.last_pass() == self.last_pass())
     }
 
-    fn inside_culled(&self, tree: &LayoutTree, id: NodeId) -> bool {
-        let mut cur = tree.parent(id);
-        while let Some(p) = cur {
-            if self.state(tree, p).is_some_and(|n| n.culled) {
-                return true;
-            }
-            cur = tree.parent(p);
-        }
-        false
-    }
-
-    /// The frame of `id`, or for a thing that has never been laid out a
-    /// zero-size rect at its parent's content box origin (schema/00 §10.7);
-    /// at the viewport origin for a `fixed` thing or a root, and at the
-    /// parent's origin inside a culled virtual item (S7 step 6).
-    fn frame_of(&self, tree: &LayoutTree, id: NodeId) -> Rect {
-        if let Some(node) = self.state(tree, id).filter(|n| n.seen) {
-            return node.frame;
-        }
-        let fixed = tree.style(id).is_some_and(|s| s.position == PositionMode::Fixed);
-        let Some(parent) = tree.parent(id).filter(|_| !fixed) else { return Rect::ZERO };
-        if self.inside_culled(tree, id) {
-            return Rect::ZERO;
-        }
-        let origin = match self.state(tree, parent).filter(|n| n.seen) {
-            Some(node) => node.content_box.origin(),
-            None => {
-                let style = tree.style(parent).unwrap_or(&FALLBACK_STYLE);
-                let pads = physical_pads(style, self.effective_direction(tree, parent));
-                Point::new(pads.left, pads.top)
-            }
-        };
-        Rect::from_origin_size(origin, Default::default())
+    /// The actual latest frame or the placed frame of a culled virtual
+    /// item. A thing with neither has no geometry (schema/00 §10.7).
+    fn frame_of(&self, tree: &LayoutTree, id: NodeId) -> Result<Rect, SpaceError> {
+        self.state(tree, id).filter(|n| n.seen).map(|n| n.frame).ok_or(SpaceError::NotLaidOut(id))
     }
 
     /// The content box of `id` in its local space: as its latest layout
-    /// arranged it; for a culled virtual item, its placed box's (S7 step 6);
-    /// for a thing never laid out, the zero-size rect of its frame
-    /// (schema/00 §10.7).
-    fn content_of(&self, tree: &LayoutTree, id: NodeId) -> Rect {
-        match self.state(tree, id).filter(|n| n.seen) {
-            Some(node) if !node.culled => node.content_box,
-            Some(node) => {
-                let style = tree.style(id).unwrap_or(&FALLBACK_STYLE);
-                let direction = self.effective_direction(tree, id);
-                content_box(node.frame.size(), physical_pads(style, direction), direction)
-            }
-            None => Rect::ZERO,
-        }
-    }
-
-    fn effective_direction(&self, tree: &LayoutTree, id: NodeId) -> Direction {
-        let mut cur = Some(id);
-        while let Some(node) = cur {
-            if let Some(direction) = tree.style(node).and_then(|s| s.direction) {
-                return direction;
-            }
-            cur = tree.parent(node);
-        }
-        self.env.direction
+    /// arranged it; for a culled virtual item, its placed box's (S7 step 6).
+    /// A thing with neither has no geometry (schema/00 §10.7).
+    fn content_of(&self, tree: &LayoutTree, id: NodeId) -> Result<Rect, SpaceError> {
+        self.state(tree, id).filter(|n| n.seen).map(|n| n.content_box).ok_or(SpaceError::NotLaidOut(id))
     }
 }

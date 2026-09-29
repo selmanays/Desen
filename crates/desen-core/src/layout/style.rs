@@ -429,6 +429,9 @@ pub struct Style {
 
     /// The resolved `appearance.clipping` (for the automatic minimum, L6).
     pub clipping: bool,
+    /// Internal paint projection: the node's own paint is proven to stay
+    /// inside its border box. Its children's bounds are checked separately.
+    pub paint_contained: bool,
     pub scroll: Option<Scroll>,
     /// A text input: it scrolls its own text and ends a virtualization path
     /// (S7).
@@ -479,6 +482,7 @@ impl Style {
         span_rows: 1,
         order: 0.0,
         clipping: false,
+        paint_contained: true,
         scroll: None,
         text_input: false,
         content: Content::None,

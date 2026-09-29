@@ -138,6 +138,17 @@ pub struct Effects {
 
 /// The running package's side of the engine.
 pub trait Program: Scene {
+    /// A parameterized host observation changed, invalidating its readers.
+    fn mark_readout_changed(&mut self, _path: &str) -> bool {
+        false
+    }
+
+    /// Writes one package-wide controller observation before dispatch.
+    /// Scenes without a reactive program have no global readers.
+    fn set_global_readout(&mut self, _geometry: &Geometry<'_>, _path: &str, _value: Value) -> bool {
+        false
+    }
+
     /// The launch task (07 §11): environment, seed, storage snapshot and
     /// the entry screen's mount.
     fn launch(&mut self, geometry: &Geometry<'_>, launch: &Launch, t: f64) -> Effects;

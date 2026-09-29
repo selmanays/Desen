@@ -486,8 +486,8 @@ mod tests {
         assert_eq!(key.get("class"), Some(&Value::symbol("handler")));
         let Some(Value::List(arguments)) = key.get("arguments") else { panic!() };
         let Value::Record(phase) = arguments.last().unwrap() else { panic!() };
-        assert_eq!(phase.get("default"), Some(&Value::symbol("press")));
-        assert_eq!(phase.get("required"), Some(&Value::Boolean(false)));
+        assert_eq!(phase.get("default"), Some(&Value::None));
+        assert_eq!(phase.get("required"), Some(&Value::Boolean(true)));
         // Every written default reads back as a value.
         for entry in schema::entries() {
             if entry.default != "none" {

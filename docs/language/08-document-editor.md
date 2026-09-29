@@ -450,7 +450,7 @@ Bilinmeyen option'lar bilinenlerden sonra ada göre gelir. Option'ların anlamı
        xl: 52,
      }
      appearance.fill.color: $open ? #F5F5F5 : #FFFFFF
-     interaction.keyboard.key("Escape"): if $open then [
+     interaction.keyboard.key("Escape", press): if $open then [
        set $open = false,
        set $size = md,
      ] else emit dismiss
@@ -539,7 +539,7 @@ N(d) bir belgenin canonical hâlidir. Şunları uygular:
 
    ```
    thing menu-row
-     interaction.keyboard.key("Escape"): if $open then [if $nested then emit collapse] else emit dismiss
+     interaction.keyboard.key("Escape", press): if $open then [if $nested then emit collapse] else emit dismiss
    ```
 
 N(d) şunları değiştirmez:
@@ -700,7 +700,7 @@ Proje açmak ve yeni proje başlatmak (§8.11) dışında her editor işlemi aş
 
 | Node | Hedef | Değeri |
 |---|---|---|
-| bir thing'in argument'ı ya da property'si | `S@label`, `S@appearance.fill.color`, `S@interaction.keyboard.key("Enter")` | bir belge değeri (§2) |
+| bir thing'in argument'ı ya da property'si | `S@label`, `S@appearance.fill.color`, `S@interaction.keyboard.key("Enter", press)` | bir belge değeri (§2) |
 | bir declaration entry'si | üyenin hedefi, `:` ve entry'nin adı: `S@state.local:$x`, `S@state.derived:$empty`, `S@state.persistence:$filter`, `S@state.history:$selection`, `S@structure.parameters:$label`, `S@data.binding:$drafts`, `S@events.custom:press` | tek entry'lik bir declaration değeri: `{ $x = 0 }`, `{ $draft: Draft? }`, `[press]`; `set` sadece o entry'yi yazar |
 | bir type'ın alanı, `key`'i, `alias`'ı | `contract.dsn#type:Draft/field:title`, `#type:Draft/key`, `types.dsn#type:Size/alias` | bir type node'u; bir alan adı; bir type node'u |
 | bir contract üyesinin parametresi, result'ı, option'ı | `contract.dsn#action:saveDraft/param:id`, `…/result`, `…/option:errors` | bir type node'u; bir type node'u; bir belge değeri |
@@ -797,7 +797,7 @@ Her komut parametresinin değeri, engine'in o anki belgeden ve `data.schema`'dan
 | `add-asset.file` | kullanıcının editor'e verdiği dosyalar |
 | `fix` | var olan diagnostic'lerin fix-it'leri |
 
-`set` bir keyed path'in key'ini path ve seçilen key kısmıyla adlandırır: `set(interaction.keyboard.key("Enter"), …)`.
+`set` bir keyed path'in key'ini path ve seçilen key kısmıyla adlandırır: `set(interaction.keyboard.key("Enter", press), …)`.
 
 `open` ve `select` belgeyi değiştirmez; onlarda ölçüt editor'ün durumudur: açık page'i ya da seçimi değiştirmeyen seçenek sunulmaz.
 
@@ -1053,7 +1053,7 @@ thing node-view
 3. `existence.enabled: false` node'ları focus alamaz, düzenlenemez, seçilemez ve sürüklenemez yapar ([06](06-behavior.md) §4.11). Tasarımın input'ları, scroller'ları ve convention'ları canvas'ta çalışmaz.
 4. `interaction.pointer.passthrough: true` pointer girdisini, hover'ı ve cursor'ı node'ların altındaki canvas yüzeyine bırakır ([schema/03](schema/03-interaction-input.md)).
 5. `fixed` bir node canvas'ta `absolute` çizilir; editor'ün panellerini örtmez. `sticky` bir node `relative` çizilir; en yakın scroller'ı editor'ün canvas'ı olabileceği için ona yapışmaz ([schema/01](schema/01-geometry-layout.md) G9).
-6. Her üst düzey thing, her örneği için, canvas’a doğrudan çizilir; etrafında editöre ait bir kutu yoktur. `expand` kökün `geometry.size.width/height` değerlerindeki `fill`’i açık örnek/scope viewport’unun ilgili ölçüsüne çözer. Kök boyutunun ve min/max boyutlarının yüzdeli uzunlukları da aynı ortamda çözülür; sabit boyutlar korunur. Viewport yoksa kök `fill` sınırsız tasarım alanında `fit` olur; yüzdeli kök boyutu R7005 verir ve ilgili leaf `none` olur. Child’ların `fill` ve yüzdeleri kendi parent’larına göre yerleşir. Kaynak geometry değiştirilmez; sadece `CanvasNode.properties` çizim için çözülür. Böylece tarayıcı boyutu, Properties paneli, pan veya zoom örneğin ekran ortamını değiştirmez. Çalışan uygulamanın kökü gerçek pencereye göre yerleşmeye devam eder.
+6. Her üst düzey thing, her örneği için, canvas’a doğrudan çizilir; etrafında editöre ait bir kutu yoktur. `expand` kökün `geometry.size.width/height` değerlerindeki `fill`’i açık örnek/scope viewport’unun ilgili ölçüsüne çözer. Kök boyutunun ve min/max boyutlarının yüzdeli uzunlukları da aynı ortamda çözülür; sabit boyutlar korunur. Viewport yoksa kök `fill` ve yüzdeli kök boyutu R7005 verir; ilgili leaf atanmamış kalır ve çizim properties’ine eklenmez. Engine başka bir ölçü veya `fit` seçmez. Child’ların `fill` ve yüzdeleri kendi parent’larına göre yerleşir. Kaynak geometry değiştirilmez; sadece `CanvasNode.properties` çizim için çözülür. Böylece tarayıcı boyutu, Properties paneli, pan veya zoom örneğin ekran ortamını değiştirmez. Çalışan uygulamanın kökü gerçek pencereye göre yerleşmeye devam eder.
 7. Canvas böylece düzenleme modundadır: thing'ler property'lerine göre görünür ama hiçbir davranışları çalışmaz, ve tasarımın property'leri editor'ün kendi arayüzünü etkilemez.
 
 ### 9.4 Canvas'ta seçim

@@ -29,10 +29,10 @@ thing menu
   // clicks, right clicks and arrow keys stay in this level: the parent row and the screen would act on them too
   interaction.pointer.click: stop
   interaction.pointer.context: stop
-  interaction.keyboard.key("ArrowEnd"): stop
-  interaction.keyboard.key("ArrowStart"): stop
+  interaction.keyboard.key("ArrowEnd", press): stop
+  interaction.keyboard.key("ArrowStart", press): stop
   // Escape bubbles up to the root level: it closes the topmost submenu, or dismisses the menu
-  interaction.keyboard.key("Escape"): if $level == 0 then if count($openPath) == 0 then emit dismiss else [
+  interaction.keyboard.key("Escape", press): if $level == 0 then if count($openPath) == 0 then emit dismiss else [
     focus @{last($openPath)},
     set $openPath = slice($openPath, 0, count($openPath) - 1),
   ]
@@ -92,16 +92,16 @@ thing menu
         focus @submenu,
       ] else emit choose { id: $item.id }
       // ArrowEnd and ArrowStart mirror in rtl, like the end-top placement of the submenu
-      interaction.keyboard.key("ArrowEnd"): if $item.children != none then [
+      interaction.keyboard.key("ArrowEnd", press): if $item.children != none then [
         set $openPath = slice($openPath, 0, $level) + [$item.id],
         focus @submenu,
       ]
-      interaction.keyboard.key("ArrowStart"): if $level > 0 then [
+      interaction.keyboard.key("ArrowStart", press): if $level > 0 then [
         focus @{$openPath[$level - 1]},
         set $openPath = slice($openPath, 0, $level - 1),
       ]
       interaction.focus.focusable: true
-      state.derived: { $highlighted = self.interaction.focus.focused or $openPath[$level] == $item.id }
+      state.derived: { $highlighted = self.interaction.focus.focused == true or $openPath[$level] == $item.id }
       // hover intent: the highlight follows the pointer at once, the submenu 150ms later;
       // rows crossed on the way to the open submenu are skipped
       logic.when(self.interaction.pointer.hovered and not $aiming): [
@@ -123,7 +123,7 @@ thing menu
       thing label
         layout.child.grow: 1
         content.text.value: $item.label
-        content.text.fill: not self.existence.enabled ? var(color.text-disabled) : $highlighted ? var(color.on-primary) : var(color.text)
+        content.text.fill: self.existence.enabled == false ? var(color.text-disabled) : $highlighted ? var(color.on-primary) : var(color.text)
 
       thing shortcut
         content.text.value: $item.shortcut ? format-shortcut($item.shortcut) : none
@@ -202,7 +202,7 @@ thing target-area
     existence.mounted: $menu != none
     geometry.position: fixed
     geometry.size: fill
-    interaction.pointer.press: set $menu = none
+    interaction.pointer.press(primary): set $menu = none
     logic.when(not self.system.window.focused): set $menu = none
 
   thing menu
@@ -376,7 +376,7 @@ Page kuran satırlar sırasıyla boş page yaratma, sıradan üst düzey thing e
   - **`existing lines`** (var olan satırlar): thing'in argument'ları, satırları ve declaration entry'leri. `set` birini yeniden yazar; `remove` sadece bu gruptan seçer. Bir satır ancak şimdiki değerinden farklı, geçerli bir değer alabiliyorsa sunulur: belgeyi değiştirmeyen bir komut hiçbir zaman seçenek değildir.
   - **Yeni satırlar:** ontology ağacında kademe kademe, alan → grup(lar) → entry; grubu olmayan alanda alan → entry. Instance'ta alan listesinde `arguments` da vardır; seçilince template'in henüz verilmemiş parameter'ları sunulur.
 
-  Tablolar `existing lines`'ı sadece seçildiği yerde yazar. Sunulan entry'ler bir satırda durabilenlerdir: leaf, shorthand'li ya da composite group, alias, mode group, handler, declaration ve `structure.each`. Shorthand'i olmayan bir group'a record yazılmaz (D2101); leaf'leri ayrı ayrı `set` edilir. Thing'de zaten olan bir key yeni satırlarda, satırı hata doğuracak bir entry hiç sunulmaz; sunulacak entry'si kalmayan bir alan ya da grup (`actions`, `responsive`, `geometry.space`) da sunulmaz. İki istisna key'i varken de sunulur: keyed bir path yeni bir key ekler ve key kısmı ayrıca seçilir, `set(interaction.keyboard.key("Enter"), …)` ([schema/00](../language/schema/00-model.md) §15.6); var olan bir declaration yeni bir entry ekler. Bir declaration entry'si de hedeftir: `S@state.local:$x`, kısa yazımıyla `set(state.local:$x, { $x = 0 })`; `state.derived`, `state.persistence`, `state.history`, `structure.parameters`, `data.binding` ve `events.custom` (`S@events.custom:press`) aynı biçimdedir.
+  Tablolar `existing lines`'ı sadece seçildiği yerde yazar. Sunulan entry'ler bir satırda durabilenlerdir: leaf, shorthand'li ya da composite group, alias, mode group, handler, declaration ve `structure.each`. Shorthand'i olmayan bir group'a record yazılmaz (D2101); leaf'leri ayrı ayrı `set` edilir. Thing'de zaten olan bir key yeni satırlarda, satırı hata doğuracak bir entry hiç sunulmaz; sunulacak entry'si kalmayan bir alan ya da grup (`actions`, `responsive`, `geometry.space`) da sunulmaz. İki istisna key'i varken de sunulur: keyed bir path yeni bir key ekler ve key kısmı ayrıca seçilir, `set(interaction.keyboard.key("Enter", press), …)` ([schema/00](../language/schema/00-model.md) §15.6); var olan bir declaration yeni bir entry ekler. Bir declaration entry'si de hedeftir: `S@state.local:$x`, kısa yazımıyla `set(state.local:$x, { $x = 0 })`; `state.derived`, `state.persistence`, `state.history`, `structure.parameters`, `data.binding` ve `events.custom` (`S@events.custom:press`) aynı biçimdedir.
 - **Instance.** `set(structure.instance, T)` required parameter'ları olan bir T için de sunulur. Komut S'de argument'ı olmayan her required parameter'ın argument'ını da yazar: değeri T'nin `structure.example`'ındaki alanı, alan yoksa type'ının zero value'sudur ([05](../language/05-expressions-types-functions.md) §2.3). S T'nin kendi açılımındaysa (recursion) example kullanılmaz, değer zero value'dur ([08](../language/08-document-editor.md) §8.3 madde 8). Geçerlilik bu argument'larla birlikte komutun bütün sonucuna göre değerlendirilir. Agent argument'ları sonra `existing lines`'tan seçip `set(label, …)` gibi komutlarla değiştirir.
 - **Değer.** Önce tür, sonra parçaları seçilir ([agent.md](../agent.md) madde 3, [08](../language/08-document-editor.md) §8.6). Türler, sunuluş sırasıyla: `constant` (facet'in sabitleri: symbol üyeleri, boolean'lar, adımlar, asset'ler, mevcut metinler), `design variable` (type'ı uyan token, `var(c.e)`), `state or parameter`, `runtime value` (capability okumaları), `thing reference`, `operator`, `function`, `condition` (`? :`), `match` (konulu ya da konusuz), `text template` (`"{$count} items"`), `new list`, `new record`, sadece action slot'larında `action`, ve `none`. Engine bir türü sadece onu hatasız tamamlayabiliyorsa sunar. Parçalar aynı kurallarla, kendi beklenen type'larıyla sorulur: operatörün iki tarafı, function'ın argument'ları, koşul ve iki dalı, `match`'in konusu ve kolları, list ve record'un elemanları.
   - **Kapsam.** Bir hole'un seçenekleri site'ında görünen adlardır: thing'in ve ancestor'larının `structure.each` alias'ları ve declaration'ları (`existence.mounted` de alias'ları ve ancestor'ların declaration'larını görür, thing'in kendi state'lerini görmez), içinde bulunulan `let`'ler, alias'lar ve lambda parametreleri, handler'larda `event`'in alanları ([05](../language/05-expressions-types-functions.md) §6.1).
@@ -468,7 +468,7 @@ Bu tabloya özel:
 | 61 | add + ad | `area(target-area)` | `area(target-area)`; `backdrop` | `add(area(target-area))`, `rename(thing-1, backdrop)` |
 | 62 | `existence` → `mounted`; tür `operator` → `!=` → `$menu` → `none` | `constant`, `state or parameter`, `operator`, `condition`, … | `$menu != none` | `set(existence.mounted, $menu != none)` |
 | 63 | `geometry` → `position` (mode group); `geometry` → `size` | `relative`, `absolute`, `fixed`, `sticky`; `fill`, `fit`, size steps | `fixed`; `fill` | `set(geometry.position, fixed)`, `set(geometry.size, fill)` |
-| 64 | Handler'lar: `interaction` → `pointer` → `press`; `logic` → `when`, koşul `operator` → `not` → `runtime value` → `self` → `system` → `window` → `focused`. Action: `set` → `$menu` → `none` | — | `set $menu = none` | `set(interaction.pointer.press, set $menu = none)`, `set(logic.when(not self.system.window.focused), set $menu = none)` |
+| 64 | Handler'lar: `interaction` → `pointer` → `press`; `logic` → `when`, koşul `operator` → `not` → `runtime value` → `self` → `system` → `window` → `focused`. Action: `set` → `$menu` → `none` | — | `set $menu = none` | `set(interaction.pointer.press(primary), set $menu = none)`, `set(logic.when(not self.system.window.focused), set $menu = none)` |
 | | **menu** (template) | | | |
 | 65 | `create` → kind → ad (text model); `select`. bağımsız template tanımı yaratılır | `page`, `template`, `type`, …; canvas nodes of `menu` | `template`, `menu`; `menu` | `create(template, menu, none)`, `select(menu)` |
 | 66 | `structure` → `parameters`: ×3 Sonraki entry? → ad (text model) → type → default, sonra `finish` | `add entry`, `finish`; `number`, `text`, `list<MenuItem>`, `bind …`, …; `no default`, constants | `$items: list<MenuItem>`; `$level: number = 0`; `$openPath: bind list<text> = []` | `set(structure.parameters, { $items: list<MenuItem>, $level: number = 0, $openPath: bind list<text> = [] })` |
@@ -487,12 +487,12 @@ Bu tabloya özel:
 | | **row** | | | |
 | 77 | add + ad; `existence.mounted` (74 gibi, `!=`); `identity.id`: `$item` → `id`; `existence.enabled`: `$item` → `enabled` | `after(separator)`, `inside(entry)`, … | `after(separator)`, `row`; `$item.type != separator`; `$item.id`; `$item.enabled` | `add(after(separator))`, `rename(thing-1, row)`, `set(existence.mounted, $item.type != separator)`, `set(identity.id, $item.id)`, `set(existence.enabled, $item.enabled)` |
 | 78 | `geometry.size.height`; `layout.flow`; `layout.distribution` → `gap`, `padding` → `horizontal` (alias), `alignment`; `appearance.border.radius`; `interaction.focus.focusable`; `accessibility.role` | steps; flows; alignments; roles | `28`; `horizontal`; `8`, `8`, `center`; `4`; `true`; `menuitem` | `set(geometry.size.height, 28)`, `set(layout.flow, horizontal)`, `set(layout.distribution.gap, 8)`, `set(layout.distribution.padding.horizontal, 8)`, `set(layout.distribution.alignment, center)`, `set(appearance.border.radius, 4)`, `set(interaction.focus.focusable, true)`, `set(accessibility.role, menuitem)` |
-| 79 | `state` → `derived`: ad (text model); `operator` `or` → `runtime value` `self.interaction.focus.focused` → `operator` `==` → index `$openPath[$level]` → `$item.id` | runtime values of type `boolean`; states and parameters | `$highlighted = self.interaction.focus.focused or $openPath[$level] == $item.id` | `set(state.derived, { $highlighted = self.interaction.focus.focused or $openPath[$level] == $item.id })` |
+| 79 | `state` → `derived`: ad (text model); `operator` `or` → `runtime value` `self.interaction.focus.focused` → `operator` `==` → index `$openPath[$level]` → `$item.id` | runtime values of type `boolean`; states and parameters | `$highlighted = self.interaction.focus.focused == true or $openPath[$level] == $item.id` | `set(state.derived, { $highlighted = self.interaction.focus.focused == true or $openPath[$level] == $item.id })` |
 | 80 | `appearance.fill.color`: `condition` → `$highlighted` → iki dal | color variables, `none` | `$highlighted ? var(color.primary) : none` | `set(appearance.fill.color, $highlighted ? var(color.primary) : none)` |
 | 81 | `accessibility` → `state` → `expanded`, `has-popup`: `condition`, test `$item.children` | `true`, `false`, `none`; `menu`, `listbox`, `tree`, `grid`, `dialog` | `$item.children ? $openPath[$level] == $item.id : none`; `$item.children ? menu : none` | `set(accessibility.state.expanded, …)`, `set(accessibility.state.has-popup, …)` |
 | | **icon**, **label**, **shortcut**, **arrow** | | | |
 | 82 | icon: add + ad; `geometry.size`; `content.vector`: `$item` → `icon`; `content.vector.fill`: `condition` | `inside(row)`; size steps; color variables | `icon`; `16`; `$item.icon`; `$highlighted ? var(color.on-primary) : var(color.text)` | `add(inside(row))`, `rename(thing-1, icon)`, `set(geometry.size, 16)`, `set(content.vector, $item.icon)`, `set(content.vector.fill, $highlighted ? var(color.on-primary) : var(color.text))` |
-| 83 | label: add + ad; `layout.child.grow`; `content.text.value`; `content.text.fill`: `condition`, else dalı yine `condition` | `after(icon)`; grow steps; runtime values: `self.existence.enabled`, … | `label`; `1`; `$item.label`; `not self.existence.enabled ? var(color.text-disabled) : $highlighted ? var(color.on-primary) : var(color.text)` | `add(after(icon))`, `rename(thing-1, label)`, `set(layout.child.grow, 1)`, `set(content.text.value, $item.label)`, `set(content.text.fill, …)` |
+| 83 | label: add + ad; `layout.child.grow`; `content.text.value`; `content.text.fill`: `condition`, else dalı yine `condition` | `after(icon)`; grow steps; runtime values: `self.existence.enabled`, … | `label`; `1`; `$item.label`; `self.existence.enabled == false ? var(color.text-disabled) : $highlighted ? var(color.on-primary) : var(color.text)` | `add(after(icon))`, `rename(thing-1, label)`, `set(layout.child.grow, 1)`, `set(content.text.value, $item.label)`, `set(content.text.fill, …)` |
 | 84 | shortcut: add + ad; `content.text.value`: `condition` → test `$item.shortcut` → `function` → `format-shortcut` → `$item.shortcut`, else `none`; `content.text.fill`: `condition` | `after(label)`; functions whose result is `text`: `format-shortcut`, `lower`, `trim`, … | `shortcut`; `$item.shortcut ? format-shortcut($item.shortcut) : none`; `$highlighted ? var(color.on-primary) : var(color.text-muted)` | `add(after(label))`, `rename(thing-1, shortcut)`, `set(content.text.value, …)`, `set(content.text.fill, …)` |
 | 85 | arrow: add + ad; `existence.visible`: `operator` `!=`; `content.vector` (asset); `content.vector.fill` | `after(shortcut)`; `chevron-right`, `$item.icon` | `arrow`; `$item.children != none`; `chevron-right`; `$highlighted ? var(color.on-primary) : var(color.text-muted)` | `add(after(shortcut))`, `rename(thing-1, arrow)`, `set(existence.visible, $item.children != none)`, `set(content.vector, chevron-right)`, `set(content.vector.fill, …)` |
 | | **submenu** (recursive instance) | | | |
@@ -501,13 +501,13 @@ Bu tabloya özel:
 | 88 | `geometry.position` (mode group); `geometry.position.anchor` → `to` (thing), `placement`, `cross-offset`, `flip`, `shift` | `relative`, `absolute`, `fixed`, `sticky`; `@row`, `@entry`, `@menu`, …; `Placement` members; ±space steps; `true`, `false` | `fixed`; `@row`, `end-top`, `-4`, `true`, `true` | `set(geometry.position, fixed)`, `set(geometry.position.anchor.to, @row)`, `set(geometry.position.anchor.placement, end-top)`, `set(geometry.position.anchor.cross-offset, -4)`, `set(geometry.position.anchor.flip, true)`, `set(geometry.position.anchor.shift, true)` |
 | | **menu** root'unun state'i ve handler'ları | | | |
 | 89 | `select`; `state.local`: `$hoverTimer` → `handle<none>` → `or none` → `no default`; `state.derived`: `$aiming` = `thing reference` `@submenu` → copy key `$openPath[$level] ?? ""` → `runtime value` `interaction.pointer.approaching`, `?? false` | canvas nodes; types; things: `@submenu[…]`, `@row[…]`, …; readouts of type `boolean` | `menu`; `$hoverTimer: handle<none>?`; `$aiming = @submenu[$openPath[$level] ?? ""].interaction.pointer.approaching ?? false` | `select(menu)`, `set(state.local, { $hoverTimer: handle<none>? })`, `set(state.derived, { $aiming = … })` |
-| 90 | `interaction.pointer.click`, `interaction.pointer.context`, `interaction.keyboard.key("ArrowEnd")`, `interaction.keyboard.key("ArrowStart")`: action `stop` | key names: `ArrowUp`, `ArrowDown`, `ArrowStart`, `ArrowEnd`, `Enter`, `Escape`, …; actions | `stop` ×4 | `set(interaction.pointer.click, stop)`, `set(interaction.pointer.context, stop)`, `set(interaction.keyboard.key("ArrowEnd"), stop)`, `set(interaction.keyboard.key("ArrowStart"), stop)` |
-| 91 | `key("Escape")`: `if` → `$level == 0` → `if` → `function` `count` → `== 0` → `emit` → `dismiss`; `else` → list: `focus` → `thing reference` `@{…}` → `function` `last`; `set $openPath` → `function` `slice` | — | `if $level == 0 then if count($openPath) == 0 then emit dismiss else [focus @{last($openPath)}, set $openPath = slice($openPath, 0, count($openPath) - 1)]` | `set(interaction.keyboard.key("Escape"), …)` |
+| 90 | `interaction.pointer.click`, `interaction.pointer.context`, `interaction.keyboard.key("ArrowEnd", press)`, `interaction.keyboard.key("ArrowStart", press)`: action `stop` | key names: `ArrowUp`, `ArrowDown`, `ArrowStart`, `ArrowEnd`, `Enter`, `Escape`, …; actions | `stop` ×4 | `set(interaction.pointer.click, stop)`, `set(interaction.pointer.context, stop)`, `set(interaction.keyboard.key("ArrowEnd", press), stop)`, `set(interaction.keyboard.key("ArrowStart", press), stop)` |
+| 91 | `key("Escape", press)`: `if` → `$level == 0` → `if` → `function` `count` → `== 0` → `emit` → `dismiss`; `else` → list: `focus` → `thing reference` `@{…}` → `function` `last`; `set $openPath` → `function` `slice` | — | `if $level == 0 then if count($openPath) == 0 then emit dismiss else [focus @{last($openPath)}, set $openPath = slice($openPath, 0, count($openPath) - 1)]` | `set(interaction.keyboard.key("Escape", press), …)` |
 | | **row**'un handler'ları ve popup ilişkisi | | | |
 | 92 | `select`; `accessibility` → `relations` → `controls` (thing) | canvas nodes; `@submenu`, `@icon`, … | `entry["cut"]/row`; `@submenu` | `select(entry["cut"]/row)`, `set(accessibility.relations.controls, @submenu)` |
 | 93 | `logic` → `when`: koşul `and` → `self.interaction.pointer.hovered` → `not` → `$aiming`; değer: `focus` → `self`, `cancel` → `$hoverTimer`, `set $hoverTimer` → `after` → duration → `set $openPath` → `function` `slice` + `operator` `+` → `condition` | duration `100ms`, `150ms`, `200ms` | `[focus self, cancel $hoverTimer, set $hoverTimer = after 150ms do set $openPath = slice($openPath, 0, $level) + ($item.children ? [$item.id] : [])]` | `set(logic.when(self.interaction.pointer.hovered and not $aiming), …)` |
-| 94 | `interaction` → `keyboard` → `key`: tuş → `if` → `$item.children != none` → list: `set $openPath`, `focus` → `@submenu` | `ArrowUp`, `ArrowDown`, `ArrowStart`, `ArrowEnd`, `ArrowLeft`, `ArrowRight`, `Enter`, `Escape`, … | `"ArrowEnd"`: `if $item.children != none then [set $openPath = slice($openPath, 0, $level) + [$item.id], focus @submenu]` | `set(interaction.keyboard.key("ArrowEnd"), …)` |
-| 95 | 94 gibi; focus hedefi `thing reference` `@{…}` | — | `"ArrowStart"`: `if $level > 0 then [focus @{$openPath[$level - 1]}, set $openPath = slice($openPath, 0, $level - 1)]` | `set(interaction.keyboard.key("ArrowStart"), …)` |
+| 94 | `interaction` → `keyboard` → `key`: tuş → `if` → `$item.children != none` → list: `set $openPath`, `focus` → `@submenu` | `ArrowUp`, `ArrowDown`, `ArrowStart`, `ArrowEnd`, `ArrowLeft`, `ArrowRight`, `Enter`, `Escape`, … | `"ArrowEnd"`: `if $item.children != none then [set $openPath = slice($openPath, 0, $level) + [$item.id], focus @submenu]` | `set(interaction.keyboard.key("ArrowEnd", press), …)` |
+| 95 | 94 gibi; focus hedefi `thing reference` `@{…}` | — | `"ArrowStart"`: `if $level > 0 then [focus @{$openPath[$level - 1]}, set $openPath = slice($openPath, 0, $level - 1)]` | `set(interaction.keyboard.key("ArrowStart", press), …)` |
 | 96 | `interaction.pointer.click`: 94'ün `if`'i, `else` → `emit` → `choose` → payload `id` → `$item.id` | custom events in scope: `choose`, `dismiss` | `if $item.children != none then [ … ] else emit choose { id: $item.id }` | `set(interaction.pointer.click, …)` |
 | | **menu** (root instance) | | | |
 | 97 | `open`; add + ad; `structure.instance` (recursive değil: `items`'ı example'dan yazar); `existing lines` → `items`; `arguments` → `openPath` | pages; `after(backdrop)`, `area(target-area)`, …; templates: `menu`; `$menuItems`, …; lvalues: `$openPath` | `target-area`; `after(backdrop)`, `menu`; `menu`; `$menuItems`; `$openPath` | `open(target-area)`, `add(after(backdrop))`, `rename(thing-1, menu)`, `set(structure.instance, menu)` (+ `items: [ … ]`), `set(items, $menuItems)`, `set(openPath, $openPath)` |

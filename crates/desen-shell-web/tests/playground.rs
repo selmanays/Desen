@@ -2319,9 +2319,8 @@ fn a_pending_row_is_dropped_when_the_selection_moves() {
     p.select(&sidebar);
     assert_eq!(p.row_value("logic.when($open == none)"), None, "not back");
     assert_eq!(p.engine.find(&properties_row(key_row)), Some(mounted));
-    // An event with filter arguments has a key row, and its fixed row where
-    // no filter is required.
-    assert_eq!(p.row_value("interaction.keyboard.key").as_deref(), Some(""));
+    // Required filters have only a key row until their arguments are authored.
+    assert_eq!(p.row_value("interaction.keyboard.key"), None);
     assert_eq!(p.row_value("interaction.keyboard.key(<name>, <phase>)").as_deref(), Some(""));
     assert_eq!(p.row_value("interaction.keyboard.shortcut"), None);
     assert_eq!(p.row_value("interaction.keyboard.shortcut(<chord>)").as_deref(), Some(""));

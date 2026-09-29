@@ -576,6 +576,7 @@ Bir hole (`?`) bulunduğu konumun beklenen tipini alır; beklenen tip yoksa tipi
    - **Bir readout için:** güncel değeri.
    - **Bir mode group için:** seçilmiş symbol.
    - **Okuma tipi olan bir construct için:** o tip (`identity.name` `text`, `structure.children` `list<thing>`).
+   Schema leaf/mode-group type'ı atanabilen değeri tarif eder; bu okumaların tipi `T?`'dir, çünkü atanmamış değer `none` kalabilir. Etkin hesaplama bir sonucu türetse de checker atamayı veya ölçümü var saymaz. Layout readout'larının optional sonucu şemadaki kendi type'ında yazılıdır. Tasarım yokluğu `??`, karşılaştırma veya guard ile açıkça ele alır.
 3. **Class hataları.** Group, alias, alternative, handler, declaration, function, request ve okuma tipi olmayan construct path'leri D2104'tür. Bir symbol entry'sini path olarak yazmak D2102'dir. Class'lar [schema/00-model](schema/00-model.md)'dedir.
 4. **Parametreli readout'lar.** Parametre alan bir readout çağrılır: `self.geometry.space.bounds(viewport)`. Çağrısız okuma ve çağrılamayan bir şeyi çağırmak D2505'tir.
 5. **Optional receiver.** `thing?` üzerinden okunan değer optional'dır.

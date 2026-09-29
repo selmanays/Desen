@@ -1,0 +1,619 @@
+{
+  "introduction": [
+    "# Property kataloğu: parent–child ağacı",
+    "",
+    "> Güncel şema {count} kayıt içerir. Kurucunun onayladığı tek kaldırma `scroll.virtualization` oldu; ayıklama engine davranışıdır.",
+    "Tarih: 2026-09-29 · Şema: normatif tablolar · [Karar rehberi](property-controls.md)",
+    "",
+    "Bu katalog, beş normatif schema tablosundaki **{count} kaydın tamamını** kendi domain ve parent–child sırasıyla sınıflandırır. Kontroller tasarım önerisidir; şema sınıfı, tip, aralık ve seçenekler mevcut dilin bilgisidir. MVP desteği veya tamamlanmış arayüz anlamına gelmez.",
+    "",
+    "**Okuma:** Tam path’in son noktadan önceki kısmı parent’ıdır; girinti derinliği child seviyesini gösterir. Grup satırı da kayıt sayılır. `?` optional tipi, `|` alternatif tipleri belirtir. Kökteki domain’in parent’ı yoktur. `group`, `alternative`, `value`, `construct`, `readout` ve fonksiyonları sırf ağaçta yer alıyor diye ayarlanabilir alan saymayın.",
+    "",
+    "**Ortak kurallar:** Değeri temizlemek satırı kaldırır; `false`, sıfır ve boş listeyi silmez. `static` sabitlik kuralını taşır; örnek içindeki sabit çağrı/token istisnası rehberdedir. `bind` yalnız işaretli leaf’te yazılabilir hedefle iki yönlü bağ kurar. Aralık, options ve bağlam her zaman kontrolün önündedir. `steps` kesin seçenek kümesi değildir; geçici önerilerdir. Kaynak değerler ve kapsamlı davranış açıklamaları her bölümün kaynak bağlantısındadır.",
+    "",
+    "**Değer kaynağı:** Engine tasarım değeri tamamlamaz. Padding gibi eksik sayısal etkiler hesaplamaya sıfır katkı yapar; ham property `none` kalır. Etkin capability’nin gerekli eşlikçileri schema’daki `requires` alanından gelir; eksiklik R7019 uyarısıdır. Tip ve kontrol kategorileri korunmuştur.",
+    ""
+  ],
+  "domains": {
+    "identity": "Kimlik",
+    "existence": "Varlık ve görünürlük",
+    "geometry": "Geometri",
+    "layout": "Yerleşim",
+    "appearance": "Görünüm",
+    "content": "İçerik",
+    "interaction": "Etkileşim",
+    "manipulation": "Doğrudan düzenleme ve seçim",
+    "scroll": "Kaydırma ve görünüm alanı",
+    "input": "Metin girişi",
+    "state": "Durum",
+    "logic": "Mantık ve fonksiyonlar",
+    "events": "Olaylar",
+    "actions": "Eylemler",
+    "data": "Veri",
+    "network": "Ağ",
+    "navigation": "Gezinme",
+    "motion": "Hareket",
+    "responsive": "Ekrana ve ortama uyum",
+    "accessibility": "Erişilebilirlik",
+    "system": "Sistem",
+    "lifecycle": "Yaşam döngüsü",
+    "structure": "Yapı"
+  },
+  "labels": {
+    "absence": "Atanmamış: `{value}`",
+    "bind": "İki yönlü hedef: `bind {value}`",
+    "range": "Aralık `{value}`",
+    "covers": "Kapsar: ",
+    "composite": "Composite: ",
+    "activators": "Etkinleştiren: ",
+    "requires": "Gerekli eşlikçiler: ",
+    "options": "Seçenek: `{value}`",
+    "gesture": "Kullanıcı gesture zinciri gerekir",
+    "permission": "İzin: `{value}`",
+    "index_header": "| Domain | Toplam kayıt | Satırla atanabilen | Salt okunur |",
+    "table_header": "| Path · parent → child | Şema sınıfı · tip | Giriş kategorisi ve önerilen kontrol | Seçenek / kısıt |",
+    "total": "**Toplam:** {count} kayıt; {assignable} tanesi şemada satırla atanabilir. Bu sayı kısayolları, handler ve declaration satırlarını içerir; benzersiz scalar property sayısı değildir. Seçili Thing bağlamı uygun seçenekleri daha da daraltır.",
+    "domain_source": "Kaynak: [Şema {number}](language/schema/{file}). Bu dalın bütün kayıtları için [ilişki incelemesi](property-relationships.md#rel-{domain}).",
+    "generated": "tools/gen_property_catalog.py ile üretilir. Kontrol önerilerini property-catalog-source.json içinde düzenleyin."
+  },
+  "controls": {
+    "group": "Grup — Alt alanları grupla",
+    "construct": "Dil/yapı — Eylem/ifade kurucusu; hedef ve tipli operand alanları",
+    "alternative": "Mod seçeneği — Parent modunun seçeneği; bağımsız toggle yok",
+    "readout": "Salt okunur — Gösterge ve ifade kaynağı; atama yok",
+    "value": "Değer — Uygun değer alanında seçenek; bağımsız property yok",
+    "declaration": "Bildirim — Ad / tip / değer formu; bildirim türüne göre alanlar",
+    "function": "Fonksiyon — İfade kurucusu; tipli argüman alanları",
+    "request": "Sistem isteği — invoke hedefi; tipli parametreler",
+    "active_group": "Grup — Alt alanları grupla; activator alanlarıyla etkinleşir",
+    "composite_group": "Bileşik grup — Uyumlu composite token/ifade veya child satırlarını düzenleyen form; group’a record literal yazılmaz",
+    "shorthand_prefix": "Grup kısayolu — ",
+    "handler": "Olay/eylem — Olay → sıralı eylemler",
+    "keyed_handler": "Olay/eylem — Olay anahtarı/filtreleri + sıralı eylemler",
+    "enum": "Tek seçim — Bir seçenek seç",
+    "boolean": "Boolean — Aç/kapat",
+    "optional_boolean": "Boolean — Aç/kapat; ayrıca atamayı kaldır",
+    "number": "Sayı — Sayısal giriş",
+    "length": "Birimli ölçü — Ölçü + birim (px / %)",
+    "px_length": "Birimli ölçü — px ölçüsü",
+    "angle": "Açı — Açı girişi (deg)",
+    "duration": "Süre — Süre + birim (ms / s)",
+    "text": "Metin — Metin girişi",
+    "color": "Renk — Renk seçici + hex + alfa",
+    "symbol": "Ad/etiket — Mevcut symbol seçimi veya yeni ad",
+    "Paint": "Boya — Renk veya Gradient formu",
+    "list": "Liste — Sıralı öğeler; her öğe kendi tipine uygun kontrolle düzenlenir",
+    "record": "Form — Tipli alanlar veya anahtar/değer düzenleyici",
+    "alias_prefix": "Kısayol — ",
+    "alias_suffix": "; kapsadığı child’lara yazar"
+  },
+  "type_controls": {
+    "list<symbol>": "Liste — Etiket listesi; mevcut etiketi seç veya ad gir",
+    "map<any>": "Form — Anahtar/değer alanları; label alanı metin",
+    "list<Edge>": "Çoklu seçim — Kenarları işaretle; değer list< Edge >",
+    "thing | Point": "Birleşik — Hedef türü: Thing seçici veya x/y formu",
+    "length | fill | fit": "Birleşik — Ölçü (px/%) veya fill / fit",
+    "number | list<Track>": "Birleşik — Sütun sayısı veya sıralı Track listesi (ölçü / fit / fr)",
+    "Gradient": "Form — Gradient: tür, renk durakları, geometri",
+    "image | file | text": "Birleşik — Görsel asset / file değeri / metin kaynağı",
+    "list<Shadow>": "Liste — Sıralı Shadow kartları; her kartta renk, ölçüler, inset",
+    "list<Filter>": "Liste — Sıralı Filter kartları; tür ve miktar",
+    "vector | image | Gradient": "Birleşik — Vektör / görsel asset veya Gradient formu",
+    "list<Run>": "Liste — Sıralı Run kartları; metin aralığı ve stil",
+    "map<RunStyle>": "Form — Run türü → RunStyle formu",
+    "font": "Referans — Font ve uyumlu token seçici",
+    "Rect": "Form — x / y / width / height alanları",
+    "vector": "Referans — Asset seçici (vector)",
+    "list<number>": "Liste — Sıralı sayı listesi; çizgi ve boşluk uzunlukları",
+    "file | text": "Birleşik — Metin kaynağı veya file değerine referans",
+    "list<Shape>": "Liste — Sıralı Shape kartları; şekil türüne göre alanlar",
+    "boolean | auto": "Birleşik — Üç durum: auto / true / false",
+    "thing | previous | skip": "Birleşik — previous / skip veya Thing seçici",
+    "Point": "Form — x / y alanları",
+    "list<DropKind>": "Çoklu seçim — files / plain-text / payload işaretleri",
+    "thing": "Referans — Kapsamdaki Thing seçici",
+    "list<text>": "Liste — Seçim sırasını koruyan öğe kimliği listesi",
+    "any": "Serbest veri — Veri türü seçimi; record/metin ve uygun değer kaynağı",
+    "list<primary | middle | space>": "Çoklu seçim — primary / middle / space işaretleri",
+    "TextRange": "Form — Başlangıç / bitiş metin indeksleri",
+    "map<symbol>": "Form — Bildirilmiş eksen → o eksenin mode seçimi",
+    "source<list<any>>": "Referans — Kapsamdaki uyumlu kaynak seçici",
+    "Easing": "Birleşik — Hazır eğri veya dört kontrol noktası (bezier)",
+    "list<path> | all": "Birleşik — all veya animasyon uygulanabilen path listesi",
+    "PathMap": "Form — Animasyon path’i → o tipe uygun değer",
+    "PathMap | reverse": "Birleşik — reverse veya path → tipli değer formu",
+    "number | infinite": "Birleşik — Tekrar sayısı veya infinite",
+    "list<Keyframe>": "Liste — Sıralı Keyframe kartları; konum, değerler, eğri",
+    "boolean | mixed": "Birleşik — true / false / mixed; ayrıca atamayı kaldır",
+    "list<{ name: text, label: text }>": "Liste — Ad ve etiket içeren eylem kartları",
+    "list<thing>": "Liste — Sıralı Thing referansları",
+    "map<any> | list<desen::Example>": "Örnek formu — Örnekler: ad, ortam, argüman, state, readout önizlemesi",
+    "Package | text": "Birleşik — Package değeri veya metin kaynağı",
+    "Environment": "Form — Environment alanları; her alan kendi tipinde"
+  },
+  "overrides": {
+    "identity.name": {
+      "class": "construct",
+      "type": "text",
+      "control": "Dil/yapı — Thing adını yeniden adlandır; property ataması değildir"
+    },
+    "identity.role": {
+      "class": "leaf",
+      "type": "symbol?",
+      "notes": [
+        "Serbest araç etiketi; accessibility.role semantik rolünden farklı."
+      ]
+    },
+    "existence.mounted": {
+      "class": "leaf",
+      "type": "boolean",
+      "notes": [
+        "Screen kökünde yazılamaz; kendi declaration/self okumaları kısıtlıdır."
+      ]
+    },
+    "existence.conditional": {
+      "class": "construct",
+      "type": null,
+      "control": "Dil/yapı — visible veya mounted değerinde koşul kur"
+    },
+    "geometry.position.z": {
+      "class": "leaf",
+      "type": "number",
+      "notes": [
+        "Katman sırası; length değildir."
+      ]
+    },
+    "layout.flow.grid.rows": {
+      "class": "leaf",
+      "type": "number | list<Track>",
+      "control": "Birleşik — Satır sayısı veya sıralı Track listesi (ölçü / fit / fr)"
+    },
+    "layout.distribution.padding": {
+      "class": "group",
+      "type": null,
+      "control": "Grup kısayolu — px ölçüsü"
+    },
+    "layout.child.span.columns": {
+      "class": "leaf",
+      "type": "number",
+      "control": "Sayı — Sayısal giriş; yalnız tam sayı"
+    },
+    "layout.child.span.rows": {
+      "class": "leaf",
+      "type": "number",
+      "control": "Sayı — Sayısal giriş; yalnız tam sayı"
+    },
+    "appearance.border.width": {
+      "class": "group",
+      "type": null,
+      "control": "Grup kısayolu — px ölçüsü"
+    },
+    "appearance.border.color": {
+      "class": "leaf",
+      "type": "Paint",
+      "notes": [
+        "Pozitif border genişliği için açık boya gerekir; eksiklik R7019 verir."
+      ]
+    },
+    "content.text.size": {
+      "class": "leaf",
+      "type": "number",
+      "notes": [
+        "Sayı px anlamında; length veya yüzde değildir."
+      ]
+    },
+    "content.text.line-height": {
+      "class": "leaf",
+      "type": "number?",
+      "notes": [
+        "Boyutun çarpanı; px değildir. Atanmazsa font metriği."
+      ]
+    },
+    "content.text.fill": {
+      "class": "leaf",
+      "type": "Paint",
+      "notes": [
+        "Boya tasarım kaynağından gelmelidir; engine renk seçmez."
+      ]
+    },
+    "content.text.stroke.color": {
+      "class": "leaf",
+      "type": "Paint",
+      "notes": [
+        "Boya tasarım kaynağından gelmelidir; engine renk seçmez."
+      ]
+    },
+    "content.text.max-lines": {
+      "class": "leaf",
+      "type": "number?",
+      "control": "Sayı — Sayısal giriş; yalnız tam sayı"
+    },
+    "content.text.selection.color": {
+      "class": "leaf",
+      "type": "color",
+      "notes": [
+        "Etkin metin seçimi için açık renk gerekir; engine renk seçmez."
+      ]
+    },
+    "content.image.crop": {
+      "class": "leaf",
+      "type": "Rect?",
+      "notes": [
+        "Normalize görsel koordinatları; genel Rect px kullanımından farklı."
+      ]
+    },
+    "manipulation.selection.value": {
+      "class": "leaf",
+      "type": "text?",
+      "control": "Referans — Selection scope içindeki öğe kimliği"
+    },
+    "scroll.scrollbar.color": {
+      "class": "leaf",
+      "type": "color",
+      "notes": [
+        "Etkin scrollbar için açık renk gerekir; engine renk seçmez."
+      ]
+    },
+    "input.placeholder-fill": {
+      "class": "leaf",
+      "type": "Paint?",
+      "control": "Boya — Renk seçici; şema sabit seçenekleri color ile sınırlı",
+      "notes": [
+        "Tip Paint? olsa da mevcut options yalnız color sunar; kendiliğinden genişletilmez."
+      ]
+    },
+    "input.formatting.max-length": {
+      "class": "leaf",
+      "type": "number?",
+      "control": "Sayı — Sayısal giriş; yalnız tam sayı"
+    },
+    "state.derived": {
+      "class": "declaration",
+      "type": "declarations",
+      "notes": [
+        "İfade ile hesaplanır; sonuç state’e yazılamaz."
+      ]
+    },
+    "state.external": {
+      "class": "construct",
+      "type": null,
+      "control": "Dil/yapı — data.binding kaynağını kur; source değerini oku"
+    },
+    "state.binding": {
+      "class": "construct",
+      "type": null,
+      "control": "Dil/yapı — bind parametresi veya bind leaf üzerinde yazılabilir hedef seç"
+    },
+    "state.default": {
+      "class": "construct",
+      "type": null,
+      "control": "Dil/yapı — State/parametre bildiriminin başlangıç değeri"
+    },
+    "state.persistence": {
+      "class": "declaration",
+      "type": "declarations",
+      "notes": [
+        "Aynı Thing’in local state’leri; yalnız Screen alt ağacı."
+      ]
+    },
+    "state.synchronization": {
+      "class": "construct",
+      "type": null,
+      "control": "Dil/yapı — Veri kaynağının .value alanına yazan eylemler"
+    },
+    "state.variables": {
+      "class": "construct",
+      "type": null,
+      "control": "Dil/yapı — Token koleksiyonları ve var() referansları"
+    },
+    "logic.validate": {
+      "class": "construct",
+      "type": null,
+      "control": "Dil/yapı — input.validation.error değerinde koşul kur"
+    },
+    "events.propagate": {
+      "class": "construct",
+      "type": null,
+      "control": "Dil/yapı — Eylem zincirinde stop"
+    },
+    "events.prevent": {
+      "class": "construct",
+      "type": null,
+      "control": "Dil/yapı — Eylem zincirinde prevent"
+    },
+    "events.custom": {
+      "class": "declaration",
+      "type": "event-declarations",
+      "notes": [
+        "Event/payload bildirimi; instance üzerinde tanım yapılamaz."
+      ]
+    },
+    "actions.close": {
+      "class": "construct",
+      "type": null,
+      "control": "Dil/yapı — Eylem zincirinde close"
+    },
+    "data.value": {
+      "class": "construct",
+      "type": null,
+      "control": "Dil/yapı — Sabit değer veya veri okuması"
+    },
+    "data.object": {
+      "class": "construct",
+      "type": null,
+      "control": "Dil/yapı — Record/tip kurucu"
+    },
+    "data.collection": {
+      "class": "construct",
+      "type": null,
+      "control": "Dil/yapı — Liste/map kurucu; indeks/öğe seçimi"
+    },
+    "data.binding": {
+      "class": "declaration",
+      "type": "declarations",
+      "notes": [
+        "Yalnız Screen alt ağacı; contract data hedefi ve tipli argümanlar."
+      ]
+    },
+    "data.query": {
+      "class": "construct",
+      "type": null,
+      "control": "Dil/yapı — data.binding çağrısının adlandırılmış argümanları"
+    },
+    "data.filter": {
+      "class": "construct",
+      "type": null,
+      "control": "Dil/yapı — İfade kurucusunda filtreleme fonksiyonları"
+    },
+    "data.sort": {
+      "class": "construct",
+      "type": null,
+      "control": "Dil/yapı — İfade kurucusunda sıralama fonksiyonları"
+    },
+    "data.map": {
+      "class": "construct",
+      "type": null,
+      "control": "Dil/yapı — İfade kurucusunda dönüştürme fonksiyonları"
+    },
+    "data.aggregate": {
+      "class": "construct",
+      "type": null,
+      "control": "Dil/yapı — İfade kurucusunda toplama/özetleme fonksiyonları"
+    },
+    "data.async": {
+      "class": "construct",
+      "type": null,
+      "control": "Dil/yapı — Source durum ve değer okumaları"
+    },
+    "data.path": {
+      "class": "construct",
+      "type": null,
+      "control": "Dil/yapı — Veri yolu, alan ve indeks seçici"
+    },
+    "data.tree": {
+      "class": "construct",
+      "type": null,
+      "control": "Dil/yapı — İfade kurucusunda ağaç seçimi/fonksiyonları"
+    },
+    "network.request": {
+      "class": "construct",
+      "type": null,
+      "control": "Dil/yapı — Binding adapter kavramı; tasarım property’si yok"
+    },
+    "network.websocket": {
+      "class": "construct",
+      "type": null,
+      "control": "Dil/yapı — Contract stream ve bindings.json eşlemesi"
+    },
+    "network.upload": {
+      "class": "construct",
+      "type": null,
+      "control": "Dil/yapı — Contract file parametresi ve ilerleme takibi"
+    },
+    "network.download": {
+      "class": "construct",
+      "type": null,
+      "control": "Dil/yapı — system.file.save çağrısı kur"
+    },
+    "network.external": {
+      "class": "construct",
+      "type": null,
+      "control": "Dil/yapı — Contract action hedefiyle invoke kur"
+    },
+    "navigation.route": {
+      "class": "leaf",
+      "type": "text?",
+      "notes": [
+        "Yalnız Screen kökü; sabit route metni."
+      ]
+    },
+    "navigation.destination": {
+      "class": "construct",
+      "type": null,
+      "control": "Dil/yapı — navigate / open için Screen seçici"
+    },
+    "navigation.deep-link": {
+      "class": "construct",
+      "type": null,
+      "control": "Dil/yapı — Screen route eşlemesi; ayrı property yok"
+    },
+    "motion.duration": {
+      "class": "construct",
+      "type": null,
+      "control": "Dil/yapı — İlgili transition/animation duration alanlarını düzenle"
+    },
+    "motion.delay": {
+      "class": "construct",
+      "type": null,
+      "control": "Dil/yapı — İlgili transition/animation delay alanlarını düzenle"
+    },
+    "motion.easing": {
+      "class": "construct",
+      "type": null,
+      "control": "Dil/yapı — İlgili transition/animation veya keyframe eğrisini düzenle"
+    },
+    "motion.repeat": {
+      "class": "construct",
+      "type": null,
+      "control": "Dil/yapı — motion.animation.repeat alanını düzenle"
+    },
+    "responsive.conditional": {
+      "class": "construct",
+      "type": null,
+      "control": "Dil/yapı — Değer içinde koşul; sonuç atanmayabilir"
+    },
+    "accessibility.semantics.level": {
+      "class": "leaf",
+      "type": "number?",
+      "control": "Sayı — Sayısal giriş; yalnız tam sayı"
+    },
+    "accessibility.semantics.position": {
+      "class": "leaf",
+      "type": "number?",
+      "control": "Sayı — Sayısal giriş; yalnız tam sayı"
+    },
+    "accessibility.semantics.set-size": {
+      "class": "leaf",
+      "type": "number?",
+      "control": "Sayı — Sayısal giriş; yalnız tam sayı"
+    },
+    "accessibility.semantics.shortcut": {
+      "class": "leaf",
+      "type": "text?",
+      "control": "Klavye kısayolu — Modifier seçimi + tuş"
+    },
+    "accessibility.semantics.language": {
+      "class": "leaf",
+      "type": "symbol?",
+      "control": "Referans — Dil/locale seçici"
+    },
+    "accessibility.relations.popup": {
+      "class": "construct",
+      "type": null,
+      "control": "Dil/yapı — has-popup türü + controls hedefi"
+    },
+    "system.drag-and-drop": {
+      "class": "construct",
+      "type": null,
+      "control": "Dil/yapı — draggable / droppable / payload alanları"
+    },
+    "system.window.title": {
+      "class": "leaf",
+      "type": "text?",
+      "notes": [
+        "Yalnız Screen kökü."
+      ]
+    },
+    "structure.children": {
+      "class": "construct",
+      "type": "list<thing>",
+      "control": "Dil/yapı — Layers ağacı: çocuk ekle / taşı / sil; liste ataması değildir"
+    },
+    "structure.slot": {
+      "class": "group",
+      "type": null,
+      "control": "Grup kısayolu — Placeholder adı; default veya yeni/geçerli ad"
+    },
+    "structure.slot.placeholder": {
+      "class": "leaf",
+      "type": "symbol?",
+      "control": "Ad/etiket — Placeholder adı; default veya yeni/geçerli ad",
+      "notes": [
+        "Yalnız template alt ağacı; slot adı tekil; diğer yapısal kısıtlar şemada."
+      ]
+    },
+    "structure.slot.fill": {
+      "class": "leaf",
+      "type": "symbol?",
+      "control": "Referans — Instance’ın slot seçicisi",
+      "notes": [
+        "Instance’ın doğrudan çocuğunda; default slot işaretsiz doldurulur."
+      ]
+    },
+    "structure.screen": {
+      "class": "leaf",
+      "type": "boolean",
+      "notes": [
+        "Yalnız page kökü. Screen rolü; entry/ölçü oluşturmaz."
+      ]
+    },
+    "structure.template": {
+      "class": "leaf",
+      "type": "boolean",
+      "notes": [
+        "Template kökünde true zorunlu; page/child üzerinde kullanılamaz. Serbest aç/kapat değil."
+      ]
+    },
+    "structure.parameters": {
+      "class": "declaration",
+      "type": "declarations",
+      "notes": [
+        "Yalnız Screen/Template kökü; instance üzerinde argüman düzenlenir."
+      ]
+    },
+    "structure.example": {
+      "class": "leaf",
+      "type": "map<any> | list<desen::Example>",
+      "notes": [
+        "Yalnız Screen/Template kökü; sabit değerler/token/sabit saf çağrılar. Viewport örneğe aittir."
+      ]
+    },
+    "structure.instance": {
+      "class": "leaf",
+      "type": "symbol?",
+      "control": "Referans — Template seçici",
+      "notes": [
+        "Template referansı; gerekli argümanlar seçilen tanımın tiplerinden gelir."
+      ]
+    },
+    "structure.each": {
+      "class": "construct",
+      "type": "repeat",
+      "control": "Tekrar — Kaynak + öğe/indeks adları + key kurucu"
+    },
+    "structure.spread": {
+      "class": "leaf",
+      "type": "map<any>",
+      "control": "Form — İzin verilen property path’i → tipli değer"
+    },
+    "structure.recursion": {
+      "class": "construct",
+      "type": null,
+      "control": "Dil/yapı — Koşullu veya tekrarlı template instance yapısı"
+    },
+    "structure.package.source": {
+      "class": "leaf",
+      "type": "(Package | text)?",
+      "notes": [
+        "Metin kaynağı literal olmalı; gömülü package başka içerik/children ile çakışır."
+      ]
+    },
+    "structure.package.parameters": {
+      "class": "leaf",
+      "type": "map<any>",
+      "control": "Form — Entry parametreleri; her değer kendi tipinde"
+    },
+    "structure.package.modes": {
+      "class": "leaf",
+      "type": "map<symbol>",
+      "control": "Form — Gömülü kaynağın ekseni → mode seçimi"
+    },
+    "structure.package.data": {
+      "class": "leaf",
+      "type": "map<any>",
+      "control": "Form — Contract data üyesi → tipli örnek değer"
+    },
+    "structure.package.statuses": {
+      "class": "leaf",
+      "type": "map<symbol>",
+      "control": "Form — Contract üyesi → o üyeye uygun durum seçimi"
+    }
+  },
+  "maintenance": [
+    "Katalog `tools/gen_property_catalog.py` ile `tools/gen_schema.py` okuyucusunun doğruladığı normatif ontology modelinden üretilir. Parent sırası, path, sınıf, type, options, range, static/bind, covers/composite, activators, requires ve sayılar tek kaynaktan gelir. Her canonical path bir kez bulunur.",
+    "",
+    "Kontrol önerileri ve bağlama özel açıklamalar `property-catalog-source.json` içinde korunur. Named record alanları, template parametreleri, handler key parçaları ve fonksiyon operand’ları ayrı ontology path’leri değildir; [rehber](property-controls.md) bunların alt formlarını açıklar.",
+    "",
+    "`python3 tools/gen_property_catalog.py --check` katalog ile şemayı ve annotasyonları karşılaştırır; test kapısı bu kontrolü çalıştırır. İnsan arayüzünün seçenek modeli bu Markdown’dan kopyalanmaz; engine’in aynı typed seçenek sorgusundan gelir."
+  ]
+}

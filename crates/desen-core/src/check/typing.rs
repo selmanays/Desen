@@ -25,6 +25,7 @@ use std::rc::Rc;
 
 use super::{Checker, Site};
 use crate::eval::{CallStatics, Statics};
+use crate::syntax::span_addr;
 use crate::types::Type;
 use crate::value::Value;
 
@@ -46,6 +47,8 @@ pub struct Typing {
     each: BTreeMap<String, EachKey>,
     /// The conditions of `logic.when` keys: source identity and key.
     conditions: BTreeMap<(String, String), Value>,
+    /// Capability readouts resolved through thing receivers, by node address.
+    readouts: BTreeMap<usize, (Value, Vec<&'static str>)>,
     statics: Statics,
 }
 
@@ -62,6 +65,13 @@ impl Typing {
         self.conditions.get(&(identity.to_string(), key.to_string()))
     }
 
+    pub(crate) fn readouts(&self, value: &Value) -> &[&'static str] {
+        value
+            .as_node()
+            .and_then(|node| self.readouts.get(&span_addr(node)))
+            .map_or(&[], |(_, paths)| paths.as_slice())
+    }
+
     /// The facts about the package's expression nodes.
     pub fn into_statics(self) -> Statics {
         self.statics
@@ -69,6 +79,16 @@ impl Typing {
 }
 
 impl Checker<'_> {
+    pub(crate) fn record_readout(&mut self, value: &Value, path: &'static str) {
+        let Some(typing) = &mut self.typing else { return };
+        let Some(node) = value.as_node() else { return };
+        let (_, paths) =
+            typing.readouts.entry(span_addr(node)).or_insert_with(|| (value.clone(), Vec::new()));
+        if !paths.contains(&path) {
+            paths.push(path);
+        }
+    }
+
     /// The source identity of a site.
     fn site_path(&self, site: Site) -> Option<String> {
         Some(self.model?.thing(site.tree, site.thing)?.identity.clone())

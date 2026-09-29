@@ -24,12 +24,6 @@ pub struct Environment {
     pub direction: Direction,
 }
 
-impl Default for Environment {
-    fn default() -> Self {
-        Environment { viewport: Size::new(1280.0, 800.0), density: 1.0, direction: Direction::Ltr }
-    }
-}
-
 impl Environment {
     fn sanitized(&self) -> Environment {
         let density = if self.density.is_finite() && self.density > 0.0 { self.density } else { 1.0 };
@@ -136,7 +130,7 @@ pub struct LayoutReport {
 #[derive(Debug, Default)]
 pub struct Layout {
     pub(super) nodes: Vec<NodeLayout>,
-    pub(super) env: Environment,
+    pub(super) env: Option<Environment>,
     pass: u64,
     scratch: Scratch,
     /// Scrollers whose offset the next layout applies without anchoring.
@@ -229,6 +223,11 @@ impl CacheKey {
         let (yt, yv) = opt(ctx.reference[1], percent(style.min_height) || percent(style.max_height));
         CacheKey([wt | ht << 2 | at << 4 | xt << 5 | yt << 6, wv, hv, av, xv, yv])
     }
+
+    pub fn for_bounds(mut self, proving: bool) -> Self {
+        self.0[0] |= u64::from(proving) << 7;
+        self
+    }
 }
 
 /// Per-node facts derived once per layout.
@@ -256,6 +255,8 @@ pub(super) struct Info {
     /// [`Layout::lay_out`]): a virtual item so marked is never culled, and
     /// only a scroller so marked is one a reveal may move.
     pub kept: bool,
+    /// A fixed descendant escapes every ordinary ancestor clip.
+    pub escapes_clip: bool,
 }
 
 /// One in-flow child while its parent's flow runs.
@@ -304,7 +305,7 @@ struct GroupAvg {
 #[derive(Debug, Clone, Copy)]
 pub(super) struct VirtCtx {
     window: Rect,
-    origin: Point,
+    to_world: Matrix,
 }
 
 #[derive(Debug, Default)]
@@ -318,7 +319,12 @@ pub(super) struct Scratch {
     /// Fit widths by node and axis inputs, for `width_at`.
     pub fit_widths: Memo<CacheKey, f64>,
     /// First baselines by node and border-box size (L12), for `baseline_of`.
-    pub baselines: Memo<[u64; 2], Option<f64>>,
+    pub baselines: Memo<[u64; 3], Option<f64>>,
+    /// Proven subtree bounds at an actual border-box size, before the
+    /// node's own transform. `None` means its extent cannot be bounded.
+    bounds: Memo<[u64; 2], Option<Rect>>,
+    pub proving_bounds: bool,
+    proof_order: Vec<NodeId>,
     pub flow_list: Vec<NodeId>,
     pub out_list: Vec<NodeId>,
     pub work: Vec<Item>,
@@ -390,6 +396,7 @@ impl Layout {
         scratch.sizes.bypass = plain;
         scratch.fit_widths.bypass = plain;
         scratch.baselines.bypass = plain;
+        scratch.bounds.bypass = plain;
         layout
     }
 
@@ -403,7 +410,8 @@ impl Layout {
         env: &Environment,
         measure: &mut dyn Measure,
     ) -> LayoutReport {
-        self.env = env.sanitized();
+        let env = env.sanitized();
+        self.env = Some(env);
         self.pass = self.pass.wrapping_add(1);
         self.sync_generations(tree);
         self.skip_anchoring.sort_unstable();
@@ -415,7 +423,7 @@ impl Layout {
             measure,
             nodes: &mut self.nodes,
             s: &mut self.scratch,
-            env: self.env,
+            env,
             pass: self.pass,
             virtualize: true,
             unsettled: false,
@@ -478,10 +486,17 @@ impl Layout {
     }
 
     /// The `geometry.size.intrinsic` readout: the natural size with no
-    /// constraint, for the tree as it is now.
-    pub fn intrinsic_size(&mut self, tree: &LayoutTree, id: NodeId, measure: &mut dyn Measure) -> Size {
+    /// constraint, for the tree as it is now. There is no measurement until
+    /// an explicit environment has been supplied to [`Layout::compute`].
+    pub fn intrinsic_size(
+        &mut self,
+        tree: &LayoutTree,
+        id: NodeId,
+        measure: &mut dyn Measure,
+    ) -> Option<Size> {
+        let env = self.env?;
         if !tree.contains(id) {
-            return Size::ZERO;
+            return Some(Size::ZERO);
         }
         self.sync_generations(tree);
         let mut solver = Solver {
@@ -489,7 +504,7 @@ impl Layout {
             measure,
             nodes: &mut self.nodes,
             s: &mut self.scratch,
-            env: self.env,
+            env,
             pass: self.pass,
             virtualize: false,
             unsettled: false,
@@ -499,10 +514,10 @@ impl Layout {
         };
         solver.prepare();
         if !solver.info(id).participates {
-            return Size::ZERO;
+            return Some(Size::ZERO);
         }
         let unbounded = ChildCtx { avail: [None; 2], reference: [None; 2] };
-        solver.size_node(id, AxisIn::Fit(None), AxisIn::Fit(None), unbounded)
+        Some(solver.size_node(id, AxisIn::Fit(None), AxisIn::Fit(None), unbounded))
     }
 
     /// The settled layout of `id`, or `None` when the id is not in the tree
@@ -511,8 +526,10 @@ impl Layout {
         self.nodes.get(id as usize)
     }
 
-    pub fn environment(&self) -> &Environment {
-        &self.env
+    /// The environment supplied to the latest layout, absent before the
+    /// first [`Layout::compute`].
+    pub fn environment(&self) -> Option<&Environment> {
+        self.env.as_ref()
     }
 
     pub(super) fn last_pass(&self) -> u64 {
@@ -652,6 +669,9 @@ impl<'a> Solver<'a> {
         self.s.sizes.reset(capacity);
         self.s.fit_widths.reset(capacity);
         self.s.baselines.reset(capacity);
+        self.s.bounds.reset(capacity);
+        self.s.proving_bounds = false;
+        self.s.proof_order.clear();
         self.s.flow_list.clear();
         self.s.out_list.clear();
         self.s.groups.clear();
@@ -673,6 +693,7 @@ impl<'a> Solver<'a> {
         }
         let mut order = std::mem::take(&mut self.s.order);
         while let Some(id) = stack.pop() {
+            self.s.proof_order.push(id);
             let info = self.info(id);
             let style = self.style(id);
             let virtualizing = style.scroll.is_some();
@@ -730,6 +751,15 @@ impl<'a> Solver<'a> {
         }
         self.s.order = order;
         self.s.stack = stack;
+        for index in (0..self.s.proof_order.len()).rev() {
+            let id = self.s.proof_order[index];
+            if (self.style(id).position == PositionMode::Fixed || self.info(id).escapes_clip)
+                && let Some(parent) = self.tree.parent(id)
+                && let Some(info) = self.info_mut(parent)
+            {
+                info.escapes_clip = true;
+            }
+        }
         if self.virtualize {
             for &id in self.lay_out {
                 let mut at = self.tree.contains(id).then_some(id);
@@ -779,7 +809,7 @@ impl<'a> Solver<'a> {
     /// its measured size, else the average of its measured siblings of the
     /// same `each` (S7 step 2). `None` makes the item measure for real.
     pub fn virtual_override(&mut self, id: NodeId) -> Option<Size> {
-        if !self.is_virtual_item(id) || self.info(id).live {
+        if self.s.proving_bounds || !self.is_virtual_item(id) || self.info(id).live {
             return None;
         }
         // A real measurement must include real sizes throughout that item's
@@ -855,6 +885,9 @@ impl<'a> Solver<'a> {
     /// Counts a first copy's real size toward its group's estimate, so the
     /// other copies are placed with it in the same layout.
     pub fn note_live_size(&mut self, id: NodeId, size: Size) {
+        if self.s.proving_bounds {
+            return;
+        }
         let info = self.info(id);
         if !self.is_virtual_item(id) || !info.live || info.counted {
             return;
@@ -1005,7 +1038,8 @@ impl<'a> Solver<'a> {
         let mut rect = placed.rect;
         let virtual_item = vctx.is_some() && self.is_virtual_item(child);
         if let Some(ctx) = vctx.filter(|_| virtual_item) {
-            let world = Rect::new(rect.x + ctx.origin.x, rect.y + ctx.origin.y, rect.width, rect.height);
+            let placed_to_world = ctx.to_world.then_apply(&Matrix::translate(rect.x, rect.y));
+            let world = placed_to_world.apply_rect(&Rect::from_origin_size(Point::ZERO, rect.size()));
             // The anchor's item stays when anchoring brings it back into the
             // window: when it would intersect it at its previous place. An
             // item around a thing the layout must lay out stays too.
@@ -1014,11 +1048,19 @@ impl<'a> Solver<'a> {
                 || info.anchor_was.is_some_and(|was| {
                     Rect::new(was.x, was.y, rect.width, rect.height).intersects(&ctx.window)
                 });
-            if !world.intersects(&ctx.window) && !keep {
+            let outside = world.is_some_and(|world| !world.intersects(&ctx.window));
+            if outside && !keep && self.proven_outside(placed, &placed_to_world, &ctx.window) {
+                let size = rect.size();
+                let cb = content_box(size, self.pads(child), self.dir(child));
+                let transform = resolve_transform(self.style(child).transform.as_ref(), size);
+                let pass = self.pass;
                 if let Some(node) = self.node_mut(child) {
                     node.seen = true;
                     node.culled = true;
                     node.frame = rect;
+                    node.content_box = cb;
+                    node.transform = transform;
+                    node.pass = pass;
                 }
                 return;
             }
@@ -1047,13 +1089,97 @@ impl<'a> Solver<'a> {
             vctx.filter(|_| cs.position.in_flow() && cs.scroll.is_none() && !cs.text_input).map(|ctx| {
                 VirtCtx {
                     window: ctx.window,
-                    origin: Point::new(ctx.origin.x + rect.x, ctx.origin.y + rect.y),
+                    to_world: ctx
+                        .to_world
+                        .then_apply(&Matrix::translate(rect.x, rect.y))
+                        .then_apply(&resolve_transform(cs.transform.as_ref(), rect.size())),
                 }
             });
         self.arrange(child, rect.size(), child_ctx);
         if virtual_item && let Some(node) = self.node_mut(child) {
             node.measured = Some(rect.size());
         }
+    }
+
+    /// An item box alone cannot exclude overflowing or transformed
+    /// descendants. Prove the actual subtree's absence without making its
+    /// geometry observable as a layout of a culled item (S7).
+    fn proven_outside(&mut self, placed: Placed, to_world: &Matrix, window: &Rect) -> bool {
+        if !self.style(placed.id).paint_contained
+            || self.info(placed.id).escapes_clip
+            || self.style(placed.id).position == PositionMode::Sticky
+            || to_world.0[6] != 0.0
+            || to_world.0[7] != 0.0
+        {
+            return false;
+        }
+        let before = self.s.proving_bounds;
+        self.s.proving_bounds = true;
+        let size = self.size_node(placed.id, placed.w_in, placed.h_in, placed.ctx);
+        let bounds = self.subtree_bounds(placed.id, size);
+        self.s.proving_bounds = before;
+        let transform =
+            to_world.then_apply(&resolve_transform(self.style(placed.id).transform.as_ref(), size));
+        bounds
+            .and_then(|bounds| mapped_bound(&transform, &bounds))
+            .is_some_and(|bounds| bounds.width > 0.0 && bounds.height > 0.0 && !bounds.intersects(window))
+    }
+
+    /// A conservative paint/hit bound in local space, excluding the node's
+    /// own transform. Actual flow placements are shared with arrangement;
+    /// this proof never writes `NodeLayout` or uses virtual size estimates.
+    fn subtree_bounds(&mut self, id: NodeId, size: Size) -> Option<Rect> {
+        let key = [size.width.to_bits(), size.height.to_bits()];
+        if let Some(bounds) = self.s.bounds.get(id, key) {
+            return bounds;
+        }
+        let style = self.style(id);
+        let result = if !style.paint_contained
+            || self.info(id).escapes_clip
+            || matches!(style.position, PositionMode::Fixed | PositionMode::Sticky)
+        {
+            None
+        } else {
+            let border = Rect::from_origin_size(Point::ZERO, size);
+            if style.clipping || style.scroll.is_some() {
+                Some(border)
+            } else {
+                let cb = content_box(size, self.pads(id), self.dir(id));
+                let fb = FlowBox::plain([Some(cb.width), Some(cb.height)]).at(cb.origin());
+                let info = self.info(id);
+                let base = self.s.placed.len();
+                if info.flow_len > 0 {
+                    self.run_flow(id, &fb, true);
+                }
+                let count = self.s.placed.len() - base;
+                let bounds = (|| {
+                    let mut bounds = border;
+                    for index in 0..count {
+                        let child = self.s.placed.get(base + index).copied()?;
+                        let local = self.subtree_bounds(child.id, child.rect.size())?;
+                        let transform = Matrix::translate(child.rect.x, child.rect.y).then_apply(
+                            &resolve_transform(self.style(child.id).transform.as_ref(), child.rect.size()),
+                        );
+                        bounds = union_bound(bounds, mapped_bound(&transform, &local)?)?;
+                    }
+                    for index in 0..info.out_len as usize {
+                        let child = self.s.out_list.get(info.out_start as usize + index).copied()?;
+                        let frame = self.out_of_flow_frame(child, size);
+                        let local = self.subtree_bounds(child, frame.size())?;
+                        let transform = Matrix::translate(frame.x, frame.y).then_apply(&resolve_transform(
+                            self.style(child).transform.as_ref(),
+                            frame.size(),
+                        ));
+                        bounds = union_bound(bounds, mapped_bound(&transform, &local)?)?;
+                    }
+                    Some(bounds)
+                })();
+                self.s.placed.truncate(base);
+                bounds
+            }
+        };
+        self.s.bounds.put(id, key, result);
+        result
     }
 
     /// S3, S4, S6: measures the content on the scrolled axes with unbounded
@@ -1133,7 +1259,7 @@ impl<'a> Solver<'a> {
                     view.width + 2.0 * mx,
                     view.height + 2.0 * my,
                 ),
-                origin: Point::ZERO,
+                to_world: Matrix::IDENTITY,
             }
         });
         (fb, vctx, requested)
@@ -1558,6 +1684,24 @@ impl<'a> Solver<'a> {
         let rect = Rect::new(origin.x + frame.x, origin.y + frame.y, frame.width, frame.height);
         (Some(rect), Some(origin), Some(cur))
     }
+}
+
+/// Projective transforms can cross infinity between their corners, so
+/// corner bounds do not prove containment. Affine maps preserve it.
+fn mapped_bound(transform: &Matrix, bounds: &Rect) -> Option<Rect> {
+    if transform.0[6] != 0.0 || transform.0[7] != 0.0 {
+        return None;
+    }
+    transform.apply_rect(bounds)
+}
+
+fn union_bound(a: Rect, b: Rect) -> Option<Rect> {
+    let x = a.x.min(b.x);
+    let y = a.y.min(b.y);
+    let right = a.right().max(b.right());
+    let bottom = a.bottom().max(b.bottom());
+    let bounds = Rect::new(x, y, right - x, bottom - y);
+    [bounds.x, bounds.y, bounds.width, bounds.height].iter().all(|v| v.is_finite()).then_some(bounds)
 }
 
 /// Clamps a requested offset (S4): into `0..extent` on each scrolled axis,
