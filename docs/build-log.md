@@ -4,6 +4,14 @@ MVP'nin inşası sırasında yapılanların kısa kaydı. En yeni kayıt en üst
 
 ## 2026-09-29
 
+**03:08 — MVP 1, aşama 8a: canvas her örneği çiziyor; seçim işareti bir template.**
+- Canvas açık page'i `examples(document, page)`'in her elemanı için bir `expand` ile çiziyor; her çizimin scope'u aynı, sadece `example` değişiyor. Root'lar örnek sırasıyla soldan sağa, üstleri hizalı, aralarında 80 px, canvas'ın başından 40 px içeride diziliyor (workspace yatay flow, `alignment: start`; yerleşim geçici, 08 §9.5). Board'un boyut satırı yok, root'ların etrafında editöre ait kutu yok.
+- `fill` bir root: canvas iki eksende kaydırıldığı için her örnekte content box'ın hem genişliğini hem yüksekliğini alıyor (schema/03 S3); ikinci örnek pencerenin sağ kenarının ötesinde başlıyor ve kaydırınca görünüyor.
+- Tıklama node'u tıklanan örnekte seçiyor (`$drawing`: isabet eden node'u tutan çizim); çerçeve sadece onun etrafında. Layers ağacı bir kez gösteriyor ve ilk örnekteki node'u seçiyor. Name satırıyla yeniden adlandırma seçimi aynı örnekte tutuyor.
+- Yeni `templates/selection-mark.dsn`: çerçeve ve boyutsuz node'un küçük karesi, `frame` ve `point` örnekleriyle. Overlay'deki `selection` onun bir instance'ı; sadece bir canvas node'u seçiliyken mount ediliyor.
+- Plandan sapmalar: `$drawn` (örnek adı + ağaç) yazılmadı, okuyan yok; aşama 9 ekler. Board'da `key $root.id` yok, çünkü default key zaten o (D3304). Overlay thing'i plandaki gibi `visible` değil `mounted` ile gizleniyor.
+- Testler: yedi yeni test (altı playground, bir core playground) ve yeniden yazılan `the_overlay_frames_the_selected_canvas_node` temel commit'te başarısız, dalda geçiyor. Sayfa ve template sayıları (7 page, 6 template) ve `overlay/selection` adı testlerde güncellendi. Seçim değişimi medyanı dalda 5,9–6,4, temelde 6,0–6,6 ms; commit dalda 44–46, temelde 41–45 ms.
+
 **02:31 — MVP 1, aşama 5: yeni proje.**
 - Sidebar'ın başında Project paneli var: `Package` input'u (başlangıçta `desen/project-1`) ve New project butonu. Buton kutudaki kimlikle en küçük app'i kuruyor: `package.dsn` ve boş `screens/screen-1.dsn`. Dosyaları `parse-package` ile okuyup `check` ile kontrol ediyor; hata yoksa belgeyi değiştiriyor, açılış page'ini açıyor, seçimi kaldırıyor. Hata varsa, ya da metin başka bir kimlik olarak okunuyorsa (arkasında yorum olan bir kimlik gibi), hiçbir şey değişmiyor ve neden input'un altında görünüyor. Kayıt yok; yenilemek editor'ün kendi package'ını açıyor.
 - Spec: yeni 08 §8.11 proje açmayı ve yeni projeyi komut değil, çalışan editor'ün eylemi olarak tanımlıyor. 08 §8.1 madde 1, §8.3, 05 §15.9 `run-command`, agent.md ve mvp.md bu istisnayı söylüyor.
