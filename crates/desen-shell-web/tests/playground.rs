@@ -2571,8 +2571,8 @@ const CLOSED: (&str, &str) = (
 /// not this package, and nothing is selected. The drawn editor lists the
 /// sample's pages and its home screen's layers, the draft card dimmed with
 /// its closed group, as nothing draws them, and no row selected. Its canvas
-/// draws the home screen, with no frame, and its Properties panel is empty,
-/// as the running editor's is with no selection. The running editor's own
+/// draws the home screen, with no frame, and it has no Properties panel,
+/// as the running editor has none with no selection. The running editor's own
 /// project is unchanged, and nothing runs or is stored.
 #[test]
 fn the_playground_page_draws_the_editor_in_use_with_a_sample_project() {
@@ -2637,7 +2637,7 @@ fn the_playground_page_draws_the_editor_in_use_with_a_sample_project() {
     assert_eq!(named(&title).name, "Home");
     assert_eq!(named(&heading).name, "Featured");
     assert!(glyphs(&p, at(&p, &title), "Home") > 20, "drawn in its box");
-    // Its Properties panel is empty.
+    // It has no Properties panel.
     let panel = drawn_identity(IN_USE, &format!("{IN_USE}/properties-panel"));
     assert!(p.engine.find(&panel).is_none(), "no Properties");
     // The running editor still edits its own package.
