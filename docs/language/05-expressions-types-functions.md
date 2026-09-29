@@ -715,7 +715,7 @@ Sadece şu konumlar T tipinde bir yere `T?` kabul eder:
    - bir `boolean`;
    - boolean'a cast edilen bir `any` (§12);
    - bir **presence test**: T `boolean` ve `any` olmayan `T?` tipli bir değer. Değer varsa true'dur.
-3. `boolean?` ve başka her tip D2303'tür; fix-it'ler `?? false` ve `== true`'dur.
+3. `boolean?` ve başka her tip D2303'tür. Optional boolean’da `none` dalı karşılaştırma veya `??` ile açıkça seçilir; checker bu dal için true ya da false önermez. Örneğin görünürlük kısıtını `!= false`, yalnız olumlu bir gözlemi `== true` sınar.
 4. Bir presence test testin tamamıdır: `and`, `or` ya da `not`'un operand'ı olarak D2304'tür.
 5. `logic.when(c, changes)`'in ilk argument'ı test değildir; her tipte olabilir. Watcher'ların ne zaman ateşlendiği [07-runtime](07-runtime.md)'dadır.
 

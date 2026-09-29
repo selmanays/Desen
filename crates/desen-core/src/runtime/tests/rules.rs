@@ -1910,7 +1910,7 @@ fn layout_readouts_drive_values_and_watchers() {
         "s",
         &[(
             "screens/s.dsn",
-            "thing s\n  appearance.border.radius: self.interaction.pointer.hovered ? 12 : none\n  \
+            "thing s\n  appearance.border.radius: self.interaction.pointer.hovered == true ? 12 : none\n  \
              content.text.value: \"{self.geometry.space.bounds(viewport).width}\"\n  \
              logic.when(self.geometry.space.bounds(viewport).width > 100): set $wide = true\n  \
              state.local: { $wide = false }\n",

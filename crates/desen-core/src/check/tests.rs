@@ -1008,7 +1008,7 @@ fn check_value_accepts_panel_values() {
         ("structure.parameters", "{ $label: text, $size: sm | md = sm }"),
         ("structure.each", "$items as $item"),
         ("existence.visible", "$open"),
-        ("appearance.fill.color", "self.interaction.pointer.hovered ? #F5F5F5 : #FFFFFF"),
+        ("appearance.fill.color", "self.interaction.pointer.hovered == true ? #F5F5F5 : #FFFFFF"),
         ("geometry.size.width", "self.geometry.space.bounds(viewport).width"),
         ("accessibility.role", "button"),
         ("identity.metadata", "{ label: \"Card\" }"),

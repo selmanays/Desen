@@ -694,14 +694,14 @@ fn a_renamed_thing_is_renamed_where_it_is_named() {
 fn a_renamed_thing_is_renamed_in_keys() {
     // A key argument's `@a` and the thing segment of `events.listen.a.…`
     // (08 §8.10 item 5).
-    let body = "thing home\n  state.local: { $n = 0 }\n  logic.when(@a.interaction.pointer.hovered): set $n = 1\n  events.listen.a.interaction.pointer.press(none): set $n = 2\n\n  thing a\n";
+    let body = "thing home\n  state.local: { $n = 0 }\n  logic.when(@a.interaction.pointer.hovered == true): set $n = 1\n  events.listen.a.interaction.pointer.press(none): set $n = 2\n\n  thing a\n";
     let e = editor(&[("pages/home.dsn", body)]);
     let e = apply(&e, Command::Rename(Target::Thing(at("home/a")), "title".into()));
     assert_eq!(
         home_text(&e),
         page_source(
             "home",
-            "thing home\n  state.local: { $n = 0 }\n  logic.when(@title.interaction.pointer.hovered): set $n = 1\n  events.listen.title.interaction.pointer.press(none): set $n = 2\n\n  thing title\n"
+            "thing home\n  state.local: { $n = 0 }\n  logic.when(@title.interaction.pointer.hovered == true): set $n = 1\n  events.listen.title.interaction.pointer.press(none): set $n = 2\n\n  thing title\n"
         )
     );
     assert!(e.errors().is_empty(), "{:#?}", e.errors());

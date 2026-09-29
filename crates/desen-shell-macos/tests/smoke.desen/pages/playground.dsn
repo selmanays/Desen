@@ -142,7 +142,7 @@ thing playground
       // every drawn thing is passthrough, so the canvas finds the thing under the pointer itself, topmost first
       interaction.pointer.click: [
         let $point = event.position(viewport),
-        let $hit = find(reverse(tree-flatten($page)), $n -> inside($point, @{$n.id}.geometry.space.bounds(viewport)) and @{$n.id}.existence.visible ?? false),
+        let $hit = find(reverse(tree-flatten($page)), $n -> inside($point, @{$n.id}.geometry.space.bounds(viewport)) and @{$n.id}.existence.visible != false),
         if $tool == select then set $selection = $hit.id else [
           let $id = uid(),
           let $parent = $hit ?? $page,

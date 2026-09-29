@@ -4,6 +4,11 @@ MVP'nin inşası sırasında yapılanların kısa kaydı. En yeni kayıt en üst
 
 ## 2026-09-30
 
+**02:50 — Optional gözlemlerin ortak checker tipi.**
+- Henüz ölçülmemiş 25 gözlem runtime ve canvas ile aynı optional type'ı taşır. Checker boş boolean için bir yön seçmez; tasarım karşılaştırmayı veya `??` dalını açıkça kurar. macOS örneğinin yazılmamış visible kısıtı `!= false` ile düzeltilir.
+- Root ajanı sekiz hata türünü bağımsız inceledi ve onayladı. Üç yeni regresyon eski tabanda assertion ile kırıldı; readout, katalog ve schema kontrolleri geçti.
+- Toplu kapı geçti (`/tmp/desen-gate-review-fixes-final.log`): workspace, üç UI yeniden kurma testi (700,77 sn), WASM/macOS ve 171 JS testi. Son metin ayıklaması ayrı aşamadır; süre bütçeleri toplu son kontrolden sonra ölçülecek.
+
 **02:11 — Sticky altında ayıklama doğruluğu.**
 - Sticky ancestor'ın henüz bilinmeyen son yerleşimi, görünür child'ın ekran dışı sayılmasına neden oluyordu. S7'nin genel kuralı uygulandı: dışarıda olduğu kanıtlanamayan alt ağaç korunur; iç scroller kendi koordinatını kullanır.
 - İlke dengesi ve maliyeti [ayrı karar belgesinde](decisions/sticky-culling-proof.md) kayıtlıdır. Root ajanı sekiz hata türünü bağımsız inceledi; engel bulmadı. Yeni layout ve CPU/hit regresyonları eski tabanda assertion ile kırıldı.

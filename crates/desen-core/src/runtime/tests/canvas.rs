@@ -617,8 +617,8 @@ const TAB: &str = "thing tab\n  content.text.value: $active ? \"{$label} *\" : $
      states: { \"tab@state.local:$open\": true },\n      \
      forced: { \"tab/mark\": { interaction.pointer.hovered: true, interaction.pointer.pressed: true } },\n    },\n  ]\n\n  \
      thing mark\n    content.text.value: join([$open ? \"open\" : \"shut\", \
-     self.interaction.pointer.hovered ? \"hovered\" : \"rest\", \
-     self.interaction.pointer.pressed ? \"pressed\" : \"up\"], \" \")\n";
+     self.interaction.pointer.hovered == true ? \"hovered\" : \"rest\", \
+     self.interaction.pointer.pressed == true ? \"pressed\" : \"up\"], \" \")\n";
 
 fn tab() -> Value {
     texts(&[("templates/tab.dsn", TAB)])
@@ -703,8 +703,8 @@ fn an_examples_keys_reach_every_node_a_copy_or_nothing() {
          forced: {\n        \"*\": { interaction.pointer.hovered: true },\n        \
          \"list/row[\\\"x\\\"]\": { interaction.pointer.pressed: true },\n        \
          \"other/row[\\\"y\\\"]\": { interaction.pointer.pressed: true },\n      },\n    },\n  ]\n\n  \
-         thing row\n    content.text.value: join([self.interaction.pointer.hovered ? \"hovered\" : \"rest\", \
-         self.interaction.pointer.pressed ? \"pressed\" : \"up\"], \" \")\n    structure.each: [\"x\", \"y\"]\n",
+         thing row\n    content.text.value: join([self.interaction.pointer.hovered == true ? \"hovered\" : \"rest\", \
+         self.interaction.pointer.pressed == true ? \"pressed\" : \"up\"], \" \")\n    structure.each: [\"x\", \"y\"]\n",
     )]);
     let root = expand(&document, "list", &scope());
     assert_eq!(id(&root), "pages/list.dsn#list[a]");
@@ -852,9 +852,9 @@ fn canvases_nest_at_most_embed_depth_deep() {
 fn scope_forced_gives_readouts() {
     let document = texts(&[(
         "screens/home.dsn",
-        "thing home\n\n  thing a\n    content.text.value: self.interaction.pointer.hovered ? \"hovered\" : \"rest\"\n    \
+        "thing home\n\n  thing a\n    content.text.value: self.interaction.pointer.hovered == true ? \"hovered\" : \"rest\"\n    \
          accessibility.label: \"{self.geometry.space.bounds(viewport).width}\"\n\n  \
-         thing b\n    content.text.value: self.interaction.pointer.hovered ? \"hovered\" : \"rest\"\n",
+         thing b\n    content.text.value: self.interaction.pointer.hovered == true ? \"hovered\" : \"rest\"\n",
     )]);
     let value = |root: &Value, name: &str, path: &str| {
         property(&node(root, &format!("pages/home.dsn#home/{name}")), path)

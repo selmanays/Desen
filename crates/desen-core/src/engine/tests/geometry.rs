@@ -90,7 +90,7 @@ fn geometry_read_before_the_first_layout_is_unmeasured() {
 
 #[test]
 fn controller_readouts_are_observed_before_mount_handlers_read_them() {
-    let app = "thing app\n  geometry.size: 80\n  state.local: { $hovered: boolean?, $pressed: boolean?, $captured: boolean?, $within: boolean?, $visible: boolean?, $editing: boolean? }\n  lifecycle.mount: [ set $hovered = self.interaction.pointer.hovered, set $pressed = self.interaction.pointer.pressed, set $captured = self.interaction.pointer.captured, set $within = self.interaction.focus.focus-within, set $visible = self.interaction.focus.focus-visible, set $editing = self.content.text.editing, ]\n  appearance.border.radius: self.interaction.pointer.hovered ? 8 : 0\n";
+    let app = "thing app\n  geometry.size: 80\n  state.local: { $hovered: boolean?, $pressed: boolean?, $captured: boolean?, $within: boolean?, $visible: boolean?, $editing: boolean? }\n  lifecycle.mount: [ set $hovered = self.interaction.pointer.hovered, set $pressed = self.interaction.pointer.pressed, set $captured = self.interaction.pointer.captured, set $within = self.interaction.focus.focus-within, set $visible = self.interaction.focus.focus-visible, set $editing = self.content.text.editing, ]\n  appearance.border.radius: self.interaction.pointer.hovered == true ? 8 : 0\n";
     let mut engine = loaded(&[("package.dsn", MANIFEST.as_bytes()), ("screens/app.dsn", app.as_bytes())]);
     for state in ["hovered", "pressed", "captured", "within", "visible", "editing"] {
         assert_eq!(engine.state("screens/app.dsn#app", state), Some(Value::Boolean(false)), "{state}");

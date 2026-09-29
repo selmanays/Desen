@@ -994,7 +994,7 @@ impl Checker<'_> {
             Type::Optional(ref inner) if **inner == Type::Boolean => {
                 self.report(
                     "D2303",
-                    "`boolean?` is not a test; write `?? false` or `== true`.",
+                    "`boolean?` is not a test; handle `none` explicitly with a comparison or `??`.",
                     At::Value(operand),
                 );
             }
@@ -1028,7 +1028,7 @@ impl Checker<'_> {
             Type::Optional(inner) if **inner == Type::Boolean => {
                 self.report(
                     "D2303",
-                    "`boolean?` is not a test; write `?? false` or `== true`.",
+                    "`boolean?` is not a test; handle `none` explicitly with a comparison or `??`.",
                     At::Value(value),
                 );
             }

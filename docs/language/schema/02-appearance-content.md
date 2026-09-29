@@ -280,7 +280,7 @@ Embedded content her core katmanının üstünde shell tarafından birleştirili
 | `content.text.selection.color` | leaf | `color` | `none` | token color | The highlight behind the thing's selected graphemes: its part of the window selection, and its own selection when it is a text input (TX13, TX14). |
 | `content.text.selection.scope` | leaf | `boolean` | `none` | bool | `no-anim`. Set on a container: a selection that starts inside it may extend over every selectable text inside it (TX13). |
 | `content.text.selection.range` | readout | `TextRange?` | `none` | read | The thing's own part of the window selection, or `none`. |
-| `content.text.editing` | readout | `boolean` | `none` | read | True while the thing is a text input that is focused, has `input.editable` true and `input.readonly` false, and is effectively `manipulation.editable`. It then displays the live edit buffer, IME preedit included ([03-interaction-input](03-interaction-input.md)). |
+| `content.text.editing` | readout | `boolean?` | `none` | read | True while the thing is a text input that is focused, has `input.editable` true and `input.readonly` false, and is effectively `manipulation.editable`. It then displays the live edit buffer, IME preedit included ([03-interaction-input](03-interaction-input.md)). |
 | `content.text.link` | handler | `action \| list<action>` | — | actions | `key —`. payload `{ url: text, start: number, end: number }`; bubbles yes; builtins: `open url` for `https`, `mailto` and `tel`; activation yes. A link run was activated (TX12). |
 | `content.text.focused-run` | readout | `number?` | `none` | read | The index in `content.text.runs` of the link run that has keyboard focus, or `none` (TX12). |
 
@@ -377,7 +377,7 @@ Bold hiçbir zaman sentezlenmez.
 | `content.image.alignment` | leaf | `Align` | `none` | enum of Align | Where the image sits for `contain` and `natural`, and which part `cover` keeps. No effect with a literal `stretch` (D2105). |
 | `content.image.crop` | leaf | `Rect?` | `none` | record x, y, width, height: steps 0, 0.25, 0.5, 0.75, 1 | `range`: every field 0..1. The source region used before fitting, in fractions of the natural size (IM3). |
 | `content.image.sampling` | leaf | `smooth \| pixelated` | `none` | enum smooth, pixelated | Bilinear, area-averaging when shrinking; or nearest-neighbor. |
-| `content.image.status` | readout | `LoadStatus` | `none` | read | IM1. |
+| `content.image.status` | readout | `LoadStatus?` | `none` | read | IM1. |
 | `content.image.natural-size` | readout | `Size?` | `none` | read | The logical size of the image once it is `ready`, otherwise `none` (IM2). |
 
 ### Image kuralları
@@ -441,7 +441,7 @@ Bold hiçbir zaman sentezlenmez.
 | `content.video.rate` | leaf | `number` | `none` | steps 0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 4; token number | `no-anim`, `range 0.25..4`. |
 | `content.video.fit` | leaf | `cover \| contain \| stretch \| natural` | `none` | enum cover, contain, stretch, natural | As `content.image.fit` (ME6). |
 | `content.video.alignment` | leaf | `Align` | `none` | enum of Align | As `content.image.alignment`. No effect with a literal `stretch` (D2105). |
-| `content.video.status` | readout | `MediaStatus` | `none` | read | ME3. |
+| `content.video.status` | readout | `MediaStatus?` | `none` | read | ME3. |
 | `content.video.duration` | readout | `duration?` | `none` | read | The length once known, otherwise `none`. |
 | `content.video.natural-size` | readout | `Size?` | `none` | read | The frame size in px once known, otherwise `none`. It is also the natural size for fitting. |
 
@@ -457,7 +457,7 @@ Bold hiçbir zaman sentezlenmez.
 | `content.audio.muted` | leaf | `boolean` | `none` | bool | `no-anim`. |
 | `content.audio.volume` | leaf | `number` | `none` | steps 0, 0.25, 0.5, 0.75, 1; token number | `range 0..1`. |
 | `content.audio.rate` | leaf | `number` | `none` | steps 0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 4; token number | `no-anim`, `range 0.25..4`. |
-| `content.audio.status` | readout | `MediaStatus` | `none` | read | ME3. |
+| `content.audio.status` | readout | `MediaStatus?` | `none` | read | ME3. |
 | `content.audio.duration` | readout | `duration?` | `none` | read | As `content.video.duration`. |
 
 ### Media kuralları
@@ -511,7 +511,7 @@ Bold hiçbir zaman sentezlenmez.
 |---|---|---|---|---|---|
 | `content.embedded` | group | — | — | text | shorthand `text?` → `source`. activators: `source`. External web content in a platform web view (EM1). |
 | `content.embedded.source` | leaf | `text?` | `none` | text | `no-anim`. An `https` URL. A literal with another scheme is D2108; at runtime another scheme gives `error`. |
-| `content.embedded.status` | readout | `LoadStatus` | `none` | read | Reported by the shell. `empty` inside `structure.package`. |
+| `content.embedded.status` | readout | `LoadStatus?` | `none` | read | Reported by the shell. `empty` inside `structure.package`. |
 
 **EM1. Embedded content.**
 - Shell, thing'in boyanmış border box'ının viewport'taki sınır kutusunda, ancestor'ların clip'leriyle kesilmiş bir platform web view gösterir. View her core katmanının üstünde birleştirilir. Translate ve scale view'i taşır ve boyutlandırır; rotate, skew, perspective, opacity, blur, filter, blend ve mask ona uygulanmaz.

@@ -145,13 +145,13 @@ fn resolved_thing_reads_are_distinct_from_record_fields_and_path_values() {
 #[test]
 fn resolved_readouts_in_handler_keys_are_refused_at_the_key() {
     let package = package(
-        "  state.local: { $seen = false }\n  state.derived: { $record = { manipulation: { selected: true } } }\n  logic.when(self.manipulation.selected): set $seen = true\n  logic.when($record.manipulation.selected): set $seen = false\n",
+        "  state.local: { $seen = false }\n  state.derived: { $record = { manipulation: { selected: true } } }\n  logic.when(self.manipulation.selected == true): set $seen = true\n  logic.when($record.manipulation.selected): set $seen = false\n",
     );
     let diagnostics = refused(&package);
     assert_eq!(diagnostics.len(), 1);
     assert_eq!(
         diagnostics[0].identity.as_deref(),
-        Some("pages/home.dsn#home@logic.when(self.manipulation.selected)")
+        Some("pages/home.dsn#home@logic.when(self.manipulation.selected == true)")
     );
     assert!(diagnostics[0].location.is_some());
 }
@@ -162,7 +162,7 @@ fn record(fields: &[(&str, Value)]) -> Value {
 
 #[test]
 fn unsupported_running_readouts_remain_editable_with_forced_canvas_examples() {
-    let body = "  layout.flow: free\n  geometry.size.width: self.input.validation.valid ? 42 : 20\n  geometry.size.height: 30\n  structure.example: [\n    { name: valid, forced: { \"*\": { input.validation.valid: true } } },\n    { name: invalid, forced: { \"*\": { input.validation.valid: false } } },\n  ]\n";
+    let body = "  layout.flow: free\n  geometry.size.width: self.input.validation.valid == true ? 42 : 20\n  geometry.size.height: 30\n  structure.example: [\n    { name: valid, forced: { \"*\": { input.validation.valid: true } } },\n    { name: invalid, forced: { \"*\": { input.validation.valid: false } } },\n  ]\n";
     let package = package(body);
     assert_eq!(refused(&package).len(), 1);
     assert!(Program::for_canvas(&package, &[]).roots.contains_key("pages/home.dsn#home"));

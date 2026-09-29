@@ -274,7 +274,7 @@ Kaynak: [Şema 02](language/schema/02-appearance-content.md). Bu dalın bütün 
 | &emsp;&emsp;&emsp;`content.text.selection.color` | `leaf`<br>`color` | Renk — Renk seçici + hex + alfa | Atanmamış: `none`<br>Seçenek: `token color`<br>Etkin metin seçimi için açık renk gerekir; engine renk seçmez. |
 | &emsp;&emsp;&emsp;`content.text.selection.scope` | `leaf`<br>`boolean` | Boolean — Aç/kapat | Atanmamış: `none`<br>Seçenek: `bool` |
 | &emsp;&emsp;&emsp;`content.text.selection.range` | `readout`<br>`TextRange?` | Salt okunur — Gösterge ve ifade kaynağı; atama yok | Atanmamış: `none`<br>Seçenek: `read` |
-| &emsp;&emsp;`content.text.editing` | `readout`<br>`boolean` | Salt okunur — Gösterge ve ifade kaynağı; atama yok | Atanmamış: `none`<br>Seçenek: `read` |
+| &emsp;&emsp;`content.text.editing` | `readout`<br>`boolean?` | Salt okunur — Gösterge ve ifade kaynağı; atama yok | Atanmamış: `none`<br>Seçenek: `read` |
 | &emsp;&emsp;`content.text.link` | `handler`<br>`action \| list<action>` | Olay/eylem — Olay → sıralı eylemler | Seçenek: `actions` |
 | &emsp;&emsp;`content.text.focused-run` | `readout`<br>`number?` | Salt okunur — Gösterge ve ifade kaynağı; atama yok | Atanmamış: `none`<br>Seçenek: `read` |
 | &emsp;`content.image` | `group`<br>`(image \| file \| text)?` | Grup kısayolu — Görsel asset / file değeri / metin kaynağı | Kapsar: `content.image.source`<br>Etkinleştiren: `content.image.source`<br>Seçenek: `assets image; text` |
@@ -283,7 +283,7 @@ Kaynak: [Şema 02](language/schema/02-appearance-content.md). Bu dalın bütün 
 | &emsp;&emsp;`content.image.alignment` | `leaf`<br>`Align` | Tek seçim — Bir seçenek seç | Atanmamış: `none`<br>Seçenek: `enum of Align` |
 | &emsp;&emsp;`content.image.crop` | `leaf`<br>`Rect?` | Form — x / y / width / height alanları | Atanmamış: `none`<br>Aralık `every field 0..1`<br>Seçenek: `record x, y, width, height: steps 0, 0.25, 0.5, 0.75, 1`<br>Normalize görsel koordinatları; genel Rect px kullanımından farklı. |
 | &emsp;&emsp;`content.image.sampling` | `leaf`<br>`smooth \| pixelated` | Tek seçim — Bir seçenek seç | Atanmamış: `none`<br>Seçenek: `enum smooth, pixelated` |
-| &emsp;&emsp;`content.image.status` | `readout`<br>`LoadStatus` | Salt okunur — Gösterge ve ifade kaynağı; atama yok | Atanmamış: `none`<br>Seçenek: `read` |
+| &emsp;&emsp;`content.image.status` | `readout`<br>`LoadStatus?` | Salt okunur — Gösterge ve ifade kaynağı; atama yok | Atanmamış: `none`<br>Seçenek: `read` |
 | &emsp;&emsp;`content.image.natural-size` | `readout`<br>`Size?` | Salt okunur — Gösterge ve ifade kaynağı; atama yok | Atanmamış: `none`<br>Seçenek: `read` |
 | &emsp;`content.vector` | `group`<br>`vector?` | Grup kısayolu — Asset seçici (vector) | Kapsar: `content.vector.source`<br>Etkinleştiren: `content.vector.source`, `content.vector.path`<br>Seçenek: `assets vector` |
 | &emsp;&emsp;`content.vector.source` | `leaf`<br>`vector?` | Referans — Asset seçici (vector) | Atanmamış: `none`<br>Seçenek: `assets vector` |
@@ -307,7 +307,7 @@ Kaynak: [Şema 02](language/schema/02-appearance-content.md). Bu dalın bütün 
 | &emsp;&emsp;`content.video.rate` | `leaf`<br>`number` | Sayı — Sayısal giriş | Atanmamış: `none`<br>Aralık `0.25..4`<br>Seçenek: `steps 0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 4; token number` |
 | &emsp;&emsp;`content.video.fit` | `leaf`<br>`cover \| contain \| stretch \| natural` | Tek seçim — Bir seçenek seç | Atanmamış: `none`<br>Seçenek: `enum cover, contain, stretch, natural` |
 | &emsp;&emsp;`content.video.alignment` | `leaf`<br>`Align` | Tek seçim — Bir seçenek seç | Atanmamış: `none`<br>Seçenek: `enum of Align` |
-| &emsp;&emsp;`content.video.status` | `readout`<br>`MediaStatus` | Salt okunur — Gösterge ve ifade kaynağı; atama yok | Atanmamış: `none`<br>Seçenek: `read` |
+| &emsp;&emsp;`content.video.status` | `readout`<br>`MediaStatus?` | Salt okunur — Gösterge ve ifade kaynağı; atama yok | Atanmamış: `none`<br>Seçenek: `read` |
 | &emsp;&emsp;`content.video.duration` | `readout`<br>`duration?` | Salt okunur — Gösterge ve ifade kaynağı; atama yok | Atanmamış: `none`<br>Seçenek: `read` |
 | &emsp;&emsp;`content.video.natural-size` | `readout`<br>`Size?` | Salt okunur — Gösterge ve ifade kaynağı; atama yok | Atanmamış: `none`<br>Seçenek: `read` |
 | &emsp;`content.audio` | `group`<br>`(file \| text)?` | Grup kısayolu — Metin kaynağı veya file değerine referans | Kapsar: `content.audio.source`<br>Etkinleştiren: `content.audio.source`<br>Seçenek: `text` |
@@ -318,12 +318,12 @@ Kaynak: [Şema 02](language/schema/02-appearance-content.md). Bu dalın bütün 
 | &emsp;&emsp;`content.audio.muted` | `leaf`<br>`boolean` | Boolean — Aç/kapat | Atanmamış: `none`<br>Seçenek: `bool` |
 | &emsp;&emsp;`content.audio.volume` | `leaf`<br>`number` | Sayı — Sayısal giriş | Atanmamış: `none`<br>Aralık `0..1`<br>Seçenek: `steps 0, 0.25, 0.5, 0.75, 1; token number` |
 | &emsp;&emsp;`content.audio.rate` | `leaf`<br>`number` | Sayı — Sayısal giriş | Atanmamış: `none`<br>Aralık `0.25..4`<br>Seçenek: `steps 0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 4; token number` |
-| &emsp;&emsp;`content.audio.status` | `readout`<br>`MediaStatus` | Salt okunur — Gösterge ve ifade kaynağı; atama yok | Atanmamış: `none`<br>Seçenek: `read` |
+| &emsp;&emsp;`content.audio.status` | `readout`<br>`MediaStatus?` | Salt okunur — Gösterge ve ifade kaynağı; atama yok | Atanmamış: `none`<br>Seçenek: `read` |
 | &emsp;&emsp;`content.audio.duration` | `readout`<br>`duration?` | Salt okunur — Gösterge ve ifade kaynağı; atama yok | Atanmamış: `none`<br>Seçenek: `read` |
 | &emsp;`content.canvas` | `leaf`<br>`list<Shape>` | Liste — Sıralı Shape kartları; şekil türüne göre alanlar | Atanmamış: `none`<br>Seçenek: `list of record` |
 | &emsp;`content.embedded` | `group`<br>`text?` | Grup kısayolu — Metin girişi | Kapsar: `content.embedded.source`<br>Etkinleştiren: `content.embedded.source`<br>Seçenek: `text` |
 | &emsp;&emsp;`content.embedded.source` | `leaf`<br>`text?` | Metin — Metin girişi | Atanmamış: `none`<br>Seçenek: `text` |
-| &emsp;&emsp;`content.embedded.status` | `readout`<br>`LoadStatus` | Salt okunur — Gösterge ve ifade kaynağı; atama yok | Atanmamış: `none`<br>Seçenek: `read` |
+| &emsp;&emsp;`content.embedded.status` | `readout`<br>`LoadStatus?` | Salt okunur — Gösterge ve ifade kaynağı; atama yok | Atanmamış: `none`<br>Seçenek: `read` |
 
 <a id="domain-interaction"></a>
 
@@ -348,10 +348,10 @@ Kaynak: [Şema 03](language/schema/03-interaction-input.md). Bu dalın bütün k
 | &emsp;&emsp;`interaction.pointer.button` | `readout`<br>`PointerButton?` | Salt okunur — Gösterge ve ifade kaynağı; atama yok | Atanmamış: `none`<br>Seçenek: `read` |
 | &emsp;&emsp;`interaction.pointer.type` | `readout`<br>`PointerType?` | Salt okunur — Gösterge ve ifade kaynağı; atama yok | Atanmamış: `none`<br>Seçenek: `read` |
 | &emsp;&emsp;`interaction.pointer.pressure` | `readout`<br>`number?` | Salt okunur — Gösterge ve ifade kaynağı; atama yok | Atanmamış: `none`<br>Aralık `0..1`<br>Seçenek: `read` |
-| &emsp;&emsp;`interaction.pointer.hovered` | `readout`<br>`boolean` | Salt okunur — Gösterge ve ifade kaynağı; atama yok | Atanmamış: `none`<br>Seçenek: `read` |
-| &emsp;&emsp;`interaction.pointer.pressed` | `readout`<br>`boolean` | Salt okunur — Gösterge ve ifade kaynağı; atama yok | Atanmamış: `none`<br>Seçenek: `read` |
-| &emsp;&emsp;`interaction.pointer.captured` | `readout`<br>`boolean` | Salt okunur — Gösterge ve ifade kaynağı; atama yok | Atanmamış: `none`<br>Seçenek: `read` |
-| &emsp;&emsp;`interaction.pointer.approaching` | `readout`<br>`boolean` | Salt okunur — Gösterge ve ifade kaynağı; atama yok | Atanmamış: `none`<br>Seçenek: `read` |
+| &emsp;&emsp;`interaction.pointer.hovered` | `readout`<br>`boolean?` | Salt okunur — Gösterge ve ifade kaynağı; atama yok | Atanmamış: `none`<br>Seçenek: `read` |
+| &emsp;&emsp;`interaction.pointer.pressed` | `readout`<br>`boolean?` | Salt okunur — Gösterge ve ifade kaynağı; atama yok | Atanmamış: `none`<br>Seçenek: `read` |
+| &emsp;&emsp;`interaction.pointer.captured` | `readout`<br>`boolean?` | Salt okunur — Gösterge ve ifade kaynağı; atama yok | Atanmamış: `none`<br>Seçenek: `read` |
+| &emsp;&emsp;`interaction.pointer.approaching` | `readout`<br>`boolean?` | Salt okunur — Gösterge ve ifade kaynağı; atama yok | Atanmamış: `none`<br>Seçenek: `read` |
 | &emsp;&emsp;`interaction.pointer.passthrough` | `leaf`<br>`boolean` | Boolean — Aç/kapat | Atanmamış: `none`<br>Seçenek: `bool` |
 | &emsp;`interaction.gesture` | `group` | Grup — Alt alanları grupla | Seçenek: `—` |
 | &emsp;&emsp;`interaction.gesture.tap` | `handler`<br>`action \| list<action>` | Olay/eylem — Olay → sıralı eylemler | Seçenek: `actions` |
@@ -363,8 +363,8 @@ Kaynak: [Şema 03](language/schema/03-interaction-input.md). Bu dalın bütün k
 | &emsp;&emsp;`interaction.keyboard.key` | `handler`<br>`action \| list<action>` | Olay/eylem — Olay anahtarı/filtreleri + sıralı eylemler | Seçenek: `key name: none or keyname; phase: enum press, release; actions` |
 | &emsp;&emsp;`interaction.keyboard.shortcut` | `handler`<br>`action \| list<action>` | Olay/eylem — Olay anahtarı/filtreleri + sıralı eylemler | Seçenek: `key chord; actions` |
 | &emsp;&emsp;`interaction.keyboard.composition` | `handler`<br>`action \| list<action>` | Olay/eylem — Olay anahtarı/filtreleri + sıralı eylemler | Seçenek: `key enum start, update, end; actions` |
-| &emsp;&emsp;`interaction.keyboard.modifiers` | `readout`<br>`Modifiers` | Salt okunur — Gösterge ve ifade kaynağı; atama yok | Atanmamış: `none`<br>Seçenek: `read` |
-| &emsp;&emsp;`interaction.keyboard.held` | `readout`<br>`list<text>` | Salt okunur — Gösterge ve ifade kaynağı; atama yok | Atanmamış: `none`<br>Seçenek: `read` |
+| &emsp;&emsp;`interaction.keyboard.modifiers` | `readout`<br>`Modifiers?` | Salt okunur — Gösterge ve ifade kaynağı; atama yok | Atanmamış: `none`<br>Seçenek: `read` |
+| &emsp;&emsp;`interaction.keyboard.held` | `readout`<br>`list<text>?` | Salt okunur — Gösterge ve ifade kaynağı; atama yok | Atanmamış: `none`<br>Seçenek: `read` |
 | &emsp;`interaction.focus` | `group` | Grup — Alt alanları grupla | Seçenek: `—` |
 | &emsp;&emsp;`interaction.focus.focusable` | `leaf`<br>`boolean \| auto` | Birleşik — Üç durum: auto / true / false | Atanmamış: `none`<br>Seçenek: `enum auto; bool` |
 | &emsp;&emsp;`interaction.focus.autofocus` | `leaf`<br>`boolean` | Boolean — Aç/kapat | Atanmamış: `none`<br>Seçenek: `bool` |
@@ -377,8 +377,8 @@ Kaynak: [Şema 03](language/schema/03-interaction-input.md). Bu dalın bütün k
 | &emsp;&emsp;&emsp;`interaction.focus.focus-scope.entry` | `leaf`<br>`first \| last \| selected \| last-focused` | Tek seçim — Bir seçenek seç | Atanmamış: `none`<br>Seçenek: `enum first, last, selected, last-focused` |
 | &emsp;&emsp;&emsp;`interaction.focus.focus-scope.restore` | `leaf`<br>`thing \| previous \| skip` | Birleşik — previous / skip veya Thing seçici | Atanmamış: `none`<br>Seçenek: `enum previous, skip; things` |
 | &emsp;&emsp;`interaction.focus.focused` | `leaf`<br>`boolean` | Boolean — Aç/kapat | Atanmamış: `none`<br>İki yönlü hedef: `bind edge`<br>Seçenek: `bool; lvalue boolean` |
-| &emsp;&emsp;`interaction.focus.focus-visible` | `readout`<br>`boolean` | Salt okunur — Gösterge ve ifade kaynağı; atama yok | Atanmamış: `none`<br>Seçenek: `read` |
-| &emsp;&emsp;`interaction.focus.focus-within` | `readout`<br>`boolean` | Salt okunur — Gösterge ve ifade kaynağı; atama yok | Atanmamış: `none`<br>Seçenek: `read` |
+| &emsp;&emsp;`interaction.focus.focus-visible` | `readout`<br>`boolean?` | Salt okunur — Gösterge ve ifade kaynağı; atama yok | Atanmamış: `none`<br>Seçenek: `read` |
+| &emsp;&emsp;`interaction.focus.focus-within` | `readout`<br>`boolean?` | Salt okunur — Gösterge ve ifade kaynağı; atama yok | Atanmamış: `none`<br>Seçenek: `read` |
 | &emsp;`interaction.cursor` | `mode-group`<br>`Cursor` | Tek seçim — Bir seçenek seç | Atanmamış: `none`<br>Seçenek: `enum of Cursor` |
 | &emsp;&emsp;`interaction.cursor.auto` | `alternative` | Mod seçeneği — Parent modunun seçeneği; bağımsız toggle yok | Seçenek: `—` |
 | &emsp;&emsp;`interaction.cursor.default` | `alternative` | Mod seçeneği — Parent modunun seçeneği; bağımsız toggle yok | Seçenek: `—` |
@@ -451,9 +451,9 @@ Kaynak: [Şema 03](language/schema/03-interaction-input.md). Bu dalın bütün k
 | &emsp;&emsp;`manipulation.selection.values` | `leaf`<br>`list<text>` | Liste — Seçim sırasını koruyan öğe kimliği listesi | Atanmamış: `none`<br>İki yönlü hedef: `bind held`<br>Seçenek: `list of ids; lvalue list<text>` |
 | &emsp;&emsp;`manipulation.selection.required` | `leaf`<br>`boolean` | Boolean — Aç/kapat | Atanmamış: `none`<br>Seçenek: `bool` |
 | &emsp;&emsp;`manipulation.selection.follows-focus` | `leaf`<br>`boolean` | Boolean — Aç/kapat | Atanmamış: `none`<br>Seçenek: `bool` |
-| &emsp;`manipulation.selected` | `readout`<br>`boolean` | Salt okunur — Gösterge ve ifade kaynağı; atama yok | Atanmamış: `none`<br>Seçenek: `read` |
-| &emsp;`manipulation.dragging` | `readout`<br>`boolean` | Salt okunur — Gösterge ve ifade kaynağı; atama yok | Atanmamış: `none`<br>Seçenek: `read` |
-| &emsp;`manipulation.drag-over` | `readout`<br>`boolean` | Salt okunur — Gösterge ve ifade kaynağı; atama yok | Atanmamış: `none`<br>Seçenek: `read` |
+| &emsp;`manipulation.selected` | `readout`<br>`boolean?` | Salt okunur — Gösterge ve ifade kaynağı; atama yok | Atanmamış: `none`<br>Seçenek: `read` |
+| &emsp;`manipulation.dragging` | `readout`<br>`boolean?` | Salt okunur — Gösterge ve ifade kaynağı; atama yok | Atanmamış: `none`<br>Seçenek: `read` |
+| &emsp;`manipulation.drag-over` | `readout`<br>`boolean?` | Salt okunur — Gösterge ve ifade kaynağı; atama yok | Atanmamış: `none`<br>Seçenek: `read` |
 | &emsp;`manipulation.payload` | `leaf`<br>`any` | Serbest veri — Veri türü seçimi; record/metin ve uygun değer kaynağı | Atanmamış: `none`<br>Seçenek: `record; text` |
 | &emsp;`manipulation.editable` | `leaf`<br>`boolean` | Boolean — Aç/kapat | Atanmamış: `none`<br>Seçenek: `bool` |
 | &emsp;`manipulation.reorderable` | `group`<br>`(within \| across)?` | Grup kısayolu — Bir seçenek seç | Kapsar: `manipulation.reorderable.scope`<br>Etkinleştiren: `manipulation.reorderable.scope`<br>Seçenek: `enum within, across` |
@@ -480,7 +480,7 @@ Kaynak: [Şema 03](language/schema/03-interaction-input.md). Bu dalın bütün k
 | &emsp;`scroll.extent` | `readout`<br>`Point?` | Salt okunur — Gösterge ve ifade kaynağı; atama yok | Atanmamış: `none`<br>Seçenek: `read` |
 | &emsp;`scroll.overscroll` | `group` | Grup — Alt alanları grupla | Seçenek: `—` |
 | &emsp;&emsp;`scroll.overscroll.chain` | `leaf`<br>`boolean` | Boolean — Aç/kapat | Atanmamış: `none`<br>Seçenek: `bool` |
-| &emsp;`scroll.momentum` | `readout`<br>`boolean` | Salt okunur — Gösterge ve ifade kaynağı; atama yok | Atanmamış: `none`<br>Seçenek: `read` |
+| &emsp;`scroll.momentum` | `readout`<br>`boolean?` | Salt okunur — Gösterge ve ifade kaynağı; atama yok | Atanmamış: `none`<br>Seçenek: `read` |
 | &emsp;`scroll.snap` | `group`<br>`(proximity \| mandatory)?` | Grup kısayolu — Bir seçenek seç | Kapsar: `scroll.snap.mode`<br>Etkinleştiren: `scroll.snap.mode`, `scroll.snap.align`, `scroll.snap.stop`<br>Seçenek: `enum proximity, mandatory` |
 | &emsp;&emsp;`scroll.snap.mode` | `leaf`<br>`(proximity \| mandatory)?` | Tek seçim — Bir seçenek seç | Atanmamış: `none`<br>Seçenek: `enum proximity, mandatory` |
 | &emsp;&emsp;`scroll.snap.align` | `leaf`<br>`(start \| center \| end)?` | Tek seçim — Bir seçenek seç | Atanmamış: `none`<br>Seçenek: `enum start, center, end` |
@@ -516,8 +516,8 @@ Kaynak: [Şema 03](language/schema/03-interaction-input.md). Bu dalın bütün k
 | &emsp;`input.required` | `leaf`<br>`boolean` | Boolean — Aç/kapat | Atanmamış: `none`<br>Seçenek: `bool` |
 | &emsp;`input.validation` | `group` | Grup — Alt alanları grupla | Seçenek: `—` |
 | &emsp;&emsp;`input.validation.error` | `leaf`<br>`text?` | Metin — Metin girişi | Atanmamış: `none`<br>Seçenek: `text` |
-| &emsp;&emsp;`input.validation.valid` | `readout`<br>`boolean` | Salt okunur — Gösterge ve ifade kaynağı; atama yok | Atanmamış: `none`<br>Seçenek: `read` |
-| &emsp;&emsp;`input.validation.touched` | `readout`<br>`boolean` | Salt okunur — Gösterge ve ifade kaynağı; atama yok | Atanmamış: `none`<br>Seçenek: `read` |
+| &emsp;&emsp;`input.validation.valid` | `readout`<br>`boolean?` | Salt okunur — Gösterge ve ifade kaynağı; atama yok | Atanmamış: `none`<br>Seçenek: `read` |
+| &emsp;&emsp;`input.validation.touched` | `readout`<br>`boolean?` | Salt okunur — Gösterge ve ifade kaynağı; atama yok | Atanmamış: `none`<br>Seçenek: `read` |
 | &emsp;`input.formatting` | `group` | Grup — Alt alanları grupla | Seçenek: `—` |
 | &emsp;&emsp;`input.formatting.mask` | `leaf`<br>`text?` | Metin — Metin girişi | Atanmamış: `none`<br>Seçenek: `text` |
 | &emsp;&emsp;`input.formatting.case` | `leaf`<br>`(upper \| lower)?` | Tek seçim — Bir seçenek seç | Atanmamış: `none`<br>Seçenek: `enum upper, lower` |
@@ -552,8 +552,8 @@ Kaynak: [Şema 04](language/schema/04-state-logic-data.md). Bu dalın bütün ka
 | &emsp;`state.history` | `declaration`<br>`declarations` | Bildirim — Ad / tip / değer formu; bildirim türüne göre alanlar | Seçenek: `entries name: refs states` |
 | &emsp;&emsp;`state.history.undo` | `construct` | Dil/yapı — Eylem/ifade kurucusu; hedef ve tipli operand alanları | Seçenek: `operands state: refs states` |
 | &emsp;&emsp;`state.history.redo` | `construct` | Dil/yapı — Eylem/ifade kurucusu; hedef ve tipli operand alanları | Seçenek: `operands state: refs states` |
-| &emsp;&emsp;`state.history.can-undo` | `readout`<br>`boolean` | Salt okunur — Gösterge ve ifade kaynağı; atama yok | Atanmamış: `none`<br>Seçenek: `read` |
-| &emsp;&emsp;`state.history.can-redo` | `readout`<br>`boolean` | Salt okunur — Gösterge ve ifade kaynağı; atama yok | Atanmamış: `none`<br>Seçenek: `read` |
+| &emsp;&emsp;`state.history.can-undo` | `readout`<br>`boolean?` | Salt okunur — Gösterge ve ifade kaynağı; atama yok | Atanmamış: `none`<br>Seçenek: `read` |
+| &emsp;&emsp;`state.history.can-redo` | `readout`<br>`boolean?` | Salt okunur — Gösterge ve ifade kaynağı; atama yok | Atanmamış: `none`<br>Seçenek: `read` |
 | &emsp;`state.variables` | `construct` | Dil/yapı — Token koleksiyonları ve var() referansları | Seçenek: `—` |
 | &emsp;`state.mode` | `leaf`<br>`map<symbol>` | Form — Bildirilmiş eksen → o eksenin mode seçimi | Atanmamış: `none`<br>Seçenek: `modes` |
 
@@ -796,8 +796,8 @@ Kaynak: [Şema 04](language/schema/04-state-logic-data.md). Bu dalın bütün ka
 | `navigation` | `group` | Grup — Alt alanları grupla | Seçenek: `—` |
 | &emsp;`navigation.route` | `leaf`<br>`text?` | Metin — Metin girişi | Atanmamış: `none`<br>`static`<br>Seçenek: `text`<br>Yalnız Screen kökü; sabit route metni. |
 | &emsp;`navigation.destination` | `construct` | Dil/yapı — navigate / open için Screen seçici | Seçenek: `—` |
-| &emsp;`navigation.current` | `readout`<br>`{ screen: text, arguments: map<any>, overlay: boolean }` | Salt okunur — Gösterge ve ifade kaynağı; atama yok | Atanmamış: `none`<br>Seçenek: `read` |
-| &emsp;`navigation.history` | `readout`<br>`list<{ screen: text, arguments: map<any> }>` | Salt okunur — Gösterge ve ifade kaynağı; atama yok | Atanmamış: `none`<br>Seçenek: `read` |
+| &emsp;`navigation.current` | `readout`<br>`({ screen: text, arguments: map<any>, overlay: boolean })?` | Salt okunur — Gösterge ve ifade kaynağı; atama yok | Atanmamış: `none`<br>Seçenek: `read` |
+| &emsp;`navigation.history` | `readout`<br>`list<{ screen: text, arguments: map<any> }>?` | Salt okunur — Gösterge ve ifade kaynağı; atama yok | Atanmamış: `none`<br>Seçenek: `read` |
 | &emsp;`navigation.back` | `handler`<br>`action \| list<action>` | Olay/eylem — Olay → sıralı eylemler | Seçenek: `actions` |
 | &emsp;`navigation.deep-link` | `construct` | Dil/yapı — Screen route eşlemesi; ayrı property yok | Seçenek: `—` |
 | &emsp;`navigation.transition` | `mode-group`<br>`push \| fade \| instant` | Tek seçim — Bir seçenek seç | Atanmamış: `none`<br>Seçenek: `enum push, fade, instant` |
@@ -923,7 +923,7 @@ Kaynak: [Şema 05](language/schema/05-motion-responsive-system-structure.md). Bu
 | &emsp;`accessibility.live-region` | `group`<br>`off \| polite \| assertive` | Grup kısayolu — Bir seçenek seç | Kapsar: `accessibility.live-region.politeness`<br>Seçenek: `enum off, polite, assertive` |
 | &emsp;&emsp;`accessibility.live-region.politeness` | `leaf`<br>`(off \| polite \| assertive)?` | Tek seçim — Bir seçenek seç | Atanmamış: `none`<br>Seçenek: `enum off, polite, assertive` |
 | &emsp;&emsp;`accessibility.live-region.atomic` | `leaf`<br>`boolean` | Boolean — Aç/kapat | Atanmamış: `none`<br>Seçenek: `bool` |
-| &emsp;`accessibility.focus` | `readout`<br>`boolean` | Salt okunur — Gösterge ve ifade kaynağı; atama yok | Atanmamış: `none`<br>Seçenek: `read` |
+| &emsp;`accessibility.focus` | `readout`<br>`boolean?` | Salt okunur — Gösterge ve ifade kaynağı; atama yok | Atanmamış: `none`<br>Seçenek: `read` |
 | &emsp;`accessibility.actions` | `group` | Grup — Alt alanları grupla | Seçenek: `—` |
 | &emsp;&emsp;`accessibility.actions.custom` | `leaf`<br>`list<{ name: text, label: text }>` | Liste — Ad ve etiket içeren eylem kartları | Atanmamış: `none`<br>Seçenek: `list of record name: text; label: text` |
 | &emsp;&emsp;`accessibility.actions.activate` | `handler`<br>`action \| list<action>` | Olay/eylem — Olay → sıralı eylemler | Seçenek: `actions` |
@@ -1038,7 +1038,7 @@ Kaynak: [Şema 05](language/schema/05-motion-responsive-system-structure.md). Bu
 | &emsp;&emsp;`structure.package.data` | `leaf`<br>`map<any>` | Form — Contract data üyesi → tipli örnek değer | Atanmamış: `none`<br>Seçenek: `map key: refs contract-data` |
 | &emsp;&emsp;`structure.package.statuses` | `leaf`<br>`map<symbol>` | Form — Contract üyesi → o üyeye uygun durum seçimi | Atanmamış: `none`<br>Seçenek: `map key: refs contract-data (LoadStatus) or refs contract-actions (HandleStatus)` |
 | &emsp;&emsp;`structure.package.system` | `leaf`<br>`allow \| deny` | Tek seçim — Bir seçenek seç | Atanmamış: `none`<br>Seçenek: `enum allow, deny` |
-| &emsp;&emsp;`structure.package.diagnostics` | `readout`<br>`list<Diagnostic>` | Salt okunur — Gösterge ve ifade kaynağı; atama yok | Atanmamış: `none`<br>Seçenek: `read` |
+| &emsp;&emsp;`structure.package.diagnostics` | `readout`<br>`list<Diagnostic>?` | Salt okunur — Gösterge ve ifade kaynağı; atama yok | Atanmamış: `none`<br>Seçenek: `read` |
 | &emsp;&emsp;`structure.package.invoked` | `handler`<br>`action \| list<action>` | Olay/eylem — Olay → sıralı eylemler | Seçenek: `actions` |
 | &emsp;&emsp;`structure.package.requested` | `handler`<br>`action \| list<action>` | Olay/eylem — Olay → sıralı eylemler | Seçenek: `actions` |
 

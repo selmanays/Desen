@@ -6203,7 +6203,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
     SchemaEntry {
         path: "content.text.editing",
         class: Class::Readout,
-        ty: Some("boolean"),
+        ty: Some("boolean?"),
         default: "none",
         is_static: false,
         bind: Bind::No,
@@ -6518,7 +6518,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
     SchemaEntry {
         path: "content.image.status",
         class: Class::Readout,
-        ty: Some("LoadStatus"),
+        ty: Some("LoadStatus?"),
         default: "none",
         is_static: false,
         bind: Bind::No,
@@ -7358,7 +7358,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
     SchemaEntry {
         path: "content.video.status",
         class: Class::Readout,
-        ty: Some("MediaStatus"),
+        ty: Some("MediaStatus?"),
         default: "none",
         is_static: false,
         bind: Bind::No,
@@ -7743,7 +7743,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
     SchemaEntry {
         path: "content.audio.status",
         class: Class::Readout,
-        ty: Some("MediaStatus"),
+        ty: Some("MediaStatus?"),
         default: "none",
         is_static: false,
         bind: Bind::No,
@@ -7918,7 +7918,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
     SchemaEntry {
         path: "content.embedded.status",
         class: Class::Readout,
-        ty: Some("LoadStatus"),
+        ty: Some("LoadStatus?"),
         default: "none",
         is_static: false,
         bind: Bind::No,
@@ -8478,7 +8478,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
     SchemaEntry {
         path: "interaction.pointer.hovered",
         class: Class::Readout,
-        ty: Some("boolean"),
+        ty: Some("boolean?"),
         default: "none",
         is_static: false,
         bind: Bind::No,
@@ -8513,7 +8513,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
     SchemaEntry {
         path: "interaction.pointer.pressed",
         class: Class::Readout,
-        ty: Some("boolean"),
+        ty: Some("boolean?"),
         default: "none",
         is_static: false,
         bind: Bind::No,
@@ -8548,7 +8548,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
     SchemaEntry {
         path: "interaction.pointer.captured",
         class: Class::Readout,
-        ty: Some("boolean"),
+        ty: Some("boolean?"),
         default: "none",
         is_static: false,
         bind: Bind::No,
@@ -8583,7 +8583,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
     SchemaEntry {
         path: "interaction.pointer.approaching",
         class: Class::Readout,
-        ty: Some("boolean"),
+        ty: Some("boolean?"),
         default: "none",
         is_static: false,
         bind: Bind::No,
@@ -8613,7 +8613,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 17,
-        meaning: "True while the primary pointer is outside the thing and moving toward it (P6). A thing that has not seen layout, is culled or is effectively invisible reads false.",
+        meaning: "True while the primary pointer is outside the thing and moving toward it (P6). None until the required pointer/layout observation exists. Once observed, a culled or effectively invisible thing reads false.",
     },
     SchemaEntry {
         path: "interaction.pointer.passthrough",
@@ -9003,7 +9003,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
     SchemaEntry {
         path: "interaction.keyboard.modifiers",
         class: Class::Readout,
-        ty: Some("Modifiers"),
+        ty: Some("Modifiers?"),
         default: "none",
         is_static: false,
         bind: Bind::No,
@@ -9038,7 +9038,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
     SchemaEntry {
         path: "interaction.keyboard.held",
         class: Class::Readout,
-        ty: Some("list<text>"),
+        ty: Some("list<text>?"),
         default: "none",
         is_static: false,
         bind: Bind::No,
@@ -9493,7 +9493,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
     SchemaEntry {
         path: "interaction.focus.focus-visible",
         class: Class::Readout,
-        ty: Some("boolean"),
+        ty: Some("boolean?"),
         default: "none",
         is_static: false,
         bind: Bind::No,
@@ -9528,7 +9528,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
     SchemaEntry {
         path: "interaction.focus.focus-within",
         class: Class::Readout,
-        ty: Some("boolean"),
+        ty: Some("boolean?"),
         default: "none",
         is_static: false,
         bind: Bind::No,
@@ -11768,7 +11768,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
     SchemaEntry {
         path: "manipulation.selected",
         class: Class::Readout,
-        ty: Some("boolean"),
+        ty: Some("boolean?"),
         default: "none",
         is_static: false,
         bind: Bind::No,
@@ -11803,7 +11803,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
     SchemaEntry {
         path: "manipulation.dragging",
         class: Class::Readout,
-        ty: Some("boolean"),
+        ty: Some("boolean?"),
         default: "none",
         is_static: false,
         bind: Bind::No,
@@ -11838,7 +11838,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
     SchemaEntry {
         path: "manipulation.drag-over",
         class: Class::Readout,
-        ty: Some("boolean"),
+        ty: Some("boolean?"),
         default: "none",
         is_static: false,
         bind: Bind::No,
@@ -12468,7 +12468,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
     SchemaEntry {
         path: "scroll.momentum",
         class: Class::Readout,
-        ty: Some("boolean"),
+        ty: Some("boolean?"),
         default: "none",
         is_static: false,
         bind: Bind::No,
@@ -13413,7 +13413,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
     SchemaEntry {
         path: "input.validation.valid",
         class: Class::Readout,
-        ty: Some("boolean"),
+        ty: Some("boolean?"),
         default: "none",
         is_static: false,
         bind: Bind::No,
@@ -13448,7 +13448,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
     SchemaEntry {
         path: "input.validation.touched",
         class: Class::Readout,
-        ty: Some("boolean"),
+        ty: Some("boolean?"),
         default: "none",
         is_static: false,
         bind: Bind::No,
@@ -14358,7 +14358,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
     SchemaEntry {
         path: "state.history.can-undo",
         class: Class::Readout,
-        ty: Some("boolean"),
+        ty: Some("boolean?"),
         default: "none",
         is_static: false,
         bind: Bind::No,
@@ -14393,7 +14393,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
     SchemaEntry {
         path: "state.history.can-redo",
         class: Class::Readout,
-        ty: Some("boolean"),
+        ty: Some("boolean?"),
         default: "none",
         is_static: false,
         bind: Bind::No,
@@ -21008,7 +21008,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
     SchemaEntry {
         path: "navigation.current",
         class: Class::Readout,
-        ty: Some("{ screen: text, arguments: map<any>, overlay: boolean }"),
+        ty: Some("({ screen: text, arguments: map<any>, overlay: boolean })?"),
         default: "none",
         is_static: false,
         bind: Bind::No,
@@ -21043,7 +21043,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
     SchemaEntry {
         path: "navigation.history",
         class: Class::Readout,
-        ty: Some("list<{ screen: text, arguments: map<any> }>"),
+        ty: Some("list<{ screen: text, arguments: map<any> }>?"),
         default: "none",
         is_static: false,
         bind: Bind::No,
@@ -24508,7 +24508,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
     SchemaEntry {
         path: "accessibility.focus",
         class: Class::Readout,
-        ty: Some("boolean"),
+        ty: Some("boolean?"),
         default: "none",
         is_static: false,
         bind: Bind::No,
@@ -27588,7 +27588,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
     SchemaEntry {
         path: "structure.package.diagnostics",
         class: Class::Readout,
-        ty: Some("list<Diagnostic>"),
+        ty: Some("list<Diagnostic>?"),
         default: "none",
         is_static: false,
         bind: Bind::No,
