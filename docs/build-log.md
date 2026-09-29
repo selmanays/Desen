@@ -4,6 +4,17 @@ MVP'nin inşası sırasında yapılanların kısa kaydı. En yeni kayıt en üst
 
 ## 2026-09-29
 
+**08:02 — MVP 1, aşama 10b: sabit nokta, görsel kareler, insan koşusu, dokümanların kapanışı.**
+- `the_rebuilt_playground_browses_like_the_original`: UI'la kurulan package X'te ve K'da `browse` senaryosu her tick çıktısında aynı (kare, piksel, semantics, request, girdi sonucu, schedule, diagnostic); sadece `load:` satırı farklı. X'te tek bir rengi değiştirmek testi ilk tick'te kırıyor.
+- `the_rebuilt_playground_rebuilds_itself`: X'te başlatılan playground'da betik X'i byte byte yeniden kuruyor (X2 = X). K'daki ve X'teki kurulum 13.760 tick çıktısında aynı: kare, CPU renderer'ın pikselleri, semantics, request, girdi sonucu, schedule ve diagnostic. Plan schedule'ı ve maliyet diagnostic'lerini dışarıda bırakmaya izin veriyordu; gerek kalmadı.
+- Sürücü her tick'i bir satırla izliyor ve her kareyi çiziyor; K'daki koşu 80 s'den yaklaşık 290 s'ye çıktı. Üç test K'daki koşuyu paylaşıyor; X'in kurulumu onun yanında başlıyor (X, K'nın yorumsuz hali; sonda K'daki koşunun tam onu bıraktığı kontrol ediliyor). check.sh üçünü release'te tek satırda çalıştırıyor: bu container'da 305 s.
+- Görsel kareler (`target/engine-tests/`): `rebuild-launch.png`, sekiz `rebuild-page-<ad>.png`, `rebuild-selected-selection.png` (Layers'tan seçilen çizili `select`'in çerçevesi) ve `rebuild-entered-instance.png` (`in-use`'daki Pages satırına ikinci tıklama içindeki `name`'e giriyor). Açılan page ve çerçevenin yeri kontrol ediliyor.
+- Yeni [mvp1-human-run.md](mvp1-human-run.md): kurucunun kısa koşusu ve görsel kontrol listesi. Kısa koşu (55 adım) tam betikten kesiliyor (`short_run.rs`): New project, `tool-button` ve toolbar'ın alt ağacı; editor'ün state'ini okuyan altı satır (`$tool`, `$picked`, …) yazılmıyor ve listede adlandırılıyor. Bir test onu ekransız editörde oynatıp sonucu K'yla karşılaştırıyor ve dokümandaki listenin güncel olduğunu kontrol ediyor (dev'de 10 s); öbürü çalışan playground'un arayüzünde oynatıyor (17 s).
+- Dokümanlar: mvp.md'ye Başarı ölçütü ve durumu; MVP dışı birleşen işe göre (page silmek MVP 1'de); Delete butonu sezgisel arayüzde Delete/Backspace'e taşınacak; `check-value` adın type'ını `run-command`'a bırakıyor; bu aşamada salt okunur satır yok. mvp-2.md MVP 1'i bekliyor. founder-questions: "Desen arayüzü…" sonucunu yazıyor, Delete sorusu karara bağlandı. language/README, agent.md ve mvp-subset.md'deki eski cümleler düzeldi.
+- Plandan sapmalar: insan koşusu :8004 değil, script'in varsayılanı :8000 (lead'in talimatı); liste `DESEN_REBUILD_SCRIPT`'in çıktısı değil, betikten üretilen Türkçe bir blok; `selected` örneği olmadığı için seçim karesi toolbar düğmesinde; fazladan `rebuild-entered-instance.png`. Canlı ajan koşusu lead'in.
+- Açık kalanlar: zamanlama kapıları check.sh'ta değil; bu container'da seçim değişimi 8,7, yeniden açmak 29, commit 62 ms (hedef 50). Çizilen editor'ün seçili hali kurucunun onayını bekliyor.
+- Kapı: bu container'da `gen_math_reference.py --check` main'de de kırık (girdileri platformun libm'ine bağlı), macOS storage testi root olarak kırık, unicode üreticileri Python 3.14 istiyor. Gerisi yeşil.
+
 **06:55 — MVP 1, aşama 10a: playground kendi UI'ıyla kendini yeniden kuruyor.**
 - Yeni test `the_playground_rebuilds_itself_through_its_own_ui`: aşama 6'nın betiği (478 adım) çalışan playground'da bir insanın ya da agent'ın yapacağı gibi oynatılıyor. Sürücü (`playground_rebuild/driver.rs`) sadece 09 protokolünü konuşuyor: Load, Launch, Tick ve Input (pointer, wheel, SelectAll, metin, Enter) gönderiyor; sadece tick çıktısını okuyor: diff'lerden kurduğu semantics ağacı, focus, request'ler ve diagnostic'ler. Kontrolleri rol ve erişilebilir adla ya da semantics id'sinin sonuyla buluyor (`/layer[…]`, satırın key'i); Layers'ı ve Properties'i satır pencereye girene kadar wheel'le kaydırıyor; board'un altındakileri sadece canvas aşamasında görüyor.
 - Her adımdan sonra kişinin gördüğü kontrol ediliyor: alanın metni, hiçbir satırın altında hata olmaması, düzenlenen thing'in Layers satırının vurgusu, Add'den sonra yeni `thing-<n>`'nin seçili olması ve Select'in geri gelmesi. Üç hata adımı tam olarak `check-value`'nun hatasını ya da reddin nedenini gösteriyor ve Layers'ı değiştirmiyor. Bir page'den çıkarken Layers K'nın adlarının sırasını izliyor.
@@ -373,7 +384,8 @@ Bu dalganın ortak arayüzleri önce yazıldı:
 Bir sonraki oturumda ilk bakılacaklar. Yapılanlar buradan silinir.
 - **React karşılaştırması.** Aynı playground React'le yazılır ve aynı ölçümlerle karşılaştırılır ([founder-questions.md](founder-questions.md), 2026-09-28).
 - **iOS planı.** Önce core'a dokunmatik girdi, sonra iOS shell'i. Rust'ın iOS target'larını indirmek onay ister.
-- **"Devam" denince:** MVP 2'de A4 ve sonrası ([mvp-2.md](mvp-2.md)), performans yol haritasının 0. ve 2–6. adımları ([performance.md](performance.md)).
+- **MVP 1'in kapanışı:** canlı ajan koşusu, kurucunun kısa koşusu ve görsel kontrolü ([mvp1-human-run.md](mvp1-human-run.md)).
+- **"Devam" denince, MVP 1 kapandıktan sonra:** MVP 2'de A4 ve sonrası ([mvp-2.md](mvp-2.md)), performans yol haritasının 0. ve 2–6. adımları ([performance.md](performance.md)).
 - **İndirme onayları:** font'lar ve Unicode `LineBreak.txt` (aşağıda, Açık kararlar).
 
 ## Bilinen eksikler
@@ -383,7 +395,6 @@ Spec'e göre engine'in henüz yapmadığı ya da geç yaptığı şeyler. Her bi
 - **Bind leaf'ler.** Bir satırın bıraktığı `scroll.offset`'e scroll tuşları (S9), pinch'in başladığı andaki scroller seçimi ve sürükleyerek kaydırma hâlâ son layout'taki kaynağa göre davranıyor; wheel doğru. Engine tasarımın offset yazımını değerin değişmesinden anlıyor: offset'i ve zoom'u ayrı task'larda ama aynı layout'tan önce yazmak "aynı task'ta" sayılıyor, offset'i aynı değere yazmak ise görülmüyor (S6). Hiçbiri playground'da oluşmuyor.
 - **macOS IME.** Tek bir tuş basışında yazma, composition ve yeniden yazma arka arkaya gelirse shell hem bir `key` hem bir `insert` gönderebiliyor (09 §6.3 madde 1). Nadir.
 - **Gösterme.** Bir layout task'ının içinde yapılan bir focus hareketi bir frame geç gösterilir (06 §7.8). Bugün bunu yapan bir kod yolu yok.
-- **Page adı.** Page'ler doğdukları adla kalıyor. Yerinde yeniden adlandırma (08 §8.3 `rename`) çift tıklama ve açılan alana odak ister; ikisi de bu engine'in alt kümesinde yok.
 - **Optional'ı adlandıran type'lar.** `type Maybe = text?` ile yazılan bir alan ya da parameter contract'ta ve binding adapter'da optional. Record literal'lerinin checker'ı, runtime cast'i ve template parameter'ları onu henüz required sayıyor (05 §3.3 madde 1).
 
 ## Açık kararlar (sabah onayın gereken)
@@ -394,7 +405,6 @@ Spec'e göre engine'in henüz yapmadığı ya da geç yaptığı şeyler. Her bi
 - **Spec netleştirmeleri.** Engine yazılırken spec'in sustuğu yerler, uygulamanın okumasıyla dolduruldu: R7206'nın neyi geri aldığı (built-in yazımları dahil), listener'ların ne zaman bağlanıp ayrıldığı, cell sayımı, semantics diff'inin uygulanma sırası ve sadece focus değişince de gittiği, adlandırılmış type'lı union'lar, `0% + 5`. A1 ile A4 çelişiyordu: artık presentational bir node descendant'larının metniyle sadece role'ü içerikle adlandırılıyorsa adlanır (ARIA'daki gibi).
 - **Semantics'te iki boşluk (MVP dışı, sonra karar).** Bir node'un hangi assist action'larını listelediği ve custom action'ların etiketiyle nasıl taşınacağı tanımsız. `level`, `position`, `set-size`, `orientation`, `shortcut`, `language` ve `value.*` satırlarının SemanticsNode'da nerede taşınacağı da tanımsız. Önerim: action'lar capability'ye göre listelensin ve custom'lar için `{ name, label }` alanı eklensin; satırlar `states` içinde, satır adıyla taşınsın.
 - **`any ?? []` tuzağı (05 §12 madde 3).** `a ?? b`'de `a` `any` ise `a`'nın değeri `b`'nin tipine cast edilir. Beklenen tip yoksa `[]`'in tipi `list<never>`'dır, bu yüzden `let $x = $any ?? []` dolu her list'te R7006 verir. Spec şimdi bunu açıkça yazıyor. Önerim: bu konumda `never` elemanlı bir literal'in hedefi `list<any>` ve `map<any>` olsun.
-- **Doğum noktası.** Yeni thing'in konumu tam piksele yuvarlanır (mvp.md).
 - **Referans biçimi.** `§` sadece başlık numarasıdır; bir madde `§8.7 madde 3`, İngilizce metinde `§8.7 item 3` diye anılır (language/README.md). Mevcut 33 referans bu biçime getirildi.
 
 - **Web'de native edit menüsü (U9.4).** Tarayıcı kendi context menüsünü istek üzerine açamıyor. 09 §5.10'a göre web shell `edit-menu` isteğini yok sayıyor; kopyala, kes ve yapıştır tuş chord'larıyla ve tarayıcının Edit menüsüyle çalışıyor. İki yol var:
