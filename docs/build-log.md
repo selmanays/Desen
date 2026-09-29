@@ -4,6 +4,11 @@ MVP'nin inşası sırasında yapılanların kısa kaydı. En yeni kayıt en üst
 
 ## 2026-09-30
 
+**01:42 — Kısa ajan kuralları ve bağımsız aşama incelemesi.**
+- `AGENTS.md` standart adıyla korundu; tarihçe ve durum ayrıntıları kaynak belgelere bırakıldı. Desen'in amacı genel arayüz tasarımıdır; editörün kendini kurması bunun kanıtıdır.
+- İlke çatışmasını vizyon belgelerinden çözme ve gerekçeyi ayrı karar belgesine yazma; kural değişince eski spec cümlelerini commit gövdesinde listeleme kuralları eklendi. Her aşama tek konu olacak ve birleşmeden önce ayrı ajan sekiz hata türünü inceleyecek.
+- Bağımsız inceleme: root ajanı sekiz hata türünü kontrol etti; ürün davranışı veya dil kuralı değişmedi. `git diff --check` temiz. Ürün testleri değişmedi; bu belge aşaması için tekrar çalıştırılmadı.
+
 **00:55 — Ek manuel adımların kurucu kabulü.**
 - Kurucu “manuel adım ok” diyerek önceki kabulün dışında kalan 16 yeni adımı ayrıca onayladı. Güncel kısa koşunun 74 adımı ve 18 görsel kontrol kabul kaydında işaretli.
 - İnsan koşusu ve güncel durum belgeleri eşzamanlı güncellendi. Ürün kodu değişmedi; MVP2 değer kurucu taslağı ayrı kalır.
