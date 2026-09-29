@@ -1,6 +1,6 @@
 # MVP 2: İlk uygulama denemesi
 
-Son güncelleme: 2026-09-27 · Durum: S0, A1 (web), A2, A3 ve B1a tamam; macOS'un HTTP gönderimi ayrı bir adım
+Son güncelleme: 2026-09-29 · Durum: S0, A1 (web), A2, A3 ve B1a tamam; macOS'un HTTP gönderimi ayrı bir adım. MVP 1 tamamlanana kadar MVP 2'nin aşamaları bekler ([mvp.md](mvp.md), Başarı ölçütü).
 
 İlk MVP'de Desen diliyle yazılmış bir editörün çalıştığı kanıtlandı. MVP 2 vizyonun henüz kanıtlanmamış iki iddiasını ayrı ayrı ölçer ([founder-questions.md](founder-questions.md)):
 
@@ -35,10 +35,11 @@ Playground'un kendi belge modeli üstüne dar bir seçici yazılmaz. Bu, insan a
 
 ## İzolasyon
 
-Playground'a, testlerine ve kayıtlı tasarımınıza hiçbir aşamada dokunulmaz.
+MVP 2'nin hiçbir aşaması playground'a, testlerine ve kayıtlı tasarımınıza dokunmaz.
 
 | Alan | Kural |
 |---|---|
+| MVP 1 | MVP 1'in aşamaları playground'u ve `data.schema`'yı (`structure.example`'ın type'ı) değiştirir. Deneme dalları MVP 1 bittikten sonra main'den açılır; kapının tabanı o main'dir. |
 | Kayıtlı tasarım | İlk iş, :8000'deki kayıtlı tasarımın yedeği `.work/backup/`'a alınır (zorunlu). Web denemeleri :8000'de değil, yedekten yüklenen ayrı bir portta yapılır. :8000 ancak ekransız uyumluluk testi geçtikten sonra açılır. |
 | Klasörler | Deneme `trials/` altında durur: cevap anahtarı olan package, `bindings.json`'lar, yerel API. Tasarımcının çıktıları `.work/` ya da `target/` altına yazılır. `playground.desen/` ve `docs/samples/` değişmez. Deneme build çıktılarını `crates/desen-shell-web/web/`'e değil `target/trial-web/`'e yazar; web shell'in kodu (`crates/desen-shell-web/web/*.js`) sadece genel ve geriye uyumlu eklemelerle değişir. |
 | Package'lar | Kimlikler `desen/tasks-trial` ve `desen/editor-trial`; saklama adresleri playground'unkiyle çakışamaz. `desen/playground` kimliğini kullanan bir deneme package'ı kapıda reddedilir. |
@@ -71,7 +72,7 @@ Playground'a, testlerine ve kayıtlı tasarımınıza hiçbir aşamada dokunulma
 | A6 | Kabul testi, backend değişimi, canlı deneme | **A kanıtlandı** | 1–2 |
 | B1a | Komutlar ve yapısal seçenekler. **Tamam:** Tasks ekranının yapısı seçerek kuruluyor; kalan 21 satır B1b'nin. | B: mekanizma | 3–4 |
 | B1b | Değer kurucu: ifadeler ve action'lar; sunulan her seçenek hatasız tamamlanabilir | B: mekanizma | 5–7 |
-| B2 | Replay ajanı ekranı sadece seçerek kurar; ikinci bir ekranla da denenir | **B modelde kanıtlandı** | 2–3 |
+| B2 | Replay ajanı ekranı sadece seçerek kurar; ikinci bir ekranla da denenir. MVP 1'in kendini kurma betiği ([mvp.md](mvp.md)) aynı adımları seçeneklerle tekrar kullanır. | **B modelde kanıtlandı** | 2–3 |
 | H0 | Ucuz insan denemesi: numaralı seçimlerle çalışan bir konsol | Seçerek kurmanın bir insan için işleyip işlemediği | 1–2 |
 | — | **Kontrol noktası:** H aşamalarına B2 ve H0'ın ölçümleriyle karar verilir. | | |
 | H1–H4 | Deneme editörü (seçiciler, dosya açma ve kaydetme, çalıştırma), tasarımcı oturumu | **B insanda kanıtlandı** | 15–21 |

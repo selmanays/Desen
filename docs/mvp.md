@@ -108,7 +108,7 @@ UX'e odaklanılmaz; önce çalıştığı görülür, UX sonra iyileştirilir.
 - İlk satır Name'dir: düzenlenen thing'in adını olduğu gibi gösterir. Commit edilen ad `rename` olur ve seçim thing'i yeni adıyla izler. Page'in root'unu yeniden adlandırmak page'i yeniden adlandırır, çünkü root'un adı dosyanın adıdır ([language/08](language/08-document-editor.md) §8.10 madde 5); page açık kalır. Entry screen'i yeniden adlandırmak manifest'in `entry`'sini de yazar. Boş metin hiçbir şey çalıştırmaz. Reddedilen bir adın nedeni satırın altında görünür.
 - Name'den sonra, düzenlenen thing bir instance'sa template'inin her parameter'ı için, parameter sırasıyla bir argument satırı gelir. Etiketi parameter'ın adıdır ve yazılmış argument'ı gösterir; yazılmamış bir argument'ın kutusu boştur. Parameter'ı olmayan yazılmış bir argument'ın (D3009) da, silinebilsin diye, parameter'lardan sonra bir satırı vardır.
 - Sonra `data.schema`'da değer atanabilen her property'yi ontology sırasıyla listeler. Her satır property'nin canonical key metnini ve düzenlenen node'da yazılmış satırın değerini canonical Desen metni olarak gösterir (`format-value`); ifadeler de metinleriyle görünür, örneğin `$pages as $item key $item.name`. Yazılmamış bir property'nin kutusu boştur.
-- Satırlar yazılabilir ([language/08](language/08-document-editor.md) §8.9 madde 3). Enter ya da input'tan çıkmak değeri commit eder: metin `check-value` ile kontrol edilir ve düzenlenen node'un satırına `set` edilir; boş metin ya da `none` satırı `remove` eder. Satırın hedefi düzenlenen thing'in identity'si, `@` ve `escape-identity` ile yazılmış key metnidir ([language/08](language/08-document-editor.md) §6.1). `check-value`'nun hatası ya da reddedilen komutun nedeni satırın altında görünür ve hiçbir şey yazılmaz; metin, başka bir thing gösterilene kadar input'ta kalır.
+- Satırlar yazılabilir ([language/08](language/08-document-editor.md) §8.9 madde 3). Enter ya da input'tan çıkmak değeri commit eder: metin `check-value` ile kontrol edilir ve düzenlenen node'un satırına `set` edilir; boş metin ya da `none` satırı `remove` eder. `check-value` bir adın type'ının belirlediğini bilemez ve onu `run-command`'a bırakır ([language/05](language/05-expressions-types-functions.md) §15.9). Satırın hedefi düzenlenen thing'in identity'si, `@` ve `escape-identity` ile yazılmış key metnidir ([language/08](language/08-document-editor.md) §6.1). `check-value`'nun hatası ya da reddedilen komutun nedeni satırın altında görünür ve hiçbir şey yazılmaz; metin, başka bir thing gösterilene kadar input'ta kalır.
 - Bir instance'ın içindeki thing'in satırları template dosyasınındır; onu düzenlemek template'in bütün instance'larını değiştirir (§8.2 madde 4).
 - Keyed her path'in (`events.on`, `logic.when`, filter argument'ı olan event'ler) bir key satırı vardır: etiketi path ve key biçimidir, örneğin `events.on.<custom-event>`, ve input'u sadece key kısmını alır, örneğin `.press` ya da `($open, changes)` ([language/schema/00](language/schema/00-model.md) §17 madde 3). Key satırının commit'i `parse-key` ile okunur. Parse hatası, key biçimi gibi başlamayan bir metin ya da thing'de zaten bulunan bir key (D0106) key satırının altında görünür; aksi halde key satırının input'u temizlenir ve canonical key'le etiketli, boş bir bekleyen satır açılır. Key'in geri kalan biçimi (örneğin `events.on`'un tek bir event adı alması) bekleyen satırın değeri commit edilince `check-value` ile kontrol edilir. Bekleyen satır belgeye yazılmaz; bir değer commit ettiğinde üyeyi `set` eder ve sıradan bir satır olur. Seçim thing'den ayrılınca bekleyen satırlar düşer; thing'in identity'si değişince, örneğin yeniden adlandırılınca da düşerler.
 - Bir keyed path'in yazılmış üyeleri canonical key'leriyle etiketli sıradan satırlardır (`events.on.press`, `logic.when($source, changes)`); path'in bekleyen satırlarından ve key satırından önce gelirler. Bir üyenin key'i düzenlenmez: onu temizleyip yeni key'i key satırından eklemek gerekir.
@@ -118,6 +118,15 @@ UX'e odaklanılmaz; önce çalıştığı görülür, UX sonra iyileştirilir.
 - Canvas'ın orta altında durur. İki tool içerir, **Add** ve **Select**, ve bir **Delete** butonu. Açılışta Select seçilidir.
 - Add, tıklanan thing'in ya da Layers'ta basılan satırın içine, yoksa page'in root'una bir thing ekler ve hiçbir satır yazmaz. Select tıklananı seçer.
 - Delete bir tool değildir: düzenlenen thing'i siler (`delete`) ve seçim kalkar. Hiçbir şey seçili değilken ya da seçim bir page'in root'uyken kapalıdır; root page'iyle birlikte Pages'ten silinir. `delete` hiçbir node yazmadığı için yeni bir hatayla reddedilmez ([language/08](language/08-document-editor.md) §8.4 madde 1); `create` engine'in adıyla hep geçerli bir page doğurur.
+- Delete butonu MVP 1'de kalır; sezgisel arayüz aşamasında silme Delete/Backspace tuşuna taşınır ([founder-questions.md](founder-questions.md)).
+
+## Başarı ölçütü
+
+MVP 1 iki koşulla başarılıdır:
+1. **Kendini kurar.** Boş bir yeni projeden başlayan bir ajan, sadece playground'un arayüzünü kullanarak playground'u kurar. Sonuç, yorumlar hariç, playground'un kendi package'ıyla byte byte aynıdır; kurulan editor aynı kurulumu yeniden yapar. Bir insan aynı adımları kontrol listesiyle izler. Değerler bu aşamada Desen metni olarak yazılır; sezgisel seçiciler sonra gelir.
+2. **Okunur.** Editor'ün arayüzü editor'de açıldığında Figma canvas'ında çizilmiş bir tasarım kadar kolay okunur: her template page'i durumlarını adlarıyla yan yana gösterir, seçim çerçevesi dahil tekrar eden her parça bir template'tir ve Layers her instance'ın template'ini gösterir, hiçbir örneğin çizmediğini soluk gösterir.
+
+Durum: (1)'in arayüzle kurulumu testle kanıtlandı. `the_playground_rebuilds_itself_through_its_own_ui` betiğin 478 adımını çalışan playground'da sadece girdilerle oynatır; `the_rebuilt_playground_browses_like_the_original` kurulan editor'ün aynı gezindiğini, `the_rebuilt_playground_rebuilds_itself` kendini aynı karelerle yeniden kurduğunu gösterir. Canlı ajan koşusu, insan koşusu ve (2) kurucunun gözden geçirmesini bekler: [mvp1-human-run.md](mvp1-human-run.md).
 
 ## Neyi kanıtlar
 
@@ -125,14 +134,17 @@ UX'e odaklanılmaz; önce çalıştığı görülür, UX sonra iyileştirilir.
 - Bir thing'in sadece property'lerle her şeye dönüşebildiğini.
 - Editor'ün Desen'le yazılabileceğini: playground kendi package'ını açar, kendi tasarımını gerçek kaynağından çizer ve onu dilin editor komutlarıyla düzenler. Playground, Desen Editor'ün ilk ve en küçük halidir.
 - Panelin `data.schema`'dan kendini kurduğunu, yani ontology büyüdükçe editor'ün kendiliğinden büyüdüğünü.
+- Editor'ün kendini, sadece kendi arayüzüyle, boş bir projeden yeniden kurabildiğini.
 
 ## MVP dışı
 
-- Bu aşamada: kaydetme ve publish; thing taşımak; başka projeleri açmak.
-- UX iyileştirmeleri: toggle, dropdown, renk seçici.
+- Başka projeleri açmak; kaydetme.
+- Undo ve redo; thing taşımak.
 - Sürükleyerek taşıma ve boyutlandırma, marquee, çoklu seçim.
-- Undo ve redo.
+- Seçiciler (toggle, dropdown, renk seçici) ve klavye kısayolları.
 - Publish ve backend.
+- Canvas'ta açılışta sığdırma.
+- Çizilen editor'ün seçili hali: scroller'lar ekran dışını ayıklayınca gelir ([performance.md](performance.md) yol haritası, adım 4).
 - Canvas'ta editor'ün kullanmadığı görsel satırların çizimi: bu satırlar okunur ama görsel etkisi yoktur ([mvp-subset.md](mvp-subset.md)).
 - Tasarımı canlı çalıştırma (preview). Canvas ifadeleri değerlendirir ama hiçbir davranış çalıştırmaz.
 
@@ -146,7 +158,7 @@ UX'e odaklanılmaz; önce çalıştığı görülür, UX sonra iyileştirilir.
 - Desen'in function library'si şunları içermeli: bir değerin metnini parse etmek, bir değeri canonical metne çevirmek ve bir değeri bir property'nin type'ına göre kontrol etmek.
 - `uid()` her açılışta farklı bir başlangıç değeri almalı; yoksa yeni thing'ler kayıtlı thing'lerle aynı kimliği alabilir.
 - Sağ panelde yüzlerce satır var. Seçim değişince satırlar mount'lu kalır; seçim değişikliğinin süresi `playground_switch_times`, bir değeri commit etmenin süresi `playground_commit_times` ile ölçülür.
-- Tasarımın kendi belgesini okuması (`data.package.files`, `parse-package`), bir page'i hiç davranış çalıştırmadan açması (`expand`) ve belgeyi editor komutlarıyla düzenlemesi (`run-command`).
+- Tasarımın kendi belgesini okuması (`data.package.files`, `parse-package`), bir page'i hiç davranış çalıştırmadan açması (`expand`, `examples`), belgeyi editor komutlarıyla düzenlemesi (`run-command`, `escape-identity`) ve yeni bir projeyi kontrol etmesi (`check`).
 - Sıfır dependency ile text input (caret, selection, IME) yazmak MVP'nin en büyük mühendislik parçası.
 
 ## Desen diliyle yazılmış hali
@@ -179,4 +191,5 @@ Diğer komutlar:
 - `scripts/check.sh` yerel kapıdır: generator kontrolleri, fmt, clippy, bütün testler ve wasm build'i.
 - Playground'un ekransız senaryosu `cargo test -p desen-shell-web --test playground` ile çalışır. Açılış, yeni proje, page'ler, canvas'ın çizimi, örneklerin yan yana çizimi ve adları, her template'in örnekleri, Layers'ta template adları ve soluk satırlar, seçim, seçim çerçevesi, Add, page eklemek ve silmek, yeniden adlandırmak, Delete, Properties'ten yazmak ve silmek, argument satırları, key satırları ve bekleyen satırlar, reddedilen komutlar ve yeniden açılış burada test edilir.
 - Komut düzeyindeki yeniden kurma testi `cargo test -p desen-shell-web --test playground_rebuild` ile çalışır. Playground'un kendi package'ından, yeni bir projeden başlayıp onu UI'ın eylemleriyle (New project, + Screen, + Template, Pages, Layers, Add, Name, Properties satırları) yeniden kuran betiği üretir, betiği playground'un durumunda oynatır (belgeyi değiştiren her eylem `run-command`'dır, New project hariç) ve sonucu, yorumlar hariç, package'la byte byte karşılaştırır. Hiçbir eylemin kuramadığı bir node'u adıyla söyler. `DESEN_REBUILD_SCRIPT=<dosya>` betiği bir insanın izleyebileceği numaralı bir liste olarak yazar.
-- macOS'ta: `cargo run --release -p desen-shell-macos -- --package playground.desen`. `--release` olmadan derlenen sürüm çok daha yavaş çalışır. Uygulamanın verisi `~/Library/Application Support/desen-dev/` altındadır; `--data` başka bir klasör seçer. Pencere testi `DESEN_WINDOW=1 cargo test -p desen-shell-macos --test smoke` pencereyi kendisi açıp kapatır ve uygulamayı öne getirmez. Bu test yazma, IME, pano ve kayıt denediği için kendi package'ını kullanır: playground'un görüntüleyiciden önceki düzenleyen hali (`crates/desen-shell-macos/tests/smoke.desen/`).
+- Aynı betiği çalışan playground'un arayüzünde oynatan test ve kurulan editor'ün testleri (gezinme ve kendini yeniden kurma) release'te çalışır: `cargo test --release -p desen-shell-web --test playground_rebuild -- --ignored`. Görsel kontrolün kareleri `target/engine-tests/rebuild-*.png`'ye yazılır. Kurucunun kısa koşusu ve görsel kontrol listesi [mvp1-human-run.md](mvp1-human-run.md)'dedir.
+- macOS'ta: `cargo run --release -p desen-shell-macos -- --package playground.desen`. Pencere açıldığı ekranın kullanılabilir alanıyla açılır; `--size` testler içindir. `--release` olmadan derlenen sürüm çok daha yavaş çalışır. Uygulamanın verisi `~/Library/Application Support/desen-dev/` altındadır; `--data` başka bir klasör seçer. Pencere testi `DESEN_WINDOW=1 cargo test -p desen-shell-macos --test smoke` pencereyi kendisi açıp kapatır ve uygulamayı öne getirmez. Bu test yazma, IME, pano ve kayıt denediği için kendi package'ını kullanır: playground'un görüntüleyiciden önceki düzenleyen hali (`crates/desen-shell-macos/tests/smoke.desen/`).
