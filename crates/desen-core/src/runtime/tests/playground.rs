@@ -427,8 +427,9 @@ fn layers_show_the_open_page_tree_root_first() {
 /// 08 §9.4 item 4: a Layers row shows an instance's template by its name,
 /// as `format-value` writes it, beside the thing's name; a thing that is
 /// no instance shows none. A row whose thing no example of the page draws
-/// a mounted node of is dimmed: Project's error line is mounted in none,
-/// while the Pages rows are drawn by `in-use` alone.
+/// a mounted node of is dimmed: Project's error line and the Properties
+/// panel are mounted in none, as no example selects a thing, while the
+/// Pages rows are drawn by `in-use` alone.
 #[test]
 fn layers_name_templates_and_dim_what_no_example_draws() {
     let mut h = launch();
@@ -455,7 +456,7 @@ fn layers_name_templates_and_dim_what_no_example_draws() {
         ("sidebar/project-panel/error", color(0x9A, 0x9A, 0x9A)),
         ("sidebar/project-panel/package", color(0x1E, 0x1E, 0x1E)),
         ("sidebar/pages-panel/page", color(0x1E, 0x1E, 0x1E)),
-        ("properties-panel/title", color(0x1E, 0x1E, 0x1E)),
+        ("properties-panel/title", color(0x9A, 0x9A, 0x9A)),
     ] {
         let name = part(&mut h, path, "name").unwrap();
         assert_eq!(h.leaf(name, "content.text.fill"), fill, "{path}");

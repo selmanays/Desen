@@ -446,7 +446,7 @@ pub fn browse(session: &mut Session) {
     session.settle();
     session.click_drawn(EMPTY, &node("stage/toolbar/select"));
     session.click_drawn(EMPTY, &node("stage/toolbar/select"));
-    session.at("a thing only the editor in use draws");
+    session.at("the document thing under the unmounted panel");
     let row = session.layer_row(&thing("properties-panel/title"));
     session.select_row(row);
     session.at("open tool-button");

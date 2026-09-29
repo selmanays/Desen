@@ -112,15 +112,13 @@ thing playground
   // own package (08 §8.11 item 2). Nothing runs on a canvas (08 §9.1 item 3), so a drawn editor opens no project.
   lifecycle.mount: set $document = parse-package(self.data.package.files).document
   // The editor as the canvas draws it: empty, with no project and an empty canvas; and in use, with a small sample
-  // project, not this package, in its state and one of its things selected. An example's state is a presentation: it
-  // opens nothing and runs nothing (03 §6 item 8). The selected card lies in a closed group, so it has no canvas node
-  // and is selected as a document thing (08 §8.2 item 3): a drawing is not laid out (08 §9.1 item 3), so the frame
-  // around a selected canvas node could not be placed in it.
+  // project, not this package, in its state and nothing selected. An example's state is a presentation: it opens
+  // nothing and runs nothing (03 §6 item 8).
   structure.example: [
     { name: empty },
     {
       name: in-use,
-      states: { "playground@state.local:$document": get(parse-package({ package.dsn: "desen 1\n\npackage desen/sample\n  version: \"0.0.0\"\n  engine: \"1.0\"\n  entry: home\n", "screens/home.dsn": "thing home\n  geometry.size.width: 320\n  layout.distribution.gap: 12\n  layout.distribution.padding: 16\n  appearance.fill.color: #FFFFFF\n\n  thing title\n    content.text.value: \"Home\"\n    content.text.size: 20\n    content.text.weight: 600\n\n  thing featured\n    title: \"Featured\"\n    structure.instance: card\n\n  thing drafts\n    existence.mounted: false\n\n    thing draft\n      title: \"Draft\"\n      structure.instance: card\n", "templates/card.dsn": "thing card\n  layout.distribution.gap: 4\n  layout.distribution.padding: 12\n  appearance.fill.color: #F2F2F2\n  appearance.border.radius: 8\n  structure.template: true\n  structure.parameters: \{ $title: text \}\n\n  thing heading\n    content.text.value: $title\n    content.text.size: 14\n    content.text.weight: 600\n\n  thing body\n    content.text.value: \"A card of the sample.\"\n    content.text.size: 12\n    content.text.fill: #6B6B6B\n" }), ["document"]), "playground@state.local:$selection": { id: "screens/home.dsn#home/drafts/draft", canvas: false } },
+      states: { "playground@state.local:$document": get(parse-package({ package.dsn: "desen 1\n\npackage desen/sample\n  version: \"0.0.0\"\n  engine: \"1.0\"\n  entry: home\n", "screens/home.dsn": "thing home\n  geometry.size.width: 320\n  layout.distribution.gap: 12\n  layout.distribution.padding: 16\n  appearance.fill.color: #FFFFFF\n\n  thing title\n    content.text.value: \"Home\"\n    content.text.size: 20\n    content.text.weight: 600\n\n  thing featured\n    title: \"Featured\"\n    structure.instance: card\n\n  thing drafts\n    existence.mounted: false\n\n    thing draft\n      title: \"Draft\"\n      structure.instance: card\n", "templates/card.dsn": "thing card\n  layout.distribution.gap: 4\n  layout.distribution.padding: 12\n  appearance.fill.color: #F2F2F2\n  appearance.border.radius: 8\n  structure.template: true\n  structure.parameters: \{ $title: text \}\n\n  thing heading\n    content.text.value: $title\n    content.text.size: 14\n    content.text.weight: 600\n\n  thing body\n    content.text.value: \"A card of the sample.\"\n    content.text.size: 12\n    content.text.fill: #6B6B6B\n" }), ["document"]) },
     },
   ]
 

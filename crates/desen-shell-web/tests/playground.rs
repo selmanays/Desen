@@ -1149,8 +1149,9 @@ fn a_click_passes_through_what_the_design_passes_through() {
 
 /// 08 §8.2 items 3 and 5, §9.4 item 4: Layers lists the page file's tree as
 /// it is, the design's own canvas included, and selects from it: a thing's
-/// first canvas node, in the first example that draws it; a thing without
-/// a canvas node is selected as a document thing and has no frame.
+/// first canvas node, in the first example that draws it; a thing no
+/// example draws is dimmed, has no canvas node, and is selected as a
+/// document thing with no frame.
 #[test]
 fn layers_select_every_thing_of_the_page() {
     let mut p = Direct::start();
@@ -1173,18 +1174,20 @@ fn layers_select_every_thing_of_the_page() {
     assert_eq!(p.field_value("scroll.pan.bounds").as_deref(), Some("unbounded"));
     let drawn = p.drawn(EMPTY, &node_of(&workspace));
     assert_eq!(p.mark(), p.engine.bounds(drawn), "the design's workspace is framed like any thing");
-    // The row is below the window's edge until Layers scrolls to it. Only
-    // the editor in use draws the Properties rows: its first row is framed
-    // there, past the window's right edge.
+    // The row is below the window's edge until Layers scrolls to it. No
+    // example selects a thing, so none draws the Properties rows.
     let rows = thing("properties-panel/row");
     p.wheel(120.0, 600.0, 200.0);
     let row = p.layer_row(&rows);
+    let name = p.engine.find(&format!("{}/.name", p.engine.identity(row).unwrap())).unwrap();
+    assert!(MUTED.contains(&darkest(&p, name)), "dimmed");
     p.press(row);
     assert_eq!(p.highlighted(&rows).as_deref(), Some("true"));
     assert_eq!(p.field_value("structure.instance").as_deref(), Some("property-row"));
-    let first = p.drawn(IN_USE, &format!("{IN_USE}/properties-panel/row[\"title\"]"));
-    let frame = p.engine.find(&format!("{ROOT}/stage/overlay/selection")).expect("the frame");
-    assert_eq!(p.engine.bounds(frame), p.engine.bounds(first), "the frame is around it");
+    assert!(
+        p.engine.find(&format!("{ROOT}/stage/overlay/selection")).is_none(),
+        "a document thing has no frame"
+    );
     // A thing inside a closed panel has no canvas node.
     let mut p = Direct::start_with(archive_with(&[CLOSED]));
     let row = p.page_row("closed");
@@ -1321,9 +1324,10 @@ fn add_bears_one_thing_without_lines_and_selects_it() {
 
 /// 08 §8.3 add, placement `inside`: with Add, pressing a Layers row bears
 /// the thing inside that row's thing. The drawn editor's Properties panel
-/// is unmounted in its main example, so it has no drawn node to click
-/// there and Layers reaches it; the new thing is selected as its first
-/// canvas node, in the example that draws the panel (08 §8.2 item 5).
+/// is unmounted in both examples, as neither selects a thing, so it has no
+/// drawn node to click and Layers reaches it; the new thing has no canvas
+/// node either and is selected as a document thing (08 §8.2 items 3 and
+/// 5), with no frame.
 #[test]
 fn add_on_a_layers_row_bears_the_thing_inside_that_thing() {
     let mut p = Direct::start();
@@ -1343,11 +1347,10 @@ fn add_on_a_layers_row_bears_the_thing_inside_that_thing() {
     );
     assert_eq!(p.highlighted(&born).as_deref(), Some("true"), "selected");
     assert_eq!(p.highlighted(&panel).as_deref(), Some("false"));
-    // The editor in use draws its panel, so the new thing is selected as its
-    // node there, past the window's right edge.
-    let drawn = p.drawn(IN_USE, &format!("{IN_USE}/properties-panel/thing-1"));
-    let frame = p.engine.find(&format!("{ROOT}/stage/overlay/selection")).expect("the frame");
-    assert_eq!(p.engine.bounds(frame), p.engine.bounds(drawn), "the frame is around it");
+    assert!(
+        p.engine.find(&format!("{ROOT}/stage/overlay/selection")).is_none(),
+        "a document thing has no frame"
+    );
     assert_eq!(p.field_value("geometry.size.width").as_deref(), Some(""), "a thing without lines");
     let select = p.tree().node(&format!("{ROOT}/stage/toolbar/select"));
     assert_eq!(state(select, "pressed"), Some("true"), "Select comes back");
@@ -2518,9 +2521,9 @@ fn layers_name_the_template_of_an_instance() {
 /// 08 §9.4 item 4, §9.5: a Layers row is dimmed when no example of the
 /// page draws a mounted node of its thing, as Figma dims a hidden layer.
 /// Project's error line is mounted in neither of the playground's
-/// examples; the Pages rows are drawn by `in-use`, which shows a sample
-/// project, though `empty` draws none. A thing counts as drawn when any
-/// example draws it.
+/// examples, nor is the Properties panel, as neither selects a thing; the
+/// Pages rows are drawn by `in-use`, which shows a sample project, though
+/// `empty` draws none. A thing counts as drawn when any example draws it.
 #[test]
 fn layers_dim_a_thing_with_no_drawn_node() {
     let mut p = Direct::start();
@@ -2533,7 +2536,7 @@ fn layers_dim_a_thing_with_no_drawn_node() {
         ("sidebar/project-panel/error", true),
         ("sidebar/project-panel/package", false),
         ("sidebar/pages-panel/page", false),
-        ("properties-panel/row", false),
+        ("properties-panel/row", true),
     ] {
         let at = name(&mut p, path);
         assert_eq!(MUTED.contains(&darkest(&p, at)), dimmed, "{path}");
@@ -2565,13 +2568,12 @@ const CLOSED: (&str, &str) = (
 
 /// The MVP 1 plan's §12, 03 §6 item 8: the playground page shows the
 /// editor `in-use` beside `empty`: its state holds a small sample project,
-/// not this package, and a selection of one of its things. The drawn
-/// editor lists the sample's pages and its home screen's layers, the draft
-/// card selected and dimmed with its closed group, as nothing draws them;
-/// the card has no canvas node, so no frame. Its canvas draws the home
-/// screen, and its Properties show the card's Name, argument and instance
-/// rows. The running editor's own project is
-/// unchanged, and nothing runs or is stored.
+/// not this package, and nothing is selected. The drawn editor lists the
+/// sample's pages and its home screen's layers, the draft card dimmed with
+/// its closed group, as nothing draws them, and no row selected. Its canvas
+/// draws the home screen, with no frame, and its Properties panel is empty,
+/// as the running editor's is with no selection. The running editor's own
+/// project is unchanged, and nothing runs or is stored.
 #[test]
 fn the_playground_page_draws_the_editor_in_use_with_a_sample_project() {
     let mut p = Direct::start();
@@ -2617,13 +2619,12 @@ fn the_playground_page_draws_the_editor_in_use_with_a_sample_project() {
     }
     let selected: Vec<Option<String>> =
         things.iter().map(|t| state(&named(&layer(t)), "selected").map(str::to_string)).collect();
-    let no = Some("false".to_string());
-    assert_eq!(selected, [no.clone(), no.clone(), no.clone(), no, Some("true".to_string())]);
+    assert_eq!(selected, vec![Some("false".to_string()); things.len()], "nothing is selected");
     let dimmed: Vec<bool> =
         things.iter().map(|t| MUTED.contains(&darkest(&p, at(&p, &format!("{}/.name", layer(t)))))).collect();
     assert_eq!(dimmed, [false, false, false, true, true], "what nothing draws is dimmed");
     let frame = drawn_identity(IN_USE, &format!("{IN_USE}/stage/overlay/selection"));
-    assert!(p.engine.find(&frame).is_none(), "a document thing has no frame");
+    assert!(p.engine.find(&frame).is_none(), "no frame");
     // Its canvas draws the sample's home screen: a canvas nested in the
     // drawn editor.
     let board = format!("stage/workspace/board{}", key(home));
@@ -2636,10 +2637,9 @@ fn the_playground_page_draws_the_editor_in_use_with_a_sample_project() {
     assert_eq!(named(&title).name, "Home");
     assert_eq!(named(&heading).name, "Featured");
     assert!(glyphs(&p, at(&p, &title), "Home") > 20, "drawn in its box");
-    // Its Properties show the selected card.
-    assert_eq!(named("properties-panel/name/.field").value.as_deref(), Some("draft"));
-    assert_eq!(named("properties-panel/row[\"title\"]/.field").value.as_deref(), Some("\"Draft\""));
-    assert_eq!(named("properties-panel/row[\"structure.instance\"]/.field").value.as_deref(), Some("card"));
+    // Its Properties panel is empty.
+    let panel = drawn_identity(IN_USE, &format!("{IN_USE}/properties-panel"));
+    assert!(p.engine.find(&panel).is_none(), "no Properties");
     // The running editor still edits its own package.
     assert_eq!(sidebar_rows(&p, "pages-panel/page"), 7);
     assert_eq!(page_rows(&p).iter().filter(|(_, open)| *open).count(), 1);
