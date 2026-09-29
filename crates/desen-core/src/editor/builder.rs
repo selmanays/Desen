@@ -11,7 +11,7 @@ use crate::syntax::document::Package;
 use crate::syntax::node::{Node, UnaryOp, expr, hole};
 use crate::types::lower::{NameContext, lower_param};
 use crate::types::{Field, Type, TypeEnv, TypeName, assignable};
-use crate::value::{Record, Value};
+use crate::value::Value;
 
 /// The first supported composite value forms. Other expression and
 /// action forms are added to the same option model in later stages.
@@ -113,7 +113,9 @@ impl Part {
             Self::Conditional { condition, then, otherwise } => {
                 expr(Node::Cond { test: condition.value(), then: then.value(), otherwise: otherwise.value() })
             }
-            Self::List { items, .. } => Value::list(items.iter().map(Self::value).collect()),
+            Self::List { items, .. } => {
+                crate::syntax::normal::list_value(items.iter().map(Self::value).collect())
+            }
             Self::Record { entries, .. } => record(entries.iter().map(|(name, p)| (name.clone(), p.value()))),
         }
     }
@@ -262,11 +264,7 @@ impl Editor {
 }
 
 fn record(entries: impl IntoIterator<Item = (Rc<str>, Value)>) -> Value {
-    let mut record = Record::new();
-    for (name, value) in entries {
-        record.insert(name, value);
-    }
-    Value::record(record)
+    crate::syntax::normal::record_value(entries.into_iter().collect())
 }
 
 /// Structural alternatives of a type, resolving names without following a
@@ -553,14 +551,16 @@ fn completions(
             },
         ),
         Part::List { item, items, closed } => {
-            if parts(draft, items, types, seen, &mut Vec::new(), &mut |values| accept(Value::list(values))) {
+            if parts(draft, items, types, seen, &mut Vec::new(), &mut |values| {
+                accept(crate::syntax::normal::list_value(values))
+            }) {
                 return true;
             }
             if !closed {
                 let mut next = items.clone();
                 next.push(Part::Hole(item.clone()));
                 return parts(draft, &next, types, seen, &mut Vec::new(), &mut |values| {
-                    accept(Value::list(values))
+                    accept(crate::syntax::normal::list_value(values))
                 });
             }
             false
