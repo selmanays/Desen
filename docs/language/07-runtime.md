@@ -319,7 +319,7 @@ Kurallar:
 
 `pages/counter.dsn`:
 
-```
+```dsn id=07-1 file=pages/counter.dsn
 page counter
 
 thing counter
@@ -487,7 +487,7 @@ Bir screen ya da layer root'u 0 derinliğindedir, her child parent'ından bir de
 
 `pages/todos.dsn`; `Todo`, `types.dsn`'de `key id` ile declare edilmiş ve `id: text`, `title: text` alanları olan bir type'tır:
 
-```
+```dsn id=07-2 file=pages/todos.dsn fixture=item-types
 page todos
 
 thing todos
@@ -557,7 +557,7 @@ thing todos
 
 `pages/drafts.dsn`:
 
-```
+```dsn id=07-3 file=pages/drafts.dsn include=03-1,07-4
 page drafts
 
 thing drafts
@@ -573,7 +573,7 @@ thing drafts
 
 `pages/confirm-clear.dsn`; `deleteDrafts` contract'ta bir `action` üyesidir:
 
-```
+```dsn id=07-4 file=pages/confirm-clear.dsn include=03-1 fixture=simple-actions
 page confirm-clear
 
 thing confirm-clear
@@ -648,7 +648,7 @@ thing confirm-clear
 4. **Birleştirme** core'da, kayıtlı akışın sabit bir noktasında yapılır (§2.2). Replay'ler bu yüzden birebirdir.
 5. **`uid()`.** Algoritma SplitMix64'tür; ilk state launch seed'idir. Her çağrı sonraki çıktıyı 16 küçük harfli, sıfırla doldurulmuş hex rakamı olarak döndürür. Bütün aritmetik mod 2^64'tür:
 
-   ```
+   ```text
    state = state + 0x9E3779B97F4A7C15
    z = state
    z = (z xor (z >> 30)) * 0xBF58476D1CE4E5B9

@@ -1,0 +1,4 @@
+type Node key id
+  id: text
+  properties: map<any>
+  children: list<Node>

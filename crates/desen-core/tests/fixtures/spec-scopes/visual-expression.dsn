@@ -1,0 +1,1 @@
+state.local: { $size: sm | md | lg = md, $items: list<text> = [] }

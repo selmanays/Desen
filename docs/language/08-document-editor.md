@@ -16,7 +16,7 @@ Bu bölüm bir package'ın belgesini ve belge üzerinde çalışan araçları ta
 
 ### 1.2 Package
 
-```
+```dsn id=08-1 file=types.dsn include=08-2,08-3,08-4,08-5,08-6,08-7,08-8
 type Package
   language: number // the N of `desen N`
   manifest: Manifest
@@ -33,7 +33,7 @@ type Package
   embedded: map<Vendored> // by "owner/name@x.y.z"; read-only
 ```
 
-```
+```dsn id=08-2 file=types.dsn include=08-1,08-3,08-4,08-5,08-6,08-7,08-8
 type Asset
   name: text // image or vector stem, or font family
   variant: text? // "2x" or "3x" for images; "400" or "700-italic" for fonts
@@ -62,7 +62,7 @@ type Vendored
 
 ### 1.3 Manifest ve declaration'lar
 
-```
+```dsn id=08-3 file=types.dsn include=08-1,08-2,08-4,08-5,08-6,08-7,08-8
 type Manifest
   owner: text
   name: text
@@ -77,7 +77,7 @@ type Rename = { kind: text, from: text, to: text, note: LineNote? }
 type Use = { alias: text, pin: text, note: LineNote? }
 ```
 
-```
+```dsn id=08-4 file=types.dsn include=08-1,08-2,08-3,08-5,08-6,08-7,08-8
 type Field = { name: text, type: any, note: LineNote? }
 
 type MemberDecl
@@ -97,7 +97,7 @@ type TypeDecl
   note: Note?
 ```
 
-```
+```dsn id=08-5 file=types.dsn include=08-1,08-2,08-3,08-4,08-6,08-7,08-8
 type Axis = { name: text, modes: list<text>, note: LineNote? }
 
 type Collection
@@ -130,7 +130,7 @@ type VarEntry
 
 ### 1.4 Page, thing ve member'lar
 
-```
+```dsn id=08-6 file=types.dsn include=08-1,08-2,08-3,08-4,08-5,08-7,08-8
 type Page
   name: text
   things: list<Thing> // independent top-level trees, in source order; may be empty
@@ -143,7 +143,7 @@ type Page
 Page bir thing, lexical scope ya da runtime parent değildir. Her üst düzey thing kendi bağımsız kapsamıdır. `placements` sadece editörün canvas yerleşimidir; thing'in geometry satırlarını ve çalışan ekranını değiştirmez. Yazılmamış konum `{ x: 0, y: 0 }`'dır. Key yalnızca aynı page'in var olan üst düzey thing'ini adlandırır; koordinatlar sonlu number'dır.
 
 
-```
+```dsn id=08-7 file=types.dsn include=08-1,08-2,08-3,08-4,08-5,08-6,08-8
 type Member = { value: any, note: LineNote? }
 
 type Thing
@@ -162,7 +162,7 @@ type Thing
 
 ### 1.5 Note'lar
 
-```
+```dsn id=08-8 file=types.dsn include=08-1,08-2,08-3,08-4,08-5,08-6,08-7
 type FileNote = { head: list<text>, tail: list<text> }
 
 type LineNote = { before: list<text>, after: text? }
@@ -335,7 +335,7 @@ Adlar byte sırasıyla karşılaştırılır. Adlar ASCII olduğu için bu code 
 3. Engine'in bilmediği key'ler bilinen bütün key'lerden sonra, tam key metninin byte sırasıyla gelir.
 4. **Sonuçlar.**
    - Declaration, handler, trigger ve `structure.*` satırları diğer satırlarla domain sırasında karışır: `interaction.*` (07), `state.*` (11), `logic.when` (12), `events.on.*`, `events.listen.*`, `events.capture.*`, `events.custom` (13, bu sırayla), `data.binding` (15), `network.*` (16), `lifecycle.*` (22), `structure.*` (23).
-   - Bir path içinde: `key("ArrowLeft")` < `key("Enter")` < `key("Space")` < `key("Space", release)`; `logic.when($x)` < `logic.when($x, changes)` < `logic.when($x + 1)`.
+   - Bir path içinde: `key("ArrowLeft", press)` < `key("Enter", press)` < `key("Space", press)` < `key("Space", release)`; `logic.when($x)` < `logic.when($x, changes)` < `logic.when($x + 1)`.
 
 ### 3.3 Declaration dosyaları ve bölümler
 
@@ -440,7 +440,7 @@ Bilinmeyen option'lar bilinenlerden sonra ada göre gelir. Option'ların anlamı
 8. **Tek satırlık yazım.** `format-value(key, value, true)` kırmayı kapatır ([05](05-expressions-types-functions.md) §15.9). Parser iki biçimi de kabul eder, çünkü parantez içindeki satır sonlarını yok sayar ([01](01-syntax.md) §2). Kuralı dosya yazdırma ve `format-value(key, value, false)` uygular.
 9. **Örnek.**
 
-   ```
+   ```dsn id=08-canonical-template file=templates/size-menu.dsn
    thing size-menu
      geometry.size.height: match $size {
        xs: 20,
@@ -479,11 +479,14 @@ Bilinmeyen option'lar bilinenlerden sonra ada göre gelir. Option'ların anlamı
 
 `pages/drafts.dsn`, canonical biçimde:
 
-```
+```dsn id=08-9 file=pages/drafts.dsn include=01-7,01-14
+page drafts
+
 // The drafts screen.
 // Autosaves while typing.
 
 thing drafts
+  structure.screen: true
   layout.flow: vertical
   layout.distribution.gap: 8
   interaction.keyboard.shortcut("mod+s"): invoke saveDraft(id: $id, title: $title)
@@ -537,7 +540,7 @@ N(d) bir belgenin canonical hâlidir. Şunları uygular:
 8. **Note'lar.** Bütün alanları boş olan bir note `none`'dır.
 9. **Dangling `else`.** `else`'i olan bir `if`'in `then` item'ı open-tailed ise ([06](06-behavior.md) §2.2) tek item'lı bir listeye sarılır:
 
-   ```
+   ```dsn id=08-dangling-else file=pages/fixture.dsn wrap=child scope=menu-actions
    thing menu-row
      interaction.keyboard.key("Escape", press): if $open then [if $nested then emit collapse] else emit dismiss
    ```
@@ -712,7 +715,7 @@ Kısa yazımda bir declaration entry'si de S'siz adlandırılır: `set(state.loc
 
 **Komut değeri.** Desen'le yazılmış bir editor bir komutu `desen::Command` record'u olarak `run-command`'a verir ([05](05-expressions-types-functions.md) §15.9). `op` komutun adıdır; komutun kullanmadığı alanlar `none`'dır. Hedefler §6.1'in identity'leridir ve bir page dosyasıyla adlandırılır; değerler metin değil, belge değerleridir (§2).
 
-```
+```dsn id=08-10 file=types.dsn
 type Command
   op: open | select | add | set | remove | duplicate | move | delete | create | place | set-entry | add-asset | rename | fix | undo | redo
   target: text? // the target's identity (§6.1); a page by its file
@@ -894,7 +897,7 @@ Her komut parametresinin değeri, engine'in o anki belgeden ve `data.schema`'dan
    | `appearance.fill.color` | `#0D99FF` |
    | `interaction.pointer.click` | `[increment $count, if $count > 9 then set $count = 0]` |
    | `state.local` | `{ $open = false, $count = 0 }` |
-   | `interaction.keyboard.key` key satırı | `("Enter")` |
+   | `interaction.keyboard.key` key satırı | `("Enter", press)` |
 4. **Template katmanı.** Bir instance'ın satırının key'ini template root da yazıyorsa ya da aynı leaf'leri kapsıyorsa, satır template katmanının satırını input'un altında salt okunur gösterir. Handler key'lerinde not, template'in handler'ının önce çalıştığını söyler ([03](03-things.md) §5); leaf'lerde instance'ın değeri template'inkini override eder ([03](03-things.md) §11).
 5. §8.3'ün salt okunur hedeflerinin satırları salt okunurdur.
 
@@ -993,7 +996,7 @@ Her komut parametresinin değeri, engine'in o anki belgeden ve `data.schema`'dan
 
 ### 9.2 `Scope` ve `CanvasNode`
 
-```
+```dsn id=08-11 file=types.dsn
 type CanvasNode key id
   id: text // the runtime identity (§6.2)
   source: text // the document identity of the thing that defines it
@@ -1031,7 +1034,7 @@ type Example
 
 Canvas her `CanvasNode`'u aşağıdaki recursive template ile çizer. Template'in satırları bu bölümün kuralıdır:
 
-```
+```dsn id=08-12 file=templates/node-view.dsn
 thing node-view
   identity.id: $node.id
   existence.enabled: false

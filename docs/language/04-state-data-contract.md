@@ -34,7 +34,7 @@ Bu bölüm bir thing'in bildirdiği değerleri ve package'ın backend ile sözle
 
 `pages/inbox.dsn`:
 
-```
+```dsn id=04-1 file=pages/inbox.dsn include=04-4
 page inbox
 
 thing inbox
@@ -294,7 +294,7 @@ Sadece `$s.value` altındaki lvalue'lar yazılabilir; bu yazmalar optimistic syn
 
 `pages/inbox.dsn`, arşivleme:
 
-```
+```dsn id=04-2 file=pages/inbox.dsn include=04-4
 page inbox
 
 thing inbox
@@ -370,7 +370,7 @@ Token, Desen'de bir design variable'dır. Collection'lar, entry'ler, değerleri,
 
 Collection'lar [02](02-package.md)'nin `color` ve `strings` örnekleridir. `pages/chat.dsn`:
 
-```
+```dsn id=04-3 file=pages/chat.dsn include=02-4,02-9
 page chat
 
 thing chat
@@ -397,7 +397,7 @@ thing chat
 
 `contract.dsn`:
 
-```
+```dsn id=04-4 file=contract.dsn
 type Attachment key id
   id: text
   name: text
@@ -534,7 +534,7 @@ action upload(content: file): Attachment
 
 `samples/threads.dsn`, `samples/login.dsn`, `samples/summarize.dsn`:
 
-```
+```dsn id=04-5 file=samples/threads.dsn include=04-4
 sample threads
   value: match $arguments.folder {
     "inbox": [{ id: "t1", subject: "Welcome", unread: true, updatedAt: now() }],
@@ -543,14 +543,14 @@ sample threads
   delay: 300ms
 ```
 
-```
+```dsn id=04-6 file=samples/login.dsn include=04-4
 sample login
   result: { id: "u1", name: "Ada" }
   delay: 800ms
   error: { kind: invalid-credentials, message: "Wrong password" }
 ```
 
-```
+```dsn id=04-7 file=samples/summarize.dsn include=04-4
 sample summarize
   chunks: [{ text: "Two new " }, { text: "invoices." }]
   interval: 50ms

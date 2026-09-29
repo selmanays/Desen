@@ -40,7 +40,7 @@ Bu bölüm engine'in bir package, tek bir değer ya da çalışan bir tasarım h
 
 ### 2.1 `desen::Diagnostic`
 
-```
+```dsn id=10-1 file=types.dsn wrap=type
 { code: text, severity: error | warning, message: text, file: text, line: number?, column: number?, end-line: number?, end-column: number?, identity: text?, related: list<{ message: text, file: text, line: number?, column: number?, end-line: number?, end-column: number?, identity: text? }>, fixes: list<{ label: text, edits: list<desen::Edit> }>, task: number?, time: time? }
 ```
 
@@ -144,7 +144,7 @@ Bir fix `{ label: text, edits: list<desen::Edit> }` kaydıdır.
 
 ### 3.2 `desen::Edit`
 
-```
+```dsn id=10-2 file=types.dsn wrap=type
 { op: replace | remove | insert | rename | replace-text | rename-file | remove-file, target: text, value: any?, field: text?, index: number?, name: text?, line: number?, column: number?, end-line: number?, end-column: number? }
 ```
 

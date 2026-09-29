@@ -117,16 +117,10 @@ Görünmez olurken aktif bir exit motion'ı varsa hemen inert olur ama layout ye
 
 ### Position type'ları
 
-```
-Edge      = top | bottom | start | end | left | right
-Align     = top-start | top | top-end | top-left | top-right
-          | start | center | end | left | right
-          | bottom-start | bottom | bottom-end | bottom-left | bottom-right
-Placement = top | top-start | top-end | top-left | top-right
-          | bottom | bottom-start | bottom-end | bottom-left | bottom-right
-          | left | left-top | left-bottom | right | right-top | right-bottom
-          | start | start-top | start-bottom | end | end-top | end-bottom
-          | center
+```dsn id=s01-types file=types.dsn
+type Edge = top | bottom | start | end | left | right
+type Align = top-start | top | top-end | top-left | top-right | start | center | end | left | right | bottom-start | bottom | bottom-end | bottom-left | bottom-right
+type Placement = top | top-start | top-end | top-left | top-right | bottom | bottom-start | bottom-end | bottom-left | bottom-right | left | left-top | left-bottom | right | right-top | right-bottom | start | start-top | start-bottom | end | end-top | end-bottom | center
 ```
 
 - Üye sırası, options sırasıdır. `start` ve `end` thing'in effective direction'ına göre aynalanır (Kural L2); `left` ve `right` hiçbir zaman aynalanmaz.

@@ -1,0 +1,3 @@
+type Draft key id
+  id: text
+  title: text

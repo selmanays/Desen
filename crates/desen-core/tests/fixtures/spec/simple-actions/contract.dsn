@@ -1,0 +1,7 @@
+action deleteDrafts(): none
+
+action loadProfile(): none
+
+action saveDraft(): none
+
+action savePrefs(): none

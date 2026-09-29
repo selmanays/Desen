@@ -98,7 +98,7 @@ Sonuçlar:
 
 `templates/button.dsn`:
 
-```
+```dsn id=03-1 file=templates/button.dsn include=01-10
 thing button
   appearance.fill.color: $variant == primary ? var(color.primary) : var(color.surface)
   interaction.pointer.click: emit press
@@ -166,7 +166,7 @@ thing button
 
 Bir screen’in içinde, §2.4'teki `button`'ın bir instance'ı:
 
-```
+```dsn id=03-2 file=pages/fixture.dsn wrap=child include=03-1 fixture=simple-actions
 thing save
   label: "Save"
   variant: primary
@@ -236,7 +236,7 @@ Library template'leri ve spec örnekleri tek bir geleneği izler; checker bunu z
 
 `templates/switch.dsn`:
 
-```
+```dsn id=03-3 file=templates/switch.dsn
 thing switch
   geometry.size.width: 40
   geometry.size.height: 24
@@ -254,7 +254,7 @@ thing switch
 
 `pages/settings.dsn`:
 
-```
+```dsn id=03-4 file=pages/settings.dsn include=03-3
 page settings
 
 thing settings
@@ -282,7 +282,7 @@ thing settings
 
 `pages/editor.dsn`:
 
-```
+```dsn id=03-5 file=pages/editor.dsn include=03-1 fixture=simple-actions
 page editor
 
 thing editor
@@ -304,7 +304,7 @@ Bir tıklamada önce template'in `interaction.pointer.click: emit press` satır�
    - **Record biçimi.** Root'un parameter'ları için sabit argument değerlerinden oluşan bir record: `structure.example: { label: "Save", variant: primary }`. Adı olmayan tek bir örnektir.
    - **List biçimi.** Her biri bir `desen::Example` record'u olan örneklerin listesi ([08](08-document-editor.md) §9.2), yazıldığı sırayla:
 
-     ```
+     ```dsn id=03-named-examples file=templates/tool-button.dsn wrap=template-properties scope=example-parameters
      structure.example: [
        { name: inactive, arguments: { label: "Select" } },
        { name: active, arguments: { active: true, label: "Select" } },
@@ -394,11 +394,9 @@ Bir tıklamada önce template'in `interaction.pointer.click: emit press` satır�
 
 Bir thing iki leaf'i birlikte taşıyabilir: içteki bir instance'ın slot'unu doldurur ve dıştaki template'in placeholder'ıdır. İçteki fill statik olarak dolu olduğundan içteki fallback hiç görünmez; dıştaki instance fill vermediğinde dıştaki placeholder'ın kendi fallback'i görünür.
 
-`pages/card.dsn`:
+`templates/card.dsn`:
 
-```
-page card
-
+```dsn id=03-6 file=templates/card.dsn
 thing card
   structure.template: true
 
@@ -409,11 +407,9 @@ thing card
     structure.slot: default
 ```
 
-`pages/settings-card.dsn`, kendi `actions` slot'unu `card`'ın `header` slot'una iletir:
+`templates/settings-card.dsn`, kendi `actions` slot'unu `card`'ın `header` slot'una iletir:
 
-```
-page settings-card
-
+```dsn id=03-7 file=templates/settings-card.dsn include=03-6
 thing settings-card
   structure.template: true
 
@@ -427,7 +423,7 @@ thing settings-card
 
 `pages/prefs.dsn`:
 
-```
+```dsn id=03-8 file=pages/prefs.dsn include=03-7,03-1 fixture=simple-actions
 page prefs
 
 thing prefs
@@ -492,7 +488,7 @@ thing prefs
 
 `pages/drafts.dsn`; `drafts()` bir contract data üyesi, `Draft` ise `key id` ile declare edilmiş bir contract type'ıdır:
 
-```
+```dsn id=03-9 file=pages/drafts.dsn include=01-7,03-1,03-15
 page drafts
 
 thing drafts
@@ -510,7 +506,7 @@ thing drafts
 
 Symbol'lerden oluşan bir source'ta `$tool`'un type'ı `select | add`'dir; `match` `_` olmadan kapsayıcıdır (§8.2):
 
-```
+```dsn id=03-10 file=pages/fixture.dsn wrap=child include=03-1
 thing tool
   label: match $tool { select: "Select", add: "Add" }
   structure.instance: button
@@ -546,9 +542,7 @@ thing tool
 
 `templates/node-view.dsn`; `Node`, `types.dsn`'de `key id` ile declare edilmiş ve `id: text`, `properties: map<any>`, `children: list<Node>` alanları olan bir type'tır:
 
-```
-page node-view
-
+```dsn id=03-11 file=templates/node-view.dsn fixture=node-type
 thing node-view
   identity.id: $node.id
   geometry.position: $node.properties["geometry.position"] == fixed ? absolute : none
@@ -601,7 +595,7 @@ Rank 2 ve 3 sadece bir instance root'ta vardır. Instance olmayan bir thing'in k
 
 Sadece bir koşul altında geçerli olan değer, kendi satırında bir ifadedir: `? :`, `match` ya da guard `match`. Değerin uygulanmaması gereken durumda ifade `none` verir ve leaf bir sonraki kaynağa düşer.
 
-```
+```dsn id=03-12 file=pages/fixture.dsn wrap=child
 thing toolbar
   layout.distribution.padding: $compact ? 16 : none
   layout.distribution.padding.top: $compact ? none : 0
@@ -612,11 +606,9 @@ thing toolbar
 
 ### 11.5 Örnek
 
-`pages/chip.dsn`:
+`templates/chip.dsn`:
 
-```
-page chip
-
+```dsn id=03-13 file=templates/chip.dsn
 thing chip
   layout.distribution.padding: 8
   layout.distribution.padding.top: 4
@@ -626,10 +618,10 @@ thing chip
 
 Bir instance:
 
-```
+```dsn id=03-14 file=pages/fixture.dsn wrap=child include=03-13
 thing tag
   layout.distribution.padding: 12
-  appearance.border.radius: self.interaction.pointer.hovered ? 12 : none
+  appearance.border.radius: self.interaction.pointer.hovered == true ? 12 : none
   structure.instance: chip
 ```
 
@@ -673,7 +665,7 @@ thing tag
 
 `pages/draft.dsn`:
 
-```
+```dsn id=03-15 file=pages/draft.dsn
 page draft
 
 thing draft

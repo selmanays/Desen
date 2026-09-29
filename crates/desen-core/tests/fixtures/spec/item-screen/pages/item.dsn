@@ -1,0 +1,5 @@
+page item
+
+thing item
+  structure.parameters: { $id: text }
+  structure.screen: true

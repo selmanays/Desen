@@ -136,7 +136,7 @@ Bir kelime sadece kendi konumunda keyword'dür. Thing adları, argument adları,
 
 ### 4.5 Punctuator'lar
 
-```
+```text
 ( ) [ ] { } @{ , : :: . ? ?? -> | = == != < <= > >= + - * / @
 ```
 
@@ -202,7 +202,7 @@ Bir kelime sadece kendi konumunda keyword'dür. Thing adları, argument adları,
 
 E major 1 boyunca donmuştur. Formatter E'nin karakterlerini her zaman `\u{…}` olarak yazar. Bir yorumda E'nin bir karakteri D0011'dir.
 
-```
+```text
 U+0000–U+0008  U+000B–U+001F  U+007F–U+009F  U+00AD  U+034F  U+061C
 U+115F  U+1160  U+17B4  U+17B5  U+180E  U+200B  U+200E  U+200F
 U+2028–U+202E  U+2060–U+206F  U+3164  U+FEFF  U+FFA0  U+FFF9–U+FFFB
@@ -299,7 +299,7 @@ rref          = NAME [ "." ( VAR | NAME ) ] ;
 3. Satırı olmayan bir `uses` ya da `renames` bölümü belgede boş bölüm olarak kalmaz, hiç yoktur; formatter onu yazmaz.
 4. Item'ların anlamı, `uses` ve `renames` [02-package.md](02-package.md)'dedir.
 
-```
+```dsn id=01-5 file=package.dsn include=01-13
 desen 1
 
 package acme/drafts
@@ -326,7 +326,7 @@ Contract üyeleri ve option'ları [04-state-data-contract.md](04-state-data-cont
 
 `contract.dsn`:
 
-```
+```dsn id=01-7 file=contract.dsn
 type Draft key id
   id: text
   title: text
@@ -339,7 +339,7 @@ action saveDraft(id: text, title: text): Draft
 
 `types.dsn`:
 
-```
+```dsn id=01-8 file=types.dsn
 type Size = sm | md | lg
 ```
 
@@ -356,7 +356,7 @@ mline  = NAME ":" item NL ;
 2. Axis satırı gövdenin ilk satırı değilse ya da ikinci kez yazılırsa D0105'tir.
 3. Dosya biçiminin anlamı (collection type'ı, entry değerleri, mode satırlarının tamlığı) [02-package.md](02-package.md) §8'de, referansın saklanması, çözümlenmesi ve mode'lar [04-state-data-contract.md](04-state-data-contract.md) §7'dedir.
 
-```
+```dsn id=01-10 file=variables/color.dsn
 variables color: color
   mode scheme: light | dark
   background
@@ -370,7 +370,7 @@ variables color: color
 
 `sample-file` §6.2'dedir. Option'lar ve anlamları [04-state-data-contract.md](04-state-data-contract.md)'dedir.
 
-```
+```dsn id=01-11 file=samples/drafts.dsn include=01-7
 sample drafts
   value: [{ id: "d1", title: "Welcome" }, { id: "d2", title: "Notes" }]
   delay: 300ms
@@ -394,7 +394,7 @@ path     = NAME "." NAME { "." NAME } ;
 
 `pages/drafts.dsn`:
 
-```
+```dsn id=01-13 file=pages/drafts.dsn include=01-7,01-14
 page drafts
 
 thing drafts
@@ -423,7 +423,7 @@ thing drafts
 
 `templates/button.dsn`:
 
-```
+```dsn id=01-14 file=templates/button.dsn include=01-10
 thing button
   appearance.fill.color: $variant == primary ? var(color.primary) : var(color.surface)
   interaction.pointer.click: emit press
@@ -461,15 +461,29 @@ repeat      = expr [ "as" VAR [ "," VAR ] ] [ "key" expr ] ;
 4. Entry sırası, event listesi sırası ve binding sırası yazıldığı gibi saklanır.
 5. `repeat`'te `as` alias'ları adlandırır. `as $item` implicit eleman alias'ının, index konumundaki `$index` implicit index alias'ının aynısıdır; `as`'tan sonra başka bir VAR farklı bir alias adlandırır. Alias'ların anlamı ve görünürlüğü [03-things.md](03-things.md) §8.2'dedir.
 
-```
-state.local: { $zoom = 1, $tool: select | add = select }
+```dsn id=01-16 file=pages/fixture.dsn wrap=properties fixture=messages
+state.local: {
+  $zoom = 1,
+  $tool: select | add = select,
+  $items: list<{ id: text }> = [],
+  $model = "",
+  $effort = 0,
+  $document = "",
+  $sessionId = "",
+}
 state.derived: { $empty = count($items) == 0 }
 state.persistence: { $model key "model", $effort key "effort" }
 state.history: { $document }
 events.custom: [submit, add-file: { file: file }]
 data.binding: { $messages = messages(sessionId: $sessionId) }
 structure.parameters: { $label: text, $size: sm | md | lg = md }
-structure.each: $items as $item, $i key $item.id
+```
+
+Tekrarlanan child'ın `structure.each` satırı:
+
+```dsn id=01-each file=pages/fixture.dsn wrap=child scope=each
+thing row
+  structure.each: $items as $item, $i key $item.id
 ```
 
 ### 6.9 Item'lar ve action'lar
@@ -518,7 +532,7 @@ thingref    = "@" NAME { "[" expr "]" } | "@{" expr "}" | "self" | "parent" | "?
 4. **Contract çağrıları** sadece iki yerde yazılır: bir `data.binding` entry'sinin sağ tarafında ve `invoke`'tan sonra. Argument'ları her zaman adlıdır (`sessionId: $id`). Başka her yerde `NAME (` bir function çağrısıdır (§6.10). Bu yüzden sonraki bir minor'da eklenen bir function bir contract çağrısının anlamını değiştiremez ve bir contract üyesi bir function ile aynı adı taşıyabilir.
 5. Action'ların nerede durabildiği (action slot'ları), çalışma anlamları ve kısıtları [06-behavior.md](06-behavior.md)'dedir.
 
-```
+```dsn id=01-18 file=pages/fixture.dsn wrap=properties scope=actions fixture=simple-actions,item-screen
 interaction.pointer.click: toggle $open
 interaction.pointer.double-click: if $editable then set $renaming = true
 events.on.choose: match event.id { "new": emit create, _: navigate item { id: event.id } }
@@ -580,12 +594,12 @@ text       = TEXT | TEXT-HEAD expr { TEXT-MID expr } TEXT-TAIL ;
 5. **Lambda'lar** sadece bir function çağrısının doğrudan argument'ı olarak yazılır (§7.9).
 6. **`var(…)`** tam olarak `collection.entry` alır; entry bir NAME ya da INT'tir (`var(space.4)`). Başka her biçim, bir `alias::` öneki dahil, D0102'dir. Type'ı ve atanabilirliği [05-expressions-types-functions.md](05-expressions-types-functions.md) §3.9'da, saklanması ve çözümlenmesi [04-state-data-contract.md](04-state-data-contract.md) §7'dedir.
 
-```
+```dsn id=01-20 file=pages/fixture.dsn wrap=properties scope=visual-expression
 geometry.size.height: match $size { sm: 28, md: 36, lg: 44 }
 geometry.size.min.height: self.responsive.pointer == coarse ? 44 : none
-appearance.fill.color: self.interaction.pointer.hovered ? #F5F5F5 : #FFFFFF
+appearance.fill.color: self.interaction.pointer.hovered == true ? #F5F5F5 : #FFFFFF
 content.text.value: "{count($items)} items"
-content.text.fill: match { not self.existence.enabled: #B3B3B3, self.manipulation.selected: #111111, _: #666666 }
+content.text.fill: match { self.existence.enabled == false: #B3B3B3, self.manipulation.selected == true: #111111, _: #666666 }
 ```
 
 ### 6.11 Type'lar
@@ -635,7 +649,7 @@ handle-key  = ( "network.stream" | "network.response" ) "(" VAR ")" ;
 4. `events.listen.`'den sonraki ilk segment her zaman dinlenen thing'in adıdır.
 5. Her biçimin neyi seçtiği, filtre argument'larının kuralları ve anlamsal tekrarlar [06-behavior.md](06-behavior.md)'dedir; class'lar ve `key` sütunu [schema/00-model.md](schema/00-model.md)'dedir.
 
-```
+```dsn id=01-23 file=pages/fixture.dsn wrap=properties scope=handlers
 interaction.keyboard.key("Space", release): set $held = false
 logic.when($count > 9): set $count = 0
 events.listen.list.interaction.pointer.press(primary): set $moving = true

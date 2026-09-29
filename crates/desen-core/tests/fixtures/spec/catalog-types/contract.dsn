@@ -1,0 +1,7 @@
+type Product key id
+  id: text
+  name: text
+
+type User
+  name: text
+  city: text?

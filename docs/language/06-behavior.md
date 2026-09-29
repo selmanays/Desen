@@ -1029,7 +1029,7 @@ Top layer bir overlay layer'ı iken, hiçbir önceki adımın tüketmediği bir 
 
 `templates/button.dsn`
 
-```
+```dsn id=06-2 file=templates/button.dsn include=01-10
 thing button
   appearance.fill.color: $variant == primary ? var(color.primary) : var(color.surface)
   interaction.pointer.click: emit press
@@ -1045,7 +1045,7 @@ thing button
 
 `pages/drafts.dsn`
 
-```
+```dsn id=06-3 file=pages/drafts.dsn include=06-2 fixture=simple-actions
 page drafts
 
 thing drafts
@@ -1064,7 +1064,7 @@ thing drafts
 
 ### 10.2 Action list'i
 
-```
+```dsn id=06-4 file=pages/fixture.dsn wrap=child
 thing counter
   content.text.value: "Count {$count}"
   interaction.pointer.click: [
@@ -1081,7 +1081,7 @@ thing counter
 
 Bir chat composer'ından alıntı; `$draft` ve `submit` bir atada bildirilmiştir.
 
-```
+```dsn id=06-5 file=pages/fixture.dsn wrap=child scope=message
 thing message
   interaction.keyboard.key("Enter", press): if not event.modifiers.shift then [
     prevent,
@@ -1097,7 +1097,7 @@ thing message
 
 `templates/property-row.dsn`
 
-```
+```dsn id=06-6 file=templates/property-row.dsn
 thing property-row
   layout.flow: horizontal
   layout.distribution.gap: 8
@@ -1118,10 +1118,10 @@ Enter'da ya da focus ayrılırken değer oturum başındakinden farklıysa `chan
 
 ### 10.5 Hover niyeti ve timer
 
-```
+```dsn id=06-7 file=pages/fixture.dsn wrap=child
 thing row
   state.local: { $open: boolean = false, $timer: handle<none>? }
-  logic.when(self.interaction.pointer.hovered): [
+  logic.when(self.interaction.pointer.hovered == true): [
     cancel $timer,
     set $timer = after 150ms do set $open = true,
   ]
@@ -1133,13 +1133,13 @@ Bekleyen timer her yeni hover'da iptal edilir ve yenisi kurulur (§2.8).
 
 `contract.dsn`
 
-```
+```dsn id=06-8 file=contract.dsn fixture=draft-type
 action saveDraft(): Draft
 ```
 
 `pages/editor.dsn`
 
-```
+```dsn id=06-9 file=pages/editor.dsn include=06-8
 page editor
 
 thing editor
@@ -1165,7 +1165,7 @@ Subscription `$saving` cell'ini izler; `set $saving = none` onu bir sonraki `inv
 
 ### 10.7 Capture ve listener
 
-```
+```dsn id=06-10 file=pages/fixture.dsn wrap=child
 thing board
   state.local: { $locked: boolean = false, $moving: boolean = false }
   events.listen.toolbar.interaction.pointer.press(primary): set $moving = false

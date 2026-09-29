@@ -1,0 +1,2 @@
+state.local: { $draft: { text: text } = { text: "" } }
+events.custom: [submit]

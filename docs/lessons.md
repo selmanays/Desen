@@ -2,6 +2,10 @@
 
 Yaptığım hatalardan çıkan dersler: neyi neden yanlış anladığım ve doğrusunu söyleyen kaynak. En yeni ders en üsttedir.
 
+## 2026-09-30 — Spec testi Markdown girintisini atladı
+
+İlk örnek tarayıcısı yalnız satır başındaki fence'leri okuduğu için liste içindeki dört Desen bloğunu denetlemedi. Bağımsız inceleme bunu buldu. Bütün fence'ler sınıflandırılmalı; Markdown girintisi çıkarılırken kaynak dilin girintisi korunmalı. Girintili bir örneğin gerekli `phase` argument'ını kaldıran deneme artık gerçek checker'da D2701 ile düşüyor.
+
 ## 2026-09-30 — İlk varsayılan taraması bütün anlam yollarını kapsamıyordu
 
 **Atlananlar.** Sekiz olay filtresinin örtük düğme/faz değerleri ve örnek viewport’u yokken kök `fill`’in `fit`e dönüştürülmesi ilk taramada kaldı. Property default sütunlarını temizlemek bu ayrı kaynakları kaldırmadı.

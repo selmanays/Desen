@@ -1,0 +1,2 @@
+state.local: { $open = false, $nested = false }
+events.custom: [collapse, dismiss]

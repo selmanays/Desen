@@ -1,0 +1,2 @@
+state.local: { $open = false, $editable = false, $renaming = false, $count = 0 }
+events.custom: [choose: { id: text }, create, pick: { files: list<file> }, add-file: { file: file }]

@@ -58,11 +58,10 @@ Domain dosyaları etiketleri bu tablodaki yazımla kullanır: filter argument'la
 
 ## 2. Entry kaydı
 
-```
+```dsn id=s00-1 file=types.dsn
 type SchemaEntry
   path: path
-  class: leaf | group | alias | mode-group | alternative | readout | handler
-       | declaration | construct | value | function | request
+  class: leaf | group | alias | mode-group | alternative | readout | handler | declaration | construct | value | function | request
   type: text?
   default: any
   static: boolean
@@ -635,8 +634,8 @@ Bu bölümün satırları MVP'nin geçici metin yüzeyidir: değerler ve key'ler
 
 `self.data.schema.language` dilin kendisini data olarak verir. Type'ı `list<LanguageNode>`'dır ([04-state-logic-data](04-state-logic-data.md)); her kayıt `kind`'ına göre bir şeyi anlatır.
 
-```
-LanguageNode = { name: text, kind: node | op | type | construct | word,
+```dsn id=s00-language-node file=types.dsn
+type LanguageNode = { name: text, kind: node | op | type | construct | word,
                  fields: map<text>, text: text?, path: path?, values: list<any>, since: text }
 ```
 

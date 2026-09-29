@@ -1,0 +1,4 @@
+page chat-app
+
+thing chat-app
+  structure.screen: true

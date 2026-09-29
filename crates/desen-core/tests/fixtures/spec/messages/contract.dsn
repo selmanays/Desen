@@ -1,0 +1,1 @@
+data messages(sessionId: text): list<text>

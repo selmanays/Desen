@@ -4,6 +4,11 @@ MVP'nin inşası sırasında yapılanların kısa kaydı. En yeni kayıt en üst
 
 ## 2026-09-30
 
+**02:53 — Spec örneklerinin gerçek checker kapısı.**
+- Normatif dil ve genel dil belgesindeki 99 kod örneği gerçek checker'dan geçer; tam dosya, type ve kapsam gerektiren parçaların bağlamı açık fixture kayıtlarında tutulur. Bilinmeyen fence türü ve girintili örnek sessizce atlanmaz.
+- Eski key("Enter") örnekleri açık press ile düzeltildi; düzenleme/drop izinleri ve approaching açıklaması güncel yokluk kuralıyla eşzamanlı hale getirildi. Bütün değişen cümleler commit gövdesinde listelenir.
+- Root ajanının bağımsız incelemesi ilk tarayıcıda atlanan girintili örnekleri buldu; bu açık kapanınca sekiz hata türü onaylandı. Eski Enter ve girintili key örneği mutation testinde D2701 ile kırıldı; 99 örnek geçti. Toplu kapı `/tmp/desen-gate-review-fixes-final.log` içinde geçti.
+
 **02:52 — Kurucu kararlarının ve kaçırılan kuralların kaydı.**
 - Üç kararın kurucuya ait olduğu founder-questions'ta açık yazılır. Sekiz olay filtresinin örtük seçimi ve fill→fit dönüşümünün gözden kaçması lessons'a eklenir; mvp'nin eski ölçüm ve ayıklama durumu güncellenir.
 - Root ajanı sekiz hata türünü bağımsız inceledi. Belge aşaması ürün davranışı değiştirmez; toplu kapı `/tmp/desen-gate-review-fixes-final.log` içinde geçti.

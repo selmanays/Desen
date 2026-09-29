@@ -1,0 +1,3 @@
+state.local: { $held = false, $count = 0, $moving = false, $locked = false, $generation: handle<text>? }
+
+thing list

@@ -1,0 +1,7 @@
+type Item key id
+  id: text
+  price: number
+
+type Todo key id
+  id: text
+  title: text

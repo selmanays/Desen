@@ -739,7 +739,7 @@ Gesture chain'in tanımı ve activation input'ları [06](06-behavior.md)'dadır.
 3. Bir text run'daki link sadece bir tıklamayla, `content.text.link`'in yerleşik davranışıyla açılır. Tasarım onu `prevent` ile iptal edebilir ([schema/02](schema/02-appearance-content.md)).
 4. Hiçbir zaman gesture chain'de çalışmayan bir handler'daki gated effect D3603 uyarısıdır.
 
-```
+```dsn id=09-13 file=pages/fixture.dsn wrap=child
 thing share-link
   content.text.value: "Share"
   interaction.pointer.click: invoke system.share.open(url: $link)
@@ -749,7 +749,7 @@ thing share-link
 
 Tıklama bir activation input'udur, bu yüzden share sheet açılır. Aşağıdaki `copy` ise bir timer task'ında çalışır; check D3603 uyarır ve runtime'da hiçbir şey kopyalanmaz (R7102):
 
-```
+```dsn id=09-14 file=pages/fixture.dsn wrap=child
 thing autosave
   state.local: { $draft: text = "" }
   logic.when($draft, changes): after 2s do copy $draft

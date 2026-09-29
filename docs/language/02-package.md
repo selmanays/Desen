@@ -121,12 +121,12 @@ Bir dosyanın türünü bulunduğu yer belirler. İlk declaration satırı bu t�
 
 Manifest `package.dsn`'dir: header, `package owner/name` satırı ve onun altındaki item'lar. Grameri [01](01-syntax.md)'dedir. Bir app'in canonical manifest'i:
 
-```
+```dsn id=02-1 file=package.dsn fixture=chat-screen
 desen 1
 
 package acme/chat
   version: "3.2.0"
-  engine: "1.4"
+  engine: "1.0"
   entry: chat-app
   uses
     icons: "acme/icons@1.3.0"
@@ -135,12 +135,12 @@ package acme/chat
 
 Bekleyen rename'leri olan bir library'nin manifest'i:
 
-```
+```dsn id=02-2 file=package.dsn
 desen 1
 
 package acme/ui
   version: "2.1.0"
-  engine: "1.2"
+  engine: "1.0"
   uses
     icons: "acme/icons@1.3.0"
   renames
@@ -258,7 +258,7 @@ Bir satır `kind old -> new` biçimindedir:
 2. Bare bir adı checker beklenen type'a göre bir asset'e, bir symbol'e, bir screen'e ya da bir template'e çözer. Çözümleme ve diagnostic'leri (D1004, D1107) [05](05-expressions-types-functions.md)'tedir.
 3. Image'lar, vector'ler ve font'lar ayrı gruplardır (§4). `arrow.png` ile `arrow.svg` birlikte bulunabilir; ikisini de kabul eden bir pozisyonda bare `arrow` D1004'tür.
 
-```
+```dsn id=02-3 file=pages/fixture.dsn wrap=child fixture=uses-ui
 thing welcome
   layout.flow: vertical
 
@@ -348,7 +348,7 @@ Variables dosyaları package'ın token'larını, yani design variable'larını D
    - sıfır ya da daha fazla entry. Entry'siz bir collection geçerlidir ve hiçbir token sunmaz.
 3. Collection adları NAME'dir ve collections grubunda tektir (§4).
 
-```
+```dsn id=02-4 file=variables/color.dsn
 variables color: color
   mode scheme: light | dark
   background
@@ -409,7 +409,7 @@ variables color: color
 2. Bir composite token onu kabul eden bir group'a verilir ve o group'un leaf'lerini birlikte atar. Hangi group'un hangi record'u kabul ettiği ve hangi leaf'leri atadığı o group'un `composite` sütunudur ([schema/00](schema/00-model.md) §7.3). Assignability [05](05-expressions-types-functions.md)'tedir.
 3. Bir composite token'ın alanları başka token'lara referans verebilir.
 
-```
+```dsn id=02-5 file=variables/border.dsn
 variables border: { width: length, color: color, style: solid | dashed | dotted }
   mode scheme: light | dark
   default
@@ -424,7 +424,7 @@ variables border: { width: length, color: color, style: solid | dashed | dotted 
 2. Editor'ün ve agent'ın option set'leri ([08](08-document-editor.md) §8.5, [agent.md](../agent.md)) bir property için referansı o property'nin type'ına atanabilen her token'ı sunar; bir scale'in adımları da bu token'lardır ([schema/00](schema/00-model.md) §15). Satırların adlandırılmış scale'lere bağlanması token sistemiyle birlikte sonra kararlaştırılır (§8.9).
 3. Package'ta type'ı uyan token yokken sunulacak varsayılan değerler açık bir sorudur ([schema/00](schema/00-model.md) §15). Language 1 varsayılan adım, palet ya da ayrılmış scale adı tanımlamaz.
 
-```
+```dsn id=02-6 file=variables/space.dsn
 variables space: length
   0: 0
   1: 4
@@ -435,7 +435,7 @@ variables space: length
   8: 32
 ```
 
-```
+```dsn id=02-7 file=variables/radius.dsn
 variables radius: length
   sm: 4
   md: 8
@@ -444,7 +444,7 @@ variables radius: length
 
 Bir font collection'ının değerleri T'ye göre package'ın font family'lerine ya da engine'in family'lerine çözülür:
 
-```
+```dsn id=02-8 file=variables/font.dsn
 variables font: font
   body: inter
   code: mono
@@ -452,7 +452,7 @@ variables font: font
 
 Bir `text` collection'ı, örneğin çeviri metinlerini, mode başına tutabilir. Mode'lar generic'tir: aşağıdaki `locale` sıradan bir axis adıdır. Engine'in ayrılmış bir `locale` axis'i ve BCP-47 prefix fallback'i yoktur; mode'u `state.mode` seçer ([04](04-state-data-contract.md) §7). Formatlama locale'i her zaman environment'tan gelir ([07](07-runtime.md) §14 madde 11). Localization stratejisi sonra kararlaştırılır (§8.9).
 
-```
+```dsn id=02-9 file=variables/strings.dsn
 variables strings: text
   mode locale: en | tr
   cancel
@@ -467,7 +467,7 @@ variables strings: text
 
 Aynı property bir literal de bir token da alabilir. `pages/settings.dsn`:
 
-```
+```dsn id=02-10 file=pages/settings.dsn include=02-4,02-5,02-6,02-7,02-8
 page settings
 
 thing settings

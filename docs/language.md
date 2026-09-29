@@ -18,13 +18,14 @@ Design package'ın içeriği Desen diliyle yazılır. Bu doküman dilin onaylanm
 
 ## Package
 
-```
+```text
 store.desen/
   package.dsn        manifest: name, version, required engine, dependencies
   contract.dsn       data and actions the design expects from the backend
   types.dsn          types used by the package
   variables/*.dsn    design variables and modes
-  pages/*.dsn      one page with zero or more independent top-level things
+  pages/*.dsn        one page with zero or more independent top-level things
+  templates/*.dsn    independent reusable thing definitions
   samples/*.dsn      sample content for contract members
   assets/            images, vectors, fonts
 ```
@@ -33,7 +34,7 @@ Screen ve template dosyaları bir thing ile başlar. `bindings.json` package'ın
 
 ## Bir thing
 
-```
+```dsn id=overview-2 file=pages/fixture.dsn wrap=child
 thing card
   geometry.size.width: 240
   layout.flow: vertical
@@ -73,10 +74,10 @@ Küçük değerler tek satırdır. Büyük değerler yapılarına göre bölün�
 
 ## İfadeler
 
-```
+```dsn id=overview-3 file=pages/fixture.dsn wrap=properties scope=visual-expression
 geometry.size.height: match $size { sm: 28, md: 36, lg: 44 }
 geometry.size.min.height: self.responsive.pointer == coarse ? 44 : none
-appearance.fill.color: self.interaction.pointer.hovered ? #F5F5F5 : #FFFFFF
+appearance.fill.color: self.interaction.pointer.hovered == true ? #F5F5F5 : #FFFFFF
 content.text.value: "{count($items)} items"
 ```
 
@@ -94,7 +95,7 @@ Operatörler: `+ - * /`, `== != < <= > >=`, `and or not`, `in`, `? :`, `??` ve `
 
 ## State
 
-```
+```dsn id=overview-4 file=pages/fixture.dsn wrap=properties
 state.local: { $open: boolean = false, $count = 0 }
 state.derived: { $empty = $count == 0 }
 ```
@@ -105,9 +106,9 @@ State de bir property'dir; değeri bir declaration record'dur. Declaration recor
 
 Bir event bir property'dir. Değeri bir action ya da sırayla çalışan bir action listesidir:
 
-```
+```dsn id=overview-5 file=pages/fixture.dsn wrap=properties scope=events fixture=simple-actions
 interaction.pointer.click: toggle $open
-interaction.keyboard.key("Enter"): if not $loading then emit press
+interaction.keyboard.key("Enter", press): if not $loading then emit press
 logic.when($count > 9): set $count = 0
 lifecycle.mount: [
   set $count = 0,
@@ -131,11 +132,9 @@ Action'lar:
 
 ## Template ve instance
 
-`pages/button.dsn`:
+`templates/button.dsn`:
 
-```
-page button
-
+```dsn id=overview-6 file=templates/button.dsn include=01-10
 thing button
   appearance.fill.color: $variant == primary ? var(color.primary) : var(color.surface)
   interaction.pointer.click: emit press
@@ -150,7 +149,7 @@ thing button
 
 Bir screen'de kullanımı:
 
-```
+```dsn id=overview-7 file=pages/fixture.dsn wrap=child include=overview-6 fixture=simple-actions
 thing save
   label: "Save"
   variant: primary
@@ -162,10 +161,10 @@ thing save
 - Nokta içermeyen satırlar (`label`, `variant`) template'in parameter'larına giden argument'lardır.
 - Template dışarıdaki `$` değerlerini göremez. Dışarıdan değerler parameter ile, thing'ler `structure.slot` ile gelir.
 - Instance, template'in davranışına ekleme yapar ama onu değiştiremez. İkisi aynı event'e tepki veriyorsa önce template'inki, sonra instance'ınki çalışır.
-- Editor bir template'i page'inde `structure.example`'daki örnekleriyle gösterir. Tek bir örnek argument'lardan oluşan bir record'dur: `structure.example: { label: "Save", variant: primary }`. Adlı örneklerin listesi durumları yan yana gösterir: `structure.example: [{ name: inactive, arguments: { label: "Add" } }, { name: active, arguments: { active: true, label: "Select" } }]`.
+- Editor bir template'i bağımsız template çalışma alanında `structure.example`'daki örnekleriyle gösterir. Tek bir örnek argument'lardan oluşan bir record'dur: `structure.example: { label: "Save", variant: primary }`. Adlı örneklerin listesi durumları yan yana gösterir: `structure.example: [{ name: inactive, arguments: { label: "Add" } }, { name: active, arguments: { active: true, label: "Select" } }]`.
 - Listeden çoğaltmak için `structure.each` kullanılır:
 
-  ```
+  ```dsn id=overview-each file=pages/fixture.dsn wrap=child include=overview-6
   thing tool
     label: $tool
     structure.instance: button
@@ -176,14 +175,14 @@ thing save
 
 `contract.dsn`:
 
-```
+```dsn id=overview-8 file=contract.dsn fixture=catalog-types
 data products(): list<Product>
 action login(email: text, password: text): User
 ```
 
 Tasarım bunları şöyle kullanır:
 
-```
+```dsn id=overview-9 file=pages/fixture.dsn wrap=properties scope=credentials include=overview-8
 interaction.pointer.click: invoke login(email: $email, password: $password)
 data.binding: { $products = products() }
 ```
@@ -192,7 +191,7 @@ Geliştirici `bindings.json`'da her birini bir endpoint'e bağlar.
 
 ## Engine ve renderer
 
-```
+```text
 .dsn → parse → check → compile → runtime thing tree → layout → draw parts
 ```
 

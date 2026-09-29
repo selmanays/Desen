@@ -15,36 +15,34 @@ Bu dosya ontology'nin 05 APPEARANCE ve 06 CONTENT alanlarının bütün `data.sc
 
 ## Type'lar
 
-```
-Paint       = color | Gradient
-Gradient    = { kind: linear | radial | angular, stops: list<Stop>, angle: angle?,
+```dsn id=s02-types file=types.dsn
+type Paint = color | Gradient
+type Gradient = { kind: linear | radial | angular, stops: list<Stop>, angle: angle?,
                 center: { x: length, y: length }?, radius: length?, offset: number? }
-Stop        = { at: number, color: color }
-Shadow      = { color: color, x: number?, y: number?, blur: number?, spread: number?,
+type Stop = { at: number, color: color }
+type Shadow = { color: color, x: number?, y: number?, blur: number?, spread: number?,
                 inset: boolean? }
-Filter      = { kind: brightness | contrast | saturate | grayscale | sepia | invert | hue-rotate,
+type Filter = { kind: brightness | contrast | saturate | grayscale | sepia | invert | hue-rotate,
                 amount: number }
-Blend       = normal | multiply | screen | overlay | darken | lighten
-            | color-dodge | color-burn | hard-light | soft-light | difference
-            | exclusion | hue | saturation | hue-saturation | luminosity
-Border      = { width: length?, color: Paint?, style: (solid | dashed | dotted)? }
-Typography  = { font: font?, weight: number?, size: number?, line-height: number? }
-RunStyle    = { font: font?, weight: number?, italic: boolean?, size: number?,
+type Blend = normal | multiply | screen | overlay | darken | lighten | color-dodge | color-burn | hard-light | soft-light | difference | exclusion | hue | saturation | hue-saturation | luminosity
+type Border = { width: length?, color: Paint?, style: (solid | dashed | dotted)? }
+type Typography = { font: font?, weight: number?, size: number?, line-height: number? }
+type RunStyle = { font: font?, weight: number?, italic: boolean?, size: number?,
                 tracking: length?, fill: Paint?, background: color?,
                 decoration: (underline | strikethrough | overline)? }
-Run         = { start: number, end: number, kind: symbol?, link: text?,
+type Run = { start: number, end: number, kind: symbol?, link: text?,
                 font: font?, weight: number?, italic: boolean?, size: number?,
                 tracking: length?, fill: Paint?, background: color?,
                 decoration: (underline | strikethrough | overline)? }
-TextRange   = { start: number, end: number }
-TextMetrics = { lines: number, width: number, height: number, baseline: number }
-Shape       = { kind: rect | ellipse | line | curve | label | picture,
+type TextRange = { start: number, end: number }
+type TextMetrics = { lines: number, width: number, height: number, baseline: number }
+type Shape = { kind: rect | ellipse | line | curve | label | picture,
                 x: number?, y: number?, width: number?, height: number?,
                 x2: number?, y2: number?, radius: number?, data: text?,
                 label: text?, font: font?, size: number?, weight: number?,
                 picture: image?, fill: Paint?, stroke: Paint?,
                 stroke-width: number?, opacity: number? }
-MediaStatus = empty | loading | ready | playing | ended | blocked | error
+type MediaStatus = empty | loading | ready | playing | ended | blocked | error
 ```
 
 - Union üyelerinin sırası options sırasıdır. `Blend` W3C Compositing and Blending Level 1'in sırasıdır; `hue-saturation`, W3C'nin `color` blend mode'udur ([00-model](00-model.md) §19).
@@ -280,7 +278,7 @@ Embedded content her core katmanının üstünde shell tarafından birleştirili
 | `content.text.selection.color` | leaf | `color` | `none` | token color | The highlight behind the thing's selected graphemes: its part of the window selection, and its own selection when it is a text input (TX13, TX14). |
 | `content.text.selection.scope` | leaf | `boolean` | `none` | bool | `no-anim`. Set on a container: a selection that starts inside it may extend over every selectable text inside it (TX13). |
 | `content.text.selection.range` | readout | `TextRange?` | `none` | read | The thing's own part of the window selection, or `none`. |
-| `content.text.editing` | readout | `boolean?` | `none` | read | True while the thing is a text input that is focused, has `input.editable` true and `input.readonly` false, and is effectively `manipulation.editable`. It then displays the live edit buffer, IME preedit included ([03-interaction-input](03-interaction-input.md)). |
+| `content.text.editing` | readout | `boolean?` | `none` | read | True while the thing is a text input that is focused, has `input.editable` true, has no `input.readonly: true` restriction, and is not locked by an explicit `manipulation.editable: false` on itself or an ancestor. It then displays the live edit buffer, IME preedit included ([03-interaction-input](03-interaction-input.md)). |
 | `content.text.link` | handler | `action \| list<action>` | — | actions | `key —`. payload `{ url: text, start: number, end: number }`; bubbles yes; builtins: `open url` for `https`, `mailto` and `tel`; activation yes. A link run was activated (TX12). |
 | `content.text.focused-run` | readout | `number?` | `none` | read | The index in `content.text.runs` of the link run that has keyboard focus, or `none` (TX12). |
 

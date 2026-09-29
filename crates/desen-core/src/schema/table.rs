@@ -6233,7 +6233,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 21,
-        meaning: "True while the thing is a text input that is focused, has `input.editable` true and `input.readonly` false, and is effectively `manipulation.editable`. It then displays the live edit buffer, IME preedit included ([03-interaction-input](03-interaction-input.md)).",
+        meaning: "True while the thing is a text input that is focused, has `input.editable` true, has no `input.readonly: true` restriction, and is not locked by an explicit `manipulation.editable: false` on itself or an ancestor. It then displays the live edit buffer, IME preedit included ([03-interaction-input](03-interaction-input.md)).",
     },
     SchemaEntry {
         path: "content.text.link",
@@ -11938,7 +11938,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 12,
-        meaning: "Effective value: the AND over this thing and its ancestors. A lock: while false, the thing and its subtree claim no move, resize, rotate or reorder gestures and ignore their keys, accept no drops, dispatch no `cut` or `paste`, and treat their text inputs as `input.readonly`. Selection, focus, scroll, copying and dragging out still work. Never makes text editable.",
+        meaning: "Effective value: false if this thing or an ancestor resolves to false; otherwise this thing's resolved value, including `none`. A lock: while false, the thing and its subtree claim no move, resize, rotate or reorder gestures and ignore their keys, accept no drops, dispatch no `cut` or `paste`, and treat their text inputs as `input.readonly`. Selection, focus, scroll, copying and dragging out still work. Never makes text editable.",
     },
     SchemaEntry {
         path: "manipulation.reorderable",

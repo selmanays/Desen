@@ -1,0 +1,1 @@
+state.local: { $items: list<{ id: text, children: list<text> }> = [], $openPath: list<text> = [], $level = 0 }

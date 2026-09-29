@@ -328,7 +328,7 @@ Değer beklenen tipe atanabilir değilse D2406'dır. Optional bir değer optiona
 
 `desen::Environment` şu record'dur:
 
-```
+```dsn id=05-1 file=types.dsn wrap=type
 { viewport: { width: number, height: number, safe-area: { top: number, right: number, bottom: number, left: number }? }?, density: number?, pointer: (coarse | fine | no-pointer)?, input: { touch: boolean?, hover: boolean?, keyboard: boolean?, modality: desen::Modality? }?, platform: { os: (macos | windows | linux | ios | android | other)?, shell: (web | native)? }?, preference: { color-scheme: (light | dark)?, locale: symbol?, direction: (ltr | rtl)?, time-zone: text?, reduced-motion: boolean?, reduced-transparency: boolean?, contrast: (standard | more)?, text-scale: number? }?, window: { focused: boolean?, fullscreen: boolean? }? }
 ```
 
@@ -719,6 +719,12 @@ Sadece şu konumlar T tipinde bir yere `T?` kabul eder:
 4. Bir presence test testin tamamıdır: `and`, `or` ya da `not`'un operand'ı olarak D2304'tür.
 5. `logic.when(c, changes)`'in ilk argument'ı test değildir; her tipte olabilir. Watcher'ların ne zaman ateşlendiği [07-runtime](07-runtime.md)'dadır.
 
+Optional boolean doğrudan koşul olamaz. Aşağıdaki örnek bilerek hatalıdır; beklenen tanı D2303'tür:
+
+```dsn id=05-optional-test-error file=pages/fixture.dsn wrap=properties expect=D2303
+appearance.fill.color: self.existence.enabled ? #FFFFFF : #000000
+```
+
 ### 8.5 Narrowing
 
 1. **Narrow edilebilen path.** `$name` ya da `event`, ve ardından record'lar, handle'lar ve source'lar üzerinden sıfır ya da daha fazla `.NAME` adımı. `$name` herhangi bir declaration, `let`, alias ya da data source olabilir.
@@ -753,7 +759,7 @@ Sadece şu konumlar T tipinde bir yere `T?` kabul eder:
 
 `User`, `types.dsn`'de `{ name: text, city: text? }` alanlı bir record olsun. `pages/profile.dsn`:
 
-```
+```dsn id=05-2 file=pages/profile.dsn fixture=profile-type
 page profile
 
 thing profile
@@ -827,10 +833,10 @@ thing profile
 
 `templates/pill.dsn`:
 
-```
+```dsn id=05-3 file=templates/pill.dsn
 thing pill
   geometry.size.height: match $size { sm: 24, md: 32, lg: 40 }
-  appearance.fill.color: match { not self.existence.enabled: #F5F5F5, $selected: #0D99FF, _: #FFFFFF }
+  appearance.fill.color: match { self.existence.enabled == false: #F5F5F5, $selected: #0D99FF, _: #FFFFFF }
   content.text.value: $label
   structure.template: true
   structure.parameters: { $label: text, $selected: boolean = false, $size: sm | md | lg = md }
@@ -961,7 +967,7 @@ VM step'leri tam ve deterministik sayılır. Görev başına bütçe [07-runtime
 
 `pages/cart.dsn`, `Item` `price: number` alanlı bir record iken:
 
-```
+```dsn id=05-4 file=pages/cart.dsn fixture=item-types
 page cart
 
 thing cart
@@ -1254,7 +1260,7 @@ Bu function'lar package belgelerini ve tek değerleri işler. Editor, playground
 
 ### 16.1 `desen::Block`
 
-```
+```dsn id=05-5 file=types.dsn wrap=type
 { type: paragraph | heading | item-list | code | quote | rule | table, text: text, runs: list<desen::Run>, level: number?, ordered: boolean?, start: number?, items: list<{ blocks: list<desen::Block> }>?, blocks: list<desen::Block>?, language: text?, rows: list<list<{ text: text, runs: list<desen::Run> }>>?, alignments: list<(start | center | end)?>? }
 ```
 

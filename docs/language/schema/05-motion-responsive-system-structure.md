@@ -139,7 +139,7 @@ Motion çözülmüş değerleri zaman içinde hareket ettirir; neyin, ne zaman v
 - Reduced motion hiçbir zaman kendiliğinden uygulanmaz (R1). Tasarım `self.responsive.preference.reduced-motion`'ı bir ifadede okur. Hareket eden bir motion'ı olup bunu hiç okumayan package D5005 uyarısını alır (A7).
 - `expand` motion çalıştırmaz; canvas tasarımları durağan gösterir. `structure.package` ile çalışan bir package motion çalıştırır ([08-document-editor](../08-document-editor.md)).
 
-```
+```dsn id=s05-1 file=pages/fixture.dsn wrap=child
 thing toast
   existence.visible: $shown
   state.local: { $shown = false }
@@ -200,7 +200,7 @@ Bu alan shell'in verdiği ortamın readout'larıdır ve herhangi bir thing üzer
 
 **R2. Koşullu property'ler.** `responsive.conditional` kendi sözdizimi olmayan bir construct'tır: bir koşul altında geçerli olan değer, o property'nin kendi satırında bir ifadedir ve geçerli olmadığı durumda `none` verir. `none` "atanmamış" demektir; leaf bir sonraki kaynağına düşer ([00-model](00-model.md), [03-things](../03-things.md) §11).
 
-```
+```dsn id=s05-2 file=pages/fixture.dsn wrap=child scope=open
 thing sidebar
   existence.visible: self.responsive.viewport.width >= 768 or $open
   geometry.size.min.height: self.responsive.pointer == coarse ? 44 : none
@@ -310,11 +310,12 @@ Bu alanın satırları core'un shell'e gönderdiği semantics tree'yi kurar (A1)
 
 **A3. Kontrollerin durumu.** Bir input'un, seçimin ve disabled'lığın durumu satırların türetmeleriyle kendiliğinden gider; bir menu satırı gibi durumu data'dan gelen bir thing onları ifadeyle yazar ve `none` ile dışarıda bırakır:
 
-```
+```dsn id=s05-3 file=pages/fixture.dsn wrap=child scope=menu
 thing row
+  structure.each: $items as $item key $item.id
   accessibility.role: menuitem
-  accessibility.state.expanded: $item.children ? $openPath[$level] == $item.id : none
-  accessibility.state.has-popup: $item.children ? menu : none
+  accessibility.state.expanded: count($item.children) > 0 ? $openPath[$level] == $item.id : none
+  accessibility.state.has-popup: count($item.children) > 0 ? menu : none
 ```
 
 **A4. Accessible name.** Ad veren ilk kaynak kazanır:
@@ -388,7 +389,7 @@ Typeahead aynı adı kullanır ([06-behavior](../06-behavior.md)).
 
 **S1. Request'ler.** Bir request `invoke system.<group>.<name>(…)` ile, named argument'larla çağrılır ve bir handle verir; sonuç handle üzerinden gelir. Handle, status'ler ve teslim [06-behavior](../06-behavior.md)'dedir. Bilinmeyen bir request path'i D2102'dir. Aynı anda en çok OPEN_HANDLES kadar bitmemiş contract-action ve system-request handle'ı olabilir; fazlası `network` hatasıyla biter (R7208, [07-runtime](../07-runtime.md) §16).
 
-```
+```dsn id=s05-4 file=pages/fixture.dsn wrap=child
 thing attach
   interaction.pointer.click: set $picking = invoke system.file.open(multiple: true)
   state.local: { $picking: handle<list<file>>? }

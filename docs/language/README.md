@@ -1,6 +1,6 @@
 # Desen Language 1
 
-Son güncelleme: 2026-09-27 · Durum: detaylı spec
+Son güncelleme: 2026-09-30 · Durum: detaylı spec
 
 Bu klasör Desen dilinin ilk major'ünü, yani language 1'i (`desen 1`) ayrıntılı olarak tanımlar: bir `.dsn` metninin nasıl okunduğunu, bir package'ın nasıl kontrol edildiğini, bir tasarımın engine'de nasıl çalıştığını, editor'ün belgeyi nasıl değiştirdiğini ve engine'in dış dünyayla sınırını. Dilin onaylanmış çekirdeği [language.md](../language.md)'dir ve temel kuralları özetler. Bu spec o çekirdeği ayrıntılandırır ve onunla çelişemez; bir çelişki bu spec'in hatasıdır ve çekirdeğe göre düzeltilir. Ürün kararları [decisions.md](../decisions.md)'de, capability'ler [thing-ontology.md](../thing-ontology.md)'de, agent modeli [agent.md](../agent.md)'de, token mimarisi [tokens.md](../tokens.md)'de, ilk MVP [mvp.md](../mvp.md)'dedir; spec bunlara da uyar. Tasarımcı bu dili görmez; dili core okur, editor yazar.
 
@@ -41,17 +41,28 @@ Bu klasör Desen dilinin ilk major'ünü, yani language 1'i (`desen 1`) ayrınt�
 6. **Version.** Language 1'in her şeyi `since: "1.0"`'dır. Bir major içinde dil sadece büyür ([01](01-syntax.md) §9, [09](09-engine-publish-security.md) §8).
 7. **Playground.** MVP playground'a ait kurallar (açılış, komutlar, Properties satırları) dil kuralı değildir; [mvp.md](../mvp.md)'dedir.
 
+## Örneklerin kontrolü
+
+Normatif `.dsn` blokları ve [dil özeti](../language.md), `cargo test -p desen-core --test spec_examples` ile gerçek package checker'ından geçer. Tam dosyalar ve alıntılar aynı kontroldedir; örnek boyutu bir istisna değildir. Bu bir dil kontrolüdür; MVP runtime kapsamını veya R7403'ü sınamaz.
+
+Fence başlığındaki `dsn` etiketinden sonra `id` benzersiz örneği, `file` package içindeki dosyayı belirtir. `include` başka örneklerin ID'lerini, `fixture` ise `crates/desen-core/tests/fixtures/spec/` altındaki açık bağlam dosyalarını ekler. Virgülle ayrılan adlar birlikte yüklenir; aynı örnek veya fixture bir kez eklenir.
+
+- Girintili Markdown listeleri içindeki fence’ler de kontrol edilir; yalnız fence’in Markdown girintisi çıkarılır, DSL girintisi korunur. Tam dosyada `wrap` yoktur. `wrap=child`, alıntı thing'i geçici bir screen'in child'ı yapar; `wrap=properties` satırları aynı screen'e ekler; `wrap=template-properties` satırları dosya adındaki bağımsız template root’una ekler; `wrap=type` bir record type ifadesinin başına `type Example =` koyar.
+- `scope`, `crates/desen-core/tests/fixtures/spec-scopes/` içinden alıntının atladığı bildirimleri wrapper thing’e ekler. Kaynak blokları yeniden yazılmaz. Manifest verilmeyen bağlama `spec/example`, version `1.0.0`, engine `1.0` manifest'i eklenir.
+- Bilerek hatalı örnek yanında beklenen tanı açıklanır ve `expect=D…` yazılır. Checker'ın hata kodları tam olarak bu küme olmalıdır. Eski veya bağlamı eksik bir örneği geçirmek için `expect` eklenmez. Uyarılar geçerli dil örneğini reddetmez.
+- Desen olmayan protokol gösterimleri ve şemalar `text`, gramer `ebnf`, JSON `json` ile etiketlenir. Etiketsiz veya bilinmeyen fence testi düşürür.
+
 ## Sözlük
 
 | Terim | Anlamı |
 |---|---|
 | thing | Desen'in tek node'u. Adı, argument'ları, property'leri, child'ları ve note'u vardır. Rolü property'lerinden ve dosyasının yerinden çıkar ([03](03-things.md) §1). |
 | things | Child'ı olan bir thing'e verilen ad; ayrı bir tür değildir ([thing-ontology.md](../thing-ontology.md)). schema/00'ın options notasyonunda satırın adlandırabildiği thing'lerin kümesidir (§15.2). |
-| template | `structure.template: true` taşıyan thing. Sadece bir page’in üst düzey thing’i olabilir. Tanımlandığı yerde çizilmez, sadece instance'larıyla var olur ([03](03-things.md) §2). |
+| template | `templates/<name>.dsn` dosyasının `structure.template: true` taşıyan bağımsız root thing’i. Page’e ait değildir. Tanımlandığı yerde çizilmez, sadece instance'larıyla var olur ([03](03-things.md) §2). |
 | instance | `structure.instance: button` ya da `ui::button` taşıyan thing. Argument satırları sadece instance'ta yazılır. Template'in davranışına ekler, onu değiştiremez ([03](03-things.md) §3, §5). |
 | screen | Bir page’in `structure.screen: true` taşıyan üst düzey thing’i. Instance edilemez; `navigate` ve `open` ile mount edilir. Bir app'in `entry`'si bir screen'dir ([03](03-things.md) §12–§14). |
 | package | Tasarımcının yayınladığı birim: `.dsn` dosyaları ve asset'lerden oluşan bir klasör. Manifest'teki `owner/name` ile tanımlanır. `entry`'si varsa app'tir ([02](02-package.md)). |
-| library | `entry`'si olmayan package. Screen, contract ve sample taşımaz; template, type, variable ve asset sunar. Başka package'lara `uses` dependency'si olarak girer ([02](02-package.md) §5.4). |
+| library | Dependency olarak kullanılan, `entry`'si olmayan yayınlanmış package. Screen, contract ve sample taşımaz; template, type, variable ve asset sunar. Başka package'lara `uses` dependency'si olarak girer ([02](02-package.md) §5.4). |
 | handler | Key'i bir event olan, değeri bir action ya da action listesi olan property satırı: `interaction.pointer.click: toggle $open`. Prefix key'leri `events.on.*`, `events.capture.*` ve `events.listen.*`'dır ([06](06-behavior.md) §3). |
 | trigger | Reaktif handler: `logic.when(c)` koşul true olduğu anda, `logic.when(e, changes)` her değişimde çalışır ([06](06-behavior.md) §3.5, [07](07-runtime.md) §6). |
 | declaration | Değeri bir declaration record olan property. Yedi key'i vardır: `structure.parameters`, `events.custom`, `state.local`, `state.derived`, `state.persistence`, `state.history`, `data.binding`. Entry'leri `$` ile başlar; `events.custom` bir ad listesi alır ([04](04-state-data-contract.md) §1). |
@@ -72,4 +83,4 @@ Kullanıcı şu soruları bilerek açık bıraktı. Language 1 onları karara ba
 3. **Localization stratejisi.** Mode'lar generic'tir: ayrılmış bir `locale` axis'i ve BCP 47 prefix fallback'i yoktur. Formatlama locale'i her zaman environment'tan gelir; çeviri metinleri bir `text` collection'ının mode'larında tutulabilir ([02](02-package.md) §8.7, [05](05-expressions-types-functions.md) §14.6).
 4. **Geliştirici tarafından gelen contract type'ları.** Geliştiricinin önce eklediği bir üye, result'u `any` olan bir taslak olarak girer ve yayınlanabilir: D4008 bir uyarıdır, tasarım alanları dinamik okur. Type'ların geliştirici tarafından gelmesi sonraki bir özelliktir ([04](04-state-data-contract.md) §11.4).
 5. **Package test dosyaları.** Language 1'de `tests/` ve `examples/` klasörleri yoktur (D6001) ve CLI'ın test komutu yoktur. Bir root'un editor'deki örnekleri `structure.example`'dan gelir; engine testleri Rust test suite'indedir ([02](02-package.md) §1, [09](09-engine-publish-security.md) §11).
-6. **Editor UX (geçici).** Komut seti, option set'leri, geçerlilik, history ve canvas yalıtımı normatiftir. Screen ve template başına page, etiket slug'ları, ikinci tıklamayla instance'ın içine girme gibi UX davranışları Desen Editor tasarlanana kadar geçicidir. Editor tasarımcının açıkça yazdığı bir satırı, özellikle bir instance override'ını, hiçbir zaman kendiliğinden silmez ([08](08-document-editor.md) §8.1).
+6. **Editor UX (geçici).** Komut seti, option set'leri, geçerlilik, history ve canvas yalıtımı normatiftir. Page ve bağımsız template çalışma alanlarının sunumu, etiket slug'ları, ikinci tıklamayla instance'ın içine girme gibi UX davranışları Desen Editor tasarlanana kadar geçicidir. Editor tasarımcının açıkça yazdığı bir satırı, özellikle bir instance override'ını, hiçbir zaman kendiliğinden silmez ([08](08-document-editor.md) §8.1).
