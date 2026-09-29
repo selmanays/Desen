@@ -195,7 +195,7 @@ impl Checker<'_> {
             }
             Node::Increment { target, by } => {
                 let ty = self.lvalue(target, cx);
-                let base = ty.non_optional();
+                let base = self.expand(&ty.non_optional());
                 match &base {
                     Type::Any => {}
                     Type::Number | Type::Length | Type::Angle => {

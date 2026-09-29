@@ -179,3 +179,63 @@ fn action_operands_reuse_nested_expression_forms_and_context_validation() {
     let incomplete = choose(&editor, &editor.begin_value(&line()).unwrap(), "<set>");
     assert!(editor.choose_value(&incomplete, &Pick::Value(Value::Number(2.0))).is_err());
 }
+
+#[test]
+fn increment_resolves_named_numeric_types_for_choices_and_execution() {
+    let files = [
+        ("package.dsn".into(), b"desen 1\n\npackage acme/named-actions\n  version: \"0.0.0\"\n  engine: \"1.0\"\n  entry: home\n".to_vec()),
+        ("types.dsn".into(), b"type Count = number\ntype Total = Count\ntype Distance = length\ntype Rotation = angle\ntype Delay = duration\ntype Instant = time\n".to_vec()),
+        ("pages/home.dsn".into(), b"page home\n\nthing home\n  structure.screen: true\n  state.local: { $count: Total = 1, $distance: Distance = 2, $rotation: Rotation = 3deg, $delay: Delay = 4ms, $instant: Instant = now() }\n\n  thing target\n".to_vec()),
+    ];
+    let (package, diagnostics) = parse_package(&files);
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    let editor = Editor::new(&package.unwrap());
+    assert!(editor.errors().is_empty(), "{:?}", editor.errors());
+    let canonical = "[increment $count by 5, increment $distance by 6, increment $rotation by 7deg, increment $delay by 8ms, increment $instant by 9ms]";
+    let checked = editor.apply(&Command::Set(line(), parse_value(&line().key, canonical).unwrap()));
+    assert!(checked.is_ok(), "numeric aliases are structural: {checked:?}");
+    let mut draft = editor.begin_value(&line()).unwrap();
+    draft = choose(&editor, &draft, "<list>");
+    for (target, ty, input_kind, amount) in [
+        ("$count", Type::Number, "<number>", "5"),
+        ("$distance", Type::Length, "<length>", "6"),
+        ("$rotation", Type::Angle, "<angle>", "7deg"),
+        ("$delay", Type::Duration, "<duration>", "8ms"),
+        ("$instant", Type::Duration, "<duration>", "9ms"),
+    ] {
+        draft = choose(&editor, &draft, "add item");
+        draft = choose(&editor, &draft, "<increment>");
+        draft = choose(&editor, &draft, target);
+        assert_eq!(draft.expected_type(), Some(&ty));
+        draft = input(&editor, &draft, input_kind, amount);
+    }
+    draft = choose(&editor, &draft, "finish");
+    let after = finish(&editor, &draft, canonical);
+    use desen_core::runtime::{Event, LaunchOptions, NoHost, Payload, Runtime, TaskKind};
+    let mut runtime = Runtime::new(after.document()).unwrap();
+    let mut host = NoHost;
+    runtime.launch(
+        &mut host,
+        LaunchOptions { seed: 7, time: 0.0, environment: test_host::environment(), storage: Vec::new() },
+    );
+    let target = runtime.find("screens/home.dsn#home/target").unwrap();
+    runtime.dispatch_event(
+        &mut host,
+        TaskKind::Input { activation: true },
+        1.0,
+        target,
+        &Event::ontology("interaction.pointer.click").unwrap(),
+        &Payload::none(),
+    );
+    let root = runtime.find("screens/home.dsn#home").unwrap();
+    for (name, expected) in [
+        ("count", Value::Number(6.0)),
+        ("distance", Value::Number(8.0)),
+        ("rotation", Value::Angle(10.0)),
+        ("delay", Value::Duration(12.0)),
+        ("instant", Value::Time(9.0)),
+    ] {
+        assert_eq!(runtime.state(&mut host, root, name), Some(expected));
+    }
+    assert!(runtime.take_diagnostics().is_empty());
+}
