@@ -9,8 +9,9 @@
 thing property-row
   layout.distribution.gap: 2
   layout.distribution.padding.vertical: 4
-  // $heldFor is the subject whose error or unstored text the row holds; none while it shows only the stored text
-  state.local: { $error: text?, $heldFor: text?, $text: text = $shown }
+  // $heldFor is the subject whose error or unstored text the row holds; none while it shows only the stored text. A row
+  // given a refusal when it mounts holds it, as a panel drawn with a refused row shows it.
+  state.local: { $error: text?, $heldFor: text? = $refusal == none ? none : $subject, $text: text = $shown }
   // a row still holding something of another subject starts over; a row that holds nothing runs no watcher on a new
   // subject, which keeps hundreds of rows within one task's follow-up budget
   logic.when($heldFor != none and $heldFor != $subject, changes): if event.value then [
@@ -44,7 +45,7 @@ thing property-row
     { name: empty, arguments: { key: "appearance.fill.color" } },
     { name: read-only, arguments: { key: "structure.template", readonly: true, shown: "true" } },
     { name: invalid, arguments: { key: "appearance.fill.color", shown: "#0D99FF" }, states: { "property-row@state.local:$error": "A color is `#` and 3, 4, 6 or 8 hex digits.", "property-row@state.local:$text": "#0D99FZ" } },
-    { name: refused, arguments: { key: "structure.template", refusal: "Only the root of a `templates/` file is a template.", subject: "screens/home.dsn#home/title" }, states: { "property-row@state.local:$heldFor": "screens/home.dsn#home/title", "property-row@state.local:$text": "true" } },
+    { name: refused, arguments: { key: "structure.template", refusal: "Only the root of a `templates/` file is a template.", subject: "screens/home.dsn#home/title" }, states: { "property-row@state.local:$text": "true" } },
     { name: name, arguments: { key: "Name", kind: name, shown: "title" } },
     { name: key, arguments: { form: ".<custom-event>", key: "events.on", kind: key } },
   ]
