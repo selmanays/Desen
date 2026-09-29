@@ -2,6 +2,14 @@
 
 Yaptığım hatalardan çıkan dersler: neyi neden yanlış anladığım ve doğrusunu söyleyen kaynak. En yeni ders en üsttedir.
 
+## 2026-09-29 — Şemadaki renk default’u mimariye uygun sanıldı
+
+**Ne oldu.** Property ilişkilerini incelerken border’ın varsayılan siyahını mevcut davranış olarak açıkladım, fakat bunun kurucunun tasarım ilkesiyle çeliştiğini baştan belirtmedim. Kurucu engine’in tasarlanmamış bir renk seçemeyeceğini yeniden söyledi.
+
+**Bulgu.** Bu yalnız dokümanda değil, schema → runtime çözümleme → çizim zincirinde var. Text, seçim ve scrollbar için de sabit renkler bulundu; [kanıtlar](property-relationships.md#border).
+
+**Ders.** Spec veya kodun mevcut davranışı, kurucunun mimari kararının yerine geçmez. Kurucu kapsamı netleştirdi: engine’de tasarım değeri tamamlayan hiçbir default olmayacak; nötr değer istisnası da yok. Kullanım kolaylığı ileride açık tanım üreten backend fonksiyonlarıyla sağlanacak. Template/token’dan gelen değerle engine’in ürettiğini aynı sayma; yalnız UI’da satır eklemeyi kapatarak çözülmüş sayma. [MVP2 öncesi rapor](engine-default-audit.md).
+
 ## 2026-09-29 — Çizilen Screen’in ortamı çalışan editöre bağlandı
 
 **Ne oldu.** Uydurma sabit boyutu kaldırırken canvas’ın kullanılabilir alanını çizilen Screen’in penceresi kabul ettim. Tarayıcı boyutu ve Properties paneli hem root `fill` ölçüsünü hem responsive koşullarını değiştiriyordu. Bunu doğrulayan testler de yanlış varsayımı koruyordu.

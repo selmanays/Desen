@@ -10,6 +10,8 @@ Her capability'nin runtime değeri okunabilir: `self.interaction.pointer.hovered
 
 Ontology evrenseldir. Bir senaryo mevcut capability'lerle kurulamıyorsa yeni bir tür ya da bir component'e özel capability eklenmez; ontology evrensel bir capability ile genişletilir. Ölçüt: bu ontology ile yapılan Desen Editor, tasarımcının yaratıcılığıyla kendisinden daha gelişmiş bir editor üretebilmeli. Senaryolar: [samples](samples/README.md).
 
+Tasarımcı kontrolleri için [property giriş sınıflandırması](property-controls.md), [tam parent–child kataloğu](property-catalog.md) ve [property ilişkileri incelemesi](property-relationships.md) bulunur. Bunlar mevcut şemayı ve önerilen arayüzü ayırır; aşağıdaki kavramsal ağaçtaki her başlık atanabilir bir property değildir.
+
 ```
 THING
 │

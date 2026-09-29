@@ -7,6 +7,8 @@ Son güncelleme: 2026-09-29 · Durum: S0, A1 (web), A2, A3 ve B1a tamam; macOS'u
 - **(A)** Uygulama backend'e sadece `bindings.json` ile bağlanır.
 - **(B)** Davranış kod yazmadan kurulur.
 
+**MVP2 öncesi düzeltme:** [Property giriş sınıflandırması](property-controls.md), [tam katalog](property-catalog.md), [property ilişkileri](property-relationships.md) ve [engine varsayılanları raporu](engine-default-audit.md) hazırlandı. Kurucunun kesin ilkesi: engine hiçbir eksik tasarım değerini varsayılanla tamamlayamaz; kapsam yalnız renk değildir. Mevcut schema/runtime/çizim yolları bu ilkeye uymuyor. Bunlar MVP2 kontrollerini uygulamadan önce düzeltilecek. İlerideki backend oluşturma fonksiyonları değerleri açıkça tanımlayarak tasarımcı işini kolaylaştıracak; bu kolaylık engine default’uyla sağlanmayacak. Bu tur yalnız rapordur; ürün kodu değişmedi.
+
 Ayrıntılı İngilizce plan ve inceleme yerel `.work/trial-*.md` dosyalarındadır.
 
 ## Deneme uygulaması: Tasks

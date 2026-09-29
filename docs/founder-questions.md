@@ -4,6 +4,16 @@ Kurucunun sorgulamasıyla ortaya çıkan önemli konular. Her soru neyi açığa
 
 Durumlar: **açık** (karar bekliyor), **karara bağlandı** (uygulanmadı), **uygulanıyor**, **kapandı**.
 
+## 2026-09-29 — Property tipleri, ilişkileri ve engine’in seçtiği renkler
+
+**İstek.** Kod değişmeden bütün property’ler boolean, tek/çoklu seçim, sayı, ölçü, renk ve diğer giriş türlerine ayrılmalı; parent–child grupları korunmalı. Birbirine bağlı alanlar da incelenmeli: border genişliği verilip boya tanımlanmadığında engine bunu yakalamalı, renk üretmemeli.
+
+**Kurucunun düzeltmesi.** Engine hiçbir eksik tasarım değerini varsayılanla tamamlayamaz; yalnız renk değil, bütün property’ler kapsamda. Nötr görünen değerler de otomatik istisna değildir. İlerideki backend fonksiyonları metin gibi yapıların değerlerini açıkça tanımlayarak oluşturmayı kolaylaştıracak. Bunu engine default’larıyla çözmek veya mevcut davranışı normalleştirmek mimariyi yanlış temsil eder.
+
+**Bulgu.** Mevcut schema tablosunda border/text/text stroke siyahı, seçim mavisi ve scrollbar grisi var. `runtime/props.rs` atanmamış leaf’i schema default’una çözüyor; `engine/style.rs` bu boyayla border kuruyor. `engine/draw.rs` içinde ayrıca sabit text/seçim/scrollbar renkleri var. Kodda bulunmaları mimariye uygun oldukları anlamına gelmiyor.
+
+**Durum.** Dokümanlar hazır: [giriş türleri](property-controls.md), [792 kaydın kataloğu](property-catalog.md), [ilişkiler](property-relationships.md), [engine varsayılanları raporu](engine-default-audit.md). 197 leaf/mode alanının ve ayrıca 68 readout’un none dışı default’u bulundu; kod içindeki ek fallback yolları da raporlandı. Kurucu bu hataların MVP2 öncesi düzeltilmesini istedi. Bu turda yalnız rapor hazırlandı; ürün kodu değiştirilmedi.
+
 ## 2026-09-29 — Dış pencere neden içerideki Screen’in ölçüsünü değiştiriyor?
 
 **Soru.** Tarayıcı yeniden boyutlandırılınca canvas’taki editör tasarımının Screen’i anlık değişiyor. Bu bir ortam sızıntısı değil mi? Düzeltmeler ilgili belgelerle eşzamanlı tutuluyor mu?
@@ -61,8 +71,8 @@ Editörün bütün arayüzü ve etkileşimi `.dsn` tasarımıyla kurulur. Ayrı 
 - Öneri: template isimli örneklerden oluşan bir liste tanımlar; her örnek parametre değerleri, iç state değerleri ve etkileşim hâlleri verir; template sayfası hepsini isimleriyle yan yana çizer (Figma varyantları gibi). `expand`'in scope'u bunları zaten alır (arguments, states, forced).
 - Önerilen sıra: bellekte düzenleme (E1, sürüyor) → `create` (sayfa ve template) → template örnekleri → B1b. Kabul testi: bir ajan editörün kendi ekranını dosyalara dokunmadan, sadece komutlar ve seçeneklerle yeniden kurar.
 
-**Durum.** Uygulanıyor; kalanlar kurucuyla yapılacak: canlı ajan koşusu, insan kısa koşusu ve görsel gözden geçirme. Soru MVP 1'in iki başarı ölçütü oldu ([mvp.md](mvp.md), Başarı ölçütü).
-- (a) Kendini kurma, zamanlama kapıları dışında, testle kanıtlandı ([mvp.md](mvp.md), Başarı ölçütü): betik yeni bir projeden, çalışan playground'da sadece girdilerle, editor'ün kendi package'ını yorumlar hariç byte byte kuruyor; kurulan editor aynı gezinip kendini aynı karelerle yeniden kuruyor. Değerler Desen metni olarak yazılıyor; seçerek kurma (B1b) MVP 2'de.
+**Durum (29 Eylül 2026).** Kurucu insan kısa koşusunun ve görsel kontrolün bütün maddelerini tamamladı, hata bildirmedi. Canlı ajan da boş projeden `tool-button`'ı örnekleriyle ve toolbar'ı üç instance'ıyla arayüzden kurdu. Sonuçlar [mvp1-human-run.md](mvp1-human-run.md)'de kayıtlıdır. Soru MVP 1'in iki başarı ölçütü oldu ([mvp.md](mvp.md), Başarı ölçütü).
+- (a) Tam editörün kendini kurması otomatik testlerle kanıtlandı; son Mac release ölçümlerinde zamanlama kapıları da geçti ([mvp.md](mvp.md), Başarı ölçütü): betik yeni bir projeden, çalışan playground'da sadece girdilerle, editor'ün kendi package'ını yorumlar hariç byte byte kuruyor; kurulan editor aynı gezinip kendini aynı karelerle yeniden kuruyor. Değerler Desen metni olarak yazılıyor; seçerek kurma (B1b) MVP 2'de.
 - (b) Template'ler isimli örneklerini yan yana gösteriyor, seçim çerçevesi bir template, Layers template'leri adlandırıyor ve çizilmeyeni soluk gösteriyor. Görsel liste [mvp1-human-run.md](mvp1-human-run.md)'dedir.
 
 ## 2026-09-28 — Canvas'a eklenenlerin durağan olduğunu sistem nereden biliyor?
