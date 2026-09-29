@@ -249,6 +249,8 @@ struct Direct {
     /// The semantics tree the diffs built; `None` where a test leaves the
     /// shell's side out.
     tree: Option<Tree>,
+    /// The codes of every runtime diagnostic the ticks reported, in order.
+    reported: Vec<String>,
 }
 
 const ROOT: &str = "screens/playground.dsn#playground";
@@ -287,17 +289,20 @@ impl Direct {
     }
 
     fn launch(archive: Vec<u8>, storage: Vec<([u8; 32], Vec<u8>)>) -> Direct {
+        Direct::launch_in(archive, storage, environment())
+    }
+
+    /// A launch in a window of the environment's size.
+    fn launch_in(
+        archive: Vec<u8>,
+        storage: Vec<([u8; 32], Vec<u8>)>,
+        environment: EnvironmentValues,
+    ) -> Direct {
         let mut engine = Engine::new();
         let load = desen_frame::Load { archive, hash: None, bindings: None };
         let reply = engine.send(Message { t: 1.0, body: MessageBody::Load(load) });
         assert!(matches!(reply, desen_core::engine::Reply::Load(ref r) if r.ok), "{reply:?}");
-        let launch = Launch {
-            seed: 0x5eed,
-            environment: environment(),
-            storage,
-            deep_link: None,
-            cursors: Vec::new(),
-        };
+        let launch = Launch { seed: 0x5eed, environment, storage, deep_link: None, cursors: Vec::new() };
         engine.send(Message { t: 2.0, body: MessageBody::Launch(launch) });
         let mut direct = Direct {
             engine,
@@ -307,6 +312,7 @@ impl Direct {
             next_id: 1,
             stored: std::collections::BTreeMap::new(),
             tree: Some(Tree::default()),
+            reported: Vec::new(),
         };
         direct.tick();
         direct
@@ -319,7 +325,9 @@ impl Direct {
         let errors: Vec<_> =
             out.diagnostics.iter().filter(|d| d.severity == desen_frame::Severity::Error).collect();
         assert!(errors.is_empty(), "runtime errors: {errors:#?}");
+        self.reported.extend(out.diagnostics.iter().map(|d| d.code.clone()));
         if let Some(frame) = &out.frame {
+            self.pixels.resize((frame.size.width * frame.size.height * 4) as usize, 0);
             self.renderer.render(frame, &mut self.pixels).unwrap();
         }
         for request in &out.requests {
@@ -446,7 +454,9 @@ impl Direct {
         let row = format!("{ROOT}/sidebar/layers-panel/layer{}", key(identity));
         let row = self.engine.find(&row).unwrap_or_else(|| panic!("no Layers row for {identity}"));
         let panel = self.engine.bounds(part(self, "sidebar/layers-panel")).expect("laid out");
-        let (top, bottom) = (panel.y, (panel.y + panel.height).min(f64::from(H)));
+        // The editor's root fills the window.
+        let window = self.engine.bounds(self.engine.find(ROOT).expect("the root")).expect("laid out");
+        let (top, bottom) = (panel.y, (panel.y + panel.height).min(window.height));
         for i in 0..60 {
             let b = self.engine.bounds(row).expect("laid out");
             if b.y >= top && b.y + b.height <= bottom {
@@ -3173,4 +3183,114 @@ fn playground_commit_times() {
         times[times.len() - 1],
     );
     assert!(median <= 50.0, "a commit takes {median:.2} ms, over 50 ms");
+}
+
+/// 07 §7.1, §7.5: the editor's own layout settles within LAYOUT_PASSES in
+/// every frame of a person's session with the playground page: a launch in
+/// a wide window, window resizes (the web shell's logical sizes are device
+/// pixels over the density, so fractional), ctrl+wheel zooms in and out at
+/// several points of the canvas, wheel and shift+wheel pans, selecting on
+/// the canvas and in Layers, and opening every page. No frame carries
+/// layout over to the next one (R7205), so none shows a stale layout.
+#[test]
+fn the_editors_layout_settles_in_every_frame() {
+    let mut wide = environment();
+    wide.viewport.width = 2400.0;
+    wide.viewport.height = 1300.0;
+    let mut p = Direct::launch_in(archive(), Vec::new(), wide.clone());
+    let mut carried = Vec::new();
+    let mut step = |p: &mut Direct, label: String| {
+        // The frames of the step, until nothing is due; a layout carried
+        // over asks for the next frame, so one that never settles asks for
+        // every frame.
+        let settled = (0..60).any(|_| {
+            let out = p.tick();
+            out.frame.is_none() && out.schedule.due.is_none() && !out.schedule.vsync
+        });
+        let count = p.reported.iter().filter(|code| *code == "R7205").count();
+        if count > 0 {
+            let settled = if settled { "" } else { ", and still carrying over" };
+            carried.push(format!("{label}: {count} frames{settled}"));
+        }
+        p.reported.clear();
+    };
+    step(&mut p, "launch".into());
+    let row = p.page_row("playground");
+    p.press(row);
+    step(&mut p, "open the playground page".into());
+    let wheel = |p: &mut Direct, (x, y): (f64, f64), delta: (f64, f64), modifiers: Modifiers| {
+        // A pause first, so each wheel begins a new wheel sequence
+        // (schema/03 S8).
+        p.t += desen_core::interaction::constants::WHEEL_SEQUENCE_GAP_MS;
+        p.input(InputKind::Wheel(desen_frame::WheelInput {
+            position: Point { x: x as f32, y: y as f32 },
+            delta: Point { x: delta.0 as f32, y: delta.1 as f32 },
+            unit: desen_frame::WheelUnit::Px,
+            modifiers,
+            source: desen_frame::WheelSource::Mouse,
+            phase: None,
+            momentum: false,
+        }));
+    };
+    let ctrl = Modifiers { ctrl: true, ..Modifiers::default() };
+    let shift = Modifiers { shift: true, ..Modifiers::default() };
+    // Zooms and pans at points spread over the canvas, as fractions of it.
+    let gestures = |p: &mut Direct, step: &mut dyn FnMut(&mut Direct, String), at: &str| {
+        let canvas = p.engine.bounds(part(p, "stage/workspace")).expect("laid out");
+        let point = |fx: f64, fy: f64| (canvas.x + canvas.width * fx, canvas.y + canvas.height * fy);
+        let zooms = [
+            ((0.62, 0.15), 23.0),
+            ((0.45, 0.4), -3.5),
+            ((0.5, 0.6), 7.4),
+            ((0.9, 0.1), 23.2),
+            ((0.05, 0.6), -33.5),
+            ((0.2, 0.2), -4.7),
+            ((0.15, 0.95), -16.0),
+            ((0.35, 0.22), -5.4),
+            ((0.7, 0.8), 120.0),
+            ((0.3, 0.5), -120.0),
+        ];
+        for ((fx, fy), dy) in zooms {
+            wheel(p, point(fx, fy), (0.0, dy), ctrl);
+            step(p, format!("{at}: ctrl+wheel {dy} at ({fx}, {fy}) of the canvas"));
+        }
+        for (delta, modifiers) in [
+            ((0.0, 240.0), Modifiers::default()),
+            ((0.0, -400.0), shift),
+            ((-90.0, 60.0), Modifiers::default()),
+        ] {
+            wheel(p, point(0.5, 0.5), delta, modifiers);
+            step(p, format!("{at}: pan {delta:?}"));
+        }
+    };
+    gestures(&mut p, &mut step, "wide window");
+    for (width, height) in [(1919.5, 1079.5), (2559.5, 1339.0), (1163.636, 605.909), (2400.0, 1300.0)] {
+        p.t += 1.0;
+        let mut viewport = wide.viewport;
+        (viewport.width, viewport.height) = (width, height);
+        let update = desen_frame::EnvironmentUpdate { viewport: Some(viewport), ..Default::default() };
+        p.engine.send(Message { t: p.t, body: MessageBody::Environment(update) });
+        step(&mut p, format!("window resized to {width} × {height}"));
+        gestures(&mut p, &mut step, &format!("{width} × {height}"));
+    }
+    // Selecting on the canvas and in Layers, then zooming around the frame.
+    let drawn = p.drawn(EMPTY, &node("sidebar/layers-panel/title"));
+    p.press(drawn);
+    step(&mut p, "select on the canvas".into());
+    gestures(&mut p, &mut step, "selected on the canvas");
+    let row = p.layer_row(&thing("stage/toolbar"));
+    p.press(row);
+    step(&mut p, "select in Layers".into());
+    gestures(&mut p, &mut step, "selected in Layers");
+    let pages: Vec<String> = page_rows(&p)
+        .into_iter()
+        .map(|(file, _)| file.rsplit('/').next().unwrap().trim_end_matches(".dsn").to_string())
+        .collect();
+    for page in pages {
+        let row = p.page_row(&page);
+        p.press(row);
+        step(&mut p, format!("open {page}"));
+        gestures(&mut p, &mut step, &page);
+    }
+    assert!(carried.is_empty(), "frames carried layout over (R7205):\n{}", carried.join("\n"));
 }
