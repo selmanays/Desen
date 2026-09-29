@@ -6,7 +6,12 @@ thing page-item
   events.custom: [press, remove]
   structure.template: true
   structure.parameters: { $current: boolean = false, $label: text, $removable: boolean = false }
-  structure.example: { label: "screens/home.dsn" }
+  // a page, the open one, and the open one asking once more before it is deleted
+  structure.example: [
+    { name: page, arguments: { label: "screens/home.dsn" } },
+    { name: current, arguments: { current: true, label: "templates/card.dsn", removable: true } },
+    { name: deleting, arguments: { current: true, label: "templates/card.dsn", removable: true }, states: { "page-item/remove@state.local:$asking": true } },
+  ]
 
   thing name
     geometry.size.width: fill

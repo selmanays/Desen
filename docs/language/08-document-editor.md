@@ -650,7 +650,7 @@ Mount edilmiş bir thing'in runtime identity'si belge identity'sini genişletir.
 4. **Düzenlenen node ve dosya.** Seçili bir canvas node'unun düzenlenen node'u `source`'udur: onu tanımlayan belge thing'i. Seçili bir belge thing'inin düzenlenen node'u kendisidir. Düzenlenen dosya, düzenlenen node'un dosyasıdır; seçim yokken açık page'in dosyasıdır. Template içi bir node'u düzenlemek template dosyasını değiştirir ve değişiklik o template'in bütün instance'larına yansır.
 
    Bir page'in bütün örnekleri aynı belge thing'lerinden çizilir; bir canvas node'unun `source`'u örneği taşımaz. Bu yüzden hangi örnekte seçilirse seçilsin düzenlenen node aynıdır ve bir satırı değiştirmek her örneğe yansır. Örneklerin kendisi root'un `structure.example` satırının değeridir ve o satırla düzenlenir.
-5. **Seçimin korunması.** Bir thing'i seçmek, onun açık page'deki ilk canvas node'unu (§8.5 `select.target` sırasıyla, yani ilk örnekte), yoksa belge thing'ini seçmektir. Seçim her komuttan sonra şöyle güncellenir:
+5. **Seçimin korunması.** Bir thing'i seçmek, onun açık page'deki ilk canvas node'unu (§8.5 `select.target` sırasıyla, yani onu çizen ilk örnekte), yoksa belge thing'ini seçmektir. Seçim her komuttan sonra şöyle güncellenir:
    - `add` yeni thing'i seçer; canvas node'u olmayan bir parent'ın içine eklenen thing bu yüzden belge thing'i olarak seçilir;
    - komut seçili node'un ya da bir ancestor'ının identity'sini değiştirirse (`rename`, `move`) seçim aynı node'u yeni identity'siyle izler;
    - seçili canvas node'u artık yoksa, örneğin `structure.each` source'u editor'de boşaldığı, thing copy'lere ayrıldığı ya da bir ancestor'ın `existence.mounted`'ı false olduğu için, `source`'u olan thing seçilir;
@@ -1052,7 +1052,7 @@ thing node-view
 1. Canvas açık page'i `examples(document, page)`'in her elemanı için bir `expand` ile çizer ([05](05-expressions-types-functions.md) §15.9); eleman `scope.example`'dır.
 2. Root'lar örnek sırasıyla soldan sağa, üstleri hizalı ve aralarında sabit bir boşlukla dizilir. Her root §9.3 madde 6'daki gibi doğrudan çizilir; root'ların arasında ve çevresinde editöre ait bir kutu yoktur. Yerleşim canvas yüzeyinin kendi yerleşimidir; root'ları taşımak ve bir page'de birden çok üst düzey thing sonraki bir karardır.
 3. Adı olan her örneğin adı, root'unun sol üst köşesinin hemen üstünde, seçim çerçevesi gibi editörün bir işaretidir: tasarımın bir thing'i değildir, isabet almaz, seçilmez, Layers'ta ve Properties'te görünmez, root'un yerleşimini ve boyutunu değiştirmez.
-4. İsabet ve seçim §9.4'teki gibidir: bir örneğin node'una tıklamak onu o örnekte seçer ve çerçeve sadece o node'un etrafındadır. Layers page dosyasının belge ağacını bir kez gösterir; bir satıra basmak thing'in ilk örnekteki canvas node'unu seçer (§8.2 madde 5).
+4. İsabet ve seçim §9.4'teki gibidir: bir örneğin node'una tıklamak onu o örnekte seçer ve çerçeve sadece o node'un etrafındadır. Layers page dosyasının belge ağacını bir kez gösterir; bir satıra basmak thing'in onu çizen ilk örnekteki canvas node'unu seçer (§8.2 madde 5).
 
 ---
 

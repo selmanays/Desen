@@ -16,4 +16,7 @@ thing tool-button
   accessibility.state.pressed: $active
   structure.template: true
   structure.parameters: { $active: boolean = false, $label: text }
-  structure.example: { label: "Select" }
+  structure.example: [
+    { name: inactive, arguments: { label: "Add" } },
+    { name: active, arguments: { active: true, label: "Select" } },
+  ]

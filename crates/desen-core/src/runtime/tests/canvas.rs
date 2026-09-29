@@ -163,6 +163,10 @@ fn every_diagnostic(root: &Value) -> Vec<String> {
 
 const PLAYGROUND: &str = "screens/playground.dsn#playground";
 
+/// The playground's root as a canvas draws its main example, `empty`: its
+/// identity carries the example's name (08 §6.2 item 2).
+const EMPTY: &str = "screens/playground.dsn#playground[empty]";
+
 fn text(value: &str) -> Value {
     Value::text(value)
 }
@@ -178,7 +182,7 @@ fn copies(root: &Value, prefix: &str) -> Vec<Value> {
 /// The scope with the playground's own document in its `$document`: no
 /// canvas opens a project itself (08 §9.1 item 3), so a test gives it one.
 fn opened() -> Scope {
-    Scope { states: vec![(format!("{PLAYGROUND}@state.local:$document"), playground())], ..scope() }
+    Scope { states: vec![(format!("{EMPTY}@state.local:$document"), playground())], ..scope() }
 }
 
 /// Opening a project is an act of the running editor (08 §8.11), and
@@ -192,9 +196,9 @@ fn the_playground_on_a_canvas_opens_no_project() {
     let root = expand(&playground(), "playground", &scope());
     assert_eq!(every_diagnostic(&root), Vec::<String>::new());
     for rows in ["sidebar/pages-panel/page[", "sidebar/layers-panel/layer[", "stage/workspace/board["] {
-        assert!(copies(&root, &format!("{PLAYGROUND}/{rows}")).is_empty(), "no {rows}…]");
+        assert!(copies(&root, &format!("{EMPTY}/{rows}")).is_empty(), "no {rows}…]");
     }
-    let select = node(&root, &format!("{PLAYGROUND}/stage/toolbar/select"));
+    let select = node(&root, &format!("{EMPTY}/stage/toolbar/select"));
     assert_eq!(property(&select, "content.text.value"), Some(text("Select")));
 }
 
@@ -208,13 +212,13 @@ fn the_playground_screen_expands() {
     assert_eq!(field(&root, "source"), text(PLAYGROUND));
     assert_eq!(field(&root, "template"), Value::None);
     // The toolbar's `tool-button` instance.
-    let select = node(&root, &format!("{PLAYGROUND}/stage/toolbar/select"));
+    let select = node(&root, &format!("{EMPTY}/stage/toolbar/select"));
     assert_eq!(field(&select, "template"), text("tool-button"));
     assert_eq!(property(&select, "content.text.value"), Some(text("Select")));
     assert_eq!(property(&select, "accessibility.state.pressed"), Some(Value::Boolean(true)));
     // A page row per screen and template of its own document, by name, the
     // entry screen open.
-    let pages = copies(&root, &format!("{PLAYGROUND}/sidebar/pages-panel/page["));
+    let pages = copies(&root, &format!("{EMPTY}/sidebar/pages-panel/page["));
     let names: Vec<Value> = pages.iter().map(|n| node(&root, &format!("{}/.name", id(n)))).collect();
     let labels: Vec<Option<Value>> = names.iter().map(|n| property(n, "content.text.value")).collect();
     assert_eq!(labels.len(), 8);
@@ -225,40 +229,43 @@ fn the_playground_screen_expands() {
     assert_eq!(property(&names[0], "accessibility.state.current"), Some(Value::Boolean(false)));
     // Nothing is selected: the Properties panel is not mounted and has
     // neither properties nor children.
-    let panel = node(&root, &format!("{PLAYGROUND}/properties-panel"));
+    let panel = node(&root, &format!("{EMPTY}/properties-panel"));
     assert_eq!(field(&panel, "mounted"), Value::Boolean(false));
     assert!(children(&panel).is_empty());
     assert_eq!(field(&panel, "properties"), Value::record(Record::new()));
     // The board draws the open page, the playground again, from a nested
-    // `expand`: its id is that canvas's root, whose own `fill` fills the
-    // drawn canvas's content box (08 §9.3 item 6).
-    let boards = copies(&root, &format!("{PLAYGROUND}/stage/workspace/board["));
-    assert_eq!(boards.len(), 1);
-    assert_eq!(property(&boards[0], "identity.id"), Some(text(PLAYGROUND)));
-    assert_eq!(field(&boards[0], "template"), text("node-view"));
-    assert_eq!(property(&boards[0], "geometry.size.width"), Some(Value::symbol("fill")));
-    assert_eq!(property(&boards[0], "geometry.size.height"), Some(Value::symbol("fill")));
+    // `expand` for each of its examples: each id is that canvas's root,
+    // whose own `fill` fills the drawn canvas's content box (08 §9.3 item
+    // 6, §9.5).
+    let boards = copies(&root, &format!("{EMPTY}/stage/workspace/board["));
+    let ids: Vec<Option<Value>> = boards.iter().map(|b| property(b, "identity.id")).collect();
+    assert_eq!(ids, [Some(text(EMPTY)), Some(text(&format!("{PLAYGROUND}[in-use]")))]);
+    for board in &boards {
+        assert_eq!(field(board, "template"), text("node-view"));
+        assert_eq!(property(board, "geometry.size.width"), Some(Value::symbol("fill")));
+        assert_eq!(property(board, "geometry.size.height"), Some(Value::symbol("fill")));
+    }
     // Groups open into their leaves.
-    let sidebar = node(&root, &format!("{PLAYGROUND}/sidebar/pages-panel"));
+    let sidebar = node(&root, &format!("{EMPTY}/sidebar/pages-panel"));
     assert_eq!(property(&sidebar, "layout.distribution.padding.start"), Some(Value::Number(8.0)));
     assert_eq!(property(&sidebar, "layout.distribution.padding"), None);
 }
 
-/// 08 §8.2 item 1, 03 §6: each template opens alone, from its
-/// `structure.example`.
+/// 08 §8.2 item 1, 03 §6: each template opens alone, from its main
+/// example, whose name is its root's step (08 §6.2 item 2).
 #[test]
 fn each_playground_template_expands_from_its_example() {
     let document = playground();
-    for (template, child, path, value) in [
-        ("page-item", Some("name"), "content.text.value", text("screens/home.dsn")),
-        ("layer-row", None, "content.text.value", text("thing-1")),
-        ("property-row", Some("name"), "content.text.value", text("appearance.fill.color")),
-        ("tool-button", None, "content.text.value", text("Select")),
-        ("node-view", None, "identity.id", text("example")),
+    for (template, step, child, path, value) in [
+        ("page-item", "[page]", Some("name"), "content.text.value", text("screens/home.dsn")),
+        ("layer-row", "[thing]", Some("name"), "content.text.value", text("sidebar")),
+        ("property-row", "[written]", Some("name"), "content.text.value", text("appearance.fill.color")),
+        ("tool-button", "[inactive]", None, "content.text.value", text("Add")),
+        ("node-view", "", None, "identity.id", text("example")),
     ] {
         let root = expand(&document, template, &scope());
         assert_eq!(every_diagnostic(&root), Vec::<String>::new(), "{template}");
-        let identity = format!("templates/{template}.dsn#{template}");
+        let identity = format!("templates/{template}.dsn#{template}{step}");
         assert_eq!(id(&root), identity);
         assert_eq!(field(&root, "mounted"), Value::Boolean(true), "{template}");
         let at = match child {
@@ -275,11 +282,74 @@ fn each_playground_template_expands_from_its_example() {
     );
 }
 
+/// 03 §6, 08 §9.5: every page of the playground names the states a
+/// designer needs to see as examples, in this order, and each one draws
+/// without a diagnostic. The node-view keeps its one unnamed example: its
+/// recursive instance draws each node once.
+#[test]
+fn every_playground_page_draws_each_of_its_examples() {
+    let document = playground();
+    for (page, names) in [
+        ("layer-row", &["thing", "selected", "nested", "instance", "undrawn"][..]),
+        ("node-view", &[][..]),
+        ("page-item", &["page", "current", "deleting"][..]),
+        ("playground", &["empty", "in-use"][..]),
+        ("property-row", &["written", "empty", "read-only", "invalid", "refused", "name", "key"][..]),
+        ("selection-mark", &["frame", "point"][..]),
+        ("tool-button", &["inactive", "active"][..]),
+    ] {
+        let (examples, _) = crate::runtime::canvas::examples(&document, page).unwrap();
+        let expected: Vec<Value> = if names.is_empty() {
+            vec![Value::None]
+        } else {
+            names.iter().map(|n| Value::symbol(n)).collect()
+        };
+        assert_eq!(examples, Value::list(expected), "{page}");
+        for name in names {
+            let root = expand(&document, page, &Scope { example: Some(name), ..scope() });
+            assert_eq!(every_diagnostic(&root), Vec::<String>::new(), "{page}[{name}]");
+            assert!(id(&root).ends_with(&format!("#{page}[{name}]")), "{}", id(&root));
+        }
+    }
+}
+
+/// 03 §6 item 5: the property-row page shows what the editor says, not
+/// made-up text. `invalid` holds its text and the first error `check-value`
+/// gives for it; `refused` holds its text and the reason `run-command`
+/// gives for it on a thing that is not a template file's root, as the
+/// playground shows it (its first diagnostic's message). Both show it in
+/// red under a red field.
+#[test]
+fn the_property_row_examples_hold_the_editors_own_messages() {
+    let document = playground();
+    let checked = crate::check::check_value("appearance.fill.color", "#0D99FZ");
+    let error = checked.diagnostics.iter().find(|d| d.is_error()).unwrap().message.clone();
+    let command = record(&[
+        ("op", Value::symbol("set")),
+        ("target", text(&format!("{PLAYGROUND}/sidebar@structure.template"))),
+        ("value", Value::Boolean(true)),
+    ]);
+    let (done, _) = crate::editor::run_command(&document, &command, None, None).unwrap();
+    assert_ne!(field(&done, "refusal"), Value::None);
+    let refusal = field(&items(&field(&done, "diagnostics"))[0], "message");
+    let red = Value::Color(crate::value::Color { r: 0xF2, g: 0x48, b: 0x22, a: 255 });
+    for (name, shown, message) in [("invalid", "#0D99FZ", text(&error)), ("refused", "true", refusal)] {
+        let root = expand(&document, "property-row", &Scope { example: Some(name), ..scope() });
+        let at =
+            |child: &str| node(&root, &format!("templates/property-row.dsn#property-row[{name}]/{child}"));
+        assert_eq!(property(&at("field"), "input.value"), Some(text(shown)), "{name}");
+        assert_eq!(property(&at("field"), "appearance.border.color"), Some(red.clone()), "{name}");
+        assert_eq!(field(&at("error"), "mounted"), Value::Boolean(true), "{name}");
+        assert_eq!(property(&at("error"), "content.text.value"), Some(message), "{name}");
+    }
+}
+
 /// 08 §6.2, §9.2: node ids are the runtime identities the engine gives the
-/// same things when it runs the package. The running playground opens its
-/// own package when it mounts, which a canvas never does; given that
-/// document in its state, the canvas mounts the same things, down to the
-/// editor its board draws, which opens none in either.
+/// same things when it runs the package, the drawn root's example step
+/// aside. The running playground opens its own package when it mounts,
+/// which a canvas never does; given that document in its state, the canvas
+/// mounts the same things, down to the editor its board draws once for
+/// each example.
 #[test]
 fn node_ids_are_the_runtime_identities() {
     let dir = repo("playground.desen");
@@ -291,13 +361,20 @@ fn node_ids_are_the_runtime_identities() {
     let root = expand(&playground(), "playground", &opened());
     let mounted: Vec<String> =
         all(&root).iter().filter(|n| field(n, "mounted") == Value::Boolean(true)).map(id).collect();
-    assert_eq!(mounted, running);
-    // The board's copy draws the page's root and a thing under it draws
-    // each other mounted node of the page as a canvas opens it.
-    let board = format!("{PLAYGROUND}/stage/workspace/board[\"screens%2Fplayground.dsn%23playground\"]/");
-    let drawn = mounted.iter().filter(|id| id.starts_with(&board)).count();
-    let page = expand(&playground(), "playground", &scope());
-    assert_eq!(drawn + 1, all(&page).iter().filter(|n| field(n, "mounted") == Value::Boolean(true)).count());
+    let stepless: Vec<String> =
+        mounted.iter().map(|id| format!("{PLAYGROUND}{}", id.strip_prefix(EMPTY).unwrap())).collect();
+    assert_eq!(stepless, running);
+    // Each of the board's copies draws the root of one example and a thing
+    // under it each other mounted node of that example as a canvas opens
+    // it.
+    for example in ["empty", "in-use"] {
+        let key = format!("[\"screens%2Fplayground.dsn%23playground%5B{example}%5D\"]");
+        let board = format!("{EMPTY}/stage/workspace/board{key}/");
+        let drawn = mounted.iter().filter(|id| id.starts_with(&board)).count();
+        let page = expand(&playground(), "playground", &Scope { example: Some(example), ..scope() });
+        let nodes = all(&page).iter().filter(|n| field(n, "mounted") == Value::Boolean(true)).count();
+        assert_eq!(drawn + 1, nodes, "{example}");
+    }
 }
 
 /// The same document, root and scope give the same node; the second call
@@ -425,7 +502,7 @@ fn sources_take_their_samples() {
 fn scope_arguments_come_before_the_example() {
     let arguments = Scope { arguments: vec![("label", text("Drafts"))], ..scope() };
     let root = expand(&playground(), "page-item", &arguments);
-    let name = node(&root, "templates/page-item.dsn#page-item/name");
+    let name = node(&root, "templates/page-item.dsn#page-item[page]/name");
     assert_eq!(property(&name, "content.text.value"), Some(text("Drafts")));
 }
 
@@ -608,29 +685,31 @@ fn scope_states_give_locals_their_values() {
         record(&[("id", text(&format!("{PLAYGROUND}/sidebar"))), ("canvas", Value::Boolean(false))]);
     let mut states = opened();
     states.states.extend([
-        (format!("{PLAYGROUND}@state.local:$page"), text("templates/tool-button.dsn")),
-        (format!("{PLAYGROUND}@state.local:$selection"), selected),
+        (format!("{EMPTY}@state.local:$page"), text("templates/tool-button.dsn")),
+        (format!("{EMPTY}@state.local:$selection"), selected),
     ]);
     let root = expand(&playground(), "playground", &states);
     assert_eq!(every_diagnostic(&root), Vec::<String>::new());
-    let page = node(&root, &format!("{PLAYGROUND}/sidebar/pages-panel/page[\"tool-button\"]/.name"));
+    let page = node(&root, &format!("{EMPTY}/sidebar/pages-panel/page[\"tool-button\"]/.name"));
     assert_eq!(property(&page, "accessibility.state.current"), Some(Value::Boolean(true)));
     let board = node(
         &root,
-        &format!("{PLAYGROUND}/stage/workspace/board[\"templates%2Ftool-button.dsn%23tool-button\"]"),
+        &format!(
+            "{EMPTY}/stage/workspace/board[\"templates%2Ftool-button.dsn%23tool-button%5Binactive%5D\"]"
+        ),
     );
-    assert_eq!(property(&board, "content.text.value"), Some(text("Select")));
-    let panel = node(&root, &format!("{PLAYGROUND}/properties-panel"));
+    assert_eq!(property(&board, "content.text.value"), Some(text("Add")));
+    let panel = node(&root, &format!("{EMPTY}/properties-panel"));
     assert_eq!(field(&panel, "mounted"), Value::Boolean(true));
     // One row per assignable entry of the engine's `data.schema`.
-    assert!(copies(&root, &format!("{PLAYGROUND}/properties-panel/row[")).len() > 100);
+    assert!(copies(&root, &format!("{EMPTY}/properties-panel/row[")).len() > 100);
     // A value that does not fit the local's type is reported and the
     // default is used.
     let mut wrong = opened();
-    wrong.states.push((format!("{PLAYGROUND}@state.local:$page"), Value::Number(3.0)));
+    wrong.states.push((format!("{EMPTY}@state.local:$page"), Value::Number(3.0)));
     let root = expand(&playground(), "playground", &wrong);
     assert!(diagnostics(&root).iter().any(|d| d.starts_with("R7006")), "{:?}", diagnostics(&root));
-    let page = node(&root, &format!("{PLAYGROUND}/sidebar/pages-panel/page[\"playground\"]/.name"));
+    let page = node(&root, &format!("{EMPTY}/sidebar/pages-panel/page[\"playground\"]/.name"));
     assert_eq!(property(&page, "accessibility.state.current"), Some(Value::Boolean(true)));
 }
 
