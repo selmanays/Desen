@@ -1615,3 +1615,13 @@ fn a_form_an_unresolved_argument_leaves_open_is_not_chosen() {
     assert_eq!(form("geometry.size.width"), None);
     assert!(form("geometry.size.height").is_some());
 }
+
+#[test]
+fn an_absent_focusable_value_does_not_imply_an_accessible_focus_target() {
+    clean_home("  input.value: \"displayed\"\n  input.type: line\n  input.editable: true\n");
+    clean_home("  input.type: line\n  input.editable: false\n  interaction.focus.focusable: auto\n");
+    clean_home(
+        "  state.local: { $editable = true }\n  input.type: line\n  input.editable: $editable\n  interaction.focus.focusable: auto\n  content.text.value: \"Field\"\n  interaction.pointer.click: toggle $editable\n",
+    );
+    expect_home("D5002", "  input.type: line\n  input.editable: true\n  interaction.focus.focusable: auto\n");
+}

@@ -818,7 +818,7 @@ Bir key press'inin built-in'leri handler'lardan sonra, hiçbir handler `prevent`
 ### 7.1 Focusable olmak
 
 1. Pencere başına en fazla bir thing odaklıdır. Embedded package'lar [08](08-document-editor.md)'dedir.
-2. Bir thing'in focusable olup olmadığı çözülmüş `interaction.focus.focusable`'dır ([schema/03](schema/03-interaction-input.md)).
+2. Bir thing yalnız effective `interaction.focus.focusable` true olduğunda focus alabilir ([schema/03](schema/03-interaction-input.md)). Atanmamış değer raw ve effective okumada `none` kalır; text input da olsa focus sağlamaz. Yalnız açıkça çözülmüş `auto`, `input.editable` true olan text input'ta true, diğerlerinde false olur; raw okuma `auto` kalır.
 3. Şu thing'ler hiçbir zaman focusable değildir: disabled; etkin olarak görünmez; unmount olmuş ya da exit eden; top layer'ın altındaki bir layer'da ya da örtülmüş bir destination'da olan.
 4. Link run'ları focus durağıdır (§7.9).
 
@@ -863,7 +863,7 @@ Autofocus, `focus` action'ları, `focused` değişiklikleri ve assistive focus i
    - bir thing değeri: o thing;
    - `skip`: sonraki fallback'e geçer;
    - gitmiş ya da focusable olmayan bir target atlanır. `none` veren bir ifade başarısız bir satırdır; default uygulanır.
-3. **Focus kaybı.** Odaklı thing focusable olmayı bıraktığında (unmount, gizlenme, disabled, örtülme, exit ya da `focusable`'ın false olması) ya da bir scope madde 1'deki gibi kapandığında focus kaybolur. İlk uyan kural uygulanır:
+3. **Focus kaybı.** Odaklı thing focusable olmayı bıraktığında (unmount, gizlenme, disabled, örtülme, exit ya da `focusable`'ın false veya atanmamış olması) ya da bir scope madde 1'deki gibi kapandığında focus kaybolur. İlk uyan kural uygulanır:
    1. focus içindeyken kapanan en dıştaki scope'un restore target'ı;
    2. focus'u kaybeden thing'in en yakın focusable atası;
    3. hiçbir yer. Tuşlar o zaman top layer'ın root'una gider.

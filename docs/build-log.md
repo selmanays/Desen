@@ -4,6 +4,10 @@ MVP'nin inşası sırasında yapılanların kısa kaydı. En yeni kayıt en üst
 
 ## 2026-09-30
 
+**02:51 — Yazılmamış focusable kararının kaldırılması.**
+- `focusable` yoksa ham ve etkili değer atanmamış kalır; yalnız tasarımın açık `auto` seçimi editable text koşuluna göre çözülür. Statik erişilebilirlik denetimi dinamik bir input türünü uydurmaz.
+- Root ajanı sekiz hata türünü bağımsız inceledi; üç regresyon önceki tabanda kırıldı, güncel core ve örnek kontrolleri geçti. Toplu kapı `/tmp/desen-gate-review-fixes-final.log` içinde geçti; genel süre ölçümleri son toplu aşamada.
+
 **02:50 — Optional gözlemlerin ortak checker tipi.**
 - Henüz ölçülmemiş 25 gözlem runtime ve canvas ile aynı optional type'ı taşır. Checker boş boolean için bir yön seçmez; tasarım karşılaştırmayı veya `??` dalını açıkça kurar. macOS örneğinin yazılmamış visible kısıtı `!= false` ile düzeltilir.
 - Root ajanı sekiz hata türünü bağımsız inceledi ve onayladı. Üç yeni regresyon eski tabanda assertion ile kırıldı; readout, katalog ve schema kontrolleri geçti.

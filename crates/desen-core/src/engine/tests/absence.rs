@@ -108,3 +108,50 @@ fn an_unsupported_font_is_reported_instead_of_substituting_sans() {
     assert!(out.diagnostics.iter().any(|d| d.code == "R7403" && d.message.contains("content.text.font")));
     assert!(frame_parts(&out).iter().all(|p| !matches!(p, PartKind::Text(_))));
 }
+
+#[test]
+fn an_absent_focusable_value_never_opts_an_input_into_focus() {
+    let (mut engine, out) = design(
+        r##"thing app
+  geometry.size: 100
+  layout.flow: vertical
+  layout.distribution.alignment: start
+  layout.distribution.justification: start
+  layout.distribution.distribution: packed
+  state.local: { $permission: (boolean | auto)? }
+  interaction.keyboard.key("F6", press): set $permission = auto
+  interaction.keyboard.key("F7", press): set $permission = none
+
+  thing field
+    geometry.size: 80
+    input.type: line
+    input.value: "Text"
+    input.editable: true
+    input.keyboard-type: default
+    input.caret.width: 1
+    input.caret.color: #000000
+    interaction.focus.focusable: $permission
+    accessibility.label: "Field"
+    content.text.font: sans
+    content.text.weight: 400
+    content.text.size: 14
+    content.text.alignment: start
+    content.text.vertical-alignment: top
+    content.text.wrapping: off
+    content.text.overflow: visible
+    content.text.fill: #000000
+"##,
+    );
+    assert!(out.diagnostics.is_empty(), "{:?}", out.diagnostics);
+    engine.send(key(3.0, 1, "Tab", false));
+    tick(&mut engine, 4.0);
+    assert_eq!(engine.focused(), None, "absence is not auto even on an editable input");
+    engine.send(key(5.0, 2, "F6", false));
+    tick(&mut engine, 6.0);
+    engine.send(key(7.0, 3, "Tab", false));
+    tick(&mut engine, 8.0);
+    assert_eq!(engine.focused(), engine.find("screens/app.dsn#app/field"));
+    engine.send(key(9.0, 4, "F7", false));
+    tick(&mut engine, 10.0);
+    assert_eq!(engine.focused(), None, "removing the authored permission ends focus");
+}

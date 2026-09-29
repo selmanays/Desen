@@ -651,16 +651,18 @@ fn compute_effective(cx: &mut Cx<'_>, g: &mut G, thing: ThingRef, leaf: Leaf) ->
             Value::Boolean(truthy(&own) || scroller)
         }
         FOCUSABLE => {
-            let enabled = effective(cx, g, thing, ENABLED)? != Value::Boolean(false);
-            let visible = effective(cx, g, thing, VISIBLE)? != Value::Boolean(false);
-            Value::Boolean(
-                enabled
-                    && visible
-                    && match own {
-                        Value::Boolean(b) => b,
-                        _ => text_input(cx, g, thing)?,
-                    },
-            )
+            let wanted = match &own {
+                Value::Boolean(b) => Some(*b),
+                Value::Symbol(name) if &**name == "auto" => Some(text_input(cx, g, thing)?),
+                _ => None,
+            };
+            if let Some(wanted) = wanted {
+                let enabled = effective(cx, g, thing, ENABLED)? != Value::Boolean(false);
+                let visible = effective(cx, g, thing, VISIBLE)? != Value::Boolean(false);
+                Value::Boolean(wanted && enabled && visible)
+            } else {
+                own
+            }
         }
         CURSOR => {
             if !matches!(&own, Value::Symbol(s) if &**s == "auto") {

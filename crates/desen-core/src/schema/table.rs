@@ -9138,7 +9138,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 1,
-        meaning: "Effective value: whether the thing can take focus now. `auto` is true for a text input whose `input.editable` is true, false for others. Never focusable: a thing that is disabled, invisible, unmounted or playing its exit, and a thing in a layer below the top layer.",
+        meaning: "Effective value: whether the thing can take focus now. An unassigned value stays `none` in both raw and effective reads and does not opt into focus. Only an explicitly resolved `auto` is true for a text input whose `input.editable` is true, false for others; its raw value remains `auto`. Never focusable: a thing that is disabled, invisible, unmounted or playing its exit, and a thing in a layer below the top layer.",
     },
     SchemaEntry {
         path: "interaction.focus.autofocus",

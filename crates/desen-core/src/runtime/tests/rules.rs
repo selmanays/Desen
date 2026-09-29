@@ -610,10 +610,7 @@ fn a_two_way_input_value_takes_built_in_writes() {
     assert_eq!(h.leaf(free, "input.value"), Value::text("typed"));
     assert_eq!(h.leaf(one, "input.value"), Value::text("fixed"));
     assert_eq!(h.leaf(free, "interaction.focus.focusable"), Value::None);
-    assert_eq!(
-        h.rt.effective(&mut *h.host, free, leaf!("interaction.focus.focusable")),
-        Value::Boolean(true)
-    );
+    assert_eq!(h.rt.effective(&mut *h.host, free, leaf!("interaction.focus.focusable")), Value::None);
     assert_eq!(h.rt.effective(&mut *h.host, free, leaf!("interaction.cursor")), Value::symbol("i-beam"));
 }
 
@@ -1956,4 +1953,25 @@ fn diagnostics_carry_runtime_identities_and_source_files() {
     assert_eq!(d.file, "templates/t.dsn");
     assert_eq!(d.identity.as_deref(), Some("screens/s.dsn#s/x[2]/.inner"));
     assert_eq!(d.task, None, "a read outside a task");
+}
+
+#[test]
+fn an_absent_focusable_value_stays_absent_in_effective_reads() {
+    for (source, raw, effective) in [
+        ("", Value::None, Value::None),
+        (" = auto", Value::symbol("auto"), Value::Boolean(true)),
+        (" = false", Value::Boolean(false), Value::Boolean(false)),
+        (" = true", Value::Boolean(true), Value::Boolean(true)),
+    ] {
+        let source = format!(
+            "thing s\n  state.local: {{ $permission: (boolean | auto)?{source} }}\n\n  thing input\n    input.type: line\n    input.editable: true\n    interaction.focus.focusable: $permission\n"
+        );
+        let package = package("s", &[("screens/s.dsn", &source)]);
+        let mut h = Harness::launch(&package);
+        let root = h.find("screens/s.dsn#s");
+        let input = h.find("screens/s.dsn#s/input");
+        assert_eq!(h.leaf(input, "interaction.focus.focusable"), raw);
+        assert_eq!(h.rt.effective(&mut *h.host, input, leaf!("interaction.focus.focusable")), effective);
+        assert_eq!(h.rt.effective(&mut *h.host, root, leaf!("interaction.focus.focusable")), Value::None);
+    }
 }

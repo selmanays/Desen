@@ -1237,7 +1237,18 @@ impl<'a> Checker<'a> {
         };
         let focusable = match line("interaction.focus.focusable") {
             Some(Value::Boolean(b)) => *b,
-            Some(Value::Symbol(_)) | None => line("input.value").is_some(),
+            Some(Value::Symbol(name)) if &**name == "auto" => {
+                match (line("input.type"), line("input.editable")) {
+                    (None | Some(Value::None), _) | (_, None | Some(Value::None | Value::Boolean(false))) => {
+                        false
+                    }
+                    (Some(Value::Symbol(kind)), Some(Value::Boolean(true))) => {
+                        matches!(&**kind, "line" | "multiline")
+                    }
+                    _ => return,
+                }
+            }
+            None | Some(Value::None) => false,
             Some(_) => return,
         };
         let interactive = role.as_deref().is_some_and(|r| INTERACTIVE.contains(&r));

@@ -85,7 +85,8 @@ impl ScrollSources {
 pub struct Facts {
     /// The resolved `existence.enabled`.
     pub enabled: bool,
-    /// The resolved `interaction.focus.focusable`; `None` is `auto`.
+    /// Requested focus permission; `None` is unassigned. An explicit
+    /// `auto` is derived from the text input before ancestor constraints.
     pub focusable: Option<bool>,
     /// `interaction.focus.focus-order`.
     pub focus_order: f64,
@@ -170,12 +171,13 @@ pub fn read(
     visible: bool,
 ) -> Facts {
     let enabled = !matches!(leaves.leaf(leaf!("existence.enabled")), Value::Boolean(false));
-    let focusable = match leaves.leaf(leaf!("interaction.focus.focusable")) {
-        Value::Boolean(b) => Some(b),
-        _ => None,
-    };
     let manipulation_editable = manipulation_editable(leaves);
     let input = input(leaves, kind, manipulation_editable);
+    let focusable = match leaves.leaf(leaf!("interaction.focus.focusable")) {
+        Value::Boolean(b) => Some(b),
+        Value::Symbol(name) if &*name == "auto" => Some(input.as_ref().is_some_and(|i| i.editable)),
+        _ => None,
+    };
     let scroll = scroller.and_then(|sources| {
         if !required(leaves, "scroll") {
             return None;
@@ -237,7 +239,7 @@ impl Facts {
     /// §7.1): `auto` is true for an editable text input; never for a
     /// disabled or invisible thing.
     pub fn can_focus(&self) -> bool {
-        let wanted = self.focusable.unwrap_or_else(|| self.input.as_ref().is_some_and(|i| i.editable));
+        let wanted = self.focusable == Some(true);
         wanted && self.shown && self.active
     }
 }
