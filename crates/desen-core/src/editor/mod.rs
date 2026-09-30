@@ -18,8 +18,10 @@
 //! Draft choices do not write the document; [`Editor::finish_value`]
 //! returns its completed `set` command. Handler drafts also build state
 //! writes, action lists, if/match control flow, named contract invocations
-//! and reloads of declared sources. Key drafts construct filters, custom
-//! events, listener targets, handle subscriptions and trigger expressions.
+//! and reloads of declared sources. Lexical Let and custom Emit drafts
+//! use the same action scope and typed payload model. Key drafts construct
+//! filters, custom events, listener targets, handle subscriptions and trigger
+//! expressions.
 //! Further action and declaration forms remain later stages. The selection is a
 //! document thing: canvas nodes come with `expand` (08 §9).
 //!

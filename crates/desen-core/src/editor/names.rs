@@ -118,30 +118,32 @@ fn numbered(prefix: &str, from: usize, taken: impl Fn(&str) -> bool) -> String {
 /// VAR names are generated in the complete independent definition subtree
 /// (08 §8.7), including nested function and action declarations.
 pub(crate) fn var_names(tree: &ThingTree) -> BTreeSet<String> {
-    use crate::syntax::node::Node;
     let mut taken = BTreeSet::new();
     for thing in &tree.things {
         for member in thing.properties.iter().map(|(_, member)| member).chain(thing.arguments.values()) {
-            super::refs::visit(&member.value, &mut |node| match node {
-                Node::Declarations { entries } => {
-                    taken.extend(entries.iter().map(|entry| entry.name.to_string()))
-                }
-                Node::Lambda { params, .. } => taken.extend(params.iter().map(ToString::to_string)),
-                Node::Let { name, .. } => {
-                    taken.insert(name.to_string());
-                }
-                Node::Repeat { item, index, .. } => {
-                    taken.extend(item.iter().chain(index.iter()).map(ToString::to_string))
-                }
-                Node::Each { item, index, .. } => {
-                    taken.insert(item.to_string());
-                    taken.extend(index.iter().map(ToString::to_string));
-                }
-                _ => {}
-            });
+            var_names_value(&member.value, &mut taken);
         }
     }
     taken
+}
+
+pub(crate) fn var_names_value(value: &Value, taken: &mut BTreeSet<String>) {
+    use crate::syntax::node::Node;
+    super::refs::visit(value, &mut |node| match node {
+        Node::Declarations { entries } => taken.extend(entries.iter().map(|entry| entry.name.to_string())),
+        Node::Lambda { params, .. } => taken.extend(params.iter().map(ToString::to_string)),
+        Node::Let { name, .. } => {
+            taken.insert(name.to_string());
+        }
+        Node::Repeat { item, index, .. } => {
+            taken.extend(item.iter().chain(index.iter()).map(ToString::to_string))
+        }
+        Node::Each { item, index, .. } => {
+            taken.insert(item.to_string());
+            taken.extend(index.iter().map(ToString::to_string));
+        }
+        _ => {}
+    });
 }
 
 #[cfg(test)]

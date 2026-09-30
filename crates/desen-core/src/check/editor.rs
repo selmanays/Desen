@@ -330,6 +330,35 @@ pub(crate) fn editor_key_names(
     .unwrap_or_default()
 }
 
+/// Emit names resolve only on the site and its ancestors, unlike handler
+/// names which may also resolve a unique descendant declaration.
+pub(crate) fn editor_emissions(
+    context: &EditorContext<'_>,
+    identity: &str,
+    key: &str,
+    scope: &EditorScope,
+) -> Vec<(Rc<str>, Option<Type>)> {
+    in_scope(context, identity, Some(key), scope, |checker, _, model, site| {
+        let names: BTreeSet<_> = model
+            .trees
+            .iter()
+            .flat_map(|tree| &tree.things)
+            .flat_map(|info| &info.events)
+            .map(|event| event.name.to_string())
+            .collect();
+        names
+            .into_iter()
+            .filter_map(|name| {
+                checker.out.clear();
+                let event = checker.custom_event(site, &name, false, super::At::Line)?;
+                let ty = checker.event_payload(&event);
+                (!checker.out.iter().any(crate::diag::Diagnostic::is_error)).then(|| (name.into(), ty))
+            })
+            .collect()
+    })
+    .unwrap_or_default()
+}
+
 pub(crate) fn editor_filter_type(argument: &crate::schema::SchemaArgument) -> Option<Type> {
     super::sig::plain_type(argument.ty)
 }

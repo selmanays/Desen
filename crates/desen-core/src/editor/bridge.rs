@@ -280,6 +280,8 @@ fn choice_value(choice: &Choice) -> Value {
                     ValueForm::GuardMatch => "guard-match",
                     ValueForm::Invoke => "invoke",
                     ValueForm::Reload => "reload",
+                    ValueForm::Let => "let",
+                    ValueForm::Emit => "emit",
                     ValueForm::Pattern(super::MatchPatternForm::Alternatives) => "alternative-patterns",
                     ValueForm::Pattern(super::MatchPatternForm::Tuple) => "tuple-pattern",
                     ValueForm::List => "list",

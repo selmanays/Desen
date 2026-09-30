@@ -19,6 +19,7 @@ use crate::check::{EditorContext, EditorRead, EditorScope, SigType};
 
 mod calls;
 mod control;
+mod effects;
 mod key;
 pub use key::KeyDraft;
 pub(super) use key::{available as key_available, options as key_options};
@@ -66,6 +67,8 @@ pub enum ValueForm {
     GuardMatch,
     Invoke,
     Reload,
+    Let,
+    Emit,
     Pattern(MatchPatternForm),
     List,
     Record,
@@ -116,6 +119,8 @@ impl ValueForm {
             Self::GuardMatch => "<guard match>",
             Self::Invoke => "<invoke>",
             Self::Reload => "<reload>",
+            Self::Let => "<let>",
+            Self::Emit => "<emit>",
             Self::Pattern(MatchPatternForm::Alternatives) => "<alternative patterns>",
             Self::Pattern(MatchPatternForm::Tuple) => "<tuple pattern>",
             Self::List => "<list>",
@@ -150,6 +155,7 @@ enum Part {
     Key(Box<key::Key>),
     Declarations(Box<declarations::Declarations>),
     Control(Box<Control>),
+    Effects(Box<effects::Effects>),
     CallTarget(Hole),
     Call { target: Callable, arguments: Vec<Part>, closed: bool, context: Hole },
     Lambda { parameters: Vec<(Rc<str>, Type)>, body: Box<Part> },
@@ -175,6 +181,7 @@ impl Part {
             Self::Key(key) => key.complete(),
             Self::Declarations(declarations) => declarations.complete(),
             Self::Control(control) => control.complete(),
+            Self::Effects(effects) => effects.complete(),
             Self::Hole(_) | Self::ActionTarget(_) | Self::Read { .. } | Self::CallTarget(_) => false,
             Self::Lambda { body, .. } => body.complete(),
             Self::Call { arguments, closed, .. } => *closed && arguments.iter().all(Self::complete),
@@ -207,6 +214,9 @@ impl Part {
                 .and_then(Self::active)
                 .or_else(|| (!declarations.complete()).then_some(self)),
             Self::Control(control) => control.active().or_else(|| (!control.complete()).then_some(self)),
+            Self::Effects(effects) => {
+                effects.expression().and_then(Self::active).or_else(|| (!effects.complete()).then_some(self))
+            }
             Self::Hole(_) | Self::ActionTarget(_) | Self::Read { .. } | Self::CallTarget(_) => Some(self),
             Self::Lambda { body, .. } => body.active(),
             Self::Call { arguments, closed, .. } => {
@@ -237,6 +247,7 @@ impl Part {
             }
             Self::Key(key) => key.question(),
             Self::Control(control) => control.question(),
+            Self::Effects(effects) => !effects.complete() && effects.expression().is_none(),
             Self::Call { arguments, closed, .. } => !closed && arguments.iter().all(Self::complete),
             Self::List { items, closed, .. } => !closed && items.iter().all(Self::complete),
             Self::Record { entries, closed, .. } => !closed && entries.iter().all(|(_, p)| p.complete()),
@@ -259,6 +270,7 @@ impl Part {
             Self::Key(key) => key.active_mut(),
             Self::Declarations(declarations) => declarations.expression_mut().and_then(Self::active_mut),
             Self::Control(control) => control.active_mut(),
+            Self::Effects(effects) => effects.expression_mut().and_then(Self::active_mut),
             Self::Hole(_) | Self::ActionTarget(_) | Self::Read { .. } | Self::CallTarget(_) => Some(self),
             Self::Lambda { body, .. } => body.active_mut(),
             Self::Call { arguments, .. } => {
@@ -300,6 +312,7 @@ impl Part {
             Self::Key(key) => key.value(),
             Self::Declarations(declarations) => declarations.value(),
             Self::Control(control) => control.value(),
+            Self::Effects(effects) => effects.value(),
             Self::Hole(_) | Self::CallTarget(_) => hole(),
             Self::Call { target, arguments, .. } => target.value(arguments.iter().map(Self::value).collect()),
             Self::Lambda { parameters, body } => expr(Node::Lambda {
@@ -563,6 +576,9 @@ fn form_part(form: ValueForm, hole: &Hole, types: &EditorContext<'_>) -> Option<
     if hole.ty == Type::Never || hole.lvalue && !matches!(form, ValueForm::Read | ValueForm::Index) {
         return None;
     }
+    if let Some(part) = effects::form(form, hole) {
+        return Some(part);
+    }
     if let Some(part) = control::form(form, hole) {
         return Some(part);
     }
@@ -700,6 +716,7 @@ fn apply_pick(
         (Part::Key(key), pick) => key::apply(key, pick)?,
         (Part::Declarations(declarations), pick) => declarations.apply(draft, types, pick)?,
         (Part::Control(control), pick) => control::apply(control, pick, draft, types, &scope)?,
+        (Part::Effects(effects), pick) => effects.apply(draft, types, &scope, pick)?,
         (Part::CallTarget(context) | Part::Read { context, .. }, Pick::Call(target)) => {
             *part = Part::Call {
                 target: target.clone(),
@@ -887,6 +904,8 @@ fn choices(draft: &ValueDraft, types: &EditorContext<'_>) -> Vec<Choice> {
                 ValueForm::Reload,
                 ValueForm::Index,
                 ValueForm::Text,
+                ValueForm::Let,
+                ValueForm::Emit,
             ]
             .into_iter()
             .chain(operator_forms())
@@ -905,6 +924,7 @@ fn choices(draft: &ValueDraft, types: &EditorContext<'_>) -> Vec<Choice> {
             let _ = context;
         }
         Some(Part::Control(control)) => out.extend(control::choices(draft, control, types, &guards)),
+        Some(Part::Effects(effects)) => out.extend(effects.choices(draft, types, &guards)),
         Some(Part::Call { .. }) => {
             out.push(Choice { label: "add item".to_string(), pick: Pick::AddItem });
             out.push(Choice { label: "finish".to_string(), pick: Pick::Finish });
@@ -1009,6 +1029,10 @@ fn offered_choices(
                     Some(Part::Declarations(declarations)) => declarations.name_sample(draft),
                     Some(Part::Repeat(repeat)) => repeat.name_sample(draft),
                     Some(Part::OpenRecord(record)) => record.name_sample(),
+                    Some(Part::Effects(effects)) => {
+                        let Some(pick) = effects.name_sample(draft) else { continue };
+                        pick
+                    }
                     _ => continue,
                 };
                 let mut next = draft.clone();
@@ -1082,6 +1106,7 @@ fn completions(
             declarations::complete(declarations, draft, types, guards, seen, accept)
         }
         Part::Control(control) => control::completions(draft, control, types, guards, seen, accept),
+        Part::Effects(effects) => effects::complete(effects, draft, types, guards, seen, accept),
         Part::CallTarget(context) => crate::schema::functions().any(|entry| {
             complete_call(
                 draft,
@@ -1513,6 +1538,11 @@ fn active_guards(root: &Part) -> EditorScope {
                 }
             }
             Part::Control(control) => control::walk_scope(control, guards, walk),
+            Part::Effects(effects) => {
+                if let Some(part) = effects.expression() {
+                    walk(part, guards);
+                }
+            }
             Part::List { item, items, .. } => {
                 if item.ty == Type::Action {
                     guards.push_actions(items.iter().take_while(|p| p.complete()).map(Part::value).collect());
@@ -1698,6 +1728,11 @@ fn refresh_operands(part: &mut Part, draft: &ValueDraft, types: &EditorContext<'
             }
         }
         Part::Control(control) => control::refresh(control, draft, types, guards),
+        Part::Effects(effects) => {
+            if let Some(part) = effects.expression_mut() {
+                refresh_operands(part, draft, types, guards);
+            }
+        }
         Part::List { item, items, .. } => {
             let mut prefix = Vec::new();
             for p in items {
