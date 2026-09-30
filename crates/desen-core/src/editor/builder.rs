@@ -1329,6 +1329,12 @@ fn completions(
                         context: context.clone(),
                     },
                 );
+                if matches!(right, Part::Hole(_))
+                    && witness.state.root.active() == right.active()
+                    && !result_fits_with(&witness, types, &inner, &Type::Any, |_| hole())
+                {
+                    return false;
+                }
                 completions(&witness, &right, types, &inner, &mut inherited.clone(), &mut |right| {
                     let value = expr(Node::Binary { operator: *operator, left: left.clone(), right });
                     expression_valid(draft, types, &value, context, guards) && accept(value)
@@ -1410,6 +1416,12 @@ fn completions(
                     return true;
                 }
             }
+            if let Some(next) = form_part(ValueForm::Read, hole, types) {
+                let witness = witness_part(draft, part, next.clone());
+                if completions(&witness, &next, types, guards, &mut seen.clone(), accept) {
+                    return true;
+                }
+            }
             if !hole.functions.is_empty() {
                 for indexed in [false, true] {
                     let Some(next) = lambda_part(draft, hole, types, guards, indexed) else { continue };
@@ -1440,8 +1452,7 @@ fn completions(
                 return false;
             }
             seen.types.push(hole.ty.clone());
-            let forms =
-                [ValueForm::Symbol, ValueForm::Record, ValueForm::List, ValueForm::Read, ValueForm::Call];
+            let forms = [ValueForm::Symbol, ValueForm::Record, ValueForm::List, ValueForm::Call];
             for form in forms {
                 let Some(next) = form_part(form, hole, types) else { continue };
                 let call = form == ValueForm::Call;
@@ -1773,45 +1784,61 @@ fn complete_read(
     seen: &mut Search,
     accept: &mut dyn FnMut(Value) -> bool,
 ) -> bool {
-    for member in read_choices(draft, types, path, guards) {
-        if member.callable && !hole.lvalue {
-            if !seen.implicit_calls || seen.call_depth >= seen.call_limit {
-                seen.deferred.set(true);
-            } else {
-                let mut inner = seen.fresh();
-                inner.call_depth += 1;
-                if complete_call(
-                    draft,
-                    &Callable::Read(member.value.clone()),
-                    &[],
-                    false,
-                    hole,
-                    active,
-                    types,
-                    guards,
-                    &mut inner,
-                    accept,
-                ) {
-                    return true;
+    // Private witnesses visit all terminal reads at the current path depth
+    // before deeper members or callable arguments. Each path retains its
+    // own cycle history; a sibling cannot hide another readable value.
+    let mut level = vec![(path.cloned(), seen.clone())];
+    while !level.is_empty() {
+        let members: Vec<_> = level
+            .into_iter()
+            .flat_map(|(path, branch)| {
+                read_choices(draft, types, path.as_ref(), guards)
+                    .into_iter()
+                    .map(move |member| (member, branch.clone()))
+            })
+            .collect();
+        for (member, _) in &members {
+            if member.read.as_ref().is_some_and(|r| fits_read(r, hole, types)) && accept(member.value.clone())
+            {
+                return true;
+            }
+        }
+        for (member, branch) in &members {
+            if member.callable && !hole.lvalue {
+                if !branch.implicit_calls || branch.call_depth >= branch.call_limit {
+                    branch.deferred.set(true);
+                } else {
+                    let mut inner = branch.fresh();
+                    inner.call_depth += 1;
+                    if complete_call(
+                        draft,
+                        &Callable::Read(member.value.clone()),
+                        &[],
+                        false,
+                        hole,
+                        active,
+                        types,
+                        guards,
+                        &mut inner,
+                        accept,
+                    ) {
+                        return true;
+                    }
                 }
             }
         }
-        if member.read.as_ref().is_some_and(|r| fits_read(r, hole, types)) && accept(member.value.clone()) {
-            return true;
-        }
-        let ty = member.read.as_ref().map(|read| read.ty.clone());
-        if ty.as_ref().is_some_and(|ty| seen.types.contains(ty)) {
-            continue;
-        }
-        if let Some(ty) = &ty {
-            seen.types.push(ty.clone());
-        }
-        if complete_read(draft, Some(&member.value), hole, active, types, guards, seen, accept) {
-            return true;
-        }
-        if ty.is_some() {
-            seen.types.pop();
-        }
+        level = members
+            .into_iter()
+            .filter_map(|(member, mut branch)| {
+                if let Some(read) = &member.read {
+                    if branch.types.contains(&read.ty) {
+                        return None;
+                    }
+                    branch.types.push(read.ty.clone());
+                }
+                Some((Some(member.value), branch))
+            })
+            .collect();
     }
     false
 }

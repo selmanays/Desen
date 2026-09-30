@@ -1179,3 +1179,176 @@ fn lambda_holes_use_their_signature_even_after_a_never_value_hole() {
         );
     });
 }
+
+fn authored_read_fixture(source: &str) -> (Editor, ValueDraft, Hole, Value) {
+    let (editor, draft, context) = fixture();
+    let line = LineRef::new(&draft.line().thing, "state.local");
+    let value = crate::syntax::parse_value("state.local", source).unwrap();
+    let editor = editor.apply(&Command::Set(line, value)).unwrap();
+    assert!(editor.errors().is_empty());
+    let draft = editor.begin_value(draft.line()).unwrap();
+    let context = Hole { ty: Type::Any, whole: false, ..context };
+    let data = expr(Node::Var { name: "data".into() });
+    (editor, draft, context, data)
+}
+
+fn member(target: &Value, name: &str) -> Value {
+    expr(Node::Member { target: target.clone(), name: name.into() })
+}
+
+#[test]
+fn shallow_read_witnesses_precede_incompatible_deeper_subtrees() {
+    let (editor, draft, context, data) = authored_read_fixture(
+        "{ $data: { deep: { text: text }, value: number } = { deep: { text: \"unused\" }, value: 0.5 } }",
+    );
+    crate::check::with_editor_context(editor.document(), |types| {
+        let mut candidates = Vec::new();
+        let accepted = complete_read(
+            &draft,
+            Some(&data),
+            &context,
+            false,
+            types,
+            &EditorScope::default(),
+            &mut Search::default(),
+            &mut |value| {
+                candidates.push(value.clone());
+                locally_valid(&editor, &draft, &numeric_lambda(value))
+            },
+        );
+        assert!(accepted, "the authored shallow number completes the actual numeric call");
+        assert_eq!(
+            candidates,
+            vec![member(&data, "deep"), member(&data, "value")],
+            "a deeper incompatible text must not be searched before the shallow valid sibling"
+        );
+    });
+}
+
+#[test]
+fn same_typed_read_siblings_keep_independent_path_histories() {
+    let (editor, draft, context, data) = authored_read_fixture(
+        "{ $data: { left: { value: number }, right: { value: number } } = { left: { value: 0 }, right: { value: 0.5 } } }",
+    );
+    crate::check::with_editor_context(editor.document(), |types| {
+        let mut candidates = Vec::new();
+        assert!(!complete_read(
+            &draft,
+            Some(&data),
+            &context,
+            false,
+            types,
+            &EditorScope::default(),
+            &mut Search::default(),
+            &mut |value| {
+                candidates.push(value);
+                false
+            },
+        ));
+        assert!(candidates.contains(&member(&member(&data, "left"), "value")));
+        assert!(candidates.contains(&member(&member(&data, "right"), "value")));
+    });
+}
+
+#[test]
+fn terminal_reads_are_tried_before_repeated_type_navigation_is_pruned() {
+    let (editor, draft, context, data) = authored_read_fixture(
+        "{ $data: { left: { value: number }, right: { value: number } } = { left: { value: 0 }, right: { value: 0.5 } } }",
+    );
+    crate::check::with_editor_context(editor.document(), |types| {
+        let mut search =
+            Search { types: vec![Type::record([("value".into(), Type::Number)])], ..Search::default() };
+        let mut candidates = Vec::new();
+        assert!(!complete_read(
+            &draft,
+            Some(&data),
+            &context,
+            false,
+            types,
+            &EditorScope::default(),
+            &mut search,
+            &mut |value| {
+                candidates.push(value);
+                false
+            },
+        ));
+        assert_eq!(candidates, vec![member(&data, "left"), member(&data, "right")]);
+    });
+}
+
+#[test]
+fn numeric_binary_prefixes_do_not_search_for_an_object_in_their_other_operand() {
+    let (editor, old, context) = fixture();
+    let line = LineRef::new(&old.line().thing, "appearance.border");
+    let mut draft = editor.begin_value(&line).unwrap();
+    let Part::Hole(result) = &draft.state.root else { panic!() };
+    let result = result.clone();
+    let any = Hole { ty: Type::Any, whole: false, ..context };
+    let binary = Part::Binary {
+        operator: BinaryOp::Add,
+        left: Box::new(Part::Value(Value::Number(0.0))),
+        right: Box::new(Part::Hole(any.clone())),
+        context: any.clone(),
+    };
+    Rc::make_mut(&mut draft.state).root = Part::Call {
+        target: Callable::Function("first".into()),
+        arguments: vec![Part::Call {
+            target: Callable::Function("map".into()),
+            arguments: vec![
+                Part::Value(Value::list(vec![Value::Number(1.0)])),
+                Part::Lambda {
+                    parameters: vec![("element".into(), Type::Number)],
+                    body: Box::new(binary.clone()),
+                },
+            ],
+            closed: true,
+            context: Hole { ty: Type::list(Type::Any), ..any },
+        }],
+        closed: true,
+        context: result,
+    };
+    crate::check::with_editor_context(editor.document(), |types| {
+        WITNESSES.with(|count| count.set(0));
+        assert!(!completions(
+            &draft,
+            &binary,
+            types,
+            &active_scope(&draft.state.root, &draft),
+            &mut Search::default(),
+            &mut |value| {
+                let root = witness_part(&draft, &binary, Part::Value(value));
+                locally_valid(&editor, &draft, &root.value())
+            },
+        ));
+        WITNESSES.with(|count| {
+            assert_eq!(count.get(), 2, "the numeric prefix cannot make the mapped object result");
+        });
+    });
+}
+
+#[test]
+fn whole_binary_prefix_probes_keep_the_other_operands_real_result_alternatives() {
+    let (editor, old, context) = fixture();
+    let line = LineRef::new(&old.line().thing, "content.text.value");
+    let mut draft = editor.begin_value(&line).unwrap();
+    let Part::Hole(result) = &draft.state.root else { panic!() };
+    let result = result.clone();
+    let binary = Part::Binary {
+        operator: BinaryOp::Add,
+        left: Box::new(Part::Value(Value::Duration(1.0))),
+        right: Box::new(Part::Hole(Hole { ty: Type::Any, whole: false, ..context })),
+        context: Hole { ty: Type::Any, whole: false, ..result.clone() },
+    };
+    Rc::make_mut(&mut draft.state).root = Part::Call {
+        target: Callable::Function("format-time".into()),
+        arguments: vec![binary, Part::Value(Value::symbol("date"))],
+        closed: true,
+        context: result,
+    };
+    crate::check::with_editor_context(editor.document(), |types| {
+        assert!(
+            result_fits_with(&draft, types, &active_scope(&draft.state.root, &draft), &Type::Any, |_| hole(),),
+            "duration + time is a real alternative; the unresolved operand must remain unresolved"
+        );
+    });
+}

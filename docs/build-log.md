@@ -4,6 +4,11 @@ MVP'nin inşası sırasında yapılanların kısa kaydı. En yeni kayıt en üst
 
 ## 2026-10-01
 
+**02:37 — Kısa okuma ve binary prefix denetimi (çalışma dalı).**
+- Özel tanık araması gerçek member okumalarını seviye seviye ve container/call kurmadan önce dener. Yol geçmişleri bağımsızdır. Binary prefix gerçek unresolved sağ operand korunarak dış ifadede sınanır; kesin uyumsuzlukta sağ taraf aranmaz. Kaynak `any` kuralları ve sunulan seçenekler değişmedi.
+- 41 özel kontrol 0,43 sn, 15 public kontrol 49,14 sn ve gerçek Desen tüketicisi 20,57 sn’de geçti. Final 41 test dosyası tam `229637b` ürününde derlendi: 39 kontrol geçti, iki yeni regresyon assertion ile kırıldı (0,49 sn). Üç yeni koruma iki sürümde de geçer. Clippy, fmt/diff, normatif örnekler ve schema/katalog eşitlikleri temiz.
+- Sekiz hata türüne bağımsız `callable_port_review`: PASS, kaynak incelemesi. Yerel kanıt: `read-prefix/`; [karar](decisions/completion-read-order.md). Tam replay hâlâ eksik dış çağrının ilgisiz tip hatasını ertelemesine takılıyor; bu ayrı incelenir. Toplu kapı, release ölçümleri, canlı shell ve insan kabulü bekler.
+
 **01:38 — İç içe değer kurmada gerçek sonuç biçimi (çalışma dalı).**
 - Dış sonuç ipuçları iç çağrı ve lambda boyunca korunur. Açık record tanıkları yalnız yazılmış türlerden gelir; her map değeri özgün eleman Hole’uyla denetlenir. Genel member okumaları, lambda-only `never` imzası ve gerçek sabit çağrının optional sonucunu daraltma sınırı korunur. Geçersiz conditional prefix ikinci dalı aratmaz.
 - Final 36 özel kontrol 0,74 sn, 15 public kontrol 54,86 sn ve gerçek Desen tüketicisi 23,09 sn’de geçti (optimizasyonsuz hedefli koşular; release hız kabulü değildir). Normatif örnek kapısı, core all-target clippy, fmt, schema/katalog eşitlikleri temiz. Aynı 36 test dosyası tam `6c4dad2` ürün kaynaklarında derlendi: 26 koruma geçti, 10 yeni regresyon assertion ile kırıldı; timeout veya derleme hatası kanıt sayılmadı.
