@@ -1247,6 +1247,7 @@ impl Checker<'_> {
         expected: Option<&Type>,
         cx: &Cx,
     ) -> Type {
+        let unresolved_before = self.unresolved;
         let (a, a_unresolved) = self.operand(left, cx);
         let (b, b_unresolved) = self.operand(right, cx);
         let a = self.not_optional_operand(&a, left);
@@ -1279,6 +1280,30 @@ impl Checker<'_> {
                     format!("`{}` cannot produce `{expected}` with `{other}`.", op.text()),
                     At::Value(at),
                 );
+            }
+            if self.completion_results.is_some()
+                && *other != Type::Any
+                && !(a_unresolved && b_unresolved)
+                && self.takes_part(op, other)
+                && let Some(node) = at.as_node()
+            {
+                let possible = self.partial_arithmetic_results(op, other, !a_unresolved);
+                let address = crate::syntax::span_addr(node);
+                let Some(replay) = self.completion_results.as_mut() else { return Type::Any };
+                if let Some((_, chosen)) = replay.chosen.get(&address) {
+                    let chosen = chosen.clone();
+                    if !possible.contains(&chosen) {
+                        self.report("D2501", "The partial arithmetic result is incompatible.", At::Value(at));
+                    }
+                    // The selected result has a concrete private type. Its
+                    // operand holes remain diagnostics, but must not erase
+                    // that type when the surrounding operation reads it.
+                    self.unresolved = unresolved_before;
+                    return chosen;
+                }
+                if replay.pending.is_none() {
+                    replay.pending = Some((address, at.clone(), possible));
+                }
             }
             return Type::Any;
         }
@@ -1351,7 +1376,8 @@ impl Checker<'_> {
     }
 
     fn partial_arithmetic_results(&self, op: BinaryOp, known: &Type, known_left: bool) -> Vec<Type> {
-        super::types::NUMERIC_TYPES
+        let mut results = Vec::new();
+        for result in super::types::NUMERIC_TYPES
             .into_iter()
             .chain([Type::Time, Type::Flex, Type::list(Type::Any), Type::Any])
             .filter_map(|other| {
@@ -1363,7 +1389,12 @@ impl Checker<'_> {
                     self.arithmetic_result(op, &other, known)
                 }
             })
-            .collect()
+        {
+            if !results.contains(&result) {
+                results.push(result);
+            }
+        }
+        results
     }
 
     /// Whether some operand type makes `op` apply to an operand of `ty`.

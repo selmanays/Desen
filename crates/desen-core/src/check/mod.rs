@@ -326,6 +326,14 @@ pub(crate) enum Lazy {
     Done(Type, bool),
 }
 
+/// The private result choices of one completion attempt.
+#[derive(Default)]
+pub(crate) struct CompletionResults {
+    /// Keep each node alive while its address identifies a private choice.
+    pub chosen: BTreeMap<usize, (Value, Type)>,
+    pub pending: Option<(usize, Value, Vec<Type>)>,
+}
+
 /// The checker of one package or one value.
 pub(crate) struct Checker<'a> {
     pub model: Option<&'a Model<'a>>,
@@ -360,6 +368,8 @@ pub(crate) struct Checker<'a> {
     /// Result probes constrain unresolved arithmetic operands by the
     /// surrounding expected type; ordinary source diagnostics do not.
     pub completion_probe: bool,
+    /// Possible partial results replayed through the ordinary expression walk.
+    pub completion_results: Option<CompletionResults>,
     /// What `typing` records for the runtime, when it is the walk.
     pub typing: Option<Typing>,
     /// The facts the evaluator takes from the walk's types
@@ -392,6 +402,7 @@ impl<'a> Checker<'a> {
             unresolved: 0,
             incomplete_call: false,
             completion_probe: false,
+            completion_results: None,
             typing: None,
             statics: Statics::default(),
         }

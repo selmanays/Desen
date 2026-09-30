@@ -372,3 +372,79 @@ fn partial_arithmetic_equality_uses_the_real_overlap_relation() {
     assert!(errors.list().iter().any(|error| error.code == "D6203"));
     assert!(errors.list().iter().all(|error| error.code == "D6203"), "{:?}", errors.list());
 }
+
+fn partial_context_fits(
+    known: &Type,
+    operator: BinaryOp,
+    key: &str,
+    wrap: impl FnOnce(Value) -> Value,
+) -> bool {
+    let (editor, draft, _) = fixture();
+    crate::check::with_editor_context(editor.document(), |types| {
+        crate::check::editor_result_fits(
+            types,
+            &draft.line().thing.identity(),
+            key,
+            &EditorScope::default(),
+            known,
+            |value| wrap(expr(Node::Binary { operator, left: value, right: hole() })),
+        )
+    })
+}
+
+#[test]
+fn partial_results_reach_coalesce_through_the_actual_checker() {
+    let fits = |known: &Type, operator| {
+        partial_context_fits(known, operator, "existence.visible", |left| {
+            expr(Node::Binary { operator: BinaryOp::Coalesce, left, right: Value::Boolean(false) })
+        })
+    };
+    assert!(!fits(&Type::Number, BinaryOp::Sub));
+    assert!(!fits(&Type::Time, BinaryOp::Sub));
+    assert!(fits(&Type::Number, BinaryOp::Div));
+    assert!(fits(&Type::Any, BinaryOp::Sub));
+    assert!(partial_context_fits(&Type::Number, BinaryOp::Sub, "existence.opacity", |left| {
+        expr(Node::Binary { operator: BinaryOp::Coalesce, left, right: Value::Number(0.0) })
+    }));
+}
+
+#[test]
+fn partial_results_reach_membership_through_the_actual_checker() {
+    let fits = |known: &Type, operator| {
+        partial_context_fits(known, operator, "existence.visible", |right| {
+            expr(Node::Binary { operator: BinaryOp::In, left: Value::Number(0.0), right })
+        })
+    };
+    assert!(!fits(&Type::Number, BinaryOp::Sub));
+    assert!(!fits(&Type::Time, BinaryOp::Sub));
+    assert!(fits(&Type::list(Type::Number), BinaryOp::Add));
+    assert!(fits(&Type::Any, BinaryOp::Sub));
+}
+
+#[test]
+fn partial_results_compose_through_nested_operations_and_calls() {
+    let fits = |known: &Type, operator| {
+        partial_context_fits(known, operator, "existence.opacity", |left| {
+            expr(Node::Call {
+                function: "count".into(),
+                args: vec![expr(Node::Binary { operator: BinaryOp::Add, left, right: hole() })],
+            })
+        })
+    };
+    assert!(!fits(&Type::Number, BinaryOp::Sub));
+    assert!(fits(&Type::list(Type::Number), BinaryOp::Add));
+    assert!(fits(&Type::Any, BinaryOp::Sub));
+    let (editor, draft, _) = fixture();
+    for (key, source) in [
+        ("existence.opacity", "(0 - ?) ?? 0"),
+        ("existence.visible", "0 in (0 - ?)"),
+        ("existence.opacity", "count((0 - ?) + ?)"),
+    ] {
+        let value = crate::syntax::parse_value(key, source).unwrap();
+        let mut edit = crate::editor::tree::Edit::new(editor.document());
+        edit.run(&Command::Set(LineRef::new(&draft.line().thing, key), value)).unwrap();
+        let errors = crate::editor::validity::Errors::of(&edit.document);
+        assert!(errors.list().iter().any(|error| error.code == "D6203"));
+        assert!(errors.list().iter().all(|error| error.code == "D6203"), "{source}: {:?}", errors.list());
+    }
+}

@@ -225,6 +225,40 @@ fn in_model<R>(
     Some(action(&mut checker, &cx, model, site))
 }
 
+/// Each possible partial result is checked in its complete surrounding
+/// expression. A fresh checker keeps inferred facts and call statics local
+/// to that attempt; the domain comes from the ordinary arithmetic relation.
+fn in_completion_scope(
+    context: &EditorContext<'_>,
+    identity: &str,
+    key: &str,
+    scope: &EditorScope,
+    mut action: impl FnMut(&mut Checker<'_>, &Cx, &Model<'_>, Site) -> bool,
+) -> Option<bool> {
+    let mut attempts = vec![std::collections::BTreeMap::new()];
+    while let Some(chosen) = attempts.pop() {
+        let (accepted, pending) =
+            in_scope(context, identity, Some(key), scope, |checker, cx, model, site| {
+                checker.completion_probe = true;
+                checker.completion_results =
+                    Some(super::CompletionResults { chosen: chosen.clone(), pending: None });
+                let accepted = action(checker, cx, model, site);
+                let pending = checker.completion_results.take().and_then(|results| results.pending);
+                (accepted, pending)
+            })?;
+        if let Some((address, value, possible)) = pending {
+            for ty in possible.into_iter().rev() {
+                let mut next = chosen.clone();
+                next.insert(address, (value.clone(), ty));
+                attempts.push(next);
+            }
+        } else if accepted {
+            return Some(true);
+        }
+    }
+    Some(false)
+}
+
 fn read(checker: &mut Checker<'_>, cx: &Cx, value: Value) -> Option<EditorRead> {
     checker.out.clear();
     let before = checker.unresolved;
@@ -489,7 +523,7 @@ pub(crate) fn editor_expression_valid(
     value: &Value,
     expected: (&Type, bool),
 ) -> bool {
-    in_scope(context, identity, Some(key), scope, |checker, cx, _, _| {
+    in_completion_scope(context, identity, key, scope, |checker, cx, _, _| {
         if expected.1 {
             checker.test(value, cx);
         } else {
@@ -508,7 +542,7 @@ pub(crate) fn editor_write_value_valid(
     value: &Value,
     expected: &Type,
 ) -> bool {
-    in_scope(context, identity, Some(key), scope, |checker, cx, _, _| {
+    in_completion_scope(context, identity, key, scope, |checker, cx, _, _| {
         checker.write_value(value, expected, &mut cx.clone());
         !checker.out.iter().any(|d| d.is_error() && d.code != "D6203")
     })
@@ -522,7 +556,7 @@ pub(crate) fn editor_action_valid(
     scope: &EditorScope,
     value: &Value,
 ) -> bool {
-    in_scope(context, identity, Some(key), scope, |checker, cx, _, site| {
+    in_completion_scope(context, identity, key, scope, |checker, cx, _, site| {
         let Some(slot) = checker.value_slot(key, Some(site)) else { return false };
         checker.action_value(value, slot, cx);
         !checker.out.iter().any(|d| d.is_error() && d.code != "D6203")
@@ -709,7 +743,9 @@ pub(crate) fn editor_result_fits(
         key_argument: scope.key_argument,
         ..EditorScope::default()
     };
-    in_scope(context, identity, Some(key), &property_scope, |checker, cx, _, site| {
+    let mut build = Some(build);
+    let mut value = None;
+    in_completion_scope(context, identity, key, &property_scope, |checker, cx, _, site| {
         let mut names_cx = cx.clone();
         names_cx.limits = Default::default();
         let mut n = 1;
@@ -726,18 +762,21 @@ pub(crate) fn editor_result_fits(
             n += 1;
         };
         checker.push_local(name.clone(), result.clone(), LocalKind::Lambda, false);
-        let value = build(expr(Node::Var { name }));
+        if let Some(build) = build.take() {
+            value = Some(build(expr(Node::Var { name })));
+        }
+        let Some(value) = &value else { return false };
         checker.incomplete_call = false;
         checker.completion_probe = true;
         match scope.key_argument {
             Some(true) => {
-                checker.test(&value, cx);
+                checker.test(value, cx);
             }
             Some(false) => {
-                checker.expr(&value, None, cx);
+                checker.expr(value, None, cx);
             }
             None => {
-                checker.property(key, &crate::syntax::document::Member::new(value), Some(site));
+                checker.property(key, &crate::syntax::document::Member::new(value.clone()), Some(site));
             }
         }
         // A surrounding call may still lack required arguments. Its type
