@@ -219,6 +219,7 @@ pub struct ValueDraft {
 struct DraftState {
     line: LineRef,
     baseline: Rc<Package>,
+    resources: Rc<crate::syntax::folder::Resources>,
     reads: Vec<EditorRead>,
     root_candidates: Vec<Candidate>,
     root: Part,
@@ -290,6 +291,7 @@ impl Editor {
             state: Rc::new(DraftState {
                 line: line.clone(),
                 baseline: Rc::new(self.document().clone()),
+                resources: self.resources.clone(),
                 reads: if constant {
                     Vec::new()
                 } else {
@@ -364,7 +366,7 @@ impl Editor {
     }
 
     fn check_draft(&self, draft: &ValueDraft) -> Result<(), Rejection> {
-        if self.document() != draft.state.baseline.as_ref() {
+        if self.document() != draft.state.baseline.as_ref() || self.resources != draft.state.resources {
             return Err(Rejection::new("The document changed; begin a new value draft."));
         }
         Ok(())
@@ -594,12 +596,26 @@ fn literals(draft: &ValueDraft, hole: &Hole, types: &PackageTypes) -> Vec<Candid
         ]
         .iter()
         .chain(hole.hints.iter())
-        .flat_map(|ty| facet::typed_candidates(&draft.state.baseline, &draft.state.line.key, ty, types))
+        .flat_map(|ty| {
+            facet::typed_candidates(
+                &draft.state.baseline,
+                &draft.state.resources,
+                &draft.state.line.key,
+                ty,
+                types,
+            )
+        })
         .collect()
     } else if hole.whole {
         draft.state.root_candidates.clone()
     } else {
-        facet::typed_candidates(&draft.state.baseline, &draft.state.line.key, &hole.ty, types)
+        facet::typed_candidates(
+            &draft.state.baseline,
+            &draft.state.resources,
+            &draft.state.line.key,
+            &hole.ty,
+            types,
+        )
     };
     if !hole.whole && assignable(&Type::None, &hole.ty, types) {
         candidates.push(Candidate::Value(Value::None));

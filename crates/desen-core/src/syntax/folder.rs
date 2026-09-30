@@ -50,6 +50,44 @@ pub struct Folder {
     pub diagnostics: Vec<Diagnostic>,
 }
 
+/// The package contents outside its editable `.dsn` document. Editors keep
+/// this snapshot with their source so options and draft baselines see the
+/// same assets and vendored files as the loaded package.
+#[derive(Debug, Clone, Default)]
+pub struct Resources {
+    pub images: Vec<Asset>,
+    pub vectors: Vec<Asset>,
+    pub fonts: Vec<Asset>,
+    pub dependencies: BTreeMap<String, Vendored>,
+    pub embedded: BTreeMap<String, Vendored>,
+}
+
+impl PartialEq for Resources {
+    fn eq(&self, other: &Self) -> bool {
+        self.images == other.images
+            && self.vectors == other.vectors
+            && self.fonts == other.fonts
+            // Vendored files are authoritative. Reparsing text assets may
+            // produce new FileRefs without changing the original files.
+            && self.dependencies.iter().map(|(k, v)| (k, &v.files))
+                .eq(other.dependencies.iter().map(|(k, v)| (k, &v.files)))
+            && self.embedded.iter().map(|(k, v)| (k, &v.files))
+                .eq(other.embedded.iter().map(|(k, v)| (k, &v.files)))
+    }
+}
+
+impl Folder {
+    pub fn resources(&self) -> Resources {
+        Resources {
+            images: self.images.clone(),
+            vectors: self.vectors.clone(),
+            fonts: self.fonts.clone(),
+            dependencies: self.dependencies.clone(),
+            embedded: self.embedded.clone(),
+        }
+    }
+}
+
 /// A vendored folder (08 §1.2 `Vendored`, 02 §6.2).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Vendored {

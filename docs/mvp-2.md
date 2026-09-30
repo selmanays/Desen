@@ -13,6 +13,8 @@ Ayrıntılı İngilizce plan ve inceleme yerel `.work/trial-*.md` dosyalarındad
 
 **Bağımsız inceleme sonrası sıra:** MVP2’nin ilk typed değer kurucu taslağı yerel çalışma commit’inde korundu. MVP1 tabanındaki readout, checker ve ayıklama kusurları düzeltildi; tam kapı, hız sınırları ve canlı web/macOS kontrolü geçti. Sıradaki iş, korunmuş taslağı bu tabana uyarlayıp B1b’nin kalan kontrollerini tamamlamaktır. Taslak henüz MVP2 kabulü değildir. Kurucu 30 Eylül’de sonradan eklenen 16 manuel adımı ayrıca onayladı; MVP1 tabanının güncel insan kabulü tamam.
 
+**Font seçenekleri:** `assets font` ve type'ı `font` olan parameter/record parçaları engine family'lerini, package fontlarını ve doğrudan dependency fontlarını aynı genel seçenek sorgusundan alır. Kaynak dışındaki package dosyaları taslak baseline'ında korunur. Bu seçenek desteği renderer'ın desteklediği font kapsamını genişletmez.
+
 **B1b başlangıcı:** Taslak güncel tabana uyarlandı. Tipli record alanları, list elemanları, iç içe koşullar ve görünen lexical okumalar aynı komut modelinden seçilir. Tasarım hiçbir ara adımda değişmez; bütün parçalar tamamlandığında tek `set` uygulanır. Tamamlanabilirlik için kullanılan özel tanıklar tasarıma değer yazmaz. Bu aşama bütün B1b veya insan arayüzü kabulü değildir.
 
 **B1b okumalar:** Record alanları, `self`/`parent`/`@thing` capability ağacı ve handler'ın gerçek `event` alanları aynı checker kapsamında seçilir. Koşulun olumlu/olumsuz dalı kendi narrowing olgularını taşır. Navigasyon receiver'ı tasarıma yazılmaz; yalnız terminal seçim yazılır. Optional boolean okumaları test yerine doğrudan sunulmaz. Çağrılar aşağıdaki dilimde eklendi; indeks ve declaration kurma sonraki aşamalardır.

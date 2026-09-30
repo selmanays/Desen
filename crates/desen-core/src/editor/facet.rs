@@ -3,6 +3,7 @@
 //! the free literal inputs its type allows. Each candidate is judged by
 //! validity before it is offered.
 
+use std::collections::BTreeSet;
 use std::rc::Rc;
 
 use super::tree::{self, parameters};
@@ -10,6 +11,7 @@ use super::{Editor, LineRef, Pick, Rejection};
 use crate::check::PackageTypes;
 use crate::schema::{self, Class, SchemaEntry};
 use crate::syntax::document::{Package, Thing};
+use crate::syntax::folder::Resources;
 use crate::syntax::node::{DeclEntry, Node, UnaryOp, expr};
 use crate::types::lower::{NameContext, lower, lower_param, lower_text};
 use crate::types::{Type, TypeEnv};
@@ -107,8 +109,9 @@ enum Form<'a> {
     Symbols(&'a str),
     Templates,
     Slots,
+    Fonts,
     /// A form that needs the value builder, or data this engine does not
-    /// have (assets, locales): no single-choice candidate.
+    /// have: no single-choice candidate.
     Other,
 }
 
@@ -160,6 +163,7 @@ fn form(text: &str) -> Form<'_> {
         "symbols" if !rest.is_empty() => Form::Symbols(rest),
         "templates" if rest.is_empty() => Form::Templates,
         "refs" if rest == "templates" => Form::Templates,
+        "assets" if rest == "font" => Form::Fonts,
         "slots" if rest.is_empty() => Form::Slots,
         "refs" if rest == "slots" => Form::Slots,
         _ => Form::Other,
@@ -401,7 +405,7 @@ pub(crate) fn candidates(editor: &Editor, line: &LineRef) -> Vec<Candidate> {
             return Vec::new();
         }
         let types = crate::check::package_types(document);
-        argument_candidates(document, &line.key, &param.ty, &types, &mut out);
+        argument_candidates(document, &editor.resources, &line.key, &param.ty, &types, &mut out);
         return out.0;
     }
     let Some((entry, ty)) = property_entry(&line.key) else { return Vec::new() };
@@ -444,6 +448,7 @@ pub(crate) fn candidates(editor: &Editor, line: &LineRef) -> Vec<Candidate> {
             Form::Symbols(path) => out.values(used_symbols(document, path)),
             Form::Templates => out.values(document.templates().map(|(name, _)| Value::symbol(name))),
             Form::Slots => out.values(slots(document, line)),
+            Form::Fonts => out.values(fonts(&editor.resources)),
             Form::Other => {}
         }
     }
@@ -478,19 +483,51 @@ impl Candidates {
     }
 }
 
+/// TX1's engine families and real package families. Faces of one family
+/// share one choice. Only direct dependencies are visible (02 §6.3).
+fn fonts(resources: &Resources) -> Vec<Value> {
+    let mut out = vec![Value::symbol("sans"), Value::symbol("mono"), Value::symbol("emoji")];
+    for name in resources.fonts.iter().map(|font| &font.name).collect::<BTreeSet<_>>() {
+        let value = Value::symbol(name);
+        if !out.contains(&value) {
+            out.push(value);
+        }
+    }
+    for (alias, dependency) in &resources.dependencies {
+        for name in dependency.folder.fonts.iter().map(|font| &font.name).collect::<BTreeSet<_>>() {
+            let value = expr(Node::Qualified { package: alias.as_str().into(), name: name.as_str().into() });
+            if !out.contains(&value) {
+                out.push(value);
+            }
+        }
+    }
+    out
+}
+
 /// An instance argument's candidates, from its parameter's type (schema/00
 /// §15.3): symbols and booleans, then tokens, then text, then literals.
-fn argument_candidates(document: &Package, key: &str, ty: &Type, env: &dyn TypeEnv, out: &mut Candidates) {
+fn argument_candidates(
+    document: &Package,
+    resources: &Resources,
+    key: &str,
+    ty: &Type,
+    env: &dyn TypeEnv,
+    out: &mut Candidates,
+) {
     let mut found = Vec::new();
     symbols(ty, env, &mut found, 0);
     out.values(found.into_iter().map(Value::Symbol));
     if boolean(ty, env, 0) {
         out.values([Value::Boolean(true), Value::Boolean(false)]);
     }
+    let font = crate::types::assignable(&Type::Font, ty, env);
     let mut kinds = Vec::new();
     literal_kinds(ty, env, &mut kinds, 0);
-    if !kinds.is_empty() {
+    if !kinds.is_empty() || font {
         out.values(tokens(document));
+    }
+    if font {
+        out.values(fonts(resources));
     }
     if has_text(ty, env, 0) {
         out.input(Input { kind: InputKind::Text, key: key.to_string(), range: None });
@@ -506,12 +543,13 @@ fn argument_candidates(document: &Package, key: &str, ty: &Type, env: &dyn TypeE
 /// enclosing property's range and literal shorthand choices.
 pub(crate) fn typed_candidates(
     document: &Package,
+    resources: &Resources,
     key: &str,
     ty: &Type,
     types: &dyn TypeEnv,
 ) -> Vec<Candidate> {
     let mut out = Candidates::default();
-    argument_candidates(document, key, ty, types, &mut out);
+    argument_candidates(document, resources, key, ty, types, &mut out);
     out.values(tokens(document));
     out.0.retain(|candidate| match candidate {
         Candidate::Value(Value::Expr(node)) => match &**node {

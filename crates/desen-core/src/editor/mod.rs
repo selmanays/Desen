@@ -17,12 +17,14 @@
 //! reads and typed conditional, list and record drafts (08 §8.6).
 //! Draft choices do not write the document; [`Editor::finish_value`]
 //! returns its completed `set` command. Handler drafts also build state
-//! writes and action lists. Other actions, declarations, lambdas and
-//! other expression forms remain later stages. The selection is a
+//! writes and action lists; calls and lambdas use the same draft. Other
+//! actions and declarations remain later stages. The selection is a
 //! document thing: canvas nodes come with `expand` (08 §9).
 //!
 //! A design that is an editor runs these commands through the language's
 //! `run-command` ([`run_command`], 05 §15.9, 08 §8.1 item 1).
+
+use std::rc::Rc;
 
 mod actions;
 mod bridge;
@@ -404,6 +406,7 @@ impl Rejection {
 #[derive(Debug, Clone)]
 pub struct Editor {
     document: Package,
+    resources: Rc<crate::syntax::folder::Resources>,
     page: Option<Page>,
     selection: Option<ThingRef>,
     /// The document's errors, for telling new ones (08 §8.4 item 4).
@@ -444,12 +447,25 @@ fn initial_page(document: &Package) -> Option<Page> {
 
 impl Editor {
     /// An editor on `document`, opened as 08 §8.2 item 2 says: the entry
-    /// screen, or the first page by name, or none.
+    /// screen, or the first page by name, or none. This constructor has no
+    /// resource inventory; loaded packages use [`Self::from_folder`].
     pub fn new(document: &Package) -> Self {
         let document = tree::compact_package(&normalize_package(document));
         let page = initial_page(&document);
         let errors = Errors::of(&document);
-        Editor { document, page, selection: None, errors }
+        Editor { document, resources: Rc::default(), page, selection: None, errors }
+    }
+
+    /// An editor retaining the loaded package's assets and vendored files.
+    pub fn from_folder(folder: &crate::syntax::folder::Folder) -> Self {
+        Self::with_resources(&folder.package, &folder.resources())
+    }
+
+    /// The source document and its unchanged non-source package contents.
+    pub fn with_resources(document: &Package, resources: &crate::syntax::folder::Resources) -> Self {
+        let mut editor = Self::new(document);
+        editor.resources = Rc::new(resources.clone());
+        editor
     }
 
     pub fn document(&self) -> &Package {
@@ -493,6 +509,7 @@ impl Editor {
         let Some(document) = outcome.document else {
             return Ok(Editor {
                 document: self.document.clone(),
+                resources: self.resources.clone(),
                 page: outcome.page,
                 selection: outcome.selection,
                 errors: self.errors.clone(),
@@ -511,7 +528,13 @@ impl Editor {
                 diagnostics: local,
             });
         }
-        Ok(Editor { document, page: outcome.page, selection: outcome.selection, errors })
+        Ok(Editor {
+            document,
+            resources: self.resources.clone(),
+            page: outcome.page,
+            selection: outcome.selection,
+            errors,
+        })
     }
 
     /// The options of one question (08 §8.5), in a fixed order.

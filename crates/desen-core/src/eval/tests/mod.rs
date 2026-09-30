@@ -3,6 +3,7 @@
 
 mod command;
 mod editor_bridge;
+mod editor_fonts;
 mod examples;
 mod expressions;
 mod library;

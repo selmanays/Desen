@@ -50,7 +50,7 @@ fn editor(document: &Value, selection: Option<&Value>, page: Option<&Value>) -> 
             EvalError::new("R7006", format!("The document does not fit `desen::Package`: {place}."))
         }
     })?;
-    let editor = Editor::new(&written.package);
+    let editor = Editor::with_resources(&written.package, &written.resources);
     let optional = |value: Option<&Value>| match value {
         None | Some(Value::None) => Ok(None),
         Some(Value::Text(text)) => Ok(Some(text.to_string())),
@@ -389,7 +389,7 @@ fn authored_step(
 fn restore(editor: &Editor, fields: &Record) -> Result<ValueDraft, Rejection> {
     let baseline = fields.get("baseline").ok_or_else(|| Rejection::new("The draft needs its baseline."))?;
     let old = self::editor(baseline, None, None).map_err(|error| Rejection::new(error.message))?;
-    if old.document() != editor.document() {
+    if old.document() != editor.document() || old.resources != editor.resources {
         return Err(Rejection::new("The document changed; begin a new value draft."));
     }
     let mut draft = editor.begin_value(&line(&need(fields, "target")?)?)?;

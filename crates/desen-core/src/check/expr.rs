@@ -273,7 +273,7 @@ impl Checker<'_> {
             return self.path_value(at, name);
         }
         for asset in [Type::Font, Type::Image, Type::Vector] {
-            if members.contains(&asset) {
+            if members.iter().any(|member| self.expand(member) == asset) {
                 // Package assets are not part of the document; a bare name in
                 // an asset position is an asset candidate (05 §15.9).
                 return asset;

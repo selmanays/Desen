@@ -22,7 +22,7 @@ use crate::syntax::document::{
     LineNote, Manifest, Member, MemberDecl, ModeValue, Note, Package, Param, Rename, Sample, Section, Thing,
     ThingId, ThingTree, TypeDecl, TypeFile, Use, VarEntry,
 };
-use crate::syntax::folder::{Folder, Vendored};
+use crate::syntax::folder::{Folder, Resources, Vendored};
 use crate::syntax::lexer::{is_name, is_pin};
 use crate::value::{Record, Value};
 
@@ -314,6 +314,7 @@ pub enum Unfit {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Written {
     pub package: Package,
+    pub resources: Resources,
     pub files: Vec<(String, Content)>,
 }
 
@@ -477,6 +478,7 @@ pub fn written_value(document: &Value) -> Read<Written> {
             Some(_) => Err(Unfit::Unprintable),
         }
     };
+    let mut resources = Resources::default();
     for (folder, formats) in [
         ("images", &[AssetFormat::Png, AssetFormat::Jpeg][..]),
         ("vectors", &[AssetFormat::Svg][..]),
@@ -487,15 +489,29 @@ pub fn written_value(document: &Value) -> Read<Written> {
                 return Err(Unfit::Unprintable);
             }
             let path = asset_path(&asset).ok_or(Unfit::Unprintable)?;
-            add(path, Content::File(asset.data))?;
+            add(path, Content::File(asset.data.clone()))?;
+            match folder {
+                "images" => resources.images.push(asset),
+                "vectors" => resources.vectors.push(asset),
+                _ => resources.fonts.push(asset),
+            }
         }
     }
     for (name, prefix) in [("dependencies", "packages"), ("embedded", "embedded")] {
-        for (key, inner) in map_field(r, name, at, read_vendored_files)? {
+        for (key, mut inner) in map_field(r, name, at, read_vendored_files)? {
             let folder_ok = if prefix == "packages" { is_name(&key) } else { is_pin(&key) };
             if !folder_ok {
                 return Err(Unfit::Unprintable);
             }
+            inner.sort_by(|a, b| a.0.cmp(&b.0));
+            let vendored = Vendored {
+                folder: crate::syntax::folder::read_folder(inner.clone(), &[]),
+                files: inner.clone(),
+            };
+            match name {
+                "dependencies" => resources.dependencies.insert(key.clone(), vendored),
+                _ => resources.embedded.insert(key.clone(), vendored),
+            };
             for (path, content) in inner {
                 if !is_valid_path(&path) {
                     return Err(Unfit::Unprintable);
@@ -504,7 +520,7 @@ pub fn written_value(document: &Value) -> Read<Written> {
             }
         }
     }
-    Ok(Written { package, files: files.into_iter().collect() })
+    Ok(Written { package, resources, files: files.into_iter().collect() })
 }
 
 /// A path segment a reader takes back as written: not empty, not hidden.

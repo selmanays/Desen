@@ -52,7 +52,7 @@ pub fn run_command(
     let Value::Record(original) = document else {
         return Err(EvalError::new("R7006", "The document does not fit `desen::Package`."));
     };
-    let editor = Editor::new(&written.package);
+    let editor = Editor::with_resources(&written.package, &written.resources);
     let mut bytes = editor.canonical_bytes().ok_or_else(unprintable)?;
     let command = command_record(command)?;
     let selection = optional_text(selection, "selection")?;
