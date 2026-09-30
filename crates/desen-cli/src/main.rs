@@ -6,6 +6,7 @@
 
 use std::process::ExitCode;
 
+mod choose;
 mod package;
 mod serve;
 
@@ -23,6 +24,13 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         Some(command @ ("check" | "fmt")) => package_command(command, &args[1..]),
+        Some("choose") => match choose::run(&args[1..]) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(message) => {
+                eprintln!("desen choose: {message}");
+                ExitCode::FAILURE
+            }
+        },
         Some("serve") => match serve::parse_args(&args[1..]) {
             // A usage error exits with 2, a failure to serve with 1 (09 §11 item 5).
             Err(message) => {
@@ -87,4 +95,5 @@ fn print_usage() {
     println!("  {}", package::CHECK_USAGE);
     println!("  {}", package::FMT_USAGE);
     println!("  {}", serve::USAGE);
+    println!("  {}", choose::USAGE);
 }

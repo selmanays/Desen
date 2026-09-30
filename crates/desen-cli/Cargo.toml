@@ -12,5 +12,8 @@ path = "src/main.rs"
 [dependencies]
 desen-core.workspace = true
 
+[dev-dependencies]
+desen-frame.workspace = true
+
 [lints]
 workspace = true

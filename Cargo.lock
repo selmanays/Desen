@@ -7,6 +7,7 @@ name = "desen-cli"
 version = "0.1.0"
 dependencies = [
  "desen-core",
+ "desen-frame",
 ]
 
 [[package]]
