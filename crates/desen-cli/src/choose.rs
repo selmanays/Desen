@@ -6,9 +6,8 @@ use std::io::{self, BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use desen_core::editor::{
-    CanvasPlacement, Command, CommandKind, Editor, InputKind, Pick, Query, Rejection, Target,
-};
+use desen_core::editor::{Command, CommandKind, Editor, InputKind, Pick, Query, Rejection, Target, ThingRef};
+use desen_core::syntax::document::FileKind;
 use desen_core::syntax::format_package;
 
 use crate::package;
@@ -44,9 +43,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
         return Err(format!("the source package has errors: {diagnostics:?}"));
     }
     let document = document.ok_or("the source package could not be read")?;
-    let structured: std::collections::BTreeSet<_> =
-        format_package(&document).into_iter().map(|(name, _)| name).collect();
-    let attachments = files.into_iter().filter(|(name, _)| !structured.contains(name)).collect();
+    let attachments = files.into_iter().filter(|(name, _)| FileKind::of_path(name).is_none()).collect();
     let mut session = Session { editor: Editor::new(&document), metrics: Metrics::default(), attachments };
     session.play(&mut io::stdin().lock(), &mut io::stdout().lock(), &output)
 }
@@ -70,6 +67,7 @@ struct Session {
 
 enum Step {
     Question(Query),
+    Axis(ThingRef),
     Apply(Command),
 }
 
@@ -78,7 +76,6 @@ impl Session {
         writeln!(out, "Choose a number. Text is accepted only for a selected literal or name.")
             .map_err(io_error)?;
         let mut query = Query::Command;
-        let mut place_x = None;
         loop {
             let draft = match &query {
                 Query::ValuePart(draft) => Some(draft.clone()),
@@ -87,16 +84,10 @@ impl Session {
             if let Some(draft) = draft.as_ref().filter(|draft| draft.is_complete()) {
                 match self.editor.finish_value(draft) {
                     Ok(command) => {
-                        writeln!(out, "1. Apply completed value\n0. Cancel\nnumber>").map_err(io_error)?;
-                        out.flush().map_err(io_error)?;
-                        match read(input)?.as_deref() {
-                            Some("1") => self.apply(&command, out)?,
-                            Some("0") => {}
+                        match confirm(input, out, "Apply completed value")? {
+                            Some(true) => self.apply(&command, out)?,
+                            Some(false) => {}
                             None => break,
-                            _ => {
-                                writeln!(out, "Choose 0 or 1.").map_err(io_error)?;
-                                continue;
-                            }
                         }
                         query = Query::Command;
                         continue;
@@ -135,7 +126,6 @@ impl Session {
                     _ => {}
                 }
             } else if selection == "0" {
-                place_x = None;
                 query = Query::Command;
                 continue;
             }
@@ -171,23 +161,20 @@ impl Session {
             };
             match step {
                 Ok(Step::Question(next)) => query = next,
+                Ok(Step::Axis(thing)) => {
+                    let Some(next) = axis(input, out, &thing)? else { break };
+                    query = next;
+                }
                 Ok(Step::Apply(command)) => {
-                    if let (Query::PlaceX(thing), Command::Place(_, placement)) = (&query, &command) {
-                        place_x = Some(placement.x);
-                        query = Query::PlaceY(thing.clone());
-                        continue;
+                    if matches!(query, Query::PlaceX(_) | Query::PlaceY(_)) {
+                        match confirm(input, out, "Apply completed command")? {
+                            Some(true) => self.apply(&command, out)?,
+                            Some(false) => {}
+                            None => break,
+                        }
+                    } else {
+                        self.apply(&command, out)?;
                     }
-                    let command = match (&query, command) {
-                        (Query::PlaceY(thing), Command::Place(_, placement)) => Command::Place(
-                            thing.clone(),
-                            CanvasPlacement {
-                                x: place_x.take().ok_or("the canvas x coordinate has not been chosen")?,
-                                y: placement.y,
-                            },
-                        ),
-                        (_, command) => command,
-                    };
-                    self.apply(&command, out)?;
                     query = Query::Command;
                 }
                 Err(refusal) => self.refused(refusal, out)?,
@@ -263,12 +250,39 @@ fn advance(editor: &Editor, query: &Query, pick: &Pick) -> Result<Step, Rejectio
         (Query::RenameName(target), Pick::Name(name)) => apply(Command::Rename(target.clone(), name.clone())),
         (Query::CreateKind, Pick::Kind(kind)) => question(Query::CreateName(*kind)),
         (Query::CreateName(kind), Pick::Name(name)) => apply(Command::Create(*kind, name.clone())),
-        (Query::PlaceTarget, Pick::Target(Target::Thing(thing))) => question(Query::PlaceX(thing.clone())),
+        (Query::PlaceTarget, Pick::Target(Target::Thing(thing))) => Ok(Step::Axis(thing.clone())),
         (Query::SetEntryTarget, Pick::Entry(entry)) => apply(Command::SetEntry(entry.clone())),
         _ => Err(Rejection {
             message: "this choice has no command continuation".into(),
             diagnostics: Vec::new(),
         }),
+    }
+}
+
+fn axis(input: &mut impl BufRead, out: &mut impl Write, thing: &ThingRef) -> Result<Option<Query>, String> {
+    loop {
+        writeln!(out, "1. X\n2. Y\n0. Cancel\nnumber>").map_err(io_error)?;
+        out.flush().map_err(io_error)?;
+        match read(input)?.as_deref() {
+            Some("1") => return Ok(Some(Query::PlaceX(thing.clone()))),
+            Some("2") => return Ok(Some(Query::PlaceY(thing.clone()))),
+            Some("0") => return Ok(Some(Query::Command)),
+            None => return Ok(None),
+            _ => writeln!(out, "Choose 0, 1 or 2.").map_err(io_error)?,
+        }
+    }
+}
+
+fn confirm(input: &mut impl BufRead, out: &mut impl Write, label: &str) -> Result<Option<bool>, String> {
+    loop {
+        writeln!(out, "1. {label}\n0. Cancel\nnumber>").map_err(io_error)?;
+        out.flush().map_err(io_error)?;
+        match read(input)?.as_deref() {
+            Some("1") => return Ok(Some(true)),
+            Some("0") => return Ok(Some(false)),
+            None => return Ok(None),
+            _ => writeln!(out, "Choose 0 or 1.").map_err(io_error)?,
+        }
     }
 }
 

@@ -25,6 +25,13 @@ struct Console {
 
 impl Console {
     fn new() -> Self {
+        Self::with_home(
+            "pages/home.dsn",
+            "page home\n\nthing home\n  state.local: { $amount = 3 }\n  structure.screen: true\n",
+        )
+    }
+
+    fn with_home(path: &str, source: &str) -> Self {
         let root = std::env::temp_dir().join(format!(
             "desen-choose-{}-{}",
             std::process::id(),
@@ -37,11 +44,9 @@ impl Console {
             "desen 1\n\npackage test/console\n  version: \"0.0.0\"\n  engine: \"1.0\"\n  entry: home\n",
         )
         .unwrap();
-        std::fs::write(
-            root.join("seed/pages/home.dsn"),
-            "page home\n\nthing home\n  state.local: { $amount = 3 }\n  structure.screen: true\n",
-        )
-        .unwrap();
+        let home = root.join("seed").join(path);
+        std::fs::create_dir_all(home.parent().unwrap()).unwrap();
+        std::fs::write(home, source).unwrap();
         std::fs::write(root.join("seed/assets/vectors/probe.svg"), VECTOR).unwrap();
         let mut child = Command::new(env!("CARGO_BIN_EXE_desen"))
             .arg("choose")
@@ -213,15 +218,21 @@ fn source_text_is_refused_in_a_numeric_input_without_losing_the_draft() {
 }
 
 #[test]
-fn both_canvas_coordinates_are_chosen_before_the_placement_is_applied() {
+fn both_canvas_coordinates_are_updated_through_separate_core_commands() {
     let mut console = Console::new();
     console.select_home();
     console.choose("place");
     console.choose("pages/home.dsn#home");
+    console.choose("X");
     console.choose("<number>");
     console.literal("120");
+    console.choose("Apply completed command");
+    console.choose("place");
+    console.choose("pages/home.dsn#home");
+    console.choose("Y");
     console.choose("<number>");
     console.literal("240");
+    console.choose("Apply completed command");
     console.choose("Export");
     console.finish();
     assert!(
@@ -237,10 +248,56 @@ fn quitting_and_cancelling_a_coordinate_do_not_write_a_package() {
     console.select_home();
     console.choose("place");
     console.choose("pages/home.dsn#home");
+    console.choose("X");
     console.choose("<number>");
     console.literal("120");
     console.choose("Cancel");
     console.choose("Quit");
     console.finish();
     assert!(!console.root.join("export").exists());
+}
+
+#[test]
+fn exporting_an_imported_screen_keeps_only_its_canonical_page_and_the_assets() {
+    let mut console = Console::with_home("screens/home.dsn", "thing home\n");
+    console.choose("Export");
+    console.finish();
+    assert!(!console.root.join("export/screens/home.dsn").exists());
+    assert!(console.exported().contains("structure.screen: true"));
+    assert_eq!(std::fs::read(console.root.join("export/assets/vectors/probe.svg")).unwrap(), VECTOR);
+    let files: Vec<_> = desen_core::base::archive::read_folder(&console.root.join("export"))
+        .unwrap()
+        .files
+        .into_iter()
+        .map(|entry| (entry.path, entry.bytes))
+        .collect();
+    let (_, diagnostics) = desen_core::check::check_files(&files);
+    assert!(!diagnostics.iter().any(|d| d.is_error()), "{diagnostics:?}");
+}
+
+#[test]
+fn either_coordinate_can_change_while_the_other_keeps_its_existing_value() {
+    for (axis, value, expected) in [("X", "180", "x: 180, y: 240"), ("Y", "300", "x: 120, y: 300")] {
+        let mut console = Console::with_home(
+            "pages/home.dsn",
+            "page home\n  placements: { home: { x: 120, y: 240 } }\n\nthing home\n  structure.screen: true\n",
+        );
+        console.select_home();
+        console.choose("place");
+        console.choose("pages/home.dsn#home");
+        console.choose(axis);
+        console.choose("<number>");
+        console.literal("999");
+        console.choose("Cancel");
+        console.choose("place");
+        console.choose("pages/home.dsn#home");
+        console.choose(axis);
+        console.choose("<number>");
+        console.literal(value);
+        console.choose("Apply completed command");
+        console.choose("Export");
+        let report = console.finish();
+        assert!(report.contains("commands=2, refused=0"), "{report}");
+        assert!(console.exported().contains(expected), "{}", console.exported());
+    }
 }
