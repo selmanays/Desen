@@ -1,0 +1,35 @@
+page consumer
+
+thing consumer
+  state.local: { $draft: desen::ValueDraft?, $edited: desen::Package?, $refusal: text? }
+  lifecycle.mount: [
+    let $document = parse-package({ package.dsn: "desen 1\n\npackage test/edited-receiver\n  version: \"0.0.0\"\n  engine: \"1.0\"\n  entry: home\n", "pages/home.dsn": "page home\n\nthing home\n  structure.screen: true\n  state.local: \{ $wanted: text? = \"target-a\" \}\n  state.derived: \{ $seen = self.content.text.value \}\n  interaction.pointer.click: set $wanted = \"target-b\"\n  interaction.pointer.press(primary): set $wanted = \"missing\"\n  interaction.pointer.release(primary): set $wanted = none\n\n  thing first\n    identity.id: \"target-a\"\n\n  thing second\n    identity.id: \"target-b\"\n" }).document,
+    let $opened = begin-value($document, "pages/home.dsn#home@content.text.value"),
+    set $draft = $opened.draft,
+    set $refusal = $opened.refusal,
+    each [
+      "<read>",
+      "<thing id>",
+      "$wanted",
+      "<@\{$wanted\}.identity>",
+      "@\{$wanted\}.identity.name",
+    ] as $label do [
+      if $draft != none and $refusal == none then [
+        let $choice = first(filter(value-options($document, $draft).choices, $c -> $c.label == $label)),
+        if $choice != none then [
+          let $chosen = choose-value($document, $draft, $choice),
+          set $draft = $chosen.draft,
+          set $refusal = $chosen.refusal,
+        ] else set $refusal = "Choice not offered: {$label}",
+      ],
+    ],
+    if $draft != none and $refusal == none then [
+      let $finished = finish-value($document, $draft),
+      if $finished.command != none then [
+        let $result = run-command($document, $finished.command),
+        set $edited = $result.document,
+        set $refusal = $result.refusal,
+      ] else set $refusal = $finished.refusal,
+    ],
+  ]
+  structure.screen: true

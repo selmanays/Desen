@@ -283,6 +283,7 @@ fn choice_value(choice: &Choice) -> Value {
                     ValueForm::Reload => "reload",
                     ValueForm::Let => "let",
                     ValueForm::Emit => "emit",
+                    ValueForm::ThingId => "thing-id",
                     ValueForm::Pattern(super::MatchPatternForm::Alternatives) => "alternative-patterns",
                     ValueForm::Pattern(super::MatchPatternForm::Tuple) => "tuple-pattern",
                     ValueForm::List => "list",
