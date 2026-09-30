@@ -114,7 +114,7 @@ impl<'a> Checker<'a> {
         cx: &Cx,
         tree: bool,
     ) -> (Type, Option<usize>, bool) {
-        self.incomplete_call |= overloads.iter().any(|overload| args.len() < overload.min_args());
+        let missing_arguments = overloads.iter().any(|overload| args.len() < overload.min_args());
         // A lambda where no form takes a function is D2604 (05 §14.4).
         for (i, arg) in args.iter().enumerate() {
             let fits = overloads.iter().any(|o| {
@@ -122,6 +122,7 @@ impl<'a> Checker<'a> {
                     && o.param(i).is_some_and(|p| matches!(p.ty, SigType::Func { .. }))
             });
             if is_lambda(arg) && !fits {
+                self.incomplete_call |= missing_arguments;
                 self.report(
                     "D2604",
                     format!("`{what}` takes no function at this position; a lambda cannot stand here."),
@@ -175,12 +176,25 @@ impl<'a> Checker<'a> {
                         }
                     }
                 }
+                let before = self.out.len();
                 let ty = self.finish_call(overload, args, &arg_types, vars, args_unresolved, cx);
+                if self.out[before..].iter().any(crate::diag::Diagnostic::is_error) {
+                    self.incomplete_call |= missing_arguments;
+                }
                 // The run chooses a form the unknown argument leaves open.
                 let chosen = others.is_empty().then_some(form);
                 return (ty, chosen, depends || others.contains(&true));
             }
         }
+        // A complete selected overload does not become incomplete merely
+        // because another overload takes more arguments. Only an unfinished
+        // compatible prefix can defer the editor's surrounding result probe.
+        let unfinished = missing_arguments
+            && overloads.iter().any(|overload| {
+                args.len() < overload.min_args()
+                    && self.try_overload(overload, args, &arg_types, tree, &mut false, cx).is_some()
+            });
+        self.incomplete_call |= unfinished;
         if lit_error {
             let names: Vec<String> = overloads
                 .iter()

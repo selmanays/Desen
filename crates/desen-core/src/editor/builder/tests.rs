@@ -177,3 +177,51 @@ fn partial_arithmetic_uses_the_real_result_constraints() {
         assert!(fits("geometry.size.width", &Type::Number, BinaryOp::Add));
     });
 }
+
+#[test]
+fn complete_sibling_overloads_do_not_hide_an_incompatible_result() {
+    let (editor, draft, _) = fixture();
+    crate::check::with_editor_context(editor.document(), |types| {
+        let fits = |ty: &str, sibling: &str, result: &Type| {
+            let declaration = crate::syntax::parse_value(
+                "state.local",
+                &format!("{{ $first: {ty} = {sibling}, $second: number = ? }}"),
+            )
+            .unwrap();
+            let mut edit = crate::editor::tree::Edit::new(editor.document());
+            let line = LineRef::new(&draft.line().thing, "state.local");
+            edit.run(&Command::Set(line, declaration.clone())).unwrap();
+            let errors = crate::editor::validity::Errors::of(&edit.document);
+            assert!(errors.list().iter().all(|error| error.code == "D6203"), "{:?}", errors.list());
+            let scope = EditorScope {
+                document: Some(Rc::new(edit.document)),
+                declaration: Some(crate::check::EditorDeclaration { index: 1 }),
+                ..EditorScope::default()
+            };
+            crate::check::editor_result_fits(
+                types,
+                &draft.line().thing.identity(),
+                "state.local",
+                &scope,
+                result,
+                |value| {
+                    let Node::Declarations { mut entries } = declaration.as_node().unwrap().clone() else {
+                        panic!()
+                    };
+                    entries[1].value = Some(value);
+                    expr(Node::Declarations { entries })
+                },
+            )
+        };
+        assert!(
+            !fits("time", "now()", &Type::Time),
+            "a complete zero-argument overload cannot defer another entry's error"
+        );
+        assert!(
+            !fits("number", "min([1, 2])", &Type::Time),
+            "a complete list overload cannot defer another entry's error"
+        );
+        assert!(fits("time", "now()", &Type::Number));
+        assert!(fits("number", "min([1, 2])", &Type::Number));
+    });
+}
