@@ -15,7 +15,7 @@ use desen_core::editor::{
     Choice, Command, CreateKind, Editor, InputKind, Level, Page, Pick, Placement, Query, ThingRef,
 };
 use desen_core::schema::{self, Class};
-use desen_core::syntax::document::{DesignPage, File, Package, ThingTree};
+use desen_core::syntax::document::{File, Package, ThingTree};
 use desen_core::syntax::{format_file, format_package, format_value, parse_file, parse_package};
 use desen_core::value::Value;
 
@@ -220,16 +220,15 @@ fn the_tasks_screen_structure_is_built_by_choosing() {
             }
         }
     }
-    // Every line the editor wrote is the answer key's, and only those.
-    let mut expected = key.clone();
-    for thing in &mut expected.things {
-        thing.properties.retain(|(k, m)| structural(k, &m.value));
-    }
+    // This independent golden spells out the canonical minimum cover
+    // required by 08 §8.10.4. The answer key includes overlapping size
+    // groups; applying each offered command preserves its explicit leaves.
+    let (expected, diagnostics) =
+        parse_file("pages/tasks-app.dsn", include_bytes!("fixtures/tasks-structure.dsn"));
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
     let files = format_package(session.editor.document());
     let text = |path: &str| files.iter().find(|(p, _)| p == path).map(|(_, t)| t.clone());
-    let mut expected_page = DesignPage::new(&root_name);
-    expected_page.trees.push(expected);
-    assert_eq!(text("pages/tasks-app.dsn"), format_file(&File::Page(expected_page)));
+    assert_eq!(text("pages/tasks-app.dsn"), format_file(&expected.unwrap()));
     let seed_files = format_package(&seed());
     for (path, seeded) in seed_files {
         if path == "package.dsn" {

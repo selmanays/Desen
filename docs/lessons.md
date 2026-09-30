@@ -2,6 +2,10 @@
 
 Yaptığım hatalardan çıkan dersler: neyi neden yanlış anladığım ve doğrusunu söyleyen kaynak. En yeni ders en üsttedir.
 
+## 2026-09-30 — Cevap anahtarının yazımı komut çıktısıyla karıştırıldı
+
+Tasks fixture’ına açık `fit`/`fill` ölçüleri eklenince B1a testi ham satırları beklemeyi sürdürdü. Editor’ün §8.10.4 uyarınca aynı atanmış leaf’leri minimal cover olarak yazması bu eski beklentiyi kırdı. Cevap anahtarı değiştiğinde bütün tüketici testleri tekrar çalışır; semantik eşitlik ile kaynak yazımı ayrı denetlenir. Beklenen canonical çıktı bağımsız bir fixture’dır; test beklentisini üretim normalizer’ıyla üretmez. Tam dosya karşılaştırması ve 173 yapısal/21 davranış satırı sayıları korundu.
+
 ## 2026-09-30 — Konsol tamamlanan komutu yeniden yorumladı
 
 İlk konsol, aynı belgeye karşı ayrı tamamlanan X/Y girişlerinden yeni bir konum komutu oluşturuyordu. Mevcut konumun tek ekseni değişince öbür eksen “değişiklik yok” diye reddedildi. Konsol artık seçilen eksenin gerçek core komutunu açık Apply ile aynen uygular; Cancel hiçbir koordinatı yazmaz.
