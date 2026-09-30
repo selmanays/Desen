@@ -1,0 +1,26 @@
+thing button
+  existence.enabled: $enabled
+  geometry.position: relative
+  geometry.size.width: fit
+  geometry.size.height: 32
+  layout.distribution.padding.horizontal: 10
+  appearance.fill.color: $enabled ? #E6ECF3 : #F2F3F5
+  appearance.border.radius: 4
+  content.text.value: $label
+  content.text.font: sans
+  content.text.weight: 400
+  content.text.size: 13
+  content.text.alignment: start
+  content.text.vertical-alignment: center
+  content.text.fill: $enabled ? #172B45 : #7B8490
+  content.text.wrapping: off
+  content.text.overflow: visible
+  interaction.pointer.click: emit press
+  interaction.focus.focusable: true
+  interaction.cursor: pointer
+  events.custom: [press]
+  accessibility.role: button
+  accessibility.label: $label
+  structure.template: true
+  structure.parameters: { $label: text, $enabled: boolean = true }
+  structure.example: { label: "Choose" }

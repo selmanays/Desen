@@ -1,0 +1,348 @@
+page editor
+
+thing editor
+  geometry.size: fill
+  layout.flow: vertical
+  layout.distribution.gap: 12
+  layout.distribution.padding: 20
+  layout.distribution.alignment: stretch
+  layout.distribution.justification: start
+  layout.distribution.distribution: packed
+  appearance.fill.color: #FFFFFF
+  state.local: {
+    $document: desen::Package?,
+    $page: text?,
+    $selection: text?,
+    $query: desen::EditorQuery = { kind: command },
+    $operation: text = "",
+    $target: text?,
+    $draft: desen::ValueDraft?,
+    $keyDraft: desen::KeyDraft?,
+    $inputChoice: desen::EditorChoice?,
+    $text: text = "",
+    $refusal: text?,
+    $diagnostics: list<desen::Diagnostic> = [],
+    $exported: map<text | file>?,
+  }
+  state.derived: {
+    $pageLabel = $page ?? "No workspace",
+    $selectionLabel = $selection ?? "No selection",
+    $valueInfo = $document != none and $draft != none ? value-options($document, $draft) : none,
+    $keyInfo = $document != none and $keyDraft != none ? key-options($document, $keyDraft) : none,
+    $structural = $document != none and $draft == none and $keyDraft == none ? editor-options($document, $query, $selection, $page) : none,
+    $choices: list<desen::EditorChoice> = $valueInfo != none ? $valueInfo.choices : $keyInfo != none ? $keyInfo.choices : $structural != none ? $structural.choices : [],
+    $complete: boolean = $valueInfo != none ? $valueInfo.complete : $keyInfo != none ? $keyInfo.complete : false,
+    $expected = $valueInfo != none ? $valueInfo.expected : $keyInfo != none ? $keyInfo.expected : none,
+    $queryError = $valueInfo != none ? $valueInfo.refusal : $keyInfo != none ? $keyInfo.refusal : $structural != none ? $structural.refusal : none,
+  }
+  events.on.apply: if $document != none then [
+    let $result = run-command($document, event.command, $selection, $page),
+    set $refusal = $result.refusal,
+    set $diagnostics = $result.diagnostics,
+    if $result.refusal == none then [
+      set $document = $result.document,
+      set $page = $result.page,
+      set $selection = $result.selection,
+      set $query = { kind: command },
+      set $draft = none,
+      set $keyDraft = none,
+      set $inputChoice = none,
+      set $text = "",
+      set $exported = none,
+    ],
+  ]
+  events.on.pick: if $document != none then [
+    let $choice = event.choice,
+    if $choice.kind == input and event.text == none then [
+      set $inputChoice = $choice,
+      set $text = "",
+      set $refusal = none,
+      set $diagnostics = [],
+    ] else if $draft != none then [
+      let $result = choose-value($document, $draft, $choice, event.text),
+      set $refusal = $result.refusal,
+      set $diagnostics = $result.diagnostics,
+      if $result.draft != none then [
+        set $draft = $result.draft,
+        set $inputChoice = none,
+        set $text = "",
+      ],
+    ] else if $keyDraft != none then [
+      let $result = choose-key($document, $keyDraft, $choice, event.text),
+      set $refusal = $result.refusal,
+      set $diagnostics = $result.diagnostics,
+      if $result.draft != none then [
+        set $keyDraft = $result.draft,
+        set $inputChoice = none,
+        set $text = "",
+      ],
+    ] else if $choice.kind == input and event.text != none then [
+      let $result = complete-editor-input($document, $query, $choice, event.text, $selection, $page),
+      set $refusal = $result.refusal,
+      set $diagnostics = $result.diagnostics,
+      if $result.command != none then emit apply { command: $result.command },
+    ] else match $choice.kind {
+      command: if $choice.command != none then [
+        set $operation = "{$choice.command}",
+        set $query = {
+          kind: match $choice.command {
+            open: open-page,
+            select: select-target,
+            add: add-placement,
+            set: set-target,
+            remove: remove-target,
+            move: move-target,
+            delete: delete-target,
+            rename: rename-target,
+            create: create-kind,
+            place: place-target,
+            set-entry: set-entry-target,
+          },
+        },
+      ],
+      page: emit apply { command: { op: open, target: $choice.target } },
+      selection: emit apply { command: { op: select, target: $choice.target } },
+      placement: emit apply { command: $operation == "move" ? { op: move, target: $target, placement: $choice.placement } : { op: add, placement: $choice.placement } },
+      level: set $query = { kind: set-target, level: $choice.level },
+      line: if $operation == "remove" then emit apply { command: { op: remove, target: $choice.target } } else if $choice.target != none then [
+        let $result = begin-value($document, $choice.target),
+        set $draft = $result.draft,
+        set $refusal = $result.refusal,
+        set $diagnostics = $result.diagnostics,
+      ],
+      handler: if $selection != none and $choice.name != none then [
+        let $result = begin-key($document, $selection, $choice.name),
+        set $keyDraft = $result.draft,
+        set $refusal = $result.refusal,
+        set $diagnostics = $result.diagnostics,
+      ],
+      target: [
+        set $target = $choice.target,
+        if $operation == "delete" then emit apply { command: { op: delete, target: $choice.target } } else set $query = { kind: match $operation { "rename": rename-name, "move": move-placement, _: place-x }, target: $choice.target },
+      ],
+      create-kind: set $query = { kind: create-name, create: $choice.create },
+      name: emit apply { command: $query.kind == create-name ? { op: create, kind: $query.create, name: $choice.name } : { op: rename, target: $query.target, name: $choice.name } },
+      entry: emit apply { command: { op: set-entry, target: $choice.target } },
+      _: set $refusal = "This choice has no continuation in this question.",
+    },
+  ]
+  events.custom: [pick: { choice: desen::EditorChoice, text: text? }, apply: { command: desen::Command }]
+  structure.screen: true
+  structure.example: [
+    {
+      name: empty,
+      environment: { viewport: { width: 960, height: 720 } },
+    },
+  ]
+
+  thing heading
+    geometry.position: relative
+    geometry.size: fit
+    content.text.value: "Typed editor prototype"
+    content.text.font: sans
+    content.text.weight: 600
+    content.text.size: 20
+    content.text.alignment: start
+    content.text.vertical-alignment: top
+    content.text.fill: #172B45
+    content.text.wrapping: off
+    content.text.overflow: visible
+    accessibility.role: heading
+
+  thing context
+    geometry.position: relative
+    geometry.size: fit
+    content.text.value: $document == none ? "Enter a package identity, then create a blank project." : "{$pageLabel} · {$selectionLabel}"
+    content.text.font: sans
+    content.text.weight: 400
+    content.text.size: 13
+    content.text.alignment: start
+    content.text.vertical-alignment: top
+    content.text.fill: #45566D
+    content.text.wrapping: words
+    content.text.overflow: visible
+
+  thing controls
+    geometry.position: relative
+    geometry.size.width: fill
+    geometry.size.height: fit
+    layout.flow: horizontal
+    layout.distribution.gap: 8
+    layout.distribution.alignment: center
+    layout.distribution.justification: start
+    layout.distribution.distribution: packed
+
+    thing input
+      geometry.position: relative
+      geometry.size.width: fill
+      geometry.size.height: 36
+      layout.distribution.padding.horizontal: 8
+      appearance.fill.color: #F5F7FA
+      appearance.border.width: 1
+      appearance.border.color: #687C96
+      appearance.border.style: solid
+      appearance.border.alignment: inside
+      content.text.font: sans
+      content.text.weight: 400
+      content.text.size: 14
+      content.text.alignment: start
+      content.text.vertical-alignment: center
+      content.text.fill: #172B45
+      content.text.selection.color: #0D99FF40
+      interaction.focus.focusable: auto
+      input.value: $text
+      input.type: line
+      input.placeholder: $document == none ? "owner/project" : $inputChoice == none ? "Choose a literal or name input" : $inputChoice.label
+      input.placeholder-fill: #687C96
+      input.editable: true
+      input.readonly: $document != none and $inputChoice == none
+      input.caret.color: #172B45
+      input.caret.width: 1
+      input.keyboard-type: default
+      accessibility.label: "Literal or name"
+
+    thing new
+      enabled: $document == none
+      label: "New project"
+      events.on.press: [
+        let $parsed = parse-package({ package.dsn: "desen 1\n\npackage {$text}\n  version: \"0.0.0\"\n  engine: \"1.0\"\n", "pages/page-1.dsn": "page page-1\n" }),
+        let $checked = check($parsed.document),
+        set $diagnostics = concat($parsed.diagnostics, $checked.diagnostics),
+        if count(filter($diagnostics, $d -> $d.severity == error)) == 0 then [
+          set $document = $parsed.document,
+          set $page = "pages/page-1.dsn",
+          set $selection = none,
+          set $text = "",
+          set $refusal = none,
+        ] else set $refusal = "The package identity is invalid.",
+      ]
+      structure.instance: button
+
+    thing submit
+      enabled: $inputChoice != none
+      label: "Use input"
+      events.on.press: if $inputChoice != none then emit pick { choice: $inputChoice, text: $text }
+      structure.instance: button
+
+    thing finish
+      enabled: $complete
+      label: $keyDraft != none ? "Build value" : "Apply value"
+      events.on.press: if $document != none then [
+        if $keyDraft != none then [
+          let $result = finish-key($document, $keyDraft),
+          set $refusal = $result.refusal,
+          set $diagnostics = $result.diagnostics,
+          if $result.target != none then [
+            let $opened = begin-value($document, $result.target),
+            set $draft = $opened.draft,
+            set $keyDraft = none,
+            set $refusal = $opened.refusal,
+            set $diagnostics = $opened.diagnostics,
+          ],
+        ] else if $draft != none then [
+          let $result = finish-value($document, $draft),
+          set $refusal = $result.refusal,
+          set $diagnostics = $result.diagnostics,
+          if $result.command != none then emit apply { command: $result.command },
+        ],
+      ]
+      structure.instance: button
+
+    thing cancel
+      enabled: $document != none
+      label: "Cancel"
+      events.on.press: [
+        set $query = { kind: command },
+        set $draft = none,
+        set $keyDraft = none,
+        set $inputChoice = none,
+        set $text = "",
+        set $refusal = none,
+        set $diagnostics = [],
+      ]
+      structure.instance: button
+
+  thing status
+    geometry.position: relative
+    geometry.size: fit
+    content.text.value: $refusal ?? $queryError ?? ($expected == none ? "Choose an option." : "Expected: {$expected}")
+    content.text.font: sans
+    content.text.weight: 400
+    content.text.size: 13
+    content.text.alignment: start
+    content.text.vertical-alignment: top
+    content.text.fill: $refusal == none and $queryError == none ? #45566D : #AC2035
+    content.text.wrapping: words
+    content.text.overflow: visible
+
+  thing axes
+    existence.mounted: $query.kind in [place-x, place-y]
+    geometry.position: relative
+    geometry.size: fit
+    layout.flow: horizontal
+    layout.distribution.gap: 8
+    layout.distribution.alignment: center
+    layout.distribution.justification: start
+    layout.distribution.distribution: packed
+
+    thing x
+      label: "X coordinate"
+      events.on.press: [
+        set $query = { kind: place-x, target: $target },
+        set $inputChoice = none,
+      ]
+      structure.instance: button
+
+    thing y
+      label: "Y coordinate"
+      events.on.press: [
+        set $query = { kind: place-y, target: $target },
+        set $inputChoice = none,
+      ]
+      structure.instance: button
+
+  thing options
+    geometry.position: relative
+    geometry.size.width: fill
+    geometry.size.height: fill
+    layout.flow: vertical
+    layout.distribution.gap: 4
+    layout.distribution.alignment: stretch
+    layout.distribution.justification: start
+    layout.distribution.distribution: packed
+    scroll.scrollable: true
+    scroll.axis: vertical
+    scroll.offset: $offset
+    scroll.overscroll.chain: false
+    scroll.scrollbar: auto
+    scroll.scrollbar.color: #687C96
+    scroll.scrollbar.thickness: 6
+    scroll.pan.bounds: content
+    state.local: { $offset: desen::Point = { x: 0, y: 0 } }
+    logic.when($choices, changes): set $offset = { x: 0, y: 0 }
+
+    thing option
+      label: $choice.label
+      events.on.press: emit pick { choice: $choice, text: none }
+      structure.instance: button
+      structure.each: $choices as $choice key $choice.label
+
+  thing diagnostic
+    geometry.position: relative
+    geometry.size: fit
+    content.text.value: "{$diagnostic.code}: {$diagnostic.message}"
+    content.text.font: sans
+    content.text.weight: 400
+    content.text.size: 12
+    content.text.alignment: start
+    content.text.vertical-alignment: top
+    content.text.fill: #AC2035
+    content.text.wrapping: words
+    content.text.overflow: visible
+    structure.each: $diagnostics as $diagnostic, $diagnosticIndex key $diagnosticIndex
+
+  thing export
+    enabled: $document != none
+    label: $exported == none ? "Prepare canonical files" : "Prepared {count(keys($exported))} files"
+    events.on.press: if $document != none then set $exported = format-package($document).files
+    structure.instance: button

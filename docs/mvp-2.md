@@ -33,6 +33,8 @@ Ayrıntılı İngilizce plan ve inceleme yerel `.work/trial-*.md` dosyalarındad
 
 **B2 Tasks ve ikinci ekran:** Tasks’ın 21 davranış satırı ve bütün yapısı bağımsız canonical fixture ile eşit kuruldu; aynı özgün runtime kabul senaryosu iki binding için bütün tick ve CPU çıktılarında eşit. Scorecard ayrıca gerçek pointer, state, semantics ve glyph/CPU çizimini doğruladı. İki replay’de kod girişi yoktur; final taban kırılması ve sayılar build log’dadır. Bu kanıtlar H0 veya bütün MVP2 kabulü değildir.
 
+**H3 hazırlığı:** `trials/editor.desen`, bütün sunulan seçenekleri ve literal/ad girişlerini mevcut Desen köprüsünden kullanan bir prototiptir. İki gerçek pointer/metin senaryosu taslağın atomikliğini, page/template ayrımını ve canonical dosya map'inden çıkan sayacın runtime/CPU davranışını sınar. Bu hazırlığın [kararı ve kanıt sınırı](decisions/typed-editor-prototype.md) ayrıdır; H0/H4 insan kabulü ve tam arşiv aç/kaydet/Run henüz tamam değildir.
+
 **B2 kalan kanıt planı:** Bunların yanında özgün MVP1 kurulum arşivinin 908 adımı hedeflenir: 905 geçerli kurulum ve üç ayrı tipli ret kanıtı. Bu sayı tamamlanmış replay sonucu değildir. Yalnız bağlı lambda adları [ayrı kararın](decisions/typed-replay-lambda-names.md) sınırında eşlenebilir; diğer adlar ve değerler aynı kalır. Gerçek runtime/CPU çıktısı ayrıca karşılaştırılır; source introspection eşitliği veya korunan MVP1 byte kapısının değiştiği iddia edilmez.
 
 ## Deneme uygulaması: Tasks
