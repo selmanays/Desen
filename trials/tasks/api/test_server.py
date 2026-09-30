@@ -90,7 +90,7 @@ class ServerTest(unittest.TestCase):
         return running
 
     def test_binds_the_loopback_interface_only(self):
-        with patch.object(server, "ThreadingHTTPServer") as listener:
+        with patch.object(server, "LoopbackHTTPServer") as listener:
             server.make_server(server.Options())
         listener.assert_called_once()
         address, handler = listener.call_args.args
@@ -98,6 +98,19 @@ class ServerTest(unittest.TestCase):
         self.assertTrue(issubclass(handler, server.Handler))
         self.assertEqual(server.HOST, "127.0.0.1")
         self.assertEqual(server.PORT, 8000)
+
+    def test_listener_startup_does_not_need_reverse_dns(self):
+        with patch("socket.socket") as create, patch("socket.getfqdn", return_value=server.HOST) as resolve:
+            create.return_value.getsockname.return_value = (server.HOST, server.PORT)
+            listener = server.make_server(server.Options())
+            try:
+                self.assertEqual(listener.server_address, (server.HOST, server.PORT))
+                self.assertEqual((listener.server_name, listener.server_port), (server.HOST, server.PORT))
+                create.return_value.bind.assert_called_once_with((server.HOST, server.PORT))
+                create.return_value.listen.assert_called_once()
+            finally:
+                listener.server_close()
+        resolve.assert_not_called()
 
     def test_the_list_starts_empty_and_is_wrapped_in_data(self):
         status, headers, body = self.start().request("GET")

@@ -28,6 +28,7 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path as FilePath
+from socketserver import TCPServer
 from urllib.parse import unquote, urlsplit
 
 HOST = "127.0.0.1"
@@ -287,10 +288,18 @@ class Handler(BaseHTTPRequestHandler):
     do_DELETE = refuse_method
 
 
+class LoopbackHTTPServer(ThreadingHTTPServer):
+    """Use the bound address directly; this local fixture has no DNS name."""
+
+    def server_bind(self):
+        TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
+
+
 def make_server(options, port=PORT, quiet=False):
     """A server on 127.0.0.1:port with an empty store; port 0 picks a free one."""
     handler = type("TasksHandler", (Handler,), {"options": options, "store": Store(), "quiet": quiet})
-    server = ThreadingHTTPServer((HOST, port), handler)
+    server = LoopbackHTTPServer((HOST, port), handler)
     server.daemon_threads = True
     return server
 
