@@ -1814,11 +1814,12 @@ impl Checker<'_> {
     /// (05 §10 item 5).
     pub fn pattern_space(&self, ty: &Type) -> Vec<Type> {
         let mut out = Vec::new();
-        if ty.is_optional() && *ty != Type::Any {
+        let optional = self.expand(ty).is_optional();
+        if optional && *ty != Type::Any {
             out.push(Type::None);
         }
         for member in self.members(ty) {
-            match member {
+            match self.expand(&member) {
                 Type::Symbols(list) => out.extend(list.iter().map(|s| Type::symbols([&**s]))),
                 Type::Boolean => {
                     out.push(Type::symbols(["true"]));
@@ -1827,10 +1828,10 @@ impl Checker<'_> {
                 Type::Any | Type::Symbol | Type::Text | Type::Number | Type::Length | Type::Angle => {
                     return Vec::new();
                 }
-                other => {
+                _ => {
                     // Kind-disjoint members are covered by type tests.
-                    if self.members(ty).len() > 1 || ty.is_optional() {
-                        out.push(other);
+                    if self.members(ty).len() > 1 || optional {
+                        out.push(member);
                     } else {
                         return Vec::new();
                     }
@@ -1873,7 +1874,7 @@ impl Checker<'_> {
                 Pat::Covers(vec![Type::symbols([if *b { "true" } else { "false" }])])
             }
             Value::None => {
-                if !subject.is_optional() {
+                if !self.expand(subject).is_optional() {
                     self.report("D2307", format!("A `{subject}` is never `none`."), At::Value(pattern));
                 }
                 Pat::Covers(vec![Type::None])
