@@ -584,7 +584,7 @@ impl Program {
             let missing = match def.instance_of.and_then(|t| self.def(t)) {
                 None => true,
                 Some(template) => template.layer.params.iter().any(|param| {
-                    !param.ty.is_optional()
+                    !crate::types::assignable(&Type::None, &param.ty, &self.types)
                         && param.default.is_none()
                         && !def.arguments.iter().any(|(name, _)| *name == param.name)
                 }),

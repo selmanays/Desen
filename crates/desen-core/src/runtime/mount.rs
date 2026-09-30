@@ -290,7 +290,7 @@ fn root_argument(cx: &mut Cx<'_>, g: &mut G, copy: CopyId, param: &ParamDecl) ->
             ),
         }
     }
-    if param.ty.is_optional() {
+    if crate::types::assignable(&crate::types::Type::None, &param.ty, &cx.w.program.types) {
         return Value::None;
     }
     if let Some(canvas) = cx.w.canvas.as_mut() {

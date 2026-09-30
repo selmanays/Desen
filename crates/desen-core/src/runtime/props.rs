@@ -106,7 +106,7 @@ fn param(cx: &mut Cx<'_>, g: &mut G, copy: CopyId, index: usize) -> EvalResult<V
         (Value::None, Some(default)) => eval_at(cx, g, Site::Copy(copy, declaring), default)?,
         (value, _) => value,
     };
-    if value.is_none() && !decl.ty.is_optional() {
+    if value.is_none() && !crate::types::assignable(&crate::types::Type::None, &decl.ty, &program.types) {
         return Err(EvalError::new(
             "R7006",
             format!("The required parameter `${}` has no value.", decl.name),

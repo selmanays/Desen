@@ -431,13 +431,14 @@ impl Edit {
         let parameters = parameters(root);
         let example =
             root.property("structure.example").map(|m| main_arguments(&m.value)).unwrap_or_default();
+        let types = crate::check::package_types(&self.document);
         let mut written = Vec::new();
         let mut unbuilt = Vec::new();
         {
             let host = self.thing_mut(thing)?;
             for entry in parameters {
                 let name = entry.name.to_string();
-                if host.arguments.contains_key(&name) || !required(&entry) {
+                if host.arguments.contains_key(&name) || !required(&entry, &types) {
                     continue;
                 }
                 let field = example
@@ -778,14 +779,13 @@ fn bind(entry: &DeclEntry) -> bool {
 
 /// A parameter without a default whose type is not optional (03 §4.2
 /// item 4, §4.3 item 7).
-pub(crate) fn required(entry: &DeclEntry) -> bool {
+pub(crate) fn required(entry: &DeclEntry, types: &dyn crate::types::TypeEnv) -> bool {
     if entry.value.is_some() {
         return false;
     }
-    let mut ty = entry.ty.as_ref();
-    if let Some(Node::TBind { ty: inner }) = ty.and_then(Value::as_node) {
-        ty = Some(inner);
-    }
-    !matches!(ty.and_then(Value::as_node), Some(Node::TOptional { .. }))
-        && !matches!(ty.and_then(Value::as_node), Some(Node::TBuiltin { name, .. }) if &**name == "none")
+    entry
+        .ty
+        .as_ref()
+        .and_then(|ty| crate::types::lower::lower_param(ty, crate::types::lower::NameContext::Package).ok())
+        .is_none_or(|parameter| !crate::types::assignable(&crate::types::Type::None, &parameter.ty, types))
 }
