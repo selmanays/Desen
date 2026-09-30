@@ -2,6 +2,12 @@
 
 Yaptığım hatalardan çıkan dersler: neyi neden yanlış anladığım ve doğrusunu söyleyen kaynak. En yeni ders en üsttedir.
 
+## 2026-09-30 — Yeni soru türü konsol tüketicisine taşınmadı
+
+Genel handler key taslağı çekirdeğe eklendiğinde numaralı konsolun `Query::KeyPart` tüketicisini güncellemedim. Hedefli core testleri geçse de CLI derlenmiyordu. Konsol şimdi aynı key taslağını tamamlar, belgeye yazmadan değer taslağına geçer ve yalnız tamamlanan tek `Set` komutunu uygular. Yeni bir ortak protokol türünün bütün tüketicileri aynı aşamada derlenir; son workspace kapısı ayrıca korunur.
+
+Taban ve güncel sürümü aynı Cargo çıktı dizininde derlemek eski core artifact’ını güncel kayıtta bırakabildi. Taban assertion kaydı saklandı; güncel doğrulama, yalnız boşta olan core derleme cache’i temizlenip yeniden derlenerek alındı. Derleme cache’i kaynak veya test kanıtı değildir; farklı kaynak snapshot’larının çıktıları ayrılır ya da yeniden kurulur.
+
 ## 2026-09-30 — Cevap anahtarının yazımı komut çıktısıyla karıştırıldı
 
 Tasks fixture’ına açık `fit`/`fill` ölçüleri eklenince B1a testi ham satırları beklemeyi sürdürdü. Editor’ün §8.10.4 uyarınca aynı atanmış leaf’leri minimal cover olarak yazması bu eski beklentiyi kırdı. Cevap anahtarı değiştiğinde bütün tüketici testleri tekrar çalışır; semantik eşitlik ile kaynak yazımı ayrı denetlenir. Beklenen canonical çıktı bağımsız bir fixture’dır; test beklentisini üretim normalizer’ıyla üretmez. Tam dosya karşılaştırması ve 173 yapısal/21 davranış satırı sayıları korundu.

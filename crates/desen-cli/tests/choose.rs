@@ -110,6 +110,16 @@ impl Console {
         self.send(number);
     }
 
+    fn choose_prefix(&mut self, prefix: &str) {
+        let block = self.until("number>");
+        let number = block
+            .lines()
+            .filter_map(|line| line.split_once(". "))
+            .find_map(|(number, text)| text.starts_with(prefix).then_some(number))
+            .unwrap_or_else(|| panic!("no displayed option starting {prefix} in {block}"));
+        self.send(number);
+    }
+
     fn literal(&mut self, text: &str) {
         self.until("text>");
         self.send(text);
@@ -331,4 +341,56 @@ fn loaded_font_families_are_offered_and_exported_with_their_faces() {
     assert!(console.exported().contains("content.text.font: brand"));
     assert_eq!(std::fs::read(console.root.join("export/assets/fonts/brand/400.ttf")).unwrap(), font);
     assert!(report.contains("code=0") && report.contains("refused=0"), "{report}");
+}
+
+#[test]
+fn a_numbered_handler_key_continues_to_one_completed_value_command() {
+    let mut console = Console::new();
+    console.select_home();
+    console.choose("set");
+    console.choose("interaction.*");
+    console.choose("interaction.keyboard.*");
+    console.choose_prefix("interaction.keyboard.key");
+    console.choose("<text>");
+    console.literal("Enter");
+    console.choose("press");
+    console.choose("<set>");
+    console.choose("$amount");
+    console.choose("<number>");
+    console.literal("4");
+    console.choose("Apply completed value");
+    console.choose("Export");
+    let report = console.finish();
+    assert!(
+        console.exported().contains("interaction.keyboard.key(\"Enter\", press): set $amount = 4"),
+        "{}",
+        console.exported()
+    );
+    assert!(report.contains("commands=2, refused=0"), "{report}");
+    let files = desen_core::base::archive::read_folder(&console.root.join("export"))
+        .unwrap()
+        .files
+        .into_iter()
+        .map(|entry| (entry.path, entry.bytes))
+        .collect::<Vec<_>>();
+    let (_, diagnostics) = desen_core::check::check_files(&files);
+    assert!(!diagnostics.iter().any(|d| d.is_error()), "{diagnostics:?}");
+}
+
+#[test]
+fn cancelling_a_handler_key_writes_no_line() {
+    let mut console = Console::new();
+    console.select_home();
+    console.choose("set");
+    console.choose("interaction.*");
+    console.choose("interaction.keyboard.*");
+    console.choose_prefix("interaction.keyboard.key");
+    console.choose("<text>");
+    console.literal("Enter");
+    console.choose("Cancel");
+    console.choose("Export");
+    let report = console.finish();
+    let original = std::fs::read_to_string(console.root.join("seed/pages/home.dsn")).unwrap();
+    assert_eq!(console.exported(), original);
+    assert!(report.contains("commands=1, refused=0"), "{report}");
 }

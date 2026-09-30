@@ -86,6 +86,20 @@ impl Session {
             .map_err(io_error)?;
         let mut query = Query::Command;
         loop {
+            let key_draft = match &query {
+                Query::KeyPart(draft) => Some(draft.clone()),
+                _ => None,
+            };
+            if let Some(draft) = key_draft.as_ref().filter(|draft| draft.is_complete()) {
+                match self.editor.finish_key(draft).and_then(|line| self.editor.begin_value(&line)) {
+                    Ok(draft) => query = Query::ValuePart(draft),
+                    Err(refusal) => {
+                        self.refused(refusal, out)?;
+                        query = Query::Command;
+                    }
+                }
+                continue;
+            }
             let draft = match &query {
                 Query::ValuePart(draft) => Some(draft.clone()),
                 _ => None,
@@ -154,13 +168,21 @@ impl Session {
                 } else {
                     self.metrics.literals += 1;
                 }
-                match &draft {
-                    Some(draft) => self
-                        .editor
-                        .complete_value_input(draft, field, &text)
-                        .map(|next| Step::Question(Query::ValuePart(next))),
-                    None => self.editor.complete(&query, field, &text).map(Step::Apply),
+                if let Some(draft) = &key_draft {
+                    self.editor
+                        .complete_key_input(draft, field, &text)
+                        .map(|next| Step::Question(Query::KeyPart(next)))
+                } else {
+                    match &draft {
+                        Some(draft) => self
+                            .editor
+                            .complete_value_input(draft, field, &text)
+                            .map(|next| Step::Question(Query::ValuePart(next))),
+                        None => self.editor.complete(&query, field, &text).map(Step::Apply),
+                    }
                 }
+            } else if let Some(draft) = &key_draft {
+                self.editor.choose_key(draft, &choice.pick).map(|next| Step::Question(Query::KeyPart(next)))
             } else if let Some(draft) = &draft {
                 self.editor
                     .choose_value(draft, &choice.pick)
@@ -244,6 +266,13 @@ fn advance(editor: &Editor, query: &Query, pick: &Pick) -> Result<Step, Rejectio
         (Query::SelectTarget, Pick::Selection(thing)) => apply(Command::Select(thing.clone())),
         (Query::AddPlacement, Pick::Placement(placement)) => apply(Command::Add(placement.clone())),
         (Query::SetTarget(_), Pick::Level(level)) => question(Query::SetTarget(Some(level.clone()))),
+        (Query::SetTarget(_), Pick::Handler(path)) => {
+            let thing = editor.selection().ok_or_else(|| Rejection {
+                message: "Select a Thing before constructing its handler key.".into(),
+                diagnostics: Vec::new(),
+            })?;
+            editor.begin_key(thing, path).map(|draft| Step::Question(Query::KeyPart(draft)))
+        }
         (Query::SetTarget(_), Pick::Line(line)) => {
             editor.begin_value(line).map(|draft| Step::Question(Query::ValuePart(draft)))
         }
@@ -329,6 +358,7 @@ fn question(query: &Query) -> String {
         Query::AddPlacement => "New Thing placement".into(),
         Query::SetTarget(_) => "Property or argument".into(),
         Query::ValuePart(draft) => format!("Value for {}", draft.line().key),
+        Query::KeyPart(draft) => format!("Key for {}", draft.handler()),
         Query::SetValue(line) => format!("Value for {}", line.key),
         Query::RemoveTarget => "Line to remove".into(),
         Query::MoveTarget => "Thing to move".into(),

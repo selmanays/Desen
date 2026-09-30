@@ -6,6 +6,11 @@ MVP'nin inşası sırasında yapılanların kısa kaydı. En yeni kayıt en üst
 
 Commit kimliği verilen MVP2 kayıtları, ayrı çalışma aşamalarının kanıtlarını sonradan tamamlar; saatleri integration commit saatidir. İlk taban kırılması ve hedefli test sonuçları ilgili commit ve inceleme kayıtlarından aktarılmıştır; bu belge işi testleri yeniden çalıştırmaz. Bağımsız inceleme ajan kabulüdür. MVP2’nin son toplu kapısı, B2 kabulü ve H0 insan oturumu bekliyor.
 
+**09:59 — Numaralı konsolda handler key devamı (çalışma dalı).**
+- Konsol gerçek key taslağını değer taslağına geçirir; yalnız son Apply belgeyi değiştirir. İptalde özgün export korunur.
+- İki final test pre-KEY `9eba2af` tabanında gerçek seçenek assertion’larında kırıldı; bu kanıt handler seçeneğinin eklenmesini de kapsar. Core cache’i yeniden kurulduktan sonra 10 CLI testi ve clippy geçti. Önceki parent’taki CLI derleme hatası assertion kanıtı sayılmadı.
+- Sekiz hata türü için bağımsız kaynak incelemesi: product_docs; engel yok. Norm kuralı değişmedi; tam workspace kapısı ayrı bekliyor.
+
 **09:16 — Tasks ve bağımsız ikinci ekranın tipli replay’i (çalışma dalı).**
 - Tasks’ın yapısı ve 21 davranış satırı yalnız gerçek seçenek/ad/literal girişleriyle kuruldu: 1.267 sorgu, 70 literal, 24 ad, 0 kod girişi. Bağımsız canonical fixture eşit; özgün kabul senaryosunun tüm tick/CPU çıktıları iki binding ile aynı.
 - Final testler 5b13a1a ürününde geçti: Tasks 199,50 sn; Scorecard 1,42 sn. Scorecard 166 sorguda state/derived/text template ve gerçek pointer, semantics, glyph/CPU değişimini doğrular. Bu süreler hız bütçesi kabulü değildir.
