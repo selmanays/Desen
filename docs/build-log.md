@@ -4,9 +4,215 @@ MVP'nin inşası sırasında yapılanların kısa kaydı. En yeni kayıt en üst
 
 ## 2026-09-30
 
+Commit kimliği verilen MVP2 kayıtları, ayrı çalışma aşamalarının kanıtlarını sonradan tamamlar; saatleri integration commit saatidir. İlk taban kırılması ve hedefli test sonuçları ilgili commit ve inceleme kayıtlarından aktarılmıştır; bu belge işi testleri yeniden çalıştırmaz. Bağımsız inceleme ajan kabulüdür. MVP2’nin son toplu kapısı, B2 kabulü ve H0 insan oturumu bekliyor.
+
+**08:30 — Açık symbol literal kurucusu (`9d1b933`, çalışma dalı).**
+- Açık symbol/any ve subject Match pattern’ı aynı ad girişini kullanır; kapalı enum ve inferred local kısıtı korunur. Tanık source’a yazılmaz.
+- f05a1c2 tabanında 3 API ve tüketici assertion’ı kırıldı; 73 ilgili API/spec ve 30 bridge testi, clippy geçti. Sekiz hata türü için bağımsız inceleme: root; engel yok.
+
+**08:12 — Lexical Let ve custom Emit kurucuları (`5df3e0c`, çalışma dalı).**
+- Let kapsamı ve Emit payload’ı aynı action checker/tek Set modelindedir; required alanlar tasarımcı tarafından kurulur.
+- 5a2a6a0 tabanında 8 API ve consumer assertion’ı kırıldı; 8 API ve gerçek runtime consumer geçti (115,32 sn); clippy temiz. Hız kabulü değil. Sekiz hata türü için bağımsız inceleme: root; engel yok.
+
+**08:12 — Çağrı argument’ının probe tipi (`1a21384`, çalışma dalı).**
+- Özel probe eksik argument’ı seçilmiş overload’ın gerçek parameter tipiyle sınar; normal source checker değişmez.
+- 22c4847 tabanında assertion kırıldı; 74 probe/checker/call/operator/nested testi ve clippy geçti. Sekiz hata türü için bağımsız inceleme: root; engel yok.
+
+**08:05 — Yinelenen seçenek köprüsü spec cümleleri (`5a7b834`, çalışma dalı).**
+- 08 §8.6.1’deki iki soru/seçim/kurucu listesi tam key-aware kapsamla birleştirildi; hiçbir form veya terim kaldırılmadı.
+- Gerçek checker’ın normatif örnek testi ve eski/yeni terim envanteri kontrolü geçti. Yalnız belge düzeltmesi; yeni regresyon yok. Sekiz hata türü için bağımsız inceleme: root; engel yok.
+
+**08:05 — Tasks kabul senaryosunun paylaşılması (`d487544`, çalışma dalı).**
+- Test yardımcısı package, binding ve ortamı çağırandan alır; aynı bütün tick çıktısı ve CPU piksellerini verir. Özgün senaryo değişmedi.
+- Mevcut iki-backend kabulü 0,49 sn’de geçti; senaryo/input/backend bloklarının byte hash’leri aynı. Test refactor’u; yeni base-fail iddiası yok. Sekiz hata türü için bağımsız inceleme: root; engel yok.
+
+**07:59 — Çözülmüş record event payload okumaları (`179bdd6`, çalışma dalı).**
+- Event field metadata’sı korunur; diğer record/union alanları gerçek checker üyelerinden gelir ve gerekli narrowing ister.
+- 3f39749 tabanında 3 assertion kırıldı; izole taban+düzeltme snapshot’ı ve clippy geçti. Sekiz hata türü için bağımsız inceleme: root; engel yok.
+
+**07:59 — Tamamlanmış overload’ın probe sonucu (`485ced9`, çalışma dalı).**
+- Daha uzun overload bulunması tamamlanmış geçerli çağrıyı eksik saymaz; gerçek eksik prefix ertelemesi korunur.
+- 8461f19 tabanında assertion kırıldı; 73 probe/checker/call/operator/nested testi ve clippy geçti. Sekiz hata türü için bağımsız inceleme: root; engel yok.
+
+**07:29 — Typed replay’de lambda adlarının kanıt sınırı (`6722091`, çalışma dalı).**
+- Yalnız bound lambda adları karşılaştırmada eşlenir; diğer adlar/değerler aynı kalır. Source introspection eşitliği veya MVP1 byte kapısı gevşetilmez.
+- Ayrı karar belgesi; yeni ürün testi yok. Capture/referans karşı örnekleri ve gerçek runtime/çizim kanıtı B2’de gerekli. Sekiz hata türü için bağımsız inceleme: root; engel yok.
+
+**07:29 — Kısmi aritmetiğin gerçek sonuç kısıtı (`d8b21fa`, çalışma dalı).**
+- Bilinen operand ve hole, çevrenin beklenen tipine tamamlanamıyorsa ortak checker ilişkisi erken eler; normal kaynak diagnostic’i değişmez.
+- 757d522 tabanında assertion kırıldı; 5 probe, 51 checker ve 16 call/operator/nested testi, clippy geçti. Sekiz hata türü için bağımsız inceleme: root; engel yok.
+
+**07:28 — Optional parameter omission tüketicileri (`e9089ad`, çalışma dalı).**
+- Canvas, expand, runtime ve editor aynı TypeEnv/None atanabilirliğini kullanır; eksik optional argument için değer yazılmaz.
+- 8fe1a3d tabanında 4 assertion kırıldı; dört consumer ve beş checker regresyonu, clippy geçti. Sekiz hata türü için bağımsız inceleme: root; engel yok.
+
+**07:28 — Genel handler key taslakları (`ae9cfa2`, çalışma dalı).**
+- Filtreler, handle subscription, trigger ve custom/listener prefix’leri gerçek kapsamda kurulur; finish-key yalnız LineRef verir.
+- 9eba2af tabanında son 9 assertion kırıldı; 9 yeni ve 14 mevcut bridge testi, clippy ve schema/katalog kontrolleri geçti. Sekiz hata türü için bağımsız inceleme: root; engel yok.
+
 **07:24 — Açık record ve map değerlerini seçerek kurma (çalışma dalı).**
 - `any` konumundaki record/list değerleri ve `map<T>` literal’leri aynı genel taslakta kurulur. Map key’i text, değeri gerçek item type’ıdır; join edilecek önceki record’lardan yalnız alan adları sunulur. Önceki match kolunun okuması kendi narrowing kapsamında çözülür.
 - Architecture ajanı sekiz hata türünde bağımsız onay verdi; bulduğu scope açığı ayrı assertion ile kapatıldı. Dört API testi, sıradan Desen tüketicisi ve ilgili mevcut kurucu testleri geçti; clippy/fmt temiz. Dört test exact parent `50a58b6` tabanında assertion ile kırıldı; tüketici exact `9d6f80a` tabanında “Choice not offered” assertion’ını verdi. Tam kapı ve release ölçümleri toplu aşamada yapılacak.
+
+**07:11 — Parameter alias’larının checker tüketicileri (`50a58b6`, çalışma dalı).**
+- Entry, instance, navigation ve example omission aynı None atanabilirliğini kullanır; required alias gerekli kalır.
+- 7cb27cf tabanında 4 assertion kırıldı; beş parameter regresyonu ve clippy geçti. Dependency resolver sınırı açık kaldı. Sekiz hata türü için bağımsız inceleme: root; engel yok.
+
+**07:11 — Parameter optional alias kuralı (`61cb0eb`, çalışma dalı).**
+- Alias zincirindeki optional ve authored any aynı D3010 kuralını kullanır; çözülemeyen ad uydurma optional sayılmaz.
+- a3101c9 tabanında Maybe assertion’ı kırıldı; required/no-default/unknown karşı örnekleriyle regresyon ve clippy geçti. Sekiz hata türü için bağımsız inceleme: root; engel yok.
+
+**06:58 — İmkânsız değer biçimlerini erken eleme (`3761514`, çalışma dalı).**
+- Record/list biçimi ve gerçek eksik çağrı imzası whole-property checker ile yoklanır; diagnostic mesajına göre ikinci solver kurulmaz.
+- 9eba2af tabanında 4 assertion kırıldı; 131 test ve clippy geçti. Korunan nested map/sum senaryosu değişmeden 0,88 sn’de geçti. Sekiz hata türü için bağımsız inceleme: root; engel yok.
+
+**06:34 — Tekrar, indeks ve metin şablonu (`9d6f80a`, çalışma dalı).**
+- Structure.each kaynak/alias/inline key’i ve index/text parçaları aynı modeldedir; tür ve kapsamı checker belirler.
+- 9eba2af tabanında 5 API ve tüketici assertion’ı kırıldı; repeat/call/declaration/alias/control ve consumer testleri, clippy geçti. Sekiz hata türü için bağımsız inceleme: root; engel yok.
+
+**06:23 — Tasks yapısal replay için bağımsız oracle (`02a9e7d`, çalışma dalı).**
+- Canonical beklenen kaynak ayrı static fixture’dır; production cover helper beklenen sonucu üretmez. 173 kurulan/21 kalan satır sınırı korunur.
+- 9eba2af tabanında assertion kırıldı (71,41 sn); yeni bağımsız karşılaştırma geçti (40,88 sn). Sekiz hata türü için bağımsız inceleme: product_docs; engel yok.
+
+**06:16 — Tam property probe’unda lexical kapsam (`9eba2af`, çalışma dalı).**
+- Property AST’si kendi lambda/dal kapsamını kurar; aktif hole local’leri ikinci kez eklenmez. Declaration belgesi ve initializer index’i korunur.
+- 4e731ee tabanında doğrudan ve nested assertion kırıldı; 10 call ve 9 declaration geçti. Uzun kanıt sonraki shape aşamasında tamamlandı. Sekiz hata türü için bağımsız inceleme: root; engel yok.
+
+**06:15 — Seçenek sorgusunda ortak checker hazırlığı (`985d9e4`, çalışma dalı).**
+- Model ve immutable engine type’ları paylaşılır; özel kapsamlar ayrı kalır. Var olan bütün seçenekler ve bütçeler korunur.
+- b8ed946 tabanında 4 assertion kırıldı; checker 64, typed API 51 ve bridge 13 geçti. Süre değil hazırlama/arama sayıları ölçüldü. Sekiz hata türü için bağımsız inceleme: root (30 Eylül 08:41 yeniden kaynak incelemesi); engel yok.
+
+**06:12 — Control flow, Invoke ve Reload kurucuları (`27a9231`, çalışma dalı).**
+- If/Match, pattern çeşitleri, named contract Invoke ve gerçek source Reload aynı taslaktadır. Boş action listesinin uyarısı seçeneği geçersiz kılmaz.
+- 62191d8 tabanında 13 API ve tüketici assertion’ı kırıldı; 14 yeni ve ilgili mevcut testler, clippy geçti. Sekiz hata türü için bağımsız inceleme: root; engel yok.
+
+**05:27 — Named Match pattern kapsamı (`3914374`, çalışma dalı).**
+- Optional ve finite primitive sınıflandırması mevcut alias genişletmesini kullanır; named object coverage bilgisi korunur.
+- 5a4add9 tabanında 3 assertion kırıldı; yalnız bu checker düzeltmesini taşıyan snapshot’ta üçü geçti. Sekiz hata türü için bağımsız inceleme: root; engel yok.
+
+**05:22 — Koleksiyon ve interpolation alias’ları (`9ee210c`, çalışma dalı).**
+- List/map ve optional alias’ları tekrar/indeks öncesinde çözülür; primitive alias interpolation’da asıl tipini korur.
+- fbe332c tabanında D2406/D2506/D2504 assertion’ı kırıldı; regresyon, 51 checker testi ve clippy geçti. Sekiz hata türü için bağımsız inceleme: root; engel yok.
+
+**05:12 — Üç declaration değerinin kurucusu (`b8ed946`, çalışma dalı).**
+- Local, derived ve binding entry’leri aynı taslakta ad/tür/ifade seçer; önceki initializer kapsamı özel belgede gerçek checker ile korunur.
+- 5a4add9 tabanında 8 API ve bir bridge assertion’ı kırıldı; 8 API, son 13 bridge, clippy ve fmt geçti. Sekiz hata türü için bağımsız inceleme: root; engel yok.
+
+**05:03 — Canlı backend denemesinin durum kaydı (`8bbd4be`, çalışma dalı).**
+- Web/macOS’ta iki binding biçimi ve web hata/yeniden deneme kontrolü kaydedildi; eski proje byte ve archive hash’i geri dönüşte aynı kaldı.
+- Canlı runtime 5a4add9; belirlenimli tick/piksel kabulünden ayrı kanıt. B2, H0 ve son toplu kapı bekliyor. Sekiz hata türü için bağımsız inceleme: mvp2_controls_audit; engel yok.
+
+**04:56 — Loopback denemesinde DNS beklemesi (`0a1d0d8`, çalışma dalı).**
+- Sayısal loopback adresi reverse DNS’e sokulmadan aynı HTTP listener başlar; ek port açılmaz.
+- 9027687 tabanında DNS çağrısı assertion’ı kırıldı; 28 portsuz test ve gerçek 8000 HEAD/GET kontrolü geçti. Sekiz hata türü için bağımsız inceleme: mvp2_controls_audit; engel yok.
+
+**04:53 — Konsola package resources aktarımı (`9027687`, çalışma dalı).**
+- Konsol gerçek Folder ile Editor kurar; seçilen font ve export edilen asset’in özgün byte’ları aynı snapshot’tan gelir.
+- fbe332c tabanında font seçimi assertion’ı kırıldı; 8 executable test ve clippy geçti. Sekiz hata türü için bağımsız inceleme: product_docs (30 Eylül yeniden kaynak incelemesi); engel yok.
+
+**04:45 — Gerçek package font envanteri (`fbe332c`, çalışma dalı).**
+- Ayrılmış family’ler, package ve doğrudan dependency fontları aynı checker süzgecinden geçer; immutable resources taslak baseline’ında korunur.
+- 041a4aa tabanında 5 assertion kırıldı; alias/checker/package/bridge testleri ve clippy geçti. Renderer kapsamı genişlemedi. Sekiz hata türü için bağımsız inceleme: root; engel yok.
+
+**04:24 — Konsol yanlışlarının ders kaydı (`5a4add9`, çalışma dalı).**
+- İki ayrı tamamlanmış komutu birleştirme ve tüketilmiş legacy dosyayı attachment olarak tutma hataları lessons’a işlendi.
+- Belge aşaması; yeni ürün testi veya dil kuralı yok. Kaynak ve davranış kanıtları bağımsız incelendi. Sekiz hata türü için bağımsız inceleme: architecture_code; engel yok.
+
+**04:23 — Çağrı ve lambda kurucuları (`55fbad2`, çalışma dalı).**
+- Call ve callable read aynı imza denetimini kullanır; lambda adları normatif `x<n>`/`i<n>` olur. İmza default’u kaynağa yazılmaz.
+- 26bc816 tabanında 10 API ve bir tüketici assertion’ı kırıldı; 53 kurucu, 50 checker ve 12 bridge testi, clippy geçti. Sekiz hata türü için bağımsız inceleme: root; engel yok.
+
+**04:23 — HEAD hata cevabında gövde yokluğu (`f59721c`, çalışma dalı).**
+- Başarılı ve reddedilmiş HEAD cevapları aynı JSON writer’dan yalnız header üretir; GET/POST gövdeleri korunur.
+- 6ea8b2b tabanında 3 wire assertion’ı kırıldı; 27 portsuz test geçti. Sekiz hata türü için bağımsız inceleme: root (30 Eylül 08:41 yeniden kaynak incelemesi); engel yok.
+
+**04:23 — Tasks ve API için tek origin (`d9ef6b7`, çalışma dalı).**
+- Web dosyaları ve demo API tek 8000 listener’ını kullanır; prepare sunucu açmaz. Paylaşılan archive slotunun yedeği açıkça gereklidir.
+- dd729f4 tabanında 8 assertion kırıldı; 24 portsuz Python ve 10 core testi, archive byte karşılaştırması geçti. Sekiz hata türü için bağımsız inceleme: root (30 Eylül 08:41 yeniden kaynak incelemesi); engel yok.
+
+**04:06 — Tasks için iki CLI diagnostic biçimi (`b712dc8`, çalışma dalı).**
+- Text ve JSON checker çıktıları tam boş diagnostic ister; eski üç R7403 beklentisi runtime desteğine göre kaldırıldı.
+- 26bc816 tabanında iki assertion gerçek R7403 ile kırıldı; güncel checker ve spec örnekleri geçti. Sekiz hata türü için bağımsız inceleme: mvp2_controls_audit; engel yok.
+
+**04:06 — Canlı referanslar sabit değer değildir (`cfea468`, çalışma dalı).**
+- SourceRef ve HandleRef, container içine konulunca da ortak sabitlik denetiminden geçmez; sayısal sıfır geçerli kalır.
+- 9a87daf tabanında nested-reference assertion’ı kırıldı; düzeltmeyle geçti. Sekiz hata türü için bağımsız inceleme: architecture_code; engel yok.
+
+**04:06 — Konsolda canonical export ve tek eksen (`5949401`, çalışma dalı).**
+- Tüketilen legacy kaynaklar FileKind ile ayrılır; x/y değişikliği gerçek tek Place komutundan oluşur, asset byte’ları korunur.
+- c8ded90 tabanında iki assertion kırıldı; 7 executable test ve clippy geçti. Sekiz hata türü için bağımsız inceleme: root (30 Eylül 08:41 yeniden kaynak incelemesi); engel yok.
+
+**04:06 — Numaralı seçenek konsolu (`b4d776b`, çalışma dalı).**
+- Konsol aynı Query/Pick/taslağı kullanır; yalnız literal/ad girişi serbesttir. Uygulama ve export açıktır, iptal belgeyi değiştirmez.
+- 26bc816 tabanında 5 executable assertion kırıldı; 5 test ve clippy geçti. H0 insan oturumu bekliyor. Sekiz hata türü için bağımsız inceleme: root (30 Eylül 08:41 yeniden kaynak incelemesi); engel yok.
+
+**04:06 — Tasks’ın tam package kabulü (`52d98fb`, çalışma dalı).**
+- Sunum değerleri tasarımda açık yazıldı. İki backend biçiminin bütün tick çıktıları ve CPU pikselleri aynı senaryoda karşılaştırılır.
+- 75ad967 tabanında iki R7019 assertion’ı kırıldı; 6 hedefli test ve clippy geçti. Sekiz hata türü için bağımsız inceleme: product_docs (30 Eylül yeniden kaynak incelemesi); engel yok.
+
+**03:54 — Contract action handle yaşam döngüsü (`db66ac1`, çalışma dalı).**
+- Invoke, cancellation, terminal cevap, refreshes ve reference ömrü transaction düzenine bağlandı; ordinary record handle’a dönüşmez.
+- 1c1ace0 tabanında 11 assertion kırıldı; 11 handle ve 15 source testiyle mevcut runtime/eval/compiler testleri geçti. Sekiz hata türü için bağımsız inceleme: root (30 Eylül 08:41 yeniden kaynak incelemesi); engel yok.
+
+**03:53 — Source cevabında state sınırı rollback kanıtı (`87d72f6`, çalışma dalı).**
+- LIVE_CELLS’i aşan cevap önceki source alanlarını korur; açık reload ile yeni cevap alınır. Ürün kodu değişmedi.
+- f884555 tabanında public Engine assertion’ı kırıldı; 1c1ace0 üzerinde geçti. Sekiz hata türü için bağımsız inceleme: root (30 Eylül 08:41 yeniden kaynak incelemesi); engel yok.
+
+**03:53 — Contract source yaşam döngüsü (`f153d19`, çalışma dalı).**
+- Source kimliği, gerçek mount ömrü, argüman değişimi, reload, bayat cevap reddi ve transaction rollback ortak runtime yolunda işler.
+- f884555 tabanında 14 public Engine assertion’ı kırıldı; 14 yeni ve mevcut canvas/runtime/compiler/eval testleri geçti. Sekiz hata türü için bağımsız inceleme: root (30 Eylül 08:41 yeniden kaynak incelemesi); engel yok.
+
+**03:52 — Native bindings yükleme (`6d1baa1`, çalışma dalı).**
+- Seçilen binding’in gerçek byte’ları bütün archive adaylarına aktarılır; okunamayan dosya pencere açılmadan reddedilir.
+- 22545c8 tabanında 5 assertion kırıldı; 112 unit, AppKit ve 5 binding testi, clippy geçti. Sekiz hata türü için bağımsız inceleme: root (30 Eylül 08:41 yeniden kaynak incelemesi); engel yok.
+
+**03:52 — Native HTTP taşıması (`b28222a`, çalışma dalı).**
+- NSURLSession gerçek response task’larını ortak session kuyruğuna verir; timeout, cancellation ve geç callback ömrü korunur.
+- f884555 tabanında 7 assertion kırıldı; 112 native unit testi, AppKit ve 7 portsuz transport testi, clippy geçti. Sekiz hata türü için bağımsız inceleme: root (30 Eylül 08:41 yeniden kaynak incelemesi); engel yok.
+
+**03:52 — Tipli unary ve binary operatörler (`4abfa53`, çalışma dalı).**
+- Operandlar gerçek checker ile kurulur; and/or sağ tarafı doğru dal olgularını taşır. Özel tanıklar kaynağa girmez.
+- 10f624c tabanında 5 API ve tüketici assertion’ı kırıldı; 43 kurucu ve 11 bridge testi, clippy geçti. Sekiz hata türü için bağımsız inceleme: root; engel yok.
+
+**03:51 — Okuma navigasyonunun Desen köprüsü (`cb4efcc`, çalışma dalı).**
+- Read seçimi ve terminal değer ayrı kalır; tüketici event ve daraltılmış record okumalarını kurup çalıştırır.
+- 7ca60d7 tabanında tüketici `<read>` assertion’ı kırıldı; 10 bridge testi ve clippy geçti. Sekiz hata türü için bağımsız inceleme: root; engel yok.
+
+**03:51 — State action’larının Desen köprüsü (`149d0ce`, çalışma dalı).**
+- Mevcut set/toggle/increment biçimleri aynı kayda aktarılır; sıradan Desen tüketicisinin ürettiği tasarım click ile state değiştirir.
+- a586a5a tabanında tüketici assertion’ı kırıldı; 9 bridge, 6 action ve 2 container testi geçti. Sekiz hata türü için bağımsız inceleme: root; engel yok.
+
+**03:50 — Desen seçenek ve taslak köprüsü (`b2dbdee`, çalışma dalı).**
+- Altı saf function aynı Query/Choice/ValueDraft’ı açar; baseline, source ve her adım yeniden doğrulanır. Yalnız run-command yazar.
+- a7797a6 tabanında 8 assertion kırıldı; 8 bridge ve 28 schema testi, clippy ve üreticiler geçti. Sekiz hata türü için bağımsız inceleme: root; engel yok.
+
+**03:49 — Mode-group ve alias altında okuma (`047a4b4`, çalışma dalı).**
+- Navigasyon schema child’larını izler; terminal okuma yine checker tarafından süzülür.
+- 6ed97de tabanında geçerli geometry.position.x okumasının seçenek assertion’ı kırıldı; düzeltmeyle geçti. Sekiz hata türü için bağımsız inceleme: product_docs; engel yok.
+
+**03:49 — Kapsamlı üye okumaları (`91b5c74`, çalışma dalı).**
+- Receiver navigasyonu kaynak yazmaz; gerçek property/event kapsamı, narrowing ve kendi leaf’ini okuma sınırı korunur.
+- 8d79023 tabanında 5 assertion kırıldı; yeni ve mevcut draft/action/container testleri geçti. Sekiz hata türü için bağımsız inceleme: product_docs; engel yok.
+
+**03:49 — Optional sayısal alias zinciri (`ce4e111`, çalışma dalı).**
+- Alias ve optional dış katmanları aynı cycle guard ile çözülür; inline ve named optional hedefler eşdeğerdir.
+- 36cfef5 tabanında Maybe assertion’ı kırıldı; 7 action testi ve clippy geçti. Sekiz hata türü için bağımsız inceleme: root (30 Eylül 08:41 yeniden kaynak incelemesi); engel yok.
+
+**03:49 — Increment için sayısal alias’lar (`5dac047`, çalışma dalı).**
+- Sayısal alias hedefleri ortak TypeEnv üzerinden kendi gerçek operand tipini kullanır.
+- e158eb3 tabanında increment seçimi ve D2501 assertion’ları kırıldı; 6 action testi ve clippy geçti. Sekiz hata türü için bağımsız inceleme: root (30 Eylül 08:41 yeniden kaynak incelemesi); engel yok.
+
+**03:49 — State yazma action’ları (`4c3d7d1`, çalışma dalı).**
+- Set, toggle, açık miktarlı increment ve action listesi aynı taslakta lexical hedef seçer.
+- f053251 tabanında 5 assertion kırıldı; 5 yeni test, gerçek click sonucu ve ilgili eski testler geçti. Sekiz hata türü için bağımsız inceleme: root (30 Eylül 08:41 yeniden kaynak incelemesi); engel yok.
+
+**03:49 — Kurulan container içinde reaktif ifadeler (`ca7134c`, çalışma dalı).**
+- Plain veri ile expression node ayrımı korunur; list/record içindeki okumalar gerçek state değişiminde yeniden hesaplanır.
+- a7797a6 tabanında iki runtime assertion kırıldı; ikisi ve 23 kurucu testi, clippy geçti. Sekiz hata türü için bağımsız inceleme: root (30 Eylül 08:41 yeniden kaynak incelemesi); engel yok.
+
+**03:49 — İlk tipli record/list/koşul taslakları (`f13d587`, çalışma dalı).**
+- Ara seçimler belge dışında kalır; gerçek checker’dan geçen tamamlanmış taslak tek Set üretir.
+- b342cfe ürün tabanında 5 assertion kırıldı; 18 builder, 5 form ve 54 editor testi, clippy geçti. Sekiz hata türü için bağımsız inceleme: architecture_code; engel yok.
 
 **03:46 — Gerçek metin sınırlarıyla otomatik ayıklama.**
 - Taşan metnin gerçek glyph sınırları kullanılır; tasarımcıya kırpma ayarı ekletmeden görünmez satırlar ayıklanır. CPU tam çizim ve hit karşılaştırması aynı sonucu zorunlu tutar. Ölçülmemiş alt öğenin semantics geometrisi `none` kalır; gerçek kaydırma onu ölçüp görünür yapar.

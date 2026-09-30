@@ -1,6 +1,6 @@
 # MVP 2: İlk uygulama denemesi
 
-Son güncelleme: 2026-09-30 · Çalışma dalında A1–A6: web/macOS HTTP, binding, source ve handle yaşam döngüsü; iki backend için ekransız kabul ve canlı deneme geçti. B1b’nin record, list, koşul, okuma, state action, operatör, çağrı/lambda, font seçenekleri, üç declaration değeri, tekrar, indeks ve metin şablonunun çekirdeği hazır. Desen function köprüsü ve numaralı konsol aynı seçenek/taslak API’sini kullanır. B1b’nin kalan biçimleri, B2 replay ve H0 insan oturumu sürüyor; bütün MVP2 veya insan arayüzü kabulü tamam değildir. Birleşme için son tam kapı ve uyumluluk denetimi ayrıca gerekir.
+Son güncelleme: 2026-09-30 · Çalışma dalında A1–A6: web/macOS HTTP, binding, source ve handle yaşam döngüsü; iki backend için ekransız kabul ve canlı deneme geçti. B1b çekirdeği record/list/map, koşul/Match, okuma, operatör, çağrı/lambda, state ve contract action’ları, Let/Emit, üç declaration değeri, tekrar, indeks, metin şablonu, handler key ve açık symbol kurmayı destekliyor. Font seçenekleri gerçek package envanterinden gelir. Desen function köprüsü ve numaralı konsol aynı seçenek/taslak API’sini kullanır. Kalan declaration ve çağrı tamamlanabilirliği işleri, B2 replay ve H0 insan oturumu sürüyor; bütün MVP2 veya insan arayüzü kabulü tamam değildir. Birleşme için son tam kapı ve uyumluluk denetimi ayrıca gerekir; tek-konu aşamalarının kanıtları [build log’dadır](build-log.md).
 
 İlk MVP'de Desen diliyle yazılmış bir editörün çalıştığı gösterildi; kendini kurma ölçütü [mvp.md](mvp.md)'dedir. MVP 2 vizyonun henüz kanıtlanmamış iki iddiasını ayrı ayrı ölçer ([founder-questions.md](founder-questions.md)):
 
@@ -19,13 +19,19 @@ Ayrıntılı İngilizce plan ve inceleme yerel `.work/trial-*.md` dosyalarındad
 
 **B1b okumalar:** Record alanları, `self`/`parent`/`@thing` capability ağacı ve handler'ın gerçek `event` alanları aynı checker kapsamında seçilir. Koşulun olumlu/olumsuz dalı kendi narrowing olgularını taşır. Navigasyon receiver'ı tasarıma yazılmaz; yalnız terminal seçim yazılır. Optional boolean okumaları test yerine doğrudan sunulmaz. Çağrı, declaration ve indeks dilimleri aşağıdadır.
 
-**B1b operatörler:** Unary ve binary ifadeler aynı seçenek/taslak API’sinde kurulur. Operandlar gerçek checker ile sınanır; `and` ve `or` sağ tarafı kendi narrowing olgularını taşır. Operatörler Desen function köprüsünden de seçilebilir. Repeat/key dilimi aşağıdadır; kalan action biçimleri sürüyor; B2 ve insan arayüzü kabulü henüz tamam değil.
+**B1b operatörler:** Unary ve binary ifadeler aynı seçenek/taslak API’sinde kurulur. Operandlar gerçek checker ile sınanır; `and` ve `or` sağ tarafı kendi narrowing olgularını taşır. Operatörler Desen function köprüsünden de seçilebilir. Repeat/key ve action dilimleri aşağıdadır; B2 ve insan arayüzü kabulü henüz tamam değil.
 
 **B1b çağrılar:** Library function’ları ve callable capability/event okumaları aynı taslakta konumsal argümanlarla kurulur. Argümanlar gerçek overload denetiminden, lambda gövdesi gerçek kapsam ve tip çıkarımından geçer. Parametre adları §8.6’ya göre `x<n>`/`i<n>` üretilir; imza default’ları kaynağa yazılmaz. Desen tüketicisi aynı köprüden çağrı ve lambda kurup çıkan tasarımı çalıştırır. Bu dilim B2’nin Tasks 21 satırını, ikinci ekranını veya insan arayüzü kabulünü tamamlamaz.
 
 **B1b declaration:** `state.local`, `state.derived` ve `data.binding` entry’leri aynı seçenek/taslak API’siyle kurulur. Ad ve tür de seçilir; başlangıç ve argüman ifadeleri mevcut değer kurucusuna gider. Optional alias başlangıç değersiz kullanılabilir. Sonuç tek `set` komutudur; [bu dilim](mvp2-declaration-values.md) bütün B1b veya B2 kabulü değildir.
 
-**B1b tekrar ve parçalar:** `structure.each` source, açık veya üretilmiş alias ve inline key ile kurulur. List/map indeksleri ve literal/ifade parçalı metin şablonu aynı taslağı kullanır. Alias kapsamını, gereken key'i, index türünü ve interpolation sınırını gerçek checker belirler. Desen tüketicisi çıkan tasarımı çalıştırır. `network.response($handle)` gibi key argument'ı kurma ayrı aşamadır; B2 ve insan arayüzü kabulü sürüyor.
+**B1b tekrar ve parçalar:** `structure.each` source, açık veya üretilmiş alias ve inline key ile kurulur. List/map indeksleri ve literal/ifade parçalı metin şablonu aynı taslağı kullanır. Alias kapsamını, gereken key'i, index türünü ve interpolation sınırını gerçek checker belirler. Desen tüketicisi çıkan tasarımı çalıştırır. B2 ve insan arayüzü kabulü sürüyor.
+
+**B1b handler ve action:** Filtre, handle subscription, trigger ve custom event/listener key’leri aynı seçenek modelinde kurulur; `finish-key` bir `LineRef` verir. If/Match, contract Invoke/Reload, lexical Let ve custom Emit mevcut checker kapsamını kullanır. Açık symbol/any değerlerinde ad girişiyle symbol literal kurulur; kapalı enum sonlu seçeneklerini korur.
+
+**Kalan kurucu kapsamı:** `structure.parameters`, `state.persistence` ve `events.custom` bildirimleri henüz doğrulanmış bu kapsamda değildir. Çağrıların tamamlanabilirlik araması ve constant input domain’leri için ayrı düzeltmeler sürüyor; `time(text)` ile geçerli sabit başlangıç kurma regresyonu hâlâ açık. Mevcut özellikleri kaldırarak veya seçenekleri daraltarak bu kabul tamamlanmış sayılmaz.
+
+**B2 kanıt planı:** Tasks’ın davranış satırları ve ikinci ekran yanında özgün MVP1 kurulum arşivinin 908 adımı hedeflenir: 905 geçerli kurulum ve üç ayrı tipli ret kanıtı. Bu sayı tamamlanmış replay sonucu değildir. Yalnız bağlı lambda adları [ayrı kararın](decisions/typed-replay-lambda-names.md) sınırında eşlenebilir; diğer adlar ve değerler aynı kalır. Gerçek runtime/CPU çıktısı ayrıca karşılaştırılır; source introspection eşitliği veya korunan MVP1 byte kapısının değiştiği iddia edilmez.
 
 ## Deneme uygulaması: Tasks
 
@@ -92,10 +98,10 @@ MVP 2'nin hiçbir aşaması playground'a, testlerine ve kayıtlı tasarımınız
 | A6 | Kabul testi, backend değişimi, canlı web/macOS denemesi. **Geçti;** [kanıt](tasks-trial.md). | **A kanıtlandı** | 1–2 |
 | B1a | Komutlar ve yapısal seçenekler. **Tamam:** Tasks ekranının yapısı seçerek kuruluyor; kalan 21 satır B1b'nin. | B: mekanizma | 3–4 |
 | B1b | Değer kurucu: ifadeler ve action'lar; sunulan her seçenek hatasız tamamlanabilir | B: mekanizma | 5–7 |
-| B2 | Replay ajanı ekranı sadece seçerek kurar; ikinci bir ekranla da denenir. MVP 1'in kendini kurma betiği ([mvp.md](mvp.md)) aynı adımları seçeneklerle tekrar kullanır. | **B modelde kanıtlandı** | 2–3 |
+| B2 | Replay ajanı ekranı sadece seçerek kurar; ikinci bir ekranla da denenir. MVP 1'in kendini kurma betiği ([mvp.md](mvp.md)) aynı adımları seçeneklerle tekrar kullanır. | Hedef: **B modelde kanıtlandı** | 2–3 |
 | H0 | Numaralı seçim konsolu hazır; otomatik executable kontrolleri geçti. **İnsan oturumu bekliyor.** | Seçerek kurmanın bir insan için işleyip işlemediği | 1–2 |
 | — | **Kontrol noktası:** H aşamalarına B2 ve H0'ın ölçümleriyle karar verilir. | | |
-| H1–H4 | Deneme editörü (seçiciler, dosya açma ve kaydetme, çalıştırma), tasarımcı oturumu | **B insanda kanıtlandı** | 15–21 |
+| H1–H4 | Deneme editörü (seçiciler, dosya açma ve kaydetme, çalıştırma), tasarımcı oturumu | Hedef: **B insanda kanıtlandı** | 15–21 |
 
 A ve B yolları ayrı kanıtlar taşır. A runtime ve canlı kontrolü tamamlandı; B yolu aynı genel komut/seçenek modelinin kodsuz kurulabildiğini doğrulamaya devam ediyor.
 
