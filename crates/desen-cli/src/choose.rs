@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use desen_core::editor::{Command, CommandKind, Editor, InputKind, Pick, Query, Rejection, Target, ThingRef};
-use desen_core::syntax::document::FileKind;
+use desen_core::syntax::document::{Content, FileKind};
 use desen_core::syntax::format_package;
 
 use crate::package;
@@ -38,13 +38,22 @@ pub fn run(args: &[String]) -> Result<(), String> {
     if !irregular.is_empty() {
         return Err(format!("the package has non-regular entries: {irregular:?}"));
     }
-    let (document, diagnostics) = desen_core::check::check_files(&files);
+    let contents =
+        files.iter().map(|(path, bytes)| (path.clone(), Content::from_bytes(path, bytes.clone()))).collect();
+    let folder = desen_core::syntax::read_folder(contents, &[]);
+    let mut diagnostics = folder.diagnostics.clone();
+    if folder.has_manifest {
+        diagnostics.extend(desen_core::check::check_package(&folder.package));
+    }
     if diagnostics.iter().any(|d| d.is_error()) {
         return Err(format!("the source package has errors: {diagnostics:?}"));
     }
-    let document = document.ok_or("the source package could not be read")?;
+    if !folder.has_manifest {
+        return Err("the source package could not be read".into());
+    }
     let attachments = files.into_iter().filter(|(name, _)| FileKind::of_path(name).is_none()).collect();
-    let mut session = Session { editor: Editor::new(&document), metrics: Metrics::default(), attachments };
+    let mut session =
+        Session { editor: Editor::from_folder(&folder), metrics: Metrics::default(), attachments };
     session.play(&mut io::stdin().lock(), &mut io::stdout().lock(), &output)
 }
 

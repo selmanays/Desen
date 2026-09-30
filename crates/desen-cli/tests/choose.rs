@@ -32,6 +32,10 @@ impl Console {
     }
 
     fn with_home(path: &str, source: &str) -> Self {
+        Self::with_assets(path, source, &[])
+    }
+
+    fn with_assets(path: &str, source: &str, assets: &[(&str, &[u8])]) -> Self {
         let root = std::env::temp_dir().join(format!(
             "desen-choose-{}-{}",
             std::process::id(),
@@ -48,6 +52,11 @@ impl Console {
         std::fs::create_dir_all(home.parent().unwrap()).unwrap();
         std::fs::write(home, source).unwrap();
         std::fs::write(root.join("seed/assets/vectors/probe.svg"), VECTOR).unwrap();
+        for (path, bytes) in assets {
+            let file = root.join("seed").join(path);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, bytes).unwrap();
+        }
         let mut child = Command::new(env!("CARGO_BIN_EXE_desen"))
             .arg("choose")
             .arg("--package")
@@ -300,4 +309,26 @@ fn either_coordinate_can_change_while_the_other_keeps_its_existing_value() {
         assert!(report.contains("commands=2, refused=0"), "{report}");
         assert!(console.exported().contains(expected), "{}", console.exported());
     }
+}
+
+#[test]
+fn loaded_font_families_are_offered_and_exported_with_their_faces() {
+    let font = include_bytes!("../../desen-core/fonts/google-sans.ttf");
+    let mut console = Console::with_assets(
+        "pages/home.dsn",
+        "page home\n\nthing home\n  structure.screen: true\n",
+        &[("assets/fonts/brand/400.ttf", font)],
+    );
+    console.select_home();
+    console.choose("set");
+    console.choose("content.*");
+    console.choose("content.text.*");
+    console.choose("content.text.font");
+    console.choose("brand");
+    console.choose("Apply completed value");
+    console.choose("Export");
+    let report = console.finish();
+    assert!(console.exported().contains("content.text.font: brand"));
+    assert_eq!(std::fs::read(console.root.join("export/assets/fonts/brand/400.ttf")).unwrap(), font);
+    assert!(report.contains("code=0") && report.contains("refused=0"), "{report}");
 }
