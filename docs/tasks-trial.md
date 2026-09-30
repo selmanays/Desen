@@ -28,3 +28,14 @@ olmalıdır. Tasarım ikinci backend için değiştirilmez.
 
 Canlı deneme ayrı bir doğrulamadır; bu aşama port açmaz. Henüz kodsuz insan
 kurulumunu veya canlı web/macOS backend bağlantısını kanıtlamaz.
+
+## Canlı hazırlık
+
+`scripts/trial.sh prepare` statik dosyaları `target/trial-web/` altında
+hazırlar ve listener açmaz. Mevcut :8000 projesinin yedeği korunduktan
+sonra `scripts/trial.sh app --delay-ms 800` web ve API'yi aynı 8000 origin'inde
+sunar. `--alt` hem alternatif backend biçimini hem bindings seçimini
+birlikte değiştirir; package değişmez. `--fail-list`, yükleme hata ekranını
+kontrol etmek içindir. Dönüşte playground kendi package'ıyla açılır.
+[İzolasyonun sınırı](decisions/single-origin-trial.md) ortak last-good
+archive cache'ini ayrıca açıklar.

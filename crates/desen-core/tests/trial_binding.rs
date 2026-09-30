@@ -75,7 +75,7 @@ fn both_files_build_the_same_requests() {
         let list = adapter.request("tasks", &[]).unwrap();
         assert_eq!(
             (list.method, list.url.as_str()),
-            (Method::Get, "http://127.0.0.1:8787/api/tasks"),
+            (Method::Get, "http://127.0.0.1:8000/api/tasks"),
             "{name}"
         );
         assert_eq!(list.headers, [("Accept".to_string(), "application/json".to_string())]);
@@ -83,13 +83,13 @@ fn both_files_build_the_same_requests() {
         assert_eq!((list.timeout, list.cookies, list.credentials.is_empty()), (30_000, false, true));
 
         let add = create(&adapter, "Buy milk");
-        assert_eq!((add.method, add.url.as_str()), (Method::Post, "http://127.0.0.1:8787/api/tasks"));
+        assert_eq!((add.method, add.url.as_str()), (Method::Post, "http://127.0.0.1:8000/api/tasks"));
         assert_eq!(add.body.as_deref(), Some(&br#"{"title":"Buy milk"}"#[..]));
         let names: Vec<&str> = add.headers.iter().map(|(n, _)| n.as_str()).collect();
         assert_eq!(names, ["Accept", "Content-Type"]);
         assert_eq!(add.headers[1].1, "application/json");
         // A title is text in the body, never part of the URL.
-        assert_eq!(create(&adapter, "../x?y=1").url, "http://127.0.0.1:8787/api/tasks");
+        assert_eq!(create(&adapter, "../x?y=1").url, "http://127.0.0.1:8000/api/tasks");
         assert_eq!(
             create(&adapter, "\"quoted\" é").body.as_deref(),
             Some("{\"title\":\"\\\"quoted\\\" é\"}".as_bytes())

@@ -1,26 +1,26 @@
-"""Self-test of the Tasks trial's local API: each route and flag against a
-server on an ephemeral loopback port. It opens sockets, so scripts/check.sh
-does not run it (the gate has no network).
+"""Real HTTP handler tests using in-memory request/response bytes, no sockets.
 
 Run: python3 -B -m unittest discover -s trials/tasks/api
 """
 
 import http.client
+import io
 import json
 import os
 import sys
-import threading
 import time
+from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import server  # noqa: E402
 
-APP = "http://127.0.0.1:8001"
-DESIGNED = "http://127.0.0.1:8003"
+APP = "http://127.0.0.1:8000"
 OTHER_ORIGINS = [
-    "http://127.0.0.1:8000",
+    "http://127.0.0.1:8001",
+    "http://127.0.0.1:8003",
     "http://127.0.0.1:8002",
     "http://localhost:8001",
     "https://127.0.0.1:8001",
@@ -29,45 +29,53 @@ OTHER_ORIGINS = [
 ]
 
 
+class Wire:
+    """Only the stream methods used by BaseHTTPRequestHandler, without a socket."""
+
+    def __init__(self, request):
+        self.input = io.BytesIO(request)
+        self.output = io.BytesIO()
+
+    def makefile(self, *_args):
+        return self.input
+
+    def sendall(self, data):
+        self.output.write(data)
+
+
 class Running:
-    """A server on a free port, served from a thread until closed."""
+    """The real Handler dispatch and HTTP parser over one in-memory request."""
 
     def __init__(self, options):
-        self.server = server.make_server(options, port=0, quiet=True)
-        self.thread = threading.Thread(target=self.server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
-        self.thread.start()
+        self.server = SimpleNamespace(server_address=(server.HOST, server.PORT))
+        self.handler = type("TestHandler", (server.Handler,), {
+            "options": options, "store": server.Store(), "quiet": True,
+        })
 
     def close(self):
-        self.server.shutdown()
-        self.server.server_close()
-        self.thread.join()
+        pass
 
-    def request(self, method, path=server.PATH, body=None, headers=None, content_type="application/json"):
-        """(status, headers, parsed JSON body or None). A body is sent as
-        `content_type` unless that is None; the headers are sent as given,
-        a list of pairs repeating a header, and name the Host unless they
-        give one or give it as None."""
-        host, port = self.server.server_address[:2]
-        connection = http.client.HTTPConnection(host, port, timeout=10)
-        try:
-            data = None if body is None else (body if isinstance(body, bytes) else json.dumps(body).encode())
-            pairs = list(headers.items() if isinstance(headers, dict) else headers or [])
-            names = {name.lower() for name, _ in pairs}
-            connection.putrequest(method, path, skip_host="host" in names, skip_accept_encoding=True)
-            for name, value in pairs:
-                if value is not None:
-                    connection.putheader(name, value)
-            if data is not None:
-                if content_type is not None and "content-type" not in names:
-                    connection.putheader("Content-Type", content_type)
-                connection.putheader("Content-Length", str(len(data)))
-            connection.endheaders(data)
-            response = connection.getresponse()
-            raw = response.read()
-            parsed = json.loads(raw) if raw else None
-            return response.status, response.headers, parsed
-        finally:
-            connection.close()
+    def request(self, method, path=server.PATH, body=None, headers=None, content_type="application/json", raw=False):
+        """Actual HTTP bytes in; status, headers and JSON or raw bytes out."""
+        data = None if body is None else (body if isinstance(body, bytes) else json.dumps(body).encode())
+        pairs = list(headers.items() if isinstance(headers, dict) else headers or [])
+        names = {name.lower() for name, _ in pairs}
+        if "host" not in names:
+            pairs.append(("Host", f"{server.HOST}:{server.PORT}"))
+        if data is not None:
+            if content_type is not None and "content-type" not in names:
+                pairs.append(("Content-Type", content_type))
+            pairs.append(("Content-Length", str(len(data))))
+        head = f"{method} {path} HTTP/1.1\r\n" + "".join(
+            f"{name}: {value}\r\n" for name, value in pairs if value is not None
+        ) + "Connection: close\r\n\r\n"
+        wire = Wire(head.encode() + (data or b""))
+        self.handler(wire, (server.HOST, 1), self.server)
+        response = http.client.HTTPResponse(Wire(wire.output.getvalue()), method=method)
+        response.begin()
+        answer = response.read()
+        parsed = answer if raw else json.loads(answer) if answer else None
+        return response.status, response.headers, parsed
 
     def titles(self):
         return [task["title"] for task in self.request("GET")[2]["data"]]
@@ -80,10 +88,14 @@ class ServerTest(unittest.TestCase):
         return running
 
     def test_binds_the_loopback_interface_only(self):
-        running = self.start()
-        self.assertEqual(running.server.server_address[0], "127.0.0.1")
+        with patch.object(server, "ThreadingHTTPServer") as listener:
+            server.make_server(server.Options())
+        listener.assert_called_once()
+        address, handler = listener.call_args.args
+        self.assertEqual(address, ("127.0.0.1", 8000))
+        self.assertTrue(issubclass(handler, server.Handler))
         self.assertEqual(server.HOST, "127.0.0.1")
-        self.assertEqual(server.PORT, 8787)
+        self.assertEqual(server.PORT, 8000)
 
     def test_the_list_starts_empty_and_is_wrapped_in_data(self):
         status, headers, body = self.start().request("GET")
@@ -164,7 +176,7 @@ class ServerTest(unittest.TestCase):
 
     def test_cors_allows_exactly_the_app_origins_without_credentials(self):
         api = self.start()
-        for origin in [APP, DESIGNED]:
+        for origin in [APP]:
             for method, body in [("GET", None), ("POST", {"title": origin})]:
                 _, headers, _ = api.request(method, body=body, headers={"Origin": origin})
                 self.assertEqual(headers["Access-Control-Allow-Origin"], origin)
@@ -207,7 +219,7 @@ class ServerTest(unittest.TestCase):
     def test_a_host_other_than_the_apis_own_gets_421(self):
         api = self.start()
         port = api.server.server_address[1]
-        other_port = 8787 if port != 8787 else 8788
+        other_port = 8001 if port != 8001 else 8002
         hosts = [f"localhost:{port}", f"127.0.0.1:{other_port}", "127.0.0.1", f"[::1]:{port}", f"attacker.example:{port}", "", None]
         for host in hosts:
             for method, body in [("GET", None), ("POST", {"title": str(host)}), ("OPTIONS", None)]:
@@ -228,7 +240,7 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(headers["Access-Control-Allow-Methods"], "GET, POST, OPTIONS")
         self.assertEqual(headers["Access-Control-Allow-Headers"], "Content-Type")
         self.assertIsNone(headers["Access-Control-Allow-Credentials"])
-        status, headers, _ = api.request("OPTIONS", headers={"Origin": "http://127.0.0.1:8000"})
+        status, headers, _ = api.request("OPTIONS", headers={"Origin": "http://127.0.0.1:8001"})
         self.assertEqual(status, 403)
         self.assertIsNone(headers["Access-Control-Allow-Origin"])
         self.assertEqual(api.request("OPTIONS", "/api/other", headers={"Origin": APP})[0], 404)

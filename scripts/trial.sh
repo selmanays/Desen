@@ -1,90 +1,66 @@
 #!/bin/sh
-# Runs the MVP 2 Tasks trial (docs/mvp-2.md), isolated from the playground:
-#
-#   scripts/trial.sh app [--alt]   the answer key on http://127.0.0.1:8001/
-#   scripts/trial.sh api [flags]   the local API on http://127.0.0.1:8787/api
-#                                  (flags: --delay-ms N, --fail-list, --shape alt)
-#   scripts/trial.sh editor        :8002, the trial editor (reserved, stage H3)
-#   scripts/trial.sh designed      :8003, the designer's app (reserved, stage H4)
-#
-# The web shell is built into target/trial-web/ and never into crates/desen-shell-web/web/, so the
-# playground's files stay as they are. Each port is its own origin: its own
-# localStorage and its own last-good archive cache. Port 8000 (the
-# playground, with the founder's stored design) is refused, also through
-# PORT=... . Pages open with ?fallback=0, so a package that fails to load
-# shows its diagnostics instead of an older archive running.
-#
-# Bindings reach the page through its address (?bindings=bindings.json, or
-# bindings-alt.json with --alt for the swap test), like ?package=. The web
-# shell reads that parameter from stage A1 on; until then the app page
-# shows the R7403s of data.binding, invoke and reload.
+# One Tasks trial origin: the web shell and API both use 127.0.0.1:8000.
+# prepare builds isolated files without starting a listener; app serves them.
+# The existing playground's browser state must be backed up before app runs.
 set -eu
 cd "$(dirname "$0")/.."
 
 usage() {
-  echo "usage: scripts/trial.sh app [--alt] | api [--delay-ms N] [--fail-list] [--shape alt] | editor | designed" >&2
+  echo "usage: scripts/trial.sh prepare | app | api [--alt] [--delay-ms N] [--fail-list] [--shape default|alt]" >&2
   exit 2
-}
-
-# The port of a web page: PORT if set, else the subcommand's own; never 8000.
-port_for() {
-  port="${PORT:-$1}"
-  case "$port" in
-    '' | *[!0-9]*) echo "trial.sh: PORT must be a number, not '$port'" >&2; exit 2 ;;
-  esac
-  if [ "$port" -eq 8000 ]; then
-    echo "trial.sh: port 8000 belongs to the playground and its stored design; the trial never uses it" >&2
-    exit 2
-  fi
-}
-
-# Builds the engine and copies the page, the module and both bindings files
-# into a fresh target/trial-web/.
-build_web() {
-  cargo build -p desen-shell-web --target wasm32-unknown-unknown --release
-  cargo build -p desen-cli --release
-  rm -rf target/trial-web
-  mkdir -p target/trial-web
-  cp crates/desen-shell-web/web/*.js crates/desen-shell-web/web/index.html target/trial-web/
-  cp target/wasm32-unknown-unknown/release/desen_shell_web.wasm target/trial-web/
-  cp trials/tasks/bindings.json trials/tasks/bindings-alt.json target/trial-web/
 }
 
 [ $# -ge 1 ] || usage
 command="$1"
 shift
 case "$command" in
-  app)
-    bindings=bindings.json
-    case "${1:-}" in
-      '') ;;
-      --alt) bindings=bindings-alt.json; shift ;;
-      *) usage ;;
-    esac
-    [ $# -eq 0 ] || usage
-    port_for 8001
-    build_web
-    echo "open http://127.0.0.1:$port/?fallback=0&bindings=$bindings"
-    exec target/release/desen serve --port "$port" --package trials/tasks/tasks.desen target/trial-web
-    ;;
-  api)
-    if [ -n "${PORT:-}" ] && [ "$PORT" != 8787 ]; then
-      echo "trial.sh: the API always listens on 127.0.0.1:8787" >&2
-      exit 2
-    fi
-    exec python3 -B trials/tasks/api/server.py "$@"
-    ;;
-  editor)
-    port_for 8002
-    echo "trial.sh: the trial editor on :$port is not available yet (stage H3)" >&2
+  prepare | app | api) ;;
+  editor | designed)
+    echo "trial.sh: $command is not available yet; future trials also use port 8000" >&2
     exit 1
     ;;
-  designed)
-    port_for 8003
-    echo "trial.sh: the designer's app on :$port is not available yet (stage H4)" >&2
-    exit 1
-    ;;
-  *)
-    usage
-    ;;
+  *) usage ;;
 esac
+if [ "${PORT:-8000}" != 8000 ]; then
+  echo "trial.sh: the trial uses only 127.0.0.1:8000; PORT must be 8000" >&2
+  exit 2
+fi
+shape=default
+delay=0
+fail_list=
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --alt) shape=alt ;;
+    --shape)
+      shift
+      [ $# -gt 0 ] || usage
+      case "$1" in default | alt) shape="$1" ;; *) usage ;; esac
+      ;;
+    --delay-ms)
+      shift
+      [ $# -gt 0 ] || usage
+      case "$1" in '' | *[!0-9]*) usage ;; *) delay="$1" ;; esac
+      ;;
+    --fail-list) fail_list=--fail-list ;;
+    *) usage ;;
+  esac
+  shift
+done
+bindings=bindings.json
+[ "$shape" != alt ] || bindings=bindings-alt.json
+
+# Use the ordinary archive implementation; the demo server only serves bytes.
+cargo build -p desen-shell-web --target wasm32-unknown-unknown --release
+cargo build -p desen-cli --example archive --release
+build_root="${CARGO_TARGET_DIR:-target}"
+rm -rf target/trial-web
+mkdir -p target/trial-web
+cp crates/desen-shell-web/web/*.js crates/desen-shell-web/web/index.html target/trial-web/
+cp "$build_root/wasm32-unknown-unknown/release/desen_shell_web.wasm" target/trial-web/
+cp trials/tasks/bindings.json trials/tasks/bindings-alt.json target/trial-web/
+"$build_root/release/examples/archive" trials/tasks/tasks.desen > target/trial-web/app.dsnpkg
+
+echo "open http://127.0.0.1:8000/?fallback=0&package=app.dsnpkg&bindings=$bindings&wasm=desen_shell_web.wasm"
+[ "$command" != prepare ] || exit 0
+# api is a compatibility alias for the same listener, including its web files.
+exec python3 -B trials/tasks/api/server.py --web-root target/trial-web --shape "$shape" --delay-ms "$delay" ${fail_list:+"$fail_list"}

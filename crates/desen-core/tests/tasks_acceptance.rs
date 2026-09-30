@@ -176,7 +176,7 @@ fn one(out: &TickOutput, method: HttpMethod) -> HttpRequest {
     assert_eq!(requests.len(), 1, "{requests:?}");
     let request = requests.into_iter().next().unwrap();
     assert_eq!(request.method, method);
-    assert_eq!(request.url, "http://127.0.0.1:8787/api/tasks");
+    assert_eq!(request.url, "http://127.0.0.1:8000/api/tasks");
     request
 }
 

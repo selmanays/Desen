@@ -362,7 +362,7 @@ fn broken_bindings_are_caught() {
     let good = tasks_bindings("bindings.json");
     for (from, to, code) in [
         ("\"desen/tasks-trial\"", "\"desen/playground\"", "D4502"),
-        ("\"http://127.0.0.1:8787/api\"", "\"http://example.com/api\"", "D4512"),
+        ("\"http://127.0.0.1:8000/api\"", "\"http://example.com/api\"", "D4512"),
         ("\"duplicate\": [409]", "\"duplicate\": []", "D4509"),
         ("\"duplicate\": [409]", "\"conflict\": [409]", "D4509"),
         ("\"refreshes\": [\"tasks\"]", "\"refreshes\": [\"createTask\"]", "D4510"),

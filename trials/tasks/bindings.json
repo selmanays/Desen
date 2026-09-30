@@ -1,7 +1,7 @@
 {
   "desen": 1,
   "package": "desen/tasks-trial",
-  "api": "http://127.0.0.1:8787/api",
+  "api": "http://127.0.0.1:8000/api",
   "data": {
     "tasks": { "get": "/tasks", "result": "/data" }
   },
