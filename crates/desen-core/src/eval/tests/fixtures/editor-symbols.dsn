@@ -1,0 +1,67 @@
+page consumer
+
+thing consumer
+  state.local: { $draft: desen::ValueDraft?, $edited: desen::Package?, $refusal: text?, $parseDiagnostics: list<desen::Diagnostic> = [] }
+  lifecycle.mount: [
+    let $parsed = parse-package({ package.dsn: "desen 1\n\npackage test/edited\n  version: \"0.0.0\"\n  engine: \"1.0\"\n  entry: home\n", "pages/home.dsn": "page home\n\nthing home\n  state.local: \{ $kind: symbol = duplicate \}\n  structure.screen: true\n\n  thing target\n    structure.instance: card\n\n  thing result\n", "templates/card.dsn": "thing card\n  structure.template: true\n  structure.parameters: \{ $kind: symbol = original, $payload: any \}\n  content.text.value: match $kind \{ custom: \"Custom\", _: \"Other\" \}\n\n  thing detail\n    state.derived: \{ $data: \{ kind: symbol \} = $payload \}\n    content.text.value: \"\{$data.kind\}\"\n" }),
+    set $parseDiagnostics = $parsed.diagnostics,
+    set $edited = $parsed.document,
+    each [
+      {
+        target: "pages/home.dsn#home/target@kind",
+        steps: [{ label: "<symbol>", input: none }, { label: "<name>", input: "custom" }],
+      },
+      {
+        target: "pages/home.dsn#home/target@payload",
+        steps: [
+          { label: "<record>", input: none },
+          { label: "add field", input: none },
+          { label: "<name>", input: "kind" },
+          { label: "<symbol>", input: none },
+          { label: "<name>", input: "key" },
+          { label: "finish", input: none },
+        ],
+      },
+      {
+        target: "pages/home.dsn#home/result@content.text.value",
+        steps: [
+          { label: "<match>", input: none },
+          { label: "$kind", input: none },
+          { label: "add item", input: none },
+          { label: "<symbol>", input: none },
+          { label: "<name>", input: "duplicate" },
+          { label: "<text>", input: "Duplicate" },
+          { label: "add item", input: none },
+          { label: "_", input: none },
+          { label: "<text>", input: "Other" },
+          { label: "finish", input: none },
+        ],
+      },
+    ] as $plan do [
+      if $edited != none and $refusal == none then [
+        let $document = $edited,
+        let $opened = begin-value($document, $plan.target),
+        set $draft = $opened.draft,
+        set $refusal = $opened.refusal,
+        each $plan.steps as $step do [
+          if $draft != none and $refusal == none then [
+            let $choice = first(filter(value-options($document, $draft).choices, $c -> $c.label == $step.label)),
+            if $choice != none then [
+              let $next = choose-value($document, $draft, $choice, $step.input),
+              set $draft = $next.draft,
+              set $refusal = $next.refusal,
+            ] else set $refusal = "Choice not offered",
+          ],
+        ],
+        if $draft != none and $refusal == none then [
+          let $finished = finish-value($document, $draft),
+          if $finished.command != none then [
+            let $result = run-command($document, $finished.command),
+            set $edited = $result.document,
+            set $refusal = $result.refusal,
+          ] else set $refusal = $finished.refusal,
+        ],
+      ],
+    ],
+  ]
+  structure.screen: true

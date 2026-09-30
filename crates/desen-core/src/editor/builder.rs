@@ -29,6 +29,7 @@ mod open_records;
 use super::options::Want;
 mod repeats;
 mod sequences;
+mod symbols;
 use crate::syntax::document::Package;
 use crate::syntax::node::{BinaryOp, Node, UnaryOp, expr, hole};
 use crate::types::lower::{NameContext, lower_param};
@@ -43,6 +44,7 @@ pub use control::MatchPatternForm;
 /// Further forms extend this model in later stages.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ValueForm {
+    Symbol,
     Repeat,
     Index,
     Text,
@@ -78,6 +80,7 @@ pub enum ValueForm {
 impl ValueForm {
     pub fn label(self) -> &'static str {
         match self {
+            Self::Symbol => "<symbol>",
             Self::Repeat => "<repeat>",
             Self::Index => "<index>",
             Self::Text => "<text template>",
@@ -148,6 +151,7 @@ struct Hole {
 
 #[derive(Debug, Clone, PartialEq)]
 enum Part {
+    SymbolName(Hole),
     OpenRecord(Box<open_records::OpenRecord>),
     Repeat(Box<repeats::Repeat>),
     Index { target: Box<Part>, index: Box<Part>, context: Hole },
@@ -182,7 +186,11 @@ impl Part {
             Self::Declarations(declarations) => declarations.complete(),
             Self::Control(control) => control.complete(),
             Self::Effects(effects) => effects.complete(),
-            Self::Hole(_) | Self::ActionTarget(_) | Self::Read { .. } | Self::CallTarget(_) => false,
+            Self::SymbolName(_)
+            | Self::Hole(_)
+            | Self::ActionTarget(_)
+            | Self::Read { .. }
+            | Self::CallTarget(_) => false,
             Self::Lambda { body, .. } => body.complete(),
             Self::Call { arguments, closed, .. } => *closed && arguments.iter().all(Self::complete),
             Self::Action { operand, .. } | Self::Unary { operand, .. } => operand.complete(),
@@ -217,7 +225,11 @@ impl Part {
             Self::Effects(effects) => {
                 effects.expression().and_then(Self::active).or_else(|| (!effects.complete()).then_some(self))
             }
-            Self::Hole(_) | Self::ActionTarget(_) | Self::Read { .. } | Self::CallTarget(_) => Some(self),
+            Self::SymbolName(_)
+            | Self::Hole(_)
+            | Self::ActionTarget(_)
+            | Self::Read { .. }
+            | Self::CallTarget(_) => Some(self),
             Self::Lambda { body, .. } => body.active(),
             Self::Call { arguments, closed, .. } => {
                 arguments.iter().find_map(Self::active).or_else(|| (!closed).then_some(self))
@@ -271,7 +283,11 @@ impl Part {
             Self::Declarations(declarations) => declarations.expression_mut().and_then(Self::active_mut),
             Self::Control(control) => control.active_mut(),
             Self::Effects(effects) => effects.expression_mut().and_then(Self::active_mut),
-            Self::Hole(_) | Self::ActionTarget(_) | Self::Read { .. } | Self::CallTarget(_) => Some(self),
+            Self::SymbolName(_)
+            | Self::Hole(_)
+            | Self::ActionTarget(_)
+            | Self::Read { .. }
+            | Self::CallTarget(_) => Some(self),
             Self::Lambda { body, .. } => body.active_mut(),
             Self::Call { arguments, .. } => {
                 arguments.iter_mut().find(|p| !p.complete()).and_then(Self::active_mut)
@@ -313,7 +329,7 @@ impl Part {
             Self::Declarations(declarations) => declarations.value(),
             Self::Control(control) => control.value(),
             Self::Effects(effects) => effects.value(),
-            Self::Hole(_) | Self::CallTarget(_) => hole(),
+            Self::SymbolName(_) | Self::Hole(_) | Self::CallTarget(_) => hole(),
             Self::Call { target, arguments, .. } => target.value(arguments.iter().map(Self::value).collect()),
             Self::Lambda { parameters, body } => expr(Node::Lambda {
                 params: parameters.iter().map(|(name, _)| name.clone()).collect(),
@@ -379,7 +395,10 @@ impl ValueDraft {
     pub fn expected_type(&self) -> Option<&Type> {
         match self.state.root.active()? {
             Part::Hole(Hole { ty: Type::Never, .. }) => None,
-            Part::Hole(hole) | Part::Read { context: hole, .. } | Part::CallTarget(hole) => Some(&hole.ty),
+            Part::SymbolName(hole)
+            | Part::Hole(hole)
+            | Part::Read { context: hole, .. }
+            | Part::CallTarget(hole) => Some(&hole.ty),
             Part::Control(control) => match &**control {
                 Control::Pattern { context, tuple: None, .. } => Some(&context.ty),
                 _ => None,
@@ -584,6 +603,12 @@ fn form_part(form: ValueForm, hole: &Hole, types: &EditorContext<'_>) -> Option<
     }
     let child = Hole { whole: false, write_rhs: false, functions: Vec::new(), ..hole.clone() };
     match form {
+        ValueForm::Symbol
+            if !hole.test
+                && structural(&hole.ty, types).iter().any(|ty| matches!(ty, Type::Symbol | Type::Any)) =>
+        {
+            Some(Part::SymbolName(child.clone()))
+        }
         ValueForm::Index if !hole.constant && hole.ty != Type::Action => Some(Part::Index {
             target: Box::new(Part::Hole(Hole {
                 ty: Type::Any,
@@ -711,6 +736,7 @@ fn apply_pick(
     let scope = active_scope(root, draft);
     let part = root.active_mut().ok_or_else(|| Rejection::new("The draft is already complete."))?;
     match (&mut *part, pick) {
+        (Part::SymbolName(_), Pick::Name(name)) => *part = Part::Value(symbols::literal(name)?),
         (Part::OpenRecord(record), pick) => record.apply(pick)?,
         (Part::Repeat(repeat), pick) => repeat.apply(pick)?,
         (Part::Key(key), pick) => key::apply(key, pick)?,
@@ -871,6 +897,7 @@ fn choices(draft: &ValueDraft, types: &EditorContext<'_>) -> Vec<Choice> {
         ""
     };
     match draft.state.root.active() {
+        Some(Part::SymbolName(_)) => out.extend(symbols::choices(draft)),
         Some(Part::OpenRecord(record)) => out.extend(record.choices(types)),
         Some(Part::Repeat(repeat)) => out.extend(repeat.choices(draft)),
         Some(Part::Key(key)) => out.extend(key::choices(draft, key, types)),
@@ -891,6 +918,7 @@ fn choices(draft: &ValueDraft, types: &EditorContext<'_>) -> Vec<Choice> {
                 reads(draft, hole, types, &guards).into_iter().map(|value| value_choice(value_key, value)),
             );
             for form in [
+                ValueForm::Symbol,
                 ValueForm::Read,
                 ValueForm::Call,
                 ValueForm::Conditional,
@@ -1026,6 +1054,7 @@ fn offered_choices(
         let possible = match &choice.pick {
             Pick::Input(input) if input.kind == super::InputKind::Name => {
                 let pick = match draft.state.root.active() {
+                    Some(Part::SymbolName(_)) => Pick::Name(symbols::fresh_name(draft)),
                     Some(Part::Declarations(declarations)) => declarations.name_sample(draft),
                     Some(Part::Repeat(repeat)) => repeat.name_sample(draft),
                     Some(Part::OpenRecord(record)) => record.name_sample(),
@@ -1093,6 +1122,7 @@ fn completions(
     #[cfg(test)]
     WITNESSES.with(|count| count.set(count.get() + 1));
     match part {
+        Part::SymbolName(_) => accept(Value::symbol(&symbols::fresh_name(draft))),
         Part::OpenRecord(record) => open_records::complete(draft, record, types, guards, seen, accept),
         Part::Repeat(repeat) => repeats::complete_repeat(draft, repeat, types, guards, seen, accept),
         Part::Index { target, index, context } => {
@@ -1239,7 +1269,7 @@ fn completions(
                 return false;
             }
             seen.push(hole.ty.clone());
-            for form in [ValueForm::List, ValueForm::Record] {
+            for form in [ValueForm::Symbol, ValueForm::List, ValueForm::Record] {
                 let Some(next) = form_part(form, hole, types) else { continue };
                 let mut witness = draft.clone();
                 if draft.state.root.active() == Some(part)

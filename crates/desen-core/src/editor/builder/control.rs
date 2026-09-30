@@ -356,7 +356,9 @@ pub(super) fn apply(
                     .collect(),
             });
         }
-        (Control::Pattern { context, .. }, Pick::Form(form)) if context.test => {
+        (Control::Pattern { context, .. }, Pick::Form(form))
+            if context.test || *form == ValueForm::Symbol =>
+        {
             let part = form_part(*form, context, types)
                 .ok_or_else(|| Rejection::new("The form does not make a match test."))?;
             *control = Box::new(Control::Expression(Box::new(part)));
@@ -461,6 +463,9 @@ pub(super) fn choices(
                             .map(|f| choice(f.label(), Pick::Form(f))),
                     );
                 } else {
+                    if form_part(ValueForm::Symbol, context, types).is_some() {
+                        out.push(choice(ValueForm::Symbol.label(), Pick::Form(ValueForm::Symbol)));
+                    }
                     let builtins = [
                         "boolean", "number", "text", "color", "length", "duration", "time", "angle",
                         "symbol", "path", "thing", "image", "vector", "font", "file",

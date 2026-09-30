@@ -237,6 +237,7 @@ fn choice_value(choice: &Choice) -> Value {
             form = record([(
                 "kind",
                 Value::text(match f {
+                    ValueForm::Symbol => "symbol",
                     ValueForm::TypeOptional => "type-optional",
                     ValueForm::TypeList => "type-list",
                     ValueForm::TypeMap => "type-map",
