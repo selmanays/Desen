@@ -600,11 +600,26 @@ pub(crate) fn editor_result_fits(
     result: &Type,
     build: impl FnOnce(Value) -> Value,
 ) -> bool {
-    in_scope(context, identity, Some(key), scope, |checker, cx, _, site| {
+    // The complete property introduces its own nested scopes. Only the
+    // declaration's private document and initializer position come from
+    // the active hole; its lambda locals and branch facts would be doubled.
+    let property_scope = EditorScope {
+        document: scope.document.clone(),
+        declaration: scope.declaration.clone(),
+        ..EditorScope::default()
+    };
+    in_scope(context, identity, Some(key), &property_scope, |checker, cx, _, site| {
+        let mut names_cx = cx.clone();
+        names_cx.limits = Default::default();
         let mut n = 1;
         let name: Rc<str> = loop {
             let name = format!("result-check{n}");
-            if !checker.visible(&name, cx) {
+            if !checker.visible(&name, &names_cx)
+                && !scope.steps.iter().any(|step| match step {
+                    EditorScopeStep::Locals(locals) => locals.iter().any(|(local, _)| local.as_ref() == name),
+                    _ => false,
+                })
+            {
                 break name.into();
             }
             n += 1;

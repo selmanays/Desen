@@ -2,7 +2,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use desen_core::editor::{Command, Editor, LineRef, Page, Pick, Query, ThingRef, ValueDraft};
+use desen_core::editor::{Callable, Command, Editor, LineRef, Page, Pick, Query, ThingRef, ValueDraft};
 use desen_core::syntax::{format_package, parse_value};
 
 fn files(body: &str) -> Vec<(String, Vec<u8>)> {
@@ -305,4 +305,38 @@ fn existing_entries_keep_references_and_initializer_order_while_drafts_remain_at
     let choices = editor.options(&Query::ValuePart(editing.clone()));
     assert!(!choices.iter().any(|choice| choice.label == "none" || choice.label == "$state1"));
     assert!(editor.finish_value(&editing).is_err());
+}
+
+#[test]
+fn whole_declaration_probes_keep_initializer_order_without_reintroducing_lambda_locals() {
+    let editor = editor();
+    let mut draft = editor.begin_value(&line("state.local")).unwrap();
+    for label in
+        ["<declarations>", "add entry", "$state1", "<list type>", "number", "<value>", "<list>", "add item"]
+    {
+        draft = choose(&editor, &draft, label);
+    }
+    draft = input(&editor, &draft, "<number>", "1");
+    for label in ["finish", "add entry", "$state2", "<list type>", "number", "<value>", "<call>"] {
+        draft = choose(&editor, &draft, label);
+    }
+    draft = editor.choose_value(&draft, &Pick::Call(Callable::Function("map".into()))).unwrap();
+    draft = choose(&editor, &draft, "add item");
+    assert!(editor.options(&Query::ValuePart(draft.clone())).iter().any(|c| c.label == "$state1"));
+    for label in ["$state1", "add item", "<lambda>"] {
+        draft = choose(&editor, &draft, label);
+    }
+    let choices = editor.options(&Query::ValuePart(draft.clone()));
+    assert!(choices.iter().any(|c| c.label == "$x1"), "{choices:?}");
+    assert!(!choices.iter().any(|c| c.label == "$state2"), "an initializer cannot read itself");
+    draft = choose(&editor, &draft, "<call>");
+    draft = editor.choose_value(&draft, &Pick::Call(Callable::Function("round".into()))).unwrap();
+    for label in ["add item", "$x1", "finish", "finish", "finish"] {
+        draft = choose(&editor, &draft, label);
+    }
+    finish(
+        &editor,
+        &draft,
+        "{ $state1: list<number> = [1], $state2: list<number> = map($state1, $x1 -> round($x1)) }",
+    );
 }
