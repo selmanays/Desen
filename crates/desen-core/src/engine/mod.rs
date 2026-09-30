@@ -293,6 +293,7 @@ impl Engine {
             reason: None,
             diagnostics: found.iter().map(load_diagnostic).collect(),
         };
+        running.runtime_mut().set_bindings(&document.package, load.bindings.as_deref());
         running.runtime_mut().set_package_files(std::mem::take(&mut document.files));
         self.program = Box::new(running);
         self.document = Some(document);
@@ -443,9 +444,7 @@ impl Engine {
                     program.write_bind(&geometry, *thing, *leaf, value.clone());
                 }
                 let effects = program.end_task(&geometry);
-                task.requests.extend(
-                    effects.storage.into_iter().map(|(key, value)| Request::StorageWrite { key, value }),
-                );
+                task.requests.extend(effects.requests);
                 task.diagnostics.extend(program.take_diagnostics());
             };
             self.pipeline.layout_phase(&mut *self.program, view, editing, &mut layout_task)
@@ -477,9 +476,7 @@ impl Engine {
                 self.input.observe(&mut self.pipeline.observed, Some(launch.environment.os));
                 self.phase = Phase::Launched;
                 let effects = self.program.launch(&self.pipeline.geometry(), &launch, t);
-                out.requests.extend(
-                    effects.storage.into_iter().map(|(key, value)| Request::StorageWrite { key, value }),
-                );
+                out.requests.extend(effects.requests);
                 self.diagnostics.extend(self.program.take_diagnostics());
                 self.pipeline.invalidate();
                 self.dirty = true;
@@ -559,9 +556,13 @@ impl Engine {
                 self.finish_task(task, t, out);
                 out.inputs.extend(queued.input_ids.iter().map(|&id| InputResult { id, consumed }));
             }
-            // No request of this engine is answered with a response or
-            // data yet; a stray answer is dropped (09 §4.6 item 2).
-            MessageBody::Response(_) | MessageBody::Data(_) => {}
+            MessageBody::Response(response) => {
+                let effects = self.program.response(&self.pipeline.geometry(), &response, t);
+                out.requests.extend(effects.requests);
+                self.diagnostics.extend(self.program.take_diagnostics());
+                self.dirty = true;
+            }
+            MessageBody::Data(_) => {}
             MessageBody::Load(_) | MessageBody::Tick => {}
         }
     }

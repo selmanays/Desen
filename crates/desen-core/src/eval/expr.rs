@@ -295,6 +295,10 @@ impl<'a> Eval<'a> {
                     current = value;
                     i += used.clamp(1, rest.len());
                 }
+                Value::Source(source) => {
+                    current = self.env.source_field(source, name)?;
+                    i += 1;
+                }
                 Value::File(file) => {
                     current = file_field(file, name)?;
                     i += 1;

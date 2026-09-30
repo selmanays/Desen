@@ -176,9 +176,8 @@ pub struct DerivedDecl {
     pub value: Value,
 }
 
-/// A `data.binding` entry (04 §5.1): `$name = member(arg: e, …)`. Only the
-/// canvas reads it (`Program::for_canvas`); a running package that
-/// declares one is refused (`support`).
+/// A `data.binding` entry (04 §5.1): `$name = member(arg: e, …)`.
+/// Runtime and explicit canvas samples share the same declaration.
 #[derive(Debug, Clone)]
 pub struct SourceDecl {
     pub name: Rc<str>,
@@ -966,9 +965,8 @@ impl Builder {
                 }
                 return;
             }
-            // Data sources run only on the canvas; history is not
-            // implemented by this build. `support` keeps a package that
-            // declares either from running.
+            // Source declarations are created before locals (07 §8.3).
+            // History remains outside this build (`support`).
             "data.binding" => {
                 def.layer.sources = declaration_entries(value).iter().map(source_decl).collect();
                 return;

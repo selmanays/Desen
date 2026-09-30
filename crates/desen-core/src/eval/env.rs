@@ -137,6 +137,11 @@ pub trait Env {
     /// `t.parent` (05 §6.2 item 3): a thing or `none`.
     fn thing_parent(&mut self, thing: &Value) -> EvalResult<Value>;
 
+    /// A live source field (05 §3.5); detached references fail explicitly.
+    fn source_field(&mut self, _source: &crate::value::SourceRef, _field: &str) -> EvalResult<Value> {
+        Err(EvalError::new("R7011", "The source is not mounted."))
+    }
+
     /// Named types for casts and type tests.
     fn types(&self) -> &dyn TypeEnv;
 

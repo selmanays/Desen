@@ -371,11 +371,6 @@ fn functions_keys_and_dependencies_this_build_lacks_stop_the_program() {
             refusal("pages/s.dsn", Some((11, 49)), &zoned, "`parse` in the `url` format"),
         ]
     );
-    let screen = "thing s\n  data.binding: { $m = messages() }\n";
-    assert_eq!(
-        refused(&[("package.dsn", APP), ("screens/s.dsn", screen)]),
-        [refusal("pages/s.dsn", Some((4, 3)), &format!("{s}@data.binding"), "The key `data.binding`")]
-    );
     // A zone that is not written as `utc` may be `local` when it runs.
     let screen = "thing s\n  content.text.value: \"{time-parts($t, $z).year}\"\n  \
                   state.local: { $t: time = time(\"2026-01-01\"), $z: local | utc = utc }\n";

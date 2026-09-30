@@ -132,8 +132,8 @@ pub enum TaskKind {
 /// The shell effects of a task, in commit order (07 §4.2).
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Effects {
-    /// `storage-write`s: address and blob (09 §5.5).
-    pub storage: Vec<([u8; 32], Vec<u8>)>,
+    /// Committed shell requests, in runtime order.
+    pub requests: Vec<desen_frame::Request>,
 }
 
 /// The running package's side of the engine.
@@ -152,6 +152,11 @@ pub trait Program: Scene {
     /// The launch task (07 §11): environment, seed, storage snapshot and
     /// the entry screen's mount.
     fn launch(&mut self, geometry: &Geometry<'_>, launch: &Launch, t: f64) -> Effects;
+
+    /// One response to a runtime request; unrelated request ids have no effect.
+    fn response(&mut self, _geometry: &Geometry<'_>, _response: &desen_frame::Response, _t: f64) -> Effects {
+        Effects::default()
+    }
 
     /// The initial transaction of an environment task (07 §12 item 2) in
     /// the open `Environment` task: writes the fields an `environment`

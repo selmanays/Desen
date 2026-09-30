@@ -25,6 +25,7 @@ pub(crate) fn open(cx: &mut Cx<'_>, g: &mut G) {
         effects: cx.w.task.as_ref().map_or(0, |t| t.effects.len()),
         emits: cx.w.emits.len(),
         renames: cx.w.renames.len(),
+        sources: cx.w.sources.undo.len(),
         mount_seq: cx.w.mount_seq,
         root: cx.w.root,
         root_slot: cx.w.root_slot,
@@ -46,7 +47,9 @@ pub(crate) fn close(cx: &mut Cx<'_>, g: &mut G) {
         live.cells.extend(change.counted);
         live.total = change.total;
         live.written.clear();
+        let mark = txn.sources;
         commit(cx, g, txn);
+        cx.w.sources.undo.truncate(mark);
     } else {
         g.rollback_savepoint();
         rollback(cx, g, txn);
@@ -133,6 +136,7 @@ fn rollback(cx: &mut Cx<'_>, g: &mut G, txn: Txn) {
             t.identity = identity;
         }
     }
+    cx.w.sources.rollback(txn.sources);
     cx.w.root = txn.root;
     cx.w.root_slot = txn.root_slot;
     cx.w.mount_seq = txn.mount_seq;
@@ -182,7 +186,18 @@ fn live_change(cx: &mut Cx<'_>, g: &mut G, txn: &Txn) -> Change {
     // A cell belongs to one thing, so none is here twice.
     let mut gone = Vec::new();
     for buried in &txn.buried {
-        let Buried::Thing(_, t) = buried else { continue };
+        let Buried::Thing(r, t) = buried else { continue };
+        for layer in [super::LayerKind::Template, super::LayerKind::Own] {
+            let nodes = if layer == super::LayerKind::Template { &t.template_decls } else { &t.own };
+            for i in 0..nodes.sources.len() {
+                if let Some(source) = cx.w.sources.entries.get(&(*r, layer, i))
+                    && let Some((count, _)) = live.cells.get(&source.base_value)
+                {
+                    total = total.saturating_sub(*count);
+                    gone.push(source.base_value);
+                }
+            }
+        }
         let copy = cx.w.copy(t.copy).or_else(|| buried_copies.get(&t.copy).copied());
         let params = copy.map_or(&[][..], |c| c.params.as_slice());
         for cell in t.own.locals.iter().chain(&t.template_decls.locals).chain(params) {
@@ -195,7 +210,7 @@ fn live_change(cx: &mut Cx<'_>, g: &mut G, txn: &Txn) -> Change {
     let mut fresh: Vec<(NodeId, Declared)> = Vec::new();
     for r in &txn.born_things {
         if let Some(t) = cx.w.thing(*r) {
-            state_cells(&program, cx.w, t, &mut fresh);
+            state_cells(&program, cx.w, *r, t, &mut fresh);
         }
     }
     let mut rewritten: Vec<(NodeId, u64, Declared, Value)> = Vec::new();
@@ -211,18 +226,17 @@ fn live_change(cx: &mut Cx<'_>, g: &mut G, txn: &Txn) -> Change {
         }
     }
     let mut counter = Counter { types: &program.types, texts: BTreeMap::new(), added: 0, removed: 0 };
-    let any = Type::Any;
     let mut counted = Vec::with_capacity(fresh.len() + rewritten.len());
     for (cell, declared) in fresh {
-        let ty = declared.ty(&program).unwrap_or(&any);
-        let count = cx.read(g, cell).map_or(1, |value| counter.count(&value, ty));
+        let ty = declared.ty(&program);
+        let count = cx.read(g, cell).map_or(1, |value| counter.count(&value, &ty));
         total = total.saturating_add(count);
         counted.push((cell, (count, declared)));
     }
     // The old values stay alive while counting, as the text cache needs.
     for (cell, count, declared, before) in &rewritten {
-        let ty = declared.ty(&program).unwrap_or(&any);
-        let count = cx.read(g, *cell).map_or(1, |value| counter.recount(*count, before, &value, ty));
+        let ty = declared.ty(&program);
+        let count = cx.read(g, *cell).map_or(1, |value| counter.recount(*count, before, &value, &ty));
         total = total.saturating_add(count);
         counted.push((*cell, (count, *declared)));
     }
@@ -232,10 +246,23 @@ fn live_change(cx: &mut Cx<'_>, g: &mut G, txn: &Txn) -> Change {
 /// A mounted thing's state cells and where their types are declared: its
 /// layers' `state.local` cells and its copy's own `bind` cells (03 §4.3
 /// item 7).
-fn state_cells(program: &Program, w: &World, t: &ThingRec, out: &mut Vec<(NodeId, Declared)>) {
+fn state_cells(
+    program: &Program,
+    w: &World,
+    thing: crate::value::ThingRef,
+    t: &ThingRec,
+    out: &mut Vec<(NodeId, Declared)>,
+) {
     for (def, nodes) in [(Some(t.def), &t.own), (t.template, &t.template_decls)] {
         if let Some(def) = def {
             out.extend(nodes.locals.iter().enumerate().map(|(i, cell)| (*cell, Declared::Local(def, i))));
+            let layer =
+                if Some(def) == t.template { super::LayerKind::Template } else { super::LayerKind::Own };
+            for i in 0..nodes.sources.len() {
+                if let Some(source) = w.sources.entries.get(&(thing, layer, i)) {
+                    out.push((source.base_value, Declared::Source(def, i)));
+                }
+            }
         }
     }
     let Some(copy) = w.copy(t.copy) else { return };
@@ -449,7 +476,7 @@ mod tests {
         let mut cells = Vec::new();
         for r in h.rt.w.pre_order() {
             if let Some(t) = h.rt.w.thing(r) {
-                state_cells(&program, &h.rt.w, t, &mut cells);
+                state_cells(&program, &h.rt.w, r, t, &mut cells);
             }
         }
         let tallied: Vec<NodeId> = h.rt.w.live.cells.keys().copied().collect();
@@ -460,7 +487,7 @@ mod tests {
         let mut total = 0;
         for (cell, (count, declared)) in h.rt.w.live.cells.clone() {
             let value = h.rt.g.read(cell, &mut NoCompute).unwrap_or(Value::None);
-            let ty = declared.ty(&program).cloned().unwrap_or(Type::Any);
+            let ty = declared.ty(&program);
             assert_eq!(count, counter.count(&value, &ty), "the count of {cell}");
             total += count;
         }

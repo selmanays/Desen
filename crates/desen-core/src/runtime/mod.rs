@@ -62,9 +62,9 @@
 //!   `storage-write` (09 §5.5); `store()` is the persistence store.
 //!
 //! Not in this runtime yet: the actions `focus`, `scroll`, `navigate`,
-//! `open`, `close`, `copy`, `invoke`, `cancel`, `reload`, `undo`, `redo`
+//! `open`, `close`, `copy`, `invoke`, `cancel`, `undo`, `redo`
 //! and the timers, so handles and the `network.*` keys that follow them;
-//! data sources; history; dependencies; overlay layers, navigation and
+//! optimistic source writes and pagination; history; dependencies; overlay layers, navigation and
 //! deep links. `Runtime::new` refuses a package whose code uses one of
 //! these constructs or a function the evaluator does not carry
 //! (`CompileError::Unimplemented`), so none of them runs.
@@ -80,6 +80,7 @@ mod mount;
 mod names;
 mod props;
 mod scope;
+mod source;
 mod task;
 mod transaction;
 mod watch;
@@ -219,7 +220,9 @@ pub struct Runtime {
 impl Runtime {
     /// Lowers a package that passed `check` into a runtime ready to launch.
     pub fn new(package: &Package) -> Result<Runtime, CompileError> {
-        Ok(Runtime::with_program(Rc::new(Program::new(package)?)))
+        let mut runtime = Runtime::with_program(Rc::new(Program::new(package)?));
+        runtime.set_bindings(package, None);
+        Ok(runtime)
     }
 
     /// A runtime of a lowered program, not launched.
@@ -255,6 +258,7 @@ impl Runtime {
             store: BTreeMap::new(),
             stored_bytes: 0,
             persisted: Vec::new(),
+            sources: source::Sources::default(),
             rng: SplitMix64::new(0),
             mount_seq: 0,
             task_seq: 0,
@@ -288,6 +292,27 @@ impl Runtime {
     /// default, `{}`.
     pub fn set_package_files(&mut self, files: Vec<(String, Vec<u8>)>) {
         self.w.package_files = world::PackageFiles::Entries(files);
+    }
+
+    /// The developer's transport bindings; source declarations own calls, not endpoints.
+    pub fn set_bindings(&mut self, package: &Package, bindings: Option<&[u8]>) {
+        self.w.sources.adapter = Some(crate::binding::Adapter::new(package, bindings));
+    }
+
+    /// Delivers one shell response through the same transaction and settle loop as input.
+    pub fn response_task(
+        &mut self,
+        host: &mut dyn Host,
+        time: f64,
+        response: &desen_frame::Response,
+    ) -> TaskResult {
+        if !self.w.sources.accepts(response.request) {
+            return TaskResult::default();
+        }
+        let mut cx = Self::cx(&mut self.w, host);
+        task::begin(&mut cx, &mut self.g, TaskKind::Response, time);
+        source::response(&mut cx, &mut self.g, response);
+        task::end(&mut cx, &mut self.g)
     }
 
     fn cx<'a>(w: &'a mut World, host: &'a mut dyn Host) -> Cx<'a> {

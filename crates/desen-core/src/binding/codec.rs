@@ -568,6 +568,7 @@ impl Codec<'_> {
             Value::Flex(_) => return Err(unwritable("a `desen::Flex`")),
             Value::Expr(_) => return Err(unwritable("an `expr`")),
             Value::Thing(_) => return Err(unwritable("a thing")),
+            Value::Source(_) => return Err(unwritable("a source")),
             // The contract writes no files yet (docs/mvp-subset.md).
             Value::File(_) => return Err(Unwritable::File),
         })

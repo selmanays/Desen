@@ -48,7 +48,7 @@ pub(crate) struct DeclNodes {
     pub params: Vec<NodeId>,
     pub locals: Vec<NodeId>,
     pub derived: Vec<NodeId>,
-    /// `data.binding` sources, on the canvas only.
+    /// Reference cells of `data.binding` declarations.
     pub sources: Vec<NodeId>,
 }
 
@@ -238,8 +238,13 @@ pub(crate) enum NodeKind {
         layer: LayerKind,
         index: usize,
     },
-    /// A `data.binding` source on the canvas (08 §9.1 item 3).
+    /// The visible fields of a `data.binding` source (04 §5).
     DataSource {
+        thing: ThingRef,
+        layer: LayerKind,
+        index: usize,
+    },
+    DataArguments {
         thing: ThingRef,
         layer: LayerKind,
         index: usize,
@@ -372,6 +377,7 @@ pub(crate) struct Mark {
     pub emits: usize,
     pub flags: Flags,
     pub renames: usize,
+    pub sources: usize,
 }
 
 /// An open transaction (07 §4): what rolling it back as a whole restores
@@ -381,6 +387,7 @@ pub(crate) struct Txn {
     pub effects: usize,
     pub emits: usize,
     pub renames: usize,
+    pub sources: usize,
     pub mount_seq: u64,
     pub root: Option<ThingRef>,
     pub root_slot: Option<SlotId>,
@@ -451,14 +458,26 @@ pub(crate) struct Tally {
 pub(crate) enum Declared {
     Local(DefId, usize),
     Param(DefId, usize),
+    Source(DefId, usize),
 }
 
 impl Declared {
-    pub fn ty(self, program: &Program) -> Option<&Type> {
-        match self {
-            Declared::Local(def, i) => program.def(def)?.layer.locals.get(i).map(|l| &l.ty),
-            Declared::Param(def, i) => program.def(def)?.layer.params.get(i).map(|p| &p.ty),
-        }
+    pub fn ty(self, program: &Program) -> std::borrow::Cow<'_, Type> {
+        use std::borrow::Cow;
+        let ty = match self {
+            Declared::Local(def, i) => program.def(def).and_then(|d| d.layer.locals.get(i)).map(|l| &l.ty),
+            Declared::Param(def, i) => program.def(def).and_then(|d| d.layer.params.get(i)).map(|p| &p.ty),
+            Declared::Source(def, i) => {
+                let result = program
+                    .def(def)
+                    .and_then(|d| d.layer.sources.get(i))
+                    .and_then(|s| s.member.as_ref())
+                    .and_then(|n| program.data.get(n))
+                    .map_or(Type::Any, |m| program.types.unfold(&m.result));
+                return Cow::Owned(result);
+            }
+        };
+        ty.map_or(Cow::Owned(Type::Any), Cow::Borrowed)
     }
 }
 
@@ -487,7 +506,11 @@ pub(crate) enum Budget {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Effect {
     /// `storage-write` (09 §5.5): a new blob for an address.
-    StorageWrite { address: [u8; 32], blob: Vec<u8> },
+    StorageWrite {
+        address: [u8; 32],
+        blob: Vec<u8>,
+    },
+    Request(Box<desen_frame::Request>),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -497,6 +520,7 @@ pub enum TaskKind {
     FollowUp { activation: bool },
     Environment,
     Layout,
+    Response,
 }
 
 #[derive(Debug)]
@@ -556,6 +580,7 @@ pub(crate) struct World {
     pub store: BTreeMap<[u8; 32], Vec<u8>>,
     pub stored_bytes: usize,
     pub persisted: Vec<Persisted>,
+    pub sources: super::source::Sources,
     pub rng: SplitMix64,
     pub mount_seq: u64,
     pub task_seq: u64,

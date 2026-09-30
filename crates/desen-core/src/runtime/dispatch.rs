@@ -93,6 +93,7 @@ impl Cx<'_> {
             emits: self.w.emits.len(),
             flags: self.w.flags,
             renames: self.w.renames.len(),
+            sources: self.w.sources.undo.len(),
         });
     }
 
@@ -113,6 +114,7 @@ impl Cx<'_> {
             // consumed the input (06 §9.5).
             self.w.flags = Flags { acted: self.w.flags.acted, ..mark.flags };
             self.w.renames.truncate(mark.renames);
+            self.w.sources.rollback(mark.sources);
         }
     }
 }

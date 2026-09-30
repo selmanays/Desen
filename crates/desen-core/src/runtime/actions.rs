@@ -216,6 +216,17 @@ impl Run<'_> {
                 };
                 self.write(cx, g, target, &mut |current, _| increment(current, by.as_ref()))
             }
+            Node::Reload { source } => {
+                let crate::syntax::node::NameOrHole::Name(name) = source else {
+                    return Err(EvalError::new("D6203", "An unfilled hole `?` has no value."));
+                };
+                let value = self.scope(cx, g).lookup(name)?;
+                match value {
+                    Value::None => Ok(()),
+                    Value::Source(source) => super::source::reload(cx, g, &source),
+                    _ => Err(EvalError::new("R7006", "`reload` needs a source.")),
+                }
+            }
             Node::Emit { event, payload } => {
                 let crate::syntax::node::NameOrHole::Name(name) = event else {
                     return Err(EvalError::new("D6203", "An unfilled hole `?` has no value."));

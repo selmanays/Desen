@@ -486,6 +486,9 @@ impl Checker<'_> {
                         }
                         Binding::Decl { kind: DeclKind::Source, .. } => {
                             let writes_value = source_value_write(target);
+                            if writes_value {
+                                self.record_source_write(target);
+                            }
                             (!writes_value).then_some("a source is written only through its `.value`")
                         }
                         _ => None,

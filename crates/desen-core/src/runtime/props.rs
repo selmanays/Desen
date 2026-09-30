@@ -29,7 +29,10 @@ impl Compute<Value, EvalError> for Cx<'_> {
         let result = match kind {
             NodeKind::Derived { thing, layer, index } => derived(self, g, thing, layer, index),
             NodeKind::DataSource { thing, layer, index } => {
-                super::canvas::source(self, g, Site::Thing(thing, layer), index)
+                super::source::fields(self, g, (thing, layer, index))
+            }
+            NodeKind::DataArguments { thing, layer, index } => {
+                super::source::arguments(self, g, (thing, layer, index))
             }
             NodeKind::Param { copy, index } => param(self, g, copy, index),
             NodeKind::Line { thing, layer, index } => line(self, g, thing, layer, index),

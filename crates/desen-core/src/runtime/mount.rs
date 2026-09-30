@@ -490,15 +490,9 @@ pub(crate) fn mount(cx: &mut Cx<'_>, g: &mut G, copy: CopyId) -> Option<ThingRef
         let derived: Vec<_> = (0..derived_count)
             .map(|index| cx.derived(g, NodeKind::Derived { thing: r, layer: *layer, index }))
             .collect();
-        // Data sources exist on the canvas only (`compile::support`).
-        let source_count = if cx.w.canvas.is_some() {
-            program.def(*layer_def).map_or(0, |d| d.layer.sources.len())
-        } else {
-            0
-        };
-        let sources: Vec<_> = (0..source_count)
-            .map(|index| cx.derived(g, NodeKind::DataSource { thing: r, layer: *layer, index }))
-            .collect();
+        let source_count = program.def(*layer_def).map_or(0, |d| d.layer.sources.len());
+        let sources: Vec<_> =
+            (0..source_count).map(|index| super::source::create(cx, g, r, *layer, index)).collect();
         if let Some(t) = cx.w.thing_mut(r) {
             let nodes = match layer {
                 LayerKind::Template => &mut t.template_decls,
@@ -526,6 +520,7 @@ pub(crate) fn mount(cx: &mut Cx<'_>, g: &mut G, copy: CopyId) -> Option<ThingRef
     }
     if !canvas {
         dispatch::lifecycle(cx, g, r, "lifecycle.create");
+        super::source::start(cx, g, r);
     }
     // A canvas root whose required parameter found no value has no
     // children (08 §9.1 item 1).
@@ -714,6 +709,7 @@ pub(crate) fn unmount(cx: &mut Cx<'_>, g: &mut G, r: ThingRef) {
             }
         }
     }
+    super::source::unmount(cx, r);
     // Watchers and listeners detach before `lifecycle.destroy` runs.
     let watchers = cx.w.thing(r).map(|t| t.watchers.clone()).unwrap_or_default();
     for watcher in watchers {
@@ -799,9 +795,7 @@ fn strip_thing(cx: &mut Cx<'_>, g: &mut G, t: &mut ThingRec) {
     let caches =
         t.leaves.values().chain(t.effective.values()).chain(t.lines.values()).chain(t.spreads.values());
     let holds = t.holds.values().map(|(id, _)| id);
-    let sources = t.own.sources.iter().chain(&t.template_decls.sources);
-    for id in t.own.derived.iter().chain(&t.template_decls.derived).chain(sources).chain(caches).chain(holds)
-    {
+    for id in t.own.derived.iter().chain(&t.template_decls.derived).chain(caches).chain(holds) {
         cx.remove_node(g, *id);
     }
     t.leaves.clear();
@@ -835,6 +829,7 @@ pub(crate) fn finish_thing(cx: &mut Cx<'_>, g: &mut G, r: ThingRef, t: ThingRec)
     for id in locals.chain(cells) {
         g.remove(*id);
     }
+    super::source::remove(cx, g, r);
     cx.w.persisted.retain(|p| p.thing != r);
     cx.w.release_thing(r);
 }
@@ -897,9 +892,6 @@ pub(crate) fn revive_thing(cx: &mut Cx<'_>, g: &mut G, r: ThingRef, mut rec: Thi
     for (layer, nodes) in [(LayerKind::Own, &mut rec.own), (LayerKind::Template, &mut rec.template_decls)] {
         for (index, node) in nodes.derived.iter_mut().enumerate() {
             *node = cx.derived(g, NodeKind::Derived { thing: r, layer, index });
-        }
-        for (index, node) in nodes.sources.iter_mut().enumerate() {
-            *node = cx.derived(g, NodeKind::DataSource { thing: r, layer, index });
         }
         if !nodes.params.is_empty() {
             nodes.params = params.clone();

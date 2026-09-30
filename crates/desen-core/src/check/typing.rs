@@ -50,6 +50,7 @@ pub struct Typing {
     /// Capability readouts resolved through thing receivers, by node address.
     readouts: BTreeMap<usize, (Value, Vec<&'static str>)>,
     statics: Statics,
+    source_writes: BTreeMap<usize, Value>,
 }
 
 impl Typing {
@@ -72,6 +73,10 @@ impl Typing {
             .map_or(&[], |(_, paths)| paths.as_slice())
     }
 
+    pub(crate) fn source_write(&self, value: &Value) -> bool {
+        value.as_node().is_some_and(|node| self.source_writes.contains_key(&span_addr(node)))
+    }
+
     /// The facts about the package's expression nodes.
     pub fn into_statics(self) -> Statics {
         self.statics
@@ -79,6 +84,14 @@ impl Typing {
 }
 
 impl Checker<'_> {
+    pub(crate) fn record_source_write(&mut self, value: &Value) {
+        if let Some(typing) = &mut self.typing
+            && let Some(node) = value.as_node()
+        {
+            typing.source_writes.insert(span_addr(node), value.clone());
+        }
+    }
+
     pub(crate) fn record_readout(&mut self, value: &Value, path: &'static str) {
         let Some(typing) = &mut self.typing else { return };
         let Some(node) = value.as_node() else { return };

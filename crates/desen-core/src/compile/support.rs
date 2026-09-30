@@ -8,9 +8,9 @@
 //!
 //! The constructs, from what the runtime and the evaluator carry:
 //! - the actions `focus`, `scroll`, `navigate`, `open`, `close`, `copy`,
-//!   `invoke`, `cancel`, `reload`, `undo`, `redo` and the timers
+//!   `invoke`, `cancel`, `undo`, `redo` and the timers
 //!   (`runtime::actions` runs the others);
-//! - the keys `data.binding` (data sources), `state.history` (history)
+//! - optimistic source writes, the key `state.history` (history)
 //!   and property coverage assigning authored `geometry.transform` leaves;
 //! - the manifest item `uses` (dependencies);
 //! - the calls `eval::unimplemented_call` names.
@@ -151,7 +151,7 @@ impl Finder<'_> {
             self.found.push((self.key, format!("The key `{key}`")));
         }
         match key {
-            "data.binding" | "state.history" => self.found.push((self.key, format!("The key `{key}`"))),
+            "state.history" => self.found.push((self.key, format!("The key `{key}`"))),
             "structure.example" => {}
             _ => match handler_kind(key) {
                 Some(kind) => {
@@ -227,6 +227,9 @@ impl Finder<'_> {
     }
 
     fn node(&mut self, value: &Value, node: &Node, on_key: bool) {
+        if self.typing.source_write(value) {
+            self.found.push((self.place(value, on_key), "Optimistic source writes".to_string()));
+        }
         for path in self.typing.readouts(value) {
             if !supports_readout(path) {
                 self.found.push((self.place(value, on_key), format!("The readout `{path}`")));
@@ -240,7 +243,6 @@ impl Finder<'_> {
             | Node::Copy { .. }
             | Node::Invoke { .. }
             | Node::Cancel { .. }
-            | Node::Reload { .. }
             | Node::Undo { .. }
             | Node::Redo { .. }
             | Node::Timer { .. } => Some(format!("The action `{}`", node.op())),

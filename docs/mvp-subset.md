@@ -1,6 +1,6 @@
 # MVP: Language subset
 
-Son güncelleme: 2026-09-29
+Son güncelleme: 2026-09-30
 
 İlk engine'in [playground](../playground.desen/)'u çalıştırmak için gerçeklemesi gereken language 1 alt kümesi. Alt küme iki kaynaktan çıkar: package'ın gerçekten kullandıkları ve onların altında engine'in yapması gerekenler. Kurallar spec'tedir; bu doküman sadece hangilerinin ilk engine'e girdiğini söyler ve section'lara bağlanır. Engine 1.0 yine language 1'in tamamını gerçekler; bu alt küme ilk kabul testinin ([mvp.md](mvp.md)) sınırıdır ve [engineering.md](engineering.md)'deki adımların sırasını izler.
 
@@ -15,7 +15,7 @@ Properties panel `data.schema`'nın atanabilen her entry'sini listeler ve her sa
 - **Belge değerleri.** Plain değerler ve `expr` node'ları ([08](language/08-document-editor.md) §2) `any` içinde tutulur ve persistence'la kodlanır ([04](language/04-state-data-contract.md) §3.5).
 - **Package belgeleri.** `parse-package` ve `format-package` bir package'ın dosyalarını `desen::Package` değerine ve geri çevirir; `format-package` line map'i de verir ([05](language/05-expressions-types-functions.md) §15.9, [08](language/08-document-editor.md) §1–§6). Asset'ler path'lerinden okunur, içerikleri çözülmez; vendor edilmiş klasörler byte byte korunur. Parse edilmiş dosyaların cache'i yoktur, bu yüzden maliyet okunan ya da yazılan bütün byte'lardır. Checker `desen::Package`'ı, belge node type'larını, `desen::Scope`'u, `desen::Example`'ı ve `desen::CanvasNode`'u tanır.
 - **`data.package.files`.** Çalışan package'ın yüklendiği archive'ın entry'leri ([schema/04](language/schema/04-state-logic-data.md)); `parse-package(self.data.package.files).document` package'ın kendi belgesidir. Embedded package'lar bu engine'de çalışmaz.
-- **Canvas: `expand`.** Canonical `pages/<page>.dsn#<thing>` veya `templates/<name>.dsn#<name>` identity’siyle bir üst düzey thing’i hiç handler çalıştırmadan açar ve bütün root’ları `list<desen::CanvasNode>` olarak döndürür ([08](language/08-document-editor.md) §9.1–§9.2). Runtime'ı canvas kipinde kullanır; node id’leri kaynak page ve thing’den başlar. Hatalı belgeler §11.1'deki gibi derlenir. Canvas'ta data source'lar, sample'lar ve dependency'lerin template'leri de açılır; çalışan bir package'ta bunlar hâlâ yoktur. Derlenen belgeler canonical dosyalarının içeriğine ve yazıldıkları hale göre önbelleklenir (aşağıda, checker önbelleği). Canvas'ta `data.package.files` forced değilse `{}`'dir; `data.schema.*` bu engine'in schema'sıdır; global readout'lar sadece `"*"` ile zorlanır. Canvas viewport’u yalnız örnek veya açık scope’tan gelir. Diğer eksik ortam alanları `expand`’i çağıran engine’in ortamından alınır; engine yoksa atanmamış kalır ve okunduğunda R7005 verir; `safe-area`'sını vermeyen bir viewport'un inset'leri sıfırdır. `expand` engine'in environment'ından sadece çiziminin okuduğu readout'lara, her birine ayrı ayrı bağlıdır ([08](language/08-document-editor.md) §9.1 madde 3).
+- **Canvas: `expand`.** Canonical `pages/<page>.dsn#<thing>` veya `templates/<name>.dsn#<name>` identity’siyle bir üst düzey thing’i hiç handler çalıştırmadan açar ve bütün root’ları `list<desen::CanvasNode>` olarak döndürür ([08](language/08-document-editor.md) §9.1–§9.2). Runtime'ı canvas kipinde kullanır; node id’leri kaynak page ve thing’den başlar. Hatalı belgeler §11.1'deki gibi derlenir. Canvas'ta data source'lar açık sample/scope değerleriyle, dependency template'leri de kendi tanımlarıyla açılır. Çalışan package'ın source'ları aşağıdaki HTTP yaşam döngüsünü kullanır; dependency çalıştırma hâlâ kapsam dışıdır. Derlenen belgeler canonical dosyalarının içeriğine ve yazıldıkları hale göre önbelleklenir (aşağıda, checker önbelleği). Canvas'ta `data.package.files` forced değilse `{}`'dir; `data.schema.*` bu engine'in schema'sıdır; global readout'lar sadece `"*"` ile zorlanır. Canvas viewport’u yalnız örnek veya açık scope’tan gelir. Diğer eksik ortam alanları `expand`’i çağıran engine’in ortamından alınır; engine yoksa atanmamış kalır ve okunduğunda R7005 verir; `safe-area`'sını vermeyen bir viewport'un inset'leri sıfırdır. `expand` engine'in environment'ından sadece çiziminin okuduğu readout'lara, her birine ayrı ayrı bağlıdır ([08](language/08-document-editor.md) §9.1 madde 3).
 - **Örnekler: `examples`.** `structure.example`'ın record ve list biçimleri vardır ([03](language/03-things.md) §6). Checker list biçimini `desen::Example` record'ları olarak kontrol eder: D3805, D3806 ve her örnek için D3804. `examples(document, root)` bir root'un örneklerinin adlarını verir ([05](language/05-expressions-types-functions.md) §15.9). `expand` `scope.example`'ı alır ve örneği [08](language/08-document-editor.md) §9.1 madde 1'deki gibi çizer: adı root'un adımına eklenir (§6.2 madde 2), argument'ları `scope.arguments`'ın, `states` ve `forced`'u scope'unkilerin altına girer. `set(structure.instance, T)` argument değerlerini T'nin ana örneğinden alır. Bir thing’in `rename`’i ve bir thing’in `move`’u örnek yollarını yeniden yazar; page’in adı değiştiğinde thing ve örnek yolları değişmez (§8.10 madde 5). State ve parameter `rename`'i bu engine'de yoktur, bu yüzden `states` key'lerindeki `$x` ve `arguments` alanları hiç yeniden yazılmaz. Playground açık page’in her bağımsız üst düzey thing’ini, her örneği için bir `expand` ile çizer. Page yerleşimi root’un başlangıç noktasıdır; o root’un örnekleri yan yana dizilir ([08](language/08-document-editor.md) §9.5 madde 1–2, 4) ve her root için tıklanarak seçilebilen bir thing/örnek başlığı gösterilir (§9.5 madde 3).
 - **Editor komutları: `run-command`.** Bir `desen::Command`'ı core'un editor modeliyle (MVP 2 B1a) uygular ([05](language/05-expressions-types-functions.md) §15.9, [08](language/08-document-editor.md) §8.1 madde 1, §8.3–§8.4): ikinci bir komut gerçeklemesi yoktur. Bu engine şunları taşır:
   - `open` ve `select` (belge thing'leri ve `none`);
@@ -207,10 +207,10 @@ Playground'un yazdığı ve okuduğu path'ler, domain'e göre:
 Seçilen font ailesi bu build'in desteklediği `sans` veya `mono` değilse çizim R7403 bildirir; engine yerine başka font seçmez.
 
 **Launch ve determinizm:**
-- `load`: archive, header, parse, check ve compile ([09](language/09-engine-publish-security.md) §7.1–§7.3); hash ve `bindings` yoktur.
+- `load`: archive, header, parse, check ve compile ([09](language/09-engine-publish-security.md) §7.1–§7.3); `bindings`, source request'leri için binding adapter'a verilir.
 - Bu engine'in gerçeklemediği bir yapıyı kendi kodunda kullanan package load'da reddedilir: her kullanım konumuyla R7403'tür, `load-result`'ın sebebi `engine`'dir ([09](language/09-engine-publish-security.md) §7.3). `desen check` aynı kullanımları bildirir. Bu yapılar:
-  - `focus`, `scroll`, `navigate`, `open`, `close`, `copy`, `invoke`, `cancel`, `reload`, `undo`, `redo`, `after`, `every`, `debounce` ve `throttle` action'ları;
-  - `data.binding` ve `state.history` key'leri ve manifest'in `uses` item'ı;
+  - `focus`, `scroll`, `navigate`, `open`, `close`, `copy`, `invoke`, `cancel`, `undo`, `redo`, `after`, `every`, `debounce` ve `throttle` action'ları;
+  - optimistic source yazmaları (`$source.value` altındaki lvalue'lar), `state.history` key'i ve manifest'in `uses` item'ı;
   - `geometry.transform` leaf'leri ve bunları kapsayan shorthand key'leri; açık `none` satırı da bu build'de desteklenmeyen key kullanımıdır. Spread ile runtime'da gelen `none` dışındaki transform değerleri mevcut R7403 diagnostic kanalından bildirilir; thing'in projection'ı üretilmez. Property'ler ve editor belgesindeki değerleri korunur; `for_canvas` derlemesi load kısıtını uygulamaz.
   - `lower`, `upper`, `format-number`, `format-time`, `relative-day`, `format-relative` ve `highlight` function'ları; `markdown`, `numeric` ve `url` biçiminde `parse`; zone'u literal `utc` olmayan `time-parts` ve `make-time`.
 
@@ -232,7 +232,10 @@ Seçilen font ailesi bu build'in desteklediği `sans` veya `mono` değilse çizi
 - Runtime hatalarının konuma göre etkisi ve sınırlar [07](language/07-runtime.md) §15–§16'dadır.
 
 **Binding adapter (MVP 2)** ([04](language/04-state-data-contract.md) §10–§13):
-- Adapter saftır ve runtime'a henüz bağlı değildir (A4, A5). `bindings.json`'ı okur, request kurar, cevabı tipli JSON'la çözer ve hataları eşler.
+- Adapter `bindings.json`'ı okur, request kurar, parçalı cevabı tipli JSON'la çözer ve hataları eşler. Runtime `data.binding` source'ları için adapter'ı kullanır (A4); action handle'ları A5'tedir.
+- Her declaration bağımsız bir source referansıdır. Source'lar local başlangıç değerlerinden önce oluşur; ilk request `lifecycle.create` sonrasında çıkar. Gerekli argument `none` ise request yoktur; optional `none` adapter'ın JSON kuralını izler.
+- Argument tuple değişimi, bayat cevapların atılması, gerçek unmount'ta iptal ve `reload` vardır. Başarılı base reload boyunca korunur; hata `error` alanına gelir. Source kimliği mantıksal thing, template/own layer ve declaration'a bağlıdır; layout/culling kimliğine bağlı değildir. Alan okuması parametreden ve derived değerden geçse de canlı kalır. Handler rollback'i request ve cancel etkilerini de geri alır. Source base'i live-state limitinde sayılır.
+- Canvas source'ları aynı referans türünü açık örneklerle besler; ağ isteği çıkarmaz. Sıradan record, `source<T>` yerine geçmez.
 - `page`, `stream`, `multipart`, `store`, `clear` ya da `file` kullanan bir üye runtime'da `unbound`'dur (R7302).
 
 ## Tasarım değerleri ve eksiklik
@@ -300,14 +303,14 @@ Kodların anlamı ve seviyesi [10](language/10-diagnostics.md) §6'dadır.
 - `input`: mouse `pointer`'ı (`down`, `move`, `up`, `cancel`, `leave`), `wheel` (`phase` `none`), `key` (mod+v'de `clipboard` alanıyla), text olayları (§6.2), `clipboard`, `select-all`.
 - `environment`: `desen::Environment` alanları (`platform.shell: web`), platform ayarları (tarayıcının açmadıkları `none`'dır ve fallback sabitleri kullanılır; [07](language/07-runtime.md) §17), `suspended`.
 - `tick`: vsync'te ([07](language/07-runtime.md) §2.3).
-- Gerekmeyenler: `drop`, `assist`, `back`, `deep-link`, `data`. Web ve macOS shell `response`'u gönderir; core onu MVP 2'nin A4 aşamasına kadar okumaz. macOS shell trackpad pinch'ini `gesture` olarak gönderir.
+- Gerekmeyenler: `drop`, `assist`, `back`, `deep-link`, `data`. Web ve macOS shell `response`'u gönderir; core onu ilgili source'a teslim eder, bayat ve tanınmayan request kimliklerini atar. macOS shell trackpad pinch'ini `gesture` olarak gönderir.
 
 **Core → shell** ([09](language/09-engine-publish-security.md) §5):
 - `frame`, `inputs` (consumed), `schedule`, `diagnostics`, `load-result`.
 - Request'ler: `storage-write`, `clipboard-write`, `cursor`, `text-input`, `edit-menu` ve `edit-menu-close`. Tarayıcı native edit menüsünü istek üzerine açamaz; web shell `edit-menu`'yü yok sayar (§5.10).
 - Web shell ilettiği input'ların tarayıcı default'larını engeller; mod+v'nin keydown'ı hariç, çünkü paste içeriğini tarayıcının `paste` olayı getirir. Canvas ctrl+wheel'i tükettiği için sayfa zoom'u olmaz (§5.10).
 - `semantics`: core üretir; web shell'in onu tarayıcının accessibility ağacına bağlaması MVP dışıdır.
-- `http` ve `http-cancel`: web ve macOS shell taşır; core henüz üretmez (MVP 2 A4–A5).
+- `http` ve `http-cancel`: core data source'ları için üretir, web ve macOS shell gönderir. Action handle'larının istekleri A5'tedir.
 - Gerekmeyen request'ler: `image-fetch`, `credential-*`, `clipboard-read`, `file-*`, `open-url`, `media-*`, `embed-*`, `window`, system request'leri, `request-cancel`, `storage-delete` (core language 1'de göndermez).
 
 **macOS shell:**
@@ -319,7 +322,7 @@ Kodların anlamı ve seviyesi [10](language/10-diagnostics.md) §6'dadır.
 
 ## MVP dışı
 
-- Contract'ın runtime'ı: `bindings.json`'ın core'a yüklenmesi, HTTP request'lerinin üretilmesi, sample'lar, data source'lar, optimistic sync, pagination ([04](language/04-state-data-contract.md) §5–§13). Saf binding adapter ve contract kontrolleri MVP 2'de eklendi (Engine davranışları, Diagnostics).
+- Contract'ın sonraki runtime aşamaları: action handle'ları, çalışan package'ta sample seçimi, optimistic sync ve pagination ([04](language/04-state-data-contract.md) §5–§13). Source yükleme yaşam döngüsü, binding adapter ve contract kontrolleri vardır (Engine davranışları, Diagnostics).
 - Variables, token'lar ve mode'lar ([02](language/02-package.md) §8, [04](language/04-state-data-contract.md) §7).
 - Dependency'ler, vendoring, library'ler, renames ([02](language/02-package.md) §5.4–§6); embedded package'lar ([07](language/07-runtime.md) §13).
 - Asset'ler ve çözülmeleri ([02](language/02-package.md) §7); image, vector, video, audio, canvas shape'leri, embedded content ([schema/02](language/schema/02-appearance-content.md)).

@@ -73,6 +73,9 @@ fn collect(cx: &mut Cx<'_>, g: &mut G) -> bool {
             NodeKind::Mounted { .. } | NodeKind::Source { .. } => {
                 mount::input_changed(cx, g, kind);
             }
+            NodeKind::DataArguments { thing, layer, index } => {
+                cx.w.sources.dirty.insert((thing, layer, index));
+            }
             NodeKind::Test { watcher } => {
                 if let Some(w) = cx.w.watcher_mut(watcher) {
                     w.dirty = true;
@@ -83,7 +86,9 @@ fn collect(cx: &mut Cx<'_>, g: &mut G) -> bool {
         }
     }
     super::props::end_moves(cx, g);
-    cx.w.slots.iter().flatten().any(|s| s.dirty) || cx.w.copies.iter().flatten().any(|c| c.dirty)
+    cx.w.sources.dirty.iter().any(|key| cx.w.is_mounted(key.0))
+        || cx.w.slots.iter().flatten().any(|s| s.dirty)
+        || cx.w.copies.iter().flatten().any(|c| c.dirty)
 }
 
 /// Whether a check point would do anything: maintenance or a watcher test
@@ -119,6 +124,7 @@ pub(crate) fn maintenance(cx: &mut Cx<'_>, g: &mut G) {
     commit_persistence(cx, g);
     transaction::open(cx, g);
     mount::maintain(cx, g);
+    super::source::maintain(cx, g);
     super::dispatch::drain(cx, g);
     transaction::close(cx, g);
 }
@@ -130,6 +136,7 @@ pub(crate) fn end(cx: &mut Cx<'_>, g: &mut G) -> TaskResult {
     settle(cx, g);
     commit_persistence(cx, g);
     cx.w.renames.clear();
+    cx.w.sources.prune();
     match cx.w.task.take() {
         Some(task) => TaskResult { seq: task.seq, effects: task.effects, follow_ups: task.follow_ups },
         None => TaskResult::default(),

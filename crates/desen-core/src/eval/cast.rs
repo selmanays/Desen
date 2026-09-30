@@ -124,9 +124,15 @@ impl Caster<'_> {
             Type::Expr => keep(matches!(value, Value::Expr(_))),
             Type::Image | Type::Vector | Type::Font => keep(matches!(value, Value::Symbol(_))),
             Type::File => keep(matches!(value, Value::File(_))),
-            // A source or handle value is the record of its fields (05 §3.5);
-            // only the canvas makes them (08 §9.1 item 3).
-            Type::Source(inner) => self.cast(value, &source_record(inner), depth + 1),
+            Type::Source(_) => match value {
+                Value::Source(source) => keep(crate::types::assignable(
+                    &Type::Source(Box::new((*source.result).clone())),
+                    ty,
+                    self.types,
+                )),
+                _ => None,
+            },
+            // Handles are supplied by explicit canvas examples in this build.
             Type::Handle(inner) => self.cast(value, &handle_record(inner), depth + 1),
             // No runtime values of these kinds reach the evaluator.
             Type::Action | Type::Stream(_) => None,
@@ -242,7 +248,8 @@ pub fn type_test(value: &Value, ty: &Value, types: &dyn TypeEnv) -> EvalResult<b
         match &**name {
             "list" => return Ok(matches!(value, Value::List(_))),
             "map" => return Ok(matches!(value, Value::Record(_))),
-            "handle" | "source" | "stream" => return Ok(false),
+            "source" => return Ok(matches!(value, Value::Source(_))),
+            "handle" | "stream" => return Ok(false),
             _ => {}
         }
     }

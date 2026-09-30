@@ -3,7 +3,7 @@
 //! A `Value` is immutable and shares its parts through `Rc`. The variants here
 //! are the plain document values (08 §2.2) and `Expr`, a document node
 //! (05 §3.6), and the runtime-only kinds this engine has: thing references,
-//! `time` and `file`. Later stages add the others (handles, sources,
+//! `time`, `file` and sources. Later stages add the others (handles,
 //! functions) as further variants; code that must work on every value
 //! matches them with a final `_` arm.
 
@@ -33,6 +33,26 @@ pub struct Color {
 pub struct ThingRef {
     pub index: u32,
     pub generation: u32,
+}
+
+/// A source declaration's runtime identity (05 §3.5). Its value is read
+/// from the runtime that owns the logical thing, independently of layout.
+#[derive(Debug, Clone)]
+pub struct SourceRef {
+    pub(crate) owner: Rc<()>,
+    pub(crate) thing: ThingRef,
+    pub(crate) template: bool,
+    pub(crate) index: usize,
+    pub(crate) result: Rc<crate::types::Type>,
+}
+
+impl PartialEq for SourceRef {
+    fn eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.owner, &other.owner)
+            && self.thing == other.thing
+            && self.template == other.template
+            && self.index == other.index
+    }
 }
 
 /// A `file` (05 §3.6 item 1): bytes with a name and a MIME type, shared
@@ -293,6 +313,8 @@ pub enum Value {
     Expr(Expr),
     /// A runtime thing. Never a document value: it has no literal form.
     Thing(ThingRef),
+    /// A live source reference; it has no document literal form.
+    Source(SourceRef),
     /// `time`: whole milliseconds since 1970-01-01T00:00:00Z, within
     /// ±8.64e15 (05 §2.1). Never a document value.
     Time(f64),
@@ -484,6 +506,12 @@ impl Value {
             // Files compare by identity; like `expr` nodes they hash only as
             // their kind, so the hash stays deterministic.
             Value::File(_) => state.write_u8(15),
+            Value::Source(source) => {
+                state.write_u8(16);
+                source.thing.hash(state);
+                source.template.hash(state);
+                source.index.hash(state);
+            }
         }
     }
 }
@@ -574,6 +602,7 @@ impl PartialEq for Value {
             (Value::Thing(a), Value::Thing(b)) => a == b,
             (Value::Time(a), Value::Time(b)) => a == b,
             (Value::File(a), Value::File(b)) => a == b,
+            (Value::Source(a), Value::Source(b)) => a == b,
             _ => false,
         }
     }
