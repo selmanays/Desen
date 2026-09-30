@@ -5,6 +5,9 @@
 use std::rc::Rc;
 
 #[cfg(test)]
+mod tests;
+
+#[cfg(test)]
 thread_local! {
     pub(super) static WITNESSES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
@@ -1169,9 +1172,14 @@ fn completions(
             }
             seen.push(hole.ty.clone());
             for form in [ValueForm::List, ValueForm::Record] {
-                if let Some(part) = form_part(form, hole, types)
-                    && completions(draft, &part, types, guards, seen, accept)
+                let Some(next) = form_part(form, hole, types) else { continue };
+                let mut witness = draft.clone();
+                if draft.state.root.active() == Some(part)
+                    && let Some(active) = Rc::make_mut(&mut witness.state).root.active_mut()
                 {
+                    *active = next.clone();
+                }
+                if completions(&witness, &next, types, guards, seen, accept) {
                     seen.pop();
                     return true;
                 }
@@ -1194,6 +1202,13 @@ fn completions(
             })
         }
         Part::List { item, items, closed } => {
+            if item.ty != Type::Action
+                && !item.constant
+                && draft.state.root.active() == Some(part)
+                && !result_fits(draft, types, guards, &Type::list(Type::Any))
+            {
+                return false;
+            }
             if control::list_parts(
                 draft,
                 items,
@@ -1235,6 +1250,16 @@ fn completions(
                 }
             }
             let names: Vec<_> = entries.iter().map(|(name, _)| name.clone()).collect();
+            // Unknown field values retain every possible completion. The
+            // surrounding checker can still reject the record's shape.
+            if !context.constant
+                && draft.state.root.active() == Some(part)
+                && !result_fits_with(draft, types, guards, &Type::Any, |value| {
+                    record(names.iter().map(|name| (name.clone(), value.clone())))
+                })
+            {
+                return false;
+            }
             let entries: Vec<_> = entries.into_iter().map(|(_, part)| part).collect();
             parts(draft, &entries, types, guards, seen, &mut Vec::new(), &mut |values| {
                 accept(record(names.iter().cloned().zip(values)))

@@ -205,12 +205,30 @@ pub(super) fn complete_call(
     )
 }
 
-fn result_fits(draft: &ValueDraft, types: &EditorContext<'_>, scope: &EditorScope, result: &Type) -> bool {
+pub(super) fn result_fits(
+    draft: &ValueDraft,
+    types: &EditorContext<'_>,
+    scope: &EditorScope,
+    result: &Type,
+) -> bool {
+    result_fits_with(draft, types, scope, result, |value| value)
+}
+
+pub(super) fn result_fits_with(
+    draft: &ValueDraft,
+    types: &EditorContext<'_>,
+    scope: &EditorScope,
+    result: &Type,
+    wrap: impl FnOnce(Value) -> Value,
+) -> bool {
     let line = &draft.state.line;
+    if line.is_argument() {
+        return true;
+    }
     crate::check::editor_result_fits(types, &line.thing.identity(), &line.key, scope, result, |value| {
         let mut root = draft.state.root.clone();
         if let Some(active) = root.active_mut() {
-            *active = Part::Value(value);
+            *active = Part::Value(wrap(value));
         }
         match &root {
             Part::Repeat(repeat) => repeat.checking_value(),

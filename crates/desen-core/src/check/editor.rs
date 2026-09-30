@@ -628,11 +628,11 @@ pub(crate) fn editor_result_fits(
         };
         checker.push_local(name.clone(), result.clone(), LocalKind::Lambda, false);
         let value = build(expr(Node::Var { name }));
+        checker.incomplete_call = false;
         checker.property(key, &crate::syntax::document::Member::new(value), Some(site));
         // A surrounding call may still lack required arguments. Its type
         // errors are inconclusive until those arguments are authored.
-        checker.out.iter().any(|d| d.code == "D2601")
-            || !checker.out.iter().any(|d| d.is_error() && d.code != "D6203")
+        checker.incomplete_call || !checker.out.iter().any(|d| d.is_error() && d.code != "D6203")
     })
     .unwrap_or(true)
 }

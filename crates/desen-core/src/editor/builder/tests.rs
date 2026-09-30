@@ -1,0 +1,159 @@
+//! Completion rejects incompatible shapes before enumerating their contents.
+
+#![allow(clippy::unwrap_used, clippy::panic)]
+
+use super::*;
+use crate::editor::{Page, ThingRef};
+
+fn fixture() -> (Editor, ValueDraft, Hole) {
+    let files = [
+        (
+            "package.dsn".into(),
+            b"desen 1\n\npackage acme/shapes\n  version: \"0.0.0\"\n  engine: \"1.0\"\n".to_vec(),
+        ),
+        ("pages/work.dsn".into(), b"page work\n\nthing root\n".to_vec()),
+    ];
+    let (package, diagnostics) = crate::check::check_files(&files);
+    assert!(!diagnostics.iter().any(|d| d.is_error()), "{diagnostics:?}");
+    let editor = Editor::new(&package.unwrap());
+    let line =
+        LineRef::new(&ThingRef { page: Page::new("work"), path: vec!["root".into()] }, "existence.opacity");
+    let draft = editor.begin_value(&line).unwrap();
+    let Part::Hole(context) = &draft.state.root else { panic!() };
+    let context = context.clone();
+    (editor, draft, context)
+}
+
+fn numeric_lambda(body: Value) -> Value {
+    expr(Node::Call {
+        function: "sum".into(),
+        args: vec![
+            Value::list(vec![Value::Number(1.0)]),
+            expr(Node::Lambda { params: vec!["element".into()], body }),
+        ],
+    })
+}
+
+#[test]
+fn result_probe_distinguishes_missing_arguments_from_incompatible_complete_calls() {
+    let (editor, draft, _) = fixture();
+    crate::check::with_editor_context(editor.document(), |types| {
+        let line = draft.line();
+        let fits = |ty: &Type, build: fn(Value) -> Value| {
+            crate::check::editor_result_fits(
+                types,
+                &line.thing.identity(),
+                &line.key,
+                &EditorScope::default(),
+                ty,
+                build,
+            )
+        };
+        assert!(!fits(&Type::record([("amount".into(), Type::Number)]), numeric_lambda));
+        assert!(fits(&Type::Number, numeric_lambda));
+        assert!(fits(&Type::Number, |value| expr(Node::Call { function: "min".into(), args: vec![value] })));
+    });
+}
+
+fn no_shape_search(expected_visits: usize, make: impl FnOnce(&Hole) -> Part) {
+    let (editor, mut draft, context) = fixture();
+    let shape = make(&context);
+    Rc::make_mut(&mut draft.state).root = Part::Call {
+        target: Callable::Function("sum".into()),
+        arguments: vec![
+            Part::Value(Value::list(vec![Value::Number(1.0)])),
+            Part::Lambda {
+                parameters: vec![("element".into(), Type::Number)],
+                body: Box::new(shape.clone()),
+            },
+        ],
+        closed: false,
+        context,
+    };
+    crate::check::with_editor_context(editor.document(), |types| {
+        WITNESSES.with(|count| count.set(0));
+        let accepted = completions(
+            &draft,
+            &shape,
+            types,
+            &active_scope(&draft.state.root, &draft),
+            &mut Vec::new(),
+            &mut |value| {
+                let mut root = draft.state.root.clone();
+                *root.active_mut().unwrap() = Part::Value(value);
+                locally_valid(&editor, &draft, &root.value())
+            },
+        );
+        assert!(!accepted);
+        WITNESSES.with(|count| {
+            assert_eq!(count.get(), expected_visits, "an incompatible shape must not visit its fields/items")
+        });
+    });
+}
+
+#[test]
+fn incompatible_record_shape_does_not_search_field_combinations() {
+    no_shape_search(1, |context| Part::Record {
+        fields: ["a", "b", "c", "d"]
+            .into_iter()
+            .map(|name| Field { name: name.into(), ty: Type::Number })
+            .collect(),
+        context: context.clone(),
+        entries: Vec::new(),
+        closed: false,
+    });
+}
+
+#[test]
+fn incompatible_list_shape_does_not_search_item_combinations() {
+    no_shape_search(1, |context| Part::List {
+        item: Hole { ty: Type::Number, ..context.clone() },
+        items: Vec::new(),
+        closed: false,
+    });
+}
+
+#[test]
+fn implicit_record_shape_keeps_its_surrounding_expression() {
+    no_shape_search(2, |context| {
+        Part::Hole(Hole {
+            ty: Type::record([
+                ("a".into(), Type::Number),
+                ("b".into(), Type::Number),
+                ("c".into(), Type::Number),
+                ("d".into(), Type::Number),
+            ]),
+            whole: false,
+            ..context.clone()
+        })
+    });
+    record_literals_keep_contextual_map_typing();
+}
+
+fn record_literals_keep_contextual_map_typing() {
+    let (editor, mut draft, context) = fixture();
+    let shape = Part::Record {
+        fields: vec![Field { name: "a".into(), ty: Type::Number }].into(),
+        context: Hole { whole: false, ..context.clone() },
+        entries: Vec::new(),
+        closed: false,
+    };
+    Rc::make_mut(&mut draft.state).root = Part::Call {
+        target: Callable::Function("count".into()),
+        arguments: vec![Part::Call {
+            target: Callable::Function("keys".into()),
+            arguments: vec![shape.clone()],
+            closed: false,
+            context: context.clone(),
+        }],
+        closed: false,
+        context,
+    };
+    crate::check::with_editor_context(editor.document(), |types| {
+        assert!(completions(&draft, &shape, types, &EditorScope::default(), &mut Vec::new(), &mut |value| {
+            let mut root = draft.state.root.clone();
+            *root.active_mut().unwrap() = Part::Value(value);
+            locally_valid(&editor, &draft, &root.value())
+        }));
+    });
+}

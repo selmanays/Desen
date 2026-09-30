@@ -114,6 +114,7 @@ impl<'a> Checker<'a> {
         cx: &Cx,
         tree: bool,
     ) -> (Type, Option<usize>, bool) {
+        self.incomplete_call |= overloads.iter().any(|overload| args.len() < overload.min_args());
         // A lambda where no form takes a function is D2604 (05 §14.4).
         for (i, arg) in args.iter().enumerate() {
             let fits = overloads.iter().any(|o| {

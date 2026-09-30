@@ -464,7 +464,9 @@ pub(super) fn complete(
         if let Some(part) = declaration.expression() {
             let mut scope = scope.clone();
             declaration.scope(draft, &mut scope);
-            return completions(draft, part, types, &scope, seen, &mut |value| {
+            let mut witness = draft.clone();
+            Rc::make_mut(&mut witness.state).root = Part::Declarations(Box::new(declaration.clone()));
+            return completions(&witness, part, types, &scope, seen, &mut |value| {
                 let mut next = declaration.clone();
                 let Some(expression) = next.expression_mut() else { return false };
                 *expression = Part::Value(value);

@@ -354,6 +354,8 @@ pub(crate) struct Checker<'a> {
     /// not resolve (05 §15.9) and a name assumed to exist (10 §2.5 item 4).
     /// An `any` whose check advanced it may stand for such a node.
     pub unresolved: u64,
+    /// A checked call can still take a required argument of another form.
+    pub incomplete_call: bool,
     /// What `typing` records for the runtime, when it is the walk.
     pub typing: Option<Typing>,
     /// The facts the evaluator takes from the walk's types
@@ -384,6 +386,7 @@ impl<'a> Checker<'a> {
             loose: model.is_none(),
             depth: 0,
             unresolved: 0,
+            incomplete_call: false,
             typing: None,
             statics: Statics::default(),
         }
