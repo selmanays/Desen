@@ -16,6 +16,13 @@ use crate::value::Value;
 pub(crate) struct EditorScope {
     pub guards: Vec<(Value, bool)>,
     pub locals: Vec<(Rc<str>, Type)>,
+    pub document: Option<Rc<Package>>,
+    pub declaration: Option<EditorDeclaration>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct EditorDeclaration {
+    pub index: usize,
 }
 
 impl EditorScope {
@@ -62,6 +69,7 @@ fn in_scope_with_types<R>(
     scope: &EditorScope,
     action: impl FnOnce(&mut Checker<'_>, &Cx, &Model<'_>, Site) -> R,
 ) -> Option<R> {
+    let package = scope.document.as_deref().unwrap_or(package);
     let docs = unprinted_file_docs(package.clone());
     let model = Model::new(&docs);
     let text = TextMap::empty();
@@ -73,6 +81,17 @@ fn in_scope_with_types<R>(
             .map(|thing| Site { tree, thing: thing as u32 })
     })?;
     let mut cx = match key {
+        Some("state.local") if scope.declaration.is_some() => {
+            let entry = scope.declaration.as_ref()?;
+            let thing = model.thing(site.tree, site.thing)?;
+            let names: Vec<_> = thing
+                .decls
+                .iter()
+                .filter(|decl| decl.kind == super::model::DeclKind::Local)
+                .map(|decl| decl.name.clone())
+                .collect();
+            Checker::local_default_context(Some(site), entry.index, &names)
+        }
         Some(key) if key.contains('.') => checker.value_context(key, Some(site))?,
         Some(_) => {
             let mut cx = Cx::new(Some(site), EventTy::Missing).reactive(true);
@@ -361,32 +380,41 @@ pub(crate) fn editor_result_fits(
     types: &super::PackageTypes,
     identity: &str,
     key: &str,
+    scope: &EditorScope,
     result: &Type,
     build: impl FnOnce(Value) -> Value,
 ) -> bool {
-    in_scope_with_types(
-        package,
-        types,
-        identity,
-        Some(key),
-        &EditorScope::default(),
-        |checker, cx, _, site| {
-            let mut n = 1;
-            let name: Rc<str> = loop {
-                let name = format!("result-check{n}");
-                if !checker.visible(&name, cx) {
-                    break name.into();
-                }
-                n += 1;
-            };
-            checker.push_local(name.clone(), result.clone(), LocalKind::Lambda, false);
-            let value = build(expr(Node::Var { name }));
-            checker.property(key, &crate::syntax::document::Member::new(value), Some(site));
-            // A surrounding call may still lack required arguments. Its type
-            // errors are inconclusive until those arguments are authored.
-            checker.out.iter().any(|d| d.code == "D2601")
-                || !checker.out.iter().any(|d| d.is_error() && d.code != "D6203")
-        },
-    )
+    in_scope_with_types(package, types, identity, Some(key), scope, |checker, cx, _, site| {
+        let mut n = 1;
+        let name: Rc<str> = loop {
+            let name = format!("result-check{n}");
+            if !checker.visible(&name, cx) {
+                break name.into();
+            }
+            n += 1;
+        };
+        checker.push_local(name.clone(), result.clone(), LocalKind::Lambda, false);
+        let value = build(expr(Node::Var { name }));
+        checker.property(key, &crate::syntax::document::Member::new(value), Some(site));
+        // A surrounding call may still lack required arguments. Its type
+        // errors are inconclusive until those arguments are authored.
+        checker.out.iter().any(|d| d.code == "D2601")
+            || !checker.out.iter().any(|d| d.is_error() && d.code != "D6203")
+    })
     .unwrap_or(true)
+}
+
+/// Atomic handle choices use exactly the request signatures the checker reads.
+pub(crate) fn editor_request_results() -> Vec<Type> {
+    crate::schema::entries()
+        .iter()
+        .filter(|entry| entry.class == crate::schema::Class::Request)
+        .filter_map(|entry| {
+            entry
+                .ty
+                .and_then(super::sig::signatures)
+                .and_then(|mut overloads| overloads.pop())
+                .map(|overload| overload.result)
+        })
+        .collect()
 }

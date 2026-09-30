@@ -106,7 +106,8 @@ pub(super) fn complete_call(
     if active_result {
         let params = parameters(draft, types, scope, target, &[]);
         if !params.results.iter().any(|result| {
-            result_fits(draft, types, result) || result_fits(draft, types, &result.non_optional())
+            result_fits(draft, types, scope, result)
+                || result_fits(draft, types, scope, &result.non_optional())
         }) {
             return false;
         }
@@ -149,7 +150,8 @@ pub(super) fn complete_call(
         let params = parameters(draft, types, scope, target, args);
         if active_result
             && !params.results.iter().any(|result| {
-                result_fits(draft, types, result) || result_fits(draft, types, &result.non_optional())
+                result_fits(draft, types, scope, result)
+                    || result_fits(draft, types, scope, &result.non_optional())
             })
         {
             return false;
@@ -198,13 +200,14 @@ pub(super) fn complete_call(
     )
 }
 
-fn result_fits(draft: &ValueDraft, types: &PackageTypes, result: &Type) -> bool {
+fn result_fits(draft: &ValueDraft, types: &PackageTypes, scope: &EditorScope, result: &Type) -> bool {
     let line = &draft.state.line;
     crate::check::editor_result_fits(
         &draft.state.baseline,
         types,
         &line.thing.identity(),
         &line.key,
+        scope,
         result,
         |value| {
             let mut root = draft.state.root.clone();

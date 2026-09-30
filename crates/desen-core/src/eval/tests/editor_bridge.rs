@@ -524,3 +524,35 @@ fn an_authored_consumer_replays_call_and_lambda_drafts_before_running_their_resu
     );
     assert!(runtime.take_diagnostics().is_empty());
 }
+
+#[test]
+fn declaration_types_names_and_initializers_replay_through_language_choices() {
+    let document = document();
+    let before = eval(&[("doc", document.clone())], "format-package($doc)");
+    let mut draft = begin(&document, "state.local");
+    for (label, input) in [
+        ("<declarations>", None),
+        ("add entry", None),
+        ("<name>", Some("count")),
+        ("number", None),
+        ("<value>", None),
+        ("<number>", Some("12")),
+        ("finish", None),
+    ] {
+        draft = choose(&document, &draft, label, input);
+        assert_eq!(eval(&[("doc", document.clone())], "format-package($doc)"), before);
+    }
+    let finished = eval(&[("doc", document.clone()), ("draft", draft)], "finish-value($doc, $draft)");
+    assert_eq!(field(&finished, "refusal"), Value::None);
+    let command = field(&finished, "command");
+    assert_eq!(field(&command, "op"), Value::symbol("set"));
+    let result = eval(&[("doc", document), ("command", command)], "run-command($doc, $command)");
+    assert_eq!(field(&result, "refusal"), Value::None);
+    let written = written_value(&field(&result, "document")).unwrap();
+    let entry =
+        written.package.pages["home"].trees[0].things.iter().find(|thing| thing.name == "target").unwrap();
+    assert_eq!(
+        entry.property("state.local").unwrap().value,
+        crate::syntax::parse_value("state.local", "{ $count = 12 }").unwrap()
+    );
+}

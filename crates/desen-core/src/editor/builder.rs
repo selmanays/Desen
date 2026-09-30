@@ -10,6 +10,8 @@ use super::{Choice, Command, Editor, Input, LineRef, Pick, Rejection};
 use crate::check::{EditorRead, EditorScope, PackageTypes, SigType};
 
 mod calls;
+mod declaration_types;
+mod declarations;
 use crate::syntax::document::Package;
 use crate::syntax::node::{BinaryOp, Node, UnaryOp, expr, hole};
 use crate::types::lower::{NameContext, lower_param};
@@ -22,6 +24,14 @@ use calls::*;
 /// Further forms extend this model in later stages.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ValueForm {
+    Declarations,
+    TypeOptional,
+    TypeList,
+    TypeMap,
+    TypeRecord,
+    TypeSymbols,
+    InferredType,
+    InitialValue,
     Call,
     Lambda,
     IndexedLambda,
@@ -37,6 +47,14 @@ pub enum ValueForm {
 impl ValueForm {
     pub fn label(self) -> &'static str {
         match self {
+            Self::TypeOptional => "<optional type>",
+            Self::TypeList => "<list type>",
+            Self::TypeMap => "<map type>",
+            Self::TypeRecord => "<record type>",
+            Self::TypeSymbols => "<symbol type>",
+            Self::Declarations => "<declarations>",
+            Self::InferredType => "<inferred type>",
+            Self::InitialValue => "<value>",
             Self::Call => "<call>",
             Self::Lambda => "<lambda>",
             Self::IndexedLambda => "<lambda with index>",
@@ -76,6 +94,7 @@ struct Hole {
     whole: bool,
     action_item: bool,
     lvalue: bool,
+    scalar: bool,
     // Contextual shapes for an operand whose type is inferred by the
     // operator. These suggest containers; the checker decides validity.
     hints: Vec<Type>,
@@ -84,6 +103,7 @@ struct Hole {
 
 #[derive(Debug, Clone, PartialEq)]
 enum Part {
+    Declarations(Box<declarations::Declarations>),
     CallTarget(Hole),
     Call { target: Callable, arguments: Vec<Part>, closed: bool, context: Hole },
     Lambda { parameters: Vec<(Rc<str>, Type)>, body: Box<Part> },
@@ -102,6 +122,7 @@ enum Part {
 impl Part {
     fn complete(&self) -> bool {
         match self {
+            Self::Declarations(declarations) => declarations.complete(),
             Self::Hole(_) | Self::ActionTarget(_) | Self::Read { .. } | Self::CallTarget(_) => false,
             Self::Lambda { body, .. } => body.complete(),
             Self::Call { arguments, closed, .. } => *closed && arguments.iter().all(Self::complete),
@@ -118,6 +139,10 @@ impl Part {
 
     fn active(&self) -> Option<&Part> {
         match self {
+            Self::Declarations(declarations) => declarations
+                .expression()
+                .and_then(Self::active)
+                .or_else(|| (!declarations.complete()).then_some(self)),
             Self::Hole(_) | Self::ActionTarget(_) | Self::Read { .. } | Self::CallTarget(_) => Some(self),
             Self::Lambda { body, .. } => body.active(),
             Self::Call { arguments, closed, .. } => {
@@ -140,6 +165,9 @@ impl Part {
 
     fn active_mut(&mut self) -> Option<&mut Part> {
         let container = match &*self {
+            Self::Declarations(declarations) => {
+                !declarations.complete() && declarations.expression().is_none()
+            }
             Self::Call { arguments, closed, .. } => !closed && arguments.iter().all(Self::complete),
             Self::List { items, closed, .. } => !closed && items.iter().all(Self::complete),
             Self::Record { entries, closed, .. } => !closed && entries.iter().all(|(_, p)| p.complete()),
@@ -149,6 +177,7 @@ impl Part {
             return Some(self);
         }
         match self {
+            Self::Declarations(declarations) => declarations.expression_mut().and_then(Self::active_mut),
             Self::Hole(_) | Self::ActionTarget(_) | Self::Read { .. } | Self::CallTarget(_) => Some(self),
             Self::Lambda { body, .. } => body.active_mut(),
             Self::Call { arguments, .. } => {
@@ -181,6 +210,7 @@ impl Part {
 
     fn value(&self) -> Value {
         match self {
+            Self::Declarations(declarations) => declarations.value(),
             Self::Hole(_) | Self::CallTarget(_) => hole(),
             Self::Call { target, arguments, .. } => target.value(arguments.iter().map(Self::value).collect()),
             Self::Lambda { parameters, body } => expr(Node::Lambda {
@@ -263,7 +293,10 @@ impl Editor {
     pub fn begin_value(&self, line: &LineRef) -> Result<ValueDraft, Rejection> {
         let thing = super::tree::thing(self.document(), &line.thing)
             .ok_or_else(|| Rejection::new("The draft's thing does not exist."))?;
-        let (ty, constant, lvalue) = if line.is_argument() {
+        let declaration = declarations::Kind::of(&line.key);
+        let (ty, constant, lvalue) = if declaration.is_some() {
+            (Type::Any, false, false)
+        } else if line.is_argument() {
             let declaration = facet::parameter(self.document(), thing, &line.key)
                 .ok_or_else(|| Rejection::new("The argument has no declared parameter."))?;
             let parameter = declaration
@@ -303,16 +336,22 @@ impl Editor {
                     )
                 },
                 root_candidates: facet::candidates(self, line),
-                root: Part::Hole(Hole {
-                    ty,
-                    constant,
-                    test: false,
-                    whole: true,
-                    action_item: false,
-                    lvalue,
-                    hints: Vec::new(),
-                    functions: Vec::new(),
-                }),
+                root: declaration.map_or_else(
+                    || {
+                        Part::Hole(Hole {
+                            ty,
+                            constant,
+                            test: false,
+                            whole: true,
+                            action_item: false,
+                            lvalue,
+                            scalar: false,
+                            hints: Vec::new(),
+                            functions: Vec::new(),
+                        })
+                    },
+                    |kind| Part::Declarations(Box::new(declarations::Declarations::new(kind))),
+                ),
             }),
         })
     }
@@ -407,6 +446,9 @@ fn structural(ty: &Type, types: &PackageTypes) -> Vec<Type> {
 }
 
 fn form_part(form: ValueForm, hole: &Hole, types: &PackageTypes) -> Option<Part> {
+    if hole.scalar {
+        return None;
+    }
     if hole.ty == Type::Never || hole.lvalue && form != ValueForm::Read {
         return None;
     }
@@ -467,6 +509,7 @@ fn form_part(form: ValueForm, hole: &Hole, types: &PackageTypes) -> Option<Part>
                 whole: false,
                 action_item: false,
                 lvalue: false,
+                scalar: false,
                 hints: Vec::new(),
                 functions: Vec::new(),
             })),
@@ -501,9 +544,10 @@ fn apply_pick(
     types: &PackageTypes,
     draft: &ValueDraft,
 ) -> Result<(), Rejection> {
-    let scope = active_guards(root);
+    let scope = active_scope(root, draft);
     let part = root.active_mut().ok_or_else(|| Rejection::new("The draft is already complete."))?;
     match (&mut *part, pick) {
+        (Part::Declarations(declarations), pick) => declarations.apply(draft, types, pick)?,
         (Part::CallTarget(context) | Part::Read { context, .. }, Pick::Call(target)) => {
             *part = Part::Call {
                 target: target.clone(),
@@ -620,11 +664,18 @@ fn literals(draft: &ValueDraft, hole: &Hole, types: &PackageTypes) -> Vec<Candid
     if !hole.whole && assignable(&Type::None, &hole.ty, types) {
         candidates.push(Candidate::Value(Value::None));
     }
+    if !hole.whole {
+        for candidate in &mut candidates {
+            if let Candidate::Input(input) = candidate {
+                input.key.clear();
+            }
+        }
+    }
     candidates
 }
 
 fn reads(draft: &ValueDraft, hole: &Hole, types: &PackageTypes, guards: &EditorScope) -> Vec<Value> {
-    if hole.constant || hole.ty == Type::Action {
+    if hole.constant || hole.scalar || hole.ty == Type::Action {
         return Vec::new();
     }
     let mut out = Vec::new();
@@ -646,8 +697,9 @@ fn reads(draft: &ValueDraft, hole: &Hole, types: &PackageTypes, guards: &EditorS
 
 fn choices(draft: &ValueDraft, types: &PackageTypes) -> Vec<Choice> {
     let mut out = Vec::new();
-    let guards = active_guards(&draft.state.root);
+    let guards = active_scope(&draft.state.root, draft);
     match draft.state.root.active() {
+        Some(Part::Declarations(declarations)) => out.extend(declarations.choices(draft, types)),
         Some(Part::Hole(hole)) => {
             if !hole.functions.is_empty() {
                 for form in [ValueForm::Lambda, ValueForm::IndexedLambda] {
@@ -778,6 +830,13 @@ fn offered_choices(
     let mut out = Vec::new();
     for choice in choices {
         let possible = match &choice.pick {
+            Pick::Input(input) if input.kind == super::InputKind::Name => {
+                let Some(Part::Declarations(declarations)) = draft.state.root.active() else { continue };
+                let mut next = draft.clone();
+                let pick = declarations.name_sample(draft);
+                apply_pick(&mut Rc::make_mut(&mut next.state).root, &pick, types, draft).is_ok()
+                    && has_completion(editor, &next, types)
+            }
             Pick::Input(input) => input_samples(draft, input, None, types).into_iter().any(|value| {
                 let mut next = draft.clone();
                 apply_pick(&mut Rc::make_mut(&mut next.state).root, &Pick::Value(value), types, draft).is_ok()
@@ -824,6 +883,9 @@ fn completions(
     accept: &mut dyn FnMut(Value) -> bool,
 ) -> bool {
     match part {
+        Part::Declarations(declarations) => {
+            declarations::complete(declarations, draft, types, guards, seen, accept)
+        }
         Part::CallTarget(context) => crate::schema::functions().any(|entry| {
             complete_call(
                 draft,
@@ -1051,6 +1113,7 @@ fn action_target(form: ActionForm, read: &EditorRead, types: &PackageTypes) -> O
                 whole: false,
                 action_item: false,
                 lvalue: false,
+                scalar: false,
                 hints: Vec::new(),
                 functions: Vec::new(),
             })),
@@ -1144,6 +1207,11 @@ fn complete_read(
 fn active_guards(root: &Part) -> EditorScope {
     fn walk(part: &Part, guards: &mut EditorScope) {
         match part {
+            Part::Declarations(declarations) => {
+                if let Some(part) = declarations.expression() {
+                    walk(part, guards);
+                }
+            }
             Part::Lambda { parameters, body } => {
                 guards.locals.extend(parameters.iter().cloned());
                 walk(body, guards);
@@ -1190,6 +1258,14 @@ fn active_guards(root: &Part) -> EditorScope {
     let mut out = EditorScope::default();
     walk(root, &mut out);
     out
+}
+
+fn active_scope(root: &Part, draft: &ValueDraft) -> EditorScope {
+    let mut scope = active_guards(root);
+    if let Part::Declarations(declarations) = root {
+        declarations.scope(draft, &mut scope);
+    }
+    scope
 }
 
 fn operator_forms() -> impl Iterator<Item = ValueForm> {
@@ -1271,6 +1347,13 @@ fn binary_context(
 
 fn refresh_operands(part: &mut Part, draft: &ValueDraft, types: &PackageTypes, guards: &EditorScope) {
     match part {
+        Part::Declarations(declarations) => {
+            let mut inner = guards.clone();
+            declarations.scope(draft, &mut inner);
+            if let Some(expression) = declarations.expression_mut() {
+                refresh_operands(expression, draft, types, &inner);
+            }
+        }
         Part::Lambda { parameters, body } => {
             let mut inner = guards.clone();
             inner.locals.extend(parameters.iter().cloned());

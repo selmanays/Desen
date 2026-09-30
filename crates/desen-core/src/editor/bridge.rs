@@ -224,6 +224,14 @@ fn choice_value(choice: &Choice) -> Value {
             form = record([(
                 "kind",
                 Value::text(match f {
+                    ValueForm::TypeOptional => "type-optional",
+                    ValueForm::TypeList => "type-list",
+                    ValueForm::TypeMap => "type-map",
+                    ValueForm::TypeRecord => "type-record",
+                    ValueForm::TypeSymbols => "type-symbols",
+                    ValueForm::Declarations => "declarations",
+                    ValueForm::InferredType => "inferred-type",
+                    ValueForm::InitialValue => "initial-value",
                     ValueForm::Read => "read",
                     ValueForm::Call => "call",
                     ValueForm::Lambda => "lambda",

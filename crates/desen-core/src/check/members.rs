@@ -1147,7 +1147,7 @@ impl Checker<'_> {
                     );
                 }
                 match (&decl.value, &written) {
-                    (None, Some(ty)) if !ty.is_optional() => {
+                    (None, Some(ty)) if !self.assignable(&Type::None, ty) => {
                         self.report(
                             "D3104",
                             format!("`${name}` has no default, so its type must be optional: `{ty}?`."),
@@ -1240,12 +1240,17 @@ impl Checker<'_> {
         names: &[Rc<str>],
         site: Option<Site>,
     ) {
+        let cx = Self::local_default_context(site, index, names);
+        self.expr(value, ty, &cx);
+    }
+
+    pub(super) fn local_default_context(site: Option<Site>, index: usize, names: &[Rc<str>]) -> Cx {
         let mut cx = Cx::new(site, EventTy::Missing);
         if let Some(site) = site {
             let later: Rc<[Rc<str>]> = names.iter().skip(index).cloned().collect::<Vec<_>>().into();
             cx.limits.later = Some((site, later));
         }
-        self.expr(value, ty, &cx);
+        cx
     }
 
     /// `state.persistence` and `state.history` entries name a `state.local`

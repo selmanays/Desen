@@ -56,9 +56,9 @@ use std::rc::Rc;
 
 pub use crate::eval::diagnostic_value;
 pub(crate) use editor::{
-    EditorMember, EditorRead, EditorScope, editor_call_parameters, editor_expression_valid, editor_infer,
-    editor_infer_with_types, editor_lambda_names, editor_read_members, editor_read_roots, editor_reads_for,
-    editor_result_fits,
+    EditorDeclaration, EditorMember, EditorRead, EditorScope, editor_call_parameters,
+    editor_expression_valid, editor_infer, editor_infer_with_types, editor_lambda_names, editor_read_members,
+    editor_read_roots, editor_reads_for, editor_request_results, editor_result_fits,
 };
 pub use env::{PackageTypes, engine_types};
 pub(crate) use members::plain_type as property_type;
@@ -450,3 +450,5 @@ impl<'a> Checker<'a> {
 
 pub(crate) use calls::CallParameters;
 pub(crate) use sig::SigType;
+
+pub(crate) use names::scalar_literal_type;
