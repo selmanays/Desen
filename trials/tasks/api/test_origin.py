@@ -88,6 +88,27 @@ class OriginTest(unittest.TestCase):
         self.assertEqual(web.request("GET", "/", headers={"Host": "attacker.example:8000"})[0], 421)
 
 
+    def head_refusal(self, path, headers, status):
+        web, _ = self.web()
+        wire = web.request("HEAD", path, headers=headers, wire_bytes=True)
+        head, body = wire.split(b"\r\n\r\n", 1)
+        self.assertTrue(head.startswith(f"HTTP/1.1 {status} ".encode()), head)
+        self.assertEqual(body, b"", "HEAD must not send error bytes after its headers")
+        get_status, get_headers, error = web.request("GET", path, headers=headers)
+        self.assertEqual(get_status, status)
+        self.assertTrue(int(get_headers["Content-Length"]) > 0)
+        self.assertIsInstance(error["message"], str)
+
+    def test_head_missing_file_has_no_body_on_the_wire(self):
+        self.head_refusal("/missing.js", {}, 404)
+
+    def test_head_bad_host_has_no_body_on_the_wire(self):
+        self.head_refusal("/", {"Host": "attacker.example:8000"}, 421)
+
+    def test_head_bad_origin_has_no_body_on_the_wire(self):
+        self.head_refusal("/", {"Origin": "http://example.com"}, 403)
+
+
 class PreparationTest(unittest.TestCase):
     def script(self, command, *, port="8000", flags=()):
         temp = tempfile.TemporaryDirectory()

@@ -55,7 +55,7 @@ class Running:
     def close(self):
         pass
 
-    def request(self, method, path=server.PATH, body=None, headers=None, content_type="application/json", raw=False):
+    def request(self, method, path=server.PATH, body=None, headers=None, content_type="application/json", raw=False, wire_bytes=False):
         """Actual HTTP bytes in; status, headers and JSON or raw bytes out."""
         data = None if body is None else (body if isinstance(body, bytes) else json.dumps(body).encode())
         pairs = list(headers.items() if isinstance(headers, dict) else headers or [])
@@ -71,6 +71,8 @@ class Running:
         ) + "Connection: close\r\n\r\n"
         wire = Wire(head.encode() + (data or b""))
         self.handler(wire, (server.HOST, 1), self.server)
+        if wire_bytes:
+            return wire.output.getvalue()
         response = http.client.HTTPResponse(Wire(wire.output.getvalue()), method=method)
         response.begin()
         answer = response.read()

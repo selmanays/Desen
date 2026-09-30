@@ -134,25 +134,24 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Vary", "Origin")
 
     def send_json(self, status, value):
-        body = json.dumps(value, ensure_ascii=False).encode("utf-8")
-        self.send_response(status)
-        self.cors_headers()
-        self.send_header("Content-Type", "application/json; charset=utf-8")
-        self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store")
-        self.end_headers()
-        self.wfile.write(body)
+        self.write_json(status, value, no_store=True, ensure_ascii=False)
 
     def send_error_json(self, status, message, extra_headers=()):
-        body = json.dumps({"message": message}).encode("utf-8")
+        self.write_json(status, {"message": message}, extra_headers)
+
+    def write_json(self, status, value, extra_headers=(), no_store=False, ensure_ascii=True):
+        body = json.dumps(value, ensure_ascii=ensure_ascii).encode("utf-8")
         self.send_response(status)
         self.cors_headers()
         for name, value in extra_headers:
             self.send_header(name, value)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
+        if no_store:
+            self.send_header("Cache-Control", "no-store")
         self.end_headers()
-        self.wfile.write(body)
+        if self.command != "HEAD":
+            self.wfile.write(body)
 
     def delay(self):
         if self.options.delay_ms > 0:
