@@ -46,3 +46,4 @@ Adım adım akışlar: [flows.md](flows.md).
 ## Ayrı karar gerekçeleri
 
 - [Sticky altında ayıklama kanıtı](decisions/sticky-culling-proof.md): kesinleşmemiş dönüşümde görünür içeriği korumanın yerleşim maliyeti ve devamındaki otomatik iyileştirme.
+- [Erişilebilirlikte ölçü yokluğu](decisions/semantics-measurement.md): ölçülmemiş node'u ağaçta tutarken dikdörtgen uydurmamak.

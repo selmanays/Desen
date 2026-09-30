@@ -87,7 +87,10 @@ fn state<'n>(node: &'n SemanticsNode, name: &str) -> Option<&'n str> {
 }
 
 fn center(node: &SemanticsNode) -> (f32, f32) {
-    (node.bounds.x + node.bounds.width / 2.0, node.bounds.y + node.bounds.height / 2.0)
+    {
+        let b = node.bounds.expect("the control has measured geometry");
+        (b.x + b.width / 2.0, b.y + b.height / 2.0)
+    }
 }
 
 /// A document identity's thing name: the last step of its path.
@@ -322,11 +325,14 @@ impl Driver {
             for i in 0..30 {
                 // The named group reports the actual viewport; a
                 // neighboring panel's heading can itself be scrolled.
-                let panel = self.control("group", "Templates")?.bounds;
+                let panel = self
+                    .control("group", "Templates")?
+                    .bounds
+                    .ok_or_else(|| "Templates has no measured geometry".to_string())?;
                 let top = panel.y;
                 let bottom = panel.y + panel.height;
                 let (x, y) = center(&node);
-                if node.bounds.y >= top && node.bounds.y + node.bounds.height <= bottom {
+                if node.bounds.is_some_and(|b| b.y >= top && b.y + b.height <= bottom) {
                     break;
                 }
                 if last == Some(y) {
@@ -438,7 +444,7 @@ impl Driver {
             })
             .cloned()
             .collect();
-        rows.sort_by(|a, b| a.bounds.y.total_cmp(&b.bounds.y));
+        rows.sort_by_key(|n| self.reading_order(n));
         rows
     }
 
@@ -450,8 +456,21 @@ impl Driver {
             .filter(|n| n.id.rsplit('/').next().is_some_and(|s| s.starts_with("layer[")))
             .filter_map(|n| Some((last_key(&n.id)?, n.clone())))
             .collect();
-        rows.sort_by(|a, b| a.1.bounds.y.total_cmp(&b.1.bounds.y));
+        rows.sort_by_key(|(_, n)| self.reading_order(n));
         rows
+    }
+
+    /// Tree order stays available when a culled descendant has no measured
+    /// rectangle. These panels author their rows in that same order.
+    fn reading_order(&self, node: &SemanticsNode) -> Vec<u32> {
+        let mut order = vec![node.index];
+        let mut parent = node.parent.as_deref();
+        while let Some(node) = parent.and_then(|id| self.nodes.get(id)) {
+            order.push(node.index);
+            parent = node.parent.as_deref();
+        }
+        order.reverse();
+        order
     }
 
     /// The Layers row of a thing.
@@ -463,7 +482,10 @@ impl Driver {
     /// Layers follows the Templates viewport. Its own heading and Add
     /// button scroll with the rows, so neither marks its visible top.
     fn layers_top(&self) -> Result<f32, String> {
-        let templates = self.control("group", "Templates")?.bounds;
+        let templates = self
+            .control("group", "Templates")?
+            .bounds
+            .ok_or_else(|| "Templates has no measured geometry".to_string())?;
         Ok(templates.y + templates.height)
     }
 
@@ -476,7 +498,7 @@ impl Driver {
             let top = self.layers_top()?;
             let (x, y) = center(&row);
             let middle = (top + H as f32) / 2.0;
-            if row.bounds.y > top && row.bounds.y + row.bounds.height <= H as f32 {
+            if row.bounds.is_some_and(|b| b.y > top && b.y + b.height <= H as f32) {
                 return Ok(row);
             }
             if last == Some(y) {
@@ -512,7 +534,7 @@ impl Driver {
             .filter(|n| {
                 n.role == "textbox" && n.id.contains("/properties-panel/") && n.id.ends_with("/.field")
             })
-            .filter(|n| n.bounds.y >= 0.0 && n.bounds.y + n.bounds.height <= H as f32)
+            .filter(|n| n.bounds.is_some_and(|b| b.height > 0.0 && b.y >= 0.0 && b.y + b.height <= H as f32))
             .map(|n| {
                 let row = n.id.strip_suffix("/.field").unwrap_or(&n.id);
                 let id =
@@ -540,11 +562,15 @@ impl Driver {
             };
             let x = center(&any).0;
             let dy = match self.by_suffix(&suffix)? {
-                Some(field) if field.bounds.y >= 0.0 && field.bounds.y + field.bounds.height <= H as f32 => {
+                Some(field)
+                    if field
+                        .bounds
+                        .is_some_and(|b| b.height > 0.0 && b.y >= 0.0 && b.y + b.height <= H as f32) =>
+                {
                     return Ok(field);
                 }
-                Some(field) => center(&field).1 - H as f32 / 2.0,
-                None => {
+                Some(field) if field.bounds.is_some() => center(&field).1 - H as f32 / 2.0,
+                _ => {
                     let orders: Vec<f64> =
                         shown.iter().map(|(id, _)| row_order(&self.slots, id.as_deref())).collect();
                     if orders.iter().all(|o| *o < target) {
@@ -559,8 +585,10 @@ impl Driver {
             };
             // The rows in view and where they stand: unchanged after a wheel,
             // the panel is at its end that way.
-            let now: Vec<(Option<String>, i32)> =
-                shown.iter().map(|(id, n)| (id.clone(), n.bounds.y.round() as i32)).collect();
+            let now: Vec<(Option<String>, i32)> = shown
+                .iter()
+                .map(|(id, n)| (id.clone(), n.bounds.expect("visible field has geometry").y.round() as i32))
+                .collect();
             if last.as_ref() == Some(&now) {
                 if turned {
                     return Err(format!("Properties does not scroll to the row `{label}`"));
@@ -1004,14 +1032,12 @@ impl Driver {
     /// when that point is in the window and under none of the editor's own
     /// controls.
     fn spot(&self, node: &SemanticsNode) -> Option<(f32, f32)> {
-        let x = node.bounds.x + (node.bounds.width / 2.0).min(4.0);
-        let y = node.bounds.y + (node.bounds.height / 2.0).min(4.0);
+        let b = node.bounds?;
+        let x = b.x + (b.width / 2.0).min(4.0);
+        let y = b.y + (b.height / 2.0).min(4.0);
         let covered = self.editor().any(|n| {
             n.id != node.id
-                && x >= n.bounds.x
-                && x < n.bounds.x + n.bounds.width
-                && y >= n.bounds.y
-                && y < n.bounds.y + n.bounds.height
+                && n.bounds.is_some_and(|b| x >= b.x && x < b.x + b.width && y >= b.y && y < b.y + b.height)
         });
         let inside = (0.0..W as f32).contains(&x) && (0.0..H as f32).contains(&y);
         (inside && !covered).then_some((x, y))

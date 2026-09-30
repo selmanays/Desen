@@ -260,7 +260,66 @@ fn the_first_frame_adds_every_node() {
         (b.height * 2.0) as f32,
     );
     assert!(b.width > 0.0 && b.height > 0.0);
-    assert_eq!(select.bounds, device);
+    assert_eq!(select.bounds, Some(device));
+}
+
+#[test]
+fn an_unmeasured_culled_descendant_keeps_its_semantics_without_a_rectangle() {
+    let mut fake = Fake::default();
+    fake.add(1, None, &[("geometry.size.width", sym("fill")), ("geometry.size.height", sym("fill"))]);
+    fake.add(
+        2,
+        Some(1),
+        &[
+            ("geometry.size.width", n(100.0)),
+            ("geometry.size.height", n(50.0)),
+            ("layout.flow", sym("vertical")),
+            ("scroll.scrollable", yes()),
+            ("scroll.axis", sym("vertical")),
+        ],
+    );
+    fake.add(3, Some(2), &[("geometry.size.width", n(100.0)), ("geometry.size.height", n(500.0))]);
+    fake.add(
+        4,
+        Some(2),
+        &[
+            ("geometry.size.width", n(100.0)),
+            ("geometry.size.height", n(30.0)),
+            ("appearance.clipping", yes()),
+        ],
+    );
+    fake.each(4, 7);
+    fake.add(
+        5,
+        Some(4),
+        &[
+            ("geometry.size.width", n(100.0)),
+            ("geometry.size.height", n(30.0)),
+            ("content.text.value", text("A retained label")),
+        ],
+    );
+    let fake = Rc::new(RefCell::new(fake));
+    let (mut engine, _, out) = start(&fake, 1.0);
+    assert!(engine.pipeline.geometry().bounds(5, Space::Viewport).is_err());
+    let diff = out.semantics.expect("the mounted label remains in the tree");
+    let label = find(&diff.add, "#5");
+    assert_eq!((label.role.as_str(), label.name.as_str()), ("static-text", "A retained label"));
+    // Debug formatting keeps this assertion compilable on the old protocol,
+    // where an invented zero rectangle incorrectly occupied this field.
+    assert_eq!(format!("{:?}", label.bounds), "None");
+
+    fake.borrow_mut().set(2, "scroll.offset", pipeline::point_value(0.0, 500.0));
+    let diff = next(&mut engine, 3.0).expect("scrolling measures the label");
+    let label = find(&diff.update, "#5");
+    assert_eq!(label.name, "A retained label");
+    let measured = bounds(&engine, 5);
+    let expected = desen_frame::Rect::new(
+        measured.x as f32,
+        measured.y as f32,
+        measured.width as f32,
+        measured.height as f32,
+    );
+    assert_eq!(format!("{:?}", label.bounds), format!("Some({expected:?})"));
 }
 
 #[test]
@@ -277,7 +336,7 @@ fn a_changed_node_sends_one_update_and_a_quiet_frame_nothing() {
     let add = &diff.update[0];
     assert_eq!(add.states.first(), Some(&("pressed".to_string(), "true".to_string())));
     assert_eq!(add.actions, ["activate"]);
-    assert!(add.bounds.width > 0.0);
+    assert!(add.bounds.is_some_and(|b| b.width > 0.0));
     assert_eq!(next(&mut engine, 6.0), None);
     // A name change of a text inside the button is the button's update.
     fake.borrow_mut().set(4, "content.text.value", text("thing"));

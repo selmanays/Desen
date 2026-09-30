@@ -297,8 +297,8 @@ pub fn layout_style(
     }
     style.text_input = matches!(symbol(&leaves.leaf(leaf!("input.type"))), Some("line" | "multiline"));
     style.content = if text || style.text_input { Content::Text } else { Content::None };
-    // Culling needs a bound on actual paint, including ink outside the
-    // layout box. Unbounded ink keeps the item until an ancestor clips it.
+    // Layout asks the text producer for actual glyph bounds. Other paint
+    // outside the box stays unknown until it has its own proven bound.
     let clipped_ink = style.clipping
         || style.text_input
         || matches!(symbol(&leaves.leaf(leaf!("content.text.overflow"))), Some("clip" | "ellipsis"));
@@ -312,7 +312,8 @@ pub fn layout_style(
             ]
             .iter()
             .any(|&leaf| length(&leaves.leaf(leaf)).is_some_and(|width| width.px > 0.0));
-    style.paint_contained = (!text || clipped_ink) && !outside_border;
+    style.paint_contained = !outside_border;
+    style.text_ink = text && !clipped_ink;
     Some(style)
 }
 

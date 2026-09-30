@@ -430,9 +430,11 @@ pub struct Style {
 
     /// The resolved `appearance.clipping` (for the automatic minimum, L6).
     pub clipping: bool,
-    /// Internal paint projection: the node's own paint is proven to stay
-    /// inside its border box. Its children's bounds are checked separately.
+    /// Internal paint projection: the node's non-text paint is proven to
+    /// stay inside its border box. Children and text ink have separate bounds.
     pub paint_contained: bool,
+    /// Unclipped glyph ink needs the measurer's actual outline bound.
+    pub text_ink: bool,
     pub scroll: Option<Scroll>,
     /// A text input: it scrolls its own text and ends a virtualization path
     /// (S7).
@@ -484,6 +486,7 @@ impl Style {
         order: 0.0,
         clipping: false,
         paint_contained: true,
+        text_ink: false,
         scroll: None,
         text_input: false,
         content: Content::None,

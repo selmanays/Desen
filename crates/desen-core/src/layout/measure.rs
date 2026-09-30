@@ -2,6 +2,7 @@
 //! TX10). The text module implements it with shaping and line breaking;
 //! layout never shapes text itself.
 
+use super::geom::Rect;
 use super::tree::NodeId;
 
 /// Measures the text content of nodes whose style has `Content::Text`.
@@ -28,6 +29,14 @@ pub trait Measure {
     /// The first baseline, from the top of the content box, of the text laid
     /// out at `width`; `None` when the text has no line (L12).
     fn first_baseline(&mut self, node: NodeId, width: f64) -> Option<f64>;
+
+    /// A conservative bound of the glyphs actually painted in `content`,
+    /// in node-local px, including Frame conversion and a baseline shift
+    /// of at most `baseline_margin`. `None` means unknown; an empty
+    /// rectangle means the producer paints no ink.
+    fn ink_bounds(&mut self, _node: NodeId, _content: Rect, _baseline_margin: f64) -> Option<Rect> {
+        None
+    }
 }
 
 /// A measurer for trees without text: every text measures as empty.

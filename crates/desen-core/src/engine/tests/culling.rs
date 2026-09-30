@@ -16,6 +16,7 @@ enum Case {
     Border,
     Text,
     StickyAncestor,
+    VisibleText,
 }
 
 fn fixture(case: Case, full: bool) -> Rc<RefCell<Fake>> {
@@ -263,9 +264,10 @@ fn sticky_ancestors_keep_visible_virtual_descendants_in_pixels_and_hits() {
         let time = 10.0 + step as f64 * 10.0;
         for run in [&mut normal, &mut full] {
             run.scroll(false, offset, zoom);
+            run.engine.send(pointer(time, step as u64 + 1, PointerPhase::Move, 10.0, 10.0));
         }
-        let out = normal.tick(time);
-        let expected = full.tick(time);
+        let out = normal.tick(time + 1.0);
+        let expected = full.tick(time + 1.0);
         assert_eq!(out.diagnostics, expected.diagnostics);
         assert_eq!(out.requests, expected.requests);
         assert!(full.pixels.chunks_exact(4).any(|p| p[0] > 200 && p[1] < 50 && p[2] < 50));
@@ -330,6 +332,110 @@ fn authored_sticky_bottom_and_offset_place_the_real_content() {
     assert!(out.diagnostics.is_empty(), "{:?}", out.diagnostics);
     assert_eq!(run.engine.bounds(3).unwrap().y, 53.0);
     assert!(run.pixels.chunks_exact(4).any(|p| p[0] > 200 && p[1] < 50 && p[2] < 50));
+}
+
+fn visible_text_fixture(full: bool) -> Rc<RefCell<Fake>> {
+    let mut fake = Fake::default();
+    fake.add(
+        1,
+        None,
+        &[
+            ("geometry.size.width", sym("fill")),
+            ("geometry.size.height", sym("fill")),
+            ("appearance.fill.color", hex(0xFFFFFF)),
+        ],
+    );
+    fake.add(
+        2,
+        Some(1),
+        &[
+            ("geometry.size.width", n(160.0)),
+            ("geometry.size.height", n(100.0)),
+            ("scroll.scrollable", Value::Boolean(true)),
+            ("scroll.axis", sym("vertical")),
+            ("scroll.zoom.min", n(0.5)),
+            ("scroll.zoom.max", n(2.0)),
+            ("scroll.scrollbar.visibility", sym("hidden")),
+            ("appearance.fill.color", hex(0xEEEEEE)),
+        ],
+    );
+    for index in 0..30 {
+        let id = 10 + index;
+        fake.add(
+            id,
+            Some(2),
+            &[
+                ("geometry.size.width", n(20.0)),
+                ("geometry.size.height", n(30.0)),
+                ("content.text.value", text(&format!("jÁWW row {index}"))),
+                ("content.text.size", n(12.0)),
+                ("content.text.italic", Value::Boolean(index % 2 == 0)),
+                ("content.text.tracking", n(if index % 3 == 0 { -1.5 } else { 0.0 })),
+                ("content.text.wrapping", sym("off")),
+                ("content.text.vertical-alignment", sym("center")),
+                ("content.text.overflow", sym("visible")),
+                ("content.text.fill", hex(0xFF0000)),
+            ],
+        );
+        if !full {
+            fake.each(id, 7);
+        }
+    }
+    Rc::new(RefCell::new(fake))
+}
+
+#[test]
+fn actual_visible_text_ink_is_culled_without_authored_clipping() {
+    let mut normal = Run::from_fake(visible_text_fixture(false));
+    let mut full = Run::from_fake(visible_text_fixture(true));
+    for run in [&mut normal, &mut full] {
+        run.engine.send(Message {
+            t: 1.5,
+            body: MessageBody::Environment(EnvironmentUpdate {
+                density: Some(1.25),
+                viewport: Some(environment(160.0, 120.0, 1.25).viewport),
+                ..EnvironmentUpdate::default()
+            }),
+        });
+    }
+    for (step, (offset, zoom)) in [(0.0, 1.0), (300.0, 0.5), (400.0, 2.0), (0.0, 1.0)].into_iter().enumerate()
+    {
+        let time = 10.0 + step as f64 * 10.0;
+        for run in [&mut normal, &mut full] {
+            run.scroll(false, offset, zoom);
+            run.engine.send(pointer(time, step as u64 + 1, PointerPhase::Move, 10.0, 10.0));
+        }
+        let out = normal.tick(time + 1.0);
+        let expected = full.tick(time + 1.0);
+        assert_eq!(out.diagnostics, expected.diagnostics);
+        compare(&normal, &full, Case::VisibleText);
+        let culled = (10..40)
+            .filter(|&thing| {
+                let node = normal.engine.pipeline.node_of(thing).unwrap();
+                normal.engine.pipeline.layout.node(node).unwrap().culled
+            })
+            .count();
+        assert!(culled > 0, "finite offscreen text must be culled automatically at {offset}/{zoom}");
+    }
+    for run in [&mut normal, &mut full] {
+        let mut fake = run.fake.borrow_mut();
+        fake.set(39, "content.text.value", text("jÁWW"));
+        fake.set(39, "content.text.size", n(1400.0));
+        fake.set(39, "content.text.vertical-alignment", sym("bottom"));
+        fake.set(39, "content.text.fill", hex(0x0000FF));
+    }
+    for run in [&mut normal, &mut full] {
+        run.engine.send(pointer(59.0, 10, PointerPhase::Move, 10.0, 10.0));
+    }
+    normal.tick(60.0);
+    full.tick(60.0);
+    assert!(full.pixels.chunks_exact(4).any(|p| p[2] > p[0].saturating_add(50)));
+    compare(&normal, &full, Case::VisibleText);
+    let changed = normal.engine.pipeline.node_of(39).unwrap();
+    assert!(
+        !normal.engine.pipeline.layout.node(changed).unwrap().culled,
+        "changed ink reaches the viewport from outside its box"
+    );
 }
 
 #[track_caller]

@@ -23,6 +23,7 @@ mod scrollbar;
 mod tree;
 
 pub use builder::{FrameBuilder, Window};
+pub(crate) use geom::as_sent;
 pub use geom::{IDENTITY, Matrix, Point64, Rect64};
 pub use glyphs::{GlyphOutline, GlyphSource};
 pub use scrollbar::{

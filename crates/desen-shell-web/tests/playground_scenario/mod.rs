@@ -343,10 +343,14 @@ impl Session {
         let field_of = |s: &Session| s.find(|i| i.ends_with(&suffix));
         let mut field = field_of(self).unwrap_or_else(|| panic!("the {path} row"));
         for _ in 0..60 {
-            let b = self.engine.bounds(field).unwrap();
-            if b.y > 100.0 && b.y + b.height < 700.0 {
+            let measured = self.engine.bounds(field);
+            if measured.is_some_and(|b| b.height > 0.0 && b.y > 100.0 && b.y + b.height < 700.0) {
                 break;
             }
+            let row = self.find(|i| i.ends_with(suffix.strip_suffix("/.field").unwrap())).unwrap();
+            let b = measured
+                .or_else(|| self.engine.bounds(row))
+                .expect("the field or its virtual row has geometry");
             let step = (b.y - 300.0).clamp(-600.0, 600.0) as f32;
             self.wheel(1100.0, 400.0, step);
             field = field_of(self).expect("the row stays mounted");

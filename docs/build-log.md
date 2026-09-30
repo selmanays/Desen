@@ -4,6 +4,11 @@ MVP'nin inşası sırasında yapılanların kısa kaydı. En yeni kayıt en üst
 
 ## 2026-09-30
 
+**03:46 — Gerçek metin sınırlarıyla otomatik ayıklama.**
+- Taşan metnin gerçek glyph sınırları kullanılır; tasarımcıya kırpma ayarı ekletmeden görünmez satırlar ayıklanır. CPU tam çizim ve hit karşılaştırması aynı sonucu zorunlu tutar. Ölçülmemiş alt öğenin semantics geometrisi `none` kalır; gerçek kaydırma onu ölçüp görünür yapar.
+- Root ve ayrı controls ajanı sekiz hata türünü inceledi. Yeni ayıklama ve boş semantics assertion'ları eski tabanlarda kırıldı. Spec'in değişen bütün geometri cümleleri commit gövdesinde listelenir; ilke dengesi ayrı karar belgesindedir.
+- Tam kapı geçti: workspace, üç arayüzden yeniden kurma testi (470,27 sn), WASM/macOS ve 171 JS testi. Sakin release medyanları seçim 5,04 ms, değer kaydetme 46,91 ms, yeniden açma 23,88 ms; sınırlar değişmedi. Canlı web/macOS'ta template örnekleri, layer seçimi ve Properties kaydırması geçti. Kayıtlı proje önceden yedeklendi.
+
 **02:52 — Bütün örnek package'ları için zorunlu geçerlilik.**
 - Optional boolean gözlemleri örnek kaynaklarda ve replay tablolarında açık karşılaştırılır. Eski satır kapsam testi hatalı package'ı atlayabiliyordu; yeni test bütün örnek package'larının checker'dan hatasız geçmesini zorunlu tutar. Mevcut satır sayısı eşiği değiştirilmedi.
 - Architecture ajanı sekiz hata türünü bağımsız inceledi. Yeni assertion 1955400 tabanında D2303 ile kırıldı; güncel kaynaklarla geçti. İlk örnek düzeltmesi toplu kapıdan geçti; son bütün örnek package testi ikinci toplu kapıda da geçti, metin ayıklamasının son kapısı ayrı sürüyor.

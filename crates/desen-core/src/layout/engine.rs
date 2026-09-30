@@ -1140,17 +1140,25 @@ impl<'a> Solver<'a> {
             return bounds;
         }
         let style = self.style(id);
-        let result = if !style.paint_contained
-            || self.info(id).escapes_clip
-            || matches!(style.position, PositionMode::Fixed | PositionMode::Sticky)
-        {
-            None
-        } else {
+        let result = (|| {
+            if !style.paint_contained
+                || self.info(id).escapes_clip
+                || matches!(style.position, PositionMode::Fixed | PositionMode::Sticky)
+            {
+                return None;
+            }
             let border = Rect::from_origin_size(Point::ZERO, size);
             if style.clipping || style.scroll.is_some() {
                 Some(border)
             } else {
                 let cb = content_box(size, self.pads(id), self.dir(id));
+                let own = if style.text_ink {
+                    let margin = self.ink_snap_margin(id)?;
+                    let ink = self.measure.ink_bounds(id, cb, margin)?;
+                    if ink.width > 0.0 && ink.height > 0.0 { union_bound(border, ink)? } else { border }
+                } else {
+                    border
+                };
                 let fb = FlowBox::plain([Some(cb.width), Some(cb.height)]).at(cb.origin());
                 let info = self.info(id);
                 let base = self.s.placed.len();
@@ -1159,7 +1167,7 @@ impl<'a> Solver<'a> {
                 }
                 let count = self.s.placed.len() - base;
                 let bounds = (|| {
-                    let mut bounds = border;
+                    let mut bounds = own;
                     for index in 0..count {
                         let child = self.s.placed.get(base + index).copied()?;
                         let local = self.subtree_bounds(child.id, child.rect.size())?;
@@ -1183,9 +1191,35 @@ impl<'a> Solver<'a> {
                 self.s.placed.truncate(base);
                 bounds
             }
-        };
+        })();
         self.s.bounds.put(id, key, result);
         result
+    }
+
+    /// Paint rounds a baseline by at most half a device pixel when every
+    /// ancestor layer has a positive uniform scale. Other transforms turn
+    /// snapping off. Use the same f32 scale values as the Frame.
+    fn ink_snap_margin(&self, id: NodeId) -> Option<f64> {
+        let mut scale = self.env.density as f32 as f64;
+        let mut at = Some(id);
+        while let Some(node) = at {
+            if let Some(transform) = self.style(node).transform {
+                let [a, b, _, d, e, _, g, h, i] = transform.matrix.0.map(|v| v as f32 as f64);
+                if b != 0.0 || d != 0.0 || g != 0.0 || h != 0.0 || i != 1.0 || a != e || a <= 0.0 {
+                    return Some(0.0);
+                }
+                scale *= a;
+            }
+            let parent = self.tree.parent(node);
+            if self.style(node).position.in_flow()
+                && let Some(scroll) = parent.and_then(|p| self.nodes.get(p as usize)).and_then(|n| n.scroll)
+            {
+                scale *= scroll.zoom as f32 as f64;
+            }
+            at = parent;
+        }
+        let margin = 0.5 / scale;
+        (margin.is_finite() && margin >= 0.0).then_some(margin)
     }
 
     /// S3, S4, S6: measures the content on the scrolled axes with unbounded

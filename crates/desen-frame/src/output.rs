@@ -213,8 +213,8 @@ pub struct SemanticsNode {
     pub states: Vec<(String, String)>,
     pub relations: Vec<(String, Vec<String>)>,
     pub actions: Vec<String>,
-    /// Window device px.
-    pub bounds: Rect,
+    /// Window device px; absent until real geometry exists.
+    pub bounds: Option<Rect>,
     pub live: Option<Live>,
     pub protected: bool,
 }

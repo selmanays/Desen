@@ -563,10 +563,20 @@ impl Direct {
     fn field(&mut self, identity: &str) -> u64 {
         let mut field = self.engine.find(identity).unwrap_or_else(|| panic!("the field {identity}"));
         for i in 0..60 {
-            let b = self.engine.bounds(field).unwrap();
-            if b.height > 0.0 && b.y >= 0.0 && b.y + b.height <= f64::from(H) - 100.0 {
+            let field_bounds = self.engine.bounds(field);
+            if field_bounds
+                .is_some_and(|b| b.height > 0.0 && b.y >= 0.0 && b.y + b.height <= f64::from(H) - 100.0)
+            {
                 break;
             }
+            // A culled row keeps its placeholder box; its field gets real
+            // geometry after that row is brought into the window.
+            let b = field_bounds
+                .or_else(|| {
+                    let (row, _) = identity.rsplit_once('/')?;
+                    self.engine.bounds(self.engine.find(row)?)
+                })
+                .expect("the field or its virtual row has a box");
             if i == 0 {
                 // A pause before the first wheel, so it begins a new wheel
                 // sequence (schema/03 S8).

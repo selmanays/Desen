@@ -430,12 +430,12 @@ SemanticsDiff = { add: list<SemanticsNode>, update: list<SemanticsNode>, remove:
                   focus: text?, announcements: list<{ text: text, politeness: polite | assertive }> }
 SemanticsNode = { id: text, parent: text?, index: u32, role: symbol, name: text,
                   description: text, value: text?, states: map<any>,
-                  relations: map<list<text>>, actions: list<symbol>, bounds: Rect,
+                  relations: map<list<text>>, actions: list<symbol>, bounds: Rect?,
                   live: { politeness: off | polite | assertive, atomic: boolean, busy: boolean }?,
                   protected: boolean }
 ```
 
-1. Diff frame başına en çok bir kez gider. Node id'leri runtime identity'leridir ([08](08-document-editor.md) §6.2); embedded package node'ları `/+` önekini taşır. `index`, node'un parent'ının child'ları arasındaki sırasıdır; `bounds` pencerenin device px'indedir. `role` bir `desen::Role` member'ıdır; static-text node'larında `static-text`'tir ([schema/05](schema/05-motion-responsive-system-structure.md) A1, A2).
+1. Diff frame başına en çok bir kez gider. Node id'leri runtime identity'leridir ([08](08-document-editor.md) §6.2); embedded package node'ları `/+` önekini taşır. `index`, node'un parent'ının child'ları arasındaki sırasıdır. `bounds` pencerenin device px'indedir; hiç yerleştirilmemiş bir node için `none`'dır. Ayıklanan item'ın yerleştirilmiş kutusu ve descendant'ın son gerçek ölçümü korunur ([schema/03](schema/03-interaction-input.md) S7). Ölçü yokluğu sıfır dikdörtgenle doldurulmaz; rol, ad, state ve action'lar ağaçta kalır. `role` bir `desen::Role` member'ıdır; static-text node'larında `static-text`'tir ([schema/05](schema/05-motion-responsive-system-structure.md) A1, A2).
 2. `update` bir node'un bütün alanlarını taşır. `remove` edilen bir node'un altındaki node'lar da kaldırılmış sayılır.
    - Shell bir diff'i şu sırayla uygular: `add`, parent'lar child'larından önce; sonra `update`; sonra `remove`.
    - `remove` sadece kaldırılan en üst node'ları adlandırır. Kaldırılan bir node'un altından başka bir parent'a geçen node, yeni parent'ıyla bir `update` olarak gelir.

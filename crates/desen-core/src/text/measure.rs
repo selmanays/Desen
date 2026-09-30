@@ -3,9 +3,9 @@
 //!
 //! The runtime sets each text node's displayed text, style and kind before
 //! layout. The paragraph is shaped when it is first measured, placed or
-//! asked for, so text that layout never reaches (a culled virtual item's,
-//! S7) is not shaped; it is shaped again only after one of them changed,
-//! and the heights asked at a width are remembered until then. After layout
+//! asked for, including an actual-ink culling proof (S7). It is shaped again
+//! only after one of them changed; measured heights and ink bounds are
+//! remembered until then. After layout
 //! the runtime places each paragraph in its content box with
 //! [`TextMeasurer::place`] and paints and queries it from there.
 //!
@@ -17,9 +17,10 @@ use std::cell::OnceCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
-use crate::layout::{Measure, NodeId};
+use crate::layout::{Measure, NodeId, Rect};
+use crate::paint::Glyph;
 
-use super::paragraph::{Overflow, Paragraph, ParagraphKind, ShapeCache, TextBox, TextStyle};
+use super::paragraph::{GlyphLine, Overflow, Paragraph, ParagraphKind, ShapeCache, TextBox, TextStyle};
 use super::registry::FontRegistry;
 
 /// How many widths each node remembers heights for: layout measures a node
@@ -43,6 +44,8 @@ struct Entry {
     paragraph: OnceCell<Paragraph>,
     /// Recent measurements.
     heights: Vec<Height>,
+    /// Actual glyph bounds for recent boxes and device baseline margins.
+    inks: Vec<([u64; 5], Rect)>,
 }
 
 impl Entry {
@@ -63,11 +66,21 @@ pub struct TextMeasurer {
     fonts: FontRegistry,
     nodes: BTreeMap<NodeId, Entry>,
     cache: ShapeCache,
+    glyph_bounds: BTreeMap<(u32, u32), Option<Rect>>,
+    glyphs: Vec<Glyph>,
+    lines: Vec<GlyphLine>,
 }
 
 impl TextMeasurer {
     pub fn new(fonts: FontRegistry) -> TextMeasurer {
-        TextMeasurer { fonts, nodes: BTreeMap::new(), cache: ShapeCache::new(SHAPE_CACHE_BYTES) }
+        TextMeasurer {
+            fonts,
+            nodes: BTreeMap::new(),
+            cache: ShapeCache::new(SHAPE_CACHE_BYTES),
+            glyph_bounds: BTreeMap::new(),
+            glyphs: Vec::new(),
+            lines: Vec::new(),
+        }
     }
 
     /// The faces paragraphs shape with; `&FontRegistry` is the paint
@@ -90,6 +103,7 @@ impl TextMeasurer {
             kind,
             paragraph: OnceCell::new(),
             heights: Vec::new(),
+            inks: Vec::new(),
         };
         self.nodes.insert(node, entry);
         true
@@ -190,6 +204,82 @@ impl Measure for TextMeasurer {
     /// not know the box height `vertical-alignment` places the text in.
     fn first_baseline(&mut self, node: NodeId, width: f64) -> Option<f64> {
         self.measure(node, width).1
+    }
+
+    fn ink_bounds(&mut self, node: NodeId, content: Rect, baseline_margin: f64) -> Option<Rect> {
+        if ![content.x, content.y, content.width, content.height, baseline_margin]
+            .iter()
+            .all(|v| v.is_finite())
+            || content.width < 0.0
+            || content.height < 0.0
+            || baseline_margin < 0.0
+        {
+            return None;
+        }
+        let key = [
+            content.x.to_bits(),
+            content.y.to_bits(),
+            content.width.to_bits(),
+            content.height.to_bits(),
+            baseline_margin.to_bits(),
+        ];
+        if let Some(&(_, ink)) = self.nodes.get(&node)?.inks.iter().find(|(k, _)| *k == key) {
+            return Some(ink);
+        }
+        self.shaped(node)?;
+        let entry = self.nodes.get_mut(&node)?;
+        let paragraph = entry.paragraph.get_mut()?;
+        paragraph.layout(TextBox::new(Some(content.width), Some(content.height)));
+        self.glyphs.clear();
+        self.lines.clear();
+        paragraph.write_glyphs(
+            crate::paint::Point64::new(content.x, content.y),
+            &mut self.glyphs,
+            &mut self.lines,
+        );
+        let size = crate::paint::as_sent(paragraph.style().size);
+        let mut ink: Option<Rect> = None;
+        for line in &self.lines {
+            for glyph in self.glyphs.get(line.glyphs.clone())? {
+                let em = self.glyph_bounds.entry((glyph.face, glyph.glyph)).or_insert_with(|| {
+                    self.fonts
+                        .outline(glyph.face, glyph.glyph)
+                        .bounds()
+                        .map(|b| Rect::new(b.x0, b.y0, b.x1 - b.x0, b.y1 - b.y0))
+                });
+                let Some(em) = *em else { continue };
+                // Conversion is monotone, so converting both ends of the
+                // baseline's possible interval contains its snapped value.
+                let x = crate::paint::as_sent(glyph.x);
+                let baseline = line.baseline + glyph.dy;
+                let top = crate::paint::as_sent(baseline - baseline_margin) + em.y * size;
+                let bottom = crate::paint::as_sent(baseline + baseline_margin) + em.bottom() * size;
+                let glyph = Rect::new(x + em.x * size, top, em.width * size, bottom - top);
+                let out = match ink {
+                    Some(before) => {
+                        let x = before.x.min(glyph.x);
+                        let y = before.y.min(glyph.y);
+                        Rect::new(
+                            x,
+                            y,
+                            before.right().max(glyph.right()) - x,
+                            before.bottom().max(glyph.bottom()) - y,
+                        )
+                    }
+                    None => glyph,
+                };
+                if ![out.x, out.y, out.width, out.height].iter().all(|v| v.is_finite()) {
+                    return None;
+                }
+                ink = Some(out);
+            }
+        }
+        let ink = ink.unwrap_or(Rect::ZERO);
+        if entry.inks.len() >= REMEMBERED_WIDTHS {
+            entry.inks.remove(0);
+        }
+        entry.inks.push((key, ink));
+        Some(ink)
     }
 }
 

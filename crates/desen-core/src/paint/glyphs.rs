@@ -16,6 +16,19 @@ pub struct GlyphOutline {
     pub color_layers: Option<Vec<ColorLayer>>,
 }
 
+impl GlyphOutline {
+    /// Curves stay inside their actual outline's control-point box.
+    pub(crate) fn bounds(&self) -> Option<Aabb> {
+        let mut out = bounds(&self.commands);
+        for layer in self.color_layers.iter().flatten() {
+            if let Some(b) = bounds(&layer.commands) {
+                out = Some(Aabb::union_opt(out, b));
+            }
+        }
+        out
+    }
+}
+
 /// Where outlines come from: the core's fonts (`crate::text`). Paint asks
 /// once per glyph while the glyph stays in use.
 pub trait GlyphSource {
@@ -53,12 +66,7 @@ impl GlyphCache {
         }
         let outline = at.source.outline(face, glyph);
         let id = super::builder::next(at.next_id);
-        let mut em = bounds(&outline.commands);
-        for layer in outline.color_layers.iter().flatten() {
-            if let Some(b) = bounds(&layer.commands) {
-                em = Some(Aabb::union_opt(em, b));
-            }
-        }
+        let em = outline.bounds();
         at.added.push(Resource::Glyph(GlyphResource {
             id,
             commands: outline.commands,

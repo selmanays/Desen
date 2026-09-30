@@ -434,7 +434,7 @@ struct Sent {
     value: Option<Shared>,
     states: States,
     actions: &'static [&'static str],
-    bounds: Rect,
+    bounds: Option<Rect>,
     protected: bool,
 }
 
@@ -789,9 +789,7 @@ impl Semantics {
                 value,
                 states: states(detail, &entry.facts),
                 actions: if activatable { ACTIVATE } else { NO_ACTIONS },
-                bounds: geometry
-                    .bounds(entry.thing, Space::Viewport)
-                    .map_or(Rect::new(0.0, 0.0, 0.0, 0.0), |r| device(r, density)),
+                bounds: geometry.bounds(entry.thing, Space::Viewport).ok().map(|r| device(r, density)),
                 protected,
             };
             if kept.sent.as_ref() != Some(&sent) {
