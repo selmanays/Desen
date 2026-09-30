@@ -21,6 +21,7 @@ mod calls;
 mod control;
 mod declaration_types;
 mod declarations;
+mod open_records;
 use super::options::Want;
 mod repeats;
 mod sequences;
@@ -139,6 +140,7 @@ struct Hole {
 
 #[derive(Debug, Clone, PartialEq)]
 enum Part {
+    OpenRecord(Box<open_records::OpenRecord>),
     Repeat(Box<repeats::Repeat>),
     Index { target: Box<Part>, index: Box<Part>, context: Hole },
     Text { item: Hole, items: Vec<Part>, closed: bool, context: Hole },
@@ -162,6 +164,7 @@ enum Part {
 impl Part {
     fn complete(&self) -> bool {
         match self {
+            Self::OpenRecord(record) => record.complete(),
             Self::Repeat(repeat) => repeat.complete(),
             Self::Index { target, index, .. } => target.complete() && index.complete(),
             Self::Text { items, closed, .. } => *closed && items.iter().all(Self::complete),
@@ -183,6 +186,9 @@ impl Part {
 
     fn active(&self) -> Option<&Part> {
         match self {
+            Self::OpenRecord(record) => {
+                record.expression().and_then(Self::active).or_else(|| (!record.complete()).then_some(self))
+            }
             Self::Repeat(repeat) => {
                 repeat.expression().and_then(Self::active).or_else(|| (!repeat.complete()).then_some(self))
             }
@@ -217,6 +223,7 @@ impl Part {
 
     fn active_mut(&mut self) -> Option<&mut Part> {
         let container = match &*self {
+            Self::OpenRecord(record) => !record.complete() && record.expression().is_none(),
             Self::Repeat(repeat) => !repeat.complete() && repeat.expression().is_none(),
             Self::Text { items, closed, .. } => !closed && items.iter().all(Self::complete),
             Self::Declarations(declarations) => {
@@ -232,6 +239,7 @@ impl Part {
             return Some(self);
         }
         match self {
+            Self::OpenRecord(record) => record.expression_mut().and_then(Self::active_mut),
             Self::Repeat(repeat) => repeat.expression_mut().and_then(Self::active_mut),
             Self::Index { target, index, .. } => {
                 if !target.complete() {
@@ -275,6 +283,7 @@ impl Part {
 
     fn value(&self) -> Value {
         match self {
+            Self::OpenRecord(record) => record.value(),
             Self::Repeat(repeat) => repeat.value(),
             Self::Index { target, index, .. } => {
                 expr(Node::Index { target: target.value(), index: index.value() })
@@ -631,6 +640,14 @@ fn form_part(form: ValueForm, hole: &Hole, types: &EditorContext<'_>) -> Option<
             then: Box::new(Part::Hole(child.clone())),
             otherwise: Box::new(Part::Hole(child)),
         }),
+        ValueForm::List if !hole.test && hole.ty == Type::Any => Some(Part::List {
+            item: Hole { ty: Type::Any, hints: Vec::new(), ..child.clone() },
+            items: Vec::new(),
+            closed: false,
+        }),
+        ValueForm::Record if !hole.test && hole.ty == Type::Any => {
+            Some(Part::OpenRecord(Box::new(open_records::OpenRecord::new(child.clone(), Type::Any, false))))
+        }
         ValueForm::List if !hole.test => hole_shapes(hole, types).into_iter().find_map(|ty| {
             if let Type::List(item) = ty {
                 Some(Part::List {
@@ -642,12 +659,14 @@ fn form_part(form: ValueForm, hole: &Hole, types: &EditorContext<'_>) -> Option<
                 None
             }
         }),
-        ValueForm::Record if !hole.test => hole_shapes(hole, types).into_iter().find_map(|ty| {
-            if let Type::Record(fields) = ty {
+        ValueForm::Record if !hole.test => hole_shapes(hole, types).into_iter().find_map(|ty| match ty {
+            Type::Record(fields) => {
                 Some(Part::Record { fields, context: child.clone(), entries: Vec::new(), closed: false })
-            } else {
-                None
             }
+            Type::Map(item) => {
+                Some(Part::OpenRecord(Box::new(open_records::OpenRecord::new(child.clone(), *item, true))))
+            }
+            _ => None,
         }),
         _ => None,
     }
@@ -662,6 +681,7 @@ fn apply_pick(
     let scope = active_scope(root, draft);
     let part = root.active_mut().ok_or_else(|| Rejection::new("The draft is already complete."))?;
     match (&mut *part, pick) {
+        (Part::OpenRecord(record), pick) => record.apply(pick)?,
         (Part::Repeat(repeat), pick) => repeat.apply(pick)?,
         (Part::Declarations(declarations), pick) => declarations.apply(draft, types, pick)?,
         (Part::Control(control), pick) => control::apply(control, pick, draft, types, &scope)?,
@@ -819,6 +839,7 @@ fn choices(draft: &ValueDraft, types: &EditorContext<'_>) -> Vec<Choice> {
         ""
     };
     match draft.state.root.active() {
+        Some(Part::OpenRecord(record)) => out.extend(record.choices(types)),
         Some(Part::Repeat(repeat)) => out.extend(repeat.choices(draft)),
         Some(Part::Declarations(declarations)) => out.extend(declarations.choices(draft, types)),
         Some(Part::Hole(hole)) => {
@@ -971,6 +992,7 @@ fn offered_choices(
                 let pick = match draft.state.root.active() {
                     Some(Part::Declarations(declarations)) => declarations.name_sample(draft),
                     Some(Part::Repeat(repeat)) => repeat.name_sample(draft),
+                    Some(Part::OpenRecord(record)) => record.name_sample(),
                     _ => continue,
                 };
                 let mut next = draft.clone();
@@ -1028,6 +1050,7 @@ fn completions(
     #[cfg(test)]
     WITNESSES.with(|count| count.set(count.get() + 1));
     match part {
+        Part::OpenRecord(record) => open_records::complete(draft, record, types, guards, seen, accept),
         Part::Repeat(repeat) => repeats::complete_repeat(draft, repeat, types, guards, seen, accept),
         Part::Index { target, index, context } => {
             sequences::complete_index(draft, target, index, context, types, guards, seen, accept)
@@ -1413,6 +1436,11 @@ fn complete_read(
 fn active_guards(root: &Part) -> EditorScope {
     fn walk(part: &Part, guards: &mut EditorScope) {
         match part {
+            Part::OpenRecord(record) => {
+                if let Some(part) = record.expression() {
+                    walk(part, guards);
+                }
+            }
             Part::Repeat(repeat) => {
                 if let Some(part) = repeat.expression() {
                     walk(part, guards);
@@ -1563,6 +1591,7 @@ fn binary_context(
 
 fn refresh_operands(part: &mut Part, draft: &ValueDraft, types: &EditorContext<'_>, guards: &EditorScope) {
     match part {
+        Part::OpenRecord(record) => record.refresh(draft, types, guards),
         Part::Repeat(repeat) => repeat.refresh(draft, types, guards),
         Part::Index { target, index, context } => {
             refresh_operands(target, draft, types, guards);
@@ -1619,6 +1648,9 @@ fn refresh_operands(part: &mut Part, draft: &ValueDraft, types: &EditorContext<'
                 let mut inner = guards.clone();
                 inner.push((condition.value(), true));
                 refresh_operands(then, draft, types, &inner);
+                if then.complete() {
+                    open_records::inherit(otherwise, draft, types, &inner, &[then.value()]);
+                }
                 inner.pop();
                 inner.push((condition.value(), false));
                 refresh_operands(otherwise, draft, types, &inner);
@@ -1631,6 +1663,9 @@ fn refresh_operands(part: &mut Part, draft: &ValueDraft, types: &EditorContext<'
                 let mut inner = guards.clone();
                 if item.ty == Type::Action {
                     inner.push_actions(prefix.clone());
+                }
+                if item.ty == Type::Any {
+                    open_records::inherit(p, draft, types, &inner, &prefix);
                 }
                 refresh_operands(p, draft, types, &inner);
                 if p.complete() {

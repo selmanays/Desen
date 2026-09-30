@@ -349,3 +349,5 @@ Kodların anlamı ve seviyesi [10](language/10-diagnostics.md) §6'dadır.
 - Publish, semver, release, app açılışı ve CLI'ın `check` ve `fmt` dışındaki komutları ([09](language/09-engine-publish-security.md) §7.4, §8–§11).
 - GPU renderer ([decisions.md](decisions.md) #13).
 - Canvas'ta editor'ün kullanmadığı görsel satırların çizimi: gradient, gölge, effect, material, blur, blend, mask, opacity, transform, `wrap` ve `grid` flow'ları, `sticky`, anchor, min ve max, aspect ratio, text run'ları ve dekorasyonları, renkli glyph'ler.
+
+**MVP2 açık container değerleri:** `map<T>` literal’leri text key ve `T` alan değeriyle, type’ı henüz çıkarılan record/list değerleri aynı `record`/`list` seçenekleriyle kurulur. Önceki join edilecek record’ların adları sunulur; değerleri devralınmaz. Desen tüketicisi aynı köprüyle taslağı tamamlar.

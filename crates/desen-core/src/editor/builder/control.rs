@@ -604,11 +604,16 @@ pub(super) fn refresh(
             }
             if subject.part().is_none_or(Part::complete) {
                 let value = subject.value();
+                let mut joined = Vec::new();
                 for i in 0..arms.len() {
                     let inner = match_scope(scope, &value, arms, i);
                     refresh_operands(&mut arms[i].0, draft, types, scope);
                     if arms[i].0.complete() {
-                        refresh_operands(&mut arms[i].1, draft, types, &inner)
+                        open_records::inherit_scoped(&mut arms[i].1, draft, types, &joined);
+                        refresh_operands(&mut arms[i].1, draft, types, &inner);
+                        if arms[i].1.complete() {
+                            joined.push((arms[i].1.value(), inner));
+                        }
                     }
                 }
             }

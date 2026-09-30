@@ -1,0 +1,204 @@
+//! Record names are authored choices; map keys remain literal text.
+
+use super::*;
+
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct OpenRecord {
+    context: Hole,
+    item: Hole,
+    entries: Vec<(Option<Rc<str>>, Part)>,
+    map: bool,
+    closed: bool,
+}
+
+impl OpenRecord {
+    pub(super) fn new(context: Hole, item: Type, map: bool) -> Self {
+        Self {
+            item: Hole { ty: item, hints: Vec::new(), ..context.clone() },
+            context,
+            entries: Vec::new(),
+            map,
+            closed: false,
+        }
+    }
+
+    pub(super) fn complete(&self) -> bool {
+        self.closed && self.entries.iter().all(|(name, part)| name.is_some() && part.complete())
+    }
+
+    pub(super) fn expression(&self) -> Option<&Part> {
+        self.entries
+            .iter()
+            .find(|(name, part)| name.is_none() || !part.complete())
+            .filter(|(name, _)| name.is_some())
+            .map(|(_, part)| part)
+    }
+
+    pub(super) fn expression_mut(&mut self) -> Option<&mut Part> {
+        self.entries
+            .iter_mut()
+            .find(|(name, part)| name.is_none() || !part.complete())
+            .filter(|(name, _)| name.is_some())
+            .map(|(_, part)| part)
+    }
+
+    fn naming(&self) -> bool {
+        self.entries.iter().any(|(name, _)| name.is_none())
+    }
+
+    fn fresh_name(&self) -> String {
+        for n in 1.. {
+            let name = format!("field-{n}");
+            if !self.entries.iter().any(|(old, _)| old.as_deref() == Some(name.as_str())) {
+                return name;
+            }
+        }
+        unreachable!()
+    }
+
+    pub(super) fn name_sample(&self) -> Pick {
+        Pick::Name(self.fresh_name())
+    }
+
+    pub(super) fn choices(&self, types: &EditorContext<'_>) -> Vec<Choice> {
+        let choice = |label: String, pick| Choice { label, pick };
+        if self.naming() {
+            let mut names = Vec::new();
+            for ty in &self.context.hints {
+                for ty in structural(ty, types) {
+                    if let Type::Record(fields) = ty {
+                        for field in fields.iter() {
+                            if !names.contains(&field.name)
+                                && !self.entries.iter().any(|(name, _)| name.as_ref() == Some(&field.name))
+                            {
+                                names.push(field.name.clone());
+                            }
+                        }
+                    }
+                }
+            }
+            let mut out: Vec<_> = names
+                .into_iter()
+                .map(|name| choice(name.to_string(), Pick::Name(name.to_string())))
+                .collect();
+            let generated = self.fresh_name();
+            if !out.iter().any(|old| old.pick == Pick::Name(generated.clone())) {
+                out.push(choice(generated.clone(), Pick::Name(generated)));
+            }
+            let kind = if self.map { super::super::InputKind::Text } else { super::super::InputKind::Name };
+            out.push(choice(kind.label(), Pick::Input(Input { kind, key: String::new(), range: None })));
+            return out;
+        }
+        if self.closed || self.expression().is_some() {
+            return Vec::new();
+        }
+        vec![choice("add field".into(), Pick::AddItem), choice("finish".into(), Pick::Finish)]
+    }
+
+    pub(super) fn apply(&mut self, pick: &Pick) -> Result<(), Rejection> {
+        let refused = || Rejection::new("The choice does not fill this record part.");
+        if self.naming() {
+            let name = match pick {
+                Pick::Name(name) if self.map || crate::syntax::lexer::is_name(name) => name.as_str(),
+                Pick::Value(Value::Text(name)) if self.map => name.as_ref(),
+                _ => return Err(refused()),
+            };
+            if self.entries.iter().any(|(old, _)| old.as_deref() == Some(name)) {
+                return Err(refused());
+            }
+            let (slot, _) = self.entries.iter_mut().find(|(name, _)| name.is_none()).ok_or_else(refused)?;
+            *slot = Some(name.into());
+            return Ok(());
+        }
+        if self.closed || self.expression().is_some() {
+            return Err(refused());
+        }
+        match pick {
+            Pick::AddItem => self.entries.push((None, Part::Hole(self.item.clone()))),
+            Pick::Finish => self.closed = true,
+            _ => return Err(refused()),
+        }
+        Ok(())
+    }
+
+    pub(super) fn value(&self) -> Value {
+        record(self.entries.iter().filter_map(|(name, part)| Some((name.clone()?, part.value()))))
+    }
+
+    pub(super) fn refresh(&mut self, draft: &ValueDraft, types: &EditorContext<'_>, scope: &EditorScope) {
+        for (_, part) in &mut self.entries {
+            refresh_operands(part, draft, types, scope);
+        }
+    }
+}
+
+pub(super) fn inherit(
+    part: &mut Part,
+    draft: &ValueDraft,
+    types: &EditorContext<'_>,
+    scope: &EditorScope,
+    values: &[Value],
+) {
+    inherit_scoped(
+        part,
+        draft,
+        types,
+        &values.iter().cloned().map(|value| (value, scope.clone())).collect::<Vec<_>>(),
+    );
+}
+
+pub(super) fn inherit_scoped(
+    part: &mut Part,
+    draft: &ValueDraft,
+    types: &EditorContext<'_>,
+    values: &[(Value, EditorScope)],
+) {
+    let context = match part {
+        Part::Hole(context) if context.ty == Type::Any => context,
+        Part::OpenRecord(record) if !record.map => &mut record.context,
+        _ => return,
+    };
+    let line = &draft.state.line;
+    for (value, scope) in values {
+        // Field names stay available when a prior arm's values require facts
+        // that do not hold in this arm. Only names are inherited here.
+        let names = match value {
+            Value::Record(fields) => Some(fields.iter().map(|(name, _)| name.clone()).collect::<Vec<_>>()),
+            _ => match value.as_node() {
+                Some(Node::Record { entries }) => {
+                    Some(entries.iter().map(|(name, _)| name.clone()).collect())
+                }
+                _ => None,
+            },
+        };
+        let hint =
+            names.map(|names| Type::record(names.into_iter().map(|name| (name, Type::Any)))).or_else(|| {
+                crate::check::editor_infer(types, &line.thing.identity(), &line.key, scope, value)
+                    .map(|read| read.ty)
+            });
+        if let Some(hint) = hint
+            && !context.hints.contains(&hint)
+        {
+            context.hints.push(hint);
+        }
+    }
+}
+
+pub(super) fn complete(
+    draft: &ValueDraft,
+    open: &OpenRecord,
+    types: &EditorContext<'_>,
+    scope: &EditorScope,
+    seen: &mut Vec<Type>,
+    accept: &mut dyn FnMut(Value) -> bool,
+) -> bool {
+    let mut open = open.clone();
+    if open.naming() && open.apply(&open.name_sample()).is_err() {
+        return false;
+    }
+    let names: Vec<_> = open.entries.iter().filter_map(|(name, _)| name.clone()).collect();
+    let values: Vec<_> = open.entries.into_iter().map(|(_, part)| part).collect();
+    parts(draft, &values, types, scope, seen, &mut Vec::new(), &mut |values| {
+        accept(record(names.iter().cloned().zip(values)))
+    })
+}

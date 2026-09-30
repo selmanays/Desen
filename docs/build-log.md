@@ -4,6 +4,10 @@ MVP'nin inşası sırasında yapılanların kısa kaydı. En yeni kayıt en üst
 
 ## 2026-09-30
 
+**07:24 — Açık record ve map değerlerini seçerek kurma (çalışma dalı).**
+- `any` konumundaki record/list değerleri ve `map<T>` literal’leri aynı genel taslakta kurulur. Map key’i text, değeri gerçek item type’ıdır; join edilecek önceki record’lardan yalnız alan adları sunulur. Önceki match kolunun okuması kendi narrowing kapsamında çözülür.
+- Architecture ajanı sekiz hata türünde bağımsız onay verdi; bulduğu scope açığı ayrı assertion ile kapatıldı. Dört API testi, sıradan Desen tüketicisi ve ilgili mevcut kurucu testleri geçti; clippy/fmt temiz. Dört test exact parent `50a58b6` tabanında assertion ile kırıldı; tüketici exact `9d6f80a` tabanında “Choice not offered” assertion’ını verdi. Tam kapı ve release ölçümleri toplu aşamada yapılacak.
+
 **03:46 — Gerçek metin sınırlarıyla otomatik ayıklama.**
 - Taşan metnin gerçek glyph sınırları kullanılır; tasarımcıya kırpma ayarı ekletmeden görünmez satırlar ayıklanır. CPU tam çizim ve hit karşılaştırması aynı sonucu zorunlu tutar. Ölçülmemiş alt öğenin semantics geometrisi `none` kalır; gerçek kaydırma onu ölçüp görünür yapar.
 - Root ve ayrı controls ajanı sekiz hata türünü inceledi. Yeni ayıklama ve boş semantics assertion'ları eski tabanlarda kırıldı. Spec'in değişen bütün geometri cümleleri commit gövdesinde listelenir; ilke dengesi ayrı karar belgesindedir.
