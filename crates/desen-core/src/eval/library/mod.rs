@@ -20,6 +20,7 @@
 //! when they still reach the evaluator; a kind that does not fit at runtime
 //! comes through a failed `any` cast and is R7006.
 
+mod archive;
 mod collection;
 mod color;
 mod data;
@@ -269,6 +270,7 @@ pub(crate) fn call(ev: &mut Eval<'_>, node: &Node, name: &str, args: &[Arg<'_>])
         }
         "get" | "put" | "merge" | "delete-at" | "tree-find" | "tree-path" | "tree-flatten"
         | "tree-entries" | "tree-map" | "tree-filter" | "tree-insert" => data::call(ev, &a),
+        "archive-files" | "unarchive-files" => archive::call(&a),
         "parse-package"
         | "format-package"
         | "parse-expr"
@@ -310,6 +312,14 @@ fn size_cost(name: &str, args: &[Arg<'_>], result: &Value) -> u64 {
     };
     let tree = name.starts_with("tree-");
     let mut cost = package_bytes(name, args, result).div_ceil(16);
+    let archive = match (name, args.first(), result) {
+        ("archive-files", _, Value::File(file)) => Some(file),
+        ("unarchive-files", Some(Arg::Value(Value::File(file))), _) => Some(file),
+        _ => None,
+    };
+    if let Some(file) = archive {
+        cost += (file.bytes().map_or(0, <[u8]>::len) as u64).div_ceil(16);
+    }
     let mut add = |value: &Value, is_tree_argument: bool| match value {
         Value::List(items) => cost += items.len() as u64,
         Value::Text(text) => cost += (text.chars().count() as u64).div_ceil(per_text),

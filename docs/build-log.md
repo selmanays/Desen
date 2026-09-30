@@ -4,6 +4,11 @@ MVP'nin inşası sırasında yapılanların kısa kaydı. En yeni kayıt en üst
 
 ## 2026-09-30
 
+**17:03 — Dosya map’i için genel archive codec’i (çalışma dalı).**
+- `archive-files`/`unarchive-files` mevcut DSNPKG1 codec’ini kullanır; asset/vendor/embedded byte’ları korunur. Opak dosya boş içerik sayılmaz. İçerik determinizmi ile yeni file referansının kimliği ayrı tanımlandı.
+- Final 5 çekirdek testi 0,01 sn, 2 gerçek tasarım/typed-call testi 0,17 sn; 99 norm örneği, clippy, formatter ve iki generator geçti. Aynı 7 test tam `1dfbb96` tabanında derlenerek assertion ile kırıldı.
+- Sekiz hata türü için bağımsız `archive_codec_review`: PASS. Yerel kanıt: `.work/review-evidence/mvp2-20260930/archive-codecs/h1-*`. Tam kapı, editor dosya UI’si ve H0/H4 insan kabulü ayrı bekliyor.
+
 **15:07 — Genel file.save için binary içerik (çalışma dalı).**
 - `content: text | file` gerçek byte’ları mevcut request/handle yoluyla kaydeder; erişilemeyen byte’lar R7005’tir. Shell protokolü değişmedi.
 - 10 sistem dosyası testi ve normatif örnekler, core clippy/fmt geçti. Final iki test `1dfbb96` tabanında derlenip `text?`/`file` checker assertion’ında kırıldı; taze derleme kaydı korundu.

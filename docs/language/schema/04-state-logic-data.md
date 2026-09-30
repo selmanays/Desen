@@ -165,6 +165,8 @@ Bu dosya ontology'nin 11 STATE, 12 LOGIC, 13 EVENTS, 14 ACTIONS, 15 DATA, 16 NET
 | `logic.functions.document` | group | — | — | — | Package documents. The editor uses them; they never run text as code → [L08]. |
 | `logic.functions.document.parse-package` | function | → [L05] | — | call | Parses package files into a document. |
 | `logic.functions.document.format-package` | function | → [L05] | — | call | The canonical files and line map of a document. |
+| `logic.functions.document.archive-files` | function | → [L05] | — | call | Encodes a file map as a DSNPKG1 file with the explicit name, preserving every byte. |
+| `logic.functions.document.unarchive-files` | function | → [L05] | — | call | Decodes an available DSNPKG1 file to a file map, or none if unreadable or malformed. |
 | `logic.functions.document.check` | function | → [L05] | — | call | Every publish check and the required engine. |
 | `logic.functions.document.expand` | function | → [L05] | — | call | `env`. The canvas trees of a top-level thing named by its canonical source identity; returns a list, including every repeated root. |
 | `logic.functions.document.examples` | function | → [L05] | — | call | The names of a root's examples. |

@@ -1,6 +1,7 @@
 //! Tests of expression semantics and the function library, run against a
 //! fake environment.
 
+mod archive;
 mod command;
 mod editor_bridge;
 mod editor_effects;

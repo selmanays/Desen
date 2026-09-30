@@ -518,6 +518,7 @@ text-input = { phase: open | update | close, caret: Rect, value: text,
 2. Entry'ler gizli olmayan her normal dosyayı kapsar, `packages/` ve `embedded/` dahil ([02](02-package.md)). Path'ler klasöre göredir, `/` ile ayrılır ve code point sırasıyla sıralanır.
 3. Bir entry: path'in UTF-8 byte'ları, bir 0x00 byte, 8 byte big-endian uzunluk ve dosyanın byte'ları.
 4. Klasörler entry değildir; boş bir klasör archive'da yoktur. Normal dosya olmayan bir giriş (symbolic link, device) D6001'dir ([02](02-package.md)).
+5. Dil içindeki `archive-files` ve `unarchive-files` aynı biçimi kullanır ([05](05-expressions-types-functions.md) §15.9). Byte taşıyan dosya map'i ile archive file'ı arasında dönüşürler; publish/check, filesystem veya load işlemi yapmazlar.
 
 ### 7.2 Hash
 

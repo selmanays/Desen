@@ -62,3 +62,5 @@ Adım adım akışlar: [flows.md](flows.md).
 
 
 - [Tasarımcının arşivini çalıştırma](decisions/trial-archive-launch.md): tam dosyaları normal shell’e verme, açık binding ve tek port.
+
+- [Dosya map’i ve package archive codec’i](decisions/file-map-archive-codec.md)

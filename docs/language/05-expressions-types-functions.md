@@ -978,7 +978,7 @@ thing cart
 
 ### 14.5 Saflık, `env` ve reaktif konumlar
 
-1. Sonuçlar sadece argument'lara bağlıdır. İki istisna vardır:
+1. Sonucun içeriği sadece argument'lara bağlıdır. Immutable file üreten çağrılar yeni referans tahsis eder: aynı byte ve metadata, aynı file kimliği demek değildir (§7.2, §15.9). Bu tahsis dosya seçme, diske yazma veya ortam okuma değildir; bir sonuç referansı saklanırsa sonraki okumalar o referansı korur. İçeriğin iki ortam istisnası vardır:
    - *env* işaretli function'lar argument'larına göre ayrıca formatlama locale'ini, time zone'u, platformu, owner'ın yazı yönünü ya da (`expand`) engine'in environment'ını okuyabilir. Gerçekten ortam gerektiren çağrı sabit değildir; örneğin §15.6'daki zone `local` iken gereklidir, `utc` iken değildir. Bunlar sürümlü ortam kaynaklarıdır; reaktif okuyucular okudukları alanlar değişince yeniden hesaplanır; `expand` çiziminin okuduğu alanlara bağlıdır ([08-document-editor](08-document-editor.md) §9.1 madde 3) ([07-runtime](07-runtime.md)). Satırlarda `env: true`'dur.
    - `now` ve `uid` enjekte edilen saati ve seed'i okur.
 2. `uid()` ve adımsız `now()` reaktif bir konumda (§13.2) D2508'dir. Action slot'larında, `state.local` default'larında ve sample'larda kullanılabilirler. `now(step)` her yerde kullanılabilir.
@@ -1003,6 +1003,7 @@ Text function'ları NFC code point dizileri üzerinde çalışır. Index'ler gra
    - tree function'larında her tree argument'ının node sayısı;
    - her text argument'ı ve bir text sonucu için ⌈code point ÷ 64⌉. `parse`, `highlight`, `format-json`, `parse-expr`, `format-expr`, `parse-value`, `format-value`, `parse-key` ve `check-value` bunun yerine ⌈code point ÷ 16⌉ kullanır;
    - `sort` için ayrıca n·⌈log2(n + 1)⌉;
+   - `archive-files` için üretilen archive'ın, `unarchive-files` için okunan archive'ın byte sayısı ÷ 16'nın tavanı; bozuk ama okunabilir archive'ın byte'ları da sayılır;
    - `parse-package`, `format-package`, `check`, `expand`, `examples`, `run-command` ve §15.9’daki seçenek/taslak function’ları için ayrıca okunan ya da üretilen dosyaların toplam byte'ı ÷ 16'nın tavanı. Engine'in dosya başına içerik hash'iyle tuttuğu cache'ten gelen dosyalar sayılmaz; `run-command` ve seçenek/taslak function’ları bunun dışındadır (§15.9). `check`, `expand`, `examples` ve `run-command` için byte'lar incelenen dosyaların canonical metnidir: `run-command`'da verilen belgeninki, belgeye dokunan kabul edilmiş bir komutta sonuç belgeninki de.
 2. **Hatalar.** Başarısız olan bir function aşağıda verilen R kodunu bildirir ve onu içeren ifade başarısız olur (§13.3).
 3. Argument'larının hepsi sabit olan ve bu yüzden her çalışmada başarısız olacağı derleme anında bilinen bir çağrı D2605'tir: kötü bir kısayol metni, aralık dışı `decimals`, 16ms'nin altında bir `now` adımı gibi.
@@ -1220,6 +1221,18 @@ Bu function'lar package belgelerini ve tek değerleri işler. Editor, playground
   - `package.dsn` yoksa ya da parse edilmezse `document`'ın `language` ve `manifest` alanları zero value'larını alır (§2.3); diğer dosyalar declaration'larını yine katar. `unparsed`, bir parse diagnostic'inin belgeye almadığı her dosyadır;
   - çalışan package kendi dosyalarını bu biçimde `self.data.package.files`'tan okur ([schema/04-state-logic-data](schema/04-state-logic-data.md)).
 - `format-package(document: desen::Package) → { files: map<text | file>, lines: map<text> }`: belgenin normal biçimini yazar ([08-document-editor](08-document-editor.md)). `.dsn` dosyaları text, asset'ler `file` verisi olarak çıkar; vendor edilmiş klasörler byte byte yazılır. `lines` node identity'sinden `file:line`'a eşlemedir. Normal biçimi olmayan bir node taşıyan belge için boş `files` ve `lines` döndürür; o node'u `check` D6204 olarak bildirir ([08-document-editor](08-document-editor.md) §5.2).
+- `archive-files(files: map<text | file>, name: text) → file`: dosya map'ini [09](09-engine-publish-security.md) §7.1'in `DSNPKG1` archive'ına çevirir. Text UTF-8 byte'ları, file kendi gerçek byte'larıyla taşınır; içerik parse edilmez veya canonical biçime çevrilmez. Bütün entry'ler, `packages/…` ve `embedded/…` dahil, göreli path'lerinin code point sırasındadır. Geçersiz, gizli veya tekrarlanan bir archive path'i ya da byte'ı okunamayan bir file R7005'tir; hatalı entry atlanmaz. Sonuç yeni bir file referansıdır: `name` verilen metnin aynısıdır (uzantı eklenmez), MIME bilinmediğinden `type` `""`'dır, `size` üretilen gerçek byte sayısıdır. Boş map geçerli boş archive üretir; function manifest veya başka bir dosya eklemez.
+- `unarchive-files(archive: file) → map<text | file>?`: gerçek file byte'larını aynı archive codec'iyle okur. Okunamayan file veya bozuk magic, entry, uzunluk, path ya da sıra için `none` döndürür; kısmi map döndürmez. Başarılı map archive sırasındadır. `.dsn` byte'ları NFC UTF-8 ise text, diğer her entry path'in son segmentiyle adlandırılmış yeni bir file referansıdır; bilinen asset MIME'ı mevcut dosya biçimi kuralından, boyut gerçek byte'lardan gelir ([schema/04](schema/04-state-logic-data.md) `data.package.files`). Hiçbir byte değişmez. Bu iki function dosya seçmez, diske yazmaz veya package çalıştırmaz. Türü uymayan argument R7006'dır; dosya içeriği olmayan bir record file yerine geçmez.
+
+```dsn id=05-file-archive file=pages/fixture.dsn wrap=properties
+state.local: { $fileCount = 0 }
+lifecycle.mount: [
+  let $archive = archive-files(self.data.package.files, "copy.dsnpkg"),
+  let $files = unarchive-files($archive),
+  if $files != none then set $fileCount = count(keys($files)),
+]
+```
+
 - `check(document: desen::Package, bindings: text? = none) → { diagnostics: list<desen::Diagnostic>, engine: text }`: publish'in bütün kontrolleri ve hesaplanan required engine ([09-engine-publish-security](09-engine-publish-security.md)). `bindings` bir `bindings.json`'ın metnidir; verilirse deploy check'in diagnostic'leri de eklenir ([04-state-data-contract](04-state-data-contract.md)), `none` ise D45 kontrolleri atlanır.
 - `expand(document: desen::Package, root: text, scope: desen::Scope) → list<desen::CanvasNode>`, *env* (çağıran engine'in environment'ı): canonical `pages/<page>.dsn#<thing>` veya `templates/<name>.dsn#<name>` identity'siyle bir bağımsız thing'i hiç handler çalıştırmadan açar. Sıradan thing, screen ve template kabul edilir; page bir thing değildir. Sonuç o üst düzey thing'in açılan root'larının listesidir: sıradan bir `structure.each` sıfır ya da daha çok root verebilir; screen/template genellikle tek root verir. Anlamı [08-document-editor](08-document-editor.md)'dedir. `scope.example` root'un hangi örneğini açtığını seçer ([08-document-editor](08-document-editor.md) §9.1 madde 1).
 - `examples(document: desen::Package, root: text) → list<symbol?>`: root'un örneklerinin adları, yazıldığı sırayla ([03-things](03-things.md) §6). Record biçimindeki, örneği olmayan, boş list'li ya da satırı check hatası taşıyan ([08-document-editor](08-document-editor.md) §11.1) bir root için `[none]`'dır: tek, adsız örneği. Var olmayan ya da üst düzey thing olmayan bir root R7005'tir. Canvas her elemanı `scope.example` olarak `expand`'e verir ([08-document-editor](08-document-editor.md) §9.5).
