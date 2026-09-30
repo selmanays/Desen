@@ -7,17 +7,24 @@ use std::rc::Rc;
 use super::actions::{self, ActionForm};
 use super::facet::{self, Candidate};
 use super::{Choice, Command, Editor, Input, LineRef, Pick, Rejection};
-use crate::check::{EditorRead, PackageTypes};
+use crate::check::{EditorRead, EditorScope, PackageTypes, SigType};
+
+mod calls;
 use crate::syntax::document::Package;
 use crate::syntax::node::{BinaryOp, Node, UnaryOp, expr, hole};
 use crate::types::lower::{NameContext, lower_param};
 use crate::types::{Field, Type, TypeEnv, TypeName, assignable};
 use crate::value::Value;
+pub use calls::Callable;
+use calls::*;
 
 /// Structured expressions and actions share one value option model.
 /// Further forms extend this model in later stages.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ValueForm {
+    Call,
+    Lambda,
+    IndexedLambda,
     Read,
     Unary(UnaryOp),
     Binary(BinaryOp),
@@ -30,6 +37,9 @@ pub enum ValueForm {
 impl ValueForm {
     pub fn label(self) -> &'static str {
         match self {
+            Self::Call => "<call>",
+            Self::Lambda => "<lambda>",
+            Self::IndexedLambda => "<lambda with index>",
             Self::Read => "<read>",
             Self::Unary(UnaryOp::Minus) => "<negate>",
             Self::Unary(UnaryOp::Not) => "<not>",
@@ -65,13 +75,18 @@ struct Hole {
     test: bool,
     whole: bool,
     action_item: bool,
+    lvalue: bool,
     // Contextual shapes for an operand whose type is inferred by the
     // operator. These suggest containers; the checker decides validity.
     hints: Vec<Type>,
+    functions: Vec<(Type, Type)>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 enum Part {
+    CallTarget(Hole),
+    Call { target: Callable, arguments: Vec<Part>, closed: bool, context: Hole },
+    Lambda { parameters: Vec<(Rc<str>, Type)>, body: Box<Part> },
     Hole(Hole),
     Value(Value),
     Read { path: Option<Value>, context: Hole },
@@ -87,7 +102,9 @@ enum Part {
 impl Part {
     fn complete(&self) -> bool {
         match self {
-            Self::Hole(_) | Self::ActionTarget(_) | Self::Read { .. } => false,
+            Self::Hole(_) | Self::ActionTarget(_) | Self::Read { .. } | Self::CallTarget(_) => false,
+            Self::Lambda { body, .. } => body.complete(),
+            Self::Call { arguments, closed, .. } => *closed && arguments.iter().all(Self::complete),
             Self::Action { operand, .. } | Self::Unary { operand, .. } => operand.complete(),
             Self::Binary { left, right, .. } => left.complete() && right.complete(),
             Self::Value(_) => true,
@@ -101,7 +118,11 @@ impl Part {
 
     fn active(&self) -> Option<&Part> {
         match self {
-            Self::Hole(_) | Self::ActionTarget(_) | Self::Read { .. } => Some(self),
+            Self::Hole(_) | Self::ActionTarget(_) | Self::Read { .. } | Self::CallTarget(_) => Some(self),
+            Self::Lambda { body, .. } => body.active(),
+            Self::Call { arguments, closed, .. } => {
+                arguments.iter().find_map(Self::active).or_else(|| (!closed).then_some(self))
+            }
             Self::Action { operand, .. } | Self::Unary { operand, .. } => operand.active(),
             Self::Binary { left, right, .. } => left.active().or_else(|| right.active()),
             Self::Value(_) => None,
@@ -119,6 +140,7 @@ impl Part {
 
     fn active_mut(&mut self) -> Option<&mut Part> {
         let container = match &*self {
+            Self::Call { arguments, closed, .. } => !closed && arguments.iter().all(Self::complete),
             Self::List { items, closed, .. } => !closed && items.iter().all(Self::complete),
             Self::Record { entries, closed, .. } => !closed && entries.iter().all(|(_, p)| p.complete()),
             _ => false,
@@ -127,7 +149,11 @@ impl Part {
             return Some(self);
         }
         match self {
-            Self::Hole(_) | Self::ActionTarget(_) | Self::Read { .. } => Some(self),
+            Self::Hole(_) | Self::ActionTarget(_) | Self::Read { .. } | Self::CallTarget(_) => Some(self),
+            Self::Lambda { body, .. } => body.active_mut(),
+            Self::Call { arguments, .. } => {
+                arguments.iter_mut().find(|p| !p.complete()).and_then(Self::active_mut)
+            }
             Self::Action { operand, .. } | Self::Unary { operand, .. } => operand.active_mut(),
             Self::Binary { left, right, .. } => {
                 if !left.complete() {
@@ -155,7 +181,12 @@ impl Part {
 
     fn value(&self) -> Value {
         match self {
-            Self::Hole(_) => hole(),
+            Self::Hole(_) | Self::CallTarget(_) => hole(),
+            Self::Call { target, arguments, .. } => target.value(arguments.iter().map(Self::value).collect()),
+            Self::Lambda { parameters, body } => expr(Node::Lambda {
+                params: parameters.iter().map(|(name, _)| name.clone()).collect(),
+                body: body.value(),
+            }),
             Self::Value(value) => value.clone(),
             Self::Read { .. } => hole(),
             Self::Unary { operator, operand, .. } => {
@@ -209,10 +240,12 @@ impl ValueDraft {
     }
 
     /// The current hole's expected type; `None` at a container question or
-    /// when the draft is complete.
+    /// when the draft is complete. A lambda-only argument has no ordinary
+    /// value type until its body is opened.
     pub fn expected_type(&self) -> Option<&Type> {
         match self.state.root.active()? {
-            Part::Hole(hole) | Part::Read { context: hole, .. } => Some(&hole.ty),
+            Part::Hole(Hole { ty: Type::Never, .. }) => None,
+            Part::Hole(hole) | Part::Read { context: hole, .. } | Part::CallTarget(hole) => Some(&hole.ty),
             _ => None,
         }
     }
@@ -229,7 +262,7 @@ impl Editor {
     pub fn begin_value(&self, line: &LineRef) -> Result<ValueDraft, Rejection> {
         let thing = super::tree::thing(self.document(), &line.thing)
             .ok_or_else(|| Rejection::new("The draft's thing does not exist."))?;
-        let (ty, constant) = if line.is_argument() {
+        let (ty, constant, lvalue) = if line.is_argument() {
             let declaration = facet::parameter(self.document(), thing, &line.key)
                 .ok_or_else(|| Rejection::new("The argument has no declared parameter."))?;
             let parameter = declaration
@@ -242,16 +275,16 @@ impl Editor {
             } else {
                 parameter.ty
             };
-            (ty, false)
+            (ty, false, parameter.bind)
         } else if crate::schema::handler_for_key(&line.key).is_some() {
-            (Type::Action, false)
+            (Type::Action, false, false)
         } else {
             let (entry, _) = facet::property_entry(&line.key)
                 .ok_or_else(|| Rejection::new("This line needs a later value-builder form."))?;
             let ty = crate::check::property_type(entry)
                 .ok_or_else(|| Rejection::new("The property has no value type."))?;
             let ty = if entry.is_static { ty } else { Type::optional(ty) };
-            (ty, entry.is_static)
+            (ty, entry.is_static, false)
         };
         Ok(ValueDraft {
             state: Rc::new(DraftState {
@@ -264,7 +297,7 @@ impl Editor {
                         self.document(),
                         &line.thing.identity(),
                         Some(&line.key),
-                        &[],
+                        &EditorScope::default(),
                     )
                 },
                 root_candidates: facet::candidates(self, line),
@@ -274,7 +307,9 @@ impl Editor {
                     test: false,
                     whole: true,
                     action_item: false,
+                    lvalue,
                     hints: Vec::new(),
+                    functions: Vec::new(),
                 }),
             }),
         })
@@ -370,8 +405,16 @@ fn structural(ty: &Type, types: &PackageTypes) -> Vec<Type> {
 }
 
 fn form_part(form: ValueForm, hole: &Hole, types: &PackageTypes) -> Option<Part> {
-    let child = Hole { whole: false, ..hole.clone() };
+    if hole.ty == Type::Never || hole.lvalue && form != ValueForm::Read {
+        return None;
+    }
+    let child = Hole { whole: false, functions: Vec::new(), ..hole.clone() };
     match form {
+        ValueForm::Call
+            if (!hole.constant || !hole.whole) && hole.ty != Type::Action && hole.functions.is_empty() =>
+        {
+            Some(Part::CallTarget(child.clone()))
+        }
         ValueForm::Unary(operator) if !hole.constant && hole.ty != Type::Action => {
             if operator == UnaryOp::Not && !assignable(&Type::Boolean, &hole.ty, types) {
                 return None;
@@ -421,7 +464,9 @@ fn form_part(form: ValueForm, hole: &Hole, types: &PackageTypes) -> Option<Part>
                 test: true,
                 whole: false,
                 action_item: false,
+                lvalue: false,
                 hints: Vec::new(),
+                functions: Vec::new(),
             })),
             then: Box::new(Part::Hole(child.clone())),
             otherwise: Box::new(Part::Hole(child)),
@@ -454,8 +499,35 @@ fn apply_pick(
     types: &PackageTypes,
     draft: &ValueDraft,
 ) -> Result<(), Rejection> {
+    let scope = active_guards(root);
     let part = root.active_mut().ok_or_else(|| Rejection::new("The draft is already complete."))?;
     match (&mut *part, pick) {
+        (Part::CallTarget(context) | Part::Read { context, .. }, Pick::Call(target)) => {
+            *part = Part::Call {
+                target: target.clone(),
+                arguments: Vec::new(),
+                closed: false,
+                context: context.clone(),
+            };
+        }
+        (Part::Hole(hole), Pick::Form(ValueForm::Lambda | ValueForm::IndexedLambda)) => {
+            *part =
+                lambda_part(draft, hole, types, &scope, matches!(pick, Pick::Form(ValueForm::IndexedLambda)))
+                    .ok_or_else(|| Rejection::new("This argument does not take a lambda."))?;
+        }
+        (Part::Call { target, arguments, context, closed: false }, Pick::AddItem) => {
+            let params = parameters(
+                draft,
+                types,
+                &scope,
+                target,
+                &arguments.iter().map(Part::value).collect::<Vec<_>>(),
+            );
+            let hole = argument_hole(&params.next, context)
+                .ok_or_else(|| Rejection::new("The call takes no further argument."))?;
+            arguments.push(Part::Hole(hole));
+        }
+        (Part::Call { closed, .. }, Pick::Finish) => *closed = true,
         (Part::ActionTarget(form), Pick::Value(target)) => {
             let read = draft
                 .state
@@ -501,7 +573,7 @@ fn apply_pick(
         }
         _ => return Err(Rejection::new("The choice does not fill this part of the draft.")),
     }
-    refresh_operands(root, draft, types, &[]);
+    refresh_operands(root, draft, types, &EditorScope::default());
     Ok(())
 }
 
@@ -535,7 +607,7 @@ fn literals(draft: &ValueDraft, hole: &Hole, types: &PackageTypes) -> Vec<Candid
     candidates
 }
 
-fn reads(draft: &ValueDraft, hole: &Hole, types: &PackageTypes, guards: &[(Value, bool)]) -> Vec<Value> {
+fn reads(draft: &ValueDraft, hole: &Hole, types: &PackageTypes, guards: &EditorScope) -> Vec<Value> {
     if hole.constant || hole.ty == Type::Action {
         return Vec::new();
     }
@@ -561,6 +633,11 @@ fn choices(draft: &ValueDraft, types: &PackageTypes) -> Vec<Choice> {
     let guards = active_guards(&draft.state.root);
     match draft.state.root.active() {
         Some(Part::Hole(hole)) => {
+            if !hole.functions.is_empty() {
+                for form in [ValueForm::Lambda, ValueForm::IndexedLambda] {
+                    out.push(Choice { label: form.label().to_string(), pick: Pick::Form(form) });
+                }
+            }
             for candidate in literals(draft, hole, types) {
                 out.push(match candidate {
                     Candidate::Value(value) => value_choice(&draft.state.line.key, value),
@@ -572,19 +649,39 @@ fn choices(draft: &ValueDraft, types: &PackageTypes) -> Vec<Choice> {
                     .into_iter()
                     .map(|value| value_choice(&draft.state.line.key, value)),
             );
-            for form in [ValueForm::Read, ValueForm::Conditional, ValueForm::List, ValueForm::Record]
-                .into_iter()
-                .chain(operator_forms())
-                .chain(ActionForm::ALL.map(ValueForm::Action))
+            for form in
+                [ValueForm::Read, ValueForm::Call, ValueForm::Conditional, ValueForm::List, ValueForm::Record]
+                    .into_iter()
+                    .chain(operator_forms())
+                    .chain(ActionForm::ALL.map(ValueForm::Action))
             {
                 if form_part(form, hole, types).is_some() {
                     out.push(Choice { label: form.label().to_string(), pick: Pick::Form(form) });
                 }
             }
         }
+        Some(Part::CallTarget(context)) => {
+            out.extend(crate::schema::functions().map(|entry| Choice {
+                label: entry.name().to_string(),
+                pick: Pick::Call(Callable::Function(entry.name().to_string())),
+            }));
+            let _ = context;
+        }
+        Some(Part::Call { .. }) => {
+            out.push(Choice { label: "add item".to_string(), pick: Pick::AddItem });
+            out.push(Choice { label: "finish".to_string(), pick: Pick::Finish });
+        }
         Some(Part::Read { path, context }) => {
             let members = read_choices(draft, path.as_ref(), &guards);
             for member in members {
+                if member.callable && !context.lvalue {
+                    let label = crate::syntax::format_value(&draft.state.line.key, &member.value, true)
+                        .unwrap_or_default();
+                    out.push(Choice {
+                        label: format!("<{label}(…)>"),
+                        pick: Pick::Call(Callable::Read(member.value.clone())),
+                    });
+                }
                 if member.read.as_ref().is_some_and(|read| fits_read(read, context, types)) {
                     out.push(value_choice(&draft.state.line.key, member.value.clone()));
                 }
@@ -665,7 +762,7 @@ fn offered_choices(
     let mut out = Vec::new();
     for choice in choices {
         let possible = match &choice.pick {
-            Pick::Input(input) => facet::samples(input).into_iter().any(|value| {
+            Pick::Input(input) => input_samples(draft, input, None, types).into_iter().any(|value| {
                 let mut next = draft.clone();
                 apply_pick(&mut Rc::make_mut(&mut next.state).root, &Pick::Value(value), types, draft).is_ok()
                     && has_completion(editor, &next, types)
@@ -684,7 +781,7 @@ fn offered_choices(
 }
 
 fn has_completion(editor: &Editor, draft: &ValueDraft, types: &PackageTypes) -> bool {
-    completions(draft, &draft.state.root, types, &[], &mut Vec::new(), &mut |value| {
+    completions(draft, &draft.state.root, types, &EditorScope::default(), &mut Vec::new(), &mut |value| {
         let value = crate::syntax::normal::normalize_value(&value);
         locally_valid(editor, draft, &value) && editor.offered(&Command::Set(draft.state.line.clone(), value))
     })
@@ -706,11 +803,47 @@ fn completions(
     draft: &ValueDraft,
     part: &Part,
     types: &PackageTypes,
-    guards: &[(Value, bool)],
+    guards: &EditorScope,
     seen: &mut Vec<Type>,
     accept: &mut dyn FnMut(Value) -> bool,
 ) -> bool {
     match part {
+        Part::CallTarget(context) => crate::schema::functions().any(|entry| {
+            complete_call(
+                draft,
+                &Callable::Function(entry.name().to_string()),
+                &[],
+                false,
+                context,
+                draft.state.root.active() == Some(part),
+                types,
+                guards,
+                seen,
+                accept,
+            )
+        }),
+        Part::Call { target, arguments, closed, context } => complete_call(
+            draft,
+            target,
+            arguments,
+            *closed,
+            context,
+            draft.state.root.active() == Some(part),
+            types,
+            guards,
+            seen,
+            accept,
+        ),
+        Part::Lambda { parameters, body } => {
+            let mut inner = guards.clone();
+            inner.locals.extend(parameters.iter().cloned());
+            completions(draft, body, types, &inner, seen, &mut |body| {
+                accept(expr(Node::Lambda {
+                    params: parameters.iter().map(|(name, _)| name.clone()).collect(),
+                    body,
+                }))
+            })
+        }
         Part::Value(value) => accept(value.clone()),
         Part::Unary { operator, operand, context } => {
             completions(draft, operand, types, guards, seen, &mut |value| {
@@ -722,7 +855,7 @@ fn completions(
             let inherited = seen.clone();
             completions(draft, left, types, guards, seen, &mut |left| {
                 let mut right = (**right).clone();
-                let mut inner = guards.to_vec();
+                let mut inner = guards.clone();
                 if matches!(operator, BinaryOp::And | BinaryOp::Or) {
                     inner.push((left.clone(), *operator == BinaryOp::And));
                 }
@@ -740,9 +873,16 @@ fn completions(
                 })
             })
         }
-        Part::Read { path, context } => {
-            complete_read(draft, path.as_ref(), context, types, guards, &mut Vec::new(), accept)
-        }
+        Part::Read { path, context } => complete_read(
+            draft,
+            path.as_ref(),
+            context,
+            draft.state.root.active() == Some(part),
+            types,
+            guards,
+            &mut Vec::new(),
+            accept,
+        ),
         Part::Hole(hole) if hole.ty == Type::Action => ActionForm::ALL
             .into_iter()
             .any(|form| completions(draft, &Part::ActionTarget(form), types, guards, seen, accept)),
@@ -756,10 +896,19 @@ fn completions(
             })
         }
         Part::Hole(hole) => {
+            if !hole.functions.is_empty() {
+                for indexed in [false, true] {
+                    if let Some(part) = lambda_part(draft, hole, types, guards, indexed)
+                        && completions(draft, &part, types, guards, seen, accept)
+                    {
+                        return true;
+                    }
+                }
+            }
             for candidate in literals(draft, hole, types) {
                 let values = match candidate {
                     Candidate::Value(value) => vec![value],
-                    Candidate::Input(input) => facet::samples(&input),
+                    Candidate::Input(input) => input_samples(draft, &input, Some(hole), types),
                 };
                 for value in values {
                     if accept(value) {
@@ -790,9 +939,9 @@ fn completions(
         Part::Conditional { condition, then, otherwise } => {
             let inherited = seen.clone();
             completions(draft, condition, types, guards, seen, &mut |test| {
-                let mut positive = guards.to_vec();
+                let mut positive = guards.clone();
                 positive.push((test.clone(), true));
-                let mut negative = guards.to_vec();
+                let mut negative = guards.clone();
                 negative.push((test.clone(), false));
                 completions(draft, then, types, &positive, &mut inherited.clone(), &mut |yes| {
                     completions(draft, otherwise, types, &negative, &mut inherited.clone(), &mut |no| {
@@ -843,7 +992,7 @@ fn parts(
     draft: &ValueDraft,
     remaining: &[Part],
     types: &PackageTypes,
-    guards: &[(Value, bool)],
+    guards: &EditorScope,
     seen: &mut Vec<Type>,
     values: &mut Vec<Value>,
     accept: &mut dyn FnMut(Vec<Value>) -> bool,
@@ -885,7 +1034,9 @@ fn action_target(form: ActionForm, read: &EditorRead, types: &PackageTypes) -> O
                 test: false,
                 whole: false,
                 action_item: false,
+                lvalue: false,
                 hints: Vec::new(),
+                functions: Vec::new(),
             })),
         },
         None => Part::Value(form.value(read.value.clone(), Value::None)),
@@ -899,7 +1050,7 @@ fn fits_read(read: &EditorRead, hole: &Hole, types: &PackageTypes) -> bool {
 fn read_choices(
     draft: &ValueDraft,
     path: Option<&Value>,
-    guards: &[(Value, bool)],
+    guards: &EditorScope,
 ) -> Vec<crate::check::EditorMember> {
     let line = &draft.state.line;
     let package = &draft.state.baseline;
@@ -909,21 +1060,44 @@ fn read_choices(
         }
         None => crate::check::editor_read_roots(package, &line.thing.identity(), &line.key, guards)
             .into_iter()
-            .map(|read| crate::check::EditorMember { value: read.value.clone(), read: Some(read) })
+            .map(|read| crate::check::EditorMember {
+                value: read.value.clone(),
+                read: Some(read),
+                callable: false,
+            })
             .collect(),
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn complete_read(
     draft: &ValueDraft,
     path: Option<&Value>,
     hole: &Hole,
+    active: bool,
     types: &PackageTypes,
-    guards: &[(Value, bool)],
+    guards: &EditorScope,
     seen: &mut Vec<Type>,
     accept: &mut dyn FnMut(Value) -> bool,
 ) -> bool {
     for member in read_choices(draft, path, guards) {
+        if member.callable
+            && !hole.lvalue
+            && complete_call(
+                draft,
+                &Callable::Read(member.value.clone()),
+                &[],
+                false,
+                hole,
+                active,
+                types,
+                guards,
+                &mut Vec::new(),
+                accept,
+            )
+        {
+            return true;
+        }
         if member.read.as_ref().is_some_and(|r| fits_read(r, hole, types)) && accept(member.value.clone()) {
             return true;
         }
@@ -941,7 +1115,7 @@ fn complete_read(
         if let Some(ty) = &ty {
             seen.push(ty.clone());
         }
-        if complete_read(draft, Some(&member.value), hole, types, guards, seen, accept) {
+        if complete_read(draft, Some(&member.value), hole, active, types, guards, seen, accept) {
             return true;
         }
         if ty.is_some() {
@@ -951,9 +1125,18 @@ fn complete_read(
     false
 }
 
-fn active_guards(root: &Part) -> Vec<(Value, bool)> {
-    fn walk(part: &Part, guards: &mut Vec<(Value, bool)>) {
+fn active_guards(root: &Part) -> EditorScope {
+    fn walk(part: &Part, guards: &mut EditorScope) {
         match part {
+            Part::Lambda { parameters, body } => {
+                guards.locals.extend(parameters.iter().cloned());
+                walk(body, guards);
+            }
+            Part::Call { arguments, .. } => {
+                if let Some(p) = arguments.iter().find(|p| !p.complete()) {
+                    walk(p, guards);
+                }
+            }
             Part::Conditional { condition, then, otherwise } if condition.complete() => {
                 if !then.complete() {
                     guards.push((condition.value(), true));
@@ -988,7 +1171,7 @@ fn active_guards(root: &Part) -> Vec<(Value, bool)> {
             _ => {}
         }
     }
-    let mut out = Vec::new();
+    let mut out = EditorScope::default();
     walk(root, &mut out);
     out
 }
@@ -1041,7 +1224,7 @@ fn binary_context(
     operator: BinaryOp,
     left: &Value,
     context: &Hole,
-    guards: &[(Value, bool)],
+    guards: &EditorScope,
 ) -> Hole {
     let mut hole = Hole { ty: Type::Any, test: false, hints: context_hints(context), ..context.clone() };
     if matches!(operator, BinaryOp::And | BinaryOp::Or) {
@@ -1070,8 +1253,18 @@ fn binary_context(
     hole
 }
 
-fn refresh_operands(part: &mut Part, draft: &ValueDraft, types: &PackageTypes, guards: &[(Value, bool)]) {
+fn refresh_operands(part: &mut Part, draft: &ValueDraft, types: &PackageTypes, guards: &EditorScope) {
     match part {
+        Part::Lambda { parameters, body } => {
+            let mut inner = guards.clone();
+            inner.locals.extend(parameters.iter().cloned());
+            refresh_operands(body, draft, types, &inner);
+        }
+        Part::Call { arguments, .. } => {
+            for argument in arguments {
+                refresh_operands(argument, draft, types, guards);
+            }
+        }
         Part::Unary { operand, .. } | Part::Action { operand, .. } => {
             refresh_operands(operand, draft, types, guards)
         }
@@ -1082,7 +1275,7 @@ fn refresh_operands(part: &mut Part, draft: &ValueDraft, types: &PackageTypes, g
                 if matches!(&**right, Part::Hole(_)) {
                     **right = Part::Hole(binary_context(draft, types, *operator, &value, context, guards));
                 }
-                let mut inner = guards.to_vec();
+                let mut inner = guards.clone();
                 if matches!(operator, BinaryOp::And | BinaryOp::Or) {
                     inner.push((value, *operator == BinaryOp::And));
                 }
@@ -1092,7 +1285,7 @@ fn refresh_operands(part: &mut Part, draft: &ValueDraft, types: &PackageTypes, g
         Part::Conditional { condition, then, otherwise } => {
             refresh_operands(condition, draft, types, guards);
             if condition.complete() {
-                let mut inner = guards.to_vec();
+                let mut inner = guards.clone();
                 inner.push((condition.value(), true));
                 refresh_operands(then, draft, types, &inner);
                 inner.pop();
@@ -1113,7 +1306,7 @@ fn expression_valid(
     types: &PackageTypes,
     value: &Value,
     context: &Hole,
-    guards: &[(Value, bool)],
+    guards: &EditorScope,
 ) -> bool {
     let line = &draft.state.line;
     crate::check::editor_expression_valid(
@@ -1125,4 +1318,25 @@ fn expression_valid(
         value,
         (&context.ty, context.test),
     )
+}
+
+/// Existing literal candidates are also witnesses for their input kind.
+/// They can prove domain-sensitive calls without inventing example data.
+fn input_samples(draft: &ValueDraft, input: &Input, hole: Option<&Hole>, types: &PackageTypes) -> Vec<Value> {
+    let mut values = facet::samples(input);
+    let hole = hole.or_else(|| match draft.state.root.active() {
+        Some(Part::Hole(hole)) => Some(hole),
+        _ => None,
+    });
+    if let Some(hole) = hole {
+        for candidate in literals(draft, hole, types) {
+            if let Candidate::Value(value) = candidate
+                && facet::fits(input.kind, &value)
+                && !values.contains(&value)
+            {
+                values.push(value);
+            }
+        }
+    }
+    values
 }

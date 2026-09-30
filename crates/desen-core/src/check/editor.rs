@@ -5,11 +5,27 @@ use std::collections::BTreeSet;
 use std::rc::Rc;
 
 use super::model::{Model, unprinted_file_docs};
-use super::{Checker, Cx, EventTy, Site, TextMap};
+use super::{Checker, Cx, EventTy, LocalKind, Site, TextMap};
 use crate::syntax::document::Package;
 use crate::syntax::node::{Node, expr};
 use crate::types::Type;
 use crate::value::Value;
+
+/// Facts and lexical locals introduced by an unfinished expression.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(crate) struct EditorScope {
+    pub guards: Vec<(Value, bool)>,
+    pub locals: Vec<(Rc<str>, Type)>,
+}
+
+impl EditorScope {
+    pub fn push(&mut self, guard: (Value, bool)) {
+        self.guards.push(guard);
+    }
+    pub fn pop(&mut self) {
+        self.guards.pop();
+    }
+}
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct EditorRead {
@@ -24,17 +40,18 @@ pub(crate) struct EditorRead {
 pub(crate) struct EditorMember {
     pub value: Value,
     pub read: Option<EditorRead>,
+    pub callable: bool,
 }
 
 fn in_scope<R>(
     package: &Package,
     identity: &str,
     key: Option<&str>,
-    guards: &[(Value, bool)],
+    scope: &EditorScope,
     action: impl FnOnce(&mut Checker<'_>, &Cx, &Model<'_>, Site) -> R,
 ) -> Option<R> {
     let types = super::package_types(package);
-    in_scope_with_types(package, &types, identity, key, guards, action)
+    in_scope_with_types(package, &types, identity, key, scope, action)
 }
 
 fn in_scope_with_types<R>(
@@ -42,7 +59,7 @@ fn in_scope_with_types<R>(
     types: &super::PackageTypes,
     identity: &str,
     key: Option<&str>,
-    guards: &[(Value, bool)],
+    scope: &EditorScope,
     action: impl FnOnce(&mut Checker<'_>, &Cx, &Model<'_>, Site) -> R,
 ) -> Option<R> {
     let docs = unprinted_file_docs(package.clone());
@@ -67,7 +84,10 @@ fn in_scope_with_types<R>(
     if checker.out.iter().any(crate::diag::Diagnostic::is_error) {
         return None;
     }
-    for (guard, positive) in guards {
+    for (name, ty) in &scope.locals {
+        checker.push_local(name.clone(), ty.clone(), LocalKind::Lambda, false);
+    }
+    for (guard, positive) in &scope.guards {
         let facts = checker.facts(guard, &cx);
         cx = cx.with_facts(if *positive { &facts.pos } else { &facts.neg });
     }
@@ -92,12 +112,13 @@ pub(crate) fn editor_reads_for(
     package: &Package,
     identity: &str,
     key: Option<&str>,
-    guards: &[(Value, bool)],
+    scope: &EditorScope,
 ) -> Vec<EditorRead> {
-    in_scope(package, identity, key, guards, |checker, cx, model, site| {
+    in_scope(package, identity, key, scope, |checker, cx, model, site| {
         let Some(tree) = model.tree(site.tree) else { return Vec::new() };
         let mut seen = BTreeSet::new();
-        let mut names = Vec::new();
+        let mut names: Vec<_> = scope.locals.iter().rev().map(|(name, _)| name.clone()).collect();
+        seen.extend(names.iter().cloned());
         for id in tree.chain(site.thing) {
             let Some(thing) = tree.info(id) else { continue };
             if let Some(each) = &thing.each {
@@ -129,11 +150,11 @@ pub(crate) fn editor_read_roots(
     package: &Package,
     identity: &str,
     key: &str,
-    guards: &[(Value, bool)],
+    scope: &EditorScope,
 ) -> Vec<EditorRead> {
-    let mut roots = editor_reads_for(package, identity, Some(key), guards);
+    let mut roots = editor_reads_for(package, identity, Some(key), scope);
     roots.extend(
-        in_scope(package, identity, Some(key), guards, |checker, cx, model, site| {
+        in_scope(package, identity, Some(key), scope, |checker, cx, model, site| {
             let mut values = vec![expr(Node::SelfRef), expr(Node::Parent), expr(Node::Event)];
             if let Some(tree) = model.tree(site.tree) {
                 values.extend(tree.things.iter().map(|thing| {
@@ -151,10 +172,10 @@ pub(crate) fn editor_infer(
     package: &Package,
     identity: &str,
     key: &str,
-    guards: &[(Value, bool)],
+    scope: &EditorScope,
     value: &Value,
 ) -> Option<EditorRead> {
-    in_scope(package, identity, Some(key), guards, |checker, cx, _, _| read(checker, cx, value.clone()))
+    in_scope(package, identity, Some(key), scope, |checker, cx, _, _| read(checker, cx, value.clone()))
         .flatten()
 }
 
@@ -162,10 +183,10 @@ pub(crate) fn editor_read_members(
     package: &Package,
     identity: &str,
     key: &str,
-    guards: &[(Value, bool)],
+    scope: &EditorScope,
     value: &Value,
 ) -> Vec<EditorMember> {
-    in_scope(package, identity, Some(key), guards, |checker, cx, _, _| {
+    in_scope(package, identity, Some(key), scope, |checker, cx, _, _| {
         let mut base = value;
         let mut segments = Vec::new();
         while let Some(Node::Member { target, name }) = base.as_node() {
@@ -182,10 +203,13 @@ pub(crate) fn editor_read_members(
                 .map(|entry| {
                     let value = expr(Node::Member { target: value.clone(), name: entry.name().into() });
                     let read = read(checker, cx, value.clone());
-                    EditorMember { value, read }
+                    {
+                        let callable = callable(checker, cx, &value);
+                        EditorMember { value, read, callable }
+                    }
                 })
                 .filter(|m| {
-                    m.read.is_some() || {
+                    m.read.is_some() || m.callable || {
                         let Some(Node::Member { name, .. }) = m.value.as_node() else { return false };
                         let child = if path.is_empty() { name.to_string() } else { format!("{path}.{name}") };
                         crate::schema::children(&child).next().is_some()
@@ -194,23 +218,35 @@ pub(crate) fn editor_read_members(
                 .collect();
         }
         let Some(current) = read(checker, cx, value.clone()) else { return Vec::new() };
-        let names: Vec<Rc<str>> = match checker.expand(&current.ty.non_optional()) {
-            Type::Record(fields) => fields.iter().map(|field| field.name.clone()).collect(),
-            Type::Source(_) => ["value", "status", "error", "more", "reloading", "paging"]
-                .into_iter()
-                .map(Rc::from)
-                .collect(),
-            Type::Handle(_) => {
-                ["id", "status", "progress", "result", "last", "error"].into_iter().map(Rc::from).collect()
+        let names: Vec<Rc<str>> = if matches!(value.as_node(), Some(Node::Event)) {
+            match &cx.event {
+                EventTy::Fields(fields) => fields.iter().map(|(name, _)| name.clone()).collect(),
+                _ => Vec::new(),
             }
-            Type::File => ["name", "type", "size", "image"].into_iter().map(Rc::from).collect(),
-            _ => return Vec::new(),
+        } else {
+            match checker.expand(&current.ty.non_optional()) {
+                Type::Record(fields) => fields.iter().map(|field| field.name.clone()).collect(),
+                Type::Source(_) => ["value", "status", "error", "more", "reloading", "paging"]
+                    .into_iter()
+                    .map(Rc::from)
+                    .collect(),
+                Type::Handle(_) => ["id", "status", "progress", "result", "last", "error"]
+                    .into_iter()
+                    .map(Rc::from)
+                    .collect(),
+                Type::File => ["name", "type", "size", "image"].into_iter().map(Rc::from).collect(),
+                _ => return Vec::new(),
+            }
         };
         names
             .into_iter()
             .filter_map(|name| {
                 let value = expr(Node::Member { target: value.clone(), name });
-                read(checker, cx, value.clone()).map(|read| EditorMember { value, read: Some(read) })
+                {
+                    let callable = callable(checker, cx, &value);
+                    let read = read(checker, cx, value.clone());
+                    (callable || read.is_some()).then_some(EditorMember { value, read, callable })
+                }
             })
             .collect()
     })
@@ -225,11 +261,11 @@ pub(crate) fn editor_expression_valid(
     types: &super::PackageTypes,
     identity: &str,
     key: &str,
-    guards: &[(Value, bool)],
+    scope: &EditorScope,
     value: &Value,
     expected: (&Type, bool),
 ) -> bool {
-    in_scope_with_types(package, types, identity, Some(key), guards, |checker, cx, _, _| {
+    in_scope_with_types(package, types, identity, Some(key), scope, |checker, cx, _, _| {
         if expected.1 {
             checker.test(value, cx);
         } else {
@@ -245,11 +281,112 @@ pub(crate) fn editor_infer_with_types(
     types: &super::PackageTypes,
     identity: &str,
     key: &str,
-    guards: &[(Value, bool)],
+    scope: &EditorScope,
     value: &Value,
 ) -> Option<EditorRead> {
-    in_scope_with_types(package, types, identity, Some(key), guards, |checker, cx, _, _| {
+    in_scope_with_types(package, types, identity, Some(key), scope, |checker, cx, _, _| {
         read(checker, cx, value.clone())
     })
     .flatten()
+}
+
+fn callable(checker: &mut Checker<'_>, cx: &Cx, value: &Value) -> bool {
+    checker.out.clear();
+    let result = matches!(checker.read(value, cx), super::expr::Read::Call { .. });
+    result && !checker.out.iter().any(crate::diag::Diagnostic::is_error)
+}
+
+pub(crate) fn editor_lambda_names(
+    package: &Package,
+    types: &super::PackageTypes,
+    identity: &str,
+    key: &str,
+    scope: &EditorScope,
+    indexed: bool,
+) -> Vec<Rc<str>> {
+    in_scope_with_types(package, types, identity, Some(key), scope, |checker, cx, _, _| {
+        for n in 1.. {
+            let names: Vec<Rc<str>> = if indexed {
+                vec![format!("x{n}").into(), format!("i{n}").into()]
+            } else {
+                vec![format!("x{n}").into()]
+            };
+            if names.iter().all(|name| !checker.visible(name, cx)) {
+                return names;
+            }
+        }
+        unreachable!()
+    })
+    .unwrap_or_default()
+}
+
+pub(crate) fn editor_call_parameters(
+    package: &Package,
+    types: &super::PackageTypes,
+    identity: &str,
+    key: &str,
+    scope: &EditorScope,
+    call: &Value,
+) -> super::calls::CallParameters {
+    in_scope_with_types(package, types, identity, Some(key), scope, |checker, cx, _, _| {
+        let (overloads, args, tree) = match call.as_node() {
+            Some(Node::Call { function, args }) => {
+                let Some(entry) = crate::schema::function(function) else { return Default::default() };
+                let Some(overloads) = entry.ty.and_then(super::sig::signatures) else {
+                    return Default::default();
+                };
+                (overloads, args, entry.path.starts_with("logic.functions.data.tree-"))
+            }
+            Some(Node::Apply { target, args }) => {
+                let super::expr::Read::Call { overloads, .. } = checker.read(target, cx) else {
+                    return Default::default();
+                };
+                if checker.out.iter().any(crate::diag::Diagnostic::is_error) {
+                    return Default::default();
+                }
+                (overloads, args, false)
+            }
+            _ => return Default::default(),
+        };
+        checker.call_parameters(&overloads, args, tree, cx)
+    })
+    .unwrap_or_default()
+}
+
+/// A call's known result type can rule out an impossible surrounding
+/// expression before enumerating its arguments. The typed local is only
+/// a checker witness; it never becomes a source value or draft step.
+pub(crate) fn editor_result_fits(
+    package: &Package,
+    types: &super::PackageTypes,
+    identity: &str,
+    key: &str,
+    result: &Type,
+    build: impl FnOnce(Value) -> Value,
+) -> bool {
+    in_scope_with_types(
+        package,
+        types,
+        identity,
+        Some(key),
+        &EditorScope::default(),
+        |checker, cx, _, site| {
+            let mut n = 1;
+            let name: Rc<str> = loop {
+                let name = format!("result-check{n}");
+                if !checker.visible(&name, cx) {
+                    break name.into();
+                }
+                n += 1;
+            };
+            checker.push_local(name.clone(), result.clone(), LocalKind::Lambda, false);
+            let value = build(expr(Node::Var { name }));
+            checker.property(key, &crate::syntax::document::Member::new(value), Some(site));
+            // A surrounding call may still lack required arguments. Its type
+            // errors are inconclusive until those arguments are authored.
+            checker.out.iter().any(|d| d.code == "D2601")
+                || !checker.out.iter().any(|d| d.is_error() && d.code != "D6203")
+        },
+    )
+    .unwrap_or(true)
 }

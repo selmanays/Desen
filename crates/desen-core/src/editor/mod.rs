@@ -49,7 +49,7 @@ pub use actions::ActionForm;
 pub use bridge::{
     begin_value, choose_value, complete_editor_input, editor_options, finish_value, value_options,
 };
-pub use builder::{ValueDraft, ValueForm};
+pub use builder::{Callable, ValueDraft, ValueForm};
 pub use cover::constant as cover_constant;
 pub use facet::{Input, InputKind};
 pub use run::run_command;
@@ -367,6 +367,7 @@ pub enum Pick {
     Value(Value),
     /// Descends through an expression receiver without writing it.
     Read(Value),
+    Call(Callable),
     Form(ValueForm),
     Field(String),
     AddItem,

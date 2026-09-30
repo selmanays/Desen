@@ -16,6 +16,14 @@ use crate::syntax::node::Node;
 use crate::types::{Field, Type};
 use crate::value::Value;
 
+#[derive(Debug, Default)]
+pub(crate) struct CallParameters {
+    pub next: Vec<SigType>,
+    pub results: Vec<Type>,
+    pub finish: bool,
+    pub extent: usize,
+}
+
 /// Type variable bindings of one call.
 #[derive(Debug, Default, Clone)]
 struct Vars {
@@ -166,7 +174,7 @@ impl<'a> Checker<'a> {
                         }
                     }
                 }
-                let ty = self.finish_call(at, overload, args, &arg_types, vars, args_unresolved, cx);
+                let ty = self.finish_call(overload, args, &arg_types, vars, args_unresolved, cx);
                 // The run chooses a form the unknown argument leaves open.
                 let chosen = others.is_empty().then_some(form);
                 return (ty, chosen, depends || others.contains(&true));
@@ -299,18 +307,28 @@ impl<'a> Checker<'a> {
 
     /// Checks the chosen overload's arguments for real and types the result.
     /// `args_unresolved` says the plain arguments met an unresolved node.
-    #[allow(clippy::too_many_arguments)]
     fn finish_call(
         &mut self,
-        at: &Value,
+        overload: &Overload,
+        args: &[Value],
+        arg_types: &[Option<Type>],
+        vars: Vars,
+        args_unresolved: bool,
+        cx: &Cx,
+    ) -> Type {
+        let vars = self.check_call_args(overload, args, arg_types, vars, args_unresolved, cx);
+        subst(&overload.result, &vars)
+    }
+
+    fn check_call_args(
+        &mut self,
         overload: &Overload,
         args: &[Value],
         arg_types: &[Option<Type>],
         mut vars: Vars,
         args_unresolved: bool,
         cx: &Cx,
-    ) -> Type {
-        let _ = at;
+    ) -> Vars {
         for (i, arg) in args.iter().enumerate() {
             let Some(param) = overload.param(i) else { continue };
             match &param.ty {
@@ -343,13 +361,79 @@ impl<'a> Checker<'a> {
                         cx,
                     );
                     if want.is_none() {
-                        self.bind(result, &got, &mut vars, 0);
+                        if self.bind(result, &got, &mut vars, 0) {
+                            self.fit(&got, &subst(result, &vars), body);
+                        } else {
+                            self.report(
+                                "D2601",
+                                format!(
+                                    "The lambda result `{got}` cannot bind its call's result type variables."
+                                ),
+                                At::Value(body),
+                            );
+                        }
                     }
                 }
                 SigType::Lit(_) => {}
             }
         }
-        subst(&overload.result, &vars)
+        vars
+    }
+
+    /// Uses the same overload binding and argument checks for an authored
+    /// prefix. No overload is selected ahead of the completed source call.
+    pub(super) fn call_parameters(
+        &mut self,
+        overloads: &[Overload],
+        args: &[Value],
+        tree: bool,
+        cx: &Cx,
+    ) -> CallParameters {
+        self.out.clear();
+        let before = self.unresolved;
+        let arg_types: Vec<_> = args
+            .iter()
+            .map(|a| {
+                if is_lambda(a) || matches!(a, Value::Symbol(_)) {
+                    None
+                } else {
+                    Some(self.expr(a, None, cx))
+                }
+            })
+            .collect();
+        if self.out.iter().any(crate::diag::Diagnostic::is_error) {
+            return CallParameters::default();
+        }
+        let args_unresolved = self.unresolved != before;
+        let mut out = CallParameters::default();
+        for overload in overloads {
+            self.out.clear();
+            let Some(vars) = self.try_overload(overload, args, &arg_types, tree, &mut false, cx) else {
+                continue;
+            };
+            let vars = self.check_call_args(overload, args, &arg_types, vars, args_unresolved, cx);
+            if self.out.iter().any(crate::diag::Diagnostic::is_error) {
+                continue;
+            }
+            out.results.push(subst(&overload.result, &vars));
+            out.finish |= overload.accepts_count(args.len());
+            out.extent = out.extent.max(overload.params.len());
+            if let Some(param) = overload.param(args.len()) {
+                let ty = match &param.ty {
+                    SigType::Plain(ty) => SigType::Plain(subst(ty, &vars)),
+                    SigType::Lit(name) => SigType::Lit(name.clone()),
+                    SigType::Func { param, result, optional } => SigType::Func {
+                        param: subst(param, &vars),
+                        result: subst(result, &vars),
+                        optional: *optional,
+                    },
+                };
+                if !out.next.contains(&ty) {
+                    out.next.push(ty);
+                }
+            }
+        }
+        out
     }
 
     /// Checks a lambda with parameter types; returns its body's type.
@@ -412,7 +496,7 @@ impl<'a> Checker<'a> {
                     Some(arg.clone())
                 }
                 ("N", false) => {
-                    let arg = arg.non_optional();
+                    let Some(arg) = arg.non_optional_in(self.types) else { return false };
                     if !is_numeric(&arg) {
                         return false;
                     }
@@ -425,7 +509,7 @@ impl<'a> Checker<'a> {
                     }
                 }
                 ("M", _) => {
-                    let arg = arg.non_optional();
+                    let Some(arg) = arg.non_optional_in(self.types) else { return false };
                     if !matches!(arg, Type::Number | Type::Duration | Type::Angle) {
                         return false;
                     }

@@ -206,6 +206,16 @@ fn choice_value(choice: &Choice) -> Value {
             value = v.clone();
             "value"
         }
+        Pick::Call(callable) => match callable {
+            super::Callable::Function(function) => {
+                name = Value::text(function);
+                "function"
+            }
+            super::Callable::Read(v) => {
+                value = v.clone();
+                "call-read"
+            }
+        },
         Pick::Read(v) => {
             value = v.clone();
             "read"
@@ -215,6 +225,9 @@ fn choice_value(choice: &Choice) -> Value {
                 "kind",
                 Value::text(match f {
                     ValueForm::Read => "read",
+                    ValueForm::Call => "call",
+                    ValueForm::Lambda => "lambda",
+                    ValueForm::IndexedLambda => "indexed-lambda",
                     ValueForm::Unary(operator) => match operator {
                         crate::syntax::node::UnaryOp::Minus => "unary-minus",
                         crate::syntax::node::UnaryOp::Not => "unary-not",

@@ -539,7 +539,7 @@ fn boolean(ty: &Type, env: &dyn TypeEnv, depth: u32) -> bool {
 }
 
 /// Whether `value` is a literal of the input's kind.
-fn fits(kind: InputKind, value: &Value) -> bool {
+pub(super) fn fits(kind: InputKind, value: &Value) -> bool {
     matches!(
         (kind, value),
         (InputKind::Number, Value::Number(_))

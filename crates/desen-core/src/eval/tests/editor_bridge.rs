@@ -474,3 +474,53 @@ fn an_authored_consumer_replays_operator_drafts_before_running_their_result() {
     assert_eq!(runtime.state(&mut host, root, "count"), Some(Value::Number(-1.0)));
     assert!(runtime.take_diagnostics().is_empty());
 }
+
+#[test]
+fn an_authored_consumer_replays_call_and_lambda_drafts_before_running_their_result() {
+    let files = vec![
+        ("package.dsn".into(), b"desen 1\n\npackage test/calls-consumer\n  version: \"0.0.0\"\n  engine: \"1.0\"\n  entry: consumer\n".to_vec()),
+        ("pages/consumer.dsn".into(), include_bytes!("fixtures/editor-calls.dsn").to_vec()),
+    ];
+    let (package, diagnostics) = crate::check::check_files(&files);
+    assert!(!diagnostics.iter().any(|d| d.is_error()), "{diagnostics:#?}");
+    use crate::runtime::{Event, LaunchOptions, NoHost, Payload, Runtime, TaskKind};
+    let mut consumer = Runtime::new(&package.unwrap()).unwrap();
+    let mut host = NoHost;
+    consumer.launch(&mut host, LaunchOptions::headless(7, 0.0));
+    assert!(consumer.take_diagnostics().is_empty());
+    let root = consumer.find("screens/consumer.dsn#consumer").unwrap();
+    assert_eq!(consumer.state(&mut host, root, "refusal"), Some(Value::None));
+    let edited = consumer.state(&mut host, root, "edited").unwrap();
+    let written = written_value(&edited).unwrap();
+    let target = &written.package.pages["home"].trees[0].things[1];
+    assert_eq!(
+        crate::syntax::format_value(
+            "interaction.pointer.click",
+            &target.property("interaction.pointer.click").unwrap().value,
+            true
+        )
+        .unwrap(),
+        "set $items = map($items, $x2 -> $x2 + 1)"
+    );
+    let mut runtime = Runtime::new(&written.package).unwrap();
+    runtime.launch(&mut host, LaunchOptions::headless(7, 0.0));
+    let root = runtime.find("screens/home.dsn#home").unwrap();
+    assert_eq!(
+        runtime.state(&mut host, root, "items"),
+        Some(Value::list(vec![Value::Number(1.0), Value::Number(2.0)]))
+    );
+    let target = runtime.find("screens/home.dsn#home/target").unwrap();
+    runtime.dispatch_event(
+        &mut host,
+        TaskKind::Input { activation: true },
+        1.0,
+        target,
+        &Event::ontology("interaction.pointer.click").unwrap(),
+        &Payload::none(),
+    );
+    assert_eq!(
+        runtime.state(&mut host, root, "items"),
+        Some(Value::list(vec![Value::Number(2.0), Value::Number(3.0)]))
+    );
+    assert!(runtime.take_diagnostics().is_empty());
+}

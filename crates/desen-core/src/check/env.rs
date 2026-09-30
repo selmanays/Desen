@@ -165,7 +165,7 @@ const ENGINE_TYPE_TEXTS: &[(&str, &str)] = &[
     ("EditorForm", "{ kind: text }"),
     (
         "EditorChoice",
-        "{ label: text, kind: command | page | selection | placement | level | line | value | read | form | field \
+        "{ label: text, kind: command | page | selection | placement | level | line | value | read | function | call-read | form | field \
          | add-item | finish | input | target | name | create-kind | entry, \
          command: (open | select | add | set | remove | move | delete | create | rename | place | set-entry)?, \
          target: text?, placement: { at: area | inside | before | after, target: text }?, level: EditorLevel?, \

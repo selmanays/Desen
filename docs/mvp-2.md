@@ -1,6 +1,6 @@
 # MVP 2: İlk uygulama denemesi
 
-Son güncelleme: 2026-09-30 · Durum: S0, A1 (web), A2, A3 ve B1a tamam. B1b'nin record, list, koşul, okuma, state action ve operatör çekirdeği hazır; Desen function köprüsü aynı seçenek/taslak API’sini açıyor. Diğer ifade/action türleri ve insan arayüzü sırada. macOS'un HTTP gönderimi ayrı bir adım. Arayüz kontrolleri aynı genel seçenek modelinden beslenecek.
+Son güncelleme: 2026-09-30 · Durum: S0, A1 (web), A2, A3 ve B1a tamam. B1b'nin record, list, koşul, okuma, state action, operatör ve çağrı/lambda çekirdeği hazır; Desen function köprüsü aynı seçenek/taslak API’sini açıyor. Diğer ifade/action türleri ve insan arayüzü sırada. macOS'un HTTP gönderimi ayrı bir adım. Arayüz kontrolleri aynı genel seçenek modelinden beslenecek.
 
 İlk MVP'de Desen diliyle yazılmış bir editörün çalıştığı gösterildi; kendini kurma ölçütü [mvp.md](mvp.md)'dedir. MVP 2 vizyonun henüz kanıtlanmamış iki iddiasını ayrı ayrı ölçer ([founder-questions.md](founder-questions.md)):
 
@@ -15,9 +15,11 @@ Ayrıntılı İngilizce plan ve inceleme yerel `.work/trial-*.md` dosyalarındad
 
 **B1b başlangıcı:** Taslak güncel tabana uyarlandı. Tipli record alanları, list elemanları, iç içe koşullar ve görünen lexical okumalar aynı komut modelinden seçilir. Tasarım hiçbir ara adımda değişmez; bütün parçalar tamamlandığında tek `set` uygulanır. Tamamlanabilirlik için kullanılan özel tanıklar tasarıma değer yazmaz. Bu aşama bütün B1b veya insan arayüzü kabulü değildir.
 
-**B1b okumalar:** Record alanları, `self`/`parent`/`@thing` capability ağacı ve handler'ın gerçek `event` alanları aynı checker kapsamında seçilir. Koşulun olumlu/olumsuz dalı kendi narrowing olgularını taşır. Navigasyon receiver'ı tasarıma yazılmaz; yalnız terminal seçim yazılır. Optional boolean okumaları test yerine doğrudan sunulmaz. İndeks, çağrı ve declaration kurma sonraki aşamalardır.
+**B1b okumalar:** Record alanları, `self`/`parent`/`@thing` capability ağacı ve handler'ın gerçek `event` alanları aynı checker kapsamında seçilir. Koşulun olumlu/olumsuz dalı kendi narrowing olgularını taşır. Navigasyon receiver'ı tasarıma yazılmaz; yalnız terminal seçim yazılır. Optional boolean okumaları test yerine doğrudan sunulmaz. Çağrılar aşağıdaki dilimde eklendi; indeks ve declaration kurma sonraki aşamalardır.
 
-**B1b operatörler:** Unary ve binary ifadeler aynı seçenek/taslak API’sinde kurulur. Operandlar gerçek checker ile sınanır; `and` ve `or` sağ tarafı kendi narrowing olgularını taşır. Operatörler Desen function köprüsünden de seçilebilir. Function çağrıları, lambda’lar, declaration/repeat/key kurucuları ve kalan action biçimleri sürüyor; B2 ve insan arayüzü kabulü henüz tamam değil.
+**B1b operatörler:** Unary ve binary ifadeler aynı seçenek/taslak API’sinde kurulur. Operandlar gerçek checker ile sınanır; `and` ve `or` sağ tarafı kendi narrowing olgularını taşır. Operatörler Desen function köprüsünden de seçilebilir. Declaration/repeat/key kurucuları ve kalan action biçimleri sürüyor; B2 ve insan arayüzü kabulü henüz tamam değil.
+
+**B1b çağrılar:** Library function’ları ve callable capability/event okumaları aynı taslakta konumsal argümanlarla kurulur. Argümanlar gerçek overload denetiminden, lambda gövdesi gerçek kapsam ve tip çıkarımından geçer. Parametre adları §8.6’ya göre `x<n>`/`i<n>` üretilir; imza default’ları kaynağa yazılmaz. Desen tüketicisi aynı köprüden çağrı ve lambda kurup çıkan tasarımı çalıştırır. Bu dilim B2’nin Tasks 21 satırını, ikinci ekranını veya insan arayüzü kabulünü tamamlamaz.
 
 ## Deneme uygulaması: Tasks
 
@@ -93,7 +95,7 @@ A ve B yolları birbirinden bağımsızdır ve paralel yürüyebilir. A yolu, pe
 
 ## Riskler
 
-- **Asıl zorluk uygulama değil.** Engine'de contract runtime'ı yok ve henüz bir seçenek modeli yok; sürenin çoğu bunlara gider.
+- **Asıl zorluk uygulama değil.** A ve B’nin kalan runtime/kurucu davranışları ile kabul kanıtları işin çoğunu oluşturur.
 - **Seçerek kurmanın bir tasarımcıya zor gelme ihtimali.** Bu yüzden H0, H aşamalarından önce gelir.
 - **Performans işiyle aynı dosyalar.** Sıra buna göre kurulur.
 - **Gerçek zamanlı kontrol olmadan sunulan seçenekler çıkmaza düşebilir.** B1b her seçeneğin tamamlanabilir olmasını ister; olmayanlar sayılır ve raporlanır.
