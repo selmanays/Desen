@@ -1035,7 +1035,7 @@ impl Checker<'_> {
     pub fn test_type(&mut self, value: &Value, cx: &Cx) -> Type {
         let ty = self.expr(value, None, cx);
         if self.completion_probe
-            && let Some(results) = self.partial_test_results(value, cx)
+            && let Some(results) = self.partial_arithmetic_value_results(value, cx)
             && results.iter().all(|result| Self::test_type_error(result).is_some())
         {
             self.report(
@@ -1061,9 +1061,9 @@ impl Checker<'_> {
         }
     }
 
-    /// A partial arithmetic test uses the same result domain as an expected
-    /// value probe, but applies the test rule to each possible result.
-    fn partial_test_results(&mut self, value: &Value, cx: &Cx) -> Option<Vec<Type>> {
+    /// Possible results of a partial arithmetic expression, shared by
+    /// probes for tests and equality as well as expected-value checks.
+    fn partial_arithmetic_value_results(&mut self, value: &Value, cx: &Cx) -> Option<Vec<Type>> {
         let Node::Binary { operator, left, right } = value.as_node()? else { return None };
         if !matches!(operator, BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul | BinaryOp::Div) {
             return None;
@@ -1430,6 +1430,22 @@ impl Checker<'_> {
                 );
             }
             return;
+        }
+        if self.completion_probe {
+            let first = self.partial_arithmetic_value_results(first, cx);
+            let second = self.partial_arithmetic_value_results(second, cx);
+            if first.is_some() || second.is_some() {
+                let first = first.unwrap_or_else(|| vec![a.clone()]);
+                let second = second.unwrap_or_else(|| vec![b.clone()]);
+                if !first.iter().any(|a| second.iter().any(|b| self.overlaps(a, b))) {
+                    self.report(
+                        "D2502",
+                        "No completion of these arithmetic expressions can hold the same value.",
+                        At::Value(right),
+                    );
+                    return;
+                }
+            }
         }
         if !self.overlaps(&a, &b) {
             let hint = if (a.non_optional() == Type::Text

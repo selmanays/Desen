@@ -337,3 +337,38 @@ fn partial_arithmetic_tests_use_the_real_possible_results() {
     let codes: Vec<_> = errors.list().iter().filter(|d| d.is_error()).map(|d| d.code).collect();
     assert_eq!(codes, ["D6203"], "ordinary source checking retains unresolved-node diagnostics");
 }
+
+#[test]
+fn partial_arithmetic_equality_uses_the_real_overlap_relation() {
+    let (editor, draft, _) = fixture();
+    crate::check::with_editor_context(editor.document(), |types| {
+        let fits = |known: &Type, compared: Value, operator: BinaryOp, reverse: bool| {
+            crate::check::editor_result_fits(
+                types,
+                &draft.line().thing.identity(),
+                "existence.visible",
+                &EditorScope::default(),
+                known,
+                |value| {
+                    let arithmetic = expr(Node::Binary { operator, left: value, right: hole() });
+                    let (left, right) = if reverse { (arithmetic, compared) } else { (compared, arithmetic) };
+                    expr(Node::Binary { operator: BinaryOp::Ne, left, right })
+                },
+            )
+        };
+        for reverse in [false, true] {
+            assert!(!fits(&Type::Number, Value::text("text"), BinaryOp::Add, reverse));
+            assert!(!fits(&Type::Time, Value::text("text"), BinaryOp::Sub, reverse));
+            assert!(fits(&Type::Number, Value::Number(0.0), BinaryOp::Add, reverse));
+            assert!(fits(&Type::Number, Value::text("text"), BinaryOp::Div, reverse));
+            assert!(fits(&Type::Any, Value::text("text"), BinaryOp::Add, reverse));
+            assert!(fits(&Type::list(Type::Number), Value::list(Vec::new()), BinaryOp::Add, reverse));
+        }
+    });
+    let source = crate::syntax::parse_value("existence.visible", "\"text\" != (0 + ?)").unwrap();
+    let mut edit = crate::editor::tree::Edit::new(editor.document());
+    edit.run(&Command::Set(LineRef::new(&draft.line().thing, "existence.visible"), source)).unwrap();
+    let errors = crate::editor::validity::Errors::of(&edit.document);
+    assert!(errors.list().iter().any(|error| error.code == "D6203"));
+    assert!(errors.list().iter().all(|error| error.code == "D6203"), "{:?}", errors.list());
+}
