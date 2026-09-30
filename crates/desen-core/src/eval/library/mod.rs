@@ -288,7 +288,11 @@ pub(crate) fn call(ev: &mut Eval<'_>, node: &Node, name: &str, args: &[Arg<'_>])
         | "begin-value"
         | "value-options"
         | "choose-value"
-        | "finish-value" => document::call(ev, &a),
+        | "finish-value"
+        | "begin-key"
+        | "key-options"
+        | "choose-key"
+        | "finish-key" => document::call(ev, &a),
         _ if UNIMPLEMENTED.contains(&name) => return Err(EvalError::not_implemented(&function(name))),
         _ => return Err(EvalError::new("D2602", format!("There is no function `{name}`."))),
     }?;

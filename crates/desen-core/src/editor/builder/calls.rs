@@ -232,6 +232,7 @@ pub(super) fn result_fits_with(
         }
         match &root {
             Part::Repeat(repeat) => repeat.checking_value(),
+            Part::Key(key) => key.expression(),
             _ => root.value(),
         }
     })

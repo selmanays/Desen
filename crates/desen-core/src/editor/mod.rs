@@ -18,8 +18,9 @@
 //! Draft choices do not write the document; [`Editor::finish_value`]
 //! returns its completed `set` command. Handler drafts also build state
 //! writes, action lists, if/match control flow, named contract invocations
-//! and reloads of declared sources. Further actions, declarations and
-//! key construction remain later stages. The selection is a
+//! and reloads of declared sources. Key drafts construct filters, custom
+//! events, listener targets, handle subscriptions and trigger expressions.
+//! Further action and declaration forms remain later stages. The selection is a
 //! document thing: canvas nodes come with `expand` (08 §9).
 //!
 //! A design that is an editor runs these commands through the language's
@@ -50,9 +51,10 @@ use crate::value::Value;
 
 pub use actions::ActionForm;
 pub use bridge::{
-    begin_value, choose_value, complete_editor_input, editor_options, finish_value, value_options,
+    begin_key, begin_value, choose_key, choose_value, complete_editor_input, editor_options, finish_key,
+    finish_value, key_options, value_options,
 };
-pub use builder::{Callable, MatchPatternForm, ValueDraft, ValueForm};
+pub use builder::{Callable, KeyDraft, MatchPatternForm, ValueDraft, ValueForm};
 pub use cover::constant as cover_constant;
 pub use facet::{Input, InputKind};
 pub use run::run_command;
@@ -343,6 +345,7 @@ pub enum Query {
     SetValue(LineRef),
     /// The first unresolved structural part of a line-bound value draft.
     ValuePart(ValueDraft),
+    KeyPart(KeyDraft),
     RemoveTarget,
     MoveTarget,
     MovePlacement(ThingRef),
@@ -367,6 +370,7 @@ pub enum Pick {
     /// Descends one level of the property tree.
     Level(Level),
     Line(LineRef),
+    Handler(String),
     Value(Value),
     /// Descends through an expression receiver without writing it.
     Read(Value),

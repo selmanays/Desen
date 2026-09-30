@@ -326,7 +326,11 @@ pub(super) fn call(ev: &mut Eval<'_>, a: &Args<'_, '_>) -> EvalResult<Value> {
         | "begin-value"
         | "value-options"
         | "choose-value"
-        | "finish-value" => {
+        | "finish-value"
+        | "begin-key"
+        | "key-options"
+        | "choose-key"
+        | "finish-key" => {
             let (result, bytes) = match a.name {
                 "editor-options" => {
                     a.arity(2, 4)?;
@@ -342,6 +346,22 @@ pub(super) fn call(ev: &mut Eval<'_>, a: &Args<'_, '_>) -> EvalResult<Value> {
                         a.optional(4)?,
                         a.optional(5)?,
                     )?
+                }
+                "begin-key" => {
+                    a.arity(3, 3)?;
+                    crate::editor::begin_key(a.value(0)?, a.text(1)?, a.text(2)?)?
+                }
+                "key-options" => {
+                    a.arity(2, 2)?;
+                    crate::editor::key_options(a.value(0)?, a.value(1)?)?
+                }
+                "choose-key" => {
+                    a.arity(3, 4)?;
+                    crate::editor::choose_key(a.value(0)?, a.value(1)?, a.value(2)?, a.optional(3)?)?
+                }
+                "finish-key" => {
+                    a.arity(2, 2)?;
+                    crate::editor::finish_key(a.value(0)?, a.value(1)?)?
                 }
                 "begin-value" => {
                     a.arity(2, 2)?;

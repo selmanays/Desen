@@ -4,6 +4,7 @@
 mod command;
 mod editor_bridge;
 mod editor_fonts;
+mod editor_keys;
 mod editor_open_records;
 mod editor_repeat;
 mod examples;

@@ -603,7 +603,7 @@ pub(crate) fn samples(input: &Input) -> Vec<Value> {
         InputKind::Angle => &["0deg", "90deg"],
         InputKind::Color => &["#000000", "#FFFFFF"],
         InputKind::Fraction => &["1fr", "2fr"],
-        InputKind::Text => &["\"Text\"", "\"\""],
+        InputKind::Text => &["\"Text\"", "\"\"", "\"a\""],
         InputKind::Name => &[],
     };
     let mut out: Vec<Value> = Vec::new();

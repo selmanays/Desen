@@ -165,7 +165,7 @@ const ENGINE_TYPE_TEXTS: &[(&str, &str)] = &[
     ("EditorForm", "{ kind: text }"),
     (
         "EditorChoice",
-        "{ label: text, kind: command | page | selection | placement | level | line | value | read | function | call-read | contract-action | form | field \
+        "{ label: text, kind: command | page | selection | placement | level | line | handler | value | read | function | call-read | contract-action | form | field \
          | add-item | finish | input | target | name | create-kind | entry, \
          command: (open | select | add | set | remove | move | delete | create | rename | place | set-entry)?, \
          target: text?, placement: { at: area | inside | before | after, target: text }?, level: EditorLevel?, \
@@ -173,12 +173,13 @@ const ENGINE_TYPE_TEXTS: &[(&str, &str)] = &[
     ),
     ("ValueStep", "{ choice: EditorChoice, input: text? }"),
     ("ValueDraft", "{ baseline: Package, target: text, source: any, steps: list<ValueStep> }"),
+    ("KeyDraft", "{ baseline: Package, target: text, handler: text, source: any, steps: list<ValueStep> }"),
     (
         "EditorQuery",
-        "{ kind: command | open-page | select-target | add-placement | set-target | set-value | value-part \
+        "{ kind: command | open-page | select-target | add-placement | set-target | set-value | value-part | key-part \
          | remove-target | move-target | move-placement | delete-target | rename-target | rename-name \
          | create-kind | create-name | place-target | place-x | place-y | set-entry-target, \
-         target: text?, level: EditorLevel?, create: (page | template)?, draft: ValueDraft? }",
+         target: text?, level: EditorLevel?, create: (page | template)?, draft: { baseline: Package, target: text, handler: text?, source: any, steps: list<ValueStep> }? }",
     ),
     // The canvas (08 §9.2); `CanvasNode` is keyed by `id` (`KEYED_ENGINE_TYPES`).
     (

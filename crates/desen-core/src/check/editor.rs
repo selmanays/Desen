@@ -18,6 +18,9 @@ pub(crate) struct EditorScope {
     pub document: Option<Rc<Package>>,
     pub declaration: Option<EditorDeclaration>,
     pub repeat_key: bool,
+    /// Key arguments are reactive and have no event binding. The flag
+    /// says whether the whole argument is a test (`logic.when(c)`).
+    pub key_argument: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -162,6 +165,7 @@ fn in_model<R>(
     let mut checker = Checker::new(Some(model), types, &text);
     let mut cx = match key {
         Some("structure.each") if scope.repeat_key => Checker::repeat_context(Some(site), false),
+        _ if scope.key_argument.is_some() => Cx::new(Some(site), EventTy::Missing).reactive(true),
         Some("state.local") if scope.declaration.is_some() => {
             let entry = scope.declaration.as_ref()?;
             let thing = model.thing(site.tree, site.thing)?;
@@ -271,6 +275,63 @@ pub(crate) fn editor_reads_for(
         out
     })
     .unwrap_or_default()
+}
+
+/// Candidates are resolved by the ordinary listener/custom-event rules;
+/// enumerating written names does not establish their visibility.
+pub(crate) fn editor_key_names(
+    context: &EditorContext<'_>,
+    identity: &str,
+    listened: Option<&str>,
+    things: bool,
+) -> Vec<String> {
+    in_scope(context, identity, None, &EditorScope::default(), |checker, _, model, site| {
+        let Some(tree) = model.tree(site.tree) else { return Vec::new() };
+        let member = crate::syntax::document::Member::new(hole());
+        if things {
+            let mut seen = BTreeSet::new();
+            let mut names = Vec::new();
+            for info in &tree.things {
+                let name = &info.thing.name;
+                checker.out.clear();
+                if checker.listened(Some(site), name, &member).is_some()
+                    && !checker.out.iter().any(crate::diag::Diagnostic::is_error)
+                    && seen.insert(name.clone())
+                {
+                    names.push(name.to_string());
+                }
+            }
+            return names;
+        }
+        let target = match listened {
+            Some(name) => checker.listened(Some(site), name, &member),
+            None => Some(site),
+        };
+        let Some(target) = target else { return Vec::new() };
+        if checker.out.iter().any(crate::diag::Diagnostic::is_error) {
+            return Vec::new();
+        }
+        let names: BTreeSet<_> = model
+            .trees
+            .iter()
+            .flat_map(|tree| &tree.things)
+            .flat_map(|info| &info.events)
+            .map(|event| event.name.to_string())
+            .collect();
+        names
+            .into_iter()
+            .filter(|name| {
+                checker.out.clear();
+                checker.custom_event(target, name, true, super::At::Key(&member)).is_some()
+                    && !checker.out.iter().any(crate::diag::Diagnostic::is_error)
+            })
+            .collect()
+    })
+    .unwrap_or_default()
+}
+
+pub(crate) fn editor_filter_type(argument: &crate::schema::SchemaArgument) -> Option<Type> {
+    super::sig::plain_type(argument.ty)
 }
 
 pub(crate) fn editor_read_roots(
@@ -608,6 +669,7 @@ pub(crate) fn editor_result_fits(
     let property_scope = EditorScope {
         document: scope.document.clone(),
         declaration: scope.declaration.clone(),
+        key_argument: scope.key_argument,
         ..EditorScope::default()
     };
     in_scope(context, identity, Some(key), &property_scope, |checker, cx, _, site| {
@@ -629,7 +691,17 @@ pub(crate) fn editor_result_fits(
         checker.push_local(name.clone(), result.clone(), LocalKind::Lambda, false);
         let value = build(expr(Node::Var { name }));
         checker.incomplete_call = false;
-        checker.property(key, &crate::syntax::document::Member::new(value), Some(site));
+        match scope.key_argument {
+            Some(true) => {
+                checker.test(&value, cx);
+            }
+            Some(false) => {
+                checker.expr(&value, None, cx);
+            }
+            None => {
+                checker.property(key, &crate::syntax::document::Member::new(value), Some(site));
+            }
+        }
         // A surrounding call may still lack required arguments. Its type
         // errors are inconclusive until those arguments are authored.
         checker.incomplete_call || !checker.out.iter().any(|d| d.is_error() && d.code != "D6203")

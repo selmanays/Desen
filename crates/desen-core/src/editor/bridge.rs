@@ -5,8 +5,8 @@
 use std::rc::Rc;
 
 use super::{
-    ActionForm, Choice, Command, CreateKind, Editor, Level, LineRef, Page, Pick, Placement, Query, Rejection,
-    Target, ThingRef, ValueDraft, ValueForm,
+    ActionForm, Choice, Command, CreateKind, Editor, KeyDraft, Level, LineRef, Page, Pick, Placement, Query,
+    Rejection, Target, ThingRef, ValueDraft, ValueForm,
 };
 use crate::eval::package_map::{Unfit, written_value};
 use crate::eval::{EvalError, EvalResult, diagnostic_value};
@@ -105,7 +105,7 @@ fn query(editor: &Editor, fields: &Record) -> Result<Query, Rejection> {
         Some("set-value" | "move-placement" | "rename-name" | "place-x" | "place-y") => Some("target"),
         Some("set-target") => Some("level"),
         Some("create-name") => Some("create"),
-        Some("value-part") => Some("draft"),
+        Some("value-part" | "key-part") => Some("draft"),
         _ => None,
     };
     for field in ["target", "level", "create", "draft"] {
@@ -128,6 +128,11 @@ fn query(editor: &Editor, fields: &Record) -> Result<Query, Rejection> {
             let value = fields.get("draft").ok_or_else(|| Rejection::new("The question needs a draft."))?;
             let fields = typed(value, "ValueDraft").map_err(|error| Rejection::new(error.message))?;
             Query::ValuePart(restore(editor, &fields)?)
+        }
+        Some("key-part") => {
+            let value = fields.get("draft").ok_or_else(|| Rejection::new("The question needs a draft."))?;
+            let fields = typed(value, "KeyDraft").map_err(|error| Rejection::new(error.message))?;
+            Query::KeyPart(restore_key(editor, &fields)?)
         }
         Some("remove-target") => Query::RemoveTarget,
         Some("move-target") => Query::MoveTarget,
@@ -201,6 +206,10 @@ fn choice_value(choice: &Choice) -> Value {
         Pick::Line(line) => {
             target = Value::text(&line.identity());
             "line"
+        }
+        Pick::Handler(handler) => {
+            name = Value::text(handler);
+            "handler"
         }
         Pick::Value(v) => {
             value = v.clone();
@@ -552,4 +561,113 @@ pub fn finish_value(document: &Value, value: &Value) -> EvalResult<(Value, u64)>
     let fields = typed(value, "ValueDraft")?;
     let command = restore(&editor, &fields).and_then(|draft| editor.finish_value(&draft)).map(command_value);
     Ok((result("command", command, Value::None), replay_bytes(&editor, &fields)?))
+}
+
+fn key_step(
+    editor: &Editor,
+    draft: &KeyDraft,
+    choice: &Value,
+    input: Option<&str>,
+) -> Result<KeyDraft, Rejection> {
+    let pick = offered(editor, &Query::KeyPart(draft.clone()), choice)?;
+    match (&pick, input) {
+        (Pick::Input(kind), Some(text)) => editor.complete_key_input(draft, kind, text),
+        (Pick::Input(_), None) => Err(Rejection::new("The literal input needs text.")),
+        (_, Some(_)) => Err(Rejection::new("Only a literal input choice accepts text.")),
+        (_, None) => editor.choose_key(draft, &pick),
+    }
+}
+
+fn restore_key(editor: &Editor, fields: &Record) -> Result<KeyDraft, Rejection> {
+    let baseline = fields.get("baseline").ok_or_else(|| Rejection::new("The draft needs its baseline."))?;
+    let old = self::editor(baseline, None, None).map_err(|error| Rejection::new(error.message))?;
+    if old.document() != editor.document() || old.resources != editor.resources {
+        return Err(Rejection::new("The document changed; begin a new key draft."));
+    }
+    let mut draft = editor.begin_key(&thing(&need(fields, "target")?)?, &need(fields, "handler")?)?;
+    for step in steps(fields)? {
+        let Value::Record(step) = step else {
+            return Err(Rejection::new("A draft step needs a record."));
+        };
+        let choice = step.get("choice").ok_or_else(|| Rejection::new("A step needs a choice."))?;
+        draft = key_step(editor, &draft, choice, text(step, "input").as_deref())?;
+    }
+    if fields.get("source") != Some(&draft.value()) {
+        return Err(Rejection::new("The draft source does not match its authored steps."));
+    }
+    Ok(draft)
+}
+
+fn key_draft_value(baseline: &Value, draft: &KeyDraft, steps: Value) -> Value {
+    record([
+        ("baseline", baseline.clone()),
+        ("target", Value::text(&draft.thing().identity())),
+        ("handler", Value::text(draft.handler())),
+        ("source", draft.value()),
+        ("steps", steps),
+    ])
+}
+
+pub fn begin_key(document: &Value, target: &str, handler: &str) -> EvalResult<(Value, u64)> {
+    let editor = editor(document, None, None)?;
+    let draft = thing(target)
+        .and_then(|thing| editor.begin_key(&thing, handler))
+        .map(|draft| key_draft_value(document, &draft, Value::list(Vec::new())));
+    Ok((result("draft", draft, Value::None), bytes(&editor)?))
+}
+
+pub fn key_options(document: &Value, value: &Value) -> EvalResult<(Value, u64)> {
+    let editor = editor(document, None, None)?;
+    let fields = typed(value, "KeyDraft")?;
+    let restored = restore_key(&editor, &fields);
+    let expected = restored
+        .as_ref()
+        .ok()
+        .and_then(KeyDraft::expected_type)
+        .map_or(Value::None, |ty| Value::text(&ty.to_string()));
+    let test = restored.as_ref().is_ok_and(KeyDraft::is_test);
+    let complete = restored.as_ref().is_ok_and(KeyDraft::is_complete);
+    let choices = restored
+        .map(|draft| Value::list(editor.options(&Query::KeyPart(draft)).iter().map(choice_value).collect()));
+    let mut out = result_fields("choices", choices, Value::list(Vec::new()));
+    out.insert(Rc::from("expected"), expected);
+    out.insert(Rc::from("test"), Value::Boolean(test));
+    out.insert(Rc::from("complete"), Value::Boolean(complete));
+    Ok((Value::record(out), replay_bytes(&editor, &fields)?))
+}
+
+pub fn choose_key(
+    document: &Value,
+    value: &Value,
+    choice: &Value,
+    input: Option<&Value>,
+) -> EvalResult<(Value, u64)> {
+    let editor = editor(document, None, None)?;
+    let fields = typed(value, "KeyDraft")?;
+    let choice = Value::Record(typed(choice, "EditorChoice")?);
+    let input = match input {
+        None | Some(Value::None) => None,
+        Some(Value::Text(input)) => Some(&**input),
+        _ => return Err(EvalError::new("R7006", "The literal input needs text or none.")),
+    };
+    let next = restore_key(&editor, &fields)
+        .and_then(|draft| key_step(&editor, &draft, &choice, input))
+        .and_then(|draft| {
+            let mut steps = steps(&fields)?.to_vec();
+            steps.push(record([
+                ("choice", choice.clone()),
+                ("input", input.map_or(Value::None, Value::text)),
+            ]));
+            Ok(key_draft_value(document, &draft, Value::list(steps)))
+        });
+    Ok((result("draft", next, Value::None), replay_bytes(&editor, &fields)?))
+}
+
+pub fn finish_key(document: &Value, value: &Value) -> EvalResult<(Value, u64)> {
+    let editor = editor(document, None, None)?;
+    let fields = typed(value, "KeyDraft")?;
+    let target = restore_key(&editor, &fields)
+        .and_then(|draft| editor.finish_key(&draft))
+        .map(|line| Value::text(&line.identity()));
+    Ok((result("target", target, Value::None), replay_bytes(&editor, &fields)?))
 }

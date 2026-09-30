@@ -28,6 +28,7 @@ pub(crate) fn options(editor: &Editor, query: &Query) -> Vec<Choice> {
         Query::AddPlacement => placements(editor, None, all),
         Query::SetTarget(level) => set_target(editor, level.as_ref(), all),
         Query::SetValue(line) => set_value(editor, line, all),
+        Query::KeyPart(draft) => super::builder::key_options(editor, draft),
         Query::ValuePart(draft) => super::builder::options(editor, draft),
         Query::RemoveTarget => remove_target(editor, all),
         Query::MoveTarget => move_target(editor, all),
@@ -215,6 +216,9 @@ fn lineable(entry: &SchemaEntry) -> bool {
 
 /// A new line for `entry`: not yet on the thing, and able to take a value.
 fn new_line(editor: &Editor, thing_ref: &ThingRef, thing: &Thing, entry: &SchemaEntry) -> bool {
+    if entry.class == Class::Handler && (entry.key.is_some() || !entry.arguments.is_empty()) {
+        return super::builder::key_available(editor, thing_ref, entry.path);
+    }
     lineable(entry)
         && thing.property(entry.path).is_none()
         && has_value(editor, thing, &LineRef::new(thing_ref, entry.path))
@@ -302,7 +306,14 @@ fn set_target(editor: &Editor, level: Option<&Level>, want: Want) -> Vec<Choice>
             if *descend && below(editor, thing_ref, thing, entry.path) {
                 Some(choice(format!("{}.*", entry.path), Pick::Level(Level::Path(entry.path.to_string()))))
             } else if new_line(editor, thing_ref, thing, entry) {
-                Some(choice(entry.path, Pick::Line(LineRef::new(thing_ref, entry.path))))
+                let pick = if entry.class == Class::Handler
+                    && (entry.key.is_some() || !entry.arguments.is_empty())
+                {
+                    Pick::Handler(entry.path.to_string())
+                } else {
+                    Pick::Line(LineRef::new(thing_ref, entry.path))
+                };
+                Some(choice(entry.path, pick))
             } else {
                 None
             }

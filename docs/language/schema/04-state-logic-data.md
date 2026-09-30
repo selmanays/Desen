@@ -175,6 +175,10 @@ Bu dosya ontology'nin 11 STATE, 12 LOGIC, 13 EVENTS, 14 ACTIONS, 15 DATA, 16 NET
 | `logic.functions.document.value-options` | function | → [L05] | — | call | The typed choices and expected type of a value draft part. |
 | `logic.functions.document.choose-value` | function | → [L05] | — | call | Applies one offered choice to a value draft. |
 | `logic.functions.document.finish-value` | function | → [L05] | — | call | Returns the one set command of a completed value draft. |
+| `logic.functions.document.begin-key` | function | → [L05] | — | call | Begins a handler key draft outside the document. |
+| `logic.functions.document.key-options` | function | → [L05] | — | call | The typed choices of a key selection or argument. |
+| `logic.functions.document.choose-key` | function | → [L05] | — | call | Applies one offered choice to a key draft. |
+| `logic.functions.document.finish-key` | function | → [L05] | — | call | Returns the source line identity of a completed key. |
 | `logic.functions.document.escape-identity` | function | → [L05] | — | call | Escapes one part of a document identity. |
 | `logic.functions.document.parse-expr` | function | → [L05] | — | call | Parses a single expression. |
 | `logic.functions.document.format-expr` | function | → [L05] | — | call | Writes a single expression. |

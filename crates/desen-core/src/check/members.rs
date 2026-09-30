@@ -298,7 +298,7 @@ impl Checker<'_> {
     }
 
     /// The thing an `events.listen` key names (06 §4.7).
-    fn listened(&mut self, site: Option<Site>, name: &str, member: &Member) -> Option<Site> {
+    pub(super) fn listened(&mut self, site: Option<Site>, name: &str, member: &Member) -> Option<Site> {
         let site = site.filter(|_| !self.loose)?;
         let model = self.model?;
         let tree = model.tree(site.tree)?;

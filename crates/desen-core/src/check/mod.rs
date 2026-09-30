@@ -59,11 +59,12 @@ pub use crate::eval::diagnostic_value;
 pub(crate) use editor::EDITOR_MODELS;
 pub(crate) use editor::{
     EditorContext, EditorDeclaration, EditorInvocation, EditorMember, EditorRead, EditorScope,
-    editor_action_valid, editor_call_parameters, editor_expression_valid, editor_index_types, editor_infer,
-    editor_interpolation_type, editor_invocations, editor_lambda_names, editor_line_allowed,
-    editor_match_patterns_valid, editor_read_members, editor_read_roots, editor_reads_for,
-    editor_reload_sources, editor_repeat_key_type, editor_repeat_source, editor_request_results,
-    editor_result_fits, editor_write_targets, editor_write_value_valid, with_editor_context,
+    editor_action_valid, editor_call_parameters, editor_expression_valid, editor_filter_type,
+    editor_index_types, editor_infer, editor_interpolation_type, editor_invocations, editor_key_names,
+    editor_lambda_names, editor_line_allowed, editor_match_patterns_valid, editor_read_members,
+    editor_read_roots, editor_reads_for, editor_reload_sources, editor_repeat_key_type, editor_repeat_source,
+    editor_request_results, editor_result_fits, editor_write_targets, editor_write_value_valid,
+    with_editor_context,
 };
 pub use env::{PackageTypes, engine_types};
 pub(crate) use members::plain_type as property_type;

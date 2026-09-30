@@ -19,6 +19,9 @@ use crate::check::{EditorContext, EditorRead, EditorScope, SigType};
 
 mod calls;
 mod control;
+mod key;
+pub use key::KeyDraft;
+pub(super) use key::{available as key_available, options as key_options};
 mod declaration_types;
 mod declarations;
 mod open_records;
@@ -144,6 +147,7 @@ enum Part {
     Repeat(Box<repeats::Repeat>),
     Index { target: Box<Part>, index: Box<Part>, context: Hole },
     Text { item: Hole, items: Vec<Part>, closed: bool, context: Hole },
+    Key(Box<key::Key>),
     Declarations(Box<declarations::Declarations>),
     Control(Box<Control>),
     CallTarget(Hole),
@@ -168,6 +172,7 @@ impl Part {
             Self::Repeat(repeat) => repeat.complete(),
             Self::Index { target, index, .. } => target.complete() && index.complete(),
             Self::Text { items, closed, .. } => *closed && items.iter().all(Self::complete),
+            Self::Key(key) => key.complete(),
             Self::Declarations(declarations) => declarations.complete(),
             Self::Control(control) => control.complete(),
             Self::Hole(_) | Self::ActionTarget(_) | Self::Read { .. } | Self::CallTarget(_) => false,
@@ -196,6 +201,7 @@ impl Part {
             Self::Text { items, closed, .. } => {
                 items.iter().find_map(Self::active).or_else(|| (!closed).then_some(self))
             }
+            Self::Key(key) => key.active().or_else(|| (!key.complete()).then_some(self)),
             Self::Declarations(declarations) => declarations
                 .expression()
                 .and_then(Self::active)
@@ -229,6 +235,7 @@ impl Part {
             Self::Declarations(declarations) => {
                 !declarations.complete() && declarations.expression().is_none()
             }
+            Self::Key(key) => key.question(),
             Self::Control(control) => control.question(),
             Self::Call { arguments, closed, .. } => !closed && arguments.iter().all(Self::complete),
             Self::List { items, closed, .. } => !closed && items.iter().all(Self::complete),
@@ -249,6 +256,7 @@ impl Part {
                 }
             }
             Self::Text { items, .. } => items.iter_mut().find(|p| !p.complete()).and_then(Self::active_mut),
+            Self::Key(key) => key.active_mut(),
             Self::Declarations(declarations) => declarations.expression_mut().and_then(Self::active_mut),
             Self::Control(control) => control.active_mut(),
             Self::Hole(_) | Self::ActionTarget(_) | Self::Read { .. } | Self::CallTarget(_) => Some(self),
@@ -289,6 +297,7 @@ impl Part {
                 expr(Node::Index { target: target.value(), index: index.value() })
             }
             Self::Text { items, .. } => expr(Node::Text { parts: items.iter().map(Self::value).collect() }),
+            Self::Key(key) => key.value(),
             Self::Declarations(declarations) => declarations.value(),
             Self::Control(control) => control.value(),
             Self::Hole(_) | Self::CallTarget(_) => hole(),
@@ -327,6 +336,7 @@ pub struct ValueDraft {
 
 #[derive(Debug, Clone, PartialEq)]
 struct DraftState {
+    key: bool,
     line: LineRef,
     baseline: Rc<Package>,
     resources: Rc<crate::syntax::folder::Resources>,
@@ -409,6 +419,7 @@ impl Editor {
         };
         Ok(ValueDraft {
             state: Rc::new(DraftState {
+                key: false,
                 line: line.clone(),
                 baseline: Rc::new(self.document().clone()),
                 resources: self.resources.clone(),
@@ -489,6 +500,9 @@ impl Editor {
 
     pub fn finish_value(&self, draft: &ValueDraft) -> Result<Command, Rejection> {
         self.check_draft(draft)?;
+        if draft.state.key {
+            return Err(Rejection::new("Finish a key draft with finish_key."));
+        }
         if !draft.is_complete() {
             return Err(Rejection::new("Fill the holes and finish each container first."));
         }
@@ -683,6 +697,7 @@ fn apply_pick(
     match (&mut *part, pick) {
         (Part::OpenRecord(record), pick) => record.apply(pick)?,
         (Part::Repeat(repeat), pick) => repeat.apply(pick)?,
+        (Part::Key(key), pick) => key::apply(key, pick)?,
         (Part::Declarations(declarations), pick) => declarations.apply(draft, types, pick)?,
         (Part::Control(control), pick) => control::apply(control, pick, draft, types, &scope)?,
         (Part::CallTarget(context) | Part::Read { context, .. }, Pick::Call(target)) => {
@@ -754,7 +769,7 @@ fn apply_pick(
         }
         _ => return Err(Rejection::new("The choice does not fill this part of the draft.")),
     }
-    refresh_operands(root, draft, types, &EditorScope::default());
+    refresh_operands(root, draft, types, &initial_scope(draft));
     Ok(())
 }
 
@@ -841,6 +856,7 @@ fn choices(draft: &ValueDraft, types: &EditorContext<'_>) -> Vec<Choice> {
     match draft.state.root.active() {
         Some(Part::OpenRecord(record)) => out.extend(record.choices(types)),
         Some(Part::Repeat(repeat)) => out.extend(repeat.choices(draft)),
+        Some(Part::Key(key)) => out.extend(key::choices(draft, key, types)),
         Some(Part::Declarations(declarations)) => out.extend(declarations.choices(draft, types)),
         Some(Part::Hole(hole)) => {
             if !hole.functions.is_empty() {
@@ -1021,7 +1037,10 @@ fn offered_choices(
 }
 
 fn has_completion(editor: &Editor, draft: &ValueDraft, types: &EditorContext<'_>) -> bool {
-    completions(draft, &draft.state.root, types, &EditorScope::default(), &mut Vec::new(), &mut |value| {
+    completions(draft, &draft.state.root, types, &initial_scope(draft), &mut Vec::new(), &mut |value| {
+        if draft.state.key {
+            return matches!(value, Value::Text(ref key) if key::valid(editor, draft, key));
+        }
         let value = crate::syntax::normal::normalize_value(&value);
         locally_valid(editor, draft, &value) && editor.offered(&Command::Set(draft.state.line.clone(), value))
     })
@@ -1058,6 +1077,7 @@ fn completions(
         Part::Text { item, items, closed, context } => {
             sequences::complete_text(draft, item, items, *closed, context, types, guards, seen, accept)
         }
+        Part::Key(key) => key::complete(draft, key, types, guards, seen, accept),
         Part::Declarations(declarations) => {
             declarations::complete(declarations, draft, types, guards, seen, accept)
         }
@@ -1452,6 +1472,11 @@ fn active_guards(root: &Part) -> EditorScope {
                     walk(part, guards);
                 }
             }
+            Part::Key(key) => {
+                if let Some(part) = key.arguments().iter().find(|part| !part.complete()) {
+                    walk(part, guards);
+                }
+            }
             Part::Declarations(declarations) => {
                 if let Some(part) = declarations.expression() {
                     walk(part, guards);
@@ -1509,8 +1534,19 @@ fn active_guards(root: &Part) -> EditorScope {
     out
 }
 
+fn initial_scope(draft: &ValueDraft) -> EditorScope {
+    EditorScope {
+        key_argument: match &draft.state.root {
+            Part::Key(key) => Some(key.test()),
+            _ => None,
+        },
+        ..EditorScope::default()
+    }
+}
+
 fn active_scope(root: &Part, draft: &ValueDraft) -> EditorScope {
     let mut scope = active_guards(root);
+    scope.key_argument = initial_scope(draft).key_argument;
     match root {
         Part::Declarations(declarations) => declarations.scope(draft, &mut scope),
         Part::Repeat(repeat) => repeat.scope(draft, &mut scope),
@@ -1607,6 +1643,11 @@ fn refresh_operands(part: &mut Part, draft: &ValueDraft, types: &EditorContext<'
         }
         Part::Text { items, .. } => {
             items.iter_mut().for_each(|part| refresh_operands(part, draft, types, guards))
+        }
+        Part::Key(key) => {
+            for part in key.arguments_mut() {
+                refresh_operands(part, draft, types, guards);
+            }
         }
         Part::Declarations(declarations) => {
             let mut inner = guards.clone();
