@@ -149,6 +149,8 @@ struct Hole {
     // operator. These suggest containers; the checker decides validity.
     hints: Vec<Type>,
     functions: Vec<(Type, Type)>,
+    // 01 action grammar requires a record literal at this position.
+    record_only: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -524,6 +526,7 @@ impl Editor {
                             write_rhs: false,
                             hints: Vec::new(),
                             functions: Vec::new(),
+                            record_only: false,
                         };
                         if line.key == "structure.each" {
                             Part::Repeat(Box::new(repeats::Repeat::new(self.document(), line, context)))
@@ -632,6 +635,9 @@ fn structural(ty: &Type, types: &EditorContext<'_>) -> Vec<Type> {
 }
 
 fn form_part(form: ValueForm, hole: &Hole, types: &EditorContext<'_>) -> Option<Part> {
+    if hole.record_only && form != ValueForm::Record {
+        return None;
+    }
     if hole.scalar {
         return None;
     }
@@ -644,7 +650,8 @@ fn form_part(form: ValueForm, hole: &Hole, types: &EditorContext<'_>) -> Option<
     if let Some(part) = control::form(form, hole) {
         return Some(part);
     }
-    let child = Hole { whole: false, write_rhs: false, functions: Vec::new(), ..hole.clone() };
+    let child =
+        Hole { record_only: false, whole: false, write_rhs: false, functions: Vec::new(), ..hole.clone() };
     match form {
         ValueForm::Symbol
             if !hole.test
@@ -742,6 +749,7 @@ fn form_part(form: ValueForm, hole: &Hole, types: &EditorContext<'_>) -> Option<
                 write_rhs: false,
                 hints: Vec::new(),
                 functions: Vec::new(),
+                record_only: false,
             })),
             then: Box::new(Part::Hole(child.clone())),
             otherwise: Box::new(Part::Hole(child)),
@@ -877,6 +885,9 @@ fn apply_pick(
 }
 
 fn literals(draft: &ValueDraft, hole: &Hole, types: &EditorContext<'_>) -> Vec<Candidate> {
+    if hole.record_only {
+        return Vec::new();
+    }
     if hole.ty == Type::Action {
         return Vec::new();
     }
@@ -928,7 +939,7 @@ fn literals(draft: &ValueDraft, hole: &Hole, types: &EditorContext<'_>) -> Vec<C
 }
 
 fn reads(draft: &ValueDraft, hole: &Hole, types: &EditorContext<'_>, guards: &EditorScope) -> Vec<Value> {
-    if hole.constant || hole.scalar || hole.ty == Type::Action {
+    if hole.record_only || hole.constant || hole.scalar || hole.ty == Type::Action {
         return Vec::new();
     }
     let mut out = Vec::new();
@@ -1576,6 +1587,7 @@ fn action_target(form: ActionForm, read: &EditorRead, types: &EditorContext<'_>)
                 write_rhs: form == ActionForm::Set,
                 hints: Vec::new(),
                 functions: Vec::new(),
+                record_only: false,
             })),
         },
         None => Part::Value(form.value(read.value.clone(), Value::None)),
@@ -1599,6 +1611,7 @@ fn thing_id_part(context: Hole) -> Part {
             write_rhs: false,
             hints: Vec::new(),
             functions: Vec::new(),
+            record_only: false,
         })),
         context,
     }

@@ -2,6 +2,12 @@
 
 Yaptığım hatalardan çıkan dersler: neyi neden yanlış anladığım ve doğrusunu söyleyen kaynak. En yeni ders en üsttedir.
 
+## 2026-09-30 — İfade tipi kaynak gramerinin yerine kondu
+
+`emit` payload’ının record tipi taşıması, bu konuma her record döndüren ifadenin yazılabileceği anlamına gelmiyordu. 01 §6.9 ve parser burada record literal ister. Kurucu geçersiz çağrı/okuma adaylarını tamamlamaya çalışıyor, son komut denetimi hepsini reddediyordu. İlk hız teşhisi ve kaynak incelemesi bu gramer sınırını atladı.
+
+Kurucu artık payload kökünü gramerle sınırlar; record alanlarında genel ifadeler korunur. Ders: tamamlanabilirliği hem gerçek checker hem kaynak grameri belirler. İç alanların çağrı ve okuma seçenekleri de regresyonda korunur.
+
 ## 2026-09-30 — Yeni soru türü konsol tüketicisine taşınmadı
 
 Genel handler key taslağı çekirdeğe eklendiğinde numaralı konsolun `Query::KeyPart` tüketicisini güncellemedim. Hedefli core testleri geçse de CLI derlenmiyordu. Konsol şimdi aynı key taslağını tamamlar, belgeye yazmadan değer taslağına geçer ve yalnız tamamlanan tek `Set` komutunu uygular. Yeni bir ortak protokol türünün bütün tüketicileri aynı aşamada derlenir; son workspace kapısı ayrıca korunur.

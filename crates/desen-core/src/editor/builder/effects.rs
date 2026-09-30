@@ -94,7 +94,10 @@ impl Effects {
     ) -> Result<(), Rejection> {
         match (&mut *self, pick) {
             (Self::LetName, Pick::Name(name)) if crate::syntax::lexer::is_var_name(name) => {
-                *self = Self::Let { name: name.as_str().into(), value: Box::new(operand(Type::Any, true)) };
+                *self = Self::Let {
+                    name: name.as_str().into(),
+                    value: Box::new(operand(Type::Any, true, false)),
+                };
             }
             (Self::EmitName, Pick::Name(chosen)) => {
                 let (name, ty) = emissions(draft, types, scope)
@@ -105,7 +108,7 @@ impl Effects {
                 *self = Self::Emit { name, ty, payload: None, closed };
             }
             (Self::Emit { ty: Some(ty), payload, .. }, Pick::Field(name)) if name == "payload" => {
-                *payload = Some(Box::new(operand(ty.clone(), false)));
+                *payload = Some(Box::new(operand(ty.clone(), false, true)));
             }
             (Self::Emit { closed, .. }, Pick::Finish) => *closed = true,
             _ => return Err(refused()),
@@ -129,7 +132,7 @@ pub(super) fn form(form: ValueForm, context: &Hole) -> Option<Part> {
     })))
 }
 
-fn operand(ty: Type, write_rhs: bool) -> Part {
+fn operand(ty: Type, write_rhs: bool, record_only: bool) -> Part {
     Part::Hole(Hole {
         ty,
         constant: false,
@@ -141,6 +144,7 @@ fn operand(ty: Type, write_rhs: bool) -> Part {
         write_rhs,
         hints: Vec::new(),
         functions: Vec::new(),
+        record_only,
     })
 }
 
@@ -180,8 +184,10 @@ pub(super) fn complete(
     let with = |next: &Effects| witness_part(draft, &origin, Part::Effects(Box::new(next.clone())));
     match effects {
         Effects::LetName => {
-            let next =
-                Effects::Let { name: fresh_name(draft).into(), value: Box::new(operand(Type::Any, true)) };
+            let next = Effects::Let {
+                name: fresh_name(draft).into(),
+                value: Box::new(operand(Type::Any, true, false)),
+            };
             complete(&next, &with(&next), types, scope, seen, accept)
         }
         Effects::Let { name, value } => completions(draft, value, types, scope, seen, &mut |value| {
@@ -203,7 +209,7 @@ pub(super) fn complete(
             }
             !closed
                 && ty.as_ref().is_some_and(|ty| {
-                    let payload = operand(ty.clone(), false);
+                    let payload = operand(ty.clone(), false, true);
                     let next = Effects::Emit {
                         name: name.clone(),
                         ty: Some(ty.clone()),

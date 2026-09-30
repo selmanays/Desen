@@ -425,6 +425,7 @@ fn expression_hole(ty: Type, scalar: bool) -> Part {
         write_rhs: false,
         hints: Vec::new(),
         functions: Vec::new(),
+        record_only: false,
     })
 }
 

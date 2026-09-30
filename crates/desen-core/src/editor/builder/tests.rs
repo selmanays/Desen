@@ -455,3 +455,48 @@ fn partial_results_compose_through_nested_operations_and_calls() {
         assert!(errors.list().iter().all(|error| error.code == "D6203"), "{source}: {:?}", errors.list());
     }
 }
+
+#[test]
+fn emit_payload_choices_follow_the_record_grammar_before_searching_completions() {
+    let files = [
+        (
+            "package.dsn".into(),
+            b"desen 1\n\npackage acme/emit-grammar\n  version: \"0.0.0\"\n  engine: \"1.0\"\n".to_vec(),
+        ),
+        (
+            "pages/work.dsn".into(),
+            b"page work\n\nthing root\n  events.custom: [report: { count: number }]\n".to_vec(),
+        ),
+    ];
+    let (package, errors) = crate::check::check_files(&files);
+    assert!(!errors.iter().any(|error| error.is_error()), "{errors:?}");
+    let editor = Editor::new(&package.unwrap());
+    let line = LineRef::new(
+        &ThingRef { page: Page::new("work"), path: vec!["root".into()] },
+        "interaction.pointer.click",
+    );
+    let mut draft = editor.begin_value(&line).unwrap();
+    crate::check::with_editor_context(editor.document(), |types| {
+        for pick in [Pick::Form(ValueForm::Emit), Pick::Name("report".into()), Pick::Field("payload".into())]
+        {
+            let prior = draft.clone();
+            apply_pick(&mut Rc::make_mut(&mut draft.state).root, &pick, types, &prior).unwrap();
+        }
+        let offered = choices(&draft, types);
+        assert!(offered.iter().any(|choice| choice.pick == Pick::Form(ValueForm::Record)));
+        assert!(
+            !offered
+                .iter()
+                .any(|choice| matches!(choice.pick, Pick::Form(ValueForm::Call | ValueForm::Read))),
+            "Emit grammar permits record payloads; expressions remain available inside its fields"
+        );
+        for pick in [Pick::Form(ValueForm::Record), Pick::Field("count".into())] {
+            let prior = draft.clone();
+            apply_pick(&mut Rc::make_mut(&mut draft.state).root, &pick, types, &prior).unwrap();
+        }
+        let fields = choices(&draft, types);
+        for form in [ValueForm::Call, ValueForm::Read] {
+            assert!(fields.iter().any(|choice| choice.pick == Pick::Form(form)), "{fields:?}");
+        }
+    });
+}

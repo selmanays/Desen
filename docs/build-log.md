@@ -4,6 +4,11 @@ MVP'nin inşası sırasında yapılanların kısa kaydı. En yeni kayıt en üst
 
 ## 2026-09-30
 
+**14:20 — Emit payload gramerinin seçeneklere taşınması (çalışma dalı).**
+- 01 §6.9’daki record payload sınırı, tamamlanamaz çağrı/okuma araması başlamadan uygulanır. Record alanlarında iki form da korunur; engine’in grameri değişmedi.
+- Birebir final özel test `4269af5` tabanında gerçek seçenek assertion’ında kırıldı; güncel test ve sekiz public Emit/Let testi geçti (0,00 / 0,23 sn). Dinamik alıcı çağrısının ayrı tamamlanabilirlik sorunu ve son kapı bekliyor.
+- Sekiz hata türü için bağımsız inceleme: callable_port_review, PASS. Önceki grameri atlayan inceleme kabul kaydı olarak kullanılmadı.
+
 **13:33 — Genel dosya açma/kaydetme (H1 önkoşulu, çalışma dalı).**
 - `system.file.open/save` mevcut transaction ve handle yoluna bağlandı; native gerçek panel/yazma callback'leri, web gerçek writable API kullanır. Opak dosyanın eksik byte'ı tamamlanmaz; AST binary içerik yalnız mevcut byte snapshot'ı taşır.
 - Core 8, web 9, native 11 kontrol ve clippy geçti. Başlangıç 8ba28c1'de core/web/native kontrolleri assertion ile kırıldı; sıkıştırılmış ilerleme regresyonu ayrıca düzeltme öncesi shell'lerde yanlış update'i yakaladı. Kanıt: `docs/mvp2-system-files.md`, yerel `system-files/` kayıtları. Son final native dosyasının taban tekrar kontrolü birleşme öncesi tamamlanacak.
