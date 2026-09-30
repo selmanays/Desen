@@ -366,3 +366,10 @@ fn tree_nodes(root: &Value) -> u64 {
     }
     count
 }
+
+/// Private existence witness made by the same codec used by real evaluation.
+pub(crate) fn input_format_witness(format: crate::value::TextFormat) -> String {
+    match format {
+        crate::value::TextFormat::IsoTime => time::iso_text(0.0),
+    }
+}

@@ -152,6 +152,7 @@ struct Hole {
     functions: Vec<(Type, Type)>,
     // 01 action grammar requires a record literal at this position.
     record_only: bool,
+    input_formats: Vec<crate::value::TextFormat>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -533,6 +534,7 @@ impl Editor {
                             hints: Vec::new(),
                             functions: Vec::new(),
                             record_only: false,
+                            input_formats: Vec::new(),
                         };
                         if line.key == "structure.each" {
                             Part::Repeat(Box::new(repeats::Repeat::new(self.document(), line, context)))
@@ -762,6 +764,7 @@ fn form_part(form: ValueForm, hole: &Hole, types: &EditorContext<'_>) -> Option<
                 hints: Vec::new(),
                 functions: Vec::new(),
                 record_only: false,
+                input_formats: Vec::new(),
             })),
             then: Box::new(Part::Hole(child.clone())),
             otherwise: Box::new(Part::Hole(child)),
@@ -838,7 +841,7 @@ fn apply_pick(
                 target,
                 &arguments.iter().map(Part::value).collect::<Vec<_>>(),
             );
-            let hole = argument_hole(&params.next, context)
+            let hole = argument_hole(&params, context)
                 .ok_or_else(|| Rejection::new("The call takes no further argument."))?;
             arguments.push(Part::Hole(hole));
         }
@@ -1603,6 +1606,7 @@ fn action_target(form: ActionForm, read: &EditorRead, types: &EditorContext<'_>)
                 hints: Vec::new(),
                 functions: Vec::new(),
                 record_only: false,
+                input_formats: Vec::new(),
             })),
         },
         None => Part::Value(form.value(read.value.clone(), Value::None)),
@@ -1627,6 +1631,7 @@ fn thing_id_part(context: Hole) -> Part {
             hints: Vec::new(),
             functions: Vec::new(),
             record_only: false,
+            input_formats: Vec::new(),
         })),
         context,
     }
@@ -2074,6 +2079,14 @@ fn input_samples(
         _ => None,
     });
     if let Some(hole) = hole {
+        if input.kind == super::InputKind::Text {
+            for format in &hole.input_formats {
+                let value = Value::text(&crate::eval::input_format_witness(*format));
+                if !values.contains(&value) {
+                    values.push(value);
+                }
+            }
+        }
         for candidate in literals(draft, hole, types) {
             if let Candidate::Value(value) = candidate
                 && facet::fits(input.kind, &value)

@@ -163,6 +163,7 @@ fn filter(argument: &crate::schema::SchemaArgument) -> Option<Part> {
         hints: Vec::new(),
         functions: Vec::new(),
         record_only: false,
+        input_formats: Vec::new(),
     }))
 }
 
@@ -277,6 +278,7 @@ pub(super) fn apply(key: &mut Key, pick: &Pick) -> Result<(), Rejection> {
                 hints: Vec::new(),
                 functions: Vec::new(),
                 record_only: false,
+                input_formats: Vec::new(),
             })];
             key.closed = true;
         }

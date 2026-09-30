@@ -162,3 +162,25 @@ fn check_reactive_initializer_rules() {
 
 #[path = "support/environment.rs"]
 mod test_host;
+
+#[test]
+fn formatted_text_arguments_keep_authored_input_and_real_codec_results() {
+    let editor = editor();
+    let mut draft = editor.begin_value(&line("state.local")).unwrap();
+    for label in ["<declarations>", "add entry", "$state1", "time", "<value>", "<call>", "time", "add item"] {
+        draft = choose(&editor, &draft, label);
+    }
+    let before = format_package(editor.document());
+    let choices = editor.options(&Query::ValuePart(draft.clone()));
+    let Pick::Input(input) = &choices.iter().find(|choice| choice.label == "<text>").unwrap().pick else {
+        panic!()
+    };
+    assert!(editor.complete_value_input(&draft, input, "invalid").is_err());
+    assert_eq!(format_package(editor.document()), before);
+    draft = editor.complete_value_input(&draft, input, "2026-01-01T00:00:00Z").unwrap();
+    for label in ["finish", "finish"] {
+        draft = choose(&editor, &draft, label);
+    }
+    let after = finish(&editor, &draft, "{ $state1: time = time(\"2026-01-01T00:00:00Z\") }");
+    assert_eq!(state(&after, "state1", 789.0), Value::Time(1767225600000.0));
+}

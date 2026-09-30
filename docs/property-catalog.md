@@ -655,7 +655,7 @@ Kaynak: [Şema 04](language/schema/04-state-logic-data.md). Bu dalın bütün ka
 | &emsp;&emsp;&emsp;`logic.functions.color.contrast` | `function`<br>`(a: color, b: color) → number` | Fonksiyon — İfade kurucusu; tipli argüman alanları | Seçenek: `call` |
 | &emsp;&emsp;`logic.functions.time` | `group` | Grup — Alt alanları grupla | Seçenek: `—` |
 | &emsp;&emsp;&emsp;`logic.functions.time.now` | `function`<br>`() → time; (step: duration) → time` | Fonksiyon — İfade kurucusu; tipli argüman alanları | Seçenek: `call` |
-| &emsp;&emsp;&emsp;`logic.functions.time.time` | `function`<br>`(iso: text) → time?` | Fonksiyon — İfade kurucusu; tipli argüman alanları | Seçenek: `call` |
+| &emsp;&emsp;&emsp;`logic.functions.time.time` | `function`<br>`(iso: text) → time?` | Fonksiyon — İfade kurucusu; tipli argüman alanları | Seçenek: `call; iso: text format iso-time` |
 | &emsp;&emsp;&emsp;`logic.functions.time.add-time` | `function`<br>`(t: time, d: duration) → time` | Fonksiyon — İfade kurucusu; tipli argüman alanları | Seçenek: `call` |
 | &emsp;&emsp;&emsp;`logic.functions.time.diff` | `function`<br>`(a: time, b: time) → duration` | Fonksiyon — İfade kurucusu; tipli argüman alanları | Seçenek: `call` |
 | &emsp;&emsp;&emsp;`logic.functions.time.time-parts` | `function`<br>`(t: time, zone: local \| utc = local) → desen::TimeParts` | Fonksiyon — İfade kurucusu; tipli argüman alanları | Seçenek: `call; zone: enum local, utc` |

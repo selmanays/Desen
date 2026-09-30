@@ -145,6 +145,7 @@ fn operand(ty: Type, write_rhs: bool, record_only: bool) -> Part {
         hints: Vec::new(),
         functions: Vec::new(),
         record_only,
+        input_formats: Vec::new(),
     })
 }
 

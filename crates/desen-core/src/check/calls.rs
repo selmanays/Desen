@@ -18,6 +18,7 @@ use crate::value::Value;
 #[derive(Debug, Default)]
 pub(crate) struct CallParameters {
     pub next: Vec<SigType>,
+    pub input_formats: Vec<crate::value::TextFormat>,
     pub results: Vec<Type>,
     /// Results that no longer depend on an unbound signature variable.
     pub fixed_results: Vec<Type>,
@@ -496,6 +497,11 @@ impl<'a> Checker<'a> {
             out.finish |= overload.accepts_count(args.len());
             out.extent = out.extent.max(overload.params.len());
             if let Some(param) = overload.param(args.len()) {
+                if let Some(format) = param.input_format
+                    && !out.input_formats.contains(&format)
+                {
+                    out.input_formats.push(format);
+                }
                 let ty = match &param.ty {
                     SigType::Plain(ty) => SigType::Plain(subst(ty, &vars)),
                     SigType::Lit(name) => SigType::Lit(name.clone()),

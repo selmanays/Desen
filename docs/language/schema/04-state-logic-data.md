@@ -140,7 +140,7 @@ Bu dosya ontology'nin 11 STATE, 12 LOGIC, 13 EVENTS, 14 ACTIONS, 15 DATA, 16 NET
 | `logic.functions.color.contrast` | function | → [L05] | — | call | The contrast ratio of two colors. |
 | `logic.functions.time` | group | — | — | — | Time. |
 | `logic.functions.time.now` | function | → [L05] | — | call | The task's injected clock. Without a step in a reactive position: D2508. |
-| `logic.functions.time.time` | function | → [L05] | — | call | Parses an ISO date or date-time. |
+| `logic.functions.time.time` | function | → [L05] | — | call; iso: text format iso-time | Parses an ISO date or date-time. |
 | `logic.functions.time.add-time` | function | → [L05] | — | call | A time shifted by a duration. |
 | `logic.functions.time.diff` | function | → [L05] | — | call | The duration between two times. |
 | `logic.functions.time.time-parts` | function | → [L05] | — | call; zone: enum local, utc | `env`. Ortam yalnız zone `local` iken okunur; bir zamanın takvim parçalarıdır. |

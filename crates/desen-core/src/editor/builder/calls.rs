@@ -35,13 +35,13 @@ pub(super) fn parameters(
     )
 }
 
-pub(super) fn argument_hole(parameters: &[SigType], context: &Hole) -> Option<Hole> {
-    if parameters.is_empty() {
+pub(super) fn argument_hole(parameters: &crate::check::CallParameters, context: &Hole) -> Option<Hole> {
+    if parameters.next.is_empty() {
         return None;
     }
     let mut plain = Vec::new();
     let mut functions = Vec::new();
-    for parameter in parameters {
+    for parameter in &parameters.next {
         match parameter {
             SigType::Plain(ty) => plain.push(ty.clone()),
             SigType::Lit(name) => plain.push(Type::symbols([name.as_ref()])),
@@ -67,7 +67,8 @@ pub(super) fn argument_hole(parameters: &[SigType], context: &Hole) -> Option<Ho
     Some(Hole {
         ty,
         functions,
-        scalar: parameters.iter().all(|parameter| matches!(parameter, SigType::Lit(_))),
+        input_formats: parameters.input_formats.clone(),
+        scalar: parameters.next.iter().all(|parameter| matches!(parameter, SigType::Lit(_))),
         whole: false,
         test: false,
         write_rhs: false,
@@ -100,6 +101,7 @@ pub(super) fn lambda_part(
             ty: result.clone(),
             write_rhs: false,
             functions: Vec::new(),
+            input_formats: Vec::new(),
             ..context.clone()
         })),
     })
@@ -276,7 +278,7 @@ pub(super) fn complete_call(
         if closed || args.len() >= params.extent {
             return false;
         }
-        let Some(hole) = argument_hole(&params.next, context) else {
+        let Some(hole) = argument_hole(&params, context) else {
             return false;
         };
         let mut inner_seen = seen.clone();

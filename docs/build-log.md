@@ -4,6 +4,11 @@ MVP'nin inşası sırasında yapılanların kısa kaydı. En yeni kayıt en üst
 
 ## 2026-09-30
 
+**15:01 — Biçimli metin argümanlarının tamamlanabilirliği (çalışma dalı).**
+- Options facet'indeki genel `text format iso-time` metadata'sı gerçek codec tanığını özel aramada kullanır; tasarımcının metni aynen kalır, kaynakta örnek değer üretilmez.
+- Dört initializer, 16 özel builder ve bütün normatif örnek kontrolleri geçti; core clippy/fmt ve şema/katalog eşzamanlaması geçti. Birebir yeni test `8649e07` tabanında `time` seçeneği eksikliği assertion'ıyla kırıldı.
+- Sekiz hata türüne bağımsız callable_port_review: PASS. Son toplu kapı ve insan kabulü bekliyor.
+
 **14:46 — Tam arşivi normal shell’de çalıştırma yolu (çalışma dalı).**
 - `trial.sh editor/designed` yalnız 8000’i kullanır; `prepare` canlı listener açmaz. Tasarımcının bütün arşiv byte’ları ve açık binding dosyası aynen korunur; taze staging eski girdiyi ezmez.
 - Script 32 ve gerçek archive helper 3 test geçti; final yeni dört script/üç helper testi `1dfbb96` tabanında assertion ile kırıldı. CLI clippy/fmt geçti. Checker bozuk tasarımı, gerçek codec bozuk arşivi reddeder.

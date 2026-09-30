@@ -506,8 +506,14 @@ fn container_record_shapes_remain_separate_choices_and_keep_their_fields() {
     let (editor, mut draft, mut context) = fixture();
     let short = Type::record([("x".into(), Type::Length)]);
     let wide = Type::record([("x".into(), Type::Length), ("width".into(), Type::Length)]);
-    context =
-        argument_hole(&[SigType::Plain(short.clone()), SigType::Plain(wide.clone())], &context).unwrap();
+    context = argument_hole(
+        &crate::check::CallParameters {
+            next: vec![SigType::Plain(short.clone()), SigType::Plain(wide.clone())],
+            ..Default::default()
+        },
+        &context,
+    )
+    .unwrap();
     crate::check::with_editor_context(editor.document(), |types| {
         Rc::make_mut(&mut draft.state).root = form_part(ValueForm::Record, &context, types).unwrap();
         let offered = choices(&draft, types);
@@ -530,8 +536,14 @@ fn container_list_shapes_keep_the_selected_item_type() {
     let (editor, mut draft, mut context) = fixture();
     let numbers = Type::list(Type::Number);
     let texts = Type::list(Type::Text);
-    context =
-        argument_hole(&[SigType::Plain(numbers.clone()), SigType::Plain(texts.clone())], &context).unwrap();
+    context = argument_hole(
+        &crate::check::CallParameters {
+            next: vec![SigType::Plain(numbers.clone()), SigType::Plain(texts.clone())],
+            ..Default::default()
+        },
+        &context,
+    )
+    .unwrap();
     crate::check::with_editor_context(editor.document(), |types| {
         Rc::make_mut(&mut draft.state).root = form_part(ValueForm::List, &context, types).unwrap();
         let offered = choices(&draft, types);

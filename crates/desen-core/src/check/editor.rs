@@ -710,9 +710,20 @@ pub(crate) fn editor_call_parameters(
         let (overloads, args, tree) = match call.as_node() {
             Some(Node::Call { function, args }) => {
                 let Some(entry) = crate::schema::function(function) else { return Default::default() };
-                let Some(overloads) = entry.ty.and_then(super::sig::signatures) else {
+                let Some(mut overloads) = entry.ty.and_then(super::sig::signatures) else {
                     return Default::default();
                 };
+                for facet in entry.options.split(';') {
+                    let Some((name, format)) = facet.trim().split_once(": text format ") else { continue };
+                    let Some(format) = crate::value::TextFormat::parse(format) else { continue };
+                    for overload in &mut overloads {
+                        for param in &mut overload.params {
+                            if param.name.as_ref() == name {
+                                param.input_format = Some(format);
+                            }
+                        }
+                    }
+                }
                 (overloads, args, entry.path.starts_with("logic.functions.data.tree-"))
             }
             Some(Node::Apply { target, args }) => {
