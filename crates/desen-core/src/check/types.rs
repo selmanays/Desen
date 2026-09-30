@@ -482,9 +482,11 @@ fn is_none_type(value: &Value) -> bool {
     matches!(value.as_node(), Some(Node::TBuiltin { name, args }) if &**name == "none" && args.is_empty())
 }
 
+pub(super) const NUMERIC_TYPES: [Type; 4] = [Type::Number, Type::Length, Type::Duration, Type::Angle];
+
 /// Whether a type is one of the numeric kinds N of 05 §7.
 pub(crate) fn is_numeric(ty: &Type) -> bool {
-    matches!(ty, Type::Number | Type::Length | Type::Duration | Type::Angle)
+    NUMERIC_TYPES.contains(ty)
 }
 
 /// Whether a type holds no `thing`, `source`, handle, file or `expr`

@@ -357,6 +357,9 @@ pub(crate) struct Checker<'a> {
     pub unresolved: u64,
     /// A checked call can still take a required argument of another form.
     pub incomplete_call: bool,
+    /// Result probes constrain unresolved arithmetic operands by the
+    /// surrounding expected type; ordinary source diagnostics do not.
+    pub completion_probe: bool,
     /// What `typing` records for the runtime, when it is the walk.
     pub typing: Option<Typing>,
     /// The facts the evaluator takes from the walk's types
@@ -388,6 +391,7 @@ impl<'a> Checker<'a> {
             depth: 0,
             unresolved: 0,
             incomplete_call: false,
+            completion_probe: false,
             typing: None,
             statics: Statics::default(),
         }

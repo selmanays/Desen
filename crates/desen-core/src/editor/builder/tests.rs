@@ -157,3 +157,23 @@ fn record_literals_keep_contextual_map_typing() {
         }));
     });
 }
+
+#[test]
+fn partial_arithmetic_uses_the_real_result_constraints() {
+    let (editor, draft, _) = fixture();
+    crate::check::with_editor_context(editor.document(), |types| {
+        let fits = |key: &str, ty: &Type, operator: BinaryOp| {
+            crate::check::editor_result_fits(
+                types,
+                &draft.line().thing.identity(),
+                key,
+                &EditorScope::default(),
+                ty,
+                |value| expr(Node::Binary { operator, left: value, right: hole() }),
+            )
+        };
+        assert!(!fits("existence.opacity", &Type::Time, BinaryOp::Add));
+        assert!(fits("existence.opacity", &Type::Number, BinaryOp::Add));
+        assert!(fits("geometry.size.width", &Type::Number, BinaryOp::Add));
+    });
+}

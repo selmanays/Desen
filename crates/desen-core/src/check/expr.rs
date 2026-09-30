@@ -1241,6 +1241,17 @@ impl Checker<'_> {
             let other = if a_unresolved { &b } else { &a };
             if *other != Type::Any && !self.takes_part(op, other) {
                 self.report("D2501", format!("`{}` does not apply to `{other}`.", op.text()), At::Value(at));
+            } else if self.completion_probe
+                && *other != Type::Any
+                && !(a_unresolved && b_unresolved)
+                && let Some(expected) = expected
+                && !self.partial_arithmetic_fits(op, other, !a_unresolved, expected)
+            {
+                self.report(
+                    "D2501",
+                    format!("`{}` cannot produce `{expected}` with `{other}`.", op.text()),
+                    At::Value(at),
+                );
             }
             return Type::Any;
         }
@@ -1250,38 +1261,7 @@ impl Checker<'_> {
         if b == Type::Any {
             return self.any_operand(op, &a);
         }
-        let widened = |x: &Type, y: &Type| -> Option<Type> {
-            match (x, y) {
-                _ if x == y => Some(x.clone()),
-                (Type::Number, t) | (t, Type::Number) if matches!(t, Type::Length | Type::Angle) => {
-                    Some(t.clone())
-                }
-                _ => None,
-            }
-        };
-        let result = match op {
-            BinaryOp::Add | BinaryOp::Sub => match (&a, &b) {
-                (Type::Time, Type::Duration) => Some(Type::Time),
-                (Type::Duration, Type::Time) if op == BinaryOp::Add => Some(Type::Time),
-                (Type::Time, Type::Time) if op == BinaryOp::Sub => Some(Type::Duration),
-                (Type::Flex, Type::Flex) => Some(Type::Flex),
-                (x, y) if is_numeric(x) && is_numeric(y) => widened(x, y),
-                _ if op == BinaryOp::Add => match (self.list_element(&a), self.list_element(&b)) {
-                    (Some(x), Some(y)) => self.join(&x, &y).map(Type::list),
-                    _ => None,
-                },
-                _ => None,
-            },
-            BinaryOp::Mul => match (&a, &b) {
-                (Type::Number, t) | (t, Type::Number) if is_numeric(t) || *t == Type::Flex => Some(t.clone()),
-                _ => None,
-            },
-            _ => match (&a, &b) {
-                (t, Type::Number) if is_numeric(t) => Some(t.clone()),
-                (x, y) if is_numeric(x) && x == y => Some(Type::Number),
-                _ => None,
-            },
-        };
+        let result = self.arithmetic_result(op, &a, &b);
         match result {
             Some(t) => t,
             None => {
@@ -1298,6 +1278,62 @@ impl Checker<'_> {
                 Type::Any
             }
         }
+    }
+
+    /// The concrete arithmetic relation is shared by source checking and
+    /// completion probes; no editor-specific operator table is needed.
+    fn arithmetic_result(&self, op: BinaryOp, a: &Type, b: &Type) -> Option<Type> {
+        let widened = |x: &Type, y: &Type| -> Option<Type> {
+            match (x, y) {
+                _ if x == y => Some(x.clone()),
+                (Type::Number, t) | (t, Type::Number) if matches!(t, Type::Length | Type::Angle) => {
+                    Some(t.clone())
+                }
+                _ => None,
+            }
+        };
+        match op {
+            BinaryOp::Add | BinaryOp::Sub => match (a, b) {
+                (Type::Time, Type::Duration) => Some(Type::Time),
+                (Type::Duration, Type::Time) if op == BinaryOp::Add => Some(Type::Time),
+                (Type::Time, Type::Time) if op == BinaryOp::Sub => Some(Type::Duration),
+                (Type::Flex, Type::Flex) => Some(Type::Flex),
+                (x, y) if is_numeric(x) && is_numeric(y) => widened(x, y),
+                _ if op == BinaryOp::Add => match (self.list_element(a), self.list_element(b)) {
+                    (Some(x), Some(y)) => self.join(&x, &y).map(Type::list),
+                    _ => None,
+                },
+                _ => None,
+            },
+            BinaryOp::Mul => match (a, b) {
+                (Type::Number, t) | (t, Type::Number) if is_numeric(t) || *t == Type::Flex => Some(t.clone()),
+                _ => None,
+            },
+            _ => match (a, b) {
+                (t, Type::Number) if is_numeric(t) => Some(t.clone()),
+                (x, y) if is_numeric(x) && x == y => Some(Type::Number),
+                _ => None,
+            },
+        }
+    }
+
+    fn partial_arithmetic_fits(&self, op: BinaryOp, known: &Type, known_left: bool, expected: &Type) -> bool {
+        let mut operands = super::types::NUMERIC_TYPES.into_iter().chain([
+            Type::Time,
+            Type::Flex,
+            Type::list(Type::Any),
+            Type::Any,
+        ]);
+        operands.any(|other| {
+            let result = if other == Type::Any {
+                Some(self.any_operand(op, known))
+            } else if known_left {
+                self.arithmetic_result(op, known, &other)
+            } else {
+                self.arithmetic_result(op, &other, known)
+            };
+            result.is_some_and(|result| self.assignable(&result, expected))
+        })
     }
 
     /// Whether some operand type makes `op` apply to an operand of `ty`.

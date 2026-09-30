@@ -691,6 +691,7 @@ pub(crate) fn editor_result_fits(
         checker.push_local(name.clone(), result.clone(), LocalKind::Lambda, false);
         let value = build(expr(Node::Var { name }));
         checker.incomplete_call = false;
+        checker.completion_probe = true;
         match scope.key_argument {
             Some(true) => {
                 checker.test(&value, cx);
