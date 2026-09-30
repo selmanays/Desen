@@ -361,7 +361,7 @@ Typeahead aynı adı kullanır ([06-behavior](../06-behavior.md)).
 | `system.clipboard.read` | request | `() → { text: text?, files: list<file> }` | — | params — | `gesture`. Reads the clipboard's text and files. Never returns the package's private payload. |
 | `system.file` | group | — | — | — | Files the user picked, dropped or pasted (S4). |
 | `system.file.open` | request | `(multiple: boolean = false, accept: list<text> = []) → list<file>` | — | params multiple: bool; accept: list of text | `gesture`. Opens the file picker. `accept` holds MIME types (`"image/*"`) or extensions (`".pdf"`); `[]` accepts every file. Dismissing it is `cancelled`. |
-| `system.file.save` | request | `(name: text, content: text?, url: text?) → none` | — | params name: text; content: text; url: text | `gesture`. Saves a file where the user chooses. Takes exactly one of `content` (text the design produced) and `url` (an `https` URL the shell downloads); every other case fails (R7005). The handle's `progress` follows a download only when received bytes and total length refer to the same representation; otherwise it remains `none`. Dismissing it is `cancelled`. |
+| `system.file.save` | request | `(name: text, content: (text \| file)?, url: text?) → none` | — | params name: text; content: text or file; url: text | `gesture`. Saves a file where the user chooses. Takes exactly one of `content` (text the design produced or available bytes of a file) and `url` (an `https` URL the shell downloads); every other case, including a file whose bytes are unavailable, fails (R7005). The handle's `progress` follows a download only when received bytes and total length refer to the same representation; otherwise it remains `none`. Dismissing it is `cancelled`. |
 | `system.camera` | group | — | — | — | The device camera. |
 | `system.camera.capture` | request | `(kind: photo \| video = photo) → file` | — | params kind: enum photo, video | `gesture`; `permission camera`. Opens the platform's camera screen and returns the captured photo or video. |
 | `system.microphone` | group | — | — | — | The microphone. |
@@ -508,7 +508,7 @@ Kodların tanımı [10-diagnostics](../10-diagnostics.md)'tedir. Bu alanlarda ş
 | D5005 | Package'ta `reduced-motion` okunmadan hareket eden bir motion (A7). |
 | D5006 | Hiçbir klavyenin ulaşamadığı, `click`, `press` ya da `double-click` handler'lı bir thing (A7). |
 | R7001 | Bir relation `@{}`'si aynı mesafede iki aday buldu. |
-| R7005 | `content` ve `url`'den tam olarak biri olmadan `system.file.save`; `text`, `url` ya da `files` olmadan `system.share.open`. |
+| R7005 | `content` ve `url`'den tam olarak biri olmadan veya `content` file’ının byte’ları bulunmadan `system.file.save`; `text`, `url` ya da `files` olmadan `system.share.open`. |
 | R7015 | Runtime'daki bir `structure.spread` girdisi atlandı. |
 | R7016 | Eşit kapsamlı iki runtime `structure.spread` key'i bir leaf'i set etti; sonraki kazandı. |
 | R7102 | `gesture` işaretli bir request gesture chain dışında çalıştı, ya da gömülü bir package'ın request'i reddedildi. |

@@ -280,3 +280,53 @@ fn creator_unmount_keeps_the_system_handle_and_parent_subscription_alive() {
     assert_eq!(state(&mut engine, "status"), Value::symbol("success"));
     assert_eq!(state(&mut engine, "events"), Value::Number(1.0));
 }
+
+fn save_picked_file(file: File) -> (Engine, TickOutput) {
+    let body = fields()
+        .replace("$h: handle<none>?", "$h: handle<none>?, $open: handle<list<file>>?")
+        .replace("$status = $h.status", "$picked = $open.result[0], $status = $h.status");
+    let (mut engine, _) = start(
+        &body,
+        "if $picked == none then set $open = invoke system.file.open() else set $h = invoke system.file.save(name: \"chosen.bin\", content: $picked)",
+        None,
+    );
+    let opened = click(&mut engine);
+    let [Request::FileOpen { id, .. }] = opened.requests.as_slice() else { panic!("{:?}", opened.requests) };
+    data(&mut engine, *id, DataPart::End { value: ReplyValue::List(vec![ReplyValue::File(file)]) });
+    let saved = click(&mut engine);
+    (engine, saved)
+}
+
+#[test]
+fn file_save_preserves_the_selected_files_exact_binary_bytes() {
+    let bytes = vec![0, 255, 128, 10, 13, 0, 7];
+    let (mut engine, out) = save_picked_file(File {
+        reference: 88,
+        name: "source.bin".into(),
+        mime_type: String::new(),
+        size: bytes.len() as u64,
+        bytes: Some(bytes.clone()),
+    });
+    let [Request::FileSave { id, name, content, url }] = out.requests.as_slice() else {
+        panic!("{:?}", out.requests)
+    };
+    assert_eq!(name, "chosen.bin");
+    assert_eq!(content.as_ref(), Some(&bytes));
+    assert_eq!(url, &None);
+    data(&mut engine, *id, DataPart::End { value: ReplyValue::None });
+    assert_eq!(state(&mut engine, "status"), Value::symbol("success"));
+}
+
+#[test]
+fn file_save_refuses_unavailable_content_instead_of_writing_empty_bytes() {
+    let (mut engine, out) = save_picked_file(File {
+        reference: 89,
+        name: "opaque.bin".into(),
+        mime_type: String::new(),
+        size: 16_777_217,
+        bytes: None,
+    });
+    assert!(out.requests.is_empty(), "{:?}", out.requests);
+    assert!(out.diagnostics.iter().any(|diagnostic| diagnostic.code == "R7005"), "{:?}", out.diagnostics);
+    assert_eq!(state(&mut engine, "status"), Value::symbol("error"));
+}

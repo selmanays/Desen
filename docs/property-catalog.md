@@ -977,7 +977,7 @@ Kaynak: [Şema 05](language/schema/05-motion-responsive-system-structure.md). Bu
 | &emsp;&emsp;`system.clipboard.read` | `request`<br>`() → { text: text?, files: list<file> }` | Sistem isteği — invoke hedefi; tipli parametreler | Seçenek: `params —`<br>Kullanıcı gesture zinciri gerekir |
 | &emsp;`system.file` | `group` | Grup — Alt alanları grupla | Seçenek: `—` |
 | &emsp;&emsp;`system.file.open` | `request`<br>`(multiple: boolean = false, accept: list<text> = []) → list<file>` | Sistem isteği — invoke hedefi; tipli parametreler | Seçenek: `params multiple: bool; accept: list of text`<br>Kullanıcı gesture zinciri gerekir |
-| &emsp;&emsp;`system.file.save` | `request`<br>`(name: text, content: text?, url: text?) → none` | Sistem isteği — invoke hedefi; tipli parametreler | Seçenek: `params name: text; content: text; url: text`<br>Kullanıcı gesture zinciri gerekir |
+| &emsp;&emsp;`system.file.save` | `request`<br>`(name: text, content: (text \| file)?, url: text?) → none` | Sistem isteği — invoke hedefi; tipli parametreler | Seçenek: `params name: text; content: text or file; url: text`<br>Kullanıcı gesture zinciri gerekir |
 | &emsp;`system.camera` | `group` | Grup — Alt alanları grupla | Seçenek: `—` |
 | &emsp;&emsp;`system.camera.capture` | `request`<br>`(kind: photo \| video = photo) → file` | Sistem isteği — invoke hedefi; tipli parametreler | Seçenek: `params kind: enum photo, video`<br>Kullanıcı gesture zinciri gerekir<br>İzin: `camera` |
 | &emsp;`system.microphone` | `group` | Grup — Alt alanları grupla | Seçenek: `—` |

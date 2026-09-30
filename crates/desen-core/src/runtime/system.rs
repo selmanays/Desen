@@ -70,6 +70,12 @@ pub(crate) fn request(
                     content: Some(content.as_bytes().to_vec()),
                     url: None,
                 }),
+                (Value::File(file), Value::None) => Ok(Request::FileSave {
+                    id,
+                    name: name.to_string(),
+                    content: Some(file.bytes().ok_or_else(malformed)?.to_vec()),
+                    url: None,
+                }),
                 (Value::None, Value::Text(url)) => {
                     let allowed = crate::binding::media_origin(url).is_some()
                         && cx.w.requests.adapter.as_ref().is_none_or(|a| a.allows_media(url));

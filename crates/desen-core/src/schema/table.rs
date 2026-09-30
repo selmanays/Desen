@@ -26083,7 +26083,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
     SchemaEntry {
         path: "system.file.save",
         class: Class::Request,
-        ty: Some("(name: text, content: text?, url: text?) → none"),
+        ty: Some("(name: text, content: (text | file)?, url: text?) → none"),
         default: "none",
         is_static: false,
         bind: Bind::No,
@@ -26109,11 +26109,11 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         permission: None,
         env: false,
         syntax: None,
-        options: "params name: text; content: text; url: text",
+        options: "params name: text; content: text or file; url: text",
         tokens: false,
         since: "1.0",
         order: 2,
-        meaning: "Saves a file where the user chooses. Takes exactly one of `content` (text the design produced) and `url` (an `https` URL the shell downloads); every other case fails (R7005). The handle's `progress` follows a download only when received bytes and total length refer to the same representation; otherwise it remains `none`. Dismissing it is `cancelled`.",
+        meaning: "Saves a file where the user chooses. Takes exactly one of `content` (text the design produced or available bytes of a file) and `url` (an `https` URL the shell downloads); every other case, including a file whose bytes are unavailable, fails (R7005). The handle's `progress` follows a download only when received bytes and total length refer to the same representation; otherwise it remains `none`. Dismissing it is `cancelled`.",
     },
     SchemaEntry {
         path: "system.camera",

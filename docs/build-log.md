@@ -4,6 +4,11 @@ MVP'nin inşası sırasında yapılanların kısa kaydı. En yeni kayıt en üst
 
 ## 2026-09-30
 
+**15:07 — Genel file.save için binary içerik (çalışma dalı).**
+- `content: text | file` gerçek byte’ları mevcut request/handle yoluyla kaydeder; erişilemeyen byte’lar R7005’tir. Shell protokolü değişmedi.
+- 10 sistem dosyası testi ve normatif örnekler, core clippy/fmt geçti. Final iki test `1dfbb96` tabanında derlenip `text?`/`file` checker assertion’ında kırıldı; taze derleme kaydı korundu.
+- Sekiz hata türünde bağımsız file_stage_review: PASS. İncelemenin bulduğu iki eski kapsam cümlesi ve R7005 tablosu birlikte düzeltildi.
+
 **15:01 — Biçimli metin argümanlarının tamamlanabilirliği (çalışma dalı).**
 - Options facet'indeki genel `text format iso-time` metadata'sı gerçek codec tanığını özel aramada kullanır; tasarımcının metni aynen kalır, kaynakta örnek değer üretilmez.
 - Dört initializer, 16 özel builder ve bütün normatif örnek kontrolleri geçti; core clippy/fmt ve şema/katalog eşzamanlaması geçti. Birebir yeni test `8649e07` tabanında `time` seçeneği eksikliği assertion'ıyla kırıldı.
