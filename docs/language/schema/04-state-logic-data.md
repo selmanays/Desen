@@ -143,8 +143,8 @@ Bu dosya ontology'nin 11 STATE, 12 LOGIC, 13 EVENTS, 14 ACTIONS, 15 DATA, 16 NET
 | `logic.functions.time.time` | function | → [L05] | — | call | Parses an ISO date or date-time. |
 | `logic.functions.time.add-time` | function | → [L05] | — | call | A time shifted by a duration. |
 | `logic.functions.time.diff` | function | → [L05] | — | call | The duration between two times. |
-| `logic.functions.time.time-parts` | function | → [L05] | — | call; zone: enum local, utc | `env`. The calendar parts of a time. |
-| `logic.functions.time.make-time` | function | → [L05] | — | call; zone: enum local, utc | `env`. A time from calendar parts. |
+| `logic.functions.time.time-parts` | function | → [L05] | — | call; zone: enum local, utc | `env`. Ortam yalnız zone `local` iken okunur; bir zamanın takvim parçalarıdır. |
+| `logic.functions.time.make-time` | function | → [L05] | — | call; zone: enum local, utc | `env`. Ortam yalnız zone `local` iken okunur; takvim parçalarından zaman oluşturur. |
 | `logic.functions.time.relative-day` | function | → [L05] | — | call | `env`. A localized "today", "yesterday", a weekday or a date. |
 | `logic.functions.time.format-time` | function | → [L05] | — | call; style: enum date, short-date, time-of-day, date-time, weekday, weekday-short, month-year | `env`. A localized date or time text. |
 | `logic.functions.time.format-relative` | function | → [L05] | — | call | `env`. A localized relative time, like "5 min ago". |

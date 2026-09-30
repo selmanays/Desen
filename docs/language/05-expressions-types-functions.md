@@ -469,7 +469,7 @@ J(A, B), beklenen tip olmadan `? :`'nin dallarını, `match`'in kollarını, lis
    - bare ya da noktalı bir ad (§5.3'e göre bir symbol, asset, template ya da screen; §5.4'e göre bir path) ya da qualified bir ad `alias::name`;
    - bir `var()` referansı;
    - item'ları ve alanları sabit olan bir list ya da record literal'i;
-   - bir **sabit çağrı**: argument'larının hepsi `var()` içermeyen sabitler olan ve *env* olarak değerlendirilmeyen (§14.5) bir function çağrısı. `now` ve `uid` hiçbir zaman sabit çağrı değildir; bir lambda sabit değildir. Örnekler: `time("2026-01-01T00:00:00Z")`, `rgb(13, 153, 255)`, `alpha(#0D99FF, 0.5)`.
+   - bir **sabit çağrı**: argument'larının hepsi `var()` içermeyen sabitler olan ve *env* olarak değerlendirilmeyen (§14.5) bir function çağrısı. Function satırındaki `env: true`, her argument birleşiminin ortam okuduğu anlamına gelmez; `make-time` ve `time-parts` açık `utc` ile ortam okumaz (§15.6). `now` ve `uid` hiçbir zaman sabit çağrı değildir; bir lambda sabit değildir. Örnekler: `time("2026-01-01T00:00:00Z")`, `rgb(13, 153, 255)`, `alpha(#0D99FF, 0.5)`.
 2. **Sabit çağrının değeri.** Checker sabit bir çağrıyı check sırasında bir kez değerlendirir; belge çağrıyı yazıldığı gibi saklar. Başarısız olan bir sabit çağrı D2605'tir (§14.8). Sonuç tipi `T?` olan bir sabit çağrının tipi, değeri `none` değilse T, `none` ise `none`'dır. Bu yüzden `time("2026-01-01T00:00:00Z")` `time` tiplidir ve `time` bekleyen bir `structure.example` alanına yazılabilir; `none` veren `time("yarın")` orada D2301'dir.
 3. Bir **literal sabit**, `var()` ve çağrı içermeyen, list ya da record olmayan bir sabittir: [01-syntax](01-syntax.md) §6.10'daki `constant` production'ı.
 4. Hangi konumun sabit ya da literal sabit istediği o konumun kuralıdır: parameter default'ları ve `structure.example` ([03-things](03-things.md)), static leaf'ler ([schema/00-model](schema/00-model.md)), event filter'ları ([06-behavior](06-behavior.md)), variables değerleri ([02-package](02-package.md) §8.5). Sabit isteyen her konum sabit bir çağrıyı da kabul eder: parameter default'u, `structure.example` alanı, variables değeri. Literal sabit isteyen bir konum, örneğin bir event filter'ı, kabul etmez. Static leaf'lerin kabul ettiği biçimler [schema/00-model](schema/00-model.md) §12'dedir.
@@ -979,7 +979,7 @@ thing cart
 ### 14.5 Saflık, `env` ve reaktif konumlar
 
 1. Sonuçlar sadece argument'lara bağlıdır. İki istisna vardır:
-   - *env* işaretli function'lar ayrıca formatlama locale'ini, time zone'u, platformu, owner'ın yazı yönünü ya da (`expand`) engine'in environment'ını okur. Bunlar sürümlü ortam kaynaklarıdır; reaktif okuyucular okudukları alanlar değişince yeniden hesaplanır; `expand` çiziminin okuduğu alanlara bağlıdır ([08-document-editor](08-document-editor.md) §9.1 madde 3) ([07-runtime](07-runtime.md)). Satırlarda `env: true`'dur.
+   - *env* işaretli function'lar argument'larına göre ayrıca formatlama locale'ini, time zone'u, platformu, owner'ın yazı yönünü ya da (`expand`) engine'in environment'ını okuyabilir. Gerçekten ortam gerektiren çağrı sabit değildir; örneğin §15.6'daki zone `local` iken gereklidir, `utc` iken değildir. Bunlar sürümlü ortam kaynaklarıdır; reaktif okuyucular okudukları alanlar değişince yeniden hesaplanır; `expand` çiziminin okuduğu alanlara bağlıdır ([08-document-editor](08-document-editor.md) §9.1 madde 3) ([07-runtime](07-runtime.md)). Satırlarda `env: true`'dur.
    - `now` ve `uid` enjekte edilen saati ve seed'i okur.
 2. `uid()` ve adımsız `now()` reaktif bir konumda (§13.2) D2508'dir. Action slot'larında, `state.local` default'larında ve sample'larda kullanılabilirler. `now(step)` her yerde kullanılabilir.
 
@@ -1009,7 +1009,7 @@ Text function'ları NFC code point dizileri üzerinde çalışır. Index'ler gra
 
 ## 15. Kütüphane
 
-Bu liste 1.0'ın kütüphanesinin tamamıdır. İmzalar §14'ün notasyonunu kullanır. *env* işaretli function'lar §14.5'e göre ortamı okur.
+Bu liste 1.0'ın kütüphanesinin tamamıdır. İmzalar §14'ün notasyonunu kullanır. *env* işaretli function'lar §14.5'e göre ortamı okuyabilir; gereksinimin argument'lara bağlı olduğu imzalar ayrıca belirtilir.
 
 ### 15.1 math
 

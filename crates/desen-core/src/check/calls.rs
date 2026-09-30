@@ -78,7 +78,7 @@ impl<'a> Checker<'a> {
         if self.quiet == 0 && self.out.iter().filter(|d| d.is_error()).count() > errors {
             return ty;
         }
-        self.constant_call(at, function, entry.env, args, ty)
+        self.constant_call(at, function, args, ty)
     }
 
     /// A call of a readout or payload field: no type variables.
@@ -616,7 +616,7 @@ impl<'a> Checker<'a> {
     /// A call with constant arguments is evaluated once (05 §5.9 item 2,
     /// §14.8 item 3): one that fails is D2605, and a `T?` result of a
     /// constant call that is present is a `T`.
-    fn constant_call(&mut self, at: &Value, function: &str, env: bool, args: &[Value], ty: Type) -> Type {
+    fn constant_call(&mut self, at: &Value, function: &str, args: &[Value], ty: Type) -> Type {
         if function == "now" {
             // The clock is not known at check time; only the step is.
             if let Some(Value::Duration(ms)) = args.first()
@@ -627,7 +627,10 @@ impl<'a> Checker<'a> {
             return ty;
         }
         if function == "uid"
-            || !args.iter().all(|a| super::members::is_constant(a, true) && !super::members::has_variable(a))
+            || !args.iter().all(|a| {
+                super::members::is_constant(a, true, self.types, &self.statics)
+                    && !super::members::has_variable(a)
+            })
         {
             return ty;
         }
@@ -637,7 +640,7 @@ impl<'a> Checker<'a> {
                 self.report("D2605", format!("`{text}` fails at every run: {message}"), At::Value(at));
                 ty
             }
-            super::constant::Outcome::Value(value) if !env && ty.is_optional() && ty != Type::Any => {
+            super::constant::Outcome::Value(value) if ty.is_optional() && ty != Type::Any => {
                 if value.is_none() { Type::None } else { ty.non_optional() }
             }
             _ => ty,

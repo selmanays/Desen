@@ -5,6 +5,7 @@
 
 use std::rc::Rc;
 
+use super::env::PackageTypes;
 use super::keys::{EventRef, KeyForm, classify, is_literal_constant};
 use super::model::DeclKind;
 use super::names::scalar_literal_type;
@@ -38,21 +39,40 @@ pub(crate) fn valid_filter_arguments(entry: &SchemaEntry, args: &[Value]) -> boo
 }
 
 /// Whether a value is a constant (05 §5.9): literals, names, `var()`,
-/// constant lists and records, and calls of constants.
-pub(crate) fn is_constant(value: &Value, calls: bool) -> bool {
+/// constant lists and records, and calls of constants. The `env` flag
+/// marks a possible dependency; the evaluator decides whether these
+/// arguments can produce a value or a definite failure without one.
+pub(crate) fn is_constant(
+    value: &Value,
+    calls: bool,
+    types: &PackageTypes,
+    statics: &crate::eval::Statics,
+) -> bool {
+    constant_form(value, calls, &|entry, call| {
+        !entry.env
+            || !matches!(
+                super::constant::evaluate_constant(call, types, statics),
+                super::constant::Outcome::Unknown
+            )
+    })
+}
+
+/// The constant grammar is independent of argument-dependent environment
+/// needs. An example must first meet this grammar before its values are typed.
+fn constant_form(value: &Value, calls: bool, accept_call: &impl Fn(&SchemaEntry, &Value) -> bool) -> bool {
     match value {
-        Value::List(items) => items.iter().all(|i| is_constant(i, calls)),
-        Value::Record(record) => record.iter().all(|(_, v)| is_constant(v, calls)),
+        Value::List(items) => items.iter().all(|i| constant_form(i, calls, accept_call)),
+        Value::Record(record) => record.iter().all(|(_, v)| constant_form(v, calls, accept_call)),
         Value::Thing(_) | Value::Source(_) | Value::Handle(_) => false,
         Value::Expr(node) => match &**node {
             Node::Qualified { .. } | Node::Variable { .. } => true,
-            Node::List { items } => items.iter().all(|i| is_constant(i, calls)),
-            Node::Record { entries } => entries.iter().all(|(_, v)| is_constant(v, calls)),
+            Node::List { items } => items.iter().all(|i| constant_form(i, calls, accept_call)),
+            Node::Record { entries } => entries.iter().all(|(_, v)| constant_form(v, calls, accept_call)),
             Node::Call { function, args } => {
                 calls
                     && !matches!(&**function, "now" | "uid")
-                    && schema::function(function).is_some_and(|f| !f.env)
-                    && args.iter().all(|a| is_constant(a, calls) && !has_variable(a))
+                    && args.iter().all(|a| constant_form(a, calls, accept_call) && !has_variable(a))
+                    && schema::function(function).is_some_and(|entry| accept_call(entry, value))
             }
             _ => false,
         },
@@ -775,14 +795,18 @@ impl Checker<'_> {
                 }
             }
             "structure.example" => {
-                if !is_constant(value, true) {
+                if !constant_form(value, true, &|_, _| true) {
                     self.report("D2110", "`structure.example` holds constants only.", At::Value(value));
                     return;
                 }
+                // Record the actual call forms before judging their environment needs.
                 self.example(value, site);
+                if !is_constant(value, true, self.types, &self.statics) {
+                    self.report("D2110", "`structure.example` holds constants only.", At::Value(value));
+                }
             }
             _ => {
-                if !is_constant(value, false) {
+                if !is_constant(value, false, self.types, &self.statics) {
                     self.report(
                         "D2110",
                         format!("The static leaf `{}` takes a constant.", entry.path),
@@ -1126,20 +1150,20 @@ impl Checker<'_> {
                     }
                 }
                 if let Some(v) = &decl.value {
+                    self.expr(v, Some(&ty), &Cx::new(site, EventTy::Missing));
                     if written_optional(ty_node, &ty, self) {
                         self.report(
                             "D3010",
                             format!("The optional parameter `${name}` has no default; it starts as `none`."),
                             at,
                         );
-                    } else if !is_constant(v, true) {
+                    } else if !is_constant(v, true, self.types, &self.statics) {
                         self.report(
                             "D3010",
                             format!("The default of `${name}` is a constant."),
                             At::Value(v),
                         );
                     }
-                    self.expr(v, Some(&ty), &Cx::new(site, EventTy::Missing));
                 }
             }
             "state.local" => {
@@ -1641,6 +1665,9 @@ mod reference_constants {
 
     #[test]
     fn live_references_are_not_constants_even_inside_containers() {
+        let types = PackageTypes::new();
+        let statics = crate::eval::Statics::default();
+        let constant = |value: &Value, calls| is_constant(value, calls, &types, &statics);
         let owner = Rc::new(());
         let result = Rc::new(Type::Number);
         let source = Value::Source(SourceRef {
@@ -1653,12 +1680,12 @@ mod reference_constants {
         let handle = Value::Handle(HandleRef { owner, id: 1, result });
         for value in [source, handle] {
             for calls in [false, true] {
-                assert!(!is_constant(&value, calls));
-                assert!(!is_constant(&Value::list(vec![value.clone()]), calls));
+                assert!(!constant(&value, calls));
+                assert!(!constant(&Value::list(vec![value.clone()]), calls));
                 let record = [(Rc::from("live"), value.clone())].into_iter().collect();
-                assert!(!is_constant(&Value::record(record), calls));
+                assert!(!constant(&Value::record(record), calls));
             }
         }
-        assert!(is_constant(&Value::Number(0.0), true));
+        assert!(constant(&Value::Number(0.0), true));
     }
 }

@@ -17783,7 +17783,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 5,
-        meaning: "The calendar parts of a time.",
+        meaning: "Ortam yalnız zone `local` iken okunur; bir zamanın takvim parçalarıdır.",
     },
     SchemaEntry {
         path: "logic.functions.time.make-time",
@@ -17818,7 +17818,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 6,
-        meaning: "A time from calendar parts.",
+        meaning: "Ortam yalnız zone `local` iken okunur; takvim parçalarından zaman oluşturur.",
     },
     SchemaEntry {
         path: "logic.functions.time.relative-day",

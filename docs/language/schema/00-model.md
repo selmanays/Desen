@@ -131,7 +131,7 @@ Engine type adları `desen::SchemaEntry` ve `desen::SchemaArgument`'tır ve alan
 | `conventions` | leaf, group, declaration, handler | Capability'nin getirdiği evrensel convention'ların katalog kimlikleri: `C1`, `C17` (§16). |
 | `gesture` | request | Gesture chain gerektirir mi ([09-engine-publish-security](../09-engine-publish-security.md)). |
 | `permission` | request | Gerektirdiği izin. |
-| `env` | function | Environment'ı okur mu ([05-expressions-types-functions](../05-expressions-types-functions.md)). |
+| `env` | function | Environment'ı okuyabilir mi; gerçek gereksinim argument'lara bağlı olabilir. Sabit çağrı kararı [05-expressions-types-functions](../05-expressions-types-functions.md) §5.9 ve §14.5'e uyar. |
 | `syntax` | construct, declaration | Construct'ı gerçekleyen sözdizimi ve belge alanları; bir declaration key'inin entry biçimi. |
 | `options` | hepsi | Options facet'i (§15). |
 | `tokens` | hepsi | Token uygunluğu (§14). |
