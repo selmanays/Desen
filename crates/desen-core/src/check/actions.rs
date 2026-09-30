@@ -34,7 +34,7 @@ impl Checker<'_> {
     /// One item of an action slot. `in_list` says the item is an item of an
     /// action list (a list there is D2707). Facts left by the item for the
     /// items after it are written into `cx`.
-    fn action(&mut self, value: &Value, slot: Slot, cx: &mut Cx, in_list: bool) {
+    pub(super) fn action(&mut self, value: &Value, slot: Slot, cx: &mut Cx, in_list: bool) {
         self.depth += 1;
         if self.depth > super::MAX_DEPTH {
             self.depth -= 1;
@@ -414,7 +414,7 @@ impl Checker<'_> {
 
     /// The right side of `set` and `let`: a value, or `invoke`, `after` and
     /// `every`, which give handles (06 §2.1 item 4).
-    fn write_value(&mut self, value: &Value, target: &Type, cx: &mut Cx) -> Type {
+    pub(super) fn write_value(&mut self, value: &Value, target: &Type, cx: &mut Cx) -> Type {
         match value.as_node() {
             Some(Node::Invoke { target: t, arguments }) => {
                 let ty = self.invoke(value, t, arguments, cx);
@@ -454,7 +454,7 @@ impl Checker<'_> {
     }
 
     /// Checks a write target and returns the type written there.
-    fn lvalue(&mut self, target: &Value, cx: &Cx) -> Type {
+    pub(super) fn lvalue(&mut self, target: &Value, cx: &Cx) -> Type {
         let mut root = target;
         while let Some(
             Node::Member { target: t, .. } | Node::Index { target: t, .. } | Node::Select { target: t, .. },

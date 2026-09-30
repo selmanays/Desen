@@ -10,6 +10,7 @@ use super::{Choice, Command, Editor, Input, LineRef, Pick, Rejection};
 use crate::check::{EditorRead, EditorScope, PackageTypes, SigType};
 
 mod calls;
+mod control;
 mod declaration_types;
 mod declarations;
 use crate::syntax::document::Package;
@@ -19,6 +20,8 @@ use crate::types::{Field, Type, TypeEnv, TypeName, assignable};
 use crate::value::Value;
 pub use calls::Callable;
 use calls::*;
+use control::Control;
+pub use control::MatchPatternForm;
 
 /// Structured expressions and actions share one value option model.
 /// Further forms extend this model in later stages.
@@ -39,6 +42,13 @@ pub enum ValueForm {
     Unary(UnaryOp),
     Binary(BinaryOp),
     Conditional,
+    If,
+    Match,
+    TupleMatch,
+    GuardMatch,
+    Invoke,
+    Reload,
+    Pattern(MatchPatternForm),
     List,
     Record,
     Action(ActionForm),
@@ -79,6 +89,14 @@ impl ValueForm {
                 BinaryOp::Coalesce => "<??>",
             },
             Self::Conditional => "<conditional>",
+            Self::If => "<if>",
+            Self::Match => "<match>",
+            Self::TupleMatch => "<tuple match>",
+            Self::GuardMatch => "<guard match>",
+            Self::Invoke => "<invoke>",
+            Self::Reload => "<reload>",
+            Self::Pattern(MatchPatternForm::Alternatives) => "<alternative patterns>",
+            Self::Pattern(MatchPatternForm::Tuple) => "<tuple pattern>",
             Self::List => "<list>",
             Self::Record => "<record>",
             Self::Action(action) => action.label(),
@@ -95,6 +113,7 @@ struct Hole {
     action_item: bool,
     lvalue: bool,
     scalar: bool,
+    write_rhs: bool,
     // Contextual shapes for an operand whose type is inferred by the
     // operator. These suggest containers; the checker decides validity.
     hints: Vec<Type>,
@@ -104,6 +123,7 @@ struct Hole {
 #[derive(Debug, Clone, PartialEq)]
 enum Part {
     Declarations(Box<declarations::Declarations>),
+    Control(Box<Control>),
     CallTarget(Hole),
     Call { target: Callable, arguments: Vec<Part>, closed: bool, context: Hole },
     Lambda { parameters: Vec<(Rc<str>, Type)>, body: Box<Part> },
@@ -123,6 +143,7 @@ impl Part {
     fn complete(&self) -> bool {
         match self {
             Self::Declarations(declarations) => declarations.complete(),
+            Self::Control(control) => control.complete(),
             Self::Hole(_) | Self::ActionTarget(_) | Self::Read { .. } | Self::CallTarget(_) => false,
             Self::Lambda { body, .. } => body.complete(),
             Self::Call { arguments, closed, .. } => *closed && arguments.iter().all(Self::complete),
@@ -143,6 +164,7 @@ impl Part {
                 .expression()
                 .and_then(Self::active)
                 .or_else(|| (!declarations.complete()).then_some(self)),
+            Self::Control(control) => control.active().or_else(|| (!control.complete()).then_some(self)),
             Self::Hole(_) | Self::ActionTarget(_) | Self::Read { .. } | Self::CallTarget(_) => Some(self),
             Self::Lambda { body, .. } => body.active(),
             Self::Call { arguments, closed, .. } => {
@@ -168,6 +190,7 @@ impl Part {
             Self::Declarations(declarations) => {
                 !declarations.complete() && declarations.expression().is_none()
             }
+            Self::Control(control) => control.question(),
             Self::Call { arguments, closed, .. } => !closed && arguments.iter().all(Self::complete),
             Self::List { items, closed, .. } => !closed && items.iter().all(Self::complete),
             Self::Record { entries, closed, .. } => !closed && entries.iter().all(|(_, p)| p.complete()),
@@ -178,6 +201,7 @@ impl Part {
         }
         match self {
             Self::Declarations(declarations) => declarations.expression_mut().and_then(Self::active_mut),
+            Self::Control(control) => control.active_mut(),
             Self::Hole(_) | Self::ActionTarget(_) | Self::Read { .. } | Self::CallTarget(_) => Some(self),
             Self::Lambda { body, .. } => body.active_mut(),
             Self::Call { arguments, .. } => {
@@ -211,6 +235,7 @@ impl Part {
     fn value(&self) -> Value {
         match self {
             Self::Declarations(declarations) => declarations.value(),
+            Self::Control(control) => control.value(),
             Self::Hole(_) | Self::CallTarget(_) => hole(),
             Self::Call { target, arguments, .. } => target.value(arguments.iter().map(Self::value).collect()),
             Self::Lambda { parameters, body } => expr(Node::Lambda {
@@ -277,11 +302,18 @@ impl ValueDraft {
         match self.state.root.active()? {
             Part::Hole(Hole { ty: Type::Never, .. }) => None,
             Part::Hole(hole) | Part::Read { context: hole, .. } | Part::CallTarget(hole) => Some(&hole.ty),
+            Part::Control(control) => match &**control {
+                Control::Pattern { context, tuple: None, .. } => Some(&context.ty),
+                _ => None,
+            },
             _ => None,
         }
     }
 
     pub fn is_test(&self) -> bool {
+        if let Some(Part::Control(control)) = self.state.root.active() {
+            return matches!(&**control, Control::Pattern { context: Hole { test: true, .. }, .. });
+        }
         matches!(
             self.state.root.active(),
             Some(Part::Hole(Hole { test: true, .. }) | Part::Read { context: Hole { test: true, .. }, .. })
@@ -346,6 +378,7 @@ impl Editor {
                             action_item: false,
                             lvalue,
                             scalar: false,
+                            write_rhs: false,
                             hints: Vec::new(),
                             functions: Vec::new(),
                         })
@@ -452,7 +485,10 @@ fn form_part(form: ValueForm, hole: &Hole, types: &PackageTypes) -> Option<Part>
     if hole.ty == Type::Never || hole.lvalue && form != ValueForm::Read {
         return None;
     }
-    let child = Hole { whole: false, functions: Vec::new(), ..hole.clone() };
+    if let Some(part) = control::form(form, hole) {
+        return Some(part);
+    }
+    let child = Hole { whole: false, write_rhs: false, functions: Vec::new(), ..hole.clone() };
     match form {
         ValueForm::Call
             if (!hole.constant || !hole.whole) && hole.ty != Type::Action && hole.functions.is_empty() =>
@@ -510,6 +546,7 @@ fn form_part(form: ValueForm, hole: &Hole, types: &PackageTypes) -> Option<Part>
                 action_item: false,
                 lvalue: false,
                 scalar: false,
+                write_rhs: false,
                 hints: Vec::new(),
                 functions: Vec::new(),
             })),
@@ -548,6 +585,7 @@ fn apply_pick(
     let part = root.active_mut().ok_or_else(|| Rejection::new("The draft is already complete."))?;
     match (&mut *part, pick) {
         (Part::Declarations(declarations), pick) => declarations.apply(draft, types, pick)?,
+        (Part::Control(control), pick) => control::apply(control, pick, draft, types, &scope)?,
         (Part::CallTarget(context) | Part::Read { context, .. }, Pick::Call(target)) => {
             *part = Part::Call {
                 target: target.clone(),
@@ -575,9 +613,8 @@ fn apply_pick(
         }
         (Part::Call { closed, .. }, Pick::Finish) => *closed = true,
         (Part::ActionTarget(form), Pick::Value(target)) => {
-            let read = draft
-                .state
-                .reads
+            let available = scoped_reads(draft, &scope);
+            let read = available
                 .iter()
                 .find(|read| read.value == *target)
                 .ok_or_else(|| Rejection::new("The target is not available in this scope."))?;
@@ -602,12 +639,7 @@ fn apply_pick(
                 .ok_or_else(|| Rejection::new("The record field is unavailable."))?;
             entries.push((field.name.clone(), Part::Hole(Hole { ty: field.ty.clone(), ..context.clone() })));
         }
-        (Part::List { item, items, closed }, Pick::Finish) => {
-            if item.ty == Type::Action && items.is_empty() {
-                return Err(Rejection::new("Add an action before finishing the list."));
-            }
-            *closed = true;
-        }
+        (Part::List { closed, .. }, Pick::Finish) => *closed = true,
         (Part::Record { fields, entries, closed, .. }, Pick::Finish) => {
             if fields.iter().any(|field| {
                 !assignable(&Type::None, &field.ty, types)
@@ -717,11 +749,22 @@ fn choices(draft: &ValueDraft, types: &PackageTypes) -> Vec<Choice> {
                     .into_iter()
                     .map(|value| value_choice(&draft.state.line.key, value)),
             );
-            for form in
-                [ValueForm::Read, ValueForm::Call, ValueForm::Conditional, ValueForm::List, ValueForm::Record]
-                    .into_iter()
-                    .chain(operator_forms())
-                    .chain(ActionForm::ALL.map(ValueForm::Action))
+            for form in [
+                ValueForm::Read,
+                ValueForm::Call,
+                ValueForm::Conditional,
+                ValueForm::List,
+                ValueForm::Record,
+                ValueForm::If,
+                ValueForm::Match,
+                ValueForm::TupleMatch,
+                ValueForm::GuardMatch,
+                ValueForm::Invoke,
+                ValueForm::Reload,
+            ]
+            .into_iter()
+            .chain(operator_forms())
+            .chain(ActionForm::ALL.map(ValueForm::Action))
             {
                 if form_part(form, hole, types).is_some() {
                     out.push(Choice { label: form.label().to_string(), pick: Pick::Form(form) });
@@ -735,6 +778,7 @@ fn choices(draft: &ValueDraft, types: &PackageTypes) -> Vec<Choice> {
             }));
             let _ = context;
         }
+        Some(Part::Control(control)) => out.extend(control::choices(draft, control, types, &guards)),
         Some(Part::Call { .. }) => {
             out.push(Choice { label: "add item".to_string(), pick: Pick::AddItem });
             out.push(Choice { label: "finish".to_string(), pick: Pick::Finish });
@@ -771,9 +815,7 @@ fn choices(draft: &ValueDraft, types: &PackageTypes) -> Vec<Choice> {
         }
         Some(Part::ActionTarget(form)) => {
             out.extend(
-                draft
-                    .state
-                    .reads
+                scoped_reads(draft, &guards)
                     .iter()
                     .filter(|read| form.operand(&read.ty, types).is_some())
                     .map(|read| value_choice(&draft.state.line.key, read.value.clone())),
@@ -886,6 +928,7 @@ fn completions(
         Part::Declarations(declarations) => {
             declarations::complete(declarations, draft, types, guards, seen, accept)
         }
+        Part::Control(control) => control::completions(draft, control, types, guards, seen, accept),
         Part::CallTarget(context) => crate::schema::functions().any(|entry| {
             complete_call(
                 draft,
@@ -914,7 +957,7 @@ fn completions(
         ),
         Part::Lambda { parameters, body } => {
             let mut inner = guards.clone();
-            inner.locals.extend(parameters.iter().cloned());
+            inner.push_locals(parameters);
             completions(draft, body, types, &inner, seen, &mut |body| {
                 accept(expr(Node::Lambda {
                     params: parameters.iter().map(|(name, _)| name.clone()).collect(),
@@ -961,10 +1004,18 @@ fn completions(
             &mut Vec::new(),
             accept,
         ),
-        Part::Hole(hole) if hole.ty == Type::Action => ActionForm::ALL
-            .into_iter()
-            .any(|form| completions(draft, &Part::ActionTarget(form), types, guards, seen, accept)),
-        Part::ActionTarget(form) => draft.state.reads.iter().any(|read| {
+        Part::Hole(hole) if hole.ty == Type::Action => {
+            accept(Value::list(Vec::new()))
+                || ActionForm::ALL
+                    .into_iter()
+                    .any(|form| completions(draft, &Part::ActionTarget(form), types, guards, seen, accept))
+                || accept(expr(Node::If {
+                    test: Value::Boolean(true),
+                    then: Value::list(Vec::new()),
+                    otherwise: None,
+                }))
+        }
+        Part::ActionTarget(form) => scoped_reads(draft, guards).iter().any(|read| {
             action_target(*form, read, types)
                 .is_some_and(|part| completions(draft, &part, types, guards, seen, accept))
         }),
@@ -1029,19 +1080,31 @@ fn completions(
             })
         }
         Part::List { item, items, closed } => {
-            if (item.ty != Type::Action || !items.is_empty())
-                && parts(draft, items, types, guards, seen, &mut Vec::new(), &mut |values| {
-                    accept(actions::list(&item.ty, values))
-                })
-            {
+            if control::list_parts(
+                draft,
+                items,
+                item.ty == Type::Action,
+                types,
+                guards,
+                seen,
+                &mut Vec::new(),
+                &mut |values| accept(actions::list(&item.ty, values)),
+            ) {
                 return true;
             }
             if !closed {
                 let mut next = items.clone();
                 next.push(Part::Hole(item.clone()));
-                return parts(draft, &next, types, guards, seen, &mut Vec::new(), &mut |values| {
-                    accept(actions::list(&item.ty, values))
-                });
+                return control::list_parts(
+                    draft,
+                    &next,
+                    item.ty == Type::Action,
+                    types,
+                    guards,
+                    seen,
+                    &mut Vec::new(),
+                    &mut |values| accept(actions::list(&item.ty, values)),
+                );
             }
             false
         }
@@ -1114,6 +1177,7 @@ fn action_target(form: ActionForm, read: &EditorRead, types: &PackageTypes) -> O
                 action_item: false,
                 lvalue: false,
                 scalar: false,
+                write_rhs: form == ActionForm::Set,
                 hints: Vec::new(),
                 functions: Vec::new(),
             })),
@@ -1213,7 +1277,7 @@ fn active_guards(root: &Part) -> EditorScope {
                 }
             }
             Part::Lambda { parameters, body } => {
-                guards.locals.extend(parameters.iter().cloned());
+                guards.push_locals(parameters);
                 walk(body, guards);
             }
             Part::Call { arguments, .. } => {
@@ -1242,7 +1306,11 @@ fn active_guards(root: &Part) -> EditorScope {
                     walk(right, guards);
                 }
             }
-            Part::List { items, .. } => {
+            Part::Control(control) => control::walk_scope(control, guards, walk),
+            Part::List { item, items, .. } => {
+                if item.ty == Type::Action {
+                    guards.push_actions(items.iter().take_while(|p| p.complete()).map(Part::value).collect());
+                }
                 if let Some(p) = items.iter().find(|p| !p.complete()) {
                     walk(p, guards);
                 }
@@ -1356,7 +1424,7 @@ fn refresh_operands(part: &mut Part, draft: &ValueDraft, types: &PackageTypes, g
         }
         Part::Lambda { parameters, body } => {
             let mut inner = guards.clone();
-            inner.locals.extend(parameters.iter().cloned());
+            inner.push_locals(parameters);
             refresh_operands(body, draft, types, &inner);
         }
         Part::Call { arguments, .. } => {
@@ -1392,7 +1460,20 @@ fn refresh_operands(part: &mut Part, draft: &ValueDraft, types: &PackageTypes, g
                 refresh_operands(otherwise, draft, types, &inner);
             }
         }
-        Part::List { items, .. } => items.iter_mut().for_each(|p| refresh_operands(p, draft, types, guards)),
+        Part::Control(control) => control::refresh(control, draft, types, guards),
+        Part::List { item, items, .. } => {
+            let mut prefix = Vec::new();
+            for p in items {
+                let mut inner = guards.clone();
+                if item.ty == Type::Action {
+                    inner.push_actions(prefix.clone());
+                }
+                refresh_operands(p, draft, types, &inner);
+                if p.complete() {
+                    prefix.push(p.value());
+                }
+            }
+        }
         Part::Record { entries, .. } => {
             entries.iter_mut().for_each(|(_, p)| refresh_operands(p, draft, types, guards))
         }
@@ -1408,6 +1489,27 @@ fn expression_valid(
     guards: &EditorScope,
 ) -> bool {
     let line = &draft.state.line;
+    if context.ty == Type::Action {
+        return crate::check::editor_action_valid(
+            &draft.state.baseline,
+            types,
+            &line.thing.identity(),
+            &line.key,
+            guards,
+            value,
+        );
+    }
+    if context.write_rhs {
+        return crate::check::editor_write_value_valid(
+            &draft.state.baseline,
+            types,
+            &line.thing.identity(),
+            &line.key,
+            guards,
+            value,
+            &context.ty,
+        );
+    }
     crate::check::editor_expression_valid(
         &draft.state.baseline,
         types,
@@ -1416,6 +1518,15 @@ fn expression_valid(
         guards,
         value,
         (&context.ty, context.test),
+    )
+}
+
+fn scoped_reads(draft: &ValueDraft, scope: &EditorScope) -> Vec<EditorRead> {
+    crate::check::editor_write_targets(
+        &draft.state.baseline,
+        &draft.state.line.thing.identity(),
+        &draft.state.line.key,
+        scope,
     )
 }
 

@@ -7,15 +7,14 @@ use std::rc::Rc;
 use super::model::{Model, unprinted_file_docs};
 use super::{Checker, Cx, EventTy, LocalKind, Site, TextMap};
 use crate::syntax::document::Package;
-use crate::syntax::node::{Node, expr};
+use crate::syntax::node::{MatchArm, MatchSubject, NameOrHole, Node, expr, hole};
 use crate::types::Type;
 use crate::value::Value;
 
 /// Facts and lexical locals introduced by an unfinished expression.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct EditorScope {
-    pub guards: Vec<(Value, bool)>,
-    pub locals: Vec<(Rc<str>, Type)>,
+    pub steps: Vec<EditorScopeStep>,
     pub document: Option<Rc<Package>>,
     pub declaration: Option<EditorDeclaration>,
 }
@@ -25,12 +24,29 @@ pub(crate) struct EditorDeclaration {
     pub index: usize,
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum EditorScopeStep {
+    Guard(Value, bool),
+    Locals(Vec<(Rc<str>, Type)>),
+    ActionPrefix(Vec<Value>),
+    MatchArm { subject: MatchSubject, patterns: Vec<Value>, index: usize },
+}
+
 impl EditorScope {
     pub fn push(&mut self, guard: (Value, bool)) {
-        self.guards.push(guard);
+        self.steps.push(EditorScopeStep::Guard(guard.0, guard.1));
     }
     pub fn pop(&mut self) {
-        self.guards.pop();
+        self.steps.pop();
+    }
+    pub fn push_locals(&mut self, locals: &[(Rc<str>, Type)]) {
+        self.steps.push(EditorScopeStep::Locals(locals.to_vec()));
+    }
+    pub fn push_actions(&mut self, values: Vec<Value>) {
+        self.steps.push(EditorScopeStep::ActionPrefix(values));
+    }
+    pub fn push_match(&mut self, subject: MatchSubject, patterns: Vec<Value>, index: usize) {
+        self.steps.push(EditorScopeStep::MatchArm { subject, patterns, index });
     }
 }
 
@@ -40,6 +56,9 @@ pub(crate) struct EditorRead {
     pub ty: Type,
     pub test: bool,
 }
+
+/// A named contract action and its ordered, resolved parameter types.
+pub(crate) type EditorInvocation = (Rc<str>, Vec<(Rc<str>, Type)>);
 
 /// A navigation choice may be a schema group, which is not itself a
 /// readable value. Only a terminal read has a type and can fill a hole.
@@ -103,12 +122,39 @@ fn in_scope_with_types<R>(
     if checker.out.iter().any(crate::diag::Diagnostic::is_error) {
         return None;
     }
-    for (name, ty) in &scope.locals {
-        checker.push_local(name.clone(), ty.clone(), LocalKind::Lambda, false);
-    }
-    for (guard, positive) in &scope.guards {
-        let facts = checker.facts(guard, &cx);
-        cx = cx.with_facts(if *positive { &facts.pos } else { &facts.neg });
+    for step in &scope.steps {
+        match step {
+            EditorScopeStep::Locals(locals) => {
+                for (name, ty) in locals {
+                    checker.push_local(name.clone(), ty.clone(), LocalKind::Lambda, false);
+                }
+            }
+            EditorScopeStep::Guard(guard, positive) => {
+                let facts = checker.facts(guard, &cx);
+                cx = cx.with_facts(if *positive { &facts.pos } else { &facts.neg });
+            }
+            EditorScopeStep::ActionPrefix(values) => {
+                let slot = checker.value_slot(key?, Some(site))?;
+                for value in values {
+                    checker.action(value, slot, &mut cx, true);
+                }
+            }
+            EditorScopeStep::MatchArm { subject, patterns, index } => {
+                let mut arms: Vec<_> = patterns
+                    .iter()
+                    .map(|pattern| MatchArm { pattern: pattern.clone(), value: hole() })
+                    .collect();
+                // The unfinished suffix has no arm facts. A wildcard only
+                // closes this metadata probe; it never enters the draft.
+                arms.push(MatchArm { pattern: expr(Node::Wild), value: hole() });
+                let at = expr(Node::Match { subject: subject.clone(), arms: arms.clone() });
+                cx = checker.match_arms(&at, subject, &arms, &cx, false).get(*index)?.clone();
+            }
+        }
+        if checker.out.iter().any(|d| d.is_error() && d.code != "D6203") {
+            return None;
+        }
+        checker.out.clear();
     }
     Some(action(&mut checker, &cx, &model, site))
 }
@@ -136,7 +182,7 @@ pub(crate) fn editor_reads_for(
     in_scope(package, identity, key, scope, |checker, cx, model, site| {
         let Some(tree) = model.tree(site.tree) else { return Vec::new() };
         let mut seen = BTreeSet::new();
-        let mut names: Vec<_> = scope.locals.iter().rev().map(|(name, _)| name.clone()).collect();
+        let mut names: Vec<_> = checker.locals.iter().rev().map(|local| local.name.clone()).collect();
         seen.extend(names.iter().cloned());
         for id in tree.chain(site.thing) {
             let Some(thing) = tree.info(id) else { continue };
@@ -307,6 +353,138 @@ pub(crate) fn editor_infer_with_types(
         read(checker, cx, value.clone())
     })
     .flatten()
+}
+
+pub(crate) fn editor_write_value_valid(
+    package: &Package,
+    types: &super::PackageTypes,
+    identity: &str,
+    key: &str,
+    scope: &EditorScope,
+    value: &Value,
+    expected: &Type,
+) -> bool {
+    in_scope_with_types(package, types, identity, Some(key), scope, |checker, cx, _, _| {
+        checker.write_value(value, expected, &mut cx.clone());
+        !checker.out.iter().any(|d| d.is_error() && d.code != "D6203")
+    })
+    .unwrap_or(false)
+}
+
+pub(crate) fn editor_action_valid(
+    package: &Package,
+    types: &super::PackageTypes,
+    identity: &str,
+    key: &str,
+    scope: &EditorScope,
+    value: &Value,
+) -> bool {
+    in_scope_with_types(package, types, identity, Some(key), scope, |checker, cx, _, site| {
+        let Some(slot) = checker.value_slot(key, Some(site)) else { return false };
+        checker.action_value(value, slot, cx);
+        !checker.out.iter().any(|d| d.is_error() && d.code != "D6203")
+    })
+    .unwrap_or(false)
+}
+
+/// Contract metadata and scope come from the ordinary invoke checker.
+/// Required argument holes belong only to this private completion probe.
+pub(crate) fn editor_invocations(
+    package: &Package,
+    types: &super::PackageTypes,
+    identity: &str,
+    key: &str,
+    scope: &EditorScope,
+) -> Vec<EditorInvocation> {
+    in_scope_with_types(package, types, identity, Some(key), scope, |checker, cx, model, site| {
+        let Some(contract) = model.contract else { return Vec::new() };
+        let Some(slot) = checker.value_slot(key, Some(site)) else { return Vec::new() };
+        contract
+            .actions
+            .iter()
+            .filter_map(|member| {
+                checker.out.clear();
+                let called = checker.called(&member.name, false)?;
+                let probe = expr(Node::Invoke {
+                    target: NameOrHole::Name(member.name.as_str().into()),
+                    arguments: called
+                        .params
+                        .iter()
+                        .filter(|(_, ty)| !checker.expand(ty).is_optional())
+                        .map(|(name, _)| (name.clone(), hole()))
+                        .collect(),
+                });
+                checker.action(&probe, slot, &mut cx.clone(), false);
+                (!checker.out.iter().any(|d| d.is_error() && d.code != "D6203"))
+                    .then(|| (Rc::from(member.name.as_str()), called.params))
+            })
+            .collect()
+    })
+    .unwrap_or_default()
+}
+
+pub(crate) fn editor_reload_sources(
+    package: &Package,
+    identity: &str,
+    key: &str,
+    scope: &EditorScope,
+) -> Vec<Value> {
+    let reads = editor_reads_for(package, identity, Some(key), scope);
+    in_scope(package, identity, Some(key), scope, |checker, cx, _, _| {
+        reads
+            .into_iter()
+            .filter_map(|read| {
+                let Some(Node::Var { name }) = read.value.as_node() else { return None };
+                matches!(
+                    checker.lookup(name, cx),
+                    Some(super::names::Binding::Decl { kind: super::model::DeclKind::Source, .. })
+                )
+                .then_some(read.value)
+            })
+            .collect()
+    })
+    .unwrap_or_default()
+}
+
+pub(crate) fn editor_write_targets(
+    package: &Package,
+    identity: &str,
+    key: &str,
+    scope: &EditorScope,
+) -> Vec<EditorRead> {
+    let reads = editor_reads_for(package, identity, Some(key), scope);
+    in_scope(package, identity, Some(key), scope, |checker, cx, _, _| {
+        reads
+            .into_iter()
+            .filter_map(|read| {
+                checker.out.clear();
+                let ty = checker.lvalue(&read.value, cx);
+                (!checker.out.iter().any(crate::diag::Diagnostic::is_error))
+                    .then_some(EditorRead { ty, ..read })
+            })
+            .collect()
+    })
+    .unwrap_or_default()
+}
+
+pub(crate) fn editor_match_patterns_valid(
+    package: &Package,
+    types: &super::PackageTypes,
+    identity: &str,
+    key: &str,
+    scope: &EditorScope,
+    subject: &MatchSubject,
+    patterns: &[Value],
+) -> bool {
+    in_scope_with_types(package, types, identity, Some(key), scope, |checker, cx, _, _| {
+        let mut arms: Vec<_> =
+            patterns.iter().map(|pattern| MatchArm { pattern: pattern.clone(), value: hole() }).collect();
+        arms.push(MatchArm { pattern: expr(Node::Wild), value: hole() });
+        let at = expr(Node::Match { subject: subject.clone(), arms: arms.clone() });
+        checker.match_arms(&at, subject, &arms, cx, false);
+        !checker.out.iter().any(|d| d.is_error() && d.code != "D6203")
+    })
+    .unwrap_or(false)
 }
 
 fn callable(checker: &mut Checker<'_>, cx: &Cx, value: &Value) -> bool {

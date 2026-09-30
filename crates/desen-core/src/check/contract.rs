@@ -466,7 +466,7 @@ impl Checker<'_> {
     /// The member `name` of the kind a call needs, when the contract
     /// declares it: its parameters and result, lowered without reports
     /// (`contract_file` reports them where they are written).
-    fn called(&mut self, name: &str, data: bool) -> Option<Called> {
+    pub(super) fn called(&mut self, name: &str, data: bool) -> Option<Called> {
         let contract = self.model?.contract?;
         let members = if data { &contract.data } else { &contract.actions };
         let decl = members.iter().find(|m| m.name == name)?;

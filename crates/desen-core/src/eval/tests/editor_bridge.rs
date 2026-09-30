@@ -556,3 +556,31 @@ fn declaration_types_names_and_initializers_replay_through_language_choices() {
         crate::syntax::parse_value("state.local", "{ $count = 12 }").unwrap()
     );
 }
+
+#[test]
+fn an_authored_consumer_replays_control_and_contract_drafts_through_the_same_choices() {
+    let files = vec![
+        ("package.dsn".into(), b"desen 1\n\npackage test/control-consumer\n  version: \"0.0.0\"\n  engine: \"1.0\"\n  entry: consumer\n".to_vec()),
+        ("pages/consumer.dsn".into(), include_bytes!("fixtures/editor-control.dsn").to_vec()),
+    ];
+    let (package, diagnostics) = crate::check::check_files(&files);
+    assert!(!diagnostics.iter().any(|d| d.is_error()), "{diagnostics:#?}");
+    use crate::runtime::{LaunchOptions, NoHost, Runtime};
+    let mut consumer = Runtime::new(&package.unwrap()).unwrap();
+    let mut host = NoHost;
+    consumer.launch(&mut host, LaunchOptions::headless(7, 0.0));
+    let diagnostics = consumer.take_diagnostics();
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    let root = consumer.find("screens/consumer.dsn#consumer").unwrap();
+    assert_eq!(consumer.state(&mut host, root, "refusal"), Some(Value::None));
+    let edited = consumer.state(&mut host, root, "edited").unwrap();
+    let written = written_value(&edited).unwrap();
+    let target = &written.package.pages["home"].trees[0].things[1];
+    let value = &target.property("interaction.pointer.click").unwrap().value;
+    let expected = crate::syntax::parse_value("interaction.pointer.click", "[if $flag then match $count { number: increment $count by 1 }, set $saving = invoke save(value: $count), reload $rows]").unwrap();
+    assert_eq!(
+        crate::syntax::normal::normalize_value(value),
+        crate::syntax::normal::normalize_value(&expected)
+    );
+    assert!(!crate::check::check_package(&written.package).iter().any(|d| d.is_error()));
+}

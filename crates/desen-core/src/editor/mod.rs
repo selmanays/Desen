@@ -13,12 +13,13 @@
 //! the same rule.
 //!
 //! The structural model (MVP 2 stage B1a) includes constants, symbols,
-//! tokens and free literals. The first value-builder stage adds scoped
-//! reads and typed conditional, list and record drafts (08 §8.6).
+//! tokens and free literals. Value drafts add scoped reads, operators,
+//! calls, lambdas and typed conditional, list and record parts (08 §8.6).
 //! Draft choices do not write the document; [`Editor::finish_value`]
 //! returns its completed `set` command. Handler drafts also build state
-//! writes and action lists; calls and lambdas use the same draft. Other
-//! actions and declarations remain later stages. The selection is a
+//! writes, action lists, if/match control flow, named contract invocations
+//! and reloads of declared sources. Further actions, declarations and
+//! key construction remain later stages. The selection is a
 //! document thing: canvas nodes come with `expand` (08 §9).
 //!
 //! A design that is an editor runs these commands through the language's
@@ -51,7 +52,7 @@ pub use actions::ActionForm;
 pub use bridge::{
     begin_value, choose_value, complete_editor_input, editor_options, finish_value, value_options,
 };
-pub use builder::{Callable, ValueDraft, ValueForm};
+pub use builder::{Callable, MatchPatternForm, ValueDraft, ValueForm};
 pub use cover::constant as cover_constant;
 pub use facet::{Input, InputKind};
 pub use run::run_command;
@@ -370,6 +371,7 @@ pub enum Pick {
     /// Descends through an expression receiver without writing it.
     Read(Value),
     Call(Callable),
+    ContractAction(String),
     Form(ValueForm),
     Field(String),
     AddItem,

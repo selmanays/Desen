@@ -55,7 +55,15 @@ pub(super) fn argument_hole(parameters: &[SigType], context: &Hole) -> Option<Ho
         }
     }
     let ty = if plain.contains(&Type::Any) { Type::Any } else { Type::union(plain).unwrap_or(Type::Never) };
-    Some(Hole { ty, functions, whole: false, test: false, hints: Vec::new(), ..context.clone() })
+    Some(Hole {
+        ty,
+        functions,
+        whole: false,
+        test: false,
+        write_rhs: false,
+        hints: Vec::new(),
+        ..context.clone()
+    })
 }
 
 pub(super) fn lambda_part(
@@ -85,7 +93,12 @@ pub(super) fn lambda_part(
         .collect();
     Some(Part::Lambda {
         parameters,
-        body: Box::new(Part::Hole(Hole { ty: result.clone(), functions: Vec::new(), ..context.clone() })),
+        body: Box::new(Part::Hole(Hole {
+            ty: result.clone(),
+            write_rhs: false,
+            functions: Vec::new(),
+            ..context.clone()
+        })),
     })
 }
 

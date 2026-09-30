@@ -1,0 +1,55 @@
+page consumer
+
+thing consumer
+  state.local: { $draft: desen::ValueDraft?, $edited: desen::Package?, $refusal: text? }
+  lifecycle.mount: [
+    let $document = parse-package({ package.dsn: "desen 1\n\npackage test/edited\n  version: \"0.0.0\"\n  engine: \"1.0\"\n  entry: home\n", contract.dsn: "data rows(query: text): list<number>\naction save(value: number): number\n", "pages/home.dsn": "page home\n\nthing home\n  structure.screen: true\n  state.local: \{ $flag = true, $count = 3, $saving: handle<number>? \}\n  data.binding: \{ $rows = rows(query: \"all\") \}\n\n  thing target\n" }).document,
+    let $opened = begin-value($document, "pages/home.dsn#home/target@interaction.pointer.click"),
+    set $draft = $opened.draft,
+    set $refusal = $opened.refusal,
+    each [
+      { label: "<list>", input: none },
+      { label: "add item", input: none },
+      { label: "<if>", input: none },
+      { label: "$flag", input: none },
+      { label: "<match>", input: none },
+      { label: "$count", input: none },
+      { label: "add item", input: none },
+      { label: "number", input: none },
+      { label: "<increment>", input: none },
+      { label: "$count", input: none },
+      { label: "<number>", input: "1" },
+      { label: "finish", input: none },
+      { label: "finish", input: none },
+      { label: "add item", input: none },
+      { label: "<set>", input: none },
+      { label: "$saving", input: none },
+      { label: "<invoke>", input: none },
+      { label: "save", input: none },
+      { label: "value", input: none },
+      { label: "$count", input: none },
+      { label: "finish", input: none },
+      { label: "add item", input: none },
+      { label: "<reload>", input: none },
+      { label: "$rows", input: none },
+      { label: "finish", input: none },
+    ] as $step do [
+      if $draft != none and $refusal == none then [
+        let $choice = first(filter(value-options($document, $draft).choices, $c -> $c.label == $step.label)),
+        if $choice != none then [
+          let $next = choose-value($document, $draft, $choice, $step.input),
+          set $draft = $next.draft,
+          set $refusal = $next.refusal,
+        ] else set $refusal = "Choice not offered",
+      ],
+    ],
+    if $draft != none and $refusal == none then [
+      let $finished = finish-value($document, $draft),
+      if $finished.command != none then [
+        let $result = run-command($document, $finished.command),
+        set $edited = $result.document,
+        set $refusal = $result.refusal,
+      ] else set $refusal = $finished.refusal,
+    ],
+  ]
+  structure.screen: true

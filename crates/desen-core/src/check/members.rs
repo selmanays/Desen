@@ -156,6 +156,11 @@ impl Checker<'_> {
         })
     }
 
+    pub(super) fn value_slot(&mut self, key: &str, site: Option<Site>) -> Option<Slot> {
+        let form = classify(key).ok()?;
+        Some(self.action_context(key, &form, &Member::new(Value::None), site).1)
+    }
+
     fn plain_context(entry: &SchemaEntry, site: Option<Site>) -> Cx {
         let mut cx = Cx::new(site, EventTy::Missing).reactive(true);
         cx.limits.own_leaf = Some(entry.path);

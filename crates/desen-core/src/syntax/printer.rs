@@ -1887,6 +1887,20 @@ pub fn format_value(key: &str, value: &Value, single_line: bool) -> Option<Strin
     Some(printer.out)
 }
 
+/// A pattern's canonical label uses the same grammar as match arms.
+pub(crate) fn format_pattern(value: &Value) -> Option<String> {
+    if depth_exceeds(value, RAW_DEPTH_LIMIT) {
+        return None;
+    }
+    let value = normalize_value(value);
+    if depth_exceeds(&value, MAX_NESTING) {
+        return None;
+    }
+    let mut printer = Printer::new();
+    printer.pattern(&value).ok()?;
+    Some(printer.out)
+}
+
 /// The one-line text of a value already in normal form, with the spans of
 /// its nodes (see `format_file_spans`); the value is not normalized again.
 pub fn format_value_spans(key: &str, value: &Value) -> Option<(String, Vec<Span>)> {

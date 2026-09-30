@@ -56,9 +56,11 @@ use std::rc::Rc;
 
 pub use crate::eval::diagnostic_value;
 pub(crate) use editor::{
-    EditorDeclaration, EditorMember, EditorRead, EditorScope, editor_call_parameters,
-    editor_expression_valid, editor_infer, editor_infer_with_types, editor_lambda_names, editor_read_members,
-    editor_read_roots, editor_reads_for, editor_request_results, editor_result_fits,
+    EditorDeclaration, EditorInvocation, EditorMember, EditorRead, EditorScope, editor_action_valid,
+    editor_call_parameters, editor_expression_valid, editor_infer, editor_infer_with_types,
+    editor_invocations, editor_lambda_names, editor_match_patterns_valid, editor_read_members,
+    editor_read_roots, editor_reads_for, editor_reload_sources, editor_request_results, editor_result_fits,
+    editor_write_targets, editor_write_value_valid,
 };
 pub use env::{PackageTypes, engine_types};
 pub(crate) use members::plain_type as property_type;

@@ -127,7 +127,7 @@ fn action_lists_are_atomic_ordered_and_do_not_nest_directly() {
     let editor = editor();
     let draft = editor.begin_value(&line()).unwrap();
     let draft = choose(&editor, &draft, "<list>");
-    assert_eq!(labels(&editor, &draft), ["add item"]);
+    assert_eq!(labels(&editor, &draft), ["add item", "finish"]);
     let draft = choose(&editor, &draft, "add item");
     assert!(!labels(&editor, &draft).contains(&"<list>".into()));
     let draft = choose(&editor, &draft, "<set>");

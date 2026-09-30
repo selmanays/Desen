@@ -255,34 +255,195 @@ fn values_come_from_the_facet_then_free_literals() {
     // enum, and the current value is never offered.
     assert_eq!(
         value_labels(&e, &home(), "layout.flow"),
-        ["horizontal", "vertical", "wrap", "grid", "overlay", "free", "<conditional>"]
+        [
+            "horizontal",
+            "vertical",
+            "wrap",
+            "grid",
+            "overlay",
+            "free",
+            "<read>",
+            "<call>",
+            "<conditional>",
+            "<match>",
+            "<tuple match>",
+            "<guard match>",
+            "<??>"
+        ]
     );
     let e = set(&e, &home(), "layout.flow", "vertical");
     assert_eq!(
         value_labels(&e, &home(), "layout.flow"),
-        ["horizontal", "wrap", "grid", "overlay", "free", "<conditional>"]
+        [
+            "horizontal",
+            "wrap",
+            "grid",
+            "overlay",
+            "free",
+            "<read>",
+            "<call>",
+            "<conditional>",
+            "<match>",
+            "<tuple match>",
+            "<guard match>",
+            "<??>"
+        ]
     );
     // enum and bool; enum of a type; steps then a literal.
     assert_eq!(
         value_labels(&e, &home(), "interaction.focus.focusable"),
-        ["auto", "true", "false", "<conditional>"]
+        [
+            "auto",
+            "true",
+            "false",
+            "<read>",
+            "<call>",
+            "<conditional>",
+            "<match>",
+            "<tuple match>",
+            "<guard match>",
+            "<not>",
+            "<==>",
+            "<!=>",
+            "<<>",
+            "<<=>",
+            "<>>",
+            "<>=>",
+            "<in>",
+            "<not in>",
+            "<and>",
+            "<or>",
+            "<??>"
+        ]
     );
     assert!(value_labels(&e, &home(), "accessibility.role").contains(&"heading".to_string()));
     assert_eq!(
         value_labels(&e, &home(), "geometry.position.z"),
-        ["-1", "0", "1", "2", "10", "100", "<number>", "<conditional>"]
+        [
+            "-1",
+            "0",
+            "1",
+            "2",
+            "10",
+            "100",
+            "<number>",
+            "<read>",
+            "<call>",
+            "<conditional>",
+            "<match>",
+            "<tuple match>",
+            "<guard match>",
+            "<negate>",
+            "<+>",
+            "<->",
+            "<*>",
+            "</>",
+            "<??>"
+        ]
     );
     // Literals of the line's type: a length, a color, a number, a duration.
-    assert_eq!(value_labels(&e, &home(), "geometry.size"), ["fill", "fit", "<length>", "<conditional>"]);
-    assert_eq!(value_labels(&e, &home(), "content.text.fill"), ["<color>", "<conditional>", "<record>"]);
-    assert_eq!(value_labels(&e, &home(), "content.text.weight"), ["<number>", "<conditional>"]);
-    assert_eq!(value_labels(&e, &home(), "motion.transition.duration"), ["<duration>", "<conditional>"]);
+    assert_eq!(
+        value_labels(&e, &home(), "geometry.size"),
+        [
+            "fill",
+            "fit",
+            "<length>",
+            "<read>",
+            "<call>",
+            "<conditional>",
+            "<match>",
+            "<tuple match>",
+            "<guard match>",
+            "<negate>",
+            "<+>",
+            "<->",
+            "<*>",
+            "</>",
+            "<??>"
+        ]
+    );
+    assert_eq!(
+        value_labels(&e, &home(), "content.text.fill"),
+        [
+            "<color>",
+            "<read>",
+            "<call>",
+            "<conditional>",
+            "<record>",
+            "<match>",
+            "<tuple match>",
+            "<guard match>",
+            "<??>"
+        ]
+    );
+    assert_eq!(
+        value_labels(&e, &home(), "content.text.weight"),
+        [
+            "<number>",
+            "<read>",
+            "<call>",
+            "<conditional>",
+            "<match>",
+            "<tuple match>",
+            "<guard match>",
+            "<negate>",
+            "<+>",
+            "<->",
+            "<*>",
+            "</>",
+            "<??>"
+        ]
+    );
+    assert_eq!(
+        value_labels(&e, &home(), "motion.transition.duration"),
+        [
+            "<duration>",
+            "<read>",
+            "<call>",
+            "<conditional>",
+            "<match>",
+            "<tuple match>",
+            "<guard match>",
+            "<negate>",
+            "<+>",
+            "<->",
+            "<*>",
+            "</>",
+            "<??>"
+        ]
+    );
     // text: the text model first, then the texts already written.
-    assert_eq!(value_labels(&e, &home(), "content.text.value"), ["<text>", "\"Hi\"", "<conditional>"]);
+    assert_eq!(
+        value_labels(&e, &home(), "content.text.value"),
+        [
+            "<text>",
+            "\"Hi\"",
+            "<read>",
+            "<call>",
+            "<conditional>",
+            "<match>",
+            "<tuple match>",
+            "<guard match>",
+            "<??>"
+        ]
+    );
     // symbols: those used on the path, then a new one.
     let e = set(&e, &home(), "identity.role", "card");
     let e = select(&e, &at("home/a"));
-    assert_eq!(value_labels(&e, &at("home/a"), "identity.role"), ["card", "symbol-1", "<conditional>"]);
+    assert_eq!(
+        value_labels(&e, &at("home/a"), "identity.role"),
+        [
+            "card",
+            "symbol-1",
+            "<read>",
+            "<call>",
+            "<conditional>",
+            "<match>",
+            "<tuple match>",
+            "<guard match>",
+            "<??>"
+        ]
+    );
 }
 
 #[test]
@@ -295,11 +456,39 @@ fn tokens_are_offered_when_their_type_fits() {
     let e = select(&e, &home());
     assert_eq!(
         value_labels(&e, &home(), "layout.distribution.gap"),
-        ["var(space.s)", "var(space.m)", "-var(space.s)", "-var(space.m)", "<length>", "<conditional>"]
+        [
+            "var(space.s)",
+            "var(space.m)",
+            "-var(space.s)",
+            "-var(space.m)",
+            "<length>",
+            "<read>",
+            "<call>",
+            "<conditional>",
+            "<match>",
+            "<tuple match>",
+            "<guard match>",
+            "<negate>",
+            "<+>",
+            "<->",
+            "<*>",
+            "</>",
+            "<??>"
+        ]
     );
     assert_eq!(
         value_labels(&e, &home(), "appearance.fill.color"),
-        ["var(color.primary)", "<color>", "<conditional>"]
+        [
+            "var(color.primary)",
+            "<color>",
+            "<read>",
+            "<call>",
+            "<conditional>",
+            "<match>",
+            "<tuple match>",
+            "<guard match>",
+            "<??>"
+        ]
     );
     let e = set(&e, &home(), "appearance.fill.color", "var(color.primary)");
     assert!(e.errors().is_empty());
@@ -375,10 +564,49 @@ fn an_instance_gets_its_required_arguments() {
         )
     );
     assert_eq!(labels(&e, &Query::SetTarget(Some(Level::Arguments))), ["size"]);
-    assert_eq!(value_labels(&e, &a, "size"), ["sm", "md", "<conditional>"]);
-    assert_eq!(value_labels(&e, &a, "on"), ["true", "<conditional>"]);
+    assert_eq!(
+        value_labels(&e, &a, "size"),
+        [
+            "sm",
+            "md",
+            "<read>",
+            "<call>",
+            "<conditional>",
+            "<match>",
+            "<tuple match>",
+            "<guard match>",
+            "<??>"
+        ]
+    );
+    assert_eq!(
+        value_labels(&e, &a, "on"),
+        [
+            "true",
+            "<read>",
+            "<call>",
+            "<conditional>",
+            "<match>",
+            "<tuple match>",
+            "<guard match>",
+            "<not>",
+            "<==>",
+            "<!=>",
+            "<<>",
+            "<<=>",
+            "<>>",
+            "<>=>",
+            "<in>",
+            "<not in>",
+            "<and>",
+            "<or>",
+            "<??>"
+        ]
+    );
     // "Chip" is the only text written, and it is the current value.
-    assert_eq!(value_labels(&e, &a, "label"), ["<text>", "<conditional>"]);
+    assert_eq!(
+        value_labels(&e, &a, "label"),
+        ["<text>", "<read>", "<call>", "<conditional>", "<match>", "<tuple match>", "<guard match>", "<??>"]
+    );
     // The engine's name for an instance of `chip`.
     assert_eq!(labels(&e, &Query::RenameName(Target::Thing(a.clone()))), ["chip-1", "<name>"]);
 }
@@ -767,7 +995,31 @@ fn a_line_that_names_a_thing_can_be_changed_and_removed() {
     let body = "thing home\n  existence.visible: @a.interaction.pointer.hovered\n\n  thing a\n    content.text.value: \"A\"\n\n  thing b\n    accessibility.label: \"{@a.content.text.value}\"\n\n  thing c\n    accessibility.relations.labelled-by: @a\n";
     let e = editor(&[("pages/home.dsn", body)]);
     let e = select(&e, &home());
-    assert_eq!(value_labels(&e, &home(), "existence.visible"), ["true", "false", "<conditional>"]);
+    assert_eq!(
+        value_labels(&e, &home(), "existence.visible"),
+        [
+            "true",
+            "false",
+            "<read>",
+            "<call>",
+            "<conditional>",
+            "<match>",
+            "<tuple match>",
+            "<guard match>",
+            "<not>",
+            "<==>",
+            "<!=>",
+            "<<>",
+            "<<=>",
+            "<>>",
+            "<>=>",
+            "<in>",
+            "<not in>",
+            "<and>",
+            "<or>",
+            "<??>"
+        ]
+    );
     assert_eq!(labels(&e, &Query::RemoveTarget), ["existence.visible"]);
     let b = at("home/b");
     let e = select(&e, &b);

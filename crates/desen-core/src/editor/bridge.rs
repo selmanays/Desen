@@ -216,6 +216,10 @@ fn choice_value(choice: &Choice) -> Value {
                 "call-read"
             }
         },
+        Pick::ContractAction(action) => {
+            name = Value::text(action);
+            "contract-action"
+        }
         Pick::Read(v) => {
             value = v.clone();
             "read"
@@ -258,6 +262,14 @@ fn choice_value(choice: &Choice) -> Value {
                         crate::syntax::node::BinaryOp::Coalesce => "binary-coalesce",
                     },
                     ValueForm::Conditional => "conditional",
+                    ValueForm::If => "if",
+                    ValueForm::Match => "match",
+                    ValueForm::TupleMatch => "tuple-match",
+                    ValueForm::GuardMatch => "guard-match",
+                    ValueForm::Invoke => "invoke",
+                    ValueForm::Reload => "reload",
+                    ValueForm::Pattern(super::MatchPatternForm::Alternatives) => "alternative-patterns",
+                    ValueForm::Pattern(super::MatchPatternForm::Tuple) => "tuple-pattern",
                     ValueForm::List => "list",
                     ValueForm::Record => "record",
                     ValueForm::Action(ActionForm::Set) => "set",
