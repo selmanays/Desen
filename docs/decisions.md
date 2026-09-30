@@ -54,3 +54,4 @@ Adım adım akışlar: [flows.md](flows.md).
 - [Tipli editör prototipi](decisions/typed-editor-prototype.md): H0 insan ölçümünü varsaymadan arayüz hazırlığı ve yeni `.dsn` artifact’inin runtime kanıtını engine regresyonundan ayırmak.
 
 - [Dosya kaydetmede gerçek sonuç](decisions/file-save-observation.md): platform callback’i yoksa başarılı yazma varsaymamak ve açık tarayıcı desteği sınırı.
+- [Container argument alternatifleri](decisions/container-alternatives.md): ilk biçim yerine bütün uyumlu record/list biçimlerini seçilebilir tutma.

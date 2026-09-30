@@ -29,6 +29,7 @@ mod open_records;
 use super::options::Want;
 mod repeats;
 mod sequences;
+mod shapes;
 mod symbols;
 use crate::syntax::document::Package;
 use crate::syntax::node::{BinaryOp, Node, UnaryOp, expr, hole};
@@ -155,6 +156,7 @@ struct Hole {
 
 #[derive(Debug, Clone, PartialEq)]
 enum Part {
+    Shapes(shapes::Shapes),
     SymbolName(Hole),
     OpenRecord(Box<open_records::OpenRecord>),
     Repeat(Box<repeats::Repeat>),
@@ -202,7 +204,8 @@ impl Part {
             | Self::List { items: arguments, .. }
             | Self::Text { items: arguments, .. } => arguments.iter_mut().any(visit),
             Self::Record { entries, .. } => entries.iter_mut().any(|(_, part)| visit(part)),
-            Self::SymbolName(_)
+            Self::Shapes(_)
+            | Self::SymbolName(_)
             | Self::Hole(_)
             | Self::Value(_)
             | Self::Read { .. }
@@ -221,7 +224,8 @@ impl Part {
             Self::Declarations(declarations) => declarations.complete(),
             Self::Control(control) => control.complete(),
             Self::Effects(effects) => effects.complete(),
-            Self::SymbolName(_)
+            Self::Shapes(_)
+            | Self::SymbolName(_)
             | Self::Hole(_)
             | Self::ActionTarget(_)
             | Self::Read { .. }
@@ -261,7 +265,8 @@ impl Part {
             Self::Effects(effects) => {
                 effects.expression().and_then(Self::active).or_else(|| (!effects.complete()).then_some(self))
             }
-            Self::SymbolName(_)
+            Self::Shapes(_)
+            | Self::SymbolName(_)
             | Self::Hole(_)
             | Self::ActionTarget(_)
             | Self::Read { .. }
@@ -321,7 +326,8 @@ impl Part {
             Self::Declarations(declarations) => declarations.expression_mut().and_then(Self::active_mut),
             Self::Control(control) => control.active_mut(),
             Self::Effects(effects) => effects.expression_mut().and_then(Self::active_mut),
-            Self::SymbolName(_)
+            Self::Shapes(_)
+            | Self::SymbolName(_)
             | Self::Hole(_)
             | Self::ActionTarget(_)
             | Self::Read { .. }
@@ -368,7 +374,7 @@ impl Part {
             Self::Declarations(declarations) => declarations.value(),
             Self::Control(control) => control.value(),
             Self::Effects(effects) => effects.value(),
-            Self::SymbolName(_) | Self::Hole(_) | Self::CallTarget(_) => hole(),
+            Self::Shapes(_) | Self::SymbolName(_) | Self::Hole(_) | Self::CallTarget(_) => hole(),
             Self::Call { target, arguments, .. } => target.value(arguments.iter().map(Self::value).collect()),
             Self::Lambda { parameters, body } => expr(Node::Lambda {
                 params: parameters.iter().map(|(name, _)| name.clone()).collect(),
@@ -650,6 +656,12 @@ fn form_part(form: ValueForm, hole: &Hole, types: &EditorContext<'_>) -> Option<
     if let Some(part) = control::form(form, hole) {
         return Some(part);
     }
+    if matches!(form, ValueForm::Record | ValueForm::List)
+        && !hole.test
+        && let Some(shapes) = shapes::Shapes::new(form, hole, types)
+    {
+        return Some(Part::Shapes(shapes));
+    }
     let child =
         Hole { record_only: false, whole: false, write_rhs: false, functions: Vec::new(), ..hole.clone() };
     match form {
@@ -840,6 +852,7 @@ fn apply_pick(
             *part = action_target(*form, read, types)
                 .ok_or_else(|| Rejection::new("The action does not accept this target type."))?;
         }
+        (Part::Shapes(shapes), Pick::Field(name)) => *part = shapes.select(name, types)?,
         (Part::Read { path, .. }, Pick::Read(value)) => *path = Some(value.clone()),
         (Part::Read { path: None, context }, Pick::Form(ValueForm::ThingId)) => {
             *part = thing_id_part(context.clone());
@@ -968,6 +981,7 @@ fn choices(draft: &ValueDraft, types: &EditorContext<'_>) -> Vec<Choice> {
         ""
     };
     match draft.state.root.active() {
+        Some(Part::Shapes(shapes)) => out.extend(shapes.choices()),
         Some(Part::SymbolName(_)) => out.extend(symbols::choices(draft)),
         Some(Part::OpenRecord(record)) => out.extend(record.choices(types)),
         Some(Part::Repeat(repeat)) => out.extend(repeat.choices(draft)),
@@ -1201,6 +1215,7 @@ fn completions(
     #[cfg(test)]
     WITNESSES.with(|count| count.set(count.get() + 1));
     match part {
+        Part::Shapes(shapes) => shapes.complete(draft, part, types, guards, seen, accept),
         Part::SymbolName(_) => accept(Value::symbol(&symbols::fresh_name(draft))),
         Part::OpenRecord(record) => open_records::complete(draft, record, types, guards, seen, accept),
         Part::Repeat(repeat) => repeats::complete_repeat(draft, repeat, types, guards, seen, accept),

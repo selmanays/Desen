@@ -500,3 +500,51 @@ fn emit_payload_choices_follow_the_record_grammar_before_searching_completions()
         }
     });
 }
+
+#[test]
+fn container_record_shapes_remain_separate_choices_and_keep_their_fields() {
+    let (editor, mut draft, mut context) = fixture();
+    let short = Type::record([("x".into(), Type::Length)]);
+    let wide = Type::record([("x".into(), Type::Length), ("width".into(), Type::Length)]);
+    context =
+        argument_hole(&[SigType::Plain(short.clone()), SigType::Plain(wide.clone())], &context).unwrap();
+    crate::check::with_editor_context(editor.document(), |types| {
+        Rc::make_mut(&mut draft.state).root = form_part(ValueForm::Record, &context, types).unwrap();
+        let offered = choices(&draft, types);
+        for shape in [&short, &wide] {
+            assert!(
+                offered.iter().any(|choice| choice.pick == Pick::Field(shape.to_string())),
+                "{offered:?}"
+            );
+        }
+        let prior = draft.clone();
+        apply_pick(&mut Rc::make_mut(&mut draft.state).root, &Pick::Field(wide.to_string()), types, &prior)
+            .unwrap();
+        let fields = choices(&draft, types);
+        assert!(fields.iter().any(|choice| choice.pick == Pick::Field("width".into())));
+    });
+}
+
+#[test]
+fn container_list_shapes_keep_the_selected_item_type() {
+    let (editor, mut draft, mut context) = fixture();
+    let numbers = Type::list(Type::Number);
+    let texts = Type::list(Type::Text);
+    context =
+        argument_hole(&[SigType::Plain(numbers.clone()), SigType::Plain(texts.clone())], &context).unwrap();
+    crate::check::with_editor_context(editor.document(), |types| {
+        Rc::make_mut(&mut draft.state).root = form_part(ValueForm::List, &context, types).unwrap();
+        let offered = choices(&draft, types);
+        for shape in [&numbers, &texts] {
+            assert!(
+                offered.iter().any(|choice| choice.pick == Pick::Field(shape.to_string())),
+                "{offered:?}"
+            );
+        }
+        for pick in [Pick::Field(texts.to_string()), Pick::AddItem] {
+            let prior = draft.clone();
+            apply_pick(&mut Rc::make_mut(&mut draft.state).root, &pick, types, &prior).unwrap();
+        }
+        assert_eq!(draft.expected_type(), Some(&Type::Text));
+    });
+}

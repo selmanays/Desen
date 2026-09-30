@@ -2,6 +2,10 @@
 
 Yaptığım hatalardan çıkan dersler: neyi neden yanlış anladığım ve doğrusunu söyleyen kaynak. En yeni ders en üsttedir.
 
+## 2026-09-30 — Overload alternatifleri kaynak union’ıyla karıştırıldı
+
+Çağrı parameter’ları birden fazla aynı kind class’tan biçim alabilir; kaynak dildeki union bu anlama gelmez. İlk test taslağı bu ayrımı atlayıp yasak union oluşturuyordu. Bağımsız inceleme bunu yakaladı. Testler gerçek imza metadata’sından geçer; kurucunun özel alternatif temsili global type kuralını değiştirmez.
+
 ## 2026-09-30 — İfade tipi kaynak gramerinin yerine kondu
 
 `emit` payload’ının record tipi taşıması, bu konuma her record döndüren ifadenin yazılabileceği anlamına gelmiyordu. 01 §6.9 ve parser burada record literal ister. Kurucu geçersiz çağrı/okuma adaylarını tamamlamaya çalışıyor, son komut denetimi hepsini reddediyordu. İlk hız teşhisi ve kaynak incelemesi bu gramer sınırını atladı.

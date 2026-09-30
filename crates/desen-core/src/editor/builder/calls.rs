@@ -53,7 +53,17 @@ pub(super) fn argument_hole(parameters: &[SigType], context: &Hole) -> Option<Ho
             }
         }
     }
-    let ty = if plain.contains(&Type::Any) { Type::Any } else { Type::union(plain).unwrap_or(Type::Never) };
+    let (ty, hints) = if plain.contains(&Type::Any) {
+        (Type::Any, Vec::new())
+    } else {
+        match Type::union(plain.clone()) {
+            Ok(ty) => (ty, Vec::new()),
+            // Overload alternatives are not an authored union. The source
+            // forbids multiple members of one kind class, but a signature
+            // set can accept those distinct container shapes.
+            Err(_) => (Type::Any, plain),
+        }
+    };
     Some(Hole {
         ty,
         functions,
@@ -61,7 +71,7 @@ pub(super) fn argument_hole(parameters: &[SigType], context: &Hole) -> Option<Ho
         whole: false,
         test: false,
         write_rhs: false,
-        hints: Vec::new(),
+        hints,
         ..context.clone()
     })
 }

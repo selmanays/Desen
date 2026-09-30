@@ -4,6 +4,11 @@ MVP'nin inşası sırasında yapılanların kısa kaydı. En yeni kayıt en üst
 
 ## 2026-09-30
 
+**14:42 — Container argument alternatifleri (çalışma dalı).**
+- Overload’ın record/list alternatifleri kaynak union’ına zorlanmadan korunur. Aynı form altındaki bütün gerçek biçimler seçilebilir; checker imzaları değişmedi.
+- Birebir iki final test `62970a1` tabanında formun bulunamamasıyla kırıldı; güncel iki özel test, beş dinamik alıcı testi (0,11 sn), ilgili çağrı/action/form testleri ve core clippy geçti. Taban için debug derleme yalnız bu nitel assertion kanıtında kullanıldı; hız kapısı release kalır.
+- Sekiz hata türüne bağımsız callable_port_review: PASS. İlk testlerin yasak source union’ı oluşturma hatası incelemede düzeltildi; son tam kapı bekliyor.
+
 **14:20 — Emit payload gramerinin seçeneklere taşınması (çalışma dalı).**
 - 01 §6.9’daki record payload sınırı, tamamlanamaz çağrı/okuma araması başlamadan uygulanır. Record alanlarında iki form da korunur; engine’in grameri değişmedi.
 - Birebir final özel test `4269af5` tabanında gerçek seçenek assertion’ında kırıldı; güncel test ve sekiz public Emit/Let testi geçti (0,00 / 0,23 sn). Dinamik alıcı çağrısının ayrı tamamlanabilirlik sorunu ve son kapı bekliyor.
