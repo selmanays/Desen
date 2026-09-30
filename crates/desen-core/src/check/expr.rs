@@ -1034,28 +1034,55 @@ impl Checker<'_> {
     /// 2–3); returns its type.
     pub fn test_type(&mut self, value: &Value, cx: &Cx) -> Type {
         let ty = self.expr(value, None, cx);
-        match &ty {
-            Type::Boolean | Type::Any | Type::Never => {}
-            Type::Optional(inner) if **inner == Type::Boolean => {
-                self.report(
-                    "D2303",
-                    "`boolean?` is not a test; handle `none` explicitly with a comparison or `??`.",
-                    At::Value(value),
-                );
-            }
-            Type::None => {
-                self.report("D2303", "`none` is not a test.", At::Value(value));
-            }
-            t if t.is_optional() => {}
-            t => {
-                self.report(
-                    "D2303",
-                    format!("A test needs a `boolean` or an optional value, found `{t}`."),
-                    At::Value(value),
-                );
-            }
+        if self.completion_probe
+            && let Some(results) = self.partial_test_results(value, cx)
+            && results.iter().all(|result| Self::test_type_error(result).is_some())
+        {
+            self.report(
+                "D2303",
+                "No completion of this arithmetic expression can be a test.",
+                At::Value(value),
+            );
+        } else if let Some(message) = Self::test_type_error(&ty) {
+            self.report("D2303", message, At::Value(value));
         }
         ty
+    }
+
+    fn test_type_error(ty: &Type) -> Option<String> {
+        match ty {
+            Type::Boolean | Type::Any | Type::Never => None,
+            Type::Optional(inner) if **inner == Type::Boolean => {
+                Some("`boolean?` is not a test; handle `none` explicitly with a comparison or `??`.".into())
+            }
+            Type::None => Some("`none` is not a test.".into()),
+            t if t.is_optional() => None,
+            t => Some(format!("A test needs a `boolean` or an optional value, found `{t}`.")),
+        }
+    }
+
+    /// A partial arithmetic test uses the same result domain as an expected
+    /// value probe, but applies the test rule to each possible result.
+    fn partial_test_results(&mut self, value: &Value, cx: &Cx) -> Option<Vec<Type>> {
+        let Node::Binary { operator, left, right } = value.as_node()? else { return None };
+        if !matches!(operator, BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul | BinaryOp::Div) {
+            return None;
+        }
+        let before = self.out.len();
+        let unresolved = self.unresolved;
+        let incomplete = self.incomplete_call;
+        let (a, a_unresolved) = self.operand(left, cx);
+        let (b, b_unresolved) = self.operand(right, cx);
+        let a = self.not_optional_operand(&a, left);
+        let b = self.not_optional_operand(&b, right);
+        self.out.truncate(before);
+        self.unresolved = unresolved;
+        self.incomplete_call = incomplete;
+        if a_unresolved == b_unresolved {
+            return None;
+        }
+        let known = if a_unresolved { b } else { a };
+        (known != Type::Any).then(|| self.partial_arithmetic_results(*operator, &known, !a_unresolved))
     }
 
     /// The facts of a condition (05 §8.5 table).
@@ -1318,22 +1345,25 @@ impl Checker<'_> {
     }
 
     fn partial_arithmetic_fits(&self, op: BinaryOp, known: &Type, known_left: bool, expected: &Type) -> bool {
-        let mut operands = super::types::NUMERIC_TYPES.into_iter().chain([
-            Type::Time,
-            Type::Flex,
-            Type::list(Type::Any),
-            Type::Any,
-        ]);
-        operands.any(|other| {
-            let result = if other == Type::Any {
-                Some(self.any_operand(op, known))
-            } else if known_left {
-                self.arithmetic_result(op, known, &other)
-            } else {
-                self.arithmetic_result(op, &other, known)
-            };
-            result.is_some_and(|result| self.assignable(&result, expected))
-        })
+        self.partial_arithmetic_results(op, known, known_left)
+            .iter()
+            .any(|result| self.assignable(result, expected))
+    }
+
+    fn partial_arithmetic_results(&self, op: BinaryOp, known: &Type, known_left: bool) -> Vec<Type> {
+        super::types::NUMERIC_TYPES
+            .into_iter()
+            .chain([Type::Time, Type::Flex, Type::list(Type::Any), Type::Any])
+            .filter_map(|other| {
+                if other == Type::Any {
+                    Some(self.any_operand(op, known))
+                } else if known_left {
+                    self.arithmetic_result(op, known, &other)
+                } else {
+                    self.arithmetic_result(op, &other, known)
+                }
+            })
+            .collect()
     }
 
     /// Whether some operand type makes `op` apply to an operand of `ty`.

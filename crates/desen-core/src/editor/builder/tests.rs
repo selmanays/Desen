@@ -301,3 +301,39 @@ fn incompatible_arguments_cannot_be_repaired_by_adding_call_arguments() {
         assert!(fits(&Type::list(Type::record([("amount".into(), Type::Number)])), false));
     });
 }
+
+#[test]
+fn partial_arithmetic_tests_use_the_real_possible_results() {
+    let (editor, draft, _) = fixture();
+    crate::check::with_editor_context(editor.document(), |types| {
+        let fits = |ty: &Type, operator: BinaryOp| {
+            crate::check::editor_result_fits(
+                types,
+                &draft.line().thing.identity(),
+                "existence.opacity",
+                &EditorScope::default(),
+                ty,
+                |left| {
+                    expr(Node::Cond {
+                        test: expr(Node::Binary { operator, left, right: hole() }),
+                        then: Value::Number(0.0),
+                        otherwise: Value::Number(1.0),
+                    })
+                },
+            )
+        };
+        assert!(!fits(&Type::Number, BinaryOp::Add));
+        assert!(!fits(&Type::Number, BinaryOp::Sub));
+        assert!(!fits(&Type::Number, BinaryOp::Mul));
+        assert!(!fits(&Type::Time, BinaryOp::Sub));
+        assert!(fits(&Type::Number, BinaryOp::Div), "an any divisor can retain an any result");
+        assert!(fits(&Type::list(Type::Number), BinaryOp::Add), "a list with any can retain any");
+        assert!(fits(&Type::Any, BinaryOp::Add), "unknown operands are still inconclusive");
+    });
+    let value = crate::syntax::parse_value("existence.opacity", "(1 + ?) ? 0 : 1").unwrap();
+    let mut edit = crate::editor::tree::Edit::new(editor.document());
+    edit.run(&Command::Set(draft.line().clone(), value)).unwrap();
+    let errors = crate::editor::validity::Errors::of(&edit.document);
+    let codes: Vec<_> = errors.list().iter().filter(|d| d.is_error()).map(|d| d.code).collect();
+    assert_eq!(codes, ["D6203"], "ordinary source checking retains unresolved-node diagnostics");
+}
