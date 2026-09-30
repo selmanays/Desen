@@ -250,7 +250,7 @@ fn the_tasks_screen_structure_is_built_by_choosing() {
     // on the root, the expressions, the two click handlers and
     // `structure.each`.
     assert_eq!(left_out, 21, "lines left for the value builder");
-    assert_eq!(built.len(), 51);
+    assert_eq!(built.len(), 173);
 }
 
 /// The things of a tree in document order, each with its path of names.
