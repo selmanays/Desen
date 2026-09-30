@@ -2,7 +2,7 @@
 
 Tamamlanabilirlik araması gerçek checker ve sunulan seçimlerden bir devam arar. Özel sonuç tanığı yalnız bir türü temsil eder; tasarımın sabit değeri değildir. Tanıktan hareketle sabit çağrının değerini veya ortamını biliniyor saymak geçerli iç içe çağrıları gizler.
 
-**Karar.** Sonuç türü probunda sabit grammar ve ortam denetimi gerçek devamın denetimine bırakılır. Optional parameter için başlangıç değeri yasağı ve diğer yapısal kurallar bu probda da korunur. Tanıktan etkilenen bir optional çağrı, nonoptional beklenen tür sınanırken mevcut sonuç olasılığını taşır. Tamamlanan gerçek değer normal checker, evaluator ve komut geçerliliğinden geçmeden seçenek sunulmaz. Prob bayrağı yalnız özel sonuç API’lerinde açılır; kaynak denetiminde kapalıdır.
+**Karar.** Sonuç türü probunda sabit grammar ve ortam denetimi gerçek devamın denetimine bırakılır. Optional parameter için başlangıç değeri yasağı ve diğer yapısal kurallar bu probda da korunur. Tanıktan etkilenen bir optional çağrı, yalnız gerçek sabit gramerle kurulup hesaplanabiliyorsa nonoptional beklenen tür sınanırken mevcut sonuç olasılığını taşır. Required lambda bu yolu açmaz; ayrıntı [sonuç biçimi kararındadır](result-shape-witnesses.md). Tamamlanan gerçek değer normal checker, evaluator ve komut geçerliliğinden geçmeden seçenek sunulmaz. Prob bayrağı yalnız özel sonuç API’lerinde açılır; kaynak denetiminde kapalıdır.
 
 Ağaç fonksiyonunun henüz bağlanmamış R/N sonucu için yalnız record/map kind bilgisi bilinir. Somut alan listesi uydurulmaz; özel alanlar ve optional children içeren gerçek türler korunur. Optional hedef, none olasılığı nedeniyle bu kind filtresiyle elenmez.
 

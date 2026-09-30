@@ -124,6 +124,7 @@ fn implicit_record_shape_keeps_its_surrounding_expression() {
                 ("d".into(), Type::Number),
             ]),
             whole: false,
+            record_only: true,
             ..context.clone()
         })
     });
@@ -840,5 +841,341 @@ fn serialized_result_probes_keep_transforms_and_constant_value_availability_sepa
         }
         assert!(!probe(false, None, true), "another hole cannot make an unavailable result foldable");
         assert!(probe(true, None, true));
+    });
+}
+
+#[test]
+fn nested_call_arguments_keep_the_authored_outer_result_shape() {
+    let (_, _, mut context) = fixture();
+    let shape = Type::list(Type::record([("title".into(), Type::Text)]));
+    context.ty = Type::list(Type::Any);
+    context.result_hints = vec![shape.clone()];
+    let parameters =
+        crate::check::CallParameters { next: vec![SigType::Plain(Type::Any)], ..Default::default() };
+    let hole = argument_hole(&parameters, &context).unwrap();
+    assert_eq!(hole.ty, Type::Any, "the source argument remains unrestricted");
+    assert!(hole.result_hints.contains(&shape));
+    assert!(hole.result_hints.contains(&context.ty));
+}
+
+#[test]
+fn generic_lambda_values_can_witness_the_authored_collection_element_shape() {
+    let (editor, draft, mut context) = fixture();
+    let shape = Type::record([("title".into(), Type::Text), ("count".into(), Type::Number)]);
+    context.ty = Type::Any;
+    context.result_hints = vec![Type::list(shape.clone())];
+    crate::check::with_editor_context(editor.document(), |types| {
+        let mut search = Search { types: vec![Type::Any], ..Search::default() };
+        let accepted = completions(
+            &draft,
+            &Part::Hole(context),
+            types,
+            &EditorScope::default(),
+            &mut search,
+            &mut |value| {
+                crate::check::editor_infer(
+                    types,
+                    &draft.line().thing.identity(),
+                    &draft.line().key,
+                    &EditorScope::default(),
+                    &value,
+                )
+                .is_some_and(|read| assignable(&read.ty, &shape, types))
+            },
+        );
+        assert!(accepted, "required record fields are built from real value choices");
+    });
+}
+
+#[test]
+fn open_record_result_witnesses_preserve_the_authored_prefix_and_closed_boundary() {
+    let (editor, draft, mut context) = fixture();
+    let shape = Type::record([("title".into(), Type::Text), ("count".into(), Type::Number)]);
+    context.ty = Type::Any;
+    context.result_hints = vec![Type::list(shape.clone())];
+    context.whole = false;
+    let mut open = open_records::OpenRecord::new(context, Type::Any, false);
+    open.apply(&Pick::AddItem).unwrap();
+    open.apply(&Pick::Name("extra".into())).unwrap();
+    *open.expression_mut().unwrap() = Part::Value(Value::text("preserved"));
+    crate::check::with_editor_context(editor.document(), |types| {
+        let mut accepts = |value: Value| {
+            matches!(&value, Value::Record(fields) if fields.get("extra") == Some(&Value::text("preserved")))
+                && crate::check::editor_infer(
+                    types,
+                    &draft.line().thing.identity(),
+                    &draft.line().key,
+                    &EditorScope::default(),
+                    &value,
+                )
+                .is_some_and(|read| assignable(&read.ty, &shape, types))
+        };
+        assert!(open_records::complete(
+            &draft,
+            &open,
+            types,
+            &EditorScope::default(),
+            &mut Search::default(),
+            &mut accepts
+        ));
+        open.apply(&Pick::Finish).unwrap();
+        assert!(!open_records::complete(
+            &draft,
+            &open,
+            types,
+            &EditorScope::default(),
+            &mut Search::default(),
+            &mut accepts
+        ));
+    });
+}
+
+#[test]
+fn open_map_result_witnesses_keep_the_selected_item_domain() {
+    let (editor, draft, mut context) = fixture();
+    let shape = Type::record([("count".into(), Type::Number)]);
+    context.ty = Type::Any;
+    context.whole = false;
+    context.result_hints = vec![shape.clone()];
+    crate::check::with_editor_context(editor.document(), |types| {
+        for (item, expected) in [(Type::Text, false), (Type::Any, true), (Type::Number, true)] {
+            let open = open_records::OpenRecord::new(context.clone(), item, true);
+            let accepted = open_records::complete(
+                &draft,
+                &open,
+                types,
+                &EditorScope::default(),
+                &mut Search::default(),
+                &mut |value| {
+                    matches!(&value, Value::Record(fields)
+                        if fields.get("count") == Some(&Value::Number(0.0)))
+                },
+            );
+            assert_eq!(accepted, expected, "the authored map item type remains a constraint");
+        }
+    });
+}
+
+#[test]
+fn required_lambda_optional_results_do_not_search_for_a_constant_present_value() {
+    let (editor, draft, mut context) = fixture();
+    context.ty = Type::list(Type::Any);
+    context.whole = false;
+    crate::check::with_editor_context(editor.document(), |types| {
+        let mut search = Search::default();
+        assert!(!complete_call(
+            &draft,
+            &Callable::Function("tree-path".into()),
+            &[],
+            false,
+            &context,
+            false,
+            types,
+            &EditorScope::default(),
+            &mut search,
+            &mut |_| true,
+        ));
+        assert!(!search.deferred.get(), "a required lambda cannot make this result constant");
+        context.ty = Type::Any;
+        assert!(
+            complete_call(
+                &draft,
+                &Callable::Function("tree-path".into()),
+                &[
+                    Part::Value(record([(
+                        "children".into(),
+                        Value::list(vec![record([("children".into(), Value::list(Vec::new()))])]),
+                    )])),
+                    Part::Value(expr(Node::Lambda {
+                        params: vec!["node".into()],
+                        body: Value::Boolean(true),
+                    })),
+                ],
+                true,
+                &context,
+                false,
+                types,
+                &EditorScope::default(),
+                &mut Search::default(),
+                &mut |_| true,
+            ),
+            "the optional result remains available in a compatible context"
+        );
+    });
+}
+
+#[test]
+fn nested_any_result_hints_cannot_escape_a_maps_actual_item_type() {
+    let (editor, draft, mut context) = fixture();
+    context.ty = Type::Any;
+    context.whole = false;
+    context.result_hints = vec![Type::record([("count".into(), Type::list(Type::Any))])];
+    crate::check::with_editor_context(editor.document(), |types| {
+        for (item, expected) in [(Type::list(Type::Text), false), (Type::list(Type::Number), true)] {
+            let open = open_records::OpenRecord::new(context.clone(), item, true);
+            let accepted = open_records::complete(
+                &draft,
+                &open,
+                types,
+                &EditorScope::default(),
+                &mut Search::default(),
+                &mut |value| {
+                    matches!(&value, Value::Record(fields)
+                    if fields.get("count") == Some(&Value::list(vec![Value::Number(0.0)])))
+                },
+            );
+            assert_eq!(accepted, expected, "private hints must construct an actual item expression");
+        }
+    });
+}
+
+#[test]
+fn typed_hole_witnesses_can_follow_real_member_reads() {
+    let (editor, draft, mut context) = fixture();
+    let editor = editor
+        .apply(&Command::Set(
+            LineRef::new(&draft.line().thing, "state.local"),
+            crate::syntax::parse_value(
+                "state.local",
+                "{ $data: { values: map<number> } = { values: { first: 2 } } }",
+            )
+            .unwrap(),
+        ))
+        .unwrap();
+    let wanted = crate::syntax::parse_value("state.derived", "$data.values").unwrap();
+    context.ty = Type::Map(Box::new(Type::Number));
+    context.whole = false;
+    crate::check::with_editor_context(editor.document(), |types| {
+        assert!(
+            completions(
+                &draft,
+                &Part::Hole(context),
+                types,
+                &EditorScope::default(),
+                &mut Search::default(),
+                &mut |value| value == wanted,
+            ),
+            "member navigation is a real value choice, including inside conditional branches"
+        );
+    });
+}
+
+#[test]
+fn an_incompatible_conditional_prefix_does_not_search_its_other_branch() {
+    let (editor, mut draft, context) = fixture();
+    Rc::make_mut(&mut draft.state).root = Part::Conditional {
+        condition: Box::new(Part::Value(Value::Boolean(true))),
+        then: Box::new(Part::Value(record([("amount".into(), Value::Number(1.0))]))),
+        otherwise: Box::new(Part::Hole(Hole { whole: false, ..context })),
+    };
+    crate::check::with_editor_context(editor.document(), |types| {
+        WITNESSES.with(|count| count.set(0));
+        assert!(!completions(
+            &draft,
+            &draft.state.root,
+            types,
+            &EditorScope::default(),
+            &mut Search::default(),
+            &mut |value| locally_valid(&editor, &draft, &value),
+        ));
+        WITNESSES.with(|count| {
+            assert_eq!(count.get(), 3, "a known record branch cannot satisfy this numeric property")
+        });
+    });
+    let (editor, mut draft, context) = fixture();
+    Rc::make_mut(&mut draft.state).root = Part::Conditional {
+        condition: Box::new(Part::Value(Value::Boolean(true))),
+        then: Box::new(Part::Value(Value::Number(0.5))),
+        otherwise: Box::new(Part::Hole(Hole { whole: false, ..context })),
+    };
+    crate::check::with_editor_context(editor.document(), |types| {
+        assert!(
+            completions(
+                &draft,
+                &draft.state.root,
+                types,
+                &EditorScope::default(),
+                &mut Search::default(),
+                &mut |value| locally_valid(&editor, &draft, &value),
+            ),
+            "compatible branches still pass the real whole command checker"
+        );
+    });
+}
+
+#[test]
+fn typed_holes_keep_real_any_reads_available_for_the_whole_checker() {
+    let (editor, mut draft, context) = fixture();
+    let editor = editor
+        .apply(&Command::Set(
+            LineRef::new(&draft.line().thing, "state.local"),
+            crate::syntax::parse_value("state.local", "{ $data: { unknown: any } = { unknown: 0 } }")
+                .unwrap(),
+        ))
+        .unwrap();
+    let body = Part::Hole(Hole {
+        ty: Type::record([("amount".into(), Type::Number)]),
+        whole: false,
+        ..context.clone()
+    });
+    Rc::make_mut(&mut draft.state).root = Part::Call {
+        target: Callable::Function("sum".into()),
+        arguments: vec![
+            Part::Value(Value::list(vec![Value::Number(1.0)])),
+            Part::Lambda { parameters: vec![("element".into(), Type::Number)], body: Box::new(body.clone()) },
+        ],
+        closed: false,
+        context,
+    };
+    let wanted = crate::syntax::parse_value("state.derived", "$data.unknown").unwrap();
+    crate::check::with_editor_context(editor.document(), |types| {
+        assert!(
+            completions(
+                &draft,
+                &body,
+                types,
+                &active_scope(&draft.state.root, &draft),
+                &mut Search::default(),
+                &mut |value| {
+                    if value != wanted {
+                        return false;
+                    }
+                    let mut root = draft.state.root.clone();
+                    *root.active_mut().unwrap() = Part::Value(value);
+                    locally_valid(&editor, &draft, &root.value())
+                },
+            ),
+            "a real Any read can fit both contexts; a private shape hint must not remove it"
+        );
+    });
+}
+
+#[test]
+fn lambda_holes_use_their_signature_even_after_a_never_value_hole() {
+    let (editor, draft, mut context) = fixture();
+    context.ty = Type::Never;
+    context.whole = false;
+    context.functions = vec![(Type::Number, Type::Number)];
+    crate::check::with_editor_context(editor.document(), |types| {
+        assert!(
+            completions(
+                &draft,
+                &Part::Hole(context),
+                types,
+                &EditorScope::default(),
+                &mut Search { types: vec![Type::Never], ..Search::default() },
+                &mut |value| {
+                    if !matches!(value.as_node(), Some(Node::Lambda { .. })) {
+                        return false;
+                    }
+                    let call = expr(Node::Call {
+                        function: "sum".into(),
+                        args: vec![Value::list(vec![Value::Number(1.0)]), value],
+                    });
+                    locally_valid(&editor, &draft, &call)
+                },
+            ),
+            "Never describes absent plain alternatives, not an impossible lambda signature"
+        );
     });
 }

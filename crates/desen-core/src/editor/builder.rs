@@ -1218,6 +1218,23 @@ fn locally_valid(editor: &Editor, draft: &ValueDraft, value: &Value) -> bool {
     !errors.list().iter().any(|diagnostic| super::validity::wrote(&outcome.written, diagnostic))
 }
 
+fn result_hint_types(hole: &Hole, types: &EditorContext<'_>) -> Vec<Type> {
+    let mut pending = hole.result_hints.clone();
+    let mut visited = Vec::new();
+    while let Some(hint) = pending.pop() {
+        for ty in structural(&hint, types) {
+            if matches!(ty, Type::Any | Type::None | Type::Never) || visited.contains(&ty) {
+                continue;
+            }
+            if let Type::List(item) | Type::Map(item) = &ty {
+                pending.push((**item).clone());
+            }
+            visited.push(ty);
+        }
+    }
+    visited
+}
+
 /// Visits finite witnesses until the caller accepts one. Recursive named
 /// types may use an existing readable value, but cannot invent an infinite
 /// required record. Lists can finish or add one witnessing item.
@@ -1393,25 +1410,38 @@ fn completions(
                     return true;
                 }
             }
-            if seen.types.contains(&hole.ty) {
-                return false;
-            }
-            seen.types.push(hole.ty.clone());
             if !hole.functions.is_empty() {
                 for indexed in [false, true] {
                     let Some(next) = lambda_part(draft, hole, types, guards, indexed) else { continue };
                     let witness = witness_part(draft, part, next.clone());
                     if completions(&witness, &next, types, guards, seen, accept) {
-                        seen.types.pop();
                         return true;
                     }
                 }
             }
-            let forms = if hole.ty == Type::Any && !hole.result_hints.is_empty() {
-                [ValueForm::Symbol, ValueForm::Call, ValueForm::Record, ValueForm::List]
-            } else {
-                [ValueForm::Symbol, ValueForm::Record, ValueForm::List, ValueForm::Call]
-            };
+            if hole.ty == Type::Any {
+                // A generic result does not bind this argument's source type.
+                // Authored outer result shapes can still guide private values,
+                // including a collection element returned by a lambda.
+                for ty in result_hint_types(hole, types) {
+                    let next = Part::Hole(Hole {
+                        ty,
+                        result_hints: Vec::new(),
+                        functions: Vec::new(),
+                        ..hole.clone()
+                    });
+                    let witness = witness_part(draft, part, next.clone());
+                    if completions(&witness, &next, types, guards, &mut seen.clone(), accept) {
+                        return true;
+                    }
+                }
+            }
+            if seen.types.contains(&hole.ty) {
+                return false;
+            }
+            seen.types.push(hole.ty.clone());
+            let forms =
+                [ValueForm::Symbol, ValueForm::Record, ValueForm::List, ValueForm::Read, ValueForm::Call];
             for form in forms {
                 let Some(next) = form_part(form, hole, types) else { continue };
                 let call = form == ValueForm::Call;
@@ -1455,6 +1485,12 @@ fn completions(
                 let witness = witness_part(draft, part, prefix((**then).clone()));
                 completions(&witness, then, types, &positive, &mut inherited.clone(), &mut |yes| {
                     let witness = witness_part(draft, part, prefix(Part::Value(yes.clone())));
+                    if otherwise.active().is_some()
+                        && witness.state.root.active() == otherwise.active()
+                        && !result_fits(&witness, types, &negative, &Type::Any)
+                    {
+                        return false;
+                    }
                     completions(&witness, otherwise, types, &negative, &mut inherited.clone(), &mut |no| {
                         accept(expr(Node::Cond { test: test.clone(), then: yes.clone(), otherwise: no }))
                     })
@@ -1738,22 +1774,27 @@ fn complete_read(
     accept: &mut dyn FnMut(Value) -> bool,
 ) -> bool {
     for member in read_choices(draft, types, path, guards) {
-        if member.callable
-            && !hole.lvalue
-            && complete_call(
-                draft,
-                &Callable::Read(member.value.clone()),
-                &[],
-                false,
-                hole,
-                active,
-                types,
-                guards,
-                &mut seen.fresh(),
-                accept,
-            )
-        {
-            return true;
+        if member.callable && !hole.lvalue {
+            if !seen.implicit_calls || seen.call_depth >= seen.call_limit {
+                seen.deferred.set(true);
+            } else {
+                let mut inner = seen.fresh();
+                inner.call_depth += 1;
+                if complete_call(
+                    draft,
+                    &Callable::Read(member.value.clone()),
+                    &[],
+                    false,
+                    hole,
+                    active,
+                    types,
+                    guards,
+                    &mut inner,
+                    accept,
+                ) {
+                    return true;
+                }
+            }
         }
         if member.read.as_ref().is_some_and(|r| fits_read(r, hole, types)) && accept(member.value.clone()) {
             return true;

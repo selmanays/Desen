@@ -201,22 +201,52 @@ pub(super) fn complete(
     if open.naming() && open.apply(&open.name_sample()).is_err() {
         return false;
     }
-    let names: Vec<_> = open.entries.iter().filter_map(|(name, _)| name.clone()).collect();
-    let values: Vec<_> = open.entries.iter().map(|(_, part)| part.clone()).collect();
-    sequence_parts(
-        draft,
-        &origin,
-        &values,
-        false,
-        &|parts| {
+    let mut candidates = vec![open.clone()];
+    if !open.closed {
+        for hint in result_hint_types(&open.context, types) {
+            let Type::Record(fields) = hint else { continue };
             let mut next = open.clone();
-            next.entries = names.iter().cloned().map(Some).zip(parts).collect();
-            Part::OpenRecord(Box::new(next))
-        },
-        types,
-        scope,
-        seen,
-        &mut Vec::new(),
-        &mut |values| accept(record(names.iter().cloned().zip(values))),
-    )
+            for field in fields.iter() {
+                if assignable(&Type::None, &field.ty, types)
+                    || next.entries.iter().any(|(name, _)| name.as_ref() == Some(&field.name))
+                    || !next.map && !crate::syntax::lexer::is_name(&field.name)
+                {
+                    continue;
+                }
+                let mut item = next.item.clone();
+                if assignable(&field.ty, &item.ty, types) {
+                    item.ty = field.ty.clone();
+                } else if !item.result_hints.contains(&field.ty) {
+                    item.result_hints.push(field.ty.clone());
+                }
+                next.entries.push((Some(field.name.clone()), Part::Hole(item)));
+            }
+            if !candidates.contains(&next) {
+                candidates.push(next);
+            }
+        }
+    }
+    candidates.into_iter().any(|open| {
+        let names: Vec<_> = open.entries.iter().filter_map(|(name, _)| name.clone()).collect();
+        let values: Vec<_> = open.entries.iter().map(|(_, part)| part.clone()).collect();
+        sequence_parts(
+            draft,
+            &origin,
+            &values,
+            false,
+            &|parts| {
+                let mut next = open.clone();
+                next.entries = names.iter().cloned().map(Some).zip(parts).collect();
+                Part::OpenRecord(Box::new(next))
+            },
+            types,
+            scope,
+            &mut seen.clone(),
+            &mut Vec::new(),
+            &mut |values| {
+                values.iter().all(|value| expression_valid(draft, types, value, &open.item, scope))
+                    && accept(record(names.iter().cloned().zip(values)))
+            },
+        )
+    })
 }

@@ -2,6 +2,10 @@
 
 Yaptığım hatalardan çıkan dersler: neyi neden yanlış anladığım ve doğrusunu söyleyen kaynak. En yeni ders en üsttedir.
 
+## 2026-10-01 — Sonuç ipucu gerçek argument kısıtıyla karıştırıldı
+
+Dış sonuç biçimini iç çağrıda kaybetmek geçerli lambda devamını arama dışına itiyordu. İlk düzeltmede map alanını ipucunun türüyle kurmak ise seçilmiş eleman türünü aşabiliyordu; `assignable` içteki `any` dönüşümünü kabul ettiği için güvenli alt tür testi değildi. Bağımsız inceleme bunu buldu. Her tanık gerçek eleman Hole’u üzerinden denetlenir; içteki `any` ve olumlu/olumsuz map kontrolleri birlikte tutulur. Required lambda içeren optional çağrı da sabit hesaplanmış dolu sonuç sayılmaz. Tanık aramasının ilerlemesi, tek başına bütün kurulumun geçtiği anlamına gelmez.
+
 ## 2026-09-30 — Özel tür tanığı gerçek sabit değer sayıldı
 
 Eksik çağrıyı sınayan özel typed local gerçek bir sabit değer taşımıyor. Sabit gramer ve ortam kuralını bu tanığa uygulamak geçerli iç içe çağrıları gizledi; bütün D3010 tanılarını dışlamak ise optional parameter’ın default yasağını kaçırdı. Gerçek devam normal checker’dan geçmeli; özel prob yalnız sonuç olasılığını sınamalı. İç hole’un D6203’ünü dış çağrının engelleyici hatası saymak da geçerli metin dönüşümünü gizliyordu. Doğrudan prob, gerçek seçenek akışı, negatif optional/ortam kontrolleri ve bağımsız inceleme birlikte gerekir.

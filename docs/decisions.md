@@ -1,6 +1,6 @@
 # Desen Decisions
 
-Son güncelleme: 2026-09-30
+Son güncelleme: 2026-10-01
 
 ## Amaç
 
@@ -67,4 +67,5 @@ Adım adım akışlar: [flows.md](flows.md).
 
 - [Embedded capability sınırı](decisions/embedded-capability-refusal.md): sub-engine üreticisi olmayan kullanımın açık R7403 reddi.
 
+- [İç içe çağrıda sonuç biçimi](decisions/result-shape-witnesses.md): dış tür bilgisini özel tanıkta korumak, gerçek map elemanını denetlemek ve hesaplanamaz optional sonucu dolu saymamak.
 - [Sabit değerlerin sonuç probu](decisions/value-completion-probes.md): tür kanıtını gerçek constant fold ve yapısal geçerlilikten ayırmak; ağaç sonuçlarında somut alan uydurmamak.

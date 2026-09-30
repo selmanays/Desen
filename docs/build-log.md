@@ -2,6 +2,13 @@
 
 MVP'nin inşası sırasında yapılanların kısa kaydı. En yeni kayıt en üsttedir.
 
+## 2026-10-01
+
+**01:38 — İç içe değer kurmada gerçek sonuç biçimi (çalışma dalı).**
+- Dış sonuç ipuçları iç çağrı ve lambda boyunca korunur. Açık record tanıkları yalnız yazılmış türlerden gelir; her map değeri özgün eleman Hole’uyla denetlenir. Genel member okumaları, lambda-only `never` imzası ve gerçek sabit çağrının optional sonucunu daraltma sınırı korunur. Geçersiz conditional prefix ikinci dalı aratmaz.
+- Final 36 özel kontrol 0,74 sn, 15 public kontrol 54,86 sn ve gerçek Desen tüketicisi 23,09 sn’de geçti (optimizasyonsuz hedefli koşular; release hız kabulü değildir). Normatif örnek kapısı, core all-target clippy, fmt, schema/katalog eşitlikleri temiz. Aynı 36 test dosyası tam `6c4dad2` ürün kaynaklarında derlendi: 26 koruma geçti, 10 yeni regresyon assertion ile kırıldı; timeout veya derleme hatası kanıt sayılmadı.
+- Bağımsız sekiz hata türü kaynak incelemesi `callable_port_review`: PASS. Kanıt: yerel `result-shapes/`; [karar](decisions/result-shape-witnesses.md). Dil kuralı değişmedi; 08 §8.6’nın tamamlanabilir seçenek şartı uygulanır. Tam 908 adımlı playground replay’i henüz geçmedi; toplu kapı, release ölçümleri, canlı shell ve insan kabulü bekler.
+
 ## 2026-09-30
 
 

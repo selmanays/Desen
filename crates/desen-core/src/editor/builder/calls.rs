@@ -78,15 +78,15 @@ pub(super) fn argument_hole(parameters: &crate::check::CallParameters, context: 
             input_formats.push(*format);
         }
     }
+    let mut result_hints = context.result_hints.clone();
+    if context.ty != Type::Any && !result_hints.contains(&context.ty) {
+        result_hints.push(context.ty.clone());
+    }
     Some(Hole {
         ty,
         functions,
         input_formats,
-        result_hints: if context.ty != Type::Any {
-            vec![context.ty.clone()]
-        } else {
-            context.result_hints.clone()
-        },
+        result_hints,
         scalar: parameters.next.iter().all(|parameter| matches!(parameter, SigType::Lit(_))),
         whole: false,
         test: false,
@@ -151,6 +151,15 @@ fn result_kind_fits(
     }
 }
 
+// An optional result can become present after constant evaluation only
+// when a real constant call can be built. A required lambda excludes that
+// route; a result-type probe cannot create a constant value for it.
+fn can_fold_result(target: &Callable, params: &crate::check::CallParameters) -> bool {
+    matches!(target, Callable::Function(function) if crate::check::constant_call_form(function))
+        && params.constant_arguments
+        && !params.unfoldable
+}
+
 /// Search fixed compatible results before signatures whose result still
 /// depends on arguments. This order is private to completion witnesses.
 pub(super) fn complete_calls(
@@ -162,9 +171,9 @@ pub(super) fn complete_calls(
     seen: &mut Search,
     accept: &mut dyn FnMut(Value) -> bool,
 ) -> bool {
-    let fits = |result: &Type| {
+    let fits = |result: &Type, may_fold: bool| {
         assignable(result, &context.ty, types)
-            || *result != Type::None && assignable(&result.non_optional(), &context.ty, types)
+            || may_fold && *result != Type::None && assignable(&result.non_optional(), &context.ty, types)
             || context.test && result.is_optional()
     };
     // Function names do not affect this check: its inputs are the fixed
@@ -189,12 +198,13 @@ pub(super) fn complete_calls(
             if context.constant && !params.constant_arguments {
                 return None;
             }
-            if !params.results.iter().any(fits) {
+            let may_fold = can_fold_result(&target, &params);
+            if !params.results.iter().any(|result| fits(result, may_fold)) {
                 return None;
             }
-            let rank = if params.fixed_results.iter().any(|ty| ty != &Type::Any && fits(ty)) {
+            let rank = if params.fixed_results.iter().any(|ty| ty != &Type::Any && fits(ty, may_fold)) {
                 0
-            } else if params.fixed_results.iter().any(fits) {
+            } else if params.fixed_results.iter().any(|result| fits(result, may_fold)) {
                 1
             } else {
                 2
@@ -204,7 +214,9 @@ pub(super) fn complete_calls(
                     result != &Type::Any
                         && context.result_hints.iter().any(|hint| {
                             assignable(result, hint, types)
-                                || *result != Type::None && assignable(&result.non_optional(), hint, types)
+                                || may_fold
+                                    && *result != Type::None
+                                    && assignable(&result.non_optional(), hint, types)
                         })
                 }) {
                 0
@@ -213,14 +225,15 @@ pub(super) fn complete_calls(
             } else {
                 2
             };
-            Some(((preferred, rank, params.extent), target, params.results))
+            Some(((preferred, rank, params.extent), target, params.results, may_fold))
         })
         .collect();
-    targets.sort_by_key(|(rank, _, _)| *rank);
-    targets.into_iter().any(|(_, target, results)| {
+    targets.sort_by_key(|(rank, _, _, _)| *rank);
+    targets.into_iter().any(|(_, target, results, may_fold)| {
         if active
             && !results.iter().any(|result| {
-                fits_context(result) || *result != Type::None && fits_context(&result.non_optional())
+                fits_context(result)
+                    || may_fold && *result != Type::None && fits_context(&result.non_optional())
             })
         {
             return false;
@@ -255,6 +268,7 @@ pub(super) fn complete_call(
     }
     let result_parameters = parameters(draft, types, scope, target, &[]);
     let may_fold = !result_parameters.unfoldable;
+    let may_present = can_fold_result(target, &result_parameters);
     let text_domain = context.constant.then_some(result_parameters.text_domain).flatten();
     let target_result_fits = |result: &Type| {
         result_fits_with_fold(draft, types, scope, result, |value| value, may_fold, text_domain)
@@ -263,7 +277,8 @@ pub(super) fn complete_call(
         && context.constant
         && !may_fold
         && !parameters(draft, types, scope, target, &[]).results.iter().any(|result| {
-            target_result_fits(result) || *result != Type::None && target_result_fits(&result.non_optional())
+            target_result_fits(result)
+                || may_present && *result != Type::None && target_result_fits(&result.non_optional())
         })
     {
         return false;
@@ -291,7 +306,8 @@ pub(super) fn complete_call(
             }
         }
         if !params.results.iter().any(|result| {
-            target_result_fits(result) || *result != Type::None && target_result_fits(&result.non_optional())
+            target_result_fits(result)
+                || may_present && *result != Type::None && target_result_fits(&result.non_optional())
         }) {
             return false;
         }
@@ -391,6 +407,7 @@ pub(super) fn complete_call(
             });
         }
         let params = parameters(draft, types, scope, target, args);
+        let may_present = can_fold_result(target, &params);
         if active_result {
             // Argument witnessing can move the active hole inside the call.
             // Its result belongs at the whole call's original position.
@@ -406,17 +423,17 @@ pub(super) fn complete_call(
                     context.constant.then_some(params.text_domain).flatten(),
                 )
             };
-            if !params
-                .results
-                .iter()
-                .any(|result| fits(result) || *result != Type::None && fits(&result.non_optional()))
-            {
+            if !params.results.iter().any(|result| {
+                fits(result) || may_present && *result != Type::None && fits(&result.non_optional())
+            }) {
                 return false;
             }
         }
         if !params.results.iter().any(|result| {
             assignable(result, &context.ty, types)
-                || *result != Type::None && assignable(&result.non_optional(), &context.ty, types)
+                || may_present
+                    && *result != Type::None
+                    && assignable(&result.non_optional(), &context.ty, types)
                 || context.test && result.is_optional()
         }) {
             return false;
