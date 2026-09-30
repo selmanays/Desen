@@ -1,6 +1,6 @@
 # MVP 2: İlk uygulama denemesi
 
-Son güncelleme: 2026-09-30 · Çalışma dalında A1–A6: web/macOS HTTP, binding, source ve handle yaşam döngüsü; iki backend için ekransız kabul ve canlı deneme geçti. B1b’nin record, list, koşul, okuma, state action, operatör, çağrı/lambda, font seçenekleri ve üç declaration değerinin çekirdeği hazır. Desen function köprüsü ve numaralı konsol aynı seçenek/taslak API’sini kullanır. B1b’nin kalan biçimleri, B2 replay ve H0 insan oturumu sürüyor; bütün MVP2 veya insan arayüzü kabulü tamam değildir. Birleşme için son tam kapı ve uyumluluk denetimi ayrıca gerekir.
+Son güncelleme: 2026-09-30 · Çalışma dalında A1–A6: web/macOS HTTP, binding, source ve handle yaşam döngüsü; iki backend için ekransız kabul ve canlı deneme geçti. B1b’nin record, list, koşul, okuma, state action, operatör, çağrı/lambda, font seçenekleri, üç declaration değeri, tekrar, indeks ve metin şablonunun çekirdeği hazır. Desen function köprüsü ve numaralı konsol aynı seçenek/taslak API’sini kullanır. B1b’nin kalan biçimleri, B2 replay ve H0 insan oturumu sürüyor; bütün MVP2 veya insan arayüzü kabulü tamam değildir. Birleşme için son tam kapı ve uyumluluk denetimi ayrıca gerekir.
 
 İlk MVP'de Desen diliyle yazılmış bir editörün çalıştığı gösterildi; kendini kurma ölçütü [mvp.md](mvp.md)'dedir. MVP 2 vizyonun henüz kanıtlanmamış iki iddiasını ayrı ayrı ölçer ([founder-questions.md](founder-questions.md)):
 
@@ -17,13 +17,15 @@ Ayrıntılı İngilizce plan ve inceleme yerel `.work/trial-*.md` dosyalarındad
 
 **B1b başlangıcı:** Taslak güncel tabana uyarlandı. Tipli record alanları, list elemanları, iç içe koşullar ve görünen lexical okumalar aynı komut modelinden seçilir. Tasarım hiçbir ara adımda değişmez; bütün parçalar tamamlandığında tek `set` uygulanır. Tamamlanabilirlik için kullanılan özel tanıklar tasarıma değer yazmaz. Bu aşama bütün B1b veya insan arayüzü kabulü değildir.
 
-**B1b okumalar:** Record alanları, `self`/`parent`/`@thing` capability ağacı ve handler'ın gerçek `event` alanları aynı checker kapsamında seçilir. Koşulun olumlu/olumsuz dalı kendi narrowing olgularını taşır. Navigasyon receiver'ı tasarıma yazılmaz; yalnız terminal seçim yazılır. Optional boolean okumaları test yerine doğrudan sunulmaz. Çağrı ve declaration dilimleri aşağıdadır; indeks kurma sonraki aşamadır.
+**B1b okumalar:** Record alanları, `self`/`parent`/`@thing` capability ağacı ve handler'ın gerçek `event` alanları aynı checker kapsamında seçilir. Koşulun olumlu/olumsuz dalı kendi narrowing olgularını taşır. Navigasyon receiver'ı tasarıma yazılmaz; yalnız terminal seçim yazılır. Optional boolean okumaları test yerine doğrudan sunulmaz. Çağrı, declaration ve indeks dilimleri aşağıdadır.
 
-**B1b operatörler:** Unary ve binary ifadeler aynı seçenek/taslak API’sinde kurulur. Operandlar gerçek checker ile sınanır; `and` ve `or` sağ tarafı kendi narrowing olgularını taşır. Operatörler Desen function köprüsünden de seçilebilir. Repeat/key kurucuları ve kalan action biçimleri sürüyor; B2 ve insan arayüzü kabulü henüz tamam değil.
+**B1b operatörler:** Unary ve binary ifadeler aynı seçenek/taslak API’sinde kurulur. Operandlar gerçek checker ile sınanır; `and` ve `or` sağ tarafı kendi narrowing olgularını taşır. Operatörler Desen function köprüsünden de seçilebilir. Repeat/key dilimi aşağıdadır; kalan action biçimleri sürüyor; B2 ve insan arayüzü kabulü henüz tamam değil.
 
 **B1b çağrılar:** Library function’ları ve callable capability/event okumaları aynı taslakta konumsal argümanlarla kurulur. Argümanlar gerçek overload denetiminden, lambda gövdesi gerçek kapsam ve tip çıkarımından geçer. Parametre adları §8.6’ya göre `x<n>`/`i<n>` üretilir; imza default’ları kaynağa yazılmaz. Desen tüketicisi aynı köprüden çağrı ve lambda kurup çıkan tasarımı çalıştırır. Bu dilim B2’nin Tasks 21 satırını, ikinci ekranını veya insan arayüzü kabulünü tamamlamaz.
 
 **B1b declaration:** `state.local`, `state.derived` ve `data.binding` entry’leri aynı seçenek/taslak API’siyle kurulur. Ad ve tür de seçilir; başlangıç ve argüman ifadeleri mevcut değer kurucusuna gider. Optional alias başlangıç değersiz kullanılabilir. Sonuç tek `set` komutudur; [bu dilim](mvp2-declaration-values.md) bütün B1b veya B2 kabulü değildir.
+
+**B1b tekrar ve parçalar:** `structure.each` source, açık veya üretilmiş alias ve inline key ile kurulur. List/map indeksleri ve literal/ifade parçalı metin şablonu aynı taslağı kullanır. Alias kapsamını, gereken key'i, index türünü ve interpolation sınırını gerçek checker belirler. Desen tüketicisi çıkan tasarımı çalıştırır. `network.response($handle)` gibi key argument'ı kurma ayrı aşamadır; B2 ve insan arayüzü kabulü sürüyor.
 
 ## Deneme uygulaması: Tasks
 

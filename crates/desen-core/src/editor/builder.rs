@@ -19,6 +19,8 @@ mod control;
 mod declaration_types;
 mod declarations;
 use super::options::Want;
+mod repeats;
+mod sequences;
 use crate::syntax::document::Package;
 use crate::syntax::node::{BinaryOp, Node, UnaryOp, expr, hole};
 use crate::types::lower::{NameContext, lower_param};
@@ -33,6 +35,9 @@ pub use control::MatchPatternForm;
 /// Further forms extend this model in later stages.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ValueForm {
+    Repeat,
+    Index,
+    Text,
     Declarations,
     TypeOptional,
     TypeList,
@@ -63,6 +68,9 @@ pub enum ValueForm {
 impl ValueForm {
     pub fn label(self) -> &'static str {
         match self {
+            Self::Repeat => "<repeat>",
+            Self::Index => "<index>",
+            Self::Text => "<text template>",
             Self::TypeOptional => "<optional type>",
             Self::TypeList => "<list type>",
             Self::TypeMap => "<map type>",
@@ -128,6 +136,9 @@ struct Hole {
 
 #[derive(Debug, Clone, PartialEq)]
 enum Part {
+    Repeat(Box<repeats::Repeat>),
+    Index { target: Box<Part>, index: Box<Part>, context: Hole },
+    Text { item: Hole, items: Vec<Part>, closed: bool, context: Hole },
     Declarations(Box<declarations::Declarations>),
     Control(Box<Control>),
     CallTarget(Hole),
@@ -148,6 +159,9 @@ enum Part {
 impl Part {
     fn complete(&self) -> bool {
         match self {
+            Self::Repeat(repeat) => repeat.complete(),
+            Self::Index { target, index, .. } => target.complete() && index.complete(),
+            Self::Text { items, closed, .. } => *closed && items.iter().all(Self::complete),
             Self::Declarations(declarations) => declarations.complete(),
             Self::Control(control) => control.complete(),
             Self::Hole(_) | Self::ActionTarget(_) | Self::Read { .. } | Self::CallTarget(_) => false,
@@ -166,6 +180,13 @@ impl Part {
 
     fn active(&self) -> Option<&Part> {
         match self {
+            Self::Repeat(repeat) => {
+                repeat.expression().and_then(Self::active).or_else(|| (!repeat.complete()).then_some(self))
+            }
+            Self::Index { target, index, .. } => target.active().or_else(|| index.active()),
+            Self::Text { items, closed, .. } => {
+                items.iter().find_map(Self::active).or_else(|| (!closed).then_some(self))
+            }
             Self::Declarations(declarations) => declarations
                 .expression()
                 .and_then(Self::active)
@@ -193,6 +214,8 @@ impl Part {
 
     fn active_mut(&mut self) -> Option<&mut Part> {
         let container = match &*self {
+            Self::Repeat(repeat) => !repeat.complete() && repeat.expression().is_none(),
+            Self::Text { items, closed, .. } => !closed && items.iter().all(Self::complete),
             Self::Declarations(declarations) => {
                 !declarations.complete() && declarations.expression().is_none()
             }
@@ -206,6 +229,15 @@ impl Part {
             return Some(self);
         }
         match self {
+            Self::Repeat(repeat) => repeat.expression_mut().and_then(Self::active_mut),
+            Self::Index { target, index, .. } => {
+                if !target.complete() {
+                    target.active_mut()
+                } else {
+                    index.active_mut()
+                }
+            }
+            Self::Text { items, .. } => items.iter_mut().find(|p| !p.complete()).and_then(Self::active_mut),
             Self::Declarations(declarations) => declarations.expression_mut().and_then(Self::active_mut),
             Self::Control(control) => control.active_mut(),
             Self::Hole(_) | Self::ActionTarget(_) | Self::Read { .. } | Self::CallTarget(_) => Some(self),
@@ -240,6 +272,11 @@ impl Part {
 
     fn value(&self) -> Value {
         match self {
+            Self::Repeat(repeat) => repeat.value(),
+            Self::Index { target, index, .. } => {
+                expr(Node::Index { target: target.value(), index: index.value() })
+            }
+            Self::Text { items, .. } => expr(Node::Text { parts: items.iter().map(Self::value).collect() }),
             Self::Declarations(declarations) => declarations.value(),
             Self::Control(control) => control.value(),
             Self::Hole(_) | Self::CallTarget(_) => hole(),
@@ -332,7 +369,7 @@ impl Editor {
         let thing = super::tree::thing(self.document(), &line.thing)
             .ok_or_else(|| Rejection::new("The draft's thing does not exist."))?;
         let declaration = declarations::Kind::of(&line.key);
-        let (ty, constant, lvalue) = if declaration.is_some() {
+        let (ty, constant, lvalue) = if declaration.is_some() || line.key == "structure.each" {
             (Type::Any, false, false)
         } else if line.is_argument() {
             let declaration = facet::parameter(self.document(), thing, &line.key)
@@ -378,7 +415,7 @@ impl Editor {
                 root_candidates: facet::candidates(self, line),
                 root: declaration.map_or_else(
                     || {
-                        Part::Hole(Hole {
+                        let context = Hole {
                             ty,
                             constant,
                             test: false,
@@ -389,7 +426,12 @@ impl Editor {
                             write_rhs: false,
                             hints: Vec::new(),
                             functions: Vec::new(),
-                        })
+                        };
+                        if line.key == "structure.each" {
+                            Part::Repeat(Box::new(repeats::Repeat::new(self.document(), line, context)))
+                        } else {
+                            Part::Hole(context)
+                        }
                     },
                     |kind| Part::Declarations(Box::new(declarations::Declarations::new(kind))),
                 ),
@@ -492,7 +534,7 @@ fn form_part(form: ValueForm, hole: &Hole, types: &EditorContext<'_>) -> Option<
     if hole.scalar {
         return None;
     }
-    if hole.ty == Type::Never || hole.lvalue && form != ValueForm::Read {
+    if hole.ty == Type::Never || hole.lvalue && !matches!(form, ValueForm::Read | ValueForm::Index) {
         return None;
     }
     if let Some(part) = control::form(form, hole) {
@@ -500,6 +542,29 @@ fn form_part(form: ValueForm, hole: &Hole, types: &EditorContext<'_>) -> Option<
     }
     let child = Hole { whole: false, write_rhs: false, functions: Vec::new(), ..hole.clone() };
     match form {
+        ValueForm::Index if !hole.constant && hole.ty != Type::Action => Some(Part::Index {
+            target: Box::new(Part::Hole(Hole {
+                ty: Type::Any,
+                test: false,
+                hints: vec![Type::list(Type::Any), Type::Map(Box::new(Type::Any))],
+                ..child.clone()
+            })),
+            index: Box::new(Part::Hole(Hole {
+                ty: Type::Never,
+                lvalue: false,
+                test: false,
+                ..child.clone()
+            })),
+            context: child.clone(),
+        }),
+        ValueForm::Text if !hole.constant && !hole.lvalue && assignable(&Type::Text, &hole.ty, types) => {
+            Some(Part::Text {
+                item: Hole { ty: crate::check::editor_interpolation_type(), test: false, ..child.clone() },
+                items: Vec::new(),
+                closed: false,
+                context: child.clone(),
+            })
+        }
         ValueForm::Call
             if (!hole.constant || !hole.whole) && hole.ty != Type::Action && hole.functions.is_empty() =>
         {
@@ -594,6 +659,7 @@ fn apply_pick(
     let scope = active_scope(root, draft);
     let part = root.active_mut().ok_or_else(|| Rejection::new("The draft is already complete."))?;
     match (&mut *part, pick) {
+        (Part::Repeat(repeat), pick) => repeat.apply(pick)?,
         (Part::Declarations(declarations), pick) => declarations.apply(draft, types, pick)?,
         (Part::Control(control), pick) => control::apply(control, pick, draft, types, &scope)?,
         (Part::CallTarget(context) | Part::Read { context, .. }, Pick::Call(target)) => {
@@ -638,9 +704,13 @@ fn apply_pick(
             *part = form_part(*form, hole, types)
                 .ok_or_else(|| Rejection::new("The form cannot fill this hole."))?;
         }
-        (Part::List { item, items, closed: false }, Pick::AddItem) => {
+        (
+            Part::Text { item, items, closed: false, .. } | Part::List { item, items, closed: false },
+            Pick::AddItem,
+        ) => {
             items.push(Part::Hole(item.clone()));
         }
+        (Part::Text { closed, .. }, Pick::Finish) => *closed = true,
         (Part::Record { fields, context, entries, closed: false }, Pick::Field(name)) => {
             let field = fields
                 .iter()
@@ -740,7 +810,13 @@ fn reads(draft: &ValueDraft, hole: &Hole, types: &EditorContext<'_>, guards: &Ed
 fn choices(draft: &ValueDraft, types: &EditorContext<'_>) -> Vec<Choice> {
     let mut out = Vec::new();
     let guards = active_scope(&draft.state.root, draft);
+    let value_key = if matches!(draft.state.root.active(), Some(Part::Hole(Hole { whole: true, .. }))) {
+        draft.state.line.key.as_str()
+    } else {
+        ""
+    };
     match draft.state.root.active() {
+        Some(Part::Repeat(repeat)) => out.extend(repeat.choices(draft)),
         Some(Part::Declarations(declarations)) => out.extend(declarations.choices(draft, types)),
         Some(Part::Hole(hole)) => {
             if !hole.functions.is_empty() {
@@ -750,14 +826,12 @@ fn choices(draft: &ValueDraft, types: &EditorContext<'_>) -> Vec<Choice> {
             }
             for candidate in literals(draft, hole, types) {
                 out.push(match candidate {
-                    Candidate::Value(value) => value_choice(&draft.state.line.key, value),
+                    Candidate::Value(value) => value_choice(value_key, value),
                     Candidate::Input(input) => Choice { label: input.kind.label(), pick: Pick::Input(input) },
                 });
             }
             out.extend(
-                reads(draft, hole, types, &guards)
-                    .into_iter()
-                    .map(|value| value_choice(&draft.state.line.key, value)),
+                reads(draft, hole, types, &guards).into_iter().map(|value| value_choice(value_key, value)),
             );
             for form in [
                 ValueForm::Read,
@@ -771,6 +845,8 @@ fn choices(draft: &ValueDraft, types: &EditorContext<'_>) -> Vec<Choice> {
                 ValueForm::GuardMatch,
                 ValueForm::Invoke,
                 ValueForm::Reload,
+                ValueForm::Index,
+                ValueForm::Text,
             ]
             .into_iter()
             .chain(operator_forms())
@@ -797,15 +873,15 @@ fn choices(draft: &ValueDraft, types: &EditorContext<'_>) -> Vec<Choice> {
             let members = read_choices(draft, types, path.as_ref(), &guards);
             for member in members {
                 if member.callable && !context.lvalue {
-                    let label = crate::syntax::format_value(&draft.state.line.key, &member.value, true)
-                        .unwrap_or_default();
+                    let label =
+                        crate::syntax::format_value(value_key, &member.value, true).unwrap_or_default();
                     out.push(Choice {
                         label: format!("<{label}(…)>"),
                         pick: Pick::Call(Callable::Read(member.value.clone())),
                     });
                 }
                 if member.read.as_ref().is_some_and(|read| fits_read(read, context, types)) {
-                    out.push(value_choice(&draft.state.line.key, member.value.clone()));
+                    out.push(value_choice(value_key, member.value.clone()));
                 }
                 if !crate::check::editor_read_members(
                     types,
@@ -816,7 +892,7 @@ fn choices(draft: &ValueDraft, types: &EditorContext<'_>) -> Vec<Choice> {
                 )
                 .is_empty()
                 {
-                    let mut choice = value_choice(&draft.state.line.key, member.value.clone());
+                    let mut choice = value_choice(value_key, member.value.clone());
                     choice.label = format!("<{}>", choice.label);
                     choice.pick = Pick::Read(member.value);
                     out.push(choice);
@@ -828,10 +904,10 @@ fn choices(draft: &ValueDraft, types: &EditorContext<'_>) -> Vec<Choice> {
                 scoped_reads(draft, types, &guards)
                     .iter()
                     .filter(|read| form.operand(&read.ty, types).is_some())
-                    .map(|read| value_choice(&draft.state.line.key, read.value.clone())),
+                    .map(|read| value_choice(value_key, read.value.clone())),
             );
         }
-        Some(Part::List { .. }) => {
+        Some(Part::Text { .. } | Part::List { .. }) => {
             out.push(Choice { label: "add item".to_string(), pick: Pick::AddItem });
             out.push(Choice { label: "finish".to_string(), pick: Pick::Finish });
         }
@@ -889,9 +965,12 @@ fn offered_choices(
     for choice in choices {
         let possible = match &choice.pick {
             Pick::Input(input) if input.kind == super::InputKind::Name => {
-                let Some(Part::Declarations(declarations)) = draft.state.root.active() else { continue };
+                let pick = match draft.state.root.active() {
+                    Some(Part::Declarations(declarations)) => declarations.name_sample(draft),
+                    Some(Part::Repeat(repeat)) => repeat.name_sample(draft),
+                    _ => continue,
+                };
                 let mut next = draft.clone();
-                let pick = declarations.name_sample(draft);
                 apply_pick(&mut Rc::make_mut(&mut next.state).root, &pick, types, draft).is_ok()
                     && has_completion(editor, &next, types)
             }
@@ -946,6 +1025,13 @@ fn completions(
     #[cfg(test)]
     WITNESSES.with(|count| count.set(count.get() + 1));
     match part {
+        Part::Repeat(repeat) => repeats::complete_repeat(draft, repeat, types, guards, seen, accept),
+        Part::Index { target, index, context } => {
+            sequences::complete_index(draft, target, index, context, types, guards, seen, accept)
+        }
+        Part::Text { item, items, closed, context } => {
+            sequences::complete_text(draft, item, items, *closed, context, types, guards, seen, accept)
+        }
         Part::Declarations(declarations) => {
             declarations::complete(declarations, draft, types, guards, seen, accept)
         }
@@ -1302,6 +1388,17 @@ fn complete_read(
 fn active_guards(root: &Part) -> EditorScope {
     fn walk(part: &Part, guards: &mut EditorScope) {
         match part {
+            Part::Repeat(repeat) => {
+                if let Some(part) = repeat.expression() {
+                    walk(part, guards);
+                }
+            }
+            Part::Index { target, index, .. } => walk(if target.complete() { index } else { target }, guards),
+            Part::Text { items, .. } => {
+                if let Some(part) = items.iter().find(|part| !part.complete()) {
+                    walk(part, guards);
+                }
+            }
             Part::Declarations(declarations) => {
                 if let Some(part) = declarations.expression() {
                     walk(part, guards);
@@ -1361,8 +1458,10 @@ fn active_guards(root: &Part) -> EditorScope {
 
 fn active_scope(root: &Part, draft: &ValueDraft) -> EditorScope {
     let mut scope = active_guards(root);
-    if let Part::Declarations(declarations) = root {
-        declarations.scope(draft, &mut scope);
+    match root {
+        Part::Declarations(declarations) => declarations.scope(draft, &mut scope),
+        Part::Repeat(repeat) => repeat.scope(draft, &mut scope),
+        _ => {}
     }
     scope
 }
@@ -1439,6 +1538,22 @@ fn binary_context(
 
 fn refresh_operands(part: &mut Part, draft: &ValueDraft, types: &EditorContext<'_>, guards: &EditorScope) {
     match part {
+        Part::Repeat(repeat) => repeat.refresh(draft, types, guards),
+        Part::Index { target, index, context } => {
+            refresh_operands(target, draft, types, guards);
+            if target.complete() {
+                if matches!(&**index, Part::Hole(_))
+                    && let Some(hole) =
+                        sequences::index_context(draft, types, &target.value(), context, guards)
+                {
+                    **index = Part::Hole(hole);
+                }
+                refresh_operands(index, draft, types, guards);
+            }
+        }
+        Part::Text { items, .. } => {
+            items.iter_mut().for_each(|part| refresh_operands(part, draft, types, guards))
+        }
         Part::Declarations(declarations) => {
             let mut inner = guards.clone();
             declarations.scope(draft, &mut inner);

@@ -17,6 +17,8 @@ use crate::syntax::node::{DeclEntry, Node};
 use crate::types::{Type, TypeName};
 use crate::value::Value;
 
+pub(super) const REPEAT_KEY_TYPES: &[Type] = &[Type::Text, Type::Number, Type::Symbol];
+
 /// Engine events whose handlers see a payload (schema payload column).
 pub(crate) fn payload_of(entry: &SchemaEntry) -> EventTy {
     match entry.payload.and_then(|p| sig::payload(entry.path, p)) {
@@ -162,6 +164,9 @@ impl Checker<'_> {
     }
 
     fn plain_context(entry: &SchemaEntry, site: Option<Site>) -> Cx {
+        if entry.path == "structure.each" {
+            return Self::repeat_context(site, true);
+        }
         let mut cx = Cx::new(site, EventTy::Missing).reactive(true);
         cx.limits.own_leaf = Some(entry.path);
         if entry.path == "existence.mounted"
@@ -1305,16 +1310,21 @@ impl Checker<'_> {
 
     // ---- structure.each ----------------------------------------------------
 
+    pub(super) fn repeat_context(site: Option<Site>, source: bool) -> Cx {
+        let mut cx = Cx::new(site, EventTy::Missing).reactive(true);
+        if source {
+            cx.limits.hide_each = site;
+        }
+        cx
+    }
+
     fn repeat(&mut self, member: &Member, site: Option<Site>) {
         let value = &member.value;
         let Some(Node::Repeat { source, item, index, key }) = value.as_node() else {
             self.report("D2406", "`structure.each` takes `source [as $x[, $i]] [key e]`.", At::Value(value));
             return;
         };
-        let mut cx = Cx::new(site, EventTy::Missing).reactive(true);
-        if let Some(site) = site {
-            cx.limits.hide_each = Some(site);
-        }
+        let cx = Self::repeat_context(site, true);
         let ty = self.expr(source, None, &cx);
         let resolved = ty.non_optional_in(self.types);
         let (element, _) = match &resolved {
@@ -1377,13 +1387,9 @@ impl Checker<'_> {
         }
         match key {
             Some(k) => {
-                let mut key_cx = Cx::new(site, EventTy::Missing).reactive(true);
-                key_cx.limits = Default::default();
+                let key_cx = Self::repeat_context(site, false);
                 let kt = self.expr(k, None, &key_cx);
-                let ok = kt == Type::Any
-                    || self.assignable(&kt, &Type::Text)
-                    || self.assignable(&kt, &Type::Number)
-                    || self.assignable(&kt, &Type::Symbol);
+                let ok = kt == Type::Any || REPEAT_KEY_TYPES.iter().any(|ty| self.assignable(&kt, ty));
                 if !ok {
                     self.report(
                         "D2406",
@@ -1434,7 +1440,7 @@ impl Checker<'_> {
 
     /// The default key of an element type (03 §8.3): `Some("")` for the
     /// element itself, `Some(field)` for a keyed type.
-    fn default_key(&self, element: &Type, is_map: bool) -> Option<String> {
+    pub(super) fn default_key(&self, element: &Type, is_map: bool) -> Option<String> {
         if is_map {
             return Some(String::new());
         }

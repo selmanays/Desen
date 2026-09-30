@@ -17,6 +17,7 @@ pub(crate) struct EditorScope {
     pub steps: Vec<EditorScopeStep>,
     pub document: Option<Rc<Package>>,
     pub declaration: Option<EditorDeclaration>,
+    pub repeat_key: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -160,6 +161,7 @@ fn in_model<R>(
     let text = TextMap::empty();
     let mut checker = Checker::new(Some(model), types, &text);
     let mut cx = match key {
+        Some("structure.each") if scope.repeat_key => Checker::repeat_context(Some(site), false),
         Some("state.local") if scope.declaration.is_some() => {
             let entry = scope.declaration.as_ref()?;
             let thing = model.thing(site.tree, site.thing)?;
@@ -648,4 +650,50 @@ pub(crate) fn editor_request_results() -> Vec<Type> {
                 .map(|overload| overload.result)
         })
         .collect()
+}
+
+pub(crate) fn editor_index_types(
+    context: &EditorContext<'_>,
+    identity: &str,
+    key: &str,
+    scope: &EditorScope,
+    target: &Value,
+) -> Option<(Type, Type)> {
+    in_scope(context, identity, Some(key), scope, |checker, cx, _, _| {
+        let target = read(checker, cx, target.clone())?;
+        checker.index_types(&target.ty)
+    })
+    .flatten()
+}
+
+pub(crate) fn editor_interpolation_type() -> Type {
+    Type::optional(Type::Union(super::expr::INTERPOLATION_TYPES.into()))
+}
+
+pub(crate) fn editor_repeat_key_type() -> Type {
+    Type::Union(super::members::REPEAT_KEY_TYPES.into())
+}
+
+pub(crate) struct EditorRepeatSource {
+    pub default_key: bool,
+}
+
+pub(crate) fn editor_repeat_source(
+    context: &EditorContext<'_>,
+    identity: &str,
+    key: &str,
+    scope: &EditorScope,
+    source: &Value,
+) -> Option<EditorRepeatSource> {
+    in_scope(context, identity, Some(key), scope, |checker, cx, _, _| {
+        let source = read(checker, cx, source.clone())?;
+        let is_map = match source.ty.non_optional_in(checker.types) {
+            Some(Type::List(_) | Type::Any) | None => false,
+            Some(Type::Map(_)) => true,
+            _ => return None,
+        };
+        let (element, _) = checker.element_types(&source.ty);
+        Some(EditorRepeatSource { default_key: checker.default_key(&element, is_map).is_some() })
+    })
+    .flatten()
 }

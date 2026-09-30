@@ -4,6 +4,7 @@
 mod command;
 mod editor_bridge;
 mod editor_fonts;
+mod editor_repeat;
 mod examples;
 mod expressions;
 mod library;

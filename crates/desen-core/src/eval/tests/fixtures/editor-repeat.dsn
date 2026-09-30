@@ -1,0 +1,54 @@
+page consumer
+
+thing consumer
+  state.local: { $draft: desen::ValueDraft?, $edited: desen::Package?, $refusal: text? }
+  lifecycle.mount: [
+    set $edited = parse-package({ package.dsn: "desen 1\n\npackage test/edited\n  version: \"0.0.0\"\n  engine: \"1.0\"\n  entry: home\n", "pages/home.dsn": "page home\n\nthing home\n  state.local: \{ $labels: list<text> = [\"A\", \"B\"] \}\n  structure.screen: true\n\n  thing row\n\n  thing first\n" }).document,
+    each [
+      {
+        target: "pages/home.dsn#home/row@structure.each",
+        steps: [{ label: "<repeat>", input: none }, { label: "$labels", input: none }, { label: "finish", input: none }],
+      },
+      {
+        target: "pages/home.dsn#home/row@content.text.value",
+        steps: [
+          { label: "<text template>", input: none },
+          { label: "add item", input: none },
+          { label: "<text>", input: "Value " },
+          { label: "add item", input: none },
+          { label: "$item", input: none },
+          { label: "finish", input: none },
+        ],
+      },
+      {
+        target: "pages/home.dsn#home/first@content.text.value",
+        steps: [{ label: "<index>", input: none }, { label: "$labels", input: none }, { label: "<number>", input: "0" }],
+      },
+    ] as $plan do [
+      if $edited != none and $refusal == none then [
+        let $document = $edited,
+        let $opened = begin-value($document, $plan.target),
+        set $draft = $opened.draft,
+        set $refusal = $opened.refusal,
+        each $plan.steps as $step do [
+          if $draft != none and $refusal == none then [
+            let $choice = first(filter(value-options($document, $draft).choices, $c -> $c.label == $step.label)),
+            if $choice != none then [
+              let $next = choose-value($document, $draft, $choice, $step.input),
+              set $draft = $next.draft,
+              set $refusal = $next.refusal,
+            ] else set $refusal = "Choice not offered",
+          ],
+        ],
+        if $draft != none and $refusal == none then [
+          let $finished = finish-value($document, $draft),
+          if $finished.command != none then [
+            let $result = run-command($document, $finished.command),
+            set $edited = $result.document,
+            set $refusal = $result.refusal,
+          ] else set $refusal = $finished.refusal,
+        ],
+      ],
+    ],
+  ]
+  structure.screen: true

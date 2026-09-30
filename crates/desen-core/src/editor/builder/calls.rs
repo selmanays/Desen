@@ -212,6 +212,9 @@ fn result_fits(draft: &ValueDraft, types: &EditorContext<'_>, scope: &EditorScop
         if let Some(active) = root.active_mut() {
             *active = Part::Value(value);
         }
-        root.value()
+        match &root {
+            Part::Repeat(repeat) => repeat.checking_value(),
+            _ => root.value(),
+        }
     })
 }

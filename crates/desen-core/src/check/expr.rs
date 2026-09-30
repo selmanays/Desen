@@ -19,6 +19,11 @@ pub(crate) enum Read {
     Call { overloads: Vec<Overload>, optional: bool, what: String },
 }
 
+/// The primitive types accepted in an interpolation (05 §11). The value
+/// builder uses the same set for a part's expected type.
+pub(super) const INTERPOLATION_TYPES: &[Type] =
+    &[Type::Text, Type::Number, Type::Path, Type::Color, Type::Symbol];
+
 /// A condition's facts (05 §8.5 item 2).
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Facts2 {
@@ -807,35 +812,37 @@ impl Checker<'_> {
 
     fn index(&mut self, at: &Value, target: &Value, index: &Value, cx: &Cx) -> Type {
         let ty = self.expr(target, None, cx);
-        let optional = ty.is_optional() && ty != Type::Any;
-        let found = match ty.non_optional_in(self.types) {
-            Some(Type::Any) | None => {
+        if let Some((operand, result)) = self.index_types(&ty) {
+            if operand == Type::Any {
                 self.expr(index, None, cx);
-                return Type::Any;
+            } else {
+                self.index_operand(index, &operand, cx);
             }
-            Some(Type::List(element)) => {
-                self.index_operand(index, &Type::Number, cx);
-                Type::optional(*element)
-            }
-            Some(Type::Map(element)) => {
-                self.index_operand(index, &Type::Text, cx);
-                Type::optional(*element)
-            }
+            return result;
+        }
+        match ty.non_optional_in(self.types) {
             Some(Type::Text) => {
                 self.report("D2506", "Text cannot be indexed; use `slice(t, i, i + 1)`.", At::Value(at));
-                return Type::Any;
             }
             Some(Type::Record(_)) => {
                 self.report("D2506", "A record is not indexed; read its field with `.name`.", At::Value(at));
-                return Type::Any;
             }
             Some(other) => {
                 self.report("D2506", format!("A `{other}` value cannot be indexed."), At::Value(at));
-                return Type::Any;
             }
-        };
-        let _ = optional;
-        found
+            None => {}
+        }
+        Type::Any
+    }
+
+    /// The index operand and optional result of the actual receiver type.
+    pub(super) fn index_types(&self, ty: &Type) -> Option<(Type, Type)> {
+        Some(match ty.non_optional_in(self.types) {
+            Some(Type::Any) | None => (Type::Any, Type::Any),
+            Some(Type::List(element)) => (Type::Number, Type::optional(*element)),
+            Some(Type::Map(element)) => (Type::Text, Type::optional(*element)),
+            _ => return None,
+        })
     }
 
     fn index_operand(&mut self, index: &Value, want: &Type, cx: &Cx) {
@@ -1515,17 +1522,9 @@ impl Checker<'_> {
             }
             let ty = self.expr(part, None, cx);
             let ok = self.members(&ty.non_optional()).iter().all(|m| {
-                matches!(
-                    self.expand(m),
-                    Type::Text
-                        | Type::Number
-                        | Type::Path
-                        | Type::Color
-                        | Type::Symbol
-                        | Type::Symbols(_)
-                        | Type::Any
-                        | Type::Never
-                )
+                let member = self.expand(m);
+                INTERPOLATION_TYPES.contains(&member)
+                    || matches!(member, Type::Symbols(_) | Type::Any | Type::Never)
             });
             if !ok && ty != Type::None {
                 let hint = match ty.non_optional() {
