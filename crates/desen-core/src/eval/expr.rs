@@ -295,6 +295,10 @@ impl<'a> Eval<'a> {
                     current = value;
                     i += used.clamp(1, rest.len());
                 }
+                Value::Handle(handle) => {
+                    current = self.env.handle_field(handle, name)?;
+                    i += 1;
+                }
                 Value::Source(source) => {
                     current = self.env.source_field(source, name)?;
                     i += 1;

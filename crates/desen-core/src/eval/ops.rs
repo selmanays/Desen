@@ -111,6 +111,7 @@ pub fn kind_name(value: &Value) -> &'static str {
         Value::Thing(_) => "thing",
         Value::Time(_) => "time",
         Value::File(_) => "file",
+        Value::Handle(_) => "handle",
         Value::Source(_) => "source",
     }
 }
@@ -389,6 +390,10 @@ fn key_into(value: &Value, strict: bool, out: &mut Vec<u8>) {
         // `equal` tells them apart.
         Value::File(_) => out.push(16),
         Value::Source(_) => out.push(17),
+        Value::Handle(h) => {
+            out.push(18);
+            out.extend_from_slice(&h.id.to_le_bytes());
+        }
     }
 }
 

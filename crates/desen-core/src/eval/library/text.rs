@@ -209,7 +209,8 @@ fn to_json(value: &Value, depth: usize) -> EvalResult<Json> {
         | Value::Expr(_)
         | Value::Thing(_)
         | Value::File(_)
-        | Value::Source(_) => {
+        | Value::Source(_)
+        | Value::Handle(_) => {
             return Err(fail());
         }
     })

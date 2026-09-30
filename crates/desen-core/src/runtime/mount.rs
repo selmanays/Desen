@@ -257,7 +257,6 @@ fn add_copy(
 /// `none` for an optional parameter; no invented value for a required one. A required
 /// parameter with none of them leaves the root without children (D3804).
 fn root_argument(cx: &mut Cx<'_>, g: &mut G, copy: CopyId, param: &ParamDecl) -> Value {
-    let program = cx.w.program.clone();
     let site = Site::Copy(copy, LayerKind::Own);
     let origin = cx.w.site_origin(site);
     let given = cx.w.canvas.as_ref().and_then(|c| c.arguments.get(&param.name).cloned());
@@ -282,7 +281,7 @@ fn root_argument(cx: &mut Cx<'_>, g: &mut G, copy: CopyId, param: &ParamDecl) ->
     };
     for (from, value) in [("scope.arguments", given), ("structure.example", example), ("default", default)] {
         let Some(value) = value.filter(|v| !v.is_none()) else { continue };
-        match evaluate::convert(value, &param.ty, &program.types) {
+        match super::handle::sample(cx, g, value, &param.ty) {
             Ok(value) => return value,
             Err(error) => cx.w.report(
                 error.code,
@@ -588,7 +587,7 @@ fn init_locals(cx: &mut Cx<'_>, g: &mut G, r: ThingRef, layer: LayerKind, layer_
             c.states.get(key.as_str()).cloned()
         });
         if let Some(given) = given {
-            match evaluate::convert(given, &local.ty, &program.types) {
+            match super::handle::sample(cx, g, given, &local.ty) {
                 Ok(v) => value = Some(v),
                 Err(error) => cx.w.report(
                     error.code,

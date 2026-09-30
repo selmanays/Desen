@@ -40,10 +40,18 @@ pub(crate) fn unimplemented(package: &Package, typing: &Typing) -> Vec<Diagnosti
         // The printer gives the `uses` item no place, as for D6107.
         out.push(diagnostic("The manifest item `uses`").in_file("package.dsn"));
     }
+    let contract = crate::binding::Contract::of(package);
+    let types = super::ProgramTypes::new(package);
+    let unsupported: std::collections::BTreeSet<_> = contract
+        .members()
+        .iter()
+        .filter(|m| matches!(types.unfold(&m.result), crate::types::Type::Stream(_)))
+        .map(|m| m.name.clone())
+        .collect();
     let empty = TextMap::empty();
     let mut found = Vec::new();
     for (path, tree) in thing_files(package) {
-        things(&path, tree, &empty, typing, &mut found);
+        things(&path, tree, &empty, typing, &unsupported, &mut found);
     }
     if !found.is_empty() {
         // Locate the uses on the normal form, as `check` does.
@@ -54,7 +62,7 @@ pub(crate) fn unimplemented(package: &Package, typing: &Typing) -> Vec<Diagnosti
             let text = format_file_spans(&file)
                 .map_or_else(TextMap::empty, |(text, spans)| TextMap::new(text, spans));
             for tree in &page.trees {
-                things(&path, tree, &text, typing, &mut out);
+                things(&path, tree, &text, typing, &unsupported, &mut out);
             }
         }
         for (name, tree) in &package.templates {
@@ -63,7 +71,7 @@ pub(crate) fn unimplemented(package: &Package, typing: &Typing) -> Vec<Diagnosti
             let File::Thing(tree) = &file else { continue };
             let text = format_file_spans(&file)
                 .map_or_else(TextMap::empty, |(text, spans)| TextMap::new(text, spans));
-            things(&path, tree, &text, typing, &mut out);
+            things(&path, tree, &text, typing, &unsupported, &mut out);
         }
     }
     sort_and_dedup(&mut out);
@@ -92,7 +100,14 @@ fn thing_files(package: &Package) -> impl Iterator<Item = (String, &ThingTree)> 
 }
 
 /// The uses in every argument and property line of a file's things.
-fn things(file: &str, tree: &ThingTree, text: &TextMap, typing: &Typing, out: &mut Vec<Diagnostic>) {
+fn things(
+    file: &str,
+    tree: &ThingTree,
+    text: &TextMap,
+    typing: &Typing,
+    unsupported: &std::collections::BTreeSet<std::rc::Rc<str>>,
+    out: &mut Vec<Diagnostic>,
+) {
     // Pre-order with an explicit stack, as the program's lowering walks.
     let mut stack = vec![(tree.root, Vec::new())];
     while let Some((id, parent_path)) = stack.pop() {
@@ -106,6 +121,7 @@ fn things(file: &str, tree: &ThingTree, text: &TextMap, typing: &Typing, out: &m
             let mut finder = Finder {
                 text,
                 typing,
+                unsupported,
                 identity: &identity,
                 key: text.find(SpanKind::Key, member),
                 found: Vec::new(),
@@ -137,6 +153,7 @@ fn things(file: &str, tree: &ThingTree, text: &TextMap, typing: &Typing, out: &m
 struct Finder<'t> {
     text: &'t TextMap,
     typing: &'t Typing,
+    unsupported: &'t std::collections::BTreeSet<std::rc::Rc<str>>,
     identity: &'t str,
     /// Where the line's key is: the place of a use that has none of its own.
     key: Option<Location>,
@@ -155,6 +172,9 @@ impl Finder<'_> {
             "structure.example" => {}
             _ => match handler_kind(key) {
                 Some(kind) => {
+                    if matches!(kind, HandlerKind::Handle { path: "network.stream", .. }) {
+                        self.found.push((self.key, "Stream subscriptions".to_string()));
+                    }
                     if let Some(condition) = self.typing.condition(self.identity, key).cloned() {
                         self.value(&condition, true);
                     } else {
@@ -241,11 +261,19 @@ impl Finder<'_> {
             | Node::Navigate { .. }
             | Node::Open { .. }
             | Node::Copy { .. }
-            | Node::Invoke { .. }
-            | Node::Cancel { .. }
             | Node::Undo { .. }
             | Node::Redo { .. }
             | Node::Timer { .. } => Some(format!("The action `{}`", node.op())),
+            Node::Invoke { target: crate::syntax::node::NameOrHole::Name(name), .. }
+                if name.starts_with("system.") =>
+            {
+                Some("System requests".to_string())
+            }
+            Node::Invoke { target: crate::syntax::node::NameOrHole::Name(name), .. }
+                if self.unsupported.contains(name) =>
+            {
+                Some("Streaming contract actions".to_string())
+            }
             Node::Call { function, args } => unimplemented_call(function, args),
             _ => None,
         };

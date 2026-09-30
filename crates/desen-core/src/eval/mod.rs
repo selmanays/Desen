@@ -76,3 +76,5 @@ pub fn select_match_arm(node: &Node, locals: &mut Locals, env: &mut dyn Env) -> 
         other => Err(EvalError::new("D6204", format!("A `{}` node is not a `match`.", other.op()))),
     }
 }
+
+pub(crate) use cast::sample_fields;

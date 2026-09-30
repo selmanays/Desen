@@ -131,10 +131,9 @@ pub enum HandlerKind {
     Listen { thing: Rc<str>, target: CaptureTarget },
     /// `logic.when(c)` and `logic.when(e, changes)`.
     When { test: Value, changes: bool },
-    /// `network.stream($h)` and `network.response($h)` (06 §3.6). They
-    /// never fire in this build: what makes a handle (`invoke` and the
-    /// timers) is not implemented (`support`), so `$h` holds none.
-    Handle { path: &'static str },
+    /// `network.stream($h)` and `network.response($h)` (06 §3.6).
+    /// The subscription names a variable in its own lexical scope.
+    Handle { path: &'static str, name: Rc<str> },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -1158,7 +1157,10 @@ fn handler_kind(key: &str) -> Option<HandlerKind> {
             let test = args.into_iter().next()?;
             Some(HandlerKind::When { test, changes })
         }
-        "network.stream" | "network.response" => Some(HandlerKind::Handle { path: entry.path }),
+        "network.stream" | "network.response" => Some(HandlerKind::Handle {
+            path: entry.path,
+            name: Rc::from(rest.strip_prefix("($")?.strip_suffix(')')?),
+        }),
         _ if entry.is_event() => {
             Some(HandlerKind::Event { path: entry.path, filters: filters(entry, rest)? })
         }

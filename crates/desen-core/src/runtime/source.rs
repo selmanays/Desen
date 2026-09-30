@@ -8,7 +8,7 @@ use desen_frame::{Request, Response, ResponsePart};
 use super::props;
 use super::scope::Cx;
 use super::world::{Effect, G, LayerKind, NodeKind, Site};
-use crate::binding::{Adapter, Failure, ResponseBody};
+use crate::binding::{Failure, ResponseBody};
 use crate::eval::{EvalError, EvalResult};
 use crate::reactive::NodeId;
 use crate::types::Type;
@@ -38,12 +38,10 @@ pub(crate) struct Pending {
 #[derive(Default)]
 pub(crate) struct Sources {
     owner: Rc<()>,
-    pub adapter: Option<Adapter>,
     pub entries: BTreeMap<Key, Source>,
     pending: BTreeMap<u64, Pending>,
     garbage: BTreeSet<u64>,
     pub dirty: BTreeSet<Key>,
-    next_request: u64,
     pub undo: Vec<(Key, Option<Source>)>,
 }
 
@@ -243,7 +241,7 @@ fn write(cx: &mut Cx<'_>, g: &mut G, key: Key, value: Value) {
 
 fn effect(cx: &mut Cx<'_>, request: Request) {
     if let Some(task) = &mut cx.w.task {
-        task.effects.push(Effect::Request(Box::new(request)));
+        task.effects.push(super::world::TaskEffect::Ready(Effect::Request(Box::new(request))));
     }
 }
 
@@ -304,20 +302,19 @@ fn load(cx: &mut Cx<'_>, g: &mut G, key: Key, args: Value, reload: bool) {
     write(cx, g, key, value);
     let Value::Record(args) = args else { return };
     let Some(name) = member(cx, key) else { return };
-    let request = match &cx.w.sources.adapter {
+    let request = match &cx.w.requests.adapter {
         Some(adapter) => adapter.request(&name, args.entries()),
         None => Err(Failure::engine("unbound", "R7302", format!("The member `{name}` has no binding."))),
     };
     match request {
         Ok(request) => {
-            cx.w.sources.next_request += 1;
-            let id = cx.w.sources.next_request;
+            let id = cx.w.requests.id();
             if let Some(source) = cx.w.sources.entries.get_mut(&key) {
                 source.request = Some(id);
             }
             cx.w.sources.pending.insert(id, Pending { key, body: ResponseBody::new(), terminal: false });
             cx.w.sources.garbage.insert(id);
-            effect(cx, Request::Http(http(id, request)));
+            effect(cx, Request::Http(super::request::http(id, request)));
         }
         Err(error) => failure(cx, g, key, error),
     }
@@ -373,6 +370,26 @@ pub(crate) fn reload(cx: &mut Cx<'_>, g: &mut G, reference: &SourceRef) -> EvalR
     Ok(())
 }
 
+/// Reload every currently mounted declaration of the action's refreshed members.
+pub(crate) fn refresh(cx: &mut Cx<'_>, g: &mut G, members: &[Rc<str>]) {
+    let keys: Vec<_> = cx
+        .w
+        .sources
+        .entries
+        .keys()
+        .copied()
+        .filter(|key| cx.w.is_mounted(key.0) && member(cx, *key).is_some_and(|name| members.contains(&name)))
+        .collect();
+    for key in keys {
+        let Some(cell) = cx.w.sources.entries.get(&key).map(|s| s.reference) else { continue };
+        if let Ok(Value::Source(source)) = cx.read(g, cell)
+            && let Err(error) = reload(cx, g, &source)
+        {
+            cx.w.report(error.code, error.message, Some(cx.w.site_origin(Site::Thing(key.0, key.1))));
+        }
+    }
+}
+
 pub(crate) fn unmount(cx: &mut Cx<'_>, thing: ThingRef) {
     let keys: Vec<_> = cx.w.sources.keys(thing);
     for key in keys {
@@ -418,7 +435,7 @@ pub(crate) fn response(cx: &mut Cx<'_>, g: &mut G, response: &Response) {
         Err(Failure::network())
     } else {
         let Some(name) = member(cx, key) else { return };
-        let Some(adapter) = &cx.w.sources.adapter else { return };
+        let Some(adapter) = &cx.w.requests.adapter else { return };
         let Some(pending) = cx.w.sources.pending.get(&response.request) else { return };
         adapter.finish(&name, &pending.body)
     };
@@ -440,31 +457,5 @@ pub(crate) fn response(cx: &mut Cx<'_>, g: &mut G, response: &Response) {
             write(cx, g, key, record(value, if empty { "empty" } else { "ready" }, Value::None, false));
         }
         Err(error) => failure(cx, g, key, error),
-    }
-}
-
-fn http(id: u64, request: crate::binding::HttpRequest) -> desen_frame::HttpRequest {
-    use crate::binding::Method;
-    use desen_frame::{CredentialHeader, Header, HttpBody, HttpMethod, HttpRequest};
-    HttpRequest {
-        id,
-        method: match request.method {
-            Method::Get => HttpMethod::Get,
-            Method::Post => HttpMethod::Post,
-            Method::Put => HttpMethod::Put,
-            Method::Patch => HttpMethod::Patch,
-            Method::Delete => HttpMethod::Delete,
-        },
-        url: request.url,
-        headers: request.headers.into_iter().map(|(name, value)| Header { name, value }).collect(),
-        body: request.body.map(HttpBody::Bytes),
-        credentials: request
-            .credentials
-            .into_iter()
-            .map(|h| CredentialHeader { slot: h.slot, header: h.header, format: h.format })
-            .collect(),
-        cookies: request.cookies,
-        stream: None,
-        timeout: request.timeout,
     }
 }

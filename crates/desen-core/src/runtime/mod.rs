@@ -62,8 +62,8 @@
 //!   `storage-write` (09 §5.5); `store()` is the persistence store.
 //!
 //! Not in this runtime yet: the actions `focus`, `scroll`, `navigate`,
-//! `open`, `close`, `copy`, `invoke`, `cancel`, `undo`, `redo`
-//! and the timers, so handles and the `network.*` keys that follow them;
+//! `open`, `close`, `copy`, `undo`, `redo`
+//! and the timers; system requests and stream handles;
 //! optimistic source writes and pagination; history; dependencies; overlay layers, navigation and
 //! deep links. `Runtime::new` refuses a package whose code uses one of
 //! these constructs or a function the evaluator does not carry
@@ -76,9 +76,11 @@ mod actions;
 mod canvas;
 mod dispatch;
 mod evaluate;
+mod handle;
 mod mount;
 mod names;
 mod props;
+mod request;
 mod scope;
 mod source;
 mod task;
@@ -259,6 +261,8 @@ impl Runtime {
             stored_bytes: 0,
             persisted: Vec::new(),
             sources: source::Sources::default(),
+            requests: request::Requests::default(),
+            handles: handle::Handles::default(),
             rng: SplitMix64::new(0),
             mount_seq: 0,
             task_seq: 0,
@@ -294,9 +298,9 @@ impl Runtime {
         self.w.package_files = world::PackageFiles::Entries(files);
     }
 
-    /// The developer's transport bindings; source declarations own calls, not endpoints.
+    /// The developer's transport bindings for source loads and contract actions.
     pub fn set_bindings(&mut self, package: &Package, bindings: Option<&[u8]>) {
-        self.w.sources.adapter = Some(crate::binding::Adapter::new(package, bindings));
+        self.w.requests.adapter = Some(crate::binding::Adapter::new(package, bindings));
     }
 
     /// Delivers one shell response through the same transaction and settle loop as input.
@@ -306,12 +310,16 @@ impl Runtime {
         time: f64,
         response: &desen_frame::Response,
     ) -> TaskResult {
-        if !self.w.sources.accepts(response.request) {
+        if !self.w.sources.accepts(response.request) && !self.w.handles.accepts(response.request) {
             return TaskResult::default();
         }
         let mut cx = Self::cx(&mut self.w, host);
         task::begin(&mut cx, &mut self.g, TaskKind::Response, time);
-        source::response(&mut cx, &mut self.g, response);
+        if cx.w.sources.accepts(response.request) {
+            source::response(&mut cx, &mut self.g, response);
+        } else {
+            handle::response(&mut cx, &mut self.g, response);
+        }
         task::end(&mut cx, &mut self.g)
     }
 

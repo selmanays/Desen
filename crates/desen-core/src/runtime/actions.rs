@@ -41,11 +41,32 @@ impl Run<'_> {
     }
 
     fn eval(&self, cx: &mut Cx<'_>, g: &mut G, locals: &mut Locals, value: &Value) -> EvalResult<Value> {
+        if let Some(Node::Invoke { target: crate::syntax::node::NameOrHole::Name(name), arguments }) =
+            value.as_node()
+        {
+            cx.w.step(1)?;
+            return self.invoke(cx, g, locals, name, arguments);
+        }
         if !matches!(value, Value::Expr(_)) {
             return Ok(value.clone());
         }
         let mut scope = self.scope(cx, g);
         evaluate::value(value, locals, &mut scope)
+    }
+
+    fn invoke(
+        &self,
+        cx: &mut Cx<'_>,
+        g: &mut G,
+        locals: &mut Locals,
+        name: &Rc<str>,
+        arguments: &[(Rc<str>, Value)],
+    ) -> EvalResult<Value> {
+        let args = arguments
+            .iter()
+            .map(|(key, value)| Ok((key.clone(), self.eval(cx, g, locals, value)?)))
+            .collect::<EvalResult<Vec<_>>>()?;
+        super::handle::invoke(cx, g, name.clone(), args)
     }
 
     /// Runs an action slot's value.
@@ -167,9 +188,10 @@ impl Run<'_> {
         cx.w.step(1)?;
         cx.w.flags.acted = true;
         match node {
-            // `invoke` and timers on the right side make handles, which
-            // this build has not (06 §2.6, §2.8).
-            Node::Let { value, .. } | Node::Set { value, .. } if handle_maker(value).is_some() => {
+            // Timer handles belong to the separate scheduler stage (06 §2.8).
+            Node::Let { value, .. } | Node::Set { value, .. }
+                if matches!(handle_maker(value), Some(Node::Timer { .. })) =>
+            {
                 Err(not_implemented(handle_maker(value).map_or(node.op(), Node::op)))
             }
             Node::Let { name, value } => {
@@ -215,6 +237,13 @@ impl Run<'_> {
                     None => None,
                 };
                 self.write(cx, g, target, &mut |current, _| increment(current, by.as_ref()))
+            }
+            Node::Invoke { target: crate::syntax::node::NameOrHole::Name(name), arguments } => {
+                self.invoke(cx, g, locals, name, arguments).map(|_| ())
+            }
+            Node::Cancel { handle } => {
+                let value = self.eval(cx, g, locals, handle)?;
+                super::handle::cancel(cx, g, value)
             }
             Node::Reload { source } => {
                 let crate::syntax::node::NameOrHole::Name(name) = source else {

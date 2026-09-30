@@ -3,8 +3,8 @@
 //! A `Value` is immutable and shares its parts through `Rc`. The variants here
 //! are the plain document values (08 §2.2) and `Expr`, a document node
 //! (05 §3.6), and the runtime-only kinds this engine has: thing references,
-//! `time`, `file` and sources. Later stages add the others (handles,
-//! functions) as further variants; code that must work on every value
+//! `time`, `file`, sources and handles. Later stages add other kinds
+//! (functions) as further variants; code that must work on every value
 //! matches them with a final `_` arm.
 
 use std::cell::Cell;
@@ -52,6 +52,20 @@ impl PartialEq for SourceRef {
             && self.thing == other.thing
             && self.template == other.template
             && self.index == other.index
+    }
+}
+
+/// A live request identity within one running package (05 section 3.5).
+#[derive(Debug, Clone)]
+pub struct HandleRef {
+    pub(crate) owner: Rc<()>,
+    pub(crate) id: u64,
+    pub(crate) result: Rc<crate::types::Type>,
+}
+
+impl PartialEq for HandleRef {
+    fn eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.owner, &other.owner) && self.id == other.id
     }
 }
 
@@ -315,6 +329,7 @@ pub enum Value {
     Thing(ThingRef),
     /// A live source reference; it has no document literal form.
     Source(SourceRef),
+    Handle(HandleRef),
     /// `time`: whole milliseconds since 1970-01-01T00:00:00Z, within
     /// ±8.64e15 (05 §2.1). Never a document value.
     Time(f64),
@@ -506,6 +521,10 @@ impl Value {
             // Files compare by identity; like `expr` nodes they hash only as
             // their kind, so the hash stays deterministic.
             Value::File(_) => state.write_u8(15),
+            Value::Handle(handle) => {
+                17u8.hash(state);
+                handle.id.hash(state);
+            }
             Value::Source(source) => {
                 state.write_u8(16);
                 source.thing.hash(state);
@@ -603,6 +622,7 @@ impl PartialEq for Value {
             (Value::Time(a), Value::Time(b)) => a == b,
             (Value::File(a), Value::File(b)) => a == b,
             (Value::Source(a), Value::Source(b)) => a == b,
+            (Value::Handle(a), Value::Handle(b)) => a == b,
             _ => false,
         }
     }

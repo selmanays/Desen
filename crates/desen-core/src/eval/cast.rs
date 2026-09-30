@@ -19,6 +19,8 @@ pub(super) const ALIAS_DEPTH: usize = 64;
 enum Mode {
     /// Convert: number → angle, `0` → `0ms`, records projected.
     Convert,
+    /// Validate explicit sample fields before the runtime creates their references.
+    SampleFields,
     /// Only check that the value already is a value of the type.
     Fits,
 }
@@ -43,6 +45,14 @@ pub fn convert(value: Value, ty: &Type, types: &dyn TypeEnv) -> EvalResult<Value
     caster
         .cast(&value, ty, 0)
         .ok_or_else(|| EvalError::new("R7006", format!("A {} value does not fit `{ty}`.", kind_name(&value))))
+}
+
+/// The existing explicit sample boundary admits a handle's authored field record.
+/// Ordinary `convert`, `fits` and `any` casts never admit that representation.
+pub(crate) fn sample_fields(value: &Value, ty: &Type, types: &dyn TypeEnv) -> EvalResult<Value> {
+    Caster { types, mode: Mode::SampleFields }
+        .cast(value, ty, 0)
+        .ok_or_else(|| EvalError::new("R7006", format!("A {} sample does not fit `{ty}`.", kind_name(value))))
 }
 
 /// Whether `value` already is a value of `ty`, without conversion: the
@@ -132,8 +142,17 @@ impl Caster<'_> {
                 )),
                 _ => None,
             },
-            // Handles are supplied by explicit canvas examples in this build.
-            Type::Handle(inner) => self.cast(value, &handle_record(inner), depth + 1),
+            Type::Handle(inner) => match value {
+                Value::Handle(handle) => keep(crate::types::assignable(
+                    &Type::Handle(Box::new((*handle.result).clone())),
+                    ty,
+                    self.types,
+                )),
+                Value::Record(_) if self.mode == Mode::SampleFields => {
+                    self.cast(value, &handle_record(inner), depth + 1)
+                }
+                _ => None,
+            },
             // No runtime values of these kinds reach the evaluator.
             Type::Action | Type::Stream(_) => None,
             Type::List(element) => match value {
@@ -188,7 +207,7 @@ impl Caster<'_> {
         let mut out = Vec::with_capacity(if self.mode == Mode::Fits { 0 } else { items.len() });
         for item in items {
             let converted = self.cast(item, element, depth + 1)?;
-            if self.mode == Mode::Convert {
+            if self.mode != Mode::Fits {
                 out.push(converted);
             }
         }
@@ -222,7 +241,7 @@ pub fn source_record(result: &Type) -> Type {
 }
 
 /// The fields of `handle<T>` (05 §3.5).
-fn handle_record(result: &Type) -> Type {
+pub(crate) fn handle_record(result: &Type) -> Type {
     let (result, last) = match result {
         Type::Stream(chunk) => (Type::None, Type::optional((**chunk).clone())),
         other => (Type::optional(other.clone()), Type::None),
@@ -249,7 +268,8 @@ pub fn type_test(value: &Value, ty: &Value, types: &dyn TypeEnv) -> EvalResult<b
             "list" => return Ok(matches!(value, Value::List(_))),
             "map" => return Ok(matches!(value, Value::Record(_))),
             "source" => return Ok(matches!(value, Value::Source(_))),
-            "handle" | "stream" => return Ok(false),
+            "handle" => return Ok(matches!(value, Value::Handle(_))),
+            "stream" => return Ok(false),
             _ => {}
         }
     }

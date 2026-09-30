@@ -94,6 +94,9 @@ impl Cx<'_> {
             flags: self.w.flags,
             renames: self.w.renames.len(),
             sources: self.w.sources.undo.len(),
+            handles: self.w.handles.undo.len(),
+            handle_starts: self.w.handles.starts.len(),
+            handle_deliveries: self.w.handles.deliveries.len(),
         });
     }
 
@@ -115,6 +118,9 @@ impl Cx<'_> {
             self.w.flags = Flags { acted: self.w.flags.acted, ..mark.flags };
             self.w.renames.truncate(mark.renames);
             self.w.sources.rollback(mark.sources);
+            self.w.handles.rollback(g, mark.handles);
+            self.w.handles.starts.truncate(mark.handle_starts);
+            self.w.handles.deliveries.truncate(mark.handle_deliveries);
         }
     }
 }

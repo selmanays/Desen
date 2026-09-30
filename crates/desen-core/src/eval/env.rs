@@ -137,6 +137,11 @@ pub trait Env {
     /// `t.parent` (05 §6.2 item 3): a thing or `none`.
     fn thing_parent(&mut self, thing: &Value) -> EvalResult<Value>;
 
+    /// A live handle field (05 §3.5); foreign references fail explicitly.
+    fn handle_field(&mut self, _handle: &crate::value::HandleRef, _field: &str) -> EvalResult<Value> {
+        Err(EvalError::new("R7011", "The handle belongs to another runtime."))
+    }
+
     /// A live source field (05 §3.5); detached references fail explicitly.
     fn source_field(&mut self, _source: &crate::value::SourceRef, _field: &str) -> EvalResult<Value> {
         Err(EvalError::new("R7011", "The source is not mounted."))

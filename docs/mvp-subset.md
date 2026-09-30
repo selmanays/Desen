@@ -207,9 +207,10 @@ Playground'un yazdığı ve okuduğu path'ler, domain'e göre:
 Seçilen font ailesi bu build'in desteklediği `sans` veya `mono` değilse çizim R7403 bildirir; engine yerine başka font seçmez.
 
 **Launch ve determinizm:**
-- `load`: archive, header, parse, check ve compile ([09](language/09-engine-publish-security.md) §7.1–§7.3); `bindings`, source request'leri için binding adapter'a verilir.
+- `load`: archive, header, parse, check ve compile ([09](language/09-engine-publish-security.md) §7.1–§7.3); `bindings`, source ve contract action request'leri için ortak binding adapter'a verilir.
 - Bu engine'in gerçeklemediği bir yapıyı kendi kodunda kullanan package load'da reddedilir: her kullanım konumuyla R7403'tür, `load-result`'ın sebebi `engine`'dir ([09](language/09-engine-publish-security.md) §7.3). `desen check` aynı kullanımları bildirir. Bu yapılar:
-  - `focus`, `scroll`, `navigate`, `open`, `close`, `copy`, `invoke`, `cancel`, `undo`, `redo`, `after`, `every`, `debounce` ve `throttle` action'ları;
+  - `focus`, `scroll`, `navigate`, `open`, `close`, `copy`, `undo`, `redo`, `after`, `every`, `debounce` ve `throttle` action'ları;
+  - system request `invoke` kullanımları, stream sonuçlu contract `invoke` kullanımları ve `network.stream` key'leri;
   - optimistic source yazmaları (`$source.value` altındaki lvalue'lar), `state.history` key'i ve manifest'in `uses` item'ı;
   - `geometry.transform` leaf'leri ve bunları kapsayan shorthand key'leri; açık `none` satırı da bu build'de desteklenmeyen key kullanımıdır. Spread ile runtime'da gelen `none` dışındaki transform değerleri mevcut R7403 diagnostic kanalından bildirilir; thing'in projection'ı üretilmez. Property'ler ve editor belgesindeki değerleri korunur; `for_canvas` derlemesi load kısıtını uygulamaz.
   - `lower`, `upper`, `format-number`, `format-time`, `relative-day`, `format-relative` ve `highlight` function'ları; `markdown`, `numeric` ve `url` biçiminde `parse`; zone'u literal `utc` olmayan `time-parts` ve `make-time`.
@@ -232,11 +233,14 @@ Seçilen font ailesi bu build'in desteklediği `sans` veya `mono` değilse çizi
 - Runtime hatalarının konuma göre etkisi ve sınırlar [07](language/07-runtime.md) §15–§16'dadır.
 
 **Binding adapter (MVP 2)** ([04](language/04-state-data-contract.md) §10–§13):
-- Adapter `bindings.json`'ı okur, request kurar, parçalı cevabı tipli JSON'la çözer ve hataları eşler. Runtime `data.binding` source'ları için adapter'ı kullanır (A4); action handle'ları A5'tedir.
+- Adapter `bindings.json`'ı okur, request kurar, parçalı cevabı tipli JSON'la çözer ve hataları eşler. Runtime `data.binding` source'ları ve sıradan HTTP contract action'ları için adapter'ı kullanır.
 - Her declaration bağımsız bir source referansıdır. Source'lar local başlangıç değerlerinden önce oluşur; ilk request `lifecycle.create` sonrasında çıkar. Gerekli argument `none` ise request yoktur; optional `none` adapter'ın JSON kuralını izler.
 - Argument tuple değişimi, bayat cevapların atılması, gerçek unmount'ta iptal ve `reload` vardır. Başarılı base reload boyunca korunur; hata `error` alanına gelir. Source kimliği mantıksal thing, template/own layer ve declaration'a bağlıdır; layout/culling kimliğine bağlı değildir. Alan okuması parametreden ve derived değerden geçse de canlı kalır. Handler rollback'i request ve cancel etkilerini de geri alır. Source base'i live-state limitinde sayılır.
-- Canvas source'ları aynı referans türünü açık örneklerle besler; ağ isteği çıkarmaz. Sıradan record, `source<T>` yerine geçmez.
-- `page`, `stream`, `multipart`, `store`, `clear` ya da `file` kullanan bir üye runtime'da `unbound`'dur (R7302).
+- `invoke` canlı bir `handle<T>` oluşturur; `set` ve `let` onu tutabilir. Kimlik running package'a aittir; alanları derived veya parameter üzerinden de canlıdır. `pending` hemen görülür, request başarılı commit'te çıkar. Parçalı HTTP cevabı, shape/network/unbound hataları, `cancel` ve `network.response` vardır. Subscription o anki referansı izler; teslim tree pre-order, template katmanı önce olacak şekilde yapılır. Emit'ler teslim sonunda çalışır.
+- Yaratan thing'in unmount'u action'ı iptal etmez. Aynı transaction'da invoke ve cancel request göndermez; cancel teslimi follow-up task'tır. Handler/transaction rollback handle'ı, iptali ve effect'leri geri alır. Açık action handle sınırı 64'tür; aşan handle follow-up task'ta R7208 ile error olur. Referans verilen handle'ın result/last değerleri LIVE_CELLS hesabına katılır; son state referansı bırakılınca terminal handle serbest kalır.
+- Action success, error veya cancelled olduğunda `refreshes` listesindeki üyelerin bütün mount'lu source'ları genel `reload` yolunu kullanır. Required `none` argument'ı kapalı kalır. Source ve action isteklerinin ortak kimlik alanı vardır; eski veya terminal cevaplar uygulanmaz.
+- Canvas source ve handle'ları aynı referans türlerini açık örneklerle besler; ağ isteği çıkarmaz. Handle alan record'u yalnız mevcut örnek/scope sınırında canlı referansa çevrilir. Sıradan record, `source<T>` veya `handle<T>` yerine geçmez.
+- `page`, `multipart`, `store`, `clear` ya da `file` kullanan bir üye runtime'da `unbound`'dur (R7302).
 
 ## Tasarım değerleri ve eksiklik
 
@@ -298,7 +302,7 @@ Kodların anlamı ve seviyesi [10](language/10-diagnostics.md) §6'dadır.
 - Kurallar: f32 çevirimi, row-major matris, premultiplied sRGB compositing, boya sırası, damage, resource yaşam döngüsü (§3.2), pixel snapping (§3.4). Hit-testing renderer'da değildir.
 
 **Shell → core** ([09](language/09-engine-publish-security.md) §4):
-- `load`: `DSNPKG1` archive'ı (§7.1); `hash` yok. `bindings` web sayfasının `?bindings=` parametresinden veya macOS shell'in `--bindings <file>` parametresinden gelir; core onu henüz okumaz (MVP 2). Native parametre yoksa bundle'daki `app.bindings.json` opsiyoneldir. Seçilen dosya okunamazsa pencere açılmadan başlangıç durur. Bütün fallback arşivleri aynı açılışın mevcut app bindings'ini alır ([09](language/09-engine-publish-security.md) §7.3); hiçbir arşiv ayrı eski bir backend bağlantısı seçmez.
+- `load`: `DSNPKG1` archive'ı (§7.1); `hash` yok. `bindings` web sayfasının `?bindings=` parametresinden veya macOS shell'in `--bindings <file>` parametresinden gelir; core onu ortak binding adapter'a verir. Native parametre yoksa bundle'daki `app.bindings.json` opsiyoneldir. Seçilen dosya okunamazsa pencere açılmadan başlangıç durur. Bütün fallback arşivleri aynı açılışın mevcut app bindings'ini alır ([09](language/09-engine-publish-security.md) §7.3); hiçbir arşiv ayrı eski bir backend bağlantısı seçmez.
 - `launch`: tarayıcının kriptografik rastgelelik kaynağından `seed`, tam environment, storage snapshot'ı, `deep-link: none`, `cursors`.
 - `input`: mouse `pointer`'ı (`down`, `move`, `up`, `cancel`, `leave`), `wheel` (`phase` `none`), `key` (mod+v'de `clipboard` alanıyla), text olayları (§6.2), `clipboard`, `select-all`.
 - `environment`: `desen::Environment` alanları (`platform.shell: web`), platform ayarları (tarayıcının açmadıkları `none`'dır ve fallback sabitleri kullanılır; [07](language/07-runtime.md) §17), `suspended`.
@@ -310,7 +314,7 @@ Kodların anlamı ve seviyesi [10](language/10-diagnostics.md) §6'dadır.
 - Request'ler: `storage-write`, `clipboard-write`, `cursor`, `text-input`, `edit-menu` ve `edit-menu-close`. Tarayıcı native edit menüsünü istek üzerine açamaz; web shell `edit-menu`'yü yok sayar (§5.10).
 - Web shell ilettiği input'ların tarayıcı default'larını engeller; mod+v'nin keydown'ı hariç, çünkü paste içeriğini tarayıcının `paste` olayı getirir. Canvas ctrl+wheel'i tükettiği için sayfa zoom'u olmaz (§5.10).
 - `semantics`: core üretir; web shell'in onu tarayıcının accessibility ağacına bağlaması MVP dışıdır.
-- `http` ve `http-cancel`: core data source'ları için üretir, web ve macOS shell gönderir. Action handle'larının istekleri A5'tedir.
+- `http` ve `http-cancel`: core data source'ları ve sıradan contract action'ları için üretir; web ve macOS shell gönderir.
 - Gerekmeyen request'ler: `image-fetch`, `credential-*`, `clipboard-read`, `file-*`, `open-url`, `media-*`, `embed-*`, `window`, system request'leri, `request-cancel`, `storage-delete` (core language 1'de göndermez).
 
 **macOS shell:**
@@ -322,13 +326,13 @@ Kodların anlamı ve seviyesi [10](language/10-diagnostics.md) §6'dadır.
 
 ## MVP dışı
 
-- Contract'ın sonraki runtime aşamaları: action handle'ları, çalışan package'ta sample seçimi, optimistic sync ve pagination ([04](language/04-state-data-contract.md) §5–§13). Source yükleme yaşam döngüsü, binding adapter ve contract kontrolleri vardır (Engine davranışları, Diagnostics).
+- Contract'ın sonraki runtime aşamaları: stream action'ları, çalışan package'ta sample seçimi, optimistic sync ve pagination ([04](language/04-state-data-contract.md) §5–§13). Source yükleme yaşam döngüsü, binding adapter ve contract kontrolleri vardır (Engine davranışları, Diagnostics).
 - Variables, token'lar ve mode'lar ([02](language/02-package.md) §8, [04](language/04-state-data-contract.md) §7).
 - Dependency'ler, vendoring, library'ler, renames ([02](language/02-package.md) §5.4–§6); embedded package'lar ([07](language/07-runtime.md) §13).
 - Asset'ler ve çözülmeleri ([02](language/02-package.md) §7); image, vector, video, audio, canvas shape'leri, embedded content ([schema/02](language/schema/02-appearance-content.md)).
 - Navigation: route'lar, deep link'ler, birden çok destination, overlay layer'lar ([03](language/03-things.md) §12–§14, [07](language/07-runtime.md) §10).
 - Motion ([schema/05](language/schema/05-motion-responsive-system-structure.md) 18) ve manipulation: move, resize, rotate, drag and drop, reorder, selection scope'ları ([schema/03](language/schema/03-interaction-input.md) 08).
-- History, `undo` ve `redo` ([04](language/04-state-data-contract.md) §4); timer'lar, `invoke` ve handle'lar ([06](language/06-behavior.md) §2.6, §2.8, §3.6).
+- History, `undo` ve `redo` ([04](language/04-state-data-contract.md) §4); timer'lar, system request'leri ve stream handle'ları ([06](language/06-behavior.md) §2.6, §2.8, §3.6).
 - System request'leri, izinler, gesture-gated effect'ler ([schema/05](language/schema/05-motion-responsive-system-structure.md) 21, [09](language/09-engine-publish-security.md) §12).
 - Runtime'da: focus scope'ları, typeahead, `events.capture`, `events.listen`, slot'lar, `bind` parameter'ları, `.$x` ve copy key'leri.
 - Touch, pen, gesture input'u ve assistive action'lar ([06](language/06-behavior.md) §5.8, §8); semantics diff'in platforma bağlanması.

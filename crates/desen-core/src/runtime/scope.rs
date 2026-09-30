@@ -493,6 +493,10 @@ impl Env for Scope<'_, '_> {
         Ok(self.cx.w.thing(r).and_then(|t| t.parent).map_or(Value::None, Value::Thing))
     }
 
+    fn handle_field(&mut self, handle: &crate::value::HandleRef, field: &str) -> EvalResult<Value> {
+        super::handle::field(self.cx, self.g, handle, field)
+    }
+
     fn source_field(&mut self, source: &crate::value::SourceRef, field: &str) -> EvalResult<Value> {
         super::source::field(self.cx, self.g, source, field)
     }

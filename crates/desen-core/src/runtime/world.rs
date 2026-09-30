@@ -378,6 +378,9 @@ pub(crate) struct Mark {
     pub flags: Flags,
     pub renames: usize,
     pub sources: usize,
+    pub handles: usize,
+    pub handle_starts: usize,
+    pub handle_deliveries: usize,
 }
 
 /// An open transaction (07 §4): what rolling it back as a whole restores
@@ -388,6 +391,9 @@ pub(crate) struct Txn {
     pub emits: usize,
     pub renames: usize,
     pub sources: usize,
+    pub handles: usize,
+    pub handle_starts: usize,
+    pub handle_deliveries: usize,
     pub mount_seq: u64,
     pub root: Option<ThingRef>,
     pub root_slot: Option<SlotId>,
@@ -447,6 +453,10 @@ pub(crate) struct Tally {
     /// Counted state cells: their cells and where their types are declared.
     pub cells: BTreeMap<NodeId, (u64, Declared)>,
     pub total: u64,
+    /// Referenced handle ids: state reference count and result/last cell count.
+    pub handles: BTreeMap<u64, (u64, u64)>,
+    /// Only state cells containing handles; unmount does not rescan their values.
+    pub handle_cells: BTreeMap<NodeId, BTreeMap<u64, u64>>,
     /// State cells written since they were last counted, with the value
     /// each held when it was counted.
     pub written: BTreeMap<NodeId, Value>,
@@ -524,6 +534,13 @@ pub enum TaskKind {
 }
 
 #[derive(Debug)]
+pub(crate) enum TaskEffect {
+    Ready(Effect),
+    Invoke(u64),
+    Discarded,
+}
+
+#[derive(Debug)]
 pub(crate) struct Task {
     pub seq: u64,
     pub time: f64,
@@ -531,7 +548,7 @@ pub(crate) struct Task {
     /// Follow-up transactions run so far (07 §3.4).
     pub follow_ups: u32,
     pub budget_reported: bool,
-    pub effects: Vec<Effect>,
+    pub effects: Vec<TaskEffect>,
     pub steps: u64,
 }
 
@@ -581,6 +598,8 @@ pub(crate) struct World {
     pub stored_bytes: usize,
     pub persisted: Vec<Persisted>,
     pub sources: super::source::Sources,
+    pub requests: super::request::Requests,
+    pub handles: super::handle::Handles,
     pub rng: SplitMix64,
     pub mount_seq: u64,
     pub task_seq: u64,

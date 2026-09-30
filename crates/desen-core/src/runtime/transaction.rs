@@ -26,6 +26,9 @@ pub(crate) fn open(cx: &mut Cx<'_>, g: &mut G) {
         emits: cx.w.emits.len(),
         renames: cx.w.renames.len(),
         sources: cx.w.sources.undo.len(),
+        handles: cx.w.handles.undo.len(),
+        handle_starts: cx.w.handles.starts.len(),
+        handle_deliveries: cx.w.handles.deliveries.len(),
         mount_seq: cx.w.mount_seq,
         root: cx.w.root,
         root_slot: cx.w.root_slot,
@@ -43,13 +46,33 @@ pub(crate) fn close(cx: &mut Cx<'_>, g: &mut G) {
         let live = &mut cx.w.live;
         for cell in change.gone {
             live.cells.remove(&cell);
+            live.handle_cells.remove(&cell);
         }
         live.cells.extend(change.counted);
+        for (cell, refs) in change.handle_cells {
+            if refs.is_empty() {
+                live.handle_cells.remove(&cell);
+            } else {
+                live.handle_cells.insert(cell, refs);
+            }
+        }
         live.total = change.total;
+        for (id, refs, count) in change.handles {
+            if refs == 0 {
+                live.handles.remove(&id);
+                cx.w.handles.collect.insert(id);
+            } else {
+                live.handles.insert(id, (refs, count));
+            }
+        }
+        cx.w.handles.dirty.clear();
         live.written.clear();
         let mark = txn.sources;
+        let handles = txn.handles;
         commit(cx, g, txn);
         cx.w.sources.undo.truncate(mark);
+        super::handle::commit(cx, g);
+        cx.w.handles.undo.truncate(handles);
     } else {
         g.rollback_savepoint();
         rollback(cx, g, txn);
@@ -137,6 +160,9 @@ fn rollback(cx: &mut Cx<'_>, g: &mut G, txn: Txn) {
         }
     }
     cx.w.sources.rollback(txn.sources);
+    cx.w.handles.rollback(g, txn.handles);
+    cx.w.handles.starts.truncate(txn.handle_starts);
+    cx.w.handles.deliveries.truncate(txn.handle_deliveries);
     cx.w.root = txn.root;
     cx.w.root_slot = txn.root_slot;
     cx.w.mount_seq = txn.mount_seq;
@@ -169,6 +195,8 @@ struct Change {
     total: u64,
     gone: Vec<NodeId>,
     counted: Vec<(NodeId, (u64, Declared))>,
+    handles: Vec<(u64, u64, u64)>,
+    handle_cells: Vec<(NodeId, BTreeMap<u64, u64>)>,
 }
 
 fn live_change(cx: &mut Cx<'_>, g: &mut G, txn: &Txn) -> Change {
@@ -225,13 +253,32 @@ fn live_change(cx: &mut Cx<'_>, g: &mut G, txn: &Txn) -> Change {
             }
         }
     }
-    let mut counter = Counter { types: &program.types, texts: BTreeMap::new(), added: 0, removed: 0 };
+    let mut counter = Counter {
+        types: &program.types,
+        texts: BTreeMap::new(),
+        added: 0,
+        removed: 0,
+        handles: BTreeMap::new(),
+        sign: 1,
+    };
+    let mut handle_delta: BTreeMap<u64, i64> = BTreeMap::new();
+    let mut handle_cells = Vec::new();
+    for cell in &gone {
+        if let Some(refs) = cx.w.live.handle_cells.get(cell) {
+            for (id, count) in refs {
+                *handle_delta.entry(*id).or_default() -= *count as i64;
+            }
+        }
+    }
     let mut counted = Vec::with_capacity(fresh.len() + rewritten.len());
     for (cell, declared) in fresh {
         let ty = declared.ty(&program);
         let count = cx.read(g, cell).map_or(1, |value| counter.count(&value, &ty));
         total = total.saturating_add(count);
         counted.push((cell, (count, declared)));
+        let refs =
+            update_handle_refs(BTreeMap::new(), std::mem::take(&mut counter.handles), &mut handle_delta);
+        handle_cells.push((cell, refs));
     }
     // The old values stay alive while counting, as the text cache needs.
     for (cell, count, declared, before) in &rewritten {
@@ -239,8 +286,51 @@ fn live_change(cx: &mut Cx<'_>, g: &mut G, txn: &Txn) -> Change {
         let count = cx.read(g, *cell).map_or(1, |value| counter.recount(*count, before, &value, &ty));
         total = total.saturating_add(count);
         counted.push((*cell, (count, *declared)));
+        let before = cx.w.live.handle_cells.get(cell).cloned().unwrap_or_default();
+        let refs = update_handle_refs(before, std::mem::take(&mut counter.handles), &mut handle_delta);
+        handle_cells.push((*cell, refs));
     }
-    Change { total, gone, counted }
+    let affected: BTreeSet<u64> =
+        handle_delta.keys().copied().chain(cx.w.handles.dirty.iter().copied()).collect();
+    let mut handles = Vec::new();
+    for id in affected {
+        let (before, old_count) = cx.w.live.handles.get(&id).copied().unwrap_or_default();
+        let delta = handle_delta.get(&id).copied().unwrap_or(0);
+        let refs = before.saturating_add_signed(delta);
+        let mut count = 0;
+        if refs > 0
+            && let Some(entry) = cx.w.handles.entries.get(&id).cloned()
+            && let Ok(Value::Record(fields)) = cx.read(g, entry.fields)
+        {
+            let result = &entry.reference.result;
+            let (result_ty, last_ty) = match &**result {
+                Type::Stream(chunk) => (Type::None, Type::optional((**chunk).clone())),
+                other => (Type::optional(other.clone()), Type::None),
+            };
+            count = counter.count(fields.get("result").unwrap_or(&Value::None), &result_ty)
+                + counter.count(fields.get("last").unwrap_or(&Value::None), &last_ty);
+        }
+        total = total.saturating_sub(old_count).saturating_add(count);
+        handles.push((id, refs, count));
+    }
+    Change { total, gone, counted, handles, handle_cells }
+}
+
+fn update_handle_refs(
+    mut refs: BTreeMap<u64, u64>,
+    changes: BTreeMap<u64, i64>,
+    total: &mut BTreeMap<u64, i64>,
+) -> BTreeMap<u64, u64> {
+    for (id, delta) in changes {
+        *total.entry(id).or_default() += delta;
+        let count = refs.get(&id).copied().unwrap_or(0).saturating_add_signed(delta);
+        if count == 0 {
+            refs.remove(&id);
+        } else {
+            refs.insert(id, count);
+        }
+    }
+    refs
 }
 
 /// A mounted thing's state cells and where their types are declared: its
@@ -292,6 +382,8 @@ struct Counter<'a> {
     /// recounted.
     added: u64,
     removed: u64,
+    handles: BTreeMap<u64, i64>,
+    sign: i64,
 }
 
 impl Counter<'_> {
@@ -324,6 +416,9 @@ impl Counter<'_> {
                     }
                 }
             }
+            Value::Handle(handle) => {
+                *self.handles.entry(handle.id).or_default() += self.sign;
+            }
             // A document node counts as its field record (08 §2.3–§2.6).
             Value::Expr(_) => {
                 if let Some(node) = value.as_node() {
@@ -338,6 +433,14 @@ impl Counter<'_> {
             _ => {}
         }
         cells
+    }
+
+    fn removed_count(&mut self, value: &Value, ty: &Type) -> u64 {
+        let sign = self.sign;
+        self.sign = -1;
+        let count = self.count(value, ty);
+        self.sign = sign;
+        count
     }
 
     /// The count of `new`, whose cell held `old` of `count` cells when it
@@ -376,7 +479,7 @@ impl Counter<'_> {
                     self.change(was, item, element);
                 }
                 for was in &a[common..] {
-                    let cells = self.count(was, element);
+                    let cells = self.removed_count(was, element);
                     self.removed = self.removed.saturating_add(cells);
                 }
                 for item in &b[common..] {
@@ -397,13 +500,14 @@ impl Counter<'_> {
                     }
                 }
                 for (key, was) in a.iter().filter(|(key, _)| b.get(key).is_none()) {
-                    let cells =
-                        self.key_cells(&shape, key).saturating_add(self.count(was, field_type(&shape, key)));
+                    let cells = self
+                        .key_cells(&shape, key)
+                        .saturating_add(self.removed_count(was, field_type(&shape, key)));
                     self.removed = self.removed.saturating_add(cells);
                 }
             }
             _ => {
-                let cells = self.count(old, ty);
+                let cells = self.removed_count(old, ty);
                 self.removed = self.removed.saturating_add(cells);
                 self.add(new, ty);
             }
@@ -483,7 +587,14 @@ mod tests {
         let mut mounted: Vec<NodeId> = cells.iter().map(|(cell, _)| *cell).collect();
         mounted.sort();
         assert_eq!(tallied, mounted, "the tally counts the mounted state cells");
-        let mut counter = Counter { types: &program.types, texts: BTreeMap::new(), added: 0, removed: 0 };
+        let mut counter = Counter {
+            types: &program.types,
+            texts: BTreeMap::new(),
+            added: 0,
+            removed: 0,
+            handles: BTreeMap::new(),
+            sign: 1,
+        };
         let mut total = 0;
         for (cell, (count, declared)) in h.rt.w.live.cells.clone() {
             let value = h.rt.g.read(cell, &mut NoCompute).unwrap_or(Value::None);

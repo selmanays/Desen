@@ -132,13 +132,44 @@ pub(crate) fn maintenance(cx: &mut Cx<'_>, g: &mut G) {
 /// Ends the open task: commits its initial transaction, settles it, then
 /// commits persistence (04 §3.4) and hands over its effects.
 pub(crate) fn end(cx: &mut Cx<'_>, g: &mut G) -> TaskResult {
+    let activation = cx.w.task.as_ref().is_some_and(|t| {
+        matches!(t.kind, TaskKind::Input { activation: true } | TaskKind::FollowUp { activation: true })
+    });
+    let mut result = end_one(cx, g);
+    while let Some(delivery) = cx.w.handles.deliveries.pop_front() {
+        begin(cx, g, TaskKind::FollowUp { activation }, cx.w.last_time);
+        super::handle::follow_up(cx, g, delivery);
+        let next = end_one(cx, g);
+        result.effects.extend(next.effects);
+        result.follow_ups += next.follow_ups;
+    }
+    result
+}
+
+fn end_one(cx: &mut Cx<'_>, g: &mut G) -> TaskResult {
     transaction::close(cx, g);
     settle(cx, g);
     commit_persistence(cx, g);
     cx.w.renames.clear();
     cx.w.sources.prune();
+    cx.w.handles.prune();
+    super::handle::collect(cx, g);
     match cx.w.task.take() {
-        Some(task) => TaskResult { seq: task.seq, effects: task.effects, follow_ups: task.follow_ups },
+        Some(task) => {
+            let effects = task
+                .effects
+                .into_iter()
+                .filter_map(|effect| match effect {
+                    super::world::TaskEffect::Ready(effect) => Some(effect),
+                    super::world::TaskEffect::Invoke(id) => {
+                        cx.w.report("R7005", format!("The handle h{id} has no committed request."), None);
+                        None
+                    }
+                    super::world::TaskEffect::Discarded => None,
+                })
+                .collect();
+            TaskResult { seq: task.seq, effects, follow_ups: task.follow_ups }
+        }
         None => TaskResult::default(),
     }
 }
@@ -187,7 +218,8 @@ fn commit_persistence(cx: &mut Cx<'_>, g: &mut G) {
         cx.w.stored_bytes = total;
         cx.w.store.insert(p.address, blob.clone());
         if let Some(task) = cx.w.task.as_mut() {
-            task.effects.push(Effect::StorageWrite { address: p.address, blob });
+            task.effects
+                .push(super::world::TaskEffect::Ready(Effect::StorageWrite { address: p.address, blob }));
         }
     }
 }
