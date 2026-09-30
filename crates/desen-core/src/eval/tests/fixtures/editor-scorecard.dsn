@@ -1,0 +1,28 @@
+page summary
+
+thing summary
+  geometry.position: relative
+  geometry.size.width: 300
+  geometry.size.height: 200
+  layout.flow: vertical
+  layout.distribution.alignment: start
+  layout.distribution.justification: start
+  layout.distribution.distribution: packed
+  appearance.fill.color: #FFFFFF
+  state.local: { $visits = 0, $expanded = false }
+  state.derived: { $caption = $expanded ? "Expanded" : "Collapsed" }
+  interaction.pointer.click: [increment $visits by 1, toggle $expanded]
+  structure.screen: true
+
+  thing caption
+    geometry.position: relative
+    geometry.size: fit
+    content.text.value: "Visits: {$visits} · {$caption}"
+    content.text.font: sans
+    content.text.size: 16
+    content.text.weight: 400
+    content.text.fill: #111111
+    content.text.wrapping: off
+    content.text.overflow: visible
+    content.text.alignment: start
+    content.text.vertical-alignment: top

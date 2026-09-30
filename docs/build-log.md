@@ -6,6 +6,23 @@ MVP'nin inşası sırasında yapılanların kısa kaydı. En yeni kayıt en üst
 
 Commit kimliği verilen MVP2 kayıtları, ayrı çalışma aşamalarının kanıtlarını sonradan tamamlar; saatleri integration commit saatidir. İlk taban kırılması ve hedefli test sonuçları ilgili commit ve inceleme kayıtlarından aktarılmıştır; bu belge işi testleri yeniden çalıştırmaz. Bağımsız inceleme ajan kabulüdür. MVP2’nin son toplu kapısı, B2 kabulü ve H0 insan oturumu bekliyor.
 
+**09:16 — Tasks ve bağımsız ikinci ekranın tipli replay’i (çalışma dalı).**
+- Tasks’ın yapısı ve 21 davranış satırı yalnız gerçek seçenek/ad/literal girişleriyle kuruldu: 1.267 sorgu, 70 literal, 24 ad, 0 kod girişi. Bağımsız canonical fixture eşit; özgün kabul senaryosunun tüm tick/CPU çıktıları iki binding ile aynı.
+- Final testler 5b13a1a ürününde geçti: Tasks 199,50 sn; Scorecard 1,42 sn. Scorecard 166 sorguda state/derived/text template ve gerçek pointer, semantics, glyph/CPU değişimini doğrular. Bu süreler hız bütçesi kabulü değildir.
+- Birebir test kaynakları f05a1c2/02a9e7d tabanlarında gerçek `<event>`/`<text template>` seçenek assertion’larında kırıldı. Sekiz hata türü için bağımsız inceleme: mvp2_controls_audit; engel yok. Playground replay’i, H0 ve son kapı ayrı bekliyor.
+
+**09:06 — Özel aritmetik test ön kontrolü (`5b13a1a`, çalışma dalı).**
+- Eksik operandın olası sonuçları gerçek arithmetic/test ilişkisiyle sınanır; normal source D6203 tanısı ve gerçek any yolları korunur.
+- f108fe9 tabanında assertion kırıldı; 83 hedefli test, clippy/fmt geçti. Sekiz hata türü için bağımsız inceleme: root; engel yok.
+
+**08:49 — Dinamik Thing ID alıcısı (`8ba28c1`, çalışma dalı).**
+- Text/text? ID aynı lexical kapsamda kurulur; ardından gerçek capability/üye/call metadata’sı kullanılır. Kimlik bulunmazsa gerçek none korunur.
+- da27ac0 tabanında 5 API ve Desen tüketici assertion’ı kırıldı; 16 hedefli test, runtime A/B/missing/none tüketicisi, clippy/fmt geçti. Sekiz hata türü için bağımsız inceleme: root; engel yok.
+
+**08:45 — Overload prefix argument geçerliliği (`5bb4556`, çalışma dalı).**
+- Daha uzun imza, mevcut argument’ları gerçek parameter kapsamıyla kabul etmeden özel probe’u erteleyemez; kurtarma any kanıt sayılmaz.
+- eea9a9f tabanında assertion kırıldı; 75 hedefli test, clippy/fmt geçti. Sekiz hata türü için bağımsız inceleme: root; engel yok.
+
 **08:30 — Açık symbol literal kurucusu (`9d1b933`, çalışma dalı).**
 - Açık symbol/any ve subject Match pattern’ı aynı ad girişini kullanır; kapalı enum ve inferred local kısıtı korunur. Tanık source’a yazılmaz.
 - f05a1c2 tabanında 3 API ve tüketici assertion’ı kırıldı; 73 ilgili API/spec ve 30 bridge testi, clippy geçti. Sekiz hata türü için bağımsız inceleme: root; engel yok.

@@ -8,6 +8,7 @@ mod editor_fonts;
 mod editor_keys;
 mod editor_open_records;
 mod editor_repeat;
+mod editor_replay;
 mod editor_symbols;
 mod editor_thing_id;
 mod examples;

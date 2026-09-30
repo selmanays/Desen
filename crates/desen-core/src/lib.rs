@@ -46,4 +46,7 @@ pub mod unicode;
 pub mod value;
 
 #[cfg(test)]
+extern crate self as desen_core;
+
+#[cfg(test)]
 mod test_design;

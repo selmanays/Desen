@@ -31,7 +31,9 @@ Ayrıntılı İngilizce plan ve inceleme yerel `.work/trial-*.md` dosyalarındad
 
 **Kalan kurucu kapsamı:** `structure.parameters`, `state.persistence` ve `events.custom` bildirimleri henüz doğrulanmış bu kapsamda değildir. Çağrıların tamamlanabilirlik araması ve constant input domain’leri için ayrı düzeltmeler sürüyor; `time(text)` ile geçerli sabit başlangıç kurma regresyonu hâlâ açık. Mevcut özellikleri kaldırarak veya seçenekleri daraltarak bu kabul tamamlanmış sayılmaz.
 
-**B2 kanıt planı:** Tasks’ın davranış satırları ve ikinci ekran yanında özgün MVP1 kurulum arşivinin 908 adımı hedeflenir: 905 geçerli kurulum ve üç ayrı tipli ret kanıtı. Bu sayı tamamlanmış replay sonucu değildir. Yalnız bağlı lambda adları [ayrı kararın](decisions/typed-replay-lambda-names.md) sınırında eşlenebilir; diğer adlar ve değerler aynı kalır. Gerçek runtime/CPU çıktısı ayrıca karşılaştırılır; source introspection eşitliği veya korunan MVP1 byte kapısının değiştiği iddia edilmez.
+**B2 Tasks ve ikinci ekran:** Tasks’ın 21 davranış satırı ve bütün yapısı bağımsız canonical fixture ile eşit kuruldu; aynı özgün runtime kabul senaryosu iki binding için bütün tick ve CPU çıktılarında eşit. Scorecard ayrıca gerçek pointer, state, semantics ve glyph/CPU çizimini doğruladı. İki replay’de kod girişi yoktur; final taban kırılması ve sayılar build log’dadır. Bu kanıtlar H0 veya bütün MVP2 kabulü değildir.
+
+**B2 kalan kanıt planı:** Bunların yanında özgün MVP1 kurulum arşivinin 908 adımı hedeflenir: 905 geçerli kurulum ve üç ayrı tipli ret kanıtı. Bu sayı tamamlanmış replay sonucu değildir. Yalnız bağlı lambda adları [ayrı kararın](decisions/typed-replay-lambda-names.md) sınırında eşlenebilir; diğer adlar ve değerler aynı kalır. Gerçek runtime/CPU çıktısı ayrıca karşılaştırılır; source introspection eşitliği veya korunan MVP1 byte kapısının değiştiği iddia edilmez.
 
 ## Deneme uygulaması: Tasks
 
