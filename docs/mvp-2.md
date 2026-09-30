@@ -1,6 +1,6 @@
 # MVP 2: İlk uygulama denemesi
 
-Son güncelleme: 2026-09-30 · Durum: S0, A1 (web), A2, A3 ve B1a tamam. B1b'nin record, list, koşul, okuma, state action, operatör ve çağrı/lambda çekirdeği hazır; Desen function köprüsü aynı seçenek/taslak API’sini açıyor. Diğer ifade/action türleri ve insan arayüzü sırada. macOS'un HTTP gönderimi ayrı bir adım. Arayüz kontrolleri aynı genel seçenek modelinden beslenecek.
+Son güncelleme: 2026-09-30 · Çalışma dalında A1–A6: web/macOS HTTP, binding, source ve handle yaşam döngüsü; iki backend için ekransız kabul ve canlı deneme geçti. B1b’nin record, list, koşul, okuma, state action, operatör, çağrı/lambda ve font seçenekleri hazır. Desen function köprüsü ve numaralı konsol aynı seçenek/taslak API’sini kullanır. B1b’nin kalan biçimleri, B2 replay ve H0 insan oturumu sürüyor; bütün MVP2 veya insan arayüzü kabulü tamam değildir. Birleşme için son tam kapı ve uyumluluk denetimi ayrıca gerekir.
 
 İlk MVP'de Desen diliyle yazılmış bir editörün çalıştığı gösterildi; kendini kurma ölçütü [mvp.md](mvp.md)'dedir. MVP 2 vizyonun henüz kanıtlanmamış iki iddiasını ayrı ayrı ölçer ([founder-questions.md](founder-questions.md)):
 
@@ -11,7 +11,7 @@ Son güncelleme: 2026-09-30 · Durum: S0, A1 (web), A2, A3 ve B1a tamam. B1b'nin
 
 Ayrıntılı İngilizce plan ve inceleme yerel `.work/trial-*.md` dosyalarındadır.
 
-**Bağımsız inceleme sonrası sıra:** MVP2’nin ilk typed değer kurucu taslağı yerel çalışma commit’inde korundu. MVP1 tabanındaki readout, checker ve ayıklama kusurları düzeltildi; tam kapı, hız sınırları ve canlı web/macOS kontrolü geçti. Sıradaki iş, korunmuş taslağı bu tabana uyarlayıp B1b’nin kalan kontrollerini tamamlamaktır. Taslak henüz MVP2 kabulü değildir. Kurucu 30 Eylül’de sonradan eklenen 16 manuel adımı ayrıca onayladı; MVP1 tabanının güncel insan kabulü tamam.
+**Bağımsız inceleme sonrası sıra:** MVP2’nin ilk typed değer kurucu taslağı yerel çalışma commit’inde korundu. MVP1 tabanındaki readout, checker ve ayıklama kusurları düzeltildi; tam kapı, hız sınırları ve canlı web/macOS kontrolü geçti. Taslak bu tabana uyarlandı; B1b’nin kalan kontrolleri tamamlanıyor. Taslak henüz MVP2 kabulü değildir. Kurucu 30 Eylül’de sonradan eklenen 16 manuel adımı ayrıca onayladı; MVP1 tabanının güncel insan kabulü tamam.
 
 **Font seçenekleri:** `assets font` ve type'ı `font` olan parameter/record parçaları engine family'lerini, package fontlarını ve doğrudan dependency fontlarını aynı genel seçenek sorgusundan alır. Kaynak dışındaki package dosyaları taslak baseline'ında korunur. Bu seçenek desteği renderer'ın desteklediği font kapsamını genişletmez.
 
@@ -79,21 +79,21 @@ MVP 2'nin hiçbir aşaması playground'a, testlerine ve kayıtlı tasarımınız
 | Aşama | İş | Sonuç | Gün |
 |---|---|---|---|
 | S0 | İskelet ve kapılar: yedek, cevap anahtarı package'ı, yerel API, deneme scripti, uyumluluk testi, deneme kapısı. **Tamam.** | Temel | 1–2 |
-| A1 | HTTP taşıma: `http` request'i ve web shell'de gönderim. macOS gönderimi A4'ten önce ayrı bir adımdır. **Web tamam.** | A: altyapı | 2–3 |
-| A2 | Binding adapter: `bindings.json` okuma, request kurma, tipli JSON, hata eşleme. **Tamam;** runtime'a A4'te bağlanır. | A: eşleme | 3–4 |
+| A1 | HTTP taşıma: web ve macOS shell’de gönderim. **Tamam.** | A: altyapı | 2–3 |
+| A2 | Binding adapter: `bindings.json` okuma, request kurma, tipli JSON, hata eşleme; runtime bağlı. **Tamam.** | A: eşleme | 3–4 |
 | A3 | Contract kontrolleri (D40xx). **Tamam.** | A ve B için gerekli | 1–2 |
-| A4a | Source'lar: response task'ı ve bir yükleme, ekransız | A: liste | 2–3 |
-| A4b | Argüman değişimi, bayat cevaplar, unmount, `reload` | A: liste tam | 2–3 |
-| A5 | `invoke`, handle'lar, `refreshes` | A: form | 2–3 |
-| A6 | Kabul testi, backend değişimi, canlı deneme | **A kanıtlandı** | 1–2 |
+| A4a | Source’lar: response task’ı ve yükleme, ekransız. **Tamam.** | A: liste | 2–3 |
+| A4b | Argüman değişimi, bayat cevaplar, unmount, `reload`. **Tamam.** | A: liste tam | 2–3 |
+| A5 | `invoke`, handle’lar, `refreshes`. **Tamam.** | A: form | 2–3 |
+| A6 | Kabul testi, backend değişimi, canlı web/macOS denemesi. **Geçti;** [kanıt](tasks-trial.md). | **A kanıtlandı** | 1–2 |
 | B1a | Komutlar ve yapısal seçenekler. **Tamam:** Tasks ekranının yapısı seçerek kuruluyor; kalan 21 satır B1b'nin. | B: mekanizma | 3–4 |
 | B1b | Değer kurucu: ifadeler ve action'lar; sunulan her seçenek hatasız tamamlanabilir | B: mekanizma | 5–7 |
 | B2 | Replay ajanı ekranı sadece seçerek kurar; ikinci bir ekranla da denenir. MVP 1'in kendini kurma betiği ([mvp.md](mvp.md)) aynı adımları seçeneklerle tekrar kullanır. | **B modelde kanıtlandı** | 2–3 |
-| H0 | Ucuz insan denemesi: numaralı seçimlerle çalışan bir konsol | Seçerek kurmanın bir insan için işleyip işlemediği | 1–2 |
+| H0 | Numaralı seçim konsolu hazır; otomatik executable kontrolleri geçti. **İnsan oturumu bekliyor.** | Seçerek kurmanın bir insan için işleyip işlemediği | 1–2 |
 | — | **Kontrol noktası:** H aşamalarına B2 ve H0'ın ölçümleriyle karar verilir. | | |
 | H1–H4 | Deneme editörü (seçiciler, dosya açma ve kaydetme, çalıştırma), tasarımcı oturumu | **B insanda kanıtlandı** | 15–21 |
 
-A ve B yolları birbirinden bağımsızdır ve paralel yürüyebilir. A yolu, performans dalgasının `runtime/mount.rs` ve `reactive/` üzerindeki işi birleştikten sonra A4'e girer.
+A ve B yolları ayrı kanıtlar taşır. A runtime ve canlı kontrolü tamamlandı; B yolu aynı genel komut/seçenek modelinin kodsuz kurulabildiğini doğrulamaya devam ediyor.
 
 ## Riskler
 

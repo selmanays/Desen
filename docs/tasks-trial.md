@@ -26,8 +26,20 @@ listeyi `{data: …}` içinde ve duplicate'i 409 ile, alternatif backend düz
 liste ve 400 ile verir. Bütün tick çıktıları ve CPU piksel tamponları aynı
 olmalıdır. Tasarım ikinci backend için değiştirilmez.
 
-Canlı deneme ayrı bir doğrulamadır; bu aşama port açmaz. Henüz kodsuz insan
-kurulumunu veya canlı web/macOS backend bağlantısını kanıtlamaz.
+Canlı deneme 30 Eylül 04:38–04:46’da `5a4add9` runtime’ı ile ayrıca geçti.
+Web boş başlığı reddetti; gönderimde `Adding…`, 201 sonrasında otomatik liste
+yenilemesi gösterildi. macOS aynı backend’i okuyup yeni görev ekledi ve 409
+hatasını duplicate mesajına eşledi. Alternatif backend’de yalnız bindings
+seçimi değişti; native ekleme, web okuması ve 400 duplicate mesajı geçti.
+Web’de GET 500 sonrası gerçek Retry, GET 200/empty durumuna döndü. Canlı
+piksel eşitliği iddia edilmez; bütün tick ve CPU piksel eşitliği yukarıdaki
+belirlenimli testin kanıtıdır.
+
+Dönüşte playground yeniden açıldı; tarayıcı kayıt baytları ve last-good
+arşivinin SHA256’sı yedekle aynıydı. Native last-good yedeği geri kondu.
+Kaynak playground ve insan kontrol işaretleri değiştirilmedi. Yerel kanıt
+`.work/review-evidence/mvp2-live/` altındadır. Bu, kodsuz insan kurulumunun
+kabulü değildir.
 
 ## Canlı hazırlık
 
