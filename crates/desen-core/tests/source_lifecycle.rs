@@ -23,9 +23,18 @@ fn start(body: &str, bindings: Option<&str>) -> (Engine, TickOutput) {
 }
 
 fn start_with(body: &str, bindings: Option<&str>, extra: &[(&str, &str)]) -> (Engine, TickOutput) {
+    start_contract(body, bindings, extra, CONTRACT)
+}
+
+fn start_contract(
+    body: &str,
+    bindings: Option<&str>,
+    extra: &[(&str, &str)],
+    contract: &str,
+) -> (Engine, TickOutput) {
     let page = format!("page work\n\nthing app\n  structure.screen: true\n{body}");
     let archive = Archive::from_entries(
-        [("package.dsn", MANIFEST), ("contract.dsn", CONTRACT), ("pages/work.dsn", &page)]
+        [("package.dsn", MANIFEST), ("contract.dsn", contract), ("pages/work.dsn", &page)]
             .into_iter()
             .chain(extra.iter().copied())
             .map(|(path, text)| Entry { path: path.into(), bytes: text.as_bytes().to_vec() })
@@ -425,4 +434,39 @@ fn source_references_have_identity_and_cannot_be_forged_from_field_records() {
         desen_core::types::Type::Number,
     )));
     assert!(desen_core::eval::convert(value, &ty, &types).is_err());
+}
+
+#[test]
+fn a_source_response_over_live_cells_rolls_back_and_explicit_reload_recovers() {
+    let grow = vec!["set $text = \"{$text}{$text}\""; 20].join(", ");
+    let many = vec!["$text"; 94].join(", ");
+    let body = format!(
+        "  layout.flow: free\n  geometry.size.width: 300\n  geometry.size.height: 100\n  \
+         state.local: {{ $text = \"x\", $held: list<text> = [] }}\n  \
+         lifecycle.create: [{grow}, set $held = [{many}]]\n  \
+         data.binding: {{ $rows = rows(query: \"a\") }}\n  \
+         state.derived: {{ $status = $rows.status, $value = $rows.value, $error = $rows.error }}\n  \
+         thing retry\n    geometry.position: absolute\n    geometry.position.x: 0\n    geometry.position.y: 0\n    geometry.size.width: 100\n    geometry.size.height: 30\n    \
+         interaction.pointer.click: [set $held = [], reload $rows]\n"
+    );
+    let (mut engine, out) =
+        start_contract(&body, Some(BINDINGS), &[], "data rows(query: text, tag: text?): list<text>\n");
+    assert!(out.diagnostics.is_empty(), "{:?}", out.diagnostics);
+    let first = http(&out)[0].id;
+    let large = format!("{{\"data\":[\"{}\"]}}", "x".repeat(1_048_576));
+    let out = answer(&mut engine, first, 200, large.as_bytes());
+    assert!(out.diagnostics.iter().any(|d| d.code == "R7206"), "{:?}", out.diagnostics);
+    assert_eq!(state(&mut engine, "status"), Value::symbol("loading"));
+    assert_eq!(state(&mut engine, "value"), Value::list(Vec::new()));
+    assert_eq!(state(&mut engine, "error"), Value::None);
+    // A consumed external response is not replayed after rollback.
+    assert!(answer(&mut engine, first, 200, br#"{"data":["late"]}"#).diagnostics.is_empty());
+    assert_eq!(state(&mut engine, "status"), Value::symbol("loading"));
+    let out = click(&mut engine, "retry");
+    let next = http(&out)[0].id;
+    assert_ne!(first, next);
+    let out = answer(&mut engine, next, 200, br#"{"data":["recovered"]}"#);
+    assert!(out.diagnostics.is_empty(), "{:?}", out.diagnostics);
+    assert_eq!(state(&mut engine, "status"), Value::symbol("ready"));
+    assert_eq!(state(&mut engine, "value"), Value::list(vec![Value::text("recovered")]));
 }
