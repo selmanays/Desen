@@ -48,3 +48,4 @@ Adım adım akışlar: [flows.md](flows.md).
 - [Sticky altında ayıklama kanıtı](decisions/sticky-culling-proof.md): kesinleşmemiş dönüşümde görünür içeriği korumanın yerleşim maliyeti ve devamındaki otomatik iyileştirme.
 - [Erişilebilirlikte ölçü yokluğu](decisions/semantics-measurement.md): ölçülmemiş node'u ağaçta tutarken dikdörtgen uydurmamak.
 - [Tek origin üzerinde canlı deneme](decisions/single-origin-trial.md): yalnız 8000 talimatı, package kimliğiyle belge ayrımı ve ortak archive cache'inin açık sınırı.
+- [Seçeneklerle yeniden kurmada lambda adları](decisions/typed-replay-lambda-names.md): otomatik lambda parametre adları için dar AST karşılaştırması, introspection sınırı ve ayrı runtime/çizim kanıtları.
