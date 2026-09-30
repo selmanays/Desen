@@ -4,6 +4,11 @@ MVP'nin inşası sırasında yapılanların kısa kaydı. En yeni kayıt en üst
 
 ## 2026-09-30
 
+**14:46 — Tam arşivi normal shell’de çalıştırma yolu (çalışma dalı).**
+- `trial.sh editor/designed` yalnız 8000’i kullanır; `prepare` canlı listener açmaz. Tasarımcının bütün arşiv byte’ları ve açık binding dosyası aynen korunur; taze staging eski girdiyi ezmez.
+- Script 32 ve gerçek archive helper 3 test geçti; final yeni dört script/üç helper testi `1dfbb96` tabanında assertion ile kırıldı. CLI clippy/fmt geçti. Checker bozuk tasarımı, gerçek codec bozuk arşivi reddeder.
+- Sekiz hata türüne file_stage_review: PASS; incelemede bulunan staging ve zayıf base assertion düzeltildi. Tam kapı/canlı açılış/H0–H4 insan kabulü ayrı bekliyor.
+
 **14:42 — Container argument alternatifleri (çalışma dalı).**
 - Overload’ın record/list alternatifleri kaynak union’ına zorlanmadan korunur. Aynı form altındaki bütün gerçek biçimler seçilebilir; checker imzaları değişmedi.
 - Birebir iki final test `62970a1` tabanında formun bulunamamasıyla kırıldı; güncel iki özel test, beş dinamik alıcı testi (0,11 sn), ilgili çağrı/action/form testleri ve core clippy geçti. Taban için debug derleme yalnız bu nitel assertion kanıtında kullanıldı; hız kapısı release kalır.

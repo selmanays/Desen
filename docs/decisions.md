@@ -55,3 +55,5 @@ Adım adım akışlar: [flows.md](flows.md).
 
 - [Dosya kaydetmede gerçek sonuç](decisions/file-save-observation.md): platform callback’i yoksa başarılı yazma varsaymamak ve açık tarayıcı desteği sınırı.
 - [Container argument alternatifleri](decisions/container-alternatives.md): ilk biçim yerine bütün uyumlu record/list biçimlerini seçilebilir tutma.
+
+- [Tasarımcının arşivini çalıştırma](decisions/trial-archive-launch.md): tam dosyaları normal shell’e verme, açık binding ve tek port.

@@ -13,6 +13,8 @@ python3 -B -m unittest discover -s trials/tasks/api
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace --quiet
+cargo build -p desen-cli --example archive --quiet
+python3 -B tools/test_archive_inspect.py "${CARGO_TARGET_DIR:-target}/debug/examples/archive"
 # The playground rebuilt through its own UI, and what it rebuilt browsing
 # and rebuilding itself, take minutes even in release.
 cargo test --release --quiet -p desen-shell-web --test playground_rebuild -- --ignored --exact \

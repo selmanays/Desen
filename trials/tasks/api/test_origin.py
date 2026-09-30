@@ -120,6 +120,12 @@ class PreparationTest(unittest.TestCase):
         for name in ["index.html", "desen.js", "wire.js"]:
             (root / "crates/desen-shell-web/web" / name).write_text(name)
         shutil.copytree(ROOT / "trials/tasks", root / "trials/tasks")
+        shutil.copytree(ROOT / "trials/editor.desen", root / "trials/editor.desen")
+        (root / "designer output.dsnpkg").write_bytes(b"designer archive bytes including assets")
+        prior = root / "target/trial-web/designed.previous"
+        prior.mkdir(parents=True)
+        (prior / "desen_shell_web.wasm").write_bytes(b"designer archive bytes")
+        (root / "designer bindings.json").write_bytes(b'{"package":"acme/designed"}')
         bin_dir = root / "bin"
         bin_dir.mkdir()
         # The build process is stubbed, but all preparation and copy commands
@@ -131,6 +137,14 @@ mkdir -p "$CARGO_TARGET_DIR/wasm32-unknown-unknown/release" "$CARGO_TARGET_DIR/r
 printf 'wasm build bytes' > "$CARGO_TARGET_DIR/wasm32-unknown-unknown/release/desen_shell_web.wasm"
 cat > "$CARGO_TARGET_DIR/release/examples/archive" <<'ARCHIVE'
 #!/bin/sh
+if [ "$1" = --inspect ]; then
+  case "$(cat "$2")" in
+    corrupt) exit 1 ;;
+    playground) printf 'desen/playground\n' ;;
+    *) printf 'acme/designed\n' ;;
+  esac
+  exit 0
+fi
 [ -f "$1/package.dsn" ] || exit 1
 printf 'archive build bytes'
 ARCHIVE
@@ -170,6 +184,37 @@ printf '%s\\n' "$*" >> build-calls
             self.assertEqual(result.returncode, 91, result.stderr)
             self.assertEqual((root / "listener-command").read_text().strip(),
                              "-B trials/tasks/api/server.py --web-root target/trial-web --shape alt --delay-ms 800 --fail-list")
+
+    def test_editor_preparation_uses_its_ordinary_design_without_tasks_bindings(self):
+        result, root = self.script("prepare", flags=("--editor",))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("bindings=", result.stdout)
+        self.assertEqual((next((root / "target/trial-web").glob("editor.*")) / "app.dsnpkg").read_bytes(), b"archive build bytes")
+        self.assertFalse((root / "listener-command").exists())
+
+    def test_designed_preparation_preserves_the_exact_archive_and_explicit_binding(self):
+        result, root = self.script("prepare", flags=("--designed", "designer output.dsnpkg", "--bindings", "designer bindings.json"))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((next(p for p in (root / "target/trial-web").glob("designed.*") if p.name != "designed.previous") / "app.dsnpkg").read_bytes(), (root / "designer output.dsnpkg").read_bytes())
+        self.assertEqual((next(p for p in (root / "target/trial-web").glob("designed.*") if p.name != "designed.previous") / "bindings.json").read_bytes(), (root / "designer bindings.json").read_bytes())
+        self.assertIn("bindings=bindings.json", result.stdout)
+        self.assertFalse((root / "listener-command").exists())
+
+    def test_archive_in_prior_output_is_preserved_even_when_named_like_the_wasm(self):
+        result, root = self.script("prepare", flags=("--designed", "target/trial-web/designed.previous/desen_shell_web.wasm"))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        prior = root / "target/trial-web/designed.previous/desen_shell_web.wasm"
+        staging = next(p for p in (root / "target/trial-web").glob("designed.*") if p.name != "designed.previous")
+        self.assertEqual(prior.read_bytes(), b"designer archive bytes")
+        self.assertEqual((staging / "app.dsnpkg").read_bytes(), prior.read_bytes())
+
+    def test_editor_and_designed_launch_only_the_same_port_listener(self):
+        for command, flags, mode in [("editor", (), "editor"), ("designed", ("designer output.dsnpkg",), "designed")]:
+            result, root = self.script(command, flags=flags)
+            self.assertEqual(result.returncode, 91, result.stderr)
+            staging = next(p for p in (root / "target/trial-web").glob(mode + ".*") if p.name != "designed.previous")
+            self.assertEqual((root / "listener-command").read_text().strip(), f"-B trials/tasks/api/server.py --web-root {staging.relative_to(root)} --shape default --delay-ms 0")
+            self.assertNotIn("bindings=", result.stdout)
 
     def test_other_ports_are_rejected_before_build_or_listener_commands(self):
         result, root = self.script("app", port="8001")

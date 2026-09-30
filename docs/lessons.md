@@ -2,6 +2,12 @@
 
 Yaptığım hatalardan çıkan dersler: neyi neden yanlış anladığım ve doğrusunu söyleyen kaynak. En yeni ders en üsttedir.
 
+## 2026-09-30 — Staging girdisinin üzerine yazılabildi
+
+Çalıştırma script’inin ilk taslağı, seçilen arşiv eski çıktı klasöründeyse shell dosyalarını aynı yere kopyalayarak girdiyi ezebiliyordu. Bağımsız inceleme bu örneği buldu. Yeni editor/designed hazırlıkları taze staging kullanır; bir arşivin adı shell/wasm dosyasıyla aynı olsa da kaynak byte’ları korunur.
+
+Yeni bozuk arşiv testi de yalnız başarısız çıkışı değil gerçek codec hatasını istemelidir; eski helper’ın usage hatasıyla geçmesi regresyon kanıtı değildir.
+
 ## 2026-09-30 — Overload alternatifleri kaynak union’ıyla karıştırıldı
 
 Çağrı parameter’ları birden fazla aynı kind class’tan biçim alabilir; kaynak dildeki union bu anlama gelmez. İlk test taslağı bu ayrımı atlayıp yasak union oluşturuyordu. Bağımsız inceleme bunu yakaladı. Testler gerçek imza metadata’sından geçer; kurucunun özel alternatif temsili global type kuralını değiştirmez.
