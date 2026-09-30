@@ -271,12 +271,14 @@ pub(super) fn atoms(draft: &ValueDraft, types: &EditorContext<'_>) -> Vec<Choice
     let optional: Vec<_> = values.iter().cloned().map(|ty| expr(Node::TOptional { ty })).collect();
     values.extend(optional);
     let mut out = Vec::new();
+    let mut seen = Vec::new();
     for value in values {
-        if let Ok(ty) = lower(&value, NameContext::Package) {
-            let pick = Pick::Value(value);
-            if !out.iter().any(|old: &Choice| old.pick == pick) {
-                out.push(choice(&ty.to_string(), pick));
-            }
+        let value = crate::syntax::normal::normalize_value(&value);
+        if let Ok(ty) = lower(&value, NameContext::Package)
+            && !seen.contains(&ty)
+        {
+            out.push(choice(&ty.to_string(), Pick::Value(value)));
+            seen.push(ty);
         }
     }
     out
