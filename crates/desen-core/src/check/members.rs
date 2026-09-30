@@ -41,7 +41,7 @@ pub(crate) fn is_constant(value: &Value, calls: bool) -> bool {
     match value {
         Value::List(items) => items.iter().all(|i| is_constant(i, calls)),
         Value::Record(record) => record.iter().all(|(_, v)| is_constant(v, calls)),
-        Value::Thing(_) => false,
+        Value::Thing(_) | Value::Source(_) | Value::Handle(_) => false,
         Value::Expr(node) => match &**node {
             Node::Qualified { .. } | Node::Variable { .. } => true,
             Node::List { items } => items.iter().all(|i| is_constant(i, calls)),
@@ -1590,5 +1590,34 @@ fn local_type_ok(checker: &Checker<'_>, ty: &Type, top: bool, depth: u32) -> boo
         Type::Union(members) => members.iter().all(|m| local_type_ok(checker, m, false, depth + 1)),
         Type::Named(_) => local_type_ok(checker, &checker.expand(ty), false, depth + 1),
         _ => true,
+    }
+}
+
+#[cfg(test)]
+mod reference_constants {
+    use super::*;
+    use crate::value::{HandleRef, SourceRef, ThingRef};
+
+    #[test]
+    fn live_references_are_not_constants_even_inside_containers() {
+        let owner = Rc::new(());
+        let result = Rc::new(Type::Number);
+        let source = Value::Source(SourceRef {
+            owner: owner.clone(),
+            thing: ThingRef { index: 1, generation: 1 },
+            template: false,
+            index: 0,
+            result: result.clone(),
+        });
+        let handle = Value::Handle(HandleRef { owner, id: 1, result });
+        for value in [source, handle] {
+            for calls in [false, true] {
+                assert!(!is_constant(&value, calls));
+                assert!(!is_constant(&Value::list(vec![value.clone()]), calls));
+                let record = [(Rc::from("live"), value.clone())].into_iter().collect();
+                assert!(!is_constant(&Value::record(record), calls));
+            }
+        }
+        assert!(is_constant(&Value::Number(0.0), true));
     }
 }
