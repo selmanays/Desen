@@ -2,6 +2,12 @@
 
 Yaptığım hatalardan çıkan dersler: neyi neden yanlış anladığım ve doğrusunu söyleyen kaynak. En yeni ders en üsttedir.
 
+## 2026-09-30 — Konsol tamamlanan komutu yeniden yorumladı
+
+İlk konsol, aynı belgeye karşı ayrı tamamlanan X/Y girişlerinden yeni bir konum komutu oluşturuyordu. Mevcut konumun tek ekseni değişince öbür eksen “değişiklik yok” diye reddedildi. Konsol artık seçilen eksenin gerçek core komutunu açık Apply ile aynen uygular; Cancel hiçbir koordinatı yazmaz.
+
+Export ek dosyaları canonical çıktı adlarıyla ayırdığı için eski `screens/` kaynağını da koruyup aynı tasarımı iki kez yazıyordu. Tüketilen DSL dosyalarını gerçek `FileKind` sınıflandırması ayırır; asset ve vendor dosyaları korunur. Ders: UI çekirdeğin tamamladığı komutu ve kaynak sınıflandırmasını kullanır; ikisini yeniden üretmez. İki hata bağımsız incelemede bulundu ve eski kodda kırılan testlerle kapandı.
+
 ## 2026-09-30 — Spec testi Markdown girintisini atladı
 
 İlk örnek tarayıcısı yalnız satır başındaki fence'leri okuduğu için liste içindeki dört Desen bloğunu denetlemedi. Bağımsız inceleme bunu buldu. Bütün fence'ler sınıflandırılmalı; Markdown girintisi çıkarılırken kaynak dilin girintisi korunmalı. Girintili bir örneğin gerekli `phase` argument'ını kaldıran deneme artık gerçek checker'da D2701 ile düşüyor.
