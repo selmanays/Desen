@@ -33,11 +33,22 @@ fn in_scope<R>(
     guards: &[(Value, bool)],
     action: impl FnOnce(&mut Checker<'_>, &Cx, &Model<'_>, Site) -> R,
 ) -> Option<R> {
+    let types = super::package_types(package);
+    in_scope_with_types(package, &types, identity, key, guards, action)
+}
+
+fn in_scope_with_types<R>(
+    package: &Package,
+    types: &super::PackageTypes,
+    identity: &str,
+    key: Option<&str>,
+    guards: &[(Value, bool)],
+    action: impl FnOnce(&mut Checker<'_>, &Cx, &Model<'_>, Site) -> R,
+) -> Option<R> {
     let docs = unprinted_file_docs(package.clone());
     let model = Model::new(&docs);
-    let types = super::package_types(package);
     let text = TextMap::empty();
-    let mut checker = Checker::new(Some(&model), &types, &text);
+    let mut checker = Checker::new(Some(&model), types, &text);
     let site = model.trees.iter().enumerate().find_map(|(tree, doc)| {
         doc.things
             .iter()
@@ -204,4 +215,41 @@ pub(crate) fn editor_read_members(
             .collect()
     })
     .unwrap_or_default()
+}
+
+/// Checks a candidate expression in its real line scope. An unfinished
+/// operand may be a hole; every diagnostic other than D6203 still rules
+/// out that candidate before the editor tries a whole-package completion.
+pub(crate) fn editor_expression_valid(
+    package: &Package,
+    types: &super::PackageTypes,
+    identity: &str,
+    key: &str,
+    guards: &[(Value, bool)],
+    value: &Value,
+    expected: (&Type, bool),
+) -> bool {
+    in_scope_with_types(package, types, identity, Some(key), guards, |checker, cx, _, _| {
+        if expected.1 {
+            checker.test(value, cx);
+        } else {
+            checker.expr(value, Some(expected.0), cx);
+        }
+        !checker.out.iter().any(|d| d.is_error() && d.code != "D6203")
+    })
+    .unwrap_or(false)
+}
+
+pub(crate) fn editor_infer_with_types(
+    package: &Package,
+    types: &super::PackageTypes,
+    identity: &str,
+    key: &str,
+    guards: &[(Value, bool)],
+    value: &Value,
+) -> Option<EditorRead> {
+    in_scope_with_types(package, types, identity, Some(key), guards, |checker, cx, _, _| {
+        read(checker, cx, value.clone())
+    })
+    .flatten()
 }

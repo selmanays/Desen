@@ -56,7 +56,8 @@ use std::rc::Rc;
 
 pub use crate::eval::diagnostic_value;
 pub(crate) use editor::{
-    EditorMember, EditorRead, editor_infer, editor_read_members, editor_read_roots, editor_reads_for,
+    EditorMember, EditorRead, editor_expression_valid, editor_infer, editor_infer_with_types,
+    editor_read_members, editor_read_roots, editor_reads_for,
 };
 pub use env::{PackageTypes, engine_types};
 pub(crate) use members::plain_type as property_type;

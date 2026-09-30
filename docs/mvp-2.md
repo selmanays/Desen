@@ -1,6 +1,6 @@
 # MVP 2: İlk uygulama denemesi
 
-Son güncelleme: 2026-09-30 · Durum: S0, A1 (web), A2, A3 ve B1a tamam. B1b'nin record, list ve koşul kuran ilk çekirdeği hazır; Desen function köprüsü aynı seçenek/taslak API’sini açıyor. Diğer ifade/action türleri ve insan arayüzü sırada. macOS'un HTTP gönderimi ayrı bir adım. Arayüz kontrolleri aynı genel seçenek modelinden beslenecek.
+Son güncelleme: 2026-09-30 · Durum: S0, A1 (web), A2, A3 ve B1a tamam. B1b'nin record, list, koşul, okuma, state action ve operatör çekirdeği hazır; Desen function köprüsü aynı seçenek/taslak API’sini açıyor. Diğer ifade/action türleri ve insan arayüzü sırada. macOS'un HTTP gönderimi ayrı bir adım. Arayüz kontrolleri aynı genel seçenek modelinden beslenecek.
 
 İlk MVP'de Desen diliyle yazılmış bir editörün çalıştığı gösterildi; kendini kurma ölçütü [mvp.md](mvp.md)'dedir. MVP 2 vizyonun henüz kanıtlanmamış iki iddiasını ayrı ayrı ölçer ([founder-questions.md](founder-questions.md)):
 
@@ -15,7 +15,9 @@ Ayrıntılı İngilizce plan ve inceleme yerel `.work/trial-*.md` dosyalarındad
 
 **B1b başlangıcı:** Taslak güncel tabana uyarlandı. Tipli record alanları, list elemanları, iç içe koşullar ve görünen lexical okumalar aynı komut modelinden seçilir. Tasarım hiçbir ara adımda değişmez; bütün parçalar tamamlandığında tek `set` uygulanır. Tamamlanabilirlik için kullanılan özel tanıklar tasarıma değer yazmaz. Bu aşama bütün B1b veya insan arayüzü kabulü değildir.
 
-**B1b okumalar:** Record alanları, `self`/`parent`/`@thing` capability ağacı ve handler'ın gerçek `event` alanları aynı checker kapsamında seçilir. Koşulun olumlu/olumsuz dalı kendi narrowing olgularını taşır. Navigasyon receiver'ı tasarıma yazılmaz; yalnız terminal seçim yazılır. Optional boolean okumaları test yerine doğrudan sunulmaz. İndeks, çağrı, operatör ve declaration kurma sonraki aşamalardır.
+**B1b okumalar:** Record alanları, `self`/`parent`/`@thing` capability ağacı ve handler'ın gerçek `event` alanları aynı checker kapsamında seçilir. Koşulun olumlu/olumsuz dalı kendi narrowing olgularını taşır. Navigasyon receiver'ı tasarıma yazılmaz; yalnız terminal seçim yazılır. Optional boolean okumaları test yerine doğrudan sunulmaz. İndeks, çağrı ve declaration kurma sonraki aşamalardır.
+
+**B1b operatörler:** Unary ve binary ifadeler aynı seçenek/taslak API’sinde kurulur. Operandlar gerçek checker ile sınanır; `and` ve `or` sağ tarafı kendi narrowing olgularını taşır. Operatörler Desen function köprüsünden de seçilebilir. Function çağrıları, lambda’lar, declaration/repeat/key kurucuları ve kalan action biçimleri sürüyor; B2 ve insan arayüzü kabulü henüz tamam değil.
 
 ## Deneme uygulaması: Tasks
 

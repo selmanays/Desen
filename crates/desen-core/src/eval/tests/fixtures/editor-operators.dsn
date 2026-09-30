@@ -1,0 +1,39 @@
+page consumer
+
+thing consumer
+  state.local: { $draft: desen::ValueDraft?, $edited: desen::Package?, $refusal: text? }
+  lifecycle.mount: [
+    let $document = parse-package({
+      "package.dsn": "desen 1\n\npackage test/edited\n  version: \"0.0.0\"\n  engine: \"1.0\"\n  entry: home\n",
+      "pages/home.dsn": "page home\n\nthing home\n  state.local: \{ $count = 3 \}\n  structure.screen: true\n\n  thing target\n",
+    }).document,
+    let $opened = begin-value($document, "pages/home.dsn#home/target@interaction.pointer.click"),
+    set $draft = $opened.draft,
+    set $refusal = $opened.refusal,
+    each [
+      { label: "<set>", input: none },
+      { label: "$count", input: none },
+      { label: "<+>", input: none },
+      { label: "<negate>", input: none },
+      { label: "$count", input: none },
+      { label: "<number>", input: "2" },
+    ] as $step do [
+      if $draft != none and $refusal == none then [
+        let $choice = first(filter(value-options($document, $draft).choices, $c -> $c.label == $step.label)),
+        if $choice != none then [
+          let $next = choose-value($document, $draft, $choice, $step.input),
+          set $draft = $next.draft,
+          set $refusal = $next.refusal,
+        ] else set $refusal = "Choice not offered",
+      ],
+    ],
+    if $draft != none and $refusal == none then [
+      let $finished = finish-value($document, $draft),
+      if $finished.command != none then [
+        let $result = run-command($document, $finished.command),
+        set $edited = $result.document,
+        set $refusal = $result.refusal,
+      ] else set $refusal = $finished.refusal,
+    ],
+  ]
+  structure.screen: true

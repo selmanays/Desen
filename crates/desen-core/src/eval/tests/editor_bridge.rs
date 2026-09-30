@@ -430,3 +430,47 @@ fn an_authored_consumer_replays_scoped_reads_events_and_branch_guards() {
     assert_eq!(runtime.state(&mut host, root, "label"), Some(text("present")));
     assert!(runtime.take_diagnostics().is_empty());
 }
+
+#[test]
+fn an_authored_consumer_replays_operator_drafts_before_running_their_result() {
+    let files = vec![
+        ("package.dsn".into(), b"desen 1\n\npackage test/operators-consumer\n  version: \"0.0.0\"\n  engine: \"1.0\"\n  entry: consumer\n".to_vec()),
+        ("pages/consumer.dsn".into(), include_bytes!("fixtures/editor-operators.dsn").to_vec()),
+    ];
+    let (package, diagnostics) = crate::check::check_files(&files);
+    assert!(!diagnostics.iter().any(|d| d.is_error()), "{diagnostics:#?}");
+    use crate::runtime::{Event, LaunchOptions, NoHost, Payload, Runtime, TaskKind};
+    let mut consumer = Runtime::new(&package.unwrap()).unwrap();
+    let mut host = NoHost;
+    consumer.launch(&mut host, LaunchOptions::headless(7, 0.0));
+    assert!(consumer.take_diagnostics().is_empty());
+    let root = consumer.find("screens/consumer.dsn#consumer").unwrap();
+    assert_eq!(consumer.state(&mut host, root, "refusal"), Some(Value::None));
+    let edited = consumer.state(&mut host, root, "edited").unwrap();
+    let written = written_value(&edited).unwrap();
+    let target = &written.package.pages["home"].trees[0].things[1];
+    assert_eq!(
+        crate::syntax::format_value(
+            "interaction.pointer.click",
+            &target.property("interaction.pointer.click").unwrap().value,
+            true
+        )
+        .unwrap(),
+        "set $count = -$count + 2"
+    );
+    let mut runtime = Runtime::new(&written.package).unwrap();
+    runtime.launch(&mut host, LaunchOptions::headless(7, 0.0));
+    let root = runtime.find("screens/home.dsn#home").unwrap();
+    assert_eq!(runtime.state(&mut host, root, "count"), Some(Value::Number(3.0)));
+    let target = runtime.find("screens/home.dsn#home/target").unwrap();
+    runtime.dispatch_event(
+        &mut host,
+        TaskKind::Input { activation: true },
+        1.0,
+        target,
+        &Event::ontology("interaction.pointer.click").unwrap(),
+        &Payload::none(),
+    );
+    assert_eq!(runtime.state(&mut host, root, "count"), Some(Value::Number(-1.0)));
+    assert!(runtime.take_diagnostics().is_empty());
+}
