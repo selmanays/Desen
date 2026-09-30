@@ -4,6 +4,11 @@ MVP'nin inşası sırasında yapılanların kısa kaydı. En yeni kayıt en üst
 
 ## 2026-09-30
 
+**22:18 — Uygulanmamış embedded capability sınırı (çalışma dalı).**
+- `structure.package` configuration key’leri ile invoked/requested handler’ları (capture/listen dahil) mevcut R7403 yükleme kapısından reddedilir. Düzenlenebilir belge, forced örnekler ve aynı adlı sıradan veri korunur; runtime spread’in mevcut R7015 kuralı ikinci kez yazılmaz.
+- Dört yeni regresyon güncel kaynakta geçti ve 8c46a2e ürün kaynaklarında derlenerek assertion ile kırıldı. İki koruma kontrolü hem tabanda hem güncel kaynakta geçti; bunlar yeni hata iddiası değildir. Normatif örnekler, clippy, format ve üretici eşitlikleri geçti.
+- Bağımsız sekiz hata türü incelemesi `archive_codec_review`: PASS. Kanıt: yerel `embedded-capability-refusal/`. [Karar](decisions/embedded-capability-refusal.md); MVP2’nin toplu kapısı ve insan kabulü ayrıca bekler.
+
 **17:47 — Trial editöründe gerçek arşiv aç/kaydet (çalışma dalı).**
 - Bütün eylemler sıradan `.dsn` tasarımıdır; genel file handle ve codec API’lerini kullanır. Check hatalı belge düzenlenir, parse hatalı dosya byte’ları korunur; aynı package’ın gerçek son parsed/saved snapshot’ı salt okunur katkı verir.
 - Sekiz pointer/metin testi 13,33 sn’de geçti; norm örnekleri, core clippy/fmt ve canonical `.dsn` kontrolü temiz. Engine davranışı eklenmedi; aynı mevcut parent engine’de çalışan yeni ürün artifact’inin kanıtıdır (prototip kararındaki ayrım).

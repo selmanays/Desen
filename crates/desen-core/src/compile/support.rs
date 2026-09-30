@@ -162,9 +162,12 @@ struct Finder<'t> {
 
 impl Finder<'_> {
     fn property(&mut self, key: &str, member: &Member) {
-        if prop_line(key, &member.value)
-            .is_some_and(|line| UNSUPPORTED_TRANSFORM_LEAVES.iter().any(|leaf| line.covers(*leaf)))
-        {
+        if prop_line(key, &member.value).is_some_and(|line| {
+            UNSUPPORTED_TRANSFORM_LEAVES
+                .iter()
+                .chain(UNSUPPORTED_PACKAGE_LEAVES.iter())
+                .any(|leaf| line.covers(*leaf))
+        }) {
             self.found.push((self.key, format!("The key `{key}`")));
         }
         match key {
@@ -172,6 +175,17 @@ impl Finder<'_> {
             "structure.example" => {}
             _ => match handler_kind(key) {
                 Some(kind) => {
+                    let embedded = match &kind {
+                        HandlerKind::Event { path, .. }
+                        | HandlerKind::Capture(CaptureTarget::Event { path, .. })
+                        | HandlerKind::Listen { target: CaptureTarget::Event { path, .. }, .. } => {
+                            path.starts_with("structure.package.")
+                        }
+                        _ => false,
+                    };
+                    if embedded {
+                        self.found.push((self.key, format!("The key `{key}`")));
+                    }
                     if matches!(kind, HandlerKind::Handle { path: "network.stream", .. }) {
                         self.found.push((self.key, "Stream subscriptions".to_string()));
                     }
@@ -299,6 +313,18 @@ pub(crate) const UNSUPPORTED_TRANSFORM_LEAVES: [Leaf; 12] = [
     crate::leaf!("geometry.transform.origin.x"),
     crate::leaf!("geometry.transform.origin.y"),
     crate::leaf!("geometry.transform.perspective"),
+];
+
+/// Embedded packages have no sub-engine producer in this build.
+pub(crate) const UNSUPPORTED_PACKAGE_LEAVES: [Leaf; 8] = [
+    crate::leaf!("structure.package.source"),
+    crate::leaf!("structure.package.entry"),
+    crate::leaf!("structure.package.parameters"),
+    crate::leaf!("structure.package.environment"),
+    crate::leaf!("structure.package.modes"),
+    crate::leaf!("structure.package.data"),
+    crate::leaf!("structure.package.statuses"),
+    crate::leaf!("structure.package.system"),
 ];
 
 /// Readouts with actual producers in this engine build. Lack of an observation

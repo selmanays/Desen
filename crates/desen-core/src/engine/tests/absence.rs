@@ -175,3 +175,15 @@ fn an_absent_focusable_value_never_opts_an_input_into_focus() {
     tick(&mut engine, 10.0);
     assert_eq!(engine.focused(), None, "removing the authored permission ends focus");
 }
+
+#[test]
+fn runtime_structural_spreads_keep_the_existing_exclusion_rule() {
+    let (_, out) = design(
+        "thing app\n  geometry.size: 80\n  state.local: { $configuration: any = { structure.package.source: \"unchanged\" } }\n  structure.spread: $configuration\n",
+    );
+    assert!(
+        out.diagnostics.iter().any(|d| d.code == "R7015" && d.message.contains("structure.package.source")),
+        "{:?}",
+        out.diagnostics
+    );
+}

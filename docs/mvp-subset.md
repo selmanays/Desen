@@ -230,6 +230,8 @@ Seçilen font ailesi bu build'in desteklediği `sans` veya `mono` değilse çizi
   - `geometry.transform` leaf'leri ve bunları kapsayan shorthand key'leri; açık `none` satırı da bu build'de desteklenmeyen key kullanımıdır. Spread ile runtime'da gelen `none` dışındaki transform değerleri mevcut R7403 diagnostic kanalından bildirilir; thing'in projection'ı üretilmez. Property'ler ve editor belgesindeki değerleri korunur; `for_canvas` derlemesi load kısıtını uygulamaz.
   - `lower`, `upper`, `format-number`, `format-time`, `relative-day`, `format-relative` ve `highlight` function'ları; `markdown`, `numeric` ve `url` biçiminde `parse`; zone'u literal `utc` olmayan `time-parts` ve `make-time`.
 
+  - `structure.package` ve sekiz configuration leaf’i; `.invoked`/`.requested` ve bunların capture/listen handler’ları. Bu build’de sub-engine üreticisi yoktur; statik kullanım R7403 ile reddedilir. `structure.*` girişleri runtime spread’den mevcut R7015 ile dışlanır; özellikler ve düzenlenebilir değerler korunur.
+
   - Aşağıdaki 25 readout'un henüz üreticisi yoktur. Thing üzerinden okuma, checker'ın çözümlediği capability kimliğiyle reddedilir; aynı adları taşıyan sıradan record alanları etkilenmez. `any` üzerinden ancak runtime'da çözülen okuma da R7403 verir. Property'ler ontology'de ve düzenlenebilir belgede korunur; canvas'ın açık forced örnekleri bu load kısıtından bağımsızdır.
 
   | Alan | Desteklenmeyen okumalar |

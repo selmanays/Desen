@@ -388,3 +388,37 @@ fn what_this_build_implements_lowers() {
     assert!(refused(&[("package.dsn", APP), ("screens/s.dsn", screen)]).is_empty());
     assert!(Program::new(&playground_package()).is_ok());
 }
+
+#[test]
+fn unsupported_embedded_properties_and_event_wrappers_are_located() {
+    for key in [
+        "structure.package",
+        "structure.package.source",
+        "structure.package.entry",
+        "structure.package.parameters",
+        "structure.package.environment",
+        "structure.package.modes",
+        "structure.package.data",
+        "structure.package.statuses",
+        "structure.package.system",
+        "structure.package.invoked",
+        "structure.package.requested",
+        "events.capture.structure.package.invoked",
+        "events.listen.s.structure.package.requested",
+    ] {
+        let source = format!("thing s\n  {key}: none\n");
+        let uses = refused(&[("package.dsn", APP), ("screens/s.dsn", &source)]);
+        assert!(uses.iter().any(|entry| entry.2.ends_with(&format!("@{key}"))), "{key}: {uses:?}");
+        assert!(uses.iter().all(|entry| entry.1.is_some()), "{uses:?}");
+    }
+}
+
+#[test]
+fn embedded_examples_and_same_named_data_do_not_run_subengines() {
+    let source = "thing s\n  state.local: { $configuration: any = { structure: { package: { source: \"unchanged\" } } } }\n  structure.example: [{ name: test, forced: { s: { structure.package.diagnostics: [] } } }]\n";
+    let package = package_of(&[("package.dsn", APP), ("screens/s.dsn", source)]);
+    let diagnostics = crate::check::check_package(&package);
+    assert!(!diagnostics.iter().any(|d| d.is_error()), "{diagnostics:?}");
+    assert!(Program::unimplemented(&package).is_empty());
+    assert!(Program::for_canvas(&package, &[]).entry.is_some());
+}
