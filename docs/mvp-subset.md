@@ -295,7 +295,7 @@ Kodların anlamı ve seviyesi [10](language/10-diagnostics.md) §6'dadır.
 - Kurallar: f32 çevirimi, row-major matris, premultiplied sRGB compositing, boya sırası, damage, resource yaşam döngüsü (§3.2), pixel snapping (§3.4). Hit-testing renderer'da değildir.
 
 **Shell → core** ([09](language/09-engine-publish-security.md) §4):
-- `load`: `DSNPKG1` archive'ı (§7.1); `hash` yok. `bindings` sadece web sayfası `?bindings=` verdiğinde gelir; core onu henüz okumaz (MVP 2).
+- `load`: `DSNPKG1` archive'ı (§7.1); `hash` yok. `bindings` web sayfasının `?bindings=` parametresinden veya macOS shell'in `--bindings <file>` parametresinden gelir; core onu henüz okumaz (MVP 2). Native parametre yoksa bundle'daki `app.bindings.json` opsiyoneldir. Seçilen dosya okunamazsa pencere açılmadan başlangıç durur. Bütün fallback arşivleri aynı açılışın mevcut app bindings'ini alır ([09](language/09-engine-publish-security.md) §7.3); hiçbir arşiv ayrı eski bir backend bağlantısı seçmez.
 - `launch`: tarayıcının kriptografik rastgelelik kaynağından `seed`, tam environment, storage snapshot'ı, `deep-link: none`, `cursors`.
 - `input`: mouse `pointer`'ı (`down`, `move`, `up`, `cancel`, `leave`), `wheel` (`phase` `none`), `key` (mod+v'de `clipboard` alanıyla), text olayları (§6.2), `clipboard`, `select-all`.
 - `environment`: `desen::Environment` alanları (`platform.shell: web`), platform ayarları (tarayıcının açmadıkları `none`'dır ve fallback sabitleri kullanılır; [07](language/07-runtime.md) §17), `suspended`.

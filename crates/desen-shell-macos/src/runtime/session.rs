@@ -19,7 +19,7 @@ use desen_shell::host::{FrameReport, Host, HostOutput, ShellRequest};
 
 use super::Problem;
 use super::environment::{PlatformSettings, Readings, diff};
-use super::load::{Archives, Source, load};
+use super::load::{Archives, Source, load_with_bindings};
 use super::storage::{DataDir, DiskStorage, StorageWriter, StoreOp};
 use super::ticks::{TickPlanner, Wake};
 
@@ -64,14 +64,35 @@ pub struct Session {
 impl Session {
     /// Loads (09 §7.3) into a new engine that renders with the CPU renderer.
     pub fn open(t: f64, archives: Archives, data: DataDir) -> Session {
+        Self::open_with_bindings(t, archives, data, None)
+    }
+
+    /// Loads the design with the app's bindings, including fallback attempts.
+    pub fn open_with_bindings(
+        t: f64,
+        archives: Archives,
+        data: DataDir,
+        bindings: Option<Vec<u8>>,
+    ) -> Session {
         let host = Host::new(Box::new(Engine::new()), Box::new(Renderer::new()), Box::new(Renderer::new()));
-        Session::with_host(host, t, archives, data)
+        Self::with_host_with_bindings(host, t, archives, data, bindings)
     }
 
     /// Loads into `host`.
-    pub fn with_host(mut host: Host, t: f64, archives: Archives, data: DataDir) -> Session {
+    pub fn with_host(host: Host, t: f64, archives: Archives, data: DataDir) -> Session {
+        Self::with_host_with_bindings(host, t, archives, data, None)
+    }
+
+    /// Loads into a supplied host with the current app's bindings.
+    pub fn with_host_with_bindings(
+        mut host: Host,
+        t: f64,
+        archives: Archives,
+        data: DataDir,
+        bindings: Option<Vec<u8>>,
+    ) -> Session {
         let mut problems = Vec::new();
-        let source = load(&mut host, t, archives, &data, &mut problems);
+        let source = load_with_bindings(&mut host, t, archives, &data, bindings, &mut problems);
         let storage = DiskStorage::new(data.storage());
         Session {
             host,

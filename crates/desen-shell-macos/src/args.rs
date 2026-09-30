@@ -1,7 +1,7 @@
 //! The command line.
 //!
 //! ```text
-//! desen-shell-macos [--package <dir> | --archive <file>] [--data <dir>]
+//! desen-shell-macos [--package <dir> | --archive <file>] [--bindings <file>] [--data <dir>]
 //!                   [--size <width>x<height>] [--smoke [quit] [--seed <u64>]]
 //! ```
 
@@ -12,11 +12,12 @@ use std::fmt;
 use std::path::PathBuf;
 
 pub const USAGE: &str = "\
-usage: desen-shell-macos [--package <dir> | --archive <file>] [--data <dir>]
+usage: desen-shell-macos [--package <dir> | --archive <file>] [--bindings <file>] [--data <dir>]
                          [--size <width>x<height>] [--smoke [quit] [--seed <u64>]]
 
   --package <dir>    run a package folder (archived on start)
   --archive <file>   run a package archive (.dsnpkg)
+  --bindings <file>  the app's bindings.json (otherwise app.bindings.json in the bundle)
   --data <dir>       the data folder (default: ~/Library/Application Support/<app>)
   --size WxH         the window's content size in points (default: the usable
                      area of the screen it opens on, or the size the package's
@@ -70,6 +71,7 @@ pub enum SmokeEnd {
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Options {
     pub source: Option<SourceArg>,
+    pub bindings: Option<PathBuf>,
     pub data: Option<PathBuf>,
     /// The content size in points, when given.
     pub size: Option<(f64, f64)>,
@@ -126,6 +128,10 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, ArgErr
             "--data" => {
                 once(&options.data, flag)?;
                 options.data = Some(PathBuf::from(value(flag)?));
+            }
+            "--bindings" => {
+                once(&options.bindings, flag)?;
+                options.bindings = Some(PathBuf::from(value(flag)?));
             }
             "--size" => {
                 once(&options.size, flag)?;

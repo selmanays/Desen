@@ -98,6 +98,19 @@ pub fn load(
     data: &DataDir,
     problems: &mut Vec<Problem>,
 ) -> Option<Source> {
+    load_with_bindings(host, t, archives, data, None, problems)
+}
+
+/// The app's current bindings accompany every candidate archive (09 §7.3).
+/// A fallback changes the design version, never the backend connection.
+pub fn load_with_bindings(
+    host: &mut Host,
+    t: f64,
+    archives: Archives,
+    data: &DataDir,
+    bindings: Option<Vec<u8>>,
+    problems: &mut Vec<Problem>,
+) -> Option<Source> {
     let last_good = data.last_good();
     for (source, bytes) in candidates(archives, last_good.clone()) {
         let archive = match bytes.read() {
@@ -110,7 +123,11 @@ pub fn load(
         };
         let message = Message {
             t,
-            body: MessageBody::Load(Load { archive: archive.clone(), hash: None, bindings: None }),
+            body: MessageBody::Load(Load {
+                archive: archive.clone(),
+                hash: None,
+                bindings: bindings.clone(),
+            }),
         };
         match host.send(message) {
             HostOutput::Load(result) if result.ok => {

@@ -191,6 +191,17 @@ fn start(mt: MainThread, options: &Options) -> Result<(ExitCode, Option<Weak<Tra
     // The archive loads before there is a window (09 §7.3).
     let given = options.source.as_ref().and_then(|source| source.archive().map_err(|e| report(&e)).ok());
     let bundle = NSBundle::main()?;
+    let bindings_path =
+        options.bindings.clone().or_else(|| bundle.resource("app.bindings", "json").map(PathBuf::from));
+    let bindings = match bindings_path.as_ref().map(std::fs::read).transpose() {
+        Ok(bytes) => bytes,
+        Err(error) => {
+            if let Some(path) = bindings_path {
+                report(&format!("cannot read {}: {error}", path.display()));
+            }
+            return Ok((ExitCode::FAILURE, None));
+        }
+    };
     let home = std::env::var_os("HOME").map(PathBuf::from);
     let source_path = options.source.as_ref().map(|s| s.path());
     let data = match DataDir::resolve(
@@ -208,7 +219,7 @@ fn start(mt: MainThread, options: &Options) -> Result<(ExitCode, Option<Weak<Tra
     let archives = Archives { given, bundled: bundle.resource("app", "dsnpkg").map(PathBuf::from) };
     let mut clock = Clock::new();
     let frame_name = data.frame_name();
-    let mut session = Session::open(clock.now(), archives, data);
+    let mut session = Session::open_with_bindings(clock.now(), archives, data, bindings);
     // A tick never waits for the disk; without a thread for it, stored
     // values are written as they come.
     if !session.write_in_background() {
