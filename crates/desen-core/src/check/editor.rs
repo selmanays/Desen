@@ -406,26 +406,34 @@ pub(crate) fn editor_read_members(
                 .collect();
         }
         let Some(current) = read(checker, cx, value.clone()) else { return Vec::new() };
-        let names: Vec<Rc<str>> = if matches!(value.as_node(), Some(Node::Event)) {
-            match &cx.event {
-                EventTy::Fields(fields) => fields.iter().map(|(name, _)| name.clone()).collect(),
-                _ => Vec::new(),
-            }
-        } else {
-            match checker.expand(&current.ty.non_optional()) {
-                Type::Record(fields) => fields.iter().map(|field| field.name.clone()).collect(),
-                Type::Source(_) => ["value", "status", "error", "more", "reloading", "paging"]
-                    .into_iter()
-                    .map(Rc::from)
-                    .collect(),
-                Type::Handle(_) => ["id", "status", "progress", "result", "last", "error"]
-                    .into_iter()
-                    .map(Rc::from)
-                    .collect(),
-                Type::File => ["name", "type", "size", "image"].into_iter().map(Rc::from).collect(),
-                _ => return Vec::new(),
-            }
-        };
+        let names: Vec<Rc<str>> =
+            if let (Some(Node::Event), EventTy::Fields(fields)) = (value.as_node(), &cx.event) {
+                fields.iter().map(|(name, _)| name.clone()).collect()
+            } else {
+                let mut seen = BTreeSet::new();
+                let mut names = Vec::new();
+                for member in checker.members(&current.ty.non_optional()) {
+                    let fields: Vec<Rc<str>> = match checker.expand(&member) {
+                        Type::Record(fields) => fields.iter().map(|field| field.name.clone()).collect(),
+                        Type::Source(_) => ["value", "status", "error", "more", "reloading", "paging"]
+                            .into_iter()
+                            .map(Rc::from)
+                            .collect(),
+                        Type::Handle(_) => ["id", "status", "progress", "result", "last", "error"]
+                            .into_iter()
+                            .map(Rc::from)
+                            .collect(),
+                        Type::File => ["name", "type", "size", "image"].into_iter().map(Rc::from).collect(),
+                        _ => Vec::new(),
+                    };
+                    for name in fields {
+                        if seen.insert(name.clone()) {
+                            names.push(name);
+                        }
+                    }
+                }
+                names
+            };
         names
             .into_iter()
             .filter_map(|name| {
