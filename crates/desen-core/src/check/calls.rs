@@ -114,7 +114,6 @@ impl<'a> Checker<'a> {
         cx: &Cx,
         tree: bool,
     ) -> (Type, Option<usize>, bool) {
-        let missing_arguments = overloads.iter().any(|overload| args.len() < overload.min_args());
         // A lambda where no form takes a function is D2604 (05 §14.4).
         for (i, arg) in args.iter().enumerate() {
             let fits = overloads.iter().any(|o| {
@@ -122,17 +121,22 @@ impl<'a> Checker<'a> {
                     && o.param(i).is_some_and(|p| matches!(p.ty, SigType::Func { .. }))
             });
             if is_lambda(arg) && !fits {
-                self.incomplete_call |= missing_arguments;
                 self.report(
                     "D2604",
                     format!("`{what}` takes no function at this position; a lambda cannot stand here."),
                     At::Value(arg),
                 );
-                for arg in args {
-                    if !is_lambda(arg) {
-                        self.expr(arg, None, cx);
-                    }
-                }
+                let before = self.unresolved;
+                let arg_types: Vec<_> =
+                    args.iter().map(|arg| (!is_lambda(arg)).then(|| self.expr(arg, None, cx))).collect();
+                self.incomplete_call |= self.has_unfinished_overload(
+                    overloads,
+                    args,
+                    &arg_types,
+                    tree,
+                    self.unresolved != before,
+                    cx,
+                );
                 return (Type::Any, None, false);
             }
         }
@@ -179,7 +183,8 @@ impl<'a> Checker<'a> {
                 let before = self.out.len();
                 let ty = self.finish_call(overload, args, &arg_types, vars, args_unresolved, cx);
                 if self.out[before..].iter().any(crate::diag::Diagnostic::is_error) {
-                    self.incomplete_call |= missing_arguments;
+                    self.incomplete_call |=
+                        self.has_unfinished_overload(overloads, args, &arg_types, tree, args_unresolved, cx);
                 }
                 // The run chooses a form the unknown argument leaves open.
                 let chosen = others.is_empty().then_some(form);
@@ -189,12 +194,8 @@ impl<'a> Checker<'a> {
         // A complete selected overload does not become incomplete merely
         // because another overload takes more arguments. Only an unfinished
         // compatible prefix can defer the editor's surrounding result probe.
-        let unfinished = missing_arguments
-            && overloads.iter().any(|overload| {
-                args.len() < overload.min_args()
-                    && self.try_overload(overload, args, &arg_types, tree, &mut false, cx).is_some()
-            });
-        self.incomplete_call |= unfinished;
+        self.incomplete_call |=
+            self.has_unfinished_overload(overloads, args, &arg_types, tree, args_unresolved, cx);
         if lit_error {
             let names: Vec<String> = overloads
                 .iter()
@@ -234,6 +235,48 @@ impl<'a> Checker<'a> {
             }
         }
         (Type::Any, None, false)
+    }
+
+    /// Adding arguments can repair only a prefix that already checks against
+    /// the longer overload. Recovery `any` from an invalid argument is not proof.
+    #[allow(clippy::too_many_arguments)]
+    fn has_unfinished_overload(
+        &mut self,
+        overloads: &[Overload],
+        args: &[Value],
+        arg_types: &[Option<Type>],
+        tree: bool,
+        args_unresolved: bool,
+        cx: &Cx,
+    ) -> bool {
+        if !self.completion_probe {
+            return false;
+        }
+        let saved = std::mem::take(&mut self.out);
+        let quiet = std::mem::replace(&mut self.quiet, 0);
+        let unresolved = self.unresolved;
+        let incomplete = self.incomplete_call;
+        // Recheck plain expressions with their actual parameter type instead
+        // of trusting the type recovered from their first uncontextual check.
+        let unchecked = vec![None; args.len()];
+        let valid = overloads.iter().any(|overload| {
+            if args.len() >= overload.min_args() {
+                return false;
+            }
+            self.out.clear();
+            self.unresolved = unresolved;
+            self.incomplete_call = false;
+            let Some(vars) = self.try_overload(overload, args, arg_types, tree, &mut false, cx) else {
+                return false;
+            };
+            self.check_call_args(overload, args, &unchecked, vars, args_unresolved, cx);
+            !self.out.iter().any(|d| d.is_error() && d.code != "D6203")
+        });
+        self.out = saved;
+        self.quiet = quiet;
+        self.unresolved = unresolved;
+        self.incomplete_call = incomplete;
+        valid
     }
 
     /// Whether `overload` accepts the arguments; binds type variables.

@@ -251,3 +251,53 @@ fn call_parameters_constrain_partial_argument_expressions() {
         assert!(fits("round", &Type::Length, "geometry.size.width"));
     });
 }
+
+#[test]
+fn incompatible_arguments_cannot_be_repaired_by_adding_call_arguments() {
+    let (editor, draft, _) = fixture();
+    crate::check::with_editor_context(editor.document(), |types| {
+        let fits = |ty: &Type, partial: bool| {
+            crate::check::editor_result_fits(
+                types,
+                &draft.line().thing.identity(),
+                "existence.opacity",
+                &EditorScope::default(),
+                ty,
+                |value| {
+                    let operand = if partial {
+                        expr(Node::Binary { operator: BinaryOp::Sub, left: value, right: hole() })
+                    } else {
+                        value
+                    };
+                    expr(Node::Call {
+                        function: "sum".into(),
+                        args: vec![expr(Node::Unary { operator: UnaryOp::Minus, operand })],
+                    })
+                },
+            )
+        };
+        assert!(!fits(&Type::Text, false), "a concrete unary type error cannot be repaired by a selector");
+        assert!(!fits(&Type::Text, true), "an impossible partial argument cannot be repaired by a selector");
+        assert!(!fits(&Type::Number, false));
+        assert!(fits(&Type::Any, false), "an actual any argument remains permitted");
+        let fits = |ty: &Type, lambda: bool| {
+            crate::check::editor_result_fits(
+                types,
+                &draft.line().thing.identity(),
+                "existence.opacity",
+                &EditorScope::default(),
+                ty,
+                |value| {
+                    let argument = if lambda {
+                        expr(Node::Lambda { params: vec!["element".into()], body: value })
+                    } else {
+                        value
+                    };
+                    expr(Node::Call { function: "sum".into(), args: vec![argument] })
+                },
+            )
+        };
+        assert!(!fits(&Type::Number, true), "no longer sum overload takes a lambda first");
+        assert!(fits(&Type::list(Type::record([("amount".into(), Type::Number)])), false));
+    });
+}
