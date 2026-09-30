@@ -300,17 +300,19 @@ Kodların anlamı ve seviyesi [10](language/10-diagnostics.md) §6'dadır.
 - `input`: mouse `pointer`'ı (`down`, `move`, `up`, `cancel`, `leave`), `wheel` (`phase` `none`), `key` (mod+v'de `clipboard` alanıyla), text olayları (§6.2), `clipboard`, `select-all`.
 - `environment`: `desen::Environment` alanları (`platform.shell: web`), platform ayarları (tarayıcının açmadıkları `none`'dır ve fallback sabitleri kullanılır; [07](language/07-runtime.md) §17), `suspended`.
 - `tick`: vsync'te ([07](language/07-runtime.md) §2.3).
-- Gerekmeyenler: `drop`, `assist`, `back`, `deep-link`, `data`. Web shell `response`'u gönderir; core onu MVP 2'nin A4 aşamasına kadar okumaz. macOS shell trackpad pinch'ini `gesture` olarak gönderir.
+- Gerekmeyenler: `drop`, `assist`, `back`, `deep-link`, `data`. Web ve macOS shell `response`'u gönderir; core onu MVP 2'nin A4 aşamasına kadar okumaz. macOS shell trackpad pinch'ini `gesture` olarak gönderir.
 
 **Core → shell** ([09](language/09-engine-publish-security.md) §5):
 - `frame`, `inputs` (consumed), `schedule`, `diagnostics`, `load-result`.
 - Request'ler: `storage-write`, `clipboard-write`, `cursor`, `text-input`, `edit-menu` ve `edit-menu-close`. Tarayıcı native edit menüsünü istek üzerine açamaz; web shell `edit-menu`'yü yok sayar (§5.10).
 - Web shell ilettiği input'ların tarayıcı default'larını engeller; mod+v'nin keydown'ı hariç, çünkü paste içeriğini tarayıcının `paste` olayı getirir. Canvas ctrl+wheel'i tükettiği için sayfa zoom'u olmaz (§5.10).
 - `semantics`: core üretir; web shell'in onu tarayıcının accessibility ağacına bağlaması MVP dışıdır.
-- `http` ve `http-cancel`: web shell gönderir; core henüz üretmez (MVP 2 A4–A5).
+- `http` ve `http-cancel`: web ve macOS shell taşır; core henüz üretmez (MVP 2 A4–A5).
 - Gerekmeyen request'ler: `image-fetch`, `credential-*`, `clipboard-read`, `file-*`, `open-url`, `media-*`, `embed-*`, `window`, system request'leri, `request-cancel`, `storage-delete` (core language 1'de göndermez).
 
 **macOS shell:**
+- HTTP byte gövdesi `NSURLSession` ile taşınır; SSE/NDJSON cevabı ham chunk olarak gelir. `head/chunk/end/error` mevcut Session mesaj kuyruğundan core'a ulaşır. Timeout yalnız head gelene kadardır; iptal ve pencere kapanması geç callback'leri keser. URL kuralı 09 §5.4.7'dir; cache, retry ve işletim sisteminin credential deposu kullanılmaz. Cookie jar çalışma oturumuna aittir.
+- Native WebSocket, multipart/file upload ve credential deposu sonraki taşıma aşamalarındadır. Mevcut core bu binding türlerini R7302 ile reddetmeye devam eder (yukarıdaki Binding adapter bölümü). Native transport'a doğrudan gelen WebSocket/multipart isteği `network` hatasıyla sonuçlanır; eksik credential slot'u header eklemez.
 - Tuşlar ve IME `NSTextInputClient` ile gelir; pano `NSPasteboard`, cursor `NSCursor`, edit menüsü `NSMenu`'dür ([09](language/09-engine-publish-security.md) §4.4, §5.8, §5.10, §6).
 - Kareler yeniden kullanılan IOSurface'lere sadece damage'ları kopyalanarak gösterilir.
 - Saklanan değerler ayrı bir thread'de, senkronize yazılır. Aynı adrese sonradan gelen bir değişiklik kuyruktaki eskisinin yerini alır; bu yüzden bir çökme farklı adreslerin değişikliklerini gönderildikleri sırayla bırakmayabilir. Çıkışta hepsi diske yazılmış olur.

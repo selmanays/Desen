@@ -11,7 +11,7 @@ use std::fs;
 
 use desen_core::engine::Engine;
 use desen_frame::{
-    Cursor, EnvironmentValues, Input, InputKind, InputResult, Launch, Message, MessageBody,
+    Cursor, EnvironmentValues, Input, InputKind, InputResult, Launch, Message, MessageBody, Response,
     RuntimeDiagnostic, Schedule, Size,
 };
 use desen_render_cpu::Renderer;
@@ -211,6 +211,16 @@ impl Session {
         self.next_input += 1;
         self.send(t, MessageBody::Input(Input { id, kind }));
         Some(id)
+    }
+
+    /// Delivers a shell HTTP response as an ordinary core task (09 §4.6).
+    /// Before launch there is no running instance to take it.
+    pub fn response(&mut self, t: f64, response: Response) -> bool {
+        if !self.launched() {
+            return false;
+        }
+        self.send(t, MessageBody::Response(response));
+        true
     }
 
     /// Sends `tick` (09 §4.8), writes the stored values it asks for in

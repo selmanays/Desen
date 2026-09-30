@@ -15,7 +15,8 @@ use std::rc::Rc;
 use std::sync::OnceLock;
 
 use desen_frame::{
-    Cursor, EnvironmentValues, InputKind, InputResult, Insets, PastedContent, Point, Viewport,
+    Cursor, EnvironmentValues, InputKind, InputResult, Insets, NetworkFailure, PastedContent, Point,
+    Response, ResponsePart, Viewport,
 };
 use desen_shell::host::{CursorBitmap, ShellRequest};
 use desen_shell::pixels::PixelRect;
@@ -24,6 +25,7 @@ use super::appkit::{self, NSApplication, NSEvent, NSWindow};
 use super::edit::{EditMenu, MenuEvent};
 use super::ffi::{BOOL, Object, YES};
 use super::foundation::{NSDate, NSRunLoop, NSTimer, current_locale, time_zone_name};
+use super::http::HttpTransport;
 use super::objc::{
     ClassBuilder, ClassRef, Error, Id, MainThread, Message, Method, NSRect, NSSize, Sel, autoreleasepool,
     bool_of, ivar_offset, method, nil, object_type, sel, send, send_super, to_bool,
@@ -67,6 +69,7 @@ pub(super) enum Pending {
     Input(InputKind),
     Readings(Readings),
     Settings(PlatformSettings),
+    Response(Response),
 }
 
 /// Which callback ran.
@@ -119,6 +122,8 @@ struct PointerCursor {
 
 /// The Rust side of one view.
 pub struct ViewState {
+    /// Detach native callback receivers before the engine is dropped.
+    http: RefCell<Option<HttpTransport>>,
     /// `None` once the window has closed: the engine is gone.
     session: RefCell<Option<Session>>,
     clock: RefCell<Clock>,
@@ -165,6 +170,7 @@ impl ViewState {
             session: RefCell::new(Some(session)),
             clock: RefCell::new(clock),
             pending: RefCell::new(VecDeque::new()),
+            http: RefCell::new(None),
             pointer: RefCell::new(PointerTracker::new()),
             wheel: RefCell::new(WheelTracker::new()),
             magnify: RefCell::new(MagnifyTracker::new()),
@@ -299,6 +305,9 @@ impl ViewState {
                 session.set_readings(now, readings.clone());
             }
             Pending::Settings(settings) => session.set_settings(now, *settings),
+            Pending::Response(response) => {
+                session.response(now, response.clone());
+            }
         }
     }
 
@@ -669,6 +678,46 @@ fn apply_requests(state: &ViewState, requests: Vec<ShellRequest>) {
             // is for callouts.
             ShellRequest::EditMenu { position, commands, .. } => edit::request(state, position, commands),
             ShellRequest::EditMenuClose => edit::close(state),
+            ShellRequest::Http(request) => {
+                if state.http.borrow().is_none() {
+                    let transport = MainThread::get().and_then(|mt| {
+                        let view = state.view;
+                        HttpTransport::new(mt, move |response| {
+                            // The transport detaches this receiver before the view
+                            // state drops; delegate calls arrive on the main queue.
+                            // Hold the view during delivery, including nested calls.
+                            // SAFETY: the receiver is still attached to this live
+                            // main-thread view; retain lasts only for this callback.
+                            if let Some(view) = unsafe { Id::<DesenView>::retain(view.cast()) } {
+                                view.with_state(|state| {
+                                    state.deliver(Pending::Response(response));
+                                    after_messages(state);
+                                });
+                            }
+                        })
+                    });
+                    match transport {
+                        Ok(transport) => {
+                            *state.http.borrow_mut() = Some(transport);
+                        }
+                        Err(error) => {
+                            report(&format!("cannot start HTTP transport: {error}"));
+                            state.deliver(Pending::Response(Response {
+                                request: request.id,
+                                part: ResponsePart::Error { reason: NetworkFailure::Network },
+                            }));
+                        }
+                    }
+                }
+                if let Some(transport) = state.http.borrow().as_ref() {
+                    transport.start(request);
+                }
+            }
+            ShellRequest::HttpCancel { id } => {
+                if let Some(transport) = state.http.borrow().as_ref() {
+                    transport.cancel(id);
+                }
+            }
             _ => {}
         }
     }
@@ -1003,6 +1052,8 @@ extern "C" fn window_will_close(this: Id_, _cmd: Sel, _notification: Id_) {
         // it go. Then the engine goes.
         let link = state.link.borrow_mut().take();
         let timer = state.timer.borrow_mut().take();
+        let http = state.http.borrow_mut().take();
+        drop(http);
         if let Some(link) = link {
             // SAFETY: `-[CADisplayLink invalidate]` takes nothing.
             unsafe { send::<_, ()>(link.as_ptr(), sel!(c"invalidate"), ()) };

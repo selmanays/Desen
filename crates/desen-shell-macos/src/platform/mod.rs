@@ -24,6 +24,7 @@ pub mod cursor;
 pub mod edit;
 pub mod ffi;
 pub mod foundation;
+pub mod http;
 pub mod keyboard;
 pub mod menu;
 pub mod objc;

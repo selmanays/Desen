@@ -24,5 +24,9 @@ harness = false
 name = "smoke"
 harness = false
 
+[[test]]
+name = "http"
+harness = false
+
 [lints]
 workspace = true
