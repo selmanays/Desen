@@ -4,6 +4,11 @@ MVP'nin inşası sırasında yapılanların kısa kaydı. En yeni kayıt en üst
 
 ## 2026-09-30
 
+**17:47 — Trial editöründe gerçek arşiv aç/kaydet (çalışma dalı).**
+- Bütün eylemler sıradan `.dsn` tasarımıdır; genel file handle ve codec API’lerini kullanır. Check hatalı belge düzenlenir, parse hatalı dosya byte’ları korunur; aynı package’ın gerçek son parsed/saved snapshot’ı salt okunur katkı verir.
+- Sekiz pointer/metin testi 13,33 sn’de geçti; norm örnekleri, core clippy/fmt ve canonical `.dsn` kontrolü temiz. Engine davranışı eklenmedi; aynı mevcut parent engine’de çalışan yeni ürün artifact’inin kanıtıdır (prototip kararındaki ayrım).
+- Sekiz hata türüne bağımsız file_stage_review: PASS. İncelemenin bulduğu partial-open, path çakışması ve son iyi sürüm eksikleri giderildi. Canlı shell panelleri, tam entegrasyon kapısı ve H0/H4 insan kabulü bekliyor.
+
 **17:03 — Dosya map’i için genel archive codec’i (çalışma dalı).**
 - `archive-files`/`unarchive-files` mevcut DSNPKG1 codec’ini kullanır; asset/vendor/embedded byte’ları korunur. Opak dosya boş içerik sayılmaz. İçerik determinizmi ile yeni file referansının kimliği ayrı tanımlandı.
 - Final 5 çekirdek testi 0,01 sn, 2 gerçek tasarım/typed-call testi 0,17 sn; 99 norm örneği, clippy, formatter ve iki generator geçti. Aynı 7 test tam `1dfbb96` tabanında derlenerek assertion ile kırıldı.

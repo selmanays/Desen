@@ -22,10 +22,20 @@ thing editor
     $text: text = "",
     $refusal: text?,
     $diagnostics: list<desen::Diagnostic> = [],
+    $parseDiagnostics: list<desen::Diagnostic> = [],
+    $unparsedFiles: map<text | file> = {},
+    $lastParsed: map<map<text | file>> = {},
+    $saveFiles: map<text | file>?,
+    $saveIdentity: text?,
     $exported: map<text | file>?,
+    $filename: text = "",
+    $openFile: handle<list<file>>?,
+    $saveFile: handle<none>?,
   }
   state.derived: {
-    $pageLabel = $page ?? "No workspace",
+    $fileBusy = $openFile != none and $openFile.status == pending or $saveFile != none and $saveFile.status == pending,
+    $fileStatus = $fileBusy ? "File action pending" : $saveFile != none and $saveFile.status == success ? "Archive saved" : "",
+    $pageLabel = $page ?? "Initial workspace",
     $selectionLabel = $selection ?? "No selection",
     $valueInfo = $document != none and $draft != none ? value-options($document, $draft) : none,
     $keyInfo = $document != none and $keyDraft != none ? key-options($document, $keyDraft) : none,
@@ -40,15 +50,20 @@ thing editor
     set $refusal = $result.refusal,
     set $diagnostics = $result.diagnostics,
     if $result.refusal == none then [
-      set $document = $result.document,
-      set $page = $result.page,
-      set $selection = $result.selection,
-      set $query = { kind: command },
-      set $draft = none,
-      set $keyDraft = none,
-      set $inputChoice = none,
-      set $text = "",
-      set $exported = none,
+      let $before = count(keys($unparsedFiles)) == 0 ? $unparsedFiles : format-package($document).files,
+      let $after = count(keys($unparsedFiles)) == 0 ? $unparsedFiles : format-package($result.document).files,
+      let $locked = some(keys($unparsedFiles), $path -> $before[$path] != $after[$path]),
+      if $locked then set $refusal = "A file with parse errors is read-only; its original bytes were kept." else [
+        set $document = $result.document,
+        set $page = $result.page,
+        set $selection = $result.selection,
+        set $query = { kind: command },
+        set $draft = none,
+        set $keyDraft = none,
+        set $inputChoice = none,
+        set $text = "",
+        set $exported = none,
+      ],
     ],
   ]
   events.on.pick: if $document != none then [
@@ -127,6 +142,42 @@ thing editor
     },
   ]
   events.custom: [pick: { choice: desen::EditorChoice, text: text? }, apply: { command: desen::Command }]
+  network.response($openFile): if event.status == success and event.result != none then [
+    let $picked = first(event.result),
+    if $picked != none then [
+      let $files = unarchive-files($picked),
+      if $files != none then [
+        let $parsed = parse-package($files),
+        let $identity = "{$parsed.document.manifest.owner}/{$parsed.document.manifest.name}",
+        let $previous = to-map(filter(entries($lastParsed[$identity] ?? {}), $e -> $e.key in $parsed.unparsed), $e -> $e.key, $e -> $e.value),
+        let $opened = count(keys($previous)) == 0 ? $parsed.document : parse-package(merge($files, [], $previous)).document,
+        let $good = to-map(filter(entries($files), $e -> not $e.key in $parsed.unparsed), $e -> $e.key, $e -> $e.value),
+        let $checked = check($opened),
+        if $parsed.document.manifest.owner != "" and $parsed.document.manifest.name != "" then set $lastParsed = put($lastParsed, [$identity], merge($previous, [], $good)),
+        set $diagnostics = $checked.diagnostics,
+        set $parseDiagnostics = $parsed.diagnostics,
+        set $unparsedFiles = to-map(filter(entries($files), $e -> $e.key in $parsed.unparsed), $e -> $e.key, $e -> $e.value),
+        set $document = $opened,
+        set $page = none,
+        set $selection = none,
+        set $query = { kind: command },
+        set $draft = none,
+        set $keyDraft = none,
+        set $inputChoice = none,
+        set $text = "",
+        set $filename = $picked.name,
+        set $refusal = none,
+        set $exported = none,
+        set $saveFile = none,
+      ] else set $refusal = "The selected file is not a readable Desen archive.",
+    ],
+  ] else if event.status == error then set $refusal = event.error != none ? event.error.message : "The file could not be opened."
+  network.response($saveFile): if event.status == success and $saveFiles != none and $saveIdentity != none then [
+    let $parsed = parse-package($saveFiles),
+    let $previous = to-map(filter(entries($lastParsed[$saveIdentity] ?? {}), $e -> $e.key in $parsed.unparsed), $e -> $e.key, $e -> $e.value),
+    let $good = to-map(filter(entries($saveFiles), $e -> not $e.key in $parsed.unparsed), $e -> $e.key, $e -> $e.value),
+    set $lastParsed = put($lastParsed, [$saveIdentity], merge($previous, [], $good)),
+  ] else if event.status == error then set $refusal = event.error != none ? event.error.message : "The archive could not be saved."
   structure.screen: true
   structure.example: [
     {
@@ -138,7 +189,7 @@ thing editor
   thing heading
     geometry.position: relative
     geometry.size: fit
-    content.text.value: "Typed editor prototype"
+    content.text.value: "Desen editor trial"
     content.text.font: sans
     content.text.weight: 600
     content.text.size: 20
@@ -161,6 +212,73 @@ thing editor
     content.text.fill: #45566D
     content.text.wrapping: words
     content.text.overflow: visible
+
+  thing files
+    geometry.position: relative
+    geometry.size.width: fill
+    geometry.size.height: fit
+    layout.flow: horizontal
+    layout.distribution.gap: 8
+    layout.distribution.alignment: center
+    layout.distribution.justification: start
+    layout.distribution.distribution: packed
+
+    thing open
+      enabled: not $fileBusy
+      label: "Open archive"
+      events.on.press: [
+        set $refusal = none,
+        set $openFile = invoke system.file.open(multiple: false, accept: [".dsnpkg"]),
+      ]
+      structure.instance: button
+
+    thing name
+      geometry.position: relative
+      geometry.size.width: fill
+      geometry.size.height: 36
+      layout.distribution.padding.horizontal: 8
+      appearance.fill.color: #F5F7FA
+      appearance.border.width: 1
+      appearance.border.color: #687C96
+      appearance.border.style: solid
+      appearance.border.alignment: inside
+      content.text.font: sans
+      content.text.weight: 400
+      content.text.size: 14
+      content.text.alignment: start
+      content.text.vertical-alignment: center
+      content.text.fill: #172B45
+      content.text.selection.color: #0D99FF40
+      interaction.focus.focusable: auto
+      input.value: $filename
+      input.type: line
+      input.placeholder: "Archive file name"
+      input.placeholder-fill: #687C96
+      input.editable: true
+      input.readonly: $fileBusy
+      input.caret.color: #172B45
+      input.caret.width: 1
+      input.keyboard-type: default
+      accessibility.label: "Archive file name"
+
+    thing save
+      enabled: $document != none and $filename != "" and not $fileBusy
+      label: "Save archive"
+      events.on.press: if $document != none then [
+        let $formatted = format-package($document),
+        if count(keys($formatted.files)) > 0 then [
+          let $files = merge($formatted.files, [], $unparsedFiles),
+          set $saveFiles = $files,
+          set $saveIdentity = "{$document.manifest.owner}/{$document.manifest.name}",
+          let $archive = archive-files($files, $filename),
+          set $saveFile = invoke system.file.save(name: $filename, content: $archive),
+          set $refusal = none,
+        ] else [
+          set $diagnostics = check($document).diagnostics,
+          set $refusal = "This design contains a value that cannot be saved.",
+        ],
+      ]
+      structure.instance: button
 
   thing controls
     geometry.position: relative
@@ -210,8 +328,12 @@ thing editor
         set $diagnostics = concat($parsed.diagnostics, $checked.diagnostics),
         if count(filter($diagnostics, $d -> $d.severity == error)) == 0 then [
           set $document = $parsed.document,
+          set $parseDiagnostics = [],
+          set $unparsedFiles = {},
           set $page = "pages/page-1.dsn",
           set $selection = none,
+          let $basename = replace($text, "/", "-"),
+          set $filename = "{$basename}.dsnpkg",
           set $text = "",
           set $refusal = none,
         ] else set $refusal = "The package identity is invalid.",
@@ -265,7 +387,7 @@ thing editor
   thing status
     geometry.position: relative
     geometry.size: fit
-    content.text.value: $refusal ?? $queryError ?? ($expected == none ? "Choose an option." : "Expected: {$expected}")
+    content.text.value: $refusal ?? $queryError ?? ($fileStatus != "" ? $fileStatus : $expected == none ? "Choose an option." : "Expected: {$expected}")
     content.text.font: sans
     content.text.weight: 400
     content.text.size: 13
@@ -339,7 +461,7 @@ thing editor
     content.text.fill: #AC2035
     content.text.wrapping: words
     content.text.overflow: visible
-    structure.each: $diagnostics as $diagnostic, $diagnosticIndex key $diagnosticIndex
+    structure.each: concat($parseDiagnostics, $diagnostics) as $diagnostic, $diagnosticIndex key $diagnosticIndex
 
   thing export
     enabled: $document != none

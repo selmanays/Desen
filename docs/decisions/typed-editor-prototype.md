@@ -35,3 +35,28 @@ yüklemesi test düzeneğidir; prototipte aç/kaydet/Run tamamlandı kanıtı de
 İlk denemede bulunan tekrar eden tür etiketleri genel core düzeltmesi ve
 ayrı taban regresyonlarıyla ele alındı. Bu arayüz aşaması engine davranışı
 katmaz; aynı mevcut engine'e yeni `.dsn` tasarımını verir.
+
+## Dosya eylemlerinin arayüze taşınması
+
+Genel `system.file.open/save` ve `archive-files/unarchive-files` aşamalarından
+sonra açık ve kayıtlı arşiv aynı sıradan `.dsn` arayüzünde taşınır. Handle'ın
+pending/success/error/cancelled durumu gerçek shell tesliminden gelir; başarılı
+kayıt paneli açmakla varsayılmaz. Dosya adı tasarımcının girdiği metindir.
+
+08 §8.11.2 uyarınca parse edilen belge check hataları olsa da açılır. Parse
+edilmeyen dosya belgeye katkı yapmaz (05 §15.9); arayüz bu dosyanın gerçek
+byte'larını ayrı map'te tutar ve kayıtta değiştirmeden taşır. Parse diagnostic'i
+sonraki typed düzenlemelerle silinmez. Böylece bir dosyadaki syntax hatası öteki
+dosyaların düzenlenmesini engellemez ve kayıtta bozuk dosya kaybolmaz. Oturumda aynı package için gerçekten parse edilmiş veya başarıyla kaydedilmiş
+dosya snapshot’ı varsa, bozuk dosyanın salt okunur katkısı ondan gelir. Başka
+package’ın veya başarısız kaydın dosyaları son iyi sürüm sayılmaz. Unparsed
+path’e dokunan create/rename/düzenleme komutu belgeyi değiştirmeden reddedilir;
+kayıt anındaki merge yeni tasarımı sessizce ezemez.
+
+Sekiz gerçek pointer/metin senaryosu boş proje, yapısal komutlar, check hatasını
+düzeltme, parse hatalı dosyaları koruma, binary asset ile aç/kaydet/yeniden açma
+ve terminal dosya sonuçlarını sınar. Yeni iki senaryo path çakışmasını ve
+son başarılı kaydın salt okunur katkısını denetler. Yeniden açma file referans kimliklerini
+korumaz; aynı metadata ve gerçek byte'lar korunur. Arayüz hâlâ trial artifact'idir;
+H0 ve H4 tasarımcı oturumu, tam entegrasyon kapısı ve canlı native/web dosya
+panelleri ayrı kabul bekler.
