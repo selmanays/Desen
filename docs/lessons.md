@@ -2,6 +2,10 @@
 
 Yaptığım hatalardan çıkan dersler: neyi neden yanlış anladığım ve doğrusunu söyleyen kaynak. En yeni ders en üsttedir.
 
+## 2026-09-30 — Özel tür tanığı gerçek sabit değer sayıldı
+
+Eksik çağrıyı sınayan özel typed local gerçek bir sabit değer taşımıyor. Sabit gramer ve ortam kuralını bu tanığa uygulamak geçerli iç içe çağrıları gizledi; bütün D3010 tanılarını dışlamak ise optional parameter’ın default yasağını kaçırdı. Gerçek devam normal checker’dan geçmeli; özel prob yalnız sonuç olasılığını sınamalı. İç hole’un D6203’ünü dış çağrının engelleyici hatası saymak da geçerli metin dönüşümünü gizliyordu. Doğrudan prob, gerçek seçenek akışı, negatif optional/ortam kontrolleri ve bağımsız inceleme birlikte gerekir.
+
 ## 2026-09-30 — Staging girdisinin üzerine yazılabildi
 
 Çalıştırma script’inin ilk taslağı, seçilen arşiv eski çıktı klasöründeyse shell dosyalarını aynı yere kopyalayarak girdiyi ezebiliyordu. Bağımsız inceleme bu örneği buldu. Yeni editor/designed hazırlıkları taze staging kullanır; bir arşivin adı shell/wasm dosyasıyla aynı olsa da kaynak byte’ları korunur.

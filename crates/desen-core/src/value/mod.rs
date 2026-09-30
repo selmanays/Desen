@@ -858,16 +858,25 @@ mod tests {
     }
 }
 
+/// A proven representation of a function's text, used only as a checker fact.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TextDomain {
+    Json,
+    DesenSource,
+}
+
 /// A schema input facet; it neither changes the text type nor authors a value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum TextFormat {
     IsoTime,
+    ExpressionOp,
 }
 
 impl TextFormat {
     pub(crate) fn parse(name: &str) -> Option<Self> {
         match name.trim() {
             "iso-time" => Some(Self::IsoTime),
+            "expression-op" => Some(Self::ExpressionOp),
             _ => None,
         }
     }

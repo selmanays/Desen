@@ -46,12 +46,17 @@ pub(super) fn argument_hole(parameters: &crate::check::CallParameters, context: 
             SigType::Plain(ty) => plain.push(ty.clone()),
             SigType::Lit(name) => plain.push(Type::symbols([name.as_ref()])),
             SigType::Func { param, result, optional } => {
-                functions.push((param.clone(), result.clone()));
+                if !context.constant {
+                    functions.push((param.clone(), result.clone()));
+                }
                 if *optional {
                     plain.push(Type::None);
                 }
             }
         }
+    }
+    if plain.is_empty() && functions.is_empty() {
+        return None;
     }
     let (ty, hints) = if plain.contains(&Type::Any) {
         (Type::Any, Vec::new())
@@ -64,10 +69,24 @@ pub(super) fn argument_hole(parameters: &crate::check::CallParameters, context: 
             Err(_) => (Type::Any, plain),
         }
     };
+    // These formats supply private input witnesses, never a restriction or
+    // an authored value. Keep the surrounding output domain available to
+    // nested text calls; the real checker validates every complete result.
+    let mut input_formats = parameters.input_formats.clone();
+    for format in &context.input_formats {
+        if !input_formats.contains(format) {
+            input_formats.push(*format);
+        }
+    }
     Some(Hole {
         ty,
         functions,
-        input_formats: parameters.input_formats.clone(),
+        input_formats,
+        result_hints: if context.ty != Type::Any {
+            vec![context.ty.clone()]
+        } else {
+            context.result_hints.clone()
+        },
         scalar: parameters.next.iter().all(|parameter| matches!(parameter, SigType::Lit(_))),
         whole: false,
         test: false,
@@ -84,6 +103,9 @@ pub(super) fn lambda_part(
     scope: &EditorScope,
     indexed: bool,
 ) -> Option<Part> {
+    if context.constant {
+        return None;
+    }
     let (param, result) = context.functions.first()?;
     let line = &draft.state.line;
     let names = crate::check::editor_lambda_names(types, &line.thing.identity(), &line.key, scope, indexed);
@@ -107,6 +129,28 @@ pub(super) fn lambda_part(
     })
 }
 
+fn result_kind_fits(
+    params: &crate::check::CallParameters,
+    context: &Hole,
+    types: &EditorContext<'_>,
+) -> bool {
+    // A whole test may consume an optional value as a presence test. Its
+    // result kind need not be boolean; the real checker decides that rule.
+    if context.ty.is_optional() || context.test {
+        return true;
+    }
+    if let Some(expected) = context.ty.kind_class(types)
+        && !params.result_domain.is_empty()
+        && !params.result_domain.contains(&expected)
+    {
+        return false;
+    }
+    match (params.result_kind, context.ty.kind_class(types)) {
+        (Some(result), Some(expected)) => result == expected,
+        _ => true,
+    }
+}
+
 /// Search fixed compatible results before signatures whose result still
 /// depends on arguments. This order is private to completion witnesses.
 pub(super) fn complete_calls(
@@ -120,7 +164,7 @@ pub(super) fn complete_calls(
 ) -> bool {
     let fits = |result: &Type| {
         assignable(result, &context.ty, types)
-            || assignable(&result.non_optional(), &context.ty, types)
+            || *result != Type::None && assignable(&result.non_optional(), &context.ty, types)
             || context.test && result.is_optional()
     };
     // Function names do not affect this check: its inputs are the fixed
@@ -139,6 +183,12 @@ pub(super) fn complete_calls(
         .filter_map(|entry| {
             let target = Callable::Function(entry.name().to_string());
             let params = parameters(draft, types, scope, &target, &[]);
+            if !result_kind_fits(&params, context, types) {
+                return None;
+            }
+            if context.constant && !params.constant_arguments {
+                return None;
+            }
             if !params.results.iter().any(fits) {
                 return None;
             }
@@ -149,14 +199,29 @@ pub(super) fn complete_calls(
             } else {
                 2
             };
-            Some(((rank, params.extent), target, params.results))
+            let preferred = if context.result_hints.is_empty()
+                || params.fixed_results.iter().any(|result| {
+                    result != &Type::Any
+                        && context.result_hints.iter().any(|hint| {
+                            assignable(result, hint, types)
+                                || *result != Type::None && assignable(&result.non_optional(), hint, types)
+                        })
+                }) {
+                0
+            } else if params.results.contains(&Type::Any) {
+                1
+            } else {
+                2
+            };
+            Some(((preferred, rank, params.extent), target, params.results))
         })
         .collect();
     targets.sort_by_key(|(rank, _, _)| *rank);
     targets.into_iter().any(|(_, target, results)| {
         if active
-            && !context.constant
-            && !results.iter().any(|result| fits_context(result) || fits_context(&result.non_optional()))
+            && !results.iter().any(|result| {
+                fits_context(result) || *result != Type::None && fits_context(&result.non_optional())
+            })
         {
             return false;
         }
@@ -177,12 +242,56 @@ pub(super) fn complete_call(
     seen: &mut Search,
     accept: &mut dyn FnMut(Value) -> bool,
 ) -> bool {
-    let active_result = active && !context.constant;
+    if !result_kind_fits(&parameters(draft, types, scope, target, &[]), context, types) {
+        return false;
+    }
+    if context.constant {
+        let Callable::Function(function) = target else { return false };
+        if !crate::check::constant_call_form(function)
+            || !parameters(draft, types, scope, target, &[]).constant_arguments
+        {
+            return false;
+        }
+    }
+    let result_parameters = parameters(draft, types, scope, target, &[]);
+    let may_fold = !result_parameters.unfoldable;
+    let text_domain = context.constant.then_some(result_parameters.text_domain).flatten();
+    let target_result_fits = |result: &Type| {
+        result_fits_with_fold(draft, types, scope, result, |value| value, may_fold, text_domain)
+    };
+    if active
+        && context.constant
+        && !may_fold
+        && !parameters(draft, types, scope, target, &[]).results.iter().any(|result| {
+            target_result_fits(result) || *result != Type::None && target_result_fits(&result.non_optional())
+        })
+    {
+        return false;
+    }
+    let active_result = active;
     if active_result {
         let params = parameters(draft, types, scope, target, &[]);
+        if params.results.contains(&Type::Any) && params.result_kind == Some(crate::types::KindClass::Object)
+        {
+            let line = &draft.state.line;
+            if !crate::check::editor_object_result_fits(
+                types,
+                &line.thing.identity(),
+                &line.key,
+                scope,
+                |value| {
+                    let mut root = draft.state.root.clone();
+                    if let Some(active) = root.active_mut() {
+                        *active = Part::Value(value);
+                    }
+                    root.value()
+                },
+            ) {
+                return false;
+            }
+        }
         if !params.results.iter().any(|result| {
-            result_fits(draft, types, scope, result)
-                || result_fits(draft, types, scope, &result.non_optional())
+            target_result_fits(result) || *result != Type::None && target_result_fits(&result.non_optional())
         }) {
             return false;
         }
@@ -230,6 +339,35 @@ pub(super) fn complete_call(
         accept: &mut dyn FnMut(Value) -> bool,
     ) -> bool {
         if let Some((first, rest)) = remaining.split_first() {
+            // A completed prefix already supplies constructible values. Reuse
+            // them as private witnesses when the next blank argument accepts
+            // their actual expression; this never writes a draft step.
+            if let Part::Hole(hole) = first {
+                for value in args.clone() {
+                    if !expression_valid(draft, types, &value, hole, scope) {
+                        continue;
+                    }
+                    args.push(value);
+                    let accepted = walk(
+                        draft,
+                        origin,
+                        target,
+                        rest,
+                        closed,
+                        context,
+                        active_result,
+                        types,
+                        scope,
+                        seen,
+                        args,
+                        accept,
+                    );
+                    args.pop();
+                    if accepted {
+                        return true;
+                    }
+                }
+            }
             let mut inner_seen = seen.clone();
             let witness = prefix(draft, origin, args, remaining, types, scope);
             return completions(&witness, first, types, scope, &mut inner_seen, &mut |value| {
@@ -253,17 +391,32 @@ pub(super) fn complete_call(
             });
         }
         let params = parameters(draft, types, scope, target, args);
-        if active_result
-            && !params.results.iter().any(|result| {
-                result_fits(draft, types, scope, result)
-                    || result_fits(draft, types, scope, &result.non_optional())
-            })
-        {
-            return false;
+        if active_result {
+            // Argument witnessing can move the active hole inside the call.
+            // Its result belongs at the whole call's original position.
+            let result_draft = witness_part(draft, origin, Part::Hole(context.clone()));
+            let fits = |result: &Type| {
+                result_fits_with_fold(
+                    &result_draft,
+                    types,
+                    scope,
+                    result,
+                    |value| value,
+                    !params.unfoldable,
+                    context.constant.then_some(params.text_domain).flatten(),
+                )
+            };
+            if !params
+                .results
+                .iter()
+                .any(|result| fits(result) || *result != Type::None && fits(&result.non_optional()))
+            {
+                return false;
+            }
         }
         if !params.results.iter().any(|result| {
             assignable(result, &context.ty, types)
-                || assignable(&result.non_optional(), &context.ty, types)
+                || *result != Type::None && assignable(&result.non_optional(), &context.ty, types)
                 || context.test && result.is_optional()
         }) {
             return false;
@@ -281,6 +434,30 @@ pub(super) fn complete_call(
         let Some(hole) = argument_hole(&params, context) else {
             return false;
         };
+        for value in args.clone() {
+            if !expression_valid(draft, types, &value, &hole, scope) {
+                continue;
+            }
+            args.push(value);
+            let accepted = walk(
+                draft,
+                origin,
+                target,
+                &[],
+                false,
+                context,
+                active_result,
+                types,
+                scope,
+                seen,
+                args,
+                accept,
+            );
+            args.pop();
+            if accepted {
+                return true;
+            }
+        }
         let mut inner_seen = seen.clone();
         let part = Part::Hole(hole);
         let witness = prefix(draft, origin, args, std::slice::from_ref(&part), types, scope);
@@ -336,6 +513,18 @@ pub(super) fn result_fits_with(
     result: &Type,
     wrap: impl Fn(Value) -> Value,
 ) -> bool {
+    result_fits_with_fold(draft, types, scope, result, wrap, true, None)
+}
+
+pub(super) fn result_fits_with_fold(
+    draft: &ValueDraft,
+    types: &EditorContext<'_>,
+    scope: &EditorScope,
+    result: &Type,
+    wrap: impl Fn(Value) -> Value,
+    may_fold: bool,
+    text_domain: Option<crate::value::TextDomain>,
+) -> bool {
     let line = &draft.state.line;
     // Each authored form keeps its own expected type. Probe those contexts
     // as well as the whole property, whose open branches can still be `any`.
@@ -366,6 +555,8 @@ pub(super) fn result_fits_with(
             &scope,
             result,
             (&expected.ty, expected.test),
+            may_fold,
+            text_domain,
             |value| {
                 let mut part = part.clone();
                 if let Some(active) = part.active_mut() {
@@ -377,7 +568,7 @@ pub(super) fn result_fits_with(
             return false;
         }
     }
-    crate::check::editor_result_fits(types, &line.thing.identity(), &line.key, scope, result, |value| {
+    let build = |value| {
         let mut root = draft.state.root.clone();
         if let Some(active) = root.active_mut() {
             *active = Part::Value(wrap(value));
@@ -387,5 +578,19 @@ pub(super) fn result_fits_with(
             Part::Key(key) => key.expression(),
             _ => root.value(),
         }
-    })
+    };
+    if may_fold && text_domain.is_none() {
+        crate::check::editor_result_fits(types, &line.thing.identity(), &line.key, scope, result, build)
+    } else {
+        crate::check::editor_result_fits_with_fold(
+            types,
+            &line.thing.identity(),
+            &line.key,
+            scope,
+            result,
+            may_fold,
+            text_domain,
+            build,
+        )
+    }
 }

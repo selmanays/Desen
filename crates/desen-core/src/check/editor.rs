@@ -529,7 +529,7 @@ pub(crate) fn editor_expression_valid(
     key: &str,
     scope: &EditorScope,
     value: &Value,
-    expected: (&Type, bool),
+    expected: (&Type, bool, bool),
 ) -> bool {
     in_completion_scope(context, identity, key, scope, |checker, cx, _, _| {
         if expected.1 {
@@ -537,7 +537,8 @@ pub(crate) fn editor_expression_valid(
         } else {
             checker.expr(value, Some(expected.0), cx);
         }
-        !checker.out.iter().any(|d| d.is_error() && d.code != "D6203")
+        (!expected.2 || super::members::is_constant(value, true, checker.types, &checker.statics))
+            && !checker.out.iter().any(|d| d.is_error() && d.code != "D6203")
     })
     .unwrap_or(false)
 }
@@ -737,7 +738,14 @@ pub(crate) fn editor_call_parameters(
             }
             _ => return Default::default(),
         };
-        checker.call_parameters(&overloads, args, tree, cx)
+        let mut parameters = checker.call_parameters(&overloads, args, tree, cx);
+        if let Some(Node::Call { function, .. }) = call.as_node() {
+            parameters.result_domain = crate::eval::data_result_kinds(function).to_vec();
+            parameters.text_domain = crate::eval::function_text_domain(function);
+            parameters.unfoldable = crate::eval::unimplemented_function(function);
+            parameters.constant_arguments &= !crate::eval::owner_dependent_function(function);
+        }
+        parameters
     })
     .unwrap_or_default()
 }
@@ -753,6 +761,59 @@ pub(crate) fn editor_result_fits(
     result: &Type,
     build: impl FnOnce(Value) -> Value,
 ) -> bool {
+    editor_result_fits_with_fold(context, identity, key, scope, result, true, None, build)
+}
+
+/// A known unsupported function cannot supply a value to an enclosing fold.
+/// Its declared result type remains usable without such a fold.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn editor_result_fits_with_fold(
+    context: &EditorContext<'_>,
+    identity: &str,
+    key: &str,
+    scope: &EditorScope,
+    result: &Type,
+    may_fold: bool,
+    text_domain: Option<crate::value::TextDomain>,
+    build: impl FnOnce(Value) -> Value,
+) -> bool {
+    result_probe(context, identity, key, scope, result, false, may_fold, text_domain, build)
+}
+
+/// An unknown tree result is an object, without a known record shape.
+/// Only kind conflicts can disprove this conservative result domain.
+pub(crate) fn editor_object_result_fits(
+    context: &EditorContext<'_>,
+    identity: &str,
+    key: &str,
+    scope: &EditorScope,
+    build: impl FnOnce(Value) -> Value,
+) -> bool {
+    result_probe(
+        context,
+        identity,
+        key,
+        scope,
+        &Type::optional(Type::map(Type::Any)),
+        true,
+        true,
+        None,
+        build,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn result_probe(
+    context: &EditorContext<'_>,
+    identity: &str,
+    key: &str,
+    scope: &EditorScope,
+    result: &Type,
+    kind_only: bool,
+    may_fold: bool,
+    text_domain: Option<crate::value::TextDomain>,
+    build: impl FnOnce(Value) -> Value,
+) -> bool {
     // The complete property introduces its own nested scopes. Only the
     // declaration's private document and initializer position come from
     // the active hole; its lambda locals and branch facts would be doubled.
@@ -765,13 +826,15 @@ pub(crate) fn editor_result_fits(
     let mut build = Some(build);
     let mut value = None;
     in_completion_scope(context, identity, key, &property_scope, |checker, cx, model, site| {
-        let witness = result_witness(checker, cx, scope, result);
+        let witness = result_witness(checker, cx, scope, result, may_fold, text_domain);
         if let Some(build) = build.take() {
             value = Some(build(witness));
         }
         let Some(value) = &value else { return false };
         checker.incomplete_call = false;
         checker.completion_probe = true;
+        checker.constant_result_probe = true;
+        checker.result_kind_probe = kind_only;
         match scope.key_argument {
             Some(true) => {
                 checker.test(value, cx);
@@ -806,12 +869,23 @@ pub(crate) fn editor_result_fits(
         }
         // A surrounding call may still lack required arguments. Its type
         // errors are inconclusive until those arguments are authored.
-        checker.incomplete_call || !checker.out.iter().any(|d| d.is_error() && d.code != "D6203")
+        if kind_only {
+            !checker.result_kind_conflict
+        } else {
+            checker.incomplete_call || !checker.out.iter().any(|d| d.is_error() && d.code != "D6203")
+        }
     })
     .unwrap_or(true)
 }
 
-fn result_witness(checker: &mut Checker<'_>, cx: &Cx, scope: &EditorScope, result: &Type) -> Value {
+fn result_witness(
+    checker: &mut Checker<'_>,
+    cx: &Cx,
+    scope: &EditorScope,
+    result: &Type,
+    may_fold: bool,
+    text_domain: Option<crate::value::TextDomain>,
+) -> Value {
     let mut names_cx = cx.clone();
     names_cx.limits = Default::default();
     let mut n = 1;
@@ -827,7 +901,15 @@ fn result_witness(checker: &mut Checker<'_>, cx: &Cx, scope: &EditorScope, resul
         }
         n += 1;
     };
-    checker.push_local(name.clone(), result.clone(), LocalKind::Lambda, false);
+    // The type is known, but a constant fold through this local is not.
+    // Existing unresolved propagation keeps such enclosing calls conservative.
+    checker.push_local(name.clone(), result.clone(), LocalKind::Lambda, may_fold);
+    if let Some(domain) = text_domain {
+        checker.result_text_domains.push((name.clone(), domain));
+    }
+    if !may_fold {
+        checker.result_unfoldable_names.push(name.clone());
+    }
     expr(Node::Var { name })
 }
 
@@ -841,18 +923,21 @@ pub(crate) fn editor_expression_result_fits(
     scope: &EditorScope,
     result: &Type,
     expected: (&Type, bool),
+    may_fold: bool,
+    text_domain: Option<crate::value::TextDomain>,
     build: impl FnOnce(Value) -> Value,
 ) -> bool {
     let mut build = Some(build);
     let mut value = None;
     in_completion_scope(context, identity, key, scope, |checker, cx, _, _| {
-        let witness = result_witness(checker, cx, scope, result);
+        let witness = result_witness(checker, cx, scope, result, may_fold, text_domain);
         if let Some(build) = build.take() {
             value = Some(build(witness));
         }
         let Some(value) = &value else { return false };
         checker.incomplete_call = false;
         checker.completion_probe = true;
+        checker.constant_result_probe = true;
         if expected.1 {
             checker.test(value, cx);
         } else {

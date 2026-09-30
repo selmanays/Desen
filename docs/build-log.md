@@ -4,6 +4,12 @@ MVP'nin inşası sırasında yapılanların kısa kaydı. En yeni kayıt en üst
 
 ## 2026-09-30
 
+
+**23:49 — Tipli parameter, persistence ve custom event kurma (çalışma dalı).**
+- Üç bildirim mevcut değer kurucusunu kullanır; taslak atomik kalır. Required/optional/bind, payload record ve gerçek local/benzersiz persistence key kuralları checker’dan gelir. İç içe sabit çağrı tamamlanabilirliği, kapsam ve type denetimini koruyan özel sonuç probuyla düzeltilir.
+- Final 15 public kontrol 38,74 sn, 26 özel builder kontrolü 0,07 sn ve gerçek Desen tüketicisi 19,52 sn’de geçti. Normatif örnekler, clippy/fmt ve schema/katalog eşitlikleri temiz. Birebir 12 public regresyon, tüketici ve beş uyumlu özel regresyon tam `3f167e3` ürün kaynaklarında derlenerek assertion ile kırıldı. Üç public koruma kontrolü ve owner/context kontrolü iki sürümde de geçti; yeni özel API’leri sınayan dört ek kontrol için taban kırılması iddia edilmez.
+- Sekiz hata türü için bağımsız `file_stage_review` (bildirimler) ve `callable_port_review` (tamamlanabilirlik): PASS. Kanıt: yerel `declaration-values/`; [karar](decisions/value-completion-probes.md). Tam playground replay’i, toplu kapı ve insan kabulü ayrıca bekler.
+
 **22:18 — Uygulanmamış embedded capability sınırı (çalışma dalı).**
 - `structure.package` configuration key’leri ile invoked/requested handler’ları (capture/listen dahil) mevcut R7403 yükleme kapısından reddedilir. Düzenlenebilir belge, forced örnekler ve aynı adlı sıradan veri korunur; runtime spread’in mevcut R7015 kuralı ikinci kez yazılmaz.
 - Dört yeni regresyon güncel kaynakta geçti ve 8c46a2e ürün kaynaklarında derlenerek assertion ile kırıldı. İki koruma kontrolü hem tabanda hem güncel kaynakta geçti; bunlar yeni hata iddiası değildir. Normatif örnekler, clippy, format ve üretici eşitlikleri geçti.

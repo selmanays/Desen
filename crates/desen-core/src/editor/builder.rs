@@ -51,6 +51,7 @@ pub enum ValueForm {
     Text,
     Declarations,
     TypeOptional,
+    TypeBind,
     TypeList,
     TypeMap,
     TypeRecord,
@@ -87,6 +88,7 @@ impl ValueForm {
             Self::Index => "<index>",
             Self::Text => "<text template>",
             Self::TypeOptional => "<optional type>",
+            Self::TypeBind => "<bind type>",
             Self::TypeList => "<list type>",
             Self::TypeMap => "<map type>",
             Self::TypeRecord => "<record type>",
@@ -153,6 +155,7 @@ struct Hole {
     // 01 action grammar requires a record literal at this position.
     record_only: bool,
     input_formats: Vec<crate::value::TextFormat>,
+    result_hints: Vec<Type>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -535,6 +538,7 @@ impl Editor {
                             functions: Vec::new(),
                             record_only: false,
                             input_formats: Vec::new(),
+                            result_hints: Vec::new(),
                         };
                         if line.key == "structure.each" {
                             Part::Repeat(Box::new(repeats::Repeat::new(self.document(), line, context)))
@@ -765,6 +769,7 @@ fn form_part(form: ValueForm, hole: &Hole, types: &EditorContext<'_>) -> Option<
                 functions: Vec::new(),
                 record_only: false,
                 input_formats: Vec::new(),
+                result_hints: Vec::new(),
             })),
             then: Box::new(Part::Hole(child.clone())),
             otherwise: Box::new(Part::Hole(child)),
@@ -1167,32 +1172,41 @@ fn offered_choices(
     out
 }
 
-/// Try whole continuations with simple witnesses before introducing calls
-/// in implicit holes. Both passes use the same checker and offered choices.
+/// Try shallow implicit-call continuations first, then deepen only branches
+/// that were deferred. Every depth uses the same checker and offered choices.
 #[derive(Clone, Default)]
 struct Search {
     types: Vec<Type>,
     implicit_calls: bool,
+    call_depth: usize,
+    call_limit: usize,
+    deferred: Rc<std::cell::Cell<bool>>,
 }
 
 impl Search {
     fn fresh(&self) -> Self {
-        Self { types: Vec::new(), implicit_calls: self.implicit_calls }
+        Self { types: Vec::new(), ..self.clone() }
     }
 }
 
 fn has_completion(editor: &Editor, draft: &ValueDraft, types: &EditorContext<'_>) -> bool {
-    [false, true].into_iter().any(|implicit_calls| {
-        let mut search = Search { implicit_calls, types: Vec::new() };
-        completions(draft, &draft.state.root, types, &initial_scope(draft), &mut search, &mut |value| {
-            if draft.state.key {
-                return matches!(value, Value::Text(ref key) if key::valid(editor, draft, key));
-            }
-            let value = crate::syntax::normal::normalize_value(&value);
-            locally_valid(editor, draft, &value)
-                && editor.offered(&Command::Set(draft.state.line.clone(), value))
-        })
-    })
+    let mut limit = 0;
+    loop {
+        let mut search = Search { implicit_calls: limit > 0, call_limit: limit, ..Search::default() };
+        let accepted =
+            completions(draft, &draft.state.root, types, &initial_scope(draft), &mut search, &mut |value| {
+                if draft.state.key {
+                    return matches!(value, Value::Text(ref key) if key::valid(editor, draft, key));
+                }
+                let value = crate::syntax::normal::normalize_value(&value);
+                locally_valid(editor, draft, &value)
+                    && editor.offered(&Command::Set(draft.state.line.clone(), value))
+            });
+        if accepted || !search.deferred.get() {
+            return accepted;
+        }
+        limit += 1;
+    }
 }
 
 fn locally_valid(editor: &Editor, draft: &ValueDraft, value: &Value) -> bool {
@@ -1393,18 +1407,32 @@ fn completions(
                     }
                 }
             }
-            for form in [ValueForm::Symbol, ValueForm::List, ValueForm::Record, ValueForm::Call] {
-                if form == ValueForm::Call && !seen.implicit_calls {
+            let forms = if hole.ty == Type::Any && !hole.result_hints.is_empty() {
+                [ValueForm::Symbol, ValueForm::Call, ValueForm::Record, ValueForm::List]
+            } else {
+                [ValueForm::Symbol, ValueForm::Record, ValueForm::List, ValueForm::Call]
+            };
+            for form in forms {
+                let Some(next) = form_part(form, hole, types) else { continue };
+                let call = form == ValueForm::Call;
+                if call && (!seen.implicit_calls || seen.call_depth >= seen.call_limit) {
+                    seen.deferred.set(true);
                     continue;
                 }
-                let Some(next) = form_part(form, hole, types) else { continue };
                 let mut witness = draft.clone();
                 if draft.state.root.active() == Some(part)
                     && let Some(active) = Rc::make_mut(&mut witness.state).root.active_mut()
                 {
                     *active = next.clone();
                 }
-                if completions(&witness, &next, types, guards, seen, accept) {
+                if call {
+                    seen.call_depth += 1;
+                }
+                let accepted = completions(&witness, &next, types, guards, seen, accept);
+                if call {
+                    seen.call_depth -= 1;
+                }
+                if accepted {
                     seen.types.pop();
                     return true;
                 }
@@ -1607,6 +1635,7 @@ fn action_target(form: ActionForm, read: &EditorRead, types: &EditorContext<'_>)
                 functions: Vec::new(),
                 record_only: false,
                 input_formats: Vec::new(),
+                result_hints: Vec::new(),
             })),
         },
         None => Part::Value(form.value(read.value.clone(), Value::None)),
@@ -1632,6 +1661,7 @@ fn thing_id_part(context: Hole) -> Part {
             functions: Vec::new(),
             record_only: false,
             input_formats: Vec::new(),
+            result_hints: Vec::new(),
         })),
         context,
     }
@@ -2052,7 +2082,7 @@ fn expression_valid(
         &line.key,
         guards,
         value,
-        (&context.ty, context.test),
+        (&context.ty, context.test, context.constant),
     )
 }
 
@@ -2074,6 +2104,13 @@ fn input_samples(
     types: &EditorContext<'_>,
 ) -> Vec<Value> {
     let mut values = facet::samples(input);
+    if let Some(Part::Declarations(declarations)) = draft.state.root.active() {
+        for value in declarations.input_samples(draft, input) {
+            if facet::fits(input.kind, &value) && !values.contains(&value) {
+                values.push(value);
+            }
+        }
+    }
     let hole = hole.or_else(|| match draft.state.root.active() {
         Some(Part::Hole(hole)) => Some(hole),
         _ => None,
@@ -2083,7 +2120,7 @@ fn input_samples(
             for format in &hole.input_formats {
                 let value = Value::text(&crate::eval::input_format_witness(*format));
                 if !values.contains(&value) {
-                    values.push(value);
+                    values.insert(0, value);
                 }
             }
         }

@@ -99,6 +99,13 @@ impl Checker<'_> {
     /// Reports `got` where `expected` is required; returns the type the
     /// value has at that position.
     pub fn fit(&mut self, got: &Type, expected: &Type, at: &Value) -> Type {
+        if self.result_kind_probe
+            && let (Some(got), Some(expected)) =
+                (got.non_optional().kind_class(self.types), expected.kind_class(self.types))
+            && got != expected
+        {
+            self.result_kind_conflict = true;
+        }
         if self.assignable(got, expected) {
             return got.clone();
         }
@@ -482,10 +489,12 @@ impl Checker<'_> {
     pub fn fits(&mut self, value: &Value, ty: &Type, cx: &Cx) -> bool {
         let saved = std::mem::take(&mut self.out);
         let quiet = std::mem::replace(&mut self.quiet, 0);
+        let kind_conflict = self.result_kind_conflict;
         self.expr(value, Some(ty), cx);
         let ok = !self.out.iter().any(|d| d.is_error());
         self.out = saved;
         self.quiet = quiet;
+        self.result_kind_conflict = kind_conflict;
         ok
     }
 

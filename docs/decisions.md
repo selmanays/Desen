@@ -66,3 +66,5 @@ Adım adım akışlar: [flows.md](flows.md).
 - [Dosya map’i ve package archive codec’i](decisions/file-map-archive-codec.md)
 
 - [Embedded capability sınırı](decisions/embedded-capability-refusal.md): sub-engine üreticisi olmayan kullanımın açık R7403 reddi.
+
+- [Sabit değerlerin sonuç probu](decisions/value-completion-probes.md): tür kanıtını gerçek constant fold ve yapısal geçerlilikten ayırmak; ağaç sonuçlarında somut alan uydurmamak.

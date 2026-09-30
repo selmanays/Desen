@@ -57,6 +57,14 @@ pub(crate) fn is_constant(
     })
 }
 
+/// Whether any literal arguments can meet the call's constant grammar.
+/// Argument-dependent environment requirements still need the actual values.
+pub(crate) fn constant_call_form(function: &str) -> bool {
+    constant_form(&Value::expr(Node::Call { function: function.into(), args: Vec::new() }), true, &|_, _| {
+        true
+    })
+}
+
 /// The constant grammar is independent of argument-dependent environment
 /// needs. An example must first meet this grammar before its values are typed.
 fn constant_form(value: &Value, calls: bool, accept_call: &impl Fn(&SchemaEntry, &Value) -> bool) -> bool {
@@ -804,18 +812,18 @@ impl Checker<'_> {
                 }
             }
             "structure.example" => {
-                if !constant_form(value, true, &|_, _| true) {
+                if !self.constant_result_probe && !constant_form(value, true, &|_, _| true) {
                     self.report("D2110", "`structure.example` holds constants only.", At::Value(value));
                     return;
                 }
                 // Record the actual call forms before judging their environment needs.
                 self.example(value, site);
-                if !is_constant(value, true, self.types, &self.statics) {
+                if !self.constant_result_probe && !is_constant(value, true, self.types, &self.statics) {
                     self.report("D2110", "`structure.example` holds constants only.", At::Value(value));
                 }
             }
             _ => {
-                if !is_constant(value, false, self.types, &self.statics) {
+                if !self.constant_result_probe && !is_constant(value, false, self.types, &self.statics) {
                     self.report(
                         "D2110",
                         format!("The static leaf `{}` takes a constant.", entry.path),
@@ -1166,7 +1174,8 @@ impl Checker<'_> {
                             format!("The optional parameter `${name}` has no default; it starts as `none`."),
                             at,
                         );
-                    } else if !is_constant(v, true, self.types, &self.statics) {
+                    } else if !self.constant_result_probe && !is_constant(v, true, self.types, &self.statics)
+                    {
                         self.report(
                             "D3010",
                             format!("The default of `${name}` is a constant."),

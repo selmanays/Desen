@@ -245,6 +245,7 @@ fn child(ty: Type) -> Hole {
         functions: Vec::new(),
         record_only: false,
         input_formats: Vec::new(),
+        result_hints: Vec::new(),
         hints: Vec::new(),
     }
 }

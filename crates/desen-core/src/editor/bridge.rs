@@ -239,6 +239,7 @@ fn choice_value(choice: &Choice) -> Value {
                 Value::text(match f {
                     ValueForm::Symbol => "symbol",
                     ValueForm::TypeOptional => "type-optional",
+                    ValueForm::TypeBind => "type-bind",
                     ValueForm::TypeList => "type-list",
                     ValueForm::TypeMap => "type-map",
                     ValueForm::TypeRecord => "type-record",

@@ -31,6 +31,7 @@ mod shortcut;
 mod text;
 mod time;
 
+pub(crate) use data::data_result_kinds;
 pub use document::diagnostic_value;
 pub(crate) use text::{hex_color, is_symbol};
 pub(crate) use time::{iso_text, parse_iso};
@@ -223,8 +224,28 @@ fn function(name: &str) -> String {
 /// not written as `utc` may be `local`). Loading rejects a package with
 /// such a call (`compile::support`); the call fails with the same R7403
 /// (`EvalError::not_implemented`).
+/// Serialization produces JSON text for every successful input value.
+/// A surrounding transform need not preserve that representation.
+pub(crate) fn function_text_domain(name: &str) -> Option<crate::value::TextDomain> {
+    match name {
+        "format-json" => Some(crate::value::TextDomain::Json),
+        "format-expr" | "format-value" => Some(crate::value::TextDomain::DesenSource),
+        _ => None,
+    }
+}
+
+/// A successful shortcut formatter always reads its owner and platform.
+/// Constant evaluation has neither; invalid arguments can only fail.
+pub(crate) fn owner_dependent_function(name: &str) -> bool {
+    name == "format-shortcut"
+}
+
+pub(crate) fn unimplemented_function(name: &str) -> bool {
+    UNIMPLEMENTED.contains(&name)
+}
+
 pub fn unimplemented_call(name: &str, args: &[Value]) -> Option<String> {
-    if UNIMPLEMENTED.contains(&name) {
+    if unimplemented_function(name) {
         return Some(function(name));
     }
     let second = args.get(1);
@@ -381,5 +402,6 @@ fn tree_nodes(root: &Value) -> u64 {
 pub(crate) fn input_format_witness(format: crate::value::TextFormat) -> String {
     match format {
         crate::value::TextFormat::IsoTime => time::iso_text(0.0),
+        crate::value::TextFormat::ExpressionOp => crate::syntax::node::Node::Hole.op().to_string(),
     }
 }

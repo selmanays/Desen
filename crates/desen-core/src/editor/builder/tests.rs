@@ -560,3 +560,285 @@ fn container_list_shapes_keep_the_selected_item_type() {
         assert_eq!(draft.expected_type(), Some(&Type::Text));
     });
 }
+
+#[test]
+fn constant_call_completion_uses_the_checkers_constant_grammar() {
+    let (editor, draft, mut context) = fixture();
+    context.constant = true;
+    context.ty = Type::Time;
+    crate::check::with_editor_context(editor.document(), |types| {
+        assert!(!complete_call(
+            &draft,
+            &Callable::Function("now".into()),
+            &[],
+            false,
+            &context,
+            false,
+            types,
+            &EditorScope::default(),
+            &mut Search::default(),
+            &mut |_| true,
+        ));
+    });
+}
+
+#[test]
+fn constant_call_completion_rejects_required_lambdas_but_keeps_omission() {
+    let (editor, draft, mut context) = fixture();
+    context.constant = true;
+    context.ty = Type::Any;
+    crate::check::with_editor_context(editor.document(), |types| {
+        let call = |name: &str| {
+            complete_call(
+                &draft,
+                &Callable::Function(name.into()),
+                &[],
+                false,
+                &context,
+                false,
+                types,
+                &EditorScope::default(),
+                &mut Search::default(),
+                &mut |_| true,
+            )
+        };
+        assert!(!call("find"), "a required lambda cannot be a constant argument");
+        assert!(call("sum"), "an optional selector can remain omitted");
+    });
+}
+
+#[test]
+fn constant_initializer_result_probe_checks_types_without_asserting_a_constant_value() {
+    let (editor, draft, _) = fixture();
+    crate::check::with_editor_context(editor.document(), |types| {
+        let line = draft.line();
+        let fits = |ty: &Type| {
+            crate::check::editor_result_fits(
+                types,
+                &line.thing.identity(),
+                "structure.parameters",
+                &EditorScope::default(),
+                ty,
+                |value| {
+                    expr(Node::Declarations {
+                        entries: vec![crate::syntax::node::DeclEntry {
+                            name: "start".into(),
+                            ty: Some(expr(Node::TBuiltin { name: "time".into(), args: Vec::new() })),
+                            value: Some(value),
+                            key: None,
+                        }],
+                    })
+                },
+            )
+        };
+        assert!(fits(&Type::Time));
+        assert!(!fits(&Type::Number));
+    });
+    let value = crate::syntax::parse_value("structure.parameters", "{ $start: time = now() }").unwrap();
+    let line = LineRef::new(&draft.line().thing, "structure.parameters");
+    assert!(!editor.offered(&Command::Set(line, value)), "real defaults still require a constant");
+}
+
+#[test]
+fn unbound_tree_result_domain_preserves_its_object_kind_without_a_concrete_record() {
+    let (editor, draft, _) = fixture();
+    crate::check::with_editor_context(editor.document(), |types| {
+        for name in ["tree-insert", "tree-flatten", "tree-find"] {
+            let params =
+                parameters(&draft, types, &EditorScope::default(), &Callable::Function(name.into()), &[]);
+            assert!(!params.results.is_empty(), "{name}");
+            assert_eq!(
+                params.result_kind,
+                Some(if name == "tree-flatten" {
+                    crate::types::KindClass::List
+                } else {
+                    crate::types::KindClass::Object
+                }),
+                "{name}"
+            );
+            if name == "tree-insert" {
+                assert!(params.results.contains(&Type::Any), "the concrete R remains unbound");
+            }
+        }
+    });
+}
+
+#[test]
+fn constant_result_probe_keeps_fold_narrowing_and_rejects_optional_parameter_defaults() {
+    let (editor, draft, _) = fixture();
+    crate::check::with_editor_context(editor.document(), |types| {
+        let line = draft.line();
+        let fits = |optional: bool| {
+            crate::check::editor_result_fits(
+                types,
+                &line.thing.identity(),
+                "structure.parameters",
+                &EditorScope::default(),
+                &Type::Number,
+                |value| {
+                    let ty = expr(Node::TBuiltin { name: "number".into(), args: Vec::new() });
+                    expr(Node::Declarations {
+                        entries: vec![crate::syntax::node::DeclEntry {
+                            name: "amount".into(),
+                            ty: Some(if optional { expr(Node::TOptional { ty }) } else { ty }),
+                            value: Some(expr(Node::Call {
+                                function: "first".into(),
+                                args: vec![Value::list(vec![value])],
+                            })),
+                            key: None,
+                        }],
+                    })
+                },
+            )
+        };
+        assert!(fits(false), "first([sqrt(1)]) can fold to a present number");
+        assert!(!fits(true), "an optional parameter cannot have a default");
+    });
+    let value =
+        crate::syntax::parse_value("structure.parameters", "{ $amount: number = first([sqrt(1)]) }").unwrap();
+    let editor = editor
+        .apply(&Command::Set(LineRef::new(&draft.line().thing, "structure.screen"), Value::Boolean(true)))
+        .unwrap();
+    let result =
+        editor.judge(&Command::Set(LineRef::new(&draft.line().thing, "structure.parameters"), value));
+    assert!(result.is_ok(), "{result:#?}");
+}
+
+#[test]
+fn absent_call_results_do_not_search_for_an_inhabitant_of_never() {
+    let (editor, draft, mut context) = fixture();
+    context.constant = true;
+    context.ty = Type::Expr;
+    crate::check::with_editor_context(editor.document(), |types| {
+        let mut search = Search::default();
+        assert!(!complete_call(
+            &draft,
+            &Callable::Function("put".into()),
+            &[Part::Value(Value::None)],
+            false,
+            &context,
+            false,
+            types,
+            &EditorScope::default(),
+            &mut search,
+            &mut |_| true,
+        ));
+        assert!(
+            !search.deferred.get(),
+            "a known absent result cannot become an expression at a greater call depth"
+        );
+    });
+}
+
+#[test]
+fn object_result_probe_discards_failed_overload_trials() {
+    let (editor, draft, _) = fixture();
+    crate::check::with_editor_context(editor.document(), |types| {
+        let line = draft.line();
+        assert!(crate::check::editor_object_result_fits(
+            types,
+            &line.thing.identity(),
+            &line.key,
+            &EditorScope::default(),
+            |value| expr(Node::Call {
+                function: "index-of".into(),
+                args: vec![Value::list(vec![value.clone()]), value],
+            })
+        ));
+    });
+}
+
+#[test]
+fn constant_call_prefix_can_reuse_its_completed_argument_as_a_witness() {
+    let (editor, draft, mut context) = fixture();
+    context.constant = true;
+    context.ty = Type::Time;
+    crate::check::with_editor_context(editor.document(), |types| {
+        let source = crate::syntax::parse_value("state.local", "time(\"2026-01-01\")").unwrap();
+        assert!(complete_call(
+            &draft,
+            &Callable::Function("put".into()),
+            &[Part::Value(source), Part::Value(Value::list(Vec::new()))],
+            false,
+            &context,
+            false,
+            types,
+            &EditorScope::default(),
+            &mut Search::default(),
+            &mut |_| true
+        ));
+    });
+}
+
+#[test]
+fn constant_call_completion_rejects_owner_context() {
+    let (editor, draft, mut context) = fixture();
+    context.constant = true;
+    context.ty = Type::Text;
+    crate::check::with_editor_context(editor.document(), |types| {
+        assert!(!complete_call(
+            &draft,
+            &Callable::Function("format-shortcut".into()),
+            &[Part::Value(Value::text("A"))],
+            true,
+            &context,
+            false,
+            types,
+            &EditorScope::default(),
+            &mut Search::default(),
+            &mut |_| true,
+        ));
+        assert!(
+            complete_call(
+                &draft,
+                &Callable::Function("lower".into()),
+                &[Part::Value(Value::text("A"))],
+                true,
+                &context,
+                false,
+                types,
+                &EditorScope::default(),
+                &mut Search::default(),
+                &mut |_| true,
+            ),
+            "the declared result of an unsupported pure function remains Text"
+        );
+    });
+}
+
+#[test]
+fn serialized_result_probes_keep_transforms_and_constant_value_availability_separate() {
+    let (editor, draft, _) = fixture();
+    crate::check::with_editor_context(editor.document(), |types| {
+        let line = draft.line();
+        let probe = |may_fold, domain, transform| {
+            crate::check::editor_expression_result_fits(
+                types,
+                &line.thing.identity(),
+                &line.key,
+                &EditorScope::default(),
+                &Type::Text,
+                (&Type::Time, false),
+                may_fold,
+                domain,
+                |value| {
+                    expr(Node::Call {
+                        function: "time".into(),
+                        args: vec![if transform {
+                            expr(Node::Call { function: "replace".into(), args: vec![value, hole(), hole()] })
+                        } else {
+                            value
+                        }],
+                    })
+                },
+            )
+        };
+        assert!(probe(true, None, false));
+        for domain in [crate::value::TextDomain::Json, crate::value::TextDomain::DesenSource] {
+            assert!(!probe(true, Some(domain), false));
+            assert!(probe(true, Some(domain), true), "a transform can produce different text");
+        }
+        assert!(!probe(false, None, true), "another hole cannot make an unavailable result foldable");
+        assert!(probe(true, None, true));
+    });
+}

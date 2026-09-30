@@ -699,7 +699,7 @@ Kaynak: [Şema 04](language/schema/04-state-logic-data.md). Bu dalın bütün ka
 | &emsp;&emsp;&emsp;`logic.functions.document.escape-identity` | `function`<br>`(part: text) → text` | Fonksiyon — İfade kurucusu; tipli argüman alanları | Seçenek: `call` |
 | &emsp;&emsp;&emsp;`logic.functions.document.parse-expr` | `function`<br>`(source: text) → { value: any, diagnostics: list<desen::Diagnostic> }` | Fonksiyon — İfade kurucusu; tipli argüman alanları | Seçenek: `call` |
 | &emsp;&emsp;&emsp;`logic.functions.document.format-expr` | `function`<br>`(value: any) → text` | Fonksiyon — İfade kurucusu; tipli argüman alanları | Seçenek: `call` |
-| &emsp;&emsp;&emsp;`logic.functions.document.expr` | `function`<br>`(op: text, fields: map<any>) → expr` | Fonksiyon — İfade kurucusu; tipli argüman alanları | Seçenek: `call` |
+| &emsp;&emsp;&emsp;`logic.functions.document.expr` | `function`<br>`(op: text, fields: map<any>) → expr` | Fonksiyon — İfade kurucusu; tipli argüman alanları | Seçenek: `call; op: text format expression-op` |
 | &emsp;&emsp;&emsp;`logic.functions.document.parse-value` | `function`<br>`(key: text, source: text) → { value: any, diagnostics: list<desen::Diagnostic> }` | Fonksiyon — İfade kurucusu; tipli argüman alanları | Seçenek: `call` |
 | &emsp;&emsp;&emsp;`logic.functions.document.format-value` | `function`<br>`(key: text, value: any, inline: boolean) → text` | Fonksiyon — İfade kurucusu; tipli argüman alanları | Seçenek: `call` |
 | &emsp;&emsp;&emsp;`logic.functions.document.parse-key` | `function`<br>`(source: text) → { key: text, diagnostics: list<desen::Diagnostic> }` | Fonksiyon — İfade kurucusu; tipli argüman alanları | Seçenek: `call` |

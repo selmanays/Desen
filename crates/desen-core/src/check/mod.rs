@@ -62,14 +62,14 @@ pub(crate) use editor::{
     editor_action_valid, editor_call_parameters, editor_emissions, editor_expression_result_fits,
     editor_expression_valid, editor_filter_type, editor_index_types, editor_infer, editor_interpolation_type,
     editor_invocations, editor_key_names, editor_lambda_names, editor_line_allowed,
-    editor_local_type_allowed, editor_match_patterns_valid, editor_read_members, editor_read_roots,
-    editor_reads_for, editor_reload_sources, editor_repeat_key_type, editor_repeat_source,
-    editor_request_results, editor_result_fits, editor_write_targets, editor_write_value_valid,
-    with_editor_context,
+    editor_local_type_allowed, editor_match_patterns_valid, editor_object_result_fits, editor_read_members,
+    editor_read_roots, editor_reads_for, editor_reload_sources, editor_repeat_key_type, editor_repeat_source,
+    editor_request_results, editor_result_fits, editor_result_fits_with_fold, editor_write_targets,
+    editor_write_value_valid, with_editor_context,
 };
 pub use env::{PackageTypes, engine_types};
 pub(crate) use members::plain_type as property_type;
-pub(crate) use members::{list_items, record_entries, valid_filter_arguments};
+pub(crate) use members::{constant_call_form, list_items, record_entries, valid_filter_arguments};
 pub(crate) use package::required_engine;
 pub use package::{check_files, check_folder, package_types, type_package};
 pub use typing::{EachKey, Typing};
@@ -369,6 +369,14 @@ pub(crate) struct Checker<'a> {
     /// Result probes constrain unresolved arithmetic operands by the
     /// surrounding expected type; ordinary source diagnostics do not.
     pub completion_probe: bool,
+    /// A private result-type local has no constant value to evaluate.
+    pub constant_result_probe: bool,
+    /// A kind-only probe cannot establish the fields of an unknown type.
+    pub result_kind_probe: bool,
+    pub result_kind_conflict: bool,
+    /// Representation facts of private result locals; never source values.
+    pub result_text_domains: Vec<(Rc<str>, crate::value::TextDomain)>,
+    pub result_unfoldable_names: Vec<Rc<str>>,
     /// Possible partial results replayed through the ordinary expression walk.
     pub completion_results: Option<CompletionResults>,
     /// What `typing` records for the runtime, when it is the walk.
@@ -403,6 +411,11 @@ impl<'a> Checker<'a> {
             unresolved: 0,
             incomplete_call: false,
             completion_probe: false,
+            constant_result_probe: false,
+            result_kind_probe: false,
+            result_kind_conflict: false,
+            result_text_domains: Vec::new(),
+            result_unfoldable_names: Vec::new(),
             completion_results: None,
             typing: None,
             statics: Statics::default(),

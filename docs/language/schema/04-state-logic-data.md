@@ -184,7 +184,7 @@ Bu dosya ontology'nin 11 STATE, 12 LOGIC, 13 EVENTS, 14 ACTIONS, 15 DATA, 16 NET
 | `logic.functions.document.escape-identity` | function | → [L05] | — | call | Escapes one part of a document identity. |
 | `logic.functions.document.parse-expr` | function | → [L05] | — | call | Parses a single expression. |
 | `logic.functions.document.format-expr` | function | → [L05] | — | call | Writes a single expression. |
-| `logic.functions.document.expr` | function | → [L05] | — | call | Builds a single expression node. |
+| `logic.functions.document.expr` | function | → [L05] | — | call; op: text format expression-op | Builds a single expression node. |
 | `logic.functions.document.parse-value` | function | → [L05] | — | call | Parses a single member value as a line with the given key would read it. |
 | `logic.functions.document.format-value` | function | → [L05] | — | call | Writes a single member value for a given key. |
 | `logic.functions.document.parse-key` | function | → [L05] | — | call | Parses a key into canonical key text. |

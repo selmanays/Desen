@@ -19214,7 +19214,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         permission: None,
         env: false,
         syntax: None,
-        options: "call",
+        options: "call; op: text format expression-op",
         tokens: false,
         since: "1.0",
         order: 22,

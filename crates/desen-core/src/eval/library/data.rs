@@ -22,6 +22,16 @@ use crate::eval::select::{self, CHILDREN, list_position, with_key};
 use crate::types::{Field, Type, TypeEnv};
 use crate::value::{Record, Value};
 
+/// Successful record merging preserves the containing root's kind. A scalar
+/// has no record datapath; this domain describes results, not argument types.
+pub(crate) fn data_result_kinds(function: &str) -> &'static [crate::types::KindClass] {
+    use crate::types::KindClass::{Expr, List, Object};
+    match function {
+        "merge" => &[Object, List, Expr],
+        _ => &[],
+    }
+}
+
 fn missing_path() -> EvalError {
     EvalError::new("R7002", "The datapath names nothing to write to.")
 }

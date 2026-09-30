@@ -19,7 +19,16 @@ use crate::value::Value;
 pub(crate) struct CallParameters {
     pub next: Vec<SigType>,
     pub input_formats: Vec<crate::value::TextFormat>,
+    pub constant_arguments: bool,
     pub results: Vec<Type>,
+    /// A shared result kind known before generic arguments bind its type.
+    pub result_kind: Option<crate::types::KindClass>,
+    /// Semantic result kinds when a generic signature alone is broader.
+    /// Empty means the function has no additional domain restriction.
+    pub result_domain: Vec<crate::types::KindClass>,
+    /// This build cannot evaluate any call of the function.
+    pub unfoldable: bool,
+    pub text_domain: Option<crate::value::TextDomain>,
     /// Results that no longer depend on an unbound signature variable.
     pub fixed_results: Vec<Type>,
     pub finish: bool,
@@ -33,6 +42,27 @@ struct Vars {
     map: BTreeMap<String, Type>,
     /// A tree function: `R` is the root type and `N` its node type.
     tree: bool,
+}
+
+/// Private result witnesses are unique lexical locals. A call depending on
+/// one that cannot be evaluated cannot acquire a constant value from another
+/// unresolved argument. This fact never appears in source checking.
+fn contains_result_name(value: &Value, names: &[Rc<str>]) -> bool {
+    match value {
+        Value::List(items) => items.iter().any(|value| contains_result_name(value, names)),
+        Value::Record(record) => record.iter().any(|(_, value)| contains_result_name(value, names)),
+        Value::Expr(node) => {
+            if let Node::Var { name } = &**node {
+                return names.contains(name);
+            }
+            let mut found = false;
+            crate::syntax::normal::for_each_child(node, &mut |value| {
+                found |= contains_result_name(value, names);
+            });
+            found
+        }
+        _ => false,
+    }
 }
 
 fn is_lambda(value: &Value) -> bool {
@@ -71,17 +101,36 @@ impl<'a> Checker<'a> {
         }
         let Some(overloads) = entry.ty.and_then(super::sig::signatures) else { return Type::Any };
         let tree = entry.path.starts_with("logic.functions.data.tree-");
-        let errors = self.out.iter().filter(|d| d.is_error()).count();
+        let ignore_holes = self.constant_result_probe;
+        let blocking_error = |diagnostic: &&crate::diag::Diagnostic| {
+            diagnostic.is_error() && !(ignore_holes && diagnostic.code == "D6203")
+        };
+        let errors = self.out.iter().filter(blocking_error).count();
+        let unresolved = self.unresolved;
         let (ty, form, unknown) = self.overloads_with(at, function, &overloads, args, expected, cx, tree);
         self.record_call(at, form.map(|form| CallStatics { form, result: ty.clone() }));
         if unknown {
             return Type::Any;
         }
         // Only a well-typed call is evaluated.
-        if self.quiet == 0 && self.out.iter().filter(|d| d.is_error()).count() > errors {
+        if self.quiet == 0 && self.out.iter().filter(blocking_error).count() > errors {
             return ty;
         }
-        self.constant_call(at, function, args, ty)
+        let result = self.constant_call(at, function, args, ty);
+        // The private typed local has no value for folding. A completed
+        // constant call may have the present result (05 §14.8), so retain
+        // that possibility when checking a non-optional expected type.
+        // Actual source and the final continuation still use the real fold.
+        if self.constant_result_probe
+            && self.unresolved != unresolved
+            && !args.iter().any(|value| contains_result_name(value, &self.result_unfoldable_names))
+            && result != Type::None
+            && result.is_optional()
+            && expected.is_some_and(|ty| !ty.is_optional())
+        {
+            return result.non_optional();
+        }
+        result
     }
 
     /// A call of a readout or payload field: no type variables.
@@ -472,6 +521,7 @@ impl<'a> Checker<'a> {
         }
         let args_unresolved = self.unresolved != before;
         let mut out = CallParameters::default();
+        let mut kinds = Vec::new();
         for overload in overloads {
             self.out.clear();
             let Some(vars) = self.try_overload(overload, args, &arg_types, tree, &mut false, cx) else {
@@ -482,11 +532,24 @@ impl<'a> Checker<'a> {
                 continue;
             }
             out.required = Some(out.required.map_or(overload.min_args(), |n| n.min(overload.min_args())));
+            out.constant_arguments |= overload.params.iter().all(|param| {
+                !matches!(param.ty, SigType::Func { optional: false, .. }) || param.default.is_some()
+            });
             let mut result_vars = Vec::new();
             collect_vars(&overload.result, &mut result_vars);
             let fixed = result_vars.iter().all(|name| vars.map.contains_key(*name));
-            for bounds in numeric_variants(overload, &vars) {
+            for bounds in result_variants(overload, &vars) {
                 let result = subst(&overload.result, &bounds);
+                let result_template = overload.result.non_optional();
+                let kind = if vars.tree
+                    && matches!(type_var(&result_template), Some("R" | "N"))
+                    && type_var(&result_template).is_some_and(|name| !vars.map.contains_key(name))
+                {
+                    Some(crate::types::KindClass::Object)
+                } else {
+                    result.non_optional().kind_class(self.types)
+                };
+                kinds.push(kind);
                 if fixed && !out.fixed_results.contains(&result) {
                     out.fixed_results.push(result.clone());
                 }
@@ -515,6 +578,11 @@ impl<'a> Checker<'a> {
                     out.next.push(ty);
                 }
             }
+        }
+        if let Some(Some(kind)) = kinds.first()
+            && kinds.iter().all(|other| *other == Some(*kind))
+        {
+            out.result_kind = Some(*kind);
         }
         out
     }
@@ -638,6 +706,26 @@ impl<'a> Checker<'a> {
     /// §14.8 item 3): one that fails is D2605, and a `T?` result of a
     /// constant call that is present is a `T`.
     fn constant_call(&mut self, at: &Value, function: &str, args: &[Value], ty: Type) -> Type {
+        // A private result local can represent serialized text without
+        // inventing its contents. JSON and canonical Desen source cannot
+        // be an ISO full-date/date-time: texts are quoted, numeric values
+        // cannot carry date separators, and expressions keep their syntax.
+        // A transform drops this fact. Ordinary source folding is unchanged.
+        if self.constant_result_probe
+            && function == "time"
+            && args.first().is_some_and(|value| {
+                let Some(Node::Var { name }) = value.as_node() else { return false };
+                self.result_text_domains.iter().any(|(local, domain)| {
+                    local == name
+                        && matches!(
+                            domain,
+                            crate::value::TextDomain::Json | crate::value::TextDomain::DesenSource
+                        )
+                })
+            })
+        {
+            return Type::None;
+        }
         if function == "now" {
             // The clock is not known at check time; only the step is.
             if let Some(Value::Duration(ms)) = args.first()
@@ -678,7 +766,7 @@ fn numeric_variable_members(name: &str, tree: bool) -> Option<&'static [Type]> {
     }
 }
 
-fn numeric_variants(overload: &Overload, vars: &Vars) -> Vec<Vars> {
+fn result_variants(overload: &Overload, vars: &Vars) -> Vec<Vars> {
     let mut names = Vec::new();
     collect_vars(&overload.result, &mut names);
     let mut variants = vec![vars.clone()];

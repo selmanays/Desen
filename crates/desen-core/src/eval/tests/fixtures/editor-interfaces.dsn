@@ -1,0 +1,77 @@
+page consumer
+
+thing consumer
+  state.local: { $draft: desen::ValueDraft?, $edited: desen::Package?, $refusal: text? }
+  lifecycle.mount: [
+    set $edited = parse-package({ package.dsn: "desen 1\n\npackage test/edited\n  version: \"0.0.0\"\n  engine: \"1.0\"\n  entry: home\n", "pages/home.dsn": "page home\n\nthing home\n  state.local: \{ $count = 0 \}\n  structure.screen: true\n\n  thing instance\n    structure.instance: card\n", "templates/card.dsn": "thing card\n  structure.template: true\n" }).document,
+    each [
+      {
+        target: "templates/card.dsn#card@structure.parameters",
+        steps: [
+          { label: "<declarations>", input: none },
+          { label: "add entry", input: none },
+          { label: "$param1", input: none },
+          { label: "text", input: none },
+          { label: "<value>", input: none },
+          { label: "<text>", input: "Hello" },
+          { label: "add entry", input: none },
+          { label: "$param2", input: none },
+          { label: "<bind type>", input: none },
+          { label: "boolean", input: none },
+          { label: "<value>", input: none },
+          { label: "false", input: none },
+          { label: "finish", input: none },
+        ],
+      },
+      {
+        target: "templates/card.dsn#card@events.custom",
+        steps: [
+          { label: "<declarations>", input: none },
+          { label: "add entry", input: none },
+          { label: "event-1", input: none },
+          { label: "without payload", input: none },
+          { label: "finish", input: none },
+        ],
+      },
+      {
+        target: "pages/home.dsn#home@state.persistence",
+        steps: [
+          { label: "<declarations>", input: none },
+          { label: "add entry", input: none },
+          { label: "$count", input: none },
+          { label: "\"count\"", input: none },
+          { label: "finish", input: none },
+        ],
+      },
+      {
+        target: "templates/card.dsn#card@content.text.value",
+        steps: [{ label: "$param1", input: none }],
+      },
+    ] as $plan do [
+      if $edited != none and $refusal == none then [
+        let $document = $edited,
+        let $opened = begin-value($document, $plan.target),
+        set $draft = $opened.draft,
+        set $refusal = $opened.refusal,
+        each $plan.steps as $step do [
+          if $draft != none and $refusal == none then [
+            let $choice = first(filter(value-options($document, $draft).choices, $c -> $c.label == $step.label)),
+            if $choice != none then [
+              let $next = choose-value($document, $draft, $choice, $step.input),
+              set $draft = $next.draft,
+              set $refusal = $next.refusal,
+            ] else set $refusal = "Choice not offered",
+          ],
+        ],
+        if $draft != none and $refusal == none then [
+          let $finished = finish-value($document, $draft),
+          if $finished.command != none then [
+            let $result = run-command($document, $finished.command),
+            set $edited = $result.document,
+            set $refusal = $result.refusal,
+          ] else set $refusal = $finished.refusal,
+        ],
+      ],
+    ],
+  ]
+  structure.screen: true

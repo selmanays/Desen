@@ -31,6 +31,7 @@ impl TypePart {
             Self::Hole => hole(),
             Self::Value(value) => value.clone(),
             Self::Wrap(ValueForm::TypeOptional, part) => expr(Node::TOptional { ty: part.value() }),
+            Self::Wrap(ValueForm::TypeBind, part) => expr(Node::TBind { ty: part.value() }),
             Self::Wrap(form, part) => expr(Node::TBuiltin {
                 name: if *form == ValueForm::TypeList { "list" } else { "map" }.into(),
                 args: vec![part.value()],
@@ -97,7 +98,10 @@ impl TypePart {
                         Self::Value(value.clone())
                     }
                     Pick::Form(
-                        form @ (ValueForm::TypeOptional | ValueForm::TypeList | ValueForm::TypeMap),
+                        form @ (ValueForm::TypeOptional
+                        | ValueForm::TypeList
+                        | ValueForm::TypeMap
+                        | ValueForm::TypeBind),
                     ) => Self::Wrap(*form, Box::new(Self::Hole)),
                     Pick::Form(ValueForm::TypeRecord) => Self::Record { fields: Vec::new(), closed: false },
                     Pick::Form(ValueForm::TypeSymbols) => {

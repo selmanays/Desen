@@ -2,7 +2,7 @@
 
 use super::declaration_types::TypePart;
 use super::*;
-use crate::syntax::node::DeclEntry;
+use crate::syntax::node::{DeclEntry, EventDecl};
 use crate::types::lower::lower;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -10,6 +10,9 @@ pub(super) enum Kind {
     Local,
     Derived,
     Binding,
+    Parameter,
+    Persistence,
+    Event,
 }
 
 impl Kind {
@@ -18,6 +21,9 @@ impl Kind {
             "state.local" => Some(Self::Local),
             "state.derived" => Some(Self::Derived),
             "data.binding" => Some(Self::Binding),
+            "structure.parameters" => Some(Self::Parameter),
+            "state.persistence" => Some(Self::Persistence),
+            "events.custom" => Some(Self::Event),
             _ => None,
         }
     }
@@ -27,6 +33,9 @@ impl Kind {
             Self::Local => "state",
             Self::Derived => "derived",
             Self::Binding => "source",
+            Self::Parameter => "param",
+            Self::Persistence => "",
+            Self::Event => "event-",
         }
     }
 }
@@ -43,6 +52,7 @@ struct Entry {
     member: Option<Rc<str>>,
     arguments: Vec<(Rc<str>, Part)>,
     closed: bool,
+    key: Option<Rc<str>>,
 }
 
 impl Entry {
@@ -58,6 +68,7 @@ impl Entry {
             member: None,
             arguments: Vec::new(),
             closed: false,
+            key: None,
         }
     }
 
@@ -65,6 +76,10 @@ impl Entry {
         self.name.is_some()
             && if kind == Kind::Binding {
                 self.closed && self.arguments.iter().all(|(_, value)| value.complete())
+            } else if kind == Kind::Persistence {
+                self.key.is_some()
+            } else if kind == Kind::Event {
+                self.typed
             } else {
                 self.typed && (self.omitted || self.value.as_ref().is_some_and(|value| value.complete()))
             }
@@ -94,12 +109,15 @@ impl Entry {
                             .collect(),
                     })
                 }))
-            } else if self.omitted {
+            } else if self.omitted
+                || kind == Kind::Persistence
+                || kind == Kind::Parameter && self.value.is_none()
+            {
                 None
             } else {
                 Some(self.value.as_ref().map_or_else(hole, |value| value.value()))
             },
-            key: None,
+            key: self.key.clone(),
         })
     }
 }
@@ -148,6 +166,30 @@ impl Declarations {
         if !self.started {
             return hole();
         }
+        if self.kind == Kind::Event {
+            let entries = self
+                .entries
+                .iter()
+                .filter_map(|entry| {
+                    Some(EventDecl {
+                        name: entry.name.clone()?,
+                        payload: if entry.omitted {
+                            None
+                        } else {
+                            Some(
+                                entry
+                                    .type_part
+                                    .as_ref()
+                                    .map(TypePart::value)
+                                    .or_else(|| entry.ty.clone())
+                                    .unwrap_or_else(hole),
+                            )
+                        },
+                    })
+                })
+                .collect();
+            return expr(Node::EventDeclarations { entries });
+        }
         let entries: Vec<_> = self.entries.iter().filter_map(|entry| entry.source(self.kind)).collect();
         if entries.is_empty() {
             Value::record(Default::default())
@@ -179,7 +221,7 @@ impl Declarations {
                 self.entries
                     .iter()
                     .filter_map(|entry| entry.name.as_ref())
-                    .map(|name| choice(&format!("${name}"), Pick::Field(name.to_string()))),
+                    .map(|name| choice(&self.name_label(name), Pick::Field(name.to_string()))),
             );
             return choices;
         };
@@ -188,9 +230,16 @@ impl Declarations {
             return part.choices(draft, types);
         }
         if entry.name.is_none() {
+            if self.kind == Kind::Persistence {
+                return local_names(draft)
+                    .into_iter()
+                    .filter(|name| !self.entries.iter().any(|entry| entry.name.as_deref() == Some(name)))
+                    .map(|name| choice(&format!("${name}"), Pick::Name(name)))
+                    .collect();
+            }
             let name = self.fresh_name(draft);
             return vec![
-                choice(&format!("${name}"), Pick::Name(name)),
+                choice(&self.name_label(&name), Pick::Name(name)),
                 choice(
                     "<name>",
                     Pick::Input(Input {
@@ -200,6 +249,32 @@ impl Declarations {
                     }),
                 ),
             ];
+        }
+        if self.kind == Kind::Persistence {
+            let key = self.storage_key(draft, entry.name.as_deref().unwrap_or_default());
+            return vec![
+                value_choice("", Value::text(&key)),
+                choice(
+                    "<text>",
+                    Pick::Input(Input {
+                        kind: super::super::InputKind::Text,
+                        key: String::new(),
+                        range: None,
+                    }),
+                ),
+            ];
+        }
+        if self.kind == Kind::Event {
+            let mut choices = vec![choice("without payload", Pick::Finish)];
+            choices.extend(super::declaration_types::atoms(draft, types).into_iter().filter(|choice| {
+                let Pick::Value(value) = &choice.pick else { return false };
+                lower(value, NameContext::Package).is_ok_and(|ty| {
+                    !assignable(&Type::None, &ty, types)
+                        && matches!(ty.non_optional_in(types), Some(Type::Record(_)))
+                })
+            }));
+            choices.push(choice("<record type>", Pick::Form(ValueForm::TypeRecord)));
+            return choices;
         }
         if self.kind == Kind::Binding {
             let contract = draft.state.baseline.contract.as_ref();
@@ -225,7 +300,11 @@ impl Declarations {
             return choices;
         }
         if !entry.typed {
-            let mut choices = vec![choice("<inferred type>", Pick::Form(ValueForm::InferredType))];
+            let mut choices = if self.kind == Kind::Parameter {
+                vec![choice("<bind type>", Pick::Form(ValueForm::TypeBind))]
+            } else {
+                vec![choice("<inferred type>", Pick::Form(ValueForm::InferredType))]
+            };
             choices.extend(TypePart::Hole.choices(draft, types));
             return choices;
         }
@@ -246,30 +325,44 @@ impl Declarations {
             if let Some(value) = crate::editor::tree::thing(&draft.state.baseline, &draft.state.line.thing)
                 .and_then(|thing| thing.property(&draft.state.line.key))
                 .map(|member| &member.value)
-                && let Some(Node::Declarations { entries }) = value.as_node()
             {
-                self.entries = entries
-                    .iter()
-                    .map(|source| {
-                        let mut entry = Entry::new();
-                        entry.name = Some(source.name.clone());
-                        entry.ty = source.ty.clone();
-                        entry.typed = true;
-                        entry.omitted = source.value.is_none();
-                        entry.value = source.value.clone().map(|value| Box::new(Part::Value(value)));
-                        if let Some(Node::MemberCall { member, args }) =
-                            source.value.as_ref().and_then(Value::as_node)
-                        {
-                            entry.member = Some(member.clone());
-                            entry.arguments = args
-                                .iter()
-                                .map(|(name, value)| (name.clone(), Part::Value(value.clone())))
-                                .collect();
-                            entry.closed = true;
-                        }
-                        entry
-                    })
-                    .collect();
+                if let Some(Node::EventDeclarations { entries }) = value.as_node() {
+                    self.entries = entries
+                        .iter()
+                        .map(|source| {
+                            let mut entry = Entry::new();
+                            entry.name = Some(source.name.clone());
+                            entry.ty = source.payload.clone();
+                            entry.typed = true;
+                            entry.omitted = source.payload.is_none();
+                            entry
+                        })
+                        .collect();
+                } else if let Some(Node::Declarations { entries }) = value.as_node() {
+                    self.entries = entries
+                        .iter()
+                        .map(|source| {
+                            let mut entry = Entry::new();
+                            entry.name = Some(source.name.clone());
+                            entry.ty = source.ty.clone();
+                            entry.key = source.key.clone();
+                            entry.typed = true;
+                            entry.omitted = source.value.is_none();
+                            entry.value = source.value.clone().map(|value| Box::new(Part::Value(value)));
+                            if let Some(Node::MemberCall { member, args }) =
+                                source.value.as_ref().and_then(Value::as_node)
+                            {
+                                entry.member = Some(member.clone());
+                                entry.arguments = args
+                                    .iter()
+                                    .map(|(name, value)| (name.clone(), Part::Value(value.clone())))
+                                    .collect();
+                                entry.closed = true;
+                            }
+                            entry
+                        })
+                        .collect();
+                }
             }
             return Ok(());
         }
@@ -303,10 +396,25 @@ impl Declarations {
         }
         if entry.name.is_none() {
             let Pick::Name(name) = pick else { return Err(refused()) };
-            if !crate::syntax::lexer::is_var_name(name) {
+            let valid = if self.kind == Kind::Event {
+                crate::syntax::lexer::is_name(name)
+            } else {
+                crate::syntax::lexer::is_var_name(name)
+            };
+            if !valid {
                 return Err(refused());
             }
             entry.name = Some(name.as_str().into());
+            return Ok(());
+        }
+        if self.kind == Kind::Persistence {
+            let Pick::Value(Value::Text(key)) = pick else { return Err(refused()) };
+            entry.key = Some(key.clone());
+            return Ok(());
+        }
+        if self.kind == Kind::Event && matches!(pick, Pick::Finish) {
+            entry.omitted = true;
+            entry.typed = true;
             return Ok(());
         }
         if self.kind == Kind::Binding {
@@ -345,7 +453,8 @@ impl Declarations {
                     | ValueForm::TypeList
                     | ValueForm::TypeMap
                     | ValueForm::TypeRecord
-                    | ValueForm::TypeSymbols,
+                    | ValueForm::TypeSymbols
+                    | ValueForm::TypeBind,
                 ) => {
                     let mut part = TypePart::Hole;
                     part.apply(pick)?;
@@ -355,7 +464,7 @@ impl Declarations {
                     if self.kind == Kind::Local && !crate::check::editor_local_type_allowed(types, value) {
                         return Err(refused());
                     }
-                    let ty = lower(value, NameContext::Package).map_err(|_| refused())?;
+                    let ty = lower_param(value, NameContext::Package).map_err(|_| refused())?.ty;
                     entry.compact_type =
                         (!assignable(&Type::None, &ty, types)).then(|| ty.non_optional_in(types)).flatten();
                     entry.typed = true;
@@ -368,13 +477,24 @@ impl Declarations {
                 _ => return Err(refused()),
             }
         } else {
-            let ty =
-                entry.ty.as_ref().and_then(|ty| lower(ty, NameContext::Package).ok()).ok_or_else(refused)?;
+            let ty = entry
+                .ty
+                .as_ref()
+                .and_then(|ty| lower_param(ty, NameContext::Package).ok())
+                .map(|parameter| parameter.ty)
+                .ok_or_else(refused)?;
             match pick {
                 Pick::Form(ValueForm::InitialValue) => {
-                    entry.value = Some(Box::new(expression_hole(ty, false)))
+                    let mut part = expression_hole(ty, false);
+                    if let Part::Hole(hole) = &mut part {
+                        hole.constant = self.kind == Kind::Parameter;
+                    }
+                    entry.value = Some(Box::new(part));
                 }
-                Pick::Finish if self.kind == Kind::Local && assignable(&Type::None, &ty, types) => {
+                Pick::Finish
+                    if self.kind == Kind::Parameter
+                        || self.kind == Kind::Local && assignable(&Type::None, &ty, types) =>
+                {
                     entry.omitted = true
                 }
                 _ => return Err(refused()),
@@ -391,10 +511,68 @@ impl Declarations {
         )
     }
 
+    pub(super) fn input_samples(&self, draft: &ValueDraft, input: &Input) -> Vec<Value> {
+        if self.kind != Kind::Persistence || input.kind != super::super::InputKind::Text {
+            return Vec::new();
+        }
+        let Some(name) = self.index().and_then(|index| self.entries[index].name.as_deref()) else {
+            return Vec::new();
+        };
+        let mut values = vec![Value::text(&self.storage_key(draft, name))];
+        for sample in facet::samples(input) {
+            if let Value::Text(text) = sample {
+                let value = Value::text(&self.storage_key(draft, &text));
+                if !values.contains(&value) {
+                    values.push(value);
+                }
+            }
+        }
+        values
+    }
+
+    fn name_label(&self, name: &str) -> String {
+        if self.kind == Kind::Event { name.to_string() } else { format!("${name}") }
+    }
+
+    fn storage_key(&self, draft: &ValueDraft, name: &str) -> String {
+        let target = crate::editor::tree::thing(&draft.state.baseline, &draft.state.line.thing);
+        let mut taken = std::collections::BTreeSet::new();
+        for (_, tree) in draft.state.baseline.source_trees() {
+            for thing in &tree.things {
+                if target.is_some_and(|target| std::ptr::eq(target, thing)) {
+                    continue;
+                }
+                if let Some(Node::Declarations { entries }) =
+                    thing.property("state.persistence").and_then(|member| member.value.as_node())
+                {
+                    taken.extend(
+                        entries.iter().filter_map(|entry| entry.key.as_ref()).map(ToString::to_string),
+                    );
+                }
+            }
+        }
+        taken.extend(self.entries.iter().filter_map(|entry| entry.key.as_ref()).map(ToString::to_string));
+        if !taken.contains(name) {
+            return name.to_string();
+        }
+        let mut suffix = 2;
+        loop {
+            let key = format!("{name}-{suffix}");
+            if !taken.contains(&key) {
+                return key;
+            }
+            suffix += 1;
+        }
+    }
+
     fn fresh_name(&self, draft: &ValueDraft) -> String {
-        let mut taken = crate::editor::tree::tree(&draft.state.baseline, &draft.state.line.thing)
-            .map(crate::editor::names::var_names)
-            .unwrap_or_default();
+        let mut taken = if self.kind == Kind::Event {
+            std::collections::BTreeSet::new()
+        } else {
+            crate::editor::tree::tree(&draft.state.baseline, &draft.state.line.thing)
+                .map(crate::editor::names::var_names)
+                .unwrap_or_default()
+        };
         taken.extend(self.entries.iter().filter_map(|entry| entry.name.as_ref()).map(ToString::to_string));
         {
             let mut n = 1;
@@ -407,6 +585,17 @@ impl Declarations {
             }
         }
     }
+}
+
+fn local_names(draft: &ValueDraft) -> Vec<String> {
+    let Some(Node::Declarations { entries }) =
+        crate::editor::tree::thing(&draft.state.baseline, &draft.state.line.thing)
+            .and_then(|thing| thing.property("state.local"))
+            .and_then(|member| member.value.as_node())
+    else {
+        return Vec::new();
+    };
+    entries.iter().map(|entry| entry.name.to_string()).collect()
 }
 
 fn refused() -> Rejection {
@@ -427,6 +616,7 @@ fn expression_hole(ty: Type, scalar: bool) -> Part {
         functions: Vec::new(),
         record_only: false,
         input_formats: Vec::new(),
+        result_hints: Vec::new(),
     })
 }
 
@@ -456,6 +646,35 @@ pub(super) fn complete(
         {
             return false;
         }
+        if declaration.kind == Kind::Parameter && declaration.started && declaration.index().is_none() {
+            // Adding another constant parameter cannot repair a closed
+            // parameter's missing argument at an existing call site.
+            // An unchanged prefix may still grow, so it is valid here.
+            let editor = Editor::new(&draft.state.baseline);
+            let command = Command::Set(draft.state.line.clone(), declaration.value());
+            let unchanged = editor.run(&command).is_ok_and(|outcome| {
+                outcome.document.as_ref().is_some_and(|document| *document == *draft.state.baseline)
+            });
+            if !unchanged && !editor.offered(&command) {
+                return false;
+            }
+        }
+        if declaration.kind == Kind::Parameter
+            && let Some(index) = declaration.index()
+            && (declaration.entries[index].ty.is_some() || declaration.entries[index].type_part.is_some())
+        {
+            // Type placement does not depend on the unfinished default.
+            // Omit that slot only in this private type probe; the final
+            // declaration still checks every authored default.
+            let mut probe = declaration.clone();
+            probe.entries[index].value = None;
+            if Editor::new(&draft.state.baseline)
+                .apply(&Command::Set(draft.state.line.clone(), probe.value()))
+                .is_err()
+            {
+                return false;
+            }
+        }
         if let Some(index) = declaration.index()
             && let Some(part) = &declaration.entries[index].type_part
         {
@@ -483,25 +702,21 @@ pub(super) fn complete(
             if matches!(choice.pick, Pick::Input(_) | Pick::Field(_)) && declaration.index().is_none() {
                 continue;
             }
-            if matches!(choice.pick, Pick::Input(_)) {
-                continue;
-            }
             if added && matches!(choice.pick, Pick::AddItem) {
                 continue;
             }
-            let mut next = declaration.clone();
-            if next.apply(draft, types, &choice.pick).is_ok()
-                && walk(
-                    &next,
-                    draft,
-                    types,
-                    scope,
-                    seen,
-                    added || matches!(choice.pick, Pick::AddItem),
-                    accept,
-                )
-            {
-                return true;
+            let picks = if let Pick::Input(input) = &choice.pick {
+                declaration.input_samples(draft, input).into_iter().map(Pick::Value).collect()
+            } else {
+                vec![choice.pick]
+            };
+            for pick in picks {
+                let mut next = declaration.clone();
+                if next.apply(draft, types, &pick).is_ok()
+                    && walk(&next, draft, types, scope, seen, added || matches!(pick, Pick::AddItem), accept)
+                {
+                    return true;
+                }
             }
         }
         false
