@@ -173,30 +173,23 @@ pub(super) fn complete(
     draft: &ValueDraft,
     types: &EditorContext<'_>,
     scope: &EditorScope,
-    seen: &mut Vec<Type>,
+    seen: &mut Search,
     accept: &mut dyn FnMut(Value) -> bool,
 ) -> bool {
+    let origin = Part::Effects(Box::new(effects.clone()));
+    let with = |next: &Effects| witness_part(draft, &origin, Part::Effects(Box::new(next.clone())));
     match effects {
-        Effects::LetName => complete(
-            &Effects::Let { name: fresh_name(draft).into(), value: Box::new(operand(Type::Any, true)) },
-            draft,
-            types,
-            scope,
-            seen,
-            accept,
-        ),
+        Effects::LetName => {
+            let next =
+                Effects::Let { name: fresh_name(draft).into(), value: Box::new(operand(Type::Any, true)) };
+            complete(&next, &with(&next), types, scope, seen, accept)
+        }
         Effects::Let { name, value } => completions(draft, value, types, scope, seen, &mut |value| {
             accept(expr(Node::Let { name: name.clone(), value }))
         }),
         Effects::EmitName => emissions(draft, types, scope).into_iter().any(|(name, ty)| {
-            complete(
-                &Effects::Emit { name, ty, payload: None, closed: false },
-                draft,
-                types,
-                scope,
-                seen,
-                accept,
-            )
+            let next = Effects::Emit { name, ty, payload: None, closed: false };
+            complete(&next, &with(&next), types, scope, seen, accept)
         }),
         Effects::Emit { name, ty, payload, closed } => {
             let emit = |payload| expr(Node::Emit { event: NameOrHole::Name(name.clone()), payload });
@@ -210,7 +203,14 @@ pub(super) fn complete(
             }
             !closed
                 && ty.as_ref().is_some_and(|ty| {
-                    completions(draft, &operand(ty.clone(), false), types, scope, seen, &mut |payload| {
+                    let payload = operand(ty.clone(), false);
+                    let next = Effects::Emit {
+                        name: name.clone(),
+                        ty: Some(ty.clone()),
+                        payload: Some(Box::new(payload.clone())),
+                        closed: *closed,
+                    };
+                    completions(&with(&next), &payload, types, scope, seen, &mut |payload| {
                         accept(emit(Some(payload)))
                     })
                 })

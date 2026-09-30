@@ -23,9 +23,14 @@ pub(super) fn complete_index(
     context: &Hole,
     types: &EditorContext<'_>,
     scope: &EditorScope,
-    seen: &mut Vec<Type>,
+    seen: &mut Search,
     accept: &mut dyn FnMut(Value) -> bool,
 ) -> bool {
+    let origin = Part::Index {
+        target: Box::new(target.clone()),
+        index: Box::new(index.clone()),
+        context: context.clone(),
+    };
     let inherited = seen.clone();
     completions(draft, target, types, scope, seen, &mut |target| {
         let Some(index_hole) = index_context(draft, types, &target, context, scope) else { return false };
@@ -34,7 +39,16 @@ pub(super) fn complete_index(
             return false;
         }
         let index = if matches!(index, Part::Hole(_)) { Part::Hole(index_hole) } else { index.clone() };
-        completions(draft, &index, types, scope, &mut inherited.clone(), &mut |index| {
+        let witness = witness_part(
+            draft,
+            &origin,
+            Part::Index {
+                target: Box::new(Part::Value(target.clone())),
+                index: Box::new(index.clone()),
+                context: context.clone(),
+            },
+        );
+        completions(&witness, &index, types, scope, &mut inherited.clone(), &mut |index| {
             let value = expr(Node::Index { target: target.clone(), index });
             expression_valid(draft, types, &value, context, scope) && accept(value)
         })
@@ -50,20 +64,44 @@ pub(super) fn complete_text(
     context: &Hole,
     types: &EditorContext<'_>,
     scope: &EditorScope,
-    seen: &mut Vec<Type>,
+    seen: &mut Search,
     accept: &mut dyn FnMut(Value) -> bool,
 ) -> bool {
     let mut accepts = |values: Vec<Value>| {
         let value = expr(Node::Text { parts: values });
         expression_valid(draft, types, &value, context, scope) && accept(value)
     };
-    if parts(draft, items, types, scope, seen, &mut Vec::new(), &mut accepts) {
+    let sequence = |items| Part::Text { item: item.clone(), items, closed, context: context.clone() };
+    let origin = sequence(items.to_vec());
+    if sequence_parts(
+        draft,
+        &origin,
+        items,
+        false,
+        &sequence,
+        types,
+        scope,
+        seen,
+        &mut Vec::new(),
+        &mut accepts,
+    ) {
         return true;
     }
     if !closed {
         let mut next = items.to_vec();
         next.push(Part::Hole(item.clone()));
-        return parts(draft, &next, types, scope, seen, &mut Vec::new(), &mut accepts);
+        return sequence_parts(
+            draft,
+            &origin,
+            &next,
+            false,
+            &sequence,
+            types,
+            scope,
+            seen,
+            &mut Vec::new(),
+            &mut accepts,
+        );
     }
     false
 }

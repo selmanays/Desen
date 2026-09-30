@@ -98,6 +98,25 @@ impl Subject {
 }
 
 impl Control {
+    pub(super) fn any_part_mut(&mut self, visit: &mut dyn FnMut(&mut Part) -> bool) -> bool {
+        match self {
+            Self::Expression(part) => visit(part),
+            Self::If { test, then, otherwise, .. } => {
+                visit(test) || visit(then) || otherwise.as_mut().is_some_and(|part| visit(part))
+            }
+            Self::Match { subject, arms, .. } => {
+                subject.part_mut().is_some_and(&mut *visit)
+                    || arms.iter_mut().any(|(pattern, value)| visit(pattern) || visit(value))
+            }
+            Self::TupleSubject { items, .. } | Self::TuplePattern { items } => items.iter_mut().any(visit),
+            Self::PatternList { items, pattern, .. } => {
+                items.iter_mut().any(&mut *visit) || pattern.any_part_mut(visit)
+            }
+            Self::Invoke { entries, .. } => entries.iter_mut().any(|(_, part)| visit(part)),
+            _ => false,
+        }
+    }
+
     pub(super) fn complete(&self) -> bool {
         match self {
             Self::Value(_) => true,
@@ -635,52 +654,39 @@ pub(super) fn refresh(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-pub(super) fn list_parts(
-    draft: &ValueDraft,
-    remaining: &[Part],
-    action: bool,
-    types: &EditorContext<'_>,
-    scope: &EditorScope,
-    seen: &mut Vec<Type>,
-    values: &mut Vec<Value>,
-    accept: &mut dyn FnMut(Vec<Value>) -> bool,
-) -> bool {
-    let Some((first, rest)) = remaining.split_first() else { return accept(values.clone()) };
-    let mut inner = scope.clone();
-    if action {
-        inner.push_actions(values.clone())
-    }
-    super::completions(draft, first, types, &inner, &mut seen.clone(), &mut |value| {
-        values.push(value);
-        let accepted = list_parts(draft, rest, action, types, scope, seen, values, accept);
-        values.pop();
-        accepted
-    })
-}
-
 pub(super) fn completions(
     draft: &ValueDraft,
     control: &Control,
     types: &EditorContext<'_>,
     scope: &EditorScope,
-    seen: &mut Vec<Type>,
+    seen: &mut Search,
     accept: &mut dyn FnMut(Value) -> bool,
 ) -> bool {
     match control {
         Control::Value(value) => accept(value.clone()),
         Control::Expression(part) => super::completions(draft, part, types, scope, seen, accept),
-        Control::If { test, then, otherwise, .. } => {
+        Control::If { test, then, otherwise, closed } => {
             let inherited = seen.clone();
             super::completions(draft, test, types, scope, seen, &mut |test| {
                 let mut yes = scope.clone();
                 yes.push((test.clone(), true));
-                super::completions(draft, then, types, &yes, &mut inherited.clone(), &mut |then| {
+                let prefix = |then| {
+                    boxed(Control::If {
+                        test: Box::new(Part::Value(test.clone())),
+                        then: Box::new(then),
+                        otherwise: otherwise.clone(),
+                        closed: *closed,
+                    })
+                };
+                let witness = witness_part(draft, &boxed(control.clone()), prefix((**then).clone()));
+                super::completions(&witness, then, types, &yes, &mut inherited.clone(), &mut |then| {
                     if let Some(otherwise) = otherwise {
                         let mut no = scope.clone();
                         no.push((test.clone(), false));
+                        let witness =
+                            witness_part(draft, &boxed(control.clone()), prefix(Part::Value(then.clone())));
                         super::completions(
-                            draft,
+                            &witness,
                             otherwise,
                             types,
                             &no,
@@ -703,6 +709,7 @@ pub(super) fn completions(
             let mut accept_subject = |subject: MatchSubject| {
                 complete_arms(
                     draft,
+                    &boxed(control.clone()),
                     &subject,
                     arms,
                     context,
@@ -717,12 +724,12 @@ pub(super) fn completions(
             match subject {
                 Subject::Guard => accept_subject(MatchSubject::Guard),
                 Subject::One(part) => {
-                    super::completions(draft, part, types, scope, &mut Vec::new(), &mut |value| {
+                    super::completions(draft, part, types, scope, &mut seen.fresh(), &mut |value| {
                         accept_subject(MatchSubject::Subject(value))
                     })
                 }
                 Subject::Tuple(part) => {
-                    super::completions(draft, part, types, scope, &mut Vec::new(), &mut |value| {
+                    super::completions(draft, part, types, scope, &mut seen.fresh(), &mut |value| {
                         let Some(Node::Tuple { items }) = value.as_node() else { return false };
                         accept_subject(MatchSubject::Tuple(items.clone()))
                     })
@@ -730,10 +737,21 @@ pub(super) fn completions(
             }
         }
         Control::TupleSubject { items, context, closed } => {
+            let sequence =
+                |items| boxed(Control::TupleSubject { items, context: context.clone(), closed: *closed });
             if items.len() >= 2
-                && parts(draft, items, types, scope, seen, &mut Vec::new(), &mut |items| {
-                    accept(expr(Node::Tuple { items }))
-                })
+                && sequence_parts(
+                    draft,
+                    &boxed(control.clone()),
+                    items,
+                    false,
+                    &sequence,
+                    types,
+                    scope,
+                    seen,
+                    &mut Vec::new(),
+                    &mut |items| accept(expr(Node::Tuple { items })),
+                )
             {
                 return true;
             }
@@ -742,9 +760,18 @@ pub(super) fn completions(
                 while items.len() < 2 {
                     items.push(Part::Hole(context.clone()));
                 }
-                return parts(draft, &items, types, scope, seen, &mut Vec::new(), &mut |items| {
-                    accept(expr(Node::Tuple { items }))
-                });
+                return sequence_parts(
+                    draft,
+                    &boxed(control.clone()),
+                    &items,
+                    false,
+                    &sequence,
+                    types,
+                    scope,
+                    seen,
+                    &mut Vec::new(),
+                    &mut |items| accept(expr(Node::Tuple { items })),
+                );
             }
             false
         }
@@ -764,10 +791,21 @@ pub(super) fn completions(
             false
         }
         Control::PatternList { items, pattern, closed } => {
+            let sequence =
+                |items| boxed(Control::PatternList { items, pattern: pattern.clone(), closed: *closed });
             if items.len() >= 2
-                && parts(draft, items, types, scope, seen, &mut Vec::new(), &mut |options| {
-                    accept(expr(Node::Alt { options }))
-                })
+                && sequence_parts(
+                    draft,
+                    &boxed(control.clone()),
+                    items,
+                    false,
+                    &sequence,
+                    types,
+                    scope,
+                    seen,
+                    &mut Vec::new(),
+                    &mut |options| accept(expr(Node::Alt { options })),
+                )
             {
                 return true;
             }
@@ -776,33 +814,47 @@ pub(super) fn completions(
                 while items.len() < 2 {
                     items.push(boxed((**pattern).clone()));
                 }
-                return parts(draft, &items, types, scope, seen, &mut Vec::new(), &mut |options| {
-                    accept(expr(Node::Alt { options }))
-                });
+                return sequence_parts(
+                    draft,
+                    &boxed(control.clone()),
+                    &items,
+                    false,
+                    &sequence,
+                    types,
+                    scope,
+                    seen,
+                    &mut Vec::new(),
+                    &mut |options| accept(expr(Node::Alt { options })),
+                );
             }
             false
         }
         Control::TuplePattern { items } => {
-            parts(draft, items, types, scope, seen, &mut Vec::new(), &mut |items| {
-                accept(expr(Node::Tuple { items }))
-            })
+            let sequence = |items| boxed(Control::TuplePattern { items });
+            sequence_parts(
+                draft,
+                &boxed(control.clone()),
+                items,
+                false,
+                &sequence,
+                types,
+                scope,
+                seen,
+                &mut Vec::new(),
+                &mut |items| accept(expr(Node::Tuple { items })),
+            )
         }
         Control::InvokeTarget(context) => {
             invocations(draft, types, scope).into_iter().any(|(name, params)| {
-                self::completions(
-                    draft,
-                    &Control::Invoke {
-                        name,
-                        params,
-                        entries: Vec::new(),
-                        context: context.clone(),
-                        closed: false,
-                    },
-                    types,
-                    scope,
-                    seen,
-                    accept,
-                )
+                let next = Control::Invoke {
+                    name,
+                    params,
+                    entries: Vec::new(),
+                    context: context.clone(),
+                    closed: false,
+                };
+                let witness = witness_part(draft, &boxed(control.clone()), boxed(next.clone()));
+                self::completions(&witness, &next, types, scope, seen, accept)
             })
         }
         Control::Invoke { name, params, entries, context, closed } => {
@@ -818,14 +870,33 @@ pub(super) fn completions(
             }
             let names: Vec<_> = entries.iter().map(|(n, _)| n.clone()).collect();
             let parts: Vec<_> = entries.into_iter().map(|(_, p)| p).collect();
-            super::parts(draft, &parts, types, scope, seen, &mut Vec::new(), &mut |values| {
-                let value = expr(Node::Invoke {
-                    target: NameOrHole::Name(name.clone()),
-                    arguments: names.iter().cloned().zip(values).collect(),
-                });
-                (!context.write_rhs || expression_valid(draft, types, &value, context, scope))
-                    && accept(value)
-            })
+            sequence_parts(
+                draft,
+                &boxed(control.clone()),
+                &parts,
+                false,
+                &|parts| {
+                    boxed(Control::Invoke {
+                        name: name.clone(),
+                        params: params.clone(),
+                        entries: names.iter().cloned().zip(parts).collect(),
+                        context: context.clone(),
+                        closed: *closed,
+                    })
+                },
+                types,
+                scope,
+                seen,
+                &mut Vec::new(),
+                &mut |values| {
+                    let value = expr(Node::Invoke {
+                        target: NameOrHole::Name(name.clone()),
+                        arguments: names.iter().cloned().zip(values).collect(),
+                    });
+                    (!context.write_rhs || expression_valid(draft, types, &value, context, scope))
+                        && accept(value)
+                },
+            )
         }
         Control::Reload => source_choices(draft, types, scope).into_iter().any(|value| {
             let Some(Node::Var { name }) = value.as_node() else { return false };
@@ -837,16 +908,36 @@ pub(super) fn completions(
 #[allow(clippy::too_many_arguments)]
 fn complete_arms(
     draft: &ValueDraft,
+    origin: &Part,
     subject: &MatchSubject,
     remaining: &[(Part, Part)],
     context: &Hole,
     closed: bool,
     types: &EditorContext<'_>,
     scope: &EditorScope,
-    seen: &mut Vec<Type>,
+    seen: &mut Search,
     arms: &mut Vec<MatchArm>,
     accept: &mut dyn FnMut(Value) -> bool,
 ) -> bool {
+    let prefix = |arms: &[MatchArm], rest: Vec<(Part, Part)>| {
+        let subject = match subject {
+            MatchSubject::Subject(value) => Subject::One(Box::new(Part::Value(value.clone()))),
+            MatchSubject::Tuple(items) => {
+                Subject::Tuple(Box::new(Part::Value(expr(Node::Tuple { items: items.clone() }))))
+            }
+            MatchSubject::Guard => Subject::Guard,
+        };
+        boxed(Control::Match {
+            subject,
+            arms: arms
+                .iter()
+                .map(|arm| (Part::Value(arm.pattern.clone()), Part::Value(arm.value.clone())))
+                .chain(rest)
+                .collect(),
+            context: context.clone(),
+            closed,
+        })
+    };
     let Some(((pattern, body), rest)) = remaining.split_first() else {
         let value = expr(Node::Match { subject: subject.clone(), arms: arms.clone() });
         if expression_valid(draft, types, &value, context, scope) && accept(value) {
@@ -859,19 +950,18 @@ fn complete_arms(
                 arms.iter().map(|arm| arm.pattern.clone()).chain(std::iter::once(expr(Node::Wild))).collect(),
                 arms.len(),
             );
-            return super::completions(
+            let part = Part::Hole(context.clone());
+            let witness = witness_part(
                 draft,
-                &Part::Hole(context.clone()),
-                types,
-                &inner,
-                seen,
-                &mut |value| {
-                    let mut arms = arms.clone();
-                    arms.push(MatchArm { pattern: expr(Node::Wild), value });
-                    let value = expr(Node::Match { subject: subject.clone(), arms });
-                    expression_valid(draft, types, &value, context, scope) && accept(value)
-                },
+                origin,
+                prefix(arms, vec![(Part::Value(expr(Node::Wild)), part.clone())]),
             );
+            return super::completions(&witness, &part, types, &inner, seen, &mut |value| {
+                let mut arms = arms.clone();
+                arms.push(MatchArm { pattern: expr(Node::Wild), value });
+                let value = expr(Node::Match { subject: subject.clone(), arms });
+                expression_valid(draft, types, &value, context, scope) && accept(value)
+            });
         }
         return false;
     };
@@ -883,7 +973,8 @@ fn complete_arms(
             arms.len(),
         );
     }
-    super::completions(draft, pattern, types, &pattern_scope, &mut seen.clone(), &mut |pattern| {
+    let witness = witness_part(draft, origin, prefix(arms, remaining.to_vec()));
+    super::completions(&witness, pattern, types, &pattern_scope, &mut seen.clone(), &mut |pattern| {
         let patterns: Vec<_> =
             arms.iter().map(|a| a.pattern.clone()).chain(std::iter::once(pattern.clone())).collect();
         let line = &draft.state.line;
@@ -899,10 +990,14 @@ fn complete_arms(
         }
         let mut inner = scope.clone();
         inner.push_match(subject.clone(), patterns, arms.len());
-        super::completions(draft, body, types, &inner, &mut seen.clone(), &mut |value| {
+        let mut next = vec![(Part::Value(pattern.clone()), body.clone())];
+        next.extend_from_slice(rest);
+        let witness = witness_part(draft, origin, prefix(arms, next));
+        super::completions(&witness, body, types, &inner, &mut seen.clone(), &mut |value| {
             arms.push(MatchArm { pattern: pattern.clone(), value });
-            let accepted =
-                complete_arms(draft, subject, rest, context, closed, types, scope, seen, arms, accept);
+            let accepted = complete_arms(
+                draft, origin, subject, rest, context, closed, types, scope, seen, arms, accept,
+            );
             arms.pop();
             accepted
         })

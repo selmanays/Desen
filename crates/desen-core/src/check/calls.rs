@@ -8,7 +8,6 @@ use std::rc::Rc;
 
 use super::expr::{list_items, record_entries};
 use super::sig::{Overload, SigType, type_var};
-use super::types::is_numeric;
 use super::{At, Checker, Cx, LocalKind};
 use crate::eval::CallStatics;
 use crate::schema;
@@ -20,8 +19,11 @@ use crate::value::Value;
 pub(crate) struct CallParameters {
     pub next: Vec<SigType>,
     pub results: Vec<Type>,
+    /// Results that no longer depend on an unbound signature variable.
+    pub fixed_results: Vec<Type>,
     pub finish: bool,
     pub extent: usize,
+    pub required: Option<usize>,
 }
 
 /// Type variable bindings of one call.
@@ -293,6 +295,7 @@ impl<'a> Checker<'a> {
         for (i, arg) in args.iter().enumerate() {
             let param = overload.param(i)?;
             match (&param.ty, arg.as_node()) {
+                (_, Some(Node::Hole)) if self.completion_probe => {}
                 (SigType::Lit(name), _) => match arg {
                     Value::Symbol(s) if s == name => {}
                     Value::Symbol(_) => return None,
@@ -477,7 +480,19 @@ impl<'a> Checker<'a> {
             if self.out.iter().any(crate::diag::Diagnostic::is_error) {
                 continue;
             }
-            out.results.push(subst(&overload.result, &vars));
+            out.required = Some(out.required.map_or(overload.min_args(), |n| n.min(overload.min_args())));
+            let mut result_vars = Vec::new();
+            collect_vars(&overload.result, &mut result_vars);
+            let fixed = result_vars.iter().all(|name| vars.map.contains_key(*name));
+            for bounds in numeric_variants(overload, &vars) {
+                let result = subst(&overload.result, &bounds);
+                if fixed && !out.fixed_results.contains(&result) {
+                    out.fixed_results.push(result.clone());
+                }
+                if !out.results.contains(&result) {
+                    out.results.push(result);
+                }
+            }
             out.finish |= overload.accepts_count(args.len());
             out.extent = out.extent.max(overload.params.len());
             if let Some(param) = overload.param(args.len()) {
@@ -559,7 +574,7 @@ impl<'a> Checker<'a> {
                 }
                 ("N", false) => {
                     let Some(arg) = arg.non_optional_in(self.types) else { return false };
-                    if !is_numeric(&arg) {
+                    if !numeric_variable_members(&var, vars.tree).is_some_and(|types| types.contains(&arg)) {
                         return false;
                     }
                     match bound {
@@ -572,7 +587,7 @@ impl<'a> Checker<'a> {
                 }
                 ("M", _) => {
                     let Some(arg) = arg.non_optional_in(self.types) else { return false };
-                    if !matches!(arg, Type::Number | Type::Duration | Type::Angle) {
+                    if !numeric_variable_members(&var, vars.tree).is_some_and(|types| types.contains(&arg)) {
                         return false;
                     }
                     match bound {
@@ -646,6 +661,39 @@ impl<'a> Checker<'a> {
             _ => ty,
         }
     }
+}
+
+/// Numeric type variable domains are shared by binding and editor metadata.
+fn numeric_variable_members(name: &str, tree: bool) -> Option<&'static [Type]> {
+    match (name, tree) {
+        ("N", false) => Some(&super::types::NUMERIC_TYPES),
+        ("M", _) => Some(&[Type::Number, Type::Duration, Type::Angle]),
+        _ => None,
+    }
+}
+
+fn numeric_variants(overload: &Overload, vars: &Vars) -> Vec<Vars> {
+    let mut names = Vec::new();
+    collect_vars(&overload.result, &mut names);
+    let mut variants = vec![vars.clone()];
+    for name in ["N", "M"] {
+        if !names.contains(&name) || vars.map.contains_key(name) {
+            continue;
+        }
+        if let Some(members) = numeric_variable_members(name, vars.tree) {
+            variants = variants
+                .into_iter()
+                .flat_map(|vars| {
+                    members.iter().map(move |ty| {
+                        let mut next = vars.clone();
+                        next.map.insert(name.to_string(), ty.clone());
+                        next
+                    })
+                })
+                .collect();
+        }
+    }
+    variants
 }
 
 fn has_vars(ty: &Type) -> bool {

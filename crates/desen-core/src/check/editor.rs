@@ -129,6 +129,14 @@ pub(crate) fn editor_line_allowed(context: &EditorContext<'_>, identity: &str, k
     !checker.out.iter().any(|d| d.is_error() && d.identity.as_ref() == Some(&target))
 }
 
+/// Check the local type itself before searching its initializer.
+pub(crate) fn editor_local_type_allowed(context: &EditorContext<'_>, value: &Value) -> bool {
+    let text = TextMap::empty();
+    let mut checker = Checker::new(None, &context.types, &text);
+    checker.local_written_type(value);
+    !checker.out.iter().any(crate::diag::Diagnostic::is_error)
+}
+
 fn in_scope<R>(
     context: &EditorContext<'_>,
     identity: &str,
@@ -745,25 +753,10 @@ pub(crate) fn editor_result_fits(
     };
     let mut build = Some(build);
     let mut value = None;
-    in_completion_scope(context, identity, key, &property_scope, |checker, cx, _, site| {
-        let mut names_cx = cx.clone();
-        names_cx.limits = Default::default();
-        let mut n = 1;
-        let name: Rc<str> = loop {
-            let name = format!("result-check{n}");
-            if !checker.visible(&name, &names_cx)
-                && !scope.steps.iter().any(|step| match step {
-                    EditorScopeStep::Locals(locals) => locals.iter().any(|(local, _)| local.as_ref() == name),
-                    _ => false,
-                })
-            {
-                break name.into();
-            }
-            n += 1;
-        };
-        checker.push_local(name.clone(), result.clone(), LocalKind::Lambda, false);
+    in_completion_scope(context, identity, key, &property_scope, |checker, cx, model, site| {
+        let witness = result_witness(checker, cx, scope, result);
         if let Some(build) = build.take() {
-            value = Some(build(expr(Node::Var { name })));
+            value = Some(build(witness));
         }
         let Some(value) = &value else { return false };
         checker.incomplete_call = false;
@@ -775,12 +768,85 @@ pub(crate) fn editor_result_fits(
             Some(false) => {
                 checker.expr(value, None, cx);
             }
-            None => {
+            None if key.contains('.') => {
                 checker.property(key, &crate::syntax::document::Member::new(value.clone()), Some(site));
+            }
+            None => {
+                let template = model
+                    .thing(site.tree, site.thing)
+                    .and_then(|info| info.instance.as_ref())
+                    .and_then(|name| model.template(name));
+                let Some((tree, template)) = template else { return false };
+                let root = Site { tree, thing: template.root() };
+                let parameter = model.thing(root.tree, root.thing).and_then(|info| {
+                    info.decls.iter().enumerate().find(|(_, decl)| {
+                        decl.kind == super::model::DeclKind::Parameter && decl.name.as_ref() == key
+                    })
+                });
+                let Some((index, parameter)) = parameter else { return false };
+                let bind =
+                    matches!(parameter.entry.ty.as_ref().and_then(Value::as_node), Some(Node::TBind { .. }));
+                if checker.whole_none(value, "argument") {
+                    return false;
+                }
+                let ty = checker.decl_type(root, index);
+                checker.argument_value(key, value, &ty, bind, parameter.entry.value.is_some(), cx);
             }
         }
         // A surrounding call may still lack required arguments. Its type
         // errors are inconclusive until those arguments are authored.
+        checker.incomplete_call || !checker.out.iter().any(|d| d.is_error() && d.code != "D6203")
+    })
+    .unwrap_or(true)
+}
+
+fn result_witness(checker: &mut Checker<'_>, cx: &Cx, scope: &EditorScope, result: &Type) -> Value {
+    let mut names_cx = cx.clone();
+    names_cx.limits = Default::default();
+    let mut n = 1;
+    let name: Rc<str> = loop {
+        let name = format!("result-check{n}");
+        if !checker.visible(&name, &names_cx)
+            && !scope.steps.iter().any(|step| match step {
+                EditorScopeStep::Locals(locals) => locals.iter().any(|(local, _)| local.as_ref() == name),
+                _ => false,
+            })
+        {
+            break name.into();
+        }
+        n += 1;
+    };
+    checker.push_local(name.clone(), result.clone(), LocalKind::Lambda, false);
+    expr(Node::Var { name })
+}
+
+/// The same typed witness can test an enclosing expression's own context,
+/// before a still-open outer branch broadens the whole property's type.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn editor_expression_result_fits(
+    context: &EditorContext<'_>,
+    identity: &str,
+    key: &str,
+    scope: &EditorScope,
+    result: &Type,
+    expected: (&Type, bool),
+    build: impl FnOnce(Value) -> Value,
+) -> bool {
+    let mut build = Some(build);
+    let mut value = None;
+    in_completion_scope(context, identity, key, scope, |checker, cx, _, _| {
+        let witness = result_witness(checker, cx, scope, result);
+        if let Some(build) = build.take() {
+            value = Some(build(witness));
+        }
+        let Some(value) = &value else { return false };
+        checker.incomplete_call = false;
+        checker.completion_probe = true;
+        if expected.1 {
+            checker.test(value, cx);
+        } else {
+            checker.expr(value, Some(expected.0), cx);
+        }
         checker.incomplete_call || !checker.out.iter().any(|d| d.is_error() && d.code != "D6203")
     })
     .unwrap_or(true)

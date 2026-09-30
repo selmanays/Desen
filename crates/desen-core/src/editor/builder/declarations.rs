@@ -352,6 +352,9 @@ impl Declarations {
                     entry.type_part = Some(part);
                 }
                 Pick::Value(value) => {
+                    if self.kind == Kind::Local && !crate::check::editor_local_type_allowed(types, value) {
+                        return Err(refused());
+                    }
                     let ty = lower(value, NameContext::Package).map_err(|_| refused())?;
                     entry.compact_type =
                         (!assignable(&Type::None, &ty, types)).then(|| ty.non_optional_in(types)).flatten();
@@ -430,7 +433,7 @@ pub(super) fn complete(
     draft: &ValueDraft,
     types: &EditorContext<'_>,
     scope: &EditorScope,
-    seen: &mut Vec<Type>,
+    seen: &mut Search,
     accept: &mut dyn FnMut(Value) -> bool,
 ) -> bool {
     fn walk(
@@ -438,7 +441,7 @@ pub(super) fn complete(
         draft: &ValueDraft,
         types: &EditorContext<'_>,
         scope: &EditorScope,
-        seen: &mut Vec<Type>,
+        seen: &mut Search,
         added: bool,
         accept: &mut dyn FnMut(Value) -> bool,
     ) -> bool {
@@ -458,7 +461,7 @@ pub(super) fn complete(
                 let mut next = declaration.clone();
                 next.entries[index].type_part = None;
                 next.apply(draft, types, &Pick::Value(value)).is_ok()
-                    && walk(&next, draft, types, scope, &mut Vec::new(), added, accept)
+                    && walk(&next, draft, types, scope, &mut seen.fresh(), added, accept)
             });
         }
         if let Some(part) = declaration.expression() {
@@ -466,11 +469,12 @@ pub(super) fn complete(
             declaration.scope(draft, &mut scope);
             let mut witness = draft.clone();
             Rc::make_mut(&mut witness.state).root = Part::Declarations(Box::new(declaration.clone()));
+            let fresh = seen.fresh();
             return completions(&witness, part, types, &scope, seen, &mut |value| {
                 let mut next = declaration.clone();
                 let Some(expression) = next.expression_mut() else { return false };
                 *expression = Part::Value(value);
-                walk(&next, draft, types, &scope, &mut Vec::new(), added, accept)
+                walk(&next, draft, types, &scope, &mut fresh.clone(), added, accept)
             });
         }
         for choice in declaration.choices(draft, types) {

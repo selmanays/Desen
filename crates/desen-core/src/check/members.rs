@@ -146,6 +146,15 @@ fn record_keys(value: &Value) -> Vec<Rc<str>> {
 }
 
 impl Checker<'_> {
+    /// The written type rules shared by local declarations and their drafts.
+    pub(super) fn local_written_type(&mut self, value: &Value) -> Type {
+        let ty = self.written_type(value, Place::Local);
+        if !local_type_ok(self, &ty, true, 0) {
+            self.report("D2410", format!("A `state.local` cannot hold `{ty}`."), At::Value(value));
+        }
+        ty
+    }
+
     /// Checks one property line; returns its form when the key is valid.
     pub fn property(&mut self, key: &str, member: &Member, site: Option<Site>) -> Option<KeyForm> {
         let form = match classify(key) {
@@ -1170,16 +1179,7 @@ impl Checker<'_> {
                 if parts(true, true, false) {
                     self.report("D3110", "A `state.local` entry is `$name [: T] [= value]`.", at);
                 }
-                let written = decl.ty.as_ref().map(|t| self.written_type(t, Place::Local));
-                if let Some(ty) = &written
-                    && !local_type_ok(self, ty, true, 0)
-                {
-                    self.report(
-                        "D2410",
-                        format!("A `state.local` cannot hold `{ty}`."),
-                        At::Value(decl.ty.as_ref().unwrap_or(&Value::None)),
-                    );
-                }
+                let written = decl.ty.as_ref().map(|t| self.local_written_type(t));
                 match (&decl.value, &written) {
                     (None, Some(ty)) if !self.assignable(&Type::None, ty) => {
                         self.report(

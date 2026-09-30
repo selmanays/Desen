@@ -42,6 +42,10 @@ impl OpenRecord {
             .map(|(_, part)| part)
     }
 
+    pub(super) fn any_part_mut(&mut self, visit: &mut dyn FnMut(&mut Part) -> bool) -> bool {
+        self.entries.iter_mut().any(|(_, part)| visit(part))
+    }
+
     fn naming(&self) -> bool {
         self.entries.iter().any(|(name, _)| name.is_none())
     }
@@ -189,16 +193,30 @@ pub(super) fn complete(
     open: &OpenRecord,
     types: &EditorContext<'_>,
     scope: &EditorScope,
-    seen: &mut Vec<Type>,
+    seen: &mut Search,
     accept: &mut dyn FnMut(Value) -> bool,
 ) -> bool {
+    let origin = Part::OpenRecord(Box::new(open.clone()));
     let mut open = open.clone();
     if open.naming() && open.apply(&open.name_sample()).is_err() {
         return false;
     }
     let names: Vec<_> = open.entries.iter().filter_map(|(name, _)| name.clone()).collect();
-    let values: Vec<_> = open.entries.into_iter().map(|(_, part)| part).collect();
-    parts(draft, &values, types, scope, seen, &mut Vec::new(), &mut |values| {
-        accept(record(names.iter().cloned().zip(values)))
-    })
+    let values: Vec<_> = open.entries.iter().map(|(_, part)| part.clone()).collect();
+    sequence_parts(
+        draft,
+        &origin,
+        &values,
+        false,
+        &|parts| {
+            let mut next = open.clone();
+            next.entries = names.iter().cloned().map(Some).zip(parts).collect();
+            Part::OpenRecord(Box::new(next))
+        },
+        types,
+        scope,
+        seen,
+        &mut Vec::new(),
+        &mut |values| accept(record(names.iter().cloned().zip(values))),
+    )
 }

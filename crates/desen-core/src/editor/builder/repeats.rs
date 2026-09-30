@@ -68,6 +68,10 @@ impl Repeat {
         }
     }
 
+    pub(super) fn any_part_mut(&mut self, visit: &mut dyn FnMut(&mut Part) -> bool) -> bool {
+        visit(&mut self.source) || self.key.as_deref_mut().is_some_and(visit)
+    }
+
     fn source_value(&self, source: Value, key: Option<Value>) -> Value {
         expr(Node::Repeat { source, item: self.item.clone(), index: self.index.clone(), key })
     }
@@ -206,15 +210,23 @@ pub(super) fn complete_repeat(
     repeat: &Repeat,
     types: &EditorContext<'_>,
     scope: &EditorScope,
-    seen: &mut Vec<Type>,
+    seen: &mut Search,
     accept: &mut dyn FnMut(Value) -> bool,
 ) -> bool {
     if repeat.naming.is_some() {
         let mut next = repeat.clone();
-        return next.apply(&repeat.name_sample(draft)).is_ok()
-            && complete_repeat(draft, &next, types, scope, seen, accept);
+        if next.apply(&repeat.name_sample(draft)).is_err() {
+            return false;
+        }
+        let witness = witness_part(
+            draft,
+            &Part::Repeat(Box::new(repeat.clone())),
+            Part::Repeat(Box::new(next.clone())),
+        );
+        return complete_repeat(&witness, &next, types, scope, seen, accept);
     }
     let line = &draft.state.line;
+    let inherited = seen.fresh();
     completions(draft, &repeat.source, types, scope, seen, &mut |source| {
         let Some(info) =
             crate::check::editor_repeat_source(types, &line.thing.identity(), &line.key, scope, &source)
@@ -229,7 +241,12 @@ pub(super) fn complete_repeat(
         }
         let scope = repeat.key_scope(draft, &source, scope);
         let key = repeat.key.as_deref().cloned().unwrap_or_else(|| repeat.key_hole());
-        completions(draft, &key, types, &scope, &mut Vec::new(), &mut |key| {
+        let mut next = repeat.clone();
+        next.source = Box::new(Part::Value(source.clone()));
+        next.key = Some(Box::new(key.clone()));
+        let witness =
+            witness_part(draft, &Part::Repeat(Box::new(repeat.clone())), Part::Repeat(Box::new(next)));
+        completions(&witness, &key, types, &scope, &mut inherited.clone(), &mut |key| {
             accept(repeat.source_value(source.clone(), Some(key)))
         })
     })

@@ -874,18 +874,7 @@ impl<'a> Checker<'a> {
                 continue;
             }
             let ty = self.decl_type(root, *index);
-            let cx = cx_for(site);
-            if *bind {
-                self.bind_argument(name, &member.value, &ty, &cx);
-                continue;
-            }
-            let required = !has_default && !self.assignable(&Type::None, &ty);
-            let expected = if required { ty } else { Type::optional(ty) };
-            if matches!(member.value.as_node(), Some(n) if n.is_action()) {
-                self.report("D2707", "An argument is a value, not an action.", At::Value(&member.value));
-                continue;
-            }
-            self.expr(&member.value, Some(&expected), &cx);
+            self.argument_value(name, &member.value, &ty, *bind, *has_default, &cx_for(site));
         }
         self.identity = Some(info.identity.clone());
         self.line = self.text.find(crate::syntax::SpanKind::Thing, thing);
@@ -905,6 +894,29 @@ impl<'a> Checker<'a> {
                 );
             }
         }
+    }
+
+    /// The value rules shared by authored instance arguments and their drafts.
+    pub(super) fn argument_value(
+        &mut self,
+        name: &str,
+        value: &Value,
+        ty: &Type,
+        bind: bool,
+        has_default: bool,
+        cx: &Cx,
+    ) {
+        if bind {
+            self.bind_argument(name, value, ty, cx);
+            return;
+        }
+        let required = !has_default && !self.assignable(&Type::None, ty);
+        let expected = if required { ty.clone() } else { Type::optional(ty.clone()) };
+        if matches!(value.as_node(), Some(n) if n.is_action()) {
+            self.report("D2707", "An argument is a value, not an action.", At::Value(value));
+            return;
+        }
+        self.expr(value, Some(&expected), cx);
     }
 
     /// A `bind` argument: an lvalue of the parameter's exact type (03 §4.3).

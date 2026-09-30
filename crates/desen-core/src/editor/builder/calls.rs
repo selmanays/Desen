@@ -57,6 +57,7 @@ pub(super) fn argument_hole(parameters: &[SigType], context: &Hole) -> Option<Ho
     Some(Hole {
         ty,
         functions,
+        scalar: parameters.iter().all(|parameter| matches!(parameter, SigType::Lit(_))),
         whole: false,
         test: false,
         write_rhs: false,
@@ -94,6 +95,63 @@ pub(super) fn lambda_part(
     })
 }
 
+/// Search fixed compatible results before signatures whose result still
+/// depends on arguments. This order is private to completion witnesses.
+pub(super) fn complete_calls(
+    draft: &ValueDraft,
+    context: &Hole,
+    active: bool,
+    types: &EditorContext<'_>,
+    scope: &EditorScope,
+    seen: &mut Search,
+    accept: &mut dyn FnMut(Value) -> bool,
+) -> bool {
+    let fits = |result: &Type| {
+        assignable(result, &context.ty, types)
+            || assignable(&result.non_optional(), &context.ty, types)
+            || context.test && result.is_optional()
+    };
+    // Function names do not affect this check: its inputs are the fixed
+    // surrounding draft, scope and candidate result type. Share the actual
+    // checker answer while traversing signatures with the same result.
+    let mut checked = Vec::<(Type, bool)>::new();
+    let mut fits_context = |result: &Type| {
+        if let Some((_, accepted)) = checked.iter().find(|(ty, _)| ty == result) {
+            return *accepted;
+        }
+        let accepted = result_fits(draft, types, scope, result);
+        checked.push((result.clone(), accepted));
+        accepted
+    };
+    let mut targets: Vec<_> = crate::schema::functions()
+        .filter_map(|entry| {
+            let target = Callable::Function(entry.name().to_string());
+            let params = parameters(draft, types, scope, &target, &[]);
+            if !params.results.iter().any(fits) {
+                return None;
+            }
+            let rank = if params.fixed_results.iter().any(|ty| ty != &Type::Any && fits(ty)) {
+                0
+            } else if params.fixed_results.iter().any(fits) {
+                1
+            } else {
+                2
+            };
+            Some(((rank, params.extent), target, params.results))
+        })
+        .collect();
+    targets.sort_by_key(|(rank, _, _)| *rank);
+    targets.into_iter().any(|(_, target, results)| {
+        if active
+            && !context.constant
+            && !results.iter().any(|result| fits_context(result) || fits_context(&result.non_optional()))
+        {
+            return false;
+        }
+        complete_call(draft, &target, &[], false, context, active, types, scope, seen, accept)
+    })
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn complete_call(
     draft: &ValueDraft,
@@ -104,10 +162,10 @@ pub(super) fn complete_call(
     active: bool,
     types: &EditorContext<'_>,
     scope: &EditorScope,
-    seen: &mut Vec<Type>,
+    seen: &mut Search,
     accept: &mut dyn FnMut(Value) -> bool,
 ) -> bool {
-    let active_result = active && !context.constant && draft.state.line.key.contains('.');
+    let active_result = active && !context.constant;
     if active_result {
         let params = parameters(draft, types, scope, target, &[]);
         if !params.results.iter().any(|result| {
@@ -117,9 +175,37 @@ pub(super) fn complete_call(
             return false;
         }
     }
+    let origin = Part::Call {
+        target: target.clone(),
+        arguments: arguments.to_vec(),
+        closed,
+        context: context.clone(),
+    };
+    let witness = if active {
+        draft.state.root.active().map(|part| witness_part(draft, part, origin.clone()))
+    } else {
+        None
+    };
+    let draft = witness.as_ref().unwrap_or(draft);
+    fn prefix(
+        draft: &ValueDraft,
+        origin: &Part,
+        args: &[Value],
+        remaining: &[Part],
+        types: &EditorContext<'_>,
+        scope: &EditorScope,
+    ) -> ValueDraft {
+        let mut call = origin.clone();
+        let Part::Call { target, arguments, .. } = &mut call else { return draft.clone() };
+        *arguments = args.iter().cloned().map(Part::Value).chain(remaining.iter().cloned()).collect();
+        let required = parameters(draft, types, scope, target, args).required.unwrap_or(0);
+        arguments.resize_with(arguments.len().max(required), || Part::Value(hole()));
+        witness_part(draft, origin, call)
+    }
     #[allow(clippy::too_many_arguments)]
     fn walk(
         draft: &ValueDraft,
+        origin: &Part,
         target: &Callable,
         remaining: &[Part],
         closed: bool,
@@ -127,16 +213,18 @@ pub(super) fn complete_call(
         active_result: bool,
         types: &EditorContext<'_>,
         scope: &EditorScope,
-        seen: &mut Vec<Type>,
+        seen: &mut Search,
         args: &mut Vec<Value>,
         accept: &mut dyn FnMut(Value) -> bool,
     ) -> bool {
         if let Some((first, rest)) = remaining.split_first() {
             let mut inner_seen = seen.clone();
-            return completions(draft, first, types, scope, &mut inner_seen, &mut |value| {
+            let witness = prefix(draft, origin, args, remaining, types, scope);
+            return completions(&witness, first, types, scope, &mut inner_seen, &mut |value| {
                 args.push(value);
                 let accepted = walk(
                     draft,
+                    origin,
                     target,
                     rest,
                     closed,
@@ -182,16 +270,31 @@ pub(super) fn complete_call(
             return false;
         };
         let mut inner_seen = seen.clone();
-        completions(draft, &Part::Hole(hole), types, scope, &mut inner_seen, &mut |value| {
+        let part = Part::Hole(hole);
+        let witness = prefix(draft, origin, args, std::slice::from_ref(&part), types, scope);
+        completions(&witness, &part, types, scope, &mut inner_seen, &mut |value| {
             args.push(value);
-            let accepted =
-                walk(draft, target, &[], false, context, active_result, types, scope, seen, args, accept);
+            let accepted = walk(
+                draft,
+                origin,
+                target,
+                &[],
+                false,
+                context,
+                active_result,
+                types,
+                scope,
+                seen,
+                args,
+                accept,
+            );
             args.pop();
             accepted
         })
     }
     walk(
         draft,
+        &origin,
         target,
         arguments,
         closed,
@@ -219,11 +322,48 @@ pub(super) fn result_fits_with(
     types: &EditorContext<'_>,
     scope: &EditorScope,
     result: &Type,
-    wrap: impl FnOnce(Value) -> Value,
+    wrap: impl Fn(Value) -> Value,
 ) -> bool {
     let line = &draft.state.line;
-    if line.is_argument() {
-        return true;
+    // Each authored form keeps its own expected type. Probe those contexts
+    // as well as the whole property, whose open branches can still be `any`.
+    fn ancestors(part: &mut Part, active: &Part, out: &mut Vec<(Part, Hole)>) -> bool {
+        if part == active {
+            return true;
+        }
+        if part.active() != Some(active) {
+            return false;
+        }
+        if let Part::Unary { context, .. } | Part::Binary { context, .. } = part {
+            let context = context.clone();
+            out.push((part.clone(), context));
+        }
+        part.any_child_mut(&mut |child| ancestors(child, active, out))
+    }
+    let mut local = Vec::new();
+    if let Some(active) = draft.state.root.active() {
+        ancestors(&mut draft.state.root.clone(), active, &mut local);
+    }
+    for (part, expected) in local {
+        let outside = witness_part(draft, &part, Part::Hole(expected.clone()));
+        let scope = active_scope(&outside.state.root, &outside);
+        if !crate::check::editor_expression_result_fits(
+            types,
+            &line.thing.identity(),
+            &line.key,
+            &scope,
+            result,
+            (&expected.ty, expected.test),
+            |value| {
+                let mut part = part.clone();
+                if let Some(active) = part.active_mut() {
+                    *active = Part::Value(wrap(value));
+                }
+                part.value()
+            },
+        ) {
+            return false;
+        }
     }
     crate::check::editor_result_fits(types, &line.thing.identity(), &line.key, scope, result, |value| {
         let mut root = draft.state.root.clone();

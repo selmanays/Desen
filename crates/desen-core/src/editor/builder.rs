@@ -179,6 +179,36 @@ enum Part {
 }
 
 impl Part {
+    fn any_child_mut(&mut self, visit: &mut dyn FnMut(&mut Part) -> bool) -> bool {
+        match self {
+            Self::OpenRecord(record) => record.any_part_mut(visit),
+            Self::Repeat(repeat) => repeat.any_part_mut(visit),
+            Self::Key(key) => key.arguments_mut().iter_mut().any(visit),
+            Self::Declarations(declarations) => declarations.expression_mut().is_some_and(visit),
+            Self::Effects(effects) => effects.expression_mut().is_some_and(visit),
+            Self::Control(control) => control.any_part_mut(visit),
+            Self::Lambda { body, .. }
+            | Self::Action { operand: body, .. }
+            | Self::Unary { operand: body, .. }
+            | Self::ThingId { id: body, .. } => visit(body),
+            Self::Binary { left, right, .. } => visit(left) || visit(right),
+            Self::Index { target, index, .. } => visit(target) || visit(index),
+            Self::Conditional { condition, then, otherwise } => {
+                visit(condition) || visit(then) || visit(otherwise)
+            }
+            Self::Call { arguments, .. }
+            | Self::List { items: arguments, .. }
+            | Self::Text { items: arguments, .. } => arguments.iter_mut().any(visit),
+            Self::Record { entries, .. } => entries.iter_mut().any(|(_, part)| visit(part)),
+            Self::SymbolName(_)
+            | Self::Hole(_)
+            | Self::Value(_)
+            | Self::Read { .. }
+            | Self::CallTarget(_)
+            | Self::ActionTarget(_) => false,
+        }
+    }
+
     fn complete(&self) -> bool {
         match self {
             Self::OpenRecord(record) => record.complete(),
@@ -1109,13 +1139,31 @@ fn offered_choices(
     out
 }
 
+/// Try whole continuations with simple witnesses before introducing calls
+/// in implicit holes. Both passes use the same checker and offered choices.
+#[derive(Clone, Default)]
+struct Search {
+    types: Vec<Type>,
+    implicit_calls: bool,
+}
+
+impl Search {
+    fn fresh(&self) -> Self {
+        Self { types: Vec::new(), implicit_calls: self.implicit_calls }
+    }
+}
+
 fn has_completion(editor: &Editor, draft: &ValueDraft, types: &EditorContext<'_>) -> bool {
-    completions(draft, &draft.state.root, types, &initial_scope(draft), &mut Vec::new(), &mut |value| {
-        if draft.state.key {
-            return matches!(value, Value::Text(ref key) if key::valid(editor, draft, key));
-        }
-        let value = crate::syntax::normal::normalize_value(&value);
-        locally_valid(editor, draft, &value) && editor.offered(&Command::Set(draft.state.line.clone(), value))
+    [false, true].into_iter().any(|implicit_calls| {
+        let mut search = Search { implicit_calls, types: Vec::new() };
+        completions(draft, &draft.state.root, types, &initial_scope(draft), &mut search, &mut |value| {
+            if draft.state.key {
+                return matches!(value, Value::Text(ref key) if key::valid(editor, draft, key));
+            }
+            let value = crate::syntax::normal::normalize_value(&value);
+            locally_valid(editor, draft, &value)
+                && editor.offered(&Command::Set(draft.state.line.clone(), value))
+        })
     })
 }
 
@@ -1136,7 +1184,7 @@ fn completions(
     part: &Part,
     types: &EditorContext<'_>,
     guards: &EditorScope,
-    seen: &mut Vec<Type>,
+    seen: &mut Search,
     accept: &mut dyn FnMut(Value) -> bool,
 ) -> bool {
     #[cfg(test)]
@@ -1157,20 +1205,15 @@ fn completions(
         }
         Part::Control(control) => control::completions(draft, control, types, guards, seen, accept),
         Part::Effects(effects) => effects::complete(effects, draft, types, guards, seen, accept),
-        Part::CallTarget(context) => crate::schema::functions().any(|entry| {
-            complete_call(
-                draft,
-                &Callable::Function(entry.name().to_string()),
-                &[],
-                false,
-                context,
-                draft.state.root.active() == Some(part),
-                types,
-                guards,
-                seen,
-                accept,
-            )
-        }),
+        Part::CallTarget(context) => complete_calls(
+            draft,
+            context,
+            draft.state.root.active() == Some(part),
+            types,
+            guards,
+            seen,
+            accept,
+        ),
         Part::Call { target, arguments, closed, context } => complete_call(
             draft,
             target,
@@ -1216,7 +1259,17 @@ fn completions(
                     }
                     right = Part::Hole(binary_context(draft, types, *operator, &left, context, guards));
                 }
-                completions(draft, &right, types, &inner, &mut inherited.clone(), &mut |right| {
+                let witness = witness_part(
+                    draft,
+                    part,
+                    Part::Binary {
+                        operator: *operator,
+                        left: Box::new(Part::Value(left.clone())),
+                        right: Box::new(right.clone()),
+                        context: context.clone(),
+                    },
+                );
+                completions(&witness, &right, types, &inner, &mut inherited.clone(), &mut |right| {
                     let value = expr(Node::Binary { operator: *operator, left: left.clone(), right });
                     expression_valid(draft, types, &value, context, guards) && accept(value)
                 })
@@ -1229,28 +1282,33 @@ fn completions(
             draft.state.root.active() == Some(part),
             types,
             guards,
-            &mut Vec::new(),
+            &mut seen.fresh(),
             accept,
         ),
-        Part::ThingId { id, context } => completions(draft, id, types, guards, seen, &mut |id| {
-            let value = expr(Node::ThingId { id });
-            (expression_valid(draft, types, &value, context, guards) && accept(value.clone()))
-                || complete_read(
-                    draft,
-                    Some(&value),
-                    context,
-                    draft.state.root.active() == Some(part),
-                    types,
-                    guards,
-                    &mut Vec::new(),
-                    accept,
-                )
-        }),
+        Part::ThingId { id, context } => {
+            let inherited = seen.fresh();
+            completions(draft, id, types, guards, seen, &mut |id| {
+                let value = expr(Node::ThingId { id });
+                (expression_valid(draft, types, &value, context, guards) && accept(value.clone()))
+                    || complete_read(
+                        draft,
+                        Some(&value),
+                        context,
+                        draft.state.root.active() == Some(part),
+                        types,
+                        guards,
+                        &mut inherited.clone(),
+                        accept,
+                    )
+            })
+        }
         Part::Hole(hole) if hole.ty == Type::Action => {
             accept(Value::list(Vec::new()))
-                || ActionForm::ALL
-                    .into_iter()
-                    .any(|form| completions(draft, &Part::ActionTarget(form), types, guards, seen, accept))
+                || ActionForm::ALL.into_iter().any(|form| {
+                    let next = Part::ActionTarget(form);
+                    let witness = witness_part(draft, part, next.clone());
+                    completions(&witness, &next, types, guards, seen, accept)
+                })
                 || accept(expr(Node::If {
                     test: Value::Boolean(true),
                     then: Value::list(Vec::new()),
@@ -1258,8 +1316,10 @@ fn completions(
                 }))
         }
         Part::ActionTarget(form) => scoped_reads(draft, types, guards).iter().any(|read| {
-            action_target(*form, read, types)
-                .is_some_and(|part| completions(draft, &part, types, guards, seen, accept))
+            action_target(*form, read, types).is_some_and(|next| {
+                let witness = witness_part(draft, part, next.clone());
+                completions(&witness, &next, types, guards, seen, accept)
+            })
         }),
         Part::Action { form, target, operand } => {
             completions(draft, operand, types, guards, seen, &mut |value| {
@@ -1267,15 +1327,6 @@ fn completions(
             })
         }
         Part::Hole(hole) => {
-            if !hole.functions.is_empty() {
-                for indexed in [false, true] {
-                    if let Some(part) = lambda_part(draft, hole, types, guards, indexed)
-                        && completions(draft, &part, types, guards, seen, accept)
-                    {
-                        return true;
-                    }
-                }
-            }
             let mut literal_values = Vec::new();
             for candidate in literals(draft, hole, types) {
                 let values = match candidate {
@@ -1299,11 +1350,24 @@ fn completions(
                     return true;
                 }
             }
-            if seen.contains(&hole.ty) {
+            if seen.types.contains(&hole.ty) {
                 return false;
             }
-            seen.push(hole.ty.clone());
-            for form in [ValueForm::Symbol, ValueForm::List, ValueForm::Record] {
+            seen.types.push(hole.ty.clone());
+            if !hole.functions.is_empty() {
+                for indexed in [false, true] {
+                    let Some(next) = lambda_part(draft, hole, types, guards, indexed) else { continue };
+                    let witness = witness_part(draft, part, next.clone());
+                    if completions(&witness, &next, types, guards, seen, accept) {
+                        seen.types.pop();
+                        return true;
+                    }
+                }
+            }
+            for form in [ValueForm::Symbol, ValueForm::List, ValueForm::Record, ValueForm::Call] {
+                if form == ValueForm::Call && !seen.implicit_calls {
+                    continue;
+                }
                 let Some(next) = form_part(form, hole, types) else { continue };
                 let mut witness = draft.clone();
                 if draft.state.root.active() == Some(part)
@@ -1312,11 +1376,11 @@ fn completions(
                     *active = next.clone();
                 }
                 if completions(&witness, &next, types, guards, seen, accept) {
-                    seen.pop();
+                    seen.types.pop();
                     return true;
                 }
             }
-            seen.pop();
+            seen.types.pop();
             false
         }
         Part::Conditional { condition, then, otherwise } => {
@@ -1326,8 +1390,15 @@ fn completions(
                 positive.push((test.clone(), true));
                 let mut negative = guards.clone();
                 negative.push((test.clone(), false));
-                completions(draft, then, types, &positive, &mut inherited.clone(), &mut |yes| {
-                    completions(draft, otherwise, types, &negative, &mut inherited.clone(), &mut |no| {
+                let prefix = |yes: Part| Part::Conditional {
+                    condition: Box::new(Part::Value(test.clone())),
+                    then: Box::new(yes),
+                    otherwise: otherwise.clone(),
+                };
+                let witness = witness_part(draft, part, prefix((**then).clone()));
+                completions(&witness, then, types, &positive, &mut inherited.clone(), &mut |yes| {
+                    let witness = witness_part(draft, part, prefix(Part::Value(yes.clone())));
+                    completions(&witness, otherwise, types, &negative, &mut inherited.clone(), &mut |no| {
                         accept(expr(Node::Cond { test: test.clone(), then: yes.clone(), otherwise: no }))
                     })
                 })
@@ -1341,10 +1412,13 @@ fn completions(
             {
                 return false;
             }
-            if control::list_parts(
+            let sequence = |items| Part::List { item: item.clone(), items, closed: *closed };
+            if sequence_parts(
                 draft,
+                part,
                 items,
                 item.ty == Type::Action,
+                &sequence,
                 types,
                 guards,
                 seen,
@@ -1356,10 +1430,12 @@ fn completions(
             if !closed {
                 let mut next = items.clone();
                 next.push(Part::Hole(item.clone()));
-                return control::list_parts(
+                return sequence_parts(
                     draft,
+                    part,
                     &next,
                     item.ty == Type::Action,
+                    &sequence,
                     types,
                     guards,
                     seen,
@@ -1393,27 +1469,66 @@ fn completions(
                 return false;
             }
             let entries: Vec<_> = entries.into_iter().map(|(_, part)| part).collect();
-            parts(draft, &entries, types, guards, seen, &mut Vec::new(), &mut |values| {
-                accept(record(names.iter().cloned().zip(values)))
-            })
+            sequence_parts(
+                draft,
+                part,
+                &entries,
+                false,
+                &|parts| Part::Record {
+                    fields: fields.clone(),
+                    context: context.clone(),
+                    entries: names.iter().cloned().zip(parts).collect(),
+                    closed: *closed,
+                },
+                types,
+                guards,
+                seen,
+                &mut Vec::new(),
+                &mut |values| accept(record(names.iter().cloned().zip(values))),
+            )
         }
     }
 }
 
-fn parts(
+/// Keep a private completion's enclosing expression synchronized with its
+/// completed prefix. This changes neither the public draft nor its steps.
+fn witness_part(draft: &ValueDraft, previous: &Part, next: Part) -> ValueDraft {
+    fn replace(part: &mut Part, previous: &Part, next: &Part) -> bool {
+        if part == previous {
+            *part = next.clone();
+            return true;
+        }
+        part.any_child_mut(&mut |part| replace(part, previous, next))
+    }
+    let mut witness = draft.clone();
+    replace(&mut Rc::make_mut(&mut witness.state).root, previous, &next);
+    witness
+}
+
+#[allow(clippy::too_many_arguments)]
+fn sequence_parts(
     draft: &ValueDraft,
+    origin: &Part,
     remaining: &[Part],
+    action: bool,
+    sequence: &dyn Fn(Vec<Part>) -> Part,
     types: &EditorContext<'_>,
-    guards: &EditorScope,
-    seen: &mut Vec<Type>,
+    scope: &EditorScope,
+    seen: &mut Search,
     values: &mut Vec<Value>,
     accept: &mut dyn FnMut(Vec<Value>) -> bool,
 ) -> bool {
     let Some((first, rest)) = remaining.split_first() else { return accept(values.clone()) };
-    let mut child_seen = seen.clone();
-    completions(draft, first, types, guards, &mut child_seen, &mut |value| {
+    let parts = values.iter().cloned().map(Part::Value).chain(remaining.iter().cloned()).collect();
+    let witness = witness_part(draft, origin, sequence(parts));
+    let mut inner = scope.clone();
+    if action {
+        inner.push_actions(values.clone());
+    }
+    completions(&witness, first, types, &inner, &mut seen.clone(), &mut |value| {
         values.push(value);
-        let accepted = parts(draft, rest, types, guards, seen, values, accept);
+        let accepted =
+            sequence_parts(draft, origin, rest, action, sequence, types, scope, seen, values, accept);
         values.pop();
         accepted
     })
@@ -1556,7 +1671,7 @@ fn complete_read(
     active: bool,
     types: &EditorContext<'_>,
     guards: &EditorScope,
-    seen: &mut Vec<Type>,
+    seen: &mut Search,
     accept: &mut dyn FnMut(Value) -> bool,
 ) -> bool {
     for member in read_choices(draft, types, path, guards) {
@@ -1571,7 +1686,7 @@ fn complete_read(
                 active,
                 types,
                 guards,
-                &mut Vec::new(),
+                &mut seen.fresh(),
                 accept,
             )
         {
@@ -1581,17 +1696,17 @@ fn complete_read(
             return true;
         }
         let ty = member.read.as_ref().map(|read| read.ty.clone());
-        if ty.as_ref().is_some_and(|ty| seen.contains(ty)) {
+        if ty.as_ref().is_some_and(|ty| seen.types.contains(ty)) {
             continue;
         }
         if let Some(ty) = &ty {
-            seen.push(ty.clone());
+            seen.types.push(ty.clone());
         }
         if complete_read(draft, Some(&member.value), hole, active, types, guards, seen, accept) {
             return true;
         }
         if ty.is_some() {
-            seen.pop();
+            seen.types.pop();
         }
     }
     false

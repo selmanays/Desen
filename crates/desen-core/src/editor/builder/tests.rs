@@ -77,7 +77,7 @@ fn no_shape_search(expected_visits: usize, make: impl FnOnce(&Hole) -> Part) {
             &shape,
             types,
             &active_scope(&draft.state.root, &draft),
-            &mut Vec::new(),
+            &mut Search::default(),
             &mut |value| {
                 let mut root = draft.state.root.clone();
                 *root.active_mut().unwrap() = Part::Value(value);
@@ -150,11 +150,18 @@ fn record_literals_keep_contextual_map_typing() {
         context,
     };
     crate::check::with_editor_context(editor.document(), |types| {
-        assert!(completions(&draft, &shape, types, &EditorScope::default(), &mut Vec::new(), &mut |value| {
-            let mut root = draft.state.root.clone();
-            *root.active_mut().unwrap() = Part::Value(value);
-            locally_valid(&editor, &draft, &root.value())
-        }));
+        assert!(completions(
+            &draft,
+            &shape,
+            types,
+            &EditorScope::default(),
+            &mut Search::default(),
+            &mut |value| {
+                let mut root = draft.state.root.clone();
+                *root.active_mut().unwrap() = Part::Value(value);
+                locally_valid(&editor, &draft, &root.value())
+            }
+        ));
     });
 }
 

@@ -315,24 +315,46 @@ pub(super) fn complete(
     key: &Key,
     context: &EditorContext<'_>,
     scope: &EditorScope,
-    seen: &mut Vec<Type>,
+    seen: &mut Search,
     accept: &mut dyn FnMut(Value) -> bool,
 ) -> bool {
+    let origin = Part::Key(Box::new(key.clone()));
     if !key.selected() {
         return choices(draft, key, context).into_iter().any(|choice| {
             let mut next = key.clone();
-            apply(&mut next, &choice.pick).is_ok() && complete(draft, &next, context, scope, seen, accept)
+            if apply(&mut next, &choice.pick).is_err() {
+                return false;
+            }
+            let witness = witness_part(draft, &origin, Part::Key(Box::new(next.clone())));
+            let mut scope = scope.clone();
+            scope.key_argument = Some(next.test());
+            complete(&witness, &next, context, &scope, seen, accept)
         });
     }
-    if parts(draft, &key.arguments, context, scope, seen, &mut Vec::new(), &mut |arguments| {
-        key.render(&arguments).is_some_and(|key| accept(Value::text(&key)))
-    }) {
+    if sequence_parts(
+        draft,
+        &origin,
+        &key.arguments,
+        false,
+        &|arguments| {
+            let mut next = key.clone();
+            next.arguments = arguments;
+            Part::Key(Box::new(next))
+        },
+        context,
+        scope,
+        seen,
+        &mut Vec::new(),
+        &mut |arguments| key.render(&arguments).is_some_and(|key| accept(Value::text(&key))),
+    ) {
         return true;
     }
     if !key.closed {
         let mut next = key.clone();
-        return apply(&mut next, &Pick::AddItem).is_ok()
-            && complete(draft, &next, context, scope, seen, accept);
+        if apply(&mut next, &Pick::AddItem).is_ok() {
+            let witness = witness_part(draft, &origin, Part::Key(Box::new(next.clone())));
+            return complete(&witness, &next, context, scope, seen, accept);
+        }
     }
     false
 }
