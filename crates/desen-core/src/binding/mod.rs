@@ -36,6 +36,7 @@ pub use contract::{Contract, ContractMember, MemberKind, Param};
 pub use file::{Credential, Method};
 pub use pointer::Pointer;
 pub use response::{Failure, NETWORK, RESPONSE_SIZE, ResponseBody, SHAPE, UNBOUND, UNKNOWN};
+pub(crate) use url::origin as media_origin;
 
 use crate::base::json::line_column;
 use crate::diag::{Diagnostic, Location, sort_and_dedup};

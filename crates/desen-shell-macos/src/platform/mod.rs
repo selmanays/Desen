@@ -23,6 +23,7 @@ pub mod appkit;
 pub mod cursor;
 pub mod edit;
 pub mod ffi;
+pub mod file_panel;
 pub mod foundation;
 pub mod http;
 pub mod keyboard;

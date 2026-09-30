@@ -13,6 +13,8 @@ Ayrıntılı İngilizce plan ve inceleme yerel `.work/trial-*.md` dosyalarındad
 
 **Bağımsız inceleme sonrası sıra:** MVP2’nin ilk typed değer kurucu taslağı yerel çalışma commit’inde korundu. MVP1 tabanındaki readout, checker ve ayıklama kusurları düzeltildi; tam kapı, hız sınırları ve canlı web/macOS kontrolü geçti. Taslak bu tabana uyarlandı; B1b’nin kalan kontrolleri tamamlanıyor. Taslak henüz MVP2 kabulü değildir. Kurucu 30 Eylül’de sonradan eklenen 16 manuel adımı ayrıca onayladı; MVP1 tabanının güncel insan kabulü tamam.
 
+**H1 dosya önkoşulu:** Genel `system.file.open/save` engine ve shell yaşam döngüsü [ayrı aşamada](mvp2-system-files.md) uygulanır. Bu altyapı kanıtı H1–H4 editör UI’sini, tam archive codec’ini veya insan kabulünü tamamlanmış saymaz.
+
 **Font seçenekleri:** `assets font` ve type'ı `font` olan parameter/record parçaları engine family'lerini, package fontlarını ve doğrudan dependency fontlarını aynı genel seçenek sorgusundan alır. Kaynak dışındaki package dosyaları taslak baseline'ında korunur. Bu seçenek desteği renderer'ın desteklediği font kapsamını genişletmez.
 
 **B1b başlangıcı:** Taslak güncel tabana uyarlandı. Tipli record alanları, list elemanları, iç içe koşullar ve görünen lexical okumalar aynı komut modelinden seçilir. Tasarım hiçbir ara adımda değişmez; bütün parçalar tamamlandığında tek `set` uygulanır. Tamamlanabilirlik için kullanılan özel tanıklar tasarıma değer yazmaz. Bu aşama bütün B1b veya insan arayüzü kabulü değildir.

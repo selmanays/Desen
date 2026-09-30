@@ -63,7 +63,7 @@
 //!
 //! Not in this runtime yet: the actions `focus`, `scroll`, `navigate`,
 //! `open`, `close`, `copy`, `undo`, `redo`
-//! and the timers; system requests and stream handles;
+//! and the timers; system requests other than file open/save and stream handles;
 //! optimistic source writes and pagination; history; dependencies; overlay layers, navigation and
 //! deep links. `Runtime::new` refuses a package whose code uses one of
 //! these constructs or a function the evaluator does not carry
@@ -83,6 +83,7 @@ mod props;
 mod request;
 mod scope;
 mod source;
+mod system;
 mod task;
 mod transaction;
 mod watch;
@@ -320,6 +321,17 @@ impl Runtime {
         } else {
             handle::response(&mut cx, &mut self.g, response);
         }
+        task::end(&mut cx, &mut self.g)
+    }
+
+    /// Delivers a non-HTTP reply through an ordinary response task.
+    pub fn data_task(&mut self, host: &mut dyn Host, time: f64, data: &desen_frame::DataReply) -> TaskResult {
+        if !self.w.handles.accepts_data(data.request) {
+            return TaskResult::default();
+        }
+        let mut cx = Self::cx(&mut self.w, host);
+        task::begin(&mut cx, &mut self.g, TaskKind::Response, time);
+        handle::data(&mut cx, &mut self.g, data);
         task::end(&mut cx, &mut self.g)
     }
 

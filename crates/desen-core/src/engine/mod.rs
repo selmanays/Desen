@@ -562,7 +562,12 @@ impl Engine {
                 self.diagnostics.extend(self.program.take_diagnostics());
                 self.dirty = true;
             }
-            MessageBody::Data(_) => {}
+            MessageBody::Data(data) => {
+                let effects = self.program.data(&self.pipeline.geometry(), &data, t);
+                out.requests.extend(effects.requests);
+                self.diagnostics.extend(self.program.take_diagnostics());
+                self.dirty = true;
+            }
             MessageBody::Load(_) | MessageBody::Tick => {}
         }
     }

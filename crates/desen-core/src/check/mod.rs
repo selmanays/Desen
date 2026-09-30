@@ -476,3 +476,8 @@ pub(crate) use calls::CallParameters;
 pub(crate) use sig::SigType;
 
 pub(crate) use names::scalar_literal_type;
+
+/// The schema signature shared by checking and system request execution.
+pub(crate) fn request_signature(path: &str) -> Option<sig::Overload> {
+    crate::schema::request(path)?.ty.and_then(sig::signatures)?.pop()
+}

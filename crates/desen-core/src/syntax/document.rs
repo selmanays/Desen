@@ -355,12 +355,34 @@ pub struct Asset {
     pub data: FileRef,
 }
 
+/// A package's immutable binary content and its original file identity.
+/// Unlike an opaque runtime file, document content always has its actual bytes.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FileContent {
+    file: FileRef,
+    bytes: Rc<Vec<u8>>,
+}
+
+impl FileContent {
+    pub fn file(&self) -> &FileRef {
+        &self.file
+    }
+
+    pub fn into_file(self) -> FileRef {
+        self.file
+    }
+
+    pub fn bytes(&self) -> &[u8] {
+        &self.bytes
+    }
+}
+
 /// The content of one file of a package, as `map<text | file>` holds it
-/// (05 §15.9): a text or a `file`.
+/// (05 §15.9): a text or a file with its actual immutable byte snapshot.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Content {
     Text(Rc<str>),
-    File(FileRef),
+    File(FileContent),
 }
 
 impl Content {
@@ -377,7 +399,15 @@ impl Content {
         let name = path.rsplit('/').next().unwrap_or(path);
         let format = path.rsplit_once('.').and_then(|(_, extension)| AssetFormat::of_extension(extension));
         let mime_type = format.map_or("", AssetFormat::mime_type);
-        Content::File(FileRef::new(name, mime_type, bytes))
+        let bytes = Rc::new(bytes);
+        let file = FileRef::from_byte_data(name, mime_type, bytes.clone());
+        Content::File(FileContent { file, bytes })
+    }
+
+    /// Opaque platform files enter a document only when their bytes are available.
+    pub fn from_file(file: FileRef) -> Option<Content> {
+        let bytes = file.byte_data()?;
+        Some(Content::File(FileContent { file, bytes }))
     }
 
     pub fn bytes(&self) -> &[u8] {

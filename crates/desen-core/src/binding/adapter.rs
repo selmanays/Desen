@@ -120,6 +120,15 @@ impl Adapter {
         Adapter { contract, file, bindings }
     }
 
+    /// The app's remote-media origin policy (09 section 12.4).
+    pub(crate) fn allows_media(&self, target: &str) -> bool {
+        let Some(target) = url::origin(target) else { return false };
+        self.file
+            .media
+            .as_ref()
+            .is_none_or(|origins| origins.iter().any(|origin| url::origin(origin).as_ref() == Some(&target)))
+    }
+
     pub fn contract(&self) -> &Contract {
         &self.contract
     }

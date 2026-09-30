@@ -129,6 +129,17 @@ pub(crate) fn encode_component(text: &str, out: &mut String) {
     }
 }
 
+/// A secure network origin, with the default HTTPS port normalized.
+pub(crate) fn origin(text: &str) -> Option<String> {
+    let url = absolute(text)?;
+    if !url.scheme.eq_ignore_ascii_case("https") {
+        return None;
+    }
+    let authority = text.get(url.scheme.len() + 3..url.authority_end)?.to_ascii_lowercase();
+    let authority = authority.strip_suffix(":443").unwrap_or(&authority);
+    Some(format!("https://{authority}"))
+}
+
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used)]

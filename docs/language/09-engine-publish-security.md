@@ -328,7 +328,7 @@ Her request type'lı veridir. `id` taşıyan request'lerin cevabı o id ile geli
 | `clipboard-write` | `text` | — |
 | `clipboard-read` | `id` | `end { text: text?, files: list<File> }` |
 | `file-open` | `id`, `multiple`, `accept: list<text>` | `end list<File>`, ya da `cancelled` |
-| `file-save` | `id`, `name`, `content: bytes?`, `url: text?` | `update { progress }`, sonra `end none`, `error` ya da `cancelled` |
+| `file-save` | `id`, `name`, `content: bytes?`, `url: text?` | Ölçülebilen indirmede `update { progress }`, sonra `end none`, `error` ya da `cancelled` |
 | `open-url` | `url` | — |
 | `media-open`, `media-update`, `media-close` | `id`, `kind: video \| audio`, `source: text \| File`, `playing`, `time: f64?`, `loop`, `muted`, `volume`, `rate` | `update { status, time, duration, natural-size }` |
 | `embed-show`, `embed-hide` | `id`, `url`, `rect` (device px), `radii` | `update { status }` |
@@ -340,13 +340,15 @@ Her request type'lı veridir. `id` taşıyan request'lerin cevabı o id ile geli
 | `haptics`, `share`, `notification-show`, `permission`, `camera`, `microphone-start`, `microphone-stop` | eşleşen `system.*` request satırının parametreleri ve `id` ([schema/05](schema/05-motion-responsive-system-structure.md)); `microphone-stop`'ta kaydın `id`'si | satırın sonuç type'ı: `end`, `update` ya da hata |
 | `request-cancel` | `data` ile cevaplanan bir request'in `id`'si | — |
 
+Bir dosya indirmesinde `progress`, yalnız alınan byte'larla aynı gösterimin toplam uzunluğu ölçülebiliyorsa üretilir. Platformun açtığı sıkıştırılmış içerik için encoded `Content-Length` bu toplam değildir. CORS nedeniyle içerik kodlaması okunamıyorsa shell identity varsayamaz; `progress` atanmamış kalır. Tamamlanma yine gerçek yazma sonucudur.
+
 1. Bir `invoke system.<group>.<request>(…)` tam olarak bir shell request'i üretir. Handle'ı `cancel` edilen bir request için core `request-cancel` gönderir ve o id'nin sonraki cevaplarını atar:
 
 | System request | Shell request | `request-cancel`'ın shell'deki etkisi |
 |---|---|---|
 | `system.clipboard.read` | `clipboard-read` | yok |
-| `system.file.open` | `file-open` | yok |
-| `system.file.save` | `file-save` | indirme durur |
+| `system.file.open` | `file-open` | platform izin veriyorsa seçim penceresi kapanır; geç seçim işlenmez |
+| `system.file.save` | `file-save` | indirme durur; platform izin veriyorsa seçim penceresi kapanır; geç seçim işlenmez |
 | `system.camera.capture` | `camera` | yok |
 | `system.microphone.record` | `microphone-start` | kayıt durur ve atılır |
 | `system.microphone.stop` | `microphone-stop` | yok |

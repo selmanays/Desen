@@ -237,6 +237,8 @@ export class WebShell {
     this.files = new Map();
     this.nextFileRef = 1n;
     this.fetches = new Map();
+    this.fileSaves = new Map();
+    this.fileOpens = new Map();
     this.http = new HttpTransport({
       ...network,
       files: this.files,
@@ -425,12 +427,18 @@ export class WebShell {
         this.fetches.delete(q.id);
         this.http.cancel(q.id);
         break;
-      // The browser cannot open its edit menu on request (spec 09 §5.10);
-      // requests answered by `data` need nothing on cancel here.
+      // The browser cannot open its edit menu on request (spec 09 §5.10).
       case 'edit-menu':
       case 'edit-menu-close':
-      case 'request-cancel':
         break;
+      case 'request-cancel': {
+        this.fileOpens?.delete(q.id);
+        const pending = this.fileSaves?.get(q.id);
+        this.fileSaves?.delete(q.id);
+        pending?.controller?.abort();
+        pending?.writer?.abort?.().catch(() => {});
+        break;
+      }
     }
   }
 
@@ -467,7 +475,7 @@ export class WebShell {
     const reference = this.nextFileRef++;
     this.files.set(reference, file);
     const bytes = file.size <= RESPONSE_SIZE ? new Uint8Array(await file.arrayBuffer()) : null;
-    return { reference, name: file.name, mimeType: file.type || 'application/octet-stream', size: BigInt(file.size), bytes };
+    return { reference, name: file.name, mimeType: file.type, size: BigInt(file.size), bytes };
   }
 
   openFiles(q) {
@@ -475,37 +483,94 @@ export class WebShell {
     picker.type = 'file';
     picker.multiple = q.multiple;
     picker.accept = q.accept.join(',');
+    this.fileOpens ??= new Map();
+    this.fileOpens.set(q.id, picker);
+    const current = () => this.fileOpens.get(q.id) === picker;
+    const finish = (part) => {
+      if (!current()) return;
+      this.fileOpens.delete(q.id);
+      this.data(q.id, part);
+    };
     picker.addEventListener('change', () => {
+      if (!current()) return;
       const files = Array.from(picker.files ?? []);
       this.postAsync(async () => {
-        const records = await Promise.all(files.map((f) => this.fileRecord(f)));
-        return { type: 'data', request: q.id, part: { type: 'end', value: records.map((file) => ({ file })) } };
+        try {
+          const records = await Promise.all(files.map((f) => this.fileRecord(f)));
+          if (!current()) return null;
+          this.fileOpens.delete(q.id);
+          return { type: 'data', request: q.id, part: { type: 'end', value: records.map((file) => ({ file })) } };
+        } catch (error) {
+          if (!current()) return null;
+          this.fileOpens.delete(q.id);
+          return { type: 'data', request: q.id, part: { type: 'error', kind: 'network', message: String(error) } };
+        }
       });
     });
-    picker.addEventListener('cancel', () => this.data(q.id, { type: 'cancelled' }));
+    picker.addEventListener('cancel', () => finish({ type: 'cancelled' }));
     try {
       picker.click();
     } catch (error) {
-      this.data(q.id, { type: 'error', kind: 'denied', message: String(error) });
+      finish({ type: 'error', kind: 'denied', message: String(error) });
     }
   }
 
-  saveFile(q) {
-    const link = document.createElement('a');
-    link.download = q.name;
-    let objectUrl = null;
-    if (q.content !== null) {
-      objectUrl = URL.createObjectURL(new Blob([q.content]));
-      link.href = objectUrl;
-    } else if (q.url !== null) {
-      link.href = q.url;
-    } else {
-      this.data(q.id, { type: 'error', kind: 'unsupported', message: 'nothing to save' });
-      return;
+  async saveFile(q) {
+    this.fileSaves ??= new Map();
+    const pending = { controller: null, writer: null };
+    this.fileSaves.set(q.id, pending);
+    const current = () => this.fileSaves.get(q.id) === pending;
+    const reply = (part) => { if (current()) this.data(q.id, part); };
+    try {
+      if (typeof window.showSaveFilePicker !== 'function') {
+        reply({ type: 'error', kind: 'unsupported', message: 'This browser has no observable file save picker.' });
+        return;
+      }
+      const handle = await window.showSaveFilePicker({ suggestedName: q.name });
+      if (!current()) return;
+      const writer = await handle.createWritable();
+      pending.writer = writer;
+      if (!current()) { await writer.abort(); return; }
+      if (q.url !== null) {
+        pending.controller = new AbortController();
+        const response = await fetch(q.url, {
+          signal: pending.controller.signal, credentials: 'omit', referrerPolicy: 'no-referrer', redirect: 'error',
+        });
+        if (!current()) return;
+        if (!response.ok) throw new Error(`file download HTTP ${response.status}`);
+        const length = Number(response.headers.get('content-length'));
+        const coding = response.headers.get('content-encoding')?.trim().toLowerCase();
+        // Fetch supplies decoded bytes. CORS may hide Content-Encoding;
+        // only a full header view or explicit identity measures the same bytes.
+        const sameBytes = coding === 'identity' || (!coding && ['basic', 'default'].includes(response.type));
+        const total = sameBytes && Number.isFinite(length) && length > 0 ? length : null;
+        let received = 0;
+        const reader = response.body?.getReader();
+        if (!reader) throw new Error('file download has no body');
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (!current()) return;
+          if (done) break;
+          received += value.byteLength;
+          await writer.write(value);
+          if (!current()) return;
+          if (total !== null) reply({ type: 'update', value: { record: [['progress', Math.min(1, received / total)]] } });
+        }
+      } else {
+        if (q.content === null) throw new Error('nothing to save');
+        await writer.write(q.content);
+        if (!current()) return;
+      }
+      if (!current()) return;
+      await writer.close();
+      reply({ type: 'end', value: null });
+    } catch (error) {
+      try { await pending.writer?.abort(); } catch { /* The writer may already be closed. */ }
+      if (error.name === 'AbortError') reply({ type: 'cancelled' });
+      else reply({ type: 'error', kind: error.name === 'NotAllowedError' || error.name === 'SecurityError' ? 'denied' : 'network', message: String(error) });
+    } finally {
+      if (current()) this.fileSaves.delete(q.id);
     }
-    link.click();
-    if (objectUrl) setTimeout(() => URL.revokeObjectURL(objectUrl), 0);
-    this.data(q.id, { type: 'end', value: null });
   }
 
   async fetchImage(q) {

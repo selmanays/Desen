@@ -444,6 +444,11 @@ impl Program for Running {
         effects(self.runtime.response_task(&mut host, t, response))
     }
 
+    fn data(&mut self, geometry: &Geometry<'_>, data: &desen_frame::DataReply, t: f64) -> Effects {
+        let mut host = Readouts { geometry, names: &self.names };
+        effects(self.runtime.data_task(&mut host, t, data))
+    }
+
     fn environment(&mut self, geometry: &Geometry<'_>, update: &EnvironmentUpdate) {
         if let Some(modality) = update.modality {
             self.modality = Some(modality);

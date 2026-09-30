@@ -9,14 +9,14 @@
 //! when it is free, never a panic.
 
 use std::cell::RefCell;
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::ffi::{CStr, c_void};
 use std::rc::Rc;
 use std::sync::OnceLock;
 
 use desen_frame::{
-    Cursor, EnvironmentValues, InputKind, InputResult, Insets, NetworkFailure, PastedContent, Point,
-    Response, ResponsePart, Viewport,
+    Cursor, DataErrorKind, DataPart, DataReply, EnvironmentValues, InputKind, InputResult, Insets,
+    NetworkFailure, PastedContent, Point, ReplyValue, Response, ResponsePart, Viewport,
 };
 use desen_shell::host::{CursorBitmap, ShellRequest};
 use desen_shell::pixels::PixelRect;
@@ -38,6 +38,7 @@ use crate::events::{
     ButtonHandler, MagnifyFields, MagnifyTracker, MouseFields, MouseKind, PointerTracker, ScrollFields,
     WheelTracker,
 };
+use crate::file_save::Saves;
 use crate::files::Files;
 use crate::frame_bytes::FrameImage;
 use crate::keys::KeysDown;
@@ -70,6 +71,7 @@ pub(super) enum Pending {
     Readings(Readings),
     Settings(PlatformSettings),
     Response(Response),
+    Data(DataReply),
 }
 
 /// Which callback ran.
@@ -123,7 +125,9 @@ struct PointerCursor {
 /// The Rust side of one view.
 pub struct ViewState {
     /// Detach native callback receivers before the engine is dropped.
-    http: RefCell<Option<HttpTransport>>,
+    http: RefCell<Option<Rc<HttpTransport>>>,
+    saves: RefCell<Saves>,
+    panels: RefCell<BTreeMap<u64, Id<Object>>>,
     /// `None` once the window has closed: the engine is gone.
     session: RefCell<Option<Session>>,
     clock: RefCell<Clock>,
@@ -171,6 +175,8 @@ impl ViewState {
             clock: RefCell::new(clock),
             pending: RefCell::new(VecDeque::new()),
             http: RefCell::new(None),
+            saves: RefCell::new(Saves::default()),
+            panels: RefCell::new(BTreeMap::new()),
             pointer: RefCell::new(PointerTracker::new()),
             wheel: RefCell::new(WheelTracker::new()),
             magnify: RefCell::new(MagnifyTracker::new()),
@@ -307,6 +313,9 @@ impl ViewState {
             Pending::Settings(settings) => session.set_settings(now, *settings),
             Pending::Response(response) => {
                 session.response(now, response.clone());
+            }
+            Pending::Data(data) => {
+                session.data_reply(now, data.clone());
             }
         }
     }
@@ -659,6 +668,9 @@ fn show_buffer(state: &ViewState, index: usize, density: f64) {
 /// already written.
 fn apply_requests(state: &ViewState, requests: Vec<ShellRequest>) {
     for request in requests {
+        if state.session.borrow().is_none() {
+            break;
+        }
         if let Some(trace) = &state.trace {
             trace.requests.borrow_mut().push(request.clone());
         }
@@ -678,47 +690,174 @@ fn apply_requests(state: &ViewState, requests: Vec<ShellRequest>) {
             // is for callouts.
             ShellRequest::EditMenu { position, commands, .. } => edit::request(state, position, commands),
             ShellRequest::EditMenuClose => edit::close(state),
-            ShellRequest::Http(request) => {
-                if state.http.borrow().is_none() {
-                    let transport = MainThread::get().and_then(|mt| {
-                        let view = state.view;
-                        HttpTransport::new(mt, move |response| {
-                            // The transport detaches this receiver before the view
-                            // state drops; delegate calls arrive on the main queue.
-                            // Hold the view during delivery, including nested calls.
-                            // SAFETY: the receiver is still attached to this live
-                            // main-thread view; retain lasts only for this callback.
-                            if let Some(view) = unsafe { Id::<DesenView>::retain(view.cast()) } {
-                                view.with_state(|state| {
-                                    state.deliver(Pending::Response(response));
-                                    after_messages(state);
-                                });
-                            }
-                        })
-                    });
-                    match transport {
-                        Ok(transport) => {
-                            *state.http.borrow_mut() = Some(transport);
-                        }
-                        Err(error) => {
-                            report(&format!("cannot start HTTP transport: {error}"));
-                            state.deliver(Pending::Response(Response {
-                                request: request.id,
-                                part: ResponsePart::Error { reason: NetworkFailure::Network },
-                            }));
-                        }
-                    }
+            ShellRequest::Http(request) => match transport(state) {
+                Ok(transport) => transport.start(request),
+                Err(error) => {
+                    report(&format!("cannot start HTTP transport: {error}"));
+                    state.deliver(Pending::Response(Response {
+                        request: request.id,
+                        part: ResponsePart::Error { reason: NetworkFailure::Network },
+                    }));
                 }
-                if let Some(transport) = state.http.borrow().as_ref() {
-                    transport.start(request);
+            },
+            ShellRequest::HttpCancel { id } => {
+                let transport = state.http.borrow().clone();
+                if let Some(transport) = transport {
+                    transport.cancel(id);
                 }
             }
-            ShellRequest::HttpCancel { id } => {
-                if let Some(transport) = state.http.borrow().as_ref() {
+            ShellRequest::FileOpen { id, multiple, accept } => open_files(state, id, multiple, &accept),
+            ShellRequest::FileSave { id, name, content, url } => save_file(state, id, &name, content, url),
+            ShellRequest::RequestCancel { id } => {
+                state.saves.borrow_mut().cancel(id);
+                let panel = state.panels.borrow_mut().remove(&id);
+                if let Some(panel) = panel {
+                    super::file_panel::cancel(&panel);
+                }
+                let transport = state.http.borrow().clone();
+                if let Some(transport) = transport {
                     transport.cancel(id);
                 }
             }
             _ => {}
+        }
+    }
+}
+
+/// Clone the transport before any Objective-C send or nested callback.
+fn transport(state: &ViewState) -> Result<Rc<HttpTransport>, Error> {
+    if let Some(transport) = state.http.borrow().clone() {
+        return Ok(transport);
+    }
+    let view = state.view;
+    let transport = Rc::new(HttpTransport::new(MainThread::get()?, move |response| {
+        // SAFETY: close detaches the receiver before this main-thread view
+        // drops. Retain it throughout delivery and any nested AppKit sends.
+        if let Some(view) = unsafe { Id::<DesenView>::retain(view.cast()) } {
+            view.with_state(|state| {
+                let is_save = state.saves.borrow().contains(response.request);
+                if is_save {
+                    let data = state.saves.borrow_mut().response(&response);
+                    if let Some(data) = data {
+                        if matches!(data.part, DataPart::Error { .. }) {
+                            let transport = state.http.borrow().clone();
+                            if let Some(transport) = transport {
+                                transport.cancel(data.request);
+                            }
+                        }
+                        state.deliver(Pending::Data(data));
+                    }
+                } else {
+                    state.deliver(Pending::Response(response));
+                }
+                after_messages(state);
+            });
+        }
+    })?);
+    *state.http.borrow_mut() = Some(transport.clone());
+    Ok(transport)
+}
+
+fn data_error(id: u64, error: impl std::fmt::Display) -> DataReply {
+    DataReply {
+        request: id,
+        part: DataPart::Error { kind: DataErrorKind::Network, message: error.to_string() },
+    }
+}
+
+fn open_files(state: &ViewState, id: u64, multiple: bool, accept: &[String]) {
+    // SAFETY: apply_requests runs with a live main-thread view. runModal
+    // can close its window; retain prevents dealloc until this helper returns.
+    let Some(_view) = (unsafe { Id::<DesenView>::retain(state.view.cast()) }) else { return };
+    let mut registered = false;
+    let result = MainThread::get().and_then(|mt| {
+        super::file_panel::open(mt, multiple, accept, |panel| {
+            state.panels.borrow_mut().insert(id, panel.clone());
+            registered = true;
+        })
+    });
+    let active = state.panels.borrow_mut().remove(&id).is_some();
+    if (registered && !active) || state.session.borrow().is_none() {
+        return;
+    }
+    let data = match result {
+        Ok(None) => DataReply { request: id, part: DataPart::Cancelled },
+        Err(error) => data_error(id, error),
+        Ok(Some(paths)) => {
+            // No RefCell borrow spans calls into the platform's MIME registry.
+            let paths: Vec<_> = paths
+                .into_iter()
+                .map(|path| {
+                    let mime = super::pasteboard::mime_type(&path);
+                    (path, mime)
+                })
+                .collect();
+            let records = paths
+                .into_iter()
+                .map(|(path, mime)| state.files.borrow_mut().record(&path, mime))
+                .collect::<Result<Vec<_>, _>>();
+            match records {
+                Ok(files) => DataReply {
+                    request: id,
+                    part: DataPart::End {
+                        value: ReplyValue::List(files.into_iter().map(ReplyValue::File).collect()),
+                    },
+                },
+                Err(error) => data_error(id, error.0),
+            }
+        }
+    };
+    state.deliver(Pending::Data(data));
+    after_messages(state);
+}
+
+fn save_file(state: &ViewState, id: u64, name: &str, content: Option<Vec<u8>>, url: Option<String>) {
+    // SAFETY: same modal-lifetime protection as open_files.
+    let Some(_view) = (unsafe { Id::<DesenView>::retain(state.view.cast()) }) else { return };
+    state.saves.borrow_mut().begin(id);
+    let chosen = MainThread::get().and_then(|mt| {
+        super::file_panel::save(mt, name, |panel| {
+            state.panels.borrow_mut().insert(id, panel.clone());
+        })
+    });
+    state.panels.borrow_mut().remove(&id);
+    // A nested tick may have cancelled the request or closed the window.
+    if !state.saves.borrow().contains(id) {
+        return;
+    }
+    let path = match chosen {
+        Ok(Some(path)) => path,
+        result => {
+            state.saves.borrow_mut().cancel(id);
+            state.deliver(Pending::Data(match result {
+                Err(error) => data_error(id, error),
+                _ => DataReply { request: id, part: DataPart::Cancelled },
+            }));
+            after_messages(state);
+            return;
+        }
+    };
+    let prepared = state.saves.borrow_mut().prepare(id, &path);
+    if let Err(error) = prepared {
+        state.saves.borrow_mut().cancel(id);
+        state.deliver(Pending::Data(data_error(id, error)));
+        after_messages(state);
+        return;
+    }
+    if let Some(content) = content {
+        let data = state.saves.borrow_mut().content(id, &content);
+        if let Some(data) = data {
+            state.deliver(Pending::Data(data));
+        }
+        after_messages(state);
+    } else if let Some(url) = url {
+        match transport(state) {
+            Ok(transport) => transport.download(id, url),
+            Err(error) => {
+                state.saves.borrow_mut().cancel(id);
+                state.deliver(Pending::Data(data_error(id, error)));
+                after_messages(state);
+            }
         }
     }
 }
@@ -1053,7 +1192,14 @@ extern "C" fn window_will_close(this: Id_, _cmd: Sel, _notification: Id_) {
         let link = state.link.borrow_mut().take();
         let timer = state.timer.borrow_mut().take();
         let http = state.http.borrow_mut().take();
-        drop(http);
+        if let Some(http) = http {
+            http.detach();
+        }
+        state.saves.borrow_mut().clear();
+        let panels = std::mem::take(&mut *state.panels.borrow_mut());
+        for panel in panels.into_values() {
+            super::file_panel::cancel(&panel);
+        }
         if let Some(link) = link {
             // SAFETY: `-[CADisplayLink invalidate]` takes nothing.
             unsafe { send::<_, ()>(link.as_ptr(), sel!(c"invalidate"), ()) };

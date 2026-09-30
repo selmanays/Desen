@@ -4,6 +4,7 @@
 pub(crate) struct Requests {
     pub adapter: Option<crate::binding::Adapter>,
     next: u64,
+    pub files: std::collections::BTreeMap<u64, crate::value::FileRef>,
 }
 
 impl Requests {

@@ -367,7 +367,7 @@ fn read_asset(
         return Err(Box::new(Diagnostic::new("D6008", "An asset file is at most 16 MiB.").in_file(path)));
     }
     let data = match content {
-        Content::File(file) => file,
+        Content::File(file) => file.into_file(),
         // Text given for an asset is the file of its UTF-8 bytes.
         Content::Text(text) => {
             let file_name = path.rsplit('/').next().unwrap_or(path);

@@ -1,4 +1,4 @@
-//! Files the user gives the app, pasted today (09 §5.6): each crosses the
+//! Files the user gives the app (09 §5.6): each crosses the
 //! boundary as a `File` whose opaque reference the shell keeps for the
 //! app's run, with its bytes when it is small enough.
 
@@ -16,7 +16,7 @@ use crate::runtime::Problem;
 pub const RESPONSE_SIZE: u64 = 16_777_216;
 
 /// The type of a file whose type is unknown.
-pub const UNKNOWN_TYPE: &str = "application/octet-stream";
+pub const UNKNOWN_TYPE: &str = "";
 
 /// The files given so far, by reference. A reference stays valid while
 /// the package runs (09 §5.6 item 5).
@@ -89,7 +89,7 @@ mod tests {
         );
         assert_eq!(file.bytes.as_deref(), Some(&b"hello"[..]));
         assert_eq!(files.path(1), Some(path.as_path()));
-        // Each giving is a new reference; an unknown type is octet-stream.
+        // Each giving is a new reference; an unknown type remains empty (05 §3.6).
         let again = files.record(&path, None).unwrap();
         assert_eq!((again.reference, again.mime_type.as_str()), (2, UNKNOWN_TYPE));
         assert_eq!(files.record(&path, Some(String::new())).unwrap().mime_type, UNKNOWN_TYPE);

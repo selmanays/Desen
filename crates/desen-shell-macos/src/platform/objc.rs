@@ -466,6 +466,7 @@ method_imp!(A);
 method_imp!(A, B);
 method_imp!(A, B, C);
 method_imp!(A, B, C, D);
+method_imp!(A, B, C, D, E);
 
 /// One method of a class defined at run time.
 pub struct Method {

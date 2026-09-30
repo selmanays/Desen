@@ -11,8 +11,8 @@ use std::fs;
 
 use desen_core::engine::Engine;
 use desen_frame::{
-    Cursor, EnvironmentValues, Input, InputKind, InputResult, Launch, Message, MessageBody, Response,
-    RuntimeDiagnostic, Schedule, Size,
+    Cursor, DataReply, EnvironmentValues, Input, InputKind, InputResult, Launch, Message, MessageBody,
+    Response, RuntimeDiagnostic, Schedule, Size,
 };
 use desen_render_cpu::Renderer;
 use desen_shell::host::{FrameReport, Host, HostOutput, ShellRequest};
@@ -241,6 +241,15 @@ impl Session {
             return false;
         }
         self.send(t, MessageBody::Response(response));
+        true
+    }
+
+    /// Delivers a non-HTTP system request result through the same core queue.
+    pub fn data_reply(&mut self, t: f64, data: DataReply) -> bool {
+        if !self.launched() {
+            return false;
+        }
+        self.send(t, MessageBody::Data(data));
         true
     }
 

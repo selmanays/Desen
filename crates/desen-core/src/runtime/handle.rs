@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::rc::Rc;
 
-use desen_frame::{Request, Response, ResponsePart};
+use desen_frame::{DataErrorKind, DataPart, DataReply, Request, Response, ResponsePart};
 
 use super::dispatch;
 use super::scope::Cx;
@@ -33,6 +33,7 @@ struct Pending {
     handle: u64,
     body: ResponseBody,
     terminal: bool,
+    system: bool,
 }
 
 pub(crate) struct Delivery {
@@ -77,14 +78,24 @@ impl Handles {
     }
 
     pub fn accepts(&self, request: u64) -> bool {
+        self.accepts_kind(request, false)
+    }
+
+    pub fn accepts_data(&self, request: u64) -> bool {
+        self.accepts_kind(request, true)
+    }
+
+    fn accepts_kind(&self, request: u64, system: bool) -> bool {
         self.pending.get(&request).is_some_and(|p| {
-            self.entries.get(&p.handle).is_some_and(|h| h.open && h.request == Some(request))
+            p.system == system
+                && self.entries.get(&p.handle).is_some_and(|h| h.open && h.request == Some(request))
         })
     }
 
     pub fn prune(&mut self) {
         for request in std::mem::take(&mut self.garbage) {
-            if self.pending.get(&request).is_none_or(|p| p.terminal || !self.accepts(request)) {
+            if self.pending.get(&request).is_none_or(|p| p.terminal || !self.accepts_kind(request, p.system))
+            {
                 self.pending.remove(&request);
             }
         }
@@ -124,13 +135,12 @@ pub(crate) fn invoke(
     member: Rc<str>,
     arguments: Vec<(Rc<str>, Value)>,
 ) -> EvalResult<Value> {
-    let result =
-        cx.w.requests
-            .adapter
-            .as_ref()
-            .and_then(|a| a.contract().member(&member))
-            .map(|m| m.result.clone())
-            .ok_or_else(|| EvalError::new("R7005", "The contract action is missing."))?;
+    let result = if member.starts_with("system.") {
+        super::system::result(&member)
+    } else {
+        cx.w.requests.adapter.as_ref().and_then(|a| a.contract().member(&member)).map(|m| m.result.clone())
+    }
+    .ok_or_else(|| EvalError::new("R7005", "The invoked request is missing."))?;
     cx.w.handles.next += 1;
     let id = cx.w.handles.next;
     let reference = HandleRef { owner: cx.w.handles.owner.clone(), id, result: Rc::new(result) };
@@ -179,7 +189,18 @@ fn finish(cx: &mut Cx<'_>, g: &mut G, id: u64, status: &str, result: Value, erro
     }
     cx.w.handles.dirty.insert(id);
     cx.w.handles.collect.insert(id);
-    g.write(entry.fields, fields(Value::text(&format!("h{id}")), status, result, error));
+    let progress =
+        cx.read(g, entry.fields)
+            .ok()
+            .and_then(|current| {
+                if let Value::Record(record) = current { record.get("progress").cloned() } else { None }
+            })
+            .unwrap_or(Value::None);
+    let Value::Record(mut terminal) = fields(Value::text(&format!("h{id}")), status, result, error) else {
+        return;
+    };
+    Rc::make_mut(&mut terminal).insert("progress".into(), progress);
+    g.write(entry.fields, Value::Record(terminal));
 }
 
 fn failure(cx: &mut Cx<'_>, g: &mut G, id: u64, error: Failure) {
@@ -199,40 +220,43 @@ pub(crate) fn commit(cx: &mut Cx<'_>, g: &mut G) {
         if !entry.open {
             continue;
         }
+        let system = entry.member.starts_with("system.");
+        let request_id = cx.w.requests.id();
         let result = if entry.rejected {
             Err(Failure::engine(
                 "network",
                 "R7208",
-                format!("More than {OPEN_HANDLES} contract action handles are open."),
+                format!("More than {OPEN_HANDLES} action and system handles are open."),
             ))
+        } else if system {
+            super::system::request(cx, request_id, &entry.member, &entry.arguments)
         } else {
             cx.w.requests
                 .adapter
                 .as_ref()
                 .ok_or_else(Failure::network)
                 .and_then(|a| a.request(&entry.member, &entry.arguments))
+                .map(|request| Request::Http(super::request::http(request_id, request)))
         };
         match result {
             Ok(request) => {
-                let request_id = cx.w.requests.id();
                 if let Some(entry) = cx.w.handles.entries.get_mut(&id) {
                     entry.request = Some(request_id);
                     entry.arguments.clear();
                 }
-                cx.w.handles
-                    .pending
-                    .insert(request_id, Pending { handle: id, body: ResponseBody::new(), terminal: false });
+                cx.w.handles.pending.insert(
+                    request_id,
+                    Pending { handle: id, body: ResponseBody::new(), terminal: false, system },
+                );
                 cx.w.handles.garbage.insert(request_id);
                 if let Some(slot) =
                     entry.effect.and_then(|i| cx.w.task.as_mut().and_then(|t| t.effects.get_mut(i)))
                 {
-                    *slot = super::world::TaskEffect::Ready(Effect::Request(Box::new(Request::Http(
-                        super::request::http(request_id, request),
-                    ))));
+                    *slot = super::world::TaskEffect::Ready(Effect::Request(Box::new(request)));
                 }
             }
             Err(error) => {
-                if entry.rejected {
+                if entry.rejected || system {
                     cx.w.handles.deliveries.push_back(Delivery { id, failure: Some(error) });
                 } else {
                     failure(cx, g, id, error);
@@ -253,7 +277,14 @@ pub(crate) fn cancel(cx: &mut Cx<'_>, g: &mut G, value: Value) -> EvalResult<()>
     let Some(entry) = cx.w.handles.entries.get(&handle.id).cloned().filter(|e| e.open) else { return Ok(()) };
     finish(cx, g, handle.id, "cancelled", Value::None, Value::None);
     if let Some(id) = entry.request {
-        effect(cx, Request::HttpCancel { id });
+        effect(
+            cx,
+            if entry.member.starts_with("system.") {
+                Request::RequestCancel { id }
+            } else {
+                Request::HttpCancel { id }
+            },
+        );
     }
     cx.w.handles.deliveries.push_back(Delivery { id: handle.id, failure: None });
     Ok(())
@@ -288,6 +319,69 @@ pub(crate) fn response(cx: &mut Cx<'_>, g: &mut G, response: &Response) {
     match result {
         Ok(value) => finish(cx, g, id, "success", value, Value::None),
         Err(error) => failure(cx, g, id, error),
+    }
+    deliver(cx, g, id);
+}
+
+/// One platform result: updates do not deliver a terminal subscription.
+pub(crate) fn data(cx: &mut Cx<'_>, g: &mut G, data: &DataReply) {
+    let Some(id) = cx.w.handles.pending.get(&data.request).map(|p| p.handle) else { return };
+    match &data.part {
+        DataPart::Update { value } => {
+            let value = super::system::value(value, &mut cx.w.requests.files);
+            let Some(entry) = cx.w.handles.entries.get(&id).cloned() else { return };
+            let Ok(Value::Record(current)) = cx.read(g, entry.fields) else { return };
+            if let Value::Record(update) = value {
+                let mut current = current.as_ref().clone();
+                if let Some(progress) = update.get("progress").filter(
+                    |value| matches!(value, Value::Number(n) if n.is_finite() && (0.0..=1.0).contains(n)),
+                ) {
+                    current.insert("progress".into(), progress.clone());
+                    g.write(entry.fields, Value::record(current));
+                }
+            }
+            return;
+        }
+        DataPart::End { value } => {
+            let value = super::system::value(value, &mut cx.w.requests.files);
+            let valid =
+                cx.w.handles.entries.get(&id).is_some_and(|entry| {
+                    crate::eval::fits(&value, &entry.reference.result, &cx.w.program.types)
+                });
+            if valid {
+                finish(cx, g, id, "success", value, Value::None);
+            } else {
+                failure(
+                    cx,
+                    g,
+                    id,
+                    Failure::engine(
+                        "shape",
+                        "R7005",
+                        "The platform result does not fit the system request.".into(),
+                    ),
+                );
+            }
+        }
+        DataPart::Cancelled => finish(cx, g, id, "cancelled", Value::None, Value::None),
+        DataPart::Error { kind, message } => failure(
+            cx,
+            g,
+            id,
+            Failure {
+                kind: Rc::from(match kind {
+                    DataErrorKind::Denied => "denied",
+                    DataErrorKind::Unsupported => "unsupported",
+                    DataErrorKind::Network => "network",
+                }),
+                message: message.clone(),
+                code: None,
+                diagnostic: None,
+            },
+        ),
+    }
+    if let Some(pending) = cx.w.handles.pending.get_mut(&data.request) {
+        pending.terminal = true;
     }
     deliver(cx, g, id);
 }

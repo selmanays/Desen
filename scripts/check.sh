@@ -27,4 +27,5 @@ node crates/desen-shell-web/web/tests/keys.test.mjs
 node crates/desen-shell-web/web/tests/fallback.test.mjs
 node crates/desen-shell-web/web/tests/storage.test.mjs
 node crates/desen-shell-web/web/tests/http.test.mjs
+node crates/desen-shell-web/web/tests/files.test.mjs
 echo "check: ok"

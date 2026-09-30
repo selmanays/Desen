@@ -340,10 +340,7 @@ fn compile(document: &Value) -> EvalResult<(Rc<Compiled>, u64)> {
     }
     // Vendored files are part of what compiles (dependencies' templates).
     for (path, content) in written.files.iter().filter(|(path, _)| path.starts_with("packages/")) {
-        let data: &[u8] = match content {
-            crate::syntax::document::Content::Text(text) => text.as_bytes(),
-            crate::syntax::document::Content::File(file) => file.bytes(),
-        };
+        let data = content.bytes();
         for part in [path.as_bytes(), &[1], data, &[0]] {
             hash.update(part);
         }

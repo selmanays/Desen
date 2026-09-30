@@ -52,3 +52,5 @@ Adım adım akışlar: [flows.md](flows.md).
 - [Sabit çağrıda koşullu ortam](decisions/conditional-constant-environment.md): genel `env` bayrağıyla argument'a bağlı gerçek ortam gereksinimini, ikinci bir kural tablosu kurmadan ayırmak.
 
 - [Tipli editör prototipi](decisions/typed-editor-prototype.md): H0 insan ölçümünü varsaymadan arayüz hazırlığı ve yeni `.dsn` artifact’inin runtime kanıtını engine regresyonundan ayırmak.
+
+- [Dosya kaydetmede gerçek sonuç](decisions/file-save-observation.md): platform callback’i yoksa başarılı yazma varsaymamak ve açık tarayıcı desteği sınırı.

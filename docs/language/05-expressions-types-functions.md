@@ -1215,7 +1215,7 @@ Bu function'lar package belgelerini ve tek değerleri işler. Editor, playground
 
 - `parse-package(files: map<text | file>) → { document: desen::Package, unparsed: list<text>, diagnostics: list<desen::Diagnostic> }`:
   - key'ler package'a göreli, `/` ayırıcılı path'lerdir; `packages/…` ve `embedded/…` dahil;
-  - bir `.dsn` path'i için verilen bir `file` değeri UTF-8 olarak çözülür; asset'ler `file` değerleridir;
+  - bir `.dsn` path'i için verilen bir `file` değeri UTF-8 olarak çözülür; asset'ler `file` değerleridir. Bir dosyanın byte'ları core'a verilmemişse ([09](09-engine-publish-security.md) §5.6), `parse-package` R7005 verir; byte yokluğu boş dosya sayılmaz;
   - parse edilemeyen bir dosya hiç declaration katmaz, `unparsed`'ta listelenir ve D0 hataları bildirilir;
   - `package.dsn` yoksa ya da parse edilmezse `document`'ın `language` ve `manifest` alanları zero value'larını alır (§2.3); diğer dosyalar declaration'larını yine katar. `unparsed`, bir parse diagnostic'inin belgeye almadığı her dosyadır;
   - çalışan package kendi dosyalarını bu biçimde `self.data.package.files`'tan okur ([schema/04-state-logic-data](schema/04-state-logic-data.md)).

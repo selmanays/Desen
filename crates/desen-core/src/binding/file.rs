@@ -130,6 +130,7 @@ pub(crate) struct Bindings {
     /// What breaks the file as a whole; the adapter binds nothing then.
     pub findings: Vec<Finding>,
     pub api: Option<String>,
+    pub media: Option<Vec<String>>,
     pub headers: Vec<(String, String)>,
     pub credentials: Vec<Credential>,
     pub cookies: bool,
@@ -223,7 +224,12 @@ impl Bindings {
                     )),
                 },
                 "fields" => self.fields = fields(value, out),
-                "media" => media(value, out),
+                "media" => {
+                    media(value, out);
+                    self.media = Some(value.items().map_or(Vec::new(), |items| {
+                        items.iter().filter_map(|v| v.as_str().map(str::to_string)).collect()
+                    }));
+                }
                 "data" | "actions" => {
                     let section = member.name.as_str();
                     let Some(entries) = value.members() else {

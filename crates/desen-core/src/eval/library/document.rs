@@ -142,7 +142,14 @@ fn given_files(files: &Record) -> EvalResult<Vec<(String, Content)>> {
         .iter()
         .map(|(path, value)| match value {
             Value::Text(text) => Ok((path.to_string(), Content::Text(text.clone()))),
-            Value::File(file) => Ok((path.to_string(), Content::File(file.clone()))),
+            Value::File(file) => {
+                Content::from_file(file.clone()).map(|content| (path.to_string(), content)).ok_or_else(|| {
+                    EvalError::new(
+                        "R7005",
+                        format!("The selected file at `{path}` has no bytes available to parse."),
+                    )
+                })
+            }
             other => Err(EvalError::new(
                 "R7006",
                 format!("`parse-package` needs a text or a file at `{path}`, not a {}.", kind_name(other)),

@@ -56,7 +56,7 @@ fn map<'a, T: 'a>(entries: impl Iterator<Item = (&'a String, &'a T)>, f: impl Fn
 pub fn content_value(content: &Content) -> Value {
     match content {
         Content::Text(text) => Value::Text(text.clone()),
-        Content::File(file) => Value::File(file.clone()),
+        Content::File(file) => Value::File(file.file().clone()),
     }
 }
 
@@ -489,7 +489,7 @@ pub fn written_value(document: &Value) -> Read<Written> {
                 return Err(Unfit::Unprintable);
             }
             let path = asset_path(&asset).ok_or(Unfit::Unprintable)?;
-            add(path, Content::File(asset.data.clone()))?;
+            add(path, Content::from_file(asset.data.clone()).ok_or(Unfit::Unprintable)?)?;
             match folder {
                 "images" => resources.images.push(asset),
                 "vectors" => resources.vectors.push(asset),
@@ -570,7 +570,7 @@ fn read_vendored_files(value: &Value, at: At<'_>) -> Read<Vec<(String, Content)>
     let r = fields(value, at)?;
     map_field(r, "files", at, |value, at| match value {
         Value::Text(text) => Ok(Content::Text(text.clone())),
-        Value::File(file) => Ok(Content::File(file.clone())),
+        Value::File(file) => Content::from_file(file.clone()).ok_or(Unfit::Unprintable),
         _ => Err(at.unfit("a text or a file")),
     })
 }

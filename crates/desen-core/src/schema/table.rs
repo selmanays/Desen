@@ -26113,7 +26113,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 2,
-        meaning: "Saves a file where the user chooses. Takes exactly one of `content` (text the design produced) and `url` (an `https` URL the shell downloads); every other case fails (R7005). The handle's `progress` follows a download. Dismissing it is `cancelled`.",
+        meaning: "Saves a file where the user chooses. Takes exactly one of `content` (text the design produced) and `url` (an `https` URL the shell downloads); every other case fails (R7005). The handle's `progress` follows a download only when received bytes and total length refer to the same representation; otherwise it remains `none`. Dismissing it is `cancelled`.",
     },
     SchemaEntry {
         path: "system.camera",

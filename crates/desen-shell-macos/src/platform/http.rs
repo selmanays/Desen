@@ -21,11 +21,24 @@ use super::objc::{
 const STATE_IVAR: &CStr = c"desenHttpState";
 type Sink = Rc<dyn Fn(Response)>;
 
+struct Parameters<'a> {
+    url: &'a str,
+    method: HttpMethod,
+    headers: &'a [Header],
+    body: Option<&'a HttpBody>,
+    cookies: bool,
+    stream: Option<HttpStream>,
+    timeout: Option<u32>,
+    redirects: bool,
+    https_only: bool,
+}
+
 struct Entry {
     request: u64,
     task: Id<Object>,
     timer: Option<Id<NSTimer>>,
     headed: bool,
+    redirects: bool,
 }
 
 impl Entry {
@@ -131,19 +144,62 @@ impl HttpTransport {
     /// Starts a request; rejects malformed or unavailable transports with
     /// the protocol's network error rather than leaving a request unanswered.
     pub fn start(&self, request: HttpRequest) {
+        if self.state.sink.borrow().is_none() {
+            return;
+        }
         self.cancel(request.id);
-        if let Err(_error) = self.begin(&request) {
+        let parameters = Parameters {
+            url: &request.url,
+            method: request.method,
+            headers: &request.headers,
+            body: request.body.as_ref(),
+            cookies: request.cookies,
+            stream: request.stream,
+            timeout: Some(request.timeout),
+            redirects: true,
+            https_only: false,
+        };
+        if let Err(_error) = self.begin(request.id, &parameters) {
             self.state.emit(request.id, ResponsePart::Error { reason: NetworkFailure::Network });
         }
     }
 
-    fn begin(&self, request: &HttpRequest) -> Result<(), Error> {
+    /// A save download has no language-level head deadline and does not
+    /// follow redirects to an origin the engine has not authorized.
+    pub fn download(&self, id: u64, url: String) {
+        if self.state.sink.borrow().is_none() {
+            return;
+        }
+        self.cancel(id);
+        let parameters = Parameters {
+            url: &url,
+            method: HttpMethod::Get,
+            headers: &[],
+            body: None,
+            cookies: false,
+            stream: None,
+            timeout: None,
+            redirects: false,
+            https_only: true,
+        };
+        if self.begin(id, &parameters).is_err() {
+            self.state.emit(id, ResponsePart::Error { reason: NetworkFailure::Network });
+        }
+    }
+
+    fn begin(&self, request_id: u64, request: &Parameters<'_>) -> Result<(), Error> {
         if matches!(request.stream, Some(HttpStream::WebSocket))
             || matches!(request.body, Some(HttpBody::Multipart(_)))
         {
             return Err(Error::Unavailable("WebSocket or multipart transport"));
         }
-        let url = url(&request.url)?;
+        let url = url(request.url)?;
+        if request.https_only
+            && !string_property(url.as_ptr(), sel!(c"scheme"))
+                .is_some_and(|s| s.eq_ignore_ascii_case("https"))
+        {
+            return Err(Error::Unavailable("HTTPS media URL"));
+        }
         let class = ClassRef::get(c"NSMutableURLRequest")?;
         // SAFETY: +requestWithURL: returns a mutable request for a valid NSURL.
         let raw: *mut Object = unsafe { send(class.as_object(), sel!(c"requestWithURL:"), (url.as_ptr(),)) };
@@ -164,7 +220,7 @@ impl HttpTransport {
             send::<_, ()>(raw, sel!(c"setCachePolicy:"), (1usize,));
             send::<_, ()>(raw, sel!(c"setTimeoutInterval:"), (f64::MAX,));
         }
-        for header in &request.headers {
+        for header in request.headers {
             if !valid_header(header) {
                 return Err(Error::Unavailable("invalid HTTP header"));
             }
@@ -193,7 +249,7 @@ impl HttpTransport {
         }
         .ok_or(Error::Nil("-[NSURLSession dataTaskWithRequest:]"))?;
         let id = task_id(task.as_ptr());
-        let timer = match deadline(request.timeout, id, self.delegate.as_ptr()) {
+        let timer = match request.timeout.map(|ms| deadline(ms, id, self.delegate.as_ptr())).transpose() {
             Ok(timer) => timer,
             Err(error) => {
                 // SAFETY: a suspended task must not survive a failed setup.
@@ -201,10 +257,16 @@ impl HttpTransport {
                 return Err(error);
             }
         };
-        self.state
-            .entries
-            .borrow_mut()
-            .insert(id, Entry { request: request.id, task: task.clone(), timer: Some(timer), headed: false });
+        self.state.entries.borrow_mut().insert(
+            id,
+            Entry {
+                request: request_id,
+                task: task.clone(),
+                timer,
+                headed: false,
+                redirects: request.redirects,
+            },
+        );
         // SAFETY: the task is suspended and registered, on the main thread.
         unsafe { send::<_, ()>(task.as_ptr(), sel!(c"resume"), ()) };
         Ok(())
@@ -223,8 +285,8 @@ impl HttpTransport {
     }
 }
 
-impl Drop for HttpTransport {
-    fn drop(&mut self) {
+impl HttpTransport {
+    pub fn detach(&self) {
         self.state.sink.borrow_mut().take();
         let entries = std::mem::take(&mut *self.state.entries.borrow_mut());
         for mut entry in entries.into_values() {
@@ -233,6 +295,12 @@ impl Drop for HttpTransport {
         // SAFETY: the session is retained and main-thread owned. This breaks
         // NSURLSession's retained-delegate cycle; late callbacks see no receiver.
         unsafe { send::<_, ()>(self.session.as_ptr(), sel!(c"invalidateAndCancel"), ()) };
+    }
+}
+
+impl Drop for HttpTransport {
+    fn drop(&mut self) {
+        self.detach();
     }
 }
 
@@ -334,6 +402,19 @@ fn delegate_class() -> Result<(ClassRef, isize), Error> {
                     c"URLSession:task:didCompleteWithError:",
                     complete as extern "C" fn(*mut Object, Sel, *mut Object, *mut Object, *mut Object),
                 ),
+                method(
+                    c"URLSession:task:willPerformHTTPRedirection:newRequest:completionHandler:",
+                    redirect
+                        as extern "C" fn(
+                            *mut Object,
+                            Sel,
+                            *mut Object,
+                            *mut Object,
+                            *mut Object,
+                            *mut Object,
+                            Redirect,
+                        ),
+                ),
                 method(c"desenHttpDeadline:", timed_out as extern "C" fn(*mut Object, Sel, *mut Object)),
                 method(c"dealloc", dealloc as extern "C" fn(*mut Object, Sel)),
             ] {
@@ -377,6 +458,40 @@ impl Disposition {
         // SAFETY: Foundation supplied this live block with signature
         // void (^)(NSURLSessionResponseDisposition); invoke it exactly once.
         unsafe { ((*self.0).invoke)(self.0, if allow { 1 } else { 0 }) };
+    }
+}
+
+#[repr(C)]
+struct RedirectBlock {
+    isa: *const c_void,
+    flags: i32,
+    reserved: i32,
+    invoke: unsafe extern "C" fn(*mut RedirectBlock, *mut Object),
+}
+
+#[repr(transparent)]
+#[derive(Clone, Copy)]
+struct Redirect(*mut RedirectBlock);
+// SAFETY: Objective-C declares this argument as a block pointer.
+unsafe impl Encode for Redirect {
+    const ENCODING: &'static str = "@?";
+}
+
+extern "C" fn redirect(
+    this: *mut Object,
+    _sel: Sel,
+    _session: *mut Object,
+    task: *mut Object,
+    _response: *mut Object,
+    request: *mut Object,
+    completion: Redirect,
+) {
+    let allowed = state(this)
+        .is_some_and(|state| state.entries.borrow().get(&task_id(task)).is_some_and(|e| e.redirects));
+    // SAFETY: Foundation's live block takes the new NSURLRequest or nil;
+    // it is invoked exactly once before this callback returns.
+    unsafe {
+        ((*completion.0).invoke)(completion.0, if allowed { request } else { nil() });
     }
 }
 

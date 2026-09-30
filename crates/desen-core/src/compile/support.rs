@@ -265,7 +265,8 @@ impl Finder<'_> {
             | Node::Redo { .. }
             | Node::Timer { .. } => Some(format!("The action `{}`", node.op())),
             Node::Invoke { target: crate::syntax::node::NameOrHole::Name(name), .. }
-                if name.starts_with("system.") =>
+                if name.starts_with("system.")
+                    && !matches!(&**name, "system.file.open" | "system.file.save") =>
             {
                 Some("System requests".to_string())
             }

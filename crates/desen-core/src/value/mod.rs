@@ -78,13 +78,25 @@ pub struct FileRef(Rc<FileData>);
 struct FileData {
     name: Rc<str>,
     mime_type: Rc<str>,
-    bytes: Vec<u8>,
+    bytes: Option<Rc<Vec<u8>>>,
+    size: u64,
+    reference: Option<u64>,
 }
 
 impl FileRef {
     /// A new file; `mime_type` is `""` when the type is not known.
     pub fn new(name: &str, mime_type: &str, bytes: Vec<u8>) -> FileRef {
-        FileRef(Rc::new(FileData { name: Rc::from(name), mime_type: Rc::from(mime_type), bytes }))
+        Self::from_byte_data(name, mime_type, Rc::new(bytes))
+    }
+
+    pub(crate) fn from_byte_data(name: &str, mime_type: &str, bytes: Rc<Vec<u8>>) -> FileRef {
+        FileRef(Rc::new(FileData {
+            name: Rc::from(name),
+            mime_type: Rc::from(mime_type),
+            size: bytes.len() as u64,
+            bytes: Some(bytes),
+            reference: None,
+        }))
     }
 
     /// The file's name, like `logo@2x.png`.
@@ -97,8 +109,29 @@ impl FileRef {
         &self.0.mime_type
     }
 
-    pub fn bytes(&self) -> &[u8] {
-        &self.0.bytes
+    /// A user-selected file retains the shell's actual metadata and optional bytes.
+    pub(crate) fn from_shell(file: &desen_frame::File) -> FileRef {
+        FileRef(Rc::new(FileData {
+            name: Rc::from(file.name.as_str()),
+            mime_type: Rc::from(file.mime_type.as_str()),
+            size: file.size,
+            bytes: file.bytes.clone().map(Rc::new),
+            reference: Some(file.reference),
+        }))
+    }
+
+    pub fn bytes(&self) -> Option<&[u8]> {
+        self.0.bytes.as_deref().map(Vec::as_slice)
+    }
+    pub(crate) fn byte_data(&self) -> Option<Rc<Vec<u8>>> {
+        self.0.bytes.clone()
+    }
+    pub fn size(&self) -> u64 {
+        self.0.size
+    }
+    /// The opaque shell reference; package assets have their bytes instead.
+    pub fn reference(&self) -> Option<u64> {
+        self.0.reference
     }
 
     /// Whether both are the same file.
@@ -119,7 +152,7 @@ impl std::fmt::Debug for FileRef {
         f.debug_struct("File")
             .field("name", &self.name())
             .field("type", &self.mime_type())
-            .field("size", &self.bytes().len())
+            .field("size", &self.size())
             .finish()
     }
 }
@@ -803,7 +836,10 @@ mod tests {
         assert_eq!(deep_hash(&shared), deep_hash(&Value::File(file.clone())));
         assert_ne!(shared, Value::File(copy), "the same bytes are another file");
         assert_ne!(shared, Value::text("logo.png"));
-        assert_eq!((file.name(), file.mime_type(), file.bytes()), ("logo.png", "image/png", &[1, 2, 3][..]));
+        assert_eq!(
+            (file.name(), file.mime_type(), file.bytes()),
+            ("logo.png", "image/png", Some(&[1, 2, 3][..]))
+        );
         assert_eq!(shared.nesting(), 0);
     }
 

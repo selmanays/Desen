@@ -4,6 +4,11 @@ MVP'nin inşası sırasında yapılanların kısa kaydı. En yeni kayıt en üst
 
 ## 2026-09-30
 
+**13:33 — Genel dosya açma/kaydetme (H1 önkoşulu, çalışma dalı).**
+- `system.file.open/save` mevcut transaction ve handle yoluna bağlandı; native gerçek panel/yazma callback'leri, web gerçek writable API kullanır. Opak dosyanın eksik byte'ı tamamlanmaz; AST binary içerik yalnız mevcut byte snapshot'ı taşır.
+- Core 8, web 9, native 11 kontrol ve clippy geçti. Başlangıç 8ba28c1'de core/web/native kontrolleri assertion ile kırıldı; sıkıştırılmış ilerleme regresyonu ayrıca düzeltme öncesi shell'lerde yanlış update'i yakaladı. Kanıt: `docs/mvp2-system-files.md`, yerel `system-files/` kayıtları. Son final native dosyasının taban tekrar kontrolü birleşme öncesi tamamlanacak.
+- Sekiz hata türüne bağımsız `file_stage_review`: PASS. Tam birleşme kapısı ve yeni canlı panel/insan kabulü henüz yapılmadı; MVP1 insan işaretleri korunur.
+
 Commit kimliği verilen MVP2 kayıtları, ayrı çalışma aşamalarının kanıtlarını sonradan tamamlar; saatleri integration commit saatidir. İlk taban kırılması ve hedefli test sonuçları ilgili commit ve inceleme kayıtlarından aktarılmıştır; bu belge işi testleri yeniden çalıştırmaz. Bağımsız inceleme ajan kabulüdür. MVP2’nin son toplu kapısı, B2 kabulü ve H0 insan oturumu bekliyor.
 
 **09:59 — Numaralı konsolda handler key devamı (çalışma dalı).**

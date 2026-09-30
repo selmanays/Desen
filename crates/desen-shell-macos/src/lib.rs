@@ -24,6 +24,7 @@
 pub mod args;
 pub mod cursors;
 pub mod events;
+pub mod file_save;
 pub mod files;
 pub mod frame_bytes;
 pub mod keys;
