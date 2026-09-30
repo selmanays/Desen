@@ -225,3 +225,29 @@ fn complete_sibling_overloads_do_not_hide_an_incompatible_result() {
         assert!(fits("number", "min([1, 2])", &Type::Number));
     });
 }
+
+#[test]
+fn call_parameters_constrain_partial_argument_expressions() {
+    let (editor, draft, _) = fixture();
+    crate::check::with_editor_context(editor.document(), |types| {
+        let fits = |function: &str, result: &Type, key: &str| {
+            crate::check::editor_result_fits(
+                types,
+                &draft.line().thing.identity(),
+                key,
+                &EditorScope::default(),
+                result,
+                |value| {
+                    let argument = expr(Node::Binary { operator: BinaryOp::Sub, left: value, right: hole() });
+                    let args =
+                        if function == "starts-with" { vec![argument, hole()] } else { vec![argument] };
+                    expr(Node::Call { function: function.into(), args })
+                },
+            )
+        };
+        assert!(!fits("starts-with", &Type::Time, "existence.visible"));
+        assert!(!fits("starts-with", &Type::Number, "existence.visible"));
+        assert!(fits("round", &Type::Number, "existence.opacity"));
+        assert!(fits("round", &Type::Length, "geometry.size.width"));
+    });
+}

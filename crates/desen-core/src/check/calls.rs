@@ -350,6 +350,10 @@ impl<'a> Checker<'a> {
                 SigType::Plain(p) => {
                     let want = subst(p, &vars);
                     let literal = list_items(arg).is_some() || record_entries(arg).is_some();
+                    if self.completion_probe && args_unresolved {
+                        self.expr(arg, Some(&want), cx);
+                        continue;
+                    }
                     match arg_types.get(i).cloned().flatten() {
                         Some(ty) if !literal => {
                             if !self.assignable(&ty, &want) {
