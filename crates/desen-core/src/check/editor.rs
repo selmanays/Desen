@@ -69,36 +69,96 @@ pub(crate) struct EditorMember {
     pub callable: bool,
 }
 
-fn in_scope<R>(
-    package: &Package,
-    identity: &str,
-    key: Option<&str>,
-    scope: &EditorScope,
-    action: impl FnOnce(&mut Checker<'_>, &Cx, &Model<'_>, Site) -> R,
-) -> Option<R> {
-    let types = super::package_types(package);
-    in_scope_with_types(package, &types, identity, key, scope, action)
+#[cfg(test)]
+thread_local! {
+    pub(crate) static EDITOR_MODELS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-fn in_scope_with_types<R>(
-    package: &Package,
-    types: &super::PackageTypes,
+/// An immutable model and type environment shared by one value query.
+/// Every scoped operation still uses a fresh checker, so facts and locals
+/// cannot escape the expression that introduced them.
+pub(crate) struct EditorContext<'d> {
+    model: Model<'d>,
+    types: super::PackageTypes,
+    sites: std::collections::BTreeMap<String, Site>,
+}
+
+impl std::ops::Deref for EditorContext<'_> {
+    type Target = super::PackageTypes;
+
+    fn deref(&self) -> &Self::Target {
+        &self.types
+    }
+}
+
+impl crate::types::TypeEnv for EditorContext<'_> {
+    fn named(&self, name: &crate::types::TypeName) -> Option<&crate::types::NamedType> {
+        crate::types::TypeEnv::named(&self.types, name)
+    }
+}
+
+pub(crate) fn with_editor_context<R>(package: &Package, action: impl FnOnce(&EditorContext<'_>) -> R) -> R {
+    let docs = unprinted_file_docs(package.clone());
+    #[cfg(test)]
+    EDITOR_MODELS.with(|count| count.set(count.get() + 1));
+    let model = Model::new(&docs);
+    let mut sites = std::collections::BTreeMap::new();
+    for (tree, doc) in model.trees.iter().enumerate() {
+        for (thing, info) in doc.things.iter().enumerate() {
+            sites.entry(info.identity.clone()).or_insert(Site { tree, thing: thing as u32 });
+        }
+    }
+    let context = EditorContext { model, types: super::package_types(package), sites };
+    action(&context)
+}
+
+/// The same value-independent placement rules used by package checking.
+pub(crate) fn editor_line_allowed(context: &EditorContext<'_>, identity: &str, key: &str) -> bool {
+    let Some(&site) = context.sites.get(identity) else { return false };
+    let Some(tree) = context.model.tree(site.tree) else { return false };
+    let Some(info) = tree.info(site.thing) else { return false };
+    let text = TextMap::empty();
+    let mut checker = Checker::new(Some(&context.model), &context.types, &text);
+    let target = super::model::member_id(info, key);
+    checker.identity = Some(target.clone());
+    checker.line_roles(info, tree.kind, site.thing == tree.root(), Some(key));
+    !checker.out.iter().any(|d| d.is_error() && d.identity.as_ref() == Some(&target))
+}
+
+fn in_scope<R>(
+    context: &EditorContext<'_>,
     identity: &str,
     key: Option<&str>,
     scope: &EditorScope,
     action: impl FnOnce(&mut Checker<'_>, &Cx, &Model<'_>, Site) -> R,
 ) -> Option<R> {
-    let package = scope.document.as_deref().unwrap_or(package);
-    let docs = unprinted_file_docs(package.clone());
-    let model = Model::new(&docs);
+    if let Some(package) = scope.document.as_deref() {
+        let docs = unprinted_file_docs(package.clone());
+        #[cfg(test)]
+        EDITOR_MODELS.with(|count| count.set(count.get() + 1));
+        let model = Model::new(&docs);
+        let site = model.trees.iter().enumerate().find_map(|(tree, doc)| {
+            doc.things
+                .iter()
+                .position(|thing| thing.identity == identity)
+                .map(|thing| Site { tree, thing: thing as u32 })
+        })?;
+        return in_model(&model, &context.types, site, key, scope, action);
+    }
+    let site = *context.sites.get(identity)?;
+    in_model(&context.model, &context.types, site, key, scope, action)
+}
+
+fn in_model<R>(
+    model: &Model<'_>,
+    types: &super::PackageTypes,
+    site: Site,
+    key: Option<&str>,
+    scope: &EditorScope,
+    action: impl FnOnce(&mut Checker<'_>, &Cx, &Model<'_>, Site) -> R,
+) -> Option<R> {
     let text = TextMap::empty();
-    let mut checker = Checker::new(Some(&model), types, &text);
-    let site = model.trees.iter().enumerate().find_map(|(tree, doc)| {
-        doc.things
-            .iter()
-            .position(|thing| thing.identity == identity)
-            .map(|thing| Site { tree, thing: thing as u32 })
-    })?;
+    let mut checker = Checker::new(Some(model), types, &text);
     let mut cx = match key {
         Some("state.local") if scope.declaration.is_some() => {
             let entry = scope.declaration.as_ref()?;
@@ -156,7 +216,7 @@ fn in_scope_with_types<R>(
         }
         checker.out.clear();
     }
-    Some(action(&mut checker, &cx, &model, site))
+    Some(action(&mut checker, &cx, model, site))
 }
 
 fn read(checker: &mut Checker<'_>, cx: &Cx, value: Value) -> Option<EditorRead> {
@@ -174,12 +234,12 @@ fn read(checker: &mut Checker<'_>, cx: &Cx, value: Value) -> Option<EditorRead> 
 }
 
 pub(crate) fn editor_reads_for(
-    package: &Package,
+    context: &EditorContext<'_>,
     identity: &str,
     key: Option<&str>,
     scope: &EditorScope,
 ) -> Vec<EditorRead> {
-    in_scope(package, identity, key, scope, |checker, cx, model, site| {
+    in_scope(context, identity, key, scope, |checker, cx, model, site| {
         let Some(tree) = model.tree(site.tree) else { return Vec::new() };
         let mut seen = BTreeSet::new();
         let mut names: Vec<_> = checker.locals.iter().rev().map(|local| local.name.clone()).collect();
@@ -212,14 +272,14 @@ pub(crate) fn editor_reads_for(
 }
 
 pub(crate) fn editor_read_roots(
-    package: &Package,
+    context: &EditorContext<'_>,
     identity: &str,
     key: &str,
     scope: &EditorScope,
 ) -> Vec<EditorRead> {
-    let mut roots = editor_reads_for(package, identity, Some(key), scope);
+    let mut roots = editor_reads_for(context, identity, Some(key), scope);
     roots.extend(
-        in_scope(package, identity, Some(key), scope, |checker, cx, model, site| {
+        in_scope(context, identity, Some(key), scope, |checker, cx, model, site| {
             let mut values = vec![expr(Node::SelfRef), expr(Node::Parent), expr(Node::Event)];
             if let Some(tree) = model.tree(site.tree) {
                 values.extend(tree.things.iter().map(|thing| {
@@ -234,24 +294,24 @@ pub(crate) fn editor_read_roots(
 }
 
 pub(crate) fn editor_infer(
-    package: &Package,
+    context: &EditorContext<'_>,
     identity: &str,
     key: &str,
     scope: &EditorScope,
     value: &Value,
 ) -> Option<EditorRead> {
-    in_scope(package, identity, Some(key), scope, |checker, cx, _, _| read(checker, cx, value.clone()))
+    in_scope(context, identity, Some(key), scope, |checker, cx, _, _| read(checker, cx, value.clone()))
         .flatten()
 }
 
 pub(crate) fn editor_read_members(
-    package: &Package,
+    context: &EditorContext<'_>,
     identity: &str,
     key: &str,
     scope: &EditorScope,
     value: &Value,
 ) -> Vec<EditorMember> {
-    in_scope(package, identity, Some(key), scope, |checker, cx, _, _| {
+    in_scope(context, identity, Some(key), scope, |checker, cx, _, _| {
         let mut base = value;
         let mut segments = Vec::new();
         while let Some(Node::Member { target, name }) = base.as_node() {
@@ -322,15 +382,14 @@ pub(crate) fn editor_read_members(
 /// operand may be a hole; every diagnostic other than D6203 still rules
 /// out that candidate before the editor tries a whole-package completion.
 pub(crate) fn editor_expression_valid(
-    package: &Package,
-    types: &super::PackageTypes,
+    context: &EditorContext<'_>,
     identity: &str,
     key: &str,
     scope: &EditorScope,
     value: &Value,
     expected: (&Type, bool),
 ) -> bool {
-    in_scope_with_types(package, types, identity, Some(key), scope, |checker, cx, _, _| {
+    in_scope(context, identity, Some(key), scope, |checker, cx, _, _| {
         if expected.1 {
             checker.test(value, cx);
         } else {
@@ -341,30 +400,15 @@ pub(crate) fn editor_expression_valid(
     .unwrap_or(false)
 }
 
-pub(crate) fn editor_infer_with_types(
-    package: &Package,
-    types: &super::PackageTypes,
-    identity: &str,
-    key: &str,
-    scope: &EditorScope,
-    value: &Value,
-) -> Option<EditorRead> {
-    in_scope_with_types(package, types, identity, Some(key), scope, |checker, cx, _, _| {
-        read(checker, cx, value.clone())
-    })
-    .flatten()
-}
-
 pub(crate) fn editor_write_value_valid(
-    package: &Package,
-    types: &super::PackageTypes,
+    context: &EditorContext<'_>,
     identity: &str,
     key: &str,
     scope: &EditorScope,
     value: &Value,
     expected: &Type,
 ) -> bool {
-    in_scope_with_types(package, types, identity, Some(key), scope, |checker, cx, _, _| {
+    in_scope(context, identity, Some(key), scope, |checker, cx, _, _| {
         checker.write_value(value, expected, &mut cx.clone());
         !checker.out.iter().any(|d| d.is_error() && d.code != "D6203")
     })
@@ -372,14 +416,13 @@ pub(crate) fn editor_write_value_valid(
 }
 
 pub(crate) fn editor_action_valid(
-    package: &Package,
-    types: &super::PackageTypes,
+    context: &EditorContext<'_>,
     identity: &str,
     key: &str,
     scope: &EditorScope,
     value: &Value,
 ) -> bool {
-    in_scope_with_types(package, types, identity, Some(key), scope, |checker, cx, _, site| {
+    in_scope(context, identity, Some(key), scope, |checker, cx, _, site| {
         let Some(slot) = checker.value_slot(key, Some(site)) else { return false };
         checker.action_value(value, slot, cx);
         !checker.out.iter().any(|d| d.is_error() && d.code != "D6203")
@@ -390,13 +433,12 @@ pub(crate) fn editor_action_valid(
 /// Contract metadata and scope come from the ordinary invoke checker.
 /// Required argument holes belong only to this private completion probe.
 pub(crate) fn editor_invocations(
-    package: &Package,
-    types: &super::PackageTypes,
+    context: &EditorContext<'_>,
     identity: &str,
     key: &str,
     scope: &EditorScope,
 ) -> Vec<EditorInvocation> {
-    in_scope_with_types(package, types, identity, Some(key), scope, |checker, cx, model, site| {
+    in_scope(context, identity, Some(key), scope, |checker, cx, model, site| {
         let Some(contract) = model.contract else { return Vec::new() };
         let Some(slot) = checker.value_slot(key, Some(site)) else { return Vec::new() };
         contract
@@ -424,13 +466,13 @@ pub(crate) fn editor_invocations(
 }
 
 pub(crate) fn editor_reload_sources(
-    package: &Package,
+    context: &EditorContext<'_>,
     identity: &str,
     key: &str,
     scope: &EditorScope,
 ) -> Vec<Value> {
-    let reads = editor_reads_for(package, identity, Some(key), scope);
-    in_scope(package, identity, Some(key), scope, |checker, cx, _, _| {
+    let reads = editor_reads_for(context, identity, Some(key), scope);
+    in_scope(context, identity, Some(key), scope, |checker, cx, _, _| {
         reads
             .into_iter()
             .filter_map(|read| {
@@ -447,13 +489,13 @@ pub(crate) fn editor_reload_sources(
 }
 
 pub(crate) fn editor_write_targets(
-    package: &Package,
+    context: &EditorContext<'_>,
     identity: &str,
     key: &str,
     scope: &EditorScope,
 ) -> Vec<EditorRead> {
-    let reads = editor_reads_for(package, identity, Some(key), scope);
-    in_scope(package, identity, Some(key), scope, |checker, cx, _, _| {
+    let reads = editor_reads_for(context, identity, Some(key), scope);
+    in_scope(context, identity, Some(key), scope, |checker, cx, _, _| {
         reads
             .into_iter()
             .filter_map(|read| {
@@ -468,15 +510,14 @@ pub(crate) fn editor_write_targets(
 }
 
 pub(crate) fn editor_match_patterns_valid(
-    package: &Package,
-    types: &super::PackageTypes,
+    context: &EditorContext<'_>,
     identity: &str,
     key: &str,
     scope: &EditorScope,
     subject: &MatchSubject,
     patterns: &[Value],
 ) -> bool {
-    in_scope_with_types(package, types, identity, Some(key), scope, |checker, cx, _, _| {
+    in_scope(context, identity, Some(key), scope, |checker, cx, _, _| {
         let mut arms: Vec<_> =
             patterns.iter().map(|pattern| MatchArm { pattern: pattern.clone(), value: hole() }).collect();
         arms.push(MatchArm { pattern: expr(Node::Wild), value: hole() });
@@ -494,14 +535,13 @@ fn callable(checker: &mut Checker<'_>, cx: &Cx, value: &Value) -> bool {
 }
 
 pub(crate) fn editor_lambda_names(
-    package: &Package,
-    types: &super::PackageTypes,
+    context: &EditorContext<'_>,
     identity: &str,
     key: &str,
     scope: &EditorScope,
     indexed: bool,
 ) -> Vec<Rc<str>> {
-    in_scope_with_types(package, types, identity, Some(key), scope, |checker, cx, _, _| {
+    in_scope(context, identity, Some(key), scope, |checker, cx, _, _| {
         for n in 1.. {
             let names: Vec<Rc<str>> = if indexed {
                 vec![format!("x{n}").into(), format!("i{n}").into()]
@@ -518,14 +558,13 @@ pub(crate) fn editor_lambda_names(
 }
 
 pub(crate) fn editor_call_parameters(
-    package: &Package,
-    types: &super::PackageTypes,
+    context: &EditorContext<'_>,
     identity: &str,
     key: &str,
     scope: &EditorScope,
     call: &Value,
 ) -> super::calls::CallParameters {
-    in_scope_with_types(package, types, identity, Some(key), scope, |checker, cx, _, _| {
+    in_scope(context, identity, Some(key), scope, |checker, cx, _, _| {
         let (overloads, args, tree) = match call.as_node() {
             Some(Node::Call { function, args }) => {
                 let Some(entry) = crate::schema::function(function) else { return Default::default() };
@@ -554,15 +593,14 @@ pub(crate) fn editor_call_parameters(
 /// expression before enumerating its arguments. The typed local is only
 /// a checker witness; it never becomes a source value or draft step.
 pub(crate) fn editor_result_fits(
-    package: &Package,
-    types: &super::PackageTypes,
+    context: &EditorContext<'_>,
     identity: &str,
     key: &str,
     scope: &EditorScope,
     result: &Type,
     build: impl FnOnce(Value) -> Value,
 ) -> bool {
-    in_scope_with_types(package, types, identity, Some(key), scope, |checker, cx, _, site| {
+    in_scope(context, identity, Some(key), scope, |checker, cx, _, site| {
         let mut n = 1;
         let name: Rc<str> = loop {
             let name = format!("result-check{n}");

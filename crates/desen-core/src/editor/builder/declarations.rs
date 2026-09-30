@@ -165,7 +165,7 @@ impl Declarations {
         }
     }
 
-    pub(super) fn choices(&self, draft: &ValueDraft, types: &PackageTypes) -> Vec<Choice> {
+    pub(super) fn choices(&self, draft: &ValueDraft, types: &EditorContext<'_>) -> Vec<Choice> {
         let choice = |label: &str, pick| Choice { label: label.into(), pick };
         if !self.started {
             return vec![choice("<declarations>", Pick::Form(ValueForm::Declarations))];
@@ -238,7 +238,7 @@ impl Declarations {
     pub(super) fn apply(
         &mut self,
         draft: &ValueDraft,
-        types: &PackageTypes,
+        types: &EditorContext<'_>,
         pick: &Pick,
     ) -> Result<(), Rejection> {
         if !self.started && matches!(pick, Pick::Form(ValueForm::Declarations)) {
@@ -428,7 +428,7 @@ fn expression_hole(ty: Type, scalar: bool) -> Part {
 pub(super) fn complete(
     declaration: &Declarations,
     draft: &ValueDraft,
-    types: &PackageTypes,
+    types: &EditorContext<'_>,
     scope: &EditorScope,
     seen: &mut Vec<Type>,
     accept: &mut dyn FnMut(Value) -> bool,
@@ -436,7 +436,7 @@ pub(super) fn complete(
     fn walk(
         declaration: &Declarations,
         draft: &ValueDraft,
-        types: &PackageTypes,
+        types: &EditorContext<'_>,
         scope: &EditorScope,
         seen: &mut Vec<Type>,
         added: bool,

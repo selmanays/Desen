@@ -55,12 +55,14 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 
 pub use crate::eval::diagnostic_value;
+#[cfg(test)]
+pub(crate) use editor::EDITOR_MODELS;
 pub(crate) use editor::{
-    EditorDeclaration, EditorInvocation, EditorMember, EditorRead, EditorScope, editor_action_valid,
-    editor_call_parameters, editor_expression_valid, editor_infer, editor_infer_with_types,
-    editor_invocations, editor_lambda_names, editor_match_patterns_valid, editor_read_members,
+    EditorContext, EditorDeclaration, EditorInvocation, EditorMember, EditorRead, EditorScope,
+    editor_action_valid, editor_call_parameters, editor_expression_valid, editor_infer, editor_invocations,
+    editor_lambda_names, editor_line_allowed, editor_match_patterns_valid, editor_read_members,
     editor_read_roots, editor_reads_for, editor_reload_sources, editor_request_results, editor_result_fits,
-    editor_write_targets, editor_write_value_valid,
+    editor_write_targets, editor_write_value_valid, with_editor_context,
 };
 pub use env::{PackageTypes, engine_types};
 pub(crate) use members::plain_type as property_type;

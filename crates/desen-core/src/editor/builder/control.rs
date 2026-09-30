@@ -266,35 +266,27 @@ pub(super) fn form(form: ValueForm, context: &Hole) -> Option<Part> {
 
 fn invocations(
     draft: &ValueDraft,
-    types: &PackageTypes,
+    types: &EditorContext<'_>,
     scope: &EditorScope,
 ) -> Vec<crate::check::EditorInvocation> {
     let line = &draft.state.line;
-    crate::check::editor_invocations(&draft.state.baseline, types, &line.thing.identity(), &line.key, scope)
+    crate::check::editor_invocations(types, &line.thing.identity(), &line.key, scope)
 }
 
-fn source_choices(draft: &ValueDraft, scope: &EditorScope) -> Vec<Value> {
+fn source_choices(draft: &ValueDraft, types: &EditorContext<'_>, scope: &EditorScope) -> Vec<Value> {
     let line = &draft.state.line;
-    crate::check::editor_reload_sources(&draft.state.baseline, &line.thing.identity(), &line.key, scope)
+    crate::check::editor_reload_sources(types, &line.thing.identity(), &line.key, scope)
 }
 
 fn pattern(
     draft: &ValueDraft,
     subject: &Subject,
-    types: &PackageTypes,
+    types: &EditorContext<'_>,
     scope: &EditorScope,
 ) -> Option<Control> {
     let line = &draft.state.line;
     let infer = |value: &Value| {
-        crate::check::editor_infer_with_types(
-            &draft.state.baseline,
-            types,
-            &line.thing.identity(),
-            &line.key,
-            scope,
-            value,
-        )
-        .map(|r| r.ty)
+        crate::check::editor_infer(types, &line.thing.identity(), &line.key, scope, value).map(|r| r.ty)
     };
     let (ty, tuple, guard) = match subject.value() {
         MatchSubject::Subject(value) => (infer(&value)?, None, false),
@@ -314,7 +306,7 @@ pub(super) fn apply(
     control: &mut Box<Control>,
     pick: &Pick,
     draft: &ValueDraft,
-    types: &PackageTypes,
+    types: &EditorContext<'_>,
     scope: &EditorScope,
 ) -> Result<(), Rejection> {
     match (&mut **control, pick) {
@@ -398,7 +390,7 @@ pub(super) fn apply(
         {
             *closed = true
         }
-        (Control::Reload, Pick::Value(value)) if source_choices(draft, scope).contains(value) => {
+        (Control::Reload, Pick::Value(value)) if source_choices(draft, types, scope).contains(value) => {
             let Some(Node::Var { name }) = value.as_node() else {
                 return Err(Rejection::new("Reload needs a declared source."));
             };
@@ -410,7 +402,11 @@ pub(super) fn apply(
     Ok(())
 }
 
-fn required_filled(params: &[(Rc<str>, Type)], entries: &[(Rc<str>, Part)], types: &PackageTypes) -> bool {
+fn required_filled(
+    params: &[(Rc<str>, Type)],
+    entries: &[(Rc<str>, Part)],
+    types: &EditorContext<'_>,
+) -> bool {
     params
         .iter()
         .all(|(name, ty)| assignable(&Type::None, ty, types) || entries.iter().any(|(n, _)| n == name))
@@ -419,7 +415,7 @@ fn required_filled(params: &[(Rc<str>, Type)], entries: &[(Rc<str>, Part)], type
 pub(super) fn choices(
     draft: &ValueDraft,
     control: &Control,
-    types: &PackageTypes,
+    types: &EditorContext<'_>,
     scope: &EditorScope,
 ) -> Vec<Choice> {
     let choice = |label: &str, pick| Choice { label: label.into(), pick };
@@ -511,7 +507,7 @@ pub(super) fn choices(
             })
             .chain(std::iter::once(choice("finish", Pick::Finish)))
             .collect(),
-        Control::Reload => source_choices(draft, scope)
+        Control::Reload => source_choices(draft, types, scope)
             .into_iter()
             .map(|value| value_choice(&draft.state.line.key, value))
             .collect(),
@@ -581,7 +577,12 @@ pub(super) fn walk_scope(control: &Control, scope: &mut EditorScope, walk: fn(&P
     }
 }
 
-pub(super) fn refresh(control: &mut Control, draft: &ValueDraft, types: &PackageTypes, scope: &EditorScope) {
+pub(super) fn refresh(
+    control: &mut Control,
+    draft: &ValueDraft,
+    types: &EditorContext<'_>,
+    scope: &EditorScope,
+) {
     match control {
         Control::Expression(part) => refresh_operands(part, draft, types, scope),
         Control::If { test, then, otherwise, .. } => {
@@ -629,7 +630,7 @@ pub(super) fn list_parts(
     draft: &ValueDraft,
     remaining: &[Part],
     action: bool,
-    types: &PackageTypes,
+    types: &EditorContext<'_>,
     scope: &EditorScope,
     seen: &mut Vec<Type>,
     values: &mut Vec<Value>,
@@ -651,7 +652,7 @@ pub(super) fn list_parts(
 pub(super) fn completions(
     draft: &ValueDraft,
     control: &Control,
-    types: &PackageTypes,
+    types: &EditorContext<'_>,
     scope: &EditorScope,
     seen: &mut Vec<Type>,
     accept: &mut dyn FnMut(Value) -> bool,
@@ -816,7 +817,7 @@ pub(super) fn completions(
                     && accept(value)
             })
         }
-        Control::Reload => source_choices(draft, scope).into_iter().any(|value| {
+        Control::Reload => source_choices(draft, types, scope).into_iter().any(|value| {
             let Some(Node::Var { name }) = value.as_node() else { return false };
             accept(expr(Node::Reload { source: NameOrHole::Name(name.clone()) }))
         }),
@@ -830,7 +831,7 @@ fn complete_arms(
     remaining: &[(Part, Part)],
     context: &Hole,
     closed: bool,
-    types: &PackageTypes,
+    types: &EditorContext<'_>,
     scope: &EditorScope,
     seen: &mut Vec<Type>,
     arms: &mut Vec<MatchArm>,
@@ -877,7 +878,6 @@ fn complete_arms(
             arms.iter().map(|a| a.pattern.clone()).chain(std::iter::once(pattern.clone())).collect();
         let line = &draft.state.line;
         if !crate::check::editor_match_patterns_valid(
-            &draft.state.baseline,
             types,
             &line.thing.identity(),
             &line.key,

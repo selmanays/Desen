@@ -49,7 +49,7 @@ impl TypePart {
         }
     }
 
-    pub(super) fn choices(&self, draft: &ValueDraft, types: &PackageTypes) -> Vec<Choice> {
+    pub(super) fn choices(&self, draft: &ValueDraft, types: &EditorContext<'_>) -> Vec<Choice> {
         match self {
             Self::Hole => {
                 let mut choices = atoms(draft, types);
@@ -166,7 +166,7 @@ impl TypePart {
     pub(super) fn completions(
         &self,
         draft: &ValueDraft,
-        types: &PackageTypes,
+        types: &EditorContext<'_>,
         accept: &mut dyn FnMut(Value) -> bool,
     ) -> bool {
         if self.complete() {
@@ -238,7 +238,7 @@ fn fresh<'a>(prefix: &str, names: impl Iterator<Item = &'a str>) -> String {
     }
 }
 
-pub(super) fn atoms(draft: &ValueDraft, types: &PackageTypes) -> Vec<Choice> {
+pub(super) fn atoms(draft: &ValueDraft, types: &EditorContext<'_>) -> Vec<Choice> {
     let builtin = |name: &str, args| expr(Node::TBuiltin { name: name.into(), args });
     let mut values: Vec<_> = [
         "any", "angle", "boolean", "color", "datapath", "duration", "expr", "file", "font", "image",

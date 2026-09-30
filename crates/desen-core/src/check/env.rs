@@ -204,6 +204,13 @@ const KEYED_ENGINE_TYPES: &[(&str, &str)] = &[("CanvasNode", "id")];
 
 /// Every engine type of language 1 that has a definition in the spec.
 pub fn engine_types() -> EngineTypes {
+    thread_local! {
+        static TYPES: EngineTypes = build_engine_types();
+    }
+    TYPES.with(Clone::clone)
+}
+
+fn build_engine_types() -> EngineTypes {
     let mut types = EngineTypes::new();
     for (name, text) in ENGINE_TYPE_TEXTS {
         // The texts are fixed engine data; a failure is a bug the tests catch.
@@ -302,5 +309,21 @@ mod tests {
         let paint = Type::Named(TypeName::engine("Paint"));
         assert!(assignable(&Type::Color, &paint, &env));
         assert!(!assignable(&Type::Text, &paint, &env));
+    }
+
+    #[test]
+    fn engine_type_tables_share_definitions_without_sharing_mutations() {
+        let first = engine_types();
+        let mut second = engine_types();
+        let shared =
+            match (first.get("Point").map(|ty| &ty.definition), second.get("Point").map(|ty| &ty.definition))
+            {
+                (Some(Type::Record(first)), Some(Type::Record(second))) => Rc::ptr_eq(first, second),
+                _ => false,
+            };
+        assert!(shared, "Engine tables share their immutable record definitions");
+        second.insert("Point", Type::Text);
+        assert!(matches!(first.get("Point").map(|ty| &ty.definition), Some(Type::Record(_))));
+        assert_eq!(second.get("Point").map(|ty| &ty.definition), Some(&Type::Text));
     }
 }

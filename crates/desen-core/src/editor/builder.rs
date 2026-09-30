@@ -4,15 +4,21 @@
 
 use std::rc::Rc;
 
+#[cfg(test)]
+thread_local! {
+    pub(super) static WITNESSES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 use super::actions::{self, ActionForm};
 use super::facet::{self, Candidate};
 use super::{Choice, Command, Editor, Input, LineRef, Pick, Rejection};
-use crate::check::{EditorRead, EditorScope, PackageTypes, SigType};
+use crate::check::{EditorContext, EditorRead, EditorScope, SigType};
 
 mod calls;
 mod control;
 mod declaration_types;
 mod declarations;
+use super::options::Want;
 use crate::syntax::document::Package;
 use crate::syntax::node::{BinaryOp, Node, UnaryOp, expr, hole};
 use crate::types::lower::{NameContext, lower_param};
@@ -360,12 +366,14 @@ impl Editor {
                 reads: if constant {
                     Vec::new()
                 } else {
-                    crate::check::editor_reads_for(
-                        self.document(),
-                        &line.thing.identity(),
-                        Some(&line.key),
-                        &EditorScope::default(),
-                    )
+                    crate::check::with_editor_context(self.document(), |context| {
+                        crate::check::editor_reads_for(
+                            context,
+                            &line.thing.identity(),
+                            Some(&line.key),
+                            &EditorScope::default(),
+                        )
+                    })
                 },
                 root_candidates: facet::candidates(self, line),
                 root: declaration.map_or_else(
@@ -391,16 +399,17 @@ impl Editor {
 
     pub fn choose_value(&self, draft: &ValueDraft, pick: &Pick) -> Result<ValueDraft, Rejection> {
         self.check_draft(draft)?;
-        let types = crate::check::package_types(self.document());
-        if !offered_pick(self, draft, &types, pick) {
-            return Err(Rejection::new("The choice is not offered for this part of the draft."));
-        }
-        if matches!(pick, Pick::Input(_)) {
-            return Err(Rejection::new("Complete the literal input with its typed value."));
-        }
-        let mut next = draft.clone();
-        apply_pick(&mut Rc::make_mut(&mut next.state).root, pick, &types, draft)?;
-        Ok(next)
+        crate::check::with_editor_context(self.document(), |types| {
+            if !offered_pick(self, draft, types, pick) {
+                return Err(Rejection::new("The choice is not offered for this part of the draft."));
+            }
+            if matches!(pick, Pick::Input(_)) {
+                return Err(Rejection::new("Complete the literal input with its typed value."));
+            }
+            let mut next = draft.clone();
+            apply_pick(&mut Rc::make_mut(&mut next.state).root, pick, types, draft)?;
+            Ok(next)
+        })
     }
 
     pub fn complete_value_input(
@@ -410,17 +419,18 @@ impl Editor {
         text: &str,
     ) -> Result<ValueDraft, Rejection> {
         self.check_draft(draft)?;
-        let types = crate::check::package_types(self.document());
-        if !offered_pick(self, draft, &types, &Pick::Input(input.clone())) {
-            return Err(Rejection::new("The input is not offered for this part of the draft."));
-        }
-        let pick = input.read(text)?;
-        let mut next = draft.clone();
-        apply_pick(&mut Rc::make_mut(&mut next.state).root, &pick, &types, draft)?;
-        if !has_completion(self, &next, &types) {
-            return Err(Rejection::new("The literal leaves no valid completion of the draft."));
-        }
-        Ok(next)
+        crate::check::with_editor_context(self.document(), |types| {
+            if !offered_pick(self, draft, types, &Pick::Input(input.clone())) {
+                return Err(Rejection::new("The input is not offered for this part of the draft."));
+            }
+            let pick = input.read(text)?;
+            let mut next = draft.clone();
+            apply_pick(&mut Rc::make_mut(&mut next.state).root, &pick, types, draft)?;
+            if !has_completion(self, &next, types) {
+                return Err(Rejection::new("The literal leaves no valid completion of the draft."));
+            }
+            Ok(next)
+        })
     }
 
     pub fn finish_value(&self, draft: &ValueDraft) -> Result<Command, Rejection> {
@@ -451,7 +461,7 @@ fn record(entries: impl IntoIterator<Item = (Rc<str>, Value)>) -> Value {
 
 /// Structural alternatives of a type, resolving names without following a
 /// recursive definition twice on the same path.
-fn alternatives(ty: &Type, types: &PackageTypes, seen: &mut Vec<TypeName>, out: &mut Vec<Type>) {
+fn alternatives(ty: &Type, types: &EditorContext<'_>, seen: &mut Vec<TypeName>, out: &mut Vec<Type>) {
     match ty {
         Type::Optional(inner) => alternatives(inner, types, seen, out),
         Type::Union(members) => {
@@ -472,13 +482,13 @@ fn alternatives(ty: &Type, types: &PackageTypes, seen: &mut Vec<TypeName>, out: 
     }
 }
 
-fn structural(ty: &Type, types: &PackageTypes) -> Vec<Type> {
+fn structural(ty: &Type, types: &EditorContext<'_>) -> Vec<Type> {
     let mut out = Vec::new();
     alternatives(ty, types, &mut Vec::new(), &mut out);
     out
 }
 
-fn form_part(form: ValueForm, hole: &Hole, types: &PackageTypes) -> Option<Part> {
+fn form_part(form: ValueForm, hole: &Hole, types: &EditorContext<'_>) -> Option<Part> {
     if hole.scalar {
         return None;
     }
@@ -578,7 +588,7 @@ fn form_part(form: ValueForm, hole: &Hole, types: &PackageTypes) -> Option<Part>
 fn apply_pick(
     root: &mut Part,
     pick: &Pick,
-    types: &PackageTypes,
+    types: &EditorContext<'_>,
     draft: &ValueDraft,
 ) -> Result<(), Rejection> {
     let scope = active_scope(root, draft);
@@ -613,7 +623,7 @@ fn apply_pick(
         }
         (Part::Call { closed, .. }, Pick::Finish) => *closed = true,
         (Part::ActionTarget(form), Pick::Value(target)) => {
-            let available = scoped_reads(draft, &scope);
+            let available = scoped_reads(draft, types, &scope);
             let read = available
                 .iter()
                 .find(|read| read.value == *target)
@@ -655,7 +665,7 @@ fn apply_pick(
     Ok(())
 }
 
-fn literals(draft: &ValueDraft, hole: &Hole, types: &PackageTypes) -> Vec<Candidate> {
+fn literals(draft: &ValueDraft, hole: &Hole, types: &EditorContext<'_>) -> Vec<Candidate> {
     if hole.ty == Type::Action {
         return Vec::new();
     }
@@ -706,13 +716,13 @@ fn literals(draft: &ValueDraft, hole: &Hole, types: &PackageTypes) -> Vec<Candid
     candidates
 }
 
-fn reads(draft: &ValueDraft, hole: &Hole, types: &PackageTypes, guards: &EditorScope) -> Vec<Value> {
+fn reads(draft: &ValueDraft, hole: &Hole, types: &EditorContext<'_>, guards: &EditorScope) -> Vec<Value> {
     if hole.constant || hole.scalar || hole.ty == Type::Action {
         return Vec::new();
     }
     let mut out = Vec::new();
     for read in crate::check::editor_reads_for(
-        &draft.state.baseline,
+        types,
         &draft.state.line.thing.identity(),
         Some(&draft.state.line.key),
         guards,
@@ -727,7 +737,7 @@ fn reads(draft: &ValueDraft, hole: &Hole, types: &PackageTypes, guards: &EditorS
     out
 }
 
-fn choices(draft: &ValueDraft, types: &PackageTypes) -> Vec<Choice> {
+fn choices(draft: &ValueDraft, types: &EditorContext<'_>) -> Vec<Choice> {
     let mut out = Vec::new();
     let guards = active_scope(&draft.state.root, draft);
     match draft.state.root.active() {
@@ -784,7 +794,7 @@ fn choices(draft: &ValueDraft, types: &PackageTypes) -> Vec<Choice> {
             out.push(Choice { label: "finish".to_string(), pick: Pick::Finish });
         }
         Some(Part::Read { path, context }) => {
-            let members = read_choices(draft, path.as_ref(), &guards);
+            let members = read_choices(draft, types, path.as_ref(), &guards);
             for member in members {
                 if member.callable && !context.lvalue {
                     let label = crate::syntax::format_value(&draft.state.line.key, &member.value, true)
@@ -798,7 +808,7 @@ fn choices(draft: &ValueDraft, types: &PackageTypes) -> Vec<Choice> {
                     out.push(value_choice(&draft.state.line.key, member.value.clone()));
                 }
                 if !crate::check::editor_read_members(
-                    &draft.state.baseline,
+                    types,
                     &draft.state.line.thing.identity(),
                     &draft.state.line.key,
                     &guards,
@@ -815,7 +825,7 @@ fn choices(draft: &ValueDraft, types: &PackageTypes) -> Vec<Choice> {
         }
         Some(Part::ActionTarget(form)) => {
             out.extend(
-                scoped_reads(draft, &guards)
+                scoped_reads(draft, types, &guards)
                     .iter()
                     .filter(|read| form.operand(&read.ty, types).is_some())
                     .map(|read| value_choice(&draft.state.line.key, read.value.clone())),
@@ -854,21 +864,27 @@ pub(crate) fn options(editor: &Editor, draft: &ValueDraft) -> Vec<Choice> {
     if editor.check_draft(draft).is_err() {
         return Vec::new();
     }
-    let types = crate::check::package_types(editor.document());
-    offered_choices(editor, draft, &types, choices(draft, &types))
+    crate::check::with_editor_context(editor.document(), |types| {
+        offered_choices(editor, draft, types, choices(draft, types), Want::All)
+    })
 }
 
-fn offered_pick(editor: &Editor, draft: &ValueDraft, types: &PackageTypes, pick: &Pick) -> bool {
+fn offered_pick(editor: &Editor, draft: &ValueDraft, types: &EditorContext<'_>, pick: &Pick) -> bool {
     let candidates = choices(draft, types).into_iter().filter(|c| &c.pick == pick).collect();
-    !offered_choices(editor, draft, types, candidates).is_empty()
+    !offered_choices(editor, draft, types, candidates, Want::Any).is_empty()
 }
 
 fn offered_choices(
     editor: &Editor,
     draft: &ValueDraft,
-    types: &PackageTypes,
+    types: &EditorContext<'_>,
     choices: Vec<Choice>,
+    want: Want,
 ) -> Vec<Choice> {
+    let line = &draft.state.line;
+    if !crate::check::editor_line_allowed(types, &line.thing.identity(), &line.key) {
+        return Vec::new();
+    }
     let mut out = Vec::new();
     for choice in choices {
         let possible = match &choice.pick {
@@ -892,12 +908,15 @@ fn offered_choices(
         };
         if possible && !out.iter().any(|old: &Choice| old.pick == choice.pick) {
             out.push(choice);
+            if want == Want::Any {
+                break;
+            }
         }
     }
     out
 }
 
-fn has_completion(editor: &Editor, draft: &ValueDraft, types: &PackageTypes) -> bool {
+fn has_completion(editor: &Editor, draft: &ValueDraft, types: &EditorContext<'_>) -> bool {
     completions(draft, &draft.state.root, types, &EditorScope::default(), &mut Vec::new(), &mut |value| {
         let value = crate::syntax::normal::normalize_value(&value);
         locally_valid(editor, draft, &value) && editor.offered(&Command::Set(draft.state.line.clone(), value))
@@ -919,11 +938,13 @@ fn locally_valid(editor: &Editor, draft: &ValueDraft, value: &Value) -> bool {
 fn completions(
     draft: &ValueDraft,
     part: &Part,
-    types: &PackageTypes,
+    types: &EditorContext<'_>,
     guards: &EditorScope,
     seen: &mut Vec<Type>,
     accept: &mut dyn FnMut(Value) -> bool,
 ) -> bool {
+    #[cfg(test)]
+    WITNESSES.with(|count| count.set(count.get() + 1));
     match part {
         Part::Declarations(declarations) => {
             declarations::complete(declarations, draft, types, guards, seen, accept)
@@ -1015,7 +1036,7 @@ fn completions(
                     otherwise: None,
                 }))
         }
-        Part::ActionTarget(form) => scoped_reads(draft, guards).iter().any(|read| {
+        Part::ActionTarget(form) => scoped_reads(draft, types, guards).iter().any(|read| {
             action_target(*form, read, types)
                 .is_some_and(|part| completions(draft, &part, types, guards, seen, accept))
         }),
@@ -1034,12 +1055,19 @@ fn completions(
                     }
                 }
             }
+            let mut literal_values = Vec::new();
             for candidate in literals(draft, hole, types) {
                 let values = match candidate {
                     Candidate::Value(value) => vec![value],
                     Candidate::Input(input) => input_samples(draft, &input, Some(hole), types),
                 };
                 for value in values {
+                    // Distinct literal input kinds can witness the same
+                    // value. Their choices remain distinct in `choices`.
+                    if literal_values.contains(&value) {
+                        continue;
+                    }
+                    literal_values.push(value.clone());
                     if accept(value) {
                         return true;
                     }
@@ -1132,7 +1160,7 @@ fn completions(
 fn parts(
     draft: &ValueDraft,
     remaining: &[Part],
-    types: &PackageTypes,
+    types: &EditorContext<'_>,
     guards: &EditorScope,
     seen: &mut Vec<Type>,
     values: &mut Vec<Value>,
@@ -1150,21 +1178,31 @@ fn parts(
 
 /// Adds the first stage's expression choices to the existing value
 /// question. The cascading property tree asks the same question.
-pub(crate) fn additional(editor: &Editor, line: &LineRef) -> Vec<Choice> {
+pub(crate) fn additional(editor: &Editor, line: &LineRef, want: Want) -> Vec<Choice> {
     let Ok(draft) = editor.begin_value(line) else { return Vec::new() };
-    let types = crate::check::package_types(editor.document());
-    let choices = choices(&draft, &types)
-        .into_iter()
-        .filter(|choice| match &choice.pick {
-            Pick::Form(_) => true,
-            Pick::Value(Value::Expr(node)) => matches!(&**node, Node::Var { .. }),
-            _ => false,
-        })
-        .collect();
-    offered_choices(editor, &draft, &types, choices)
+    crate::check::with_editor_context(editor.document(), |types| {
+        let mut choices: Vec<_> = choices(&draft, types)
+            .into_iter()
+            .filter(|choice| match &choice.pick {
+                Pick::Form(_) => true,
+                Pick::Value(Value::Expr(node)) => matches!(&**node, Node::Var { .. }),
+                _ => false,
+            })
+            .collect();
+        if want == Want::Any {
+            // Existence has no display order. Try structural witnesses
+            // before searching member paths or function arguments.
+            choices.sort_by_key(|choice| match choice.pick {
+                Pick::Form(ValueForm::List | ValueForm::Record) => 0,
+                Pick::Form(ValueForm::Read | ValueForm::Call) => 2,
+                _ => 1,
+            });
+        }
+        offered_choices(editor, &draft, types, choices, want)
+    })
 }
 
-fn action_target(form: ActionForm, read: &EditorRead, types: &PackageTypes) -> Option<Part> {
+fn action_target(form: ActionForm, read: &EditorRead, types: &EditorContext<'_>) -> Option<Part> {
     Some(match form.operand(&read.ty, types)? {
         Some(ty) => Part::Action {
             form,
@@ -1186,22 +1224,22 @@ fn action_target(form: ActionForm, read: &EditorRead, types: &PackageTypes) -> O
     })
 }
 
-fn fits_read(read: &EditorRead, hole: &Hole, types: &PackageTypes) -> bool {
+fn fits_read(read: &EditorRead, hole: &Hole, types: &EditorContext<'_>) -> bool {
     if hole.test { read.test } else { assignable(&read.ty, &hole.ty, types) }
 }
 
 fn read_choices(
     draft: &ValueDraft,
+    types: &EditorContext<'_>,
     path: Option<&Value>,
     guards: &EditorScope,
 ) -> Vec<crate::check::EditorMember> {
     let line = &draft.state.line;
-    let package = &draft.state.baseline;
     match path {
         Some(path) => {
-            crate::check::editor_read_members(package, &line.thing.identity(), &line.key, guards, path)
+            crate::check::editor_read_members(types, &line.thing.identity(), &line.key, guards, path)
         }
-        None => crate::check::editor_read_roots(package, &line.thing.identity(), &line.key, guards)
+        None => crate::check::editor_read_roots(types, &line.thing.identity(), &line.key, guards)
             .into_iter()
             .map(|read| crate::check::EditorMember {
                 value: read.value.clone(),
@@ -1218,12 +1256,12 @@ fn complete_read(
     path: Option<&Value>,
     hole: &Hole,
     active: bool,
-    types: &PackageTypes,
+    types: &EditorContext<'_>,
     guards: &EditorScope,
     seen: &mut Vec<Type>,
     accept: &mut dyn FnMut(Value) -> bool,
 ) -> bool {
-    for member in read_choices(draft, path, guards) {
+    for member in read_choices(draft, types, path, guards) {
         if member.callable
             && !hole.lvalue
             && complete_call(
@@ -1244,14 +1282,7 @@ fn complete_read(
         if member.read.as_ref().is_some_and(|r| fits_read(r, hole, types)) && accept(member.value.clone()) {
             return true;
         }
-        let ty = crate::check::editor_infer(
-            &draft.state.baseline,
-            &draft.state.line.thing.identity(),
-            &draft.state.line.key,
-            guards,
-            &member.value,
-        )
-        .map(|r| r.ty);
+        let ty = member.read.as_ref().map(|read| read.ty.clone());
         if ty.as_ref().is_some_and(|ty| seen.contains(ty)) {
             continue;
         }
@@ -1370,7 +1401,7 @@ fn context_hints(hole: &Hole) -> Vec<Type> {
     hints
 }
 
-fn hole_shapes(hole: &Hole, types: &PackageTypes) -> Vec<Type> {
+fn hole_shapes(hole: &Hole, types: &EditorContext<'_>) -> Vec<Type> {
     if hole.ty == Type::Any {
         hole.hints.iter().flat_map(|ty| structural(ty, types)).collect()
     } else {
@@ -1380,7 +1411,7 @@ fn hole_shapes(hole: &Hole, types: &PackageTypes) -> Vec<Type> {
 
 fn binary_context(
     draft: &ValueDraft,
-    types: &PackageTypes,
+    types: &EditorContext<'_>,
     operator: BinaryOp,
     left: &Value,
     context: &Hole,
@@ -1391,14 +1422,7 @@ fn binary_context(
         hole.ty = Type::Boolean;
     }
     let line = &draft.state.line;
-    if let Some(read) = crate::check::editor_infer_with_types(
-        &draft.state.baseline,
-        types,
-        &line.thing.identity(),
-        &line.key,
-        guards,
-        left,
-    ) {
+    if let Some(read) = crate::check::editor_infer(types, &line.thing.identity(), &line.key, guards, left) {
         if matches!(operator, BinaryOp::In | BinaryOp::NotIn) {
             hole.hints.insert(0, Type::list(read.ty.clone()));
         }
@@ -1413,7 +1437,7 @@ fn binary_context(
     hole
 }
 
-fn refresh_operands(part: &mut Part, draft: &ValueDraft, types: &PackageTypes, guards: &EditorScope) {
+fn refresh_operands(part: &mut Part, draft: &ValueDraft, types: &EditorContext<'_>, guards: &EditorScope) {
     match part {
         Part::Declarations(declarations) => {
             let mut inner = guards.clone();
@@ -1483,25 +1507,17 @@ fn refresh_operands(part: &mut Part, draft: &ValueDraft, types: &PackageTypes, g
 
 fn expression_valid(
     draft: &ValueDraft,
-    types: &PackageTypes,
+    types: &EditorContext<'_>,
     value: &Value,
     context: &Hole,
     guards: &EditorScope,
 ) -> bool {
     let line = &draft.state.line;
     if context.ty == Type::Action {
-        return crate::check::editor_action_valid(
-            &draft.state.baseline,
-            types,
-            &line.thing.identity(),
-            &line.key,
-            guards,
-            value,
-        );
+        return crate::check::editor_action_valid(types, &line.thing.identity(), &line.key, guards, value);
     }
     if context.write_rhs {
         return crate::check::editor_write_value_valid(
-            &draft.state.baseline,
             types,
             &line.thing.identity(),
             &line.key,
@@ -1511,7 +1527,6 @@ fn expression_valid(
         );
     }
     crate::check::editor_expression_valid(
-        &draft.state.baseline,
         types,
         &line.thing.identity(),
         &line.key,
@@ -1521,9 +1536,9 @@ fn expression_valid(
     )
 }
 
-fn scoped_reads(draft: &ValueDraft, scope: &EditorScope) -> Vec<EditorRead> {
+fn scoped_reads(draft: &ValueDraft, types: &EditorContext<'_>, scope: &EditorScope) -> Vec<EditorRead> {
     crate::check::editor_write_targets(
-        &draft.state.baseline,
+        types,
         &draft.state.line.thing.identity(),
         &draft.state.line.key,
         scope,
@@ -1532,7 +1547,12 @@ fn scoped_reads(draft: &ValueDraft, scope: &EditorScope) -> Vec<EditorRead> {
 
 /// Existing literal candidates are also witnesses for their input kind.
 /// They can prove domain-sensitive calls without inventing example data.
-fn input_samples(draft: &ValueDraft, input: &Input, hole: Option<&Hole>, types: &PackageTypes) -> Vec<Value> {
+fn input_samples(
+    draft: &ValueDraft,
+    input: &Input,
+    hole: Option<&Hole>,
+    types: &EditorContext<'_>,
+) -> Vec<Value> {
     let mut values = facet::samples(input);
     let hole = hole.or_else(|| match draft.state.root.active() {
         Some(Part::Hole(hole)) => Some(hole),

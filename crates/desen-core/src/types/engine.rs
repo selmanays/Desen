@@ -12,7 +12,7 @@ use super::{NamedType, Type, TypeEnv, TypeName};
 /// The registry of engine types, keyed by bare name (`Point`).
 #[derive(Debug, Clone)]
 pub struct EngineTypes {
-    types: BTreeMap<Rc<str>, NamedType>,
+    types: Rc<BTreeMap<Rc<str>, NamedType>>,
 }
 
 fn field(name: &str, ty: Type) -> (Rc<str>, Type) {
@@ -34,7 +34,7 @@ fn engine(name: &str) -> Type {
 impl EngineTypes {
     /// The engine types listed in 05 §4 itself.
     pub fn new() -> Self {
-        let mut types = EngineTypes { types: BTreeMap::new() };
+        let mut types = EngineTypes { types: Rc::new(BTreeMap::new()) };
         let number = || Type::Number;
         types.insert("Point", Type::record([field("x", number()), field("y", number())]));
         types.insert("Size", Type::record([field("width", number()), field("height", number())]));
@@ -244,7 +244,7 @@ impl EngineTypes {
     /// Registers (or replaces) an engine type declared with `key f`.
     pub fn insert_keyed(&mut self, name: &str, key: Option<Rc<str>>, definition: Type) {
         let type_name = TypeName::engine(name);
-        self.types.insert(name.into(), NamedType { name: type_name, key, definition });
+        Rc::make_mut(&mut self.types).insert(name.into(), NamedType { name: type_name, key, definition });
     }
 
     pub fn get(&self, name: &str) -> Option<&NamedType> {

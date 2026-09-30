@@ -1749,3 +1749,29 @@ fn a_missing_template_root_cannot_delete_or_rename_its_definition() {
     assert!(e.apply(&Command::Rename(Target::Thing(missing), "tile".into())).is_err());
     assert!(e.document().templates.contains_key("card"));
 }
+
+#[test]
+fn value_query_prepares_one_model_for_all_candidates() {
+    let editor = editor(&[("pages/home.dsn", "thing home\n  state.local: { $amount = 3 }\n")]);
+    let draft = editor.begin_value(&LineRef::new(&home(), "geometry.position.x")).unwrap();
+    crate::check::EDITOR_MODELS.with(|count| count.set(0));
+    let choices = editor.options(&Query::ValuePart(draft));
+    for label in ["$amount", "<read>", "<call>", "<conditional>"] {
+        assert!(choices.iter().any(|choice| choice.label == label), "{label}: {choices:?}");
+    }
+    crate::check::EDITOR_MODELS.with(|count| assert_eq!(count.get(), 1));
+}
+
+#[test]
+fn impossible_line_context_does_not_search_value_witnesses() {
+    let editor = editor(&[("pages/home.dsn", "thing home\n  thing child\n")]);
+    let line = LineRef::new(&home().child("child"), "system.window.title");
+    let draft = editor.begin_value(&line).unwrap();
+    super::builder::WITNESSES.with(|count| count.set(0));
+    assert!(editor.options(&Query::ValuePart(draft)).is_empty());
+    super::builder::WITNESSES.with(|count| assert_eq!(count.get(), 0));
+    let draft = editor.begin_value(&LineRef::new(&home(), "system.window.title")).unwrap();
+    let labels: Vec<_> = editor.options(&Query::ValuePart(draft)).into_iter().map(|c| c.label).collect();
+    assert!(labels.contains(&"<text>".to_string()), "{labels:?}");
+    assert!(labels.contains(&"<call>".to_string()), "{labels:?}");
+}

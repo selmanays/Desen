@@ -583,7 +583,7 @@ impl<'a> Checker<'a> {
             self.report("D1005", "`_` cannot be the name of a thing.", At::Thing(thing));
         }
         self.siblings(site, info);
-        self.roles(site, info, kind, is_root);
+        self.roles(info, kind, is_root);
         self.arguments(site, info);
         let mut events: Vec<(String, Vec<Value>, &Member)> = Vec::new();
         // Leaves set by the lines, with the line's coverage (schema/00 §7.4).
@@ -675,13 +675,11 @@ impl<'a> Checker<'a> {
         }
     }
 
-    fn roles(&mut self, site: Site, info: &ThingInfo<'_>, kind: FileKind, is_root: bool) {
+    fn roles(&mut self, info: &ThingInfo<'_>, kind: FileKind, is_root: bool) {
         let thing = info.thing;
         let has = |key: &str| thing.property(key);
         let template_flag = matches!(has("structure.template").map(|m| &m.value), Some(Value::Boolean(true)));
         let screen_flag = matches!(has("structure.screen").map(|m| &m.value), Some(Value::Boolean(true)));
-        let instance = has("structure.instance").is_some();
-        let definition_root = is_root && matches!(kind, FileKind::Screen | FileKind::Template);
         let template_root = is_root && kind == FileKind::Template;
         if template_root && !template_flag {
             self.report_line(
@@ -707,6 +705,21 @@ impl<'a> Checker<'a> {
                 "structure.screen",
             );
         }
+        self.line_roles(info, kind, is_root, None);
+    }
+
+    /// Placement restrictions depend on a line's presence, not its value.
+    /// The editor can ask about an unwritten line before finding a value.
+    pub(super) fn line_roles(
+        &mut self,
+        info: &ThingInfo<'_>,
+        kind: FileKind,
+        is_root: bool,
+        added: Option<&str>,
+    ) {
+        let has = |key: &str| added == Some(key) || info.thing.property(key).is_some();
+        let instance = has("structure.instance");
+        let definition_root = is_root && matches!(kind, FileKind::Screen | FileKind::Template);
         if definition_root && instance {
             self.report_line(
                 "D3014",
@@ -715,7 +728,7 @@ impl<'a> Checker<'a> {
                 "structure.instance",
             );
         }
-        if definition_root && has("structure.each").is_some() {
+        if definition_root && has("structure.each") {
             self.report_line(
                 "D3302",
                 "A screen or template definition is never repeated.",
@@ -723,7 +736,7 @@ impl<'a> Checker<'a> {
                 "structure.each",
             );
         }
-        if is_root && kind == FileKind::Screen && has("existence.mounted").is_some() {
+        if is_root && kind == FileKind::Screen && has("existence.mounted") {
             self.report_line(
                 "D3012",
                 "A screen root is mounted by navigation, not by `existence.mounted`.",
@@ -731,7 +744,7 @@ impl<'a> Checker<'a> {
                 "existence.mounted",
             );
         }
-        if has("structure.parameters").is_some() {
+        if has("structure.parameters") {
             if instance {
                 self.report_line(
                     "D3008",
@@ -748,7 +761,7 @@ impl<'a> Checker<'a> {
                 );
             }
         }
-        if instance && has("events.custom").is_some() {
+        if instance && has("events.custom") {
             self.report_line(
                 "D3008",
                 "An instance cannot declare custom events; its template declares them.",
@@ -756,7 +769,7 @@ impl<'a> Checker<'a> {
                 "events.custom",
             );
         }
-        if !definition_root && has("structure.example").is_some() {
+        if !definition_root && has("structure.example") {
             self.report_line(
                 "D3801",
                 "Only the root of a template or screen has a `structure.example`.",
@@ -765,7 +778,7 @@ impl<'a> Checker<'a> {
             );
         }
         if kind != FileKind::Screen {
-            if has("state.persistence").is_some() {
+            if has("state.persistence") {
                 self.report_line(
                     "D3007",
                     "Only a screen subtree can persist state.",
@@ -773,17 +786,16 @@ impl<'a> Checker<'a> {
                     "state.persistence",
                 );
             }
-            if has("data.binding").is_some() {
+            if has("data.binding") {
                 self.report_line("D3006", "Only screens bind data sources.", info, "data.binding");
             }
         }
         for key in ["navigation.route", "navigation.transition", "system.window.title"] {
-            if has(key).is_some() && !(is_root && kind == FileKind::Screen) {
+            if has(key) && !(is_root && kind == FileKind::Screen) {
                 self.report_line("D3401", format!("`{key}` is written only on a screen root."), info, key);
             }
         }
-        let placeholder =
-            ["structure.slot", "structure.slot.placeholder"].into_iter().find(|key| has(key).is_some());
+        let placeholder = ["structure.slot", "structure.slot.placeholder"].into_iter().find(|key| has(key));
         if let Some(key) = placeholder {
             if kind != FileKind::Template {
                 self.report_line("D3301", "A slot placeholder stands only in a template subtree.", info, key);
@@ -791,7 +803,6 @@ impl<'a> Checker<'a> {
                 self.report_line("D3307", "An instance root cannot be a slot placeholder.", info, key);
             }
         }
-        let _ = site;
     }
 
     // ---- Instances and arguments (03 §4.2) ----------------------------------------------

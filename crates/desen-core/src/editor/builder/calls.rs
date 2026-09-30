@@ -20,14 +20,13 @@ impl Callable {
 
 pub(super) fn parameters(
     draft: &ValueDraft,
-    types: &PackageTypes,
+    types: &EditorContext<'_>,
     scope: &EditorScope,
     target: &Callable,
     args: &[Value],
 ) -> crate::check::CallParameters {
     let line = &draft.state.line;
     crate::check::editor_call_parameters(
-        &draft.state.baseline,
         types,
         &line.thing.identity(),
         &line.key,
@@ -69,20 +68,13 @@ pub(super) fn argument_hole(parameters: &[SigType], context: &Hole) -> Option<Ho
 pub(super) fn lambda_part(
     draft: &ValueDraft,
     context: &Hole,
-    types: &PackageTypes,
+    types: &EditorContext<'_>,
     scope: &EditorScope,
     indexed: bool,
 ) -> Option<Part> {
     let (param, result) = context.functions.first()?;
     let line = &draft.state.line;
-    let names = crate::check::editor_lambda_names(
-        &draft.state.baseline,
-        types,
-        &line.thing.identity(),
-        &line.key,
-        scope,
-        indexed,
-    );
+    let names = crate::check::editor_lambda_names(types, &line.thing.identity(), &line.key, scope, indexed);
     if names.is_empty() {
         return None;
     }
@@ -110,7 +102,7 @@ pub(super) fn complete_call(
     closed: bool,
     context: &Hole,
     active: bool,
-    types: &PackageTypes,
+    types: &EditorContext<'_>,
     scope: &EditorScope,
     seen: &mut Vec<Type>,
     accept: &mut dyn FnMut(Value) -> bool,
@@ -133,7 +125,7 @@ pub(super) fn complete_call(
         closed: bool,
         context: &Hole,
         active_result: bool,
-        types: &PackageTypes,
+        types: &EditorContext<'_>,
         scope: &EditorScope,
         seen: &mut Vec<Type>,
         args: &mut Vec<Value>,
@@ -213,21 +205,13 @@ pub(super) fn complete_call(
     )
 }
 
-fn result_fits(draft: &ValueDraft, types: &PackageTypes, scope: &EditorScope, result: &Type) -> bool {
+fn result_fits(draft: &ValueDraft, types: &EditorContext<'_>, scope: &EditorScope, result: &Type) -> bool {
     let line = &draft.state.line;
-    crate::check::editor_result_fits(
-        &draft.state.baseline,
-        types,
-        &line.thing.identity(),
-        &line.key,
-        scope,
-        result,
-        |value| {
-            let mut root = draft.state.root.clone();
-            if let Some(active) = root.active_mut() {
-                *active = Part::Value(value);
-            }
-            root.value()
-        },
-    )
+    crate::check::editor_result_fits(types, &line.thing.identity(), &line.key, scope, result, |value| {
+        let mut root = draft.state.root.clone();
+        if let Some(active) = root.active_mut() {
+            *active = Part::Value(value);
+        }
+        root.value()
+    })
 }

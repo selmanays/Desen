@@ -46,7 +46,7 @@ pub(crate) fn options(editor: &Editor, query: &Query) -> Vec<Choice> {
 
 /// Whether a question wants every option or only needs to know one exists.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Want {
+pub(super) enum Want {
     All,
     Any,
 }
@@ -175,7 +175,7 @@ fn current<'d>(thing: &'d Thing, key: &str) -> Option<&'d Value> {
 fn has_value(editor: &Editor, thing: &Thing, line: &LineRef) -> bool {
     let current = current(thing, &line.key);
     facet::candidates(editor, line).iter().any(|c| value_ok(editor, line, current, c))
-        || !super::builder::additional(editor, line).is_empty()
+        || !super::builder::additional(editor, line, Want::Any).is_empty()
 }
 
 fn value_label(line: &LineRef, value: &Value) -> String {
@@ -195,7 +195,7 @@ fn set_value(editor: &Editor, line: &LineRef, want: Want) -> Vec<Choice> {
         })
     });
     if !matches!(want, Want::Any) || out.is_empty() {
-        out.extend(super::builder::additional(editor, line));
+        out.extend(super::builder::additional(editor, line, want));
     }
     if matches!(want, Want::Any) {
         out.truncate(1);
@@ -456,4 +456,31 @@ fn entry_targets(editor: &Editor, want: Want) -> Vec<Choice> {
             .offered(&Command::SetEntry(name.clone()))
             .then(|| choice(name.clone().unwrap_or_else(|| "none".to_string()), Pick::Entry(name.clone())))
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn line_existence_stops_at_its_first_proven_value() {
+        let files = [
+            (
+                "package.dsn".into(),
+                b"desen 1\n\npackage acme/query\n  version: \"0.0.0\"\n  engine: \"1.0\"\n".to_vec(),
+            ),
+            ("pages/work.dsn".into(), b"page work\n\nthing root\n".to_vec()),
+        ];
+        let (package, diagnostics) = crate::syntax::parse_package(&files);
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        let Some(package) = package else { unreachable!() };
+        let editor = Editor::new(&package);
+        let root = ThingRef { page: super::super::Page::new("work"), path: vec!["root".into()] };
+        let Some(thing) = tree::thing(editor.document(), &root) else { unreachable!() };
+        let line = LineRef::new(&root, "appearance.effect.shadow");
+        crate::check::clear_cache();
+        crate::check::CHECKS.with(|count| count.set(0));
+        assert!(has_value(&editor, thing, &line));
+        crate::check::CHECKS.with(|count| assert_eq!(count.get(), 1));
+    }
 }
