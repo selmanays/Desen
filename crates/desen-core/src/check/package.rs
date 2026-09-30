@@ -458,7 +458,10 @@ impl<'a> Checker<'a> {
             .iter()
             .enumerate()
             .filter(|(_, d)| d.kind == DeclKind::Parameter && d.entry.value.is_none())
-            .filter(|(i, _)| !self.decl_type(root, *i).is_optional())
+            .filter(|(i, _)| {
+                let ty = self.decl_type(root, *i);
+                !self.assignable(&Type::None, &ty)
+            })
             .map(|(_, d)| format!("`${}`", d.name))
             .collect();
         if !required.is_empty() {
@@ -876,7 +879,7 @@ impl<'a> Checker<'a> {
                 self.bind_argument(name, &member.value, &ty, &cx);
                 continue;
             }
-            let required = !has_default && !ty.is_optional();
+            let required = !has_default && !self.assignable(&Type::None, &ty);
             let expected = if required { ty } else { Type::optional(ty) };
             if matches!(member.value.as_node(), Some(n) if n.is_action()) {
                 self.report("D2707", "An argument is a value, not an action.", At::Value(&member.value));
@@ -891,7 +894,7 @@ impl<'a> Checker<'a> {
                 continue;
             }
             let ty = self.decl_type(root, *index);
-            if !ty.is_optional() {
+            if !self.assignable(&Type::None, &ty) {
                 self.report(
                     "D3001",
                     format!(
@@ -984,7 +987,8 @@ impl<'a> Checker<'a> {
             if *has_default || entries.iter().any(|(n, _)| n == name) {
                 continue;
             }
-            if !self.decl_type(root, *index).is_optional() {
+            let ty = self.decl_type(root, *index);
+            if !self.assignable(&Type::None, &ty) {
                 self.report("D3001", format!("The screen needs the argument `{name}`."), At::Value(at));
             }
         }
@@ -1033,7 +1037,7 @@ impl<'a> Checker<'a> {
                 continue;
             }
             let ty = self.decl_type(site, index);
-            if ty.is_optional() {
+            if self.assignable(&Type::None, &ty) {
                 continue;
             }
             for name in missing {
