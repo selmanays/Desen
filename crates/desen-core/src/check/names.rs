@@ -269,9 +269,9 @@ impl<'a> Checker<'a> {
 
     /// The element and index types of a `list`, `map` or their optional.
     pub fn element_types(&self, source: &Type) -> (Type, Type) {
-        match self.expand(&source.non_optional()) {
-            Type::List(element) => (*element, Type::Number),
-            Type::Map(element) => (*element, Type::Text),
+        match source.non_optional_in(self.types) {
+            Some(Type::List(element)) => (*element, Type::Number),
+            Some(Type::Map(element)) => (*element, Type::Text),
             _ => (Type::Any, Type::Any),
         }
     }

@@ -1311,10 +1311,11 @@ impl Checker<'_> {
             cx.limits.hide_each = Some(site);
         }
         let ty = self.expr(source, None, &cx);
-        let (element, _) = match self.expand(&ty.non_optional()) {
-            Type::List(_) | Type::Map(_) => self.element_types(&ty),
-            Type::Any => (Type::Any, Type::Any),
-            other => {
+        let resolved = ty.non_optional_in(self.types);
+        let (element, _) = match &resolved {
+            Some(Type::List(_) | Type::Map(_)) => self.element_types(&ty),
+            Some(Type::Any) | None => (Type::Any, Type::Any),
+            Some(other) => {
                 self.report(
                     "D2406",
                     format!("`structure.each` repeats a list or a map, not a `{other}`."),
@@ -1323,7 +1324,7 @@ impl Checker<'_> {
                 (Type::Any, Type::Any)
             }
         };
-        let is_map = matches!(self.expand(&ty.non_optional()), Type::Map(_));
+        let is_map = matches!(resolved, Some(Type::Map(_)));
         // Aliases (03 §8.2 items 4–5).
         let aliases = [(item.as_deref(), "item"), (index.as_deref(), "index")];
         for (i, (name, role)) in aliases.iter().enumerate() {

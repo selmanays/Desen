@@ -808,28 +808,28 @@ impl Checker<'_> {
     fn index(&mut self, at: &Value, target: &Value, index: &Value, cx: &Cx) -> Type {
         let ty = self.expr(target, None, cx);
         let optional = ty.is_optional() && ty != Type::Any;
-        let found = match self.expand(&ty.non_optional()) {
-            Type::Any => {
+        let found = match ty.non_optional_in(self.types) {
+            Some(Type::Any) | None => {
                 self.expr(index, None, cx);
                 return Type::Any;
             }
-            Type::List(element) => {
+            Some(Type::List(element)) => {
                 self.index_operand(index, &Type::Number, cx);
                 Type::optional(*element)
             }
-            Type::Map(element) => {
+            Some(Type::Map(element)) => {
                 self.index_operand(index, &Type::Text, cx);
                 Type::optional(*element)
             }
-            Type::Text => {
+            Some(Type::Text) => {
                 self.report("D2506", "Text cannot be indexed; use `slice(t, i, i + 1)`.", At::Value(at));
                 return Type::Any;
             }
-            Type::Record(_) => {
+            Some(Type::Record(_)) => {
                 self.report("D2506", "A record is not indexed; read its field with `.name`.", At::Value(at));
                 return Type::Any;
             }
-            other => {
+            Some(other) => {
                 self.report("D2506", format!("A `{other}` value cannot be indexed."), At::Value(at));
                 return Type::Any;
             }
@@ -846,7 +846,9 @@ impl Checker<'_> {
         if self.assignable(&ty, want) {
             return;
         }
-        if ty.is_optional() && self.assignable(&ty.non_optional(), want) {
+        if self.assignable(&Type::None, &ty)
+            && ty.non_optional_in(self.types).is_some_and(|ty| self.assignable(&ty, want))
+        {
             self.report("D2301", "An index cannot be `none`; give a default with `??`.", At::Value(index));
             return;
         }
@@ -1514,7 +1516,7 @@ impl Checker<'_> {
             let ty = self.expr(part, None, cx);
             let ok = self.members(&ty.non_optional()).iter().all(|m| {
                 matches!(
-                    m,
+                    self.expand(m),
                     Type::Text
                         | Type::Number
                         | Type::Path
