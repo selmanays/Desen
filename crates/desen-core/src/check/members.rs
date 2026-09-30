@@ -14,7 +14,7 @@ use super::{At, Checker, Cx, EventTy, Site, Slot};
 use crate::schema::{self, Bind, Class, SchemaEntry};
 use crate::syntax::document::{FileKind, Member};
 use crate::syntax::node::{DeclEntry, Node};
-use crate::types::{Type, TypeName};
+use crate::types::{Type, TypeEnv, TypeName};
 use crate::value::Value;
 
 pub(super) const REPEAT_KEY_TYPES: &[Type] = &[Type::Text, Type::Number, Type::Symbol];
@@ -1126,7 +1126,7 @@ impl Checker<'_> {
                     }
                 }
                 if let Some(v) = &decl.value {
-                    if written_optional(ty_node, &ty) {
+                    if written_optional(ty_node, &ty, self) {
                         self.report(
                             "D3010",
                             format!("The optional parameter `${name}` has no default; it starts as `none`."),
@@ -1565,7 +1565,7 @@ fn literal_entries(value: &Value) -> Option<&[(Rc<str>, Value)]> {
 /// `any`, or a type that lowers to an optional one. A type that lowers to
 /// `any` only because a name in it is not resolved is not known to be
 /// optional (05 §15.9, 10 §2.5 item 4).
-fn written_optional(node: &Value, ty: &Type) -> bool {
+fn written_optional(node: &Value, ty: &Type, checker: &Checker<'_>) -> bool {
     let node = match node.as_node() {
         Some(Node::TBind { ty }) => ty,
         _ => node,
@@ -1573,7 +1573,31 @@ fn written_optional(node: &Value, ty: &Type) -> bool {
     match node.as_node() {
         Some(Node::TOptional { .. }) => true,
         Some(Node::TBuiltin { name, args }) if &**name == "any" && args.is_empty() => true,
-        _ => ty.is_optional() && *ty != Type::Any,
+        _ => {
+            let mut ty = ty;
+            let mut seen = Vec::new();
+            while let Type::Named(name) = ty {
+                if seen.contains(name) {
+                    return false;
+                }
+                seen.push(name.clone());
+                let Some(named) = checker.types.named(name) else { return false };
+                ty = &named.definition;
+            }
+            if *ty != Type::Any {
+                return ty.is_optional();
+            }
+            // An alias lowered to `any` may stand for an unresolved type.
+            // Only an authored `any` definition establishes optionality.
+            let Some(name) = seen.last().filter(|name| name.package.is_none()) else { return false };
+            checker.model.is_some_and(|model| {
+                super::package::type_decls(model.files).iter().any(|(_, declaration)| {
+                    declaration.name == name.name.as_ref()
+                        && matches!(declaration.alias.as_ref().and_then(Value::as_node),
+                            Some(Node::TBuiltin { name, args }) if name.as_ref() == "any" && args.is_empty())
+                })
+            })
+        }
     }
 }
 
