@@ -364,8 +364,6 @@ pub(crate) struct Checker<'a> {
     /// not resolve (05 §15.9) and a name assumed to exist (10 §2.5 item 4).
     /// An `any` whose check advanced it may stand for such a node.
     pub unresolved: u64,
-    /// A checked call can still take a required argument of another form.
-    pub incomplete_call: bool,
     /// Result probes constrain unresolved arithmetic operands by the
     /// surrounding expected type; ordinary source diagnostics do not.
     pub completion_probe: bool,
@@ -377,8 +375,13 @@ pub(crate) struct Checker<'a> {
     /// Representation facts of private result locals; never source values.
     pub result_text_domains: Vec<(Rc<str>, crate::value::TextDomain)>,
     pub result_unfoldable_names: Vec<Rc<str>>,
+    /// Typed private locals whose future values may be constant.
+    pub result_foldable_names: Vec<Rc<str>>,
     /// Possible partial results replayed through the ordinary expression walk.
     pub completion_results: Option<CompletionResults>,
+    /// Incomplete private calls have no value for constant evaluation.
+    /// Keep their nodes alive; the boolean records a possible constant form.
+    pub deferred_calls: Vec<(Value, bool)>,
     /// What `typing` records for the runtime, when it is the walk.
     pub typing: Option<Typing>,
     /// The facts the evaluator takes from the walk's types
@@ -409,14 +412,15 @@ impl<'a> Checker<'a> {
             loose: model.is_none(),
             depth: 0,
             unresolved: 0,
-            incomplete_call: false,
             completion_probe: false,
             constant_result_probe: false,
             result_kind_probe: false,
             result_kind_conflict: false,
             result_text_domains: Vec::new(),
             result_unfoldable_names: Vec::new(),
+            result_foldable_names: Vec::new(),
             completion_results: None,
+            deferred_calls: Vec::new(),
             typing: None,
             statics: Statics::default(),
         }

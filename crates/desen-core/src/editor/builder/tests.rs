@@ -1352,3 +1352,270 @@ fn whole_binary_prefix_probes_keep_the_other_operands_real_result_alternatives()
         );
     });
 }
+
+#[test]
+fn an_unfinished_call_does_not_mask_an_independent_property_type_error() {
+    let (editor, draft, _) = fixture();
+    crate::check::with_editor_context(editor.document(), |types| {
+        let fits = |ty: &Type| {
+            crate::check::editor_result_fits(
+                types,
+                &draft.line().thing.identity(),
+                "state.derived",
+                &EditorScope::default(),
+                ty,
+                |value| {
+                    let parsed = crate::syntax::parse_value(
+                        "state.derived",
+                        "{ $paint: { width: length, color: color } = { width: 1, color: #000000 } }",
+                    )
+                    .unwrap();
+                    let Node::Declarations { entries } = parsed.as_node().unwrap() else { panic!() };
+                    let mut entry = entries[0].clone();
+                    entry.value = Some(record([
+                        ("width".into(), value),
+                        (
+                            "color".into(),
+                            expr(Node::Call { function: "rgb".into(), args: vec![Value::Number(0.0)] }),
+                        ),
+                    ]));
+                    expr(Node::Declarations { entries: vec![entry] })
+                },
+            )
+        };
+        assert!(!fits(&Type::Boolean), "an unfinished color call cannot repair a boolean width");
+        assert!(fits(&Type::Length), "the same color call still accepts real future arguments");
+    });
+}
+
+fn derived_rows(value: Value) -> Value {
+    let parsed = crate::syntax::parse_value("state.derived", "{ $rows: list<{ name: text }> = [] }").unwrap();
+    let Node::Declarations { entries } = parsed.as_node().unwrap() else { panic!() };
+    let mut entry = entries[0].clone();
+    entry.value = Some(value);
+    expr(Node::Declarations { entries: vec![entry] })
+}
+
+#[test]
+fn an_unfinished_sort_keeps_the_type_bound_by_its_list_prefix() {
+    let (editor, draft, _) = fixture();
+    crate::check::with_editor_context(editor.document(), |types| {
+        let fits = |ty: &Type| {
+            crate::check::editor_result_fits(
+                types,
+                &draft.line().thing.identity(),
+                "state.derived",
+                &EditorScope::default(),
+                ty,
+                |value| {
+                    derived_rows(expr(Node::Call {
+                        function: "sort".into(),
+                        args: vec![expr(Node::Call {
+                            function: "map".into(),
+                            args: vec![
+                                Value::list(vec![Value::Number(1.0)]),
+                                expr(Node::Lambda { params: vec!["element".into()], body: value }),
+                            ],
+                        })],
+                    }))
+                },
+            )
+        };
+        assert!(!fits(&Type::Boolean), "a future sort key cannot change list<boolean> into rows");
+        assert!(fits(&Type::record([("name".into(), Type::Text)])));
+    });
+}
+
+#[test]
+fn unfinished_calls_keep_result_variables_that_future_arguments_can_bind_open() {
+    let (editor, draft, _) = fixture();
+    crate::check::with_editor_context(editor.document(), |types| {
+        assert!(
+            crate::check::editor_result_fits(
+                types,
+                &draft.line().thing.identity(),
+                "state.derived",
+                &EditorScope::default(),
+                &Type::list(Type::Number),
+                |value| derived_rows(expr(Node::Call { function: "map".into(), args: vec![value] })),
+            ),
+            "the future map lambda can supply the authored row result"
+        );
+        assert!(
+            crate::check::editor_result_fits(
+                types,
+                &draft.line().thing.identity(),
+                "geometry.size.width",
+                &EditorScope::default(),
+                &Type::Number,
+                |value| expr(Node::Call { function: "min".into(), args: vec![value] }),
+            ),
+            "a future length argument can widen the numeric result"
+        );
+    });
+}
+
+#[test]
+fn unfinished_call_probes_preserve_normal_source_diagnostics() {
+    let (editor, draft, _) = fixture();
+    for (source, expected) in [("rgb(0)", "D2601"), ("rgb($element -> 0)", "D2604"), ("rgb(?)", "D6203")] {
+        let value = crate::syntax::parse_value("appearance.fill.color", source).unwrap();
+        let line = LineRef::new(&draft.line().thing, "appearance.fill.color");
+        let mut changed = crate::editor::tree::Edit::new(editor.document());
+        changed.run(&Command::Set(line, value)).unwrap();
+        let errors = crate::editor::validity::Errors::of(&changed.document);
+        assert!(errors.list().iter().any(|d| d.code == expected), "{source}: {:?}", errors.list());
+    }
+}
+
+#[test]
+fn unfinished_calls_remain_unknown_to_enclosing_constant_folds() {
+    let (editor, draft, _) = fixture();
+    crate::check::with_editor_context(editor.document(), |types| {
+        for (key, source) in [
+            ("existence.opacity", "contrast(rgb(0), #000000)"),
+            ("content.text.value", "format-time(time(), date)"),
+            ("content.text.value", "format-time(put() + 1ms, date)"),
+            ("content.text.value", "format-time(first([make-time(), time(?)]), date)"),
+        ] {
+            let value = crate::syntax::parse_value(key, source).unwrap();
+            assert!(
+                crate::check::editor_result_fits(
+                    types,
+                    &draft.line().thing.identity(),
+                    key,
+                    &EditorScope::default(),
+                    &Type::Any,
+                    |_| value,
+                ),
+                "a real future continuation exists for {source}"
+            );
+        }
+    });
+}
+
+#[test]
+fn deferred_absence_and_unavailable_calls_cannot_become_present_from_other_holes() {
+    let (editor, draft, _) = fixture();
+    crate::check::with_editor_context(editor.document(), |types| {
+        assert!(
+            !crate::check::editor_expression_result_fits(
+                types,
+                &draft.line().thing.identity(),
+                "existence.opacity",
+                &EditorScope::default(),
+                &Type::Any,
+                (&Type::Number, false),
+                true,
+                None,
+                |_| crate::syntax::parse_value("existence.opacity", "put(none)").unwrap(),
+            ),
+            "none cannot become never to fit a required numeric context"
+        );
+        for (key, source) in [
+            ("existence.opacity", "round(put(none))"),
+            ("content.text.value", "first([lower(), \"text\"])"),
+            ("content.text.value", "format-time(time(replace(lower(), ?, ?)), date)"),
+            ("content.text.value", "format-time(time(replace(format-shortcut(), ?, ?)), date)"),
+        ] {
+            let value = crate::syntax::parse_value(key, source).unwrap();
+            let expected = if key == "existence.opacity" { Type::Number } else { Type::Text };
+            assert!(
+                !crate::check::editor_expression_result_fits(
+                    types,
+                    &draft.line().thing.identity(),
+                    key,
+                    &EditorScope::default(),
+                    &Type::Any,
+                    (&expected, false),
+                    true,
+                    None,
+                    |_| value,
+                ),
+                "absence or an unavailable fold must remain unresolved: {source}"
+            );
+        }
+        assert!(
+            crate::check::editor_result_fits(
+                types,
+                &draft.line().thing.identity(),
+                "content.text.value",
+                &EditorScope::default(),
+                &Type::Any,
+                |_| crate::syntax::parse_value("content.text.value", "lower()").unwrap(),
+            ),
+            "an unavailable fold still has its declared nonoptional text type"
+        );
+    });
+}
+
+#[test]
+fn a_boolean_binary_result_does_not_search_operands_for_a_numeric_lambda() {
+    let (editor, mut draft, context) = fixture();
+    let binary = Part::Binary {
+        operator: BinaryOp::Eq,
+        left: Box::new(Part::Hole(Hole { ty: Type::Any, whole: false, ..context.clone() })),
+        right: Box::new(Part::Hole(Hole { ty: Type::Any, whole: false, ..context.clone() })),
+        context: Hole { ty: Type::Any, whole: false, ..context.clone() },
+    };
+    Rc::make_mut(&mut draft.state).root = Part::Call {
+        target: Callable::Function("sum".into()),
+        arguments: vec![
+            Part::Value(Value::list(vec![Value::Number(1.0)])),
+            Part::Lambda {
+                parameters: vec![("element".into(), Type::Number)],
+                body: Box::new(binary.clone()),
+            },
+        ],
+        closed: true,
+        context,
+    };
+    crate::check::with_editor_context(editor.document(), |types| {
+        WITNESSES.with(|count| count.set(0));
+        assert!(!completions(
+            &draft,
+            &binary,
+            types,
+            &active_scope(&draft.state.root, &draft),
+            &mut Search::default(),
+            &mut |value| {
+                let root = witness_part(&draft, &binary, Part::Value(value));
+                locally_valid(&editor, &draft, &root.value())
+            },
+        ));
+        WITNESSES.with(|count| assert_eq!(count.get(), 1, "every completion has a boolean result"));
+    });
+}
+
+#[test]
+fn typed_private_values_keep_a_generic_parents_known_result_type() {
+    let (editor, draft, _) = fixture();
+    crate::check::with_editor_context(editor.document(), |types| {
+        let fits = |key: &str| {
+            crate::check::editor_result_fits(
+                types,
+                &draft.line().thing.identity(),
+                key,
+                &EditorScope::default(),
+                &Type::Any,
+                |value| expr(Node::Call { function: "min".into(), args: vec![value, Value::Number(0.0)] }),
+            )
+        };
+        assert!(
+            !fits("appearance.fill.color"),
+            "the call result is number, even when its first value is any"
+        );
+        assert!(fits("existence.opacity"));
+        assert!(
+            crate::check::editor_result_fits(
+                types,
+                &draft.line().thing.identity(),
+                "existence.opacity",
+                &EditorScope::default(),
+                &Type::Any,
+                |_| crate::syntax::parse_value("existence.opacity", "put(none)").unwrap(),
+            ),
+            "an optional property still permits an authored absence expression"
+        );
+    });
+}

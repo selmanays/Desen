@@ -831,7 +831,6 @@ fn result_probe(
             value = Some(build(witness));
         }
         let Some(value) = &value else { return false };
-        checker.incomplete_call = false;
         checker.completion_probe = true;
         checker.constant_result_probe = true;
         checker.result_kind_probe = kind_only;
@@ -867,12 +866,12 @@ fn result_probe(
                 checker.argument_value(key, value, &ty, bind, parameter.entry.value.is_some(), cx);
             }
         }
-        // A surrounding call may still lack required arguments. Its type
-        // errors are inconclusive until those arguments are authored.
+        // Each unfinished call defers only its own compatible form error.
+        // Independent errors in the enclosing property remain blocking.
         if kind_only {
             !checker.result_kind_conflict
         } else {
-            checker.incomplete_call || !checker.out.iter().any(|d| d.is_error() && d.code != "D6203")
+            !checker.out.iter().any(|d| d.is_error() && d.code != "D6203")
         }
     })
     .unwrap_or(true)
@@ -901,13 +900,15 @@ fn result_witness(
         }
         n += 1;
     };
-    // The type is known, but a constant fold through this local is not.
-    // Existing unresolved propagation keeps such enclosing calls conservative.
-    checker.push_local(name.clone(), result.clone(), LocalKind::Lambda, may_fold);
+    // The type is known. Constant-value availability has separate private
+    // metadata; it must not make a generic parent forget the known type.
+    checker.push_local(name.clone(), result.clone(), LocalKind::Lambda, false);
     if let Some(domain) = text_domain {
         checker.result_text_domains.push((name.clone(), domain));
     }
-    if !may_fold {
+    if may_fold {
+        checker.result_foldable_names.push(name.clone());
+    } else {
         checker.result_unfoldable_names.push(name.clone());
     }
     expr(Node::Var { name })
@@ -935,7 +936,6 @@ pub(crate) fn editor_expression_result_fits(
             value = Some(build(witness));
         }
         let Some(value) = &value else { return false };
-        checker.incomplete_call = false;
         checker.completion_probe = true;
         checker.constant_result_probe = true;
         if expected.1 {
@@ -943,7 +943,7 @@ pub(crate) fn editor_expression_result_fits(
         } else {
             checker.expr(value, Some(expected.0), cx);
         }
-        checker.incomplete_call || !checker.out.iter().any(|d| d.is_error() && d.code != "D6203")
+        !checker.out.iter().any(|d| d.is_error() && d.code != "D6203")
     })
     .unwrap_or(true)
 }

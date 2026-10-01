@@ -1304,6 +1304,12 @@ fn completions(
             })
         }
         Part::Binary { operator, left, right, context } => {
+            if (operator.is_comparison() || matches!(operator, BinaryOp::And | BinaryOp::Or))
+                && draft.state.root.active() == part.active()
+                && !result_fits_with(draft, types, guards, &Type::Any, |_| hole())
+            {
+                return false;
+            }
             let inherited = seen.clone();
             completions(draft, left, types, guards, seen, &mut |left| {
                 let mut right = (**right).clone();

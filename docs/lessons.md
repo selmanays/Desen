@@ -2,6 +2,10 @@
 
 Yaptığım hatalardan çıkan dersler: neyi neden yanlış anladığım ve doğrusunu söyleyen kaynak. En yeni ders en üsttedir.
 
+## 2026-10-01 — Eksik çağrı ilgisiz hatayı gizledi
+
+Ortak `incomplete_call` bayrağı, bir eksik çağrı varsa bütün dış ifadenin hatalarını kabul ediyordu. Bu hem yanlış seçeneklere yol açtı hem geçersiz devamları uzun süre arattı. Eksik form yalnız kendi argument'ları uyumluysa ertelenir; bağımsız hatalar kalır. Özel tanığın hesaplanamayan değeri, bilinen türünü bilinmez yapmaz. Sabit gramer, `none`, gerçek destek/ortam sınırı ve normal source diagnostic'leri ayrı olumlu/olumsuz kontrollerle korunur. Bir hedefli örneğin ilerlemesi tam replay kabulü sayılamaz.
+
 ## 2026-10-01 — Sonuç ipucu gerçek argument kısıtıyla karıştırıldı
 
 Dış sonuç biçimini iç çağrıda kaybetmek geçerli lambda devamını arama dışına itiyordu. İlk düzeltmede map alanını ipucunun türüyle kurmak ise seçilmiş eleman türünü aşabiliyordu; `assignable` içteki `any` dönüşümünü kabul ettiği için güvenli alt tür testi değildi. Bağımsız inceleme bunu buldu. Her tanık gerçek eleman Hole’u üzerinden denetlenir; içteki `any` ve olumlu/olumsuz map kontrolleri birlikte tutulur. Required lambda içeren optional çağrı da sabit hesaplanmış dolu sonuç sayılmaz. Tanık aramasının ilerlemesi, tek başına bütün kurulumun geçtiği anlamına gelmez.

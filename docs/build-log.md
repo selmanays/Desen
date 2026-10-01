@@ -4,6 +4,11 @@ MVP'nin inşası sırasında yapılanların kısa kaydı. En yeni kayıt en üst
 
 ## 2026-10-01
 
+**03:34 — Eksik çağrı ve hesaplanmamış özel değerin ayrılması (çalışma dalı).**
+- Bir eksik çağrı artık yalnız kendi uyumlu overload prefix'ini erteler; ilgisiz tip hatası kalır. Bağlanmış sonuç türü, gerçek gelecekteki argument olasılıkları, sabit gramer, `none` ve uygulanmamış/ortam bağımlı çağrı sınırı ayrı korunur. Türü bilinen özel tanık, hesaplanmamış değeri yüzünden `any` yapılmaz. Literal içindeki D6203 yalnız completion probe'da ertelenir; normal kaynak denetimi değişmez.
+- 49 özel kontrol 0,47 sn, 15 public kontrol 92,44 sn ve gerçek Desen tüketicisi 25,04 sn'de geçti. Final test dosyası tam `4a4eac5` ürününde derlendi: 45 kontrol geçti, dört yeni regresyon assertion ile kırıldı (0,81 sn); dört ek koruma iki sürümde de geçer. Normatif örnekler, clippy, fmt/diff ve schema/katalog eşitlikleri temiz. Bunlar optimizasyonsuz hedefli kontrollerdir; release hız kabulü değildir.
+- Sekiz hata türünde bağımsız `callable_port_review`: PASS, kaynak incelemesi. Yerel kanıt: `unfinished-calls/`; [karar](decisions/unfinished-call-probes.md). Gerçek replay önceki çağrı prefix'ini geçti; açık record'da alan adı tanığı araması hâlâ sürüyor. Durdurulan uzun koşu kabul veya taban kırılması sayılmadı. Toplu kapı, release ölçümleri, canlı shell ve insan kabulü bekler.
+
 **02:37 — Kısa okuma ve binary prefix denetimi (çalışma dalı).**
 - Özel tanık araması gerçek member okumalarını seviye seviye ve container/call kurmadan önce dener. Yol geçmişleri bağımsızdır. Binary prefix gerçek unresolved sağ operand korunarak dış ifadede sınanır; kesin uyumsuzlukta sağ taraf aranmaz. Kaynak `any` kuralları ve sunulan seçenekler değişmedi.
 - 41 özel kontrol 0,43 sn, 15 public kontrol 49,14 sn ve gerçek Desen tüketicisi 20,57 sn’de geçti. Final 41 test dosyası tam `229637b` ürününde derlendi: 39 kontrol geçti, iki yeni regresyon assertion ile kırıldı (0,49 sn). Üç yeni koruma iki sürümde de geçer. Clippy, fmt/diff, normatif örnekler ve schema/katalog eşitlikleri temiz.

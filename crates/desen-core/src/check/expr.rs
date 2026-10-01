@@ -491,7 +491,7 @@ impl Checker<'_> {
         let quiet = std::mem::replace(&mut self.quiet, 0);
         let kind_conflict = self.result_kind_conflict;
         self.expr(value, Some(ty), cx);
-        let ok = !self.out.iter().any(|d| d.is_error());
+        let ok = !self.out.iter().any(|d| d.is_error() && !(self.completion_probe && d.code == "D6203"));
         self.out = saved;
         self.quiet = quiet;
         self.result_kind_conflict = kind_conflict;
@@ -1079,14 +1079,12 @@ impl Checker<'_> {
         }
         let before = self.out.len();
         let unresolved = self.unresolved;
-        let incomplete = self.incomplete_call;
         let (a, a_unresolved) = self.operand(left, cx);
         let (b, b_unresolved) = self.operand(right, cx);
         let a = self.not_optional_operand(&a, left);
         let b = self.not_optional_operand(&b, right);
         self.out.truncate(before);
         self.unresolved = unresolved;
-        self.incomplete_call = incomplete;
         if a_unresolved == b_unresolved {
             return None;
         }

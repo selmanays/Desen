@@ -48,7 +48,7 @@ pub(crate) fn is_constant(
     types: &PackageTypes,
     statics: &crate::eval::Statics,
 ) -> bool {
-    constant_form(value, calls, &|entry, call| {
+    constant_form(value, calls, false, &[], &|entry, call| {
         !entry.env
             || !matches!(
                 super::constant::evaluate_constant(call, types, statics),
@@ -60,26 +60,48 @@ pub(crate) fn is_constant(
 /// Whether any literal arguments can meet the call's constant grammar.
 /// Argument-dependent environment requirements still need the actual values.
 pub(crate) fn constant_call_form(function: &str) -> bool {
-    constant_form(&Value::expr(Node::Call { function: function.into(), args: Vec::new() }), true, &|_, _| {
-        true
-    })
+    constant_form(
+        &Value::expr(Node::Call { function: function.into(), args: Vec::new() }),
+        true,
+        false,
+        &[],
+        &|_, _| true,
+    )
 }
 
 /// The constant grammar is independent of argument-dependent environment
 /// needs. An example must first meet this grammar before its values are typed.
-fn constant_form(value: &Value, calls: bool, accept_call: &impl Fn(&SchemaEntry, &Value) -> bool) -> bool {
+pub(super) fn potential_constant_form(value: &Value, locals: &[Rc<str>]) -> bool {
+    constant_form(value, true, true, locals, &|_, _| true)
+}
+
+fn constant_form(
+    value: &Value,
+    calls: bool,
+    holes: bool,
+    locals: &[Rc<str>],
+    accept_call: &impl Fn(&SchemaEntry, &Value) -> bool,
+) -> bool {
     match value {
-        Value::List(items) => items.iter().all(|i| constant_form(i, calls, accept_call)),
-        Value::Record(record) => record.iter().all(|(_, v)| constant_form(v, calls, accept_call)),
+        Value::List(items) => items.iter().all(|i| constant_form(i, calls, holes, locals, accept_call)),
+        Value::Record(record) => {
+            record.iter().all(|(_, v)| constant_form(v, calls, holes, locals, accept_call))
+        }
         Value::Thing(_) | Value::Source(_) | Value::Handle(_) => false,
         Value::Expr(node) => match &**node {
+            Node::Hole => holes,
+            Node::Var { name } => locals.contains(name),
             Node::Qualified { .. } | Node::Variable { .. } => true,
-            Node::List { items } => items.iter().all(|i| constant_form(i, calls, accept_call)),
-            Node::Record { entries } => entries.iter().all(|(_, v)| constant_form(v, calls, accept_call)),
+            Node::List { items } => items.iter().all(|i| constant_form(i, calls, holes, locals, accept_call)),
+            Node::Record { entries } => {
+                entries.iter().all(|(_, v)| constant_form(v, calls, holes, locals, accept_call))
+            }
             Node::Call { function, args } => {
                 calls
                     && !matches!(&**function, "now" | "uid")
-                    && args.iter().all(|a| constant_form(a, calls, accept_call) && !has_variable(a))
+                    && args
+                        .iter()
+                        .all(|a| constant_form(a, calls, holes, locals, accept_call) && !has_variable(a))
                     && schema::function(function).is_some_and(|entry| accept_call(entry, value))
             }
             _ => false,
@@ -812,7 +834,7 @@ impl Checker<'_> {
                 }
             }
             "structure.example" => {
-                if !self.constant_result_probe && !constant_form(value, true, &|_, _| true) {
+                if !self.constant_result_probe && !constant_form(value, true, false, &[], &|_, _| true) {
                     self.report("D2110", "`structure.example` holds constants only.", At::Value(value));
                     return;
                 }
