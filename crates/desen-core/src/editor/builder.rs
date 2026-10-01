@@ -1138,7 +1138,9 @@ fn offered_choices(
         let possible = match &choice.pick {
             Pick::Input(input) if input.kind == super::InputKind::Name => {
                 let picks = match draft.state.root.active() {
-                    Some(Part::SymbolName(_)) => vec![Pick::Name(symbols::fresh_name(draft))],
+                    Some(Part::SymbolName(context)) => {
+                        symbols::name_samples(draft, context, types).into_iter().map(Pick::Name).collect()
+                    }
                     Some(Part::Declarations(declarations)) => vec![declarations.name_sample(draft)],
                     Some(Part::Repeat(repeat)) => vec![repeat.name_sample(draft)],
                     Some(Part::OpenRecord(record)) => record.name_samples(types),
@@ -1253,7 +1255,9 @@ fn completions(
     WITNESSES.with(|count| count.set(count.get() + 1));
     match part {
         Part::Shapes(shapes) => shapes.complete(draft, part, types, guards, seen, accept),
-        Part::SymbolName(_) => accept(Value::symbol(&symbols::fresh_name(draft))),
+        Part::SymbolName(context) => {
+            symbols::name_samples(draft, context, types).iter().any(|name| accept(Value::symbol(name)))
+        }
         Part::OpenRecord(record) => open_records::complete(draft, record, types, guards, seen, accept),
         Part::Repeat(repeat) => repeats::complete_repeat(draft, repeat, types, guards, seen, accept),
         Part::Index { target, index, context } => {

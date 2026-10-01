@@ -4,6 +4,11 @@ MVP'nin inşası sırasında yapılanların kısa kaydı. En yeni kayıt en üst
 
 ## 2026-10-01
 
+**06:26 — Generic symbol girişinin gerçek domain tanığı (çalışma dalı).**
+- Symbol formu ve ad girişinin özel denetimi gerçek tür/sonuç ipucundaki yazılmış etiketleri dener. Named/list/map/record çözümü tekrar ziyaret edilen türde durur; fresh tanığı ve public ad listesi korunur. Girilen gerçek ad bütün checker’dan geçer; tanık tasarıma yazılmaz.
+- Final 65 özel kontrol 0,40 sn, üç public symbol kontrolü 2,09 sn ve normatif örnekler geçti; clippy 25,07 sn, fmt/diff ve generator eşitliği temiz. Birebir biçimlenmiş test dosyası tam `a76f2bc` ürününde derlendi: 64 kontrol geçti, yeni generic domain regresyonu assertion ile kırıldı (0,48 sn). Fresh ad koruması iki sürümde de geçer.
+- Sekiz hata türünde bağımsız `callable_port_review`: PASS, kaynak incelemesi. Kanıt: `symbol-witness/`; [karar](decisions/symbol-domain-witnesses.md). Gerçek ilk derived list bütün metin, record ve sıralama lambda seçimleriyle 31,99 sn’de geçti. Bu tek satırın kanıtıdır; tam 908 adım, toplu kapı, release, canlı shell ve insan kabulü bekler.
+
 **06:18 — Tamamlanamayacak metin quote’unu erken eleme (çalışma dalı).**
 - Çağrı ve sequence’in gerçek prefix’i interpolation içindeki sabit text literal ve tırnak isteyen sabit record adını erken eler. Doğrudan literal segment, iç text’in normalleşmesi, Hole ve boş tuple/match devamları korunur. Bütün printer’la erken ret denemesi gerçek izle geri alındı; ilk inceleme PASS’i geçersizdir. Kaynak gramer ve final checker değişmedi.
 - Final 63 özel kontrol 0,40 sn, printer koruması 0,00 sn, 13 public control 17,25 sn ve normatif örnekler 0,08 sn’de geçti. Aynı biçimlenmiş 63 test dosyası tam `0454632` ürününde derlendi: 62 kontrol geçti, yeni quote regresyonu assertion ile kırıldı (0,41 sn); dört yeni koruma iki sürümde de geçer. Clippy 26,01 sn, fmt/diff ve schema/katalog eşitliği temiz. Çağrı setindeki dokuz kontrol geçti; uzun literal-overload koşusu durduruldu ve geçmiş sayılmadı.

@@ -2,6 +2,10 @@
 
 Yaptığım hatalardan çıkan dersler: neyi neden yanlış anladığım ve doğrusunu söyleyen kaynak. En yeni ders en üsttedir.
 
+## 2026-10-01 — Yeni ad tanığı tek geçerli değer sanıldı
+
+Generic `any` alanına symbol yazılabilirken, dışarıdaki kapalı symbol domain’ini hiç denemeden yalnız `symbol-1` üretmek gerçek ad girişini gizledi. Tür ipucundaki yazılmış etiketler özel tamamlanabilirlik tanığıdır; public ad kuralı veya tasarımcı değeri değildir. Geçerli etiket, yazılmamış etiket ve açık symbol’un fresh tanığı birlikte sınanır. Final test eski commit’te gerçekten derlenmeli; yeni helper’ı çağıran kontrol eski `completions` API’sine çevrildi.
+
 ## 2026-10-01 — Tamamlanabilir gramer bitmiş kaynak gibi sınandı
 
 Interpolation içindeki sabit text argument’ı, daha sonra eklenen argument veya dış çağrı anahtarıyla düzeltilemez; son komut D6204 veriyordu. Fakat bütün eksik prefix’i printer’dan geçirmek de henüz subject’i veya kolları yazılmamış tuple match’i yanlış eledi. İlk kaynak incelemesinin PASS’i gerçek izle geri çekildi. Yalnız değiştirilemeyecek quote çelişkisi erken elenir; literal segmente normalleşebilen iç text ve eksik yapılar açık kalır. Gerçek devam, negatif quote ve boş tuple olumlu kontrolü birlikte gerekir. Bir aramanın sonlanması, bildirilen sonraki eksik seçeneğin veya bütün replay’in geçtiği anlamına gelmez.

@@ -164,6 +164,59 @@ fn a_call_keeps_an_empty_tuple_matchs_future_subjects_and_arms() {
 }
 
 #[test]
+fn generic_symbol_name_probes_keep_authored_closed_result_domains() {
+    let (editor, draft, context) = fixture();
+    let context = Hole {
+        ty: Type::Any,
+        whole: false,
+        result_hints: vec![Type::list(Type::record([("kind".into(), Type::symbols(["page", "template"]))]))],
+        ..context
+    };
+    let part = Part::SymbolName(context);
+    let original = part.clone();
+    crate::check::with_editor_context(editor.document(), |types| {
+        assert!(completions(
+            &draft,
+            &part,
+            types,
+            &EditorScope::default(),
+            &mut Search::default(),
+            &mut |value| value == Value::symbol("page")
+        ));
+        assert!(!completions(
+            &draft,
+            &part,
+            types,
+            &EditorScope::default(),
+            &mut Search::default(),
+            &mut |value| value == Value::symbol("unwritten-choice")
+        ));
+        assert!(
+            !symbols::choices(&draft).iter().any(|c| c.pick == Pick::Name("page".into())),
+            "outer domains guide existence, not the public generated-name rule"
+        );
+    });
+    assert_eq!(part, original);
+}
+
+#[test]
+fn an_unconstrained_symbol_name_keeps_its_fresh_name_witness() {
+    let (editor, draft, context) = fixture();
+    let context = Hole { ty: Type::Symbol, ..context };
+    crate::check::with_editor_context(editor.document(), |types| {
+        let fresh = Value::symbol(&symbols::fresh_name(&draft));
+        assert!(completions(
+            &draft,
+            &Part::SymbolName(context.clone()),
+            types,
+            &EditorScope::default(),
+            &mut Search::default(),
+            &mut |value| value == fresh
+        ));
+    });
+}
+
+#[test]
 fn result_probe_distinguishes_missing_arguments_from_incompatible_complete_calls() {
     let (editor, draft, _) = fixture();
     crate::check::with_editor_context(editor.document(), |types| {

@@ -45,6 +45,7 @@ Adım adım akışlar: [flows.md](flows.md).
 
 ## Ayrı karar gerekçeleri
 
+- [Generic symbol girişinin sonuç domain’i](decisions/symbol-domain-witnesses.md): gerçek ad girişini dışarıda yazılmış etiketlerle sınamak; public ad kuralını korumak.
 - [Tamamlanamayacak metin prefix’i](decisions/call-prefix-grammar.md): mevcut quote çelişkisini erken elemek, gelecekteki grameri açık tutmak.
 - [Eksik yapının özel prefix tanığı](decisions/record-field-witnesses.md): public ad kuralını koruyarak yazılmış sonuç biçimini ve gelecekteki alan/kol Hole'larını denetlemek.
 - [Eksik çağrının özel tamamlanabilirlik denetimi](decisions/unfinished-call-probes.md): eksik form ile bağımsız tip hatası, bilinen tür ile hesaplanmamış sabit değerin ayrılması.
