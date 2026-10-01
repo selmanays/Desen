@@ -45,6 +45,8 @@ Adım adım akışlar: [flows.md](flows.md).
 
 ## Ayrı karar gerekçeleri
 
+- [Tamamlanmış ifadenin gerçek tanığı](decisions/completed-expression-witnesses.md): aynı checker kontrolünü koruyarak tamamlanmış operandları yeniden aramamak.
+
 - [Text codec tamamlanabilirliği](decisions/parse-codec-witnesses.md): gerçek codec tanıkları ve uygulanmamış literal formatın sabit hesaplama sınırı.
 - [Metin sonucunun kararlılığı](decisions/text-result-stability.md): gerçek metin prefix'ini erken denetlemek; generic genişleme ve literal normalleşme devamlarını korumak.
 - [Generic symbol girişinin sonuç domain’i](decisions/symbol-domain-witnesses.md): gerçek ad girişini dışarıda yazılmış etiketlerle sınamak; public ad kuralını korumak.

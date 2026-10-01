@@ -2395,3 +2395,78 @@ fn a_conditional_outside_interpolation_keeps_literal_text_branches() {
     });
     assert_eq!(draft, before);
 }
+
+#[test]
+fn a_completed_nested_call_reuses_its_actual_value_once() {
+    let (editor, draft, context) = fixture();
+    let inner = Part::Call {
+        target: Callable::Function("abs".into()),
+        arguments: vec![Part::Value(Value::Number(-1.0))],
+        closed: true,
+        context: context.clone(),
+    };
+    let part = Part::Call {
+        target: Callable::Function("abs".into()),
+        arguments: vec![inner],
+        closed: true,
+        context,
+    };
+    let value = part.value();
+    let before = draft.clone();
+    crate::check::with_editor_context(editor.document(), |types| {
+        WITNESSES.with(|count| count.set(0));
+        assert!(completions(
+            &draft,
+            &part,
+            types,
+            &EditorScope::default(),
+            &mut Search::default(),
+            &mut |actual| actual == value
+        ));
+        WITNESSES.with(|count| assert_eq!(count.get(), 1, "closed operands must not be searched again"));
+    });
+    assert_eq!(draft, before);
+}
+
+#[test]
+fn a_completed_call_still_requires_the_current_checker_context() {
+    let (editor, draft, mut context) = fixture();
+    context.ty = Type::Text;
+    let part = Part::Call {
+        target: Callable::Function("abs".into()),
+        arguments: vec![Part::Value(Value::Number(-1.0))],
+        closed: true,
+        context,
+    };
+    crate::check::with_editor_context(editor.document(), |types| {
+        assert!(!completions(
+            &draft,
+            &part,
+            types,
+            &EditorScope::default(),
+            &mut Search::default(),
+            &mut |_| true
+        ));
+    });
+}
+
+#[test]
+fn an_open_call_keeps_searching_its_unwritten_arguments() {
+    let (editor, draft, context) = fixture();
+    let part = Part::Call {
+        target: Callable::Function("abs".into()),
+        arguments: Vec::new(),
+        closed: false,
+        context,
+    };
+    crate::check::with_editor_context(editor.document(), |types| {
+        assert!(completions(
+            &draft,
+            &part,
+            types,
+            &EditorScope::default(),
+            &mut Search::default(),
+            &mut |value| matches!(value.as_node(), Some(Node::Call { args, .. }) if args.len() == 1)
+        ));
+    });
+}

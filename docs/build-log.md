@@ -4,6 +4,11 @@ MVP'nin inşası sırasında yapılanların kısa kaydı. En yeni kayıt en üst
 
 ## 2026-10-01
 
+**09:47 — Tamamlanmış ifadenin gerçek tanığını kullanmak (çalışma dalı).**
+- Tamamlanmış Call/Text/Index/Unary/Binary aynı güncel checker context/scope ile doğrulanır; operandları yeniden aranmadan mevcut devamına verilir. Açık parçalar, Record/Control/Repeat ve public seçenekler korunur. Ölçülmüş yararı olmayan önceki sıralama denemesi geri alındı.
+- Final 78 özel kontrol geçti; aynı test dosyası tam `9ffb806` ürününde derlendi: 77 geçti, yeni işlem sayısı assertion'ı kırıldı (üç yerine bir ziyaret). 656 arşiv dosyasında test dışında fark yoktur. 10 public çağrı 7,86 sn, normatif örnekler 0,08 sn ve clippy 26,51 sn geçti; fmt/diff ve generator eşitliği temiz.
+- Sekiz hata türünde bağımsız `callable_port_review`: final kaynak PASS. Kanıt: `completed-values/`; [karar](decisions/completed-expression-witnesses.md). Dil kuralı değişmedi. Tam replay, toplu kapı, release ölçümleri, güncel canlı shell ve insan kabulü açık.
+
 **09:03 — Ayrı MVP2 insan denemesi ve contract başlangıcı (çalışma dalı).**
 - H0/H4 denemeleri ayrı listede, bütün işaretler boş. Boş proje smoke'u Tasks kabulünden ayrıldı; ekran rolü ve entry açık adımlar. İki binding, tek port ve editor/designed geçiş komutları somutlaştırıldı. MVP1 insan işaretleri değişmedi.
 - `trials/tasks/seed.desen` mevcut Tasks contract'ını byte byte korur; manifestten yalnız entry çıkarıldı. Page/Thing/davranış yoktur. Güncel CLI checker geçti; canonical format uygulandı. Yeni artifact mevcut API'yi kullanır, yeni engine regresyonu veya insan kabulü değildir.

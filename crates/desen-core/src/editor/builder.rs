@@ -1253,6 +1253,19 @@ fn completions(
 ) -> bool {
     #[cfg(test)]
     WITNESSES.with(|count| count.set(count.get() + 1));
+    // A closed expression already contains the exact authored value. Keep
+    // the same checker validation without searching its completed operands
+    // again while another part of the surrounding draft is still open.
+    if part.complete()
+        && let Part::Call { context, .. }
+        | Part::Text { context, .. }
+        | Part::Index { context, .. }
+        | Part::Unary { context, .. }
+        | Part::Binary { context, .. } = part
+    {
+        let value = part.value();
+        return expression_valid(draft, types, &value, context, guards) && accept(value);
+    }
     match part {
         Part::Shapes(shapes) => shapes.complete(draft, part, types, guards, seen, accept),
         Part::SymbolName(context) => {
