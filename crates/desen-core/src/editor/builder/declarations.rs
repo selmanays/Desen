@@ -336,10 +336,20 @@ impl Declarations {
             choices.extend(TypePart::Hole.choices(draft, types));
             return choices;
         }
-        vec![
-            choice("without initializer", Pick::Finish),
-            choice("<value>", Pick::Form(ValueForm::InitialValue)),
-        ]
+        // A parameter that may be `none` starts as `none`; it takes no default (D3010).
+        let optional_parameter = self.kind == Kind::Parameter
+            && entry.ty.as_ref().is_some_and(|ty| {
+                let ty = match ty.as_node() {
+                    Some(Node::TBind { ty }) => ty,
+                    _ => ty,
+                };
+                lower(ty, NameContext::Package).is_ok_and(|ty| assignable(&Type::None, &ty, types))
+            });
+        let mut out = vec![choice("without initializer", Pick::Finish)];
+        if !optional_parameter {
+            out.push(choice("<value>", Pick::Form(ValueForm::InitialValue)));
+        }
+        out
     }
 
     pub(super) fn apply(
@@ -425,7 +435,7 @@ impl Declarations {
         if entry.name.is_none() {
             let Pick::Name(name) = pick else { return Err(refused()) };
             let valid = if self.kind == Kind::Event {
-                crate::syntax::lexer::is_name(name)
+                crate::syntax::lexer::is_name(name) && crate::check::event_name_allowed(name)
             } else {
                 crate::syntax::lexer::is_var_name(name)
             };

@@ -14,7 +14,7 @@ Durumlar: **açık** (karar bekliyor), **karara bağlandı** (uygulanmadı), **u
 - Son 15 saat, sunulan her seçeneğin tamamlanabileceğini sınırsız bir aramayla kanıtlamaya gitti; 908 adımlık MVP 1 tekrarı 75. adımda takıldı. Kurucunun elle deneyebileceği seçerek kurma arayüzü yok.
 - Dalın `AGENTS.md`'si (c975e98) "non-negotiable", "hile/yama yok" ve "emin değilsen birleştirmeden önce sor" kurallarını çıkardı, "ilkeler çatışırsa kararı yaz ve devam et" kuralını kurucunun kuralı diye ekledi. **Kurucu böyle bir talimat vermedi.** Sonraki 27 karar belgesi bu yetkiyle, kurucuya sorulmadan yazıldı.
 
-**Durum: açık.** Öneri: dal olduğu gibi birleştirilmez; backend, dosya/arşiv ve taban düzeltmeleri ayrı aşamalarla alınır. Dalın karar belgeleri ve "kurucu dedi" kayıtları onay sayılmaz. 08 §8.6'daki tamamlanabilirlik kuralının yorumu kurucunun kararını bekliyor.
+**Durum: uygulanıyor.** Kurucu raporu okuyunca aynı gün yazdı: "Son test de bitince tüm bulgularını önerilerini uygula ben artık MVP'nin tam doğru şekilde hazır olmasını istiyorum. Sana oturum boyunca Push yetkisi veriyorum. Bana yeter ki vizyonumuzu ve hedefimizi koruyan, performansı bozulmamış MVP2'yi vermen. İşin bitince bana web ve macos shelli açıp ver ve geribildirimlerimi bekle." Önerilen düzeltmeler uygulandı: kurucu ilkeleri `AGENTS.md`'ye geri döndü; sınırsız tamamlanabilirlik araması hızlı denetimle değişti (08 §8.6 madde 4 yeniden yazıldı, [karar](decisions/quick-option-check.md)); main'de geçen testler yeniden yeşil; kalan Codex karar belgeleri eski aramanın kararlarıydı ve kaldırıldı. Bu söz birleştirme yetkisi değildir: dal main'e kurucunun elle denemesinden sonra, açık onayıyla girer.
 
 ## 2026-09-29 — Birleştirilen düzeltmenin bağımsız incelemesi
 

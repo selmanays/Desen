@@ -25,10 +25,11 @@ impl Repeat {
         let item = needs_alias(document, line).then(|| fresh_name(document, line, "item", &[]).into());
         Self {
             started: false,
+            // A list or a map, present or not: what `structure.each` repeats
+            // (D2406). A source that is `none` is refused once it is whole.
             source: Box::new(Part::Hole(Hole {
-                ty: Type::Any,
+                ty: Type::optional(crate::check::editor_repeat_source_type()),
                 whole: false,
-                hints: vec![Type::list(Type::Any), Type::Map(Box::new(Type::Any))],
                 ..context.clone()
             })),
             item,
@@ -56,6 +57,11 @@ impl Repeat {
         } else {
             self.key.as_deref().filter(|key| !key.complete())
         }
+    }
+
+    /// The source once it is written whole.
+    pub(super) fn finished_source(&self) -> Option<Value> {
+        (self.started && self.source.complete()).then(|| self.source.value())
     }
 
     pub(super) fn expression_mut(&mut self) -> Option<&mut Part> {
@@ -102,8 +108,13 @@ impl Repeat {
         let name = if self.item.is_none() && self.index.is_none() {
             prefix.to_string()
         } else {
-            let other = if self.naming == Some(Alias::Index) { &self.item } else { &self.index };
-            fresh_name(&draft.state.baseline, &draft.state.line, prefix, &[other.as_deref()])
+            // A new alias repeats neither alias already written, the one it replaces included.
+            fresh_name(
+                &draft.state.baseline,
+                &draft.state.line,
+                prefix,
+                &[self.item.as_deref(), self.index.as_deref()],
+            )
         };
         Pick::Name(name)
     }

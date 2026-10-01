@@ -596,8 +596,8 @@ pub(super) fn fits(kind: InputKind, value: &Value) -> bool {
     )
 }
 
-/// Values a free input could take, tried in turn to tell whether some
-/// value completes the line (08 §8.6 item 4): the line's default first.
+/// Sample values of a free input kind, tried in turn to tell whether the
+/// input is worth offering (08 §8.6 item 6). They are never written.
 pub(crate) fn samples(input: &Input) -> Vec<Value> {
     let default = schema::entry(&input.key)
         .and_then(|e| crate::syntax::parse_expr(e.default).ok())
@@ -609,12 +609,25 @@ pub(crate) fn samples(input: &Input) -> Vec<Value> {
         InputKind::Angle => &["0deg", "90deg"],
         InputKind::Color => &["#000000", "#FFFFFF"],
         InputKind::Fraction => &["1fr", "2fr"],
-        InputKind::Path => &["a.b", "a"],
+        InputKind::Path => &[],
         InputKind::Text => &["\"Text\"", "\"\"", "\"a\""],
         InputKind::Name => &[],
     };
+    // A path may have to name a property, so the schema's own paths are the samples.
+    let paths = (input.kind == InputKind::Path)
+        .then(|| {
+            schema::entries()
+                .iter()
+                .filter(|entry| entry.class == Class::Leaf)
+                .take(3)
+                .filter_map(|entry| crate::syntax::parse_expr(entry.path).ok())
+        })
+        .into_iter()
+        .flatten();
     let mut out: Vec<Value> = Vec::new();
-    for value in default.into_iter().chain(texts.iter().filter_map(|t| crate::syntax::parse_expr(t).ok())) {
+    for value in
+        default.into_iter().chain(texts.iter().filter_map(|t| crate::syntax::parse_expr(t).ok())).chain(paths)
+    {
         if fits(input.kind, &value) && !out.contains(&value) {
             out.push(value);
         }

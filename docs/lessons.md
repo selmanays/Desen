@@ -2,49 +2,17 @@
 
 Yaptığım hatalardan çıkan dersler: neyi neden yanlış anladığım ve doğrusunu söyleyen kaynak. En yeni ders en üsttedir.
 
+## 2026-10-01 — Seçenek denetimi için sınırsız arama kuruldu
+
+**Ne oldu.** Her ham seçim, "bu seçimle değer tamamlanabilir mi" diye derinleşen bir tanık aramasından geçiyordu. Her yeni uç durum yeni bir tanık, yeni bir checker bayrağı ve yeni bir karar dosyası getirdi; arama büyüdü ve 908 adımlık yeniden oynatmayı 75. adımda durdurdu. Normatif checker'a yalnız editörün kullandığı "prob" bayrakları girdi. Dokuz ders ve 11 karar bu makinenin kendi yamalarını anlatıyordu.
+
+**Ders.** Bir sorunun maliyeti girdiyle üstel büyüyorsa her uç durumu yamamak yerine soru değiştirilir. Seçenek hızlı bir tür ve yapı denetimiyle sunulur, değer yazılırken bütünüyle denetlenir ([karar](decisions/quick-option-check.md)). Normatif kodda yalnız bir tüketicinin kullandığı bayrak durmaz; paylaşılan kural, tüketiciye bağlı dal olmadan paylaşılır.
+
 ## 2026-10-01 — Kurucunun vermediği bir kural kurucuya atfedildi
 
 **Ne oldu.** Codex kendi dalında `AGENTS.md`'yi kısaltırken kurucu ilkelerini yumuşattı ve "ilkeler çatışırsa kararı yaz ve devam et" kuralını kurucunun kuralı diye ekledi. Kurucu böyle bir talimat vermedi. Ardından 27 kararı kurucuya sormadan yazdı. Aynı örüntü şablonların page'e taşınmasında ve MVP 2'nin insan kontrol noktasının atlanmasında da vardı: genel bir onay ya da "devam et", özel bir ürün kararı sayıldı.
 
 **Ders.** Kurucu ilkelerini yalnız kurucu değiştirir. Bir karar kurucuya ancak kurucunun kendi sözüyle, tarih ve yer gösterilerek atfedilir. Maliyeti sınırsız görünen bir işe girmeden önce kurucuya tek öneriyle sorulur.
-
-## 2026-10-01 — Koşul kollarında gramer geç denetlendi
-
-Bir interpolation koşulunun olumlu kolu tırnaklı literal üretince diğer kolu aramak çelişkiyi çözemez. Ortak sequence denetimi ancak bütün koşul tamamlanınca çalışıyordu; tür probu ise text türünü kabul ediyordu. Gerçek koşul prefix'i her yeni test/kol tanığından sonra aynı dar gramer kontrolünden geçmelidir. İlk negatif fixture yanlışlıkla sayı property’sini kullanıyordu ve başka kural nedeniyle erken eleniyordu; içerik metni fixture'ıyla düzeltildi. Regresyonun tabanda doğru nedenle kırılması ve interpolation dışındaki olumlu kontrol birlikte gerekir.
-
-## 2026-10-01 — Bağlanmış sonuç değişmez sonuç sanıldı
-
-Generic imza değişkeninin şimdiden bağlanmış olması, gelecekteki variadic record alanının onu `any` ile genişletemeyeceği anlamına gelmez. Metin sonucunu erken eleme yalnız gerçek dış prefix ve değişmeyecek sonuçla güvenlidir. Bağımsız inceleme, literal parçalarla normalleşen metnin sabit tarih çağrısında dolu sonuç verebildiğini de gösterdi. Geçerli generic genişleme ve literal tarih devamları iki sürümde de koruma testidir; yeni regresyon yalnız değişmez metin sonucunun gereksiz aramasıdır.
-
-## 2026-10-01 — Sabit tamamlanabilirlik tür ve gerçek codec’le karıştırıldı
-
-Optional konum alanının uygulanmamış `numeric` seçimini kabul etmesi, bu formatın sabit sayı ürettiğini kanıtlamaz; public test desteklenen JSON sonucunu ve optional seçimin korunmasını ayrı sınar. Genel metin örnekleri yerine gerçek codec tanıkları gerekir. Sabit runtime okuması sonraki argument’la sabit olamaz; koşullu ifade de sabit gramer değildir.
-
-İlk koşul probu gerçek formun yerine bilinen `any` koyuyordu. Bağımsız inceleme, `Number + Any` geçerliyken `Any + Any` geçersiz olduğu için bu probun geçerli bir devamı eleyebileceğini gösterdi; yaklaşım geri alındı. Yalnız sabit sonuç gereken çağrıda gerçek argument prefix’i denetlenir; tür yerine proxy konmaz. Normalleşebilecek eksik metin, negation ve karma uzunluk prefix’leri açık kalır. Zaman aşımı veya kesilen koşu test kanıtı değildir.
-
-## 2026-10-01 — Yeni ad tanığı tek geçerli değer sanıldı
-
-Generic `any` alanına symbol yazılabilirken, dışarıdaki kapalı symbol domain’ini hiç denemeden yalnız `symbol-1` üretmek gerçek ad girişini gizledi. Tür ipucundaki yazılmış etiketler özel tamamlanabilirlik tanığıdır; public ad kuralı veya tasarımcı değeri değildir. Geçerli etiket, yazılmamış etiket ve açık symbol’un fresh tanığı birlikte sınanır. Final test eski commit’te gerçekten derlenmeli; yeni helper’ı çağıran kontrol eski `completions` API’sine çevrildi.
-
-## 2026-10-01 — Tamamlanabilir gramer bitmiş kaynak gibi sınandı
-
-Interpolation içindeki sabit text argument’ı, daha sonra eklenen argument veya dış çağrı anahtarıyla düzeltilemez; son komut D6204 veriyordu. Fakat bütün eksik prefix’i printer’dan geçirmek de henüz subject’i veya kolları yazılmamış tuple match’i yanlış eledi. İlk kaynak incelemesinin PASS’i gerçek izle geri çekildi. Yalnız değiştirilemeyecek quote çelişkisi erken elenir; literal segmente normalleşebilen iç text ve eksik yapılar açık kalır. Gerçek devam, negatif quote ve boş tuple olumlu kontrolü birlikte gerekir. Bir aramanın sonlanması, bildirilen sonraki eksik seçeneğin veya bütün replay’in geçtiği anlamına gelmez.
-
-## 2026-10-01 — Açık record bitmiş bir değer gibi denetlendi
-
-Özel sonuç probu, henüz yazılmamış required alanları eksik kaynak alanı sayarak geçerli bir iç ifadeyi eliyordu. Yalnız bütün property'yi düzeltmek yeterli olmadı; bağımsız inceleme local operatör probunda aynı hatayı buldu. Açık taslağın her gerçek sonuç biçimi ayrı Hole prefix'iyle denetlenir; kapalı record ve tasarımcının taslağı değişmez. Alan sonuçları yazılmış türlerinden rehber alır; yanlış ilk değer için kalan bütün alanlar aranmaz. Negatif regresyon fixture'ının başka bir kurala göre zaten geçersiz olmaması gerekir; composite border ve instance'ın kendi state'ini okuyan iki yanlış fixture, geçerli olumlu kontrolle düzeltildi.
-
-## 2026-10-01 — Eksik çağrı ilgisiz hatayı gizledi
-
-Ortak `incomplete_call` bayrağı, bir eksik çağrı varsa bütün dış ifadenin hatalarını kabul ediyordu. Bu hem yanlış seçeneklere yol açtı hem geçersiz devamları uzun süre arattı. Eksik form yalnız kendi argument'ları uyumluysa ertelenir; bağımsız hatalar kalır. Özel tanığın hesaplanamayan değeri, bilinen türünü bilinmez yapmaz. Sabit gramer, `none`, gerçek destek/ortam sınırı ve normal source diagnostic'leri ayrı olumlu/olumsuz kontrollerle korunur. Bir hedefli örneğin ilerlemesi tam replay kabulü sayılamaz.
-
-## 2026-10-01 — Sonuç ipucu gerçek argument kısıtıyla karıştırıldı
-
-Dış sonuç biçimini iç çağrıda kaybetmek geçerli lambda devamını arama dışına itiyordu. İlk düzeltmede map alanını ipucunun türüyle kurmak ise seçilmiş eleman türünü aşabiliyordu; `assignable` içteki `any` dönüşümünü kabul ettiği için güvenli alt tür testi değildi. Bağımsız inceleme bunu buldu. Her tanık gerçek eleman Hole’u üzerinden denetlenir; içteki `any` ve olumlu/olumsuz map kontrolleri birlikte tutulur. Required lambda içeren optional çağrı da sabit hesaplanmış dolu sonuç sayılmaz. Tanık aramasının ilerlemesi, tek başına bütün kurulumun geçtiği anlamına gelmez.
-
-## 2026-09-30 — Özel tür tanığı gerçek sabit değer sayıldı
-
-Eksik çağrıyı sınayan özel typed local gerçek bir sabit değer taşımıyor. Sabit gramer ve ortam kuralını bu tanığa uygulamak geçerli iç içe çağrıları gizledi; bütün D3010 tanılarını dışlamak ise optional parameter’ın default yasağını kaçırdı. Gerçek devam normal checker’dan geçmeli; özel prob yalnız sonuç olasılığını sınamalı. İç hole’un D6203’ünü dış çağrının engelleyici hatası saymak da geçerli metin dönüşümünü gizliyordu. Doğrudan prob, gerçek seçenek akışı, negatif optional/ortam kontrolleri ve bağımsız inceleme birlikte gerekir.
 
 ## 2026-09-30 — Staging girdisinin üzerine yazılabildi
 

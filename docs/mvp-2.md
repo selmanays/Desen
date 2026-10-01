@@ -1,6 +1,6 @@
 # MVP 2: İlk uygulama denemesi
 
-Son güncelleme: 2026-09-30 · Çalışma dalında A1–A6: web/macOS HTTP, binding, source ve handle yaşam döngüsü; iki backend için ekransız kabul ve canlı deneme geçti. B1b çekirdeği record/list/map, koşul/Match, okuma, operatör, çağrı/lambda, state ve contract action’ları, Let/Emit, altı declaration değeri, tekrar, indeks, metin şablonu, handler key ve açık symbol kurmayı destekliyor. Font seçenekleri gerçek package envanterinden gelir. Desen function köprüsü ve numaralı konsol aynı seçenek/taslak API’sini kullanır. B2 tam playground replay’i ve H0 insan oturumu sürüyor; bütün MVP2 veya insan arayüzü kabulü tamam değildir. Birleşme için son tam kapı ve uyumluluk denetimi ayrıca gerekir; tek-konu aşamalarının kanıtları [build log’dadır](build-log.md).
+Son güncelleme: 2026-10-01 · Çalışma dalında A1–A6: web/macOS HTTP, binding, source ve handle yaşam döngüsü; iki backend için ekransız kabul ve canlı deneme geçti. B1b çekirdeği record/list/map, koşul/Match, okuma, operatör, çağrı/lambda, state ve contract action’ları, Let/Emit, altı declaration değeri, tekrar, indeks, metin şablonu, handler key ve açık symbol kurmayı destekliyor. Font seçenekleri gerçek package envanterinden gelir. Desen function köprüsü ve numaralı konsol aynı seçenek/taslak API’sini kullanır. B2 tam playground replay’i ve H0 insan oturumu sürüyor; bütün MVP2 veya insan arayüzü kabulü tamam değildir. Birleşme için son tam kapı ve uyumluluk denetimi ayrıca gerekir; tek-konu aşamalarının kanıtları [build log’dadır](build-log.md).
 
 İlk MVP'de Desen diliyle yazılmış bir editörün çalıştığı gösterildi; kendini kurma ölçütü [mvp.md](mvp.md)'dedir. MVP 2 vizyonun henüz kanıtlanmamış iki iddiasını ayrı ayrı ölçer ([founder-questions.md](founder-questions.md)):
 
@@ -17,7 +17,7 @@ Ayrıntılı İngilizce plan ve inceleme yerel `.work/trial-*.md` dosyalarındad
 
 **Font seçenekleri:** `assets font` ve type'ı `font` olan parameter/record parçaları engine family'lerini, package fontlarını ve doğrudan dependency fontlarını aynı genel seçenek sorgusundan alır. Kaynak dışındaki package dosyaları taslak baseline'ında korunur. Bu seçenek desteği renderer'ın desteklediği font kapsamını genişletmez.
 
-**B1b başlangıcı:** Taslak güncel tabana uyarlandı. Tipli record alanları, list elemanları, iç içe koşullar ve görünen lexical okumalar aynı komut modelinden seçilir. Tasarım hiçbir ara adımda değişmez; bütün parçalar tamamlandığında tek `set` uygulanır. Tamamlanabilirlik için kullanılan özel tanıklar tasarıma değer yazmaz. Bu aşama bütün B1b veya insan arayüzü kabulü değildir.
+**B1b başlangıcı:** Taslak güncel tabana uyarlandı. Tipli record alanları, list elemanları, iç içe koşullar ve görünen lexical okumalar aynı komut modelinden seçilir. Tasarım hiçbir ara adımda değişmez; bütün parçalar tamamlandığında tek `set` uygulanır. Seçenekler hızlı bir tür ve yapı denetiminden geçer; bu denetim tasarıma değer yazmaz. Bu aşama bütün B1b veya insan arayüzü kabulü değildir.
 
 **B1b okumalar:** Record alanları, `self`/`parent`/`@thing` capability ağacı ve handler'ın gerçek `event` alanları aynı checker kapsamında seçilir. Koşulun olumlu/olumsuz dalı kendi narrowing olgularını taşır. Navigasyon receiver'ı tasarıma yazılmaz; yalnız terminal seçim yazılır. Optional boolean okumaları test yerine doğrudan sunulmaz. Çağrı, declaration ve indeks dilimleri aşağıdadır.
 
@@ -31,7 +31,7 @@ Ayrıntılı İngilizce plan ve inceleme yerel `.work/trial-*.md` dosyalarındad
 
 **B1b handler ve action:** Filtre, handle subscription, trigger ve custom event/listener key’leri aynı seçenek modelinde kurulur; `finish-key` bir `LineRef` verir. If/Match, contract Invoke/Reload, lexical Let ve custom Emit mevcut checker kapsamını kullanır. Açık symbol/any değerlerinde ad girişiyle symbol literal kurulur; kapalı enum sonlu seçeneklerini korur.
 
-**B1b arayüz bildirimleri:** `structure.parameters`, `state.persistence` ve `events.custom` aynı taslak ve tek `set` yoluyla kurulur. Parameter’ın required/optional/bind kuralı, persistence’ın gerçek local hücresi ve package’a özgü anahtarı, custom event’in payload record kuralı gerçek checker’dan gelir. İç içe sabit çağrı seçenekleri özel tamamlanabilirlik denetiminden geçer; tanıklar tasarım değeri değildir. Hedefli testler ve bağımsız inceleme geçti; tam entegrasyon kapısı ve insan kabulü ayrıca bekler.
+**B1b arayüz bildirimleri:** `structure.parameters`, `state.persistence` ve `events.custom` aynı taslak ve tek `set` yoluyla kurulur. Parameter’ın required/optional/bind kuralı, persistence’ın gerçek local hücresi ve package’a özgü anahtarı, custom event’in payload record kuralı gerçek checker’dan gelir. İç içe sabit çağrı seçenekleri aynı denetimden geçer. Hedefli testler ve bağımsız inceleme geçti; tam entegrasyon kapısı ve insan kabulü ayrıca bekler.
 
 **B2 Tasks ve ikinci ekran:** Tasks’ın 21 davranış satırı ve bütün yapısı bağımsız canonical fixture ile eşit kuruldu; aynı özgün runtime kabul senaryosu iki binding için bütün tick ve CPU çıktılarında eşit. Scorecard ayrıca gerçek pointer, state, semantics ve glyph/CPU çizimini doğruladı. İki replay’de kod girişi yoktur; final taban kırılması ve sayılar build log’dadır. Bu kanıtlar H0 veya bütün MVP2 kabulü değildir.
 
@@ -60,7 +60,7 @@ Contract MVP 2'de hazır verilir; editörün contract'a üye ekleme adımı ([fl
 | A | canlı | Tarayıcıda yerel API'ye karşı |
 | A | backend değişimi | Farklı biçimde ikinci bir API; sadece `bindings.json` değişir, kareler birebir aynı kalır |
 | B | bugün | Tasarımcı panele Desen satırı yazar. **Kodsuz değildir.** |
-| B | model | Ekranın her satırı [language/08](language/08-document-editor.md) §8.3 komutlarıyla, parametreleri §8.5–§8.6 seçenek setlerinden seçilerek kurulabilir. Kanıtı bir replay ajanıdır. Serbest giriş sadece metin, sayı, renk ve adlar içindir. |
+| B | model | Ekranın her satırı [language/08](language/08-document-editor.md) §8.3 komutlarıyla, parametreleri §8.5–§8.6 seçenek setlerinden seçilerek kurulabilir. Kanıtı bir replay ajanıdır. Serbest giriş sadece metin, sayı, renk, yol ve adlar içindir. |
 | B | insan | Bir tasarımcı aynı seçenekleri gösteren bir editörde ekranı yardımsız kurar. **Asıl iddia budur.** |
 
 Playground'un kendi belge modeli üstüne dar bir seçici yazılmaz. Bu, insan arayüzüyle ajanın aynı seçenekleri kullanması kuralına aykırı ikinci bir seçenek modeli olurdu ve mimari hakkında hiçbir şey kanıtlamazdı.
@@ -105,7 +105,7 @@ MVP 2'nin hiçbir aşaması playground'a, testlerine ve kayıtlı tasarımınız
 | A5 | `invoke`, handle’lar, `refreshes`. **Tamam.** | A: form | 2–3 |
 | A6 | Kabul testi, backend değişimi, canlı web/macOS denemesi. **Geçti;** [kanıt](tasks-trial.md). | **A kanıtlandı** | 1–2 |
 | B1a | Komutlar ve yapısal seçenekler. **Tamam:** Tasks ekranının yapısı seçerek kuruluyor; kalan 21 satır B1b'nin. | B: mekanizma | 3–4 |
-| B1b | Değer kurucu: ifadeler ve action'lar; sunulan her seçenek hatasız tamamlanabilir | B: mekanizma | 5–7 |
+| B1b | Değer kurucu: ifadeler ve action'lar; seçenekler tür ve yapı denetiminden geçer, yazılan değer her zaman global geçerlidir | B: mekanizma | 5–7 |
 | B2 | Replay ajanı ekranı sadece seçerek kurar; ikinci bir ekranla da denenir. MVP 1'in kendini kurma betiği ([mvp.md](mvp.md)) aynı adımları seçeneklerle tekrar kullanır. | Hedef: **B modelde kanıtlandı** | 2–3 |
 | H0 | Numaralı seçim konsolu hazır; otomatik executable kontrolleri geçti. **İnsan oturumu bekliyor.** | Seçerek kurmanın bir insan için işleyip işlemediği | 1–2 |
 | — | **Kontrol noktası:** H aşamalarına B2 ve H0'ın ölçümleriyle karar verilir. | | |
@@ -118,4 +118,4 @@ A ve B yolları ayrı kanıtlar taşır. A runtime ve canlı kontrolü tamamland
 - **Asıl zorluk uygulama değil.** A ve B’nin kalan runtime/kurucu davranışları ile kabul kanıtları işin çoğunu oluşturur.
 - **Seçerek kurmanın bir tasarımcıya zor gelme ihtimali.** Bu yüzden H0, H aşamalarından önce gelir.
 - **Performans işiyle aynı dosyalar.** Sıra buna göre kurulur.
-- **Gerçek zamanlı kontrol olmadan sunulan seçenekler çıkmaza düşebilir.** B1b her seçeneğin tamamlanabilir olmasını ister; olmayanlar sayılır ve raporlanır.
+- **Hızlı denetim bazı çıkmazları sunabilir.** Seçenekler bütün devamlar aranmadan, tür ve yapı denetimiyle sunulur; bir seçim değeri tamamlanamaz bırakabilir. Çıkmazlar gerçek akışlarda sayılır ve build log'da raporlanır; yazılan değer her zaman bütünüyle denetlenir ([karar](decisions/quick-option-check.md)).

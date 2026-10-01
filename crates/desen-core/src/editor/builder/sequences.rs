@@ -14,6 +14,3 @@ pub(super) fn index_context(
         crate::check::editor_index_types(types, &line.thing.identity(), &line.key, scope, target)?;
     Some(Hole { ty: operand, test: false, whole: false, lvalue: false, hints: Vec::new(), ..context.clone() })
 }
-
-// Preserve continuations that can still widen a parent's result. The text
-// result itself is fixed, but a later generic argument or list item is not.

@@ -67,6 +67,7 @@ fn parameters_choose_required_optional_bind_and_explicit_defaults() {
     }
     draft = input(&editor, &draft, "<name>", "hint");
     draft = choose(&editor, &draft, "Label");
+    assert!(!labels(&editor, &draft).contains(&"<value>".into()));
     for label in ["without initializer", "add entry"] {
         draft = choose(&editor, &draft, label);
     }
@@ -149,7 +150,7 @@ fn event_entries_keep_other_events_and_build_record_payloads() {
     }
     let choices = editor.options(&Query::ValuePart(draft.clone()));
     let Pick::Input(name) = &choices.iter().find(|c| c.label == "<name>").unwrap().pick else { panic!() };
-    for bad in ["press", "not a name"] {
+    for bad in ["press", "else", "not a name"] {
         assert!(editor.complete_value_input(&draft, name, bad).is_err(), "{bad}");
     }
     draft = input(&editor, &draft, "<name>", "remove");

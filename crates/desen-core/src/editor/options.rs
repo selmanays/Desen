@@ -492,6 +492,7 @@ mod tests {
         crate::check::clear_cache();
         crate::check::CHECKS.with(|count| count.set(0));
         assert!(has_value(&editor, thing, &line));
-        crate::check::CHECKS.with(|count| assert_eq!(count.get(), 1));
+        // The first proven value ends the search: at most one package check.
+        crate::check::CHECKS.with(|count| assert!(count.get() <= 1, "{} package checks", count.get()));
     }
 }

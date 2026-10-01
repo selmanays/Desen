@@ -1840,6 +1840,15 @@ impl Checker<'_> {
     }
 
     /// Checks one pattern against the subject type (05 §10 item 3).
+    /// Whether a pattern can stand for a subject of this type (no error of its own).
+    pub(super) fn pattern_fits(&mut self, pattern: &Value, subject: &Type) -> bool {
+        self.out.clear();
+        self.pattern(pattern, subject);
+        let fits = !self.out.iter().any(|d| d.is_error());
+        self.out.clear();
+        fits
+    }
+
     fn pattern(&mut self, pattern: &Value, subject: &Type) -> Pat {
         match pattern {
             Value::Symbol(name) => {

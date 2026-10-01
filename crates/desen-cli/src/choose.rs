@@ -85,7 +85,12 @@ impl Session {
         writeln!(out, "Choose a number. Text is accepted only for a selected literal or name.")
             .map_err(io_error)?;
         let mut query = Query::Command;
+        // The drafts a value or key draft passed through, so a dead end can step back.
+        let mut history: Vec<Query> = Vec::new();
         loop {
+            if query == Query::Command {
+                history.clear();
+            }
             let key_draft = match &query {
                 Query::KeyPart(draft) => Some(draft.clone()),
                 _ => None,
@@ -133,6 +138,9 @@ impl Session {
             if query == Query::Command {
                 writeln!(out, "e. Export\nq. Quit").map_err(io_error)?;
             } else {
+                if !history.is_empty() {
+                    writeln!(out, "b. Back").map_err(io_error)?;
+                }
                 writeln!(out, "0. Cancel").map_err(io_error)?;
             }
             writeln!(out, "number>").map_err(io_error)?;
@@ -150,6 +158,11 @@ impl Session {
                 }
             } else if selection == "0" {
                 query = Query::Command;
+                continue;
+            } else if selection == "b"
+                && let Some(previous) = history.pop()
+            {
+                query = previous;
                 continue;
             }
             let Some(choice) =
@@ -191,7 +204,14 @@ impl Session {
                 advance(&self.editor, &query, &choice.pick)
             };
             match step {
-                Ok(Step::Question(next)) => query = next,
+                Ok(Step::Question(next)) => {
+                    if matches!(query, Query::ValuePart(_) | Query::KeyPart(_))
+                        && matches!(next, Query::ValuePart(_) | Query::KeyPart(_))
+                    {
+                        history.push(query.clone());
+                    }
+                    query = next;
+                }
                 Ok(Step::Axis(thing)) => {
                     let Some(next) = axis(input, out, &thing)? else { break };
                     query = next;

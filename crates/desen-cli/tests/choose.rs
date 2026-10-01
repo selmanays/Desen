@@ -394,3 +394,29 @@ fn cancelling_a_handler_key_writes_no_line() {
     assert_eq!(console.exported(), original);
     assert!(report.contains("commands=1, refused=0"), "{report}");
 }
+
+#[test]
+fn a_draft_steps_back_to_its_previous_question_and_the_first_one_has_no_step_back() {
+    let mut console = Console::new();
+    console.select_home();
+    console.choose("set");
+    console.choose("interaction.*");
+    console.choose("interaction.pointer.*");
+    console.choose("interaction.pointer.click");
+    let first = console.until("number>");
+    assert!(!first.contains("b. Back"), "{first}");
+    let number = first
+        .lines()
+        .filter_map(|line| line.split_once(". "))
+        .find_map(|(number, text)| (text == "<set>").then_some(number))
+        .unwrap_or_else(|| panic!("no <set> in {first}"));
+    console.send(number);
+    let second = console.until("number>");
+    assert!(second.contains("b. Back") && second.contains("$amount"), "{second}");
+    console.send("b");
+    let again = console.until("number>");
+    assert!(again.contains("<set>") && !again.contains("b. Back"), "{again}");
+    console.send("0");
+    console.choose("Quit");
+    console.finish();
+}

@@ -60,15 +60,19 @@ pub use crate::eval::diagnostic_value;
 pub(crate) use editor::EDITOR_MODELS;
 pub(crate) use editor::{
     EditorContext, EditorDeclaration, EditorInvocation, EditorMember, EditorRead, EditorScope,
-    editor_call_parameters, editor_call_valid, editor_emissions, editor_filter_type, editor_index_types,
-    editor_infer, editor_interpolation_type, editor_invocations, editor_key_names, editor_lambda_names,
-    editor_line_allowed, editor_local_type_allowed, editor_lvalue_type, editor_open_read_member,
+    editor_call_parameters, editor_call_valid, editor_emissions, editor_filter_type,
+    editor_function_may_result, editor_index_types, editor_infer, editor_interpolation_type,
+    editor_invocations, editor_key_names, editor_lambda_names, editor_line_allowed,
+    editor_local_type_allowed, editor_lvalue_type, editor_open_read_member, editor_patterns_fit,
     editor_read_members, editor_read_roots, editor_reads_for, editor_reload_sources, editor_repeat_key_type,
-    editor_request_results, editor_write_targets, with_editor_context,
+    editor_repeat_source, editor_repeat_source_type, editor_request_results, editor_write_targets,
+    with_editor_context,
 };
 pub use env::{PackageTypes, engine_types};
 pub(crate) use members::plain_type as property_type;
-pub(crate) use members::{constant_call_form, list_items, record_entries, valid_filter_arguments};
+pub(crate) use members::{
+    constant_call_form, event_name_allowed, list_items, record_entries, valid_filter_arguments,
+};
 pub use package::{check_files, check_folder, package_types, type_package};
 pub(crate) use package::{is_bind_target, required_engine};
 pub use typing::{EachKey, Typing};

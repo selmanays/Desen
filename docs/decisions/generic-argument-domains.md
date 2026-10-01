@@ -8,10 +8,10 @@ Kaynak checker `concat([{ title: "row" }], [1])` ve `min(5, 10deg)` ifadelerini 
 
 ## Karar
 
-Checker'ın next metadata'sında T/U/K join binding'i kabul alanını daraltmaz; önceki shape yalnız özel tanığı yönlendirir. N/M'nin olası numeric türleri mevcut `bind` fonksiyonuyla sınanır. Number'ın length/angle genişlemesi korunur; bağlı M başka bir türe geçmez. Tree N/R davranışı değişmez. Sabit parameter type'ları korunur.
+Checker'ın next metadata'sında T/U/K join binding'i kabul alanını daraltmaz; önceki shape yalnız bir sonraki argument için önerilen biçimdir. N/M'nin olası numeric türleri mevcut `bind` fonksiyonuyla sınanır. Number'ın length/angle genişlemesi korunur; bağlı M başka bir türe geçmez. Tree N/R davranışı değişmez. Sabit parameter type'ları korunur.
 
-Bu alanlar kabul kararı değildir. Her tamamlanmış gerçek argument bütün prefix ile aynı imza solver'ından, tamamlanan satır mevcut whole checker'dan geçer. Public taslağa hiçbir tanık veya değer yazılmaz. Kaynak dilin §14.3 kuralı değişmedi; 05 §5.1, §14.3 örneği ve 08 §8.6 madde 10 aynı sınırı açıklaştırdı.
+Bu alanlar kabul kararı değildir. Her tamamlanmış gerçek argument bütün prefix ile aynı imza solver'ından, tamamlanan satır mevcut whole checker'dan geçer. Taslağa hiçbir ek değer yazılmaz. Kaynak dilin §14.3 kuralı değişmedi; 05 §5.1, §14.3 örneği ve 08 §8.6 madde 10 aynı sınırı açıklaştırdı.
 
 ## Kanıt
 
-81 özel test güncel kaynakta geçti. Birebir test dosyası tam `746c4cf` arşivinde derlendi: 79 geçti, generic join ve N genişlemesi assertion'ları kırıldı. M duration alanını koruma testi iki sürümde de geçti. 10 public çağrı testi, gerçek normatif örnekler ve clippy geçti. Sekiz hata türünde bağımsız kaynak incelemesi PASS. Tam playground kurulumunun, release bütçelerinin ve insan denemesinin kabulü değildir.
+Bu kuralı sınayan özel testler tanık araması kaldırılırken silindi; kural 08 §8.6 madde 10 ve 05 §14.3 örneğiyle durur. Değer kurucu için public bir regresyon testi `crates/desen-core/tests/value_next_arguments.rs`'tedir. 10 public çağrı testi, gerçek normatif örnekler ve clippy geçer.

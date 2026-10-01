@@ -386,7 +386,6 @@ struct DraftState {
     line: LineRef,
     baseline: Rc<Package>,
     resources: Rc<crate::syntax::folder::Resources>,
-    reads: Vec<EditorRead>,
     root_candidates: Vec<Candidate>,
     root: Part,
 }
@@ -477,18 +476,6 @@ impl Editor {
                 line: line.clone(),
                 baseline: Rc::new(self.document().clone()),
                 resources: self.resources.clone(),
-                reads: if constant {
-                    Vec::new()
-                } else {
-                    crate::check::with_editor_context(self.document(), |context| {
-                        crate::check::editor_reads_for(
-                            context,
-                            &line.thing.identity(),
-                            Some(&line.key),
-                            &EditorScope::default(),
-                        )
-                    })
-                },
                 root_candidates: facet::candidates(self, line),
                 root: declaration.map_or_else(
                     || {
@@ -612,6 +599,18 @@ fn alternatives(ty: &Type, types: &EditorContext<'_>, seen: &mut Vec<TypeName>, 
     }
 }
 
+/// Whether an arithmetic result can stand where the hole expects a value
+/// (05 §5): a number, a length, a duration, an angle, a time or a fraction,
+/// and for `+` a list. A hole of no particular type takes any result.
+fn arithmetic_may_result(hole: &Hole, types: &EditorContext<'_>, concatenation: bool) -> bool {
+    structural(&hole.ty, types).iter().any(|ty| {
+        matches!(
+            ty,
+            Type::Any | Type::Number | Type::Length | Type::Duration | Type::Angle | Type::Time | Type::Flex
+        ) || concatenation && matches!(ty, Type::List(_))
+    })
+}
+
 fn structural(ty: &Type, types: &EditorContext<'_>) -> Vec<Type> {
     let mut out = Vec::new();
     alternatives(ty, types, &mut Vec::new(), &mut out);
@@ -681,6 +680,9 @@ fn form_part(form: ValueForm, hole: &Hole, types: &EditorContext<'_>) -> Option<
             if operator == UnaryOp::Not && !assignable(&Type::Boolean, &hole.ty, types) {
                 return None;
             }
+            if operator == UnaryOp::Minus && !arithmetic_may_result(hole, types, false) {
+                return None;
+            }
             Some(Part::Unary {
                 operator,
                 context: child.clone(),
@@ -695,6 +697,11 @@ fn form_part(form: ValueForm, hole: &Hole, types: &EditorContext<'_>) -> Option<
         ValueForm::Binary(operator) if !hole.constant && hole.ty != Type::Action => {
             let boolean = operator.is_comparison() || matches!(operator, BinaryOp::And | BinaryOp::Or);
             if boolean && !assignable(&Type::Boolean, &hole.ty, types) {
+                return None;
+            }
+            let arithmetic =
+                matches!(operator, BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul | BinaryOp::Div);
+            if arithmetic && !arithmetic_may_result(hole, types, operator == BinaryOp::Add) {
                 return None;
             }
             let operand = Hole {
@@ -1052,11 +1059,22 @@ fn choices(draft: &ValueDraft, types: &EditorContext<'_>) -> Vec<Choice> {
             }
         }
         Some(Part::CallTarget(context)) => {
-            out.extend(crate::schema::functions().map(|entry| Choice {
-                label: entry.name().to_string(),
-                pick: Pick::Call(Callable::Function(entry.name().to_string())),
-            }));
-            let _ = context;
+            // A function whose results cannot stand here has no use.
+            out.extend(
+                crate::schema::functions()
+                    .filter(|entry| {
+                        crate::check::editor_function_may_result(
+                            types,
+                            entry.name(),
+                            &context.ty,
+                            context.test,
+                        )
+                    })
+                    .map(|entry| Choice {
+                        label: entry.name().to_string(),
+                        pick: Pick::Call(Callable::Function(entry.name().to_string())),
+                    }),
+            );
         }
         Some(Part::Control(control)) => out.extend(control::choices(draft, control, types, &guards)),
         Some(Part::Effects(effects)) => out.extend(effects.choices(draft, types, &guards)),
@@ -1214,6 +1232,23 @@ fn viable(editor: &Editor, before: &ValueDraft, draft: &ValueDraft, types: &Edit
                 && viable(editor, draft, &next, types)
         });
     }
+    // Every expression this pick completes must check on its own: operands
+    // of the wrong types cannot be repaired by what comes after them. An
+    // action value is no expression, and a handle stands only where an
+    // action writes it, so handler lines are left to their own checks.
+    let mut completed = Vec::new();
+    if crate::schema::handler_for_key(&draft.state.line.key).is_none() {
+        completed_expressions(&before.state.root, &draft.state.root, &mut completed);
+    }
+    if !completed.is_empty() {
+        let scope = active_scope(&before.state.root, before);
+        let line = &draft.state.line;
+        if completed.iter().any(|value| {
+            crate::check::editor_infer(types, &line.thing.identity(), &line.key, &scope, value).is_none()
+        }) {
+            return false;
+        }
+    }
     // The entries settled so far must be a valid list on their own.
     if let (Part::Declarations(now), Part::Declarations(then)) = (&draft.state.root, &before.state.root)
         && let Some(value) = now.settled()
@@ -1221,6 +1256,19 @@ fn viable(editor: &Editor, before: &ValueDraft, draft: &ValueDraft, types: &Edit
         && !locally_valid(editor, draft, &crate::syntax::normal::normalize_value(&value))
     {
         return false;
+    }
+    // The source of a repeat must be a list or a map; its aliases and key
+    // cannot repair another type.
+    if let Some(Part::Repeat(repeat)) = draft.state.root.active()
+        && let Some(source) = repeat.finished_source()
+    {
+        let line = &draft.state.line;
+        let scope = active_scope(&draft.state.root, draft);
+        if crate::check::editor_infer(types, &line.thing.identity(), &line.key, &scope, &source)
+            .is_some_and(|read| !crate::check::editor_repeat_source(types, &read.ty))
+        {
+            return false;
+        }
     }
     // A call whose written arguments no overload accepts, whose result
     // cannot stand here, or which the checker rejects as it is, has no
@@ -1235,14 +1283,67 @@ fn viable(editor: &Editor, before: &ValueDraft, draft: &ValueDraft, types: &Edit
         return false;
     }
     // A member path leads on when some member finishes it well or opens a
-    // further step.
+    // further step. A name typed for an open member opens one more step;
+    // asking the next name the same way would never end on a type that
+    // contains itself.
     if matches!(draft.state.root.active(), Some(Part::Read { path: Some(_), .. })) {
         return next.iter().any(|choice| match &choice.pick {
             Pick::Read(_) | Pick::Form(_) => true,
+            Pick::Input(input) if input.kind == super::InputKind::Name => true,
             pick => pick_viable(editor, draft, types, pick),
         });
     }
     true
+}
+
+/// The outermost expression parts that `after` completes and `before` left
+/// open. Each is a whole expression the checker can judge on its own.
+fn completed_expressions(before: &Part, after: &Part, out: &mut Vec<Value>) {
+    let expression = match after {
+        Part::Control(control) => matches!(**control, Control::Match { .. }),
+        Part::Unary { .. }
+        | Part::Binary { .. }
+        | Part::Index { .. }
+        | Part::Conditional { .. }
+        | Part::Call { .. }
+        | Part::Text { .. }
+        | Part::List { .. }
+        | Part::Record { .. } => true,
+        _ => false,
+    };
+    if expression && after.complete() && !before.complete() {
+        out.push(after.value());
+        return;
+    }
+    let pairs: Vec<(&Part, &Part)> = match (before, after) {
+        (Part::Unary { operand: a, .. }, Part::Unary { operand: b, .. })
+        | (Part::Lambda { body: a, .. }, Part::Lambda { body: b, .. })
+        | (Part::ReadReceiver { receiver: a, .. }, Part::ReadReceiver { receiver: b, .. })
+        | (Part::ThingId { id: a, .. }, Part::ThingId { id: b, .. })
+        | (Part::Action { operand: a, .. }, Part::Action { operand: b, .. }) => vec![(&**a, &**b)],
+        (Part::Binary { left: l1, right: r1, .. }, Part::Binary { left: l2, right: r2, .. }) => {
+            vec![(&**l1, &**l2), (&**r1, &**r2)]
+        }
+        (Part::Index { target: t1, index: i1, .. }, Part::Index { target: t2, index: i2, .. }) => {
+            vec![(&**t1, &**t2), (&**i1, &**i2)]
+        }
+        (
+            Part::Conditional { condition: c1, then: t1, otherwise: o1 },
+            Part::Conditional { condition: c2, then: t2, otherwise: o2 },
+        ) => vec![(&**c1, &**c2), (&**t1, &**t2), (&**o1, &**o2)],
+        (Part::Call { arguments: a, .. }, Part::Call { arguments: b, .. })
+        | (Part::Text { items: a, .. }, Part::Text { items: b, .. })
+        | (Part::List { items: a, .. }, Part::List { items: b, .. }) => a.iter().zip(b).collect(),
+        (Part::Record { entries: a, .. }, Part::Record { entries: b, .. }) => {
+            a.iter().zip(b).map(|((_, x), (_, y))| (x, y)).collect()
+        }
+        (Part::Control(a), Part::Control(b)) => a.parts().into_iter().zip(b.parts()).collect(),
+        (Part::Effects(a), Part::Effects(b)) => a.expression().into_iter().zip(b.expression()).collect(),
+        _ => Vec::new(),
+    };
+    for (a, b) in pairs {
+        completed_expressions(a, b, out);
+    }
 }
 
 fn call_viable(

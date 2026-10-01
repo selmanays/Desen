@@ -129,7 +129,7 @@ pub(crate) fn editor_line_allowed(context: &EditorContext<'_>, identity: &str, k
     !checker.out.iter().any(|d| d.is_error() && d.identity.as_ref() == Some(&target))
 }
 
-/// Check the local type itself before searching its initializer.
+/// Check the local type itself before its initializer is built.
 pub(crate) fn editor_local_type_allowed(context: &EditorContext<'_>, value: &Value) -> bool {
     let text = TextMap::empty();
     let mut checker = Checker::new(None, &context.types, &text);
@@ -687,7 +687,6 @@ pub(crate) fn editor_call_parameters(
         let mut parameters = checker.call_parameters(&overloads, args, tree, cx);
         if let Some(Node::Call { function, .. }) = call.as_node() {
             parameters.result_domain = crate::eval::data_result_kinds(function).to_vec();
-            parameters.text_domain = crate::eval::function_text_domain(function);
             parameters.unfoldable = crate::eval::unimplemented_function(function)
                 || parameters.finish
                     && args.len() >= parameters.extent
@@ -698,6 +697,56 @@ pub(crate) fn editor_call_parameters(
         parameters
     })
     .unwrap_or_default()
+}
+
+/// Whether some form of the library function can give a result that stands
+/// where `ty` is expected. A result that still depends on a signature
+/// variable can stand anywhere, because later arguments bind it.
+pub(crate) fn editor_function_may_result(
+    context: &EditorContext<'_>,
+    function: &str,
+    ty: &Type,
+    test: bool,
+) -> bool {
+    if *ty == Type::Any {
+        return true;
+    }
+    let Some(entry) = crate::schema::function(function) else { return false };
+    let Some(overloads) = entry.ty.and_then(super::sig::signatures) else { return true };
+    overloads.iter().any(|overload| {
+        let result = &overload.result;
+        super::calls::has_vars(result)
+            || crate::types::assignable(result, ty, context)
+            || *result != Type::None && crate::types::assignable(&result.non_optional(), ty, context)
+            || test && result.is_optional()
+    })
+}
+
+/// Which of these patterns can match a value of the subject's type: the
+/// rest are errors on their own (05 §10, D2307).
+pub(crate) fn editor_patterns_fit(
+    context: &EditorContext<'_>,
+    identity: &str,
+    key: &str,
+    scope: &EditorScope,
+    subject: &Type,
+    patterns: &[Value],
+) -> Vec<bool> {
+    in_scope(context, identity, Some(key), scope, |checker, _, _, _| {
+        patterns.iter().map(|pattern| checker.pattern_fits(pattern, subject)).collect()
+    })
+    .unwrap_or_else(|| vec![true; patterns.len()])
+}
+
+/// What `structure.each` repeats: a list or a map of anything.
+pub(crate) fn editor_repeat_source_type() -> Type {
+    Type::union([Type::list(Type::Any), Type::Map(Box::new(Type::Any))]).unwrap_or(Type::Any)
+}
+
+/// Whether a value of this type can be the source of `structure.each`: a
+/// list or a map, optional or not (the rule `repeat` checks, D2406).
+pub(crate) fn editor_repeat_source(context: &EditorContext<'_>, ty: &Type) -> bool {
+    matches!(ty.non_optional_in(context), Some(Type::List(_) | Type::Map(_) | Type::Any) | None)
 }
 
 /// Atomic handle choices use exactly the request signatures the checker reads.

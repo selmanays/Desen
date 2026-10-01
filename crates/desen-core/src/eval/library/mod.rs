@@ -217,23 +217,6 @@ fn function(name: &str) -> String {
     format!("The function `{name}`")
 }
 
-/// What a call of `name` with the written arguments `args` uses that this
-/// engine build does not implement, if anything: a function it does not
-/// carry, `parse` in a format whose rules or data it does not carry, or a
-/// zoned time function outside `utc` (`local` needs tzdb; a zone that is
-/// not written as `utc` may be `local`). Loading rejects a package with
-/// such a call (`compile::support`); the call fails with the same R7403
-/// (`EvalError::not_implemented`).
-/// Serialization produces JSON text for every successful input value.
-/// A surrounding transform need not preserve that representation.
-pub(crate) fn function_text_domain(name: &str) -> Option<crate::value::TextDomain> {
-    match name {
-        "format-json" => Some(crate::value::TextDomain::Json),
-        "format-expr" | "format-value" => Some(crate::value::TextDomain::DesenSource),
-        _ => None,
-    }
-}
-
 /// A successful shortcut formatter always reads its owner and platform.
 /// Constant evaluation has neither; invalid arguments can only fail.
 pub(crate) fn owner_dependent_function(name: &str) -> bool {
@@ -244,6 +227,13 @@ pub(crate) fn unimplemented_function(name: &str) -> bool {
     UNIMPLEMENTED.contains(&name)
 }
 
+/// What a call of `name` with the written arguments `args` uses that this
+/// engine build does not implement, if anything: a function it does not
+/// carry, `parse` in a format whose rules or data it does not carry, or a
+/// zoned time function outside `utc` (`local` needs tzdb; a zone that is
+/// not written as `utc` may be `local`). Loading rejects a package with
+/// such a call (`compile::support`); the call fails with the same R7403
+/// (`EvalError::not_implemented`).
 pub fn unimplemented_call(name: &str, args: &[Value]) -> Option<String> {
     if unimplemented_function(name) {
         return Some(function(name));

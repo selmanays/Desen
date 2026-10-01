@@ -98,6 +98,25 @@ impl Subject {
 }
 
 impl Control {
+    /// The parts a control holds, in the order they are asked.
+    pub(super) fn parts(&self) -> Vec<&Part> {
+        match self {
+            Self::Expression(part) => vec![part],
+            Self::If { test, then, otherwise, .. } => {
+                [Some(&**test), Some(&**then), otherwise.as_deref()].into_iter().flatten().collect()
+            }
+            Self::Match { subject, arms, .. } => subject
+                .part()
+                .into_iter()
+                .chain(arms.iter().flat_map(|(pattern, value)| [pattern, value]))
+                .collect(),
+            Self::TupleSubject { items, .. } | Self::TuplePattern { items } => items.iter().collect(),
+            Self::PatternList { items, pattern, .. } => items.iter().chain(pattern.parts()).collect(),
+            Self::Invoke { entries, .. } => entries.iter().map(|(_, part)| part).collect(),
+            _ => Vec::new(),
+        }
+    }
+
     pub(super) fn complete(&self) -> bool {
         match self {
             Self::Value(_) => true,
@@ -484,9 +503,21 @@ pub(super) fn choices(
                         .chain(types.engine().names().map(|name| {
                             expr(Node::TNamed { package: Some("desen".into()), name: name.into() })
                         }));
-                    for ty in type_values {
-                        let value = expr(Node::TypeTest { ty });
-                        if let Some(label) = crate::syntax::printer::format_pattern(&value) {
+                    // A type test of a type the subject can never have is an error.
+                    let tests: Vec<Value> = type_values.map(|ty| expr(Node::TypeTest { ty })).collect();
+                    let line = &draft.state.line;
+                    let fits = crate::check::editor_patterns_fit(
+                        types,
+                        &line.thing.identity(),
+                        &line.key,
+                        scope,
+                        &context.ty,
+                        &tests,
+                    );
+                    for (value, fits) in tests.into_iter().zip(fits) {
+                        if let Some(label) =
+                            fits.then(|| crate::syntax::printer::format_pattern(&value)).flatten()
+                        {
                             out.push(Choice { label, pick: Pick::Value(value) });
                         }
                     }

@@ -269,11 +269,6 @@ fn values_come_from_the_facet_then_free_literals() {
             "<tuple match>",
             "<guard match>",
             "<index>",
-            "<negate>",
-            "<+>",
-            "<->",
-            "<*>",
-            "</>",
             "<??>"
         ]
     );
@@ -293,11 +288,6 @@ fn values_come_from_the_facet_then_free_literals() {
             "<tuple match>",
             "<guard match>",
             "<index>",
-            "<negate>",
-            "<+>",
-            "<->",
-            "<*>",
-            "</>",
             "<??>"
         ]
     );
@@ -315,12 +305,7 @@ fn values_come_from_the_facet_then_free_literals() {
             "<tuple match>",
             "<guard match>",
             "<index>",
-            "<negate>",
             "<not>",
-            "<+>",
-            "<->",
-            "<*>",
-            "</>",
             "<==>",
             "<!=>",
             "<<>",
@@ -394,11 +379,6 @@ fn values_come_from_the_facet_then_free_literals() {
             "<tuple match>",
             "<guard match>",
             "<index>",
-            "<negate>",
-            "<+>",
-            "<->",
-            "<*>",
-            "</>",
             "<??>"
         ]
     );
@@ -454,11 +434,6 @@ fn values_come_from_the_facet_then_free_literals() {
             "<guard match>",
             "<index>",
             "<text template>",
-            "<negate>",
-            "<+>",
-            "<->",
-            "<*>",
-            "</>",
             "<??>"
         ]
     );
@@ -478,11 +453,6 @@ fn values_come_from_the_facet_then_free_literals() {
             "<tuple match>",
             "<guard match>",
             "<index>",
-            "<negate>",
-            "<+>",
-            "<->",
-            "<*>",
-            "</>",
             "<??>"
         ]
     );
@@ -531,11 +501,6 @@ fn tokens_are_offered_when_their_type_fits() {
             "<tuple match>",
             "<guard match>",
             "<index>",
-            "<negate>",
-            "<+>",
-            "<->",
-            "<*>",
-            "</>",
             "<??>"
         ]
     );
@@ -625,11 +590,6 @@ fn an_instance_gets_its_required_arguments() {
             "<tuple match>",
             "<guard match>",
             "<index>",
-            "<negate>",
-            "<+>",
-            "<->",
-            "<*>",
-            "</>",
             "<??>"
         ]
     );
@@ -644,12 +604,7 @@ fn an_instance_gets_its_required_arguments() {
             "<tuple match>",
             "<guard match>",
             "<index>",
-            "<negate>",
             "<not>",
-            "<+>",
-            "<->",
-            "<*>",
-            "</>",
             "<==>",
             "<!=>",
             "<<>",
@@ -676,11 +631,6 @@ fn an_instance_gets_its_required_arguments() {
             "<guard match>",
             "<index>",
             "<text template>",
-            "<negate>",
-            "<+>",
-            "<->",
-            "<*>",
-            "</>",
             "<??>"
         ]
     );
@@ -1088,12 +1038,7 @@ fn a_line_that_names_a_thing_can_be_changed_and_removed() {
             "<tuple match>",
             "<guard match>",
             "<index>",
-            "<negate>",
             "<not>",
-            "<+>",
-            "<->",
-            "<*>",
-            "</>",
             "<==>",
             "<!=>",
             "<<>",

@@ -186,7 +186,6 @@ impl Editor {
                 line: LineRef::new(thing, handler),
                 baseline: Rc::new(self.document().clone()),
                 resources: self.resources.clone(),
-                reads: Vec::new(),
                 root_candidates: Vec::new(),
                 root: Part::Key(Box::new(root)),
                 key: true,

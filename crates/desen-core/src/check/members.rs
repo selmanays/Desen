@@ -103,6 +103,11 @@ fn constant_form(
     }
 }
 
+/// `else` ends the `if` of an action list, so no event takes it as a name (D1005).
+pub(crate) fn event_name_allowed(name: &str) -> bool {
+    name != "else"
+}
+
 pub(crate) fn has_variable(value: &Value) -> bool {
     match value {
         Value::Expr(node) => match &**node {
@@ -1072,7 +1077,7 @@ impl Checker<'_> {
                         self.identity = member_identity
                             .as_ref()
                             .map(|id| super::locate::entry_identity(id, &event.name, false));
-                        if &*event.name == "else" {
+                        if !event_name_allowed(&event.name) {
                             self.report("D1005", "A custom event cannot be named `else`.", At::Event(event));
                         }
                         if let Some(payload) = &event.payload {

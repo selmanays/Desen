@@ -31,14 +31,8 @@ pub(crate) struct CallParameters {
     pub result_domain: Vec<crate::types::KindClass>,
     /// This build cannot evaluate any call of the function.
     pub unfoldable: bool,
-    pub text_domain: Option<crate::value::TextDomain>,
-    /// Results that no longer depend on an unbound signature variable.
-    pub fixed_results: Vec<Type>,
-    /// Every compatible result is unchanged by later argument bindings.
-    pub result_stable: bool,
     pub finish: bool,
     pub extent: usize,
-    pub required: Option<usize>,
 }
 
 /// Type variable bindings of one call.
@@ -424,7 +418,6 @@ impl<'a> Checker<'a> {
         let args_unresolved = self.unresolved != before;
         let mut out = CallParameters::default();
         let mut kinds = Vec::new();
-        let mut stable = true;
         for overload in overloads {
             self.out.clear();
             let Some(vars) = self.try_overload(overload, args, &arg_types, tree, &mut false, cx) else {
@@ -434,14 +427,9 @@ impl<'a> Checker<'a> {
             if self.out.iter().any(crate::diag::Diagnostic::is_error) {
                 continue;
             }
-            stable &= !later_arguments_change_result(overload, args.len(), tree);
-            out.required = Some(out.required.map_or(overload.min_args(), |n| n.min(overload.min_args())));
             out.constant_arguments |= overload.params.iter().all(|param| {
                 !matches!(param.ty, SigType::Func { optional: false, .. }) || param.default.is_some()
             });
-            let mut result_vars = Vec::new();
-            collect_vars(&overload.result, &mut result_vars);
-            let fixed = result_vars.iter().all(|name| vars.map.contains_key(*name));
             for bounds in result_variants(overload, &vars) {
                 let result = subst(&overload.result, &bounds);
                 let result_template = overload.result.non_optional();
@@ -454,9 +442,6 @@ impl<'a> Checker<'a> {
                     result.non_optional().kind_class(self.types)
                 };
                 kinds.push(kind);
-                if fixed && !out.fixed_results.contains(&result) {
-                    out.fixed_results.push(result.clone());
-                }
                 if !out.results.contains(&result) {
                     out.results.push(result);
                 }
@@ -502,7 +487,6 @@ impl<'a> Checker<'a> {
         {
             out.result_kind = Some(*kind);
         }
-        out.result_stable = stable && out.results.len() == 1;
         out
     }
 
@@ -726,7 +710,7 @@ fn result_variants(overload: &Overload, vars: &Vars) -> Vec<Vars> {
     variants
 }
 
-fn has_vars(ty: &Type) -> bool {
+pub(super) fn has_vars(ty: &Type) -> bool {
     match ty {
         _ if type_var(ty).is_some() => true,
         Type::List(i)
@@ -766,47 +750,6 @@ fn collect_vars<'t>(ty: &'t Type, out: &mut Vec<&'t str>) {
         Type::Union(members) => members.iter().for_each(|m| collect_vars(m, out)),
         _ => {}
     }
-}
-
-// Future plain arguments and lambda outputs bind signature variables.
-// A changed lambda input can also change its already written body's type.
-fn later_arguments_change_result(overload: &Overload, written: usize, tree: bool) -> bool {
-    let mut changed = Vec::new();
-    for parameter in
-        overload.params.iter().skip(written).chain(overload.params.last().filter(|_| overload.variadic))
-    {
-        match &parameter.ty {
-            SigType::Plain(ty) | SigType::Func { result: ty, .. } => collect_vars(ty, &mut changed),
-            SigType::Lit(_) => {}
-        }
-    }
-    loop {
-        let before = changed.len();
-        if tree && changed.contains(&"R") && !changed.contains(&"N") {
-            changed.push("N");
-        }
-        for parameter in &overload.params {
-            if let SigType::Func { param, result, .. } = &parameter.ty {
-                let mut inputs = Vec::new();
-                collect_vars(param, &mut inputs);
-                if inputs.iter().any(|name| changed.contains(name)) {
-                    let mut outputs = Vec::new();
-                    collect_vars(result, &mut outputs);
-                    for name in outputs {
-                        if !changed.contains(&name) {
-                            changed.push(name);
-                        }
-                    }
-                }
-            }
-        }
-        if changed.len() == before {
-            break;
-        }
-    }
-    let mut results = Vec::new();
-    collect_vars(&overload.result, &mut results);
-    results.iter().any(|name| changed.contains(name))
 }
 
 /// `ty` with bound variables replaced; unbound ones are `any`.

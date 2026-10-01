@@ -188,7 +188,3 @@ pub(super) fn inherit_scoped(
         }
     }
 }
-
-// An authored field type guides only this private candidate's result.
-// Operands keep their language-defined domains and existing values stay
-// intact. The original, unguided record remains a separate candidate.

@@ -164,7 +164,3 @@ pub(super) fn can_fold_result(target: &Callable, params: &crate::check::CallPara
         && params.constant_arguments
         && !params.unfoldable
 }
-
-// Future literal parts can still normalize a text, negation or mixed length
-// into a constant. Keep those prefixes undecided; other fixed forms use the
-// existing constant grammar.

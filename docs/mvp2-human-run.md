@@ -16,7 +16,7 @@ Numaralı konsol, `desen choose --package <klasör> --output <yeni-klasör>` ile
 - [ ] Tamamlanmamış taslağı iptal et; belge değişmemeli. Geçersiz literal de belgeyi değiştirmemeli.
 - [ ] Kök Thing’e açık `structure.screen: true` yaz; ayrı `set-entry` komutuyla başlangıç ekranını seç. Çıktıyı kaydet, yeniden aç ve gerçek runtime’da davranışını dene.
 
-Her adım için süre, yardım ihtiyacı ve anlaşılmayan etiketler kaydedilir. Bekleme yüzünden bırakılamayan bir seçenek, yanlışlıkla çalışan bir değer veya source koduna ihtiyaç kabulü engeller.
+Seçenek listesi boş kalan taslak bir çıkmazdır ([karar](decisions/quick-option-check.md)); `0` ile iptal et ve nerede olduğunu kaydet. Her adım için süre, yardım ihtiyacı, çıkmazlar ve anlaşılmayan etiketler kaydedilir. Bekleme yüzünden bırakılamayan bir seçenek, yanlışlıkla çalışan bir değer veya source koduna ihtiyaç kabulü engeller.
 
 ## H4: Sıradan Desen arayüzünden tasarım
 
@@ -24,7 +24,7 @@ Güncel aday derleme web’de yalnız `127.0.0.1:8000` üzerinde `sh scripts/tri
 
 - [ ] `Literal or name` alanına yeni bir package kimliği gir; `New project` ile boş projeyi oluştur.
 - [ ] Seçeneklerle page, bağımsız template ve birden fazla kök Thing kur; kavramlar birbirine dönüşmemeli.
-- [ ] Property ve davranışları aynı seçenek modeliyle kur. Sadece metin, sayı, renk ve ad girişlerinde serbest metin kullan.
+- [ ] Property ve davranışları aynı seçenek modeliyle kur. Sadece metin, sayı, renk, yol ve ad girişlerinde serbest metin kullan.
 - [ ] Tamamlanmamış değer belgeye yazılmamalı; `Cancel` belgeyi korumalı. `Apply value` yalnız tamamlanan değeri yazmalı.
 - [ ] Bir template instance’ı kur; görünüm ve davranış parametrelerini açık değerlerle değiştir.
 - [ ] Çalıştırılacak kök Thing’e açık `structure.screen: true` yaz; ayrı `set-entry` komutuyla başlangıç ekranını seç.

@@ -45,19 +45,11 @@ Adım adım akışlar: [flows.md](flows.md).
 
 ## Ayrı karar gerekçeleri
 
+- [Hızlı seçenek denetimi](decisions/quick-option-check.md): bütün devamları aratmak yerine tür ve yapı denetimi; çıkmazları saymak, değeri yazarken bütünüyle denetlemek.
 - [Bind için bildirilmiş hücre tipi](decisions/declared-bind-types.md): optional okumayı hücre tipinden ayırmak ve mevcut yazma kurallarını korumak.
 
-- [Generic argument kabul alanı](decisions/generic-argument-domains.md): prefix binding'ini tercih tanığından ayırmak ve numeric genişlemeyi gerçek binder ile izlemek.
+- [Generic argument kabul alanı](decisions/generic-argument-domains.md): sonraki argument'la genişleyebilen binding'i kesin tür saymamak ve numeric genişlemeyi gerçek binder ile izlemek.
 
-- [Tamamlanmış ifadenin gerçek tanığı](decisions/completed-expression-witnesses.md): aynı checker kontrolünü koruyarak tamamlanmış operandları yeniden aramamak.
-- [Somut container tanığının sırası](decisions/typed-container-witness-order.md): kurulabilir record/map/list'i derin member gezinmesinden önce aynı checker ile denemek.
-
-- [Text codec tamamlanabilirliği](decisions/parse-codec-witnesses.md): gerçek codec tanıkları ve uygulanmamış literal formatın sabit hesaplama sınırı.
-- [Metin sonucunun kararlılığı](decisions/text-result-stability.md): gerçek metin prefix'ini erken denetlemek; generic genişleme ve literal normalleşme devamlarını korumak.
-- [Generic symbol girişinin sonuç domain’i](decisions/symbol-domain-witnesses.md): gerçek ad girişini dışarıda yazılmış etiketlerle sınamak; public ad kuralını korumak.
-- [Tamamlanamayacak metin prefix’i](decisions/call-prefix-grammar.md): mevcut quote çelişkisini erken elemek, gelecekteki grameri açık tutmak.
-- [Eksik yapının özel prefix tanığı](decisions/record-field-witnesses.md): public ad kuralını koruyarak yazılmış sonuç biçimini ve gelecekteki alan/kol Hole'larını denetlemek.
-- [Eksik çağrının özel tamamlanabilirlik denetimi](decisions/unfinished-call-probes.md): eksik form ile bağımsız tip hatası, bilinen tür ile hesaplanmamış sabit değerin ayrılması.
 - [Sticky altında ayıklama kanıtı](decisions/sticky-culling-proof.md): kesinleşmemiş dönüşümde görünür içeriği korumanın yerleşim maliyeti ve devamındaki otomatik iyileştirme.
 - [Erişilebilirlikte ölçü yokluğu](decisions/semantics-measurement.md): ölçülmemiş node'u ağaçta tutarken dikdörtgen uydurmamak.
 - [Tek origin üzerinde canlı deneme](decisions/single-origin-trial.md): yalnız 8000 talimatı, package kimliğiyle belge ayrımı ve ortak archive cache'inin açık sınırı.
@@ -71,17 +63,12 @@ Adım adım akışlar: [flows.md](flows.md).
 - [Genel file.save içeriği](decisions/file-save-content.md): text veya gerçek file byte’larını aynı request ile kaydetme.
 
 - [Container argument alternatifleri](decisions/container-alternatives.md): ilk biçim yerine bütün uyumlu record/list biçimlerini seçilebilir tutma.
-- [Biçimli giriş tanıkları](decisions/input-format-witnesses.md): özel codec gerektiren metnin seçeneklerden gizlenmesini, tasarıma değer yazmadan önlemek.
-
+- [Biçimli giriş örnekleri](decisions/input-format-samples.md): özel codec gerektiren metin girişinin seçeneklerden gizlenmesini, tasarıma değer yazmadan önlemek.
 
 - [Tasarımcının arşivini çalıştırma](decisions/trial-archive-launch.md): tam dosyaları normal shell’e verme, açık binding ve tek port.
 
 - [Dosya map’i ve package archive codec’i](decisions/file-map-archive-codec.md)
 
 - [Embedded capability sınırı](decisions/embedded-capability-refusal.md): sub-engine üreticisi olmayan kullanımın açık R7403 reddi.
-
-- [İç içe çağrıda sonuç biçimi](decisions/result-shape-witnesses.md): dış tür bilgisini özel tanıkta korumak, gerçek map elemanını denetlemek ve hesaplanamaz optional sonucu dolu saymamak.
-- [Sabit değerlerin sonuç probu](decisions/value-completion-probes.md): tür kanıtını gerçek constant fold ve yapısal geçerlilikten ayırmak; ağaç sonuçlarında somut alan uydurmamak.
-- [Tamamlanabilirlikte okuma sırası](decisions/completion-read-order.md): kısa gerçek yolları önce denemek ve binary prefix’i unresolved sağ operand’ıyla bütün ifadede denetlemek.
 
 - [Hesaplanmış receiver üzerinden alan okuma](decisions/computed-read-receivers.md): aynı typed kurucu, member navigasyonu ve bind kuralları.
