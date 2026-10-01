@@ -361,7 +361,7 @@ Bir ifade, konumu bir **beklenen tip** verdiğinde ona karşı kontrol edilir; v
 - key argument'ları: event filter'ı için bildirilmiş filter tipi, `logic.when` koşulu için test konumu (§8.4), handle key'i için handle tipi ([06-behavior](06-behavior.md));
 - `set`, `add` ve `toggle … in` değeri: hedefin tipi; `emit` payload'ı: bildirilmiş payload; `invoke` ve contract çağrısı argument'ları: contract parameter tipleri ([06-behavior](06-behavior.md));
 - tipli bir literal'in içi: record alanı için alanın tipi, list item'ı için eleman tipi, map değeri için değer tipi;
-- function argument'ı: type variable'lar bağlandıktan sonra parameter'ın tipi (§14.3);
+- function argument'ı: çağrıdaki type variable'lar bağlandıktan sonra parameter'ın tipi (§14.3); henüz tamamlanmamış bir çağrıda sonraki argument'la genişleyebilen önceki binding, o argument'ın kesin type sınırı değildir ([08](08-document-editor.md) §8.6 madde 10);
 - sonuç tipi bilinen bir lambda gövdesi;
 - ifadenin tamamının beklenen tipi varken `? :`'nin her dalı ve `match`'in her kolu;
 - `==`, `!=` ve `in`'in diğer tarafı (§7.2, §7.4);
@@ -954,6 +954,15 @@ VM step'leri tam ve deterministik sayılır. Görev başına bütçe [07-runtime
 3. `M` `number`, `duration` ya da `angle`'dır ve bütün `M` argument'lar aynı türdedir.
 4. `Ord` `number`, `length`, `duration`, `angle`, `time` ya da `text`'tir.
 5. `Key` bir `Ord`, `boolean` (önce false) ya da bir symbol tipidir (adla, code point sırasıyla). `Key?` da kabul edilir; `none` sona gelir.
+
+Aynı generic değişkeni sonraki argument genişletebilir. `concat`'ın önceki listesi record içerdi diye sonraki liste sadece o record type'ını almak zorunda değildir. N için number/angle genişlemesi de madde 2'nin kuralını izler:
+
+```dsn id=05-generic-prefix file=pages/joins.dsn
+page joins
+
+thing joins
+  state.derived: { $joined = concat([{ title: "row" }], [1]), $angle = min(5, 10deg) }
+```
 
 ### 14.4 Lambda'lar
 

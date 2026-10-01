@@ -188,3 +188,7 @@ Page'in bir root thing'i vardır, ama page o thing değildir. Bu komut seti norm
 - Bir şeyin bir thing'den oluşması, onun canvas'a eklenen bir thing gibi davranacağı anlamına gelmez.
 
 **Düzeltme.** "+ Page" artık 08'deki `create` gibi çalışıyor: page adıyla doğuyor, açılıyor ve hiçbir şey seçilmiyor. Page yaşam kuralına uymuyor ve açık bir komutla siliniyor. Page canvas'ın kendisi: seçilmiyor ve Layers'ta görünmüyor ([mvp.md](mvp.md), Pages panel).
+
+## 1 Ekim 2026 — Prefix binding'i kesin type sınırı saymak
+
+Generic çağrıda önceki argument'tan çıkan type, sonraki argument'ın kabul alanını belirlemiyordu. Normal checker'ın kabul ettiği record/number join ve number/angle genişlemesi değer kurucuda reddedildi. Sonraki argument alanını ve özel tercih tanığını ayır; kabulü gerçek bütün-prefix solver'ıyla kanıtla. Aynı testler eski kaynakta derlenip assertion ile kırılmalıdır.

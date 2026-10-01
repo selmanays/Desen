@@ -79,6 +79,11 @@ pub(super) fn argument_hole(parameters: &crate::check::CallParameters, context: 
         }
     }
     let mut result_hints = context.result_hints.clone();
+    for hint in &parameters.argument_hints {
+        if !result_hints.contains(hint) {
+            result_hints.push(hint.clone());
+        }
+    }
     if context.ty != Type::Any && !result_hints.contains(&context.ty) {
         result_hints.push(context.ty.clone());
     }

@@ -2470,3 +2470,61 @@ fn an_open_call_keeps_searching_its_unwritten_arguments() {
         ));
     });
 }
+
+#[test]
+fn later_generic_arguments_can_join_the_authored_prefix_type() {
+    let (editor, draft, mut context) = fixture();
+    context.ty = Type::Any;
+    context.whole = false;
+    let first = Value::list(vec![record([("title".into(), Value::Text("row".into()))])]);
+    let second = Value::list(vec![Value::Number(1.0)]);
+    let target = Callable::Function("concat".into());
+    let whole = target.value(vec![first.clone(), second.clone()]);
+    crate::check::with_editor_context(editor.document(), |types| {
+        assert!(
+            expression_valid(&draft, types, &whole, &context, &EditorScope::default()),
+            "the real signature solver accepts the generic join"
+        );
+        let params = parameters(&draft, types, &EditorScope::default(), &target, &[first]);
+        let next = argument_hole(&params, &context).unwrap();
+        assert!(
+            expression_valid(&draft, types, &second, &next, &EditorScope::default()),
+            "the next argument cannot be restricted to the prefix's record type"
+        );
+    });
+}
+
+#[test]
+fn a_later_numeric_argument_can_widen_number_to_an_angle() {
+    let (editor, draft, mut context) = fixture();
+    context.ty = Type::Any;
+    context.whole = false;
+    let target = Callable::Function("min".into());
+    let first = Value::Number(5.0);
+    let second = Value::Angle(10.0);
+    let whole = target.value(vec![first.clone(), second.clone()]);
+    crate::check::with_editor_context(editor.document(), |types| {
+        assert!(expression_valid(&draft, types, &whole, &context, &EditorScope::default()));
+        let params = parameters(&draft, types, &EditorScope::default(), &target, &[first]);
+        let next = argument_hole(&params, &context).unwrap();
+        assert!(
+            expression_valid(&draft, types, &second, &next, &EditorScope::default()),
+            "N's current number binding can become an angle"
+        );
+    });
+}
+
+#[test]
+fn a_numeric_m_parameter_keeps_its_bound_duration_domain() {
+    let (editor, draft, mut context) = fixture();
+    context.ty = Type::Any;
+    context.whole = false;
+    let target = Callable::Function("mod".into());
+    crate::check::with_editor_context(editor.document(), |types| {
+        let params = parameters(&draft, types, &EditorScope::default(), &target, &[Value::Duration(2000.0)]);
+        let next = argument_hole(&params, &context).unwrap();
+        assert!(expression_valid(&draft, types, &Value::Duration(1000.0), &next, &EditorScope::default()));
+        assert!(!expression_valid(&draft, types, &Value::Angle(10.0), &next, &EditorScope::default()));
+        assert!(!expression_valid(&draft, types, &Value::Number(1.0), &next, &EditorScope::default()));
+    });
+}

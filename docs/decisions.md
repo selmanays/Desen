@@ -45,6 +45,8 @@ Adım adım akışlar: [flows.md](flows.md).
 
 ## Ayrı karar gerekçeleri
 
+- [Generic argument kabul alanı](decisions/generic-argument-domains.md): prefix binding'ini tercih tanığından ayırmak ve numeric genişlemeyi gerçek binder ile izlemek.
+
 - [Tamamlanmış ifadenin gerçek tanığı](decisions/completed-expression-witnesses.md): aynı checker kontrolünü koruyarak tamamlanmış operandları yeniden aramamak.
 
 - [Text codec tamamlanabilirliği](decisions/parse-codec-witnesses.md): gerçek codec tanıkları ve uygulanmamış literal formatın sabit hesaplama sınırı.

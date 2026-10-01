@@ -4,6 +4,11 @@ MVP'nin inşası sırasında yapılanların kısa kaydı. En yeni kayıt en üst
 
 ## 2026-10-01
 
+**10:22 — Sonraki generic argument'ın gerçek kabul alanı (çalışma dalı).**
+- Önceki T/U/K binding'i sonraki argument için kesin type sınırı olmaz; bound shape özel hint olarak kalır. N/M seçenekleri mevcut binder'ı kullanır; M ve tree N/R sınırları korunur. Bütün gerçek prefix ve tamamlanan satır aynı solver/checker yolundan geçer.
+- Final 81 özel kontrol 0,70 sn, 10 public çağrı 26,73 sn, yeni normatif örnek dahil gerçek checker 0,08 sn ve clippy 24,27 sn geçti. Birebir test dosyası tam `746c4cf` ürününde derlendi: 79 geçti, iki yeni assertion kırıldı. 657 arşiv dosyasında test dışında fark yoktur; fmt/diff ve generator eşitliği temiz. İlk clippy çalışmasında geçici harness kaydı eksikti; kayıt geri konup final clippy geçti.
+- Sekiz hata türünde bağımsız `callable_port_review`: final kaynak PASS. Kanıt: `generic-domains/`; [karar](decisions/generic-argument-domains.md). 05 §5.1, §14.3 örneği ve 08 §8.6 madde 10 birlikte açıklaştırıldı; sonraki incelemede genel cümle M'nin sabit kalan türünü dışlayacak şekilde daraltıldı. Open tanılaması 203,47 sn sonra somut computed receiver seçimi eksikliği bildirdi; kabul değildir. Tam replay, toplu kapı, hız, canlı shell ve insan kabulü açık.
+
 **09:47 — Tamamlanmış ifadenin gerçek tanığını kullanmak (çalışma dalı).**
 - Tamamlanmış Call/Text/Index/Unary/Binary aynı güncel checker context/scope ile doğrulanır; operandları yeniden aranmadan mevcut devamına verilir. Açık parçalar, Record/Control/Repeat ve public seçenekler korunur. Ölçülmüş yararı olmayan önceki sıralama denemesi geri alındı.
 - Final 78 özel kontrol geçti; aynı test dosyası tam `9ffb806` ürününde derlendi: 77 geçti, yeni işlem sayısı assertion'ı kırıldı (üç yerine bir ziyaret). 656 arşiv dosyasında test dışında fark yoktur. 10 public çağrı 7,86 sn, normatif örnekler 0,08 sn ve clippy 26,51 sn geçti; fmt/diff ve generator eşitliği temiz.

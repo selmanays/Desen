@@ -18,6 +18,9 @@ use crate::value::Value;
 #[derive(Debug, Default)]
 pub(crate) struct CallParameters {
     pub next: Vec<SigType>,
+    /// Prefix-bound argument shapes guide private witnesses without
+    /// restricting generic variables that later arguments can rebind.
+    pub argument_hints: Vec<Type>,
     pub input_formats: Vec<crate::value::TextFormat>,
     pub constant_arguments: bool,
     pub results: Vec<Type>,
@@ -737,8 +740,22 @@ impl<'a> Checker<'a> {
                         out.input_formats.push(*format);
                     }
                 }
+                if let SigType::Plain(template) = &param.ty {
+                    let bound = subst(template, &vars);
+                    for candidate in self.argument_variants(template, &vars) {
+                        let ty = subst(template, &candidate);
+                        if ty != bound && !out.argument_hints.contains(&bound) {
+                            out.argument_hints.push(bound.clone());
+                        }
+                        let ty = SigType::Plain(ty);
+                        if !out.next.contains(&ty) {
+                            out.next.push(ty);
+                        }
+                    }
+                    continue;
+                }
                 let ty = match &param.ty {
-                    SigType::Plain(ty) => SigType::Plain(subst(ty, &vars)),
+                    SigType::Plain(_) => unreachable!("plain parameters are handled above"),
                     SigType::Lit(name) => SigType::Lit(name.clone()),
                     SigType::Func { param, result, optional } => SigType::Func {
                         param: subst(param, &vars),
@@ -758,6 +775,43 @@ impl<'a> Checker<'a> {
         }
         out.result_stable = stable && out.results.len() == 1;
         out
+    }
+
+    // T/U/K join all non-lambda arguments, so an earlier bound is a
+    // preferred input shape, not a constraint on the next argument.
+    // Numeric domains reuse the actual binder: N can widen number to
+    // length/angle, while M keeps its already-bound kind.
+    fn argument_variants(&mut self, template: &Type, vars: &Vars) -> Vec<Vars> {
+        let mut names = Vec::new();
+        collect_vars(template, &mut names);
+        let mut input = vars.clone();
+        for name in ["T", "U", "K"] {
+            input.map.remove(name);
+        }
+        let mut variants = vec![input];
+        for name in ["N", "M"] {
+            if !names.contains(&name) {
+                continue;
+            }
+            let Some(members) = numeric_variable_members(name, vars.tree) else { continue };
+            let parameter = Type::Named(crate::types::TypeName::engine(name));
+            let allowed: Vec<_> = members
+                .iter()
+                .filter(|ty| self.bind(&parameter, ty, &mut vars.clone(), 0))
+                .cloned()
+                .collect();
+            variants = variants
+                .into_iter()
+                .flat_map(|input| {
+                    allowed.iter().map(move |ty| {
+                        let mut next = input.clone();
+                        next.map.insert(name.to_string(), ty.clone());
+                        next
+                    })
+                })
+                .collect();
+        }
+        variants
     }
 
     /// Checks a lambda with parameter types; returns its body's type.
