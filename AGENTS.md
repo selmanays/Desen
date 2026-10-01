@@ -65,7 +65,7 @@ Before merging anything, check it against the mistakes already made (details in 
 
 ## Checks
 
-- Gate: `sh scripts/check.sh` (about 6 minutes on the Mac; the rebuild tests run in release on their own line).
+- Gate: `sh scripts/check.sh` (about 6 minutes on the Mac before the typed replay; the typed replay and the rebuild tests run in release on their own lines and take longer: in a 4-core Linux container the replay took 35 minutes and the three rebuild proofs 11). `DESEN_REPLAY_FROM=N` resumes the typed replay at act N.
 - Timing budgets, in release: `cargo test --release -p desen-shell-web --test playground <name> -- --ignored --nocapture` for `playground_switch_times` (≤ 16 ms), `playground_commit_times` (≤ 50 ms) and `playground_times` (reopening the playground ≤ 100 ms). Record current measurements in `docs/build-log.md`; never loosen these budgets.
 - macOS app: `cargo run --release -p desen-shell-macos -- --package playground.desen`.
 

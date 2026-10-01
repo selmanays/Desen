@@ -16,11 +16,23 @@ Codex dalında her ham seçim, "değer bununla tamamlanabilir mi" diye derinleş
 
 ## Kaybedilen
 
-"Sunulan her seçenek tamamlanabilir" garantisi (08 §8.6 madde 4'ün eski hâli). Yerine çıkmazlar sayılır: `crates/desen-core/tests/value_dead_ends.rs` on iki gerçek satırda 100'er rastgele yürüyüşle çıkmazı sayar ve bitirilen her değerin global geçerli olduğunu doğrular. Ölçülen: 1200 yürüyüşün yaklaşık yüzde 14'ü çıkmazda bitti; çıkmazların çoğu üç yerden çıkar: bir member yolunda hiçbir yaprağı uymayan gruba inmek, uygun işlevi olmayan `<call>`, ve tür olarak uyuşmayan operand çiftleri. Rastgele yürüyüş amaçsız dolaşır; gerçek akışlarda (Tasks'ın 21 satırı, MVP 1'in 905 adımı) çıkmaz oluşmadı.
+"Sunulan her seçenek tamamlanabilir" garantisi (08 §8.6 madde 4'ün eski hâli). Yerine çıkmazlar sayılır: `crates/desen-core/tests/value_dead_ends.rs` on iki gerçek satırda 100'er rastgele yürüyüşle çıkmazı sayar ve bitirilen her değerin global geçerli olduğunu doğrular. Ölçülen: 1200 yürüyüşün 167'si (yüzde 13,9) çıkmazda bitti, 547'si değer yazdı, 486'sı derinlik sınırını aştı. Çıkmazların 115'i bir member yolunda hiçbir yaprağı uymayan gruba inmekten, 10'u değeri tamamlamayan bir "bitir"den, 42'si tür olarak uyuşmayan operand ya da değer çiftlerinden çıktı. Rastgele yürüyüş amaçsız dolaşır; gerçek akışlarda çıkmaz oluşmadı: Tasks'ın 21 satırı ve MVP 1'in 905 adımı seçimle kuruldu. Açık iş: member yolu çıkmazını, gruba inmeden önce altında uyan bir yaprak olup olmadığına bakarak azaltmak.
 
 ## Ölçüm
 
-Rakamlar build log'daki aşama kaydındadır.
+Aynı konteynerde (4 çekirdek; kurucunun Mac'inden yavaş), release test ikilileriyle, `main`, Codex başı ve bu dal dönüşümlü 5 turda ölçüldü (medyan, ms):
+
+| | main | Codex başı | bu dal |
+|---|---|---|---|
+| seçim geçişi (bütçe ≤ 16) | 21,8 | 13,6 | 13,4 |
+| commit (≤ 50) | 112,7 | 96,3 | 88,8 |
+| playground'ı yeniden açma (≤ 100) | 59,4 | 57,2 | 52,4 |
+
+Mutlak sayılar Mac'te ayrıca ölçülür; burada yalnız aynı koşulda göreli karşılaştırma vardır. Bütçeler gevşetilmedi.
+
+- 908 adımlık yeniden oynatma release'de geçti: test süresi 35 dk, 13 752 soru, 349 literal giriş, 446 ad, 0 kod girişi; soru başına ortalama 146 ms (büyüyen playground belgesinde, konteynerde). Küçük belgede ortalama 2,1 ms'dir (`value_dead_ends`, 15 275 soru).
+- `cargo test --workspace` 7 dk sürdü; Codex başında aynı adım 53 dk sürüyordu. `cargo test -p desen-core --lib` 52 sn.
+- Çıktı özgün playground'a eşittir; tek fark, editörün yazmadığı üç gereksiz `state.local` tipidir (08 §8.10 madde 3).
 
 ## Spec
 

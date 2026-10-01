@@ -2,6 +2,17 @@
 
 MVP'nin inşası sırasında yapılanların kısa kaydı. En yeni kayıt en üsttedir.
 
+## 2026-10-02
+
+**01:40 — Hızlı seçenek denetimi, kurucu ilkelerinin geri alınması ve 908 adımlık yeniden oynatma (çalışma dalı).**
+- Kurucunun Codex dönemi röntgenini okuyunca yazdığı söz üzerine ("tüm bulgularını önerilerini uygula … vizyonumuzu ve hedefimizi koruyan, performansı bozulmamış MVP2") dal Codex başından (`d5ca4c4`) kuruldu. `AGENTS.md`'ye kurucu ilkeleri geri yazıldı; kurucunun vermediği "ilkeler çatışırsa kendin karar ver" kuralı çıkarıldı ([soru](founder-questions.md), [ders](lessons.md)).
+- Her ham seçimi sınayan sınırsız tamamlanabilirlik araması, checker'daki üç prob bayrağı, 84 iç test ve 11 karar belgesi silindi (Codex başına göre −6,4 bin, +1,7 bin satır). Yerine hızlı tür ve yapı denetimi geldi ([karar](decisions/quick-option-check.md); 08 §8.6 madde 4). Çıkmaz mümkündür ve sayılır: 12 gerçek satırda 1200 rastgele yürüyüşün 167'si (yüzde 13,9) çıkmazda bitti, bitirilen her değer global geçerli. Numaralı konsolda `b`, deneme editöründe `Back` bir adım geri alır; `Cancel` taslağı iptal eder.
+- 908 adımlık MVP 1 yeniden oynatması (905 geçerli adım, 3 tipli ret) seçeneklerle sonuna kadar geçti (release, test süresi 35 dk, 13 752 soru, 349 literal giriş, 446 ad, 0 kod girişi) ve çıkan package özgün playground'a eşit (editörün yazmadığı üç gereksiz `state.local` tipi hariç, 08 §8.10 madde 3). Oynatmanın bulduğu üç boşluk giderildi, her biri öncekinde kırılan bir testle korunur: `structure.example` örneğinin adı (`thing`) sembol sayılıp D1005 alıyordu, kardeş dalın `let` adı çakışma sayılıyordu, noktalı bir record key'i (`geometry.position`) ad olarak reddediliyordu. Test yardımcılarının eksikleri de giderildi; `DESEN_REPLAY_FROM=N` uzun oynatmada başarısız adıma bir dakikada ulaştırır.
+- Hız (aynı konteyner, 5 tur dönüşümlü, medyan, ms): seçim geçişi main 21,8, Codex başı 13,6, bu dal 13,4; commit 112,7 / 96,3 / 88,8; playground'ı yeniden açma 59,4 / 57,2 / 52,4. Konteyner kurucunun Mac'inden yavaştır; mutlak bütçe (16 / 50 / 100 ms) Mac'te ayrıca ölçülür, bütçeler gevşetilmedi.
+- Kapı (konteynerde): fmt, clippy `-D warnings`, `cargo test --workspace` (1822 geçti, 1 kırık: root olarak çalışırken macOS izin testi), wasm derlemesi, `cargo check -p desen-shell-macos --target wasm32-unknown-unknown`, altı node paketi, arşiv denetimi, üç UI yeniden kurma kanıtı (release, 642 sn) ve 908 adımlık yeniden oynatma geçti. Python 3.11'de iki üreteç denetimi (`gen_normalization`, `gen_math`) ve macOS izin testi `main`'de de aynı biçimde kırılır; ortam farkıdır. Eski kapıdaki 53 dakikalık test adımı 7 dakikaya indi.
+- Canlı web: son wasm ile başsız Chromium'da deneme editörü (yeni proje, değer kurma, `Back`, `Cancel`, geçersiz literalin reddi, `Apply value`) ve playground (şablon açma, katman seçimi, Properties) çalıştı; konsolda hata yok. macOS penceresi bu Linux ortamında açılamaz; kurucunun Mac'inde elle denenir.
+- Açık: H0 ve H4 insan kabulü; member yolunda uyan yaprağı olmayan gruba inmek çıkmazların büyük kısmıdır (115/167), önceden elemek ayrı iş; normatif checker'daki editör yardımcıları ([karar](decisions/quick-option-check.md)). Dalın `main`'e girmesi kurucunun elle denemesine ve açık onayına bağlıdır.
+
 ## 2026-10-01
 
 **13:57 — Somut container tanığının arama sırası (çalışma dalı).**
