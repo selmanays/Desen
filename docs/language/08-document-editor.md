@@ -837,6 +837,8 @@ Her komut parametresinin değeri, engine'in o anki belgeden ve `data.schema`'dan
     - aynı değerde önce kurulan ve bu record'la join'lenecek record'ların (önceki `match` kolları, koşulun öbür dalı, önceki list item'ları) bu record'da henüz olmayan alan adları, yazıldıkları sırayla;
     - engine'in adı `field-<n>` (§8.7);
     - text model'in ürettiği bir ad.
+
+    Yazılan ad noktalı da olabilir: `geometry.position` tek bir record key'idir ([01-syntax](01-syntax.md) §7.13). Beklenen type'ı `map` olan bir record'un key'leri ise serbest text'tir.
 12. **Serbest girişin tamamlanması.** Serbest bir giriş seçeneği (`<text>`, `<number>` … `<name>`, §8.5) girilen metinle tamamlanır. Metin girişin türüne göre okunur. Çıkan komut seçeneklerin ölçütüne tabidir (§8.4 madde 3 ve 7): belgeyi değiştirir, yeni hata eklemez ve var olan her `@name`'in adlandırdığı thing'i korur. Bunları karşılamayan metin reddedilir ve belge değişmez; nedeni gösterilir.
 
 ### 8.6.1 Seçenek ve taslak değerleri

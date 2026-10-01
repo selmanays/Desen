@@ -60,9 +60,9 @@ pub use crate::eval::diagnostic_value;
 pub(crate) use editor::EDITOR_MODELS;
 pub(crate) use editor::{
     EditorContext, EditorDeclaration, EditorInvocation, EditorMember, EditorRead, EditorScope,
-    editor_call_parameters, editor_call_valid, editor_emissions, editor_filter_type,
+    editor_call_parameters, editor_call_valid, editor_emissions, editor_expression_valid, editor_filter_type,
     editor_function_may_result, editor_index_types, editor_infer, editor_interpolation_type,
-    editor_invocations, editor_key_names, editor_lambda_names, editor_line_allowed,
+    editor_invocations, editor_key_names, editor_lambda_names, editor_line_allowed, editor_local_taken,
     editor_local_type_allowed, editor_lvalue_type, editor_open_read_member, editor_patterns_fit,
     editor_read_members, editor_read_roots, editor_reads_for, editor_reload_sources, editor_repeat_key_type,
     editor_repeat_source, editor_repeat_source_type, editor_request_results, editor_write_targets,

@@ -117,6 +117,61 @@ fn unconstrained_record_fields_and_list_items_reuse_joined_field_names() {
 }
 
 #[test]
+fn an_unconstrained_record_takes_a_dotted_name_as_one_key() {
+    let editor = editor();
+    let mut draft = editor.begin_value(&line(&["home"], "state.derived")).unwrap();
+    for label in ["<declarations>", "add entry"] {
+        draft = choose(&editor, &draft, label);
+    }
+    draft = input(&editor, &draft, "<name>", "bag");
+    for label in ["<inferred type>", "<record>", "add field"] {
+        draft = choose(&editor, &draft, label);
+    }
+    draft = input(&editor, &draft, "<name>", "geometry.position");
+    draft = input(&editor, &draft, "<text>", "relative");
+    draft = choose(&editor, &draft, "add field");
+    let choices = editor.options(&Query::ValuePart(draft.clone()));
+    let Pick::Input(key) = &choices.iter().find(|c| c.label == "<name>").unwrap().pick else { panic!() };
+    for refused in ["geometry..position", ".position", "geometry.", "geometry.position"] {
+        assert!(editor.complete_value_input(&draft, key, refused).is_err(), "`{refused}` is not a new key");
+    }
+    draft = input(&editor, &draft, "<name>", "size.width");
+    draft = input(&editor, &draft, "<number>", "100");
+    for label in ["finish", "finish"] {
+        draft = choose(&editor, &draft, label);
+    }
+    finish(&editor, &draft, "{ $bag = { geometry.position: \"relative\", size.width: 100 } }");
+}
+
+#[test]
+fn an_example_named_like_a_type_is_judged_by_its_line_not_as_a_symbol() {
+    let files = [
+        (
+            "package.dsn".into(),
+            b"desen 1\n\npackage test/example-names\n  version: \"0.0.0\"\n  engine: \"1.0\"\n".to_vec(),
+        ),
+        ("pages/home.dsn".into(), b"page home\n\nthing home\n".to_vec()),
+        ("templates/panel.dsn".into(), b"thing panel\n  structure.template: true\n".to_vec()),
+    ];
+    let (package, diagnostics) = parse_package(&files);
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    let editor = Editor::new(&package.unwrap());
+    let line = LineRef::new(
+        &ThingRef { page: Page::template("panel"), path: vec!["panel".into()] },
+        "structure.example",
+    );
+    let mut draft = editor.begin_value(&line).unwrap();
+    for label in ["<list>", "add item", "<record>", "name", "<symbol>"] {
+        draft = choose(&editor, &draft, label);
+    }
+    draft = input(&editor, &draft, "<name>", "thing");
+    for label in ["finish", "finish"] {
+        draft = choose(&editor, &draft, label);
+    }
+    finish(&editor, &draft, "[{ name: thing }]");
+}
+
+#[test]
 fn conditional_record_names_are_choices_without_forcing_the_prior_field_value() {
     let editor = editor();
     let mut draft = editor.begin_value(&line(&["home"], "state.derived")).unwrap();

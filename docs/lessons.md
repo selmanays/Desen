@@ -2,6 +2,12 @@
 
 Yaptığım hatalardan çıkan dersler: neyi neden yanlış anladığım ve doğrusunu söyleyen kaynak. En yeni ders en üsttedir.
 
+## 2026-10-01 — Hızlı denetim genel kuralı, konumun kendi kuralının yerine kullandı
+
+**Ne oldu.** Seçenek denetimine eklenen "tamamlanan ifade tek başına hatasız mı" kuralı değeri genel ifade checker'ıyla yargılıyordu ve ad çakışmasını "bu taslakta var mı" diye soruyordu. Üç yerde yanlış hüküm verdi: `structure.example` örneğinin adı (`thing`) sembol gibi okunup D1005 aldı; kardeş dalın aynı adlı `let`'i görünmediği hâlde çakışma sayıldı; noktalı bir record key'i (`geometry.position`) ad olarak kabul edilmedi. 908 adımlık yeniden oynatma bunları 452., 666. ve 493. adımlarda yakaladı.
+
+**Ders.** Hızlı denetim yalnız checker'ın o konumda gerçekten uyguladığı kuralı sorar: anahtarın kendi kuralı varsa (`structure.example`) onu yargılatmaz ya da kendi kuralına bırakır, ad çakışması "görünür mü" sorusudur (D1001), ve serbest girişin kabul ettiği metin dilin kabul ettiği metinle aynıdır (01 §7.13). Gerçek tasarımın bütün adımlarıyla oynatma bu tür boşlukların tek kanıtıdır; kısa testler bunları göstermedi.
+
 ## 2026-10-01 — Seçenek denetimi için sınırsız arama kuruldu
 
 **Ne oldu.** Her ham seçim, "bu seçimle değer tamamlanabilir mi" diye derinleşen bir tanık aramasından geçiyordu. Her yeni uç durum yeni bir tanık, yeni bir checker bayrağı ve yeni bir karar dosyası getirdi; arama büyüdü ve 908 adımlık yeniden oynatmayı 75. adımda durdurdu. Normatif checker'a yalnız editörün kullandığı "prob" bayrakları girdi. Dokuz ders ve 11 karar bu makinenin kendi yamalarını anlatıyordu.

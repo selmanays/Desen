@@ -105,7 +105,7 @@ impl Repeat {
 
     pub(super) fn name_sample(&self, draft: &ValueDraft) -> Pick {
         let prefix = if self.naming == Some(Alias::Index) { "index" } else { "item" };
-        let name = if self.item.is_none() && self.index.is_none() {
+        let name = if self.item.is_none() && self.index.is_none() && !name_taken(draft, prefix) {
             prefix.to_string()
         } else {
             // A new alias repeats neither alias already written, the one it replaces included.

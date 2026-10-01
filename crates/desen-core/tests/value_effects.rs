@@ -141,6 +141,45 @@ fn let_names_use_the_subtree_inventory_and_reject_invalid_or_visible_names() {
 }
 
 #[test]
+fn sibling_branches_may_reuse_a_local_name_but_a_later_item_of_its_list_may_not() {
+    let editor = editor();
+    let draft = steps(
+        &editor,
+        "interaction.pointer.click",
+        &[
+            ("<if>", None),
+            ("true", None),
+            ("<list>", None),
+            ("add item", None),
+            ("<let>", None),
+            ("<name>", Some("note")),
+            ("$count", None),
+            ("finish", None),
+            ("else", None),
+            ("<list>", None),
+            ("add item", None),
+            ("<let>", None),
+            ("<name>", Some("note")),
+            ("$count", None),
+            ("finish", None),
+            ("finish", None),
+        ],
+    );
+    finish(&editor, &draft, "if true then let $note = $count else let $note = $count");
+
+    let draft = steps(
+        &editor,
+        "interaction.pointer.click",
+        &[("<list>", None), ("add item", None), ("<let>", None), ("<name>", Some("note")), ("$count", None)],
+    );
+    let draft = step(&editor, &draft, "add item", None);
+    let draft = step(&editor, &draft, "<let>", None);
+    let choices = editor.options(&Query::ValuePart(draft.clone()));
+    let Pick::Input(input) = &choices.iter().find(|c| c.label == "<name>").unwrap().pick else { panic!() };
+    assert!(editor.complete_value_input(&draft, input, "note").is_err(), "a visible local is not redeclared");
+}
+
+#[test]
 fn a_nested_list_local_does_not_escape_into_the_following_outer_item() {
     let editor = editor();
     let draft = steps(

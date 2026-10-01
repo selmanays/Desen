@@ -52,6 +52,15 @@ impl EditorScope {
     pub fn push_match(&mut self, subject: MatchSubject, patterns: Vec<Value>, index: usize) {
         self.steps.push(EditorScopeStep::MatchArm { subject, patterns, index });
     }
+
+    /// The parameters of the innermost lambda the open hole is in.
+    #[cfg(test)]
+    pub(crate) fn innermost_parameters(&self) -> Option<Vec<Rc<str>>> {
+        self.steps.iter().rev().find_map(|step| match step {
+            EditorScopeStep::Locals(locals) => Some(locals.iter().map(|(name, _)| name.clone()).collect()),
+            _ => None,
+        })
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -720,6 +729,45 @@ pub(crate) fn editor_function_may_result(
             || *result != Type::None && crate::types::assignable(&result.non_optional(), ty, context)
             || test && result.is_optional()
     })
+}
+
+/// Whether a whole expression checks without an error where its context
+/// expects `expected`. A name the walk cannot place stays undecided, and so
+/// does a value the key judges by a rule of its own.
+pub(crate) fn editor_expression_valid(
+    context: &EditorContext<'_>,
+    identity: &str,
+    key: &str,
+    scope: &EditorScope,
+    value: &Value,
+    expected: Option<&Type>,
+) -> bool {
+    if super::members::judged_whole(key) {
+        return true;
+    }
+    in_scope(context, identity, Some(key), scope, |checker, cx, _, _| {
+        checker.out.clear();
+        checker.expr(value, expected, cx);
+        let valid = !checker.out.iter().any(crate::diag::Diagnostic::is_error);
+        checker.out.clear();
+        valid
+    })
+    .unwrap_or(true)
+}
+
+/// Whether a local named `name` cannot be declared at the hole of `scope`:
+/// it is already visible there (D1001) or is an alias name of `structure.each`
+/// (D1005). A name another branch of the draft declares stays free.
+pub(crate) fn editor_local_taken(
+    context: &EditorContext<'_>,
+    identity: &str,
+    key: &str,
+    scope: &EditorScope,
+    name: &str,
+) -> bool {
+    matches!(name, "item" | "index")
+        || in_scope(context, identity, Some(key), scope, |checker, cx, _, _| checker.visible(name, cx))
+            .unwrap_or(false)
 }
 
 /// Which of these patterns can match a value of the subject's type: the

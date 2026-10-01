@@ -108,6 +108,13 @@ pub(crate) fn event_name_allowed(name: &str) -> bool {
     name != "else"
 }
 
+/// Whether the checker judges a value of `key` by the key's own rule, not
+/// as an expression: an example names itself, where an expression would
+/// write a symbol (03 §6).
+pub(crate) fn judged_whole(key: &str) -> bool {
+    key == "structure.example"
+}
+
 pub(crate) fn has_variable(value: &Value) -> bool {
     match value {
         Value::Expr(node) => match &**node {

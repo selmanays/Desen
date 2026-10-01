@@ -127,6 +127,47 @@ pub(crate) fn var_names(tree: &ThingTree) -> BTreeSet<String> {
     taken
 }
 
+/// The variable names a new name at `path` could shadow or be shadowed by
+/// (D1001): what the thing's ancestors, the thing itself and the things it
+/// contains declare. Another branch of the tree cannot see the name. A line
+/// that is being replaced frees what it declared (`except`).
+pub(crate) fn var_names_around(tree: &ThingTree, path: &[String], except: &str) -> BTreeSet<String> {
+    let mut taken = BTreeSet::new();
+    for (id, here) in super::tree::preorder(tree) {
+        if !(here.starts_with(path) || path.starts_with(&here)) {
+            continue;
+        }
+        let Some(thing) = tree.get(id) else { continue };
+        let own = here == path;
+        // An ancestor passes down only what it declares; the action locals
+        // and lambda parameters of its own expressions stay inside them.
+        let above = !own && path.starts_with(&here);
+        let lines =
+            thing.properties.iter().filter(|(key, _)| !(own && key == except)).map(|(_, member)| member);
+        for member in lines.chain(thing.arguments.values()) {
+            if above {
+                declared_names_value(&member.value, &mut taken);
+            } else {
+                var_names_value(&member.value, &mut taken);
+            }
+        }
+    }
+    taken
+}
+
+/// The names a thing declares for the things below it: its declarations and
+/// its `structure.each` aliases.
+fn declared_names_value(value: &Value, taken: &mut BTreeSet<String>) {
+    use crate::syntax::node::Node;
+    super::refs::visit(value, &mut |node| match node {
+        Node::Declarations { entries } => taken.extend(entries.iter().map(|entry| entry.name.to_string())),
+        Node::Repeat { item, index, .. } => {
+            taken.extend(item.iter().chain(index.iter()).map(ToString::to_string))
+        }
+        _ => {}
+    });
+}
+
 pub(crate) fn var_names_value(value: &Value, taken: &mut BTreeSet<String>) {
     use crate::syntax::node::Node;
     super::refs::visit(value, &mut |node| match node {

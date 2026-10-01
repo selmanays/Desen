@@ -94,7 +94,7 @@ impl Effects {
     ) -> Result<(), Rejection> {
         match (&mut *self, pick) {
             (Self::LetName, Pick::Name(name))
-                if crate::syntax::lexer::is_var_name(name) && !name_taken(draft, name) =>
+                if crate::syntax::lexer::is_var_name(name) && !local_taken(draft, types, scope, name) =>
             {
                 *self = Self::Let {
                     name: name.as_str().into(),
@@ -121,6 +121,13 @@ impl Effects {
 
 fn refused() -> Rejection {
     Rejection::new("The choice does not fill this action part.")
+}
+
+/// Whether a `let` cannot take `name` here: the checker sees the name at this
+/// hole already (D1001, D1005). A `let` of another branch does not count.
+fn local_taken(draft: &ValueDraft, types: &EditorContext<'_>, scope: &EditorScope, name: &str) -> bool {
+    let line = &draft.state.line;
+    crate::check::editor_local_taken(types, &line.thing.identity(), &line.key, scope, name)
 }
 
 pub(super) fn form(form: ValueForm, context: &Hole) -> Option<Part> {

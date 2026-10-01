@@ -1,4 +1,5 @@
-//! Record names are authored choices; map keys remain literal text.
+//! Record names are authored choices, dotted names included (`geometry.position`
+//! is one key, 01 §7.13); map keys remain literal text.
 
 use super::*;
 
@@ -104,7 +105,9 @@ impl OpenRecord {
         let refused = || Rejection::new("The choice does not fill this record part.");
         if self.naming() {
             let name = match pick {
-                Pick::Name(name) if self.map || crate::syntax::lexer::is_name(name) => name.as_str(),
+                Pick::Name(name) if self.map || name.split('.').all(crate::syntax::lexer::is_name) => {
+                    name.as_str()
+                }
                 Pick::Value(Value::Text(name)) if self.map => name.as_ref(),
                 _ => return Err(refused()),
             };

@@ -1243,8 +1243,15 @@ fn viable(editor: &Editor, before: &ValueDraft, draft: &ValueDraft, types: &Edit
     if !completed.is_empty() {
         let scope = active_scope(&before.state.root, before);
         let line = &draft.state.line;
-        if completed.iter().any(|value| {
-            crate::check::editor_infer(types, &line.thing.identity(), &line.key, &scope, value).is_none()
+        if completed.iter().any(|(value, expected)| {
+            !crate::check::editor_expression_valid(
+                types,
+                &line.thing.identity(),
+                &line.key,
+                &scope,
+                value,
+                expected.as_ref(),
+            )
         }) {
             return false;
         }
@@ -1296,9 +1303,25 @@ fn viable(editor: &Editor, before: &ValueDraft, draft: &ValueDraft, types: &Edit
     true
 }
 
+/// The type a part's context expects of it, when the context names one.
+fn expectation(part: &Part) -> Option<Type> {
+    let expected = match part {
+        Part::Unary { context, .. }
+        | Part::Binary { context, .. }
+        | Part::Index { context, .. }
+        | Part::Call { context, .. }
+        | Part::Text { context, .. }
+        | Part::Record { context, .. } => context.ty.clone(),
+        Part::List { item, .. } if item.ty != Type::Any => Type::list(item.ty.clone()),
+        _ => return None,
+    };
+    (expected != Type::Any && expected != Type::Action && expected != Type::Never).then_some(expected)
+}
+
 /// The outermost expression parts that `after` completes and `before` left
-/// open. Each is a whole expression the checker can judge on its own.
-fn completed_expressions(before: &Part, after: &Part, out: &mut Vec<Value>) {
+/// open, each with the type its context expects. Each is a whole expression
+/// the checker can judge on its own.
+fn completed_expressions(before: &Part, after: &Part, out: &mut Vec<(Value, Option<Type>)>) {
     let expression = match after {
         Part::Control(control) => matches!(**control, Control::Match { .. }),
         Part::Unary { .. }
@@ -1312,7 +1335,7 @@ fn completed_expressions(before: &Part, after: &Part, out: &mut Vec<Value>) {
         _ => false,
     };
     if expression && after.complete() && !before.complete() {
-        out.push(after.value());
+        out.push((after.value(), expectation(after)));
         return;
     }
     let pairs: Vec<(&Part, &Part)> = match (before, after) {
@@ -1386,11 +1409,13 @@ fn call_viable(
         )
 }
 
-/// Whether `name` is already a variable name in the line's definition
-/// subtree or in the draft itself (08 §8.7): a new name never reuses one.
+/// Whether `name` is already a variable name that a new one at this line
+/// would shadow or be shadowed by, or one of the draft itself (D1001). Names
+/// of another branch of the tree do not count.
 fn name_taken(draft: &ValueDraft, name: &str) -> bool {
-    let mut taken = super::tree::tree(&draft.state.baseline, &draft.state.line.thing)
-        .map(super::names::var_names)
+    let line = &draft.state.line;
+    let mut taken = super::tree::tree(&draft.state.baseline, &line.thing)
+        .map(|tree| super::names::var_names_around(tree, &line.thing.path, &line.key))
         .unwrap_or_default();
     super::names::var_names_value(&draft.value(), &mut taken);
     taken.contains(name)
@@ -1671,6 +1696,15 @@ fn initial_scope(draft: &ValueDraft) -> EditorScope {
             _ => None,
         },
         ..EditorScope::default()
+    }
+}
+
+#[cfg(test)]
+impl ValueDraft {
+    /// The parameters the editor gave the lambda whose body is open. A read
+    /// receiver keeps its parts out of `value`, so a replay asks for them.
+    pub(crate) fn open_lambda_parameters(&self) -> Option<Vec<Rc<str>>> {
+        active_scope(&self.state.root, self).innermost_parameters()
     }
 }
 
