@@ -7,7 +7,7 @@
 use super::editor_replay::*;
 use crate::editor::KeyDraft;
 use crate::editor::{Callable, MatchPatternForm, Target, ValueForm};
-use crate::syntax::node::{MatchSubject, NameOrHole, Node, expr};
+use crate::syntax::node::{DeclEntry, MatchSubject, NameOrHole, Node, expr};
 use crate::syntax::parse_value;
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -783,6 +783,29 @@ fn apply_directly(
     session.run(command);
 }
 
+/// The editor writes no `state.local` type that equals the type of its
+/// default's literal (08 §8.10 item 3), so a design that spells one out is
+/// compared without it.
+fn without_default_types(value: &Value) -> Value {
+    let Some(Node::Declarations { entries }) = value.as_node() else { return value.clone() };
+    let entries = entries
+        .iter()
+        .map(|entry| {
+            let redundant = match (&entry.ty, &entry.value) {
+                (Some(ty), Some(default)) => {
+                    crate::types::lower::lower_param(ty, crate::types::lower::NameContext::Package)
+                        .ok()
+                        .map(|parameter| parameter.ty)
+                        == crate::check::scalar_literal_type(default)
+                }
+                _ => false,
+            };
+            DeclEntry { ty: if redundant { None } else { entry.ty.clone() }, ..entry.clone() }
+        })
+        .collect();
+    expr(Node::Declarations { entries })
+}
+
 fn alpha(value: &Value) -> Value {
     scoped(value, &[], &mut Some(0))
 }
@@ -798,10 +821,16 @@ fn alpha_package(package: &Package) -> Package {
     notes::strip_notes(&mut package);
     fn tree(tree: &mut ThingTree) {
         for thing in &mut tree.things {
-            for member in
-                thing.properties.iter_mut().map(|(_, member)| member).chain(thing.arguments.values_mut())
+            for (key, member) in thing
+                .properties
+                .iter_mut()
+                .map(|(key, member)| (key.as_str(), member))
+                .chain(thing.arguments.iter_mut().map(|(key, member)| (key.as_str(), member)))
             {
                 member.value = alpha(&member.value);
+                if key == "state.local" {
+                    member.value = without_default_types(&member.value);
+                }
             }
         }
     }
