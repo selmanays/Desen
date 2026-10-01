@@ -4,6 +4,11 @@ MVP'nin inşası sırasında yapılanların kısa kaydı. En yeni kayıt en üst
 
 ## 2026-10-01
 
+**09:03 — Ayrı MVP2 insan denemesi ve contract başlangıcı (çalışma dalı).**
+- H0/H4 denemeleri ayrı listede, bütün işaretler boş. Boş proje smoke'u Tasks kabulünden ayrıldı; ekran rolü ve entry açık adımlar. İki binding, tek port ve editor/designed geçiş komutları somutlaştırıldı. MVP1 insan işaretleri değişmedi.
+- `trials/tasks/seed.desen` mevcut Tasks contract'ını byte byte korur; manifestten yalnız entry çıkarıldı. Page/Thing/davranış yoktur. Güncel CLI checker geçti; canonical format uygulandı. Yeni artifact mevcut API'yi kullanır, yeni engine regresyonu veya insan kabulü değildir.
+- Sekiz hata türünde bağımsız `product_docs`: final PASS, kaynak incelemesi. Kanıt: `human-plan/`. Tam replay, toplu kapı ve güncel canlı shell kabulü bekler.
+
 **08:51 — Koşulun gerçek gramer prefix'i (çalışma dalı).**
 - Koşulun test ve olumlu kol tanıkları yerleştirildikten sonra mevcut quote denetimi çalışır; onarılamayan interpolation quote'u sonraki kolu aratmaz. Gerçek AST, normalleşme, tür/scope ve interpolation dışındaki literal metin korunur. İlk sayı property fixture'ı doğru içerik metni fixture'ıyla düzeltildi.
 - Final 75 özel kontrol 0,59 sn, 13 public control/action 18,68 sn, normatif örnekler 0,08 sn geçti. Aynı final test dosyası tam `19ca9ec` ürününde derlendi: 74 kontrol geçti, yeni assertion kırıldı (0,60 sn; yedi yerine üç tanık). 653 arşiv dosyasında test dışı fark yoktur. Core all-target clippy, fmt/diff ve generator eşitlikleri temiz.
