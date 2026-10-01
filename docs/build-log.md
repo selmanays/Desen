@@ -4,6 +4,11 @@ MVP'nin inşası sırasında yapılanların kısa kaydı. En yeni kayıt en üst
 
 ## 2026-10-01
 
+**13:57 — Somut container tanığının arama sırası (çalışma dalı).**
+- Sonlu record/map/list tanığı, aynı checker ve tür döngüsü işaretiyle derin member gezinmesinden önce denenir. Read/lambda/call devamları, `any` hint'leri ve public seçenekler korunur. Dil kuralı değişmedi; [karar](decisions/typed-container-witness-order.md).
+- Final 84 özel kontrol 1,05 sn geçti. Birebir test dosyası tam `f776b2b` ürününde derlendi: 83 geçti, yeni assertion beş yerine en çok dört gramer ziyareti beklediği için kırıldı (1,03 sn). Core all-target clippy 26,12 sn geçti; fmt/diff temiz. 662 arşiv dosyası test değişmeden önce byte eşit doğrulandı. İlk test aynı-tip okumayı kabul edip tabanda iki ziyaret bulduğu için değiştirilmiştir; bu ilk sonuç hız kanıtı değildir.
+- Bağımsız `callable_port_review`: final kaynak/test sekiz hata türünde PASS; test/build çalıştırmadı. Kanıt: `structural-order/`. Önceki tam replay 75/908'e ulaştı ve 25 dakikayı aşınca yeni kodu derlemek için durduruldu; kabul sayılmadı. Yeni tam replay, toplu kapı, release ölçümleri, güncel canlı shell ve insan kabulü açık.
+
 **13:06 — Hesaplanmış receiver ve açık member adı (çalışma dalı).**
 - İndeks, çağrı ve record receiver’ları aynı typed kurucudan mevcut member navigasyonuna gider. Map/any alan adları NAME girişidir; keyword alanları korunur. Bind için aynı `$` kökü ve bildirilen hücre tipi denetlenir. Özel record adayları kendi seçilmiş alanlarıyla kapanır; public taslak açık kalır.
 - Yedi public kontrol 12,31 sn, 83 mevcut özel kontrol 1,39 sn ve normatif örnek testi 0,46 sn geçti. Birebir canonical test, tam `5b97f61` kaynağında derlenip yedi assertion ile kırıldı (35,55 sn); 660 tracked dosya byte eşit. Fmt/diff temiz. Bağımsız `callable_port_review`: final kaynak/doc sekiz hata türünde PASS. Kanıt: `computed-read/`; [karar](decisions/computed-read-receivers.md).

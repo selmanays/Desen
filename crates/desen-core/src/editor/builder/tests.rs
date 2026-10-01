@@ -2571,3 +2571,32 @@ fn a_closed_call_can_omit_optional_signature_arguments() {
         ));
     });
 }
+
+#[test]
+fn a_finite_record_witness_precedes_capability_navigation() {
+    let (editor, draft, _) = typed_record_argument();
+    crate::check::with_editor_context(editor.document(), |types| {
+        WITNESSES.with(|count| count.set(0));
+        let before = crate::syntax::format_package(editor.document());
+        assert!(completions(
+            &draft,
+            &draft.state.root,
+            types,
+            &initial_scope(&draft),
+            &mut Search::default(),
+            &mut |value| {
+                // This continuation accepts only a record AST. A same-typed
+                // read is not a witness for the requested syntax.
+                record_fields(&value).is_some() && editor.offered(&Command::Set(draft.line().clone(), value))
+            },
+        ));
+        assert_eq!(crate::syntax::format_package(editor.document()), before);
+        WITNESSES.with(|count| {
+            assert!(
+                count.get() <= 4,
+                "the hole, record and its two fields need four grammar visits, got {}",
+                count.get()
+            );
+        });
+    });
+}

@@ -1520,6 +1520,29 @@ fn completions(
                     return true;
                 }
             }
+            // Concrete containers have finite grammar witnesses. Try those
+            // before walking every capability member; this order never
+            // removes a readable or callable continuation.
+            let shapes = structural(&hole.ty, types);
+            let early_forms = [ValueForm::Record, ValueForm::List]
+                .into_iter()
+                .filter(|form| match form {
+                    ValueForm::Record => shapes.iter().any(|ty| matches!(ty, Type::Record(_) | Type::Map(_))),
+                    ValueForm::List => shapes.iter().any(|ty| matches!(ty, Type::List(_))),
+                    _ => false,
+                })
+                .collect::<Vec<_>>();
+            if !seen.types.contains(&hole.ty) {
+                for form in &early_forms {
+                    let Some(next) = form_part(*form, hole, types) else { continue };
+                    let mut branch = seen.clone();
+                    branch.types.push(hole.ty.clone());
+                    let witness = witness_part(draft, part, next.clone());
+                    if completions(&witness, &next, types, guards, &mut branch, accept) {
+                        return true;
+                    }
+                }
+            }
             if let Some(next) = form_part(ValueForm::Read, hole, types) {
                 let witness = witness_part(draft, part, next.clone());
                 if completions(&witness, &next, types, guards, &mut seen.clone(), accept) {
@@ -1558,6 +1581,9 @@ fn completions(
             seen.types.push(hole.ty.clone());
             let forms = [ValueForm::Symbol, ValueForm::Record, ValueForm::List, ValueForm::Call];
             for form in forms {
+                if early_forms.contains(&form) {
+                    continue;
+                }
                 let Some(next) = form_part(form, hole, types) else { continue };
                 let call = form == ValueForm::Call;
                 if call && (!seen.implicit_calls || seen.call_depth >= seen.call_limit) {

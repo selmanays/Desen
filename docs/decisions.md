@@ -50,6 +50,7 @@ Adım adım akışlar: [flows.md](flows.md).
 - [Generic argument kabul alanı](decisions/generic-argument-domains.md): prefix binding'ini tercih tanığından ayırmak ve numeric genişlemeyi gerçek binder ile izlemek.
 
 - [Tamamlanmış ifadenin gerçek tanığı](decisions/completed-expression-witnesses.md): aynı checker kontrolünü koruyarak tamamlanmış operandları yeniden aramamak.
+- [Somut container tanığının sırası](decisions/typed-container-witness-order.md): kurulabilir record/map/list'i derin member gezinmesinden önce aynı checker ile denemek.
 
 - [Text codec tamamlanabilirliği](decisions/parse-codec-witnesses.md): gerçek codec tanıkları ve uygulanmamış literal formatın sabit hesaplama sınırı.
 - [Metin sonucunun kararlılığı](decisions/text-result-stability.md): gerçek metin prefix'ini erken denetlemek; generic genişleme ve literal normalleşme devamlarını korumak.
