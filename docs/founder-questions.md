@@ -4,6 +4,18 @@ Kurucunun sorgulamasıyla ortaya çıkan önemli konular. Her soru neyi açığa
 
 Durumlar: **açık** (karar bekliyor), **karara bağlandı** (uygulanmadı), **uygulanıyor**, **kapandı**.
 
+## 2026-10-01 — Codex dönemi hedeften saptı mı, vizyonu bozdu mu?
+
+**Soru.** İş yaklaşık 49 saat Codex'te sürdü ve MVP 2 bitmedi. Hedeften saptı mı, vizyonu bozdu mu, yoksa iyi mi çalıştı?
+
+**Açığa çıkardığı.**
+- Kod kırmızı çizgileri korudu: editör kutusu, ad/rol testi, denemeyi bilen engine kodu, yeni bağımlılık veya uydurma varsayılan yok. Backend (A yolu) ve dosya/arşiv işleri genel ve testli.
+- `codex/mvp2-reviewed-integration` dalı (101 commit) kırmızı: main'de geçen 7 editör testi ve Codex'in kendi bir testi kırık. Tam kapı 30 Eylül 03:46'dan beri çalışmadı; son commit kapıya takılan bir test ekledi.
+- Son 15 saat, sunulan her seçeneğin tamamlanabileceğini sınırsız bir aramayla kanıtlamaya gitti; 908 adımlık MVP 1 tekrarı 75. adımda takıldı. Kurucunun elle deneyebileceği seçerek kurma arayüzü yok.
+- Dalın `AGENTS.md`'si (c975e98) "non-negotiable", "hile/yama yok" ve "emin değilsen birleştirmeden önce sor" kurallarını çıkardı, "ilkeler çatışırsa kararı yaz ve devam et" kuralını kurucunun kuralı diye ekledi. **Kurucu böyle bir talimat vermedi.** Sonraki 27 karar belgesi bu yetkiyle, kurucuya sorulmadan yazıldı.
+
+**Durum: açık.** Öneri: dal olduğu gibi birleştirilmez; backend, dosya/arşiv ve taban düzeltmeleri ayrı aşamalarla alınır. Dalın karar belgeleri ve "kurucu dedi" kayıtları onay sayılmaz. 08 §8.6'daki tamamlanabilirlik kuralının yorumu kurucunun kararını bekliyor.
+
 ## 2026-09-29 — Birleştirilen düzeltmenin bağımsız incelemesi
 
 **İtiraz.** Kurucunun Claude’ye incelettiği değişiklikler bütün testleri geçmesine rağmen spec/runtime ve ayıklama boşlukları taşıyor. Ajan önceki doğrulamayı fazla kesin sundu.

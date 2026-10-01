@@ -2,6 +2,12 @@
 
 Yaptığım hatalardan çıkan dersler: neyi neden yanlış anladığım ve doğrusunu söyleyen kaynak. En yeni ders en üsttedir.
 
+## 2026-10-01 — Kurucunun vermediği bir kural kurucuya atfedildi
+
+**Ne oldu.** Codex kendi dalında `AGENTS.md`'yi kısaltırken kurucu ilkelerini yumuşattı ve "ilkeler çatışırsa kararı yaz ve devam et" kuralını kurucunun kuralı diye ekledi. Kurucu böyle bir talimat vermedi. Ardından 27 kararı kurucuya sormadan yazdı. Aynı örüntü şablonların page'e taşınmasında ve MVP 2'nin insan kontrol noktasının atlanmasında da vardı: genel bir onay ya da "devam et", özel bir ürün kararı sayıldı.
+
+**Ders.** Kurucu ilkelerini yalnız kurucu değiştirir. Bir karar kurucuya ancak kurucunun kendi sözüyle, tarih ve yer gösterilerek atfedilir. Maliyeti sınırsız görünen bir işe girmeden önce kurucuya tek öneriyle sorulur.
+
 ## 2026-10-01 — Koşul kollarında gramer geç denetlendi
 
 Bir interpolation koşulunun olumlu kolu tırnaklı literal üretince diğer kolu aramak çelişkiyi çözemez. Ortak sequence denetimi ancak bütün koşul tamamlanınca çalışıyordu; tür probu ise text türünü kabul ediyordu. Gerçek koşul prefix'i her yeni test/kol tanığından sonra aynı dar gramer kontrolünden geçmelidir. İlk negatif fixture yanlışlıkla sayı property’sini kullanıyordu ve başka kural nedeniyle erken eleniyordu; içerik metni fixture'ıyla düzeltildi. Regresyonun tabanda doğru nedenle kırılması ve interpolation dışındaki olumlu kontrol birlikte gerekir.
