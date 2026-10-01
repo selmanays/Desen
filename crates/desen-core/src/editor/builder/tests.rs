@@ -2528,3 +2528,46 @@ fn a_numeric_m_parameter_keeps_its_bound_duration_domain() {
         assert!(!expression_valid(&draft, types, &Value::Number(1.0), &next, &EditorScope::default()));
     });
 }
+
+#[test]
+fn a_closed_call_cannot_witness_missing_required_arguments() {
+    let (editor, draft, mut context) = fixture();
+    context.ty = Type::Text;
+    let part = Part::Call {
+        target: Callable::Function("trim".into()),
+        arguments: Vec::new(),
+        closed: true,
+        context,
+    };
+    crate::check::with_editor_context(editor.document(), |types| {
+        assert!(!completions(
+            &draft,
+            &part,
+            types,
+            &EditorScope::default(),
+            &mut Search::default(),
+            &mut |_| true,
+        ));
+    });
+}
+
+#[test]
+fn a_closed_call_can_omit_optional_signature_arguments() {
+    let (editor, draft, context) = fixture();
+    let part = Part::Call {
+        target: Callable::Function("round".into()),
+        arguments: vec![Part::Value(Value::Number(1.5))],
+        closed: true,
+        context,
+    };
+    crate::check::with_editor_context(editor.document(), |types| {
+        assert!(completions(
+            &draft,
+            &part,
+            types,
+            &EditorScope::default(),
+            &mut Search::default(),
+            &mut |_| true,
+        ));
+    });
+}

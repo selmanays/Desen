@@ -1263,6 +1263,18 @@ fn completions(
         | Part::Unary { context, .. }
         | Part::Binary { context, .. } = part
     {
+        if let Part::Call { target, arguments, .. } = part
+            && !parameters(
+                draft,
+                types,
+                guards,
+                target,
+                &arguments.iter().map(Part::value).collect::<Vec<_>>(),
+            )
+            .finish
+        {
+            return false;
+        }
         let value = part.value();
         return expression_valid(draft, types, &value, context, guards) && accept(value);
     }

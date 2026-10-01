@@ -4,6 +4,11 @@ MVP'nin inşası sırasında yapılanların kısa kaydı. En yeni kayıt en üst
 
 ## 2026-10-01
 
+**12:20 — Kapalı çağrının required argument'larını denetlemek (çalışma dalı).**
+- Tamamlanmış Call'ın özel tanığı normal signature solver'ın gerçek argument'lar için `finish` sonucunu ister. Eksik `trim()` kapandıktan sonra başka record alanlarıyla onarılamaz. Açık çağrı ve optional signature argument'ını atlama aynı kalır; normal kaynak checker değişmedi.
+- Final 83 özel kontrol 1,00 sn'de geçti. Birebir test dosyası tam `29cd0b4` kaynakta derlendi: 82 geçti, yeni eksik arite assertion'ı kırıldı (0,66 sn). Test dışındaki 659 arşiv dosyası byte eşit; fmt/diff temiz. Bağımsız `callable_port_review`, sekiz hata türünde final kaynak PASS. Kanıt: `closed-call/`; [karar](decisions/completed-expression-witnesses.md).
+- Dil kuralı değişmedi. Bu ara aşama tam replay, entegrasyon kapısı, release veya insan kabulü değildir.
+
 **11:46 — Bind için bildirilen hücre tipini korumak (çalışma dalı).**
 - Bind argument'ı normal expression denetimi ve `$` kökü şartından geçer; optional bağlantı veya narrowing, son hücrenin bildirilmiş tipini değiştirmez. Ortak Member/Index çözümlemesi optional alias'ları açar; normal alan okuması optional sonucunu korur. Yazma izinleri ve R7002/R7012 kuralları değişmedi.
 - Altı yeni public checker kontrolü, dokuz mevcut parameter kontrolü ve bütün normatif örneklerin testi geçti. Birebir final test dosyası tam `2d3edd3` kaynakta derlendi: iki kontrol geçti, dört regresyon assertion ile kırıldı (0,01 sn). 658 arşiv dosyasının byte eşitliği doğrulandı. Fmt/diff temiz. Bağımsız `product_docs` sekiz hata türünde final kaynak PASS; yakaladığı optional alias kusuru giderildi.
