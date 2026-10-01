@@ -1,6 +1,6 @@
 //! Pure document functions exposing the editor's existing questions and drafts.
 //! Draft records hold only the baseline, source and authored choices. Restoring
-//! one replays those choices through the core; completion witnesses stay private.
+//! one replays those choices through the core; check caches stay private.
 
 use std::rc::Rc;
 

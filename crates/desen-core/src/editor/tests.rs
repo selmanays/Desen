@@ -1850,13 +1850,11 @@ fn value_query_prepares_one_model_for_all_candidates() {
 }
 
 #[test]
-fn impossible_line_context_does_not_search_value_witnesses() {
+fn impossible_line_context_offers_no_value_choices() {
     let editor = editor(&[("pages/home.dsn", "thing home\n  thing child\n")]);
     let line = LineRef::new(&home().child("child"), "system.window.title");
     let draft = editor.begin_value(&line).unwrap();
-    super::builder::WITNESSES.with(|count| count.set(0));
     assert!(editor.options(&Query::ValuePart(draft)).is_empty());
-    super::builder::WITNESSES.with(|count| assert_eq!(count.get(), 0));
     let draft = editor.begin_value(&LineRef::new(&home(), "system.window.title")).unwrap();
     let labels: Vec<_> = editor.options(&Query::ValuePart(draft)).into_iter().map(|c| c.label).collect();
     assert!(labels.contains(&"<text>".to_string()), "{labels:?}");

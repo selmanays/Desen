@@ -23,6 +23,16 @@ pub(crate) fn key_name_error(text: &str) -> Option<String> {
     parse_key_name(text, &EngineUnicode, &EngineUnicode).err().map(|e| key_name_message(&e))
 }
 
+/// Why `text` is not valid as the filter `argument` of the event `path`, or
+/// `None`: the key names and chords the schema formats (D2108).
+pub(crate) fn filter_argument_error(path: &str, argument: &str, text: &str) -> Option<String> {
+    match (path, argument) {
+        ("interaction.keyboard.key", "name") => key_name_error(text),
+        ("interaction.keyboard.shortcut", "chord") => chord_error(text),
+        _ => None,
+    }
+}
+
 /// Why `text` is not a chord, or `None`.
 pub(crate) fn chord_error(text: &str) -> Option<String> {
     let error = parse_chord(text, &EngineUnicode, &EngineUnicode).err()?;

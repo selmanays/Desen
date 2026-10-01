@@ -49,21 +49,4 @@ impl Shapes {
         form_part(self.form, &Hole { ty: shape.clone(), hints: Vec::new(), ..self.context.clone() }, types)
             .ok_or_else(|| Rejection::new("The container shape is unavailable."))
     }
-
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn complete(
-        &self,
-        draft: &ValueDraft,
-        origin: &Part,
-        types: &EditorContext<'_>,
-        scope: &EditorScope,
-        seen: &mut Search,
-        accept: &mut dyn FnMut(Value) -> bool,
-    ) -> bool {
-        self.shapes.iter().any(|shape| {
-            let Ok(part) = self.select(&shape.to_string(), types) else { return false };
-            let witness = witness_part(draft, origin, part.clone());
-            completions(&witness, &part, types, scope, &mut seen.clone(), accept)
-        })
-    }
 }

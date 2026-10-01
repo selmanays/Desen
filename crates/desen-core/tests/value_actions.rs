@@ -40,7 +40,7 @@ fn choose(editor: &Editor, draft: &ValueDraft, label: &str) -> ValueDraft {
     let pick =
         &choices.iter().find(|c| c.label == label).unwrap_or_else(|| panic!("{label}: {choices:?}")).pick;
     let next = editor.choose_value(draft, pick).unwrap();
-    assert_eq!(format_package(editor.document()), before, "choices never author their completion witnesses");
+    assert_eq!(format_package(editor.document()), before, "choices never author the samples they try");
     next
 }
 

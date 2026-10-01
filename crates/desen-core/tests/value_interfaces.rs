@@ -210,7 +210,7 @@ fn parameter_bind_and_persistence_options_keep_their_real_definition_restriction
 }
 
 #[test]
-fn persistence_free_input_uses_the_real_available_key_witness() {
+fn persistence_free_input_tries_the_real_available_key() {
     let editor = editor("");
     let child = ThingRef { page: Page::new("work"), path: vec!["home".into(), "child".into()] };
     let editor = editor

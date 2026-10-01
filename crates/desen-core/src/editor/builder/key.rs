@@ -103,11 +103,15 @@ impl Key {
     pub fn arguments(&self) -> &[Part] {
         &self.arguments
     }
-    pub fn expression(&self) -> Value {
-        self.arguments.first().map_or_else(hole, Part::value)
-    }
     pub fn test(&self) -> bool {
         self.changes == Some(false)
+    }
+    /// Why `text` cannot be the filter argument being asked, or none: the
+    /// key names and chords the schema formats (D2108).
+    pub(super) fn input_problem(&self, text: &str) -> Option<String> {
+        let index = self.arguments.iter().position(|part| !part.complete())?;
+        let entry = self.event_entry()?;
+        crate::check::filter_argument_error(entry.path, entry.arguments.get(index)?.name, text)
     }
     pub fn value(&self) -> Value {
         record([
@@ -316,55 +320,6 @@ pub(super) fn apply(key: &mut Key, pick: &Pick) -> Result<(), Rejection> {
     Ok(())
 }
 
-pub(super) fn complete(
-    draft: &ValueDraft,
-    key: &Key,
-    context: &EditorContext<'_>,
-    scope: &EditorScope,
-    seen: &mut Search,
-    accept: &mut dyn FnMut(Value) -> bool,
-) -> bool {
-    let origin = Part::Key(Box::new(key.clone()));
-    if !key.selected() {
-        return choices(draft, key, context).into_iter().any(|choice| {
-            let mut next = key.clone();
-            if apply(&mut next, &choice.pick).is_err() {
-                return false;
-            }
-            let witness = witness_part(draft, &origin, Part::Key(Box::new(next.clone())));
-            let mut scope = scope.clone();
-            scope.key_argument = Some(next.test());
-            complete(&witness, &next, context, &scope, seen, accept)
-        });
-    }
-    if sequence_parts(
-        draft,
-        &origin,
-        &key.arguments,
-        false,
-        &|arguments| {
-            let mut next = key.clone();
-            next.arguments = arguments;
-            Part::Key(Box::new(next))
-        },
-        context,
-        scope,
-        seen,
-        &mut Vec::new(),
-        &mut |arguments| key.render(&arguments).is_some_and(|key| accept(Value::text(&key))),
-    ) {
-        return true;
-    }
-    if !key.closed {
-        let mut next = key.clone();
-        if apply(&mut next, &Pick::AddItem).is_ok() {
-            let witness = witness_part(draft, &origin, Part::Key(Box::new(next.clone())));
-            return complete(&witness, &next, context, scope, seen, accept);
-        }
-    }
-    false
-}
-
 pub(super) fn valid(editor: &Editor, draft: &ValueDraft, key: &str) -> bool {
     let line = LineRef::new(&draft.state.line.thing, key);
     let command = Command::Set(line, Value::list(Vec::new()));
@@ -398,11 +353,6 @@ pub(crate) fn available(editor: &Editor, thing: &super::super::ThingRef, handler
         return false;
     };
     crate::check::with_editor_context(editor.document(), |context| {
-        #[cfg(test)]
-        assert!(
-            !has_completion(editor, &draft.0, context) || viable(editor, &draft.0, &draft.0, context),
-            "the quick check hid a key handler that has a completion"
-        );
         viable(editor, &draft.0, &draft.0, context)
     })
 }

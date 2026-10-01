@@ -18,7 +18,7 @@ use crate::types::{Type, TypeEnv};
 use crate::value::Value;
 
 /// The kind of a free input (docs/mvp-2.md: free input is only for
-/// literal text, numbers, colors and names).
+/// literal text, numbers, colors, paths and names).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum InputKind {
     /// Text, written or made by a text model (schema/00 §15.2 `text`).
@@ -29,6 +29,8 @@ pub enum InputKind {
     Angle,
     Color,
     Fraction,
+    /// A dotted path such as `appearance.opacity` (01 §4).
+    Path,
     /// A name (08 §8.7): written or made by a text model.
     Name,
 }
@@ -49,6 +51,7 @@ impl InputKind {
             InputKind::Angle => "angle",
             InputKind::Color => "color",
             InputKind::Fraction => "fraction",
+            InputKind::Path => "path",
             InputKind::Name => "name",
         }
     }
@@ -200,6 +203,7 @@ fn literal_kinds(ty: &Type, env: &dyn TypeEnv, out: &mut Vec<InputKind>, depth: 
         Type::Angle => InputKind::Angle,
         Type::Color => InputKind::Color,
         Type::Flex => InputKind::Fraction,
+        Type::Path => InputKind::Path,
         Type::Union(members) => return members.iter().for_each(|m| literal_kinds(m, env, out, depth + 1)),
         Type::Optional(inner) => return literal_kinds(inner, env, out, depth + 1),
         Type::Named(name) => {
@@ -586,6 +590,8 @@ pub(super) fn fits(kind: InputKind, value: &Value) -> bool {
             | (InputKind::Angle, Value::Angle(_))
             | (InputKind::Color, Value::Color(_))
             | (InputKind::Fraction, Value::Flex(_))
+            // A bare name where a path is expected is a one-segment path (01 §6).
+            | (InputKind::Path, Value::Path(_) | Value::Symbol(_))
             | (InputKind::Text, Value::Text(_))
     )
 }
@@ -603,6 +609,7 @@ pub(crate) fn samples(input: &Input) -> Vec<Value> {
         InputKind::Angle => &["0deg", "90deg"],
         InputKind::Color => &["#000000", "#FFFFFF"],
         InputKind::Fraction => &["1fr", "2fr"],
+        InputKind::Path => &["a.b", "a"],
         InputKind::Text => &["\"Text\"", "\"\"", "\"a\""],
         InputKind::Name => &[],
     };

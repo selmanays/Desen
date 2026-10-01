@@ -82,4 +82,4 @@ pub fn select_match_arm(node: &Node, locals: &mut Locals, env: &mut dyn Env) -> 
 
 pub(crate) use cast::sample_fields;
 
-pub(crate) use library::input_format_witnesses;
+pub(crate) use library::input_format_samples;

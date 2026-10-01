@@ -1,16 +1,8 @@
-//! Typed value drafts (08 §8.6). A draft lives outside the document. The
-//! private completion walk proves that a choice has a valid continuation;
-//! its witness values are never copied into the draft or the document.
+//! Typed value drafts (08 §8.6). A draft lives outside the document. A quick
+//! type and structure check decides which choices are offered; the sample
+//! values it tries are never copied into the draft or the document.
 
 use std::rc::Rc;
-
-#[cfg(test)]
-mod tests;
-
-#[cfg(test)]
-thread_local! {
-    pub(super) static WITNESSES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
 
 use super::actions::{self, ActionForm};
 use super::facet::{self, Candidate};
@@ -26,7 +18,6 @@ pub(super) use key::{available as key_available, options as key_options};
 mod declaration_types;
 mod declarations;
 mod open_records;
-mod prefixes;
 use super::options::Want;
 mod repeats;
 mod sequences;
@@ -191,38 +182,6 @@ enum Part {
 }
 
 impl Part {
-    fn any_child_mut(&mut self, visit: &mut dyn FnMut(&mut Part) -> bool) -> bool {
-        match self {
-            Self::OpenRecord(record) => record.any_part_mut(visit),
-            Self::Repeat(repeat) => repeat.any_part_mut(visit),
-            Self::Key(key) => key.arguments_mut().iter_mut().any(visit),
-            Self::Declarations(declarations) => declarations.expression_mut().is_some_and(visit),
-            Self::Effects(effects) => effects.expression_mut().is_some_and(visit),
-            Self::Control(control) => control.any_part_mut(visit),
-            Self::Lambda { body, .. }
-            | Self::ReadReceiver { receiver: body, .. }
-            | Self::Action { operand: body, .. }
-            | Self::Unary { operand: body, .. }
-            | Self::ThingId { id: body, .. } => visit(body),
-            Self::Binary { left, right, .. } => visit(left) || visit(right),
-            Self::Index { target, index, .. } => visit(target) || visit(index),
-            Self::Conditional { condition, then, otherwise } => {
-                visit(condition) || visit(then) || visit(otherwise)
-            }
-            Self::Call { arguments, .. }
-            | Self::List { items: arguments, .. }
-            | Self::Text { items: arguments, .. } => arguments.iter_mut().any(visit),
-            Self::Record { entries, .. } => entries.iter_mut().any(|(_, part)| visit(part)),
-            Self::Shapes(_)
-            | Self::SymbolName(_)
-            | Self::Hole(_)
-            | Self::Value(_)
-            | Self::Read { .. }
-            | Self::CallTarget(_)
-            | Self::ActionTarget(_) => false,
-        }
-    }
-
     fn complete(&self) -> bool {
         match self {
             Self::OpenRecord(record) => record.complete(),
@@ -587,9 +546,14 @@ impl Editor {
                 return Err(Rejection::new("The input is not offered for this part of the draft."));
             }
             let pick = input.read(text)?;
+            if let (Part::Key(key), Pick::Value(Value::Text(text))) = (&draft.state.root, &pick)
+                && let Some(problem) = key.input_problem(text)
+            {
+                return Err(Rejection::new(format!("`{text}` is not valid here: {problem}.")));
+            }
             let mut next = draft.clone();
             apply_pick(&mut Rc::make_mut(&mut next.state).root, &pick, types, draft)?;
-            if !accepted(self, draft, &next, types, &pick) {
+            if !viable(self, draft, &next, types) {
                 return Err(Rejection::new("The literal does not fit the draft."));
             }
             Ok(next)
@@ -1223,27 +1187,17 @@ fn pick_viable(editor: &Editor, draft: &ValueDraft, types: &EditorContext<'_>, p
                 }
                 _ => return false,
             };
-            picks
-                .iter()
-                .any(|pick| apply(pick).is_some_and(|next| accepted(editor, draft, &next, types, pick)))
+            picks.iter().any(|pick| apply(pick).is_some_and(|next| viable(editor, draft, &next, types)))
         }
         Pick::Input(input) => input_samples(draft, input, None, types).into_iter().any(|value| {
             let pick = Pick::Value(value);
-            apply(&pick).is_some_and(|next| accepted(editor, draft, &next, types, &pick))
+            apply(&pick).is_some_and(|next| viable(editor, draft, &next, types))
         }),
-        pick => apply(pick).is_some_and(|next| accepted(editor, draft, &next, types, pick)),
+        pick => apply(pick).is_some_and(|next| viable(editor, draft, &next, types)),
     }
 }
 
-/// Whether a draft stays worth offering after a pick. A finished draft is
-/// judged exactly like the command it would write; an unfinished one needs
-/// a next question. Dead ends are measured, not searched away (08 §8.6
-/// item 4): only a finished and globally valid value is ever written.
 fn viable(editor: &Editor, before: &ValueDraft, draft: &ValueDraft, types: &EditorContext<'_>) -> bool {
-    viable_inner(editor, before, draft, types)
-}
-
-fn viable_inner(editor: &Editor, before: &ValueDraft, draft: &ValueDraft, types: &EditorContext<'_>) -> bool {
     if draft.is_complete() {
         return if draft.state.key {
             key::finished(editor, draft)
@@ -1260,10 +1214,10 @@ fn viable_inner(editor: &Editor, before: &ValueDraft, draft: &ValueDraft, types:
                 && viable(editor, draft, &next, types)
         });
     }
-    // The entries finished so far must be a valid list on their own.
+    // The entries settled so far must be a valid list on their own.
     if let (Part::Declarations(now), Part::Declarations(then)) = (&draft.state.root, &before.state.root)
-        && let Some(value) = now.completed()
-        && Some(&value) != then.completed().as_ref()
+        && let Some(value) = now.settled()
+        && Some(&value) != then.settled().as_ref()
         && !locally_valid(editor, draft, &crate::syntax::normal::normalize_value(&value))
     {
         return false;
@@ -1331,68 +1285,6 @@ fn call_viable(
         )
 }
 
-fn accepted(
-    editor: &Editor,
-    before: &ValueDraft,
-    next: &ValueDraft,
-    types: &EditorContext<'_>,
-    pick: &Pick,
-) -> bool {
-    let quick = viable(editor, before, next, types);
-    #[cfg(test)]
-    if std::env::var_os("DESEN_QUICK_ONLY").is_none() {
-        let old = has_completion(editor, next, types);
-        assert!(
-            !old || quick,
-            "the quick check hid {pick:?}, which has a completion: {:?}",
-            crate::syntax::format_value("", &next.value(), false)
-        );
-        if quick && !old && std::env::var_os("DESEN_EXTRAS").is_some() {
-            eprintln!("EXTRA {pick:?} => {:?}", crate::syntax::format_value("", &next.value(), false));
-        }
-    }
-    #[cfg(not(test))]
-    let _ = pick;
-    quick
-}
-
-/// Try shallow implicit-call continuations first, then deepen only branches
-/// that were deferred. Every depth uses the same checker and offered choices.
-#[derive(Clone, Default)]
-struct Search {
-    types: Vec<Type>,
-    implicit_calls: bool,
-    call_depth: usize,
-    call_limit: usize,
-    deferred: Rc<std::cell::Cell<bool>>,
-}
-
-impl Search {
-    fn fresh(&self) -> Self {
-        Self { types: Vec::new(), ..self.clone() }
-    }
-}
-
-fn has_completion(editor: &Editor, draft: &ValueDraft, types: &EditorContext<'_>) -> bool {
-    let mut limit = 0;
-    loop {
-        let mut search = Search { implicit_calls: limit > 0, call_limit: limit, ..Search::default() };
-        let accepted =
-            completions(draft, &draft.state.root, types, &initial_scope(draft), &mut search, &mut |value| {
-                if draft.state.key {
-                    return matches!(value, Value::Text(ref key) if key::valid(editor, draft, key));
-                }
-                let value = crate::syntax::normal::normalize_value(&value);
-                locally_valid(editor, draft, &value)
-                    && editor.offered(&Command::Set(draft.state.line.clone(), value))
-            });
-        if accepted || !search.deferred.get() {
-            return accepted;
-        }
-        limit += 1;
-    }
-}
-
 /// Whether `name` is already a variable name in the line's definition
 /// subtree or in the draft itself (08 §8.7): a new name never reuses one.
 fn name_taken(draft: &ValueDraft, name: &str) -> bool {
@@ -1412,528 +1304,6 @@ fn locally_valid(editor: &Editor, draft: &ValueDraft, value: &Value) -> bool {
     !errors.list().iter().any(|diagnostic| super::validity::wrote(&outcome.written, diagnostic))
 }
 
-fn result_hint_types(hole: &Hole, types: &EditorContext<'_>) -> Vec<Type> {
-    let mut pending = hole.result_hints.clone();
-    let mut visited = Vec::new();
-    while let Some(hint) = pending.pop() {
-        for ty in structural(&hint, types) {
-            if matches!(ty, Type::Any | Type::None | Type::Never) || visited.contains(&ty) {
-                continue;
-            }
-            if let Type::List(item) | Type::Map(item) = &ty {
-                pending.push((**item).clone());
-            }
-            visited.push(ty);
-        }
-    }
-    visited
-}
-
-/// Visits finite witnesses until the caller accepts one. Recursive named
-/// types may use an existing readable value, but cannot invent an infinite
-/// required record. Lists can finish or add one witnessing item.
-fn completions(
-    draft: &ValueDraft,
-    part: &Part,
-    types: &EditorContext<'_>,
-    guards: &EditorScope,
-    seen: &mut Search,
-    accept: &mut dyn FnMut(Value) -> bool,
-) -> bool {
-    #[cfg(test)]
-    WITNESSES.with(|count| count.set(count.get() + 1));
-    // A closed expression already contains the exact authored value. Keep
-    // the same checker validation without searching its completed operands
-    // again while another part of the surrounding draft is still open.
-    if part.complete()
-        && let Part::Call { context, .. }
-        | Part::Text { context, .. }
-        | Part::Index { context, .. }
-        | Part::Unary { context, .. }
-        | Part::Binary { context, .. } = part
-    {
-        if let Part::Call { target, arguments, .. } = part
-            && !parameters(
-                draft,
-                types,
-                guards,
-                target,
-                &arguments.iter().map(Part::value).collect::<Vec<_>>(),
-            )
-            .finish
-        {
-            return false;
-        }
-        let value = part.value();
-        return expression_valid(draft, types, &value, context, guards) && accept(value);
-    }
-    match part {
-        Part::Shapes(shapes) => shapes.complete(draft, part, types, guards, seen, accept),
-        Part::SymbolName(context) => {
-            symbols::name_samples(draft, context, types).iter().any(|name| accept(Value::symbol(name)))
-        }
-        Part::OpenRecord(record) => open_records::complete(draft, record, types, guards, seen, accept),
-        Part::Repeat(repeat) => repeats::complete_repeat(draft, repeat, types, guards, seen, accept),
-        Part::Index { target, index, context } => {
-            sequences::complete_index(draft, target, index, context, types, guards, seen, accept)
-        }
-        Part::Text { item, items, closed, context } => {
-            sequences::complete_text(draft, item, items, *closed, context, types, guards, seen, accept)
-        }
-        Part::Key(key) => key::complete(draft, key, types, guards, seen, accept),
-        Part::Declarations(declarations) => {
-            declarations::complete(declarations, draft, types, guards, seen, accept)
-        }
-        Part::Control(control) => control::completions(draft, control, types, guards, seen, accept),
-        Part::Effects(effects) => effects::complete(effects, draft, types, guards, seen, accept),
-        Part::CallTarget(context) => complete_calls(
-            draft,
-            context,
-            draft.state.root.active() == Some(part),
-            types,
-            guards,
-            seen,
-            accept,
-        ),
-        Part::Call { target, arguments, closed, context } => complete_call(
-            draft,
-            target,
-            arguments,
-            *closed,
-            context,
-            draft.state.root.active() == Some(part),
-            types,
-            guards,
-            seen,
-            accept,
-        ),
-        Part::Lambda { parameters, body } => {
-            let mut inner = guards.clone();
-            inner.push_locals(parameters);
-            completions(draft, body, types, &inner, seen, &mut |body| {
-                accept(expr(Node::Lambda {
-                    params: parameters.iter().map(|(name, _)| name.clone()).collect(),
-                    body,
-                }))
-            })
-        }
-        Part::Value(value) => accept(value.clone()),
-        Part::Unary { operator, operand, context } => {
-            completions(draft, operand, types, guards, seen, &mut |value| {
-                let value = expr(Node::Unary { operator: *operator, operand: value });
-                expression_valid(draft, types, &value, context, guards) && accept(value)
-            })
-        }
-        Part::Binary { operator, left, right, context } => {
-            if (operator.is_comparison() || matches!(operator, BinaryOp::And | BinaryOp::Or))
-                && draft.state.root.active() == part.active()
-                && !result_fits_with(draft, types, guards, &Type::Any, |_| hole())
-            {
-                return false;
-            }
-            let inherited = seen.clone();
-            completions(draft, left, types, guards, seen, &mut |left| {
-                let mut right = (**right).clone();
-                let mut inner = guards.clone();
-                if matches!(operator, BinaryOp::And | BinaryOp::Or) {
-                    inner.push((left.clone(), *operator == BinaryOp::And));
-                }
-                if matches!(right, Part::Hole(_)) {
-                    let partial =
-                        expr(Node::Binary { operator: *operator, left: left.clone(), right: hole() });
-                    if !expression_valid(draft, types, &partial, context, guards) {
-                        return false;
-                    }
-                    right = Part::Hole(binary_context(draft, types, *operator, &left, context, guards));
-                }
-                let witness = witness_part(
-                    draft,
-                    part,
-                    Part::Binary {
-                        operator: *operator,
-                        left: Box::new(Part::Value(left.clone())),
-                        right: Box::new(right.clone()),
-                        context: context.clone(),
-                    },
-                );
-                if matches!(right, Part::Hole(_))
-                    && witness.state.root.active() == right.active()
-                    && !result_fits_with(&witness, types, &inner, &Type::Any, |_| hole())
-                {
-                    return false;
-                }
-                completions(&witness, &right, types, &inner, &mut inherited.clone(), &mut |right| {
-                    let value = expr(Node::Binary { operator: *operator, left: left.clone(), right });
-                    expression_valid(draft, types, &value, context, guards) && accept(value)
-                })
-            })
-        }
-        Part::ReadReceiver { receiver, context } => {
-            let inherited = seen.clone();
-            completions(draft, receiver, types, guards, seen, &mut |value| {
-                let read = Part::Read { path: Some(value.clone()), context: context.clone() };
-                let witness = witness_part(draft, part, read.clone());
-                complete_read(
-                    &witness,
-                    Some(&value),
-                    context,
-                    witness.state.root.active() == Some(&read),
-                    types,
-                    guards,
-                    &mut inherited.fresh(),
-                    accept,
-                )
-            })
-        }
-        Part::Read { path, context } => complete_read(
-            draft,
-            path.as_ref(),
-            context,
-            draft.state.root.active() == Some(part),
-            types,
-            guards,
-            &mut seen.fresh(),
-            accept,
-        ),
-        Part::ThingId { id, context } => {
-            let inherited = seen.fresh();
-            completions(draft, id, types, guards, seen, &mut |id| {
-                let value = expr(Node::ThingId { id });
-                (expression_valid(draft, types, &value, context, guards) && accept(value.clone()))
-                    || complete_read(
-                        draft,
-                        Some(&value),
-                        context,
-                        draft.state.root.active() == Some(part),
-                        types,
-                        guards,
-                        &mut inherited.clone(),
-                        accept,
-                    )
-            })
-        }
-        Part::Hole(hole) if hole.ty == Type::Action => {
-            accept(Value::list(Vec::new()))
-                || ActionForm::ALL.into_iter().any(|form| {
-                    let next = Part::ActionTarget(form);
-                    let witness = witness_part(draft, part, next.clone());
-                    completions(&witness, &next, types, guards, seen, accept)
-                })
-                || accept(expr(Node::If {
-                    test: Value::Boolean(true),
-                    then: Value::list(Vec::new()),
-                    otherwise: None,
-                }))
-        }
-        Part::ActionTarget(form) => scoped_reads(draft, types, guards).iter().any(|read| {
-            action_target(*form, read, types).is_some_and(|next| {
-                let witness = witness_part(draft, part, next.clone());
-                completions(&witness, &next, types, guards, seen, accept)
-            })
-        }),
-        Part::Action { form, target, operand } => {
-            completions(draft, operand, types, guards, seen, &mut |value| {
-                accept(form.value(target.clone(), value))
-            })
-        }
-        Part::Hole(hole) => {
-            let mut literal_values = Vec::new();
-            for candidate in literals(draft, hole, types) {
-                let values = match candidate {
-                    Candidate::Value(value) => vec![value],
-                    Candidate::Input(input) => input_samples(draft, &input, Some(hole), types),
-                };
-                for value in values {
-                    // Distinct literal input kinds can witness the same
-                    // value. Their choices remain distinct in `choices`.
-                    if literal_values.contains(&value) {
-                        continue;
-                    }
-                    literal_values.push(value.clone());
-                    if accept(value) {
-                        return true;
-                    }
-                }
-            }
-            for value in reads(draft, hole, types, guards) {
-                if accept(value) {
-                    return true;
-                }
-            }
-            // Concrete containers have finite grammar witnesses. Try those
-            // before walking every capability member; this order never
-            // removes a readable or callable continuation.
-            let shapes = structural(&hole.ty, types);
-            let early_forms = [ValueForm::Record, ValueForm::List]
-                .into_iter()
-                .filter(|form| match form {
-                    ValueForm::Record => shapes.iter().any(|ty| matches!(ty, Type::Record(_) | Type::Map(_))),
-                    ValueForm::List => shapes.iter().any(|ty| matches!(ty, Type::List(_))),
-                    _ => false,
-                })
-                .collect::<Vec<_>>();
-            if !seen.types.contains(&hole.ty) {
-                for form in &early_forms {
-                    let Some(next) = form_part(*form, hole, types) else { continue };
-                    let mut branch = seen.clone();
-                    branch.types.push(hole.ty.clone());
-                    let witness = witness_part(draft, part, next.clone());
-                    if completions(&witness, &next, types, guards, &mut branch, accept) {
-                        return true;
-                    }
-                }
-            }
-            if let Some(next) = form_part(ValueForm::Read, hole, types) {
-                let witness = witness_part(draft, part, next.clone());
-                if completions(&witness, &next, types, guards, &mut seen.clone(), accept) {
-                    return true;
-                }
-            }
-            if !hole.functions.is_empty() {
-                for indexed in [false, true] {
-                    let Some(next) = lambda_part(draft, hole, types, guards, indexed) else { continue };
-                    let witness = witness_part(draft, part, next.clone());
-                    if completions(&witness, &next, types, guards, seen, accept) {
-                        return true;
-                    }
-                }
-            }
-            if hole.ty == Type::Any {
-                // A generic result does not bind this argument's source type.
-                // Authored outer result shapes can still guide private values,
-                // including a collection element returned by a lambda.
-                for ty in result_hint_types(hole, types) {
-                    let next = Part::Hole(Hole {
-                        ty,
-                        result_hints: Vec::new(),
-                        functions: Vec::new(),
-                        ..hole.clone()
-                    });
-                    let witness = witness_part(draft, part, next.clone());
-                    if completions(&witness, &next, types, guards, &mut seen.clone(), accept) {
-                        return true;
-                    }
-                }
-            }
-            if seen.types.contains(&hole.ty) {
-                return false;
-            }
-            seen.types.push(hole.ty.clone());
-            let forms = [ValueForm::Symbol, ValueForm::Record, ValueForm::List, ValueForm::Call];
-            for form in forms {
-                if early_forms.contains(&form) {
-                    continue;
-                }
-                let Some(next) = form_part(form, hole, types) else { continue };
-                let call = form == ValueForm::Call;
-                if call && (!seen.implicit_calls || seen.call_depth >= seen.call_limit) {
-                    seen.deferred.set(true);
-                    continue;
-                }
-                let mut witness = draft.clone();
-                if draft.state.root.active() == Some(part)
-                    && let Some(active) = Rc::make_mut(&mut witness.state).root.active_mut()
-                {
-                    *active = next.clone();
-                }
-                if call {
-                    seen.call_depth += 1;
-                }
-                let accepted = completions(&witness, &next, types, guards, seen, accept);
-                if call {
-                    seen.call_depth -= 1;
-                }
-                if accepted {
-                    seen.types.pop();
-                    return true;
-                }
-            }
-            seen.types.pop();
-            false
-        }
-        Part::Conditional { condition, then, otherwise } => {
-            let inherited = seen.clone();
-            completions(draft, condition, types, guards, seen, &mut |test| {
-                let mut positive = guards.clone();
-                positive.push((test.clone(), true));
-                let mut negative = guards.clone();
-                negative.push((test.clone(), false));
-                let prefix = |yes: Part| Part::Conditional {
-                    condition: Box::new(Part::Value(test.clone())),
-                    then: Box::new(yes),
-                    otherwise: otherwise.clone(),
-                };
-                let witness = witness_part(draft, part, prefix((**then).clone()));
-                if !crate::syntax::printer::text_prefix_can_complete(&witness.state.root.value()) {
-                    return false;
-                }
-                completions(&witness, then, types, &positive, &mut inherited.clone(), &mut |yes| {
-                    let witness = witness_part(draft, part, prefix(Part::Value(yes.clone())));
-                    if !crate::syntax::printer::text_prefix_can_complete(&witness.state.root.value()) {
-                        return false;
-                    }
-                    if otherwise.active().is_some()
-                        && witness.state.root.active() == otherwise.active()
-                        && !result_fits(&witness, types, &negative, &Type::Any)
-                    {
-                        return false;
-                    }
-                    completions(&witness, otherwise, types, &negative, &mut inherited.clone(), &mut |no| {
-                        accept(expr(Node::Cond { test: test.clone(), then: yes.clone(), otherwise: no }))
-                    })
-                })
-            })
-        }
-        Part::List { item, items, closed } => {
-            if item.ty != Type::Action
-                && !item.constant
-                && draft.state.root.active() == Some(part)
-                && !result_fits(draft, types, guards, &Type::list(Type::Any))
-            {
-                return false;
-            }
-            let sequence = |items| Part::List { item: item.clone(), items, closed: *closed };
-            if sequence_parts(
-                draft,
-                part,
-                items,
-                item.ty == Type::Action,
-                &sequence,
-                types,
-                guards,
-                seen,
-                &mut Vec::new(),
-                &mut |values| accept(actions::list(&item.ty, values)),
-            ) {
-                return true;
-            }
-            if !closed {
-                let mut next = items.clone();
-                next.push(Part::Hole(item.clone()));
-                return sequence_parts(
-                    draft,
-                    part,
-                    &next,
-                    item.ty == Type::Action,
-                    &sequence,
-                    types,
-                    guards,
-                    seen,
-                    &mut Vec::new(),
-                    &mut |values| accept(actions::list(&item.ty, values)),
-                );
-            }
-            false
-        }
-        Part::Record { fields, context, entries, closed } => {
-            let mut entries = entries.clone();
-            if !closed {
-                for field in fields.iter().filter(|field| !assignable(&Type::None, &field.ty, types)) {
-                    if !entries.iter().any(|(name, _)| name == &field.name) {
-                        entries.push((
-                            field.name.clone(),
-                            Part::Hole(Hole { ty: field.ty.clone(), ..context.clone() }),
-                        ));
-                    }
-                }
-            }
-            let names: Vec<_> = entries.iter().map(|(name, _)| name.clone()).collect();
-            // Unknown field values retain every possible completion. The
-            // surrounding checker can still reject the record's shape.
-            if !context.constant
-                && draft.state.root.active() == Some(part)
-                && !result_fits_with(draft, types, guards, &Type::Any, |value| {
-                    record(names.iter().map(|name| (name.clone(), value.clone())))
-                })
-            {
-                return false;
-            }
-            let entries: Vec<_> = entries.into_iter().map(|(_, part)| part).collect();
-            sequence_parts(
-                draft,
-                part,
-                &entries,
-                false,
-                &|parts| Part::Record {
-                    fields: fields.clone(),
-                    context: context.clone(),
-                    entries: names.iter().cloned().zip(parts).collect(),
-                    closed: *closed,
-                },
-                types,
-                guards,
-                seen,
-                &mut Vec::new(),
-                &mut |values| accept(record(names.iter().cloned().zip(values))),
-            )
-        }
-    }
-}
-
-/// Keep a private completion's enclosing expression synchronized with its
-/// completed prefix. This changes neither the public draft nor its steps.
-fn witness_part(draft: &ValueDraft, previous: &Part, next: Part) -> ValueDraft {
-    fn replace(part: &mut Part, previous: &Part, next: &Part) -> bool {
-        if part == previous {
-            *part = next.clone();
-            return true;
-        }
-        part.any_child_mut(&mut |part| replace(part, previous, next))
-    }
-    let mut witness = draft.clone();
-    replace(&mut Rc::make_mut(&mut witness.state).root, previous, &next);
-    witness
-}
-
-#[allow(clippy::too_many_arguments)]
-fn sequence_parts(
-    draft: &ValueDraft,
-    origin: &Part,
-    remaining: &[Part],
-    action: bool,
-    sequence: &dyn Fn(Vec<Part>) -> Part,
-    types: &EditorContext<'_>,
-    scope: &EditorScope,
-    seen: &mut Search,
-    values: &mut Vec<Value>,
-    accept: &mut dyn FnMut(Vec<Value>) -> bool,
-) -> bool {
-    let Some((first, rest)) = remaining.split_first() else { return accept(values.clone()) };
-    let parts = values.iter().cloned().map(Part::Value).chain(remaining.iter().cloned()).collect();
-    let next = sequence(parts);
-    let witness = witness_part(draft, origin, next.clone());
-    if !crate::syntax::printer::text_prefix_can_complete(&witness.state.root.value()) {
-        return false;
-    }
-    if let Part::OpenRecord(open) = &next
-        && !open.constant()
-        && !prefixes::parts(&witness.state.root, types).into_iter().any(|root| {
-            let line = &draft.state.line;
-            crate::check::editor_result_fits(
-                types,
-                &line.thing.identity(),
-                &line.key,
-                scope,
-                &Type::Any,
-                |_| root.value(),
-            )
-        })
-    {
-        return false;
-    }
-    let mut inner = scope.clone();
-    if action {
-        inner.push_actions(values.clone());
-    }
-    completions(&witness, first, types, &inner, &mut seen.clone(), &mut |value| {
-        values.push(value);
-        let accepted =
-            sequence_parts(draft, origin, rest, action, sequence, types, scope, seen, values, accept);
-        values.pop();
-        accepted
-    })
-}
-
 /// Adds the first stage's expression choices to the existing value
 /// question. The cascading property tree asks the same question.
 pub(crate) fn additional(editor: &Editor, line: &LineRef, want: Want) -> Vec<Choice> {
@@ -1948,8 +1318,8 @@ pub(crate) fn additional(editor: &Editor, line: &LineRef, want: Want) -> Vec<Cho
             })
             .collect();
         if want == Want::Any {
-            // Existence has no display order. Try structural witnesses
-            // before searching member paths or function arguments.
+            // Existence has no display order. Try the cheap forms first and
+            // stop at the first one offered.
             choices.sort_by_key(|choice| match choice.pick {
                 Pick::Form(ValueForm::List | ValueForm::Record) => 0,
                 Pick::Form(ValueForm::Read | ValueForm::Call) => 2,
@@ -2103,93 +1473,6 @@ fn read_choices(
             })
             .collect(),
     }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn complete_read(
-    draft: &ValueDraft,
-    path: Option<&Value>,
-    hole: &Hole,
-    active: bool,
-    types: &EditorContext<'_>,
-    guards: &EditorScope,
-    seen: &mut Search,
-    accept: &mut dyn FnMut(Value) -> bool,
-) -> bool {
-    // Private witnesses visit all terminal reads at the current path depth
-    // before deeper members or callable arguments. Each path retains its
-    // own cycle history; a sibling cannot hide another readable value.
-    let mut level = vec![(path.cloned(), seen.clone())];
-    while !level.is_empty() {
-        let members: Vec<_> = level
-            .into_iter()
-            .flat_map(|(path, branch)| {
-                let mut members = read_choices(draft, types, path.as_ref(), guards);
-                if let Some(path) = &path
-                    && open_read(draft, types, guards, path)
-                {
-                    let value = expr(Node::Member { target: path.clone(), name: "field-1".into() });
-                    if let Some(read) = crate::check::editor_infer(
-                        types,
-                        &draft.state.line.thing.identity(),
-                        &draft.state.line.key,
-                        guards,
-                        &value,
-                    ) {
-                        members.push(crate::check::EditorMember { value, read: Some(read), callable: false });
-                    }
-                }
-                members
-                    .into_iter()
-                    .filter(|member| !hole.lvalue || crate::check::is_bind_target(&member.value))
-                    .map(move |member| (member, branch.clone()))
-            })
-            .collect();
-        for (member, _) in &members {
-            if member.read.as_ref().is_some_and(|r| fits_read(r, hole, types, draft, guards))
-                && accept(member.value.clone())
-            {
-                return true;
-            }
-        }
-        for (member, branch) in &members {
-            if member.callable && !hole.lvalue {
-                if !branch.implicit_calls || branch.call_depth >= branch.call_limit {
-                    branch.deferred.set(true);
-                } else {
-                    let mut inner = branch.fresh();
-                    inner.call_depth += 1;
-                    if complete_call(
-                        draft,
-                        &Callable::Read(member.value.clone()),
-                        &[],
-                        false,
-                        hole,
-                        active,
-                        types,
-                        guards,
-                        &mut inner,
-                        accept,
-                    ) {
-                        return true;
-                    }
-                }
-            }
-        }
-        level = members
-            .into_iter()
-            .filter_map(|(member, mut branch)| {
-                if let Some(read) = &member.read {
-                    if branch.types.contains(&read.ty) {
-                        return None;
-                    }
-                    branch.types.push(read.ty.clone());
-                }
-                Some((Some(member.value), branch))
-            })
-            .collect();
-    }
-    false
 }
 
 fn active_guards(root: &Part) -> EditorScope {
@@ -2479,37 +1762,6 @@ fn refresh_operands(part: &mut Part, draft: &ValueDraft, types: &EditorContext<'
     }
 }
 
-fn expression_valid(
-    draft: &ValueDraft,
-    types: &EditorContext<'_>,
-    value: &Value,
-    context: &Hole,
-    guards: &EditorScope,
-) -> bool {
-    let line = &draft.state.line;
-    if context.ty == Type::Action {
-        return crate::check::editor_action_valid(types, &line.thing.identity(), &line.key, guards, value);
-    }
-    if context.write_rhs {
-        return crate::check::editor_write_value_valid(
-            types,
-            &line.thing.identity(),
-            &line.key,
-            guards,
-            value,
-            &context.ty,
-        );
-    }
-    crate::check::editor_expression_valid(
-        types,
-        &line.thing.identity(),
-        &line.key,
-        guards,
-        value,
-        (&context.ty, context.test, context.constant),
-    )
-}
-
 fn scoped_reads(draft: &ValueDraft, types: &EditorContext<'_>, scope: &EditorScope) -> Vec<EditorRead> {
     crate::check::editor_write_targets(
         types,
@@ -2519,8 +1771,9 @@ fn scoped_reads(draft: &ValueDraft, types: &EditorContext<'_>, scope: &EditorSco
     )
 }
 
-/// Existing literal candidates are also witnesses for their input kind.
-/// They can prove domain-sensitive calls without inventing example data.
+/// The values tried for a free input: the line's own samples, the entries
+/// the draft already holds and each text format's codec samples. They only
+/// decide whether the input is offered; the designer types the real value.
 fn input_samples(
     draft: &ValueDraft,
     input: &Input,
@@ -2542,7 +1795,7 @@ fn input_samples(
     if let Some(hole) = hole {
         if input.kind == super::InputKind::Text {
             for format in &hole.input_formats {
-                for text in crate::eval::input_format_witnesses(*format) {
+                for text in crate::eval::input_format_samples(*format) {
                     let value = Value::text(&text);
                     if !values.contains(&value) {
                         values.insert(0, value);

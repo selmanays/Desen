@@ -48,7 +48,7 @@ pub(crate) fn is_constant(
     types: &PackageTypes,
     statics: &crate::eval::Statics,
 ) -> bool {
-    constant_form(value, calls, false, &[], &|entry, call| {
+    constant_form(value, calls, false, &|entry, call| {
         !entry.env
             || !matches!(
                 super::constant::evaluate_constant(call, types, statics),
@@ -64,44 +64,37 @@ pub(crate) fn constant_call_form(function: &str) -> bool {
         &Value::expr(Node::Call { function: function.into(), args: Vec::new() }),
         true,
         false,
-        &[],
         &|_, _| true,
     )
 }
 
 /// The constant grammar is independent of argument-dependent environment
 /// needs. An example must first meet this grammar before its values are typed.
-pub(crate) fn potential_constant_form(value: &Value, locals: &[Rc<str>]) -> bool {
-    constant_form(value, true, true, locals, &|_, _| true)
+pub(crate) fn potential_constant_form(value: &Value) -> bool {
+    constant_form(value, true, true, &|_, _| true)
 }
 
 fn constant_form(
     value: &Value,
     calls: bool,
     holes: bool,
-    locals: &[Rc<str>],
     accept_call: &impl Fn(&SchemaEntry, &Value) -> bool,
 ) -> bool {
     match value {
-        Value::List(items) => items.iter().all(|i| constant_form(i, calls, holes, locals, accept_call)),
-        Value::Record(record) => {
-            record.iter().all(|(_, v)| constant_form(v, calls, holes, locals, accept_call))
-        }
+        Value::List(items) => items.iter().all(|i| constant_form(i, calls, holes, accept_call)),
+        Value::Record(record) => record.iter().all(|(_, v)| constant_form(v, calls, holes, accept_call)),
         Value::Thing(_) | Value::Source(_) | Value::Handle(_) => false,
         Value::Expr(node) => match &**node {
             Node::Hole => holes,
-            Node::Var { name } => locals.contains(name),
             Node::Qualified { .. } | Node::Variable { .. } => true,
-            Node::List { items } => items.iter().all(|i| constant_form(i, calls, holes, locals, accept_call)),
+            Node::List { items } => items.iter().all(|i| constant_form(i, calls, holes, accept_call)),
             Node::Record { entries } => {
-                entries.iter().all(|(_, v)| constant_form(v, calls, holes, locals, accept_call))
+                entries.iter().all(|(_, v)| constant_form(v, calls, holes, accept_call))
             }
             Node::Call { function, args } => {
                 calls
                     && !matches!(&**function, "now" | "uid")
-                    && args
-                        .iter()
-                        .all(|a| constant_form(a, calls, holes, locals, accept_call) && !has_variable(a))
+                    && args.iter().all(|a| constant_form(a, calls, holes, accept_call) && !has_variable(a))
                     && schema::function(function).is_some_and(|entry| accept_call(entry, value))
             }
             _ => false,
@@ -473,15 +466,11 @@ impl Checker<'_> {
                 );
                 continue;
             }
-            if let Value::Text(text) = arg {
-                let problem = match (entry.path, schema_arg.name) {
-                    ("interaction.keyboard.key", "name") => super::formats::key_name_error(text),
-                    ("interaction.keyboard.shortcut", "chord") => super::formats::chord_error(text),
-                    _ => None,
-                };
-                if let Some(problem) = problem {
-                    self.report("D2108", format!("`{text}` is not valid here: {problem}."), At::Key(member));
-                }
+            if let Value::Text(text) = arg
+                && let Some(problem) =
+                    super::formats::filter_argument_error(entry.path, schema_arg.name, text)
+            {
+                self.report("D2108", format!("`{text}` is not valid here: {problem}."), At::Key(member));
             }
         }
         // A trailing argument equal to its default (06 §3.2 item 7).
@@ -834,18 +823,18 @@ impl Checker<'_> {
                 }
             }
             "structure.example" => {
-                if !self.constant_result_probe && !constant_form(value, true, false, &[], &|_, _| true) {
+                if !constant_form(value, true, false, &|_, _| true) {
                     self.report("D2110", "`structure.example` holds constants only.", At::Value(value));
                     return;
                 }
                 // Record the actual call forms before judging their environment needs.
                 self.example(value, site);
-                if !self.constant_result_probe && !is_constant(value, true, self.types, &self.statics) {
+                if !is_constant(value, true, self.types, &self.statics) {
                     self.report("D2110", "`structure.example` holds constants only.", At::Value(value));
                 }
             }
             _ => {
-                if !self.constant_result_probe && !is_constant(value, false, self.types, &self.statics) {
+                if !is_constant(value, false, self.types, &self.statics) {
                     self.report(
                         "D2110",
                         format!("The static leaf `{}` takes a constant.", entry.path),
@@ -1196,8 +1185,7 @@ impl Checker<'_> {
                             format!("The optional parameter `${name}` has no default; it starts as `none`."),
                             at,
                         );
-                    } else if !self.constant_result_probe && !is_constant(v, true, self.types, &self.statics)
-                    {
+                    } else if !is_constant(v, true, self.types, &self.statics) {
                         self.report(
                             "D3010",
                             format!("The default of `${name}` is a constant."),

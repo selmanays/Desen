@@ -398,8 +398,8 @@ fn tree_nodes(root: &Value) -> u64 {
     count
 }
 
-/// Private input witnesses use the same codecs as real evaluation.
-pub(crate) fn input_format_witnesses(format: crate::value::TextFormat) -> Vec<String> {
+/// Sample texts of an input format, from the same codecs as real evaluation.
+pub(crate) fn input_format_samples(format: crate::value::TextFormat) -> Vec<String> {
     use crate::value::TextFormat;
     match format {
         TextFormat::IsoTime => vec![time::iso_text(0.0)],
@@ -425,7 +425,7 @@ pub(crate) fn input_format_witnesses(format: crate::value::TextFormat) -> Vec<St
             .and_then(|value| crate::syntax::printer::format_value("", &value, true))
             .into_iter()
             .collect(),
-        TextFormat::Email => vec!["witness@example.test".into()],
+        TextFormat::Email => vec!["sample@example.test".into()],
         TextFormat::SymbolName => vec!["symbol-1".into()],
     }
 }

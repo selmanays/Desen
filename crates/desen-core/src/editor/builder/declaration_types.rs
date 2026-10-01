@@ -166,53 +166,6 @@ impl TypePart {
             _ => String::new(),
         }
     }
-
-    pub(super) fn completions(
-        &self,
-        draft: &ValueDraft,
-        types: &EditorContext<'_>,
-        accept: &mut dyn FnMut(Value) -> bool,
-    ) -> bool {
-        if self.complete() {
-            return accept(self.value());
-        }
-        match self {
-            Self::Hole => atoms(draft, types).into_iter().any(|choice| match choice.pick {
-                Pick::Value(value) => accept(value),
-                _ => false,
-            }),
-            Self::Wrap(form, part) => part.completions(draft, types, &mut |value| {
-                accept(Self::Wrap(*form, Box::new(Self::Value(value))).value())
-            }),
-            Self::Record { fields, .. } => {
-                if let Some(index) = fields.iter().position(|(name, part)| name.is_none() || !part.complete())
-                {
-                    let mut next = self.clone();
-                    let Self::Record { fields, .. } = &mut next else { return false };
-                    if fields[index].0.is_none() {
-                        fields[index].0 = Some(self.fresh_name().into());
-                    }
-                    let part = fields[index].1.clone();
-                    part.completions(draft, types, &mut |value| {
-                        let mut completed = next.clone();
-                        let Self::Record { fields, .. } = &mut completed else { return false };
-                        fields[index].1 = Self::Value(value);
-                        completed.completions(draft, types, accept)
-                    })
-                } else {
-                    accept(self.value())
-                }
-            }
-            Self::Symbols { names, naming, .. } => {
-                let mut names = names.clone();
-                if *naming {
-                    names.push(self.fresh_name().into());
-                }
-                !names.is_empty() && accept(Self::Symbols { names, naming: false, closed: true }.value())
-            }
-            Self::Value(_) => false,
-        }
-    }
 }
 
 fn refused() -> Rejection {

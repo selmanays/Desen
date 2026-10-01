@@ -416,7 +416,8 @@ impl Session {
             | Value::Duration(_)
             | Value::Angle(_)
             | Value::Color(_)
-            | Value::Flex(_) => {
+            | Value::Flex(_)
+            | Value::Path(_) => {
                 let choices = self.offered(&Query::ValuePart(draft.clone()));
                 let kinds: &[InputKind] = match value {
                     Value::Color(_) => &[InputKind::Color],
@@ -425,6 +426,7 @@ impl Session {
                     Value::Duration(_) => &[InputKind::Duration],
                     Value::Angle(_) => &[InputKind::Angle],
                     Value::Flex(_) => &[InputKind::Fraction],
+                    Value::Path(_) => &[InputKind::Path],
                     _ => unreachable!(),
                 };
                 let input = choices

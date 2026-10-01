@@ -219,7 +219,7 @@ fn in_model<R>(
                     .map(|pattern| MatchArm { pattern: pattern.clone(), value: hole() })
                     .collect();
                 // The unfinished suffix has no arm facts. A wildcard only
-                // closes this metadata probe; it never enters the draft.
+                // closes this scope query; it never enters the draft.
                 arms.push(MatchArm { pattern: expr(Node::Wild), value: hole() });
                 let at = expr(Node::Match { subject: subject.clone(), arms: arms.clone() });
                 cx = checker.match_arms(&at, subject, &arms, &cx, false).get(*index)?.clone();
@@ -231,40 +231,6 @@ fn in_model<R>(
         checker.out.clear();
     }
     Some(action(&mut checker, &cx, model, site))
-}
-
-/// Each possible partial result is checked in its complete surrounding
-/// expression. A fresh checker keeps inferred facts and call statics local
-/// to that attempt; the domain comes from the ordinary arithmetic relation.
-fn in_completion_scope(
-    context: &EditorContext<'_>,
-    identity: &str,
-    key: &str,
-    scope: &EditorScope,
-    mut action: impl FnMut(&mut Checker<'_>, &Cx, &Model<'_>, Site) -> bool,
-) -> Option<bool> {
-    let mut attempts = vec![std::collections::BTreeMap::new()];
-    while let Some(chosen) = attempts.pop() {
-        let (accepted, pending) =
-            in_scope(context, identity, Some(key), scope, |checker, cx, model, site| {
-                checker.completion_probe = true;
-                checker.completion_results =
-                    Some(super::CompletionResults { chosen: chosen.clone(), pending: None });
-                let accepted = action(checker, cx, model, site);
-                let pending = checker.completion_results.take().and_then(|results| results.pending);
-                (accepted, pending)
-            })?;
-        if let Some((address, value, possible)) = pending {
-            for ty in possible.into_iter().rev() {
-                let mut next = chosen.clone();
-                next.insert(address, (value.clone(), ty));
-                attempts.push(next);
-            }
-        } else if accepted {
-            return Some(true);
-        }
-    }
-    Some(false)
 }
 
 fn read(checker: &mut Checker<'_>, cx: &Cx, value: Value) -> Option<EditorRead> {
@@ -525,78 +491,6 @@ fn read_field_names(checker: &Checker<'_>, ty: &Type) -> Vec<Rc<str>> {
     names
 }
 
-/// Reject only receiver results whose inferred type has no member paths.
-/// Unknown generic results stay possible; complete values still use reads.
-pub(crate) fn editor_receiver_result_has_members(
-    context: &EditorContext<'_>,
-    identity: &str,
-    key: &str,
-    scope: &EditorScope,
-    result: &Type,
-    expected: (&Type, bool, bool),
-    build: impl FnOnce(Value) -> Value,
-) -> bool {
-    let mut build = Some(build);
-    let mut value = None;
-    in_completion_scope(context, identity, key, scope, |checker, cx, _, _| {
-        let witness = result_witness(checker, cx, scope, result, true, None);
-        if let Some(build) = build.take() {
-            value = Some(build(witness));
-        }
-        let Some(value) = &value else { return false };
-        if expected.2 && !super::is_bind_target(value) {
-            return false;
-        }
-        checker.completion_probe = true;
-        checker.constant_result_probe = true;
-        let ty = checker.expr(value, None, cx);
-        if checker.out.iter().any(|d| d.is_error() && d.code != "D6203") {
-            return false;
-        }
-        if checker.members(&ty.non_optional()).iter().any(|member| checker.expand(member) == Type::Any) {
-            return true;
-        }
-        let typed = result_witness(checker, cx, scope, &ty, true, None);
-        let mut pending = vec![typed];
-        let mut seen = Vec::new();
-        while let Some(value) = pending.pop() {
-            let mut members = read_members(checker, cx, &value);
-            if read(checker, cx, value.clone()).is_some_and(|read| {
-                matches!(checker.expand(&read.ty.non_optional()), Type::Map(_) | Type::Any)
-            }) {
-                let value = expr(Node::Member { target: value, name: "field-1".into() });
-                if let Some(read) = read(checker, cx, value.clone()) {
-                    members.push(EditorMember { value, read: Some(read), callable: false });
-                }
-            }
-            for member in members {
-                if member.callable && !expected.2 {
-                    return true;
-                }
-                if let Some(read) = member.read {
-                    if if expected.2 {
-                        let declared = checker.lvalue_type(&read.value, cx);
-                        crate::types::assignable(&declared, expected.0, checker.types)
-                    } else if expected.1 {
-                        read.test
-                    } else {
-                        crate::types::assignable(&read.ty, expected.0, checker.types)
-                    } {
-                        return true;
-                    }
-                    if seen.contains(&read.ty) {
-                        continue;
-                    }
-                    seen.push(read.ty);
-                }
-                pending.push(member.value);
-            }
-        }
-        false
-    })
-    .unwrap_or(true)
-}
-
 /// Whether a call with all the arguments written so far checks without an
 /// error in its real line scope. The expected type of the call is not part of
 /// the question: an error here belongs to the call or its arguments, and
@@ -616,61 +510,8 @@ pub(crate) fn editor_call_valid(
     .unwrap_or(true)
 }
 
-/// Checks a candidate expression in its real line scope. An unfinished
-/// operand may be a hole; every diagnostic other than D6203 still rules
-/// out that candidate before the editor tries a whole-package completion.
-pub(crate) fn editor_expression_valid(
-    context: &EditorContext<'_>,
-    identity: &str,
-    key: &str,
-    scope: &EditorScope,
-    value: &Value,
-    expected: (&Type, bool, bool),
-) -> bool {
-    in_completion_scope(context, identity, key, scope, |checker, cx, _, _| {
-        if expected.1 {
-            checker.test(value, cx);
-        } else {
-            checker.expr(value, Some(expected.0), cx);
-        }
-        (!expected.2 || super::members::is_constant(value, true, checker.types, &checker.statics))
-            && !checker.out.iter().any(|d| d.is_error() && d.code != "D6203")
-    })
-    .unwrap_or(false)
-}
-
-pub(crate) fn editor_write_value_valid(
-    context: &EditorContext<'_>,
-    identity: &str,
-    key: &str,
-    scope: &EditorScope,
-    value: &Value,
-    expected: &Type,
-) -> bool {
-    in_completion_scope(context, identity, key, scope, |checker, cx, _, _| {
-        checker.write_value(value, expected, &mut cx.clone());
-        !checker.out.iter().any(|d| d.is_error() && d.code != "D6203")
-    })
-    .unwrap_or(false)
-}
-
-pub(crate) fn editor_action_valid(
-    context: &EditorContext<'_>,
-    identity: &str,
-    key: &str,
-    scope: &EditorScope,
-    value: &Value,
-) -> bool {
-    in_completion_scope(context, identity, key, scope, |checker, cx, _, site| {
-        let Some(slot) = checker.value_slot(key, Some(site)) else { return false };
-        checker.action_value(value, slot, cx);
-        !checker.out.iter().any(|d| d.is_error() && d.code != "D6203")
-    })
-    .unwrap_or(false)
-}
-
 /// Contract metadata and scope come from the ordinary invoke checker.
-/// Required argument holes belong only to this private completion probe.
+/// Required argument holes belong only to this private scope query.
 pub(crate) fn editor_invocations(
     context: &EditorContext<'_>,
     identity: &str,
@@ -776,25 +617,6 @@ pub(crate) fn editor_open_read_member(
     .unwrap_or(false)
 }
 
-pub(crate) fn editor_match_patterns_valid(
-    context: &EditorContext<'_>,
-    identity: &str,
-    key: &str,
-    scope: &EditorScope,
-    subject: &MatchSubject,
-    patterns: &[Value],
-) -> bool {
-    in_scope(context, identity, Some(key), scope, |checker, cx, _, _| {
-        let mut arms: Vec<_> =
-            patterns.iter().map(|pattern| MatchArm { pattern: pattern.clone(), value: hole() }).collect();
-        arms.push(MatchArm { pattern: expr(Node::Wild), value: hole() });
-        let at = expr(Node::Match { subject: subject.clone(), arms: arms.clone() });
-        checker.match_arms(&at, subject, &arms, cx, false);
-        !checker.out.iter().any(|d| d.is_error() && d.code != "D6203")
-    })
-    .unwrap_or(false)
-}
-
 fn callable(checker: &mut Checker<'_>, cx: &Cx, value: &Value) -> bool {
     checker.out.clear();
     let result = matches!(checker.read(value, cx), super::expr::Read::Call { .. });
@@ -871,209 +693,11 @@ pub(crate) fn editor_call_parameters(
                     && args.len() >= parameters.extent
                     && crate::eval::unimplemented_call(function, args).is_some();
             parameters.constant_arguments &= !crate::eval::owner_dependent_function(function)
-                && super::members::potential_constant_form(call, &checker.result_foldable_names);
+                && super::members::potential_constant_form(call);
         }
         parameters
     })
     .unwrap_or_default()
-}
-
-/// A call's known result type can rule out an impossible surrounding
-/// expression before enumerating its arguments. The typed local is only
-/// a checker witness; it never becomes a source value or draft step.
-pub(crate) fn editor_result_fits(
-    context: &EditorContext<'_>,
-    identity: &str,
-    key: &str,
-    scope: &EditorScope,
-    result: &Type,
-    build: impl FnOnce(Value) -> Value,
-) -> bool {
-    editor_result_fits_with_fold(context, identity, key, scope, result, true, None, build)
-}
-
-/// A known unsupported function cannot supply a value to an enclosing fold.
-/// Its declared result type remains usable without such a fold.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn editor_result_fits_with_fold(
-    context: &EditorContext<'_>,
-    identity: &str,
-    key: &str,
-    scope: &EditorScope,
-    result: &Type,
-    may_fold: bool,
-    text_domain: Option<crate::value::TextDomain>,
-    build: impl FnOnce(Value) -> Value,
-) -> bool {
-    result_probe(context, identity, key, scope, result, false, may_fold, text_domain, build)
-}
-
-/// An unknown tree result is an object, without a known record shape.
-/// Only kind conflicts can disprove this conservative result domain.
-pub(crate) fn editor_object_result_fits(
-    context: &EditorContext<'_>,
-    identity: &str,
-    key: &str,
-    scope: &EditorScope,
-    build: impl FnOnce(Value) -> Value,
-) -> bool {
-    result_probe(
-        context,
-        identity,
-        key,
-        scope,
-        &Type::optional(Type::map(Type::Any)),
-        true,
-        true,
-        None,
-        build,
-    )
-}
-
-#[allow(clippy::too_many_arguments)]
-fn result_probe(
-    context: &EditorContext<'_>,
-    identity: &str,
-    key: &str,
-    scope: &EditorScope,
-    result: &Type,
-    kind_only: bool,
-    may_fold: bool,
-    text_domain: Option<crate::value::TextDomain>,
-    build: impl FnOnce(Value) -> Value,
-) -> bool {
-    // The complete property introduces its own nested scopes. Only the
-    // declaration's private document and initializer position come from
-    // the active hole; its lambda locals and branch facts would be doubled.
-    let property_scope = EditorScope {
-        document: scope.document.clone(),
-        declaration: scope.declaration.clone(),
-        key_argument: scope.key_argument,
-        ..EditorScope::default()
-    };
-    let mut build = Some(build);
-    let mut value = None;
-    in_completion_scope(context, identity, key, &property_scope, |checker, cx, model, site| {
-        let witness = result_witness(checker, cx, scope, result, may_fold, text_domain);
-        if let Some(build) = build.take() {
-            value = Some(build(witness));
-        }
-        let Some(value) = &value else { return false };
-        checker.completion_probe = true;
-        checker.constant_result_probe = true;
-        checker.result_kind_probe = kind_only;
-        match scope.key_argument {
-            Some(true) => {
-                checker.test(value, cx);
-            }
-            Some(false) => {
-                checker.expr(value, None, cx);
-            }
-            None if key.contains('.') => {
-                checker.property(key, &crate::syntax::document::Member::new(value.clone()), Some(site));
-            }
-            None => {
-                let template = model
-                    .thing(site.tree, site.thing)
-                    .and_then(|info| info.instance.as_ref())
-                    .and_then(|name| model.template(name));
-                let Some((tree, template)) = template else { return false };
-                let root = Site { tree, thing: template.root() };
-                let parameter = model.thing(root.tree, root.thing).and_then(|info| {
-                    info.decls.iter().enumerate().find(|(_, decl)| {
-                        decl.kind == super::model::DeclKind::Parameter && decl.name.as_ref() == key
-                    })
-                });
-                let Some((index, parameter)) = parameter else { return false };
-                let bind =
-                    matches!(parameter.entry.ty.as_ref().and_then(Value::as_node), Some(Node::TBind { .. }));
-                if checker.whole_none(value, "argument") {
-                    return false;
-                }
-                let ty = checker.decl_type(root, index);
-                checker.argument_value(key, value, &ty, bind, parameter.entry.value.is_some(), cx);
-            }
-        }
-        // Each unfinished call defers only its own compatible form error.
-        // Independent errors in the enclosing property remain blocking.
-        if kind_only {
-            !checker.result_kind_conflict
-        } else {
-            !checker.out.iter().any(|d| d.is_error() && d.code != "D6203")
-        }
-    })
-    .unwrap_or(true)
-}
-
-fn result_witness(
-    checker: &mut Checker<'_>,
-    cx: &Cx,
-    scope: &EditorScope,
-    result: &Type,
-    may_fold: bool,
-    text_domain: Option<crate::value::TextDomain>,
-) -> Value {
-    let mut names_cx = cx.clone();
-    names_cx.limits = Default::default();
-    let mut n = 1;
-    let name: Rc<str> = loop {
-        let name = format!("result-check{n}");
-        if !checker.visible(&name, &names_cx)
-            && !scope.steps.iter().any(|step| match step {
-                EditorScopeStep::Locals(locals) => locals.iter().any(|(local, _)| local.as_ref() == name),
-                _ => false,
-            })
-        {
-            break name.into();
-        }
-        n += 1;
-    };
-    // The type is known. Constant-value availability has separate private
-    // metadata; it must not make a generic parent forget the known type.
-    checker.push_local(name.clone(), result.clone(), LocalKind::Lambda, false);
-    if let Some(domain) = text_domain {
-        checker.result_text_domains.push((name.clone(), domain));
-    }
-    if may_fold {
-        checker.result_foldable_names.push(name.clone());
-    } else {
-        checker.result_unfoldable_names.push(name.clone());
-    }
-    expr(Node::Var { name })
-}
-
-/// The same typed witness can test an enclosing expression's own context,
-/// before a still-open outer branch broadens the whole property's type.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn editor_expression_result_fits(
-    context: &EditorContext<'_>,
-    identity: &str,
-    key: &str,
-    scope: &EditorScope,
-    result: &Type,
-    expected: (&Type, bool),
-    may_fold: bool,
-    text_domain: Option<crate::value::TextDomain>,
-    build: impl FnOnce(Value) -> Value,
-) -> bool {
-    let mut build = Some(build);
-    let mut value = None;
-    in_completion_scope(context, identity, key, scope, |checker, cx, _, _| {
-        let witness = result_witness(checker, cx, scope, result, may_fold, text_domain);
-        if let Some(build) = build.take() {
-            value = Some(build(witness));
-        }
-        let Some(value) = &value else { return false };
-        checker.completion_probe = true;
-        checker.constant_result_probe = true;
-        if expected.1 {
-            checker.test(value, cx);
-        } else {
-            checker.expr(value, Some(expected.0), cx);
-        }
-        !checker.out.iter().any(|d| d.is_error() && d.code != "D6203")
-    })
-    .unwrap_or(true)
 }
 
 /// Atomic handle choices use exactly the request signatures the checker reads.
@@ -1111,28 +735,4 @@ pub(crate) fn editor_interpolation_type() -> Type {
 
 pub(crate) fn editor_repeat_key_type() -> Type {
     Type::Union(super::members::REPEAT_KEY_TYPES.into())
-}
-
-pub(crate) struct EditorRepeatSource {
-    pub default_key: bool,
-}
-
-pub(crate) fn editor_repeat_source(
-    context: &EditorContext<'_>,
-    identity: &str,
-    key: &str,
-    scope: &EditorScope,
-    source: &Value,
-) -> Option<EditorRepeatSource> {
-    in_scope(context, identity, Some(key), scope, |checker, cx, _, _| {
-        let source = read(checker, cx, source.clone())?;
-        let is_map = match source.ty.non_optional_in(checker.types) {
-            Some(Type::List(_) | Type::Any) | None => false,
-            Some(Type::Map(_)) => true,
-            _ => return None,
-        };
-        let (element, _) = checker.element_types(&source.ty);
-        Some(EditorRepeatSource { default_key: checker.default_key(&element, is_map).is_some() })
-    })
-    .flatten()
 }

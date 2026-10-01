@@ -36,6 +36,7 @@ mod editor;
 mod env;
 mod expr;
 mod formats;
+pub(crate) use formats::filter_argument_error;
 mod keys;
 pub(crate) mod locate;
 mod members;
@@ -59,20 +60,15 @@ pub use crate::eval::diagnostic_value;
 pub(crate) use editor::EDITOR_MODELS;
 pub(crate) use editor::{
     EditorContext, EditorDeclaration, EditorInvocation, EditorMember, EditorRead, EditorScope,
-    editor_action_valid, editor_call_parameters, editor_call_valid, editor_emissions,
-    editor_expression_result_fits, editor_expression_valid, editor_filter_type, editor_index_types,
+    editor_call_parameters, editor_call_valid, editor_emissions, editor_filter_type, editor_index_types,
     editor_infer, editor_interpolation_type, editor_invocations, editor_key_names, editor_lambda_names,
-    editor_line_allowed, editor_local_type_allowed, editor_lvalue_type, editor_match_patterns_valid,
-    editor_object_result_fits, editor_open_read_member, editor_read_members, editor_read_roots,
-    editor_reads_for, editor_receiver_result_has_members, editor_reload_sources, editor_repeat_key_type,
-    editor_repeat_source, editor_request_results, editor_result_fits, editor_result_fits_with_fold,
-    editor_write_targets, editor_write_value_valid, with_editor_context,
+    editor_line_allowed, editor_local_type_allowed, editor_lvalue_type, editor_open_read_member,
+    editor_read_members, editor_read_roots, editor_reads_for, editor_reload_sources, editor_repeat_key_type,
+    editor_request_results, editor_write_targets, with_editor_context,
 };
 pub use env::{PackageTypes, engine_types};
 pub(crate) use members::plain_type as property_type;
-pub(crate) use members::{
-    constant_call_form, list_items, potential_constant_form, record_entries, valid_filter_arguments,
-};
+pub(crate) use members::{constant_call_form, list_items, record_entries, valid_filter_arguments};
 pub use package::{check_files, check_folder, package_types, type_package};
 pub(crate) use package::{is_bind_target, required_engine};
 pub use typing::{EachKey, Typing};
@@ -330,14 +326,6 @@ pub(crate) enum Lazy {
     Done(Type, bool),
 }
 
-/// The private result choices of one completion attempt.
-#[derive(Default)]
-pub(crate) struct CompletionResults {
-    /// Keep each node alive while its address identifies a private choice.
-    pub chosen: BTreeMap<usize, (Value, Type)>,
-    pub pending: Option<(usize, Value, Vec<Type>)>,
-}
-
 /// The checker of one package or one value.
 pub(crate) struct Checker<'a> {
     pub model: Option<&'a Model<'a>>,
@@ -367,24 +355,6 @@ pub(crate) struct Checker<'a> {
     /// not resolve (05 §15.9) and a name assumed to exist (10 §2.5 item 4).
     /// An `any` whose check advanced it may stand for such a node.
     pub unresolved: u64,
-    /// Result probes constrain unresolved arithmetic operands by the
-    /// surrounding expected type; ordinary source diagnostics do not.
-    pub completion_probe: bool,
-    /// A private result-type local has no constant value to evaluate.
-    pub constant_result_probe: bool,
-    /// A kind-only probe cannot establish the fields of an unknown type.
-    pub result_kind_probe: bool,
-    pub result_kind_conflict: bool,
-    /// Representation facts of private result locals; never source values.
-    pub result_text_domains: Vec<(Rc<str>, crate::value::TextDomain)>,
-    pub result_unfoldable_names: Vec<Rc<str>>,
-    /// Typed private locals whose future values may be constant.
-    pub result_foldable_names: Vec<Rc<str>>,
-    /// Possible partial results replayed through the ordinary expression walk.
-    pub completion_results: Option<CompletionResults>,
-    /// Incomplete private calls have no value for constant evaluation.
-    /// Keep their nodes alive; the boolean records a possible constant form.
-    pub deferred_calls: Vec<(Value, bool)>,
     /// What `typing` records for the runtime, when it is the walk.
     pub typing: Option<Typing>,
     /// The facts the evaluator takes from the walk's types
@@ -415,15 +385,6 @@ impl<'a> Checker<'a> {
             loose: model.is_none(),
             depth: 0,
             unresolved: 0,
-            completion_probe: false,
-            constant_result_probe: false,
-            result_kind_probe: false,
-            result_kind_conflict: false,
-            result_text_domains: Vec::new(),
-            result_unfoldable_names: Vec::new(),
-            result_foldable_names: Vec::new(),
-            completion_results: None,
-            deferred_calls: Vec::new(),
             typing: None,
             statics: Statics::default(),
         }

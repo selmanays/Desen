@@ -53,6 +53,8 @@ struct Entry {
     arguments: Vec<(Rc<str>, Part)>,
     closed: bool,
     key: Option<Rc<str>>,
+    /// The finished entry this one replaces while it is being edited.
+    previous: Option<Box<Entry>>,
 }
 
 impl Entry {
@@ -69,6 +71,7 @@ impl Entry {
             arguments: Vec::new(),
             closed: false,
             key: None,
+            previous: None,
         }
     }
 
@@ -198,12 +201,24 @@ impl Declarations {
         }
     }
 
-    /// The entries finished so far as a value of their own: whatever the
-    /// open entry becomes, these stay in the list.
-    pub(super) fn completed(&self) -> Option<Value> {
-        let mut done = self.clone();
-        done.entries.retain(|entry| entry.complete(self.kind));
-        (self.started && !done.entries.is_empty()).then(|| done.value())
+    /// The list as far as it is settled: the finished entries whole, and an
+    /// entry that is being edited as it stood before, so a finished entry
+    /// that reads it keeps its reference. What the open entry becomes is not
+    /// part of this value.
+    pub(super) fn settled(&self) -> Option<Value> {
+        if !self.started {
+            return None;
+        }
+        let mut settled = self.clone();
+        for entry in &mut settled.entries {
+            if !entry.complete(self.kind)
+                && let Some(previous) = entry.previous.take()
+            {
+                *entry = *previous;
+            }
+        }
+        settled.entries.retain(|entry| entry.complete(self.kind));
+        (!settled.entries.is_empty()).then(|| settled.value())
     }
 
     pub(super) fn scope(&self, draft: &ValueDraft, scope: &mut EditorScope) {
@@ -389,9 +404,9 @@ impl Declarations {
                         .iter_mut()
                         .find(|entry| entry.name.as_deref() == Some(name))
                         .ok_or_else(refused)?;
-                    let old_name = entry.name.clone();
-                    *entry = Entry::new();
-                    entry.name = old_name;
+                    let old = std::mem::replace(entry, Entry::new());
+                    entry.name = old.name.clone();
+                    entry.previous = Some(Box::new(old));
                 }
                 _ => return Err(refused()),
             }
@@ -672,108 +687,4 @@ fn expression_hole(ty: Type, scalar: bool) -> Part {
         input_formats: Vec::new(),
         result_hints: Vec::new(),
     })
-}
-
-pub(super) fn complete(
-    declaration: &Declarations,
-    draft: &ValueDraft,
-    types: &EditorContext<'_>,
-    scope: &EditorScope,
-    seen: &mut Search,
-    accept: &mut dyn FnMut(Value) -> bool,
-) -> bool {
-    fn walk(
-        declaration: &Declarations,
-        draft: &ValueDraft,
-        types: &EditorContext<'_>,
-        scope: &EditorScope,
-        seen: &mut Search,
-        added: bool,
-        accept: &mut dyn FnMut(Value) -> bool,
-    ) -> bool {
-        if declaration.complete() {
-            return accept(declaration.value());
-        }
-        if declaration.started
-            && declaration.index().is_none()
-            && !locally_valid(&Editor::new(&draft.state.baseline), draft, &declaration.value())
-        {
-            return false;
-        }
-        if declaration.kind == Kind::Parameter && declaration.started && declaration.index().is_none() {
-            // Adding another constant parameter cannot repair a closed
-            // parameter's missing argument at an existing call site.
-            // An unchanged prefix may still grow, so it is valid here.
-            let editor = Editor::new(&draft.state.baseline);
-            let command = Command::Set(draft.state.line.clone(), declaration.value());
-            let unchanged = editor.run(&command).is_ok_and(|outcome| {
-                outcome.document.as_ref().is_some_and(|document| *document == *draft.state.baseline)
-            });
-            if !unchanged && !editor.offered(&command) {
-                return false;
-            }
-        }
-        if declaration.kind == Kind::Parameter
-            && let Some(index) = declaration.index()
-            && (declaration.entries[index].ty.is_some() || declaration.entries[index].type_part.is_some())
-        {
-            // Type placement does not depend on the unfinished default.
-            // Omit that slot only in this private type probe; the final
-            // declaration still checks every authored default.
-            let mut probe = declaration.clone();
-            probe.entries[index].value = None;
-            if Editor::new(&draft.state.baseline)
-                .apply(&Command::Set(draft.state.line.clone(), probe.value()))
-                .is_err()
-            {
-                return false;
-            }
-        }
-        if let Some(index) = declaration.index()
-            && let Some(part) = &declaration.entries[index].type_part
-        {
-            return part.completions(draft, types, &mut |value| {
-                let mut next = declaration.clone();
-                next.entries[index].type_part = None;
-                next.apply(draft, types, &Pick::Value(value)).is_ok()
-                    && walk(&next, draft, types, scope, &mut seen.fresh(), added, accept)
-            });
-        }
-        if let Some(part) = declaration.expression() {
-            let mut scope = scope.clone();
-            declaration.scope(draft, &mut scope);
-            let mut witness = draft.clone();
-            Rc::make_mut(&mut witness.state).root = Part::Declarations(Box::new(declaration.clone()));
-            let fresh = seen.fresh();
-            return completions(&witness, part, types, &scope, seen, &mut |value| {
-                let mut next = declaration.clone();
-                let Some(expression) = next.expression_mut() else { return false };
-                *expression = Part::Value(value);
-                walk(&next, draft, types, &scope, &mut fresh.clone(), added, accept)
-            });
-        }
-        for choice in declaration.choices(draft, types) {
-            if matches!(choice.pick, Pick::Input(_) | Pick::Field(_)) && declaration.index().is_none() {
-                continue;
-            }
-            if added && matches!(choice.pick, Pick::AddItem) {
-                continue;
-            }
-            let picks = if let Pick::Input(input) = &choice.pick {
-                declaration.input_samples(draft, input).into_iter().map(Pick::Value).collect()
-            } else {
-                vec![choice.pick]
-            };
-            for pick in picks {
-                let mut next = declaration.clone();
-                if next.apply(draft, types, &pick).is_ok()
-                    && walk(&next, draft, types, scope, seen, added || matches!(pick, Pick::AddItem), accept)
-                {
-                    return true;
-                }
-            }
-        }
-        false
-    }
-    walk(declaration, draft, types, scope, seen, false, accept)
 }

@@ -18,8 +18,8 @@ use crate::value::Value;
 #[derive(Debug, Default)]
 pub(crate) struct CallParameters {
     pub next: Vec<SigType>,
-    /// Prefix-bound argument shapes guide private witnesses without
-    /// restricting generic variables that later arguments can rebind.
+    /// Prefix-bound argument shapes are suggestions for the next argument;
+    /// they do not restrict generic variables that later arguments can rebind.
     pub argument_hints: Vec<Type>,
     pub input_formats: Vec<crate::value::TextFormat>,
     pub constant_arguments: bool,
@@ -47,27 +47,6 @@ struct Vars {
     map: BTreeMap<String, Type>,
     /// A tree function: `R` is the root type and `N` its node type.
     tree: bool,
-}
-
-/// Private result witnesses are unique lexical locals. A call depending on
-/// one that cannot be evaluated cannot acquire a constant value from another
-/// unresolved argument. This fact never appears in source checking.
-fn contains_result_name(value: &Value, names: &[Rc<str>]) -> bool {
-    match value {
-        Value::List(items) => items.iter().any(|value| contains_result_name(value, names)),
-        Value::Record(record) => record.iter().any(|(_, value)| contains_result_name(value, names)),
-        Value::Expr(node) => {
-            if let Node::Var { name } = &**node {
-                return names.contains(name);
-            }
-            let mut found = false;
-            crate::syntax::normal::for_each_child(node, &mut |value| {
-                found |= contains_result_name(value, names);
-            });
-            found
-        }
-        _ => false,
-    }
 }
 
 fn is_lambda(value: &Value) -> bool {
@@ -106,67 +85,17 @@ impl<'a> Checker<'a> {
         }
         let Some(overloads) = entry.ty.and_then(super::sig::signatures) else { return Type::Any };
         let tree = entry.path.starts_with("logic.functions.data.tree-");
-        let ignore_holes = self.constant_result_probe;
-        let blocking_error = |diagnostic: &&crate::diag::Diagnostic| {
-            diagnostic.is_error() && !(ignore_holes && diagnostic.code == "D6203")
-        };
-        let errors = self.out.iter().filter(blocking_error).count();
-        let unresolved = self.unresolved;
+        let errors = self.out.iter().filter(|d| d.is_error()).count();
         let (ty, form, unknown) = self.overloads_with(at, function, &overloads, args, expected, cx, tree);
         self.record_call(at, form.map(|form| CallStatics { form, result: ty.clone() }));
         if unknown {
             return Type::Any;
         }
-        if self.completion_probe && form.is_none() {
-            let available = super::members::constant_call_form(function)
-                && !crate::eval::owner_dependent_function(function)
-                && !crate::eval::unimplemented_function(function);
-            for (value, constant) in &mut self.deferred_calls {
-                if value.as_node().zip(at.as_node()).is_some_and(|(a, b)| std::ptr::eq(a, b)) {
-                    *constant &= available;
-                }
-            }
-            let may_present = self.deferred_calls.iter().any(|(value, constant)| {
-                value.as_node().zip(at.as_node()).is_some_and(|(a, b)| std::ptr::eq(a, b)) && *constant
-            }) && super::members::constant_call_form(function)
-                && !args.iter().any(|value| contains_result_name(value, &self.result_unfoldable_names));
-            return if self.constant_result_probe
-                && may_present
-                && ty != Type::None
-                && ty.is_optional()
-                && !self.contains_deferred_call(at, true)
-                && expected.is_some_and(|ty| !ty.is_optional())
-            {
-                ty.non_optional()
-            } else {
-                ty
-            };
-        }
         // Only a well-typed call is evaluated.
-        if self.quiet == 0 && self.out.iter().filter(blocking_error).count() > errors {
+        if self.quiet == 0 && self.out.iter().filter(|d| d.is_error()).count() > errors {
             return ty;
         }
-        let result = self.constant_call(at, function, args, ty);
-        // The private typed local has no value for folding. A completed
-        // constant call may have the present result (05 §14.8), so retain
-        // that possibility when checking a non-optional expected type.
-        // Actual source and the final continuation still use the real fold.
-        if self.constant_result_probe
-            && (self.unresolved != unresolved
-                || args.iter().any(|value| contains_result_name(value, &self.result_foldable_names))
-                || self.contains_deferred_call(at, false))
-            && super::members::potential_constant_form(at, &self.result_foldable_names)
-            && !crate::eval::unimplemented_function(function)
-            && !crate::eval::owner_dependent_function(function)
-            && !args.iter().any(|value| contains_result_name(value, &self.result_unfoldable_names))
-            && result != Type::None
-            && result.is_optional()
-            && !self.contains_deferred_call(at, true)
-            && expected.is_some_and(|ty| !ty.is_optional())
-        {
-            return result.non_optional();
-        }
-        result
+        self.constant_call(at, function, args, ty)
     }
 
     /// A call of a readout or payload field: no type variables.
@@ -209,31 +138,21 @@ impl<'a> Checker<'a> {
                     && o.param(i).is_some_and(|p| matches!(p.ty, SigType::Func { .. }))
             });
             if is_lambda(arg) && !fits {
-                let before = self.unresolved;
-                let arg_types: Vec<_> =
-                    args.iter().map(|arg| (!is_lambda(arg)).then(|| self.expr(arg, None, cx))).collect();
-                let results = self.unfinished_overload_results(
-                    overloads,
-                    args,
-                    &arg_types,
-                    tree,
-                    self.unresolved != before,
-                    cx,
-                );
-                if !results.is_empty() {
-                    self.unresolved = before;
-                    return (self.deferred_call_result(at, results), None, false);
-                }
                 self.report(
                     "D2604",
                     format!("`{what}` takes no function at this position; a lambda cannot stand here."),
                     At::Value(arg),
                 );
+                for arg in args {
+                    if !is_lambda(arg) {
+                        self.expr(arg, None, cx);
+                    }
+                }
                 return (Type::Any, None, false);
             }
         }
         // Plain arguments are typed once; lambdas after an overload is chosen.
-        let before_args = self.unresolved;
+        let before = self.unresolved;
         let mut unknown = vec![false; args.len()];
         let mut arg_types: Vec<Option<Type>> = Vec::with_capacity(args.len());
         for (i, a) in args.iter().enumerate() {
@@ -247,7 +166,7 @@ impl<'a> Checker<'a> {
         }
         // Lambda parameters typed from arguments that met an unresolved
         // node may stand for it.
-        let args_unresolved = self.unresolved != before_args;
+        let args_unresolved = self.unresolved != before;
         let mut lit_error = false;
         for (form, overload) in overloads.iter().enumerate() {
             if !overload.accepts_count(args.len()) {
@@ -272,52 +191,11 @@ impl<'a> Checker<'a> {
                         }
                     }
                 }
-                let before = self.out.len();
-                let conflict = self.result_kind_conflict;
-                let pending = self.completion_results.as_ref().and_then(|r| r.pending.clone());
-                let deferred = self.deferred_calls.clone();
                 let ty = self.finish_call(overload, args, &arg_types, vars, args_unresolved, cx);
-                if self.out[before..].iter().any(crate::diag::Diagnostic::is_error) {
-                    let failed_conflict = self.result_kind_conflict;
-                    let failed_pending = self.completion_results.as_ref().and_then(|r| r.pending.clone());
-                    let failed_deferred = self.deferred_calls.clone();
-                    self.result_kind_conflict = conflict;
-                    self.deferred_calls = deferred;
-                    if let Some(replay) = &mut self.completion_results {
-                        replay.pending = pending;
-                    }
-                    let results = self.unfinished_overload_results(
-                        overloads,
-                        args,
-                        &arg_types,
-                        tree,
-                        args_unresolved,
-                        cx,
-                    );
-                    if !results.is_empty() {
-                        self.out.truncate(before);
-                        self.unresolved = before_args;
-                        return (self.deferred_call_result(at, results), None, false);
-                    }
-                    self.result_kind_conflict = failed_conflict;
-                    self.deferred_calls = failed_deferred;
-                    if let Some(replay) = &mut self.completion_results {
-                        replay.pending = failed_pending;
-                    }
-                }
                 // The run chooses a form the unknown argument leaves open.
                 let chosen = others.is_empty().then_some(form);
                 return (ty, chosen, depends || others.contains(&true));
             }
-        }
-        // A complete selected overload does not become incomplete merely
-        // because another overload takes more arguments. Only an unfinished
-        // compatible prefix can defer the editor's surrounding result probe.
-        let results =
-            self.unfinished_overload_results(overloads, args, &arg_types, tree, args_unresolved, cx);
-        if !results.is_empty() {
-            self.unresolved = before_args;
-            return (self.deferred_call_result(at, results), None, false);
         }
         if lit_error {
             let names: Vec<String> = overloads
@@ -360,150 +238,6 @@ impl<'a> Checker<'a> {
         (Type::Any, None, false)
     }
 
-    /// Adding arguments can repair only a prefix that already checks against
-    /// the longer overload. Recovery `any` from an invalid argument is not proof.
-    #[allow(clippy::too_many_arguments)]
-    fn unfinished_overload_results(
-        &mut self,
-        overloads: &[Overload],
-        args: &[Value],
-        arg_types: &[Option<Type>],
-        tree: bool,
-        args_unresolved: bool,
-        cx: &Cx,
-    ) -> Vec<(Type, bool)> {
-        if !self.completion_probe {
-            return Vec::new();
-        }
-        let saved = std::mem::take(&mut self.out);
-        let quiet = std::mem::replace(&mut self.quiet, 0);
-        let unresolved = self.unresolved;
-        let conflict = self.result_kind_conflict;
-        let pending = self.completion_results.as_ref().and_then(|r| r.pending.clone());
-        let deferred = self.deferred_calls.clone();
-        let mut kept_pending = pending.clone();
-        // Recheck each prefix with its actual parameter types. A rejected
-        // overload cannot donate diagnostics or replay state to its siblings.
-        let unchecked = vec![None; args.len()];
-        let mut results = Vec::new();
-        for overload in overloads {
-            if args.len() >= overload.min_args() {
-                continue;
-            }
-            self.out.clear();
-            self.unresolved = unresolved;
-            self.result_kind_conflict = conflict;
-            self.deferred_calls = deferred.clone();
-            if let Some(replay) = &mut self.completion_results {
-                replay.pending = pending.clone();
-            }
-            let Some(vars) = self.try_overload(overload, args, arg_types, tree, &mut false, cx) else {
-                continue;
-            };
-            let mut vars = self.check_call_args(overload, args, &unchecked, vars, args_unresolved, cx);
-            if self.out.iter().any(|d| d.is_error() && d.code != "D6203") {
-                continue;
-            }
-            if kept_pending.is_none() {
-                kept_pending = self.completion_results.as_ref().and_then(|r| r.pending.clone());
-            }
-            // Only future plain arguments and lambda results can rebind a
-            // variable. A lambda parameter consumes the already-bound type.
-            let mut changing = Vec::new();
-            for param in &overload.params[args.len()..] {
-                match &param.ty {
-                    SigType::Plain(ty) => collect_vars(ty, &mut changing),
-                    SigType::Func { result, .. } => collect_vars(result, &mut changing),
-                    SigType::Lit(_) => {}
-                }
-            }
-            for name in changing {
-                vars.map.remove(name);
-            }
-            let result = subst(&overload.result, &vars);
-            let constant = args
-                .iter()
-                .all(|arg| super::members::potential_constant_form(arg, &self.result_foldable_names))
-                && !overload.params.iter().any(|p| matches!(p.ty, SigType::Func { optional: false, .. }));
-            if !results.contains(&(result.clone(), constant)) {
-                results.push((result, constant));
-            }
-        }
-        self.out = saved;
-        self.quiet = quiet;
-        self.unresolved = unresolved;
-        self.result_kind_conflict = conflict;
-        self.deferred_calls = deferred;
-        if let Some(replay) = &mut self.completion_results {
-            replay.pending = kept_pending;
-        }
-        results
-    }
-
-    /// Preserve each compatible future overload's result as a private probe
-    /// alternative. These are not authored source unions or runtime values.
-    fn deferred_call_result(&mut self, at: &Value, results: Vec<(Type, bool)>) -> Type {
-        let mut possible = Vec::new();
-        for (ty, _) in &results {
-            if !possible.contains(ty) {
-                possible.push(ty.clone());
-            }
-        }
-        let result = if possible.len() == 1 {
-            possible[0].clone()
-        } else if let Some(node) = at.as_node()
-            && let Some(replay) = &mut self.completion_results
-        {
-            let address = crate::syntax::span_addr(node);
-            if let Some((_, chosen)) = replay.chosen.get(&address) {
-                let chosen = chosen.clone();
-                if !possible.contains(&chosen) {
-                    self.report("D2601", "The partial call result is incompatible.", At::Value(at));
-                }
-                chosen
-            } else {
-                if replay.pending.is_none() {
-                    replay.pending = Some((address, at.clone(), possible));
-                }
-                Type::Any
-            }
-        } else {
-            Type::union(possible).unwrap_or(Type::Any)
-        };
-        let constant =
-            results.iter().any(|(ty, constant)| *constant && (ty == &result || result == Type::Any));
-        self.deferred_calls.push((at.clone(), constant));
-        if result == Type::Any || constant && result != Type::None && result.is_optional() {
-            self.note_unresolved();
-        }
-        result
-    }
-
-    fn contains_deferred_call(&self, value: &Value, unavailable_only: bool) -> bool {
-        if self.deferred_calls.iter().any(|(call, constant)| {
-            (!unavailable_only || !*constant)
-                && call.as_node().zip(value.as_node()).is_some_and(|(a, b)| std::ptr::eq(a, b))
-        }) {
-            return true;
-        }
-        match value {
-            Value::List(items) => {
-                items.iter().any(|value| self.contains_deferred_call(value, unavailable_only))
-            }
-            Value::Record(fields) => {
-                fields.iter().any(|(_, value)| self.contains_deferred_call(value, unavailable_only))
-            }
-            Value::Expr(node) => {
-                let mut found = false;
-                crate::syntax::normal::for_each_child(node, &mut |child| {
-                    found |= self.contains_deferred_call(child, unavailable_only);
-                });
-                found
-            }
-            _ => false,
-        }
-    }
-
     /// Whether `overload` accepts the arguments; binds type variables.
     fn try_overload(
         &mut self,
@@ -518,7 +252,6 @@ impl<'a> Checker<'a> {
         for (i, arg) in args.iter().enumerate() {
             let param = overload.param(i)?;
             match (&param.ty, arg.as_node()) {
-                (_, Some(Node::Hole)) if self.completion_probe => {}
                 (SigType::Lit(name), _) => match arg {
                     Value::Symbol(s) if s == name => {}
                     Value::Symbol(_) => return None,
@@ -619,10 +352,6 @@ impl<'a> Checker<'a> {
                 SigType::Plain(p) => {
                     let want = subst(p, &vars);
                     let literal = list_items(arg).is_some() || record_entries(arg).is_some();
-                    if self.completion_probe && args_unresolved {
-                        self.expr(arg, Some(&want), cx);
-                        continue;
-                    }
                     match arg_types.get(i).cloned().flatten() {
                         Some(ty) if !literal => {
                             if !self.assignable(&ty, &want) {
@@ -933,29 +662,6 @@ impl<'a> Checker<'a> {
     /// §14.8 item 3): one that fails is D2605, and a `T?` result of a
     /// constant call that is present is a `T`.
     fn constant_call(&mut self, at: &Value, function: &str, args: &[Value], ty: Type) -> Type {
-        if self.completion_probe && self.contains_deferred_call(at, false) {
-            return ty;
-        }
-        // A private result local can represent serialized text without
-        // inventing its contents. JSON and canonical Desen source cannot
-        // be an ISO full-date/date-time: texts are quoted, numeric values
-        // cannot carry date separators, and expressions keep their syntax.
-        // A transform drops this fact. Ordinary source folding is unchanged.
-        if self.constant_result_probe
-            && function == "time"
-            && args.first().is_some_and(|value| {
-                let Some(Node::Var { name }) = value.as_node() else { return false };
-                self.result_text_domains.iter().any(|(local, domain)| {
-                    local == name
-                        && matches!(
-                            domain,
-                            crate::value::TextDomain::Json | crate::value::TextDomain::DesenSource
-                        )
-                })
-            })
-        {
-            return Type::None;
-        }
         if function == "now" {
             // The clock is not known at check time; only the step is.
             if let Some(Value::Duration(ms)) = args.first()
