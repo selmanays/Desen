@@ -1619,3 +1619,303 @@ fn typed_private_values_keep_a_generic_parents_known_result_type() {
         );
     });
 }
+
+#[test]
+fn open_record_names_use_authored_result_fields_before_a_fresh_name() {
+    let (editor, draft, context) = fixture();
+    let context = Hole {
+        ty: Type::Any,
+        whole: false,
+        result_hints: vec![Type::list(Type::record([
+            ("title".into(), Type::Text),
+            ("active".into(), Type::Boolean),
+        ]))],
+        ..context
+    };
+    let mut open = open_records::OpenRecord::new(context, Type::Any, false);
+    open.apply(&Pick::AddItem).unwrap();
+    crate::check::with_editor_context(editor.document(), |types| {
+        assert!(
+            !open.choices(types).iter().any(|choice| choice.pick == Pick::Name("title".into())),
+            "outer result hints guide private witnesses; public field names keep their existing rule"
+        );
+        let mut proposed = Vec::new();
+        assert!(open_records::complete(
+            &draft,
+            &open,
+            types,
+            &EditorScope::default(),
+            &mut Search::default(),
+            &mut |value| {
+                let Some(entries) = record_fields(&value) else { return false };
+                proposed.push(entries.iter().map(|(name, _)| name.to_string()).collect::<Vec<_>>());
+                true
+            },
+        ));
+        assert_eq!(proposed, vec![vec!["title".to_string(), "active".to_string()]]);
+    });
+}
+
+#[test]
+fn record_name_probes_keep_existing_fields_and_real_map_keys() {
+    let (editor, _, context) = fixture();
+    crate::check::with_editor_context(editor.document(), |types| {
+        let mut open = open_records::OpenRecord::new(
+            Hole { hints: vec![Type::record([("title".into(), Type::Text)])], ..context.clone() },
+            Type::Any,
+            false,
+        );
+        open.apply(&Pick::AddItem).unwrap();
+        open.apply(&Pick::Name("title".into())).unwrap();
+        assert!(!open.choices(types).iter().any(|choice| choice.pick == Pick::Name("title".into())));
+        assert!(open.apply(&Pick::Name("title".into())).is_err());
+        let mut map = open_records::OpenRecord::new(context, Type::Number, true);
+        map.apply(&Pick::AddItem).unwrap();
+        map.apply(&Pick::Value(Value::text("a literal/key"))).unwrap();
+        let Some(Node::Record { entries }) = map.value().as_node().cloned() else { panic!() };
+        assert_eq!(entries[0].0.as_ref(), "a literal/key");
+    });
+}
+
+#[test]
+fn a_named_open_field_keeps_its_authored_enum_result_witness() {
+    let (editor, draft, context) = fixture();
+    let mut open = open_records::OpenRecord::new(
+        Hole {
+            ty: Type::Any,
+            whole: false,
+            result_hints: vec![Type::record([("kind".into(), Type::symbols(["page", "template"]))])],
+            ..context
+        },
+        Type::Any,
+        false,
+    );
+    open.apply(&Pick::AddItem).unwrap();
+    open.apply(&Pick::Name("kind".into())).unwrap();
+    crate::check::with_editor_context(editor.document(), |types| {
+        assert!(open_records::complete(
+            &draft,
+            &open,
+            types,
+            &EditorScope::default(),
+            &mut Search::default(),
+            &mut |value| {
+                let Some(entries) = record_fields(&value) else { return false };
+                entries.len() == 1
+                    && entries[0].0.as_ref() == "kind"
+                    && matches!(&entries[0].1, Value::Symbol(name) if name.as_ref() == "page")
+            }
+        ));
+        assert!(
+            matches!(open.value().as_node(), Some(Node::Record { entries }) if entries[0].1.as_node() == Some(&Node::Hole)),
+            "the witness must not fill the authored draft"
+        );
+    });
+}
+
+fn record_fields(value: &Value) -> Option<Vec<(Rc<str>, Value)>> {
+    match value {
+        Value::Record(record) => {
+            Some(record.iter().map(|(name, value)| (name.clone(), value.clone())).collect())
+        }
+        Value::Expr(node) => match &**node {
+            Node::Record { entries } => Some(entries.clone()),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+fn typed_record_argument() -> (Editor, ValueDraft, Hole) {
+    let files = [
+        ("package.dsn".into(), b"desen 1\n\npackage acme/shapes\n  version: \"0.0.0\"\n  engine: \"1.0\"\n".to_vec()),
+        ("pages/work.dsn".into(), b"page work\n\nthing host\n  state.local: { $width: length = 1 }\n\n  thing root\n    paint: { width: 2, color: #000000 }\n    structure.instance: card\n".to_vec()),
+        ("templates/card.dsn".into(), b"thing card\n  structure.template: true\n  structure.parameters: { $paint: { width: length, color: color } }\n".to_vec()),
+    ];
+    let (package, diagnostics) = crate::check::check_files(&files);
+    assert!(!diagnostics.iter().any(|d| d.is_error()), "{diagnostics:?}");
+    let editor = Editor::new(&package.unwrap());
+    let line = LineRef::new(
+        &ThingRef { page: Page::new("work"), path: vec!["host".into(), "root".into()] },
+        "paint",
+    );
+    let draft = editor.begin_value(&line).unwrap();
+    let Part::Hole(context) = &draft.state.root else { panic!() };
+    let context = context.clone();
+    (editor, draft, context)
+}
+
+fn an_open_typed_record(context: Hole) -> open_records::OpenRecord {
+    open_records::OpenRecord::new(
+        Hole {
+            ty: Type::Any,
+            whole: false,
+            result_hints: vec![Type::record([("width".into(), Type::Length), ("color".into(), Type::Color)])],
+            ..context
+        },
+        Type::Any,
+        false,
+    )
+}
+
+#[test]
+fn an_incompatible_authored_record_field_does_not_search_later_fields() {
+    let (editor, mut draft, context) = typed_record_argument();
+    let mut open = an_open_typed_record(context);
+    open.apply(&Pick::AddItem).unwrap();
+    open.apply(&Pick::Name("width".into())).unwrap();
+    *open.expression_mut().unwrap() = Part::Value(Value::Boolean(true));
+    let part = Part::OpenRecord(Box::new(open));
+    Rc::make_mut(&mut draft.state).root = part.clone();
+    crate::check::with_editor_context(editor.document(), |types| {
+        WITNESSES.with(|count| count.set(0));
+        assert!(!completions(
+            &draft,
+            &part,
+            types,
+            &EditorScope::default(),
+            &mut Search::default(),
+            &mut |value| locally_valid(&editor, &draft, &value)
+        ));
+        WITNESSES
+            .with(|count| assert_eq!(count.get(), 1, "later values cannot make a boolean width a length"));
+    });
+}
+
+#[test]
+fn a_compatible_authored_record_field_can_complete_later_fields() {
+    let (editor, mut draft, context) = typed_record_argument();
+    let mut open = an_open_typed_record(context);
+    open.apply(&Pick::AddItem).unwrap();
+    open.apply(&Pick::Name("width".into())).unwrap();
+    *open.expression_mut().unwrap() = Part::Value(Value::Length { px: 1.0, pct: 0.0 });
+    let part = Part::OpenRecord(Box::new(open));
+    Rc::make_mut(&mut draft.state).root = part.clone();
+    crate::check::with_editor_context(editor.document(), |types| {
+        assert!(completions(
+            &draft,
+            &part,
+            types,
+            &EditorScope::default(),
+            &mut Search::default(),
+            &mut |value| locally_valid(&editor, &draft, &value)
+        ));
+    });
+}
+
+#[test]
+fn a_required_open_record_field_keeps_its_real_result_type() {
+    let (editor, mut draft, context) = typed_record_argument();
+    let mut open = an_open_typed_record(context);
+    open.apply(&Pick::AddItem).unwrap();
+    open.apply(&Pick::Name("width".into())).unwrap();
+    Rc::make_mut(&mut draft.state).root = Part::OpenRecord(Box::new(open));
+    let before = draft.state.root.clone();
+    crate::check::with_editor_context(editor.document(), |types| {
+        assert!(result_fits(&draft, types, &EditorScope::default(), &Type::Length));
+        assert!(!result_fits(&draft, types, &EditorScope::default(), &Type::Boolean));
+    });
+    assert_eq!(draft.state.root, before, "prefix fields remain private holes");
+}
+
+#[test]
+fn a_closed_record_does_not_acquire_missing_required_fields() {
+    let (editor, mut draft, context) = typed_record_argument();
+    let mut open = an_open_typed_record(context);
+    open.apply(&Pick::AddItem).unwrap();
+    open.apply(&Pick::Name("width".into())).unwrap();
+    *open.expression_mut().unwrap() = Part::Value(Value::Length { px: 1.0, pct: 0.0 });
+    open.apply(&Pick::Finish).unwrap();
+    Rc::make_mut(&mut draft.state).root = Part::OpenRecord(Box::new(open));
+    crate::check::with_editor_context(editor.document(), |types| {
+        assert!(!result_fits(&draft, types, &EditorScope::default(), &Type::Any));
+    });
+}
+
+#[test]
+fn a_local_operator_probe_keeps_required_fields_of_its_open_record() {
+    let (editor, mut draft, context) = typed_record_argument();
+    let mut open = an_open_typed_record(context.clone());
+    open.apply(&Pick::AddItem).unwrap();
+    open.apply(&Pick::Name("width".into())).unwrap();
+    let color = crate::syntax::parse_expr("#000000").unwrap();
+    let fallback =
+        record(vec![("width".into(), Value::Length { px: 1.0, pct: 0.0 }), ("color".into(), color.clone())]);
+    Rc::make_mut(&mut draft.state).root = Part::Binary {
+        operator: BinaryOp::Coalesce,
+        left: Box::new(Part::Call {
+            target: Callable::Function("first".into()),
+            arguments: vec![Part::List {
+                item: Hole { ty: Type::Any, ..context.clone() },
+                items: vec![Part::OpenRecord(Box::new(open))],
+                closed: true,
+            }],
+            closed: true,
+            context: Hole { ty: Type::Any, ..context.clone() },
+        }),
+        right: Box::new(Part::Value(fallback.clone())),
+        context,
+    };
+    let before = draft.state.root.clone();
+    crate::check::with_editor_context(editor.document(), |types| {
+        assert!(result_fits(&draft, types, &EditorScope::default(), &Type::Length));
+        assert!(!result_fits(&draft, types, &EditorScope::default(), &Type::Boolean));
+    });
+    assert_eq!(draft.state.root, before);
+    let full_record =
+        record(vec![("width".into(), expr(Node::Var { name: "width".into() })), ("color".into(), color)]);
+    let final_value = expr(Node::Binary {
+        operator: BinaryOp::Coalesce,
+        left: expr(Node::Call { function: "first".into(), args: vec![Value::list(vec![full_record])] }),
+        right: fallback,
+    });
+    assert!(locally_valid(&editor, &draft, &final_value), "the real source continuation must exist");
+}
+
+#[test]
+fn required_typed_record_fields_remain_future_holes_in_a_result_probe() {
+    let (editor, mut draft, context) = typed_record_argument();
+    let Type::Record(fields) = context.ty.clone() else { panic!() };
+    Rc::make_mut(&mut draft.state).root = Part::Record {
+        fields,
+        context: context.clone(),
+        entries: vec![("width".into(), Part::Hole(Hole { ty: Type::Length, whole: false, ..context }))],
+        closed: false,
+    };
+    let before = draft.state.root.clone();
+    crate::check::with_editor_context(editor.document(), |types| {
+        assert!(result_fits(&draft, types, &EditorScope::default(), &Type::Length));
+        assert!(!result_fits(&draft, types, &EditorScope::default(), &Type::Boolean));
+    });
+    assert_eq!(draft.state.root, before);
+}
+
+#[test]
+fn an_unfinished_match_keeps_its_future_wildcard_arm_in_a_result_probe() {
+    let (editor, mut draft, context) = fixture();
+    let pattern = Part::Binary {
+        operator: BinaryOp::Ne,
+        left: Box::new(Part::Hole(Hole { ty: Type::Any, ..context.clone() })),
+        right: Box::new(Part::Hole(Hole { ty: Type::Any, ..context.clone() })),
+        context: Hole { ty: Type::Any, test: true, ..context.clone() },
+    };
+    Rc::make_mut(&mut draft.state).root = Part::Control(Box::new(control::Control::Match {
+        subject: control::Subject::Guard,
+        arms: vec![(pattern, Part::Hole(context.clone()))],
+        context,
+        closed: false,
+    }));
+    let before = draft.state.root.clone();
+    crate::check::with_editor_context(editor.document(), |types| {
+        assert!(result_fits_with(&draft, types, &EditorScope::default(), &Type::Any, |_| hole()));
+    });
+    assert_eq!(draft.state.root, before);
+    let Part::Control(control) = &mut Rc::make_mut(&mut draft.state).root else { panic!() };
+    let control::Control::Match { closed, .. } = &mut **control else { panic!() };
+    *closed = true;
+    crate::check::with_editor_context(editor.document(), |types| {
+        assert!(!result_fits_with(&draft, types, &EditorScope::default(), &Type::Any, |_| hole()));
+    });
+    let value = crate::syntax::parse_value("existence.opacity", "match { 1 != 0: 0.5, _: 0.6 }").unwrap();
+    assert!(locally_valid(&editor, &draft, &value));
+}

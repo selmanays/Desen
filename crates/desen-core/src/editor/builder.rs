@@ -26,6 +26,7 @@ pub(super) use key::{available as key_available, options as key_options};
 mod declaration_types;
 mod declarations;
 mod open_records;
+mod prefixes;
 use super::options::Want;
 mod repeats;
 mod sequences;
@@ -1136,20 +1137,22 @@ fn offered_choices(
     for choice in choices {
         let possible = match &choice.pick {
             Pick::Input(input) if input.kind == super::InputKind::Name => {
-                let pick = match draft.state.root.active() {
-                    Some(Part::SymbolName(_)) => Pick::Name(symbols::fresh_name(draft)),
-                    Some(Part::Declarations(declarations)) => declarations.name_sample(draft),
-                    Some(Part::Repeat(repeat)) => repeat.name_sample(draft),
-                    Some(Part::OpenRecord(record)) => record.name_sample(),
+                let picks = match draft.state.root.active() {
+                    Some(Part::SymbolName(_)) => vec![Pick::Name(symbols::fresh_name(draft))],
+                    Some(Part::Declarations(declarations)) => vec![declarations.name_sample(draft)],
+                    Some(Part::Repeat(repeat)) => vec![repeat.name_sample(draft)],
+                    Some(Part::OpenRecord(record)) => record.name_samples(types),
                     Some(Part::Effects(effects)) => {
                         let Some(pick) = effects.name_sample(draft) else { continue };
-                        pick
+                        vec![pick]
                     }
                     _ => continue,
                 };
-                let mut next = draft.clone();
-                apply_pick(&mut Rc::make_mut(&mut next.state).root, &pick, types, draft).is_ok()
-                    && has_completion(editor, &next, types)
+                picks.into_iter().any(|pick| {
+                    let mut next = draft.clone();
+                    apply_pick(&mut Rc::make_mut(&mut next.state).root, &pick, types, draft).is_ok()
+                        && has_completion(editor, &next, types)
+                })
             }
             Pick::Input(input) => input_samples(draft, input, None, types).into_iter().any(|value| {
                 let mut next = draft.clone();
@@ -1630,7 +1633,24 @@ fn sequence_parts(
 ) -> bool {
     let Some((first, rest)) = remaining.split_first() else { return accept(values.clone()) };
     let parts = values.iter().cloned().map(Part::Value).chain(remaining.iter().cloned()).collect();
-    let witness = witness_part(draft, origin, sequence(parts));
+    let next = sequence(parts);
+    let witness = witness_part(draft, origin, next.clone());
+    if let Part::OpenRecord(open) = &next
+        && !open.constant()
+        && !prefixes::parts(&witness.state.root, types).into_iter().any(|root| {
+            let line = &draft.state.line;
+            crate::check::editor_result_fits(
+                types,
+                &line.thing.identity(),
+                &line.key,
+                scope,
+                &Type::Any,
+                |_| root.value(),
+            )
+        })
+    {
+        return false;
+    }
     let mut inner = scope.clone();
     if action {
         inner.push_actions(values.clone());

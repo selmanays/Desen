@@ -45,6 +45,7 @@ Adım adım akışlar: [flows.md](flows.md).
 
 ## Ayrı karar gerekçeleri
 
+- [Açık record alanının özel tanığı](decisions/record-field-witnesses.md): public ad kuralını koruyarak yazılmış sonuç türünden özel ad/alan tanığı kurmak.
 - [Eksik çağrının özel tamamlanabilirlik denetimi](decisions/unfinished-call-probes.md): eksik form ile bağımsız tip hatası, bilinen tür ile hesaplanmamış sabit değerin ayrılması.
 - [Sticky altında ayıklama kanıtı](decisions/sticky-culling-proof.md): kesinleşmemiş dönüşümde görünür içeriği korumanın yerleşim maliyeti ve devamındaki otomatik iyileştirme.
 - [Erişilebilirlikte ölçü yokluğu](decisions/semantics-measurement.md): ölçülmemiş node'u ağaçta tutarken dikdörtgen uydurmamak.

@@ -2,6 +2,10 @@
 
 Yaptığım hatalardan çıkan dersler: neyi neden yanlış anladığım ve doğrusunu söyleyen kaynak. En yeni ders en üsttedir.
 
+## 2026-10-01 — Açık record bitmiş bir değer gibi denetlendi
+
+Özel sonuç probu, henüz yazılmamış required alanları eksik kaynak alanı sayarak geçerli bir iç ifadeyi eliyordu. Yalnız bütün property'yi düzeltmek yeterli olmadı; bağımsız inceleme local operatör probunda aynı hatayı buldu. Açık taslağın her gerçek sonuç biçimi ayrı Hole prefix'iyle denetlenir; kapalı record ve tasarımcının taslağı değişmez. Alan sonuçları yazılmış türlerinden rehber alır; yanlış ilk değer için kalan bütün alanlar aranmaz. Negatif regresyon fixture'ının başka bir kurala göre zaten geçersiz olmaması gerekir; composite border ve instance'ın kendi state'ini okuyan iki yanlış fixture, geçerli olumlu kontrolle düzeltildi.
+
 ## 2026-10-01 — Eksik çağrı ilgisiz hatayı gizledi
 
 Ortak `incomplete_call` bayrağı, bir eksik çağrı varsa bütün dış ifadenin hatalarını kabul ediyordu. Bu hem yanlış seçeneklere yol açtı hem geçersiz devamları uzun süre arattı. Eksik form yalnız kendi argument'ları uyumluysa ertelenir; bağımsız hatalar kalır. Özel tanığın hesaplanamayan değeri, bilinen türünü bilinmez yapmaz. Sabit gramer, `none`, gerçek destek/ortam sınırı ve normal source diagnostic'leri ayrı olumlu/olumsuz kontrollerle korunur. Bir hedefli örneğin ilerlemesi tam replay kabulü sayılamaz.

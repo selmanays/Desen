@@ -4,6 +4,11 @@ MVP'nin inşası sırasında yapılanların kısa kaydı. En yeni kayıt en üst
 
 ## 2026-10-01
 
+**04:59 — Eksik yapının gerçek prefix ile denetlenmesi (çalışma dalı).**
+- Açık record'un özel ad/alan tanıkları yazılmış sonuç biçimini izler; yanlış bir alan diğer alanların bütün devamlarını aratmaz. Tipli record'un eksik required alanları ve açık match'in gelecekteki wildcard kolu özel probda Hole kalır. Aktif parça ve public seçenek listesi korunur; final kaynak checker gevşetilmez.
+- Final 59 özel kontrol 0,40 sn'de geçti. Birebir dosya tam `b606d8b` ürününde derlendi: 52 kontrol geçti, yedi yeni regresyon assertion ile kırıldı (0,45 sn). Üç ek koruma iki sürümde de geçti. Son all-target clippy, fmt/diff ve iki generator kontrolü temiz. Geniş API kontrolünün bulduğu açık-match `!=` hatası da düzeltmeden sonra 1,51 sn'de geçti. Önceki 15 interface kontrolü 53,89 sn ve gerçek Desen tüketicisi 20,94 sn'de geçti; bunlar release hız kabulü değildir.
+- Sekiz hata türünde bağımsız `callable_port_review`: PASS, son kaynak incelemesi `prefixes.rs` dahil. Yerel kanıt: `record-names/`; [karar](decisions/record-field-witnesses.md). Uzun constant-call koşusu durduruldu, geçmiş sayılmadı. Tam playground replay'inin çağrı araması, toplu kapı, release ölçümleri, canlı shell ve insan kabulü bekler.
+
 **03:34 — Eksik çağrı ve hesaplanmamış özel değerin ayrılması (çalışma dalı).**
 - Bir eksik çağrı artık yalnız kendi uyumlu overload prefix'ini erteler; ilgisiz tip hatası kalır. Bağlanmış sonuç türü, gerçek gelecekteki argument olasılıkları, sabit gramer, `none` ve uygulanmamış/ortam bağımlı çağrı sınırı ayrı korunur. Türü bilinen özel tanık, hesaplanmamış değeri yüzünden `any` yapılmaz. Literal içindeki D6203 yalnız completion probe'da ertelenir; normal kaynak denetimi değişmez.
 - 49 özel kontrol 0,47 sn, 15 public kontrol 92,44 sn ve gerçek Desen tüketicisi 25,04 sn'de geçti. Final test dosyası tam `4a4eac5` ürününde derlendi: 45 kontrol geçti, dört yeni regresyon assertion ile kırıldı (0,81 sn); dört ek koruma iki sürümde de geçer. Normatif örnekler, clippy, fmt/diff ve schema/katalog eşitlikleri temiz. Bunlar optimizasyonsuz hedefli kontrollerdir; release hız kabulü değildir.

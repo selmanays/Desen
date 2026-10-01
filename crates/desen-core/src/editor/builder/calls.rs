@@ -565,49 +565,51 @@ pub(super) fn result_fits_with_fold(
     for (part, expected) in local {
         let outside = witness_part(draft, &part, Part::Hole(expected.clone()));
         let scope = active_scope(&outside.state.root, &outside);
-        if !crate::check::editor_expression_result_fits(
-            types,
-            &line.thing.identity(),
-            &line.key,
-            &scope,
-            result,
-            (&expected.ty, expected.test),
-            may_fold,
-            text_domain,
-            |value| {
-                let mut part = part.clone();
-                if let Some(active) = part.active_mut() {
-                    *active = Part::Value(wrap(value));
-                }
-                part.value()
-            },
-        ) {
+        if !prefixes::parts(&part, types).into_iter().any(|mut part| {
+            crate::check::editor_expression_result_fits(
+                types,
+                &line.thing.identity(),
+                &line.key,
+                &scope,
+                result,
+                (&expected.ty, expected.test),
+                may_fold,
+                text_domain,
+                |value| {
+                    if let Some(active) = part.active_mut() {
+                        *active = Part::Value(wrap(value));
+                    }
+                    part.value()
+                },
+            )
+        }) {
             return false;
         }
     }
-    let build = |value| {
-        let mut root = draft.state.root.clone();
-        if let Some(active) = root.active_mut() {
-            *active = Part::Value(wrap(value));
+    prefixes::parts(&draft.state.root, types).into_iter().any(|mut root| {
+        let build = |value| {
+            if let Some(active) = root.active_mut() {
+                *active = Part::Value(wrap(value));
+            }
+            match &root {
+                Part::Repeat(repeat) => repeat.checking_value(),
+                Part::Key(key) => key.expression(),
+                _ => root.value(),
+            }
+        };
+        if may_fold && text_domain.is_none() {
+            crate::check::editor_result_fits(types, &line.thing.identity(), &line.key, scope, result, build)
+        } else {
+            crate::check::editor_result_fits_with_fold(
+                types,
+                &line.thing.identity(),
+                &line.key,
+                scope,
+                result,
+                may_fold,
+                text_domain,
+                build,
+            )
         }
-        match &root {
-            Part::Repeat(repeat) => repeat.checking_value(),
-            Part::Key(key) => key.expression(),
-            _ => root.value(),
-        }
-    };
-    if may_fold && text_domain.is_none() {
-        crate::check::editor_result_fits(types, &line.thing.identity(), &line.key, scope, result, build)
-    } else {
-        crate::check::editor_result_fits_with_fold(
-            types,
-            &line.thing.identity(),
-            &line.key,
-            scope,
-            result,
-            may_fold,
-            text_domain,
-            build,
-        )
-    }
+    })
 }

@@ -22,6 +22,10 @@ impl OpenRecord {
         }
     }
 
+    pub(super) fn constant(&self) -> bool {
+        self.context.constant
+    }
+
     pub(super) fn complete(&self) -> bool {
         self.closed && self.entries.iter().all(|(name, part)| name.is_some() && part.complete())
     }
@@ -60,35 +64,42 @@ impl OpenRecord {
         unreachable!()
     }
 
-    pub(super) fn name_sample(&self) -> Pick {
-        Pick::Name(self.fresh_name())
+    pub(super) fn name_samples(&self, types: &EditorContext<'_>) -> Vec<Pick> {
+        let mut names = Vec::new();
+        for ty in self.context.hints.iter().cloned().chain(result_hint_types(&self.context, types)) {
+            for ty in structural(&ty, types) {
+                if let Type::Record(fields) = ty {
+                    for field in fields.iter() {
+                        if !names.contains(&field.name)
+                            && !self.entries.iter().any(|(name, _)| name.as_ref() == Some(&field.name))
+                        {
+                            names.push(field.name.clone());
+                        }
+                    }
+                }
+            }
+        }
+        let mut out: Vec<_> = names.into_iter().map(|name| Pick::Name(name.to_string())).collect();
+        let generated = self.fresh_name();
+        if !out.iter().any(|old| old == &Pick::Name(generated.clone())) {
+            out.push(Pick::Name(generated));
+        }
+        out
     }
 
     pub(super) fn choices(&self, types: &EditorContext<'_>) -> Vec<Choice> {
         let choice = |label: String, pick| Choice { label, pick };
         if self.naming() {
-            let mut names = Vec::new();
-            for ty in &self.context.hints {
-                for ty in structural(ty, types) {
-                    if let Type::Record(fields) = ty {
-                        for field in fields.iter() {
-                            if !names.contains(&field.name)
-                                && !self.entries.iter().any(|(name, _)| name.as_ref() == Some(&field.name))
-                            {
-                                names.push(field.name.clone());
-                            }
-                        }
-                    }
-                }
-            }
-            let mut out: Vec<_> = names
+            let mut visible = self.clone();
+            visible.context.result_hints.clear();
+            let mut out: Vec<_> = visible
+                .name_samples(types)
                 .into_iter()
-                .map(|name| choice(name.to_string(), Pick::Name(name.to_string())))
+                .map(|pick| {
+                    let Pick::Name(name) = &pick else { unreachable!() };
+                    choice(name.clone(), pick)
+                })
                 .collect();
-            let generated = self.fresh_name();
-            if !out.iter().any(|old| old.pick == Pick::Name(generated.clone())) {
-                out.push(choice(generated.clone(), Pick::Name(generated)));
-            }
             let kind = if self.map { super::super::InputKind::Text } else { super::super::InputKind::Name };
             out.push(choice(kind.label(), Pick::Input(Input { kind, key: String::new(), range: None })));
             return out;
@@ -123,6 +134,66 @@ impl OpenRecord {
             _ => return Err(refused()),
         }
         Ok(())
+    }
+
+    pub(super) fn prefix_choices(&self, types: &EditorContext<'_>) -> Vec<Part> {
+        if !self.closed && self.expression().is_some() {
+            self.candidates(types).into_iter().map(|open| Part::OpenRecord(Box::new(open))).collect()
+        } else {
+            vec![Part::OpenRecord(Box::new(self.clone()))]
+        }
+    }
+
+    fn candidates(&self, types: &EditorContext<'_>) -> Vec<Self> {
+        let named = if self.naming() {
+            self.name_samples(types)
+                .into_iter()
+                .filter_map(|pick| {
+                    let mut next = self.clone();
+                    next.apply(&pick).is_ok().then_some(next)
+                })
+                .collect::<Vec<_>>()
+        } else {
+            vec![self.clone()]
+        };
+        let mut candidates = Vec::new();
+        for open in named {
+            if open.closed {
+                candidates.push(open);
+                continue;
+            }
+            for hint in result_hint_types(&open.context, types) {
+                let Type::Record(fields) = hint else { continue };
+                let mut next = open.clone();
+                for field in fields.iter() {
+                    if let Some((_, part)) =
+                        next.entries.iter_mut().find(|(name, _)| name.as_ref() == Some(&field.name))
+                    {
+                        guide_result(part, &field.ty, types);
+                    }
+                    if assignable(&Type::None, &field.ty, types)
+                        || next.entries.iter().any(|(name, _)| name.as_ref() == Some(&field.name))
+                        || !next.map && !crate::syntax::lexer::is_name(&field.name)
+                    {
+                        continue;
+                    }
+                    let mut item = next.item.clone();
+                    if assignable(&field.ty, &item.ty, types) {
+                        item.ty = field.ty.clone();
+                    } else if !item.result_hints.contains(&field.ty) {
+                        item.result_hints.push(field.ty.clone());
+                    }
+                    next.entries.push((Some(field.name.clone()), Part::Hole(item)));
+                }
+                if !candidates.contains(&next) {
+                    candidates.push(next);
+                }
+            }
+            if !candidates.contains(&open) {
+                candidates.push(open);
+            }
+        }
+        candidates
     }
 
     pub(super) fn value(&self) -> Value {
@@ -197,36 +268,23 @@ pub(super) fn complete(
     accept: &mut dyn FnMut(Value) -> bool,
 ) -> bool {
     let origin = Part::OpenRecord(Box::new(open.clone()));
-    let mut open = open.clone();
-    if open.naming() && open.apply(&open.name_sample()).is_err() {
-        return false;
-    }
-    let mut candidates = vec![open.clone()];
-    if !open.closed {
-        for hint in result_hint_types(&open.context, types) {
-            let Type::Record(fields) = hint else { continue };
-            let mut next = open.clone();
-            for field in fields.iter() {
-                if assignable(&Type::None, &field.ty, types)
-                    || next.entries.iter().any(|(name, _)| name.as_ref() == Some(&field.name))
-                    || !next.map && !crate::syntax::lexer::is_name(&field.name)
-                {
-                    continue;
-                }
-                let mut item = next.item.clone();
-                if assignable(&field.ty, &item.ty, types) {
-                    item.ty = field.ty.clone();
-                } else if !item.result_hints.contains(&field.ty) {
-                    item.result_hints.push(field.ty.clone());
-                }
-                next.entries.push((Some(field.name.clone()), Part::Hole(item)));
-            }
-            if !candidates.contains(&next) {
-                candidates.push(next);
-            }
+    open.candidates(types).into_iter().any(|open| {
+        // An authored value in this exact candidate cannot be repaired by
+        // searching its later fields. Keep those fields as real holes so
+        // the ordinary checker still sees every unresolved result choice.
+        let line = &draft.state.line;
+        if !open.context.constant
+            && !crate::check::editor_result_fits(
+                types,
+                &line.thing.identity(),
+                &line.key,
+                scope,
+                &Type::Any,
+                |_| witness_part(draft, &origin, Part::Value(open.value())).state.root.value(),
+            )
+        {
+            return false;
         }
-    }
-    candidates.into_iter().any(|open| {
         let names: Vec<_> = open.entries.iter().filter_map(|(name, _)| name.clone()).collect();
         let values: Vec<_> = open.entries.iter().map(|(_, part)| part.clone()).collect();
         sequence_parts(
@@ -249,4 +307,33 @@ pub(super) fn complete(
             },
         )
     })
+}
+
+// An authored field type guides only this private candidate's result.
+// Operands keep their language-defined domains and existing values stay
+// intact. The original, unguided record remains a separate candidate.
+fn guide_result(part: &mut Part, ty: &Type, types: &EditorContext<'_>) {
+    let context = match part {
+        Part::Hole(context)
+        | Part::Read { context, .. }
+        | Part::CallTarget(context)
+        | Part::Call { context, .. }
+        | Part::Unary { context, .. }
+        | Part::Binary { context, .. }
+        | Part::Index { context, .. }
+        | Part::Text { context, .. }
+        | Part::Record { context, .. } => context,
+        Part::OpenRecord(open) => &mut open.context,
+        Part::Conditional { then, otherwise, .. } => {
+            guide_result(then, ty, types);
+            guide_result(otherwise, ty, types);
+            return;
+        }
+        _ => return,
+    };
+    if assignable(ty, &context.ty, types) {
+        context.ty = ty.clone();
+    } else if !context.result_hints.contains(ty) {
+        context.result_hints.push(ty.clone());
+    }
 }
