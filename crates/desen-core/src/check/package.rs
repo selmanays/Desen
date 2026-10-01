@@ -18,6 +18,20 @@ use crate::syntax::normal::normalize_package;
 use crate::types::{Type, TypeEnv, TypeName};
 use crate::value::Value;
 
+/// A bind target remains rooted in a variable through every path step.
+pub(crate) fn is_bind_target(value: &Value) -> bool {
+    let mut root = value;
+    loop {
+        match root.as_node() {
+            Some(Node::Var { .. }) => return true,
+            Some(Node::Member { target, .. } | Node::Index { target, .. } | Node::Select { target, .. }) => {
+                root = target
+            }
+            _ => return false,
+        }
+    }
+}
+
 /// Parses and checks a package's files: `parse-package` then `check`.
 pub fn check_files(files: &[(String, Vec<u8>)]) -> (Option<Package>, Vec<Diagnostic>) {
     check_folder(files, &[])
@@ -947,15 +961,8 @@ impl<'a> Checker<'a> {
 
     pub(super) fn bind_target_type(&mut self, value: &Value, cx: &Cx) -> Option<Type> {
         self.expr(value, None, cx);
-        let mut root = value;
-        loop {
-            match root.as_node() {
-                Some(Node::Var { .. }) => break,
-                Some(
-                    Node::Member { target, .. } | Node::Index { target, .. } | Node::Select { target, .. },
-                ) => root = target,
-                _ => return None,
-            }
+        if !is_bind_target(value) {
+            return None;
         }
         // Bind aliases the declared cell; a missing optional link or a
         // branch fact does not change the last field's declared type.

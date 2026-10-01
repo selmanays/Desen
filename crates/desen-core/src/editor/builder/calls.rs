@@ -602,7 +602,10 @@ pub(super) fn result_fits_with_fold(
         if part.active() != Some(active) {
             return false;
         }
-        if let Part::Unary { context, .. } | Part::Binary { context, .. } = part {
+        if let Part::Unary { context, .. }
+        | Part::Binary { context, .. }
+        | Part::ReadReceiver { context, .. } = part
+        {
             let context = context.clone();
             out.push((part.clone(), context));
         }
@@ -612,9 +615,32 @@ pub(super) fn result_fits_with_fold(
     if let Some(active) = draft.state.root.active() {
         ancestors(&mut draft.state.root.clone(), active, &mut local);
     }
+    let mut has_receiver = false;
     for (part, expected) in local {
         let outside = witness_part(draft, &part, Part::Hole(expected.clone()));
         let scope = active_scope(&outside.state.root, &outside);
+        if let Part::ReadReceiver { receiver, .. } = &part {
+            if !prefixes::parts(receiver, types).into_iter().any(|mut receiver| {
+                crate::check::editor_receiver_result_has_members(
+                    types,
+                    &line.thing.identity(),
+                    &line.key,
+                    &scope,
+                    result,
+                    (&expected.ty, expected.test, expected.lvalue),
+                    |value| {
+                        if let Some(active) = receiver.active_mut() {
+                            *active = Part::Value(wrap(value));
+                        }
+                        receiver.value()
+                    },
+                )
+            }) {
+                return false;
+            }
+            has_receiver = true;
+            continue;
+        }
         if !prefixes::parts(&part, types).into_iter().any(|mut part| {
             crate::check::editor_expression_result_fits(
                 types,
@@ -635,6 +661,12 @@ pub(super) fn result_fits_with_fold(
         }) {
             return false;
         }
+    }
+    // A receiver's future member path is absent from root.value(). The
+    // local probe above can reject its type; whole-value acceptance still
+    // checks every actual completion with that member path in place.
+    if has_receiver {
+        return true;
     }
     prefixes::parts(&draft.state.root, types).into_iter().any(|mut root| {
         let build = |value| {

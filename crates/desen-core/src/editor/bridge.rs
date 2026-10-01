@@ -251,6 +251,7 @@ fn choice_value(choice: &Choice) -> Value {
                     ValueForm::Index => "index",
                     ValueForm::Text => "text",
                     ValueForm::Read => "read",
+                    ValueForm::ReadExpression => "read-expression",
                     ValueForm::Call => "call",
                     ValueForm::Lambda => "lambda",
                     ValueForm::IndexedLambda => "indexed-lambda",

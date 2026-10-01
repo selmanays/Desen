@@ -190,7 +190,15 @@ impl OpenRecord {
                 }
             }
             if !candidates.contains(&open) {
-                candidates.push(open);
+                candidates.push(open.clone());
+            }
+            // An open record can still gain an authored field, just as an
+            // open list can gain an item. This private name only witnesses
+            // that continuation; the public draft still asks for a name.
+            let mut next = open.clone();
+            next.entries.push((Some(next.fresh_name().into()), Part::Hole(next.item.clone())));
+            if !candidates.contains(&next) {
+                candidates.push(next);
             }
         }
         candidates
@@ -268,7 +276,10 @@ pub(super) fn complete(
     accept: &mut dyn FnMut(Value) -> bool,
 ) -> bool {
     let origin = Part::OpenRecord(Box::new(open.clone()));
-    open.candidates(types).into_iter().any(|open| {
+    open.candidates(types).into_iter().any(|mut open| {
+        // This private candidate witnesses exactly its selected fields.
+        // Later probes must not repair it with another future field.
+        open.closed = true;
         // An authored value in this exact candidate cannot be repaired by
         // searching its later fields. Keep those fields as real holes so
         // the ordinary checker still sees every unresolved result choice.

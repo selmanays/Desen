@@ -82,3 +82,5 @@ Adım adım akışlar: [flows.md](flows.md).
 - [İç içe çağrıda sonuç biçimi](decisions/result-shape-witnesses.md): dış tür bilgisini özel tanıkta korumak, gerçek map elemanını denetlemek ve hesaplanamaz optional sonucu dolu saymamak.
 - [Sabit değerlerin sonuç probu](decisions/value-completion-probes.md): tür kanıtını gerçek constant fold ve yapısal geçerlilikten ayırmak; ağaç sonuçlarında somut alan uydurmamak.
 - [Tamamlanabilirlikte okuma sırası](decisions/completion-read-order.md): kısa gerçek yolları önce denemek ve binary prefix’i unresolved sağ operand’ıyla bütün ifadede denetlemek.
+
+- [Hesaplanmış receiver üzerinden alan okuma](decisions/computed-read-receivers.md): aynı typed kurucu, member navigasyonu ve bind kuralları.

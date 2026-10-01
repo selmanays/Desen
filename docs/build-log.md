@@ -4,6 +4,11 @@ MVP'nin inşası sırasında yapılanların kısa kaydı. En yeni kayıt en üst
 
 ## 2026-10-01
 
+**13:06 — Hesaplanmış receiver ve açık member adı (çalışma dalı).**
+- İndeks, çağrı ve record receiver’ları aynı typed kurucudan mevcut member navigasyonuna gider. Map/any alan adları NAME girişidir; keyword alanları korunur. Bind için aynı `$` kökü ve bildirilen hücre tipi denetlenir. Özel record adayları kendi seçilmiş alanlarıyla kapanır; public taslak açık kalır.
+- Yedi public kontrol 12,31 sn, 83 mevcut özel kontrol 1,39 sn ve normatif örnek testi 0,46 sn geçti. Birebir canonical test, tam `5b97f61` kaynağında derlenip yedi assertion ile kırıldı (35,55 sn); 660 tracked dosya byte eşit. Fmt/diff temiz. Bağımsız `callable_port_review`: final kaynak/doc sekiz hata türünde PASS. Kanıt: `computed-read/`; [karar](decisions/computed-read-receivers.md).
+- 08 §8.6.1 madde 3’te form listesi ve receiver/member NAME açıklaması birlikte güncellendi. Full replay ve clippy derlemeleri tamamlanmadan sona erdi; geçmiş sayılmadı. Tam entegrasyon, release, canlı shell ve insan kabulü açık.
+
 **12:20 — Kapalı çağrının required argument'larını denetlemek (çalışma dalı).**
 - Tamamlanmış Call'ın özel tanığı normal signature solver'ın gerçek argument'lar için `finish` sonucunu ister. Eksik `trim()` kapandıktan sonra başka record alanlarıyla onarılamaz. Açık çağrı ve optional signature argument'ını atlama aynı kalır; normal kaynak checker değişmedi.
 - Final 83 özel kontrol 1,00 sn'de geçti. Birebir test dosyası tam `29cd0b4` kaynakta derlendi: 82 geçti, yeni eksik arite assertion'ı kırıldı (0,66 sn). Test dışındaki 659 arşiv dosyası byte eşit; fmt/diff temiz. Bağımsız `callable_port_review`, sekiz hata türünde final kaynak PASS. Kanıt: `closed-call/`; [karar](decisions/completed-expression-witnesses.md).

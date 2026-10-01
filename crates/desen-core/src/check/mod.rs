@@ -62,8 +62,9 @@ pub(crate) use editor::{
     editor_action_valid, editor_call_parameters, editor_emissions, editor_expression_result_fits,
     editor_expression_valid, editor_filter_type, editor_index_types, editor_infer, editor_interpolation_type,
     editor_invocations, editor_key_names, editor_lambda_names, editor_line_allowed,
-    editor_local_type_allowed, editor_match_patterns_valid, editor_object_result_fits, editor_read_members,
-    editor_read_roots, editor_reads_for, editor_reload_sources, editor_repeat_key_type, editor_repeat_source,
+    editor_local_type_allowed, editor_lvalue_type, editor_match_patterns_valid, editor_object_result_fits,
+    editor_open_read_member, editor_read_members, editor_read_roots, editor_reads_for,
+    editor_receiver_result_has_members, editor_reload_sources, editor_repeat_key_type, editor_repeat_source,
     editor_request_results, editor_result_fits, editor_result_fits_with_fold, editor_write_targets,
     editor_write_value_valid, with_editor_context,
 };
@@ -72,8 +73,8 @@ pub(crate) use members::plain_type as property_type;
 pub(crate) use members::{
     constant_call_form, list_items, potential_constant_form, record_entries, valid_filter_arguments,
 };
-pub(crate) use package::required_engine;
 pub use package::{check_files, check_folder, package_types, type_package};
+pub(crate) use package::{is_bind_target, required_engine};
 pub use typing::{EachKey, Typing};
 pub use value::{CheckedValue, check_value, diagnostic_json, diagnostics_value};
 

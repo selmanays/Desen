@@ -445,79 +445,156 @@ pub(crate) fn editor_read_members(
     scope: &EditorScope,
     value: &Value,
 ) -> Vec<EditorMember> {
-    in_scope(context, identity, Some(key), scope, |checker, cx, _, _| {
-        let mut base = value;
-        let mut segments = Vec::new();
-        while let Some(Node::Member { target, name }) = base.as_node() {
-            segments.push(name.clone());
-            base = target;
-        }
-        segments.reverse();
-        let path = segments.iter().map(|name| &**name).collect::<Vec<_>>().join(".");
-        let base_read = read(checker, cx, base.clone());
-        let capability = base_read.as_ref().is_some_and(|r| checker.is_thing(&r.ty))
-            && (path.is_empty() || crate::schema::children(&path).next().is_some());
-        if capability {
-            return crate::schema::children(&path)
-                .map(|entry| {
-                    let value = expr(Node::Member { target: value.clone(), name: entry.name().into() });
-                    let read = read(checker, cx, value.clone());
-                    {
-                        let callable = callable(checker, cx, &value);
-                        EditorMember { value, read, callable }
-                    }
-                })
-                .filter(|m| {
-                    m.read.is_some() || m.callable || {
-                        let Some(Node::Member { name, .. }) = m.value.as_node() else { return false };
-                        let child = if path.is_empty() { name.to_string() } else { format!("{path}.{name}") };
-                        crate::schema::children(&child).next().is_some()
-                    }
-                })
-                .collect();
-        }
-        let Some(current) = read(checker, cx, value.clone()) else { return Vec::new() };
-        let names: Vec<Rc<str>> =
-            if let (Some(Node::Event), EventTy::Fields(fields)) = (value.as_node(), &cx.event) {
-                fields.iter().map(|(name, _)| name.clone()).collect()
-            } else {
-                let mut seen = BTreeSet::new();
-                let mut names = Vec::new();
-                for member in checker.members(&current.ty.non_optional()) {
-                    let fields: Vec<Rc<str>> = match checker.expand(&member) {
-                        Type::Record(fields) => fields.iter().map(|field| field.name.clone()).collect(),
-                        Type::Source(_) => ["value", "status", "error", "more", "reloading", "paging"]
-                            .into_iter()
-                            .map(Rc::from)
-                            .collect(),
-                        Type::Handle(_) => ["id", "status", "progress", "result", "last", "error"]
-                            .into_iter()
-                            .map(Rc::from)
-                            .collect(),
-                        Type::File => ["name", "type", "size", "image"].into_iter().map(Rc::from).collect(),
-                        _ => Vec::new(),
-                    };
-                    for name in fields {
-                        if seen.insert(name.clone()) {
-                            names.push(name);
-                        }
-                    }
-                }
-                names
-            };
-        names
-            .into_iter()
-            .filter_map(|name| {
-                let value = expr(Node::Member { target: value.clone(), name });
+    in_scope(context, identity, Some(key), scope, |checker, cx, _, _| read_members(checker, cx, value))
+        .unwrap_or_default()
+}
+
+fn read_members(checker: &mut Checker<'_>, cx: &Cx, value: &Value) -> Vec<EditorMember> {
+    let mut base = value;
+    let mut segments = Vec::new();
+    while let Some(Node::Member { target, name }) = base.as_node() {
+        segments.push(name.clone());
+        base = target;
+    }
+    segments.reverse();
+    let path = segments.iter().map(|name| &**name).collect::<Vec<_>>().join(".");
+    let base_read = read(checker, cx, base.clone());
+    let capability = base_read.as_ref().is_some_and(|r| checker.is_thing(&r.ty))
+        && (path.is_empty() || crate::schema::children(&path).next().is_some());
+    if capability {
+        return crate::schema::children(&path)
+            .map(|entry| {
+                let value = expr(Node::Member { target: value.clone(), name: entry.name().into() });
+                let read = read(checker, cx, value.clone());
                 {
                     let callable = callable(checker, cx, &value);
-                    let read = read(checker, cx, value.clone());
-                    (callable || read.is_some()).then_some(EditorMember { value, read, callable })
+                    EditorMember { value, read, callable }
                 }
             })
-            .collect()
+            .filter(|m| {
+                m.read.is_some() || m.callable || {
+                    let Some(Node::Member { name, .. }) = m.value.as_node() else { return false };
+                    let child = if path.is_empty() { name.to_string() } else { format!("{path}.{name}") };
+                    crate::schema::children(&child).next().is_some()
+                }
+            })
+            .collect();
+    }
+    let Some(current) = read(checker, cx, value.clone()) else { return Vec::new() };
+    let names: Vec<Rc<str>> =
+        if let (Some(Node::Event), EventTy::Fields(fields)) = (value.as_node(), &cx.event) {
+            fields.iter().map(|(name, _)| name.clone()).collect()
+        } else {
+            read_field_names(checker, &current.ty)
+        };
+    names
+        .into_iter()
+        .filter_map(|name| {
+            let value = expr(Node::Member { target: value.clone(), name });
+            {
+                let callable = callable(checker, cx, &value);
+                let read = read(checker, cx, value.clone());
+                (callable || read.is_some()).then_some(EditorMember { value, read, callable })
+            }
+        })
+        .collect()
+}
+
+fn read_field_names(checker: &Checker<'_>, ty: &Type) -> Vec<Rc<str>> {
+    let mut seen = BTreeSet::new();
+    let mut names = Vec::new();
+    for member in checker.members(&ty.non_optional()) {
+        let fields: Vec<Rc<str>> = match checker.expand(&member) {
+            Type::Record(fields) => fields.iter().map(|field| field.name.clone()).collect(),
+            Type::Source(_) => ["value", "status", "error", "more", "reloading", "paging"]
+                .into_iter()
+                .map(Rc::from)
+                .collect(),
+            Type::Handle(_) => {
+                ["id", "status", "progress", "result", "last", "error"].into_iter().map(Rc::from).collect()
+            }
+            Type::File => ["name", "type", "size", "image"].into_iter().map(Rc::from).collect(),
+            _ => Vec::new(),
+        };
+        for name in fields {
+            if seen.insert(name.clone()) {
+                names.push(name);
+            }
+        }
+    }
+    names
+}
+
+/// Reject only receiver results whose inferred type has no member paths.
+/// Unknown generic results stay possible; complete values still use reads.
+pub(crate) fn editor_receiver_result_has_members(
+    context: &EditorContext<'_>,
+    identity: &str,
+    key: &str,
+    scope: &EditorScope,
+    result: &Type,
+    expected: (&Type, bool, bool),
+    build: impl FnOnce(Value) -> Value,
+) -> bool {
+    let mut build = Some(build);
+    let mut value = None;
+    in_completion_scope(context, identity, key, scope, |checker, cx, _, _| {
+        let witness = result_witness(checker, cx, scope, result, true, None);
+        if let Some(build) = build.take() {
+            value = Some(build(witness));
+        }
+        let Some(value) = &value else { return false };
+        if expected.2 && !super::is_bind_target(value) {
+            return false;
+        }
+        checker.completion_probe = true;
+        checker.constant_result_probe = true;
+        let ty = checker.expr(value, None, cx);
+        if checker.out.iter().any(|d| d.is_error() && d.code != "D6203") {
+            return false;
+        }
+        if checker.members(&ty.non_optional()).iter().any(|member| checker.expand(member) == Type::Any) {
+            return true;
+        }
+        let typed = result_witness(checker, cx, scope, &ty, true, None);
+        let mut pending = vec![typed];
+        let mut seen = Vec::new();
+        while let Some(value) = pending.pop() {
+            let mut members = read_members(checker, cx, &value);
+            if read(checker, cx, value.clone()).is_some_and(|read| {
+                matches!(checker.expand(&read.ty.non_optional()), Type::Map(_) | Type::Any)
+            }) {
+                let value = expr(Node::Member { target: value, name: "field-1".into() });
+                if let Some(read) = read(checker, cx, value.clone()) {
+                    members.push(EditorMember { value, read: Some(read), callable: false });
+                }
+            }
+            for member in members {
+                if member.callable && !expected.2 {
+                    return true;
+                }
+                if let Some(read) = member.read {
+                    if if expected.2 {
+                        let declared = checker.lvalue_type(&read.value, cx);
+                        crate::types::assignable(&declared, expected.0, checker.types)
+                    } else if expected.1 {
+                        read.test
+                    } else {
+                        crate::types::assignable(&read.ty, expected.0, checker.types)
+                    } {
+                        return true;
+                    }
+                    if seen.contains(&read.ty) {
+                        continue;
+                    }
+                    seen.push(read.ty);
+                }
+                pending.push(member.value);
+            }
+        }
+        false
     })
-    .unwrap_or_default()
+    .unwrap_or(true)
 }
 
 /// Checks a candidate expression in its real line scope. An unfinished
@@ -650,6 +727,34 @@ pub(crate) fn editor_write_targets(
             .collect()
     })
     .unwrap_or_default()
+}
+
+pub(crate) fn editor_lvalue_type(
+    context: &EditorContext<'_>,
+    identity: &str,
+    key: &str,
+    scope: &EditorScope,
+    value: &Value,
+) -> Option<Type> {
+    in_scope(context, identity, Some(key), scope, |checker, cx, _, _| {
+        let ty = checker.bind_target_type(value, cx)?;
+        (!checker.out.iter().any(crate::diag::Diagnostic::is_error)).then_some(ty)
+    })
+    .flatten()
+}
+
+pub(crate) fn editor_open_read_member(
+    context: &EditorContext<'_>,
+    identity: &str,
+    key: &str,
+    scope: &EditorScope,
+    value: &Value,
+) -> bool {
+    in_scope(context, identity, Some(key), scope, |checker, cx, _, _| {
+        let Some(read) = read(checker, cx, value.clone()) else { return false };
+        matches!(checker.expand(&read.ty.non_optional()), Type::Any | Type::Map(_))
+    })
+    .unwrap_or(false)
 }
 
 pub(crate) fn editor_match_patterns_valid(

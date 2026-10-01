@@ -63,6 +63,7 @@ pub enum ValueForm {
     Lambda,
     IndexedLambda,
     Read,
+    ReadExpression,
     Unary(UnaryOp),
     Binary(BinaryOp),
     Conditional,
@@ -101,6 +102,7 @@ impl ValueForm {
             Self::Lambda => "<lambda>",
             Self::IndexedLambda => "<lambda with index>",
             Self::Read => "<read>",
+            Self::ReadExpression => "<expression receiver>",
             Self::Unary(UnaryOp::Minus) => "<negate>",
             Self::Unary(UnaryOp::Not) => "<not>",
             Self::Binary(operator) => match operator {
@@ -177,6 +179,7 @@ enum Part {
     Hole(Hole),
     Value(Value),
     Read { path: Option<Value>, context: Hole },
+    ReadReceiver { receiver: Box<Part>, context: Hole },
     ThingId { id: Box<Part>, context: Hole },
     Unary { operator: UnaryOp, operand: Box<Part>, context: Hole },
     Binary { operator: BinaryOp, left: Box<Part>, right: Box<Part>, context: Hole },
@@ -197,6 +200,7 @@ impl Part {
             Self::Effects(effects) => effects.expression_mut().is_some_and(visit),
             Self::Control(control) => control.any_part_mut(visit),
             Self::Lambda { body, .. }
+            | Self::ReadReceiver { receiver: body, .. }
             | Self::Action { operand: body, .. }
             | Self::Unary { operand: body, .. }
             | Self::ThingId { id: body, .. } => visit(body),
@@ -234,6 +238,7 @@ impl Part {
             | Self::Hole(_)
             | Self::ActionTarget(_)
             | Self::Read { .. }
+            | Self::ReadReceiver { .. }
             | Self::ThingId { .. }
             | Self::CallTarget(_) => false,
             Self::Lambda { body, .. } => body.complete(),
@@ -277,6 +282,7 @@ impl Part {
             | Self::Read { .. }
             | Self::CallTarget(_) => Some(self),
             Self::ThingId { id, .. } => id.active().or(Some(self)),
+            Self::ReadReceiver { receiver, .. } => receiver.active().or(Some(self)),
             Self::Lambda { body, .. } => body.active(),
             Self::Call { arguments, closed, .. } => {
                 arguments.iter().find_map(Self::active).or_else(|| (!closed).then_some(self))
@@ -339,6 +345,7 @@ impl Part {
             | Self::CallTarget(_) => Some(self),
             Self::ThingId { id, .. } => id.active_mut(),
             Self::Lambda { body, .. } => body.active_mut(),
+            Self::ReadReceiver { receiver, .. } => receiver.active_mut(),
             Self::Call { arguments, .. } => {
                 arguments.iter_mut().find(|p| !p.complete()).and_then(Self::active_mut)
             }
@@ -386,7 +393,7 @@ impl Part {
                 body: body.value(),
             }),
             Self::Value(value) => value.clone(),
-            Self::Read { .. } => hole(),
+            Self::Read { .. } | Self::ReadReceiver { .. } => hole(),
             Self::ThingId { id, .. } => expr(Node::ThingId { id: id.value() }),
             Self::Unary { operator, operand, .. } => {
                 expr(Node::Unary { operator: *operator, operand: operand.value() })
@@ -863,6 +870,41 @@ fn apply_pick(
         }
         (Part::Shapes(shapes), Pick::Field(name)) => *part = shapes.select(name, types)?,
         (Part::Read { path, .. }, Pick::Read(value)) => *path = Some(value.clone()),
+        (Part::Read { path: Some(path), context }, Pick::Name(name)) => {
+            if !crate::syntax::lexer::is_name(name) {
+                return Err(Rejection::new("The member needs a name."));
+            }
+            let value = expr(Node::Member { target: path.clone(), name: name.as_str().into() });
+            let read = crate::check::editor_infer(
+                types,
+                &draft.state.line.thing.identity(),
+                &draft.state.line.key,
+                &scope,
+                &value,
+            );
+            if read.is_some_and(|read| fits_read(&read, context, types, draft, &scope)) {
+                *part = Part::Value(value);
+            } else {
+                *path = value;
+            }
+        }
+        (Part::Read { path: None, context }, Pick::Form(ValueForm::ReadExpression)) => {
+            *part = Part::ReadReceiver {
+                receiver: Box::new(Part::Hole(Hole {
+                    ty: Type::Any,
+                    test: false,
+                    whole: false,
+                    scalar: false,
+                    write_rhs: false,
+                    hints: Vec::new(),
+                    functions: Vec::new(),
+                    input_formats: Vec::new(),
+                    result_hints: if context.lvalue { Vec::new() } else { vec![context.ty.clone()] },
+                    ..context.clone()
+                })),
+                context: context.clone(),
+            };
+        }
         (Part::Read { path: None, context }, Pick::Form(ValueForm::ThingId)) => {
             *part = thing_id_part(context.clone());
         }
@@ -907,7 +949,7 @@ fn apply_pick(
 }
 
 fn literals(draft: &ValueDraft, hole: &Hole, types: &EditorContext<'_>) -> Vec<Candidate> {
-    if hole.record_only {
+    if hole.record_only || hole.lvalue {
         return Vec::new();
     }
     if hole.ty == Type::Action {
@@ -971,7 +1013,7 @@ fn reads(draft: &ValueDraft, hole: &Hole, types: &EditorContext<'_>, guards: &Ed
         Some(&draft.state.line.key),
         guards,
     ) {
-        if if hole.test { read.test } else { assignable(&read.ty, &hole.ty, types) } {
+        if fits_read(&read, hole, types, draft, guards) {
             out.push(read.value.clone());
             if hole.test {
                 out.push(expr(Node::Unary { operator: UnaryOp::Not, operand: read.value.clone() }));
@@ -1054,6 +1096,12 @@ fn choices(draft: &ValueDraft, types: &EditorContext<'_>) -> Vec<Choice> {
         }
         Some(Part::Read { path, context }) => {
             append_read_choices(&mut out, draft, types, path.as_ref(), context, value_key, &guards);
+            if path.is_none() {
+                out.push(Choice {
+                    label: ValueForm::ReadExpression.label().into(),
+                    pick: Pick::Form(ValueForm::ReadExpression),
+                });
+            }
             if path.is_none() && !context.lvalue {
                 out.push(Choice {
                     label: ValueForm::ThingId.label().into(),
@@ -1065,7 +1113,7 @@ fn choices(draft: &ValueDraft, types: &EditorContext<'_>) -> Vec<Choice> {
             let value = expr(Node::ThingId { id: id.value() });
             let line = &draft.state.line;
             if crate::check::editor_infer(types, &line.thing.identity(), &line.key, &guards, &value)
-                .is_some_and(|read| fits_read(&read, context, types))
+                .is_some_and(|read| fits_read(&read, context, types, draft, &guards))
             {
                 out.push(value_choice(&line.key, value.clone()));
             }
@@ -1144,6 +1192,7 @@ fn offered_choices(
                     Some(Part::Declarations(declarations)) => vec![declarations.name_sample(draft)],
                     Some(Part::Repeat(repeat)) => vec![repeat.name_sample(draft)],
                     Some(Part::OpenRecord(record)) => record.name_samples(types),
+                    Some(Part::Read { path: Some(_), .. }) => vec![Pick::Name("field-1".into())],
                     Some(Part::Effects(effects)) => {
                         let Some(pick) = effects.name_sample(draft) else { continue };
                         vec![pick]
@@ -1377,6 +1426,23 @@ fn completions(
                     let value = expr(Node::Binary { operator: *operator, left: left.clone(), right });
                     expression_valid(draft, types, &value, context, guards) && accept(value)
                 })
+            })
+        }
+        Part::ReadReceiver { receiver, context } => {
+            let inherited = seen.clone();
+            completions(draft, receiver, types, guards, seen, &mut |value| {
+                let read = Part::Read { path: Some(value.clone()), context: context.clone() };
+                let witness = witness_part(draft, part, read.clone());
+                complete_read(
+                    &witness,
+                    Some(&value),
+                    context,
+                    witness.state.root.active() == Some(&read),
+                    types,
+                    guards,
+                    &mut inherited.fresh(),
+                    accept,
+                )
             })
         }
         Part::Read { path, context } => complete_read(
@@ -1753,7 +1819,23 @@ fn action_target(form: ActionForm, read: &EditorRead, types: &EditorContext<'_>)
     })
 }
 
-fn fits_read(read: &EditorRead, hole: &Hole, types: &EditorContext<'_>) -> bool {
+fn fits_read(
+    read: &EditorRead,
+    hole: &Hole,
+    types: &EditorContext<'_>,
+    draft: &ValueDraft,
+    scope: &EditorScope,
+) -> bool {
+    if hole.lvalue {
+        return crate::check::editor_lvalue_type(
+            types,
+            &draft.state.line.thing.identity(),
+            &draft.state.line.key,
+            scope,
+            &read.value,
+        )
+        .is_some_and(|ty| assignable(&ty, &hole.ty, types));
+    }
     if hole.test { read.test } else { assignable(&read.ty, &hole.ty, types) }
 }
 
@@ -1787,7 +1869,16 @@ fn append_read_choices(
     value_key: &str,
     guards: &EditorScope,
 ) {
+    if path.is_some_and(|path| open_read(draft, types, guards, path)) {
+        out.push(Choice {
+            label: "<member name>".into(),
+            pick: Pick::Input(super::Input { kind: super::InputKind::Name, key: String::new(), range: None }),
+        });
+    }
     for member in read_choices(draft, types, path, guards) {
+        if context.lvalue && !crate::check::is_bind_target(&member.value) {
+            continue;
+        }
         if member.callable && !context.lvalue {
             let label = crate::syntax::format_value(value_key, &member.value, true).unwrap_or_default();
             out.push(Choice {
@@ -1795,7 +1886,7 @@ fn append_read_choices(
                 pick: Pick::Call(Callable::Read(member.value.clone())),
             });
         }
-        if member.read.as_ref().is_some_and(|read| fits_read(read, context, types)) {
+        if member.read.as_ref().is_some_and(|read| fits_read(read, context, types, draft, guards)) {
             out.push(value_choice(value_key, member.value.clone()));
         }
         if !crate::check::editor_read_members(
@@ -1806,6 +1897,7 @@ fn append_read_choices(
             &member.value,
         )
         .is_empty()
+            || open_read(draft, types, guards, &member.value)
         {
             let mut choice = value_choice(value_key, member.value.clone());
             choice.label = format!("<{}>", choice.label);
@@ -1813,6 +1905,16 @@ fn append_read_choices(
             out.push(choice);
         }
     }
+}
+
+fn open_read(draft: &ValueDraft, types: &EditorContext<'_>, scope: &EditorScope, value: &Value) -> bool {
+    crate::check::editor_open_read_member(
+        types,
+        &draft.state.line.thing.identity(),
+        &draft.state.line.key,
+        scope,
+        value,
+    )
 }
 
 fn read_choices(
@@ -1856,13 +1958,30 @@ fn complete_read(
         let members: Vec<_> = level
             .into_iter()
             .flat_map(|(path, branch)| {
-                read_choices(draft, types, path.as_ref(), guards)
+                let mut members = read_choices(draft, types, path.as_ref(), guards);
+                if let Some(path) = &path
+                    && open_read(draft, types, guards, path)
+                {
+                    let value = expr(Node::Member { target: path.clone(), name: "field-1".into() });
+                    if let Some(read) = crate::check::editor_infer(
+                        types,
+                        &draft.state.line.thing.identity(),
+                        &draft.state.line.key,
+                        guards,
+                        &value,
+                    ) {
+                        members.push(crate::check::EditorMember { value, read: Some(read), callable: false });
+                    }
+                }
+                members
                     .into_iter()
+                    .filter(|member| !hole.lvalue || crate::check::is_bind_target(&member.value))
                     .map(move |member| (member, branch.clone()))
             })
             .collect();
         for (member, _) in &members {
-            if member.read.as_ref().is_some_and(|r| fits_read(r, hole, types)) && accept(member.value.clone())
+            if member.read.as_ref().is_some_and(|r| fits_read(r, hole, types, draft, guards))
+                && accept(member.value.clone())
             {
                 return true;
             }
@@ -1973,6 +2092,7 @@ fn active_guards(root: &Part) -> EditorScope {
                 }
             }
             Part::ThingId { id, .. } => walk(id, guards),
+            Part::ReadReceiver { receiver, .. } => walk(receiver, guards),
             Part::List { item, items, .. } => {
                 if item.ty == Type::Action {
                     guards.push_actions(items.iter().take_while(|p| p.complete()).map(Part::value).collect());
@@ -2164,6 +2284,12 @@ fn refresh_operands(part: &mut Part, draft: &ValueDraft, types: &EditorContext<'
             }
         }
         Part::ThingId { id, .. } => refresh_operands(id, draft, types, guards),
+        Part::ReadReceiver { receiver, context } => {
+            refresh_operands(receiver, draft, types, guards);
+            if receiver.complete() {
+                *part = Part::Read { path: Some(receiver.value()), context: context.clone() };
+            }
+        }
         Part::List { item, items, .. } => {
             let mut prefix = Vec::new();
             for p in items {
