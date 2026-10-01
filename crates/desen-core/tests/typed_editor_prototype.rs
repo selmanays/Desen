@@ -407,6 +407,36 @@ fn pointer_choices_keep_drafts_atomic_and_export_a_running_design() {
 }
 
 #[test]
+fn back_returns_a_draft_to_its_previous_question_and_cancel_still_drops_it() {
+    let mut app = App::prototype();
+    app.text("test/back");
+    app.click("controls/new");
+    app.choose("add");
+    app.choose("area(pages/page-1.dsn)");
+    let before = app.state("document");
+    app.property("content.text.value");
+    assert_ne!(app.state("draft"), Value::None);
+    let first = app.choices();
+    // With no step taken, Back has nothing to return to.
+    app.click("controls/back");
+    assert_eq!(app.choices(), first);
+    app.choose("<text template>");
+    let second = app.choices();
+    assert_ne!(second, first);
+    app.click("controls/back");
+    assert_eq!(app.choices(), first, "Back asks the previous question again");
+    assert_ne!(app.state("draft"), Value::None, "Back keeps the draft");
+    assert_eq!(app.state("document"), before, "Back writes nothing");
+    app.choose("<text template>");
+    assert_eq!(app.choices(), second, "the same choice leads to the same question");
+    app.click("controls/cancel");
+    assert_eq!(app.state("draft"), Value::None);
+    app.click("controls/back");
+    assert_eq!(app.state("draft"), Value::None, "Back after Cancel opens nothing");
+    assert_eq!(app.state("document"), before);
+}
+
+#[test]
 fn structural_options_keep_pages_templates_and_placement_separate() {
     let mut app = App::prototype();
     app.text("test/structural");

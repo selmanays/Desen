@@ -25,7 +25,7 @@ Güncel aday derleme web’de yalnız `127.0.0.1:8000` üzerinde `sh scripts/tri
 - [ ] `Literal or name` alanına yeni bir package kimliği gir; `New project` ile boş projeyi oluştur.
 - [ ] Seçeneklerle page, bağımsız template ve birden fazla kök Thing kur; kavramlar birbirine dönüşmemeli.
 - [ ] Property ve davranışları aynı seçenek modeliyle kur. Sadece metin, sayı, renk, yol ve ad girişlerinde serbest metin kullan.
-- [ ] Tamamlanmamış değer belgeye yazılmamalı; `Cancel` belgeyi korumalı. `Apply value` yalnız tamamlanan değeri yazmalı.
+- [ ] Tamamlanmamış değer belgeye yazılmamalı; `Cancel` belgeyi korumalı, `Back` taslağı bir adım geri almalı. `Apply value` yalnız tamamlanan değeri yazmalı.
 - [ ] Bir template instance’ı kur; görünüm ve davranış parametrelerini açık değerlerle değiştir.
 - [ ] Çalıştırılacak kök Thing’e açık `structure.screen: true` yaz; ayrı `set-entry` komutuyla başlangıç ekranını seç.
 - [ ] `Save archive`, iptal, tekrar `Open archive` ve başka isimle kaydetmeyi hem web hem macOS'ta dene; gerçek başarılı dosya sonucu beklenmeli.
