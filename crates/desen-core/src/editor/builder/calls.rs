@@ -134,7 +134,7 @@ pub(super) fn lambda_part(
     })
 }
 
-fn result_kind_fits(
+pub(super) fn result_kind_fits(
     params: &crate::check::CallParameters,
     context: &Hole,
     types: &EditorContext<'_>,
@@ -159,7 +159,7 @@ fn result_kind_fits(
 // An optional result can become present after constant evaluation only
 // when a real constant call can be built. A required lambda excludes that
 // route; a result-type probe cannot create a constant value for it.
-fn can_fold_result(target: &Callable, params: &crate::check::CallParameters) -> bool {
+pub(super) fn can_fold_result(target: &Callable, params: &crate::check::CallParameters) -> bool {
     matches!(target, Callable::Function(function) if crate::check::constant_call_form(function))
         && params.constant_arguments
         && !params.unfoldable

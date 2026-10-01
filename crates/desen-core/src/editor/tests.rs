@@ -223,9 +223,9 @@ fn set_target_offers_the_lines_then_the_tree() {
         ]
     );
     // Levels without a line that can be written are left out: actions are
-    // not lines, and handlers and declarations need the value builder.
+    // not lines. Declarations are lines the value builder completes.
     assert!(!first.contains(&"actions.*".to_string()));
-    assert!(!first.contains(&"events.*".to_string()));
+    assert!(first.contains(&"events.*".to_string()));
     // Ordinary state leaves can be completed through a conditional draft.
     assert!(first.contains(&"state.*".to_string()));
 }
@@ -268,6 +268,12 @@ fn values_come_from_the_facet_then_free_literals() {
             "<match>",
             "<tuple match>",
             "<guard match>",
+            "<index>",
+            "<negate>",
+            "<+>",
+            "<->",
+            "<*>",
+            "</>",
             "<??>"
         ]
     );
@@ -286,6 +292,12 @@ fn values_come_from_the_facet_then_free_literals() {
             "<match>",
             "<tuple match>",
             "<guard match>",
+            "<index>",
+            "<negate>",
+            "<+>",
+            "<->",
+            "<*>",
+            "</>",
             "<??>"
         ]
     );
@@ -302,7 +314,13 @@ fn values_come_from_the_facet_then_free_literals() {
             "<match>",
             "<tuple match>",
             "<guard match>",
+            "<index>",
+            "<negate>",
             "<not>",
+            "<+>",
+            "<->",
+            "<*>",
+            "</>",
             "<==>",
             "<!=>",
             "<<>",
@@ -333,6 +351,7 @@ fn values_come_from_the_facet_then_free_literals() {
             "<match>",
             "<tuple match>",
             "<guard match>",
+            "<index>",
             "<negate>",
             "<+>",
             "<->",
@@ -354,6 +373,7 @@ fn values_come_from_the_facet_then_free_literals() {
             "<match>",
             "<tuple match>",
             "<guard match>",
+            "<index>",
             "<negate>",
             "<+>",
             "<->",
@@ -373,6 +393,12 @@ fn values_come_from_the_facet_then_free_literals() {
             "<match>",
             "<tuple match>",
             "<guard match>",
+            "<index>",
+            "<negate>",
+            "<+>",
+            "<->",
+            "<*>",
+            "</>",
             "<??>"
         ]
     );
@@ -386,6 +412,7 @@ fn values_come_from_the_facet_then_free_literals() {
             "<match>",
             "<tuple match>",
             "<guard match>",
+            "<index>",
             "<negate>",
             "<+>",
             "<->",
@@ -404,6 +431,7 @@ fn values_come_from_the_facet_then_free_literals() {
             "<match>",
             "<tuple match>",
             "<guard match>",
+            "<index>",
             "<negate>",
             "<+>",
             "<->",
@@ -424,6 +452,13 @@ fn values_come_from_the_facet_then_free_literals() {
             "<match>",
             "<tuple match>",
             "<guard match>",
+            "<index>",
+            "<text template>",
+            "<negate>",
+            "<+>",
+            "<->",
+            "<*>",
+            "</>",
             "<??>"
         ]
     );
@@ -435,12 +470,19 @@ fn values_come_from_the_facet_then_free_literals() {
         [
             "card",
             "symbol-1",
+            "<symbol>",
             "<read>",
             "<call>",
             "<conditional>",
             "<match>",
             "<tuple match>",
             "<guard match>",
+            "<index>",
+            "<negate>",
+            "<+>",
+            "<->",
+            "<*>",
+            "</>",
             "<??>"
         ]
     );
@@ -468,6 +510,7 @@ fn tokens_are_offered_when_their_type_fits() {
             "<match>",
             "<tuple match>",
             "<guard match>",
+            "<index>",
             "<negate>",
             "<+>",
             "<->",
@@ -487,6 +530,12 @@ fn tokens_are_offered_when_their_type_fits() {
             "<match>",
             "<tuple match>",
             "<guard match>",
+            "<index>",
+            "<negate>",
+            "<+>",
+            "<->",
+            "<*>",
+            "</>",
             "<??>"
         ]
     );
@@ -575,6 +624,12 @@ fn an_instance_gets_its_required_arguments() {
             "<match>",
             "<tuple match>",
             "<guard match>",
+            "<index>",
+            "<negate>",
+            "<+>",
+            "<->",
+            "<*>",
+            "</>",
             "<??>"
         ]
     );
@@ -588,7 +643,13 @@ fn an_instance_gets_its_required_arguments() {
             "<match>",
             "<tuple match>",
             "<guard match>",
+            "<index>",
+            "<negate>",
             "<not>",
+            "<+>",
+            "<->",
+            "<*>",
+            "</>",
             "<==>",
             "<!=>",
             "<<>",
@@ -605,7 +666,23 @@ fn an_instance_gets_its_required_arguments() {
     // "Chip" is the only text written, and it is the current value.
     assert_eq!(
         value_labels(&e, &a, "label"),
-        ["<text>", "<read>", "<call>", "<conditional>", "<match>", "<tuple match>", "<guard match>", "<??>"]
+        [
+            "<text>",
+            "<read>",
+            "<call>",
+            "<conditional>",
+            "<match>",
+            "<tuple match>",
+            "<guard match>",
+            "<index>",
+            "<text template>",
+            "<negate>",
+            "<+>",
+            "<->",
+            "<*>",
+            "</>",
+            "<??>"
+        ]
     );
     // The engine's name for an instance of `chip`.
     assert_eq!(labels(&e, &Query::RenameName(Target::Thing(a.clone()))), ["chip-1", "<name>"]);
@@ -681,7 +758,8 @@ fn a_fill_thing_is_offered_its_templates_slots() {
     ]);
     let f = at("home/c/f");
     let e = select(&e, &f);
-    assert_eq!(value_labels(&e, &f, "structure.slot.fill"), ["header"]);
+    // The slot names, then the form that builds a new symbol (08 §8.6.1 item 3).
+    assert_eq!(value_labels(&e, &f, "structure.slot.fill"), ["header", "<symbol>"]);
 }
 
 #[test]
@@ -697,8 +775,11 @@ fn a_symbol_written_through_a_shorthand_is_offered_again() {
     let lead = ThingRef { page: Page::template("row"), path: vec!["row".into(), "lead".into()] };
     let e = apply(&e, Command::Open(Page::template("row")));
     let e = select(&e, &lead);
-    assert_eq!(value_labels(&e, &lead, "structure.slot.placeholder"), ["default", "header", "symbol-1"]);
-    assert_eq!(value_labels(&e, &lead, "structure.slot"), ["default", "header", "symbol-1"]);
+    assert_eq!(
+        value_labels(&e, &lead, "structure.slot.placeholder"),
+        ["default", "header", "symbol-1", "<symbol>"]
+    );
+    assert_eq!(value_labels(&e, &lead, "structure.slot"), ["default", "header", "symbol-1", "<symbol>"]);
 }
 
 // ---- remove (08 §8.3, §8.4 item 2) ------------------------------------------------
@@ -1006,7 +1087,13 @@ fn a_line_that_names_a_thing_can_be_changed_and_removed() {
             "<match>",
             "<tuple match>",
             "<guard match>",
+            "<index>",
+            "<negate>",
             "<not>",
+            "<+>",
+            "<->",
+            "<*>",
+            "</>",
             "<==>",
             "<!=>",
             "<<>",

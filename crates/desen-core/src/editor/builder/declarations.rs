@@ -198,6 +198,14 @@ impl Declarations {
         }
     }
 
+    /// The entries finished so far as a value of their own: whatever the
+    /// open entry becomes, these stay in the list.
+    pub(super) fn completed(&self) -> Option<Value> {
+        let mut done = self.clone();
+        done.entries.retain(|entry| entry.complete(self.kind));
+        (self.started && !done.entries.is_empty()).then(|| done.value())
+    }
+
     pub(super) fn scope(&self, draft: &ValueDraft, scope: &mut EditorScope) {
         let Some(index) = self.index() else { return };
         let mut edit = crate::editor::tree::Edit::new(&draft.state.baseline);
@@ -301,7 +309,12 @@ impl Declarations {
         }
         if !entry.typed {
             let mut choices = if self.kind == Kind::Parameter {
-                vec![choice("<bind type>", Pick::Form(ValueForm::TypeBind))]
+                // A screen has no calling cell to bind (03 §4.3 item 2).
+                if is_screen(draft) {
+                    Vec::new()
+                } else {
+                    vec![choice("<bind type>", Pick::Form(ValueForm::TypeBind))]
+                }
             } else {
                 vec![choice("<inferred type>", Pick::Form(ValueForm::InferredType))]
             };
@@ -401,15 +414,27 @@ impl Declarations {
             } else {
                 crate::syntax::lexer::is_var_name(name)
             };
-            if !valid {
+            // A new name repeats no other entry of the list; a variable name
+            // repeats none of the definition subtree either (08 §8.7).
+            let repeated = self
+                .entries
+                .iter()
+                .enumerate()
+                .any(|(other, entry)| other != index && entry.name.as_deref() == Some(name.as_str()))
+                || !matches!(self.kind, Kind::Event | Kind::Persistence) && name_taken(draft, name);
+            if !valid || repeated {
                 return Err(refused());
             }
+            let entry = &mut self.entries[index];
             entry.name = Some(name.as_str().into());
             return Ok(());
         }
         if self.kind == Kind::Persistence {
             let Pick::Value(Value::Text(key)) = pick else { return Err(refused()) };
-            entry.key = Some(key.clone());
+            if self.keys_taken(draft, index).contains(&key.to_string()) {
+                return Err(refused());
+            }
+            self.entries[index].key = Some(key.clone());
             return Ok(());
         }
         if self.kind == Kind::Event && matches!(pick, Pick::Finish) {
@@ -534,7 +559,24 @@ impl Declarations {
         if self.kind == Kind::Event { name.to_string() } else { format!("${name}") }
     }
 
-    fn storage_key(&self, draft: &ValueDraft, name: &str) -> String {
+    /// Persistence keys the package already uses (08: keys are unique): the
+    /// other things' and the other entries of this list (all of them when
+    /// `except` is none).
+    fn keys_taken(&self, draft: &ValueDraft, except: usize) -> std::collections::BTreeSet<String> {
+        let mut taken = self.stored_keys(draft);
+        let own: std::collections::BTreeSet<_> = self
+            .entries
+            .iter()
+            .enumerate()
+            .filter(|(index, _)| *index != except)
+            .filter_map(|(_, entry)| entry.key.as_ref().map(ToString::to_string))
+            .collect();
+        taken.extend(own);
+        taken
+    }
+
+    /// The keys of every other thing's `state.persistence`.
+    fn stored_keys(&self, draft: &ValueDraft) -> std::collections::BTreeSet<String> {
         let target = crate::editor::tree::thing(&draft.state.baseline, &draft.state.line.thing);
         let mut taken = std::collections::BTreeSet::new();
         for (_, tree) in draft.state.baseline.source_trees() {
@@ -551,6 +593,11 @@ impl Declarations {
                 }
             }
         }
+        taken
+    }
+
+    fn storage_key(&self, draft: &ValueDraft, name: &str) -> String {
+        let mut taken = self.stored_keys(draft);
         taken.extend(self.entries.iter().filter_map(|entry| entry.key.as_ref()).map(ToString::to_string));
         if !taken.contains(name) {
             return name.to_string();
@@ -596,6 +643,13 @@ fn local_names(draft: &ValueDraft) -> Vec<String> {
         return Vec::new();
     };
     entries.iter().map(|entry| entry.name.to_string()).collect()
+}
+
+/// Whether the line's thing is a screen: its `structure.screen` is `true`.
+fn is_screen(draft: &ValueDraft) -> bool {
+    crate::editor::tree::thing(&draft.state.baseline, &draft.state.line.thing)
+        .and_then(|thing| thing.property("structure.screen"))
+        .is_some_and(|member| member.value == Value::Boolean(true))
 }
 
 fn refused() -> Rejection {

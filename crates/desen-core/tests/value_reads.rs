@@ -148,3 +148,28 @@ fn mode_groups_keep_their_checker_valid_read_members() {
     }
     finish(&editor, &draft, source);
 }
+
+/// A derived entry's own lambda names its parameter `x1`, the first name the
+/// editor gives a lambda. Reading that entry from inside a new lambda must not
+/// make the two clash and hide the entry from the options.
+#[test]
+fn a_derived_entry_with_its_own_lambda_is_readable_inside_another_lambda() {
+    let files = [
+        ("package.dsn".into(), b"desen 1\n\npackage acme/lambda-reads\n  version: \"0.0.0\"\n  engine: \"1.0\"\n".to_vec()),
+        ("pages/home.dsn".into(), b"page home\n\nthing home\n  state.derived: { $ids = map([1, 2], $x1 -> $x1 + 1), $total = sum([1, 2], $x1 -> $x1) }\n\n  thing target\n    geometry.size.width: 10\n".to_vec()),
+    ];
+    let (package, diagnostics) = parse_package(&files);
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    let editor = Editor::new(&package.unwrap());
+    assert!(editor.errors().is_empty(), "{:?}", editor.errors());
+    let draft = editor.begin_value(&line("geometry.size.width")).unwrap();
+    let draft = choose(&editor, &draft, "<call>");
+    let draft = choose(&editor, &draft, "sum");
+    let draft = choose(&editor, &draft, "add item");
+    let draft = choose(&editor, &draft, "$ids");
+    let draft = choose(&editor, &draft, "add item");
+    let draft = choose(&editor, &draft, "<lambda>");
+    let labels: Vec<_> =
+        editor.options(&Query::ValuePart(draft)).into_iter().map(|choice| choice.label).collect();
+    assert!(labels.contains(&"$total".to_string()), "{labels:?}");
+}

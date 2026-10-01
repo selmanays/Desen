@@ -175,7 +175,9 @@ fn formatted_text_arguments_keep_authored_input_and_real_codec_results() {
     let Pick::Input(input) = &choices.iter().find(|choice| choice.label == "<text>").unwrap().pick else {
         panic!()
     };
-    assert!(editor.complete_value_input(&draft, input, "invalid").is_err());
+    // The text is read as written; a call that cannot be finished with it leaves no way to finish.
+    let invalid = editor.complete_value_input(&draft, input, "invalid").unwrap();
+    assert!(!editor.options(&Query::ValuePart(invalid)).iter().any(|c| c.label == "finish"));
     assert_eq!(format_package(editor.document()), before);
     draft = editor.complete_value_input(&draft, input, "2026-01-01T00:00:00Z").unwrap();
     for label in ["finish", "finish"] {

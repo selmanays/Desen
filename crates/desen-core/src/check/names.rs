@@ -174,11 +174,21 @@ impl<'a> Checker<'a> {
         self.decl_types.insert((site, index), Lazy::Computing);
         let before = self.unresolved;
         self.quiet += 1;
-        let ty = self.compute_decl_type(site, index);
+        let ty = self.alone(|checker| checker.compute_decl_type(site, index));
         self.quiet -= 1;
         let unresolved = self.unresolved != before;
         self.decl_types.insert((site, index), Lazy::Done(ty.clone(), unresolved));
         ty
+    }
+
+    /// Runs `compute` in the scope of the declaration it computes, not in
+    /// the lambda scope of the expression that first read it: an entry's type
+    /// does not depend on where it is read from.
+    fn alone<R>(&mut self, compute: impl FnOnce(&mut Self) -> R) -> R {
+        let outer = std::mem::take(&mut self.locals);
+        let result = compute(self);
+        self.locals = outer;
+        result
     }
 
     fn compute_decl_type(&mut self, site: Site, index: usize) -> Type {
@@ -253,7 +263,7 @@ impl<'a> Checker<'a> {
                         let mut cx = self.site_cx(site).reactive(true);
                         cx.limits.hide_each = Some(site);
                         self.quiet += 1;
-                        let t = self.expr(source, None, &cx);
+                        let t = self.alone(|checker| checker.expr(source, None, &cx));
                         self.quiet -= 1;
                         t
                     }

@@ -154,7 +154,7 @@ impl Repeat {
         out
     }
 
-    pub(super) fn apply(&mut self, pick: &Pick) -> Result<(), Rejection> {
+    pub(super) fn apply(&mut self, draft: &ValueDraft, pick: &Pick) -> Result<(), Rejection> {
         let refused = || Rejection::new("The choice does not fill this part of the repeat.");
         if !self.started && matches!(pick, Pick::Form(ValueForm::Repeat)) {
             self.started = true;
@@ -162,7 +162,7 @@ impl Repeat {
         }
         if let Some(alias) = self.naming {
             let Pick::Name(name) = pick else { return Err(refused()) };
-            if !crate::syntax::lexer::is_var_name(name) {
+            if !crate::syntax::lexer::is_var_name(name) || name_taken(draft, name) {
                 return Err(refused());
             }
             match alias {
@@ -215,7 +215,7 @@ pub(super) fn complete_repeat(
 ) -> bool {
     if repeat.naming.is_some() {
         let mut next = repeat.clone();
-        if next.apply(&repeat.name_sample(draft)).is_err() {
+        if next.apply(draft, &repeat.name_sample(draft)).is_err() {
             return false;
         }
         let witness = witness_part(

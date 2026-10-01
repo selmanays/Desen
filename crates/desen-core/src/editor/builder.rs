@@ -589,8 +589,8 @@ impl Editor {
             let pick = input.read(text)?;
             let mut next = draft.clone();
             apply_pick(&mut Rc::make_mut(&mut next.state).root, &pick, types, draft)?;
-            if !has_completion(self, &next, types) {
-                return Err(Rejection::new("The literal leaves no valid completion of the draft."));
+            if !accepted(self, draft, &next, types, &pick) {
+                return Err(Rejection::new("The literal does not fit the draft."));
             }
             Ok(next)
         })
@@ -825,7 +825,7 @@ fn apply_pick(
     match (&mut *part, pick) {
         (Part::SymbolName(_), Pick::Name(name)) => *part = Part::Value(symbols::literal(name)?),
         (Part::OpenRecord(record), pick) => record.apply(pick)?,
-        (Part::Repeat(repeat), pick) => repeat.apply(pick)?,
+        (Part::Repeat(repeat), pick) => repeat.apply(draft, pick)?,
         (Part::Key(key), pick) => key::apply(key, pick)?,
         (Part::Declarations(declarations), pick) => declarations.apply(draft, types, pick)?,
         (Part::Control(control), pick) => control::apply(control, pick, draft, types, &scope)?,
@@ -858,7 +858,13 @@ fn apply_pick(
                 .ok_or_else(|| Rejection::new("The call takes no further argument."))?;
             arguments.push(Part::Hole(hole));
         }
-        (Part::Call { closed, .. }, Pick::Finish) => *closed = true,
+        (Part::Call { target, arguments, closed, .. }, Pick::Finish) => {
+            let args: Vec<Value> = arguments.iter().map(Part::value).collect();
+            if !parameters(draft, types, &scope, target, &args).finish {
+                return Err(Rejection::new("The call needs more arguments."));
+            }
+            *closed = true;
+        }
         (Part::ActionTarget(form), Pick::Value(target)) => {
             let available = scoped_reads(draft, types, &scope);
             let read = available
@@ -1183,39 +1189,7 @@ fn offered_choices(
     }
     let mut out = Vec::new();
     for choice in choices {
-        let possible = match &choice.pick {
-            Pick::Input(input) if input.kind == super::InputKind::Name => {
-                let picks = match draft.state.root.active() {
-                    Some(Part::SymbolName(context)) => {
-                        symbols::name_samples(draft, context, types).into_iter().map(Pick::Name).collect()
-                    }
-                    Some(Part::Declarations(declarations)) => vec![declarations.name_sample(draft)],
-                    Some(Part::Repeat(repeat)) => vec![repeat.name_sample(draft)],
-                    Some(Part::OpenRecord(record)) => record.name_samples(types),
-                    Some(Part::Read { path: Some(_), .. }) => vec![Pick::Name("field-1".into())],
-                    Some(Part::Effects(effects)) => {
-                        let Some(pick) = effects.name_sample(draft) else { continue };
-                        vec![pick]
-                    }
-                    _ => continue,
-                };
-                picks.into_iter().any(|pick| {
-                    let mut next = draft.clone();
-                    apply_pick(&mut Rc::make_mut(&mut next.state).root, &pick, types, draft).is_ok()
-                        && has_completion(editor, &next, types)
-                })
-            }
-            Pick::Input(input) => input_samples(draft, input, None, types).into_iter().any(|value| {
-                let mut next = draft.clone();
-                apply_pick(&mut Rc::make_mut(&mut next.state).root, &Pick::Value(value), types, draft).is_ok()
-                    && has_completion(editor, &next, types)
-            }),
-            pick => {
-                let mut next = draft.clone();
-                apply_pick(&mut Rc::make_mut(&mut next.state).root, pick, types, draft).is_ok()
-                    && has_completion(editor, &next, types)
-            }
-        };
+        let possible = pick_viable(editor, draft, types, &choice.pick);
         if possible && !out.iter().any(|old: &Choice| old.pick == choice.pick) {
             out.push(choice);
             if want == Want::Any {
@@ -1224,6 +1198,162 @@ fn offered_choices(
         }
     }
     out
+}
+
+/// Whether applying `pick` leaves a draft worth offering. A free input or a
+/// name is asked with its sample values.
+fn pick_viable(editor: &Editor, draft: &ValueDraft, types: &EditorContext<'_>, pick: &Pick) -> bool {
+    let apply = |pick: &Pick| {
+        let mut next = draft.clone();
+        apply_pick(&mut Rc::make_mut(&mut next.state).root, pick, types, draft).is_ok().then_some(next)
+    };
+    match pick {
+        Pick::Input(input) if input.kind == super::InputKind::Name => {
+            let picks = match draft.state.root.active() {
+                Some(Part::SymbolName(context)) => {
+                    symbols::name_samples(draft, context, types).into_iter().map(Pick::Name).collect()
+                }
+                Some(Part::Declarations(declarations)) => vec![declarations.name_sample(draft)],
+                Some(Part::Repeat(repeat)) => vec![repeat.name_sample(draft)],
+                Some(Part::OpenRecord(record)) => record.name_samples(types),
+                Some(Part::Read { path: Some(_), .. }) => vec![Pick::Name("field-1".into())],
+                Some(Part::Effects(effects)) => {
+                    let Some(pick) = effects.name_sample(draft) else { return false };
+                    vec![pick]
+                }
+                _ => return false,
+            };
+            picks
+                .iter()
+                .any(|pick| apply(pick).is_some_and(|next| accepted(editor, draft, &next, types, pick)))
+        }
+        Pick::Input(input) => input_samples(draft, input, None, types).into_iter().any(|value| {
+            let pick = Pick::Value(value);
+            apply(&pick).is_some_and(|next| accepted(editor, draft, &next, types, &pick))
+        }),
+        pick => apply(pick).is_some_and(|next| accepted(editor, draft, &next, types, pick)),
+    }
+}
+
+/// Whether a draft stays worth offering after a pick. A finished draft is
+/// judged exactly like the command it would write; an unfinished one needs
+/// a next question. Dead ends are measured, not searched away (08 §8.6
+/// item 4): only a finished and globally valid value is ever written.
+fn viable(editor: &Editor, before: &ValueDraft, draft: &ValueDraft, types: &EditorContext<'_>) -> bool {
+    viable_inner(editor, before, draft, types)
+}
+
+fn viable_inner(editor: &Editor, before: &ValueDraft, draft: &ValueDraft, types: &EditorContext<'_>) -> bool {
+    if draft.is_complete() {
+        return if draft.state.key {
+            key::finished(editor, draft)
+        } else {
+            editor.finish_value(draft).is_ok()
+        };
+    }
+    // A naming question is answered by a finite set of names: a draft that
+    // waits for one is viable only when some name finishes it well.
+    if let Some(Part::SymbolName(context)) = draft.state.root.active() {
+        return symbols::name_samples(draft, context, types).into_iter().any(|name| {
+            let mut next = draft.clone();
+            apply_pick(&mut Rc::make_mut(&mut next.state).root, &Pick::Name(name), types, draft).is_ok()
+                && viable(editor, draft, &next, types)
+        });
+    }
+    // The entries finished so far must be a valid list on their own.
+    if let (Part::Declarations(now), Part::Declarations(then)) = (&draft.state.root, &before.state.root)
+        && let Some(value) = now.completed()
+        && Some(&value) != then.completed().as_ref()
+        && !locally_valid(editor, draft, &crate::syntax::normal::normalize_value(&value))
+    {
+        return false;
+    }
+    // A call whose written arguments no overload accepts, whose result
+    // cannot stand here, or which the checker rejects as it is, has no
+    // continuation: more arguments cannot repair any of these.
+    if let Some(Part::Call { target, arguments, closed: false, context }) = draft.state.root.active()
+        && !call_viable(draft, types, target, arguments, context)
+    {
+        return false;
+    }
+    let next = choices(draft, types);
+    if next.is_empty() {
+        return false;
+    }
+    // A member path leads on when some member finishes it well or opens a
+    // further step.
+    if matches!(draft.state.root.active(), Some(Part::Read { path: Some(_), .. })) {
+        return next.iter().any(|choice| match &choice.pick {
+            Pick::Read(_) | Pick::Form(_) => true,
+            pick => pick_viable(editor, draft, types, pick),
+        });
+    }
+    true
+}
+
+fn call_viable(
+    draft: &ValueDraft,
+    types: &EditorContext<'_>,
+    target: &Callable,
+    arguments: &[Part],
+    context: &Hole,
+) -> bool {
+    let scope = active_scope(&draft.state.root, draft);
+    let args: Vec<Value> = arguments.iter().map(Part::value).collect();
+    let params = parameters(draft, types, &scope, target, &args);
+    if !params.finish && params.next.is_empty() {
+        return false;
+    }
+    if !result_kind_fits(&params, context, types) || context.constant && !params.constant_arguments {
+        return false;
+    }
+    let may_fold = can_fold_result(target, &params);
+    let fits = |result: &Type| {
+        assignable(result, &context.ty, types)
+            || may_fold && *result != Type::None && assignable(&result.non_optional(), &context.ty, types)
+            || context.test && result.is_optional()
+    };
+    if !params.results.iter().any(fits) {
+        return false;
+    }
+    // A call that can take no further argument is final: the checker's
+    // verdict on it stands. While another argument can follow, an error
+    // that depends on the argument count (`now()` against `now(100ms)`)
+    // may still go away.
+    let line = &draft.state.line;
+    !(params.finish && params.next.is_empty())
+        || crate::check::editor_call_valid(
+            types,
+            &line.thing.identity(),
+            &line.key,
+            &scope,
+            &target.value(args),
+        )
+}
+
+fn accepted(
+    editor: &Editor,
+    before: &ValueDraft,
+    next: &ValueDraft,
+    types: &EditorContext<'_>,
+    pick: &Pick,
+) -> bool {
+    let quick = viable(editor, before, next, types);
+    #[cfg(test)]
+    if std::env::var_os("DESEN_QUICK_ONLY").is_none() {
+        let old = has_completion(editor, next, types);
+        assert!(
+            !old || quick,
+            "the quick check hid {pick:?}, which has a completion: {:?}",
+            crate::syntax::format_value("", &next.value(), false)
+        );
+        if quick && !old && std::env::var_os("DESEN_EXTRAS").is_some() {
+            eprintln!("EXTRA {pick:?} => {:?}", crate::syntax::format_value("", &next.value(), false));
+        }
+    }
+    #[cfg(not(test))]
+    let _ = pick;
+    quick
 }
 
 /// Try shallow implicit-call continuations first, then deepen only branches
@@ -1261,6 +1391,16 @@ fn has_completion(editor: &Editor, draft: &ValueDraft, types: &EditorContext<'_>
         }
         limit += 1;
     }
+}
+
+/// Whether `name` is already a variable name in the line's definition
+/// subtree or in the draft itself (08 §8.7): a new name never reuses one.
+fn name_taken(draft: &ValueDraft, name: &str) -> bool {
+    let mut taken = super::tree::tree(&draft.state.baseline, &draft.state.line.thing)
+        .map(super::names::var_names)
+        .unwrap_or_default();
+    super::names::var_names_value(&draft.value(), &mut taken);
+    taken.contains(name)
 }
 
 fn locally_valid(editor: &Editor, draft: &ValueDraft, value: &Value) -> bool {

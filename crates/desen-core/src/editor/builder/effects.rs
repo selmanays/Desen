@@ -93,7 +93,9 @@ impl Effects {
         pick: &Pick,
     ) -> Result<(), Rejection> {
         match (&mut *self, pick) {
-            (Self::LetName, Pick::Name(name)) if crate::syntax::lexer::is_var_name(name) => {
+            (Self::LetName, Pick::Name(name))
+                if crate::syntax::lexer::is_var_name(name) && !name_taken(draft, name) =>
+            {
                 *self = Self::Let {
                     name: name.as_str().into(),
                     value: Box::new(operand(Type::Any, true, false)),

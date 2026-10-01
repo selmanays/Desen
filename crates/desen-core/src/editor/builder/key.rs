@@ -381,6 +381,15 @@ pub(super) fn valid(editor: &Editor, draft: &ValueDraft, key: &str) -> bool {
         && (document == editor.document() || editor.judge(&command).is_ok())
 }
 
+/// Whether a completed key draft renders a key that is valid at its thing.
+pub(super) fn finished(editor: &Editor, draft: &ValueDraft) -> bool {
+    let Part::Key(key) = &draft.state.root else { return false };
+    key.complete()
+        && key
+            .render(&key.arguments.iter().map(Part::value).collect::<Vec<_>>())
+            .is_some_and(|text| valid(editor, draft, &text))
+}
+
 pub(crate) fn options(editor: &Editor, draft: &KeyDraft) -> Vec<Choice> {
     super::options(editor, &draft.0)
 }
@@ -388,5 +397,12 @@ pub(crate) fn available(editor: &Editor, thing: &super::super::ThingRef, handler
     let Ok(draft) = editor.begin_key(thing, handler) else {
         return false;
     };
-    crate::check::with_editor_context(editor.document(), |context| has_completion(editor, &draft.0, context))
+    crate::check::with_editor_context(editor.document(), |context| {
+        #[cfg(test)]
+        assert!(
+            !has_completion(editor, &draft.0, context) || viable(editor, &draft.0, &draft.0, context),
+            "the quick check hid a key handler that has a completion"
+        );
+        viable(editor, &draft.0, &draft.0, context)
+    })
 }

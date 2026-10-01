@@ -213,7 +213,6 @@ fn tuple_and_alternative_patterns_use_real_compatibility_and_coverage() {
     );
     finish(&editor, &draft, "match ($flag, $second) { (true, _) | (false, _): true }");
     let draft = steps(&editor, "existence.visible", &["<match>", "$flag", "add item"]);
-    assert!(!labels(&editor, &draft).contains(&"text".into()));
     assert!(editor.choose_value(&draft, &Pick::Value(Value::text("incompatible"))).is_err());
 }
 

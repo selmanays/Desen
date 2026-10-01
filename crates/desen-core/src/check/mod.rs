@@ -59,14 +59,14 @@ pub use crate::eval::diagnostic_value;
 pub(crate) use editor::EDITOR_MODELS;
 pub(crate) use editor::{
     EditorContext, EditorDeclaration, EditorInvocation, EditorMember, EditorRead, EditorScope,
-    editor_action_valid, editor_call_parameters, editor_emissions, editor_expression_result_fits,
-    editor_expression_valid, editor_filter_type, editor_index_types, editor_infer, editor_interpolation_type,
-    editor_invocations, editor_key_names, editor_lambda_names, editor_line_allowed,
-    editor_local_type_allowed, editor_lvalue_type, editor_match_patterns_valid, editor_object_result_fits,
-    editor_open_read_member, editor_read_members, editor_read_roots, editor_reads_for,
-    editor_receiver_result_has_members, editor_reload_sources, editor_repeat_key_type, editor_repeat_source,
-    editor_request_results, editor_result_fits, editor_result_fits_with_fold, editor_write_targets,
-    editor_write_value_valid, with_editor_context,
+    editor_action_valid, editor_call_parameters, editor_call_valid, editor_emissions,
+    editor_expression_result_fits, editor_expression_valid, editor_filter_type, editor_index_types,
+    editor_infer, editor_interpolation_type, editor_invocations, editor_key_names, editor_lambda_names,
+    editor_line_allowed, editor_local_type_allowed, editor_lvalue_type, editor_match_patterns_valid,
+    editor_object_result_fits, editor_open_read_member, editor_read_members, editor_read_roots,
+    editor_reads_for, editor_receiver_result_has_members, editor_reload_sources, editor_repeat_key_type,
+    editor_repeat_source, editor_request_results, editor_result_fits, editor_result_fits_with_fold,
+    editor_write_targets, editor_write_value_valid, with_editor_context,
 };
 pub use env::{PackageTypes, engine_types};
 pub(crate) use members::plain_type as property_type;

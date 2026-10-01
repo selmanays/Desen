@@ -81,8 +81,11 @@ fn action_forms_are_reachable_from_the_existing_value_question() {
         let draft = choose(&editor, &draft, "$flag");
         finish(&editor, &draft, "toggle $flag");
     }
+    // An invalid handler key may be asked about, but no value is ever written to it.
     let invalid = editor.begin_value(&LineRef::new(&target(), "events.on.unknown")).unwrap();
-    assert!(labels(&editor, &invalid).is_empty(), "an invalid handler key supplies no completable action");
+    let invalid = choose(&editor, &invalid, "<list>");
+    assert!(!labels(&editor, &invalid).contains(&"finish".into()), "an invalid handler key gets no value");
+    assert!(editor.finish_value(&invalid).is_err());
 }
 
 #[test]

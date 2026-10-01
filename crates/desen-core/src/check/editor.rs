@@ -597,6 +597,25 @@ pub(crate) fn editor_receiver_result_has_members(
     .unwrap_or(true)
 }
 
+/// Whether a call with all the arguments written so far checks without an
+/// error in its real line scope. The expected type of the call is not part of
+/// the question: an error here belongs to the call or its arguments, and
+/// writing more arguments cannot remove it.
+pub(crate) fn editor_call_valid(
+    context: &EditorContext<'_>,
+    identity: &str,
+    key: &str,
+    scope: &EditorScope,
+    call: &Value,
+) -> bool {
+    in_scope(context, identity, Some(key), scope, |checker, cx, _, _| {
+        checker.out.clear();
+        checker.expr(call, None, cx);
+        !checker.out.iter().any(crate::diag::Diagnostic::is_error)
+    })
+    .unwrap_or(true)
+}
+
 /// Checks a candidate expression in its real line scope. An unfinished
 /// operand may be a hole; every diagnostic other than D6203 still rules
 /// out that candidate before the editor tries a whole-package completion.

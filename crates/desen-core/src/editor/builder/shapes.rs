@@ -22,6 +22,11 @@ impl Shapes {
                 shapes.push(shape);
             }
         }
+        // A list of `never` only ever stays empty, and any other list shape
+        // can stay empty too: it is no separate choice next to one.
+        if shapes.iter().any(|shape| matches!(shape, Type::List(item) if **item != Type::Never)) {
+            shapes.retain(|shape| !matches!(shape, Type::List(item) if **item == Type::Never));
+        }
         (shapes.len() > 1).then(|| Self { form, shapes, context: context.clone() })
     }
 

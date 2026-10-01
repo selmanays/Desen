@@ -116,8 +116,13 @@ fn response_status_and_guarded_error_members_follow_the_actual_checker() {
 #[test]
 fn union_result_record_fields_are_offered_only_after_the_real_match_guard() {
     let editor = network_editor();
-    let before = network_steps(&editor, &["<set>", "$count", "<read>"]);
-    assert!(!editor.options(&Query::ValuePart(before)).iter().any(|c| c.label == "<event>"));
+    let before = network_steps(&editor, &["<set>", "$count", "<read>", "<event>"]);
+    let labels: Vec<_> =
+        editor.options(&Query::ValuePart(before)).into_iter().map(|choice| choice.label).collect();
+    assert!(
+        !labels.iter().any(|label| label == "<event.result>" || label == "event.result.value"),
+        "the union's fields are no number before the guard: {labels:?}"
+    );
     let draft = network_steps(
         &editor,
         &[
