@@ -216,6 +216,7 @@ thing save
 2. Screen parameter'ı `bind` olamaz (D3011): bir screen'in çağıran cell'i yoktur.
 3. `bind`; `thing`, `source<…>`, `handle<…>`, `file`, `expr` ya da bunlardan birini içeren bir type'ı saramaz (D2410).
 4. `bind T` parameter'ının argument'ı, declared type'ı T'ye eşdeğer olan bir lvalue'dur (D3002, eşdeğerlik: [05](05-expressions-types-functions.md)).
+   - Eşdeğerlik son hücrenin bildirilmiş tipine bakar. Optional bir bağlantı veya dalın narrowing olgusu hücrenin bu tipini değiştirmez; okumanın tipi ayrıca optional olabilir ([05](05-expressions-types-functions.md) §9 madde 4).
    - **Covariant istisna.** `bind symbol`, `bind symbol?`, `bind any` ve `bind any?` type'ı assignable olan her lvalue'yu kabul eder.
    - Bu parameter'lardan geçen her yazım runtime'da argument lvalue'sunun declared type'ına göre denetlenir. Uymayan yazım R7006'dır: bir action'ın yazımı savepoint'ini geri alır, built-in bir yazım atılır.
 5. `bind` parameter'ı host cell'inin takma adıdır. Onu okumak host cell'ini okur; ona yazmak host cell'ine hemen yazar. Onu içteki bir `bind` parameter'ına geçirmek aynı cell'i iletir, her derinlikte.

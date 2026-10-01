@@ -4,6 +4,11 @@ MVP'nin inşası sırasında yapılanların kısa kaydı. En yeni kayıt en üst
 
 ## 2026-10-01
 
+**11:46 — Bind için bildirilen hücre tipini korumak (çalışma dalı).**
+- Bind argument'ı normal expression denetimi ve `$` kökü şartından geçer; optional bağlantı veya narrowing, son hücrenin bildirilmiş tipini değiştirmez. Ortak Member/Index çözümlemesi optional alias'ları açar; normal alan okuması optional sonucunu korur. Yazma izinleri ve R7002/R7012 kuralları değişmedi.
+- Altı yeni public checker kontrolü, dokuz mevcut parameter kontrolü ve bütün normatif örneklerin testi geçti. Birebir final test dosyası tam `2d3edd3` kaynakta derlendi: iki kontrol geçti, dört regresyon assertion ile kırıldı (0,01 sn). 658 arşiv dosyasının byte eşitliği doğrulandı. Fmt/diff temiz. Bağımsız `product_docs` sekiz hata türünde final kaynak PASS; yakaladığı optional alias kusuru giderildi.
+- 03 §4.3 madde 4 ve 05 §9 madde 4 aynı mevcut kuralı açıklar; [karar](decisions/declared-bind-types.md). Kanıt: `.work/review-evidence/mvp2-20260930/declared-bind/`. Aynı toplu koşudaki computed-read testleri uzun arama nedeniyle durduruldu; geçmiş sayılmadı. Tam replay, entegrasyon kapısı, release ölçümleri, güncel canlı shell ve insan kabulü açık.
+
 **10:22 — Sonraki generic argument'ın gerçek kabul alanı (çalışma dalı).**
 - Önceki T/U/K binding'i sonraki argument için kesin type sınırı olmaz; bound shape özel hint olarak kalır. N/M seçenekleri mevcut binder'ı kullanır; M ve tree N/R sınırları korunur. Bütün gerçek prefix ve tamamlanan satır aynı solver/checker yolundan geçer.
 - Final 81 özel kontrol 0,70 sn, 10 public çağrı 26,73 sn, yeni normatif örnek dahil gerçek checker 0,08 sn ve clippy 24,27 sn geçti. Birebir test dosyası tam `746c4cf` ürününde derlendi: 79 geçti, iki yeni assertion kırıldı. 657 arşiv dosyasında test dışında fark yoktur; fmt/diff ve generator eşitliği temiz. İlk clippy çalışmasında geçici harness kaydı eksikti; kayıt geri konup final clippy geçti.

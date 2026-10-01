@@ -680,8 +680,8 @@ impl Checker<'_> {
 
     /// `.name` on a value of type `ty` (05 §9).
     pub fn field(&mut self, at: &Value, ty: &Type, name: &str) -> Type {
-        let optional = ty.is_optional() && *ty != Type::Any;
-        let base = self.expand(&ty.non_optional());
+        let base = ty.non_optional_in(self.types).unwrap_or(Type::Any);
+        let optional = base != Type::Any && self.assignable(&Type::None, ty);
         let found = match &base {
             Type::Any => return Type::Any,
             Type::Record(fields) => match fields.iter().find(|f| &*f.name == name) {

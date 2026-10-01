@@ -45,6 +45,8 @@ Adım adım akışlar: [flows.md](flows.md).
 
 ## Ayrı karar gerekçeleri
 
+- [Bind için bildirilmiş hücre tipi](decisions/declared-bind-types.md): optional okumayı hücre tipinden ayırmak ve mevcut yazma kurallarını korumak.
+
 - [Generic argument kabul alanı](decisions/generic-argument-domains.md): prefix binding'ini tercih tanığından ayırmak ve numeric genişlemeyi gerçek binder ile izlemek.
 
 - [Tamamlanmış ifadenin gerçek tanığı](decisions/completed-expression-witnesses.md): aynı checker kontrolünü koruyarak tamamlanmış operandları yeniden aramamak.

@@ -799,7 +799,7 @@ thing profile
    - tree olmayan bir değerde `[tree f: v]` D2704'tür;
    - `number?` ya da `text?` bir index D2301'dir.
 3. **`any` üzerinde** `.f`, `[i]` ve `[k]` dinamiktir (§12).
-4. **Lvalue'lar.** Bir lvalue `$x` ile başlar ve `.f`, `[i]`, `[f: v]`, `[tree f: v]` adımlarıyla ilerler ([01-syntax](01-syntax.md) §6.9). Optional bağlantılardan geçen bir lvalue statik olarak geçerlidir; yazılan değer son adımın bildirilmiş tipine uyar. Yazmanın runtime kuralları ve yazılabilirlik (D2706, R7002) [06-behavior](06-behavior.md)'dadır.
+4. **Lvalue'lar.** Bir lvalue `$x` ile başlar ve `.f`, `[i]`, `[f: v]`, `[tree f: v]` adımlarıyla ilerler ([01-syntax](01-syntax.md) §6.9). Optional bağlantılardan geçen bir lvalue statik olarak geçerlidir; yazılan değer son adımın bildirilmiş tipine uyar. Aynı bildirilmiş tip `bind` eşdeğerliğinde kullanılır ([03-things](03-things.md) §4.3); bağlantının yokluğu veya bir narrowing olgusu hücrenin tipini değiştirmez. Yazmanın runtime kuralları ve yazılabilirlik (D2706, R7002) [06-behavior](06-behavior.md)'dadır.
 
 ## 10. `match`
 

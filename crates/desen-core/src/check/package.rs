@@ -921,29 +921,14 @@ impl<'a> Checker<'a> {
 
     /// A `bind` argument: an lvalue of the parameter's exact type (03 §4.3).
     fn bind_argument(&mut self, name: &str, value: &Value, ty: &Type, cx: &Cx) {
-        let lvalue = {
-            let mut at = value;
-            loop {
-                match at.as_node() {
-                    Some(Node::Var { .. }) => break true,
-                    Some(
-                        Node::Member { target, .. }
-                        | Node::Index { target, .. }
-                        | Node::Select { target, .. },
-                    ) => at = target,
-                    _ => break false,
-                }
-            }
-        };
-        let got = self.expr(value, None, cx);
-        if !lvalue {
+        let Some(got) = self.bind_target_type(value, cx) else {
             self.report(
                 "D3002",
                 format!("`{name}` is a `bind` parameter; its argument is a `$` lvalue, not a value."),
                 At::Value(value),
             );
             return;
-        }
+        };
         let covariant = matches!(ty.non_optional(), Type::Symbol | Type::Any);
         let ok = got == Type::Any
             || if covariant {
@@ -958,6 +943,24 @@ impl<'a> Checker<'a> {
                 At::Value(value),
             );
         }
+    }
+
+    pub(super) fn bind_target_type(&mut self, value: &Value, cx: &Cx) -> Option<Type> {
+        self.expr(value, None, cx);
+        let mut root = value;
+        loop {
+            match root.as_node() {
+                Some(Node::Var { .. }) => break,
+                Some(
+                    Node::Member { target, .. } | Node::Index { target, .. } | Node::Select { target, .. },
+                ) => root = target,
+                _ => return None,
+            }
+        }
+        // Bind aliases the declared cell; a missing optional link or a
+        // branch fact does not change the last field's declared type.
+        let declared = Cx { facts: Rc::new(Default::default()), ..cx.clone() };
+        Some(self.lvalue_type(value, &declared))
     }
 
     /// The record of `navigate` and `open`: a screen's arguments (03 §12).

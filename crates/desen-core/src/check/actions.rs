@@ -510,21 +510,23 @@ impl Checker<'_> {
         self.lvalue_type(target, &declared)
     }
 
-    fn lvalue_type(&mut self, target: &Value, cx: &Cx) -> Type {
+    pub(super) fn lvalue_type(&mut self, target: &Value, cx: &Cx) -> Type {
         match target.as_node() {
             Some(Node::Member { target: t, name }) => {
                 let base = self.lvalue_type(t, cx);
                 // A map entry is written as the element type, not the
                 // optional read type.
-                match self.expand(&base.non_optional()) {
+                let base = base.non_optional_in(self.types).unwrap_or(Type::Any);
+                match self.expand(&base) {
                     Type::Map(element) => *element,
-                    _ => self.field(target, &base.non_optional(), name),
+                    _ => self.field(target, &base, name),
                 }
             }
             Some(Node::Index { target: t, index }) => {
                 let base = self.lvalue_type(t, cx);
                 let idx = self.expr(index, None, cx);
-                match self.expand(&base.non_optional()) {
+                let base = base.non_optional_in(self.types).unwrap_or(Type::Any);
+                match self.expand(&base) {
                     Type::List(e) => {
                         if idx != Type::Any && !self.assignable(&idx, &Type::Number) {
                             self.report(
