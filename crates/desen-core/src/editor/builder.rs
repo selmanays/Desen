@@ -2219,9 +2219,11 @@ fn input_samples(
     if let Some(hole) = hole {
         if input.kind == super::InputKind::Text {
             for format in &hole.input_formats {
-                let value = Value::text(&crate::eval::input_format_witness(*format));
-                if !values.contains(&value) {
-                    values.insert(0, value);
+                for text in crate::eval::input_format_witnesses(*format) {
+                    let value = Value::text(&text);
+                    if !values.contains(&value) {
+                        values.insert(0, value);
+                    }
                 }
             }
         }

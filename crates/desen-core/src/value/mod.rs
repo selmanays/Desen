@@ -870,6 +870,10 @@ pub(crate) enum TextDomain {
 pub(crate) enum TextFormat {
     IsoTime,
     ExpressionOp,
+    Json,
+    HexColor,
+    Email,
+    SymbolName,
 }
 
 impl TextFormat {
@@ -877,6 +881,10 @@ impl TextFormat {
         match name.trim() {
             "iso-time" => Some(Self::IsoTime),
             "expression-op" => Some(Self::ExpressionOp),
+            "json" => Some(Self::Json),
+            "hex-color" => Some(Self::HexColor),
+            "email" => Some(Self::Email),
+            "symbol-name" => Some(Self::SymbolName),
             _ => None,
         }
     }

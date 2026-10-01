@@ -184,9 +184,14 @@ fn literal_overloads_and_constant_result_refinement_use_the_real_checker() {
     }
     let draft = input(&editor, &draft, "<text>", "42");
     let draft = choose(&editor, &draft, "add item");
-    let draft = choose(&editor, &draft, "numeric");
+    let options = editor.options(&Query::ValuePart(draft.clone()));
+    assert!(
+        options.iter().any(|c| c.label == "numeric"),
+        "unsupported formats keep their declared optional choice and runtime diagnostic"
+    );
+    let draft = choose(&editor, &draft, "json");
     let draft = choose(&editor, &draft, "finish");
-    finish(&editor, &draft, "parse(\"42\", numeric)");
+    finish(&editor, &draft, "parse(\"42\", json)");
 
     let mut draft = editor.begin_value(&line("interaction.pointer.click")).unwrap();
     for label in ["<set>", "$when", "<call>", "time", "add item"] {

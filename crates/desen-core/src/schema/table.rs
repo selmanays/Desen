@@ -16379,7 +16379,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         permission: None,
         env: true,
         syntax: None,
-        options: "call; format (lit): enum markdown, numeric, email, url, hex-color, symbol-name, json",
+        options: "call; format (lit): enum markdown, numeric, email, url, hex-color, symbol-name, json; t: text format json; t: text format hex-color; t: text format email; t: text format symbol-name",
         tokens: false,
         since: "1.0",
         order: 14,

@@ -2,6 +2,12 @@
 
 Yaptığım hatalardan çıkan dersler: neyi neden yanlış anladığım ve doğrusunu söyleyen kaynak. En yeni ders en üsttedir.
 
+## 2026-10-01 — Sabit tamamlanabilirlik tür ve gerçek codec’le karıştırıldı
+
+Optional konum alanının uygulanmamış `numeric` seçimini kabul etmesi, bu formatın sabit sayı ürettiğini kanıtlamaz; public test desteklenen JSON sonucunu ve optional seçimin korunmasını ayrı sınar. Genel metin örnekleri yerine gerçek codec tanıkları gerekir. Sabit runtime okuması sonraki argument’la sabit olamaz; koşullu ifade de sabit gramer değildir.
+
+İlk koşul probu gerçek formun yerine bilinen `any` koyuyordu. Bağımsız inceleme, `Number + Any` geçerliyken `Any + Any` geçersiz olduğu için bu probun geçerli bir devamı eleyebileceğini gösterdi; yaklaşım geri alındı. Yalnız sabit sonuç gereken çağrıda gerçek argument prefix’i denetlenir; tür yerine proxy konmaz. Normalleşebilecek eksik metin, negation ve karma uzunluk prefix’leri açık kalır. Zaman aşımı veya kesilen koşu test kanıtı değildir.
+
 ## 2026-10-01 — Yeni ad tanığı tek geçerli değer sanıldı
 
 Generic `any` alanına symbol yazılabilirken, dışarıdaki kapalı symbol domain’ini hiç denemeden yalnız `symbol-1` üretmek gerçek ad girişini gizledi. Tür ipucundaki yazılmış etiketler özel tamamlanabilirlik tanığıdır; public ad kuralı veya tasarımcı değeri değildir. Geçerli etiket, yazılmamış etiket ve açık symbol’un fresh tanığı birlikte sınanır. Final test eski commit’te gerçekten derlenmeli; yeni helper’ı çağıran kontrol eski `completions` API’sine çevrildi.

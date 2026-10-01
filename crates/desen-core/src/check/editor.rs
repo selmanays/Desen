@@ -719,8 +719,8 @@ pub(crate) fn editor_call_parameters(
                     let Some(format) = crate::value::TextFormat::parse(format) else { continue };
                     for overload in &mut overloads {
                         for param in &mut overload.params {
-                            if param.name.as_ref() == name {
-                                param.input_format = Some(format);
+                            if param.name.as_ref() == name && !param.input_formats.contains(&format) {
+                                param.input_formats.push(format);
                             }
                         }
                     }
@@ -742,8 +742,12 @@ pub(crate) fn editor_call_parameters(
         if let Some(Node::Call { function, .. }) = call.as_node() {
             parameters.result_domain = crate::eval::data_result_kinds(function).to_vec();
             parameters.text_domain = crate::eval::function_text_domain(function);
-            parameters.unfoldable = crate::eval::unimplemented_function(function);
-            parameters.constant_arguments &= !crate::eval::owner_dependent_function(function);
+            parameters.unfoldable = crate::eval::unimplemented_function(function)
+                || parameters.finish
+                    && args.len() >= parameters.extent
+                    && crate::eval::unimplemented_call(function, args).is_some();
+            parameters.constant_arguments &= !crate::eval::owner_dependent_function(function)
+                && super::members::potential_constant_form(call, &checker.result_foldable_names);
         }
         parameters
     })

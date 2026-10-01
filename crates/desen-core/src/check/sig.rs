@@ -35,7 +35,7 @@ pub(crate) struct SigParam {
     pub ty: SigType,
     /// The default's source text; a parameter with a default may be left out.
     pub default: Option<Rc<str>>,
-    pub input_format: Option<crate::value::TextFormat>,
+    pub input_formats: Vec<crate::value::TextFormat>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -199,7 +199,7 @@ fn overload(text: &'static str) -> Option<Overload> {
                 name: Rc::from(name.trim()),
                 ty: param_type(ty)?,
                 default,
-                input_format: None,
+                input_formats: Vec::new(),
             });
         }
     }

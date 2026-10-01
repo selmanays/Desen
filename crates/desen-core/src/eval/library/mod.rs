@@ -398,10 +398,34 @@ fn tree_nodes(root: &Value) -> u64 {
     count
 }
 
-/// Private existence witness made by the same codec used by real evaluation.
-pub(crate) fn input_format_witness(format: crate::value::TextFormat) -> String {
+/// Private input witnesses use the same codecs as real evaluation.
+pub(crate) fn input_format_witnesses(format: crate::value::TextFormat) -> Vec<String> {
+    use crate::value::TextFormat;
     match format {
-        crate::value::TextFormat::IsoTime => time::iso_text(0.0),
-        crate::value::TextFormat::ExpressionOp => crate::syntax::node::Node::Hole.op().to_string(),
+        TextFormat::IsoTime => vec![time::iso_text(0.0)],
+        TextFormat::ExpressionOp => vec![crate::syntax::node::Node::Hole.op().to_string()],
+        TextFormat::Json => [
+            Value::None,
+            Value::Boolean(true),
+            Value::Number(0.0),
+            Value::text("Text"),
+            Value::list(Vec::new()),
+            Value::record(Default::default()),
+        ]
+        .iter()
+        .filter_map(|value| text::to_json(value, 0).ok())
+        .map(|value| {
+            let mut out = String::new();
+            crate::base::json::write(&value, &mut out);
+            out
+        })
+        .collect(),
+        TextFormat::HexColor => crate::syntax::parse_expr("#000000")
+            .ok()
+            .and_then(|value| crate::syntax::printer::format_value("", &value, true))
+            .into_iter()
+            .collect(),
+        TextFormat::Email => vec!["witness@example.test".into()],
+        TextFormat::SymbolName => vec!["symbol-1".into()],
     }
 }

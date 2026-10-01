@@ -3,7 +3,7 @@
 #![allow(clippy::unwrap_used, clippy::panic)]
 
 use super::*;
-use crate::editor::{Page, ThingRef};
+use crate::editor::{Page, Query, ThingRef};
 
 fn fixture() -> (Editor, ValueDraft, Hole) {
     let files = [
@@ -212,6 +212,132 @@ fn an_unconstrained_symbol_name_keeps_its_fresh_name_witness() {
             &EditorScope::default(),
             &mut Search::default(),
             &mut |value| value == fresh
+        ));
+    });
+}
+
+#[test]
+fn a_json_number_call_can_be_witnessed_without_implicit_calls_or_a_headless_locale() {
+    let (editor, _, _) = fixture();
+    let line =
+        LineRef::new(&ThingRef { page: Page::new("work"), path: vec!["root".into()] }, "geometry.position.x");
+    let mut draft = editor.begin_value(&line).unwrap();
+    let Part::Hole(context) = &draft.state.root else { panic!() };
+    let context = Hole { ty: Type::Number, ..context.clone() };
+    Rc::make_mut(&mut draft.state).root =
+        Part::Call { target: Callable::Function("parse".into()), arguments: vec![], closed: false, context };
+    let expected =
+        expr(Node::Call { function: "parse".into(), args: vec![Value::text("0"), Value::symbol("json")] });
+    crate::check::with_editor_context(editor.document(), |types| {
+        assert!(completions(
+            &draft,
+            &draft.state.root,
+            types,
+            &initial_scope(&draft),
+            &mut Search::default(),
+            &mut |value| value == expected && locally_valid(&editor, &draft, &value)
+        ));
+    });
+}
+
+#[test]
+fn a_fully_selected_unsupported_format_cannot_fold_to_a_present_result() {
+    let (editor, draft, context) = fixture();
+    crate::check::with_editor_context(editor.document(), |types| {
+        let params = parameters(
+            &draft,
+            types,
+            &EditorScope::default(),
+            &Callable::Function("parse".into()),
+            &[Value::text("42"), Value::symbol("numeric")],
+        );
+        assert!(params.unfoldable);
+        let params =
+            parameters(&draft, types, &EditorScope::default(), &Callable::Function("parse".into()), &[]);
+        assert!(!params.unfoldable, "future supported literal formats remain open");
+        assert!(argument_hole(&params, &context).is_some());
+    });
+}
+
+#[test]
+fn a_fixed_runtime_argument_cannot_acquire_a_constant_result_from_future_arguments() {
+    let (editor, draft) = text_call_prefix(false);
+    crate::check::with_editor_context(editor.document(), |types| {
+        let read = expr(Node::Var { name: "label".into() });
+        for function in ["time", "parse"] {
+            let args = parameters(
+                &draft,
+                types,
+                &EditorScope::default(),
+                &Callable::Function(function.into()),
+                std::slice::from_ref(&read),
+            );
+            assert!(!args.constant_arguments, "{function} has a fixed runtime argument");
+            let open =
+                parameters(&draft, types, &EditorScope::default(), &Callable::Function(function.into()), &[]);
+            assert!(open.constant_arguments, "{function} still has a future literal argument");
+        }
+    });
+}
+
+fn conditional_time_argument(optional: bool) -> (Editor, ValueDraft) {
+    let (editor, _, _) = fixture();
+    let thing = ThingRef { page: Page::new("work"), path: vec!["root".into()] };
+    let local = if optional { "$when: time?" } else { "$when: time = time(\"2026-01-01T00:00:00Z\")" };
+    let editor = editor
+        .apply(&Command::Set(
+            LineRef::new(&thing, "state.local"),
+            crate::syntax::parse_value("state.local", &format!("{{ {local} }}")).unwrap(),
+        ))
+        .unwrap();
+    let mut draft = editor.begin_value(&LineRef::new(&thing, "interaction.pointer.click")).unwrap();
+    for label in ["<set>", "$when", "<call>", "time", "add item"] {
+        let choices = editor.options(&Query::ValuePart(draft.clone()));
+        let pick = &choices.iter().find(|c| c.label == label).unwrap().pick;
+        draft = editor.choose_value(&draft, pick).unwrap();
+    }
+    crate::check::with_editor_context(editor.document(), |types| {
+        let original = draft.clone();
+        apply_pick(
+            &mut Rc::make_mut(&mut draft.state).root,
+            &Pick::Form(ValueForm::Conditional),
+            types,
+            &original,
+        )
+        .unwrap();
+    });
+    (editor, draft)
+}
+
+#[test]
+fn a_conditional_argument_cannot_search_for_a_constant_present_result() {
+    let (editor, draft) = conditional_time_argument(false);
+    crate::check::with_editor_context(editor.document(), |types| {
+        WITNESSES.with(|count| count.set(0));
+        assert!(!completions(
+            &draft,
+            &draft.state.root,
+            types,
+            &initial_scope(&draft),
+            &mut Search::default(),
+            &mut |value| locally_valid(&editor, &draft, &value)
+        ));
+        let count = WITNESSES.with(|count| count.get());
+        assert!(count <= 4, "an impossible constant grammar searched {count} branch witnesses");
+    });
+}
+
+#[test]
+fn an_optional_result_keeps_its_nonconstant_conditional_argument() {
+    let (editor, draft) = conditional_time_argument(true);
+    crate::check::with_editor_context(editor.document(), |types| {
+        assert!(completions(
+            &draft,
+            &draft.state.root,
+            types,
+            &initial_scope(&draft),
+            &mut Search::default(),
+            &mut |value| locally_valid(&editor, &draft, &value)
         ));
     });
 }

@@ -103,7 +103,7 @@ Bu dosya ontology'nin 11 STATE, 12 LOGIC, 13 EVENTS, 14 ACTIONS, 15 DATA, 16 NET
 | `logic.functions.text.format-number` | function | → [L05] | — | call; style: enum decimal, percent, compact | `env`. A localized number text. |
 | `logic.functions.text.format-shortcut` | function | → [L05] | — | call | `env`. A chord, as the platform writes it. |
 | `logic.functions.text.format-json` | function | → [L05] | — | call | A value, as compact JSON text. |
-| `logic.functions.text.parse` | function | → [L05] | — | call; format (lit): enum markdown, numeric, email, url, hex-color, symbol-name, json | `env`. Reads structured text. In a `markdown` result a list block is `type: item-list`. |
+| `logic.functions.text.parse` | function | → [L05] | — | call; format (lit): enum markdown, numeric, email, url, hex-color, symbol-name, json; t: text format json; t: text format hex-color; t: text format email; t: text format symbol-name | `env`. Reads structured text. In a `markdown` result a list block is `type: item-list`. |
 | `logic.functions.text.highlight` | function | → [L05] | — | call; language: languages | Syntax-highlight runs. The run kind of a number token is `numeric`. |
 | `logic.functions.collection` | group | — | — | — | Lists and maps. |
 | `logic.functions.collection.count` | function | → [L05] | — | call | The number of elements, entries or graphemes, or the number of matching elements. |

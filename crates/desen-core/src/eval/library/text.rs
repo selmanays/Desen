@@ -181,7 +181,7 @@ fn fill(t: &str, values: &Record) -> EvalResult<Value> {
 }
 
 /// The contract JSON encoding of a runtime value (04 §10, `any` row).
-fn to_json(value: &Value, depth: usize) -> EvalResult<Json> {
+pub(super) fn to_json(value: &Value, depth: usize) -> EvalResult<Json> {
     if depth > VALUE_NESTING {
         return Err(limits::too_deep());
     }

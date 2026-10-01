@@ -71,7 +71,7 @@ pub(crate) fn constant_call_form(function: &str) -> bool {
 
 /// The constant grammar is independent of argument-dependent environment
 /// needs. An example must first meet this grammar before its values are typed.
-pub(super) fn potential_constant_form(value: &Value, locals: &[Rc<str>]) -> bool {
+pub(crate) fn potential_constant_form(value: &Value, locals: &[Rc<str>]) -> bool {
     constant_form(value, true, true, locals, &|_, _| true)
 }
 

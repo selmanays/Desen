@@ -69,7 +69,9 @@ pub(crate) use editor::{
 };
 pub use env::{PackageTypes, engine_types};
 pub(crate) use members::plain_type as property_type;
-pub(crate) use members::{constant_call_form, list_items, record_entries, valid_filter_arguments};
+pub(crate) use members::{
+    constant_call_form, list_items, potential_constant_form, record_entries, valid_filter_arguments,
+};
 pub(crate) use package::required_engine;
 pub use package::{check_files, check_folder, package_types, type_package};
 pub use typing::{EachKey, Typing};

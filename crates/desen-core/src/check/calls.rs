@@ -728,10 +728,10 @@ impl<'a> Checker<'a> {
             out.finish |= overload.accepts_count(args.len());
             out.extent = out.extent.max(overload.params.len());
             if let Some(param) = overload.param(args.len()) {
-                if let Some(format) = param.input_format
-                    && !out.input_formats.contains(&format)
-                {
-                    out.input_formats.push(format);
+                for format in &param.input_formats {
+                    if !out.input_formats.contains(format) {
+                        out.input_formats.push(*format);
+                    }
                 }
                 let ty = match &param.ty {
                     SigType::Plain(ty) => SigType::Plain(subst(ty, &vars)),

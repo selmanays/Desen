@@ -242,6 +242,38 @@ pub(super) fn complete_calls(
     })
 }
 
+// Future literal parts can still normalize a text, negation or mixed length
+// into a constant. Keep those prefixes undecided; other fixed forms use the
+// existing constant grammar. This probe supplies no result-type proxy.
+fn may_complete_as_constant(value: &Value) -> bool {
+    fn pending_normalization(value: &Value) -> bool {
+        if let Some(node) = value.as_node() {
+            if matches!(
+                node,
+                Node::Text { .. }
+                    | Node::Unary { operator: crate::syntax::node::UnaryOp::Minus, .. }
+                    | Node::Binary {
+                        operator: crate::syntax::node::BinaryOp::Add | crate::syntax::node::BinaryOp::Sub,
+                        ..
+                    }
+            ) && crate::syntax::normal::has_hole(value)
+            {
+                return true;
+            }
+            let mut pending = false;
+            crate::syntax::normal::for_each_child(node, &mut |child| pending |= pending_normalization(child));
+            return pending;
+        }
+        match value {
+            Value::List(items) => items.iter().any(pending_normalization),
+            Value::Record(items) => items.iter().any(|(_, item)| pending_normalization(item)),
+            _ => false,
+        }
+    }
+    let normalized = crate::syntax::normal::normalize_value(value);
+    crate::check::potential_constant_form(&normalized, &[]) || pending_normalization(&normalized)
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn complete_call(
     draft: &ValueDraft,
@@ -267,6 +299,15 @@ pub(super) fn complete_call(
         }
     }
     let result_parameters = parameters(draft, types, scope, target, &[]);
+    let declared_fits = result_parameters
+        .results
+        .iter()
+        .any(|result| assignable(result, &context.ty, types) || context.test && result.is_optional());
+    if (context.constant || !declared_fits)
+        && !may_complete_as_constant(&target.value(arguments.iter().map(Part::value).collect()))
+    {
+        return false;
+    }
     let may_fold = !result_parameters.unfoldable;
     let may_present = can_fold_result(target, &result_parameters);
     let text_domain = context.constant.then_some(result_parameters.text_domain).flatten();

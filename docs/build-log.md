@@ -4,6 +4,11 @@ MVP'nin inşası sırasında yapılanların kısa kaydı. En yeni kayıt en üst
 
 ## 2026-10-01
 
+**07:39 — Gerçek codec ve sabit çağrı prefix’i (çalışma dalı).**
+- Desteklenen text codec’leri genel metadata’dan özel tanıklar verir; JSON gerçek serializer’dan gelir. Tam unsupported format sabit present sonuç sayılmaz; optional seçim ve mevcut R7403 yolu korunur. Sabit sonuç gereken çağrı gerçek prefix gramerini sınar; state okuması/koşul sonradan sabit olmaz. Hole içeren literal normalleşmeleri açık kalır. İlk `any` proxy probu bağımsız incelemedeki geçerli `Number + Any` örneği nedeniyle geri alındı.
+- Final 70 özel kontrol 0,58 sn, bütün 10 public çağrı kontrolü 7,52 sn, normatif örnekler 0,08 sn geçti. Clippy 14,70 sn, fmt/diff ve generator eşitliği temiz. Birebir final test dosyası tam `2c5eea1` ürününde derlendi: 66 kontrol geçti, dört yeni regresyon assertion ile kırıldı (66,77 sn); eski koşul araması 2.093 gereksiz tanık denedi. Arşivlenen 651 dosyadan yalnız test dosyasının değiştiği doğrulandı.
+- Son gerçek-prefix kaynak için sekiz hata türünde `callable_port_review`: PASS. Kanıt: `codec-witnesses/`; [karar](decisions/parse-codec-witnesses.md). Schema 00 §15.2 ve schema 04 `parse` facet’i birlikte güncellendi. Tam 908 adım, toplu kapı, release ölçümleri, canlı shell ve insan kabulü bekler.
+
 **06:26 — Generic symbol girişinin gerçek domain tanığı (çalışma dalı).**
 - Symbol formu ve ad girişinin özel denetimi gerçek tür/sonuç ipucundaki yazılmış etiketleri dener. Named/list/map/record çözümü tekrar ziyaret edilen türde durur; fresh tanığı ve public ad listesi korunur. Girilen gerçek ad bütün checker’dan geçer; tanık tasarıma yazılmaz.
 - Final 65 özel kontrol 0,40 sn, üç public symbol kontrolü 2,09 sn ve normatif örnekler geçti; clippy 25,07 sn, fmt/diff ve generator eşitliği temiz. Birebir biçimlenmiş test dosyası tam `a76f2bc` ürününde derlendi: 64 kontrol geçti, yeni generic domain regresyonu assertion ile kırıldı (0,48 sn). Fresh ad koruması iki sürümde de geçer.
