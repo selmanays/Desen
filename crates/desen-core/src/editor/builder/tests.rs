@@ -35,6 +35,135 @@ fn numeric_lambda(body: Value) -> Value {
 }
 
 #[test]
+fn parse_formats_remain_separate_literal_continuations() {
+    let (editor, draft, context) = fixture();
+    crate::check::with_editor_context(editor.document(), |types| {
+        let params = parameters(
+            &draft,
+            types,
+            &EditorScope::default(),
+            &Callable::Function("parse".into()),
+            &[Value::Text("".into())],
+        );
+        let context = argument_hole(&params, &context).unwrap();
+        let values = literals(&draft, &context, types);
+        for name in ["markdown", "numeric", "email", "url", "hex-color", "symbol-name", "json"] {
+            assert!(values.contains(&Candidate::Value(Value::Symbol(name.into()))), "{name}: {params:?}");
+        }
+    });
+}
+
+fn text_call_prefix(literal: bool) -> (Editor, ValueDraft) {
+    let files = [
+        (
+            "package.dsn".into(),
+            b"desen 1\n\npackage acme/text-calls\n  version: \"0.0.0\"\n  engine: \"1.0\"\n".to_vec(),
+        ),
+        ("pages/work.dsn".into(), b"page work\n\nthing root\n  state.local: { $label = \"x\" }\n".to_vec()),
+    ];
+    let (package, diagnostics) = crate::check::check_files(&files);
+    assert!(!diagnostics.iter().any(|d| d.is_error()), "{diagnostics:?}");
+    let editor = Editor::new(&package.unwrap());
+    let line =
+        LineRef::new(&ThingRef { page: Page::new("work"), path: vec!["root".into()] }, "content.text.value");
+    let mut draft = editor.begin_value(&line).unwrap();
+    let Part::Hole(context) = &draft.state.root else { panic!() };
+    let context = context.clone();
+    let item = Hole { ty: crate::check::editor_interpolation_type(), whole: false, ..context.clone() };
+    Rc::make_mut(&mut draft.state).root = Part::Text {
+        context,
+        item: item.clone(),
+        closed: true,
+        items: vec![Part::Call {
+            target: Callable::Function("parse".into()),
+            arguments: vec![Part::Value(if literal {
+                Value::Text("x".into())
+            } else {
+                expr(Node::Var { name: "label".into() })
+            })],
+            closed: false,
+            context: item,
+        }],
+    };
+    (editor, draft)
+}
+
+#[test]
+fn an_unprintable_call_prefix_does_not_search_later_arguments() {
+    let (editor, draft) = text_call_prefix(true);
+    crate::check::with_editor_context(editor.document(), |types| {
+        WITNESSES.with(|count| count.set(0));
+        assert!(!completions(
+            &draft,
+            &draft.state.root,
+            types,
+            &initial_scope(&draft),
+            &mut Search::default(),
+            &mut |value| locally_valid(&editor, &draft, &value)
+        ));
+        WITNESSES.with(|count| {
+            assert_eq!(
+                count.get(),
+                1,
+                "a text literal inside an interpolation cannot be repaired by later arguments"
+            )
+        });
+    });
+}
+
+#[test]
+fn a_printable_read_call_prefix_keeps_its_future_arguments() {
+    let (editor, draft) = text_call_prefix(false);
+    let original = draft.clone();
+    crate::check::with_editor_context(editor.document(), |types| {
+        assert!(completions(
+            &draft,
+            &draft.state.root,
+            types,
+            &initial_scope(&draft),
+            &mut Search::default(),
+            &mut |value| locally_valid(&editor, &draft, &value)
+        ));
+    });
+    assert_eq!(draft, original);
+}
+
+#[test]
+fn a_call_keeps_an_empty_tuple_matchs_future_subjects_and_arms() {
+    let (editor, mut draft, context) = fixture();
+    let tuple = Part::Control(Box::new(control::Control::TupleSubject {
+        items: vec![],
+        context: Hole { ty: Type::Any, ..context.clone() },
+        closed: false,
+    }));
+    let subject = control::Subject::Tuple(Box::new(tuple));
+    let argument = Part::Control(Box::new(control::Control::Match {
+        subject,
+        arms: vec![],
+        context: context.clone(),
+        closed: false,
+    }));
+    Rc::make_mut(&mut draft.state).root = Part::Call {
+        target: Callable::Function("sqrt".into()),
+        arguments: vec![argument],
+        closed: false,
+        context,
+    };
+    let before = draft.clone();
+    crate::check::with_editor_context(editor.document(), |types| {
+        assert!(completions(
+            &draft,
+            &draft.state.root,
+            types,
+            &initial_scope(&draft),
+            &mut Search::default(),
+            &mut |value| locally_valid(&editor, &draft, &value)
+        ));
+    });
+    assert_eq!(draft, before);
+}
+
+#[test]
 fn result_probe_distinguishes_missing_arguments_from_incompatible_complete_calls() {
     let (editor, draft, _) = fixture();
     crate::check::with_editor_context(editor.document(), |types| {

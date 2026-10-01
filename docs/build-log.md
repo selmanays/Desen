@@ -4,6 +4,11 @@ MVP'nin inşası sırasında yapılanların kısa kaydı. En yeni kayıt en üst
 
 ## 2026-10-01
 
+**06:18 — Tamamlanamayacak metin quote’unu erken eleme (çalışma dalı).**
+- Çağrı ve sequence’in gerçek prefix’i interpolation içindeki sabit text literal ve tırnak isteyen sabit record adını erken eler. Doğrudan literal segment, iç text’in normalleşmesi, Hole ve boş tuple/match devamları korunur. Bütün printer’la erken ret denemesi gerçek izle geri alındı; ilk inceleme PASS’i geçersizdir. Kaynak gramer ve final checker değişmedi.
+- Final 63 özel kontrol 0,40 sn, printer koruması 0,00 sn, 13 public control 17,25 sn ve normatif örnekler 0,08 sn’de geçti. Aynı biçimlenmiş 63 test dosyası tam `0454632` ürününde derlendi: 62 kontrol geçti, yeni quote regresyonu assertion ile kırıldı (0,41 sn); dört yeni koruma iki sürümde de geçer. Clippy 26,01 sn, fmt/diff ve schema/katalog eşitliği temiz. Çağrı setindeki dokuz kontrol geçti; uzun literal-overload koşusu durduruldu ve geçmiş sayılmadı.
+- Son quote-only kaynak için sekiz hata türünde bağımsız `callable_port_review`: PASS. Yerel kanıt: `call-grammar/`; [karar](decisions/call-prefix-grammar.md). İlk derived replay 28,68 sn’de sonraki gerçek eksikliği bildirdi: generic record alanındaki symbol formu sunulmuyor. Bu ayrı aşamadır. Tam replay, toplu kapı, release, canlı shell ve insan kabulü bekler.
+
 **04:59 — Eksik yapının gerçek prefix ile denetlenmesi (çalışma dalı).**
 - Açık record'un özel ad/alan tanıkları yazılmış sonuç biçimini izler; yanlış bir alan diğer alanların bütün devamlarını aratmaz. Tipli record'un eksik required alanları ve açık match'in gelecekteki wildcard kolu özel probda Hole kalır. Aktif parça ve public seçenek listesi korunur; final kaynak checker gevşetilmez.
 - Final 59 özel kontrol 0,40 sn'de geçti. Birebir dosya tam `b606d8b` ürününde derlendi: 52 kontrol geçti, yedi yeni regresyon assertion ile kırıldı (0,45 sn). Üç ek koruma iki sürümde de geçti. Son all-target clippy, fmt/diff ve iki generator kontrolü temiz. Geniş API kontrolünün bulduğu açık-match `!=` hatası da düzeltmeden sonra 1,51 sn'de geçti. Önceki 15 interface kontrolü 53,89 sn ve gerçek Desen tüketicisi 20,94 sn'de geçti; bunlar release hız kabulü değildir.

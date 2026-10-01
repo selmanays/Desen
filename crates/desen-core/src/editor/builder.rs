@@ -1635,6 +1635,9 @@ fn sequence_parts(
     let parts = values.iter().cloned().map(Part::Value).chain(remaining.iter().cloned()).collect();
     let next = sequence(parts);
     let witness = witness_part(draft, origin, next.clone());
+    if !crate::syntax::printer::text_prefix_can_complete(&witness.state.root.value()) {
+        return false;
+    }
     if let Part::OpenRecord(open) = &next
         && !open.constant()
         && !prefixes::parts(&witness.state.root, types).into_iter().any(|root| {

@@ -354,6 +354,10 @@ pub(super) fn complete_call(
         args: &mut Vec<Value>,
         accept: &mut dyn FnMut(Value) -> bool,
     ) -> bool {
+        let witness = prefix(draft, origin, args, remaining, types, scope);
+        if !crate::syntax::printer::text_prefix_can_complete(&witness.state.root.value()) {
+            return false;
+        }
         if let Some((first, rest)) = remaining.split_first() {
             // A completed prefix already supplies constructible values. Reuse
             // them as private witnesses when the next blank argument accepts

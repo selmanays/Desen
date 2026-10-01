@@ -16,6 +16,39 @@ use super::normal::{depth_exceeds, for_each_child, normalize_file, normalize_val
 use super::parser::expr::{ACTION_WORDS, GENERIC_TYPES, is_builtin_type};
 use crate::value::{Color, Value};
 
+/// Checks only quotes that no later draft completion can repair (01 §5.3).
+/// Other unfinished grammar stays undecided until the draft is complete.
+pub(crate) fn text_prefix_can_complete(value: &Value) -> bool {
+    fn walk(value: &Value, interpolation: bool) -> bool {
+        let entries_fit = |entries: &[(Rc<str>, Value)]| {
+            entries.iter().all(|(key, value)| {
+                record_key_text(key, Ctx { single: true, item: false, interpolation }).is_ok()
+                    && walk(value, interpolation)
+            })
+        };
+        match value {
+            Value::Text(_) => !interpolation,
+            Value::List(items) => items.iter().all(|v| walk(v, interpolation)),
+            Value::Record(fields) => entries_fit(fields.entries()),
+            Value::Expr(node) => {
+                if let Node::Text { parts } = &**node {
+                    // An unfinished inner template may become one literal
+                    // segment. Its own quote is not an immutable conflict.
+                    return parts.iter().all(|part| matches!(part, Value::Text(_)) || walk(part, true));
+                }
+                if let Node::Record { entries } = &**node {
+                    return entries_fit(entries);
+                }
+                let mut valid = true;
+                for_each_child(node, &mut |child| valid &= walk(child, interpolation));
+                valid
+            }
+            _ => true,
+        }
+    }
+    walk(&normalize_value(value), false)
+}
+
 /// A node that has no canonical text (08 §5.2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Unprintable;
@@ -2011,4 +2044,32 @@ fn print_file(file: &File, mut printer: Printer) -> Option<(String, Option<Vec<S
     result.ok()?;
     let spans = printer.spans.take();
     Some((printer.finish(), spans))
+}
+
+#[cfg(test)]
+mod prefix_tests {
+    use super::*;
+    #[test]
+    fn text_nesting_leaves_other_unfinished_grammar_open() {
+        use crate::syntax::node::{MatchSubject, expr};
+        let future_tuple = expr(Node::Match { subject: MatchSubject::Tuple(vec![]), arms: vec![] });
+        assert!(text_prefix_can_complete(&future_tuple));
+        assert!(text_prefix_can_complete(&expr(Node::Text { parts: vec![future_tuple] })));
+        let quoted = expr(Node::Text {
+            parts: vec![expr(Node::Call {
+                function: "parse".into(),
+                args: vec![Value::Text("x".into()), expr(Node::Hole)],
+            })],
+        });
+        assert!(!text_prefix_can_complete(&quoted));
+        let nested = expr(Node::Text { parts: vec![expr(Node::Text { parts: vec![] })] });
+        assert!(text_prefix_can_complete(&nested));
+        for (key, expected) in [("two words", false), ("space.small", true)] {
+            let record = Value::record(vec![(key.into(), expr(Node::Hole))].into_iter().collect());
+            assert_eq!(text_prefix_can_complete(&expr(Node::Text { parts: vec![record] })), expected);
+        }
+        assert!(text_prefix_can_complete(&expr(Node::Text {
+            parts: vec![Value::Text("x".into()), expr(Node::Hole)]
+        })));
+    }
 }

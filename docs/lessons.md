@@ -2,6 +2,10 @@
 
 Yaptığım hatalardan çıkan dersler: neyi neden yanlış anladığım ve doğrusunu söyleyen kaynak. En yeni ders en üsttedir.
 
+## 2026-10-01 — Tamamlanabilir gramer bitmiş kaynak gibi sınandı
+
+Interpolation içindeki sabit text argument’ı, daha sonra eklenen argument veya dış çağrı anahtarıyla düzeltilemez; son komut D6204 veriyordu. Fakat bütün eksik prefix’i printer’dan geçirmek de henüz subject’i veya kolları yazılmamış tuple match’i yanlış eledi. İlk kaynak incelemesinin PASS’i gerçek izle geri çekildi. Yalnız değiştirilemeyecek quote çelişkisi erken elenir; literal segmente normalleşebilen iç text ve eksik yapılar açık kalır. Gerçek devam, negatif quote ve boş tuple olumlu kontrolü birlikte gerekir. Bir aramanın sonlanması, bildirilen sonraki eksik seçeneğin veya bütün replay’in geçtiği anlamına gelmez.
+
 ## 2026-10-01 — Açık record bitmiş bir değer gibi denetlendi
 
 Özel sonuç probu, henüz yazılmamış required alanları eksik kaynak alanı sayarak geçerli bir iç ifadeyi eliyordu. Yalnız bütün property'yi düzeltmek yeterli olmadı; bağımsız inceleme local operatör probunda aynı hatayı buldu. Açık taslağın her gerçek sonuç biçimi ayrı Hole prefix'iyle denetlenir; kapalı record ve tasarımcının taslağı değişmez. Alan sonuçları yazılmış türlerinden rehber alır; yanlış ilk değer için kalan bütün alanlar aranmaz. Negatif regresyon fixture'ının başka bir kurala göre zaten geçersiz olmaması gerekir; composite border ve instance'ın kendi state'ini okuyan iki yanlış fixture, geçerli olumlu kontrolle düzeltildi.
