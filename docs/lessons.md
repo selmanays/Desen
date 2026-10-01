@@ -2,6 +2,10 @@
 
 Yaptığım hatalardan çıkan dersler: neyi neden yanlış anladığım ve doğrusunu söyleyen kaynak. En yeni ders en üsttedir.
 
+## 2026-10-01 — Koşul kollarında gramer geç denetlendi
+
+Bir interpolation koşulunun olumlu kolu tırnaklı literal üretince diğer kolu aramak çelişkiyi çözemez. Ortak sequence denetimi ancak bütün koşul tamamlanınca çalışıyordu; tür probu ise text türünü kabul ediyordu. Gerçek koşul prefix'i her yeni test/kol tanığından sonra aynı dar gramer kontrolünden geçmelidir. İlk negatif fixture yanlışlıkla sayı property’sini kullanıyordu ve başka kural nedeniyle erken eleniyordu; içerik metni fixture'ıyla düzeltildi. Regresyonun tabanda doğru nedenle kırılması ve interpolation dışındaki olumlu kontrol birlikte gerekir.
+
 ## 2026-10-01 — Bağlanmış sonuç değişmez sonuç sanıldı
 
 Generic imza değişkeninin şimdiden bağlanmış olması, gelecekteki variadic record alanının onu `any` ile genişletemeyeceği anlamına gelmez. Metin sonucunu erken eleme yalnız gerçek dış prefix ve değişmeyecek sonuçla güvenlidir. Bağımsız inceleme, literal parçalarla normalleşen metnin sabit tarih çağrısında dolu sonuç verebildiğini de gösterdi. Geçerli generic genişleme ve literal tarih devamları iki sürümde de koruma testidir; yeni regresyon yalnız değişmez metin sonucunun gereksiz aramasıdır.

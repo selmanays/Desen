@@ -1507,8 +1507,14 @@ fn completions(
                     otherwise: otherwise.clone(),
                 };
                 let witness = witness_part(draft, part, prefix((**then).clone()));
+                if !crate::syntax::printer::text_prefix_can_complete(&witness.state.root.value()) {
+                    return false;
+                }
                 completions(&witness, then, types, &positive, &mut inherited.clone(), &mut |yes| {
                     let witness = witness_part(draft, part, prefix(Part::Value(yes.clone())));
+                    if !crate::syntax::printer::text_prefix_can_complete(&witness.state.root.value()) {
+                        return false;
+                    }
                     if otherwise.active().is_some()
                         && witness.state.root.active() == otherwise.active()
                         && !result_fits(&witness, types, &negative, &Type::Any)

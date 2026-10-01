@@ -2337,3 +2337,61 @@ fn a_text_template_keeps_its_future_literal_date_normalization() {
         );
     });
 }
+
+#[test]
+fn an_interpolation_conditional_does_not_search_after_an_immutable_quote() {
+    let (editor, mut draft) = text_call_prefix(false);
+    let Part::Text { context, .. } = &draft.state.root else { panic!() };
+    let mut context = context.clone();
+    context.ty = Type::Text;
+    context.constant = true;
+    context.whole = false;
+    let conditional = Part::Conditional {
+        condition: Box::new(Part::Value(Value::Boolean(true))),
+        then: Box::new(Part::Hole(context.clone())),
+        otherwise: Box::new(Part::Hole(context.clone())),
+    };
+    Rc::make_mut(&mut draft.state).root = Part::Text {
+        item: context.clone(),
+        items: vec![Part::Value(Value::Text("pages/".into())), conditional.clone()],
+        closed: true,
+        context,
+    };
+    crate::check::with_editor_context(editor.document(), |types| {
+        WITNESSES.with(|count| count.set(0));
+        assert!(!completions(
+            &draft,
+            &conditional,
+            types,
+            &EditorScope::default(),
+            &mut Search::default(),
+            &mut |_| false,
+        ));
+        WITNESSES.with(|count| assert_eq!(count.get(), 3, "the else branch cannot remove the quote"));
+    });
+}
+
+#[test]
+fn a_conditional_outside_interpolation_keeps_literal_text_branches() {
+    let (editor, draft) = text_call_prefix(false);
+    let mut draft = editor.begin_value(draft.line()).unwrap();
+    let Part::Hole(context) = &draft.state.root else { panic!() };
+    let context = Hole { ty: Type::Text, whole: false, ..context.clone() };
+    Rc::make_mut(&mut draft.state).root = Part::Conditional {
+        condition: Box::new(Part::Value(Value::Boolean(true))),
+        then: Box::new(Part::Hole(context.clone())),
+        otherwise: Box::new(Part::Hole(context)),
+    };
+    let before = draft.clone();
+    crate::check::with_editor_context(editor.document(), |types| {
+        assert!(completions(
+            &draft,
+            &draft.state.root,
+            types,
+            &initial_scope(&draft),
+            &mut Search::default(),
+            &mut |value| locally_valid(&editor, &draft, &value),
+        ));
+    });
+    assert_eq!(draft, before);
+}

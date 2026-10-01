@@ -4,6 +4,11 @@ MVP'nin inşası sırasında yapılanların kısa kaydı. En yeni kayıt en üst
 
 ## 2026-10-01
 
+**08:51 — Koşulun gerçek gramer prefix'i (çalışma dalı).**
+- Koşulun test ve olumlu kol tanıkları yerleştirildikten sonra mevcut quote denetimi çalışır; onarılamayan interpolation quote'u sonraki kolu aratmaz. Gerçek AST, normalleşme, tür/scope ve interpolation dışındaki literal metin korunur. İlk sayı property fixture'ı doğru içerik metni fixture'ıyla düzeltildi.
+- Final 75 özel kontrol 0,59 sn, 13 public control/action 18,68 sn, normatif örnekler 0,08 sn geçti. Aynı final test dosyası tam `19ca9ec` ürününde derlendi: 74 kontrol geçti, yeni assertion kırıldı (0,60 sn; yedi yerine üç tanık). 653 arşiv dosyasında test dışı fark yoktur. Core all-target clippy, fmt/diff ve generator eşitlikleri temiz.
+- Sekiz hata türünde bağımsız `callable_port_review`: PASS, kaynak incelemesi. Kanıt: `conditional-grammar/`; [karar](decisions/call-prefix-grammar.md). Dil kuralı değişmedi. Tam 908 adım, toplu kapı, release ölçümleri, canlı shell ve insan kabulü bekler.
+
 **08:45 — Değişmeyecek metin sonucu (çalışma dalı).**
 - Etkin metin formunun gerçek dış prefix'i erken denetlenir; kesin uyumsuz sonuç interpolation devamlarını aratmaz. Gelecek generic/variadic/lambda/tree bağları, açık `any` container'ları ve literal tarih normalleşmesi korunur. İlk normalleşme itirazı düzeltildi; kaynak checker değişmedi.
 - 73 özel kontrol 0,58 sn, 10 public çağrı kontrolü 7,76 sn, normatif örnekler 0,08 sn geçti. Birebir final test dosyası tam `cb9588b` ürününde derlendi: 72 kontrol geçti, yeni assertion kırıldı (0,64 sn; eski arama dört tanık, güncel bir tanık). 652 arşiv dosyasında test dışı fark yoktur. Clippy, fmt/diff ve generator eşitlikleri temiz.

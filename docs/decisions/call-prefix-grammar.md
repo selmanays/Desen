@@ -8,6 +8,8 @@
 
 Printer’ın mevcut normalleştirme ve record adı kurallarıyla ortak, dar bir metin prefix denetimi kullanılır. Gerçek çağrı argument’ı veya sequence prefix’i değişince, interpolation’ın ifade altındaki sabit text literal’i ve tırnak isteyen sabit record adı erken elenir. Text’in doğrudan literal segmentleri serbesttir. Bu denetim yalnız özel tamamlanabilirlik aramasını etkiler; kaynak checker ve son kabul aynıdır.
 
+2026-10-01 koşul devamı: aynı kontrol, koşulun test ve olumlu kol tanıkları gerçek prefix'e yerleştirildikten sonra sonraki kol aranmadan da çalışır. Olumlu kolun interpolation içinde quote üretmesi, olumsuz kolun hiçbir seçimiyle onarılamaz. Yalnız tür denetimi bu kaynak grameri çelişkisini yakalayamaz. Interpolation dışındaki literal metin kolları korunur.
+
 Başlangıçta bütün eksik prefix’i `format_value` ile denetledim. Gerçek iz, henüz boş tuple subject ve match kollarının da elendiğini gösterdi. Bu yaklaşım geri alındı; bağımsız incelemenin ilk PASS’i geçersizdir. Son denetim boş/eksik yapı, arity veya field shape hakkında karar vermez. İç içe eksik text formu da tek başına elenmez: normalleştirmeyle bir literal segmente dönüşebilir. Hole, gelecek tuple subject’leri ve match kolları için olumlu kontroller vardır.
 
 Tasarımcı taslağına değer veya alan yazılmaz; function adı, thing adı, editor yolu ya da kaynak sınırı testi yoktur. Normatif dil kuralı değişmedi. Tanıkların aradığı değerlerle tasarımcının yazdığı kaynak ayrı kalır.
