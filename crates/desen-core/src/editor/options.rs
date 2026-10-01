@@ -155,7 +155,7 @@ fn placements(editor: &Editor, moving: Option<&ThingRef>, want: Want) -> Vec<Cho
 }
 
 /// Whether a line can take a value from `candidates`: a different value
-/// that is globally valid (08 §8.5, §8.6 item 4). A free input counts when
+/// that is globally valid (08 §8.4 item 3, §8.5). A free input counts when
 /// one of its sample values does.
 fn value_ok(editor: &Editor, line: &LineRef, current: Option<&Value>, candidate: &Candidate) -> bool {
     let offered =

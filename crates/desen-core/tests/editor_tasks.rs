@@ -3,7 +3,7 @@
 //! parameter taken from the option set the editor offers for it (§8.5).
 //! Free input is used only for names, literal text, numbers and colors,
 //! and every typed value goes through the editor's completion step, which
-//! holds it to the options' rule (§8.6 item 4).
+//! holds it to the options' rule (§8.6 item 12).
 //! Lines whose value is an expression, an action or a declaration need the
 //! value builder (stage B1b) and are left out of the comparison.
 
@@ -82,7 +82,7 @@ impl Session {
     }
 
     /// Types `text` into the free input option `label`; the editor
-    /// completes it to the command (08 §8.6 item 4), which is then applied.
+    /// completes it to the command (08 §8.6 item 12), which is then applied.
     fn input(&mut self, query: &Query, label: &str, text: &str) {
         let Pick::Input(input) = self.choose(query, label) else { panic!("`{label}` is not an input") };
         let command = self

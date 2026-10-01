@@ -88,7 +88,7 @@ impl Session {
     }
 
     /// Types `text` into the free input option `label`; the editor
-    /// completes it to the command (08 §8.6 item 4), which is then applied.
+    /// completes it to the command (08 §8.6 item 12), which is then applied.
     pub(super) fn input(&mut self, query: &Query, label: &str, text: &str) {
         let Pick::Input(input) = self.choose(query, label) else { panic!("`{label}` is not an input") };
         if input.kind == InputKind::Name {
@@ -229,9 +229,16 @@ impl Session {
                 } else {
                     self.literals += 1;
                 }
-                self.editor.complete_value_input(draft, &input, text).unwrap()
+                self.editor.complete_value_input(draft, &input, text).unwrap_or_else(|rejection| {
+                    panic!(
+                        "`{text}` is refused for `{label}`: {rejection:?}; the draft is {:?}",
+                        draft.value()
+                    )
+                })
             }
-            None => self.editor.choose_value(draft, &pick).unwrap(),
+            None => self.editor.choose_value(draft, &pick).unwrap_or_else(|rejection| {
+                panic!("`{label}` is refused: {rejection:?}; the draft is {:?}", draft.value())
+            }),
         };
         assert_eq!(format_package(self.editor.document()), before, "a choice wrote early");
         result

@@ -39,7 +39,7 @@ mod names;
 mod options;
 mod refs;
 #[cfg(test)]
-pub(crate) use refs::{test_map_children, visit as test_visit};
+pub(crate) use refs::test_map_children;
 mod run;
 mod tree;
 mod validity;
@@ -553,7 +553,7 @@ impl Editor {
     }
 
     /// Completes a free input option of `query` with the typed `text` (08
-    /// §8.6 item 4, §8.7 item 2) and returns the command to apply. The text
+    /// §8.6 item 12, §8.7 item 2) and returns the command to apply. The text
     /// is read as the input's kind, and the command must be one the editor
     /// would offer: it changes the document, adds no error to it and leaves
     /// every `@name` it keeps naming the thing it named. Otherwise it is

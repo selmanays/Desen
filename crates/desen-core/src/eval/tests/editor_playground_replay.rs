@@ -1,4 +1,8 @@
 //! The existing self-build plan, driven solely by displayed typed choices.
+//!
+//! The replay is long. `DESEN_REPLAY_FROM=N` applies the acts before the
+//! N-th directly, with the original values, and replays the rest with typed
+//! choices, so a failing act can be reached and fixed without the wait.
 
 use super::editor_replay::*;
 use crate::editor::KeyDraft;
@@ -220,28 +224,21 @@ impl Session {
                     return if let Some(payload) = payload {
                         draft = self.part(&draft, C("payload"));
                         self.expression(draft, payload, &[])
-                    } else if draft.is_complete() {
-                        draft
-                    } else {
+                    } else if self
+                        .offered(&Query::ValuePart(draft.clone()))
+                        .iter()
+                        .any(|choice| choice.label == "without payload")
+                    {
                         self.part(&draft, C("without payload"))
+                    } else {
+                        // An event without a payload type is closed already.
+                        draft
                     };
                 }
                 Node::Lambda { params, body } => {
                     let form = if params.len() == 1 { ValueForm::Lambda } else { ValueForm::IndexedLambda };
                     draft = self.pick(&draft, &Pick::Form(form));
-                    let mut generated = None;
-                    crate::editor::test_visit(&draft.value(), &mut |node| {
-                        if let Node::Lambda { params, body } = node {
-                            let mut has_hole = false;
-                            crate::editor::test_visit(body, &mut |node| {
-                                has_hole |= matches!(node, Node::Hole)
-                            });
-                            if has_hole {
-                                generated = Some(params.clone());
-                            }
-                        }
-                    });
-                    let generated = generated.expect("the opened lambda has generated parameters");
+                    let generated = draft.open_lambda_parameters().expect("the opened lambda has parameters");
                     assert_eq!(params.len(), generated.len());
                     let binding: Vec<_> = params.iter().cloned().zip(generated).collect();
                     return self.expression(draft, body, &binding);
@@ -513,10 +510,14 @@ impl Session {
                 continue;
             }
             let choices = self.offered(&Query::ValuePart(draft.clone()));
-            if index == last && choices.iter().any(|c| c.pick == Pick::Value(path.clone())) {
-                draft = self.pick(&draft, &Pick::Value(path));
-            } else if choices.iter().any(|c| c.pick == Pick::Read(path.clone())) {
-                draft = self.pick(&draft, &Pick::Read(path));
+            // A receiver's lambda keeps the editor's own parameter names.
+            let same = |other: &Value| alpha(other) == alpha(&path);
+            let whole = choices.iter().find(|c| matches!(&c.pick, Pick::Value(v) if same(v)));
+            let step = choices.iter().find(|c| matches!(&c.pick, Pick::Read(v) if same(v)));
+            if let (true, Some(choice)) = (index == last, whole) {
+                draft = self.pick(&draft, &choice.pick.clone());
+            } else if let Some(choice) = step {
+                draft = self.pick(&draft, &choice.pick.clone());
             } else if let Some(Node::Member { name, .. }) = path.as_node() {
                 if index != last {
                     let Some(Node::Member { target, name }) = value.as_node() else {
@@ -698,7 +699,10 @@ impl Session {
                 choices
                     .iter()
                     .find_map(|c| match &c.pick {
-                        Pick::Level(Level::Path(prefix)) if key.starts_with(&format!("{prefix}.")) => {
+                        // A group that has its own line lists it first inside its level.
+                        Pick::Level(Level::Path(prefix))
+                            if key == prefix || key.starts_with(&format!("{prefix}.")) =>
+                        {
                             Some(Level::Path(prefix.clone()))
                         }
                         Pick::Level(Level::Arguments) if !key.contains('.') => Some(Level::Arguments),
@@ -708,6 +712,75 @@ impl Session {
             );
         }
     }
+}
+
+/// Applies an act's command without the typed choices, to reach a later act
+/// quickly (`DESEN_REPLAY_FROM`).
+fn apply_directly(
+    session: &mut Session,
+    pending: &mut BTreeMap<(ThingRef, String), LineRef>,
+    act: &script::Act,
+) {
+    let page = |session: &Session| session.editor.page().unwrap().clone();
+    let selected = |session: &Session| session.editor.selection().unwrap().clone();
+    let command = match act {
+        script::Act::NewProject { identity } => {
+            let source = format!("desen 1\n\npackage {identity}\n  version: \"0.0.0\"\n  engine: \"1.0\"\n");
+            let (package, _) = parse_package(&[
+                ("package.dsn".into(), source.into_bytes()),
+                ("pages/page-1.dsn".into(), b"page page-1\n".to_vec()),
+            ]);
+            *session = super::editor_replay::session(&package.unwrap());
+            return;
+        }
+        script::Act::Create { kind } => {
+            let kind = if kind == "page" { CreateKind::Page } else { CreateKind::Template };
+            let choices = session.offered(&Query::CreateName(kind));
+            let Some(Pick::Name(name)) =
+                choices.iter().map(|c| c.pick.clone()).find(|p| matches!(p, Pick::Name(_)))
+            else {
+                panic!("no engine name for {kind:?}")
+            };
+            Command::Create(kind, name)
+        }
+        script::Act::PageName { text } => Command::Rename(Target::Page(page(session)), text.to_string()),
+        script::Act::AddRoot => Command::Add(Placement::Area(page(session))),
+        script::Act::Open { file } => {
+            let page = match (file.strip_prefix("pages/"), file.strip_prefix("templates/")) {
+                (Some(name), _) => Page::new(name.trim_end_matches(".dsn")),
+                (_, Some(name)) => Page::template(name.trim_end_matches(".dsn")),
+                _ => panic!("unknown file {file}"),
+            };
+            Command::Open(page)
+        }
+        script::Act::Select { thing } => Command::Select(Some(ThingRef::from_identity(thing).unwrap())),
+        script::Act::Add { inside } => {
+            Command::Add(Placement::Inside(ThingRef::from_identity(inside).unwrap()))
+        }
+        script::Act::Name { text } => Command::Rename(Target::Thing(selected(session)), text.to_string()),
+        script::Act::Set { key, text } => {
+            let target = selected(session);
+            let line =
+                pending.remove(&(target.clone(), key.clone())).unwrap_or_else(|| LineRef::new(&target, key));
+            Command::Set(line, parse_value(key, text).unwrap())
+        }
+        script::Act::Key { path, form, part } if form.starts_with('.') => {
+            let line = LineRef::new(&selected(session), &format!("{path}{part}"));
+            pending.insert((line.thing.clone(), line.key.clone()), line);
+            return;
+        }
+        script::Act::Key { path, form, part } => {
+            let line = session.keyed_line(path, form, part);
+            pending.insert((line.thing.clone(), line.key.clone()), line);
+            return;
+        }
+        script::Act::Entry { text } => Command::SetEntry(Some(text.to_string())),
+        script::Act::Place { x, y } => Command::Place(
+            selected(session),
+            crate::syntax::document::CanvasPlacement { x: x.parse().unwrap(), y: y.parse().unwrap() },
+        ),
+    };
+    session.run(command);
 }
 
 fn alpha(value: &Value) -> Value {
@@ -911,8 +984,19 @@ fn the_existing_playground_plan_is_replayed_with_typed_choices() {
     let mut pending: BTreeMap<(ThingRef, String), LineRef> = BTreeMap::new();
     let mut valid = 0;
     let mut refused = 0;
+    let resume_typed_from: usize =
+        std::env::var("DESEN_REPLAY_FROM").ok().and_then(|n| n.parse().ok()).unwrap_or(0);
     for (i, step) in plan.iter().enumerate() {
         println!("typed playground {}/{}: {}", i + 1, plan.len(), step.act.describe());
+        if i + 1 < resume_typed_from {
+            if step.mistake.is_some() {
+                refused += 1;
+            } else {
+                apply_directly(&mut session, &mut pending, &step.act);
+                valid += 1;
+            }
+            continue;
+        }
         if step.mistake.is_some() {
             // The old raw-DSL parse/type/unknown controls remain covered by
             // the unchanged MVP 1 tests. This path rejects typed input instead.
@@ -923,18 +1007,24 @@ fn the_existing_playground_plan_is_replayed_with_typed_choices() {
             let choices = session.offered(&Query::ValuePart(draft.clone()));
             match step.mistake.unwrap() {
                 script::Mistake::Parse => {
-                    let input = choices
-                        .iter()
-                        .find_map(|c| match &c.pick {
-                            Pick::Input(input)
-                                if input.kind != InputKind::Text && input.kind != InputKind::Name =>
-                            {
-                                Some(input)
-                            }
-                            _ => None,
-                        })
-                        .unwrap();
-                    assert!(session.editor.complete_value_input(&draft, input, "[").is_err());
+                    let input = choices.iter().find_map(|c| match &c.pick {
+                        Pick::Input(input)
+                            if input.kind != InputKind::Text && input.kind != InputKind::Name =>
+                        {
+                            Some(input)
+                        }
+                        _ => None,
+                    });
+                    match input {
+                        Some(input) => {
+                            assert!(session.editor.complete_value_input(&draft, input, "[").is_err());
+                        }
+                        // A line of fixed choices takes no typed text: the mistake cannot be made.
+                        None => assert!(
+                            !choices.iter().any(|c| matches!(c.pick, Pick::Input(_))),
+                            "an unparsable literal needs a literal input: {choices:?}"
+                        ),
+                    }
                 }
                 script::Mistake::Type => assert!(
                     session
@@ -1042,7 +1132,7 @@ fn the_existing_playground_plan_is_replayed_with_typed_choices() {
                 let target = session.editor.selection().unwrap().clone();
                 assert_eq!(
                     session.choose(&Query::PlaceTarget, &target.identity()),
-                    Pick::Selection(Some(target.clone()))
+                    Pick::Target(Target::Thing(target.clone()))
                 );
                 session.input(&Query::PlaceX(target.clone()), "<number>", x);
                 session.input(&Query::PlaceY(target), "<number>", y);
