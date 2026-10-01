@@ -2,6 +2,10 @@
 
 Yaptığım hatalardan çıkan dersler: neyi neden yanlış anladığım ve doğrusunu söyleyen kaynak. En yeni ders en üsttedir.
 
+## 2026-10-01 — Bağlanmış sonuç değişmez sonuç sanıldı
+
+Generic imza değişkeninin şimdiden bağlanmış olması, gelecekteki variadic record alanının onu `any` ile genişletemeyeceği anlamına gelmez. Metin sonucunu erken eleme yalnız gerçek dış prefix ve değişmeyecek sonuçla güvenlidir. Bağımsız inceleme, literal parçalarla normalleşen metnin sabit tarih çağrısında dolu sonuç verebildiğini de gösterdi. Geçerli generic genişleme ve literal tarih devamları iki sürümde de koruma testidir; yeni regresyon yalnız değişmez metin sonucunun gereksiz aramasıdır.
+
 ## 2026-10-01 — Sabit tamamlanabilirlik tür ve gerçek codec’le karıştırıldı
 
 Optional konum alanının uygulanmamış `numeric` seçimini kabul etmesi, bu formatın sabit sayı ürettiğini kanıtlamaz; public test desteklenen JSON sonucunu ve optional seçimin korunmasını ayrı sınar. Genel metin örnekleri yerine gerçek codec tanıkları gerekir. Sabit runtime okuması sonraki argument’la sabit olamaz; koşullu ifade de sabit gramer değildir.

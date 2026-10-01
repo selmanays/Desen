@@ -2227,3 +2227,113 @@ fn an_unfinished_match_keeps_its_future_wildcard_arm_in_a_result_probe() {
     let value = crate::syntax::parse_value("existence.opacity", "match { 1 != 0: 0.5, _: 0.6 }").unwrap();
     assert!(locally_valid(&editor, &draft, &value));
 }
+
+#[test]
+fn an_immutable_text_result_does_not_search_numeric_lambda_contents() {
+    let (editor, mut draft, mut context) = fixture();
+    context.ty = Type::Any;
+    context.whole = false;
+    crate::check::with_editor_context(editor.document(), |types| {
+        let text = form_part(ValueForm::Text, &context, types).unwrap();
+        Rc::make_mut(&mut draft.state).root = Part::Call {
+            target: Callable::Function("sum".into()),
+            arguments: vec![
+                Part::Value(Value::list(vec![Value::Number(1.0)])),
+                Part::Lambda {
+                    parameters: vec![("element".into(), Type::Number)],
+                    body: Box::new(text.clone()),
+                },
+            ],
+            closed: true,
+            context: context.clone(),
+        };
+        WITNESSES.with(|count| count.set(0));
+        assert!(!completions(
+            &draft,
+            &text,
+            types,
+            &active_scope(&draft.state.root, &draft),
+            &mut Search::default(),
+            &mut |value| {
+                let root = witness_part(&draft, &text, Part::Value(value));
+                locally_valid(&editor, &draft, &root.value())
+            }
+        ));
+        WITNESSES.with(|count| assert_eq!(count.get(), 1, "every interpolation still returns text"));
+    });
+}
+
+#[test]
+fn a_later_variadic_any_field_can_widen_an_existing_record_field() {
+    let (editor, mut draft, mut context) = fixture();
+    let local = crate::syntax::parse_value("state.local", "{ $data: map<any> = {} }").unwrap();
+    let editor =
+        editor.apply(&Command::Set(LineRef::new(&draft.line().thing, "state.local"), local)).unwrap();
+    let proof = crate::syntax::parse_value(
+        "state.derived",
+        "{ $items: list<{ name: text }> = concat([{ name: 1 }], [{ name: $data.unknown }]) }",
+    )
+    .unwrap();
+    let output =
+        editor.apply(&Command::Set(LineRef::new(&draft.line().thing, "state.derived"), proof)).unwrap();
+    assert!(output.errors().is_empty(), "future authored any can widen the generic result");
+    context.ty = Type::Any;
+    context.whole = false;
+    crate::check::with_editor_context(editor.document(), |types| {
+        let text = form_part(ValueForm::Text, &context, types).unwrap();
+        let list = Part::List { item: context.clone(), items: vec![text.clone()], closed: true };
+        Rc::make_mut(&mut draft.state).root = Part::Call {
+            target: Callable::Function("concat".into()),
+            arguments: vec![list],
+            closed: false,
+            context: context.clone(),
+        };
+        assert!(
+            completions(&draft, &text, types, &EditorScope::default(), &mut Search::default(), &mut |_| true),
+            "an open generic parent remains undecided"
+        );
+    });
+}
+
+#[test]
+fn a_text_template_keeps_its_future_literal_date_normalization() {
+    let (editor, draft, mut context) = fixture();
+    let mut draft = editor.begin_value(&LineRef::new(&draft.line().thing, "state.derived")).unwrap();
+    context.ty = Type::Text;
+    context.whole = false;
+    context.constant = false;
+    context.input_formats = vec![crate::value::TextFormat::IsoTime];
+    crate::check::with_editor_context(editor.document(), |types| {
+        for pick in [
+            Pick::Form(ValueForm::Declarations),
+            Pick::AddItem,
+            Pick::Name("when".into()),
+            Pick::Value(expr(Node::TBuiltin { name: "time".into(), args: Vec::new() })),
+        ] {
+            let previous = draft.clone();
+            apply_pick(&mut Rc::make_mut(&mut draft.state).root, &pick, types, &previous).unwrap();
+        }
+        let text = form_part(ValueForm::Text, &context, types).unwrap();
+        let Part::Declarations(declarations) = &mut Rc::make_mut(&mut draft.state).root else { panic!() };
+        *declarations.expression_mut().unwrap() = Part::Call {
+            target: Callable::Function("time".into()),
+            arguments: vec![text.clone()],
+            closed: false,
+            context: Hole { ty: Type::Time, ..context.clone() },
+        };
+        assert!(
+            completions(
+                &draft,
+                &text,
+                types,
+                &active_scope(&draft.state.root, &draft),
+                &mut Search::default(),
+                &mut |value| {
+                    let root = witness_part(&draft, &text, Part::Value(value));
+                    locally_valid(&editor, &draft, &crate::syntax::normal::normalize_value(&root.value()))
+                }
+            ),
+            "future literal parts normalize to text and permit a real present time result"
+        );
+    });
+}

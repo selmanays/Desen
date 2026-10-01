@@ -245,7 +245,7 @@ pub(super) fn complete_calls(
 // Future literal parts can still normalize a text, negation or mixed length
 // into a constant. Keep those prefixes undecided; other fixed forms use the
 // existing constant grammar. This probe supplies no result-type proxy.
-fn may_complete_as_constant(value: &Value) -> bool {
+pub(super) fn may_complete_as_constant(value: &Value) -> bool {
     fn pending_normalization(value: &Value) -> bool {
         if let Some(node) = value.as_node() {
             if matches!(

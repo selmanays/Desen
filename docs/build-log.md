@@ -4,6 +4,11 @@ MVP'nin inşası sırasında yapılanların kısa kaydı. En yeni kayıt en üst
 
 ## 2026-10-01
 
+**08:45 — Değişmeyecek metin sonucu (çalışma dalı).**
+- Etkin metin formunun gerçek dış prefix'i erken denetlenir; kesin uyumsuz sonuç interpolation devamlarını aratmaz. Gelecek generic/variadic/lambda/tree bağları, açık `any` container'ları ve literal tarih normalleşmesi korunur. İlk normalleşme itirazı düzeltildi; kaynak checker değişmedi.
+- 73 özel kontrol 0,58 sn, 10 public çağrı kontrolü 7,76 sn, normatif örnekler 0,08 sn geçti. Birebir final test dosyası tam `cb9588b` ürününde derlendi: 72 kontrol geçti, yeni assertion kırıldı (0,64 sn; eski arama dört tanık, güncel bir tanık). 652 arşiv dosyasında test dışı fark yoktur. Clippy, fmt/diff ve generator eşitlikleri temiz.
+- Sekiz hata türünde bağımsız `callable_port_review`: PASS, kaynak incelemesi. Kanıt: `text-results/`; [karar](decisions/text-result-stability.md). Generic genişleme ve tarih testleri iki sürümde de geçen korumalardır. Durdurulan teşhis koşusu kabul sayılmadı. Tam 908 adım, toplu kapı, release ölçümleri, canlı shell ve insan kabulü bekler.
+
 **07:39 — Gerçek codec ve sabit çağrı prefix’i (çalışma dalı).**
 - Desteklenen text codec’leri genel metadata’dan özel tanıklar verir; JSON gerçek serializer’dan gelir. Tam unsupported format sabit present sonuç sayılmaz; optional seçim ve mevcut R7403 yolu korunur. Sabit sonuç gereken çağrı gerçek prefix gramerini sınar; state okuması/koşul sonradan sabit olmaz. Hole içeren literal normalleşmeleri açık kalır. İlk `any` proxy probu bağımsız incelemedeki geçerli `Number + Any` örneği nedeniyle geri alındı.
 - Final 70 özel kontrol 0,58 sn, bütün 10 public çağrı kontrolü 7,52 sn, normatif örnekler 0,08 sn geçti. Clippy 14,70 sn, fmt/diff ve generator eşitliği temiz. Birebir final test dosyası tam `2c5eea1` ürününde derlendi: 66 kontrol geçti, dört yeni regresyon assertion ile kırıldı (66,77 sn); eski koşul araması 2.093 gereksiz tanık denedi. Arşivlenen 651 dosyadan yalnız test dosyasının değiştiği doğrulandı.

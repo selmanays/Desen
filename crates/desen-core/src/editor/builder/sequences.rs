@@ -73,6 +73,19 @@ pub(super) fn complete_text(
     };
     let sequence = |items| Part::Text { item: item.clone(), items, closed, context: context.clone() };
     let origin = sequence(items.to_vec());
+    if !context.constant
+        && draft.state.root.active() == Some(&origin)
+        && !mutable_parent_result(draft, &draft.state.root, &origin, types)
+        && !result_fits_with(draft, types, scope, &Type::Any, |_| {
+            let mut parts: Vec<_> = items.iter().map(Part::value).collect();
+            if !closed {
+                parts.push(hole());
+            }
+            expr(Node::Text { parts })
+        })
+    {
+        return false;
+    }
     if sequence_parts(
         draft,
         &origin,
@@ -104,4 +117,45 @@ pub(super) fn complete_text(
         );
     }
     false
+}
+
+// Preserve continuations that can still widen a parent's result. The text
+// result itself is fixed, but a later generic argument or list item is not.
+fn mutable_parent_result(draft: &ValueDraft, part: &Part, active: &Part, types: &EditorContext<'_>) -> bool {
+    if part == active || part.active() != Some(active) {
+        return false;
+    }
+    match part {
+        Part::Call { target, arguments, closed, context } => {
+            let args: Vec<_> = arguments.iter().map(Part::value).collect();
+            // A literal continuation can normalize the text AST and make
+            // an enclosing optional result present through a real fold.
+            if let Callable::Function(function) = target
+                && crate::check::constant_call_form(function)
+                && parameters(draft, types, &EditorScope::default(), target, &[]).constant_arguments
+                && may_complete_as_constant(&target.value(args.clone()))
+            {
+                return true;
+            }
+            let index = arguments.iter().position(|argument| argument.active() == Some(active));
+            if !closed
+                || index.is_some_and(|i| arguments[i + 1..].iter().any(|argument| !argument.complete()))
+            {
+                let outside = witness_part(draft, part, Part::Hole(context.clone()));
+                let scope = active_scope(&outside.state.root, &outside);
+                if !parameters(draft, types, &scope, target, &args).result_stable {
+                    return true;
+                }
+            }
+        }
+        Part::List { closed: false, item, .. } if item.ty == Type::Any => return true,
+        Part::OpenRecord(_) => return true,
+        _ => {}
+    }
+    let mut mutable = false;
+    part.clone().any_child_mut(&mut |child| {
+        mutable |= mutable_parent_result(draft, child, active, types);
+        false
+    });
+    mutable
 }
