@@ -525,6 +525,11 @@ fn pairs(document: &Package) -> BTreeSet<(String, String)> {
     out
 }
 
+#[cfg(test)]
+pub(crate) fn test_map_children(node: &Node, map: &mut dyn FnMut(&Value) -> Value) -> Node {
+    map_children(node, map)
+}
+
 /// The first `@name` of `before` that no longer names the same thing in
 /// `after`, following the identities `map` moved: (the thing it is written
 /// on, the thing it named). A reference that named nothing may come to name

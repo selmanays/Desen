@@ -15,6 +15,10 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace --quiet
 cargo build -p desen-cli --example archive --quiet
 python3 -B tools/test_archive_inspect.py "${CARGO_TARGET_DIR:-target}/debug/examples/archive"
+# The source-free typed replay uses every original rebuild act. Keep it
+# mandatory, in release, alongside the three UI rebuild proofs below.
+cargo test --release --quiet -p desen-core --lib -- --ignored --exact \
+  eval::tests::editor_playground_replay::the_existing_playground_plan_is_replayed_with_typed_choices
 # The playground rebuilt through its own UI, and what it rebuilt browsing
 # and rebuilding itself, take minutes even in release.
 cargo test --release --quiet -p desen-shell-web --test playground_rebuild -- --ignored --exact \

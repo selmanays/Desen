@@ -38,6 +38,8 @@ mod facet;
 mod names;
 mod options;
 mod refs;
+#[cfg(test)]
+pub(crate) use refs::{test_map_children, visit as test_visit};
 mod run;
 mod tree;
 mod validity;

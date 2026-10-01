@@ -335,3 +335,5 @@ pub(super) fn code(source: &str) -> &'static str {
         Err(error) => error.code,
     }
 }
+
+mod editor_playground_replay;
