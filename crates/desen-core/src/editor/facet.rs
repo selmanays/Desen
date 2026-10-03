@@ -15,7 +15,7 @@ use crate::types::lower::{NameContext, lower, lower_param, lower_text};
 use crate::types::{Type, TypeEnv};
 use crate::value::Value;
 
-/// The kind of a free input (docs/mvp-2.md: free input is only for
+/// The kind of a free input (docs/playground-v2.md: free input is only for
 /// literal text, numbers, colors and names).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum InputKind {
@@ -391,7 +391,10 @@ fn parameter(document: &Package, thing: &Thing, name: &str) -> Option<DeclEntry>
 /// forms in order, then a free input for each literal kind of the line's
 /// type, after the constants and tokens (08 §8.6 item 2).
 pub(crate) fn candidates(editor: &Editor, line: &LineRef) -> Vec<Candidate> {
-    let document = editor.document();
+    document_candidates(editor.document(), line)
+}
+
+pub(crate) fn document_candidates(document: &Package, line: &LineRef) -> Vec<Candidate> {
     let Some(thing) = tree::thing(document, &line.thing) else { return Vec::new() };
     let env = PackageTypes::new();
     let mut out = Candidates::default();
@@ -463,6 +466,58 @@ pub(crate) fn candidates(editor: &Editor, line: &LineRef) -> Vec<Candidate> {
         out.input(Input { kind, key: line.key.clone(), range: entry.range });
     }
     out.0
+}
+
+/// Input metadata is a local type query, not a globally valid command
+/// option. Tokens must still have the line's declared type.
+pub(crate) fn controls(document: &Package, line: &LineRef) -> Vec<Candidate> {
+    let types = crate::check::package_types(document);
+    let ty = if line.is_argument() {
+        tree::thing(document, &line.thing)
+            .and_then(|thing| parameter(document, thing, &line.key))
+            .and_then(|param| param.ty)
+            .and_then(|ty| lower_param(&ty, NameContext::Package).ok())
+            .map(|param| param.ty)
+    } else {
+        property_entry(&line.key)
+            .and_then(|(_, ty)| ty)
+            .and_then(|ty| lower_text(ty, NameContext::Schema).ok())
+    };
+    document_candidates(document, line)
+        .into_iter()
+        .filter(|candidate| match candidate {
+            Candidate::Value(value) => {
+                let (token, signed) = match value.as_node() {
+                    Some(Node::Variable { .. }) => (value, false),
+                    Some(Node::Unary { operator: UnaryOp::Minus, operand }) => (operand, true),
+                    _ => return true,
+                };
+                let Some(Node::Variable { collection, .. }) = token.as_node() else { return true };
+                let Some(source) = document
+                    .variables
+                    .get(&**collection)
+                    .and_then(|c| lower(&c.ty, NameContext::Package).ok())
+                else {
+                    return false;
+                };
+                let mut kinds = Vec::new();
+                literal_kinds(&source, &types, &mut kinds, 0);
+                let numeric = !signed
+                    || kinds.iter().any(|kind| {
+                        matches!(
+                            kind,
+                            InputKind::Number
+                                | InputKind::Length
+                                | InputKind::Duration
+                                | InputKind::Angle
+                                | InputKind::Fraction
+                        )
+                    });
+                numeric && ty.as_ref().is_some_and(|target| crate::types::assignable(&source, target, &types))
+            }
+            Candidate::Input(_) => true,
+        })
+        .collect()
 }
 
 /// Candidates in order, each once.

@@ -2,6 +2,10 @@
 
 Yaptığım hatalardan çıkan dersler: neyi neden yanlış anladığım ve doğrusunu söyleyen kaynak. En yeni ders en üsttedir.
 
+## 2026-10-03 — Kapalı seçicilerde gereksiz izleyici
+
+Property satırlarına koşulsuz seçim izleyicisi eklemek, Thing değişince yüzlerce follow-up çalıştırdı ve testte R7202 üretti. Yalnız açık menünün eski Thing’i gösterdiğini izlemek yeterlidir. İşlem bütçesi korunur; seçim kontrolü sadece açıldığında metadata okur.
+
 ## 2026-09-28 — Spec'teki bir varsayılan, tasarımın gerçeği sanıldı
 
 **Ne oldu.** Canvas'ta `fill` boyutlu bir kökü 1280×800'lük bir "önizleme ortamı"na göre çizdim; macOS penceresi de hep 1280×800 açılıyordu. Kurucu bunun mimariye aykırı olduğunu söyledi: çalışan bir tasarım açıldığı ekrana göre davranır, kökün boyutu kendi özelliklerinden gelir, uydurma bir ekran boyutu olmaz.

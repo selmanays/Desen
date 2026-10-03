@@ -10,6 +10,7 @@ Properties panel `data.schema`'nın atanabilen her entry'sini listeler ve her sa
 
 - **Parser.** [01](language/01-syntax.md)'in bütün grameri; `parse-value` her key'in değerini okur (§7.17).
 - **Formatter.** Canonical sıra, metin ve satır kırma ([08](language/08-document-editor.md) §3–§5). `format-value` her değeri yazar; round-trip testi playground dosyalarını kapsar.
+- **Property giriş bilgisi.** `value-controls(document, target)` schema veya instance parameter türünden tek değer seçeneklerini ve serbest literal türlerini verir ([05](language/05-expressions-types-functions.md) §15.9). Belgeye yazmaz ve komut tamamlanabilirliği aramaz; seçim `run-command` ile kontrol edilip yazılır. Bileşik değer, action ve declaration girdileri metin olarak korunur.
 - **`data.schema`.** Her entry, `SchemaEntry`'nin bütün alanlarıyla ([schema/00](language/schema/00-model.md) §2) ve bütün domain'lerin satırları; engine kurulurken schema lint (§19).
 - **Değer düzeyindeki checker.** `check-value` her key'in type'ını, aralığını ve action ya da declaration biçimini kontrol eder; bir argument'ın type'ı package olmadan bilinmediği için `any` sayılır ([05](language/05-expressions-types-functions.md) §15.9). Function imza tablosu (§15) ve `desen::` type'ları (§4) da tamdır, çünkü bir değere her function çağrısı ve her satırın type'ı yazılabilir.
 - **Belge değerleri.** Plain değerler ve `expr` node'ları ([08](language/08-document-editor.md) §2) `any` içinde tutulur ve persistence'la kodlanır ([04](language/04-state-data-contract.md) §3.5).
@@ -118,7 +119,7 @@ Playground'un yazdığı ve okuduğu path'ler, domain'e göre:
 | geometry (§15.2) | `inside`, `rect` | canvas isabeti, seçim işareti |
 | time (§15.7) | `now` | canvas'ın saati (`state.local` default'u) |
 | data (§15.8) | `get`, `tree-path`, `tree-flatten`, `tree-entries` | belge identity'leri, isabet, Layers |
-| document (§15.9) | `check-value`, `format-value`, `parse-key`, `parse-package`, `check`, `expand`, `examples`, `run-command`, `escape-identity`; `format-package` | panel satırı ve key satırı; package'ın kendi belgesi, yeni proje ve page'lerinin canvas'ı, her örneği için bir çizim; Add ve Properties'in komutları ve hedefleri; belgeyi dosyalara yazmak |
+| document (§15.9) | `check-value`, `format-value`, `parse-key`, `parse-package`, `check`, `expand`, `examples`, `run-command`, `value-controls`, `escape-identity`; `format-package` | panel satırı ve key satırı; package'ın kendi belgesi, yeni proje ve page'lerinin canvas'ı, her örneği için bir çizim; Add ve Properties'in komutları ve hedefleri; belgeyi dosyalara yazmak |
 
 - Function gibi çağrılan readout ve payload alanları: `geometry.space.bounds`, `geometry.space.content`, `geometry.space.convert` ([schema/01](language/schema/01-geometry-layout.md) G13) ve `event.position` ([06](language/06-behavior.md) §4.2).
 - Runtime'ın kütüphanesi bunlardan fazlasını taşır: Launch ve determinizm'deki R7403 listesinde olmayan her function'ı. Checker sabit çağrıları bu kütüphaneyle değerlendirir (Diagnostics › Bilinen sınırlar). Canvas'ta tasarımın ifadeleri de bu kütüphaneyle değerlendirilir.

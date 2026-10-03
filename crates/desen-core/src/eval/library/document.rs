@@ -321,6 +321,10 @@ pub(super) fn call(ev: &mut Eval<'_>, a: &Args<'_, '_>) -> EvalResult<Value> {
             limits::check_nesting(&result)?;
             Ok(result)
         }
+        "value-controls" => {
+            a.arity(2, 2)?;
+            crate::editor::value_controls(a.value(0)?, a.text(1)?)
+        }
         "escape-identity" => {
             a.arity(1, 1)?;
             Ok(Value::text(&syntax::identity::escape(a.text(0)?)))

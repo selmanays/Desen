@@ -113,14 +113,39 @@ thing playground
     $texts = to-map(concat(entries($edited.arguments ?? {}), entries($edited.properties ?? {})), $e -> $e.key, $e -> format-value($e.key, $e.value.value, true)),
     $written = keys($edited.properties ?? {}),
     $taken = concat($written, $pending),
+    $tokensAvailable = count(keys($document.variables)) > 0,
     $entries = filter(self.data.schema.entries, $e -> match $e.class { leaf | alias | mode-group | declaration | handler: true, group: $e.shorthand != none or count($e.composite) > 0, construct: $e.path == structure.each, alternative | readout | value | function | request: false }),
-    $slots = flatten(map($entries, $e -> concat($e.class != handler or $e.key == none and not some($e.arguments, $a -> $a.required) ? [{ id: "{$e.path}", key: "{$e.path}", form: "", kind: line }] : [], $e.class == handler and ($e.key != none or count($e.arguments) > 0) ? map([$e.key ?? join(["(", join(map($e.arguments, $a -> "<{$a.name}>"), ", "), ")"])], $f -> { id: "{$e.path}{$f}", key: "{$e.path}", form: $f, kind: key }) : []))),
+    $slots = flatten(map($entries, $e -> concat($e.class != handler or $e.key == none and not some($e.arguments, $a -> $a.required) ? [
+      {
+        id: "{$e.path}",
+        key: "{$e.path}",
+        form: "",
+        kind: line,
+        choose: count($e.composite) == 0 and (some(split($e.options, ";"), $o -> starts-with(trim($o), "bool") or starts-with(trim($o), "enum") or starts-with(trim($o), "steps") or trim($o) in ["templates", "refs templates", "slots", "refs slots"]) or $tokensAvailable and some(split($e.options, ";"), $o -> starts-with(trim($o), "token"))),
+        hint: join(split($e.type ?? $e.shorthand ?? "", "?"), "") in [
+          "number",
+          "length",
+          "duration",
+          "angle",
+          "color",
+          "Paint",
+          "length | fill | fit",
+        ] ? join(split($e.type ?? $e.shorthand ?? "", "?"), "") : "",
+      },
+    ] : [], $e.class == handler and ($e.key != none or count($e.arguments) > 0) ? map([$e.key ?? join(["(", join(map($e.arguments, $a -> "<{$a.name}>"), ", "), ")"])], $f -> { id: "{$e.path}{$f}", key: "{$e.path}", form: $f, kind: key }) : []))),
     $fixed = to-map(filter($slots, $s -> $s.kind == line), $s -> $s.id, $s -> true),
     $keyedWritten = filter($written, $k -> $fixed[$k] == none),
     $instance = get($edited, ["properties", "structure.instance", "value"]),
     $parameters: list<any> = get($document.templates["{$instance}"], ["properties", "structure.parameters", "value", "entries"]) ?? [],
     $named = map($parameters, $p -> $p.name),
-    $rows = concat(map(concat($named, filter(keys($edited.arguments ?? {}), $a -> not $a in $named)), $a -> { id: $a, key: $a, form: "", kind: line }), flatten(map($slots, $s -> $s.kind == key ? concat(map(filter($keyedWritten, $k -> starts-with($k, "{$s.key}.") or starts-with($k, "{$s.key}(")), $k -> { id: $k, key: $k, form: "", kind: line }), map(filter($pending, $k -> starts-with($k, "{$s.key}.") or starts-with($k, "{$s.key}(")), $k -> { id: $k, key: $k, form: "", kind: line }), [$s]) : [$s]))),
+    $rows = concat(map(concat($named, filter(keys($edited.arguments ?? {}), $a -> not $a in $named)), $a -> {
+      id: $a,
+      key: $a,
+      form: "",
+      kind: line,
+      choose: $a in $named,
+      hint: "",
+    }), flatten(map($slots, $s -> $s.kind == key ? concat(map(filter($keyedWritten, $k -> starts-with($k, "{$s.key}.") or starts-with($k, "{$s.key}(")), $k -> { id: $k, key: $k, form: "", kind: line }), map(filter($pending, $k -> starts-with($k, "{$s.key}.") or starts-with($k, "{$s.key}(")), $k -> { id: $k, key: $k, form: "", kind: line }), [$s]) : [$s]))),
   }
   // a refusal belongs to the edited node it was made on, and pending rows to the thing they were asked for on
   logic.when($source, changes): [
@@ -556,6 +581,7 @@ thing playground
   // The Name row renames the selected thing independently of its page. Root canvas positions are separate fields;
   // runtime geometry remains available through the ordinary property rows. Selection follows renames in its example.
   thing properties-panel
+    document: $document
     name: $edited.name ?? ""
     position: find($pages, $p -> $p.file == $picked.file).placements[$edited.name ?? ""] ?? { x: 0, y: 0 }
     refusal: $refusal

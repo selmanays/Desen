@@ -2139,14 +2139,30 @@ fn an_instance_shows_an_argument_row_for_each_parameter() {
     assert_eq!(p.row_value("active").as_deref(), Some(""));
     assert_eq!(p.row_value("enabled").as_deref(), Some("$picked != none"));
     assert_eq!(p.row_value("label").as_deref(), Some("\"Delete\""));
-    // A Properties row is a property-row, with its nine parameters.
+    // A Properties row exposes the reusable input and choice parameters.
     let row = p.page_row("properties-panel");
     p.press(row);
     p.select(&format!("{PANEL}/row"));
     let ids = row_ids(&p);
     assert_eq!(
-        &ids[..10],
-        ["Name", "form", "key", "kind", "position", "readonly", "refusal", "shown", "subject", "taken"]
+        &ids[..15],
+        [
+            "Name",
+            "choose",
+            "document",
+            "form",
+            "hint",
+            "key",
+            "kind",
+            "position",
+            "readonly",
+            "refusal",
+            "shown",
+            "subject",
+            "suggestions",
+            "taken",
+            "identity.id"
+        ]
     );
     assert_eq!(p.row_value("kind").as_deref(), Some("$row.kind"));
     // A written argument that is no parameter of the template (D3009) has
@@ -2164,6 +2180,69 @@ fn an_instance_shows_an_argument_row_for_each_parameter() {
     p.select(&thing("sidebar"));
     assert_eq!(p.row_value("label"), None);
     assert_eq!(row_ids(&p)[1], "identity.id");
+}
+
+/// Choosing a literal is an ordinary .dsn interaction, and opening the
+/// selector authors nothing. Clearing removes the line; free text still
+/// accepts expressions and composite values.
+#[test]
+fn property_choices_write_only_the_selected_value_and_preserve_free_input() {
+    let mut p = Direct::start();
+    p.new_project("desen/controls");
+    p.add_root("card");
+    let open = |p: &mut Direct, path: &str| {
+        p.row_field(path);
+        let id = format!("{}/.choose", properties_row(path));
+        p.press(p.engine.find(&id).unwrap_or_else(|| panic!("no selector for {path}")));
+    };
+    let pick = |p: &mut Direct, path: &str, value: &str| {
+        let prefix = format!("{}/.options/", properties_row(path));
+        let id = p
+            .tree()
+            .nodes
+            .values()
+            .find(|n| n.id.starts_with(&prefix) && n.role == "option" && n.name == value)
+            .unwrap_or_else(|| panic!("no choice {value} for {path}"))
+            .id
+            .clone();
+        p.press(p.engine.find(&id).unwrap());
+    };
+    open(&mut p, "existence.visible");
+    assert_eq!(p.row_value("existence.visible").as_deref(), Some(""), "opening writes nothing");
+    pick(&mut p, "existence.visible", "true");
+    assert_eq!(p.row_value("existence.visible").as_deref(), Some("true"));
+    open(&mut p, "existence.visible");
+    pick(&mut p, "existence.visible", "false");
+    assert_eq!(p.row_value("existence.visible").as_deref(), Some("false"));
+    open(&mut p, "existence.visible");
+    let clear = format!("{}/.options/clear", properties_row("existence.visible"));
+    p.press(p.engine.find(&clear).unwrap());
+    assert_eq!(p.row_value("existence.visible").as_deref(), Some(""));
+    p.enter("existence.visible", "1 < 2");
+    assert_eq!(p.row_value("existence.visible").as_deref(), Some("1 < 2"));
+    open(&mut p, "layout.flow");
+    pick(&mut p, "layout.flow", "horizontal");
+    assert_eq!(p.row_value("layout.flow").as_deref(), Some("horizontal"));
+    p.enter("content.text.size", "18");
+    p.enter("appearance.fill.color", "#0D99FF");
+    assert!(p.engine.find(&format!("{}/.swatch", properties_row("appearance.fill.color"))).is_some());
+    p.enter("appearance.border", "{ width: 1, color: #112233 }");
+    assert!(p.error_under("appearance.border").is_some_and(|e| e.contains("composite group")));
+    p.enter("appearance.border", "");
+    p.enter("state.local", "{ $score: number = 1 }");
+    for path in [
+        "existence.visible",
+        "layout.flow",
+        "content.text.size",
+        "appearance.fill.color",
+        "appearance.border",
+        "state.local",
+    ] {
+        assert_eq!(p.error_under(path), None, "{path}");
+    }
+    assert!(p.engine.find(&format!("{}/.choose", properties_row("appearance.border"))).is_none());
+    assert_eq!(p.row_value("appearance.border.width").as_deref(), Some(""), "the shorthand is retained");
+    assert!(p.stored.is_empty());
 }
 
 /// 08 §8.9 item 3 for an argument: a committed argument is checked as an

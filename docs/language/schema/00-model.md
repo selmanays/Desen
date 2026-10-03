@@ -470,6 +470,8 @@ Leaf aralıkları satırlarındadır.
 3. **Geçerlilik.** Sunulan her seçenek o site'ta geçerlidir: değeri beklenen type'a atanabilir, aralığın içindedir ve yazıldığında bir check hatası doğurmaz. Uyarı doğuran seçenekler dışarıda bırakılmaz. Checker her komuttan sonra çalışır. Geçerlilik komutun bütün sonucuna göre değerlendirilir: `set(structure.instance, T)` T'nin her required parameter'ı için bir argument satırı da yazar, değerini T'nin ana örneğinin argument'larındaki alandan, alan yoksa ya da instance recursive'se parameter type'ının zero value'sundan alarak; `bind` parameter'larının argument'larını ve ne alanı ne zero value'su olan parameter'larınkini değer kurmayla kurar. Required parameter'lı bir template de, bu argument'lar tamamlanabildiğinde ve sonuç bu satırlarla birlikte yeni bir hata taşımadığında seçenektir ([03-things](../03-things.md) §4.2 madde 9, [08-document-editor](../08-document-editor.md) §8.3 madde 8).
 4. Kümeler sonludur. Bir kaynak hiyerarşikse (token'lar collection → entry, path'ler domain → group → entry) seçim kademe kademe yapılır.
 
+Bir satırın giriş biçimi `value-controls(document, target)` ile okunur ([05](../05-expressions-types-functions.md) §15.9): tek değer adayları ve serbest literal türleri. Bu okuma hiçbir komut uygulamaz; satırın henüz yazılmamış değeri `run-command` ile yazılırken yerinde kontrol edilir. §15.1 madde 3'ün bütün komut seçeneklerini kapsayan geçerlilik kuralı, [08](../08-document-editor.md) §8.4'teki komut seçenek kümeleri için sürer.
+
 ### 15.2 Notasyon
 
 `options` sütunu `;` ile ayrılmış biçimlerden oluşur. Yazılış sırası sunuluş sırasıdır. Bu tablo options notasyonunun tek tanımıdır; domain dosyaları onu tekrarlamaz, buraya bağlanır. Bir biçim bir seçenek türünü adlandırır; o site'ta geçersiz olan seçenekler zaten sunulmadığı için (§15.1 madde 3) satırlar notes'taki kodların getirdiği kısıtları biçime yazmaz: bir screen alt ağacı dışında `refs screens` boştur (D3006).
@@ -616,7 +618,7 @@ Handler entry'lerinin `key` sütunu path'ten sonraki biçimi verir; `key X` face
 
 ## 17. Panel satırları
 
-Bu bölümün satırları Playground’un geçici metin yüzeyidir: değerler ve key'ler (`("Enter")` gibi) text input'lara yazılır. Tasarımcı arayüzü değildir; tasarımcı dili görmez ve ileride bu input'ların yerini §15'in option set'lerini sunan seçiciler alır ([agent.md](../../agent.md), madde 10).
+Bu bölüm panelin bütün satırlarını tanımlar. Playground, tek değer seçimlerini `value-controls` ile açılabilir bir listede sunar; serbest literal'ler, key'ler (`("Enter")` gibi) ve tek seçimle kurulamayan değerler metin girdisinde kalır. Bu metin girdileri henüz dili gösterir; ileride karmaşık değerler de §15'in kurucularıyla seçilerek kurulabilir ([agent.md](../../agent.md), madde 10).
 
 1. `data.schema`'dan kurulan bir panel, seçili thing'in her key'i için bir satır gösterir. Her satır bir etiket ve tek bir değer girdisidir.
 2. **Sabit satırlar.** Leaf'lerin, mode group'ların, alias'ların, shorthand'li ve composite group'ların, declaration key'lerinin, `structure.each`'in ve argümansız durabilen her handler'ın, yani `key`'i `none` olan ve `arguments`'ında `required` bir argument'ı olmayan handler'ın (`interaction.pointer.click`, `interaction.keyboard.key`, `lifecycle.mount`), birer sabit satırı vardır. Bir instance, template'inin her parameter'ı için bir argument satırı gösterir.

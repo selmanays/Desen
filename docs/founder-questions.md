@@ -4,6 +4,12 @@ Kurucunun sorgulamasıyla ortaya çıkan önemli konular. Her soru neyi açığa
 
 Durumlar: **açık** (karar bekliyor), **karara bağlandı** (uygulanmadı), **uygulanıyor**, **kapandı**.
 
+## 2026-10-03 — Property girişlerinin seçilebilir olması
+
+**İstek.** Bütün property’leri boolean, seçenek, sayı/birim, renk ve diğer girişler olarak parent/child sırasıyla belirle; uygun alanları editörün kendi `.dsn` tasarımında seçilebilir yap. Hiçbir property kaldırılmasın; uygun biçimi henüz olmayanlar mevcut input’ta kalsın.
+
+**Karşılığı.** [Katalog](property-controls.md) şemadan üretilir. `property-row` template’i boolean ve sonlu değerleri açılır listeden yazabilir; sayı/birim ve renk girişi ipucu taşır. İfade ve bileşik değer girişi korunur. `value-controls` yalnız giriş bilgisi okur; seçimi mevcut checker ve `run-command` yazar. İnsan denemesi ayrı listededir; otomatik test geçmesi kurucunun kabulü sayılmaz.
+
 ## 2026-10-03 — Playground sürümleri ve boş çalışma alanı
 
 **İstek.** Playground sürüm 1 ve sürüm 2 aynı editörün ardışık sürümleridir. Yeni çalışma alanı, tasarımcı Thing ekleyene kadar boş olmalıdır.

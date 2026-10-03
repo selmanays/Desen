@@ -19,12 +19,13 @@ thing properties-panel
   // its arguments' and lines' canonical texts by key, and $taken its written keys and pending ones. $refusal is why the
   // host refused a row's last command, with that row's id as its key; the Name row's key is none.
   structure.parameters: {
+    $document: desen::Package?,
     $name: text = "",
     $root: boolean = false,
     $position: { x: number, y: number } = { x: 0, y: 0 },
     $refusal: { key: text?, message: text }?,
     $renamed: text?,
-    $rows: list<{ form: text, id: text, key: text, kind: key | line }> = [],
+    $rows: list<{ choose: boolean?, form: text, hint: text?, id: text, key: text, kind: key | line }> = [],
     $subject: text?,
     $taken: list<text> = [],
     $texts: map<text> = {},
@@ -94,7 +95,10 @@ thing properties-panel
     structure.instance: property-row
 
   thing row
+    choose: $row.choose ?? false
+    document: $document
     form: $row.form
+    hint: $row.hint ?? ""
     key: $row.key
     kind: $row.kind
     refusal: $refusal != none and $refusal.key == $row.id ? $refusal.message : none

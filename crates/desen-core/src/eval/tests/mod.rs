@@ -2,6 +2,7 @@
 //! fake environment.
 
 mod command;
+mod controls;
 mod examples;
 mod expressions;
 mod library;

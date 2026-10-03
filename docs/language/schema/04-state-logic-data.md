@@ -169,6 +169,7 @@ Bu dosya ontology'nin 11 STATE, 12 LOGIC, 13 EVENTS, 14 ACTIONS, 15 DATA, 16 NET
 | `logic.functions.document.expand` | function | → [L05] | — | call | `env`. The canvas trees of a top-level thing named by its canonical source identity; returns a list, including every repeated root. |
 | `logic.functions.document.examples` | function | → [L05] | — | call | The names of a root's examples. |
 | `logic.functions.document.run-command` | function | → [L05] | — | call | Runs one editor command on a document: the resulting document, open page and selection, or why the command was refused. |
+| `logic.functions.document.value-controls` | function | → [L05] | — | call | A thing line's single-value choice texts and literal input kinds from its schema facet or instance parameter type; does not write the document or search command completion. |
 | `logic.functions.document.escape-identity` | function | → [L05] | — | call | Escapes one part of a document identity. |
 | `logic.functions.document.parse-expr` | function | → [L05] | — | call | Parses a single expression. |
 | `logic.functions.document.format-expr` | function | → [L05] | — | call | Writes a single expression. |

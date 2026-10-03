@@ -110,6 +110,7 @@ UX'e odaklanılmaz; önce çalıştığı görülür, UX sonra iyileştirilir.
 - Add seçiliyken bir satıra basmak o satırın thing'inin içine bir thing doğurur (`add`, `inside`). Canvas'ta çizilmeyen thing'lere, örneğin kapalı bir panelin içine, böyle eklenir. Yeni thing seçilir ve tool Select'e döner.
 
 **Properties panel (sağ)**
+- Giriş biçimleri [property-controls.md](property-controls.md)'de şemadan listelenir. Boolean ve sabit seçenekler satırdaki açılır seçiciden yazılır; sayı/birim ve renk alanları tür ipucu taşır, renk kodunun örneği gösterilir. Metin, ifade ve bileşik değer girişi korunur. Seçiciyi açmak hiçbir değer yazmaz; `Clear value` satırı kaldırır.
 - Sadece bir şey seçiliyken görünür.
 - Panel `properties-panel` template'inin bir instance'ıdır. Başlık, Name satırı ve satırlar template'tedir. Satırları ve değerlerini playground hesaplar ve instance'a argument olarak verir. Bir satırın istediği komutu ya da bekleyen key'i template kendi event'iyle yukarı iletir (`rename`, `edit`, `pending`); playground'un instance'ı onları eskisi gibi işler ve komutları `run-command` ile çalıştırır.
 - İlk satır Name'dir. Commit edilen ad thing'e `rename` uygular; seçim onu izler. Üst düzey thing adı page adından bağımsızdır. Screen rename manifest entry ve screen başvurularını, template rename instance başvurularını günceller. Boş metin hiçbir şey çalıştırmaz; ret nedeni satırın altında görünür.

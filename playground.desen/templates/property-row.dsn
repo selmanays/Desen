@@ -11,18 +11,28 @@ thing property-row
   layout.distribution.padding.vertical: 4
   // $heldFor is the subject whose error or unstored text the row holds; none while it shows only the stored text. A row
   // given a refusal when it mounts holds it, as a panel drawn with a refused row shows it.
-  state.local: { $error: text?, $heldFor: text? = $refusal == none ? none : $subject, $text: text = $shown }
+  state.local: {
+    $choices: list<text> = $suggestions,
+    $error: text?,
+    $heldFor: text? = $refusal == none ? none : $subject,
+    $open: boolean = false,
+    $optionsFor: text?,
+    $text: text = $shown,
+  }
   // a row still holding something of another subject starts over; a row that holds nothing runs no watcher on a new
   // subject, which keeps hundreds of rows within one task's follow-up budget
   logic.when($heldFor != none and $heldFor != $subject, changes): if event.value then [
     set $error = none,
     set $heldFor = none,
     set $text = $shown,
+    set $open = false,
   ]
+  logic.when($open and $optionsFor != $subject, changes): if event.value then set $open = false
   // the text follows the stored value: another subject's, or the one a command just wrote
   logic.when($shown, changes): [
     set $heldFor = none,
     set $text = $shown,
+    set $open = false,
   ]
   events.custom: [pend: { key: text }, run: { command: desen::Command }]
   structure.template: true
@@ -30,7 +40,10 @@ thing property-row
   // reason shows while it does. A row mounted with a refusal shows it under its shown text. For a name row, $key is the row's label. For a key row, $key is the path, $form the
   // key form its input takes and $taken the keys the subject already has, written or pending.
   structure.parameters: {
+    $choose: boolean = false,
+    $document: desen::Package?,
     $form: text = "",
+    $hint: text = "",
     $key: text,
     $kind: key | line | name | entry | x | y = line,
     $position: { x: number, y: number } = { x: 0, y: 0 },
@@ -38,6 +51,7 @@ thing property-row
     $refusal: text?,
     $shown: text = "",
     $subject: text?,
+    $suggestions: list<text> = [],
     $taken: list<text> = [],
   }
   // Invalid holds what check-value says of the text, refused what run-command said of the text it was refused for.
@@ -49,6 +63,21 @@ thing property-row
     { name: refused, arguments: { key: "structure.template", refusal: "Only the root of a `templates/` file is a template.", subject: "pages/home.dsn#home/title" }, states: { "property-row@state.local:$text": "true" } },
     { name: name, arguments: { key: "Name", kind: name, shown: "title" } },
     { name: key, arguments: { form: ".<custom-event>", key: "events.on", kind: key } },
+    {
+      name: boolean,
+      arguments: { choose: true, hint: "boolean", key: "existence.visible", suggestions: ["true", "false"] },
+    },
+    {
+      name: options,
+      arguments: {
+        choose: true,
+        hint: "horizontal | vertical",
+        key: "layout.flow",
+        shown: "horizontal",
+        suggestions: ["horizontal", "vertical"],
+      },
+      states: { "property-row@state.local:$open": true },
+    },
   ]
 
   thing name
@@ -59,6 +88,8 @@ thing property-row
   thing field
     layout.distribution.padding.horizontal: 6
     layout.distribution.padding.vertical: 4
+    layout.distribution.padding.end: $choose and not $readonly ? 30 : 6
+    layout.distribution.padding.start: $hint in ["color", "Paint"] ? 26 : 6
     appearance.fill.color: $readonly ? #F0F0F0 : #FFFFFF
     appearance.border.width: 1
     appearance.border.color: $error == none and ($refusal == none or $heldFor == none) ? #D0D0D0 : #F24822
@@ -153,6 +184,109 @@ thing property-row
       },
     ]
     accessibility.label: $kind == key ? "{$key}{$form}" : $key
+
+  // The selector is ordinary design. Its options are read only on opening;
+  // choosing uses the same checker and set/remove commands as text entry.
+  // Free text stays available for expressions and compound values.
+  thing choose
+    existence.mounted: $choose and not $readonly and $kind == line
+    geometry.position: absolute
+    geometry.position.y: 20
+    geometry.position.alignment: top-end
+    geometry.size: 24
+    appearance.fill.color: #FFFFFF
+    appearance.border.radius: 4
+    content.text.value: $open ? "^" : "v"
+    content.text.size: 12
+    content.text.alignment: center
+    content.text.vertical-alignment: center
+    content.text.fill: #6B6B6B
+    interaction.pointer.click: [
+      if not $open then set $choices = $document == none or $subject == none ? $suggestions : value-controls($document, "{$subject}@{escape-identity($key)}").choices,
+      set $optionsFor = $subject,
+      set $open = not $open,
+    ]
+    interaction.focus.focusable: true
+    interaction.cursor: pointer
+    accessibility.role: button
+    accessibility.label: "Choose {$key}"
+    accessibility.state.expanded: $open
+
+  thing options
+    existence.mounted: $open
+    geometry.size.max.height: 180
+    layout.distribution.gap: 2
+    layout.distribution.padding: 4
+    appearance.fill.color: #FFFFFF
+    appearance.border.width: 1
+    appearance.border.color: #D0D0D0
+    appearance.border.radius: 4
+    scroll.scrollable: true
+    accessibility.role: listbox
+    accessibility.label: "Options for {$key}"
+
+    thing option
+      layout.distribution.padding.horizontal: 6
+      layout.distribution.padding.vertical: 4
+      appearance.fill.color: $value == $shown ? #DCEEFF : none
+      content.text.value: $value
+      content.text.font: mono
+      content.text.size: 12
+      content.text.fill: #1E1E1E
+      interaction.pointer.click: [
+        let $checked = check-value($key, $value),
+        let $errors = filter($checked.diagnostics, $d -> $d.severity == error),
+        set $open = false,
+        set $heldFor = $subject,
+        set $error = count($errors) > 0 ? first($errors).message : none,
+        if count($errors) == 0 then [
+          set $text = $value,
+          emit run { command: { op: set, target: "{$subject}@{escape-identity($key)}", value: $checked.value } },
+        ],
+      ]
+      interaction.focus.focusable: true
+      interaction.cursor: pointer
+      accessibility.role: option
+      accessibility.label: $value
+      accessibility.state.selected: $value == $shown
+      structure.each: $choices as $value
+
+    thing clear
+      layout.distribution.padding.horizontal: 6
+      layout.distribution.padding.vertical: 4
+      content.text.value: "Clear value"
+      content.text.size: 12
+      content.text.fill: #6B6B6B
+      interaction.pointer.click: [
+        set $open = false,
+        set $error = none,
+        set $text = "",
+        set $heldFor = $subject,
+        if $shown != "" then emit run { command: { op: remove, target: "{$subject}@{escape-identity($key)}" } },
+      ]
+      interaction.focus.focusable: true
+      interaction.cursor: pointer
+      accessibility.role: button
+      accessibility.label: "Clear {$key}"
+
+  thing swatch
+    existence.mounted: $hint in ["color", "Paint"]
+    geometry.position: absolute
+    geometry.position.x: 6
+    geometry.position.y: 25
+    geometry.size: 12
+    appearance.fill.color: starts-with($shown, "#") ? check-value($key, $shown).value : none
+    appearance.border.width: 1
+    appearance.border.color: #D0D0D0
+    appearance.border.radius: 2
+
+  thing hint
+    existence.mounted: $hint != ""
+    content.text.value: $hint
+    content.text.size: 10
+    content.text.fill: #6B6B6B
+    content.text.max-lines: 1
+    content.text.overflow: ellipsis
 
   thing error
     existence.mounted: $error != none or $refusal != none and $heldFor != none

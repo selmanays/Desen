@@ -1,5 +1,9 @@
 # Playground sürüm 2
 
+## Property girişleri: ilk uygulanan aşama
+
+Sağ panelin [property giriş kataloğu](property-controls.md) şemadan üretilir; hiçbir property kaldırılmaz. Boolean ve sabit seçenekler `.dsn` içindeki `property-row` seçicisiyle yazılır. Sayı/birim ve renk girişi kolaylaştırılır; metin, ifade ve bileşik değerler mevcut input'ta kalır. Bu aşama aşağıdaki tam davranış kurucusunu veya backend işlerini tamamlanmış saymaz.
+
 Son güncelleme: 2026-10-03 · Durum: S0, A1 (web), A2, A3 ve B1a tamam; macOS'un HTTP gönderimi ayrı bir adım. Sürüm 1'in kalan kabul kontrolleri tamamlanana kadar sürüm 2'nin sonraki aşamaları bekler ([playground-v1.md](playground-v1.md), Başarı ölçütü).
 
 Playground sürüm 2, çalışan desen editörünün devamıdır; aynı `playground.desen/` tasarımı geliştirilir. İlk sürümün kendini kurma ölçütü [playground-v1.md](playground-v1.md)'dedir. Bu sürüm vizyonun henüz kanıtlanmamış iki iddiasını ölçer ([founder-questions.md](founder-questions.md)):

@@ -119,6 +119,7 @@ fn schema_entries() -> Value {
                     ("composite", list(e.composite.iter().map(|c| text(c)).collect())),
                     ("key", opt(e.key)),
                     ("arguments", list(arguments)),
+                    ("options", text(e.options)),
                 ])
             })
             .collect(),
@@ -526,6 +527,7 @@ fn entries_keep_the_assignable_rows() {
     let screen = tree("pages/playground.dsn", SCREEN);
     let derived = property(thing(&screen, "playground"), "state.derived");
     let mut env = screen_env();
+    env.vars.insert("tokensAvailable".into(), Value::Boolean(false));
     let field = |row: &Value, name: &str| match row {
         Value::Record(r) => match r.get(name) {
             Some(Value::Path(p) | Value::Symbol(p) | Value::Text(p)) => p.to_string(),

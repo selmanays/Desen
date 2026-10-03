@@ -311,7 +311,10 @@ fn every_playground_page_draws_each_of_its_examples() {
         ("page-item", &["page", "current", "deleting"][..]),
         ("playground", &["empty", "in-use"][..]),
         ("properties-panel", &["selected"][..]),
-        ("property-row", &["written", "empty", "read-only", "invalid", "refused", "name", "key"][..]),
+        (
+            "property-row",
+            &["written", "empty", "read-only", "invalid", "refused", "name", "key", "boolean", "options"][..],
+        ),
         ("selection-mark", &["frame", "point"][..]),
         ("tool-button", &["inactive", "active", "disabled"][..]),
     ] {

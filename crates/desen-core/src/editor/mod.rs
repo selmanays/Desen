@@ -23,6 +23,7 @@
 //! A design that is an editor runs these commands through the language's
 //! `run-command` ([`run_command`], 05 §15.9, 08 §8.1 item 1).
 
+mod controls;
 mod cover;
 mod facet;
 mod names;
@@ -41,6 +42,7 @@ use crate::syntax::document::Package;
 use crate::syntax::normal::normalize_package;
 use crate::value::Value;
 
+pub use controls::value_controls;
 pub use cover::constant as cover_constant;
 pub use facet::{Input, InputKind};
 pub use run::run_command;

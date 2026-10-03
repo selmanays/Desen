@@ -124,3 +124,13 @@ Bu adımlar önceki kabulün devamı sayılmaz; tasarımcı yeniden deneyerek i�
 - [ ] Thing’lerin tümünü sil; Page kalır, Layers ve canvas yeniden boş olur.
 - [ ] + Template ile bağımsız yeniden kullanılabilir tanım oluştur; Pages’e dönüşmez.
 - [ ] Aynı adımları macOS shell’de dene.
+
+## Property girişleri — ayrı kabul
+
+- [ ] Boş Thing seç; `existence.visible` menüsünü aç. Değer alanı boş kalır; `true` / `false` seçenekleri görünür.
+- [ ] `true`, ardından `false` seç; yalnız seçtiğin property yazılır. `Clear value` ile temizle; alan yeniden boş olur.
+- [ ] `layout.flow` menüsünden bir yön seç; `geometry.size.width` için `fill` / `fit` seçebilir veya ölçü yazabilirsin.
+- [ ] Sayı/birim ipucunu ve renk kodu örneğini gör; geçersiz değer mevcut checker mesajıyla reddedilir.
+- [ ] İfade, list/record ve davranış satırlarını mevcut input’ta düzenleyebilirsin; hiçbir property kaybolmaz.
+- [ ] `property-row` template çalışma alanını aç; `boolean` ve açık `options` örneklerinde seçicinin tasarımını gör.
+- [ ] Aynı seçimleri macOS shell’de dene.
