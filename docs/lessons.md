@@ -2,6 +2,10 @@
 
 Yaptığım hatalardan çıkan dersler: neyi neden yanlış anladığım ve doğrusunu söyleyen kaynak. En yeni ders en üsttedir.
 
+## 2026-10-04 — İşlev testi görsel uyumu kanıtlamaz
+
+Property seçicisini input üzerine ayrı beyaz bir düğme olarak koydum; kenarlığı örtüyor ve alanın yüksekliğine uymuyordu. İşlev ve yeniden kurma testleri geçtiği halde bu görüntüyü hazır saydım. Kontrol, input’un kendi çocuğu olarak onun kutusuna hizalanmalı; aynı tasarımın yazı, kenarlık ve boşlukları canlı görünümde ayrıca kontrol edilmelidir.
+
 ## 2026-10-03 — Kapalı seçicilerde gereksiz izleyici
 
 Property satırlarına koşulsuz seçim izleyicisi eklemek, Thing değişince yüzlerce follow-up çalıştırdı ve testte R7202 üretti. Yalnız açık menünün eski Thing’i gösterdiğini izlemek yeterlidir. İşlem bütçesi korunur; seçim kontrolü sadece açıldığında metadata okur.

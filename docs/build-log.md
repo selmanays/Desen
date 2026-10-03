@@ -2,6 +2,12 @@
 
 Playground'un geliştirilmesinde yapılanların kısa kaydı. En yeni kayıt en üsttedir.
 
+## 2026-10-04
+
+**01:21 — Property seçicisinin mevcut input tasarımıyla bütünleşmesi (yerel dal).** Ok ve renk örneği input’un kendi çocukları olarak hizalanır; ayrı beyaz düğme, sabit satır konumu ve tekrarlanan boolean/yön etiketleri kaldırıldı. Input’un kenarlığı ve yüksekliği korunur; temizleme satırı seçeneklerle aynı fonttadır. Property, ifade, sayı/birim/renk ipucu veya komut davranışı kaldırılmadı. Engine kodu değişmedi.
+- Doğrulama: mevcut seçim/temizleme/serbest giriş regresyonu yeni çocuk identity’leriyle geçti. Son `sh scripts/check.sh` bütünüyle geçti; üç arayüzden yeniden kurma testi de geçti (481,17 s). Release: seçim medyanı 6,56 ms / 16 ms, property kaydı medyanı 48,82 ms / 50 ms, yeniden açma 22,60 ms / 100 ms. Bütçeler gevşetilmedi.
+- Canlı web’de template’in tek çerçeveli seçicisi görüldü; yalnız 8000 portu ve aynı tasarımla macOS shell çalışıyor. Bağımsız inceleme: `controls_review`, sekiz hata türünde engelleyici yok. İnsan kabulü eklenmedi. Aşama yerel `codex/property-controls` dalındadır; main ve GitHub değişmedi.
+
 ## 2026-10-03
 
 **23:26 — Property giriş kataloğu ve `.dsn` seçicileri (yerel dal).** 333 değer property’si parent/child sırasıyla sınıflandırıldı: 54 boolean, 66 sonlu seçenek, 105 sayı/birim, 5 renk, 18 metin, 33 karma ve 52 ham input. [Katalog](property-controls.md) şemadan üretilir; davranış/bildirim satırları ve ham kalan dallar ayrıca listelenir. Hiçbir property kaldırılmadı.

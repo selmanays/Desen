@@ -2192,7 +2192,7 @@ fn property_choices_write_only_the_selected_value_and_preserve_free_input() {
     p.add_root("card");
     let open = |p: &mut Direct, path: &str| {
         p.row_field(path);
-        let id = format!("{}/.choose", properties_row(path));
+        let id = format!("{}/.field/choose", properties_row(path));
         p.press(p.engine.find(&id).unwrap_or_else(|| panic!("no selector for {path}")));
     };
     let pick = |p: &mut Direct, path: &str, value: &str| {
@@ -2225,7 +2225,7 @@ fn property_choices_write_only_the_selected_value_and_preserve_free_input() {
     assert_eq!(p.row_value("layout.flow").as_deref(), Some("horizontal"));
     p.enter("content.text.size", "18");
     p.enter("appearance.fill.color", "#0D99FF");
-    assert!(p.engine.find(&format!("{}/.swatch", properties_row("appearance.fill.color"))).is_some());
+    assert!(p.engine.find(&format!("{}/.field/swatch", properties_row("appearance.fill.color"))).is_some());
     p.enter("appearance.border", "{ width: 1, color: #112233 }");
     assert!(p.error_under("appearance.border").is_some_and(|e| e.contains("composite group")));
     p.enter("appearance.border", "");
@@ -2240,7 +2240,7 @@ fn property_choices_write_only_the_selected_value_and_preserve_free_input() {
     ] {
         assert_eq!(p.error_under(path), None, "{path}");
     }
-    assert!(p.engine.find(&format!("{}/.choose", properties_row("appearance.border"))).is_none());
+    assert!(p.engine.find(&format!("{}/.field/choose", properties_row("appearance.border"))).is_none());
     assert_eq!(p.row_value("appearance.border.width").as_deref(), Some(""), "the shorthand is retained");
     assert!(p.stored.is_empty());
 }
